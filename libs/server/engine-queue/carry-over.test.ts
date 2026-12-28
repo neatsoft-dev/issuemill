@@ -125,18 +125,14 @@ const SAMPLES: { [K in (typeof OLD_QUEUE_FIELDS)[number]]: Inputs[K] } = {
   mergeAfter: [LIVE_ISSUE, SHADOW_ISSUE],
   mergeStopped: [LIVE_ISSUE, SHADOW_ISSUE],
   held: heldOf(hold(LIVE_ISSUE, `waiting`), hold(SHADOW_ISSUE, `done`)),
-  pendingMerges: [LIVE_ISSUE, SHADOW_ISSUE].map((issue) => ({ issue, merges: [{ pr: issue }] })),
+  pendingMerges: [LIVE_ISSUE, SHADOW_ISSUE],
   redMains: [`acme/shop`, `spy4x/seed`].map((repo) => ({ repo, pipeline: 7, issue: null })),
 }
 
 /** The issue, or for a red main the repository, each entry of `value` names. */
 function namesOf(value: unknown): string[] {
-  const entries = value instanceof Map
-    ? [...value.keys()]
-    : value as (string | { issue: string } | { repo: string; pipeline: number })[]
-  return entries.map((entry) =>
-    typeof entry === `string` ? entry : `pipeline` in entry ? entry.repo : entry.issue
-  )
+  const entries = value instanceof Map ? [...value.keys()] : value as (string | { repo: string })[]
+  return entries.map((entry) => typeof entry === `string` ? entry : entry.repo)
 }
 
 Deno.test(`every old-queue field drops a live project's entries and keeps a shadow one's`, () => {

@@ -182,8 +182,6 @@ type OldQueueField = Exclude<keyof Inputs, typeof NOT_OLD_QUEUE[number]>
 /** Whether `ref` (`owner/repo#n`) belongs to a project in shadow mode. */
 const shadow = (live: ReadonlySet<string>) => (ref: string) => !live.has(projectOf(ref))
 const issues = (refs: string[], live: ReadonlySet<string>) => refs.filter(shadow(live))
-const rowsOf = <T extends { issue: string }>(list: T[], live: ReadonlySet<string>) =>
-  list.filter((row) => shadow(live)(row.issue))
 
 /**
  * How each old-queue field drops a live project's entries. Every field of {@link Inputs} is either
@@ -202,7 +200,7 @@ const DROP_LIVE: {
   mergeAfter: issues,
   mergeStopped: issues,
   held: (held, live) => new Map([...held].filter(([issue]) => shadow(live)(issue))),
-  pendingMerges: rowsOf,
+  pendingMerges: issues,
   redMains: shadowMains,
 }
 

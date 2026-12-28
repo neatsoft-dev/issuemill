@@ -94,64 +94,78 @@ const redRows = async (sql: postgres.Sql) =>
   (await held(sql)).filter(([kind]) => RED_MAIN_KINDS.includes(kind as DecisionKind))
 
 const redKinds = async (sql: postgres.Sql) => (await redRows(sql)).map(([kind]) => kind)
-const heldItems = async (sql: postgres.Sql) =>
-  (await redRows(sql)).filter(([kind]) => kind === HOLD).map(([, ref]) => ref)
 const streaks = (sql: postgres.Sql) =>
   sql`SELECT repo, pipeline, issue FROM tick_red_mains ORDER BY repo`
 const RED = `main of ${SHOP} is red (pipeline 7)`
-const HOLD = DecisionKind.WouldHoldMerge
 const FILE = DecisionKind.WouldFileFix
 const ALERT = DecisionKind.WouldAlert
 const RELEASE = DecisionKind.WouldRelease
 
-Deno.test(`a red main holds an item with a pending merge there, not one in a green repository`, async () => {
+Deno.test(`a red main records its streak while pending merges keep only their ordinary skips`, async () => {
   await withSchema(async (sql) => {
     await ready(sql)
     await redMain(sql, SHOP, 7)
     await pendingMerge(sql, `${SHOP}#1`, `${SHOP}#11`)
     await pendingMerge(sql, `${SHOP}#2`, `acme/seed#12`)
-    await tick(deps(sql, github(P1(1), P1(2))))
+    const pass = await tick(deps(sql, github(P1(1), P1(2))))
+    expect(pass?.toMerge).toEqual([])
+    expect(pass?.decisions.map(({ kind }) => kind)).toEqual([
+      FILE,
+      ALERT,
+      DecisionKind.Skipped,
+      DecisionKind.Skipped,
+      DecisionKind.Stopped,
+    ])
+    expect((await sql`SELECT counts FROM tick_passes`)[0].counts).toEqual({
+      2: 2,
+      5: 1,
+      9: 1,
+      10: 1,
+    })
     expect(await redRows(sql)).toEqual([
       [FILE, null, `would file a fix issue: ${RED}`],
       [ALERT, null, `would alert: ${RED}`],
-      [HOLD, `${SHOP}#1`, `held merge of ${SHOP}#11: ${RED}`],
     ])
-    // The hold is an extra row: the item keeps the skip the old tick's merge gives it.
     expect(await held(sql)).toContainEqual([DecisionKind.Skipped, `${SHOP}#1`, MERGING])
+    expect(await held(sql)).toContainEqual([DecisionKind.Skipped, `${SHOP}#2`, MERGING])
   })
 })
 
-Deno.test(`only queued and waiting items with readable merges are held`, async () => {
+Deno.test(`an unreadable pending merge still takes precedence over an unfinished release`, async () => {
   await withSchema(async (sql) => {
     await ready(sql)
     await redMain(sql, SHOP, 7)
     await pendingMerge(sql, `${SHOP}#1`, `${SHOP}#11`, `waiting`)
     await pendingMerge(sql, `${SHOP}#2`, `${SHOP}#12`, `done`)
     await oldItem(sql, `${SHOP}#3`, { merges: { pr: `${SHOP}#13` } })
-    await tick(deps(sql, github()))
-    expect(await heldItems(sql)).toEqual([`${SHOP}#1`])
+    await release(sql, { issue: `${SHOP}#3`, stage: `queued` })
+    await tick(deps(sql, github(P1(1), P1(3))))
+    expect(await redKinds(sql)).toEqual([FILE, ALERT])
+    expect(await held(sql)).toContainEqual([DecisionKind.Skipped, `${SHOP}#3`, MERGING])
   })
 })
 
-Deno.test(`the item whose issue is the streak's fix issue is not held`, async () => {
+Deno.test(`a pending merge still skips the fix issue and its sibling`, async () => {
   await withSchema(async (sql) => {
     await ready(sql)
     await redMain(sql, SHOP, 7, `${SHOP}#1`)
     await pendingMerge(sql, `${SHOP}#1`, `${SHOP}#11`)
     await pendingMerge(sql, `${SHOP}#2`, `${SHOP}#12`)
     await tick(deps(sql, github(P1(1), P1(2))))
-    expect(await heldItems(sql)).toEqual([`${SHOP}#2`])
+    expect(await redKinds(sql)).toEqual([FILE, ALERT])
+    expect(await held(sql)).toContainEqual([DecisionKind.Skipped, `${SHOP}#1`, MERGING])
+    expect(await held(sql)).toContainEqual([DecisionKind.Skipped, `${SHOP}#2`, MERGING])
   })
 })
 
-Deno.test(`two passes on one streak record one fix and one alert decision and two holds`, async () => {
+Deno.test(`two passes on one streak record one fix and one alert decision`, async () => {
   await withSchema(async (sql) => {
     await ready(sql)
     await redMain(sql, SHOP, 7)
     await pendingMerge(sql, `${SHOP}#1`, `${SHOP}#11`)
     await tick(deps(sql, github(P1(1))))
     await tick(deps(sql, github(P1(1))))
-    expect(await redKinds(sql)).toEqual([FILE, ALERT, HOLD, HOLD])
+    expect(await redKinds(sql)).toEqual([FILE, ALERT])
   })
 })
 
@@ -230,7 +244,7 @@ Deno.test(`a paused pass records no red-main row and leaves tick_red_mains untou
   })
 })
 
-Deno.test(`a pass stopped by the ceiling still records the hold`, async () => {
+Deno.test(`a ceiling stop still records the streak and explains the unreached shadow item`, async () => {
   const stops: [string, (sql: postgres.Sql) => Promise<unknown>][] = [
     [`a lead run is active`, async (sql) => {
       await meta(sql, `max_leads`, `1`)
@@ -241,15 +255,17 @@ Deno.test(`a pass stopped by the ceiling still records the hold`, async () => {
     await withSchema(async (sql) => {
       await ready(sql)
       await arrange(sql)
+      await leftRow(sql, `${SHOP}#1`)
       await redMain(sql, SHOP, 7)
       await pendingMerge(sql, `${SHOP}#1`, `${SHOP}#11`)
       await tick(deps(sql, github(P1(1))))
       expect(await held(sql)).toEqual([
         [FILE, null, `would file a fix issue: ${RED}`],
         [ALERT, null, `would alert: ${RED}`],
-        [HOLD, `${SHOP}#1`, `held merge of ${SHOP}#11: ${RED}`],
         [DecisionKind.Stopped, null, reason],
       ])
+      expect((await sql`SELECT skip_reason FROM queue_items WHERE issue = ${`${SHOP}#1`}`)[0])
+        .toEqual({ skip_reason: reason })
     })
   }
 })
@@ -261,7 +277,8 @@ Deno.test(`a streak seeded by the migration records no fix or alert decision`, a
     await ready(sql)
     await pendingMerge(sql, `${SHOP}#1`, `${SHOP}#11`)
     await tick(deps(sql, github(P1(1))))
-    expect(await redKinds(sql)).toEqual([HOLD])
+    expect(await redKinds(sql)).toEqual([])
+    expect(await held(sql)).toContainEqual([DecisionKind.Skipped, `${SHOP}#1`, MERGING])
   }, migrationNames().filter((name) => name < RED_MAINS_MIGRATION))
 })
 
@@ -738,6 +755,7 @@ Deno.test(`the inputs carry handoff texts, merge flags and waiting merges of que
     expect(inputs.mergeAfter).toEqual([`${SHOP}#1`, `${SHOP}#3`])
     expect(inputs.mergeStopped).toEqual([`${SHOP}#2`, `${SHOP}#3`])
     expect(inputs.waitingMerges).toEqual([`${SHOP}#2`])
+    expect(inputs.pendingMerges).toEqual([`${SHOP}#2`, `${SHOP}#5`])
   })
 })
 

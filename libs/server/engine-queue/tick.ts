@@ -127,14 +127,7 @@ import {
   UNBLOCK,
   WATCHING,
 } from "./queue.ts"
-import {
-  heldMerges,
-  liveMains,
-  type RedMain,
-  shadowMains,
-  shadowStep,
-  type StreakStep,
-} from "./red-main.ts"
+import { liveMains, type RedMain, shadowStep, type StreakStep } from "./red-main.ts"
 import { neededPipelines, repoOf, startDateHold } from "./refs.ts"
 import { scheduledItems } from "./rank.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
@@ -372,8 +365,7 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * each gate-passed PR it found is a `would_start` row (or `skipped` while a run holds its item)
  * that takes no lead slot. Then the red mains of the shadow repositories (`red-main.ts`), also
  * before the stops and skipped entirely while the pass is paused (by the own pause with a live
- * project, else by the old engine's): a `would_hold_merge` row per
- * held item, and a `would_file_fix` and a `would_alert` row per new streak.
+ * project, else by the old engine's): a `would_file_fix` and a `would_alert` row per new streak.
  * Then a project that just went live has its
  * old queue holds carried into the new queue (`carry-over.ts`); no live project's old hold is read.
  * Carried holds and landings change the pass's rows at once and are written in its save step; a row
@@ -555,10 +547,7 @@ async function startReads(
     const changed = new Set([...remove, ...write.map((main) => main.repo)])
     streaks = [...streaks.filter((main) => !changed.has(main.repo)), ...write]
     records.reds = { write, remove }
-    decisions.push(
-      ...red,
-      ...heldMerges(inputs.pendingMerges, shadowMains(inputs.redMains, live)),
-    )
+    decisions.push(...red)
   }
   const rows: Rows = {
     items: new Map((await readItems(tx, now)).map((item) => [item.issue, item])),
@@ -1182,7 +1171,7 @@ async function pass(
   const merging = new Set(inputs.merging)
   const waitingMerges = new Set(inputs.waitingMerges)
   const releasing = new Set(inputs.releasing)
-  const withMerges = new Set(inputs.pendingMerges.map(({ issue }) => issue))
+  const withMerges = new Set(inputs.pendingMerges)
   const loadHeld = state.held
   const checks = new Map<string, boolean>()
   const mains = new Map<string, string | null>()

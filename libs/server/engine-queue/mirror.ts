@@ -18,7 +18,7 @@ import { ENDED_RUNS, type EndedRun } from "./holds.ts"
 import { type LoadLimits, PRESSURE_KEY, pressureLimitOf } from "./load-hold.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { ParkedEventKind } from "./queue.ts"
-import type { PendingMerge, RedMain } from "./red-main.ts"
+import type { RedMain } from "./red-main.ts"
 import { ISSUE_REF } from "./refs.ts"
 import type { Ranking } from "./rank.ts"
 
@@ -223,8 +223,8 @@ export interface Inputs {
   mergeStopped: string[]
   /** The mains the old engine last read as red (`engine_red_mains`). */
   redMains: RedMain[]
-  /** The queued and waiting issues with `engine_queue.merges` set, with the stored value. */
-  pendingMerges: PendingMerge[]
+  /** The queued and waiting issues with `engine_queue.merges` set. */
+  pendingMerges: string[]
   /**
    * The projects' standings and the priority policy, which order a pass's queued items across
    * projects (`rank.ts`). Only a pass with a live project reads them (`ownInputs`); a pass
@@ -448,8 +448,8 @@ export async function readInputs(
      WHERE status IN ('queued', 'waiting') AND (merge_after OR merge_stopped) ORDER BY issue`
   const redMains = await tx<RedMain[]>`
     SELECT repo, pipeline, issue FROM engine_red_mains ORDER BY repo`
-  const pendingMerges = await tx<PendingMerge[]>`
-    SELECT issue, merges FROM engine_queue
+  const pendingMerges = await tx<{ issue: string }[]>`
+    SELECT issue FROM engine_queue
      WHERE status IN ('queued', 'waiting') AND merges IS NOT NULL ORDER BY issue`
   // About 1,200 runs on the mirror in 2026-11 read in 3 ms, so every issue's are read.
   const ended = await tx<(EndedRun & { issue: string })[]>`
@@ -491,6 +491,6 @@ export async function readInputs(
     mergeAfter: mergeRuns.filter((row) => row.after).map((row) => row.issue),
     mergeStopped: mergeRuns.filter((row) => row.stopped).map((row) => row.issue),
     redMains: redMains.map((row) => ({ ...row })),
-    pendingMerges: pendingMerges.map((row) => ({ ...row })),
+    pendingMerges: pendingMerges.map((row) => row.issue),
   }
 }

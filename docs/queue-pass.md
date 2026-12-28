@@ -21,7 +21,8 @@ name of each registered project listed under no PR (`gh api repos/<repo> --jq .f
 PR of a repository a project was renamed to is found under the project's name, its item too, and
 keeps the new name as `listedAs`. When two registered projects were renamed to the same repository,
 the PR is found under the one off shadow mode, else the first by name, so merge on green merges it
-and does not only say what it would do. GitHub answers later reads under the old name, and `gh pr merge`
+and does not only say what it would do. GitHub answers later reads under the old name, and
+`gh pr merge`
 finds the PR through it, but it lists closing issues and other PRs' closing issues under the new
 name, and a run stored its PR under the name `gh pr create` printed: merge on green maps each such
 ref to the old name (`underRepo` in `refs.ts`) before comparing it, as the queue build does with
@@ -36,7 +37,8 @@ wait after a failed pass or a pause. A tick that skipped the sweep or whose time
 newer sweep replaced leaves that sweep's ten-minute interval intact.
 
 Then, still before the lock, the owner's answers are posted on their issues
-([below](queue-answers.md#answers-posted-on-github)), and `needs-decision` comes off the issues of answered
+([below](queue-answers.md#answers-posted-on-github)),
+and `needs-decision` comes off the issues of answered
 decisions ([below](queue-answers.md#answered-decisions)) and of items a run recorded as done
 ([below](queue-review.md#recorded-evidence)).
 
@@ -48,7 +50,8 @@ transaction's, so the pass holds no transaction while it reads GitHub, Woodpecke
    ([below](queue-review.md#design-approval)).
 2. **Start writes**, one short transaction: expired claims are queued again and the owner's answers
    and recorded evidence are applied. They stay when the pass fails later, so an answer is applied
-   once and never lost with the pass. [Answered review questions](queue-review.md#answered-review-questions) are
+   once and never lost with the pass.
+   [Answered review questions](queue-review.md#answered-review-questions) are
    applied here too.
 3. **Start reads**, one read-only `REPEATABLE READ` transaction, so everything the pass decides on
    comes from one moment, and a mirror pass is seen whole or not at all.
@@ -69,7 +72,8 @@ of the same pass stamps. Every writer of a queue row moves its `updated_at`, the
 the rescue's lease extension included, so the check sees each change, with two exceptions. The
 reason a reopened design gets (`reopenRefused`, `design-approval.ts`) keeps `updated_at`, so that a
 blocked row keeps its `blocked_at`, the key the owner's answer joins on
-([Marked done](queue-review.md#marked-done)); it runs under the lock and before the pass reads a row, so no pass
+([Marked done](queue-review.md#marked-done)); it runs under the lock
+and before the pass reads a row, so no pass
 overlaps it. The skip reasons of the save step keep
 it too, and are checked the same way: a row changed during the pass keeps its last reason, and every
 other row gets its new one. The pass never inserts again a row another process deleted, and an item
@@ -105,15 +109,18 @@ Any other database error still fails the whole pass, which starts nothing.
 
 1. **The gate-passed PRs**, before the stops, as the old engine adopts them at any limit. A PR
    head adopted before is left alone. One whose item a running run works on is `skipped`
-   (`gate-sweep left <pr>: a run holds <item>`) and not recorded, so the next sweep tries it again. Any other is
+   (`gate-sweep left <pr>: a run holds <item>`) and not recorded,
+   so the next sweep tries it again. Any other is
    a `would_start` row at rank 0 whose reason starts with `gate-sweep:`, recorded in
    `gate_adoptions`. These rows take no lead slot and change no queue item. The dispatcher merges
-   the PR of a live project ([merge on green](queue-merge.md#merge-on-green)); the old engine merges the others
+   the PR of a live project ([merge on green](queue-merge.md#merge-on-green));
+   the old engine merges the others
    in code once their checks pass.
 
    **The red mains** come next, also before the stops, because the old engine's `mergeReady` runs
    before them too. This step covers the repositories in shadow mode only: a live project's red
-   main is the dispatcher's ([a red main of a live project](queue-main.md#a-red-main-of-a-live-project)), so
+   main is the dispatcher's
+   ([a red main of a live project](queue-main.md#a-red-main-of-a-live-project)), so
    its mirrored row is ignored and its `tick_red_mains` row is never rewritten or deleted here.
    While the pass is paused (by the own pause with a live project, else by the old engine's) this
    step does nothing at all: no row, and `tick_red_mains` stays as it is. Otherwise it compares the
@@ -124,11 +131,9 @@ Any other database error still fails the whole pass, which starts nothing.
    fix issue appearing on a recorded streak is stored with no row. The row's `since`, when the
    streak began, moves only with a new pipeline: a new fix issue on the same pipeline keeps it, as
    main stayed red. A recorded repository the mirror no longer shows went green: its row is deleted
-   and one `would_release` row records when the streak ended, and with it the hold. Then each
-   `queued` or `waiting` item of the old queue with pending merges gets one `would_hold_merge` row
-   when a PR of it is in a red repository, unless the item is that repository's fix issue. The row
-   is extra: the item keeps its own decision below. Merges that are no list, and entries without a
-   string `pr`, count as no PR.
+   and one `would_release` row records when the streak ended. Older passes can also show
+   `would_hold_merge`. The tick now reads only which queued or waiting issues have pending
+   merges. They keep their ordinary queue decision even when the merge details are unreadable.
 
    The tick uses unfinished mirrored releases to keep their issues out of the running order.
    Older passes can show `would_hold_release` and `would_release_step`. Their stage history in
@@ -137,14 +142,16 @@ Any other database error still fails the whole pass, which starts nothing.
    stops a whole pass. The first that holds is one `stopped` row, and the pass ends. No usage
    percentage stops a pass or holds a project. An account with no sign-in, a pause or a refusal
    still running holds only its projects, whose items record `its account is held: …`
-   ([Accounts](queue-dispatch.md#accounts)). A group whose projects spent its daily limit today holds only its
+   ([Accounts](queue-dispatch.md#accounts)). A group whose projects spent its daily limit today
+   holds only its
    projects, which record `its group is held: …` ([A group's daily
    limit](engine-budget.md#a-groups-daily-limit)).
 
    **The load hold** comes next and does not end the pass. It holds when the host's CPU pressure
    (`some avg60` in `/proc/pressure/cpu`, Docker's CI jobs included) is above the CPU limit (default
    40, 0 for off; an invalid limit reads as the default). A pass with a live project reads the limit
-   from `engine_load_limits` once a row is there ([Set the CPU limit](queue-limits.md#set-the-cpu-limit)). A
+   from `engine_load_limits` once a row is there
+   ([Set the CPU limit](queue-limits.md#set-the-cpu-limit)). A
    pressure that cannot be read never holds. It holds new work only: a held pass starts no planning
    run and skips every queued item as `held: <why>`, except repairs and finishing runs, which start
    as in any other pass:
@@ -162,10 +169,12 @@ Any other database error still fails the whole pass, which starts nothing.
    step 4 ends it first. Each held pass adds a row to `tick_load_holds`.
 
    The CI backlog holds nothing. A pass that nothing held or stopped reads it once from Woodpecker's
-   queue (`/api/queue/info`) and records it ([What a pass writes](queue-waits.md#what-a-pass-writes)).
+   queue (`/api/queue/info`) and records it
+   ([What a pass writes](queue-waits.md#what-a-pass-writes)).
 
    **The focus** is the list of repositories a pass reads and plans: every registered project with a
-   lead limit above 0, in the priorities' order ([Set the priorities](queue-limits.md#set-the-priorities)). It
+   lead limit above 0, in the priorities' order
+   ([Set the priorities](queue-limits.md#set-the-priorities)). It
    gives no project a place before another; [the ranking](queue-limits.md#the-ranking) does that.
 
    `engine:tick` and `engine:dispatch` read the CPU pressure through `/usr/bin/cat`, with a 2-second
@@ -201,14 +210,16 @@ Any other database error still fails the whole pass, which starts nothing.
    removed waits for the next plan.
 
    If a focus or tooling repository cannot be read, the pass logs `gh could not read <owner>/<repo>`
-   and counts one skip for its project. Only shadow projects save that decision. Unread items sit out
+   and counts one skip for its project. Only shadow projects save that decision.
+   Unread items sit out
    planning, wakes and starts, but the pass still follows their stored waits so readable blockers
    keep their place and handoff. A repository also used for tooling is read only once.
    If every focus read fails, the pass fails with the first error.
 
    Before planning,
    a live project's items whose stored merges landed leave merging ([Merges that
-   landed](queue-releases.md#merges-that-landed)). Next, the pass reads the state (and an issue's labels) of every issue a waiting item waits on, then of the other
+   landed](queue-releases.md#merges-that-landed)). Next, the pass reads the state
+   (and an issue's labels) of every issue a waiting item waits on, then of the other
    issue of each open `related` link in `issue_links` (the one recorded longest ago first), in one
    GraphQL call per 100 issues (one call after another, the blockers first by the lowest ranks; a
    call that fails adds one line and its issues count as open until a later tick) and records it
@@ -216,10 +227,12 @@ Any other database error still fails the whole pass, which starts nothing.
    item's own, so the report and the run page read it with no GitHub
    call of their own. A link that already says the same is not written, except that an open
    `related` one takes the pass's time once its own is 10 minutes old, which keeps the oldest-first
-   turns going. Then each waiting or blocked item whose own issue is closed is dropped as `closed`, with
+   turns going. Then each waiting or blocked item whose own issue is closed is dropped
+   as `closed`, with
    what it waited on and its handoff: the owner's open issues of its repository were just read
    (fewer than 1,000, so the list is whole) and do not hold it, no parked run stored merges for
-   it, and GitHub, asked for that one issue, answers it closed or gone. An issue moved to another repository is
+   it, and GitHub, asked for that one issue, answers it closed or gone.
+   An issue moved to another repository is
    missing from the old list but still open through GitHub's redirect, so its item stays `waiting`
    (`kept <issue>: its issue is open elsewhere (moved)`); a failed read keeps it until the next
    tick. Without
@@ -227,7 +240,8 @@ Any other database error still fails the whole pass, which starts nothing.
    waiting item whose issue
    the owner changed on
    GitHub after its row, every one of whose blockers that call found closed, one of whose JSR
-   refs is met, or whose start date arrived (see [Condition wakes](queue-waits.md#condition-wakes)) is
+   refs is met, or whose start date arrived
+   (see [Condition wakes](queue-waits.md#condition-wakes)) is
    queued again. The owner's changes are an edit of the body or title, a label added or removed, a
    removed "blocked by" link, and a comment or an edit of a comment. Nobody else's change counts,
    nor does a mention or a cross-reference. While an item waits on a JSR version that is not
@@ -239,16 +253,21 @@ Any other database error still fails the whole pass, which starts nothing.
    output, and the next tick reads again. When the call that reads the blockers
    fails, the pass logs one line, records nothing and queues no item again for its blockers.
    Then every waiting row meets the one rule of
-   [What a waiting issue waits for](queue-waits.md#what-a-waiting-issue-waits-for), which queues it again once
+   [What a waiting issue waits for](queue-waits.md#what-a-waiting-issue-waits-for),
+   which queues it again once
    nothing it waits on moves. In the repositories the pass works on, that rule also queues the rows
-   whose blockers are all closed, since it first reads what else blocks them. A new plan never moves a queued item with
+   whose blockers are all closed, since it first reads what else blocks them.
+   A new plan never moves a queued item with
    a merge to finish to `waiting`, and does not drop one with `merge_after` or with merges a parked
    run stored that it no longer lists;
-   `merge_stopped` alone does not keep an unplanned item. An `in-progress` issue is no candidate unless its claim is stale (no
+   `merge_stopped` alone does not keep an unplanned item. An `in-progress` issue is no candidate
+   unless its claim is stale (no
    new label, no commit on an open pull request of its repository that works on it, and no commit
    on an open pull request the repository's owner opened that references it from any repository
-   (a commit dated in the future does not count), for 24 hours; no claim comment by the repository's owner, with "working on it" or a
-   session or run id, for 48 hours; and no running run works on it), the old engine's queue claimed it, or its item in the new queue names a run. The plan is
+   (a commit dated in the future does not count), for 24 hours; no claim comment
+   by the repository's owner, with "working on it" or a
+   session or run id, for 48 hours; and no running run works on it),
+   the old engine's queue claimed it, or its item in the new queue names a run. The plan is
    the old engine's (`p1-critical`, `p1-tooling`, `p2-high` tooling fixes, the due-first
    milestone, else the backlog, in the planning run's order; the backlog's `p4-low` and then
    `p5-someday` issues stay behind the rest whatever that order says). A tooling repository's issues
@@ -261,9 +280,11 @@ Any other database error still fails the whole pass, which starts nothing.
    (`libs/server/engine-runs/lifecycle.ts`). A `p1-tooling` issue of the planned
    milestone keeps its place but takes the source `milestone:<title>`. The plan moves past a
    milestone whose open issues are all settled: waiting or claimed in this queue, claimed in the
-   old one or worked on by a running run, or `blocked` or `done` in the old queue. New issues are queued,
+   old one or worked on by a running run, or `blocked` or `done` in the old queue.
+   New issues are queued,
    items the plan no longer holds are dropped (an item that continues an
-   [unfinished pull request](queue-pulls.md#unfinished-pull-requests) stays, and so does one its repository's list
+   [unfinished pull request](queue-pulls.md#unfinished-pull-requests) stays,
+   and so does one its repository's list
    does not hold while that list is full at 1,000 and so may be cut), waiting items stay waiting.
    Then each planned item
    GitHub shows "blocked by" an open issue waits on it, whatever its project's room. The replan
@@ -299,9 +320,11 @@ Any other database error still fails the whole pass, which starts nothing.
    lead slot is `skipped`; else `would_plan`, or `plan` on a live project, which takes a slot.
 7. **Each item already `waiting`** gets one `skipped` row before the walk below, which says since
    which day it waits, and for what: `it has waited since 2026-12-27 for acme/shop#9 (queued)`
-   ([What a waiting issue waits for](queue-waits.md#what-a-waiting-issue-waits-for)). It takes no slot and counts
+   ([What a waiting issue waits for](queue-waits.md#what-a-waiting-issue-waits-for)).
+   It takes no slot and counts
    in no total, so the pass ends as it would without the row. A live project's is no row, but its
-   `queue_items.skip_reason` ([what a pass writes](queue-waits.md#what-a-pass-writes)). A lead run that ends
+   `queue_items.skip_reason` ([what a pass writes](queue-waits.md#what-a-pass-writes)).
+   A lead run that ends
    `waiting` with no wait says so in the row's `reason`, before the run's summary.
    **Each queued item**, by rank (on a pass with a live project, in the order of
    [the ranking](queue-limits.md#the-ranking)), then gets one row. Inside a project, each
@@ -324,7 +347,8 @@ Any other database error still fails the whole pass, which starts nothing.
      pipeline (the old row's watch in a project in shadow mode, the new row's in a live one) and no
      watch settled in this pass (reason `the tick watches its pipeline until it settles`);
    - `skipped`, next, before any slot or the ceiling, in a project in shadow mode
-     ([A live project owns its queue](queue-inputs.md#a-live-project-owns-its-queue)): its old queue row is `done`, `blocked` or
+     ([A live project owns its queue](queue-inputs.md#a-live-project-owns-its-queue)):
+     its old queue row is `done`, `blocked` or
      `waiting`, which the reason names (`the old queue holds it done`), so it takes no slot. The
      old tick starts only `queued` items, but first queues a `waiting` one again when its issue
      changed after the row's `updated_at`, an issue in its `waits_on` is closed, a JSR version in it
@@ -360,19 +384,22 @@ Any other database error still fails the whole pass, which starts nothing.
      (`Needs pipelines: 20 green pull_request_metadata in spy4x/seed after 2231`, after an
      optional quote, list marker or bold mark, outside fenced code; a lowercase event, a count of
      1 to 200). Its reason and `waits_on` list the unmet pipelines holds, and a met hold wakes it
-     ([Condition wakes](queue-waits.md#condition-wakes)). A run that ends `waiting` stores only issues and JSR
+     ([Condition wakes](queue-waits.md#condition-wakes)). A run that ends `waiting`
+     stores only issues and JSR
      refs, so the check reads the body again when the item comes back;
    - `waiting`: it is blocked by open issues (GitHub's "blocked by" and its "Needs first" and
      blocker lines), listed in `waits_on`. "Needs first:" counts only at a line's start or after a
      full stop, `!` or `?`, so a sentence that quotes it names no blocker. A pull request counts
      only when such a line names it; one its texts merely mention holds nothing. Of these, only the
-     ones that hold it by [What a waiting issue waits for](queue-waits.md#what-a-waiting-issue-waits-for) count,
+     ones that hold it by
+     [What a waiting issue waits for](queue-waits.md#what-a-waiting-issue-waits-for) count,
      and an issue the next pass would queue as an unblock item. Its reason is `blocked by <refs>`.
      One GitHub does not answer for skips the item (reason `gh could not read <ref>`). An item with
      a merge to finish skips this check and the two above: its gate passed with those issues open;
    - `skipped`, for a run after a merge: `main` of the issue's repository, or of a repository of
      the merged PRs in the handoff's last `## After the merge` section, is not green or cannot be
-     read (["Merges that landed"](queue-releases.md#merges-that-landed)), so it takes no slot. Each repository's
+     read (["Merges that landed"](queue-releases.md#merges-that-landed)), so it takes no slot.
+     Each repository's
      `main` is read at most once per pass;
    - `skipped`, after the blockers: a pull request its handoff names (`owner/repo#n` or a GitHub
      URL) still has checks running (reason `checks still running on <urls>`), so it takes no slot.
@@ -385,8 +412,10 @@ Any other database error still fails the whole pass, which starts nothing.
    - `skipped`, for new work on a live project (no handoff, no merge to finish): an agent removed
      `manual` or `needs-decision` and the owner has not commented since (reason ``an agent removed
      `manual` on <time>; held until the owner comments``, `owner-held.ts`). The owner and agents
-     share the account `ENGINE_OWNER`, so the newest removal of either label counts as an agent's when a
-     `ENGINE_OWNER` comment starting `<!-- agent -->` came within 10 minutes of it; the owner's click
+     share the account `ENGINE_OWNER`, so the newest removal of either label
+     counts as an agent's when a
+     `ENGINE_OWNER` comment starting `<!-- agent -->` came within 10 minutes of it;
+     the owner's click
      leaves no such comment and frees the issue at once. A later `ENGINE_OWNER` comment without the
      marker frees it too, and so does the owner's answer from the panel, which the engine posts
      behind `<!-- agent -->` with `<!-- owner-answer <id> -->` before it removes

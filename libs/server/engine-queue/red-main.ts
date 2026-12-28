@@ -1,13 +1,10 @@
 /**
- * What a red main means to the shadow tick (docs/queue-main.md), ported from the old engine's
- * `src/red-main.ts`: the merges it would hold, and the fix issue and alert it would send once per
- * red streak. Pure: the tick reads the mirror and writes the rows, and nothing here files or sends.
+ * The shadow tick records one fix issue and one alert per red streak (docs/queue-main.md).
+ * The tick reads the mirror and writes the rows. Nothing here files or sends.
  *
  * @module
  */
-import { type } from "arktype"
 import { type Decision, DecisionKind } from "./queue.ts"
-import { projectOf } from "./refs.ts"
 
 /** One red main: as the mirror holds it, or as the tick recorded it in `tick_red_mains`. */
 export interface RedMain {
@@ -19,13 +16,6 @@ export interface RedMain {
   issue: string | null
 }
 
-/** A queued or waiting item of the old engine with merges pending. */
-export interface PendingMerge {
-  issue: string
-  /** `engine_queue.merges`, as the old engine stored it: untrusted. */
-  merges: unknown
-}
-
 /** What {@link streakStep} answers. */
 export interface StreakStep {
   decisions: Decision[]
@@ -35,54 +25,9 @@ export interface StreakStep {
   remove: string[]
 }
 
-const Merge = type({ pr: `string` })
-
-/** The PRs of `merges`: anything that is no list, and any entry without a string `pr`, gives none. */
-export function pendingPrs(merges: unknown): string[] {
-  if (!Array.isArray(merges)) return []
-  return merges.flatMap((entry) => {
-    const merge = Merge(entry)
-    return merge instanceof type.errors ? [] : [merge.pr]
-  })
-}
-
 /** What every red-main reason says about `main`, its fix issue last when it has one. */
 const redReason = ({ repo, pipeline, issue }: RedMain) =>
   `main of ${repo} is red (pipeline ${pipeline})${issue ? `; fix issue ${issue}` : ``}`
-
-/**
- * The hold on the item `issue` whose pending merges are `prs`, or `null`: the old `heldBy`. The
- * first PR in a red repository holds it, unless that repository's fix issue is this item, so the
- * fix can land. A red repository with no fix issue yet exempts nobody.
- */
-export function heldMerge(
-  issue: string,
-  prs: readonly string[],
-  red: ReadonlyMap<string, RedMain>,
-): Decision | null {
-  for (const pr of prs) {
-    const main = red.get(pr.split(`#`)[0])
-    if (!main || main.issue === issue) continue
-    return {
-      kind: DecisionKind.WouldHoldMerge,
-      reason: `held merge of ${pr}: ${redReason(main)}`,
-      project: projectOf(issue),
-      issue,
-      rank: null,
-      waitsOn: [],
-    }
-  }
-  return null
-}
-
-/** The hold rows of `pending` while `mirrored` mains are red: at most one per item. */
-export function heldMerges(
-  pending: readonly PendingMerge[],
-  mirrored: readonly RedMain[],
-): Decision[] {
-  const red = new Map(mirrored.map((main) => [main.repo, main]))
-  return pending.flatMap(({ issue, merges }) => heldMerge(issue, pendingPrs(merges), red) ?? [])
-}
 
 /**
  * Whether `main` opens a streak the tick has not decided, given its `recorded` row. A different
