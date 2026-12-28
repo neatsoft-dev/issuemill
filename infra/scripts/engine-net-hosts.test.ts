@@ -10,6 +10,45 @@ const accounts = (url: string) =>
 /** A read of the account tokens file that fails the test if it is made. */
 const unread = () => Promise.reject(new Error(`the account tokens file was read`))
 
+const key = `Ab`.repeat(32)
+
+Deno.test(`--dispatch adds only Slack HTTPS for a valid trimmed key`, async () => {
+  expect(await readNetHosts(env({ SLACK_TOKEN_KEY: ` ${key} ` }), unread, [`--dispatch`]))
+    .toBe(`,slack.com:443`)
+})
+
+Deno.test(`--dispatch keeps one shared account and CI host alongside Slack`, async () => {
+  const read = () => Promise.resolve(accounts(`https://example.org/ntfy`))
+  const settings = env({ ENGINE_WOODPECKER_URL: `https://example.org`, SLACK_TOKEN_KEY: key })
+  expect(await readNetHosts(settings, read, [`--dispatch`])).toBe(`,example.org,slack.com:443`)
+})
+
+for (
+  const [kind, vars] of [
+    [`missing`, {}],
+    [`blank`, { SLACK_TOKEN_KEY: ` ` }],
+    [`short`, { SLACK_TOKEN_KEY: key.slice(1) }],
+    [`non-hex`, { SLACK_TOKEN_KEY: `z${key.slice(1)}` }],
+  ] as const
+) {
+  Deno.test(`--dispatch adds no host for a ${kind} key`, async () => {
+    expect(await readNetHosts(env(vars), unread, [`--dispatch`])).toBe(``)
+  })
+}
+
+Deno.test(`without --dispatch the helper never reads the Slack key`, async () => {
+  const reads: string[] = []
+  const settings = {
+    get(name: string) {
+      reads.push(name)
+      return name === `SLACK_TOKEN_KEY` ? key : undefined
+    },
+  }
+  expect(await readNetHosts(settings, unread)).toBe(``)
+  expect(woodpeckerNet(settings)).toBe(``)
+  expect(reads).not.toContain(`SLACK_TOKEN_KEY`)
+})
+
 Deno.test(`the ntfy and Woodpecker hosts are appended, each with its port`, () => {
   expect(netHosts(
     env({

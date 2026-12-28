@@ -145,8 +145,9 @@ and nothing else; `git` pushes a dead run's unpushed work ([Claims](#claims)) an
 which `deno` refreshes the lock for and `timeout` bounds. Beyond Postgres its own code reads only
 the account tokens file, the lead brief, the runs folder `~/.local/state/issuemill/runs` (a
 dead run's event log) and the pins folder `~/.local/state/issuemill/pins`, writes only those
-two folders, and reaches only Postgres, the ntfy server, `jsr.io` and the host of
-`ENGINE_WOODPECKER_URL` (`engine-net-hosts.ts`); the commands it runs are not held
+two folders, and reaches only Postgres, the ntfy server, `jsr.io`, the host of
+`ENGINE_WOODPECKER_URL` and, with a valid `SLACK_TOKEN_KEY`, `slack.com:443`
+(`engine-net-hosts.ts`). The commands it runs are not held
 to that. `cat` reads the CPU pressure file. `ENGINE_RUNS_DIR` does not widen that grant, so a dispatcher with another
 runs folder fails its starts. The Woodpecker token goes only to `ENGINE_WOODPECKER_URL`. SIGTERM or
 SIGINT ends the pass before its next phase: the phase in hand finishes, and a stopped tick keeps

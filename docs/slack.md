@@ -4,7 +4,7 @@ A Slack workspace installs Issuemill's Slack app, so that later steps can post t
 ([#290](https://github.com/spy4x/issuemill/issues/290)). This page covers what exists now:
 connecting a workspace from the profile, picking its channel, the stored install and its removal.
 The [engine sender](engine-pushes.md) can mirror live pushes to supplied Slack channels. The host
-does not yet connect it to installed workspaces ([#2527](https://github.com/spy4x/issuemill/issues/2527)).
+does not yet connect it to installed workspaces ([#2695](https://github.com/spy4x/issuemill/issues/2695)).
 Answers from Slack are separate ([#1109](https://github.com/spy4x/issuemill/issues/1109)).
 
 ## Connect a workspace

@@ -84,8 +84,10 @@ for all 6 seconds, the ninth starts after 12 seconds. A lookup that takes nearly
 the total Slack wait to nearly 21 seconds.
 
 Either send can fail independently. Only ntfy counts toward daily limits, so retrying a notice
-after ntfy fails can repeat a Slack message. The host still sends only to ntfy until
-[#2527](https://github.com/spy4x/issuemill/issues/2527) connects the [Slack installs](slack.md).
+after ntfy fails can repeat a Slack message. Only the dispatcher adds `slack.com:443` to its
+network permission when `SLACK_TOKEN_KEY` contains 64 hex characters after trimming. The host
+still sends only to ntfy until [#2695](https://github.com/spy4x/issuemill/issues/2695) connects
+the [Slack installs](slack.md).
 
 ## Run pushes
 
