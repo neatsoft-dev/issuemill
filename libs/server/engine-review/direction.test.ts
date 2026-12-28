@@ -558,7 +558,8 @@ Deno.test(`external product repositories state the work only and report direct l
   await main([], d)
   const { brief } = calls.starts[0]
   expect(decodeURIComponent(brief)).not.toContain(`From the owner's direction`)
-  expect(brief).toContain(`For \`acme-labs/widgets\`, put the work immediately after the marker`)
+  expect(calls.starts[0].allow).toContain(`Bash(gh issue create --repo acme-labs/widgets *)`)
+  expect(brief).toContain(`"actor":"issuemill","trigger":"weekly"`)
   expect(brief).toContain(`State the work only.`)
   expect(brief).toContain(`link directly to each issue you filed`)
 })
@@ -569,7 +570,16 @@ Deno.test(`mixed reviews assign attribution by destination, including wildcards`
   })
   await main([], d)
   const { brief } = calls.starts[0]
-  expect(brief).toContain(`For \`Globex/*\`, put the work immediately after the marker`)
-  expect(brief).toContain(`Only for \`ACME/app\`, add \`From the owner's direction, 2026-12-07\``)
+  expect(calls.starts[0].allow).toContain(`Bash(gh issue create --repo Globex/* *)`)
+  expect(brief).toContain(
+    `<!-- agent -->\n<!-- issue-origin {"v":1,"provider":"anthropic","model":"opus","effort":"medium"`,
+  )
+  expect(brief).toContain(`"actor":"issuemill","trigger":"weekly"`)
+  const attribution = brief.split(`\n`).filter((line) =>
+    line.includes(`From the owner's direction, 2026-12-07`)
+  )
+  expect(attribution).toHaveLength(1)
+  expect(attribution[0]).toContain(`\`ACME/app\``)
+  expect(attribution[0]).not.toContain(`Globex/*`)
   expect(brief).not.toContain(`github.com/search`)
 })

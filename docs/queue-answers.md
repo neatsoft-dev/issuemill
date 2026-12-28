@@ -51,7 +51,8 @@ Right after the answers are posted, each live answer whose ask (in `asks`, else 
 no issue, is neither `outside` nor `injection` and carries a note that is not blank is filed once as
 an issue in `<owner>/<the ask's project>`, oldest first (`owner-notes.ts`), so an idea the owner
 typed on Now is not lost. The title is the question's first line without Markdown marks, at most 80
-characters (`The owner's note` when it is empty). The body is the old engine's: `<!-- agent -->`,
+characters (`The owner's note` when it is empty). The body starts with `<!-- agent -->` and a hidden
+`issue-origin` record. Next come
 the date of the answer, the picked option and the note quoted, the question, the context when there
 is one, and the marker `<!-- owner-note <answer id> -->`. The labels are `p2-high` and
 `enhancement`, created first when the repository lacks one; if GitHub still refuses a label, the

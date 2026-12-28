@@ -18,6 +18,7 @@
  */
 import { type } from "arktype"
 import type postgres from "postgres"
+import { issueHeader } from "./issue-origin.ts"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { install } from "@server/engine-settings/install.ts"
 import {
@@ -551,7 +552,7 @@ const sameChecks = (a: readonly FailedCheck[], b: readonly FailedCheck[]) =>
 /** The body of the fix issue of `red` in `repo`. */
 export function fixBody(repo: string, red: RedRead): string {
   const failed = red.failed.length > 0 ? red.failed.join(`, `) : `none named`
-  return `<!-- agent -->
+  return `${issueHeader(`checks`)}
 ## In short
 
 Checks failed on the default branch of ${repo}. See ${pipelineText(red)}.

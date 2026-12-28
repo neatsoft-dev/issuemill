@@ -71,7 +71,7 @@ Deno.test(`a note on an ask with no issue is filed with its labels, quoted and m
     `--title`,
     `Ship v2?`,
     `--body`,
-    `<!-- agent -->\n\nAsked for by the owner, 2026-11-19, on the run dashboard.\n\n> Add X\n\nThe question it answers:\n\n> Ship v2?\n> Or wait?\n\n${
+    `<!-- agent -->\n<!-- issue-origin {"v":1,"provider":"unknown","model":"unknown","effort":"unknown","actor":"issuemill","trigger":"owner-request","why":"The owner left a note on the dashboard."} -->\n\nAsked for by the owner, 2026-11-19, on the run dashboard.\n\n> Add X\n\nThe question it answers:\n\n> Ship v2?\n> Or wait?\n\n${
       noteMarker(ID)
     }\n`,
     `--label`,

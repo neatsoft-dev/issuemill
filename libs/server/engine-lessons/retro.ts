@@ -12,6 +12,7 @@ import { RunMode } from "@domain/engine"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { guard, readOwnPause } from "@server/engine-queue/+lib.ts"
+import { RETRO_AGENT } from "@server/engine-queue/issue-origin.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
 import { fillInstall, runProject } from "@server/engine-runs/harness.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/+lib.ts"
@@ -245,8 +246,7 @@ export async function retroStops(deps: RetroDeps): Promise<string | null> {
 const retroInput = (brief: string, cwd: string): StartInput => ({
   name: RETRO_NAME,
   mode: RunMode.Read,
-  model: `opus`,
-  effort: `high`,
+  ...RETRO_AGENT,
   cwd,
   deadlineSec: RETRO_DEADLINE_SEC,
   budgetMicros: RETRO_BUDGET_MICROS,

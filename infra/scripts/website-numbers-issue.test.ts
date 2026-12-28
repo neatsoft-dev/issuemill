@@ -89,8 +89,9 @@ Deno.test(`the week is named by its Monday in the engine's zone`, () => {
 
 Deno.test(`the body starts with the agent mark, the marker and the owner's request`, () => {
   const lines = issueBody(`2026-11-30`).split(`\n`)
-  expect(lines.slice(0, 3)).toEqual([
+  expect(lines.slice(0, 4)).toEqual([
     `<!-- agent -->`,
+    `<!-- issue-origin {"v":1,"provider":"unknown","model":"unknown","effort":"unknown","actor":"issuemill","trigger":"weekly","why":"The website needs fresh weekly figures."} -->`,
     MARKER,
     `Asked for by the owner, 2026-12-01:`,
   ])
@@ -150,9 +151,22 @@ Deno.test(`edits the open refresh issue's title and body instead of opening a se
   const edit = gh.calls.find((argv) => argv[2] === `edit`)!
   expect(edit[3]).toBe(`41`)
   expect(after(edit, `--title`)).toBe(issueTitle(`2026-11-30`))
-  expect(gh.bodies.get(after(edit, `--body-file`))).toBe(issueBody(`2026-11-30`))
+  expect(gh.bodies.get(after(edit, `--body-file`))).toBe(
+    issueBody(`2026-11-30`).replace(/^<!-- issue-origin .* -->\n/m, ``),
+  )
   expect(after(edit, `--milestone`)).toBe(`Soon`)
   expect(gh.removed).toHaveLength(1)
+})
+
+Deno.test(`a weekly refresh keeps the original attribution on an existing issue`, async () => {
+  const body = issueBody(`2026-11-23`).replace(`fresh weekly figures`, `updated figures`)
+  expect(body).toContain(`updated figures`)
+  const gh = fakeGh([listed(41, body, `2026-11-23T02:00:00Z`)])
+  await main(gh.deps)
+  const edit = gh.calls.find((argv) => argv[2] === `edit`)!
+  expect(gh.bodies.get(after(edit, `--body-file`))).toBe(
+    issueBody(`2026-11-30`).replace(`fresh weekly figures`, `updated figures`),
+  )
 })
 
 Deno.test(`finds the issue by its marker, not its title, and only the owner's`, async () => {

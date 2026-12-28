@@ -13,6 +13,7 @@ import { dirname } from "@std/path"
 import { type } from "arktype"
 import { gatePassedHead } from "@server/engine-queue/gate-sweep.ts"
 import type { GitHub } from "@server/engine-queue/github.ts"
+import { DOCS_AGENT, issueHeader } from "@server/engine-queue/issue-origin.ts"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { install } from "@server/engine-settings/install.ts"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
@@ -203,7 +204,7 @@ export async function docsPass(deps: DocsDeps): Promise<{ lines: string[]; fault
       const text = `${AGENT}\nThe nightly docs check found more:\n\n${list}`
       return await post(text, (body) => github.commentIssue(open, body))
     }
-    const text = `${AGENT}
+    const text = `${issueHeader(`docs`)}
 ## In short
 
 The documentation promises something the code does not do, in the places below. An agent found them
@@ -451,8 +452,8 @@ and the documentation where it does not.
         id,
         name: review ? DOCS_REVIEW_RUN : DOCS_RUN,
         mode: RunMode.Read,
-        model: review ? `opus` : `sonnet`,
-        effort: `medium`,
+        model: review ? `opus` : DOCS_AGENT.model,
+        effort: DOCS_AGENT.effort,
         cwd: copy.dir,
         deadlineSec: DOCS_DEADLINE_SEC,
         budgetMicros: DOCS_BUDGET_MICROS,

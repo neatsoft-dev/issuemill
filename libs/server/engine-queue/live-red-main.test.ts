@@ -520,7 +520,11 @@ Deno.test(`a red main with no row and no fix issue files one with its labels and
     `Red default branch: ci/woodpecker/push/ci failed at aaaaaaa`,
   ])
   const body = create[create.indexOf(`--body`) + 1]
-  expect(body.startsWith(`<!-- agent -->\n## In short`)).toBe(true)
+  expect(body.split(`\n`).slice(0, 3)).toEqual([
+    `<!-- agent -->`,
+    `<!-- issue-origin {"v":1,"provider":"unknown","model":"unknown","effort":"unknown","actor":"issuemill","trigger":"other","why":"Checks failed on the default branch."} -->`,
+    `## In short`,
+  ])
   for (const part of [`## Why it matters`, `## What I suggest`, `## Done when`, `<details>`]) {
     expect(body).toContain(part)
   }

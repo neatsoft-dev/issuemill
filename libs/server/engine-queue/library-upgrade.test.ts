@@ -124,8 +124,12 @@ Deno.test(`an app a major behind gets an issue for that major, with its labels a
     `p1-tooling`,
   ])
   const body = after(create, `--body`)
-  expect(body.startsWith(`<!-- agent -->\n<!-- library-upgrade ${LIB} -->\n## In short\n`))
-    .toBe(true)
+  expect(body.split(`\n`).slice(0, 4)).toEqual([
+    `<!-- agent -->`,
+    `<!-- issue-origin {"v":1,"provider":"unknown","model":"unknown","effort":"unknown","actor":"issuemill","trigger":"other","why":"A dependency needs an upgrade."} -->`,
+    `<!-- library-upgrade ${LIB} -->`,
+    `## In short`,
+  ])
   const [text, evidence] = body.split(`<details><summary>Evidence</summary>`)
   for (const part of [`## Why it matters`, `## What I suggest`, `## Done when`]) {
     expect(text).toContain(part)

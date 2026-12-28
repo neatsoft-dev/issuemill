@@ -9,6 +9,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { issueHeader } from "./issue-origin.ts"
 import { install } from "@server/engine-settings/install.ts"
 import { ALL_OPEN_MAX, type GitHub, type Texted } from "./github.ts"
 import { eachRepo, hostHourlyDeps, hourly, type HourlyDeps, messageOf } from "./hourly.ts"
@@ -76,7 +77,7 @@ export async function readSeedLags(github: LagReads, repos: string[]): Promise<S
 
 /** The body of the sync issue of `repo`, `behind` commits past `commit`. */
 function syncBody(repo: string, commit: string, behind: number): string {
-  return `<!-- agent -->
+  return `${issueHeader(`sync`)}
 ${MARKER}
 ## In short
 

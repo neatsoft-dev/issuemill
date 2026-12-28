@@ -74,8 +74,8 @@ already went out today`.
   `gh issue create --repo R …` and `gh issue comment --repo R …`, which a hook also
   checks as a whole ([below](#text-that-tries-to-steer-the-run)).
 - **What it files:** at most ten issues a run, the highest targets first, each body starting with
-  `<!-- agent -->`. Only repositories owned by `ENGINE_OWNER` get the next line,
-  `From the owner's direction, <date>`. Elsewhere the work follows the marker immediately.
+  `<!-- agent -->` and a hidden `issue-origin` record. In repositories owned by `ENGINE_OWNER`,
+  the first visible line is `From the owner's direction, <date>`. Elsewhere the work comes first.
   Titles, bodies and comments there state the work only.
   The default label is `p3-medium` unless the file
   gives the target a priority. It searches for an existing issue first. A target nothing can settle

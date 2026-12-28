@@ -5,6 +5,8 @@ import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { gitleaksScan } from "@server/engine-pushes/+lib.ts"
 import { ISSUE_MAX_BYTES, type IssueCliDeps, type IssueCliOutcome, main } from "./issue.ts"
 
+const ORIGIN =
+  `<!-- issue-origin {"v":1,"provider":"anthropic","model":"opus","effort":"high","actor":"issuemill","trigger":"daily","why":"The daily retrospective found a problem."} -->`
 const BODY = `<!-- agent -->\n\n## In short\n\nThe tick waits.\n`
 const URL = `https://github.com/acme/issuemill/issues/7`
 
@@ -182,7 +184,8 @@ Deno.test(`create posts the title and body it scanned together through gh and pr
   const args = [`create`, `-R`, `acme/issuemill`, `--title`, `Tick waits`]
   const outcome = await main([...args, `--label`, `bug`, `--label`, `p1-tooling`], deps)
   expect(outcome).toEqual({ code: 0, body: { success: true, output: URL } })
-  expect(scanned).toEqual([`Tick waits\n${BODY}`])
+  const created = BODY.replace(`<!-- agent -->`, `<!-- agent -->\n${ORIGIN}`)
+  expect(scanned).toEqual([`Tick waits\n${created}`])
   expect(posts).toEqual([[
     `gh`,
     `issue`,
@@ -191,8 +194,24 @@ Deno.test(`create posts the title and body it scanned together through gh and pr
     `--title=Tick waits`,
     `--label=bug`,
     `--label=p1-tooling`,
-    `--body=${BODY}`,
+    `--body=${created}`,
   ]])
+})
+
+Deno.test(`the retro replaces repeated origins across blank lines and keeps the content`, async () => {
+  const content = `\r\n## In short\r\n\r\nThe tick waits.\r\n<!-- evidence -->`
+  for (const gap of [`\n`, `\n\n`, `\r\n \t\r\n`]) {
+    const body = `<!-- agent -->${gap}<!-- issue-origin {} -->${gap}${ORIGIN}\r\n${content}`
+    const { deps, posts } = world({ body })
+    await main([`create`, `-R`, `acme/issuemill`, `--title`, `Tick waits`], deps)
+    expect(posts[0].at(-1)).toBe(`--body=<!-- agent -->\n${ORIGIN}\n${content}`)
+  }
+})
+
+Deno.test(`the retro counts the header against the byte limit before scanning`, async () => {
+  const { deps, posts, scanned } = world({ body: BODY.padEnd(ISSUE_MAX_BYTES) })
+  expect((await main([`create`, `-R`, `acme/issuemill`, `--title`, `Tick`], deps)).code).toBe(2)
+  expect([posts, scanned]).toEqual([[], []])
 })
 
 Deno.test(`comment posts the scanned body on the numbered issue`, async () => {

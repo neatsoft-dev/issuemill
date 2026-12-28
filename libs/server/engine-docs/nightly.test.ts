@@ -379,7 +379,11 @@ Deno.test(`a fault in the code goes to the project's one open issue`, async () =
   await docsPass(made.deps)
   await made.finish(answer({ noticed: [`src/a.ts:4: the docs promise a retry`] }))
   expect(made.said(`issue`)).toHaveLength(1)
-  expect(made.said(`issue`)[0]).toContain(FAULTS_TITLE)
+  expect(made.said(`issue`)[0]).toContain(`${FAULTS_TITLE} <!-- agent -->\n<!-- issue-origin `)
+  expect(made.said(`issue`)[0]).toContain(
+    `"provider":"anthropic","model":"sonnet","effort":"medium"`,
+  )
+  expect(made.said(`issue`)[0]).toContain(`"actor":"issuemill","trigger":"daily"`)
   expect(made.said(`issue`)[0]).toContain(`- src/a.ts:4: the docs promise a retry`)
   made.state.issue = `acme/shop#10`
   made.state.now = new Date(NOW.getTime() + 24 * 3_600_000)
@@ -388,6 +392,7 @@ Deno.test(`a fault in the code goes to the project's one open issue`, async () =
   await made.finish(answer({ noticed: [`src/b.ts:1: x`] }))
   expect(made.said(`issue`)).toHaveLength(1)
   expect(made.said(`comment issue acme/shop#10`)).toHaveLength(1)
+  expect(made.said(`comment issue acme/shop#10`)[0]).not.toContain(`issue-origin`)
 })
 
 Deno.test(`a text with a secret is not posted`, async () => {

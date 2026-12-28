@@ -16,6 +16,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { issueHeader, REVIEW_AGENT } from "@server/engine-queue/issue-origin.ts"
 import { RunMode } from "@domain/engine"
 import { type } from "arktype"
 import { delay } from "@std/async"
@@ -301,6 +302,15 @@ export interface RunnerNotes {
   host: string | null
 }
 
+/** The two-line header is public even when GitHub hides it in rendered Markdown. */
+export function reviewOrigin(source: `product` | `direction`): string {
+  return `- Start new issues only with these two lines, once. Comments keep only the agent marker. ` +
+    `Use your actual model name if known more precisely than the configured alias. ` +
+    `Give the specific public reason in one short sentence in why. Escape JSON on one line. ` +
+    `Include no names of clients or repositories, private text, raw prompts, account or session ` +
+    `identifiers, secrets or double hyphens in its values.\n${issueHeader(source)}`
+}
+
 /**
  * The checkout's brief with the runner's notes after it: where today's bundle is, that it is
  * written already, the one form a filing and a comment may take (`filingHookCommand`), the push
@@ -322,6 +332,7 @@ export function reviewBrief(brief: string, notes: RunnerNotes): string {
     `inline, in single quotes when the text has backticks or \`$\` (write a \`'\` in it as ` +
     `\`'\\''\`). Give the issue's number, never its URL, and no heredoc, pipe, \`$(…)\` or other ` +
     `flag. Any other form is refused.`,
+    reviewOrigin(`product`),
     `- Notify the owner with \`${notes.push} --notice "Decided: <issue title>" "<one sentence ` +
     `and the link>"\` instead of \`deno task signals:notify\`.`,
     ...(notes.host
@@ -349,8 +360,7 @@ export const reviewInput = (
 ): StartInput => ({
   name: REVIEW_NAME,
   mode: RunMode.Read,
-  model: `opus`,
-  effort: `medium`,
+  ...REVIEW_AGENT,
   cwd,
   deadlineSec: REVIEW_DEADLINE_SEC,
   budgetMicros: REVIEW_BUDGET_MICROS,

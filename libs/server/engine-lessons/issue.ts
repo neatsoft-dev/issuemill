@@ -11,6 +11,7 @@
 import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
+import { issueHeader } from "@server/engine-queue/issue-origin.ts"
 import { GATE_MARKER } from "@server/engine-queue/refs.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
 
@@ -159,6 +160,17 @@ export async function main(args: readonly string[], deps: IssueCliDeps): Promise
   try {
     post = postArgv(args)
     body = await bodyText(deps)
+    if (args[0] === `create`) {
+      const content = body.replace(
+        /^<!-- agent -->\r?\n(?:\s*<!-- issue-origin .* -->[ \t]*(?:\r?\n|$))*/,
+        ``,
+      )
+      if (!content.trim()) throw new Error(`the body is empty`)
+      body = `${issueHeader(`retro`)}\n${content}`
+      if (new TextEncoder().encode(body).length > ISSUE_MAX_BYTES) {
+        throw new Error(`the issue body exceeds ${ISSUE_MAX_BYTES} bytes`)
+      }
+    }
   } catch (error) {
     return { code: 2, body: { success: false, error: `${(error as Error).message}\n${USAGE}` } }
   }

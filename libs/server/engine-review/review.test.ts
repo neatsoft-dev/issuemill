@@ -196,6 +196,10 @@ Deno.test(`writes the day's bundle in each checkout first, and the brief is the 
   const brief = calls.starts[1].brief
   expect(brief.startsWith(BRIEF.trim())).toBe(true)
   expect(brief).toContain(`## From the runner`)
+  expect(brief).toContain(
+    `<!-- agent -->\n<!-- issue-origin {"v":1,"provider":"anthropic","model":"opus","effort":"medium"`,
+  )
+  expect(brief).toContain(`"actor":"issuemill","trigger":"daily"`)
   expect(brief).toContain(`Project \`seed\`, 2026-12-02.`)
   expect(brief).toContain(`\`.signals/2026-12-02/signals.md\``)
   expect(brief).toContain(`Do not run \`deno task signals\` again.`)

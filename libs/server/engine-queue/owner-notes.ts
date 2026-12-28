@@ -7,6 +7,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { issueHeader } from "./issue-origin.ts"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import { sqlCommentStore, why } from "./answer-comments.ts"
 import { composeAnswer, quote } from "./answered.ts"
@@ -51,7 +52,7 @@ export function noteTitle(question: string): string {
 /** The issue body `note` files: `<!-- agent -->` first, the owner's words quoted. */
 export function noteBody(note: PendingNote): string {
   return [
-    `<!-- agent -->`,
+    issueHeader(`note`),
     `Asked for by the owner, ${note.answeredAt.toISOString().slice(0, 10)}, on the run dashboard.`,
     quote(composeAnswer(note.option, note.note)),
     `The question it answers:`,

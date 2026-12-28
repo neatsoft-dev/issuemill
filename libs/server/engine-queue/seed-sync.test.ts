@@ -80,7 +80,12 @@ Deno.test(`an app 50 commits behind Seed gets a sync issue with its labels and c
     `p1-tooling`,
   ])
   const body = after(create, `--body`)
-  expect(body.startsWith(`<!-- agent -->\n<!-- seed-sync -->\n## In short\n`)).toBe(true)
+  expect(body.split(`\n`).slice(0, 4)).toEqual([
+    `<!-- agent -->`,
+    `<!-- issue-origin {"v":1,"provider":"unknown","model":"unknown","effort":"unknown","actor":"issuemill","trigger":"other","why":"The project fell behind its template."} -->`,
+    `<!-- seed-sync -->`,
+    `## In short`,
+  ])
   for (
     const part of [
       `## Why it matters`,

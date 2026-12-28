@@ -14,6 +14,7 @@ import { exitProcess, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { byDue, type Exec, GH_TIMEOUT_MS, Milestone } from "../../libs/server/engine-queue/+lib.ts"
+import { issueHeader } from "../../libs/server/engine-queue/issue-origin.ts"
 import { install } from "../../libs/server/engine-settings/install.ts"
 import { tmpParent } from "./engine-experiment.ts"
 import { REPO } from "../../libs/domain/engine/machine-names.ts"
@@ -58,9 +59,13 @@ export function issueTitle(monday: string): string {
 }
 
 /** The issue's body for the week of `monday`, in the "Issues and reports" shape. */
-export function issueBody(monday: string): string {
+export function issueBody(monday: string, previous?: string): string {
+  const header = previous === undefined
+    ? issueHeader(`website`)
+    : previous.match(/^<!-- agent -->\r?\n<!-- issue-origin [^\r\n]+ -->(?=\r?\n|$)/)?.[0] ??
+      `<!-- agent -->`
   return [
-    `<!-- agent -->`,
+    header,
     MARKER,
     `Asked for by the owner, 2026-12-01:`,
     ``,
@@ -167,7 +172,7 @@ export async function main(deps: IssueDeps): Promise<Result> {
       openRefreshIssues(deps.exec),
       dueMilestone(deps.exec),
     ])
-    const path = await deps.writeTemp(issueBody(monday))
+    const path = await deps.writeTemp(issueBody(monday, open[0]?.body))
     try {
       const title = issueTitle(monday)
       const inMilestone = milestone === undefined ? [] : [`--milestone`, milestone]

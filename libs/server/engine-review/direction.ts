@@ -21,6 +21,7 @@ import {
   registeredProjects,
   repoAliases,
 } from "@server/engine-queue/+lib.ts"
+import { REVIEW_AGENT } from "@server/engine-queue/issue-origin.ts"
 import { runProject, type StartInput } from "@server/engine-runs/+lib.ts"
 import { checkoutOf, install, isOwnRef } from "@server/engine-settings/install.ts"
 import { memoryDir } from "@server/engine-report/+lib.ts"
@@ -34,6 +35,7 @@ import {
   pushCommand,
   REVIEW_READ_ALLOW,
   type ReviewDeps,
+  reviewOrigin,
   reviewReads,
   tellOwner,
 } from "./review.ts"
@@ -215,18 +217,17 @@ export function directionBrief(procedure: string, notes: DirectionNotes, text: s
     `- You may file and comment only in: ${notes.repos.map((repo) => `\`${repo}\``).join(`, `)}. ` +
     `Write \`gh issue create --repo <owner/repo> …\` and \`gh issue comment --repo <owner/repo> …\`, ` +
     `with one \`--repo\` right after the subcommand, and comment by issue number, never by URL.`,
+    reviewOrigin(`direction`),
     ...(owned.length
       ? [
         `- Only for ${
           owned.join(`, `)
-        }, add \`From the owner's direction, ${notes.date}\` after the marker.`,
+        }, add \`From the owner's direction, ${notes.date}\` as the first visible line.`,
       ]
       : []),
     ...(external.length
       ? [
-        `- For ${
-          external.join(`, `)
-        }, put the work immediately after the marker. State the work only.`,
+        `- For ${external.join(`, `)}, put the work first. State the work only.`,
       ]
       : []),
     `- Push once, at the end: \`${pushCommand()} --notice "${title}" "<body>"\`. The body says how ` +
@@ -344,8 +345,7 @@ export const directionInput = (
 ): StartInput => ({
   name: DIRECTION_NAME,
   mode: RunMode.Read,
-  model: `opus`,
-  effort: `medium`,
+  ...REVIEW_AGENT,
   cwd: ready.cwd,
   deadlineSec: DIRECTION_DEADLINE_SEC,
   budgetMicros: DIRECTION_BUDGET_MICROS,

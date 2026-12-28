@@ -9,6 +9,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { issueHeader } from "./issue-origin.ts"
 import { install } from "@server/engine-settings/install.ts"
 import { MANIFESTS, parseManifest } from "./escapes.ts"
 import { ALL_OPEN_MAX, type GitHub } from "./github.ts"
@@ -130,7 +131,7 @@ function upgradeBody(app: string, library: Library, pin: string): string {
   const { repo, name, newest } = library
   const noted = library.noted.filter((v) => compare(v, pin) > 0 && compare(v, newest) <= 0)
   const link = library.changelog ? `blob/HEAD/CHANGELOG.md` : `releases`
-  return `<!-- agent -->
+  return `${issueHeader(`upgrade`)}
 <!-- library-upgrade ${repo} -->
 ## In short
 
