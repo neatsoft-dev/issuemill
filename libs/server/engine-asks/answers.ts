@@ -1,6 +1,6 @@
 /**
- * Answers to Now's "Needs you" rows (docs/engine-asks.md): a decision's answer, Mark done of any
- * other row, and Undo. They go into this instance's own `ask_answers`, never into the mirrored
+ * Answers to Now's "Needs you" rows (docs/engine-asks.md): answers to decisions and questions,
+ * Mark done and Undo. They go into this instance's own `ask_answers`, never into the mirrored
  * `engine_asks` or `engine_queue`, and never into the old engine's file, so nothing reaches the
  * old engine before the handover. The tick reads the answer to a decision of the new engine's
  * own, removes `needs-decision` from its issue on GitHub, and queues its blocked item again

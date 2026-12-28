@@ -179,9 +179,9 @@ a queue hold.
 
 Now's "Needs you" rows, the mirrored asks, the new engine's own GitHub asks and `engine:ask` asks,
 runs' actions and injection reports, decisions whose item is blocked on the run that asked, and
-blocked queue items, can be answered: a decision with one of its options, a note, or both; a GitHub
-question with one of its parsed options, or else as any other ask; any other ask and a blocked item
-with **Mark done** and an optional note. Undo takes an answer back until the tick has posted or
+blocked queue items, can be answered. A decision or GitHub question takes an option, a typed reply,
+or both. With neither, a question is **Mark done** and a decision is refused. Other asks and blocked
+items take **Mark done** with an optional note. Undo takes an answer back until the tick has posted or
 applied it. A run's page answers the same rows of that run, with the same commands, Undo and
 messages. The answer is stored in this instance: nothing is written to the mirrored `engine_asks` or
 `engine_queue`, and nothing reaches the old engine's file. The next tick posts every answer once as

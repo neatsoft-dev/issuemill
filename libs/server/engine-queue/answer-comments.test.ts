@@ -1,5 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import { answerChoice } from "@domain/engine"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import {
   answerComment,
@@ -89,6 +90,26 @@ Deno.test(`an option and a note on a GitHub question are both posted and take ne
   expect(commented.has(ID)).toBe(true)
   expect(removed(gh)).toBe(true)
 })
+
+for (const note of [`Use Postgres`, null]) {
+  const outcome = note ? `posts an answer and removes` : `posts Mark done and keeps`
+  Deno.test(`a question without a selected option ${outcome} needs-decision`, async () => {
+    const gh = gitHub()
+    const choice = answerChoice(`question`, [], undefined, note)
+    if (typeof choice === `string`) throw new Error(choice)
+    const answer = decisionAnswer({
+      kind: choice.kind,
+      option: choice.optionLabel,
+      note: choice.note,
+      ask: { id: ASK, kind: `question`, question: `Which database?` },
+    })
+    const { store, commented } = memoryStore([answer])
+    expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+    expect(removed(gh)).toBe(note !== null)
+    expect(posted(gh)[0]).toContain(note ? `Answer:\n\n> Use Postgres` : `marked this done`)
+    expect(commented.has(ID)).toBe(true)
+  })
+}
 
 Deno.test(`an answer keeps needs-decision while another open decision names the issue`, async () => {
   const gh = gitHub()

@@ -110,8 +110,7 @@ export const ANSWER_SHOWN_CHARS = 40
 /**
  * What an answered row says it was answered with: the chosen option, a question's typed answer
  * (its first line, cut at {@link ANSWER_SHOWN_CHARS}), "Done" for Mark done, or "Own answer" for a
- * decision answered with a note alone. The engine stores a question's answer as Mark done with a
- * note, so the row's kind tells the two apart.
+ * decision answered with a note alone. Older typed replies were stored as Mark done with a note.
  */
 export function answeredWith(kind: string, answer: WaitingAnswer, t: Translator<string>): string {
   if (answer.option !== null) return answer.option
