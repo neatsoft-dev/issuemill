@@ -674,8 +674,9 @@ Deno.test(`closingPulls reads open PRs with their authors and what they close, a
 })
 
 for (
-  const [why, error] of [
+  const [why, error, at = 2] of [
     [`duplicate PR`, `duplicate open PR`],
+    [`duplicate PR`, `duplicate open PR`, 11],
     [`changed total`, `open PR count`],
     [`short list`, `open PR count`],
     [`missing cursor`, `open PR cursor`],
@@ -688,20 +689,23 @@ for (
     [`duplicate closing issue`, `incomplete closing issues`],
     [`GraphQL errors`, `unexpected shape`],
     [`API failure`, `HTTP 502`],
-    [`too many pages`, `more than 1000`],
-  ]
+    [`empty page`, `open PR count`],
+    [`truncated page`, `open PR count`, 11],
+    [`API failure`, `HTTP 502`, 11],
+  ] as const
 ) {
-  Deno.test(`#1711 closingPulls rejects ${why} after a valid page`, async () => {
+  Deno.test(`#1711 closingPulls rejects ${why} on page ${at}`, async () => {
     let page = 0
     const github = ghCli((args) => {
       page++
-      if (page > 10) throw new Error(`ignored page limit`)
+      if (page > at) throw new Error(`unexpected read`)
       if (page > 1) expect(args).toContain(`after=${page - 1}`)
-      const fault = page > 1 ? why : null
-      const issue = { number: 8, repository: { name: `shop`, owner: { login: `acme` } } }
+      const fault = page === at ? why : null
+      const [issue] = MERGE_VIEW.closingIssuesReferences
       const refs = fault === `duplicate closing issue` ? [issue, issue] : []
-      const nodes = Array.from({ length: 100 }, (_, i) => ({
-        number: fault === `duplicate PR` ? 1 : 100 * (page - 1) + i + 1,
+      const length = fault === `empty page` ? 0 : fault === `truncated page` ? 99 : 100
+      const nodes = Array.from({ length }, (_, i) => ({
+        number: fault === `duplicate PR` && i === 0 ? 1 : 100 * (page - 1) + i + 1,
         author: {
           __typename: fault === `missing actor type`
             ? undefined
@@ -716,44 +720,39 @@ for (
           pageInfo: { hasNextPage: fault === `truncated issues` },
         },
       }))
-      const anotherPage = [`missing cursor`, `repeated cursor`, `too many pages`].includes(why)
-      const pageInfo = {
-        hasNextPage: page === 1 || anotherPage,
-        endCursor: fault === `missing cursor`
-          ? null
-          : fault === `repeated cursor`
-          ? `1`
-          : String(page),
-      }
-      const totalCount = why === `too many pages`
-        ? 1001
-        : why === `short list` || fault === `changed total` || anotherPage
-        ? 201
-        : 200
+      const more = [`missing cursor`, `repeated cursor`, `empty page`].includes(why)
+      const cursor = fault === `repeated cursor` ? `1` : String(page)
+      const endCursor = fault === `missing cursor` ? null : cursor
+      const pageInfo = { hasNextPage: page < at || more, endCursor }
+      const extra = more || why === `short list` || fault === `changed total`
+      const totalCount = at * 100 + Number(extra)
       const data = { repository: { pullRequests: { nodes, pageInfo, totalCount } } }
       const errors = fault === `GraphQL errors` ? [{ message: `partial` }] : undefined
       const stdout = JSON.stringify({ data, errors })
-      return Promise.resolve({
-        success: fault !== `API failure`,
-        code: 0,
-        stdout,
-        stderr: `HTTP 502`,
-      })
+      const success = fault !== `API failure`
+      return Promise.resolve({ success, code: success ? 0 : 1, stdout, stderr: `HTTP 502` })
     })
     await expect(github.closingPulls(`acme/shop`)).rejects.toThrow(error)
-    expect(page).toBe(why === `too many pages` ? 10 : 2)
+    expect(page).toBe(at)
   })
 }
 
-Deno.test(`#1711 closingPulls keeps equally numbered issues in distinct repositories`, async () => {
-  const { github, fake } = setup()
+Deno.test(`#1711 #2782 closingPulls keeps every owner PR and equally numbered issues across repos`, async () => {
   const refs = [`shop`, `catalog`].map((name) => ({
     number: 8,
     repository: { name, owner: { login: `acme` } },
   }))
-  const pull = { number: 6, author: { login: `acme` }, closingIssuesReferences: refs }
-  fake.closingPulls.set(`acme/shop`, [pull])
-  expect(await github.closingPulls(`acme/shop`)).toEqual([pull])
+  for (const [length, reads] of [[0, 1], [100, 1], [1000, 10], [1001, 11], [1100, 11]]) {
+    const { github, fake } = setup()
+    const pulls = Array.from({ length }, (_, i) => ({
+      number: i + 10,
+      author: { login: `acme` },
+      closingIssuesReferences: i === 0 || i === 1000 ? refs : [],
+    }))
+    fake.closingPulls.set(`acme/shop`, pulls)
+    expect(await github.closingPulls(`acme/shop`)).toEqual(pulls)
+    expect(fake.calls).toHaveLength(reads)
+  }
 })
 
 for (

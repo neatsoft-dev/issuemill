@@ -85,12 +85,11 @@ a clock old enough for recovery sends the PR through the usual fresh read. Every
 checks the PR and each issue's closure state afresh. Within a pass, PRs in the
 same repository share successful reads of the default branch and the open PR list. A successful
 merge clears both reads for that repository before close-out. Closing a PR whose changes already
-landed removes only that PR from the shared list. For PRs linked to issues, the pass reads
-open PRs in pages of 100, up to 1,000. Each page must agree on the total and contain distinct
-PRs. A failed or incomplete read, including a PR by `ENGINE_OWNER` with more than 100 closing
-issues, holds the merge. The closing issues of anyone else's PR (another user, a bot, a deleted
-account) are ignored, so they hold nothing. The next candidate retries the read. A PR that fixes
-its repository's red main reads no open PRs, so none of these holds applies to it.
+landed removes only that PR from the shared list. For a PR linked to an issue, the pass reads
+all open PRs in pages of 100. PR numbers must be distinct and the total must stay the same.
+A failed or incomplete read holds the merge. The next candidate retries. The list is incomplete
+if any PR by `ENGINE_OWNER` closes more than 100 issues. Other authors' links are ignored.
+A PR that fixes its repository's red main skips this list check.
 
 After a merge, a fresh read of main can hold all remaining green snapshots in that repository
 without reading each PR again. A red-main repair still gets its own decision. Once the pass merged

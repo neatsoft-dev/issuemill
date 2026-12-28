@@ -2588,13 +2588,13 @@ export function ghCli(execute: Exec): GitHub {
       const cursors = new Set<string>()
       let after: string | null = null
       let expected: number | undefined
-      for (let offset = 0; offset < OPEN_PULLS_MAX; offset += 100) {
+      while (true) {
         const args = graphqlArgs(CLOSING_QUERY, repo)
         if (after) args.push(`-f`, `after=${after}`)
         const { data } = await gh(args, ClosingPage)
         const { nodes, pageInfo, totalCount } = data.repository.pullRequests
         expected ??= totalCount
-        if (expected !== totalCount || nodes.length !== Math.min(100, expected - offset)) {
+        if (expected !== totalCount || nodes.length !== Math.min(100, expected - pulls.size)) {
           throw new Error(`inconsistent open PR count in ${repo}`)
         }
         for (const { number, author, closingIssuesReferences: issues } of nodes) {
@@ -2625,7 +2625,6 @@ export function ghCli(execute: Exec): GitHub {
         if (!after || cursors.has(after)) throw new Error(`invalid open PR cursor`)
         cursors.add(after)
       }
-      throw new Error(`more than ${OPEN_PULLS_MAX} open PRs`)
     },
     commentIssue(ref, body) {
       const [repo, n] = parts(ref)
