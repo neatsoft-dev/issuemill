@@ -580,6 +580,40 @@ describe(`answering in the dock`, () => {
     expect(one(`now-answer-status`)!.textContent).toBe(`Answer saved.`)
   })
 
+  it(`answers only the selected manual step on e as focus enters after a refresh`, async () => {
+    const first = ask({ title: `First`, kind: `manual`, options: [] })
+    const step = ask({ title: `Step`, kind: `manual`, options: [] })
+    const dock = await mount({ rows: [first, step] })
+    await act(() => one(`decision-dock-next`)!.click())
+    await focus(one(`outside`)!)
+    await dock.set({ rows: [ask({ since: ago(1) }), first, { ...step }] })
+    expect(question()!.textContent).toBe(`Step`)
+    await press(`e`, document.activeElement!)
+    expect(dock.calls.answers).toEqual([])
+
+    // Press before the focus change has rendered.
+    question()!.focus()
+    await press(`e`, document.activeElement!)
+    expect(dock.calls.answers).toEqual([{ title: `Step`, answer: {} }])
+  })
+
+  it(`ignores e in a manual note, with shortcuts off or while saving`, async () => {
+    const row = ask({ kind: `manual`, options: [] })
+    const dock = await mount({ rows: [row] })
+    await type(`Wait`)
+    await focus(document.querySelector<HTMLTextAreaElement>(`[data-e2e=dock-body] textarea`)!)
+    await press(`e`, document.activeElement!)
+    await dock.set({ singleKeys: false })
+    await focus(question()!)
+    await press(`e`, document.activeElement!)
+    await dock.set({
+      singleKeys: true,
+      answering: new Map([[waitingKey(row), { row, pending: true, error: null }]]),
+    })
+    await press(`e`, document.activeElement!)
+    expect(dock.calls.answers).toEqual([])
+  })
+
   it(`marks a manual step done with e, and answers a question with its typed text, trimmed`, async () => {
     const step = ask({ title: `Step`, kind: `manual`, options: [], context: `` })
     const typed = ask({ title: `Typed`, kind: `question`, options: [] })

@@ -151,7 +151,8 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
   // Every key seen while mounted: only a key never seen is news, so an undone row is not.
   const known = useRef<Set<string> | null>(null)
   const announcement = useRef(``)
-  // Whether focus is inside the dock: its single keys act only then.
+  // The Dock scopes printable keys, so manual steps can bind E before focus enters.
+  // Other cards need the focus check for Mod+Enter, which is not scoped.
   const [inside, setInside] = useState(false)
   const [, rerender] = useState(0)
   // Whether the dock holds focus, and what had it before, to give it back when the dock goes.
@@ -440,7 +441,7 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
               now={props.now}
               pending={pending || !props.online}
               error={error}
-              singleKeys={singleKeys && inside}
+              singleKeys={singleKeys && (row.kind === `manual` || inside)}
               onAnswer={(input) => props.onAnswer(row, input)}
               briefMeta
             />
