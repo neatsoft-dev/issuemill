@@ -28,6 +28,7 @@ import {
   published,
   ready,
   release,
+  run,
   SEED,
   settledRow,
   SHOP,
@@ -174,7 +175,14 @@ const reopens = (fake: FakeGh) => fake.calls.filter((call) => call.includes(`reo
 const PASSES: [string, (sql: postgres.Sql) => Promise<unknown>, typeof tick][] = [
   [`full`, () => Promise.resolve(), tick],
   [`paused`, (sql) => meta(sql, `paused`, `owner away`), tick],
-  [`ceiling-stopped`, (sql) => ownCeiling(sql, 0), tick],
+  [
+    `ceiling-stopped`,
+    async (sql) => {
+      await run(sql, { issue: `${SHOP}#3` })
+      await ownCeiling(sql, 1)
+    },
+    tick,
+  ],
   [`dry`, () => Promise.resolve(), dryTick],
 ]
 
@@ -186,6 +194,9 @@ for (const [name, setUp, run] of PASSES) {
       await setUp(sql)
       expect(await run(deps(sql, fake, signals(), published))).not.toBeNull()
       expect(fake.calls.length).toBeGreaterThan(0)
+      if (name === `ceiling-stopped`) {
+        expect(await held(sql)).toEqual([[DecisionKind.Stopped, null, `a lead run is active`]])
+      }
     })
   })
 }
