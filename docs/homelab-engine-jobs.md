@@ -483,6 +483,15 @@ dictionaries, even when the lists are empty. On a stale base, read the latest sn
 Pending values retain the original commit, kind and row until `decide(db, key, decision)` marks
 them `judged` or `dismissed`. A changed file on either side makes a pair eligible again.
 
+For one offline weekly pass, load `infra/scripts/scan-weekly.py` with `runpy.run_path` and call
+`weekly(path, inputs, scan, enabled=True, shadow=False)`. Only those exact flags allow a scan.
+On Linux, overlapping calls for the same ledger return `None` before reading it. `inputs(base)`
+returns the `scan-inputs.py` manifest. An unchanged commit or empty change list returns `None`.
+Otherwise `scan(manifest)` must return all three lists (`duplicates`, `complexity`, `survivors`).
+The pass saves and returns that report. Errors propagate and leave the last success retryable.
+Pass `dry_run=True` to leave the ledger untouched. No timer or scanner is wired here.
+Run `python3 -I infra/scripts/scan-weekly.test.py` for the offline cases.
+
 ### Review saved findings
 
 Call `review(path, repo, search, run, seconds=budget)` from the same module with the project
