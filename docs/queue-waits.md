@@ -9,9 +9,11 @@ project, so its decisions can be read back. The pass's output still lists every 
 and the dispatcher reads them all ([Trouble pushes](queue-pushes.md#trouble-pushes)).
 
 A live project's skip is kept as `queue_items.skip_reason`, set in the same transaction by one
-UPDATE per pass: an item's first `skipped` decision gives its reason; a queued or waiting item the
-pass has no decision on, because a pass-wide `stopped` decision, such as the full lead ceiling or
-a pause, ended the walk first, gets that stop's reason; any other item gets `NULL`. Only a row
+UPDATE per pass. Queued and waiting items held because their repository could not be read get
+the [read failure](queue-pass.md) ahead of any other reason. A pass that stops before reading
+the queue leaves that failure in place until the next read. Otherwise an item's first `skipped`
+decision gives its reason. A queued or waiting item with no decision gets the pass-wide `stopped`
+reason, if any, such as a full lead ceiling or a pause. Other items get `NULL`. Only a row
 whose value changes is written, and never its `updated_at`. A row another writer changed during
 the pass keeps its last reason, and if the UPDATE meets such a change every reason stays as the
 last pass left it, for the next pass to write. A pass refused by the tick lock and a dry pass write

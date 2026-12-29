@@ -206,8 +206,10 @@ Any other database error still fails the whole pass, which starts nothing.
    removed waits for the next plan.
 
    If a focus or tooling repository cannot be read, the pass logs `gh could not read <owner>/<repo>`
-   and counts one skip for its project. Only shadow projects save that decision.
-   Unread items sit out
+   followed by a safe category such as `GitHub: access refused`, `GitHub: timed out` or
+   `unexpected error`. Queued and waiting items show that reason until the next successful read.
+   The pass counts one skip for the project regardless of category. Only shadow projects save
+   that decision. Unread items sit out
    planning, wakes and starts, but the pass still follows their stored waits so readable blockers
    keep their place and handoff. A repository also used for tooling is read only once.
    If every focus read fails, the pass fails with the first error.

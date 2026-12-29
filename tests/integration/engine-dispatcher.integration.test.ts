@@ -5816,11 +5816,14 @@ Deno.test(`an unreadable live repository sends one trouble push per day, a shado
     await project(sql, `acme/dotfiles`, 0)
     const { deps } = starter(sql, () => Promise.resolve())
     const pushes: string[] = []
-    for (const day of [0, 0, 1]) {
+    for (const [index, day] of [0, 0, 1].entries()) {
       const pass = tickDeps(sql, new Date(NOW.getTime() + day * 86_400_000))
+      const error = index === 0
+        ? new Error(`unavailable`)
+        : new DOMException(`slow`, `TimeoutError`)
       pass.github.listIssues = (repo) =>
         repo === `acme/shop` || repo === `acme/dotfiles`
-          ? Promise.reject(new Error(`repository unavailable`))
+          ? Promise.reject(error)
           : Promise.resolve([])
       await startingPass(pass, deps, () => {}, undefined, (push) => {
         if (push.title.includes(`gh could not read`)) pushes.push(push.title)

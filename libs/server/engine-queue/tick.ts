@@ -184,7 +184,7 @@ import {
   type Wakes,
   wokenReason,
 } from "./wakes.ts"
-import { DiagnosticError } from "./failure.ts"
+import { DiagnosticError, failureCategory } from "./failure.ts"
 
 /** The decisions about one item's row that a pass leaves unrecorded when it keeps that row. */
 const ROW_KINDS = [DecisionKind.Skipped, DecisionKind.Waiting, DecisionKind.Dropped]
@@ -841,7 +841,9 @@ async function onePass(
         !(decision.issue && kept.has(decision.issue) && ROW_KINDS.includes(decision.kind))
       )
       await insertDecisions(tx, tickId, recorded, now, live)
-      await recordSkips(tx, recorded, kept, versions, now)
+      // Held items need a reason without adding decisions or changing the daily project alert.
+      const skips = built?.heldSkips.length ? [...built.heldSkips, ...recorded] : recorded
+      await recordSkips(tx, skips, kept, versions, now, built === null)
       await recordParked(tx, parkedEvents, now)
       if (held) await recordLoadHold(tx, tickId, held, now)
       // A pass that ended on a full ceiling or with work held has a stopped row with its reason.
@@ -966,18 +968,27 @@ async function buildQueue(
     .map((item) => item.issue)
   // Set these rows aside through the walk. Neither a replan nor a wake may change them.
   const heldBack = new Map<string, QueueItem>()
+  const heldSkips: Decision[] = []
   const readable = new Set(registered)
   if (failed.size) {
     // A readable project's blocker must not put an unread item back in the queue.
-    for (const repo of failed.keys()) {
+    const reasons = new Map<string, string>()
+    for (const [repo, error] of failed) {
       const project = repo.split(`/`)[1]
       const reason = `gh could not read ${repo}`
-      unread.push(reason)
+      const detail = `${reason}: ${failureCategory(error)}`
+      reasons.set(repo, detail)
+      unread.push(detail)
       decide({ kind: DecisionKind.Skipped, reason, project, issue: null })
       readable.delete(project)
     }
     for (const item of rows.items.values()) {
-      if (item.status === QueueStatus.Claimed || !failed.has(repoOf(item.issue))) continue
+      const reason = reasons.get(repoOf(item.issue))
+      if (!reason || item.status === QueueStatus.Claimed) continue
+      if (item.status === QueueStatus.Queued || item.status === QueueStatus.Waiting) {
+        const { project, issue, rank, waitsOn } = item
+        heldSkips.push({ kind: DecisionKind.Skipped, project, issue, rank, waitsOn, reason })
+      }
       heldBack.set(item.issue, item)
       rows.items.delete(item.issue)
     }
@@ -1101,6 +1112,7 @@ async function buildQueue(
     stale,
     links,
     heldBack,
+    heldSkips,
     facts: released.facts,
     hashes: why ? hashes : null,
   }

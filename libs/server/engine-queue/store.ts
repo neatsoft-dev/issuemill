@@ -345,7 +345,8 @@ export async function insertDecisions(
  * Sets every `queue_items.skip_reason` to what one pass decided, in one UPDATE: the reason of the
  * item's first `skipped` decision; else NULL when the pass decided anything else about it (a start,
  * a drop); else, for a queued or waiting item the pass did not reach, the reason of its pass-wide
- * `stopped` decision. A row whose value stays is not written, and `updated_at` never is, as
+ * `stopped` decision. A stop before the queue read preserves the repository's last read failure.
+ * A row whose value stays is not written, and `updated_at` never is, as
  * {@link saveUnlessChanged} guards on it. A live project's skip is no `tick_decisions` row
  * ({@link insertDecisions}), so this is where the last pass's reason is kept. It reads only rows
  * that are queued or waiting, that a decision names, or that hold a reason to clear. A `kept` row
@@ -360,6 +361,7 @@ export async function recordSkips(
   kept: ReadonlySet<string>,
   versions: ReadonlyMap<string, Date | null>,
   now: Date,
+  stoppedBeforeRead: boolean,
 ): Promise<void> {
   const about = decisions.filter((decision) => decision.issue !== null)
   const stop = decisions.find((decision) =>
@@ -381,7 +383,9 @@ export async function recordSkips(
     FROM (
       SELECT q.id, read.version, CASE WHEN decided.issue IS NOT NULL THEN decided.reason
         WHEN q.status IN (${QueueStatus.Queued}, ${QueueStatus.Waiting})
-        THEN ${stop?.reason ?? null}::text END AS reason
+        THEN CASE WHEN ${stoppedBeforeRead} AND starts_with(q.skip_reason,
+          'gh could not read ' || split_part(q.issue, '#', 1) || ': ')
+          THEN q.skip_reason ELSE ${stop?.reason ?? null}::text END END AS reason
       FROM queue_items q LEFT JOIN decided ON decided.issue = q.issue
         LEFT JOIN read ON read.id = q.id
       WHERE q.issue <> ALL(${[...kept]}::text[]) AND (decided.issue IS NOT NULL

@@ -8,6 +8,7 @@ import {
   tick,
   type TickDeps,
 } from "@server/engine-queue/+lib.ts"
+import { GhError } from "@server/engine-queue/failure.ts"
 import { storeMergeWaits } from "@server/engine-queue/pull-steps.ts"
 import type { FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { signals } from "@server/engine-queue/testing/inputs.ts"
@@ -59,6 +60,7 @@ Deno.test(`green waits update only the originating tick after a later tick start
 })
 
 // https://github.com/spy4x/issuemill/issues/2384
+// https://github.com/spy4x/issuemill/issues/2500
 for (
   const [role, repo, leads] of [
     [`focus`, `acme/seed`, 1],
@@ -76,6 +78,10 @@ for (
       await leftRow(sql, `${repo}#1`, { handoff: `Keep this.` })
       await leftRow(sql, `${repo}#2`, { status: QueueStatus.Waiting })
       await leftRow(sql, `${repo}#3`, { status: QueueStatus.Blocked })
+      await leftRow(sql, `${repo}#4`)
+      await sql`UPDATE queue_items SET status = ${QueueStatus.Claimed},
+        run_id = ${uuidV7()}, lease_until = ${minutesLater(10)} WHERE issue = ${`${repo}#4`}`
+      await leftRow(sql, `${repo}#5`)
       await sql`UPDATE queue_items SET rank = 9, exclusive = TRUE WHERE issue = ${`${repo}#1`}`
       await sql`UPDATE queue_items SET waits_on = ARRAY[${JSR}] WHERE issue = ${`${repo}#2`}`
       const rows = () => sql`SELECT * FROM queue_items WHERE project = ${name} ORDER BY issue`
@@ -89,31 +95,63 @@ for (
       const pass = deps(sql, fake, signals(), published)
       const list = pass.github.listIssues
       let reads = 0
-      pass.github.listIssues = (each) => {
+      const raw = `private upstream text`
+      const categories = [`GitHub: access refused`, `GitHub: timed out`, `unexpected error`]
+      pass.github.listIssues = async (each) => {
         if (each !== repo) return list(each)
-        reads++
-        return Promise.reject(new Error(`repository unavailable`))
+        const category = categories[reads++]
+        await sql`UPDATE queue_items SET skip_reason = 'newer', updated_at = ${minutesLater(reads)}
+          WHERE issue = ${`${repo}#5`}`
+        throw category === `unexpected error` ? new Error(raw) : new GhError(raw, category)
       }
       const result = await tick(pass)
       expect(reads).toBe(1)
       expect(result?.focus.map((state) => state.repo)).toEqual([SHOP])
       expect(result?.lines.some((line) => line.startsWith(`planned `))).toBe(true)
       const reason = `gh could not read ${repo}`
-      expect(result?.lines.filter((line) => line === reason)).toEqual([reason])
       expect(result?.decisions.filter((d) => d.project === name)).toEqual([
         { kind: DecisionKind.Skipped, project: name, issue: null, rank: null, waitsOn: [], reason },
       ])
       expect(result?.decisions.filter((d) => d.kind === DecisionKind.Start).map((d) => d.issue))
         .toEqual([`${SHOP}#4`])
-      expect(await rows()).toEqual(before)
+      before[4].skip_reason = `newer`
+      for (const [index, category] of categories.entries()) {
+        const outage = index === 0 ? result : await tick(pass)
+        before[4].updated_at = minutesLater(index + 1)
+        const detail = `${reason}: ${category}`
+        expect(outage?.lines.filter((line) => line.startsWith(reason))).toEqual([detail])
+        expect(JSON.stringify(outage)).not.toContain(raw)
+        const held = before.map((row, i) => i < 2 ? { ...row, skip_reason: detail } : row)
+        expect(await rows()).toEqual(held)
+        if (index === 0) {
+          await run(sql, { issue: `${SHOP}#4` })
+          await ownCeiling(sql, 1)
+          expect((await tick(pass))?.decisions.some((d) => d.kind === DecisionKind.Stopped))
+            .toBe(true)
+          expect(reads).toBe(1)
+          expect((await rows()).slice(0, 2)).toEqual(held.slice(0, 2))
+          await sql`DELETE FROM engine_ceiling`
+        }
+      }
       pass.github.listIssues = list
       const recovered = await tick(pass)
-      expect(recovered?.lines).not.toContain(reason)
+      expect(recovered?.lines.some((line) => line.startsWith(reason))).toBe(false)
+      expect((await rows()).some((row) => row.skip_reason?.startsWith(reason))).toBe(false)
       expect((await rows()).find((row) => row.issue === `${repo}#3`)?.status)
         .toBe(QueueStatus.Dropped)
     })
   })
 }
+
+Deno.test(`an unreadable set of all focus repositories still fails with the first error`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await project(sql, SEED, 1, 1)
+    const pass = deps(sql, github())
+    pass.github.listIssues = (repo) => Promise.reject(new Error(`failed ${repo}`))
+    await expect(tick(pass)).rejects.toThrow(`failed ${SHOP}`)
+  })
+})
 
 for (const role of [`focus`, `intermediate`]) {
   Deno.test(`a blocker keeps its handoff through an unreadable ${role} project and recovery`, async () => {
@@ -148,7 +186,7 @@ for (const role of [`focus`, `intermediate`]) {
       const row = () => sql`SELECT source, rank, handoff FROM queue_items WHERE issue = ${blocker}`
       const expected = { source, rank: 0, handoff: `Keep this.` }
       const failed = await tick(pass)
-      expect(failed?.lines).toContain(`gh could not read ${repo}`)
+      expect(failed?.lines).toContain(`gh could not read ${repo}: unexpected error`)
       expect((await row())[0]).toEqual(expected)
       expect(failed?.lines).toContain(`released ${OKO}#10: ${root} no longer waits on it`)
       pass.github.listIssues = list
