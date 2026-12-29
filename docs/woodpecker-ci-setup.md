@@ -178,7 +178,7 @@ the host with it.
   `docs/*.md`, the manifests, `deno.lock` and `ci-browser.yml` itself). A new import of the website
   from another folder adds that folder to the list. The e2e steps depend on it as optional, so they
   still run when it is skipped.
-- A push to `main` builds the four images the deploy host uses. `image-api`, `image-spa-prod`,
+- Pushes and manual runs on `main` build the four deployed images. `image-api`, `image-spa-prod`,
   `image-admin-prod` and `image-mpa-prod` each join `Dockerfile.base` to the app's Dockerfile
   so the build needs no published base. The nightly run builds the Node and Bun versions of the
   API and website (`image-node`, `image-bun`, `image-mpa-node` and `image-mpa-bun`). A tag
@@ -264,8 +264,9 @@ as `@daily`, with no seconds field, in the cron's time zone, UTC unless set.
 [The engine update](homelab-engine-jobs.md#the-engine-update) tests changed main hourly,
 then deploys the newest fully green commit. Its Woodpecker account needs
 permission to request manual pipelines. A hotfix uses the same checks immediately.
-The manual pipeline includes integration, runtime checks, MPA, SPA, quick Lighthouse and
-both end-to-end shards. The updater reports failures separately from merge checks.
+The manual pipeline includes integration, runtime checks, all four deployed image builds,
+MPA, SPA, quick Lighthouse and both end-to-end shards. The updater reports failures
+separately from merge checks.
 
 If the database still lacks a migration, see
 [After a merge that adds a migration](homelab.md#after-a-merge-that-adds-a-migration).

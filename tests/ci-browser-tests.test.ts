@@ -995,7 +995,13 @@ Deno.test(`#2580 hourly candidate runs all browser checks even after engine-only
   expect(stages(ci, `manual`, `main`, changed).at(-1)).toEqual([`lighthouse`])
 })
 
-Deno.test(`#2580 a manual main run tests integration and both runtimes without path skips`, async () => {
-  expect(stages(await workflow(), `manual`, `main`, [`README.md`]).flat().sort())
-    .toEqual([`check`, `integration`, `runtimes`, `secrets`])
+Deno.test(`a manual main run tests integration, runtimes and deployed images without path skips (#2580, #3076)`, async () => {
+  const ci = await workflow()
+  const rule = `In .woodpecker/ci.yml, run manual checks only on main and build deployed images.`
+  expect(runsFor(ci, `manual`, `main`), rule).toBe(true)
+  expect(runsFor(ci, `manual`, `feature`), rule).toBe(false)
+  for (const changed of [[], [`README.md`], [`deno.lock`]]) {
+    expect(stages(ci, `manual`, `main`, changed).flat().sort(), rule)
+      .toEqual([`check`, `integration`, `runtimes`, `secrets`, ...Object.keys(DEPLOYED)].sort())
+  }
 })
