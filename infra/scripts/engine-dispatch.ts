@@ -332,6 +332,8 @@ export async function main(signal: AbortSignal): Promise<number> {
       files: runtimeScratchFiles,
       home,
     }
+    // A merge's push may take far longer than a stop may wait, so it alone is told of the stop.
+    const mergeMain = mergeMainer({ ...scratch, stop: signal })
     for (const line of await clearScratchTrees(scratch, signal)) {
       console.error(`dispatcher: ${line}`)
     }
@@ -454,7 +456,7 @@ export async function main(signal: AbortSignal): Promise<number> {
             starter,
             log: console.log,
             ci: hostCiReads(),
-            mergeMain: mergeMainer(scratch),
+            mergeMain,
             checkouts,
             signal,
           }),
@@ -478,7 +480,7 @@ export async function main(signal: AbortSignal): Promise<number> {
           console.log,
           hostCiReads(),
           push,
-          mergeMainer(scratch),
+          mergeMain,
           checkouts,
           bumps,
           signal,

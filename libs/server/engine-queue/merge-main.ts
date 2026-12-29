@@ -26,6 +26,7 @@ import {
   boundedStep,
   inScratchTree,
   LOCK,
+  MERGE_PUSH_MS,
   pushHead,
   REGENERATE_MS,
   REGULAR_MODES,
@@ -517,7 +518,8 @@ async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerg
       return landed.size > 0 && (await since(`HEAD`)).some((path) => landed.has(path))
     }
     if (await stale().catch(() => true)) return { kind: MainMerged.Stale }
-    await pushHead(ports, steps, tree, pull.branch, `pushing the merge`)
+    // Longer than other pushes: its hook may queue for a check slot before the checks run.
+    await pushHead(ports, steps, tree, pull.branch, `pushing the merge`, MERGE_PUSH_MS)
     return { kind: MainMerged.Pushed, head, lock, ...(settled ? { settled } : {}) }
   })
 }

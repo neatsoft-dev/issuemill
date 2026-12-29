@@ -213,8 +213,9 @@ chain, and the dispatcher exits once the chain in hand has finished its phase in
 pass does the rest. The old engine is untouched either way. A stop or a restart, such as the
 deploy's, exits 0 and sends no push: the unit's `KillMode=mixed` signals only `deno task`, which
 hands the dispatcher one SIGTERM. systemd waits up to 25 minutes (`TimeoutStopSec`) for it: a push
-may take 15. That covers a push running when the stop comes, or one that starts within about 10
-minutes of it.
+may take 15, and the push of a merge of main, which may take 60, gets at most 15 more once asked to
+stop. That covers a push running when the stop comes, or one that starts within about 10 minutes of
+it.
 
 ### When the dispatcher stops
 

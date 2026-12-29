@@ -27,6 +27,11 @@ export const STEP_MS = 120_000
 export const INSTALL_MS = 600_000
 /** How long the push may take: it runs the repository's pre-push hook. */
 export const PUSH_MS = 900_000
+/**
+ * How long the push of a merge of main may take: 30 minutes for its hook to wait for a machine-wide
+ * check slot, and 30 for the checks.
+ */
+export const MERGE_PUSH_MS = 3_600_000
 /** How long one run of a repository's generator may take. */
 export const REGENERATE_MS = 600_000
 /** How long `timeout` waits after its SIGTERM before it kills the command's process group. */
@@ -113,8 +118,15 @@ export interface ScratchPorts {
   files: ScratchFiles
   /** The home folder; main checkouts are `<code root>/<name>` (`ENGINE_CODE_ROOT`). */
   home: string
-  /** How long the push may take; {@link PUSH_MS} unless a test shortens it. */
+  /** How long the push may take, instead of the caller's limit: only a test shortens it. */
   pushMs?: number
+  /**
+   * The engine's stop. A push still running then, or started later, gets at most {@link PUSH_MS}
+   * more, counted from the later of the two, so the dispatcher's `TimeoutStopSec` covers it.
+   */
+  stop?: AbortSignal
+  /** That time after a stop; {@link PUSH_MS} unless a test shortens it. */
+  stopPushMs?: number
 }
 
 /** A step that stopped the work: what the answer names. */
@@ -150,9 +162,21 @@ export interface Steps {
    * Runs `argv` and answers its result, failed or not; throws a {@link StepStop} only when it did
    * not finish by its deadline.
    */
-  attempt(name: string, argv: string[], ms?: number, cwd?: string): Promise<RunCommandResult>
+  attempt(
+    name: string,
+    argv: string[],
+    ms?: number,
+    cwd?: string,
+    cut?: AbortSignal,
+  ): Promise<RunCommandResult>
   /** Runs `argv` and answers its stdout; throws a {@link StepStop} naming `name` when it fails. */
-  step(name: string, argv: string[], ms?: number, cwd?: string): Promise<string>
+  step(
+    name: string,
+    argv: string[],
+    ms?: number,
+    cwd?: string,
+    cut?: AbortSignal,
+  ): Promise<string>
   /** Keeps each `branch` it is given out of every later stop's text: git's errors quote it. */
   hide(branch: string): void
 }
@@ -160,8 +184,10 @@ export interface Steps {
 /** The {@link Steps} over `run`. */
 export function stepsOf(run: ScratchRun): Steps {
   const hidden: string[] = []
-  const attempt = async (name: string, argv: string[], ms = STEP_MS, cwd?: string) => {
-    const signal = AbortSignal.timeout(ms)
+  const attempt: Steps[`attempt`] = async (name, argv, ms = STEP_MS, cwd, cut) => {
+    const deadline = AbortSignal.timeout(ms)
+    // `cut` ends the step before its deadline, and counts as reaching it.
+    const signal = cut ? AbortSignal.any([deadline, cut]) : deadline
     let out: RunCommandResult | null
     try {
       out = await beforeDeadline(signal, () => run(argv, { signal, ...(cwd ? { cwd } : {}) }))
@@ -175,8 +201,8 @@ export function stepsOf(run: ScratchRun): Steps {
   }
   return {
     attempt,
-    async step(name, argv, ms, cwd) {
-      const out = await attempt(name, argv, ms, cwd)
+    async step(name, argv, ms, cwd, cut) {
+      const out = await attempt(name, argv, ms, cwd, cut)
       if (out.success) return out.stdout
       throw new StepStop(`${name} failed: ${tailOf(out, hidden)}`)
     },
@@ -284,9 +310,10 @@ export async function boundedStep(
   argv: string[],
   ms: number,
   cwd?: string,
+  cut?: AbortSignal,
 ): Promise<void> {
   const bounded = [`timeout`, `--kill-after=${KILL_AFTER_S}s`, `${ms / 1000}s`, ...argv]
-  await steps.step(name, bounded, ms + GRACE_MS, cwd)
+  await steps.step(name, bounded, ms + GRACE_MS, cwd, cut)
 }
 
 /**
@@ -300,11 +327,15 @@ export async function pushHead(
   tree: Tree,
   branch: string,
   name: string,
+  ms = PUSH_MS,
 ): Promise<void> {
-  await pushRef(ports, steps, tree, `HEAD:refs/heads/${branch}`, name)
+  await pushRef(ports, steps, tree, `HEAD:refs/heads/${branch}`, name, undefined, ms)
 }
 
-/** Pushes the fully qualified `refspec` under the push deadline. */
+/**
+ * Pushes the fully qualified `refspec` under a deadline of `ms`, cut short after a stop
+ * ({@link ScratchPorts.stop}).
+ */
 export async function pushRef(
   ports: ScratchPorts,
   steps: Steps,
@@ -312,8 +343,20 @@ export async function pushRef(
   refspec: string,
   name: string,
   target?: { origin: string; lease: string },
+  ms = PUSH_MS,
 ): Promise<void> {
   const remote = target ? [`--force-with-lease=${target.lease}`, target.origin] : [`origin`]
   const push = tree.git(`push`, ...remote, refspec)
-  await boundedStep(steps, name, push, ports.pushMs ?? PUSH_MS)
+  const { stop } = ports
+  const cut = stop && new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const arm = () => void (timer = setTimeout(() => cut!.abort(), ports.stopPushMs ?? PUSH_MS))
+  if (stop?.aborted) arm()
+  else stop?.addEventListener(`abort`, arm, { once: true })
+  try {
+    await boundedStep(steps, name, push, ports.pushMs ?? ms, undefined, cut?.signal)
+  } finally {
+    stop?.removeEventListener(`abort`, arm)
+    clearTimeout(timer)
+  }
 }

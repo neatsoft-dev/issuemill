@@ -143,6 +143,9 @@ Deno.test(`a wake on a published version moves every older exact pin and pushes 
     const reason = await r.bump(ISSUE, [X])
     expect(reason).toMatch(/^The tick bumped @spy4x\/x@1\.2\.3 on the branch of #12 and pushed/)
     expect(await r.commits()).toBe(2)
+    // A bump's push keeps the 15 minutes; only the merge of main gets longer.
+    const push = r.state.calls.find((argv) => argv.includes(`push`))!
+    expect(push.slice(0, 3)).toEqual([`timeout`, `--kill-after=5s`, `900s`])
     const root = JSON.parse(await r.remote(`deno.jsonc`)).imports
     expect(root).toEqual({
       "@spy4x/x": `jsr:@spy4x/x@1.2.3`,

@@ -7921,6 +7921,37 @@ Deno.test(`#2797 a running update of a PR that is no candidate holds its own rep
   expect(await beside(`acme/other#9`)).toBe(1)
 })
 
+Deno.test(`a running branch update keeps the turn while its push may still run`, async () => {
+  const updates = new Map<string, Promise<void>>()
+  const calls: string[] = []
+  const pushed = Promise.withResolvers<MainMerge>()
+  const over = {
+    heads: fakeRedHeads(),
+    updates,
+    merges: {
+      calls: [],
+      mergeMain: ({ pr }: MergeMainPull) => {
+        calls.push(pr)
+        return pushed.promise
+      },
+    },
+  }
+  const behind = snapshot({ mergeStateStatus: `BEHIND` }, `SUCCESS`)
+  const after = (minutes: number) =>
+    turns(behind, undefined, {
+      ...over,
+      now: () => new Date(ROOM_NOW.getTime() + minutes * 60_000),
+    })
+  await after(0)
+  // An hour of push and the 30 minutes of the steps before it.
+  await after(89)
+  expect(calls).toEqual([PR])
+  await after(91)
+  expect(calls).toEqual([PR, `${REPO}#6`])
+  pushed.resolve({ kind: MainMerged.Nothing })
+  await Promise.all(updates.values())
+})
+
 Deno.test(`#2797 an update that ends after the next pass read its batch keeps the turn`, async () => {
   const updates = new Map<string, Promise<void>>()
   const calls: string[] = []

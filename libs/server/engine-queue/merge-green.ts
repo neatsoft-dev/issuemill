@@ -59,6 +59,7 @@ import {
 import { projectHold, projectStopped } from "./holds.ts"
 import { namesOf } from "./escapes.ts"
 import { MainMerged, type MergeMain } from "./merge-main.ts"
+import { MERGE_PUSH_MS } from "./scratch-tree.ts"
 import type { Inputs } from "./mirror.ts"
 import { closeNarrowed } from "./narrowed.ts"
 import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
@@ -958,10 +959,12 @@ interface MergeSweep extends MergeDeps {
 }
 
 /**
- * How long a branch update keeps its repository's turn ({@link updateTurn}): counted while it runs,
- * and again from its push while the new head's checks run. A full CI run takes about 20 minutes.
+ * How long a pushed branch update keeps its repository's turn ({@link updateTurn}) while the new
+ * head's checks run. A full CI run takes about 20 minutes.
  */
 export const UPDATE_TURN_MS = 45 * 60_000
+/** How long a running one keeps it: its push, and 30 minutes for the steps before that. */
+const UPDATE_RUN_MS = MERGE_PUSH_MS + 30 * 60_000
 
 /** How the gate comment {@link mergeBase} posts after a push begins, before the base's name. */
 const UPDATE_COMMENT = `<!-- agent -->\nThe engine merged `
@@ -1065,7 +1068,7 @@ async function updateTurn(
   // A running one counts even when its PR is no candidate of this pass.
   let first = [...deps.updates ?? []].find(([ref, update]) =>
     ref !== pr.pr && repoOf(ref) === repo &&
-    turnLasts(updateBegan.get(update) ?? deps.now().getTime(), deps)
+    deps.now().getTime() - (updateBegan.get(update) ?? deps.now().getTime()) < UPDATE_RUN_MS
   )?.[0]
   // An updated PR can be missing from the pass, such as until the gate sweep finds its new head.
   const lane = deps.lanes.get(repo) ?? []

@@ -5,8 +5,8 @@ lead's PR merges. Merge on green then merges the base branch into it in code (`m
 ported from the old engine's `mergeBase`), with a merge commit, never a rebase or a force push. It
 works in a detached worktree of the main checkout `/srv/code/<repo>` at the gate's head, in a
 temporary folder under `~/.local/state/issuemill/pins` that is removed on every path (a killed
-dispatcher's at the next start, [Worktree sweep](queue-pulls.md#worktree-sweep)), shared with the pin bump
-(`scratch-tree.ts`).
+dispatcher's at the next start, [Worktree sweep](queue-pulls.md#worktree-sweep)), shared with the
+pin bump (`scratch-tree.ts`).
 
 | What the merge finds                                                         | Result                                   |
 | ---------------------------------------------------------------------------- | ---------------------------------------- |
@@ -42,10 +42,11 @@ sends the whole PR to a lead run, before any `deno` command runs.
 Before the first `deno` command of a settled conflict, a conflict in the lock alone included, the
 engine makes sure no link or setting leads a write outside the scratch worktree. It compares the
 merged files with the base branch: a symlink or submodule the PR added or changed stops the merge,
-wherever it is, because `deno install` writes to `node_modules` and `vendor` too. One the base branch
-holds unchanged is trusted, unless it is the lock or a listed path, or lies above or under one. A
-root `deno.json` or `deno.jsonc` whose `lock` setting names a path, that does not parse or that
-holds such a control character also stops the merge. After the commands, so does a lock or a listed
+wherever it is, because `deno install` writes to `node_modules` and `vendor` too. One the base
+branch holds unchanged is trusted, unless it is the lock or a listed path, or lies above or under
+one. A root `deno.json` or `deno.jsonc` whose `lock` setting names a path, that does not parse or
+that holds such a control character also stops the merge. After the commands, so does a lock or a
+listed
 path that one of them left as a symlink or a submodule. What a listed command writes outside by its
 own code is not checked.
 
@@ -94,8 +95,10 @@ open and the next sweep tries again. If it cannot verify the
 landing for another reason, the same scratch merge goes on to the usual push or conflict handling,
 with no second merge. Taking the base lock alone never proves a landing.
 
-The push is bounded, keeps the pre-push hook and is never forced; it goes onto the gate's head, so a
-branch that moved since refuses it. A clean merge of main keeps the gate (the owner's decision on
+The push keeps the pre-push hook and is never forced; it goes onto the gate's head, so a branch that
+moved since refuses it. It may take 60 minutes, since the hook can wait 30 for a machine-wide check
+slot before its checks run; once the dispatcher was asked to stop, it gets at most 15 more. A clean
+merge of main keeps the gate (the owner's decision on
 spy4x/ringmaster#262): the comment, starting `<!-- agent -->`, says the engine merged
 `origin/<base>` because GitHub reported a conflict, that the gate passed on the old head, and ends
 with `Reviewer gate passed on <new head>.` and its gate marker, so the next sweep finds the new

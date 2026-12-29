@@ -9,7 +9,7 @@ import { mergeGreen, NO_RULE } from "./merge-green.ts"
 import { fakeCi, fakeLeads, fakeRedHeads, ROOM_NOW } from "./testing/fake-ci.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 import { MainMerged, mergeMainer, type MergeMainPull } from "./merge-main.ts"
-import { runtimeScratchFiles, type ScratchRun } from "./scratch-tree.ts"
+import { runtimeScratchFiles, type ScratchPorts, type ScratchRun } from "./scratch-tree.ts"
 
 /**
  * The merge of main into a conflicting PR (`merge-main.ts`), on real git in a temporary home with
@@ -49,9 +49,12 @@ type Files = Record<
  * A main checkout of `shop` under a temporary home with a bare `origin`. `main` starts with
  * `a.txt`, `b.txt` and a lock; {@link BRANCH} forks from it. `branch` and `main` commit `files` on
  * their branch and push it; `deno install` runs `install`, by default a lock that settles at once.
- * Every command is recorded.
+ * Every command is recorded. `ports` shortens the push's deadlines or hands it the engine's stop.
  */
-async function rig(initial = `a\n`) {
+async function rig(
+  initial = `a\n`,
+  ports: Pick<ScratchPorts, `pushMs` | `stop` | `stopPushMs`> = {},
+) {
   const home = await Deno.makeTempDir()
   setInstall({ ...TEST_INSTALL, codeRoot: join(home, `sync`, `code`) })
   const main = join(home, `sync`, `code`, `shop`)
@@ -99,12 +102,16 @@ async function rig(initial = `a\n`) {
     install: (_dir: string, _frozen: boolean): Promise<RunCommandResult> => Promise.resolve(ok()),
     /** Every other `deno` command: a generator. */
     generate: (_dir: string, _argv: string[]): Promise<RunCommandResult> => Promise.resolve(ok()),
+    /** The push's result, or `null` to run it. */
+    push: (_argv: string[], _signal: AbortSignal): RunCommandResult | null => null,
   }
   const run: ScratchRun = (argv, options) => {
     state.calls.push(argv)
     if (state.fail(argv)) {
       return Promise.resolve({ ...ok(), success: false, code: 1, stderr: BRANCH })
     }
+    const answer = argv.includes(`push`) ? state.push(argv, options.signal) : null
+    if (answer) return Promise.resolve(answer)
     // A generator comes behind `timeout`, as a push does.
     const inner = argv[0] === `timeout` ? argv.slice(3) : argv
     if (inner[0] === `deno`) {
@@ -115,7 +122,7 @@ async function rig(initial = `a\n`) {
     if (argv[0] !== `git`) return runCommand(argv, options)
     return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
   }
-  const merge = mergeMainer({ run, files: runtimeScratchFiles, home })
+  const merge = mergeMainer({ run, files: runtimeScratchFiles, home, ...ports })
   return {
     home,
     main,
@@ -308,6 +315,125 @@ Deno.test(`a pre-push hook that refuses leaves the branch as it was and names th
     await r.cleanup()
   }
 })
+
+/**
+ * A pre-push hook that waits `seconds` in a `sleep` of its own, whose pid it writes: `started`
+ * resolves with it once the hook runs, and `gone` once that process has ended.
+ */
+async function slowHook(r: Awaited<ReturnType<typeof rig>>, seconds: number) {
+  const pidFile = join(r.home, `hook.pid`)
+  const hook = join(r.main, `.git`, `hooks`, `pre-push`)
+  await Deno.writeTextFile(
+    hook,
+    `#!/bin/sh\nsleep ${seconds} &\necho $! > "${pidFile}"\nwait\n`,
+  )
+  await Deno.chmod(hook, 0o755)
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 50))
+  const started = async () => {
+    for (const end = Date.now() + 30_000; Date.now() < end; await wait()) {
+      const pid = await Deno.readTextFile(pidFile).catch(() => ``)
+      if (pid.endsWith(`\n`)) return pid.trim()
+    }
+    throw new Error(`the pre-push hook never started`)
+  }
+  const gone = async () => {
+    const pid = await started()
+    for (const end = Date.now() + 10_000; Date.now() < end; await wait()) {
+      // Deno refuses to read /proc without `--allow-all`, so `timeout`, which may run, reads it.
+      const stat = await runCommand([`timeout`, `30`, `cat`, `/proc/${pid}/stat`])
+      // `cat` exits 1 once the process is gone; a killed one nobody has reaped is in state Z.
+      if (stat.success ? /\) [ZX] /.test(stat.stdout) : stat.code === 1) return true
+    }
+    return false
+  }
+  return { started, gone }
+}
+
+/** A rig whose PR is behind main and merges cleanly, so the merge ends in its push. */
+async function pushing(ports: Parameters<typeof rig>[1] = {}) {
+  const r = await rig(undefined, ports)
+  const head = await r.branch({ "a.txt": `a on the branch\n` })
+  await r.onMain({ "b.txt": `b on main\n` })
+  return { r, head }
+}
+
+const LATE = `pushing the merge did not finish by its deadline`
+
+Deno.test(`a merge push whose hook queues past 15 minutes still goes out`, async () => {
+  const { r, head } = await pushing()
+  const deadlines = new WeakMap<AbortSignal, number>()
+  const real = AbortSignal.timeout.bind(AbortSignal)
+  using _ = stub(AbortSignal, `timeout`, (ms: number) => {
+    const signal = real(ms)
+    deadlines.set(signal, ms)
+    return signal
+  })
+  // The hook's wait for a check slot and its checks: 20 minutes. `timeout` answers 124 and the
+  // step is cut when either deadline is shorter.
+  const hookMs = 20 * 60_000
+  r.state.push = (argv, signal) => {
+    const allowed = Math.min(parseInt(argv[2]) * 1000, deadlines.get(signal) ?? 0)
+    return allowed < hookMs ? { ...ok(), success: false, code: 124 } : null
+  }
+  try {
+    const merged = await r.merge(head)
+    if (merged.kind !== MainMerged.Pushed) throw new Error(JSON.stringify(merged))
+    expect(await r.remote()).toBe(merged.head)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a merge push whose hook hangs is killed at its deadline and pushes nothing`, async () => {
+  // Long enough for a busy machine to start the hook before the deadline.
+  const { r, head } = await pushing({ pushMs: 10_000 })
+  const hook = await slowHook(r, 30)
+  try {
+    expect(await r.merge(head)).toEqual({ kind: MainMerged.Stopped, why: LATE })
+    expect(await r.remote()).toBe(head)
+    expect(await hook.gone()).toBe(true)
+    expect(await r.leftovers()).toEqual(CLEAN)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+for (const [when, early] of [[`during the push`, false], [`before the push`, true]] as const) {
+  Deno.test(`a stop ${when} cuts a hanging merge push short`, async () => {
+    const stop = new AbortController()
+    if (early) stop.abort()
+    const { r, head } = await pushing({ stop: stop.signal, stopPushMs: 5_000 })
+    const hook = await slowHook(r, 30)
+    try {
+      const merging = r.merge(head)
+      await hook.started()
+      stop.abort()
+      expect(await merging).toEqual({ kind: MainMerged.Stopped, why: LATE })
+      expect(await r.remote()).toBe(head)
+      expect(await hook.gone()).toBe(true)
+      expect(await r.leftovers()).toEqual(CLEAN)
+    } finally {
+      await r.cleanup()
+    }
+  })
+
+  Deno.test(`a stop ${when} leaves a merge push that ends in time to finish`, async () => {
+    const stop = new AbortController()
+    if (early) stop.abort()
+    const { r, head } = await pushing({ stop: stop.signal, stopPushMs: 60_000 })
+    const hook = await slowHook(r, 1)
+    try {
+      const merging = r.merge(head)
+      await hook.started()
+      stop.abort()
+      const merged = await merging
+      if (merged.kind !== MainMerged.Pushed) throw new Error(JSON.stringify(merged))
+      expect(await r.remote()).toBe(merged.head)
+    } finally {
+      await r.cleanup()
+    }
+  })
+}
 
 Deno.test(`#2655 a repair that a merge of another pull request made stale is not pushed`, async () => {
   const r = await rig()

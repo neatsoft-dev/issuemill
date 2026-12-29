@@ -239,15 +239,15 @@ towards the limit on full CI runs.
 PRs that are only `BEHIND` update one at a time per repository, the first in merge order first,
 because the first merge makes every other update stale and each costs a full CI run. The others log
 `held: it is behind the base branch, and the update of <pr> goes first`. The updated PR keeps the
-turn while its update runs, and then while the checks of the head it pushed run, at most 45 minutes
-each. After a restart the engine reads the time of the push from its own gate comment for the
-current head. The batch read holds a PR's first 20 comments; a fresh read of the PR finds a later
-one. An updated PR that is no candidate of a later pass is read once in that pass and keeps the
-turn by the same rules, unless its project is stopped; after a restart it holds no turn. The PR
-gives the turn away at once when it merges, is red, conflicts, is a draft or `[WIP]`, is labelled
-`manual` or `needs-decision`, has an issue that is labelled `manual`, gone, or closed as not planned
-or a duplicate, or is green and still held by anything but main's push or an `UNKNOWN` answer. A PR
-whose update pushed nothing at this tip of main goes after the others.
+turn while its update runs, at most 90 minutes, and then while the checks of the head it pushed
+run, at most 45 minutes. After a restart the engine reads the time of the push from its own gate
+comment for the current head. The batch read holds a PR's first 20 comments; a fresh read of the PR
+finds a later one. An updated PR that is no candidate of a later pass is read once in that pass and
+keeps the turn by the same rules, unless its project is stopped; after a restart it holds no turn.
+The PR gives the turn away at once when it merges, is red, conflicts, is a draft or `[WIP]`, is
+labelled `manual` or `needs-decision`, has an issue that is labelled `manual`, gone, or closed as
+not planned or a duplicate, or is green and still held by anything but main's push or an `UNKNOWN`
+answer. A PR whose update pushed nothing at this tip of main goes after the others.
 These do not wait for the turn: the fix of a red main, a PR that
 changes a file main changed since it branched off, a conflicting PR, and one updated for a missing
 check or a migration.
