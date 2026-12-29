@@ -34,8 +34,8 @@ Defined in `infra/compose/`:
   then exits. The API and the worker wait for it to exit with 0 (`service_completed_successfully`),
   so a deploy never serves traffic on the old schema, and a failed migration fails the deploy. With
   nothing pending it changes nothing; the runner in `@spy4x/server/db` locks and checksums. A deploy
-  runs the same command from the new image before its files go live (`infra/scripts/deploy-migrate.ts`).
-  `tests/compose-migrate.test.ts` holds that order.
+  runs the same command from the new image before its files go live
+  (`infra/scripts/deploy-migrate.ts`). `tests/compose-migrate.test.ts` holds that order.
 - **Worker** - `apps/worker` in the API's image (same Dockerfile and build context) with its own
   command. It drains `outbox_events`, announces committed group changes with `pg_notify` (the API
   turns each into a live hint for other tabs) and sweeps expired idempotency keys hourly. No
@@ -57,8 +57,7 @@ Defined in `infra/compose/`:
   with `monitoring` or `telemetry` there; alone it starts exporters nothing reads.
 - Images are pinned to a version tag, and PgBouncer's to a digest too, since every query passes
   through it, as is GlitchTip's, which runs its own migrations on start; change a pin on purpose,
-  not by a moving `latest`. The one moving tag is the nginx base of the SPA and admin images
-  (`nginx-unprivileged:stable-alpine`).
+  not by a moving `latest`. The SPA and admin app pin the same nginx version and digest.
 - Traefik router, service and middleware names all end in `-${PROJECT}`.
 
 ## Optional parts
@@ -132,8 +131,8 @@ connections, at most:
 - 42 that do not depend on runs: PgBouncer 20; the API's `LISTEN`, postgres-exporter, the backup,
   `migrate` and a `psql` session 1 each (5); the dispatcher 4 and the chat starter 1 (5); every
   timer job at once, as after a reboot, `engine:import`, `engine:retro`, `engine:docs` and
-  `engine:review` 2 each, `engine:mirror`, `engine:report` and `engine:direction-review` 1 each (11); and one failure
-  notice (1).
+  `engine:review` 2 each, `engine:mirror`, `engine:report` and `engine:direction-review` 1 each
+  (11); and one failure notice (1).
 - 2 for every run that runs: its supervisor, and the one command its agent runs at a time. This
   counts every kind of run: lead runs, chat runs, the daily retro, at most two docs runs
   (`engine:docs`) and one review run per project whose review is on (`engine:review`).
@@ -208,7 +207,8 @@ at the version pinned in the Compose file, at its first start. Both databases ke
 `.volumes/victoriametrics` and `.volumes/victorialogs`. They write new data to disk once a minute,
 so an unclean kill loses up to about two minutes of it.
 
-**External**: use `telemetry` instead of `monitoring` in `COMPOSE_PROFILES` and name the other server:
+**External**: use `telemetry` instead of `monitoring` in `COMPOSE_PROFILES` and name the other
+server:
 
 ```sh
 COMPOSE_PROFILES=telemetry
