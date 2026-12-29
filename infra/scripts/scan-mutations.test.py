@@ -1,0 +1,172 @@
+"""Offline CLI tests. Install the pinned tools in docs/homelab-engine-jobs.md first."""
+import json
+import os
+from pathlib import Path
+import runpy
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).with_name("scan-mutations.py")
+fixtures = runpy.run_path(str(SCRIPT.with_name("scan-inputs.test.py")))
+commit = fixtures["commit"]
+SOURCE = "export const active = true\n"
+TEST = 'Deno.test("ok", () => {})\n'
+
+
+class Mutations(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name)
+        fixtures["git"](self.repo, "init", "-qb", "main")
+        self.home = Path.home()
+        self.path = os.environ["PATH"]
+
+    def preview(self, *args):
+        return subprocess.run(
+            [sys.executable, "-I", SCRIPT, self.repo, *args], cwd=self.repo,
+            env={"HOME": str(self.home), "PRIVATE": "host", "PATH": self.path},
+            text=True, capture_output=True, timeout=45,
+        )
+
+    def findings(self, *args):
+        result = self.preview(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)["survivors"]
+
+    def test_skip_before_starting_tools(self):
+        base = commit(self.repo, {"token.ts": SOURCE, "token.test.ts": TEST,
+                                  "billing.ts": SOURCE + "// deleted\n", "billing.test.ts": TEST})
+        (self.repo / "sign-in.test.ts").symlink_to("token.test.ts")
+        commit(self.repo, {"sign-in.ts": SOURCE, "tokens.ts": SOURCE, "billing.ts": SOURCE,
+                           "address-handoff.ts": SOURCE, "address-handoff.test.ts": TEST})
+        self.home = self.repo
+        self.assertEqual(self.findings("--since", base), [])
+
+    def test_new_and_changed_sites_keep_duplicate_line_numbers(self):
+        fixtures["git"](self.repo, "config", "color.ui", "always")
+        paths = ["sign-in", "reset-token", "billing/plan", "validate-address", "email/address"]
+        line = "  true,\n"
+        base = commit(self.repo, {"sign-in.ts": "export default [\n" + line + "  false,\n]\n"})
+        files = {p + ".ts": SOURCE for p in paths}
+        files["sign-in.ts"] = "export default [\n" + line * 3 + "]\n"
+        commit(self.repo, {**files, **{p + ".test.ts": TEST for p in paths}})
+        self.assertCountEqual(self.findings("--since", base), [
+            {"file": "sign-in.ts", "line": 3}, {"file": "sign-in.ts", "line": 4},
+            *({"file": p + ".ts", "line": 1} for p in paths[1:]),
+        ])
+
+    def test_committed_test_kills_mutation_without_host_permissions(self):
+        commit(self.repo, {
+            "other.test.ts": 'Deno.test("unrelated", () => { throw 1 })',
+            "fixtures/events/active.json": "true", "private.json": "false",
+            "deno.json": '{"imports":{"@std/assert":"jsr:@std/assert@1.0.14"}}',
+            "token.ts": SOURCE, ".env": "private", ".hidden.ts": SOURCE, "token.test.ts": """
+import { assert } from "@std/assert"
+import { type } from "npm:arktype@2.2.3"
+import { active } from "./token.ts"
+Deno.test("active", async () => {
+  assert(type("boolean").allows(active))
+  assert(await Deno.readTextFile("fixtures/events/active.json") === "true")
+  for (const path of ["./.env", "./.hidden.ts", "./link.ts", "./dirty.ts", "./private.json"]) {
+    assert(!await Deno.stat(path).then(() => true, () => false))
+  }
+  assert((await Deno.permissions.query({ name: "read", path: "/tools" })).state !== "granted")
+  assert(active)
+  for (const name of ["read", "write", "env", "net", "run"]) {
+    assert((await Deno.permissions.query({ name })).state !== "granted")
+  }
+})
+"""})
+        (self.repo / "link.ts").symlink_to("token.ts")
+        commit(self.repo, {})
+        (self.repo / "token.test.ts").write_text(TEST)
+        (self.repo / "dirty.ts").write_text(SOURCE)
+        self.assertEqual(self.findings(), [])
+        self.assertEqual((self.repo / "token.ts").read_text(), SOURCE)
+
+    def test_load_time_throw_kills_mutation_and_keeps_other_survivor(self):
+        commit(self.repo, {
+            "billing.ts": SOURCE, "billing.test.ts": TEST,
+            "token.ts": SOURCE, "token.test.ts": 'import { active } from "./token.ts"\n'
+            'if (!active) throw 1\n' + TEST,
+        })
+        self.assertEqual(self.findings(), [{"file": "billing.ts", "line": 1}])
+
+    def test_failed_baseline_is_distinct(self):
+        for body in ['Deno.test("red", () => {throw 1})', "throw 1"]:
+            with self.subTest(body=body):
+                commit(self.repo, {"token.ts": SOURCE, "token.test.ts": body})
+                result = self.preview()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Baseline failed", result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_empty_or_skipped_baseline_fails_closed(self):
+        for body in ["export {}", 'Deno.test.ignore("skip", () => {})']:
+            with self.subTest(body=body):
+                commit(self.repo, {"token.ts": SOURCE, "token.test.ts": body})
+                self.assertIn("Mutation preview failed", self.preview().stderr)
+
+    def test_missing_invalid_or_inconsistent_junit_fails_closed(self):
+        commit(self.repo, {"token.ts": SOURCE, "token.test.ts": TEST})
+        deno = self.repo / "deno"
+        self.path = str(self.repo) + os.pathsep + self.path
+        empty = '<testsuites name="deno test" tests="0" failures="0" errors="0" time="0.000"/>'
+        for report, code in [(None, 1), ("<testsuites", 1), ("<other><testcase/></other>", 0),
+                             (empty.replace('tests="0"', 'tests="1"'), 1), (empty, 2), (empty, -9)]:
+            with self.subTest(report=report, code=code):
+                write = f'Path("/tmp/results.xml").write_text({report!r})' if report else ""
+                stop = "os.kill(os.getpid(), 9)" if code < 0 else f"raise SystemExit({code})"
+                deno.write_text(f"#!/python\nimport os\nfrom pathlib import Path\n{write}\n{stop}\n")
+                deno.chmod(0o755)
+                result = self.preview()
+                self.assertIn("Mutation preview failed", result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+
+    def test_missing_tools_crash_invalid_output_and_timeout_fail_closed(self):
+        commit(self.repo, {"token.ts": SOURCE, "token.test.ts": TEST})
+        self.home = self.repo
+        self.assertIn("Mutation preview failed", self.preview().stderr)
+        tools = self.repo / ".local/share/issuemill/scan-preview"
+        tools.mkdir(parents=True)
+        (tools / "deno/remote").mkdir(parents=True)
+        (tools / "deno/npm").mkdir()
+        for body in ["raise SystemExit(42)", "print('broken'); raise SystemExit(0)",
+                     """print('{"survivors":[{}]}'); raise SystemExit(0)"""]:
+            (tools / "mutator.py").write_text(body)
+            result = self.preview()
+            self.assertIn("Mutation preview failed", result.stderr)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+        self.home = Path.home()
+        commit(self.repo, {"token.test.ts": 'Deno.test("hang", () => {while(true){}})'})
+        self.assertIn("Mutation preview failed", self.preview().stderr)
+
+    def test_driver_has_no_host_environment_checkout_or_network(self):
+        commit(self.repo, {"token.ts": SOURCE, "token.test.ts": TEST})
+        self.home = self.repo
+        tools = self.repo / ".local/share/issuemill/scan-preview"
+        (tools / "deno/remote").mkdir(parents=True)
+        (tools / "deno/npm").mkdir()
+        with socket.socket(socket.AF_UNIX) as host:
+            host.bind("")
+            host.listen(1)
+            (tools / "mutator.py").write_text(f"""
+import os, socket
+assert "PRIVATE" not in os.environ and "HOME" not in os.environ
+assert not os.path.exists({str(self.repo)!r})
+assert socket.socket(socket.AF_UNIX).connect_ex({host.getsockname()!r}) != 0
+assert not os.access("/tools", os.W_OK)
+print('{{"survivors":[]}}')
+raise SystemExit(0)
+""")
+            self.assertEqual(self.findings(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

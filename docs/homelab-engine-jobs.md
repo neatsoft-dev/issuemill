@@ -425,7 +425,9 @@ tools="$HOME/.local/share/issuemill/scan-preview"
 uv pip install --python /usr/bin/python3 --target "$tools" \
   https://github.com/unclebob/dryer/archive/ad371d460854b937039410d2c3889a4da94a753a.tar.gz \
   https://github.com/unclebob/crapper/archive/fdd0c01387e4211c74b23c2cdd11c06d90883838.tar.gz \
+  https://github.com/unclebob/mutator/archive/264dc965fa79b60942018143e7e323b517635a69.tar.gz \
   tree-sitter-language-pack==1.29.0 tree-sitter==0.27.0
+DENO_DIR="$tools/deno" deno cache --no-config --no-lock jsr:@std/assert@1.0.14 npm:arktype@2.2.3
 PYTHONPATH="$tools" XDG_CACHE_HOME="$tools/cache" /usr/bin/python3 -P -S -B \
   -c 'from tree_sitter_language_pack import download; download(["typescript", "tsx"])'
 ```
@@ -446,6 +448,23 @@ committed sources through a pipe. Dryer compares the full corpus at similarity 0
 starts at one and counts Crapper's TypeScript decisions separately for each nested function.
 Only scores above 30 appear when the function's own text changed or is new in that file.
 A failed preview exits nonzero. Check the tools and cache before retrying.
+
+For a separate mutation preview, cache any other public imports the tests need with the same
+`DENO_DIR` and flags above. Keep that directory dedicated to public dependencies. The preview
+lets tests read only a disposable snapshot of committed TypeScript files, Deno configuration
+and JSON under `fixtures/`. It skips hidden paths and symlinks, lockfiles and type checking.
+
+```sh
+python3 -I infra/scripts/scan-mutations.test.py
+python3 -I infra/scripts/scan-mutations.py ../seed --since FULL_COMMIT_ID
+```
+
+The same `--since` and `--seed` options apply. Mutator changes one site at a time on added or
+edited lines in sign-in, token, billing and address validation paths (including `email/address`).
+Only files with a sibling `.test.ts` or `.test.tsx` qualify. One Deno process at a time runs
+with read access to that snapshot, with 10 seconds per test file and 120 seconds
+for the sandbox. JSON `survivors` lists each missed change by file and line. A failing original
+test reports `Baseline failed`. Missing dependencies, timeouts and runner errors fail the preview.
 
 ## The weekly direction review
 
