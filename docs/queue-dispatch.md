@@ -188,9 +188,11 @@ missing answer keeps the hold), its main limit has a weekly window that resets m
 after the hold's end, and nothing in it says otherwise: no window full, without a future reset or
 ending with the hold, and no limit or spend control reached (`holdRefilled` in
 `libs/domain/engine/limit-hold.ts`). A hold that waits for the five-hour window also ends when the
-answer allows use and no longer lists that window. The hold is removed
-only if it is still the one read before the request, and the reading is then stored as the account's
-usage. A weekly-only refill clears the old session and its reset time, even if it has yet to reset.
+answer allows use and no longer lists that window. The dispatcher removes the matching hold and
+stores the refill in one transaction. It leaves both alone if the hold changed, another reading
+dates from the start of the request or later, or the refill carries an earlier reset.
+A verified refill can lower weekly usage without moving the weekly reset. A weekly-only refill
+clears the old session and its reset time, even if it has yet to reset.
 It logs `dispatcher: <account>: Codex refilled its allowance; its hold until <time> is
 lifted`. With a free slot, the dispatcher requests a fresh pass after any lead rest.
 A failed read keeps the hold and logs `dispatcher: Codex hold not rechecked: <account>:
