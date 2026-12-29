@@ -51,12 +51,13 @@ query() { docker exec "$NAME" psql -U tester -d engine_proof -tAc "$1"; }
 # the database; the runs live under the temp folder.
 mkdir "$TMP/checkout"
 sh "$ROOT/tests/engine-systemd/checkout.sh" "$TMP/checkout"
-ENV_FILE="$TMP/checkout/infra/envs/.env"
+ENV_FILE="$TMP/checkout/infra/envs/.env.prod"
 umask 077
 printf 'DB_HOST_PORT=127.0.0.1:%s\nDB_USER=%s\nDB_PASS=%s\nDB_NAME=%s\n' \
   "$PORT" tester "$PASS" engine_proof > "$ENV_FILE"
 printf 'ENGINE_OWNER=acme\nENGINE_CODE_ROOT=%s\n' "$TMP/code" >> "$ENV_FILE"
-export ENGINE_ENV_FILE="$ENV_FILE" ENGINE_RUNS_DIR="$TMP/runs"
+unset ENGINE_ENV_FILE ENGINE_TASK_ENV_FILE DB_USER DB_PASS DB_NAME
+export ENGINE_RUNS_DIR="$TMP/runs"
 export ENGINE_OWNER=acme ENGINE_CODE_ROOT="$TMP/code"
 
 # The fake `claude-as`: answers a short brief at once; a long one starts a child `sleep`, records
@@ -65,7 +66,8 @@ mkdir "$TMP/bin" "$TMP/work"
 cat > "$TMP/bin/claude-as" <<FAKE
 #!/bin/sh
 [ "\$1" = proof ] || exit 2
-brief=\$(cat)
+# The engine appends its GitHub instructions after the brief.
+brief=\$(sed -n '1p')
 # The estimate takes a call's output from these events: the stream's output_tokens is a placeholder.
 echo '{"type":"system","subtype":"thinking_tokens","estimated_tokens_delta":1000}'
 echo '{"type":"assistant","message":{"id":"msg_1","model":"claude-haiku-4-5","usage":{"output_tokens":1000},"content":[]}}'

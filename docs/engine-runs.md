@@ -197,10 +197,13 @@ deno task engine:run wait <id>
 
 | Variable          | Default                                | Meaning                                   |
 | ----------------- | -------------------------------------- | ----------------------------------------- |
-| `DB_*`            | `infra/envs/.env`                      | This instance's Postgres                  |
+| `DB_*`            | Checkout env file (below)              | This instance's Postgres                  |
 | `ENGINE_RUNS_DIR` | `~/.local/state/issuemill/runs`  | Where run folders go; absolute            |
-| `ENGINE_ENV_FILE` | `infra/envs/.env` of this checkout     | The file the units read the DB login from |
+| `ENGINE_ENV_FILE` | Checkout env file (below)              | The file the units read the DB login from |
 | `ENGINE_HARNESS`  | `shipped`                              | The agents and rules a run gets ("The harness") |
+
+The launcher uses `infra/envs/.env` when it is a regular file and `infra/envs/.env.prod` otherwise.
+The supervisor and `finish` use that file's absolute path unless `ENGINE_ENV_FILE` overrides it.
 
 The push settings (`ENGINE_NTFY_URL`, `ENGINE_NTFY_TOKEN`, `ENGINE_NTFY_TOPIC`,
 `ENGINE_PUSHES_LIVE`, `ENGINE_ACCOUNTS_FILE`) are in
@@ -1072,7 +1075,7 @@ is stopped by its supervisor, with its child process, and recorded as `timeout`,
 missing folder is recorded as `failed` at once. It removes its units, container and folder on exit.
 
 Its fake `claude-as` sits behind the real [account shim](#inside-a-run), so the account check runs
-too. The shim asks the database of its own checkout's `infra/envs/.env`, so the proof runs the
+too. The proof supplies only `infra/envs/.env.prod` and leaves `ENGINE_ENV_FILE` unset. It runs the
 engine from a stand-in checkout (`tests/engine-systemd/checkout.sh`): a temporary folder with links
 to the repository's other top-level entries. Its `infra` holds only copies of `infra/bin` and
 `infra/scripts`, a link to `infra/vendor`, and an env file naming the throwaway Postgres.

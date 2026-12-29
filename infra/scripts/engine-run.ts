@@ -8,6 +8,7 @@
  *
  * @module
  */
+import { statSync } from "node:fs"
 import { chmod, mkdir, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
 import { fromFileUrl } from "@std/path"
 import { delay } from "@std/async"
@@ -82,8 +83,16 @@ export function runsDir(env: EnvReader): string {
 }
 
 /** The env file the units' commands read the database login from. */
-export function envFile(env: EnvReader): string {
-  return env.get(`ENGINE_ENV_FILE`) ?? `${ROOT}/infra/envs/.env`
+export function envFile(env: EnvReader, root = ROOT): string {
+  const override = env.get(`ENGINE_ENV_FILE`)
+  if (override !== undefined) return override
+  // The dispatcher cannot stat the env file with its restricted read permission.
+  const selected = env.get(`ENGINE_TASK_ENV_FILE`)
+  if (selected === `infra/envs/.env` || selected === `infra/envs/.env.prod`) {
+    return `${root}/${selected}`
+  }
+  const file = `${root}/infra/envs/.env`
+  return statSync(file, { throwIfNoEntry: false })?.isFile() ? file : `${file}.prod`
 }
 
 /** What the engine's own commands in a unit need from this one's environment. */
@@ -367,6 +376,7 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
   // start.
   const harness = harnessDir(env)
   install()
+  const unitEnv = engineEnv(env)
   // `is-system-running` exits non-zero while stopping, so its output is read whatever the code.
   const shuttingDown = () => systemdStopping((argv) => runCommand(argv))
   return {
@@ -386,8 +396,8 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     sleep: (ms, signal) => delay(ms, { signal }).catch(() => {}),
     env,
     runsDir: dir,
-    self: [Deno.execPath(), `run`, `--env-file=${envFile(env)}`, ...PERMISSIONS, SELF],
-    engineEnv: engineEnv(env),
+    self: [Deno.execPath(), `run`, `--env-file=${unitEnv.ENGINE_ENV_FILE}`, ...PERMISSIONS, SELF],
+    engineEnv: unitEnv,
     push,
     // Standard error, so the one JSON line on standard output stays the outcome.
     log: (line) => console.error(line),
