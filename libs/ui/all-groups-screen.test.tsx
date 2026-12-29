@@ -204,7 +204,12 @@ describe(`AllGroupsScreen`, () => {
 
   describe(`weekly usage`, () => {
     const reading = (hours: number, weekly = 50) => ({
-      usage: { session: 2, weekly, readAt: new Date(Date.now() - 120_000).toISOString() },
+      usage: {
+        session: 2,
+        weekly,
+        readAt: new Date().toISOString(),
+        weeklyReadAt: new Date(Date.now() - 120_000).toISOString(),
+      },
       week: { resetsAt: new Date(Date.now() + hours * 3_600_000).toISOString(), left: 50, pace: 0 },
     })
     const read = (data: Partial<AccountUsage>) => ({
@@ -288,21 +293,46 @@ describe(`AllGroupsScreen`, () => {
       })
     }
 
-    it(`keeps a known reset without a reading, including when it ages to 15 minutes`, async () => {
+    for (const weeklyReadAt of [undefined, null]) {
+      it(`withholds a session-only zero with weeklyReadAt ${weeklyReadAt}`, async () => {
+        using _time = new FakeTime(READ_AT)
+        const { usage, week } = reading(42, 0)
+        await mount({ read: read({ usage: { ...usage, weeklyReadAt }, week }) })
+        const row = rowLinks()[0]
+        expect(clean(row)).toContain(`No recent usage reported`)
+        expect(clean(row)).toContain(formats.exact(week.resetsAt))
+        expect(clean(row)).not.toMatch(/% used|Updated|pace/)
+        expect(row.querySelector(`[role=meter]`)).toBeNull()
+      })
+    }
+
+    it(`expires weekly usage at 15 minutes on an open page despite a fresh session`, async () => {
       using time = new FakeTime(READ_AT)
       const data = reading(42)
+      data.usage.weeklyReadAt = new Date(Date.now() - 14.5 * 60_000).toISOString()
       await mount({ read: read({ week: data.week }) })
       expect(clean(rowLinks()[0])).toContain(`No recent usage reported`)
       expect(clean(rowLinks()[0])).toContain(formats.exact(data.week.resetsAt))
       await mount({ read: read(data) })
-      await act(() => time.tick(13 * 60_000 - 1))
+      await act(() => time.tick(29_999))
       expect(clean(rowLinks()[0])).toContain(`50% used`)
       await act(() => time.tick(1))
       expect(clean(rowLinks()[0])).toContain(`No recent usage reported`)
       expect(clean(rowLinks()[0])).not.toContain(`% used`)
     })
 
-    it(`retires the old reading at reset and while the expired week remains stored`, async () => {
+    it(`keeps an already stale weekly reading hidden after a session update`, async () => {
+      using _time = new FakeTime(READ_AT)
+      const data = reading(42)
+      data.usage.weeklyReadAt = new Date(Date.now() - 15 * 60_000).toISOString()
+      await mount({ read: read(data) })
+      expect(clean(rowLinks()[0])).toContain(`No recent usage reported`)
+      expect(clean(rowLinks()[0])).toContain(formats.exact(data.week.resetsAt))
+      expect(clean(rowLinks()[0])).not.toMatch(/% used|Updated|pace/)
+      expect(rowLinks()[0].querySelector(`[role=meter]`)).toBeNull()
+    })
+
+    it(`waits across reset and a partial report until a measured zero shows its own age`, async () => {
       using time = new FakeTime(READ_AT)
       const data = reading(1 / 120)
       await mount({ read: read(data) })
@@ -310,8 +340,13 @@ describe(`AllGroupsScreen`, () => {
       await act(() => time.tick(30_000))
       expect(clean(rowLinks()[0])).toContain(`Waiting for this week’s first reading`)
       expect(clean(rowLinks()[0])).not.toContain(`% used`)
-      await mount({ read: read({ week: data.week }) })
+      const usage = { ...reading(42, 0).usage, weeklyReadAt: null }
+      await mount({ read: read({ week: data.week, usage }) })
       expect(clean(rowLinks()[0])).toContain(`Waiting for this week’s first reading`)
+      await act(() => time.tick(120_000))
+      await mount({ read: read(reading(168, 0)) })
+      expect(clean(rowLinks()[0])).toContain(`0% used`)
+      expect(clean(rowLinks()[0])).toContain(`Updated 2 minutes ago`)
     })
   })
 

@@ -134,8 +134,8 @@ export function AllGroupsScreen(props: AllGroupsScreenProps): JSX.Element {
       const reset = week ? Date.parse(week.resetsAt) - now.getTime() : Infinity
       if (reset <= 0) continue
       if (week) delay = Math.min(delay, reset, 60_000)
-      if (live && usage) {
-        const fresh = Date.parse(usage.readAt) + FRESH_MS - now.getTime()
+      if (live && usage?.weeklyReadAt) {
+        const fresh = Date.parse(usage.weeklyReadAt) + FRESH_MS - now.getTime()
         if (fresh > 0) delay = Math.min(delay, fresh, 60_000)
       }
     }
@@ -427,15 +427,14 @@ function WeeklyUsage(
   const format = useFormat()
   const left = week ? Date.parse(week.resetsAt) - now : null
   const expired = left !== null && left <= 0
-  const fresh = live && !expired && usage && now - Date.parse(usage.readAt) < FRESH_MS
-    ? usage
-    : null
-  const used = fresh ? Math.round(fresh.weekly) : null
+  const weeklyReadAt = usage?.weeklyReadAt
+  const fresh = live && !expired && weeklyReadAt && now - Date.parse(weeklyReadAt) < FRESH_MS
+  const used = fresh ? Math.round(usage.weekly) : null
   const elapsed = left === null ? null : Math.round((1 - left / WEEK_MS) * 100)
   const reset = week && !expired
     ? T.resets(format.exact(week.resetsAt), format.relative(week.resetsAt))
     : null
-  const updated = fresh ? T.updated(format.relative(fresh.readAt)) : null
+  const updated = fresh ? T.updated(format.relative(weeklyReadAt)) : null
   let summary: string = expired ? T.expired : T.missing
   let meter
   if (used !== null && elapsed !== null) {
