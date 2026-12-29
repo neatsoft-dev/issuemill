@@ -3,6 +3,7 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { limitHold, Provider, RunMode } from "@domain/engine"
+import { holdStore } from "@server/engine-queue/+lib.ts"
 import {
   type AccountFilesPort,
   type EngineDeps,
@@ -87,6 +88,82 @@ Deno.test(`a refused session holds its account until the reset it names`, async 
   })
 })
 
+const boundary = new Date(RESET.getTime() + 2 * MINUTE)
+const laterReset = new Date(boundary.getTime() + 1)
+
+for (const refill of [`weekly-only`, `both windows`]) {
+  Deno.test(`a refused session cannot restore a hold lifted after an early refill (${refill})`, async () => {
+    await withSchema(async (sql) => {
+      const files = refused(own(`one`))
+      await record(sql, files)
+      const [{ createdAt }] = await sql<{ createdAt: Date }[]>`
+        SELECT created_at AS "createdAt" FROM engine_account_holds WHERE account = 'one'`
+      const hold = { account: `one`, until: RESET, runId: RUN_ID, createdAt }
+      await sql`
+        INSERT INTO engine_usage (account, session, weekly, session_resets_at, read_at)
+        VALUES ('one', 100, 100, ${RESET}, ${at(-10)})`
+      const reading = {
+        session: refill === `weekly-only` ? null : { percent: 10, resetsAt: laterReset },
+        weekly: { percent: 99, resetsAt: laterReset },
+      }
+      expect(await holdStore(sql).lift(hold, reading, at(-9))).toBe(true)
+      await record(sql, files)
+      expect(await holds(sql)).toEqual([])
+    })
+  })
+}
+
+const earlierBoundary = new Date(RESET.getTime() - 2 * MINUTE)
+const sessionResets = [
+  [`matches`, RESET, true],
+  [`is two minutes earlier`, earlierBoundary, true],
+  [`is two minutes later`, boundary, true],
+  [`is more than two minutes earlier`, new Date(earlierBoundary.getTime() - 1), false],
+  [`is more than two minutes later`, laterReset, false],
+  [`is absent`, null, false],
+] as const
+
+for (const [when, sessionReset, held] of sessionResets) {
+  const action = held ? `holds` : `is ignored`
+  Deno.test(`a refused session ${action} when the session reset ${when}`, async () => {
+    await withSchema(async (sql) => {
+      await sql`
+        INSERT INTO engine_usage
+          (account, session, weekly, session_resets_at, weekly_resets_at, read_at, weekly_read_at)
+        VALUES ('one', 100, 40, ${sessionReset}, ${at(7 * 24 * 60)}, ${NOW}, ${NOW})`
+      await record(sql, refused(own(`one`)))
+      expect(await holds(sql)).toEqual(
+        held ? [{ account: `one`, until: RESET, runId: RUN_ID }] : [],
+      )
+    })
+  })
+}
+
+const readings = [
+  [`another account refilled`, `two`, NOW, 99, laterReset],
+  [`the reading predates the refusal`, `one`, at(-11), 99, laterReset],
+  [`the reading coincides with the refusal`, `one`, at(-10), 99, laterReset],
+  [`only the session is newer`, `one`, at(-11), 99, laterReset, NOW],
+  [`the weekly reading time is unknown`, `one`, null, 99, laterReset, NOW],
+  [`the week is full`, `one`, NOW, 100, laterReset],
+  [`the weekly reset is unknown`, `one`, NOW, 99, null],
+  [`the weekly reset is earlier`, `one`, NOW, 99, at(60)],
+  [`the weekly reset matches`, `one`, NOW, 99, RESET],
+  [`the weekly reset is two minutes later`, `one`, NOW, 99, boundary],
+] as const
+
+for (const [why, name, weeklyReadAt, weekly, reset, readAt = weeklyReadAt] of readings) {
+  Deno.test(`a refused session still holds when ${why}`, async () => {
+    await withSchema(async (sql) => {
+      await sql`
+        INSERT INTO engine_usage (account, session, weekly, weekly_resets_at, read_at, weekly_read_at)
+        VALUES (${name}, 10, ${weekly}, ${reset}, ${readAt}, ${weeklyReadAt})`
+      await record(sql, refused(own(`one`)))
+      expect(await holds(sql)).toEqual([{ account: `one`, until: RESET, runId: RUN_ID }])
+    })
+  })
+}
+
 Deno.test(`a refused session holds until a reset later the same day`, async () => {
   await withSchema(async (sql) => {
     await record(sql, refused(own(`one`), `at 11:30 AM.`))
@@ -105,8 +182,9 @@ Deno.test(`a refusal naming no reset holds for an hour from the refusal, never r
   await withSchema(async (sql) => {
     // A reading's own resets, which another run may save at any time, change nothing.
     await sql`
-      INSERT INTO engine_usage (account, session, weekly, session_resets_at, read_at)
-      VALUES ('one', 10, 10, ${at(300)}, ${NOW})`
+      INSERT INTO engine_usage
+        (account, session, weekly, session_resets_at, weekly_resets_at, read_at, weekly_read_at)
+      VALUES ('one', 10, 10, ${at(300)}, ${laterReset}, ${NOW}, ${NOW})`
     const files = refused(own(`one`), `later.`)
     const end = { account: `one`, until: at(50), runId: RUN_ID }
     await record(sql, files)

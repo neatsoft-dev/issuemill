@@ -385,6 +385,10 @@ the answer names:
   newest files. Only the last 256 KiB of each is read; `auth.json` never is.
 - A reset is read in the host's time zone, as Codex prints it. With none named, the hold ends
   one hour after the refusal, and the same refusal never starts it again.
+- A refusal naming a reset is ignored if a newer weekly reading for that account shows use
+  below 100% and a weekly reset more than two minutes after the named reset. A session-only
+  update cannot make an old weekly reading count. A session reset within two minutes of the
+  named reset still holds the account, even with weekly allowance left.
 - A failure to read or record is a warning: it refuses no call and delays no start.
 
 A refused `agy` or `claude-as` call of a run is not recorded, as no answer of either has been
