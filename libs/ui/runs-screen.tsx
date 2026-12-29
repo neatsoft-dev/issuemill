@@ -20,6 +20,7 @@ import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import { Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
+import { DashboardGroups, type DashboardScope } from "./dashboard-groups.tsx"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import {
@@ -67,7 +68,7 @@ export const RUNS_TEXT = {
   noMatch: `No runs match these filters.`,
   clear: `Clear filters`,
   emptyTitle: `No runs yet`,
-  emptyBody: `The lead starts a run at its next check, once a project's lead limit is above 0.`,
+  emptyBody: `Turn on Live for a project to let the lead start runs.`,
   loading: `Loading runs`,
   error: `Couldn't load runs. Check your connection, then try again.`,
   refused: `The server refused to show these runs. Sign in again, or try again later.`,
@@ -89,6 +90,7 @@ const TABLE =
   `[&_tbody_tr]:relative max-sm:[&_th:not(:first-child)]:hidden max-sm:[&_td:not(:first-child)]:hidden max-sm:[&_td]:px-4 max-sm:[&_th]:px-4`
 
 export interface RunsScreenProps {
+  scope?: DashboardScope
   /** The runs read so far, in the list's order; `null` until the first page arrives. */
   runs: RunListRow[] | null
   /**
@@ -199,6 +201,7 @@ export function RunsScreen(props: RunsScreenProps): JSX.Element {
   return (
     <Stack gap="lg">
       <Header navigate={navigate} />
+      <DashboardGroups {...props.scope} />
       {body}
     </Stack>
   )

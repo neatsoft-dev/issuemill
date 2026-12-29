@@ -216,6 +216,7 @@ describe(`engine projects store`, () => {
     expect(data.groupLimits.value).toEqual([limitA])
     selected.value = GROUP_B
     expect(data.groupLimits.value).toEqual([])
+    expect(data.engine.value).toBeNull()
   })
 
   it(`reads nothing when the group changes while the page is closed`, () => {

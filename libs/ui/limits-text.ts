@@ -8,8 +8,9 @@
 import { DEFAULT_PRESSURE_PERCENT, MAX_PRESSURE_PERCENT, Provider } from "@domain/engine"
 import { AGENT_NAMES } from "./account-label.tsx"
 
-/** A lead limit or ceiling of 0, as the stepper shows it. */
+/** A ceiling of 0, as the stepper shows it. */
 const OFF = `Off`
+const UNLIMITED = `Unlimited`
 
 /** A CPU pressure limit in a sentence: `40%`, or `off` for 0. */
 const percent = (n: number) => n === 0 ? `off` : `${n}%`
@@ -146,7 +147,7 @@ export const LIMITS_TEXT = {
   accountAssignedBody: `Projects of that group can run on it now.`,
   assignFailed: `Couldn't assign the account. Check your connection, then try again.`,
   leadTitle: `Lead limits`,
-  leadHelp: `The most runs the lead starts at once in each project. Off: none.`,
+  leadHelp: `Zero removes the project limit. Shared limits still apply.`,
   leadLimitOf: (name: string) => `Lead limit of ${name}`,
   running: (n: number, text: string) => n === 0 ? `None running` : `${text} running`,
   viewProject: `View project`,
@@ -154,11 +155,11 @@ export const LIMITS_TEXT = {
   projectsError: `Couldn't load projects. Check your connection, then try again.`,
   projectsRefused: `The server refused to show these limits. Sign in again, or try again later.`,
   emptyTitle: `No projects yet`,
-  emptyBody: `Add a project, then set how many runs the lead starts in it.`,
+  emptyBody: `Add a project, then turn on Live to start runs.`,
   addProject: `Add project`,
-  /** 0 reads "Off", as the stepper shows it. */
-  leadLimitSet: (name: string, n: number) => `${name}: lead limit set to ${n || OFF}.`,
-  leadLimitIs: (name: string, n: number) => `${name}: lead limit is ${n || OFF}.`,
+  unlimited: UNLIMITED,
+  leadLimitSet: (name: string, n: number) => `${name}: lead limit set to ${n || UNLIMITED}.`,
+  leadLimitIs: (name: string, n: number) => `${name}: lead limit is ${n || UNLIMITED}.`,
   leadLimitAlready: `It was set elsewhere already, so there is nothing to undo.`,
   /** Starts the line under a setting: "Changed by Ada Lovelace, 3 days ago". */
   changedBy: `Changed by`,

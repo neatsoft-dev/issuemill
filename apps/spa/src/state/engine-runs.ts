@@ -30,6 +30,7 @@ export const ENGINE_RUNS_PATH = `/api/engine/runs`
  * interface language the page shows, whose words the search matches besides the English ones.
  */
 export interface RunsQuery {
+  group?: string | null
   filters: RunFilters
   format: { locale: string; timeZone: string; hourCycle?: HourCycle }
   language: string
@@ -58,6 +59,7 @@ export interface EngineRunsDependencies {
 export function runsReadPath(ask: RunsAsk, now: number): string {
   const { filters, format } = ask.query
   const params = new URLSearchParams()
+  if (ask.query.group != null) params.set(`group`, ask.query.group)
   if (filters.q.trim() !== ``) params.set(`q`, filters.q.slice(0, RUN_SEARCH_MAX))
   if (filters.status.length > 0) params.set(`status`, filters.status.join(`,`))
   if (filters.project !== null) params.set(`project`, filters.project)
@@ -223,7 +225,13 @@ export function createEngineRunsStore(
    * drops the runs of the last visit; the same query reads nothing.
    */
   function setQuery(next: RunsQuery): Promise<void> {
+    // Keep the original device key for all groups, including an explicit null.
+    if (next.group === null) {
+      const { group: _group, ...all } = next
+      next = all
+    }
     const changed = JSON.stringify(next) !== JSON.stringify(query)
+    if (next.group !== query.group) reset()
     query = next
     if (!changed) return Promise.resolve()
     if (!isOpen()) return Promise.resolve(reset())

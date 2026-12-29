@@ -9,15 +9,12 @@ import type postgres from "postgres"
 import { PROJECT_LIVE_SET_EVENT, type ProjectLiveChange } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
-import { PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
+import { LIVE_LOCK, PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
 
 /** What a set came to: the change (or no change), or why nothing was written. */
 export type SetProjectLiveOutcome =
   | { outcome: `set` | `unchanged`; change: ProjectLiveChange }
   | { outcome: `not_found` }
-
-/** The first key of the per-project lock; the second is the hash of the project's name. */
-const LIVE_LOCK = 4_900_220
 
 /** Whether `project` is live: its `queue_projects` row is out of shadow mode. No row is shadow. */
 export async function readProjectLive(sql: postgres.Sql, project: string): Promise<boolean> {

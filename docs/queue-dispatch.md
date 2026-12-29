@@ -7,7 +7,8 @@ reads the running lead and planning runs of both engines (the mirror's `engine_r
 instance's `runs`), the project limits and the pause (the own ones with a live project, else the
 mirror's), each group's daily limit and the mirrored `max_leads` setting. A slot is free when
 the engine is not paused, the overall ceiling is not full, and some registered project runs fewer
-lead slots than its limit, counted as the tick counts them.
+lead slots than its limit, counted as the tick counts them. A live project at zero always has
+room under its own limit. A tooling project outside the registry needs an explicit limit row.
 With a free slot, a pass runs on the first read, at once after a settings
 change, 10 seconds after a lead run ends, and every 5 minutes while the slot stays free. With no
 free slot, a pass still runs every 10 minutes, so what waits on the owner stays fresh. The mirror

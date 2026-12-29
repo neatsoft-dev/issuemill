@@ -46,10 +46,13 @@ screens were redesigned against these rules in October 2026.
    through `Page` (`max-w-3xl py-6 sm:py-8`); 64 rem (`max-w-5xl`) only for a data table, through
    `AppFrame`'s `wide`; signed-out pages 28 rem (`max-w-md`, `PublicFrame`). Screens never set
    their own width. Inputs never stretch across a wide column.
-7. **One page header on every signed-in page** (`PageHeader` from `@spy4x/preact-ui/page-header`): the page
+7. **One page header on every signed-in page** (`PageHeader` from `@spy4x/preact-ui/page-header`):
+   the page
    title (h1) on the left; the primary action and, if needed, one overflow `Dropdown` ("More
-   actions", a three-dots icon button with that accessible name) on the right. On a phone the actions
-   keep their labels, and move together to a row of their own when the title needs the room. The signed-out screens
+   actions", a three-dots icon button with that accessible name) on the right. On a phone the
+   actions
+   keep their labels, and move together to a row of their own when the title needs the room. The
+   signed-out screens
    (sign-in, sign-up, password reset) are a centred card with the `h1` inside its
    header instead.
 8. **Mobile first.** Design the 375 px layout first; touch targets at least 44 px; nothing scrolls
@@ -68,9 +71,13 @@ screens were redesigned against these rules in October 2026.
     `g` keys while they work ("Notes (G N)"), and the page's column is
     centred in the rest of the window. The top of the SPA's rail is the group picker: the person's
     groups, the current one checked, then a link to the groups list and "New group", which are
-    the only way into Seed's groups pages (rule 12); it chooses the group Limits and Projects
-    show, and sits in the Account sheet on a phone. The rail has no search and no notifications
-    bell: Seed's notes and notifications stay reachable by their addresses only. The bottom zone is the connection while it is not live, and the account: the avatar
+    the only way into Seed's groups pages (rule 12); it chooses the dashboard group and sits in
+    the Account sheet on a phone.
+    “All my groups” carries across Now, Projects, Runs, Spend, Limits and Priorities until a
+    different group is chosen or the page reloads. It leaves the picker’s write target alone. The
+    rail has no search and no notifications
+    bell: Seed's notes and notifications stay reachable by their addresses only. The bottom zone
+    is the connection while it is not live, and the account: the avatar
     opening the library's `AccountMenu` (the name and address, which open the profile, then
     Keyboard shortcuts and Sign out; the theme is chosen on the profile). The admin's menu keeps
     the theme. The skip link jumps past the rail into `<main>`. The admin's rail starts with
@@ -80,7 +87,8 @@ screens were redesigned against these rules in October 2026.
     needs the owner), Projects, Runs, Spend, Limits and Chat (`g c`). The daily digests (`/digests`)
     have no entry: Now's Today strip and the palette open them. Seed's groups pages have no rail
     entry, palette command or hotkey: they open from the group picker's links (rule 11). Seed's
-    notes, tags, invitations, guest accounts, the newsletter, billing and the benchmark keep their code
+    notes, tags, invitations, guest accounts, the newsletter, billing and the benchmark keep their
+    code
     and addresses, but no rail entry, palette command, hotkey or link from Issuemill's screens.
     The profile opens from the account menu's name and address, from the palette and on `g ,`.
     Priorities and All groups have no rail entry or hotkey: each opens from its row on Limits and

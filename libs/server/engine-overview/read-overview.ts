@@ -165,12 +165,13 @@ async function readCards(
   scope: GroupScope | null = null,
   sees?: (project: string) => boolean,
 ): Promise<{ anyRun: boolean; cards: Omit<EngineOverview, `kpis` | `runs` | `queue`> }> {
+  const visible = project === null ? (sees ? projects.filter(sees) : projects) : [project]
   const [{ anyRun, anyLeadLimit, leadLimit }] = await db<
     { anyRun: boolean; anyLeadLimit: boolean; leadLimit: number | null }[]
   >`
     SELECT EXISTS (SELECT 1 FROM engine_runs) OR EXISTS (SELECT 1 FROM runs) AS "anyRun",
-      EXISTS (SELECT 1 FROM v_lead_limits
-        WHERE max_leads > 0 AND ${project === null ? db`TRUE` : db`project = ${project}`}
+      EXISTS (SELECT 1 FROM queue_projects
+        WHERE NOT shadow AND project = ANY(${visible}::text[])
       ) AS "anyLeadLimit",
       ${
     project === null

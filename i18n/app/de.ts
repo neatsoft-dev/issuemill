@@ -3191,8 +3191,7 @@ export default {
     "other": "{count} weitere anzeigen",
   },
   "Now.nothingRunning": "Nichts läuft. Der Lead prüft die Warteschlange alle 30 Minuten.",
-  "Now.allLimitsZero":
-    "Nichts läuft. Das Lead-Limit jedes Projekts ist 0, daher startet der Lead keine Läufe.",
+  "Now.noLiveProjects": "Nichts läuft. Aktiviere Live für ein Projekt, um Läufe zu starten.",
   "Now.openProjects": "Projekte öffnen",
   "Now.noProjectsTitle": "Noch keine Projekte",
   "Now.noProjectsBody": "Füge ein Projekt hinzu, damit der Lead an seinen Issues arbeiten kann.",
@@ -3434,10 +3433,10 @@ export default {
   "Project.notFoundTitle": "Projekt nicht gefunden",
   "Project.notFoundBody":
     "Es gibt kein Projekt namens „{name}“. Prüfe den Namen oder füge es als Projekt hinzu.",
-  "Project.loadOff": "Lead-Limit aus",
-  "Project.loadRunningOff": {
-    "one": "{count} läuft · Lead-Limit aus",
-    "other": "{count} laufen · Lead-Limit aus",
+  "Project.loadUnlimited": "Lead-Limit unbegrenzt",
+  "Project.loadRunningUnlimited": {
+    "one": "{count} läuft · Lead-Limit unbegrenzt",
+    "other": "{count} laufen · Lead-Limit unbegrenzt",
   },
   "Project.loadOf": {
     "one": "{count} von {limit} läuft",
@@ -3449,9 +3448,9 @@ export default {
   },
   "Project.spend7": "{amount} in 7 Tagen",
   "Project.leadLimit": "Lead-Limit",
-  "Project.off": "Aus",
+  "Project.unlimited": "Unbegrenzt",
   "Project.leadLimitHelp":
-    "So viele Läufe startet der Lead in {name} höchstens gleichzeitig. 0: keine.",
+    "Gleichzeitige Läufe in {name}. 0 bedeutet unbegrenzt. Gemeinsame Limits gelten weiterhin.",
   "Project.leadLimitOffline": "Verbinde dich, um das Lead-Limit zu ändern.",
   "Project.leadLimitFailed":
     "Das Lead-Limit konnte nicht geändert werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
@@ -3461,8 +3460,7 @@ export default {
   "Project.leadLimitIs": "Das Lead-Limit ist {limit}.",
   "Project.leadLimitAlready":
     "Es wurde schon an anderer Stelle gesetzt, es gibt also nichts rückgängig zu machen.",
-  "Project.loweredToZero":
-    "Aktuelle Läufe laufen noch zu Ende. Solange das Limit {limit} ist, startet kein neuer.",
+  "Project.sharedLimits": "Gemeinsame Limits gelten weiterhin.",
   "Project.lowered": {
     "one":
       "Aktuelle Läufe laufen noch zu Ende. Ein neuer startet erst, wenn weniger als {count} läuft.",
@@ -3536,9 +3534,9 @@ export default {
   "Project.stopTitle": "Alle Läufe in {name} stoppen?",
   "Project.stopBody": {
     "one":
-      "Der aktuelle Lauf pusht seine Arbeit und stoppt innerhalb von 10 Minuten. Sein Issue kommt zurück in die Warteschlange, der Lead kann es also wieder starten, solange das Lead-Limit über 0 liegt.",
+      "Der aktuelle Lauf pusht seine Arbeit und stoppt innerhalb von 10 Minuten. Sein Issue kommt zurück in die Warteschlange, der Lead kann es also wieder starten, solange Live für das Projekt aktiv ist.",
     "other":
-      "Die {count} aktuellen Läufe pushen ihre Arbeit und stoppen innerhalb von 10 Minuten. Ihre Issues kommen zurück in die Warteschlange, der Lead kann sie also wieder starten, solange das Lead-Limit über 0 liegt.",
+      "Die {count} aktuellen Läufe pushen ihre Arbeit und stoppen innerhalb von 10 Minuten. Ihre Issues kommen zurück in die Warteschlange, der Lead kann sie also wieder starten, solange Live für das Projekt aktiv ist.",
   },
   "Project.stopConfirm": "Alle Läufe stoppen",
   "Project.stopping": "Wird gestoppt …",

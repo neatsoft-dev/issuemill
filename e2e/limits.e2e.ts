@@ -109,13 +109,8 @@ test.describe("the Limits page", () => {
       await expect(page.locator("[data-e2e=page-title]")).toHaveText("Limits")
       const firstStepper = page.getByRole("spinbutton", { name: `Lead limit of ${first}` })
       const secondStepper = page.getByRole("spinbutton", { name: `Lead limit of ${second}` })
-      await expect(firstStepper).toHaveText("Off")
-      await expect(secondStepper).toHaveText("Off")
-
-      // j starts at the pause button, then the lead ceiling, the load hold's Change…, the group's
-      // daily limit and each row's stepper in the list's order; k goes back. Other specs' projects
-      // may sort before these, so the steps are counted by place in the list (the ceiling is the
-      // first spinbutton).
+      await expect(firstStepper).toHaveCount(0)
+      // j starts at the pause button and ends at the group's limit.
       const pauseButton = page.locator("[data-e2e=limits-pause]")
       const accountPauseButtons = page.locator("button[data-e2e^=limits-account-pause-]")
       const accountPauseBtn = page.locator(`[data-e2e=limits-account-pause-${account}]`)
@@ -144,12 +139,10 @@ test.describe("the Limits page", () => {
       await page.keyboard.press("j")
       await expect(groupLimitButton).toBeFocused()
       await page.keyboard.press("j")
-      await expect(steppers.nth(1)).toBeFocused()
+      await expect(groupLimitButton).toBeFocused()
+      await page.keyboard.press("k")
+      await expect(accountPauseButtons.last()).toBeFocused()
       await page.keyboard.press("j")
-      await expect(steppers.nth(2)).toBeFocused()
-      await page.keyboard.press("k")
-      await expect(steppers.nth(1)).toBeFocused()
-      await page.keyboard.press("k")
       await expect(groupLimitButton).toBeFocused()
 
       // Enter opens the group's limit field; Escape cancels it and puts focus back on its edit
@@ -198,6 +191,9 @@ test.describe("the Limits page", () => {
       await setGroupLimit(String(oldLimit))
       await expect(groupLimitButton).toHaveText(oldLimitText)
       await expect(groupSpent).toHaveText(oldSpentText)
+      await page.getByRole("link", { name: "Open projects" }).click()
+      await expect(firstStepper).toHaveText("Unlimited")
+      await expect(secondStepper).toHaveText("Unlimited")
       await firstStepper.focus()
 
       // An arrow sets the focused row's lead limit at once, with a toast that offers Undo.
@@ -206,18 +202,18 @@ test.describe("the Limits page", () => {
       const leadToast = page.locator("[data-e2e=limits-lead-toast]")
       await expect(leadToast).toContainText(`${first}: lead limit set to 1.`)
       await page.locator("[data-e2e=limits-lead-undo]").click()
-      await expect(firstStepper).toHaveText("Off")
+      await expect(firstStepper).toHaveText("Unlimited")
       await expect(firstStepper).toBeFocused()
-      await expect(leadToast).toContainText(`${first}: lead limit set to Off.`)
+      await expect(leadToast).toContainText(`${first}: lead limit set to Unlimited.`)
       // The row names who changed it last: this person, who signed up with no name, by their
       // address, which a translator leaves alone. The other project was never changed: no line.
-      const changed = page.locator("[data-e2e=limits-row]").filter({ hasText: first })
+      const changed = page.locator("[data-e2e=projects-row]").filter({ hasText: first })
         .locator("[data-e2e=limits-lead-changed]")
       await expect(changed).toHaveText(new RegExp(`^Lead limit changed by ${email}, `))
       await expect(changed.locator("bdi")).toHaveAttribute("translate", "no")
       await expect(changed.locator("time")).toHaveAttribute("datetime", /^\d{4}-\d\d-\d\dT/)
       await expect(
-        page.locator("[data-e2e=limits-row]").filter({ hasText: second })
+        page.locator("[data-e2e=projects-row]").filter({ hasText: second })
           .locator("[data-e2e=limits-lead-changed]"),
       ).toHaveCount(0)
 
@@ -236,12 +232,12 @@ test.describe("the Limits page", () => {
         expected: 0,
       })
       expect(elsewhere.ok(), await elsewhere.text()).toBe(true)
-      await expect(firstStepper).toHaveText("Off")
+      await expect(firstStepper).toHaveText("Unlimited")
       // A stale read still on its way is older than the read the refusal starts, so it is dropped.
       serveStale = false
       await firstStepper.focus()
       await page.keyboard.press("ArrowUp")
-      const rows = page.locator("[data-e2e=limits-row]")
+      const rows = page.locator("[data-e2e=projects-row]")
       const firstMessage = rows.filter({ hasText: first }).locator(
         "[data-e2e=limits-lead-message]",
       )
@@ -261,11 +257,13 @@ test.describe("the Limits page", () => {
       await page.setViewportSize({ width: 390, height: 3200 })
       await page.reload()
       await expect(firstStepper).toHaveText("2")
-      // The ceiling's and both projects' − and +, named before the general checks below.
+      // Both projects' − and +, named before the general checks below.
       const steps = await stepButtonHeights(page)
-      expect(steps.length, `step buttons found at 390 px`).toBeGreaterThanOrEqual(6)
+      expect(steps.length, `step buttons found at 390 px`).toBeGreaterThanOrEqual(4)
       expect(steps.filter((height) => height < 44), `step buttons under 44 px at 390 px`)
         .toEqual([])
+      expect(await violationsInMain(page), `Projects at 390 px`).toEqual([])
+      await gotoApp(page, `/limits`, groupLimitButton)
       expect(await violationsInMain(page), `Limits at 390 px`).toEqual([])
       expect(await overflow(page), `Limits scrolls sideways at 390 px`).toBeLessThanOrEqual(0)
       expect(await shortTargets(page), `targets under 44 px on Limits at 390 px`).toEqual([])
@@ -392,6 +390,7 @@ test.describe("the Limits page", () => {
       // A live switch asks first: Cancel leaves it off, confirming sets it live, and the switch
       // asks again before turning Live off. Space works it, as for a keyboard user: at 390 px the
       // ceiling's toast sits over the last row.
+      await page.getByRole("link", { name: "Open projects" }).click()
       const live = page.getByRole("switch", { name: `Live: ${name}` })
       const liveDialog = page.locator("[data-e2e=limits-live-dialog]")
       await expect(live).not.toBeChecked()
@@ -418,6 +417,7 @@ test.describe("the Limits page", () => {
       // Pushes, for this administrator: no dispatcher runs in the e2e stack, so the engine never
       // recorded the push state, and there is no test push to send.
       const pushes = page.locator("[data-e2e=limits-pushes]")
+      await gotoApp(page, `/limits`, pushes)
       await expect(pushes.getByRole("heading", { name: "Pushes" })).toBeVisible()
       await expect(page.locator("[data-e2e=limits-pushes-status]")).toHaveText(
         "The engine has not checked pushes yet.",

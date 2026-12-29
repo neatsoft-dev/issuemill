@@ -1377,12 +1377,13 @@ Deno.test(`with a live project, a frozen mirrored pause, budget and usage stop n
   })
 })
 
-Deno.test(`with a live project, an own lead limit of 0 over a mirrored 3 starts nothing there`, async () => {
+Deno.test(`with a live project, zero allows another lead alongside three running leads`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql, 3)
     await ownUsage(sql)
     await sql`UPDATE project_lead_limits SET max_leads = 0, updated_by = 1 WHERE project = 'shop'`
-    expect(await tickRows(sql)).toEqual([[DecisionKind.Stopped, null, NO_FOCUS]])
+    for (let i = 0; i < 3; i++) await run(sql)
+    expect(await tickRows(sql)).toEqual(STARTS)
     const own = await sql.begin(async (tx) =>
       ownInputs(
         tx as unknown as postgres.Sql,
@@ -1391,16 +1392,14 @@ Deno.test(`with a live project, an own lead limit of 0 over a mirrored 3 starts 
         new Set([`shop`]),
       )
     )
-    expect(own.limits.get(`shop`)).toBe(0)
+    expect(own.focus).toContain(SHOP)
   })
 })
 
-Deno.test(`a live project added here is in the focus and keeps its planning input`, async () => {
+Deno.test(`a live project without a limit row keeps its planning input and starts`, async () => {
   await withSchema(async (sql) => {
     await sql`INSERT INTO projects_added (name, repo) VALUES ('shop', ${SHOP})`
     await onAccount(sql, `shop`, `personal`)
-    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
-      VALUES ('shop', 1, 1)`
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
       VALUES ('shop', FALSE, ${NOW})`
     await planned(sql)

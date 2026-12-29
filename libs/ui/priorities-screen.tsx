@@ -15,6 +15,7 @@ import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { NumberStepper } from "@spy4x/preact-ui/number-stepper"
+import { DashboardGroups, type DashboardScope } from "./dashboard-groups.tsx"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { SettingGroup, SettingList, SettingRow } from "@spy4x/preact-ui/setting-row"
 import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
@@ -43,6 +44,9 @@ export const WAIT_ID = `priorities-wait`
 const WAIT_HINT_ID = `priorities-wait-hint`
 
 export interface PrioritiesScreenProps {
+  scope?: DashboardScope
+  /** A changed weight is outside the list. Show the whole draft before saving it. */
+  hiddenChanges?: boolean
   /** The priorities the page holds as saved, or `null` until the first read arrives. */
   saved: Priorities | null
   /** The draft over `saved`, or `null` until the first read arrives. */
@@ -98,6 +102,7 @@ export function PrioritiesScreen(props: PrioritiesScreenProps): JSX.Element {
         subtitle={<span class="block text-balance">{t.t(`Priorities.help`)}</span>}
         titleDataE2E="page-title"
       />
+      <DashboardGroups {...props.scope} />
       {online
         ? null
         : (
@@ -117,6 +122,32 @@ export function PrioritiesScreen(props: PrioritiesScreenProps): JSX.Element {
         : null}
       {saved === null || draft === null
         ? (error !== null ? <ReadError message={error} onRetry={props.onRetry} /> : <Loading />)
+        : props.hiddenChanges
+        ? (
+          <Notice tone="warning" data-e2e="priorities-hidden">
+            <div class="flex flex-wrap items-center gap-2">
+              {t.t(`Priorities.unsaved`, { count: unsaved })}
+              {props.scope?.allGroups && !props.scope.allGroups.pressed &&
+                (
+                  <Button
+                    variant="secondary"
+                    class={TOUCH_HEIGHT}
+                    onClick={props.scope.allGroups.onToggle}
+                  >
+                    {t.t(`Now.allGroups`)}
+                  </Button>
+                )}
+              <Button
+                variant="secondary"
+                class={TOUCH_HEIGHT}
+                onClick={props.onDiscard}
+                disabled={props.pending}
+              >
+                {t.t(`Priorities.discard`)}
+              </Button>
+            </div>
+          </Notice>
+        )
         : (
           <>
             {/* Over a list already shown, as Limits does: a copy's notice or offline says why. */}

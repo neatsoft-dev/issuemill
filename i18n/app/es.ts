@@ -3248,8 +3248,7 @@ export default {
     "other": "Mostrar {count} más",
   },
   "Now.nothingRunning": "No hay nada en curso. El lead revisa la cola cada 30 minutos.",
-  "Now.allLimitsZero":
-    "No hay nada en curso. El límite de leads de cada proyecto es 0, así que el lead no inicia ejecuciones.",
+  "Now.noLiveProjects": "No hay ejecuciones en curso. Activa Live en un proyecto para iniciarlas.",
   "Now.openProjects": "Abrir proyectos",
   "Now.noProjectsTitle": "Aún no hay proyectos",
   "Now.noProjectsBody": "Añade un proyecto para que el lead pueda trabajar en sus issues.",
@@ -3505,11 +3504,11 @@ export default {
   "Project.notFoundTitle": "Proyecto no encontrado",
   "Project.notFoundBody":
     "Ningún proyecto se llama «{name}». Revisa el nombre o añádelo como proyecto.",
-  "Project.loadOff": "Límite de leads desactivado",
-  "Project.loadRunningOff": {
-    "one": "{count} en curso · límite de leads desactivado",
-    "many": "{count} en curso · límite de leads desactivado",
-    "other": "{count} en curso · límite de leads desactivado",
+  "Project.loadUnlimited": "Límite de leads ilimitado",
+  "Project.loadRunningUnlimited": {
+    "one": "{count} en curso · límite de leads ilimitado",
+    "many": "{count} en curso · límite de leads ilimitado",
+    "other": "{count} en curso · límite de leads ilimitado",
   },
   "Project.loadOf": {
     "one": "{count} de {limit} en curso",
@@ -3523,9 +3522,9 @@ export default {
   },
   "Project.spend7": "{amount} en 7 días",
   "Project.leadLimit": "Límite de leads",
-  "Project.off": "Desactivado",
+  "Project.unlimited": "Ilimitado",
   "Project.leadLimitHelp":
-    "Cuántas ejecuciones puede iniciar el lead a la vez en {name}. Con 0, ninguna.",
+    "Máximo de ejecuciones simultáneas en {name}. Con 0 no hay límite. Los límites compartidos siguen vigentes.",
   "Project.leadLimitOffline": "Conéctate para cambiar el límite de leads.",
   "Project.leadLimitFailed":
     "No se pudo cambiar el límite de leads. Revisa tu conexión y vuelve a intentarlo.",
@@ -3535,8 +3534,7 @@ export default {
   "Project.leadLimitIs": "El límite de leads es {limit}.",
   "Project.leadLimitAlready":
     "Ya se había cambiado en otro sitio, así que no hay nada que deshacer.",
-  "Project.loweredToZero":
-    "Las ejecuciones en curso terminan. No se inicia ninguna nueva mientras el límite sea {limit}.",
+  "Project.sharedLimits": "Los límites compartidos siguen vigentes.",
   "Project.lowered": {
     "one":
       "Las ejecuciones en curso terminan. No se inicia ninguna nueva hasta que haya menos de {count} en curso.",
@@ -3614,11 +3612,11 @@ export default {
   "Project.stopTitle": "¿Detener todas las ejecuciones de {name}?",
   "Project.stopBody": {
     "one":
-      "La ejecución en curso sube su trabajo y se detiene en menos de 10 minutos. Su issue vuelve a la cola, así que el lead puede volver a iniciarlo mientras el límite de leads sea mayor que 0.",
+      "La ejecución en curso sube su trabajo y se detiene en menos de 10 minutos. Su issue vuelve a la cola, así que el lead puede volver a iniciarlo mientras Live esté activado en el proyecto.",
     "many":
-      "Las {count} ejecuciones en curso suben su trabajo y se detienen en menos de 10 minutos. Sus issues vuelven a la cola, así que el lead puede volver a iniciarlos mientras el límite de leads sea mayor que 0.",
+      "Las {count} ejecuciones en curso suben su trabajo y se detienen en menos de 10 minutos. Sus issues vuelven a la cola, así que el lead puede volver a iniciarlos mientras Live esté activado en el proyecto.",
     "other":
-      "Las {count} ejecuciones en curso suben su trabajo y se detienen en menos de 10 minutos. Sus issues vuelven a la cola, así que el lead puede volver a iniciarlos mientras el límite de leads sea mayor que 0.",
+      "Las {count} ejecuciones en curso suben su trabajo y se detienen en menos de 10 minutos. Sus issues vuelven a la cola, así que el lead puede volver a iniciarlos mientras Live esté activado en el proyecto.",
   },
   "Project.stopConfirm": "Detener todas",
   "Project.stopping": "Deteniendo…",

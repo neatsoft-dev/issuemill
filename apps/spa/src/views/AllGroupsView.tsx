@@ -7,6 +7,7 @@ import { RINGMASTER_PATHS, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { allGroupsStore as store } from "../state/engine-projects.ts"
 import { selectionStore } from "../state/selection.ts"
+import { allMyGroups } from "../state/now-scope.ts"
 import { sessionState } from "../state/session.ts"
 
 const network = createOnlineStatus()
@@ -42,7 +43,10 @@ export function AllGroupsView() {
       online={online}
       readAt={store.readAt.value}
       onOpen={(group) => {
-        if (group !== null) void selectionStore.select(group)
+        if (group !== null) {
+          void selectionStore.select(group)
+          allMyGroups.value = false
+        }
         navigate(RINGMASTER_PATHS.limits)
       }}
       singleKeys={singleKeys.on.value}

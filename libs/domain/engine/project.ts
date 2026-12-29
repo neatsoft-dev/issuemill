@@ -95,7 +95,7 @@ export const LEAD_LIMIT_SET_EVENT = `project.lead_limit_set`
 
 /**
  * The most lead runs one project may have going at once: the old engine's
- * `AGENT_RUN_MAX_PROJECT_LEADS`, 10 by default. 0 is "Off".
+ * `AGENT_RUN_MAX_PROJECT_LEADS`, 10 by default. 0 removes the project cap.
  */
 export const MAX_PROJECT_LEADS = 10
 

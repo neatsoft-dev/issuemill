@@ -4,7 +4,6 @@ import { expect, test } from "./fixtures/stack.ts"
 import { gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpAdmin } from "./fixtures/sign-up.ts"
-import { LEAD_LIMIT_RAISED } from "../libs/ui/lead-limit-text.ts"
 
 /**
  * A project's page (`/projects/:name`, docs/engine-project-page.md): `l` focuses the lead limit, an
@@ -133,9 +132,9 @@ test.describe("a project's page", () => {
       // The project joined the account's group, and is offered only that group's accounts.
       await expect(page.getByText(/In group .+\. Only its accounts are offered\./)).toBeVisible()
 
-      // A new project starts at lead limit 0, which reads Off.
+      // A new project starts at lead limit 0, which reads Unlimited.
       const stepper = page.getByRole("spinbutton", { name: "Lead limit" })
-      await expect(stepper).toHaveText("Off")
+      await expect(stepper).toHaveText("Unlimited")
       await page.locator("[data-e2e=project-title]").click()
       await page.keyboard.press("l")
       await expect(stepper).toBeFocused()
@@ -143,10 +142,9 @@ test.describe("a project's page", () => {
       await expect(stepper).toHaveText("1")
       const toast = page.locator("[data-e2e=lead-limit-toast]")
       await expect(toast).toContainText("Lead limit set to 1.")
-      await expect(toast).toContainText(LEAD_LIMIT_RAISED)
       await page.locator("[data-e2e=lead-limit-undo]").click()
-      await expect(stepper).toHaveText("Off")
-      await expect(toast).toContainText("Lead limit set to 0.")
+      await expect(stepper).toHaveText("Unlimited")
+      await expect(toast).toContainText("Lead limit set to Unlimited.")
 
       await page.setViewportSize({ width: 390, height: 1200 })
       await expect(page.locator("[data-e2e=now-running-row]")).toHaveCount(1)

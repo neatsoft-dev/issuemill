@@ -56,7 +56,7 @@ export interface EngineOverviewScreenProps {
   navigate?: Navigate
   /**
    * The page header's primary action. On a project's page this is where its lead limit stepper
-   * goes, the control that lets the lead start runs in a project added at lead limit 0
+   * goes, the control that caps simultaneous runs in the project
    * (docs/engine-projects.md). Left out, the header has none.
    */
   action?: JSX.Element

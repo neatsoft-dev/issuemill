@@ -20,7 +20,7 @@ import {
 } from "./engine-read.ts"
 import { watchPauseEnd } from "./pause-end.ts"
 import { READ_KEYS } from "./read-keys.ts"
-import { selectionStore } from "./selection.ts"
+import { nowGroup } from "./now-scope.ts"
 
 /** The API path of every project's row, as the Projects page lists them. */
 export const ENGINE_PROJECTS_PATH = `/api/engine/projects`
@@ -212,11 +212,7 @@ export function createEngineProjectsStore(
         const group = selected.value
         untracked(() => {
           if (shownFor !== undefined && shownFor !== group) {
-            shownFor = undefined
-            projects.value = null
-            readAt.value = null
-            accounts.value = []
-            groupLimits.value = []
+            reset()
           }
           void refresh()
         })
@@ -272,10 +268,10 @@ export function createEngineProjectsStore(
 
 export type EngineProjectsStore = ReturnType<typeof createEngineProjectsStore>
 
-/** The app's one Projects page store, scoped to the group chosen in the rail, over the device. */
+/** The app's one Projects page store, following the dashboard scope, over the device. */
 export const engineProjectsStore = createEngineProjectsStore(
   engineProjectsHttp,
-  selectionStore.groupId,
+  nowGroup,
   localReads,
 )
 

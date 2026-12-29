@@ -32,17 +32,14 @@ import { groupFileRateLimits } from "./services/group-file-rate-limits.ts"
 import { createImportsRoute } from "./routes/imports.ts"
 import { mountApiTokens } from "./routes/mount-api-tokens.ts"
 import { createEngineRoute } from "./routes/engine.ts"
+import { dashboardReads } from "./features/engine/dashboard.ts"
 import {
   createDictation,
   createDictationLimit,
   createProviderPorts,
 } from "./features/engine/dictation.ts"
 import { scopedPage, viewerOverview } from "@server/engine-overview/read-overview.ts"
-import {
-  readGroupScope,
-  readProjectGroups,
-  readSelectedScope,
-} from "@server/engine-settings/+lib.ts"
+import { readGroupScope, readProjectGroups } from "@server/engine-settings/+lib.ts"
 import { readEngineRun } from "@server/engine-run/+lib.ts"
 import { readDigestListFor, readDigestPageFor } from "@server/engine-report/+lib.ts"
 import {
@@ -55,10 +52,7 @@ import {
   stripChatImage,
 } from "@server/engine-runs/+lib.ts"
 import { readPushStatus } from "@server/engine-pushes/+lib.ts"
-import { readRunPage } from "@server/engine-overview/runs.ts"
-import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
-import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { checkProject } from "@server/engine-overview/check-project.ts"
 import { createMcpRoute } from "./routes/mcp.ts"
 import { tokenReader } from "@server/engine-overview/tools.ts"
@@ -370,27 +364,10 @@ app.route(
         await readProjectGroups(sql),
         await readProjectNames(sql),
       ),
-    // Limits and Projects show the selected group's rows, and every group as the choices.
-    projects: async (now, viewer, group) => {
-      const scope = await readSelectedScope(sql, viewer.id, viewer.role, group)
-      return scope && readProjectList(sql, now, scope.rows, scope.choices)
-    },
-    // Runs shows the runs of the viewer's groups (`readRunScope`), a run's page only one whose text
-    // the viewer may read (`readRunTextScope`).
-    runs: async (request, format, language, viewer) =>
-      readRunPage(
-        sql,
-        await readGroupScope(sql, viewer.id, viewer.role),
-        request,
-        format,
-        language,
-      ),
+    ...dashboardReads(sql),
     runCursor: runListCursor,
     run: async (id, now, viewer) =>
       readEngineRun(sql, id, now, await readGroupScope(sql, viewer.id, viewer.role), viewer.id),
-    // Spend shows the spend of the viewer's groups only (`readEngineSpend`).
-    spend: async (now, range, viewer) =>
-      readEngineSpend(sql, now, range, await readGroupScope(sql, viewer.id, viewer.role)),
     checkProject: (name) => checkProject(sql, name),
     // The stored digests hold agent text no secret scan saw: read here only, never cached.
     // Only a viewer who sees every group reads them: the text holds every group's work.

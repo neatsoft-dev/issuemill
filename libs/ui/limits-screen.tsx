@@ -6,10 +6,8 @@
  * `limits-pushes.tsx`). Then the CPU limit, read only, with one button that opens a
  * form dialog for it (spy4x/ringmaster#337). Then each account with its agent, its own
  * usage and any hold after a refusal at its limit, read only (spy4x/ringmaster#358, #365).
- * Then each group's daily limit, an inline field that saves once on Enter or blur; then one row per
- * project with its lead limit, a stepper that applies each step at once, and its live switch,
- * which a dialog confirms. No control saves a value the owner did not change. `j` and `k` move
- * between the buttons and steppers; the live switches are reached by Tab. Under each setting a
+ * Each group's daily limit saves on Enter or blur. A link opens project controls beside activity.
+ * No control saves a value the owner did not change. Under each setting a
  * line says who changed it last, and when (spy4x/ringmaster#336).
  *
  * @module
@@ -17,10 +15,8 @@
 import { Fragment, type JSX } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
 import { Button, buttonClasses } from "@spy4x/preact-ui/button"
-import { Card } from "@spy4x/preact-ui/card"
 import { ConfirmDialog } from "@spy4x/preact-ui/confirm-dialog"
 import { Dropdown, DropdownItem } from "@spy4x/preact-ui/dropdown"
-import { EmptyState } from "@spy4x/preact-ui/empty-state"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { Field } from "@spy4x/preact-ui/field"
 import { useFormat, When } from "@spy4x/preact-ui/format"
@@ -31,9 +27,9 @@ import { Link } from "@spy4x/preact-ui/link"
 import { RadioChips } from "@spy4x/preact-ui/radio-chips"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { NumberStepper } from "@spy4x/preact-ui/number-stepper"
+import { DashboardGroups, type DashboardScope } from "./dashboard-groups.tsx"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { SettingGroup, SettingList, SettingRow } from "@spy4x/preact-ui/setting-row"
-import { ToggleSwitch } from "@spy4x/preact-ui/toggle-switch"
 import { Tooltip } from "@spy4x/preact-ui/tooltip"
 import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import {
@@ -46,29 +42,29 @@ import {
   MAX_LEAD_CEILING,
   MAX_PRESSURE_PERCENT,
   PAUSE_REASON_MAX,
-  projectLabel,
   type ProjectListRow,
   reachedLimit,
-  type SettingChange,
   type SettingChanges,
   usdToMicros,
 } from "@domain/engine"
 import { centsMicros, usd } from "./engine-overview-text.ts"
-import { INLINE_ROW_LINK, LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
+import { INLINE_ROW_LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
 import { BudgetField } from "./budget-field.tsx"
 import { ALL_GROUPS_TEXT as G } from "./all-groups-text.ts"
 import { type LimitsPushes, PUSH_TEST_BUTTON, PushesList } from "./limits-pushes.tsx"
+import {
+  ChangedLine,
+  ConfirmChange,
+  describedBy,
+  LIMITS_COPY_ID,
+  LIMITS_OFFLINE_ID,
+  useConfirm,
+} from "./limits-parts.tsx"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
 import { useAppText } from "./shell/i18n.ts"
 import { dayAwareTime, SKELETON_DELAY_MS } from "./now-text.ts"
-import {
-  type Navigate,
-  PROJECT_NEW_PATH,
-  RINGMASTER_PATHS,
-  ScreenForm,
-} from "./shell/progressive.tsx"
+import { type Navigate, RINGMASTER_PATHS, ScreenForm } from "./shell/progressive.tsx"
 import type { LeadLimitState } from "./project-screen.tsx"
-import { LEAD_LIMIT_MAX } from "./project-text.ts"
 
 /** The start of every group limit field's `data-e2e`, which `j` and `k` look for. */
 const GROUP_LIMIT_EDIT = `limits-group-limit-`
@@ -77,20 +73,11 @@ const HOUR_MS = 3600_000
 /** `data-e2e` of group `id`'s daily limit field, around its edit button and its text field. */
 export const groupLimitEdit = (id: string): string => `${GROUP_LIMIT_EDIT}${id}`
 
-/** The id of the offline line every control points at while offline. */
-export const LIMITS_OFFLINE_ID = `limits-offline`
-
-/** The id of the copy's notice every control points at while online over a saved copy. */
-export const LIMITS_COPY_ID = `limits-copy-notice`
-
 /**
  * The page's props with why its setting controls are disabled: the id of the line that says so,
  * offline the offline line, online over a saved copy the copy's notice; `null` while they work.
  */
 type Locked = LimitsScreenProps & { lock: string | null }
-
-/** The id of a project's lead limit spinbutton, which focus returns to after its Undo. */
-export const leadLimitId = (name: string): string => `limits-lead-${encodeURIComponent(name)}`
 
 /** `data-e2e` of the pause button, which reads "Pause…" or "Resume". */
 export const PAUSE_BUTTON = `limits-pause`
@@ -103,9 +90,6 @@ export const accountPauseButton = (name: string): string => `${ACCOUNT_PAUSE_PRE
 
 /** The id of the lead ceiling's spinbutton, which focus returns to after its Undo. */
 export const CEILING_ID = `limits-ceiling`
-
-/** The id of a project's live switch. */
-export const liveId = (name: string): string => `limits-live-${encodeURIComponent(name)}`
 
 /** `data-e2e` of the CPU limit's Change button, which focus returns to after its Undo. */
 export const LOAD_BUTTON = `limits-load-change`
@@ -135,9 +119,9 @@ type LimitsDialog =
   | { kind: `accountPause`; name: string; resetAt: string | null; seen: SeenPause }
   | { kind: `accountResume`; name: string; seen: SeenPause }
   | { kind: `load` }
-  | { kind: `live`; name: string; live: boolean }
 
 export interface LimitsScreenProps {
+  scope?: DashboardScope
   canEditPriorities: boolean
   /** Every project's row, in the API's order, or `null` while none has arrived. */
   projects: ProjectListRow[] | null
@@ -149,10 +133,6 @@ export interface LimitsScreenProps {
    */
   readAt?: string | null
   onRetryProjects: () => void
-  /** Where `name`'s lead limit stands while the page changes it. */
-  leadLimitOf: (name: string) => LeadLimitState
-  /** Sets `name`'s lead limit to `next`, at once. */
-  onLeadLimit: (name: string, next: number) => void
   /** The engine's pause and ceiling, from the projects read; `null` while none has arrived. */
   engine: LimitsEngine | null
   /** Why the last pause or resume was not saved, or `null`. */
@@ -191,17 +171,8 @@ export interface LimitsScreenProps {
   onLoadLimits: (next: LoadLimits, base: LoadLimits) => Promise<LoadLimitsRefusal | null>
   /** Why the last Undo of the CPU limit was refused, or `null`. */
   loadLimitsMessage?: string | null
-  /** Why `name`'s last live switch was not saved, or `null`. */
-  liveMessageOf: (name: string) => string | null
-  /**
-   * Turns Live on or off for `name` after confirmation. The dialog closes when the API responds,
-   * even if the request fails.
-   */
-  onLive: (name: string, live: boolean) => Promise<void>
   /** Whether the browser has a network; offline every control is disabled. */
   online: boolean
-  /** A project's page. */
-  projectHref: (name: string) => string
   navigate?: Navigate
   /** Whether single-key shortcuts (`j`, `k`) are on. */
   singleKeys?: boolean
@@ -224,31 +195,6 @@ export interface LimitsScreenProps {
   onGroupLimit?: (group: string, next: number, opened: number) => Promise<string | null>
   /** Whether the engine's pushes are on, and its test push; absent, no Pushes group shows. */
   pushes?: LimitsPushes
-}
-
-/**
- * "Changed by Ada Lovelace, 3 days ago" under a setting: `the engine` for its own change, `a deleted
- * account` when the person's account is gone. Nothing when the setting was never changed here.
- */
-function ChangedLine(
-  { change, lead = T.changedBy, dataE2E }: {
-    change: SettingChange | null | undefined
-    lead?: string
-    dataE2E: string
-  },
-): JSX.Element | null {
-  if (!change) return null
-  return (
-    <span class="text-xs text-muted wrap-anywhere" data-e2e={dataE2E}>
-      {lead}
-      {` `}
-      {change.engine
-        ? T.byEngine
-        : change.by === null
-        ? T.byDeleted
-        : <bdi translate={false}>{change.by}</bdi>}, <When at={change.at} />
-    </span>
-  )
 }
 
 /** The Limits page; see the module's comment. */
@@ -275,6 +221,7 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
     <div ref={page}>
       <Stack gap="lg">
         <PageHeader title={T.title} subtitle={T.subtitle} titleDataE2E="page-title" />
+        <DashboardGroups {...props.scope} />
         {online ? null : (
           <p
             id={LIMITS_OFFLINE_ID}
@@ -357,19 +304,24 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
                 </SettingGroup>
               )
               : null}
-            <SettingGroup title={T.leadTitle} description={T.leadHelp} dataE2E="limits-leads">
-              {projects !== null
-                ? (
-                  <>
-                    {lock === null ? readError : null}
-                    <LeadList {...locked} projects={projects} onOpen={setDialog} />
-                  </>
-                )
-                : readError ?? <Loading rows={3} />}
-            </SettingGroup>
+            {projects !== null && lock === null ? readError : null}
           </>
         )}
         <SettingList>
+          <SettingRow
+            label={t.t(`Frame.projects`)}
+            value={`${T.live} · ${t.t(`Project.leadLimit`)}`}
+            action={
+              <Link
+                class={`${INLINE_ROW_LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
+                href={RINGMASTER_PATHS.projects}
+                navigate={props.navigate}
+              >
+                {t.t(`Now.openProjects`)}
+              </Link>
+            }
+            dataE2E="limits-projects"
+          />
           <SettingRow
             label={G.limitsLabel}
             value={G.limitsValue}
@@ -440,67 +392,11 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
             onConfirm={() =>
               dialog.kind === `resume`
                 ? props.onPause(null, undefined, dialog.seen)
-                : dialog.kind === `accountResume`
-                ? props.onAccountPause!(dialog.name, null, undefined, dialog.seen)
-                : props.onLive(dialog.name, dialog.live)}
+                : props.onAccountPause!(dialog.name, null, undefined, dialog.seen)}
             onClose={() => setDialog(null)}
           />
         )}
     </div>
-  )
-}
-
-/**
- * A confirm dialog that runs `onConfirm`, busy until it settles, then closes. Every way of
- * cancelling is refused while busy, as {@link ConfirmDialog} does: the request is already sent.
- */
-function useConfirm(onConfirm: () => Promise<void>, onClose: () => void) {
-  const [busy, setBusy] = useState(false)
-  return {
-    busy,
-    run: () => {
-      if (busy) return
-      setBusy(true)
-      void onConfirm().finally(onClose)
-    },
-  }
-}
-
-/** "Resume the engine?" or "Set shop live?": no input, one confirm. */
-function ConfirmChange(
-  { dialog, onConfirm, onClose }: {
-    dialog: Exclude<LimitsDialog, { kind: `pause` | `accountPause` | `load` }>
-    onConfirm: () => Promise<void>
-    onClose: () => void
-  },
-): JSX.Element {
-  const { busy, run } = useConfirm(onConfirm, onClose)
-  const name = dialog.kind === `live` ? projectLabel(dialog.name) : ``
-  const [title, message, confirm, e2e] = dialog.kind === `resume`
-    ? [T.resumeTitle, T.resumeBody, T.resumeConfirm, `limits-resume-dialog`]
-    : dialog.kind === `accountResume`
-    ? [
-      T.accountResumeTitle(dialog.name),
-      T.accountResumeBody,
-      T.resumeConfirm,
-      `limits-account-resume-dialog`,
-    ]
-    : dialog.live
-    ? [T.liveTitle(name), T.liveBody, T.liveConfirm, `limits-live-dialog`]
-    : [T.liveOffTitle(name), T.liveOffBody, T.liveOffConfirm, `limits-live-dialog`]
-  return (
-    <ConfirmDialog
-      title={title}
-      message={message}
-      confirmLabel={confirm}
-      cancelLabel={T.cancel}
-      busy={busy}
-      onConfirm={run}
-      onCancel={onClose}
-      dataE2E={e2e}
-      confirmDataE2E="limits-dialog-confirm"
-      cancelDataE2E="limits-dialog-cancel"
-    />
   )
 }
 
@@ -738,8 +634,7 @@ function EngineList(
 /**
  * Focuses the next (`by` 1) or previous (-1) limit on the page, in page order: the pause button,
  * the ceiling's stepper, "Send a test push", the CPU limit's Change button, each account's Pause
- * or Resume button, each group limit's edit button, then each project's stepper. The live switches
- * are left to Tab. With none focused, `j` takes the first and `k` the last; the ends do not wrap.
+ * or Resume button, then each group limit's edit button. With none focused, `j` takes the first and `k` the last; the ends do not wrap.
  */
 function moveFocus(page: HTMLElement | null, by: 1 | -1): void {
   if (!page) return
@@ -780,10 +675,6 @@ export function ReadError(
     <ReadFailure message={message} onRetry={onRetry} retryLabel={T.retry} dataE2E="limits-error" />
   )
 }
-
-/** The ids a control points at: why it is disabled ({@link Locked}), then its own message. */
-const describedBy = (lock: string | null, message: string | null, messageId: string) =>
-  [lock, message ? messageId : null].filter(Boolean).join(` `) || undefined
 
 /** From this percent of its limit a group's row says what is left; display only, no queue reads it. */
 const NEAR_LIMIT_PERCENT = 80
@@ -1270,148 +1161,6 @@ function ProjectNames({ names }: { names: readonly string[] }): JSX.Element {
         </Fragment>
       ))}
     </>
-  )
-}
-
-/** One row per project, in the API's order, or how to add the first one. */
-function LeadList(
-  props: Locked & {
-    projects: ProjectListRow[]
-    onOpen: (dialog: LimitsDialog) => void
-  },
-): JSX.Element {
-  const { projects, navigate } = props
-  if (projects.length === 0) {
-    return (
-      // Inside a card of its own, as wide as the budget's, never a dashed box beside it.
-      <Card data-e2e="limits-empty">
-        <EmptyState
-          inset
-          title={T.emptyTitle}
-          description={T.emptyBody}
-          headingLevel={3}
-          action={
-            <Link
-              class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
-              href={PROJECT_NEW_PATH}
-              navigate={navigate}
-            >
-              {T.addProject}
-            </Link>
-          }
-        />
-      </Card>
-    )
-  }
-  return (
-    // A long project name wraps, at most to two lines, instead of pushing the stepper away.
-    <div class="[&_dt]:line-clamp-2 [&_dt]:wrap-anywhere">
-      <SettingList>
-        {projects.map((project) => <LeadRow key={project.name} {...props} project={project} />)}
-      </SettingList>
-    </div>
-  )
-}
-
-/**
- * "shop · 2 running · View project · [ ] Live · − 3 +", why under it after a
- * refusal. The switch only opens its dialog; the read's `live` moves it once the API confirmed.
- */
-function LeadRow(
-  {
-    project,
-    changes,
-    lock,
-    leadLimitOf,
-    onLeadLimit,
-    liveMessageOf,
-    onOpen,
-    projectHref,
-    navigate,
-  }:
-    & Locked
-    & { project: ProjectListRow; onOpen: (dialog: LimitsDialog) => void },
-): JSX.Element {
-  const format = useFormat()
-  const name = projectLabel(project.name)
-  const state = leadLimitOf(project.name)
-  const id = leadLimitId(project.name)
-  const switchId = liveId(project.name)
-  const liveMessage = liveMessageOf(project.name)
-  return (
-    <SettingRow
-      label={name}
-      value={
-        <span class="flex flex-col gap-2">
-          <span class="flex flex-wrap items-center gap-x-1">
-            <span data-e2e="limits-running">
-              {T.running(project.running, format.number(project.running))}
-            </span>
-            {/* On a phone the link wraps under the count, so the dot would end a line alone. */}
-            <span aria-hidden="true" class="hidden sm:inline">·</span>
-            <Link
-              class={`${INLINE_ROW_LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
-              href={projectHref(project.name)}
-              navigate={navigate}
-              aria-label={T.viewProjectLabel(name)}
-              data-e2e="limits-view-project"
-            >
-              {T.viewProject}
-            </Link>
-          </span>
-          <ChangedLine
-            change={changes?.leadLimit[project.name]}
-            lead={T.leadLimitChangedBy}
-            dataE2E="limits-lead-changed"
-          />
-          {/* The label makes the word a touch target too: a click on it presses the switch. */}
-          <label class={`${TOUCH_HEIGHT} inline-flex w-fit cursor-pointer items-center gap-2`}>
-            <ToggleSwitch
-              id={switchId}
-              value={project.live}
-              onChange={(live) => onOpen({ kind: `live`, name: project.name, live })}
-              disabled={lock !== null}
-              ariaLabel={T.liveOf(name)}
-              aria-describedby={describedBy(lock, liveMessage, `${switchId}-message`)}
-            />
-            <span data-e2e="limits-live-label">{T.live}</span>
-          </label>
-          {/* Right under the switch, and named, so it never reads as the lead limit's. */}
-          <ChangedLine
-            change={changes?.live[project.name]}
-            lead={T.liveChangedBy}
-            dataE2E="limits-live-changed"
-          />
-          {liveMessage
-            ? (
-              <span id={`${switchId}-message`}>
-                <ErrorState message={liveMessage} dataE2E="limits-live-message" />
-              </span>
-            )
-            : null}
-          {state.message
-            ? (
-              <span id={`${id}-message`}>
-                <ErrorState message={state.message} dataE2E="limits-lead-message" />
-              </span>
-            )
-            : null}
-        </span>
-      }
-      action={
-        <NumberStepper
-          id={id}
-          value={state.value ?? project.leadLimit}
-          onChange={(next) => onLeadLimit(project.name, next)}
-          max={LEAD_LIMIT_MAX}
-          zeroLabel={T.off}
-          disabled={lock !== null}
-          label={T.leadLimitOf(name)}
-          aria-describedby={describedBy(lock, state.message, `${id}-message`)}
-        />
-      }
-      dataE2E="limits-row"
-    />
   )
 }
 

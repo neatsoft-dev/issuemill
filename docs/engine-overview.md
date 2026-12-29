@@ -4,7 +4,8 @@ Now, the operator's home, shows the projects of the old engine you may see
 ([Who sees what](#who-sees-what)) on one page, those of the selected group or of all your groups
 ([The group Now shows](#the-group-now-shows)), read from the
 [engine mirror](engine-mirror.md) and the [transcript import](engine-import.md), and updates itself
-when a pass of either changes rows. Each project also has [a page of its own](engine-project-page.md).
+when a pass of either changes rows. Each project also has [a page of its
+own](engine-project-page.md).
 
 **You need:** an account with the operator role or higher, and a database the mirror has filled.
 
@@ -34,7 +35,8 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
 every app language; durations stay English until #539):
 
 1. **The first line**, always: "Nothing needs you. 2 runs working.", "Nothing needs you." (the
-   "Running now" section says why nothing runs) or "3 things need you · 2 running". The count is `needsYouCount`
+   "Running now" section says why nothing runs) or "3 things need you · 2 running". The count is
+   `needsYouCount`
    (`libs/domain/engine/needs-you.ts`), the same function as the rail's badge, so the two always
    agree. It counts the rows with no answer
    ([engine-asks.md](engine-asks.md#answers-to-needs-you)), each group held by its daily limit
@@ -53,11 +55,13 @@ every app language; durations stay English until #539):
    with a live sign-in hold from a job without an issue gets one **Open run** link. Only a viewer
    who can see both the account and the run gets the request. It counts once in the first line
    and rail. A successful later run on the account or an expired hold removes the request.
-   Failures alone stay in Runs. A run that cost over $100, stalls of the headless loop and an old transcript import are not alarms on Now.
+   Failures alone stay in Runs. A run that cost over $100, stalls of the headless loop and an old
+   transcript import are not alarms on Now.
    After the alarms, as warnings, comes each group that has stood still for three hours or more
    ([Standstill pushes](queue-pushes.md#standstill-pushes)), longest first: "NeatSoft has started
    nothing for 4 h" and the newest cause as the engine wrote it, in English. When the machine's
-   ceiling holds it, **Open Runs** shows the running runs of the groups you see. Each of the group's live
+   ceiling holds it, **Open Runs** shows the running runs of the groups you see. Each of the
+   group's live
    projects with failed checks adds "Checks failed on the default branch in spy4x/seed."
    **View default branch commits** opens the history until a fix issue is filed. Then the link
    reads **Open the fix, seed#912** and opens the issue. The line goes when the stretch ends.
@@ -65,29 +69,34 @@ every app language; durations stay English until #539):
    it; a paused group keeps its line beside the pause banner
    (`readStandstills`, `libs/server/engine-overview/standstills.ts`).
 4. **Banners** over the lists, as warnings: the pause a pass obeys with its reason, which is the
-   [engine's own pause](engine-pause.md) while any project is live (none once its end has passed), else the mirrored one (no button,
+   [engine's own pause](engine-pause.md) while any project is live (none once its end has passed),
+   else the mirrored one (no button,
    so it is no red alarm: `engine.pause.set` lifts the own pause, and `agent-run unpause` on the old
    engine lifts the mirrored one); a timed own pause says "Resumes at 18:30." (`banner.pausedUntil`;
-   the date too when the end is not today) and the page reads again when it passes; the newest GitHub check older than 15 minutes (with its date when not today), and one per
+   the date too when the end is not today) and the page reads again when it passes; the newest
+   GitHub check older than 15 minutes (with its date when not today), and one per
    repository the last check could not read or whose list it cut, both from the new engine's
    `waiting_checks`.
 5. **Running now**: the newest 50 runs with status `running` in either engine (`RUNNING_MAX`: an
    old-engine run left `running` after a crash stays so forever), newest first, each linking to
    its page with its project, issue and title, a ticking time, its cost and "Now: <note>", the run's
    newest progress note cut to 200 characters. A run with no note shows no Now line. A run of the
-   new engine takes its notes from its `run_events`, and its cost is its estimate until it ends. With nothing running, the section says
-   the lead checks the queue every 30 minutes, or, when every project's lead limit is 0, says so
-   with **Open projects**.
+   new engine takes its notes from its `run_events`, and its cost is its estimate until it ends.
+   With nothing running, the section says
+   the lead checks the queue every 30 minutes, or offers **Open projects** to enable Live
+   when no visible project is live.
 6. **Needs you**, hidden when empty: the open asks ([engine-asks.md](engine-asks.md): the new
    engine's own GitHub asks, `engine:ask` asks and injection reports, not the old engine's frozen
    ones) and blocked queue items (a live project's from the new engine's queue, any other's from the
    old one's, as engine-asks.md says), oldest first, one line
    each with its kind (an outlined badge, or for a blocked item the queue's "Blocked" status mark),
    project, age and "Pushed 14:02", the time of the run's first `ask` push at or after the row's
-   start (with the date when not today). The first 10 show; "Show N more" reveals the rest in place and moves
+   start (with the date when not today). The first 10 show; "Show N more" reveals the rest in place
+   and moves
    focus to the first new row. Each row in the data carries its address (`askId`, or `issue` and
    `since`) and its live `answer`, or `null`. An answered row stays listed after the ones that
-   wait, as "Answered: Ship today · 14:32", with the date when not today ("Done" for Mark done, "Own answer" for a decision
+   wait, as "Answered: Ship today · 14:32", with the date when not today ("Done" for Mark done,
+   "Own answer" for a decision
    answered in words, and a question's typed answer, its first line cut at 40 characters), and
    keeps its link. The title counts only what waits ("Needs you · 3"),
    and reads "Answered" when nothing does.
@@ -114,9 +123,11 @@ and otherwise stays here; an injection report's answer always stays here
 ([engine-queue.md, answers](queue-answers.md#answers-posted-on-github) and
 [notes](queue-answers.md#notes-filed-as-issues)).
 
-An answer saves through the command `engine.answer` ([engine-asks.md](engine-asks.md#answers-to-needs-you)),
+An answer saves through the command `engine.answer`
+([engine-asks.md](engine-asks.md#answers-to-needs-you)),
 that row's card disabled meanwhile; other rows can be answered at the same time. Saved, the row says
-so at once and the dock moves to the next unanswered row. "Answer saved." or "Marked done." offers **Undo** for 10 seconds: on the dock's
+so at once and the dock moves to the next unanswered row. "Answer saved." or "Marked done." offers
+**Undo** for 10 seconds: on the dock's
 line while it is open, and in a toast once it is collapsed. Ctrl+Z (⌘Z on a Mac) does the same
 while Undo is offered, except in a field, and undoes once; its hint shows only with a fine pointer.
 Undo is the command `engine.answer.undo`; of several answers, it takes back the one given last. An
@@ -126,7 +137,8 @@ changed." and reads again; any other error shows on the row's card, or in an err
 card is not in view: the dock is collapsed, or another row, page or group is open.
 
 **The decision dock** (`libs/ui/decision-dock.tsx`, spy4x/ringmaster#473) answers on every
-operator page, Now included. It is preact-components' `Dock` at the bottom, titled "Needs your answer", and holds
+operator page, Now included. It is preact-components' `Dock` at the bottom, titled "Needs your
+answer", and holds
 every unanswered row of every project and kind, newest first (blocked rows and the rest answer with
 "Mark done", as on Now). Once two kinds wait, chips above the answer filter it by kind ("All" and
 each kind, with its counts; not kept, and All again when the chosen kind has no rows left), and
@@ -135,7 +147,8 @@ page it leaves out that run's rows, which the page answers in place. It starts e
 desktop and collapsed on a phone, and keeps the owner's choice on this device
 (`apps/spa/src/state/decision-dock.ts`). A new row never expands it, never replaces the row being
 read and never takes focus: the count rises and a polite announcement says "New decision from
-seed." (another kind: "Manual step from seed."). Its header names the project and issue (or "run"), linked to the run, then "2 of 5",
+seed." (another kind: "Manual step from seed."). Its header names the project and issue (or "run"),
+linked to the run, then "2 of 5",
 **Previous** and **Next** (`k`, `j`) and **Collapse**; the card is Now's `AnswerBody`, with only the
 age and "Open on GitHub" on its meta line. `a` expands it and focuses the question; Escape
 collapses it, except in a note with text. `1`–`9`, `e`, `n`, `j` and `k` act only while focus is in
@@ -151,22 +164,28 @@ Failed answers keep their notes. Reloading or signing out clears them.
 `j` and `k` move one highlight over the running and "Needs you" rows. Enter opens the row: an
 unanswered one in the decision dock, else its run's page, else its GitHub address, in a new tab as a
 click opens it. `o` opens it on GitHub, only at `https://github.com/`. Focus landing in a row (Tab,
-a click) moves the highlight there, so one row is highlighted. They match the physical key, so they work on any layout, and
+a click) moves the highlight there, so one row is highlighted. They match the physical key, so they
+work on any layout, and
 do nothing in a field, with a modifier, or with single-key shortcuts turned off.
 
 With no projects Now asks for one (**Add project**). While it loads it shows nothing for 300 ms,
-then skeletons shaped like Now: the first line, the "Today" meter and rows. A failed first read shows an error with **Try again** per section; a failed later
+then skeletons shaped like Now: the first line, the "Today" meter and rows. A failed first read
+shows an error with **Try again** per section; a failed later
 read keeps the last overview under one error. When the server cannot be reached (no network, or a
-proxy's 502 during a deploy), it shows the device's copy, says it is not live with the copy's time (and date, when not today),
+proxy's 502 during a deploy), it shows the device's copy, says it is not live with the copy's time
+(and date, when not today),
 online too, and stops the clocks; offline with nothing read yet it says so in a card. A refusal
-(401, 403 or 404) clears the page and says once that the server refused, not to check the connection. Times read "1 h 27 min"
+(401, 403 or 404) clears the page and says once that the server refused, not to check the
+connection. Times read "1 h 27 min"
 and every run's cost has cents ("$12.00"), since a run often costs under a dollar; the day's spend
-and the group limits' sum read as on Spend ("$42 of $300"). While the live socket reconnects it says "Live updates paused.
+and the group limits' sum read as on Spend ("$42 of $300"). While the live socket reconnects it
+says "Live updates paused.
 Reconnecting…", then "Live again." for a few seconds.
 
 ### The admin overview
 
-The admin app's read-only cards have a page of their own: [The admin overview](engine-admin-overview.md).
+The admin app's read-only cards have a page of their own: [The admin
+overview](engine-admin-overview.md).
 
 ### A project's page
 
@@ -190,7 +209,8 @@ names they read.
 
 The JSON columns are untrusted, since the old engine wrote them. So is a lesson's text and a
 tool's name: the API reads a lesson's kind and a tool's name cut to 100 characters, and a lesson's
-detail to 200, so a huge one costs neither time nor memory, and the page prints them as text. A decision's options are checked
+detail to 200, so a huge one costs neither time nor memory, and the page prints them as text. A
+decision's options are checked
 with arktype against the limits an ask holds (`Decision` in `libs/domain/engine/result.ts`: 1 to
 10 options, a label of at most 200 characters, a detail of at most 1,000, a context of at most
 4,000), and a bad one leaves that ask out. A list of strings keeps at most 50 entries. The
@@ -198,7 +218,8 @@ queue shows at most 200 open items. A PR or a waiting row links only to `https:/
 
 ## Who sees what
 
-Now shows only the projects of your groups ([Groups](engine-projects.md#groups)): an operator below administrator sees those of the groups
+Now shows only the projects of your groups ([Groups](engine-projects.md#groups)): an operator below
+administrator sees those of the groups
 they are a member of, and an administrator also those of no group. A project of another group does
 not appear. For someone who sees every group and the projects of no group, the API reads the
 overview of all projects and cuts it for each request (`viewerOverview` in
@@ -209,7 +230,8 @@ only. The admin app's overview is read and cut the same way.
 
 The panel's reads of both kinds are kept in memory (`overview-cache.ts`,
 [Live updates](#live-updates)); the admin app's is read on each request. A kept answer belongs to
-what it was computed from, never to a person: the groups in the viewer's scope, whether that scope has the projects of no group, and
+what it was computed from, never to a person: the groups in the viewer's scope, whether that scope
+has the projects of no group, and
 which group each project is in (one answer serves everyone who sees all). The API reads your groups
 and each project's group on every request, before it looks for a kept answer, so leaving a group or
 moving a project takes effect on the next one.
@@ -223,7 +245,8 @@ keys are ignored.
 - **Cut to your groups:** everything that names a project, an issue or a group: the project list,
   the runs and the running runs, the waiting rows, the failed GitHub checks (by repository), the
   open queue items (by the issue's repository), the banner's runs and held groups, the groups that
-  stand still, "Spend by project" and "Slowest steps". "Time lost" groups lessons of every project into one text, and the
+  stand still, "Spend by project" and "Slowest steps". "Time lost" groups lessons of every project
+  into one text, and the
   outcomes count every project's runs, so both show only to someone who sees every group and the
   projects of no group. A read for some groups' projects does not work either of them out.
 - **Totals of your projects:** for anyone who does not see every group, the key figures, the daily
@@ -239,7 +262,8 @@ keys are ignored.
   (`https://github.com/<owner>/<repo>/pull/<n>`).
   In a run's name, title and activity line, in every text of a waiting row, in a queue
   item's title, source, reason, skip and blockers' titles, and in a standstill's cause, such an
-  issue reads "another group's issue", on Now, in the admin overview and on a project's page. The row's own
+  issue reads "another group's issue", on Now, in the admin overview and on a project's page. The
+  row's own
   project always shows. An option shortened this way is answered by the label shown and stored in
   full ([engine-asks.md](engine-asks.md#answers-to-needs-you)). With one group selected, a waiting
   row still names the issues of every group you are in, so its label is the one an answer accepts;
@@ -257,8 +281,8 @@ keys are ignored.
 - **A project's page:** a member of its group gets that project's own rows, and only the groups
   they see to move it to. The answer holds no list of projects and no banner, so no pause, no held
   groups, no engine-wide spend and no sum of the group limits, whoever asks.
-- **The engine's, for everyone:** the stalls' times, the last import, the pause and whether any
-  lead limit is above 0; and every number above for someone who sees every group and the projects
+- **The engine's, for everyone:** the stalls' times, the last import, the pause and every
+  number above for someone who sees every group and the projects
   of no group.
 
 ### The group Now shows
@@ -283,7 +307,8 @@ project's page never sends `group`.
    end ([engine-runs.md](engine-runs.md#units-and-state)), and the queue's tick pass, red-main and
    release writes ([queue-waits.md](queue-waits.md#what-a-pass-writes)), a standstill's new cause,
    push and end ([queue-pushes.md](queue-pushes.md#standstill-pushes)) and a waiting read that
-   changed rows ([engine-waiting.md](engine-waiting.md#the-tick-step)) send `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)).
+   changed rows ([engine-waiting.md](engine-waiting.md#the-tick-step)) send `engine_change`
+   ([engine-mirror.md](engine-mirror.md#change-notifications)).
 2. The API discards the kept overviews and project pages as soon as it hears a notice or a
    Postgres subscription, and after each engine command of its own that succeeds, before answering
    it. The first notice or subscription also starts a one-second window. Later notices join it

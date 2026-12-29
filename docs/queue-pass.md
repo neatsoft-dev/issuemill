@@ -172,8 +172,8 @@ Any other database error still fails the whole pass, which starts nothing.
    queue (`/api/queue/info`) and records it
    ([What a pass writes](queue-waits.md#what-a-pass-writes)).
 
-   **The focus** is the list of repositories a pass reads and plans: every registered project with a
-   lead limit above 0, in the priorities' order
+   **The focus** is the list of repositories a pass reads and plans: all registered live projects
+   and registered shadow projects with positive limits, in priority order
    ([Set the priorities](queue-limits.md#set-the-priorities)). It
    gives no project a place before another; [the ranking](queue-limits.md#the-ranking) does that.
 
@@ -198,7 +198,7 @@ Any other database error still fails the whole pass, which starts nothing.
    stay parked until another pass, even with spare slots. This costs no refusal or slot (#2360).
    If the cap held only outside items or held nothing, the tick checks room again and continues
    eligible runs. With no focus, all parked runs keep their original order.
-4. **No project with a lead limit above 0** is a `stopped` row, and the pass ends.
+4. **No project in focus** is a `stopped` row, and the pass ends.
 5. **The queue**, planned again from GitHub only when a focus project is drained, there is no plan
    yet, the list of focus repositories changed, a focus repository's current milestone or the set
    of the owner's open issues in it changed, the set of `p1-critical`, `p1-tooling` and `p2-high`

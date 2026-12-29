@@ -201,6 +201,9 @@ Deno.test(`with a live project, the signals read the own pause and lead limits`,
     expect((await readSignals(sql)).free).toBe(false)
     await sql`DELETE FROM engine_pause`
     await sql`UPDATE project_lead_limits SET max_leads = 0, updated_by = 1 WHERE project = 'shop'`
+    expect((await readSignals(sql)).free).toBe(true)
+    await sql`UPDATE project_lead_limits SET max_leads = 1 WHERE project = 'shop'`
+    await run(sql, uuidV7(), RunMode.Lead)
     expect((await readSignals(sql)).free).toBe(false)
     // A project added here has a slot through the limit set here.
     await sql`INSERT INTO projects_added (name, repo) VALUES ('oko', 'acme/oko')`
@@ -6453,6 +6456,40 @@ async function queuedShop(sql: postgres.Sql) {
   await signedIn(sql)
   await queueRow(sql, QueueStatus.Queued)
 }
+
+Deno.test(`zero lets another lead launch while Live, stops, a positive cap and the ceiling still gate it`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await run(sql, uuidV7(), RunMode.Lead)
+    await run(sql, uuidV7(), RunMode.Lead)
+    expect(await launched(sql, DecisionKind.Start)).toBe(false)
+    await sql`UPDATE project_lead_limits SET max_leads = 0`
+    expect((await readSignals(sql)).free).toBe(true)
+    expect(await launched(sql, DecisionKind.Start)).toBe(true)
+    await sql`DELETE FROM project_lead_limits`
+    expect(await launched(sql, DecisionKind.Start)).toBe(true)
+    await sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (2, 1)`
+    expect(await launched(sql, DecisionKind.Start)).toBe(false)
+    await sql`DELETE FROM engine_ceiling`
+    await sql`INSERT INTO project_stops (project, reason, updated_by) VALUES ('shop', 'wait', 1)`
+    expect(await launched(sql, DecisionKind.Start)).toBe(false)
+    await sql`DELETE FROM project_stops`
+    await sql`UPDATE queue_projects SET shadow = TRUE`
+    expect(await launched(sql, DecisionKind.Start)).toBe(false)
+  })
+})
+
+Deno.test(`live tooling without a registry entry needs an explicit limit, including zero`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await sql`DELETE FROM projects_added WHERE name = 'shop'`
+    expect(await launched(sql, DecisionKind.Start)).toBe(true)
+    await sql`UPDATE project_lead_limits SET max_leads = 0`
+    expect(await launched(sql, DecisionKind.Start)).toBe(true)
+    await sql`DELETE FROM project_lead_limits`
+    expect(await launched(sql, DecisionKind.Start)).toBe(false)
+  })
+})
 
 Deno.test(`a continuation of an exclusive item runs beside another run of its project`, async () => {
   await withSchema(async (sql) => {

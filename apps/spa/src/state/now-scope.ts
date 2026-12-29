@@ -3,7 +3,7 @@ import { groupsStore } from "./groups.ts"
 import { selectionStore } from "./selection.ts"
 
 /**
- * Which groups Now shows: the selected group, or every group the person sees while they have
+ * Which groups the dashboard shows: the selected group, or every group the person sees while they have
  * pressed "All my groups" and have two groups or more (`nowGroup`: `null` is every group). It is
  * also `null` while no group is selected yet. Choosing another group in the picker, here or on
  * another device, turns "All my groups" off, so the choice always shows that group.
@@ -26,8 +26,19 @@ export function createNowScope(
   return { allMyGroups, nowGroup }
 }
 
-/** The SPA's one Now scope, which Now's store and the rail's store both follow. */
+/** The scope shared by dashboard reads and the rail. */
 export const { allMyGroups, nowGroup } = createNowScope(
   selectionStore.groupId,
   computed(() => groupsStore.groups.value.length),
 )
+
+/** Name the selected group and offer the combined read only when it can widen the list. */
+export const dashboardScope = computed(() => {
+  const groups = groupsStore.groups.value
+  return {
+    group: groups.find((group) => group.id === nowGroup.value)?.name,
+    allGroups: groups.length >= 2
+      ? { pressed: allMyGroups.value, onToggle: () => allMyGroups.value = !allMyGroups.value }
+      : undefined,
+  }
+})

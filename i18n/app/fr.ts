@@ -3331,8 +3331,8 @@ export default {
     "other": "Afficher {count} de plus",
   },
   "Now.nothingRunning": "Rien ne tourne. Le lead vérifie la file toutes les 30 minutes.",
-  "Now.allLimitsZero":
-    "Rien ne tourne. La limite de leads de chaque projet est 0, le lead ne lance donc aucune exécution.",
+  "Now.noLiveProjects":
+    "Aucune exécution en cours. Activez Live pour un projet afin de lancer des exécutions.",
   "Now.openProjects": "Ouvrir les projets",
   "Now.noProjectsTitle": "Aucun projet pour l’instant",
   "Now.noProjectsBody": "Ajoutez un projet pour que le lead puisse travailler sur ses issues.",
@@ -3592,11 +3592,11 @@ export default {
   "Project.notFoundTitle": "Projet introuvable",
   "Project.notFoundBody":
     "Aucun projet ne s’appelle « {name} ». Vérifiez le nom, ou ajoutez-le comme projet.",
-  "Project.loadOff": "Limite de leads désactivée",
-  "Project.loadRunningOff": {
-    "one": "{count} en cours · limite de leads désactivée",
-    "many": "{count} en cours · limite de leads désactivée",
-    "other": "{count} en cours · limite de leads désactivée",
+  "Project.loadUnlimited": "Limite de leads illimitée",
+  "Project.loadRunningUnlimited": {
+    "one": "{count} en cours · limite de leads illimitée",
+    "many": "{count} en cours · limite de leads illimitée",
+    "other": "{count} en cours · limite de leads illimitée",
   },
   "Project.loadOf": {
     "one": "{count} sur {limit} en cours",
@@ -3610,9 +3610,9 @@ export default {
   },
   "Project.spend7": "{amount} sur 7 j",
   "Project.leadLimit": "Limite de leads",
-  "Project.off": "Désactivée",
+  "Project.unlimited": "Illimitée",
   "Project.leadLimitHelp":
-    "Nombre maximal d’exécutions que le lead lance en même temps dans {name}. 0 : aucune.",
+    "Nombre maximal d’exécutions simultanées dans {name}. 0 signifie sans limite. Les limites partagées restent en vigueur.",
   "Project.leadLimitOffline": "Revenez en ligne pour modifier la limite de leads.",
   "Project.leadLimitFailed":
     "Impossible de modifier la limite de leads. Vérifiez votre connexion, puis réessayez.",
@@ -3621,8 +3621,7 @@ export default {
   "Project.leadLimitSet": "Limite de leads réglée sur {limit}.",
   "Project.leadLimitIs": "La limite de leads est de {limit}.",
   "Project.leadLimitAlready": "Elle avait déjà été modifiée ailleurs : il n’y a rien à annuler.",
-  "Project.loweredToZero":
-    "Les exécutions déjà en cours se terminent. Aucune nouvelle ne démarre tant que la limite est à {limit}.",
+  "Project.sharedLimits": "Les limites partagées restent en vigueur.",
   "Project.lowered": {
     "one":
       "Les exécutions déjà en cours se terminent. Aucune nouvelle ne démarre tant qu’au moins {count} exécution est en cours.",
@@ -3700,11 +3699,11 @@ export default {
   "Project.stopTitle": "Arrêter toutes les exécutions de {name} ?",
   "Project.stopBody": {
     "one":
-      "{count} exécution en cours pousse son travail et s’arrête d’ici 10 minutes. Son issue retourne dans la file : le lead peut donc la relancer tant que la limite de leads est supérieure à 0.",
+      "{count} exécution en cours pousse son travail et s’arrête d’ici 10 minutes. Son issue retourne dans la file : le lead peut donc la relancer tant que Live est activé pour le projet.",
     "many":
-      "Les {count} exécutions en cours poussent leur travail et s’arrêtent d’ici 10 minutes. Leurs issues retournent dans la file : le lead peut donc les relancer tant que la limite de leads est supérieure à 0.",
+      "Les {count} exécutions en cours poussent leur travail et s’arrêtent d’ici 10 minutes. Leurs issues retournent dans la file : le lead peut donc les relancer tant que Live est activé pour le projet.",
     "other":
-      "Les {count} exécutions en cours poussent leur travail et s’arrêtent d’ici 10 minutes. Leurs issues retournent dans la file : le lead peut donc les relancer tant que la limite de leads est supérieure à 0.",
+      "Les {count} exécutions en cours poussent leur travail et s’arrêtent d’ici 10 minutes. Leurs issues retournent dans la file : le lead peut donc les relancer tant que Live est activé pour le projet.",
   },
   "Project.stopConfirm": "Arrêter toutes les exécutions",
   "Project.stopping": "Arrêt…",

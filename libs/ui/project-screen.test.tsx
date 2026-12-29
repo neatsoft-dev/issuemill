@@ -285,14 +285,14 @@ describe(`A project's header`, () => {
     expect(calls.opened).toEqual([`https://github.com/acme/shop`])
   })
 
-  it(`shows readers Off offline and omits unavailable settings`, async () => {
+  it(`shows readers Unlimited offline and omits unavailable settings`, async () => {
     await mount({
       canEdit: false,
       online: false,
       readAt: NOW,
       overview: overview({ leadLimit: 0, account: null, review: null }),
     })
-    expect(text(`project-lead-limit`)).toBe(`Lead limitOff`)
+    expect(text(`project-lead-limit`)).toBe(`Lead limitUnlimited`)
     expect(one(`project-copy`)).not.toBeNull()
     expect(one(`project-account`)).toBeNull()
     expect(one(`project-review`)).toBeNull()
@@ -338,7 +338,7 @@ describe(`A project's header`, () => {
         spend7Micros: 0,
       }),
     })
-    expect(text(`project-load`)).toBe(`Lead limit Off`)
+    expect(text(`project-load`)).toBe(`Lead limit Unlimited`)
   })
 
   it(`offers Stop all runs and Open on GitHub in More actions`, async () => {
@@ -393,14 +393,14 @@ describe(`Stop all runs`, () => {
 })
 
 describe(`The lead limit`, () => {
-  it(`shows the limit with its help and reads 0 as Off`, async () => {
+  it(`shows the limit with its help and reads 0 as Unlimited`, async () => {
     await mount()
     expect(spinbutton()?.textContent).toBe(`3`)
     expect(text(`project-lead-limit`)).toContain(
-      `Most runs the lead starts at once in shop. 0: none.`,
+      `Maximum simultaneous runs in shop. Zero means unlimited. Shared limits still apply.`,
     )
     await mount({ overview: overview({ leadLimit: 0 }) })
-    expect(spinbutton()?.getAttribute(`aria-valuetext`)).toBe(`Off`)
+    expect(spinbutton()?.getAttribute(`aria-valuetext`)).toBe(`Unlimited`)
   })
 
   it(`reports each step at once, from the buttons, the arrows and a digit`, async () => {

@@ -1,7 +1,7 @@
 /**
  * "Add project" (docs/engine-projects.md): registers `<owner>/<name>` in this instance's own
- * `projects_added`. A new project starts at lead limit 0, so the lead
- * plans nothing there until its limit is raised. Its `project_accounts` row holds the account it
+ * `projects_added`. A new project starts in shadow mode with no project cap.
+ * It starts no runs until Live is enabled. Its `project_accounts` row holds the account it
  * runs on, one the host has a sign-in for, and that account's group, which the project joins.
  *
  * @module
@@ -35,6 +35,10 @@ export const PROJECT_ENTITY = `project`
 /** Any number, so two adds of the same name run one after the other. */
 const ADD_LOCK = 4_900_198
 
+/** Shared with the corresponding setters. The second lock key is the project's name hash. */
+export const LEAD_LIMIT_LOCK = 4_900_201
+export const LIVE_LOCK = 4_900_220
+
 /**
  * Adds `name` with its configured repository on `account` in that
  * account's group when {@link checkProject} says `free`, the host has a sign-in for `account`
@@ -61,12 +65,22 @@ export async function addProject(
       SELECT group_id AS "group" FROM account_groups WHERE account = ${account}`
     if (!owner) return `no_group`
     if (!inScope(scope, owner.group)) return `not_offered`
+    // Queue history can give a project a Live switch before registration. Serialize the decision
+    // with both setters so a concurrent change takes effect entirely before or after the add.
+    await db`SELECT pg_advisory_xact_lock(${LEAD_LIMIT_LOCK}, hashtext(${name}))`
+    await db`SELECT pg_advisory_xact_lock(${LIVE_LOCK}, hashtext(${name}))`
     const repo = ownerRepo(name)
     const inserted = await db`
       INSERT INTO projects_added (name, repo, added_by) VALUES (${name}, ${repo}, ${actor.userId})
       ON CONFLICT (name) DO NOTHING
       RETURNING name`
     if (inserted.length === 0) return `exists`
+    // Do not inherit unlimited starts. Keep a live tooling project with a positive cap running.
+    await db`
+      UPDATE queue_projects SET shadow = TRUE, updated_at = now()
+      WHERE project = ${name} AND NOT shadow AND NOT EXISTS (
+        SELECT 1 FROM v_lead_limits WHERE project = ${name} AND max_leads > 0
+      )`
     await db`
       INSERT INTO project_accounts (project, account, group_id, updated_by)
       VALUES (${name}, ${account}, ${owner.group}, ${actor.userId})

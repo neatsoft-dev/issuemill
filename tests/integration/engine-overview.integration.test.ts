@@ -641,7 +641,7 @@ Deno.test(`the 7-day card counts recorded lessons of both tables, open, closed o
   })
 })
 
-Deno.test(`Now gets each running run's newest progress note, a row's first ask push and whether a lead limit is above 0`, async () => {
+Deno.test(`Now gets each running run's newest progress note, a row's first ask push and whether a project is live`, async () => {
   await withSchema(async (sql, app) => {
     const blockedRun = `01a1cc62-7632-750d-be7e-f3d10bd7a56e`
     const push = (at: string, kind: string, runId: string | null) => ({
@@ -684,8 +684,8 @@ Deno.test(`Now gets each running run's newest progress note, a row's first ask p
     expect(overview.waiting.rows.map((row) => [row.kind, row.pushedAt])).toEqual([
       [`blocked`, `2026-11-11T19:20:00.000Z`],
     ])
-    // The fixture's lead limits: seed's 1 and ringmaster's 0.
-    expect(overview.anyLeadLimit).toBe(true)
+    expect(overview.anyLeadLimit).toBe(false)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES ('seed', FALSE, now())`
     expect((await readEngineProject(sql, now, `seed`))?.anyLeadLimit).toBe(true)
     const ringmaster = await readEngineProject(sql, now, `ringmaster`)
     expect([ringmaster?.anyLeadLimit, ringmaster?.running.length]).toEqual([false, 1])

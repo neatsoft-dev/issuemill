@@ -142,10 +142,24 @@ export async function readOwnLoadLimits(
   return row === undefined ? loadLimitsOf(new Map()) : { ...row }
 }
 
-/** The lead limits in force, including those imported from the old engine. */
-export function readOwnLimits(sql: postgres.Sql | postgres.TransactionSql) {
-  return sql<{ project: string; max_leads: number }[]>`
-    SELECT project, max_leads FROM v_lead_limits`
+/**
+ * Only Live turns zero into unlimited. Registered projects default to zero. A tooling repository
+ * without a registration still needs its own explicit row. Unknown projects stay out of the map,
+ * so the room check continues to refuse them. The mirror keeps its old interpretation of zero.
+ */
+export async function readOwnLimits(
+  sql: postgres.Sql | postgres.TransactionSql,
+  live: ReadonlySet<string>,
+) {
+  const rows = await sql<{ project: string; leads: number; registered: boolean }[]>`
+    SELECT COALESCE(p.name, l.project) AS project, COALESCE(l.max_leads, 0) AS leads,
+      p.name IS NOT NULL AS registered
+    FROM projects_added p FULL JOIN v_lead_limits l ON l.project = p.name`
+  return rows.map(({ project, leads, registered }) => ({
+    project,
+    max_leads: leads === 0 && live.has(project) ? Infinity : leads,
+    registered: registered || live.has(project),
+  }))
 }
 
 /**
@@ -259,7 +273,7 @@ export async function ownInputs(
   const { accounts, accountHolds, paceAccounts } = await readOwnAccountHolds(tx, now)
   const ceiling = await readOwnCeiling(tx)
   const loadLimits = await readOwnLoadLimits(tx)
-  const limits = await readOwnLimits(tx)
+  const limits = new Map((await readOwnLimits(tx, live)).map((row) => [row.project, row.max_leads]))
   const stops = await tx<{ project: string; reason: string }[]>`
     SELECT project, reason FROM project_stops`
   const projects = await readOwnProjects(tx)
@@ -274,7 +288,7 @@ export async function ownInputs(
   // The priorities list projects known only from runs, the queue or a lead limit too; without a
   // registration they have no repository, so they cannot be queued.
   const focus = priorities.order.flatMap((name) => byName.get(name) ?? [])
-    .filter((project) => project.leads > 0).map((project) => project.repo)
+    .filter((project) => (limits.get(project.name) ?? 0) > 0).map((project) => project.repo)
   const planning = await tx<{ key: string; value: string }[]>`
     SELECT key, value FROM initial_planning`
   const { orders, planInputs } = planningOf(new Map(planning.map((r) => [r.key, r.value])), focus)
@@ -293,7 +307,7 @@ export async function ownInputs(
       paused: await readOwnPause(tx, now),
       ceiling: ceiling ?? null,
       loadLimits,
-      limits: new Map(limits.map((row) => [row.project, row.max_leads])),
+      limits,
       // A project with no account belongs to no group: nothing of it starts (docs/engine-projects.md,
       // "Groups"), so it is held like a stopped one, with that reason; so is one whose group is
       // deleted. A hand stop comes last, so its own reason wins.

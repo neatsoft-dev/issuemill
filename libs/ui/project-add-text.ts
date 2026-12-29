@@ -11,7 +11,7 @@ export const PROJECT_ADD_TEXT = {
   label: `Repository name`,
   placeholder: `shop`,
   hint:
-    `A GitHub repository with a checkout on this machine. It starts with lead limit 0, so the lead does nothing there until you raise it.`,
+    `A GitHub repository with a checkout on this machine. Live is off by default. Turn it on to start runs.`,
   account: `Account`,
   accountHint: `Its runs sign in as this account, and count against its limits.`,
   groupHint: `The project joins the account's group, and is offered only that group's accounts.`,
@@ -105,4 +105,4 @@ export function accountsFailedMessage(
 
 /** The toast after an add, wherever the person is by then. */
 export const projectAddedMessage = (name: string): string =>
-  `Added ${name}. The lead starts no runs here until you raise its lead limit.`
+  `Added ${name}. Turn on Live to start runs.`

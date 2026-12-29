@@ -134,9 +134,9 @@ export interface Inputs {
   paused: string | null
   /** The overall lead ceiling, or `null` for none. */
   ceiling: number | null
-  /** The focus repositories, `owner/repo`: registered projects with a lead limit above 0. */
+  /** The focus repositories, `owner/repo`: registered projects eligible for planning. */
   focus: string[]
-  /** Each project's lead limit; a project not here has 0. */
+  /** Each project's effective cap, Infinity for unlimited. A missing project has no slots. */
   limits: Map<string, number>
   /** Each focus repository's planning-run order. */
   orders: Map<string, string[]>

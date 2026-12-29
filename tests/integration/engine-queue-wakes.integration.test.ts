@@ -24,6 +24,7 @@ import {
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
+import { onAccount } from "./engine-groups.ts"
 import {
   BUSY,
   decisions,
@@ -1133,7 +1134,9 @@ Deno.test(`#2360 a cap holding only outside blockers lets the outside run contin
   await withSchema(async (sql) => {
     const id = await outsideRun(sql)
     const repo = `acme/oko`
-    await project(sql, repo, 0, 1)
+    // Like seed, oko is live tooling outside the focus. A registered live project at zero is in it.
+    await onAccount(sql, `oko`, `personal`)
+    await sql`INSERT INTO project_lead_limits (project, max_leads) VALUES ('oko', 0)`
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
       VALUES ('oko', FALSE, ${NOW})`
     const fake = github(P1(1))

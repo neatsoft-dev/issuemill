@@ -1,10 +1,12 @@
 # Engine queue
 
-The engine's queue picks the next issue for each live project and starts its lead run. Each pass, the
+The engine's queue picks the next issue for each live project and starts its lead run. Each pass,
+the
 tick reads the limits, the stops and the backlog, and records what to start as decision rows
 ([spy4x/ringmaster-prototype#55](https://github.com/spy4x/ringmaster-prototype/issues/55)). For a
 live project an item gets `start`, and the dispatcher starts its lead run after the tick commits
-([When a pass runs](queue-dispatch.md#when-a-pass-runs)). The tick itself starts nothing: no `claude`, no unit, no
+([When a pass runs](queue-dispatch.md#when-a-pass-runs)). The tick itself starts nothing: no
+`claude`, no unit, no
 run. A project is in shadow mode unless its `queue_projects` row says otherwise
 ([engine-projects.md](engine-projects.md#set-a-project-live)), and there its items get
 `would_start` and nothing starts. The old engine is off; the rules the tick follows are ported from
@@ -25,7 +27,8 @@ export DB_HOST=127.0.0.1 DB_PORT=5442
 deno task engine:tick
 ```
 
-It prints one JSON line, `{ "success": true, "output": { "tickId", "decisions", "queue", "waiting" } }` or
+It prints one JSON line, `{ "success": true, "output": { "tickId", "decisions", "queue", "waiting"
+} }` or
 `{ "success": false, "error": … }`, and exits with 0, 1 on a failure, or 2 when given an argument.
 
 ## What it reads
@@ -52,7 +55,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Pause           | `engine_pause` ([engine-pause.md](engine-pause.md)): a row means paused, unless its `until` is at or before the pass's clock. The mirrored pause is ignored, by the stops, the gate sweep and the dispatcher. |
 | Group limits    | `group_daily_limits` ([engine-budget.md](engine-budget.md#a-groups-daily-limit)). The old engine's budget is never read: no engine-wide budget stops a pass. |
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
-| Focus           | The registered projects whose limit in `v_lead_limits` is above 0, in the priorities' order. |
+| Focus           | Registered live projects and shadow projects with a positive cap, in priority order. |
 | Priorities      | [Project priorities](queue-limits.md#set-the-priorities) give the order, the weights and the longest wait. |
 | Account holds   | `engine_accounts`, `engine_account_pauses` and `engine_account_holds`: an account with no sign-in, one the owner paused ([engine-pause.md](engine-pause.md#pause-one-account)), one its provider refused at the usage limit or the sign-in whose hold has not ended ([A refusal at the usage limit](queue-dispatch.md#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account. A [group pool](engine-providers.md#group-pools) can cover a quota hold or a pause. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](queue-limits.md#the-ranking), [Accounts](queue-dispatch.md#accounts)). |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher. The default is 0. |
@@ -70,7 +73,8 @@ becomes `waiting` on the same `waits_on`, `blocked` and `done` rows become their
 and the reason starts `carried from the old queue`. Only a row the new queue does not own yet takes
 a hold: a queued or dropped row that names no run and holds no handoff, merges or failed attempts,
 and, if queued, no reason (a wake's note, a settled watch or a run's end, such as `stopped`), or
-none, which the hold creates from the old row's title, source and rank. A row the gate sweep adopted with its PR's merge keeps it.
+none, which the hold creates from the old row's title, source and rank. A row the gate sweep
+adopted with its PR's merge keeps it.
 
 The pass decides on the carried rows at once and writes them in its save step. A row another process
 changed or made first is left as that process wrote it, with a `kept` line, and its project is not
@@ -87,7 +91,8 @@ A carried row leaves like the new queue's own row of its status:
   it waits on settling, still does. This can only happen once per project, on the pass that
   carries it.
 - A carried `blocked` row names no run, so only the owner releases it: Now's "Needs you" lists it
-  like any blocked item, and its **Mark done** queues it again ([Marked done](queue-review.md#marked-done)). No
+  like any blocked item, and its **Mark done** queues it again ([Marked
+  done](queue-review.md#marked-done)). No
   wake, closed blocker or timer moves it.
 
 From then on the pass reads nothing of a live project's old queue (`withoutLiveOldQueue`): no old
@@ -95,7 +100,8 @@ hold, claim, `merges`, watch, `merge_after`, `merge_stopped`, or unfinished rele
 issues, and no mirrored red main of its repositories, whose red main is the dispatcher's
 ([live-red-main.ts](../libs/server/engine-queue/live-red-main.ts)). Step 7 never skips its items as
 merging, watching or `the old queue holds it …` (only as releasing, for releases it waits on:
-[merges that landed](queue-releases.md#merges-that-landed)); the plan's settled issues and `milestoneFirst`
+[merges that landed](queue-releases.md#merges-that-landed)); the plan's settled issues and
+`milestoneFirst`
 read the new queue only; and its condition wakes read only the new queue's `waits_on` and watches.
 The old rows' handoffs stay: they are text an old lead left for the next run, not a hold, and the
 carry does not copy them. A project in shadow mode reads the old queue as before.
@@ -137,8 +143,10 @@ twice, once under each name, and a blocker under the new name looked like anothe
 
 The queue's issue searches (`gh issue list --search`) also use the current name, since GitHub's
 search answers an empty list for an old one, with no error: the
-[red-main step](queue-main.md#a-red-main-of-a-live-project)'s open and closed fix issues, the search for an owner's
-note already filed and the step search of the [close-out](queue-merge.md#merge-on-green). Their answers keep the
+[red-main step](queue-main.md#a-red-main-of-a-live-project)'s open and closed fix issues, the
+search for an owner's
+note already filed and the step search of the [close-out](queue-merge.md#merge-on-green). Their
+answers keep the
 registered name, and the step search finds bodies that name the issue under either name.
 
 The daily report and the merge log also show the current name; queue rows, scheduling and stored

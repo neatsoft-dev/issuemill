@@ -11,6 +11,7 @@ import { runPath, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { languages } from "../i18n.ts"
 import { engineRunsStore as store, type RunsQuery } from "../state/engine-runs.ts"
 import { preferencesState } from "../state/preferences.ts"
+import { dashboardScope, nowGroup } from "../state/now-scope.ts"
 import { sessionState } from "../state/session.ts"
 
 /**
@@ -74,6 +75,7 @@ export function RunsView() {
   }
   const format = preferencesState.format.value
   const query: RunsQuery = {
+    group: nowGroup.value,
     filters,
     format: { locale: format.locale, timeZone: format.timeZone, hourCycle: format.hourCycle },
     language: languages.translator.value.language,
@@ -105,6 +107,7 @@ export function RunsView() {
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   return (
     <RunsScreen
+      scope={dashboardScope.value}
       runs={store.runs.value}
       answered={store.answered.value}
       meta={store.meta.value}

@@ -153,6 +153,9 @@ Deno.test(`v_goal_merged and the new v_goal count the merged issues per day the 
   await withFreshSchema(async (sql) => {
     // The old v_goal reads 2,400 PRs in minutes, so this compares on the named 300 alone.
     await seed(sql, 0)
+    // A live project needs a positive legacy cap to stay live through the upgrade.
+    await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+      VALUES ('ringmaster', 1, now())`
     const days = (view: string) =>
       sql`SELECT day, merged_issues::int FROM ${sql(view)} WHERE merged_issues > 0 ORDER BY day`
         .then((rows) => rows.map((row) => ({ ...row })))

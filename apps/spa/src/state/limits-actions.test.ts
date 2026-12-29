@@ -135,15 +135,15 @@ describe(`A Limits page's lead limits`, () => {
     expect(seen.toasts.at(-1)?.title).toBe(`shop: lead limit set to 3.`)
   })
 
-  it(`name a limit of 0 Off, as the stepper does, set or already set`, async () => {
+  it(`name a limit of 0 Unlimited, as the stepper does, set or already set`, async () => {
     const { seen, page } = fakePage()
     await page.changeLeadLimit(`shop`, 0, 3)
-    expect(seen.toasts[0].title).toBe(`shop: lead limit set to Off.`)
+    expect(seen.toasts[0].title).toBe(`shop: lead limit set to Unlimited.`)
     const already = fakePage({
       limit: (project) => Promise.resolve({ name: project, leadLimit: 0, previous: 0, running: 0 }),
     })
     await already.page.changeLeadLimit(`shop`, 0, 3)
-    expect(already.seen.toasts[0].title).toBe(`shop: lead limit is Off.`)
+    expect(already.seen.toasts[0].title).toBe(`shop: lead limit is Unlimited.`)
   })
 
   it(`say runs going finish when the limit drops below them`, async () => {

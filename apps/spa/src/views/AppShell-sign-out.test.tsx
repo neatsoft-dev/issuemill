@@ -20,6 +20,7 @@ import { groupsStore } from "../state/groups.ts"
 import { membersStore } from "../state/members.ts"
 import { type NoteItem, notesStore } from "../state/notes.ts"
 import { selectionStore } from "../state/selection.ts"
+import { allMyGroups, nowGroup } from "../state/now-scope.ts"
 import { sessionState, type SessionUser, signOutChosen } from "../state/session.ts"
 import { tagsStore } from "../state/tags.ts"
 import { AppShell } from "./AppShell.tsx"
@@ -133,6 +134,7 @@ afterEach(async () => {
   groupsStore.groups.value = []
   groupsStore.loading.value = true
   selectionStore.reset()
+  allMyGroups.value = false
   sessionState.value = signedOut
   signOutChosen.value = false
 })
@@ -230,6 +232,20 @@ const seen = () => ({
   signOuts,
 })
 const NOTHING = { leave: 0, guest: 0, queue: 0, signOuts: 0 }
+
+it(`choosing the same group in the picker exits All my groups`, async () => {
+  const [home] = groupsStore.groups.value
+  groupsStore.groups.value = [
+    home,
+    { ...home, id: `0190a000-0000-7000-8000-0000000000a2`, name: `Work` },
+  ]
+  allMyGroups.value = true
+  await draw({})
+  expect(nowGroup.value).toBeNull()
+  await press(find(`[data-e2e=group-picker]`), `group picker`)
+  await press(find(`[data-e2e=group-picker-${HOME}]`), `Home`)
+  expect(nowGroup.value).toBe(HOME)
+})
 
 it("switching groups keeps a new tag without asking, then sign-out still asks", async () => {
   const work = "0190a000-0000-7000-8000-0000000000a2"

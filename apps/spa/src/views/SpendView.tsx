@@ -1,5 +1,5 @@
 import { useSignal } from "@preact/signals"
-import { useEffect } from "preact/hooks"
+import { useEffect, useLayoutEffect } from "preact/hooks"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { useUrlFilters } from "@spy4x/preact-signals/use-url-filters"
 import { currentPeriod, type Period, periodOf, PeriodUnit } from "@spy4x/time/period"
@@ -10,6 +10,7 @@ import { SpendScreen } from "@ui/spend-screen.tsx"
 import { SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { engineSpendStore as store } from "../state/engine-spend.ts"
 import { preferencesState } from "../state/preferences.ts"
+import { dashboardScope, nowGroup } from "../state/now-scope.ts"
 import { sessionState } from "../state/session.ts"
 
 const network = createOnlineStatus()
@@ -59,14 +60,17 @@ export function SpendView() {
   const period = spendPeriod(named, now, timeZone)
   // Keyed on the address, so the zone of an answer never starts a second read. No month asks the
   // engine for its current month, which it picks in its own zone.
-  useEffect(
-    () => operator ? store.open(named ? { from: period.from, to: period.to } : null) : undefined,
-    [operator, named],
+  const group = nowGroup.value
+  useLayoutEffect(
+    () =>
+      operator ? store.open(named ? { from: period.from, to: period.to } : null, group) : undefined,
+    [operator, named, group],
   )
   useEffect(() => network.watch(), [])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   return (
     <SpendScreen
+      scope={dashboardScope.value}
       spend={store.spend.value}
       readAt={store.readAt.value}
       error={store.error.value}

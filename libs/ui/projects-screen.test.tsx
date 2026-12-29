@@ -1,6 +1,6 @@
 /**
  * Projects, `ProjectsScreen`, in a happy-dom page: the rows and their facts, a zero left out, a
- * lead limit of 0 read as Off, the row link and `j`/`k`/Enter, Add project, and the loading, error
+ * lead limit of 0 read as Unlimited, the row link and `j`/`k`/Enter, Add project, and the loading, error
  * and empty states.
  */
 import { expect } from "@std/expect"
@@ -86,6 +86,12 @@ async function mount(
       <I18nContext.Provider value={translator}>
         <FormatContext.Provider value={formats}>
           <ProjectsScreen
+            online
+            canEdit
+            leadLimitOf={() => ({ value: null, message: null })}
+            onLeadLimit={() => {}}
+            liveMessageOf={() => null}
+            onLive={() => Promise.resolve()}
             projects={PROJECTS}
             failure={null}
             onRetry={() => calls.retried++}
@@ -105,7 +111,7 @@ const one = (e2e: string) => document.querySelector(`[data-e2e="${e2e}"]`)
 const rows = () => [...document.querySelectorAll(`[data-e2e="projects-row"]`)]
 /** Each row's cells' text, the Project cell left out: strings, never nodes. */
 const cells = () =>
-  rows().map((tr) => [...tr.querySelectorAll(`td`)].slice(1).map((td) => td.textContent ?? ``))
+  rows().map((tr) => [...tr.querySelectorAll(`td`)].slice(1, -1).map((td) => td.textContent ?? ``))
 const metas = () =>
   rows().map((tr) =>
     [...tr.querySelector(`[data-e2e="projects-row-meta"]`)!.children].map((part) =>
@@ -137,25 +143,25 @@ describe(`Projects' rows`, () => {
     expect(metas()[0]).toEqual([`2 of 3 running`, `personal`, `7 queued`, `1 needs you`, `$112`])
   })
 
-  it(`reads a lead limit of 0 as Off`, async () => {
+  it(`reads a lead limit of 0 as Unlimited`, async () => {
     await mount()
-    expect(cells()[1][1]).toBe(`1 running · lead limit Off`)
-    expect(cells()[2][1]).toBe(`Lead limit Off`)
+    expect(cells()[1][1]).toBe(`1 running · lead limit Unlimited`)
+    expect(cells()[2][1]).toBe(`Lead limit Unlimited`)
     expect(cells()[3][1]).toBe(`0 of 1 running`)
   })
 
-  it(`decides Off and the plural on the numbers, not on the locale's digits`, async () => {
-    expect(PROJECTS_TEXT.load(0, `٠`, null)).toBe(`Lead limit Off`)
-    expect(PROJECTS_TEXT.load(1, `١`, null)).toBe(`١ running · lead limit Off`)
+  it(`decides Unlimited and the plural on the numbers, not on the locale's digits`, async () => {
+    expect(PROJECTS_TEXT.load(0, `٠`, null)).toBe(`Lead limit Unlimited`)
+    expect(PROJECTS_TEXT.load(1, `١`, null)).toBe(`١ running · lead limit Unlimited`)
     expect(PROJECTS_TEXT.needsYouCount(1, `١`)).toBe(`١ needs you`)
     expect(PROJECTS_TEXT.needsYouCount(2, `٢`)).toBe(`٢ need you`)
   })
 
   it(`leaves a zero queue, needs-you or spend out instead of writing 0`, async () => {
     await mount()
-    expect(cells()[2]).toEqual([`personal`, `Lead limit Off`, ``, ``, ``])
-    expect(metas()[2]).toEqual([`Lead limit Off`, `personal`])
-    expect(metas()[1]).toEqual([`1 running · lead limit Off`, `personal`, `$4.50`])
+    expect(cells()[2]).toEqual([`personal`, `Lead limit Unlimited`, ``, ``, ``])
+    expect(metas()[2]).toEqual([`Lead limit Unlimited`, `personal`])
+    expect(metas()[1]).toEqual([`1 running · lead limit Unlimited`, `personal`, `$4.50`])
   })
 
   it(`wraps the name and every fact in bdi, so a right-to-left page keeps their order`, async () => {
@@ -206,13 +212,11 @@ describe(`Projects' rows`, () => {
     )
   })
 
-  it(`links each whole row to its project's page, the name encoded and cut to one line`, async () => {
+  it(`links the project name alone, leaving the controls outside the link`, async () => {
     const calls = await mount()
     const links = [...document.querySelectorAll(`[data-e2e="projects-row-link"]`)]
     expect(links[3].getAttribute(`href`)).toBe(`/projects/a%20b%23c`)
-    const classes = links[0].className.split(` `)
-    expect(classes).toEqual(expect.arrayContaining([`after:absolute`, `truncate`]))
-    expect(classes).not.toContain(`line-clamp-2`)
+    expect(links[0].textContent).toBe(`shop`)
     await act(() => (links[0] as unknown as HTMLElement).click())
     expect(calls.navigated).toEqual([`/projects/shop`])
   })

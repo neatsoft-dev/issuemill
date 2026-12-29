@@ -11,7 +11,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { recordCheckouts } from "@server/engine-projects/checkouts.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import { checkProject } from "@server/engine-overview/check-project.ts"
-import { addProject, saveOfferedAccounts } from "@server/engine-settings/+lib.ts"
+import { addProject, saveOfferedAccounts, setProjectLive } from "@server/engine-settings/+lib.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { createEngineRoute } from "../../apps/api/routes/engine.ts"
@@ -171,6 +171,9 @@ Deno.test(`an administrator adds a repository with a checkout, at lead limit 0, 
         repo: `acme/shop`,
         account: `neatsoft`,
       })
+      expect(await sql`SELECT 1 FROM queue_projects WHERE project = 'shop' AND NOT shadow`).toEqual(
+        [],
+      )
       expect(await sql`SELECT name, repo, added_by FROM projects_added`).toEqual([
         { name: `shop`, repo: `acme/shop`, added_by: admin },
       ])
@@ -274,6 +277,39 @@ Deno.test(`a name added here checks as a project, the same key replays its add, 
     expect(before.audit).toHaveLength(1)
   })
 })
+
+for (const limit of [null, 0, 2]) {
+  const expected = limit === 2 ? `preserves Live` : `resets Live`
+  const cap = limit === null ? `no limit` : `a limit of ${limit}`
+  Deno.test(`registering a project with queue history and ${cap} ${expected} without losing checks or stops`, async () => {
+    await withSchema(async (sql, app) => {
+      const admin = await account(sql, UserRole.ADMIN)
+      const actor = { userId: admin, requestId: null }
+      await recordCheckouts(sql, [`shop`], NOW)
+      await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at)
+        VALUES ('acme/shop#1', 'Issue', 'p1', 1, 'done', ${NOW}, ${NOW})`
+      expect((await setProjectLive(sql, `shop`, true, actor)).outcome).toBe(`set`)
+      await sql`UPDATE queue_projects SET required_checks = ARRAY['ci'], merge_on_green = TRUE
+        WHERE project = 'shop'`
+      await sql`INSERT INTO project_stops (project, reason, updated_by) VALUES ('shop', 'wait', ${admin})`
+      if (limit !== null) {
+        await sql`INSERT INTO project_lead_limits (project, max_leads) VALUES ('shop', ${limit})`
+      }
+      expect((await api(app, { id: admin, role: UserRole.ADMIN }).add(body(`shop`))).status).toBe(
+        200,
+      )
+      expect(
+        await sql`SELECT shadow, required_checks, merge_on_green, reason FROM queue_projects
+        JOIN project_stops USING (project) WHERE project = 'shop'`,
+      ).toEqual([{
+        shadow: limit !== 2,
+        required_checks: [`ci`],
+        merge_on_green: true,
+        reason: `wait`,
+      }])
+    })
+  })
+}
 
 Deno.test(`two adds of one name at once add it once`, async () => {
   await withSchema(async (sql, app) => {

@@ -23,6 +23,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type GroupScope, readGroupScope } from "@server/engine-settings/+lib.ts"
 import { Hono, type MiddlewareHandler } from "hono"
 import type { APIContext } from "../../apps/api/_types.ts"
+import { dashboardReads } from "../../apps/api/features/engine/dashboard.ts"
 import { engineAdminModule } from "../../apps/api/routes/admin/engine.ts"
 import type { AdminModuleContext } from "../../apps/api/routes/admin/module.ts"
 import { createEngineRoute, RUN_NOT_FOUND } from "../../apps/api/routes/engine.ts"
@@ -205,6 +206,32 @@ Deno.test(`an administrator in one group also lists the runs of no group, never 
       `oldNotes`,
       `oldShop`,
     ])
+  })
+})
+
+Deno.test(`selected Runs and Spend keep unassigned work only for administrators (#2875)`, async () => {
+  await withWorld(async ({ sql, app, operator, admin }) => {
+    const group = await engineGroup(sql)
+    const outside = await otherGroup(sql)
+    const { runs, spend } = dashboardReads(app)
+    const request = { filters: NO_FILTERS, since: null, limit: 50, after: null }
+    for (
+      const [id, role, total, cost] of [
+        [operator, UserRole.OPERATOR, 3, 7_000_000],
+        [admin, UserRole.ADMIN, 5, 14_000_000],
+      ] as const
+    ) {
+      const viewer = { id, role }
+      const selected = async () => [
+        (await runs(request, {}, `en`, viewer, group))?.total,
+        (await spend(NOW, null, viewer, group))?.todayMicros,
+      ]
+      expect(await selected()).toEqual([total, cost])
+      expect(await runs(request, {}, `en`, viewer, outside)).toBeNull()
+      expect(await spend(NOW, null, viewer, outside)).toBeNull()
+      await joinEngineGroup(sql, id, outside)
+      expect(await selected()).toEqual([total, cost])
+    }
   })
 })
 

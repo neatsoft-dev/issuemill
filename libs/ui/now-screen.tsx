@@ -18,7 +18,7 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
 import { IconChatBubble } from "@spy4x/preact-icons"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
-import { ToggleChips } from "@spy4x/preact-ui/toggle-chips"
+import { DashboardGroups } from "./dashboard-groups.tsx"
 import { type CursorRow, RunRow, WaitingLine, waitingTarget } from "./engine-rows.tsx"
 import { Link } from "@spy4x/preact-ui/link"
 import { LINK, ReadFailure, SpentToday, unbroken } from "./engine-parts.tsx"
@@ -132,17 +132,7 @@ export function NowScreen(props: NowScreenProps): JSX.Element {
         titleDataE2E="now-title"
         action={answerNext}
       />
-      {allGroups && (
-        <div data-e2e="now-all-groups">
-          <ToggleChips
-            ariaLabel={t.t(`Now.allGroups`)}
-            options={[{ value: `all`, label: t.t(`Now.allGroups`) }]}
-            value={allGroups.pressed ? [`all`] : []}
-            onChange={allGroups.onToggle}
-            class="sm:[&>button]:min-h-9"
-          />
-        </div>
-      )}
+      <DashboardGroups now allGroups={allGroups} />
       <Connection {...props} />
       {overview !== null
         ? <NowBody {...props} overview={overview} />
@@ -706,7 +696,7 @@ function AlarmBody({ children }: { children: ComponentChildren }): JSX.Element {
   return <span class="flex flex-col gap-1">{children}</span>
 }
 
-/** "Nothing is running", with Open projects when every lead limit is 0. */
+/** "Nothing is running", with Open projects when no project is live. */
 function NothingRunning(
   { anyLeadLimit, navigate }: { anyLeadLimit: boolean; navigate?: Navigate },
 ): JSX.Element {
@@ -718,7 +708,7 @@ function NothingRunning(
     <Card>
       <EmptyState
         inset
-        description={t.t(`Now.allLimitsZero`)}
+        description={t.t(`Now.noLiveProjects`)}
         action={
           <Button
             variant="secondary"

@@ -3,6 +3,8 @@
  * Escape, a refused text, a conflict), each project's stepper, `j` and `k`, and the loading, error, empty
  * and offline states, and the line under each setting that says who changed it last.
  */
+import { ProjectsScreen, type ProjectsScreenProps } from "./projects-screen.tsx"
+import { leadLimitId, LIMITS_COPY_ID, LIMITS_OFFLINE_ID, liveId } from "./limits-parts.tsx"
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
 import { FakeTime } from "@std/testing/time"
@@ -26,12 +28,8 @@ import { ARABIC, ENGLISH } from "./shell/i18n-testing.ts"
 import {
   CEILING_ID,
   groupLimitEdit,
-  leadLimitId,
-  LIMITS_COPY_ID,
-  LIMITS_OFFLINE_ID,
   LimitsScreen,
   type LimitsScreenProps,
-  liveId,
   LOAD_BUTTON,
   LOAD_FIELD_ID,
   type LoadLimitsRefusal,
@@ -124,6 +122,40 @@ const newCalls = (): Calls => ({
   loads: [],
 })
 
+async function mountProjects(props: Partial<ProjectsScreenProps> = {}): Promise<Calls> {
+  const calls = newCalls()
+  if (!root) {
+    root = document.createElement(`div`)
+    document.body.append(root)
+  }
+  await act(() =>
+    render(
+      <I18nContext.Provider value={ENGLISH}>
+        <FormatContext.Provider value={formats}>
+          <ProjectsScreen
+            projects={PROJECTS}
+            failure={null}
+            onRetry={() => {}}
+            online
+            canEdit
+            leadLimitOf={() => ({ value: null, message: null })}
+            onLeadLimit={(name, next) => calls.limits.push([name, next])}
+            liveMessageOf={() => null}
+            onLive={(name, live) => {
+              calls.lives.push([name, live])
+              return Promise.resolve()
+            }}
+            projectHref={(name) => `/projects/${name}`}
+            {...props}
+          />
+        </FormatContext.Provider>
+      </I18nContext.Provider>,
+      root!,
+    )
+  )
+  return calls
+}
+
 /** Renders the page with `props` over the defaults; a second call re-renders the same root. */
 async function mount(
   props: Partial<LimitsScreenProps> = {},
@@ -148,8 +180,6 @@ async function mount(
             projects={PROJECTS}
             projectsFailure={null}
             onRetryProjects={() => calls.retried.projects++}
-            leadLimitOf={() => ({ value: null, message: null })}
-            onLeadLimit={(name, next) => calls.limits.push([name, next])}
             engine={{ pause: null, ceiling: 4 }}
             pauseMessage={null}
             onPause={(reason, until) => {
@@ -163,13 +193,7 @@ async function mount(
               calls.loads.push(next)
               return Promise.resolve(null)
             }}
-            liveMessageOf={() => null}
-            onLive={(name, live) => {
-              calls.lives.push([name, live])
-              return Promise.resolve()
-            }}
             online
-            projectHref={(name) => `/projects/${name}`}
             navigate={() => {}}
             {...props}
           />
@@ -255,44 +279,34 @@ describe(`The Limits page`, () => {
     expect(one(`limits-group-spent`)?.getAttribute(`dir`)).toBe(`auto`)
   })
 
-  it(`titles the page and shows a group's limit, its spend today and each project in the API's order`, async () => {
+  it(`titles the page and shows a group's limit, its spend today and a link to Projects`, async () => {
     await mount()
     expect(text(`page-title`)).toBe(`Limits`)
     expect(document.body.textContent).toContain(`What the lead may spend and run`)
     expect(text(`limits-group-spent`)).toBe(`$42.00 of $300 spent today`)
     expect(editButton()?.getAttribute(`aria-label`)).toBe(`Change Personal's daily limit, now $300`)
     expect(editButton()?.textContent).toBe(`$300`)
-    const rows = all(`limits-row`)
-    expect(rows.map((row) => row.querySelector(`dt`)?.textContent)).toEqual([`shop`, `seed`])
-    expect(all(`limits-running`).map((e) => e.textContent)).toEqual([`2 running`, `None running`])
-    expect(stepper(`shop`)?.textContent).toBe(`3`)
-    expect(stepper(`shop`)?.getAttribute(`aria-label`)).toBe(`Lead limit of shop`)
-    expect(stepper(`seed`)?.getAttribute(`aria-valuetext`)).toBe(`Off`)
+    expect(one(`limits-projects`)?.querySelector(`a`)?.getAttribute(`href`)).toBe(`/projects`)
+    expect(all(`limits-row`)).toHaveLength(0)
   })
 
-  it(`links each row to its project in an accent, finger-sized target named after it`, async () => {
-    await mount()
-    const links = all(`limits-view-project`) as HTMLAnchorElement[]
-    expect(links.map((link) => link.getAttribute(`href`))).toEqual([
-      `/projects/shop`,
-      `/projects/seed`,
-    ])
-    expect(links.map((link) => link.getAttribute(`aria-label`))).toEqual([
-      `View shop`,
-      `View seed`,
-    ])
-    for (const link of links) {
-      expect(link.className.split(` `)).toEqual(
-        expect.arrayContaining([
-          `min-h-11`,
-          `sm:min-h-9`,
-          `inline-flex`,
-          `items-center`,
-          `text-primary`,
-          `hover:underline`,
-        ]),
-      )
-      expect(link.className.split(` `)).not.toContain(`underline`)
+  it(`shows the controls beside each project's activity in the API's order`, async () => {
+    await mountProjects()
+    const rows = all(`projects-row`)
+    expect(all(`projects-row-link`).map((link) => link.textContent)).toEqual([`shop`, `seed`])
+    expect(rows[0].textContent).toContain(`2 of 3 running`)
+    expect(stepper(`shop`)?.textContent).toBe(`3`)
+    expect(stepper(`shop`)?.getAttribute(`aria-label`)).toBe(`Lead limit of shop`)
+    expect(stepper(`seed`)?.getAttribute(`aria-valuetext`)).toBe(`Unlimited`)
+  })
+
+  it(`keeps controls read-only on a saved copy, offline, or without permission`, async () => {
+    for (const props of [{ readAt: COPY_AT }, { online: false }, { canEdit: false }]) {
+      const calls = await mountProjects(props)
+      expect(stepper(`shop`)?.getAttribute(`aria-disabled`)).toBe(`true`)
+      expect((liveSwitch(`shop`) as HTMLButtonElement).disabled).toBe(true)
+      await press(`ArrowUp`, stepper(`shop`))
+      expect(calls.limits).toEqual([])
     }
   })
 
@@ -1134,7 +1148,7 @@ describe(`The group limits`, () => {
 
 describe(`The lead limits`, () => {
   it(`report each step of one row at once, from the buttons, the arrows, a digit, Home and End`, async () => {
-    const calls = await mount()
+    const calls = await mountProjects()
     await click(stepper(`shop`)!.parentElement!.querySelector(`button[aria-label="Increase"]`))
     await press(`ArrowDown`, stepper(`shop`))
     await press(`0`, stepper(`shop`))
@@ -1150,7 +1164,9 @@ describe(`The lead limits`, () => {
   })
 
   it(`show the value being saved over the one read`, async () => {
-    await mount({ leadLimitOf: (name) => ({ value: name === `seed` ? 5 : null, message: null }) })
+    await mountProjects({
+      leadLimitOf: (name) => ({ value: name === `seed` ? 5 : null, message: null }),
+    })
     expect(stepper(`seed`)?.textContent).toBe(`5`)
     expect(stepper(`shop`)?.textContent).toBe(`3`)
   })
@@ -1158,7 +1174,7 @@ describe(`The lead limits`, () => {
   it(`show why a change was refused under that row only, tied to its stepper`, async () => {
     const message =
       `The lead limit changed since you opened this page. It's now 4. Nothing was saved.`
-    await mount({
+    await mountProjects({
       leadLimitOf: (name) => ({ value: null, message: name === `seed` ? message : null }),
     })
     expect(all(`limits-lead-message`).map((e) => e.textContent)).toEqual([message])
@@ -1182,11 +1198,10 @@ async function typeReason(typed: string) {
 describe(`The engine group`, () => {
   it(`comes first, with the pause running, a quiet Pause… button and the ceiling's stepper`, async () => {
     await mount()
-    const groups = all(`limits-engine`).concat(all(`limits-groups`), all(`limits-leads`))
+    const groups = all(`limits-engine`).concat(all(`limits-groups`))
     expect(groups.map((group) => group.querySelector(`h2, h3`)?.textContent)).toEqual([
       `Engine`,
       `Group limits`,
-      `Lead limits`,
     ])
     expect(text(`limits-engine`)).toContain(
       `Pause stops new runs; runs already going finish. The ceiling caps lead runs across every project.`,
@@ -1409,7 +1424,7 @@ describe(`The engine group`, () => {
 
 describe(`The live switches`, () => {
   it(`show each project's mode as a switch named after it, beside the word Live`, async () => {
-    await mount({ projects: [row(), row({ name: `seed`, live: true })] })
+    await mountProjects({ projects: [row(), row({ name: `seed`, live: true })] })
     for (const [name, live] of [[`shop`, `false`], [`seed`, `true`]]) {
       expect(liveSwitch(name)?.getAttribute(`role`)).toBe(`switch`)
       expect(liveSwitch(name)?.getAttribute(`aria-label`)).toBe(`Live: ${name}`)
@@ -1424,7 +1439,7 @@ describe(`The live switches`, () => {
   })
 
   it(`set a project live only after its dialog confirmed, and leave it as it was on Cancel`, async () => {
-    const calls = await mount()
+    const calls = await mountProjects()
     await click(liveSwitch(`shop`))
     expect(text(`limits-live-dialog`)).toContain(`Set shop live?`)
     expect(text(`limits-live-dialog`)).toContain(
@@ -1443,7 +1458,7 @@ describe(`The live switches`, () => {
   })
 
   it(`turn off Live only after confirmation`, async () => {
-    const calls = await mount({ projects: [row({ live: true })] })
+    const calls = await mountProjects({ projects: [row({ live: true })] })
     await click(liveSwitch(`shop`))
     expect(text(`limits-live-dialog`)).toContain(`Turn off Live for shop?`)
     expect(text(`limits-live-dialog`)).toContain(
@@ -1457,7 +1472,7 @@ describe(`The live switches`, () => {
 
   it(`show why a switch was refused under that row only, tied to its switch`, async () => {
     const message = `Only an admin changes the engine.`
-    await mount({ liveMessageOf: (name) => name === `seed` ? message : null })
+    await mountProjects({ liveMessageOf: (name) => name === `seed` ? message : null })
     expect(all(`limits-live-message`).map((e) => e.textContent)).toEqual([message])
     expect(liveSwitch(`seed`)?.getAttribute(`aria-describedby`)).toBe(`${liveId(`seed`)}-message`)
     expect(liveSwitch(`shop`)?.hasAttribute(`aria-describedby`)).toBe(false)
@@ -1465,7 +1480,7 @@ describe(`The live switches`, () => {
 })
 
 describe(`j and k`, () => {
-  it(`move focus from the pause button, the ceiling and a group's limit through each stepper and back, stopping at the ends, past the live switches`, async () => {
+  it(`move focus from the pause button, the ceiling and a group's limit and back, stopping at the ends`, async () => {
     await mount()
     await press(`j`)
     expect(focused()).toBe(nameOf(pauseButton()))
@@ -1474,13 +1489,6 @@ describe(`j and k`, () => {
     await press(`j`)
     expect(focused()).toBe(nameOf(editButton()))
     await press(`j`)
-    expect(focused()).toBe(nameOf(stepper(`shop`)))
-    await press(`j`)
-    expect(focused()).toBe(nameOf(stepper(`seed`)))
-    await press(`j`)
-    expect(focused()).toBe(nameOf(stepper(`seed`)))
-    await press(`k`)
-    await press(`k`)
     expect(focused()).toBe(nameOf(editButton()))
     await press(`k`)
     await press(`k`)
@@ -1492,7 +1500,7 @@ describe(`j and k`, () => {
   it(`start from the last limit on k, and do nothing while a limit field is open or single keys are off`, async () => {
     await mount()
     await press(`k`)
-    expect(focused()).toBe(nameOf(stepper(`seed`)))
+    expect(focused()).toBe(nameOf(editButton()))
     await click(editButton())
     await press(`j`, field())
     expect(focused()).toBe(nameOf(field()))
@@ -1511,43 +1519,16 @@ describe(`The Limits page's other states`, () => {
     expect(one(`limits-offline`)?.getAttribute(`dir`)).toBe(`auto`)
     expect(editButton()).toBeNull()
     expect(text(`${GROUP_EDIT}-text`)).toBe(`$300`)
-    for (const name of [`shop`, `seed`]) {
-      expect(stepper(name)?.getAttribute(`aria-disabled`)).toBe(`true`)
-      expect(stepper(name)?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
-    }
-    await press(`ArrowUp`, stepper(`shop`))
-    expect(calls.limits).toEqual([])
-    // The engine's controls too: the pause button, the ceiling and every live switch.
     expect(pauseButton()?.disabled).toBe(true)
     expect(pauseButton()?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
     expect(ceiling()?.getAttribute(`aria-disabled`)).toBe(`true`)
     await press(`ArrowUp`, ceiling())
-    for (const name of [`shop`, `seed`]) {
-      expect((liveSwitch(name) as HTMLButtonElement).disabled).toBe(true)
-      expect(liveSwitch(name)?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
-      await click(liveSwitch(name))
-    }
     expect(calls.ceilings).toEqual([])
     expect(dialog(`limits-live-dialog`)).toBeNull()
     expect(all(`limits-offline`).length).toBe(1)
     await mount({ online: true })
     expect(one(`limits-offline`)).toBeNull()
     expect(editButton()).not.toBeNull()
-  })
-
-  it(`offers Add project when there is no project`, async () => {
-    await mount({ projects: [] })
-    expect(text(`limits-empty`)).toContain(`No projects yet`)
-    expect(text(`limits-empty`)).toContain(
-      `Add a project, then set how many runs the lead starts in it.`,
-    )
-    const add = one(`limits-empty`)?.querySelector(`a`)
-    expect(add?.textContent).toBe(`Add project`)
-    expect(add?.getAttribute(`href`)).toBe(`/projects/new`)
-    expect(all(`limits-row`).length).toBe(0)
-    // In a card like the other groups', not a dashed box of its own beside it.
-    expect(one(`limits-empty`)?.classList.contains(`pc-card`)).toBe(true)
-    expect(one(`limits-empty`)?.querySelector(`.border-dashed`)).toBeNull()
   })
 
   it(`shows nothing for 300 ms, then four skeleton rows in one status named Loading limits`, async () => {
@@ -1573,16 +1554,15 @@ describe(`The Limits page's other states`, () => {
       projectsFailure: `unreachable`,
     })
     // The engine and load hold groups come from the projects read, so they show its error too.
-    for (const group of [`limits-engine`, `limits-load`, `limits-leads`]) {
+    for (const group of [`limits-engine`, `limits-load`]) {
       expect(text(group)).toContain(
         `Couldn't load projects. Check your connection, then try again.`,
       )
     }
-    const [engine, load, projects] = all(`limits-error`).map((e) => e.querySelector(`button`)!)
-    await click(projects)
+    const [engine, load] = all(`limits-error`).map((e) => e.querySelector(`button`)!)
     await click(engine)
     await click(load)
-    expect(calls.retried).toEqual({ projects: 3 })
+    expect(calls.retried).toEqual({ projects: 2 })
     // Each error spans the column, like the cards, rather than a narrower centred box.
     for (const error of all(`limits-error`)) {
       expect(error.querySelector(`[role=alert]`)?.className.split(` `)).toEqual(
@@ -1598,7 +1578,7 @@ describe(`The Limits page's other states`, () => {
       engine: null,
       projectsFailure: `refused`,
     })
-    for (const group of [`limits-engine`, `limits-load`, `limits-leads`]) {
+    for (const group of [`limits-engine`, `limits-load`]) {
       expect(text(group)).toContain(LIMITS_TEXT.projectsRefused)
     }
     expect(document.body.textContent).not.toContain(`Check your connection`)
@@ -1606,14 +1586,14 @@ describe(`The Limits page's other states`, () => {
 
   it(`says the server refused over the limits shown`, async () => {
     await mount({ projectsFailure: `refused` })
-    expect(text(`limits-leads`)).toContain(LIMITS_TEXT.projectsRefused)
+    expect(text(`limits-error`)).toContain(LIMITS_TEXT.projectsRefused)
     expect(document.body.textContent).not.toContain(`Check your connection`)
     expect(one(`limits-copy`)).toBeNull()
   })
 
   it(`says the connection failed over the limits shown`, async () => {
     await mount({ projectsFailure: `unreachable` })
-    expect(text(`limits-leads`)).toContain(LIMITS_TEXT.projectsError)
+    expect(text(`limits-error`)).toContain(LIMITS_TEXT.projectsError)
   })
 
   it(`shows the server's answer with no notice and no error`, async () => {
@@ -1630,7 +1610,7 @@ describe(`The Limits page's other states`, () => {
         formats.time(COPY_AT)
       }. Live updates resume once the server answers.`,
     )
-    expect(all(`limits-row`).length).toBeGreaterThan(0)
+    expect(ceiling()?.textContent).toBe(`4`)
   })
 
   it(`says offline too that it shows the device's copy`, async () => {
@@ -1665,10 +1645,6 @@ describe(`The setting controls over a saved copy`, () => {
     [`pause`, pauseButton()],
     [`ceiling`, ceiling()],
     [`change`, change()],
-    ...[`shop`, `seed`].flatMap((name): [string, Element | null][] => [
-      [`${name} stepper`, stepper(name)],
-      [`${name} live`, liveSwitch(name)],
-    ]),
   ]
   const disabled = (element: Element | null) =>
     element?.getAttribute(`aria-disabled`) === `true` || (element as HTMLButtonElement).disabled ===
@@ -1692,9 +1668,7 @@ describe(`The setting controls over a saved copy`, () => {
     expect(document.getElementById(LIMITS_COPY_ID)?.textContent).toContain(`Not live`)
     expect(editButton()).toBeNull()
     await press(`ArrowUp`, ceiling())
-    await press(`ArrowUp`, stepper(`shop`))
     expect(calls.ceilings).toEqual([])
-    expect(calls.limits).toEqual([])
   })
 
   it(`are disabled offline over a copy and point at the offline line`, async () => {
@@ -1805,14 +1779,14 @@ describe(`Who changed each setting last`, () => {
   })
 
   it(`puts a project's line on that project's row only, each setting named`, async () => {
-    await mount({
+    await mountProjects({
       changes: {
         ...NONE,
         leadLimit: { shop: person(`Ada Lovelace`) },
         live: { shop: person(`Grace Hopper`) },
       },
     })
-    const [shop, seed] = all(`limits-row`)
+    const [shop, seed] = all(`projects-row`)
     const line = (row: Element, e2e: string) =>
       (row.querySelector(`[data-e2e="${e2e}"]`)?.textContent ?? ``).replace(/\s+/g, ` `)
     expect(line(shop, `limits-lead-changed`)).toMatch(/^Lead limit changed by Ada Lovelace, /)

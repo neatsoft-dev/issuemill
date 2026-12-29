@@ -497,6 +497,37 @@ describe(`engine runs store on the device`, () => {
 
   const search: RunsQuery = { ...QUERY, filters: { ...NO_FILTERS, q: `run` } }
 
+  it(`clears rows and cursors on a group switch and drops late pages`, async () => {
+    const { data, pending, asks, copies } = onDevice()
+    await data.setQuery(QUERY)
+    data.open()
+    await tick()
+    pending[0](page([RUN], `next`))
+    await tick()
+    const more = data.loadMore()
+    const selected = { ...QUERY, group: RUN.id }
+    const first = data.setQuery(selected)
+    expect(data.runs.value).toBeNull()
+    expect(data.meta.value).toBeNull()
+    expect(data.more.value).toBe(`idle`)
+    await tick()
+    expect(data.runs.value).toBeNull()
+    expect(asks[2].cursor).toBeNull()
+    expect(runsReadPath(asks[2], 0)).toContain(`group=${RUN.id}`)
+    pending[2](page([row(2)]))
+    await first
+    pending[1](page([row(3)]))
+    await more
+    expect(data.runs.value).toEqual([row(2)])
+    expect(copies.size).toBe(2)
+    const all = data.setQuery({ ...QUERY, group: null })
+    expect(data.runs.value).toBeNull()
+    await tick()
+    expect(data.runs.value).toEqual([RUN])
+    pending[3](BAD_GATEWAY)
+    await all
+  })
+
   it(`keeps typed searches off the device on open, Show more and refresh`, async () => {
     const { data, pending, copies } = onDevice()
     await data.setQuery(search)

@@ -228,14 +228,16 @@ function buildApp(
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(group === OTHER_GROUP ? null : projectList)
     },
-    runs: (request, format, language, viewer) => {
-      calls.push([`runs`, request, format, language, viewer])
+    runs: (request, format, language, viewer, group) => {
+      calls.push([`runs`, request, format, language, viewer, group])
+      if (group === OTHER_GROUP) return Promise.resolve(null)
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(runListPage(list, request, (one) => one.title ?? one.name))
     },
     runCursor,
-    spend: (now, range, viewer) => {
-      calls.push([`spend`, now, range, viewer])
+    spend: (now, range, viewer, group) => {
+      calls.push([`spend`, now, range, viewer, group])
+      if (group === OTHER_GROUP) return Promise.resolve(null)
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(spendPage)
     },
@@ -538,6 +540,7 @@ describe(`engine routes`, () => {
       { timeZone: `Asia/Ho_Chi_Minh`, locale: `ar`, hourCycle: `h12` },
       `ar`,
       { id: 7, role: UserRole.OPERATOR },
+      null,
     ]])
   })
 
@@ -791,6 +794,25 @@ describe(`spend route`, () => {
     headers = sameOriginHeaders,
   ) => app.request(`${API_URL}/engine/spend${query}`, { headers })
 
+  for (const [name, get] of [[`Runs`, getRuns], [`Spend`, getSpend]] as const) {
+    it(`passes the selected group to ${name} and refuses a missing membership`, async () => {
+      const { app, calls } = buildApp(operator)
+      expect((await get(app, `?group=${RUN_ID}`)).status).toBe(200)
+      expect((calls[0] as unknown[]).at(-1)).toBe(RUN_ID)
+      const response = await get(app, `?group=${OTHER_GROUP}`)
+      expect(response.status).toBe(404)
+      expect((await apiError(response)).reason).toBe(`GROUP_NOT_FOUND`)
+    })
+
+    it(`rejects an invalid group before reading ${name}`, async () => {
+      const { app, calls } = buildApp(operator)
+      for (const group of [``, `bad`]) {
+        expect((await get(app, `?group=${group}`)).status).toBe(400)
+      }
+      expect(calls).toEqual([])
+    })
+  }
+
   it(`answers the Spend page to an operator over the asked days, read as of now for that operator`, async () => {
     const { app, calls, limited } = buildApp(operator)
     const response = await getSpend(app, `?from=2026-10-01&to=2026-10-31&limit=9`)
@@ -798,7 +820,13 @@ describe(`spend route`, () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual(spendPage)
     expect(calls).toEqual([
-      [`spend`, NOW, { from: `2026-10-01`, to: `2026-10-31` }, { id: 7, role: UserRole.OPERATOR }],
+      [
+        `spend`,
+        NOW,
+        { from: `2026-10-01`, to: `2026-10-31` },
+        { id: 7, role: UserRole.OPERATOR },
+        null,
+      ],
     ])
     expect(limited).toHaveLength(1)
   })
@@ -806,7 +834,7 @@ describe(`spend route`, () => {
   it(`reads the current month when the query names no day`, async () => {
     const { app, calls } = buildApp(operator)
     expect((await getSpend(app)).status).toBe(200)
-    expect(calls).toEqual([[`spend`, NOW, null, { id: 7, role: UserRole.OPERATOR }]])
+    expect(calls).toEqual([[`spend`, NOW, null, { id: 7, role: UserRole.OPERATOR }, null]])
   })
 
   it(`accepts a range of exactly 62 days and one of a single day`, async () => {

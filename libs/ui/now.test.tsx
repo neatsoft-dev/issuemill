@@ -254,7 +254,7 @@ describe(`Now's first line`, () => {
     expect(one(`now-nothing-running`)?.textContent).toBe(ENGLISH.t(`Now.nothingRunning`))
     await mount({ overview: overview({ running: [], anyLeadLimit: false }) })
     expect(pageText().split(`Nothing is running.`).length - 1).toBe(1)
-    expect(pageText()).toContain(ENGLISH.t(`Now.allLimitsZero`))
+    expect(pageText()).toContain(ENGLISH.t(`Now.noLiveProjects`))
   })
 
   it(`counts the things that need you, the same number the list and the rail show`, async () => {
@@ -881,15 +881,15 @@ describe(`Now's empty states`, () => {
     expect(one(`now-running`)?.outerHTML ?? null).toBeNull()
   })
 
-  it(`says the lead checks the queue when nothing runs and some lead limit is above 0`, async () => {
+  it(`says the lead checks the queue when nothing runs and a project is live`, async () => {
     await mount({ overview: overview({ running: [] }) })
     expect(one(`now-nothing-running`)?.textContent).toBe(ENGLISH.t(`Now.nothingRunning`))
     expect(pageText()).not.toContain(`Open projects`)
   })
 
-  it(`says every lead limit is 0, with Open projects, when nothing can run`, async () => {
+  it(`offers Open projects when no project is live`, async () => {
     await mount({ overview: overview({ running: [], anyLeadLimit: false }) })
-    expect(pageText()).toContain(ENGLISH.t(`Now.allLimitsZero`))
+    expect(pageText()).toContain(ENGLISH.t(`Now.noLiveProjects`))
     const open = [...document.querySelectorAll(`a`)].find((a) => a.textContent === `Open projects`)
     expect(open?.getAttribute(`href`)).toBe(`/projects`)
   })
@@ -1304,7 +1304,7 @@ describe(`Now in another language`, () => {
     }],
     [`a failed read over the page`, { failure: `unreachable` }],
     [`nothing running`, { overview: overview({ running: [] }) }],
-    [`every lead limit 0`, { overview: overview({ running: [], anyLeadLimit: false }) }],
+    [`no live projects`, { overview: overview({ running: [], anyLeadLimit: false }) }],
     [`no projects`, { overview: overview({ projects: [], running: [] }) }],
     [`offline with a copy`, { online: false, connection: `closed` }],
     [`offline with nothing`, { overview: null, online: false, connection: `closed` }],

@@ -1,9 +1,10 @@
 # Add a project, set its lead limit and account, set it live, stop it, review it
 
 "Add project" registers a GitHub repository as a project in this instance. A
-new project starts with lead limit 0, so the lead plans and starts nothing there until its limit
-is raised. The lead limit is the most lead runs the lead starts at once in a project; it is set
-on the project's page or on [Limits](limits-page.md), which send a command ([Set the lead limit](#set-the-lead-limit)).
+new project starts in shadow mode. Turn on Live to allow runs. The lead limit caps simultaneous
+lead runs in a project. Zero means Unlimited. Shared limits still apply. Set it
+on the project's page or on [Projects](projects-page.md), which send a command ([Set the lead
+limit](#set-the-lead-limit)).
 
 **You need:** an account with the administrator role, its second factor, and a checkout of
 the repository in the host's code folder that the [engine mirror](engine-mirror.md#checkouts)
@@ -63,19 +64,26 @@ has left the page is not moved, and reads a failed add in a toast.
 ## What it writes
 
 One transaction writes the row in `projects_added` (`name`, `repo` as `<owner>/<name>`, who added
-it and when), its row in `project_accounts`, an `audit_events` row of kind `project.added` with the name and the repository in
+it and when), its row in `project_accounts`, an `audit_events` row of kind `project.added` with the
+name and the repository in
 `details`, and an engine change notification, so open dashboards read their data again
 ([engine-mirror.md](engine-mirror.md#change-notifications)). Two adds of the same name take one
 lock, and the second answers 409.
 
 The registry lives in `projects_added`. The migration imports earlier registrations and lead
 limits once, keeping existing entries: for a name already registered here, the local repository
-and position stay, and the old engine's are dropped. Projects without a lead limit start at 0. Now, Projects and
+and position stay, and the old engine's are dropped. Projects without a lead limit start at 0. Now,
+Projects and
 the [waiting list](engine-waiting.md) all read the same registry.
 
 A demo server has no checkouts, so it refuses every name there ([demo.md](demo.md)).
 
 ## Set the lead limit
+
+Zero removes the project cap. A registered project without a limit row also has no cap. Live,
+project stops, account and group holds, the engine ceiling and machine limits still apply.
+On upgrade, projects previously held by a zero or missing limit switch to shadow mode. Review
+those projects before turning Live back on. A shadow-only pass keeps the old mirror’s rules.
 
 The command `engine.project.lead-limit` with `{ "name": "shop", "value": 3, "expected": 1 }`
 sets a project's lead limit: `value` is the new limit, `expected` the limit the page showed. It
@@ -95,9 +103,9 @@ A body over the call route's 64 KiB cap is refused before any of this, with 413.
 the limit now answers 200 with `previous` equal to `leadLimit` and writes nothing, whatever
 `expected` says, so a retry under a new key of a change that landed already answers 200 again and
 logs once; a retry under the same key answers the first answer again. Undo is the same command, a
-new key, with the two numbers swapped. A new
-limit below `running` stops nothing: the runs already going finish, and no new one starts until
-fewer run than the limit. The maximum, 10, is the old engine's `AGENT_RUN_MAX_PROJECT_LEADS`
+new key, with the two numbers swapped. A new positive
+limit below `running` stops nothing. Existing runs finish, and new runs wait until fewer run
+than the limit. The highest selectable cap, 10, is the old engine's `AGENT_RUN_MAX_PROJECT_LEADS`
 (`MAX_PROJECT_LEADS` in `libs/domain/engine`).
 
 A change writes, in one transaction, the row in `project_lead_limits` (the project, the limit, who
@@ -111,7 +119,8 @@ While any project is live, the dispatcher and the tick use the same view.
 
 ## Set the account
 
-Each project has one primary account ([group fallback](engine-providers.md#group-pools)): a profile name such as `personal`, `neatsoft` or a client's,
+Each project has one primary account ([group fallback](engine-providers.md#group-pools)): a profile
+name such as `personal`, `neatsoft` or a client's,
 lowercase letters, digits and dashes, up to 40. A Claude Code account's sign-in is the token file
 `~/.config/claude-<name>/token` on the engine's host, which `claude-as <name> --setup` writes
 (dotfiles `docs/claude-accounts.md`), or instead an Anthropic API key in
@@ -124,7 +133,8 @@ The accounts on offer are the ones of the project's group whose sign-in the disp
 found, in `engine_accounts`; it looks on every poll and replaces the set when it changes.
 The project's page names the group and shows the account as chips, one per account on offer, each
 with its agent after its name ("work · Codex"; Add project adds the group: "work · Codex ·
-Personal"), so a move to another account never changes the agent unseen. It applies a pick at once with a toast and
+Personal"), so a move to another account never changes the agent unseen. It applies a pick at once
+with a toast and
 Undo; the chips stay focusable while it saves, and a pick made then is ignored. Once the save lands
 or is refused, focus on a chip moves to the checked one, so the next Space keeps the account the
 page shows. Add project asks for
@@ -166,14 +176,17 @@ no group, is offered to no project, and shows "No group" on Limits with an "Assi
 There is no default group. A project belongs to the group of its account: its `project_accounts`
 row holds the account and the group, and the database ties that pair to `account_groups`, so no
 write can put a project on another group's account. So an account of a live group cannot change
-group from the app while a project runs on it. The supervisor checks the pair again before a run starts
+group from the app while a project runs on it. The supervisor checks the pair again before a run
+starts
 ([engine-runs.md](engine-runs.md#accounts)). A project with no row, and one whose account sits in
 another group, runs nothing, and its page says why; the other projects keep running. When a group
 is deleted, runs in progress finish. Each project's new runs, merges and queued releases wait
 until the group is restored or an administrator moves the project to an active group. A release
-whose tag was already pushed continues. The project counts as one of no group, so only an administrator
+whose tag was already pushed continues. The project counts as one of no group, so only an
+administrator
 sees it, and its page names the deleted group and offers to move it to a live one. Its account
-cannot change until it moves (`PROJECT_NO_GROUP`); restoring the group runs it again as it was. An account of a
+cannot change until it moves (`PROJECT_NO_GROUP`); restoring the group runs it again as it was. An
+account of a
 deleted group shows "No group" on Limits too, and when an administrator assigns it to a live group
 there, every project on it moves with it. A group's hard
 delete takes its accounts and its projects' rows with it, so those projects then run nothing.
@@ -181,18 +194,22 @@ delete takes its accounts and its projects' rows with it, so those projects then
 A person sees and changes only the accounts and projects of their own groups (`group_members`);
 an administrator also sees those of no group. A blocked or deleted person sees no group's, though
 their memberships stay (`readGroupScope`). To anyone else a project of another group does not
-exist: reads leave it out (Now included, and the admin app's overview too: [Who sees what](engine-overview.md#who-sees-what); Spend
+exist: reads leave it out (Now included, and the admin app's overview too: [Who sees
+what](engine-overview.md#who-sees-what); Spend
 too, its figures included: [Who sees what](spend-page.md#who-sees-what); the stored daily digests
 only to who sees every live group and the projects of no group, [Who may read
 them](digest-pages.md#who-may-read-them); the push status holds no project or group and is the
 administrator's alone, [Push state](engine-pushes.md#push-state-and-test-pushes); the MCP server's
-tools, by the token's own group, or for an approved app all its person's groups, [Who gets in](mcp.md#who-gets-in)), and a
+tools, by the token's own group, or for an approved app all its person's groups, [Who gets
+in](mcp.md#who-gets-in)), and a
 write answers 404 as for a missing name. Only its name stays visible, as taken, to an administrator
-adding a project of that name ([What it checks](#what-it-checks)). A run belongs to its project's group, or, for a project of
+adding a project of that name ([What it checks](#what-it-checks)). A run belongs to its project's
+group, or, for a project of
 no group, to its account's (an old engine's run, which names no account, then to none). Runs and
 its project menu leave out another group's runs, and a run's page of one answers 404
 `not_found` with "No such run", its previous and next skipping them ([runs-page.md](runs-page.md),
-[engine-run-page.md](engine-run-page.md)), in the main app and on the admin app's run page alike; a stop, a message or a chat about a run of another group answers 404
+[engine-run-page.md](engine-run-page.md)), in the main app and on the admin app's run page alike; a
+stop, a message or a chat about a run of another group answers 404
 `RUN_NOT_FOUND` (a follow-up in its chat `CHAT_NOT_FOUND`) and writes nothing
 ([From the API](engine-runs.md#from-the-api)). The chats list and a chat's page leave out a chat
 about a run of another group (404 `CHAT_NOT_FOUND` by id), and show a chat about no run only to
@@ -213,9 +230,11 @@ administrator ([priorities-page.md](priorities-page.md), [limits-page.md](limits
 run's group and the groups a person sees.
 
 Two commands move them, each with an idempotency key, the administrator role and the second
-factor, like the lead limit. Limits uses the first to assign an account of no group, or of a deleted one, then focuses
+factor, like the lead limit. Limits uses the first to assign an account of no group, or of a
+deleted one, then focuses
 the account's new "Group: X" line. The project page uses the second to put a project of no group,
-or of a deleted group, on an account: the chips only pick, and "Put in <group>" applies the pick, so an arrow key moves
+or of a deleted group, on an account: the chips only pick, and "Put in <group>" applies the pick,
+so an arrow key moves
 nothing on its own; focus then goes to the checked chip. Once the project has a group, a chip
 applies at once, as before. Moving an assigned account or project to another group has no screen:
 send the command. On the host, `engine:settings group move-account` moves an account together with
@@ -262,7 +281,8 @@ administrator stops the migration with an error.
 
 ## Set a project live
 
-Each project's "Live" switch on [Limits](limits-page.md#what-it-shows) sends this command after a
+Each project's "Live" switch on [Projects](projects-page.md#what-it-shows) sends this command after
+a
 confirmation. A project in shadow mode only has its decisions recorded; a live project gets real
 runs, and while any project is live the whole pass reads the new engine's own settings
 ([queue-inputs.md](queue-inputs.md#what-it-reads)). The command `engine.project.live` with
@@ -362,7 +382,8 @@ While the released repository's own project is stopped, every release of the rep
 With the daily review on, every morning one read-only run reads the product's signals and files at
 most three improvement issues. [engine-review.md](engine-review.md) describes the job. The project
 must have Seed's self-improving feature (the brief `infra/agents/self-improve.md` and the task
-`deno task signals`); the job refuses a project without it. From a shell on the host, turn it on with
+`deno task signals`); the job refuses a project without it. From a shell on the host, turn it on
+with
 `deno task engine:settings set review on --project seed`
 ([settings](homelab-engine-jobs.md#read-and-change-the-settings)).
 
@@ -403,14 +424,16 @@ as for the lead limit. The answers, in order:
 | 200    |                   | `{ ceiling, previous }`: the ceiling now and the one before, 0 for none.                     |
 
 The ceiling comes from `engine_ceiling` and defaults to 0. Repeating the current value succeeds
-regardless of `expected`, without another audit event or notification. Undo is the same command with the two numbers
+regardless of `expected`, without another audit event or notification. Undo is the same command
+with the two numbers
 swapped. A change writes the `engine_ceiling` row (the ceiling, who set it and when), an
 `audit_events` row of kind `engine.ceiling_set` with `{ old, new }` in `details`, and an engine
 change notification. Two sets at once take one lock, so the second answers 409, or 200 unchanged.
 
 While any project is live, the tick and the dispatcher stop starting runs once the lead runs going
 reach this ceiling. A ceiling of 0 leaves each project's own limit in force. Limits shows and sets
-the ceiling. Outside that page the command is sent over the socket or `POST /api/call/engine.ceiling.set`.
+the ceiling. Outside that page the command is sent over the socket or `POST
+/api/call/engine.ceiling.set`.
 
 ## Next
 

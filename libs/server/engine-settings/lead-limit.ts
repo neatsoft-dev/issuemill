@@ -12,16 +12,13 @@ import { LEAD_LIMIT_SET_EVENT, type LeadLimitChange } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { readRunningByProject } from "@server/engine-overview/project-list.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
-import { PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
+import { LEAD_LIMIT_LOCK, PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
 
 /** What a set came to: the change (or no change), or why nothing was written. */
 export type SetLeadLimitOutcome =
   | { outcome: `set` | `unchanged`; change: LeadLimitChange }
   | { outcome: `changed`; current: number }
   | { outcome: `not_found` }
-
-/** The first key of the per-project lock; the second is the hash of the project's name. */
-const LEAD_LIMIT_LOCK = 4_900_201
 
 /** The lead limit a page shows for `project`: `v_lead_limits`' row, else 0. */
 export async function readLeadLimit(sql: postgres.Sql, project: string): Promise<number> {

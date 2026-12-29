@@ -3007,8 +3007,7 @@ export default {
     "other": "Show {count} more",
   },
   "Now.nothingRunning": "Nothing is running. The lead checks the queue every 30 minutes.",
-  "Now.allLimitsZero":
-    "Nothing is running. Every project's lead limit is 0, so the lead starts no runs.",
+  "Now.noLiveProjects": "Nothing is running. Turn on Live for a project to start runs.",
   "Now.openProjects": "Open projects",
   "Now.noProjectsTitle": "No projects yet",
   "Now.noProjectsBody": "Add a project so the lead can work on its issues.",
@@ -3239,10 +3238,10 @@ export default {
   "Project.offlineEmpty": "You're offline. This project shows here once you're back online.",
   "Project.notFoundTitle": "Project not found",
   "Project.notFoundBody": 'No project is called "{name}". Check the name, or add it as a project.',
-  "Project.loadOff": "Lead limit Off",
-  "Project.loadRunningOff": {
-    "one": "{count} running · lead limit Off",
-    "other": "{count} running · lead limit Off",
+  "Project.loadUnlimited": "Lead limit Unlimited",
+  "Project.loadRunningUnlimited": {
+    "one": "{count} running · lead limit Unlimited",
+    "other": "{count} running · lead limit Unlimited",
   },
   "Project.loadOf": {
     "one": "{count} of {limit} running",
@@ -3254,8 +3253,9 @@ export default {
   },
   "Project.spend7": "{amount} 7d",
   "Project.leadLimit": "Lead limit",
-  "Project.off": "Off",
-  "Project.leadLimitHelp": "Most runs the lead starts at once in {name}. 0: none.",
+  "Project.unlimited": "Unlimited",
+  "Project.leadLimitHelp":
+    "Maximum simultaneous runs in {name}. Zero means unlimited. Shared limits still apply.",
   "Project.leadLimitOffline": "Connect to change the lead limit.",
   "Project.leadLimitFailed":
     "Couldn't change the lead limit. Check your connection, then try again.",
@@ -3263,8 +3263,7 @@ export default {
   "Project.leadLimitSet": "Lead limit set to {limit}.",
   "Project.leadLimitIs": "Lead limit is {limit}.",
   "Project.leadLimitAlready": "It was set elsewhere already, so there is nothing to undo.",
-  "Project.loweredToZero":
-    "Runs already going finish. No new one starts while the limit is {limit}.",
+  "Project.sharedLimits": "Shared limits still apply.",
   "Project.lowered": {
     "one": "Runs already going finish. No new one starts until fewer than {count} run.",
     "other": "Runs already going finish. No new one starts until fewer than {count} runs.",
@@ -3333,9 +3332,9 @@ export default {
   "Project.stopTitle": "Stop all runs in {name}?",
   "Project.stopBody": {
     "one":
-      "The run going now pushes its work and stops within 10 minutes. Its issue goes back to the queue, so the lead may start it again while the lead limit is above 0.",
+      "The run going now pushes its work and stops within 10 minutes. Its issue goes back to the queue, so the lead may start it again while the project is live.",
     "other":
-      "The {count} runs going now push their work and stop within 10 minutes. Their issues go back to the queue, so the lead may start them again while the lead limit is above 0.",
+      "The {count} runs going now push their work and stop within 10 minutes. Their issues go back to the queue, so the lead may start them again while the project is live.",
   },
   "Project.stopConfirm": "Stop all runs",
   "Project.stopping": "Stopping…",

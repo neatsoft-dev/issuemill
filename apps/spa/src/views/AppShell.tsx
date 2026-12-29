@@ -30,6 +30,7 @@ import { needsYouCount, waitingKey } from "@domain/engine"
 import { needsYouStore } from "../state/engine-overview.ts"
 import { engineProjectsStore } from "../state/engine-projects.ts"
 import { selectionStore } from "../state/selection.ts"
+import { allMyGroups, nowGroup } from "../state/now-scope.ts"
 import { newNoteStore } from "../state/new-note.ts"
 import {
   type ActionPages,
@@ -351,6 +352,10 @@ export function AppShell(
     runPageCommand(choice.id)
   }
   const switchGroup = (groupId: string) => {
+    if (groupId === selectionStore.groupId.value) {
+      allMyGroups.value = false
+      return
+    }
     // A new tag stays on the page and will be created in the selected group.
     if (matchRoute(parser, TAG_PATHS.new, location)[0]) return void selectionStore.select(groupId)
     leaveGuard.navigate(() => {
@@ -379,7 +384,7 @@ export function AppShell(
       // rules 11 and 12).
       groupPicker={{
         groups: groupsStore.groups.value,
-        selectedId: selectionStore.groupId.value,
+        selectedId: nowGroup.value,
         onSelect: switchGroup,
       }}
       user={shellUser(user, guest, emailStore.status.value?.email)}

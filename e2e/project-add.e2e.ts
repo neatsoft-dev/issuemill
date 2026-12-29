@@ -104,7 +104,7 @@ test.describe("Add project", () => {
       await expect(heading).toHaveText(name)
       await expect(page.locator("h1")).toBeFocused()
       await expect(page.locator("[data-e2e=project-added]")).toContainText(
-        `Added ${name}. The lead starts no runs here until you raise its lead limit.`,
+        `Added ${name}. Turn on Live to start runs.`,
       )
 
       // The same name again: nothing changed, said on the field.

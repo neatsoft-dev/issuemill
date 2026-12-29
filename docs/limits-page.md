@@ -1,13 +1,10 @@
 # Limits
 
-Limits is where the administrator sets what the lead may spend and run: the engine's pause and lead
-ceiling, whether pushes are on (with a test push), the CPU limit, each group's daily dollar limit,
-and each project's lead limit, the most lead runs the lead starts there at once, and whether
-Issuemill can start runs and merge pull requests there.
+Limits holds the engine's pause, lead ceiling, push settings, CPU limit, account settings and
+group budgets. **Open projects** opens [Projects](projects-page.md) for Live and Lead limit.
 
-The accounts, the projects' lead limits and live switches, and the group's daily limit are those of
-the group chosen in the rail's group picker, and for an administrator also those of no group, so
-they can be assigned; choosing another group reads the page again. The engine's pause, the lead
+Accounts and daily limits follow **All my groups** or the group chosen in the picker.
+Administrators also see unassigned accounts. The engine's pause, the lead
 ceiling and the CPU limit are the engine's, the same whatever group is chosen
 ([Groups](engine-projects.md#groups)).
 
@@ -20,12 +17,10 @@ change needs the administrator role (an operator or supervisor gets 403 `ENGINE_
 | --------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | SPA, `/limits`                                | The page. The rail's "Limits" (in the Account sheet on a phone), `g l`, the palette's "Go to limits" (or "limit", "lead limit", "budget", "concurrency", "slots") and Spend's "All limits" open it. Anyone below operator goes to the app's home. |
 | The command `engine.group.limit`              | Sets one group's daily limit ([engine-budget.md](engine-budget.md#a-groups-daily-limit)). |
-| The command `engine.project.lead-limit`       | Sets one project's lead limit ([engine-projects.md](engine-projects.md#set-the-lead-limit)). |
 | The command `engine.pause.set`                | Pauses or resumes the engine ([engine-pause.md](engine-pause.md)).                       |
 | The command `engine.account_pause.set`        | Pauses or resumes one account ([engine-pause.md](engine-pause.md#pause-one-account)).    |
 | The command `engine.ceiling.set`              | Sets the lead ceiling ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)).    |
 | The command `engine.load_limits.set`          | Sets the CPU limit ([queue-limits.md](queue-limits.md#set-the-cpu-limit)).              |
-| The command `engine.project.live`             | Turns Live on or off for one project ([engine-projects.md](engine-projects.md#set-a-project-live)). |
 | The command `engine.push.test`                | Asks the engine for a test push ([engine-pushes.md](engine-pushes.md#test-pushes)).      |
 
 The admin app has no Limits page: its counterpart waits for the owner's word (`AGENTS.md`).
@@ -75,7 +70,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   second press while one waits answers the same request, so one push goes out. A refusal shows why
   under the button. Offline or over a saved copy the button is disabled like the page's other
   controls.
-- **Group limits**: the chosen group's row, when it owns an account (a group with none runs
+- **Group limits**: a row for each visible group that owns an account (a group with none runs
   nothing, so it is not listed), with today's spend against its limit ("$12.50 of $50 spent today")
   and an edit button that opens a field of whole dollars, 0 or more (`engine.group.limit`, [A
   group's daily limit](engine-budget.md#a-groups-daily-limit)). Enter saves, Escape cancels, and
@@ -86,13 +81,6 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   on. From 80% of its limit until it reaches it, a group gets a muted line, "Close to its limit: $X
   left today.", for display only: it never holds a run. A saved limit toasts with today's spend and
   Undo, which focuses its edit button.
-- **Lead limits**: one row per project, in the API's order, with its runs going, "View project" and
-  a stepper from Off (0) to 10. A step saves at once and toasts "<project>: lead limit set to N."
-  with Undo, which focuses the stepper again. Each row also has a "Live" switch (named
-  "Live: <project>"). Turning it on asks "Set <project> live?" and lets Issuemill start runs and
-  merge pull requests as the settings allow. Turning it off asks "Turn off Live for <project>?"
-  and stops new runs and merges. Existing runs can finish. Cancel leaves the switch unchanged.
-  After a change, the toast says "<project> is live." or "Live is off for <project>."
 - **Accounts**: one row per account with a sign-in, a project or a pause. A signed-in account's
   row first names its agent: "Agent: Codex" (Claude Code, Codex or Antigravity). Each row has a
   "Pause…" button (or "Resume" while paused) that opens the same pause dialog with an extra
@@ -124,8 +112,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   zeros
   included. The group is hidden when there is no account.
 - **Who changed it last**: under the pause, the ceiling and the CPU limit, a small muted line
-  "Changed by <name>, <when>"; in a project's row "Lead limit changed by …" and, right under its
-  switch, "Live changed by …". The name is the person's first and last name, else their sign-in
+  "Changed by <name>, <when>". The name is the person's first and last name, else their sign-in
   address; "the engine" when nobody made it (a script's change, for example), and "a deleted
   account" when the account is gone. When is relative ("3 days ago"), the exact time on
   hover. A setting never changed in this instance has no line.
@@ -134,14 +121,14 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
 - **Priorities**, last: a row "How projects share run time" with the link "Edit
   priorities" to [Priorities](priorities-page.md).
 - A change made elsewhere since the page read it (a 409) shows the value now and the API's words:
-  in a group limit's field, which stays open, or under the pause, the ceiling or that project's row.
+  in a group limit's field, which stays open, or under the pause or the ceiling.
   The value comes from the 409's own answer (`details.current`), with no second request. The pause
   is the exception: its 409 names only the reason, so the page reads the settings again and shows
   the new reason and end together. Any other refusal (403 `ENGINE_ADMIN_ONLY` for an operator,
   400) shows the API's words under its row. A server fault or timeout on any setting of this page
   shows "The server couldn't save this change. Try again in a minute." instead.
-- Offline each group's limit is plain text, the pause button, "Change…", every stepper and every
-  switch are disabled,
+- Offline each group's limit is plain text, the pause button, "Change…" and the ceiling stepper
+  are disabled,
   and the page says why once, under its title.
 - The page shows nothing for 300 ms, then skeletons; a failed read gives its group its own error
   with "Try again", and the other groups still show. The Engine and CPU limit groups come from the
@@ -151,13 +138,11 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   page shows it and warns, online too, that it is one, with its time, and its date when that was
   not today ("Not live: showing this page
   as of 14:00. …"), and disables every setting control until the server answers, each pointing at
-  that notice. With no project, it offers Add project.
+  that notice.
 
 `j` and `k` move focus through the pause button, the ceiling's stepper, "Send a test push", the
-CPU limit's "Change…",
-each group limit's edit button
-and each lead limit's stepper, and back, stopping at the ends; they do nothing while a limit's
-field is open or single-key shortcuts are off. The live switches are reached by Tab.
+CPU limit's "Change…", account pause buttons and group limit controls. They stop at the ends
+and do nothing while a limit field is open or single-key shortcuts are off.
 
 ## How it reads
 
@@ -169,8 +154,8 @@ daily limit and its spend today. The page refreshes on each engine change notifi
 For an administrator the page also reads `GET /api/engine/pushes`, on the same hints.
 
 The projects read also carries `changes`: the newest `audit_events` row of each setting, the one
-its setter writes in the same transaction (`changes.loadLimits` from `engine.load_limits_set`), per
-project for the lead limits and live switches, in
+its setter writes in the same transaction (`changes.loadLimits` from `engine.load_limits_set`),
+per project for the lead limits and live switches, in
 one query (`readSettingChanges`, `libs/server/engine-overview/setting-changes.ts`). The lead limit
 and live changes come only for
 the projects of every group the person is in, plus those of no group for an administrator; the
@@ -198,7 +183,7 @@ it from GitHub). The run's status and end time do not matter, so a parked run's 
 later counts. It counts by when it merged, once per account and period. A PR is its merge commit and
 number, so one named under a repository's old and new name counts once, and two PRs merged in one
 commit count twice; without a stored merge commit it is its repository, in any letter case, and
-number. An old engine's run adds no merged PRs. Only the accounts the selected group sees are
+number. An old engine's run adds no merged PRs. Only the accounts the dashboard scope includes are
 listed, so another group's runs never reach these numbers: the integration
 test "a run of another group's account never counts in this group's numbers"
 (`tests/integration/engine-account-groups.integration.test.ts`) covers it. An older server sends

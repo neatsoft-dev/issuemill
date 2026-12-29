@@ -13,7 +13,7 @@ where time was lost.
 | Where                    | What                                                                              |
 | ------------------------ | --------------------------------------------------------------------------------- |
 | SPA, `/spend`            | The page. The rail's "Spend", `g s`, and the palette's "Go to spend" (or "cost", "budget", "money", "usage") open it. `/spend?month=2026-11` shows that month; no `month` shows the current one. |
-| `GET /api/engine/spend`  | The SPA's read, `?from=YYYY-MM-DD&to=YYYY-MM-DD` for a named month, no query for the current one. Anyone below operator gets 404, and no read. |
+| `GET /api/engine/spend`  | The SPA's read, `?from=YYYY-MM-DD&to=YYYY-MM-DD` for a named month, neither date for the current one. Anyone below operator gets 404, and no read. |
 
 The admin app has no Spend page: its counterpart waits for the owner's word (`AGENTS.md`).
 
@@ -72,7 +72,12 @@ measure the lead, so they read the lead's run costs, which the group limits stop
 
 ## Who sees what
 
-Spend shows only the spend of the groups the signed-in person sees
+An optional `group` UUID limits the rows, chart, figures and limits to one live membership.
+Administrators also see unassigned projects. A malformed group returns 400 and an
+unavailable group returns 404 `GROUP_NOT_FOUND`. Switching groups clears the previous figures
+immediately. Each group has its own offline copy for each range.
+
+Without `group`, Spend shows only the spend of the groups the signed-in person sees
 ([Groups](engine-projects.md#groups)):
 "Spend by project" and "Slowest steps" keep the projects of their groups (an administrator also
 those of no group), and "Time lost", which holds agents' text from any project, shows only to

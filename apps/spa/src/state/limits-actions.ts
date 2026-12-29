@@ -171,7 +171,7 @@ export interface LimitsPagePorts {
   /** Raises a success toast; a toast with the same `id` replaces the one shown. */
   toast: (toast: LimitsToast) => void
   /** Focuses `name`'s lead limit stepper. */
-  focusLeadLimit: (name: string) => void
+  focusLeadLimit?: (name: string) => void
   /**
    * The command `engine.account.group` (by default over the API, then reading the projects
    * again); a refusal rejects with `RealtimeRequestError`.
@@ -233,7 +233,7 @@ export function createLimitsPage(ports: LimitsPagePorts) {
         label: LIMITS_TEXT.undo,
         dataE2E: `limits-lead-undo`,
         onAction: () => {
-          ports.focusLeadLimit(name)
+          ports.focusLeadLimit?.(name)
           void changeLeadLimit(name, outcome.from, outcome.to)
         },
       },

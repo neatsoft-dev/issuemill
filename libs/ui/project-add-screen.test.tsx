@@ -101,7 +101,7 @@ function descriptionOf(selector: string): (string | null | undefined)[] {
 
 const NAME = "[data-e2e=project-add-name]"
 const HINT =
-  "A GitHub repository with a checkout on this machine. It starts with lead limit 0, so the lead does nothing there until you raise it."
+  "A GitHub repository with a checkout on this machine. Live is off by default. Turn it on to start runs."
 
 function pageProps(
   calls: unknown[][],
@@ -580,7 +580,7 @@ describe("ProjectAddScreen", () => {
 
   it("words the toast after an add as the spec does", () => {
     expect(projectAddedMessage("shop")).toBe(
-      "Added shop. The lead starts no runs here until you raise its lead limit.",
+      "Added shop. Turn on Live to start runs.",
     )
   })
 })

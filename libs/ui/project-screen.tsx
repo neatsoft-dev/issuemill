@@ -4,7 +4,7 @@
  * now and "Needs you" (Now's rows), the queue with the blocked items first, and the newest runs.
  * Under it the account the project's runs sign in as, picked from the host's sign-ins, and
  * the daily review's switch.
- * `l` focuses the lead limit; its arrows step it and `0` turns it off. "Stop all runs", in the
+ * `l` focuses the lead limit; its arrows step it and `0` removes the cap. "Stop all runs", in the
  * More actions menu, asks first. Its words are the `app` catalog's `Project.*` keys; money and
  * counts are in the person's region format.
  *
@@ -279,8 +279,8 @@ function LoadLine({ overview }: { overview: EngineOverview }): JSX.Element {
     limit > 0
       ? t.t(`Project.loadOf`, { count: running, limit })
       : running > 0
-      ? t.t(`Project.loadRunningOff`, { count: running })
-      : t.t(`Project.loadOff`),
+      ? t.t(`Project.loadRunningUnlimited`, { count: running })
+      : t.t(`Project.loadUnlimited`),
     queued > 0 ? t.t(`Project.queued`, { count: queued }) : null,
     spend > 0 ? t.t(`Project.spend7`, { amount: centsMicros(spend, format.locale) }) : null,
   ]
@@ -551,7 +551,7 @@ function SavedSettings({ overview }: { overview: EngineOverview }): JSX.Element 
     <dl class="flex flex-col gap-4">
       <div class={row} data-e2e="project-lead-limit">
         <dt class="font-medium">{t.t(`Project.leadLimit`)}</dt>
-        <dd>{leadLimit || t.t(`Project.off`)}</dd>
+        <dd>{leadLimit || t.t(`Project.unlimited`)}</dd>
       </div>
       {account && (
         <div class={row} data-e2e="project-account">
@@ -625,7 +625,7 @@ function LeadLimit(
             value={value}
             onChange={onLeadLimit}
             max={LEAD_LIMIT_MAX}
-            zeroLabel={t.t(`Project.off`)}
+            zeroLabel={t.t(`Project.unlimited`)}
             disabled={!online}
             aria-labelledby={`${LEAD_LIMIT_ID}-label`}
             aria-describedby={described}

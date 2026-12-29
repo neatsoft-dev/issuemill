@@ -22,6 +22,7 @@ import { Section, Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { Notice } from "@spy4x/preact-ui/notice"
+import { DashboardGroups, type DashboardScope } from "./dashboard-groups.tsx"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { PeriodStepper } from "@spy4x/preact-ui/period-stepper"
 import { Table } from "@spy4x/preact-ui/table"
@@ -53,6 +54,7 @@ import { SKELETON_DELAY_MS, STALE_CHECK_MS } from "./now-text.ts"
 const ONE_HUE = [DEFAULT_CHART_PALETTE[0]]
 
 export interface SpendScreenProps {
+  scope?: DashboardScope
   /** The last read, or `null` while none has arrived. Kept while offline. */
   spend: EngineSpend | null
   /** When the device saved the displayed copy, or null for a fresh answer or no data. */
@@ -147,6 +149,7 @@ export function SpendScreen(props: SpendScreenProps): JSX.Element {
         subtitle={t.t(`Spend.subtitle`)}
         titleDataE2E="page-title"
       />
+      <DashboardGroups {...props.scope} />
       <PeriodStepper
         period={period}
         onChange={props.onPeriodChange}

@@ -44,13 +44,7 @@ import {
 import type { ReleaseBumps } from "./release-bump.ts"
 import { recordPulls, storeMergeWaits, storePullSteps } from "./pull-steps.ts"
 import { projectOf } from "./refs.ts"
-import {
-  ownInputs,
-  readOwnCeiling,
-  readOwnLimits,
-  readOwnPause,
-  readOwnProjects,
-} from "./own-settings.ts"
+import { ownInputs, readOwnCeiling, readOwnLimits, readOwnPause } from "./own-settings.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 import { hostStandstillDeps, standstill } from "./standstill.ts"
 import { guard, startDecided, type StarterDeps, startUnqueued } from "./starter.ts"
@@ -115,7 +109,7 @@ export const START: Memo = { seen: null, restUntil: null, lastPass: 0 }
 export interface SignalRows {
   /** The `paused` and `max_leads` rows of `engine_meta`. */
   meta: { key: string; value: string }[]
-  /** Each registered project's lead limit; 0 when it has no limit row, as the tick reads it. */
+  /** Each registered project's effective lead limit, including unlimited live projects. */
   projects: { name: string; leads: number }[]
   /** The `engine_project_limits` rows. */
   limits: { project: string; max_leads: number }[]
@@ -171,16 +165,22 @@ export function signalsOf(rows: SignalRows): Signals {
  */
 export async function readSignals(sql: postgres.Sql): Promise<Signals> {
   const rows = await sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => {
-    const live = (await liveProjects(tx)).size > 0
+    const projects = await liveProjects(tx)
+    const live = projects.size > 0
+    const own = live ? await readOwnLimits(tx, projects) : null
     return {
       meta: live ? [] : await tx<SignalRows[`meta`]>`
         SELECT key, value FROM engine_meta WHERE key IN ('paused', 'max_leads')`,
-      projects: live ? await readOwnProjects(tx) : await tx<SignalRows[`projects`]>`
+      projects: own
+        ? own.filter((row) => row.registered).map((row) => ({
+          name: row.project,
+          leads: row.max_leads,
+        }))
+        : await tx<SignalRows[`projects`]>`
         SELECT p.name, COALESCE(l.max_leads, 0) AS leads FROM engine_projects p
           LEFT JOIN engine_project_limits l ON l.project = p.name`,
-      limits: live
-        ? await readOwnLimits(tx)
-        : await tx<SignalRows[`limits`]>`SELECT project, max_leads FROM engine_project_limits`,
+      limits: own ??
+        await tx<SignalRows[`limits`]>`SELECT project, max_leads FROM engine_project_limits`,
       runs: await readRunningRows(tx),
       groupLimits: await tx<SignalRows[`groupLimits`]>`
         SELECT group_id AS "group", usd FROM group_daily_limits`,
@@ -595,7 +595,8 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
       if (!project) return
       const free = await sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => {
         const now = starter.now()
-        if (await readOwnPause(tx, now) || !(await liveProjects(tx)).has(project)) {
+        const live = await liveProjects(tx)
+        if (await readOwnPause(tx, now) || !live.has(project)) {
           return false
         }
         if ((await tx`SELECT 1 FROM project_stops WHERE project = ${project}`).length) return false
@@ -604,7 +605,9 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
         const queued = candidate.kind === DecisionKind.Start
         if (queued && item?.status !== QueueStatus.Queued) return false
         const ceiling = (await readOwnCeiling(tx)) ?? null
-        const limits = new Map((await readOwnLimits(tx)).map((row) => [row.project, row.max_leads]))
+        const limits = new Map(
+          (await readOwnLimits(tx, live)).map((row) => [row.project, row.max_leads]),
+        )
         const running = (await readRunningRows(tx)).map(runningRunOf)
         if (issue && running.some((run) => run.issue?.toLowerCase() === issue.toLowerCase())) {
           return false

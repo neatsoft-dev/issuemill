@@ -1,8 +1,8 @@
 # Projects
 
-Projects lists the projects of the group chosen in the rail for an operator, read from the [engine mirror](engine-mirror.md):
+Projects lists activity from the [engine mirror](engine-mirror.md), including
 how many runs go now against its lead limit, what waits in its queue, what needs the owner and
-what it cost over 7 days. A glance tells a busy project from an idle one, and each row opens
+what it cost over 7 days. A glance tells a busy project from an idle one, and each name opens
 [the project's page](engine-project-page.md).
 
 **You need:** an account with the operator role or higher, and a database the mirror has filled.
@@ -20,25 +20,31 @@ The admin app has no Projects page: its counterpart waits for the owner's word (
 
 The projects are those with a page: every project with a run, a queue item, a lead limit or
 a [registration](engine-projects.md), so a project added a
-moment ago is listed with nothing yet. Only those of the group chosen in the rail's group picker
-show, and for an administrator also those of no group, so they can be assigned; choosing another
-group reads the page again ([Groups](engine-projects.md#groups)). They come most runs first, then
+moment ago is listed with nothing yet. The group picker chooses which projects to show. **All my
+groups** combines the groups you can see across Now, Projects, Runs, Spend, Limits and Priorities
+until you switch groups or reload. This leaves the group picker unchanged. Administrators also see
+unassigned projects ([Groups](engine-projects.md#groups)). They come most runs first, then
 by name.
 
 | Column         | What                                                                                     |
 | -------------- | ---------------------------------------------------------------------------------------- |
 | Project        | Its name, the link to its page.                                                          |
-| Running        | "2 of 3 running": runs going now against its lead limit. A limit of 0 reads "Lead limit Off", or "1 running · lead limit Off" while a run still goes. |
+| Running        | "2 of 3 running": runs going now against its lead limit. A limit of 0 reads "Lead limit Unlimited", or "1 running · lead limit Unlimited" while a run still goes. |
 | Queued         | Its queue items with status `queued`, those waiting for a free lead slot. Claimed items run already (Running counts them), waiting ones wait on other issues, parked ones were set aside, and blocked ones are in Needs you, so none of those count here. |
 | Needs you      | Its unanswered "Needs you" rows, counted as Now counts them: open asks and blocked items, an answered row left out. |
 | Account        | The account its runs sign in as, with "no sign-in" when the host has none for it ([Set the account](engine-projects.md#set-the-account)). |
 | Spend · 7 days | What its sessions cost since exactly 7 × 24 hours ago, read as "Spend by project, 7 days" on Now reads it: by the session's folder, its worktrees and subfolders included. |
 
 A 0 in Queued, Needs you or Spend is left out rather than written, so the facts that matter stand
-out. A name too long for its column keeps its start and ends in an ellipsis, even in a
-right-to-left language. On a phone the other facts share a second line that starts on the same
-side as the name. The Running text shortens to fit and a left-out fact takes no room.
+out. Long names and activity wrap inside the row. On a phone, controls sit below activity.
 Every name and number is isolated to keep its order.
+
+Administrators can change **Live** and **Lead limit** beside activity. Live asks for confirmation
+before allowing or stopping new runs and merges. Existing runs can finish. A lead limit step saves
+immediately and offers Undo, which returns focus to the same project. A conflict shows the current
+limit and leaves the other person's change in place. Each setting names who last changed it and
+when. A lead limit of 0 is Unlimited. Shared limits still apply.
+A saved copy, an offline connection or a role below administrator makes these controls read-only.
 
 With no project at all the page says "No projects yet" and offers Add project. "Add project" is
 the page's one action; `c` opens it too. After the server refuses the page, neither the button nor
@@ -75,7 +81,8 @@ The page reads again on every mirror hint while it is open, as Now does
 ([live updates](engine-overview.md#live-updates)).
 
 When the server cannot be reached (no network, or a proxy's 502 during a deploy), the page shows
-the device's copy with a notice and the copy's time, online too. A refusal (401, 403 or 404) clears the
+the device's copy with a notice and the copy's time, online too. A refusal (401, 403 or 404)
+clears the
 rows and says the server refused; a failure with no copy says to check the connection.
 
 ## Next

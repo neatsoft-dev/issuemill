@@ -68,10 +68,11 @@ function focusLeadLimit(): void {
 async function changeLeadLimit(limit: LeadLimit, next: number, known: number): Promise<void> {
   const outcome = await limit.set(next, known)
   if (!outcome) return
+  const shown = outcome.to || appText(`Project.unlimited`)
   if (outcome.already) {
     toasts.success({
       id: LEAD_LIMIT_TOAST,
-      title: appText(`Project.leadLimitIs`, { limit: outcome.to }),
+      title: appText(`Project.leadLimitIs`, { limit: shown }),
       body: appText(`Project.leadLimitAlready`),
       dataE2E: `lead-limit-toast`,
     })
@@ -79,7 +80,7 @@ async function changeLeadLimit(limit: LeadLimit, next: number, known: number): P
   }
   toasts.success({
     id: LEAD_LIMIT_TOAST,
-    title: appText(`Project.leadLimitSet`, { limit: outcome.to }),
+    title: appText(`Project.leadLimitSet`, { limit: shown }),
     body: leadLimitNote(outcome, languages.translator.peek()),
     dataE2E: `lead-limit-toast`,
     action: {

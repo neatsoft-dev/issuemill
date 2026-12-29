@@ -18,8 +18,8 @@ export interface AccountHold {
   signIn: boolean
 }
 
-/** Why nothing starts when no registered project has a lead limit above 0. */
-export const NO_FOCUS = `no registered project has a lead limit above 0; set one on the dashboard`
+/** Why a pass without a focus repository stops. */
+export const NO_FOCUS = `no project is available for planning`
 
 /**
  * Why nothing of account `account` starts in a pass with a live project at `now`, or

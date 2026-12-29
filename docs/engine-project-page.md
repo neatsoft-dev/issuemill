@@ -28,7 +28,7 @@ have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired b
   sessions cost since exactly 7 × 24 hours ago, read as the Projects list's "Spend · 7 days"
   ([Projects](projects-page.md)), not the lead's run costs. More actions holds "Stop all runs",
   while a run goes and the browser is online, and "Open on GitHub".
-- **Lead limit**: a stepper from 0 ("Off") to 10 that applies each change at once
+- **Lead limit**: a stepper from 0 ("Unlimited") to 10 that applies each change at once
   ([Set the lead limit](engine-projects.md#set-the-lead-limit)). See
   [The lead limit](#the-lead-limit).
 - **Account**: chips, one per account with a sign-in on the host, each naming the account's agent
@@ -82,7 +82,7 @@ on the same hints ([Live updates](engine-overview.md#live-updates)).
 ## The lead limit
 
 - A toast says "Lead limit set to N." with Undo. It adds that the runs already going finish when
-  the limit drops below them, or that its group's daily limit still applies when it rises.
+  a positive cap drops below them. Removing the cap reminds you that shared limits still apply.
 - Clicks that come while a change is saved are sent after it, each with the limit the last one set
   as `expected`.
 - Each open page saves its own changes, so a save still on its way when you leave never reports on

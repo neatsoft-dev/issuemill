@@ -8,8 +8,7 @@ import { NowScreen } from "@ui/now-screen.tsx"
 import { runPath } from "@ui/shell/progressive.tsx"
 import { connectionDisplay } from "../modules.ts"
 import { needsYouStore as store } from "../state/engine-overview.ts"
-import { groupsStore } from "../state/groups.ts"
-import { allMyGroups, nowGroup } from "../state/now-scope.ts"
+import { dashboardScope } from "../state/now-scope.ts"
 import { sessionState } from "../state/session.ts"
 import { dockActions } from "./DecisionDockView.tsx"
 
@@ -31,7 +30,7 @@ export const nowPageActions = signal<
 /**
  * Wires Now (`/`) to the rail's overview store ({@link store}), so a hint costs one read for both:
  * it shows the group the picker holds, or every group while "All my groups" is pressed
- * ({@link nowGroup}). It reads when the page opens and again on every hint that the mirror changed
+ * ({@link dashboardScope}). It reads when the page opens and again on every hint that the mirror changed
  * the old engine's tables.
  * The last overview stays while offline, so the page shows what was running then; going offline
  * reads again, so the device's copy answers and the page says it shows one. Only the operator
@@ -52,13 +51,9 @@ export function NowView() {
     nowPageActions.value = { rows: rows ?? [], openAsk: (key) => dockActions.value?.openRow(key) }
   }, [rows])
   useEffect(() => () => nowPageActions.value = null, [])
-  const groups = groupsStore.groups.value
   return (
     <NowScreen
-      group={groups.find((group) => group.id === nowGroup.value)?.name}
-      allGroups={groups.length >= 2
-        ? { pressed: allMyGroups.value, onToggle: () => allMyGroups.value = !allMyGroups.value }
-        : undefined}
+      {...dashboardScope.value}
       overview={store.overview.value}
       failure={store.failure.value}
       readAt={store.readAt.value}

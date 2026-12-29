@@ -2948,8 +2948,8 @@ export default {
     "other": "さらに{count}件を表示",
   },
   "Now.nothingRunning": "実行中のものはありません。リードは30分ごとにキューを確認します。",
-  "Now.allLimitsZero":
-    "実行中のものはありません。すべてのプロジェクトのリード上限が0のため、リードは実行を始めません。",
+  "Now.noLiveProjects":
+    "実行中のものはありません。実行を始めるには、プロジェクトの Live をオンにしてください。",
   "Now.openProjects": "プロジェクトを開く",
   "Now.noProjectsTitle": "プロジェクトはまだありません",
   "Now.noProjectsBody": "プロジェクトを追加すると、リードがその Issue に取り組めるようになります。",
@@ -3171,9 +3171,9 @@ export default {
   "Project.notFoundTitle": "プロジェクトが見つかりません",
   "Project.notFoundBody":
     "「{name}」という名前のプロジェクトはありません。名前を確認するか、プロジェクトとして追加してください。",
-  "Project.loadOff": "リード上限オフ",
-  "Project.loadRunningOff": {
-    "other": "実行中 {count} 件 · リード上限オフ",
+  "Project.loadUnlimited": "リード上限無制限",
+  "Project.loadRunningUnlimited": {
+    "other": "実行中 {count} 件 · リード上限無制限",
   },
   "Project.loadOf": {
     "other": "実行中 {count} / {limit}",
@@ -3183,9 +3183,9 @@ export default {
   },
   "Project.spend7": "{amount}（7日間）",
   "Project.leadLimit": "リード上限",
-  "Project.off": "オフ",
+  "Project.unlimited": "無制限",
   "Project.leadLimitHelp":
-    "リードが{name}で同時に進める実行の最大数です。0にすると、実行を始めません。",
+    "{name} の最大同時実行数です。0 は無制限です。共通の上限は引き続き適用されます。",
   "Project.leadLimitOffline": "リード上限を変更するには、オンラインに接続してください。",
   "Project.leadLimitFailed":
     "リード上限を変更できませんでした。接続を確認して、もう一度お試しください。",
@@ -3194,8 +3194,7 @@ export default {
   "Project.leadLimitSet": "リード上限を{limit}にしました。",
   "Project.leadLimitIs": "リード上限は{limit}です。",
   "Project.leadLimitAlready": "ほかの場所ですでに設定されていたため、元に戻すものはありません。",
-  "Project.loweredToZero":
-    "進行中の実行はそのまま完了します。上限が{limit}の間は、新しい実行は始まりません。",
+  "Project.sharedLimits": "共通の上限は引き続き適用されます。",
   "Project.lowered": {
     "other":
       "進行中の実行はそのまま完了します。実行中の数が{count}件を下回るまで、新しい実行は始まりません。",
@@ -3266,7 +3265,7 @@ export default {
   "Project.stopTitle": "{name}のすべての実行を停止しますか？",
   "Project.stopBody": {
     "other":
-      "進行中の{count}件の実行は作業をプッシュし、10分以内に停止します。各 Issue はキューに戻るため、リード上限が0より大きい間は、リードがまた実行を始めることがあります。",
+      "進行中の{count}件の実行は作業をプッシュし、10分以内に停止します。各 Issue はキューに戻るため、プロジェクトの Live がオンの間は、リードがまた実行を始めることがあります。",
   },
   "Project.stopConfirm": "すべての実行を停止",
   "Project.stopping": "停止中…",

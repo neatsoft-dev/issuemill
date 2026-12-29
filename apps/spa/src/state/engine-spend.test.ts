@@ -128,6 +128,13 @@ describe(`engine spend store`, () => {
 })
 
 describe(`the Spend read's address`, () => {
+  it(`sends a group with or without a range`, () => {
+    expect(engineSpendPath(null, `one`)).toBe(`/api/engine/spend?group=one`)
+    expect(engineSpendPath(NOVEMBER, `one`)).toBe(
+      `/api/engine/spend?from=2026-11-01&to=2026-11-30&group=one`,
+    )
+  })
+
   it(`names no day for the current month, so the engine picks it in its own zone`, () => {
     expect(engineSpendPath(null)).toBe(`/api/engine/spend`)
   })
@@ -143,12 +150,47 @@ describe(`engine spend store on the device`, () => {
   /** A store over a device in memory, whose reads wait until the test settles them. */
   function onDevice() {
     const device = memoryDevice()
+    const groups: (string | null)[] = []
     const pending: ((read: EngineSpendRead) => void)[] = []
     const data = createEngineSpendStore(
-      { read: () => new Promise((settle) => pending.push(settle)) },
+      {
+        read: (_range, group) => {
+          groups.push(group)
+          return new Promise((settle) => pending.push(settle))
+        },
+      },
       device.device,
     )
-    return { ...device, data, pending }
+    return { ...device, data, pending, groups }
+  }
+
+  for (const range of [null, NOVEMBER]) {
+    it(`isolates ${range ? `named` : `current`} month copies and late answers by group`, async () => {
+      const { data, pending, copies, groups } = onDevice()
+      const all = spendOf(NOVEMBER)
+      const one = { ...all, todayMicros: 2 }
+      data.open(range)
+      await tick()
+      pending[0]({ ok: true, spend: all })
+      await tick()
+      const late = data.refresh()
+      await tick()
+      data.open(range, `one`)
+      expect(data.spend.value).toBeNull()
+      await tick()
+      expect(data.spend.value).toBeNull()
+      expect(groups).toEqual([null, null, `one`])
+      pending[2]({ ok: true, spend: one })
+      await tick()
+      pending[1]({ ok: true, spend: { ...all, todayMicros: 3 } })
+      await late
+      expect(data.spend.value).toEqual(one)
+      expect(copies.size).toBe(2)
+      data.open(range, null)
+      expect(data.spend.value).toBeNull()
+      await tick()
+      expect(data.spend.value).toEqual(all)
+    })
   }
 
   it(`marks a fallback after a fresh read until the server answers again (#1963)`, async () => {

@@ -16,8 +16,12 @@ import { dockSetting } from "../state/decision-dock.ts"
 import { engineAnswers } from "../state/engine-answers.ts"
 import { engineOverviewStore, needsYouStore } from "../state/engine-overview.ts"
 import { engineReads } from "../state/engine-reads.ts"
+import { PrioritiesView } from "./PrioritiesView.tsx"
+import { ProjectsView } from "./ProjectsView.tsx"
+import { AllGroupsView } from "./AllGroupsView.tsx"
+import { allGroupsStore, engineProjectsStore } from "../state/engine-projects.ts"
 import { groupsStore } from "../state/groups.ts"
-import { allMyGroups } from "../state/now-scope.ts"
+import { allMyGroups, nowGroup } from "../state/now-scope.ts"
 import { selectionStore } from "../state/selection.ts"
 import { sessionState } from "../state/session.ts"
 import { DecisionDockView } from "./DecisionDockView.tsx"
@@ -128,8 +132,9 @@ afterEach(async () => {
   closers = []
   asked = []
   engineAnswers.reset()
-  for (const store of [engineOverviewStore, needsYouStore]) store.reset()
+  for (const store of [engineOverviewStore, needsYouStore, engineProjectsStore]) store.reset()
   allMyGroups.value = false
+  allGroupsStore.reset()
   selectionStore.groupId.value = null
   groupsStore.groups.value = []
   sessionState.value = { ...sessionState.value, user: null }
@@ -270,6 +275,145 @@ describe(`Now following the selected group`, () => {
     expect(allButton().getAttribute(`aria-pressed`)).toBe(`false`)
     expect(text(`now-title`)).toBe(`Now · ⁨Beta⁩`)
     expect(asked.map((read) => read.group)).toContain(BETA)
+  })
+
+  it(`keeps All my groups when moving to Projects and reads the picked group after switching`, async () => {
+    await mount()
+    await answerAll()
+    await act(() => allButton().click())
+    await answerAll()
+    const { hook } = memoryLocation({ path: `/projects` })
+    await act(() =>
+      render(
+        <Router hook={hook}>
+          <ProjectsView />
+        </Router>,
+        root!,
+      )
+    )
+    expect(
+      document.querySelector(`[data-e2e=dashboard-groups] button`)?.getAttribute(`aria-pressed`),
+    ).toBe(`true`)
+    expect(asked.map((r) => r.group)).toContain(`all`)
+    asked = []
+    await act(() => {
+      selectionStore.groupId.value = BETA
+    })
+    expect(text(`dashboard-groups`)).toContain(`Beta`)
+    expect(asked.map((r) => r.group)).toContain(BETA)
+  })
+
+  it(`opens Limits for the selected account's group even if it was selected before All my groups`, async () => {
+    await mount()
+    await answerAll()
+    await act(() => allButton().click())
+    const { hook } = memoryLocation({ path: `/limits/groups` })
+    await act(() =>
+      render(
+        <Router hook={hook}>
+          <AllGroupsView />
+        </Router>,
+        root!,
+      )
+    )
+    const alpha = { id: ALPHA, name: `Alpha` }
+    await act(() => {
+      allGroupsStore.projects.value = []
+      allGroupsStore.engine.value = { pause: null, ceiling: 2 }
+      allGroupsStore.groups.value = [{ ...alpha, accounts: [`main`] }]
+      allGroupsStore.accounts.value = [{
+        name: `main`,
+        signedIn: true,
+        group: alpha,
+        projects: [],
+        usage: null,
+        hold: null,
+      }]
+    })
+    expect(nowGroup.value).toBeNull()
+    await act(() => document.querySelector<HTMLElement>(`[data-e2e=all-groups-row] a`)!.click())
+    expect(nowGroup.value).toBe(ALPHA)
+  })
+
+  it(`shows only the selected group's projects and plans while keeping the full priorities read`, async () => {
+    await mount()
+    await answerAll()
+    const { hook } = memoryLocation({ path: `/priorities` })
+    sessionState.value = { ...sessionState.value, user: { id: 7, role: UserRole.ADMIN } as User }
+    await act(() =>
+      render(
+        <Router hook={hook}>
+          <PrioritiesView />
+        </Router>,
+        root!,
+      )
+    )
+    await act(() => {
+      engineProjectsStore.projects.value = [{
+        name: `garden`,
+        live: true,
+        leadLimit: 1,
+        queued: 0,
+        running: 0,
+        needsYou: 0,
+        account: null,
+        group: null,
+        spend7Micros: 0,
+      }]
+      engineProjectsStore.engine.value = {
+        pause: null,
+        ceiling: 2,
+        priorities: { order: [`garden`, `shop`], weights: { garden: 1, shop: 2 }, waitHours: 0 },
+        plans: [`Garden`, `Shop`].map((repo) => ({
+          repo: `acme/${repo}`,
+          runId: ALPHA,
+          endedAt: `2026-11-01T00:00:00Z`,
+          order: [`acme/shop#4`],
+        })),
+      }
+    })
+    expect(text(`priorities-list`)).toContain(`garden`)
+    expect(text(`priorities-list`)).not.toContain(`shop`)
+    expect(text(`priorities-plans`)).toContain(`acme/Garden`)
+    expect(text(`priorities-plans`)).not.toContain(`acme/Shop`)
+    expect(text(`priorities-plans`)).not.toContain(`acme/shop#4`)
+    expect(engineProjectsStore.engine.value?.priorities?.order).toEqual([`garden`, `shop`])
+    await act(() => {
+      engineProjectsStore.engine.value = {
+        ...engineProjectsStore.engine.value!,
+        priorities: {
+          order: [`garden`, `shop`, `GARDEN`],
+          weights: { garden: 1, shop: 2, GARDEN: 3 },
+          waitHours: 0,
+        },
+        plans: [`garden`, `Garden`, `GARDEN`].map((repo) => ({
+          repo: `acme/${repo}`,
+          runId: ALPHA,
+          endedAt: `2026-11-01T00:00:00Z`,
+          order: [`acme/garden#1`, `acme/Garden#2`, `acme/GARDEN#3`],
+        })),
+      }
+    })
+    expect(text(`priorities-list`)).not.toContain(`GARDEN`)
+    expect(text(`priorities-plans`)).toContain(`acme/garden#1`)
+    expect(text(`priorities-plans`)).not.toContain(`acme/Garden`)
+    expect(text(`priorities-plans`)).not.toContain(`acme/GARDEN`)
+    await act(() =>
+      document.querySelector<HTMLElement>(
+        `[data-e2e=priorities-list] button[aria-label="Increase"]`,
+      )!.click()
+    )
+    expect(text(`priorities-save`)).toBe(`Save`)
+    const projects = engineProjectsStore.projects.value!
+    await act(() => {
+      engineProjectsStore.projects.value = [{ ...projects[0], name: `shop` }]
+    })
+    expect(text(`priorities-save`)).toBeUndefined()
+    expect(text(`priorities-hidden`)).toContain(`All my groups`)
+    await act(() => {
+      engineProjectsStore.projects.value = projects
+    })
+    expect(text(`priorities-save`)).toBe(`Save`)
   })
 
   it(`shows no toggle for a person with one group`, async () => {

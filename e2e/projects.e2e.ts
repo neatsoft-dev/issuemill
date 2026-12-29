@@ -7,9 +7,8 @@ import { signUpAdmin } from "./fixtures/sign-up.ts"
 
 /**
  * Projects (`/projects`, spy4x/ringmaster#237): a project added here is listed with its lead limit
- * Off; a row and Enter open its page; `c` opens Add project; the page passes axe-core and fits a
- * phone without scrolling sideways, each row's second line on one line even with every fact large.
- * A name too long for its column ends in an ellipsis, on a phone and on a desktop, in English and
+ * Unlimited; its name and Enter open its page; `c` opens Add project; the page passes axe-core and fits a
+ * phone without scrolling sideways. Names and activity wrap inside their rows in English and
  * Arabic, and the table's own box does not scroll sideways; a phone row's second line starts on the
  * name's side (spy4x/issuemill#2108, spy4x/issuemill#2155).
  */
@@ -70,7 +69,6 @@ function nameFit(page: Page, name: string) {
       // How far the name sits from the side its row starts on.
       offStart: rtl ? Math.abs(inner.right - all.right) : Math.abs(all.left - inner.left),
       cut: link.scrollWidth - link.clientWidth,
-      textOverflow: getComputedStyle(link).textOverflow,
       outside: Math.max(outer.left - inner.left, inner.right - outer.right),
       tableScroll: box.scrollWidth - box.clientWidth,
     }
@@ -78,8 +76,7 @@ function nameFit(page: Page, name: string) {
 }
 
 /**
- * At both phone widths and on a desktop: the long name keeps its start and ends in an ellipsis on
- * screen, the short one is whole, on the side its row starts; on a phone each second line starts on
+ * At both phone widths and on a desktop: the long name wraps inside its column, the short one is whole, on the side its row starts; on a phone each second line starts on
  * that side too.
  */
 async function expectNamesFit(
@@ -95,8 +92,7 @@ async function expectNamesFit(
     await expect(page.locator("html")).toHaveAttribute("dir", dir)
     const fit = await nameFit(page, names.long)
     expect(fit.tableScroll, `${at}: the table scrolls sideways`).toBeLessThanOrEqual(0)
-    expect(fit.cut, `${at}: the long name is not cut`).toBeGreaterThan(0)
-    expect(fit.textOverflow, `${at}: the long name has no ellipsis`).toBe(`ellipsis`)
+    expect(fit.cut, `${at}: the long name overflows`).toBeLessThanOrEqual(0)
     expect(fit.outside, `${at}: the long name's end is off screen`).toBeLessThanOrEqual(0)
     expect(fit.startHidden, `${at}: the long name's start is cut off`).toBeLessThanOrEqual(0)
     const short = await nameFit(page, names.short)
@@ -111,7 +107,7 @@ async function expectNamesFit(
 }
 
 test.describe("Projects", () => {
-  test("ends a long name in an ellipsis on a phone and a desktop, in English and Arabic, without the table scrolling", async ({ page, browser, request }) => {
+  test("wraps a long name on a phone and a desktop, in English and Arabic, without the table scrolling", async ({ page, browser, request }) => {
     test.setTimeout(120_000)
     const email = `e2e-projects-long-${uuidV7().slice(-8)}@example.com`
     const long = `probe-en-a-project-with-a-name-that-is-too-long-for-one-line-of-a-phone-screen-${
@@ -151,11 +147,11 @@ test.describe("Projects", () => {
     }
   })
 
-  test("lists an added project, opens it by row and by Enter, opens Add project with c, passes axe-core and fits a phone", async ({ page, request }) => {
+  test("lists an added project, opens it by name and by Enter, opens Add project with c, passes axe-core and fits a phone", async ({ page, request }) => {
     // Two widths through axe-core on the dev server and the keyboard outgrow 30 s.
     test.setTimeout(90_000)
     const email = `e2e-projects-${uuidV7().slice(-8)}@example.com`
-    // Long enough that the phone's second line would wrap if it could.
+    // Long enough that a phone needs multiple lines.
     const name = `e2e-a-project-with-a-long-name-${uuidV7().slice(-8)}`
     try {
       await signUpAdmin(request, email)
@@ -180,7 +176,7 @@ test.describe("Projects", () => {
       await expect(mine).toHaveCount(1)
       // The account, then the group the project joined with it.
       await expect(mine.locator("td").nth(1)).toHaveText(new RegExp(`^${account} · \\S`))
-      await expect(mine.locator("td").nth(2)).toHaveText("Lead limit Off")
+      await expect(mine.locator("td").nth(2)).toHaveText("Lead limit Unlimited")
 
       // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size).
       for (const width of [390, 1440]) {
@@ -192,15 +188,12 @@ test.describe("Projects", () => {
         )
         expect(overflow, `/projects scrolls sideways at ${width} px`).toBeLessThanOrEqual(0)
         if (width === 390) {
-          // A phone row is two lines: the name, then the rest on one line.
-          const metaLines = await page.locator("[data-e2e=projects-row-meta]").evaluateAll((els) =>
-            els.map((el) => Math.round(el.getBoundingClientRect().height / 24))
-          )
-          expect(metaLines.every((lines) => lines === 1), `${metaLines}`).toBe(true)
+          await expect(mine.getByRole("switch")).toBeVisible()
+          await expect(mine.getByRole("spinbutton")).toBeVisible()
         }
       }
 
-      // The row opens the project's page inside the app.
+      // The name opens the project's page inside the app.
       await mine.locator("[data-e2e=projects-row-link]").click()
       await expect(page).toHaveURL(`/projects/${name}`)
       await page.goBack()
@@ -221,7 +214,7 @@ test.describe("Projects", () => {
       await press(page, "c")
       await expect(page).toHaveURL(`/projects/new`)
 
-      // The worst phone row: every fact present and large. The read is served here, so the
+      // A full phone row: every fact present and large. The read is served here, so the
       // shared stack keeps no running run, queued item or "Needs you" row of this spec.
       const worst = {
         name,
@@ -239,10 +232,9 @@ test.describe("Projects", () => {
       await page.setViewportSize({ width: 390, height: 2400 })
       await gotoApp(page, `/projects`, mine)
       await expect(mine.locator("[data-e2e=projects-row-meta]")).toContainText("1,234 queued")
-      const worstLines = await page.locator("[data-e2e=projects-row-meta]").evaluateAll((els) =>
-        els.map((el) => Math.round(el.getBoundingClientRect().height / 24))
-      )
-      expect(worstLines, `the worst rows' second lines at 390 px`).toEqual([1, 1])
+      for (const meta of await page.locator("[data-e2e=projects-row-meta]").all()) {
+        expect(await meta.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+      }
       const worstOverflow = await page.evaluate(() =>
         document.documentElement.scrollWidth - document.documentElement.clientWidth
       )

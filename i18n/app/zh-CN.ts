@@ -2698,7 +2698,7 @@ export default {
     "other": "再显示 {count} 个",
   },
   "Now.nothingRunning": "没有正在运行的内容。lead 每 30 分钟检查一次队列。",
-  "Now.allLimitsZero": "没有正在运行的内容。每个项目的 lead 上限都是 0，因此 lead 不会开始运行。",
+  "Now.noLiveProjects": "暂无运行。为项目开启 Live 即可开始运行。",
   "Now.openProjects": "打开项目",
   "Now.noProjectsTitle": "还没有项目",
   "Now.noProjectsBody": "添加一个项目，lead 就能处理它的议题。",
@@ -2902,9 +2902,9 @@ export default {
   "Project.offlineEmpty": "你已离线。恢复联网后，这个项目会显示在这里。",
   "Project.notFoundTitle": "找不到项目",
   "Project.notFoundBody": "没有名为“{name}”的项目。请检查名称，或把它添加为项目。",
-  "Project.loadOff": "lead 上限：关闭",
-  "Project.loadRunningOff": {
-    "other": "{count} 个正在运行 · lead 上限：关闭",
+  "Project.loadUnlimited": "lead 上限：无限制",
+  "Project.loadRunningUnlimited": {
+    "other": "{count} 个正在运行 · lead 上限：无限制",
   },
   "Project.loadOf": {
     "other": "正在运行 {count} / {limit}",
@@ -2914,15 +2914,15 @@ export default {
   },
   "Project.spend7": "7 天 {amount}",
   "Project.leadLimit": "lead 上限",
-  "Project.off": "关闭",
-  "Project.leadLimitHelp": "lead 在 {name} 中最多同时开始的运行数。0 表示不开始。",
+  "Project.unlimited": "无限制",
+  "Project.leadLimitHelp": "{name} 的最大并发运行数。0 表示无限制。共享限制仍然有效。",
   "Project.leadLimitOffline": "联网后才能更改 lead 上限。",
   "Project.leadLimitFailed": "无法更改 lead 上限。请检查网络连接，然后重试。",
   "Project.saveServerFailed": "服务器无法保存这项更改。请过一分钟再试。",
   "Project.leadLimitSet": "lead 上限已设为 {limit}。",
   "Project.leadLimitIs": "lead 上限为 {limit}。",
   "Project.leadLimitAlready": "这个值已在别处设置好，没有可撤销的内容。",
-  "Project.loweredToZero": "已在进行的运行会完成。上限为 {limit} 期间，不会开始新的运行。",
+  "Project.sharedLimits": "共享限制仍然有效。",
   "Project.lowered": {
     "other": "已在进行的运行会完成。正在运行的少于 {count} 个之前，不会开始新的运行。",
   },
@@ -2985,7 +2985,7 @@ export default {
   "Project.stopTitle": "停止 {name} 中的所有运行？",
   "Project.stopBody": {
     "other":
-      "正在进行的 {count} 个运行会推送已完成的工作，并在 10 分钟内停止。它们的议题会回到队列，因此只要 lead 上限大于 0，lead 就可能重新开始处理。",
+      "正在进行的 {count} 个运行会推送已完成的工作，并在 10 分钟内停止。它们的议题会回到队列，因此只要项目开启了 Live，lead 就可能重新开始处理。",
   },
   "Project.stopConfirm": "停止所有运行",
   "Project.stopping": "正在停止…",

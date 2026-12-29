@@ -74,7 +74,7 @@ Deno.test(`each stop records one stopped row, asks GitHub nothing and builds no 
       await run(sql)
     }],
     [
-      `no registered project has a lead limit above 0; set one on the dashboard`,
+      `no project is available for planning`,
       (sql) => sql`UPDATE engine_project_limits SET max_leads = 0`,
     ],
   ]
@@ -1850,9 +1850,11 @@ Deno.test(`a queued item on the issue of a continuation in the same pass is skip
   })
 })
 
-Deno.test(`a live project's own planning input holds its next plan until it is 12 hours old`, async () => {
+Deno.test(`a live project at zero plans alongside running leads once its planning input expires`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, SHOP, 5)
+    await project(sql, SHOP, 0)
+    await run(sql)
+    await run(sql)
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
       VALUES ('shop', FALSE, ${NOW})`
     await ownUsage(sql)

@@ -165,7 +165,7 @@ const toastsShown = () => toasts.list.value.map((toast) => [toast.type, toast.bo
 const ADDED = `The server's answer didn't arrive, but shop is a project now.`
 const UNKNOWN =
   `The server's answer didn't arrive, so shop may have been added. Check Projects before you try again.`
-const SUCCESS = `Added shop. The lead starts no runs here until you raise its lead limit.`
+const SUCCESS = `Added shop. Turn on Live to start runs.`
 
 describe(`"Add project" and the add's answer`, () => {
   it(`says it added the project and lands on its page`, async () => {

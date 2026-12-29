@@ -95,7 +95,7 @@ export const CHATS_QUERY_INVALID = `Ask for chats with a run's id as run, or wit
 
 const RunId = type(`string.uuid`)
 
-/** The Now, Projects and Limits pages' query: the selected group, a UUID of any version. */
+/** The dashboards accept a selected group UUID of any version. */
 const ProjectsQuery = type({ "group?": `string.uuid` })
 
 /** The answer to a `group` that is no UUID. */
@@ -186,14 +186,20 @@ export interface EngineRouteDependencies {
     format: FormatSettings,
     language: Language,
     viewer: EngineViewer,
-  ): Promise<RunListPage>
+    group: string | null,
+  ): Promise<RunListPage | null>
   /** Signs and verifies the Runs list's cursors. */
   runCursor: RunListCursor
   /**
    * Reads the Spend page as of `now`, its range sections over `range` (`null`: this month), cut to
    * the groups `viewer` sees (docs/spend-page.md, "Who sees what").
    */
-  spend(now: Date, range: DateRange | null, viewer: EngineViewer): Promise<EngineSpend>
+  spend(
+    now: Date,
+    range: DateRange | null,
+    viewer: EngineViewer,
+    group: string | null,
+  ): Promise<EngineSpend | null>
   /**
    * Reads one run's page as of `now`, its previous and next run among those `viewer` sees; `null`
    * when there is no such run, or `viewer` does not see its group (docs/engine-projects.md,
@@ -242,6 +248,8 @@ export interface EngineRouteDependencies {
  *   {@link ProjectName} answers 404 and reads nothing; a valid name that no project with a page has
  *   answers 404 too, as the old dashboard's missing project page did. The name reaches SQL only as
  *   a value compared in code, never as SQL text.
+ * - Both `/runs` and `/spend` accept `group` as above, with the same 400 and 404 responses.
+ *   Selecting one group excludes unassigned work even for administrators.
  * - `GET /runs?q=&status=&project=&kind=&since=&tz=&locale=&hour=&cursor=&limit=` answers the
  *   {@link EngineRunList}: one page of the runs of the viewer's groups the search and filters keep (running ones first,
  *   then the newest), how many there are in all, and each menu's counts and choices
@@ -341,7 +349,12 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       return page ? c.json(page) : projectNotFound(c)
     })
     .get(`/runs`, async (c) => {
-      const query = RunListQuery(c.req.query())
+      const params = c.req.query()
+      const scope = ProjectsQuery(params)
+      if (scope instanceof type.errors) {
+        return errorResponse(c, `bad_request`, { message: PROJECTS_QUERY_INVALID })
+      }
+      const query = RunListQuery(params)
       if (query instanceof type.errors) {
         return errorResponse(c, `bad_request`, {
           message: RUNS_QUERY_INVALID,
@@ -356,24 +369,45 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
           message: RUNS_CURSOR_INVALID,
         })
       }
-      const { nextKey, ...page } = await dependencies.runs(
+      const result = await dependencies.runs(
         { ...runPageRequest(query), after },
         { timeZone: query.tz, locale: query.locale, hourCycle: query.hour },
         query.lang ?? `en`,
         viewerOf(c),
+        scope.group ?? null,
       )
+      if (!result) {
+        return errorResponse(c, `not_found`, {
+          message: GROUP_NOT_FOUND,
+          reason: `GROUP_NOT_FOUND`,
+        })
+      }
+      const { nextKey, ...page } = result
       const next = nextKey === null ? null : await dependencies.runCursor.encode(userId, nextKey)
       return c.json({ ...page, next } satisfies EngineRunList)
     })
     .get(`/spend`, async (c) => {
-      const query = SpendQuery(c.req.query())
+      const params = c.req.query()
+      const scope = ProjectsQuery(params)
+      if (scope instanceof type.errors) {
+        return errorResponse(c, `bad_request`, { message: PROJECTS_QUERY_INVALID })
+      }
+      const query = SpendQuery(params)
       if (query instanceof type.errors) {
         return errorResponse(c, `bad_request`, {
           message: SPEND_RANGE_INVALID,
           reason: `SPEND_RANGE_INVALID`,
         })
       }
-      return c.json(await dependencies.spend(now(), spendRange(query), viewerOf(c)))
+      const spend = await dependencies.spend(
+        now(),
+        spendRange(query),
+        viewerOf(c),
+        scope.group ?? null,
+      )
+      return spend
+        ? c.json(spend)
+        : errorResponse(c, `not_found`, { message: GROUP_NOT_FOUND, reason: `GROUP_NOT_FOUND` })
     })
     .get(`/runs/:id`, async (c) => {
       const id = runId(c.req.param(`id`))

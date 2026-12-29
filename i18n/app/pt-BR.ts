@@ -3226,8 +3226,7 @@ export default {
     "other": "Mostrar mais {count}",
   },
   "Now.nothingRunning": "Nada está rodando. O lead verifica a fila a cada 30 minutos.",
-  "Now.allLimitsZero":
-    "Nada está rodando. O limite de leads de cada projeto é 0, então o lead não inicia execuções.",
+  "Now.noLiveProjects": "Nada em andamento. Ative Live em um projeto para iniciar execuções.",
   "Now.openProjects": "Abrir projetos",
   "Now.noProjectsTitle": "Ainda não há projetos",
   "Now.noProjectsBody": "Adicione um projeto para o lead poder trabalhar nas issues dele.",
@@ -3484,11 +3483,11 @@ export default {
   "Project.notFoundTitle": "Projeto não encontrado",
   "Project.notFoundBody":
     "Não existe nenhum projeto chamado “{name}”. Confira o nome ou adicione-o como projeto.",
-  "Project.loadOff": "Limite de leads desligado",
-  "Project.loadRunningOff": {
-    "one": "{count} em andamento · limite de leads desligado",
-    "many": "{count} em andamento · limite de leads desligado",
-    "other": "{count} em andamento · limite de leads desligado",
+  "Project.loadUnlimited": "Limite de leads ilimitado",
+  "Project.loadRunningUnlimited": {
+    "one": "{count} em andamento · limite de leads ilimitado",
+    "many": "{count} em andamento · limite de leads ilimitado",
+    "other": "{count} em andamento · limite de leads ilimitado",
   },
   "Project.loadOf": {
     "one": "{count} de {limit} em andamento",
@@ -3502,9 +3501,9 @@ export default {
   },
   "Project.spend7": "{amount} em 7 dias",
   "Project.leadLimit": "Limite de leads",
-  "Project.off": "Desligado",
+  "Project.unlimited": "Ilimitado",
   "Project.leadLimitHelp":
-    "Máximo de execuções que o lead inicia ao mesmo tempo em {name}. 0: nenhuma.",
+    "Máximo de execuções simultâneas em {name}. Zero significa ilimitado. Os limites compartilhados continuam valendo.",
   "Project.leadLimitOffline": "Conecte-se para alterar o limite de leads.",
   "Project.leadLimitFailed":
     "Não foi possível alterar o limite de leads. Verifique sua conexão e tente de novo.",
@@ -3514,8 +3513,7 @@ export default {
   "Project.leadLimitIs": "O limite de leads é {limit}.",
   "Project.leadLimitAlready":
     "Essa mudança já tinha sido feita em outro lugar, então não há nada para desfazer.",
-  "Project.loweredToZero":
-    "As execuções em andamento vão até o fim. Nenhuma nova começa enquanto o limite for {limit}.",
+  "Project.sharedLimits": "Os limites compartilhados continuam valendo.",
   "Project.lowered": {
     "one":
       "As execuções em andamento vão até o fim. Nenhuma nova começa até haver menos de {count} em andamento.",
@@ -3593,11 +3591,11 @@ export default {
   "Project.stopTitle": "Parar todas as execuções de {name}?",
   "Project.stopBody": {
     "one":
-      "{count} execução em andamento envia o trabalho e para em até 10 minutos. A issue dela volta para a fila, então o lead pode iniciá-la de novo enquanto o limite de leads for maior que 0.",
+      "{count} execução em andamento envia o trabalho e para em até 10 minutos. A issue dela volta para a fila, então o lead pode iniciá-la de novo enquanto Live estiver ativo no projeto.",
     "many":
-      "As {count} de execuções em andamento enviam o trabalho e param em até 10 minutos. As issues delas voltam para a fila, então o lead pode iniciá-las de novo enquanto o limite de leads for maior que 0.",
+      "As {count} de execuções em andamento enviam o trabalho e param em até 10 minutos. As issues delas voltam para a fila, então o lead pode iniciá-las de novo enquanto Live estiver ativo no projeto.",
     "other":
-      "As {count} execuções em andamento enviam o trabalho e param em até 10 minutos. As issues delas voltam para a fila, então o lead pode iniciá-las de novo enquanto o limite de leads for maior que 0.",
+      "As {count} execuções em andamento enviam o trabalho e param em até 10 minutos. As issues delas voltam para a fila, então o lead pode iniciá-las de novo enquanto Live estiver ativo no projeto.",
   },
   "Project.stopConfirm": "Parar todas as execuções",
   "Project.stopping": "Parando…",

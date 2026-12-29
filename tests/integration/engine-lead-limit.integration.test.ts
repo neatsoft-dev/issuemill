@@ -144,7 +144,7 @@ Deno.test(`an administrator sets a lead limit with its audit row, and every page
       )
         .toBe(3)
       const page = await readEngineProject(app, NOW, `seed`)
-      expect([page?.leadLimit, page?.anyLeadLimit]).toEqual([3, true])
+      expect([page?.leadLimit, page?.anyLeadLimit]).toEqual([3, false])
       expect((await readEngineOverview(app, NOW)).leadLimit).toBeNull()
       const deadline = Date.now() + 5000
       while (notices.length === 0 && Date.now() < deadline) {
@@ -157,17 +157,19 @@ Deno.test(`an administrator sets a lead limit with its audit row, and every page
   })
 })
 
-Deno.test(`a limit of 0 set here turns the project off on its page and the overview, over the mirrored 1`, async () => {
+Deno.test(`the overview follows Live even when the project limit changes to zero`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
     await seedProject(sql)
+    expect((await readEngineOverview(app, NOW)).anyLeadLimit).toBe(false)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES ('seed', FALSE, now())`
     expect((await readEngineOverview(app, NOW)).anyLeadLimit).toBe(true)
 
     expect((await api(app, { id: admin, role: UserRole.ADMIN })(`seed`, body(0, 1))).status)
       .toBe(200)
-    expect((await readEngineOverview(app, NOW)).anyLeadLimit).toBe(false)
+    expect((await readEngineOverview(app, NOW)).anyLeadLimit).toBe(true)
     const page = await readEngineProject(app, NOW, `seed`)
-    expect([page?.leadLimit, page?.anyLeadLimit]).toEqual([0, false])
+    expect([page?.leadLimit, page?.anyLeadLimit]).toEqual([0, true])
     expect((await readProjectList(app, NOW)).projects.map((row) => [row.name, row.leadLimit]))
       .toEqual([
         [`seed`, 0],
