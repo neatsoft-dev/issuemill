@@ -111,9 +111,11 @@ export const allIssuesClosed = (states: BlockerStates | null): IssuesReason => (
   refs.every((ref) => states?.get(ref.toLowerCase())?.open === false) ? EVERY_CLOSED : null
 
 /**
- * Why a waiting row would be queued again, or `null`: `changed` ({@link ownerChanged}) says the
+ * A removal returns the remaining holds if they still block the row. Otherwise the reason to queue the row
+ * again, or `null`: `changed` ({@link ownerChanged}) says the
  * owner changed its issue after the row's own last write (a comment alone does not count while a
- * JSR version it waits on is not in `published`), or, in the order of its `waitsOn`,
+ * JSR version it waits on is not in `published`), or, once its issue waits are met,
+ * in the order of its `waitsOn`,
  * its start date has arrived at `now` while every JSR version it waits on is in `published`, or a
  * JSR version it waits on is in `published` (with the version that met it); else, when it
  * waits on issues and on no version that is not out, what `issues` says of them ({@link anyIssueClosed} for the old engine's queue,
@@ -123,15 +125,27 @@ export const allIssuesClosed = (states: BlockerStates | null): IssuesReason => (
  */
 export async function requeueReason(
   issues: IssuesReason,
-  row: Pick<QueueItem, `issue` | `updatedAt` | `waitsOn`>,
+  row: Pick<QueueItem, `issue` | `updatedAt` | `waitsOn` | `reason`>,
   changed: OwnerChanged,
   published: ReadonlyMap<string, string>,
   now: Date,
-): Promise<string | null> {
+): Promise<string | string[] | null> {
   const change = await changed(row)
-  const versionsOut = row.waitsOn.some((ref) => JSR_REF.test(ref) && !published.has(ref))
+  const remaining = Array.isArray(change) ? change : null
+  if (remaining?.length === 0) return `the owner removed its blockers`
+  const waitsOn = remaining ?? row.waitsOn
+  const versionsOut = waitsOn.some((ref) => JSR_REF.test(ref) && !published.has(ref))
   if (change === `edited` || (change === `commented` && !versionsOut)) return `its issue changed`
-  for (const ref of row.waitsOn) {
+  const refs = issueRefs(waitsOn)
+  if (
+    (remaining && (versionsOut || remaining.some(isPipelineHold))) ||
+    ((remaining || refs.length) &&
+      waitsOn.some((ref) => NOT_BEFORE_REF.test(ref) && !startDateArrived(ref, now)))
+  ) return remaining
+  // The shorter list survives the removal pass. Check its issue holds on later passes too.
+  const closed = refs.length && !versionsOut ? await issues(refs) : null
+  if (refs.length && !closed) return remaining
+  for (const ref of waitsOn) {
     if (NOT_BEFORE_REF.test(ref)) {
       if (!versionsOut && startDateArrived(ref, now)) return startDateReason(ref)
     } else if (JSR_REF.test(ref)) {
@@ -139,8 +153,7 @@ export async function requeueReason(
       if (found) return jsrReason(ref, found)
     }
   }
-  const refs = issueRefs(row.waitsOn)
-  return refs.length > 0 && !versionsOut ? await issues(refs) : null
+  return closed ?? remaining
 }
 
 /** The entries of `waitsOn` that name an issue: no start date, JSR version or pipelines hold. */
@@ -272,15 +285,32 @@ export async function requeueWaiting(
   lists: readonly RepoIssues[],
   published: ReadonlyMap<string, string>,
   now: Date,
-  github: Pick<GitHub, `ownerChanges`>,
+  github: GitHub,
   focus: readonly string[] = [],
+  canon: Canon = asIs,
 ): Promise<string[]> {
   const issues = allIssuesClosed(states)
   const lines: string[] = []
-  const changed = ownerChanged(github, updatedTimes(lists), now, (line) => lines.push(line))
-  for (const item of waitingByRank(rows)) {
-    const why = await requeueReason(issues, item, changed, published, now)
-    if (!why || (why === EVERY_CLOSED && focus.includes(repoOf(item.issue)))) continue
+  const waiting = waitingByRank(rows)
+  const changed = ownerChanged(
+    github,
+    updatedTimes(lists),
+    now,
+    (line) => lines.push(line),
+    waiting,
+    canon,
+    `queue`,
+  )
+  for (const item of waiting) {
+    // Focus items go through releaseWaiting even when the remaining issues are closed.
+    const closed = focus.includes(repoOf(item.issue)) ? () => null : issues
+    const why = await requeueReason(closed, item, changed, published, now)
+    if (Array.isArray(why)) {
+      item.waitsOn = why
+      rows.changed.add(item.issue)
+      continue
+    }
+    if (!why) continue
     item.status = QueueStatus.Queued
     item.reason = null
     item.waitsOn = []

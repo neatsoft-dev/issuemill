@@ -8,6 +8,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { type } from "arktype"
 import {
   ACCOUNT_GROUP_SET_EVENT,
   type AccountGroupChange,
@@ -35,7 +36,7 @@ import {
 } from "@domain/engine"
 import { readRunPools } from "./group-pools.ts"
 import { codeProject, install } from "./install.ts"
-import { canSteerEngine, type UserRole } from "@domain/identity"
+import { canSteerEngine, UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { PostgresGroupRepository } from "@server/groups/postgres-group-repository.ts"
@@ -350,6 +351,55 @@ export async function readRunAccount(
     }
   }
   return { account, problem: null }
+}
+
+/** The account weights of one live group within the caller's scope. */
+export async function readAccountGroupWeights(sql: postgres.Sql, group: string, scope: GroupScope) {
+  if (!inScope(scope, group)) return []
+  return await sql<{ account: string; weight: number }[]>`
+    SELECT a.account, a.weight FROM account_groups a JOIN groups g ON g.id = a.group_id
+     WHERE a.group_id = ${group} AND g.deleted_at IS NULL ORDER BY a.account`
+}
+
+const accountWeight = type(`0 <= number.integer <= 10`)
+
+/**
+ * Serialize edits with moves and hold the actor's live authorization until commit.
+ * A stale scope cannot authorize a former member or retarget a moved account.
+ */
+export async function setAccountGroupWeight(
+  sql: postgres.Sql,
+  account: string,
+  group: string,
+  weight: number,
+  actor: ProjectActor,
+  scope: GroupScope,
+): Promise<`invalid` | `not_found` | `unchanged` | `set`> {
+  if (!accountWeight.allows(weight)) return `invalid`
+  if (!inScope(scope, group)) return `not_found`
+  return await sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(${GROUP_LOCK})`
+    const [current] = await tx<{ weight: number }[]>`
+      SELECT a.weight FROM account_groups a
+        JOIN groups g ON g.id = a.group_id
+        JOIN group_members m ON m.group_id = g.id
+        JOIN users u ON u.id = m.user_id
+       WHERE a.account = ${account} AND a.group_id = ${group} AND g.deleted_at IS NULL
+         AND u.id = ${actor.userId} AND u.role >= ${UserRole.ADMIN}
+         AND u.deleted_at IS NULL AND u.blocked_at IS NULL
+       FOR UPDATE OF a FOR SHARE OF g, m, u`
+    if (!current) return `not_found` as const
+    if (current.weight === weight) return `unchanged` as const
+    await tx`
+      UPDATE account_groups SET weight = ${weight}, updated_by = ${actor.userId}, updated_at = now()
+       WHERE account = ${account} AND group_id = ${group}`
+    await tx`
+      INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
+      VALUES ('account.weight_set', ${actor.userId}, ${actor.requestId}, ${ACCOUNT_ENTITY},
+        ${tx.json({ account, group, old: current.weight, new: weight })})`
+    await announceEngineChange(tx, 1)
+    return `set` as const
+  })
 }
 
 /** What an account's move came to: the change, or why nothing was written. */
@@ -762,7 +812,8 @@ async function writeAccountMove(
     INSERT INTO account_groups (account, group_id, updated_by)
     VALUES (${account}, ${group}, ${actor.userId})
     ON CONFLICT (account) DO UPDATE
-      SET group_id = EXCLUDED.group_id, updated_by = EXCLUDED.updated_by, updated_at = now()`
+      SET group_id = EXCLUDED.group_id, weight = DEFAULT,
+          updated_by = EXCLUDED.updated_by, updated_at = now()`
   for (const project of projects) {
     await db`
       INSERT INTO project_accounts (project, account, group_id, updated_by)

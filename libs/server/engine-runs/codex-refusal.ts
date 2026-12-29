@@ -9,7 +9,7 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import { LIMIT_HOLD_MS, Provider } from "@domain/engine"
+import { LIMIT_HOLD_MS, Provider, WEEKLY_FULL } from "@domain/engine"
 import type { AccountCall } from "./account-call.ts"
 import type { AccountFilesPort } from "./account-token.ts"
 import { codexHome, SESSION_TAIL_BYTES, sessionDays } from "./codex.ts"
@@ -120,6 +120,17 @@ export async function recordCodexRefusal(
   if (held) return
   const refusal = await readSessionRefusal(files, codexHomeDir)
   if (!refusal) return
+  if (refusal.resetsAt && refusal.resetsAt > now) {
+    // The recheck saves the refill when it lifts the hold. Allow the same rounding as holdRefilled.
+    const [refilled] = await sql`
+      SELECT 1 FROM engine_usage
+      WHERE account = ${account} AND weekly_read_at > ${refusal.refusedAt} AND weekly < ${WEEKLY_FULL}
+        AND weekly_resets_at > ${refusal.resetsAt}::timestamptz + interval '2 minutes'
+        AND (session_resets_at IS NULL OR session_resets_at NOT BETWEEN
+          ${refusal.resetsAt}::timestamptz - interval '2 minutes' AND
+          ${refusal.resetsAt}::timestamptz + interval '2 minutes')`
+    if (refilled) return
+  }
   const resetsAt = refusal.resetsAt ?? new Date(refusal.refusedAt.getTime() + LIMIT_HOLD_MS)
   // `holdAccount` holds nothing for a reset already past.
   await holdAccount(sql, account, { resetsAt, weeklyReset: null, signIn: false }, runId, now)

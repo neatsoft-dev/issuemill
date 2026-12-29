@@ -722,7 +722,9 @@ const OWNER_CHANGES_QUERY = `query($owner: String!, $name: String!, $number: Int
           ... on LabeledEvent { createdAt actor { login } }
           ... on UnlabeledEvent { createdAt actor { login } }
           ... on RenamedTitleEvent { createdAt actor { login } }
-          ... on BlockedByRemovedEvent { createdAt actor { login } }
+          ... on BlockedByRemovedEvent {
+            createdAt actor { login } blockingIssue { number repository { nameWithOwner } }
+          }
         }
       }
     }
@@ -744,7 +746,16 @@ const OwnerChangesView = type({
             editor: Login,
           }).array(),
         },
-        events: { nodes: type({ createdAt: Time, actor: Login }).array() },
+        events: {
+          nodes: type({
+            createdAt: Time,
+            actor: Login,
+            "blockingIssue?": type({
+              number: `number.integer > 0`,
+              repository: { nameWithOwner: `string` },
+            }).or(`null`),
+          }).array(),
+        },
       },
     },
   },
@@ -754,6 +765,7 @@ const OwnerChangesView = type({
 export interface OwnerChangeTimes {
   edited: string | null
   commented: string | null
+  removed: { ref: string; at: string; owner: boolean }[]
 }
 
 /**
@@ -1337,8 +1349,8 @@ export interface GitHub {
    */
   labelHistory(ref: string): Promise<HistoryEntry[]>
   /**
-   * When the owner last edited the body or title of the issue `ref`, added or removed a label or
-   * removed a "blocked by" link (`edited`), and last wrote or edited a comment (`commented`). It
+   * When the owner last edited the body, title or labels of `ref` (`edited`), last wrote or edited
+   * a comment (`commented`), and each "blocked by" removal with its ownership (`removed`). It
    * sees the newest 100 comments and, apart from them, the newest 100 of the other events. Throws
    * when `gh` fails or answers another shape.
    */
@@ -2229,8 +2241,19 @@ export function ghCli(
       return {
         edited: newest([
           ...his(editor, lastEditedAt),
-          ...events.nodes.flatMap((event) => his(event.actor, event.createdAt)),
+          ...events.nodes.flatMap((event) =>
+            event.blockingIssue === undefined ? his(event.actor, event.createdAt) : []
+          ),
         ]),
+        removed: events.nodes.flatMap(({ actor, createdAt, blockingIssue }) =>
+          blockingIssue
+            ? [{
+              ref: `${blockingIssue.repository.nameWithOwner}#${blockingIssue.number}`,
+              at: createdAt,
+              owner: byOwner(actor?.login ?? null),
+            }]
+            : []
+        ),
         commented: newest(comments.nodes.flatMap((comment) => [
           ...his(comment.author, comment.createdAt),
           ...his(comment.editor, comment.lastEditedAt),
