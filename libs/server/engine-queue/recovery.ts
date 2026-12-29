@@ -8,11 +8,20 @@ import { refOfUrl, REVIEW_QUESTION, reviewFailure } from "@server/engine-waiting
 import { recheckActions } from "./action-recheck.ts"
 import { type Canon, repoAliases } from "./aliases.ts"
 import { handoffWith } from "./answered.ts"
+import type { CheckoutPorts } from "./close-out.ts"
 import { hasOpenAsk, mayWorkOn } from "./owner-held.ts"
 import { gatePassedHead, itemOf, requiresMergeCommit } from "./gate-sweep.ts"
 import type { startRoom } from "./dispatcher.ts"
 import { checkState, type GateView, type GitHub } from "./github.ts"
-import { blockerHold, type LeadRoom, LeadState, readLog, RedAct, redChecks } from "./merge-green.ts"
+import {
+  blockerHold,
+  busyWorktree,
+  type LeadRoom,
+  LeadState,
+  readLog,
+  RedAct,
+  redChecks,
+} from "./merge-green.ts"
 import { MAX_ATTEMPTS, QueueStatus } from "./queue.ts"
 import { ISSUE_REF, projectOf } from "./refs.ts"
 import {
@@ -90,6 +99,7 @@ export async function recover(
   room: LeadRoom,
   launch: ReturnType<typeof startRoom>,
   signal: AbortSignal,
+  checkouts: CheckoutPorts | null = null,
 ) {
   const { sql, github, now } = deps
   const at = now()
@@ -195,6 +205,10 @@ export async function recover(
       const blocked = behind ? null : await blockerHold(github, item)
       if (blocked) {
         starter.log(`recovery: ${pr} ${blocked}`)
+        continue
+      }
+      if (!behind && await busyWorktree(pr, view, checkouts).catch(() => false)) {
+        starter.log(`recovery: ${pr} held: a process is in the branch's worktree`)
         continue
       }
       // A diagnosis and a stuck head get one run per head, whatever claims merge on green has.

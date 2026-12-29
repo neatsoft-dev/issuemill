@@ -5932,6 +5932,124 @@ const manualItem = (setup: (gh: FakeGh, fakes: Fakes) => void) => (gh: FakeGh, f
   gh.restIssues.set(BLOCKED_ITEM, labelled(1))
 }
 
+const TREE = `/worktrees/feat (local)/thing`
+
+/** A worktree listing and the result of matching the probe's pattern against one live cwd. */
+function working(cwd: string | null, branch = `feat/thing`) {
+  const calls: string[] = []
+  return {
+    home: `/home/owner`,
+    calls,
+    exec(argv: string[]) {
+      calls.push(argv[0])
+      const list = argv[0] === `git`
+      const stdout = list ? `worktree ${TREE}\nbranch refs/heads/${branch}\n` : ``
+      const success = list || (cwd !== null && new RegExp(argv.at(-1)!).test(cwd))
+      return Promise.resolve({ success, code: success ? 0 : 1, stdout, stderr: `` })
+    },
+  }
+}
+
+Deno.test(`#2839 a process in the branch worktree leaves a red repair its retry and room`, async () => {
+  const room = roomOf(1)
+  const fakes = { ...leftBy(true, RedAct.Lead), room, checkouts: working(TREE) }
+  const { heads, leads, log } = await run([candidate()], redOn(REAL), undefined, fakes)
+  expect(leads.started).toEqual([])
+  expect([...heads.rows.keys()]).toEqual([row(RedAct.Lead)])
+  expect(await room.why(BLOCKED_ITEM)).toBeNull()
+  expect(log).toEqual([`merge-green: ${PR} held: a process is in the branch's worktree`])
+})
+
+Deno.test(`#2839 a conflict waits for a process in a subdirectory and starts once after exit`, async () => {
+  const conflictHolds = new Map<string, ConflictHold>()
+  const fakes = mergingTo(stopped(`a.ts conflicts`), {
+    conflictHolds,
+    checkouts: working(`${TREE}/src`),
+  })
+  const pass = () => run([candidate()], conflicting(), undefined, fakes)
+  const { leads, heads, merges } = await pass()
+  expect(leads.started).toEqual([])
+  expect(heads.rows.size).toBe(0)
+  expect(conflictHolds.has(PR)).toBe(true)
+  fakes.checkouts = working(null)
+  await pass()
+  await pass()
+  expect(leads.causes).toEqual([`conflict`])
+  expect(merges.calls).toHaveLength(1)
+  expect(conflictHolds.has(PR)).toBe(false)
+})
+
+for (
+  const [name, checkouts] of [
+    [`a sibling with the same prefix`, working(`${TREE}-2`)],
+    [`a different branch`, working(TREE, `feat/other`)],
+    [`no checkout`, undefined],
+    [`an unreadable checkout`, { home: `/home/owner`, exec: () => Promise.reject(new Error()) }],
+  ] as const
+) {
+  Deno.test(`#2839 ${name} does not hold a red repair`, async () => {
+    const fakes = { ...sweepWith(fakeRedHeads()), checkouts }
+    const { leads } = await run([candidate()], redOn(REAL), undefined, fakes)
+    expect(leads.causes).toEqual([`red-ci`])
+  })
+}
+
+Deno.test(`#2839 a local branch with a fork's name does not hold its conflict repair`, async () => {
+  const fakes = mergingTo(stopped(`fork`), { checkouts: working(TREE) })
+  const { leads } = await run(
+    [candidate()],
+    conflicting({ isCrossRepository: true }),
+    undefined,
+    fakes,
+  )
+  expect(leads.causes).toEqual([`conflict`])
+})
+
+Deno.test(`#2839 a checkout mapped to another repository does not hold a repair`, async () => {
+  const checkouts = new Map([[`rostok`, { repo: `other/rostok`, folder: `rostok` }]])
+  setInstall({ ...TEST_INSTALL, checkouts })
+  try {
+    const fakes = { ...sweepWith(fakeRedHeads()), checkouts: working(TREE) }
+    const { leads } = await run([candidate()], redOn(REAL), undefined, fakes)
+    expect(leads.causes).toEqual([`red-ci`])
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+})
+
+Deno.test(`#2839 a timed out process read does not hold a repair`, async () => {
+  const checkouts = working(TREE)
+  const exec = checkouts.exec
+  checkouts.exec = (argv) =>
+    argv[0] === `git` ? exec(argv) : Promise.reject(new DOMException(`timeout`, `TimeoutError`))
+  const fakes = { ...sweepWith(fakeRedHeads()), checkouts }
+  const { leads } = await run([candidate()], redOn(REAL), undefined, fakes)
+  expect(leads.causes).toEqual([`red-ci`])
+})
+
+for (
+  const [name, setup, line] of [
+    [`owner`, manualItem, MANUAL_ITEM],
+    [`blocker`, blockedBy, BLOCKED],
+  ] as const
+) {
+  Deno.test(`#2839 the ${name} hold comes before a worktree read`, async () => {
+    const checkouts = working(TREE)
+    const fakes = { ...sweepWith(fakeRedHeads()), checkouts }
+    const { log } = await run([candidate()], setup(redOn(REAL)), undefined, fakes)
+    expect(log).toEqual([line])
+    expect(checkouts.calls).toEqual([])
+  })
+}
+
+Deno.test(`#2839 a stuck merge starts without checking worktrees`, async () => {
+  const checkouts = working(TREE)
+  const fakes = { ...sweepWith(fakeRedHeads(pendingSince(1))), checkouts }
+  const { leads } = await run([candidate()], pendingView, undefined, fakes)
+  expect(leads.causes).toEqual([`merge-stopped`])
+  expect(checkouts.calls).toEqual([])
+})
+
 Deno.test(`a red head's lead run waits, unrecorded, while its item is manual`, async () => {
   const first = await run([candidate()], manualItem(redOn(REAL)))
   expect(first.log).toEqual([MANUAL_ITEM])

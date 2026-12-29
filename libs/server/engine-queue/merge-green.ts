@@ -19,7 +19,7 @@
  * @module
  */
 import type { FollowUpCause } from "@domain/engine"
-import { install } from "@server/engine-settings/install.ts"
+import { checkoutOf, install } from "@server/engine-settings/install.ts"
 import { pooledMap } from "@std/async"
 import {
   canceledWip,
@@ -58,6 +58,7 @@ import { closeNarrowed } from "./narrowed.ts"
 import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
 import type { RedMain } from "./red-main.ts"
 import { projectOf, repoOf, TEXT_MAX, underRepo } from "./refs.ts"
+import { git, parseWorktrees } from "./rescue.ts"
 import { noLeadRoom, type Slot } from "./room.ts"
 import { type BriefItem, guard, oneLine, type StarterDeps } from "./starter.ts"
 
@@ -851,7 +852,7 @@ export interface Diagnosis {
  */
 const DIAGNOSIS_MS = 60 * 60_000
 
-/** A conflicting head whose repair waited on a blocker or full lead room, kept across passes. */
+/** A conflicting head whose repair could not start, kept across passes. */
 export interface ConflictHold {
   head: string
   base: string
@@ -879,7 +880,7 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   startLead(item: BriefItem, cause: FollowUpCause): Promise<LeadStart>
   /** Merges a conflicting PR's base branch into it (`merge-main.ts`). */
   mergeMain: MergeMain
-  /** Conflicting heads whose repair waits on a blocker or full room, kept across passes. */
+  /** Conflicting heads whose repair could not start, kept across passes. */
   conflictHolds?: Map<string, ConflictHold>
   /** PRs whose red head awaits diagnosis, kept across dispatcher passes. */
   diagnosed?: Map<string, Diagnosis>
@@ -891,7 +892,7 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
    * until it ends. Every other PR goes on. Without it, the merge runs in the pass.
    */
   updates?: Map<string, Promise<void>>
-  /** git and the home of the checkouts, for the close-out after a merge; `null` cleans none. */
+  /** Local checkouts for repair holds and cleanup after a merge, when available. */
   checkouts: CheckoutPorts | null
   /** A fresh read used for a decision, excluding confirmation reads after a merge. */
   inspected?(pr: string, view: MergeView): void
@@ -1556,7 +1557,7 @@ async function mergeBase(pr: MergeCandidate, view: MergeView, because: string, d
 
 /**
  * Starts (or holds) a conflict repair run for `pr` after `mergeBase` stopped for `why`.
- * Records `holdKey` in `conflictHolds` when held by full room, a blocker, or a refused lead start,
+ * Records `holdKey` in `conflictHolds` when the repair run could not start,
  * checking `defaultBranch` lazily when `verifyDefault` is true, and clears it otherwise.
  */
 async function repairConflict(
@@ -1604,7 +1605,7 @@ async function repairConflict(
  * sweep merges it on green. A merge that adds nothing holds it. A merge that stopped starts a lead
  * run on its item, as a red head does ({@link settleRed}): when the room allows it, once per head
  * ({@link RedAct.Conflict}). A head a lead run took is not merged again. A head whose repair waited
- * on a blocker or full room with the same default base tip skips `mergeBase` and retries the hold
+ * with the same default base tip skips `mergeBase` and retries the hold
  * directly. A merge waits while CI is full ({@link fullCiPace}), since its push starts a full run.
  * With `deps.updates`, it runs off the pass ({@link offPass}), and the pass gets a line saying so.
  */
@@ -1831,7 +1832,7 @@ async function restartPipelines(
  * head's does ({@link settleRed}): when the room allows it, once per head ({@link RedAct.Stuck}),
  * and a lead run that did not start gives the head back. Only a live PR gets here.
  */
-async function settleStuck(pr: MergeCandidate, why: string, deps: MergeDeps): Promise<string> {
+async function settleStuck(pr: MergeCandidate, why: string, deps: MergeSweep): Promise<string> {
   const took = `held: a lead run already took its stuck head ${pr.head.slice(0, 7)}`
   if (await deps.redHeads.has(pr.pr, pr.head, RedAct.Stuck)) return took
   const noRoom = await roomHold(pr, deps)
@@ -2063,16 +2064,39 @@ async function manualHold(
 }
 
 /**
+ * Only a live cwd in this branch's tree holds a repair. Probe again on each pass, even after a
+ * remembered conflict. A missing checkout, unreadable process or timeout gives no evidence of work.
+ */
+export async function busyWorktree(
+  pr: string,
+  view: MergeView | undefined,
+  checkouts: CheckoutPorts | null,
+): Promise<boolean> {
+  if (!checkouts || !view || view.isCrossRepository) return false
+  const { exec } = checkouts
+  const signal = AbortSignal.timeout(3000)
+  const list = await git(exec, checkoutOf(repoOf(pr)), [`worktree`, `list`, `--porcelain`], signal)
+  if (!list.success) return false
+  const tree = parseWorktrees(list.stdout).find(({ branch }) => branch === view.headRefName)
+  if (!tree?.path) return false
+  // Match whole path components. Pass the escaped pattern as data and return no process paths.
+  const path = tree.path.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
+  const probe = `readlink -z /proc/[0-9]*/cwd 2>/dev/null | grep -zEq -- "$1"`
+  const result = await exec([`timeout`, `2`, `sh`, `-c`, probe, `sh`, `^${path}(/|$)`], { signal })
+  return result.success
+}
+
+/**
  * Claims `act` on `pr`'s head and starts a lead run on its item. A run that did not start gives the
  * claim back; else it takes its room. `null` means the head was already claimed, so none started.
  * A {@link manualHold} takes no claim and starts none, whatever the cause; neither does a
- * {@link blockerHold}.
+ * {@link blockerHold} or a {@link busyWorktree}.
  */
 async function startRepair(
   pr: MergeCandidate,
   act: RedAct,
   cause: FollowUpCause,
-  deps: MergeDeps,
+  deps: MergeSweep,
   brief: Omit<BriefItem, `issue`>,
 ): Promise<LeadStart | null> {
   // A stuck PR passed its gate and only waits to merge, and a merge never waits for blockers.
@@ -2089,6 +2113,12 @@ async function startRepair(
       : Issues.Blocked,
   })
   if (hold) return { line: hold, notStarted: true, held: true }
+  if (
+    cause !== `merge-stopped` &&
+    await busyWorktree(pr.pr, deps.views.get(pr.pr), deps.checkouts).catch(() => false)
+  ) {
+    return { line: `held: a process is in the branch's worktree`, notStarted: true, held: true }
+  }
   // Only now: a claim given back here would burn the head's one retake.
   if (!await deps.redHeads.claim(pr.pr, pr.head, act, pr.item)) return null
   const started = await deps.startLead({ issue: pr.item, ...brief }, cause)

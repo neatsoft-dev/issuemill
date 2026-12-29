@@ -787,8 +787,8 @@ async function afterPass(
   if (wait) log(`dispatcher: release steps wait: ${wait}`)
   else {
     if (room && !room.stop && !signal.aborted) {
-      await recover(deps, starts, slots, startRoom(deps.sql, starter), signal).catch((error) =>
-        log(`dispatcher: recovery failed: ${failureCategory(error)}`)
+      await recover(deps, starts, slots, startRoom(deps.sql, starter), signal, checkouts).catch(
+        (error) => log(`dispatcher: recovery failed: ${failureCategory(error)}`),
       )
     }
     if (signal.aborted) return

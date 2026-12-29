@@ -180,6 +180,12 @@ No repair run of the merge sweep, the stuck lead run included, starts while an o
 closes, or the open issue it was built for, is labelled `manual` or `needs-decision`, or while its
 labels cannot be read. It takes no claim either, so a later pass can start it once the hold ends.
 
+Before starting a red-CI or conflict repair, both the merge sweep and the recovery sweep check
+the PR branch's local worktree in the same repository. A live process there or in a subdirectory
+holds the repair without taking a claim or a slot. The next pass checks again after the process
+exits. A missing checkout, failed read or timeout does not hold the repair.
+The worktree lookup and process check share a three-second limit.
+
 The same sweep diagnoses recent failed jobs outside that repair path, including failed jobs
 without an issue when the checkout identifies a live project. It uses the project's checkout
 and account. It looks back seven days and excludes later attempts, jobs waiting on the owner,

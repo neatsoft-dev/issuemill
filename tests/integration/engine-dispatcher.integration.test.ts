@@ -69,7 +69,7 @@ import {
   watchedRepos,
   withTickLock,
 } from "@server/engine-queue/+lib.ts"
-import { runningRuns } from "@server/engine-queue/close-out.ts"
+import { type CheckoutPorts, runningRuns } from "@server/engine-queue/close-out.ts"
 import { afterChain } from "@server/engine-queue/dispatcher.ts"
 import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/lessons.ts"
 import { answerRow } from "@server/engine-asks/answers.ts"
@@ -4019,6 +4019,7 @@ async function sweepClaimPr(
     signal = new AbortController().signal,
     why = (_pr: string): Promise<string | null> => Promise.resolve(null),
     setup = (_fake: ReturnType<typeof gatePassedGh>): void => {},
+    checkouts = null as CheckoutPorts | null,
   } = {},
 ) {
   const fake = gatePassedGh()
@@ -4041,6 +4042,7 @@ async function sweepClaimPr(
     { why, take: () => {} },
     startRoom(sql, { ...deps, ...override }),
     signal,
+    checkouts,
   )
   return started
 }
@@ -4551,6 +4553,66 @@ const repairClaims = async (sql: postgres.Sql) =>
 
 const headActs = async (sql: postgres.Sql) =>
   (await sql<{ act: RedAct }[]>`SELECT act FROM ci_red_heads ORDER BY act`).map(({ act }) => act)
+
+/** The PR branch has a working process until the test marks it idle. */
+function recoveryCheckout() {
+  const checkout = {
+    home: `/home/u`,
+    busy: true,
+    reads: 0,
+    exec([cmd]: string[]) {
+      checkout.reads++
+      const stdout = cmd === `git` ? `worktree /tree\nbranch refs/heads/feat/thing\n` : ``
+      const success = cmd === `git` || checkout.busy
+      return Promise.resolve({ success, stdout, stderr: ``, code: success ? 0 : 1 })
+    },
+  }
+  return checkout
+}
+
+for (const cause of [`red-ci`, `conflict`]) {
+  Deno.test(`#2839 recovery leaves ${cause} unclaimed until the worktree process exits`, async () => {
+    await withSchema(async (sql) => {
+      const red = cause === `red-ci`
+      if (red) {
+        await liveShop(sql)
+        await waitingClaimPr(sql)
+      } else await conflictedHandoff(sql)
+      const changes = red
+        ? { statusCheckRollup: [{ state: `FAILURE`, context: `ci` }] }
+        : CONFLICTING
+      const checkouts = recoveryCheckout()
+      const sweep = (at: Date) => sweepClaimPr(sql, at, changes, undefined, {}, { checkouts })
+      expect(await sweep(NOW)).toEqual([])
+      expect(await headActs(sql)).toEqual(red ? [] : [RedAct.Conflict])
+      expect(await repairClaims(sql)).toEqual([])
+      checkouts.busy = false
+      expect((await sweep(LATER_SWEEP)).map((input) => input.cause)).toEqual([cause])
+    })
+  })
+}
+
+for (
+  const [name, changes, options] of [
+    [`owner hold`, { ...CONFLICTING, labels: [{ name: `manual` }] }, {}],
+    [`blocker hold`, CONFLICTING, BLOCKED],
+    [`stuck merge`, BEHIND, {}],
+  ] as const
+) {
+  Deno.test(`#2839 recovery skips the worktree read for the ${name}`, async () => {
+    await withSchema(async (sql) => {
+      const behind = changes === BEHIND
+      await conflictedHandoff(sql, behind ? STUCK : {})
+      const checkouts = recoveryCheckout()
+      const started = await sweepClaimPr(sql, NOW, changes, undefined, {}, {
+        ...options,
+        checkouts,
+      })
+      expect(started.map((input) => input.cause)).toEqual(behind ? [`merge-stopped`] : [])
+      expect(checkouts.reads).toBe(0)
+    })
+  })
+}
 
 Deno.test(`recovery holds a blocked PR's repair unclaimed, repairs the next, and returns to it`, async () => {
   await withSchema(async (sql) => {
