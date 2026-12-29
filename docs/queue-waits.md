@@ -117,8 +117,9 @@ leaves or a stored blocker holds it, plus one per 100 new blockers and one or mo
 blocker that is open and that nothing moves.
 
 A blocker that closed before the first of those two runs began counts as one
-another run would name again. A wait on a JSR version has no such check: a published version always
-queues the row again, and closed issues beside it do not until then.
+another run would name again. A wait on a JSR version has no such check. A published version
+queues the row again unless an issue it also waits on is open or unread. Closed issues alone
+cannot wake a row waiting for an unpublished version.
 
 A live issue does not wait for a blocker that is only `queued` or `waiting` in a shadow project,
 because nothing starts it there. A blocker keeps holding when the read that would have queued it

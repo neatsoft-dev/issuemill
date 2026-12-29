@@ -358,7 +358,7 @@ export function continuationRef(reason: string | null): string | undefined {
  */
 export async function blockersOf(
   github: GitHub,
-  { issue, reason }: QueueItem,
+  { issue, reason }: Pick<QueueItem, `issue` | `reason`>,
   view: { body: string; comments: readonly Comment[] },
   canon: Canon,
 ): Promise<{ refs: string[] } | { failed: string }> {

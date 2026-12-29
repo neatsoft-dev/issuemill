@@ -240,14 +240,21 @@ Any other database error still fails the whole pass, which starts nothing.
    GitHub after its row, every one of whose blockers that call found closed, one of whose JSR
    refs is met, or whose start date arrived
    (see [Condition wakes](queue-waits.md#condition-wakes)) is
-   queued again. The owner's changes are an edit of the body or title, a label added or removed, a
-   removed "blocked by" link, and a comment or an edit of a comment. Nobody else's change counts,
+   queued again. An open or unread issue hold in the current queue defers a condition wake,
+   including its pin bump, even on later passes. The owner's changes are an edit of the body
+   or title, a label added or removed,
+   and a comment or an edit of a comment. Nobody else's change counts,
    nor does a mention or a cross-reference. While an item waits on a JSR version that is not
-   published, a comment alone does not queue it, and his other changes do. The issue's `updatedAt`
-   is the cheap first check: only when it is later than the row's last write does GitHub get one
-   more GraphQL call for that issue (`owner-change.ts`), which reads the newest 100 comments and,
+   published, a comment alone does not queue it, and his other changes do. These checks require
+   the issue's `updatedAt` to be later than the row's last write. Removing a "blocked by" link can
+   leave that time unchanged. Each pass also checks one dependency wait in each queue (current and
+   old), rotating by issue name. The latest removal of that blocker must be by the owner after
+   the write. A tie with another or unknown actor keeps the link. The pass checks current links
+   and declarations before dropping it, then evaluates the remaining waits as usual.
+   The GraphQL call (`owner-change.ts`) reads the newest 100 comments and,
    apart from them, the newest 100 of the other events. The answer is reused for up to an hour
-   while `updatedAt` stays the same. A failed read counts as no change, is a line of the pass's
+   while `updatedAt` stays the same, except that a probe refreshes a possible owner removal.
+   A failed read counts as no change, is a line of the pass's
    output, and the next tick reads again. When the call that reads the blockers
    fails, the pass logs one line, records nothing and queues no item again for its blockers.
    Then every waiting row meets the one rule of

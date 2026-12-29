@@ -29,6 +29,7 @@ import { applyReviewAnswers, readyReviewAnswers, type ReviewAnswer } from "./rev
 import {
   anyIssueClosed,
   BLOCKER_STATES_MAX,
+  type BlockerStates,
   dropClosedWaiting,
   queueBlockers,
   readStates,
@@ -128,7 +129,7 @@ import {
   WATCHING,
 } from "./queue.ts"
 import { liveMains, type RedMain, shadowStep, type StreakStep } from "./red-main.ts"
-import { neededPipelines, repoOf, startDateHold } from "./refs.ts"
+import { ISSUE_REF, neededPipelines, repoOf, startDateHold } from "./refs.ts"
 import { scheduledItems } from "./rank.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 import { resumable, staleClaims } from "./stale.ts"
@@ -909,6 +910,17 @@ async function onePass(
   return dry ? await run() : await withTickLock(deps.sql, run, (line) => lines.push(line))
 }
 
+/** A condition read before the queue was built cannot bypass an open or unread issue hold. */
+export function deferBlockedWakes(rows: Rows, wakes: Wakes, states: BlockerStates | null) {
+  wakes.woken = new Map([...wakes.woken].filter(([issue, wake]) => {
+    const item = rows.items.get(issue)
+    return wake.kind === WakeKind.Watch || item?.status !== QueueStatus.Waiting ||
+      !item.waitsOn.some((ref) =>
+        ISSUE_REF.test(ref) && states?.get(ref.toLowerCase())?.open !== false
+      )
+  }))
+}
+
 /**
  * Reads the focus repositories (with their stale claims) and the tooling repositories and builds
  * the queue: queues waiting items again ({@link requeueWaiting}); plans it again only when
@@ -1020,6 +1032,7 @@ async function buildQueue(
       now,
       github,
       inputs.focus,
+      canon,
     ),
   ]
   const plans = projectPlans(
@@ -1074,6 +1087,7 @@ async function buildQueue(
       for (const ref of states.keys()) if (failed.has(repoOf(ref))) missed.add(ref)
     }
   }
+  deferBlockedWakes(rows, wakes, states)
   const moving: Moving = {
     items: rows.items,
     owner: await readOwnerList(sql, canon),
@@ -1223,7 +1237,15 @@ async function pass(
   const loadHeld = state.held
   const checks = new Map<string, boolean>()
   const mains = new Map<string, string | null>()
-  const changed = ownerChanged(github, state.updated, state.now, (line) => state.lines.push(line))
+  const changed = ownerChanged(
+    github,
+    state.updated,
+    state.now,
+    (line) => state.lines.push(line),
+    inputs.held.values().filter((row) => row.status === `waiting`),
+    state.canon,
+    `held`,
+  )
   for (const item of queued) {
     const spare = state.spare.has(item.project)
     if (spare && !weightedDone) {
@@ -1243,19 +1265,22 @@ async function pass(
     const direct = mergeRun !== undefined
     const waitingMerge = waitingMerges.has(item.issue)
     // The old tick starts only items its own queue holds as `queued`, after its `requeueWaiting`
-    // queued waiting ones again. A wake queues one by itself; otherwise a held pass asks only about
-    // a row that could pass or merge.
+    // queued waiting ones again. Dates and versions still need the held row's issue check.
+    // A held pass asks only about a row that could pass or merge.
     const held = inputs.held.get(item.issue)
     const redFix = state.redFixes.has(item.issue)
-    const requeued = held?.status === `waiting` && (wake !== undefined ||
+    const conditional = wake?.kind === WakeKind.Jsr || wake?.kind === WakeKind.StartDate
+    const requeued = held?.status === `waiting` && (
+      (wake && (!conditional || !held.waitsOn.some((ref) => ISSUE_REF.test(ref)))) ||
       (!loadHeld || redFix || handoff !== undefined || direct || waitingMerge) &&
-        await requeueReason(
+        typeof await requeueReason(
             anyIssueClosed(github),
             held,
             changed,
             state.wakes.published,
             state.now,
-          ) !== null)
+          ) === `string`
+    )
     // Next, as in the old tick: an item it merges in code takes no slot, even past the ceiling.
     if (merging.has(item.issue) || storedMerges || (requeued && waitingMerge)) {
       const reason = releasing.has(item.issue) && !withMerges.has(item.issue) && !storedMerges
