@@ -26,9 +26,9 @@ labels:
 steps:
   e2e-full:
     # Every browser test of the product (`e2e/*.e2e.ts`), in ci-browser.yml's CI image (the top of
-    # that file). The specs that start the app with no network need the built SPA behind nginx; a
+    # that file). The offline specs (`OFFLINE_SPECS`) need the built SPA behind nginx; a
     # step has no container tool, so `E2E_BUILT=nginx` installs the build into this container's own
-    # nginx, as e2e/spa/run.sh does. The script installs the dependencies itself.
+    # nginx, as e2e/spa/run.sh does.
     image: antonshubin/template-ci:3@sha256:c4d20a24d925f57ef3c28a407722321310e63ce98c64a116014375ab66016250
     environment:
       DB_HOST: postgres
@@ -49,6 +49,13 @@ steps:
     commands:
       - deno --version
       - echo "127.0.0.1 app.localhost" >> /etc/hosts
+      # `deno task` installs node_modules before the script starts, with no retry of its own. The
+      # script installs a linked branch itself.
+      - |
+          if [ ! -f linked.txt ]; then
+            # There is no shared Deno cache because Woodpecker disables volumes here.
+            timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+          fi
       # Stops after ten failed tests in a pass: when sign-in itself is broken every test fails
       # slowly. Woodpecker writes this workflow's shard into `${SHARD}`.
       - deno task e2e:local --max-failures=10 --shard=${SHARD}

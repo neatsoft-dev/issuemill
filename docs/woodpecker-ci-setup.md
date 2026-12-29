@@ -198,9 +198,9 @@ the host with it.
   browser fails here.
 - `e2e-full`, in `e2e-nightly.yml`, runs every `e2e/*.e2e.ts` in the nightly run only: `deno task
   e2e:local --max-failures=10 --shard=<n>/2`, one workflow per shard (the `matrix` list; it must
-  hold every shard of the total), with the built SPA in the container's own nginx for the specs that
-  start the app with no network (`E2E_BUILT=nginx`). The suite is
-  split because one workflow cannot hold it within the server's 90-minute limit. The workflow waits
+  hold every shard of the total), with the built SPA in the container's own nginx for the offline
+  specs (`OFFLINE_SPECS`; `E2E_BUILT=nginx`). The suite is split because one workflow cannot hold it
+  within the server's 90-minute limit. The workflow waits
   for `ci-browser.yml`, so Lighthouse measures with no suite beside it, and runs
   when that one is red
   too. It is not part of the pull-request check, so it blocks no pull request by its checks; a red

@@ -48,6 +48,13 @@ Deno.test("a run that names only offline specs makes one pass, on the built SPA"
     ])
 })
 
+Deno.test("the specs that drop the connection of an open page run on the built SPA", () => {
+  for (const name of [`groups-socket`, `realtime-resume`, `push-sign-out`]) {
+    const [pass, ...rest] = planPasses([`e2e/${name}.e2e.ts`], undefined, () => true)
+    expect([name, pass.server, rest]).toEqual([name, `built`, []])
+  }
+})
+
 Deno.test("a run that names only other specs makes one pass, on the dev server", () => {
   expect(planPasses([`e2e/notes.e2e.ts:42`, `--headed`], undefined, isSpecFile)).toEqual([
     { server: `dev`, specs: `other`, args: [`/\\/notes\\.e2e\\.ts$/:42`, `--headed`] },

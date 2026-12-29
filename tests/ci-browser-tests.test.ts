@@ -491,6 +491,22 @@ Deno.test("every spec of the smoke set is a file in e2e/", async () => {
   }
 })
 
+Deno.test("the smoke and whole-suite steps try the install three times before deno task needs it", async () => {
+  // `deno task` installs node_modules itself, once, before the script's own retries start.
+  const steps = [
+    [await browserWorkflow(), `e2e-smoke`, SMOKE],
+    [await nightlyWorkflow(), `e2e-full`, SHARDED_SUITE],
+  ] as const
+  for (const [parsed, name, suite] of steps) {
+    const commands = list(parsed.steps?.[name]?.commands)
+    const install = commands.findIndex((line) =>
+      line.includes(threeAttempts(`deno install --frozen`))
+    )
+    const run = commands.indexOf(suite)
+    expect([name, install >= 0 && install < run]).toEqual([name, true])
+  }
+})
+
 Deno.test("a pull request runs the smoke set in a step that fails the pipeline", async () => {
   expect(blockingSteps(await browserWorkflow(), SMOKE, "pull_request", "main")).toEqual([
     "e2e-smoke",

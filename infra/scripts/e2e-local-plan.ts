@@ -1,6 +1,6 @@
 /**
- * Decides which Playwright passes one `deno task e2e:local` makes, and against what: the specs
- * that start the app with no network run against the built SPA, every other spec against the dev
+ * Decides which Playwright passes one `deno task e2e:local` makes, and against what: the offline
+ * specs ({@link OFFLINE_SPECS}) run against the built SPA, every other spec against the dev
  * server (docs/offline-app-shell.md). `e2e-local.sh` runs this file with the value of
  * `E2E_SPA` (or an empty string) and its own arguments, and reads the plan from standard output.
  */
@@ -22,7 +22,11 @@ export interface Pass {
   args: string[]
 }
 
-/** The specs that need the built SPA's service worker, most of them to load with no network. */
+/**
+ * The specs that need the built SPA: for its service worker, most of them to load with no network,
+ * or because they drop the connection of an open page. On the dev server Vite reloads the page
+ * when its own socket drops, which leaves an offline page blank.
+ */
 export const OFFLINE_SPECS = [
   `offline.e2e.ts`,
   `local-data.e2e.ts`,
@@ -31,6 +35,9 @@ export const OFFLINE_SPECS = [
   `notes-restore-offline.e2e.ts`,
   `engine-copies.e2e.ts`,
   `connect-app.e2e.ts`,
+  `groups-socket.e2e.ts`,
+  `realtime-resume.e2e.ts`,
+  `push-sign-out.e2e.ts`,
 ]
 
 /**
