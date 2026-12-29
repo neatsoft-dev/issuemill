@@ -5,7 +5,7 @@
 # - scoped: any other change. Runs `deno install --frozen`, as CI does, then the format, lint and
 #   focused-test checks on the whole repository, a type check of the changed TypeScript files, and
 #   the changed test files plus the test file next to each changed source file. CI runs the rest.
-# - full: `FULL_CHECK=1` in the push's environment, a change to `deno.lock` or any `deno.json(c)`,
+# - full: `FULL_CHECK=1`, a lockfile or manifest change (except task descriptions),
 #   a path git quotes, or no origin/main or no history shared with it. Runs the install, then
 #   each part of `deno task check:all` in turn, in one heavy.sh slot, and records the tree when it
 #   passes.
@@ -30,22 +30,34 @@ is_internal_markdown() {
   esac
 }
 
-# Prints the files a pushed commit changes against origin/main, one per line; fails without
-# origin/main or a shared history. `--no-renames` lists a renamed file's old path too, so renaming
-# code to Markdown stays code.
-changed_files() {
-  git rev-parse --verify -q origin/main >/dev/null &&
-    git diff --name-only --no-renames "origin/main...$1"
+# A test-only follow-up can reuse the full pass of the remote tip. Include both sides of a
+# rename so renaming code to a test cannot hide a source change.
+test_changes() {
+  case $1 in *[!0]*) ;; *) return 1 ;; esac
+  previous=$(git rev-parse --verify -q "$1^{tree}") &&
+    [ -f "$passed_dir/$previous" ] &&
+    git merge-base --is-ancestor "$1" "$2" &&
+    delta=$(git diff --name-only --no-renames "$1" "$2") || return 1
+  while IFS= read -r path; do
+    case $path in *.test.ts | *.test.tsx) ;; *) return 1 ;; esac
+  done <<EOF
+$delta
+EOF
+  printf '%s\n' "$delta"
 }
 
-# Prints what the changed files in $1 need: `full`, `scoped`, `format`, or nothing for none.
+# Set this ref's mode, saving manifest comparisons until the parser is installed.
 check_for() {
+  mode=
   [ -z "$1" ] && return
   mode=format
   while IFS= read -r file; do
     case $file in
-      \"* | deno.lock | deno.json | deno.jsonc | */deno.json | */deno.jsonc)
-        echo full
+      deno.json | deno.jsonc | */deno.json | */deno.jsonc)
+        manifests="$manifests$base:$local_sha:$file$nl"
+        ;;
+      \"* | deno.lock)
+        mode=full
         return
         ;;
     esac
@@ -53,7 +65,6 @@ check_for() {
   done <<EOF
 $1
 EOF
-  echo $mode
 }
 
 # Prints HEAD's tree when the working tree is exactly that commit, untracked files included.
@@ -68,7 +79,8 @@ nl='
 needed=
 passed=
 changed=
-while read -r _ local_sha _ _; do
+manifests=
+while read -r _ local_sha _ remote_sha; do
   # A deletion's local sha is all zeros.
   case $local_sha in *[!0]*) ;; *) continue ;; esac
   # A prior full pass still needs the checks against the latest origin/main.
@@ -77,8 +89,10 @@ while read -r _ local_sha _ _; do
     passed=1
     continue
   fi
-  if files=$(changed_files "$local_sha"); then
-    mode=$(check_for "$files")
+  if base=$(git merge-base origin/main "$local_sha" 2>/dev/null) &&
+    files=$(test_changes "$remote_sha" "$local_sha" ||
+      git diff --name-only --no-renames "$base" "$local_sha"); then
+    check_for "$files"
   else
     mode=full
   fi
@@ -162,6 +176,18 @@ if ! { timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install
     "Run the task that needs the new dependency once with network access," \
     "then commit deno.lock." >&2
   exit 1
+fi
+
+# A cold push has the JSONC parser only after the frozen install. Any comparison failure is full.
+if [ "$needed" = scoped ] && [ -n "$manifests" ]; then
+  while IFS=: read -r base tip file; do
+    [ -n "$base" ] || break
+    deno run --cached-only --no-config --no-lock --allow-run=git \
+      infra/scripts/task-descriptions.ts "$base" "$tip" "$file" 2>/dev/null ||
+      { needed=full; break; }
+  done <<EOF
+$manifests
+EOF
 fi
 
 # The tasks `check:all` runs in deno.jsonc, one after another, each with its own time limit. tests/pre-push-hook.test.ts fails when this list and deno.jsonc differ.

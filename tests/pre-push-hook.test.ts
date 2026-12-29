@@ -20,7 +20,7 @@ const HEAVY = new URL(`../infra/scripts/heavy.sh`, import.meta.url)
 /** The Deno version the fake `deno` reports, as on a host newer than the pinned 2.9.7. */
 const HOST_DENO = `2.9.9`
 
-// Never calls the real deno; the depth variable stops it from running itself. SLOT says whether
+// Only hook helpers run on real Deno. The depth variable stops recursion. SLOT says whether
 // the call ran inside the fake limiter's slot. `--version` answers HOST_DENO unlogged. `upgrade`
 // writes a pinned binary to its --output path, unless FAKE_DENO_UPGRADE_FAILS is set: a script
 // that runs this fake with FAKE_DENO_PINNED set, so its calls are logged as `pinned <version>: …`.
@@ -34,6 +34,11 @@ fi
 [ -n "$FAKE_DENO_DEPTH" ] && exit 99
 export FAKE_DENO_DEPTH=1
 case "$*" in
+  "run "*" infra/scripts/task-descriptions.ts "*)
+    # A cold cache has the parser only after the install.
+    grep -q '^install --frozen ' "$FAKE_DENO_LOG" || exit 1
+    exec "$REAL_DENO" "$@"
+    ;;
   "run "*" infra/scripts/early-guards.ts")
     [ ! -f infra/scripts/early-guards.ts ] || exec "$REAL_DENO" "$@"
     [ "$FAKE_DENO_RED" = early-guards ] || exit 0
@@ -212,6 +217,9 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
     const env = (extra: Record<string, string> = {}) => ({
       PATH: `${dir}/bin:${Deno.env.get(`PATH`)}`,
       HOME: dir,
+      // Keep the already imported JSONC parser available offline in the isolated checkout.
+      DENO_DIR: Deno.env.get(`DENO_DIR`) ??
+        `${Deno.env.get(`XDG_CACHE_HOME`) ?? `${Deno.env.get(`HOME`)}/.cache`}/deno`,
       REAL_DENO: Deno.execPath(),
       TMPDIR: tmpDir,
       GIT_CONFIG_NOSYSTEM: `1`,
@@ -267,6 +275,10 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
     await Deno.writeTextFile(`${work}/a.txt`, `one\n`)
     await Deno.mkdir(`${work}/infra/scripts`, { recursive: true })
     await Deno.copyFile(HEAVY, `${work}/infra/scripts/heavy.sh`)
+    for (const name of [`task-descriptions.ts`, `git-at.ts`]) {
+      const path = `infra/scripts/${name}`
+      await Deno.copyFile(new URL(`../${path}`, import.meta.url), `${work}/${path}`)
+    }
     await must(work, [`add`, `a.txt`, `infra`])
     await must(work, [`commit`, `-qm`, `one`])
     await must(work, [`remote`, `add`, `origin`, `${dir}/remote.git`])
@@ -839,6 +851,69 @@ Deno.test(`a path with a space reaches the type check and the test run as one ar
     expect(args).toContain(`<check><--quiet><lib/my file.test.ts><lib/my file.ts>`)
     expect(args).toContain(`<task><test><lib/my file.test.ts>`)
   }))
+
+const manifest = `{"tasks":{"build":{"command":"compile","description":"before"}}}`
+const described = manifest.replace(`before`, `after`)
+const setting = (entry: string) => `{${entry},${described.slice(1)}`
+const changes = [
+  [`description`, `deno.jsonc`, `// tasks\n${manifest}`, described, SCOPED_CHECK],
+  [
+    `nested description alongside a test`,
+    `apps/api/deno.json`,
+    manifest,
+    described,
+    [...SCOPED_CHECK, typeCheck(`a.test.ts`), testRun(`a.test.ts`)],
+  ],
+  [`command`, `deno.jsonc`, manifest, described.replace(`compile`, `run`), FULL_CHECK],
+  [`import`, `deno.json`, manifest, setting(`"imports":{"a":"./b.ts"}`), FULL_CHECK],
+  [`compiler`, `deno.jsonc`, manifest, setting(`"compilerOptions":{"strict":true}`), FULL_CHECK],
+  [`permission`, `deno.jsonc`, manifest, setting(`"permissions":{"read":true}`), FULL_CHECK],
+  [`other description`, `deno.jsonc`, manifest, setting(`"description":"x"`), FULL_CHECK],
+  [`parse failure`, `deno.jsonc`, manifest, `{`, FULL_CHECK],
+  [`deletion`, `deno.jsonc`, manifest, null, FULL_CHECK],
+] as const
+for (const [name, path, before, after, expected] of changes) {
+  Deno.test(`manifest push checks the committed ${name}`, () =>
+    withRepo(async (repo) => {
+      const file = `${repo.work}/${path}`
+      await Deno.mkdir(file.slice(0, file.lastIndexOf(`/`)), { recursive: true })
+      await Deno.writeTextFile(file, before)
+      await onMain(repo, [])
+      await repo.git([`switch`, `-qc`, `feature`])
+      if (after === null) await Deno.remove(file)
+      else await Deno.writeTextFile(file, after)
+      if (path === `apps/api/deno.json`) await commitFiles(repo, [`a.test.ts`])
+      else await repo.git([`commit`, `-qam`, `edit manifest`])
+      await Deno.writeTextFile(file, `{}`)
+      const push = await repo.git([`push`, `origin`, `feature`])
+      expect(push.code).toBe(0)
+      expect(await repo.calls()).toEqual(expected)
+    }))
+}
+
+for (const baseline of [`passed`, `missing`, `failed`, `diverged`, `mixed changes`]) {
+  Deno.test(`manifest push with a ${baseline} baseline checks the next test change`, () =>
+    withRepo(async (repo) => {
+      await change(repo)
+      if (baseline === `failed`) {
+        expect((await repo.git([`push`, `origin`, `feature`], 1)).code).not.toBe(0)
+      }
+      const unchecked = baseline === `missing` || baseline === `failed`
+      const push = [`push`, ...(unchecked ? [`--no-verify`] : []), `origin`, `feature`]
+      expect((await repo.git(push)).code).toBe(0)
+      if (baseline === `diverged`) {
+        await repo.git([`reset`, `--soft`, `HEAD^`])
+      }
+      const test = `lib/my file.test.ts`
+      await commitFiles(repo, baseline === `mixed changes` ? [test, `a.ts`] : [test])
+      const prior = (await repo.calls()).length
+      const next = await repo.git([`push`, `--force`, `origin`, `feature`])
+      expect(next.code).toBe(0)
+      expect((await repo.calls()).slice(prior)).toEqual(
+        baseline === `passed` ? [...SCOPED_CHECK, typeCheck(test), testRun(test)] : FULL_CHECK,
+      )
+    }))
+}
 
 for (const file of [`deno.lock`, `deno.jsonc`, `apps/api/deno.json`]) {
   Deno.test(`a change to ${file} runs the full check`, () =>

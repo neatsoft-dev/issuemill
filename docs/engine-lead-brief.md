@@ -192,9 +192,8 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   fix round, cheaper than local reruns. Rerunning one 3 to 4 minute test file at load 60 cost
   an implementer 55 minutes ([#1903](https://github.com/spy4x/issuemill/issues/1903)),
   so such a file
-  runs once and CI runs it again. The pre-push hook runs the full check only with
-  `FULL_CHECK=1` or a change to `deno.jsonc`, a `deno.json` or `deno.lock`; otherwise it runs a
-  scoped check of the changed files.
+  runs once and CI runs it again. The [pre-push hook](development.md) runs scoped checks for
+  task description edits and test-only pushes after a full pass. `FULL_CHECK=1` runs all checks.
 - **The guards task.** Repo-wide guards (private names, clock bounds, file size) fail in CI after
   the gate passed, and a brief cannot list each repo's guards from memory. One task per repo runs
   them all, and the brief says to run it before review

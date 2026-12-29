@@ -219,7 +219,8 @@ share one database and empty it between them. Only a test of a migration itself 
 
 `deno task hooks:install` sets `core.hooksPath`, which git keeps in the config every worktree
 shares, so run it once. The hook picks one of three checks from the files the push changes against
-`origin/main`.
+`origin/main`. If the remote tip is an ancestor with a local full pass and only test files
+changed since then, the hook checks those changes instead.
 
 Every check runs on CI's Deno, the version `DENO_VERSION` in `infra/envs/.env.example` pins, since
 another version formats some Markdown differently. On a host with another version the hook
@@ -228,7 +229,8 @@ every checkout shares, and says so. When that download fails, it says so and che
 Deno; a red format or lint check may then come from the version difference.
 
 The full check runs when the push sets `FULL_CHECK=1` (`FULL_CHECK=1 git push`), changes `deno.lock`
-or any `deno.json` or `deno.jsonc`, changes a path git quotes, or has no history shared with
+or any `deno.json` or `deno.jsonc` (except edits to task descriptions alone), changes a path
+git quotes, or has no history shared with
 `origin/main`. It runs `deno install --frozen` with CI's three attempts, each killed after five
 minutes, and then each task `check:all` runs, one after another, in CI's locale
 (`en_US.UTF-8`) on the working tree, all in one `heavy.sh` slot when the machine has one (above). It

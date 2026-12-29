@@ -610,7 +610,12 @@ export const GROUPS: TestGroup[] = [
   { flags: [], paths: [`tests/load/group-plan.test.ts`] },
   // Pushes from a git repository of its own in a temp folder, with a fake deno first on PATH.
   {
-    flags: [`--allow-read`, `--allow-write`, `--allow-run=git`, `--allow-env=PATH`],
+    flags: [
+      `--allow-read`,
+      `--allow-write`,
+      `--allow-run=git`,
+      `--allow-env=PATH,HOME,DENO_DIR,XDG_CACHE_HOME`,
+    ],
     paths: [`tests/pre-push-hook.test.ts`],
   },
   // Runs a copy of e2e-local.sh in a temp folder, with fake commands first on PATH.
