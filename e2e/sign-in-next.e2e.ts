@@ -164,9 +164,12 @@ test.describe("returning to an app's approval after sign-in", () => {
 
       // Signed in for the app, but not for the approval page: one more try, then the form.
       sendsBack = true
-      await page.goto(signIn)
-      await expect.poll(() => visits.length).toBe(2)
-      await expect(page.locator("[data-e2e=auth-form-login]")).toBeVisible()
+      const login = page.locator("[data-e2e=auth-form-login]")
+      await gotoApp(page, signIn, login, async () => {
+        await page.goto(signIn)
+        await expect.poll(() => visits.length).toBe(2)
+      })
+      await expect(login).toBeVisible()
       expect(visits).toHaveLength(2)
     } finally {
       await cleanup(request, email, true)

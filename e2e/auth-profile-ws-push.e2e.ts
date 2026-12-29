@@ -116,7 +116,10 @@ test.describe("auth profile ws push flow", () => {
   test("after a sign-in, the sign-in page names the method and the masked address", async ({ page, request }) => {
     const email = "e2e_last_sign_in_user@example.com"
     const password = "Passw0rd!"
-    const signInPage = () => gotoApp(page, "/sign-in", page.locator("[data-e2e=auth-form-login]"))
+    const signInPage = () =>
+      gotoApp(page, "/sign-in", page.locator("[data-e2e=auth-form-login]"), () => {
+        return page.goto("/sign-in", { waitUntil: "commit" })
+      })
     const cleanup = async ({ soft = false } = {}) => {
       const response = await request.post(`${apiBase}/api/test/cleanup-user`, {
         data: { login: email },
