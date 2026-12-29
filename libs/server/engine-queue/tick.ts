@@ -45,14 +45,19 @@ import {
   waitOnBlockers,
 } from "./build.ts"
 import {
+  aliasedLinks,
   type AliasMove,
   type Canon,
   canonPlan,
+  type LinkMove,
   mergeAliases,
+  movedLinksLine,
   moveLine,
+  readableLinks,
   repoAliases,
   type RepoId,
   saveAliasMoves,
+  saveLinkMoves,
   saveRepoIds,
 } from "./aliases.ts"
 import {
@@ -678,6 +683,7 @@ async function onePass(
     // What the walk below leaves for the save step; a pass that builds no queue leaves nothing.
     let repoIds: RepoId[] = []
     let moves: AliasMove[] = []
+    let linkMoves: LinkMove[] = []
     const landings: LandingWrite[] = []
     let built: Awaited<ReturnType<typeof buildQueue>> | null = null
     if (reason) {
@@ -692,6 +698,7 @@ async function onePass(
       repoIds = ids
       const merged = await mergeAliases(deps.sql, rows, canon)
       moves = merged.moves
+      linkMoves = aliasedLinks(records.links, canon)
       lines.push(...merged.lines)
       // Read before the landings read their releases: one that ends in between is held as releasing
       // for this pass, never started without its landing.
@@ -726,6 +733,7 @@ async function onePass(
         identified,
         registered,
         decide,
+        linkMoves.filter((move) => move.open).map((move) => move.newTo ?? move.to),
       )
       read = built.focus
       lines.push(...wakes.lines, ...built.lines, ...await bumpWakes(wakes, live, deps.pins))
@@ -836,7 +844,9 @@ async function onePass(
       }
       if (built?.links) {
         const { waiting, states } = built.links
-        lines.push(...await saveBlockerStates(tx, waiting, states, records.links, now))
+        const moved = await saveLinkMoves(tx, records.links, readableLinks(linkMoves, states))
+        lines.push(...moved.lines)
+        lines.push(...await saveBlockerStates(tx, waiting, states, moved.links, now))
       }
       if (built?.hashes) await savePlan(tx, built.hashes, now)
       // A kept row's skip, wait or drop was not saved, so it is not recorded either; a start is, as
@@ -874,6 +884,8 @@ async function onePass(
       // The lines the save step gives when no other writer interferes, in its order.
       lines.push(...carry.holds.map(({ row }) => carriedLine(row)), ...moves.map(moveLine))
       lines.push(...landings.flatMap((landing) => landing.lines))
+      const count = built?.links ? readableLinks(linkMoves, built.links.states).length : 0
+      if (count) lines.push(movedLinksLine(count))
     } else await deps.sql.begin(save)
     const own = liveMains(streaks, live)
     const toMerge = mergeCandidates(
@@ -946,6 +958,7 @@ async function buildQueue(
   identified: ReadonlySet<string> | null,
   registered: ReadonlySet<string>,
   decide: Decide,
+  linkTargets: readonly string[],
 ) {
   const { published } = wakes
   const focus: FocusState[] = []
@@ -1012,7 +1025,7 @@ async function buildQueue(
   const stale = new Set(focus.flatMap((state) => state.stale ?? []))
   const ours = resumable([...inputs.claimed, ...held], [...stale], inputs.running)
   const related = await readRelatedTargets(sql, BLOCKER_STATES_MAX)
-  const refreshed = await refreshBlockers(rows, github, related)
+  const refreshed = await refreshBlockers(rows, github, [...related, ...linkTargets])
   // A copy of what waits now: `requeueWaiting` changes the items before the save step.
   const links = refreshed.states && {
     waiting: [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting)

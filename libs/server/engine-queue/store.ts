@@ -813,18 +813,19 @@ export async function readRelatedTargets(
   return rows.map((row) => row.ref)
 }
 
-/** One `issue_links` row as a pass read it: its lower-cased pair, its kind and its `at`. */
+/** One `issue_links` row as a pass read it: its lower-cased pair, kind, state and `at`. */
 export interface LinkVersion {
   from: string
   to: string
   kind: string
+  open: boolean
   at: Date
 }
 
 /** Every issue link's {@link LinkVersion}, which {@link saveBlockerStates} writes over. */
 export async function readLinkVersions(tx: postgres.TransactionSql): Promise<LinkVersion[]> {
   const rows = await tx<LinkVersion[]>`
-    SELECT lower(from_issue) AS from, lower(to_issue) AS to, kind, at FROM issue_links`
+    SELECT lower(from_issue) AS from, lower(to_issue) AS to, kind, open, at FROM issue_links`
   return rows.map((row) => ({ ...row }))
 }
 

@@ -75,8 +75,9 @@ The pass changes a carried
 row and a landing (after a merge, a release or a watch) in memory, decides on them, and writes them
 in the save step, which writes, in this order: the gate and red main records, the
 repository ids, the carried holds, the alias moves, the landed merges with their releases, the
-landed releases, the landed watches, the changed queue rows, the blocker links and the plan's
-hashes. A pass that stops early (a pause, a full lead ceiling) still writes its carry and landings.
+landed releases, the landed watches, the changed queue rows, the links moved to their registered
+names, the blocker links and the plan's hashes. A pass that stops early (a pause, a full lead
+ceiling) still writes its carry and landings.
 What the pass logs:
 
 - an alias row it renames or deletes: `kept <alias> as it changed during the pass`. The row is left
@@ -92,6 +93,10 @@ What the pass logs:
 - a blocker link: `kept the links to <blocker> as one changed during the pass`, or
   `kept the link <item> → <blocker> as it changed during the pass`. The pass writes a link only
   while its `at` is still the one it read at its start, and adds one only if none is there.
+- links under a former or current name
+  ([Renamed repositories](queue-inputs.md#renamed-repositories)):
+  `moved N links to their registered names`, and `kept N links as they changed during the pass` for
+  those left for a later pass.
 - a red main's record in `tick_red_mains`: `kept the red main of <repo> as it changed during the
   pass`. The pass writes or deletes it only over the pipeline and fix issue it read, and changes its
   history only then. A record already deleted stays deleted; the pass says so only when it meant to
@@ -218,7 +223,8 @@ Any other database error still fails the whole pass, which starts nothing.
    a live project's items whose stored merges landed leave merging ([Merges that
    landed](queue-releases.md#merges-that-landed)). Next, the pass reads the state
    (and an issue's labels) of every issue a waiting item waits on, then of the other
-   issue of each open `related` link in `issue_links` (the one recorded longest ago first), in one
+   issue of each open `related` link in `issue_links` (the one recorded longest ago first) and of
+   each open link the pass moves to its registered names, in one
    GraphQL call per 100 issues (one call after another, the blockers first by the lowest ranks; a
    call that fails adds one line and its issues count as open until a later tick) and records it
    in `issue_links`, for each recorded link to that issue of either kind and for each waiting

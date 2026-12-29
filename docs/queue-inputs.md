@@ -139,6 +139,11 @@ twice, once under each name, and a blocker under the new name looked like anothe
   in a row's `waits_on`, such as those a lead's result or a parked handoff wrote, are rewritten. A
   claimed row waits until its run ends. Each change is one line; once every ref is under its
   registered name, the step changes nothing.
+- Recorded links (`issue_links`) under an alias are moved too, in the same pass. Each pair and kind
+  ends as one link under its registered names, with the state, title and time of the newest one,
+  and a link from an issue to itself is deleted. An open link waits until the pass has read its
+  target's state. A link another process changed during the pass waits for a later pass. A pass
+  that read no state at all, or built no queue, moves none.
 - The ids and the moved rows are written in the pass's save step, at its end; until then the pass
   works with the rows under their registered names.
 - `engine:settings` refuses a per-project set on a shadow name of a live project's repository

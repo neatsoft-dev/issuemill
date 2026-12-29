@@ -13,7 +13,7 @@ import { type Exec, ghCli, type GitHub, readRepos, type RepoIdentity } from "./g
 import type { Candidate } from "./plan.ts"
 import { QueueStatus } from "./queue.ts"
 import { ISSUE_REF, projectOf, repoOf, underRepo } from "./refs.ts"
-import { keptLine } from "./store.ts"
+import { keptLine, type LinkVersion } from "./store.ts"
 
 /** Brings a ref under its registered repository's name; any other ref stays as it is. */
 export type Canon = (ref: string) => string
@@ -316,4 +316,130 @@ export async function saveAliasMoves(
     lines.push(moveLine({ alias, issue, drop }))
   }
   return { lines, refused }
+}
+
+/** An `issue_links` row under an alias, with its registered `from` and `to`, `null` if it stays. */
+export interface LinkMove extends LinkVersion {
+  newFrom: string | null
+  newTo: string | null
+}
+
+/** The links of `links` that `canon` names otherwise; letter case alone is no other name. */
+export function aliasedLinks(links: readonly LinkVersion[], canon: Canon): LinkMove[] {
+  const other = (ref: string) => {
+    const next = canon(ref)
+    return next.toLowerCase() === ref ? null : next
+  }
+  return links.flatMap((link) => {
+    const newFrom = other(link.from)
+    const newTo = other(link.to)
+    return newFrom || newTo ? [{ ...link, newFrom, newTo }] : []
+  })
+}
+
+/** The lower-cased `from` and `to` that `move` goes to. */
+const movedPair = ({ from, to, newFrom, newTo }: LinkMove) => ({
+  from: newFrom?.toLowerCase() ?? from,
+  to: newTo?.toLowerCase() ?? to,
+})
+
+/**
+ * The moves a pass makes now: a link to itself, a closed one, or one whose target is in `states`.
+ * An open link whose target was not read waits for a later pass.
+ */
+export function readableLinks(
+  moves: readonly LinkMove[],
+  states: ReadonlyMap<string, unknown>,
+): LinkMove[] {
+  return moves.filter((move) => {
+    const pair = movedPair(move)
+    return pair.from === pair.to || !move.open || states.has(pair.to)
+  })
+}
+
+export const movedLinksLine = (count: number) => `moved ${count} links to their registered names`
+
+const linkKey = ({ from, to, kind }: Pick<LinkVersion, `from` | `to` | `kind`>) =>
+  `${from} ${to} ${kind}`
+
+/**
+ * Writes `moves`: each pair and kind ends as one row under its registered names, with the `open`,
+ * `title` and `at` of the newest of its rows, and a link from an issue to itself is deleted. A
+ * group is left alone when one of its rows is no longer the version in `read`, or when another
+ * process added the registered row since. Answers its lines, and `read` under the new names for
+ * {@link saveBlockerStates}.
+ */
+export async function saveLinkMoves(
+  tx: postgres.TransactionSql,
+  read: readonly LinkVersion[],
+  moves: readonly LinkMove[],
+): Promise<{ lines: string[]; links: readonly LinkVersion[] }> {
+  if (moves.length === 0) return { lines: [], links: read }
+  const links = new Map(read.map((link) => [linkKey(link), link]))
+  const groups = [...Map.groupBy(moves, (m) => linkKey({ ...movedPair(m), kind: m.kind }))].map(
+    ([key, rows]) => {
+      const pair = movedPair(rows[0])
+      const self = pair.from === pair.to
+      const registered = self ? undefined : links.get(key)
+      const winner = [...rows, ...registered ? [registered] : []]
+        .reduce((best, row) => row.at > best.at ? row : best)
+      return { key, pair, self, rows, registered, winner }
+    },
+  )
+  // Locked, so that no row changes between this check and the writes.
+  const locked = await tx<Pick<LinkVersion, `from` | `to` | `kind`>[]>`
+    SELECT was."from", was."to", was.kind FROM issue_links AS link
+      JOIN jsonb_to_recordset(${
+    tx.json(groups.flatMap((g) => [...g.rows, ...g.registered ? [g.registered] : []]) as never)
+  }) AS was("from" text, "to" text, kind text, at timestamptz)
+        ON lower(link.from_issue) = was."from" AND lower(link.to_issue) = was."to"
+          AND link.kind = was.kind AND link.at = was.at
+      FOR UPDATE OF link`
+  const same = new Set(locked.map(linkKey))
+  const unchanged = groups.filter((g) =>
+    [...g.rows, ...g.registered ? [g.registered] : []].every((row) => same.has(linkKey(row)))
+  )
+  const over = unchanged.flatMap(({ pair, registered, winner }) =>
+    registered && winner !== registered ? [{ ...winner, keyFrom: pair.from, keyTo: pair.to }] : []
+  )
+  await tx`UPDATE issue_links AS held SET open = link.open, title = link.title, at = link.at
+    FROM jsonb_to_recordset(${tx.json(over as never)})
+        AS won("from" text, "to" text, kind text, "keyFrom" text, "keyTo" text)
+      JOIN issue_links AS link ON lower(link.from_issue) = won."from"
+        AND lower(link.to_issue) = won."to" AND link.kind = won.kind
+    WHERE lower(held.from_issue) = won."keyFrom" AND lower(held.to_issue) = won."keyTo"
+      AND held.kind = won.kind`
+  const added = unchanged.filter((g) => !g.self && !g.registered).map((g) => g.winner)
+  // A row added since the read holds the pair: the insert leaves it, and the group stays.
+  const inserted = await tx<Pick<LinkVersion, `from` | `to` | `kind`>[]>`
+    INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
+    SELECT COALESCE(won."newFrom", link.from_issue), COALESCE(won."newTo", link.to_issue),
+        link.kind, link.open, link.title, link.at
+      FROM jsonb_to_recordset(${tx.json(added as never)})
+          AS won("from" text, "to" text, kind text, "newFrom" text, "newTo" text)
+        JOIN issue_links AS link ON lower(link.from_issue) = won."from"
+          AND lower(link.to_issue) = won."to" AND link.kind = won.kind
+    ON CONFLICT (lower(from_issue), lower(to_issue), kind) DO NOTHING
+    RETURNING lower(from_issue) AS from, lower(to_issue) AS to, kind`
+  const landed = new Set(inserted.map(linkKey))
+  const done = unchanged.filter((g) => g.self || g.registered || landed.has(g.key))
+  const gone = done.flatMap((g) => g.rows)
+  await tx`DELETE FROM issue_links AS link
+    USING jsonb_to_recordset(${tx.json(gone as never)}) AS gone("from" text, "to" text, kind text)
+    WHERE lower(link.from_issue) = gone."from" AND lower(link.to_issue) = gone."to"
+      AND link.kind = gone.kind`
+  for (const g of done) {
+    for (const row of g.rows) links.delete(linkKey(row))
+    if (g.self) continue
+    const { kind, open, at } = g.winner
+    links.set(g.key, { ...g.pair, kind, open, at })
+  }
+  const kept = moves.length - gone.length
+  return {
+    lines: [
+      ...gone.length ? [movedLinksLine(gone.length)] : [],
+      ...kept ? [`kept ${kept} links as they changed during the pass`] : [],
+    ],
+    links: [...links.values()],
+  }
 }
