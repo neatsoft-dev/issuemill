@@ -20,6 +20,7 @@ import {
   subscriberConfirmMail,
   subscriberSendIssueJob,
 } from "@server/jobs/subscriber-mail.ts"
+import { listAdminNewsletterSends } from "@server/subscribers/admin-newsletter.ts"
 import { queueSubscriberIssue, renderSubscriberIssue } from "@server/jobs/subscriber-issue.ts"
 import {
   createListCrypto,
@@ -364,6 +365,96 @@ Deno.test(`mail subscriptions go through the worker's queue and Postgres`, async
         expect(await count(`subscription_requests`)).toBe(0)
       },
     )
+  })
+})
+
+Deno.test(`newsletter history counts deliveries before a retry finishes (#2752)`, async () => {
+  await withSchema(async (sql) => {
+    const store = createPostgresSubscriberStore(sql, { listId: `news` })
+    const crypto = await createListCrypto(SETUP, `news`)
+    const everyone = [1, 2, 3, 4].map((n) => `s${n}@seed.test`)
+    for (const email of everyone) {
+      await store.add({
+        email,
+        key: await crypto.subscriberKey(email),
+        mark: await crypto.unsubscribeMark(email),
+        issuedAt: Date.now(),
+        at: new Date(),
+      })
+    }
+    const sender = recordingSender()
+    sender.refuse.add(everyone[2])
+    sender.refuse.add(everyone[3])
+    let clock = 0
+    const handler = subscriberSendIssueJob({
+      sql,
+      sender,
+      brand: BRAND,
+      setup: SETUP,
+      log: () => {},
+      now: () => clock,
+    })
+    await queueSubscriberIssue(
+      sql,
+      `news`,
+      renderSubscriberIssue(BRAND, {
+        id: `2026-12-retry`,
+        subject: `Retry`,
+        blocks: [{ paragraph: `Retry.` }],
+      }),
+    )
+    const run = async (attemptCount: number) => {
+      const [job] = await sql<{ id: string; aggregateId: string }[]>`
+        SELECT id, aggregate_id FROM outbox_events
+        WHERE event_kind = ${SUBSCRIBER_SEND_ISSUE_JOB} ORDER BY id DESC LIMIT 1
+      `
+      await handler({
+        ...job,
+        eventKind: SUBSCRIBER_SEND_ISSUE_JOB,
+        aggregateType: `subscriber_issue_content`,
+        aggregateVersion: `1`,
+        attemptCount,
+      })
+    }
+    const history = async () => (await listAdminNewsletterSends(sql, `news`, 1))[0]
+    await expect(run(1)).rejects.toThrow(`2 mail(s) not sent`)
+    expect(await history()).toMatchObject({ recipients: 4, sent: 2, failed: 2 })
+
+    // The first successful retry uses the entire run, leaving the previous totals on the send.
+    sender.refuse.clear()
+    const send = sender.send.bind(sender)
+    sender.send = (message) => {
+      clock += 40_000
+      return send(message)
+    }
+    await run(2)
+    expect(await history()).toMatchObject({ sent: 3, failed: 1 })
+    await run(1)
+    expect(await history()).toMatchObject({ sent: 4, failed: 0 })
+    expect(sender.sent.map((mail) => String(mail.to)).sort()).toEqual(everyone)
+  })
+})
+
+Deno.test(`newsletter history distinguishes unknown, empty, cached and overlapping deliveries`, async () => {
+  await withSchema(async (sql) => {
+    await sql`
+      INSERT INTO subscriber_sends (list_id, issue, subject, started_at, recipients, sent)
+      VALUES ('news', 'cached', '', now(), NULL, 4),
+             ('news', 'empty', '', now(), '{}', NULL),
+             ('news', 'mixed', '', now(), '{a,b}', NULL),
+             ('news', 'unknown', '', now(), NULL, NULL)
+    `
+    await sql`
+      INSERT INTO subscriber_send_recipients (list_id, issue, mark)
+      VALUES ('news', 'mixed', 'b'), ('news', 'mixed', 'c')
+    `
+    const rows = await listAdminNewsletterSends(sql, `news`, 10)
+    expect(rows.map(({ issue, sent }) => [issue, sent])).toEqual([
+      [`cached`, 4],
+      [`empty`, 0],
+      [`mixed`, 3],
+      [`unknown`, null],
+    ])
   })
 })
 
