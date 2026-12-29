@@ -2,14 +2,16 @@
 
 How the new engine reads what waits on the owner on GitHub, the old dashboard's "Waiting on you"
 list, ported from the old engine's `src/waiting.ts`
-([spy4x/ringmaster-prototype#191](https://github.com/spy4x/ringmaster-prototype/issues/191)). Each tick pass reads it
+([spy4x/ringmaster-prototype#191](https://github.com/spy4x/ringmaster-prototype/issues/191)).
+Each tick pass reads it
 at most every 10 minutes into the `waiting` table and mirrors it into [asks](engine-asks.md).
 
 The old engine is switched off, so its mirrored GitHub asks and checks are frozen. Now's "Needs you"
 card lists the open asks this mirror writes instead, their options and context with them, and its
 freshness banners read `waiting_checks` ([engine-overview.md](engine-overview.md#now)).
 
-**You need:** what the [tick](queue-inputs.md#engine-queue) needs: this instance's Postgres with its migrations
+**You need:** what the [tick](queue-inputs.md#engine-queue) needs: this instance's Postgres
+with its migrations
 applied and `gh` signed in on the `PATH`.
 
 ## What it reads
@@ -17,7 +19,9 @@ applied and `gh` signed in on the `PATH`.
 The tick reads live and shadow projects from `queue_projects` by name, then any remaining
 `projects_added` entries by name, then the configured tooling repositories, once each. It uses
 the full repository name from `projects_added` when present, otherwise the configured checkout
-or the installation owner's repository. Lead limits do not affect the list. Each list uses a read-only `gh` call. It classifies up to 1000 open issues with their bodies and 100 open pull
+or the installation owner's repository. Lead limits do not affect the list.
+Each list uses a read-only `gh` call. It classifies up to 1000 open issues with their bodies
+and 100 open pull
 requests with their checks and comments. It requests one extra of each to detect a cut list.
 When the PR list is cut, the tick reads missing PRs from previous rows and open asks by number.
 A failed read keeps the previous state. Every answer is checked against its expected shape
@@ -56,7 +60,8 @@ renders it as plain text, never as HTML or Markdown.
 Bodies and comments are untrusted. Each is read up to 65,536 characters, GitHub's own limit, and
 every pattern runs in time linear in its length: two of the old engine's patterns backtracked in
 quadratic or cubic time on a long run of spaces, so they are written differently here with the
-same matches. The initial lists hold at most 1001 issue bodies and 101 pull requests with their comments.
+same matches. The initial lists hold at most 1001 issue bodies and 101 pull requests with
+their comments.
 
 ## The tick step
 
@@ -68,10 +73,11 @@ before the pass takes the tick's lock, with no transaction open during a `gh` ca
    [dispatcher](queue-dispatch.md#when-a-pass-runs) runs a pass at least every 10 minutes.
 2. **Each repository**, one after another: its rows replace the old ones (only those that differ are
    written), its asks are mirrored and its check time and any cut list are stored, in one
-   transaction. A second save of the same project waits for the first one to end. A failed read
-   (`gh` failed, timed out or
-   answered an unexpected shape) stores its error in `waiting_checks` and keeps the repository's
-   old rows and asks.
+   transaction. A second save of the same project waits for the first one to end. If the open
+   pull request list fails with HTTP 502, 503 or 504, the engine waits five seconds and tries
+   that list once more. Timeouts, rate limits and access errors take precedence and skip the retry.
+   If the read still fails or the answer has an unexpected shape, the engine stores the error
+   in `waiting_checks` and keeps the repository's old rows and asks.
 3. **Repositories no longer read** lose their rows and checks, and their open GitHub asks close.
 4. **Stale decisions** close (below), on every pass, gated or not.
 
@@ -93,9 +99,11 @@ actions closed because their item moved on (below).
 
 ## The mirror into asks
 
-Technical PR rows feed [dispatcher recovery](queue-merge.md#merge-on-green). Only an explicit CI approval
+Technical PR rows feed [dispatcher recovery](queue-merge.md#merge-on-green).
+Only an explicit CI approval
 or two successive review refusals naming the same unresolved finding open an owner request.
-A mention of a failure on main is not a review verdict. Other rows open asks of their own kind, sourced
+A mention of a failure on main is not a review verdict.
+Other rows open asks of their own kind, sourced
 `github:<kind>:<url>`, with the project (the repository's name), the issue (`owner/repo#n` of the
 URL), the title as the question, the options and the URL. Its context is the body's text above,
 a blank line and the reason, or the reason alone when the body gives none. A new row opens an
@@ -108,7 +116,8 @@ PR list is cut, only after the individual checks. A missing issue ask closes unl
 is cut. If either list is cut, the tick names the repository and the cut lists in `errors` and in
 the check's `error`, so Now says that items may be missing. Visible rows still open or update asks.
 An unanswered ask takes the row's current options and context,
-so an edited issue body shows on the next read. An ask the owner answered, on GitHub or with a live (not undone) answer on Now, neither opens
+so an edited issue body shows on the next read. An ask the owner answered, on GitHub or with
+a live (not undone) answer on Now, neither opens
 again nor takes new options or context; one answered on Now stays open while its row is there, and
 the tick posts the answer on the issue. An ask that would stay as it is is neither written nor
 locked, so a second read of the same GitHub state writes no ask. An ask that would change is

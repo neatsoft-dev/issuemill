@@ -356,6 +356,42 @@ Deno.test(`a failed repository read is recorded, keeps its rows and the others a
   })
 })
 
+for (const recovered of [true, false]) {
+  const result = recovered ? `saves the new rows` : `keeps the rows and records the last error`
+  Deno.test(`waiting pull retry ${result}`, async () => {
+    await withSchema(async (sql) => {
+      await project(sql, SHOP)
+      const fake = github()
+      if (!recovered) {
+        await checkWaiting(deps(sql, fake), NOW)
+        fake.waitingPulls.set(SHOP, [])
+      }
+      let calls = 0
+      const client = ghCli((args, options) => {
+        if (args[1] === `pr` && args[2] === `list` && args[4] === SHOP) {
+          calls++
+          if (calls === 1 || !recovered) {
+            const stderr = calls === 1 ? `HTTP 502` : `HTTP 504`
+            return Promise.resolve({ success: false, code: 1, stdout: ``, stderr })
+          }
+        }
+        return fake.exec(args, options)
+      }, () => Promise.resolve())
+      const at = later(WAITING_EVERY_MS)
+      const outcome = await checkWaiting({ sql, github: client }, at)
+      const error = recovered ? null : `gh pr list failed: HTTP 504`
+      expect(outcome.errors).toEqual(error ? [`waiting: could not read ${SHOP}: ${error}`] : [])
+      expect(calls).toBe(2)
+      expect((await checks(sql)).find((row) => row.repo === SHOP)).toEqual({
+        repo: SHOP,
+        checked_at: at,
+        error,
+      })
+      expect(await waitingRows(sql)).toEqual(EXPECTED_ROWS)
+    })
+  })
+}
+
 Deno.test(`an answer of the wrong shape fails only its repository's read`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP)

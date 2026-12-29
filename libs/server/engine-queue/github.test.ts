@@ -77,6 +77,80 @@ Deno.test(`linkBlockedBy throws when the post fails`, async () => {
   await expect(github.linkBlockedBy(REF, `acme/seed#9`)).rejects.toThrow(`GitHub refused the link`)
 })
 
+for (const status of [502, 503, 504]) {
+  Deno.test(`waitingPulls repeats the same read after five seconds on HTTP ${status}`, async () => {
+    const events: (string[] | number)[] = []
+    let calls = 0
+    const github = ghCli((args) => {
+      events.push(args)
+      if (++calls % 2) {
+        return Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `HTTP ${status}` })
+      }
+      return Promise.resolve({ success: true, code: 0, stdout: `[]`, stderr: `` })
+    }, (ms) => {
+      events.push(ms)
+      return Promise.resolve()
+    })
+    for (const repo of [`acme/shop`, `acme/seed`]) {
+      expect(await github.waitingPulls(repo)).toEqual([])
+    }
+    expect(events).toEqual([events[0], 5000, events[0], events[3], 5000, events[3]])
+  })
+}
+
+const singleAttemptFailures = [
+  [`rate limit`, `HTTP 502: rate limit`],
+  [`timeout`, `HTTP 502`, `SIGTERM`],
+  [`authentication`, `HTTP 502: Bad credentials`],
+  [`access`, `HTTP 403 after HTTP 502`],
+  [`another server error`, `HTTP 500`],
+] as const
+
+for (const [reason, stderr, signal] of singleAttemptFailures) {
+  Deno.test(`waitingPulls makes one call on ${reason}`, async () => {
+    let calls = 0
+    const github = ghCli(() => {
+      calls++
+      return Promise.resolve({ success: false, code: 1, stdout: ``, stderr, signal })
+    }, () => Promise.resolve())
+    await expect(github.waitingPulls(`acme/shop`)).rejects.toThrow(stderr)
+    expect(calls).toBe(1)
+  })
+}
+
+const invalidAnswers = [
+  [`HTTP 502`, `printed no JSON`],
+  [`{"message":"HTTP 502"}`, `unexpected shape`],
+]
+
+for (const [stdout, error] of invalidAnswers) {
+  Deno.test(`waitingPulls makes one call when gh ${error}`, async () => {
+    let calls = 0
+    const github = ghCli(() => {
+      calls++
+      return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+    }, () => Promise.resolve())
+    await expect(github.waitingPulls(`acme/shop`)).rejects.toThrow(error)
+    expect(calls).toBe(1)
+  })
+}
+
+Deno.test(`waitingPulls accepts an empty list immediately`, async () => {
+  const { github, fake } = setup()
+  expect(await github.waitingPulls(`acme/shop`)).toEqual([])
+  expect(fake.calls.length).toBe(1)
+})
+
+Deno.test(`waitingIssues still fails immediately on HTTP 502`, async () => {
+  let calls = 0
+  const github = ghCli(() => {
+    calls++
+    return Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `HTTP 502` })
+  }, () => Promise.resolve())
+  await expect(github.waitingIssues(`acme/shop`)).rejects.toThrow(`HTTP 502`)
+  expect(calls).toBe(1)
+})
+
 Deno.test(`a gh failure throws with the command and its error`, async () => {
   const { github } = setup()
   await expect(github.listIssues(`acme/shop`)).rejects.toThrow(`gh issue list failed`)

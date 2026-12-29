@@ -32,6 +32,7 @@
  * @module
  */
 import { type } from "arktype"
+import { delay } from "@std/async"
 import { isRepo } from "../../domain/engine/machine-names.ts"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { install, isOwnRef } from "@server/engine-settings/install.ts"
@@ -57,6 +58,8 @@ const GH_CAUSES: [RegExp, string][] = [
   ],
 ]
 
+class GatewayError extends GhError {}
+
 /**
  * The error of the failed call `command`: its message carries the start of what `gh` printed, its
  * category only a fixed cause for the journal, matched on all of it.
@@ -68,7 +71,11 @@ function ghFailed(
   const cause = signal
     ? `GitHub: timed out`
     : GH_CAUSES.find(([pattern]) => pattern.test(stderr))?.[1] ?? `GitHub: call failed`
-  return new GhError(`${command} failed: ${stderr.trim().slice(0, 300)}`, cause)
+  const message = `${command} failed: ${stderr.trim().slice(0, 300)}`
+  if (cause === `GitHub: server error` && /\bHTTP 50[234]\b/i.test(stderr)) {
+    return new GatewayError(message, cause)
+  }
+  return new GhError(message, cause)
 }
 
 /** How long one `gh` call may take before it is killed. */
@@ -1598,7 +1605,7 @@ class GraphQLLimit extends DiagnosticError {}
 const MAX_OVERLAPS = 500
 
 /** {@link GitHub} over `gh`, with a shared reset time for calls using the same account. */
-export function ghCli(execute: Exec): GitHub {
+export function ghCli(execute: Exec, wait: (ms: number) => Promise<void> = delay): GitHub {
   const overlapping = new Map<string, Promise<boolean>>()
   let retryAt = 0
   let probe: Promise<void> | undefined
@@ -2012,22 +2019,28 @@ export function ghCli(execute: Exec): GitHub {
       const [repo, n] = parts(ref)
       return gh([`pr`, `view`, n, `-R`, repo, `--json`, WAITING_PR_FIELDS], WaitingPull)
     },
-    waitingPulls: (repo) =>
-      gh(
-        [
-          `pr`,
-          `list`,
-          `-R`,
-          repo,
-          `--state`,
-          `open`,
-          `--limit`,
-          String(WAITING_PULLS_LIMIT + 1),
-          `--json`,
-          WAITING_PR_FIELDS,
-        ],
-        WaitingPull.array(),
-      ),
+    async waitingPulls(repo) {
+      const args = [
+        `pr`,
+        `list`,
+        `-R`,
+        repo,
+        `--state`,
+        `open`,
+        `--limit`,
+        String(WAITING_PULLS_LIMIT + 1),
+        `--json`,
+        WAITING_PR_FIELDS,
+      ]
+      const shape = WaitingPull.array()
+      try {
+        return await gh(args, shape)
+      } catch (error) {
+        if (!(error instanceof GatewayError)) throw error
+        await wait(5000)
+        return gh(args, shape)
+      }
+    },
     ownOpenPulls: (owner) =>
       gh(
         [
