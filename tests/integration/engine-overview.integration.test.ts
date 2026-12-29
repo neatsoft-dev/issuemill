@@ -14,6 +14,7 @@ import {
 } from "@domain/engine"
 import { QueueStatus, USAGE_MAX_AGE_MS } from "@server/engine-queue/+lib.ts"
 import { insertRun, RunStatus } from "@server/engine-runs/+lib.ts"
+import { saveUsage } from "@server/engine-runs/usage.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import {
   RUN_ID,
@@ -998,12 +999,45 @@ Deno.test(`Limits shows a usage reading 15 minutes old or dated ahead as unknown
     expect(await personal()).toEqual({
       session: 99,
       weekly: 99,
+      weeklyReadAt: null,
       readAt: readAt(1 - USAGE_MAX_AGE_MS).toISOString(),
     })
     await saveAt(-USAGE_MAX_AGE_MS)
     expect(await personal()).toBe(null)
     await saveAt(1)
     expect(await personal()).toBe(null)
+  })
+})
+
+Deno.test(`Limits shows a usage reading with the time of the last accepted weekly report`, async () => {
+  await withSchema(async (sql, app) => {
+    const at = (minutes: number) => new Date(Date.parse(FIXTURE_NOW) + minutes * 60_000)
+    const session = { percent: 10, resetsAt: at(60) }
+    const weekly = { percent: 40, resetsAt: at(30) }
+    const personal = async (now: Date) =>
+      (await readProjectList(app, now)).accounts?.find((row) => row.name === `personal`)?.usage
+    await saveUsage(sql, `personal`, { session, weekly: null }, at(0))
+    expect((await personal(at(0)))?.weeklyReadAt).toBe(null)
+    await saveUsage(sql, `personal`, { session, weekly }, at(1))
+    await saveUsage(sql, `personal`, { session, weekly: null }, at(16))
+    const retained = await personal(at(16))
+    expect(retained).toEqual({
+      session: 10,
+      weekly: 40,
+      readAt: at(16).toISOString(),
+      weeklyReadAt: at(1).toISOString(),
+    })
+    await saveUsage(sql, `personal`, { session, weekly: { ...weekly, percent: 39 } }, at(17))
+    expect(await personal(at(17))).toEqual(retained)
+    await saveUsage(sql, `personal`, { session, weekly: null }, at(30))
+    expect((await personal(at(30)))?.weeklyReadAt).toBe(null)
+    await saveUsage(sql, `personal`, { session, weekly: { percent: 0, resetsAt: at(90) } }, at(31))
+    expect(await personal(at(31))).toEqual({
+      session: 10,
+      weekly: 0,
+      readAt: at(31).toISOString(),
+      weeklyReadAt: at(31).toISOString(),
+    })
   })
 })
 

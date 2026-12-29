@@ -441,8 +441,10 @@ Deno.test("the engine usage route stores the account's reading, read now, and hi
   expect(status).toBe(200)
   const [insert] = queries
   expect(insert.text).toMatch(/^INSERT INTO engine_usage /)
-  expect(insert.text).toContain(`make_interval(hours => $4)`)
+  expect(insert.text).toContain(`read_at, weekly_read_at) VALUES`)
+  expect(insert.text).toContain(`make_interval(hours => $4), NOW(), NOW())`)
   expect(insert.text).toContain(`ON CONFLICT (account) DO UPDATE`)
+  expect(insert.text).toContain(`weekly_read_at = EXCLUDED.weekly_read_at`)
   expect(insert.values).toEqual(["main", 12, 46, 70])
   expect(queries.some((query) => query.text.includes(`pg_notify`))).toBe(true)
 })
