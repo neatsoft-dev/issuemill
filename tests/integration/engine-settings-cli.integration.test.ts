@@ -293,6 +293,20 @@ Deno.test(`engine:settings set review writes one row and one audit row, the read
   })
 })
 
+Deno.test(`a renamed project refuses a stale CLI write even without a live twin online`, async () => {
+  await withSchema(async (sql) => {
+    await account(sql, UserRole.ADMIN)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('old', 'acme/old'), ('new', 'acme/new')`
+    await sql`INSERT INTO queue_projects (project, shadow, repo_id, updated_at)
+      VALUES ('new', false, 11, now()), ('old', true, 11, now())`
+    expect((await run(sql, `set live on --project old`)).code).toBe(1)
+    expect(await sql`SELECT project FROM queue_projects WHERE NOT shadow`).toEqual([{
+      project: `new`,
+    }])
+    expect(await sql`SELECT event_kind FROM audit_events`).toEqual([])
+  })
+})
+
 Deno.test(`engine:settings refuses a setting on another name of a live project until that project is shadow`, async () => {
   await withSchema(async (sql) => {
     await account(sql, UserRole.ADMIN)

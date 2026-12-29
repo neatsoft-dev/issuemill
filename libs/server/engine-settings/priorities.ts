@@ -16,7 +16,7 @@ import {
   type PrioritiesChange,
 } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
-import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { writableProjects } from "./writable-projects.ts"
 import { readOwnProjects } from "@server/engine-queue/own-settings.ts"
 import type { ProjectActor } from "./add-project.ts"
 import { type GroupScope, inScope, readProjectGroups } from "./groups.ts"
@@ -35,7 +35,7 @@ const PRIORITIES_LOCK = 4_900_326
 
 /**
  * The priorities in force. The projects are the ones Projects
- * lists ({@link readProjectNames}): the registered ones in registration order, then every other
+ * can edit ({@link writableProjects}): the registered ones in registration order, then every other
  * one (known only from runs, the queue or a lead limit) in that list's order; call this the known
  * order. Until a policy is set, imported weights keep the known
  * order. New projects follow any explicit order.
@@ -43,12 +43,11 @@ const PRIORITIES_LOCK = 4_900_326
 export async function readPriorities(
   sql: postgres.Sql | postgres.TransactionSql,
 ): Promise<Priorities> {
-  const registered = (await readOwnProjects(sql)).map((p) => p.name)
-  const known = new Set(registered)
-  const projects = [
-    ...registered,
-    ...(await readProjectNames(sql)).filter((name) => !known.has(name)),
-  ]
+  const remaining = await writableProjects(sql)
+  const registered = (await readOwnProjects(sql)).map((p) => p.name).filter((name) =>
+    remaining.delete(name)
+  )
+  const projects = [...registered, ...remaining]
   const [policy] = await sql<{ waitHours: number }[]>`
     SELECT wait_hours AS "waitHours" FROM engine_priority_policy`
   const weights: Record<string, number> = {}
@@ -133,7 +132,7 @@ function fits(value: Priorities, known: readonly string[]): boolean {
  * now is `invalid`, naming nothing. A `value` equal to the priorities now is `unchanged`, whatever
  * `expected` says, so a retried set that landed already answers as it did; any other priorities
  * that are not `expected` are `changed` with what `scope` sees now. None of the three writes
- * anything. A set writes the policy row and every project's row. The
+ * anything. A set writes the policy row and every ordered project's row. The
  * answer's `change` shows only what `scope` sees. Two sets take one lock, so the second reads the
  * first's priorities. `value` must be a valid `PrioritiesBody` value already.
  */

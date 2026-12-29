@@ -933,8 +933,9 @@ One repository can be registered under two names, such as before and after a Git
 ([Renamed repositories](queue-inputs.md#renamed-repositories)). A `--project` set on a shadow
 project is refused when GitHub gives its repository the id a live project is stored under: nothing
 is saved, and the message names the live project to use. When GitHub cannot be asked, the set is
-refused too. A live project is not checked, nor is one known only from its runs, with no registered
-repository.
+refused too. A live project or a project with no registered repository skips the GitHub lookup.
+The database also checks [which name controls automation](engine-projects.md#set-a-project-live)
+using stored repository IDs, even when the CLI skips that lookup.
 
 | Setting                                                                     | Value                                                   |
 | --------------------------------------------------------------------------- | ------------------------------------------------------- |
@@ -942,7 +943,7 @@ repository.
 | `ceiling`                                                                   | the most lead runs at once, 0 for none                  |
 | `load-pressure`                                                             | the CPU limit in percent, 0 for off                     |
 | `wait-hours`                                                                | the longest wait in hours, 0 for off                    |
-| `order`                                                                     | every project Projects lists, comma-separated, first first |
+| `order`                                                                     | every project in Priorities, comma-separated, first first |
 
 These take `--project <name or owner/repo>` too:
 

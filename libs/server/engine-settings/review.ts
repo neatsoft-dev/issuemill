@@ -8,7 +8,7 @@
 import type postgres from "postgres"
 import { PROJECT_REVIEW_SET_EVENT, type ProjectReviewChange } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
-import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { writableProjects } from "./writable-projects.ts"
 import { readProjectReview } from "@server/engine-review/+lib.ts"
 import { PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
 
@@ -36,7 +36,7 @@ export async function setProjectReview(
     const db = tx as unknown as postgres.Sql
     // Read committed: every read after the lock sees what the set before it committed.
     await db`SELECT pg_advisory_xact_lock(${REVIEW_LOCK}, hashtext(${name}))`
-    if (!(await readProjectNames(db)).includes(name)) return { outcome: `not_found` }
+    if (!(await writableProjects(db)).has(name)) return { outcome: `not_found` }
     const previous = await readProjectReview(db, name)
     const change = { name, on, previous }
     if (on === previous) return { outcome: `unchanged`, change }

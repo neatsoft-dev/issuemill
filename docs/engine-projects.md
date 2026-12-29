@@ -292,6 +292,12 @@ administrator stops the migration with an error.
 
 ## Set a project live
 
+When several names share a verified GitHub repository ID, only the live name accepts settings.
+Turning automation off keeps that name in control until the audit event expires (365 days by
+default). If all names are in shadow and no switch record remains, writes are refused. If several
+names are live, you can still turn one off. Other writes to ambiguous or stale names return 404
+without redirecting to another project. The CLI applies the same checks.
+
 Each project's "Automation" switch on [Projects](projects-page.md#what-it-shows) sends this command
 after confirmation. A project in shadow mode only has its decisions recorded; a live project gets
 real runs, and while any project is live the whole pass reads the new engine's own settings

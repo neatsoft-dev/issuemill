@@ -17,7 +17,7 @@ import {
 } from "@domain/engine"
 export { accountOf } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
-import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { writableProjects } from "./writable-projects.ts"
 import { PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
 import { type GroupScope, inScope } from "./groups.ts"
 
@@ -124,7 +124,7 @@ export async function setProjectAccount(
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
     await db`SELECT pg_advisory_xact_lock(${ACCOUNT_LOCK}, hashtext(${project}))`
-    if (!(await readProjectNames(db)).includes(project)) return { outcome: `not_found` }
+    if (!(await writableProjects(db)).has(project)) return { outcome: `not_found` }
     const [found] = await db<{ account: string; group: string; live: boolean }[]>`
       SELECT p.account, p.group_id AS "group", g.deleted_at IS NULL AS live
         FROM project_accounts p LEFT JOIN groups g ON g.id = p.group_id
