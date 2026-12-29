@@ -24,7 +24,6 @@ import {
 import {
   createLimitsPage,
   LIMITS_ENGINE_TOAST,
-  LIMITS_LEAD_TOAST,
   type LimitsEngineDependencies,
   limitsEngineHttp,
   limitsLeadLimitHttp,
@@ -94,6 +93,7 @@ function fakePage(
   const seen = {
     limitPuts: [] as [string, Put][],
     toasts: [] as LimitsToast[],
+    removed: [] as string[],
     focused: [] as string[],
   }
   const leadLimit: ProjectActionsDependencies = {
@@ -107,6 +107,7 @@ function fakePage(
   const page = createLimitsPage({
     leadLimit,
     toast: (toast) => seen.toasts.push(toast),
+    removeToast: (id) => seen.removed.push(id),
     focusLeadLimit: (name) => seen.focused.push(`lead:${name}`),
   })
   return { seen, page }
@@ -116,6 +117,51 @@ function fakePage(
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe(`A Limits page's lead limits`, () => {
+  it(`keeps each project's Undo tied to its own save`, async () => {
+    const { seen, page } = fakePage()
+    await page.changeLeadLimit(`shop`, 4, 3)
+    await page.changeLeadLimit(`seed`, 2, 1)
+    const [shop, seed] = seen.toasts
+    expect(shop.id).not.toBe(seed.id)
+    expect(seen.removed).toEqual([])
+    shop.action!.onAction()
+    await settle()
+    expect(seen.limitPuts.at(-1)).toEqual([`shop`, { value: 3, expected: 4 }])
+    page.dispose()
+    expect(seen.removed).toEqual([seed.id, seen.toasts[2].id])
+    seed.action!.onAction()
+    expect(seen.limitPuts).toHaveLength(3)
+  })
+
+  it(`ignores old Undo during and after queued steps back to the same limit`, async () => {
+    const { seen, page } = fakePage()
+    await page.changeLeadLimit(`shop`, 4, 3)
+    const saving = page.changeLeadLimit(`shop`, 5, 4)
+    seen.toasts[0].action!.onAction()
+    await page.changeLeadLimit(`shop`, 4, 4)
+    await saving
+    seen.toasts[0].action!.onAction()
+    expect(seen.limitPuts).toHaveLength(3)
+    expect(seen.removed).toEqual([seen.toasts[0].id])
+    expect(seen.focused).toEqual([])
+  })
+
+  it(`retires Undo even if the second queued save fails`, async () => {
+    const { seen, page } = fakePage({
+      limit: (project, put) =>
+        put.expected === 5
+          ? Promise.reject(new Error(`offline`))
+          : Promise.resolve(limitLanded(project, put)),
+    })
+    await page.changeLeadLimit(`shop`, 4, 3)
+    const saving = page.changeLeadLimit(`shop`, 5, 4)
+    await page.changeLeadLimit(`shop`, 4, 4)
+    await saving
+    seen.toasts[0].action!.onAction()
+    expect(seen.limitPuts).toHaveLength(3)
+    expect(seen.removed).toEqual([seen.toasts[0].id])
+  })
+
   it(`send only the row the owner changed, with the limit that row showed as expected`, async () => {
     const { seen, page } = fakePage()
     await page.changeLeadLimit(`shop`, 4, 3)
@@ -126,7 +172,6 @@ describe(`A Limits page's lead limits`, () => {
     const { seen, page } = fakePage()
     await page.changeLeadLimit(`shop`, 4, 3)
     const [toast] = seen.toasts
-    expect(toast.id).toBe(LIMITS_LEAD_TOAST)
     expect(toast.title).toBe(`shop: lead limit set to 4.`)
     expect(toast.body).toBe(`Its group's daily limit still applies.`)
     toast.action!.onAction()
@@ -163,7 +208,7 @@ describe(`A Limits page's lead limits`, () => {
     })
     await page.changeLeadLimit(`shop`, 4, 3)
     expect(seen.toasts).toEqual([{
-      id: LIMITS_LEAD_TOAST,
+      id: expect.stringMatching(UUID_V7),
       title: `shop: lead limit is 4.`,
       body: `It was set elsewhere already, so there is nothing to undo.`,
       dataE2E: `limits-lead-toast`,
@@ -189,6 +234,7 @@ function fakeEngine(over: Partial<LimitsEngineDependencies> = {}) {
     sent: [] as [string, unknown][],
     applied: [] as unknown[],
     toasts: [] as LimitsToast[],
+    removed: [] as string[],
     focused: [] as string[],
     refreshed: 0,
   }
@@ -218,6 +264,7 @@ function fakeEngine(over: Partial<LimitsEngineDependencies> = {}) {
   const page = createLimitsPage({
     engine,
     toast: (toast) => seen.toasts.push(toast),
+    removeToast: (id) => seen.removed.push(id),
     focusLeadLimit: (name) => seen.focused.push(`lead:${name}`),
     focusCeiling: () => seen.focused.push(`ceiling`),
     focusLoadLimits: () => seen.focused.push(`load`),
@@ -388,13 +435,45 @@ describe(`A Limits page's pause`, () => {
 })
 
 describe(`A Limits page's lead ceiling`, () => {
+  it(`starts a fresh countdown on the next ceiling change`, async () => {
+    const { seen, page } = fakeEngine()
+    await page.changeCeiling(5, 4)
+    await page.changeCeiling(6, 5)
+    expect(seen.toasts[1].id).not.toBe(seen.toasts[0].id)
+    expect(seen.removed).toEqual([seen.toasts[0].id])
+  })
+
+  it(`ignores superseded Undo actions even if the setting returns to the same value`, async () => {
+    const { seen, page } = fakeEngine()
+    await page.changeCeiling(5, 4)
+    await page.changeCeiling(6, 5)
+    await page.changeCeiling(5, 6)
+    seen.toasts[0].action!.onAction()
+    expect(seen.sent).toHaveLength(3)
+    expect(seen.focused).toEqual([])
+  })
+
+  it(`keeps Undo on a no-op but retires it on queued steps back to the same ceiling`, async () => {
+    const { seen, page } = fakeEngine()
+    await page.changeCeiling(5, 4)
+    await page.changeCeiling(5, 5)
+    expect(seen.removed).toEqual([])
+    const saving = page.changeCeiling(6, 5)
+    await page.changeCeiling(5, 5)
+    await saving
+    seen.toasts[0].action!.onAction()
+    expect(seen.sent).toHaveLength(3)
+    expect(seen.removed).toEqual([seen.toasts[0].id])
+    expect(seen.focused).toEqual([])
+  })
+
   it(`sends the step over the ceiling shown and toasts it with Undo, which focuses the stepper and sets it back`, async () => {
     const { seen, page } = fakeEngine()
     await page.changeCeiling(5, 4)
     expect(seen.sent).toEqual([[`ceiling`, { value: 5, expected: 4 }]])
     expect(seen.applied).toEqual([{ ceiling: 5 }])
     const [toast] = seen.toasts
-    expect([toast.id, toast.title]).toEqual([LIMITS_ENGINE_TOAST, `Lead ceiling set to 5.`])
+    expect(toast.title).toBe(`Lead ceiling set to 5.`)
     toast.action!.onAction()
     await settle()
     expect(seen.focused).toEqual([`ceiling`])
@@ -432,6 +511,29 @@ describe(`A Limits page's lead ceiling`, () => {
 const LOAD: LoadLimits = { pressure: 40 }
 
 describe(`A Limits page's CPU limit`, () => {
+  it(`retires CPU Undo on an already-set answer, leaving the ceiling alone`, async () => {
+    const { seen, page } = fakeEngine({
+      setLoadLimits: ({ value, expected }) =>
+        Promise.resolve({ limits: value, previous: value.pressure === 70 ? value : expected }),
+    })
+    await page.changeCeiling(5, 4)
+    const next = { pressure: 60 }
+    await page.changeLoadLimits(next, LOAD)
+    const [ceiling, cpu] = seen.toasts
+    expect(cpu.id).not.toBe(ceiling.id)
+    await page.changeLoadLimits(next, next)
+    expect(seen.removed).toEqual([])
+    const saving = page.changeLoadLimits({ pressure: 70 }, next)
+    cpu.action!.onAction()
+    await saving
+    cpu.action!.onAction()
+    expect(seen.focused).toEqual([])
+    expect(seen.removed).toEqual([cpu.id])
+    expect(seen.toasts[2].action).toBeUndefined()
+    page.dispose()
+    expect(seen.removed).toEqual([cpu.id, ceiling.id, seen.toasts[2].id])
+  })
+
   it(`sends the new limit over the one read and toasts it, with Undo that swaps it back`, async () => {
     const { seen, page } = fakeEngine()
     const next = { pressure: 60 }
@@ -439,8 +541,7 @@ describe(`A Limits page's CPU limit`, () => {
     expect(seen.sent).toEqual([[`load`, { value: next, expected: LOAD }]])
     expect(seen.applied).toEqual([{ loadLimits: next }])
     const [toast] = seen.toasts
-    expect([toast.id, toast.title, toast.body]).toEqual([
-      LIMITS_ENGINE_TOAST,
+    expect([toast.title, toast.body]).toEqual([
       `CPU limit set.`,
       `CPU: 40% → 60%.`,
     ])
@@ -572,6 +673,7 @@ describe(`A Limits page's accounts`, () => {
       const page = createLimitsPage({
         setAccountGroup: () => Promise.reject(new RealtimeRequestError(code, `internal error`)),
         toast: () => {},
+        removeToast: () => {},
         focusLeadLimit: () => {},
       })
       await page.assignAccount(`work`, `01a1cc62-8ac8-75b4-ba95-0229c4530fa1`, `Shop`)
@@ -777,6 +879,7 @@ describe(`The Limits page's writes`, () => {
     let mode: `ok` | `resume` | `conflict` | `fail` = `ok`
     const page = createLimitsPage({
       toast: (toast) => toasts.push(toast),
+      removeToast: () => {},
       focusLeadLimit: () => {},
       engine: {
         ...limitsEngineHttp,
@@ -834,6 +937,7 @@ describe(`The Limits page's writes`, () => {
     const sent: unknown[] = []
     const page = createLimitsPage({
       toast: () => {},
+      removeToast: () => {},
       focusLeadLimit: () => {},
       engine: {
         ...limitsEngineHttp,

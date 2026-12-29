@@ -8,11 +8,7 @@ import { projectPath, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { engineProjectsStore as store } from "../state/engine-projects.ts"
 import { dashboardScope } from "../state/now-scope.ts"
 import { leadLimitId } from "@ui/limits-parts.tsx"
-import {
-  createLimitsPage,
-  LIMITS_LEAD_TOAST,
-  limitsLeadLimitHttp,
-} from "../state/limits-actions.ts"
+import { createLimitsPage, limitsLeadLimitHttp } from "../state/limits-actions.ts"
 import { toasts } from "../state/toasts.ts"
 import { sessionState } from "../state/session.ts"
 
@@ -31,12 +27,10 @@ export function ProjectsView() {
     createLimitsPage({
       leadLimit: limitsLeadLimitHttp,
       toast: (toast) => toasts.success(toast),
+      removeToast: toasts.remove,
       focusLeadLimit: (name) => document.getElementById(leadLimitId(name))?.focus(),
     }), [])
-  useEffect(() => () => {
-    page.dispose()
-    toasts.remove(LIMITS_LEAD_TOAST)
-  }, [page])
+  useEffect(() => () => page.dispose(), [page])
   const [, navigate] = useLocation()
   useLayoutEffect(() => operator ? store.open() : undefined, [operator])
   useEffect(() => network.watch(), [])

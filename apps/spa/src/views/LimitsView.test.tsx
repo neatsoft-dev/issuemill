@@ -5,6 +5,8 @@
  */
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
+import { Toastr } from "@spy4x/preact-ui/toastr"
 import { Window } from "happy-dom"
 import { render } from "preact"
 import { act } from "preact/test-utils"
@@ -15,8 +17,9 @@ import { groupLimitEdit } from "@ui/limits-screen.tsx"
 import { engineProjectsStore } from "../state/engine-projects.ts"
 import { enginePushesStore } from "../state/engine-pushes.ts"
 import { groupLimitHttp } from "../state/group-limit-actions.ts"
-import { limitsEngineHttp } from "../state/limits-actions.ts"
+import { createLimitsPage, limitsEngineHttp } from "../state/limits-actions.ts"
 import { sessionState } from "../state/session.ts"
+import { toasts } from "../state/toasts.ts"
 import { LimitsView } from "./LimitsView.tsx"
 
 const window = new Window({ url: `http://app.localhost/` })
@@ -93,6 +96,36 @@ async function limitsAs(role: UserRole): Promise<number> {
     enginePushesStore.open = pushesOpen
   }
 }
+
+const Notifications = () => <Toastr toasts={toasts.list.value} onDismiss={toasts.remove} />
+
+it(`a ceiling change nine seconds later gets ten full seconds to Undo`, async () => {
+  using time = new FakeTime()
+  const page = createLimitsPage({
+    engine: {
+      ...limitsEngineHttp,
+      setCeiling: ({ value, expected }) => Promise.resolve({ ceiling: value, previous: expected }),
+    },
+    toast: toasts.success,
+    removeToast: toasts.remove,
+  })
+  try {
+    root = document.createElement(`div`)
+    await act(() => render(<Notifications />, root!))
+    const toast = () => root!.querySelector(`[data-e2e=limits-ceiling-toast]`)
+    await act(() => page.changeCeiling(5, 4))
+    expect(toast()?.textContent).toContain(`Lead ceiling set to 5.`)
+    await act(() => time.tick(9_000))
+    await act(() => page.changeCeiling(6, 5))
+    expect(toast()?.textContent).toContain(`Lead ceiling set to 6.`)
+    await act(() => time.tick(9_999))
+    expect(toast()?.querySelector(`[data-e2e=limits-ceiling-undo]`)).toBeTruthy()
+    await act(() => time.tick(1))
+    expect(toast()).toBeNull()
+  } finally {
+    page.dispose()
+  }
+})
 
 const pushesGroup = () => window.document.querySelector(`[data-e2e="limits-pushes"]`)
 

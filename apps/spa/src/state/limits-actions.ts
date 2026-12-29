@@ -19,6 +19,7 @@ import {
   projectLabel,
   type ProjectLiveChange,
 } from "@domain/engine"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import type { LoadLimitsRefusal } from "@ui/limits-screen.tsx"
 import { LIMITS_TEXT } from "@ui/limits-text.ts"
@@ -133,10 +134,7 @@ export const limitsEngineHttp: LimitsEngineDependencies = {
   refresh: () => void engineProjectsStore.refresh(),
 }
 
-/** The toast after a lead limit change, any project's; a later change replaces it. */
-export const LIMITS_LEAD_TOAST = `limits-lead-limit`
-
-/** The toast after a pause, ceiling or live change; a later change replaces it. */
+/** Informational engine updates share a toast, separate from settings with Undo. */
 export const LIMITS_ENGINE_TOAST = `limits-engine`
 
 /** The CPU limit as a 409 names it. */
@@ -170,6 +168,7 @@ export interface LimitsPagePorts {
   focusLoadLimits?: () => void
   /** Raises a success toast; a toast with the same `id` replaces the one shown. */
   toast: (toast: LimitsToast) => void
+  removeToast: (id: string) => void
   /** Focuses `name`'s lead limit stepper. */
   focusLeadLimit?: (name: string) => void
   /**
@@ -202,6 +201,32 @@ async function setAccountGroupHttp(
  */
 export function createLimitsPage(ports: LimitsPagePorts) {
   const limits = new Map<string, LeadLimit>()
+  const confirmations = new Map<LeadLimit | `cpu`, string>()
+  let pendingLoadSaves = 0
+
+  function retire(setting: LeadLimit | `cpu`): void {
+    const previous = confirmations.get(setting)
+    if (!previous) return
+    confirmations.delete(setting)
+    ports.removeToast(previous)
+  }
+
+  /** Replace only this setting's confirmation. A fresh key gives it its own button and timer. */
+  function confirm(setting: LeadLimit | `cpu`, toast: Omit<LimitsToast, `id`>): void {
+    retire(setting)
+    const id = uuidV7()
+    confirmations.set(setting, id)
+    if (toast.action) {
+      const { onAction } = toast.action
+      toast.action.onAction = () => {
+        if (confirmations.get(setting) !== id) return
+        if (setting === `cpu` && pendingLoadSaves > 0) return
+        confirmations.delete(setting)
+        onAction()
+      }
+    }
+    ports.toast({ ...toast, id })
+  }
 
   /** `name`'s lead limit saver, made the first time the page asks for it. */
   function leadLimit(name: string): LeadLimit {
@@ -212,20 +237,21 @@ export function createLimitsPage(ports: LimitsPagePorts) {
 
   /** Saves `name`'s lead limit `next` over `known`, the limit its row shows. */
   async function changeLeadLimit(name: string, next: number, known: number): Promise<void> {
-    const outcome = await leadLimit(name).set(next, known)
+    const limit = leadLimit(name)
+    // Queued steps can land and return to the original value without a new confirmation.
+    if (next !== known) retire(limit)
+    const outcome = await limit.set(next, known)
     if (!outcome) return
     const label = projectLabel(name)
     if (outcome.already) {
-      ports.toast({
-        id: LIMITS_LEAD_TOAST,
+      confirm(limit, {
         title: LIMITS_TEXT.leadLimitIs(label, outcome.to),
         body: LIMITS_TEXT.leadLimitAlready,
         dataE2E: `limits-lead-toast`,
       })
       return
     }
-    ports.toast({
-      id: LIMITS_LEAD_TOAST,
+    confirm(limit, {
       title: LIMITS_TEXT.leadLimitSet(label, outcome.to),
       body: leadLimitNote(outcome, languages.translator.peek()),
       dataE2E: `limits-lead-toast`,
@@ -258,19 +284,18 @@ export function createLimitsPage(ports: LimitsPagePorts) {
 
   /** Saves the lead ceiling `next` over `known`, the ceiling the page shows, with Undo. */
   async function changeCeiling(next: number, known: number): Promise<void> {
+    if (next !== known) retire(ceiling)
     const outcome = await ceiling.set(next, known)
     if (!outcome) return
     if (outcome.already) {
-      ports.toast({
-        id: LIMITS_ENGINE_TOAST,
+      confirm(ceiling, {
         title: LIMITS_TEXT.ceilingIs(outcome.to),
         body: LIMITS_TEXT.leadLimitAlready,
         dataE2E: `limits-ceiling-toast`,
       })
       return
     }
-    ports.toast({
-      id: LIMITS_ENGINE_TOAST,
+    confirm(ceiling, {
       title: LIMITS_TEXT.ceilingSet(outcome.to),
       body: LIMITS_TEXT.ceilingHelp,
       dataE2E: `limits-ceiling-toast`,
@@ -418,22 +443,21 @@ export function createLimitsPage(ports: LimitsPagePorts) {
   ): Promise<LoadLimitsRefusal | null> {
     loadLimitsMessage.value = null
     if (next.pressure === known.pressure) return null
+    pendingLoadSaves++
     try {
       const change = await engine.setLoadLimits({ value: next, expected: known })
       engine.applied({ loadLimits: change.limits })
       if (disposed) return null
       const { limits, previous } = change
       if (limits.pressure === previous.pressure) {
-        ports.toast({
-          id: LIMITS_ENGINE_TOAST,
+        confirm(`cpu`, {
           title: LIMITS_TEXT.loadAlready,
           body: LIMITS_TEXT.leadLimitAlready,
           dataE2E: `limits-load-toast`,
         })
         return null
       }
-      ports.toast({
-        id: LIMITS_ENGINE_TOAST,
+      confirm(`cpu`, {
         title: LIMITS_TEXT.loadSet,
         body: LIMITS_TEXT.loadChanged(previous.pressure, limits.pressure),
         dataE2E: `limits-load-toast`,
@@ -453,6 +477,8 @@ export function createLimitsPage(ports: LimitsPagePorts) {
       const current = loadLimitsNow(cause)
       if (current) engine.applied({ loadLimits: current })
       return { message: refusal(cause, LIMITS_TEXT.loadFailed).message, current }
+    } finally {
+      pendingLoadSaves--
     }
   }
 
@@ -479,6 +505,8 @@ export function createLimitsPage(ports: LimitsPagePorts) {
   /** Closes the page: saves still on their way report nothing. */
   function dispose(): void {
     disposed = true
+    for (const id of confirmations.values()) ports.removeToast(id)
+    confirmations.clear()
     for (const limit of limits.values()) limit.dispose()
     ceiling.dispose()
   }
