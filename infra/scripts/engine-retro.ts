@@ -19,8 +19,9 @@ import { expireLessons, lessonKinds } from "../../libs/server/engine-lessons/les
 import { main as retroCli, retroReads } from "../../libs/server/engine-lessons/retro.ts"
 import { ensureRetroRole } from "../../libs/server/engine-lessons/retro-role.ts"
 import { INSTALL_DIR, start } from "../../libs/server/engine-runs/+lib.ts"
+import { expireRunFolders } from "../../libs/server/engine-runs/retention.ts"
 import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
-import { hostEngineDeps, runsDir } from "./engine-run.ts"
+import { hostEngineDeps, listRunFolders, runsDir } from "./engine-run.ts"
 import { updatePaths } from "./engine-update.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 
@@ -56,7 +57,16 @@ export async function main(args: string[]): Promise<number> {
     const outcome = await retroCli(args, {
       env: processEnv,
       // Before the new retro starts, so the last retro is the previous one.
-      expire: async () => expireLessons(sql, now(), await reads.lastRetro()),
+      expire: async () => {
+        const count = await expireLessons(sql, now(), await reads.lastRetro())
+        if (engine.runsDir === `${home}/${RUNS_DIR}`) {
+          await expireRunFolders({
+            ...engine,
+            files: { list: listRunFolders, removeDir: engine.files.removeDir },
+          })
+        }
+        return count
+      },
       oldEngineState: () =>
         oldEngineState((argv) =>
           runCommand(argv, { signal: AbortSignal.timeout(GUARD_TIMEOUT_MS) })

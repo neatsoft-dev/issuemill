@@ -126,7 +126,7 @@ The daily retro, in this order:
 2. It closes, with reason `expired`, every open lesson of a kind that has no lesson, open or
    closed, from the 7 days before the window's end. The window ends a day after the previous
    retro started, or now when that is earlier or no retro ran, so days the machine was off do not
-   count.
+   count. It then [cleans up old run folders](engine-runs.md#units-and-state) on the host.
 3. It checks its stops, in this order, and the first that holds prints `retro: <reason>` and exits
    with 0, starting nothing:
    - the old engine's `runs-dashboard.service` is anything but `inactive` or `failed`, or its state

@@ -9,7 +9,17 @@
  * @module
  */
 import { statSync } from "node:fs"
-import { chmod, mkdir, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises"
 import { fromFileUrl } from "@std/path"
 import { delay } from "@std/async"
 import {
@@ -67,6 +77,18 @@ const SELF = fromFileUrl(import.meta.url)
  * runs `sh`, which runs `claude`.
  */
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-N`, `-R`, `-W`, `--allow-run`] as const
+
+/** The retro may remove real folders only under the canonical root it can write. */
+export async function listRunFolders(root: string): Promise<string[]> {
+  try {
+    if (await realpath(root) !== root) throw new Error(`redirected runs folder`)
+    const entries = await readdir(root, { withFileTypes: true })
+    return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+  } catch (error) {
+    if ((error as { code?: string }).code === `ENOENT`) return []
+    throw error
+  }
+}
 
 /** The old instance's state; the runs folder may never be inside it. */
 const OLD_STATE = `/.local/state/agent-run`

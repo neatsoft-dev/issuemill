@@ -5,7 +5,14 @@ import { expect } from "@std/expect"
 import { fromFileUrl, join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import type postgres from "postgres"
-import { agyOnPath, envFile, hostAccountFiles, hostEngineDeps, hostFiles } from "./engine-run.ts"
+import {
+  agyOnPath,
+  envFile,
+  hostAccountFiles,
+  hostEngineDeps,
+  hostFiles,
+  listRunFolders,
+} from "./engine-run.ts"
 import { codexAppServer, type SpawnPiped, usageRun } from "./engine-dispatch.ts"
 import { readRateLimits } from "../../libs/server/engine-runs/+lib.ts"
 import { delay } from "@std/async/delay"
@@ -13,6 +20,18 @@ import { readAccountUsage } from "../../libs/server/engine-queue/usage-reader.ts
 
 /** The `env` binary every Debian image, CI's `denoland/deno` included, has at this path. */
 const ENV_BIN = `/usr/bin/env`
+
+Deno.test(`run cleanup ignores missing roots, links and files, and refuses a redirected root`, async () => {
+  await inTempDir(async (dir) => {
+    const root = join(await Deno.realPath(dir), `runs`)
+    expect(await listRunFolders(root)).toEqual([])
+    await Deno.mkdir(join(root, `run`), { recursive: true })
+    await Deno.writeTextFile(join(root, `file`), ``)
+    await Deno.symlink(root, join(root, `link`))
+    expect(await listRunFolders(root)).toEqual([`run`])
+    await expect(listRunFolders(join(root, `link`))).rejects.toThrow(`redirected`)
+  })
+})
 
 /** Runs `body` in a fresh temp dir, removed afterwards. */
 async function inTempDir(body: (dir: string) => Promise<void>) {

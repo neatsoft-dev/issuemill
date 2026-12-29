@@ -1012,6 +1012,13 @@ up among the owner's repositories. `finish` deletes it with all it holds; a run 
 pull request rebuilds its facts file from the Facts block in the body, and redoes
 any check whose log is gone.
 
+During daily lesson expiry, the retro removes folders of runs that ended more than 90 days ago.
+It only cleans the default `~/.local/state/issuemill/runs` it can write. It skips custom roots,
+redirected roots, symbolic links and folders without a matching run. It keeps parked, blocked and
+waiting runs, unfinished closing steps, runs with open asks on the run or its issue, chat context
+and all chat attempts, and both ends of a resumed session. Failures are logged and retried on a
+later pass. Database records and provider sessions stay in place.
+
 In Postgres it owns the tables `runs` and `run_events` (`2026_12_16_0006_engine_runs.sql`), and
 never the `engine_*` tables, which the [mirror](engine-mirror.md) and the
 [transcript import](engine-import.md) fill.
