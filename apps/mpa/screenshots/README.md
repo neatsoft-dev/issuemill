@@ -38,12 +38,12 @@ exits 1; the others are still written.
 
 ### What it does
 
-Everything on the pictures is sample data from `e2e/fixtures/showcase.ts`, which the screen demos
+The screenshots use five sample projects and invented issues. See `SHOWCASE_PRIORITIES.order`
+in [`e2e/fixtures/showcase.ts`](../../../e2e/fixtures/showcase.ts) for the project list.
+The loops and screen demos use the same data
 (`media/demo/recipe/`, `media/how-it-works/recipe/`, `media/reviewer/recipe/`,
 `media/needs-you/recipe/`, `media/limits/recipe/`, `media/digest/recipe/`,
-`media/security/recipe/`, `media/queue/recipe/`) and the loops stage too: public projects only
-(seed, ts-libs,
-preact-components, pursekin and ringmaster) and invented issues.
+`media/security/recipe/`, `media/queue/recipe/`).
 
 - Signs up one operator, `operator@example.com`, with a sign-up code and a password made per run,
   and makes them an administrator (role 4), whom the engine's settings need. It deletes the
