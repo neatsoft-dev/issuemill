@@ -305,6 +305,14 @@ narrowed to its first step has later steps that are issues of their own, whose b
 `Step of <ref>` or `Step 2 of <ref>`. A `<ref>` here, and in the PR's body below, may use the
 repository's current name or the registered one. Its first step's PR closes no issue on GitHub, so
 the issue stays open after the merge.
+
+The lead links each sibling once in the first issue's body and once in the run's `summary` at
+close-out, including siblings already closed. The merge pass only needs one matching sibling.
+It does not use dependency links to find siblings. Independent steps A and B can run together.
+If C needs both, the lead links C to A and C to B separately. The newest eligible open issue
+changing the same source module still takes precedence, and a library change must be released
+before use. The lead checks each existing link before removing it.
+
 The issue the PR was built for is the queue item whose stored `merge`
 entries name the PR; a PR no item names closes nothing. That issue is closed as completed, with an
 `<!-- agent -->` comment naming the PR, when all of these hold:

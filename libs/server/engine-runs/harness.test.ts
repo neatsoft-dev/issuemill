@@ -277,6 +277,18 @@ Deno.test(`the lead brief's watch address names the installation's Woodpecker, o
   }
 })
 
+Deno.test(`the lead brief shows a split step with two independent blockers`, async () => {
+  const brief = fillInstall(await Deno.readTextFile(LEAD_BRIEF_FILE))
+  const steps = [...brief.matchAll(/`agent-run link ([^<\s`]+) --blocked-by ([^<\s`]+)`/g)]
+  expect(steps).toHaveLength(2)
+  const [[, first, a], [, second, b]] = steps
+  expect(first).toBe(second)
+  expect(new Set([first, a, b]).size).toBe(3)
+  expect(brief).not.toContain(`agent-run link <later> --blocked-by <earlier>`)
+  expect(brief).toContain(`agent-run link <new> --blocked-by <open>`)
+  expect(brief).toContain(`Step of <owner/repo#n>`)
+})
+
 Deno.test(`the lead brief stays within 18,000 characters, because every turn of every run re-reads it`, async () => {
   const brief = await Deno.readTextFile(LEAD_BRIEF_FILE)
   expect(brief.length).toBeLessThanOrEqual(18_000)
