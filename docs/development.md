@@ -283,14 +283,15 @@ scratch=$(mktemp -d) &&
 
 Only after the install succeeds, set `file` to a reported relative path. If the clean copy is
 also empty, leave the file alone. An installed file may share an inode with the cache and other
-worktrees. Never copy over it or edit it in place. Copy into a fresh file beside it, then rename
-that file over the local entry.
+worktrees. Never copy over it or edit it in place. Copy into a fresh file beside it, use GNU
+`chmod` to preserve the original file's permissions, then rename it over the local entry.
 
 ```sh
 file='node_modules/.deno/@types+node@26.6.12/node_modules/@types/node/index.d.ts'
 test -s "${scratch:?}/clean/$file" &&
   replacement=$(mktemp "$file.XXXXXX") &&
   cp "$scratch/clean/$file" "$replacement" &&
+  chmod --reference="$file" "$replacement" &&
   mv "$replacement" "$file"
 ```
 
