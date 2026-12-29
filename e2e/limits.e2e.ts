@@ -523,14 +523,17 @@ test.describe("the Limits page", () => {
       await expect(row.locator("[data-e2e=limits-account-no-group]")).toHaveText(
         "No group: it is offered to no project until you assign it.",
       )
-      // Show every row above the fixed phone tab bar for axe's target-size check.
+      // Put the bottom edge across the account buttons, where the phone tabs covered them.
       await expect(page.locator("[data-e2e=limits-pushes-status]")).toBeVisible()
       await page.evaluate(() => document.fonts.ready)
-      const height = await page.evaluate(() => document.documentElement.scrollHeight)
+      const trigger = page.locator(`[data-e2e=limits-account-assign-${account}]`)
+      const button = await trigger.boundingBox()
+      const height = Math.round(button!.y + button!.height * 0.75)
       await page.setViewportSize({ width: 390, height })
+      expect(await violationsInMain(page), `Limits account actions by the phone tabs`).toEqual([])
+      await row.scrollIntoViewIfNeeded()
       expect(await violationsInMain(page), `Limits with an unassigned account`).toEqual([])
 
-      const trigger = page.locator(`[data-e2e=limits-account-assign-${account}]`)
       await expect(trigger).toHaveAccessibleName(`Assign to group: ${account}`)
       // At 390 px the menu sits under the account's lines, never beside its "7 days" line.
       const stats = await row.locator("[data-e2e=limits-account-stats]").last().boundingBox()
