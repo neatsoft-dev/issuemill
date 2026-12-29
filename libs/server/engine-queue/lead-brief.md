@@ -88,9 +88,10 @@ Settle these in the brief:
 
 - The smallest diff that meets the done-when: no unasked option, layer, rename or reformat
   (global "Build less").
-- Commit and push after each passing step. You and it push with
-  `run_in_background` inside `timeout 2400` (4200 with a full check) and wait on its output in the
-  same turn under a deadline. Run the full check once, after the scoped tests pass; a
+- Commit and push after each passing step. Both of you push with `run_in_background`, shell
+  `timeout 2400` and Bash tool `timeout` 2460000 ms. For a full check use `timeout 4200` and
+  4260000 ms. In the same turn, poll output under a deadline until the push exits or `[killed]`
+  signals failure. Run the full check once, after the scoped tests pass; a
   `FULL_CHECK=1` push counts. The host is loaded when `Load` shows CPU pressure above 40% or a CI
   backlog above 4, or `uptime`'s 1-minute load exceeds `nproc` before a test run. Loaded → run each
   scoped test once plus format, lint and type check; run a test file that took over 3 minutes only
