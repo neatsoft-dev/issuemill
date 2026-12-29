@@ -33,6 +33,16 @@ case "$*" in
     echo "$(tr -d ' \\n' < "\${last#--config=}")" >> "$ROUNDS/asked"
     round=$(grep -c . "$ROUNDS/asked")
     cp -r "$ROUNDS/$round/." .lighthouseci/
+    if [ -f "$ROUNDS/$round/measure" ]; then
+      export MEASURE=$(cat "$ROUNDS/$round/measure")
+      node --version || exit 9
+      for sample in 1 2; do
+        for attempt in 1 2 3; do
+          node /modules/lighthouse/cli/index.js ${HOME_PAGE}ar --output json && break
+          [ "$attempt" != 3 ] || exit 1
+        done
+      done
+    fi
     exit "$(cat "$ROUNDS/$round/status")" ;;
   *) exit 99 ;;
 esac
@@ -49,6 +59,7 @@ const result = (auditProperty: string, passed = false) => ({
 interface Round {
   status: number
   results?: unknown[]
+  measure?: `stall` | `pass` | `crash`
 }
 
 /** Runs run.sh with these rounds, and returns its exit status, output and the pages asked for. */
@@ -62,18 +73,39 @@ async function run(...rounds: Round[]) {
     }
     await Deno.writeTextFile(`${work}/dist/server.js`, ``)
     await Deno.writeTextFile(`${work}/lighthouse/nginx.conf`, ``)
+    await Deno.copyFile(`${HERE}measure.sh`, `${work}/lighthouse/measure.sh`)
+    await Deno.writeTextFile(`${root}/rounds/calls`, ``)
     const fakes = {
       deno: FAKE_DENO,
+      node: `#!/bin/bash
+echo "$*" >> "$ROUNDS/calls"
+[ "$1" != --version ] || exit 0
+case "$MEASURE" in
+  stall) exec sleep 3 ;;
+  crash) exit 137 ;;
+esac
+`,
+      timeout: `#!/bin/bash
+[ -z "$FAKE_TIMEOUT_DEPTH" ] || exit 98
+export FAKE_TIMEOUT_DEPTH=1
+if [ "$3" = 300 ]; then
+  echo "deadline $1 $2 $3" >> "$ROUNDS/calls"
+  shift 3
+  set -- -k 5 1 "$@"
+fi
+exec "$REAL_TIMEOUT" "$@"
+`,
       nginx: `#!/bin/sh\nexec sleep 60\n`,
       curl: `#!/bin/sh\nexit 0\n`,
     }
     for (const [name, script] of Object.entries(fakes)) {
       await Deno.writeTextFile(`${bin}/${name}`, script, { mode: 0o755 })
     }
-    for (const [index, { status, results }] of rounds.entries()) {
+    for (const [index, { status, results, measure }] of rounds.entries()) {
       const folder = `${root}/rounds/${index + 1}`
       await Deno.mkdir(folder)
       await Deno.writeTextFile(`${folder}/status`, `${status}`)
+      if (measure) await Deno.writeTextFile(`${folder}/measure`, measure)
       const lhr = JSON.stringify({ requestedUrl: HOME_PAGE })
       await Deno.writeTextFile(`${folder}/lhr-1.json`, lhr)
       if (results) {
@@ -81,10 +113,15 @@ async function run(...rounds: Round[]) {
       }
     }
     const output = await new Deno.Command(`bash`, {
-      args: [`${HERE}run.sh`],
+      args: [
+        `-c`,
+        `export REAL_TIMEOUT="$(command -v timeout)"
+         PATH="$PWD/bin:$PATH" exec bash "$1"`,
+        `bash`,
+        `${HERE}run.sh`,
+      ],
       cwd: root,
       env: {
-        PATH: `${bin}:${Deno.env.get(`PATH`)}`,
         REAL_DENO: Deno.execPath(),
         ROUNDS: `${root}/rounds`,
         CHROME_PATH: `/bin/true`,
@@ -96,6 +133,7 @@ async function run(...rounds: Round[]) {
     const asked = (await Deno.readTextFile(`${root}/rounds/asked`)).trim().split(`\n`)
     return {
       code: output.code,
+      calls: (await Deno.readTextFile(`${root}/rounds/calls`)).trim().split(`\n`),
       log: text.decode(output.stdout) + text.decode(output.stderr),
       asked: asked.map((line) => JSON.parse(line).ci.collect.url as string[]),
     }
@@ -107,6 +145,29 @@ async function run(...rounds: Round[]) {
 const slow = { status: 1, results: [result(`performance`)] }
 
 describe(`run.sh's rounds`, () => {
+  const call = `/modules/lighthouse/cli/index.js ${HOME_PAGE}ar --output json`
+  const deadline = `deadline -k 5 300`
+
+  it(`stops a stalled measurement before any retry despite a slow score`, async () => {
+    const { code, log, asked, calls } = await run({ ...slow, measure: `stall` }, slow)
+    expect(code).toBe(124)
+    expect(log).toContain(`${HOME_PAGE}ar timed out after 300 seconds`)
+    expect(asked).toHaveLength(1)
+    expect(calls).toEqual([`--version`, deadline, call])
+  })
+
+  it(`gives each sample its own deadline and leaves other Node commands alone`, async () => {
+    const { code, calls } = await run({ status: 0, measure: `pass` })
+    expect(calls).toEqual([`--version`, deadline, call, deadline, call])
+    expect(code).toBe(0)
+  })
+
+  it(`allows Lighthouse CI to retry ordinary measurement crashes`, async () => {
+    const { code, calls } = await run({ status: 1, measure: `crash` })
+    expect(calls).toEqual([`--version`, deadline, call, deadline, call, deadline, call])
+    expect(code).toBe(1)
+  })
+
   it(`measures a slow page at most three times, then fails`, async () => {
     const { code, log, asked } = await run(slow, slow, slow, slow)
     expect(code).toBe(1)
