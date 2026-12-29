@@ -3,8 +3,8 @@
  * End to end, offline: `deno task video:cut` on an 80 s clip that ffmpeg makes (a screen and a face
  * in solid colours, and a tone that sounds only while the fixture's words are spoken), with fake
  * `whisper-cli` and `claude` first on PATH. Real ffmpeg renders, levels and measures. A machine without ffmpeg fails
- * at the fixture, never skips. `deno task video:test` runs it; the unit group leaves it out
- * (infra/scripts/test.ts), because CI's `check` image has no ffmpeg.
+ * at the fixture, never skips. CI runs `deno task video:test` separately from the unit group
+ * on encoder, cutter, cutter test and workflow changes (docs/video.md).
  */
 import { expect } from "@std/expect"
 import { fromFileUrl, join } from "@std/path"

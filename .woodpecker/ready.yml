@@ -13,6 +13,6 @@ labels:
 skip_clone: true
 steps:
   request:
-    image: antonshubin/template-ci-tools:6df38a6c5800ead9dc27b98d13234dd06276688cf57cb8b81fca4324ebd750db@sha256:fa8b6342141d96f2e7567517da10364771df5c5f539a0d19210ea7c9eb1478ea
+    image: antonshubin/template-ci-tools:89994a0594cfa1ebce910a5aa211a5ffe8de6f2803fc65ba0c4ff89902fca8f7@sha256:78339011cee53de9b8efbeb7697fe1a9c680931f3d930353a6aa346c1feb4ccd
     commands:
       - echo "Full checks requested"

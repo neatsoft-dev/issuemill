@@ -2,8 +2,8 @@
 
 ## Overview
 
-A pull request runs two workflows: `.woodpecker/ci.yml` (`check`, `secrets`, the steps that start
-the stack and the eight image steps) and `.woodpecker/ci-browser.yml` (`browser`, `lighthouse`,
+A pull request runs two workflows: `.woodpecker/ci.yml` (`check`, `secrets`, `video`, the stack
+steps and the eight image steps) and `.woodpecker/ci-browser.yml` (`browser`, `lighthouse`,
 `e2e-smoke`). The nightly run adds `.woodpecker/e2e-nightly.yml` (`e2e-full`, the whole browser
 suite in two shards). Woodpecker reads every `*.yml` file in the `.woodpecker/` folder at the
 repository root as its own workflow and runs them at the same time, unless one names another in
@@ -49,7 +49,8 @@ secrets                                     ready, browser (e2e-mpa then e2e-spa
 check ──┬── integration                     e2e-smoke (pull request, tag)
         ├── backup-restore                      │
         ├── alert-rules                     lighthouse (website changes, nightly, tag)
-        └── runtimes
+        ├── runtimes
+        └── video (matching pull requests)
 image-node, image-bun,                      e2e-nightly.yml, after ci-browser.yml (nightly):
 image-mpa-node, image-mpa-bun,              e2e-full, shards 1/2 and 2/2 at the same time
 image-api, image-mpa-prod,
@@ -64,6 +65,9 @@ browser checks. The latter keeps the pull request open until the library is rele
 skips `lighthouse`. `ready` catches leftover Deno links. A pull request can skip every other step of
 `ci-browser.yml`, and a workflow with no step left posts no status, so
 the `ci/woodpecker/pr/ci-browser` status the merge rule waits for would never arrive.
+
+The [video tests](video.md#tests) run after `check` only on pull requests and metadata retries
+that change the demo encoder, cutter, cutter tests or `.woodpecker/ci.yml`.
 
 A pull request that changes only Markdown outside the product (the root `*.md` files, any
 `README.md`, `docs/**/*.md`, `i18n/*.md`, `.github/` and `.claude/`: `markdown_only` under
@@ -359,8 +363,8 @@ curl -s https://hub.docker.com/v2/repositories/antonshubin/template-ci/tags/3 | 
 ## Publish the CI tools image
 
 The separate public image `antonshubin/template-ci-tools` contains command-line tools for
-non-browser steps: `check`, `integration`, `backup-restore` and `runtimes` in `ci.yml`, `check` in
-`wip.yml`, `changelog` in `release.yml`, `request` in `ready.yml` and `deploy` in
+non-browser steps: `check`, `video`, `integration`, `backup-restore` and `runtimes` in `ci.yml`,
+`check` in `wip.yml`, `changelog` in `release.yml`, `request` in `ready.yml` and `deploy` in
 `deploy.yml.example`
 run in it, pinned by tag and digest, so no step installs packages with `apt-get`.
 To bump a tool, update [the Dockerfile](../infra/ci/tools.dockerfile),

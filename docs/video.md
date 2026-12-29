@@ -225,5 +225,9 @@ in `deno task test`. `deno task video:test` runs the whole command on a generate
 fake `whisper-cli` and `claude` and real ffmpeg: it measures the loudness of both outputs, checks
 that each of the long cut's eleven joints is quiet, that a retake leaves only its last try, that
 the Short is the centre crop without a layout and holds the whole screen and the whole face with
-one, and that the six thumbnails are 1280x720 with the text line only in the text versions. It
-needs ffmpeg, so CI runs it in its own `video` step, only when a pull request changes the tool.
+one, and that the six thumbnails are 1280x720 with the text line only in the text versions.
+It also checks custom and default demo posters and cleanup after a failed conversion.
+
+The required CI workflow runs `video` after `check` on pull requests and their metadata retries
+when `media/demo/recipe/encode.ts`, `infra/scripts/video-cut*.ts` (including tests) or
+`.woodpecker/ci.yml` changes. Both steps use the tools image with ffmpeg, ffprobe and DejaVu Sans.
