@@ -23,7 +23,15 @@ import { toasts } from "../state/toasts.ts"
 import { LimitsView } from "./LimitsView.tsx"
 
 const window = new Window({ url: `http://app.localhost/` })
-const NAMES = [`window`, `document`, `location`, `history`, `fetch`, `getComputedStyle`] as const
+const NAMES = [
+  `window`,
+  `document`,
+  `location`,
+  `history`,
+  `fetch`,
+  `getComputedStyle`,
+  `ResizeObserver`,
+] as const
 const own = Object.fromEntries(
   NAMES.map((name) => [name, (globalThis as Record<string, unknown>)[name]]),
 )
@@ -40,6 +48,8 @@ beforeAll(() => {
     fetch: refuse,
     // The open dialog's scroll lock reads it.
     getComputedStyle: window.getComputedStyle.bind(window),
+    // Without it the toast stack throws as it draws, and no toast starts its countdown.
+    ResizeObserver: window.ResizeObserver,
   })
 })
 
@@ -121,7 +131,8 @@ it(`a ceiling change nine seconds later gets ten full seconds to Undo`, async ()
     await act(() => time.tick(9_999))
     expect(toast()?.querySelector(`[data-e2e=limits-ceiling-undo]`)).toBeTruthy()
     await act(() => time.tick(1))
-    expect(toast()).toBeNull()
+    // A plain value: printing a found element overflows the stack.
+    expect(toast() === null).toBe(true)
   } finally {
     page.dispose()
   }
@@ -234,7 +245,7 @@ describe(`The Limits page by role`, () => {
   it(`skips reading and showing Pushes and links to View priorities for an operator`, async () => {
     expect(await limitsAs(UserRole.OPERATOR)).toBe(0)
     expect(window.document.querySelector(`[data-e2e="limits-engine"]`)).not.toBeNull()
-    expect(pushesGroup()).toBeNull()
+    expect(pushesGroup() === null).toBe(true)
     expect(root!.querySelector(`a[href="/priorities"]`)?.textContent).toBe(`View priorities`)
   })
 })
