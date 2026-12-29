@@ -43,7 +43,6 @@ import {
 import { readBillingSetup } from "@server/billing/setup.ts"
 import { postgresFakeFirstPayments } from "@server/billing/fake-payments.ts"
 import { isDemoMode } from "@server/auth/demo-accounts.ts"
-import { AppDbBase } from "../api/services/db-base.ts"
 import { demoDataSeed, startDemoReset } from "./demo/reset.ts"
 import { isDemoSeeded, resetDemo } from "./demo/run.ts"
 import { DEMO_ADMIN_ENV_NAMES, type DemoAdmins, readDemoAdmins } from "./demo/options.ts"
@@ -253,7 +252,6 @@ const outboxLane = (kinds: OutboxKindFilter) =>
     demo
       ? (userId) =>
         seedWorkspace(
-          new AppDbBase({ sql }),
           sql,
           userId,
           demoDataSeed(new Date()),
