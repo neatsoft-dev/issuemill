@@ -51,6 +51,8 @@ export function createSlackStore(http: SlackHttp = slackHttp) {
   const outcome = signal<SlackOutcome | null>(null)
   /** The channel picked while an earlier pick is being saved, by workspace. */
   const waiting = new Map<string, string>()
+  // A reinstall can reuse an id. Only replies from the current status may change it.
+  let generation = 0
 
   const find = (id: string) => workspaces.value?.find((workspace) => workspace.id === id)
   const change = (id: string, fields: Partial<SlackWorkspace>) => {
@@ -63,7 +65,17 @@ export function createSlackStore(http: SlackHttp = slackHttp) {
   /** Reads the status, then every workspace's channels, unless they are already here. */
   async function load(): Promise<void> {
     if (loading.value || workspaces.value) return
+    await readStatus()
+  }
+
+  /** Replace the whole snapshot, including any pending actions against the previous installs. */
+  async function readStatus(): Promise<void> {
+    const previous = workspaces.value
+    const interrupted = new Map(previous?.map((workspace) => [workspace.id, workspace]))
+    generation++
+    waiting.clear()
     loading.value = true
+    workspaces.value = null
     const answer = await http.status()
     loading.value = false
     failed.value = !answer.ok
@@ -74,18 +86,22 @@ export function createSlackStore(http: SlackHttp = slackHttp) {
       loading: true,
       failure: null,
       saving: false,
-      saveFailed: false,
+      saveFailed: interrupted.get(install.id)?.saving ?? false,
       disconnecting: false,
-      disconnectFailed: false,
+      disconnectFailed: interrupted.get(install.id)?.disconnecting ?? false,
     }))
-    await Promise.all(answer.data.installs.map(({ id }) => fetchChannels(id)))
+    // A second miss during recovery waits for a manual retry.
+    await Promise.all(answer.data.installs.map(({ id }) => fetchChannels(id, !previous)))
   }
 
-  async function fetchChannels(id: string): Promise<void> {
+  async function fetchChannels(id: string, canRefresh = true): Promise<void> {
+    const started = generation
     change(id, { loading: true })
     const answer = await http.channels(id)
+    if (started !== generation || !find(id)) return
     if (answer.ok) change(id, { loading: false, failure: null, channels: answer.data })
     else {
+      if (canRefresh && answer.code === `not_found`) return readStatus()
       const failure = answer.reason === SLACK_REFUSED ? `refused` : `failed`
       change(id, { loading: false, failure })
     }
@@ -106,12 +122,15 @@ export function createSlackStore(http: SlackHttp = slackHttp) {
     if (same) return
     waiting.set(id, channelId)
     if (workspace.saving) return
+    const started = generation
     let saved = workspace.channelId
     let saveFailed = false
     change(id, { saving: true })
     for (let next = waiting.get(id); next !== undefined; next = waiting.get(id)) {
       waiting.delete(id)
       const answer = await http.setChannel(id, next)
+      if (started !== generation || !find(id)) return
+      if (!answer.ok && answer.code === `not_found`) return readStatus()
       saveFailed = !answer.ok
       if (answer.ok) saved = next
     }
@@ -119,12 +138,16 @@ export function createSlackStore(http: SlackHttp = slackHttp) {
   }
 
   async function disconnect(id: string): Promise<void> {
+    if (!find(id)) return
+    const started = generation
     outcome.value = null
     change(id, { disconnecting: true, disconnectFailed: false })
     const answer = await http.disconnect(id)
-    // Already gone, such as from another tab, is what the person asked for.
-    if (answer.ok || answer.code === `not_found`) {
+    if (started !== generation || !find(id)) return
+    if (answer.ok) {
       workspaces.value = workspaces.value?.filter((workspace) => workspace.id !== id) ?? null
+    } else if (answer.code === `not_found` || answer.code === `conflict`) {
+      return readStatus()
     } else change(id, { disconnecting: false, disconnectFailed: true })
   }
 
