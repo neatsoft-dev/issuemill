@@ -122,8 +122,11 @@ twice, once under each name, and a blocker under the new name looked like anothe
 
 - On each pass that builds the queue, the tick reads every registered project's repository id and
   current name (`gh api repos/<repo>`), once per repository and process. It stores the id in
-  `queue_projects.repo_id` while the project's row has none. A read that fails is a line in the
-  pass's output, and that project has no alias until a later pass reads it.
+  `queue_projects.repo_id` while the project's row has none. If a former name in `projects_added`
+  shares an id with an earlier queue project in the order below, the tick remembers that name
+  in a new shadow row. Adding the current name would give that row the live project's PRs in
+  the gate sweep. A failed read appears in the pass's output. Stored ids still link the
+  registered names even when GitHub cannot read either one.
 - Every name a registered project is known under is an alias of its registered repository: the
   current name GitHub gives, unless a registered project has that name as its own repository, and
   any other registered project with the same id. When two registered projects share an id, the
