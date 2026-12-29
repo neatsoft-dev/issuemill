@@ -12,8 +12,9 @@
  *   its workflow finished;
  * - {@link GitHub.mergePull}: merge on green and the merge of a release's bump PR
  *   (`release-tag.ts`);
- * - {@link GitHub.closeIssue}: the close-out of a narrowed issue (`narrowed.ts`) and the end of a
- *   live red main (`live-red-main.ts`);
+ * - {@link GitHub.closeIssue}: a narrowed issue after a separate comment (`narrowed.ts`), or a
+ *   close with a comment for work already landed (`merge-green.ts`) or a live red main that
+ *   recovered (`live-red-main.ts`);
  * - {@link GitHub.reopenIssue}: a design closed before the owner approved it (`design-approval.ts`);
  * - {@link GitHub.createIssue}: the fix issue of a live red main, an owner's note filed as an
  *   issue (`owner-notes.ts`), an app's Seed sync (`seed-sync.ts`) and library upgrade
@@ -1403,8 +1404,8 @@ export interface GitHub {
    * current name, and in a renamed repository for `ref` under either name. Throws when `gh` fails.
    */
   stepIssues(ref: string): Promise<StepHit[]>
-  /** Closes the issue `ref` as completed with the comment `body`; throws when `gh` fails. */
-  closeIssue(ref: string, body: string): Promise<void>
+  /** Closes `ref` as completed, commenting only when given a body. Throws when `gh` fails. */
+  closeIssue(ref: string, body?: string): Promise<void>
   /** Reopens the issue `ref` with the comment `body`; throws when `gh` fails. */
   reopenIssue(ref: string, body: string): Promise<void>
   /**
@@ -2413,7 +2414,9 @@ export function ghCli(execute: Exec, wait: (ms: number) => Promise<void> = delay
     },
     closeIssue(ref, body) {
       const [repo, n] = parts(ref)
-      return write([`issue`, `close`, n, `-R`, repo, `--reason`, `completed`, `--comment`, body])
+      const args = [`issue`, `close`, n, `-R`, repo, `--reason`, `completed`]
+      if (body !== undefined) args.push(`--comment`, body)
+      return write(args)
     },
     reopenIssue(ref, body) {
       const [repo, n] = parts(ref)

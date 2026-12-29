@@ -63,21 +63,29 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : S
  * `body`, finished it ({@link scopeFinished}), with {@link closingComment}. Nothing else the body
  * names is ever closed, so a passing mention such as `Unblocks #5` closes nothing. A PR in another
  * repository, such as a library's, never finishes an issue: it only prepares the work. An issue
- * already closed is left alone, so a second pass posts nothing. Answers a line when it closed the
- * issue or a read or the close failed; a failure keeps the issue open.
+ * already closed or by someone else is left alone. Answers a line on success or failure.
  */
 export async function closeNarrowed(
-  github: Pick<GitHub, `isOpenIssue` | `repoName` | `stepIssues` | `closeIssue`>,
+  github: Pick<GitHub, `viewIssue` | `repoName` | `stepIssues` | `commentIssue` | `closeIssue`>,
   pr: string,
   issue: string | null,
   body: string | null | undefined,
 ): Promise<string[]> {
   if (!issue || !body || issue === pr || repoOf(issue) !== repoOf(pr)) return []
   try {
-    if (!await github.isOpenIssue(issue)) return []
+    const view = await github.viewIssue(issue)
+    const owner = install().owner
+    if (view.state !== `OPEN` || !view.url.includes(`/issues/`) || view.author.login !== owner) {
+      return []
+    }
     const listedAs = await github.repoName(repoOf(issue))
     if (!scopeFinished(issue, body, await github.stepIssues(issue), listedAs)) return []
-    await github.closeIssue(issue, closingComment(pr))
+    const comment = closingComment(pr)
+    const posted = view.comments.some(({ author, body }) =>
+      author?.login === owner && body.replaceAll(`\r\n`, `\n`) === comment
+    )
+    if (!posted) await github.commentIssue(issue, comment)
+    await github.closeIssue(issue)
     return [`closed ${issue}: ${pr} finished its narrowed scope`]
   } catch (error) {
     return [`${issue} stays open: ${messageOf(error)}`]

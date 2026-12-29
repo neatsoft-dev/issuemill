@@ -290,7 +290,7 @@ entries name the PR; a PR no item names closes nothing. That issue is closed as 
 `<!-- agent -->` comment naming the PR, when all of these hold:
 
 - the PR is in the issue's own repository: a library PR only prepares the work;
-- the issue is open;
+- the issue is open and was filed by `ENGINE_OWNER`;
 - an issue by `ENGINE_OWNER` in that repository, open or closed,
   has a `Step of` line naming it, outside
   fenced code (GitHub's search for the reference in bodies only filters);
@@ -300,5 +300,6 @@ entries name the PR; a PR no item names closes nothing. That issue is closed as 
   open.
 
 No other issue the body names is ever closed, so `Unblocks #5` or `Follow-up to #5` closes nothing.
-A failed read keeps the issue open, and a failed read or close is a line. A closed issue is never
-read again, so a second pass posts no second comment.
+The pass posts the comment before closing. If a read or write fails, it logs the failure and stops
+this close-out. A retry reads the issue again. It skips a closed issue and, on an open issue, skips
+the post only if `ENGINE_OWNER` already posted the exact narrowed comment for this PR.
