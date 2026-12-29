@@ -277,7 +277,7 @@ updates the demo in the same PR:
 - **The engine's own pause and usage** (`engine_pause` and `engine_usage`,
   [queue-inputs.md](queue-inputs.md#what-it-reads)) are wiped like the rest and seeded with nothing:
   a demo server runs no engine.
-- **Answers and inbox triage** (`ask_answers`, `waiting_triage`,
+- **Answers and inbox triage** (`ask_answers` including `pending_decision_issue`, `waiting_triage`,
   [engine-asks.md](engine-asks.md#answers-to-needs-you))
   are wiped like the rest and seeded with nothing: a demo server mirrors no asks, so it has nothing
   to answer.

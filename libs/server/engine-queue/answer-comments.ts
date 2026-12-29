@@ -38,13 +38,14 @@ export interface CommentStore {
   pending(): Promise<PendingAnswer[]>
   /**
    * Runs `post` while answer `id` is locked and still live and not commented, and marks it
-   * commented when `post` answers true. Answers false, without calling `post`, when the answer is
+   * commented for true or an issue needing cleanup. Returns false without posting when the answer is
    * gone. A throw from `post` leaves it unmarked and is thrown again.
    */
-  locked(
-    id: string,
-    post: (hasUnansweredDecision: (issue: string) => Promise<boolean>) => Promise<boolean>,
-  ): Promise<boolean>
+  locked(id: string, post: () => Promise<boolean | string>): Promise<boolean>
+  /** One issue per outstanding label, including posts from earlier passes. */
+  pendingLabels(): Promise<string[]>
+  /** Recheck under lock. Returning false defers cleanup until another pass. */
+  cleanup(issue: string, remove: (open: boolean) => Promise<boolean>): Promise<void>
 }
 
 /** The marker that tells a posted answer's comment apart, so a crash after a post never repeats it. */
@@ -74,8 +75,8 @@ export const why = (error: unknown) =>
  * scan fails on stays unmarked and is tried again on the next pass. An `outside` or `injection`
  * ask's answer and one on an issue someone else opened are marked without a comment. After a post,
  * an answer to a decision or a question takes `needs-decision` off the issue unless an open decision
- * or question has no answer or its answer can still be undone. A failed removal leaves the answer
- * pending for the next pass.
+ * or question has no answer or its answer can still be undone. Only label cleanup retries after
+ * publication commits.
  */
 export async function postAnswers(
   store: CommentStore,
@@ -90,9 +91,9 @@ export async function postAnswers(
     return [`could not read the owner's answers: ${why(error)}`]
   }
   for (const answer of pending) {
-    let failure = `could not post the owner's answer on ${answer.issue}`
+    const failure = `could not post the owner's answer on ${answer.issue}`
     try {
-      await store.locked(answer.id, async (hasUnansweredDecision) => {
+      await store.locked(answer.id, async () => {
         if (answer.ask && UNPOSTED_KINDS.includes(answer.ask.kind)) return true
         const view = await github.viewIssue(answer.issue)
         if (view.author.login !== install().owner) {
@@ -115,15 +116,32 @@ export async function postAnswers(
           answer.kind === `answer` && answer.ask && DECIDED_KINDS.includes(answer.ask.kind) &&
           hasLabel(view, NEEDS_DECISION)
         ) {
-          failure = `could not remove ${NEEDS_DECISION} from ${answer.issue}`
-          if (!await hasUnansweredDecision(answer.issue)) {
-            await github.removeLabel(answer.issue, NEEDS_DECISION)
-          }
+          return answer.issue
         }
         return true
       })
     } catch (error) {
       lines.push(`${failure}: ${why(error)}`)
+    }
+  }
+  let issues: string[]
+  try {
+    issues = await store.pendingLabels()
+  } catch (error) {
+    return [...lines, `could not read pending labels: ${why(error)}`]
+  }
+  for (const issue of issues) {
+    try {
+      await store.cleanup(issue, async (open) => {
+        if (open) return false
+        const view = await github.viewIssue(issue)
+        if (view.author.login === install().owner && hasLabel(view, NEEDS_DECISION)) {
+          await github.removeLabel(issue, NEEDS_DECISION)
+        }
+        return true
+      })
+    } catch (error) {
+      lines.push(`could not remove ${NEEDS_DECISION} from ${issue}: ${why(error)}`)
     }
   }
   return lines
@@ -169,12 +187,31 @@ export const sqlCommentStore = (sql: postgres.Sql): CommentStore => ({
         WHERE id = ${id} AND undone_at IS NULL AND commented_at IS NULL
         FOR UPDATE`
       if (!row) return false
-      const mark = await post(async (issue) => {
-        const [open] = await tx`${pendingDecisions(tx, issue, id)} LIMIT 1`
-        return Boolean(open)
-      })
-      if (mark) await tx`UPDATE ask_answers SET commented_at = now() WHERE id = ${id}`
+      const mark = await post()
+      if (mark) {
+        await tx`UPDATE ask_answers SET commented_at = now(),
+          pending_decision_issue = ${typeof mark === `string` ? mark : null} WHERE id = ${id}`
+      }
       return true
     }) as boolean
+  },
+  async pendingLabels() {
+    const rows = await sql<{ issue: string }[]>`
+      SELECT min(pending_decision_issue) AS issue FROM ask_answers
+      WHERE pending_decision_issue IS NOT NULL GROUP BY lower(pending_decision_issue)`
+    return rows.map(({ issue }) => issue)
+  },
+  async cleanup(issue, remove) {
+    await sql.begin(async (tx) => {
+      const rows = await tx<{ id: string }[]>`
+        SELECT id FROM ask_answers WHERE lower(pending_decision_issue) = lower(${issue})
+        ORDER BY id FOR UPDATE`
+      if (!rows.length) return
+      const [open] = await tx`${pendingDecisions(tx, issue, rows[0].id)} LIMIT 1`
+      if (await remove(Boolean(open))) {
+        await tx`UPDATE ask_answers SET pending_decision_issue = NULL
+          WHERE id IN ${tx(rows.map(({ id }) => id))}`
+      }
+    })
   },
 })

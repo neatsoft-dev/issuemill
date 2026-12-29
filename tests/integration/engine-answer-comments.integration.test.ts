@@ -275,15 +275,13 @@ Deno.test(`Undo of a sibling after the decision lookup keeps needs-decision`, as
     await sql`UPDATE ask_answers SET answered_at = ${NOW} WHERE id = ${second}`
     const fake = githubWith([`${SHOP}#7`])
     const store = sqlCommentStore(sql)
-    const { locked } = store
-    store.locked = (id, post) =>
-      locked(id, (lookup) =>
-        post(async (issue) => {
-          const open = await lookup(issue)
-          expect(id).toBe(first)
-          expect(await undoAnswer(app, second, actor, null)).toBe(`undone`)
-          return open
-        }))
+    const { cleanup } = store
+    store.pending = async () => (await sqlCommentStore(sql).pending()).filter((a) => a.id === first)
+    store.cleanup = (issue, remove) =>
+      cleanup(issue, async (open) => {
+        expect(await undoAnswer(app, second, actor, null)).toBe(`undone`)
+        return await remove(open)
+      })
     expect(await postAnswers(store, ghCli(fake.exec), clean)).toEqual([])
     expect(comments(fake)).toHaveLength(1)
     expect(await commentedAt(sql, first)).toBeInstanceOf(Date)
@@ -297,11 +295,12 @@ Deno.test(`an applied sibling needs no comment to count as answered`, async () =
     const first = await addAnswer(sql, { askId: await addAsk(sql) })
     const second = await addAnswer(sql, { askId: await addAsk(sql) })
     await sql`UPDATE ask_answers SET applied_at = ${NOW} WHERE id = ${second}`
-    const marked = await sqlCommentStore(sql).locked(first, async (lookup) => {
-      expect(await lookup(`${SHOP}#7`)).toBe(false)
-      return true
-    })
-    expect(marked).toBe(true)
+    const store = sqlCommentStore(sql)
+    const fake = githubWith([`${SHOP}#7`])
+    store.pending = async () => (await sqlCommentStore(sql).pending()).filter((a) => a.id === first)
+    expect(await postAnswers(store, ghCli(fake.exec), clean)).toEqual([])
+    expect(await commentedAt(sql, second)).toBeNull()
+    expect(removals(fake)).toHaveLength(1)
   })
 })
 
@@ -363,6 +362,50 @@ Deno.test(`a closed decision, an open action and a GitHub question's mirror do n
     await addAnswer(sql, { askId: await addAsk(sql, { issue: ref }) })
     const fake = githubWith([ref])
     expect(await pass(sql, fake)).toEqual([])
+    expect(removals(fake)).toHaveLength(1)
+  })
+})
+
+Deno.test(`publication survives failed removal and concurrent retries clear once without reposting`, async () => {
+  await withSchema(async (sql, app) => {
+    const actor = await operator(sql)
+    const id = await addAnswer(sql, { askId: await addAsk(sql) })
+    const ref = `${SHOP}#7`
+    const fake = githubWith([ref])
+    fake.refused.add(`label ${ref}`)
+    expect(await pass(sql, fake)).toHaveLength(1)
+    expect(await undoAnswer(app, id, actor, null)).toBe(`undone_already`)
+    expect(await commentedAt(sql, id)).toBeInstanceOf(Date)
+    fake.refused.clear()
+    fake.calls.length = 0
+    fake.views.get(ref)!.comments = []
+    const store = sqlCommentStore(sql)
+    const pending = await store.pendingLabels()
+    store.pendingLabels = () => Promise.resolve(pending)
+    const retry = () => postAnswers(store, ghCli(fake.exec), clean)
+    expect(await Promise.all([retry(), retry()])).toEqual([[], []])
+    expect(fake.calls.filter((call) => call[2] === `view`)).toHaveLength(1)
+    expect(comments(fake)).toEqual([])
+    expect(removals(fake)).toHaveLength(1)
+    const calls = fake.calls.length
+    expect(await pass(sql, fake)).toEqual([])
+    expect(fake.calls).toHaveLength(calls)
+  })
+})
+
+Deno.test(`publication of Mark done last on a mirrored question releases a deferred decision`, async () => {
+  await withSchema(async (sql) => {
+    await addAnswer(sql, { askId: await addAsk(sql) })
+    const askId = await addAsk(sql, { table: `engine_asks`, kind: `question` })
+    const fake = githubWith([`${SHOP}#7`])
+    expect(await pass(sql, fake)).toEqual([])
+    expect(removals(fake)).toEqual([])
+    const done = await addAnswer(sql, { askId })
+    await sql`UPDATE ask_answers SET kind = 'done', option_index = NULL, option_label = NULL
+      WHERE id = ${done}`
+    expect(await pass(sql, fake)).toEqual([])
+    expect(await pass(sql, fake)).toEqual([])
+    expect(comments(fake)).toHaveLength(2)
     expect(removals(fake)).toHaveLength(1)
   })
 })

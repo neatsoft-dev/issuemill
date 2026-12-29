@@ -24,9 +24,9 @@ Answer:
 
 Mark done says "The owner marked this done" and `Note:`; the question is left out for a blocked
 item, and the label and quote when there is no note. Each answer takes one short transaction that
-locks its row while it is live and not yet commented, reads the issue, posts, handles the label and
-sets `ask_answers.commented_at`. Undo waits for the transaction. When the issue's comments already
-hold the owner's marker, the pass skips the post and still handles the label.
+locks its row while it is live and not yet commented, reads the issue, posts and sets
+`ask_answers.commented_at`. Undo waits for the transaction. When the issue's comments already
+hold the owner's marker, the pass skips the post and still records publication.
 Unlike the old engine, the comment goes on the issue, never on a run's
 pull request.
 
@@ -37,14 +37,18 @@ pull request.
 - The comment goes through the secret scan of pushes (`gitleaks`) first. When the scan refuses it,
   nothing is posted, the answer stays unmarked, and the line is
   `could not post the owner's answer on <issue>: the secret scan refused it`.
-- When GitHub fails, the line is `could not post the owner's answer on <issue>: <error>` (at most
-  300 characters of error), the answer stays unmarked, and the next pass tries again.
+- When GitHub fails to show the issue or post, the line is
+  `could not post the owner's answer on <issue>: <error>` (at most 300 characters of error),
+  the answer stays unmarked, and the next pass tries again.
 - After the post, an answer to a `decision` or `question` takes `needs-decision` off the issue,
   unless an open decision or question on that issue in `asks` or `engine_asks` still needs an
   answer. The pass locks the answer it posts against Undo. Another answer counts only once posted
   or applied, and never if undone. A GitHub question's own mirror (source
-  `github:question:…`) does not count. A failed lookup or removal leaves the answer unmarked for
-  the next pass and logs `could not remove needs-decision from <issue>: <error>`.
+  `github:question:…`) does not count. The post records the labelled issue in
+  `ask_answers.pending_decision_issue`. After all posts commit, the pass retries outstanding
+  labels once per issue, including when Mark done settled the last question. A failed lookup or
+  removal logs `could not remove needs-decision from <issue>: <error>`. Only cleanup retries.
+  Undo stays unavailable.
 
 ### Notes filed as issues
 

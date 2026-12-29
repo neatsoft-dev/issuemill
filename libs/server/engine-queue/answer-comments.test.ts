@@ -31,14 +31,21 @@ const decisionAnswer = (change: Partial<PendingAnswer> = {}): PendingAnswer => (
 /** A store over a list: `commented` holds the marked ids, `open` the other open decisions. */
 function memoryStore(answers: PendingAnswer[], open: string[] = []) {
   const commented = new Set<string>()
+  const labels = new Set<string>()
   const gone = new Set<string>()
   const lookup = { unanswered: (issue: string) => Promise.resolve(open.includes(issue)) }
   const store: CommentStore = {
     pending: () => Promise.resolve(answers.filter((answer) => !commented.has(answer.id))),
     async locked(id, post) {
       if (commented.has(id) || gone.has(id)) return false
-      if (await post(lookup.unanswered)) commented.add(id)
+      const mark = await post()
+      if (mark) commented.add(id)
+      if (typeof mark === `string`) labels.add(mark)
       return true
+    },
+    pendingLabels: () => Promise.resolve([...labels]),
+    async cleanup(issue, remove) {
+      if (await remove(await lookup.unanswered(issue))) labels.delete(issue)
     },
   }
   return { store, commented, gone, lookup }
@@ -271,12 +278,13 @@ Deno.test(`a decision without needs-decision skips removal`, async () => {
   const gh = gitHub({ labels: [] })
   const { store, commented } = memoryStore([decisionAnswer()])
   expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+  expect(gh.calls.filter((call) => call[2] === `view`)).toHaveLength(1)
   expect(removed(gh)).toBe(false)
   expect(commented.has(ID)).toBe(true)
 })
 
 for (const failure of [`lookup`, `removal`]) {
-  Deno.test(`a failed label ${failure} leaves the answer pending and retries without reposting`, async () => {
+  Deno.test(`a failed label ${failure} marks the answer and retries only cleanup`, async () => {
     const gh = gitHub()
     const { store, commented, lookup } = memoryStore([decisionAnswer()])
     const { unanswered } = lookup
@@ -285,7 +293,7 @@ for (const failure of [`lookup`, `removal`]) {
     expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([
       expect.stringMatching(/^could not remove needs-decision from acme\/seed#7: /),
     ])
-    expect(commented.has(ID)).toBe(false)
+    expect(commented.has(ID)).toBe(true)
     expect(posted(gh)).toHaveLength(1)
     lookup.unanswered = unanswered
     gh.refused.clear()
@@ -296,10 +304,46 @@ for (const failure of [`lookup`, `removal`]) {
   })
 }
 
+Deno.test(`a failed pending label read keeps publication final and retries cleanup`, async () => {
+  const gh = gitHub()
+  const { store, commented } = memoryStore([decisionAnswer()])
+  const { pendingLabels } = store
+  store.pendingLabels = () => Promise.reject(new Error(`offline`))
+  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([
+    `could not read pending labels: offline`,
+  ])
+  expect(commented.has(ID)).toBe(true)
+  store.pendingLabels = pendingLabels
+  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+  expect(removed(gh)).toBe(true)
+  expect(posted(gh)).toHaveLength(1)
+})
+
+for (const change of [`unavailable`, `foreign`, `unlabelled`]) {
+  Deno.test(`deferred cleanup rechecks an issue now ${change} before removing a label`, async () => {
+    const gh = gitHub()
+    const open = [REF]
+    const { store } = memoryStore([decisionAnswer()], open)
+    expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+    open.pop()
+    const original = gh.views.get(REF)!
+    if (change === `unavailable`) gh.views.delete(REF)
+    if (change === `foreign`) gh.views.set(REF, { ...original, author: { login: `stranger` } })
+    if (change === `unlabelled`) gh.views.set(REF, { ...original, labels: [] })
+    const lines = await postAnswers(store, ghCli(gh.exec), clean)
+    expect(lines).toHaveLength(change === `unavailable` ? 1 : 0)
+    expect(removed(gh)).toBe(false)
+    gh.views.set(REF, original)
+    expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+    expect(removed(gh)).toBe(change === `unavailable`)
+    expect(posted(gh)).toHaveLength(1)
+  })
+}
+
 Deno.test(`a store that cannot list answers is one line, never a throw`, async () => {
   const store: CommentStore = {
+    ...memoryStore([]).store,
     pending: () => Promise.reject(new Error(`connection\nrefused`)),
-    locked: () => Promise.resolve(false),
   }
   expect(await postAnswers(store, ghCli(fakeGh().exec), clean)).toEqual([
     `could not read the owner's answers: connection refused`,
