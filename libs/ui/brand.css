@@ -6,8 +6,8 @@
    files `Geist-Variable.woff2` and `GeistMono-Variable.woff2`), under the SIL Open Font License
    beside them in OFL.txt. Every app serves the files itself at `/fonts/` (apps/spa/public,
    apps/admin/public, apps/mpa/static), so no page asks a font CDN, and preloads the sans
-   `-latin-cyrillic` file; the website's home page, in every language, preloads the mono one
-   too, as it shows mono above the fold; no other page does. `swap` shows the text at once in
+   `-latin-cyrillic` file. The website's home page and docs also preload the mono file in
+   every language because they show code above the fold. `swap` shows the text at once in
    "Geist Fallback", Arial scaled to Geist's metrics (the values next/font computes for Geist),
    so the swap barely moves the layout.
 

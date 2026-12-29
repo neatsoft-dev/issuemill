@@ -208,14 +208,15 @@ function jsonLdGraph(html: string): Record<string, unknown>[] {
 
 describe("the public website", () => {
   // A code font that arrives after the text moves the rows of a guide's table under the reader.
-  it("loads the code font early on the home page and the guides only, in every language", async () => {
+  it("loads the code font early on the home page and docs, in every language", async () => {
     const loadsCodeFont = async (path: string) =>
       /<link rel="preload" href="\/fonts\/geist-mono[^"]*"/.test((await page(path)).html)
 
-    for (const path of ["/", "/ar", "/docs/settings", "/ar/docs/settings"]) {
+    for (const path of ["/", "/ar", "/docs", "/ar/docs", "/docs/settings", "/ar/docs/settings"]) {
       expect([path, await loadsCodeFont(path)]).toEqual([path, true])
     }
     expect(await loadsCodeFont("/pricing")).toBe(false)
+    expect(await loadsCodeFont("/docs-extra")).toBe(false)
   })
 
   it("answers the home page with one headline, Write to me to the contact page, the quiet link for developers and its head tags, and no sign-in or source link", async () => {
