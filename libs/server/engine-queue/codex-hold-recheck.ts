@@ -30,8 +30,8 @@ export interface HoldStore {
    * hold names no window and soon ends), without an owner's pause, the oldest hold first.
    */
   candidates(now: Date): Promise<HeldAccount[]>
-  /** Removes `hold` if it is unchanged and only then stores `reading`; `false` when it changed. */
-  lift(hold: HeldAccount, reading: UsageReading, readAt: Date): Promise<boolean>
+  /** Stores the refill and removes the matching hold together, or returns false for stale data. */
+  lift(hold: HeldAccount, reading: UsageReading, startedAt: Date, readAt: Date): Promise<boolean>
 }
 
 /** The {@link HoldStore} on `sql`. */
@@ -48,16 +48,16 @@ export function holdStore(sql: postgres.Sql): HoldStore {
       const paused = await readAccountPauses(sql, now)
       return rows.filter((row) => !paused.has(row.account))
     },
-    lift: (hold, reading, readAt) =>
+    lift: (hold, reading, startedAt, readAt) =>
       sql.begin(async (tx) => {
-        const removed = await tx`
-          DELETE FROM engine_account_holds
+        const [current] = await tx`
+          SELECT account FROM engine_account_holds
            WHERE account = ${hold.account} AND until = ${hold.until}
              AND run_id IS NOT DISTINCT FROM ${hold.runId} AND created_at = ${hold.createdAt}
              AND failures_wait_ms IS NULL AND NOT sign_in
-          RETURNING account`
-        if (removed.length === 0) return false
-        await saveUsage(tx, hold.account, reading, readAt, "refill")
+          FOR UPDATE`
+        if (!current || !await saveUsage(tx, hold.account, reading, readAt, startedAt)) return false
+        await tx`DELETE FROM engine_account_holds WHERE account = ${hold.account}`
         return true
       }),
   }
@@ -98,7 +98,7 @@ export function holdRecheck(deps: HoldRecheckDeps): () => Promise<boolean> {
       if (!read.success) throw new DiagnosticError(read.error)
       const readAt = deps.now()
       if (!holdRefilled(read.output.limits, hold.until, readAt)) return false
-      if (!await deps.store.lift(hold, read.output.reading, readAt)) return false
+      if (!await deps.store.lift(hold, read.output.reading, new Date(now), readAt)) return false
       deps.log(
         `dispatcher: ${hold.account}: Codex refilled its allowance; its hold until ` +
           `${hold.until.toISOString()} is lifted`,

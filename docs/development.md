@@ -34,7 +34,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:ask`                 | One ask of the new engine, what waits on the owner; a new decision pushes once ([guide](engine-asks.md)) |
 | `engine:lesson`              | Records or closes a lesson of the new engine ([guide](engine-lessons.md#enginelesson)) |
 | `engine:issue`               | Creates, comments on or closes an issue in the owner's `issuemill` repository after scanning its title and body ([guide](engine-lessons.md#engineissue)) |
-| `engine:agent-run`           | What a lead calls `agent-run`: `note`, `link`, `push` and `lesson` ([guide](engine-runs.md#inside-a-run)) |
+| `engine:agent-run`           | What a lead calls `agent-run`: `note`, `link`, `done`, `push` and `lesson` ([guide](engine-runs.md#inside-a-run)) |
 | `engine:facts`               | Runs a PR's Facts commands from the lead's local file at its head and rewrites its body's Facts block, refusing an unbacked or stale claim ([guide](engine-runs.md#facts)) |
 | `engine:experiment` | Scans one experiment log entry with gitleaks and lands it by pull request in the memory repository ([guide](engine-lessons.md#engineexperiment)) |
 | `engine:review` | Runs the daily product review for enabled projects using their signals and review briefs ([guide](engine-review.md)) |
@@ -190,9 +190,12 @@ lets the tests finish and report first.
 
 The unit and integration tasks give each test group 45 minutes, including when you name files,
 except that `deno task test` gives a group whose flags only allow reading files 2 minutes. GNU
-`timeout` stops the entire group with SIGKILL at the deadline, and its clock runs on while the
-processes are
-paused (frozen), so a pause counts: when a timed-out group took over a minute longer than its limit,
+`timeout` stops the process group with SIGKILL at the deadline. On Linux the runner also finds
+detached workers through an inherited marker in `/proc`, sends SIGTERM and gives them five seconds
+before SIGKILL. Workers that clear their environment lose the marker. If the parent already exited
+and a worker holds its output open, the runner keeps the parent's exit status.
+The clock runs on while the processes are paused (frozen), so a pause counts:
+when a timed-out group took over a minute longer than its limit,
 the runner says it was probably paused and to run it again. The runner prints the command that timed
 out and keeps the last output even in the short failure summary. It also names the tests that Deno
 reported running for over a minute and never finished, except where
@@ -205,7 +208,12 @@ first and SIGKILL five seconds later if needed. On a machine too busy or CPU-cap
 minutes, such as a headless engine run, `PRE_PUSH_PART_SECONDS=3600 git push` raises that limit;
 a value that is not a whole number above 0 keeps twenty minutes.
 
-`deno task test:integration` runs `tests/integration`; give it files to run only those:
+`deno task test:integration` runs `tests/integration` in sequential groups of up to 50 files.
+Each group gets 45 minutes. If a group fails or times out, the runner lists its files, finishes
+the remaining groups and exits with the first failure's status. The last line counts passed and
+failed groups. This applies with no arguments
+or only `--parallel` and `--no-check`. Related runs, explicit paths and other flags keep one
+invocation. Give it files to run only those:
 `deno task test:integration tests/integration/engine-overview.integration.test.ts`. It needs a
 Postgres and a Valkey; [handoff.md](handoff.md#running-it) starts throwaway ones. Both tasks pass
 `--filter`, `--reporter`, `--junit-path` and `--seed` to `deno test` with the value after them;

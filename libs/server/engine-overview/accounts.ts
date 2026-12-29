@@ -44,11 +44,13 @@ export async function readAccountUsage(
         session: number
         weekly: number
         readAt: Date
+        weeklyReadAt: Date | null
         sessionResetsAt: Date | null
         weeklyResetsAt: Date | null
       }[]
     >`
       SELECT account, session, weekly, read_at AS "readAt",
+        weekly_read_at AS "weeklyReadAt",
         session_resets_at AS "sessionResetsAt", weekly_resets_at AS "weeklyResetsAt"
         FROM engine_usage`)
       .map((row) => [row.account, row]),
@@ -80,7 +82,13 @@ export async function readAccountUsage(
       ...(providers.has(name) ? { provider: providers.get(name)! } : {}),
       group: groups.get(name) ?? null,
       projects: names.filter((project) => accountOf(accounts, project) === name),
-      usage: row && fresh ? { ...fresh, readAt: row.readAt.toISOString() } : null,
+      usage: row && fresh
+        ? {
+          ...fresh,
+          readAt: row.readAt.toISOString(),
+          weeklyReadAt: row.weeklyReadAt?.toISOString() ?? null,
+        }
+        : null,
       hold: hold && {
         ...hold,
         reason: (hold.signIn ? signInHold : hold.failures ? failureHold : limitHold)(

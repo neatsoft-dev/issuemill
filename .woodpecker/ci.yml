@@ -1,4 +1,4 @@
-# Continuous integration: runs on every pull request, every push to main, every tag (release.yml
+# Continuous integration: runs on pull requests, pushes and manual runs on main, every tag (release.yml
 # waits for it) and the nightly cron run on main (docs/woodpecker-ci-setup.md, "The nightly run").
 # A push to main runs only `check`, `secrets` and the deployed images: its pull request already ran the
 # rest. The browser steps (`browser`, `lighthouse`, `e2e-smoke`) are in ci-browser.yml, a workflow
@@ -80,8 +80,8 @@ variables:
   - &base_input
     event: *pr_events
     path: [Dockerfile.base]
-  - &main_push
-    event: push
+  - &deployed_main
+    event: [push, manual]
     branch: main
   - &portable_events
     event: [cron, tag]
@@ -409,7 +409,7 @@ steps:
   image-api:
     image: *kaniko
     when:
-      - *main_push
+      - *deployed_main
       - *release_tag
       - *image_inputs
       - *base_input
@@ -426,7 +426,7 @@ steps:
   image-spa-prod:
     image: *kaniko
     when:
-      - *main_push
+      - *deployed_main
       - *release_tag
       - *image_inputs
       - *base_input
@@ -442,7 +442,7 @@ steps:
   image-admin-prod:
     image: *kaniko
     when:
-      - *main_push
+      - *deployed_main
       - *release_tag
       - *image_inputs
       - *base_input
@@ -458,7 +458,7 @@ steps:
   image-mpa-prod:
     image: *kaniko
     when:
-      - *main_push
+      - *deployed_main
       - *release_tag
       - *image_inputs
       - *base_input

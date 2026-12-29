@@ -5,7 +5,7 @@ import { expect } from "@std/expect"
 import { fromFileUrl, join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import type postgres from "postgres"
-import { agyOnPath, hostAccountFiles, hostEngineDeps, hostFiles } from "./engine-run.ts"
+import { agyOnPath, envFile, hostAccountFiles, hostEngineDeps, hostFiles } from "./engine-run.ts"
 import { codexAppServer, type SpawnPiped, usageRun } from "./engine-dispatch.ts"
 import { readRateLimits } from "../../libs/server/engine-runs/+lib.ts"
 import { delay } from "@std/async/delay"
@@ -42,6 +42,49 @@ async function withApiKey(body: () => Promise<void>) {
  */
 const names = (stdout: string) =>
   stdout.trim().split(`\n`).filter(Boolean).map((line) => line.split(`=`)[0])
+
+Deno.test(`#3071 units prefer the override, then a regular .env, otherwise .env.prod`, async () => {
+  await inTempDir(async (root) => {
+    const dir = join(root, `infra/envs`)
+    await Deno.mkdir(dir, { recursive: true })
+    const normal = join(dir, `.env`)
+    const fallback = join(dir, `.env.prod`)
+    const env = { get: () => undefined }
+    expect(envFile(env, root)).toBe(fallback)
+    await Deno.writeTextFile(normal, ``)
+    expect(envFile(env, root)).toBe(normal)
+    await Deno.writeTextFile(fallback, ``)
+    expect(envFile(env, root)).toBe(normal)
+    const dispatch: Record<string, string> = { ENGINE_TASK_ENV_FILE: `infra/envs/.env.prod` }
+    expect(envFile({ get: (key) => dispatch[key] }, root)).toBe(fallback)
+    const override = join(root, `override`)
+    expect(envFile({ get: (key) => key === `ENGINE_ENV_FILE` ? override : undefined }, root))
+      .toBe(override)
+    await Deno.remove(normal)
+    expect(envFile(env, root)).toBe(fallback)
+    await Deno.mkdir(normal)
+    expect(envFile(env, root)).toBe(fallback)
+  })
+})
+
+Deno.test(`the unit and its commands share one env selection without the login`, () => {
+  const values: Record<string, string> = {
+    HOME: `/home/test`,
+    ENGINE_ENV_FILE: `/settings/first`,
+    DB_USER: `synthetic-user`,
+    DB_PASS: `synthetic-password`,
+  }
+  const deps = hostEngineDeps({} as postgres.Sql, {
+    get(key) {
+      const value = values[key]
+      if (key === `ENGINE_ENV_FILE`) values[key] = `/settings/second`
+      return value
+    },
+  })
+  expect(deps.engineEnv.ENGINE_ENV_FILE).toBe(`/settings/first`)
+  expect(deps.self).toContain(`--env-file=/settings/first`)
+  expect(deps.self.join(` `)).not.toContain(`synthetic-`)
+})
 
 Deno.test(`the env binary the child tests run exists`, async () => {
   expect((await Deno.stat(ENV_BIN)).isFile).toBe(true)

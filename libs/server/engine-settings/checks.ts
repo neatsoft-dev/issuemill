@@ -13,7 +13,7 @@ import {
   type ProjectChecksChange,
 } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
-import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { writableProjects } from "./writable-projects.ts"
 import { PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
 
 /** What a set came to: the change (or no change), or why nothing was written. */
@@ -75,7 +75,7 @@ export async function setProjectChecks(
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
     await db`SELECT pg_advisory_xact_lock(${CHECKS_LOCK}, hashtext(${project}))`
-    if (!(await readProjectNames(db)).includes(project)) return { outcome: `not_found` }
+    if (!(await writableProjects(db)).has(project)) return { outcome: `not_found` }
     const previous = await readProjectChecks(db, project)
     const next: ProjectChecks = {
       required: [...new Set(rule.required ?? previous.required)],

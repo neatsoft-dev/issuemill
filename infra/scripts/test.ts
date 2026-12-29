@@ -1013,7 +1013,7 @@ export function pausedNote(seconds: number, elapsedMs: number): string | undefin
   return `The run was probably paused rather than hung: ${minutes} minutes passed. Run it again.`
 }
 
-/** Bound the whole process group, including children that keep output pipes open. */
+/** Bound the process group and mark descendants that may start their own session. */
 export async function runGroup(
   args: string[],
   mode: `capture` | `scoped` | `integration` | `related` = `scoped`,
@@ -1022,13 +1022,40 @@ export async function runGroup(
   const capture = mode === `capture`
   const integration = mode === `integration` || mode === `related`
   const started = performance.now()
+  const mark = `SEED_TEST_GROUP_${crypto.getRandomValues(new Uint8Array(16)).toHex()}`
   const child = new Deno.Command(`timeout`, {
     args: [`-s`, `KILL`, String(seconds), `deno`, ...args],
-    env: { ...LOCALE_ENV, ...(integration ? { ENV: `test` } : capture ? runEnv() : {}) },
+    env: {
+      ...LOCALE_ENV,
+      [mark]: `1`,
+      ...(integration ? { ENV: `test` } : capture ? runEnv() : {}),
+    },
     stdin: `inherit`,
     stdout: mode === `integration` ? `inherit` : `piped`,
     stderr: capture ? `piped` : `inherit`,
   }).spawn()
+  // The parent may have exited while a detached worker still holds a pipe. Never wait for EOF
+  // to start cleanup. Conversely, a timeout can close all pipes before this timer fires.
+  let cleanup: Promise<void> | undefined
+  const pipes = new AbortController()
+  const stop = () => {
+    cleanup ??= new Deno.Command(`timeout`, {
+      args: [
+        `-s`,
+        `KILL`,
+        `12`,
+        `deno`,
+        `run`,
+        `--no-config`,
+        `-A`,
+        import.meta.resolve(`./test-capture.ts`),
+        mark,
+      ],
+    }).output().then(({ success }) => {
+      if (!success) console.error(`Could not stop every test group process`)
+    }).finally(() => pipes.abort())
+  }
+  const deadline = setTimeout(stop, seconds * 1000)
   const slow = capture && setTimeout(
     () => console.log(`Still running after 2 min: deno ${args.join(` `)}`),
     120_000,
@@ -1036,22 +1063,43 @@ export async function runGroup(
   try {
     let output = ``
     let errors = ``
-    if (capture) {
-      const { stdout, stderr } = await child.output()
-      const decoder = new TextDecoder()
-      output = decoder.decode(stdout)
-      errors = decoder.decode(stderr)
-    } else if (mode !== `integration`) {
-      const [shown, kept] = child.stdout.tee()
-      const [text] = await Promise.all([
-        new Response(kept).text(),
-        shown.pipeTo(Deno.stdout.writable, { preventClose: true }),
-      ])
-      output = text
+    // Stop reading even if a worker discarded the marker and kept a pipe open.
+    if (mode !== `integration`) {
+      const { signal } = pipes
+      const [kept, shown] = capture ? [child.stdout] : child.stdout.tee()
+      try {
+        await Promise.all([
+          kept.pipeThrough(new TextDecoderStream()).pipeTo(
+            new WritableStream({
+              write: (chunk) => {
+                output += chunk
+              },
+            }),
+            { signal },
+          ),
+          capture
+            ? child.stderr.pipeThrough(new TextDecoderStream()).pipeTo(
+              new WritableStream({
+                write: (chunk) => {
+                  errors += chunk
+                },
+              }),
+              { signal },
+            )
+            : shown!.pipeTo(Deno.stdout.writable, {
+              signal,
+              preventClose: true,
+              preventAbort: true,
+            }),
+        ])
+      } catch (error) {
+        if (error !== signal.reason) throw error
+      }
     }
     const { success, code } = await child.status
     const elapsed = performance.now() - started
     const timedOut = (code === 124 || code === 137) && elapsed >= seconds * 1000
+    if (timedOut) stop()
     if (timedOut) console.error(`Timed out after ${seconds}s: deno ${args.join(` `)}`)
     const paused = timedOut && pausedNote(seconds, elapsed)
     if (paused) console.error(paused)
@@ -1067,7 +1115,9 @@ export async function runGroup(
     const timeoutOutput = timedOut ? output.slice(-4096) + errors.slice(-4096) : undefined
     return { success, code, output: output + errors, timeoutOutput }
   } finally {
+    clearTimeout(deadline)
     if (slow) clearTimeout(slow)
+    await cleanup
   }
 }
 

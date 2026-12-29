@@ -72,19 +72,73 @@ const usage = (sql: postgres.Sql) =>
     FROM engine_usage WHERE account = 'codex'`
 
 /** One recheck of `sql` whose read runs `during` before it answers a refill. */
-async function recheck(sql: postgres.Sql, during: () => Promise<unknown> = async () => {}) {
+async function recheck(
+  sql: postgres.Sql,
+  during: () => Promise<unknown> = async () => {},
+  answer = refilled,
+) {
   const logged: string[] = []
-  await holdRecheck({
+  let now = NOW
+  const lifted = await holdRecheck({
     read: async () => {
       await during()
-      return refilled
+      now = minutes(1)
+      return answer
     },
     store: holdStore(sql),
-    now: () => NOW,
+    now: () => now,
     log: (line) => logged.push(line),
   })()
   const holds = await sql`SELECT account FROM engine_account_holds WHERE account = 'codex'`
-  return { logged, held: holds.length === 1, usage: (await usage(sql))[0] }
+  return { lifted, logged, held: holds.length === 1, usage: (await usage(sql))[0] }
+}
+
+// https://github.com/spy4x/issuemill/issues/2719
+Deno.test(`a weekly-only refill lowers usage at the same reset and clears the held session`, () =>
+  withSchema(async (sql) => {
+    const until = minutes(180)
+    const resetsAt = minutes(5 * 24 * 60)
+    await hold(sql, `codex`, { until })
+    await sql`INSERT INTO engine_usage
+      (account, session, session_resets_at, weekly, weekly_resets_at, read_at, weekly_read_at)
+      VALUES ('codex', 100, ${until}, 72, ${resetsAt}, ${CREATED}, ${CREATED})`
+    const answer = structuredClone(refilled)
+    const weekly = { percent: 50, resetsAt }
+    answer.output.limits.main.windows = [{ ...weekly, durationMins: 10080 }]
+    answer.output.reading.weekly = weekly
+    const after = await recheck(sql, undefined, answer)
+    expect(after.usage).toEqual({
+      session: 0,
+      session_resets_at: null,
+      weekly: 50,
+      weekly_resets_at: resetsAt,
+    })
+    expect(await sql`SELECT read_at, weekly_read_at FROM engine_usage`).toEqual([
+      { read_at: minutes(1), weekly_read_at: minutes(1) },
+    ])
+    expect(after.lifted).toBe(true)
+    expect(after.held).toBe(false)
+    expect(after.logged).toHaveLength(1)
+  }))
+
+for (
+  const [name, update] of [
+    [`an earlier weekly reset`, { weekly_resets_at: minutes(7 * 24 * 60) }],
+    [`usage saved during the read`, { read_at: new Date(NOW.getTime() + 1000) }],
+  ] as const
+) {
+  Deno.test(`a refill leaves the hold and usage intact with ${name}`, () =>
+    withSchema(async (sql) => {
+      await heldAtLimit(sql)
+      const after = await recheck(sql, () => sql`UPDATE engine_usage SET ${sql(update)}`)
+      expect(after.lifted).toBe(false)
+      expect(after.held).toBe(true)
+      expect(after.logged).toEqual([])
+      expect(
+        await sql`SELECT session, session_resets_at, weekly, weekly_resets_at, read_at
+        FROM engine_usage`,
+      ).toEqual([{ ...full, read_at: CREATED, ...update }])
+    }))
 }
 
 Deno.test(`a weekly-only refill lifts the Codex hold and clears the full session`, () =>
@@ -113,7 +167,7 @@ Deno.test(`a refill with both windows stores both new limits`, () =>
       session: { percent: 7, resetsAt: minutes(200) },
       weekly: { percent: 2, resetsAt: NEW_RESET },
     }
-    expect(await store.lift(candidate, reading, NOW)).toBe(true)
+    expect(await store.lift(candidate, reading, NOW, NOW)).toBe(true)
     expect(await usage(sql)).toEqual([{
       session: 7,
       session_resets_at: minutes(200),
@@ -158,13 +212,22 @@ for (const [name, change] of REPLACED) {
     withSchema(async (sql) => {
       await heldAtLimit(sql)
       const after = await recheck(sql, () => change(sql))
-      expect(after).toEqual({ logged: [], held: true, usage: full })
+      expect(after).toEqual({ lifted: false, logged: [], held: true, usage: full })
     }))
 }
+
+Deno.test(`a hold removed during the read stays gone and no reading is stored`, () =>
+  withSchema(async (sql) => {
+    await heldAtLimit(sql)
+    const after = await recheck(sql, () => sql`DELETE FROM engine_account_holds`)
+    expect(after).toEqual({ lifted: false, logged: [], held: false, usage: full })
+  }))
 
 Deno.test(`a pause made during the read survives the lift`, () =>
   withSchema(async (sql) => {
     await hold(sql, `codex`)
-    expect((await recheck(sql, () => pause(sql, `codex`))).held).toBe(false)
+    const after = await recheck(sql, () => pause(sql, `codex`))
+    expect(after.held).toBe(false)
+    expect(after.usage.weekly).toBe(2)
     expect(await sql`SELECT account FROM engine_account_pauses`).toHaveLength(1)
   }))

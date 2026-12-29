@@ -144,7 +144,9 @@ export function usageStore(sql: postgres.Sql): UsageStore {
         SELECT read_at FROM engine_usage WHERE account = ${account}`
       return row?.read_at ?? null
     },
-    save: (account, reading, readAt) => saveUsage(sql, account, reading, readAt),
+    save: async (account, reading, readAt) => {
+      await saveUsage(sql, account, reading, readAt)
+    },
   }
 }
 

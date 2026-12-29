@@ -91,6 +91,26 @@ test.describe("the Limits page", () => {
         })
         expect(checkout.ok(), await checkout.text()).toBe(true)
       }
+      // Hold the second project's real reply while the first Undo takes keyboard focus.
+      const held: (() => void)[] = []
+      await page.routeWebSocket(/\/api\/ws$/, (route) => {
+        const server = route.connectToServer()
+        let pending: string | null = null
+        route.onMessage((frame) => {
+          const message = JSON.parse(String(frame))
+          if (
+            message.kind === "client.command" && message.name === "engine.project.lead-limit" &&
+            message.payload.name === second
+          ) pending = message.id
+          server.send(frame)
+        })
+        server.onMessage((frame) => {
+          const reply = JSON.parse(String(frame))
+          if (reply.kind === "server.result" && reply.requestId === pending) {
+            held.push(() => route.send(frame))
+          } else route.send(frame)
+        })
+      })
       await signIn(page, email, password)
       for (const name of [first, second]) await addProject(page, name, account)
 
@@ -183,6 +203,7 @@ test.describe("the Limits page", () => {
       await setGroupLimit(String(oldLimit))
       await expect(groupLimitButton).toHaveText(oldLimitText)
       await expect(groupSpent).toHaveText(oldSpentText)
+      await page.setViewportSize({ width: 390, height: 1200 })
       await page.getByRole("link", { name: "Open projects" }).click()
       await expect(firstStepper).toHaveText("Unlimited")
       await expect(secondStepper).toHaveText("Unlimited")
@@ -191,23 +212,36 @@ test.describe("the Limits page", () => {
       // An arrow sets the focused row's lead limit at once, with a toast that offers Undo.
       await page.keyboard.press("ArrowUp")
       await expect(firstStepper).toHaveText("1")
-      const leadToast = page.locator("[data-e2e=limits-lead-toast]")
+      const confirmations = page.locator("[data-e2e=limits-lead-toast]")
+      const leadToast = confirmations.filter({ hasText: first })
       await expect(leadToast).toContainText(`${first}: lead limit set to 1.`)
-      await page.locator("[data-e2e=limits-lead-undo]").click()
+      await expect(
+        page.locator("[data-e2e=projects-row]").filter({ hasText: second })
+          .locator("[data-e2e=limits-lead-changed]"),
+      ).toHaveCount(0)
+      await secondStepper.press("ArrowUp")
+      await expect.poll(() => held.length).toBe(1)
+      await page.keyboard.press("Alt+t")
+      const undo = leadToast.locator("[data-e2e=limits-lead-undo]")
+      await expect(undo).toBeFocused()
+      held[0]()
+      await expect(confirmations.filter({ hasText: second })).toContainText(
+        `${second}: lead limit set to 1.`,
+      )
+      await expect(undo).toBeFocused()
+      expect(await overflow(page)).toBeLessThanOrEqual(0)
+      await page.keyboard.press("Enter")
       await expect(firstStepper).toHaveText("Unlimited")
       await expect(firstStepper).toBeFocused()
       await expect(leadToast).toContainText(`${first}: lead limit set to Unlimited.`)
       // The row names who changed it last: this person, who signed up with no name, by their
-      // address, which a translator leaves alone. The other project was never changed: no line.
+      // address, which a translator leaves alone.
       const changed = page.locator("[data-e2e=projects-row]").filter({ hasText: first })
         .locator("[data-e2e=limits-lead-changed]")
       await expect(changed).toHaveText(new RegExp(`^Lead limit changed by ${email}, `))
       await expect(changed.locator("bdi")).toHaveAttribute("translate", "no")
       await expect(changed.locator("time")).toHaveAttribute("datetime", /^\d{4}-\d\d-\d\dT/)
-      await expect(
-        page.locator("[data-e2e=projects-row]").filter({ hasText: second })
-          .locator("[data-e2e=limits-lead-changed]"),
-      ).toHaveCount(0)
+      await expect(secondStepper).toHaveText("1")
 
       // Another tab sets the first project's limit to 2, and this page does not hear of it: the
       // reads its hint asks for get the old list. The page's next step is refused, reads the

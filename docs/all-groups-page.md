@@ -52,9 +52,11 @@ The admin app has no All groups page: its counterpart waits for the owner's word
 Each account shows its provider when known. The fill shows weekly usage and the tick shows how
 much of the 168 hours before that account’s reset has passed. The difference between the two
 whole percentages says how far ahead or behind it is. Pace changes neither holds nor scheduling.
-The row gives the local reset time with its zone, the countdown and the age of the reading.
-Without a reset it shows usage alone. After 15 minutes, offline, on a saved copy or after a
-failed read, only a known reset remains. At reset the row waits for the new week’s first reading.
+The row gives the local reset time with its zone, the countdown and the age of the weekly reading.
+A session report alone leaves that age unchanged. Without a reset the row shows usage alone.
+If the weekly time is unknown or at least 15 minutes old, only a known reset remains. The same
+applies offline, on a saved copy or after a failed read. At reset the row waits for the new week’s
+first reading.
 
 Each row is one link. Its name says where it leads, "work, Client A: open Client A's limits" (no
 group: "loose, no group: open limits"), and its hold and number lines describe it

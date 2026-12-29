@@ -11,7 +11,7 @@ import type postgres from "postgres"
 import { LEAD_LIMIT_SET_EVENT, type LeadLimitChange } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { readRunningByProject } from "@server/engine-overview/project-list.ts"
-import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { writableProjects } from "./writable-projects.ts"
 import { LEAD_LIMIT_LOCK, PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
 
 /** What a set came to: the change (or no change), or why nothing was written. */
@@ -48,7 +48,7 @@ export async function setLeadLimit(
     const db = tx as unknown as postgres.Sql
     // Read committed: every read after the lock sees what the set before it committed.
     await db`SELECT pg_advisory_xact_lock(${LEAD_LIMIT_LOCK}, hashtext(${project}))`
-    if (!(await readProjectNames(db)).includes(project)) return { outcome: `not_found` }
+    if (!(await writableProjects(db)).has(project)) return { outcome: `not_found` }
     const current = await readLeadLimit(db, project)
     // Checked before `expected`: a retried set that already landed is unchanged, not a conflict.
     if (value === current) return { outcome: `unchanged`, change: await change(current) }

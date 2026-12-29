@@ -50,10 +50,12 @@ A run that may go gets `continue`, and takes a slot under the same group limit, 
 per-project
 limits as a `start`. After the commit, the starter reads the run again from its own `engine_runs`
 row, never from issue text, and claims it with a kind-1 event; a unique index lets only one run
-claim it. It checks the model, the issue reference and that the folder lies in
-`<home>/srv/code`, then starts a fresh lead run there with the parked run's model and a brief
-that carries its handoff. A start that answers a failure deletes the claim, so the run waits; a
-refused row keeps it permanently. A throw leaves it pending for the dispatcher to check by run id.
+claim it. It checks the model, issue reference and folder. An issue parked at `ENGINE_CODE_ROOT`
+resumes in its checkout. A run already in that checkout or one of its worktrees keeps its folder,
+as does a run without an issue. A different project's folder prevents the start. The new lead
+keeps the parked run's model and handoff. A start that answers a failure deletes the claim, so
+the run waits. A refused row keeps it permanently. A throw leaves it pending for the dispatcher
+to check by run id.
 
 A continuation that parks again with a handoff is continued under the same rules: the tick and the
 starter read it from its `runs` row, which a kind-1 event names as a continuation. A chain holds at

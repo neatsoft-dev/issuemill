@@ -23,26 +23,27 @@ export interface UsageReading {
  * Stores `reading`, taken at `at`, as `account`'s row, also over a row dated ahead of the clock.
  * A window the reading leaves out keeps the stored one while that has not reset by `at`, and reads
  * 0 after; a window without a reset time keeps the stored reset time while it lies after `at`.
- * A confirmed refill that omits the session clears it and its reset even before it expires.
+ * A confirmed refill can lower weekly usage at the same reset and clears an omitted session
+ * even before it expires. A reading taken since the refill request began wins the race.
  * `weekly_read_at` dates the weekly value alone. Keeping the value keeps its original time.
  *
  * `at` is when the reading was read, not when the provider reported it: newer events carry
  * `written_at`, older ones no time, and nothing here reads it. So a late-read reading is told apart
- * by its windows: within one window usage only grows. A reading is older, and leaves the row
+ * by its windows: outside a refill usage only grows. An ordinary reading leaves the row
  * untouched, when a window it carries with a reset time resets before the stored one, or at the
  * same time with a lower percent. An equal reading is saved, so `read_at` stays fresh. A saved
  * reading announces the change (`announceEngineChange`), at the commit when `sql` is a transaction;
- * an older one announces nothing.
+ * a rejected one announces nothing. Returns whether the row was written.
  */
 export async function saveUsage(
   sql: postgres.Sql | postgres.TransactionSql,
   account: string,
   reading: UsageReading,
   at: Date,
-  source: "partial" | "refill" = "partial",
-): Promise<void> {
+  refillStartedAt?: Date,
+): Promise<boolean> {
   const { session, weekly } = reading
-  const keepSession = source === "refill" && !session
+  const keepSession = refillStartedAt && !session
     ? sql`FALSE`
     : sql`u.session_resets_at > excluded.read_at`
   const sessionPercent = sql`${session?.percent ?? null}::int4`
@@ -66,12 +67,14 @@ export async function saveUsage(
       weekly_read_at = COALESCE(excluded.weekly_read_at,
         CASE WHEN u.weekly_resets_at > excluded.read_at THEN u.weekly_read_at END),
       read_at = excluded.read_at
-    WHERE NOT (
+    WHERE ${refillStartedAt ? sql`u.read_at < ${refillStartedAt}` : sql`TRUE`} AND NOT (
       excluded.session_resets_at IS NOT NULL AND u.session_resets_at IS NOT NULL AND (
         u.session_resets_at > excluded.session_resets_at OR
         (u.session_resets_at = excluded.session_resets_at AND u.session > excluded.session))
       OR excluded.weekly_resets_at IS NOT NULL AND u.weekly_resets_at IS NOT NULL AND (
         u.weekly_resets_at > excluded.weekly_resets_at OR
-        (u.weekly_resets_at = excluded.weekly_resets_at AND u.weekly > excluded.weekly)))`
+        (${!refillStartedAt} AND u.weekly_resets_at = excluded.weekly_resets_at
+          AND u.weekly > excluded.weekly)))`
   await announceEngineChange(sql, saved.count)
+  return saved.count === 1
 }

@@ -513,6 +513,31 @@ and marks their members judged in the same transaction as dismissals. It files n
 Run `python3 -I infra/scripts/scan-state.test.py` and `python3 -I infra/scripts/scan-review.test.py`
 without installing the preview tools.
 
+### File reviewed groups
+
+Call `file_issues(path, project, lookup, create)` with the same ledger and its trusted project
+(Seed for the Seed ledger). Never derive the target from a proposal. `dry_run=True` skips the
+ledger and both callbacks. Each pass checks the oldest 20 unresolved groups, including older
+reviews. Each project can reserve three new issues per UTC ISO week. Run again next week for
+overflow. Keep completed reviews immutable and retain the ledger across runs.
+
+Supply bounded engine callbacks. Treat the whole group as untrusted data.
+
+- `lookup(project, marker, group)` returns `True` for an owner-authored matching issue, including
+  closed issues. Check the exact marker as well as existing coverage. Return `False` for no
+  match and raise on failure. A failed lookup stops this pass without sending the group.
+- `create(project, marker, group, priority)` submits one `p4-low` issue with the weekly scan origin
+  and exact marker after the engine's secret checks. Return `True` on success, `False` only for
+  confirmed noncreation, and raise on uncertainty. Never retry the send inside this callback.
+
+A confirmed rejection frees the slot for another pass. An interrupted send keeps its charge
+and marker in `filings`. Rerun to reconcile it. Even a negative search cannot trigger another
+send. If it stays unresolved, stop all callers and verify the exact marker against the engine's
+submission history. Only with proof the request never created an issue and cannot still finish,
+delete that marker's row where `resolved = 0` and rerun. Otherwise leave it reserved.
+
+Run `python3 -I infra/scripts/scan-filing.test.py` to exercise the callbacks offline.
+
 ## The weekly direction review
 
 A systemd user timer runs the weekly direction review every Monday at 06:00
@@ -908,8 +933,9 @@ One repository can be registered under two names, such as before and after a Git
 ([Renamed repositories](queue-inputs.md#renamed-repositories)). A `--project` set on a shadow
 project is refused when GitHub gives its repository the id a live project is stored under: nothing
 is saved, and the message names the live project to use. When GitHub cannot be asked, the set is
-refused too. A live project is not checked, nor is one known only from its runs, with no registered
-repository.
+refused too. A live project or a project with no registered repository skips the GitHub lookup.
+The database also checks [which name controls automation](engine-projects.md#set-a-project-live)
+using stored repository IDs, even when the CLI skips that lookup.
 
 | Setting                                                                     | Value                                                   |
 | --------------------------------------------------------------------------- | ------------------------------------------------------- |
@@ -917,7 +943,7 @@ repository.
 | `ceiling`                                                                   | the most lead runs at once, 0 for none                  |
 | `load-pressure`                                                             | the CPU limit in percent, 0 for off                     |
 | `wait-hours`                                                                | the longest wait in hours, 0 for off                    |
-| `order`                                                                     | every project Projects lists, comma-separated, first first |
+| `order`                                                                     | every project in Priorities, comma-separated, first first |
 
 These take `--project <name or owner/repo>` too:
 

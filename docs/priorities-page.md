@@ -21,8 +21,10 @@ The admin app has no Priorities page: its counterpart waits for the owner's word
 
 ## What it shows
 
-One card with a row per project the Projects page lists (registered, or known only from runs, the
-queue or a lead limit) in a group the person sees. Higher saved weights appear first. Equal weights
+One card lists the editable projects in groups the person sees and the unassigned projects an
+administrator sees. After a rename, only the
+[name that controls automation](engine-projects.md#set-a-project-live)
+has a row. Higher saved weights appear first. Equal weights
 keep their saved order. Each row has a project name and a Weight stepper from 0 to 10. On a phone
 the weight sits below the name. A changed row says "weight was N". A zero weight shows
 "Spare capacity only". The project can start only when no project with a positive weight can start.

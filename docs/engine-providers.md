@@ -1,9 +1,11 @@
 # Engine providers
 
 A run starts one coding agent: Claude Code, OpenAI's Codex CLI or Google's Antigravity CLI. Each
-account on the host is signed in to one of them, and a run starts its account's agent. Everything the engine knows of
+account on the host is signed in to one of them, and a run starts its account's agent.
+Everything the engine knows of
 one agent's CLI lives in one `Agent` (`libs/server/engine-runs/agent.ts`): its command line, its
-sign-in, what its stream says (the tool calls the run made included), and its limits. The supervisor, the ingest and `finish` reach the
+sign-in, what its stream says (the tool calls the run made included), and its limits. The
+supervisor, the ingest and `finish` reach the
 CLI only through it. [engine-runs.md](engine-runs.md) describes a run itself.
 
 | Provider    | `provider` | Sign-in on the host                              | Handed to the child as                           |
@@ -28,7 +30,8 @@ the set changes. Remove one of the two folders to offer it again.
 
 ## Which agent a run starts
 
-- A write or lead run prefers the project's assigned account. An opted-in group can provide alternatives.
+- A write or lead run prefers the project's assigned account. An opted-in group can provide
+  alternatives.
 - Reads and planning runs (a chat, a planning pass, the retro) start Claude Code on the
   project's Claude account or the group's fallback. Without a pool, a non-Claude project needs a
   single available Claude account in its own group. Its brief and its tool
@@ -54,10 +57,19 @@ Assign accounts to their group first. Use the group's ID from `engine:settings` 
 
 Include the project's assigned account and the chosen Claude fallback in the list. On a quota
 hold or a pause, new writes and leads take the first available account in list order. A missing or
-refused sign-in, or repeated failures, on the primary still stop the project. The dispatcher and launcher ignore
-accounts outside the group, offline accounts, held accounts and paused accounts. Reads and plans need
-the assigned Claude account or the named Claude fallback. No eligible account means no launch. A group budget
+refused sign-in, or repeated failures, on the primary still stop the project. The dispatcher
+and launcher ignore
+accounts outside the group, offline accounts, held accounts and paused accounts. Reads and
+plans need
+the assigned Claude account or the named Claude fallback. No eligible account means no
+launch. A group budget
 stop still applies. Existing runs keep their account and a resume cannot switch accounts.
+
+The separate `readProjectPool` settings query shows eligible group members without requiring
+the primary profile. It keeps zero-weight reserves and limits reads and plans to Claude. Each
+account's count covers new runs started in the last 24 hours across projects the group owns
+now. Outstanding new starts supplied by the caller count once by run ID. A stored run takes
+precedence, even when it is a resume. This query does not change dispatch or launch.
 
 ## What each agent takes from the harness
 
@@ -146,7 +158,8 @@ before the stop: then the answer stands, with its status. Turns are not enforced
 
 **Limits.** Codex writes its plan's usage to its session file,
 `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-…-<thread id>.jsonl`, not to the stream. Each minute, and
-once more in `finish`, the supervisor finds the run's thread id in `events.jsonl`, searches the three
+once more in `finish`, the supervisor finds the run's thread id in `events.jsonl`, searches
+the three
 newest day folders for that file, reads its last 256 KiB and stores the newest `token_count`'s
 windows as the account's usage: the 300-minute window as the session, the 10,080-minute one as the
 week, each capped at 100 percent. A run refused at the plan's limit (a failure in the words "usage
@@ -182,8 +195,10 @@ those plans, so it is not an option. Like Codex, this is built from the document
 real run.
 
 **Sign-in.** Antigravity keeps its sign-in in the OS keyring, one per OS user, and no variable
-moves it. Sign in once with `agy`. An executable on an absolute PATH entry (checked with `/usr/bin/which`,
-leaving out this checkout's `infra/bin`) offers the account `agy`. An existing `~/.config/agy-<name>/` selects that name instead.
+moves it. Sign in once with `agy`. An executable on an absolute PATH entry
+(checked with `/usr/bin/which`,
+leaving out this checkout's `infra/bin`) offers the account `agy`. An
+existing `~/.config/agy-<name>/` selects that name instead.
 With two or more `agy-` folders there, no Antigravity account or alias is offered.
 The engine never reads the keyring: Google's terms forbid using the
 token outside Antigravity. It checks `~/.gemini/antigravity-cli/settings.json`, and refuses the
@@ -252,10 +267,12 @@ may not reach the model. To enable delivery, add this entry to `~/.gemini/config
 }
 ```
 
-Before each model call it runs the run's own `agy-hook.sh`, which the supervisor writes into the run's
+Before each model call it runs the run's own `agy-hook.sh`, which the supervisor writes into
+the run's
 folder. That script hands the model the owner's messages, each once, and the stop flag's text while
 the flag exists. A subagent's call, whose input's `rootConversationId` differs from its
-`conversationId`, leaves the messages for the lead and still gets the stop flag's text. For an `agy` the engine did not start, such as the owner's own, it does nothing.
+`conversationId`, leaves the messages for the lead and still gets the stop flag's text.
+For an `agy` the engine did not start, such as the owner's own, it does nothing.
 
 **Stream.** An `agent_response` step's text is the activity. A finished `tool` step is a tool line
 with the tool's name only. Each step's token use is one call, priced at Google's Gemini API list
@@ -265,7 +282,8 @@ plan bills none of the estimate.
 
 **Cost.** The stream counts the run's own steps only: a subagent the run invokes appears as a
 `subagent` step, whose `DONE` update names each child's `conversation_id`, and the child's calls
-are written to its own transcript, `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`.
+are written to its own transcript,
+`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`.
 When the run ends, `finish` reads the run's stream for those ids (only a UUID is taken; the step's
 `log_uri` is never read), then reads each child's transcript in 1 MiB chunks, skipping any line
 over 1 MiB, and prices each `PLANNER_RESPONSE` line as one call at the model it names, or the run's

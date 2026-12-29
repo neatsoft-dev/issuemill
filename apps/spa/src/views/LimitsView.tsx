@@ -24,6 +24,7 @@ const openLimitsPage = () =>
   createLimitsPage({
     leadLimit: limitsLeadLimitHttp,
     toast: (toast) => toasts.success(toast),
+    removeToast: toasts.remove,
     focusCeiling: () => document.getElementById(CEILING_ID)?.focus(),
     focusLoadLimits: () =>
       document.querySelector<HTMLElement>(`[data-e2e="${LOAD_BUTTON}"]`)?.focus(),

@@ -70,6 +70,7 @@ Deno.test(`engine:chat --once on a held engine reaches no database, exits 0 and 
     // Nothing listens on port 1, so a pass that runs fails.
     const values: Record<string, string> = {
       HOME: await Deno.realPath(home),
+      ENGINE_ENV_FILE: join(await Deno.realPath(home), `.env`),
       DB_HOST: `127.0.0.1`,
       DB_PORT: `1`,
       DB_USER: `u`,

@@ -603,12 +603,13 @@ export function createDevRoute(deps: DevRouteDeps) {
       await deps.sql.begin(async (tx) => {
         await tx`
           INSERT INTO engine_usage
-            (account, session, weekly, session_resets_at, weekly_resets_at, read_at)
+            (account, session, weekly, session_resets_at, weekly_resets_at, read_at, weekly_read_at)
           VALUES (${account}, ${session}, ${weekly}, NOW() + interval '2 hours',
-            NOW() + make_interval(hours => ${weeklyResetsInHours}), NOW())
+            NOW() + make_interval(hours => ${weeklyResetsInHours}), NOW(), NOW())
           ON CONFLICT (account) DO UPDATE SET session = EXCLUDED.session,
             weekly = EXCLUDED.weekly, session_resets_at = EXCLUDED.session_resets_at,
-            weekly_resets_at = EXCLUDED.weekly_resets_at, read_at = EXCLUDED.read_at`
+            weekly_resets_at = EXCLUDED.weekly_resets_at, read_at = EXCLUDED.read_at,
+            weekly_read_at = EXCLUDED.weekly_read_at`
         await announceEngineChange(tx, 1)
       })
       return c.json({ success: true })

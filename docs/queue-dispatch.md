@@ -188,9 +188,11 @@ missing answer keeps the hold), its main limit has a weekly window that resets m
 after the hold's end, and nothing in it says otherwise: no window full, without a future reset or
 ending with the hold, and no limit or spend control reached (`holdRefilled` in
 `libs/domain/engine/limit-hold.ts`). A hold that waits for the five-hour window also ends when the
-answer allows use and no longer lists that window. The hold is removed
-only if it is still the one read before the request, and the reading is then stored as the account's
-usage. A weekly-only refill clears the old session and its reset time, even if it has yet to reset.
+answer allows use and no longer lists that window. The dispatcher removes the matching hold and
+stores the refill in one transaction. It leaves both alone if the hold changed, another reading
+dates from the start of the request or later, or the refill carries an earlier reset.
+A verified refill can lower weekly usage without moving the weekly reset. A weekly-only refill
+clears the old session and its reset time, even if it has yet to reset.
 It logs `dispatcher: <account>: Codex refilled its allowance; its hold until <time> is
 lifted`. With a free slot, the dispatcher requests a fresh pass after any lead rest.
 A failed read keeps the hold and logs `dispatcher: Codex hold not rechecked: <account>:
@@ -251,8 +253,10 @@ starts one lead run per `start` row, in order, through the
   than 135 minutes, a hold of any age, or either one that cannot be read, refuses every start the
   same way. With no hold, a missing, older or invalid marker allows them, and an invalid one is
   logged.
-- **Each run** is named `lead <issue>`, in lead mode on `opus` at `medium` effort, in
-  `/srv/code`, with a deadline of 3 hours, a budget of $100 and at most 99999 turns. It records
+- **Each run** is named `lead <issue>`, in lead mode on `opus` at `medium` effort. Before claiming
+  the issue, the starter resolves its checkout under `ENGINE_CODE_ROOT`, including any
+  `ENGINE_CHECKOUTS` mapping. Starting there lets the agent read the repository's instructions
+  locally. The run has a deadline of 3 hours, a budget of $100 and at most 99999 turns. It records
   its issue in `runs.issue`, and a second lead on an issue a lead runs on is refused
   ([engine-runs.md](engine-runs.md#one-lead-per-issue)): its start answers a failure.
 - **Its cause** goes to `runs.cause` when it is a follow-up run, for the

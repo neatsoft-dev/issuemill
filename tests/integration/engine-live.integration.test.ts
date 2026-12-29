@@ -24,6 +24,7 @@ import {
   sameOriginWithoutCookieHeaders,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
+import { engineGroup, joinEngineGroup, onAccount } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -422,6 +423,93 @@ const SEED_FIRST: Priorities = {
   waitHours: 0,
 }
 const priorities = (value: unknown, expected: unknown) => ({ value, expected })
+
+/** An old name with the same verified id as seed, beside independent dotfiles. */
+async function renamed(sql: postgres.Sql) {
+  await sql`INSERT INTO projects_added (name, repo) VALUES ('old', 'acme/old')`
+  await sql`INSERT INTO queue_projects (project, shadow, repo_id, updated_at)
+    VALUES ('seed', false, 11, now()), ('old', true, 11, now()), ('dotfiles', true, 12, now())`
+}
+
+Deno.test(`a renamed project refuses every setting on the stale page without side effects`, async () => {
+  await withSeed(async ({ sql, call, notices, admin }) => {
+    await joinEngineGroup(sql, admin)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('main')`
+    await renamed(sql)
+    const before = await written(sql)
+    const statuses = []
+    for (
+      const [setting, payload] of Object.entries({
+        review: { on: true },
+        checks: checks(`old`, [`ci`], false),
+        stop: { value: `paused`, expected: null },
+        "lead-limit": { value: 3, expected: 0 },
+        account: { value: `other`, expected: `main` },
+        group: { group: await engineGroup(sql), account: `main`, expected: null },
+        live: { live: true },
+      })
+    ) {
+      statuses.push((await call(`engine.project.${setting}`, { name: `old`, ...payload })).status)
+    }
+    expect(statuses).toEqual([404, 404, 404, 404, 404, 404, 404])
+    expect(await written(sql)).toEqual(before)
+    expect(await notices()).toEqual([])
+  })
+})
+
+Deno.test(`a renamed project keeps the live account, order and weights across retries`, async () => {
+  await withSeed(async ({ sql, call, notices, admin }) => {
+    await joinEngineGroup(sql, admin)
+    await onAccount(sql, `seed`, `main`)
+    const set = (value: Priorities, expected: Priorities) =>
+      call(`engine.priorities.set`, priorities(value, expected))
+    expect((await set(SEED_FIRST, PRIORITY_DEFAULTS)).status).toBe(200)
+    await renamed(sql)
+    await notices()
+    const before = await written(sql)
+    const stale = {
+      ...SEED_FIRST,
+      order: [`old`, `seed`, `dotfiles`],
+      weights: { ...SEED_FIRST.weights, old: 8 },
+    }
+    expect((await set(stale, await readPriorities(sql))).status).toBe(400)
+    expect((await set(SEED_FIRST, PRIORITY_DEFAULTS)).status).toBe(200)
+    expect((await call(`engine.project.live`, live(`seed`, true))).status).toBe(200)
+    expect(await readPriorities(sql)).toEqual(SEED_FIRST)
+    expect(await sql`SELECT project, account FROM project_accounts`).toEqual([{
+      project: `seed`,
+      account: `main`,
+    }])
+    expect(await written(sql)).toEqual(before)
+    expect(await notices()).toEqual([])
+  })
+})
+
+Deno.test(`a renamed project can resume under its own name alone after going to shadow`, async () => {
+  await withSeed(async ({ sql, call, admin }) => {
+    await joinEngineGroup(sql, admin)
+    await renamed(sql)
+    await onAccount(sql, `seed`, `main`)
+    expect((await call(`engine.project.live`, live(`seed`, false))).status).toBe(200)
+    const results = await Promise.all(
+      [`old`, `seed`].map((name) => call(`engine.project.live`, live(name, true))),
+    )
+    expect(results.map((r) => r.status)).toEqual([404, 200])
+    expect([...await liveProjects(sql)]).toEqual([`seed`])
+  })
+})
+
+Deno.test(`a renamed project with ambiguous registrations refuses unsafe writes but can stop`, async () => {
+  await withSeed(async ({ sql, call }) => {
+    await renamed(sql)
+    await sql`UPDATE queue_projects SET shadow = true WHERE project = 'seed'`
+    const start = await call(`engine.project.live`, live(`seed`, true))
+    await sql`UPDATE queue_projects SET shadow = false WHERE repo_id = 11`
+    const edit = await call(`engine.project.review`, { name: `old`, on: true })
+    expect((await call(`engine.project.live`, live(`old`, false))).status).toBe(200)
+    expect([edit.status, start.status]).toEqual([404, 404])
+  })
+})
 
 /** A world with `seed` registered beside `dotfiles`. */
 const withSeed = (body: (world: World) => Promise<void>) =>

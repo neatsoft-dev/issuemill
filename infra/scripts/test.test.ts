@@ -90,6 +90,111 @@ Deno.test(`a literal --no-run filter keeps related integration counts`, async ()
 // Give Deno time to start and print the marker on busy CI workers.
 const deadlineSeconds = 5
 
+Deno.test(`a deadline stops detached workers and preserves an exited parent's status`, async () => {
+  const dir = await Deno.makeTempDir()
+  try {
+    await Deno.writeTextFile(
+      `${dir}/worker.ts`,
+      `Deno.addSignalListener("SIGTERM", () => {})
+      Deno.writeTextFileSync(Deno.args[0], String(Deno.pid))
+      setTimeout(() => { console.log("expired"); Deno.exit() }, 20_000)`,
+    )
+    await Deno.writeTextFile(
+      `${dir}/parent.ts`,
+      `const [mode] = Deno.args
+      new Deno.Command("deno", {
+        args: ["run", "-W", "worker.ts", mode], detached: true,
+        stdout: mode === "capture" ? "inherit" : "null", stderr: "null",
+      }).spawn().unref()
+      console.log("parent")
+      if (mode === "capture") Deno.exit(3)
+      setTimeout(() => Deno.exit(), 20_000)`,
+    )
+    await Deno.writeTextFile(
+      `${dir}/run.ts`,
+      `import { runGroup } from "${import.meta.resolve(`./test.ts`)}"
+      const results = await Promise.all(["capture", "related"].map((mode) =>
+        runGroup(["run", "--allow-run=deno", "parent.ts", mode], mode, ${deadlineSeconds})))
+      console.log(JSON.stringify(results))`,
+    )
+    const result = await new Deno.Command(`deno`, {
+      cwd: dir,
+      args: [`run`, `--allow-run=timeout,git`, `--allow-env=CI,TEST_WORKERS`, `run.ts`],
+      env: { SEED_TEST_GROUP_00000000000070008000000000000000: `1` },
+    }).output()
+    const errors = new TextDecoder().decode(result.stderr)
+    expect(result.success, errors).toBe(true)
+    expect(errors).toContain(`Timed out after ${deadlineSeconds}s: deno run`)
+    const lines = new TextDecoder().decode(result.stdout).trim().split(`\n`)
+    const [capture, related] = JSON.parse(lines.at(-1)!)
+    expect(capture).toEqual({ success: false, code: 3, output: `parent\n` })
+    expect(related).toMatchObject({ success: false, timeoutOutput: `parent\n` })
+    // Only the fixture can inspect /proc. A zombie is already dead and awaiting reaping.
+    await Deno.writeTextFile(
+      `${dir}/check.ts`,
+      `for (const mode of ["capture", "related"]) {
+        const pid = Deno.readTextFileSync(mode)
+        try {
+          const stat = Deno.readTextFileSync("/proc/" + pid + "/stat")
+          if (!stat.includes(") Z ")) throw new Error(mode + " worker survived")
+        } catch (error) {
+          if (!(error instanceof Deno.errors.NotFound)) throw error
+        }
+      }`,
+    )
+    const check = await new Deno.Command(`deno`, {
+      cwd: dir,
+      args: [`run`, `-A`, `check.ts`],
+    }).output()
+    expect(check.success, new TextDecoder().decode(check.stderr)).toBe(true)
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+})
+
+Deno.test(`a scoped deadline drops an unmarked pipe and leaves stdout writable`, async () => {
+  const dir = await Deno.makeTempDir()
+  try {
+    await Deno.writeTextFile(
+      `${dir}/worker.ts`,
+      `console.log("ready")
+      setTimeout(() => { console.log("late"); Deno.exit() }, 12_000)
+      setInterval(() => {
+        try { Deno.statSync("worker.ts") } catch { Deno.exit() }
+      }, 100)`,
+    )
+    await Deno.writeTextFile(
+      `${dir}/parent.ts`,
+      `new Deno.Command("deno", {
+        args: ["run", "-R", "worker.ts"], clearEnv: true, detached: true, stderr: "null",
+      }).spawn().unref()`,
+    )
+    await Deno.writeTextFile(
+      `${dir}/run.ts`,
+      `import { runGroup } from "${import.meta.resolve(`./test.ts`)}"
+      const run = await runGroup(["run", "--allow-run=deno", "parent.ts"], "scoped", ${deadlineSeconds})
+      const writer = Deno.stdout.writable.getWriter()
+      await writer.write(new TextEncoder().encode(run.code + ":" + run.output))`,
+    )
+    const result = await new Deno.Command(`deno`, {
+      cwd: dir,
+      args: [`run`, `--allow-run=timeout`, `run.ts`],
+    }).output()
+    expect(result.success, new TextDecoder().decode(result.stderr)).toBe(true)
+    expect(new TextDecoder().decode(result.stdout)).toBe(`ready\n0:ready\n`)
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+})
+
+Deno.test(`the stop helper refuses a variable outside the test group namespace`, async () => {
+  const result = await new Deno.Command(`deno`, {
+    args: [`run`, `-A`, import.meta.resolve(`./test-capture.ts`), `SEED_OTHER_1234`],
+  }).output()
+  expect(result.success).toBe(false)
+  expect(new TextDecoder().decode(result.stderr)).toContain(`Invalid test group marker`)
+})
+
 // Exercise each entry point in a one-group checkout. The child's own exit bounds a broken runner.
 for (
   const [mode, warned] of [
@@ -119,7 +224,7 @@ for (
           if (import.meta.main)`,
         ),
       )
-      for (const name of [`ci-files.ts`, `test-integration.ts`]) {
+      for (const name of [`ci-files.ts`, `test-integration.ts`, `test-capture.ts`]) {
         await Deno.copyFile(new URL(name, import.meta.url), `${dir}/${name}`)
       }
       await Deno.writeTextFile(
@@ -150,6 +255,7 @@ for (
       const output = new TextDecoder().decode(result.stdout) +
         new TextDecoder().decode(result.stderr)
       expect(output).toContain(`Timed out after ${deadlineSeconds}s: deno test`)
+      expect(output).not.toContain(`Could not stop every test group process`)
       expect(output).toContain(file)
       expect(output).toContain(`Check last marker`)
       const none = `No test reported running for over a minute.`

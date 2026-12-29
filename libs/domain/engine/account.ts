@@ -220,8 +220,14 @@ export interface AccountUsage {
   group: GroupRef | null
   /** The projects on it, in the projects' order. */
   projects: string[]
-  /** Its last usage reading in percent and when, ISO 8601; `null` before the first one. */
-  usage: { session: number; weekly: number; readAt: string } | null
+  /** Its fresh usage in percent and when it was read, ISO 8601. */
+  usage: {
+    session: number
+    weekly: number
+    readAt: string
+    /** When weekly usage was read, ISO 8601. Null if unknown, absent from older servers. */
+    weeklyReadAt?: string | null
+  } | null
   /**
    * The hold on it now, with its end, ISO 8601; `null` for none. `failures`: a hold after two
    * failed lead runs, else a limit refusal's; `signIn`: its provider refused the sign-in.

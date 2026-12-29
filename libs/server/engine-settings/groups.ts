@@ -40,7 +40,7 @@ import { canSteerEngine, UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { PostgresGroupRepository } from "@server/groups/postgres-group-repository.ts"
-import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { writableProjects } from "./writable-projects.ts"
 import { PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
 import { CEILING_ENTITY, readCeiling } from "./ceiling.ts"
 
@@ -482,7 +482,7 @@ export async function setProjectGroup(
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
     await db`SELECT pg_advisory_xact_lock(${GROUP_LOCK})`
-    if (!(await readProjectNames(db)).includes(project)) return { outcome: `not_found` }
+    if (!(await writableProjects(db)).has(project)) return { outcome: `not_found` }
     const [current] = await db<{ account: string; group: string; live: boolean }[]>`
       SELECT p.account, p.group_id AS "group", g.deleted_at IS NULL AS live
         FROM project_accounts p LEFT JOIN groups g ON g.id = p.group_id

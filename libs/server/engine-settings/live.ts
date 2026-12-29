@@ -8,7 +8,7 @@
 import type postgres from "postgres"
 import { PROJECT_LIVE_SET_EVENT, type ProjectLiveChange } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
-import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { writableProjects } from "./writable-projects.ts"
 import { LIVE_LOCK, PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
 
 /** What a set came to: the change (or no change), or why nothing was written. */
@@ -40,7 +40,11 @@ export async function setProjectLive(
     const db = tx as unknown as postgres.Sql
     // Read committed: every read after the lock sees what the set before it committed.
     await db`SELECT pg_advisory_xact_lock(${LIVE_LOCK}, hashtext(${project}))`
-    if (!(await readProjectNames(db)).includes(project)) return { outcome: `not_found` }
+    // Two names take different advisory locks. Lock their shared rows in the same order.
+    await db`SELECT project FROM queue_projects
+      WHERE repo_id = (SELECT repo_id FROM queue_projects WHERE project = ${project})
+      ORDER BY project FOR UPDATE`
+    if (!(await writableProjects(db, !live)).has(project)) return { outcome: `not_found` }
     const previous = await readProjectLive(db, project)
     const change = { name: project, live, previous }
     if (live === previous) return { outcome: `unchanged`, change }

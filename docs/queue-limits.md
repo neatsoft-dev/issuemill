@@ -69,13 +69,17 @@ every part the owner can edit there:
 }
 ```
 
-`value.order` lists once, first first, every project the Projects page lists that belongs to one of
+`value.order` lists each editable project once, in order. A project belongs to one of
 the writer's groups, or to no group (an administrator sees those): the registered ones (mirrored or
 added here) and those known only from runs, the queue or a lead limit; `weights` gives each of them
 a whole number from 0 to 10 and names no other; `waitHours`, the longest wait, is whole hours from 0
 to 48, 0 for off. `expected` holds the priorities the page showed. Who may send it, the idempotency
 key and the same-origin check are as for the lead limit
 ([engine-projects.md](engine-projects.md#set-the-lead-limit)).
+
+After a rename, only the [name that controls automation](engine-projects.md#set-a-project-live)
+appears in the order and weights. A list containing an earlier name is invalid. Its old priority
+row stays untouched.
 
 The writer sees and sets only their groups' projects (spy4x/issuemill#1232). Every other project
 keeps its place in the order and its weight: the writer's projects fill the places
@@ -98,7 +102,7 @@ name). Saving gives such a project its `project_priorities` row like any other. 
 repository, the queue leaves it out of the focus until it is registered. Before the first set the
 priorities follow the known order, with weight 1 unless imported and a six-hour wait. The first set
 sends those as `expected`. A `value` equal to the priorities now writes nothing, whatever `expected`
-says. A change writes the policy row and every project's row in one transaction. It also writes an
+says. A change writes the policy row and every ordered project's row in one transaction, plus an
 `audit_events` row of kind `engine.priorities_set` with `{ old, new }` in `details`, and an engine
 change notification. Two sets at once take one lock.
 
