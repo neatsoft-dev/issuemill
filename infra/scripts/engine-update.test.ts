@@ -38,6 +38,7 @@ const NEW = `a`.repeat(40)
 const OLD = `b`.repeat(40)
 /** The fake clock's start: 2026-11-27 12:00 UTC. */
 const T0 = Date.UTC(2026, 10, 27, 12)
+const HISTORY = `git log --first-parent --reverse --format=%ct ${OLD}..${NEW}`
 
 const facts = (over: Partial<Facts> = {}): Facts => ({
   target: NEW,
@@ -205,6 +206,7 @@ function host(
   const lines: string[] = []
   const clock = { now: T0 }
   const defaults: Record<string, RunCommandResult> = {
+    [HISTORY]: ok(`${T0 / 1000}\n`),
     "git rev-parse --verify --quiet origin/main^{commit}": ok(`${NEW}\n`),
     "git remote get-url origin": ok(`git@github.com:spy4x/ringmaster.git\n`),
     "git symbolic-ref --quiet --short HEAD": ok(`main\n`),
@@ -352,7 +354,7 @@ for (
         }
       }
       const result = await updatePass(deps)
-      expect(ran).not.toContain(DEPLOY)
+      expect(ran).toEqual([])
       expect(result).toEqual(
         reason === null
           ? { success: false, error: `could not read the manual update hold` }
@@ -366,6 +368,72 @@ for (
   })
 }
 
+Deno.test(`#3101: hourly checks report a problem one second past six hours without a deploy failure`, async () => {
+  const { deps, clock, written } = host()
+  deps.releaseTarget = () => Promise.resolve(null)
+  clock.now += 21_601_000
+  expect(await updatePass(deps)).toEqual({
+    success: false,
+    error: `hourly checks only. Oldest pending commit on main has waited 6h 0m 1s`,
+  })
+  expect(written).toHaveLength(1)
+  expect(written[0].held?.reason).toBe(SkipReason.Error)
+  expect(written[0].failures).toBe(0)
+})
+
+Deno.test(`#3101: an overdue skip retries the unsent failure alert without retrying deploy`, async () => {
+  const { deps, clock, ran } = host({}, undefined, owing())
+  clock.now += 21_601_000
+  expect((await updatePass(deps)).success).toBe(false)
+  expect(failurePushes(ran)).toEqual([OWED_PUSH])
+  expect(ran).not.toContain(DEPLOY)
+  expect((await deps.readState()).held?.reason).toBe(SkipReason.Error)
+})
+
+Deno.test(`#3101: an older green release already live reports the oldest pending merge at exactly six hours`, async () => {
+  const { deps, clock } = host({ [HISTORY]: ok(`${T0 / 1000}\n${T0 / 1000 + 60}\n`) })
+  deps.releaseTarget = () => Promise.resolve(OLD)
+  clock.now += 21_600_000
+  expect(await updatePass(deps)).toEqual({
+    success: true,
+    output:
+      `deployed nothing: bbbbbbb is deployed already. Oldest pending commit on main has waited 6h 0m 0s`,
+  })
+})
+
+Deno.test(`#3101: a final check skip shows the shorter wait and keeps the reason`, async () => {
+  const commits = main([NEW, `SUCCESS`])
+  const { deps, clock } = host({}, commits)
+  deps.releaseTarget = () => {
+    commits[0] = main([NEW, `FAILURE`])[0]
+    return Promise.resolve(NEW)
+  }
+  clock.now += 61_000
+  expect(await updatePass(deps)).toEqual({
+    success: true,
+    output:
+      `deployed nothing: the checks of aaaaaaa are red. Oldest pending commit on main has waited 0h 1m 1s`,
+  })
+})
+
+Deno.test(`#3101: unavailable history preserves the skip reason`, async () => {
+  const { deps } = host({ [HISTORY]: no(1) }, main([NEW, `FAILURE`]))
+  expect(await updatePass(deps)).toEqual({
+    success: true,
+    output: `deployed nothing: the checks of aaaaaaa are red. Main wait unavailable`,
+  })
+})
+
+for (const deployed of [NEW, null]) {
+  Deno.test(`#3101: ${deployed ? `current` : `unknown`} live revision needs no history even after days`, async () => {
+    const { deps, clock, ran } = host({}, undefined, { deployed, tried: null, failures: 0 })
+    deps.releaseTarget = () => Promise.resolve(null)
+    clock.now += 172_800_000
+    expect(await updatePass(deps)).toEqual({ success: true, output: `hourly checks only` })
+    expect(ran.some((key) => key.startsWith(`git log`))).toBe(false)
+  })
+}
+
 Deno.test(`releasing a rollback hold still requires green checks`, async () => {
   const commits = main([NEW, `SUCCESS`])
   const fs = cloned({ [UPDATE_HOLD]: `investigate regression` })
@@ -376,7 +444,8 @@ Deno.test(`releasing a rollback hold still requires green checks`, async () => {
   commits[0] = main([NEW, `FAILURE`])[0]
   expect(await updatePass(deps)).toEqual({
     success: true,
-    output: `deployed nothing: the checks of aaaaaaa are red`,
+    output:
+      `deployed nothing: the checks of aaaaaaa are red. Oldest pending commit on main has waited 0h 0m 0s`,
   })
   expect(ran).not.toContain(DEPLOY)
   commits[0] = main([NEW, `SUCCESS`])[0]
@@ -419,12 +488,14 @@ Deno.test(`a pass with red checks or a dirty checkout deploys nothing, touches n
   await red.fs.writeText(MARKER, MANUAL)
   expect(await updatePass(red.deps)).toEqual({
     success: true,
-    output: `deployed nothing: the checks of aaaaaaa are red`,
+    output:
+      `deployed nothing: the checks of aaaaaaa are red. Oldest pending commit on main has waited 0h 0m 0s`,
   })
   const dirty = host({ "git status --porcelain": ok(`?? stray.txt\n`) })
   expect(await updatePass(dirty.deps)).toEqual({
     success: true,
-    output: `deployed nothing: the checkout has uncommitted or untracked changes`,
+    output:
+      `deployed nothing: the checkout has uncommitted or untracked changes. Oldest pending commit on main has waited 0h 0m 0s`,
   })
   const diverged = host({ [`git merge-base --is-ancestor HEAD ${NEW}`]: no(1) })
   expect((await updatePass(diverged.deps)).success).toBe(true)
@@ -468,7 +539,8 @@ Deno.test(`a detached checkout with local changes stays where it is and deploys 
   const { deps, ran, written } = detached({ "git status --porcelain": ok(` M deno.jsonc\n`) })
   expect(await updatePass(deps)).toEqual({
     success: true,
-    output: `deployed nothing: the checkout is on a detached head, not main`,
+    output:
+      `deployed nothing: the checkout is on a detached head, not main. Oldest pending commit on main has waited 0h 0m 0s`,
   })
   expect(ran).not.toContain(CHECKOUT_MAIN)
   expect(ran.filter((key) => DEPLOY_STEPS.includes(key))).toEqual([])
@@ -479,7 +551,8 @@ Deno.test(`a detached head whose commit is not in main stays where it is and dep
   const { deps, ran, written } = detached({ [`git merge-base --is-ancestor HEAD ${NEW}`]: no(1) })
   expect(await updatePass(deps)).toEqual({
     success: true,
-    output: `deployed nothing: the checkout is on a detached head, not main`,
+    output:
+      `deployed nothing: the checkout is on a detached head, not main. Oldest pending commit on main has waited 0h 0m 0s`,
   })
   expect(ran).not.toContain(CHECKOUT_MAIN)
   expect(ran.filter((key) => DEPLOY_STEPS.includes(key))).toEqual([])
@@ -525,7 +598,8 @@ Deno.test(`a deploy that fails twice for one commit pushes once and is not tried
   const third = await updatePass(deps)
   expect(third).toEqual({
     success: true,
-    output: `deployed nothing: aaaaaaa failed to deploy 2 times; waiting for a newer commit`,
+    output:
+      `deployed nothing: aaaaaaa failed to deploy 2 times; waiting for a newer commit. Oldest pending commit on main has waited 0h 0m 0s`,
   })
   const pushes = ran.filter((key) => key.startsWith(`${PUSH} --urgent`))
   expect(pushes).toHaveLength(1)
@@ -717,7 +791,7 @@ Deno.test(`a first skip starts a hold at now and pushes nothing`, async () => {
   const { deps, ran, written } = host(DIRTY)
   expect(await updatePass(deps)).toEqual({
     success: true,
-    output: `deployed nothing: ${DIRTY_WHY}`,
+    output: `deployed nothing: ${DIRTY_WHY}. Oldest pending commit on main has waited 0h 0m 0s`,
   })
   expect(written).toEqual([holding(dirtySince(T0))])
   expect(stuckPushes(ran)).toEqual([])
@@ -754,7 +828,12 @@ Deno.test(`a stuck update pushes again once every 24 hours after its first push`
   await updatePass(deps)
   expect(stuckPushes(ran)).toHaveLength(1)
   expect(stuckPushes(ran)[0]).toContain(`since 2026-11-27T12:00:00.000Z`)
-  expect((await deps.readState()).held).toEqual({ ...first, pushedAt: clock.now })
+  expect((await deps.readState()).held).toEqual({
+    ...first,
+    pushedAt: clock.now,
+    reason: SkipReason.Error,
+    why: `deployed nothing: ${DIRTY_WHY}. Oldest pending commit on main has waited 25h 0m 0s`,
+  })
   clock.now += REPEAT_MS - MIN
   await updatePass(deps)
   expect(stuckPushes(ran)).toHaveLength(1)
@@ -874,7 +953,10 @@ Deno.test(`a red commit with no green one after it holds the pass and pushes aft
   const commits = main([NEW, `FAILURE`], [MID, `SUCCESS`], [OLD, `SUCCESS`])
   const { deps, ran, clock } = host({}, commits)
   const why = `the checks of aaaaaaa are red`
-  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed nothing: ${why}` })
+  expect(await updatePass(deps)).toEqual({
+    success: true,
+    output: `deployed nothing: ${why}. Oldest pending commit on main has waited 0h 0m 0s`,
+  })
   clock.now = T0 + HOLD_MS
   await updatePass(deps)
   expect(ran.filter((key) => key.startsWith(`git merge --ff-only`))).toEqual([])
@@ -1654,7 +1736,8 @@ Deno.test(`a failed db:upgrade skips the commit immediately, does not retry, and
   const second = await updatePass(deps)
   expect(second).toEqual({
     success: true,
-    output: `deployed nothing: aaaaaaa failed to deploy 2 times; waiting for a newer commit`,
+    output:
+      `deployed nothing: aaaaaaa failed to deploy 2 times; waiting for a newer commit. Oldest pending commit on main has waited 0h 0m 0s`,
   })
   expect(ran.filter((key) => key === DEPLOY)).toHaveLength(1)
   expect(ran.filter((key) => key === UPGRADE_CMD)).toHaveLength(1)

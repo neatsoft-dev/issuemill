@@ -690,8 +690,10 @@ What to expect during a hotfix or retry:
   pass polls it again. If it is permanently gone, reconcile the saved pipeline number and
   SHA in `hourly-suite.json` with Woodpecker before expecting new runs.
 
-An `hourly checks only` pass makes no deployment decision, so it leaves any previous
-hold in `engine-update.json` unchanged.
+An `hourly checks only` pass leaves the hold in `engine-update.json` unchanged unless
+the oldest pending commit on `main` has waited more than six hours. Beyond that limit,
+even this pass records an update problem for the usual stuck-update alert. It does
+not count as a failed deploy or change which commits can ship.
 
 Even a manual start of this service respects the [rollback hold](deploy-updates.md#roll-back).
 While `~/.local/state/issuemill/update-held` exists, the pass skips the checkout and deploy.
@@ -850,10 +852,10 @@ again the next pass, and its `engine-update push` log line carries the error
 `engine:push` answered, or what the task said
 when it gave no answer. Unless updates are paused manually, the daily report then
 opens with `Deploys stopped since <time>:
-<reason>`. A successful deploy clears the hold, so a later skip pushes again. Main deployed
-already, or a commit skipped after two failures, clears the hold and never
-pushes. A pass that changes nothing in the
-hold does not write the file.
+<reason>`. A successful deploy clears the hold, so a later skip pushes again. When the selected
+commit is already live or failed twice, the skip clears the hold unless a pending commit on
+`main` has waited more than six hours. A pass that changes nothing in the hold does not write
+the file.
 
 A pass that ran and failed exits 3, which the unit counts as a success, since the pass pushes for
 itself. A pass that cannot run at all (the script does not load: a syntax or import error, a wrong
@@ -877,10 +879,15 @@ systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-update.timer
 ```
 
-Check that the timer is scheduled and read the last passes. Each pass ends in one JSON line: a pass
-that deployed nothing says why, as in
-`{"success":true,"output":"deployed nothing: the checks of 1a2b3c4 still run"}`; a deploy says
-`deployed 1a2b3c4`; a failure has `"success":false` and the step that failed.
+Check that the timer is scheduled and read the last passes. Each pass ends in one JSON line.
+A pass that deployed nothing says why, for example
+`hourly checks only. Oldest pending commit on main has waited 1h 2m 3s` in `output`.
+The wait starts at the commit time of the first merge or direct commit after the live revision
+on the first-parent history of the fetched `main`. A newer merge does not restart it.
+The pass omits the wait when the live revision is current or unknown, or updates are on
+manual hold. If Git cannot read the history, it says `Main wait unavailable`.
+At more than six hours the same report appears in `error` with `"success":false`.
+A deploy says `deployed 1a2b3c4`. A failed step reports its own error.
 
 ```sh
 systemctl --user list-timers issuemill-engine-update.timer

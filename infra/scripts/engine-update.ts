@@ -728,8 +728,14 @@ async function recordSkip(
   state: UpdateState,
   reason: SkipReason,
   why: string,
+  overdue = false,
 ): Promise<void> {
-  const { state: after, push: due } = afterSkip(state, reason, why, deps.now())
+  const { state: after, push: due } = afterSkip(
+    state,
+    overdue ? SkipReason.Error : reason,
+    why,
+    deps.now(),
+  )
   // Only this skip: the commit is still the one the failure push names.
   if (reason === SkipReason.FailedTwice && after.unsent) {
     return await pushFailure(deps, after, after.unsent)
@@ -991,6 +997,41 @@ export async function releaseTarget(
   return gate.green
 }
 
+/** Measure the fetched tip, even when the hourly gate selected an older green commit. */
+async function skipped(
+  deps: UpdateDeps,
+  { state, target }: Facts,
+  reason?: SkipReason,
+  why = `hourly checks only`,
+): Promise<PassResult> {
+  let report = reason === undefined ? why : `deployed nothing: ${why}`
+  if (state.deployed && state.deployed !== target) {
+    const history = await output(deps, [
+      `git`,
+      `log`,
+      `--first-parent`,
+      `--reverse`,
+      `--format=%ct`,
+      `${state.deployed}..${target}`,
+    ]).catch(() => ``)
+    const oldest = history.split(`\n`, 1)[0]
+    if (/^\d+$/.test(oldest)) {
+      const wait = Math.max(0, Math.floor(deps.now() / 1000) - Number(oldest))
+      report += `. Oldest pending commit on main has waited ${Math.floor(wait / 3600)}h ${
+        Math.floor(wait / 60) % 60
+      }m ${wait % 60}s`
+      if (wait > 6 * 3600) {
+        await recordSkip(deps, state, reason ?? SkipReason.Error, report, true)
+        return { success: false, error: report }
+      }
+    } else {
+      report += `. Main wait unavailable`
+    }
+  }
+  if (reason !== undefined) await recordSkip(deps, state, reason, why)
+  return { success: true, output: report }
+}
+
 /** One pass: gather, decide, act, record. Never throws. */
 export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<PassResult> {
   try {
@@ -1033,7 +1074,7 @@ export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<Pass
         [SkipReason.Deployed, SkipReason.Checks].includes(action.reason))
     ) {
       const target = await deps.releaseTarget(deps, facts.target, hotfix)
-      if (!target) return { success: true, output: `hourly checks only` }
+      if (!target) return await skipped(deps, facts)
       if (target !== facts.target) {
         await output(deps, [`git`, `merge-base`, `--is-ancestor`, target, facts.target])
         await output(deps, [`git`, `merge-base`, `--is-ancestor`, `HEAD`, target])
@@ -1045,8 +1086,7 @@ export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<Pass
       }
     }
     if (action.act === UpdateAct.Skip) {
-      await recordSkip(deps, state, action.reason, action.why)
-      return { success: true, output: `deployed nothing: ${action.why}` }
+      return await skipped(deps, facts, action.reason, action.why)
     }
     if (action.act !== UpdateAct.Deploy) throw new Error(`checkout moved`)
     const short = action.commit.slice(0, 7)
@@ -1074,8 +1114,7 @@ export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<Pass
       ? null
       : checksHold(short, checks)
     if (why) {
-      await recordSkip(deps, state, SkipReason.Checks, why)
-      return { success: true, output: `deployed nothing: ${why}` }
+      return await skipped(deps, facts, SkipReason.Checks, why)
     }
     const result = await deploy(deps, action.commit)
     if (`live` in result) {
