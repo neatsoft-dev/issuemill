@@ -11,6 +11,7 @@ import { useRef, useState } from "preact/hooks"
 import { act } from "preact/test-utils"
 import {
   AdminBlogImage,
+  type AdminBlogImageProps,
   type BlogImageDialogState,
   blogImageMarkdown,
   type BlogImageSelection,
@@ -63,42 +64,46 @@ const BODY = `First.\n\nLast.`
 type Answer = { error: string } | `ok` | Promise<void>
 
 /** A body textarea with the control beside it, and an app that uploads as `answer` says. */
-async function mount(answer: () => Answer = () => `ok`) {
+async function mount(answer: () => Answer = () => `ok`, beforeUpload?: () => void) {
   const calls: [string, string, BlogImageSelection | null][] = []
-  function Harness() {
+  function Harness({ enabled }: { enabled: boolean }) {
     const [image, setImage] = useState<BlogImageDialogState>(NO_BLOG_IMAGE_DIALOG)
     const [body, setBody] = useState(BODY)
     const area = useRef<HTMLTextAreaElement>(null)
+    const upload: AdminBlogImageProps = {
+      image,
+      onOpen: () => setImage({ open: true, pending: false, error: null }),
+      onClose: () => setImage(NO_BLOG_IMAGE_DIALOG),
+      onInsert: async (file, alt, selection) => {
+        calls.push([file.name, alt, selection])
+        setImage({ open: true, pending: true, error: null })
+        const said = answer()
+        if (said instanceof Promise) await said
+        else if (said !== `ok`) {
+          setImage({ open: true, pending: false, error: said.error })
+          return null
+        }
+        const inserted = insertBlogImage(body, selection, blogImageMarkdown(alt, ADDRESS))
+        setBody(inserted.body)
+        setImage(NO_BLOG_IMAGE_DIALOG)
+        return inserted.caret
+      },
+    }
     return (
       <ScreenForm onSubmit={() => postSaves++}>
         <textarea ref={area} data-e2e="body" value={body} />
-        <AdminBlogImage
-          image={image}
-          onOpen={() => setImage({ open: true, pending: false, error: null })}
-          onClose={() => setImage(NO_BLOG_IMAGE_DIALOG)}
-          onInsert={async (file, alt, selection) => {
-            calls.push([file.name, alt, selection])
-            setImage({ open: true, pending: true, error: null })
-            const said = answer()
-            if (said instanceof Promise) await said
-            else if (said !== `ok`) {
-              setImage({ open: true, pending: false, error: said.error })
-              return null
-            }
-            const inserted = insertBlogImage(body, selection, blogImageMarkdown(alt, ADDRESS))
-            setBody(inserted.body)
-            setImage(NO_BLOG_IMAGE_DIALOG)
-            return inserted.caret
-          }}
-          textarea={() => area.current}
-        />
+        <AdminBlogImage upload={enabled ? upload : undefined} textarea={() => area.current} />
       </ScreenForm>
     )
   }
   let postSaves = 0
   root = document.createElement(`div`)
   document.body.append(root)
-  await act(() => render(<Harness />, root!))
+  if (beforeUpload) {
+    await act(() => render(<Harness enabled={false} />, root!))
+    beforeUpload()
+  }
+  await act(() => render(<Harness enabled />, root!))
   return { calls, postSaves: () => postSaves }
 }
 
@@ -189,6 +194,20 @@ describe(`insertBlogImage`, () => {
 })
 
 describe(`the Insert image dialog`, () => {
+  it(`uses the cursor set before the upload permission arrives (#2847)`, async () => {
+    await mount(undefined, () => {
+      textarea().focus()
+      textarea().setSelectionRange(0, 0)
+      textarea().blur()
+    })
+    await open()
+    await chooseFile(png())
+    await describeAs(`A`)
+    await submit()
+
+    expect(textarea().value).toBe(`![A](${ADDRESS})\n\n${BODY}`)
+  })
+
   it(`inserts at the cursor, closes, and puts focus back in the body just after the image`, async () => {
     const { calls, postSaves } = await mount()
     await act(() => {
