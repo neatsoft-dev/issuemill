@@ -158,6 +158,7 @@ const newChat = (over: Partial<NewChatScreenProps> = {}) => (ask: ChatAskProps) 
     context="none"
     run={null}
     chats={[]}
+    listReadAt={null}
     error={null}
     onRetry={() => {}}
     chatHref={(id) => `/chat/${id}`}
@@ -169,6 +170,8 @@ const newChat = (over: Partial<NewChatScreenProps> = {}) => (ask: ChatAskProps) 
 const oneChat = (over: Partial<ChatScreenProps> = {}) => (ask: ChatAskProps) => (
   <ChatScreen
     chat={chat([answer()])}
+    chatReadAt={null}
+    listReadAt={null}
     chats={[]}
     chatHref={(id) => `/chat/${id}`}
     error={null}
@@ -939,6 +942,25 @@ describe(`context choice`, () => {
 })
 
 describe(`history`, () => {
+  const saved = `2026-11-28T08:15:00.000Z`
+
+  it(`dates saved empty history inside the open dialog only`, async () => {
+    await mount(newChat({ listReadAt: saved }))
+    expect(one(`chat-list-copy`)).toBeNull()
+    await openHistory()
+    const notice = one(`chat-list-copy`)
+    expect(notice?.textContent).toContain(formats.time(saved))
+    expect(one(`chat-history`)?.contains(notice)).toBe(true)
+    expect(notice?.nextElementSibling).toBe(one(`chat-list-empty`))
+  })
+
+  it(`dates a saved conversation without marking its live history`, async () => {
+    await mount(oneChat({ chatReadAt: saved }))
+    expect(one(`chat-copy`)?.textContent).toContain(formats.time(saved))
+    await openHistory()
+    expect(one(`chat-list-copy`)).toBeNull()
+  })
+
   const rows = (): ChatListRow[] => [{
     id: CHAT,
     runId: null,

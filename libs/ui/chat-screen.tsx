@@ -43,7 +43,14 @@ import {
   type ChatTurn,
   type EngineChat,
 } from "@domain/engine"
-import { AgentText, LINK, ReadFailure, ROW_LINK } from "./engine-parts.tsx"
+import {
+  AgentText,
+  LINK,
+  OfflineCopy,
+  OfflinePage,
+  ReadFailure,
+  ROW_LINK,
+} from "./engine-parts.tsx"
 import { duration, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { useAppText } from "./shell/i18n.ts"
 import { type Message, messageText } from "./shell/message.ts"
@@ -92,6 +99,7 @@ export interface ChatAskProps extends DictationProps {
 export interface ChatHistoryProps {
   /** The chats, newest first; `null` until they load. */
   chats: ChatListRow[] | null
+  listReadAt: string | null
   /** Why the chats (or the open chat) could not be read, or `null`. */
   error: string | null
   onRetry: () => void
@@ -115,6 +123,7 @@ export interface NewChatScreenProps extends ChatAskProps, ChatHistoryProps {
 export interface ChatScreenProps extends ChatAskProps, ChatHistoryProps {
   /** The chat, or `null` while it loads, when it could not be read, or when there is none. */
   chat: EngineChat | null
+  chatReadAt: string | null
   error: string | null
   /** The id asked for when there is no such chat, else `null`. */
   missing: string | null
@@ -261,6 +270,9 @@ function History(
       cancelLabel={t.t(`Chat.close`)}
       dataE2E="chat-history"
     >
+      {props.open && chats !== null && props.listReadAt && (
+        <OfflineCopy page={OfflinePage.Page} at={props.listReadAt} dataE2E="chat-list-copy" />
+      )}
       {!props.open ? null : chats === null && props.error
         ? (
           <ReadFailure
@@ -435,6 +447,9 @@ export function ChatScreen(props: ChatScreenProps): JSX.Element {
   return (
     <Stack gap="lg">
       {header(chat.turns[0]?.text ?? t.t(`Chat.title`))}
+      {props.chatReadAt && (
+        <OfflineCopy page={OfflinePage.Page} at={props.chatReadAt} dataE2E="chat-copy" />
+      )}
       <Turns
         chat={chat}
         runHref={props.runHref}

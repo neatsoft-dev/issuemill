@@ -1,4 +1,4 @@
-import { useEffect } from "preact/hooks"
+import { useEffect, useLayoutEffect } from "preact/hooks"
 import { Redirect, useLocation, useSearch } from "wouter-preact"
 import type { ChatContextName } from "@domain/engine"
 import { canOpenAdmin, canSteerEngine } from "@domain/identity"
@@ -44,7 +44,7 @@ export function NewChatView() {
     : run === null
     ? `none`
     : `run`
-  useEffect(() => operator ? engineChatStore.open({ run, context }) : undefined, [
+  useLayoutEffect(() => operator ? engineChatStore.open({ run, context }) : undefined, [
     operator,
     run,
     context,
@@ -63,6 +63,7 @@ export function NewChatView() {
         ? null
         : { href: runPath(run), title: read?.id === run ? (read.title ?? read.name) : null }}
       chats={engineChatStore.list.value?.chats ?? null}
+      listReadAt={engineChatStore.listReadAt.value}
       error={engineChatStore.error.value}
       onRetry={() => void engineChatStore.refresh()}
       chatHref={chatPath}
@@ -90,7 +91,7 @@ export function ChatView({ id }: { id: string }) {
   const role = sessionState.value.user?.role
   const operator = canOpenAdmin(role)
   const [, navigate] = useLocation()
-  useEffect(() => operator ? engineChatStore.open({ chat: id }) : undefined, [operator, id])
+  useLayoutEffect(() => operator ? engineChatStore.open({ chat: id }) : undefined, [operator, id])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   return (
     <ChatScreen
@@ -98,11 +99,13 @@ export function ChatView({ id }: { id: string }) {
       record={recordMicrophone}
       transcribe={transcribeChat}
       chat={engineChatStore.chat.value}
+      chatReadAt={engineChatStore.chatReadAt.value}
       error={engineChatStore.error.value}
       missing={engineChatStore.missing.value}
       onRetry={() => void engineChatStore.refresh()}
       chatsHref={CHAT_PATH}
       chats={engineChatStore.list.value?.chats ?? null}
+      listReadAt={engineChatStore.listReadAt.value}
       chatHref={chatPath}
       onHistory={() => void engineChatStore.readHistory()}
       onContext={(next) =>

@@ -3,6 +3,7 @@ import { stub } from "@std/testing/mock"
 import { describe, it } from "@std/testing/bdd"
 import type { EngineChat, EngineChatList } from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
+import type { LocalReads } from "../modules.ts"
 import {
   type ChatAsk,
   createEngineChatStore,
@@ -11,6 +12,8 @@ import {
   type EngineChatsRead,
   transcribeChat,
 } from "./engine-chat.ts"
+import { memoryDevice } from "./memory-reads.ts"
+import { READ_KEYS } from "./read-keys.ts"
 
 it(`recognizes disabled dictation by reason and keeps other failures retryable`, async () => {
   const responses = [
@@ -63,7 +66,7 @@ const chatOf = (id: string) =>
 const LIST = { now: `2026-11-29T10:00:00.000Z`, chats: [] } as EngineChatList
 
 /** A store whose reads and sends wait until the test settles them. */
-function store() {
+function store(device?: LocalReads) {
   const chats: { id: string; settle: (read: EngineChatRead) => void }[] = []
   const lists: { run: string | null; settle: (read: EngineChatsRead) => void }[] = []
   const sends: { ask: ChatAsk; settle: () => void; refuse: (cause: unknown) => void }[] = []
@@ -101,11 +104,97 @@ function store() {
       new Promise((resolve, refuse) =>
         retries.push({ turnId, settle: () => resolve({ chatId: A, turnId }), refuse })
       ),
-  })
+  }, device)
   return { data, chats, lists, sends, retries, uploads, deleted }
 }
 
 describe(`engine chat store`, () => {
+  const saved = `2026-11-28T08:15:00.000Z`
+  const unavailable = { ok: false, status: 503, error: `unavailable` } as const
+
+  // Regression for https://github.com/spy4x/issuemill/issues/2706
+  it(`dates empty run history through a server failure until a fresh list arrives`, async () => {
+    const { device, save } = memoryDevice()
+    save(READ_KEYS.engineChats(RUN), LIST, Date.parse(saved))
+    const { data, lists } = store(device)
+    data.open({ run: RUN, context: `run` })
+    await tick()
+    expect(data.listReadAt.value).toBe(saved)
+    lists[0].settle(unavailable)
+    await tick()
+    expect(data.list.value).toEqual(LIST)
+    expect(data.listReadAt.value).toBe(saved)
+    const fresh = data.refresh()
+    lists[1].settle({ ok: true, list: LIST })
+    await fresh
+    expect(data.listReadAt.value).toBeNull()
+    const fallback = data.refresh()
+    lists[2].settle(unavailable)
+    await fallback
+    expect(data.listReadAt.value).toBe(new Date(0).toISOString())
+    const refused = data.refresh()
+    lists[3].settle({ ok: false, status: 403, error: `forbidden` })
+    await refused
+    expect(data.list.value).toBeNull()
+    expect(data.listReadAt.value).toBeNull()
+  })
+
+  it(`keeps the saved chat time separate from live history until the chat recovers`, async () => {
+    const { device, save } = memoryDevice()
+    save(READ_KEYS.engineChat(A), chatOf(A), Date.parse(saved))
+    const { data, chats, lists } = store(device)
+    data.open({ chat: A })
+    await tick()
+    expect(data.chatReadAt.value).toBe(saved)
+    chats[0].settle(unavailable)
+    const history = data.readHistory()
+    lists[0].settle({ ok: true, list: LIST })
+    await history
+    await tick()
+    expect(data.chatReadAt.value).toBe(saved)
+    expect(data.listReadAt.value).toBeNull()
+    const fresh = data.refresh()
+    chats[1].settle({ ok: true, chat: chatOf(A) })
+    await fresh
+    expect(data.chatReadAt.value).toBeNull()
+    const fallback = data.refresh()
+    chats[2].settle(unavailable)
+    await fallback
+    expect(data.chatReadAt.value).toBe(new Date(0).toISOString())
+  })
+
+  it(`drops saved times on switches, late answers, missing chats and reset`, async () => {
+    const { device, save } = memoryDevice()
+    save(READ_KEYS.engineChats(null), LIST, Date.parse(saved))
+    save(READ_KEYS.engineChat(A), chatOf(A), Date.parse(saved))
+    const { data, lists, chats } = store(device)
+    data.open({ run: null, context: `none` })
+    await tick()
+    expect(data.listReadAt.value).toBe(saved)
+    data.open({ chat: A })
+    expect(data.listReadAt.value).toBeNull()
+    lists[0].settle(unavailable)
+    await tick()
+    expect(data.listReadAt.value).toBeNull()
+    expect(data.chatReadAt.value).toBe(saved)
+    data.open({ chat: B })
+    expect(data.chatReadAt.value).toBeNull()
+    chats[0].settle(unavailable)
+    await tick()
+    expect(data.chatReadAt.value).toBeNull()
+    data.open({ chat: A })
+    await tick()
+    expect(data.chatReadAt.value).toBe(saved)
+    chats[2].settle({ ok: false, missing: true, status: 404, code: `CHAT_NOT_FOUND` })
+    await tick()
+    expect(data.chatReadAt.value).toBeNull()
+    data.open({ run: null, context: `none` })
+    await tick()
+    expect(data.listReadAt.value).toBe(saved)
+    data.reset()
+    expect(data.listReadAt.value).toBeNull()
+  })
+
   it(`reads nothing until a chat page opens, then the chat or the list it shows`, async () => {
     const { data, chats, lists } = store()
     await data.refresh()

@@ -20,7 +20,13 @@ import { RealtimeRequestError } from "@spy4x/realtime"
 import { ReadRefused } from "@spy4x/realtime/read-cache"
 import { callCommand, type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
-import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
+import {
+  copyTime,
+  type EngineReadFailure,
+  failedRead,
+  readFailure,
+  refusedRead,
+} from "./engine-read.ts"
 import { READ_KEYS } from "./read-keys.ts"
 import type { ChatImageDraft } from "@ui/chat-screen.tsx"
 import type { Message } from "@ui/shell/message.ts"
@@ -174,6 +180,8 @@ export function createEngineChatStore(
 ) {
   const chat = signal<EngineChat | null>(null)
   const list = signal<EngineChatList | null>(null)
+  const chatReadAt = signal<string | null>(null)
+  const listReadAt = signal<string | null>(null)
   const error = signal<string | null>(null)
   const missing = signal<string | null>(null)
   const sending = signal(false)
@@ -226,10 +234,12 @@ export function createEngineChatStore(
           (copy) => {
             if (!current() || (copy && chat.value !== null)) return false
             chat.value = copy?.value ?? null
+            chatReadAt.value = copy ? copyTime(copy) : null
           },
         )
         if (!current()) return
         chat.value = answer.value
+        chatReadAt.value = copyTime(answer)
       } else {
         const run = askedRun(open)
         const answer = await device.through(
@@ -241,10 +251,12 @@ export function createEngineChatStore(
           (copy) => {
             if (!current() || (copy && list.value !== null)) return false
             list.value = copy?.value ?? null
+            listReadAt.value = copy ? copyTime(copy) : null
           },
         )
         if (!current()) return
         list.value = answer.value
+        listReadAt.value = copyTime(answer)
       }
       error.value = null
       missing.value = null
@@ -252,6 +264,7 @@ export function createEngineChatStore(
       if (!current()) return
       if (cause instanceof ReadRefused && (cause.failure as { missing?: boolean }).missing) {
         chat.value = null
+        chatReadAt.value = null
         error.value = null
         missing.value = `chat` in open ? open.chat : null
         return
@@ -260,6 +273,8 @@ export function createEngineChatStore(
       if (failed.refused) {
         chat.value = null
         list.value = null
+        chatReadAt.value = null
+        listReadAt.value = null
       }
       error.value = failed.error
     }
@@ -295,6 +310,8 @@ export function createEngineChatStore(
       reads++
       chat.value = null
       list.value = null
+      chatReadAt.value = null
+      listReadAt.value = null
       error.value = null
       missing.value = null
       // `asked` stays: a new chat's question opens that chat's page, which focuses its answer.
@@ -494,6 +511,8 @@ export function createEngineChatStore(
     target = null
     chat.value = null
     list.value = null
+    chatReadAt.value = null
+    listReadAt.value = null
     error.value = null
     missing.value = null
     sending.value = false
@@ -508,6 +527,8 @@ export function createEngineChatStore(
   return {
     chat,
     list,
+    chatReadAt,
+    listReadAt,
     error,
     missing,
     sending,
