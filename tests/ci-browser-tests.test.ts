@@ -898,6 +898,11 @@ Deno.test("ci-browser.yml's smoke_skip is ci.yml's Markdown list plus the engine
   expect(await firstList(BROWSER)).toEqual([...await firstList(CI), ...ENGINE_SKIP])
 })
 
+Deno.test(`release tags use the reserved agent lane (#2841)`, async () => {
+  const { labels } = parse(await read(`.woodpecker/release.yml`)) as { labels: { lane: string } }
+  expect(labels.lane).toEqual(`now/`)
+})
+
 Deno.test("a release waits for both CI workflows, and a deploy on a push for ci alone", async () => {
   // A tag runs both; a push to main runs no ci-browser, which a deploy must not wait for.
   const dependsOn = async (path: string) => list((await workflow(path)).depends_on)
