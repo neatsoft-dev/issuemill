@@ -347,12 +347,6 @@ export async function encodeDemo(options: EncodeOptions): Promise<EncodeSummary>
       ...[`-y`, `-hide_banner`, `-loglevel`, `error`, ...still, `-frames:v`, `1`, `-vf`, fit],
       frame,
     ])
-    await run([
-      `ffmpeg`,
-      ...[`-y`, `-hide_banner`, `-loglevel`, `error`, `-i`, `${out}/poster.webp`],
-      ...[`-vf`, `scale=640:-2:flags=lanczos`, ...threads, `-c:v`, `libwebp`, `-quality`, `82`],
-      `${out}/poster-640.webp`,
-    ])
     texts.push(frame) // removed with the other scratch files, before `work` itself
     const webp = (quality: number, file: string, scale: string[] = []) =>
       run([

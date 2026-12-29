@@ -8,6 +8,7 @@
  */
 import { expect } from "@std/expect"
 import { fromFileUrl, join } from "@std/path"
+import { encodeDemo } from "../../media/demo/recipe/encode.ts"
 import { energyArgs, parseEnergy } from "./video-cut-lib.ts"
 
 const ROOT = fromFileUrl(new URL(`../../`, import.meta.url))
@@ -240,6 +241,70 @@ async function colours(path: string, at?: number): Promise<(x: number, y: number
     if (red < 40 && green < 40 && blue < 40) return `black`
     return `rgb(${red},${green},${blue})`
   }
+}
+
+for (
+  const [scenario, posterName] of [
+    [`writes both custom posters without generic files`, `custom`],
+    [`writes both default posters in a fresh directory`, undefined],
+    [`cleans up and reports a failed poster conversion`, `blocked`],
+  ] as const
+) {
+  Deno.test(`encodeDemo ${scenario}`, async () => {
+    const out = await Deno.makeTempDir()
+    try {
+      const image = await run([
+        `ffmpeg`,
+        `-f`,
+        `lavfi`,
+        `-i`,
+        `color=blue:s=320x200`,
+        `-frames:v`,
+        `1`,
+        `${out}/frame.jpg`,
+      ])
+      expect(image.code, image.err).toBe(0)
+      const take = `${out}/take.txt`
+      await Deno.writeTextFile(take, `file 'frame.jpg'\nduration 3\nfile 'frame.jpg'\n`)
+      await Deno.writeTextFile(
+        `${out}/captions.vtt`,
+        `WEBVTT\n\n00:00:02.000 --> 00:00:04.600\nTest\n`,
+      )
+      if (posterName === `blocked`) await Deno.mkdir(`${out}/blocked.webp`)
+      const result = encodeDemo({
+        take,
+        out,
+        title: `Test`,
+        claim: `Test`,
+        end: `Test`,
+        music: join(ROOT, `media/demo/music.opus`),
+        font: ``, // Let drawtext select its default font.
+        threads: 1,
+        size: { width: 320, height: 200 },
+        poster: posterName ? `${out}/frame.jpg` : undefined,
+        posterName,
+      })
+      if (posterName === `blocked`) {
+        await expect(result).rejects.toThrow(/ffmpeg failed:[\s\S]*blocked\.webp/)
+      } else {
+        await expect(result).resolves.toBeDefined()
+        for (const [suffix, width] of [[``, 320], [`-640`, 640]] as const) {
+          const path = `${out}/${posterName ?? `poster`}${suffix}.webp`
+          expect((await Deno.stat(path)).size).toBeGreaterThan(0)
+          expect((await probe(path)).width).toBe(width)
+          expect((await colours(path))(10, 10)).toBe(`blue`)
+          if (posterName) {
+            await expect(Deno.stat(`${out}/poster${suffix}.webp`)).rejects.toThrow(
+              Deno.errors.NotFound,
+            )
+          }
+        }
+      }
+      await expect(Deno.stat(`${out}/.encode-work`)).rejects.toThrow(Deno.errors.NotFound)
+    } finally {
+      await Deno.remove(out, { recursive: true })
+    }
+  })
 }
 
 /** Writes an executable fake; it refuses to run inside another fake, so it can never recurse. */
