@@ -8,7 +8,10 @@ import { useAppText } from "./shell/i18n.ts"
 
 export interface DictationProps {
   record: typeof recordMicrophone
-  transcribe: (clip: Blob, signal: AbortSignal) => Promise<ChatDictation | `budget` | `failed`>
+  transcribe: (
+    clip: Blob,
+    signal: AbortSignal,
+  ) => Promise<ChatDictation | `off` | `budget` | `failed`>
 }
 
 interface Insertion extends ChatDictation {
@@ -99,6 +102,7 @@ export function useChatDictation(
     const result = await transcribe(clip.value, signal)
     if (signal.aborted) return
     if (typeof result === `string`) {
+      if (result === `off`) return finish(t.t(`Chat.dictationOff`))
       finish(t.t(result === `budget` ? `Chat.dictationBudget` : `Chat.dictationFailed`))
       return
     }

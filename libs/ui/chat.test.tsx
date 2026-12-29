@@ -268,6 +268,24 @@ describe(`dictating a question`, () => {
     expect(document.activeElement === mic()).toBe(true)
   })
 
+  for (const [form, screen] of [[`new question`, newChat], [`follow-up`, oneChat]] as const) {
+    it(`offers typing and keeps the ${form} draft when dictation is off`, async () => {
+      const take = recording()
+      await mount(screen(take))
+      await type(`First`)
+      await click(`chat-mic`)
+      one(`chat-stop`)!.focus()
+      await click(`chat-stop`)
+      await act(async () => take.result.resolve(`off`))
+      expect(one(`chat-dictation-error`)?.textContent).toBe(
+        `Dictation is off. Type your message instead.`,
+      )
+      expect(input().value).toBe(`First`)
+      expect(document.activeElement === mic()).toBe(true)
+      expect(one(`chat-ask`)!.hasAttribute(`disabled`)).toBe(false)
+    })
+  }
+
   it(`returns focus to the microphone after Stop exhausts the budget`, async () => {
     const take = recording()
     await mount(newChat(take))
@@ -275,7 +293,7 @@ describe(`dictating a question`, () => {
     one(`chat-stop`)!.focus()
     await click(`chat-stop`)
     await act(async () => take.result.resolve(`budget`))
-    expect(one(`chat-dictation-error`)).not.toBeNull()
+    expect(one(`chat-dictation-error`)?.textContent).toContain(`Try again later`)
     expect(document.activeElement === mic()).toBe(true)
   })
 
@@ -389,7 +407,9 @@ describe(`dictating a question`, () => {
     expect(take.counts()).toEqual([0, 1])
     expect(document.activeElement === input()).toBe(true)
     expect(input().value).toBe(`Keep this`)
-    expect(one(`chat-dictation-error`)?.textContent).toContain(`transcribe`)
+    expect(one(`chat-dictation-error`)?.textContent).toBe(
+      `Couldn’t transcribe the recording. Try again.`,
+    )
   })
 
   it(`refuses an insertion beyond the question limit without truncating the draft`, async () => {

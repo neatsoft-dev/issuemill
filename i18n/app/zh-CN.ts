@@ -2441,6 +2441,7 @@ export default {
   "Chat.restoreTranscript": "恢复原始转写文本",
   "Chat.micDenied": "请允许使用麦克风以便语音输入。",
   "Chat.micUnavailable": "麦克风不可用。请检查设备后重试。",
+  "Chat.dictationOff": "语音输入已关闭。请改用键盘输入消息。",
   "Chat.dictationBudget": "本小时的语音输入次数已用完。请稍后重试。",
   "Chat.dictationFailed": "无法转写录音。请重试。",
   "Chat.dictationLong": "转写文本超出字数限制。请缩短草稿后重试。",

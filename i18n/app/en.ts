@@ -2730,6 +2730,7 @@ export default {
   "Chat.restoreTranscript": "Restore original transcript",
   "Chat.micDenied": "Allow microphone access to dictate.",
   "Chat.micUnavailable": "Your microphone is unavailable. Check your device and try again.",
+  "Chat.dictationOff": "Dictation is off. Type your message instead.",
   "Chat.dictationBudget": "You’ve used your dictations for this hour. Try again later.",
   "Chat.dictationFailed": "Couldn’t transcribe the recording. Try again.",
   "Chat.dictationLong": "The transcript won’t fit. Shorten the draft and try again.",

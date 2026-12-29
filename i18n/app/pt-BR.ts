@@ -2929,6 +2929,7 @@ export default {
   "Chat.restoreTranscript": "Restaurar transcrição original",
   "Chat.micDenied": "Permita o acesso ao microfone para ditar.",
   "Chat.micUnavailable": "Microfone indisponível. Verifique seu dispositivo e tente novamente.",
+  "Chat.dictationOff": "O ditado está desativado. Digite sua mensagem.",
   "Chat.dictationBudget": "Você atingiu o limite de ditados desta hora. Tente mais tarde.",
   "Chat.dictationFailed": "Não foi possível transcrever a gravação. Tente novamente.",
   "Chat.dictationLong": "A transcrição não cabe. Encurte o rascunho e tente novamente.",

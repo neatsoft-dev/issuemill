@@ -44,7 +44,7 @@ const UPLOAD_TIMEOUT_MS = 120_000
 export async function transcribeChat(
   clip: Blob,
   signal: AbortSignal,
-): Promise<ChatDictation | `budget` | `failed`> {
+): Promise<ChatDictation | `off` | `budget` | `failed`> {
   try {
     const result = await apiFetch<ChatDictation>(`/api/engine/chat-dictation`, {
       method: `POST`,
@@ -53,7 +53,10 @@ export async function transcribeChat(
       timeoutMs: UPLOAD_TIMEOUT_MS,
       signal,
     })
-    if (!result.ok) return result.error.reason === `CHAT_DICTATION_BUDGET` ? `budget` : `failed`
+    if (!result.ok) {
+      if (result.error.reason === `CHAT_DICTATION_OFF`) return `off`
+      return result.error.reason === `CHAT_DICTATION_BUDGET` ? `budget` : `failed`
+    }
     return result.data.text.trim() ? result.data : `failed`
   } catch {
     return `failed`

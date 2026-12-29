@@ -2890,6 +2890,8 @@ export default {
   "Chat.restoreTranscript": "Originaltext wiederherstellen",
   "Chat.micDenied": "Erlaube den Mikrofonzugriff zum Diktieren.",
   "Chat.micUnavailable": "Kein Mikrofon verfügbar. Prüfe dein Gerät und versuche es erneut.",
+  "Chat.dictationOff":
+    "Die Diktierfunktion ist deaktiviert. Tippe stattdessen deine Nachricht ein.",
   "Chat.dictationBudget":
     "Du hast das Diktierlimit für diese Stunde erreicht. Versuche es später erneut.",
   "Chat.dictationFailed": "Die Aufnahme konnte nicht transkribiert werden. Versuche es erneut.",

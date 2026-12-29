@@ -12,6 +12,25 @@ import {
   transcribeChat,
 } from "./engine-chat.ts"
 
+it(`recognizes disabled dictation by reason and keeps other failures retryable`, async () => {
+  const responses = [
+    Response.json({ error: { reason: `CHAT_DICTATION_OFF` } }, { status: 503 }),
+    Response.json({ error: { reason: `UNAVAILABLE` } }, { status: 503 }),
+    Response.json({ text: `  `, raw: `  ` }),
+  ]
+  using _post = stub(globalThis, `fetch`, async () => {
+    const response = responses.shift()
+    if (!response) throw new TypeError(`offline`)
+    return response
+  })
+  const clip = new Blob([`hello`])
+  const { signal } = new AbortController()
+  expect(await transcribeChat(clip, signal)).toBe(`off`)
+  expect(await transcribeChat(clip, signal)).toBe(`failed`)
+  expect(await transcribeChat(clip, signal)).toBe(`failed`)
+  expect(await transcribeChat(clip, signal)).toBe(`failed`)
+})
+
 it(`posts one raw clip and distinguishes an exhausted budget from other failures`, async () => {
   const clip = new Blob([`hello`], { type: `audio/webm;codecs=opus` })
   const cancel = new AbortController()

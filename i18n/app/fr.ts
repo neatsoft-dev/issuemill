@@ -3026,6 +3026,7 @@ export default {
   "Chat.restoreTranscript": "Rétablir la transcription originale",
   "Chat.micDenied": "Autorisez l’accès au micro pour dicter.",
   "Chat.micUnavailable": "Micro indisponible. Vérifiez votre appareil et réessayez.",
+  "Chat.dictationOff": "La dictée est désactivée. Tapez votre message au clavier.",
   "Chat.dictationBudget": "Vous avez épuisé vos dictées pour cette heure. Réessayez plus tard.",
   "Chat.dictationFailed": "Impossible de transcrire l’enregistrement. Réessayez.",
   "Chat.dictationLong":

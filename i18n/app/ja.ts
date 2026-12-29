@@ -2669,6 +2669,7 @@ export default {
   "Chat.restoreTranscript": "元の文字起こしに戻す",
   "Chat.micDenied": "音声入力にはマイクへのアクセスを許可してください。",
   "Chat.micUnavailable": "マイクを使用できません。端末を確認してやり直してください。",
+  "Chat.dictationOff": "音声入力はオフです。メッセージを手入力してください。",
   "Chat.dictationBudget": "この時間の音声入力の上限に達しました。後でもう一度お試しください。",
   "Chat.dictationFailed": "録音を文字にできませんでした。もう一度お試しください。",
   "Chat.dictationLong": "文字数の上限を超えます。下書きを短くしてやり直してください。",
