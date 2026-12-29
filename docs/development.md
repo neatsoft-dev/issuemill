@@ -190,9 +190,12 @@ lets the tests finish and report first.
 
 The unit and integration tasks give each test group 45 minutes, including when you name files,
 except that `deno task test` gives a group whose flags only allow reading files 2 minutes. GNU
-`timeout` stops the entire group with SIGKILL at the deadline, and its clock runs on while the
-processes are
-paused (frozen), so a pause counts: when a timed-out group took over a minute longer than its limit,
+`timeout` stops the process group with SIGKILL at the deadline. On Linux the runner also finds
+detached workers through an inherited marker in `/proc`, sends SIGTERM and gives them five seconds
+before SIGKILL. Workers that clear their environment lose the marker. If the parent already exited
+and a worker holds its output open, the runner keeps the parent's exit status.
+The clock runs on while the processes are paused (frozen), so a pause counts:
+when a timed-out group took over a minute longer than its limit,
 the runner says it was probably paused and to run it again. The runner prints the command that timed
 out and keeps the last output even in the short failure summary. It also names the tests that Deno
 reported running for over a minute and never finished, except where
