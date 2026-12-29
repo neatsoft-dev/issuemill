@@ -2839,6 +2839,33 @@ Deno.test(`GraphQL quota: REST and a separate adapter stay available until reset
   ])
 })
 
+Deno.test(`GraphQL quota: stopping pending checks leaves the shared probe running and no cached answer`, async () => {
+  using time = new FakeTime(NOW)
+  const stop = new AbortController()
+  const release = Promise.withResolvers<void>()
+  let probes = 0
+  const github = ghCli(async (argv) => {
+    if (argv[2] === `rate_limit`) {
+      probes++
+      await release.promise
+      return { success: true, code: 0, stdout: EXHAUSTED, stderr: `` }
+    }
+    return { success: false, code: 1, stdout: `[]`, stderr: LIMIT }
+  })
+  const known = new Map<string, boolean>()
+  const checks = github.pendingChecks(PULL_7, known, stop.signal).catch(failureCategory)
+  const other = github.listIssues(`acme/shop`).catch(failureCategory)
+  await time.tickAsync(0)
+  stop.abort()
+  await time.tickAsync(0)
+  const beforeRelease = await Promise.race([checks, Promise.resolve(`still waiting`)])
+  release.resolve()
+  expect(await other).toBe(retry(`issue list`))
+  expect(probes).toBe(1)
+  expect(beforeRelease).toBe(`the dispatcher is stopping: pendingChecks interrupted`)
+  expect(known.size).toBe(0)
+})
+
 Deno.test(`GraphQL quota: concurrent failures share a single probe`, async () => {
   using _time = new FakeTime(NOW)
   const { github, calls } = limited(EXHAUSTED, LIMIT, 2)

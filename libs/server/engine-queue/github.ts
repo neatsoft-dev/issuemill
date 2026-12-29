@@ -33,7 +33,7 @@
  * @module
  */
 import { type } from "arktype"
-import { delay } from "@std/async"
+import { abortable, delay } from "@std/async"
 import { isRepo } from "../../domain/engine/machine-names.ts"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { install, isOwnRef } from "@server/engine-settings/install.ts"
@@ -1606,7 +1606,11 @@ class GraphQLLimit extends DiagnosticError {}
 const MAX_OVERLAPS = 500
 
 /** {@link GitHub} over `gh`, with a shared reset time for calls using the same account. */
-export function ghCli(execute: Exec, wait: (ms: number) => Promise<void> = delay): GitHub {
+export function ghCli(
+  execute: Exec,
+  wait: (ms: number) => Promise<void> = delay,
+  onGraphqlReset?: (reset: number) => void,
+): GitHub {
   const overlapping = new Map<string, Promise<boolean>>()
   let retryAt = 0
   let probe: Promise<void> | undefined
@@ -1635,11 +1639,15 @@ export function ghCli(execute: Exec, wait: (ms: number) => Promise<void> = delay
       const reset = resources.graphql.reset * 1000
       const now = Date.now()
       // Reject a timestamp in milliseconds or an implausibly long wait.
-      if (reset > now && reset <= now + 86_400_000) retryAt = reset
+      if (reset > now && reset <= now + 86_400_000) {
+        retryAt = reset
+        onGraphqlReset?.(reset)
+      }
     }).catch(() => {}).finally(() => {
       probe = undefined
     })
-    await probe
+    // An interrupted caller leaves the account-wide probe running for the others.
+    await abortable(probe, options.signal)
     if (Date.now() < retryAt) throw limited()
     return out
   }

@@ -299,7 +299,11 @@ function hostStarter(
 /** The tick's scratch commands and GitHub client. */
 export function tickCommands(env: EnvReader, spawn?: CommandSpawner) {
   const run = scrubbedRun(env, spawn)
-  return { run, github: ghCli(run) }
+  let retryAt = 0
+  const github = ghCli(run, undefined, (reset) => {
+    retryAt = reset
+  })
+  return { run, github, graphqlReset: () => retryAt }
 }
 
 /** Runs the dispatcher until `signal` aborts and answers the exit code. */
@@ -320,7 +324,7 @@ export async function main(signal: AbortSignal): Promise<number> {
   const locks = createHostSql(processEnv)!
   const updates = new Map<string, Promise<void>>()
   try {
-    const { run, github } = tickCommands(processEnv)
+    const { run, github, graphqlReset } = tickCommands(processEnv)
     const scratch = {
       run,
       files: runtimeScratchFiles,
@@ -429,6 +433,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       (repos) => tick.github.defaultTips(repos),
     )
     await dispatch({
+      graphqlReset,
       // Merge steps share the maps the passes keep, so neither redoes the other's work.
       mains: {
         repos: tips.repos,

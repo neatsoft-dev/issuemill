@@ -234,6 +234,8 @@ export interface DispatcherDeps {
    * every poll, whether or not a pass runs; without it, nothing does.
    */
   pushes?(): Promise<void>
+  /** Last confirmed GraphQL reset in milliseconds, even if it passed between polls. */
+  graphqlReset?(): number
   /** This poll's signals; throws when the mirror cannot be read. */
   read(): Promise<Signals>
   /** Run one pass to its end, and answer the after part it leaves for the merge chain, if any. */
@@ -491,6 +493,8 @@ async function polling(
   let pending = false
   // Keep the request across failed reads until a pass starts.
   let refilled = false
+  let announcedReset = 0
+  let handledReset = 0
   const failed = (operation: string, error: unknown) =>
     deps.log(`dispatcher: ${operation} failed: ${failureCategory(error)}`)
   const passes = async () => {
@@ -526,6 +530,15 @@ async function polling(
       await deps.pushes?.().catch((error) =>
         deps.log(`dispatcher: push work failed: ${failureCategory(error)}`)
       )
+      const reset = deps.graphqlReset?.() ?? 0
+      if (reset > announcedReset) {
+        announcedReset = reset
+        if (reset > deps.now()) {
+          deps.log(
+            `dispatcher: GitHub GraphQL rate limited, retry at ${new Date(reset).toISOString()}`,
+          )
+        }
+      }
       let signals: Signals
       try {
         signals = await deps.read()
@@ -540,6 +553,10 @@ async function polling(
       if (readFailure !== undefined) deps.log(`dispatcher: signals readable again`)
       readFailure = undefined
       const now = deps.now()
+      if (reset > handledReset && reset <= now) {
+        handledReset = reset
+        refilled = true
+      }
       const next = decide(memo, signals, now, refilled)
       memo = next.memo
       if (next.pass && !signal.aborted) {

@@ -32,6 +32,11 @@ skips `gh issue`, `gh pr`, `gh search prs` and `gh api graphql` until then. REST
 Handoffs whose checks hit that limit wait without caching an answer. Restarting the process
 or creating another adapter starts with no recorded reset.
 
+The dispatcher logs each upcoming reset once. On the first poll at or after reset it requests
+a fresh pass, subject to the usual slot and rest limits. If a pass is running, one follow-up
+waits for it to finish. The new pass reads overlap again, so an unreadable dependency still
+prevents a start. Stopping a handoff check leaves the shared quota probe available to other callers.
+
 When no tick has committed for an hour, the dispatcher sends one urgent push
 ([trouble pushes](queue-pushes.md#trouble-pushes)).
 
