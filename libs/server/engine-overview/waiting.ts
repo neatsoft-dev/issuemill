@@ -10,6 +10,7 @@ import {
 } from "@domain/engine"
 import { CARRIED_PREFIX, fromOldQueue } from "@server/engine-queue/carry-over.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
+import { readDeletedGroupStops } from "@server/engine-settings/groups.ts"
 import { isoTime } from "./days.ts"
 import { choicesOf, decisionOf } from "./json.ts"
 
@@ -342,6 +343,7 @@ export async function readWaiting(
     FROM queue_projects FULL JOIN project_stops s USING (project)`
   const live = new Set(projects.filter((p) => p.live).map((p) => p.project))
   const stopped = new Set(projects.filter((p) => p.stopped).map((p) => p.project))
+  for (const project of (await readDeletedGroupStops(sql)).keys()) stopped.add(project)
   // A live project's blocked items come from the new engine's queue only, any other project's
   // from the old engine's frozen one only.
   const blocked = await sql<(BlockedRecord & { project: string; own: boolean })[]>`

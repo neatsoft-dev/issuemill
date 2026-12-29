@@ -200,8 +200,8 @@ Deno.test(`an action whose run blocks an item of the old engine's queue stays`, 
     expect(await shown(sql)).toContain(id)
   }))
 
-for (const path of [`outside handoff`, `main watch`]) {
-  Deno.test(`#2502 ${path} follows group deletion and manual stops, not daily limits`, () =>
+for (const path of [`#2502 outside handoff`, `#2502 main watch`, `#2503 Waiting on you`]) {
+  Deno.test(`${path} follows group deletion and manual stops, not daily limits`, () =>
     withSchema(async (sql) => {
       const group = await engineGroup(sql)
       await onAccount(sql, `shop`, `first`)
@@ -209,8 +209,20 @@ for (const path of [`outside handoff`, `main watch`]) {
       await sql`INSERT INTO queue_projects (project, shadow, merge_on_green, updated_at)
         VALUES ('shop', FALSE, TRUE, now())`
 
+      // Keep one deferred handoff across every read, without rechecking it as the group changes.
+      const handoff = path === `#2503 Waiting on you` ? await action(sql, APPROVAL) : null
+      if (handoff) {
+        await stop(sql)
+        await recheck(sql)
+        await sql`DELETE FROM project_stops WHERE project = 'shop'`
+      }
+
       const check = async (stage: string, stopped: boolean) => {
-        if (path === `main watch`) {
+        if (handoff) {
+          expect(await shown(sql), stage).toEqual(stopped ? [] : [handoff])
+          return
+        }
+        if (path === `#2502 main watch`) {
           expect(await watchedRepos(sql, `acme`), stage).toEqual(stopped ? [] : [`acme/shop`])
           return
         }
@@ -237,6 +249,9 @@ for (const path of [`outside handoff`, `main watch`]) {
       await check(`manual and deleted`, true)
       await sql`UPDATE groups SET deleted_at = NULL WHERE id = ${group}`
       await check(`manual after restore`, true)
+      await sql`UPDATE groups SET deleted_at = now() WHERE id = ${group}`
+      await onAccount(sql, `shop`, `second`)
+      await check(`manual after move`, true)
     }))
 }
 
