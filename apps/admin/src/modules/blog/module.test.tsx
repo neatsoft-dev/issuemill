@@ -163,7 +163,7 @@ function Shell({ context }: { context: AdminContext }) {
  * The editor of one post on `initialPath`, wired as the app wires it (`app.tsx`): one leave guard,
  * the context's `navigate` and the shortcuts both through `guardNavigate`.
  */
-async function openEditor(initialPath = `/blog/${ID}`) {
+async function openEditor(initialPath = `/blog/${ID}`, firstTitle?: string) {
   const memory = memoryLocation({ path: initialPath, record: true })
   const leaveGuard = createLeaveGuard()
   const navigate = guardNavigate(leaveGuard, memory.navigate)
@@ -180,14 +180,16 @@ async function openEditor(initialPath = `/blog/${ID}`) {
   }
   root = document.createElement("div")
   document.body.append(root)
-  await act(() =>
+  await act(async () => {
     render(
       <Router hook={memory.hook}>
         <Shell context={context} />
       </Router>,
       root!,
     )
-  )
+    // Type before the first passive effects run, as soon as the field accepts input.
+    if (firstTitle) await typeTitle(firstTitle)
+  })
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
@@ -269,6 +271,15 @@ it(`asks before an in-app link leaves unsaved edits, and leaves once on Leave`, 
   await click(dialogButton(`Leave`))
   expect(document.querySelector(`dialog`)).toBeNull()
   expect(memory.history.at(-1)).toBe(`/blog`)
+})
+
+it(`keeps the first title and suggested slug on /blog/new, then respects a custom slug (#2867)`, async () => {
+  await openEditor(`/blog/new`, `First post`)
+  expect(titleField(`admin-blog-slug`).value).toBe(`first-post`)
+  expect(titleField().value).toBe(`First post`)
+  await typeTitle(`my-url`, titleField(`admin-blog-slug`))
+  await typeTitle(`Revised post`)
+  expect(titleField(`admin-blog-slug`).value).toBe(`my-url`)
 })
 
 it(`puts focus in Title when opening /blog/new from the list and keeps the body hint stable (#1593)`, async () => {

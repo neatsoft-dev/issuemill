@@ -1,5 +1,5 @@
 import type { JSX } from "preact"
-import { useEffect, useMemo } from "preact/hooks"
+import { useEffect, useLayoutEffect, useMemo } from "preact/hooks"
 import { useLocation, useSearch } from "wouter-preact"
 import { IconPencilSquare } from "@spy4x/preact-icons"
 import { UnsavedGuard } from "@spy4x/preact-ui/unsaved-guard"
@@ -108,7 +108,8 @@ function BlogEditorView(
   // unsaved: the create page's address change after a save, and the list after a delete. Anything
   // else goes through `context.navigate`, which asks first while edits are unsaved.
   const [, go] = useLocation()
-  useEffect(() => {
+  // Open the draft before the first paint so initialization cannot erase the first edit.
+  useLayoutEffect(() => {
     const open = state.editor.value
     // The create page just saved this post and moved to its address: it is open already.
     if (id !== undefined && open.id === id && open.post !== null) return
