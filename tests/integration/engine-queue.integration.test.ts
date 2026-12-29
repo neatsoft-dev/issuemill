@@ -384,7 +384,9 @@ Deno.test(`a running run on the item makes the PR a skipped row`, async () => {
   })
 })
 
-for (const source of [`session`, `prs`, `merge`, `queue`, `Refs`, `closes`, `PR`]) {
+for (
+  const source of [`session`, `child session`, `prs`, `merge`, `queue`, `Refs`, `closes`, `PR`]
+) {
   Deno.test(`#2292 a running run holds adoption through ${source} until it ends`, async () => {
     await withSchema(async (sql) => {
       await sweepDue(sql)
@@ -401,8 +403,10 @@ for (const source of [`session`, `prs`, `merge`, `queue`, `Refs`, `closes`, `PR`
         VALUES (${id}, 'lead', 3, 'opus', 'medium', '/', 600, 1, 1, ${NOW}, ${issue}, ${
         sql.json(result)
       })`
-      if (source === `session`) {
-        await sql`INSERT INTO engine_session_prs (session_id, url, at) VALUES (${id}, ${url}, ${NOW})`
+      if (source === `session` || source === `child session`) {
+        const session = source === `session` ? id : `${id}:worker`
+        await sql`INSERT INTO engine_session_prs (session_id, url, at)
+          VALUES (${session}, ${url}, ${NOW})`
       }
       if (source === `queue`) {
         await settledRow(sql, issue, { merges: [{ pr: GATE_PR, head: HEAD }] })
@@ -424,6 +428,21 @@ for (const source of [`session`, `prs`, `merge`, `queue`, `Refs`, `closes`, `PR`
       expect(await adoptions(sql)).toEqual([])
       await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = ${NOW} WHERE id = ${id}`
       await tick({ ...deps(sql, fake), now: () => minutesLater(10) })
+      expect(await adoptions(sql)).toHaveLength(1)
+    })
+  })
+}
+
+for (const source of [`an unrelated child session`, `no session link`]) {
+  Deno.test(`#2955 adoption proceeds with ${source}`, async () => {
+    await withSchema(async (sql) => {
+      await sweepDue(sql)
+      await run(sql, { issue: `acme/rostok#7` })
+      if (source === `an unrelated child session`) {
+        await sql`INSERT INTO engine_session_prs (session_id, url, at)
+          SELECT id || 'x:worker', 'https://github.com/acme/rostok/pull/5', ${NOW} FROM engine_runs`
+      }
+      await tick(deps(sql, gatePassed(github())))
       expect(await adoptions(sql)).toHaveLength(1)
     })
   })
