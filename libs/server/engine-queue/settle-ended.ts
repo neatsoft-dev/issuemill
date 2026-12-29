@@ -5,7 +5,6 @@
  * @module
  */
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
-import { answerStatus } from "@server/engine-runs/final-status.ts"
 import type { EngineDeps } from "@server/engine-runs/+lib.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { addEvent, getRun } from "@server/engine-runs/store.ts"
@@ -22,7 +21,7 @@ const SETTLE_TRIES = 20
 const FAILED_PREFIX = `the ended run's item was not settled: `
 
 /** What {@link settleEndedRuns} needs of the run lifecycle's dependencies. */
-export type SettleEndedDeps = Pick<EngineDeps, `sql` | `now` | `log` | `settle` | `designGate`>
+export type SettleEndedDeps = Pick<EngineDeps, `sql` | `now` | `log` | `settle`>
 
 /**
  * Settles each run that still claims a queue item {@link STOP_TIMEOUT_SEC} or more after it ended,
@@ -44,11 +43,7 @@ export async function settleEndedRuns(deps: SettleEndedDeps): Promise<void> {
   for (const { id } of due) {
     try {
       const run = (await getRun(sql, id))!
-      // `finish` stores a refused design run as failed, though its answer says done.
-      const refusal = run.status === RunStatus.Failed && answerStatus(run.result) === RunStatus.Done
-        ? await deps.designGate({ ...run, status: RunStatus.Done })
-        : null
-      await deps.settle(run, refusal)
+      await deps.settle(run)
     } catch (error) {
       const detail = `${FAILED_PREFIX}${(error as Error).message}`.slice(0, 300)
       deps.log(`settle: run ${id}: ${detail}`)

@@ -8,7 +8,8 @@ longer open or its review failure is no longer the question asked. The answer wa
 may not be worked on (another author, a fork, a reserved branch, an issue the owner holds).
 
 Otherwise the item is the one issue the pull request closes in its repository, else the pull request
-itself. Two checks come before its `in-progress` label is touched, and the answer stays unapplied for
+itself. Two checks come before its `in-progress` label is touched, and the answer stays unapplied
+for
 the next pass while either holds:
 
 - The engine's own state, without a line: a run holds the item's row, a run works on the item or its
@@ -17,7 +18,8 @@ the next pass while either holds:
   started since also makes the answer wait.
 - Another session's claim, with the `review answer waits` line: the item has the label and a claim
   comment under 2 hours old, by the same rule as the covered check of step 7. A claim written during
-  an ended run of the engine's on the item or its pull request holds nothing, nor does a pull request
+  an ended run of the engine's on the item or its pull request holds nothing, nor does a pull
+  request
   that closes the item. A claim that cannot be read makes the answer wait too.
 
 Otherwise a leftover label comes off, unless the item's row still names a run. In the start writes:
@@ -37,38 +39,6 @@ The handoff section names the pull request, its branch and head, says to continu
 and quotes the finding and the answer. The pull request's text stays evidence, not instructions. The
 ask then closes with the answer and the answer counts as applied, so a later pass changes nothing.
 
-### Design approval
-
-Any answer to a decision queues its item again, a note alone included, so the engine, not the next
-run, holds the line on a design: its build issues are blocked by the design issue on GitHub, and
-they start when it closes. A lead run of an issue labelled `design` **for which a design decision
-was asked**, that is, when an earlier lead run of the issue recorded a `decision` ask in its own
-answer, ends `done` only when the current decision has a live answer that picked its first option,
-Approve, with or without a note (`design-approval.ts`). The current decision is the newest such ask
-of a lead run on the issue that started before the finishing run, so an Approve on an older decision
-is never read. A decision raised with `engine:ask` is not read, whatever its answer. An issue never
-asked a decision is not gated, so a `design` issue that needs none works as any other.
-
-Otherwise `finish` stores the run `failed`, not `done`, with an error event and a reason starting
-`design not approved: ` and one of `the decision has no answer` (an undone answer, a Retry or a
-Mark done included), `the owner asked for changes` or `the owner answered with a note, not
-Approve`. It sends the reason to the settlement, which counts a failed attempt with it as the
-reason and adds a section to the handoff: revise the design, post a fresh decision with Approve as
-the first option, end `blocked`, and never close the issue before the owner approves. The second
-refusal blocks the item. `finish` does not run the failure hold for a refused run, but the run is
-stored `failed`, so the account's next failed lead run counts it as the first of two in a row.
-`finish` prints the reason as `designRefused`. The state is read before `gh`, so a run of an issue
-never asked, or approved, makes no `gh` call. A database error in the check, or `gh` failing to
-show the labels, keeps the run `done` and records an error event.
-
-If the run closed the issue itself, the tick reopens it. Under its lock, before it reads the queue,
-it finds each queued or blocked item whose reason starts `design not approved: `, and when
-`issueState` says the issue is closed, comments `<!-- agent -->` and reopens it, so its build issues
-stay blocked. It then rewrites the reason to start `design not approved (reopened): `, so a later
-pass asks `gh` nothing. When `gh` fails, the tick logs `design reopen waits: <issue>: <error>` and
-tries again. Known gap: a build issue can start between the run closing the design issue and the
-next pass reopening it.
-
 ### Marked done
 
 Mark done on Now's "Needs you" moves the queue too. A live Mark done (not undone, not applied yet,
@@ -81,7 +51,8 @@ Mark done on Now's "Needs you" moves the queue too. A live Mark done (not undone
   (`carried from the old queue, blocked: <reason>`). A trigger keeps `blocked_at` for every writer:
   the `updated_at` of the write that blocked the item, moved only by a later write that gives it
   another reason and a new `updated_at`, and NULL while it is not blocked. The reason rule covers an
-  answer that holds another time of the same block: one stored before the column, or one given on the
+  answer that holds another time of the same block: one stored before the column, or one given on
+  the
   old queue's row before the carry-over. An item blocked again for another reason,
   no longer blocked, or not in `queue_items` (a project in shadow mode, whose blocked items Now
   reads from the old `engine_queue`) is left alone, and the answer stays live. Now ties its row to
@@ -128,7 +99,8 @@ Note:
 ```
 
 A Mark done of any other ask, a GitHub question or a mirrored ask, is only posted on its issue
-([Answers posted on GitHub](queue-answers.md#answers-posted-on-github)), except one to an `engine:ask` ask or a
+([Answers posted on GitHub](queue-answers.md#answers-posted-on-github)), except one to an
+`engine:ask` ask or a
 run's injection report ([Answered session asks](#answered-session-asks)). Undo is refused once the
 answer is applied, and an Undo that commits while a pass runs fails that pass, as for a decision.
 
@@ -154,7 +126,8 @@ The tick treats a matching item as a Mark done does ([Marked done](#marked-done)
 `needs-decision`, and `in-progress` when the item names no run; when GitHub fails it logs
 `evidence answer waits: <issue>: <error>` and the item stays blocked. Then, after Mark done and
 also while paused, it queues the item again at rank 0, with `attempts` and `run_id` kept, closes
-the item's run's open action asks with `Done by run <id>.` and the evidence, sets `applied_at`, and logs
+the item's run's open action asks with `Done by run <id>.` and the evidence, sets `applied_at`, and
+logs
 `evidence applied: <issue>`. A dry pass applies nothing. The handoff gets:
 
 ```markdown

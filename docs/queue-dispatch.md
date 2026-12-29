@@ -133,7 +133,7 @@ nothing to GitHub: <method>` instead. It takes no tick lock, so it prints the pl
 tick runs; beside that pass it waits for a row the pass's start writes hold, and fails with a
 serialization error if they commit a change to it, while the real pass only waits for its
 rollback. It skips the steps that run before the start writes (the "Waiting on you" read, the gate
-sweep, the owner's answers and notes, the reopened designs) and the pin bump, so what those would
+sweep and the owner's answers and notes) and the pin bump, so what those would
 add shows only on the next real pass.
 
 ### Accounts

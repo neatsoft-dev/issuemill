@@ -81,7 +81,6 @@ export const GITHUB_WRITES = [
   `closePull`,
   `rerunFailed`,
   `closeIssue`,
-  `reopenIssue`,
   `createIssue`,
   `removeLabel`,
   `linkBlockedBy`,

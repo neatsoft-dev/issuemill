@@ -9,7 +9,7 @@
  *   `engine-overview/runs.ts`, `engine-run/read-run.ts`, `engine-waiting/waiting.ts`.
  * - In `engine-report/`: `cli.ts`, `groups.ts`, `read.ts`, `summary.ts`.
  * - In `engine-queue/`: `apply-plan.ts`, `close-out.ts`,
- *   `codex-hold-recheck.ts`, `design-approval.ts`, `mirror.ts`, `own-settings.ts`, `recovery.ts`,
+ *   `codex-hold-recheck.ts`, `mirror.ts`, `own-settings.ts`, `recovery.ts`,
  *   `rescue.ts`, `review-answers.ts`, `scratch-tree.ts`, `settle-ended.ts`, `settle.ts`,
  *   `standings.ts`, `standstill.ts`, `starter.ts`, `store.ts`, `unfinished.ts`, `usage-reader.ts`,
  *   `waits.ts`.

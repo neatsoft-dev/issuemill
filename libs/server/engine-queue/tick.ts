@@ -26,7 +26,6 @@ import {
   readyAnswers,
 } from "./answered.ts"
 import { applyReviewAnswers, readyReviewAnswers, type ReviewAnswer } from "./review-answers.ts"
-import { reopenRefused } from "./design-approval.ts"
 import {
   anyIssueClosed,
   BLOCKER_STATES_MAX,
@@ -454,7 +453,7 @@ class DryPass extends Error {
  * start writes roll back once the start reads have seen them and it skips the save step, so no
  * decision, queue row or claim stays, and no change notice is sent. It skips the steps before the
  * start writes, which write on their own or on GitHub (the "Waiting on you" read, the gate sweep,
- * the owner's answers and notes, the `needs-decision` removal, the reopened designs), and runs no
+ * the owner's answers and notes and the `needs-decision` removal), and runs no
  * pin bump, so a pending answer or a newly gate-passed PR shows only on the next real pass.
  * `deps.github` must refuse writes (`readOnlyGitHub`): a write the pass would make throws, and the
  * dry pass with it. It takes no tick lock, so it runs while a real tick holds it. Its start is one
@@ -621,8 +620,6 @@ async function onePass(
     : await readyReviewAnswers(deps.sql, deps.github, now)
   lines.push(...reviews.lines)
   const run = async (): Promise<TickResult> => {
-    // Before any row is read, as it rewrites reasons without a new `updated_at`.
-    if (!dry) lines.push(...await reopenRefused(deps.sql, deps.github))
     const start = await startPass(deps.sql, now, answers.ready, swept.found, dry, reviews.ready)
     const { live, inputs, records, streaks, rows, versions, carry } = start
     lines.push(...start.lines)

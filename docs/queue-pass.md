@@ -46,17 +46,15 @@ The rest runs under the tick's lock, a Postgres session lock; another tick runni
 makes this one answer `another tick runs` and write nothing. The lock is a session's, not a
 transaction's, so the pass holds no transaction while it reads GitHub, Woodpecker, JSR or the load:
 
-1. **Reopened designs.** A refused design whose issue was closed is reopened
-   ([below](queue-review.md#design-approval)).
-2. **Start writes**, one short transaction: expired claims are queued again and the owner's answers
+1. **Start writes**, one short transaction: expired claims are queued again and the owner's answers
    and recorded evidence are applied. They stay when the pass fails later, so an answer is applied
    once and never lost with the pass.
    [Answered review questions](queue-review.md#answered-review-questions) are
    applied here too.
-3. **Start reads**, one read-only `REPEATABLE READ` transaction, so everything the pass decides on
+2. **Start reads**, one read-only `REPEATABLE READ` transaction, so everything the pass decides on
    comes from one moment, and a mirror pass is seen whole or not at all.
-4. **GitHub, CI and the load** are read and the pass decides, all in memory.
-5. **The save step**, one short `READ COMMITTED` transaction. When it fails, or a stop comes before
+3. **GitHub, CI and the load** are read and the pass decides, all in memory.
+4. **The save step**, one short `READ COMMITTED` transaction. When it fails, or a stop comes before
    it, none of the pass's decisions stay, and the next pass makes them again.
 
 If the lock's session dies mid-pass, a second tick could overlap; the version checks below still
@@ -69,15 +67,11 @@ process wrote it, keeps everything else it decided, and the next pass reads the 
 write of a queue row in the save step checks the row's version, its `updated_at`: it writes the row
 only when that is still what the pass read, or the pass's own start time, which every earlier write
 of the same pass stamps. Every writer of a queue row moves its `updated_at`, the alias rename and
-the rescue's lease extension included, so the check sees each change, with two exceptions. The
-reason a reopened design gets (`reopenRefused`, `design-approval.ts`) keeps `updated_at`, so that a
-blocked row keeps its `blocked_at`, the key the owner's answer joins on
-([Marked done](queue-review.md#marked-done)); it runs under the lock
-and before the pass reads a row, so no pass
-overlaps it. The skip reasons of the save step keep
-it too, and are checked the same way: a row changed during the pass keeps its last reason, and every
-other row gets its new one. The pass never inserts again a row another process deleted, and an item
-new to the pass loses to a row another process made for the same issue. The pass changes a carried
+the rescue's lease extension included, so the check sees each change. Only the skip reasons of
+the save step keep `updated_at`. They are checked the same way. A row changed during the pass
+keeps its last reason. Every other row gets its new one. The pass never inserts again a row another
+process deleted, and an item new to the pass loses to a row another process made for the same issue.
+The pass changes a carried
 row and a landing (after a merge, a release or a watch) in memory, decides on them, and writes them
 in the save step, which writes, in this order: the gate and red main records, the
 repository ids, the carried holds, the alias moves, the landed merges with their releases, the

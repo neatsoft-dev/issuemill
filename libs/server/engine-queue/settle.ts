@@ -159,12 +159,6 @@ const SKIPPED_ENDS: readonly RunStatus[] = [
   RunStatus.Limited,
 ]
 
-/** What the next run reads after a run ended `done` on a design the owner has not approved. */
-const REFUSED_SECTION =
-  `The owner has not approved this design, so the engine refused your done. Revise the design, ` +
-  `post a fresh decision with Approve as the first option, end blocked, and never close the ` +
-  `issue before the owner approves.`
-
 /** The ends that count a failed attempt. */
 const FAILED_ENDS: readonly RunStatus[] = [
   RunStatus.Failed,
@@ -203,13 +197,11 @@ const NOTHING: Rescued = { lines: [], unpushed: [] }
 
 /**
  * The row `run`'s end leaves on `item`, or `null` for a run that has not ended. `issueOpen` is what
- * GitHub says of a `done` run's issue, `true` when it could not say. A `refusal` is why `finish`
- * stored a `done` run failed (`design-approval.ts`): it is the reason of that failed attempt, and
- * the handoff tells the next run what to do.
+ * GitHub says of a `done` run's issue, `true` when it could not say.
  *
  * `rescued` is what the rescue of the run's unpushed work said (`rescue.ts`). Its lines are added
  * after the handoff of every end that keeps one. With commits left unpushed, a row queued with no
- * waits starts its reason with them, except a usage-limit or design refusal, whose reason is matched
+ * waits starts its reason with them, except a usage-limit refusal, whose reason is matched
  * exactly elsewhere. A waiting run that names no wait ({@link namesNoWait}) and whose issue holds
  * no future start date (`startHeld`) is then a failed attempt, so a refused push cannot start runs
  * for ever. For the same reason a parked or stopped run is a failed attempt when the run before it
@@ -222,7 +214,6 @@ export function settlement(
   item: ClaimedItem,
   issueOpen: boolean,
   rescued: Rescued = NOTHING,
-  refusal: string | null = null,
   startHeld = false,
 ): Settlement | null {
   const answer = readRunResult(run.result) ?? {}
@@ -315,7 +306,6 @@ export function settlement(
     case RunStatus.Timeout:
     case RunStatus.Budget:
     case RunStatus.Turns:
-      if (refusal) return failed(refusal, handoffWith(kept, REFUSED_SECTION), false)
       // Recovery retries a bare `no answer` once (`recovery.ts`), so Needs you leaves it out
       // (`waiting.ts`). Past that retry the reason differs, and the owner sees the item.
       return failed(
@@ -401,9 +391,6 @@ export interface SettleDeps {
  * A park's `watch` entry with no `after` is not stored; the call that settles the item records each
  * one, in the same transaction, as a note on the run, which the run's page shows.
  *
- * A run that ended failed with a `refusal` (a done design run the owner has not approved) is a
- * failed attempt with that reason.
- *
  * A planning run holds no item: its answer orders its repository's queue instead (`apply-plan.ts`).
  */
 export async function settleRun(
@@ -412,7 +399,6 @@ export async function settleRun(
     Run,
     `id` | `name` | `mode` | `status` | `result` | `cwd` | `startedAt` | `costMicros`
   >,
-  refusal: string | null = null,
 ): Promise<void> {
   if (run.mode === RunMode.Plan) return await applyPlan(deps, run)
   const { sql } = deps
@@ -467,7 +453,7 @@ export async function settleRun(
     const view = await deps.github.viewIssue(item.issue).catch(() => null)
     startHeld = !view || startDateHold(view.body, deps.now()) !== null
   }
-  const row = settlement(run, item, open, rescued, refusal, startHeld)
+  const row = settlement(run, item, open, rescued, startHeld)
   if (!row) return
   // The pending clock starts at the park: a watch still running 3 hours later stops (`wakes.ts`).
   const pendingSince = deps.now().toISOString()

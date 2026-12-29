@@ -49,7 +49,6 @@ export {
   deployMarkerPath,
   deployRefusalAt,
 } from "./deploy-marker.ts"
-export { designGate, readDesignState, reopenRefused } from "./design-approval.ts"
 export {
   dispatch,
   type DispatcherDeps,

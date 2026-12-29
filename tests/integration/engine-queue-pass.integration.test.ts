@@ -43,7 +43,6 @@ import {
  */
 
 const minutesLater = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000)
-const REFUSED = `design not approved: the decision has no answer`
 
 Deno.test(`green waits update only the originating tick after a later tick starts`, async () => {
   await withSchema(async (sql) => {
@@ -160,31 +159,18 @@ for (const role of [`focus`, `intermediate`]) {
   })
 }
 
-/** Shop live with a queued item, and one whose closed design issue the tick must reopen. */
-async function refusedDesign(sql: postgres.Sql): Promise<FakeGh> {
+/** Shop live with a queued item. */
+async function queuedShop(sql: postgres.Sql): Promise<FakeGh> {
   await liveShop(sql, 5)
   await ownUsage(sql)
   await settledRow(sql, `${SHOP}#1`, {})
-  await settledRow(sql, `${SHOP}#2`, {})
-  await sql`UPDATE queue_items SET reason = ${REFUSED} WHERE issue = ${`${SHOP}#2`}`
-  const fake = github(P1(1), P1(2))
-  closeDesign(fake)
-  return fake
+  return github(P1(1))
 }
-
-const closeDesign = (fake: FakeGh) =>
-  fake.restIssues.set(`${SHOP}#2`, {
-    number: 2,
-    state: `closed`,
-    repository_url: `https://api.github.com/repos/${SHOP}`,
-  })
 
 /** The sessions that hold the tick's lock. Another `tick` proves less: its session may hold it. */
 const lockHolders = (sql: postgres.Sql) =>
   sql`SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted
     AND objid::int8 = hashtext('engine-queue-tick:' || current_schema())::int8 & 4294967295`
-
-const reopens = (fake: FakeGh) => fake.calls.filter((call) => call.includes(`reopen`)).length
 
 /** Each way a pass goes: its name, what sets it up and what runs it. */
 const PASSES: [string, (sql: postgres.Sql) => Promise<unknown>, typeof tick][] = [
@@ -193,6 +179,8 @@ const PASSES: [string, (sql: postgres.Sql) => Promise<unknown>, typeof tick][] =
   [
     `ceiling-stopped`,
     async (sql) => {
+      // A due gate sweep reads GitHub even when no lead can start.
+      await sql`DELETE FROM gate_sweep`
       await run(sql, { issue: `${SHOP}#3` })
       await ownCeiling(sql, 1)
     },
@@ -205,7 +193,7 @@ for (const [name, setUp, run] of PASSES) {
   // The fixture fails a test that read GitHub, CI or the load inside a transaction.
   Deno.test(`a ${name} pass reads GitHub outside every transaction`, async () => {
     await withSchema(async (sql) => {
-      const fake = await refusedDesign(sql)
+      const fake = await queuedShop(sql)
       await setUp(sql)
       expect(await run(deps(sql, fake, signals(), published))).not.toBeNull()
       expect(fake.calls.length).toBeGreaterThan(0)
@@ -216,21 +204,18 @@ for (const [name, setUp, run] of PASSES) {
   })
 }
 
-Deno.test(`a tick started while a pass reads GitHub answers null and reopens nothing`, async () => {
+Deno.test(`a concurrent tick returns null without calling GitHub`, async () => {
   await withSchema(async (sql) => {
-    const fake = await refusedDesign(sql)
+    const fake = await queuedShop(sql)
     const pass = deps(sql, fake)
     const listIssues = pass.github.listIssues
     let during: unknown = `not run`
     pass.github.listIssues = async (repo) => {
       if (during === `not run`) {
         during = null
-        // Refused and closed again, so a second tick that got this far would reopen it.
-        closeDesign(fake)
-        await sql`UPDATE queue_items SET reason = ${REFUSED} WHERE issue = ${`${SHOP}#2`}`
-        const before = reopens(fake)
+        const before = fake.calls.length
         const holders = await lockHolders(sql)
-        during = [await tick(deps(sql, fake)), reopens(fake) - before, holders.length]
+        during = [await tick(deps(sql, fake)), fake.calls.length - before, holders.length]
       }
       return await listIssues(repo)
     }

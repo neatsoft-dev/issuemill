@@ -30,7 +30,6 @@ import {
   type SecretScan,
 } from "../../libs/server/engine-pushes/+lib.ts"
 import {
-  designGate,
   ghCli,
   type RescueDeps,
   rescueRun,
@@ -392,7 +391,7 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     push,
     // Standard error, so the one JSON line on standard output stays the outcome.
     log: (line) => console.error(line),
-    settle: (run, refusal) =>
+    settle: (run) =>
       settleRun(
         {
           sql,
@@ -402,9 +401,7 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
           ...(home ? { rescue: hostRescue({ ...rescue, home }, env, shuttingDown) } : {}),
         },
         run,
-        refusal,
       ),
-    designGate: designGate({ sql, github: ghCli(exec) }),
     shuttingDown,
     bootedAt: () => hostBootTime(),
     binDir: `${ROOT}/infra/bin`,

@@ -15,7 +15,6 @@
  * - {@link GitHub.closeIssue}: a narrowed issue after a separate comment (`narrowed.ts`), or a
  *   close with a comment for work already landed (`merge-green.ts`) or a live red main that
  *   recovered (`live-red-main.ts`);
- * - {@link GitHub.reopenIssue}: a design closed before the owner approved it (`design-approval.ts`);
  * - {@link GitHub.createIssue}: the fix issue of a live red main, an owner's note filed as an
  *   issue (`owner-notes.ts`), an app's Seed sync (`seed-sync.ts`) and library upgrade
  *   (`library-upgrade.ts`), and the faults the nightly docs job noticed;
@@ -1408,8 +1407,6 @@ export interface GitHub {
   stepIssues(ref: string): Promise<StepHit[]>
   /** Closes `ref` as completed, commenting only when given a body. Throws when `gh` fails. */
   closeIssue(ref: string, body?: string): Promise<void>
-  /** Reopens the issue `ref` with the comment `body`; throws when `gh` fails. */
-  reopenIssue(ref: string, body: string): Promise<void>
   /**
    * The newest open issue of `repo` that `author` opened and whose title starts with `prefix`, as
    * `owner/repo#n`, or `null`; GitHub's title search is only a filter. Searches under the
@@ -2434,10 +2431,6 @@ export function ghCli(
       const args = [`issue`, `close`, n, `-R`, repo, `--reason`, `completed`]
       if (body !== undefined) args.push(`--comment`, body)
       return write(args)
-    },
-    reopenIssue(ref, body) {
-      const [repo, n] = parts(ref)
-      return write([`issue`, `reopen`, n, `-R`, repo, `--comment`, body])
     },
     async openIssueByTitle(repo, prefix, author) {
       const [checked] = parts(`${repo}#1`)

@@ -61,7 +61,6 @@ and a run settled late never reads a run that started after it.
 | `stopped`                                        | queued                | `stopped`                                      | H or stored       |
 | `limited`                                        | queued, no attempt    | `refused by its provider (usage limit or sign-in), no attempt spent` | H or stored |
 | `failed`, `timeout`, `budget`, `turns`           | failed attempt        | `<status>: <S or no answer>`; with no S from the third attempt on, `<status>: <n> runs failed, the last with no answer` | H or stored; with no S and no H, plus a line to inspect the run's events |
-| `done` on a design the owner has not approved, stored `failed` ([Design approval](queue-review.md#design-approval)) | failed attempt | `design not approved: <why>` | H or stored, plus the section that tells the next run to revise the design |
 
 Every end that leaves the issue open (all of them but a `done` run on a closed issue) has its
 unpushed work rescued (`rescue.ts`, ported from the old engine), so the next run does not build it
@@ -104,9 +103,8 @@ only a lead run's variables, never the database login or an engine token; `gh` a
 A worktree's commits stay unpushed when the push is refused or misses the deadline, when the pull
 request check fails, or when another run's log cannot be read. They also stay unpushed when the
 list above keeps the branch back for a handed-over commit. A row that then ends queued with no
-`waits_on` starts its reason with `unpushed commits in <paths>: `. A usage-limit refusal and a
-[design refusal](queue-review.md#design-approval) keep their exact
-reasons. A `waiting` run that names nothing and
+`waits_on` starts its reason with `unpushed commits in <paths>: `. A usage-limit refusal keeps
+its exact reason. A `waiting` run that names nothing and
 nobody (no `waits_on` entry, no `needs_owner`, no `decision`) and whose issue holds no future
 start date is then a failed attempt, so a push refused every time cannot start runs for ever: the
 second one blocks the item. An issue that cannot be read keeps waiting, and so does every other

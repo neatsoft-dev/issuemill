@@ -22,7 +22,6 @@ export function fakeEngineDeps(sql: postgres.Sql, over: Partial<EngineDeps> = {}
     },
     binDir: `/repo/infra/bin`,
     bootedAt: () => Promise.resolve(null),
-    designGate: () => Promise.resolve(null),
     docker: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
     engineEnv: {},
     env: { get: () => undefined },

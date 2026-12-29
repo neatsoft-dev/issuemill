@@ -50,34 +50,6 @@ Deno.test(`a done run whose issue is closed makes the item done and clears its h
   })
 })
 
-const REFUSAL = `design not approved: the decision has no answer`
-
-Deno.test(`a refused done run is a failed attempt with the refusal as its reason and a section`, () => {
-  const row = settlement(
-    { status: RunStatus.Failed, result: ANSWER },
-    claimed(),
-    true,
-    undefined,
-    REFUSAL,
-  )
-  expect(row).toMatchObject({ status: QueueStatus.Queued, reason: REFUSAL, attempts: 1 })
-  expect(row?.handoff).toMatch(/^H\n\n/)
-  expect(row?.handoff).toContain(`Approve as the first option`)
-  expect(row?.handoff).toContain(`never close`)
-})
-
-Deno.test(`a second refused done run blocks the item`, () => {
-  const item = claimed({ attempts: 1 })
-  const row = settlement(
-    { status: RunStatus.Failed, result: ANSWER },
-    item,
-    true,
-    undefined,
-    REFUSAL,
-  )
-  expect(row).toMatchObject({ status: QueueStatus.Blocked, reason: REFUSAL, attempts: 2 })
-})
-
 Deno.test(`a first done run on an open issue queues the item with no attempt counted`, () => {
   expect(settle(RunStatus.Done, ANSWER)).toMatchObject({
     status: QueueStatus.Queued,
@@ -457,7 +429,7 @@ const left = (
   result: Record<string, unknown> | null,
   item = claimed(),
   startHeld = false,
-) => settlement({ status, result }, item, true, LEFT, null, startHeld)
+) => settlement({ status, result }, item, true, LEFT, startHeld)
 
 const after = (handoff: string) => `${handoff}\n\n${SECTION.join(`\n`)}`
 
@@ -590,19 +562,6 @@ Deno.test(`a failed run with a report and unpushed commits names them and gains 
       attempts: 1,
     })
   }
-})
-
-Deno.test(`a design refusal keeps its exact reason, its section, then the lines`, () => {
-  const row = settlement(
-    { status: RunStatus.Failed, result: ANSWER },
-    claimed(),
-    true,
-    LEFT,
-    REFUSAL,
-  )
-  expect(row?.reason).toBe(REFUSAL)
-  expect(row?.handoff).toMatch(/^H\n\nThe owner has not approved/)
-  expect(row?.handoff?.endsWith(`\n\n${SECTION.join(`\n`)}`)).toBe(true)
 })
 
 Deno.test(`a done item on a closed issue gains no handoff from a rescue`, () => {
