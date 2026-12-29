@@ -259,11 +259,11 @@ export const QUEUE_VIDEO = {
   width: 1280,
   height: 800,
   /** The length, rounded to whole seconds. */
-  seconds: 49,
+  seconds: 44,
   /** The MP4's size. */
-  mp4Size: `1.3 MB`,
+  mp4Size: `1.1 MB`,
   /** When the recording was published, with its timezone, for the JSON-LD and the sitemap. */
-  uploadDate: `2026-12-10T10:33:00+07:00`,
+  uploadDate: `2026-12-29T13:03:00+07:00`,
   /** What the clip shows, the player's name: a key. */
   title: `HiwQueue.videoTitle`,
   /** What the video shows, one sentence per shot, for a reader who cannot watch it: keys. */

@@ -873,16 +873,15 @@ export default {
   "HiwQueue.exampleTitle": "From real use",
   "HiwQueue.example1":
     "From {from} to {to}, the queue fed {runs} runs across {projects} of my projects, and {merged} pull requests were merged.",
-  "HiwQueue.videoTitle": "How the queue picks the next issue, and how you change the order",
+  "HiwQueue.videoTitle": "How the queue picks the next issue and how projects share run time",
   "HiwQueue.video1": "A title card: “{site}. How it works: code picks the next issue.”",
   "HiwQueue.video2":
-    "The Priorities page lists the projects in the order you want them done: shop, ringmaster, seed, ts-libs and preact-components. A “Focus today” switch beside each one puts that project first until midnight.",
+    "Priorities shows each project’s weight. The weight for issuemill is 3 and the weight for seed is 2.",
   "HiwQueue.video3":
     "The seed project's page lists its queue, and each issue says why it sits there. A bug labelled critical, “Password reset link expires at once”, goes first. Then “Invite teammates by link”, part of the milestone Teams. Then “Export notes as Markdown”, from the backlog.",
   "HiwQueue.video4":
-    "Back on Priorities, seed moves up to the top of the list and the order is saved. The page says seed gets the next free run.",
-  "HiwQueue.video5":
-    "On Now, the next run starts on seed's critical bug. The order is a rule you can read and change, never a guess.",
+    "Back on Priorities, two clicks on the plus button raise seed’s weight from 2 to 4. Clicking Save gives seed a larger share of run time.",
+  "HiwQueue.video5": "On Now, the next run starts on seed’s critical bug.",
   "HiwQueue.video6": "An end card: “antonshubin.com”.",
   "HiwReviewer.title": "AI code review before merge: how {site} gates it",
   "HiwReviewer.description":

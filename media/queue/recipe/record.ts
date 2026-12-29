@@ -147,6 +147,10 @@ async function recordFlow({ take, page, start, stage, poster }: Shoot<Stage>): P
 
     // 3. Raise seed’s weight from 2 to 4 and save.
     await open(page, `/priorities`, PRIORITY_ROW)
+    // Leave the bottom 64 CSS pixels for captions so the confirmation stays readable.
+    await page.locator(`[data-e2e=toasts]`).evaluate((el) =>
+      (el as HTMLElement).style.setProperty(`translate`, `0 -64px`)
+    )
     await take.begin(screen)
     await say(take, `Give ${PROJECT} a larger share by raising its weight`)
     const projectRow = page.locator(PRIORITY_ROW).filter({
@@ -162,7 +166,6 @@ async function recordFlow({ take, page, start, stage, poster }: Shoot<Stage>): P
     await clickLike(page, p, page.locator(SAVE))
     await shows(take, page, TOAST, `Priorities saved.`)
     await pause(1800)
-    // The toast reaches into the caption band: read, then closed by its ×.
     const toast = page.locator(TOAST)
     await clickLike(page, p, toast.getByRole(`button`, { name: `Dismiss` }), { scroll: false })
     await take.within(ANSWER_S, () => toast.waitFor({ state: `hidden` }))

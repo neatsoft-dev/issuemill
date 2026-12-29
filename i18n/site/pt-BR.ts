@@ -901,17 +901,17 @@ export default {
   "HiwQueue.exampleTitle": "No uso real",
   "HiwQueue.example1":
     "De {from} a {to}, a fila iniciou {runs} execuções em {projects} dos meus projetos, e {merged} pull requests foram mesclados.",
-  "HiwQueue.videoTitle": "Como a fila escolhe a próxima tarefa, e como você muda a ordem",
+  "HiwQueue.videoTitle":
+    "Como a fila escolhe a próxima tarefa e como os projetos dividem o tempo de execução",
   "HiwQueue.video1":
     "Um cartão de título: “{site}. Como funciona: o código escolhe a próxima tarefa.”",
   "HiwQueue.video2":
-    "A página Prioridades lista os projetos na ordem em que você quer vê-los feitos: shop, ringmaster, seed, ts-libs e preact-components. Um botão “Foco de hoje” ao lado de cada um coloca esse projeto em primeiro até a meia-noite.",
+    "A página Prioridades mostra o peso de cada projeto. O issuemill tem peso 3 e o seed tem peso 2.",
   "HiwQueue.video3":
     "A página do projeto seed lista a fila dele, e cada tarefa diz por que está ali. Um bug marcado como crítico, “Password reset link expires at once”, vem primeiro. Depois “Invite teammates by link”, do milestone Teams. Depois “Export notes as Markdown”, do backlog.",
   "HiwQueue.video4":
-    "De volta a Prioridades, seed sobe para o topo da lista e a ordem é salva. A página diz que seed recebe a próxima execução livre.",
-  "HiwQueue.video5":
-    "Em Agora, a próxima execução começa no bug crítico de seed. A ordem é uma regra que você pode ler e mudar, nunca um palpite.",
+    "De volta à página Prioridades, dois cliques no botão “+” aumentam o peso do seed de 2 para 4. Quando você clica em “Salvar”, o seed ganha uma parcela maior do tempo de execução.",
+  "HiwQueue.video5": "Na página Agora, a próxima execução começa pelo bug crítico do seed.",
   "HiwQueue.video6": "Um cartão final: “antonshubin.com”.",
   "HiwReviewer.title": "Revisão de código com IA antes do merge: como o {site} controla",
   "HiwReviewer.description":
