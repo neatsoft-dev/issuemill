@@ -22,7 +22,11 @@ export const FAILED_ENDS: readonly RunStatus[] = [
 ]
 
 /** The ends that cost no attempt, so the streak skips them. */
-const SKIPPED_ENDS: readonly RunStatus[] = [RunStatus.Running, RunStatus.Stopped, RunStatus.Limited]
+export const SKIPPED_ENDS: readonly RunStatus[] = [
+  RunStatus.Running,
+  RunStatus.Stopped,
+  RunStatus.Limited,
+]
 
 /** The first wait after two failed lead runs, in milliseconds. */
 export const FIRST_WAIT_MS = 15 * 60_000

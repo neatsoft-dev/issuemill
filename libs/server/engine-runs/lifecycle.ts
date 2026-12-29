@@ -7,31 +7,23 @@
  * @module
  */
 import postgres from "postgres"
-import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { type Pusher, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
+import { type Pusher, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 import { answerLink } from "@server/engine-asks/+lib.ts"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
-import { DENIALS_MAX, deniedLesson, recordDenials } from "@server/engine-lessons/lessons.ts"
-import { readDenialReasons } from "./denial-reasons.ts"
-import { recordRunAsks } from "./asks.ts"
+import { pushRunAsks } from "./asks.ts"
+import { closeWithSteps, ClosingStep, doClosingStep } from "./closing.ts"
 import type { AccountFilesPort, SignInReading } from "./account-token.ts"
 import { type Agent, agentOf, type AgentPaths, offeredAccounts } from "./agent.ts"
 import { agyPath } from "./agy.ts"
 import { rememberLeadRefusals } from "./codex-refusal.ts"
 import { saveUsage } from "./usage.ts"
 import { deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
-import { holdOnTwoFailures } from "./failure-pause.ts"
 import { freezeMeter } from "./freeze-meter.ts"
 import { answerStatus, finalStatus } from "./final-status.ts"
-import {
-  holdAccount,
-  type LimitRefusal,
-  readRunRefusal,
-  readSpentAccounts,
-} from "./limit-refusal.ts"
+import { readRunRefusal, readSpentAccounts } from "./limit-refusal.ts"
 import type { RunFilesPort } from "./files.ts"
 import { failedText, removeLeftovers } from "./leftovers.ts"
 import { githubText } from "./github-text.ts"
@@ -40,7 +32,7 @@ import { PROMPT_MAX_BYTES } from "./flags.ts"
 import { callMicros } from "./cost.ts"
 import { ingest } from "./ingest.ts"
 import type { StreamState } from "./stream.ts"
-import { answerPushes, warnOver } from "./pushes.ts"
+import { warnOver } from "./pushes.ts"
 import {
   DEFAULT_ACCOUNT,
   failureHold,
@@ -887,40 +879,6 @@ export async function stopCheck(
   flag.written = true
 }
 
-/**
- * Holds the account of `run`, which its provider refused at its usage limit, and answers the words
- * the End event gets for it. A failed write is logged and holds nothing: the run stays limited.
- * A sign-in refusal whose hold was written also pushes a notice naming the account (held back
- * after the first of an engine day) and adds its outcome to `pushes`.
- */
-async function holdLimited(
-  deps: EngineDeps,
-  run: Run,
-  refusal: LimitRefusal,
-  pushes: PushOutcome[],
-): Promise<string> {
-  const account = run.account ?? DEFAULT_ACCOUNT
-  try {
-    const until = await holdAccount(deps.sql, account, refusal, run.id, deps.now())
-    if (!until) return `${account} not held: the reset it named has passed, `
-    if (refusal.signIn) {
-      pushes.push(
-        await deps.push({
-          kind: PushKind.Notice,
-          title: `${account} needs a sign-in`,
-          body: `Its provider refused the account's access, so its projects start nothing new. ` +
-            `Sign in again, or turn on Claude Code access for its organization.`,
-        }, run.id),
-      )
-      return `${account} needs a sign-in, held until ${until.toISOString()}, `
-    }
-    return `${account} held until ${until.toISOString()}, `
-  } catch (error) {
-    deps.log(`finish: the hold of ${account} was not recorded: ${(error as Error).message}`)
-    return `${account} not held, `
-  }
-}
-
 /** Why a run with no result ended stopped rather than failed, in its End event. */
 const SHUTDOWN = `the machine is shutting down`
 const RESTART = `the machine restarted`
@@ -933,37 +891,18 @@ function serviceResult(value: string | undefined): string | null {
   return value && /^[a-z-]{1,32}$/.test(value) ? value : null
 }
 
-const Denied = type({ id: `string | null`, detail: `string` }).array()
-
-/**
- * The `denied` lesson details of the calls the run's result event kept (`toOutcome`), each with
- * the guard that refused it and why, as far as its events in `events` (`size` bytes) say.
- */
-async function deniedOf(
-  files: RunFilesPort,
-  run: Run,
-  events: string,
-  size: number,
-): Promise<string[]> {
-  const denied = Denied(run.result?.denied)
-  if (denied instanceof type.errors) return []
-  const calls = denied.slice(0, DENIALS_MAX)
-  const ids = new Set(calls.flatMap((call) => call.id ? [call.id] : []))
-  const refusals = ids.size > 0 ? await readDenialReasons(files, events, size, ids) : new Map()
-  return calls.map((call) => deniedLesson(call, call.id ? refusals.get(call.id) : undefined))
-}
-
 /**
  * The unit's `ExecStopPost`: reads the last events, then records the status, the cost (the CLI's,
  * or the estimate when no result came or the CLI reports none, plus the cost of the subagents the
  * stream does not count: {@link readChildCost}) and the end time. Before the close it records the
  * messages the hook showed since the supervisor's last look, writing no new file
- * ({@link deliverMessages}). The call that closes the run then sends the run's own pushes not sent
- * yet ({@link sendRunPushes}),
- * its pushes (the cost alert when it was not sent yet, and what its answer asks for) and records
- * the asks its answer holds, with one push per new decision, one `denied` lesson per command the
- * run was refused, moves the queue item the run claimed, and holds the run's account for a while
- * after two of its lead runs failed in a row ({@link holdOnTwoFailures}). A run with no result, no
+ * ({@link deliverMessages}). The close stores, in one transaction, the asks its answer holds, the
+ * hold of an account refused at its limit and the steps still due ({@link closeWithSteps}). The
+ * call that closes the run then does those steps: the run's own pushes not sent yet, the cost alert
+ * when it was not sent yet, what its answer asks for, one `denied` lesson per command the run was
+ * refused, and the hold of the run's account after two of its lead runs failed in a row. Between the
+ * last two it moves the queue item the run claimed, and it pushes each new decision. A step it does
+ * not finish stays due ({@link finishClosingSteps}). A run with no result, no
  * stop and no timeout that was cut off by a shutdown or a restart of the machine ends stopped. A
  * second call changes and sends nothing.
  *
@@ -1045,75 +984,53 @@ export async function finish(
   await deliverMessages(deps, id, false).catch((error) =>
     deps.log(`finish: the read messages of ${id} were not recorded: ${(error as Error).message}`)
   )
-  if (await closeRun(deps.sql, id, status, deps.now(), cost)) {
-    // A push asked just before a stop or a deadline has no supervisor left to send it. No new one
-    // can be asked of a closed run.
-    try {
-      await sendRunPushes(deps, id)
-    } catch (error) {
-      // As with the asks below: the run stays closed, and the event says what failed.
-      const message = `the run's pushes were not sent: ${(error as Error).message}`
-      await addEvent(deps.sql, id, RunEventKind.Error, message.slice(0, 300), deps.now())
-    }
-    const held = status === RunStatus.Limited && refusal
-      ? await holdLimited(deps, run, refusal, pushes)
-      : ``
-    await addEvent(
-      deps.sql,
-      id,
-      RunEventKind.End,
+  const stored = await closeWithSteps(deps, { ...run, status }, {
+    cost,
+    refusal: status === RunStatus.Limited ? refusal : null,
+    end: (held) =>
       `${STATUS_NAMES[status]} (${
         restarted ? `${RESTART}, ` : shutdown ? `${SHUTDOWN}, ` : ``
       }${held}${gone ? `${GONE}, ` : ``}${systemd ?? `?`})`,
-      deps.now(),
-    )
+  })
+  if (stored) {
     const ended = (await getRun(deps.sql, id))!
-    const over = await warnOver(deps.sql, deps.push, ended, cost ?? 0, `final`, deps.now())
-    if (over) pushes.push(over)
-    for (const push of answerPushes(ended)) pushes.push(await deps.push(push, id))
-    try {
-      const asked = await recordRunAsks(
-        deps.sql,
-        deps.push,
-        ended,
-        deps.now(),
-        answerLink(deps.env),
-      )
-      asks.push(...asked.ids)
-      pushes.push(...asked.pushes)
-    } catch (error) {
-      // The run is closed already, so a failed ask never keeps it open; the event says what failed.
-      askError = `the run's asks were not recorded: ${(error as Error).message}`.slice(0, 300)
-      await addEvent(deps.sql, id, RunEventKind.Error, askError, deps.now())
+    /** Does a due step; one that fails stays due, and the event says what failed. */
+    const step = async (due: ClosingStep, failure = `a push of the run was not sent`) => {
+      if (!stored.steps.includes(due)) return null
+      try {
+        const sent = await doClosingStep(deps, ended, due)
+        if (sent) pushes.push(sent)
+        return null
+      } catch (error) {
+        const message = `${failure}: ${(error as Error).message}`.slice(0, 300)
+        await addEvent(deps.sql, id, RunEventKind.Error, message, deps.now())
+        return message
+      }
     }
-    try {
-      const denied = await deniedOf(deps.files, ended, paths.events, ingested?.offset ?? 0)
-      await recordDenials(deps.sql, id, denied, deps.now())
-    } catch (error) {
-      // As with the asks: the run stays closed, and the event says what failed.
-      lessonError = `the run's denied lessons were not recorded: ${(error as Error).message}`
-        .slice(0, 300)
-      await addEvent(deps.sql, id, RunEventKind.Error, lessonError, deps.now())
-    }
+    // A push asked just before a stop or a deadline has no supervisor left to send it. No new one
+    // can be asked of a closed run.
+    await step(ClosingStep.RunPushes, `the run's pushes were not sent`)
+    await step(ClosingStep.SignInNotice)
+    await step(ClosingStep.OverAlert)
+    await step(ClosingStep.AlertPush)
+    await step(ClosingStep.InjectionPush)
+    await step(ClosingStep.GoodPush)
+    askError = stored.askError
+    asks.push(...stored.asks.map((ask) => ask.id))
+    pushes.push(...await pushRunAsks(deps.sql, deps.push, stored.asks, answerLink(deps.env)))
+    lessonError = await step(ClosingStep.Lessons, `the run's denied lessons were not recorded`)
     try {
       await deps.settle(ended)
     } catch (error) {
-      // As with the asks: the run stays closed; the dispatcher settles it later (`settle-ended.ts`).
+      // The run stays closed; the dispatcher settles it later (`settle-ended.ts`).
       settleError = `the run's queue item was not settled: ${(error as Error).message}`
         .slice(0, 300)
       await addEvent(deps.sql, id, RunEventKind.Error, settleError, deps.now())
     }
+    pauseError = await step(ClosingStep.FailureHold, `the failure hold was not checked`)
     try {
-      const held = await holdOnTwoFailures(deps.sql, deps.push, ended, deps.now())
-      if (held) pushes.push(held)
-    } catch (error) {
-      // As with the asks: the run stays closed, and the event says what failed.
-      pauseError = `the failure hold was not checked: ${(error as Error).message}`.slice(0, 300)
-      await addEvent(deps.sql, id, RunEventKind.Error, pauseError, deps.now())
-    }
-    try {
-      // closeRun announced the end before the steps above wrote the queue item, the asks and the
-      // hold, so an open page reads again once they are in.
+      // closeRun announced the end before the steps above wrote the queue item and the hold, so an
+      // open page reads again once they are in.
       await announceEngineChange(deps.sql, 1)
     } catch (error) {
       // A missed hint only delays a page; the run stays closed, and the event says what failed.
@@ -1186,9 +1103,10 @@ function logStopFailure(
  * since the run started, so its cost and containers are seen to and an answer it left in its events
  * still counts, pushes and asks. A finish that throws or fails is logged, and a row it left running
  * is closed here: as stopped when a stop was asked or the machine restarted, else as failed, with
- * its stored cost or else its stored estimate ({@link closeRun}). Such a row's queue item moves on
- * and it counts toward its account's failure hold ({@link holdOnTwoFailures}); a failure of either
- * is logged and the next row still goes on. A row under a minute old, or one whose unit systemd
+ * its stored cost or else its stored estimate ({@link closeRun}), with the asks and closing steps
+ * `finish` would store ({@link closeWithSteps}). Such a row's queue item moves on
+ * and it counts toward its account's failure hold; a failure of the settle or of a step is logged
+ * and the next row still goes on. A row under a minute old, or one whose unit systemd
  * cannot report, is kept rather than guessed.
  */
 export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
@@ -1219,21 +1137,36 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
     // A stop at the deadline is no asked stop: it keeps costing the attempt a failed run does.
     const late = stop !== null && stop.detail.startsWith(DEADLINE_STOP)
     const status = !late && (stop || restarted) ? RunStatus.Stopped : RunStatus.Failed
-    if (await closeRun(deps.sql, run.id, status, deps.now())) {
-      const cause = !stop && restarted ? `${RESTART}, ` : ``
-      const why = `${STATUS_NAMES[status]} (${cause}${GONE}, ${state.result})`
-      await addEvent(deps.sql, run.id, RunEventKind.End, why, deps.now())
+    const cause = !stop && restarted ? `${RESTART}, ` : ``
+    const why = `${STATUS_NAMES[status]} (${cause}${GONE}, ${state.result})`
+    const left = (await getRun(deps.sql, run.id))!
+    const stored = await closeWithSteps(deps, { ...left, status }, {
+      refusal: null,
+      end: () => why,
+    })
+    if (stored) {
       const ended = (await getRun(deps.sql, run.id))!
+      const step = async (due: ClosingStep) => {
+        try {
+          await doClosingStep(deps, ended, due)
+        } catch (error) {
+          const failure = due === ClosingStep.FailureHold ? `failure_hold` : `closing_step`
+          logError(`run.${failure}_failed`, run.id, error)
+        }
+      }
+      const later = [ClosingStep.Asks, ClosingStep.FailureHold]
+      for (const due of stored.steps.filter((due) => !later.includes(due))) await step(due)
+      try {
+        await pushRunAsks(deps.sql, deps.push, stored.asks, answerLink(deps.env))
+      } catch (error) {
+        logError(`run.ask_push_failed`, run.id, error)
+      }
       try {
         await deps.settle(ended)
       } catch (error) {
         logError(`run.settle_failed`, run.id, error)
       }
-      try {
-        await holdOnTwoFailures(deps.sql, deps.push, ended, deps.now())
-      } catch (error) {
-        logError(`run.failure_hold_failed`, run.id, error)
-      }
+      await step(ClosingStep.FailureHold)
       try {
         // As in finish: once the queue item and the hold are written.
         await announceEngineChange(deps.sql, 1)

@@ -22,7 +22,8 @@ Every tick expires claims first, right after its lock and also while paused, and
 running.
 
 A run can end while its item stays claimed, because `finish` failed or was killed before the item
-moved. Each dispatcher pass, also while paused, settles such a run from its stored answer before the
+moved. Its other unfinished work is its [closing steps](engine-runs.md#closing-steps). Each
+dispatcher pass, also while paused, settles such a run from its stored answer before the
 tick (`settle-ended.ts`), once it ended 870 seconds (`STOP_TIMEOUT_SEC`) ago; until then its claim
 does not expire. A failed try is an `Error` event `the ended run's item was not settled: …` on the
 run. The claim still expires when its lease passes, and after 20 failed tries the run is not tried

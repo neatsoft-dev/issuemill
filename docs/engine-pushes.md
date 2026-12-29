@@ -94,8 +94,8 @@ workspaces can still receive the push if one token or post fails.
 
 ## Run pushes
 
-When `finish` closes a run (only that call: a second `finish` sends nothing), the run's answer asks
-for:
+When a run closes, its answer asks for the pushes below. `finish` sends them, and a later
+dispatcher pass sends those it did not ([closing steps](engine-runs.md#closing-steps)):
 
 | Answer field | Push                                   | Priority |
 | ------------ | -------------------------------------- | -------- |
@@ -106,7 +106,7 @@ for:
 The injection push names the run and how to read it on the machine, never the injected text. Each
 push ends with the run's PRs, its cost and `Step in: claude --resume <id>`.
 
-The same `finish` records the answer's decision, `needs_owner` and injection as asks, and a new
+The close records the answer's decision, `needs_owner` and injection as asks, and a new
 decision sends one `<project>: decision needed` push ([engine asks](engine-asks.md#the-push)).
 
 The first time a run's cost passes $100 (the estimate while it runs, the final cost at its end),

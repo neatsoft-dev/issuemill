@@ -189,7 +189,7 @@ export async function readSpentAccounts(
  * refused again. Answers the hold's end.
  */
 export async function holdAccount(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   account: string,
   refusal: LimitRefusal,
   runId: string,

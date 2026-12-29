@@ -84,10 +84,11 @@ export function clipQuestion(text: string): string {
  * its source, kind and question, open or closed. Answers the new ask's id, or null when it added
  * nothing: a repeat, or input that is no ask. A run id that names no run of this engine is kept as
  * null. A decision is owed a push {@link PUSH_RETRY_MS} after `at`, unless {@link pushAsk} sends
- * it first: that also covers a process that dies before it pushes.
+ * it first: that also covers a process that dies before it pushes. Given a transaction, it writes
+ * in a savepoint of it.
  */
 export async function recordAsk(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   at: Date,
   input: unknown,
 ): Promise<string | null> {
@@ -95,7 +96,7 @@ export async function recordAsk(
   if (ask instanceof type.errors) return null
   const id = uuidV7()
   const due = ask.kind === `decision` ? new Date(at.getTime() + PUSH_RETRY_MS) : null
-  return await sql.begin(async (tx) => {
+  const write = async (tx: postgres.TransactionSql) => {
     let { source } = ask
     if (source === `ask:session`) {
       const key = JSON.stringify([ask.project, ask.issue, ask.kind, ask.question])
@@ -118,7 +119,8 @@ export async function recordAsk(
       ON CONFLICT (source, kind, question) DO NOTHING
       RETURNING id`
     return rows.length > 0 ? rows[0].id as string : null
-  })
+  }
+  return await (`savepoint` in sql ? sql.savepoint(write) : sql.begin(write))
 }
 
 /**

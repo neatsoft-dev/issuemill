@@ -296,7 +296,8 @@ export async function saveIngest(
  * stored already stays, else the stored estimate becomes it. Only a running run changes, so a
  * second call leaves the first one's answer; answers whether this call ended it. The call that ends
  * it announces the change (`announceEngineChange`), so an open page shows the run's end and its
- * answer, which the final ingest saved just before, without a reload.
+ * answer, which the final ingest saved just before, without a reload. `more` adds the call's own
+ * writes to the same transaction, only when this call ended the run.
  */
 export async function closeRun(
   sql: postgres.Sql,
@@ -304,6 +305,7 @@ export async function closeRun(
   status: RunStatus,
   at: Date,
   costMicros?: number | null,
+  more?: (tx: postgres.TransactionSql) => Promise<void>,
 ): Promise<boolean> {
   const cost = costMicros === undefined
     ? sql`COALESCE(cost_micros, NULLIF(estimate_micros, 0))`
@@ -311,6 +313,7 @@ export async function closeRun(
   return await sql.begin(async (tx) => {
     const done = await tx`UPDATE runs SET status = ${status}, ended_at = ${at},
       cost_micros = ${cost} WHERE id = ${id} AND status = ${RunStatus.Running}`
+    if (done.count === 1) await more?.(tx)
     await announceEngineChange(tx, done.count)
     return done.count === 1
   })

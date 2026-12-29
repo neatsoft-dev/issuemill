@@ -104,6 +104,7 @@ import {
   claudeAgent,
   codexAgent,
   fillInstall,
+  finishClosingSteps,
   keptEnv,
   offeredAccounts,
   readRateLimits,
@@ -285,6 +286,7 @@ function hostStarter(
     readThreads: (repo) => github.ownIssueThreads(repo),
     closeDeadRuns: async () => {
       await activeRuns(engine)
+      await finishClosingSteps(engine)
       await settleEndedRuns(engine)
     },
     signals: hostSignals(),

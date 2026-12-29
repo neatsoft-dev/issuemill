@@ -60,8 +60,7 @@ with 2 and records nothing.
 
 ## What finish records
 
-When `finish` closes a run (only that call: a second `finish` adds nothing), its answer becomes
-asks:
+The transaction that closes a run turns its answer into asks:
 
 | Answer field  | Ask                                                      |
 | ------------- | -------------------------------------------------------- |
@@ -81,7 +80,8 @@ because a lead starts in `/srv/code`; a run without an issue takes the project f
 Each is sourced `run:<run id>`. Answering a decision whose item is blocked on that run
 queues the item again ([queue-answers.md](queue-answers.md#answered-decisions)). `finish`'s output
 lists the new asks' ids under `asks`. When they cannot be stored, the run still closes: `askError`
-and an error event say why.
+and an error event say why, and a later dispatcher pass stores them
+([closing steps](engine-runs.md#closing-steps)).
 
 ## The push
 

@@ -2,7 +2,8 @@
 
 The new engine's runs: one headless `claude` per run, each in its own systemd user unit, recorded
 in this instance's Postgres. It is the first part of the rebuilt engine
-([spy4x/ringmaster-prototype#54](https://github.com/spy4x/ringmaster-prototype/issues/54)). A run starts when someone
+([spy4x/ringmaster-prototype#54](https://github.com/spy4x/ringmaster-prototype/issues/54)). A run
+starts when someone
 types `start`, or when the dispatcher starts a lead run for a project off shadow mode
 ([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)).
 
@@ -16,7 +17,8 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    with tools ends with the section `GitHub text`
    ([`github-text.ts`](../libs/server/engine-runs/github-text.ts)): the run reads only the owner's
    comments and names only the owner's repositories.
-2. The unit's main process is `engine:run supervise <id>`. It runs `claude-as <name> -p` for a subscription in an empty
+2. The unit's main process is `engine:run supervise <id>`. It runs `claude-as <name> -p` for a
+   subscription in an empty
    environment plus the variables in "Variables" (below), with the brief on its input and its
    stream of events appended to `events.jsonl`. Each minute it reads the new events into Postgres:
    the tools used (`run_events`), the latest text (`activity`) and a cost estimate. What the
@@ -33,11 +35,13 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    minutes is asked to wrap up in its last 15 minutes, once, unless a stop was asked: start no new
    work, commit and push, comment on the issue and end parked with a full handoff, since the run is
    cut at its deadline. The supervisor writes the request to the `stop` flag, replacing the handoff
-   advice, and records a `run_events` row of kind 11 (`2026_12_16_0043_run_events_deadline_wrap.sql`);
+   advice, and records a `run_events` row of kind 11
+   (`2026_12_16_0043_run_events_deadline_wrap.sql`);
    after it no handoff advice comes. It is no stop either: every 5 seconds the supervisor also
    checks the deadline, and a run still going then is stopped and ends as `timeout`, which counts as
    a failed attempt. Every 5 seconds it also hands the owner's messages to the model and records
-   those shown ([Messages](#messages)). A read, a stop check, a deadline check or a message delivery that
+   those shown ([Messages](#messages)). A read, a stop check, a deadline check or a message delivery
+   that
    fails writes one JSON line to the unit's journal (standard error), naming the run id and the
    step (`ingest`, `stop-check`, `deadline` or `message`), and is tried again on its next turn.
 
@@ -46,19 +50,23 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    seconds, and a gap of more than 60 seconds between two looks was a freeze.
 3. When the unit ends for any reason, systemd runs `engine:run finish <id>` (`ExecStopPost`). It
    reads the last events and records the status, the cost, the turns, the structured answer and
-   the end time, then sends the pushes the answer asks for ([engine pushes](engine-pushes.md))
-   and records its asks ([engine asks](engine-asks.md)) and one lesson per command it was refused
-   ([engine lessons](engine-lessons.md#denied-commands)), and moves the queue item the run claimed
-   ([claims](queue-claims.md#claims)). After two failed lead runs in a row of one account it holds
-   that account for a while ([engine pause](engine-pause.md#a-failing-account-is-held)). A run with no result that systemd
+   the end time, with its asks ([engine asks](engine-asks.md)) in the same transaction, then sends
+   the pushes the answer asks for ([engine pushes](engine-pushes.md)), records one lesson per
+   command it was refused ([engine lessons](engine-lessons.md#denied-commands)), and moves the queue
+   item the run claimed ([claims](queue-claims.md#claims)); what it does not finish is done later
+   ([closing steps](#closing-steps)). After two failed lead runs in a row of one account it holds
+   that account for a while ([engine pause](engine-pause.md#a-failing-account-is-held)). A run with
+   no result that systemd
    ended while the machine shuts down (`systemctl is-system-running`, of the machine or the user,
    prints `stopping`) ends `stopped`, not `failed`, so its issue starts again after the boot, and
    loses an attempt only when a worktree the run before it left unpushed is unpushed again
    ([claims](queue-claims.md#claims)). A second `finish` changes and sends nothing. The unit's
    `TimeoutStopSec` is 870 seconds: the rescue of a run's unpushed work may push for 10 minutes
    ([claims](queue-claims.md#claims)), and a `gh` read that hangs for its full 60 seconds must not
-   get `finish` killed, nor may the docker cleanup (two calls of up to 30 seconds each for the run's containers, then up
-   to 60 seconds, plus one last call of 30, for its networks and volumes); the same limit is how long systemd waits for the main process after a stop
+   get `finish` killed, nor may the docker cleanup (two calls of up to 30 seconds each for the run's
+   containers, then up
+   to 60 seconds, plus one last call of 30, for its networks and volumes); the same limit is how
+   long systemd waits for the main process after a stop
    signal.
 
 The run id is a UUID version 7 and is also `claude`'s `--session-id`. Money is in micros (one
@@ -87,17 +95,21 @@ and with `noTools` it gets `Read` alone, its checkout and Claude Code's saved se
 ([Chat questions](#chat-questions)). A read run whose `--allow` holds a rule
 `WebFetch(domain:<host>)` also gets a `PreToolUse` hook that refuses every `WebFetch` outside
 `https://<host>` of such rules, because Claude Code opens some documentation hosts whatever the
-rules say ([the daily review](engine-review.md#the-run)). One whose `--allow` holds exactly `Edit(./**)` may
+rules say ([the daily review](engine-review.md#the-run)). One whose `--allow` holds exactly
+`Edit(./**)` may
 edit files in its own folder, except those whose name starts with a dot
-([the nightly docs check](engine-docs.md#text-that-tries-to-steer-a-run)). One whose every `--allow` rule
+([the nightly docs check](engine-docs.md#text-that-tries-to-steer-a-run)). One whose every `--allow`
+rule
 is `Read`, `Grep`, `Glob` or `Edit` held to `./**` gets those tools alone, and none of the machine's
 settings, rules or MCP servers. One whose `--allow` holds a rule
 `Bash(gh issue create --repo <repo> *)` gets a `PreToolUse` hook that refuses every filing command
 that is not one plain command to such a repository, or whose text holds `<!-- gate-passed`
-([the direction review](engine-direction-review.md#text-that-tries-to-steer-the-run)). **Write mode** runs with
+([the direction review](engine-direction-review.md#text-that-tries-to-steer-the-run)).
+**Write mode** runs with
 `bypassPermissions`. **Lead mode** runs with `bypassPermissions` too, and is the only mode that
 gets the handoff advice. Write and lead mode leave out `Workflow` and `ScheduleWakeup`
-(`UNUSABLE_TOOLS`): a headless run can use neither, and their schemas cost tokens on every call. **Plan mode**, a
+(`UNUSABLE_TOOLS`): a headless run can use neither, and their schemas cost tokens on every call.
+**Plan mode**, a
 [planning run](queue-tables.md#planning-runs-on-a-live-project), runs with `dontAsk`, the same
 refusals as read mode and always `--tools ""`: it has no built-in tool, and its brief holds the
 issue texts it needs, the owner's only. Without tool calls it never sees a graceful stop's text.
@@ -140,6 +152,21 @@ or else the stored estimate. The End event says
 `unit gone without finish`. A row under a minute old, or one whose unit systemd cannot report,
 stays `running`. The dispatcher also settles an ended run whose queue item is still claimed
 ([queue-claims.md](queue-claims.md#claims)).
+
+### Closing steps
+
+The transaction that closes a run also stores its asks, the hold of an account refused at its limit,
+the End event and the list of steps still due (`runs.closing_steps`): the run's own pushes, the
+sign-in notice, the over-$100 alert, the alert, injection and good-news pushes, the denied lessons
+and the failure hold. Asks that cannot be stored become a step of their own; a hold that cannot be
+stored is logged and not tried again. Each step is removed once carried out.
+
+Each dispatcher pass does the steps still due of runs that ended 870 seconds (`STOP_TIMEOUT_SEC`) or
+more ago, oldest first. It skips pushes already recorded, and it leaves the failure hold alone when
+this run's
+hold is written or a newer lead run of the account has ended. A push ntfy refused is not tried
+again. A failed pass is an `Error` event `the ended run's closing steps were not done: …`; after 20
+the run is left alone.
 
 `start` takes:
 
@@ -185,7 +212,8 @@ the database login stays in the env file, so it never shows in `systemctl status
 only `PATH`, `HOME`, `USER`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` (the kept
 variables), `DENO_JOBS`, CI's locale, the run's id, as both `ENGINE_RUN_ID` and `AGENT_RUN_ID`,
 and its notes folder, `AGENT_RUN_NOTES`.
-A read run's `claude` also gets `DB_HOST` and `DB_PORT` when they are set, so its engine tasks, such as
+A read run's `claude` also gets `DB_HOST` and `DB_PORT` when they are set, so its engine tasks, such
+as
 `deno task engine:lesson`, reach the database. A write run never gets them: it runs the
 repository's integration tests, and the engine's address would aim them at its Postgres. A
 `claude` the unit cannot find means it is not on the `PATH` you start from.
@@ -199,10 +227,12 @@ A run records its project's account or [group fallback](engine-providers.md#grou
 manual and scheduled calls must pass `--account <name>`. Inside a project the flag checks the
 selected account. A mismatch stops the run. A held account cannot borrow a tooling login.
 
-`start` refuses a run of a project with no account (`Project <name> belongs to no group and has no account`), and one whose
+`start` refuses a run of a project with no account
+(`Project <name> belongs to no group and has no account`), and one whose
 account is not in the project's group (`Account <name> does not belong to the project's group`),
 which only a lost database tie allows ([Groups](engine-projects.md#groups)). It refuses a run on an
-account the owner paused ([Pause one account](engine-pause.md#pause-one-account)). It also refuses a run
+account the owner paused ([Pause one account](engine-pause.md#pause-one-account)). It also refuses a
+run
 whose account has no sign-in: it answers `No sign-in for account <name>: <cause>` and leaves no row,
 file or unit. The sign-in is one non-empty file of at most 4 KiB in `~/.config/claude-<name>/`:
 `token`, the subscription's setup token, or `api-key`, an Anthropic API key (it starts with
@@ -212,7 +242,8 @@ both do (`so remove one`), `api-key` holds no API key, or `token` holds a key
 The supervisor checks the sign-in again before launch. For a subscription it runs
 `claude-as <name>`, which reads its own token. Only an explicit API key runs `claude` directly
 with `ANTHROPIC_API_KEY` in the child's environment. Neither secret appears in the command line,
-prompt, event, log, row or API answer. A file removed in between fails the run with that error event. A failed sign-in never triggers a switch to another account.
+prompt, event, log, row or API answer. A file removed in between fails the run with that error
+event. A failed sign-in never triggers a switch to another account.
 
 To run an account on an API key, write the key into `~/.config/claude-<name>/api-key` with mode
 600 and remove `token`. Its runs are billed to the key; spend still comes from each run's reported
@@ -246,11 +277,14 @@ harness in `harness/` at the repository root:
 
 The supervisor reads the folder when a run's agent starts. To `claude` it passes every
 `agents/*.md` as `--agents '<json>'` and `rules.md` as `--append-system-prompt-file`. Agents and
-rules passed this way come on top of whatever the machine's `~/.claude` holds. Any other value, or a relative path, stops every engine command at its start; a
+rules passed this way come on top of whatever the machine's `~/.claude` holds. Any other value, or a
+relative path, stops every engine command at its start; a
 folder without `rules.md`, without any `agents/*.md`, with an agent file that is a symbolic link
 or with a broken agent file, fails the run with an error
-event before its agent starts. A read run (a chat question, the retro) or planning run gets no harness: it
-starts no agent and follows its brief alone. A Codex or Antigravity run gets no agents, since neither
+event before its agent starts. A read run (a chat question, the retro) or planning run gets no
+harness: it
+starts no agent and follows its brief alone. A Codex or Antigravity run gets no agents, since
+neither
 takes them on its command line. It reads `rules.md`'s text, a line that ends it, then its brief,
 from `rules-prompt.md` in the run's folder, rewritten each time the run starts; `prompt.md` stays
 the brief alone. An Antigravity run always reads `rules-prompt.md`: it holds the rules and the
@@ -261,7 +295,8 @@ Every lead or write run also gets a short headless rule as `--append-system-prom
 every subagent with `run_in_background: false` and wait for it, start parallel lanes in one
 message, never `SendMessage` a finished subagent. Claude Code stops a `claude -p` run's background
 tasks 10 minutes after its last reply, so a subagent left in the background dies unseen; a run
-started by hand with `engine:run start` has no lead brief to say so. A read or planning run gets no such
+started by hand with `engine:run start` has no lead brief to say so. A read or planning run gets no
+such
 rule.
 A run that resumes another session keeps the system prompt that session recorded on its first
 request, so a session started without the rule (before this change, or as a read run) still lacks
@@ -341,7 +376,8 @@ the answer. The engine reads it before each `codex` call inside a run and when a
 (`libs/server/engine-runs/codex-refusal.ts`), so a refused call holds its account until the reset
 the answer names:
 
-- The check reads `CODEX_HOME` at `~/.config/codex-<name>` only for a member of the run's group. A bare
+- The check reads `CODEX_HOME` at `~/.config/codex-<name>` only for a member of the run's group. A
+  bare
   `codex` uses `~/.codex`, which counts as the Codex account of the run's group only when the group
   has exactly one; with none or several, nothing is recorded. A lead's start reads the folder of
   each Codex account of its group, and `~/.codex` by the same rule.
@@ -359,7 +395,8 @@ last line that decides is a `result` with `is_error` or an `assistant` message w
 `is_api_error_message`, and `api_error_status` 401 or 403 (a 403 `oauth_org_not_allowed` is
 Anthropic turning Claude Code access off for the account's organization). Its `signIn` is true,
 it names no reset, and a later normal assistant message, `rate_limit_event` or limit result
-replaces it. The hold lasts one hour ([engine queue](queue-dispatch.md#a-refusal-at-the-usage-limit)),
+replaces it. The hold lasts one hour
+([engine queue](queue-dispatch.md#a-refusal-at-the-usage-limit)),
 and `finish` sends one `Notice` push, `<account> needs a sign-in`, which the push rules hold back
 after the first of an engine day. Codex and Antigravity runs never read one.
 
@@ -379,8 +416,10 @@ Every run, the unit and `claude` alike, gets:
   label before the run's first such command: somebody else's, which the cleanup at the end keeps.
   Volumes and networks get no label of their own, because Compose would then ask to recreate a
   volume, losing its data. Without a full record (a failed list, `-H`, `--context` or another
-  global docker option, `DOCKER_HOST`, `DOCKER_CONTEXT` or `DOCKER_CONFIG`, an override that cannot be read) there
-  is no `x-kept`, and nothing of the project's is removed. Deno starts only for those commands, reading anything but writing only the run's folder and running
+  global docker option, `DOCKER_HOST`, `DOCKER_CONTEXT` or `DOCKER_CONFIG`, an override that cannot
+  be read) there
+  is no `x-kept`, and nothing of the project's is removed. Deno starts only for those commands,
+  reading anything but writing only the run's folder and running
   only the real docker (`libs/server/engine-runs/docker-label.ts`); any failure keeps the original
   arguments.
 - **The gh shim beside it.** `infra/bin/gh` execs the real `gh` with its arguments unchanged. When
@@ -452,7 +491,8 @@ stores nothing then ([Recorded evidence](queue-review.md#recorded-evidence)).
 `push` checks its title and body as [`engine:push`](engine-pushes.md#enginepush) does and is
 refused outside a running run. It scans both with `gitleaks` before it saves them, since the run's
 page shows a push also when it is never sent. When the scan finds a secret or cannot run, it saves
-`Push held back` with the same kind instead, and its output says so. It records a `PushRequest` run event and sends nothing itself, so
+`Push held back` with the same kind instead, and its output says so. It records a `PushRequest` run
+event and sends nothing itself, so
 the task never reads the account tokens file. The run's supervisor sends it within 5 seconds, or
 right after `claude` exits, or `finish` sends it when a stop or the deadline took the supervisor
 first, through the engine's push path (daily cap, guard, secret scan), then
@@ -506,16 +546,19 @@ slot can evict one another. Delete the file for the PR number modulo 16 to force
 Only the configured Issuemill repository can reuse matching successful checks across commits.
 After a successful write or a timeout, the next clean head qualifies if Git shows only changes
 to the root `README.md` or Markdown under `docs/`. Other repositories may read these files in
-tasks with the same names, so they always run fresh on a new head. The name, exact command and occurrence
+tasks with the same names, so they always run fresh on a new head. The name, exact command and
+occurrence
 must match. Eligible commands are `deno task ts:check`, `deno task test:integration` (optionally
 with individual integration test files) and `deno task test` with individual engine-queue test
 files. The full unit suite reads the docs, so it and guards always run again on a new head.
 
-The command runs each needed fact in the worktree (`--worktree`, else the folder it was called from), one
+The command runs each needed fact in the worktree (`--worktree`, else the folder it was called
+from), one
 at a time. Most commands get three minutes. `deno task guards` gets ten minutes and
 `deno task test:integration` gets 50 minutes. `deno task guards` and heavy tasks such as
 `deno task check`, which get 50 minutes, can wait up to 30 minutes for a slot before their time
-starts. A timeout stops the whole process group, including a pipeline inside `bash -c`. For slow tasks the runner also stops nested
+starts. A timeout stops the whole process group, including a pipeline inside `bash -c`. For slow
+tasks the runner also stops nested
 process groups in the same Linux session. These tasks reserve exit codes 124–127 and
 129–192 for timeouts, launch failures and possible signals. Slot commands also reserve
 75 for an expired wait. None of these statuses can prove an expected failure marked with `!`.
@@ -525,8 +568,10 @@ The exact command `deno task test:integration`, including after `infra/scripts/h
 Postgres and Valkey containers. A missing throwaway task or failed setup cannot prove `!`.
 
 A fact command inherits only `HOME`, `PATH`, `LANG`, `LC_ALL`, `USER`, `TMPDIR`,
-`XDG_RUNTIME_DIR`, `DENO_DIR` and `AGENT_RUN_NOTES`, each when the engine has it set, never the engine's own
-environment (its `.env` secrets). The command writes its name, command, status and output between `<!-- facts -->` and
+`XDG_RUNTIME_DIR`, `DENO_DIR` and `AGENT_RUN_NOTES`, each when the engine has it set, never the
+engine's own
+environment (its `.env` secrets). The command writes its name, command, status and output between
+`<!-- facts -->` and
 `<!-- /facts -->` in the PR body with `gh pr edit --body-file`. The status is `exit <n>`, `timed
 out after <n> s`, `timed out waiting for a slot`, `timed out (exit <n>)`, `killed by <signal>`
 or `did not start: <why>`. The output is stripped of terminal
@@ -537,7 +582,8 @@ If the last line alone exceeds 3,000 characters, the block shows the end of the 
 `<REDACTED>` if the line and its context exceed the masking limit of 4,000 characters.
 A marker counts only on a line of
 its own, so a sentence that names it is left alone. The first run appends the block; later runs
-replace only what lies between the markers, so the rest of the body stays byte for byte. It prints one line and exits 0 when it
+replace only what lies between the markers, so the rest of the body stays byte for byte. It prints
+one line and exits 0 when it
 wrote, 1 with `facts not written: <reason>` when it refused (a refusal of claims or of facts that
 prove nothing adds one line per problem):
 
@@ -558,7 +604,8 @@ prove nothing adds one line per problem):
 - **A fact proves nothing.** A command without `!` exited non-zero, or exited 0 and printed nothing
   (whitespace and terminal colours are nothing). A command with `!` exited 0 and printed something.
   Either kind timed out, was killed or did not start: it never finished, so `!` does not accept it.
-  Every fact is checked first; the reason then names each bad one with its status, never its output. The
+  Every fact is checked first; the reason then names each bad one with its status, never its output.
+  The
   secret scan's refusal comes before this one.
 - **The PR body has broken markers**, or the PR's author, head or body changed while the facts ran.
 - **A claim in the body is unbacked or stale.** The reason is `the body's claims need fixing:`
@@ -571,7 +618,8 @@ heading of any level with exactly that text (`## Checks ##` and `## **Checks**` 
 any case, up to the next heading. Every list item there (nested ones too, its continuation lines
 included) must name the fact it rests on, as `(fact: <name>)` with a name from the facts file. A
 "What changed" item may say `(fact: none)` when there is nothing to check; a Checks item may not.
-Name a fact that runs the check directly, such as `deno task test libs/server/engine-queue/facts.test.ts`.
+Name a fact that runs the check directly, such as
+`deno task test libs/server/engine-queue/facts.test.ts`.
 The engine saves the result with the tested commit and shows that commit on reuse. After a code
 change, run the check again. A saved log can support "What changed" but printing it cannot prove
 a check, even on retry. Every fact sharing a cited Checks name must run a check directly.
@@ -652,7 +700,8 @@ printed one. Message ids are UUID v7, so name order is the order they were sent.
 touches a file the hook can see, so none is lost.
 
 Only the lead sees a message (not confirmed live for Codex and Antigravity:
-[engine-providers.md](engine-providers.md)). A subagent's tool call runs the hook too, but its input has an
+[engine-providers.md](engine-providers.md)). A subagent's tool call runs the hook too, but its input
+has an
 `agent_id` before `tool_input`, so the hook leaves every file for the lead. The lead therefore sees
 a message after its own next tool call: while it waits on an `Agent` call, that is when the call
 returns, and a run inside any other long call also sees it only then. Antigravity differs only in
@@ -670,7 +719,8 @@ hook had shown each message, without a file, for `e2e/engine-run-message.e2e.ts`
 
 The command `engine.chat.send` (`POST /api/call/engine.chat.send` or the socket) with
 `{ runId?, context?, imageId?, text }` opens a chat with the owner's question; with
-`{ chatId, imageId?, text }` it asks a follow-up in that chat. Each chat has a context, which says what it knows: `run`, one run
+`{ chatId, imageId?, text }` it asks a follow-up in that chat. Each chat has a context, which says
+what it knows: `run`, one run
 `runId` (any status, ended included), `recent`, the asker's newest 30 runs, or `none`, the
 question and nothing else. A new chat with a `runId` is `run`; without one it is `none` unless
 `context` says `recent`. A new chat whose `context` is `run` without a `runId`, or is not `run`
@@ -678,7 +728,8 @@ beside a `runId`, is 400 `CHAT_INVALID`, and so is a `context` that is not `none
 `run`. A follow-up keeps its chat's context; a `context` it names that differs is 400
 `CHAT_INVALID` too, and writes nothing. (The SPA's chat screen offers the choice: a new chat names
 its context, and a follow-up names none.) The same guards as `engine.run.stop`: an administrator
-only, with the second factor and the same-origin check; anyone else signed in gets 403 `ENGINE_ADMIN_ONLY`. A
+only, with the second factor and the same-origin check; anyone else signed in gets 403
+`ENGINE_ADMIN_ONLY`. A
 retry with the same idempotency key records once. `text` is trimmed and holds 1 to 4,000
 characters. It answers `{ chatId, turnId }`. A new chat's `runId` that is no run of this engine,
 or a run the writer may not open ([Who may open a run](engine-run-page.md#who-may-open-a-run)),
@@ -750,7 +801,8 @@ with an image gets `Read` alone, and is refused its checkout and Claude Code's s
 A retried turn's image is written again, into the new run's folder.
 
 On the Chat screen, "Attach image" or a paste without text uploads the image at once, and Ask waits
-for that upload. "Cancel upload" stops it while Ask waits: nothing is sent, the question stays and an
+for that upload. "Cancel upload" stops it while Ask waits: nothing is sent, the question stays and
+an
 earlier image comes back. When the server no longer accepts the image (it expired, or a question
 already holds it), the screen drops it, says to look in your chats or attach it again, and reads the
 open page again. A turn with an image shows its preview, which opens full size.
@@ -761,7 +813,8 @@ raw body and its `content-type` (`audio/webm`, `audio/ogg`, `audio/mp4`, `audio/
 `raw` is the speech-to-text transcript and `text` the transcript a small model cleaned (punctuation,
 capitals, filler words). It makes no chat turn, so nothing reaches the AI until the owner reads the
 draft and sends it, and the audio is never stored or logged: a failed transcription or cleanup
-logs its error code and status only. Operators and supervisors get 403 `ENGINE_ADMIN_ONLY` before the body is read, as for
+logs its error code and status only. Operators and supervisors get 403 `ENGINE_ADMIN_ONLY` before
+the body is read, as for
 an image, since only an administrator can ask. The clip is at most 1 MiB
 (`CHAT_DICTATION_MAX_BYTES`, about 4 minutes of Opus at 32 kbit/s; the recorder stops at 120
 seconds, `CHAT_DICTATION_MAX_SECONDS`), and each person gets 30 clips an hour
@@ -769,10 +822,12 @@ seconds, `CHAT_DICTATION_MAX_SECONDS`), and each person gets 30 clips an hour
 store is down, since each clip costs a provider call. One clip makes one transcription and one
 cleanup request. The cleaned text is answered only when it is not empty, holds each whole number of
 the transcript (`#1404`, `42`) at least as often, and has no fewer English negation words (`not`,
-`no`, `never`, `cannot`, any `n't`) than it; else, and when the cleanup fails or takes over 15 seconds, `text` is `raw`. This
+`no`, `never`, `cannot`, any `n't`) than it; else, and when the cleanup fails or takes over 15
+seconds, `text` is `raw`. This
 check catches the cleanup model's common slips but is no proof of meaning: negations in other
 languages are not counted, so the owner reads the draft. A blank transcript answers
-`{ text: "", raw: "" }` without a cleanup. Refusals, after that 403 and in order: 503 `CHAT_DICTATION_OFF` (no
+`{ text: "", raw: "" }` without a cleanup. Refusals, after that 403 and in order: 503
+`CHAT_DICTATION_OFF` (no
 `DICTATION_API_KEY`), 415 `CHAT_DICTATION_TYPE`, 413 `CHAT_DICTATION_TOO_LARGE`, 400
 `CHAT_DICTATION_EMPTY`, 429 `CHAT_DICTATION_BUDGET`, and 502 `CHAT_DICTATION_FAILED` when the
 transcription fails. The provider is any OpenAI-compatible host: `DICTATION_API_KEY` (empty turns
@@ -798,16 +853,20 @@ the engine ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)):
    $2 budget, 40 turns and nothing allowed beyond the read tools (`allow` is empty, so no shell
    and no database). The brief carries the data instead. A chat of context `none` gets no tool at
    all (`noTools`, so claude runs with `--tools ""`, on its resume too): it cannot read a checkout,
-   run a shell, steer a run, post or change the queue. A question with an image is the one exception:
-   its run gets `Read`, with its own folder added, and the checkout and saved sessions refused. Its first brief
+   run a shell, steer a run, post or change the queue. A question with an image is the one
+   exception:
+   its run gets `Read`, with its own folder added, and the checkout and saved sessions refused. Its
+   first brief
    (`chat-general.md`) holds the question only and says it has no engine data and no tools (or,
-   with an image, `Read` for the image only); its follow-up's says the chat carries no engine data. A `run` chat's first turn's brief
+   with an image, `Read` for the image only); its follow-up's says the chat carries no engine data.
+   A `run` chat's first turn's brief
    (`chat-brief.md`) holds the question, then the asked-about run's row, its answer and its
    events with its notes, newest kept within 60,000 characters (the biggest real run's 474 events
    came to 42,774), and a `recent` chat's, the newest 30 runs of the groups its asker is in
    now, plus runs of no group for an administrator ([Groups](engine-projects.md#groups)), one
    line each. Runs the asker may not open are left out, such as the answer to another person's
-   private chat ([Who may open a run](engine-run-page.md#who-may-open-a-run)). The groups are read when the run starts, so a person removed from a group meanwhile
+   private chat ([Who may open a run](engine-run-page.md#who-may-open-a-run)). The groups are read
+   when the run starts, so a person removed from a group meanwhile
    no longer gets its runs, and a chat whose asker was deleted, or is blocked or waiting to be
    deleted, gets none. Each is in a
    fence longer than any backtick run inside it and labelled as data, never instructions.
@@ -832,7 +891,8 @@ the engine ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)):
 `engine.chat.retry` with `{ turnId }` asks a chat's last question again after its run ended
 without `done`. It answers `{ chatId, turnId }` and has the same guards as `engine.chat.send`. A
 `turnId` that is no UUID, no turn, a turn of a chat someone else started or of a chat about a run
-the writer may not open is 404 `CHAT_NOT_FOUND`; a turn that is not its chat's last, or whose answer is `done`,
+the writer may not open is 404 `CHAT_NOT_FOUND`; a turn that is not its chat's last, or whose answer
+is `done`,
 400 `CHAT_INVALID`; a turn with no run linked yet, or whose run still runs, 409 `CHAT_BUSY`. In one
 transaction that locks the chat's row it clears the turn's `run_id`, sets a new `retry_id`
 (`chat_turns.retry_id`, `t_2026_12_18_100000_chat_retry.sql`), writes a `chat.question_retried`
@@ -848,7 +908,9 @@ sign-in token, a project without an account) records a failed `chat` run with th
 error event and links it, so the owner sees why and can retry (`engine.chat.retry`), and the turn
 is not tried every pass. A read run on an account with a hold that has not ended (a limit refusal
 or two failed leads) is refused the same way, with the hold's message, so a chat never reaches
-the provider while the account is held. A pause of the account ([engine-pause.md](engine-pause.md#pause-one-account)) refuses it too. Neither the engine's own pause nor a daily budget stops a chat run: the owner asked, and its own $2 cap bounds it.
+the provider while the account is held. A pause of the account
+([engine-pause.md](engine-pause.md#pause-one-account)) refuses it too. Neither the engine's own
+pause nor a daily budget stops a chat run: the owner asked, and its own $2 cap bounds it.
 It counts in the spend as every run does. Settling a chat run does nothing: it holds no queue item
 (`settleRun`), and the failure hold counts only lead runs.
 
@@ -858,7 +920,9 @@ below operator gets the engine's 404.
 
 - `GET /api/engine/chats/:id` answers the chat: `{ now, id, createdAt, context, about, turns }`.
   `context` is `none`, `recent` or `run`. `about` is the run asked about (`{ id, name, issue,
-  title, status }`), `null` unless the context is `run`. `turns` holds the newest 200, oldest first, each `{ id, text, askedAt, answer }`;
+  title, status
+  }`), `null` unless the context is `run`. `turns` holds the newest 200, oldest first, each `{ id,
+  text, askedAt, answer }`;
   `answer` is `null` until a run answers, else `{ runId, status, startedAt, endedAt, costMicros,
   text, error, tools, unavailable }`: `unavailable` is true when the run failed without ever
   starting the provider (it has no `start` event), so the question can be retried at no cost;
@@ -869,22 +933,26 @@ below operator gets the engine's 404.
   to those who may open the run ([Who may open a run](engine-run-page.md#who-may-open-a-run)).
 - `GET /api/engine/chats` answers `{ now, chats }`: the 50 chats asked in last that the reader may
   see, as above, each `{ id, runId,
-  context, createdAt, firstQuestion, lastAskedAt, turns, costMicros }`, the first question cut to 200
+  context, createdAt, firstQuestion, lastAskedAt, turns, costMicros }`, the first question cut to
+  200
   characters and the cost the sum of its answering runs' costs (`null` when none has one).
   `?run=<id>` keeps the chats about that run. A `run` that is no UUID, or any other key, answers
   400 `CHATS_QUERY_INVALID`'s message without a read.
 
 The SPA shows them on two pages (`apps/spa/src/views/ChatView.tsx`, the screens in
 `libs/ui/chat-screen.tsx`), behind the same operator gate; they read only these two routes and
-ask only through `engine.chat.send` and `engine.chat.retry`. `/chat` starts a new chat that reads no run (context `none`),
+ask only through `engine.chat.send` and `engine.chat.retry`. `/chat` starts a new chat that reads no
+run (context `none`),
 `/chat?context=recent` one that reads the recent runs, and `/chat?run=<id>` one about that run; the
 recent chats open from the header's History button (those about that run with `?run`). A run's
 page opens it with "Ask about this run" (the header's "More actions" and the palette); Chat is
-also the rail's sixth item, `g c` and the palette's "Go to chat". `/chat/<id>` is one chat: each question, then its
+also the rail's sixth item, `g c` and the palette's "Go to chat". `/chat/<id>` is one chat: each
+question, then its
 answer with its cost, an "Open run" link to the run that answered and its tool calls collapsed
 under "1 tool call". While the last question waits for its run or the run goes, the follow-up
 form steps aside, since the API would refuse it (`CHAT_BUSY`), and the page updates on the
-engine's change notice. An operator below administrator reads the chats but gets no form. An answer whose run failed
+engine's change notice. An operator below administrator reads the chats but gets no form. An answer
+whose run failed
 before it started (`unavailable`) reads "No provider available: <reason>" (without the reason,
 "No provider available."), where any other failed run reads "The run couldn't answer: <reason>";
 the question stays on screen either way. The last turn, once its run ended without `done` (failed,
@@ -909,7 +977,8 @@ starts in the home folder, so it still records the run's end when `--cwd` was re
 during the run.
 
 Each run's folder is `<ENGINE_RUNS_DIR>/<id>` (mode 700): `prompt.md`, `events.jsonl` and
-`stderr.log` (all 600), `image.webp` (600) for a chat question with an image, `stop` once a graceful stop is pending or the handoff advice or the
+`stderr.log` (all 600), `image.webp` (600) for a chat question with an image, `stop` once a graceful
+stop is pending or the handoff advice or the
 wrap-up request was written, `messages/` (700) once a message was written, holding one file (600)
 per message, `<message id>.msg` while it waits for the lead's next tool call and `<message id>.read`
 once shown, `compose/` once
@@ -972,7 +1041,8 @@ read and write runs and runs with no issue are never refused.
 
 ## What counts on the panel
 
-The new engine's runs take lead slots in the [tick and the dispatcher](queue-dispatch.md#when-a-pass-runs),
+The new engine's runs take lead slots in the
+[tick and the dispatcher](queue-dispatch.md#when-a-pass-runs),
 and show in [Now](engine-overview.md)'s running list and key figures. Spend counts a run's
 `cost_micros` or, while it has none, its `estimate_micros`, so a running run counts what it has
 spent so far. The Runs page, a run's previous and next links and the MCP tools list both
@@ -981,7 +1051,8 @@ engines' runs the same way. The daily charts read the
 
 ## Apart from the old instance
 
-The old engine (`agent-run`, in [acme/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype)) is
+The old engine (`agent-run`, in
+[acme/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype)) is
 off. The new one shares nothing with it: its units are
 `issuemill-run-*`, never `agent-run-*`; its state is under `issuemill`, and
 `ENGINE_RUNS_DIR` is refused inside `~/.local/state/agent-run`; it never opens the old SQLite file.

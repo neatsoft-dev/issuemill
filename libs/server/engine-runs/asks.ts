@@ -55,32 +55,39 @@ export function runAsks(run: Run): RunAsk[] {
   return asks
 }
 
-/** What recording a run's asks came to: the new asks' ids and the pushes they sent. */
-export interface RunAsksOutcome {
-  ids: string[]
-  pushes: PushOutcome[]
+/** A run's ask that {@link storeRunAsks} added. */
+export type StoredAsk = RunAsk & { id: string }
+
+/**
+ * Records `run`'s asks and answers the new ones. A new decision's push is stored as owed; see
+ * {@link pushRunAsks}. An ask that exists already adds nothing, so a second call changes nothing.
+ */
+export async function storeRunAsks(
+  sql: postgres.Sql | postgres.TransactionSql,
+  run: Run,
+  now: Date,
+): Promise<StoredAsk[]> {
+  const stored: StoredAsk[] = []
+  for (const ask of runAsks(run)) {
+    const id = await recordAsk(sql, now, ask)
+    if (id) stored.push({ id, ...ask })
+  }
+  return stored
 }
 
 /**
- * Records `run`'s asks; a new decision sends one push, linking `link`, and one that does not go
- * out stays owed to the dispatcher. An ask that exists already adds and sends nothing, so a second
- * call changes nothing.
+ * Sends one push, linking `link`, per new decision of `asks`; one that does not go out stays owed
+ * to the dispatcher.
  */
-export async function recordRunAsks(
+export async function pushRunAsks(
   sql: postgres.Sql,
   push: Pusher,
-  run: Run,
-  now: Date,
+  asks: StoredAsk[],
   link: string,
-): Promise<RunAsksOutcome> {
-  const outcome: RunAsksOutcome = { ids: [], pushes: [] }
-  for (const ask of runAsks(run)) {
-    const id = await recordAsk(sql, now, ask)
-    if (!id) continue
-    outcome.ids.push(id)
-    if (ask.kind === `decision`) {
-      outcome.pushes.push(await pushAsk(sql, push, { id, ...ask }, link, run.id))
-    }
+): Promise<PushOutcome[]> {
+  const outcomes: PushOutcome[] = []
+  for (const ask of asks) {
+    if (ask.kind === `decision`) outcomes.push(await pushAsk(sql, push, ask, link, ask.runId))
   }
-  return outcome
+  return outcomes
 }

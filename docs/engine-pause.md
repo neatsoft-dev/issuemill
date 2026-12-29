@@ -12,8 +12,10 @@ gets 403 `ENGINE_ADMIN_ONLY`, before the payload is read.
 ## The call
 
 The command `engine.pause.set` with `{ "value": "Deploying the host", "expected": null }` pauses
-the engine: `value` is the reason, and `expected` is the reason the caller last saw, `null` for none.
-An optional `until`, such as `"2026-11-21T09:00:00+07:00"`, ends the pause at that time ([below](#a-pause-until-a-time)):
+the engine: `value` is the reason, and `expected` is the reason the caller last saw, `null` for
+none.
+An optional `until`, such as `"2026-11-21T09:00:00+07:00"`, ends the pause at that time
+([below](#a-pause-until-a-time)):
 an ISO 8601 date-time with `Z` or an offset, after the server's clock and at most 366 days after
 it. Absent or `null`, the pause has no end.
 An optional `expectedUntil` is the end the caller last saw, in the same form as `until`, absent or
@@ -73,7 +75,8 @@ end has come (`withoutEndedPause` in `libs/server/engine-overview/read-overview.
 
 ## Pause one account
 
-To keep one account's quota for manual work, pause that account from [Limits](limits-page.md#what-it-shows) (`engine.account_pause.set`) or from a shell on the host. The
+To keep one account's quota for manual work, pause that account from
+[Limits](limits-page.md#what-it-shows) (`engine.account_pause.set`) or from a shell on the host. The
 other accounts go on.
 
 ```sh
@@ -93,7 +96,8 @@ answers 409 `PAUSE_CHANGED` when the account's reason or end changed. The CLI se
 While the pause lasts, `start` refuses every new run on the account, whatever its mode. Runs already
 going finish. The tick skips the account's projects, whose items stay in the queue and record
 `its account is held: <account> is paused: <reason>; it waits until <time>`, or
-`…; it waits until it is resumed` without an end. In a [group pool](engine-providers.md#group-pools),
+`…; it waits until it is resumed` without an end. In a
+[group pool](engine-providers.md#group-pools),
 a paused account is passed over like one at its usage limit, so new work goes to the pool's next
 account.
 
@@ -120,7 +124,8 @@ When a lead run ends `failed`, `timeout`, `budget` or `turns`, and the lead run 
 that ended before it did too, the engine holds that account, so a broken sign-in, adapter or
 checkout does not spend its budget one failed run after another. The other accounts go on
 (https://github.com/spy4x/issuemill/issues/937). Stopped runs (a stop, a shutdown, a reboot) and
-runs refused at the usage limit or the sign-in are skipped: they judge no work. Read, write and planning runs
+runs refused at the usage limit or the sign-in are skipped: they judge no work. Read, write and
+planning runs
 never count. The hold is the account's row in `engine_account_holds`, the table a refusal at the
 usage limit writes too ([engine-runs.md](engine-runs.md#a-refusal-at-the-usage-limit)), with
 `failures_wait_ms` set to the wait. The tick skips that account's projects with
@@ -143,11 +148,14 @@ A hold of 15 or 30 minutes sends no push. From 1 hour on, each hold sends one ur
 account's leads start again. A push that fails is not sent again; the next hold sends its own.
 While the account is held already, for either reason, nothing is written and no push goes out.
 `finish` checks this after every run it closes, and so does `status` for a run whose unit died; a
-check that fails leaves the run closed and records an error event (or a log line).
+check that fails leaves the run closed, records an error event (or a log line) and is made again
+later ([closing steps](engine-runs.md#closing-steps)).
 
-The engine's pause stops merges; a pause of one account does not ([queue-merge.md](queue-merge.md#merge-on-green)).
+The engine's pause stops merges; a pause of one account does not
+([queue-merge.md](queue-merge.md#merge-on-green)).
 
-The engine's pause also holds releases, and a pause of one account does not: no bump PR opens and no release tag is
+The engine's pause also holds releases, and a pause of one account does not: no bump PR opens and no
+release tag is
 pushed, because a published version cannot be taken back. Each pass logs
 `dispatcher: release steps wait: the engine is paused: <reason>`
 ([queue-releases.md](queue-releases.md#the-releases-bump-pr)).

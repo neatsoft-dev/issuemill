@@ -23,7 +23,7 @@ export { main as agentRunCli, USAGE } from "./agent-run.ts"
 export { agentFor, claudeAgent, codexAgent, offeredAccounts } from "./agent.ts"
 export { agyPath, agyStdin, agyTranscriptFile } from "./agy.ts"
 export { RunAnswer } from "./answer.ts"
-export { recordRunAsks } from "./asks.ts"
+export { storeRunAsks } from "./asks.ts"
 export { eraseChatQuestions } from "./chat-erase.ts"
 export {
   type ChatImageRefusal,
@@ -64,6 +64,7 @@ export {
   wrapUpText,
 } from "./claude-args.ts"
 export { type CliDeps, main as runCli } from "./cli.ts"
+export { ClosingStep, finishClosingSteps } from "./closing.ts"
 export { type AppServer, type RateLimitsRead, readRateLimits } from "./codex-rate-limits.ts"
 export { recordCodexRefusal, rememberLeadRefusals } from "./codex-refusal.ts"
 export { codexRunFiles } from "./codex.ts"

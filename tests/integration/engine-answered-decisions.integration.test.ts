@@ -32,7 +32,7 @@ import {
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
-import { recordRunAsks, type Run, RunStatus } from "@server/engine-runs/+lib.ts"
+import { type Run, RunStatus, storeRunAsks } from "@server/engine-runs/+lib.ts"
 import { ANSWER, RUN } from "@server/engine-runs/testing/sample.ts"
 import { landsFirst, undo } from "./lands-first.ts"
 import { migratedSchema } from "./migrated-schema.ts"
@@ -94,10 +94,9 @@ async function recordDecision(sql: postgres.Sql, runId: string, issue: string): 
     status: RunStatus.Blocked,
     result: { ...ANSWER, status: `blocked`, decision, subtype: `success` },
   }
-  const push = () => Promise.resolve({ sent: true, detail: `` })
-  const { ids } = await recordRunAsks(sql, push, run, EARLIER, `https://example.test/`)
-  if (ids.length !== 1) throw new Error(`expected one recorded decision, got ${ids.length}`)
-  return ids[0]
+  const stored = await storeRunAsks(sql, run, EARLIER)
+  if (stored.length !== 1) throw new Error(`expected one recorded decision, got ${stored.length}`)
+  return stored[0].id
 }
 
 /** What a {@link scene} lays over a blocked item, its open decision and a live answer. */
