@@ -11,13 +11,16 @@ import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readEngineProject } from "@server/engine-overview/read-overview.ts"
 import {
   type GroupScope,
+  readAccountGroupWeights,
   readGroupChoices,
   readGroupScope,
   readRunAccount,
   readSelectedScope,
   setAccountGroup,
+  setAccountGroupWeight,
   setProjectAccount,
   setProjectGroup,
+  sqlSettingsStore,
 } from "@server/engine-settings/+lib.ts"
 import { engineCalls } from "./engine-calls.ts"
 import {
@@ -28,6 +31,7 @@ import {
   onAccount,
   OTHER_GROUP,
   otherGroup,
+  otherGroupRun,
 } from "./engine-groups.ts"
 import { hintsDuring } from "./engine-hints.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
@@ -176,6 +180,146 @@ async function twoGroups(sql: postgres.Sql) {
   await joinEngineGroup(sql, admin)
   return { admin, mine: await engineGroup(sql), other }
 }
+
+Deno.test(`membership weight defaults to one before and after migration`, async () => {
+  const migration = `t_2026_12_29_145615_account_weights.sql`
+  await withFreshSchema(async (sql) => {
+    await accountInGroup(sql, `old`)
+    await applyMigrations(sql, [migration])
+    await accountInGroup(sql, `fresh`)
+    expect(await sql`SELECT weight FROM account_groups`).toEqual([{ weight: 1 }, { weight: 1 }])
+    await expect(sql`UPDATE account_groups SET weight = 11`).rejects.toThrow(
+      `account_groups_weight_check`,
+    )
+  }, migrationNames().filter((name) => name < migration))
+})
+
+Deno.test(`weight saves every whole value only in the selected group and skips repeats`, async () => {
+  await withSchema(async (sql, app, schema) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    await accountInGroup(sql, `loose`)
+    const scope = await readGroupScope(app, admin, UserRole.ADMIN)
+    const actor = { userId: admin, requestId: uuidV7() }
+    const save = (value: number) =>
+      setAccountGroupWeight(app, `neatsoft`, mine, value, actor, scope)
+    expect(
+      await hintsDuring(sql, schema, async () => {
+        for (let weight = 0; weight <= 10; weight++) {
+          expect(await save(weight)).toBe(`set`)
+          expect(await readAccountGroupWeights(app, mine, scope)).toEqual([
+            { account: `loose`, weight: 1 },
+            { account: `neatsoft`, weight },
+          ])
+        }
+        const before = await sql`SELECT * FROM account_groups WHERE account = 'neatsoft'`
+        expect(await save(10)).toBe(`unchanged`)
+        expect(await sql`SELECT * FROM account_groups WHERE account = 'neatsoft'`).toEqual(before)
+      }),
+    ).toEqual(Array(11).fill(1))
+    expect(await readAccountGroupWeights(app, other, scope)).toEqual([])
+    const audit = await sql`SELECT details FROM audit_events WHERE event_kind = 'account.weight_set'
+      AND actor_user_id = ${admin} AND request_id = ${actor.requestId} ORDER BY id`
+    expect(audit).toHaveLength(11)
+    expect(audit[0].details).toEqual({ account: `neatsoft`, group: mine, old: 1, new: 0 })
+  })
+})
+
+Deno.test(`invalid weights and stale, missing or unauthorized memberships write nothing`, async () => {
+  await withSchema(async (sql, app, schema) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    const scope = await readGroupScope(app, admin, UserRole.ADMIN)
+    const save = (value: number, account = `neatsoft`, group = mine) =>
+      setAccountGroupWeight(app, account, group, value, { userId: admin, requestId: null }, scope)
+    const before = await sql`SELECT * FROM account_groups ORDER BY account`
+    expect(
+      await hintsDuring(sql, schema, async () => {
+        for (const bad of [-1, 11, 1.5, NaN, Infinity]) expect(await save(bad)).toBe(`invalid`)
+        expect(await save(3, `missing`)).toBe(`not_found`)
+        expect(await save(3, `client`)).toBe(`not_found`)
+        await joinEngineGroup(sql, admin, other)
+        expect(await save(3, `client`, other)).toBe(`not_found`)
+        await sql`DELETE FROM group_members WHERE user_id = ${admin}`
+        expect(await save(3)).toBe(`not_found`)
+        await joinEngineGroup(sql, admin)
+        await sql`UPDATE users SET role = ${UserRole.VIEWER} WHERE id = ${admin}`
+        expect(await save(3)).toBe(`not_found`)
+        await sql`UPDATE users SET role = ${UserRole.ADMIN}, blocked_at = now() WHERE id = ${admin}`
+        expect(await save(3)).toBe(`not_found`)
+        await sql`UPDATE users SET blocked_at = NULL, deleted_at = now() WHERE id = ${admin}`
+        expect(await save(3)).toBe(`not_found`)
+        await sql`UPDATE users SET deleted_at = NULL WHERE id = ${admin}`
+        await sql`UPDATE groups SET deleted_at = now() WHERE id = ${mine}`
+        expect(await save(3)).toBe(`not_found`)
+        expect(await readAccountGroupWeights(app, mine, scope)).toEqual([])
+      }),
+    ).toEqual([])
+    expect(await sql`SELECT * FROM account_groups ORDER BY account`).toEqual(before)
+    expect(await sql`SELECT id FROM audit_events`).toEqual([])
+  })
+})
+
+Deno.test(`a failed weight audit rolls the edit back`, async () => {
+  await withFreshSchema(async (sql, app) => {
+    const { admin, mine } = await twoGroups(sql)
+    const scope = await readGroupScope(app, admin, UserRole.ADMIN)
+    await sql`ALTER TABLE audit_events ADD CONSTRAINT no_weight CHECK (event_kind <> 'account.weight_set')`
+    const actor = { userId: admin, requestId: null }
+    await expect(setAccountGroupWeight(app, `neatsoft`, mine, 0, actor, scope)).rejects.toThrow(
+      `no_weight`,
+    )
+    expect(await sql`SELECT weight FROM account_groups WHERE account = 'neatsoft'`).toEqual([{
+      weight: 1,
+    }])
+  })
+})
+
+Deno.test(`both move paths reset weight only on a move and keep projects and runs`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    await otherGroupRun(sql)
+    const history = await sql`SELECT * FROM runs`
+    await accountInGroup(sql, `loose`)
+    await sql`UPDATE account_groups SET weight = 8`
+    const actor = { userId: admin, requestId: null }
+    const move = sqlSettingsStore(app).moveAccount
+    await move(`client`, other, actor)
+    await setAccountGroup(app, `loose`, mine, mine, actor, null)
+    const weights = () => sql`SELECT account, weight FROM account_groups ORDER BY account`
+    expect((await weights()).map((row) => row.weight)).toEqual([8, 8, 8])
+    await move(`client`, mine, actor)
+    await setAccountGroup(app, `loose`, other, mine, actor, null)
+    expect(await weights()).toEqual([
+      { account: `client`, weight: 1 },
+      { account: `loose`, weight: 1 },
+      { account: `neatsoft`, weight: 8 },
+    ])
+    expect(await sql`SELECT project, group_id FROM project_accounts WHERE account = 'client'`)
+      .toEqual([{ project: `clientapp`, group_id: mine }])
+    expect(await sql`SELECT * FROM runs`).toEqual(history)
+  })
+})
+
+Deno.test(`a weight edit queued behind a move cannot change the new membership`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    await accountInGroup(sql, `loose`)
+    const scope = await readGroupScope(app, admin, UserRole.ADMIN)
+    const actor = { userId: admin, requestId: null }
+    let edit!: Promise<string>
+    await sql.begin(async (tx) => {
+      const [{ pid }] = await tx`SELECT pg_backend_pid() AS pid, pg_advisory_xact_lock(4900375)`
+      edit = setAccountGroupWeight(app, `loose`, mine, 9, actor, scope)
+      await until(async () =>
+        (await sql`SELECT 1 FROM pg_stat_activity
+        WHERE ${pid} = ANY(pg_blocking_pids(pid))`).length > 0, `the edit waiting for the move`)
+      await tx`UPDATE account_groups SET group_id = ${other} WHERE account = 'loose'`
+    })
+    expect(await edit).toBe(`not_found`)
+    expect(await sql`SELECT weight FROM account_groups WHERE account = 'loose'`).toEqual([{
+      weight: 1,
+    }])
+  })
+})
 
 Deno.test(`a group's accounts and a project's offered accounts carry each one's agent`, async () => {
   await withSchema(async (sql, app) => {

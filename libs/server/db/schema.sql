@@ -3495,6 +3495,7 @@ CREATE TABLE account_groups (
     group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
     updated_by INT4 NOT NULL,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    weight SMALLINT NOT NULL DEFAULT 1 CHECK (weight BETWEEN 0 AND 10),
     UNIQUE (account, group_id)
 );
 CREATE INDEX idx_account_groups_group ON account_groups (group_id);

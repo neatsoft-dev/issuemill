@@ -234,6 +234,12 @@ an administrator ([priorities-page.md](priorities-page.md), [limits-page.md](lim
 `libs/server/engine-settings/groups.ts` is the one place that reads a project's, an account's or a
 run's group and the groups a person sees.
 
+Each account's membership stores a whole weight from 0 to 10. Existing and new memberships
+start at 1. Moving the account to another group resets it to 1. Assigning the same group again
+keeps the weight. Only a live administrator who belongs to the group can change it. A change
+writes an `account.weight_set` audit event with `{ account, group, old, new }` and sends one
+engine change notification. The dispatcher does not use these weights yet.
+
 Two commands move them, each with an idempotency key, the administrator role and the second
 factor, like the lead limit. Limits uses the first to assign an account of no group, or of a
 deleted one, then focuses
