@@ -172,13 +172,15 @@ export type ChecksRead =
   | { missing: true }
   | { error: string }
 
+const PUSH_CONTEXT = `ci/woodpecker/push/ci`
+
 /** A green rollup alone can be a nightly check with no push build at all. */
 function mainChecks(target: string, commits: MainCommit[], beforeRun = false): ChecksRead {
   const commit = commits.find(({ oid }) => oid === target)
   if (!commit) return { missing: true }
-  const push = commit.contexts.filter(({ context }) => context === `ci/woodpecker/push/ci`)
+  const push = commit.contexts.filter(({ context }) => context === PUSH_CONTEXT)
   // A previous manual failure must be retestable. A push in flight can finish alongside browsers.
-  // After the run require both the complete rollup and the named push to be green.
+  // Only releaseChecks can verify a cancelled push after the run.
   if (
     beforeRun && push.length === 1 && (UNFINISHED.includes(push[0].state) ||
       (push[0].state === MAIN_GREEN &&
@@ -188,6 +190,63 @@ function mainChecks(target: string, commits: MainCommit[], beforeRun = false): C
     return { error: `no green main push` }
   }
   return { state: commit.state }
+}
+
+const Contexts = type({
+  totalCount: `number.integer`,
+  nodes: type({ context: `string`, state: `string`, description: `string | null` })
+    .or({ name: `string`, status: `string`, conclusion: `string | null` }).array(),
+})
+const ExactChecks = type({
+  data: {
+    repository: { object: { oid: type(COMMIT), statusCheckRollup: { contexts: Contexts } } },
+  },
+  "errors?": `never`,
+})
+
+/** History omits old commits and the description distinguishing cancellation from other errors. */
+async function releaseChecks(
+  deps: UpdateDeps,
+  target: string,
+  images: boolean,
+): Promise<ChecksRead> {
+  const commits = await deps.github.mainCommits(REPO)
+  const checks = mainChecks(target, commits)
+  const commit = commits.find(({ oid }) => oid === target)
+  if (commit) {
+    const pushes = commit.contexts.filter(({ context }) => context === PUSH_CONTEXT)
+    if (!images || pushes.length !== 1 || pushes[0].state !== `ERROR`) return checks
+  }
+
+  const [owner, name] = REPO.split(`/`)
+  const query = `query { repository(owner:"${owner}",name:"${name}") {
+    object(expression:"${target}") { ... on Commit { oid statusCheckRollup {
+      contexts(first:100) { totalCount nodes {
+        ... on StatusContext { context state description }
+        ... on CheckRun { name status conclusion }
+      } }
+    } } }
+  } }`
+  const read = await output(deps, [`gh`, `api`, `graphql`, `-f`, `query=${query}`])
+    .then((text) => ExactChecks(JSON.parse(text)))
+    .catch(() => null)
+  if (!read || read instanceof type.errors) return { error: `invalid commit checks` }
+  const { oid, statusCheckRollup: { contexts } } = read.data.repository.object
+  if (oid !== target || contexts.nodes.length !== contexts.totalCount) {
+    return { error: `incomplete commit checks` }
+  }
+  let pushes = 0
+  const passed = contexts.nodes.every((node) => {
+    if (`name` in node) {
+      return node.name !== PUSH_CONTEXT && node.status === `COMPLETED` &&
+        node.conclusion === MAIN_GREEN
+    }
+    if (node.context !== PUSH_CONTEXT) return node.state === MAIN_GREEN
+    pushes++
+    return node.state === MAIN_GREEN ||
+      (images && node.state === `ERROR` && node.description === `Pipeline was canceled`)
+  })
+  return { state: passed && pushes === 1 ? MAIN_GREEN : `FAILURE` }
 }
 
 /** Everything {@link decide} needs, gathered by one pass. */
@@ -789,9 +848,12 @@ const Gate = type({
   hour: `number.integer`,
   last: type(COMMIT).or(`null`),
   green: type(COMMIT).or(`null`),
+  "greenImages?": type(COMMIT).or(`null`),
   pending: Manual.or(`null`),
   waiting: type(COMMIT).or(`null`),
+  "waitingImages?": type(COMMIT).or(`null`),
 })
+const IMAGES = [`image-api`, `image-spa-prod`, `image-admin-prod`, `image-mpa-prod`]
 const REQUIRED = {
   ci: [`check`, `secrets`, `integration`, `runtimes`],
   "ci-browser": [`browser`, `lighthouse`],
@@ -898,10 +960,21 @@ async function finishSuite(
         )
     })
     gate.waiting = passed ? run.commit : null
+    const children = read.workflows?.find(({ name }) => name === `ci`)?.children
+    gate.waitingImages = passed && IMAGES.every((name) => {
+        const matches = children?.filter((step) => step.name === name)
+        return matches?.length === 1 && matches[0].state === `success`
+      })
+      ? run.commit
+      : null
     if (!passed) {
       await reportSuite(deps, id, read, gate.green)
-      if (gate.green === run.commit) gate.green = null
       deps.log(`${label} failed or incomplete`)
+    }
+    // Retesting the same SHA replaces its previous evidence, even while the push is pending.
+    if (gate.green === run.commit) {
+      gate.green = null
+      gate.greenImages = null
     }
     gate.last = run.commit
     gate.pending = null
@@ -918,7 +991,7 @@ export async function releaseTarget(
   deps: UpdateDeps,
   commit: string,
   hotfix: boolean,
-): Promise<string | null> {
+): Promise<{ target: string; images: boolean } | null> {
   const { ci, fs } = deps
   const file = `${dirname(deps.updateHold)}/hourly-suite.json`
   const raw = await fs.readText(file)
@@ -937,10 +1010,12 @@ export async function releaseTarget(
   // A passing suite alone must not displace the last verified candidate.
   const confirm = async () => {
     if (!gate.waiting) return
-    const checks = mainChecks(gate.waiting, await deps.github.mainCommits(REPO))
+    const checks = await releaseChecks(deps, gate.waiting, gate.waitingImages === gate.waiting)
     if (checksHold(gate.waiting.slice(0, 7), checks)) return
     gate.green = gate.waiting
+    gate.greenImages = gate.waitingImages ?? null
     gate.waiting = null
+    gate.waitingImages = null
     await save()
   }
   await confirm()
@@ -990,11 +1065,10 @@ export async function releaseTarget(
       deps.log(`suite unavailable, releasing the last verified commit: ${message(error)}`)
     }
   }
-  if (hotfix) {
-    if (gate.green !== commit || gate.last !== commit) throw new Error(`hotfix suite failed`)
-    return commit
+  if (hotfix && (gate.green !== commit || gate.last !== commit)) {
+    throw new Error(`hotfix suite failed`)
   }
-  return gate.green
+  return gate.green ? { target: gate.green, images: gate.greenImages === gate.green } : null
 }
 
 /** Measure the fetched tip, even when the hourly gate selected an older green commit. */
@@ -1061,6 +1135,7 @@ export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<Pass
     await prepareCheckout(deps)
     let facts = await gather(deps, state)
     let action = decide(facts)
+    let images = false
     if (action.act === UpdateAct.Switch) {
       await switchToMain(deps)
       facts = await gather(deps, state)
@@ -1073,17 +1148,16 @@ export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<Pass
       action.act === UpdateAct.Deploy || (action.act === UpdateAct.Skip &&
         [SkipReason.Deployed, SkipReason.Checks].includes(action.reason))
     ) {
-      const target = await deps.releaseTarget(deps, facts.target, hotfix)
-      if (!target) return await skipped(deps, facts)
+      const release = await deps.releaseTarget(deps, facts.target, hotfix)
+      if (!release) return await skipped(deps, facts)
+      const { target } = release
+      images = release.images
       if (target !== facts.target) {
         await output(deps, [`git`, `merge-base`, `--is-ancestor`, target, facts.target])
         await output(deps, [`git`, `merge-base`, `--is-ancestor`, `HEAD`, target])
       }
-      if (target !== facts.target || hotfix) {
-        // A push which was missing when the hotfix started may now have passed.
-        // The final push check below is mandatory for either release path.
-        action = decide({ ...facts, target, checks: { state: MAIN_GREEN } })
-      }
+      // The suite may have verified a cancellation since gather. Always recheck before deploy.
+      action = decide({ ...facts, target, checks: { state: MAIN_GREEN } })
     }
     if (action.act === UpdateAct.Skip) {
       return await skipped(deps, facts, action.reason, action.why)
@@ -1097,22 +1171,7 @@ export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<Pass
     if (await deps.fs.readText(deps.updateHold) !== null) {
       return { success: true, output: `deployed nothing: manual update hold` }
     }
-    const checks = mainChecks(action.commit, await deps.github.mainCommits(REPO))
-    // The last good SHA may be outside the twenty-commit history when main stays red.
-    // It was verified when saved. Recheck its current push directly before promoting it.
-    if (`missing` in checks && action.commit !== facts.target) {
-      const result = await output(deps, [
-        `gh`,
-        `api`,
-        `repos/${REPO}/commits/${action.commit}/status`,
-        `--jq`,
-        `.statuses[] | select(.context == "ci/woodpecker/push/ci") | .state`,
-      ])
-      if (result !== `success`) throw new Error(`no green push for ${short}`)
-    }
-    const why = `missing` in checks && action.commit !== facts.target
-      ? null
-      : checksHold(short, checks)
+    const why = checksHold(short, await releaseChecks(deps, action.commit, images))
     if (why) {
       return await skipped(deps, facts, SkipReason.Checks, why)
     }

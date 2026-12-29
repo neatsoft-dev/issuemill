@@ -679,11 +679,8 @@ What to expect during a hotfix or retry:
 
 - If the timer fires during a long hotfix, the service fails immediately. Both use
   `flock -n` so two passes cannot update the same checkout at once.
-- If the pinned tip drops out of the 20 newest main commits during the run, the hotfix
-  cannot verify its checks. Only the hourly release can look up the push directly for an
-  older commit it already verified.
-- A green push lets the updater retry a failed manual browser check. To release the tip,
-  the push and the combined checks must both be green at the end.
+- A green push lets the updater retry a failed manual browser check. Both hourly and
+  hotfix releases check the exact SHA if it leaves the 20 newest main commits.
 - If a retest times out, the hourly release cannot use that SHA's earlier success while
   the new result is pending. The retest could still fail and revoke that success.
 - A missing pipeline stays pending because a temporary outage can look the same. The next
@@ -743,8 +740,13 @@ Each pass, `deno task engine:update`:
    MPA, SPA, Lighthouse and both end-to-end shards. A failed suite opens or updates one
    `p1-critical` issue with failed tests and a comparison since the last green. It never holds
    merges. The ordinary push and nightly repair rules still apply.
-4. Selects the newest suite success with a green push, even if a newer commit failed, could
-   not start or is still running after the deadline. Rechecks the rollback hold and push.
+4. Selects the newest verified suite even if a newer commit failed, could not start or is still
+   running after the deadline. Rechecks the rollback hold and commit checks before deploying.
+   The push must pass unless GitHub reports exactly one `ci/woodpecker/push/ci` with `ERROR`
+   and `Pipeline was canceled`. That exception requires every other check to pass and the
+   same manual suite to have built the API, SPA, admin and MPA images successfully. The
+   updater saves image evidence by SHA in `hourly-suite.json`. Older records without it
+   still need a green push. An incomplete lookup cannot authorize deployment.
    The commit must advance the recorded live revision and allow a fast-forward from the clone.
    A commit already deployed or one that failed deployment twice is skipped.
 5. Fast-forwards to that exact commit, runs `deno task env:decrypt` and `deno task deploy`, which
@@ -770,8 +772,7 @@ Each pass, `deno task engine:update`:
    When the deploy verifies that a newer commit is already live, the update reports and records
    that commit as deployed. The commit last tried remains the one the update requested.
 
-A commit turns green only when its push pipeline runs, so Woodpecker must not cancel a waiting
-push pipeline when the next merge lands: the repository's **Cancel previous pipelines** setting
+To avoid cancelling a waiting push when the next merge lands, **Cancel previous pipelines**
 leaves `push` off ([Activating a repository](woodpecker-ci-setup.md#activating-a-repository)).
 At the start of every pass the update checks that setting, removes only `push` if present and
 sends a notice after a successful change. If the read or write fails, the pass logs the failure

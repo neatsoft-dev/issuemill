@@ -262,11 +262,14 @@ as `@daily`, with no seconds field, in the cron's time zone, UTC unless set.
 ## How a merge reaches the live instance
 
 [The engine update](homelab-engine-jobs.md#the-engine-update) tests changed main hourly,
-then deploys the newest fully green commit. Its Woodpecker account needs
+then deploys the newest verified commit. Its Woodpecker account needs
 permission to request manual pipelines. A hotfix uses the same checks immediately.
 The manual pipeline includes integration, runtime checks, all four deployed image builds,
 MPA, SPA, quick Lighthouse and both end-to-end shards. The updater reports failures
-separately from merge checks.
+separately from merge checks. If the push ends in `ERROR` with `Pipeline was canceled`,
+the updater can still deploy that SHA when the suite proves all four image builds passed
+and every other check succeeded. It checks the exact SHA again before deployment, even
+after the commit leaves the 20 most recent main commits.
 
 If the database still lacks a migration, see
 [After a merge that adds a migration](homelab.md#after-a-merge-that-adds-a-migration).
@@ -308,10 +311,8 @@ branch runs the deploy. A failed deploy turns that push pipeline red; fix it bef
 3. Check that a pull request without `[WIP]` in its title shows both statuses,
    `ci/woodpecker/pr/ci` and `ci/woodpecker/pr/ci-browser` (`gh pr checks <number>`).
 4. In the repository's settings, **Cancel previous pipelines**, keep `pull_request` and
-   `pull_request_metadata` and leave `push` off. The engine update deploys only a commit of `main`
-   whose push pipeline is green ([The engine update](homelab-engine-jobs.md#the-engine-update)).
-   With `push` on, Woodpecker cancels a waiting push pipeline whenever the next merge lands, so on
-   a busy day no commit of `main` turns green and nothing deploys
+   `pull_request_metadata` and leave `push` off. With `push` on, Woodpecker cancels a waiting
+   push pipeline whenever the next merge lands. On a busy day this can cancel every push
    ([#1034](https://github.com/spy4x/ringmaster/issues/1034)). Woodpecker keeps this setting in
    its database only, so set it again on a rebuilt CI server, with the API too:
    `tools/woodpecker-api.sh repos/<repo id> -X PATCH -H 'Content-Type: application/json' -d

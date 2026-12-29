@@ -227,7 +227,7 @@ function host(
       const command = argv.slice(0, 4).join(` `)
       return Promise.resolve(answers[key] ?? answers[command] ?? defaults[key] ?? ok())
     },
-    releaseTarget: (_deps, tip) => Promise.resolve(tip),
+    releaseTarget: (_deps, target) => Promise.resolve({ target, images: false }),
     issues: {
       openIssueByTitle: () => Promise.resolve(null),
       createIssue: () => Promise.resolve(`${REPO}#42`),
@@ -392,7 +392,7 @@ Deno.test(`#3101: an overdue skip retries the unsent failure alert without retry
 
 Deno.test(`#3101: an older green release already live reports the oldest pending merge at exactly six hours`, async () => {
   const { deps, clock } = host({ [HISTORY]: ok(`${T0 / 1000}\n${T0 / 1000 + 60}\n`) })
-  deps.releaseTarget = () => Promise.resolve(OLD)
+  deps.releaseTarget = () => Promise.resolve({ target: OLD, images: false })
   clock.now += 21_600_000
   expect(await updatePass(deps)).toEqual({
     success: true,
@@ -406,7 +406,7 @@ Deno.test(`#3101: a final check skip shows the shorter wait and keeps the reason
   const { deps, clock } = host({}, commits)
   deps.releaseTarget = () => {
     commits[0] = main([NEW, `FAILURE`])[0]
-    return Promise.resolve(NEW)
+    return Promise.resolve({ target: NEW, images: false })
   }
   clock.now += 61_000
   expect(await updatePass(deps)).toEqual({
@@ -1424,7 +1424,7 @@ Deno.test(`every command of a pass without a push runs in the update's own clone
   }
   const deps: UpdateDeps = {
     ...updateDeps(paths, exec, fs, parentEnv),
-    releaseTarget: (_deps, tip) => Promise.resolve(tip),
+    releaseTarget: (_deps, target) => Promise.resolve({ target, images: false }),
     github: {
       mainCommits: () => Promise.resolve([{ oid: NEW, state: `SUCCESS`, contexts: [pushCheck] }]),
     },
@@ -2130,6 +2130,166 @@ function candidate(result: unknown, started = run) {
     return Promise.resolve(Response.json({ id: 15, cancel_previous_pipeline_events: [] }))
   }
   return { ...fake, starts, commits }
+}
+
+const cancelled = { ...pushCheck, state: `ERROR`, description: `Pipeline was canceled` }
+const images = [`image-api`, `image-spa-prod`, `image-admin-prod`, `image-mpa-prod`]
+  .map((name) => ({ name, state: `success` }))
+const built = { ...server, children: [...server.children, ...images] }
+const verified = { ...passed, workflows: [workflow, built, shard, shard] }
+const suiteFile = `${dirname(UPDATE_HOLD)}/hourly-suite.json`
+
+/** Run the suite while the push is pending, then answer exact lookups after cancellation. */
+async function afterCancellation(result = verified) {
+  const fake = candidate(result, result)
+  const { deps, commits } = fake
+  commits[0] = main([NEW, `PENDING`])[0]
+  await updatePass(deps)
+  commits[0] = main([NEW, `ERROR`])[0]
+  const contexts = { totalCount: 1, nodes: [cancelled] as object[] }
+  const object = { oid: NEW, statusCheckRollup: { contexts } }
+  const lookups: string[][] = []
+  const original = deps.run
+  deps.run = (argv, ms, cwd) => {
+    if (argv[2] !== `graphql`) return original(argv, ms, cwd)
+    lookups.push([...argv])
+    return Promise.resolve(ok(JSON.stringify({ data: { repository: { object } } })))
+  }
+  return { ...fake, contexts, object, lookups }
+}
+
+for (const where of [`at the same tip`, `outside history`]) {
+  Deno.test(`#3079 a verified cancellation deploys next pass ${where}`, async () => {
+    const { deps, commits, fs, starts, ran, lookups } = await afterCancellation()
+    expect(JSON.parse((await fs.readText(suiteFile))!).waiting).toBe(NEW)
+    if (where === `outside history`) commits.length = 0
+    expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+    expect(JSON.parse((await fs.readText(suiteFile))!)).toMatchObject({ green: NEW, waiting: null })
+    expect(starts).toEqual([`main`])
+    expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+    expect(lookups).toHaveLength(2)
+    for (const argv of lookups) expect(argv.join(` `)).toContain(NEW)
+  })
+}
+
+Deno.test(`#3079 a green push outside history needs no image proof with 100 passing checks`, async () => {
+  const { deps, commits, contexts, ran } = await afterCancellation(passed)
+  commits.length = 0
+  contexts.nodes = [
+    { ...pushCheck, description: null },
+    { context: `nightly`, state: `SUCCESS`, description: null },
+    ...Array.from({ length: 98 }, (_, index) => ({
+      name: `check-${index}`,
+      status: `COMPLETED`,
+      conclusion: `SUCCESS`,
+    })),
+  ]
+  contexts.totalCount = 100
+  await updatePass(deps)
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
+
+Deno.test(`#3079 a late failure outside history stops a verified deployment`, async () => {
+  const { deps, commits, contexts, ran, lookups } = await afterCancellation()
+  commits.length = 0
+  await releaseTarget(deps, NEW, false)
+  expect(lookups).toHaveLength(1)
+  contexts.nodes.push({ name: `late`, status: `COMPLETED`, conclusion: `FAILURE` })
+  contexts.totalCount++
+  await updatePass(deps)
+  expect(lookups).toHaveLength(2)
+  expect(ran).not.toContain(DEPLOY)
+})
+
+for (
+  const [reason, nodes] of Object.entries({
+    failure: [{ ...cancelled, state: `FAILURE` }],
+    ambiguous: [{ ...cancelled, description: `Pipeline was canceled?` }],
+    pending: [{ ...cancelled, state: `PENDING` }],
+    absent: [{ ...cancelled, context: `another`, state: `SUCCESS` }],
+    duplicate: [cancelled, cancelled],
+    unrelated: [cancelled, { context: `another`, state: `FAILURE`, description: null }],
+    running: [cancelled, { name: `another`, status: `IN_PROGRESS`, conclusion: `SUCCESS` }],
+    malformed: [cancelled, {}],
+    truncated: [cancelled],
+    mismatch: [cancelled],
+  })
+) {
+  Deno.test(`#3079 ${reason} in exact checks cannot promote waiting`, async () => {
+    const { deps, contexts, object, fs, ran } = await afterCancellation()
+    contexts.nodes = nodes
+    contexts.totalCount = nodes.length + Number(reason === `truncated`)
+    if (reason === `mismatch`) object.oid = MID
+    await updatePass(deps)
+    expect(JSON.parse((await fs.readText(suiteFile))!).green).toBeNull()
+    expect(ran).not.toContain(DEPLOY)
+  })
+}
+
+for (
+  const [reason, result] of Object.entries({
+    incomplete: { ...verified, workflows: [workflow, built, shard] },
+    failed: { ...verified, status: `failure` },
+    legacy: passed,
+  })
+) {
+  Deno.test(`#3079 ${reason} suite cannot excuse cancellation`, async () => {
+    const { deps, fs, ran } = await afterCancellation(result)
+    await updatePass(deps)
+    expect(JSON.parse((await fs.readText(suiteFile))!).green).toBeNull()
+    expect(ran).not.toContain(DEPLOY)
+  })
+}
+
+for (const state of [`missing`, `skipped`, `failure`, `duplicate`]) {
+  Deno.test(`#3079 a ${state} image cannot excuse cancellation`, async () => {
+    const result = structuredClone(verified)
+    const children = result.workflows[1].children
+    if (state === `missing`) children.pop()
+    else if (state === `duplicate`) children.push(images[0])
+    else children[server.children.length].state = state
+    const { deps, fs, ran } = await afterCancellation(result)
+    await updatePass(deps)
+    expect(JSON.parse((await fs.readText(suiteFile))!).green).toBeNull()
+    expect(ran).not.toContain(DEPLOY)
+  })
+}
+
+for (const proof of [`legacy`, `another SHA`]) {
+  Deno.test(`#3079 saved evidence from ${proof} cannot excuse cancellation`, async () => {
+    const { deps, commits, fs, ran } = await afterCancellation()
+    const gate = JSON.parse((await fs.readText(suiteFile))!)
+    gate.waitingImages = proof === `legacy` ? undefined : MID
+    await fs.writeText(suiteFile, JSON.stringify(gate))
+    commits.length = 0
+    await updatePass(deps)
+    expect(JSON.parse((await fs.readText(suiteFile))!).green).toBeNull()
+    expect(ran).not.toContain(DEPLOY)
+  })
+}
+
+for (const newer of [`waiting`, `failed`, `pending`]) {
+  Deno.test(`#3079 green image proof survives a newer ${newer} run`, async () => {
+    const result = structuredClone(verified)
+    const { deps, commits, clock, ran } = await afterCancellation(result)
+    await releaseTarget(deps, NEW, false)
+    result.commit = MID
+    if (newer === `failed`) result.status = `failure`
+    if (newer === `waiting`) result.workflows[1].children.pop()
+    commits.unshift(...main([MID, `PENDING`]))
+    clock.now += HOLD_MS
+    const original = deps.run
+    deps.run = (argv, ms, cwd) =>
+      argv[1] === `rev-parse` ? Promise.resolve(ok(MID)) : original(argv, ms, cwd)
+    const fetch = deps.ci.fetch
+    deps.ci.fetch = (url, init) => {
+      if (newer === `pending` && String(url).endsWith(`/pipelines/71`)) clock.now += 60 * MIN
+      return fetch(url, init)
+    }
+    await updatePass(deps)
+    expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+    expect((await deps.readState()).deployed).toBe(NEW)
+  })
 }
 
 Deno.test(`#2966 hourly and daily ticks resume the actual launch after finishing an older run`, async () => {
