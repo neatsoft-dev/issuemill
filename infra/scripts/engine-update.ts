@@ -20,6 +20,7 @@
  */
 import { dirname, fromFileUrl } from "@std/path"
 import { type } from "arktype"
+import { BodyReadTimeoutError } from "@spy4x/net/bounded-body"
 import { atomicWriteJson, readJsonFile } from "@spy4x/platform/server/atomic-json"
 import type { FileSystemPort } from "@spy4x/platform/server/ports"
 import {
@@ -841,6 +842,21 @@ ${names.join(`\n`) || `No test names available. Check pipeline ${run.number}.`}
   else await deps.issues.createIssue(REPO, TITLE, body, [`bug`, `p1-critical`])
 }
 
+/** Identify the suite request whether it stalled before or after the headers arrived. */
+async function suiteRequest(step: string, ...args: Parameters<typeof woodpecker>) {
+  try {
+    return await woodpecker(...args)
+  } catch (error) {
+    if (
+      error instanceof BodyReadTimeoutError ||
+      (error instanceof Error && error.name === `TimeoutError`)
+    ) {
+      throw new Error(`Woodpecker ${step} timed out`, { cause: error })
+    }
+    throw error
+  }
+}
+
 /** Resume a queued run after a timeout. Only a complete, matching pipeline can advance green. */
 async function finishSuite(
   deps: UpdateDeps,
@@ -853,7 +869,9 @@ async function finishSuite(
   const label = `browser and integration pipeline ${run.number} for ${run.commit.slice(0, 7)}`
   deps.log(`waiting for ${label}`)
   while (deps.now() < deadline) {
-    const read = Suite(await woodpecker(deps.ci, token, `repos/${id}/pipelines/${run.number}`))
+    const read = Suite(
+      await suiteRequest(`poll`, deps.ci, token, `repos/${id}/pipelines/${run.number}`),
+    )
     if (read instanceof type.errors || read.number !== run.number || read.commit !== run.commit) {
       throw new Error(`${label} missing or stale`)
     }
@@ -929,7 +947,7 @@ export async function releaseTarget(
     try {
       const token = await tokenOf(ci)
       if (!token) throw new Error(`browser checks need Woodpecker`)
-      const repo = PipelineRepo(await woodpecker(ci, token, `repos/lookup/${REPO}`))
+      const repo = PipelineRepo(await suiteRequest(`lookup`, ci, token, `repos/lookup/${REPO}`))
       if (repo instanceof type.errors) throw new Error(`browser repository lookup failed`)
       const finish = async () => {
         await finishSuite(deps, gate, repo.id, token, start + (hotfix ? 180 : 45) * 60_000)
@@ -942,7 +960,15 @@ export async function releaseTarget(
         await save()
         const body = JSON.stringify({ branch: `main` })
         const run = Manual(
-          await woodpecker(ci, token, `repos/${repo.id}/pipelines`, `POST`, body, LAUNCH_MS),
+          await suiteRequest(
+            `launch`,
+            ci,
+            token,
+            `repos/${repo.id}/pipelines`,
+            `POST`,
+            body,
+            LAUNCH_MS,
+          ),
         )
         if (run instanceof type.errors || run.commit !== commit) {
           throw new Error(`browser run missing or main moved before launch`)

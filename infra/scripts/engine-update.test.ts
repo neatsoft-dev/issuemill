@@ -2,6 +2,7 @@ import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { dirname, fromFileUrl } from "@std/path"
+import { BodyReadTimeoutError } from "@spy4x/net/bounded-body"
 import type { RunCommandOptions, RunCommandResult } from "@spy4x/platform/server/run-command"
 import { type MemoryFileSystem, memoryFileSystem } from "@spy4x/platform/server/testing"
 import { DEPLOY_MARKER_MAX_MS, type MainCommit } from "../../libs/server/engine-queue/+lib.ts"
@@ -2059,6 +2060,71 @@ Deno.test(`#2580 a new tip during the browser run cannot replace the tested comm
   expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
   await updatePass(deps)
   expect(starts).toHaveLength(1)
+})
+
+Deno.test(`#2836 a suite lookup timeout names the request and starts nothing`, async () => {
+  const { deps, starts } = candidate(passed)
+  const fetch = deps.ci.fetch
+  let lookups = 0
+  deps.ci.fetch = (url, init) => {
+    // The push cancellation check looks up the same repository first.
+    if (String(url).includes(`/repos/lookup/`) && ++lookups === 2) {
+      return Promise.reject(new DOMException(`timeout`, `TimeoutError`))
+    }
+    return fetch(url, init)
+  }
+  expect(await updatePass(deps)).toEqual({ success: false, error: `Woodpecker lookup timed out` })
+  expect(starts).toEqual([])
+})
+
+Deno.test(`#2836 a launch timeout waits until the next hour to start again`, async () => {
+  const { deps, clock, starts, ran } = candidate(passed)
+  clock.now -= HOLD_MS
+  const fetch = deps.ci.fetch
+  deps.ci.fetch = (url, init) => {
+    const response = fetch(url, init)
+    if (init?.method === `POST` && starts.length === 1) {
+      return Promise.reject(new DOMException(`timeout`, `TimeoutError`))
+    }
+    return response
+  }
+  expect(await updatePass(deps)).toEqual({ success: false, error: `Woodpecker launch timed out` })
+  await updatePass(deps)
+  expect(starts).toEqual([`main`])
+  clock.now += HOLD_MS
+  await updatePass(deps)
+  expect(starts).toEqual([`main`, `main`])
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
+
+Deno.test(`#2836 a poll body timeout resumes the pending pipeline without relaunching`, async () => {
+  const { deps, starts, ran } = candidate(passed)
+  const fetch = deps.ci.fetch
+  deps.ci.fetch = (url, init) => {
+    if (String(url).endsWith(`/pipelines/71`)) {
+      deps.ci.fetch = fetch
+      return Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start: (controller) => controller.error(new BodyReadTimeoutError(30_000)),
+          }),
+        ),
+      )
+    }
+    return fetch(url, init)
+  }
+  expect(await updatePass(deps)).toEqual({ success: false, error: `Woodpecker poll timed out` })
+  await updatePass(deps)
+  expect(starts).toEqual([`main`])
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
+
+Deno.test(`#2836 a launch failure unrelated to timeouts keeps its message`, async () => {
+  const { deps } = candidate(passed)
+  const fetch = deps.ci.fetch
+  deps.ci.fetch = (url, init) =>
+    init?.method === `POST` ? Promise.reject(new Error(`offline`)) : fetch(url, init)
+  expect(await updatePass(deps)).toEqual({ success: false, error: `offline` })
 })
 
 Deno.test(`a browser run that takes long to start is still recorded and released`, async () => {
