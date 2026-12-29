@@ -1,6 +1,6 @@
 /**
  * The nightly docs job (docs/engine-docs.md): each night, for every live project, a run checks the
- * documentation and comments that the pull requests merged before midnight changed against the
+ * documentation and comments that the pull requests merged by midnight changed against the
  * code, and corrects them in one pull request, which a second run reviews. A systemd timer calls
  * {@link main} every few minutes through the night. One pass settles the runs that ended, then
  * starts what is next, so it never waits for a run, and a pass that dies is made up by the next.
@@ -341,7 +341,7 @@ and the documentation where it does not.
     const failed = checks.length - 1 - checks.findLastIndex(({ state }) => state === DocsState.Done)
     const max = Math.max(MIN_LINES, Math.floor(MAX_LINES / 2 ** failed))
     const merged = (await deps.pulls.mergedSince(repo, since))
-      .filter(({ mergedAt }) => mergedAt < midnight)
+      .filter(({ mergedAt }) => mergedAt <= midnight)
     const read: PullMaterial[] = []
     // Never skip lines from a later merge if the partial group is absent.
     const skip = merged[0]?.mergedAt.getTime() === since.getTime() + 1 ? lineOffset : 0

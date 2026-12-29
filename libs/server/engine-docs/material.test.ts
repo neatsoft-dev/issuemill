@@ -62,6 +62,31 @@ Deno.test(`a split merge counts only its own lines and keeps findings without li
   expect(next.mergedUntil).toEqual(at(2))
 })
 
+Deno.test(`a finding between tied pulls at the line limit is read exactly once`, () => {
+  const note = { ...pull(2, 0, 1), findings: [`wording`] }
+  const pulls = [pull(1, 1_800), note, pull(3, 10, 1)]
+  const first = batchOf(pulls)
+  const next = batchOf(pulls, 1_800, first.lineOffset)
+  expect(first.pulls.map(({ lines }) => lines.length)).toEqual([1_800, 0])
+  const checked = [...first.pulls, ...next.pulls]
+  expect(checked.flatMap((p) => p.findings)).toEqual([`wording`])
+  expect(checked.flatMap((p) => p.lines)).toEqual([...pulls[0].lines, ...pulls[2].lines])
+  expect(next.rest).toBe(0)
+})
+
+Deno.test(`a full batch keeps trailing findings and resumes after earlier findings`, () => {
+  const note = { ...pull(1, 0), findings: [`first`] }
+  const split = { ...pull(2, 4, 1), findings: [`second`] }
+  const last = { ...pull(3, 0, 1), findings: [`third`] }
+  const later = { ...pull(4, 0), findings: [`later`] }
+  const pulls = [note, split, last, later]
+  const first = batchOf(pulls, 2)
+  const next = batchOf(pulls, 2, first.lineOffset)
+  expect(first.pulls.flatMap((p) => p.findings)).toEqual([`first`, `second`])
+  expect(next.pulls).toEqual([{ ...split, lines: split.lines.slice(2), findings: [] }, last, later])
+  expect(next.rest).toBe(0)
+})
+
 Deno.test(`a batch without documentation lines or findings is no work`, () => {
   expect(hasWork(batchOf([pull(1, 0), pull(2, 0)]))).toBe(false)
   expect(hasWork(batchOf([{ ...pull(1, 0), findings: [`- \`a.md:1\`: x`] }]))).toBe(true)

@@ -248,6 +248,25 @@ Deno.test(`a project without a merged pull request starts nothing and is covered
   expect(made.said(`create`)).toEqual([])
 })
 
+for (const earlier of [false, true]) {
+  Deno.test(`a midnight merge is checked once ${earlier ? `with` : `without`} earlier work`, async () => {
+    const made = rig()
+    made.state.published.head = null
+    if (!earlier) made.state.merged = []
+    made.state.merged.push(
+      merged(2, MIDNIGHT.toISOString()),
+      merged(3, new Date(MIDNIGHT.getTime() + 1).toISOString()),
+    )
+    await docsPass(made.deps)
+    expect(made.said(`##`).map((text) => text.match(/#\d+/g)))
+      .toEqual([earlier ? [`#1`, `#2`] : [`#2`]])
+    await made.finish(answer())
+    made.state.now = new Date(NOW.getTime() + 24 * 3_600_000)
+    await docsPass(made.deps)
+    expect(made.said(`##`).slice(1).map((text) => text.match(/#\d+/g))).toEqual([[`#3`]])
+  })
+}
+
 Deno.test(`a pull request merged after midnight waits for the next night`, async () => {
   const made = rig()
   made.state.merged = [merged(1, `2026-12-27T18:00:00Z`)]

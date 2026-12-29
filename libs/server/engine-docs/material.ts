@@ -70,10 +70,10 @@ export function batchOf(pulls: readonly PullMaterial[], max = MAX_LINES, skip = 
       skip = 0
     }
     mergedUntil = pull.mergedAt
-    const start = Math.min(skip, pull.lines.length)
-    skip -= start
+    const start = Math.min(Math.max(skip - offset, 0), pull.lines.length)
     const lines = pull.lines.slice(start, start + room)
-    if (lines.length || (skip === 0 && !pull.lines.length)) {
+    // A full batch still takes findings without lines, including those exactly at its end.
+    if (lines.length || (!pull.lines.length && (skip === 0 || offset > skip))) {
       taken.push({ ...pull, lines, findings: start ? [] : pull.findings })
     }
     room -= lines.length

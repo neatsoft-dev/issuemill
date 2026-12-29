@@ -33,8 +33,8 @@ The timer calls the job every 10 minutes from 02:00 to 08:50 local time, before 
 One pass first settles the runs that ended, then starts the next ones, and never waits for a run. So
 a pass that dies is made up by the next one. For each project, one job at a time:
 
-1. **Check.** The job reads the pull requests merged since the last one it covered and before
-   midnight. A missed night is therefore covered by the next. The first night covers 24 hours, and
+1. **Check.** The job reads pull requests merged after the last covered instant through midnight
+   inclusive. A missed night is therefore covered by the next. The first night covers 24 hours, and
    that start is recorded at once, so it stays when the first run fails or has to wait. The job
    collects the wording findings listed on them and the documentation and comment lines they added.
    Without any, it records the night and starts no run. Otherwise a run corrects a plain copy of the
