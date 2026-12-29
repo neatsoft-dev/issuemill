@@ -138,6 +138,7 @@ type LimitsDialog =
   | { kind: `live`; name: string; live: boolean }
 
 export interface LimitsScreenProps {
+  canEditPriorities: boolean
   /** Every project's row, in the API's order, or `null` while none has arrived. */
   projects: ProjectListRow[] | null
   /** Why the last read of the projects failed: refused, or unreachable; `null`: it did not. */
@@ -392,7 +393,9 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
                 href={RINGMASTER_PATHS.priorities}
                 navigate={props.navigate}
               >
-                {t.t(`Priorities.limitsLink`)}
+                {props.canEditPriorities
+                  ? t.t(`Priorities.limitsLink`)
+                  : t.t(`Priorities.limitsViewLink`)}
               </Link>
             }
             dataE2E="limits-priorities"

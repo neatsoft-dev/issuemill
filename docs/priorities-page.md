@@ -13,7 +13,7 @@ administrator can change it. An operator or supervisor sees the saved values wit
 
 | Where                                | What                                                                                                    |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| SPA, `/priorities`                   | The page. Limits' last row "Edit priorities" and the palette's "Go to priorities" (or "order", "rank", "queue", "приоритеты") open it. It has no rail entry and no hotkey ([ui-layout.md](design/ui-layout.md) rule 12). Anyone below operator goes to the app's home. |
+| SPA, `/priorities`                   | The page. The last row in Limits ("Edit priorities" for administrators, "View priorities" for readers) and the palette's "Go to priorities" (or "order", "rank", "queue", "приоритеты") open it. It has no rail entry and no hotkey ([ui-layout.md](design/ui-layout.md) rule 12). Anyone below operator goes to the app's home. |
 | `GET /api/engine/projects`           | Its read: `priorities`, the priorities in force of the projects in every group the person sees (and, for an administrator, of no group), and `plans`, the newest planning order of each repository of the same projects, beside what Limits reads. |
 | The command `engine.priorities.set`  | Its one write ([queue-limits.md](queue-limits.md#set-the-priorities)).                                  |
 

@@ -3405,4 +3405,5 @@ export default {
   "Priorities.limitsLabel": "Priorities",
   "Priorities.limitsValue": "How projects share run time",
   "Priorities.limitsLink": "Edit priorities",
+  "Priorities.limitsViewLink": "View priorities",
 } satisfies Catalog

@@ -3836,4 +3836,5 @@ export default {
   "Priorities.limitsLabel": "Приоритеты",
   "Priorities.limitsValue": "Как делится время запусков между проектами",
   "Priorities.limitsLink": "Изменить приоритеты",
+  "Priorities.limitsViewLink": "Посмотреть приоритеты",
 } satisfies Catalog

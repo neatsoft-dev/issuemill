@@ -3045,4 +3045,5 @@ export default {
   "Priorities.limitsLabel": "优先级",
   "Priorities.limitsValue": "各项目如何分配运行时间",
   "Priorities.limitsLink": "编辑优先级",
+  "Priorities.limitsViewLink": "查看优先级",
 } satisfies Catalog

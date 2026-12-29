@@ -75,6 +75,7 @@ export function LimitsView() {
   const engine = projectsStore.engine.value
   return (
     <LimitsScreen
+      canEditPriorities={admin}
       projects={projects}
       projectsFailure={projectsStore.failure.value}
       readAt={projectsStore.readAt.value}

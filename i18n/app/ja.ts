@@ -3331,4 +3331,5 @@ export default {
   "Priorities.limitsLabel": "優先順位",
   "Priorities.limitsValue": "プロジェクト間の実行時間の配分",
   "Priorities.limitsLink": "優先順位を編集",
+  "Priorities.limitsViewLink": "優先順位を表示",
 } satisfies Catalog

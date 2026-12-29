@@ -139,6 +139,7 @@ async function mount(
       <I18nContext.Provider value={translator}>
         <FormatContext.Provider value={formats}>
           <LimitsScreen
+            canEditPriorities
             groupLimits={[PERSONAL]}
             onGroupLimit={(_group, next) => {
               calls.saved.push(next)

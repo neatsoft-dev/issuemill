@@ -191,15 +191,17 @@ describe(`The Limits page's pause confirmed after it changed`, () => {
   })
 })
 
-describe(`The Limits page's Pushes group`, () => {
-  it(`is drawn and read for an administrator`, async () => {
+describe(`The Limits page by role`, () => {
+  it(`reads and shows Pushes and links to Edit priorities for an administrator`, async () => {
     expect(await limitsAs(UserRole.ADMIN)).toBe(1)
     expect(pushesGroup()).not.toBeNull()
+    expect(root!.querySelector(`a[href="/priorities"]`)?.textContent).toBe(`Edit priorities`)
   })
 
-  it(`is neither drawn nor read for an operator`, async () => {
+  it(`skips reading and showing Pushes and links to View priorities for an operator`, async () => {
     expect(await limitsAs(UserRole.OPERATOR)).toBe(0)
     expect(window.document.querySelector(`[data-e2e="limits-engine"]`)).not.toBeNull()
     expect(pushesGroup()).toBeNull()
+    expect(root!.querySelector(`a[href="/priorities"]`)?.textContent).toBe(`View priorities`)
   })
 })

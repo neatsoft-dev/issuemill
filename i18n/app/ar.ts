@@ -3953,4 +3953,5 @@ export default {
   "Priorities.limitsLabel": "الأولويات",
   "Priorities.limitsValue": "كيف يتوزّع وقت التشغيل بين المشاريع",
   "Priorities.limitsLink": "تعديل الأولويات",
+  "Priorities.limitsViewLink": "عرض الأولويات",
 } satisfies Catalog
