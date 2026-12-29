@@ -62,11 +62,12 @@ Each result clears the stored merges, and a queued one takes rank 0 and adds a s
 handoff (a recorded release adds none): which PRs closed, merged or stay open, after every entry's
 `after` and `release` for a closed one (do each once its PR has merged, a closed PR's only if its
 changes landed through another PR, and keep an open PR's step in its entry when parking with `merge`
-again); for PRs that cannot merge on green, the entries' steps, why each PR cannot and what to do; `## After the
-merge`, with each PR's `after` and, for its `release`, `cut a <level> release of <repo> by its
-recipe .ringmaster/release.json` or `... by hand (the tick cannot: <why>)`; or the PRs that merged
-while the issue stays open. The start carries the reason, which the row keeps until a run settles it. A run after the
-merge, and the run a stopped release hands to a lead ([a stopped release](#a-stopped-release)),
+again); for PRs that cannot merge on green, the entries' steps, why each PR cannot and what to do;
+`## After the merge`, with each PR's `after` and, for its `release`, `cut a <level> release of
+<repo> by its recipe .ringmaster/release.json` or `... by hand (the tick cannot: <why>)`; or the
+PRs that merged while the issue stays open. The start carries the reason, which the row keeps
+until a run settles it. A run after the merge, and the run a stopped release hands to a lead
+([a stopped release](#a-stopped-release)),
 counts as `merge_after`: no project limit holds it, and neither its closed issue nor a new plan
 drops it. The lead brief asks a run to put in `after` only what the close-out above does
 not do, because each step there starts a run after the merge.
@@ -88,8 +89,9 @@ commits is not held, and a failed read holds the item until the next pass
 Each pass of the dispatcher, after the merges and outside the tick, because the bump
 and its push take minutes, opens the bump PR of a recorded release (`release-bump.ts`, ported from
 the old engine's `openBump`). With a live project, it and the merge and tag below first read the
-pause and then the start guard ([when a pass runs](queue-dispatch.md#when-a-pass-runs)). While the engine's own pause holds
-([engine-pause.md](engine-pause.md)), or the old engine may run, or a fresh deploy marker or a deploy hold is there,
+pause and then the start guard ([when a pass runs](queue-dispatch.md#when-a-pass-runs)). While the
+engine's own pause holds ([engine-pause.md](engine-pause.md)), or the old engine may run, or a
+fresh deploy marker or a deploy hold is there,
 both wait, with one line `dispatcher: release steps wait: <why>`, and touch no row. Of the `queued`
 rows whose issue's
 project is live, the oldest of each repository opens, by `created_at` and then `id`, unless a
@@ -138,6 +140,9 @@ version stays. Before merging, the engine checks `main` for higher-level queued 
 adopting or pushing a tag it checks the squash commit, repeating the check after the recipe runs.
 A change outside that revision or already in the tag of JSR's `latest` does not raise the level.
 An included, unshipped change that needs a higher level holds the release.
+If the comparison after the recipe makes the release wait, the engine replaces the checks'
+start marker with the wait reason and restores the attempt count from before the checks.
+The original wait limit still applies.
 
 Stale JSR metadata can point the engine back to an older merged bump. Before adopting the merge
 and again before running checks or adopting a tag, it verifies that the squash contains the
@@ -174,19 +179,21 @@ In the same pass, before the bumps, the dispatcher moves each release of a live 
 as the bump does. A [project stop](engine-projects.md#stop-a-project) holds the merge and the tag
 push. Every save is guarded by the row still
 being in the stage it was read in. The bump PR is read with
-`gh pr view --json state,headRefOid,headRefName,baseRefName,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit,comments`
-and its checks as merge on green reads them, under the merge switch and required checks of the released
-repository's own project, never those of the project whose issue asked; the tick's own PR needs no
-gate comment, since it is at the head the tick pushed, and main's state does not
+`gh pr view --json` and the fields `state`, `headRefOid`, `headRefName`, `baseRefName`, `author`,
+`title`, `isDraft`, `mergeable`, `statusCheckRollup`, `mergeCommit`, `comments`
+and its checks as merge on green reads them, under the merge switch and required checks of the
+released repository's own project, never those of the project whose issue asked; the tick's own PR
+needs no gate comment, since it is at the head the tick pushed, and main's state does not
 hold it, since the recipe's checks
-run on the merged commit. An open bump PR GraphQL calls `UNKNOWN` takes the REST read's `mergeable`, as
-merge on green's read does; a merged or closed one asks no REST read.
+run on the merged commit. An open bump PR GraphQL calls `UNKNOWN` takes the REST read's `mergeable`,
+as merge on green's read does; a merged or closed one asks no REST read.
 
 A followed PR (its branch is not `release/v<version>`) differs from the table in five ways. Its
 head may move: it is merged, or adopted, at the head just read. As a draft or `[WIP]` it waits.
 Every wait is up to 24 hours. A title that is no longer `chore: release <version>`, with or without
 `[WIP] `, or a target other than `main` fails it, open or merged. An open one, after every other
-check, is merged only when the [review marker](queue-merge.md#merge-on-green) names its head, or its tree is
+check, is merged only when the [review marker](queue-merge.md#merge-on-green) names its head,
+or its tree is
 exactly the version bump: the recipe's `bump`, run at the head's merge base with `main`, makes the
 same git tree; the head itself is never checked out. A head with neither waits, `… waits: <pr>
 changes more than the version bump and has no review marker on <head>`, so it fails after 24 hours;
@@ -232,7 +239,8 @@ the old engine's `watchTagBuild`, `confirmPublish` and `announce`), so the tags 
 are watched while the next bump waits behind them. It waits out the old engine or a deploy as the
 bump does. Every save is guarded by the row still being in the stage it was read in. Woodpecker
 and JSR are read as the wakes read them (`wakes.ts`): the token goes only to
-`ENGINE_WOODPECKER_URL`, none is sent without it, and each answer has a deadline and is cut at 4 MiB.
+`ENGINE_WOODPECKER_URL`, none is sent without it, and each answer has a deadline and is cut at
+4 MiB.
 
 | `tag-build`, the row                               | What the pass does                                                                     |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------- |

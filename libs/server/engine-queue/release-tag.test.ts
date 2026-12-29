@@ -225,6 +225,7 @@ async function rig() {
   return {
     gh,
     queued,
+    saves: ports.saves,
     state,
     home,
     bare,
@@ -330,16 +331,43 @@ Deno.test(`a major change that reaches main during the merge blocks the squash b
     expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
   }))
 
-Deno.test(`a major change queued during checks blocks the patch tag`, () =>
+function queueMajorDuringChecks(r: Rig) {
+  r.state.check = () => {
+    r.queued.push({ source: LATE, level: `major` })
+    return Promise.resolve(ok())
+  }
+  r.gh.compares.set(`${REPO}:${r.squash}...${OTHER}`, `behind`)
+}
+
+Deno.test(`a major change queued during checks blocks the patch tag without spending an attempt`, () =>
   withRig(async (r) => {
-    r.state.check = () => {
-      r.queued.push({ source: LATE, level: `major` })
-      return Promise.resolve(ok())
-    }
-    r.gh.compares.set(`${REPO}:${r.squash}...${OTHER}`, `behind`)
-    await r.tag()
+    queueMajorDuringChecks(r)
+    const why = `${r.squash} includes ${LATE}, which needs a major release`
+    const since = before(PENDING_MS - 1)
+    const first = await r.tag({ attempts: 2, since })
+    expect(first).toEqual([`${NAME} waits: ${why}`])
+    const { attempts, error } = r.state.saved
+    expect(await r.tag({ attempts: Number(attempts), error, since })).toEqual(first)
+    expect(r.state.saved).toEqual({ attempts: `2`, error: why })
+    expect(r.checks().length).toBe(2)
     expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
-    expect(r.state.saved.tagged).toBeUndefined()
+  }))
+
+Deno.test(`a major change queued during checks cannot start a wait after the stage changes`, () =>
+  withRig(async (r) => {
+    queueMajorDuringChecks(r)
+    r.saves.retry = () => Promise.resolve(false)
+    expect(await r.tag()).toEqual([`${NAME} left checks meanwhile`])
+    expect(r.state.saved).toEqual({ attempts: `1`, error: STARTED })
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+  }))
+
+Deno.test(`a major change queued during checks reports an unsaved wait without leaking the error`, () =>
+  withRig(async (r) => {
+    queueMajorDuringChecks(r)
+    r.saves.retry = () => Promise.reject(new Error(`private database error`))
+    expect(await r.tag({ attempts: 2 })).toEqual([`${NAME} could not save the wait at checks`])
+    expect(r.state.saved).toEqual({ attempts: `3`, error: STARTED })
   }))
 
 Deno.test(`a retained merged bump missing the requesting fix stays pending`, () =>

@@ -479,6 +479,12 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
         return true
       })
       if (higher) {
+        // The checks finished. Replace the crash marker without spending an attempt on a wait.
+        try {
+          if (!await saves.retry(r.id, `checks`, higher, r.attempts)) return [left]
+        } catch {
+          return [`${name} could not save the wait at checks`]
+        }
         return await waitRelease(saves, r, `checks`, ports.now(), higher, [
           `${name} waits: ${higher}`,
         ])
