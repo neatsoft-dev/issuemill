@@ -1,8 +1,10 @@
 # Run the engine's jobs on the homelab
 
 Install the new engine's eight jobs on the owner's workstation: the dispatcher, the daily report,
-the daily retro, the daily product review, the nightly docs check, the weekly numbers issue, the chat starter and the
-engine update. The report stores the daily digest and pushes nothing; the retro starts one read-only run a day; the
+the daily retro, the daily product review, the nightly docs check, the weekly
+numbers issue, the chat starter and the
+engine update. The report stores the daily digest and pushes nothing; the
+retro starts one read-only run a day; the
 review starts one read-only run a day for each product whose review is on; the docs check corrects
 the documentation of the day's merged pull requests each night; the numbers issue asks
 each week for the website's numbers to be refreshed; the chat starter starts a read-only run for
@@ -10,28 +12,34 @@ each question the owner asks; the dispatcher starts runs only for a project off 
 
 **You need:**
 
-- a shell on the owner's workstation, where the instance runs ([Issuemill on the homelab](homelab.md));
+- a shell on the owner's workstation, where the instance runs
+  ([Issuemill on the homelab](homelab.md));
 - the engine mirror's timer installed first, for the dispatcher, the daily report, the daily retro
   and the daily product review, which read the mirror's `engine_*` tables
   ([Fill the engine's data](homelab-engine-data.md#the-engine-mirror)). The retro and the review
   read `engine_runs` for a group's spend today. The numbers issue, the chat starter and the engine
   update read none of them;
-- `gh` signed in for this user, for the dispatcher, the daily report, the nightly docs check and the numbers
+- `gh` signed in for this user, for the dispatcher, the daily report,
+  the nightly docs check and the numbers
   issue, and
-  its token in a file for the time before login ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot));
+  its token in a file for the time before login
+  ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot));
 - `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure;
-- `claude-as` and `claude` in `~/.local/bin`, for the lead runs the dispatcher starts, its usage reading, the
+- `claude-as` and `claude` in `~/.local/bin`, for the lead runs the
+  dispatcher starts, its usage reading, the
   retro run and the review runs.
 
 Each job's units sit next to the mirror's in `infra/systemd/`. `deno task deploy` reloads the
 linked units, restarts the dispatcher and the chat starter when each runs, and starts either one
 that had failed, so a changed unit or new engine code needs no step by hand. A unit names no
-folder of its own: `%Y` is the real folder of its linked file, the installation's `infra/systemd`, so each runs `deno task --config=%Y/../../deno.jsonc` and works
+folder of its own: `%Y` is the real folder of its linked file, the installation's
+`infra/systemd`, so each runs `deno task --config=%Y/../../deno.jsonc` and works
 from wherever the installation is. An engine unit, the failure handlers aside, runs its command
 through `infra/scripts/engine-db-env.sh`, which sets `DB_HOST` and `DB_PORT` from the env file's
 `DB_HOST_PORT`, where Compose publishes Postgres on this host (`127.0.0.1:<DB_PORT>` when empty),
 since the file's own `DB_HOST` and `DB_PORT` name the Compose network. A value of another shape
-stops the unit with a line that names the variable. Install a job by hand once, or after a deploy that brings a new unit. Each command is
+stops the unit with a line that names the variable. Install a job by hand once, or after a
+deploy that brings a new unit. Each command is
 safe to run again.
 
 ## When a unit fails
@@ -85,7 +93,8 @@ systemd-run --user --wait --pipe -p EnvironmentFile="$HOME/.config/issuemill/git
 ```
 
 Runs sign in from the same file: the `gh` first on their `PATH`, `infra/bin/gh`, reads it for each
-call ([engine-runs.md](engine-runs.md#inside-a-run)), so a locked keyring does not stop them. Without
+call ([engine-runs.md](engine-runs.md#inside-a-run)), so a locked
+keyring does not stop them. Without
 the file they use the keyring too, and the steps below help.
 
 ### When the keyring locks during a run
@@ -107,7 +116,8 @@ apart, ask a site that does not depend on GitHub:
 curl -sS -m 10 -o /dev/null -w '%{http_code}\n' https://example.com/
 ```
 
-When that fails too, the host's network is down; otherwise the fault is GitHub's. In both cases wait,
+When that fails too, the host's network is down; otherwise the
+fault is GitHub's. In both cases wait,
 because the steps below will not help.
 
 When the API is up and `gh` still answers `HTTP 401` with the keyring unlocked, or inside a run that
@@ -131,8 +141,10 @@ the logs and away from the rest of the run. Never print the file, and never expo
 whole run. `gh` is still found on `PATH`, so the harness's `gh` wrapper keeps checking posts and
 merges.
 
-A missing file or an empty token fails at once, before `gh` starts, with a line that names the cause.
-A `gh` that hangs is stopped after 60 seconds with exit code 124. In either case, end the run and ask
+A missing file or an empty token fails at once, before `gh` starts,
+with a line that names the cause.
+A `gh` that hangs is stopped after 60 seconds with exit code 124.
+In either case, end the run and ask
 the owner to unlock the wallet, or to
 [write the file again](#github-sign-in-after-a-reboot).
 
@@ -157,10 +169,12 @@ A run cannot fix either, so it ends and asks the owner.
 ## The engine dispatcher
 
 A systemd user service runs the new engine's tick as soon as a lead slot frees, after a settings
-change, and every few minutes besides ([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)). Each
+change, and every few minutes besides
+([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)). Each
 pass writes its decision rows to `tick_decisions`, but none for a live project's skipped items
 (`queue_items.skip_reason` keeps the last pass's reason), and one summary row to `tick_passes`
-([what a pass writes](queue-waits.md#what-a-pass-writes)). A project in shadow mode, which every project is
+([what a pass writes](queue-waits.md#what-a-pass-writes)). A project in
+shadow mode, which every project is
 until it has a `queue_projects` row with `shadow = false`, starts nothing. For a project off shadow
 mode the pass starts a lead run per `start` row, and only while `runs-dashboard.service` reads
 `inactive` or `failed`. The unit's `PATH` holds `~/.local/bin`, where both Claude launchers live.
@@ -217,7 +231,8 @@ shows why:
   minutes, any other result says the dispatcher stopped with that result, such as `timeout`. A stop
   that timed out during a restart, such as a deploy's, sends no push: the handler waits 5 seconds
   and, when the dispatcher is active again, writes one journal line instead. A push that cannot go
-  out is tried up to 6 times, waiting 1, 2, 4, 8 and 15 minutes between tries, each try cut off after 2
+  out is tried up to 6 times, waiting 1, 2, 4, 8 and 15 minutes
+  between tries, each try cut off after 2
   minutes and the unit after 45. Before each retry the handler looks again, and sends nothing once
   the dispatcher is active. Once the cause is fixed, start it again with
   `systemctl --user reset-failed issuemill-engine-dispatcher.service` and
@@ -246,7 +261,8 @@ journalctl --user -u issuemill-engine-dispatcher-failed.service -n 5 --no-pager
 ## The daily report
 
 A systemd user timer writes the new engine's daily report at 09:00 every day
-([engine-report.md](engine-report.md)). Each run stores the report as a `digests` row and writes it to the journal; it pushes nothing.
+([engine-report.md](engine-report.md)). Each run stores the report as a `digests` row and
+writes it to the journal; it pushes nothing.
 It covers the time since the last stored report, so the one after a failed run covers that run's
 hours too.
 The unit allows a run 15 minutes.
@@ -443,7 +459,8 @@ A systemd user timer opens an issue in spy4x/issuemill every Monday at 09:00
 ([website-numbers.md](website-numbers.md#the-weekly-issue)). The issue asks a lead to rerun
 `deno task website:numbers` and open a pull request with the new `apps/mpa/numbers.json`. When the
 last week's issue is still open, the job updates it instead of opening a second. The job runs only
-`gh`, signed in from the token file ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot)),
+`gh`, signed in from the token file
+([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot)),
 and reads no database.
 
 Install or refresh it:
@@ -527,6 +544,24 @@ a pending run.
 If another pass holds the lock, wait for it to finish before trying again. A failed hotfix
 never falls back to another commit.
 
+What to expect during a hotfix or retry:
+
+- If the timer fires during a long hotfix, the service fails immediately. Both use
+  `flock -n` so two passes cannot update the same checkout at once.
+- If the pinned tip drops out of the 20 newest main commits during the run, the hotfix
+  cannot verify its checks. Only the daily release can look up the push directly for an
+  older commit it already verified.
+- A green push lets the updater retry a failed manual browser check. To release the tip,
+  the push and the combined checks must both be green at the end.
+- If a retest times out, the daily release cannot use that SHA's earlier success while
+  the new result is pending. The retest could still fail and revoke that success.
+- A missing pipeline stays pending because a temporary outage can look the same. The next
+  pass polls it again. If it is permanently gone, reconcile the saved pipeline number and
+  SHA in `hourly-suite.json` with Woodpecker before expecting new runs.
+
+An `hourly checks only` pass makes no deployment decision, so it leaves any previous
+hold in `engine-update.json` unchanged.
+
 Even a manual start of this service respects the [rollback hold](deploy-updates.md#roll-back).
 While `~/.local/state/issuemill/update-held` exists, the pass skips the checkout and deploy.
 
@@ -539,7 +574,8 @@ main checkout, or a branch switch there, no longer stops a deploy, as it did for
 `.age/key.txt`, from the main checkout (`issuemill` in `ENGINE_CODE_ROOT`, read from the
 installation's `infra/envs/.env`) into the clone when the two differ, mode 0600, so a rotated key
 follows, and then runs `deno task env:decrypt` there, so a key that cannot decrypt fails the pass
-before it gathers or deploys; with no key there, the clone keeps the one it has. The `.age/` folder is gitignored, so the
+before it gathers or deploys; with no key there, the clone keeps the one it has.
+The `.age/` folder is gitignored, so the
 copy leaves the clone clean. The state file below does not depend on the checkout, so the first
 pass in a new clone does not redeploy the deployed commit. Every push of a pass runs the
 installation's `engine:push` from the installation, never from the clone, so a clone that cannot
@@ -635,7 +671,8 @@ files in `~/.local/state/issuemill` say so:
   starts the new app removes it. It never expires.
 
 While the marker is fresh or a hold is present, the dispatcher starts and merges nothing
-([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)), and no chat answer, retro or review starts.
+([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)), and no
+chat answer, retro or review starts.
 While `deploy-held` is there, the mirror, import and report units also skip their passes; the
 update still runs, since its next deploy is what lifts the hold. A failed deploy's push names the
 hold. Read it with `cat ~/.local/state/issuemill/deploy-held`, and deploy again. Delete the file by
@@ -678,10 +715,13 @@ so failing for an hour pushes either way), `issuemill: update stuck`, naming the
 since when, and sends it again every 24 hours while the hold lasts. The push is urgent, so the
 daily cap on good-news pushes never holds it. The pass records the push before sending it, so a
 state file that cannot be written sends none instead of one every pass. A push that fails is sent
-again the next pass, and its `engine-update push` log line carries the error `engine:push` answered, or what the task said
-when it gave no answer. From that hour on, the daily report opens with `Deploys stopped since <time>:
+again the next pass, and its `engine-update push` log line carries the error
+`engine:push` answered, or what the task said
+when it gave no answer. From that hour on, the daily report opens
+with `Deploys stopped since <time>:
 <reason>`. A successful deploy clears the hold, so a later skip pushes again. Main deployed
-already, or a commit skipped after two failures, clears the hold and never pushes. A pass that changes nothing in the
+already, or a commit skipped after two failures, clears the hold and never
+pushes. A pass that changes nothing in the
 hold does not write the file.
 
 A pass that ran and failed exits 3, which the unit counts as a success, since the pass pushes for
@@ -725,11 +765,14 @@ progress finishes; stop it too with `systemctl --user stop issuemill-engine-upda
 
 `deno task engine:settings` reads and changes what the Limits and Priorities pages show, from a
 shell in the main checkout, with no session. It loads the database settings from the env file as
-`engine:dispatch` does, reaches Postgres (and GitHub through `gh`, only for the alias check below) and
+`engine:dispatch` does, reaches Postgres (and GitHub through `gh`,
+only for the alias check below) and
 prints one JSON line. With no arguments it prints
 the settings: the pause, the ceiling, the CPU limit, the
-priorities, the accounts signed in, the accounts paused now, each account's last usage reading with its age in minutes and
-whether the queue trusts it, each project's live and review switches, required checks, stop, lead limit and
+priorities, the accounts signed in, the accounts paused now, each account's last
+usage reading with its age in minutes and
+whether the queue trusts it, each project's live and review switches,
+required checks, stop, lead limit and
 account, and each
 live group with its accounts, its projects, its daily limit and today's spend. It prints no env
 value or token.
@@ -754,8 +797,10 @@ administrator who is neither blocked nor deleted, the one `operator:create` made
 ([The operator](homelab.md#the-operator)). The row, the audit row and the change notice are the
 ones a set from the page writes, and the value is checked by the same rules with the same
 messages. Every setter but seven also gets the value just read as `expected`, so a value that
-changed between the read and the set is refused, as on the page. `live`, `review`, `command`, `checks`,
-`merge-without-ci`, `merge-on-green` and `merge-all` take no `expected`: they write the new value whatever the
+changed between the read and the set is refused, as on the page.
+`live`, `review`, `command`, `checks`,
+`merge-without-ci`, `merge-on-green` and `merge-all` take no `expected`:
+they write the new value whatever the
 setting holds. The last four send only the field they change, so two of them run at once on one
 project both stay. A refusal, an unknown setting or project and a bad value print `"success":false`
 with the reason and exit 1, writing nothing. `set budget` is refused the same way: there is no
