@@ -618,6 +618,9 @@ async function run(
 ): Promise<number> {
   try {
     const child = new Deno.Command(step.command, {
+      // Only release runs without a stop callback. A late group signal must spare
+      // its SSH connection just as it spares the server lock.
+      detached: !started,
       args: step.args,
       stdin: "inherit",
       stdout: "inherit",

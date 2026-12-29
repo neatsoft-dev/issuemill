@@ -127,6 +127,13 @@ const FAKE_SSH = `#!/bin/sh
 while [ "$1" != h ]; do shift; done
 shift
 case "$*" in *"\${FAIL_SSH:-nothing fails}"*) exit 3 ;; esac
+case "$*" in *"deploy-hold.sh end"*)
+  if [ -f "$SERVER/group" ]; then
+    read -r group <"$SERVER/group"
+    kill -TERM "-$group" || exit 4
+    echo "Signalled the deploy group during cleanup"
+  fi
+esac
 unset XDG_CONFIG_HOME
 cd "$SERVER" && HOME="$SERVER" exec sh -c "$*"
 `
@@ -290,6 +297,9 @@ async function deploy(
         if (tries > 600) break
         await new Promise((resolve) => setTimeout(resolve, 50))
       }
+      // Exercise a late group signal while the cleanup SSH is running, too. Only
+      // timeout creates a process group of its own, with its PID as the group ID.
+      if (group) await write(`server/group`, `${child.pid}\n`)
       child.kill(signal)
       await child.status
       // The fake ssh's child is not deploy.ts's to stop; let it end before its folder goes.
@@ -473,7 +483,8 @@ for (const group of [false, true]) {
   for (const signal of [`SIGTERM`, `SIGINT`, `SIGHUP`] as const) {
     Deno.test(`a ${target} stopped by ${signal} removes the marker, keeps the hold and goes no further`, async () => {
       await deploy(`nothing fails`, ({ code, output, tasks, state }) => {
-        expect(state).toEqual(heldOnly(DID_NOT_FINISH))
+        expect(state, output).toEqual(heldOnly(DID_NOT_FINISH))
+        if (group) expect(output).toContain(`Signalled the deploy group during cleanup`)
         expect(code, output).not.toBe(0)
         expect(tasks).toEqual([BUILD, CHECK, MIGRATE])
       }, { group, signal, env: { VERBS: `migrating` } })
