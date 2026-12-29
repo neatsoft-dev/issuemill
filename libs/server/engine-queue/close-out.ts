@@ -1,6 +1,6 @@
 /**
  * The close-out after merge on green merges a PR (docs/queue-merge.md, "Merge on green"), ported
- * from the old engine's `closeOut` and `removeWorktree` (`src/merge-ready.ts`). Each issue of the
+ * from the old engine's `closeOut` and `removeWorktree` (`src/merge-ready.ts`). Each owner issue of the
  * PR loses its `in-progress` label and gets one comment naming the merge; the worktree that has the
  * PR's branch checked out, and the local branch, are removed when nothing in them is newer than the
  * merged head. Anything in doubt is kept: a kept worktree costs disk, a removed one can cost work.
@@ -82,8 +82,8 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : S
 
 /**
  * Removes `in-progress` from `issue` when it carries it, and posts {@link mergedComment} unless a
- * comment already starts with it, so a second pass posts nothing. A failed read is one line and
- * writes nothing; a failed write is one line and the other write still goes.
+ * comment by the owner already starts with it. A failed read or an outside issue gets no writes.
+ * A failed write is one line and the other write still goes.
  */
 async function closeIssue(
   github: Pick<GitHub, `viewIssue` | `removeLabel` | `commentIssue`>,
@@ -92,6 +92,8 @@ async function closeIssue(
 ): Promise<string[]> {
   const read = await github.viewIssue(issue).catch((error) => messageOf(error))
   if (typeof read === `string`) return [`${issue} not closed out: ${read}`]
+  const owner = install().owner
+  if (read.author.login !== owner) return [`${issue} not closed out: outside author`]
   const lines: string[] = []
   if (read.labels.some(({ name }) => name === IN_PROGRESS)) {
     lines.push(
@@ -102,7 +104,10 @@ async function closeIssue(
     )
   }
   const body = mergedComment(pr)
-  if (!read.comments.some((comment) => firstLines(comment.body) === body)) {
+  const posted = read.comments.some((comment) =>
+    comment.author?.login === owner && firstLines(comment.body) === body
+  )
+  if (!posted) {
     lines.push(
       await github.commentIssue(issue, body).then(
         () => `commented the merge on ${issue}`,

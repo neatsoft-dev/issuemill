@@ -263,9 +263,9 @@ its handling. An issue closed as completed holds nothing: the engine never close
 and its work may still be wanted. Another author's open PR holds nothing either, since it never
 merges here.
 
-Right after a merge, the close-out (`close-out.ts`) takes each of the PR's issues: it removes
-`in-progress` when the issue has it, and posts one `<!-- agent -->` comment naming the merged PR,
-unless a comment already starts with those two lines, so a second pass posts nothing. Then, in the
+Right after a merge, the close-out (`close-out.ts`) reads each issue and skips any it cannot
+verify as the owner's. It removes `in-progress` when present and posts a `<!-- agent -->` comment
+naming the merged PR unless an owner comment already starts with those two lines. Then, in the
 main checkout `/srv/code/<repository>`, it removes the worktree that has the PR's branch checked
 out, but only when it is not the main checkout, its HEAD is the merged head and no file in it keeps
 it, by the same rule as the daily sweep

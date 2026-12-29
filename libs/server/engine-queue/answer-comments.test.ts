@@ -287,8 +287,6 @@ for (const failure of [`lookup`, `removal`]) {
     ])
     expect(commented.has(ID)).toBe(false)
     expect(posted(gh)).toHaveLength(1)
-    // Supply the owner on the next read because fake gh records a null author.
-    gh.views.get(REF)!.comments[0].author = { login: `acme` }
     lookup.unanswered = unanswered
     gh.refused.clear()
     expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])

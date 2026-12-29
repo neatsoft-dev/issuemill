@@ -628,7 +628,10 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     }
     const view = fake.views.get(ref)
     const body = args[args.indexOf(`--body`) + 1]
-    if (view) fake.views.set(ref, { ...view, comments: [...view.comments, { author: null, body }] })
+    if (view) {
+      const author = { login: install().owner }
+      fake.views.set(ref, { ...view, comments: [...view.comments, { author, body }] })
+    }
     return done(``)
   }
   if (args[0] === `search` && args[1] === `prs`) {

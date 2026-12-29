@@ -101,7 +101,8 @@ const exists = (path: string) => Deno.stat(path).then(() => true, () => false)
 function ghWith(labels: string[] = [], comments: string[] = []): FakeGh {
   const fake = fakeGh()
   const view = fake.view(issue(1, labels), `acme/rostok`)
-  fake.views.set(ISSUE, { ...view, comments: comments.map((body) => ({ author: null, body })) })
+  const author = { login: TEST_INSTALL.owner }
+  fake.views.set(ISSUE, { ...view, comments: comments.map((body) => ({ author, body })) })
   return fake
 }
 
@@ -145,6 +146,58 @@ Deno.test(`a renamed repository's PR still drops a closing issue of a third repo
 })
 
 // The issues.
+
+for (const login of [`outside`, null]) {
+  Deno.test(`a matching merge comment by ${login ?? `a deleted author`} does not count`, async () => {
+    const fake = ghWith()
+    const author = login ? { login } : null
+    fake.views.get(ISSUE)!.comments.push({ author, body: mergedComment(PR) })
+    await closeOut(ghCli(fake.exec), null, merged(`a`.repeat(40)))
+    expect(issueWrites(fake, `comment`)).toHaveLength(1)
+  })
+}
+
+for (const reason of [`outside author`, `missing author`, `failed read`]) {
+  rigTest(`an issue with ${reason} gets no writes and cleanup continues`, async (r) => {
+    const { head, path } = await r.worktree()
+    const fake = ghWith([IN_PROGRESS])
+    const view = fake.views.get(ISSUE)!
+    if (reason === `outside author`) view.author.login = `outside`
+    if (reason === `missing author`) Reflect.deleteProperty(view, `author`)
+    if (reason === `failed read`) fake.failing.add(ISSUE)
+    const next = `acme/rostok#8`
+    fake.views.set(next, fake.view(issue(8, [IN_PROGRESS]), `acme/rostok`))
+    const lines = await closeOut(ghCli(fake.exec), r.ports, merged(head, [ISSUE, next]))
+    expect(issueWrites(fake, `edit`).map((args) => args[3])).toEqual([`8`])
+    expect(issueWrites(fake, `comment`).map((args) => args[3])).toEqual([`8`])
+    expect(lines[0]).toContain(`${ISSUE} not closed out:`)
+    expect(await exists(path)).toBe(false)
+  })
+}
+
+Deno.test(`after a lost comment response only missing writes repeat across issues`, async () => {
+  const fake = ghWith([IN_PROGRESS])
+  const next = `acme/rostok#8`
+  fake.views.set(next, fake.view(issue(8, [IN_PROGRESS]), `acme/rostok`))
+  fake.refused.add(`label ${ISSUE}`)
+  fake.refused.add(`comment ${next}`)
+  const github = ghCli(fake.exec)
+  const pr = merged(`a`.repeat(40), [ISSUE, next])
+  const lost = {
+    ...github,
+    async commentIssue(ref: string, body: string) {
+      await github.commentIssue(ref, body)
+      throw new Error(`response lost`)
+    },
+  }
+  const lines = await closeOut(lost, null, pr)
+  expect(lines).toContain(`${ISSUE} got no merge comment: response lost`)
+  fake.refused.clear()
+  await closeOut(github, null, pr)
+  expect(issueWrites(fake, `view`).map((args) => args[3])).toEqual([`1`, `8`, `1`, `8`])
+  expect(issueWrites(fake, `edit`).map((args) => args[3])).toEqual([`1`, `8`, `1`])
+  expect(issueWrites(fake, `comment`).map((args) => args[3])).toEqual([`1`, `8`, `8`])
+})
 
 Deno.test(`an issue with in-progress loses the label and gets the merge comment`, async () => {
   const fake = ghWith([IN_PROGRESS, `p1`])
