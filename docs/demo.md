@@ -269,6 +269,8 @@ updates the demo in the same PR:
 - **The engine's own CPU limit** (`engine_load_limits`,
   [queue-limits.md](queue-limits.md#set-the-cpu-limit)) is wiped like the rest and seeded with
   nothing: a demo server runs no engine.
+- **Workstation CPU settings and the last applied budget** (`engine_workstation_cpu`) are wiped
+  nightly and left empty because the demo runs no engine.
 - **The engine's own priorities** (`project_priorities` and `engine_priority_policy`,
   [queue-limits.md](queue-limits.md#set-the-priorities)) are wiped like the rest and seeded with
   nothing: a demo server runs no engine.
