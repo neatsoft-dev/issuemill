@@ -4,7 +4,7 @@
 # Started by the timer of the same name. A oneshot unit never runs twice at once, so two deploys
 # never overlap.
 [Unit]
-Description=Issuemill (next): test changed main hourly and deploy daily
+Description=Issuemill (next): test and deploy verified changes hourly
 After=network-online.target
 # A pass that could not run at all (the script does not load) fails the unit; this pushes once an
 # hour into such a streak. A pass that ran pushes for itself and exits 3 (SuccessExitStatus=).

@@ -927,7 +927,7 @@ export async function releaseTarget(
     await fs.rename(`${file}.tmp`, file)
   }
   // A newer merge can cancel a push while its manual suite is still running.
-  // A passing suite alone must not displace yesterday's verified candidate.
+  // A passing suite alone must not displace the last verified candidate.
   const confirm = async () => {
     if (!gate.waiting) return
     const checks = mainChecks(gate.waiting, await deps.github.mainCommits(REPO))
@@ -939,8 +939,6 @@ export async function releaseTarget(
   await confirm()
   const start = deps.now()
   const hour = Math.floor(start / 3_600_000)
-  // 20:00 UTC is 03:00 in Vietnam. A hotfix runs from the CLI, outside the timer deadline.
-  const daily = !hotfix && new Date(start).getUTCHours() === 20
   const fresh = hotfix && gate.pending?.commit !== commit
   const due = () => fresh || (gate.last !== commit && hour > gate.hour)
   if (gate.pending || due()) {
@@ -979,7 +977,7 @@ export async function releaseTarget(
       }
     } catch (error) {
       // Keep the pending run for the next tick. Never use an older pass of a SHA under retest.
-      if (!daily || !gate.green || gate.green === commit || gate.green === gate.pending?.commit) {
+      if (hotfix || !gate.green || gate.green === commit || gate.green === gate.pending?.commit) {
         throw error
       }
       deps.log(`suite unavailable, releasing the last verified commit: ${message(error)}`)
@@ -989,7 +987,7 @@ export async function releaseTarget(
     if (gate.green !== commit || gate.last !== commit) throw new Error(`hotfix suite failed`)
     return commit
   }
-  return daily ? gate.green : null
+  return gate.green
 }
 
 /** One pass: gather, decide, act, record. Never throws. */
@@ -1051,6 +1049,10 @@ export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<Pass
     }
     if (action.act !== UpdateAct.Deploy) throw new Error(`checkout moved`)
     const short = action.commit.slice(0, 7)
+    // A deploy receipt can put the live revision ahead of the update clone.
+    if (state.deployed) {
+      await output(deps, [`git`, `merge-base`, `--is-ancestor`, state.deployed, action.commit])
+    }
     if (await deps.fs.readText(deps.updateHold) !== null) {
       return { success: true, output: `deployed nothing: manual update hold` }
     }
@@ -1102,7 +1104,7 @@ export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<Pass
             ? `The engine update could not deploy ${short} of ${REPO} ` +
               `${MAX_FAILURES} times and skips it until main moves. ${readWhy}`
             : `The engine update's last ${next.state.inRow} deploys of ${REPO} failed, ` +
-              `the newest of ${short}. It tries again at the next daily release. ${readWhy}`,
+              `the newest of ${short}. It tries again at the next hourly release. ${readWhy}`,
         }
       // Before any write: when one throws, the catch below records this state, not the old one.
       state = { ...next.state, unsent }

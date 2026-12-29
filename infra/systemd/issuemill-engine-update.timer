@@ -1,7 +1,6 @@
-# Check changed main hourly. The 03:00 UTC+7 pass releases the latest green commit.
-# A missed check runs on startup. A missed release waits for the next 03:00 pass.
+# A missed hourly pass runs on startup.
 [Unit]
-Description=Issuemill (next): test hourly and deploy daily
+Description=Issuemill (next): test and deploy verified changes hourly
 
 [Timer]
 OnCalendar=hourly

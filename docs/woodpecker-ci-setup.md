@@ -16,7 +16,8 @@ gets the pipeline the moment its repository is activated in Woodpecker. They rep
 (below); `ci-browser.yml` on all of them but a push to `main`; `e2e-nightly.yml` in the nightly run
 only. Only `release.yml` filters tags to
 `v<digit>*`. A push to `main` runs only `check`, `secrets` and the four deployed images: its pull
-request already ran the rest. A push to any other branch runs nothing: open a pull request to run the pipeline.
+request already ran the rest. A push to any other branch runs nothing: open a pull
+request to run the pipeline.
 This is the one list of CI's steps; other pages link here.
 
 A pull request opened before the split into two workflows reports no `ci/woodpecker/pr/ci-browser`
@@ -66,7 +67,8 @@ the `ci/woodpecker/pr/ci-browser` status the merge rule waits for would never ar
 
 A pull request that changes only Markdown outside the product (the root `*.md` files, any
 `README.md`, `docs/**/*.md`, `i18n/*.md`, `.github/` and `.claude/`: `markdown_only` under
-`variables` in `ci.yml`, copied into `ci-browser.yml`) skips `integration`, `backup-restore`, `alert-rules`, `runtimes` and
+`variables` in `ci.yml`, copied into `ci-browser.yml`) skips `integration`,
+`backup-restore`, `alert-rules`, `runtimes` and
 `e2e-smoke`, which cannot fail over such a change and took about 20 minutes. `check` still runs,
 and so does `lighthouse` when its own list names a changed file; the images only when one of
 their own files changed (below). `browser` runs
@@ -121,7 +123,8 @@ the host with it.
   history does not help once it is public.
 - `integration` runs `deno task test:integration --parallel --no-check`, four test files at a
   time by default, without type-checking them again after `check`, against a throw-away
-  `postgres:19.0-alpine` service (user `tester`, password `ci-throwaway`, database `template_test`, reachable as host
+  `postgres:19.0-alpine` service (user `tester`, password `ci-throwaway`, database
+  `template_test`, reachable as host
   `postgres`) and a `valkey/valkey:8.1` service (password `ci-throwaway`, host `valkey`). It waits
   over TCP for both servers, see docs/handoff.md trap 3. The Postgres service runs with `fsync`,
   `synchronous_commit` and `full_page_writes` off: its data is thrown away with the run. It keeps
@@ -138,13 +141,15 @@ the host with it.
   1 through 16 with an optional final newline. Missing, unreadable or invalid files (including
   signs, leading zeros, spaces and extra lines) leave the limit at four. Leave shared agents unset.
 - `backup-restore` runs `infra/backup/restore.test.sh` in the CI tools image (`pg_dump`,
-  `pg_restore`, `restic`) against the same Postgres service: it backs a database up with restic, restores it into an empty one and compares
+  `pg_restore`, `restic`) against the same Postgres service: it backs a database
+  up with restic, restores it into an empty one and compares
   them (docs/backups.md). On PRs it runs for changes to `infra/backup/`, the database schema or
   `ci.yml`. The alert tests run for changes to the rules, their tests or `ci.yml`.
 - `browser` runs two checks in sequence:
   - e2e-mpa: the website's browser tests (`e2e/mpa/run.sh`);
   - e2e-spa: the production SPA build behind nginx (`e2e/spa/run.sh`).
-- `lighthouse` reuses the browser step’s website build when present and runs `deno task lighthouse` (`apps/mpa/lighthouse/run.sh`).
+- `lighthouse` reuses the browser step’s website build when present and runs
+  `deno task lighthouse` (`apps/mpa/lighthouse/run.sh`).
   The dependency install and the esbuild download before the build get three attempts each, so a
   dropped download does not fail the step; the build itself is not retried. The website's pages,
   served behind nginx with gzip, must score at least 95 for performance and 100 for accessibility,
@@ -162,7 +167,8 @@ the host with it.
   Lighthouse waits for the first stage (`ready`, `browser` and `e2e-smoke`, skipping any that
   do not run). It measures alone before the nightly `e2e-full` shards start. The nightly
   run and a tag always run it,
-  and a push to `main` never. A pull request runs it only when it changes a website input: the `path`
+  and a push to `main` never. A pull request runs it only when it changes a
+  website input: the `path`
   list of the step in `ci-browser.yml` (`apps/mpa`, `libs/ui`, `libs/domain`, the `libs/server`
   members the website imports, the two API files its stand-in blog API serves, `i18n`, the guides in
   `docs/*.md`, the manifests, `deno.lock` and `ci-browser.yml` itself). A new import of the website
@@ -191,7 +197,8 @@ the host with it.
   hold every shard of the total), with the built SPA in the container's own nginx for the specs that
   start the app with no network (`E2E_BUILT=nginx`). The suite is
   split because one workflow cannot hold it within the server's 90-minute limit. The workflow waits
-  for `ci-browser.yml`, so Lighthouse measures with no suite beside it, and runs when that one is red
+  for `ci-browser.yml`, so Lighthouse measures with no suite beside it, and runs
+  when that one is red
   too. It is not part of the pull-request check, so it blocks no pull request by its checks; a red
   nightly run says a merge broke a screen outside the smoke set.
 - The browser steps of both files run in Seed's CI image ("The CI image" below), built on
@@ -212,7 +219,8 @@ None of these steps needs a secret. A pull request from a fork waits until someo
 Woodpecker, because the repository requires approval for forks.
 
 Every Deno step runs `deno install --frozen` first, so a `deno.lock` that does not match
-`deno.jsonc` fails the pipeline instead of being rewritten. The install gets three attempts of at most
+`deno.jsonc` fails the pipeline instead of being rewritten. The install gets three
+attempts of at most
 five minutes each (`timeout 300`), so a dropped or stalled download does not fail or hang the
 step; a stale `deno.lock` still fails, after the same three attempts.
 
@@ -222,7 +230,8 @@ A cron run on `main` every night runs three workflow files: `check`, `secrets`, 
 (`integration`, `backup-restore`, `alert-rules`, `runtimes`), in `ci-browser.yml` `browser` and the
 full `lighthouse` run, and then `e2e-full` in `e2e-nightly.yml`. It skips the images, which the push
 to `main` built, and `e2e-smoke`, whose specs `e2e-full` runs too. The slow steps, `e2e-full` and
-the full Lighthouse run, run here rather than on each push to `main` for two reasons: each push pipeline runs in its
+the full Lighthouse run, run here rather than on each push to `main` for two
+reasons: each push pipeline runs in its
 turn ([Activating a repository](#activating-a-repository)), so an hour of browser tests on every
 merge would hold the queue for hours on a busy day; and a merge no longer waits for them. A red
 nightly run is the sign that a merge broke something pull requests do not test. No pull
@@ -249,7 +258,7 @@ as `@daily`, with no seconds field, in the cron's time zone, UTC unless set.
 ## How a merge reaches the live instance
 
 [The engine update](homelab-engine-jobs.md#the-engine-update) tests changed main hourly,
-then deploys the newest fully green commit at 03:00 UTC+7. Its Woodpecker account needs
+then deploys the newest fully green commit. Its Woodpecker account needs
 permission to request manual pipelines. A hotfix uses the same checks immediately.
 The manual pipeline includes integration, runtime checks, MPA, SPA, quick Lighthouse and
 both end-to-end shards. The updater reports failures separately from merge checks.
@@ -307,7 +316,8 @@ branch runs the deploy. A failed deploy turns that push pipeline red; fix it bef
 
 ## Releases
 
-`.woodpecker/release.yml` waits for `ci.yml` and `ci-browser.yml` and runs when a tag `v<digit>*` is pushed. Setup:
+`.woodpecker/release.yml` waits for `ci.yml` and `ci-browser.yml` and runs when a
+tag `v<digit>*` is pushed. Setup:
 
 1. In the Woodpecker server, make the global secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`
    available to the `tag` event.
@@ -329,7 +339,8 @@ worker and the migration run the API image, so there is no worker image. How to 
 The browser steps (`browser`, `lighthouse` and `e2e-smoke` in `ci-browser.yml`, `e2e-full` in
 `e2e-nightly.yml`) run
 in Seed's CI image, `antonshubin/template-ci`, pinned by tag and digest: the Playwright image, plus
-`unzip`, `nginx`, `vips`, Deno and a Deno cache (`DENO_DIR=/opt/deno`) that already holds Lighthouse CI.
+`unzip`, `nginx`, `vips`, Deno and a Deno cache (`DENO_DIR=/opt/deno`) that
+already holds Lighthouse CI.
 A step that runs in it downloads none of them. Seed's
 `infra/ci/playwright.dockerfile` defines it, and Seed's `.woodpecker/ci-image.yml` publishes it on
 a `ci-image-<n>` tag. Image 3 holds Playwright 1.57.0, Deno 2.9.7 and Lighthouse CI 0.15.1.
@@ -337,7 +348,8 @@ a `ci-image-<n>` tag. Image 3 holds Playwright 1.57.0, Deno 2.9.7 and Lighthouse
 Its Playwright and Deno versions must equal this repository's: Playwright in `deno.jsonc` (`e2e`
 task), because the browser build in the image belongs to that version, and Deno in `ci.yml`.
 When this repository moves either one, take the Seed image that has the same versions, or publish
-one in Seed first, and pin it in the four steps (`image: antonshubin/template-ci:<n>@sha256:<digest>`).
+one in Seed first, and pin it in the four steps
+(`image: antonshubin/template-ci:<n>@sha256:<digest>`).
 The digest is on Docker Hub:
 
 ```bash
@@ -348,7 +360,8 @@ curl -s https://hub.docker.com/v2/repositories/antonshubin/template-ci/tags/3 | 
 
 The separate public image `antonshubin/template-ci-tools` contains command-line tools for
 non-browser steps: `check`, `integration`, `backup-restore` and `runtimes` in `ci.yml`, `check` in
-`wip.yml`, `changelog` in `release.yml`, `request` in `ready.yml` and `deploy` in `deploy.yml.example`
+`wip.yml`, `changelog` in `release.yml`, `request` in `ready.yml` and `deploy` in
+`deploy.yml.example`
 run in it, pinned by tag and digest, so no step installs packages with `apt-get`.
 To bump a tool, update [the Dockerfile](../infra/ci/tools.dockerfile),
 including the digest of any changed base image. Keep the build context (`infra/ci`) free of
@@ -372,7 +385,8 @@ it has no shared Deno cache: the repository is untrusted in Woodpecker, volumes 
 
 Publish a CI tools image with the new Deno version and pin it in `ci.yml`, `wip.yml` and
 `release.yml` (above), then pin a Seed CI image with the same Deno version in the
-browser steps of `ci-browser.yml` and `e2e-nightly.yml` (above). `ready` in `ci-browser.yml` pins the Deno image by
+browser steps of `ci-browser.yml` and `e2e-nightly.yml` (above). `ready` in
+`ci-browser.yml` pins the Deno image by
 tag and digest: update both. Keep them equal to `DENO_VERSION` in `infra/envs/.env.example` and
 `Dockerfile.base`. The CI tools image holds the Deno version of those steps.
 

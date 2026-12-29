@@ -561,9 +561,8 @@ asked meanwhile wait, and the next start answers them.
 
 ## The engine update
 
-The hourly timer tests changed main. Only the 03:00 Vietnam time (20:00 UTC) pass releases
-the newest verified commit. This keeps dispatcher restarts outside usual working hours.
-Starting the service by hand follows the same schedule. For an owner-requested hotfix,
+Every hour the timer tests changed main and releases the newest verified commit.
+Starting the service by hand also releases eligible changes. For an owner-requested hotfix,
 run this one command from the installed checkout on the engine host:
 
 ```sh
@@ -581,11 +580,11 @@ What to expect during a hotfix or retry:
 - If the timer fires during a long hotfix, the service fails immediately. Both use
   `flock -n` so two passes cannot update the same checkout at once.
 - If the pinned tip drops out of the 20 newest main commits during the run, the hotfix
-  cannot verify its checks. Only the daily release can look up the push directly for an
+  cannot verify its checks. Only the hourly release can look up the push directly for an
   older commit it already verified.
 - A green push lets the updater retry a failed manual browser check. To release the tip,
   the push and the combined checks must both be green at the end.
-- If a retest times out, the daily release cannot use that SHA's earlier success while
+- If a retest times out, the hourly release cannot use that SHA's earlier success while
   the new result is pending. The retest could still fail and revoke that success.
 - A missing pipeline stays pending because a temporary outage can look the same. The next
   pass polls it again. If it is permanently gone, reconcile the saved pipeline number and
@@ -642,10 +641,10 @@ Each pass, `deno task engine:update`:
    MPA, SPA, Lighthouse and both end-to-end shards. A failed suite opens or updates one
    `p1-critical` issue with failed tests and a comparison since the last green. It never holds
    merges. The ordinary push and nightly repair rules still apply.
-4. At the daily release, selects the newest suite success with a green push, even if a newer
-   commit failed, could not start or is still running after the deadline. Checks the rollback
-   hold, ancestry and push again. A commit already deployed
-   or one that failed deployment twice is skipped.
+4. Selects the newest suite success with a green push, even if a newer commit failed, could
+   not start or is still running after the deadline. Rechecks the rollback hold and push.
+   The commit must advance the recorded live revision and allow a fast-forward from the clone.
+   A commit already deployed or one that failed deployment twice is skipped.
 5. Fast-forwards to that exact commit, runs `deno task env:decrypt` and `deno task deploy`, which
    reloads the units and restarts the dispatcher and the chat starter, and records the commit.
    When the first deploy exits 42 (`POSTGRES_UPGRADE_NEEDED`: an older Postgres major's data was

@@ -1357,6 +1357,7 @@ Deno.test(`every command of a pass without a push runs in the update's own clone
     `git symbolic-ref --quiet --short HEAD`,
     `git status --porcelain`,
     `git merge-base --is-ancestor HEAD ${NEW}`,
+    `git merge-base --is-ancestor ${OLD} ${NEW}`,
     ...DEPLOY_STEPS,
   ])
   expect(seen.filter(([, cwd]) => cwd !== CLONE)).toEqual([[CLONE_COMMAND, `/h`]])
@@ -1737,7 +1738,7 @@ Deno.test(`a pass whose deploy fails after another commit's did pushes that both
   await updatePass(deps)
   const push = ran.find((command) => command.startsWith(PUSH))
   expect(push).toContain(`last 2 deploys`)
-  expect(push).toContain(`tries again at the next daily release`)
+  expect(push).toContain(`tries again at the next hourly release`)
 })
 
 /** A pass whose deploy fails for the second time, so it pushes; answers the push and the result. */
@@ -2034,7 +2035,7 @@ function candidate(result: unknown, started = run) {
   const commits: MainCommit[] = [{ oid: NEW, state: `SUCCESS`, contexts: [pushCheck] }]
   const fake = host({}, commits)
   fake.deps.releaseTarget = releaseTarget
-  fake.clock.now = Date.UTC(2026, 11, 28, 20)
+  fake.clock.now = Date.UTC(2026, 11, 28, 5) // Noon in Vietnam
   const starts: string[] = []
   fake.deps.ci.fetch = (url, init) => {
     const path = new URL(String(url)).pathname
@@ -2290,18 +2291,29 @@ Deno.test(`#2580 retry a red browser on a green push and require both green at t
   expect(ran).toContain(DEPLOY)
 })
 
-Deno.test(`#2580 the same green tip runs once across hours and waits until 03:00 UTC+7`, async () => {
+Deno.test(`#2972 a noon pass releases immediately and repeated passes do not redeploy`, async () => {
   const { deps, clock, starts, ran } = candidate(passed)
-  clock.now -= 2 * HOLD_MS
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
   await updatePass(deps)
   clock.now += HOLD_MS
   await updatePass(deps)
   expect(starts).toEqual([`main`])
+  expect(ran.filter((step) => step === DEPLOY)).toHaveLength(1)
+})
+
+Deno.test(`#2972 a saved green cannot replace a newer live revision ahead of the clone`, async () => {
+  const { deps, ran, clock } = candidate(passed)
+  clock.now = Date.UTC(2026, 11, 28, 20)
+  await releaseTarget(deps, NEW, false)
+  await deps.writeState({ deployed: NEWER, tried: NEW, failures: 0 })
+  const original = deps.run
+  deps.run = (argv, ms, cwd) =>
+    argv.join(` `) === `git merge-base --is-ancestor ${NEWER} ${NEW}`
+      ? Promise.resolve(no(1))
+      : original(argv, ms, cwd)
+  await updatePass(deps)
   expect(ran).not.toContain(DEPLOY)
-  clock.now += HOLD_MS
-  await updatePass(deps)
-  expect(starts).toEqual([`main`])
-  expect(ran).toContain(DEPLOY)
+  expect((await deps.readState()).deployed).toBe(NEWER)
 })
 
 Deno.test(`#2580 a hotfix tests the tip immediately and never substitutes a previous green`, async () => {
@@ -2312,7 +2324,7 @@ Deno.test(`#2580 a hotfix tests the tip immediately and never substitutes a prev
   expect(ran).toContain(DEPLOY)
 })
 
-Deno.test(`#2580 daily promotion keeps the last full green across a newer red, reported once per tip`, async () => {
+Deno.test(`#2580 hourly promotion keeps the last full green across a newer red, reported once per tip`, async () => {
   const { deps, clock, ran, starts, commits } = candidate(passed)
   const requests: string[] = []
   const reports: string[] = []
@@ -2331,8 +2343,7 @@ Deno.test(`#2580 daily promotion keeps the last full green across a newer red, r
       return Promise.resolve()
     },
   }
-  clock.now -= 3 * HOLD_MS
-  await updatePass(deps)
+  await releaseTarget(deps, NEW, false)
   const original = deps.run
   let tip = MID
   deps.run = (argv, ms, cwd) =>
@@ -2372,14 +2383,13 @@ Deno.test(`#2580 daily promotion keeps the last full green across a newer red, r
   expect(reports[0]).toContain(`schema snapshot`)
   expect(reports[0]).toContain(`${NEW}...${MID}`)
   expect(reports[1]).toContain(`${NEW}...${tip}`)
-  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+  expect(ran.filter((step) => DEPLOY_STEPS.includes(step))).toEqual(DEPLOY_STEPS)
 })
 
 Deno.test(`#2580 a failed hotfix retry revokes an earlier pass of the same SHA`, async () => {
   const result = structuredClone(passed)
   const { deps, clock, ran, starts } = candidate(result)
-  clock.now -= HOLD_MS
-  await updatePass(deps)
+  await releaseTarget(deps, NEW, false)
   result.status = `failure`
   expect((await updatePass(deps, true)).success).toBe(false)
   clock.now += HOLD_MS
@@ -2391,8 +2401,7 @@ Deno.test(`#2580 a failed hotfix retry revokes an earlier pass of the same SHA`,
 Deno.test(`#2580 a newer green suite on a red push cannot displace a releasable commit`, async () => {
   const result = structuredClone(passed)
   const { deps, clock, ran, commits } = candidate(result, result)
-  clock.now -= HOLD_MS
-  await updatePass(deps)
+  await releaseTarget(deps, NEW, false)
   const original = deps.run
   deps.run = (argv, ms, cwd) =>
     argv[1] === `rev-parse` ? Promise.resolve(ok(MID)) : original(argv, ms, cwd)
@@ -2403,12 +2412,11 @@ Deno.test(`#2580 a newer green suite on a red push cannot displace a releasable 
   expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
 })
 
-Deno.test(`#2580 a slow or unlaunchable daily suite still promotes the previous green`, async () => {
+Deno.test(`#2972 a slow or unlaunchable hourly suite still promotes the previous green`, async () => {
   for (const slow of [true, false]) {
     const result = structuredClone(passed)
     const { deps, clock, ran, commits } = candidate(result, result)
-    clock.now -= HOLD_MS
-    await updatePass(deps)
+    await releaseTarget(deps, NEW, false)
     clock.now += HOLD_MS
     const original = deps.run
     deps.run = (argv, ms, cwd) =>
