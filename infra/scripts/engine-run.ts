@@ -21,6 +21,8 @@ import {
 import { type CommandSpawner, runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import type postgres from "postgres"
+import { CryptoService, isHexKey } from "@spy4x/server/crypto"
+import { UserRole } from "@domain/identity"
 import {
   gitleaksScan,
   type Pusher,
@@ -221,14 +223,53 @@ export function hostScan(env: EnvReader): SecretScan {
  * The engine's {@link Pusher} on this host: the account tokens file, {@link hostScan}, and the
  * platform `fetch` (docs/engine-pushes.md).
  */
-export function hostPusher(sql: postgres.Sql, env: EnvReader): Pusher {
+export function hostPusher(
+  sql: postgres.Sql,
+  env: EnvReader,
+  io = { fetch: globalThis.fetch, readAccounts: hostReadAccounts(env), scan: hostScan(env) },
+): Pusher {
   return pusher({
     sql,
     env,
     now: () => new Date(),
-    fetch: globalThis.fetch,
-    readAccounts: hostReadAccounts(env),
-    scan: hostScan(env),
+    ...io,
+    slack: (connection) => ({
+      recordFailure(reason) {
+        console.error(reason)
+        return Promise.resolve()
+      },
+      async destinations() {
+        const key = env.get(`SLACK_TOKEN_KEY`)?.trim()
+        if (!key) return []
+        if (!isHexKey(key)) throw new Error(`Slack lookup failed`)
+        const cipher = CryptoService.fromHexKey(key)
+        // Inside a notice this is a savepoint. A failed lookup must not abort its push record.
+        async function lookup(tx: postgres.TransactionSql) {
+          await tx`SET LOCAL statement_timeout = '2s'`
+          const rows = await tx<{ team: string; channel: string; sealed: string }[]>`
+            SELECT team_id AS team, channel_id AS channel, bot_token_encrypted AS sealed
+            FROM slack_installs JOIN users ON users.id = slack_installs.user_id
+            WHERE channel_id IS NOT NULL AND role = ${UserRole.ADMIN}
+              AND deleted_at IS NULL AND blocked_at IS NULL AND guest_since IS NULL`
+          // Restore the caller's statement timeout before recording ntfy.
+          await tx.rollback()
+          return rows
+        }
+        const rows = `savepoint` in connection
+          ? await connection.savepoint(lookup)
+          : await connection.begin(lookup)
+        const destinations = []
+        for (const { team, channel, sealed } of rows) {
+          try {
+            const token = await cipher.decrypt(sealed, `slack_installs:${team}`)
+            destinations.push({ channel, token })
+          } catch {
+            await this.recordFailure(`Slack lookup failed`)
+          }
+        }
+        return destinations
+      },
+    }),
   })
 }
 

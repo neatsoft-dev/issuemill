@@ -1,10 +1,9 @@
 # Slack app
 
-A Slack workspace installs Issuemill's Slack app, so that later steps can post to a channel there
-([#290](https://github.com/spy4x/issuemill/issues/290)). This page covers what exists now:
-connecting a workspace from the profile, picking its channel, the stored install and its removal.
-The [engine sender](engine-pushes.md) can mirror live pushes to supplied Slack channels. The host
-does not yet connect it to installed workspaces ([#2695](https://github.com/spy4x/issuemill/issues/2695)).
+The [engine sender](engine-pushes.md) mirrors live pushes to one channel per Slack workspace.
+Everyone in the channel can read the scanned text, including questions and failed gates.
+Test pushes stay on ntfy. A supplied digest goes to both services. The daily report stays
+in the panel.
 Answers from Slack are separate ([#1109](https://github.com/spy4x/issuemill/issues/1109)).
 
 ## Connect a workspace
@@ -15,6 +14,12 @@ Issuemill is in that channel: until it is, someone adds the app to the channel i
 "Disconnect" asks first. When the same person adds the workspace again, the token is replaced and
 the channel stays, which is also the way out when Slack no longer accepts the token. A guest account
 has to [keep the account](guests.md#keep-the-account) first.
+
+Give the engine host the same `SLACK_TOKEN_KEY` as the API and enable live pushes
+(`ENGINE_PUSHES_LIVE=true`) with a valid ntfy destination. Without the key only ntfy receives
+pushes. The host checks the current selection on each push. The installer must still be an
+administrator with an account that is neither blocked, deleted nor a guest. Disconnecting,
+uninstalling or revoking the bot stops delivery once the API removes the install.
 
 The picker searches up to 2,000 fetched channels and shows up to 100 at once. Opening it keeps
 the saved channel active if it was fetched. Typing an exact name with or without `#` puts it

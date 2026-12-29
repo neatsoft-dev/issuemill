@@ -1,8 +1,9 @@
 # Engine pushes
 
 How the new engine tells the owner that something needs him: ntfy pushes, as the old engine sends
-them ([spy4x/ringmaster-prototype#56](https://github.com/spy4x/ringmaster-prototype/issues/56)). The live instance
-runs with `ENGINE_PUSHES_LIVE=true` and pushes to the owner's real topic. Every other instance,
+them ([spy4x/ringmaster-prototype#56](https://github.com/spy4x/ringmaster-prototype/issues/56)).
+The live instance runs with `ENGINE_PUSHES_LIVE=true` and pushes to the owner's real topic.
+Every other instance,
 such as a development checkout or a test, cannot push there by accident: the guard below refuses
 it.
 
@@ -47,9 +48,9 @@ real topic to guard, so the push goes out.
 
 To try a push by hand, pick a topic nobody else uses, subscribe to it in the ntfy app, set
 `ENGINE_NTFY_TOPIC` to it, keep `ENGINE_PUSHES_LIVE=false`, and send one:
-`deno task engine:push --good --title "Test" "Pushes work"` ([`engine:push`](#enginepush)). Never set
-`ENGINE_PUSHES_LIVE=true` outside the live instance: the owner would get that instance's pushes
-too.
+`deno task engine:push --good --title "Test" "Pushes work"` ([`engine:push`](#enginepush)).
+Never set `ENGINE_PUSHES_LIVE=true` outside the live instance. The owner would get that
+instance's pushes too.
 
 ## What a push goes through
 
@@ -64,18 +65,19 @@ too.
    body that says a run's final answer is on the machine (`deno task engine:run status <run id>`).
 4. **The send**, with `NtfyClient` from `@spy4x/integrations`: priority urgent for an urgent push,
    default for every other kind, retried for up to 20 seconds. The client makes the title
-   header-safe, so a non-ASCII character arrives as `?` ([spy4x/ts-libs#928](https://github.com/spy4x/ts-libs/issues/928)). A body is cut to 4096 bytes, where ntfy would
-   turn it into an attachment.
+   header-safe, so a non-ASCII character arrives as `?`
+   ([spy4x/ts-libs#928](https://github.com/spy4x/ts-libs/issues/928)). A body is cut to 4096 bytes,
+   where ntfy would turn it into an attachment.
 5. **The record.** A push ntfy took is a row in `pushes` (`2026_12_16_0009_engine_pushes.sql`):
    when, its kind, the title sent, its run, and whether it went to the live topic. For notices,
    the row also holds a SHA-256 digest of the full original title for duplicate checks.
 
 A push never fails the command that sends it: what went wrong is in its outcome.
 
-When supplied with Slack destinations, the sender looks them up anew for each live push except
-test pushes. Both sends use the scanned text and stop at whole UTF-8 characters. ntfy cuts only
-the body at 4096 bytes. Slack joins the title, a newline and the original scanned body, cuts that
-to 8000 bytes, then escapes `&`, `<` and `>` for plain text.
+For each live push except a test, the host looks up [Slack installs](slack.md) with a channel
+selected by an active administrator. Both sends use the scanned text and stop at whole UTF-8
+characters. ntfy cuts only the body at 4096 bytes. Slack joins the title, a newline and the
+original scanned body, cuts that to 8000 bytes, then escapes `&`, `<` and `>` for plain text.
 
 Delivery waits for both sends. Slack allows 3 seconds for lookup, then runs up to four posts at
 once. Each slot allows 5 seconds for the request and another second to record a failure. As soon
@@ -85,9 +87,10 @@ the total Slack wait to nearly 21 seconds.
 
 Either send can fail independently. Only ntfy counts toward daily limits, so retrying a notice
 after ntfy fails can repeat a Slack message. Only the dispatcher adds `slack.com:443` to its
-network permission when `SLACK_TOKEN_KEY` contains 64 hex characters after trimming. The host
-still sends only to ntfy until [#2695](https://github.com/spy4x/issuemill/issues/2695) connects
-the [Slack installs](slack.md).
+network permission when `SLACK_TOKEN_KEY` contains 64 hex characters after trimming. Without
+the key the host sends only to ntfy. A failed lookup or unreadable token logs
+`Slack lookup failed` to standard error. A failed post logs `Slack push failed`. Other
+workspaces can still receive the push if one token or post fails.
 
 ## Run pushes
 
@@ -119,14 +122,16 @@ printf "CI is red on main" | deno task engine:push --urgent --title "seed: alert
 
 Choose exactly one kind. `--good` counts toward the daily good-news cap. `--notice` sends a
 warning or decision once per title per engine day. `--urgent` sends an urgent alert.
-The body is one argument or standard input for `-`, at most 4096 bytes. Inside a run (`ENGINE_RUN_ID` is set) the
-push records its run. It prints one JSON line: `{ "success": true, "output": "sent to
+The body is one argument or standard input for `-`, at most 4096 bytes. Inside a run
+(`ENGINE_RUN_ID` is set) the push records its run. It prints one JSON line:
+`{ "success": true, "output": "sent to
 ENGINE_NTFY_TOPIC" }` (`sent to the live topic` under `ENGINE_PUSHES_LIVE=true`), or the reason it
 sent nothing with exit code 1. A bad argument exits with 2 and sends nothing.
 
 A run pushes with `agent-run push <--urgent|--notice|--good> <title> <body>` instead
-([engine-runs.md](engine-runs.md)): the command scans the text and records the push, and the run's supervisor
-(or `finish`, when the run ended first) sends it through the same path, so the run never reads the account tokens file.
+([engine-runs.md](engine-runs.md)). The command scans the text and records the push. The run's
+supervisor (or `finish`, when the run ended first) sends it through the same path, so the run
+never reads the account tokens file.
 
 Neither the daily report nor a red main sends a push
 ([engine-report.md](engine-report.md#the-push)). The dispatcher's trouble pushes, "gh failed" and

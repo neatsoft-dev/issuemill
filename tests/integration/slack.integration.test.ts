@@ -1,8 +1,15 @@
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import { stub } from "@std/testing/mock"
+import { UserRole } from "@domain/identity"
+import { PushKind } from "@server/engine-pushes/+lib.ts"
+import { ACCOUNTS, envOf, fakeNtfy } from "@server/engine-pushes/testing/fake-ntfy.ts"
+import { hostPusher } from "../../infra/scripts/engine-run.ts"
 import type postgres from "postgres"
 import { CryptoService } from "@spy4x/server/crypto"
 import { createSlackInstalls, type SlackInstallInput } from "../../apps/api/services/slack.ts"
-import { insertUser, withSchema } from "./group-team.ts"
+import { insertUser, operatorUser, withSchema } from "./group-team.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The Slack installs store against a real Postgres built from schema.sql: a workspace has
@@ -11,7 +18,8 @@ import { insertUser, withSchema } from "./group-team.ts"
  * docs/handoff.md); it fails when they are missing.
  */
 
-const cipher = CryptoService.fromHexKey(`cd`.repeat(32))
+const key = `cd`.repeat(32)
+const cipher = CryptoService.fromHexKey(key)
 
 function install(userId: number, over: Partial<SlackInstallInput> = {}): SlackInstallInput {
   return {
@@ -34,6 +42,132 @@ async function rows(sql: postgres.Sql) {
     FROM slack_installs ORDER BY team_id
   `
 }
+
+const single = migratedSchema({ max: 1, camel: true })
+
+/** A live host with local HTTP and a passing scan. */
+async function host(sql: postgres.Sql) {
+  const installs = createSlackInstalls({ sql, cipher })
+  const owner = await operatorUser(sql, UserRole.ADMIN)
+  await installs.save(install(owner))
+  const [first] = await rows(sql)
+  await installs.setChannel(owner, first.id, `C1`)
+  const env = {
+    ENGINE_NTFY_TOPIC: `real-topic`,
+    ENGINE_PUSHES_LIVE: `true`,
+    SLACK_TOKEN_KEY: ` ${key} `,
+  }
+  const ntfy = fakeNtfy()
+  const messages: unknown[][] = []
+  const send = hostPusher(sql, envOf(env), {
+    readAccounts: () => Promise.resolve(ACCOUNTS),
+    scan: () => Promise.resolve(true),
+    fetch: async (input, init) => {
+      const request = new Request(input, init)
+      if (request.url !== `https://slack.com/api/chat.postMessage`) return ntfy.fetch(input, init)
+      const { channel, text } = await request.json()
+      messages.push([channel, text, request.headers.get(`authorization`)])
+      if (channel === `Cbad`) throw new Error(`private response`)
+      return Response.json({ ok: true, channel, ts: `1.0` })
+    },
+  })
+  const push = (kind = PushKind.Ask, title = `Question`) => send({ kind, title, body: `A&B` }, null)
+  return { push, installs, first, owner, ntfy, messages, env }
+}
+
+Deno.test(`host Slack: questions, failed gates, merges and supplied digests mirror ntfy`, async () => {
+  await single.withSchema(async (sql) => {
+    const { push, installs, first, owner, ntfy, messages } = await host(sql)
+    for (
+      const [kind, title] of [
+        [PushKind.Ask, `Question`],
+        [PushKind.Urgent, `Gate failed`],
+        [PushKind.Good, `Merged`],
+        [PushKind.Digest, `Digest`],
+        [PushKind.Notice, `Decision`],
+      ] as const
+    ) {
+      const channel = `C${kind}`
+      await installs.setChannel(owner, first.id, channel)
+      expect((await push(kind, title)).sent).toBe(true)
+      expect(ntfy.taken.shift()).toMatchObject({ title, body: `A&B` })
+      expect(messages.splice(0)).toEqual([[channel, `${title}\nA&amp;B`, `Bearer xoxb-first`]])
+    }
+  })
+})
+
+Deno.test(`host Slack: only live non-test pushes with a key and a selected active admin install`, async () => {
+  await single.withSchema(async (sql) => {
+    const { push, installs, first, owner, messages, env, ntfy } = await host(sql)
+    await push(PushKind.Test)
+    env.ENGINE_PUSHES_LIVE = `false`
+    expect((await push()).sent).toBe(false)
+    env.ENGINE_NTFY_TOPIC = `test`
+    await push()
+    env.ENGINE_PUSHES_LIVE = `true`
+    env.SLACK_TOKEN_KEY = ``
+    await push()
+    env.SLACK_TOKEN_KEY = key
+    await sql`UPDATE users SET role = ${UserRole.SUPERVISOR} WHERE id = ${owner}`
+    await push()
+    await sql`UPDATE users SET role = ${UserRole.ADMIN} WHERE id = ${owner}`
+    for (const field of [`blocked_at`, `deleted_at`, `guest_since`]) {
+      await sql`UPDATE users SET ${sql(field)} = now() WHERE id = ${owner}`
+      await push()
+      await sql`UPDATE users SET ${sql(field)} = NULL WHERE id = ${owner}`
+    }
+    await installs.remove(owner, first.id, first.sealed)
+    await push()
+    await installs.save(install(owner))
+    await push()
+    await installs.setChannel(owner, (await rows(sql))[0].id, `C1`)
+    await installs.removeByBot(`T1`, [`B1`])
+    await push()
+    await installs.save(install(owner))
+    await installs.setChannel(owner, (await rows(sql))[0].id, `C1`)
+    await installs.removeByTeam(`T1`)
+    await push()
+    expect(ntfy.taken).toHaveLength(11)
+    expect(messages).toEqual([])
+    await installs.save(install(owner))
+    await installs.setChannel(owner, (await rows(sql))[0].id, `C1`)
+    await push()
+    expect(messages).toHaveLength(1)
+  })
+})
+
+Deno.test(`host Slack: failures log only fixed reasons and preserve healthy deliveries and accounting`, async () => {
+  await single.withFreshSchema(async (sql) => {
+    const { push, installs, first, owner, messages, env, ntfy } = await host(sql)
+    using log = stub(console, `error`, () => {})
+    env.SLACK_TOKEN_KEY = `invalid`
+    await push()
+    env.SLACK_TOKEN_KEY = `ab`.repeat(32)
+    await push()
+    env.SLACK_TOKEN_KEY = key
+    await installs.save(install(owner, { teamId: `T2` }))
+    await installs.setChannel(owner, (await rows(sql))[1].id, `Cbad`)
+    await push()
+    await sql`UPDATE slack_installs SET bot_token_encrypted = ${first.sealed} WHERE team_id = 'T2'`
+    await push()
+    await sql`UPDATE slack_installs SET bot_token_encrypted = 'broken' WHERE team_id = 'T2'`
+    await push()
+    await sql`ALTER TABLE slack_installs RENAME TO unavailable`
+    await push(PushKind.Notice)
+    expect(log.calls.map((call) => call.args)).toEqual([
+      [`Slack lookup failed`],
+      [`Slack lookup failed`],
+      [`Slack push failed`],
+      [`Slack lookup failed`],
+      [`Slack lookup failed`],
+      [`Slack lookup failed`],
+    ])
+    expect(messages.filter(([channel]) => channel === `C1`)).toHaveLength(3)
+    expect(messages).toHaveLength(4)
+    expect(ntfy.taken).toHaveLength(6)
+    expect(await sql`SELECT id FROM pushes`).toHaveLength(6)
+  })
+})
 
 Deno.test(`slack installs: the token is sealed at rest and opens back only for its own row`, async () => {
   await withSchema(async (sql) => {
