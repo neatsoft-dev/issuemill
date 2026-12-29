@@ -284,7 +284,6 @@ Deno.test(`today, the group limits' sum and the key figures are as of now whatev
     const admin = await member(sql, personal, client)
     const now = new Date(FIXTURE_NOW)
     const overview = await readEngineOverview(app, now)
-    const admins = await readAdminOverview(app, now)
     const [today] = await sql<{ micros: string }[]>`
       SELECT COALESCE(SUM(cost_micros), 0)::text AS micros FROM engine_runs
       WHERE engine_local_day(started_at) = ${TODAY}`
@@ -294,7 +293,7 @@ Deno.test(`today, the group limits' sum and the key figures are as of now whatev
       expect(spend.todayMicros).toBe(Number(today.micros))
       expect(spend.kpis).toEqual(overview.kpis)
       expect(spend.limitsUsd).toBe(300)
-      expect(spend.lastImport).toBe(admins.banner.lastImport)
+      expect(spend.lastImport).toBeNull()
     }
   })
 })
@@ -458,12 +457,29 @@ Deno.test(`a project of a deleted group counts as no group: an administrator see
   })
 })
 
-Deno.test(`on an empty database every viewer gets the host's empty Spend`, async () => {
+Deno.test(`Spend reports a completed idle import while the admin banner keeps session activity`, async () => {
   await fixture.withSchema(async (sql, app) => {
+    const activity = `2026-11-11T21:00:00.000Z`
+    const completed = `2026-11-11T21:59:00.123Z`
+    const now = new Date(FIXTURE_NOW)
+    await seedEngine(sql, { sessions: [sessionSpend(`idle`, `project`, activity, 0).session] })
+    await sql`INSERT INTO engine_import_completion (completed_at) VALUES (${completed})`
+    const spend = await readEngineSpend(app, now, WEEK)
+    expect(spend.empty).toBe(false)
+    expect(spend.lastImport).toBe(completed)
+    expect((await readAdminOverview(app, now)).banner.lastImport).toBe(activity)
+  })
+})
+
+Deno.test(`on an empty database an import leaves Spend empty for every viewer until a run`, async () => {
+  await fixture.withSchema(async (sql, app) => {
+    await sql`INSERT INTO engine_import_completion (completed_at) VALUES (${new Date(FIXTURE_NOW)})`
     const host = JSON.parse(JSON.stringify(await readEngineSpend(app, new Date(FIXTURE_NOW), WEEK)))
     expect(host.empty).toBe(true)
     for (const role of [UserRole.ADMIN, UserRole.OPERATOR]) {
       expect(await spendOf(app, WEEK_QUERY, role, await member(sql))).toEqual(host)
     }
+    await seedEngine(sql, { runs: [SAMPLE_ROWS.runs[0]] })
+    expect((await readEngineSpend(app, new Date(FIXTURE_NOW), WEEK)).empty).toBe(false)
   })
 })

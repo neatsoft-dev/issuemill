@@ -27,7 +27,7 @@ export interface EngineSpend {
   limitsUsd: number
   /** The groups held by their daily limit, as `BannerFacts.held`. */
   held: GroupLimit[]
-  /** The newest imported session time; `null` when nothing was ever imported. */
+  /** The last completed import pass in ISO format, or `null` without a recorded time. */
   lastImport: string | null
   /** Merged and cost over 7 and 30 days, and failed runs over 7 days, as Now reads them. */
   kpis: EngineKpis

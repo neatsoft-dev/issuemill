@@ -20,7 +20,7 @@ import {
 } from "@server/engine-settings/+lib.ts"
 import { readLastImport } from "./banner.ts"
 import { projectDailySeries, readDailyIn, readSessionSpend } from "./daily.ts"
-import { localDayBounds, localDays } from "./days.ts"
+import { isoTime, localDayBounds, localDays } from "./days.ts"
 import { projectKpis, readKpis, readMergedCounts, readTodayMicros } from "./kpis.ts"
 import { projectScope } from "./project-scope.ts"
 import { readProjectNames } from "./projects.ts"
@@ -91,9 +91,10 @@ export async function readEngineSpend(
     const todayMicros = seesAll ? await readTodayMicros(db, now) : runs
       .filter((run) => run.startedAt >= start.toISOString() && run.startedAt < end.toISOString())
       .reduce((sum, run) => sum + run.costMicros, 0)
-    const lastImport = await readLastImport(db)
-    const [{ anyRun }] = await db<{ anyRun: boolean }[]>`
-      SELECT EXISTS (SELECT 1 FROM engine_runs) OR EXISTS (SELECT 1 FROM runs) AS "anyRun"`
+    const lastSession = await readLastImport(db)
+    const [{ anyRun, completedAt }] = await db<{ anyRun: boolean; completedAt: Date | null }[]>`
+      SELECT EXISTS (SELECT 1 FROM engine_runs) OR EXISTS (SELECT 1 FROM runs) AS "anyRun",
+        (SELECT completed_at FROM engine_import_completion) AS "completedAt"`
     const span = days.length === 0 ? null : daysSpan(days)
     const known = span === null ? [] : await readProjectNames(db)
     const slugs = span === null ? [] : await readSlugSpendIn(db, span)
@@ -101,11 +102,11 @@ export async function readEngineSpend(
       now: now.toISOString(),
       timeZone: engineTimeZone(),
       range,
-      empty: !anyRun && lastImport === null,
+      empty: !anyRun && lastSession === null,
       todayMicros,
       limitsUsd: await readLimitsSum(db, scope),
       held: (await readHeldGroups(db, now)).filter((group) => inScope(scope, group.id)),
-      lastImport,
+      lastImport: isoTime(completedAt),
       kpis: seesAll
         ? await readKpis(db, now)
         : projectKpis(runs, await readMergedCounts(db, now, sees), now),
