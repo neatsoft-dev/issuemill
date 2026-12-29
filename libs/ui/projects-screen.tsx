@@ -71,10 +71,11 @@ export const PROJECTS_TEXT = {
     limitText === null ? `${runningText} running` : `${runningText} of ${limitText} running`,
   queuedCount: (n: string) => `${n} queued`,
   needsYouCount: (n: number, text: string) => `${text} need${n === 1 ? `s` : ``} you`,
-  /** An account the host has no sign-in for: none of its projects' runs start. */
-  noSignIn: `no sign-in`,
-  /** A project of no group, so with no account: none of its runs start. */
-  noAccount: `No account`,
+  noSignIn: `No sign-in on the host.`,
+  signIn: `Sign in on the host or open the project to switch accounts.`,
+  askAdmin: `Ask an admin to switch accounts.`,
+  noGroup: `No active group. New runs can’t start.`,
+  chooseGroup: `Open the project to choose a group.`,
 } as const
 
 /** On narrow screens, place controls below the project's identity and activity. */
@@ -288,6 +289,7 @@ function ProjectsTable(
       name={row.account}
       group={row.group?.name ?? null}
       signedIn={row.account === null || !signedOut.has(row.account)}
+      canEdit={settings.canEdit}
     />
   )
   const columns: DataTableColumn<ProjectListRow, `name`>[] = [
@@ -467,31 +469,36 @@ function ProjectsTable(
   )
 }
 
-/**
- * An account's name and its group, with "no sign-in" in the danger tone when the host has none for
- * it, and "no account" in the danger tone for a project of no group, whose runs never start.
- */
+/** Show what blocks new runs and how the viewer can resolve it. */
 function AccountName(
-  { name, group, signedIn }: {
+  { name, group, signedIn, canEdit }: {
     name: string | null
     group: string | null
     signedIn: boolean
+    canEdit: boolean
   },
 ): JSX.Element {
-  if (name === null) {
-    return (
-      <span class="whitespace-nowrap text-danger" data-e2e="projects-row-account">
-        {PROJECTS_TEXT.noAccount}
-      </span>
-    )
-  }
+  const reason = name === null ? PROJECTS_TEXT.noGroup : signedIn ? null : PROJECTS_TEXT.noSignIn
   return (
-    <bdi class="wrap-anywhere" translate={false} data-e2e="projects-row-account">
-      {name}
-      {signedIn ? null : <span class="text-danger">{` · ${PROJECTS_TEXT.noSignIn}`}</span>}
-      {group === null
-        ? null
-        : <span class="text-muted" data-e2e="projects-row-group">{` · ${group}`}</span>}
+    <bdi class="wrap-anywhere whitespace-normal" data-e2e="projects-row-account">
+      {name === null ? null : <bdi translate={false}>{name}</bdi>}
+      {group === null ? null : (
+        <span class="text-muted" data-e2e="projects-row-group">
+          {` · `}
+          <bdi translate={false}>{group}</bdi>
+        </span>
+      )}
+      {reason && (
+        <>
+          <span class="block text-danger">{name === null ? reason : ` ${reason}`}</span>
+          {` `}
+          {name === null
+            ? PROJECTS_TEXT.chooseGroup
+            : canEdit
+            ? PROJECTS_TEXT.signIn
+            : PROJECTS_TEXT.askAdmin}
+        </>
+      )}
     </bdi>
   )
 }
