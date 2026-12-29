@@ -277,15 +277,14 @@ Deno.test("CI's check reports the tests beside a type check that fails or crashe
     for (const args of [[`init`, `-q`], [`add`, `.`]]) {
       expect((await new Deno.Command(`git`, { cwd: dir, args }).output()).success).toBe(true)
     }
-    const run = async (script: string, ci: string) => {
+    const run = async (script: string, ci: string, ...flags: string[]) => {
       const result = await new Deno.Command(`deno`, {
         cwd: dir,
         env: { CI: ci, CI_PIPELINE_EVENT: ``, CHECK_WORKSPACE_TYPES: `true`, NO_COLOR: `1` },
-        args: [`run`, `-RE`, `--allow-run=git,timeout,deno`, `infra/scripts/${script}`],
+        args: [`run`, `-RE`, `--allow-run=git,timeout,deno`, ...flags, `infra/scripts/${script}`],
       }).output()
-      const output = new TextDecoder().decode(result.stdout) +
-        new TextDecoder().decode(result.stderr)
-      return { code: result.code, output }
+      const stderr = new TextDecoder().decode(result.stderr)
+      return { code: result.code, output: new TextDecoder().decode(result.stdout) + stderr, stderr }
     }
     // In CI the test task runs the type check, so ts:check beside it does not run a second one.
     expect((await run(`type-check.ts`, `woodpecker`)).code).toBe(0)
@@ -293,10 +292,37 @@ Deno.test("CI's check reports the tests beside a type check that fails or crashe
     expect(ci.output).toContain(`TS2322`)
     expect(ci.output).toContain(`test: FAILED | 1 passed (0 steps) | 0 failed | type check failed`)
     expect(ci.code).toBe(1)
+    expect(ci.output).not.toContain(`deno install --frozen`)
     // Elsewhere ts:check runs it, and the test task leaves it out.
+    // https://github.com/spy4x/issuemill/issues/2831
+    const node = `node_modules/.deno/@types+node@1/node_modules/@types/node`
+    const index = `${node}/index.d.ts`
+    await Deno.mkdir(`${dir}/${node}`, { recursive: true })
+    await Deno.writeTextFile(`${dir}/${index}`, ``)
     const types = await run(`type-check.ts`, `false`)
-    expect(types.output).toContain(`TS2322`)
+    expect(types.stderr).toContain(`TS2322`)
     expect(types.code).toBe(1)
+    expect(types.stderr).toContain(index)
+    expect(types.stderr).toContain(`deno install --frozen`)
+    expect(types.stderr).toContain(`docs/development.md#empty-declarations`)
+    expect(await Deno.readTextFile(`${dir}/${index}`)).toBe(``)
+    const denied = await run(`type-check.ts`, `false`, `--deny-read=node_modules/.deno`)
+    expect(denied.code).toBe(1)
+    expect(denied.stderr).toContain(`TS2322`)
+    expect(denied.output).not.toContain(`deno install --frozen`)
+    expect(denied.output).not.toContain(`NotCapable`)
+    await Deno.writeTextFile(`${dir}/libs/bad.ts`, `export const good: string = "ok"`)
+    const success = await run(`type-check.ts`, `false`)
+    expect(success.code).toBe(0)
+    expect(success.output).not.toContain(index)
+    await Deno.writeTextFile(`${dir}/libs/bad.ts`, `export const bad: string = 1`)
+    await Deno.writeTextFile(`${dir}/${index}`, `export {}`)
+    await Deno.writeTextFile(`${dir}/${node}/empty.ts`, ``)
+    await Deno.symlink(`empty.ts`, `${dir}/${node}/linked.d.ts`)
+    const healthy = await run(`type-check.ts`, `false`)
+    expect(healthy.code).toBe(1)
+    expect(healthy.stderr).toContain(`TS2322`)
+    expect(healthy.output).not.toContain(`deno install --frozen`)
     const tests = await run(`test.ts`, `false`)
     expect(tests.output).toContain(`test: ok | 1 passed`)
     expect(tests.code).toBe(0)

@@ -267,6 +267,38 @@ Each app also has tasks of its own, in its `deno.json`. Run one from the root wi
 `screenshots` task takes the panel's screenshots for the home page
 ([how](../apps/mpa/screenshots/README.md)).
 
+## Empty declarations
+
+After a failed type check, the checker lists any zero-byte `.d.ts` files it finds under
+`node_modules/.deno`. These may explain missing types. Check each path against a clean worktree
+at the same commit with its own cache. From the repository root, run the following in one shell.
+
+```sh
+scratch=$(mktemp -d) &&
+  git worktree add --detach "${scratch:?}/clean" HEAD &&
+  (cd "$scratch/clean" && DENO_DIR="$scratch/cache" deno install --frozen)
+```
+
+Only after the install succeeds, set `file` to a reported relative path. If the clean copy is
+also empty, leave the file alone. An installed file may share an inode with the cache and other
+worktrees. Never copy over it or edit it in place. Copy into a fresh file beside it, then rename
+that file over the local entry.
+
+```sh
+file='node_modules/.deno/@types+node@26.6.12/node_modules/@types/node/index.d.ts'
+test -s "${scratch:?}/clean/$file" &&
+  replacement=$(mktemp "$file.XXXXXX") &&
+  cp "$scratch/clean/$file" "$replacement" &&
+  mv "$replacement" "$file"
+```
+
+Repeat for each affected file, then clean up and retry the check.
+
+```sh
+git worktree remove "${scratch:?}/clean" && find "${scratch:?}" -delete
+deno task ts:check
+```
+
 ## Profiling integration tests
 
 Use a successful full nightly run. Save the integration step's plain text output as
