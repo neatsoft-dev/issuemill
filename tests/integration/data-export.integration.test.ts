@@ -466,7 +466,11 @@ Deno.test("data export: lists the Slack installs the person made, never the toke
   await withSchema(async (sql) => {
     const { editor, owner, stranger } = await team(sql)
     const mine = await slackInstall(sql, editor, `T-mine`)
-    await slackInstall(sql, owner, `T-owner`)
+    const other = await slackInstall(sql, owner, `T-owner`)
+    const [legacy] = await sql`SELECT installer_slack_id FROM slack_installs WHERE id = ${mine}`
+    expect(legacy.installerSlackId).toBeNull()
+    await sql`UPDATE slack_installs SET installer_slack_id = 'U123' WHERE id = ${mine}`
+    await sql`UPDATE slack_installs SET installer_slack_id = 'U456' WHERE id = ${other}`
 
     const files = unzip(await buildDataExport(sql, editor, new Date()))
 
@@ -476,6 +480,7 @@ Deno.test("data export: lists the Slack installs the person made, never the toke
       teamName: `Workspace T-mine`,
       appId: `A1`,
       botUserId: `B1`,
+      installerSlackId: `U123`,
       scopes: `chat:write,channels:read`,
       channelId: `C1`,
       createdAt: `2026-10-20T08:00:00.000Z`,
@@ -483,6 +488,7 @@ Deno.test("data export: lists the Slack installs the person made, never the toke
     }])
     const text = Object.values(files).join(`\n`)
     expect(text).not.toContain(`T-owner`)
+    expect(text).not.toContain(`U456`)
     expect(text).not.toContain(SECRETS.slackToken)
     // A person who installed it nowhere still gets the section, empty.
     const none = unzip(await buildDataExport(sql, stranger, new Date()))

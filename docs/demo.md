@@ -301,7 +301,7 @@ updates the demo in the same PR:
   is wiped like the rest and seeded with nothing: only the tick on the host reads GitHub into it.
 - **Slack installs** (`slack_installs`, [slack.md](slack.md)) are wiped like the rest and seeded
   with nothing: a row holds a real workspace's bot token, which fake data must not imitate, and
-  the demo has no Slack app.
+  the demo has no Slack app. It seeds no installer Slack ID either.
 - **Data exports** need no change: the wipe empties `data_exports`, the seed writes none (a ready
   row would have no file behind it), and the nightly clean-up deletes the files the wipe left in
   the file store. A new table that holds a person's data adds a section to the export instead

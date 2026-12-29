@@ -76,6 +76,11 @@ app, the bot user, the granted scopes, the channel to post in (empty until
 the person picks one) and the bot token. A second install of the same workspace replaces the row. It
 keeps the channel only for the same person: another person's install starts without one.
 
+Each install replaces the link between the dashboard account and Slack's `authed_user.id`.
+If Slack returns no usable person ID, the workspace stays connected without a link. Older
+installs can still post. Use Add to Slack again to link one. Disconnecting removes the link.
+The account export includes this ID. Issuemill never stores a Slack user token.
+
 The token is encrypted with AES-GCM under `SLACK_TOKEN_KEY`, with `slack_installs:<team id>` as
 context, so a ciphertext copied onto another row does not open. No answer and no log line carries
 the token. Deleting the person deletes their installs. A person's

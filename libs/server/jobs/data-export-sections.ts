@@ -383,14 +383,15 @@ export const DATA_EXPORT_SECTIONS: readonly DataExportSection[] = [
       `teamName`,
       `appId`,
       `botUserId`,
+      `installerSlackId`,
       `scopes`,
       `channelId`,
       `createdAt`,
       `updatedAt`,
     ],
     rows: (sql, userId) =>
-      sql`SELECT id, team_id, team_name, app_id, bot_user_id, scopes, channel_id, created_at,
-        updated_at
+      sql`SELECT id, team_id, team_name, app_id, bot_user_id, installer_slack_id, scopes,
+        channel_id, created_at, updated_at
       FROM slack_installs WHERE user_id = ${userId}
       ORDER BY created_at, id`,
   },

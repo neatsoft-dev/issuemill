@@ -1354,7 +1354,8 @@ CREATE TABLE slack_installs (
     channel_id TEXT,
     bot_token_encrypted TEXT NOT NULL,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
+    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    installer_slack_id TEXT
 );
 
 CREATE INDEX idx_slack_installs_user_id ON slack_installs (user_id);

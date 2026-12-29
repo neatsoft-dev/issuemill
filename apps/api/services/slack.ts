@@ -20,6 +20,7 @@ export interface SlackInstallInput {
   teamName: string | null
   appId: string
   botUserId: string
+  installerSlackId: string | null
   /** Granted bot scopes, comma-separated, as Slack sends them. */
   scopes: string
   /** The bot token, `xoxb-…`. Sealed before it is written. */
@@ -71,9 +72,11 @@ export function createSlackInstalls(
       const sealed = await cipher.encrypt(install.token, contextOf(install.teamId))
       await sql`
         INSERT INTO slack_installs
-          (id, user_id, team_id, team_name, app_id, bot_user_id, scopes, bot_token_encrypted)
+          (id, user_id, team_id, team_name, app_id, bot_user_id, installer_slack_id, scopes,
+            bot_token_encrypted)
         VALUES (${uuidV7()}, ${install.userId}, ${install.teamId}, ${install.teamName},
-          ${install.appId}, ${install.botUserId}, ${install.scopes}, ${sealed})
+          ${install.appId}, ${install.botUserId}, ${install.installerSlackId}, ${install.scopes},
+          ${sealed})
         ON CONFLICT (team_id) DO UPDATE SET
           user_id = EXCLUDED.user_id,
           channel_id = CASE WHEN slack_installs.user_id = EXCLUDED.user_id
@@ -81,6 +84,7 @@ export function createSlackInstalls(
           team_name = EXCLUDED.team_name,
           app_id = EXCLUDED.app_id,
           bot_user_id = EXCLUDED.bot_user_id,
+          installer_slack_id = EXCLUDED.installer_slack_id,
           scopes = EXCLUDED.scopes,
           bot_token_encrypted = EXCLUDED.bot_token_encrypted,
           updated_at = CURRENT_TIMESTAMP

@@ -1,4 +1,5 @@
 import { type Context, type Env, Hono, type MiddlewareHandler } from "hono"
+import { type } from "arktype"
 import {
   parseSlackEvent,
   SlackClient,
@@ -65,6 +66,7 @@ export const SLACK_OFF = "Slack is not set up here"
 const STATE_TTL_SEC = 600
 /** A state as `randomBase64Url` makes it; anything else is refused before the KV is asked. */
 const STATE = /^[A-Za-z0-9_-]{1,128}$/
+const slackPersonId = type(/^[UW][A-Z0-9]{1,31}$/)
 /** The most the events route reads; Slack's events are a few KiB. */
 const EVENT_MAX_BYTES = 1024 * 1024
 
@@ -205,7 +207,8 @@ export function createSlackRoute(dependencies: SlackRouteDependencies): Hono<API
         slack.log(`error: Slack refused the install's code: ${exchanged.code}`)
         return toProfile(c, `failed`)
       }
-      const { team, app_id, bot_user_id, scope, access_token } = exchanged.result
+      const { team, app_id, bot_user_id, scope, access_token, authed_user } = exchanged.result
+      const person = authed_user?.id
       // An install on a whole Enterprise organization names no workspace to post in.
       if (!team) {
         slack.log(`error: a Slack install named no workspace (an Enterprise organization install)`)
@@ -219,6 +222,7 @@ export function createSlackRoute(dependencies: SlackRouteDependencies): Hono<API
           teamName: team.name ?? null,
           appId: app_id,
           botUserId: bot_user_id,
+          installerSlackId: slackPersonId.allows(person) && person !== bot_user_id ? person : null,
           scopes: scope,
           token: access_token,
         })

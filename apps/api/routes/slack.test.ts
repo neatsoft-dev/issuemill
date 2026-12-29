@@ -48,7 +48,8 @@ const EXCHANGED = {
   access_token: TOKEN,
   token_type: `bot`,
   scope: `chat:write,channels:read`,
-  bot_user_id: `B1`,
+  bot_user_id: `U999`,
+  authed_user: { id: `U123`, access_token: `private-user-token` },
   app_id: `A1`,
   team: { id: `T1`, name: `Acme` },
 }
@@ -485,13 +486,23 @@ describe(`the Slack install callback`, () => {
       teamId: `T1`,
       teamName: `Acme`,
       appId: `A1`,
-      botUserId: `B1`,
+      botUserId: `U999`,
+      installerSlackId: `U123`,
       scopes: `chat:write,channels:read`,
       token: TOKEN,
     }])
     expect(slack.calls.map((call) => call.method)).toEqual([`oauth.v2.access`])
     expect(new URLSearchParams(slack.calls[0].body).get(`redirect_uri`))
       .toBe(`${WEB_APP_URL}/api/slack/oauth`)
+  })
+
+  it(`keeps the install unlinked without a usable Slack person`, async () => {
+    for (const id of [undefined, ``, `  `, 123, `U bad`, EXCHANGED.bot_user_id, `C123`]) {
+      const result = { ...EXCHANGED, authed_user: id === undefined ? undefined : { id } }
+      const { api, saved } = setUp({ answers: { "oauth.v2.access": result } })
+      await get(api, `/slack/oauth?code=c1&state=${await start(api)}`)
+      expect(saved).toMatchObject([{ installerSlackId: null }])
+    }
   })
 
   it(`answers "cancelled" when the person said no on Slack, and exchanges nothing`, async () => {

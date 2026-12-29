@@ -28,6 +28,7 @@ function install(userId: number, over: Partial<SlackInstallInput> = {}): SlackIn
     teamName: `Acme`,
     appId: `A1`,
     botUserId: `B1`,
+    installerSlackId: `U1`,
     scopes: `chat:write,channels:read`,
     token: `xoxb-first`,
     ...over,
@@ -36,9 +37,18 @@ function install(userId: number, over: Partial<SlackInstallInput> = {}): SlackIn
 
 async function rows(sql: postgres.Sql) {
   return await sql<
-    { id: string; userId: number; teamId: string; botUserId: string; sealed: string }[]
+    {
+      id: string
+      userId: number
+      teamId: string
+      botUserId: string
+      installerSlackId: string | null
+      channelId: string | null
+      sealed: string
+    }[]
   >`
-    SELECT id, user_id, team_id, bot_user_id, bot_token_encrypted AS sealed
+    SELECT id, user_id, team_id, bot_user_id, installer_slack_id, channel_id,
+      bot_token_encrypted AS sealed
     FROM slack_installs ORDER BY team_id
   `
 }
@@ -196,15 +206,30 @@ Deno.test(`slack installs: a reinstall of the same workspace replaces its row an
 
     await installs.save(install(first))
     const [before] = await rows(sql)
+    expect(before).toMatchObject({ installerSlackId: `U1` })
+    await installs.setChannel(first, before.id, `C1`)
+    await installs.save(install(first, { installerSlackId: null }))
+    expect(await rows(sql)).toMatchObject([{ installerSlackId: null, channelId: `C1` }])
+    await installs.save(install(first, { installerSlackId: `U2` }))
+    expect(await rows(sql)).toMatchObject([{ installerSlackId: `U2`, channelId: `C1` }])
     expect(await installs.holdsToken(`T1`, `xoxb-first`)).toBe(true)
     expect(await installs.holdsToken(`T1`, `xoxb-new`)).toBe(false)
     expect(await installs.holdsToken(`T2`, `xoxb-first`)).toBe(false)
-    await installs.save(install(second, { token: `xoxb-new`, botUserId: `B2` }))
+    await installs.save(install(second, {
+      token: `xoxb-new`,
+      botUserId: `B2`,
+      installerSlackId: null,
+    }))
     const after = await rows(sql)
 
     expect(after).toHaveLength(1)
+    expect(after[0]).toMatchObject({ installerSlackId: null, channelId: null })
     expect(after[0]).toMatchObject({ id: before.id, userId: second, botUserId: `B2` })
     expect(await (await installs.readToken(second, before.id))!.open()).toBe(`xoxb-new`)
+    await installs.save(install(second))
+    const [linked] = await rows(sql)
+    await installs.remove(second, linked.id, linked.sealed)
+    expect(await rows(sql)).toEqual([])
   })
 })
 
