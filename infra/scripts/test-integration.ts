@@ -9,7 +9,7 @@
  * - Arguments that start with `-` (`--parallel`, `--filter=…`, `--filter …`) go to `deno test`.
  *   With `--no-run`, reports a dry run without counting skipped files.
  *
- * Exits with the exit code of `deno test`.
+ * Exits with the first nonzero group status, or zero if all groups passed.
  */
 import { filesLine, filesRun, relatedFlags, runGroup, splitArgs, testFiles } from "./test.ts"
 
@@ -21,6 +21,7 @@ export const READS = [
 ]
 
 const FOLDER = `tests/integration`
+const GROUP_SIZE = 50
 
 /**
  * The `deno test` arguments for the task's arguments: flags pass through, no path → the folder,
@@ -43,18 +44,51 @@ export function integrationArgs(args: string[], related: string[] = []): string[
   ]
 }
 
+/** Run the selected tests and return the task's exit code. */
+export async function runIntegration(
+  args: string[],
+  related: string[],
+  files = testFiles,
+  run = runGroup,
+) {
+  const { dryRun } = splitArgs(args)
+  const inventory = async () => (await files()).filter((file) => file.startsWith(`${FOLDER}/`))
+  // Only split plain full runs. Filters, reports and other flags can span the whole selection.
+  if (!related.length && args.every((arg) => arg === `--parallel` || arg === `--no-check`)) {
+    const tests = await inventory()
+    if (!tests.length) throw new Error(`No test files in ${FOLDER}`)
+    let status = 0
+    let failed = 0
+    for (let i = 0; i < tests.length; i += GROUP_SIZE) {
+      const group = tests.slice(i, i + GROUP_SIZE)
+      const { code } = await run(integrationArgs([...args, ...group]), `integration`)
+      if (code) {
+        failed++
+        console.error(`test:integration: exit ${code} for ${group.join(` `)}`)
+        status ||= code
+      }
+    }
+    const passed = Math.ceil(tests.length / GROUP_SIZE) - failed
+    const summary = `Integration: ${passed} groups passed, ${failed} failed`
+    if (failed) console.error(summary)
+    else console.log(summary)
+    return status
+  }
+  const { code, output } = await run(
+    integrationArgs(args, related),
+    related.length ? `related` : `integration`,
+  )
+  if (related.length && !dryRun) {
+    const total = (await inventory()).length
+    console.log(filesLine(`test:integration`, filesRun(output), total))
+  }
+  return code
+}
+
 if (import.meta.main) {
   const { paths, dryRun } = splitArgs(Deno.args)
   const { flags: related, note } = paths.length ? { flags: [], note: `` } : await relatedFlags()
   if (dryRun) console.log(`test:integration: dry run (--no-run)`)
   else if (note) console.log(`test:integration: ${note}`)
-  const { code, output } = await runGroup(
-    integrationArgs(Deno.args, related),
-    related.length ? `related` : `integration`,
-  )
-  if (related.length && !dryRun) {
-    const total = (await testFiles()).filter((file) => file.startsWith(`${FOLDER}/`)).length
-    console.log(filesLine(`test:integration`, filesRun(output), total))
-  }
-  Deno.exit(code)
+  Deno.exit(await runIntegration(Deno.args, related))
 }

@@ -205,7 +205,12 @@ first and SIGKILL five seconds later if needed. On a machine too busy or CPU-cap
 minutes, such as a headless engine run, `PRE_PUSH_PART_SECONDS=3600 git push` raises that limit;
 a value that is not a whole number above 0 keeps twenty minutes.
 
-`deno task test:integration` runs `tests/integration`; give it files to run only those:
+`deno task test:integration` runs `tests/integration` in sequential groups of up to 50 files.
+Each group gets 45 minutes. If a group fails or times out, the runner lists its files, finishes
+the remaining groups and exits with the first failure's status. The last line counts passed and
+failed groups. This applies with no arguments
+or only `--parallel` and `--no-check`. Related runs, explicit paths and other flags keep one
+invocation. Give it files to run only those:
 `deno task test:integration tests/integration/engine-overview.integration.test.ts`. It needs a
 Postgres and a Valkey; [handoff.md](handoff.md#running-it) starts throwaway ones. Both tasks pass
 `--filter`, `--reporter`, `--junit-path` and `--seed` to `deno test` with the value after them;
