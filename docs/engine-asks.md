@@ -75,8 +75,7 @@ MCP tools read too); a run's other decision is ignored, so its `needs_owner` is 
 question longer than 500 characters is cut with `…`, never dropped.
 
 Each ask names the run's issue, or none for a run without one. Its project is the issue's
-repository,
-because a lead starts in `/srv/code`; a run without an issue takes the project from its folder.
+repository. A run without an issue takes the project from its folder.
 Each is sourced `run:<run id>`. Answering a decision whose item is blocked on that run
 queues the item again ([queue-answers.md](queue-answers.md#answered-decisions)). `finish`'s output
 lists the new asks' ids under `asks`. When they cannot be stored, the run still closes: `askError`

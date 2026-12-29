@@ -24,7 +24,7 @@ import type { launchClaims } from "./launches.ts"
 import type { ParkedStart, RecordedRelation } from "./mirror.ts"
 import { MODELS } from "./parked.ts"
 import { byteLength, candidateTexts, firstLines } from "./plan-texts.ts"
-import { checkoutOf, install } from "@server/engine-settings/install.ts"
+import { checkoutOf, install, isOwnRef } from "@server/engine-settings/install.ts"
 import { type Decision, DecisionKind, type PlanStart, type QueueItem } from "./queue.ts"
 import { ISSUE_REF } from "./refs.ts"
 
@@ -106,7 +106,7 @@ export interface StarterDeps extends ReturnType<typeof launchClaims> {
   /** Starts one run through the lifecycle. */
   start(input: StartInput): Promise<Outcome>
   now(): Date
-  /** The home folder; every lead run works in the code root (`ENGINE_CODE_ROOT`). */
+  /** The home folder. */
   home: string
   log(line: string): void
 }
@@ -249,6 +249,18 @@ export function leadBriefText(
   ].join(`\n\n`)
 }
 
+/** Resolve the assignment before preparing a brief or taking a claim. */
+function leadFolder(issue: string, cwd?: string): string {
+  const repo = ISSUE_REF.exec(issue)?.[1]
+  if (!repo || !isOwnRef(issue)) throw new Error(`Invalid lead issue ${oneLine(issue)}`)
+  const checkout = checkoutOf(repo)
+  const root = install().codeRoot
+  if (cwd === undefined || cwd === root) return checkout
+  const folder = checkout.slice(root.length + 1)
+  if (cwd === checkout || cwd.startsWith(`${root}/worktrees/${folder}/`)) return cwd
+  throw new Error(`The parked folder does not match ${repo}`)
+}
+
 /** The run that works on `item`. */
 export const leadInput = (
   item: BriefItem,
@@ -261,7 +273,7 @@ export const leadInput = (
   mode: RunMode.Lead,
   model: `opus`,
   effort: `medium`,
-  cwd: install().codeRoot,
+  cwd: leadFolder(item.issue),
   deadlineSec: LEAD_DEADLINE_SEC,
   budgetMicros: LEAD_BUDGET_MICROS,
   maxTurns: LEAD_MAX_TURNS,
@@ -311,7 +323,7 @@ export function parkedRefusal(parked: ParkedStart): string | null {
   return null
 }
 
-/** The run that continues `parked`: a lead run with its model and folder. */
+/** A parked issue at the code root resumes in its checkout. */
 export const continueInput = (
   parked: ParkedStart,
   brief: string,
@@ -322,7 +334,7 @@ export const continueInput = (
   mode: RunMode.Lead,
   model: parked.model,
   effort: `medium`,
-  cwd: parked.cwd,
+  cwd: parked.issue === null ? parked.cwd : leadFolder(parked.issue, parked.cwd),
   deadlineSec: LEAD_DEADLINE_SEC,
   budgetMicros: LEAD_BUDGET_MICROS,
   maxTurns: LEAD_MAX_TURNS,
@@ -338,10 +350,11 @@ export const continueInput = (
  */
 async function continueOne(
   deps: StarterDeps,
-  parkedId: string,
+  decision: Decision,
   brief: string,
   facts: PassFacts,
 ): Promise<string | null> {
+  const parkedId = decision.parked!
   const label = `continue ${parkedId}`
   try {
     const id = uuidV7()
@@ -353,10 +366,14 @@ async function continueOne(
       if (!await deps.claimParked(parkedId, id, deps.now())) return lost()
       return unstarted(deps.log, label, `refused for good`, refused)
     }
+    if (parked.issue !== decision.issue) {
+      return unstarted(deps.log, label, `skipped`, `issue changed`)
+    }
+    const input = continueInput(parked, brief, facts)
     let why: string | null = null
     const started = await deps.launchClaim({ parked: parkedId }, id, deps.now(), async () => {
       const { body } = await deps.start({
-        ...continueInput(parked, brief, facts),
+        ...input,
         id,
         cause: `handoff`,
         finishing: true,
@@ -549,16 +566,17 @@ async function startOne(
     if (!item) {
       return unstarted(deps.log, issue, `skipped`, `its queue row is gone`)
     }
-    const now = deps.now()
-    const leaseUntil = new Date(now.getTime() + LEAD_LEASE_MS)
-    if (!await deps.claim(issue, id, leaseUntil, now)) {
-      return unstarted(deps.log, issue, `skipped`, `it is no longer queued`)
-    }
+    if (item.issue !== issue) return unstarted(deps.log, issue, `skipped`, `issue changed`)
     const input = {
       ...leadInput(item, brief, start, facts),
       id,
       finishing: finishing === true,
       ...(cause ? { cause } : {}),
+    }
+    const now = deps.now()
+    const leaseUntil = new Date(now.getTime() + LEAD_LEASE_MS)
+    if (!await deps.claim(issue, id, leaseUntil, now)) {
+      return unstarted(deps.log, issue, `skipped`, `it is no longer queued`)
     }
     const { body } = await deps.start(input)
     if (body.success) {
@@ -587,19 +605,16 @@ export async function startUnqueued(
   cause: FollowUpCause,
   id = uuidV7(),
 ): Promise<{ line: string; notStarted: boolean; uncertain?: true }> {
-  let brief: string
+  let input: StartInput
   try {
-    brief = await deps.leadBrief()
+    const brief = await deps.leadBrief()
     if (!brief.trim()) throw new Error(`the lead brief is empty`)
+    input = leadInput(item, brief, NO_WHY, await passFacts(deps))
   } catch (error) {
     return { line: `lead run not started: ${messageOf(error)}`, notStarted: true }
   }
   try {
-    const { body } = await deps.start({
-      ...leadInput(item, brief, NO_WHY, await passFacts(deps)),
-      id,
-      cause,
-    })
+    const { body } = await deps.start({ ...input, id, cause })
     if (body.success) {
       return { line: `started a lead run: ${JSON.stringify(body.output)}`, notStarted: false }
     }
@@ -652,7 +667,7 @@ export async function startDecided(
       return [{
         decision,
         run: (brief: string, facts: PassFacts) =>
-          attempt(decision, () => continueOne(deps, decision.parked!, brief, facts)),
+          attempt(decision, () => continueOne(deps, decision, brief, facts)),
       }]
     }
     return []

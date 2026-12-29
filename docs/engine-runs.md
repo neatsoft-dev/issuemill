@@ -324,7 +324,7 @@ or malformed value stops it there with a message that names the variable.
 | `ENGINE_OWNER`         | yes      | The one trusted GitHub login: its issues are queued, its PRs merge, its comments count; the dispatcher warns at start when GitHub spells it otherwise (case counts) |
 | `ENGINE_TOOLING_REPOS` | no       | Repositories of tooling and flow fixes, `owner/repo`, comma-separated                    |
 | `ENGINE_CHECKOUTS`     | no       | [Repository and checkout overrides](engine-projects.md#what-it-checks), comma-separated `owner/repo=folder` |
-| `ENGINE_CODE_ROOT`     | yes      | The absolute folder of the main checkouts and the lead runs       |
+| `ENGINE_CODE_ROOT`     | yes      | The absolute folder that holds the main checkouts                 |
 | `ENGINE_MEMORY_DIR`    | no       | The memory checkout; `<root>/memory` when empty. Its repository is `<owner>/<its name>` |
 | `ENGINE_TIME_ZONE`     | no       | The IANA zone of the engine's calendar days, such as `Europe/Berlin`; UTC when empty      |
 | `ENGINE_CI_PENDING_REPO_LIMIT` | no | [Pending workflows per repository](queue-limits.md#limit-full-ci-per-repository) before full CI waits (default 6) |

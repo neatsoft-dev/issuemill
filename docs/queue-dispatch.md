@@ -251,8 +251,10 @@ starts one lead run per `start` row, in order, through the
   than 135 minutes, a hold of any age, or either one that cannot be read, refuses every start the
   same way. With no hold, a missing, older or invalid marker allows them, and an invalid one is
   logged.
-- **Each run** is named `lead <issue>`, in lead mode on `opus` at `medium` effort, in
-  `/srv/code`, with a deadline of 3 hours, a budget of $100 and at most 99999 turns. It records
+- **Each run** is named `lead <issue>`, in lead mode on `opus` at `medium` effort. Before claiming
+  the issue, the starter resolves its checkout under `ENGINE_CODE_ROOT`, including any
+  `ENGINE_CHECKOUTS` mapping. Starting there lets the agent read the repository's instructions
+  locally. The run has a deadline of 3 hours, a budget of $100 and at most 99999 turns. It records
   its issue in `runs.issue`, and a second lead on an issue a lead runs on is refused
   ([engine-runs.md](engine-runs.md#one-lead-per-issue)): its start answers a failure.
 - **Its cause** goes to `runs.cause` when it is a follow-up run, for the

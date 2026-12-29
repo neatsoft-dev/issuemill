@@ -48,7 +48,7 @@ const NOW = new Date(`2026-11-19T10:00:00.000Z`)
 const EARLIER = new Date(`2026-11-19T09:00:00.000Z`)
 const LATER = new Date(`2026-11-19T11:00:00.000Z`)
 const SHOP = `acme/shop`
-/** Where the starter runs every lead (`engine-queue/starter.ts`). */
+/** A lead from before the starter used the issue checkout. Its folder gives no project. */
 const LEAD_CWD = `/home/u/sync/code`
 const QUESTION = `Ship v2?`
 const OPTIONS = [{ label: `Ship`, detail: `today` }, { label: `Wait`, detail: `a week` }]
@@ -73,7 +73,7 @@ async function operator(sql: postgres.Sql): Promise<AnswerActor> {
   return { userId: id, requestId: null }
 }
 
-/** A finished lead run of the new engine, in the folder every lead starts in; answers its id. */
+/** A finished lead run of the new engine. Returns its id. */
 async function addRun(sql: postgres.Sql): Promise<string> {
   const id = uuidV7()
   await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,

@@ -1,4 +1,5 @@
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { RunMode } from "@domain/engine"
@@ -179,7 +180,7 @@ Deno.test(`a start decision without a cause starts one lead run with the lead's 
     mode: RunMode.Lead,
     model: `opus`,
     effort: `medium`,
-    cwd: `/home/u/sync/code`,
+    cwd: `/home/u/sync/code/seed`,
     deadlineSec: 10_800,
     budgetMicros: 100_000_000,
     maxTurns: 99_999,
@@ -189,6 +190,41 @@ Deno.test(`a start decision without a cause starts one lead run with the lead's 
       `- Why now: next in the queue: p1\n\n## Open lessons\n\nNone yet.`,
     finishing: false,
   }])
+})
+
+Deno.test(`a retry starts in the configured checkout even if its handoff names another folder`, async () => {
+  const repo = `team/seed`
+  setInstall({
+    ...TEST_INSTALL,
+    checkouts: new Map([[`seed`, { repo, folder: `garden` }]]),
+    projects: new Map([[`garden`, `seed`]]),
+  })
+  try {
+    const { deps, inputs } = fake({
+      readItem: (issue) => Promise.resolve(item(issue, { handoff: `Work in /tmp` })),
+    })
+    await startDecided([decision(`${repo}#2`)], deps)
+    expect(inputs.map((input) => input.cwd)).toEqual([`/home/u/sync/code/garden`])
+    expect(inputs[0].brief).not.toContain(`garden`)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+})
+
+for (const issue of [`acme/seed`, `else/seed#2`, `acme/..#2`]) {
+  Deno.test(`a lead for ${issue} fails before claiming or starting`, async () => {
+    const { deps, inputs, claims } = fake()
+    await startDecided([decision(issue)], deps)
+    expect(claims).toEqual([])
+    expect(inputs).toEqual([])
+  })
+}
+
+Deno.test(`a changed queue issue cannot redirect the assigned lead`, async () => {
+  const { deps, inputs, claims } = fake({ readItem: () => Promise.resolve(item(OTHER)) })
+  await startDecided([decision(ISSUE)], deps)
+  expect(claims).toEqual([])
+  expect(inputs).toEqual([])
 })
 
 Deno.test(`a start decision the tick marks finishing starts a run marked finishing`, async () => {
@@ -711,6 +747,33 @@ Deno.test(`a title over the limit is cut`, () => {
   expect(text).not.toContain(`x`.repeat(501))
 })
 
+for (
+  const [issue, cwd, expected] of [
+    [ISSUE, TEST_INSTALL.codeRoot, `/home/u/sync/code/seed`],
+    [ISSUE, `/home/u/sync/code/seed`, `/home/u/sync/code/seed`],
+    [null, TEST_INSTALL.codeRoot, TEST_INSTALL.codeRoot],
+  ] as const
+) {
+  Deno.test(`a run on ${issue} parked in ${cwd} resumes in ${expected}`, async () => {
+    const { deps, inputs } = fake({
+      readParked: () => Promise.resolve({ ...PARKED, issue, cwd }),
+    })
+    await startDecided([{ ...continuing, issue }], deps)
+    expect(inputs.map((input) => input.cwd)).toEqual([expected])
+  })
+}
+
+for (const change of [{ issue: OTHER }, { cwd: `/home/u/sync/code/shop` }]) {
+  Deno.test(`a mismatched parked row ${JSON.stringify(change)} cannot take a claim`, async () => {
+    const { deps, inputs, parkedClaims } = fake({
+      readParked: () => Promise.resolve({ ...PARKED, ...change }),
+    })
+    await startDecided([continuing], deps)
+    expect(parkedClaims).toEqual([])
+    expect(inputs).toEqual([])
+  })
+}
+
 Deno.test(`a continue decision starts a handoff follow-up from the parked row's folder, model and handoff`, async () => {
   const { deps, inputs, parkedClaims } = fake()
   await startDecided([continuing], deps)
@@ -1144,6 +1207,13 @@ const unqueued = (
     `red-ci`,
   )
 
+Deno.test(`an invalid unqueued issue definitely did not start`, async () => {
+  const { deps, inputs } = fake()
+  const result = await startUnqueued(deps, item(`acme/seed`), `red-ci`)
+  expect(result.notStarted).toBe(true)
+  expect(inputs).toEqual([])
+})
+
 Deno.test(`a lead run outside the queue starts with the item's brief`, async () => {
   const inputs: StartInput[] = []
   const result = await unqueued(() => Promise.resolve(`The brief.`), (input) => {
@@ -1154,6 +1224,7 @@ Deno.test(`a lead run outside the queue starts with the item's brief`, async () 
   expect(inputs.map(({ issue, mode }) => [issue, mode])).toEqual([[ISSUE, RunMode.Lead]])
   expect(inputs[0].brief).toContain(`- Where an earlier run left it: red`)
   expect(inputs[0].cause).toBe(`red-ci`)
+  expect(inputs[0].cwd).toBe(`/home/u/sync/code/seed`)
 })
 
 Deno.test(`a lead run outside the queue gets the load and the open lessons, and no Why now`, async () => {
