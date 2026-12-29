@@ -1649,7 +1649,14 @@ export function ghCli(
       probe = undefined
     })
     // An interrupted caller leaves the account-wide probe running for the others.
-    await abortable(probe, options.signal)
+    try {
+      await abortable(probe, options.signal)
+    } catch (error) {
+      if (command === `pr` && action === `checks`) {
+        throw new GraphQLLimit(`gh pr checks: interrupted while confirming GitHub quota`)
+      }
+      throw error
+    }
     if (Date.now() < retryAt) throw limited()
     return out
   }

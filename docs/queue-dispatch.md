@@ -30,7 +30,8 @@ When a GraphQL call reports a primary rate limit, the GitHub adapter checks
 `gh api rate_limit` once for concurrent failures. If GraphQL has no calls left and the reset
 falls within the next day, the error names the command and the UTC retry time. That adapter
 skips `gh issue`, `gh pr`, `gh search prs` and `gh api graphql` until then. REST calls continue.
-Handoffs whose checks hit that limit wait without caching an answer. Restarting the process
+Handoffs wait without caching an answer if checks hit that limit or their deadline expires
+while the probe is running. Restarting the process
 or creating another adapter starts with no recorded reset.
 
 The dispatcher logs each upcoming reset once. On the first poll at or after reset it requests

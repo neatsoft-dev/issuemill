@@ -1,5 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import { stub } from "@std/testing/mock"
 import { FakeTime } from "@std/testing/time"
 import {
   CLOSURE_JQ,
@@ -607,7 +608,9 @@ Deno.test(`finished checks, or none, are not pending`, async () => {
   const { fake, github } = setup()
   fake.checks.set(`acme/seed#7`, [`pass`, `fail`, `skipping`, `cancel`])
   fake.checks.set(`acme/seed#8`, [])
-  expect(await github.pendingChecks(`acme/seed#7 acme/seed#8`)).toEqual([])
+  const known = new Map<string, boolean>()
+  expect(await github.pendingChecks(`acme/seed#7 acme/seed#8`, known)).toEqual([])
+  expect(known.get(PULL_7)).toBe(false)
 })
 
 Deno.test(`text naming no pull request asks gh nothing`, async () => {
@@ -619,7 +622,9 @@ Deno.test(`text naming no pull request asks gh nothing`, async () => {
 Deno.test(`a number that is an issue counts as not pending and the next pull request is still read`, async () => {
   const { fake, github } = setup()
   fake.checks.set(`acme/seed#7`, [`pending`])
-  expect(await github.pendingChecks(`acme/seed#3 then acme/seed#7`)).toEqual([PULL_7])
+  const known = new Map<string, boolean>()
+  expect(await github.pendingChecks(`acme/seed#3 then acme/seed#7`, known)).toEqual([PULL_7])
+  expect(known.get(PULL_7)).toBe(true)
 })
 
 Deno.test(`unreadable checks output counts as not pending`, async () => {
@@ -2839,32 +2844,49 @@ Deno.test(`GraphQL quota: REST and a separate adapter stay available until reset
   ])
 })
 
-Deno.test(`GraphQL quota: stopping pending checks leaves the shared probe running and no cached answer`, async () => {
-  using time = new FakeTime(NOW)
-  const stop = new AbortController()
-  const release = Promise.withResolvers<void>()
-  let probes = 0
-  const github = ghCli(async (argv) => {
-    if (argv[2] === `rate_limit`) {
-      probes++
-      await release.promise
-      return { success: true, code: 0, stdout: EXHAUSTED, stderr: `` }
-    }
-    return { success: false, code: 1, stdout: `[]`, stderr: LIMIT }
-  })
+Deno.test(`GraphQL quota: failed confirmation leaves unreadable checks uncached and unheld`, async () => {
+  const { github } = limited(`failed`)
   const known = new Map<string, boolean>()
-  const checks = github.pendingChecks(PULL_7, known, stop.signal).catch(failureCategory)
-  const other = github.listIssues(`acme/shop`).catch(failureCategory)
-  await time.tickAsync(0)
-  stop.abort()
-  await time.tickAsync(0)
-  const beforeRelease = await Promise.race([checks, Promise.resolve(`still waiting`)])
-  release.resolve()
-  expect(await other).toBe(retry(`issue list`))
-  expect(probes).toBe(1)
-  expect(beforeRelease).toBe(`the dispatcher is stopping: pendingChecks interrupted`)
+  expect(await github.pendingChecks(PULL_7, known)).toEqual([])
   expect(known.size).toBe(0)
 })
+
+for (const mode of [`shutdown`, `deadline with stop`, `deadline without stop`]) {
+  Deno.test(`GraphQL quota: ${mode} interrupts only the handoff waiting on the probe`, async () => {
+    using time = new FakeTime(NOW)
+    const stop = new AbortController()
+    const deadline = new AbortController()
+    const timeout = stub(AbortSignal, `timeout`, () => deadline.signal)
+    const release = Promise.withResolvers<void>()
+    let probes = 0
+    const github = ghCli(async (argv) => {
+      if (argv[2] === `rate_limit`) {
+        probes++
+        await release.promise
+        return { success: true, code: 0, stdout: EXHAUSTED, stderr: `` }
+      }
+      return { success: false, code: 1, stdout: `[]`, stderr: LIMIT }
+    })
+    const known = new Map<string, boolean>()
+    const signal = mode === `deadline without stop` ? undefined : stop.signal
+    const checks = github.pendingChecks(PULL_7, known, signal).catch(failureCategory)
+    timeout.restore()
+    await time.tickAsync(0)
+    const other = github.listIssues(`acme/shop`).catch(failureCategory)
+    await time.tickAsync(0)
+    if (mode === `shutdown`) stop.abort()
+    else deadline.abort(new DOMException(`Timed out`, `TimeoutError`))
+    await time.tickAsync(0)
+    const beforeRelease = await Promise.race([checks, Promise.resolve(`still waiting`)])
+    release.resolve()
+    expect(await other).toBe(retry(`issue list`))
+    expect(probes).toBe(1)
+    expect(beforeRelease).toEqual(
+      mode === `shutdown` ? `the dispatcher is stopping: pendingChecks interrupted` : [PULL_7],
+    )
+    expect(known.size).toBe(0)
+  })
+}
 
 Deno.test(`GraphQL quota: concurrent failures share a single probe`, async () => {
   using _time = new FakeTime(NOW)

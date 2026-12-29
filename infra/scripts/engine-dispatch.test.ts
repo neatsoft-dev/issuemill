@@ -102,6 +102,32 @@ Deno.test(`the dispatcher's tick gives gh only its login and kept environment, w
   expect(seen).toEqual([[`gh`, true, { ...locale, GH_TOKEN: `login` }], [`gh`, true, locale]])
 })
 
+Deno.test(`the dispatcher reports the GraphQL reset in milliseconds only after confirmation`, async () => {
+  using time = new FakeTime(1_799_999_999_000)
+  const release = Promise.withResolvers<void>()
+  const encoder = new TextEncoder()
+  const { github, graphqlReset } = tickCommands(new Map(), (_, options) => ({
+    async output() {
+      const probe = options.args?.[1] === `rate_limit`
+      if (probe) await release.promise
+      return {
+        success: probe,
+        code: probe ? 0 : 1,
+        stdout: encoder.encode(
+          probe ? `{"resources":{"graphql":{"remaining":0,"reset":1800000000}}}` : `[]`,
+        ),
+        stderr: encoder.encode(probe ? `` : `GraphQL: API rate limit exceeded`),
+      }
+    },
+  }))
+  const checks = github.pendingChecks(`acme/shop#7`)
+  await time.tickAsync(0)
+  expect(graphqlReset()).toBe(0)
+  release.resolve()
+  await checks
+  expect(graphqlReset()).toBe(1_800_000_000_000)
+})
+
 Deno.test(`the watchdog ping runs only under a watchdog, and a failed ping throws`, async () => {
   const ran: string[][] = []
   const run = (success: boolean) => (argv: string[]) => {
