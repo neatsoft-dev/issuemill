@@ -263,6 +263,20 @@ Deno.test(`a PR outside the owner's repositories is never read`, async () => {
   ])
 })
 
+for (const batch of [false, true]) {
+  Deno.test(`#2292 Refs without a closing issue hold the PR without changing its item, batch: ${batch}`, async () => {
+    const fake = github({
+      [PR]: view({ body: `Refs #3\nRefs #3\nSee #7` }),
+      ...batch && { [`acme/rostok#6`]: view() },
+    })
+    const [pr] = (await find(fake)).found
+    const request = fake.calls[1].at(-1)!
+    if (batch) expect(request).toMatch(/pullRequest\([^)]*\)\s*\{[^{}]*\bbody\b/)
+    else expect(request.split(`,`)).toContain(`body`)
+    expect(pr).toMatchObject({ item: PR, refs: [`acme/rostok#3`] })
+  })
+}
+
 /** The item of {@link PR} closing `closing`. */
 async function itemClosing(closing: unknown[]) {
   const result = await find(github({ [PR]: view({ closingIssuesReferences: closing }) }))

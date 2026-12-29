@@ -40,6 +40,8 @@ export const IN_PROGRESS = `in-progress`
 
 /** What the close-out needs to clean the checkouts: git, and the home the checkouts are in. */
 export interface CheckoutPorts {
+  /** Read immediately before removing a worktree. Without this read, keep it. */
+  active?(): Promise<ActiveRun[] | null>
   exec: Exec
   home: string
 }
@@ -194,7 +196,11 @@ async function keepWhy(
   head: string,
 ) {
   if (at !== head) return `its HEAD is not the merged head`
-  return await dirtyWhy(ports, main, path)
+  const dirty = await dirtyWhy(ports, main, path)
+  if (dirty) return dirty
+  const active = await ports.active?.().catch(() => null)
+  if (!active) return `the running runs could not be read`
+  return takenWhy(takenText(active), path)
 }
 
 /** What the close-out of one merged PR is about. */
@@ -412,6 +418,11 @@ function takenText(active: readonly ActiveRun[]): string | null {
   return runsText(active)
 }
 
+function takenWhy(taken: string | null, path: string) {
+  if (taken === null) return `the log of a running run could not be read`
+  return namesTree(taken, path) ? `a running run uses it` : null
+}
+
 /** The PRs of `branch` in `repo` that come from `repo` itself, not from a fork, by the same name. */
 async function branchPulls(exec: Exec, repo: string, branch: string) {
   const argv = [
@@ -467,8 +478,8 @@ async function surveyTree(
   if (!path.startsWith(root) || path.includes(`/../`)) {
     return keep(`it is not under ${root}`)
   }
-  if (taken === null) return keep(`the log of a running run could not be read`)
-  if (namesTree(taken, path)) return keep(`a running run uses it`)
+  const inUse = takenWhy(taken, path)
+  if (inUse) return keep(inUse)
   if (branch && ODD_BRANCH.test(branch)) return keep(`its branch name is odd`)
   const pulls = branch
     ? await branchPulls(ports.exec, repo, branch).catch((error) => messageOf(error))

@@ -411,13 +411,16 @@ export async function main(signal: AbortSignal): Promise<number> {
     const exec = (argv: string[], { signal }: { signal: AbortSignal }) =>
       runCommand(argv, { signal })
     const runs = runsDir(processEnv)
-    // Before the pass, so no run it starts is yet to name its worktree.
-    const sweep = dailyWorktreeSweep({
+    const checkouts = {
       exec,
       home,
+      active: () => runningRuns(sql, (id) => readEvents(hostFiles, runs, id)),
+    }
+    // Before the pass, so no run it starts is yet to name its worktree.
+    const sweep = dailyWorktreeSweep({
+      ...checkouts,
       now: () => new Date(),
       repos: () => sweptRepos(sql),
-      active: () => runningRuns(sql, (id) => readEvents(hostFiles, runs, id)),
       signal,
     })
     const seedSyncs = hourlySeedSyncs(
@@ -450,7 +453,7 @@ export async function main(signal: AbortSignal): Promise<number> {
             log: console.log,
             ci: hostCiReads(),
             mergeMain: mergeMainer(scratch),
-            checkouts: { exec, home },
+            checkouts,
             signal,
           }),
       },
@@ -474,7 +477,7 @@ export async function main(signal: AbortSignal): Promise<number> {
           hostCiReads(),
           push,
           mergeMainer(scratch),
-          { exec, home },
+          checkouts,
           bumps,
           signal,
         )

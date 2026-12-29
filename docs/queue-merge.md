@@ -11,7 +11,10 @@ needs; each merge that wants a lead run counts the runs running at that moment, 
 a later pass may have started some, and an unreadable read holds the run.
 Only the dispatcher does this: `engine:tick` merges nothing, and no GitHub write
 happens inside the tick's transactions. The tick hands over a PR only when the pass is not paused,
-no running run holds its item, and the pass did not just decide to start a run on that item.
+no running run holds it, and the pass did not just decide to start or continue work on it.
+A run holds a PR it links or records, a PR it works on directly, and any PR that closes its issue,
+names it with `Refs #n` in the body or appears in that issue's queued merges. A reference alone
+does not make the PR close the issue.
 Only PRs of active projects enter merge review.
 
 A retired combined PR (`[Batch]` title or `batch/` branch) never enters the squash queue.
@@ -278,7 +281,8 @@ verify as the owner's. It removes `in-progress` when present and posts a `<!-- a
 naming the merged PR unless an owner comment already starts with those two lines. Then, in the
 main checkout `/srv/code/<repository>`, it removes the worktree that has the PR's branch checked
 out, but only when it is not the main checkout, its HEAD is the merged head and no file in it keeps
-it, by the same rule as the daily sweep
+it. A running run’s working folder or tool calls naming the worktree keep it too, as does a failure
+to read the runs or their logs, by the same rule as the daily sweep
 ([Worktree sweep](queue-pulls.md#worktree-sweep)); then it deletes the
 local branch when its tip is the merged head, and runs
 `git worktree prune`, also when the worktree's removal failed. Anything else is kept, with a line

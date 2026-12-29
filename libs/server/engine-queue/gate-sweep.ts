@@ -18,9 +18,9 @@ import { install, isOwnRef, ownerRepo } from "@server/engine-settings/install.ts
 import { type GateView, type GitHub, OPEN_PULLS_MAX } from "./github.ts"
 import type { RunningRun } from "./mirror.ts"
 import { readPassPause } from "./own-settings.ts"
-import { type Decision, DecisionKind } from "./queue.ts"
+import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
 import { OWNER_LABELS } from "./owner-held.ts"
-import { GATE_PASSED, ISSUE_REF, projectOf, repoOf, TEXT_MAX, underRepo } from "./refs.ts"
+import { GATE_PASSED, ISSUE_REF, projectOf, pullUrl, repoOf, TEXT_MAX, underRepo } from "./refs.ts"
 
 /** How often the gate sweep reads GitHub, at most: 10 minutes. */
 export const SWEEP_EVERY_MS = 10 * 60_000
@@ -124,6 +124,8 @@ export interface GatePassed {
    * `item` names the one.
    */
   closes?: string[]
+  /** Local Refs links hold a PR without making it close those issues. */
+  refs?: string[]
 }
 
 /** What the sweep found: the gate-passed PRs, and one line per failure. */
@@ -256,6 +258,10 @@ export async function findGatePassed(
       // A passed head means some comment holds a marker.
       const passedAt = comments.find((c) => GATE_PASSED.test(gateBody(c) ?? ``))!.createdAt
       const closes = closingOf(pr, view).map(registeredRef)
+      const refs = new Set<string>()
+      for (const [, n] of (view.body ?? ``).slice(0, TEXT_MAX).matchAll(/\bRefs[ \t]+#(\d+)\b/gi)) {
+        refs.add(registeredRef(`${listedAs}#${n}`))
+      }
       const hit = {
         pr: registeredRef(pr),
         head,
@@ -263,6 +269,7 @@ export async function findGatePassed(
         title: view.title,
         passedAt,
         ...closes.length > 1 && { closes },
+        ...refs.size && { refs: [...refs] },
       }
       out.found.push(old ? { ...hit, listedAs } : hit)
     } catch (error) {
@@ -348,8 +355,45 @@ export async function sweepGates(
 }
 
 /**
+ * The reference a run holds for each PR, including work this pass is starting. Index every
+ * naming row, since several issues can share one PR. Runs can name either side of a rename.
+ */
+export function gateHolds(
+  running: readonly RunningRun[],
+  rows: Iterable<Pick<QueueItem, `issue` | `merges`>>,
+  starting: string[] = [],
+) {
+  const key = (ref: string) => ref.toLowerCase()
+  const issues = new Set(starting.map(key))
+  const linked = new Set<string>()
+  for (const run of running) {
+    if (run.issue) issues.add(key(run.issue))
+    for (const pr of run.prs ?? []) linked.add(key(pullUrl(pr)))
+  }
+  const naming = new Map<string, string[]>()
+  for (const row of rows) {
+    for (const { pr } of row.merges ?? []) {
+      const refs = naming.get(key(pr)) ?? []
+      refs.push(row.issue)
+      naming.set(key(pr), refs)
+    }
+  }
+  return ({ pr, item, closes = [], refs = [], listedAs }: GatePassed) => {
+    const registered = key(pr)
+    const repo = repoOf(registered)
+    const alias = listedAs?.toLowerCase()
+    const listed = (ref: string) => alias ? underRepo(ref, alias, repo) : ref
+    if (linked.has(pullUrl(registered)) || linked.has(pullUrl(listed(registered)))) return pr
+    const held = (ref: string) =>
+      issues.has(underRepo(key(ref), repo, alias)) || issues.has(listed(key(ref)))
+    return [item, pr, ...closes, ...refs].find(held) ?? naming.get(registered)?.find(held) ??
+      (alias ? naming.get(listed(registered))?.find(held) : undefined)
+  }
+}
+
+/**
  * Decides each PR {@link sweepGates} found, writing nothing: a `pr@head` adopted before is left
- * alone; one whose item a running run holds is a `skipped` row and is not adopted, so the next
+ * alone; one held by a run ({@link gateHolds}) is a `skipped` row and is not adopted, so the next
  * sweep tries it again; any other is a `would_start` row at rank 0 and is answered in `adopted` for
  * {@link saveAdoptions}. The rows take no lead slot and change no queue item: the old engine merges
  * in code.
@@ -358,7 +402,9 @@ export async function adoptGates(
   tx: postgres.TransactionSql,
   found: readonly GatePassed[],
   running: readonly RunningRun[],
+  items: readonly QueueItem[],
 ): Promise<{ decisions: Decision[]; adopted: GatePassed[] }> {
+  const heldBy = gateHolds(running, items)
   const decisions: Decision[] = []
   const adopted: GatePassed[] = []
   for (const each of found) {
@@ -366,8 +412,9 @@ export async function adoptGates(
     const [before] = await tx`SELECT 1 FROM gate_adoptions WHERE pr = ${pr} AND head = ${head}`
     if (before) continue
     const row = { project: projectOf(item), issue: item, rank: 0, waitsOn: [] }
-    if (running.some((run) => run.issue === item)) {
-      const reason = `${GATE_SOURCE} left ${pr}: a run holds ${item}`
+    const held = heldBy(each)
+    if (held) {
+      const reason = `${GATE_SOURCE} left ${pr}: a run holds ${held}`
       decisions.push({ kind: DecisionKind.Skipped, reason, ...row })
       continue
     }

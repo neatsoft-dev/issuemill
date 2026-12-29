@@ -383,6 +383,51 @@ Deno.test(`a running run on the item makes the PR a skipped row`, async () => {
   })
 })
 
+for (const source of [`session`, `prs`, `merge`, `queue`, `Refs`, `closes`, `PR`]) {
+  Deno.test(`#2292 a running run holds adoption through ${source} until it ends`, async () => {
+    await withSchema(async (sql) => {
+      await sweepDue(sql)
+      const id = uuidV7()
+      const url = `https://github.com/acme/rostok/pull/5`
+      const issue = source === `PR` ? GATE_PR : source === `queue` ? `${SHOP}#7` : `acme/rostok#7`
+      const result = source === `prs`
+        ? { prs: [url] }
+        : source === `merge`
+        ? { merge: [{ pr: GATE_PR }] }
+        : {}
+      await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+        max_turns, started_at, issue, result)
+        VALUES (${id}, 'lead', 3, 'opus', 'medium', '/', 600, 1, 1, ${NOW}, ${issue}, ${
+        sql.json(result)
+      })`
+      if (source === `session`) {
+        await sql`INSERT INTO engine_session_prs (session_id, url, at) VALUES (${id}, ${url}, ${NOW})`
+      }
+      if (source === `queue`) {
+        await settledRow(sql, issue, { merges: [{ pr: GATE_PR, head: HEAD }] })
+      }
+      const fake = gatePassed(github())
+      if (source === `Refs` || source === `closes`) {
+        const view = fake.gateViews.get(GATE_PR) as object
+        fake.gateViews.set(GATE_PR, {
+          ...view,
+          body: source === `Refs` ? `Refs #7` : ``,
+          closingIssuesReferences: source === `Refs` ? [] : [3, 7].map((number) => ({
+            number,
+            repository: { name: `rostok`, owner: { login: `acme` } },
+          })),
+        })
+      }
+      await tick(deps(sql, fake))
+      expect((await gateRows(sql))[0][0]).toBe(DecisionKind.Skipped)
+      expect(await adoptions(sql)).toEqual([])
+      await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = ${NOW} WHERE id = ${id}`
+      await tick({ ...deps(sql, fake), now: () => minutesLater(10) })
+      expect(await adoptions(sql)).toHaveLength(1)
+    })
+  })
+}
+
 Deno.test(`a PR left for a running run is not recorded, so the next sweep adopts it`, async () => {
   await withSchema(async (sql) => {
     await sweepDue(sql)

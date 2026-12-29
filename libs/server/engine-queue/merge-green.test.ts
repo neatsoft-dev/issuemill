@@ -11,7 +11,7 @@ import {
   MERGE_PR_FIELDS,
   woodpeckerHooksJq,
 } from "./github.ts"
-import { findGatePassed, gatePassedHead } from "./gate-sweep.ts"
+import { findGatePassed, gateHolds, gatePassedHead } from "./gate-sweep.ts"
 import {
   type CheckRule,
   checksHold,
@@ -398,6 +398,60 @@ Deno.test(`a PR is handed over with its project's check rule`, () => {
 Deno.test(`a PR whose item a running run holds is not handed over`, () => {
   const held = inputs({ running: [running({ issue: found.item })] })
   expect(mergeCandidates([found], held, LIVE, [])).toEqual([])
+})
+
+const third = `acme/rostok#3`
+const mixed = `Acme/Rostok#3`
+const naming = [found.item, third].map((issue) => ({
+  issue,
+  waitsOn: [],
+  merges: [{ pr: `Acme/Rostok#5`, head: HEAD }],
+}))
+for (
+  const { why, pr, run, rows } of [
+    { why: `run on the PR itself`, pr: found, run: running({ issue: `Acme/Rostok#5` }) },
+    {
+      why: `URL-only session link`,
+      pr: found,
+      run: running({ prs: [`https://github.com/Acme/Rostok/pull/5`] }),
+    },
+    {
+      why: `second closing issue`,
+      pr: { ...found, item: PR, closes: [found.item, mixed] },
+      run: running({ issue: third }),
+    },
+    { why: `Refs only`, pr: { ...found, item: PR, refs: [third] }, run: running({ issue: third }) },
+    {
+      why: `linked PR after rename`,
+      pr: { ...found, listedAs: `acme/New` },
+      run: running({ prs: [`Acme/new#5`] }),
+    },
+    {
+      why: `second naming row`,
+      pr: { ...found, item: PR },
+      run: running({ issue: third }),
+      rows: naming,
+    },
+  ]
+) {
+  Deno.test(`#2292 no merge or repair for a running run's ${why}`, () => {
+    expect(mergeCandidates([pr], inputs({ running: [run] }), LIVE, [], rows)).toEqual([])
+  })
+}
+
+for (const kind of [DecisionKind.Start, DecisionKind.Continue]) {
+  Deno.test(`#2292 a decision on a naming row holds the PR: ${kind}`, () => {
+    const decision = { kind, reason: `next`, project: `rostok`, issue: mixed, rank: 1, waitsOn: [] }
+    expect(mergeCandidates([found], inputs(), LIVE, [decision], naming)).toEqual([])
+  })
+}
+
+Deno.test(`#2292 duplicate refs keep their spelling and unrelated runs leave the PR free`, () => {
+  const ref = `Acme/New#3`
+  const pr = Object.freeze({ ...found, listedAs: `acme/new`, refs: [ref, ref] })
+  expect(gateHolds([], [])(pr)).toBeUndefined()
+  expect(gateHolds([running({ issue: `other/New#3` })], [])(pr)).toBeUndefined()
+  expect(gateHolds([running({ issue: third })], [])(pr)).toBe(ref)
 })
 
 Deno.test(`a PR whose item this pass starts a run on is not handed over`, () => {

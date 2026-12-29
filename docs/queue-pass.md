@@ -102,8 +102,8 @@ What the pass logs:
 Any other database error still fails the whole pass, which starts nothing.
 
 1. **The gate-passed PRs**, before the stops, as the old engine adopts them at any limit. A PR
-   head adopted before is left alone. One whose item a running run works on is `skipped`
-   (`gate-sweep left <pr>: a run holds <item>`) and not recorded,
+   head adopted before is left alone. A PR [held by a run](queue-merge.md#merge-on-green) is
+   `skipped` (`gate-sweep left <pr>: a run holds <ref>`) and not recorded,
    so the next sweep tries it again. Any other is
    a `would_start` row at rank 0 whose reason starts with `gate-sweep:`, recorded in
    `gate_adoptions`. These rows take no lead slot and change no queue item. The dispatcher merges

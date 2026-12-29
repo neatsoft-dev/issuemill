@@ -531,7 +531,8 @@ async function startReads(
     ? withoutLiveOldQueue(await ownInputs(tx, mirrored, now, live), live)
     : mirrored
   // Before the stops, as in the old tick: a gate-passed PR is adopted at any limit.
-  const { decisions, adopted } = await adoptGates(tx, found, inputs.running)
+  const items = await readItems(tx, now)
+  const { decisions, adopted } = await adoptGates(tx, found, inputs.running, items)
   let streaks = await readRedStreaks(tx)
   const records: StartRecords = {
     adopted,
@@ -549,7 +550,7 @@ async function startReads(
     decisions.push(...red)
   }
   const rows: Rows = {
-    items: new Map((await readItems(tx, now)).map((item) => [item.issue, item])),
+    items: new Map(items.map((item) => [item.issue, item])),
     changed: new Set(),
     handoffGone: new Set(),
   }

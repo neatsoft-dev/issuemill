@@ -36,7 +36,13 @@ import {
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
 import { OWNER_LABELS } from "./owner-held.ts"
 import { fullCiPace } from "./full-ci-pace.ts"
-import { gateOutdated, type GatePassed, gatePassedHead, requiresMergeCommit } from "./gate-sweep.ts"
+import {
+  gateHolds,
+  gateOutdated,
+  type GatePassed,
+  gatePassedHead,
+  requiresMergeCommit,
+} from "./gate-sweep.ts"
 import {
   checkState,
   type ClosingPull,
@@ -259,11 +265,13 @@ export function mergeCandidates(
   rules: ReadonlyMap<string, CheckRule> = new Map(),
 ): MergeCandidate[] {
   if (inputs.paused !== null) return []
-  const starting = new Set(
-    decisions.filter(({ kind }) => kind === DecisionKind.Start || kind === DecisionKind.Continue)
-      .map(({ issue }) => issue),
-  )
   const rows = [...items]
+  const heldBy = gateHolds(
+    inputs.running,
+    rows,
+    decisions.filter(({ kind }) => kind === DecisionKind.Start || kind === DecisionKind.Continue)
+      .flatMap(({ issue }) => issue ?? []),
+  )
   // A run stored the PR under the name `gh pr create` printed, a renamed repository's new one.
   const names = ({ pr, listedAs }: GatePassed, { merges }: Pick<QueueItem, `merges`>) =>
     merges?.some((merge) => underRepo(merge.pr, repoOf(pr), listedAs) === pr) ?? false
@@ -282,7 +290,7 @@ export function mergeCandidates(
   const builtFor = (pr: GatePassed) => rows.find((row) => names(pr, row))?.issue ?? null
   return found
     .filter(({ item }) => live.has(projectOf(item)))
-    .filter(({ item }) => !starting.has(item) && !inputs.running.some((run) => run.issue === item))
+    .filter((pr) => !heldBy(pr))
     .map((pr) => {
       const repo = repoOf(pr.item)
       const redFix = own.find((main) => main.repo === repo)?.issue ?? null

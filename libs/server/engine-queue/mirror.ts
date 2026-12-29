@@ -49,6 +49,8 @@ const PlanInputJson = type(`string.json.parse`).pipe((data) => PlanInput(data))
 
 /** A run of either engine that is still running. */
 export interface RunningRun {
+  /** Pull requests linked by this session or recorded in its result. */
+  prs?: string[]
   /** `owner/repo#n`, or `null` for a run on no issue. */
   issue: string | null
   project: string
@@ -332,6 +334,7 @@ export async function spentToday(
 
 /** A running run's row in either engine's table; the new engine's `runs` has no `project`. */
 export interface RunningRow {
+  prs?: string[]
   id: string
   project: string | null
   issue: string | null
@@ -342,15 +345,24 @@ export interface RunningRow {
 /** The running runs of both engines: the mirror's `engine_runs` and this instance's `runs`. */
 export function readRunningRows(sql: postgres.Sql | postgres.TransactionSql) {
   return sql<RunningRow[]>`
-    SELECT id, project, issue, cwd, mode FROM engine_runs WHERE status = 'running'
-    UNION ALL
-    SELECT id, NULL, issue, cwd, mode FROM runs WHERE status = ${RunStatus.Running}`
+    SELECT r.*, ARRAY(
+      SELECT COALESCE(repo || '#' || number, url) FROM engine_session_prs
+        WHERE session_id = r.id::text
+      UNION
+      SELECT repo || '#' || number FROM v_run_prs WHERE run_id = r.id
+    ) AS prs
+    FROM (
+      SELECT id, project, issue, cwd, mode FROM engine_runs WHERE status = 'running'
+      UNION ALL
+      SELECT id, NULL, issue, cwd, mode FROM runs WHERE status = ${RunStatus.Running}
+    ) r`
 }
 
 /** A running row as the tick counts it: its project by `runProject`, a lead by `SLOT_MODES`. */
 export function runningRunOf(run: RunningRow): RunningRun {
   return {
     issue: run.issue,
+    ...run.prs?.length && { prs: run.prs },
     project: runProject(run.project, run.issue, run.cwd),
     lead: SLOT_MODES.includes(run.mode),
     mode: run.mode,

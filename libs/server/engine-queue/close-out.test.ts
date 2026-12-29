@@ -66,7 +66,7 @@ async function rig() {
     home,
     main,
     calls,
-    ports: { home, exec },
+    ports: { home, exec, active: () => Promise.resolve([]) },
     /** A linked worktree on {@link BRANCH} with one commit of its own; its path and head. */
     async worktree() {
       const path = join(home, `sync`, `code`, `worktrees`, `rostok`, BRANCH)
@@ -268,6 +268,22 @@ rigTest(
     expect(r.calls.map((argv) => argv.slice(3).join(` `)).at(-1)).toBe(`worktree prune`)
   },
 )
+
+for (const use of [`cwd`, `tool`, `unreadable log`, `failed read`]) {
+  rigTest(`#2292 immediate close-out keeps a running run's worktree: ${use}`, async (r) => {
+    const { path, head } = await r.worktree()
+    const active = () =>
+      use === `failed read` ? Promise.reject(new Error()) : Promise.resolve([{
+        id: `a`,
+        cwd: use === `cwd` ? path : r.main,
+        toolInput: use === `unreadable log` ? null : use === `tool` ? `git -C ${path} status` : ``,
+      }])
+    const lines = await closeOut(ghCli(fakeGh().exec), { ...r.ports, active }, merged(head, []))
+    expect(lines[0]).toContain(`kept the worktree ${path} and the branch ${BRANCH}:`)
+    expect(lines[0]).toContain(`running run`)
+    expect([await exists(path), await r.hasBranch()]).toEqual([true, true])
+  })
+}
 
 rigTest(`a worktree with an untracked file is kept with its branch`, async (r) => {
   const { path, head } = await r.worktree()
