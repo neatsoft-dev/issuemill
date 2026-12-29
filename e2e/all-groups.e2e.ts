@@ -150,8 +150,9 @@ test.describe("the All groups page", () => {
           data: { account: own, session: 10, weekly: 50, weeklyResetsInHours: 84 },
         })
         expect(usage.ok(), await usage.text()).toBe(true)
-        const rtl = await browser.newPage({ locale: "ar-EG", baseURL: appBase })
+        const context = await browser.newContext({ locale: "ar-EG", baseURL: appBase })
         try {
+          const rtl = await context.newPage()
           await rtl.addInitScript(() => {
             localStorage.setItem("language", "ar")
             localStorage.setItem("theme", "dark")
@@ -172,7 +173,7 @@ test.describe("the All groups page", () => {
           await rtl.keyboard.press("Enter")
           await expect(rtl).toHaveURL("/limits")
         } finally {
-          await rtl.close()
+          await context.close()
         }
       } finally {
         await cleanup(request, operator)
