@@ -82,8 +82,8 @@ function openIssue(fake: FakeGh, n: number, title: string, body = ``, author = `
 }
 
 /** A closed issue `n` of {@link SHOP} with `title`, closed for `reason`. */
-function closedIssue(fake: FakeGh, n: number, title: string, reason: string) {
-  const hit = { number: n, title, body: ``, author: { login: `acme` } }
+function closedIssue(fake: FakeGh, n: number, title: string, reason: string, body = ``) {
+  const hit = { number: n, title, body, author: { login: `acme` } }
   fake.stepHits.set(SHOP, [...fake.stepHits.get(SHOP) ?? [], hit])
   const repository_url = `https://api.github.com/repos/${SHOP}`
   const rest = { number: n, state: `closed`, state_reason: reason, repository_url }
@@ -288,9 +288,79 @@ Deno.test(`an outsider's look-alike or another library's issue does not stop the
   }
 })
 
+const evidence = (version: string) => `Evidence\r\n- Newest version when filed: ${version}\r\n`
+
+Deno.test(`a reverted upgrade stays closed until a newer patch ships`, async () => {
+  const { fake, jsr, world, pass } = setup(`19.4.9`)
+  app(fake, SHOP, pins(`18.2.0`, UI))
+  closedIssue(fake, 5, TITLE(`19.0.0`), `completed`, evidence(`19.4.9`))
+  await pass()
+  expect(writes(fake)).toEqual([])
+  jsr.set(UI, `19.4.10`)
+  world.now += HOUR
+  await pass()
+  expect(titles(fake)).toEqual([TITLE(`19.0.0`)])
+})
+
+Deno.test(`a declined upgrade allows a newer patch even after a title change`, async () => {
+  const { fake, pass } = setup(`19.4.10`)
+  app(fake, SHOP, pins(`18.2.0`, UI))
+  closedIssue(fake, 5, TITLE(`19.0.0`), `not_planned`, evidence(`19.4.9`))
+  closedIssue(fake, 6, TITLE(`19.0.0`), `not_planned`, evidence(`18.9.0`))
+  await pass()
+  expect(titles(fake)).toEqual([TITLE(`19.0.0`)])
+})
+
+Deno.test(`suppression logs once per closed issue and stable version across hourly passes`, async () => {
+  const { fake, jsr, world, pass } = setup()
+  app(fake, SHOP, pins(`18.2.0`, UI))
+  closedIssue(fake, 5, TITLE(`19.0.0`), `not_planned`, evidence(`19.4.1`))
+  closedIssue(fake, 6, TITLE(`20.0.0`), `completed`, evidence(`19.4.3`))
+  for (const version of [`19.4.0`, `19.4.0`, `19.4.1`, `19.4.2`]) {
+    jsr.set(UI, version)
+    await pass()
+    world.now += HOUR
+  }
+  expect(writes(fake)).toEqual([])
+  expect(world.log).toHaveLength(3)
+  expect(world.log[0]).toContain(`${SHOP}#5`)
+  expect(world.log[1]).toContain(`${SHOP}#5`)
+  expect(world.log[2]).toContain(`${SHOP}#6`)
+})
+
+Deno.test(`after 1,024 newer suppressions the oldest one can log again`, async () => {
+  const { fake, jsr, world, pass } = setup()
+  app(fake, SHOP, pins(`18.2.0`, UI))
+  closedIssue(fake, 5, TITLE(`19.0.0`), `duplicate`)
+  for (let patch = 0; patch <= 1024; patch++) {
+    jsr.set(UI, `19.4.${patch}`)
+    await pass()
+    world.now += HOUR
+  }
+  jsr.set(UI, `19.4.1`)
+  await pass()
+  expect(world.log).toHaveLength(1025)
+  world.now += HOUR
+  jsr.set(UI, `19.4.0`)
+  await pass()
+  expect(world.log).toHaveLength(1026)
+  expect(writes(fake)).toEqual([])
+})
+
+Deno.test(`old evidence never overrides a duplicate or a later matching closure`, async () => {
+  const { fake, world, pass } = setup()
+  app(fake, SHOP, pins(`18.2.0`, UI))
+  closedIssue(fake, 5, TITLE(`19.0.0`), `not_planned`, evidence(`19.3.0`))
+  closedIssue(fake, 6, TITLE(`19.0.0`), `duplicate`, evidence(`19.3.0`))
+  await pass()
+  expect(writes(fake)).toEqual([])
+  expect(world.log[0]).toContain(`${SHOP}#6`)
+})
+
 Deno.test(`an upgrade closed as not planned or a duplicate at the target or past it is not filed again`, async () => {
   for (
-    const [closed, reason, words] of [
+    const [closed, reason, words, body] of [
+      [`19.0.0`, `not_planned`, `not planned`, evidence(`19.3.0-beta`)],
       [`19.0.0`, `not_planned`, `not planned`],
       [`20.0.0`, `not_planned`, `not planned`],
       [`19.0.0`, `duplicate`, `duplicate`],
@@ -298,7 +368,7 @@ Deno.test(`an upgrade closed as not planned or a duplicate at the target or past
   ) {
     const { fake, world, pass } = setup()
     app(fake, SHOP, pins(`18.2.0`, UI))
-    closedIssue(fake, 5, TITLE(closed), reason)
+    closedIssue(fake, 5, TITLE(closed), reason, body)
     await pass()
     expect(writes(fake)).toEqual([])
     expect(world.log).toEqual([
@@ -307,17 +377,19 @@ Deno.test(`an upgrade closed as not planned or a duplicate at the target or past
   }
 })
 
-Deno.test(`an upgrade closed as completed, or not planned at an older version, is filed`, async () => {
+Deno.test(`legacy completion, unknown reason, older target or different library allows filing`, async () => {
   for (
-    const [title, reason] of [
+    const [title, reason, body] of [
       [TITLE(`19.0.0`), `completed`],
+      [TITLE(`19.0.0`), `completed`, evidence(`19.4.0-beta`)],
+      [TITLE(`19.0.0`), `unknown`, evidence(`19.4.0`)],
       [TITLE(`18.0.0`), `not_planned`],
       [`Library upgrade: ts-libs 99.0.0`, `not_planned`],
     ]
   ) {
     const { fake, pass } = setup()
     app(fake, SHOP, pins(`18.2.0`, UI))
-    closedIssue(fake, 5, title, reason)
+    closedIssue(fake, 5, title, reason, body)
     await pass()
     expect({ title, filed: titles(fake) }).toEqual({ title, filed: [TITLE(`19.0.0`)] })
   }

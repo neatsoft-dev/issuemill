@@ -167,14 +167,14 @@ first, then follow the Upgrade notes. Keep features out of this PR.
 
 /**
  * Files, renames or leaves the upgrade issue of `app` for `library`. The engine's own open issue
- * follows a higher target; any other upgrade issue of this library is left alone. One closed as not
- * planned or a duplicate at the target or past it is the owner's no. A failure throws.
+ * follows a higher target. A newer release can supersede a completion or decline, never a duplicate.
  */
 async function settle(
   app: string,
   library: Library,
   pin: string,
   deps: LibraryUpgradeDeps,
+  logged: Set<string>,
 ): Promise<void> {
   const log = (line: string) => deps.log(`${SOURCE}: ${line}`)
   const { name, newest } = library
@@ -206,9 +206,16 @@ async function settle(
       if (!titled || compare(titled, target) < 0) continue
       const ref = `${app}#${issue.number}`
       const { reason } = await deps.github.issueClosure(ref)
-      if (reason === `not_planned` || reason === `duplicate`) {
-        return log(`${ref} was closed as ${reason.replace(`_`, ` `)}; no ${title}`)
+      if (reason !== `duplicate` && reason !== `completed` && reason !== `not_planned`) continue
+      const filed = /^- Newest version when filed: (\d+\.\d+\.\d+)$/m.exec(issue.body)?.[1]
+      if (reason !== `duplicate`) {
+        if (filed ? compare(filed, newest) < 0 : reason === `completed`) continue
       }
+      const key = `${ref}@${newest}`
+      if (logged.has(key)) return
+      if (logged.size >= 1024) logged.delete(logged.values().next().value!)
+      logged.add(key)
+      return log(`${ref} was closed as ${reason.replace(`_`, ` `)}; no ${title}`)
     }
     const labels = [`enhancement`, `p1-tooling`]
     const ref = await deps.github.createIssue(app, title, upgradeBody(app, library, pin), labels)
@@ -227,6 +234,7 @@ async function settle(
  * is a log line and never stops the next. Never throws.
  */
 export function hourlyLibraryUpgrades(deps: LibraryUpgradeDeps): () => Promise<void> {
+  const logged = new Set<string>()
   return hourly(SOURCE, deps, async (repos) => {
     const owner = install().owner.toLowerCase()
     const owned = repos.filter((repo) => repo.split(`/`)[0].toLowerCase() === owner)
@@ -244,7 +252,7 @@ export function hourlyLibraryUpgrades(deps: LibraryUpgradeDeps): () => Promise<v
         if (library.repo === app) continue
         const pin = lowestPin(imports, library.packages)
         if (!pin) continue
-        await settle(app, library, pin, deps).catch((error) =>
+        await settle(app, library, pin, deps, logged).catch((error) =>
           deps.log(`${SOURCE}: ${app}, ${library.name}, failed: ${messageOf(error)}`)
         )
       }

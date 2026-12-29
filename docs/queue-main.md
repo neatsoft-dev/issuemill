@@ -29,10 +29,12 @@ When a check the row did not remember fails while the fix issue is open, a comme
 names it, and it is remembered once the comment is posted; with the issue's state unread it waits
 for the next pass. Without a failed
 check, main is read by the rule merge on green holds by: the newest commit of main with finished
-checks decides. What holds merges is that rule alone. The commits of main are the first-parent chain among GitHub's 20 newest commits: the commits a merge
+checks decides. What holds merges is that rule alone. The commits of main are
+the first-parent chain among GitHub's 20 newest commits: the commits a merge
 commit brought in are left out, but they count towards the 20, so merging a long PR leaves fewer
 to read. Check runs of `pull_request`, `pull_request_target` and `pull_request_review` workflows
-are left out too; a commit that had any reads by the checks left. Woodpecker posts the status `error`
+are left out too; a commit that had any reads by
+the checks left. Woodpecker posts the status `error`
 for a pipeline a newer push canceled or skipped and `failure` for one that failed, while GitHub
 rolls both up as `FAILURE`; GitHub Actions concludes such a run `CANCELLED`. So a commit with a
 newer one whose checks are only `error` or `CANCELLED`, green or unfinished (a cron pipeline
@@ -67,14 +69,17 @@ prefix when adopting an issue, checking for a recent fix or closing an issue.
 The row is written first. After a crash the step adopts an open issue the owner opened with
 either prefix before filing another. A filed one has the
 labels `bug` and `p1-critical`, created first when the repository lacks one, and names the failed
-check's link (the pipeline in the failed `ci/woodpecker/push/*` status when there is one, else the first
+check's link (the pipeline in the failed
+`ci/woodpecker/push/*` status when there is one, else the first
 failed check with a plain `https` link), the first red commit of the failed checks' run and the
 failed checks. No push goes
 out: the fix issue is the engine's own work, and a push that needs nothing from the owner teaches
 him to ignore the ones that do. A fix issue that cannot be filed keeps the
 row without one, and the next pass tries again. Once every failed check has passed, the fix issue is
-closed before the row goes, so a failed close or a crash between the two leaves the row, and the next
-pass closes the issue or finds it closed or gone. Only an issue whose title starts with either prefix
+closed before the row goes, so a failed close or a
+crash between the two leaves the row, and the next
+pass closes the issue or finds it closed or gone.
+Only an issue whose title starts with either prefix
 is closed; another one the step adopted for naming the failing tests stays open. The kept row holds
 no merge: merge on green reads main itself, so a row kept for a nightly check lets every PR through
 while the newest finished commit is green. Every outcome is logged as a `red-main:` line.
@@ -107,7 +112,8 @@ the skip stays off and the red main files as the table's first row says.
   cannot be read files, with one line.
 
 A red main whose pipeline a fix issue closed lately is not filed again. Such an issue covers the
-red main when the owner opened it, its title starts with either prefix, it closed in the last 24 hours
+red main when the owner opened it, its title starts
+with either prefix, it closed in the last 24 hours
 and its body has the line `- Pipeline: <the red pipeline's address>` (the line `- Newest red commit:
 <sha>` when no check named a link), compared as a whole line, so `.../pipeline/2797/1` never matches
 `.../pipeline/27971/1`. When no open fix issue is adopted, the step first reads by number
@@ -120,7 +126,8 @@ nothing is filed and the step logs one line; the next pass finds it again for as
 less than 24 hours ago. This covers a fix just merged, which closed its issue while main stays red
 until the fix's own pipeline passes, and a main whose deciding commit falls back to an old red
 pipeline while a cron pipeline on the new head still runs, after the green main closed the fix issue
-and deleted the row. A newer failed pipeline, on any commit, files a new issue. A streak's issue that
+and deleted the row. A newer failed pipeline, on
+any commit, files a new issue. A streak's issue that
 cannot be read logs one line, and the next streak's issue is tried; streaks that cannot be read log
 one line, and the search decides. A search that cannot be read logs one line and covers nothing, so
 the check for a spec already being fixed decides whether one is filed. The closed issue gets no
@@ -177,8 +184,11 @@ An issue of the owner's is this library's upgrade when its body has
 before the colon), in any letter case.
 
 - **None open:** it files `Library upgrade: <name> <target>`, labelled `enhancement` and
-  `p1-tooling`, unless an issue of that title at the target or past it was closed as not planned
-  or as a duplicate.
+  `p1-tooling`. A duplicate at or above the target blocks filing. A completed or declined issue
+  at or above the target blocks filing until JSR has a newer stable release than the one recorded
+  under `Newest version when filed`, even a patch. Without a valid record, only a decline or
+  duplicate blocks filing. The dispatcher remembers the last 1,024 issue and version pairs it
+  logged to avoid repeating the same message every hour.
 - **The engine's own is open**, its title exactly in that form: a higher target renames the newest.
   The body is never written.
 - **Any other upgrade issue of the library is open:** it is left alone and nothing is filed.
