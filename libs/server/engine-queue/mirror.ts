@@ -347,7 +347,7 @@ export function readRunningRows(sql: postgres.Sql | postgres.TransactionSql) {
   return sql<RunningRow[]>`
     SELECT r.*, ARRAY(
       SELECT COALESCE(repo || '#' || number, url) FROM engine_session_prs
-        WHERE session_id = r.id::text
+        WHERE split_part(session_id, ':', 1) = r.id::text
       UNION
       SELECT repo || '#' || number FROM v_run_prs WHERE run_id = r.id
     ) AS prs

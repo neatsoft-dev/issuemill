@@ -59,7 +59,7 @@ option. A second hint at the end of the list can wait.
   (`auth.revoke`) for up to 20 seconds, then deletes the install even on timeout. An unknown or
   unowned install returns 404. If two disconnects read the same install before either removes it,
   both succeed. If the person reinstalled meanwhile, the API keeps the new install and returns 409.
-- `POST /api/webhooks/slack`: Slack's events. Every call must carry a valid Slack signature
+- `POST /api/webhooks/slack`: Events and button presses require a valid Slack signature
   (checked over the body, at most 1 MiB, with a timestamp at most 5 minutes off). A larger body
   answers 413, and one that sends nothing for ten seconds answers 408. `app_uninstalled` deletes the
   workspace's install. `tokens_revoked` deletes it when its bot is among the revoked. Both ignore
@@ -68,6 +68,22 @@ option. A second hint at the end of the list can wait.
   (`updated_at`) unchanged. Other events are answered and dropped.
 
 The app asks for two scopes: `chat:write` to post and `channels:read` to list channels.
+
+## Answer buttons
+
+Set the Interactivity Request URL to the same webhook as Event Subscriptions. Send a single
+`button` action in a `block_actions` form. Its `action_id` is `answer:<ask UUID>:<option index>`
+(zero-based decimal, 0 to 99, no leading zeros). Its `value` is the exact option label shown
+in the installer's dashboard. A moved or renamed option requires a fresh choice.
+
+The workspace, app, channel and Slack user must match the current install. The message timestamp
+must be at least as recent as that install. The installer still needs administrator access and
+access to the project. A successful press returns an empty 200 and saves the same answer as the
+dashboard. The usual tick handles it. If the store refuses the answer, the webhook acknowledges
+the press with an empty 200 and tries once to tell the person privately to check the dashboard.
+It posts only to a signed `https://hooks.slack.com/actions/…` URL, without following redirects
+or replacing the original message. Delivery times out after two seconds. Malformed actions and
+missing or untrusted response URLs get no follow-up.
 
 ## The stored install
 

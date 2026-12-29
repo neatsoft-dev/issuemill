@@ -1186,7 +1186,7 @@ export async function judgeRed(
   if (passing) {
     return {
       kind: RedKind.Restart,
-      pipelines: reads.map(({ ref }) => ref),
+      pipelines: [...new Map(reads.map(({ ref }) => [`${ref.id}/${ref.number}`, ref])).values()],
       faults: [...new Set(faults)],
     }
   }

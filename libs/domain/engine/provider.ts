@@ -32,17 +32,33 @@ export interface ProviderPool {
   available: OfferedAccount[]
 }
 
-/**
- * Prefer the assigned account. A configured group restricts writes to its available accounts
- * and Read/Plan to its chosen Claude login.
- */
+interface WeightedAccount extends OfferedAccount {
+  weight: number
+  starts: number
+}
+
+/** Prefer fewer starts per unit of weight. Zero-weight accounts are reserves. */
+function compareAccounts(a: WeightedAccount, b: WeightedAccount): number {
+  if (!a.weight || !b.weight) return b.weight - a.weight || a.starts - b.starts
+  return a.starts / a.weight - b.starts / b.weight || b.weight - a.weight
+}
+
+/** Weighted groups share starts among eligible accounts. Legacy pools prefer the primary. */
 export function runPlacement(
   mode: RunMode,
   account: string,
   provider: Provider,
-  pool?: ProviderPool,
+  pool?: ProviderPool | { available: readonly WeightedAccount[] },
 ): OfferedAccount | null {
   const readOnly = mode === RunMode.Read || mode === RunMode.Plan
+  if (pool && !(`claude` in pool)) {
+    let best: WeightedAccount | undefined
+    for (const entry of pool.available) {
+      if (readOnly && entry.provider !== Provider.Claude) continue
+      if (!best || compareAccounts(entry, best) < 0) best = entry
+    }
+    return best ? { account: best.account, provider: best.provider } : null
+  }
   if (pool) {
     const primary = pool.available.find((entry) => entry.account === account)
     if (!readOnly) return primary ?? pool.available[0] ?? null

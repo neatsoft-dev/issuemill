@@ -2,6 +2,7 @@ import { type Context, type Env, Hono, type MiddlewareHandler } from "hono"
 import { type } from "arktype"
 import {
   parseSlackEvent,
+  parseSlackInteraction,
   SlackClient,
   type SlackClientOptions,
   slackInstallUrl,
@@ -17,6 +18,7 @@ import { isUuid } from "@spy4x/platform/universal/uuid"
 import { CryptoError } from "@spy4x/server/crypto"
 import { validate } from "@spy4x/validation"
 import { SLACK_SCOPES, type SlackSetup } from "@server/slack/setup.ts"
+import { AnswerBody } from "@domain/engine"
 import {
   isGuest,
   OAUTH_PAGES,
@@ -347,7 +349,7 @@ async function revoke(slack: SlackApp, token: string): Promise<void> {
 }
 
 /**
- * Slack's Events API, mounted at `/api/webhooks/slack`. It takes no session: Slack's signature is
+ * Slack's events and button presses, mounted at `/api/webhooks/slack`. It takes no session: Slack's signature is
  * the only proof, checked over the raw body before it is parsed. A body over 1 MiB answers 413, and
  * one that sends nothing for ten seconds answers 408.
  * `url_verification` answers the challenge; `app_uninstalled` deletes the workspace's install, and
@@ -373,6 +375,60 @@ export function createSlackWebhookRoute(slack: SlackApp | null): Hono<APIContext
     })
     if (!verified.ok) {
       return errorResponse(c, `unauthorized`, { message: `The signature does not match` })
+    }
+    if (
+      c.req.header(`content-type`)?.split(`;`)[0].trim().toLowerCase() ===
+        `application/x-www-form-urlencoded`
+    ) {
+      const form = new URLSearchParams(verified.body)
+      if (form.getAll(`payload`).length !== 1) return c.body(null, 200)
+      const press = parseSlackInteraction(form)
+      if (!press.ok) return c.body(null, 200)
+      const { teamId, appId, channelId, userId, messageTs, actions } = press.interaction
+      const [button] = actions
+      if (
+        !appId || !channelId || !messageTs || !/^\d{1,12}\.\d{6}$/.test(messageTs) ||
+        actions.length !== 1 || button.type !== `button` || !button.value?.trim()
+      ) return c.body(null, 200)
+      const match = /^answer:([^:]+):(0|[1-9]\d?)$/.exec(button.actionId)
+      if (!match) return c.body(null, 200)
+      const input = AnswerBody({
+        askId: match[1],
+        option: Number(match[2]),
+        optionLabel: button.value,
+      })
+      if (input instanceof type.errors) return c.body(null, 200)
+      const saved = await slack.installs.answer({
+        teamId,
+        appId,
+        channelId,
+        userId,
+        messageTs,
+        input,
+        requestId: c.get(`requestId`) ?? null,
+      })
+      // Slack ignores the acknowledgment body. Only the signed action URL can carry a refusal.
+      const { responseUrl } = press.interaction
+      if (
+        !saved && responseUrl &&
+        /^https:\/\/hooks\.slack\.com\/actions\/[\w-]+\/[\w-]+\/[\w-]+$/.test(responseUrl)
+      ) {
+        const send = slack.clientOptions?.fetch ?? fetch
+        void send(responseUrl, {
+          method: `POST`,
+          headers: { "content-type": `application/json` },
+          redirect: `error`,
+          signal: AbortSignal.timeout(2_000),
+          body: JSON.stringify({
+            response_type: `ephemeral`,
+            replace_original: false,
+            text: `Couldn’t save this answer. Check the dashboard.`,
+          }),
+        }).then((response) => response.body?.cancel()).catch(() => {
+          // Delivery is best effort. The error may contain the secret URL.
+        })
+      }
+      return c.body(null, 200)
     }
     let json: unknown
     try {

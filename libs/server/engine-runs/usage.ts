@@ -24,6 +24,7 @@ export interface UsageReading {
  * A window the reading leaves out keeps the stored one while that has not reset by `at`, and reads
  * 0 after; a window without a reset time keeps the stored reset time while it lies after `at`.
  * A confirmed refill that omits the session clears it and its reset even before it expires.
+ * `weekly_read_at` dates the weekly value alone. Keeping the value keeps its original time.
  *
  * `at` is when the reading was read, not when the provider reported it: newer events carry
  * `written_at`, older ones no time, and nothing here reads it. So a late-read reading is told apart
@@ -50,9 +51,9 @@ export async function saveUsage(
   const weeklyReset = sql`${weekly?.resetsAt ?? null}::timestamptz`
   const saved = await sql`
     INSERT INTO engine_usage AS u
-      (account, session, weekly, session_resets_at, weekly_resets_at, read_at)
+      (account, session, weekly, session_resets_at, weekly_resets_at, read_at, weekly_read_at)
     VALUES (${account}, COALESCE(${sessionPercent}, 0), COALESCE(${weeklyPercent}, 0),
-      ${sessionReset}, ${weeklyReset}, ${at})
+      ${sessionReset}, ${weeklyReset}, ${at}, ${weekly ? at : null})
     ON CONFLICT (account) DO UPDATE SET
       session = COALESCE(${sessionPercent},
         CASE WHEN ${keepSession} THEN u.session END, 0),
@@ -62,6 +63,8 @@ export async function saveUsage(
         CASE WHEN u.weekly_resets_at > excluded.read_at THEN u.weekly END, 0),
       weekly_resets_at = COALESCE(${weeklyReset},
         CASE WHEN u.weekly_resets_at > excluded.read_at THEN u.weekly_resets_at END),
+      weekly_read_at = COALESCE(excluded.weekly_read_at,
+        CASE WHEN u.weekly_resets_at > excluded.read_at THEN u.weekly_read_at END),
       read_at = excluded.read_at
     WHERE NOT (
       excluded.session_resets_at IS NOT NULL AND u.session_resets_at IS NOT NULL AND (

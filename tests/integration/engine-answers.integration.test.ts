@@ -6,6 +6,9 @@ import { ASK_ANSWERED_EVENT, ASK_DONE_EVENT, ASK_UNDONE_EVENT } from "@domain/en
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { CryptoService } from "@spy4x/server/crypto"
+import { createSlackInstalls } from "../../apps/api/services/slack.ts"
+import { accountInGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import { SAMPLE_ROWS } from "@server/engine-overview/testing/sample.ts"
 import { answerRow } from "@server/engine-asks/+lib.ts"
@@ -199,6 +202,114 @@ async function listenToChanges(schema: string) {
     end: () => listener.end({ timeout: 5 }),
   }
 }
+
+/** One Slack installer and the decision shown to them, after installation. */
+async function slackDecision(sql: postgres.Sql, app: postgres.Sql) {
+  const admin = await account(sql, UserRole.ADMIN)
+  await seedAsks(sql)
+  const installs = createSlackInstalls({
+    sql: app,
+    cipher: CryptoService.fromHexKey(`ab`.repeat(32)),
+  })
+  const install = {
+    userId: admin,
+    teamId: `T1`,
+    teamName: null,
+    appId: `A1`,
+    botUserId: `B1`,
+    installerSlackId: `U1`,
+    scopes: `chat:write`,
+    token: `xoxb-example`,
+  }
+  await installs.save(install)
+  const [{ id }] = await installs.list(admin)
+  await installs.setChannel(admin, id, `C1`)
+  const [{ ts }] = await sql`SELECT extract(epoch FROM now())::text AS ts`
+  const input = { askId: DECISION, option: 1, optionLabel: `Wait a week` }
+  const press = {
+    teamId: `T1`,
+    appId: `A1`,
+    channelId: `C1`,
+    userId: `U1`,
+    messageTs: ts,
+    requestId: null,
+    input,
+  }
+  return { admin, installs, install, id, press }
+}
+
+Deno.test(`Slack answers require the current installation, channel, installer and offered option`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, installs, install, id, press } = await slackDecision(sql, app)
+    for (
+      const over of [
+        { teamId: `T2` },
+        { appId: `A2` },
+        { channelId: `C2` },
+        { userId: `U2` },
+        { messageTs: `1700000000.000000` },
+        { input: { ...press.input, askId: CLOSED } },
+        { input: { ...press.input, option: 2 } },
+        { input: { ...press.input, optionLabel: `Ship today` } },
+      ]
+    ) expect(await installs.answer({ ...press, ...over })).toBe(false)
+    await installs.setChannel(admin, id, `C2`)
+    expect(await installs.answer(press)).toBe(false)
+    await installs.setChannel(admin, id, `C1`)
+    await installs.save(install)
+    expect(await installs.answer(press)).toBe(false)
+    await sql`UPDATE slack_installs SET installer_slack_id = NULL, updated_at = created_at`
+    expect(await installs.answer(press)).toBe(false)
+    await installs.removeByTeam(install.teamId)
+    expect(await installs.answer(press)).toBe(false)
+    expect(await sql`SELECT id FROM ask_answers`).toHaveLength(0)
+  })
+})
+
+Deno.test(`Slack answers recheck the administrator and project group on every press`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, installs, press } = await slackDecision(sql, app)
+    await sql`UPDATE users SET role = ${UserRole.OPERATOR} WHERE id = ${admin}`
+    expect(await installs.answer(press)).toBe(false)
+    await sql`UPDATE users SET role = ${UserRole.ADMIN}, blocked_at = now() WHERE id = ${admin}`
+    expect(await installs.answer(press)).toBe(false)
+    await sql`UPDATE users SET blocked_at = NULL, deleted_at = now() WHERE id = ${admin}`
+    expect(await installs.answer(press)).toBe(false)
+    await sql`UPDATE users SET deleted_at = NULL WHERE id = ${admin}`
+    await accountInGroup(sql, `client`, await otherGroup(sql))
+    await onAccount(sql, `seed`, `client`)
+    expect(await installs.answer(press)).toBe(false)
+    expect(await sql`SELECT id FROM ask_answers`).toHaveLength(0)
+  })
+})
+
+Deno.test(`Slack answers store the installer once even when two presses arrive together`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, installs, press } = await slackDecision(sql, app)
+    const results = await Promise.all([installs.answer(press), installs.answer(press)])
+    expect(results.sort()).toEqual([false, true])
+    expect(await installs.answer(press)).toBe(false)
+    expect(await sql`SELECT answered_by, option_label, note FROM ask_answers`).toEqual([
+      { answered_by: admin, option_label: `Wait a week`, note: null },
+    ])
+    expect(await sql`SELECT id FROM audit_events WHERE event_kind = ${ASK_ANSWERED_EVENT}`)
+      .toHaveLength(1)
+  })
+})
+
+Deno.test(`Slack answers and dashboard answers racing for one decision have one winner`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, installs, press } = await slackDecision(sql, app)
+    const [accepted, response] = await Promise.all([
+      installs.answer(press),
+      api(app, { id: admin, role: UserRole.ADMIN }).answer({ askId: DECISION, option: 0 }),
+    ])
+    expect(response.status).toBe(accepted ? 409 : 200)
+    expect(await sql`SELECT option_label FROM ask_answers`).toEqual([
+      { option_label: accepted ? `Wait a week` : `Ship today` },
+    ])
+  })
+})
 
 Deno.test(`an administrator answers a decision with an option and a note, stored with its audit row and a change notice`, async () => {
   await withSchema(async (sql, app, schema) => {

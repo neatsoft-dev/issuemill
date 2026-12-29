@@ -16,6 +16,7 @@
  *
  * @module
  */
+import { delay } from "@std/async"
 import { join } from "@std/path"
 import { entriesOf, MANIFESTS, namesOf, refuseEscapes, refuseLink } from "./escapes.ts"
 import { type Generated, GENERATED_PATH, isGenerated, parseGenerated } from "./generated.ts"
@@ -401,7 +402,18 @@ async function settle(
 
 /** The one merge {@link mergeMainer} makes, in steps; a failed step throws a {@link StepStop}. */
 async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerge> {
-  const steps = stepsOf(ports.run)
+  // Both fetches share their step's deadline across attempts. Never replay a push or a hook.
+  const steps = stepsOf(async (argv, options) => {
+    let result = await ports.run(argv, options)
+    if (argv[0] === `git` && argv[1] === `-C` && argv[3] === `fetch`) {
+      for (let retry = 0; !result.success && retry < 2; retry++) {
+        await delay(250, { signal: options.signal })
+        options.signal.throwIfAborted()
+        result = await ports.run(argv, options)
+      }
+    }
+    return result
+  })
   const { step } = steps
   const [, repo, number] = ISSUE_REF.exec(pull.pr) ?? []
   if (!repo || repo.split(`/`).some((part) => /^\.+$/.test(part))) {

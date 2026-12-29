@@ -10,7 +10,11 @@
 import type postgres from "postgres"
 import type { SecretCipher } from "@spy4x/server/crypto"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import type { SlackInstallView } from "@domain/identity"
+import { canSteerEngine, type SlackInstallView } from "@domain/identity"
+import type { AnswerInput } from "@domain/engine"
+import { liveUserRole } from "@server/auth/admin-users.ts"
+import { answerInTransaction } from "@server/engine-asks/+lib.ts"
+import { readGroupScope } from "@server/engine-settings/groups.ts"
 
 /** What a finished install stores. */
 export interface SlackInstallInput {
@@ -29,6 +33,16 @@ export interface SlackInstallInput {
 
 /** The installs store; each `remove*` answers whether a row went. */
 export interface SlackInstalls {
+  /** A verified button press. Only the current installer can answer. */
+  answer(press: {
+    teamId: string
+    appId: string
+    channelId: string
+    userId: string
+    messageTs: string
+    input: AnswerInput
+    requestId: string | null
+  }): Promise<boolean>
   /**
    * Stores an install, replacing the workspace's row when it has one. The channel stays only when
    * the same person installs again.
@@ -68,6 +82,24 @@ export function createSlackInstalls(
     eventTime === undefined ? sql`` : sql`AND floor(extract(epoch FROM updated_at)) <= ${eventTime}`
 
   return {
+    answer: ({ teamId, appId, channelId, userId, messageTs, input, requestId }) =>
+      sql.begin(async (tx) => {
+        // Keep the install and channel current through the write. A reinstall can reuse the
+        // row and installer, so reject messages posted before the latest OAuth exchange too.
+        const [link] = await tx<{ id: number }[]>`
+          SELECT user_id AS id FROM slack_installs
+          WHERE team_id = ${teamId} AND app_id = ${appId} AND channel_id = ${channelId}
+            AND installer_slack_id = ${userId} AND extract(epoch FROM updated_at) <= ${messageTs}::numeric
+          FOR SHARE`
+        if (!link) return false
+        const db = tx as unknown as postgres.Sql
+        const role = await liveUserRole(db, link.id)
+        if (!canSteerEngine(role)) return false
+        const scope = await readGroupScope(db, link.id, role)
+        const actor = { userId: link.id, requestId }
+        return (await answerInTransaction(tx, input, actor, scope)).outcome === `answered`
+      }),
+
     save: async (install) => {
       const sealed = await cipher.encrypt(install.token, contextOf(install.teamId))
       await sql`

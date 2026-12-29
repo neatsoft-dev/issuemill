@@ -3394,7 +3394,8 @@ CREATE TABLE engine_usage (
     read_at TIMESTAMPTZ(3) NOT NULL,
     account TEXT PRIMARY KEY,
     session_resets_at TIMESTAMPTZ(3),
-    weekly_resets_at TIMESTAMPTZ(3)
+    weekly_resets_at TIMESTAMPTZ(3),
+    weekly_read_at TIMESTAMPTZ(3)
 );
 
 -- The new engine's own lead ceiling (docs/engine-projects.md): 0 is no ceiling. One row at most;
