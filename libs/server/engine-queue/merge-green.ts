@@ -2168,12 +2168,18 @@ async function tipOf(repo: string, deps: MergeSweep): Promise<string | undefined
   return `commits` in main ? main.commits[0]?.oid : undefined
 }
 
-export const PUSH_CI = `ci/woodpecker/push/ci`
+/** The library workflow uses the same name for PRs and pushes. */
+export function pushContext({ required }: CheckRule): string {
+  return required.includes(`ci/woodpecker/pr/woodpecker`) &&
+      !required.includes(`ci/woodpecker/pr/ci`)
+    ? `ci/woodpecker/push/woodpecker`
+    : `ci/woodpecker/push/ci`
+}
 
 /** Whether the last finished push permits the merge trial to pass a pending or missing build. */
-export function lastPushGreen(commits: readonly MainCommit[]): boolean {
+export function lastPushGreen(commits: readonly MainCommit[], name: string): boolean {
   const last = commits.flatMap((commit) => commit.contexts).find(({ context, state }) =>
-    context === PUSH_CI && !UNFINISHED.includes(state) && !STOPPED.includes(state)
+    context === name && !UNFINISHED.includes(state) && !STOPPED.includes(state)
   )
   return last?.state === MAIN_GREEN
 }
@@ -2194,12 +2200,13 @@ async function pushHold(
   deps: MergeSweep,
 ): Promise<{ why: string } | { why: null; tip?: string }> {
   const repo = repoOf(pr.pr)
+  const name = pushContext(pr.checks)
   const held = deps.pushes.get(repo)
   if (held) return { why: held }
   if (
     held === undefined && !pr.checks.mergeAll && !deps.previousBases?.has(repo) &&
     `commits` in main &&
-    !main.commits.some((c) => c.contexts.some(({ context }) => context === PUSH_CI))
+    !main.commits.some((c) => c.contexts.some(({ context }) => context === name))
   ) return { why: null }
   if (held === undefined) {
     deps.commits.delete(repo)
@@ -2224,7 +2231,7 @@ async function pushHold(
         : `waiting for main to advance`,
     )
   }
-  const push = tip.contexts.find(({ context }) => context === PUSH_CI)
+  const push = tip.contexts.find(({ context }) => context === name)
   const admit = () => {
     const why = mainHold(main, pr)
     return why ? { why } : { why, tip: tip.oid }
@@ -2233,8 +2240,8 @@ async function pushHold(
     return admit()
   }
   if (push && RED.includes(push.state)) return { why: mainHold(main, pr) ?? `main push failed` }
-  if (pr.checks.mergeAll && lastPushGreen(main.commits)) return admit()
-  return hold(`waiting for ${PUSH_CI} at ${tip.oid.slice(0, 7)}`)
+  if (pr.checks.mergeAll && lastPushGreen(main.commits, name)) return admit()
+  return hold(`waiting for ${name} at ${tip.oid.slice(0, 7)}`)
 }
 
 /**

@@ -294,6 +294,125 @@ const pushed = {
   contexts: [{ context: `ci/woodpecker/push/ci`, state: `SUCCESS`, targetUrl: null }],
 }
 
+const libraryPr = `ci/woodpecker/pr/woodpecker`
+const libraryPush = `ci/woodpecker/push/woodpecker`
+const library = (state: string, oid = HEAD): MainCommit => ({
+  oid,
+  state: state === `FAILURE` ? state : `SUCCESS`,
+  contexts: [{ context: libraryPush, state, targetUrl: null }],
+})
+const older = library(`SUCCESS`, pushed.oid)
+const libraryChecks = { ...NO_RULE, required: [libraryPr], merging: true, mergeAll: true }
+
+for (
+  const [name, commits, push, green, step, options] of [
+    [`green library push admits a merge`, [library(`SUCCESS`)], Push.Green, true, Step.Merge],
+    [
+      `pending library push uses earlier green`,
+      [library(`PENDING`), older],
+      Push.Pending,
+      true,
+      Step.Merge,
+    ],
+    [`missing library push uses earlier green`, [missing, older], Push.Missing, true, Step.Merge],
+    [`missing library push has no history`, main(`SUCCESS`), Push.None, false, Step.Wait],
+    [`another push workflow cannot qualify`, [pushed], Push.None, false, Step.Wait],
+    [
+      `PR and scheduled checks cannot qualify`,
+      [{
+        ...pushed,
+        contexts: [libraryPr, `ci/woodpecker/cron/woodpecker`, `ci/woodpecker/tag/woodpecker`]
+          .map((context) => ({ context, state: `SUCCESS`, targetUrl: null })),
+      }],
+      Push.None,
+      false,
+      Step.Wait,
+    ],
+    [
+      `failed library push supersedes green`,
+      [library(`FAILURE`), older],
+      Push.Red,
+      false,
+      Step.Wait,
+    ],
+    [`reviewed fix can land on failed push`, [library(`FAILURE`)], Push.Red, false, Step.Merge, {
+      fixesRedMain: true,
+      mergeAll: true,
+    }],
+    [
+      `unknown push blocks older green`,
+      [library(`UNKNOWN`), older],
+      Push.Pending,
+      false,
+      Step.Wait,
+    ],
+    [
+      `cancelled push skips back to green`,
+      [library(`CANCELLED`), older],
+      Push.Pending,
+      true,
+      Step.Merge,
+    ],
+    [`errored tip still holds`, [library(`ERROR`), older], Push.Red, true, Step.Wait],
+    [
+      `outside trial waits for library push`,
+      [library(`PENDING`), older],
+      Push.Pending,
+      true,
+      Step.Wait,
+      { mergeAll: false, fixesRedMain: false },
+    ],
+  ] as const
+) {
+  Deno.test(`#3002 ${name}`, async () => {
+    const { mergeAll = true, fixesRedMain = false } = options ?? {}
+    const pr = candidate({ checks: { ...libraryChecks, mergeAll }, fixesRedMain })
+    const { rows } = await pass(pr, (gh) => {
+      gh.mergeViews.set(
+        PR,
+        view({ statusCheckRollup: [{ name: libraryPr, conclusion: `SUCCESS` }] }),
+      )
+      gh.mainCommits.set(REPO, [...commits])
+    })
+    const row = only(rows)
+    expect(row.did?.step).toBe(step)
+    expect(row.facts.push).toBe(push)
+    expect(row.facts.lastPushGreen).toBe(green)
+    expect(row.next).toEqual(row.did)
+  })
+}
+
+Deno.test(`#3002 green library push cannot replace a required PR check`, async () => {
+  const { rows } = await pass(
+    candidate({ checks: libraryChecks }),
+    (gh) => gh.mainCommits.set(REPO, [older]),
+  )
+  expect(only(rows).did?.step).toBe(Step.Wait)
+})
+
+Deno.test(`#3002 each project uses its own workflow and ci wins when both are required`, async () => {
+  const repo = `acme/other`
+  const other = candidate({
+    pr: `${repo}#6`,
+    item: `${repo}#2`,
+    checks: { ...libraryChecks, required: [libraryPr, CI] },
+  })
+  const { rows } = await pass([candidate({ checks: libraryChecks }), other], (gh) => {
+    const statusCheckRollup = [libraryPr, CI].map((context) => ({
+      context,
+      state: `SUCCESS`,
+      targetUrl: pipelineUrl(41),
+    }))
+    gh.mergeViews.set(PR, view({ statusCheckRollup }))
+    gh.mergeViews.set(other.pr, view({ statusCheckRollup }))
+    gh.mainCommits.set(REPO, [older])
+    gh.mainCommits.set(repo, [pushed])
+    gh.closingPulls.set(repo, [])
+  })
+  expect(rows.map((row) => row.did?.step)).toEqual([Step.Merge, Step.Merge])
+  expect(rows.map((row) => row.facts.push)).toEqual([Push.Green, Push.Green])
+})
+
 Deno.test(`the trial waits on a missing build without a previous green push`, async () => {
   const pr = candidate({ checks: { ...NO_RULE, merging: true, mergeAll: true } })
   const { rows } = await pass(pr, (gh) =>

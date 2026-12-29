@@ -26,7 +26,7 @@ import {
   type MergeCandidate,
   type MergeDeps,
   NO_CI,
-  PUSH_CI,
+  pushContext,
   RedAct,
   redChecks,
   snapshotRollup,
@@ -34,6 +34,7 @@ import {
 } from "./merge-green.ts"
 import { install } from "@server/engine-settings/install.ts"
 import { OWNER_LABELS } from "./owner-held.ts"
+import { repoOf } from "./refs.ts"
 import {
   Base,
   Checks,
@@ -130,8 +131,8 @@ function mainOf(commits: readonly MainCommit[]): Main {
   return state === MAIN_GREEN ? Main.Green : RED.includes(state!) ? Main.Red : Main.Unread
 }
 
-function pushOf(commits: readonly MainCommit[]): Push {
-  const checks = (commit: MainCommit) => commit.contexts.find((c) => c.context === PUSH_CI)
+function pushOf(commits: readonly MainCommit[], name: string): Push {
+  const checks = (commit: MainCommit) => commit.contexts.find((c) => c.context === name)
   if (!commits.some(checks)) return Push.None
   const state = commits[0] && checks(commits[0])?.state
   if (!state) return Push.Missing
@@ -220,6 +221,7 @@ export function recordPulls(
   ports: MergeDeps,
 ): { ports: MergeDeps; rows(): PullRow[]; waits(): Record<string, string> } {
   const candidates = new Map(toMerge.map((pr) => [pr.pr, pr]))
+  const pushes = new Map(toMerge.map((pr) => [repoOf(pr.pr), pushContext(pr.checks)]))
   const byItem = Map.groupBy(toMerge, (pr) => pr.item)
   const notes = new Map<string, Notes>()
   const mains = new Map<string, Pick<PullFacts, `main` | `push` | `lastPushGreen`>>()
@@ -282,13 +284,14 @@ export function recordPulls(
     async mainCommits(repo) {
       noting(() => mains.set(repo, { main: Main.Unread, push: null, lastPushGreen: null }))
       const commits = await ports.github.mainCommits(repo)
-      noting(() =>
+      noting(() => {
+        const name = pushes.get(repo)!
         mains.set(repo, {
           main: mainOf(commits),
-          push: pushOf(commits),
-          lastPushGreen: lastPushGreen(commits),
+          push: pushOf(commits, name),
+          lastPushGreen: lastPushGreen(commits, name),
         })
-      )
+      })
       return commits
     },
   }

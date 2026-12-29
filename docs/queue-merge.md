@@ -177,7 +177,11 @@ failed or waits for approval was not cancelled, so only a job of its own name st
 that was itself replaced replaces nothing. The newer runs' checks then decide, also for merging a
 release's bump PR.
 
-By default, when `ci/woodpecker/push/ci` appears on any commit read of main, the dispatcher
+Projects requiring `ci/woodpecker/pr/woodpecker` use `ci/woodpecker/push/woodpecker` on main
+unless they also require `ci/woodpecker/pr/ci`. All other projects use `ci/woodpecker/push/ci`.
+Only that project's push check counts toward the last finished push.
+
+By default, when that check appears on any commit read of main, the dispatcher
 merges at most one PR per pass or merge step
 ([When a pass runs](queue-dispatch.md#when-a-pass-runs)) for that
 repository. It refreshes main before merging and waits
