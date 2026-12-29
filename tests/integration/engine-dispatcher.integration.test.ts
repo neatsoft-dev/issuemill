@@ -507,6 +507,38 @@ async function liveShop(sql: postgres.Sql) {
     VALUES ('shop', FALSE, TRUE, ${NOW})`
 }
 
+for (
+  const [count, fail, recheck] of [[3, false, true], [3, true, false], [2, false, false]] as const
+) {
+  Deno.test(`#3011 recheck after a capped launch (${count} candidates, failure ${fail})`, async () => {
+    await withSchema(async (sql) => {
+      await project(sql, `acme/shop`, 4)
+      await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+        VALUES ('shop', FALSE, ${NOW})`
+      await freshUsage(sql, NOW)
+      const fake = shopGh()
+      for (let n = 2; n <= count; n++) {
+        const candidate = issue(n, [`p1-critical`])
+        fake.issues.get(`acme/shop`)!.push(candidate)
+        fake.views.set(`acme/shop#${n}`, fake.view(candidate, `acme/shop`))
+      }
+      let attempts = 0
+      const { deps } = starter(sql, async (input) => {
+        if (input.mode !== RunMode.Lead) return
+        attempts++
+        if (fail) throw new Error(`launch failed`)
+      })
+      const after = await passUntilStarts(
+        { ...tickDeps(sql, NOW), github: ghCli(fake.exec) },
+        deps,
+        () => {},
+      )
+      expect(attempts).toBe(2)
+      expect(after?.recheck).toBe(recheck)
+    })
+  })
+}
+
 Deno.test(`a pass whose every start fails sends the standstill notice`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)

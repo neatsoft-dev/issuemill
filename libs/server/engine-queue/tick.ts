@@ -207,6 +207,7 @@ export const PIPELINES_MAX = 5
  * (spy4x/ringmaster#1507).
  */
 export const START_CAP = 2
+export const START_CAP_REASON = `held: at most ${START_CAP} new start(s) per pass`
 
 /** What the tick needs. */
 export interface TickDeps {
@@ -1317,7 +1318,7 @@ async function pass(
       if (inputs.focus.includes(repoOf(item.issue))) focusCapped = true
       decide({
         kind: DecisionKind.Skipped,
-        reason: `held: at most ${START_CAP} new start(s) per pass`,
+        reason: START_CAP_REASON,
         ...of(item),
       })
       skipped++

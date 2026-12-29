@@ -17,6 +17,11 @@ failed read is one `dispatcher: signals not read: <category>`
 line, logged once until a read succeeds
 again (`dispatcher: signals readable again`) or the category changes.
 
+If a pass launches new work and skips more candidates at the two-start cap, the dispatcher
+requests one fresh pass on the first poll at least a minute after the launches finish. This
+lets the 60-second CPU pressure reading reflect the new load. The pass still needs a free slot
+and waits for any lead rest. Any intervening pass clears the request.
+
 When the dispatcher loop or its pass catches an error, the line it logs names the operation and one
 of a fixed set of categories (`failureCategory` in `libs/server/engine-queue/failure.ts`), never the
 error's own text, which can hold private input. A message this codebase wrote for the log

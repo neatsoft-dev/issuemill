@@ -297,6 +297,46 @@ for (
   })
 }
 
+for (
+  const [scenario, expected] of [
+    [`room`, [0, 80_000]],
+    [`an intervening pass`, [0, 79_999]],
+    [`no room until later`, [0, 90_000]],
+    [`a lead ending`, [0, 90_000]],
+  ] as const
+) {
+  Deno.test(`#3011 a capped batch waits a minute after launches with ${scenario}`, async () => {
+    const controller = new AbortController()
+    const polls = [79_999, 80_000, 90_000, 150_000]
+    let now = 0
+    const starts: number[] = []
+    const launched = Promise.withResolvers<void>()
+    await dispatch({
+      refreshUsage: async () => {},
+      graphqlReset: () => scenario === `an intervening pass` ? 79_999 : 0,
+      read: async () =>
+        signals(
+          scenario === `a lead ending` && now < 80_000 ? [`a`] : [],
+          scenario !== `no room until later` || now !== 80_000,
+        ),
+      pass: async () => {
+        starts.push(now)
+        if (starts.length > 1) return
+        now = 20_000
+        return Object.assign(async () => launched.resolve(), { recheck: true })
+      },
+      now: () => now,
+      sleep: async () => {
+        await launched.promise
+        if (!polls.length) controller.abort()
+        else now = polls.shift()!
+      },
+      log: () => {},
+    }, controller.signal)
+    expect(starts).toEqual(expected)
+  })
+}
+
 Deno.test(`the loop runs one pass at a time and goes on after a failure`, async () => {
   const controller = new AbortController()
   let now = 0

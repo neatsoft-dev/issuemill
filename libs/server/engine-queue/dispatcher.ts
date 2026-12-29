@@ -64,7 +64,7 @@ import {
   redHeads,
   saveDiagnoses,
 } from "./store.ts"
-import type { TickDeps } from "./tick.ts"
+import { START_CAP_REASON, type TickDeps } from "./tick.ts"
 import type { TickOutage } from "./tick-outage.ts"
 import { notingGitHub, stoppingGitHub } from "./read-only.ts"
 import { hostTroubleDeps, troublePushes } from "./trouble-pushes.ts"
@@ -195,7 +195,7 @@ export async function readSignals(sql: postgres.Sql): Promise<Signals> {
  * Whether to start a pass now, given the last memo and this poll's signals, and the next memo.
  * With a free slot, a pass starts at once on the first poll and after any settings change,
  * {@link REST_MS} after a lead ends, and {@link IDLE_PASS_MS} after the last pass while a slot
- * stays free. A refill skips the idle wait but respects a lead's rest.
+ * stays free. A refill or a due recheck skips the idle wait but respects a lead's rest.
  * Without a free slot, a pass starts {@link WAITING_EVERY_MS} after the last one, so
  * the tick still refreshes "Waiting on you".
  */
@@ -203,14 +203,14 @@ export function decide(
   memo: Memo,
   signals: Signals,
   now: number,
-  refilled = false,
+  requested = false,
 ): { pass: boolean; memo: Memo } {
   const ended = memo.seen?.leads.some((id) => !signals.leads.includes(id)) ?? false
   const restUntil = ended ? now + REST_MS : memo.restUntil
   const changed = memo.seen === null || memo.seen.settings !== signals.settings
   const rested = restUntil !== null && now >= restUntil
   // Not while resting: a slot that frees waits for its rest.
-  const idle = restUntil === null && (refilled || now - memo.lastPass >= IDLE_PASS_MS)
+  const idle = restUntil === null && (requested || now - memo.lastPass >= IDLE_PASS_MS)
   // With no free slot, a pass still runs every 10 minutes: the tick reads what waits on the owner
   // first, then stops at the pause or the limit.
   const pass = signals.free ? changed || rested || idle : now - memo.lastPass >= WAITING_EVERY_MS
@@ -299,7 +299,7 @@ async function beatingPass(deps: DispatcherDeps): Promise<AfterPass | null | voi
  * What a pass leaves for after its starts: merge on green, the release steps and the pushes.
  * `dropped` runs instead when a newer pass's part replaces this one while it waits.
  */
-export type AfterPass = (() => Promise<void>) & { dropped?(): Promise<void> }
+export type AfterPass = (() => Promise<void>) & { dropped?(): Promise<void>; recheck?: boolean }
 
 /** The single-flight chain the after parts run on ({@link afterChain}). */
 export interface AfterChain {
@@ -493,6 +493,7 @@ async function polling(
   let pending = false
   // Keep the request across failed reads until a pass starts.
   let refilled = false
+  let recheckAt = Infinity
   let announcedReset = 0
   let handledReset = 0
   const failed = (operation: string, error: unknown) =>
@@ -501,8 +502,11 @@ async function polling(
     do {
       pending = false
       refilled = false
+      recheckAt = Infinity
       try {
         const after = await beatingPass(deps)
+        // Give the host's avg60 pressure reading a full minute after the last launch.
+        if (after?.recheck) recheckAt = deps.now() + 60_000
         if (after) chain.due(after)
       } catch (error) {
         failed(`pass`, error)
@@ -557,7 +561,7 @@ async function polling(
         handledReset = reset
         refilled = true
       }
-      const next = decide(memo, signals, now, refilled)
+      const next = decide(memo, signals, now, refilled || now >= recheckAt)
       memo = next.memo
       if (next.pass && !signal.aborted) {
         if (running) pending = true
@@ -716,6 +720,9 @@ export async function startingPass(
     signal,
   }
   const after: AfterPass = () => afterPass(tick, rest)
+  after.recheck =
+    tick.decisions.some((d) => d.kind === DecisionKind.Skipped && d.reason === START_CAP_REASON) &&
+    tick.decisions.some((d) => d.kind === DecisionKind.Start && !d.finishing && !failed.has(d))
   const { sweptAt } = tick
   if (sweptAt) {
     // Its search's merges never ran, so the next pass searches again. A newer search's time stays.
