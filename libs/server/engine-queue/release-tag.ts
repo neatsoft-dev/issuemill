@@ -39,6 +39,7 @@ import {
   type CheckRule,
   checksHold,
   currentChecks,
+  MANUAL_ONLY,
   MERGING_OFF,
   NO_RULE,
   redChecks,
@@ -73,7 +74,7 @@ import {
   waitRelease,
 } from "./release-stop.ts"
 import { inScratchTree, pushRef, safeBranch, type ScratchPorts, stepsOf } from "./scratch-tree.ts"
-import { checkRules, liveProjects } from "./store.ts"
+import { checkRules, liveProjects, manualOnly } from "./store.ts"
 
 /** How long one recipe check may run before `timeout` stops it. */
 export const CHECK_MS = 600_000
@@ -116,6 +117,7 @@ export interface TagSaves extends StopSaves {
 
 /** What the merge and the tag need from the host. */
 export interface TagPorts {
+  manualOnly(project: string): Promise<boolean>
   scratch: ScratchPorts
   github: Pick<GitHub, `bumpView` | `mergePull` | `tagContains`>
   fetch: BumpPorts[`fetch`]
@@ -282,6 +284,7 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
     }
     if (view.state !== `OPEN`) throw new Error(`${pr} is ${view.state.slice(0, 40)}`)
     // Held for the person with no clock: a wait would fail the row past PENDING_MS.
+    if (r.checks.manualOnly) return [`${name}: ${pr} held: ${MANUAL_ONLY}`]
     if (!r.checks.merging) return [`${name}: ${pr} held: ${MERGING_OFF}`]
     if (view.author?.login !== install().owner) {
       throw new Error(`the author of ${pr} is not ${install().owner}`)
@@ -340,6 +343,7 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
     }
     const higher = await higherChange(ports, r, `main`)
     if (higher) return await wait(higher)
+    if (await ports.manualOnly(projectOf(pr))) return [`${name}: ${pr} held: ${MANUAL_ONLY}`]
     try {
       // The head just read: the saved one for the tick's own PR, else wherever its session is.
       await github.mergePull(pr, view.headRefOid)
@@ -511,11 +515,12 @@ export type ReleaseTags = () => Promise<string[]>
  */
 export function releaseTagger(
   sql: postgres.Sql,
-  ports: Omit<TagPorts, `saves` | `held` | `now` | `refused` | `queued`>,
+  ports: Omit<TagPorts, `saves` | `held` | `now` | `refused` | `queued` | `manualOnly`>,
   now: () => Date,
 ): ReleaseTags {
   const all = {
     ...ports,
+    manualOnly: (project: string) => manualOnly(sql, project),
     queued: async (repo: string) =>
       await sql<{ source: string; level: Level }[]>`
       SELECT source, level FROM queue_releases WHERE repo = ${repo} AND stage = 'queued'`,

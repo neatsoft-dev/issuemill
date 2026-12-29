@@ -210,6 +210,8 @@ export interface CheckRule {
   merging: boolean
   /** Opt into merging all waiting green PRs on the last finished green main build. */
   mergeAll?: boolean
+  /** Leave even green, gate-passed PRs for a person to merge. */
+  manualOnly?: boolean
 }
 
 /**
@@ -220,6 +222,7 @@ export const NO_RULE: CheckRule = { required: [], withoutCi: false, merging: fal
 
 /** Why a green PR of a project whose merging on green is off stays open for the person. */
 export const MERGING_OFF = `merging on green is off for this project`
+export const MANUAL_ONLY = `manual merge only`
 
 /** A gate-passed PR the dispatcher may merge. */
 export interface MergeCandidate extends GatePassed {
@@ -870,6 +873,8 @@ export interface ConflictHold {
 
 /** What merge on green needs from the machine. */
 export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployRefusal`> {
+  /** Read again immediately before sending a merge, even on a queued pass. */
+  manualOnly(project: string): Promise<boolean>
   locked?: (repo: string, work: () => Promise<void>) => Promise<void>
   /**
    * The one repository this pass merges in: nothing kept of another one is pruned, cleared or
@@ -2150,6 +2155,7 @@ async function settleBehindPull(
   const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor, pr.listedAs)
   const why = await issuesHold(deps, pr, issues)
   if (why) return [`${pr.pr} held: ${why}`]
+  if (pr.checks.manualOnly) return [`${pr.pr} held: ${MANUAL_ONLY}`]
   if (!pr.checks.merging) return [`${pr.pr} held: ${MERGING_OFF}`]
   return [`${pr.pr} ${await settleBehind(pr, view, deps, reason)}`]
 }
@@ -2520,6 +2526,7 @@ async function settlePull(
     return await settleBehindPull(pr, view, deps)
   }
   if (defer.includes(Defer.Merge)) return Defer.Merge
+  if (pr.checks.manualOnly) return [`${pr.pr} held: ${MANUAL_ONLY}`]
   const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor, pr.listedAs)
   const why = await issuesHold(deps, pr, issues)
   if (why) return [`${pr.pr} held: ${why}`]
@@ -2547,6 +2554,7 @@ async function settlePull(
       `after the branch was cut`
     return await settleBehindPull(pr, view, deps, because)
   }
+  if (await deps.manualOnly(projectOf(pr.item))) return [`${pr.pr} held: ${MANUAL_ONLY}`]
   let error = await deps.github.mergePull(pr.pr, pr.head).then(() => null, messageOf)
   // The answer can be lost after GitHub merged: a fault that is no refusal is checked once.
   if (error !== null && !BEHIND_ERROR.test(error) && !mergeRefused(error)) {

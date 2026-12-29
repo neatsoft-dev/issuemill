@@ -153,6 +153,7 @@ interface Fakes {
   merges?: FakeMergeMain
   conflictHolds?: Map<string, ConflictHold>
   diagnosed?: Map<string, Diagnosis>
+  manualOnly?: (project: string) => Promise<boolean>
   locked?: MergeDeps[`locked`]
   previousBases?: Map<string, string[]>
   /** The client kept across passes, as the dispatcher keeps it; a fresh one when absent. */
@@ -182,6 +183,7 @@ async function run(
   setup(fake, fakes)
   const log: string[] = []
   await mergeGreen(candidates, {
+    manualOnly: fakes.manualOnly ?? (() => Promise.resolve(false)),
     github: fakes.github ?? ghCli(fake.exec),
     oldEngineState: oldEngine,
     deployRefusal: fakes.deploy ?? (() => Promise.resolve(null)),
@@ -2396,6 +2398,7 @@ Deno.test(`a port that throws something odd is still one line`, async () => {
     mergeView: () => Promise.reject(`line one\nline two`),
   }
   await mergeGreen([candidate()], {
+    manualOnly: () => Promise.resolve(false),
     github,
     oldEngineState: () => Promise.resolve(`inactive`),
     deployRefusal: () => Promise.resolve(null),
@@ -9718,6 +9721,24 @@ for (
     expect(log).toEqual([expect.stringMatching(`^merge-green: ${PR} failed: `)])
   })
 }
+
+Deno.test(`manual-only holds a green PR even with merge-all and no new lead`, async () => {
+  const pr = candidate({ checks: { ...MERGING, mergeAll: true, manualOnly: true } })
+  const { log, writes, leads } = await run([pr], (gh) => {
+    gh.mainCommits.set(REPO, [pushed])
+  })
+  expect(log).toEqual([`merge-green: ${PR} held: manual merge only`])
+  expect(writes).toEqual([])
+  expect(leads.started).toEqual([])
+})
+
+Deno.test(`a queued merge rechecks manual-only after the last comparison`, async () => {
+  const { log, writes } = await run([candidate()], (gh, fakes) => {
+    fakes.manualOnly = (project) => Promise.resolve(project === `rostok` && compared(gh).length > 0)
+  })
+  expect(log).toEqual([`merge-green: ${PR} held: manual merge only`])
+  expect(writes).toEqual([])
+})
 
 Deno.test(`a gained migration is not asked about while merging is off`, async () => {
   const off = candidate({ checks: { ...MERGING, merging: false } })

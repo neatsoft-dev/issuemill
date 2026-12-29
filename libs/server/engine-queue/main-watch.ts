@@ -153,7 +153,7 @@ export async function watchedRepos(sql: postgres.Sql, owner: string, now = new D
   if (await readOwnPause(sql, now)) return []
   const rows = await sql<{ project: string }[]>`
     SELECT project FROM queue_projects
-     WHERE NOT shadow AND merge_on_green
+     WHERE NOT shadow AND merge_on_green AND NOT manual_only
        AND project NOT IN (SELECT project FROM project_stops)
      ORDER BY project`
   const deleted = await readDeletedGroupStops(sql)

@@ -203,7 +203,7 @@ function factsOf(
     lastPushGreen: main?.lastPushGreen ?? null,
     fixesRedMain: pr.fixesRedMain,
     stopped: pr.stopped !== null,
-    merging: pr.checks.merging,
+    merging: pr.checks.merging && !pr.checks.manualOnly,
     ...notes,
     acts: [...acts].sort((a, b) => a - b),
   }

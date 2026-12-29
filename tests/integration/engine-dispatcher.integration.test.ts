@@ -6704,6 +6704,12 @@ Deno.test(`only an active project that merges on green is watched, and a pause o
       })
     expect(await watchedRepos(sql, `acme`, NOW)).toEqual([`acme/shop`])
 
+    await sql`UPDATE queue_projects SET manual_only = TRUE`
+    expect(await watchedRepos(sql, `acme`, NOW)).toEqual([])
+    await step()
+    expect(fake.calls.filter(isMerge)).toEqual([])
+    await sql`UPDATE queue_projects SET manual_only = FALSE`
+
     await sql`UPDATE queue_projects SET merge_on_green = FALSE`
     expect(await watchedRepos(sql, `acme`, NOW)).toEqual([])
     await sql`UPDATE queue_projects SET merge_on_green = TRUE, shadow = TRUE`

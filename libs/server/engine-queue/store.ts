@@ -701,6 +701,14 @@ export async function registeredProjects(
 }
 
 /**
+ * A queued merge can outlive its project settings. A removed row no longer permits a merge.
+ */
+export async function manualOnly(sql: postgres.Sql, project: string): Promise<boolean> {
+  const [row] = await sql`SELECT manual_only FROM queue_projects WHERE project = ${project}`
+  return row?.manual_only ?? true
+}
+
+/**
  * Each project's rule for the checks on a PR's head, from its `queue_projects` row. A project
  * without a row has none here, and merge on green gives it `NO_RULE`.
  */
@@ -709,13 +717,14 @@ export async function checkRules(
 ): Promise<Map<string, CheckRule>> {
   const rows = await sql<({ project: string } & CheckRule)[]>`
     SELECT project, required_checks AS required, merge_without_ci AS "withoutCi",
-           merge_on_green AS merging, merge_all AS "mergeAll"
+           merge_on_green AS merging, merge_all AS "mergeAll", manual_only AS "manualOnly"
       FROM queue_projects`
   return new Map(rows.map((row) => [row.project, {
     required: row.required,
     withoutCi: row.withoutCi,
     merging: row.merging,
     ...(row.mergeAll && { mergeAll: true }),
+    ...(row.manualOnly && { manualOnly: true }),
   }]))
 }
 

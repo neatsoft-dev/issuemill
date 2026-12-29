@@ -58,6 +58,7 @@ import {
 import {
   checkRules,
   liveProjects,
+  manualOnly,
   readDiagnoses,
   readItems,
   readRedStreaks,
@@ -861,6 +862,7 @@ async function mergePass(
     return null
   })
   const recorded = recordPulls(toMerge, {
+    manualOnly: (project) => manualOnly(deps.sql, project),
     github: deps.github,
     oldEngineState: () => starter.oldEngineState(),
     deployRefusal: async () => {

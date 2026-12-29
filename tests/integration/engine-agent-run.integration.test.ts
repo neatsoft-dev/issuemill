@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { RunMode } from "@domain/engine"
+import { OLD_REPO, REPO, RunMode } from "@domain/engine"
 import { recordAsk } from "@server/engine-asks/+lib.ts"
 import { ghCli, QueueStatus } from "@server/engine-queue/+lib.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
@@ -83,6 +83,29 @@ function github(): FakeGh {
 }
 
 const posts = (fake: FakeGh) => fake.calls.filter((call) => call.includes(`POST`))
+
+Deno.test(`check-merge rechecks the running project and target even after the worker starts`, async () => {
+  await withSchema(async (sql) => {
+    const id = await aRun(sql)
+    await sql`UPDATE runs SET issue = 'acme/shop#42' WHERE id = ${id}`
+    const check = async (...target: string[]) =>
+      (await run(sql, [`check-merge`, ...target], id)).code
+    expect(await check()).toBe(1)
+    await sql`INSERT INTO queue_projects (project, updated_at, manual_only)
+              VALUES ('shop', ${T0}, false), ('other-app', ${T0}, true)`
+    expect(await check()).toBe(0)
+    expect(await check(`acme/SHOP`)).toBe(0)
+    expect(await check(`acme/Other-App`)).toBe(1)
+    await sql`UPDATE queue_projects SET manual_only = true WHERE project = 'shop'`
+    expect(await check()).toBe(1)
+    await sql`UPDATE queue_projects SET project = ${OLD_REPO.split(`/`)[1]}, manual_only = false
+              WHERE project = 'shop'`
+    await sql`UPDATE runs SET issue = ${REPO + `#42`} WHERE id = ${id}`
+    expect(await check(REPO)).toBe(0)
+    await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = ${T0} WHERE id = ${id}`
+    expect(await check()).toBe(1)
+  })
+})
 
 Deno.test(`note outside a run is refused and writes nothing`, async () => {
   await withSchema(async (sql) => {

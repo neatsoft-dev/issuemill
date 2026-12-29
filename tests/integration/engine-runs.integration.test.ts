@@ -87,8 +87,10 @@ import {
   failureHold,
   limitHold,
   noAccount,
+  OLD_REPO,
   PAUSE_SET_EVENT,
   Provider,
+  REPO,
   RunMode,
 } from "@domain/engine"
 import { announceEngineChange, ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
@@ -570,6 +572,8 @@ Deno.test(`a read run's claude gets no DB_HOST or DB_PORT when the supervisor ha
 Deno.test(`a write run's claude never gets DB_HOST or DB_PORT`, async () => {
   await withSchema(async (sql) => {
     const env = await childEnvWithDb(sql, { ...INPUT, mode: RunMode.Write }, DB_ADDRESS)
+    expect(env.ENGINE_DB_HOST).toBe(DB_ADDRESS.DB_HOST)
+    expect(env.ENGINE_DB_PORT).toBe(DB_ADDRESS.DB_PORT)
     expect(`DB_HOST` in env).toBe(false)
     expect(`DB_PORT` in env).toBe(false)
   })
@@ -3730,6 +3734,60 @@ const RULES_IN_PROMPT = [
   [`a Codex`, codexWorld, CODEX_INPUT, (text: string) => text],
   [`an Antigravity`, agyWorld, AGY_INPUT, agyStdin],
 ] as const
+
+for (
+  const [repo, project] of [
+    [REPO, OLD_REPO.split(`/`)[1]],
+    [`acme/other`, `other`],
+    [`acme/workspace`, `workspace`],
+  ]
+) {
+  Deno.test(`${repo} reads its assigned project policy on resume`, async () => {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      const id = await started(w, LEAD)
+      await sql`UPDATE runs SET issue = ${repo + `#7`} WHERE id = ${id}`
+      await sql`INSERT INTO queue_projects (project, manual_only, updated_at)
+        VALUES (${project}, true, NOW())`
+      w.deps.projectDirections = (slug) => Promise.resolve(`direction for ${slug}`)
+      await supervise(w.deps, id)
+      const text = stdinOf(w, w.execs[0])
+      expect(text).toContain(`direction for ${repo}`)
+      expect(text).toContain(`Manual merge only`)
+    })
+  })
+}
+
+for (
+  const [name, makeWorld, input, project] of [
+    [`Claude`, world, INPUT, `seed`],
+    [`Codex`, codexWorld, CODEX_INPUT, `codex-app`],
+    [`Antigravity`, agyWorld, AGY_INPUT, `agy-app`],
+  ] as const
+) {
+  Deno.test(`${name} gets private project directions and current merge policy on each launch`, async () => {
+    await withSchema(async (sql) => {
+      const w = await makeWorld(sql)
+      const id = await started(w, { ...input, mode: RunMode.Lead, issue: `acme/${project}#8` })
+      let revision = 1
+      w.deps.projectDirections = (repo) => Promise.resolve(`private ${repo} ${revision}`)
+      await supervise(w.deps, id)
+      const first = stdinOf(w, w.execs[0])
+      expect(first).toContain(`private acme/${project} 1`)
+      expect(first).not.toContain(`Manual merge only`)
+      await sql`INSERT INTO queue_projects (project, manual_only, updated_at)
+        VALUES (${project}, true, NOW()) ON CONFLICT (project) DO UPDATE SET manual_only = true`
+      revision++
+      await supervise(w.deps, id)
+      const current = stdinOf(w, w.execs[1])
+      expect(current).toContain(`Manual merge only`)
+      expect(current).toContain(`private acme/${project} 2`)
+      expect(current).not.toContain(`private acme/${project} 1`)
+      expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(given(input.brief))
+      expect(JSON.stringify(await runEvents(sql, id))).not.toContain(`private acme/`)
+    })
+  })
+}
 
 for (const [name, makeWorld, input, onStdin] of RULES_IN_PROMPT) {
   Deno.test(`${name} lead reads the harness rules, then its brief, and gets no harness flags`, async () => {

@@ -218,7 +218,9 @@ and its notes folder, `AGENT_RUN_NOTES`.
 A read run's `claude` also gets `DB_HOST` and `DB_PORT` when they are set, so its engine tasks, such
 as
 `deno task engine:lesson`, reach the database. A write run never gets them: it runs the
-repository's integration tests, and the engine's address would aim them at its Postgres. A
+repository's integration tests, and the engine's address would aim them at its Postgres.
+The worker’s `gh` wrapper uses `ENGINE_DB_HOST` and `ENGINE_DB_PORT` to ask
+`engine:agent-run check-merge` for permission. These names leave the project's settings alone. A
 `claude` the unit cannot find means it is not on the `PATH` you start from.
 The unit's `PATH` is the one you start from with this checkout's `infra/bin` put first ("Inside a
 run").
@@ -259,6 +261,21 @@ Claude Code: [engine-providers.md](engine-providers.md) says how, and what diffe
 this page describes Claude Code's runs.
 
 ## The harness
+
+Before each write, lead or planning launch, including a retry or resume, the supervisor reads
+the assigned repository’s directions. The issue takes precedence over the folder. Without an
+issue the configured checkout identifies the project. Exact repository and owner-wide entries
+in the memory checkout’s `directions/` apply together, from one fetched `origin/main` revision.
+An installation without a memory checkout needs no direction files. If a configured checkout
+cannot be read, the run stops before the agent starts. The supervisor adds the matching text
+only to private input on all three providers. Read runs, stored briefs and start events stay
+unchanged.
+
+A project set to [manual merges](engine-projects.md#set-a-projects-checks) still accepts work.
+Its lead prepares the PR, gets independent review, runs CI and leaves the PR open. The scheduler
+and the worker’s `gh` wrapper check the current policy again before merging, including for a
+queued PR or a worker that started with the old setting. This controls Issuemill. Repository
+permissions on GitHub still determine who can merge outside it.
 
 A lead brief names skills (`git-flow`, `issues`, `wave`) and agents (`reviewer`, `implementer`).
 So that a lead on a machine with an empty `~/.claude` still has them, Issuemill ships a default

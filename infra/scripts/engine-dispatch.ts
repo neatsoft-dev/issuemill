@@ -446,7 +446,7 @@ export async function main(signal: AbortSignal): Promise<number> {
           const tip = await (fresh ? tick.github.defaultTip(repo) : tips.tip(repo))
           if (tip.branch !== `main`) return
           const rule = (await checkRules(sql)).get(repo.split(`/`)[1])
-          return { tip: tip.oid, cancel: !!(rule?.merging && rule.mergeAll) }
+          return { tip: tip.oid, cancel: !!(rule?.merging && !rule.manualOnly && rule.mergeAll) }
         }),
         step: (repo) =>
           mergeStep(repo, {

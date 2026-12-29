@@ -14,6 +14,7 @@ import type postgres from "postgres"
 import { fromFileUrl } from "@std/path"
 import { isRepo, RunMode } from "@domain/engine"
 import { type } from "arktype"
+import { directionIds, reposOf } from "@server/engine-settings/directions.ts"
 import {
   DEPLOY_MARKER_MAX_MS,
   type GitHub,
@@ -129,32 +130,6 @@ export function directionReads(
 
 /** A file's id: its path without `directions/` and `.md`, such as `widgets` or `clients/acme`. */
 const FileId = type(/^(clients\/)?[a-z0-9][a-z0-9._-]*$/)
-
-/** One entry of a `repos:` line; `.` or `..` as a name would turn the checkout into a parent. */
-const RepoEntry = type(/^[A-Za-z0-9-]+\/(?!\.\.?$)([A-Za-z0-9._-]+|\*)$/)
-
-/** Where a direction file may sit: directly in `directions/` or in `directions/clients/`. */
-const FILE_PATH = /^directions\/((?:clients\/)?([^/]+))\.md$/
-
-/** The ids of the direction files in `paths`, never a README. */
-export function directionIds(paths: readonly string[]): string[] {
-  return paths.flatMap((path) => {
-    const match = path.match(FILE_PATH)
-    return match && match[2].toLowerCase() !== `readme` ? [match[1]] : []
-  })
-}
-
-/** The entries of a file's first `repos:` line, or why it has none that may be used. */
-export function reposOf(text: string): string[] | { refused: string } {
-  const line = text.split(`\n`).find((row) => row.startsWith(`repos:`))
-  const entries = (line ?? ``).slice(`repos:`.length).split(`,`).map((entry) => entry.trim())
-    .filter(Boolean)
-  if (entries.length === 0) return { refused: `it has no repos: line naming owner/repo or owner/*` }
-  if (entries.some((entry) => RepoEntry(entry) instanceof type.errors)) {
-    return { refused: `an entry of its repos: line is not owner/repo or owner/*` }
-  }
-  return entries
-}
 
 /**
  * What a direction run may run: the review's read tools, the scan, the push, and filing and

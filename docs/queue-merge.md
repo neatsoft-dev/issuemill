@@ -37,6 +37,11 @@ of `engine.project.checks` ([Set a project's checks](engine-projects.md#set-a-pr
 The migration `t_2026_12_03_220223_queue_projects_merge_on_green.sql` turned it on for every
 project that existed then, so they merge as before.
 
+`manual-only` overrides both `merge-on-green` and `merge-all`. A reviewed PR waits for a
+person even if it was queued before the switch changed. Both the dispatcher and the release
+worker check the setting again before asking GitHub to merge. A merge already sent to GitHub
+cannot be recalled. The next pass recognizes a human merge and continues any steps after it.
+
 A project stop ([Stop a project](engine-projects.md#stop-a-project)) holds every PR of the
 project without reading it: no fresh read, no read of main, nothing written. Each stopped project
 logs one line, `merge-green: held <n> PR(s) of <project>: its project is stopped: <reason>`, and

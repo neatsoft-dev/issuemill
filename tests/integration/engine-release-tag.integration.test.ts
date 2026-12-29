@@ -147,6 +147,7 @@ function host(gh: FakeGh) {
     scratch: { run, files: FILES, home: `/home/x` },
     github: ghCli(gh.exec),
     queued: () => Promise.resolve([]),
+    manualOnly: () => Promise.resolve(false),
     fetch: () => Promise.resolve(Response.json({ latest: `1.4.2` })),
     held: () => Promise.resolve(null),
     now: () => NOW,

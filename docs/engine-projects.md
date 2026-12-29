@@ -323,6 +323,11 @@ returns every pass to the old engine's settings at the next tick; runs already g
 
 ## Set a project's checks
 
+To leave all merges to a person while keeping work and review running, use
+`deno task engine:settings set manual-only on --project <name>`. Read
+`deno task engine:settings` and look for `checks.manualOnly` on the project. It appears only
+when enabled. Use `off` to resume the existing merge settings. Other edits preserve this choice.
+
 Merge on green merges a PR only when its head's checks pass the project's rule
 ([queue-checks.md](queue-checks.md#required-checks)): the checks that must be green by name, and
 whether a head with no checks at all may merge because the project has no CI. It also holds the

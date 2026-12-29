@@ -24,6 +24,7 @@ export function fakeEngineDeps(sql: postgres.Sql, over: Partial<EngineDeps> = {}
     bootedAt: () => Promise.resolve(null),
     docker: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
     engineEnv: {},
+    projectDirections: () => Promise.resolve(``),
     env: { get: () => undefined },
     exec: () => Promise.reject(new Error(`no claude in these tests`)),
     files: fakeFiles(),

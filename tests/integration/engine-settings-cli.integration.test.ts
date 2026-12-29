@@ -337,6 +337,29 @@ Deno.test(`engine:settings refuses a setting on another name of a live project u
   })
 })
 
+Deno.test(`manual-only survives edits and leaves other projects and merge settings alone`, async () => {
+  await withSchema(async (sql) => {
+    await account(sql, UserRole.ADMIN)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('one', 'acme/one'), ('two', 'acme/two')`
+    output(await run(sql, `set merge-on-green on --project two`))
+    output(await run(sql, `set manual-only on --project one`))
+    output(await run(sql, `set merge-all on --project one`))
+    output(await run(sql, `set merge-on-green on --project one`))
+    const rules = await checkRules(sql)
+    expect(rules.get(`one`)).toMatchObject({ manualOnly: true, merging: true, mergeAll: true })
+    expect(rules.get(`two`)?.manualOnly).toBeUndefined()
+    const read = output<{ projects: { name: string; checks: unknown }[] }>(await run(sql, ``))
+    expect(read.projects.find((p) => p.name === `one`)?.checks).toMatchObject({ manualOnly: true })
+    output(await run(sql, `set manual-only off --project one`))
+    expect((await checkRules(sql)).get(`one`)).toEqual({
+      required: [],
+      withoutCi: false,
+      merging: true,
+      mergeAll: true,
+    })
+  })
+})
+
 Deno.test(`#2571 merge-all is off by default and survives other settings until switched off`, async () => {
   await withSchema(async (sql) => {
     await account(sql, UserRole.ADMIN)

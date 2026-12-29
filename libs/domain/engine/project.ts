@@ -184,6 +184,8 @@ export interface ProjectChecks {
   merging: boolean
   /** CLI trial. Only present on projects merging all ready PRs per green main. */
   mergeAll?: boolean
+  /** Only a person may merge a PR, including release bumps. */
+  manualOnly?: boolean
 }
 
 /** What a checks set answers: the project's rule now, and the one before. */

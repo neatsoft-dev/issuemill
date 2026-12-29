@@ -49,7 +49,7 @@ async function gh(options: Options = {}) {
     await Deno.symlink(SHIM, join(bins.link, `gh`))
     await Deno.symlink(join(fixtures, `real.sh`), join(bins.real, `gh`))
     await Deno.symlink(join(fixtures, `harness.sh`), join(bins.harness, `gh`))
-    for (const tool of [`head`, `grep`, `readlink`]) {
+    for (const tool of [`head`, `grep`, `readlink`, `deno`]) {
       await Deno.symlink(join(fixtures, `tool.sh`), join(tools, tool))
     }
 
@@ -94,6 +94,7 @@ async function gh(options: Options = {}) {
       printed: new TextDecoder().decode(output.stdout) + new TextDecoder().decode(output.stderr),
       args: (await read(`args`)).split(`\0`).slice(0, -1),
       stdin: await read(`stdin`),
+      check: await read(`check`),
       /** `GH_TOKEN` and `GITHUB_TOKEN` as the real gh got them. */
       tokens: await read(`tokens`),
       /** The arguments and environment of every other process the shim started. */
@@ -107,6 +108,88 @@ async function gh(options: Options = {}) {
     await Deno.remove(dir, { recursive: true })
   }
 }
+
+const worker = { ENGINE_RUN_ID: `manual`, ENGINE_DB_HOST: `engine`, ENGINE_DB_PORT: `5432` }
+
+Deno.test(`a worker cannot merge directly, enable auto-merge or enqueue through gh`, async () => {
+  for (
+    const args of [
+      [`pr`, `merge`, `42`],
+      [`-Racme/shop`, `pr`, `merge`, `--auto`],
+      [`pr`, `--repo`, `acme/shop`, `merge`, `--admin`],
+      [`api`, `-XPUT`, `repos/acme/shop/pulls/42/merge`],
+      [`api`, `-X`, `POST`, `repos/acme/shop/merges`],
+      [`api`, `/repos/{owner}/{repo}/pulls/42/merge?x=y`, `--method`, `PUT`],
+      [
+        `api`,
+        `graphql`,
+        `-f`,
+        `query=mutation { mergePullRequest(input:$input) { clientMutationId } }`,
+      ],
+      [
+        `api`,
+        `--raw-field=query=mutation{enablePullRequestAutoMerge(input:$i){clientMutationId}}`,
+        `graphql`,
+      ],
+      [`api`, `graphql`, `-fquery=mutation{enqueuePullRequest(input:$i){clientMutationId}}`],
+      [`api`, `graphql`, `-F`, `query=@query.graphql`],
+      [`api`, `graphql`, `--input=-`],
+      [`api`, `graphql`, `--input`, `file.json`],
+    ]
+  ) {
+    const result = await gh({ args, env: { ...worker, AGENT_RUN_ID: `automated` } })
+    expect(result.realRuns, args.join(` `)).toBe(0)
+    expect(result.code).toBeGreaterThan(0)
+    expect(result.check).toContain(`check-merge\n`)
+  }
+})
+
+Deno.test(`the worker guard uses the installation and run id, leaving input for automated gh`, async () => {
+  const args = [`pr`, `merge`, `--repo=acme/shop`, `42`, `--body-file`, `-`]
+  const env = {
+    ...worker,
+    ENGINE_RUN_ID: undefined,
+    AGENT_RUN_ID: `automated`,
+    DB_PASS: `worktree`,
+  }
+  const result = await gh({ args, env, path: [`harness`, `link`, `real`], stdin: `body` })
+  expect(result).toMatchObject({ code: 3, args, stdin: `body`, harnessRuns: 1, realRuns: 1 })
+  expect(result.check).toBe(
+    `${
+      join(SHIM, `../../..`)
+    }\ntask\nengine:agent-run\ncheck-merge\nacme/shop\nautomated\nengine\n5432\nunset\n`,
+  )
+})
+
+Deno.test(`a worker merge checks the target from GH_REPO`, async () => {
+  const env = { ...worker, GH_REPO: `acme/other` }
+  for (
+    const args of [
+      [`pr`, `merge`, `42`],
+      [`api`, `-XPUT`, `repos/{owner}/{repo}/pulls/42/merge`],
+    ]
+  ) {
+    expect((await gh({ args, env })).check).toContain(`check-merge\nacme/other\n`)
+  }
+})
+
+Deno.test(`missing engine endpoint refuses a worker merge even with worktree DB settings`, async () => {
+  const env = { ENGINE_RUN_ID: `automated`, DB_HOST: `test`, DB_PORT: `9999` }
+  expect(await gh({ args: [`pr`, `merge`], env })).toMatchObject({ realRuns: 0, check: `` })
+})
+
+Deno.test(`worker reads, checks and draft creation need no merge permission`, async () => {
+  for (
+    const args of [
+      [`api`, `repos/acme/shop/pulls/42/merge`],
+      [`api`, `graphql`, `-f`, `query={ viewer { login } }`],
+      [`pr`, `checks`],
+      [`pr`, `create`, `--draft`, `--title`, `merge`],
+    ]
+  ) {
+    expect(await gh({ args, env: worker })).toMatchObject({ realRuns: 1, check: `` })
+  }
+})
 
 Deno.test(`gh signs in from the token file, with arguments, stdin and exit code untouched`, async () => {
   const args = [`issue`, `a  b`, `it's "q"`, ``, `two\nlines`, `$(touch x)`, `*`, ``]

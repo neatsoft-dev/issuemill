@@ -37,17 +37,24 @@ import {
   DEFAULT_ACCOUNT,
   failureHold,
   type FollowUpCause,
+  isRepo,
   limitHold,
   noSignIn,
   type OfferedAccount,
+  OLD_REPO,
+  OTHER,
   pauseHold,
   Provider,
   PROVIDER_NAMES,
   type ProviderPool,
+  REPO,
   RunMode,
   runPlacement,
   signInHold,
+  WORKSPACE,
 } from "@domain/engine"
+import { readProjectChecks } from "@server/engine-settings/checks.ts"
+import { ownerRepo } from "@server/engine-settings/install.ts"
 import { readAccountProvider } from "@server/engine-settings/account.ts"
 import { readAccountPauses, readGroupAccountPauses } from "@server/engine-settings/account-pause.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
@@ -126,6 +133,8 @@ export interface EngineDeps {
   /** Writes one line to the engine's log (the unit's journal); never throws. */
   log(line: string): void
   now(): Date
+  /** Trusted project directions from the memory repository, for the agent's private input only. */
+  projectDirections(repo: string): Promise<string>
   /** Sends one push to the engine's topic; never throws (`@server/engine-pushes/send.ts`). */
   push: Pusher
   runner: Runner
@@ -501,6 +510,26 @@ export const NO_RESUME = `only a Claude Code run can continue another run's sess
  */
 const FEED = `umask 077; p=$1 e=$2 r=$3; shift 3; exec "$@" < "$p" >> "$e" 2>> "$r"`
 
+/** Fresh private context on every launch, including a retry or a resumed worktree. */
+async function projectContext(deps: EngineDeps, run: Run): Promise<string> {
+  if (run.mode === RunMode.Read) return ``
+  const project = runProject(run.issue, run.cwd)
+  if (!run.issue && (project === OTHER || project === WORKSPACE)) return ``
+  const slug = run.issue?.split(`#`)[0] ?? ownerRepo(project)
+  const directions = await deps.projectDirections(isRepo(slug) ? REPO : slug)
+  const checks = await readProjectChecks(deps.sql, isRepo(slug) ? OLD_REPO.split(`/`)[1] : project)
+  const policy = checks.manualOnly
+    ? `Manual merge only. This overrides all merge instructions below and in delegated work. ` +
+      `Keep independent review and CI. Leave the PR open for a person to merge. Never merge, ` +
+      `enable auto-merge or enter a train. After review, return parked with the PR in merge.`
+    : ``
+  const context = directions
+    ? `Private project direction. Follow it and brief delegates on applicable constraints. ` +
+      `Never publish this text.\n\n${directions}`
+    : ``
+  return [policy, context].filter(Boolean).join(`\n\n`)
+}
+
 /**
  * The file `supervise` feeds the agent: the brief (`prompt.md`) for Claude Code, which takes the
  * harness's rules as a flag, and for any agent without {@link Agent.stdin} on a read run or without
@@ -515,19 +544,21 @@ async function agentPrompt(
   agent: Agent,
   harness: Harness | null,
   paths: ReturnType<typeof runFiles>,
+  context: string,
 ): Promise<string> {
   const rules = harness !== null && run.mode !== RunMode.Read &&
       agent.provider !== Provider.Claude
     ? harness.rules
     : null
-  if (rules === null && !agent.stdin) return paths.prompt
+  if (!context && rules === null && !agent.stdin) return paths.prompt
   const brief = await files.readFrom(paths.prompt, 0, PROMPT_MAX_BYTES + 1)
   if (brief === null) throw new Error(`the brief is missing`)
   if (brief.length > PROMPT_MAX_BYTES) {
     throw new Error(`the brief is over ${PROMPT_MAX_BYTES} bytes`)
   }
   const decoded = new TextDecoder().decode(brief)
-  const text = rules === null ? decoded : rulesThenBrief(rules, decoded)
+  const input = context ? `${context}\n\n${decoded}` : decoded
+  const text = rules === null ? input : rulesThenBrief(rules, input)
   await files.writePrivate(paths.rulesPrompt, agent.stdin ? agent.stdin(text) : text)
   return paths.rulesPrompt
 }
@@ -577,7 +608,8 @@ export async function supervise(
   }
   let prompt: string
   try {
-    prompt = await agentPrompt(deps.files, run, agent, harness, paths)
+    const context = await projectContext(deps, run)
+    prompt = await agentPrompt(deps.files, run, agent, harness, paths, context)
   } catch (error) {
     return await failed(`the prompt could not be written: ${(error as Error).message}`)
   }
@@ -669,6 +701,13 @@ export function childEnv(
     AGENT_RUN_NOTES: notesDir(paths.dir),
     ...agent.signInEnv(signIn),
     ...agent.runEnv?.(paths),
+  }
+  // Only the merge guard uses these names. Project tests must never inherit DB_HOST/DB_PORT.
+  if (run.mode !== RunMode.Read) {
+    for (const name of [`DB_HOST`, `DB_PORT`]) {
+      const value = env.get(name)
+      if (value) child[`ENGINE_${name}`] = value
+    }
   }
   if (agent.provider === Provider.Antigravity) {
     child.PATH = agyPath(child.PATH ?? ``) || `/usr/bin:/bin`

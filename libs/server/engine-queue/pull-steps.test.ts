@@ -118,6 +118,7 @@ async function pass(
     setup(gh, ci, github)
     const log: string[] = []
     const ports: MergeDeps = {
+      manualOnly: () => Promise.resolve(false),
       github,
       oldEngineState: () => Promise.resolve(`inactive\n`),
       deployRefusal: () => Promise.resolve(null),

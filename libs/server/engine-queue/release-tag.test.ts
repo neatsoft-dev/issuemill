@@ -161,6 +161,7 @@ async function rig() {
   const state = {
     log: [] as string[],
     saved: {} as Record<string, string>,
+    manualOnly: false,
     inStage: true,
     lost: ``,
     /** A git subcommand that fails, as a network or disk fault would. */
@@ -199,6 +200,7 @@ async function rig() {
   const ports: TagPorts = {
     scratch: { run, files: runtimeScratchFiles, home },
     github: ghCli(gh.exec),
+    manualOnly: (project) => Promise.resolve(project === `preact-components` && state.manualOnly),
     queued: () => Promise.resolve(queued),
     fetch: () => Promise.resolve(Response.json({ latest: state.latest })),
     saves: {
@@ -627,6 +629,18 @@ Deno.test(`a bump PR with no checks merges when its project allows merging witho
     r.gh.squashes.set(PR, r.squash)
     await r.merge({ checks: { required: [], withoutCi: true, merging: true } })
     expect(r.merges().length).toBe(1)
+  }))
+
+Deno.test(`a queued bump rechecks manual-only, waits without retries and adopts a human merge`, () =>
+  withRig(async (r) => {
+    r.gh.bumpViews.set(PR, view())
+    r.state.manualOnly = true
+    expect(await r.merge()).toEqual([`${NAME}: ${PR} held: manual merge only`])
+    expect(r.state.saved).toEqual({})
+    expect(r.merges()).toEqual([])
+    r.gh.bumpViews.set(PR, view({ state: `MERGED`, mergeCommit: { oid: r.squash } }))
+    await r.merge({ checks: { ...MERGING, manualOnly: true } })
+    expect(r.state.saved).toEqual({ merged: r.squash })
   }))
 
 Deno.test(`a green bump PR of a project whose merging on green is off is held for the person, unmerged and never failed`, () =>

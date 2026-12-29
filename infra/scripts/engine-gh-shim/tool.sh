@@ -1,4 +1,9 @@
 #!/bin/sh
+if [ "${0##*/}" = deno ]; then
+  printf '%s\n' "$PWD" "$@" "$ENGINE_RUN_ID" "$DB_HOST" "$DB_PORT" "${DB_PASS-unset}" > "${0%/*}/../seen/check"
+  [ "$ENGINE_RUN_ID" = automated ] && exit 0
+  exit 1
+fi
 { /usr/bin/env; printf '%s\n' "$@"; } >> ../seen/others
 if [ "${0##*/}" = "$FAIL_ONCE" ]; then
   # On a retry, run the normal tool so even a recursive shim finishes.

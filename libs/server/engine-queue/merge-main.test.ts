@@ -577,6 +577,7 @@ Deno.test(`#1460: a conflicting squash includes the PR's line and changes the ne
       stopped: null,
     }], {
       github: ghCli(gh.exec),
+      manualOnly: () => Promise.resolve(false),
       oldEngineState: () => Promise.resolve(`inactive\n`),
       deployRefusal: () => Promise.resolve(null),
       ci: fakeCi(),

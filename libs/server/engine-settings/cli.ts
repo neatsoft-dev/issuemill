@@ -5,7 +5,7 @@
  * - `set <name> <value> [--project <name or repo>] [--group <name>] [--account <name>]
  *   [--until <time>]` changes one setting through its setter in this folder, as the owner, with the
  *   value it has just read as `expected` (`live`, `review`, `checks`, `merge-without-ci`,
- *   `merge-on-green`, `merge-all` and `command` take none). `--until` ends a `pause` or an
+ *   `merge-on-green`, `merge-all`, `manual-only` and `command` take none). `--until` ends a `pause` or an
  *   `account-pause`;
  * - `group create <name>` makes a group the owner owns, and `group move-account <account> <group>`
  *   moves an account with every project on it into a group.
@@ -389,8 +389,8 @@ function priority(perProject: boolean, change: (input: SetInput) => Priorities):
   }
 }
 
-// Keep the trial local to the operator CLI. The API still rejects the extra field.
-const CLI_CHECKS = ProjectChecksBody.merge({ "mergeAll?": `boolean` })
+// Only the operator CLI may set these switches.
+const CLI_CHECKS = ProjectChecksBody.merge({ "mergeAll?": `boolean`, "manualOnly?": `boolean` })
 
 /**
  * One field of a project's check rule, `parse`d from the value: the rule read with the new field
@@ -512,6 +512,7 @@ export const SETTINGS: Record<string, Setting> = {
   "merge-without-ci": projectChecks(`withoutCi`, onOff),
   "merge-on-green": projectChecks(`merging`, onOff),
   "merge-all": projectChecks(`mergeAll`, onOff),
+  "manual-only": projectChecks(`manualOnly`, onOff),
   stop: {
     perProject: true,
     async set({ store, state, value, project, actor }) {

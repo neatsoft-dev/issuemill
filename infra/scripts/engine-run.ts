@@ -54,7 +54,7 @@ import {
   type RunFilesPort,
   systemdRunner,
 } from "../../libs/server/engine-runs/+lib.ts"
-import { install } from "../../libs/server/engine-settings/+lib.ts"
+import { install, projectDirections } from "../../libs/server/engine-settings/+lib.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 
 /** The checkout this script runs from. */
@@ -398,6 +398,16 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     runsDir: dir,
     self: [Deno.execPath(), `run`, `--env-file=${unitEnv.ENGINE_ENV_FILE}`, ...PERMISSIONS, SELF],
     engineEnv: unitEnv,
+    projectDirections: (repo) => {
+      const { memoryDir } = install()
+      if (!env.get(`ENGINE_MEMORY_DIR`) && !statSync(memoryDir, { throwIfNoEntry: false })) {
+        return Promise.resolve(``)
+      }
+      return projectDirections(
+        repo,
+        (args) => exec([`git`, `-C`, memoryDir, ...args], { signal: AbortSignal.timeout(20_000) }),
+      )
+    },
     push,
     // Standard error, so the one JSON line on standard output stays the outcome.
     log: (line) => console.error(line),
