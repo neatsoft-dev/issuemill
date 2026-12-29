@@ -15,9 +15,9 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
 
 ### Scope
 
-- Never run a wave, start implementers for other issues, or touch the
-  owner's freelance repositories or anything outside the issue. An issue whose `Why now` says
-  another issue waits on it is yours to build, in any of the owner's repositories.
+- Work only on your assigned issue, even in freelance projects the owner enabled in Issuemill.
+  Never run a wave or start implementers for other issues. If `Why now` says another issue
+  waits on yours, build yours in any of the owner's repos.
 - Never refuse your issue because an earlier milestone has open issues.
   Apart from a sample wait below, `waiting` needs an open blocker in "Needs first",
   "Blocked by" or GitHub's "blocked by" list. Before ending `waiting`, add any missing
