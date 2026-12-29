@@ -2,7 +2,8 @@
 
 Run python3 -I infra/scripts/scan-inputs.py REPO [--since COMMIT] [--seed SEED].
 The JSON contains the resolved origin/main commit, a corpus mapping paths to blob IDs,
-and sorted changed paths. The first scan marks the entire corpus changed.
+sorted changed paths and since (the --since value or null). The first scan marks the entire
+corpus changed.
 """
 import argparse
 from io import BytesIO
@@ -84,4 +85,5 @@ if __name__ == "__main__":
     except (OSError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     changed = sorted(p for p, blob in corpus.items() if previous.get(p) != blob)
-    print(json.dumps({"commit": commit, "corpus": corpus, "changed": changed}, sort_keys=True))
+    print(json.dumps({"commit": commit, "corpus": corpus, "changed": changed, "since": args.since},
+                     sort_keys=True))

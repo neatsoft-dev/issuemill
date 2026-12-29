@@ -26,17 +26,45 @@ class Mutations(unittest.TestCase):
         self.home = Path.home()
         self.path = os.environ["PATH"]
 
-    def preview(self, *args):
+    def preview(self, *args, stdin=""):
         return subprocess.run(
             [sys.executable, "-I", SCRIPT, self.repo, *args], cwd=self.repo,
             env={"HOME": str(self.home), "PRIVATE": "host", "PATH": self.path},
-            text=True, capture_output=True, timeout=45,
+            text=True, capture_output=True, timeout=45, input=stdin,
         )
 
-    def findings(self, *args):
-        result = self.preview(*args)
+    def findings(self, *args, **kwargs):
+        result = self.preview(*args, **kwargs)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)["survivors"]
+
+    def manifest(self, *args):
+        return subprocess.check_output(
+            [sys.executable, "-I", SCRIPT.with_name("scan-inputs.py"), self.repo, *args], text=True)
+
+    def test_manifest_on_stdin_equals_since_and_seed(self):
+        old = "export default [\n  false,\n]\n"
+        base = commit(self.repo, {"token.ts": old, "token.test.ts": TEST})
+        commit(self.repo, {"token.ts": "export default [\n  false,\n  true,\n]\n",
+                           "billing.ts": SOURCE, "billing.test.ts": TEST})
+        with tempfile.TemporaryDirectory() as temp:
+            seed = Path(temp)
+            fixtures["git"](seed, "init", "-qb", "main")
+            commit(seed, {"billing.ts": SOURCE})
+            args = ("--since", base, "--seed", str(seed))
+            expected = self.findings(*args)
+            self.assertEqual(expected, [{"file": "token.ts", "line": 3}])
+            self.assertEqual(self.findings("--manifest", stdin=self.manifest(*args)), expected)
+
+    def test_manifest_refuses_since_and_seed(self):
+        base = commit(self.repo, {"a.ts": SOURCE})
+        manifest = self.manifest()
+        for args in [("--since", base), ("--since", ""), ("--seed", str(self.repo))]:
+            with self.subTest(args=args):
+                result = self.preview("--manifest", *args, stdin=manifest)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("--manifest excludes --since and --seed", result.stderr)
 
     def test_skip_before_starting_tools(self):
         base = commit(self.repo, {"token.ts": SOURCE, "token.test.ts": TEST,

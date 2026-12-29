@@ -78,6 +78,13 @@ class Inputs(unittest.TestCase):
         tip = commit(self.repo, {"b.tsx": "view", "a.ts": "logic"})
         self.check(tip, ["a.ts", "b.tsx"], ["a.ts", "b.tsx"])
 
+    def test_manifest_records_the_since_argument(self):
+        base = commit(self.repo, {"a.ts": "same"})
+        for args, since in [((), None), (("--since", base), base)]:
+            with self.subTest(since=since):
+                manifest = json.loads(self.scan(*args).stdout)
+                self.assertEqual(manifest.get("since", "absent"), since)
+
     def test_unchanged_sources_stay_in_corpus(self):
         base = commit(self.repo, {"a.ts": "same"})
         tip = commit(self.repo, {"readme.md": "other"})

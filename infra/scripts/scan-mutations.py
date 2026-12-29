@@ -75,9 +75,16 @@ def preview():
     parser.add_argument("repo")
     parser.add_argument("--since")
     parser.add_argument("--seed")
+    parser.add_argument("--manifest", action="store_true",
+                        help="read the scan-inputs.py JSON from stdin")
     args = parser.parse_args()
     inputs = Path(__file__).with_name("scan-inputs.py")
-    manifest = json.loads(subprocess.check_output([sys.executable, "-I", inputs, *sys.argv[1:]]))
+    if not args.manifest:
+        manifest = json.loads(subprocess.check_output([sys.executable, "-I", inputs, *sys.argv[1:]]))
+    elif args.since is None and args.seed is None:
+        manifest = json.load(sys.stdin)
+    else:
+        parser.error("--manifest excludes --since and --seed")
     reader = runpy.run_path(str(inputs))
     git = reader["git"]
     files = {}
@@ -102,9 +109,10 @@ def preview():
         if not unit:
             continue
         ranges = None
-        if args.since:
+        if manifest["since"]:
             diff = git(args.repo, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
-                       "--no-color", "--no-renames", "-U0", args.since, manifest["commit"], "--", name)
+                       "--no-color", "--no-renames", "-U0", manifest["since"], manifest["commit"],
+                       "--", name)
             ranges = [(int(start), int(start) + int(count or 1)) for start, count in
                       re.findall(rb"^@@ -[0-9,]+ \+(\d+)(?:,(\d+))? @@", diff, re.M) if count != b"0"]
             if not ranges:

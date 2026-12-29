@@ -443,6 +443,8 @@ python3 -I infra/scripts/scan-preview.test.py
 
 The first preview treats every input as changed. Pass `--since FULL_COMMIT_ID` to compare
 against an earlier commit, or add `--seed PATH` on a product to exclude unchanged Seed files.
+Both previews also take `--manifest` instead of those two flags: it reads the whole
+`scan-inputs.py` JSON from stdin, so they scan exactly that commit.
 Bubblewrap isolates the scanners from the network, environment and checkout. They receive
 committed sources through a pipe. Dryer compares the full corpus at similarity 0.82 or higher
 (minimum four lines and 20 syntax nodes). Only pairs touching changed files appear. Complexity
@@ -490,8 +492,28 @@ On Linux, overlapping calls for the same ledger return `None` before reading it.
 returns the `scan-inputs.py` manifest. An unchanged commit or empty change list returns `None`.
 Otherwise `scan(manifest)` must return all three lists (`duplicates`, `complexity`, `survivors`).
 The pass saves and returns that report. Errors propagate and leave the last success retryable.
-Pass `dry_run=True` to leave the ledger untouched. No timer or scanner is wired here.
-Run `python3 -I infra/scripts/scan-weekly.test.py` for the offline cases.
+Pass `dry_run=True` to leave the ledger untouched. No timer is wired here.
+
+For the real previews, `inputs_for(repo, seed)` returns the `inputs` callback and
+`scan_for(repo, seconds=600)` returns the `scan` callback. `scan` runs both previews one after the
+other on the same manifest, with `seconds` as each preview's timeout. A failed preview raises an
+error that names it and carries its stderr. The last line is JSON with `incomplete: true` and the
+lists of any preview that did complete.
+
+For a manual dry run, which saves, reviews and files nothing:
+
+```sh
+python3 -I infra/scripts/scan-weekly.py ../seed LEDGER
+```
+
+`LEDGER` is the project's SQLite file and need not exist. Add `--seed PATH` on a product. The
+command prints the report as JSON, or `null` when nothing changed or another pass holds the ledger.
+On failure stdout stays empty, the error goes to stderr and the exit code is nonzero. A first Seed
+scan currently fails in the mutation preview until
+[#3130](https://github.com/spy4x/issuemill/issues/3130).
+
+Run `python3 -I infra/scripts/scan-weekly.test.py` for the offline cases. They need bubblewrap and
+Deno, but not the scanner tools.
 
 ### Review saved findings
 

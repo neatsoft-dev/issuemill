@@ -68,14 +68,22 @@ def preview():
     parser.add_argument("repo")
     parser.add_argument("--since")
     parser.add_argument("--seed")
+    parser.add_argument("--manifest", action="store_true",
+                        help="read the scan-inputs.py JSON from stdin")
     args = parser.parse_args()
     inputs = Path(__file__).with_name("scan-inputs.py")
-    manifest = json.loads(subprocess.check_output([sys.executable, "-I", inputs, *sys.argv[1:]]))
+    if not args.manifest:
+        manifest = json.loads(subprocess.check_output([sys.executable, "-I", inputs, *sys.argv[1:]]))
+    elif args.since is None and args.seed is None:
+        manifest = json.load(sys.stdin)
+    else:
+        parser.error("--manifest excludes --since and --seed")
     if not manifest["changed"]:
         return {"duplicates": [], "complexity": []}
 
     reader = runpy.run_path(str(inputs))
-    previous = reader["sources"](args.repo, args.since) if args.since else {}
+    since = manifest["since"]
+    previous = reader["sources"](args.repo, since) if since else {}
     corpus = manifest["corpus"]
     changed = {p: previous.get(p) for p in manifest["changed"]}
     sources = reader["read_blobs"](args.repo, [*corpus.values(), *filter(None, changed.values())])
