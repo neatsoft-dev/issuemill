@@ -466,6 +466,22 @@ with read access to that snapshot, with 10 seconds per test file and 120 seconds
 for the sandbox. JSON `survivors` lists each missed change by file and line. A failing original
 test reports `Baseline failed`. Missing dependencies, timeouts and runner errors fail the preview.
 
+### Save offline scan results
+
+The previews still run without saving anything. A local Python caller can load
+`infra/scripts/scan-state.py` with `runpy.run_path`. Use `with ledger(path) as db` with a
+separate SQLite `Path` per project outside the checkout. Pass `dry_run=True` to work in memory
+without creating or updating the file.
+
+`snapshot(db)` returns the last successful commit (initially `None`) and pending findings
+keyed by identity. Use that commit as the base for all previews. Once all succeed on the same
+commit, call `record(db, base, manifest, report)` with the scan inputs and combined preview
+dictionaries, even when the lists are empty. On a stale base, read the latest snapshot and rescan.
+Pending values retain the original commit, kind and row until `decide(db, key, decision)` marks
+them `judged` or `dismissed`. A changed file on either side makes a pair eligible again.
+
+Run `python3 -I infra/scripts/scan-state.test.py` without installing the preview tools.
+
 ## The weekly direction review
 
 A systemd user timer runs the weekly direction review every Monday at 06:00
