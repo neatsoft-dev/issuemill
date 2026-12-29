@@ -182,3 +182,48 @@ def review(path, repo, search, run, *, seconds, dry_run=False):
                                   (decision, key)).rowcount:
                     raise ValueError("finding already decided")
             db.execute("UPDATE reviews SET groups = ? WHERE week = ?", (groups, week))
+
+
+def file_issues(path, project, lookup, create, *, dry_run=False):
+    """File reviewed groups through trusted engine callbacks, oldest first."""
+    if dry_run:
+        return
+    with ledger(path) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS filings (
+                      marker TEXT PRIMARY KEY, charged_week TEXT, resolved INTEGER NOT NULL)""")
+        # A completed review is immutable. Its week and array offset identify the
+        # group within this project even when a later week pays for the issue.
+        pending = db.execute("""
+            SELECT 'weekly-scan:' || r.week || ':' || g.key AS identity, g.value
+            FROM reviews r, json_each(r.groups) g
+            LEFT JOIN filings f ON f.marker = identity
+            WHERE f.resolved IS NOT 1
+            ORDER BY r.week, g.key LIMIT 20""").fetchall()
+        for marker, raw in pending:
+            group = json.loads(raw)
+            found = lookup(project, marker, group)
+            if type(found) != bool:
+                raise ValueError("expected a definitive issue lookup")
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                if found:
+                    db.execute("""INSERT INTO filings VALUES (?, NULL, 1)
+                                  ON CONFLICT(marker) DO UPDATE SET resolved = 1""", (marker,))
+                    continue
+                week = datetime.now(timezone.utc).strftime("%G-%V")
+                # Commit the charge before sending. Even a stale negative lookup
+                # cannot supersede a previous or concurrent attempt.
+                if not db.execute("""INSERT OR IGNORE INTO filings
+                                     SELECT ?, ?, 0 WHERE
+                                     (SELECT count(*) FROM filings WHERE charged_week = ?) < 3""",
+                                  (marker, week, week)).rowcount:
+                    continue
+
+            sent = create(project, marker, group, "p4-low")
+            with db:
+                if sent is True:
+                    db.execute("UPDATE filings SET resolved = 1 WHERE marker = ?", (marker,))
+                elif sent is False:
+                    db.execute("DELETE FROM filings WHERE marker = ? AND resolved = 0", (marker,))
+                else:
+                    raise ValueError("unknown issue creation outcome")

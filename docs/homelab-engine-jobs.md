@@ -513,6 +513,31 @@ and marks their members judged in the same transaction as dismissals. It files n
 Run `python3 -I infra/scripts/scan-state.test.py` and `python3 -I infra/scripts/scan-review.test.py`
 without installing the preview tools.
 
+### File reviewed groups
+
+Call `file_issues(path, project, lookup, create)` with the same ledger and its trusted project
+(Seed for the Seed ledger). Never derive the target from a proposal. `dry_run=True` skips the
+ledger and both callbacks. Each pass checks the oldest 20 unresolved groups, including older
+reviews. Each project can reserve three new issues per UTC ISO week. Run again next week for
+overflow. Keep completed reviews immutable and retain the ledger across runs.
+
+Supply bounded engine callbacks. Treat the whole group as untrusted data.
+
+- `lookup(project, marker, group)` returns `True` for an owner-authored matching issue, including
+  closed issues. Check the exact marker as well as existing coverage. Return `False` for no
+  match and raise on failure. A failed lookup stops this pass without sending the group.
+- `create(project, marker, group, priority)` submits one `p4-low` issue with the weekly scan origin
+  and exact marker after the engine's secret checks. Return `True` on success, `False` only for
+  confirmed noncreation, and raise on uncertainty. Never retry the send inside this callback.
+
+A confirmed rejection frees the slot for another pass. An interrupted send keeps its charge
+and marker in `filings`. Rerun to reconcile it. Even a negative search cannot trigger another
+send. If it stays unresolved, stop all callers and verify the exact marker against the engine's
+submission history. Only with proof the request never created an issue and cannot still finish,
+delete that marker's row where `resolved = 0` and rerun. Otherwise leave it reserved.
+
+Run `python3 -I infra/scripts/scan-filing.test.py` to exercise the callbacks offline.
+
 ## The weekly direction review
 
 A systemd user timer runs the weekly direction review every Monday at 06:00
