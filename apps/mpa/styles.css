@@ -34,6 +34,17 @@ html:has([data-pinned-result]) {
   scroll-padding-bottom: 6rem;
 }
 
+/* Defer layout of distant home sections, especially costly for Arabic text. Reserve roughly
+   their average height until first rendered. At lg the cards sit side by side. A fragment
+   needs the real heights above its target so it lands on the right heading. */
+:where(main:not(:has(:target)) #hero) ~ section {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 40rem;
+  @media (width >= 64rem) {
+    contain-intrinsic-block-size: auto 24rem;
+  }
+}
+
 /* A faint 32 px line grid behind the hero, fading out downwards. Decoration only. */
 .site-grid {
   background-image:
