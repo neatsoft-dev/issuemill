@@ -125,6 +125,8 @@ export interface ReviewState {
 }
 
 export interface ProjectScreenProps {
+  /** Whether this person can change project settings and stop runs. */
+  canEdit: boolean
   /** The project's name, as the address has it. */
   project: string
   /** The project's last read, or `null` while none has arrived. Kept while offline. */
@@ -202,7 +204,7 @@ export function ProjectScreen(props: ProjectScreenProps): JSX.Element {
   const running = overview?.running ?? []
   const repo = overview?.repo ? githubHref(`https://github.com/${overview.repo}`) : null
   const menu = [
-    online && running.length > 0
+    props.canEdit && online && running.length > 0
       ? (
         <DropdownItem
           key="stop"
@@ -241,7 +243,7 @@ export function ProjectScreen(props: ProjectScreenProps): JSX.Element {
         : failure !== null
         ? <SectionErrors failure={failure} onRetry={props.onRetry} />
         : <Loading />}
-      {props.stopConfirm && running.length > 0
+      {props.canEdit && props.stopConfirm && running.length > 0
         ? (
           <ConfirmDialog
             title={t.t(`Project.stopTitle`, { name: projectLabel(project) })}
@@ -354,7 +356,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
   useHotkeys([{
     keys: `l`,
     handler: () => stepper.current?.querySelector<HTMLElement>(`[role="spinbutton"]`)?.focus(),
-  }], { enabled: singleKeys })
+  }], { enabled: props.canEdit && singleKeys })
 
   // Answered rows stay listed, after the ones that still wait.
   const waiting = [
@@ -431,9 +433,15 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
           />
         )
         : null}
-      <LeadLimit {...props} overview={overview} stepper={stepper} />
-      <Account {...props} overview={overview} />
-      <Review {...props} overview={overview} />
+      {props.canEdit
+        ? (
+          <>
+            <LeadLimit {...props} overview={overview} stepper={stepper} />
+            <Account {...props} overview={overview} />
+            <Review {...props} overview={overview} />
+          </>
+        )
+        : <SavedSettings overview={overview} />}
       {overview.running.length > 0
         ? (
           <Section
@@ -531,6 +539,62 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
         )
         : null}
     </>
+  )
+}
+
+/** Readers see the last saved values, including any reason the account cannot start runs. */
+function SavedSettings({ overview }: { overview: EngineOverview }): JSX.Element {
+  const t = useAppText()
+  const { leadLimit, account, review } = overview
+  const row = `flex flex-wrap items-center justify-between gap-x-4 gap-y-2 wrap-anywhere`
+  return (
+    <dl class="flex flex-col gap-4">
+      <div class={row} data-e2e="project-lead-limit">
+        <dt class="font-medium">{t.t(`Project.leadLimit`)}</dt>
+        <dd>{leadLimit || t.t(`Project.off`)}</dd>
+      </div>
+      {account && (
+        <div class={row} data-e2e="project-account">
+          <dt class="font-medium">{t.t(`Project.account`)}</dt>
+          {account.name && (
+            <dd>
+              <AccountLabel
+                name={account.name}
+                agent={account.agents?.[account.name]}
+                group={account.group?.name}
+              />
+            </dd>
+          )}
+          {!account.group || !account.name
+            ? (
+              <dd class="text-danger" data-e2e="project-no-group">
+                {account.deletedGroup === null
+                  ? t.t(`Project.noGroupTitle`)
+                  : t.t(`Project.groupDeletedTitle`, { name: isolate(account.deletedGroup) })}
+              </dd>
+            )
+            : !account.signedIn
+            ? (
+              <dd class="text-danger" data-e2e="project-no-sign-in">
+                {t.t(`Project.noSignInTitle`, { name: account.name })}
+              </dd>
+            )
+            : account.problem && (
+              <dd class="text-danger" dir="auto" data-e2e="project-account-problem">
+                {account.problem}
+              </dd>
+            )}
+        </div>
+      )}
+      {typeof review === `boolean` && (
+        <div class={row} data-e2e="project-review">
+          <dt class="font-medium">{t.t(`Project.review`)}</dt>
+          <dd data-e2e="project-review-state">
+            {t.t(review ? `Project.reviewOn` : `Project.reviewOff`)}
+          </dd>
+        </div>
+      )}
+    </dl>
   )
 }
 

@@ -168,6 +168,33 @@ function heldStops() {
 
 const ASKED: StopAllResult = { asked: 1, ended: 0, failed: [] }
 
+for (const role of [UserRole.OPERATOR, UserRole.SUPERVISOR]) {
+  it(`drops project commands and the open confirmation on downgrade to ${UserRole[role]}`, async () => {
+    const admin = sessionState.value
+    try {
+      await show(`alpha`)
+      expect(projectPageActions.value?.stopAll).toBe(true)
+      await openStopAll()
+      expect(confirmButton()).not.toBeNull()
+      await act(() => {
+        sessionState.value = { ...admin, user: { ...admin.user!, role } }
+      })
+      expect(projectPageActions.value).toBeNull()
+      expect(confirmButton()).toBeNull()
+      expect(root.querySelector(`[role="spinbutton"]`)).toBeNull()
+      await show(`beta`)
+      expect(root.querySelector(`[data-e2e="project-title"]`)?.textContent).toBe(`beta`)
+      expect(projectPageActions.value).toBeNull()
+    } finally {
+      await act(() => {
+        sessionState.value = admin
+      })
+    }
+    expect(root.querySelector(`[role="spinbutton"]`)).not.toBeNull()
+    expect(confirmButton()).toBeNull()
+  })
+}
+
 describe(`"Stop all runs" answered after the person moved on`, () => {
   const RESULTS: { name: string; result: StopAllResult }[] = [
     { name: `landed`, result: ASKED },

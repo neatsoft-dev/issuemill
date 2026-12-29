@@ -3,7 +3,7 @@ import { useEffect, useMemo } from "preact/hooks"
 import { Redirect, useLocation } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { projectLabel } from "@domain/engine"
-import { canOpenAdmin } from "@domain/identity"
+import { canOpenAdmin, canSteerEngine } from "@domain/identity"
 import { runPath, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { LEAD_LIMIT_ID, ProjectScreen } from "@ui/project-screen.tsx"
 import { leadLimitNote, stopAllMessage } from "@ui/project-text.ts"
@@ -164,13 +164,15 @@ async function stopAll(project: string): Promise<void> {
 export function ProjectView({ name }: { name: string }) {
   const [, navigate] = useLocation()
   const project = projectParam(name)
-  const operator = canOpenAdmin(sessionState.value.user?.role)
+  const role = sessionState.value.user?.role
+  const operator = canOpenAdmin(role)
+  const canEdit = canSteerEngine(role)
   useEffect(() => operator ? store.open(project) : undefined, [operator, project])
   useEffect(() => network.watch(), [])
-  // One lead limit per open page: a save started here never reports on another project's page.
-  const leadLimit = useMemo(() => createLeadLimit(project), [project])
-  const account = useMemo(() => createProjectAccount(project), [project])
-  const review = useMemo(() => createProjectReview(project), [project])
+  // A late save must not offer Undo after a project or permission change.
+  const leadLimit = useMemo(() => createLeadLimit(project), [project, canEdit])
+  const account = useMemo(() => createProjectAccount(project), [project, canEdit])
+  const review = useMemo(() => createProjectReview(project), [project, canEdit])
   useEffect(() => () => {
     leadLimit.dispose()
     account.dispose()
@@ -186,16 +188,18 @@ export function ProjectView({ name }: { name: string }) {
   const online = network.online.value
   const canStop = online && (overview?.running.length ?? 0) > 0
   useEffect(() => {
+    if (!canEdit) return
     projectPageActions.value = {
       focusLeadLimit,
       openStopAll: () => stopConfirm.value = canStop ? project : null,
       stopAll: canStop,
     }
-  }, [canStop])
-  useEffect(() => () => projectPageActions.value = null, [])
+    return () => projectPageActions.value = null
+  }, [canEdit, canStop, project])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   return (
     <ProjectScreen
+      canEdit={canEdit}
       project={project}
       overview={overview}
       failure={mine ? store.failure.value : null}

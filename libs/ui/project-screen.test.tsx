@@ -205,6 +205,7 @@ async function mount(
         <FormatContext.Provider value={formats}>
           <ProjectScreen
             project="shop"
+            canEdit
             overview={overview()}
             failure={null}
             notFound={false}
@@ -247,15 +248,11 @@ async function click(element: Element | null) {
 
 /** Presses `key` on `target`, or on the page. */
 async function press(key: string, target?: Element | null) {
+  const event = new window.KeyboardEvent(`keydown`, { key, bubbles: true, cancelable: true })
   await act(() => {
-    ;(target ?? document.body).dispatchEvent(
-      new window.KeyboardEvent(`keydown`, {
-        key,
-        bubbles: true,
-        cancelable: true,
-      }) as unknown as Event,
-    )
+    ;(target ?? document.body).dispatchEvent(event as unknown as Event)
   })
+  return event.defaultPrevented
 }
 
 const openMenu = () => click(document.querySelector(`button[aria-label="More actions"]`))
@@ -264,6 +261,58 @@ const openMenu = () => click(document.querySelector(`button[aria-label="More act
 const GROUP = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Personal` }
 
 describe(`A project's header`, () => {
+  it(`shows readers saved settings and GitHub without controls or a stale confirmation`, async () => {
+    const calls = await mount({
+      canEdit: false,
+      stopConfirm: true,
+      leadLimit: { value: 5, message: `Failed` },
+      account: { value: `neatsoft`, message: `Failed` },
+      review: { pending: false, message: `Failed` },
+    })
+    expect(await press(`l`)).toBe(false)
+    expect(spinbutton()).toBeNull()
+    expect(text(`project-lead-limit`)).toBe(`Lead limit3`)
+    expect(text(`project-account`)).toContain(`personal`)
+    expect(text(`project-account`)).toContain(`Personal`)
+    expect(text(`project-account`)).not.toContain(`neatsoft`)
+    expect(text(`project-review`)).toBe(`Daily reviewOff`)
+    expect(document.querySelector(`input, form`)).toBeNull()
+    expect(document.body.textContent).not.toContain(`Failed`)
+    expect(one(`project-stop-confirm`)).toBeNull()
+    await openMenu()
+    expect(one(`project-stop-all`)).toBeNull()
+    await click(one(`project-github`))
+    expect(calls.opened).toEqual([`https://github.com/acme/shop`])
+  })
+
+  it(`shows readers Off offline and omits unavailable settings`, async () => {
+    await mount({
+      canEdit: false,
+      online: false,
+      readAt: NOW,
+      overview: overview({ leadLimit: 0, account: null, review: null }),
+    })
+    expect(text(`project-lead-limit`)).toBe(`Lead limitOff`)
+    expect(one(`project-copy`)).not.toBeNull()
+    expect(one(`project-account`)).toBeNull()
+    expect(one(`project-review`)).toBeNull()
+  })
+
+  it(`shows readers a missing sign-in or account problem without editing advice`, async () => {
+    const account = overview().account!
+    await mount({
+      canEdit: false,
+      overview: overview({ account: { ...account, signedIn: false }, review: true }),
+    })
+    expect(text(`project-no-sign-in`)).toBe(`No sign-in for account personal`)
+    expect(text(`project-review`)).toBe(`Daily reviewOn`)
+    await mount({
+      canEdit: false,
+      overview: overview({ account: { ...account, problem: `Wrong group` } }),
+    })
+    expect(text(`project-account-problem`)).toContain(`Wrong group`)
+  })
+
   it(`titles the page with the project and says how loaded it is and what its sessions cost, with a link back`, async () => {
     await mount()
     expect(text(`project-title`)).toBe(`shop`)
@@ -569,6 +618,15 @@ describe(`The account`, () => {
     expect(text(`project-no-group`)).toBe(
       `This project belongs to no groupNo run of it starts until it has an account. Pick one, then confirm: the project joins that account's group.`,
     )
+  })
+  it(`keeps the group warning without offering readers a new account`, async () => {
+    await mount({ canEdit: false, overview: ungrouped() })
+    expect(text(`project-no-group`)).toBe(`This project belongs to no group`)
+    expect(document.querySelector(`input`)).toBeNull()
+    expect(one(`project-group-apply`)).toBeNull()
+    await mount({ canEdit: false, overview: orphaned() })
+    expect(text(`project-no-group`)).toContain(DELETED)
+    expect(text(`project-account`)).toContain(`old`)
   })
   const chip = (name: string) =>
     document.querySelector<HTMLInputElement>(`[data-e2e="project-group-${name}"]`)
