@@ -148,13 +148,14 @@ async function mount(
   props: Partial<NowScreenProps> = {},
   translator = ENGLISH,
   format = formats,
+  beforePaint?: () => void,
 ): Promise<Calls> {
   const calls: Calls = { navigated: [], opened: [], retried: 0 }
   if (!root) {
     root = document.createElement(`div`)
     document.body.append(root)
   }
-  await act(() =>
+  await act(() => {
     render(
       <I18nContext.Provider value={translator}>
         <FormatContext.Provider value={format}>
@@ -175,7 +176,8 @@ async function mount(
       </I18nContext.Provider>,
       root!,
     )
-  )
+    beforePaint?.()
+  })
   return calls
 }
 
@@ -1140,6 +1142,19 @@ describe(`Now's keys`, () => {
     await press(`j`, `KeyJ`)
     await press(`Enter`, `Enter`)
     expect(calls.navigated).toEqual([`/runs/${RUN_ID}`])
+  })
+
+  it(`highlights the third row when j j j arrives as soon as the rows appear`, async () => {
+    await mount({ overview: null })
+    await mount({ overview: data() }, ENGLISH, formats, () => {
+      expect(all(`now-needs-row`).length).toBeGreaterThan(0)
+      for (const _ of [1, 2, 3]) {
+        window.document.body.dispatchEvent(
+          new window.KeyboardEvent(`keydown`, { key: `j`, code: `KeyJ`, bubbles: true }),
+        )
+      }
+    })
+    expect(highlighted()).toBe(2)
   })
 
   it(`moves with j and k over the running and Needs you rows as one list`, async () => {

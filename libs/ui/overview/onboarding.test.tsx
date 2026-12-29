@@ -30,6 +30,7 @@ const NAMES = [
   "cancelAnimationFrame",
   "HTMLElement",
   "Element",
+  "MutationObserver",
   "innerWidth",
   "innerHeight",
 ] as const
@@ -262,6 +263,18 @@ describe("first-steps card", () => {
 })
 
 describe("first-steps tour", () => {
+  // happy-dom has neither layout nor hit testing. Only this target occupies the box.
+  function showTarget(target: HTMLElement) {
+    const box = new window.DOMRect(0, 0, 48, 48)
+    target.getBoundingClientRect = () => box
+    document.elementsFromPoint = (x, y) =>
+      x >= box.left && x < box.right && y >= box.top && y < box.bottom ? [target] : []
+  }
+
+  afterEach(() => {
+    Reflect.deleteProperty(document, `elementsFromPoint`)
+  })
+
   it("is offered on the card and starts only when asked", async () => {
     const { calls } = await mount()
     control("Take the tour").focus()
@@ -339,9 +352,8 @@ describe("first-steps tour", () => {
     bottom.innerHTML =
       `<button data-e2e="account-menu-button" aria-label="Account: ada@example.com">A</button>`
     window.document.body.appendChild(bottom)
-    // happy-dom lays nothing out; the tour names only a target that has a box.
     const account = bottom.firstElementChild as unknown as HTMLElement
-    account.getBoundingClientRect = () => ({ width: 48, height: 48 }) as DOMRect
+    showTarget(account)
     try {
       await mount({ tourOpen: true, tourIndex: TOUR_STEPS.length - 1 })
       expect(control("Go to Account").textContent).not.toContain("@")
@@ -366,8 +378,7 @@ describe("first-steps tour", () => {
         `<button data-e2e="account-menu-button" aria-label="Account: ada@example.com">A</button></div>`
       window.document.body.appendChild(shell as never)
       const target = shell.querySelector<HTMLElement>(TOUR_STEPS[index].target as string)!
-      // happy-dom lays nothing out; the tour names only a target that has a box.
-      target.getBoundingClientRect = () => ({ width: 48, height: 48 }) as DOMRect
+      showTarget(target)
       let clicks = 0
       target.addEventListener("click", (event) => {
         clicks++
