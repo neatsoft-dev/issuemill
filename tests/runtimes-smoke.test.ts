@@ -58,6 +58,10 @@ exec "$REAL_TAR" "$@"`,
   "install --frozen")
     echo installing
     [ "$COPY_CASE" != broken ] || exit 1
+    if [ "$COPY_CASE" = retry ] && [ ! -e "$FAKE/retried" ]; then
+      touch "$FAKE/retried"
+      exit 1
+    fi
     [ ! -e node_modules/stale ] || echo "partial copy"
     [ -d node_modules ] || exit 0
     [ ! -e node_modules/.deno/.deno.lock.poll ] || echo "copied poll"
@@ -69,20 +73,28 @@ exec "$REAL_TAR" "$@"`,
   *"stack-database.ts create"*) echo template_runtimes_fake ;;
   "task vapid-key:create") echo '{}' >infra/configs/vapid.json ;;
   *"check.ts api"*) echo "check api"; [ "$FAIL_CHECK" != api ] && echo worker >"$FAKE/current" ;;
-  *"check.ts website"*) echo "check website"; [ "$FAIL_CHECK" != website ] ;;
+  *"check.ts website"*)
+    echo "check website"
+    [ "$FAIL_CHECK" != website ] || exit 1
+    if [ "$FAIL_CHECK" = bun-website ] && [ -e "$FAKE/pid-bun-website" ]; then exit 1; fi
+    # The next runtime must write its own logs before curl answers.
+    for name in api worker website; do unlink "$FAKE/printed-$name"; done ;;
 esac`,
   node: `case "$1" in
   */api.js) name=api ;;
   */worker.js) name=worker ;;
   *) name=website ;;
 esac
-echo $$ >"$FAKE/pid-$name"
-for i in $(seq 1 ${LINES}); do echo "$name line $i"; done
+runtime=\${0##*/}
+echo $$ >"$FAKE/pid-$runtime-$name"
+prefix=
+if [ "$runtime" = bun ]; then prefix="bun "; fi
+for i in $(seq 1 ${LINES}); do echo "$prefix$name line $i"; done
+: >"$FAKE/printed-$name"
 if [ $name = worker ] && [ "$SILENT" != worker ] && [ "$EXITS" != worker ]; then
   echo "Worker started"
 fi
-: >"$FAKE/printed-$name"
-[ "$EXITS" = $name ] || exec tail -f /dev/null`,
+[ "$EXITS" = $name ] || exec tail --pid="$PPID" -f /dev/null`,
   openssl: `echo fake`,
   // Answers only once the log is written, so a failed check finds all of it.
   curl: `case "\${!#}" in
@@ -96,17 +108,17 @@ exit 1`,
   // Returns once the awaited process has written its log, and has ended if the case says so, so
   // the script's polling never outruns a fake on a busy machine.
   sleep: `name=$(cat "$FAKE/current" 2>/dev/null || echo api)
-[ "$1" != 10 ] || exit 0
+case "$1" in 10|0.2) exit 0 ;; esac
 for _ in $(seq 1 1000); do
   if [ -e "$FAKE/printed-$name" ]; then
-    [ "$EXITS" = $name ] && kill -0 "$(cat "$FAKE/pid-$name")" 2>/dev/null || exit 0
+    [ "$EXITS" = $name ] && kill -0 "$(cat "$FAKE"/pid-*-"$name")" 2>/dev/null || exit 0
   fi
   "$REAL_SLEEP" 0.01
 done`,
 }
 
 interface Case {
-  copy?: `present` | `vanished` | `missing` | `error` | `churn` | `broken`
+  copy?: `present` | `vanished` | `missing` | `error` | `churn` | `broken` | `retry`
   /** The process that ends after writing its log. */
   exits?: string
   /** The process that stays alive and never gets ready. */
@@ -143,7 +155,7 @@ async function smoke({ exits = ``, silent = ``, failCheck = ``, copy }: Case) {
         RUNTIMES_SMOKE_COPY: copy ? `` : `1`,
         COPY_CASE: copy ?? ``,
         SCRIPT,
-        RUNTIMES: copy === `churn` ? `node bun` : `node`,
+        RUNTIMES: copy === `churn` || copy === `retry` ? `node bun` : `node`,
         API_PORT: `8000`,
         MPA_PORT: `8001`,
         DB_NAME: `postgres`,
@@ -154,19 +166,27 @@ async function smoke({ exits = ``, silent = ``, failCheck = ``, copy }: Case) {
         FAIL_CHECK: failCheck,
       },
     }).output()
-    const alive = await new Deno.Command(`bash`, {
+    const processes = await new Deno.Command(`bash`, {
       args: [
         `-c`,
-        `for f in "$1"/pid-*; do kill -0 "$(cat "$f")" 2>/dev/null && echo "$f"; done; true`,
+        `shopt -s nullglob
+        for f in "$1"/pid-*; do
+          echo "\${f##*/pid-}"
+          if kill -0 "$(cat "$f")" 2>/dev/null; then echo "$f" >&2; fi
+        done`,
         `_`,
         dir,
       ],
     }).output()
     expect(
-      new TextDecoder().decode(alive.stdout),
+      new TextDecoder().decode(processes.stderr),
       `tests/runtimes/smoke.sh left these processes running: stop them in "cleanup".`,
     ).toBe(``)
-    return { code: result.code, lines: new TextDecoder().decode(result.stdout).split(`\n`) }
+    return {
+      code: result.code,
+      lines: new TextDecoder().decode(result.stdout).split(`\n`),
+      started: new TextDecoder().decode(processes.stdout).trim().split(`\n`),
+    }
   } finally {
     await Deno.remove(dir, { recursive: true })
   }
@@ -207,6 +227,32 @@ Deno.test(`runtime copy retries from scratch when links, lock and package vanish
     `== bun`,
     `check api`,
     `check website`,
+  ])
+})
+
+Deno.test(`runtime copy reports Bun's website failure after an install retry`, async () => {
+  const { code, lines, started } = await smoke({ copy: `retry`, failCheck: `bun-website` })
+  expect(lines.filter((line) => /^(installing|== |check )/.test(line))).toEqual([
+    `installing`,
+    `installing`,
+    `== node`,
+    `check api`,
+    `check website`,
+    `== bun`,
+    `check api`,
+    `check website`,
+  ])
+  expect(code).toBe(1)
+  expect(lines.filter((line) => line.startsWith(`bun website line `))).toEqual(
+    Array.from({ length: LINES }, (_, i) => `bun website line ${i + 1}`),
+  )
+  expect(started.sort()).toEqual([
+    `bun-api`,
+    `bun-website`,
+    `bun-worker`,
+    `node-api`,
+    `node-website`,
+    `node-worker`,
   ])
 })
 
