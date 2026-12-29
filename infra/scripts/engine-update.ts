@@ -970,7 +970,7 @@ export async function releaseTarget(
             LAUNCH_MS,
           ),
         )
-        if (run instanceof type.errors || run.commit !== commit) {
+        if (run instanceof type.errors || (hotfix && run.commit !== commit)) {
           throw new Error(`browser run missing or main moved before launch`)
         }
         gate.pending = { number: run.number, event: run.event, ref: run.ref, commit: run.commit }

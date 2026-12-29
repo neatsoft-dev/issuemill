@@ -2048,6 +2048,60 @@ function candidate(result: unknown, started = run) {
   return { ...fake, starts, commits }
 }
 
+Deno.test(`#2966 hourly and daily ticks resume the actual launch after finishing an older run`, async () => {
+  for (const daily of [false, true]) {
+    const launched = { ...run, commit: NEWER }
+    const { deps, clock, fs, starts, ran } = candidate({ ...passed, commit: NEWER }, launched)
+    if (!daily) clock.now -= HOLD_MS
+    const file = `${dirname(UPDATE_HOLD)}/hourly-suite.json`
+    const pending = { ...run, number: 70, commit: MID }
+    await fs.mkdirp(dirname(file))
+    const gate = { hour: -1, last: null, green: null, pending, waiting: null }
+    await fs.writeText(file, JSON.stringify(gate))
+    const fetch = deps.ci.fetch
+    deps.ci.fetch = (url, init) => {
+      if (String(url).endsWith(`/pipelines/70`)) {
+        expect(starts).toEqual([])
+        return Promise.resolve(Response.json({ ...passed, ...pending }))
+      }
+      if (String(url).endsWith(`/pipelines/71`)) {
+        deps.ci.fetch = fetch
+        return Promise.reject(new DOMException(`timeout`, `TimeoutError`))
+      }
+      return fetch(url, init)
+    }
+    expect(await updatePass(deps)).toEqual({ success: false, error: `Woodpecker poll timed out` })
+    expect(JSON.parse((await fs.readText(file))!)).toMatchObject({ last: MID, pending: launched })
+    await updatePass(deps)
+    expect(JSON.parse((await fs.readText(file))!)).toMatchObject({ last: NEWER, pending: null })
+    expect(starts).toEqual([`main`])
+    expect(ran).not.toContain(DEPLOY)
+  }
+})
+
+Deno.test(`#2966 a hotfix rejects a different launch commit before saving it`, async () => {
+  const { deps, fs, ran } = candidate(passed, { ...run, commit: NEWER })
+  expect(await updatePass(deps, true)).toEqual({
+    success: false,
+    error: `browser run missing or main moved before launch`,
+  })
+  const file = `${dirname(UPDATE_HOLD)}/hourly-suite.json`
+  expect(JSON.parse((await fs.readText(file))!).pending).toBeNull()
+  expect(ran).not.toContain(DEPLOY)
+})
+
+Deno.test(`#2966 invalid manual launches fail for both the timer and hotfixes`, async () => {
+  for (const hotfix of [false, true]) {
+    for (const invalid of [{ number: 0 }, { event: `push` }, { ref: `other` }, { commit: `bad` }]) {
+      const { deps } = candidate(passed, { ...run, ...invalid })
+      expect(await updatePass(deps, hotfix)).toEqual({
+        success: false,
+        error: `browser run missing or main moved before launch`,
+      })
+    }
+  }
+})
+
 Deno.test(`#2580 a new tip during the browser run cannot replace the tested commit`, async () => {
   const { deps, commits, ran, starts } = candidate(passed)
   const fetch = deps.ci.fetch
