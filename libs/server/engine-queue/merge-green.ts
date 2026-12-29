@@ -925,6 +925,10 @@ interface MergeSweep extends MergeDeps {
   pushes: Map<string, string | null>
   mainFailures: Map<MainCommit, Set<string>>
   pulls: Map<string, ClosingPull[]>
+  /**
+   * Run up to four batch cleanups across lanes. When full, queue in arrival order behind
+   * still eligible heads skipped earlier. Abort or 40 s stops new starts, not running work.
+   */
   startCleanup(pr: MergeCandidate, checks: Rollup): void
   /** Each repository's PRs, those whose branch update still runs included. */
   lanes: Map<string, MergeCandidate[]>
@@ -949,6 +953,9 @@ const UPDATE_COMMENT = `<!-- agent -->\nThe engine merged `
 
 /** When each branch update off the pass began. */
 const updateBegan = new WeakMap<Promise<void>, number>()
+
+/** Cleanup order per dispatcher, independent of which PRs still need a merge turn. */
+const waitingCleanups = new WeakMap<Map<string, string>, Map<string, string>>()
 
 /** The heads a branch update moved a PR between, and when it pushed. */
 interface PushedUpdate {
@@ -2675,7 +2682,26 @@ export async function mergeGreen(
   // A view read ahead of its PR's turn, there for that turn's first read only.
   const readAhead = new Map<string, Promise<MergeView>>()
   const cleanups = new Set<Promise<void>>()
-  const queued: (() => void)[] = []
+  const waiting = waitingCleanups.get(deferred) ?? new Map<string, string>()
+  waitingCleanups.set(deferred, waiting)
+  for (const [ref, head] of waiting) {
+    if (judged && inScope(ref) && active.get(ref) !== head) waiting.delete(ref)
+  }
+  // Only this pass's inspections can supply work. A remembered head alone cannot cancel CI.
+  const queued = new Map<string, () => Promise<void>>()
+  const fillSlot = () => {
+    if (!queued.size || cleanups.size >= CLEANUP_LANES) return
+    if (ports.signal?.aborted || elapsed() >= ACTION_LIMIT_MS) return
+    const next = waiting.keys().find((ref) => queued.has(ref))
+    if (!next) return
+    const run = queued.get(next)!().finally(() => {
+      cleanups.delete(run)
+      fillSlot()
+    })
+    cleanups.add(run)
+    waiting.delete(next)
+    queued.delete(next)
+  }
   const pace = fullCiPace(ports.ci)
   /** The CI limit's hold, by repository, once it held one of its PRs in this pass. */
   const full = new Map<string, string>()
@@ -2728,16 +2754,9 @@ export async function mergeGreen(
     },
     // Waiting for a cleanup slot here can cost an already inspected PR its merge turn.
     startCleanup(pr, checks) {
-      if (deps.signal?.aborted || elapsed() >= ACTION_LIMIT_MS) return
-      if (cleanups.size >= CLEANUP_LANES) {
-        queued.push(() => deps.startCleanup(pr, checks))
-        return
-      }
-      const run = cleanupPipelines(pr, checks, deps).finally(() => {
-        cleanups.delete(run)
-        queued.shift()?.()
-      })
-      cleanups.add(run)
+      waiting.set(pr.pr, pr.head)
+      queued.set(pr.pr, () => cleanupPipelines(pr, checks, deps))
+      fillSlot()
     },
   }
   const held = new Map<string, { count: number; why: string }>()
@@ -2844,6 +2863,7 @@ export async function mergeGreen(
     for (const pr of open) {
       if (stopped()) return
       const answer = await settleOrLog(pr, deps, [...first, Defer.Fresh])
+      if (!queued.has(pr.pr)) waiting.delete(pr.pr)
       if (answer === Defer.Fresh) fresh.push(pr)
       else {
         deferred.delete(pr.pr)

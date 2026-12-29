@@ -64,9 +64,12 @@ or `refs/pull/<n>/merge` ref. On the current head, cleanup cancels wip-only runs
 duplicate full runs only if the kept run can still replace every full check.
 
 For a head held from the batch the pass does not wait for its cleanup before it inspects the next
-PR. Up to 4 such cleanups run at once over all lanes, each on its own PR's pipelines, and the pass
-waits for all of them before it ends. A cleanup after an individual read finishes before anything
-else happens to that PR.
+PR. Up to 4 such cleanups run at once across all lanes. When all slots are busy, the next free
+slot goes to the oldest waiting cleanup, including those skipped on earlier passes. A PR keeps
+its place only if the same head qualifies again. This order does not affect merge turns.
+On abort or at the 40-second action cutoff, the pass starts no more queued cleanups and waits
+for those already running. A cleanup after an individual read finishes before anything else
+happens to that PR.
 
 The batch can also hold green heads blocked by main and red heads whose failed steps all
 failed on main. The pass reads main’s failed steps once per deciding commit.

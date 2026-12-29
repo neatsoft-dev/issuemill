@@ -8547,10 +8547,11 @@ Deno.test(`#1806 a green PR read ahead is read again right before its merge`, as
 })
 
 /** All concurrent cancellations finish together, four simulated seconds per round. */
-function slowCleanups(started: number[], stop?: AbortController) {
+function slowCleanups(started: number[], stop?: AbortController, deferred?: Map<string, string>) {
   const pending = Array.from({ length: 45 }, (_, i) => i + 10)
   return run(numbered(5, ...pending), (gh, fakes) => {
     batch(gh, [snapshot({}, `SUCCESS`), ...pending.map((number) => snapshot({ number }))])
+    fakes.deferred = deferred
     fakes.signal = stop?.signal
     let elapsed = 0
     fakes.now = () => new Date(ROOM_NOW.getTime() + elapsed)
@@ -8580,20 +8581,53 @@ Deno.test(`#2514 abort leaves queued cleanups unstarted`, async () => {
   expect(started).toHaveLength(4)
 })
 
-Deno.test(`#2514 no cleanup starts at 40 s and remaining heads can run next pass`, async () => {
+Deno.test(`#2520 the five cleanups skipped at 40 s run in the next equally slow pass`, async () => {
+  const deferred = new Map<string, string>()
   const started: number[] = []
-  await slowCleanups(started)
-  expect(started).toHaveLength(40)
-  const pending = Array.from({ length: 45 }, (_, i) => i + 10)
+  await slowCleanups(started, undefined, deferred)
+  expect(started).toEqual(Array.from({ length: 40 }, (_, i) => i + 10))
+  expect(deferred.size).toBe(0)
+  await run([candidate({ pr: NEXT, stopped: `broken CI` })], (_, fakes) => {
+    fakes.only = NEXT.split(`#`)[0]
+    fakes.deferred = deferred
+  })
   const next: number[] = []
-  await run(numbered(...pending), (gh, { ci }) => {
-    batch(gh, pending.map((number) => snapshot({ number })))
-    ci.cancelRedundantPipelines = (_, number) => {
+  const { writes } = await slowCleanups(next, undefined, deferred)
+  expect(next).toHaveLength(40)
+  expect(next.filter((n) => n >= 50)).toEqual([50, 51, 52, 53, 54])
+  expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`#2520 only still eligible unchanged heads go ahead of queued work after a failure`, async () => {
+  const deferred = new Map<string, string>()
+  await slowCleanups([], undefined, deferred)
+  const pending = numbered(10, 11, 12, 13, 14, 50, 51, 52, 55)
+  pending[5].head = OTHER
+  const next: number[] = []
+  const release = Promise.withResolvers<number[]>()
+  await run(pending, (gh, fakes) => {
+    fakes.deferred = deferred
+    const snapshots = pending.map(({ pr, head }) => {
+      const number = Number(pr.split(`#`)[1])
+      const node = snapshot({ number }, number === 51 ? `SUCCESS` : `PENDING`)
+      node.headRefOid = head
+      node.comments.nodes = [passed(head)]
+      node.commits.nodes[0].commit.oid = head
+      return node
+    })
+    batch(gh, snapshots)
+    fakes.ci.cancelRedundantPipelines = (_, number) => {
       next.push(number)
-      return Promise.resolve([])
+      // The fifth cleanup can only start in the slot freed by the failure.
+      if (next.length === 5) release.resolve([])
+      if (number !== 10) return release.promise
+      return new Promise((_, reject) => setTimeout(() => reject(new Error(`offline`)), 0))
     }
   })
-  expect(next).toEqual(pending)
+  expect(next).toEqual([10, 11, 12, 13, 52, 14, 50, 55])
+  const again: number[] = []
+  await slowCleanups(again, undefined, deferred)
+  expect(again).toEqual(Array.from({ length: 40 }, (_, i) => i + 10))
 })
 
 Deno.test(`#1806 a failed read ahead fails only its own PR`, async () => {
