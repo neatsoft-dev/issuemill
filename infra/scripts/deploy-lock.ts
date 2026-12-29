@@ -12,6 +12,8 @@ import { FileLock, LockUnavailableError } from "@spy4x/platform/server/file-lock
 import { shellQuote } from "@spy4x/platform/universal/shell"
 import { log } from "./+lib.ts"
 
+export const LOCAL_WAIT_MS = 10 * 60_000
+
 /** The server and app directory one deploy writes to. */
 export interface DeployTarget {
   server: string
@@ -101,7 +103,7 @@ export async function withServerLock(
 export async function withDeployLock<T>(
   path: string,
   body: () => Promise<T>,
-  { waitMs, intervalMs } = { waitMs: 10 * 60_000, intervalMs: 2_000 },
+  { waitMs, intervalMs } = { waitMs: LOCAL_WAIT_MS, intervalMs: 2_000 },
 ): Promise<T> {
   const lock = new FileLock({ fs: denoFileSystem, path })
   const minutes = waitMs / 60_000

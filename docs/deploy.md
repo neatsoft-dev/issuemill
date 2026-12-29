@@ -228,7 +228,9 @@ deploy account, directory and current deploy script everywhere. The Linux server
 from `util-linux`, access to `/proc` and a writable parent directory. Leave the sibling files
 `<PATH_ON_SERVER>.deploy.lock` and `<PATH_ON_SERVER>.step.lock` in place.
 
-Each lock waits up to 30 minutes. After the local lock, an SSH session holds the server lock
+The local lock waits up to 10 minutes. Overlapping deploys under the same home directory can
+[share the result](deploy-updates.md#what-a-deploy-does). Otherwise an SSH session waits up to
+30 minutes for the server lock and holds it
 from before staging through image cleanup. If the client dies, the session releases its lock
 when it detects the disconnect. A surviving remote command holds the step lock until it exits.
 Check server state before retrying an interrupted deploy. The locks do not undo changes, enforce

@@ -46,7 +46,12 @@ The deploy stops when one of the first two is empty.
 
 - It waits for other deploys to the same directory, including those from CI. Check the
   [server lock requirements](deploy.md) before updating an older server.
-
+- After waiting locally, it checks the checkout and env file again. It returns the exit code
+  of the first matching deploy that finished during the wait, even if another deploy ran
+  afterward. The env files must match byte for byte and the completed deploy must cover this
+  commit or a newer one on `origin/main`. This includes failures.
+  Both deploys must use the same home directory and run without `--force`, `--allow-dirty`
+  or `--allow-missing-migrations`. A later retry checks the server again.
 - It refuses an env file whose `.age` file is newer and holds other values, or cannot be read with
   your key, and names what differs. Run `deno task env:decrypt`, which overwrites the plain files.
 - It refuses an env file that does not set `ENV=prod`. It also refuses one where a secret is empty
@@ -80,8 +85,8 @@ The deploy stops when one of the first two is empty.
 - A changed settings file in `infra/configs/` recreates only the services that mount it, since each
   names the file's hash in a label. The first deploy with these labels recreates all of them once.
 - It starts the product first: the database, Valkey, the migrations, the API, the worker and the
-  SPA (unless `SPA=false`), and the website and admin app when their profiles are on. Everything else, such as
-  monitoring, starts after.
+  SPA (unless `SPA=false`), and the website and admin app when their profiles are on. Everything
+  else, such as monitoring, starts after.
 - When the product does not start and one of its services is not up, it tries again every 10
   seconds for 2 minutes: a service that stops once while starting does not fail the deploy. A
   failed migration is not retried.
@@ -103,16 +108,16 @@ The deploy stops when one of the first two is empty.
   development after `deno task compose up -d`.
 
 When a monitoring container cannot start, the product already runs the new version. The deploy
-still fails, and its last lines name the services that are not up, leaving out those still starting. With
-`podman-compose`, see the [Deploy reference](deploy-reference.md).
+still fails, and its last lines name the services that are not up, leaving out those still starting.
+With `podman-compose`, see the [Deploy reference](deploy-reference.md).
 
 ### When a deploy fails
 
 - **Before "Switching to the new files":** the app's folder is as it was and the old version runs.
   Do not run `deno task compose up` on the server then: the images can already be the new ones, and
   it would start them with the old Compose files. Fix the cause and deploy again.
-- **After the migrations passed:** the old API and worker stay stopped, because the old code must not
-  run on the new database. The app is down until a deploy succeeds.
+- **After the migrations passed:** the old API and worker stay stopped, because the old code must
+  not run on the new database. The app is down until a deploy succeeds.
 - **Killed with SIGKILL, or by a power cut, during the migration:** the old API and worker stay
   stopped too. Deploy again, or start them with `docker start <PROJECT>-api <PROJECT>-worker`.
 - **On a server that runs the engine:** a deploy holds the engine, and the hold stays when the code

@@ -43,6 +43,8 @@ async function taskPermissions(home: string): Promise<string[]> {
 /** A clean git checkout to deploy, fake `ssh` and `rsync` that log their runs, and a home. */
 interface Sandbox {
   server: string
+  resultPath: string
+  sessions: () => Promise<string[]>
   repo: string
   git: (...args: string[]) => Promise<void>
   retarget: (variable: string) => Promise<void>
@@ -79,6 +81,7 @@ async function inSandbox(body: (sandbox: Sandbox) => Promise<void>): Promise<voi
     await Deno.mkdir(home)
     const server = join(dir, "server")
     await Deno.mkdir(server)
+    await Deno.writeTextFile(join(server, "sessions"), "")
     await Deno.mkdir(join(dir, "other"))
     await Deno.writeTextFile(logFile, "")
     await Deno.writeTextFile(join(repo, ".gitignore"), "infra/envs/.env.prod\n")
@@ -117,6 +120,7 @@ case "$TOOL" in
     for cmd do :; done
     case "$cmd" in
       *'flock -w '*)
+        echo "$RUN" >> sessions
         [ -z "$NO_LOCK" ] || exit 127
         if [ -n "$TIMEOUT" ]; then cmd=$(printf %s "$cmd" | sed 's/flock -w 1800/flock -w 0.05/g'); fi
         echo "$$" > holder
@@ -172,6 +176,9 @@ done
     try {
       await body({
         server,
+        resultPath: lockOf(home, "deploy@home.example.net", "~/app") + ".json",
+        sessions: async () =>
+          (await Deno.readTextFile(join(server, "sessions"))).trim().split("\n"),
         repo,
         git,
         retarget: async (variable) => {
@@ -244,39 +251,164 @@ done
 }
 
 /** A deploy that holds the lock: its fake first step runs until the release. */
-async function startHolding(sandbox: Sandbox): Promise<Running> {
-  const first = sandbox.deploy("first", { hold: true })
+async function startHolding(sandbox: Sandbox, options: DeployOptions = {}): Promise<Running> {
+  const first = sandbox.deploy("first", { ...options, hold: true })
   let exited = false
   first.done.then(() => exited = true)
-  await waitFor("its first step", async () => exited || (await sandbox.log()).length > 0)
+  await waitFor(
+    "its first step",
+    async () => exited || (await sandbox.log()).includes("start first rsync"),
+  )
   expect(exited, first.output()).toBe(false)
   return first
 }
 
-/** The first deploy holds the lock in its first step, and the second has printed that it waits. */
-async function startTwo(sandbox: Sandbox): Promise<[Running, Running]> {
-  const first = await startHolding(sandbox)
-  const second = sandbox.deploy("second")
+/** Start a local waiter and observe real contention before releasing the leader. */
+async function queue(sandbox: Sandbox, name: string, args: string[] = []): Promise<Running> {
+  const second = sandbox.deploy(name, { args })
   let exited = false
   second.done.then(() => exited = true)
   await waitFor("the second deploy", () => exited || second.output().includes(WAITING))
   expect(second.output()).toContain(WAITING)
-  expect((await sandbox.log()).filter((line) => line.includes("second"))).toEqual([])
-  return [first, second]
+  expect((await sandbox.log()).filter((line) => line.includes(name))).toEqual([])
+  return second
 }
 
-Deno.test("a second deploy of the same commit waits, then succeeds without a second build", async () => {
+for (
+  const [outcome, env, code] of [
+    ["success", {}, 0],
+    ["step failure", { FAIL: "7" }, 7],
+    ["lost lock", { LOSE: "1" }, 1],
+  ] as const
+) {
+  Deno.test(`queued deploys share one server session on ${outcome}`, async () => {
+    await inSandbox(async (sandbox) => {
+      const first = await startHolding(sandbox, { env })
+      const second = await queue(sandbox, "second")
+      const third = await queue(sandbox, "third")
+      await sandbox.release()
+      expect(await Promise.all([first.done, second.done, third.done])).toEqual([code, code, code])
+      expect(await sandbox.sessions()).toEqual(["first"])
+      const runs = await sandbox.log()
+      expect(runs.every((line) => line.includes(" first "))).toBe(true)
+      if (!code) expect(runs.filter((line) => line === "start first build")).toHaveLength(1)
+      expect(await sandbox.deploy("later").done).toBe(0)
+      expect(await sandbox.sessions()).toEqual(["first", "later"])
+      expect((await sandbox.log()).includes("start later build")).toBe(code !== 0)
+    })
+  })
+}
+
+for (
+  const change of [
+    "env",
+    "commit",
+    "newer main",
+    "--force",
+    "--allow-dirty",
+    "--allow-missing-migrations",
+  ]
+) {
+  Deno.test(`queued deploy checks coverage for ${change}`, async () => {
+    await inSandbox(async (sandbox) => {
+      const { git, repo } = sandbox
+      if (change === "newer main") {
+        await git("commit", "--allow-empty", "-qm", "next")
+        await git("update-ref", "refs/remotes/origin/main", "HEAD")
+      }
+      const first = await startHolding(sandbox)
+      const second = await queue(sandbox, "second", change.startsWith("--") ? [change] : [])
+      if (change === "env") {
+        await Deno.writeTextFile(join(repo, "infra/envs/.env.prod"), "# changed\n", {
+          append: true,
+        })
+      }
+      if (change === "commit") await git("commit", "--allow-empty", "-qm", "next")
+      if (change === "newer main") await git("checkout", "-q", "HEAD^")
+      await sandbox.release()
+      expect([await first.done, await second.done]).toEqual([0, 0])
+      expect(await sandbox.sessions()).toEqual(
+        change === "newer main" ? ["first"] : ["first", "second"],
+      )
+    })
+  })
+}
+
+for (const independent of ["--force", "changed env"]) {
+  Deno.test(`queued deploy keeps the first failure across ${independent}`, async () => {
+    await inSandbox(async (sandbox) => {
+      const file = join(sandbox.repo, "infra/envs/.env.prod")
+      const original = await Deno.readTextFile(file)
+      const first = await startHolding(sandbox, { env: { FAIL: "7" } })
+      const second = await queue(sandbox, "second", independent === "--force" ? ["--force"] : [])
+      const third = await queue(sandbox, "third")
+      // Force the independent waiter to acquire the lock next, regardless of retry timing.
+      third.child.kill("SIGSTOP")
+      try {
+        if (independent === "changed env") await Deno.writeTextFile(file, original + "# changed\n")
+        await sandbox.release()
+        expect([await first.done, await second.done]).toEqual([7, 0])
+        await Deno.writeTextFile(file, original)
+      } finally {
+        third.child.kill("SIGCONT")
+      }
+      expect(await third.done).toBe(7)
+      expect(await sandbox.sessions()).toEqual(["first", "second"])
+    })
+  })
+}
+
+Deno.test("queued deploy history drops expired results on publication", async () => {
   await inSandbox(async (sandbox) => {
-    const [first, second] = await startTwo(sandbox)
+    expect(await sandbox.deploy("first").done).toBe(0)
+    const history = JSON.parse(await Deno.readTextFile(sandbox.resultPath))
+    expect(history).toHaveLength(1)
+    history[0].completedAt = 0
+    await Deno.writeTextFile(sandbox.resultPath, JSON.stringify(history))
+    expect(await sandbox.deploy("later").done).toBe(0)
+    const remaining = JSON.parse(await Deno.readTextFile(sandbox.resultPath))
+    expect(remaining).toHaveLength(1)
+    expect(remaining[0].id).not.toBe(history[0].id)
+  })
+})
+
+Deno.test("queued deploy rejects a changed target", async () => {
+  await inSandbox(async (sandbox) => {
+    const first = await startHolding(sandbox)
+    const second = await queue(sandbox, "second")
+    await sandbox.retarget("PATH_ON_SERVER")
     await sandbox.release()
-    expect([await first.done, await second.done]).toEqual([0, 0])
-    const runs = await sandbox.log()
-    expect(runs.filter((line) => line.endsWith(" build"))).toEqual([
-      "start first build",
-      "end first build",
-    ])
-    expect(runs.every((line) => line.includes(" first "))).toBe(true)
-    expect(second.output()).toContain("already live")
+    expect([await first.done, await second.done]).toEqual([0, 1])
+    expect(second.output()).toContain("The deploy target changed")
+    expect(await sandbox.sessions()).toEqual(["first"])
+  })
+})
+
+Deno.test("queued deploy ignores a partial result left by an interrupted writer", async () => {
+  await inSandbox(async (sandbox) => {
+    const first = await startHolding(sandbox)
+    const second = await queue(sandbox, "second")
+    await Deno.writeTextFile(sandbox.resultPath, '{"code":0')
+    first.child.kill("SIGKILL")
+    await first.child.status
+    await sandbox.release()
+    expect(await second.done).toBe(0)
+    expect(await sandbox.log()).toContain("start second build")
+  })
+})
+
+Deno.test("queued deploy retries after a killed leader despite a previous success", async () => {
+  await inSandbox(async (sandbox) => {
+    expect(await sandbox.deploy("old").done).toBe(0)
+    await Deno.remove(join(sandbox.server, "app.deploy.live"))
+    const first = await startHolding(sandbox)
+    const second = await queue(sandbox, "second")
+    first.child.kill("SIGKILL")
+    await first.child.status
+    await sandbox.release()
+    expect(await second.done).toBe(0)
+    expect(await sandbox.sessions()).toEqual(["old", "first", "second"])
+    expect(await sandbox.log()).toContain("start second build")
   })
 })
 
@@ -453,7 +585,7 @@ for (const variable of ["SSH_TO_SERVER", "PATH_ON_SERVER"]) {
 Deno.test("another app runs independently with a literal shell path", async () => {
   await inSandbox(async (sandbox) => {
     const first = await startHolding(sandbox)
-    const other = sandbox.deploy("other", { remote: true, args: ["infra/envs/.env.other"] })
+    const other = sandbox.deploy("other", { args: ["infra/envs/.env.other"] })
     expect(await other.done, other.output()).toBe(0)
     const lock = join(sandbox.server, "Joe's app; touch unexpected.deploy.lock")
     expect((await Deno.stat(lock)).isFile).toBe(true)
@@ -496,7 +628,8 @@ Deno.test("a killed deploy frees the server after its surviving step ends", asyn
 
 Deno.test("a deploy that waited checks the tree as it is after the wait", async () => {
   await inSandbox(async (sandbox) => {
-    const [first, second] = await startTwo(sandbox)
+    const first = await startHolding(sandbox)
+    const second = await queue(sandbox, "second")
     await sandbox.dirty()
     await sandbox.release()
     expect([await first.done, await second.done]).toEqual([0, 1])

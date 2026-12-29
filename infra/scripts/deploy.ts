@@ -71,11 +71,21 @@
 
 import { basename, normalize } from "@std/path/posix"
 import { encodeHex } from "@std/encoding/hex"
+import { type } from "arktype"
+import { atomicWriteJson, readJsonFile } from "@spy4x/platform/server/atomic-json"
+import { denoFileSystem } from "@spy4x/platform/server/deno-fs"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { error, log, success } from "./+lib.ts"
 import { PRODUCT_SERVICES } from "./compose-checks.ts"
 import { createEnvReader, readEnvVar } from "@spy4x/server/config"
 import { shellQuote } from "@spy4x/platform/universal/shell"
-import { deployLockPath, type DeployTarget, withDeployLock, withServerLock } from "./deploy-lock.ts"
+import {
+  deployLockPath,
+  type DeployTarget,
+  LOCAL_WAIT_MS,
+  withDeployLock,
+  withServerLock,
+} from "./deploy-lock.ts"
 import { refuseOutdatedEnv } from "./env-age.ts"
 import { describeEnvFileError, readEnvFile } from "./env-file.ts"
 import { DATA_DIR, dataDir, OLDER_MAJORS } from "./postgres-data.ts"
@@ -762,6 +772,14 @@ function liveSnapshot(values: Record<string, string>, path: string): string {
   ].join(" && ")
 }
 
+const DeployResults = type({
+  id: "string.uuid",
+  completedAt: "number.integer >= 0",
+  commit: COMMIT,
+  digest: /^[a-f0-9]{64}$/,
+  code: "0 <= number.integer <= 255",
+}).array()
+
 async function main(): Promise<void> {
   let code: number
   try {
@@ -777,11 +795,38 @@ async function main(): Promise<void> {
       }
       return values
     }
+    const resultPath = `${local}.json`
+    const readResults = async () => {
+      const result = await readJsonFile(denoFileSystem, resultPath, { schema: DeployResults })
+      if (result.kind === "missing") return []
+      return result.kind === "ok" ? result.value : undefined
+    }
+    const shareable = !options.allowDirty && !options.allowMissing && !options.force
+    // Exclude every completion already present, even if a later writer prunes some entries.
+    const before = shareable && await readResults()
+    const previous = before && new Set(before.map((result) => result.id))
+    const identify = async (commit?: string) => {
+      if (!shareable || !commit) return
+      const bytes = await Deno.readFile(options.envFilePath)
+      return { commit, digest: encodeHex(await crypto.subtle.digest("SHA-256", bytes)) }
+    }
     code = await withDeployLock(local, async () => {
       // Refuse invalid input before SSH, and recheck after waiting on the server.
-      await prepareDeploy(options, read)
-      return await withServerLock(target, async (guard) => {
+      let build = await identify((await prepareDeploy(options, read)).commit)
+      const results = shareable ? await readResults() ?? [] : []
+      if (build && previous) {
+        for (const result of results) {
+          if (previous.has(result.id) || result.digest !== build.digest) continue
+          if (await covers(result.commit, build.commit)) {
+            log(`Queued deploy of ${result.commit} finished with exit code ${result.code}.`)
+            return result.code
+          }
+        }
+      }
+      const deploy = async (guard: () => string) => {
+        build = undefined
         const { steps, commit, values } = await prepareDeploy(options, read)
+        build = await identify(commit)
         const receipt = shellQuote(`${target.path}.deploy.live`)
         const remote = (script: string) =>
           new Deno.Command("ssh", {
@@ -801,8 +846,8 @@ async function main(): Promise<void> {
             new TextDecoder().decode(probe.stdout),
           )
           if (probe.success && match && await covers(match[1], commit)) {
-            const bytes = await Deno.readFile(options.envFilePath)
-            if (encodeHex(await crypto.subtle.digest("SHA-256", bytes)) === match[2]) {
+            build = await identify(commit)
+            if (build?.digest === match[2]) {
               success(`Commit ${match[1]} is already live with this environment.`)
               return 0
             }
@@ -826,7 +871,28 @@ async function main(): Promise<void> {
           if (!saved.success) log("Could not record this deploy. The next deploy will rebuild.")
         }
         return result
-      })
+      }
+      // Include failures opening or releasing the server session. The CLI maps throws to 1.
+      let exit = 1
+      try {
+        exit = await withServerLock(target, deploy)
+        return exit
+      } finally {
+        if (build) {
+          // An unrelated deploy may acquire the local lock ahead of a compatible waiter.
+          const completedAt = Date.now()
+          await atomicWriteJson(denoFileSystem, {
+            path: resultPath,
+            value: [
+              ...results.filter((result) => result.completedAt >= completedAt - LOCAL_WAIT_MS),
+              { id: uuidV7(), completedAt, ...build, code: exit },
+            ],
+            pid: Deno.pid,
+            sequence: 0,
+            write: { mode: 0o600 },
+          }).catch(() => log("Could not share the deploy result. Waiters will check the server."))
+        }
+      }
     })
   } catch (err) {
     error(err instanceof Error ? err.message : String(err))
