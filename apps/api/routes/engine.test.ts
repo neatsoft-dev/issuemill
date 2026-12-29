@@ -89,7 +89,7 @@ const chat: EngineChat = {
   about: null,
   turns: [],
 }
-const chatList: EngineChatList = { now: NOW.toISOString(), chats: [] }
+const chatList: EngineChatList = { now: NOW.toISOString(), chats: [], hasMore: false }
 
 /** A run row as long as the mirror's usually are: a queue title of 70 characters. */
 const listRow = (i: number): RunListRow => ({

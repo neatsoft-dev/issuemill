@@ -216,6 +216,8 @@ export interface EngineChatList {
   /** The moment the list was read. */
   now: string
   chats: ChatListRow[]
+  /** Another visible chat matches the same run filter. */
+  hasMore: boolean
 }
 
 /** The chats list's query: the run asked about, a UUID of any version. Any other key is refused. */

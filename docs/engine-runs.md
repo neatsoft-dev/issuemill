@@ -931,12 +931,12 @@ below operator gets the engine's 404.
   UUID, no chat, or a chat the reader may not see answers 404 `CHAT_NOT_FOUND`: a chat about no
   run shows to the person who started it only (never once they are deleted), a chat about a run
   to those who may open the run ([Who may open a run](engine-run-page.md#who-may-open-a-run)).
-- `GET /api/engine/chats` answers `{ now, chats }`: the 50 chats asked in last that the reader may
-  see, as above, each `{ id, runId,
+- `GET /api/engine/chats` returns `{ now, chats, hasMore }`. It lists up to 50 visible chats, newest
+  question first, each `{ id, runId,
   context, createdAt, firstQuestion, lastAskedAt, turns, costMicros }`, the first question cut to
-  200
-  characters and the cost the sum of its answering runs' costs (`null` when none has one).
-  `?run=<id>` keeps the chats about that run. A `run` that is no UUID, or any other key, answers
+  200 characters and the cost the sum of its answering runs' costs (`null` when none has one).
+  `?run=<id>` keeps the chats about that run. `hasMore` is true only when another visible chat
+  matches the same query. A `run` that is no UUID, or any other key, answers
   400 `CHATS_QUERY_INVALID`'s message without a read.
 
 The SPA shows them on two pages (`apps/spa/src/views/ChatView.tsx`, the screens in

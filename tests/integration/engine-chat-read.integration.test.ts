@@ -340,9 +340,9 @@ Deno.test(`the chats list is empty without chats`, async () => {
   await withSchema(async (sql, app) => {
     const viewer = await owner(sql)
     expect(await readChats(app, null, NOW, viewer, ADMIN))
-      .toEqual({ now: NOW.toISOString(), chats: [] })
+      .toEqual({ now: NOW.toISOString(), chats: [], hasMore: false })
     expect(await readChats(app, uuidV7(), NOW, viewer, ADMIN))
-      .toEqual({ now: NOW.toISOString(), chats: [] })
+      .toEqual({ now: NOW.toISOString(), chats: [], hasMore: false })
   })
 })
 
@@ -521,6 +521,31 @@ Deno.test(`the chats about a run the viewer does not see list empty`, async () =
     await chat(sql, runs.g2, 1, operator)
     const scope = await readGroupScope(app, operator, UserRole.OPERATOR)
     expect((await readChats(app, runs.g2, NOW, operator, scope)).chats).toEqual([])
+  })
+})
+
+Deno.test(`the chats list flags only older visible chats matching the requested run`, async () => {
+  await withGroups(async ({ sql, app, runs, operator, admin }) => {
+    const scope = await readGroupScope(app, operator, UserRole.OPERATOR)
+    const ids: string[] = []
+    for (let i = CHATS_MAX - 1; i >= 0; i--) ids.push(await chat(sql, runs.g1, i, admin))
+    const other = await chat(sql, runs.none, CHATS_MAX, admin)
+
+    const visible = await readChats(app, null, NOW, operator, scope)
+    expect(visible.chats.map((row) => row.id)).toEqual(ids)
+    expect(visible.hasMore).toBe(false)
+    const adminScope = await readGroupScope(app, admin, UserRole.ADMIN)
+    const filtered = await readChats(app, runs.g1, NOW, admin, adminScope)
+    expect(filtered.chats.map((row) => row.id)).toEqual(ids)
+    expect(filtered.hasMore).toBe(false)
+
+    const all = await readChats(app, null, NOW, admin, adminScope)
+    expect(all.chats.map((row) => row.id)).toEqual([other, ...ids.slice(0, -1)])
+    expect(all.hasMore).toBe(true)
+    const newest = await chat(sql, runs.g1, CHATS_MAX + 1, admin)
+    const expanded = await readChats(app, runs.g1, NOW, operator, scope)
+    expect(expanded.chats.map((row) => row.id)).toEqual([newest, ...ids.slice(0, -1)])
+    expect(expanded.hasMore).toBe(true)
   })
 })
 

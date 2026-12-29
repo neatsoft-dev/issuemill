@@ -267,8 +267,8 @@ export interface EngineRouteDependencies {
  *   `SPEND_RANGE_INVALID` without a read. Other keys are ignored.
  * - `GET /runs/:id` answers the {@link EngineRunPage}. An id that is no UUID answers 404 without a
  *   read, and so does a run the mirror does not hold or the viewer's groups do not see.
- * - `GET /chats?run=<uuid>` answers the {@link EngineChatList}: the 50 chats asked in last, those
- *   about run `run` only when it is given. A `run` that is no UUID, or any other key, is 400
+ * - `GET /chats?run=<uuid>` returns the {@link EngineChatList} with up to 50 visible chats and
+ *   a flag indicating whether more match the optional run filter. An invalid query returns 400
  *   `CHATS_QUERY_INVALID` without a read.
  * - `GET /chats/:id` answers the {@link EngineChat}: its run, its turns and their answers. An id
  *   that is no UUID answers 404 `CHAT_NOT_FOUND` without a read, and so does a chat that does not

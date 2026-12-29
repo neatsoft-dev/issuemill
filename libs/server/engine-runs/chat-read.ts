@@ -202,10 +202,11 @@ export async function readChats(
       ) f ON true
       WHERE (c.run_id = ANY(${seen}::uuid[]) OR (c.run_id IS NULL AND c.user_id = ${viewerId}))
         ${runId === null ? db`` : db`AND c.run_id = ${runId}`}
-      ORDER BY coalesce(s.last, c.created_at) DESC, c.id DESC LIMIT ${CHATS_MAX}`
+      ORDER BY coalesce(s.last, c.created_at) DESC, c.id DESC LIMIT ${CHATS_MAX + 1}`
     return {
       now: now.toISOString(),
-      chats: rows.map((row): ChatListRow => ({
+      hasMore: rows.length > CHATS_MAX,
+      chats: rows.slice(0, CHATS_MAX).map((row): ChatListRow => ({
         id: row.id,
         runId: row.runId,
         context: chatContextName(row.context),

@@ -63,7 +63,7 @@ const B = `01a1cd00-0000-7000-8000-0000000000c2`
 const RUN = `01a1cd00-0000-7000-8000-0000000000a1`
 const chatOf = (id: string) =>
   ({ id, now: `2026-11-29T10:00:00.000Z`, turns: [] }) as unknown as EngineChat
-const LIST = { now: `2026-11-29T10:00:00.000Z`, chats: [] } as EngineChatList
+const LIST: EngineChatList = { now: `2026-11-29T10:00:00.000Z`, chats: [], hasMore: false }
 
 /** A store whose reads and sends wait until the test settles them. */
 function store(device?: LocalReads) {
