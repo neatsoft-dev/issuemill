@@ -949,7 +949,7 @@ Deno.test("the nginx test builds the SPA once", async () => {
   expect(runs(browser, `SPA_SERVER=nginx e2e/spa/run.sh`)).toBe(true)
 })
 
-Deno.test(`only main pushes share the fast reserved slots with urgent PRs (#2570)`, async () => {
+Deno.test(`only main pushes share PR slots, cron needs fast agents (#2570, #2828)`, async () => {
   const source = await read(CI)
   const { matrix } = parse(source) as { matrix?: { include: Record<string, string>[] } }
   // One axis leaves the required GitHub status unsuffixed. Expand before parsing as CI does.
@@ -968,7 +968,8 @@ Deno.test(`only main pushes share the fast reserved slots with urgent PRs (#2570
     expect(labels(event, `now/urgent`)).toEqual({ lane: `now/` })
     expect(labels(event, `fix/routine`)).toEqual({ lane: `fix/` })
   }
-  for (const event of [`tag`, `cron`, `release`, `deployment`, `manual`]) {
+  expect(labels(`cron`)).toEqual({ speed: `fast` })
+  for (const event of [`tag`, `release`, `deployment`, `manual`]) {
     expect(labels(event)).toEqual({})
   }
 })
