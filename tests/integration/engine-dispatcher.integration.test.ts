@@ -6490,7 +6490,7 @@ Deno.test(`a start is not re-checked against an account hold, a group limit or a
 const BATCH_BASE = `b`.repeat(40)
 const BATCH_HEAD = `d`.repeat(40)
 
-Deno.test(`#2583 a formerly held source merges on its own current review and checks`, async () => {
+Deno.test(`#2583 #2772 an upgraded source merges on its checks only after the last hold clears`, async () => {
   const drop = `t_2026_12_28_004621_drop_queue_batches.sql`
   const names = migrationNames()
   const index = names.indexOf(drop)
@@ -6523,13 +6523,30 @@ Deno.test(`#2583 a formerly held source merges on its own current review and che
       state: `open`,
       repository_url: `https://api.github.com/repos/acme/shop`,
     })
+    const combined = `acme/shop#11`
+    const title = `[Batch] Merge reviewed pull requests`
+    fake.search!.push({ number: 11, repository: { nameWithOwner: `acme/shop` }, url: `x` })
+    fake.gateViews.set(combined, { ...fake.gateViews.get(GATE_PR) as object, title })
     const { deps } = starter(sql, () => Promise.resolve())
-    await startingPass(
-      { ...tickDeps(sql, NOW), github: ghCli(fake.exec), mergeLocks: sql },
-      deps,
-      () => {},
-    )
-    expect(fake.calls.filter(isMerge).map((argv) => argv[3])).toEqual([`9`])
+    const holds = [[`manual`, `needs-decision`], [`needs-decision`], [`manual`], []]
+    for (const [index, labels] of holds.entries()) {
+      fake.mergeViews.set(combined, {
+        ...fake.mergeViews.get(GATE_PR) as object,
+        title,
+        headRefName: state.plan.branch,
+        headRefOid: BATCH_HEAD,
+        body: `<!-- agent -->\nIndependent review passed on ${BATCH_BASE}..${BATCH_HEAD}.\n\n` +
+          state.plan.included.map(({ pr, head }) => `- #${pr} at ${head}`).join(`\n`),
+        labels: labels.map((name) => ({ name })),
+      })
+      const now = new Date(NOW.getTime() + index * 600_000)
+      await startingPass(
+        { ...tickDeps(sql, now), github: ghCli(fake.exec), mergeLocks: sql },
+        deps,
+        () => {},
+      )
+      expect(fake.calls.filter(isMerge).map((argv) => argv[3])).toEqual(labels.length ? [] : [`9`])
+    }
   }, names.slice(0, index))
 })
 

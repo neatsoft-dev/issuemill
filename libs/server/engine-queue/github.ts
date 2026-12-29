@@ -209,7 +209,8 @@ export const WaitingPull = type({
 export type WaitingPull = typeof WaitingPull.infer
 
 /** The fields the gate sweep takes of a pull request (`GateView`). */
-export const GATE_PR_FIELDS = `author,headRefOid,comments,closingIssuesReferences,title,url`
+export const GATE_PR_FIELDS =
+  `author,headRefOid,headRefName,comments,closingIssuesReferences,title,url`
 
 /** GitHub search returns at most this many PRs. */
 export const OPEN_PULLS_MAX = 1000
@@ -230,6 +231,7 @@ const ClosingIssues = type({
 /** A pull request as the gate sweep reads it: its author, head, comments and what it closes. */
 export const GateView = type({
   title: `string`,
+  "headRefName?": `string`,
   url: `string`,
   author: Login,
   headRefOid: `string`,
@@ -239,7 +241,7 @@ export const GateView = type({
 export type GateView = typeof GateView.infer
 
 /** The sweep needs complete comments and closing issues, never just the first page. */
-const GATE_FIELDS = `title url author { __typename login } headRefOid
+const GATE_FIELDS = `title url author { __typename login } headRefOid headRefName
   comments(last: 100) {
     nodes { author { __typename login } body createdAt } pageInfo { hasPreviousPage }
   }

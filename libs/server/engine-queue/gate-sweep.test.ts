@@ -52,6 +52,77 @@ function github(views: Record<string, unknown>, refs = Object.keys(views)): Fake
 
 const find = (fake: FakeGh) => findGatePassed(ghCli(fake.exec))
 
+const COMBINED = `acme/rostok#8`
+const SOURCES = `${AGENT}\nIndependent review passed on ${OLD}..${HEAD}.\n\n` +
+  `- #5 at ${OLD}\n- #6 at ${HEAD}\n- #5 at ${OLD}`
+
+/** The combined PR comes last, after both sources and an unrelated PR. */
+function retired(labels: string[], over: Record<string, unknown> = {}) {
+  const pull = {
+    title: `renamed`,
+    headRefName: `batch/${HEAD}`,
+    state: `OPEN`,
+    isDraft: false,
+    mergeable: `MERGEABLE`,
+    mergeStateStatus: `CLEAN`,
+    baseRefName: `main`,
+    isCrossRepository: false,
+    statusCheckRollup: [],
+    body: SOURCES,
+    labels: labels.map((name) => ({ name })),
+    ...over,
+  }
+  const fake = github({
+    [PR]: view(),
+    [`acme/rostok#6`]: view(),
+    [`acme/rostok#7`]: view(),
+    [COMBINED]: view(pull),
+  })
+  fake.mergeViews.set(COMBINED, view(pull))
+  return fake
+}
+
+for (const labels of [[`manual`], [`needs-decision`], [`manual`, `needs-decision`]]) {
+  Deno.test(`#2772 ${labels.join(` and `)} holds only the combined PR's sources across pushes`, async () => {
+    const result = await findGatePassed(ghCli(retired(labels).exec), [], `acme/rostok`)
+    expect(result.lines).toEqual([])
+    expect(result.found.map(({ pr }) => pr)).toEqual([`acme/rostok#7`])
+  })
+}
+
+for (const state of [`CLOSED`, `MERGED`, `OPEN`]) {
+  Deno.test(`#2772 ${state} without an active hold leaves each source independent`, async () => {
+    const fake = retired(state === `OPEN` ? [] : [`manual`], { state })
+    expect((await find(fake)).found.map(({ pr }) => pr)).toEqual([
+      PR,
+      `acme/rostok#6`,
+      `acme/rostok#7`,
+    ])
+  })
+}
+
+Deno.test(`#2772 a missing, unreadable or malformed combined hold defers only that repository`, async () => {
+  for (
+    const over of [{ labels: undefined }, { body: `See #7` }, { body: SOURCES + `\n- #ab` }, null]
+  ) {
+    const fake = retired([`manual`], over ?? {})
+    if (!over) fake.mergeViews.delete(COMBINED)
+    fake.search!.push({ number: 5, repository: { nameWithOwner: `acme/shop` }, url: `x` })
+    fake.gateViews.set(`acme/shop#5`, view())
+    const result = await find(fake)
+    expect(result.found.map(({ pr }) => pr)).toEqual([`acme/shop#5`])
+    expect(result.lines).toHaveLength(1)
+  }
+})
+
+Deno.test(`#2772 an unread gate can hide a hold, so check the PR before merging its siblings`, async () => {
+  const fake = retired([`manual`])
+  fake.gateViews.delete(COMBINED)
+  expect((await find(fake)).found.map(({ pr }) => pr)).toEqual([`acme/rostok#7`])
+  fake.mergeViews.delete(COMBINED)
+  expect((await find(fake)).found).toEqual([])
+})
+
 Deno.test(`reviewed batches stay open but never enter the squash queue`, async () => {
   for (const title of [`[Batch] two fixes`, `[WIP] [Batch] two fixes`]) {
     const result = await find(github({ [PR]: view({ title }) }))
@@ -372,7 +443,9 @@ Deno.test(`a batched gate rejects a bot sharing the owner's login and a partial 
     [`acme/rostok#7`]: view(),
     [`acme/rostok#8`]: view(),
   })
-  fake.failing.add(`acme/rostok#7`)
+  fake.failing.add(`graphql acme/rostok#7`)
+  const ordinary = retired([], { headRefName: `fix/thing` })
+  fake.mergeViews.set(`acme/rostok#7`, ordinary.mergeViews.get(COMBINED))
   const result = await find(fake)
   expect(result.found.map(({ pr }) => pr)).toEqual([`acme/rostok#8`])
   expect(result.lines).toHaveLength(1)

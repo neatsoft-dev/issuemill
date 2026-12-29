@@ -19,7 +19,8 @@ import { type GateView, type GitHub, OPEN_PULLS_MAX } from "./github.ts"
 import type { RunningRun } from "./mirror.ts"
 import { readPassPause } from "./own-settings.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
-import { GATE_PASSED, ISSUE_REF, projectOf, TEXT_MAX, underRepo } from "./refs.ts"
+import { OWNER_LABELS } from "./owner-held.ts"
+import { GATE_PASSED, ISSUE_REF, projectOf, repoOf, TEXT_MAX, underRepo } from "./refs.ts"
 
 /** How often the gate sweep reads GitHub, at most: 10 minutes. */
 export const SWEEP_EVERY_MS = 10 * 60_000
@@ -220,6 +221,8 @@ export async function findGatePassed(
       (names.get(nameWithOwner) ?? nameWithOwner) === only
     )
   } else if (hits.length < OPEN_PULLS_MAX && !out.lines.length) out.open = []
+  // A failed gate read can hide a combined PR. Check it only if its repository has candidates.
+  const inspect = new Map<string, string>()
   let views = new Map<string, GateView | Error | null>()
   for (const [i, hit] of own.entries()) {
     if (i % GATES_PER_QUERY === 0 && own.length > 1) {
@@ -242,7 +245,10 @@ export async function findGatePassed(
       const view = batch === null ? await github.gateView(pr) : batch
       if (!view) throw new Error(`no answer for ${pr}`)
       if (view instanceof Error) throw view
-      if (requiresMergeCommit(view.title)) continue
+      if (requiresMergeCommit(view.title, view.headRefName)) {
+        if (view.author?.login === install().owner) inspect.set(pr, old ?? listedAs)
+        continue
+      }
       const head = view.headRefOid
       const comments = view.comments ?? []
       if (view.author?.login !== install().owner || gatePassedHead(comments) !== head) continue
@@ -260,9 +266,40 @@ export async function findGatePassed(
       }
       out.found.push(old ? { ...hit, listedAs } : hit)
     } catch (error) {
+      inspect.set(pr, old ?? listedAs)
       out.lines.push(`${GATE_SOURCE} could not read ${pr}: ${message(error)}`)
     }
   }
+
+  // A hold follows the source number across pushes. Inspect after the last page, in either order.
+  const eligible = new Set(out.found.map(({ pr }) => repoOf(pr)))
+  const held = new Set<string>()
+  for (const [pr, repo] of inspect) {
+    if (!eligible.has(repo)) continue
+    try {
+      const view = await github.mergeView(pr)
+      if (view.state === `CLOSED` || view.state === `MERGED`) continue
+      if (view.author?.login !== install().owner || view.isCrossRepository) continue
+      if (!requiresMergeCommit(view.title, view.headRefName)) continue
+      if (view.state !== `OPEN` || !view.labels) throw new Error(`missing state or labels`)
+      if (!view.labels.some(({ name }) => OWNER_LABELS.includes(name))) continue
+      const lines = view.body && view.body.length <= TEXT_MAX ? view.body.split(/\r?\n/) : []
+      const [agent, review, blank, ...sources] = lines
+      if (
+        agent !== `<!-- agent -->` || blank !== `` || !sources.length ||
+        !/^Independent review passed on [a-f0-9]{40}\.\.[a-f0-9]{40}\.$/.test(review)
+      ) throw new Error(`missing combined PR sources`)
+      for (const line of sources) {
+        const source = /^- #([1-9]\d*) at [a-f0-9]{40}$/.exec(line)
+        if (!source) throw new Error(`invalid combined PR source`)
+        held.add(`${repo}#${source[1]}`)
+      }
+    } catch (error) {
+      eligible.delete(repo)
+      out.lines.push(`${GATE_SOURCE} held ${repo}: could not check ${pr}: ${message(error)}`)
+    }
+  }
+  out.found = out.found.filter(({ pr }) => eligible.has(repoOf(pr)) && !held.has(pr))
   return out
 }
 

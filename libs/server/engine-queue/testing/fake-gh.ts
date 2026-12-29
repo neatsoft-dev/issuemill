@@ -838,7 +838,9 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
             },
           }
           : fake.prStates.get(ref)
-        if (!pull || fake.failing.has(ref)) errors.push({ path: [alias, `pullRequest`] })
+        if (!pull || fake.failing.has(ref) || fake.failing.has(`graphql ${ref}`)) {
+          errors.push({ path: [alias, `pullRequest`] })
+        }
         data[alias] = { pullRequest: pull ?? null }
       }
       return { ...json({ data, errors }), success: errors.length === 0 }

@@ -1011,6 +1011,20 @@ Deno.test(`#2174 a PR whose head moved with no gate on it requeues the item for 
   expect(lines).toEqual([`landed: ${ISSUE}: ${STUCK}`])
 })
 
+for (const marker of [{ title: `[Batch] fixes` }, { headRefName: `batch/old` }]) {
+  Deno.test(`#2772 a gated combined PR (${Object.values(marker)}) returns its steps to a lead`, async () => {
+    const { row } = await landOpen({
+      gates: { [PR_1]: { ...gateView([passed()]), ...marker } },
+      merges: [{ pr: PR_1, head: HEAD, after: `verify deploy`, release: `minor` }],
+    })
+    expectRequeued(row)
+    expect(row.handoff).toContain(`The earlier run's notes.`)
+    expect(row.handoff).toContain(`verify deploy; cut a minor release`)
+    expect(row.handoff).toContain(`${PR_1}: retired combined PR`)
+    expect(row.handoff).toContain(`do not squash`)
+  })
+}
+
 Deno.test(`a PR with a passed gate on its head stays merging, moved or not`, async () => {
   for (const head of [MOVED, HEAD]) {
     expectMerging(await landOpen({ gates: { [PR_1]: gateView([passed(head)], head) } }))

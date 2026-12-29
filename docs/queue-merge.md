@@ -14,6 +14,13 @@ happens inside the tick's transactions. The tick hands over a PR only when the p
 no running run holds its item, and the pass did not just decide to start a run on that item.
 Only PRs of active projects enter merge review.
 
+A retired combined PR (`[Batch]` title or `batch/` branch) never enters the squash queue.
+While it is open with `manual` or `needs-decision`, the sweep holds the source PRs listed in its
+generated body, even after a push. Clear both labels or close the combined PR to let the sources
+proceed on their own checks. If the sweep cannot verify a possible hold, that repository waits
+for another sweep. A saved merge for the combined PR returns to a lead with its follow-up steps
+when the usual grace period ends and no other PR in the item can still merge.
+
 Each project has its own merge switch (`queue_projects.merge_on_green`), off on a new project, so
 its first green PRs wait for the person to look. While it is off, a green, gate-passed PR that
 would merge stays open, with the line `<repo>#<n> held: merging on green is off for this project`.
