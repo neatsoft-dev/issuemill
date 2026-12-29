@@ -504,13 +504,68 @@ Deno.test(`a live project whose stop is cleared starts again`, async () => {
 const SKIPPED = DecisionKind.Skipped
 const SPLIT = { "acme/seed": 2, "acme/shop": 1 }
 const passes = (sql: postgres.Sql) =>
-  sql`SELECT tick_id, started_at, duration_ms, counts, stop, skip_counts
+  sql`SELECT tick_id, started_at, duration_ms, counts, stop, skip_counts, idle_reason
     FROM tick_passes ORDER BY started_at`
 /** The tick's clock: `NOW` at the pass's start, `ms` later at every read after it. */
 function clock(ms: number): () => Date {
   let reads = 0
   return () => new Date(NOW.getTime() + (reads++ === 0 ? 0 : ms))
 }
+
+Deno.test(`an idle pass keeps the pause without any skips only when live work waits`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownPause(sql)
+    await settledRow(sql, `${SHOP}#1`, {})
+    const cases = [
+      [QueueStatus.Dropped, null],
+      [QueueStatus.Claimed, null],
+      [QueueStatus.Waiting, `paused: owner away`],
+      [QueueStatus.Queued, `paused: owner away`],
+    ] as const
+    for (const [status, expected] of cases) {
+      await sql`UPDATE queue_items SET status = ${status}, run_id = ${uuidV7()},
+        lease_until = ${new Date(NOW.getTime() + 60_000)}`
+      const pass = await tick(deps(sql, github()))
+      expect((await passes(sql)).find((row) => row.tick_id === pass!.tickId)).toMatchObject({
+        skip_counts: {},
+        idle_reason: expected,
+      })
+    }
+  })
+})
+
+Deno.test(`an idle pass uses the first live skip instead of the generic stop`, async () => {
+  await withSchema(async (sql) => {
+    await liveShopAndSeed(sql)
+    await stopShop(sql)
+    await sql`INSERT INTO project_stops (project, reason, updated_by)
+      VALUES ('seed', 'maintenance', 1), ('oko', 'shadow', 1)`
+    const fake = open(open(github(P1(1), P1(2)), SEED, P1(1)), OKO, P1(1))
+    await tick(deps(sql, fake))
+    expect(await passes(sql)).toMatchObject([{
+      stop: `4 queued item(s) skipped, none started`,
+      idle_reason: projectStopped(`broken CI`),
+    }])
+  })
+})
+
+Deno.test(`an idle pass distinguishes newly waiting work without skips from an empty queue`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    const fake = github(P1(1))
+    fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), body: `Needs first: #20` })
+    fake.views.set(`${SHOP}#20`, fake.view(issue(20), SHOP))
+    fake.pullUpdates.set(`${SHOP}#20`, NOW.toISOString())
+    await tick(deps(sql, fake))
+    expect(await passes(sql)).toMatchObject([{
+      stop: `no queued item`,
+      skip_counts: {},
+      idle_reason: `live work is waiting`,
+    }])
+  })
+})
 
 Deno.test(`a live project's skipped items are no rows, though the pass returns them`, async () => {
   await withSchema(async (sql) => {
@@ -550,6 +605,7 @@ Deno.test(`a live item the load hold skips keeps the hold's reason on its row`, 
     await tick(deps(sql, github(P1(1)), BUSY))
     const [row] = await skipReasons(sql)
     expect(row.skip_reason).toContain(`held: ${WHY}`)
+    expect((await passes(sql))[0].idle_reason).toBe(WHY)
   })
 })
 
@@ -603,6 +659,7 @@ Deno.test(`a dry pass leaves the last pass's skip reasons`, async () => {
     const before = await skipReasons(sql)
     expect(before[0].skip_reason).not.toBeNull()
     await dryTick(deps(sql, github(P1(1))))
+    expect(await passes(sql)).toHaveLength(1)
     expect(await skipReasons(sql)).toEqual(before)
   })
 })
@@ -649,9 +706,30 @@ Deno.test(`a pass writes one summary row: its start, duration and every kind it 
         duration_ms: 1_500,
         counts,
         stop: null,
+        idle_reason: null,
         skip_counts: { "shop has 1 of 1 lead runs": 1 },
       },
     ])
+  })
+})
+
+Deno.test(`a start, continuation or plan keeps a stopped pass out of idle passes`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await settledRow(sql, `${SHOP}#1`, {})
+    for (const kind of [DecisionKind.Start, DecisionKind.Continue, DecisionKind.Plan]) {
+      await sql.begin((tx) =>
+        recordPass(tx, {
+          tickId: uuidV7(),
+          startedAt: NOW,
+          endedAt: NOW,
+          decisions: [{ kind, reason: `ready` }],
+          stop: `full`,
+          idleReason: `full`,
+        })
+      )
+    }
+    expect((await passes(sql)).map((row) => row.idle_reason)).toEqual([null, null, null])
   })
 })
 
@@ -670,6 +748,7 @@ Deno.test(`a pass counts repeated and distinct skip reasons but ignores a stop w
           endedAt: NOW,
           decisions,
           stop: decisions === skips ? null : `busy`,
+          idleReason: `busy`,
         })
       )
     }
@@ -750,6 +829,7 @@ Deno.test(`a stopped pass and a held pass keep their reason in their summary row
     expect(await passes(sql)).toMatchObject([{
       counts: { [SKIPPED]: 1, [DecisionKind.Stopped]: 1 },
       stop: `host CPU pressure 50% over 40%`,
+      idle_reason: null,
     }])
   })
 })

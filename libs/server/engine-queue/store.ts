@@ -402,6 +402,8 @@ export interface PassSummary {
   endedAt: Date
   decisions: readonly Pick<Decision, `kind` | `reason`>[]
   stop: string | null
+  /** Why work would wait if no live lead started and live work remains in the saved queue. */
+  idleReason: string
   /** The CI backlog the pass read; absent or `null` when it did not read it or the read failed. */
   ciPending?: number | null
   /** The backlog by repository, from the same read; absent or `null` as above. */
@@ -414,7 +416,8 @@ export interface PassSummary {
  */
 export async function recordPass(
   tx: postgres.TransactionSql,
-  { tickId, startedAt, endedAt, decisions, stop, open, ciPending, ciPendingByRepo }: PassSummary,
+  { tickId, startedAt, endedAt, decisions, stop, idleReason, open, ciPending, ciPendingByRepo }:
+    PassSummary,
 ): Promise<void> {
   const before = new Date(startedAt.getTime() - TICK_KEEP_MS)
   await tx`DELETE FROM tick_decisions WHERE at < ${before}`
@@ -443,12 +446,18 @@ export async function recordPass(
     counts[kind] = (counts[kind] ?? 0) + 1
     if (kind === DecisionKind.Skipped) skipCounts[reason] = (skipCounts[reason] ?? 0) + 1
   }
+  // Use the saved rows, including any that another writer changed during the pass.
+  const productive = counts[DecisionKind.Start] || counts[DecisionKind.Continue] ||
+    counts[DecisionKind.Plan]
   await tx`
     INSERT INTO tick_passes (tick_id, started_at, duration_ms, counts, stop, ci_pending,
-      ci_pending_by_repo, skip_counts)
+      ci_pending_by_repo, skip_counts, idle_reason)
     VALUES (${tickId}, ${startedAt}, ${endedAt.getTime() - startedAt.getTime()}, ${tx.json(counts)},
       ${stop}, ${ciPending ?? null}, ${ciPendingByRepo ? tx.json(ciPendingByRepo) : null},
-      ${tx.json(skipCounts)})`
+      ${tx.json(skipCounts)}, CASE WHEN ${!productive} AND EXISTS (
+        SELECT 1 FROM queue_items JOIN queue_projects USING (project)
+        WHERE NOT shadow AND status IN (${QueueStatus.Queued}, ${QueueStatus.Waiting})
+      ) THEN ${idleReason}::text END)`
 }
 
 /** Records a held pass and deletes the rows older than {@link TICK_KEEP_MS}. */

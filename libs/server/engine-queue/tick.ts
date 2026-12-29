@@ -630,6 +630,7 @@ async function onePass(
     const redFixes = new Set(streaks.flatMap(({ issue }) => issue ? [issue] : []))
     const started: Slot[] = []
     const reason = stopReason(inputs)
+    let genericEnd = false
     const signals = readOnce(deps.signals)
     // A pass the pause or the ceiling stops reads no load: `undefined`, not `null` (not held).
     const hold = reason ? undefined : await heldBy(inputs.loadLimits, signals)
@@ -751,6 +752,7 @@ async function onePass(
         if (!resume || !await continueRuns(true)) {
           const full = resume ? ceilingFull(inputs, started) : null
           const end = full ?? passEnd(counts, held)
+          genericEnd = !full && !held
           if (end) stop(end)
         }
       }
@@ -824,13 +826,19 @@ async function onePass(
       if (held) await recordLoadHold(tx, tickId, held, now)
       // A pass that ended on a full ceiling or with work held has a stopped row with its reason.
       const ended = decisions.find((decision) => decision.kind === DecisionKind.Stopped)
+      const summaryStop = ended?.reason ?? reason ?? (hold ? `held: ${hold.why}` : stopped)
+      const firstSkip = recorded.find((decision) =>
+        decision.kind === DecisionKind.Skipped && decision.project && live.has(decision.project)
+      )
       await recordPass(tx, {
         tickId,
         open: swept.open,
         startedAt: now,
         endedAt: deps.now(),
         decisions,
-        stop: ended?.reason ?? reason ?? (hold ? `held: ${hold.why}` : stopped),
+        stop: summaryStop,
+        idleReason: (genericEnd ? null : summaryStop) ?? firstSkip?.reason ??
+          `live work is waiting`,
         ciPending: backlog?.pending ?? null,
         ciPendingByRepo: backlog?.byRepo ?? null,
       })

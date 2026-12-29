@@ -23,9 +23,15 @@ Each pass also adds one row to `tick_passes`: its `started_at` (before its GitHu
 `tick_decisions` kind: `{"2": 760, "14": 1}`), skipped ones included, and `stop`: the reason of its
 `stopped` row, else its stop or load hold, `NULL` when it ran to the end. `skip_counts` counts
 live and shadow `skipped` decisions by reason, including those with no decision row. It is `{}`
-when nothing was skipped and `NULL` for passes recorded before the breakdown began. `ci_pending` is
-the CI
-backlog the pass read (Woodpecker's pending workflows), a record that decides nothing, and
+when nothing was skipped and `NULL` for passes recorded before the breakdown began.
+
+`idle_reason` explains a pass that left live items queued or waiting without a live start,
+continuation or plan. It keeps the stop or load hold. For a generic ending such as `no queued item`,
+it takes the first recorded live skip in decision order, or `live work is waiting` if none exists.
+Other passes and older rows have `NULL`.
+
+`ci_pending` is the CI backlog the pass read (Woodpecker's pending workflows), a record that
+decides nothing, and
 `ci_pending_by_repo` the split of that same read by repository, `{"owner/repo": n}`, with
 repositories without one omitted. Both are `NULL` when the pass did not read the backlog (a stop, a
 load hold, no Woodpecker) or the read failed, and the split is `NULL` too when the queue answer had
