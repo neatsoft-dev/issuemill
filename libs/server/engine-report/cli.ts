@@ -34,7 +34,7 @@ export interface ReportCliDeps {
   /** The memory checkout's state, or `null` when git could not read it; left out, it is skipped. */
   memory?(): Promise<MemoryState | null>
   /**
-   * Since when and why the engine update deploys nothing (`stoppedDeploys`), or `null`; left
+   * The manual update hold or a long automatic stop (`stoppedDeploys`), or `null`; left
    * out, or when it fails, the report says nothing of it.
    */
   deploys?(): Promise<Digest[`deploys`]>

@@ -44,6 +44,18 @@ Deno.test(`the last load hold reads in the old engine's wording for each signal`
     .toBe(`the last at load 14.2`)
 })
 
+for (
+  const [manual, notice] of [
+    [`rollback\ncheck again`, `Updates paused manually: "rollback check again"`],
+    [``, `Updates paused manually. No reason was given.`],
+    [null, `Could not read the manual update hold. Check whether updates are paused.`],
+  ] as const
+) {
+  Deno.test(`the report opens with one undated line: ${notice}`, () => {
+    expect(digestText({ ...QUIET, deploys: { manual } })).toBe(`${notice}\n${QUIET_TEXT}`)
+  })
+}
+
 Deno.test(`while deploys are stopped the report opens with when and why`, () => {
   const deploys = { since: new Date(Date.UTC(2026, 10, 30, 13, 37)), why: `the checkout is dirty` }
   expect(digestText({ ...QUIET, deploys })).toBe(

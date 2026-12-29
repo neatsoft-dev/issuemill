@@ -11,7 +11,8 @@
  * deadline. A pass that deploys nothing, or fails, records why in the state file; when one reason
  * holds for an hour while main is ahead, or a failing pass, which cannot tell, fails for an hour,
  * the pass pushes, then again once a day while it holds ({@link afterSkip}), and the daily report
- * opens with it ({@link stoppedDeploys}). A deploy failure push that cannot go out is stored as
+ * opens with it unless a manual hold takes priority ({@link stoppedDeploys}).
+ * A deploy failure push that cannot go out is stored as
  * unsent and sent again by each pass that skips the commit for having failed twice. Prints one JSON
  * line and exits with {@link REPORTED_FAILURE} when a command failed; a script that cannot load
  * exits 1, and its unit's OnFailure= handler pushes for it.

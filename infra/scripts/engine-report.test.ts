@@ -4,14 +4,54 @@ import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import type { Exec } from "../../libs/server/engine-queue/+lib.ts"
 import { hostReportDeps, PERMISSIONS } from "./engine-report.ts"
+import { NOTHING_DEPLOYED, SkipReason } from "./engine-update.ts"
+
+const untouched = new Proxy({}, {
+  get: () => {
+    throw new Error(`Postgres was reached`)
+  },
+}) as Parameters<typeof hostReportDeps>[0]
+
+for (
+  const [scenario, reason, manual, automatic] of [
+    [`before the first update`, `rollback`, `rollback`, false],
+    [`with an empty file`, ``, ``, false],
+    [`with only whitespace`, `  \n`, ``, false],
+    [`with an unreadable file`, null, null, false],
+    [`until release restores the automatic warning`, `maintenance`, `maintenance`, true],
+  ] as const
+) {
+  Deno.test(`daily report shows a manual update hold ${scenario}`, async () => {
+    const home = await Deno.makeTempDir({ dir: `tests` })
+    try {
+      const dir = `${home}/.local/state/issuemill`
+      await Deno.mkdir(dir, { recursive: true })
+      const hold = `${dir}/update-held`
+      if (reason === null) await Deno.mkdir(hold)
+      else await Deno.writeTextFile(hold, reason)
+      const held = { reason: SkipReason.Dirty, why: `dirty checkout`, since: 1, pushed: false }
+      if (automatic) {
+        await Deno.writeTextFile(
+          `${dir}/engine-update.json`,
+          JSON.stringify({ ...NOTHING_DEPLOYED, held }),
+        )
+      }
+      const { deploys } = hostReportDeps(untouched, () => {
+        throw new Error(`unexpected command`)
+      }, { get: (name) => name === `HOME` ? home : undefined })
+      const before = await deploys!()
+      await Deno.remove(hold)
+      expect([before, await deploys!()]).toEqual([
+        { manual },
+        automatic ? { since: new Date(1), why: held.why } : null,
+      ])
+    } finally {
+      await Deno.remove(home, { recursive: true })
+    }
+  })
+}
 
 Deno.test(`host report deps wire memory reads to the configured memory directory`, async () => {
-  // Building the deps and reading memory never reaches Postgres.
-  const untouched = new Proxy({}, {
-    get: () => {
-      throw new Error(`Postgres was reached`)
-    },
-  }) as Parameters<typeof hostReportDeps>[0]
   const calls: string[][] = []
   const exec: Exec = (argv) => {
     calls.push([...argv])

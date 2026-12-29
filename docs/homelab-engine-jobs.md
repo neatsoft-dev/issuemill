@@ -783,8 +783,8 @@ daily cap on good-news pushes never holds it. The pass records the push before s
 state file that cannot be written sends none instead of one every pass. A push that fails is sent
 again the next pass, and its `engine-update push` log line carries the error
 `engine:push` answered, or what the task said
-when it gave no answer. From that hour on, the daily report opens
-with `Deploys stopped since <time>:
+when it gave no answer. Unless updates are paused manually, the daily report then
+opens with `Deploys stopped since <time>:
 <reason>`. A successful deploy clears the hold, so a later skip pushes again. Main deployed
 already, or a commit skipped after two failures, clears the hold and never
 pushes. A pass that changes nothing in the

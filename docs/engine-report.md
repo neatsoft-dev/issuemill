@@ -102,7 +102,13 @@ registered projects cannot be read. All the GitHub reads together get 30 seconds
 by then under none of its registered names keeps the registered one. The summary is written from the
 renamed facts; the row's `facts` keep the registered names.
 
-While the engine update has deployed nothing for an hour or more, it opens with that, as `Deploys
+While a [manual update hold](deploy-updates.md#roll-back) is in place, the report opens with
+`Updates paused manually: "Investigating a regression"`, even before the first update check.
+An empty or blank file means no reason was given. If the file cannot be read, the report asks
+you to check whether updates are paused. The summary model never receives the hold reason.
+
+Without a manual hold, if the engine update has deployed nothing for an hour or more, the report
+opens with `Deploys
 stopped since 2026-11-30 13:37 UTC: the checkout is on a detached head, not main`, read from the
 update's state file ([homelab-engine-jobs.md](homelab-engine-jobs.md), "The engine update").
 Each repository whose main has been red for more than 3 hours gets a line next, oldest

@@ -4,6 +4,7 @@ import { renamer } from "@server/engine-queue/+lib.ts"
 import { main, notStored, type ReportCliDeps } from "./cli.ts"
 import type { Digest } from "./digest.ts"
 import type { StoredDigest } from "./store.ts"
+import { summaryInput } from "./summary.ts"
 import { FULL, NOW, QUIET, RUNS } from "./testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "./testing/golden.ts"
 
@@ -261,6 +262,17 @@ Deno.test(`a group reader that fails leaves the report whole, without group sect
     w.deps.groups = fail
     expect(await main([`--since`, `6h`], w.deps)).toEqual({ code: 0, text: FULL_TEXT })
   }
+})
+
+Deno.test(`the stored report includes the manual hold but the summary input omits it`, async () => {
+  const w = world(QUIET)
+  const deploys = { manual: `investigating rollback` }
+  w.deps.deploys = () => Promise.resolve(deploys)
+  const result = await main([`--store`], w.deps)
+  expect(result.text.split(`\n`)[0]).toBe(`Updates paused manually: "investigating rollback"`)
+  expect(w.stored[0].text).toBe(result.text)
+  expect(w.stored[0].facts.deploys).toEqual(deploys)
+  expect(JSON.stringify(summaryInput(w.stored[0].facts))).not.toContain(deploys.manual)
 })
 
 Deno.test(`stopped deploys open the report, and a reader that fails leaves them out`, async () => {

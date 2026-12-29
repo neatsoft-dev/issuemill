@@ -83,7 +83,14 @@ export function hostReportDeps(
     },
     groups: (since, now, done) => readGroupSections(sql, since, now, done),
     deploys: async () => {
-      const state = await readUpdateState(runtimeFileSystem, updatePaths(env).state)
+      const paths = updatePaths(env)
+      try {
+        const manual = await runtimeFileSystem.readText(paths.updateHold)
+        if (manual !== null) return { manual: manual.trim() }
+      } catch {
+        return { manual: null }
+      }
+      const state = await readUpdateState(runtimeFileSystem, paths.state)
       const stopped = stoppedDeploys(state, Date.now())
       return stopped && { since: new Date(stopped.since), why: stopped.why }
     },

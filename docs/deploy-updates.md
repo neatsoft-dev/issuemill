@@ -133,7 +133,9 @@ A deploy never restarts the proxy. To restart the existing container on the serv
 ## Roll back
 
 On a host with [automatic updates](homelab-engine-jobs.md#the-engine-update), first pause them
-as the user who runs the timer. Write a short reason without secrets. If the file already exists,
+as the user who runs the timer. Write a short reason in plain text without secrets.
+The [daily report](engine-report.md#what-the-report-says) includes it in the stored digest and
+the service journal. If the file already exists,
 check with whoever placed the hold before changing or releasing it.
 
 ```sh

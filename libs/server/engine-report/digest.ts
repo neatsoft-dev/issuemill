@@ -152,8 +152,8 @@ export interface Digest {
   parkedAtDeadline: string[]
   /** The memory checkout's state; `null` when git could not read it, missing when not read. */
   memory?: MemoryState | null
-  /** Since when and why the engine update deploys nothing; `null` or missing while it deploys. */
-  deploys?: { since: Date; why: string } | null
+  /** A manual hold (empty reason or null if unreadable) takes priority over a timed stop. */
+  deploys?: { manual: string | null } | { since: Date; why: string } | null
   /**
    * The red mains older than 3 hours, oldest first, each with since when and
    * how its fix stands (`readRedMains`); missing when not read or none.
@@ -627,8 +627,18 @@ function docsTroubleLine({ repo, failed, detail, behindSince }: DocsTrouble): st
   return `Nightly docs check of ${repo}: ${parts.join(`; `)}.`
 }
 
+function deployNotice(stop: NonNullable<Digest[`deploys`]>): string {
+  if (!(`manual` in stop)) return `Deploys stopped since ${minute(stop.since)}: ${stop.why}`
+  if (stop.manual === null) {
+    return `Could not read the manual update hold. Check whether updates are paused.`
+  }
+  return stop.manual
+    ? `Updates paused manually: ${quoted(null, stop.manual)}`
+    : `Updates paused manually. No reason was given.`
+}
+
 /**
- * The report: since when deploys stopped, each main red for long, each day with no retro and each
+ * The report: why deploys stopped, each main red for long, each day with no retro and each
  * project whose nightly docs check failed or is late, when read, then how the lead runs ended, then
  * achievements, spend against the group limits' sum and the goal metric, failures, waiting items
  * with what they wait on, open `p1-tooling` obstacles, how far each app is behind Seed,
@@ -638,7 +648,7 @@ function docsTroubleLine({ repo, failed, detail, behindSince }: DocsTrouble): st
  */
 export function digestText(d: Digest): string {
   return [
-    ...d.deploys ? [`Deploys stopped since ${minute(d.deploys.since)}: ${d.deploys.why}`] : [],
+    ...d.deploys ? [deployNotice(d.deploys)] : [],
     ...(d.redMains ?? []).map((red) => `Main red since ${minute(red.since)}: ${red.line}`),
     ...(d.missedRetros ?? []).map((day) => `No retro ran on ${day}.`),
     ...(d.docsTroubles ?? []).map(docsTroubleLine),
