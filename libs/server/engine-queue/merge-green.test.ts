@@ -3607,6 +3607,34 @@ Deno.test(`#2472 stale red checks cannot replay a running or successful pipeline
   }
 })
 
+Deno.test(`#2297 two failed workflows restart and report one Woodpecker pipeline`, async () => {
+  const { ci, log, leads } = await run([candidate()], (gh, { ci }) => {
+    const names = [`ci`, `ci-browser`]
+    gh.mergeViews.set(
+      PR,
+      redView({
+        statusCheckRollup: names.map((name) => ({
+          ...status(name, `FAILURE`),
+          targetUrl: RED_URL,
+        })),
+      }),
+    )
+    ci.pipelines.set(`3/41`, {
+      status: `failure`,
+      workflows: names.map((name, id) => ({
+        name,
+        state: `failure`,
+        children: [{ name: `test`, state: `failure`, id: id + 7 }],
+      })),
+    })
+    ci.logs.set(`3/41/7`, [`error: ECONNRESET`])
+    ci.logs.set(`3/41/8`, [`error: ECONNRESET`])
+  })
+  expect(ci.restarts).toEqual([`3/41`])
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} restarted 1 pipeline(s) on network at aaaaaaa`])
+})
+
 Deno.test(`a red gate-passed PR with a passing fault is restarted once per head, never twice`, async () => {
   const first = await run([candidate()], redOn([`error: ECONNRESET`]))
   expect(first.ci.restarts).toEqual([`3/41`])

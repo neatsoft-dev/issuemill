@@ -2,6 +2,7 @@ import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { setInstall } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
 import { dirname, join } from "@std/path"
+import { stub } from "@std/testing/mock"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
 import { ghCli } from "./github.ts"
 import { mergeGreen, NO_RULE } from "./merge-green.ts"
@@ -94,12 +95,16 @@ async function rig(initial = `a\n`) {
   await git(main, `branch`, BRANCH, `main`)
   const state = {
     calls: [] as string[][],
+    fail: (_argv: string[]) => false,
     install: (_dir: string, _frozen: boolean): Promise<RunCommandResult> => Promise.resolve(ok()),
     /** Every other `deno` command: a generator. */
     generate: (_dir: string, _argv: string[]): Promise<RunCommandResult> => Promise.resolve(ok()),
   }
   const run: ScratchRun = (argv, options) => {
     state.calls.push(argv)
+    if (state.fail(argv)) {
+      return Promise.resolve({ ...ok(), success: false, code: 1, stderr: BRANCH })
+    }
     // A generator comes behind `timeout`, as a push does.
     const inner = argv[0] === `timeout` ? argv.slice(3) : argv
     if (inner[0] === `deno`) {
@@ -294,6 +299,7 @@ Deno.test(`a pre-push hook that refuses leaves the branch as it was and names th
     const merged = await r.merge(head)
     if (merged.kind !== MainMerged.Stopped) throw new Error(JSON.stringify(merged))
     expect(merged.why).toContain(`pushing the merge failed:`)
+    expect(r.pushes()).toBe(1)
     expect(merged.why).toContain(`check failed`)
     expect(merged.why).not.toContain(BRANCH)
     expect(await r.remote()).toBe(head)
@@ -402,6 +408,45 @@ Deno.test(`a branch that moved past the gate's head is never overwritten`, async
     await r.cleanup()
   }
 })
+
+for (const site of [`initial`, `refresh`] as const) {
+  for (const failures of [0, 1, 3, `abort`] as const) {
+    const outcome = failures === `abort` ? `an abort` : `${failures} failed attempts`
+    Deno.test(`#2297 ${site} fetch respects the retry limit after ${outcome}`, async () => {
+      const r = await rig()
+      try {
+        const head = await r.branch({ "a.txt": `branch\n` })
+        await r.onMain({ "b.txt": `main\n` })
+        let deadline: AbortController
+        using _ = stub(AbortSignal, `timeout`, () => (deadline = new AbortController()).signal)
+        let attempts = 0
+        r.state.fail = (argv) => {
+          if (argv[3] !== `fetch`) return false
+          const initial = argv.some((arg) => arg.includes(`merge-head/`))
+          if (initial !== (site === `initial`)) return false
+          attempts++
+          if (failures === `abort`) {
+            deadline.abort()
+            return true
+          }
+          return attempts <= failures
+        }
+        const merged = await r.merge(head)
+        const pushed = failures === 0 || failures === 1
+        expect(attempts).toBe(failures === `abort` ? 1 : Math.min(3, failures + 1))
+        expect(merged.kind).toBe(
+          pushed ? MainMerged.Pushed : site === `initial` ? MainMerged.Stopped : MainMerged.Stale,
+        )
+        expect(r.pushes()).toBe(pushed ? 1 : 0)
+        if (!pushed) expect(await r.remote()).toBe(head)
+        if (merged.kind === MainMerged.Stopped) expect(merged.why).not.toContain(BRANCH)
+        expect(await r.leftovers()).toEqual(CLEAN)
+      } finally {
+        await r.cleanup()
+      }
+    })
+  }
+}
 
 Deno.test(`a failed fetch keeps the head branch's name out of the answer`, async () => {
   const r = await rig()
