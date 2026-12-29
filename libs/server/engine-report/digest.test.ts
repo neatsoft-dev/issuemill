@@ -20,6 +20,16 @@ import { OBSTACLES_MAX } from "./obstacles.ts"
 import { FULL, NOW, QUIET, RUNS } from "./testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "./testing/golden.ts"
 
+Deno.test(`weekly idle hours show short waits under the current repository name`, () => {
+  const facts = {
+    ...QUIET,
+    weeklyIdle: [{ repo: `acme/old`, reason: `Main`, hours: 0.001 }],
+  }
+  const text = digestText(renameDigest(facts, () => `acme/new`))
+  expect(text).toContain(`Merge waits by repository\n- acme/new · Main: <0.01 h`)
+  expect(text).not.toContain(`Start delays`)
+})
+
 Deno.test(`a day with every section gives the old engine's text`, () => {
   expect(digestText(FULL)).toBe(FULL_TEXT)
 })

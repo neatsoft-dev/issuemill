@@ -134,6 +134,8 @@ export interface Digest {
    * (`readMergeWaits`); `null` when they could not be read, missing when not read or none.
    */
   mergeWaits?: MergeWait[] | null
+  /** Elapsed hours by reason over seven days. A null repository marks a start delay. */
+  weeklyIdle?: { repo: string | null; reason: string; hours: number }[]
   todayMicros: number
   /** The sum of the group limits in dollars (`readLimitsSum`). */
   limitsUsd: number
@@ -453,6 +455,24 @@ function bottlenecks(d: Digest): string[] {
   return out
 }
 
+/** Start delays and merge waits can occupy the same time, so never add them together. */
+function weeklyIdle(d: Digest): string[] {
+  if (!d.weeklyIdle?.length) return []
+  const starts: string[] = []
+  const merges: string[] = []
+  for (const { repo, reason, hours } of d.weeklyIdle) {
+    const line = `${reason}: ${hours < 0.01 ? `<0.01` : hours.toFixed(2)} h`
+    if (repo === null) starts.push(`- ${line}`)
+    else merges.push(`- ${repo} · ${line}`)
+  }
+  return [
+    ``,
+    `Idle hours over the past 7 days (waits can overlap)`,
+    ...starts.length ? [`Start delays`, ...starts] : [],
+    ...merges.length ? [`Merge waits by repository`, ...merges] : [],
+  ]
+}
+
 /** A wait as the report prints it: whole minutes under an hour, from there hours. */
 function waited(ms: number): string {
   const minutes = Math.round(ms / 60_000)
@@ -586,6 +606,9 @@ export function renameDigest(d: Digest, rename: Rename): Digest {
       }
       : {},
     ...d.worktrees ? { worktrees: all(d.worktrees) } : {},
+    ...d.weeklyIdle
+      ? { weeklyIdle: d.weeklyIdle.map((row) => ({ ...row, repo: maybe(row.repo) })) }
+      : {},
     ...d.seedLags
       ? { seedLags: d.seedLags.map((lag) => ({ ...lag, repo: rename(lag.repo) })) }
       : {},
@@ -630,6 +653,7 @@ export function digestText(d: Digest): string {
     ...obstacles(d),
     ...seedLags(d),
     ...bottlenecks(d),
+    ...weeklyIdle(d),
     ...mergeWaits(d),
     ...standstills(d),
     ``,

@@ -100,6 +100,8 @@ const LessonRows = type({
 
 const SlowRows = type({ tool: `string`, summary: `string | null`, sec: `number` }).array()
 
+const IdleRows = type({ repo: `string | null`, reason: `string`, hours: `number` }).array()
+
 const LoadRows = type({
   signal: `string`,
   value: `number`,
@@ -406,6 +408,30 @@ export async function readDigest(
                                 AND t.at + ${HOLD_MOMENT_MS} * interval '1 millisecond')
         ) u ORDER BY at, src, n, tick`,
     )
+    // As in tick-outage.ts, a gap over 30 minutes breaks the sequence. Include enough
+    // history to clip a pass spanning the week boundary. Only a later pass closes a wait.
+    const week = new Date(now.getTime() - 7 * 86_400_000)
+    const weeklyIdle = checked(
+      `tick_passes`,
+      IdleRows,
+      await tx`
+        WITH passes AS (
+          SELECT started_at, idle_reason, merge_waits,
+                 lead(started_at) OVER (ORDER BY started_at, tick_id) AS until
+            FROM tick_passes
+           WHERE started_at >= ${week}::timestamptz - interval '30 minutes' AND started_at < ${now}
+        )
+        SELECT repo, reason,
+               sum(extract(epoch FROM until - greatest(started_at, ${week})))::float8 / 3600 AS hours
+          FROM passes
+          CROSS JOIN LATERAL (
+            SELECT NULL::text AS repo, idle_reason AS reason WHERE idle_reason IS NOT NULL
+            UNION ALL
+            SELECT key, value FROM jsonb_each_text(merge_waits)
+          ) waits
+         WHERE until > greatest(started_at, ${week}) AND until - started_at <= interval '30 minutes'
+         GROUP BY repo, reason ORDER BY hours DESC, repo, reason`,
+    )
     const db = tx as unknown as postgres.Sql
     const { rows: asked } = await readWaiting(db)
     // An unanswered request can quote a chat run even after it leaves this report's window.
@@ -468,6 +494,7 @@ export async function readDigest(
       // The pause a pass obeys: the own one with a live project, else the mirrored one.
       paused: await readPassPause(db),
       loadHolds,
+      ...weeklyIdle.length ? { weeklyIdle } : {},
       followUps: followUps.map((row) => ({
         cause: row.cause,
         costMicros: row.cost_micros,

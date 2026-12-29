@@ -46,6 +46,40 @@ const at = (iso: string) => new Date(`2026-11-${iso}:00.000Z`)
 
 const { withSchema } = migratedSchema({ max: 2 })
 
+Deno.test(`weekly idle hours count only observed intervals and keep concurrent waits separate`, async () => {
+  await withSchema(async (sql) => {
+    const report = async () => digestText({ ...await readDigest(sql, SINCE, NOW), obstacles: [] })
+    expect(await report()).not.toContain(`Idle hours`)
+    const edge = NOW.getTime() - 7 * 86_400_000
+    const both = { "acme/api": `Main`, "acme/web": `Main` }
+    const pass = (minutes: number, reason: string | null, waits: typeof both | null = null) =>
+      sql`INSERT INTO tick_passes (tick_id, started_at, duration_ms, counts, idle_reason, merge_waits)
+          VALUES (${uuidV7()}, ${new Date(edge + minutes * 60_000)}, 1, '{}', ${reason},
+                  ${waits && sql.json(waits)})`
+    await pass(-18, `old`)
+    await pass(-6, `load`, both)
+    await pass(6, `duplicate`)
+    await pass(6, `capacity`, both)
+    await pass(24, null)
+    await pass(42, `load`)
+    await pass(48, `outage`)
+    const end = 7 * 24 * 60
+    await pass(end - 6, `unconfirmed`)
+    await pass(end, `future`)
+    await pass(end + 6, null)
+    const text = await report()
+    expect(text.split(`Idle hours`)[1]?.split(`\n\n`)[0]).toBe(
+      ` over the past 7 days (waits can overlap)
+Start delays
+- capacity: 0.30 h
+- load: 0.20 h
+Merge waits by repository
+- acme/api · Main: 0.40 h
+- acme/web · Main: 0.40 h`,
+    )
+  })
+})
+
 /** A run's `result` column as the old engine writes it, from the fixture's answer. */
 const resultOf = (run: ReportRun) =>
   run.answer && {
