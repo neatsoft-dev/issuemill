@@ -120,6 +120,7 @@ import {
   notRegistered,
   oldQueueHolds,
   type ParkedEvent,
+  parkHold,
   type QueueItem,
   QueueStatus,
   RELEASING,
@@ -1267,6 +1268,12 @@ async function pass(
     // The old `merging` holds a watch too, until the watch settles; no slot is asked for.
     if (watching.has(item.issue) && wake?.kind !== WakeKind.Watch) {
       decide({ kind: DecisionKind.Skipped, reason: WATCHING, ...of(item) })
+      skipped++
+      continue
+    }
+    const retry = !wake && !direct && parkHold(item, state.now)
+    if (retry) {
+      decide({ kind: DecisionKind.Skipped, reason: retry, ...of(item) })
       skipped++
       continue
     }

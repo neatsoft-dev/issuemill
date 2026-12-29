@@ -25,7 +25,8 @@ import {
   tickCli as main,
   USAGE_MAX_AGE_MS,
 } from "@server/engine-queue/+lib.ts"
-import { failureHold, limitHold } from "@domain/engine"
+import { failureHold, limitHold, RunMode } from "@domain/engine"
+import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { recordPass } from "@server/engine-queue/store.ts"
 import { readPriorities } from "@server/engine-settings/+lib.ts"
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
@@ -1728,6 +1729,75 @@ Deno.test(`a held pass lets an item with a stored handoff through as a finishing
         `${WHY}; new work held, 1 repair or finishing run(s) let through`,
       ],
     ])
+  })
+})
+
+Deno.test(`a repeated park leaves the slot free across passes and resumes at its deadline`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await planned(sql)
+    await settledRow(sql, `${SHOP}#1`, { handoff: `Check later` })
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Claimed}, run_id = ${RUN.id},
+      last_run_status = ${RunStatus.Parked}, lease_until = ${NOW}`
+    const fake = github(P1(1), P1(2))
+    await settleRun(deps(sql, fake), {
+      ...RUN,
+      mode: RunMode.Lead,
+      status: RunStatus.Parked,
+      result: { summary: `Still pending`, handoff: `Check the result again` },
+    })
+    const at = (minutes: number) => tick({ ...deps(sql, fake), now: () => minutesLater(minutes) })
+    for (const minute of [0, 29]) {
+      expect(rowsOf((await at(minute))?.decisions)).toEqual([
+        [
+          DecisionKind.Skipped,
+          `${SHOP}#1`,
+          `parked again without a wake, retry at 2026-11-12T05:30:00.000Z: Still pending`,
+        ],
+        [DecisionKind.WouldStart, `${SHOP}#2`, `next in the queue: p1`],
+      ])
+    }
+    expect((await at(30))?.decisions[0]).toMatchObject({
+      kind: DecisionKind.WouldStart,
+      issue: `${SHOP}#1`,
+      cause: `handoff`,
+    })
+  })
+})
+
+Deno.test(`a dependency replaces a park delay even if no slot opens until the next pass`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await planned(sql)
+    const issue = `${SHOP}#1`
+    await settledRow(sql, issue, { handoff: `Check later` })
+    await sql`UPDATE queue_items SET last_run_status = ${RunStatus.Parked},
+      lease_until = ${minutesLater(30)} WHERE issue = ${issue}`
+    const fake = github(P1(1))
+    const at = (minutes: number) => tick({ ...deps(sql, fake), now: () => minutesLater(minutes) })
+    fake.blockedBy.set(issue, [{
+      number: 4,
+      state: `open`,
+      repository_url: `https://api.github.com/repos/${SHOP}`,
+    }])
+    fake.views.set(`${SHOP}#4`, fake.view(P1(4), SHOP))
+    await at(0)
+    const [row] = await sql`SELECT status FROM queue_items WHERE issue = ${issue}`
+    expect(row.status).toBe(QueueStatus.Waiting)
+    fake.blockedBy.clear()
+    fake.views.set(`${SHOP}#4`, { ...fake.view(P1(4), SHOP), state: `CLOSED` })
+    await run(sql, { issue: `${SHOP}#5` })
+    expect((await at(1))?.decisions[0]).toMatchObject({
+      kind: DecisionKind.Skipped,
+      issue,
+      reason: `shop has 1 of 1 lead runs`,
+    })
+    await sql`UPDATE engine_runs SET status = 'done' WHERE issue = ${`${SHOP}#5`}`
+    expect((await at(2))?.decisions[0]).toMatchObject({
+      kind: DecisionKind.WouldStart,
+      issue,
+      cause: `handoff`,
+    })
   })
 })
 

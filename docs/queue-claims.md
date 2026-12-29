@@ -54,6 +54,7 @@ and a run settled late never reads a run that started after it.
 | `done`, issue open or unreadable, the previous end not `done` | queued   | S                                              | H, S or stored    |
 | `done`, issue open or unreadable, the previous end `done`     | failed attempt | `done twice, issue still open: <S or no answer>` | H, S or stored |
 | `parked`                                         | queued at rank 0      | S                                              | H or stored       |
+| `parked` again with a handoff, no valid merge, watch or issue wait, and no rescue work | queued at rank 0, retry in 30 minutes | S | H or stored |
 | `parked` with no valid `merge`, `watch` or `waits_on`, a worktree unpushed again | failed attempt, at rank 0 while queued | `unpushed commits in <paths>: S` | H or stored |
 | `stopped`, a worktree unpushed again             | failed attempt        | `unpushed commits in <paths>: stopped`         | H or stored       |
 | `blocked`                                        | blocked               | the decision's question, `needs_owner` or S    | H or stored       |

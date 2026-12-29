@@ -1,5 +1,20 @@
 import { expect } from "@std/expect"
-import { waitCycle } from "./queue.ts"
+import { parkHold, waitCycle } from "./queue.ts"
+
+const retryAt = new Date(`2026-11-12T05:30:00.000Z`)
+
+Deno.test(`a parked handoff shows its retry time and summary until the deadline`, () => {
+  const item = { retryAt, reason: `Pending` }
+  expect(parkHold(item, new Date(retryAt.getTime() - 1))).toBe(
+    `parked again without a wake, retry at 2026-11-12T05:30:00.000Z: Pending`,
+  )
+})
+
+Deno.test(`a parked handoff is eligible at and after the deadline`, () => {
+  const item = { retryAt, reason: null }
+  expect(parkHold(item, retryAt)).toBeNull()
+  expect(parkHold(item, new Date(retryAt.getTime() + 1))).toBeNull()
+})
 
 const IM = `spy4x/issuemill`
 const wait = (n: number, ...on: string[]) => ({ issue: `${IM}#${n}`, waitsOn: on })

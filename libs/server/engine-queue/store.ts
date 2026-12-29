@@ -62,6 +62,7 @@ export function queueItem(row: postgres.Row): QueueItem {
     waitingSince: row.waiting_since,
     exclusive: row.exclusive,
     updatedAt: row.updated_at,
+    retryAt: row.status === QueueStatus.Queued ? row.lease_until ?? undefined : undefined,
     handoff: row.handoff,
     attempts: row.attempts,
     merges: row.merges,
@@ -138,11 +139,14 @@ export async function saveUnlessChanged(
 ): Promise<boolean> {
   const claimed = item.status === QueueStatus.Claimed
   const clear = !claimed && (item.status === QueueStatus.Dropped || clearHandoff)
+  const keepRetry = item.status === QueueStatus.Queued && !clearHandoff
   const updated = await tx`
     UPDATE queue_items SET title = ${item.title}, source = ${item.source}, rank = ${item.rank},
       status = CASE WHEN ${claimed}::boolean THEN status ELSE ${item.status}::int2 END,
       reason = ${item.reason}, waits_on = ${item.waitsOn}::text[],
       exclusive = ${item.exclusive},
+      lease_until = CASE WHEN ${claimed}::boolean
+        OR (${keepRetry}::boolean AND status = ${QueueStatus.Queued}::int2) THEN lease_until END,
       handoff = CASE WHEN ${clear}::boolean THEN NULL ELSE handoff END,
       watches = CASE WHEN ${clear}::boolean THEN NULL ELSE watches END, updated_at = ${now}
     WHERE id = ${item.id} AND updated_at IN (${item.updatedAt ?? now}, ${now})`

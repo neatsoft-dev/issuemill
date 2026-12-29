@@ -350,6 +350,45 @@ Deno.test(`a merge entry outside acme, or without a full commit, is dropped`, ()
 const PIPELINE = `https://ci.example.com/repos/7/pipeline/41`
 const WATCH = { pipeline: PIPELINE, after: `deploy` }
 
+Deno.test(`a repeated park with a rewritten handoff and no usable wake retries in 30 minutes`, () => {
+  const item = claimed({ lastRunStatus: RunStatus.Parked })
+  const result = { ...ANSWER, waits_on: [`later`], watch: [{ pipeline: PIPELINE }], merge: [{}] }
+  expect(settle(RunStatus.Parked, result, item)).toMatchObject({
+    status: QueueStatus.Queued,
+    handoff: `H`,
+    reason: `S`,
+    attempts: 0,
+    retryMs: 1_800_000,
+  })
+})
+
+for (
+  const [name, lastRunStatus] of [
+    [`first park`, null],
+    [`park after an interruption`, RunStatus.Stopped],
+  ] as const
+) {
+  Deno.test(`a ${name} leaves its handoff ready immediately`, () => {
+    expect(settle(RunStatus.Parked, ANSWER, claimed({ lastRunStatus }))).not.toHaveProperty(
+      `retryMs`,
+    )
+  })
+}
+
+for (
+  const [name, wake] of [
+    [`issue`, { waits_on: [`#9`] }],
+    [`merge`, { merge: [MERGE] }],
+    [`watch`, { watch: [WATCH] }],
+  ] as const
+) {
+  Deno.test(`a repeated park with a valid ${name} keeps its own wake`, () => {
+    const item = claimed({ lastRunStatus: RunStatus.Parked })
+    const result = { ...ANSWER, ...wake }
+    expect(settle(RunStatus.Parked, result, item)).toEqual(settle(RunStatus.Parked, result))
+  })
+}
+
 Deno.test(`a parked run stores its pipeline watches; another end stores none`, () => {
   expect(settle(RunStatus.Parked, { ...ANSWER, watch: [WATCH] })?.watches).toEqual([WATCH])
   expect(settle(RunStatus.Parked, { ...ANSWER, watch: [] })?.watches).toBeNull()
@@ -680,5 +719,6 @@ for (
 
 Deno.test(`a second park with nothing unpushed now counts no attempt`, () => {
   const row = settlement({ status: RunStatus.Parked, result: ANSWER }, heldBack(), true, RESCUED)
+  expect(row).not.toHaveProperty(`retryMs`)
   expect(row).toMatchObject({ status: QueueStatus.Queued, reason: `S`, attempts: 0 })
 })

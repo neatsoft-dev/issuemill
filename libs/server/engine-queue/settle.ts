@@ -129,6 +129,8 @@ export interface Settlement {
   merges: RunMerge[] | null
   /** The pipelines a parked run waits on, without their pending clock; `null` for none. */
   watches: PipelineWatch[] | null
+  /** Delay before the next handoff when the lead parks again without a wake. */
+  retryMs?: number
 }
 
 /** `text` when it holds something visible, else `null`. */
@@ -269,8 +271,14 @@ export function settlement(
       const watches = parseWatches(run.result?.watch)
       const waitsOn = issueRefs(answer.waits_on, item.issue)
       // Only a park that handed nothing over: a blocked row's merges never land (`landed.ts`).
-      if (unpushedAgain && merges.length === 0 && watches.length === 0 && waitsOn.length === 0) {
-        return { ...failed(unpushedReason(summary), kept, false), rank: 0 }
+      if (merges.length === 0 && watches.length === 0 && waitsOn.length === 0) {
+        if (unpushedAgain) return { ...failed(unpushedReason(summary), kept, false), rank: 0 }
+        if (
+          item.lastRunStatus === RunStatus.Parked && kept && !rescued.lines.length &&
+          !rescued.unpushed.length
+        ) {
+          return row({ rank: 0, retryMs: 30 * 60_000 })
+        }
       }
       return row({
         rank: 0,
@@ -456,7 +464,9 @@ export async function settleRun(
   const row = settlement(run, item, open, rescued, startHeld)
   if (!row) return
   // The pending clock starts at the park: a watch still running 3 hours later stops (`wakes.ts`).
-  const pendingSince = deps.now().toISOString()
+  const settledAt = deps.now()
+  const pendingSince = settledAt.toISOString()
+  const retryAt = row.retryMs ? new Date(settledAt.getTime() + row.retryMs) : null
   const watches = row.watches?.map((watch) => ({ ...watch, pendingSince })) ?? null
   if (row.status === QueueStatus.Waiting) await linkWaits(deps, run.id, item.issue, row.waitsOn)
   const keepsRun = row.status !== QueueStatus.Done
@@ -469,7 +479,7 @@ export async function settleRun(
         watches = ${watches === null ? null : sql.json(watches as never)},
         last_run_status = ${run.status},
         run_id = CASE WHEN ${keepsRun}::boolean THEN run_id END,
-        lease_until = NULL, updated_at = ${deps.now()}
+        lease_until = ${retryAt}, updated_at = ${deps.now()}
       WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
     if (update.count === 1 && run.status === RunStatus.Parked) {
       for (const pipeline of watchesWithoutAfter(run.result?.watch)) {

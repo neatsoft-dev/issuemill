@@ -344,6 +344,11 @@ Any other database error still fails the whole pass, which starts nothing.
    - `skipped`, next, before the load hold, any slot or the ceiling: the tick watches its
      pipeline (the old row's watch in a project in shadow mode, the new row's in a live one) and no
      watch settled in this pass (reason `the tick watches its pipeline until it settles`);
+   - `skipped` before taking a slot when a lead parks twice in a row and leaves a handoff without
+     a valid merge, watch or issue wait and without rescue work. The queued row keeps a retry time
+     in `lease_until`, 30 minutes after settlement. The skip names that time and the summary.
+     A wake or a merge continuation takes precedence. Otherwise the handoff is eligible again
+     at the retry time, even if the lead changed the wording;
    - `skipped`, next, before any slot or the ceiling, in a project in shadow mode
      ([A live project owns its queue](queue-inputs.md#a-live-project-owns-its-queue)):
      its old queue row is `done`, `blocked` or

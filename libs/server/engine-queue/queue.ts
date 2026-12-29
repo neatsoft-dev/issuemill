@@ -217,6 +217,8 @@ export interface QueueItem {
   exclusive: boolean
   /** When the row was last written; `null` for a row this tick made. */
   updatedAt: Date | null
+  /** A repeated park keeps its deadline in lease_until while queued. */
+  retryAt?: Date
   /** What the last run left for the next one. Only `settle.ts` writes it. */
   handoff: string | null
   /** Failed runs on this item. Only `settle.ts` and `expireClaims` write it. */
@@ -228,6 +230,13 @@ export interface QueueItem {
    * to that run's decision queues it again, and after a failed start or an expired lease.
    */
   runId: string | null
+}
+
+/** Why a repeated park takes no slot yet, or null once its handoff can resume. */
+export function parkHold(item: Pick<QueueItem, `retryAt` | `reason`>, now: Date): string | null {
+  if (!item.retryAt || item.retryAt <= now) return null
+  const summary = item.reason ? `: ${item.reason}` : ``
+  return `parked again without a wake, retry at ${item.retryAt.toISOString()}${summary}`
 }
 
 /** What the engine did with a parked run of a live project (`tick_parked_events.kind`). */
