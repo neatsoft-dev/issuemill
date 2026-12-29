@@ -284,6 +284,10 @@ export function AppFrame(
   const email = user.email && user.email !== name ? user.email : undefined
   return (
     <AppShell
+      // Keep the phone tabs below the scrollable page so they cannot cover a weight stepper.
+      class={currentPath === RINGMASTER_PATHS.priorities
+        ? "max-md:h-dvh max-md:[&>main]:overflow-y-auto max-md:[&>main]:scroll-py-2"
+        : undefined}
       items={navItems(t, needsYou)}
       currentPath={currentPath}
       navigate={navigate}
