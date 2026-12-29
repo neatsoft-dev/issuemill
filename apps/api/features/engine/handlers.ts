@@ -190,7 +190,7 @@ export interface EngineHandlerDependencies {
     expected: number,
     actor: AnswerActor,
   ): Promise<SetLeadLimitOutcome>
-  /** Sets the own load-hold limits to `value` when they are `expected` now. */
+  /** Sets the own load-hold limit to `value` when it is `expected` now. */
   setLoadLimits(
     value: LoadLimits,
     expected: LoadLimits,
@@ -982,10 +982,10 @@ export function createEngineCeilingSetHandler(
 }
 
 /**
- * `engine.load_limits.set`: sets the new engine's own load-hold limits with a `LoadLimitsBody`
+ * `engine.load_limits.set`: sets the new engine's own load-hold limit with a `LoadLimitsBody`
  * `{ value, expected }` and answers the `LoadLimitsChange`. A payload that is no `LoadLimitsBody`
- * is `LOAD_LIMITS_INVALID`; limits that are neither `expected` nor `value` now are
- * `LOAD_LIMITS_CHANGED` with the limits now. A `value` equal to the limits now writes nothing
+ * is `LOAD_LIMITS_INVALID`; a limit now that is neither `expected` nor `value` is
+ * `LOAD_LIMITS_CHANGED` with the limit now. A `value` equal to the limit now writes nothing
  * whatever `expected` says.
  */
 export function createEngineLoadLimitsSetHandler(

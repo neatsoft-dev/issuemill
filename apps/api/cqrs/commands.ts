@@ -317,7 +317,7 @@ export class EngineCeilingSetCommand implements Command<EngineWritePayload, Ceil
   constructor(public data: EngineWritePayload) {}
 }
 
-/** An administrator sets the new engine's own load-hold limits (docs/engine-queue.md). */
+/** An administrator sets the new engine's own load-hold limit (docs/queue-limits.md). */
 export class EngineLoadLimitsSetCommand implements Command<EngineWritePayload, LoadLimitsChange> {
   __resultType?: LoadLimitsChange
   constructor(public data: EngineWritePayload) {}

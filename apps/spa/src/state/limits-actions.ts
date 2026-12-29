@@ -139,7 +139,7 @@ export const LIMITS_LEAD_TOAST = `limits-lead-limit`
 /** The toast after a pause, ceiling or live change; a later change replaces it. */
 export const LIMITS_ENGINE_TOAST = `limits-engine`
 
-/** The CPU limit as a 409 names them. */
+/** The CPU limit as a 409 names it. */
 const LoadLimitsNow = type({
   pressure: `number.integer`,
 })
@@ -166,7 +166,7 @@ export interface LimitsPagePorts {
   engine?: LimitsEngineDependencies
   /** Focuses the lead ceiling's stepper. */
   focusCeiling?: () => void
-  /** Focuses the CPU limit' Change button. */
+  /** Focuses the CPU limit's Change button. */
   focusLoadLimits?: () => void
   /** Raises a success toast; a toast with the same `id` replaces the one shown. */
   toast: (toast: LimitsToast) => void

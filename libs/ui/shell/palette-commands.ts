@@ -163,7 +163,7 @@ export interface PaletteContext {
    */
   newNote?: boolean
   /**
-   * Whether files are on; left out, they are. Off, "Download your data" and "Change profile
+   * Whether files are on; left out, they are. Off, "Download my data" and "Change profile
    * picture" are not listed, since the server can neither build an export nor keep a picture.
    */
   files?: boolean

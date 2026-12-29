@@ -1,6 +1,7 @@
 /**
- * `deno task test`: the unit tests, in groups that each run `deno test --parallel` with only the
- * permissions their files need, two groups at a time by default. A serial group runs alone at the end.
+ * `deno task test`: the unit tests, in groups that each run `deno test` with only the permissions
+ * their files need, two groups at a time by default. Most groups run files in parallel. The large DOM
+ * group runs files one at a time beside other groups. A serial group runs alone at the end.
  *
  * - No arguments: a passing run prints one summary line. A failing group prints its failures,
  *   with the output of the failed tests, and the command that runs it again.

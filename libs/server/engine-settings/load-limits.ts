@@ -27,7 +27,7 @@ const LOAD_LIMITS_LOCK = 4_900_271
 
 /**
  * Sets the CPU limit to `value` when the limit now is `expected`, in one transaction with
- * their `engine.load_limits_set` audit row (`{ old, new }`) and a change notice that refreshes open
+ * its `engine.load_limits_set` audit row (`{ old, new }`) and a change notice that refreshes open
  * dashboards. A `value` equal to the limit now is `unchanged`, whatever `expected` says, so a
  * retried set that landed already answers as it did; any other limit that is not `expected` is
  * `changed` with the limit now. Neither writes anything, so a retried set logs once. Two sets take

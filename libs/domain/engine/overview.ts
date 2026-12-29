@@ -356,7 +356,7 @@ export interface EngineProjectList {
   /** The lead ceiling in force, as `engine.ceiling.set` compares it: 0 is none. */
   ceiling: number
   /**
-   * The load-hold limits in force on a live pass, as `engine.load_limits.set` compares them.
+   * The load-hold limit in force on a live pass, as `engine.load_limits.set` compares it.
    * Absent from an older server: Limits shows no load hold.
    */
   loadLimits?: LoadLimits

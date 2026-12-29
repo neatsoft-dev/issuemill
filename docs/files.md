@@ -73,7 +73,7 @@ leaves out `files`:
 
 - **The SPA** shows no profile picture row, no "Your data" export row and no link to it on the
   delete card, no Attachments section in the note editor, and no "Change profile picture",
-  "Download your data" or "Attach files" command in the palette.
+  "Download my data" or "Attach files" command in the palette.
 - **The admin app** shows no photo upload on a catalog item and no Files tab on a group's page.
   Photos an item already has stay listed. Until the module list is read, it draws as with files on.
 

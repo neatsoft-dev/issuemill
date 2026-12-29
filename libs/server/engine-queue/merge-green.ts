@@ -2632,8 +2632,9 @@ const gateOrder = (a: MergeCandidate, b: MergeCandidate) =>
  * nothing. A PR whose project is stopped ({@link MergeCandidate.stopped}) is held unread: each
  * stopped project logs one line with how many PRs it holds, and the first pass after the stop
  * ends reads them again. The start guard (`guard`, `starter.ts`) runs once for all remaining PRs.
- * While the old engine may be running or a deploy runs, this pass writes nothing, because two
- * engines must never merge at once. Each other PR logs one line, and a merged one also a line per
+ * While the old engine may be running, or a deploy runs or holds the engine, this pass writes
+ * nothing: two engines must never merge at once, and a deploy may leave code half-written or
+ * tables missing. Each other PR logs one line, and a merged one also a line per
  * narrowed issue it closed or could not. Once `deps.signal` aborts it settles no further PR and
  * logs one line with how many it left over all lanes; the PRs in flight finish, since a merge cut
  * half-way would skip its close-out; so do the pipeline cleanups in flight.

@@ -30,7 +30,7 @@ export const LoadLimitsBody = type({
   expected: { "+": `reject`, pressure: seen },
 })
 
-/** What a load-limits set answers: the limits now and the ones before. */
+/** What a load-limits set answers: the limit now and the one before. */
 export interface LoadLimitsChange {
   /** The limits in force after this call. */
   limits: LoadLimits

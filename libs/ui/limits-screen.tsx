@@ -107,10 +107,10 @@ export const CEILING_ID = `limits-ceiling`
 /** The id of a project's live switch. */
 export const liveId = (name: string): string => `limits-live-${encodeURIComponent(name)}`
 
-/** `data-e2e` of the CPU limit' Change button, which focus returns to after its Undo. */
+/** `data-e2e` of the CPU limit's Change button, which focus returns to after its Undo. */
 export const LOAD_BUTTON = `limits-load-change`
 
-/** Why a load-limits save was refused: the words to show and, after a 409, the limits now. */
+/** Why a load-limits save was refused: the words to show and, after a 409, the limit now. */
 export interface LoadLimitsRefusal {
   message: string
   current?: LoadLimits
@@ -734,7 +734,7 @@ function EngineList(
 
 /**
  * Focuses the next (`by` 1) or previous (-1) limit on the page, in page order: the pause button,
- * the ceiling's stepper, "Send a test push", the CPU limit' Change button, each account's Pause
+ * the ceiling's stepper, "Send a test push", the CPU limit's Change button, each account's Pause
  * or Resume button, each group limit's edit button, then each project's stepper. The live switches
  * are left to Tab. With none focused, `j` takes the first and `k` the last; the ends do not wrap.
  */
