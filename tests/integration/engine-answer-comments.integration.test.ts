@@ -267,6 +267,44 @@ Deno.test(`an answer to an outside ask is marked without a gh call`, async () =>
   })
 })
 
+Deno.test(`Undo of a sibling after the decision lookup keeps needs-decision`, async () => {
+  await withSchema(async (sql, app) => {
+    const actor = await operator(sql)
+    const first = await addAnswer(sql, { askId: await addAsk(sql) })
+    const second = await addAnswer(sql, { askId: await addAsk(sql) })
+    await sql`UPDATE ask_answers SET answered_at = ${NOW} WHERE id = ${second}`
+    const fake = githubWith([`${SHOP}#7`])
+    const store = sqlCommentStore(sql)
+    const { locked } = store
+    store.locked = (id, post) =>
+      locked(id, (lookup) =>
+        post(async (issue) => {
+          const open = await lookup(issue)
+          expect(id).toBe(first)
+          expect(await undoAnswer(app, second, actor, null)).toBe(`undone`)
+          return open
+        }))
+    expect(await postAnswers(store, ghCli(fake.exec), clean)).toEqual([])
+    expect(comments(fake)).toHaveLength(1)
+    expect(await commentedAt(sql, first)).toBeInstanceOf(Date)
+    expect(await commentedAt(sql, second)).toBeNull()
+    expect(removals(fake)).toEqual([])
+  })
+})
+
+Deno.test(`an applied sibling needs no comment to count as answered`, async () => {
+  await withSchema(async (sql) => {
+    const first = await addAnswer(sql, { askId: await addAsk(sql) })
+    const second = await addAnswer(sql, { askId: await addAsk(sql) })
+    await sql`UPDATE ask_answers SET applied_at = ${NOW} WHERE id = ${second}`
+    const marked = await sqlCommentStore(sql).locked(first, async (lookup) => {
+      expect(await lookup(`${SHOP}#7`)).toBe(false)
+      return true
+    })
+    expect(marked).toBe(true)
+  })
+})
+
 Deno.test(`two live answers in one pass post both comments and clear needs-decision once`, async () => {
   await withSchema(async (sql) => {
     const ref = `${SHOP}#7`
@@ -280,6 +318,8 @@ Deno.test(`two live answers in one pass post both comments and clear needs-decis
     expect(await commentedAt(sql, first)).toBeInstanceOf(Date)
     expect(await commentedAt(sql, second)).toBeInstanceOf(Date)
     expect(removals(fake)).toHaveLength(1)
+    const secondPost = fake.calls.indexOf(comments(fake)[1])
+    expect(fake.calls.indexOf(removals(fake)[0])).toBeGreaterThan(secondPost)
   })
 })
 

@@ -41,7 +41,8 @@ pull request.
   300 characters of error), the answer stays unmarked, and the next pass tries again.
 - After the post, an answer to a `decision` or `question` takes `needs-decision` off the issue,
   unless an open decision or question on that issue in `asks` or `engine_asks` still needs an
-  answer. An undone answer leaves the question open. A GitHub question's own mirror (source
+  answer. The pass locks the answer it posts against Undo. Another answer counts only once posted
+  or applied, and never if undone. A GitHub question's own mirror (source
   `github:question:…`) does not count. A failed lookup or removal leaves the answer unmarked for
   the next pass and logs `could not remove needs-decision from <issue>: <error>`.
 
@@ -62,9 +63,9 @@ Each note takes one short transaction that locks its row while it is live and no
 It first looks for an issue of the owner's whose body holds the marker: in the repository's newest
 100 issues, open or closed, because GitHub's search lags behind an issue just created, then by a
 search. Only the answer's id goes into that search, never the owner's text. A found issue means a
-pass crashed after its create: it is taken and nothing is filed. Otherwise the title and body go through the
-secret scan, then `gh issue create`. Then `ask_answers.commented_at` is set, so Undo refuses it, as
-it does a posted answer: the issue is public.
+pass crashed after its create: it is taken and nothing is filed. Otherwise the title and body go
+through the secret scan, then `gh issue create`. Then `ask_answers.commented_at` is set, so Undo
+refuses it, as it does a posted answer: the issue is public.
 
 - The line is `filed the owner's note <answer id> as <issue>`, or `found …` for a found one.
 - When the scan refuses it, nothing is filed, the answer stays unmarked, and the line is
@@ -111,8 +112,8 @@ The kept `run_id` marks the lead's `in-progress` label, still on the issue, as t
 claim, so the same pass does not drop the item; the next claim replaces it.
 
 The ask then closes with the answer stored on it, and the tick logs one `decision answered: <issue>`
-line. The next lead run reads the section in its brief. A handoff stays within 65,536 characters: the
-old handoff is shortened, never the section. An item that is no longer blocked on that run is left
-alone and its ask stays open. Undo works only until the tick has applied the answer; after that it
-is refused as undone already, and an Undo that commits while a pass runs fails that pass, so the
-next one reads the undone answer.
+line. The next lead run reads the section in its brief. A handoff stays within 65,536 characters:
+the old handoff is shortened, never the section. An item that is no longer blocked on that run is
+left alone and its ask stays open. Undo works only until the tick has applied the answer; after
+that it is refused as undone already, and an Undo that commits while a pass runs fails that pass,
+so the next one reads the undone answer.

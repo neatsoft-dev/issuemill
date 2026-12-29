@@ -74,7 +74,8 @@ export const why = (error: unknown) =>
  * scan fails on stays unmarked and is tried again on the next pass. An `outside` or `injection`
  * ask's answer and one on an issue someone else opened are marked without a comment. After a post,
  * an answer to a decision or a question takes `needs-decision` off the issue unless an open decision
- * or question still needs an answer. A failed removal leaves the answer pending for the next pass.
+ * or question has no answer or its answer can still be undone. A failed removal leaves the answer
+ * pending for the next pass.
  */
 export async function postAnswers(
   store: CommentStore,
@@ -168,7 +169,8 @@ export const sqlCommentStore = (sql: postgres.Sql): CommentStore => ({
         WHERE id = ${id} AND undone_at IS NULL AND commented_at IS NULL
         FOR UPDATE`
       if (!row) return false
-      // The locked answer itself is live. A GitHub question's mirror only reflects the label.
+      // The lock prevents Undo of this answer. Others must already be posted or applied.
+      // A GitHub question's mirror only reflects the label.
       const mark = await post(async (issue) => {
         const [open] = await tx`
           SELECT 1 FROM (
@@ -179,6 +181,7 @@ export const sqlCommentStore = (sql: postgres.Sql): CommentStore => ({
             AND o.kind IN ('decision', 'question') AND o.source NOT LIKE 'github:question:%'
             AND NOT EXISTS (
               SELECT 1 FROM ask_answers WHERE ask_id = o.id AND undone_at IS NULL
+                AND (id = ${id} OR commented_at IS NOT NULL OR applied_at IS NOT NULL)
             )
           LIMIT 1`
         return Boolean(open)
