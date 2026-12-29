@@ -18,26 +18,28 @@ export const leadLimitId = (name: string): string => `limits-lead-${encodeURICom
 export const liveId = (name: string): string => `limits-live-${encodeURIComponent(name)}`
 
 /**
- * "Changed by Ada Lovelace, 3 days ago" under a setting: `the engine` for its own change, `a deleted
- * account` when the person's account is gone. Nothing when the setting was never changed here.
+ * Show when a setting changed and who changed it, if known. Omit untouched settings.
  */
 export function ChangedLine(
-  { change, lead = T.changedBy, dataE2E }: {
+  { change, lead = T.changed, dataE2E }: {
     change: SettingChange | null | undefined
     lead?: string
     dataE2E: string
   },
 ): JSX.Element | null {
   if (!change) return null
+  const actor = change.engine
+    ? T.byEngine
+    : change.by === null
+    ? null
+    : <bdi translate={false}>{change.by}</bdi>
   return (
     <span class="text-xs text-muted wrap-anywhere" data-e2e={dataE2E}>
       {lead}
+      {actor !== null && <>{` ${T.by} `}{actor},</>}
       {` `}
-      {change.engine
-        ? T.byEngine
-        : change.by === null
-        ? T.byDeleted
-        : <bdi translate={false}>{change.by}</bdi>}, <When at={change.at} />
+      <When at={change.at} />
+      {actor === null && ` · ${T.sourceUnknown}`}
     </span>
   )
 }

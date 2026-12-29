@@ -403,9 +403,9 @@ export interface PlanOrder {
 export interface SettingChange {
   /** When, ISO 8601. */
   at: string
-  /** The person's name (else their sign-in address); `null` for the engine or a deleted account. */
+  /** The person's name or sign-in address, or `null` for the engine or an unknown source. */
   by: string | null
-  /** True when no person made it: its audit row has neither actor nor request. */
+  /** True when the audit row has neither actor nor request. */
   engine: boolean
 }
 

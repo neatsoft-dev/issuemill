@@ -167,14 +167,13 @@ export const LIMITS_TEXT = {
   leadLimitIs: (name: string, n: number) => `${name}: lead limit is ${n || UNLIMITED}.`,
   leadLimitAlready: `It was set elsewhere already, so there is nothing to undo.`,
   /** Starts the line under a setting: "Changed by Ada Lovelace, 3 days ago". */
-  changedBy: `Changed by`,
+  changed: `Changed`,
+  by: `by`,
   /** In a project's row, which holds two settings, each line names its own. */
-  leadLimitChangedBy: `Lead limit changed by`,
-  liveChangedBy: `Automation changed by`,
-  /** Who, when no signed-in person made the change, such as a script. */
+  leadLimitChanged: `Lead limit changed`,
+  liveChanged: `Automation changed`,
   byEngine: `the engine`,
-  /** Who, when the account that made it was deleted since. */
-  byDeleted: `a deleted account`,
+  sourceUnknown: `Source unknown`,
   loadTitle: `CPU limit`,
   loadHelp:
     `New work waits while the machine is busy. Repairs and runs that finish earlier work still start.`,

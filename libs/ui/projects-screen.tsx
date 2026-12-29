@@ -414,7 +414,7 @@ function ProjectsTable(
             {/* Right under the switch, and named, so it never reads as the lead limit's. */}
             <ChangedLine
               change={changes?.live[project.name]}
-              lead={T.liveChangedBy}
+              lead={T.liveChanged}
               dataE2E="limits-live-changed"
             />
             {liveMessage
@@ -426,7 +426,7 @@ function ProjectsTable(
               : null}
             <ChangedLine
               change={changes?.leadLimit[project.name]}
-              lead={T.leadLimitChangedBy}
+              lead={T.leadLimitChanged}
               dataE2E="limits-lead-changed"
             />
 

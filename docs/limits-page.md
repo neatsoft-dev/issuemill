@@ -161,10 +161,10 @@ per project for the lead limits and Automation switches, in
 one query (`readSettingChanges`, `libs/server/engine-overview/setting-changes.ts`). The lead limit
 and Automation changes come only for
 the projects of every group the person is in, plus those of no group for an administrator; the
-pause, ceiling and CPU limit changes come for all. A row with
-neither actor nor request, such as a script's change, shows as the engine's; one whose actor was
-deleted keeps its request and
-reads as a deleted account. Of two rows at the same instant the higher id wins.
+pause, ceiling and CPU limit changes come for all. A row with neither actor nor request shows
+as the engine's. A request with no identifiable actor shows “Source unknown” after the time.
+The Automation switch shows the project's current state. Of two rows at the same instant the
+higher id wins.
 `tests/integration/engine-setting-changes.integration.test.ts` covers it against a real Postgres.
 An older server sends no `changes`, and the page then shows no line. Each save is one request; the
 page's savers are made when it opens and dropped when it

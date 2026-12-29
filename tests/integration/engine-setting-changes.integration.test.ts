@@ -109,7 +109,7 @@ Deno.test(`a pause with neither actor nor request reads as the engine`, async ()
   })
 })
 
-Deno.test(`a change by an account deleted since reads as a deleted account, not the engine`, async () => {
+Deno.test(`deleting an account leaves its setting change unattributed`, async () => {
   await withSchema(async (sql, app) => {
     const gone = await account(sql, `Gone`, `Person`, `gone@example.com`)
     expect((await setCeiling(sql, 2, 0, by(gone))).outcome).toBe(`set`)

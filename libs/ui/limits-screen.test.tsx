@@ -1791,9 +1791,24 @@ describe(`Who changed each setting last`, () => {
     expect(text(`limits-pause-changed`)).toMatch(/^Changed by the engine, /)
   })
 
-  it(`reads a change by an account deleted since as a deleted account`, async () => {
-    await mount({ changes: { ...NONE, ceiling: { at: AT, by: null, engine: false } } })
-    expect(text(`limits-ceiling-changed`)).toMatch(/^Changed by a deleted account, /)
+  const unknown = { at: AT, by: null, engine: false }
+
+  it(`shows when a limit changed even if its source is unknown`, async () => {
+    using _time = new FakeTime(NOW)
+    await mount({ changes: { ...NONE, ceiling: unknown } })
+    expect(text(`limits-ceiling-changed`)).toBe(`Changed 3 days ago · Source unknown`)
+  })
+
+  it(`keeps Automation on when the source of a project's changes is unknown`, async () => {
+    using _time = new FakeTime(NOW)
+    await mountProjects({
+      projects: [row({ live: true })],
+      changes: { ...NONE, live: { shop: unknown }, leadLimit: { shop: unknown } },
+    })
+    expect(liveSwitch(`shop`)?.getAttribute(`aria-checked`)).toBe(`true`)
+    expect(liveSwitch(`shop`)?.closest(`label`)?.textContent).toBe(`AutomationOn`)
+    expect(text(`limits-live-changed`)).toBe(`Automation changed 3 days ago · Source unknown`)
+    expect(text(`limits-lead-changed`)).toBe(`Lead limit changed 3 days ago · Source unknown`)
   })
 
   it(`puts a project's line on that project's row only, each setting named`, async () => {
