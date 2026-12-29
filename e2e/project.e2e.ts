@@ -102,6 +102,8 @@ test.describe("a project's page", () => {
       await choice.check()
       await expect(page.locator("[data-e2e=project-add-offline]")).toBeHidden()
       await expect(choice).toBeChecked()
+      // The account list can arrive over HTTP before the command socket opens.
+      await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
       await page.locator("[data-e2e=project-add-submit]").click()
       // A lost reply can trigger a second read. Report only the outcome, never form contents.
       const outcome = await page.waitForFunction(
