@@ -415,6 +415,38 @@ systemctl --user status issuemill-engine-docs.service --no-pager
 To stop it, `systemctl --user disable --now issuemill-engine-docs.timer`. A run already started
 ends by itself, and its corrections wait for the next pass.
 
+## Preview weekly code findings offline
+
+On Linux with bubblewrap, uv and system Python 3.11+, prepare a dedicated directory once
+with network access. Only install these tools there. The scanner can read the whole directory.
+
+```sh
+tools="$HOME/.local/share/issuemill/scan-preview"
+uv pip install --python /usr/bin/python3 --target "$tools" \
+  https://github.com/unclebob/dryer/archive/ad371d460854b937039410d2c3889a4da94a753a.tar.gz \
+  https://github.com/unclebob/crapper/archive/fdd0c01387e4211c74b23c2cdd11c06d90883838.tar.gz \
+  tree-sitter-language-pack==1.29.0 tree-sitter==0.27.0
+PYTHONPATH="$tools" XDG_CACHE_HOME="$tools/cache" /usr/bin/python3 -P -S -B \
+  -c 'from tree_sitter_language_pack import download; download(["typescript", "tsx"])'
+```
+
+From Issuemill, preview a trusted local Seed checkout offline. This reads committed blobs from
+local `origin/main`, prints JSON and neither files issues nor saves a checkpoint.
+
+```sh
+python3 -I infra/scripts/scan-preview.py ../seed
+python3 -I infra/scripts/scan-preview.test.py
+```
+
+The first preview treats every input as changed. Pass `--since FULL_COMMIT_ID` to compare
+against an earlier commit, or add `--seed PATH` on a product to exclude unchanged Seed files.
+Bubblewrap isolates the scanners from the network, environment and checkout. They receive
+committed sources through a pipe. Dryer compares the full corpus at similarity 0.82 or higher
+(minimum four lines and 20 syntax nodes). Only pairs touching changed files appear. Complexity
+starts at one and counts Crapper's TypeScript decisions separately for each nested function.
+Only scores above 30 appear when the function's own text changed or is new in that file.
+A failed preview exits nonzero. Check the tools and cache before retrying.
+
 ## The weekly direction review
 
 A systemd user timer runs the weekly direction review every Monday at 06:00
