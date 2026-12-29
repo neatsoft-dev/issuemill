@@ -483,7 +483,35 @@ dictionaries, even when the lists are empty. On a stale base, read the latest sn
 Pending values retain the original commit, kind and row until `decide(db, key, decision)` marks
 them `judged` or `dismissed`. A changed file on either side makes a pair eligible again.
 
-Run `python3 -I infra/scripts/scan-state.test.py` without installing the preview tools.
+### Review saved findings
+
+Call `review(path, repo, search, run, seconds=budget)` from the same module with the project
+ledger path and trusted Git root. Zero seconds or `dry_run=True` skips even opening the ledger.
+Empty queues cost nothing. The first nonempty attempt reserves the project's UTC ISO week
+before reading sources. Missing objects, failed searches, runner errors and invalid replies
+leave findings pending for next week. Repair missing or oversized inputs before retrying.
+
+The caller supplies two read-only callbacks. `search(evidence)` checks existing project issues
+and returns up to 16,384 characters of matches (empty string for none). `run(evidence, matches,
+seconds)` must enforce the positive whole-second timeout and treat all inputs as untrusted
+data. Neither callback may edit files or issues. No provider or timer is connected here.
+
+Evidence maps each identity to its saved commit, kind, row and list of source excerpts
+(left then right for duplicates, one reported line otherwise). Each attempt reads at most
+20 pending rows in insertion order, up to 1 MiB per blob, and sends at most 256 KiB of JSON.
+Oversized findings stay pending while smaller findings in the batch can proceed.
+Return a dictionary with each real identity exactly once, following this example.
+
+```json
+{"dismissed": ["a"], "groups": [{"members": ["b", "c"], "proposal": "Simplify the loop"}]}
+```
+
+Each group needs members and a nonblank proposal.
+The ledger saves the groups as JSON (64 KiB total) in `reviews.groups` alongside the week
+and marks their members judged in the same transaction as dismissals. It files nothing.
+
+Run `python3 -I infra/scripts/scan-state.test.py` and `python3 -I infra/scripts/scan-review.test.py`
+without installing the preview tools.
 
 ## The weekly direction review
 

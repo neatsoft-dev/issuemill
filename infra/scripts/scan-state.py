@@ -3,7 +3,9 @@
 import json
 import re
 import sqlite3
+import subprocess
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 
 
 @contextmanager
@@ -17,6 +19,7 @@ def ledger(path, *, dry_run=False):
         db.execute("""CREATE TABLE IF NOT EXISTS findings (
                       identity TEXT PRIMARY KEY, revision TEXT, kind TEXT, payload TEXT,
                       decision TEXT)""")
+        db.execute("CREATE TABLE IF NOT EXISTS reviews (week TEXT PRIMARY KEY, groups TEXT)")
         yield db
 
 
@@ -89,3 +92,93 @@ def decide(db, key, decision):
                                AND (decision IS NULL OR decision = ?)""", (decision, key, decision))
         if not result.rowcount:
             raise ValueError("unknown finding or conflicting decision")
+
+
+def _source(repo, revision, site):
+    """Read only a bounded, committed blob, without fetching missing objects."""
+    obj = _oid(revision) + ":" + site["file"]
+    git = ["git", "--no-lazy-fetch", "--no-replace-objects", "cat-file"]
+    size = subprocess.check_output([*git, "-s", obj], cwd=repo, timeout=5)
+    if int(size) > 1024 * 1024:
+        return None
+    source = subprocess.check_output([*git, "blob", obj], cwd=repo, timeout=5)
+    lines = source.decode().split("\n")
+    start = site["start_line"] if "start_line" in site else site["line"]
+    end = site.get("end_line", start)
+    if end > len(lines):
+        raise ValueError("missing source lines")
+    return "\n".join(lines[start - 1:end])
+
+
+def _decisions(reply, keys):
+    """Require an exact partition of the submitted identities before accepting any decision."""
+    if not isinstance(reply, dict) or reply.keys() != {"dismissed", "groups"}:
+        raise ValueError("invalid review")
+    dismissed, groups = reply["dismissed"], reply["groups"]
+    if not isinstance(dismissed, list) or not isinstance(groups, list):
+        raise ValueError("invalid review lists")
+    members = dismissed.copy()
+    for group in groups:
+        if (not isinstance(group, dict) or group.keys() != {"members", "proposal"}
+                or not isinstance(group["members"], list) or not group["members"]
+                or not isinstance(group["proposal"], str) or not group["proposal"].strip()):
+            raise ValueError("invalid proposal")
+        members.extend(group["members"])
+    if (len(members) != len(keys) or not all(isinstance(key, str) for key in members)
+            or set(members) != keys):
+        raise ValueError("expected each identity exactly once")
+    encoded = json.dumps(groups)
+    if len(encoded) > 65536:
+        raise ValueError("proposals too large")
+    return set(dismissed), encoded
+
+
+def review(path, repo, search, run, *, seconds, dry_run=False):
+    """Spend at most one read-only review per project and UTC ISO week."""
+    if dry_run or seconds == 0:
+        return
+    if type(seconds) != int or seconds < 1:
+        raise ValueError("expected a positive whole number of seconds")
+    with ledger(path) as db:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            week = datetime.now(timezone.utc).strftime("%G-%V")
+            rows = db.execute("""SELECT identity, revision, kind,
+                                   CASE WHEN length(payload) <= 262144 THEN payload END
+                                 FROM findings
+                                 WHERE decision IS NULL ORDER BY rowid LIMIT 20""").fetchall()
+            if not rows or not db.execute(
+                    "INSERT OR IGNORE INTO reviews (week) VALUES (?)", (week,)).rowcount:
+                return
+
+        evidence = {}
+        remaining = 256 * 1024
+        for key, revision, kind, payload in rows:
+            if payload is None:
+                continue
+            row = json.loads(payload)
+            sites = [row["left"], row["right"]] if kind == "duplicates" else [row]
+            sources = [_source(repo, revision, site) for site in sites]
+            if None in sources:
+                continue
+            item = (revision, kind, row, sources)
+            size = len(json.dumps({key: item}))
+            if size <= remaining:
+                evidence[key] = item
+                remaining -= size
+        if not evidence:
+            raise ValueError("review evidence too large")
+        keys = set(evidence)
+        matches = search(evidence)
+        if not isinstance(matches, str) or len(matches) > 16384:
+            raise ValueError("invalid issue search result")
+        reply = run(evidence, matches, seconds)
+        dismissed, groups = _decisions(reply, keys)
+        with db:
+            for key in keys:
+                decision = "dismissed" if key in dismissed else "judged"
+                if not db.execute("""UPDATE findings SET decision = ?
+                                     WHERE identity = ? AND decision IS NULL""",
+                                  (decision, key)).rowcount:
+                    raise ValueError("finding already decided")
+            db.execute("UPDATE reviews SET groups = ? WHERE week = ?", (groups, week))
