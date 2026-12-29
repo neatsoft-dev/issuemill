@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals"
-import { useEffect, useRef } from "preact/hooks"
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks"
 import { useLocation, useRoute } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
@@ -84,15 +84,15 @@ export function DecisionDockView() {
     enabled: answers.offer.value !== null,
   })
   const holds = (shown?.length ?? 0) > 0
-  useEffect(() => {
-    dockActions.value = holds
-      ? {
-        answerNext: () => focusRequest.value = { key: null },
-        openRow: (key) => focusRequest.value = { key },
-      }
-      : null
+  // The shell must bind Answer next before the first paint that shows a question.
+  useLayoutEffect(() => {
+    if (!holds) return
+    dockActions.value = {
+      answerNext: () => focusRequest.value = { key: null },
+      openRow: (key) => focusRequest.value = { key },
+    }
+    return () => dockActions.value = null
   }, [holds])
-  useEffect(() => () => dockActions.value = null, [])
 
   return (
     <DecisionDock

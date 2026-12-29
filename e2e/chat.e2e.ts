@@ -507,12 +507,13 @@ test.describe("the chat", () => {
       await expect(chosen).toHaveText(`None`)
       expect(await violationsInMain(page), `a new chat at 375 px`).toEqual([])
 
-      // By keyboard alone: focus the field, type, Tab past Attach image to Ask and press Enter; the
-      // chat is recorded.
+      // Tab through both tools and submit the question with Enter.
       await input.focus()
       await page.keyboard.type(`Anything slow lately?`)
       await page.keyboard.press(`Tab`)
       await expect(page.getByRole(`button`, { name: `Attach image` })).toBeFocused()
+      await page.keyboard.press(`Tab`)
+      await expect(page.getByRole(`button`, { name: `Dictate question` })).toBeFocused()
       await page.keyboard.press(`Tab`)
       await expect(page.locator("[data-e2e=chat-ask]")).toBeFocused()
       await page.keyboard.press(`Enter`)

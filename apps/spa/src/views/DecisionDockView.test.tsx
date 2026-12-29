@@ -15,7 +15,7 @@ import { dockSetting } from "../state/decision-dock.ts"
 import { engineAnswers } from "../state/engine-answers.ts"
 import { needsYouStore } from "../state/engine-overview.ts"
 import { toasts } from "../state/toasts.ts"
-import { DecisionDockView } from "./DecisionDockView.tsx"
+import { DecisionDockView, dockActions } from "./DecisionDockView.tsx"
 
 const window = new Window({ url: `http://app.localhost/` })
 const NAMES = [`window`, `document`, `location`, `history`, `fetch`, `ResizeObserver`] as const
@@ -82,7 +82,10 @@ afterAll(async () => {
 })
 
 /** Draws the expanded dock at `path` over two runs' decisions. */
-async function mount(path: string): Promise<{ navigate: (path: string) => void }> {
+async function mount(
+  path: string,
+  beforePaint?: () => void,
+): Promise<{ navigate: (path: string) => void }> {
   needsYouStore.overview.value = {
     waiting: {
       rows: [
@@ -98,14 +101,15 @@ async function mount(path: string): Promise<{ navigate: (path: string) => void }
   root = window.document.createElement(`div`) as unknown as HTMLElement
   window.document.body.appendChild(root as never)
   const { hook, navigate } = memoryLocation({ path })
-  await act(() =>
+  await act(() => {
     render(
       <Router hook={hook}>
         <DecisionDockView />
       </Router>,
       root!,
     )
-  )
+    beforePaint?.()
+  })
   return { navigate }
 }
 
@@ -147,6 +151,14 @@ async function pressUndo(): Promise<void> {
 }
 
 describe(`DecisionDockView`, () => {
+  it(`accepts Answer next as soon as the dock appears on Projects`, async () => {
+    await mount(`/projects`, () => {
+      expect(root!.querySelector(`h2`)).not.toBeNull()
+      dockActions.value?.answerNext()
+    })
+    expect(document.activeElement === root!.querySelector(`h2`)).toBe(true)
+  })
+
   it(`keeps each note through Next, Previous, filters and collapse`, async () => {
     await mount(`/projects`)
     const click = (name: string) =>
