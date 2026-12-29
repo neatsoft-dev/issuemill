@@ -374,7 +374,7 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * nothing, lets only finishing runs and a red main's fix issue ({@link PassState.redFixes})
  * through, skips every other item, ends with its own
  * `stopped` row unless a ceiling or {@link NO_FOCUS} ended it first, and is recorded in
- * `tick_load_holds`. The parked lead runs in focus (all when there is no focus) come first.
+ * `tick_load_holds`. In each weight group, parked lead runs in focus precede queued items.
  * Other continuations wait until after the walk and stay parked if the cap held focus work.
  * Within each group the oldest goes first (`parked.ts`):
  * `would_continue` or `skipped`, and a full ceiling ends the pass, as does a ceiling those
@@ -635,14 +635,20 @@ async function onePass(
     let read: FocusState[] = []
     // One per pass, shared with merge on green's red lead runs, so each GitHub read happens once.
     const overlap = otherRunOverlap(deps.github, inputs.running)
-    // Keep focus continuations first. Outside runs can take spare slots only after we know
-    // whether the start cap held focus work. Both walks share the same shadow reservations.
+    // In each group resume focus runs before its queue and outside runs after it.
+    // All walks share the same shadow reservations.
+    const spare = new Set(
+      inputs.ranking?.standings.filter((s) => s.weight === 0).map((s) => s.name),
+    )
     const focus = new Set(inputs.focus.map((repo) => repo.split(`/`)[1]))
-    const outside: Inputs[`parked`] = []
+    const weightedOutside: Inputs[`parked`] = []
+    const spareOutside: Inputs[`parked`] = []
+    const spareRuns: Inputs[`parked`] = []
     const shadow: Slot[] = []
-    const continueRuns = (afterQueue = false) =>
-      continueParked(
-        afterQueue ? { ...inputs, parked: outside } : inputs,
+    const continueRuns = async (runs?: Inputs[`parked`]) => {
+      if (runs?.length === 0) return false
+      const ended = await continueParked(
+        runs ? { ...inputs, parked: runs } : inputs,
         [...rows.items.values()],
         deps.github,
         started,
@@ -651,8 +657,20 @@ async function onePass(
         held,
         (event) => parkedEvents.push(event),
         shadow,
-        !afterQueue && focus.size ? { focus, outside } : undefined,
+        runs ? undefined : (project, parked) => {
+          if (focus.size && !focus.has(project)) {
+            const outside = spare.has(project) ? spareOutside : weightedOutside
+            outside.push(parked)
+          } else if (spare.has(project)) spareRuns.push(parked)
+          else return false
+          return true
+        },
       )
+      if (ended) return true
+      const full = ceilingFull(inputs, started)
+      if (full) stop(full)
+      return !!full
+    }
     // What the walk below leaves for the save step; a pass that builds no queue leaves nothing.
     let repoIds: RepoId[] = []
     let moves: AliasMove[] = []
@@ -660,10 +678,8 @@ async function onePass(
     let built: Awaited<ReturnType<typeof buildQueue>> | null = null
     if (reason) {
       stop(reason)
-    } else if (await continueRuns()) {
+    } else if (await continueRuns() || (!focus.size && await continueRuns(spareRuns))) {
       // The ceiling ended the pass with its own row: it reads no project and plans nothing.
-    } else if (started.length > 0 && ceilingFull(inputs, started)) {
-      stop(ceilingFull(inputs, started)!)
     } else if (inputs.focus.length === 0) {
       stop(NO_FOCUS)
     } else {
@@ -712,19 +728,30 @@ async function onePass(
       lines.push(...applyWakes(rows, wakes))
       landings.push(...landWatches(rows, wakes))
       // A planning run is new work: a held pass starts none.
-      if (!held) {
-        const plans = projectPlans(
-          built.focus,
-          built.tooling,
-          settledIssues(rows.items.values(), inputs),
-          inputs.orders,
-          built.ours,
-          inputs.repoAccounts,
-        )
-        const planned = planners(plans, inputs, rows.items.values(), started, live, now)
+      const plans = held ? [] : projectPlans(
+        built.focus,
+        built.tooling,
+        settledIssues(rows.items.values(), inputs),
+        inputs.orders,
+        built.ours,
+        inputs.repoAccounts,
+      )
+      const planGroup = async (isSpare: boolean) => {
+        const group = plans.filter(({ repo }) => spare.has(repo.split(`/`)[1]) === isSpare)
+        if (!group.length) return
+        const planned = planners(group, inputs, rows.items.values(), started, live, now)
         for (const decision of await unrecordedRefusals(deps.sql, planned)) decide(decision)
       }
+      await planGroup(false)
       const counts = await pass(rows, deps.github, inputs, live, {
+        spare,
+        async finishWeighted(focusCapped, weightedCapped) {
+          if (!focusCapped && await continueRuns(weightedOutside)) return true
+          if (weightedCapped) return false
+          if (await continueRuns(spareRuns)) return true
+          await planGroup(true)
+          return false
+        },
         signal: deps.signal,
         registered,
         redFixes,
@@ -744,14 +771,10 @@ async function onePass(
       }, decide)
       for (const item of built.heldBack.values()) rows.items.set(item.issue, item)
       // A full ceiling ended the pass with its own row.
-      if (counts) {
-        const resume = !counts.focusCapped && outside.length > 0
-        if (!resume || !await continueRuns(true)) {
-          const full = resume ? ceilingFull(inputs, started) : null
-          const end = full ?? passEnd(counts, held)
-          genericEnd = !full && !held
-          if (end) stop(end)
-        }
+      if (counts && (counts.capped || !await continueRuns(spareOutside))) {
+        const end = passEnd(counts, held)
+        genericEnd = !held
+        if (end) stop(end)
       }
     }
     // Recorded only, as a measure of CI: a held or stopped pass spends no time on it.
@@ -1085,6 +1108,9 @@ async function buildQueue(
 
 /** What {@link pass} carries over: the slots taken so far, the claims and the time. */
 interface PassState {
+  spare: ReadonlySet<string>
+  /** Resume weighted outside runs, then open the spare group unless the cap held weighted work. */
+  finishWeighted: (focusCapped: boolean, weightedCapped: boolean) => Promise<boolean>
   signal?: AbortSignal
   /** The projects registered in either table ({@link registeredProjects}). */
   registered: ReadonlySet<string>
@@ -1117,7 +1143,7 @@ interface PassState {
 
 /** How {@link pass} went through the queue, for the row that ends the pass. */
 interface PassCounts {
-  focusCapped: boolean
+  capped: boolean
   starts: number
   skipped: number
 }
@@ -1146,6 +1172,8 @@ async function pass(
   let starts = 0
   let newStarts = 0
   let focusCapped = false
+  let weightedCapped = false
+  let weightedDone = false
   let skipped = 0
   const watching = new Set([...inputs.watching, ...state.wakes.unsettled])
   // Before the walk, whose own moves to `waiting` get a `waiting` row instead. An open watch is
@@ -1182,6 +1210,11 @@ async function pass(
   const mains = new Map<string, string | null>()
   const changed = ownerChanged(github, state.updated, state.now, (line) => state.lines.push(line))
   for (const item of queued) {
+    const spare = state.spare.has(item.project)
+    if (spare && !weightedDone) {
+      if (await state.finishWeighted(focusCapped, weightedCapped)) return null
+      weightedDone = true
+    }
     // First of all, before any GitHub read: no run can start for it, so it takes no slot.
     if (!state.registered.has(item.project)) {
       decide({ kind: DecisionKind.Skipped, reason: notRegistered(item.project), ...of(item) })
@@ -1266,7 +1299,8 @@ async function pass(
       mains,
     }
     // Before {@link startCheck}, so a capped item costs no GitHub read there.
-    if (!finishing && newStarts >= START_CAP) {
+    if ((!finishing && newStarts >= START_CAP) || (spare && weightedCapped)) {
+      if (!spare) weightedCapped = true
       if (inputs.focus.includes(repoOf(item.issue))) focusCapped = true
       decide({
         kind: DecisionKind.Skipped,
@@ -1303,7 +1337,9 @@ async function pass(
     if (finishing) lastFinishing = item
     else newStarts++
   }
-  return { starts, skipped, focusCapped }
+  // Spare projects can have parked runs or plans without any queued items.
+  if (!weightedDone && await state.finishWeighted(focusCapped, weightedCapped)) return null
+  return { starts, skipped, capped: focusCapped || weightedCapped }
 }
 
 /** What {@link pass} knows of an item when it asks for its lead slot. */

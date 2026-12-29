@@ -98,9 +98,9 @@ export function rankProjects(
 }
 
 /**
- * Try blockers in queue order until one takes a new start. Then give the highest ranked other
- * project a turn, without moving spare work ahead of weighted work. Blockers precede ordinary
- * work. When the caller asks for the next item, `took` says whether the last took a slot.
+ * Exhaust weighted projects before trying spare ones. In each group, try blockers in queue order
+ * until one takes a new start. Then give the highest ranked other project a turn.
+ * When the caller asks for the next item, `took` says whether the last took a slot.
  * Finishing work takes a slot but no new start. Each slot counts one more run
  * running and {@link START_HOURS} more run hours. `standings` stay as they are. A
  * project without a standing competes with weight {@link DEFAULT_WEIGHT}, after every known project
@@ -131,26 +131,28 @@ export function* scheduleItems<T>(
   )
   const blockers = items.filter(unblock)
   const queues = Map.groupBy([...blockers, ...items.filter((item) => !unblock(item))], projectOf)
-  let deferred: Standing | undefined
-  let index = 0
-  const left = () => live.filter((s) => queues.get(s.name)?.length)
-  for (let waiting = left(); waiting.length > 0; waiting = left()) {
-    const first = index < blockers.length ? projectOf(blockers[index++]) : undefined
-    const others = deferred
-      ? waiting.filter((s) => s !== deferred && (s.weight > 0 || deferred?.weight === 0))
-      : []
-    const next = first !== undefined
-      ? waiting.find((s) => s.name === first)!
-      : rankProjects(others.length ? others : waiting, policy, now)[0].standing
-    const item = queues.get(next.name)!.shift()!
-    yield item
-    const slot = took(item)
-    if (!slot) continue
-    next.running++
-    next.runHours += START_HOURS
-    if (slot === `finishing`) continue
-    deferred = first !== undefined ? next : undefined
-    index = blockers.length
+  for (const spare of [false, true]) {
+    const group = live.filter((s) => (s.weight === 0) === spare)
+    const urgent = blockers.filter((item) => (known.get(projectOf(item))?.weight === 0) === spare)
+    let deferred: Standing | undefined
+    let index = 0
+    const left = () => group.filter((s) => queues.get(s.name)?.length)
+    for (let waiting = left(); waiting.length > 0; waiting = left()) {
+      const first = index < urgent.length ? projectOf(urgent[index++]) : undefined
+      const others = deferred ? waiting.filter((s) => s !== deferred) : []
+      const next = first !== undefined
+        ? waiting.find((s) => s.name === first)!
+        : rankProjects(others.length ? others : waiting, policy, now)[0].standing
+      const item = queues.get(next.name)!.shift()!
+      yield item
+      const slot = took(item)
+      if (!slot) continue
+      next.running++
+      next.runHours += START_HOURS
+      if (slot === `finishing`) continue
+      deferred = first !== undefined ? next : undefined
+      index = urgent.length
+    }
   }
 }
 

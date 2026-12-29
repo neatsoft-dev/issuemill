@@ -209,6 +209,25 @@ Deno.test(`after one unblock start the first ranked project gets a turn`, () => 
 })
 
 const blocker = (ref: string) => item(ref, { source: `unblock:acme/app#9` })
+
+Deno.test(`#2969 a spare blocker waits for weighted work, then gets the first spare turn`, () => {
+  const spare = item(`acme/tools#1`)
+  const dependency = blocker(`acme/lib#1`)
+  const ready = item(`acme/app#2`)
+  const priorities = {
+    policy: NO_WAIT,
+    standings: [
+      standing(`tools`, 0, { weight: 0 }),
+      standing(`lib`, 1, { weight: 0 }),
+      standing(`app`, 2),
+    ],
+  }
+  const items = [dependency, spare, ready]
+  expect(walked(items, priorities)).toEqual([ready, dependency, spare])
+  priorities.standings[2].weight = 0
+  expect(walked(items, priorities)).toEqual([dependency, spare, ready])
+})
+
 const ranking = {
   policy: NO_WAIT,
   standings: [

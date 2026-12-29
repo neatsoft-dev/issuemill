@@ -187,11 +187,13 @@ Any other database error still fails the whole pass, which starts nothing.
    exclusive item does not hold it, but a claimed one does. A ceiling that the continuations filled
    ends the pass here.
 
-   With focus projects, only their parked runs get first choice of slots. Outside runs with room
-   wait until after the queue, oldest first. If the two-start cap held back any focus item, they
-   stay parked until another pass, even with spare slots. This costs no refusal or slot (#2360).
-   If the cap held only outside items or held nothing, the tick checks room again and continues
-   eligible runs. With no focus, all parked runs keep their original order.
+   With focus projects, their parked runs go first within each
+   [weight group](queue-limits.md#the-ranking). A weight 0 project's parked runs and planning
+   run wait until the weighted queue has had its turn. Outside runs with room wait until after
+   their group's queue, oldest first. If the two-start cap held back a focus item in that group,
+   its outside runs stay parked until another pass, even with spare slots (#2360). This costs no
+   refusal or slot. A cap holding weighted work also defers the entire spare group. With no
+   focus, parked runs keep their original order within each group.
 4. **No project in focus** is a `stopped` row, and the pass ends.
 5. **The queue**, planned again from GitHub only when a focus project is drained, there is no plan
    yet, the list of focus repositories changed, a focus repository's current milestone or the set

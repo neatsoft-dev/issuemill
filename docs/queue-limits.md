@@ -114,11 +114,16 @@ tie order. The socket and `POST /api/call/engine.priorities.set` can also set th
 
 ### The ranking
 
-A pass with a live project orders its queued items across projects
-(`libs/server/engine-queue/rank.ts`, ported from spy4x/ringmaster `src/priorities.ts`): items queued
-to unblock another one go first by rank until one takes a new start. The next new start goes to
-the highest ranked other project that can use it. A project with weight 0 waits until no weighted
-project can use that start, even if that gives the same weighted project both starts.
+A pass with a live project gives weighted projects first choice of lead slots. Within the focus
+it tries their parked runs, plans and queued items before any of those for weight 0. A blocked
+or stopped project leaves room for spare work. For example, a dependency in a weight 0 project
+can run when the weighted issue that needs it cannot. If the two-start cap holds back weighted
+work, spare plans, handoffs and continuations wait too. Merges that need no lead take no slot.
+When every weight is 0, the whole queue competes for the available slots.
+
+In each group, items queued to unblock another one go first by rank until one takes a new
+start (`libs/server/engine-queue/rank.ts`). The next new start goes to the highest ranked other
+project in that group that can use it. One weighted project can take both starts.
 Within each project, unblock items precede ordinary work in rank order, with tooling behind its
 milestone. Without unblock items the ranking decides every pick. Each slot taken adds one running
 run and one run hour to that project's standing for the rest of the pass. Finishing work takes a
@@ -134,8 +139,7 @@ ranks, highest first:
    behind an even
    pace through the week, else 0 (`weeklyPace`, `libs/domain/engine/pace.ts`). The exact share comes
    next.
-3. **Weight 0**, by the order: these projects come after weighted projects except for the first
-   unblock opportunity above.
+3. **Weight 0**, by the order, after weighted projects.
 
 The order breaks every tie. A project with no priorities (one the Projects page does not list)
 competes

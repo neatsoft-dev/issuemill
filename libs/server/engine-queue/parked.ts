@@ -104,7 +104,7 @@ const stateOf = (github: GitHub, issue: string): Promise<IssueState | null> =>
  *
  * Either takes a slot in `started` for the rest of the pass. While any project is live, a shadow
  * project's run takes one in `shadow` that only shadow projects see, since it never launches.
- * With `defer`, collect outside runs with room for a second walk sharing both slot lists.
+ * With `defer`, collect later runs with room for another walk sharing both slot lists.
  *
  * A queued exclusive item holds no continuation back, a claimed one does. A continuation is never
  * exclusive and never an unblock item. `record` gets each event to write.
@@ -119,7 +119,7 @@ export async function continueParked(
   held: HeldPass | null = null,
   record: (event: ParkedEvent) => void = () => {},
   shadow: Slot[] = [],
-  defer?: { focus: ReadonlySet<string>; outside: ParkedRun[] },
+  defer?: (project: string, parked: ParkedRun) => boolean,
 ): Promise<boolean> {
   for (const parked of inputs.parked) {
     const slot: Slot = {
@@ -161,11 +161,8 @@ export async function continueParked(
       skip(room.why)
       continue
     }
-    // Outside runs wait for the queue's cap decision. Recheck room on return, before any read.
-    if (defer && !defer.focus.has(slot.project)) {
-      defer.outside.push(parked)
-      continue
-    }
+    // Recheck room on return, before any read.
+    if (defer?.(slot.project, parked)) continue
     // A malformed reference is refused below, without a read.
     if (isLive && parked.issue && ISSUE_REF.test(parked.issue)) {
       const state = await stateOf(github, parked.issue)

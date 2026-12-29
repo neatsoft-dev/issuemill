@@ -1073,6 +1073,57 @@ const SEED_CWD = `/home/u/sync/code/worktrees/seed/feat/x`
 
 const CAPPED = `held: at most ${START_CAP} new start(s) per pass`
 
+/** Two live focus projects, with seed first in the saved order but only taking spare slots. */
+async function spareSeed(sql: postgres.Sql) {
+  await liveShop(sql, 5)
+  await ownUsage(sql)
+  await project(sql, SEED, 5, 1)
+  await sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES ('seed', FALSE, ${NOW})`
+  await sql`INSERT INTO engine_priority_policy (wait_hours, updated_by) VALUES (0, 1)`
+  await sql`INSERT INTO project_priorities (project, position, weight, updated_by)
+    VALUES ('seed', 0, 0, 1), ('shop', 1, 1, 1)`
+}
+
+Deno.test(`#2969 a weighted start takes the last slot before a spare planning run`, async () => {
+  await withSchema(async (sql) => {
+    await spareSeed(sql)
+    await ownCeiling(sql, 1)
+    const pass = await tick(deps(sql, open(github(P1(1)), SEED, P1(2), P1(3))))
+    expect(rowsOf(pass?.decisions)[0]).toEqual(STARTS[0])
+  })
+})
+
+Deno.test(`#2969 a spare parked run follows weighted starts and precedes fresh spare work`, async () => {
+  await withSchema(async (sql) => {
+    await spareSeed(sql)
+    await ownCeiling(sql, 2)
+    const id = await parked(sql, { cwd: SEED_CWD })
+    const pass = await tick(deps(sql, open(github(P1(1)), SEED, P1(2))))
+    expect(rowsOf(pass?.decisions)).toEqual([
+      ...STARTS,
+      [DecisionKind.Continue, null, `continue parked run ${id}`],
+      [DecisionKind.Stopped, null, `2 of 2 lead runs are active overall`],
+    ])
+  })
+})
+
+Deno.test(`#2969 capped weighted work defers spare handoffs, plans and parked runs`, async () => {
+  await withSchema(async (sql) => {
+    await spareSeed(sql)
+    await parked(sql, { cwd: SEED_CWD })
+    await oldItem(sql, `${SEED}#4`, { handoff: `Next: open the PR.` })
+    const fake = open(github(P1(1), P1(2), P1(3)), SEED, P1(4), P1(5))
+    const pass = await tick(deps(sql, fake))
+    expect(rowsOf(pass?.decisions)).toEqual([
+      ...STARTS,
+      [DecisionKind.Start, `${SHOP}#2`, START],
+      [DecisionKind.Skipped, `${SHOP}#3`, CAPPED],
+      [DecisionKind.Skipped, `${SEED}#4`, CAPPED],
+      [DecisionKind.Skipped, `${SEED}#5`, CAPPED],
+    ])
+  })
+})
+
 /** A live lead limit without a registered repository, so seed is outside the focus. */
 async function outsideRun(sql: postgres.Sql) {
   await liveShop(sql, 5)
@@ -1083,6 +1134,18 @@ async function outsideRun(sql: postgres.Sql) {
     VALUES ('seed', FALSE, ${NOW})`
   return await parked(sql, { cwd: SEED_CWD })
 }
+
+Deno.test(`#2969 a weighted continuation outside focus still beats spare work`, async () => {
+  await withSchema(async (sql) => {
+    const id = await outsideRun(sql)
+    await ownCeiling(sql, 1)
+    await sql`INSERT INTO engine_priority_policy (wait_hours, updated_by) VALUES (0, 1)`
+    await sql`INSERT INTO project_priorities (project, position, weight, updated_by)
+      VALUES ('shop', 0, 0, 1), ('seed', 1, 1, 1)`
+    const pass = await tick(deps(sql, github(P1(1))))
+    expect(pass?.decisions[0].parked).toBe(id)
+  })
+})
 
 for (const ceiling of [3, 5]) {
   Deno.test(`#2360 capped focus work defers an outside run with ceiling ${ceiling}`, async () => {
