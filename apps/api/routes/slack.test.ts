@@ -77,6 +77,7 @@ function fakeInstalls(open: () => Promise<string> = () => Promise.resolve(TOKEN)
   const channels: string[] = []
   let present = true
   const installs: SlackInstalls = {
+    answer: () => Promise.resolve(false),
     list: (userId) =>
       Promise.resolve(
         userId === 7
@@ -832,6 +833,158 @@ describe(`Slack's events`, () => {
       headers: headers ?? await signed(body),
       body,
     })
+
+  const button = {
+    type: `button`,
+    block_id: `choices`,
+    action_id: `answer:${INSTALL_ID}:1`,
+    value: `Wait`,
+  }
+  const responseUrl = `https://hooks.slack.com/actions/T1/123/example`
+  const form = (over = {}) =>
+    new URLSearchParams({
+      payload: JSON.stringify({
+        type: `block_actions`,
+        trigger_id: `trigger`,
+        response_url: responseUrl,
+        team: { id: `T1` },
+        api_app_id: `A1`,
+        channel: { id: `C1` },
+        user: { id: `U1` },
+        message: { ts: `1700000000.123456` },
+        actions: [button],
+        ...over,
+      }),
+    }).toString()
+  const press = async (api: Hono<APIContext>, body: string, headers?: Record<string, string>) =>
+    await post(api, body, {
+      "content-type": `application/x-www-form-urlencoded; charset=utf-8`,
+      ...headers ?? await signed(body),
+    })
+
+  it(`passes only the signed Slack identity and chosen option to the answer store`, async () => {
+    const { api, installs, slack } = setUp()
+    const calls: unknown[] = []
+    installs.answer = (choice) => (calls.push(choice), Promise.resolve(true))
+    const body = form()
+    for (const headers of [{}, await signed(body, 1), await signed(body + `x`)]) {
+      expect((await press(api, body, headers)).status).toBe(401)
+    }
+    expect(calls).toEqual([])
+    const response = await press(api, body)
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe(``)
+    expect(slack.calls).toEqual([])
+    expect(calls).toEqual([{
+      teamId: `T1`,
+      appId: `A1`,
+      channelId: `C1`,
+      userId: `U1`,
+      messageTs: `1700000000.123456`,
+      requestId: `req-test-1`,
+      input: { askId: INSTALL_ID, option: 1, optionLabel: `Wait` },
+    }])
+  })
+
+  it(`ignores malformed Slack actions without saving or replying`, async () => {
+    const { api, installs, slack } = setUp()
+    let calls = 0
+    installs.answer = () => (calls++, Promise.resolve(false))
+    const invalid = [
+      ``,
+      `payload={`,
+      `${form()}&${form()}`,
+      form({ type: `view_submission` }),
+      form({ actions: [] }),
+      form({ actions: [button, button] }),
+      form({ team: null }),
+      form({ user: null }),
+      form({ channel: null }),
+      form({ api_app_id: undefined }),
+      form({ message: null }),
+      form({ message: { ts: `bad` } }),
+      ...[
+        { type: `static_select` },
+        { value: undefined },
+        { value: `` },
+        ...[
+          `answer:bad:1`,
+          `done:${INSTALL_ID}:1`,
+          ...[`-1`, `01`, `1.2`, `100`, `1:note`].map(
+            (index) => `answer:${INSTALL_ID}:${index}`,
+          ),
+        ].map((action_id) => ({ action_id })),
+      ].map((over) => form({ actions: [{ ...button, ...over }] })),
+    ]
+    for (const body of invalid) {
+      const response = await press(api, body)
+      expect(response.status).toBe(200)
+      expect(await response.text()).toBe(``)
+    }
+    expect(calls).toBe(0)
+    expect(slack.calls).toEqual([])
+  })
+
+  it(`posts a private refusal without waiting for Slack or replacing the question`, async () => {
+    const deadline = new AbortController()
+    using timeout = stub(AbortSignal, `timeout`, () => deadline.signal)
+    const requests: Request[] = []
+    const send = (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      requests.push(request)
+      return new Promise<Response>((_, reject) => {
+        request.signal.addEventListener(`abort`, () => reject(new Error(responseUrl)))
+      })
+    }
+    const { api, logged } = setUp({ clientOptions: { fetch: send as typeof fetch } })
+    const response = await press(api, form())
+    expect(requests.length).toBe(1)
+    const [request] = requests
+    expect(request.url).toBe(responseUrl)
+    expect(request.method).toBe(`POST`)
+    expect(request.redirect).toBe(`error`)
+    expect(request.headers.has(`authorization`)).toBe(false)
+    expect(request.headers.get(`content-type`)).toBe(`application/json`)
+    expect(await request.json()).toEqual({
+      response_type: `ephemeral`,
+      replace_original: false,
+      text: `Couldn’t save this answer. Check the dashboard.`,
+    })
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe(``)
+    expect(timeout.calls.map(({ args }) => args[0])).toContain(2_000)
+    deadline.abort()
+    await Promise.resolve()
+    expect(request.signal.aborted).toBe(true)
+    expect(logged).toEqual([])
+    expect(requests.length).toBe(1)
+  })
+
+  it(`skips missing or untrusted Slack refusal URLs`, async () => {
+    const { api, slack } = setUp()
+    const skipped = [
+      undefined,
+      `bad`,
+      responseUrl.replace(`https:`, `http:`),
+      responseUrl.replace(`hooks.`, `user@hooks.`),
+      responseUrl.replace(`.com`, `.com.example.org`),
+      responseUrl.replace(`.com`, `.com:8443`),
+      responseUrl.replace(`actions`, `services`),
+      responseUrl + `?query`,
+      responseUrl + `#fragment`,
+    ]
+    for (const response_url of skipped) {
+      expect((await press(api, form({ response_url }))).status).toBe(200)
+    }
+    expect(slack.calls).toEqual([])
+  })
+
+  it(`does not acknowledge a Slack answer when the store fails`, async () => {
+    const { api, installs } = setUp()
+    installs.answer = () => Promise.reject(new Error(`offline`))
+    api.onError((_error, c) => c.body(null, 500))
+    expect((await press(api, form())).status).toBe(500)
+  })
 
   it(`is not found while the app is off`, async () => {
     const { api } = setUp({ on: false })
