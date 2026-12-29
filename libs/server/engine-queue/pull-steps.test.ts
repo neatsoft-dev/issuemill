@@ -1,6 +1,7 @@
 import { expect } from "@std/expect"
 import { FakeTime } from "@std/testing/time"
 import type postgres from "postgres"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { setInstall } from "@server/engine-settings/+lib.ts"
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { type Pipeline, RedKind } from "./ci-flake.ts"
@@ -16,7 +17,7 @@ import {
 } from "./merge-green.ts"
 import { MainMerged } from "./merge-main.ts"
 import { Base, Checks, Main, Mergeable, Push, Read, Step, WaitFor } from "./next-step.ts"
-import { type PullRow, recordPulls, storePullSteps } from "./pull-steps.ts"
+import { type PullRow, recordPulls, storeMergeWaits, storePullSteps } from "./pull-steps.ts"
 import {
   fakeCi,
   fakeLeads,
@@ -103,7 +104,7 @@ const LINT_FAILED: [string, Pipeline] = [`3/40`, pipelineOf([[`lint`, `failure`]
 
 /** One pass over `pr`, with and without the recorder: what each logged, and the recorded rows. */
 async function pass(
-  pr: MergeCandidate,
+  pr: MergeCandidate | MergeCandidate[],
   setup: (gh: FakeGh, ci: ReturnType<typeof fakeCi>, github: GitHub) => void = () => {},
   over: Partial<MergeDeps> = {},
 ) {
@@ -131,9 +132,17 @@ async function pass(
       log: (line) => log.push(line),
       ...over,
     }
-    const recorded = recordPulls([pr], ports)
-    await mergeGreen([pr], record ? recorded.ports : ports)
-    return { log, calls: gh.calls, reads: ci.reads, rows: recorded.rows(), ports: recorded.ports }
+    const pulls = Array.isArray(pr) ? pr : [pr]
+    const recorded = recordPulls(pulls, ports)
+    await mergeGreen(pulls, record ? recorded.ports : ports)
+    return {
+      log,
+      calls: gh.calls,
+      reads: ci.reads,
+      rows: recorded.rows(),
+      ports: recorded.ports,
+      waits: recorded.waits(),
+    }
   }
   const [plain, recorded] = [await once(false), await once(true)]
   expect(recorded.log).toEqual(plain.log)
@@ -142,6 +151,48 @@ async function pass(
   expect(plain.rows).toEqual([])
   return recorded
 }
+
+Deno.test(`green waits keep a failed merge without copying its error`, async () => {
+  for (const error of [`private`, `not mergeable: private`]) {
+    const { waits } = await pass(candidate(), (_, __, github) => {
+      github.mergePull = () => Promise.reject(new Error(error))
+    })
+    expect(waits).toEqual({ [REPO]: `MergeFailed` })
+  }
+})
+
+Deno.test(`green waits keep one actual hold per repository even when another merges`, async () => {
+  const second = `${REPO}#6`
+  const other = `acme/shop#7`
+  for (const merged of [PR, second, other]) {
+    const { waits } = await pass(
+      [candidate(), candidate({ pr: second }), candidate({ pr: other })],
+      (gh) => {
+        gh.mainCommits.set(`acme/shop`, main(`SUCCESS`))
+        gh.closingPulls.set(`acme/shop`, [])
+        for (const pr of [PR, second, other]) {
+          gh.mergeViews.set(
+            pr,
+            view({
+              isDraft: pr !== merged && pr !== second,
+              headRefOid: pr === second && pr !== merged ? `b`.repeat(40) : HEAD,
+            }),
+          )
+        }
+      },
+    )
+    expect(waits).toEqual({ [merged === other ? REPO : `acme/shop`]: `AskOwner` })
+  }
+})
+
+Deno.test(`green waits exclude empty, closed and pending pulls`, async () => {
+  expect((await pass([])).waits).toEqual({})
+  for (
+    const over of [{ state: `CLOSED` }, { statusCheckRollup: [{ name: CI, conclusion: null }] }]
+  ) {
+    expect((await pass(candidate(), (gh) => gh.mergeViews.set(PR, view(over)))).waits).toEqual({})
+  }
+})
 
 const only = (rows: PullRow[]): PullRow => {
   expect(rows).toHaveLength(1)
@@ -472,7 +523,11 @@ Deno.test(`what the shared read does not say stays unknown`, async () => {
       } as unknown as MergeDeps,
     )
     await recorded.ports.github.mergeSnapshots([PR])
+    expect(recorded.waits()).toEqual(pull === other ? {} : { [REPO]: `NoTurn` })
+    recorded.ports.log(`merge-green: ${PR} held: unclassified private detail`)
+    expect(recorded.waits()).toEqual(pull === other ? {} : { [REPO]: `Other` })
     recorded.ports.log(`merge-green: ${PR} held: main is red`)
+    expect(recorded.waits()).toEqual(pull === other ? {} : { [REPO]: `Main` })
     const row = only(recorded.rows())
     expect(row.facts).toMatchObject({ read: Read.Snapshot, ...facts })
     expect(row.next.step).toBe(facts.byHand ? Step.AskOwner : Step.Wait)
@@ -542,6 +597,25 @@ Deno.test(`labels nobody read leave open whether only a person may merge it`, as
       byHand === null ? Step.Wait : byHand ? Step.AskOwner : Step.Merge,
     )
   }
+})
+
+Deno.test(`green waits skip empty or untracked passes and report a failed write`, async () => {
+  let writes = 0
+  const sql = Object.assign(() => {
+    writes++
+    throw new Error(`private`)
+  }, { json: (value: unknown) => value }) as unknown as postgres.Sql
+  const lines: string[] = []
+  const waits = { [REPO]: `Main` }
+  const log = (line: string) => lines.push(line)
+  const id = uuidV7()
+  await storeMergeWaits(sql, id, {}, log)
+  await storeMergeWaits(sql, undefined, waits, log)
+  expect(writes).toBe(0)
+  expect(lines).toEqual([])
+  await storeMergeWaits(sql, id, waits, log)
+  expect(writes).toBe(1)
+  expect(lines).toEqual([`dispatcher: merge waits not saved: unexpected error`])
 })
 
 const database = (

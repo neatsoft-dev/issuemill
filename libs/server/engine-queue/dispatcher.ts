@@ -42,7 +42,7 @@ import {
   runningRunOf,
 } from "./mirror.ts"
 import type { ReleaseBumps } from "./release-bump.ts"
-import { recordPulls, storePullSteps } from "./pull-steps.ts"
+import { recordPulls, storeMergeWaits, storePullSteps } from "./pull-steps.ts"
 import { projectOf } from "./refs.ts"
 import {
   ownInputs,
@@ -790,6 +790,7 @@ async function afterPass(
     }, {
       room: slots,
       swept: !!tick.sweptAt,
+      tickId: tick.tickId,
     })
     if (deploying && tick.sweptAt) {
       await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${tick.sweptAt}`
@@ -834,10 +835,11 @@ type MergeParts = Pick<
 async function mergePass(
   toMerge: readonly MergeCandidate[],
   { deps, starter, starts, log, ci, mergeMain, checkouts, signal }: MergeParts,
-  { room, swept, only }: {
+  { room, swept, only, tickId }: {
     room: LeadRoom
     swept: boolean
     only?: string
+    tickId?: string
   },
 ): Promise<boolean> {
   // A read failure keeps the normal cooldown, as does an active old engine.
@@ -910,6 +912,7 @@ async function mergePass(
   }
   // Not awaited: the rows only feed a comparison.
   void storePullSteps(deps.sql, recorded.rows(), deps.now, log)
+  await storeMergeWaits(deps.sql, tickId, recorded.waits(), log)
   return deploying
 }
 

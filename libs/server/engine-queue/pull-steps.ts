@@ -44,7 +44,9 @@ import {
   type PullFacts,
   Push,
   Read,
+  Step,
   stepOfLine,
+  WaitFor,
 } from "./next-step.ts"
 
 /** One pull request of a pass, as {@link savePullSteps} stores it. */
@@ -216,12 +218,14 @@ function factsOf(
 export function recordPulls(
   toMerge: readonly MergeCandidate[],
   ports: MergeDeps,
-): { ports: MergeDeps; rows(): PullRow[] } {
+): { ports: MergeDeps; rows(): PullRow[]; waits(): Record<string, string> } {
   const candidates = new Map(toMerge.map((pr) => [pr.pr, pr]))
   const byItem = Map.groupBy(toMerge, (pr) => pr.item)
   const notes = new Map<string, Notes>()
   const mains = new Map<string, Pick<PullFacts, `main` | `push` | `lastPushGreen`>>()
   const rows = new Map<string, PullRow>()
+  const green = new Set<string>()
+  const merged = new Set<string>()
   const runs = new Map<string, Pipeline>()
   let closed = false
   let failed: { error: unknown } | undefined
@@ -240,11 +244,17 @@ export function recordPulls(
     notes.set(pr, blank)
     return blank
   }
+  const seen = (ref: string, pull: MergeView | Snapshot) => {
+    const view = note(ref).seen = seenOf(pull)
+    const pr = candidates.get(ref)
+    if (pr && view.state === `OPEN` && checksOf(view, pr, runs) === Checks.Green) green.add(ref)
+  }
   const logged = (text: string) => {
     const [, ref, line] = /^merge-green: (\S+#\d+) (.+)$/.exec(text) ?? []
     const pr = candidates.get(ref)
     if (!pr || rows.get(ref)?.did) return
     const facts = factsOf(pr, note(ref), mains.get(ref.split(`#`)[0]), runs)
+    if (facts.open && facts.checks === Checks.Green) green.add(ref)
     rows.set(ref, {
       pr: ref,
       head: pr.head,
@@ -260,7 +270,7 @@ export function recordPulls(
     async mergeSnapshots(refs) {
       const pulls = await ports.github.mergeSnapshots(refs)
       noting(() => {
-        for (const [ref, pull] of pulls) note(ref).seen = seenOf(pull)
+        for (const [ref, pull] of pulls) seen(ref, pull)
       })
       return pulls
     },
@@ -336,12 +346,39 @@ export function recordPulls(
           return why
         },
       },
-      inspected: (pr, view) => noting(() => note(pr).seen = seenOf(view)),
-      observed: (pr, facts) => noting(() => Object.assign(note(pr), facts)),
+      inspected: (pr, view) => noting(() => seen(pr, view)),
+      observed: (pr, { merged: landed, ...facts }) =>
+        noting(() => {
+          if (landed) merged.add(pr.split(`#`)[0])
+          Object.assign(note(pr), facts)
+        }),
       log(text) {
         ports.log(text)
         noting(() => logged(text))
       },
+    },
+    waits() {
+      const waits = new Map<string, string>()
+      for (const { pr } of toMerge) {
+        if (!green.has(pr)) continue
+        const repo = pr.split(`#`)[0]
+        if (merged.has(repo) || waits.has(repo)) continue
+        const row = rows.get(pr)
+        const did = row?.did
+        waits.set(
+          repo,
+          !row
+            ? `NoTurn`
+            : !did
+            ? `Other`
+            : did.waitFor
+            ? WaitFor[did.waitFor]
+            : did.step === Step.Merge
+            ? `MergeFailed`
+            : Step[did.step],
+        )
+      }
+      return Object.fromEntries(waits)
     },
     rows() {
       closed = true
@@ -410,6 +447,24 @@ function report(log: (line: string) => void, what: string, failure?: { error: un
     log(failure ? `${what}: ${failureCategory(failure.error)}` : what)
   } catch {
     // There is nowhere else to report it.
+  }
+}
+
+/** The merge pass can finish after another tick starts. Only update the pass that sent it. */
+export async function storeMergeWaits(
+  sql: postgres.Sql,
+  tickId: string | undefined,
+  waits: Record<string, string>,
+  log: (line: string) => void,
+) {
+  if (!tickId || !Object.keys(waits).length) return
+  try {
+    const write = sql`UPDATE tick_passes SET merge_waits = ${
+      sql.json(waits)
+    } WHERE tick_id = ${tickId}`
+    await withDeadline(write, SAVE_LIMIT_MS, () => write.cancel().catch(() => {}))
+  } catch (error) {
+    report(log, `dispatcher: merge waits not saved`, { error })
   }
 }
 

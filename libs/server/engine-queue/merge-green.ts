@@ -898,6 +898,7 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   inspected?(pr: string, view: MergeView): void
   /** Facts learned inside the pass that its ports alone cannot show. */
   observed?(pr: string, facts: {
+    merged?: boolean
     red?: RedKind
     redBase?: boolean
     failedRead?: boolean
@@ -2559,6 +2560,7 @@ async function settlePull(
   deps.commits.delete(repo)
   deps.pulls.delete(repo)
   deps.merged.add(repo)
+  deps.observed?.(pr.pr, { merged: true })
   deps.views.set(pr.pr, { ...view, state: `MERGED` })
   deps.updated.delete(pr.pr)
   // The line starts with the registered name in every record; a renamed repository adds its new one.

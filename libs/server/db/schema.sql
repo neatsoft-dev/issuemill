@@ -3636,7 +3636,8 @@ CREATE TABLE tick_passes (
     ci_pending INTEGER,
     ci_pending_by_repo JSONB,
     skip_counts JSONB,
-    idle_reason TEXT
+    idle_reason TEXT,
+    merge_waits JSONB
 );
 
 -- The red streaks the shadow tick has decided (docs/engine-queue.md). `issue` is the streak's fix

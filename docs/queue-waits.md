@@ -30,6 +30,14 @@ continuation or plan. It keeps the stop or load hold. For a generic ending such 
 it takes the first recorded live skip in decision order, or `live work is waiting` if none exists.
 Other passes and older rows have `NULL`.
 
+After the merge sweep, the dispatcher fills `merge_waits` for repositories where it saw an open
+PR with green checks but confirmed no merge. For example, `{"owner/repo":"Main"}` means the
+default branch held the first such PR in candidate order. The reason names the observed wait or
+action from [the pull record](queue-pulls.md). `MergeFailed` covers a failed or refused merge,
+`NoTurn` a PR seen without a decision, and `Other` an unclassified decision. A merge excludes
+only its own repository. The column stays `NULL` without a recorded wait, including before the
+sweep finishes. A standalone merge step has no pass to update.
+
 `ci_pending` is the CI backlog the pass read (Woodpecker's pending workflows), a record that
 decides nothing, and
 `ci_pending_by_repo` the split of that same read by repository, `{"owner/repo": n}`, with

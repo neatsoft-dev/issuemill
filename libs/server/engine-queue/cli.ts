@@ -81,6 +81,7 @@ export async function runTick(
   /** The pass in one short line for the dispatcher's journal ({@link tickLine}). */
   line: string
   committed: boolean
+  tickId?: string
   /** The category of the error a failed tick threw ({@link failureCategory}), else `null`. */
   failure: string | null
   decisions: readonly Decision[]
@@ -119,6 +120,7 @@ export async function runTick(
       outcome: { code: 0, body: { success: true, output } },
       line: tickLine(result),
       committed: true,
+      tickId: result.tickId,
       failure: null,
       decisions: result.decisions,
 

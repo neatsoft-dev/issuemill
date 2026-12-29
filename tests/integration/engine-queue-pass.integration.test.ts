@@ -8,6 +8,7 @@ import {
   tick,
   type TickDeps,
 } from "@server/engine-queue/+lib.ts"
+import { storeMergeWaits } from "@server/engine-queue/pull-steps.ts"
 import type { FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { signals } from "@server/engine-queue/testing/inputs.ts"
 import { hintsDuring } from "./engine-hints.ts"
@@ -43,6 +44,20 @@ import {
 
 const minutesLater = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000)
 const REFUSED = `design not approved: the decision has no answer`
+
+Deno.test(`green waits update only the originating tick after a later tick starts`, async () => {
+  await withSchema(async (sql) => {
+    const earlier = uuidV7()
+    await sql`INSERT INTO tick_passes (tick_id, started_at, duration_ms, counts)
+      VALUES (${earlier}, ${NOW}, 0, '{}'), (${uuidV7()}, ${minutesLater(1)}, 0, '{}')`
+    const waits = { [SHOP]: `Main`, [SEED]: `Checks` }
+    const lines: string[] = []
+    await storeMergeWaits(sql, earlier, waits, (line) => lines.push(line))
+    expect(lines).toEqual([])
+    const rows = await sql`SELECT merge_waits FROM tick_passes ORDER BY started_at`
+    expect(rows.map((row) => row.merge_waits)).toEqual([waits, null])
+  })
+})
 
 // https://github.com/spy4x/issuemill/issues/2384
 for (
