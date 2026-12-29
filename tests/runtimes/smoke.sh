@@ -26,9 +26,16 @@ if [ -z "${RUNTIMES_SMOKE_COPY:-}" ]; then
   # Copy dependencies so builds can write without changing the checkout. List paths separately:
   # when Deno removes its poll file, recursive tar fails on the changed parent directory.
   if [ -d node_modules ]; then
-    find node_modules -path node_modules/.deno/.deno.lock.poll -prune -o -print0 |
-      tar --no-recursion --null -T - -cf - |
-      tar -xf - -C "$COPY"
+    # A concurrent install can replace packages between find and tar. Retry once from scratch.
+    for try in 1 2; do
+      find node_modules -path node_modules/.deno/.deno.lock.poll -prune -o -print0 |
+        tar --no-recursion --null -T - -cf - |
+        tar -xf - -C "$COPY" && break
+      [ "$try" = 2 ] && exit 1
+      if [ -d "$COPY/node_modules" ]; then
+        find "${COPY:?}/node_modules" -delete
+      fi
+    done
   fi
   cd "$COPY"
   if [ -f linked.txt ]; then

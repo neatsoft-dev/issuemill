@@ -15,7 +15,13 @@ const LINES = 60
 const FAKES = {
   git: `set -e
 mkdir -p tests/runtimes
-echo 'echo runtime started' >tests/runtimes/smoke.sh
+cp "$SCRIPT" tests/runtimes/smoke.sh
+if [ "$COPY_CASE" = churn ]; then
+  mkdir -p node_modules/.deno/old node_modules/.bin
+  touch node_modules/.deno/old/cli node_modules/stale
+  ln -s ../.deno/old/cli node_modules/.bin/nanoid
+  ln -s ../.deno/old/cli node_modules/.bin/jsesc
+fi
 if [ "$COPY_CASE" != missing ]; then
   mkdir -p node_modules/.deno/pkg/node_modules/.deno
   echo original >node_modules/.deno/pkg/node_modules/.deno/.deno.lock.poll
@@ -24,11 +30,22 @@ if [ "$COPY_CASE" != missing ]; then
   # Force an archive checkpoint while recursive tar is still inside .deno.
   truncate -s 32K node_modules/.deno/pkg/data
 fi
-printf 'tests/runtimes/smoke.sh\\0'`,
+printf 'tests/runtimes/smoke.sh\\0infra/configs\\0'`,
   tar: `[ -z "$IN_TAR" ] || exit 99
 export IN_TAR=1
 if [[ "$*" == *-cf* && "$*" != *--ignore-failed-read* ]]; then
+  echo copying >&2
   case "$COPY_CASE" in
+    churn)
+      if [ -e node_modules/stale ]; then
+        # Finish enumeration before removing entries. Only the partial copy gets stale.
+        cat >"$FAKE/list"
+        find node_modules/{.bin/nanoid,.bin/jsesc,.deno/.deno.lock.poll,.deno/old} -delete || exit 98
+        "$REAL_TAR" "$@" <"$FAKE/list"
+        status=$?
+        unlink node_modules/stale
+        exit "$status"
+      fi ;;
     vanished) set -- "$@" --checkpoint=1 --checkpoint-action='exec=
       if [ "$TAR_CHECKPOINT" = 1 ]; then
         unlink node_modules/.deno/.deno.lock.poll && echo vanished >&2
@@ -40,6 +57,8 @@ exec "$REAL_TAR" "$@"`,
   deno: `case "$*" in
   "install --frozen")
     echo installing
+    [ "$COPY_CASE" != broken ] || exit 1
+    [ ! -e node_modules/stale ] || echo "partial copy"
     [ -d node_modules ] || exit 0
     [ ! -e node_modules/.deno/.deno.lock.poll ] || echo "copied poll"
     [ ! -L node_modules/pkg ] || echo "link preserved"
@@ -49,8 +68,8 @@ exec "$REAL_TAR" "$@"`,
     echo "source: $(cat "$FAKE/$file")" ;;
   *"stack-database.ts create"*) echo template_runtimes_fake ;;
   "task vapid-key:create") echo '{}' >infra/configs/vapid.json ;;
-  *"check.ts api"*) [ "$FAIL_CHECK" != api ] && echo worker >"$FAKE/current" ;;
-  *"check.ts website"*) [ "$FAIL_CHECK" != website ] ;;
+  *"check.ts api"*) echo "check api"; [ "$FAIL_CHECK" != api ] && echo worker >"$FAKE/current" ;;
+  *"check.ts website"*) echo "check website"; [ "$FAIL_CHECK" != website ] ;;
 esac`,
   node: `case "$1" in
   */api.js) name=api ;;
@@ -77,6 +96,7 @@ exit 1`,
   // Returns once the awaited process has written its log, and has ended if the case says so, so
   // the script's polling never outruns a fake on a busy machine.
   sleep: `name=$(cat "$FAKE/current" 2>/dev/null || echo api)
+[ "$1" != 10 ] || exit 0
 for _ in $(seq 1 1000); do
   if [ -e "$FAKE/printed-$name" ]; then
     [ "$EXITS" = $name ] && kill -0 "$(cat "$FAKE/pid-$name")" 2>/dev/null || exit 0
@@ -86,7 +106,7 @@ done`,
 }
 
 interface Case {
-  copy?: `present` | `vanished` | `missing` | `error`
+  copy?: `present` | `vanished` | `missing` | `error` | `churn` | `broken`
   /** The process that ends after writing its log. */
   exits?: string
   /** The process that stays alive and never gets ready. */
@@ -95,7 +115,7 @@ interface Case {
   failCheck?: string
 }
 
-/** Runs the script on Node only and returns its exit code and output lines. */
+/** Runs the script with fake runtimes and returns its exit code and output lines. */
 async function smoke({ exits = ``, silent = ``, failCheck = ``, copy }: Case) {
   const dir = await Deno.makeTempDir({
     dir: fromFileUrl(new URL(`.`, import.meta.url)),
@@ -109,6 +129,7 @@ async function smoke({ exits = ``, silent = ``, failCheck = ``, copy }: Case) {
       await Deno.writeTextFile(`${dir}/bin/${name}`, `#!/usr/bin/env bash\n${body}\n`)
       await Deno.chmod(`${dir}/bin/${name}`, 0o755)
     }
+    await Deno.copyFile(`${dir}/bin/node`, `${dir}/bin/bun`)
     const result = await new Deno.Command(`bash`, {
       args: [
         `-c`,
@@ -121,7 +142,8 @@ async function smoke({ exits = ``, silent = ``, failCheck = ``, copy }: Case) {
       env: {
         RUNTIMES_SMOKE_COPY: copy ? `` : `1`,
         COPY_CASE: copy ?? ``,
-        RUNTIMES: `node`,
+        SCRIPT,
+        RUNTIMES: copy === `churn` ? `node bun` : `node`,
         API_PORT: `8000`,
         MPA_PORT: `8001`,
         DB_NAME: `postgres`,
@@ -159,7 +181,7 @@ for (const copy of [`present`, `vanished`] as const) {
     expect(lines).toContain(`link preserved`)
     expect(lines).toContain(`original`)
     expect(lines).toContain(`source: original`)
-    expect(lines).toContain(`runtime started`)
+    expect(lines).toContain(`check website`)
   })
 }
 
@@ -167,13 +189,39 @@ Deno.test(`runtime copy installs when node_modules is missing`, async () => {
   const { code, lines } = await smoke({ copy: `missing` })
   expect(code, lines.join(`\n`)).toBe(0)
   expect(lines).toContain(`installing`)
-  expect(lines).toContain(`runtime started`)
+  expect(lines).toContain(`check website`)
+})
+
+Deno.test(`runtime copy retries from scratch when links, lock and package vanish`, async () => {
+  const { code, lines } = await smoke({ copy: `churn` })
+  expect(code, lines.join(`\n`)).toBe(0)
+  expect(lines).not.toContain(`partial copy`)
+  expect(lines).toContain(`source: original`)
+  expect(lines.filter((line) => /^(copying|installing|== |check )/.test(line))).toEqual([
+    `copying`,
+    `copying`,
+    `installing`,
+    `== node`,
+    `check api`,
+    `check website`,
+    `== bun`,
+    `check api`,
+    `check website`,
+  ])
+})
+
+Deno.test(`runtime copy stops before runtime checks when install fails`, async () => {
+  const { code, lines } = await smoke({ copy: `broken` })
+  expect(code, lines.join(`\n`)).toBe(1)
+  expect(lines.filter((line) => line === `installing`)).toHaveLength(3)
+  expect(lines).not.toContain(`== node`)
 })
 
 Deno.test(`runtime copy stops before install on a dependency read error`, async () => {
   const { code, lines } = await smoke({ copy: `error` })
   expect(code, lines.join(`\n`)).not.toBe(0)
   expect(lines.join(`\n`)).toContain(`node_modules/missing`)
+  expect(lines.filter((line) => line === `copying`)).toHaveLength(2)
   expect(lines).not.toContain(`installing`)
 })
 
