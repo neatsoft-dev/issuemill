@@ -11,6 +11,7 @@ import { SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { engineSpendStore as store } from "../state/engine-spend.ts"
 import { preferencesState } from "../state/preferences.ts"
 import { dashboardScope, nowGroup } from "../state/now-scope.ts"
+import { selectionStore } from "../state/selection.ts"
 import { sessionState } from "../state/session.ts"
 
 const network = createOnlineStatus()
@@ -60,11 +61,13 @@ export function SpendView() {
   const period = spendPeriod(named, now, timeZone)
   // Keyed on the address, so the zone of an answer never starts a second read. No month asks the
   // engine for its current month, which it picks in its own zone.
+  // Until the picker is ready, null does not mean the operator asked for all groups.
+  const canRead = operator && selectionStore.known.value
   const group = nowGroup.value
   useLayoutEffect(
     () =>
-      operator ? store.open(named ? { from: period.from, to: period.to } : null, group) : undefined,
-    [operator, named, group],
+      canRead ? store.open(named ? { from: period.from, to: period.to } : null, group) : undefined,
+    [canRead, named, group],
   )
   useEffect(() => network.watch(), [])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />

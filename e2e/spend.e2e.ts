@@ -2,6 +2,7 @@ import type { APIRequestContext, Page, Route } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
 import { gotoApp, signIn } from "./fixtures/app.ts"
+import { createGroup, openGroups } from "./fixtures/groups.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpAdmin } from "./fixtures/sign-up.ts"
 
@@ -16,7 +17,7 @@ import { signUpAdmin } from "./fixtures/sign-up.ts"
 const appBase = "http://app.localhost"
 const password = "Passw0rd!"
 
-/** The Spend read, with a query for a named month or none for the current one. */
+/** The Spend read, for any group and month. */
 const SPEND_READ = (url: URL) => url.pathname === "/api/engine/spend"
 
 /** The WCAG A and AA rules axe-core checks a page against. */
@@ -50,7 +51,7 @@ async function press(page: Page, key: string): Promise<void> {
  */
 async function serveSpend(route: Route, limitsUsd = 200): Promise<void> {
   const url = new URL(route.request().url())
-  // No query asks for the current month, which the engine picks; here, the UTC one.
+  // Without dates the engine picks the current month, here the UTC one.
   const today = new Date()
   const first = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1))
   const last = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0))
@@ -120,7 +121,7 @@ async function serveSpend(route: Route, limitsUsd = 200): Promise<void> {
 }
 
 test.describe("Spend", () => {
-  test("shows the month's spend, names its chart, steps months with [ and t, passes axe-core in light and dark and fits a phone", async ({ page, request }) => {
+  test("keeps the selected group when stepping months with [ and t until All my groups is pressed, names the chart, passes axe-core in light and dark and fits a phone", async ({ page, request }) => {
     // Four passes through axe-core on the dev server outgrow 30 s.
     test.setTimeout(120_000)
     const email = `e2e-spend-${uuidV7().slice(-8)}@example.com`
@@ -128,23 +129,39 @@ test.describe("Spend", () => {
       await signUpAdmin(request, email)
       await signIn(page, email, password)
       const title = page.locator("[data-e2e=page-title]")
+      await openGroups(page)
+      await createGroup(page, `Spend team`)
+      const groupId = new URL(page.url()).pathname.replace(`/groups/`, ``)
+      await expect.poll(async () => {
+        const response = await page.request.get(`${appBase}/api/groups/selected`)
+        return (await response.json()).groupId
+      }).toBe(groupId)
+      const current = `group=${groupId}`
 
       // The real read answers on the shared stack: figures, or the empty state, never an error.
       const settled = page.locator("[data-e2e=spend-figures], [data-e2e=spend-empty]")
-      await gotoApp(page, `/spend`, settled)
+      const [first] = await Promise.all([
+        page.waitForRequest((request) => SPEND_READ(new URL(request.url()))),
+        gotoApp(page, `/spend`, settled),
+      ])
+      expect(new URL(first.url()).search).toBe(`?${current}`)
       await expect(title).toHaveText("Spend")
       await expect(page.locator("[data-e2e=spend-error]")).toHaveCount(0)
 
+      // Count reads from the rail separately from the app's startup refresh.
+      await openGroups(page)
       const asked: string[] = []
       await page.route(SPEND_READ, (route) => {
-        asked.push(new URL(route.request().url()).search)
+        const { searchParams } = new URL(route.request().url())
+        searchParams.sort()
+        asked.push(searchParams.toString())
         return serveSpend(route)
       })
       const figures = page.locator("[data-e2e=spend-figures]")
-      await gotoApp(page, `/spend`, figures)
-      // The current month is one read that names no day: the engine picks it in its own zone.
-      expect(asked).toEqual([""])
+      await page.locator(`[data-e2e=rail-shell-rail] a[href="/spend"]`).click()
       await expect(figures).toContainText("$42 of $200")
+      // The current month is one read that names no day: the engine picks it in its own zone.
+      expect(asked).toEqual([current])
       await expect(page.locator("[data-e2e=spend-group-limits]")).toHaveText("Group limits $200")
       await expect(page.locator("[data-e2e=spend-daily] [data-chart-reference]")).toHaveCount(1)
       await expect(figures).toContainText("8 issues for $250")
@@ -168,10 +185,16 @@ test.describe("Spend", () => {
       await press(page, "[")
       await expect(page).toHaveURL(/\/spend\?month=\d{4}-\d{2}$/)
       const month = new URL(page.url()).searchParams.get("month")!
-      await expect.poll(() => asked.at(-1)).toContain(`from=${month}-01`)
+      const [year, monthNumber] = month.split(`-`).map(Number)
+      const last = new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10)
+      const previous = `from=${month}-01&${current}&to=${last}`
+      await expect.poll(() => asked).toEqual([current, previous])
       await press(page, "t")
       await expect(page).toHaveURL(/\/spend$/)
-      await expect.poll(() => asked.at(-1)).toBe("")
+      await expect.poll(() => asked).toEqual([current, previous, current])
+
+      await page.getByRole(`button`, { name: `All my groups` }).click()
+      await expect.poll(() => asked).toEqual([current, previous, current, ``])
 
       // All limits, beside the group limits, opens Limits.
       await page.locator("[data-e2e=spend-limits-link]").click()
