@@ -16,6 +16,7 @@ import { isUnknownOutcome } from "@spy4x/realtime/calls"
 import { callCommand } from "../modules.ts"
 import { apiFetch } from "../state/api.ts"
 import { ENGINE_PROJECTS_PATH, engineProjectsStore } from "../state/engine-projects.ts"
+import { selectionStore } from "../state/selection.ts"
 import { sessionState } from "../state/session.ts"
 import { toasts } from "../state/toasts.ts"
 
@@ -58,7 +59,9 @@ export function ProjectAddView() {
   const [pending, setPending] = useState(false)
   const [picked, setPicked] = useState(``)
   useEffect(() => network.watch(), [])
-  useEffect(() => engineProjectsStore.open(), [])
+  // A first read for all groups would drop the focused radio when the selected group arrives.
+  const selectionKnown = selectionStore.known.value
+  useEffect(() => selectionKnown ? engineProjectsStore.open() : undefined, [selectionKnown])
   // The name typed now: an answer to the check of an older one is dropped.
   const current = useRef(``)
   const [check] = useState(() =>

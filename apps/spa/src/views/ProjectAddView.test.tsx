@@ -13,6 +13,7 @@ import { memoryLocation } from "wouter-preact/memory-location"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import { UserMFAStatus, UserRole } from "@domain/identity"
 import { engineProjectsStore } from "../state/engine-projects.ts"
+import { selectionStore } from "../state/selection.ts"
 import { sessionState } from "../state/session.ts"
 import { toasts } from "../state/toasts.ts"
 import { addProjectCalls, ProjectAddView } from "./ProjectAddView.tsx"
@@ -95,6 +96,7 @@ let root: HTMLElement
 let visited: string[]
 
 beforeEach(() => {
+  selectionStore.known.value = true
   checks = []
   checkAnswer = checkSays(`free`)
 })
@@ -103,6 +105,7 @@ afterEach(async () => {
   await act(() => render(null, root))
   root.remove()
   engineProjectsStore.reset()
+  selectionStore.reset()
   for (const toast of [...toasts.list.value]) toasts.remove(toast.id)
 })
 
@@ -168,6 +171,20 @@ const UNKNOWN =
 const SUCCESS = `Added shop. Turn on Automation to allow new runs and automatic merges.`
 
 describe(`"Add project" and the add's answer`, () => {
+  // spy4x/issuemill#3000
+  it(`waits for the selected group before offering accounts that could lose focus`, async () => {
+    selectionStore.known.value = false
+    await typeShop()
+    const choice = `[data-e2e=project-add-account-neat]`
+    expect(find(choice) !== null).toBe(false)
+    await act(() => {
+      selectionStore.groupId.value = `01a1cd00-0000-7000-8000-000000000001`
+      selectionStore.known.value = true
+    })
+    await settle()
+    expect(find(choice) !== null).toBe(true)
+  })
+
   it(`says it added the project and lands on its page`, async () => {
     const held = await add()
     await act(() => held.succeed())
