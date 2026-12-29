@@ -63,7 +63,7 @@ async function person(sql: postgres.Sql, role: UserRole): Promise<number> {
 
 /** The engine data the servers held before the migration, in its shape. */
 async function liveShaped(sql: postgres.Sql): Promise<void> {
-  await sql`INSERT INTO engine_accounts (account) VALUES ('client'), ('neatsoft'), ('personal')`
+  await sql`INSERT INTO engine_accounts (account) VALUES ('alpha'), ('neatsoft'), ('personal')`
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
     VALUES ('seed', 'spy4x/seed', ${NOW}, 0), ('ringmaster', 'acme/ringmaster', ${NOW}, 1)`
   // The schema of then checked one login written into it, which a later migration made a setting.
@@ -90,7 +90,7 @@ async function groupsNow(sql: postgres.Sql) {
 
 const AFTER = {
   accounts: [
-    { account: `client`, name: `Personal` },
+    { account: `alpha`, name: `Personal` },
     { account: `neatsoft`, name: `Personal` },
     { account: `personal`, name: `Personal` },
   ],
