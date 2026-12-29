@@ -7,7 +7,7 @@
  */
 import type postgres from "postgres"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
-import { composeAnswer, ERROR_MAX, NEEDS_DECISION, quote } from "./answered.ts"
+import { composeAnswer, ERROR_MAX, NEEDS_DECISION, pendingDecisions, quote } from "./answered.ts"
 import type { GitHub } from "./github.ts"
 import { hasLabel } from "./plan.ts"
 import { install } from "@server/engine-settings/install.ts"
@@ -169,21 +169,8 @@ export const sqlCommentStore = (sql: postgres.Sql): CommentStore => ({
         WHERE id = ${id} AND undone_at IS NULL AND commented_at IS NULL
         FOR UPDATE`
       if (!row) return false
-      // The lock prevents Undo of this answer. Others must already be posted or applied.
-      // A GitHub question's mirror only reflects the label.
       const mark = await post(async (issue) => {
-        const [open] = await tx`
-          SELECT 1 FROM (
-            SELECT id, issue, kind, source, closed_at FROM asks
-            UNION ALL SELECT id, issue, kind, source, closed_at FROM engine_asks
-          ) o
-          WHERE o.issue = ${issue} AND o.closed_at IS NULL
-            AND o.kind IN ('decision', 'question') AND o.source NOT LIKE 'github:question:%'
-            AND NOT EXISTS (
-              SELECT 1 FROM ask_answers WHERE ask_id = o.id AND undone_at IS NULL
-                AND (id = ${id} OR commented_at IS NOT NULL OR applied_at IS NOT NULL)
-            )
-          LIMIT 1`
+        const [open] = await tx`${pendingDecisions(tx, issue, id)} LIMIT 1`
         return Boolean(open)
       })
       if (mark) await tx`UPDATE ask_answers SET commented_at = now() WHERE id = ${id}`

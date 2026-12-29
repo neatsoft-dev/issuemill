@@ -38,8 +38,8 @@ newer sweep replaced leaves that sweep's ten-minute interval intact.
 
 Then, still before the lock, the owner's answers are posted on their issues
 ([below](queue-answers.md#answers-posted-on-github)),
-and `needs-decision` comes off the issues of answered
-decisions ([below](queue-answers.md#answered-decisions)) and of items a run recorded as done
+and `needs-decision` comes off issues with [answered decisions](queue-answers.md#answered-decisions)
+once no other decision or question needs an answer, and off issues a run recorded as done
 ([below](queue-review.md#recorded-evidence)).
 
 The rest runs under the tick's lock, a Postgres session lock; another tick running at the same time

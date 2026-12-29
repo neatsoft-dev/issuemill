@@ -65,7 +65,28 @@ interface AnsweredDecision {
   note: string | null
 }
 
-/** The live answers to open decisions whose item is still blocked on the run that asked. */
+/**
+ * Open decisions or questions still waiting on this issue. The current answer counts while
+ * posting or applying it. Other answers must be past Undo. A GitHub mirror only reflects the label.
+ */
+export const pendingDecisions = (
+  sql: postgres.Sql | postgres.TransactionSql,
+  issue: string | postgres.PendingQuery<postgres.Row[]>,
+  answerId: string | postgres.PendingQuery<postgres.Row[]>,
+) =>
+  sql`
+    SELECT 1 FROM (
+      SELECT id, issue, kind, source, closed_at FROM asks
+      UNION ALL SELECT id, issue, kind, source, closed_at FROM engine_asks
+    ) o
+    WHERE lower(o.issue) = lower(${issue}) AND o.closed_at IS NULL
+      AND o.kind IN ('decision', 'question') AND o.source NOT LIKE 'github:question:%'
+      AND NOT EXISTS (
+        SELECT 1 FROM ask_answers WHERE ask_id = o.id AND undone_at IS NULL
+          AND (id = ${answerId} OR commented_at IS NOT NULL OR applied_at IS NOT NULL)
+      )`
+
+/** A blocked run's live answers, once no other decision on the issue needs an answer. */
 const liveAnswers = (sql: postgres.Sql | postgres.TransactionSql) =>
   sql`
     FROM ask_answers ans
@@ -73,7 +94,8 @@ const liveAnswers = (sql: postgres.Sql | postgres.TransactionSql) =>
     JOIN queue_items q ON q.run_id = a.run_id
     WHERE ans.undone_at IS NULL AND ans.kind = 'answer'
       AND a.closed_at IS NULL AND a.kind = 'decision' AND a.source = 'run:' || a.run_id::text
-      AND q.status = ${QueueStatus.Blocked}`
+      AND q.status = ${QueueStatus.Blocked}
+      AND NOT EXISTS (${pendingDecisions(sql, sql`q.issue`, sql`ans.id`)})`
 
 /** What {@link readyAnswers} found: the issues to apply, and one line per issue that must wait. */
 export interface ReadyAnswers {
@@ -125,7 +147,8 @@ const EVIDENCE_MATCH = (sql: postgres.Sql | postgres.TransactionSql) =>
     WHERE ev.applied_at IS NULL AND NOT ${waitsOnOwner(sql)}`
 
 /**
- * Takes `needs-decision` off each issue with a live answer, or a live Mark done or evidence that
+ * Takes `needs-decision` off each issue with no decision left pending after a live answer,
+ * or a live Mark done or evidence that
  * would queue its item again, because the plan refuses an issue that carries it. A Mark done of an item that names
  * no run also takes `in-progress` off: no run the engine knows of claims that issue, the owner's
  * Mark done releases it, and no later pass then drops the item for that label; so does recorded

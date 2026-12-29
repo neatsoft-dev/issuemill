@@ -84,10 +84,12 @@ the marker link the two.
 A lead that ends `blocked` on a decision leaves its item blocked, with the run's id on the row, and
 the decision on Now's "Needs you". Before its lock and with no transaction open, every tick reads
 the issues with a live answer (not undone) to an open decision of a run whose item is still blocked
-on that run, and removes `needs-decision` from each issue that carries it, because the plan refuses
-an issue with that label. When GitHub cannot show the issue or refuses the removal, the item stays
-blocked, its ask stays open, the tick logs one `decision answer waits: <issue>: <error>` line, and
-the next pass tries again.
+on that run. If another decision or question still needs an answer under the
+[posting rule](#answers-posted-on-github), the tick leaves the label alone and keeps the item
+blocked even if the label is absent. Otherwise it removes `needs-decision` if present, because the
+plan refuses an issue with that label. If GitHub cannot show the issue or remove the label, the
+item stays blocked and its ask stays open. The tick logs `decision answer waits: <issue>: <error>`
+and tries again on the next pass.
 
 Right after it expires claims and also while paused, the tick applies the answers of the issues
 that are ready; an answer that arrived after that read waits for the next pass. One update sets the

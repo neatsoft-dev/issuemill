@@ -510,11 +510,16 @@ Deno.test(`an own decision takes a valid option and refuses an index past its op
 /** The fake `gh` with shop's issue `ref` open, labelled `labels`; `in-progress` is an hour old. */
 function githubWith(ref: string, labels: string[]) {
   const fake = fakeGh()
-  const open = sampleIssue(Number(ref.split(`#`)[1]), labels)
+  const at = EARLIER.toISOString()
+  const open = {
+    ...sampleIssue(Number(ref.split(`#`)[1]), labels),
+    createdAt: at,
+    updatedAt: at,
+  }
   fake.issues.set(SHOP, [open])
   for (const repo of [`acme/dotfiles`, `acme/ringmaster`]) fake.issues.set(repo, [])
   fake.views.set(ref, fake.view(open, SHOP))
-  fake.labeled.set(ref, [[EARLIER.toISOString()]])
+  fake.labeled.set(ref, [[at]])
   return fake
 }
 
@@ -557,6 +562,48 @@ async function expectStillBlocked(sql: postgres.Sql, made: { issue: string; askI
   expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Blocked)
   expect((await askOf(sql, made.askId)).closed_at).toBeNull()
 }
+
+for (const casing of [`matching`, `mixed`]) {
+  Deno.test(`a run answer waits for a session decision with ${casing} repo casing`, async () => {
+    await withSchema(async (sql) => {
+      await focusShop(sql)
+      const made = await scene(sql)
+      const sibling = uuidV7()
+      const issue = casing === `mixed` ? made.issue.toUpperCase() : made.issue
+      await sql`INSERT INTO asks (id, project, issue, source, kind, question, created_at)
+        VALUES (${sibling}, 'shop', ${issue}, ${`ask:${sibling}`}, 'decision', 'When?', ${EARLIER})`
+      const fake = githubWith(made.issue, LABELLED)
+      // Both spellings share one issue and its labels on GitHub.
+      const github = ghCli((args, options) =>
+        fake.exec(args.map((arg) => arg === SHOP.toUpperCase() ? SHOP : arg), options)
+      )
+      await tickOn(sql, github)
+      await expectStillBlocked(sql, made)
+      expect(removals(fake)).toEqual([])
+
+      await sql`INSERT INTO ask_answers (id, ask_id, kind, note, answered_by, answered_at)
+        VALUES (${uuidV7()}, ${sibling}, 'answer', 'Today', 1, ${NOW})`
+      await tickOn(sql, github)
+      await expectRequeued(sql, made.issue)
+      expect(removals(fake)).toEqual([removalOf(made.issue)])
+    })
+  })
+}
+
+Deno.test(`a run answer waits without a label while a sibling answer can be undone or was undone`, async () => {
+  await withSchema(async (sql) => {
+    const made = await scene(sql)
+    const sibling = uuidV7()
+    await sql`INSERT INTO engine_asks (id, project, issue, source, kind, question, created_at)
+      VALUES (${sibling}, 'shop', ${made.issue}, 'old:ask', 'question', 'When?', ${EARLIER})`
+    await sql`INSERT INTO ask_answers (id, ask_id, kind, note, answered_by, answered_at)
+      VALUES (${uuidV7()}, ${sibling}, 'answer', 'Today', 1, ${NOW})`
+    const github = ghCli(githubWith(made.issue, []).exec)
+    expect((await readyAnswers(sql, github)).ready.size).toBe(0)
+    await sql`UPDATE ask_answers SET undone_at = ${LATER} WHERE ask_id = ${sibling}`
+    expect((await readyAnswers(sql, github)).ready.size).toBe(0)
+  })
+})
 
 Deno.test(`an answer removes needs-decision once and its item survives the pass`, async () => {
   await withSchema(async (sql) => {
