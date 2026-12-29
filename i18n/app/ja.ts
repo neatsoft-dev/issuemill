@@ -1678,6 +1678,8 @@ export default {
   "ProfileSlack.channelNoMatch": "「{query}」に一致するパブリックチャンネルはありません。",
   "ProfileSlack.channelsNone": "表示できるチャンネルがありません。",
   "ProfileSlack.publicOnly": "パブリックチャンネルのみ表示されます。",
+  "ProfileSlack.partialEmpty":
+    "読み込んだ範囲にパブリックチャンネルはありません。一覧の続きにあるかもしれません。",
   "ProfileSlack.firstOnly": "パブリックチャンネルのうち、最初の{count}件のみ表示されます。",
   "ProfileSlack.channelsCapped":
     "一覧に一度に表示されるのは{count}件までです。ほかのチャンネルは名前を入力して検索できます。",

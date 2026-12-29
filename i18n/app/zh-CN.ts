@@ -1525,6 +1525,7 @@ export default {
   "ProfileSlack.channelNoMatch": "没有与“{query}”匹配的公共频道。",
   "ProfileSlack.channelsNone": "没有可显示的频道。",
   "ProfileSlack.publicOnly": "仅列出公共频道。",
+  "ProfileSlack.partialEmpty": "已加载的部分中没有公共频道。列表中可能还有更多频道。",
   "ProfileSlack.firstOnly": "仅列出前 {count} 个公共频道。",
   "ProfileSlack.channelsCapped": "列表一次最多显示 {count} 个频道。输入名称可查找其他频道。",
   "ProfileSlack.saving": "正在保存…",

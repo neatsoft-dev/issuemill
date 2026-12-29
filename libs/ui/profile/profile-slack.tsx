@@ -66,9 +66,9 @@ const DRAWN_CHANNELS = 100
 const pickerId = (id: string) => `slack-channel-${id}`
 
 /**
- * The profile's Slack group, under Notifications: "Add to Slack", or each connected workspace with
- * its channel picker and "Disconnect", which asks first. Nothing is drawn before the status is
- * known or while the server has no Slack app.
+ * The profile's Slack group, under Notifications: "Add to Slack" for setup or recovery, and each
+ * workspace's channel picker and "Disconnect", which asks first. Nothing is drawn before the
+ * status is known or while the server has no Slack app.
  *
  * Focus: a person back from Slack lands on the picker, or on the notice that says why nothing was
  * connected. A retry that takes its own button away, and a disconnect, move focus to the control
@@ -108,6 +108,16 @@ export function SlackCard(props: SlackCardProps): JSX.Element | null {
   const nameOf = (workspace: SlackWorkspace) =>
     workspace.teamName ? isolate(workspace.teamName) : t.t(`ProfileSlack.unnamed`)
   const leaving = workspaces?.find((workspace) => workspace.id === confirming?.id)
+  const add = (
+    <Button
+      href={INSTALL_HREF}
+      variant="secondary"
+      class={TOUCH_TARGET}
+      data-e2e={connected ? "slack-add-again" : "slack-add"}
+    >
+      {t.t(`ProfileSlack.add`)}
+    </Button>
+  )
   return (
     <div ref={root}>
       <SettingGroup
@@ -150,6 +160,10 @@ export function SlackCard(props: SlackCardProps): JSX.Element | null {
               title={t.t(
                 outcome === `failed` ? `ProfileSlack.failedTitle` : `ProfileSlack.cancelledTitle`,
               )}
+              action={outcome === `failed` && connected > 0 &&
+                  !workspaces.some((workspace) => workspace.failure === `refused`)
+                ? add
+                : undefined}
             >
               {t.t(outcome === `failed` ? `ProfileSlack.failed` : `ProfileSlack.cancelled`)}
             </Notice>
@@ -161,16 +175,7 @@ export function SlackCard(props: SlackCardProps): JSX.Element | null {
               label={t.t(`ProfileSlack.workspace`)}
               value={t.t(`ProfileSlack.notConnected`)}
               dataE2E="slack-workspace"
-              action={
-                <Button
-                  href={INSTALL_HREF}
-                  variant="secondary"
-                  class={TOUCH_TARGET}
-                  data-e2e="slack-add"
-                >
-                  {t.t(`ProfileSlack.add`)}
-                </Button>
-              }
+              action={add}
             />
           </SettingList>
         )}
@@ -282,8 +287,9 @@ function ChannelPicker(
       const key = chosen.isMember ? `ProfileSlack.member` : `ProfileSlack.notMember`
       return t.t(key, { channel: label(chosen) })
     }
-    if (channels && channelId) return t.t(`ProfileSlack.channelMissing`)
-    if (channels?.more && items.length > 0) {
+    if (items.length === 0 && channels?.more) return t.t(`ProfileSlack.partialEmpty`)
+    if (items.length > 0 && channelId) return t.t(`ProfileSlack.channelMissing`)
+    if (channels?.more) {
       return t.t(`ProfileSlack.firstOnly`, { count: items.length })
     }
     return t.t(`ProfileSlack.publicOnly`)

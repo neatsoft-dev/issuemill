@@ -2039,6 +2039,8 @@ export default {
   "ProfileSlack.channelNoMatch": "لا قنوات عامة تطابق «{query}».",
   "ProfileSlack.channelsNone": "لا توجد قنوات لعرضها.",
   "ProfileSlack.publicOnly": "تظهر القنوات العامة فقط.",
+  "ProfileSlack.partialEmpty":
+    "لم نجد قنوات عامة في الجزء الذي حمّلناه من القائمة. قد تكون هناك قنوات أخرى.",
   "ProfileSlack.firstOnly": "تظهر أول {count} قناة عامة فقط.",
   "ProfileSlack.channelsCapped":
     "تعرض القائمة {count} قناة كحد أقصى في كل مرة. اكتب للبحث عن قنوات أخرى.",

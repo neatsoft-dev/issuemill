@@ -1875,6 +1875,8 @@ export default {
   "ProfileSlack.channelNoMatch": "Nenhum canal público corresponde a “{query}”.",
   "ProfileSlack.channelsNone": "Nenhum canal para mostrar.",
   "ProfileSlack.publicOnly": "Só os canais públicos aparecem na lista.",
+  "ProfileSlack.partialEmpty":
+    "Não há canais públicos na parte da lista que carregamos. Pode haver mais.",
   "ProfileSlack.firstOnly": "Só os primeiros {count} canais públicos aparecem na lista.",
   "ProfileSlack.channelsCapped":
     "A lista mostra até {count} canais por vez. Digite para encontrar outros.",

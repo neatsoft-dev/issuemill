@@ -1976,6 +1976,8 @@ export default {
   "ProfileSlack.channelNoMatch": "Нет публичных каналов по запросу «{query}».",
   "ProfileSlack.channelsNone": "Список каналов пуст.",
   "ProfileSlack.publicOnly": "В списке только публичные каналы.",
+  "ProfileSlack.partialEmpty":
+    "В загруженной части списка нет публичных каналов. Возможно, они есть дальше.",
   "ProfileSlack.firstOnly": "В списке только первые {count} публичных каналов.",
   "ProfileSlack.channelsCapped":
     "В списке видно не больше {count} каналов сразу. Чтобы найти другие, начните вводить название.",

@@ -145,6 +145,29 @@ describe("the profile's Slack card", () => {
     expect(text("[data-e2e=slack-outcome]")).toContain("Slack was not connected")
     await draw({ outcome: "failed", workspaces: [] })
     expect(text("[data-e2e=slack-outcome]")).toContain("Could not connect Slack")
+    expect(document.querySelectorAll('a[href="/api/slack/install"]')).toHaveLength(1)
+  })
+
+  it("offers Add to Slack in the focused failure notice when already connected", async () => {
+    await draw({ ...acme(), outcome: "failed" })
+    expect(focused()).toBe("slack-outcome")
+    expect(text('[data-e2e=slack-outcome] a[href="/api/slack/install"]')).toBe("Add to Slack")
+  })
+
+  it("uses the refused workspace's existing Add to Slack link after a failed install", async () => {
+    await draw({
+      outcome: "failed",
+      workspaces: [ACME, { ...ACME, id: "w2", channels: null, failure: "refused" }],
+    })
+    expect(document.querySelectorAll('a[href="/api/slack/install"]')).toHaveLength(1)
+    expect(has('[data-e2e=slack-refused] a[href="/api/slack/install"]')).toBe(true)
+  })
+
+  it("leaves connected workspaces without an install link on a normal or cancelled visit", async () => {
+    await draw(acme())
+    expect(has('a[href="/api/slack/install"]')).toBe(false)
+    await draw({ ...acme(), outcome: "cancelled" })
+    expect(has('a[href="/api/slack/install"]')).toBe(false)
   })
 
   it("filters by what is typed, with or without the #, and picks a channel", async () => {
@@ -268,13 +291,25 @@ describe("the profile's Slack card", () => {
     expect(line()).toBe("Only the first 2 public channels are listed.")
   })
 
-  it("says there are no public channels only when Slack listed them all", async () => {
-    await draw(acme({ channels: { channels: [], more: false } }))
-    expect(has("[data-e2e=slack-channels-empty]")).toBe(true)
-    await draw(acme({ channels: { channels: [], more: true } }))
-    expect(has("[data-e2e=slack-channels-empty]")).toBe(false)
-    expect(text("[data-e2e=slack-line]")).toBe("Only public channels are listed.")
-  })
+  for (const channelId of [null, "C9"]) {
+    const state = channelId ? "with a saved channel" : "without a saved channel"
+    it(`offers creation and Check again for a complete empty list ${state}`, async () => {
+      await draw(acme({ channelId, channels: { channels: [], more: false } }))
+      expect(text("[data-e2e=slack-channels-empty]")).toContain("Create a public channel")
+      expect(text("[data-e2e=slack-line]")).not.toContain("choose another")
+      await click("[data-e2e=slack-channels-again]")
+      expect(calls).toEqual(["read w1"])
+    })
+
+    it(`explains a partial empty list ${state} without suggesting a retry`, async () => {
+      await draw(acme({ channelId, channels: { channels: [], more: true } }))
+      expect(has("[data-e2e=slack-channels-empty]")).toBe(false)
+      expect(has("[data-e2e=slack-channels-again]")).toBe(false)
+      expect(text("[data-e2e=slack-line]")).toBe(
+        "No public channels in the part of the list we loaded. There may be more.",
+      )
+    })
+  }
 
   it("ties a channel that was not saved to the picker, for a screen reader too", async () => {
     await draw(acme({ saveFailed: true }))
