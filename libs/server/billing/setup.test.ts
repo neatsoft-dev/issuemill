@@ -564,6 +564,22 @@ describe("billing configuration", () => {
     expect(readBillingSetup(createEnvReader({}), "dev", API).dashboardUrl).toBeNull()
   })
 
+  it("reports missing checkouts even for repeated reads of development checkout ids", async () => {
+    const billing = createFakeBilling("price_dev")
+    expect(typeof billing.readCheckout).toBe("function")
+    const back = { successUrl: "https://app.example.com/ok", cancelUrl: "https://a.example" }
+    const plan = await billing.createCheckout({ planId: PRO_PLAN_ID, reference: "g", ...back })
+    const sale = await billing.createPurchaseCheckout({ productId: CREDITS_PRODUCT_ID, ...back })
+    if (!plan.ok || !sale.ok) throw new Error("expected both checkouts")
+
+    for (const checkoutId of ["unknown", plan.value.id, sale.value.id, plan.value.id]) {
+      expect(await billing.readCheckout({ checkoutId })).toEqual({
+        ok: false,
+        error: { code: "provider_error", message: "checkout not found", status: 404 },
+      })
+    }
+  })
+
   it("gives each development checkout, portal session and refund a version 7 id", async () => {
     const billing = createFakeBilling("price_dev")
     const url = "http://app.localhost/groups/g/billing"
