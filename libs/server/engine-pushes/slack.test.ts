@@ -17,7 +17,7 @@ const SENT = { sent: true, title: `Review`, live: true, heldBack: false }
 const FIRST = { token: `first`, channel: `C1` }
 
 /** Route both clients to local fakes and keep the outgoing Slack requests for inspection. */
-function setup() {
+function setup(reply?: (request: Request) => Promise<Response>) {
   const ntfy = fakeNtfy()
   const requests: Request[] = []
   const failures: string[] = []
@@ -31,6 +31,7 @@ function setup() {
       const request = new Request(input, init)
       if (request.url !== `https://slack.com/api/chat.postMessage`) return ntfy.fetch(input, init)
       requests.push(request)
+      if (reply) return reply(request)
       return Promise.resolve(Response.json({ ok: true, channel: `C1`, ts: `1.0` }))
     },
     slack: {
@@ -145,6 +146,51 @@ Deno.test(`Slack still receives pushes when ntfy refuses or loses the connection
     reason: `the push failed: network_error`,
   })
   expect(requests).toHaveLength(2)
+})
+
+async function postedChannels(requests: Request[]) {
+  const channels = await Promise.all(requests.map(async (r) => (await r.json()).channel))
+  return channels.sort()
+}
+
+Deno.test(`Slack refills four slots one at a time and delivery waits for all nine posts`, async () => {
+  using time = new FakeTime()
+  const finish: (() => void)[] = []
+  const { deps, destinations, requests, failures } = setup(() => {
+    const post = Promise.withResolvers<Response>()
+    finish.push(() => post.resolve(Response.json({ ok: true, channel: `C1`, ts: `1.0` })))
+    return post.promise
+  })
+  for (let i = 2; i <= 9; i++) destinations.push({ token: `token${i}`, channel: `C${i}` })
+
+  const results: Delivery[] = []
+  void deliver(deps, PUSH).then((result) => results.push(result))
+  await time.runMicrotasks()
+  expect(requests).toHaveLength(4)
+  for (let i = 0; i < destinations.length; i++) {
+    expect(results).toEqual([])
+    finish[i]()
+    await time.runMicrotasks()
+    expect(requests).toHaveLength(Math.min(5 + i, destinations.length))
+  }
+  expect(results).toEqual([SENT])
+  expect(failures).toEqual([])
+  expect(await postedChannels(requests)).toEqual(destinations.map(({ channel }) => channel))
+})
+
+Deno.test(`a Slack 503 records one failure without retrying either post or changing ntfy`, async () => {
+  const { deps, destinations, requests, failures, ntfy } = setup((request) =>
+    Promise.resolve(
+      request.headers.get(`authorization`) === `Bearer first`
+        ? Response.json({ ok: true, channel: `C1`, ts: `1.0` }, { status: 503 })
+        : Response.json({ ok: true, channel: `C2`, ts: `1.0` }),
+    )
+  )
+  destinations.push({ token: `second`, channel: `C2` })
+  expect(await deliver(deps, PUSH)).toEqual(SENT)
+  expect(ntfy.taken).toEqual([TAKEN])
+  expect(failures).toEqual([`Slack push failed`])
+  expect(await postedChannels(requests)).toEqual([`C1`, `C2`])
 })
 
 Deno.test(`Slack errors stay private and do not stop other workspaces or ntfy`, async () => {
