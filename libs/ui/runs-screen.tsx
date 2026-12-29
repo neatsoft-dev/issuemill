@@ -68,7 +68,7 @@ export const RUNS_TEXT = {
   noMatch: `No runs match these filters.`,
   clear: `Clear filters`,
   emptyTitle: `No runs yet`,
-  emptyBody: `Turn on Live for a project to let the lead start runs.`,
+  emptyBody: `Turn on Automation in Projects to allow new runs and automatic merges.`,
   loading: `Loading runs`,
   error: `Couldn't load runs. Check your connection, then try again.`,
   refused: `The server refused to show these runs. Sign in again, or try again later.`,

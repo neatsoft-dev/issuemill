@@ -54,7 +54,7 @@ const overflow = (page: Page) =>
 /**
  * Each link and button shown in `<main>` that is shorter than 44 px, by its name or text. A control
  * inside a `<label>` is measured by the label, since a tap anywhere on it works the control: the
- * live switch and its word "Live".
+ * automation switch and its label.
  */
 const shortTargets = (page: Page) =>
   page.evaluate(() =>
@@ -388,14 +388,14 @@ test.describe("the Limits page", () => {
       expect((await engineNow(page, name)).ceiling).toBe(from)
 
       // A live switch asks first: Cancel leaves it off, confirming sets it live, and the switch
-      // asks again before turning Live off. Space works it, as for a keyboard user: at 390 px the
+      // asks again before turning Automation off. Space works it, as for a keyboard user: at 390 px the
       // ceiling's toast sits over the last row.
       await page.getByRole("link", { name: "Open projects" }).click()
-      const live = page.getByRole("switch", { name: `Live: ${name}` })
+      const live = page.getByRole("switch", { name: `Automation: ${name}` })
       const liveDialog = page.locator("[data-e2e=limits-live-dialog]")
       await expect(live).not.toBeChecked()
       await live.press("Space")
-      await expect(liveDialog.getByRole("heading")).toHaveText(`Set ${name} live?`)
+      await expect(liveDialog.getByRole("heading")).toHaveText(`Turn on Automation for ${name}?`)
       await page.locator("[data-e2e=limits-dialog-cancel]").click()
       await expect(liveDialog).toBeHidden()
       await expect(live).not.toBeChecked()
@@ -404,13 +404,13 @@ test.describe("the Limits page", () => {
       await live.press("Space")
       await page.locator("[data-e2e=limits-dialog-confirm]").click()
       const liveToast = page.locator("[data-e2e=limits-live-toast]")
-      await expect(liveToast).toContainText(`${name} is live.`)
+      await expect(liveToast).toContainText(`Automation is on for ${name}.`)
       await expect(live).toBeChecked()
       expect((await engineNow(page, name)).live).toBe(true)
       await live.press("Space")
-      await expect(liveDialog.getByRole("heading")).toHaveText(`Turn off Live for ${name}?`)
-      await liveDialog.getByRole("button", { name: "Turn off Live" }).press("Enter")
-      await expect(liveToast).toContainText(`Live is off for ${name}.`)
+      await expect(liveDialog.getByRole("heading")).toHaveText(`Turn off Automation for ${name}?`)
+      await liveDialog.getByRole("button", { name: "Turn off Automation" }).press("Enter")
+      await expect(liveToast).toContainText(`Automation is off for ${name}.`)
       await expect(live).not.toBeChecked()
       expect((await engineNow(page, name)).live).toBe(false)
 

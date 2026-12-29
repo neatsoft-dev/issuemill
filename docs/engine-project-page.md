@@ -81,6 +81,8 @@ on the same hints ([Live updates](engine-overview.md#live-updates)).
 
 ## The lead limit
 
+- The cap applies to regular runs. Runs that unblock issues and some merge follow-ups can exceed
+  it. Shared limits still apply.
 - A toast says "Lead limit set to N." with Undo. It adds that the runs already going finish when
   a positive cap drops below them. Removing the cap reminds you that shared limits still apply.
 - Clicks that come while a change is saved are sent after it, each with the limit the last one set

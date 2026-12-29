@@ -92,7 +92,7 @@ screens were redesigned against these rules in October 2026.
     and addresses, but no rail entry, palette command, hotkey or link from Issuemill's screens.
     The profile opens from the account menu's name and address, from the palette and on `g ,`.
     Priorities and All groups have no rail entry or hotkey: each opens from its row on Limits and
-    from the palette.
+    from the palette. Projects also links to Priorities and Limits.
     Chat also opens from a run's "Ask about this run" and from the palette; it asks in a context
     the owner picks on the chat screen (none, the recent runs, or the run it opened from), and its
     history opens from the page header.

@@ -29,7 +29,7 @@ by name.
 | Column         | What                                                                                     |
 | -------------- | ---------------------------------------------------------------------------------------- |
 | Project        | Its name, the link to its page.                                                          |
-| Running        | "2 of 3 running": runs going now against its lead limit. A limit of 0 reads "Lead limit Unlimited", or "1 running · lead limit Unlimited" while a run still goes. |
+| Running        | The active count, such as "2 of 3 running". Without a project cap it reads "0 running" or "1 running". |
 | Queued         | Its queue items with status `queued`, those waiting for a free lead slot. Claimed items run already (Running counts them), waiting ones wait on other issues, parked ones were set aside, and blocked ones are in Needs you, so none of those count here. |
 | Needs you      | Its unanswered "Needs you" rows, counted as Now counts them: open asks and blocked items, an answered row left out. |
 | Account        | The account its runs sign in as, with "no sign-in" when the host has none for it ([Set the account](engine-projects.md#set-the-account)). |
@@ -39,12 +39,18 @@ A 0 in Queued, Needs you or Spend is left out rather than written, so the facts 
 out. Long names and activity wrap inside the row. On a phone, controls sit below activity.
 Every name and number is isolated to keep its order.
 
-Administrators can change **Live** and **Lead limit** beside activity. Live asks for confirmation
-before allowing or stopping new runs and merges. Existing runs can finish. A lead limit step saves
+Administrators can change **Automation** and **Lead limit** beside activity. The switch shows On
+or Off and asks for confirmation in both directions. Off prevents new runs and automatic merges.
+Existing runs can finish. A lead limit step saves
 immediately and offers Undo, which returns focus to the same project. A conflict shows the current
 limit and leaves the other person's change in place. Each setting names who last changed it and
-when. A lead limit of 0 is Unlimited. Shared limits still apply.
+when. The lead limit caps regular runs. Runs that unblock issues and some merge follow-ups
+can exceed it. A lead limit of 0 is Unlimited. Shared limits still apply.
 A saved copy, an offline connection or a role below administrator makes these controls read-only.
+
+Above the list, [Limits](limits-page.md) opens the shared controls. [Priorities](priorities-page.md)
+sets how projects share run time. Administrators see "Edit priorities" and readers see
+"View priorities".
 
 With no project at all the page says "No projects yet" and offers Add project. "Add project" is
 the page's one action; `c` opens it too. After the server refuses the page, neither the button nor

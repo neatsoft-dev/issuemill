@@ -536,8 +536,8 @@ describe(`A Limits page's live switches`, () => {
       { name: `seed`, live: false },
     ])
     expect(seen.toasts.map(({ title }) => title)).toEqual([
-      `shop is live.`,
-      `Live is off for seed.`,
+      `Automation is on for shop.`,
+      `Automation is off for seed.`,
     ])
   })
 
@@ -556,7 +556,7 @@ describe(`A Limits page's live switches`, () => {
     const { seen, page } = fakeEngine({ setLive: () => Promise.reject(new Error(`offline`)) })
     await page.changeLive(`seed`, true)
     expect(page.liveMessage(`seed`).value).toBe(
-      `Couldn't change Live. Check your connection, then try again.`,
+      `Couldn't change Automation. Check your connection, then try again.`,
     )
     expect(seen.applied).toEqual([])
     expect(seen.toasts).toEqual([])

@@ -1531,7 +1531,7 @@ Now.mergedFor	7c84fa42e2d1dd8d
 Now.needsYou	9bf73f7473de2a82
 Now.needsYouRunning	72ccb3198cb22851
 Now.needsYouTitle	c7ee99073d2ecab3
-Now.noLiveProjects	7c493d90aff95390
+Now.noLiveProjects	d7f854cec54e012a
 Now.noProjectsBody	03758726d9e65f8e
 Now.noProjectsTitle	f83c806522865605
 Now.nothingNeedsYou	40a7b35b9aae0cc2
@@ -1796,7 +1796,7 @@ Priorities.conflict	1c122400fe966829
 Priorities.discard	eb1a70e39274bb76
 Priorities.emptyBody	a97c4ae752c8faa7
 Priorities.emptyTitle	e2cb995c13fcddcb
-Priorities.help	9955c59eef4a1521
+Priorities.help	3cc34e7ffbb33d1b
 Priorities.leaveMessage	febbddcb6799da29
 Priorities.limitsLabel	980477c4e0b07988
 Priorities.limitsLink	6c55b527e3c9580f
@@ -1816,6 +1816,7 @@ Priorities.saveFailed	db184f3385535acd
 Priorities.saved	721a682738286635
 Priorities.saving	23e39291d6135814
 Priorities.sharing	ccf86339e61d4f40
+Priorities.spare	17195ebec6a0dc93
 Priorities.title	980477c4e0b07988
 Priorities.unsaved	b2d3bfc2cef943b6
 Priorities.wait	0344209e8a455cc7
@@ -2082,7 +2083,7 @@ Project.groupSet	47e4b4983890f450
 Project.leadLimit	89a21acd5db84e26
 Project.leadLimitAlready	fc440e9d0f07c313
 Project.leadLimitFailed	23ee6552074cafef
-Project.leadLimitHelp	8ba383bd306c7e4f
+Project.leadLimitHelp	50a06682236ec7b7
 Project.leadLimitIs	61d208fc91f060f0
 Project.leadLimitOffline	5101e828e9e1267b
 Project.leadLimitSet	f2356f39a2ce106c

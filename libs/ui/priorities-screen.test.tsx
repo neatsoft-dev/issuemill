@@ -163,6 +163,24 @@ describe(`PrioritiesScreen`, () => {
     expect(document.activeElement?.id).toBe(weightId(`ringmaster-next`))
   })
 
+  it(`identifies zero as spare capacity for readers`, async () => {
+    const saved = { ...SAVED, weights: { ...SAVED.weights, seed: 0 } }
+    await show({ saved, canEdit: false })
+    expect(all(`[data-e2e="priorities-row"]`).at(-1)?.textContent).toContain(`Spare capacity only`)
+  })
+
+  it(`identifies spare capacity only while a draft weight is zero`, async () => {
+    await show()
+    await press(byId(weightId(`seed`)), `0`)
+    const spin = byId(weightId(`seed`))
+    expect(spin?.getAttribute(`aria-valuenow`)).toBe(`0`)
+    const hint = spin?.getAttribute(`aria-describedby`)
+    expect(byId(hint!)?.textContent).toBe(`Spare capacity only`)
+    await press(spin, `ArrowUp`)
+    expect(spin?.getAttribute(`aria-describedby`)).toBeNull()
+    expect(byId(hint!) === null).toBe(true)
+  })
+
   it(`shows saved values without edit controls to readers`, async () => {
     await show({ canEdit: false, online: false })
     expect($(`[data-e2e="priorities-offline"]`)?.textContent).toBe(`You're offline`)

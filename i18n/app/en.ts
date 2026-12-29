@@ -3007,7 +3007,8 @@ export default {
     "other": "Show {count} more",
   },
   "Now.nothingRunning": "Nothing is running. The lead checks the queue every 30 minutes.",
-  "Now.noLiveProjects": "Nothing is running. Turn on Live for a project to start runs.",
+  "Now.noLiveProjects":
+    "Nothing is running. Turn on Automation in Projects to allow new runs and automatic merges.",
   "Now.openProjects": "Open projects",
   "Now.noProjectsTitle": "No projects yet",
   "Now.noProjectsBody": "Add a project so the lead can work on its issues.",
@@ -3255,7 +3256,7 @@ export default {
   "Project.leadLimit": "Lead limit",
   "Project.unlimited": "Unlimited",
   "Project.leadLimitHelp":
-    "Maximum simultaneous runs in {name}. Zero means unlimited. Shared limits still apply.",
+    "Maximum regular runs at once in {name}. Runs that unblock issues and some merge follow-ups can exceed this limit. 0 means Unlimited. Shared limits still apply.",
   "Project.leadLimitOffline": "Connect to change the lead limit.",
   "Project.leadLimitFailed":
     "Couldn't change the lead limit. Check your connection, then try again.",
@@ -3359,7 +3360,8 @@ export default {
   "Project.stopAgain": "To try again, open More actions and choose Stop all runs.",
   "Priorities.title": "Priorities",
   "Priorities.help":
-    "Higher weights get a larger share of run time. Weight 0 uses spare capacity unless it unblocks other work.",
+    "Higher weights get a larger share of run time. At weight 0, a project runs only when no project with a higher weight can start.",
+  "Priorities.spare": "Spare capacity only",
   "Priorities.weightWas": "weight was {weight}",
   "Priorities.weight": "Weight",
   "Priorities.weightLabel": "Weight: {name}",

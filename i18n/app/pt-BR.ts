@@ -3226,7 +3226,8 @@ export default {
     "other": "Mostrar mais {count}",
   },
   "Now.nothingRunning": "Nada está rodando. O lead verifica a fila a cada 30 minutos.",
-  "Now.noLiveProjects": "Nada em andamento. Ative Live em um projeto para iniciar execuções.",
+  "Now.noLiveProjects":
+    "Nada em andamento. Ative Automation em Projetos para permitir novas execuções e mesclagens automáticas.",
   "Now.openProjects": "Abrir projetos",
   "Now.noProjectsTitle": "Ainda não há projetos",
   "Now.noProjectsBody": "Adicione um projeto para o lead poder trabalhar nas issues dele.",
@@ -3503,7 +3504,7 @@ export default {
   "Project.leadLimit": "Limite de leads",
   "Project.unlimited": "Ilimitado",
   "Project.leadLimitHelp":
-    "Máximo de execuções simultâneas em {name}. Zero significa ilimitado. Os limites compartilhados continuam valendo.",
+    "Máximo de execuções regulares simultâneas em {name}. Execuções que desbloqueiam issues e algumas tarefas de acompanhamento de mesclagens podem ultrapassar esse limite. Zero significa ilimitado. Os limites compartilhados continuam valendo.",
   "Project.leadLimitOffline": "Conecte-se para alterar o limite de leads.",
   "Project.leadLimitFailed":
     "Não foi possível alterar o limite de leads. Verifique sua conexão e tente de novo.",
@@ -3624,7 +3625,8 @@ export default {
   "Project.stopAgain": "Para tentar de novo, abra Mais ações e escolha Parar todas as execuções.",
   "Priorities.title": "Prioridades",
   "Priorities.help":
-    "Quanto maior o peso, mais tempo de execução o projeto recebe. Com peso 0, o projeto só usa a capacidade ociosa, a menos que desbloqueie outras tarefas.",
+    "Quanto maior o peso, mais tempo de execução o projeto recebe. Com peso 0, o projeto só é executado quando nenhum projeto de peso maior pode iniciar.",
+  "Priorities.spare": "Só capacidade livre",
   "Priorities.weightWas": "peso antes {weight}",
   "Priorities.weight": "Peso",
   "Priorities.weightLabel": "Peso: {name}",

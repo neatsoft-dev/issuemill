@@ -1,8 +1,9 @@
 # Add a project, set its lead limit and account, set it live, stop it, review it
 
 "Add project" registers a GitHub repository as a project in this instance. A
-new project starts in shadow mode. Turn on Live to allow runs. The lead limit caps simultaneous
-lead runs in a project. Zero means Unlimited. Shared limits still apply. Set it
+new project starts in shadow mode. Turn on Automation to allow new runs and automatic merges.
+The lead limit caps regular lead runs at once in a project. Zero means Unlimited.
+Shared limits still apply. Set it
 on the project's page or on [Projects](projects-page.md), which send a command ([Set the lead
 limit](#set-the-lead-limit)).
 
@@ -80,10 +81,13 @@ A demo server has no checkouts, so it refuses every name there ([demo.md](demo.m
 
 ## Set the lead limit
 
-Zero removes the project cap. A registered project without a limit row also has no cap. Live,
+Runs that unblock issues can exceed the project cap. So can merge follow-ups when a watch
+passes or the queue marks the issue `merge_after`. They still need room under the shared ceiling.
+
+Zero removes the project cap. A registered project without a limit row also has no cap. Automation,
 project stops, account and group holds, the engine ceiling and machine limits still apply.
 On upgrade, projects previously held by a zero or missing limit switch to shadow mode. Review
-those projects before turning Live back on. A shadow-only pass keeps the old mirror’s rules.
+those projects before turning Automation back on. A shadow-only pass keeps the old mirror’s rules.
 
 The command `engine.project.lead-limit` with `{ "name": "shop", "value": 3, "expected": 1 }`
 sets a project's lead limit: `value` is the new limit, `expected` the limit the page showed. It
@@ -223,9 +227,9 @@ show one group at a time: the one chosen in the rail's group picker (`selectionS
 SPA reads with `GET /api/engine/projects?group=<id>`), plus those of no group for an
 administrator. A group the person is not a member of answers 404 `GROUP_NOT_FOUND`. The groups a
 project or an account may move to stay every group the person is in. The same read's planning
-orders, with the issues in them, and its last changes of a lead limit or live switch cover only
-the projects of every group the person is in, whichever is chosen, plus those of no group for an
-administrator ([priorities-page.md](priorities-page.md), [limits-page.md](limits-page.md)).
+orders, with the issues in them, and its last changes of a lead limit or Automation switch cover
+only the projects of every group the person is in, whichever is chosen, plus those of no group for
+an administrator ([priorities-page.md](priorities-page.md), [limits-page.md](limits-page.md)).
 `libs/server/engine-settings/groups.ts` is the one place that reads a project's, an account's or a
 run's group and the groups a person sees.
 
@@ -281,10 +285,9 @@ administrator stops the migration with an error.
 
 ## Set a project live
 
-Each project's "Live" switch on [Projects](projects-page.md#what-it-shows) sends this command after
-a
-confirmation. A project in shadow mode only has its decisions recorded; a live project gets real
-runs, and while any project is live the whole pass reads the new engine's own settings
+Each project's "Automation" switch on [Projects](projects-page.md#what-it-shows) sends this command
+after confirmation. A project in shadow mode only has its decisions recorded; a live project gets
+real runs, and while any project is live the whole pass reads the new engine's own settings
 ([queue-inputs.md](queue-inputs.md#what-it-reads)). The command `engine.project.live` with
 `{ "name": "dotfiles", "live": true }` sets a project live; `"live": false` sets it back to shadow
 mode, which is the undo. It has no `expected`: either state is safe to ask for twice. It goes like
@@ -318,7 +321,7 @@ and the command `engine.project.checks` do, with
 The list replaces the one there; an empty list lists nothing. A payload without `merging` keeps
 the switch as it is. It has no `expected`, as `live` has none:
 setting the same rule twice is safe. Access, the idempotency key and the same-origin check are as
-for the live switch. The answers, in order:
+for the Automation switch. The answers, in order:
 
 | Answer | Code                     | When                                                                                       |
 | ------ | ------------------------ | ------------------------------------------------------------------------------------------ |

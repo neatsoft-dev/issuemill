@@ -143,25 +143,25 @@ describe(`Projects' rows`, () => {
     expect(metas()[0]).toEqual([`2 of 3 running`, `personal`, `7 queued`, `1 needs you`, `$112`])
   })
 
-  it(`reads a lead limit of 0 as Unlimited`, async () => {
+  it(`shows active counts even when there is no project cap`, async () => {
     await mount()
-    expect(cells()[1][1]).toBe(`1 running · lead limit Unlimited`)
-    expect(cells()[2][1]).toBe(`Lead limit Unlimited`)
+    expect(cells()[1][1]).toBe(`1 running`)
+    expect(cells()[2][1]).toBe(`0 running`)
     expect(cells()[3][1]).toBe(`0 of 1 running`)
   })
 
-  it(`decides Unlimited and the plural on the numbers, not on the locale's digits`, async () => {
-    expect(PROJECTS_TEXT.load(0, `٠`, null)).toBe(`Lead limit Unlimited`)
-    expect(PROJECTS_TEXT.load(1, `١`, null)).toBe(`١ running · lead limit Unlimited`)
+  it(`preserves localized running counts and chooses the plural by number`, async () => {
+    expect(PROJECTS_TEXT.load(`٠`, null)).toBe(`٠ running`)
+    expect(PROJECTS_TEXT.load(`١`, null)).toBe(`١ running`)
     expect(PROJECTS_TEXT.needsYouCount(1, `١`)).toBe(`١ needs you`)
     expect(PROJECTS_TEXT.needsYouCount(2, `٢`)).toBe(`٢ need you`)
   })
 
   it(`leaves a zero queue, needs-you or spend out instead of writing 0`, async () => {
     await mount()
-    expect(cells()[2]).toEqual([`personal`, `Lead limit Unlimited`, ``, ``, ``])
-    expect(metas()[2]).toEqual([`Lead limit Unlimited`, `personal`])
-    expect(metas()[1]).toEqual([`1 running · lead limit Unlimited`, `personal`, `$4.50`])
+    expect(cells()[2]).toEqual([`personal`, `0 running`, ``, ``, ``])
+    expect(metas()[2]).toEqual([`0 running`, `personal`])
+    expect(metas()[1]).toEqual([`1 running`, `personal`, `$4.50`])
   })
 
   it(`wraps the name and every fact in bdi, so a right-to-left page keeps their order`, async () => {

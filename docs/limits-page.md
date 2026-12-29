@@ -1,7 +1,7 @@
 # Limits
 
 Limits holds the engine's pause, lead ceiling, push settings, CPU limit, account settings and
-group budgets. **Open projects** opens [Projects](projects-page.md) for Live and Lead limit.
+group budgets. **Open projects** opens [Projects](projects-page.md) for Automation and Lead limit.
 
 Accounts and daily limits follow **All my groups** or the group chosen in the picker.
 Administrators also see unassigned accounts. The engine's pause, the lead
@@ -43,7 +43,8 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
     Undo: the dialog is the guard.
   - **Lead ceiling**: a stepper from Off (0) to 99, saved at each step like a lead limit, with a
     toast "Lead ceiling set to N." and Undo, which focuses the stepper again. On a phone the
-    stepper sits under its help text, so the text uses the row's full width.
+    stepper sits under its help text, so the text uses the row's full width. Off removes the
+    shared ceiling. Each project's own limit still applies.
 - **CPU limit**, after the engine (and Pushes, below, for an administrator): one read-only row with
   the CPU pressure above which the engine starts no new work
   ([Set the CPU limit](queue-limits.md#set-the-cpu-limit)): "New work waits above 40%", or "Off: new
@@ -118,8 +119,9 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   hover. A setting never changed in this instance has no line.
 - **All groups**, before the last row: a row "Runs, spend and holds of every group" with the
   link "View all groups" to [All groups](all-groups-page.md), every group at once.
-- **Priorities**, last: a row "How projects share run time" with the link "Edit
-  priorities" to [Priorities](priorities-page.md).
+- **Priorities**, last: a row "How projects share run time" links to
+  [Priorities](priorities-page.md). Administrators see "Edit priorities" and readers see
+  "View priorities".
 - A change made elsewhere since the page read it (a 409) shows the value now and the API's words:
   in a group limit's field, which stays open, or under the pause or the ceiling.
   The value comes from the 409's own answer (`details.current`), with no second request. The pause
@@ -147,17 +149,17 @@ and do nothing while a limit field is open or single-key shortcuts are off.
 ## How it reads
 
 It shares the Projects page's list (`GET /api/engine/projects`, for each lead limit,
-live switch and its runs going, the engine's own pause, its end (`pauseUntil`) and lead ceiling,
-and `loadLimits`, the
+Automation switch and its runs going, the engine's own pause, its end (`pauseUntil`) and lead
+ceiling, and `loadLimits`, the
 CPU limit from `readLoadLimits` in `libs/server/engine-settings/load-limits.ts`), with each group's
 daily limit and its spend today. The page refreshes on each engine change notification.
 For an administrator the page also reads `GET /api/engine/pushes`, on the same hints.
 
 The projects read also carries `changes`: the newest `audit_events` row of each setting, the one
 its setter writes in the same transaction (`changes.loadLimits` from `engine.load_limits_set`),
-per project for the lead limits and live switches, in
+per project for the lead limits and Automation switches, in
 one query (`readSettingChanges`, `libs/server/engine-overview/setting-changes.ts`). The lead limit
-and live changes come only for
+and Automation changes come only for
 the projects of every group the person is in, plus those of no group for an administrator; the
 pause, ceiling and CPU limit changes come for all. A row with
 neither actor nor request, such as a script's change, shows as the engine's; one whose actor was

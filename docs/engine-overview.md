@@ -83,8 +83,8 @@ every app language; durations stay English until #539):
    newest progress note cut to 200 characters. A run with no note shows no Now line. A run of the
    new engine takes its notes from its `run_events`, and its cost is its estimate until it ends.
    With nothing running, the section says
-   the lead checks the queue every 30 minutes, or offers **Open projects** to enable Live
-   when no visible project is live.
+   the lead checks the queue every 30 minutes, or offers **Open projects** to enable Automation
+   when it is off for every visible project.
 6. **Needs you**, hidden when empty: the open asks ([engine-asks.md](engine-asks.md): the new
    engine's own GitHub asks, `engine:ask` asks and injection reports, not the old engine's frozen
    ones) and blocked queue items (a live project's from the new engine's queue, any other's from the

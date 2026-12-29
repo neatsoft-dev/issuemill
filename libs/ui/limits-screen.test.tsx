@@ -300,6 +300,19 @@ describe(`The Limits page`, () => {
     expect(stepper(`seed`)?.getAttribute(`aria-valuetext`)).toBe(`Unlimited`)
   })
 
+  it(`links to priorities by permission and explains zero beside project controls`, async () => {
+    for (const canEdit of [true, false]) {
+      await mountProjects({ canEdit })
+      const link = root?.querySelector(`a[href="/priorities"]`)
+      expect(link?.textContent).toBe(canEdit ? `Edit priorities` : `View priorities`)
+      expect(root?.textContent).toContain(
+        `Runs that unblock issues and some merge follow-ups can exceed this limit.`,
+      )
+      expect(root?.textContent).toContain(`0 means Unlimited. Shared limits still apply.`)
+      expect(root?.querySelector(`a[href="/limits"]`)?.textContent).toBe(`Limits`)
+    }
+  })
+
   it(`keeps controls read-only on a saved copy, offline, or without permission`, async () => {
     for (const props of [{ readAt: COPY_AT }, { online: false }, { canEdit: false }]) {
       const calls = await mountProjects(props)
@@ -1216,7 +1229,7 @@ describe(`The engine group`, () => {
     expect(ceiling()?.getAttribute(`aria-label`)).toBe(`Lead ceiling`)
     expect(ceiling()?.textContent).toBe(`4`)
     expect(text(`limits-ceiling-row`)).toContain(
-      `The most lead runs at once across every project. Off: no ceiling.`,
+      `Maximum simultaneous lead runs across all projects. Off removes this ceiling. Project limits still apply.`,
     )
     expect(one(`limits-ceiling-help`)?.getAttribute(`dir`)).toBe(`auto`)
     // On a phone the stepper goes under the help text; from `sm` it sits beside it. The pause
@@ -1423,15 +1436,18 @@ describe(`The engine group`, () => {
 })
 
 describe(`The live switches`, () => {
-  it(`show each project's mode as a switch named after it, beside the word Live`, async () => {
+  it(`show Automation and its state with a stable name and explain both effects`, async () => {
     await mountProjects({ projects: [row(), row({ name: `seed`, live: true })] })
     for (const [name, live] of [[`shop`, `false`], [`seed`, `true`]]) {
       expect(liveSwitch(name)?.getAttribute(`role`)).toBe(`switch`)
-      expect(liveSwitch(name)?.getAttribute(`aria-label`)).toBe(`Live: ${name}`)
+      expect(liveSwitch(name)?.getAttribute(`aria-label`)).toBe(`Automation: ${name}`)
       expect(liveSwitch(name)?.getAttribute(`aria-checked`)).toBe(live)
       // The word is part of the same label, a finger-sized target that presses the switch.
       const label = liveSwitch(name)!.closest(`label`)
-      expect(label?.textContent).toBe(`Live`)
+      expect(label?.textContent).toBe(`Automation${live === `true` ? `On` : `Off`}`)
+      const help = document.getElementById(liveSwitch(name)!.getAttribute(`aria-describedby`)!)
+      expect(help?.textContent).toContain(`new runs and automatic merges`)
+      expect(help?.textContent).toContain(`Existing runs can finish`)
       expect(label?.className.split(` `)).toEqual(
         expect.arrayContaining([`min-h-11`, `sm:min-h-9`]),
       )
@@ -1441,7 +1457,7 @@ describe(`The live switches`, () => {
   it(`set a project live only after its dialog confirmed, and leave it as it was on Cancel`, async () => {
     const calls = await mountProjects()
     await click(liveSwitch(`shop`))
-    expect(text(`limits-live-dialog`)).toContain(`Set shop live?`)
+    expect(text(`limits-live-dialog`)).toContain(`Turn on Automation for shop?`)
     expect(text(`limits-live-dialog`)).toContain(
       `Issuemill can start runs and merge pull requests as your settings allow.`,
     )
@@ -1450,21 +1466,21 @@ describe(`The live switches`, () => {
     expect(calls.lives).toEqual([])
     expect(liveSwitch(`shop`)?.getAttribute(`aria-checked`)).toBe(`false`)
     await click(liveSwitch(`shop`))
-    expect(confirm()?.textContent).toBe(`Set live`)
+    expect(confirm()?.textContent).toBe(`Turn on Automation`)
     await click(confirm())
     await settle()
     expect(calls.lives).toEqual([[`shop`, true]])
     expect(dialog(`limits-live-dialog`)).toBeNull()
   })
 
-  it(`turn off Live only after confirmation`, async () => {
+  it(`turn off Automation only after confirmation`, async () => {
     const calls = await mountProjects({ projects: [row({ live: true })] })
     await click(liveSwitch(`shop`))
-    expect(text(`limits-live-dialog`)).toContain(`Turn off Live for shop?`)
+    expect(text(`limits-live-dialog`)).toContain(`Turn off Automation for shop?`)
     expect(text(`limits-live-dialog`)).toContain(
       `Issuemill won’t start new runs or merge pull requests. Existing runs can finish.`,
     )
-    expect(confirm()?.textContent).toBe(`Turn off Live`)
+    expect(confirm()?.textContent).toBe(`Turn off Automation`)
     await click(confirm())
     await settle()
     expect(calls.lives).toEqual([[`shop`, false]])
@@ -1474,8 +1490,10 @@ describe(`The live switches`, () => {
     const message = `Only an admin changes the engine.`
     await mountProjects({ liveMessageOf: (name) => name === `seed` ? message : null })
     expect(all(`limits-live-message`).map((e) => e.textContent)).toEqual([message])
-    expect(liveSwitch(`seed`)?.getAttribute(`aria-describedby`)).toBe(`${liveId(`seed`)}-message`)
-    expect(liveSwitch(`shop`)?.hasAttribute(`aria-describedby`)).toBe(false)
+    expect(liveSwitch(`seed`)?.getAttribute(`aria-describedby`)).toBe(
+      `automation-help ${liveId(`seed`)}-message`,
+    )
+    expect(liveSwitch(`shop`)?.getAttribute(`aria-describedby`)).toBe(`automation-help`)
   })
 })
 
@@ -1790,7 +1808,7 @@ describe(`Who changed each setting last`, () => {
     const line = (row: Element, e2e: string) =>
       (row.querySelector(`[data-e2e="${e2e}"]`)?.textContent ?? ``).replace(/\s+/g, ` `)
     expect(line(shop, `limits-lead-changed`)).toMatch(/^Lead limit changed by Ada Lovelace, /)
-    expect(line(shop, `limits-live-changed`)).toMatch(/^Live changed by Grace Hopper, /)
+    expect(line(shop, `limits-live-changed`)).toMatch(/^Automation changed by Grace Hopper, /)
     // Counted, not compared with null: a failing match would print a whole happy-dom element.
     expect(seed.querySelectorAll(`[data-e2e="limits-lead-changed"]`).length).toBe(0)
     expect(seed.querySelectorAll(`[data-e2e="limits-live-changed"]`).length).toBe(0)

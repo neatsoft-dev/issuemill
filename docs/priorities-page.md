@@ -13,7 +13,7 @@ administrator can change it. An operator or supervisor sees the saved values wit
 
 | Where                                | What                                                                                                    |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| SPA, `/priorities`                   | The page. The last row in Limits ("Edit priorities" for administrators, "View priorities" for readers) and the palette's "Go to priorities" (or "order", "rank", "queue", "приоритеты") open it. It has no rail entry and no hotkey ([ui-layout.md](design/ui-layout.md) rule 12). Anyone below operator goes to the app's home. |
+| SPA, `/priorities`                   | The page. Projects, the last row in Limits ("Edit priorities" for administrators, "View priorities" for readers) and the palette's "Go to priorities" (or "order", "rank", "queue", "приоритеты") open it. It has no rail entry and no hotkey ([ui-layout.md](design/ui-layout.md) rule 12). Anyone below operator goes to the app's home. |
 | `GET /api/engine/projects`           | Its read: `priorities`, the priorities in force of the projects in every group the person sees (and, for an administrator, of no group), and `plans`, the newest planning order of each repository of the same projects, beside what Limits reads. |
 | The command `engine.priorities.set`  | Its one write ([queue-limits.md](queue-limits.md#set-the-priorities)).                                  |
 
@@ -24,8 +24,8 @@ The admin app has no Priorities page: its counterpart waits for the owner's word
 One card with a row per project the Projects page lists (registered, or known only from runs, the
 queue or a lead limit) in a group the person sees. Higher saved weights appear first. Equal weights
 keep their saved order. Each row has a project name and a Weight stepper from 0 to 10. On a phone
-the weight sits below the name. A changed row says "weight was N". Weight 0 uses spare capacity
-unless it unblocks other work.
+the weight sits below the name. A changed row says "weight was N". A zero weight shows
+"Spare capacity only". The project can start only when no project with a positive weight can start.
 
 "Settings for all groups" follows, a card of its own with "Longest wait" (0 to 48 hours, 0 shown as
 "Off")

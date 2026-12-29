@@ -11,7 +11,7 @@ export const PROJECT_ADD_TEXT = {
   label: `Repository name`,
   placeholder: `shop`,
   hint:
-    `A GitHub repository with a checkout on this machine. Live is off by default. Turn it on to start runs.`,
+    `A GitHub repository with a checkout on this machine. Automation is off by default. Turn it on to allow new runs and automatic merges.`,
   account: `Account`,
   accountHint: `Its runs sign in as this account, and count against its limits.`,
   groupHint: `The project joins the account's group, and is offered only that group's accounts.`,
@@ -105,4 +105,4 @@ export function accountsFailedMessage(
 
 /** The toast after an add, wherever the person is by then. */
 export const projectAddedMessage = (name: string): string =>
-  `Added ${name}. Turn on Live to start runs.`
+  `Added ${name}. Turn on Automation to allow new runs and automatic merges.`

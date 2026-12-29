@@ -46,13 +46,13 @@ import {
 import { usdMicros } from "./engine-overview-text.ts"
 import { INLINE_ROW_LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
-import { type Navigate, PROJECT_NEW_PATH } from "./shell/progressive.tsx"
+import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS } from "./shell/progressive.tsx"
 import { PROJECT_ADD_TEXT } from "./project-add-text.ts"
 
 /** Every fixed string of the Projects page, in the spec's words. */
 export const PROJECTS_TEXT = {
   title: `Projects`,
-  subtitle: `Each project's account, lead limit, queue and spend`,
+  subtitle: `Priorities determine how projects share run time.`,
   caption: `Projects`,
   project: `Project`,
   account: `Account · group`,
@@ -66,14 +66,9 @@ export const PROJECTS_TEXT = {
   error: `Couldn't load projects. Check your connection, then try again.`,
   refused: `The server refused to show these projects. Sign in again, or try again later.`,
   retry: `Try again`,
-  /**
-   * Runs going now against the lead limit; a limit of 0 reads "Unlimited". The numbers decide, the
-   * texts are as the locale writes them (Arabic's "٠" is no `0`).
-   */
-  load: (running: number, runningText: string, limitText: string | null) =>
-    limitText === null
-      ? running === 0 ? `Lead limit Unlimited` : `${runningText} running · lead limit Unlimited`
-      : `${runningText} of ${limitText} running`,
+  /** Running counts use the locale's digits. The lead control already labels an absent cap. */
+  load: (runningText: string, limitText: string | null) =>
+    limitText === null ? `${runningText} running` : `${runningText} of ${limitText} running`,
   queuedCount: (n: string) => `${n} queued`,
   needsYouCount: (n: number, text: string) => `${text} need${n === 1 ? `s` : ``} you`,
   /** An account the host has no sign-in for: none of its projects' runs start. */
@@ -115,10 +110,9 @@ export interface ProjectsScreenProps {
   singleKeys?: boolean
 }
 
-/** "2 of 3 running", or the lead limit Unlimited: the one fact every row shows. */
+/** Every project shows its active count, even with no project limit. */
 export function loadText(row: ProjectListRow, format: Formatters): string {
   return PROJECTS_TEXT.load(
-    row.running,
     format.number(row.running),
     row.leadLimit === 0 ? null : format.number(row.leadLimit),
   )
@@ -198,6 +192,7 @@ function Problem(
 
 /** The Projects page; see the module's comment. */
 export function ProjectsScreen(props: ProjectsScreenProps): JSX.Element {
+  const t = useAppText()
   const { projects, failure, onRetry, navigate } = props
   // A refused read means the server refuses this page, so adding a project cannot happen either.
   const canAdd = failure !== `refused`
@@ -241,7 +236,30 @@ export function ProjectsScreen(props: ProjectsScreenProps): JSX.Element {
     <Stack gap="lg">
       <Header navigate={navigate} canAdd={canAdd} />
       <DashboardGroups {...props.scope} />
-      {!!projects?.length && <p class="text-sm text-muted">{T.leadHelp}</p>}
+      {!!projects?.length && (
+        <div class="flex flex-wrap items-center justify-between gap-x-4 text-sm">
+          <div class="grid gap-2 text-muted lg:flex-1">
+            <p id="automation-help">{T.liveHelp}</p>
+            <p>{T.leadHelp}</p>
+          </div>
+          <div class="flex items-center gap-4">
+            <Link
+              class={`${INLINE_ROW_LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
+              href={RINGMASTER_PATHS.limits}
+              navigate={navigate}
+            >
+              {t.t(`Frame.limits`)}
+            </Link>
+            <Link
+              class={`${INLINE_ROW_LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
+              href={RINGMASTER_PATHS.priorities}
+              navigate={navigate}
+            >
+              {props.canEdit ? t.t(`Priorities.limitsLink`) : t.t(`Priorities.limitsViewLink`)}
+            </Link>
+          </div>
+        </div>
+      )}
       {!props.online && <p id={LIMITS_OFFLINE_ID} class="text-sm text-muted">{T.offline}</p>}
       {body}
     </Stack>
@@ -291,7 +309,7 @@ function ProjectsTable(
             </Link>
 
             <span
-              class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-muted lg:hidden"
+              class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-muted lg:hidden"
               data-e2e="projects-row-meta"
             >
               <bdi class="rtl:text-right">{loadText(row, format)}</bdi>
@@ -352,23 +370,34 @@ function ProjectsTable(
         const liveMessage = liveMessageOf(project.name)
         return (
           <div
-            class="flex flex-col gap-1 lg:w-60"
+            class="flex flex-col gap-1 lg:w-64"
             data-e2e="limits-row"
           >
             <div class="flex flex-wrap items-end justify-between gap-2">
               {/* The label makes the word a touch target too: a click on it presses the switch. */}
-              <label class={`${TOUCH_HEIGHT} inline-flex w-fit cursor-pointer items-center gap-2`}>
-                <ToggleSwitch
-                  id={switchId}
-                  value={project.live}
-                  onChange={(live) => onOpen({ kind: `live`, name: project.name, live })}
-                  disabled={!editing}
-                  ariaLabel={T.liveOf(name)}
-                  aria-describedby={describedBy(lock, liveMessage, `${switchId}-message`)}
-                />
-                <span data-e2e="limits-live-label">{T.live}</span>
+              <label
+                title={T.liveHelp}
+                class={`${TOUCH_HEIGHT} inline-flex w-fit cursor-pointer flex-col items-start justify-end gap-1`}
+              >
+                <span class="text-xs text-muted lg:hidden" data-e2e="limits-live-label">
+                  {T.live}
+                </span>
+                <span class={`${TOUCH_HEIGHT} inline-flex items-center gap-2`}>
+                  <ToggleSwitch
+                    id={switchId}
+                    value={project.live}
+                    onChange={(live) => onOpen({ kind: `live`, name: project.name, live })}
+                    disabled={!editing}
+                    ariaLabel={T.liveOf(name)}
+                    aria-describedby={[
+                      `automation-help`,
+                      describedBy(lock, liveMessage, `${switchId}-message`),
+                    ].filter(Boolean).join(` `)}
+                  />
+                  {project.live ? T.on : T.off}
+                </span>
               </label>
-              <div class="flex w-fit flex-col gap-1">
+              <div title={T.leadHelp} class="flex w-fit flex-col gap-1">
                 <span class="text-xs text-muted lg:hidden">{t.t(`Project.leadLimit`)}</span>
                 <NumberStepper
                   id={id}

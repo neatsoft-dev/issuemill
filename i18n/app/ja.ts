@@ -2949,7 +2949,7 @@ export default {
   },
   "Now.nothingRunning": "実行中のものはありません。リードは30分ごとにキューを確認します。",
   "Now.noLiveProjects":
-    "実行中のものはありません。実行を始めるには、プロジェクトの Live をオンにしてください。",
+    "実行中のものはありません。プロジェクト画面で Automation をオンにすると、新しい実行と自動マージが許可されます。",
   "Now.openProjects": "プロジェクトを開く",
   "Now.noProjectsTitle": "プロジェクトはまだありません",
   "Now.noProjectsBody": "プロジェクトを追加すると、リードがその Issue に取り組めるようになります。",
@@ -3185,7 +3185,7 @@ export default {
   "Project.leadLimit": "リード上限",
   "Project.unlimited": "無制限",
   "Project.leadLimitHelp":
-    "{name} の最大同時実行数です。0 は無制限です。共通の上限は引き続き適用されます。",
+    "{name} で通常の実行を同時に行える上限です。課題のブロックを解除する実行や、マージに伴う一部の追加作業は上限を超えることがあります。0 は無制限です。共通の上限は引き続き適用されます。",
   "Project.leadLimitOffline": "リード上限を変更するには、オンラインに接続してください。",
   "Project.leadLimitFailed":
     "リード上限を変更できませんでした。接続を確認して、もう一度お試しください。",
@@ -3287,7 +3287,8 @@ export default {
     "もう一度試すには、「その他の操作」を開いて「すべての実行を停止」を選んでください。",
   "Priorities.title": "優先順位",
   "Priorities.help":
-    "重みが大きいプロジェクトほど、実行時間の配分が増えます。重みが 0 の場合、他の作業を進めるために必要なときを除き、空きがあるときだけ実行します。",
+    "重みが大きいプロジェクトほど、実行時間の配分が増えます。重みが 0 のプロジェクトは、重みが大きいプロジェクトがどれも開始できないときだけ実行されます。",
+  "Priorities.spare": "空きがあるときのみ",
   "Priorities.weightWas": "以前の重みは{weight}",
   "Priorities.weight": "重み",
   "Priorities.weightLabel": "重み：{name}",

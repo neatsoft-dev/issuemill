@@ -2698,7 +2698,7 @@ export default {
     "other": "再显示 {count} 个",
   },
   "Now.nothingRunning": "没有正在运行的内容。lead 每 30 分钟检查一次队列。",
-  "Now.noLiveProjects": "暂无运行。为项目开启 Live 即可开始运行。",
+  "Now.noLiveProjects": "暂无运行。在“项目”中开启 Automation 即可允许启动新运行和自动合并。",
   "Now.openProjects": "打开项目",
   "Now.noProjectsTitle": "还没有项目",
   "Now.noProjectsBody": "添加一个项目，lead 就能处理它的议题。",
@@ -2915,7 +2915,8 @@ export default {
   "Project.spend7": "7 天 {amount}",
   "Project.leadLimit": "lead 上限",
   "Project.unlimited": "无限制",
-  "Project.leadLimitHelp": "{name} 的最大并发运行数。0 表示无限制。共享限制仍然有效。",
+  "Project.leadLimitHelp":
+    "{name} 的常规任务最大并发运行数。解除议题阻塞的任务和部分合并后续任务可以超出此上限。0 表示无限制。共享限制仍然有效。",
   "Project.leadLimitOffline": "联网后才能更改 lead 上限。",
   "Project.leadLimitFailed": "无法更改 lead 上限。请检查网络连接，然后重试。",
   "Project.saveServerFailed": "服务器无法保存这项更改。请过一分钟再试。",
@@ -3006,7 +3007,8 @@ export default {
   "Project.stopAgain": "要重试，请打开“更多操作”，然后选择“停止所有运行”。",
   "Priorities.title": "优先级",
   "Priorities.help":
-    "权重越高，分配到的运行时间就越多。权重为 0 的项目只使用空闲资源，除非其他工作需要它先完成才能继续。",
+    "权重越高，分配到的运行时间就越多。只有在所有权重更高的项目都无法启动时，权重为 0 的项目才会运行。",
+  "Priorities.spare": "仅用空闲资源",
   "Priorities.weightWas": "原权重 {weight}",
   "Priorities.weight": "权重",
   "Priorities.weightLabel": "权重：{name}",

@@ -176,7 +176,8 @@ test.describe("Projects", () => {
       await expect(mine).toHaveCount(1)
       // The account, then the group the project joined with it.
       await expect(mine.locator("td").nth(1)).toHaveText(new RegExp(`^${account} · \\S`))
-      await expect(mine.locator("td").nth(2)).toHaveText("Lead limit Unlimited")
+      await expect(mine.locator("td").nth(2)).toHaveText("0 running")
+      await expect(mine.getByRole("spinbutton")).toHaveText("Unlimited")
 
       // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size).
       for (const width of [390, 1440]) {

@@ -397,7 +397,7 @@ describe(`The lead limit`, () => {
     await mount()
     expect(spinbutton()?.textContent).toBe(`3`)
     expect(text(`project-lead-limit`)).toContain(
-      `Maximum simultaneous runs in shop. Zero means unlimited. Shared limits still apply.`,
+      `Maximum regular runs at once in shop. Runs that unblock issues and some merge follow-ups can exceed this limit. 0 means Unlimited. Shared limits still apply.`,
     )
     await mount({ overview: overview({ leadLimit: 0 }) })
     expect(spinbutton()?.getAttribute(`aria-valuetext`)).toBe(`Unlimited`)

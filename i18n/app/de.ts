@@ -3191,7 +3191,8 @@ export default {
     "other": "{count} weitere anzeigen",
   },
   "Now.nothingRunning": "Nichts läuft. Der Lead prüft die Warteschlange alle 30 Minuten.",
-  "Now.noLiveProjects": "Nichts läuft. Aktiviere Live für ein Projekt, um Läufe zu starten.",
+  "Now.noLiveProjects":
+    "Nichts läuft. Aktiviere unter „Projekte“ die Option „Automation“, um neue Läufe und automatische Merges zu erlauben.",
   "Now.openProjects": "Projekte öffnen",
   "Now.noProjectsTitle": "Noch keine Projekte",
   "Now.noProjectsBody": "Füge ein Projekt hinzu, damit der Lead an seinen Issues arbeiten kann.",
@@ -3450,7 +3451,7 @@ export default {
   "Project.leadLimit": "Lead-Limit",
   "Project.unlimited": "Unbegrenzt",
   "Project.leadLimitHelp":
-    "Gleichzeitige Läufe in {name}. 0 bedeutet unbegrenzt. Gemeinsame Limits gelten weiterhin.",
+    "Maximale Anzahl gleichzeitiger regulärer Läufe in {name}. Läufe, die Issues freigeben, und manche Folgeaufgaben bei Merges dürfen das Limit überschreiten. 0 bedeutet unbegrenzt. Gemeinsame Limits gelten weiterhin.",
   "Project.leadLimitOffline": "Verbinde dich, um das Lead-Limit zu ändern.",
   "Project.leadLimitFailed":
     "Das Lead-Limit konnte nicht geändert werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
@@ -3562,7 +3563,8 @@ export default {
     "Um es noch einmal zu versuchen, öffne „Weitere Aktionen“ und wähle „Alle Läufe stoppen“.",
   "Priorities.title": "Prioritäten",
   "Priorities.help":
-    "Je höher das Gewicht, desto mehr Laufzeit erhält ein Projekt. Mit Gewicht 0 nutzt es nur freie Kapazitäten, außer wenn andere Arbeiten davon abhängen.",
+    "Je höher das Gewicht, desto mehr Laufzeit erhält ein Projekt. Mit Gewicht 0 läuft es nur, wenn kein Projekt mit höherem Gewicht starten kann.",
+  "Priorities.spare": "Nur freie Kapazität",
   "Priorities.weightWas": "Gewicht war {weight}",
   "Priorities.weight": "Gewicht",
   "Priorities.weightLabel": "Gewicht: {name}",

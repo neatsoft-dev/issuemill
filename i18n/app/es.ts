@@ -3248,7 +3248,8 @@ export default {
     "other": "Mostrar {count} más",
   },
   "Now.nothingRunning": "No hay nada en curso. El lead revisa la cola cada 30 minutos.",
-  "Now.noLiveProjects": "No hay ejecuciones en curso. Activa Live en un proyecto para iniciarlas.",
+  "Now.noLiveProjects":
+    "No hay ejecuciones en curso. Activa Automation en Proyectos para permitir nuevas ejecuciones y fusiones automáticas.",
   "Now.openProjects": "Abrir proyectos",
   "Now.noProjectsTitle": "Aún no hay proyectos",
   "Now.noProjectsBody": "Añade un proyecto para que el lead pueda trabajar en sus issues.",
@@ -3524,7 +3525,7 @@ export default {
   "Project.leadLimit": "Límite de leads",
   "Project.unlimited": "Ilimitado",
   "Project.leadLimitHelp":
-    "Máximo de ejecuciones simultáneas en {name}. Con 0 no hay límite. Los límites compartidos siguen vigentes.",
+    "Máximo de ejecuciones normales simultáneas en {name}. Las que desbloquean incidencias y algunas tareas de seguimiento de fusiones pueden superar el límite. Con 0 no hay límite. Los límites compartidos siguen vigentes.",
   "Project.leadLimitOffline": "Conéctate para cambiar el límite de leads.",
   "Project.leadLimitFailed":
     "No se pudo cambiar el límite de leads. Revisa tu conexión y vuelve a intentarlo.",
@@ -3646,7 +3647,8 @@ export default {
     "Para volver a intentarlo, abre Más acciones y elige Detener todas las ejecuciones.",
   "Priorities.title": "Prioridades",
   "Priorities.help":
-    "Cuanto mayor sea el peso, más tiempo de ejecución recibirá el proyecto. Con peso 0, solo usa la capacidad sobrante, salvo que desbloquee otras tareas.",
+    "Cuanto mayor sea el peso, más tiempo de ejecución recibirá el proyecto. Con peso 0, solo se ejecuta si ningún proyecto de mayor peso puede iniciarse.",
+  "Priorities.spare": "Solo capacidad libre",
   "Priorities.weightWas": "antes peso {weight}",
   "Priorities.weight": "Peso",
   "Priorities.weightLabel": "Peso: {name}",

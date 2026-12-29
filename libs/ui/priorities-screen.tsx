@@ -198,6 +198,7 @@ function PrioritiesForm(
                 const label = projectLabel(name)
                 const was = savedWeight(saved, draft, name)
                 const weight = weightOf(draft.weights, name)
+                const spareId = weight === 0 ? `spare-${weightId(name)}` : undefined
                 return (
                   <li
                     key={name}
@@ -208,6 +209,11 @@ function PrioritiesForm(
                       <span class="wrap-anywhere font-medium" data-e2e="priorities-name">
                         <bdi translate={false}>{label}</bdi>
                       </span>
+                      {spareId && (
+                        <span class="text-sm text-muted" id={spareId}>
+                          {t.t(`Priorities.spare`)}
+                        </span>
+                      )}
                       {was === null
                         ? null
                         : (
@@ -230,6 +236,7 @@ function PrioritiesForm(
                               props.onWeight(name, next)
                             }}
                             max={MAX_WEIGHT}
+                            aria-describedby={spareId}
                             disabled={pending}
                             label={t.t(`Priorities.weightLabel`, { name: label })}
                           />
