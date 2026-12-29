@@ -4,6 +4,7 @@ import { Provider, RunMode } from "@domain/engine"
 import type { AccountFilesPort } from "./account-token.ts"
 import { agentFor, agentOf, agyAgent, claudeAgent, codexAgent, offeredAccounts } from "./agent.ts"
 import { claudeArgs } from "./claude-args.ts"
+import { accountHost } from "./testing/account-host.ts"
 import { LIMIT_REFUSAL_EVENTS } from "./testing/limit-refusal.ts"
 import { RUN as SAMPLE } from "./testing/sample.ts"
 
@@ -250,6 +251,25 @@ Deno.test(`the accounts on offer list every agent's sign-ins, a name under two t
     { account: `both`, provider: Provider.Codex },
     { account: `work`, provider: Provider.Codex },
   ])
+})
+
+Deno.test(`#3056 only explicit agy aliases share quota while keeping separate offers`, async () => {
+  const home = `/home/owner`
+  const aliases = [`agy-personal`, `agy-work`, `agy-team`]
+  const markers: Record<string, string> = {}
+  const { port, reads } = accountHost(markers)
+  const host = { ...port, agyOnPath: () => Promise.resolve(true) }
+  const provider = Provider.Antigravity
+  const primary = { account: `agy`, provider }
+  expect(await offeredAccounts(host, home)).toEqual([primary])
+  for (const name of aliases) markers[`${home}/.config/issuemill/agy-aliases/${name}/.keep`] = ``
+  expect(await offeredAccounts(host, home)).toEqual([
+    primary,
+    ...aliases.map((account) => ({ account, provider, quotaPrimary: `agy` })),
+  ])
+  expect(reads).toHaveLength(2)
+  markers[`${home}/.config/agy-agy-work/.keep`] = ``
+  expect(await offeredAccounts(host, home)).toEqual([{ account: `agy-work`, provider }])
 })
 
 Deno.test(`#1782 Claude refuses unnamed runs and passes only a validated account to the launcher`, () => {

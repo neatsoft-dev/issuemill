@@ -212,6 +212,11 @@ export function agentOf(run: Run): Agent {
   return agentFor(run.provider ?? Provider.Claude)
 }
 
+interface HostAccount extends OfferedAccount {
+  /** Within this provider, aliases use the primary account's quota. Others use their own. */
+  quotaPrimary?: string
+}
+
 /**
  * Every account signed in on the host under every agent, with its provider. A name signed in
  * under two agents appears twice; the dispatcher offers it under neither (`accountsRecorder`).
@@ -219,11 +224,15 @@ export function agentOf(run: Run): Agent {
 export async function offeredAccounts(
   files: AccountFilesPort,
   home: string,
-): Promise<OfferedAccount[]> {
-  const offered: OfferedAccount[] = []
+): Promise<HostAccount[]> {
+  const offered: HostAccount[] = []
   for (const agent of Object.values(AGENTS)) {
-    for (const account of await agent.signedInAccounts(files, home)) {
-      offered.push({ account, provider: agent.provider })
+    const accounts = await agent.signedInAccounts(files, home)
+    for (const [index, account] of accounts.entries()) {
+      const offer: HostAccount = { account, provider: agent.provider }
+      // agyAccounts lists the login first, then only verified group aliases.
+      if (agent === agyAgent && index > 0) offer.quotaPrimary = accounts[0]
+      offered.push(offer)
     }
   }
   return offered
