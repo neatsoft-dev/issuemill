@@ -465,6 +465,9 @@ Only files with a sibling `.test.ts` or `.test.tsx` qualify. One Deno process at
 with read access to that snapshot, with 10 seconds per test file and 120 seconds
 for the sandbox. JSON `survivors` lists each missed change by file and line. A failing original
 test reports `Baseline failed`. Missing dependencies, timeouts and runner errors fail the preview.
+If the sandbox fails or returns an incomplete report, stdout stays empty and the command exits
+nonzero. The last stderr line is JSON with `incomplete: true`, `survivors` from completed files and
+`remaining` source paths. Never file findings or advance a checkpoint from a failed preview.
 
 ### Save offline scan results
 

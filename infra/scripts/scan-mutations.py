@@ -1,6 +1,5 @@
 """Preview surviving TypeScript mutations. See docs/homelab-engine-jobs.md for setup."""
 import argparse
-from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -54,38 +53,21 @@ def scan():
             raise ValueError("Invalid source path")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source)
-    survivors = []
     for name, (unit, ranges) in targets.items():
+        survivors = []
         source = files[name]
         sites = [s for s in discover_raw(source, "typescript", name)
                  if ranges is None or any(lo <= s.line < hi for lo, hi in ranges)]
-        if not sites:
-            continue
-        if not test(unit):
-            print(json.dumps({"baseline": unit}))
+        if sites and not test(unit):
+            print(json.dumps({"baseline": unit}), flush=True)
             return
         for site in sites:
             Path(name).write_text(apply_site(source, site.start, site.end, site.mutant))
             if test(unit):
                 survivors.append({"file": name, "line": site.line})
-        Path(name).write_text(source)
-    print(json.dumps({"survivors": survivors}))
-
-
-def snapshot(repo, files):
-    ids = dict.fromkeys(files.values())
-    batch = BytesIO(subprocess.check_output(
-        ["git", "--no-lazy-fetch", "cat-file", "--batch"], cwd=repo,
-        input="".join(b + "\n" for b in ids).encode(),
-    ))
-    for blob in ids:
-        oid, kind, size = batch.readline().split()
-        if oid.decode() != blob or kind != b"blob":
-            raise ValueError("Invalid snapshot")
-        ids[blob] = batch.read(int(size)).decode()
-        if batch.read(1) != b"\n":
-            raise ValueError("Incomplete snapshot")
-    return {p: ids[b] for p, b in files.items()}
+        if sites:
+            Path(name).write_text(source)
+        print(json.dumps([name, survivors]), flush=True)
 
 
 def preview():
@@ -96,7 +78,8 @@ def preview():
     args = parser.parse_args()
     inputs = Path(__file__).with_name("scan-inputs.py")
     manifest = json.loads(subprocess.check_output([sys.executable, "-I", inputs, *sys.argv[1:]]))
-    git = runpy.run_path(str(inputs))["git"]
+    reader = runpy.run_path(str(inputs))
+    git = reader["git"]
     files = {}
     for entry in git(args.repo, "ls-tree", "-rz", "--full-tree", manifest["commit"]).split(b"\0"):
         if not entry:
@@ -145,21 +128,46 @@ def preview():
         "--ro-bind", tools / "deno/npm", "/tmp/deno/npm",
         "/python", "-P", "-S", "-B", "-c", "import runpy; runpy.run_path('/preview.py')['scan']()",
     ]
+    blobs = reader["read_blobs"](args.repo, files.values())
+    snapshot = {p: blobs[b] for p, b in files.items()}
+    survivors = []
+    reason = "Mutation preview failed"
     # The same file limit bounds both JUnit and the driver's in-memory output.
     with os.fdopen(os.memfd_create("mutations"), "w+b") as output:
-        subprocess.run(command, input=json.dumps([targets, snapshot(args.repo, files)]).encode(),
-                       stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=120)
+        try:
+            subprocess.run(command, input=json.dumps([targets, snapshot]).encode(),
+                           stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=120)
+            succeeded = True
+        except subprocess.SubprocessError:
+            succeeded = False
         output.seek(0)
-        report = json.load(output)
-    if set(report) == {"baseline"} and report["baseline"] in [v[0] for v in targets.values()]:
-        sys.exit("Baseline failed: " + report["baseline"])
-    if set(report) != {"survivors"} or not isinstance(report["survivors"], list):
-        raise ValueError("Invalid report")
-    for row in report["survivors"]:
-        if (set(row) != {"file", "line"} or row["file"] not in targets
-                or type(row["line"]) is not int or row["line"] < 1):
-            raise ValueError("Invalid survivor")
-    return report
+        # Accept only a contiguous prefix of whole, newline-terminated files.
+        for name in list(targets):
+            record = output.readline()
+            if not record.endswith(b"\n"):
+                break
+            try:
+                report = json.loads(record)
+            except (ValueError, RecursionError):
+                break
+            if report == {"baseline": targets[name][0]}:
+                reason = "Baseline failed: " + targets[name][0]
+                break
+            if (not isinstance(report, list) or len(report) != 2 or report[0] != name
+                    or not isinstance(report[1], list)):
+                break
+            rows = report[1]
+            if any(not isinstance(row, dict) or set(row) != {"file", "line"}
+                   or row["file"] != name or type(row["line"]) is not int or row["line"] < 1
+                   for row in rows):
+                break
+            survivors.extend(rows)
+            del targets[name]
+        if succeeded and not targets and not output.read(1):
+            return {"survivors": survivors}
+    sys.exit(reason + "\n" + json.dumps({
+        "incomplete": True, "survivors": survivors, "remaining": list(targets),
+    }))
 
 
 if __name__ == "__main__":

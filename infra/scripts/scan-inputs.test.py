@@ -1,10 +1,12 @@
 """Exercise the CLI on isolated local Git histories."""
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name("scan-inputs.py")
 
@@ -53,6 +55,24 @@ class Inputs(unittest.TestCase):
         self.assertEqual(data["changed"], changed)
         for path in paths:
             self.assertEqual(data["corpus"][path], git(self.repo, "rev-parse", f"{tip}:{path}"))
+
+    def test_bad_batch_object_or_framing_fails_both_previews(self):
+        commit(self.repo, {"token.ts": "export default true", "token.test.ts": "export {}"})
+        output = subprocess.check_output
+        for script in ["scan-preview.py", "scan-mutations.py"]:
+            for defect in ["oid", "type", "delimiter", "extra"]:
+                with self.subTest(script=script, defect=defect):
+                    def corrupt(command, **kwargs):
+                        data = output(command, **kwargs)
+                        if command[-1] != "--batch":
+                            return data
+                        return {"oid": b"x" + data, "type": data.replace(b" blob ", b" tree "),
+                                "delimiter": data[:-1], "extra": data + b"x"}[defect]
+
+                    path = str(SCRIPT.with_name(script))
+                    with patch.object(subprocess, "check_output", corrupt), patch.object(
+                            sys, "argv", [path, str(self.repo)]), self.assertRaises(ValueError):
+                        runpy.run_path(path)["preview"]()
 
     def test_first_scan_marks_all_sources_changed(self):
         tip = commit(self.repo, {"b.tsx": "view", "a.ts": "logic"})

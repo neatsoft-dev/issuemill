@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name("scan-mutations.py")
 fixtures = runpy.run_path(str(SCRIPT.with_name("scan-inputs.test.py")))
@@ -96,6 +97,58 @@ Deno.test("active", async () => {
         })
         self.assertEqual(self.findings(), [{"file": "billing.ts", "line": 1}])
 
+    def test_no_sites_and_two_sites_on_one_line(self):
+        commit(self.repo, {"billing.ts": "export {}\n", "billing.test.ts": "throw 1",
+                           "token.ts": "export default [true, false]", "token.test.ts": TEST})
+        self.assertEqual(self.findings(), [{"file": "token.ts", "line": 1}] * 2)
+
+    def test_later_failure_keeps_only_finished_files(self):
+        load = 'import flags from "./token.ts"\n'
+        for body in ["throw 1", "const =", load + 'Deno.test("async", async () => {'
+                     'if (!flags[1]) queueMicrotask(() => { throw 1 }); await Promise.resolve() })',
+                     load + 'if (!flags[1]) while (true) {}\n' + TEST]:
+            with self.subTest(body=body):
+                commit(self.repo, {"billing.ts": SOURCE, "billing.test.ts": TEST,
+                                   "token.ts": "export default [true, true]", "token.test.ts": body,
+                                   "tokens.ts": SOURCE, "tokens.test.ts": TEST})
+                result = self.preview()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn('"incomplete"', result.stderr)
+                self.assertEqual(json.loads(result.stderr.splitlines()[-1]), {
+                    "incomplete": True, "survivors": [{"file": "billing.ts", "line": 1}],
+                    "remaining": ["token.ts", "tokens.ts"],
+                })
+
+    def test_sandbox_failure_or_invalid_stream_never_succeeds(self):
+        commit(self.repo, {"billing.ts": SOURCE, "billing.test.ts": TEST,
+                           "token.ts": SOURCE, "token.test.ts": TEST})
+        first = b'["billing.ts",[{"file":"billing.ts","line":1}]]\n'
+        last = b'["token.ts",[]]\n'
+        crash = subprocess.CalledProcessError(1, "bwrap")
+        run = subprocess.run
+        for data, failure in [(first, subprocess.TimeoutExpired("bwrap", 120)),
+                              (first, crash), (first + last, crash),
+                              (first, None), (first + last[:-1], None), (first + first, None),
+                              (first + b'["token.ts",[{"file":"token.ts","line":true}]]\n', None),
+                              (first + last + last, None)]:
+            with self.subTest(data=data, failure=failure):
+                def sandbox(command, **kwargs):
+                    if command[0] != "bwrap":
+                        return run(command, **kwargs)
+                    kwargs["stdout"].write(data)
+                    if failure:
+                        raise failure
+                    return subprocess.CompletedProcess(command, 0)
+
+                with patch.object(subprocess, "run", sandbox), patch.object(
+                        sys, "argv", [str(SCRIPT), str(self.repo)]), self.assertRaises(SystemExit) as error:
+                    runpy.run_path(str(SCRIPT), run_name="__main__")
+                self.assertIn('"incomplete"', str(error.exception))
+                report = json.loads(str(error.exception).splitlines()[-1])
+                self.assertEqual(report["survivors"], [{"file": "billing.ts", "line": 1}])
+                self.assertEqual(report["remaining"], [] if data.startswith(first + last) else ["token.ts"])
+
     def test_failed_baseline_is_distinct(self):
         for body in ['Deno.test("red", () => {throw 1})', "throw 1"]:
             with self.subTest(body=body):
@@ -116,7 +169,8 @@ Deno.test("active", async () => {
         deno = self.repo / "deno"
         self.path = str(self.repo) + os.pathsep + self.path
         empty = '<testsuites name="deno test" tests="0" failures="0" errors="0" time="0.000"/>'
-        for report, code in [(None, 1), ("<testsuites", 1), ("<other><testcase/></other>", 0),
+        for report, code in [(None, 1), ("<testsuites", 1), (empty.replace("testsuites", "other"), 1),
+                             (empty.replace("deno test", "other"), 1),
                              (empty.replace('tests="0"', 'tests="1"'), 1), (empty, 2), (empty, -9)]:
             with self.subTest(report=report, code=code):
                 write = f'Path("/tmp/results.xml").write_text({report!r})' if report else ""
@@ -162,7 +216,7 @@ assert "PRIVATE" not in os.environ and "HOME" not in os.environ
 assert not os.path.exists({str(self.repo)!r})
 assert socket.socket(socket.AF_UNIX).connect_ex({host.getsockname()!r}) != 0
 assert not os.access("/tools", os.W_OK)
-print('{{"survivors":[]}}')
+print('["token.ts",[]]')
 raise SystemExit(0)
 """)
             self.assertEqual(self.findings(), [])

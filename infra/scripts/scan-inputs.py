@@ -5,6 +5,7 @@ The JSON contains the resolved origin/main commit, a corpus mapping paths to blo
 and sorted changed paths. The first scan marks the entire corpus changed.
 """
 import argparse
+from io import BytesIO
 import json
 import re
 import subprocess
@@ -16,6 +17,25 @@ MAIN = "refs/remotes/origin/main"
 
 def git(repo, *args):
     return subprocess.check_output(["git", "--no-lazy-fetch", *args], cwd=repo)
+
+
+def read_blobs(repo, blobs):
+    """Read each committed object once, in request order."""
+    sources = dict.fromkeys(blobs)
+    batch = BytesIO(subprocess.check_output(
+        ["git", "--no-lazy-fetch", "cat-file", "--batch"], cwd=repo,
+        input="".join(blob + "\n" for blob in sources).encode(),
+    ))
+    for blob in sources:
+        oid, kind, size = batch.readline().split()
+        if oid.decode() != blob or kind != b"blob" or not size.isdigit():
+            raise ValueError("Unexpected Git object")
+        sources[blob] = batch.read(int(size)).decode()
+        if batch.read(1) != b"\n":
+            raise ValueError("Incomplete Git object")
+    if batch.read(1):
+        raise ValueError("Unexpected Git data")
+    return sources
 
 
 def sources(repo, commit):

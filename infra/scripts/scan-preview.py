@@ -2,7 +2,6 @@
 import argparse
 from collections import Counter
 from dataclasses import asdict
-from io import BytesIO
 import json
 from pathlib import Path
 import runpy
@@ -75,22 +74,12 @@ def preview():
     if not manifest["changed"]:
         return {"duplicates": [], "complexity": []}
 
-    previous = runpy.run_path(str(inputs))["sources"](args.repo, args.since) if args.since else {}
+    reader = runpy.run_path(str(inputs))
+    previous = reader["sources"](args.repo, args.since) if args.since else {}
     corpus = manifest["corpus"]
     changed = {p: previous.get(p) for p in manifest["changed"]}
-    ids = dict.fromkeys([*corpus.values(), *filter(None, changed.values())])
-    batch = BytesIO(subprocess.check_output(
-        ["git", "--no-lazy-fetch", "cat-file", "--batch"], cwd=args.repo,
-        input="".join(blob + "\n" for blob in ids).encode(),
-    ))
-    sources = {None: ""}
-    for blob in ids:
-        oid, kind, size = batch.readline().split()
-        if oid.decode() != blob or kind != b"blob":
-            raise ValueError("Unexpected Git object")
-        sources[blob] = batch.read(int(size)).decode()
-        if batch.read(1) != b"\n":
-            raise ValueError("Incomplete Git object")
+    sources = reader["read_blobs"](args.repo, [*corpus.values(), *filter(None, changed.values())])
+    sources[None] = ""
 
     tools = Path.home() / ".local/share/issuemill/scan-preview"
     result = subprocess.check_output([
