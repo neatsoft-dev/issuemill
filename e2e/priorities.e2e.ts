@@ -4,6 +4,7 @@ import { expect, test } from "./fixtures/stack.ts"
 import { callOperation, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpAdmin } from "./fixtures/sign-up.ts"
+import { addProject } from "./fixtures/add-project.ts"
 
 /**
  * Change a project's weight and the global wait from the keyboard. Saving reorders the display
@@ -28,15 +29,6 @@ async function cleanup(request: APIRequestContext, email: string): Promise<void>
     data: { login: email },
   })
   expect.soft(response.status(), await response.text()).toBe(200)
-}
-
-/** Adds the project `name` on `account` through the form, as a person does. */
-async function addProject(page: Page, name: string, account: string): Promise<void> {
-  await gotoApp(page, `/projects/new`, page.locator(`[data-e2e=project-add-name]`))
-  await page.locator(`[data-e2e=project-add-name]`).fill(name)
-  await page.locator(`[data-e2e=project-add-account-${account}]`).check()
-  await page.locator(`[data-e2e=project-add-submit]`).click()
-  await expect(page).toHaveURL(`/projects/${name}`)
 }
 
 /** The priorities in force, read with the page's own session. */

@@ -3,6 +3,7 @@ import { expect, test } from "./fixtures/stack.ts"
 import { gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpAdmin } from "./fixtures/sign-up.ts"
+import { submitProject } from "./fixtures/add-project.ts"
 
 /**
  * The account of a project's page (`/projects/:name`, docs/engine-project-page.md): focus stays on
@@ -94,8 +95,7 @@ test.describe("a project's account", () => {
       await page.locator(`[data-e2e=project-add-account-${first}]`).focus()
       await page.keyboard.press("Space")
       await expect(page.locator(`[data-e2e=project-add-account-${first}]`)).toBeChecked()
-      await page.locator("[data-e2e=project-add-submit]").click()
-      await expect(page).toHaveURL(`/projects/${name}`)
+      await submitProject(page, name)
       const chip = (account: string) => page.locator(`[data-e2e=project-account-${account}]`)
       const checked = page.locator(`[data-e2e=project-account] input:checked`)
       await expect(chip(third)).toBeVisible()

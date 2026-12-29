@@ -11,6 +11,11 @@ export async function addProject(page: Page, name: string, account: string): Pro
   await choice.check()
   await expect(page.locator("[data-e2e=project-add-offline]")).toBeHidden()
   await expect(choice).toBeChecked()
+  await submitProject(page, name)
+}
+
+/** Submits the filled form and checks that the requested project opens. */
+export async function submitProject(page: Page, name: string): Promise<void> {
   // The account list can arrive over HTTP before the command socket opens.
   await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
   await page.locator("[data-e2e=project-add-submit]").click()
