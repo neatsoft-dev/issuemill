@@ -43,7 +43,7 @@ export interface BillingRouteDependencies {
  * - `POST /purchase` `{ productId, quantity? }` answers `{ url }`, the provider's checkout for one
  *   product bought once: the owner only. `quantity` is one when left out.
  *
- * Every post needs the web app's origin and accept an `Idempotency-Key` header.
+ * Every post needs the web app's origin and accepts an `Idempotency-Key` header.
  */
 export function createBillingRoute(dependencies: BillingRouteDependencies): Hono<APIContext> {
   const requireSameOrigin = sameOriginGuard(dependencies.expectedOrigin)

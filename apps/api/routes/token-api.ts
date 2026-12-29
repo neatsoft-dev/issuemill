@@ -153,11 +153,12 @@ const TOKEN_ERRORS: Record<ApiTokenErrorCode, { status: ContentfulStatusCode; me
 }
 
 /**
- * The API for personal tokens, mounted at `/api/v1` whatever `NOTES` says: the only routes that
- * accept one, and the only thing they accept, except that `/mcp` takes an OAuth token too. A session
- * cookie is ignored here, and a token is ignored everywhere else, so a token can never reach an
- * account action (password, address, deletion, sessions, tokens). Send it as
- * `Authorization: Bearer tpl_…`.
+ * The API for personal tokens, mounted at `/api/v1` whatever `NOTES` says. A personal token is all
+ * these routes accept, except that `/mcp` also takes an OAuth token that `authenticateGrant` knows
+ * (`mountTokenApi` passes one that knows none). A session cookie is ignored here. Outside these
+ * routes only the engine's MCP server (`/api/mcp`, `mcp.ts`) accepts a personal token; the account
+ * routes ignore it, reading only the session, so a token can never reach an account action
+ * (password, address, deletion, sessions, tokens). Send it as `Authorization: Bearer tpl_…`.
  *
  * This is the shell; its routes come from `resources` (`features/token-api-resources.ts`), and a
  * path none of them serves answers 404 to a live token. Each request dispatches the same messages
@@ -170,8 +171,8 @@ const TOKEN_ERRORS: Record<ApiTokenErrorCode, { status: ContentfulStatusCode; me
  *
  * `POST /mcp` serves the resources' MCP tools (docs/mcp.md) behind the same token lookup, rate
  * limits and refusal audit: a tool dispatches the same messages with the same actor, and its
- * errors become the tool's error result in the same words. An OAuth access token issued for it acts
- * as the approval it belongs to; the other routes refuse one as unknown.
+ * errors become the tool's error result in the same words. An OAuth access token that
+ * `authenticateGrant` knows acts as its approval there; the other routes refuse one as unknown.
  *
  * The token is read first. A request without a live token spends its address's budget
  * (`limitByIp`) and gets 429 once that is spent; a live token spends only its own (`limitByToken`),

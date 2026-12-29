@@ -435,7 +435,7 @@ export interface LegalPageProps extends Omit<SiteFrameProps, "head"> {
 
 /**
  * A translated page's `WebPage` entity: its head, the day it last changed and its author, about
- * Seed. `head` is the one the page's `<head>` uses, so the two never differ.
+ * the product. `head` is the one the page's `<head>` uses, so the two never differ.
  */
 export function webPageJsonLd(
   origin: string,

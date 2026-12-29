@@ -23,7 +23,7 @@ export interface TokenApiMount
 }
 
 /**
- * Mounts the notes' token API, whose routes accept a personal token and nothing else, and the
+ * Mounts the token API, whose routes accept a personal token and nothing else, and the
  * authorization server an app connects through, at the app host's root: the proxies put `/api` in
  * front (`@platform/oauth-paths.ts`). What that server hands out opens the engine's MCP server
  * alone (`mcp.ts`), so the caller gets what that route needs to accept it. On whatever `NOTES`

@@ -54,7 +54,7 @@ const IMAGE_HEADERS = {
 
 /**
  * `/docs/<slug>`: one published guide of `docs/`, its links pointed at the website
- * (`rewriteDocLinks`), or one picture they draw (`PUBLISHED_IMAGES`, such as `architecture.svg`).
+ * (`rewriteDocLinks`), or one picture they draw (`PUBLISHED_IMAGES`).
  * `/docs/<slug>.md` answers the guide's file as it is, in Markdown, at every language's address.
  * Any other name, an internal doc included, answers 404. The pictures share this route because a
  * route of their own at `/docs/:file` would rank before this one and answer every guide with 404.

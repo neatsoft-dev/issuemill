@@ -17,9 +17,9 @@ import { TURNSTILE_ORIGIN } from "@spy4x/server/http/turnstile"
 
 /**
  * The header set `securityHeaders` of `@spy4x/server` sends; the helper itself is Hono middleware
- * and the MPA's server is not Hono. A page here loads one stylesheet from its own origin and no
- * font, so the policy is the library's strictest: everything from `'self'` only, no plugins and no
- * framing, images aside (below). Its
+ * and the MPA's server is not Hono. A page's stylesheet and fonts come from its own origin, so the
+ * policy is the library's strictest: everything from `'self'` only, no plugins and no framing,
+ * images aside (below). Its
  * `Referrer-Policy: no-referrer` also covers the newsletter pages, whose address carries a token.
  *
  * With analytics on, the Umami origin is allowed in `script-src` (its tracker) and `connect-src`
@@ -102,11 +102,11 @@ export async function securityHeadersMiddleware(config: MpaConfig) {
  *    session cookie check, since the MPA has no session;
  * 2. gives the route an API client bound to this request, which presents an MPA on its own domain
  *    to the API as the API's origin once step 1 has passed;
- * 3. tells the route its language, from the address alone (`pathLanguage`), and whether the
- *    newsletter is on, as `newsletter()` says. It is required, so a
- *    caller cannot leave the status out by accident: the website starts through
- *    {@link newsletterPageMiddleware}, and where analytics go, if anywhere. A browser's `GET` of a page while the newsletter is
- *    on asks for a fresh form ticket, unless a recent failure has paused ticket requests;
+ * 3. tells the route its language, from the address alone (`pathLanguage`), whether the
+ *    newsletter is on, as `newsletter()` says, and where analytics go, if anywhere. `newsletter`
+ *    is required, so a caller cannot leave the status out by accident: the website starts through
+ *    {@link newsletterPageMiddleware}. A browser's `GET` of a page while the newsletter is on asks
+ *    for a fresh form ticket, unless a recent failure has paused ticket requests;
  * 4. answers a form it cannot read with the status `readFormBody` names (413, 408 or 400);
  * 5. answers any other error, the 404 of an unknown address included, with the error page inside
  *    the site's frame (`error-page.tsx`);
