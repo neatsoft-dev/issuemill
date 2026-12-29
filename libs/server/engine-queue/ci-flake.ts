@@ -592,6 +592,7 @@ export const Pipeline = type({
   "workflows?": type({
     name: `string`,
     state: `string`,
+    "error?": `string | null`,
     "children?": type({
       "id?": `number.integer`,
       name: `string`,
@@ -1052,7 +1053,8 @@ function untouchedInPr(files: readonly string[], changed: readonly string[] | nu
  * on the same head goes to a lead run (`merge-green.ts`). A mix of GitHub Actions and another CI
  * goes to a lead run. Otherwise each must be a pipeline on the installation's Woodpecker
  * (`ENGINE_WOODPECKER_URL`): a check that is none, a pipeline that lists no failed step, a step
- * with no id and an unreadable log all go to a lead run. A pipeline that Woodpecker cannot answer
+ * with no id and an unreadable log all go to a lead run, except a killed step with no log
+ * after a Docker network collision in its workflow. A pipeline that Woodpecker cannot answer
  * for returns {@link RedKind.Unread} so `merge-green.ts` holds and reads again before starting a
  * lead run. A non-Woodpecker check goes to a lead run even beside an unreadable Woodpecker
  * pipeline. A step Woodpecker killed out of memory ({@link oomKilled}) is an `oom`
@@ -1097,6 +1099,7 @@ export async function judgeRed(
     return lead(`a red check runs on a CI the engine cannot restart`)
   }
   const reads: { ref: PipelineRef; steps: Step[] }[] = []
+  const collisions = new Set<Step>()
   // By `id/number`: two red workflows of one pipeline name it once.
   const canceled = new Map<string, PipelineRef>()
   for (const url of urls) {
@@ -1121,6 +1124,17 @@ export async function judgeRed(
     }
     const steps = redSteps(pipeline)
     if (steps.length === 0) return lead(`${where} lists no failed step`)
+    for (const flow of pipeline.workflows ?? []) {
+      if (
+        flow.state === `failure` &&
+        /^Error response from daemon: network with name wp_[a-z0-9]+_\d+_default already exists$/
+          .test(flow.error ?? ``)
+      ) {
+        for (const step of flow.children ?? []) {
+          if (step.state === `killed` && step.exit_code === 0 && !step.error) collisions.add(step)
+        }
+      }
+    }
     reads.push({ ref, steps })
   }
   if (reads.length === 0) return { kind: RedKind.Canceled, pipelines: [...canceled.values()] }
@@ -1147,6 +1161,10 @@ export async function judgeRed(
       }
       const lines = step.id === undefined ? null : await ci.stepLog(ref, step.id)
       if (!lines) allRead = false
+      if (step.id !== undefined && !lines?.length && collisions.has(step)) {
+        faults.push(`network`)
+        continue
+      }
       const reading: LogReading = lines ? classifyLog(lines) : { fault: null, tests: [] }
       if (reading.fault) faults.push(reading.fault)
       else passing = false

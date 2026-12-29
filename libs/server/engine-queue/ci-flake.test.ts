@@ -599,6 +599,61 @@ Deno.test(`a red pipeline whose every failed step ends on a passing fault is res
   expect(ci.logReads).toEqual([`3/41/7`])
 })
 
+// Docker stopped workflow 1 of pipeline 9218 before the last two steps ran.
+const collision =
+  `Error response from daemon: network with name wp_01max4qdza6hqh5wd1yxyy0gs3_0_default already exists`
+const killed = { name: `integration`, state: `killed`, id: 7, exit_code: 0, error: null }
+const failedFlow = { name: `ci`, state: `failure`, error: collision }
+
+Deno.test(`a Docker network collision restarts killed steps with null or empty logs`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, {
+    status: `failure`,
+    workflows: [{
+      ...failedFlow,
+      children: [killed, { ...killed, name: `runtimes`, id: 8 }],
+    }],
+  })
+  ci.logs.set(`3/41/8`, [])
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({
+    kind: RedKind.Restart,
+    pipelines: [REF],
+    faults: [`network`],
+  })
+})
+
+const stopped = { ...failedFlow, children: [killed] }
+for (
+  const [why, flow, log, other] of [
+    [`missing error`, { ...stopped, error: null }],
+    [`another network`, { ...stopped, error: collision.replace(`wp_`, `app_`) }],
+    [`successful workflow`, { ...stopped, state: `success` }],
+    [`nonzero exit`, { ...failedFlow, children: [{ ...killed, exit_code: 137 }] }],
+    [`step error`, { ...failedFlow, children: [{ ...killed, error: `Canceled` }] }],
+    [`missing id`, { ...failedFlow, children: [{ ...killed, id: undefined }] }],
+    [`failed step`, { ...failedFlow, children: [{ ...killed, state: `failure` }] }],
+    [`real failure log`, stopped, [`error: AssertionError: broken`]],
+    [`failed sibling`, {
+      ...failedFlow,
+      children: [killed, { ...killed, id: 8, state: `failure` }],
+    }],
+    [`another workflow`, { ...stopped, error: null }, undefined, {
+      ...failedFlow,
+      name: `browser`,
+    }],
+  ] as const
+) {
+  Deno.test(`Docker network collision goes to a lead: ${why}`, async () => {
+    const ci = fakeCi()
+    ci.pipelines.set(`3/41`, {
+      status: `failure`,
+      workflows: [{ ...flow, children: [...flow.children] }, ...other ? [other] : []],
+    })
+    if (log) ci.logs.set(`3/41/7`, [...log])
+    expect((await judgeRed(ci, REPO, [URL])).kind).toBe(RedKind.Lead)
+  })
+}
+
 // Pipeline 1531 of #420: canceled mid-run, its steps `killed`, none failed.
 const CANCELED = pipelineOf(
   [[`lighthouse`, `killed`, 7], [`e2e-smoke`, `killed`], [`postgres`, `killed`, 8, `service`]],

@@ -6,7 +6,8 @@ A gate-passed PR whose checks all finished with one failed is judged by where it
 - **Every red check is a GitHub Actions job** (its link is `github.com/<repo>/actions/runs/<id>`):
   the failed jobs of each run are re-run once per head, with `gh run rerun <id> --failed`, no log
   read. A head red again after that, or a rerun GitHub refused, gets a lead run.
-- **Every red check is a pipeline on the engine's own Woodpecker** (`ENGINE_WOODPECKER_URL`; without it none is): the
+- **Every red check is a pipeline on the engine's own Woodpecker**
+  (`ENGINE_WOODPECKER_URL`; without it none is): the
   table below.
 - **Anything else**, CircleCI or a mix of CIs: a lead run, since the engine cannot restart it.
 
@@ -38,6 +39,7 @@ pipeline, its failed steps are read, service containers left out:
 | Any other pipeline with no failed step listed                                        | A lead run                             |
 | A failed step killed out of memory (exit 137, error `received oom kill`)             | A passing fault, judged first          |
 | Every other step's name has `secrets`, `gitleaks`, `lint`, `fmt`, `format`, `type`   | A lead run, no log read                |
+| A killed step with no log after a Docker network collision in its workflow           | A network fault (below)                |
 | A step with no id, a log unread, or a log with no passing fault (`audit`: below)     | A lead run, naming its failing tests   |
 | A clock miss in a test file the PR changes, or PR files unread or 100 and more       | A lead run                             |
 | An axe-analyze timeout, a UI file or its spec changed, or PR files unread or 100+    | A lead run                             |
@@ -53,7 +55,10 @@ pipeline, its failed steps are read, service containers left out:
 | Every log ends on a passing fault, and this head was restarted before                | A lead run                             |
 
 A step Woodpecker killed out of memory is a passing fault read from the pipeline, not its log: exit
-code 137 and an error containing `received oom kill`. Any other passing fault comes from the log:
+code 137 and an error containing `received oom kill`. A failed workflow can also report that
+Docker's `wp_<run>_<number>_default` network already exists. This counts as a network fault for
+its killed steps with an id, exit code zero, no step error and an empty or unreadable log.
+Any other passing fault comes from the log:
 a dropped connection (also a JVM's uncaught `Connection reset` and a JSR package manifest that
 failed to load), a failed name lookup (DNS), a timeout, a registry error or
 a Lighthouse performance score, in the last 50 lines of the log; a failed test, a type error, a
@@ -80,7 +85,8 @@ a pipeline with a clock miss and an axe-analyze timeout reads the PR's files onc
 
 Two more kinds of failed test are restarted once per head, read from the failing checks a log
 accounts for: preact-components' harness lines `  FAIL <check> — <message>` (every `FAIL ` line
-counts, the message may be missing), Deno's `ERRORS` sections (as many as its summary's failures, so a test file that failed
+counts, the message may be missing), Deno's `ERRORS` sections (as many as its summary's
+failures, so a test file that failed
 to load makes it a real failure) and Playwright's list of failures (a section for each test its
 `N failed` summary names, matched by spec file and title, since one title can repeat in two specs).
 Any other real failure in the log, such as a type error or a refused connection, rules both out.
@@ -120,9 +126,11 @@ workflow counts toward the two-hour wait. If one is queued and none is running, 
 the pending clock even when the pipeline says `running`.
 Without an active full run, the canceled pipelines restart once per head (act 1, written first), and
 the pending clock is given back; a restart Woodpecker refuses is named on the line (act 3). A head
-canceled again after that restart, or whose restart was refused, waits like one whose checks are still running, and after 2 hours
+canceled again after that restart, or whose restart was refused, waits like one whose
+checks are still running, and after 2 hours
 a stuck lead run takes it. `ci_red_heads` holds one row per
-PR, head and act (and the item it was claimed for, #1498), so a head is restarted once and gets one lead run, two after one that ended: the
+PR, head and act (and the item it was claimed for, #1498), so a head is restarted once
+and gets one lead run, two after one that ended: the
 row is written before the restart or rerun, and one the CI refuses is not tried again; its own
 row (act 3) tells the next lead run the restart was refused. A lead run that surely did not start
 gives its row back. One whose run ended, with any status (a run at the usage limit ends failed at
@@ -147,7 +155,8 @@ The view `v_restarted_heads` shows these rows, without the refused restarts, to 
 The dispatcher checks for these and for stalled PRs without a passed gate every three hours.
 The same sweep first [rechecks the owner's visible requests](engine-asks.md#the-sweeps-recheck); a
 failure there is logged and the repairs still run.
-It reads the current PR before claiming work, skips forks, drafts, reserved branches, other authors and
+It reads the current PR before claiming work, skips forks, drafts, reserved branches,
+other authors and
 owner holds, and shares the repair claims with merge on green. Diagnosis includes both recent
 run outcomes and the check logs to inspect. It never grants approval or records an owner answer.
 It also skips a PR while an open issue it closes, in any repository, or one it was built for, is
@@ -194,7 +203,8 @@ work; the project's stop
 ([engine-projects.md](engine-projects.md#stop-a-project)) holds it; the ceiling and the project
 limits count the queue's starts of the pass and each red lead run before it; a running run that
 works on the item holds it. A held head writes no row, so a later sweep tries again. The old
-queue's hold does not apply, since a live project has none. Test names and step names in that reason are
+queue's hold does not apply, since a live project has none. Test names and step names in
+that reason are
 JSON-quoted, cut, and have every `<!--` broken up, since they come from the build. The Woodpecker
 token from the accounts file goes only into the `Authorization` header to the installation's
 Woodpecker (`ENGINE_WOODPECKER_URL`).
