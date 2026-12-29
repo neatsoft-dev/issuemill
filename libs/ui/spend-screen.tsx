@@ -55,6 +55,8 @@ const ONE_HUE = [DEFAULT_CHART_PALETTE[0]]
 export interface SpendScreenProps {
   /** The last read, or `null` while none has arrived. Kept while offline. */
   spend: EngineSpend | null
+  /** When the device saved the displayed copy, or null for a fresh answer or no data. */
+  readAt: string | null
   /** Why the last read failed, or `null`. */
   error: string | null
   /** Whether the device is online. */
@@ -109,7 +111,7 @@ const covers = (spend: EngineSpend, period: Period) =>
 
 /** The Spend page; see the module's comment. */
 export function SpendScreen(props: SpendScreenProps): JSX.Element {
-  const { spend, error, online, period, onRetry } = props
+  const { spend, readAt, error, online, period, onRetry } = props
   const format = useFormat()
   const t = useAppText()
   let body: JSX.Element
@@ -120,10 +122,11 @@ export function SpendScreen(props: SpendScreenProps): JSX.Element {
       ? <ReadError onRetry={onRetry} />
       : <Loading />
   } else {
+    const copiedAt = readAt ?? (online ? null : spend.now)
     body = (
       <>
-        {!online
-          ? <OfflineCopy page={OfflinePage.Spend} at={spend.now} dataE2E="spend-offline" />
+        {copiedAt !== null
+          ? <OfflineCopy page={OfflinePage.Spend} at={copiedAt} dataE2E="spend-offline" />
           : error !== null
           ? <ReadError onRetry={onRetry} />
           : null}

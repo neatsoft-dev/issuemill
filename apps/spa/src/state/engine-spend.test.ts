@@ -151,12 +151,28 @@ describe(`engine spend store on the device`, () => {
     return { ...device, data, pending }
   }
 
+  it(`marks a fallback after a fresh read until the server answers again (#1963)`, async () => {
+    const { data, pending } = onDevice()
+    data.open(NOVEMBER)
+    pending[0]({ ok: true, spend: spendOf(NOVEMBER) })
+    await tick()
+    const fallback = data.refresh()
+    pending[1]({ ok: false, status: 502, error: `Bad gateway` })
+    await fallback
+    expect(data.readAt.value).toBe(`1970-01-01T00:00:00.000Z`)
+    const retry = data.refresh()
+    pending[2]({ ok: true, spend: spendOf(NOVEMBER) })
+    await retry
+    expect(data.readAt.value).toBeNull()
+  })
+
   it(`shows the device's copy of the month before the server answers`, async () => {
     const { data, save } = onDevice()
-    save(keyOf(NOVEMBER), spendOf(NOVEMBER))
+    save(keyOf(NOVEMBER), spendOf(NOVEMBER), 123)
     data.open(NOVEMBER)
     await tick()
     expect(data.spend.value).toEqual(spendOf(NOVEMBER))
+    expect(data.readAt.value).toBe(`1970-01-01T00:00:00.123Z`)
   })
 
   it(`replaces the copy with the server's answer, and keeps that answer for the next visit`, async () => {

@@ -3,7 +3,13 @@ import type { EngineSpend } from "@domain/engine"
 import type { DateRange } from "@spy4x/time/date"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
-import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
+import {
+  copyTime,
+  type EngineReadFailure,
+  failedRead,
+  readFailure,
+  refusedRead,
+} from "./engine-read.ts"
 import { READ_KEYS } from "./read-keys.ts"
 
 /** The API path of the Spend page's read. */
@@ -53,6 +59,7 @@ export function createEngineSpendStore(
   device: LocalReads = noLocalReads,
 ) {
   const spend = signal<EngineSpend | null>(null)
+  const readAt = signal<string | null>(null)
   const error = signal<string | null>(null)
   let range: DateRange | null = null
   /** The key of the open ask; `null` before the page opens. */
@@ -79,11 +86,13 @@ export function createEngineSpendStore(
         (copy) => {
           if (!current() || (copy && shown === askedKey)) return false
           spend.value = copy?.value ?? null
+          readAt.value = copy ? copyTime(copy) : null
           shown = copy ? askedKey : null
         },
       )
       if (!current()) return
       spend.value = answer.value
+      readAt.value = copyTime(answer)
       shown = askedKey
       error.value = null
     } catch (cause) {
@@ -91,6 +100,7 @@ export function createEngineSpendStore(
       const failed = failedRead(cause)
       if (failed.refused) {
         spend.value = null
+        readAt.value = null
         shown = null
       }
       error.value = failed.error
@@ -123,10 +133,11 @@ export function createEngineSpendStore(
     key = null
     shown = null
     spend.value = null
+    readAt.value = null
     error.value = null
   }
 
-  return { spend, error, isOpen, refresh, open, reset }
+  return { spend, readAt, error, isOpen, refresh, open, reset }
 }
 
 export type EngineSpendStore = ReturnType<typeof createEngineSpendStore>

@@ -68,6 +68,7 @@ export function SpendView() {
   return (
     <SpendScreen
       spend={store.spend.value}
+      readAt={store.readAt.value}
       error={store.error.value}
       online={network.online.value}
       period={period}

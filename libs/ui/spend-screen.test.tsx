@@ -119,6 +119,7 @@ async function mount(
             spend={SPEND}
             error={null}
             online
+            readAt={null}
             period={NOVEMBER}
             onPeriodChange={(period) => calls.periods.push(period)}
             now={new Date(NOW)}
@@ -528,6 +529,12 @@ describe(`Spend's states`, () => {
     await act(() => render(null, root!))
     await mount({ spend: { ...SPEND, lastImport: `2026-11-12T04:45:00.000Z` } })
     expect(one(`spend-stale`)).toBeNull()
+  })
+
+  it(`shows the saved time while online, even for an empty month (#1963)`, async () => {
+    using _time = new FakeTime(NOW)
+    await mount({ readAt: `2026-11-12T05:07:00.000Z`, spend: { ...SPEND, empty: true } })
+    expect(text(`spend-offline`)).toContain(`showing spend as of 05:07`)
   })
 
   it(`shows the spend it has while offline, and says so when it has none`, async () => {
