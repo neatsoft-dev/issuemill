@@ -5,7 +5,7 @@ import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
 import { copyTime, failureOf, type ReadFailure } from "./engine-read.ts"
 import { watchPauseEnd } from "./pause-end.ts"
-import { nowGroup } from "./now-scope.ts"
+import { dashboardReadGroup } from "./now-scope.ts"
 import { READ_KEYS } from "./read-keys.ts"
 
 /** The API path of the overview of the old engine's projects. */
@@ -86,7 +86,7 @@ export const engineOverviewHttp: EngineOverviewDependencies = {
 export function createEngineOverviewStore(
   dependencies: EngineOverviewDependencies = engineOverviewHttp,
   device: LocalReads = noLocalReads,
-  group: ReadonlySignal<string | null> = signal(null),
+  group: ReadonlySignal<string | null | undefined> = signal(null),
 ) {
   const scope = signal<string | null>(null)
   const overview = signal<EngineOverview | null>(null)
@@ -124,6 +124,7 @@ export function createEngineOverviewStore(
     const current = () => read === reads && opened > 0
     const asked = scope.value
     const askedGroup = asked === null ? group.peek() : null
+    if (askedGroup === undefined) return
     readFor = asked === null ? askedGroup : undefined
     try {
       const answer = await device.through(
@@ -222,7 +223,11 @@ export type EngineOverviewStore = ReturnType<typeof createEngineOverviewStore>
 export const engineOverviewStore = createEngineOverviewStore(engineOverviewHttp, localReads)
 
 /**
- * The read of Now's groups ({@link nowGroup}), shared by Now, the rail's badge and the decision
+ * The read of Now's groups, shared by Now, the rail's badge and the decision
  * dock on every page. Kept apart from {@link engineOverviewStore}, whose scope is a project.
  */
-export const needsYouStore = createEngineOverviewStore(engineOverviewHttp, localReads, nowGroup)
+export const needsYouStore = createEngineOverviewStore(
+  engineOverviewHttp,
+  localReads,
+  dashboardReadGroup,
+)

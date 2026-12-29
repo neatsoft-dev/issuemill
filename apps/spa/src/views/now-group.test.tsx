@@ -135,7 +135,7 @@ afterEach(async () => {
   for (const store of [engineOverviewStore, needsYouStore, engineProjectsStore]) store.reset()
   allMyGroups.value = false
   allGroupsStore.reset()
-  selectionStore.groupId.value = null
+  selectionStore.reset()
   groupsStore.groups.value = []
   sessionState.value = { ...sessionState.value, user: null }
 })
@@ -152,6 +152,7 @@ const group = (id: string, name: string) => ({ id, name } as (typeof groupsStore
 async function mount(groups = [group(ALPHA, `Alpha`), group(BETA, `Beta`)]): Promise<void> {
   groupsStore.groups.value = groups
   selectionStore.groupId.value = ALPHA
+  selectionStore.known.value = true
   sessionState.value = { ...sessionState.value, user: { id: 7, role: UserRole.OPERATOR } as User }
   dockSetting.open.value = true
   closers.push(needsYouStore.open(null))
@@ -185,6 +186,27 @@ const railCount = () => needsYouCount(needsYouStore.overview.value)
 const allButton = () => document.querySelector<HTMLElement>(`[data-e2e=now-all-groups] button`)!
 
 describe(`Now following the selected group`, () => {
+  for (const store of [needsYouStore, engineProjectsStore]) {
+    const page = store === needsYouStore ? `Now and the rail` : `Projects, Limits and Priorities`
+    for (const selected of [ALPHA, null]) {
+      it(`${page} wait through a refresh before reading ${selected ?? `all groups`}`, () => {
+        closers.push(store.open())
+        void store.refresh()
+        expect(asked).toEqual([])
+        selectionStore.groupId.value = selected
+        selectionStore.known.value = true
+        expect(asked.map((read) => read.group)).toEqual([selected ?? `all`])
+      })
+    }
+  }
+
+  it(`honours an explicit combined view before the saved selection arrives`, () => {
+    groupsStore.groups.value = [group(ALPHA, `Alpha`), group(BETA, `Beta`)]
+    closers.push(needsYouStore.open())
+    allMyGroups.value = true
+    expect(asked.map((read) => read.group)).toEqual([`all`])
+  })
+
   it(`keeps the draft across groups but leaves Undo blank after an answer elsewhere`, async () => {
     await mount()
     await answerAll()

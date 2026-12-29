@@ -23,6 +23,7 @@ import { createChangeCheck, createPull } from "./state/pull.ts"
 import { sessionState, type SessionUser } from "./state/session.ts"
 import { apiFetch } from "./state/api.ts"
 import { needsYouStore } from "./state/engine-overview.ts"
+import { selectionStore } from "./state/selection.ts"
 import { engineReads } from "./state/engine-reads.ts"
 import { apiAsUser } from "./state/realtime-call.ts"
 
@@ -502,6 +503,7 @@ describe("a page whose socket module is on", () => {
       notifications: { refresh: done, check: done },
       engine: engineReads,
     })
+    selectionStore.known.value = true
     const close = needsYouStore.open()
     try {
       startModules(7, { pull: () => {}, check, engine: engineReads })
@@ -520,6 +522,7 @@ describe("a page whose socket module is on", () => {
     } finally {
       close()
       engineReads.reset()
+      selectionStore.reset()
     }
   })
 

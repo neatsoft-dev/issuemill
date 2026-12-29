@@ -13,6 +13,7 @@ import { prioritiesHttp } from "./priorities-actions.ts"
 import { projectAccountHttp } from "./project-account.ts"
 import { projectActionsHttp } from "./project-actions.ts"
 import { projectReviewHttp } from "./project-review.ts"
+import { selectionStore } from "./selection.ts"
 
 const realFetch = globalThis.fetch
 /** The reads sent and not yet answered, in order; calling one answers it. */
@@ -164,6 +165,7 @@ describe(`a save shown over a read already on its way`, () => {
   let close: () => void = () => {}
 
   beforeEach(() => {
+    selectionStore.known.value = true
     pending = []
     globalThis.fetch = () =>
       new Promise<Response>((resolve) => pending.push((body) => resolve(Response.json(body))))
@@ -171,6 +173,7 @@ describe(`a save shown over a read already on its way`, () => {
 
   afterEach(() => {
     close()
+    selectionStore.reset()
     for (const store of [engineOverviewStore, needsYouStore, engineProjectsStore]) store.reset()
     globalThis.fetch = realFetch
   })

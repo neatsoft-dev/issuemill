@@ -1,4 +1,5 @@
 import { expect } from "@std/expect"
+import { effect } from "@preact/signals"
 import { describe, it } from "@std/testing/bdd"
 import { ConnectionLostError, RealtimeRequestError } from "@spy4x/realtime"
 import type { SelectedGroup } from "@domain/groups"
@@ -35,6 +36,18 @@ function harness(options: { server?: SelectedGroup; cache?: SelectionCache } = {
 }
 
 describe("selection store", () => {
+  it(`never announces an empty selection while resolving the saved group or signing out`, async () => {
+    const { store } = harness()
+    const known: (string | null)[] = []
+    const stop = effect(() => {
+      if (store.known.value) known.push(store.groupId.value)
+    })
+    await store.refresh()
+    store.reset()
+    stop()
+    expect(known).toEqual([`home`])
+  })
+
   it("shows what the device cached until the server answers, then the server's group", async () => {
     const { store, cache } = harness({ cache: { groupId: "team", pending: false } })
     expect(store.groupId.value).toBe("team")

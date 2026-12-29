@@ -11,7 +11,7 @@ import { runPath, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { languages } from "../i18n.ts"
 import { engineRunsStore as store, type RunsQuery } from "../state/engine-runs.ts"
 import { preferencesState } from "../state/preferences.ts"
-import { dashboardScope, nowGroup } from "../state/now-scope.ts"
+import { dashboardReadGroup, dashboardScope } from "../state/now-scope.ts"
 import { sessionState } from "../state/session.ts"
 
 /**
@@ -75,7 +75,7 @@ export function RunsView() {
   }
   const format = preferencesState.format.value
   const query: RunsQuery = {
-    group: nowGroup.value,
+    group: dashboardReadGroup.value,
     filters,
     format: { locale: format.locale, timeZone: format.timeZone, hourCycle: format.hourCycle },
     language: languages.translator.value.language,
@@ -88,13 +88,15 @@ export function RunsView() {
   // for a pause, so a word is one read, not one per letter; a menu's choice reads at once.
   const lastQ = useRef<string | null>(null)
   useLayoutEffect(() => {
+    if (query.group === undefined) return
     const typed = lastQ.current !== null && lastQ.current !== filters.q
     lastQ.current = filters.q
     if (!typed) return void store.setQuery(query)
     const timer = setTimeout(() => void store.setQuery(query), SEARCH_PAUSE_MS)
     return () => clearTimeout(timer)
   }, [key])
-  useEffect(() => operator ? store.open() : undefined, [operator])
+  const ready = operator && query.group !== undefined
+  useEffect(() => ready ? store.open() : undefined, [ready])
   useEffect(() => network.watch(), [])
   // Gone offline: read again, so the device's copy answers and the page says what it shows is one.
   const online = network.online.value

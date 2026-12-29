@@ -31,6 +31,7 @@ import {
   type LimitsToast,
 } from "./limits-actions.ts"
 import type { ProjectActionsDependencies } from "./project-actions.ts"
+import { selectionStore } from "./selection.ts"
 
 type Put = { value: number; expected: number }
 
@@ -298,6 +299,7 @@ describe(`A Limits page's pause`, () => {
     engineProjectsHttp.read = () => new Promise((done) => reads.push(done))
     const answer = (pause: string, pauseUntil: string) =>
       reads.at(-1)!({ ok: true, projects: [], ceiling: 0, pause, pauseUntil })
+    selectionStore.known.value = true
     const close = engineProjectsStore.open()
     const held: unknown[] = []
     const stop = effect(() => {
@@ -320,6 +322,7 @@ describe(`A Limits page's pause`, () => {
     } finally {
       stop()
       close()
+      selectionStore.reset()
       engineProjectsStore.reset()
       engineProjectsHttp.read = realRead
     }

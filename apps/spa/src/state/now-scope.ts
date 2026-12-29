@@ -14,22 +14,27 @@ export function createNowScope(
   groupCount: ReadonlySignal<number>,
 ) {
   const allMyGroups = signal(false)
-  const nowGroup = computed(() =>
-    allMyGroups.value && groupCount.value >= 2 ? null : selected.value
-  )
+  const combined = computed(() => allMyGroups.value && groupCount.value >= 2)
+  const nowGroup = computed(() => combined.value ? null : selected.value)
   let chosen = selected.peek()
   effect(() => {
     const next = selected.value
     if (next !== null && next !== chosen) allMyGroups.value = false
     chosen = next
   })
-  return { allMyGroups, nowGroup }
+  return { allMyGroups, nowGroup, combined }
 }
 
 /** The scope shared by dashboard reads and the rail. */
-export const { allMyGroups, nowGroup } = createNowScope(
+const scope = createNowScope(
   selectionStore.groupId,
   computed(() => groupsStore.groups.value.length),
+)
+export const { allMyGroups, nowGroup } = scope
+
+/** Wait for the saved selection unless the person explicitly chose all groups. */
+export const dashboardReadGroup = computed(() =>
+  selectionStore.known.value || scope.combined.value ? nowGroup.value : undefined
 )
 
 /** Name the selected group and offer the combined read only when it can widen the list. */

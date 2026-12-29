@@ -46,9 +46,9 @@ export function createSelectionStore(dependencies: SelectionDependencies) {
   let choices = 0
 
   function show(next: string | null, isPending: boolean): void {
-    known.value = true
     groupId.value = next
     pending.value = isPending
+    known.value = true
     if (userId !== null) {
       dependencies.writeCache(userId, next === null ? null : { groupId: next, pending: isPending })
     }
@@ -132,9 +132,9 @@ export function createSelectionStore(dependencies: SelectionDependencies) {
   function reset(): void {
     if (userId !== null) dependencies.writeCache(userId, null)
     userId = null
+    known.value = false
     groupId.value = null
     pending.value = false
-    known.value = false
   }
 
   return { groupId, pending, known, start, refresh, select, reset }

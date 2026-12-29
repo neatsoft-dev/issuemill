@@ -20,7 +20,7 @@ import {
 } from "./engine-read.ts"
 import { watchPauseEnd } from "./pause-end.ts"
 import { READ_KEYS } from "./read-keys.ts"
-import { nowGroup } from "./now-scope.ts"
+import { dashboardReadGroup } from "./now-scope.ts"
 
 /** The API path of every project's row, as the Projects page lists them. */
 export const ENGINE_PROJECTS_PATH = `/api/engine/projects`
@@ -76,7 +76,7 @@ export const engineProjectsHttp: EngineProjectsDependencies = {
  */
 export function createEngineProjectsStore(
   dependencies: EngineProjectsDependencies = engineProjectsHttp,
-  selected: ReadonlySignal<string | null> = signal(null),
+  selected: ReadonlySignal<string | null | undefined> = signal(null),
   device: LocalReads = noLocalReads,
 ) {
   const projects = signal<ProjectListRow[] | null>(null)
@@ -142,6 +142,7 @@ export function createEngineProjectsStore(
     const read = ++reads
     const savesBefore = saves
     const group = selected.peek()
+    if (group === undefined) return
     const current = () => read === reads && opened > 0
     try {
       const answer = await device.through(
@@ -271,7 +272,7 @@ export type EngineProjectsStore = ReturnType<typeof createEngineProjectsStore>
 /** The app's one Projects page store, following the dashboard scope, over the device. */
 export const engineProjectsStore = createEngineProjectsStore(
   engineProjectsHttp,
-  nowGroup,
+  dashboardReadGroup,
   localReads,
 )
 
