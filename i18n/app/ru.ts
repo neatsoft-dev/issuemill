@@ -3778,14 +3778,12 @@ export default {
   "Project.stopAgain":
     "Чтобы попробовать ещё раз, откройте «Другие действия» и выберите «Остановить все запуски».",
   "Priorities.title": "Приоритеты",
-  "Priorities.subtitle": "Как свободные запуски делятся между проектами.",
   "Priorities.help":
-    "Свободные запуски делятся по весу за последние 24 часа: проект с большим весом получает больше, при равенстве решает порядок. Проект с весом 0 запускается, только когда у других проектов нет работы.",
-  "Priorities.was": "было {position}",
+    "Чем больше вес, тем больше времени на запуски получает проект. При весе 0 проект использует только свободные ресурсы, кроме случаев, когда от него зависит другая работа.",
   "Priorities.weightWas": "вес был {weight}",
   "Priorities.weight": "Вес",
   "Priorities.weightLabel": "Вес: {name}",
-  "Priorities.sharing": "Распределение",
+  "Priorities.sharing": "Настройки для всех групп",
   "Priorities.wait": "Самое долгое ожидание",
   "Priorities.waitHint": {
     "one":
@@ -3816,7 +3814,7 @@ export default {
   "Priorities.already": "Такие приоритеты уже заданы.",
   "Priorities.alreadyBody": "Ничего не изменилось.",
   "Priorities.emptyTitle": "Проектов пока нет.",
-  "Priorities.emptyBody": "Добавьте проект, а потом задайте здесь его место в очереди.",
+  "Priorities.emptyBody": "Добавьте проект, а затем задайте здесь его вес.",
   "Priorities.readError":
     "Не удалось загрузить приоритеты. Проверьте подключение и попробуйте ещё раз.",
   "Priorities.readRefused":
@@ -3836,6 +3834,6 @@ export default {
   },
   "Priorities.openRun": "Открыть запуск",
   "Priorities.limitsLabel": "Приоритеты",
-  "Priorities.limitsValue": "Какой проект получит следующий свободный запуск",
+  "Priorities.limitsValue": "Как делится время запусков между проектами",
   "Priorities.limitsLink": "Изменить приоритеты",
 } satisfies Catalog

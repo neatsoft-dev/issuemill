@@ -3004,14 +3004,12 @@ export default {
   },
   "Project.stopAgain": "要重试，请打开“更多操作”，然后选择“停止所有运行”。",
   "Priorities.title": "优先级",
-  "Priorities.subtitle": "空闲运行如何在各项目之间分配。",
   "Priorities.help":
-    "空闲运行按最近 24 小时内的权重分配：权重越高，分到的越多；相同时按顺序决定。权重为 0 的项目只在其他项目都没有工作时运行。",
-  "Priorities.was": "原为 {position}",
+    "权重越高，分配到的运行时间就越多。权重为 0 的项目只使用空闲资源，除非其他工作需要它先完成才能继续。",
   "Priorities.weightWas": "原权重 {weight}",
   "Priorities.weight": "权重",
   "Priorities.weightLabel": "权重：{name}",
-  "Priorities.sharing": "分配",
+  "Priorities.sharing": "所有组的通用设置",
   "Priorities.wait": "最长等待",
   "Priorities.waitHint": {
     "other": "权重大于 0、有工作在等待、当前没有运行且 {count} 小时内没有开始过运行的项目优先。",
@@ -3031,7 +3029,7 @@ export default {
   "Priorities.already": "优先级已经是这样了。",
   "Priorities.alreadyBody": "没有任何更改。",
   "Priorities.emptyTitle": "还没有项目。",
-  "Priorities.emptyBody": "先添加项目，再在这里排序。",
+  "Priorities.emptyBody": "添加项目后，在这里设置权重。",
   "Priorities.readError": "无法加载优先级。请检查网络连接，然后重试。",
   "Priorities.readRefused": "服务器拒绝显示优先级。请重新登录，或稍后再试。",
   "Priorities.loading": "正在加载优先级",
@@ -3045,6 +3043,6 @@ export default {
   },
   "Priorities.openRun": "打开这次运行",
   "Priorities.limitsLabel": "优先级",
-  "Priorities.limitsValue": "哪个项目获得下一个空闲运行",
+  "Priorities.limitsValue": "各项目如何分配运行时间",
   "Priorities.limitsLink": "编辑优先级",
 } satisfies Catalog

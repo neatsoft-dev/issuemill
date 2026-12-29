@@ -3561,14 +3561,12 @@ export default {
   "Project.stopAgain":
     "Um es noch einmal zu versuchen, öffne „Weitere Aktionen“ und wähle „Alle Läufe stoppen“.",
   "Priorities.title": "Prioritäten",
-  "Priorities.subtitle": "Wie freie Läufe auf deine Projekte verteilt werden.",
   "Priorities.help":
-    "Freie Läufe werden über die letzten 24 Stunden nach Gewicht verteilt: Ein höheres Gewicht bekommt mehr davon, bei Gleichstand zählt die Reihenfolge. Ein Projekt mit Gewicht 0 läuft nur, wenn kein anderes Projekt Arbeit hat.",
-  "Priorities.was": "war {position}",
+    "Je höher das Gewicht, desto mehr Laufzeit erhält ein Projekt. Mit Gewicht 0 nutzt es nur freie Kapazitäten, außer wenn andere Arbeiten davon abhängen.",
   "Priorities.weightWas": "Gewicht war {weight}",
   "Priorities.weight": "Gewicht",
   "Priorities.weightLabel": "Gewicht: {name}",
-  "Priorities.sharing": "Verteilung",
+  "Priorities.sharing": "Einstellungen für alle Gruppen",
   "Priorities.wait": "Längste Wartezeit",
   "Priorities.waitHint": {
     "one":
@@ -3593,7 +3591,7 @@ export default {
   "Priorities.already": "Die Prioritäten sind schon so eingestellt.",
   "Priorities.alreadyBody": "Es hat sich nichts geändert.",
   "Priorities.emptyTitle": "Noch keine Projekte.",
-  "Priorities.emptyBody": "Füge ein Projekt hinzu und lege dann hier seinen Platz fest.",
+  "Priorities.emptyBody": "Füge ein Projekt hinzu und lege hier sein Gewicht fest.",
   "Priorities.readError":
     "Die Prioritäten konnten nicht geladen werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
   "Priorities.readRefused":
@@ -3612,6 +3610,6 @@ export default {
   },
   "Priorities.openRun": "Lauf öffnen",
   "Priorities.limitsLabel": "Prioritäten",
-  "Priorities.limitsValue": "Welches Projekt den nächsten freien Lauf bekommt",
+  "Priorities.limitsValue": "Wie sich die Projekte die Laufzeit teilen",
   "Priorities.limitsLink": "Prioritäten bearbeiten",
 } satisfies Catalog

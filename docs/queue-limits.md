@@ -109,8 +109,8 @@ keeps every row already here, a weight edited here included, and adds only proje
 Only a pass with a live project reads them, for the order of its focus and the
 ranking below; with no project live, the tick keeps the mirrored ones and the rank order,
 with tooling behind its project's milestone (step 7 above).
-The [Priorities page](priorities-page.md) sets all of them: the order, the
-weights and the wait; so do the socket and `POST /api/call/engine.priorities.set`.
+The [Priorities page](priorities-page.md) sets the weights and the wait, preserving the saved
+tie order. The socket and `POST /api/call/engine.priorities.set` can also set that order.
 
 ### The ranking
 
@@ -128,15 +128,19 @@ ranks, highest first:
 1. **Longest wait**: it has weight above 0, no lead or planning run running, and none started in
    the last `waitHours` hours (or never); the oldest last start first. A wait of 0 turns it off.
 2. **Weight above 0**, by fewest run hours per weight. Projects whose run hours per weight fall in
-   the same band of 0.5 (`SHARE_BAND`) go first by the weekly pace of the account that would run a write.
-   This is the percent per hour it must use to spend its remaining quota before the reset when behind an even
+   the same band of 0.5 (`SHARE_BAND`) go first by the weekly pace of the account that would run a
+   write.
+   This is the percent per hour it must use to spend its remaining quota before the reset when
+   behind an even
    pace through the week, else 0 (`weeklyPace`, `libs/domain/engine/pace.ts`). The exact share comes
    next.
 3. **Weight 0**, by the order: these projects come after weighted projects except for the first
    unblock opportunity above.
 
-The order breaks every tie. A project with no priorities (one the Projects page does not list) competes
-with weight 1, after every listed one. Run hours are each lead or planning run's overlap with the last 24
+The order breaks every tie. A project with no priorities (one the Projects page does not list)
+competes
+with weight 1, after every listed one. Run hours are each lead or planning run's overlap with the
+last 24
 hours, a running run counting up to now, read in the tick's start reads from both engines' runs
 (`engine_runs` and `runs`, a run in both counting once); the last start and the runs running
 come from the same rows (`libs/server/engine-queue/standings.ts`). The pace comes from the

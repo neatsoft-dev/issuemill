@@ -1,6 +1,6 @@
 /**
- * What the Priorities page changes (spy4x/ringmaster#338 and #407): the order of projects, each
- * one's weight and the longest wait, edited as a draft and saved once through `engine.priorities.set`, with Undo.
+ * What the Priorities page changes (spy4x/ringmaster#338 and #407): project weights
+ * and the longest wait, edited as a draft and saved once through `engine.priorities.set`, with Undo.
  *
  * `expected` is always the priorities the page holds as saved: the ones it opened with, the ones a
  * 409 named (`details.current`), or the ones the last save answered. Never the live read at submit
@@ -16,7 +16,6 @@ import { RealtimeRequestError } from "@spy4x/realtime"
 import {
   draftOf,
   draftValue,
-  moveDraft,
   type PrioritiesDraft,
   rebaseDraft,
   samePriorities,
@@ -102,12 +101,6 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
     if (saved.peek() !== null && unsaved.peek() > 0) return
     saved.value = next
     draft.value = draftOf(next)
-  }
-
-  /** Moves the project at `from` to `to` in the draft. */
-  function move(from: number, to: number): void {
-    const now = draft.peek()
-    if (now && !pending.peek()) draft.value = moveDraft(now, from, to)
   }
 
   /** Sets `name`'s weight in the draft. */
@@ -216,8 +209,8 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
   /** Puts `previous` back over `landed`, the priorities the save answered, from the toast's Undo. */
   async function undo(previous: Priorities, landed: Priorities): Promise<void> {
     if (pending.peek() || disposed) return
-    ports.focusList?.()
     const change = await send(previous, landed, false)
+    if (!disposed) ports.focusList?.()
     if (change) announce(change)
   }
 
@@ -234,7 +227,6 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
     message,
     unsaved,
     read,
-    move,
     setWeight,
     setWait,
     discard,

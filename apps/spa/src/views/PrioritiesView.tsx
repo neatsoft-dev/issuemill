@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "preact/hooks"
 import { Redirect, useLocation } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { UnsavedGuard } from "@spy4x/preact-ui/unsaved-guard"
-import { canOpenAdmin } from "@domain/identity"
+import { canOpenAdmin, canSteerEngine } from "@domain/identity"
 import { PrioritiesScreen } from "@ui/priorities-screen.tsx"
 import { useAppText } from "@ui/shell/i18n.ts"
 import { SCREEN_PATHS } from "@ui/shell/progressive.tsx"
@@ -14,12 +14,12 @@ import { isSpaPath } from "./spa-paths.ts"
 
 const network = createOnlineStatus()
 
-/** A new Priorities page, wired to the app's toasts; Undo focuses the first row's handle. */
+/** A new Priorities page, wired to the app's toasts; Undo focuses the first weight. */
 const openPrioritiesPage = () =>
   createPrioritiesPage({
     toast: (toast) => toasts.success(toast),
     focusList: () =>
-      document.querySelector<HTMLElement>(`[data-e2e="priorities-list"] [data-sortable-handle]`)
+      document.querySelector<HTMLElement>(`[data-e2e="priorities-list"] [role="spinbutton"]`)
         ?.focus(),
   })
 
@@ -33,7 +33,8 @@ const openPrioritiesPage = () =>
 export function PrioritiesView() {
   const [, navigate] = useLocation()
   const t = useAppText()
-  const operator = canOpenAdmin(sessionState.value.user?.role)
+  const role = sessionState.value.user?.role
+  const operator = canOpenAdmin(role)
   useEffect(() => operator ? projectsStore.open() : undefined, [operator])
   useEffect(() => network.watch(), [])
   const page = useMemo(openPrioritiesPage, [])
@@ -60,7 +61,7 @@ export function PrioritiesView() {
         readAt={projectsStore.readAt.value}
         onRetry={() => void projectsStore.refresh()}
         online={network.online.value}
-        onMove={page.move}
+        canEdit={canSteerEngine(role)}
         onWeight={page.setWeight}
         onWait={page.setWait}
         onDiscard={page.discard}

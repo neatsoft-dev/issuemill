@@ -3734,14 +3734,12 @@ export default {
   "Project.stopAgain":
     "Pour réessayer, ouvrez Plus d’actions et choisissez Arrêter toutes les exécutions.",
   "Priorities.title": "Priorités",
-  "Priorities.subtitle": "Comment les exécutions libres sont réparties entre vos projets.",
   "Priorities.help":
-    "Les exécutions libres sont réparties selon le poids sur les dernières 24 heures : un poids plus élevé en reçoit davantage, et l’ordre départage les égalités. Un projet de poids 0 ne s’exécute que si aucun autre projet n’a de travail.",
-  "Priorities.was": "avant {position}",
+    "Plus le poids est élevé, plus le projet reçoit de temps d’exécution. Avec un poids de 0, il utilise uniquement la capacité restante, sauf s’il débloque d’autres tâches.",
   "Priorities.weightWas": "poids avant {weight}",
   "Priorities.weight": "Poids",
   "Priorities.weightLabel": "Poids : {name}",
-  "Priorities.sharing": "Partage",
+  "Priorities.sharing": "Paramètres pour tous les groupes",
   "Priorities.wait": "Attente maximale",
   "Priorities.waitHint": {
     "one":
@@ -3769,7 +3767,7 @@ export default {
   "Priorities.already": "Les priorités sont déjà ainsi.",
   "Priorities.alreadyBody": "Rien n’a changé.",
   "Priorities.emptyTitle": "Aucun projet pour l’instant.",
-  "Priorities.emptyBody": "Ajoutez un projet, puis classez-le ici.",
+  "Priorities.emptyBody": "Ajoutez un projet, puis réglez son poids ici.",
   "Priorities.readError":
     "Impossible de charger les priorités. Vérifiez votre connexion, puis réessayez.",
   "Priorities.readRefused":
@@ -3789,6 +3787,6 @@ export default {
   },
   "Priorities.openRun": "Ouvrir l’exécution",
   "Priorities.limitsLabel": "Priorités",
-  "Priorities.limitsValue": "Quel projet reçoit la prochaine exécution libre",
+  "Priorities.limitsValue": "Répartition du temps d’exécution entre les projets",
   "Priorities.limitsLink": "Modifier les priorités",
 } satisfies Catalog

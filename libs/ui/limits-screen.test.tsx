@@ -297,7 +297,7 @@ describe(`The Limits page`, () => {
 
   it(`ends with a row that links to Priorities in a finger-sized target`, async () => {
     await mount()
-    expect(text(`limits-priorities`)).toContain(`Which project gets the next free run`)
+    expect(text(`limits-priorities`)).toContain(`How projects share run time`)
     const link = one(`limits-priorities`)?.querySelector(`a`)
     expect(link?.getAttribute(`href`)).toBe(`/priorities`)
     expect(link?.textContent).toBe(`Edit priorities`)

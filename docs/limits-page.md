@@ -43,7 +43,8 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
     and shows the engine running. "Resume" opens one that only asks to confirm. The page sends
     the pause shown when the dialog opened, as `expected` and `expectedUntil`: the engine's own
     pause, the one `engine.pause.set` compares with, not the mirrored one the banner may show. An
-    account's pause dialog does the same. A landed change toasts "Engine paused." or "Engine resumed.", with no
+    account's pause dialog does the same. A landed change toasts "Engine paused." or "Engine
+    resumed.", with no
     Undo: the dialog is the guard.
   - **Lead ceiling**: a stepper from Off (0) to 99, saved at each step like a lead limit, with a
     toast "Lead ceiling set to N." and Undo, which focuses the stepper again. On a phone the
@@ -103,7 +104,8 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   99% reads as calmly as 10%. An account with no current reading (none, 15 minutes old or more, or
   dated ahead) says "No recent run reported its usage." with no warning, unless it has no
   sign-in: then only the danger line shows. Under the usage, a muted line gives its weekly pace
-  from the stored reading of any age, as the ranking reads it ([The ranking](queue-limits.md#the-ranking)):
+  from the stored reading of any age, as the ranking reads it ([The
+  ranking](queue-limits.md#the-ranking)):
   "Behind pace: 62% of the week left · resets in 30 hours" (hours up to two days, then days; the
   time is a button whose tooltip gives the exact reset on hover, keyboard focus or a tap),
   "On pace · week resets in 3 days", or,
@@ -118,7 +120,8 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   until you assign it.", and an administrator gets an "Assign to group" menu of their groups, which
   saves at once ([Groups](engine-projects.md#groups)). Under its usage, two muted lines give its
   runs, merged PRs and spend: "Today: 3 runs · 1 merged PR · $4.20 of the group's $50" (the
-  group's daily limit only when the page has it) and "7 days: 12 runs · 5 merged PRs · $31.00", zeros
+  group's daily limit only when the page has it) and "7 days: 12 runs · 5 merged PRs · $31.00",
+  zeros
   included. The group is hidden when there is no account.
 - **Who changed it last**: under the pause, the ceiling and the CPU limit, a small muted line
   "Changed by <name>, <when>"; in a project's row "Lead limit changed by …" and, right under its
@@ -128,7 +131,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   hover. A setting never changed in this instance has no line.
 - **All groups**, before the last row: a row "Runs, spend and holds of every group" with the
   link "View all groups" to [All groups](all-groups-page.md), every group at once.
-- **Priorities**, last: a row "Which project gets the next free run" with the link "Edit
+- **Priorities**, last: a row "How projects share run time" with the link "Edit
   priorities" to [Priorities](priorities-page.md).
 - A change made elsewhere since the page read it (a 409) shows the value now and the API's words:
   in a group limit's field, which stays open, or under the pause, the ceiling or that project's row.
@@ -137,14 +140,16 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   the new reason and end together. Any other refusal (403 `ENGINE_ADMIN_ONLY` for an operator,
   400) shows the API's words under its row. A server fault or timeout on any setting of this page
   shows "The server couldn't save this change. Try again in a minute." instead.
-- Offline each group's limit is plain text, the pause button, "Change…", every stepper and every switch are disabled,
+- Offline each group's limit is plain text, the pause button, "Change…", every stepper and every
+  switch are disabled,
   and the page says why once, under its title.
 - The page shows nothing for 300 ms, then skeletons; a failed read gives its group its own error
   with "Try again", and the other groups still show. The Engine and CPU limit groups come from the
   projects read, so they wait for and fail with that read, as the lead limits do. A refusal (401,
   403 or 404) says "The server refused to show these limits." instead of to check the connection.
   When the server cannot be reached and the device has a copy (the Pushes group has its own), the
-  page shows it and warns, online too, that it is one, with its time, and its date when that was not today ("Not live: showing this page
+  page shows it and warns, online too, that it is one, with its time, and its date when that was
+  not today ("Not live: showing this page
   as of 14:00. …"), and disables every setting control until the server answers, each pointing at
   that notice. With no project, it offers Add project.
 
@@ -157,20 +162,25 @@ field is open or single-key shortcuts are off. The live switches are reached by 
 ## How it reads
 
 It shares the Projects page's list (`GET /api/engine/projects`, for each lead limit,
-live switch and its runs going, the engine's own pause, its end (`pauseUntil`) and lead ceiling, and `loadLimits`, the
+live switch and its runs going, the engine's own pause, its end (`pauseUntil`) and lead ceiling,
+and `loadLimits`, the
 CPU limit from `readLoadLimits` in `libs/server/engine-settings/load-limits.ts`), with each group's
 daily limit and its spend today. The page refreshes on each engine change notification.
 For an administrator the page also reads `GET /api/engine/pushes`, on the same hints.
 
 The projects read also carries `changes`: the newest `audit_events` row of each setting, the one
-its setter writes in the same transaction (`changes.loadLimits` from `engine.load_limits_set`), per project for the lead limits and live switches, in
-one query (`readSettingChanges`, `libs/server/engine-overview/setting-changes.ts`). The lead limit and live changes come only for
+its setter writes in the same transaction (`changes.loadLimits` from `engine.load_limits_set`), per
+project for the lead limits and live switches, in
+one query (`readSettingChanges`, `libs/server/engine-overview/setting-changes.ts`). The lead limit
+and live changes come only for
 the projects of every group the person is in, plus those of no group for an administrator; the
 pause, ceiling and CPU limit changes come for all. A row with
-neither actor nor request, such as a script's change, shows as the engine's; one whose actor was deleted keeps its request and
+neither actor nor request, such as a script's change, shows as the engine's; one whose actor was
+deleted keeps its request and
 reads as a deleted account. Of two rows at the same instant the higher id wins.
 `tests/integration/engine-setting-changes.integration.test.ts` covers it against a real Postgres.
-An older server sends no `changes`, and the page then shows no line. Each save is one request; the page's savers are made when it opens and dropped when it
+An older server sends no `changes`, and the page then shows no line. Each save is one request; the
+page's savers are made when it opens and dropped when it
 closes, so a save still on its way never reports on the next page.
 
 Each account carries `stats`, its numbers, for every account at once: runs and spend from one query
@@ -188,7 +198,8 @@ it from GitHub). The run's status and end time do not matter, so a parked run's 
 later counts. It counts by when it merged, once per account and period. A PR is its merge commit and
 number, so one named under a repository's old and new name counts once, and two PRs merged in one
 commit count twice; without a stored merge commit it is its repository, in any letter case, and
-number. An old engine's run adds no merged PRs. Only the accounts the selected group sees are listed, so another group's runs never reach these numbers: the integration
+number. An old engine's run adds no merged PRs. Only the accounts the selected group sees are
+listed, so another group's runs never reach these numbers: the integration
 test "a run of another group's account never counts in this group's numbers"
 (`tests/integration/engine-account-groups.integration.test.ts`) covers it. An older server sends
 no `stats`, and the row then shows no numbers lines.

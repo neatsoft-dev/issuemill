@@ -11,7 +11,9 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Get started](get-started.md): run Seed on your machine in four commands.
 - [Building a product on Seed](products.md): start a product, take Seed's later changes, give
   back to Seed.
-- [Start a product: what belongs to Seed's own website](https://github.com/spy4x/seed/blob/main/docs/start-a-product.md), on Seed: what a new product
+- [Start a product: what belongs to Seed's own
+  website](https://github.com/spy4x/seed/blob/main/docs/start-a-product.md), on Seed: what a new
+  product
   deletes, replaces or sets.
 - [Run the local stack](local-stack.md): run Seed on your machine with demo data, and reset it.
 - [Add your first feature](first-feature.md): a new kind of record, from the database to the screen.
@@ -153,7 +155,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   tasks and how to read its results.
 - [Run the browser tests](browser-tests.md): the Playwright specs in e2e/, and which of them CI
   runs.
-- [Postgres upgrade](postgres-upgrade.md): once per server and major version, from an older Postgres 18 or major.
+- [Postgres upgrade](postgres-upgrade.md): once per server and major version, from an older
+  Postgres 18 or major.
 
 ## Concepts
 
@@ -191,12 +194,13 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Runs](runs-page.md): what `/runs` lists, its search, filters and keys, and what its read costs.
 - [Daily digest pages](digest-pages.md): where `/digests` and a digest's page are, what they show,
   and why only the operator may read them.
-- [Spend](spend-page.md): what `/spend` shows for today and for a month, its keys, and what its read costs.
+- [Spend](spend-page.md): what `/spend` shows for today and for a month, its keys, and what its
+  read costs.
 - [Limits](limits-page.md): what `/limits` sets, whether pushes are on, the CPU limit, each group's
   daily limit and each project's lead limit, its keys, and what a conflict shows.
 - [All groups](all-groups-page.md): what `/limits/groups` shows of every group at once, what
   counts as held, and its keys.
-- [Priorities](priorities-page.md): how `/priorities` orders the projects and sets their weights and
+- [Priorities](priorities-page.md): how `/priorities` sets project weights and
   the longest wait as one draft with one Save, and what a conflict keeps.
 - [Add a project](engine-projects.md): how `/projects/new` registers a repository at lead limit 0,
   and what it refuses; how the API sets a project's lead limit, sets it live and stops it.
@@ -209,7 +213,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [API errors](api-errors.md): the one error body every API answer that is not a success has.
 - [API reference](token-api.md): personal API tokens and the group, notes, files and tags API they
   reach.
-- [MCP server](mcp.md): the read-only tools over the engine data, for an operator's token or an app they approve.
+- [MCP server](mcp.md): the read-only tools over the engine data, for an operator's token or an app
+  they approve.
 - [Security headers](security-headers.md)
 - [Files and identity reference](files-reference.md): profile picture state, routes, audit codes and
   the upload ledger.

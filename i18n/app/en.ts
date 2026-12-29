@@ -3358,14 +3358,12 @@ export default {
   },
   "Project.stopAgain": "To try again, open More actions and choose Stop all runs.",
   "Priorities.title": "Priorities",
-  "Priorities.subtitle": "How free runs are split between your projects.",
   "Priorities.help":
-    "Free runs are split by weight over the last 24 hours: a higher weight gets more of them, and ties go by the order. Weight 0 runs only when no other project has work.",
-  "Priorities.was": "was {position}",
+    "Higher weights get a larger share of run time. Weight 0 uses spare capacity unless it unblocks other work.",
   "Priorities.weightWas": "weight was {weight}",
   "Priorities.weight": "Weight",
   "Priorities.weightLabel": "Weight: {name}",
-  "Priorities.sharing": "Sharing",
+  "Priorities.sharing": "Settings for all groups",
   "Priorities.wait": "Longest wait",
   "Priorities.waitHint": {
     "one":
@@ -3389,7 +3387,7 @@ export default {
   "Priorities.already": "The priorities are already set.",
   "Priorities.alreadyBody": "Nothing changed.",
   "Priorities.emptyTitle": "No projects yet.",
-  "Priorities.emptyBody": "Add a project, then order it here.",
+  "Priorities.emptyBody": "Add a project, then set its weight here.",
   "Priorities.readError": "Couldn't load the priorities. Check your connection, then try again.",
   "Priorities.readRefused":
     "The server refused to show the priorities. Sign in again, or try again later.",
@@ -3405,6 +3403,6 @@ export default {
   },
   "Priorities.openRun": "Open the run",
   "Priorities.limitsLabel": "Priorities",
-  "Priorities.limitsValue": "Which project gets the next free run",
+  "Priorities.limitsValue": "How projects share run time",
   "Priorities.limitsLink": "Edit priorities",
 } satisfies Catalog

@@ -3891,14 +3891,12 @@ export default {
   },
   "Project.stopAgain": "لإعادة المحاولة، افتح «إجراءات أخرى» واختر «إيقاف كل التشغيلات».",
   "Priorities.title": "الأولويات",
-  "Priorities.subtitle": "كيف تُوزَّع عمليات التشغيل المتاحة على مشاريعك.",
   "Priorities.help":
-    "تُوزَّع التشغيلات المتاحة حسب الوزن على مدى آخر 24 ساعة: يحصل الوزن الأعلى على حصة أكبر، وعند التعادل يُتَّبع الترتيب. والمشروع ذو الوزن 0 لا يعمل إلا حين لا يكون لدى أي مشروع آخر عمل.",
-  "Priorities.was": "كان {position}",
+    "كلما زاد الوزن، زادت حصة المشروع من وقت التشغيل. إذا كان الوزن 0، لا يستخدم المشروع إلا السعة الفائضة، ما لم يكن تشغيله ضروريًا لمتابعة أعمال أخرى.",
   "Priorities.weightWas": "كان الوزن {weight}",
   "Priorities.weight": "الوزن",
   "Priorities.weightLabel": "الوزن: {name}",
-  "Priorities.sharing": "المشاركة",
+  "Priorities.sharing": "إعدادات جميع المجموعات",
   "Priorities.wait": "أطول انتظار",
   "Priorities.waitHint": {
     "zero":
@@ -3934,7 +3932,7 @@ export default {
   "Priorities.already": "الأولويات مضبوطة هكذا بالفعل.",
   "Priorities.alreadyBody": "لم يتغير شيء.",
   "Priorities.emptyTitle": "لا مشاريع بعد.",
-  "Priorities.emptyBody": "أضِف مشروعًا، ثم حدّد مكانه في الترتيب هنا.",
+  "Priorities.emptyBody": "أضِف مشروعًا ثم حدّد وزنه هنا.",
   "Priorities.readError": "تعذّر تحميل الأولويات. تحقّق من اتصالك، ثم أعد المحاولة.",
   "Priorities.readRefused": "رفض الخادم عرض الأولويات. سجّل الدخول مرة أخرى، أو حاول لاحقًا.",
   "Priorities.loading": "جارٍ تحميل الأولويات",
@@ -3953,6 +3951,6 @@ export default {
   },
   "Priorities.openRun": "فتح التشغيل",
   "Priorities.limitsLabel": "الأولويات",
-  "Priorities.limitsValue": "أي مشروع يحصل على التشغيل المتاح التالي",
+  "Priorities.limitsValue": "كيف يتوزّع وقت التشغيل بين المشاريع",
   "Priorities.limitsLink": "تعديل الأولويات",
 } satisfies Catalog

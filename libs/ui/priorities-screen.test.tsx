@@ -1,6 +1,6 @@
 /**
  * The Priorities page, `PrioritiesScreen`, in a happy-dom page over the real draft functions: the
- * rows' Move menu, "was N", the footer's count with Discard and Save, the weights and the longest
+ * saved weight order, the footer's count with Discard and Save, the weights and the longest
  * wait, a pending save, the notice after a 409, a refusal, and the loading, error, empty and
  * one-project states.
  */
@@ -11,7 +11,7 @@ import { render } from "preact"
 import { useState } from "preact/hooks"
 import { act } from "preact/test-utils"
 import type { Priorities } from "@domain/engine"
-import { draftOf, moveDraft, unsavedChanges, weightDraft } from "./priorities-draft.ts"
+import { draftOf, unsavedChanges, weightDraft } from "./priorities-draft.ts"
 import {
   PrioritiesScreen,
   type PrioritiesScreenProps,
@@ -47,8 +47,6 @@ const own = {
   getComputedStyle: globalThis.getComputedStyle,
   // A link's navigate port takes only a click to this page's own origin.
   location: globalThis.location,
-  // The list finds a moved row's Move button by `CSS.escape`.
-  CSS: globalThis.CSS,
 }
 
 beforeAll(() => {
@@ -59,7 +57,6 @@ beforeAll(() => {
     FormData: window.FormData,
     getComputedStyle: window.getComputedStyle.bind(window),
     location: window.location,
-    CSS: window.CSS,
   })
 })
 
@@ -92,7 +89,7 @@ function Harness(
       failure={null}
       onRetry={() => {}}
       online
-      onMove={(from, to) => setDraft((now) => moveDraft(now, from, to))}
+      canEdit
       onWeight={(name, weight) => setDraft((now) => weightDraft(now, name, weight))}
       onWait={(waitHours) => setDraft((now) => ({ ...now, waitHours }))}
       onDiscard={() => setDraft(draftOf(saved))}
@@ -141,19 +138,6 @@ async function click(element: HTMLElement | null) {
   await act(() => element.click())
 }
 
-/** `name`'s row. */
-const rowOf = (name: string) => $(`[data-sortable-item="${name}"]`)
-/** The button that opens `name`'s Move menu. */
-const moveTrigger = (name: string) =>
-  rowOf(name)?.querySelector<HTMLElement>(`button[aria-label="Move ${name}"]`) ?? null
-
-/** Moves `name` one place through its Move menu. */
-async function move(name: string, direction: `up` | `down`) {
-  await click(moveTrigger(name))
-  const items = [...rowOf(name)?.querySelectorAll<HTMLElement>(`[role="menuitem"]`) ?? []]
-  await click(items.find((item) => item.textContent?.trim() === `Move ${direction}`) ?? null)
-}
-
 describe(`PrioritiesScreen`, () => {
   it(`opened with nothing changed shows the saved order, no footer and no "was" marks`, async () => {
     await show()
@@ -163,21 +147,32 @@ describe(`PrioritiesScreen`, () => {
     expect($(`[data-e2e="page-title"]`)?.textContent).toBe(`Priorities`)
   })
 
-  it(`moves row 3 up through its menu, marks it "was 3" and counts one change`, async () => {
-    await show()
-    await move(`shop`, `up`)
-    expect(names()).toEqual([`ringmaster-next`, `shop`, `seed`])
-    expect(was()).toEqual([`was 3`, `was 2`])
-    expect(unsaved()).toBe(`1 unsaved change`)
+  it(`shows saved weights highest first, keeping ties in saved order and rows still during edits`, async () => {
+    const saved = { ...SAVED, weights: { "ringmaster-next": 0, seed: 3, shop: 3 } }
+    await show({ saved })
+    expect(names()).toEqual([`seed`, `shop`, `ringmaster-next`])
+    const weight = byId(weightId(`ringmaster-next`))
+    weight?.focus()
+    await press(weight, `5`)
+    expect(names()).toEqual([`seed`, `shop`, `ringmaster-next`])
+    expect(document.activeElement?.id).toBe(weightId(`ringmaster-next`))
+    expect(saved.order).toEqual([`ringmaster-next`, `seed`, `shop`])
+    const landed = { ...saved, weights: { ...saved.weights, "ringmaster-next": 5 } }
+    await act(() => render(<Harness saved={landed} />, root!))
+    expect(names()).toEqual([`ringmaster-next`, `seed`, `shop`])
+    expect(document.activeElement?.id).toBe(weightId(`ringmaster-next`))
   })
 
-  it(`is clean again after a move and the move back`, async () => {
-    await show()
-    await move(`seed`, `down`)
-    expect(unsaved()).toBe(`1 unsaved change`)
-    await move(`seed`, `up`)
+  it(`shows saved values without edit controls to readers`, async () => {
+    await show({ canEdit: false, online: false })
+    expect($(`[data-e2e="priorities-offline"]`)?.textContent).toBe(`You're offline`)
+    expect(names()).toEqual(SAVED.order)
+    expect(all(`[role="spinbutton"]`)).toHaveLength(0)
+    expect(all(`[data-e2e="priorities-row"]`).map((row) => row.textContent)).toEqual(
+      SAVED.order.map((name) => `${name}Weight1`),
+    )
+    expect($(`[data-e2e="priorities-wait-hint"]`)?.textContent).toContain(`6 hours`)
     expect(footer()).toBe(false)
-    expect(was()).toEqual([])
   })
 
   it(`counts a weight raised from 1 to 3 by the keyboard as one change, and marks it "weight was 1"`, async () => {
@@ -200,13 +195,6 @@ describe(`PrioritiesScreen`, () => {
     expect(was()).toEqual([])
   })
 
-  it(`joins a moved row's "was" and its changed weight on one line`, async () => {
-    await show()
-    await move(`shop`, `up`)
-    await press(byId(weightId(`shop`)), `0`)
-    expect(was()).toContain(`was 3 · weight was 1`)
-  })
-
   it(`counts the longest wait set from off to 6 hours, and says what 6 hours does`, async () => {
     await show({ saved: { ...SAVED, waitHours: 0 } })
     const wait = byId(WAIT_ID)
@@ -219,19 +207,18 @@ describe(`PrioritiesScreen`, () => {
     expect($(`[data-e2e="priorities-wait-hint"]`)?.textContent).toContain(`in 6 hours`)
   })
 
-  it(`gives each row three Tab stops, handle, weight and menu, and the longest wait before the footer`, async () => {
+  it(`gives each project just its weight, followed by the longest wait before the footer`, async () => {
     await show()
-    await move(`seed`, `up`)
+    expect(all(`[data-sortable-handle], [data-sortable-move]`)).toHaveLength(0)
+    expect(all(`[data-e2e="priorities-row"]`).map((row) => row.textContent)).toEqual(
+      SAVED.order.map((name) => `${name}Weight1`),
+    )
+    await press(byId(weightId(`seed`)), `3`)
     const stops = all(`[tabindex="0"], button:not([tabindex="-1"]), [role="switch"]`)
-    const row = stops.filter((stop) => stop.closest(`[data-sortable-item="seed"]`) !== null)
-    expect(row.map((stop) => stop.getAttribute(`aria-label`))).toEqual([
-      `Reorder seed`,
-      `Weight: seed`,
-      `Move seed`,
-    ])
-    // The menu is a row's one move control.
-    const moves = [...rowOf(`seed`)!.querySelectorAll(`button[aria-label^="Move "]`)]
-    expect(moves.map((button) => button.getAttribute(`aria-label`))).toEqual([`Move seed`])
+    expect(
+      stops.filter((stop) => stop.closest(`[data-e2e="priorities-list"]`))
+        .map((stop) => stop.id),
+    ).toEqual(SAVED.order.map(weightId))
     const at = (element: HTMLElement | null) => element ? stops.indexOf(element) : -1
     expect(at(byId(WAIT_ID)) > at(byId(weightId(`shop`)))).toBe(true)
     expect(at($(`[data-e2e="priorities-discard"]`)) > at(byId(WAIT_ID))).toBe(true)
@@ -239,10 +226,12 @@ describe(`PrioritiesScreen`, () => {
 
   it(`counts two changes in the plural, and Discard puts the saved priorities back`, async () => {
     await show()
-    await move(`shop`, `up`)
+    await press(byId(weightId(`shop`)), `0`)
     await press(byId(weightId(`seed`)), `3`)
     expect(unsaved()).toBe(`2 unsaved changes`)
+    $(`[data-e2e="priorities-discard"]`)?.focus()
     await click($(`[data-e2e="priorities-discard"]`))
+    expect(document.activeElement?.id).toBe(weightId(`seed`))
     expect(names()).toEqual([`ringmaster-next`, `seed`, `shop`])
     expect(footer()).toBe(false)
   })
@@ -250,7 +239,7 @@ describe(`PrioritiesScreen`, () => {
   it(`submits through onSave from the Save button`, async () => {
     let saves = 0
     await show({ onSave: () => saves++ })
-    await move(`seed`, `up`)
+    await press(byId(weightId(`seed`)), `3`)
     expect($(`[data-e2e="priorities-save"]`)?.getAttribute(`type`)).toBe(`submit`)
     await submit()
     expect(saves).toBe(1)
@@ -287,7 +276,7 @@ describe(`PrioritiesScreen`, () => {
 
   it(`hides Save while offline and says why`, async () => {
     await show({ online: false })
-    await move(`seed`, `up`)
+    await press(byId(weightId(`seed`)), `3`)
     expect($(`[data-e2e="priorities-offline"]`)?.textContent).toBe(
       `You're offline. Connect to save.`,
     )

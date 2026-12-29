@@ -3286,14 +3286,12 @@ export default {
   "Project.stopAgain":
     "もう一度試すには、「その他の操作」を開いて「すべての実行を停止」を選んでください。",
   "Priorities.title": "優先順位",
-  "Priorities.subtitle": "空き実行をプロジェクト間でどう分けるか。",
   "Priorities.help":
-    "空き実行は直近24時間で重みに応じて配分されます。重みが大きいほど多く受け取り、同じ場合は並び順で決まります。重み0のプロジェクトは、ほかのプロジェクトに作業がないときだけ実行されます。",
-  "Priorities.was": "以前は{position}",
+    "重みが大きいプロジェクトほど、実行時間の配分が増えます。重みが 0 の場合、他の作業を進めるために必要なときを除き、空きがあるときだけ実行します。",
   "Priorities.weightWas": "以前の重みは{weight}",
   "Priorities.weight": "重み",
   "Priorities.weightLabel": "重み：{name}",
-  "Priorities.sharing": "配分",
+  "Priorities.sharing": "すべてのグループに共通の設定",
   "Priorities.wait": "最長待ち時間",
   "Priorities.waitHint": {
     "other":
@@ -3315,7 +3313,7 @@ export default {
   "Priorities.already": "優先順位はすでにこの設定です。",
   "Priorities.alreadyBody": "変更はありません。",
   "Priorities.emptyTitle": "まだプロジェクトがありません。",
-  "Priorities.emptyBody": "プロジェクトを追加してから、ここで順番を決めてください。",
+  "Priorities.emptyBody": "プロジェクトを追加して、ここで重みを設定してください。",
   "Priorities.readError":
     "優先順位を読み込めませんでした。接続を確認してから、もう一度お試しください。",
   "Priorities.readRefused":
@@ -3331,6 +3329,6 @@ export default {
   },
   "Priorities.openRun": "実行を開く",
   "Priorities.limitsLabel": "優先順位",
-  "Priorities.limitsValue": "次の空き実行を受け取るプロジェクト",
+  "Priorities.limitsValue": "プロジェクト間の実行時間の配分",
   "Priorities.limitsLink": "優先順位を編集",
 } satisfies Catalog
