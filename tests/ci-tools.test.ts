@@ -98,6 +98,9 @@ Deno.test(`the tools image copies only from pinned stages and smoke tests the in
       `ssh -V`,
       `vips --version`,
       `vips black /tmp/smoke.avif`,
+      `ffmpeg -version`,
+      `ffprobe -version`,
+      `test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf`,
     ]
   ) expect(dockerfile).toContain(command)
 })

@@ -4,8 +4,8 @@ FROM docker.io/library/postgres:19.0@sha256:f8f9045d6c44914ba11f543c384de341695e
 
 # The chat photo test runs the real `vips`, which also writes AVIF: that needs the aomenc plugin.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git libatomic1 libheif-plugin-aomenc libstdc++6 libvips-tools \
-    openssh-client restic rsync unzip \
+    ca-certificates curl ffmpeg fonts-dejavu-core git libatomic1 libheif-plugin-aomenc \
+    libstdc++6 libvips-tools openssh-client restic rsync unzip \
     && find /var/lib/apt/lists -mindepth 1 -delete
 
 COPY --from=deno /usr/bin/deno /usr/local/bin/deno
@@ -16,6 +16,8 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && deno --version && node --version && npm --version && npx --version \
     && git --version && restic version && unzip -v && curl --version && rsync --version && ssh -V \
     && vips --version && vips black /tmp/smoke.avif 16 16 && find /tmp/smoke.avif -delete \
+    && ffmpeg -version && ffprobe -version \
+    && test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
     && psql --version && pg_dump --version && pg_restore --version && pg_isready --version
 
 ENTRYPOINT []
