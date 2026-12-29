@@ -2,7 +2,12 @@ import { type Signal, signal } from "@preact/signals"
 import { createDataCache } from "@spy4x/platform/browser/data-cache"
 import { requestPersistentStorage } from "@spy4x/platform/browser/persistent-storage"
 import type { CallPort } from "@spy4x/realtime/calls"
-import { type Collections, createCollections } from "@spy4x/realtime/collections"
+import {
+  type CollectionDefinition,
+  type Collections,
+  createCollections,
+} from "@spy4x/realtime/collections"
+import { createIndexedDbOutboxStore } from "@spy4x/realtime/outbox-indexeddb"
 import {
   createPromiseLock,
   createWebLock,
@@ -305,6 +310,8 @@ export function startOffline(
     deviceVersion++
     tabs?.postMessage(`changed`)
   }
+  // A send can finish after sign-out. Even reading its result would reopen the deleted database.
+  const active = () => layer === started
   // Every write bumps the version once it settles, so a search that reads after it sees the write.
   const copy: DeviceCopy = {
     ...device,
@@ -313,26 +320,61 @@ export function startOffline(
     clear: bumping(device.clear, settled),
     notes: {
       ...device.notes,
+      read: (groupId) => active() ? device.notes.read(groupId) : Promise.resolve([]),
       put: bumping(device.notes.put, settled),
       remove: bumping(device.notes.remove, settled),
       clear: bumping(device.notes.clear, settled),
+    },
+    tags: {
+      ...device.tags,
+      read: (groupId) => active() ? device.tags.read(groupId) : Promise.resolve([]),
     },
   }
   const cache = copy.notes
   const tagsCache = copy.tags
   const notices = signal<readonly OfflineNotice[]>([])
-  const tagsDefinition = tagsCollection({
+  // Detach the queue and cache before the wipe, without waiting for the server.
+  function forLayer<P, S extends { version: number }>(definition: CollectionDefinition<P, S>) {
+    const cache = definition.cache!
+    definition.cache = {
+      put: async (item) => {
+        if (active()) await cache.put(item)
+      },
+      remove: async (id, payload) => {
+        if (active()) await cache.remove(id, payload)
+      },
+    }
+    if (!definition.store) {
+      const store = createIndexedDbOutboxStore<P, S>({ name: definition.database })
+      definition.store = {
+        readOutbox: () => active() ? store.readOutbox() : Promise.resolve([]),
+        getEntry: (seq) => active() ? store.getEntry!(seq) : Promise.resolve(undefined),
+        hasEntity: (id) => active() ? store.hasEntity!(id) : Promise.resolve(false),
+        putEntry: async (entry) => {
+          if (!active()) throw new Error("The offline queue is closed")
+          return await store.putEntry(entry)
+        },
+        removeEntry: async (seq) => {
+          if (active()) await store.removeEntry(seq)
+        },
+      }
+    }
+    return definition
+  }
+  const tagsDefinition = forLayer(tagsCollection({
     userId,
     cache: tagsCache,
     store: storage.openTagsQueue?.(userId),
-  })
-  const definition = notesCollection({ userId, cache, store: storage.openQueue?.(userId) })
+  }))
+  const definition = forLayer(
+    notesCollection({ userId, cache, store: storage.openQueue?.(userId) }),
+  )
   const openChannel = storage.openChannel
   const collections = createCollections({
     // Parents first (ADR 003, section 5): a note names tags, so tags go out before notes.
     collections: [tagsDefinition, definition],
     calls: transport.calls,
-    canSend: () => transport.canSend(),
+    canSend: () => active() && transport.canSend(),
     lock: withBrowserLock(userId),
     ...(openChannel && {
       channel(collection: string) {
@@ -362,8 +404,8 @@ export function startOffline(
   // The queue is read first, so the runner's first flush sends what an earlier visit left. A
   // layer that was stopped meanwhile (the person signed out) does not start its runner: nothing
   // would stop it again.
-  const loaded = collections.reload().then(() => {
-    if (layer === started) runner.start()
+  const loaded = Promise.resolve().then(() => collections.reload()).then(() => {
+    if (active()) runner.start()
   }, () => {})
   const started: OfflineLayer = {
     userId,

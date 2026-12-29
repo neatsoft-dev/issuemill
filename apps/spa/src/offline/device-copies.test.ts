@@ -8,7 +8,7 @@ import { READ_KEYS } from "../state/read-keys.ts"
 import { createNotesStore, type NoteItem, type NotesDependencies } from "../state/notes.ts"
 import { createTagsStore, type TagItem, type TagsDependencies } from "../state/tags.ts"
 import { createChangeCheck, createPull } from "../state/pull.ts"
-import { pullCopy } from "../modules.ts"
+import { pullCopy, wipeDevice } from "../modules.ts"
 import { signal } from "@preact/signals"
 import { deviceCopy, openChangesCopy } from "./device-copy.ts"
 import {
@@ -397,6 +397,55 @@ describe("device reads across sync and sign-out", () => {
     await settle()
 
     expect(await notesOf(7)).toEqual([])
+  })
+
+  it("leaves no queue database when a tag send finishes after discard (#3007)", async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, `indexedDB`)
+    const db = new IDBFactory()
+    Object.defineProperty(globalThis, `indexedDB`, { configurable: true, value: db })
+    try {
+      const sending = Promise.withResolvers<void>()
+      const answer = Promise.withResolvers<unknown>()
+      const layer = signIn(browserStorage, () => {
+        sending.resolve()
+        return answer.promise
+      })
+      await layer.loaded
+      await layer.runner.kick()
+      await layer.notes.store.putEntry({
+        key: "note-key",
+        kind: "create",
+        entityId: "queued-note",
+        baseVersion: 0,
+        payload: { groupId, title: "Queued", body: "", tagIds: [] },
+        attempted: false,
+        status: "pending",
+        queuedAt: stamps.createdAt,
+      })
+      const write = offlineTags(pendingServer().tags, currentLayer).create({
+        id: "late-tag",
+        groupId,
+        name: "Late",
+        color: "#4b5563",
+      })
+      await sending.promise
+      expect((await db.databases()).map(({ name }) => name).sort()).toEqual([
+        "offline:user:7:outbox",
+        "offline:user:7:tags-outbox",
+      ])
+      await stopOffline({ forget: true })
+      await wipeDevice()
+      expect(await db.databases()).toEqual([])
+
+      answer.resolve({ tag: tag("late-tag") })
+      await write.catch(() => {})
+      expect(await db.databases()).toEqual([])
+      expect(await layer.cache.read(groupId)).toEqual([])
+      expect(await db.databases()).toEqual([])
+    } finally {
+      if (original) Object.defineProperty(globalThis, `indexedDB`, original)
+      else Reflect.deleteProperty(globalThis, `indexedDB`)
+    }
   })
 
   it("does not save the server's note or tag for a write that was being sent", async () => {
