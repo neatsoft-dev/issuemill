@@ -172,33 +172,46 @@ describe(`Projects' rows`, () => {
     expect(rows()[0].querySelectorAll(`td bdi`).length).toBeGreaterThanOrEqual(8)
   })
 
-  it(`shows each project's account, and flags one the host has no sign-in for`, async () => {
-    await mount({
-      projects: [row(`shop`, { account: `neatsoft` }), row(`seed`)],
-      accounts: [
-        {
-          name: `neatsoft`,
-          signedIn: false,
-          group: null,
-          projects: [`shop`],
-          usage: null,
-          hold: null,
-        },
-        {
-          name: `personal`,
-          signedIn: true,
-          group: null,
-          projects: [`seed`],
-          usage: null,
-          hold: null,
-        },
-      ],
+  for (
+    const [role, action] of [
+      [`admin`, `Sign in on the host or open the project to switch accounts.`],
+      [`reader`, `Ask an admin to switch accounts.`],
+    ]
+  ) {
+    it(`shows the ${role} how to resolve a missing sign-in without changing Automation`, async () => {
+      const group = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Team` }
+      await mount({
+        canEdit: role === `admin`,
+        online: false,
+        projects: [row(`shop`, { account: `neatsoft`, group, live: true }), row(`seed`)],
+        accounts: [
+          {
+            name: `neatsoft`,
+            signedIn: false,
+            group,
+            projects: [`shop`],
+            usage: null,
+            hold: null,
+          },
+          {
+            name: `personal`,
+            signedIn: true,
+            group: null,
+            projects: [`seed`],
+            usage: null,
+            hold: null,
+          },
+        ],
+      })
+      const expected = [`neatsoft · Team No sign-in on the host. ${action}`, `personal`]
+      expect(cells().map((cell) => cell[0])).toEqual(expected)
+      expect(metas().map((meta) => meta[1])).toEqual(expected)
+      expect(one(`limits-row`)?.querySelector(`[role="switch"]`)?.getAttribute(`aria-checked`))
+        .toBe(`true`)
     })
-    expect(cells().map((cell) => cell[0])).toEqual([`neatsoft · no sign-in`, `personal`])
-    expect(metas()[0][1]).toBe(`neatsoft · no sign-in`)
-  })
+  }
 
-  it(`names each project's group after its account, and flags a project with no account`, async () => {
+  it(`explains a missing group but leaves an unknown sign-in unflagged`, async () => {
     const group = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Personal` }
     await mount({
       projects: [
@@ -206,7 +219,12 @@ describe(`Projects' rows`, () => {
         row(`orphan`, { account: null, group: null }),
       ],
     })
-    expect(cells().map((cell) => cell[0])).toEqual([`neatsoft · Personal`, `No account`])
+    const expected = [
+      `neatsoft · Personal`,
+      `No active group. New runs can’t start. Open the project to choose a group.`,
+    ]
+    expect(cells().map((cell) => cell[0])).toEqual(expected)
+    expect(metas().map((meta) => meta[1])).toEqual(expected)
     expect(document.querySelector(`[data-e2e="projects-row-group"]`)?.textContent).toBe(
       ` · Personal`,
     )
