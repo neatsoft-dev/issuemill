@@ -5,6 +5,7 @@ import { callOperation, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpAdmin } from "./fixtures/sign-up.ts"
 import { createGroup, openGroups } from "./fixtures/groups.ts"
+import { addProject } from "./fixtures/add-project.ts"
 
 /**
  * Limits (`/limits`, spy4x/ringmaster#288 and spy4x/ringmaster-next#274): `g l` opens it, j and k
@@ -27,15 +28,6 @@ async function cleanup(request: APIRequestContext, email: string): Promise<void>
     data: { login: email },
   })
   expect.soft(response.status(), await response.text()).toBe(200)
-}
-
-/** Adds the project `name` on `account` through the form, as a person does. */
-async function addProject(page: Page, name: string, account: string): Promise<void> {
-  await gotoApp(page, `/projects/new`, page.locator("[data-e2e=project-add-name]"))
-  await page.locator("[data-e2e=project-add-name]").fill(name)
-  await page.locator(`[data-e2e=project-add-account-${account}]`).check()
-  await page.locator("[data-e2e=project-add-submit]").click()
-  await expect(page).toHaveURL(`/projects/${name}`)
 }
 
 /** Every axe-core violation inside the page's `<main>`, as `rule: target` lines. */
