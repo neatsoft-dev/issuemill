@@ -1,6 +1,6 @@
 /**
- * `deno task engine:agent-run`: the `note`, `link`, `push` and `lesson` commands a lead of the new
- * engine runs (docs/engine-runs.md). Wires them to Postgres from the `DB_*` variables and to `gh`.
+ * `deno task engine:agent-run`: the `note`, `link`, `done`, `push` and `lesson` commands a lead
+ * runs (docs/engine-runs.md). Wires them to Postgres from the `DB_*` variables and to `gh`.
  * Prints one JSON line and exits with the command's code. It reads no file and runs only `gh` and,
  * for `push`, `gitleaks` on a private file in a temporary folder of `/tmp`, removed after. `push`
  * only records the push, and the run's supervisor or `finish` sends it.

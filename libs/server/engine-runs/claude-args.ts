@@ -184,8 +184,11 @@ export function filingHookCommand(repos: readonly string[]): string {
     `Quote the text inline: no $(…), heredoc or pipe, and no other flag or issue URL. ` +
     `The text may never hold ${GATE_MARKER}.`
   const accepted = quoted(`"command":"gh issue (${create}|${comment})"`)
-  return `export LC_ALL=C; i=$(cat); printf %s "$i" | grep -qE ${accepted} && ` +
-    `case "$i" in *${quoted(GATE_MARKER)}*) ;; *) exit 0 ;; esac; ` +
+  // Ignore category C as engine:issue does, including the controls allowed as JSON escapes.
+  // A literal backslash is doubled in JSON, so it cannot match the gap before the next letter.
+  const marker = [...GATE_MARKER].join(String.raw`(?:\p{C}|\\[nrt])*+`)
+  return `export LC_ALL=C; i=$(cat); if printf %s "$i" | grep -qE ${accepted}; then ` +
+    `printf %s "$i" | LC_ALL=C.UTF-8 grep -qP ${quoted(marker)}; [ "$?" = 1 ] && exit 0; fi; ` +
     // An escaped backslash goes first, so the `n` of a shell `\n` stays a letter.
     `printf %s "$i" | sed 's/\\\\[nrt\\]//g' | tr -cd a-z | ` +
     `grep -qE 'ghissue(create|comment)' || exit 0; echo ${quoted(refusal)} >&2; exit 2`

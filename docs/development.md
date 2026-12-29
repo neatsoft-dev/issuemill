@@ -34,7 +34,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:ask`                 | One ask of the new engine, what waits on the owner; a new decision pushes once ([guide](engine-asks.md)) |
 | `engine:lesson`              | Records or closes a lesson of the new engine ([guide](engine-lessons.md#enginelesson)) |
 | `engine:issue`               | Creates, comments on or closes an issue in the owner's `issuemill` repository after scanning its title and body ([guide](engine-lessons.md#engineissue)) |
-| `engine:agent-run`           | What a lead calls `agent-run`: `note`, `link`, `push` and `lesson` ([guide](engine-runs.md#inside-a-run)) |
+| `engine:agent-run`           | What a lead calls `agent-run`: `note`, `link`, `done`, `push` and `lesson` ([guide](engine-runs.md#inside-a-run)) |
 | `engine:facts`               | Runs a PR's Facts commands from the lead's local file at its head and rewrites its body's Facts block, refusing an unbacked or stale claim ([guide](engine-runs.md#facts)) |
 | `engine:experiment` | Scans one experiment log entry with gitleaks and lands it by pull request in the memory repository ([guide](engine-lessons.md#engineexperiment)) |
 | `engine:review` | Runs the daily product review for enabled projects using their signals and review briefs ([guide](engine-review.md)) |
