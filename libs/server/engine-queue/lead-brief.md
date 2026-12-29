@@ -138,10 +138,9 @@ or `preact-components` type.
   merge, and apply what its `AGENTS.md` says to apply after a merge. A fix round, a re-review or a
   dead implementer's replacement (on the pushed branch, its last commit named) is a new `Agent`
   call with the full brief.
-- The `implementer` runs on `sonnet` until 2026-12-22 (a trial), in Antigravity on
-  `Gemini Helium (Medium)`; `preact-components`, auth, crypto, secrets, billing and
-  `implementer-xhigh` keep `opus` (`pro`). Prefer a reviewer of another vendor signed in for the
-  repo's account.
+- The `implementer` runs on `sonnet`, in Antigravity on `Gemini Helium (Medium)`;
+  `preact-components`, auth, crypto, secrets, billing and `implementer-xhigh` keep `opus` (`pro`).
+  Prefer a reviewer of another vendor signed in for the repo's account.
 - Right before each review round, merge `origin/main` into the PR branch (a merge commit). Resolve
   each file `git diff --name-only --diff-filter=U` lists before staging, never `git add -A` first;
   a translation catalog key by key: main's file, then only this PR's keys. Clean or not, run the

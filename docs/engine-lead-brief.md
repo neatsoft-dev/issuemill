@@ -212,12 +212,12 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
 - **The implementer tier.** Antigravity's default implementer is Gemini Helium, because it beat
   Hydrogen 15–5 on cross-vendor blind votes, 15% cheaper and 37% faster. The lead passes
   `Model: "Gemini Helium (Medium)"` on `invoke_subagent`, because `flash` resolved to Hydrogen in
-  Antigravity 1.6.0. `sonnet` in Claude Code is on trial until 2026-12-22; the memory repository's
-  `experiments/hydrogen-sonnet-trial/` holds the script that compares its cost and first-review
-  pass rate with `opus`. `preact-components`, security work and `implementer-xhigh` keep the strong
-  tier, because a defect there costs more than the saving. Blind judges of one vendor favoured
-  their own vendor's work 7–3 and 6–4, so a reviewer from another vendor catches what a same-vendor
-  one forgives.
+  Antigravity 1.6.0. Claude Code's is `sonnet`: in a one-week trial it cost less than half of
+  `opus` per merged PR and passed its first review about as often (the memory repository's
+  `experiments/hydrogen-sonnet-trial/`). `preact-components`, security work and
+  `implementer-xhigh` keep the strong tier, because a defect there costs more than the saving.
+  Blind judges of one vendor favoured their own vendor's work 7–3 and 6–4, so a reviewer from
+  another vendor catches what a same-vendor one forgives.
 - **No rule change in the issue's PR.** The gate rejects a rule change that rides in the PR it
   unblocks or lacks its decision file.
 - **Checking each claim and stale wording.** A false or stale sentence never fails a review: the
