@@ -262,7 +262,7 @@ def publish(api, repo, actor, ours, tree, tip):
 
 
 def checks_pass(api, repo, head, browser):
-    """Require the product's aggregate workflow or both jobs from one Woodpecker pipeline."""
+    """Require the product's aggregate workflow or its Woodpecker checks on this head."""
     if browser:
         checks = api(f"repos/{repo}/actions/workflows/browser.yml/runs"
                      f"?event=pull_request&head_sha={head}&per_page=1")
@@ -272,6 +272,8 @@ def checks_pass(api, repo, head, browser):
         return True if run and run["conclusion"] == "success" else None
     status = api(f"repos/{repo}/commits/{head}/status")
     required = {"ci/woodpecker/pr/ci", "ci/woodpecker/pr/ci-browser"}
+    if repo.lower() == "spy4x/issuemill":
+        required.remove("ci/woodpecker/pr/ci-browser")
     jobs = {s["context"]: s for s in status["statuses"] if s["context"] in required}
     if status["sha"] != head or jobs.keys() != required:
         return None

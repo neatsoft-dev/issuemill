@@ -1020,9 +1020,7 @@ export function checkRequests(
         view.state !== `OPEN` || view.isDraft || view.title.startsWith(`[WIP]`) ||
         view.headRefOid !== edit.commit ||
         `${view.headRefName}:${view.baseRefName}` !== edit.refspec ||
-        view.statusCheckRollup?.some(({ context }) =>
-          context === `ci/woodpecker/pr/ci` || context === `ci/woodpecker/pr/ci-browser`
-        )
+        view.statusCheckRollup?.some(({ context }) => context === `ci/woodpecker/pr/ci`)
       ) return true
       return !!await woodpecker(host, token, `${base}/${source?.number ?? edit.number}`, `POST`)
     }, false)

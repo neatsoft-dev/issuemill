@@ -374,9 +374,8 @@ signals on the server while a checkout is linked. Without it the server bundle h
 
 ## The smoke set
 
-`deno task e2e:local --smoke` runs these specs, the ones the pull-request check runs
-([What CI runs](browser-tests.md#what-ci-runs); it also runs each spec the pull request changes,
-with `--changed`):
+`deno task e2e:local --smoke` runs the specs used on tags.
+[Hourly and nightly checks](browser-tests.md#what-ci-runs) run the whole suite.
 
 - `auth-profile-ws-push.e2e.ts`
 - `sign-in-next.e2e.ts`

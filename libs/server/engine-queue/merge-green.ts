@@ -19,6 +19,7 @@
  * @module
  */
 import type { FollowUpCause } from "@domain/engine"
+import { isRepo } from "../../domain/engine/machine-names.ts"
 import { checkoutOf, install } from "@server/engine-settings/install.ts"
 import { pooledMap } from "@std/async"
 import {
@@ -347,6 +348,20 @@ const hold = (why: string): Verdict => ({ act: MergeAct.Hold, why })
 /** The checks on a pull request's head, as `statusCheckRollup` gives them. */
 export type Rollup = NonNullable<MergeView[`statusCheckRollup`]>
 
+/** Only after the setting changes, retire old browser reports and superseded request jobs. */
+export function activeChecks(pr: Pick<MergeCandidate, `pr` | `checks`>, checks: Rollup): Rollup {
+  const [required] = pr.checks.required
+  if (
+    pr.checks.required.length !== 1 || required !== `ci/woodpecker/pr/ci` ||
+    !isRepo(repoOf(pr.pr))
+  ) return checks
+  const ready = checks.some((check) => check.context === required)
+  return checks.filter((check) =>
+    check.context !== `ci/woodpecker/pr/ci-browser` &&
+    !(ready && isWip(check))
+  )
+}
+
 export const isWip = (check: Rollup[number]) =>
   check.context === `ci/woodpecker/pr/ready` ||
   (check.name ?? check.context ?? ``).endsWith(WIP_CHECK)
@@ -642,7 +657,7 @@ export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Ve
     const title = view.title.slice(WIP.length).trim()
     return title ? { act: MergeAct.DropWip, title } : hold(`its title is only ${WIP}`)
   }
-  const rollup = view.statusCheckRollup ?? []
+  const rollup = activeChecks(pr, view.statusCheckRollup ?? [])
   const urls = rollup.every(isWip) ? null : redChecks(rollup)
   if (urls) return { act: MergeAct.Red, urls }
   // Unrelated checks can report even when Woodpecker never received the webhook.
@@ -1347,7 +1362,7 @@ async function settleRed(
       await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken) &&
       await deps.redHeads.lead(pr.pr, pr.head, pr.item) === LeadState.Ended
     ) {
-      const seen = snapshotRollup(pr.head, deps.snapshots.get(pr.pr))
+      const seen = snapshotRollup(pr.head, deps.snapshots.get(pr.pr), pr)
       const key = seen && redKey(pr.head, seen.checks)
       if (key) deps.diagnosed?.set(pr.pr, { key, at: deps.now().getTime() })
       return awaitsDiagnosis(head)
@@ -2257,13 +2272,21 @@ async function pushHold(
  * The check state and checks of `pull` at the gated head `head`, or `null` when the snapshot is of
  * another head or does not hold every check by name.
  */
-export function snapshotRollup(head: string, pull: ReturnType<MergeSweep[`snapshots`][`get`]>) {
+export function snapshotRollup(
+  head: string,
+  pull: ReturnType<MergeSweep[`snapshots`][`get`]>,
+  pr?: MergeCandidate,
+) {
   if (!pull || pull.headRefOid !== head || pull.commits.nodes.length !== 1) return null
   const { oid, statusCheckRollup: rollup } = pull.commits.nodes[0].commit
   if (oid !== head || rollup?.contexts.pageInfo?.hasNextPage !== false) return null
   const checks = rollup.contexts.nodes
   if (checks.some((check) => !(check.name ?? check.context))) return null
-  return { state: rollup.state, checks }
+  const active = pr ? activeChecks(pr, checks) : checks
+  if (active.length === checks.length) return { state: rollup.state, checks }
+  // A partial rollup needs a fresh read unless the retained statuses already prove green.
+  if (!active.length || !active.every((check) => GREEN.includes(checkState(check)))) return null
+  return { state: MAIN_GREEN, checks: active }
 }
 
 /** Whether a {@link snapshotRollup} succeeded and {@link checksHold} nothing back under `rule`. */
@@ -2307,7 +2330,7 @@ async function snapshotDecision(
     pull.title.startsWith(WIP) || pull.comments.pageInfo.hasNextPage ||
     gatePassedHead(pull.comments.nodes) !== pr.head
   ) return null
-  const rollup = snapshotRollup(pr.head, pull)
+  const rollup = snapshotRollup(pr.head, pull, pr)
   if (!rollup) return null
   // A red main can hold a green head for days before any fresh read.
   if (isGreen(rollup, pr.checks)) await deps.redHeads.recordEnd(pr.pr, pr.head, true)
@@ -2398,7 +2421,7 @@ async function settlePull(
   const lead = await deps.redHeads.lead(pr.pr, pr.head, pr.item)
   if (lead === LeadState.Live) return [`${pr.pr} ${tookHead(pr.head.slice(0, 7))}`]
   // Whatever holds a head the snapshot shows not red, its red pipeline is no longer unread in a row.
-  const listed = snapshotRollup(pr.head, deps.snapshots.get(pr.pr))
+  const listed = snapshotRollup(pr.head, deps.snapshots.get(pr.pr), pr)
   if (defer.includes(Defer.Merge) && listed && !RED.includes(listed.state)) {
     await deps.redHeads.release(pr.pr, pr.head, RedAct.PipelineUnread)
   }
@@ -2408,7 +2431,7 @@ async function settlePull(
     if (noRoom) {
       // A green head needs no lead run to land, so it goes on to the fresh read, which decides.
       const pull = deps.snapshots.get(pr.pr)
-      const seen = snapshotRollup(pr.head, pull)
+      const seen = snapshotRollup(pr.head, pull, pr)
       if (!seen || !isGreen(seen, pr.checks) || pull?.mergeable === `CONFLICTING`) {
         return [`${pr.pr} ${noRoom}`]
       }
@@ -2431,7 +2454,7 @@ async function settlePull(
   if (defer.includes(Defer.Fresh)) return Defer.Fresh
   const view = await deps.github.mergeView(pr.pr)
   deps.inspected?.(pr.pr, view)
-  const rollup = await mergeChecks(view, deps.ci)
+  const rollup = activeChecks(pr, await mergeChecks(view, deps.ci))
   // Read from the checks: `verdict` holds a red head for other reasons before it calls it red.
   const red = !rollup.every(isWip) && redChecks(rollup)
   if (view.headRefOid === pr.head && !red) {

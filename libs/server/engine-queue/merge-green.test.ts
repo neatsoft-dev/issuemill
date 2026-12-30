@@ -34,6 +34,7 @@ import {
   readLog,
   RedAct,
   redChecks,
+  snapshotRollup,
   STALE_STATUS_AFTER_MS,
   STEP_PROGRESS_MS,
   TRIGGER_AFTER_MS,
@@ -9951,5 +9952,31 @@ Deno.test(`#2583 required Woodpecker checks must identify one pipeline in either
       })
       expect(writes).toEqual([])
     }
+  }
+})
+
+Deno.test(`#2580 existing heads merge on ci alone after the switch, with no obsolete repairs`, async () => {
+  const main = { commits: GREEN_MAIN }
+  const checks = { ...WOODPECKER_RULE, required: [CI] }
+  for (const repo of [`spy4x/issuemill`, `spy4x/ringmaster`]) {
+    const pr = candidate({ pr: `${repo}#5`, checks })
+    const obsolete = [
+      status(BROWSER, `FAILURE`),
+      status(`ci/woodpecker/pr/ready`, `PENDING`),
+      RED_WIP,
+    ]
+    const green = view({ statusCheckRollup: [...obsolete, status(CI)] })
+    const gh = fakeGh()
+    batch(gh, [snapshot({}, `FAILURE`, green.statusCheckRollup)])
+    const pull = (await ghCli(gh.exec).mergeSnapshots([pr.pr])).get(pr.pr)
+    expect(snapshotRollup(HEAD, pull, pr)).toEqual({ state: `SUCCESS`, checks: [status(CI)] })
+    expect(verdict(pr, green, main)).toEqual({ act: MergeAct.Merge })
+    expect(verdict({ ...pr, checks: WOODPECKER_RULE }, green, main).act).not.toBe(MergeAct.Merge)
+    expect(verdict(candidate({ checks }), green, main).act).not.toBe(MergeAct.Merge)
+    expect(verdict(pr, view({ statusCheckRollup: [status(BROWSER)] }), main).act).toBe(
+      MergeAct.Hold,
+    )
+    expect(verdict(pr, view({ statusCheckRollup: [...obsolete, status(CI, `FAILURE`)] }), main).act)
+      .toBe(MergeAct.Red)
   }
 })

@@ -14,10 +14,12 @@ import { gatePassedHead, itemOf, requiresMergeCommit } from "./gate-sweep.ts"
 import type { startRoom } from "./dispatcher.ts"
 import { checkState, type GateView, type GitHub } from "./github.ts"
 import {
+  activeChecks,
   blockerHold,
   busyWorktree,
   type LeadRoom,
   LeadState,
+  NO_RULE,
   readLog,
   RedAct,
   redChecks,
@@ -32,7 +34,7 @@ import {
   type StarterDeps,
   startUnqueued,
 } from "./starter.ts"
-import { liveProjects, redHeads } from "./store.ts"
+import { checkRules, liveProjects, redHeads } from "./store.ts"
 import type { TickDeps } from "./tick.ts"
 import { queueUnfinished } from "./unfinished.ts"
 
@@ -143,6 +145,7 @@ export async function recover(
   } catch {
     starter.log(`recovery: could not queue unfinished pull requests`)
   }
+  const rules = await checkRules(sql)
   const heads = redHeads(sql, now)
   const candidates = await sql<{ url: string }[]>`
     SELECT url FROM waiting WHERE kind IN ('gate-failed', 'no-green-check')
@@ -175,7 +178,10 @@ export async function recover(
       if (await otherIssueHolds(sql, github, canon, pr, item, view)) continue
       const comments = view.comments ?? []
       const failure = reviewFailure(comments)
-      const checks = view.statusCheckRollup ?? []
+      const checks = activeChecks(
+        { pr, checks: rules.get(projectOf(pr)) ?? NO_RULE },
+        view.statusCheckRollup ?? [],
+      )
       const red = redChecks(checks)
       if (
         failure?.startsWith(REVIEW_QUESTION) ||

@@ -2072,3 +2072,24 @@ Deno.test(`#2646 a push build is found by its commit, and a failed read is not a
   expect(await ci.hasPush(REPO, `a`)).toBe(true)
   expect(await ci.hasPush(REPO, `b`)).toBe(null)
 })
+
+Deno.test(`#2580 stale browser work cannot suppress a missing or failed ci repair`, async () => {
+  const commit = `a`.repeat(40)
+  const request = {
+    number: 2,
+    commit,
+    ref: `refs/pull/5/merge`,
+    event: `pull_request`,
+    status: `running`,
+    workflows: [{ name: `ci-browser`, state: `running` }],
+  }
+  const { ci } = host((url) => {
+    if (url.includes(`/lookup/`)) return Response.json({ id: 3 })
+    return Response.json(url.endsWith(`/2`) ? request : [request])
+  })
+  expect(await ci.activeFull(`spy4x/issuemill`, 5, commit)).toBe(false)
+  expect(await ci.activeFull(`spy4x/ringmaster`, 5, commit)).toBe(false)
+  expect(await ci.activeFull(`acme/seed`, 5, commit)).toBe(`running`)
+  request.workflows.push({ name: `ci`, state: `running` })
+  expect(await ci.activeFull(`spy4x/issuemill`, 5, commit)).toBe(`running`)
+})

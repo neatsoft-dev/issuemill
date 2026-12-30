@@ -861,3 +861,20 @@ Deno.test(`a line logged after the rows were taken is passed on, not recorded`, 
   expect(recorded.rows()).toEqual([])
   expect(lines).toHaveLength(1)
 })
+
+Deno.test(`#2580 the steps page ignores retired browser failures`, async () => {
+  const pr = candidate({
+    pr: `spy4x/issuemill#5`,
+    checks: { ...NO_RULE, required: [CI], merging: true },
+  })
+  const { rows } = await pass(pr, (gh) => {
+    gh.mainCommits.set(`spy4x/issuemill`, main(`SUCCESS`))
+    gh.mergeViews.set(
+      pr.pr,
+      view({
+        statusCheckRollup: [{ context: CI, state: `SUCCESS` }, red(`${CI}-browser`, 40)],
+      }),
+    )
+  })
+  expect(only(rows).facts.checks).toBe(Checks.Green)
+})

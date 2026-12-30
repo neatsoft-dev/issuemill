@@ -88,27 +88,20 @@ A run that needs both makes two passes: the dev server first, then the built SPA
 
 ## What CI runs
 
-A merge needs the pull-request check, so that check runs a smoke set, unless the pull request
-changes only files the browser steps skip (Markdown outside the product, engine server files and
-tests: [the list](woodpecker-ci-setup.md)). The whole suite runs nightly on `main` in two shards
-(`.woodpecker/e2e-nightly.yml`). Every other step below
-is in `.woodpecker/ci-browser.yml`, a workflow that runs beside `ci.yml` and reports
-`ci/woodpecker/pr/ci-browser`. Every step of the pipeline is in
-[the CI guide](woodpecker-ci-setup.md).
+The hourly release check requests a manual run on the pinned main commit.
+A PR never starts a browser workflow. Run the affected specs locally before pushing.
+See [the CI guide](woodpecker-ci-setup.md) for the workflows.
 
 | When                    | Step         | Specs                                                    |
 | ----------------------- | ------------ | -------------------------------------------------------- |
-| Pull request            | `e2e-smoke`  | The smoke set below and the changed specs                |
+| Manual or hourly        | `e2e-full`   | Both shards of the app suite                             |
 | A tag                   | `e2e-smoke`  | The smoke set below (`deno task e2e:local --smoke`)      |
 | The `nightly` schedule  | `e2e-full`   | Every `e2e/*.e2e.ts` (`deno task e2e:local --shard=…`)   |
 | All three               | `browser`    | The website's `e2e/mpa/*.mpa.ts`                         |
 | All three               | `browser`    | `e2e/spa/*.spa.ts`, on the SPA behind nginx              |
 | All three, see below    | `lighthouse` | The website's Lighthouse budget (`deno task lighthouse`) |
 
-A push to `main` runs none of these: its pull request already did. A pull request runs
-`lighthouse` only when it changes a file the website is built from; the nightly run and a tag
-run it whatever changed, unless `browser` failed. The file list and the nightly run are in
-[the CI guide](woodpecker-ci-setup.md).
+Manual runs measure the quick Lighthouse pages. Tags and nightly runs measure all pages.
 
 The smoke set is `SMOKE_SPECS` in
 [`infra/scripts/e2e-local-plan.ts`](../infra/scripts/e2e-local-plan.ts):
@@ -124,12 +117,8 @@ The smoke set is `SMOKE_SPECS` in
 | `e2e/engine-run-stop.e2e.ts`    | A run asked to wrap up, then stopped                            |
 | `e2e/project.e2e.ts`            | A project's lead limit changed, and all its runs stopped        |
 
-A spec outside the smoke set runs on a pull request only when the pull request changes the spec
-file. A change to the screen it tests is checked only in the nightly run on `main`, so a red
-`e2e-full` there means a merge since the last green night broke one. It turns the README's badge
-red until the next push to `main` and sends
-[a notice](woodpecker-ci-setup.md#the-notice-of-a-red-night). The engine holds merges while the
-latest completed run on `main` is red.
+The hourly and nightly suites cover specs outside the smoke set. The engine
+[tracks red checks on main](queue-main.md#a-red-main-of-a-live-project).
 
 Both steps stop early: `e2e-smoke` after three failed tests, the whole suite after ten in a
 pass. A red step may list only some failures, so run the specs on your machine for the rest.
@@ -146,8 +135,7 @@ pass. A red step may list only some failures, so run the specs on your machine f
    the only one, 1500 s by default, which ten runs of a long spec such as `e2e/notes.e2e.ts`
    outgrow on a busy machine.
 
-2. Add it to `SMOKE_SPECS` only when every run passed. A spec that fails once blocks every pull
-   request.
+2. Add it to `SMOKE_SPECS` only when every run passed. A spec that fails once can hold a deployment.
 3. Name it in the table above, in "The smoke set" of [Every task](development.md#the-smoke-set) and
    in [the CI guide](woodpecker-ci-setup.md). `tests/ci-browser-tests.test.ts` reads the last two
    and fails until both name it.

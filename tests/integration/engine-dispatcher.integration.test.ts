@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import { FakeTime } from "@std/testing/time"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { limitHold, Provider, RunMode } from "@domain/engine"
+import { limitHold, Provider, REPO, RunMode } from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import {
   accountHeld,
@@ -113,6 +113,8 @@ import {
   otherGroup,
 } from "./engine-groups.ts"
 import { readGroupHolds } from "@server/engine-settings/+lib.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 
 /**
  * The dispatcher (docs/queue-dispatch.md, "When a pass runs") on a real Postgres with the mirror's
@@ -7261,4 +7263,39 @@ Deno.test(`a failed run with no answer takes its attempt`, async () => {
     expect(calls).toEqual([id])
     expect(await settledOf(sql)).toMatchObject({ reason: `failed: no answer`, attempts: 1 })
   })
+})
+
+Deno.test(`#2580 recovery repairs only the active check on existing Issuemill heads`, async () => {
+  const [owner, name] = REPO.split(`/`)
+  setInstall({ ...TEST_INSTALL, owner })
+  try {
+    await withSchema(async (sql) => {
+      await project(sql, REPO, 1)
+      const ci = `ci/woodpecker/pr/ci`
+      await sql`INSERT INTO queue_projects (project, shadow, merge_on_green, required_checks, updated_at)
+        VALUES (${name}, FALSE, TRUE, ARRAY[${ci}]::text[], ${NOW})`
+      for (const n of [8, 9]) {
+        await sql`INSERT INTO waiting (project, kind, title, url, reason, author, since)
+          VALUES (${name}, 'no-green-check', 'PR', ${`https://github.com/${REPO}/pull/${n}`},
+            'No green check', ${owner}, ${NOW})`
+      }
+      const starts = await sweepClaimPr(sql, NOW, {}, undefined, {}, {
+        setup(fake) {
+          for (const n of [8, 9]) {
+            fake.mergeViews.set(`${REPO}#${n}`, {
+              ...fake.mergeViews.get(GATE_PR) as object,
+              author: { login: owner },
+              statusCheckRollup: [
+                { context: ci, state: n === 8 ? `SUCCESS` : `FAILURE` },
+                { context: `${ci}-browser`, state: n === 8 ? `FAILURE` : `PENDING` },
+              ],
+            })
+          }
+        },
+      })
+      expect(starts.map((input) => input.issue)).toEqual([`${REPO}#9`])
+    })
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
 })

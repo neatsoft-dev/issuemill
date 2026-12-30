@@ -89,7 +89,8 @@ happens to that PR.
 The batch can also hold green heads blocked by main and red heads whose failed steps all
 failed on main. The pass reads main’s failed steps once per deciding commit.
 
-A failed wip check on the head blocks the merge.
+For [Issuemill's single required check](queue-checks.md#required-checks), the full
+`ci` result supersedes draft and ready jobs. Elsewhere a failed wip check blocks the merge.
 It may be the only run that compared migration names with main. With a full CI status present
 (`ci/woodpecker/pr/ci`, `ci-browser`, or a single `ci/woodpecker/pr/woodpecker`), the
 dispatcher ignores a wip error only when Woodpecker confirms a canceled wip run on this head

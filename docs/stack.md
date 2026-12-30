@@ -568,13 +568,13 @@ vertical, through per-service resource limits.
 
 CI is Woodpecker: `.woodpecker/ci.yml` on every pull request (`.woodpecker/wip.yml` runs
 `secrets` and, except on an empty claim, `check` while its title starts with `[WIP]`),
-push to `main`, version tag and nightly cron run on
-`main`, and the browser steps in `.woodpecker/ci-browser.yml`, at the same time, on all of them
-but a push to `main`. In the browser workflow, `browser` and `e2e-smoke` run together.
-Lighthouse measures alone in the next stage. The nightly run's whole browser suite, `e2e-full`, is
+push to `main`, hourly candidate, tag and nightly run. The browser workflow runs hourly,
+on tags and nightly. Tags run smoke alongside `browser`. Lighthouse measures alone in the next
+stage. Hourly and nightly runs include the whole browser suite, `e2e-full`, in
 `.woodpecker/e2e-nightly.yml`, in two shards after that workflow. See
 [woodpecker-ci-setup.md](woodpecker-ci-setup.md). A `v*` tag also publishes the images
-(`.woodpecker/release.yml`). Deploys are not wired up (`.woodpecker/deploy.yml.example`).
+(`.woodpecker/release.yml`). The [updater](homelab-engine-jobs.md#the-engine-update) deploys
+Issuemill.
 
 ## Conventions worth keeping
 

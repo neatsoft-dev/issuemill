@@ -1349,6 +1349,8 @@ Deno.test(`#2572 a ready edit starts full CI from the WIP push only once, even a
   for (const status of [`success`, `pending`, `running`]) {
     expect(await run({ workflows: [{ name: `ci` }, { name: `ci-browser` }], status })).toEqual([])
   }
+  expect(await run({}, { statusCheckRollup: [{ context: `ci/woodpecker/pr/ci-browser` }] }))
+    .toEqual([`${root}/30`])
   expect(await run({ author: `other` })).toEqual([])
   expect(await run({ refspec: `now/change:other` })).toEqual([])
   for (

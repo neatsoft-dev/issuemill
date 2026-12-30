@@ -106,7 +106,8 @@ Both commands compare the two remote main branches, leaving local edits alone.
   Deno rebuilds it from the manifests. No project task from the incoming tree runs with the token.
 - A clean change updates `.seed/commit` on `automation/seed-sync`. The product's pull request
   runs its checks. The sync waits up to 45 minutes for the `browser` workflow or, without
-  that file, both `ci` and `ci-browser` from one Woodpecker pull request pipeline. Once
+  that file, the Woodpecker PR checks. Issuemill needs `ci` alone. Other products need both
+  `ci` and `ci-browser` from one pipeline. Once
   GitHub also reports a clean merge status, it squash merges that exact head. A red or slow
   run leaves the pull request open. The next run reuses the branch and pull request.
 - Conflicts or migration changes stop the sync before a push. It lists the paths and commit
@@ -227,5 +228,6 @@ It never ships a local version to move later.
 
 ## Next
 
-- [Start a product: what belongs to Seed's own website](https://github.com/spy4x/seed/blob/main/docs/start-a-product.md)
+- [Start a product: what belongs to Seed's own
+  website](https://github.com/spy4x/seed/blob/main/docs/start-a-product.md)
 - [Deploy](deploy.md)

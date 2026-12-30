@@ -13,6 +13,7 @@ import { gateOutdated, gatePassedHead, requiresMergeCommit } from "./gate-sweep.
 import { failureCategory } from "./failure.ts"
 import { checkState, type GitHub, type MainCommit, type MergeView, RED } from "./github.ts"
 import {
+  activeChecks,
   checksHold,
   currentChecks,
   deciding,
@@ -103,11 +104,12 @@ function seenOf(pull: MergeView | Snapshot) {
  */
 function checksOf(
   { rollup: all, head }: ReturnType<typeof seenOf>,
-  { checks: rule }: MergeCandidate,
+  pr: MergeCandidate,
   runs: ReadonlyMap<string, Pipeline>,
 ): Checks | null {
   if (!all) return null
-  const current = currentChecks(all)
+  const rule = pr.checks
+  const current = currentChecks(activeChecks(pr, all))
   if (!current.some((check) => !isWip(check))) {
     if (current.length) return Checks.OnlyWip
     if (rule.required.length) return Checks.None
