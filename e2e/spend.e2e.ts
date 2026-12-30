@@ -226,13 +226,14 @@ test.describe("Spend", () => {
       await page.setViewportSize({ width: 375, height: 2400 })
       await gotoApp(page, `/spend`, figures)
       await expect(page.getByRole("button", { name: "All my groups" })).toBeVisible()
-      const stepper = page.getByRole("group", { name: "Month" })
+      const stepper = page.getByRole("group", { name: "Month", exact: true })
       const previousMonth = stepper.getByRole("button", { name: "Previous month" })
       await expect(previousMonth).toBeVisible()
       await expect(stepper.locator("[aria-live=polite]")).toBeVisible()
       // Read both boxes together so a shift of the whole stepper cannot change their alignment.
-      const { arrow, nameMiddle, nameHeight } = await previousMonth.evaluate((button) => {
-        const label = button.closest("[role=group]")!.querySelector("[aria-live=polite]")!
+      const { arrow, nameMiddle, nameHeight } = await stepper.evaluate((group) => {
+        const button = group.querySelector(`button[aria-label="Previous month"]`)!
+        const label = group.querySelector("[aria-live=polite]")!
         const arrow = button.getBoundingClientRect()
         const month = label.getBoundingClientRect()
         return {
