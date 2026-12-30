@@ -399,6 +399,45 @@ function playwrightFailed(lines: readonly string[]): { spec: string; title: stri
   return [...tests.values()]
 }
 
+/** A summary line's count of tests that failed and then passed a retry. */
+const FLAKY_COUNT = /^(\d{1,6}) flaky$/
+/** The rule Playwright fills a header line with; the lookbehind keeps the search linear. */
+const TRAILING_RULE = /(?<!─)─+$/
+
+/**
+ * The tests under every Playwright `N flaky` summary of the whole log, each once as
+ * `<spec file> › <title>`. `complete` is false when a summary lists fewer readable tests than its N.
+ */
+export function recoveredTests(
+  lines: readonly string[],
+): { tests: string[]; complete: boolean } {
+  const tests = new Set<string>()
+  let unread = 0
+  let complete = true
+  for (const raw of lines) {
+    const line = cleanLine(raw)
+    const text = line.replace(LINE_PREFIX, ``)
+    const count = FLAKY_COUNT.exec(text)?.[1]
+    if (count) {
+      if (unread) complete = false
+      unread = Number(count)
+    } else if (unread && text) {
+      const test = PLAYWRIGHT_TEST.exec(line)?.[1] ?? ``
+      const title = test.search(TEST_LOCATION) < 0
+        ? ``
+        : playwrightTitle(line)?.replace(TRAILING_RULE, ``).trim()
+      if (title) {
+        tests.add(`${playwrightSpec(test)} › ${title}`)
+        unread--
+      } else {
+        complete = false
+        unread = 0
+      }
+    }
+  }
+  return { tests: [...tests], complete: complete && !unread }
+}
+
 /**
  * The sections of Playwright's list of failures, each up to the next header or an `N failed`
  * summary ({@link playwrightSpec} names each one's spec file).

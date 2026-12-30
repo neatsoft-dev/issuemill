@@ -49,6 +49,7 @@ import {
   type MainCommit,
   PipelineRepo,
   quote,
+  recoveredTests,
   RED,
   RUNNING,
   tokenOf,
@@ -431,7 +432,7 @@ export interface UpdateDeps {
   fs: Pick<FileSystemPort, `exists` | `readText` | `writeText` | `rename` | `remove` | `mkdirp`>
   /** Runs `argv` in `cwd`, by default the clone, and kills it after `ms`. */
   run(argv: string[], ms: number, cwd?: string): Promise<RunCommandResult>
-  issues: Pick<GitHub, `openIssueByTitle` | `commentIssue` | `createIssue`>
+  issues: Pick<GitHub, `openIssueByTitle` | `commentIssue` | `createIssue` | `viewIssue`>
   releaseTarget: typeof releaseTarget
   ci: ConditionHost
   github: Pick<GitHub, `mainCommits`>
@@ -860,6 +861,89 @@ const REQUIRED = {
   "e2e-nightly": [`e2e-full`],
 }
 const TITLE = `Repair Issuemill's hourly main suite`
+/** A recovered test blocks nothing, so it has its own issue, apart from the red suite's. */
+const FLAKY_TITLE = `Repair flaky tests in Issuemill's hourly suite`
+/** The step of each workflow that runs Playwright. */
+const PLAYWRIGHT_STEPS: Record<string, string> = {
+  "ci-browser": `browser`,
+  "e2e-nightly": `e2e-full`,
+}
+/** The most test names one report lists. */
+const MAX_NAMES = 40
+
+/** Test names from a CI log as a list: bounded, and unable to mention anyone or open markup. */
+const nameList = (names: readonly string[]) =>
+  [...new Set(names)].slice(0, MAX_NAMES).map((name) =>
+    `- ${quote(name, 180).replaceAll(`@`, `＠`).replaceAll(`<`, `&lt;`)}`
+  ).join(`\n`)
+
+/**
+ * Record the tests a retry turned green, once per pipeline, whether the suite passed or not. The
+ * status alone still decides what deploys. A log that cannot be read is only logged.
+ */
+async function reportRecovered(deps: UpdateDeps, id: number, run: typeof Suite.infer) {
+  const ci = hostCiPipelines(deps.ci)
+  const found = new Set<string>()
+  let complete = true
+  for (const flow of run.workflows ?? []) {
+    for (const step of flow.children ?? []) {
+      if (PLAYWRIGHT_STEPS[flow.name] !== step.name) continue
+      const log = step.id &&
+        await ci.stepLog({ id: String(id), number: String(run.number) }, step.id)
+      if (!log) {
+        deps.log(
+          `no log for ${flow.name} ${step.name} of pipeline ${run.number}: recovered tests unread`,
+        )
+        continue
+      }
+      const read = recoveredTests(log)
+      for (const test of read.tests) found.add(test)
+      complete &&= read.complete
+    }
+  }
+  if (!found.size && complete) return
+  const marker = `<!-- recovered-tests ${run.number} -->`
+  const left = found.size - MAX_NAMES
+  const notes = [
+    left > 0 ? `${left} more names left out.` : ``,
+    complete ? `` : `Some names could not be read. Check pipeline ${run.number}.`,
+  ].filter(Boolean)
+  const body = `<!-- agent -->
+${marker}
+## In short
+
+Hourly pipeline ${run.number} on ${run.commit} had tests that failed, then passed on a retry.
+
+## Why it matters
+
+A retry hides an unreliable test behind a green result.
+
+## What I suggest
+
+Find why each test below failed the first time and repair it.
+
+## Done when
+
+- [ ] Each listed test passes on its first try in the hourly suite.
+
+<details><summary>Evidence</summary>
+
+${[nameList([...found]), ...notes].filter(Boolean).join(`\n\n`)}
+
+</details>`
+  const owner = REPO.split(`/`)[0]
+  const ref = await deps.issues.openIssueByTitle(REPO, FLAKY_TITLE, owner)
+  if (!ref) {
+    await deps.issues.createIssue(REPO, FLAKY_TITLE, body, [`bug`, `p1-tooling`])
+    return
+  }
+  // A pass that stopped after posting polls the same pipeline again. An outsider's comment does
+  // not count, so it cannot keep a pipeline off the issue.
+  const issue = await deps.issues.viewIssue(ref)
+  const ours = issue.comments.filter(({ author }) => author?.login === owner)
+  if ([issue, ...ours].some((post) => post.body.includes(marker))) return
+  await deps.issues.commentIssue(ref, body)
+}
 
 /** Publish only bounded test names and the exact comparison, never logs or commit messages. */
 async function reportSuite(
@@ -881,9 +965,7 @@ async function reportSuite(
   }
   const from = green ?? (await deps.readState()).deployed
   const changes = from ? `compare/${from}...${run.commit}` : `commits/${run.commit}`
-  const names = [...new Set(failed)].slice(0, 40).map((name) =>
-    `- ${quote(name, 180).replaceAll(`@`, `＠`).replaceAll(`<`, `&lt;`)}`
-  )
+  const names = nameList(failed)
   const body = `<!-- agent -->
 ## In short
 
@@ -903,7 +985,7 @@ Check the [commits since the last green run](https://github.com/${REPO}/${change
 
 <details><summary>Evidence</summary>
 
-${names.join(`\n`) || `No test names available. Check pipeline ${run.number}.`}
+${names || `No test names available. Check pipeline ${run.number}.`}
 
 </details>`
   const ref = await deps.issues.openIssueByTitle(REPO, TITLE, REPO.split(`/`)[0])
@@ -959,6 +1041,7 @@ async function finishSuite(
           )
         )
     })
+    await reportRecovered(deps, id, read)
     gate.waiting = passed ? run.commit : null
     const children = read.workflows?.find(({ name }) => name === `ci`)?.children
     gate.waitingImages = passed && IMAGES.every((name) => {

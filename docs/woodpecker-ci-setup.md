@@ -265,11 +265,11 @@ as `@daily`, with no seconds field, in the cron's time zone, UTC unless set.
 then deploys the newest verified commit. Its Woodpecker account needs
 permission to request manual pipelines. A hotfix uses the same checks immediately.
 The manual pipeline includes integration, runtime checks, all four deployed image builds,
-MPA, SPA, quick Lighthouse and both end-to-end shards. The updater reports failures
-separately from merge checks. If the push ends in `ERROR` with `Pipeline was canceled`,
-the updater can still deploy that SHA when the suite proves all four image builds passed
-and every other check succeeded. It checks the exact SHA again before deployment, even
-after the commit leaves the 20 most recent main commits.
+MPA, SPA, quick Lighthouse and both end-to-end shards. The updater reports failures, and tests
+that passed only on a retry, separately from merge checks. If the push ends in `ERROR` with
+`Pipeline was canceled`, the updater can still deploy that SHA when the suite proves all four
+image builds passed and every other check succeeded. It checks the exact SHA again before
+deployment, even after the commit leaves the 20 most recent main commits.
 
 If the database still lacks a migration, see
 [After a merge that adds a migration](homelab.md#after-a-merge-that-adds-a-migration).
