@@ -2426,6 +2426,9 @@ export default {
   },
   "Chat.openRun": "打开运行",
   "Chat.history": "历史",
+  "Chat.historyLimit": {
+    "other": "仅显示最近的 {count} 个对话。",
+  },
   "Chat.close": "关闭",
   "Chat.context": "回答可读取的内容",
   "Chat.contextNone": "无",

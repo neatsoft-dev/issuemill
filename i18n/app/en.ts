@@ -2716,6 +2716,10 @@ export default {
   },
   "Chat.openRun": "Open run",
   "Chat.history": "History",
+  "Chat.historyLimit": {
+    "one": "Only the most recent chat is shown.",
+    "other": "Only the {count} most recent chats are shown.",
+  },
   "Chat.close": "Close",
   "Chat.context": "What the answer can read",
   "Chat.contextNone": "None",

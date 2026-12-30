@@ -2915,6 +2915,11 @@ export default {
   },
   "Chat.openRun": "Abrir a execução",
   "Chat.history": "Histórico",
+  "Chat.historyLimit": {
+    "one": "Apenas {count} chat é exibido, o mais recente.",
+    "many": "Apenas os {count} de chats mais recentes são exibidos.",
+    "other": "Apenas os {count} chats mais recentes são exibidos.",
+  },
   "Chat.close": "Fechar",
   "Chat.context": "O que a resposta pode ler",
   "Chat.contextNone": "Nada",

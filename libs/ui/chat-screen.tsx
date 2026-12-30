@@ -99,6 +99,7 @@ export interface ChatAskProps extends DictationProps {
 export interface ChatHistoryProps {
   /** The chats, newest first; `null` until they load. */
   chats: ChatListRow[] | null
+  hasMore?: boolean
   listReadAt: string | null
   /** Why the chats (or the open chat) could not be read, or `null`. */
   error: string | null
@@ -301,14 +302,21 @@ function History(
           </Card>
         )
         : (
-          <ul
-            class="divide-y divide-subtle rounded-lg border border-subtle bg-surface"
-            data-e2e="chat-list"
-          >
-            {chats.map((row) => (
-              <ChatRow key={row.id} row={row} href={props.chatHref(row.id)} navigate={navigate} />
-            ))}
-          </ul>
+          <>
+            <ul
+              class="divide-y divide-subtle rounded-lg border border-subtle bg-surface"
+              data-e2e="chat-list"
+            >
+              {chats.map((row) => (
+                <ChatRow key={row.id} row={row} href={props.chatHref(row.id)} navigate={navigate} />
+              ))}
+            </ul>
+            {props.hasMore && (
+              <p class="mt-2 text-sm text-muted">
+                {t.t(`Chat.historyLimit`, { count: chats.length })}
+              </p>
+            )}
+          </>
         )}
     </Modal>
   )

@@ -414,6 +414,7 @@ Chat.failedNoReason	b6f06ed0bde1b976
 Chat.followUp	b18ef6ee668b0d1e
 Chat.hint	dce6c023dd7fde2c
 Chat.history	0e76960093379060
+Chat.historyLimit	3b2d8e5454f329e1
 Chat.imageAttached	0e0c8f0dde704108
 Chat.imageBroken	3db43d11575fbd9e
 Chat.imageGone	fb47c48acadcd269

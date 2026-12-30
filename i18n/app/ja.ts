@@ -2655,6 +2655,9 @@ export default {
   },
   "Chat.openRun": "実行を開く",
   "Chat.history": "履歴",
+  "Chat.historyLimit": {
+    "other": "最新のチャット{count}件のみを表示しています。",
+  },
   "Chat.close": "閉じる",
   "Chat.context": "回答が読めるデータ",
   "Chat.contextNone": "なし",

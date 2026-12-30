@@ -3044,6 +3044,12 @@ export default {
   },
   "Chat.openRun": "Открыть запуск",
   "Chat.history": "История",
+  "Chat.historyLimit": {
+    "one": "Показан только {count} последний чат.",
+    "few": "Показаны только {count} последних чата.",
+    "many": "Показаны только {count} последних чатов.",
+    "other": "Показано только {count} последнего чата.",
+  },
   "Chat.close": "Закрыть",
   "Chat.context": "Что может читать ответ",
   "Chat.contextNone": "Ничего",

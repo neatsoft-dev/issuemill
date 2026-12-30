@@ -63,6 +63,7 @@ export function NewChatView() {
         ? null
         : { href: runPath(run), title: read?.id === run ? (read.title ?? read.name) : null }}
       chats={engineChatStore.list.value?.chats ?? null}
+      hasMore={engineChatStore.list.value?.hasMore}
       listReadAt={engineChatStore.listReadAt.value}
       error={engineChatStore.error.value}
       onRetry={() => void engineChatStore.refresh()}
@@ -105,6 +106,7 @@ export function ChatView({ id }: { id: string }) {
       onRetry={() => void engineChatStore.refresh()}
       chatsHref={CHAT_PATH}
       chats={engineChatStore.list.value?.chats ?? null}
+      hasMore={engineChatStore.list.value?.hasMore}
       listReadAt={engineChatStore.listReadAt.value}
       chatHref={chatPath}
       onHistory={() => void engineChatStore.readHistory()}
