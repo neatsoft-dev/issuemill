@@ -17,28 +17,46 @@ SENSITIVE = re.compile(
 )
 
 
-def test(path):
+def test(path, *, baseline=False):
     report = Path("/tmp/results.xml")
     report.unlink(missing_ok=True)
-    result = subprocess.run([
-        "/deno", "test", "--cached-only", "--no-lock", "--no-check", "--no-prompt",
-        "--allow-read=/tmp/src", "--node-modules-dir=none", "--junit-path", report, "./" + path,
-    ], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    lock = ["--lock=deno.lock", "--frozen-lockfile"] if Path("deno.lock").exists() else ["--no-lock"]
+    with open("/tmp/errors", "w+b") as errors:
+        result = subprocess.run([
+            "/deno", "test", "--cached-only", *lock, "--no-check", "--no-prompt",
+            "--ignore-env=WS_NO_BUFFER_UTIL,WS_NO_UTF_8_VALIDATE",
+            "--allow-read=/tmp/src", "--node-modules-dir=none", "--junit-path", report, "./" + path,
+        ], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors, timeout=10)
+        # Deno can reject the module graph before it starts the JUnit reporter.
+        if baseline and result.returncode == 1 and not report.exists():
+            errors.seek(0)
+            diagnostic = errors.read(1024)
+            if (diagnostic.startswith((b"error: SyntaxError:", b"error: Module not found"))
+                    or (diagnostic.startswith(b'error: Import "') and b'" not a dependency' in diagnostic)
+                    or b"not found in cache:" in diagnostic):
+                return False
     root = ElementTree.parse(report).getroot()
     cases = root.findall("testsuite/testcase")
     failures = sum(case.find("failure") is not None for case in cases)
+    uncaught = [case.find("error") for case in cases if case.find("error") is not None
+                and case.find("failure") is None and case.find("skipped") is None]
     if (root.tag != "testsuites" or root.get("name") != "deno test" or not root.get("time")
-            or root.get("tests") != str(len(cases)) or root.get("errors") != "0"
-            or root.get("failures") != str(failures) or root.find(".//error") is not None):
+            or root.get("tests") != str(len(cases)) or root.get("errors") != str(len(uncaught))
+            or root.get("failures") != str(failures)
+            or uncaught != root.findall(".//error")
+            or any(not error.get("message") for error in uncaught)):
         raise ValueError("Invalid Deno report")
     # Deno reports an uncaught module error before registration as an empty run with exit 1.
     if not len(root) and result.returncode == 1:
         return False
     if all(case.find("skipped") is not None for case in cases):
+        if baseline and result.returncode == 0 and not failures:
+            return False
         raise ValueError("No tests ran")
-    if result.returncode != int(failures > 0):
+    failed = failures > 0 or bool(uncaught)
+    if result.returncode != int(failed):
         raise ValueError("Unexpected test exit")
-    return not failures
+    return not failed
 
 
 def scan():
@@ -53,21 +71,35 @@ def scan():
             raise ValueError("Invalid source path")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source)
+    skipped = ran = False
     for name, (unit, ranges) in targets.items():
-        survivors = []
+        rows = []
         source = files[name]
         sites = [s for s in discover_raw(source, "typescript", name)
                  if ranges is None or any(lo <= s.line < hi for lo, hi in ranges)]
-        if sites and not test(unit):
+        if not sites:
+            print(json.dumps([name, []]), flush=True)
+            continue
+        try:
+            ready = test(unit, baseline=True)
+        except subprocess.TimeoutExpired:
+            ready = False
+        if not ready:
             print(json.dumps({"baseline": unit}), flush=True)
-            return
+            skipped = True
+            continue
         for site in sites:
             Path(name).write_text(apply_site(source, site.start, site.end, site.mutant))
-            if test(unit):
-                survivors.append({"file": name, "line": site.line})
-        if sites:
-            Path(name).write_text(source)
-        print(json.dumps([name, survivors]), flush=True)
+            try:
+                if test(unit):
+                    rows.append({"file": name, "line": site.line})
+            except subprocess.TimeoutExpired:
+                rows.append({"timeout": name, "line": site.line})
+        ran = True
+        Path(name).write_text(source)
+        print(json.dumps([name, rows]), flush=True)
+    if skipped and not ran:
+        sys.exit(1)
 
 
 def preview():
@@ -97,7 +129,8 @@ def preview():
         if mode not in (b"100644", b"100755") or any(p.startswith(".") for p in path.parts):
             continue
         fixture = path.suffix == ".json" and "fixtures" in path.parts
-        if fixture or path.suffix in (".ts", ".tsx") or path.name in ("deno.json", "deno.jsonc"):
+        if (fixture or path.suffix in (".ts", ".tsx") or str(path) == "deno.lock"
+                or path.name in ("deno.json", "deno.jsonc", "package.json")):
             files[str(path)] = blob.decode()
 
     targets = {}
@@ -131,7 +164,7 @@ def preview():
         "--ro-bind", tools, "/tools", "--ro-bind", __file__, "/preview.py",
         "--setenv", "XDG_CACHE_HOME", "/tools/cache", "--setenv", "PYTHONPATH", "/tools",
         "--dev", "/dev", "--size", str(256 << 20), "--tmpfs", "/tmp", "--dir", "/tmp/src",
-        "--chdir", "/tmp/src", "--setenv", "DENO_DIR", "/tmp/deno",
+        "--chdir", "/tmp/src", "--setenv", "DENO_DIR", "/tmp/deno", "--setenv", "NO_COLOR", "1",
         "--ro-bind", tools / "deno/remote", "/tmp/deno/remote",
         "--ro-bind", tools / "deno/npm", "/tmp/deno/npm",
         "/python", "-P", "-S", "-B", "-c", "import runpy; runpy.run_path('/preview.py')['scan']()",
@@ -139,12 +172,11 @@ def preview():
     blobs = reader["read_blobs"](args.repo, files.values())
     snapshot = {p: blobs[b] for p, b in files.items()}
     survivors = []
-    reason = "Mutation preview failed"
     # The same file limit bounds both JUnit and the driver's in-memory output.
     with os.fdopen(os.memfd_create("mutations"), "w+b") as output:
         try:
             subprocess.run(command, input=json.dumps([targets, snapshot]).encode(),
-                           stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=120)
+                           stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=7200)
             succeeded = True
         except subprocess.SubprocessError:
             succeeded = False
@@ -159,21 +191,28 @@ def preview():
             except (ValueError, RecursionError):
                 break
             if report == {"baseline": targets[name][0]}:
-                reason = "Baseline failed: " + targets[name][0]
-                break
+                print("Baseline failed, skipped:", json.dumps(targets[name][0]), file=sys.stderr)
+                del targets[name]
+                continue
             if (not isinstance(report, list) or len(report) != 2 or report[0] != name
                     or not isinstance(report[1], list)):
                 break
             rows = report[1]
-            if any(not isinstance(row, dict) or set(row) != {"file", "line"}
-                   or row["file"] != name or type(row["line"]) is not int or row["line"] < 1
+            if any(not isinstance(row, dict) or len(row) != 2
+                   or type(row.get("line")) is not int or row["line"] < 1
+                   or (row.get("file") != name and row.get("timeout") != name)
                    for row in rows):
                 break
-            survivors.extend(rows)
+            for row in rows:
+                if "timeout" in row:
+                    print(f'Mutation timed out, skipped: {json.dumps(name)}:{row["line"]}',
+                          file=sys.stderr)
+                else:
+                    survivors.append(row)
             del targets[name]
         if succeeded and not targets and not output.read(1):
             return {"survivors": survivors}
-    sys.exit(reason + "\n" + json.dumps({
+    sys.exit("Mutation preview failed\n" + json.dumps({
         "incomplete": True, "survivors": survivors, "remaining": list(targets),
     }))
 

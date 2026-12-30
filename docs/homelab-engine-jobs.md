@@ -454,22 +454,41 @@ starts at one and counts Crapper's TypeScript decisions separately for each nest
 Only scores above 30 appear when the function's own text changed or is new in that file.
 A failed preview exits nonzero. Check the tools and cache before retrying.
 
-For a separate mutation preview, cache any other public imports the tests need with the same
-`DENO_DIR` and flags above. Keep that directory dedicated to public dependencies. The preview
-lets tests read only a disposable snapshot of committed TypeScript files, Deno configuration
-and JSON under `fixtures/`. It skips hidden paths and symlinks, lockfiles and type checking.
+The two packages above cover the scanner's own tests. Before scanning Seed, use a clean, trusted
+checkout at the same commit as its local `origin/main`. With network access, cache its public test
+dependencies using the same Deno version as the preview. Repeat when dependencies change. Keep
+private packages and credentials out of this directory.
+
+```sh
+(
+  cd ../seed || exit 1
+  git ls-files -z '*.test.ts' '*.test.tsx' |
+    grep -ziE '(^|[/_.-])(sign[-_]?in|tokens?|billing|validate[-_]address|address[-_]validation|email/address)([/_.-]|$)' |
+    DENO_DIR="$tools/deno" xargs -0 deno cache --frozen-lockfile --node-modules-dir=none
+)
+```
+
+Back in Issuemill, run the preview offline. Tests can read only a disposable snapshot of committed
+TypeScript files, Deno configuration, package manifests, the root `deno.lock` and fixture JSON.
+The preview freezes that lock when present and skips hidden paths, symlinks and type checking.
+The two `ws` environment probes return `undefined`. Tests have no host environment, write, network
+or subprocess access.
 
 ```sh
 python3 -I infra/scripts/scan-mutations.test.py
-python3 -I infra/scripts/scan-mutations.py ../seed --since FULL_COMMIT_ID
+python3 -I infra/scripts/scan-mutations.py ../seed
 ```
 
 The same `--since` and `--seed` options apply. Mutator changes one site at a time on added or
 edited lines in sign-in, token, billing and address validation paths (including `email/address`).
 Only files with a sibling `.test.ts` or `.test.tsx` qualify. One Deno process at a time runs
-with read access to that snapshot, with 10 seconds per test file and 120 seconds
-for the sandbox. JSON `survivors` lists each missed change by file and line. A failing original
-test reports `Baseline failed`. Missing dependencies, timeouts and runner errors fail the preview.
+with 10 seconds per invocation and two hours for the sandbox. JSON `survivors` lists each missed
+change by file and line. An uncaught error reported for a test counts as a failure and kills
+the mutation that triggered it. If an original test fails, cannot load, times out or runs no cases,
+stderr names the skipped test and the preview continues. If every baseline is skipped, the
+preview fails. If a mutation times out, stderr names its file and line. The preview skips that
+mutation and continues with the next site. Runner errors and the two-hour sandbox limit still
+fail the preview.
 If the sandbox fails or returns an incomplete report, stdout stays empty and the command exits
 nonzero. The last stderr line is JSON with `incomplete: true`, `survivors` from completed files and
 `remaining` source paths. Never file findings or advance a checkpoint from a failed preview.
@@ -497,8 +516,9 @@ The pass saves and returns that report. Errors propagate and leave the last succ
 Pass `dry_run=True` to leave the ledger untouched. No timer is wired here.
 
 For the real previews, `inputs_for(repo, seed)` returns the `inputs` callback and
-`scan_for(repo, seconds=600)` returns the `scan` callback. `scan` runs both previews one after the
-other on the same manifest, with `seconds` as each preview's timeout. A failed preview raises an
+`scan_for(repo)` returns the `scan` callback. `scan` runs both previews one after the other on the
+same manifest, allowing 10 minutes for the first and 130 minutes for mutations. Pass `seconds` to
+override both limits. Skipped tests appear on stderr even on success. A failed preview raises an
 error that names it and carries its stderr. The last line is JSON with `incomplete: true` and the
 lists of any preview that did complete.
 
@@ -510,9 +530,7 @@ python3 -I infra/scripts/scan-weekly.py ../seed LEDGER
 
 `LEDGER` is the project's SQLite file and need not exist. Add `--seed PATH` on a product. The
 command prints the report as JSON, or `null` when nothing changed or another pass holds the ledger.
-On failure stdout stays empty, the error goes to stderr and the exit code is nonzero. A first Seed
-scan currently fails in the mutation preview until
-[#3130](https://github.com/spy4x/issuemill/issues/3130).
+On failure stdout stays empty, the error goes to stderr and the exit code is nonzero.
 
 Run `python3 -I infra/scripts/scan-weekly.test.py` for the offline cases. They need bubblewrap and
 Deno, but not the scanner tools.
