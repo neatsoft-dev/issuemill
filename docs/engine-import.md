@@ -11,7 +11,8 @@ through PgBouncer, read access to `~/.claude/projects`, and `gh` signed in to Gi
 
 ## What it does
 
-One pass, every 10 minutes from a systemd timer ([homelab-engine-data.md](homelab-engine-data.md#the-transcript-import)):
+One pass, every 10 minutes from a systemd timer
+([homelab-engine-data.md](homelab-engine-data.md#the-transcript-import)):
 
 1. Takes a session-level advisory lock, so two passes run one after the other.
 2. Reads `import_since` from `engine_meta`, or stores the current time there when it is missing.
@@ -73,12 +74,29 @@ transcript is gone. A subagent's lines carry their main session's id and still b
 subagent. A `pr-link` row is keyed by its session too, so a copied link adds a row for the fork, as
 the old engine did.
 
-Values go through the mirror's column types ([engine-mirror-views.md](engine-mirror-views.md#type-mapping)),
+Values go through the mirror's column types
+([engine-mirror-views.md](engine-mirror-views.md#type-mapping)),
 and text is stored as SQLite would read it back: cut at its first NUL, with half a surrogate pair
 replaced by U+FFFD. So an imported row equals the row the old engine stored. `cost_micros` comes
 from the one price table, `libs/server/engine-runs/cost.ts`; a model it does not list leaves the
 cost empty. `duration_ms` is computed with the migration's `engine_julianday` and `engine_round`,
 which give SQLite's result to the millisecond.
+
+## Message expiry
+
+No job expires messages yet. The future 90-day cleanup chooses eligible run IDs and calls
+`expireMessages` first in its READ COMMITTED transaction. It takes the import lock until commit.
+A pass already running finishes first. A rollback restores the messages and removes the markers.
+
+`engine_expired_transcripts` records each supplied ID once, even before its first import.
+Expiry removes the root and subagent messages whose owning session has that `transcript_session`.
+`engine_expired_messages` keeps only the message UUID, session ID and time. Both stall reports
+read live and expired times through `engine_message_times`.
+
+An import skips messages from an expired transcript, lines naming one as their source and any
+previously removed UUID, even in a copy without a source ID. A fork that already owned a copy
+because the original was missing keeps it until the fork expires. Calls, costs, tools, links,
+session metadata and file offsets still follow the usual import rules.
 
 ## Untrusted input
 
@@ -126,8 +144,8 @@ as the old engine did (`libs/server/engine-import/pr-stats.ts`):
 - A `gh` failure, a call that takes over 30 seconds, output that is not the JSON above (a missing
   `title` or `mergeCommit` included), or a value the column refuses (a merge time that is no ISO
   8601 UTC time, a size above 2,147,483,647) only moves the PR's `checked_at`, and it keeps the
-  values it had. So the PR is tried again an hour later. An empty `mergedAt` is stored as no merge time; a `mergeCommit` of `null` keeps
-  the stored one.
+  values it had. So the PR is tried again an hour later. An empty `mergedAt` is stored as no merge
+  time; a `mergeCommit` of `null` keeps the stored one.
 - A row counts as changed, and so wakes the dashboard, only when its state, merge time, size, title
   or merge commit changed. A PR read again with the same answer only moves `checked_at`.
 
@@ -222,6 +240,7 @@ only the other fields of its final rows can match.
 
 ## Next
 
-- [Fill the engine's data on the host](homelab-engine-data.md#the-transcript-import): install and check the timer.
+- [Fill the engine's data on the host](homelab-engine-data.md#the-transcript-import): install and
+  check the timer.
 - [Mirror the old engine's data](engine-mirror.md): the tables the old engine still owns.
 - [The operator's dashboard](engine-overview.md): what the imported data shows.

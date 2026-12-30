@@ -231,7 +231,8 @@ updates the demo in the same PR:
   with their saved progress. The demo runs no checks and seeds none.
 - **The engine tables** (`engine_*`, the transcript tables `engine_sessions` to
   `engine_session_prs` included, [engine-mirror.md](engine-mirror.md)) are wiped like the rest and
-  seeded with nothing: only the host's mirror fills them, and a demo server runs none. The
+  seeded with nothing. This includes the [message expiry markers](engine-import.md#message-expiry).
+  The demo runs neither the mirror nor the transcript import. The
   dashboard views (`v_*`) read those tables, so they show no rows on a demo server and need no
   change.
 - **Added projects and checkouts** (`projects_added`, `engine_checkouts`,
