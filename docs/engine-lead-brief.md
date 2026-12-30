@@ -154,9 +154,11 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   costs a run and ends `failed`.
 - **A merged PR that references the issue.** A fix PR without a `Closes #n` line leaves its issue
   open.
-- **Neighbours and the second neighbour check.** The PR that collides is often opened after the
-  brief, and two fixes of one thing cost two gates and a conflict. A PR that fixes the same thing
-  often has no `Closes` line, and a second implementer on a fixed bug buys nothing.
+- **Neighbours.** Two leads can both check before either claim appears. Once a claim is visible,
+  the pulls API can show a competing claim before search indexes it or any files change. The
+  lower PR number gives both leads the same winner. Similar branch names alone prove nothing.
+  A fix can also arrive during implementation or omit a `Closes` line, so check again before
+  review and before parking on CI.
 - **Facts checked, measured scope, tests to run, tables of states and live-tick cases.** A wrong
   fact, a guessed scope, a test the brief did not name or a state it left out returns from review
   or CI as a full extra round. Unit tests alone miss the e2e, integration and smoke tests a change

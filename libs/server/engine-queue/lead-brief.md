@@ -51,14 +51,15 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
 
 ### In the brief before an implementer starts
 
-- **Neighbours.** Name each open PR that changes a file this issue will change
-  (`gh pr list -R <owner>/<repo> --author {{owner}} --json number,headRefName,files`), so the implementer keeps
-  its edits there small and merges `origin/main` once that PR lands. A PR whose comments carry a
-  `gate-passed` marker lands first. A new migration takes a number neither `main` nor an open PR
-  uses. Search PRs by issue number and failing test's or symptom's name
-  (`gh pr list -R <owner>/<repo> --author {{owner}} --state all --search "<name>"`). A PR other than your claim
-  already fixes the issue → start no implementer: end `waiting` with it in `waits_on`, or, when it
-  merged, close the issue with a comment linking it; end `done`.
+- **Neighbours.** Name open {{owner}} PRs sharing files. Minimize overlap, merge `origin/main`
+  as each lands and let `gate-passed` PRs land first. Avoid migration numbers on main or open PRs.
+  Before claiming, search all {{owner}} PRs by issue and failing test or symptom. Another fix →
+  no implementer. Merged → link it in a comment, close issue, end `done`. Open → end `waiting`
+  with that PR in `waits_on`.
+- Once your claim is visible, immediately recheck open {{owner}} PRs before implementation
+  (all pulls API pages, even empty claims) by issue, symptom and branch. Confirmed duplicates →
+  lowest number proceeds. If later, close only yours, comment linking the first and end
+  `waiting` with that PR in `waits_on`.
 - **Facts checked.** Run the done-when once, read-only, against the real thing (reproduce the bug
   end to end, call the API, rehearse a command). The block has a line per fact: fact, command,
   output. Mark an unverified fact `unchecked`: the implementer checks it before using it,
