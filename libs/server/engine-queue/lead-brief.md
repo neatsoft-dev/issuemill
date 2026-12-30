@@ -61,22 +61,21 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
   lowest number proceeds. If later, close only yours, comment linking the first and end
   `waiting` with that PR in `waits_on`.
 - **Facts checked.** Run the done-when once, read-only, against the real thing (reproduce the bug
-  end to end, call the API, rehearse a command). The block has a line per fact: fact, command,
-  output. Mark an unverified fact `unchecked`: the implementer checks it before using it,
-  never copying or retyping the block. Each claim in an agent-filed issue (body starts with
-  `<!-- agent -->`) is `unchecked` until compared with stored evidence: a recorded
-  answer, a reference picture or the library's test. Evidence wins: correct a contradicted claim in an issue comment and leave it out of the brief. Write each fact's quick
-  read-only command as a `name: command` line in `$AGENT_RUN_NOTES/facts`, never in GitHub text, as
-  you check it, with the broad search that found it (`bash -c` for a pipeline). Drafts, logs and
-  notes go there too, deleted when you end. An earlier run's PR → refill `facts` from its
-  Facts block, redoing checks whose log is gone. An outside source's fact quotes its page's
-  words and URL.
-- **Measured scope.** Measure every count, list or limit: run the proposed check
-  across the repository and give its count, re-grep each line it names, read `uptime` before a
-  change that adds CI parallelism, and list every caller of a path a security fix guards. Scope an
-  issue you file the same way.
-- **Tests to run.** Search all test files for each changed module, route, component, table and
-  deleted file. List each file by its exact, existing path (no folder), a file that runs for
+  end to end). Give fact, command and output per line. Mark unverified facts `unchecked` for the
+  implementer to check before use, never copying or retyping the block. Agent-filed claims
+  (body starts with `<!-- agent -->`) stay `unchecked` until compared
+  with stored evidence (recorded product answer, reference picture or library test). Correct
+  contradicted claims in an issue comment and omit them from the brief. As you check each fact,
+  write its quick read-only command as `name: command` in `$AGENT_RUN_NOTES/facts`, never in GitHub
+  text, with the broad search that found it (`bash -c` for pipelines). Keep drafts, logs and notes
+  there too, deleted at run end. For an earlier run's PR, refill `facts` from its Facts block,
+  redoing checks with lost logs. Quote outside products' page text and URL.
+  Prescribe a technique only with a small trial's result. Else give the goal and leave the method open.
+- **Measured scope.** Measure every count, list or limit. Run the proposed check repo-wide,
+  give its count, re-grep each named line, read `uptime` before adding CI parallelism and list
+  every caller of a path a security fix guards. Likewise for issues you file.
+- **Tests to run.** Search all tests for each changed module, route, component, table and deleted
+  file. List exact existing paths (no folders), files taking
   minutes with `--filter "<test name>"`, and one mutation check per decision the done-when names.
 - **Design.** Place general helpers per `shared-libs`.
 - **`Siblings` table.** Name a test per row. Cover every operation, input form, caller, failure
@@ -85,8 +84,9 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
   time and memory cost.
 - **Edge cases and invariants** (empty, duplicate, concurrent and failing input, each state of a
   live tick: claimed or not, answered or not, a label present or absent; what stays true),
-  **Callers and side-effects** (each caller of a changed export; what else the change writes,
-  sends or restarts), **Reuse and non-goals** (what to reuse, by path; what stays as is).
+  **Callers and side-effects** (trace each changed export or function and each new refusal via
+  all direct and indirect callers, including routes, to every screen and test; other writes,
+  sends or restarts), **Reuse and non-goals** (what to reuse by path; what stays as is).
 
 ### What every implementer brief says
 
