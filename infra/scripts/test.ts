@@ -1243,7 +1243,7 @@ export async function runPaths(
     args: string[],
     mode: `scoped`,
     seconds: number,
-  ) => Promise<{ success: boolean; output: string }> = runGroup,
+  ) => Promise<{ success: boolean; output: string; timeoutOutput?: string }> = runGroup,
 ): Promise<number> {
   const runs = new Map<TestGroup, string[]>()
   // Folder runs exclude the large DOM files from the app group. Schedule those files separately.
@@ -1266,7 +1266,33 @@ export async function runPaths(
   let code = 0
   let output = ``
   for (const [group, groupPaths] of runs) {
-    const result = await run(testArgs(group, groupPaths, extra), `scoped`, groupSeconds(group))
+    // A cold harness type check can exhaust the read-only group's entire execution budget.
+    let flags = extra
+    if (group.paths[0] === `libs/server/engine-runs/harness.test.ts`) {
+      const execution = [`--no-check`]
+      let split = true
+      for (let i = 0; i < extra.length; i++) {
+        const flag = extra[i]
+        if (flag === `--no-run` || flag === `--no-check`) split = false
+        if (/^--(?:no-)?check(?:=|$)/.test(flag)) continue
+        execution.push(flag)
+        if (VALUE_FLAGS.has(flag) && i + 1 < extra.length) execution.push(extra[++i])
+      }
+      if (split) {
+        const args = testArgs(group, groupPaths, [`--no-run`, ...extra])
+        const check = await run(args, `scoped`, GROUP_SECONDS)
+        if (check.timeoutOutput !== undefined) console.error(`Harness type check timed out.`)
+        if (!check.success) {
+          code = 1
+          continue
+        }
+        flags = execution
+      }
+    }
+    const result = await run(testArgs(group, groupPaths, flags), `scoped`, groupSeconds(group))
+    if (flags !== extra && result.timeoutOutput !== undefined) {
+      console.error(`Harness test execution timed out.`)
+    }
     if (!result.success) code = 1
     output += result.output
   }

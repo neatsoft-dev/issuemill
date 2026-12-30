@@ -871,6 +871,57 @@ Deno.test("fails a filter that selects no test, as one naming only an it() in a 
   expect(filterMissed(`ok | 3 passed | 0 failed (1s)`)).toBe(false)
 })
 
+for (
+  const [name, flags, phases, failure, timeout] of [
+    [`checks before running`, [`--filter`, `held`], [`check`, `run`]],
+    [`stops after a failed check`, [], [`check`], `check`],
+    [`reports a failed test`, [], [`check`, `run`], `run`],
+    [`names a type check timeout`, [], [`check`], `check`, `type check`],
+    [`names a test timeout`, [], [`check`, `run`], `run`, `test execution`],
+    [`respects --no-check`, [`--no-check`], [`single`]],
+    [`respects --no-run`, [`--no-run`], [`single`]],
+    [`checks remote types once`, [`--check=all`], [`check`, `run`]],
+    [`keeps a literal --no-run filter`, [`--filter`, `--no-run`], [`check`, `run`]],
+    [`keeps a literal --no-check filter`, [`--filter`, `--no-check`], [`check`, `run`]],
+  ] as const
+) {
+  Deno.test(`scoped harness ${name} and continues to the next group`, async () => {
+    const file = `libs/server/engine-runs/harness.test.ts`
+    const sibling = `i18n/i18n.test.ts`
+    const group = groupOf(file)!
+    const next = groupOf(sibling)!
+    const calls: unknown[] = []
+    using errors = stub(console, `error`, () => {})
+    const code = await runPaths([file, sibling], [...flags], (args, mode, seconds) => {
+      const success = !failure || phases[calls.length] !== failure
+      calls.push({ args, mode, seconds })
+      return Promise.resolve({
+        success,
+        output: ``,
+        timeoutOutput: !success && timeout ? `` : undefined,
+      })
+    })
+    expect(code).toBe(failure ? 1 : 0)
+    expect(calls).toEqual([
+      ...phases.map((phase) => ({
+        args: testArgs(
+          group,
+          [file],
+          phase === `check`
+            ? [`--no-run`, ...flags]
+            : phase === `run`
+            ? [`--no-check`, ...flags.filter((flag) => flag !== `--check=all`)]
+            : [...flags],
+        ),
+        mode: `scoped`,
+        seconds: phase === `check` ? 2700 : 120,
+      })),
+      { args: testArgs(next, [sibling], [...flags]), mode: `scoped`, seconds: groupSeconds(next) },
+    ])
+    if (timeout) expect(errors.calls.flatMap((call) => call.args).join(` `)).toContain(timeout)
+  })
+}
+
 /** Calls `runPaths` on `paths` with a `deno` that prints each group's `outputs` in turn. */
 async function filtered(paths: string[], outputs: string[]) {
   const errors: unknown[] = []
