@@ -1,6 +1,7 @@
 import { describe, it } from "@std/testing/bdd"
 import { expect } from "@std/expect"
 import { buildProjectAliases, EMPTY_PROJECT_ALIASES } from "./project-aliases.ts"
+import { HIDDEN_ISSUE, issueScope } from "./project-scope.ts"
 
 describe(`buildProjectAliases`, () => {
   it(`returns identity mappings for empty rows and null repo_id`, () => {
@@ -126,5 +127,36 @@ describe(`buildProjectAliases`, () => {
     expect(aliases.ownerOf(`Foo`)).toBe(`Foo`)
     expect(aliases.ownerOf(`foo`)).toBe(`foo`)
     expect(aliases.ownerOf(`FOO`)).toBe(`FOO`)
+  })
+
+  it(`does not let colliding repo_name short names across distinct repo_ids hijack scope`, () => {
+    const aliases = buildProjectAliases([
+      { project: `proj-b`, shadow: false, repoId: `600`, repoName: `org-b/shared` },
+      { project: `proj-a`, shadow: false, repoId: `700`, repoName: `org-a/shared` },
+    ])
+    expect(aliases.ownerOf(`shared`)).toBe(`shared`)
+    expect(aliases.ownerOf(`SHARED`)).toBe(`SHARED`)
+    expect(aliases.displayNameOf(`proj-b`)).toBe(`proj-b`)
+    expect(aliases.displayNameOf(`proj-a`)).toBe(`proj-a`)
+    expect(aliases.repoOf(`proj-b`)).toBeNull()
+    expect(aliases.repoOf(`proj-a`)).toBeNull()
+
+    const gA = `01900000-0000-7000-8000-000000000001`
+    const gB = `01900000-0000-7000-8000-000000000002`
+    const groups = new Map([
+      [`proj-a`, { group: { id: gA } }],
+      [`proj-b`, { group: { id: gB } }],
+    ])
+    const scopeA = { groups: new Set([gA]), unassigned: false }
+    const { cutText } = issueScope(
+      scopeA,
+      groups,
+      [`proj-a`, `proj-b`, `shared`],
+      `proj-a`,
+      aliases.ownerOf,
+    )
+    expect(cutText(`See org-b/shared#42 and shared#42`)).toBe(
+      `See ${HIDDEN_ISSUE} and ${HIDDEN_ISSUE}`,
+    )
   })
 })

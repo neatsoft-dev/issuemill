@@ -79,6 +79,12 @@ export function buildProjectAliases(
     }
   }
 
+  const resolved: {
+    repoId: string
+    group: ProjectAliasRow[]
+    owner: ProjectAliasRow
+    short: string
+  }[] = []
   for (const [repoId, group] of byRepoId) {
     let owner: ProjectAliasRow | undefined
     if (group.length === 1) {
@@ -94,23 +100,35 @@ export function buildProjectAliases(
     }
     if (!owner) continue
 
+    const slash = owner.repoName?.indexOf(`/`) ?? -1
+    const short = owner.repoName
+      ? (slash >= 0 ? owner.repoName.slice(slash + 1) : owner.repoName)
+      : ``
+    if (short !== ``) {
+      const lower = short.toLowerCase()
+      const ids = repoIdsByLower.get(lower) ?? new Set<string | null>()
+      ids.add(repoId)
+      repoIdsByLower.set(lower, ids)
+    }
+    resolved.push({ repoId, group, owner, short })
+  }
+
+  for (const { repoId, group, owner, short } of resolved) {
     const aliases = new Set<string>()
     for (const row of group) {
       setOwner(row.project, owner.project)
       if (row.project !== owner.project) aliases.add(row.project)
     }
 
-    if (owner.repoName) {
-      const slash = owner.repoName.indexOf(`/`)
-      const short = slash >= 0 ? owner.repoName.slice(slash + 1) : owner.repoName
+    if (short !== ``) {
       const ownersOfShort = repoIdsByLower.get(short.toLowerCase())
       const collides = ownersOfShort !== undefined &&
         [...ownersOfShort].some((id) => id !== repoId)
-      if (short !== `` && !collides) {
+      if (!collides) {
         setOwner(short, owner.project)
         if (short !== owner.project) aliases.add(short)
         displayByOwner.set(owner.project, short)
-        repoByOwner.set(owner.project, owner.repoName)
+        repoByOwner.set(owner.project, owner.repoName!)
       }
     }
 
