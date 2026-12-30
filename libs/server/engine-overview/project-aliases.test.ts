@@ -7,7 +7,7 @@ describe(`buildProjectAliases`, () => {
     expect(buildProjectAliases([])).toBe(EMPTY_PROJECT_ALIASES)
 
     const aliases = buildProjectAliases([
-      { project: `alpha`, shadow: false, repoId: null, repoName: `spy4x/alpha-new` },
+      { project: `alpha`, shadow: false, repoId: null, repoName: `acme/alpha-new` },
     ])
     expect(aliases.ownerOf(`alpha`)).toBe(`alpha`)
     expect(aliases.ownerOf(`alpha-new`)).toBe(`alpha-new`)
@@ -18,13 +18,13 @@ describe(`buildProjectAliases`, () => {
 
   it(`maps a single repo_id row's verified repo_name short name to the row`, () => {
     const aliases = buildProjectAliases([
-      { project: `old`, shadow: false, repoId: `100`, repoName: `spy4x/new` },
+      { project: `old`, shadow: false, repoId: `100`, repoName: `acme/new` },
     ])
     expect(aliases.ownerOf(`old`)).toBe(`old`)
     expect(aliases.ownerOf(`new`)).toBe(`old`)
     expect(aliases.ownerOf(`NEW`)).toBe(`old`)
     expect(aliases.displayNameOf(`old`)).toBe(`new`)
-    expect(aliases.repoOf(`old`)).toBe(`spy4x/new`)
+    expect(aliases.repoOf(`old`)).toBe(`acme/new`)
     expect(aliases.aliasesOf(`old`)).toEqual([`new`])
     expect(aliases.knownNames([`other`])).toEqual([`other`, `old`, `new`])
   })
@@ -35,19 +35,19 @@ describe(`buildProjectAliases`, () => {
         project: `ringmaster`,
         shadow: false,
         repoId: `1449783249`,
-        repoName: `spy4x/issuemill`,
+        repoName: `acme/issuemill`,
       },
       {
         project: `ringmaster-next`,
         shadow: true,
         repoId: `1449783249`,
-        repoName: `spy4x/issuemill`,
+        repoName: `acme/issuemill`,
       },
       {
         project: `ringmaster-prototype`,
         shadow: true,
         repoId: `1449464653`,
-        repoName: `spy4x/ringmaster-prototype`,
+        repoName: `acme/ringmaster-prototype`,
       },
     ])
 
@@ -56,7 +56,7 @@ describe(`buildProjectAliases`, () => {
     expect(aliases.ownerOf(`issuemill`)).toBe(`ringmaster`)
     expect(aliases.ownerOf(`IssueMill`)).toBe(`ringmaster`)
     expect(aliases.displayNameOf(`ringmaster`)).toBe(`issuemill`)
-    expect(aliases.repoOf(`ringmaster`)).toBe(`spy4x/issuemill`)
+    expect(aliases.repoOf(`ringmaster`)).toBe(`acme/issuemill`)
     expect(aliases.aliasesOf(`ringmaster`)).toEqual([`ringmaster-next`, `issuemill`])
 
     // Prototype has its own repo_id and stays separate.
@@ -67,8 +67,8 @@ describe(`buildProjectAliases`, () => {
 
   it(`uses the tie-breaker for all-shadow shared repo_id groups and separates ties without one`, () => {
     const rows = [
-      { project: `alpha`, shadow: true, repoId: `200`, repoName: `spy4x/alpha-v2` },
-      { project: `beta`, shadow: true, repoId: `200`, repoName: `spy4x/alpha-v2` },
+      { project: `alpha`, shadow: true, repoId: `200`, repoName: `acme/alpha-v2` },
+      { project: `beta`, shadow: true, repoId: `200`, repoName: `acme/alpha-v2` },
     ]
     const unresolved = buildProjectAliases(rows)
     expect(unresolved.ownerOf(`alpha`)).toBe(`alpha`)
@@ -82,29 +82,29 @@ describe(`buildProjectAliases`, () => {
     expect(resolved.ownerOf(`beta`)).toBe(`beta`)
     expect(resolved.ownerOf(`alpha-v2`)).toBe(`beta`)
     expect(resolved.displayNameOf(`beta`)).toBe(`alpha-v2`)
-    expect(resolved.repoOf(`beta`)).toBe(`spy4x/alpha-v2`)
+    expect(resolved.repoOf(`beta`)).toBe(`acme/alpha-v2`)
   })
 
   it(`keeps ambiguous repo_id with multiple live rows completely separate`, () => {
     const aliases = buildProjectAliases([
-      { project: `financy`, shadow: false, repoId: `965065702`, repoName: `spy4x/pursekin` },
-      { project: `pursekin`, shadow: false, repoId: `965065702`, repoName: `spy4x/pursekin` },
+      { project: `ledger`, shadow: false, repoId: `965065702`, repoName: `acme/wallet` },
+      { project: `wallet`, shadow: false, repoId: `965065702`, repoName: `acme/wallet` },
     ])
-    expect(aliases.ownerOf(`financy`)).toBe(`financy`)
-    expect(aliases.ownerOf(`pursekin`)).toBe(`pursekin`)
-    expect(aliases.displayNameOf(`financy`)).toBe(`financy`)
-    expect(aliases.displayNameOf(`pursekin`)).toBe(`pursekin`)
-    expect(aliases.repoOf(`financy`)).toBeNull()
-    expect(aliases.repoOf(`pursekin`)).toBeNull()
-    expect(aliases.aliasesOf(`financy`)).toEqual([])
-    expect(aliases.aliasesOf(`pursekin`)).toEqual([])
+    expect(aliases.ownerOf(`ledger`)).toBe(`ledger`)
+    expect(aliases.ownerOf(`wallet`)).toBe(`wallet`)
+    expect(aliases.displayNameOf(`ledger`)).toBe(`ledger`)
+    expect(aliases.displayNameOf(`wallet`)).toBe(`wallet`)
+    expect(aliases.repoOf(`ledger`)).toBeNull()
+    expect(aliases.repoOf(`wallet`)).toBeNull()
+    expect(aliases.aliasesOf(`ledger`)).toEqual([])
+    expect(aliases.aliasesOf(`wallet`)).toEqual([])
   })
 
   it(`does not let repo_name short name hijack a different or null repo_id row`, () => {
     const aliases = buildProjectAliases([
-      { project: `old`, shadow: false, repoId: `300`, repoName: `spy4x/Taken` },
+      { project: `old`, shadow: false, repoId: `300`, repoName: `acme/Taken` },
       { project: `taken`, shadow: false, repoId: `400`, repoName: null },
-      { project: `other`, shadow: false, repoId: `500`, repoName: `spy4x/free` },
+      { project: `other`, shadow: false, repoId: `500`, repoName: `acme/free` },
       { project: `free`, shadow: true, repoId: null, repoName: null },
     ])
     expect(aliases.ownerOf(`taken`)).toBe(`taken`)

@@ -29,17 +29,17 @@ Deno.test(`project rename history unifies reads, spend, list, priorities, and re
     const groupB = await otherGroup(sql)
 
     await sql`INSERT INTO projects_added (name, repo) VALUES
-      ('ringmaster', 'spy4x/ringmaster'),
-      ('ringmaster-prototype', 'spy4x/ringmaster-prototype'),
-      ('financy', 'spy4x/financy'),
-      ('pursekin', 'spy4x/pursekin')`
+      ('ringmaster', 'acme/ringmaster'),
+      ('ringmaster-prototype', 'acme/ringmaster-prototype'),
+      ('ledger', 'acme/ledger'),
+      ('wallet', 'acme/wallet')`
 
     await sql`INSERT INTO queue_projects (project, shadow, repo_id, repo_name, updated_at) VALUES
-      ('ringmaster', FALSE, 1449783249, 'spy4x/issuemill', ${NOW}),
-      ('ringmaster-next', TRUE, 1449783249, 'spy4x/issuemill', ${NOW}),
-      ('ringmaster-prototype', TRUE, 1449464653, 'spy4x/ringmaster-prototype', ${NOW}),
-      ('financy', FALSE, 965065702, 'spy4x/pursekin', ${NOW}),
-      ('pursekin', FALSE, 965065702, 'spy4x/pursekin', ${NOW})`
+      ('ringmaster', FALSE, 1449783249, 'acme/issuemill', ${NOW}),
+      ('ringmaster-next', TRUE, 1449783249, 'acme/issuemill', ${NOW}),
+      ('ringmaster-prototype', TRUE, 1449464653, 'acme/ringmaster-prototype', ${NOW}),
+      ('ledger', FALSE, 965065702, 'acme/wallet', ${NOW}),
+      ('wallet', FALSE, 965065702, 'acme/wallet', ${NOW})`
 
     await sql`INSERT INTO project_lead_limits (project, max_leads) VALUES
       ('ringmaster', 3),
@@ -58,11 +58,11 @@ Deno.test(`project rename history unifies reads, spend, list, priorities, and re
     ) VALUES (
       ${runOld}, 'old-run', ${RunMode.Lead}, 'sonnet', 'medium', '/home/u/sync/code/ringmaster-next',
       600, 1000000, 10, '[]'::jsonb,
-      'ringmaster-next', 'spy4x/ringmaster-next#1', ${started}, ${ended}, 'done', 1000000
+      'ringmaster-next', 'acme/ringmaster-next#1', ${started}, ${ended}, 'done', 1000000
     ), (
       ${runProto}, 'proto-run', ${RunMode.Lead}, 'sonnet', 'medium', '/home/u/sync/code/ringmaster-prototype',
       600, 1000000, 10, '[]'::jsonb,
-      'ringmaster-prototype', 'spy4x/ringmaster-prototype#9', ${started}, ${ended}, 'done', 500000
+      'ringmaster-prototype', 'acme/ringmaster-prototype#9', ${started}, ${ended}, 'done', 500000
     )`
 
     await insertRun(sql, {
@@ -73,7 +73,7 @@ Deno.test(`project rename history unifies reads, spend, list, priorities, and re
       model: `sonnet`,
       account: `acct-a`,
       cwd: `/home/u/sync/code/issuemill`,
-      issue: `spy4x/issuemill#42`,
+      issue: `acme/issuemill#42`,
       status: RunStatus.Done,
       startedAt: new Date(`2026-12-29T11:00:00Z`),
       endedAt: new Date(`2026-12-29T11:20:00Z`),
@@ -93,35 +93,35 @@ Deno.test(`project rename history unifies reads, spend, list, priorities, and re
       ('s-cur', ${new Date(`2026-12-29T11:00:00Z`)}, 1, 222),
       ('s-proto', ${started}, 1, 333)`
 
-    // Queue items under ringmaster using the current repo name spy4x/issuemill.
+    // Queue items under ringmaster using the current repo name acme/issuemill.
     await sql`INSERT INTO queue_items (
       id, project, issue, title, status, source, rank, planned_at, updated_at
     ) VALUES (
-      ${uuidV7()}, 'ringmaster', 'spy4x/issuemill#42', 'Main task', ${QueueStatus.Queued}, 'p1', 1,
+      ${uuidV7()}, 'ringmaster', 'acme/issuemill#42', 'Main task', ${QueueStatus.Queued}, 'p1', 1,
       ${NOW}, ${NOW}
     )`
 
     // Relations: two open blockers (one stored under old repo prefix) and one closed blocker.
     await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at) VALUES
-      ('spy4x/issuemill#42', 'spy4x/issuemill#10', 'blocked_by', TRUE, 'Open blocker', ${NOW}),
-      ('spy4x/ringmaster#42', 'spy4x/issuemill#11', 'blocked_by', TRUE, 'Old-prefix open blocker', ${NOW}),
-      ('spy4x/issuemill#42', 'spy4x/issuemill#12', 'blocked_by', FALSE, 'Closed blocker', ${NOW})`
+      ('acme/issuemill#42', 'acme/issuemill#10', 'blocked_by', TRUE, 'Open blocker', ${NOW}),
+      ('acme/ringmaster#42', 'acme/issuemill#11', 'blocked_by', TRUE, 'Old-prefix open blocker', ${NOW}),
+      ('acme/issuemill#42', 'acme/issuemill#12', 'blocked_by', FALSE, 'Closed blocker', ${NOW})`
 
     const aliases = await readProjectAliases(app)
     expect(aliases.ownerOf(`issuemill`)).toBe(`ringmaster`)
     expect(aliases.ownerOf(`ringmaster-next`)).toBe(`ringmaster`)
     expect(aliases.ownerOf(`ringmaster-prototype`)).toBe(`ringmaster-prototype`)
-    expect(aliases.ownerOf(`financy`)).toBe(`financy`)
-    expect(aliases.ownerOf(`pursekin`)).toBe(`pursekin`)
+    expect(aliases.ownerOf(`ledger`)).toBe(`ledger`)
+    expect(aliases.ownerOf(`wallet`)).toBe(`wallet`)
 
-    // Project names list one owner and keep prototype + ambiguous financy/pursekin separate.
+    // Project names list one owner and keep prototype + ambiguous ledger/wallet separate.
     const names = await readProjectNames(app, aliases)
-    expect(names).toEqual([`ringmaster`, `ringmaster-prototype`, `financy`, `pursekin`])
+    expect(names).toEqual([`ringmaster`, `ringmaster-prototype`, `ledger`, `wallet`])
 
     // Project list & priorities expose one owner with existing settings and verified displayName.
     const list = await readProjectList(app, NOW)
     const listNames = list.projects.map((p) => p.name)
-    expect(listNames).toEqual([`ringmaster`, `ringmaster-prototype`, `financy`, `pursekin`])
+    expect(listNames).toEqual([`ringmaster`, `ringmaster-prototype`, `ledger`, `wallet`])
     const rm = list.projects.find((p) => p.name === `ringmaster`)!
     expect(rm.displayName).toBe(`issuemill`)
     expect(rm.leadLimit).toBe(3)
@@ -143,15 +143,15 @@ Deno.test(`project rename history unifies reads, spend, list, priorities, and re
     expect(byCurrent).toEqual(byOwner)
     expect(byOwner!.project).toBe(`ringmaster`)
     expect(byOwner!.displayName).toBe(`issuemill`)
-    expect(byOwner!.repo).toBe(`spy4x/issuemill`)
+    expect(byOwner!.repo).toBe(`acme/issuemill`)
     expect(byOwner!.spend7Micros).toBe(333)
     expect(byOwner!.runs!.map((r) => r.id)).toEqual([runNew, runOld])
 
     // Relations on /projects/issuemill show every open blocker and leave closed ones out.
-    const mainItem = byCurrent!.queue!.open.find((i) => i.issue === `spy4x/issuemill#42`)!
+    const mainItem = byCurrent!.queue!.open.find((i) => i.issue === `acme/issuemill#42`)!
     expect(mainItem.blockers).toEqual([
-      { issue: `spy4x/issuemill#10`, title: `Open blocker` },
-      { issue: `spy4x/issuemill#11`, title: `Old-prefix open blocker` },
+      { issue: `acme/issuemill#10`, title: `Open blocker` },
+      { issue: `acme/issuemill#11`, title: `Old-prefix open blocker` },
     ])
 
     // Cross-group isolation: group B cannot reach /projects/issuemill or /projects/ringmaster-next.
@@ -180,8 +180,8 @@ Deno.test(`project rename history unifies reads, spend, list, priorities, and re
 Deno.test(`all-shadow shared repo_id uses PROJECT_LIVE_SET_EVENT tie-breaker`, async () => {
   await withSchema(async (sql, app) => {
     await sql`INSERT INTO queue_projects (project, shadow, repo_id, repo_name, updated_at) VALUES
-      ('alpha', TRUE, 777, 'spy4x/alpha-renamed', ${NOW}),
-      ('beta', TRUE, 777, 'spy4x/alpha-renamed', ${NOW})`
+      ('alpha', TRUE, 777, 'acme/alpha-renamed', ${NOW}),
+      ('beta', TRUE, 777, 'acme/alpha-renamed', ${NOW})`
 
     const unresolved = await readProjectAliases(app)
     expect(unresolved.ownerOf(`alpha`)).toBe(`alpha`)
