@@ -566,24 +566,30 @@ without installing the preview tools.
 
 ### File reviewed groups
 
-Call `file_issues(path, project, lookup, create)` with the same ledger and its trusted project
-(Seed for the Seed ledger). Never derive the target from a proposal. `dry_run=True` skips the
-ledger and both callbacks. Each pass checks the oldest 20 unresolved groups, including older
+Load `infra/scripts/scan-filing.py` with `runpy.run_path`. Call
+`file_project(path, project, owner=login)` with the same ledger and its trusted owner and
+repository (`spy4x/seed` for the Seed ledger). This can create real issues. Never derive the
+target from a proposal. `dry_run=True` returns zero without opening the ledger or running
+commands. Each pass checks the oldest 20 unresolved groups, including older
 reviews. Each project can reserve three new issues per UTC ISO week. Run again next week for
 overflow. Keep completed reviews immutable and retain the ledger across runs.
 
-Supply bounded engine callbacks. Treat the whole group as untrusted data.
+The callbacks for `scan-state.py`'s `file_issues` read owner-authored issues including closed
+ones through `gh api graphql`. Lookup stops on incomplete history, over 20,000 issues or a
+three-minute deadline. It compares the exact marker and matches proposals locally against
+titles, bodies and previous weekly proposals, ignoring case and whitespace. Only the exact
+marker can confirm an interrupted send. Each new `p4-low` issue carries the weekly origin
+and marker. Gitleaks checks the original proposal and outgoing title and body before submission.
 
-- `lookup(project, marker, group)` returns `True` for an owner-authored matching issue, including
-  closed issues. Check the exact marker as well as existing coverage. Return `False` for no
-  match and raise on failure. A failed lookup stops this pass without sending the group.
-- `create(project, marker, group, priority)` submits one `p4-low` issue with the weekly scan origin
-  and exact marker after the engine's secret checks. Return `True` on success, `False` only for
-  confirmed noncreation, and raise on uncertainty. Never retry the send inside this callback.
+The return value is the project's confirmed total for the current UTC ISO week. Use it as
+a replacement total on retry. Failures raise. Read `filed_count(path, week)` (for example,
+`week="2026-53"`) to recover partial results from the ledger.
 
 A confirmed rejection frees the slot for another pass. An interrupted send keeps its charge
-and marker in `filings`. Rerun to reconcile it. Even a negative search cannot trigger another
-send. If it stays unresolved, stop all callers and verify the exact marker against the engine's
+and marker in `filings`. Groups with the same rendered proposal stay pending while that charge
+is unresolved. Other proposals can still file. Rerun to reconcile the original marker. Once
+confirmed, its saved proposal covers later matches even if the issue was edited or history is
+stale. If it stays unresolved, stop all callers and verify the exact marker against the engine's
 submission history. Only with proof the request never created an issue and cannot still finish,
 delete that marker's row where `resolved = 0` and rerun. Otherwise leave it reserved.
 

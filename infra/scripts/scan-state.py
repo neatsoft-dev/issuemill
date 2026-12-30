@@ -1,5 +1,6 @@
 """Local ledger for one project's offline scans. Load with runpy.run_path."""
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -184,6 +185,16 @@ def review(path, repo, search, run, *, seconds, dry_run=False):
             db.execute("UPDATE reviews SET groups = ? WHERE week = ?", (groups, week))
 
 
+def proposal_key(text):
+    return hashlib.sha256(" ".join(text.split()).casefold().encode()).digest()
+
+
+def plain_proposal(group):
+    """Keep the proposal on one indented line. Neutralize markup and mentions in the title too."""
+    text = " ".join(group["proposal"].split())
+    return "".join(chr(ord(c) + 0xfee0) if c in "@<>[]`#!" else c for c in text if c.isprintable())
+
+
 def file_issues(path, project, lookup, create, *, dry_run=False):
     """File reviewed groups through trusted engine callbacks, oldest first."""
     if dry_run:
@@ -206,6 +217,19 @@ def file_issues(path, project, lookup, create, *, dry_run=False):
                 raise ValueError("expected a definitive issue lookup")
             with db:
                 db.execute("BEGIN IMMEDIATE")
+                # Compare immutable proposals under the same lock as the reservation.
+                # Only the original marker's lookup can confirm an interrupted send.
+                if not db.execute("SELECT 1 FROM filings WHERE marker = ?", (marker,)).fetchone():
+                    charged = db.execute("""
+                        SELECT f.resolved, g.value FROM reviews r, json_each(r.groups) g
+                        JOIN filings f ON f.marker = 'weekly-scan:' || r.week || ':' || g.key
+                        WHERE f.charged_week IS NOT NULL""")
+                    key = proposal_key(plain_proposal(group))
+                    matches = {resolved for resolved, saved in charged
+                               if proposal_key(plain_proposal(json.loads(saved))) == key}
+                    if 0 in matches:
+                        continue
+                    found = found or 1 in matches
                 if found:
                     db.execute("""INSERT INTO filings VALUES (?, NULL, 1)
                                   ON CONFLICT(marker) DO UPDATE SET resolved = 1""", (marker,))
