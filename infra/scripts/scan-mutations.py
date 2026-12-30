@@ -32,6 +32,7 @@ def test(path, *, baseline=False):
             errors.seek(0)
             diagnostic = errors.read(1024)
             if (diagnostic.startswith((b"error: SyntaxError:", b"error: Module not found"))
+                    or (diagnostic.startswith(b"error: Unknown export '") and b"' for '@" in diagnostic)
                     or (diagnostic.startswith(b'error: Import "') and b'" not a dependency' in diagnostic)
                     or b"not found in cache:" in diagnostic):
                 return False

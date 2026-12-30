@@ -229,7 +229,9 @@ Path("/tmp/results.xml").write_text("<broken" if sys.argv[-1] == "./token.test.t
                      'Deno.test("async", () => queueMicrotask(() => { throw 1 }))',
                      'import "./missing.ts"', 'import "unmapped-dependency"',
                      'import "npm:missing-scan-fixture"',
-                     'import "jsr:@missing/scan-fixture"', "export {}",
+                     'import "jsr:@missing/scan-fixture"',
+                     'import "jsr:@std/assert@1.0.14/missing"',  # #3209
+                     "export {}",
                      'Deno.test.ignore("skip", () => {})']:
             with self.subTest(body=body):
                 commit(self.repo, {"billing.ts": SOURCE, "billing.test.ts": body,
