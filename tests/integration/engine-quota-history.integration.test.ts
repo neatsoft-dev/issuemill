@@ -120,10 +120,10 @@ const ADMIN = async (sql: postgres.Sql): Promise<GroupScope> => ({
 const DECISIONS: [string, Sample | null, Sample, ReturnType<typeof row>[]][] = [
   [`the first reading starts a timeline`, null, {}, [row(NOW)]],
   [
-    `an equal reading within the gap extends the row and takes its source and refill`,
+    `an equal ordinary reading within the gap extends the row and updates its source`,
     {},
-    { at: new Date(NOW.getTime() + QUOTA_GAP_MS), source: QuotaSource.RunStream, refill: true },
-    [row(NOW, minutes(15), 40, RESET, QuotaSource.RunStream, true)],
+    { at: new Date(NOW.getTime() + QUOTA_GAP_MS), source: QuotaSource.RunStream },
+    [row(NOW, minutes(15), 40, RESET, QuotaSource.RunStream)],
   ],
   [
     `equal readings without a reset time are one stretch`,
@@ -220,6 +220,29 @@ for (const [name, first, next, expected] of DECISIONS) {
       expect(await rows(sql)).toEqual(expected)
     }))
 }
+
+Deno.test(`an equal refill clips the promotion even after another equal reading`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `agy`)
+    await record(sql)
+    await record(sql, { at: minutes(15), refill: true })
+    await record(sql, { at: minutes(16), source: QuotaSource.RunStream })
+    const [timeline] = await readQuotaHistory(sql, null, minutes(16), [{
+      provider: Provider.Antigravity,
+      subscription: `agy`,
+      pool: QUOTA_POOL_ALL,
+      start: NOW,
+      end: RESET,
+      multiplier: 2,
+      evidence: `provider`,
+      providerAdjusted: false,
+    }])
+    expect(timeline.promotion?.start).toEqual(minutes(15))
+    expect(await rows(sql)).toEqual([
+      row(NOW),
+      row(minutes(15), minutes(16), 40, RESET, QuotaSource.RunStream, true),
+    ])
+  }))
 
 for (const [percent, resetsAt] of [[31, RESET], [79, LATER]] as const) {
   Deno.test(`a verified refill from ${percent}% to zero survives a late alias reading (#3120)`, () =>
@@ -434,18 +457,31 @@ Deno.test(`a group reads a shared timeline without another group's names or work
     const scope: GroupScope = { groups: new Set([theirs]), unassigned: false }
     const hidden = [`agy-one`, `"agy"`, `Secret group`, `secret-project`]
     const read = async () => {
-      const timelines = await readQuotaHistory(sql, scope, minutes(1))
+      const timelines = await readQuotaHistory(sql, scope, minutes(1), [{
+        provider: Provider.Antigravity,
+        subscription: `agy`,
+        pool: QUOTA_POOL_ALL,
+        start: NOW,
+        end: minutes(2),
+        multiplier: 2,
+        evidence: `explicit`,
+        providerAdjusted: false,
+      }])
       const text = JSON.stringify(timelines)
       for (const name of hidden) expect(text).not.toContain(name)
-      return timelines.map((timeline) => [timeline.account, timeline.observations.length])
+      return timelines.map((t) => [t.account, t.observations.map((o) => o.percent), t.promotion])
     }
-    expect(await read()).toEqual([[`agy-two`, 1]])
+    expect(await read()).toEqual([[`agy-two`, [10], {
+      start: NOW,
+      end: minutes(2),
+      multiplier: 2,
+    }]])
 
     // Remapped to its own identity: it reads its own at once, never the old one's.
     await offer(sql, `agy-two`)
     expect(await read()).toEqual([])
     await record(sql, { account: `agy-two`, percent: 77, at: minutes(1) })
-    expect(await read()).toEqual([[`agy-two`, 1]])
+    expect(await read()).toEqual([[`agy-two`, [77], null]])
 
     await offer(sql, `agy-two`, `agy`)
     await sql`DELETE FROM engine_accounts WHERE account = 'agy-two'`

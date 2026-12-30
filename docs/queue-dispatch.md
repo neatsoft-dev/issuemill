@@ -105,7 +105,9 @@ dating each observation and checking freshness before reuse.
   timeline stays until it expires. An account that is not offered saves usage without history.
 - **Rows and gaps.** A row is one stretch of equal readings: `first_at` when first seen, `last_at`
   its freshness. Equal readings more than 15 minutes apart start a new row, so the gap stays
-  visible. A confirmed refill that lowers the percent is a new row marked `refill`.
+  visible. Each accepted refill starts a row marked `refill`, even at the same percent and reset.
+  Later equal readings extend that row without moving the confirmation time. Older rows that
+  combined a refill with earlier readings cannot recover the exact confirmation time.
 - **Ordering.** History ignores observations older than `last_at`, earlier resets and unconfirmed
   drops within a known window. A refill must be newer than the latest observation. A marked row
   ignores replays at the same instant and readings that omit its known reset. Distinct ordinary
@@ -116,6 +118,21 @@ dating each observation and checking freshness before reuse.
   scope. No screen or API reads it yet.
 - **Retention.** A sample is kept for seven days after `last_at`; reads leave older ones out and the
   nightly cleanup deletes them. A row holds no credential, prompt, run, project or group.
+
+#### Weekly promotions
+
+The server can pass a fourth argument to `readQuotaHistory`, an array of `QuotaPromotion` records.
+It defaults to empty. Supply only a provider confirmation (`evidence: "provider"`) or a promotion
+explicitly recorded by the operator (`"explicit"`). A possible reset or a change in usage is
+insufficient. Each record names the provider, verified primary login (`subscription`) and exact
+pool, with `start` and `end` dates, a finite allowance `multiplier` above one and a
+`providerAdjusted` flag. Set it to true if the percentage already includes the benefit.
+
+The timeline's `promotion` gives the extra allowance only while active, from the inclusive start
+to the exclusive end, clipped to the current week and its latest confirmed refill. Identical terms
+count once. Conflicting active terms, an already adjusted reading or an unknown, expired or
+implausible reset yield `null` (ordinary allowance). Percentages stay as reported. A multiplier
+applies only within the returned interval, never to cumulative usage for the whole week.
 
 ### The start lock
 
