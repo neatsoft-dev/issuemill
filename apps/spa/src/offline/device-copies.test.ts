@@ -438,7 +438,7 @@ describe("device reads across sync and sign-out", () => {
       expect(await db.databases()).toEqual([])
 
       answer.resolve({ tag: tag("late-tag") })
-      await write.catch(() => {})
+      await expect(write).rejects.toThrow(/^The tag is not in the local store$/)
       expect(await db.databases()).toEqual([])
       expect(await layer.cache.read(groupId)).toEqual([])
       expect(await db.databases()).toEqual([])
