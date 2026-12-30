@@ -11,6 +11,7 @@ import {
   type Pipeline,
   pipelineRef,
   quote,
+  recoveredTests,
   RedKind,
 } from "./ci-flake.ts"
 import { fakeCi, pipelineOf, pipelineUrl } from "./testing/fake-ci.ts"
@@ -83,6 +84,72 @@ const TOKEN = `t0ken`
 
 const encode = (line: string) => ({
   data: btoa(String.fromCharCode(...new TextEncoder().encode(line))),
+})
+
+// The recovered (flaky) tests.
+
+/** A test's header line under a Playwright 1.57 summary, without the trailing rule. */
+const header = (title: string, spec = `e2e/a.e2e.ts`) => `    [chromium] › ${spec}:3:1 › ${title}`
+const ONE = `e2e/a.e2e.ts › one`
+const TWO = `e2e/a.e2e.ts › two`
+
+for (
+  const [name, log, tests, complete] of [
+    [`no summary`, [`  5 passed (3.2s)`], [], true],
+    [`an empty log`, [], [], true],
+    [`two flaky tests`, [`  2 flaky`, header(`one`), header(`two`)], [ONE, TWO], true],
+    [
+      `a failed test above a flaky one`,
+      [`  1 failed`, header(`two`), `  1 flaky`, header(`one`)],
+      [ONE],
+      true,
+    ],
+    [
+      `two Playwright runs`,
+      [`  1 flaky`, header(`one`), `  1 passed`, `  1 flaky`, header(`two`)],
+      [ONE, TWO],
+      true,
+    ],
+    [
+      `the same test in two summaries`,
+      [`  1 flaky`, header(`one`), `  1 flaky`, header(`one`)],
+      [ONE],
+      true,
+    ],
+    [
+      `the same title in two spec files`,
+      [`  2 flaky`, header(`one`), header(`one`, `e2e/b.e2e.ts`)],
+      [ONE, `e2e/b.e2e.ts › one`],
+      true,
+    ],
+    [`fewer names than counted`, [`  2 flaky`, header(`one`), `  3 passed`], [ONE], false],
+    [`a summary at the end of a cut log`, [`  1 flaky`], [], false],
+    [
+      `a second summary before the first one's names`,
+      [`  2 flaky`, header(`one`), `  1 flaky`, header(`two`)],
+      [ONE, TWO],
+      false,
+    ],
+    [`a header without a title`, [`  1 flaky`, `    [chromium] › e2e/a.e2e.ts:3:1 › `], [], false],
+    [`a title that is only the rule`, [`  1 flaky`, header(`──────`)], [], false],
+    [`a line that is no test`, [`  1 flaky`, `Error: boom`, header(`one`)], [], false],
+    [
+      `colour codes, a tag and the trailing rule`,
+      [`\x1b[33m  1 flaky\x1b[39m`, `\x1b[33m${header(`group › one @x`)} ─────────\x1b[39m`],
+      [`e2e/a.e2e.ts › group › one @x`],
+      true,
+    ],
+    [`a flaky count inside a test's title`, [`  ✓  1 ${header(`has 1 flaky`)}`], [], true],
+  ] as const
+) {
+  Deno.test(`recovered tests are read from ${name}`, () => {
+    expect(recoveredTests(log)).toEqual({ tests: [...tests], complete })
+  })
+}
+
+Deno.test(`recovered tests are read before the newest lines classifyLog keeps`, () => {
+  const later = Array.from({ length: 5000 }, () => `  ok`)
+  expect(recoveredTests([`  1 flaky`, header(`one`), ...later]).tests).toEqual([ONE])
 })
 
 // The classifier.

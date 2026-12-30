@@ -763,6 +763,12 @@ Each pass, `deno task engine:update`:
    MPA, SPA, Lighthouse and both end-to-end shards. A failed suite opens or updates one
    `p1-critical` issue with failed tests and a comparison since the last green. It never holds
    merges. The ordinary push and nightly repair rules still apply.
+
+   Passed or failed, the updater also reads the `browser` and both `e2e-full` logs for tests
+   Playwright lists as `flaky`: they failed, then passed on a retry. It records them on a separate
+   `p1-tooling` issue, `Repair flaky tests in Issuemill's hourly suite`, once per pipeline. Retries
+   are still zero today, so none are expected. The suite's status alone decides what deploys: a
+   record never changes it, and a log that cannot be read is only noted in the journal.
 4. Selects the newest verified suite even if a newer commit failed, could not start or is still
    running after the deadline. Rechecks the rollback hold and commit checks before deploying.
    The push must pass unless GitHub reports exactly one `ci/woodpecker/push/ci` with `ERROR`
