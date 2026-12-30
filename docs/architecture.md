@@ -70,8 +70,8 @@ Every group, including the one made at sign-up, uses one authorization and sync 
 
 ## Mail subscriptions
 
-Visitors join a mailing list through `@spy4x/server/subscribers`. Issuemill ships one list, `news`. A
-product adds more in `SUBSCRIBER_LISTS` (`libs/domain/subscribers`), with no schema change.
+Visitors join a mailing list through `@spy4x/server/subscribers`. Issuemill ships one list, `news`.
+A product adds more in `SUBSCRIBER_LISTS` (`libs/domain/subscribers`), with no schema change.
 
 The API writes a `subscription_requests` row and an outbox job. Only the worker signs links and
 sends mail, as with a password reset.
@@ -113,7 +113,9 @@ and the worker drops subscriber jobs.
 - **Form tickets.** The newsletter forms also post a `ticket`: the MPA asks
   `GET /api/subscribers/ticket` for one on each HTML page view while subscriptions are on.
   The SPA asks when its form opens. If the MPA gets no ticket within 300 ms, it hides signup
-  and pauses ticket requests for five seconds. The MPA never caches or reuses a ticket response.
+  and pauses ticket requests for five seconds. A client that does not ask for `text/html` by name,
+  such as a crawler, gets `/subscribe` with its text and no form. The MPA never caches or reuses a
+  ticket response.
   The ticket is signed with a key derived from `SUBSCRIBERS_SECRET` and lasts a day. The API mails
   only for a ticket at least two seconds old, so a script that posts without opening the form
   gets a 202 and no mail. A person who submits faster is never told "sent" for nothing: the SPA
