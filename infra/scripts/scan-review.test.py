@@ -493,6 +493,20 @@ sys.exit({code!r})
         self.assertNotIn("DB_PASS", call["env_keys"])
         self.assertEqual(call["args"][:4], ["issue", "list", "-R", "owner/project"])
 
+    def test_search_matches_only_ascii_owner_case_variants(self):
+        issues = [{"number": i, "title": "item", "author": {"login": login}}
+                  for i, login in enumerate(("Kit", "kIT", "Kit", "other", None, 3, "kit "))]
+        issues.extend([{}, {"author": "Kit"}])
+        search = live["search_for"]("kit/project", owner="Kit", gh=self.fake_gh(issues))
+        self.assertEqual(search({}), "#1: item\n#0: item")
+
+    def test_search_skips_overflow_and_fills_last_line_including_newline(self):
+        title = "x" * (16384 - len("#3: \n#1: y"))
+        issues = [{"number": n, "title": text, "author": {"login": "owner"}}
+                  for n, text in [(3, title), (2, "yy"), (1, "y")]]
+        search = live["search_for"]("owner/project", owner="owner", gh=self.fake_gh(issues))
+        self.assertEqual(search({}), f"#3: {title}\n#1: y")
+
     def test_search_rejects_bad_arguments(self):
         for project in ("../bad", "-bad/repo", "owner/-repo", "no-slash"):
             with self.assertRaises(ValueError):
@@ -575,6 +589,52 @@ sys.exit({code!r})
             with ledger(self.path) as db:
                 self.assertEqual(list(snapshot(db)[1]), keys)
 
+    def test_stop_reports_only_failure_status_or_type_and_preserves_wait_errors(self):
+        run_id = "01950000-0000-7000-8000-000000000001"
+        start = Mock(returncode=0, stdout=json.dumps({"success": True, "output": {"id": run_id}}))
+        run = live["reviewer_for"](self.repo, engine=["private-command"])
+        for wait, error, message in (
+            (None, TimeoutError, "review timed out"),
+            (subprocess.TimeoutExpired("wait", 1), TimeoutError, "review wait timed out"),
+            (OSError("wait"), RuntimeError, "review wait failed"),
+            (Mock(returncode=124), TimeoutError, "review timed out"),
+            (Mock(returncode=1, stdout="", stderr=""), RuntimeError, "review wait returned invalid"),
+            (Mock(returncode=1, stdout="{}"), RuntimeError, "review ended"),
+        ):
+            for stop, warning in (
+                (Mock(returncode=0), ""),
+                (Mock(returncode=7, stderr="private"), "review stop failed: exit 7\n"),
+                (OSError("private"), "review stop failed: OSError\n"),
+                (subprocess.TimeoutExpired("private", 30), "review stop failed: TimeoutExpired\n"),
+            ):
+                calls = [start, stop] if wait is None else [start, wait, stop]
+                with (
+                    self.subTest(wait=message, warning=warning),
+                    patch("time.monotonic", side_effect=[0, 10 if wait is None else 1]),
+                    patch("subprocess.run", side_effect=calls) as invoke,
+                    patch("sys.stderr", new_callable=StringIO) as stderr,
+                ):
+                    with self.assertRaisesRegex(error, message):
+                        run({"k": "ok"}, "", 10)
+                    self.assertEqual(invoke.call_args.args[0][1:], ["stop", run_id, "--now"])
+                    self.assertEqual(stderr.getvalue(), warning)
+
+    def test_budget_uses_fixed_decimals_without_rounding_up(self):
+        for value, expected in (
+            (0.000001, "0.000001"), (0.00001, "0.00001"), (1.2345679, "1.234567"),
+            (1.25, "1.25"), (10, "10"),
+        ):
+            with self.subTest(value=value):
+                run = live["reviewer_for"](self.repo, engine=self.fake_engine(), budget_usd=value)
+                run({"k": "ok"}, "", 10)
+                args = self.read_calls()[-2]["args"]
+                self.assertEqual(args[args.index("--budget-usd") + 1], expected)
+
+    def test_budget_rejects_sub_micro_dollars_and_invalid_inputs(self):
+        for value in (0.0000009, float("nan"), float("inf"), "1", None, 10**400):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                live["reviewer_for"](self.repo, budget_usd=value)
+
     def test_runner_failures_and_input_limits_keep_evidence_pending(self):
         keys = self.seed()
         for idx, (mode, expected) in enumerate((
@@ -609,6 +669,18 @@ sys.exit({code!r})
                 live["reviewer_for"](self.repo, **bad_kwargs)
         with self.assertRaises(ValueError):
             live["reviewer_for"]("relative/path")
+
+    def test_cli_rejects_non_positive_seconds(self):
+        script = Path(__file__).with_name("scan-review.py")
+        for seconds in ("0", "-1"):
+            with self.subTest(seconds=seconds):
+                result = subprocess.run([
+                    sys.executable, "-I", str(script), str(self.repo), str(self.path),
+                    "owner/project", "--owner", "owner", "--seconds", seconds,
+                ], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--seconds", result.stderr)
+                self.assertEqual(result.stdout, "")
 
     def test_dry_run_and_cli_start_no_subprocess_or_write_ledger(self):
         gh = self.fake_gh([])
