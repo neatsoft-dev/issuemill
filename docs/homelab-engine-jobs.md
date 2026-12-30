@@ -513,7 +513,7 @@ On Linux, overlapping calls for the same ledger return `None` before reading it.
 returns the `scan-inputs.py` manifest. An unchanged commit or empty change list returns `None`.
 Otherwise `scan(manifest)` must return all three lists (`duplicates`, `complexity`, `survivors`).
 The pass saves and returns that report. Errors propagate and leave the last success retryable.
-Pass `dry_run=True` to leave the ledger untouched. No timer is wired here.
+Pass `dry_run=True` to leave the ledger untouched. The Sunday job below saves its results.
 
 For the real previews, `inputs_for(repo, seed)` returns the `inputs` callback and
 `scan_for(repo)` returns the `scan` callback. `scan` runs both previews one after the other on the
@@ -617,6 +617,55 @@ submission history. Only with proof the request never created an issue and canno
 delete that marker's row where `resolved = 0` and rerun. Otherwise leave it reserved.
 
 Run `python3 -I infra/scripts/scan-filing.test.py` to exercise the callbacks offline.
+
+## Sunday code scans
+
+The optional user timer starts at 06:00 local time on Sunday and catches up after downtime.
+Install the [preview tools](#preview-weekly-code-findings-offline) and the engine first. Check
+GitHub sign-in, Gitleaks and the engine accounts. This job can run paid reviews and file issues.
+From the installed checkout, verify and install it with:
+
+```sh
+systemd-analyze --user verify infra/systemd/issuemill-engine-scan.service infra/systemd/issuemill-engine-scan.timer
+systemd-analyze calendar 'Sun *-*-* 06:00'
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-scan.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-scan.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now issuemill-engine-scan.timer
+systemctl --user list-timers issuemill-engine-scan.timer
+```
+
+For a manual pass or retry, run `systemctl --user start issuemill-engine-scan.service`.
+Check `systemctl --user status issuemill-engine-scan.service --no-pager` and
+`~/.local/state/issuemill/scans/status.json`. Run
+`systemctl --user disable --now issuemill-engine-scan.timer` to stop future passes.
+An active pass continues. Overlapping passes share one lock.
+
+Only registered live projects under `ENGINE_OWNER` run. Zero or missing lead limits are
+uncapped. Before each stage the job checks for a pause, project stop, account or group hold,
+deployment or active old engine. It checks the mapped main checkout's origin and reads the
+local `origin/main` snapshot without fetching. A snapshot with `.seed/commit` needs the mapped
+Seed checkout to exclude identical files. Refresh the tracking refs before a manual pass.
+
+After a rename, the job accepts a new origin only when GitHub confirms the registered name
+redirects to the same owner's repository matching the checkout folder. The old folder may link
+directly to that sibling. Review, filing and the ledger use the confirmed name. Registrations for
+the same repository share one pass and one status row under the first eligible registered name.
+Seed still needs an exact origin.
+
+Projects run in sequence for up to 18 hours total. Each gets 145 minutes for inputs and both
+previews, ten minutes for review and ten for filing. The ledger limits above still apply,
+including one 300-second, $1 review attempt and three new issue reservations per UTC ISO week.
+
+Keep the per-project SQLite files in the scans directory. A retry checks the cursor and
+processes pending findings or proposals even without new changes. A spent review reservation
+waits for next week. An uncertain send needs marker confirmation. A failed stage leaves other
+projects eligible. The atomic status file records the starting UTC ISO `week`, UTC `updated`
+timestamp and `projects` keyed by repository. Each row has `scanned` (cursor advances this pass),
+`findings` (all saved identities), `pending` (undecided), `reviewed` (completed reviews that week),
+`filed` (confirmed issues charged that week) and `proposals` (unresolved groups). A nonempty
+`retry` array marks an unfinished or failed stage, or a settings or checkout failure at the
+top level. Missing counts are unknown. Check the timestamp after an interrupted run.
 
 ## The weekly direction review
 

@@ -1,0 +1,9 @@
+[Unit]
+Description=Issuemill weekly code scans on Sunday at 06:00 local time
+
+[Timer]
+OnCalendar=Sun *-*-* 06:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
