@@ -28,7 +28,10 @@
  * sync for an app far behind (`seed-sync.ts`) and a library upgrade for an app that misses one
  * (`library-upgrade.ts`). Each poll, pass or none, it records whether pushes
  * are on and sends the test pushes the API recorded
- * (`engine-pushes/state.ts`, docs/engine-pushes.md, "Push state and test pushes").
+ * (`engine-pushes/state.ts`, docs/engine-pushes.md, "Push state and test pushes"). Beside the
+ * passes it is the one controller of the runs' shared CPU quota (`workstation-cpu-controller.ts`,
+ * docs/engine-runs.md, "Shared CPU budget"): every five seconds it reads the desktops' locks with
+ * `loginctl` and the online CPUs, and sets `app-issuemill.slice`'s quota with `systemctl`.
  *
  * @module
  */
@@ -112,7 +115,12 @@ import {
 } from "../../libs/server/engine-runs/+lib.ts"
 import { pushDueAsks } from "../../libs/server/engine-asks/+lib.ts"
 import { pushStatePoll, pushStateStore } from "../../libs/server/engine-pushes/+lib.ts"
-import { install, warnOwnerCasing } from "../../libs/server/engine-settings/+lib.ts"
+import {
+  install,
+  runWorkstationCpu,
+  warnOwnerCasing,
+  workstationCpuDeps,
+} from "../../libs/server/engine-settings/+lib.ts"
 import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import {
   hostAccountFiles,
@@ -324,6 +332,10 @@ export async function main(signal: AbortSignal): Promise<number> {
   // The concurrent tick already needs the waiting lock and a free connection for queries.
   const mergeLocks = createHostSql(processEnv)!
   const locks = createHostSql(processEnv)!
+  // The CPU budget's own connection, so no pass waits for it and it waits for no pass.
+  const cpuSql = createHostSql(processEnv, 1)!
+  const cpuStop = new AbortController()
+  let cpu: Promise<void> | undefined
   const updates = new Map<string, Promise<void>>()
   try {
     const { run, github, graphqlReset } = tickCommands(processEnv)
@@ -439,6 +451,11 @@ export async function main(signal: AbortSignal): Promise<number> {
       () => watchedRepos(sql, install().owner),
       (repos) => tick.github.defaultTips(repos),
     )
+    // Beside the passes and through a stop's drain, until `dispatch` has returned.
+    cpu = runWorkstationCpu(
+      workstationCpuDeps(cpuSql, cpuStop.signal, (line) => console.error(`dispatcher: ${line}`)),
+      cpuStop.signal,
+    )
     await dispatch({
       graphqlReset,
       // Merge steps share the maps the passes keep, so neither redoes the other's work.
@@ -493,7 +510,10 @@ export async function main(signal: AbortSignal): Promise<number> {
   } finally {
     // A branch update off the pass ends first: a push without its gate marker loses the gate.
     await Promise.allSettled(updates.values())
+    cpuStop.abort()
+    await cpu
     await Promise.all([
+      cpuSql.end({ timeout: 5 }),
       sql.end({ timeout: 5 }),
       mergeLocks.end({ timeout: 5 }),
       locks.end({ timeout: 5 }),

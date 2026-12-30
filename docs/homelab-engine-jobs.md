@@ -178,6 +178,8 @@ shadow mode, which every project is
 until it has a `queue_projects` row with `shadow = false`, starts nothing. For a project off shadow
 mode the pass starts a lead run per `start` row, and only while `runs-dashboard.service` reads
 `inactive` or `failed`. The unit's `PATH` holds `~/.local/bin`, where both Claude launchers live.
+It also keeps the [shared CPU quota](engine-runs.md#shared-cpu-budget) of the runs, reading the
+desktops' locks with `loginctl`.
 
 Install or refresh it; `restart` makes a running dispatcher load the new code:
 
@@ -967,8 +969,10 @@ priorities, the accounts signed in, the accounts paused now, each account's last
 usage reading with its age in minutes and
 whether the queue trusts it, each project's live and review switches,
 required checks, stop, lead limit and
-account, and each
-live group with its accounts, its projects, its daily limit and today's spend. It prints no env
+account, each
+live group with its accounts, its projects, its daily limit and today's spend, and the saved CPU
+budgets with the dispatcher's last check of them (`workstationCpu`, read only:
+[Shared CPU budget](engine-runs.md#shared-cpu-budget)). It prints no env
 value or token.
 
 From a shell on the host, set `DB_HOST=127.0.0.1 DB_PORT=5442` in front, as the other engine tasks

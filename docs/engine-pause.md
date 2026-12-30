@@ -166,7 +166,9 @@ A pass with a live project obeys this pause and ignores the mirrored one
 ([queue-inputs.md](queue-inputs.md#what-it-reads)). Now, the admin overview and the daily report
 show the same pause a pass obeys: this one while any project is live, else the mirrored
 `engine_meta.paused`, where an empty value means not paused (`readPassPause` in
-`libs/server/engine-queue/own-settings.ts`). The set itself is `setPause` in
+`libs/server/engine-queue/own-settings.ts`). The dispatcher's
+[CPU budget](engine-runs.md#shared-cpu-budget) reads the same one, to keep the last percentage while
+paused. The set itself is `setPause` in
 `libs/server/engine-settings/pause.ts`.
 
 The set never writes `engine_meta` nor the old engine's file, so a pass with no live project keeps

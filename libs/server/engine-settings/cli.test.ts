@@ -72,6 +72,11 @@ const settings = (): EngineSettings => ({
     { id: TWIN, name: `Twin`, accounts: [], projects: [], limitUsd: 0, todayUsd: 0 },
     { id: TWIN_TOO, name: `Twin`, accounts: [], projects: [], limitUsd: 0, todayUsd: 0 },
   ],
+  workstationCpu: {
+    settings: { selection: `automatic`, focus: 100, normal: 100, away: 100 },
+    configured: false,
+    status: null,
+  },
 })
 
 /**

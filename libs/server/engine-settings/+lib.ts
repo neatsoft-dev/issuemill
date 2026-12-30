@@ -103,3 +103,4 @@ export { readPriorities, setPriorities, type SetPrioritiesOutcome } from "./prio
 export { readProjectPool } from "./project-pool.ts"
 export { setProjectReview, type SetProjectReviewOutcome } from "./review.ts"
 export { setProjectStop, type SetProjectStopOutcome } from "./stop.ts"
+export { runWorkstationCpu, workstationCpuDeps } from "./workstation-cpu-controller.ts"

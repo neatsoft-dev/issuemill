@@ -3,8 +3,8 @@
 # frees. A pass records decision rows, then starts a lead run for each `start` row, which only a
 # project off shadow mode gets, and only while runs-dashboard.service is stopped. The task may run
 # `gh`, `/usr/bin/cat`, `systemctl`, `systemd-run`, `systemd-notify`, `claude` and, through `timeout`,
-# `codex app-server`, and no other
-# program. Install and check it as docs/homelab-engine-jobs.md, "The engine dispatcher", says.
+# `codex app-server`, and `loginctl`, and no other program. It also keeps the runs' shared CPU quota
+# (docs/engine-runs.md, "Shared CPU budget"). Install and check it as docs/homelab-engine-jobs.md, "The engine dispatcher", says.
 [Unit]
 Description=Issuemill (next): the engine dispatcher
 After=network-online.target

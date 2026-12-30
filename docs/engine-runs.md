@@ -1038,27 +1038,55 @@ Systemd creates `app-issuemill.slice` when the first run starts. All new runs sh
 budget. Existing runs stay in their original slice. Each agent and its shells inherit
 `DENO_JOBS=4` for parallel Deno tests, or a smaller positive value set at launch.
 
-On a 16-thread workstation, these persistent settings give all runs together up to ten CPUs
-per 20 ms period. Together they have the weight of two ordinary units in `app.slice`.
-Apply them as the engine user.
-Inspect the settings and the units in the slice with the next two commands.
+The dispatcher is the one controller of the slice's CPU quota
+(`libs/server/engine-settings/workstation-cpu-controller.ts`). The saved settings hold three
+percentages of the host's online CPUs, Focus, Normal and Away, and a selection. Every five seconds
+it applies one of them, without restarting a run:
+
+- A selected Focus, Normal or Away applies whatever the desktops do.
+- Automatic applies Normal while any local graphical session is unlocked, and Away when all are
+  locked or none is left. When the sessions cannot be read, it applies the lower of Normal and the
+  last applied percentage. A desktop that never sets `LockedHint` counts as unlocked.
+- While the engine is paused it keeps the last applied percentage.
+
+16 online CPUs at 62.55% make `CPUQuota=1000.80%`: fractions stay, rounded down to 0.01%, and never
+under 0.1%. The quota persists, and one removed or changed by hand comes back on the next step. It
+never changes `CPUWeight` or the quota period, and a failed read or set leaves the quota as it is.
+
+**Setup.** Nothing to install beyond the dispatcher. Until someone saves the settings, the
+controller sets nothing and the capacity stays as it is. Saving arrives with
+[#3074](https://github.com/spy4x/issuemill/issues/3074). The weight is a separate setting that you
+set by hand ([Choose the agents' CPU settings](mixed-load.md) recommends one):
 
 ```sh
-systemctl --user set-property app-issuemill.slice CPUWeight=200 CPUQuota=1000% CPUQuotaPeriodSec=20ms
-systemctl --user show app-issuemill.slice -p CPUWeight -p CPUQuotaPerSecUSec -p CPUQuotaPeriodUSec
-systemctl --user status app-issuemill.slice
+systemctl --user set-property app-issuemill.slice CPUWeight=50
 ```
 
-The budget follows processes in the slice. A separate `systemd-run --scope` outside it and
-containers started by the Docker daemon outside it have their own limits. This command removes
-the quota and restores the default weight and period.
+**Check.** `deno task engine:settings`
+([Read and change the settings](homelab-engine-jobs.md#read-and-change-the-settings)) prints
+`workstationCpu`: the saved settings and the last check, with the mode, the reason, the online
+CPUs, the percentage, the CPUs in force (`null` when unknown) and any error. The host's own answer:
 
 ```sh
-systemctl --user set-property app-issuemill.slice CPUWeight=100 CPUQuota= CPUQuotaPeriodSec=100ms
+systemctl --user show app-issuemill.slice -p CPUQuotaPerSecUSec -p CPUWeight -p ControlGroup
+cat "/sys/fs/cgroup$(systemctl --user show app-issuemill.slice -p ControlGroup --value)/cpu.max"
+journalctl --user -u issuemill-engine-dispatcher.service -n 50 --no-pager
 ```
 
-[Choose the agents' CPU settings](mixed-load.md) compares this budget with five others and
-recommends a lower weight without the quota.
+`cpu.max` exists once a run has started the slice.
+
+**Roll back.** Set all three percentages to 100. To remove the quota by hand, or before reverting to
+a release without the controller, stop the dispatcher first, since a revert leaves the last quota in
+place:
+
+```sh
+systemctl --user stop issuemill-engine-dispatcher.service
+systemctl --user set-property app-issuemill.slice CPUQuota=
+```
+
+**Outside the budget:** containers of the Docker daemon, a `systemd-run --scope` outside the slice,
+your own sessions and the dispatcher itself. Agents run as the same user and could change the
+slice: it is a budget, not a sandbox.
 
 ## One lead per issue
 
@@ -1098,6 +1126,10 @@ These machine names (the repository, the folders and the unit names) live in one
 ends `done` with its cost and answer in Postgres and its unit gone, that a run with a 20s deadline
 is stopped by its supervisor, with its child process, and recorded as `timeout`, and that a run in a
 missing folder is recorded as `failed` at once. It removes its units, container and folder on exit.
+
+`deno task test:engine-systemd cpu` proves the [shared CPU budget](#shared-cpu-budget) on a scratch
+slice, never the live one, in under a minute and without Docker: two units burn CPU while the real
+controller step sets the quota for a host of 4 and of 8 CPUs and restores a removed one.
 
 Its fake `claude-as` sits behind the real [account shim](#inside-a-run), so the account check runs
 too. The proof supplies only `infra/envs/.env.prod` and leaves `ENGINE_ENV_FILE` unset. It runs the

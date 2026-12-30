@@ -24,7 +24,11 @@ const { withSchema } = migratedSchema({
 
 Deno.test(`workstation CPU defaults to automatic full capacity without an applied budget`, async () => {
   await withSchema(async (sql) => {
-    expect(await readWorkstationCpu(sql)).toEqual({ settings: initial, lastPercent: null })
+    expect(await readWorkstationCpu(sql)).toEqual({
+      settings: initial,
+      lastPercent: null,
+      configured: false,
+    })
     expect(await sql`SELECT * FROM engine_workstation_cpu`).toHaveLength(0)
   })
 })
@@ -46,7 +50,11 @@ Deno.test(`workstation CPU survives a group switch on a new connection and annou
       change: { previous: initial, settings: manual },
     })
     await sql`UPDATE user_settings SET selected_group_id = ${next} WHERE user_id = 1`
-    expect(await readWorkstationCpu(app)).toEqual({ settings: manual, lastPercent: null })
+    expect(await readWorkstationCpu(app)).toEqual({
+      settings: manual,
+      lastPercent: null,
+      configured: true,
+    })
     expect(
       await sql`SELECT event_kind, entity_type, actor_user_id, request_id, details FROM audit_events`,
     ).toEqual([{
@@ -106,7 +114,11 @@ Deno.test(`workstation CPU concurrent first edits have one winner and retain the
     const winner = a.outcome === `set` ? manual : other
     expect([a.outcome, b.outcome].sort()).toEqual([`changed`, `set`])
     expect(a.outcome === `set` ? b : a).toEqual({ outcome: `changed`, current: winner })
-    expect(await readWorkstationCpu(sql)).toEqual({ settings: winner, lastPercent: 36.5 })
+    expect(await readWorkstationCpu(sql)).toEqual({
+      settings: winner,
+      lastPercent: 36.5,
+      configured: true,
+    })
     expect(await sql`SELECT id FROM audit_events`).toHaveLength(1)
   })
 })
@@ -125,11 +137,23 @@ Deno.test(`workstation CPU remembers applied budgets independently of edits, pau
     await sql`INSERT INTO engine_pause (reason) VALUES ('break')`
     await sql`INSERT INTO engine_load_limits (pressure) VALUES (40)`
     await recordWorkstationCpu(sql, 25.25)
-    expect(await readWorkstationCpu(app)).toEqual({ settings: initial, lastPercent: 25.25 })
+    expect(await readWorkstationCpu(app)).toEqual({
+      settings: initial,
+      lastPercent: 25.25,
+      configured: false,
+    })
     await setWorkstationCpu(app, manual, initial, actor)
-    expect(await readWorkstationCpu(sql)).toEqual({ settings: manual, lastPercent: 25.25 })
+    expect(await readWorkstationCpu(sql)).toEqual({
+      settings: manual,
+      lastPercent: 25.25,
+      configured: true,
+    })
     await recordWorkstationCpu(app, 100)
-    expect(await readWorkstationCpu(sql)).toEqual({ settings: manual, lastPercent: 100 })
+    expect(await readWorkstationCpu(sql)).toEqual({
+      settings: manual,
+      lastPercent: 100,
+      configured: true,
+    })
     expect(await sql`SELECT reason FROM engine_pause`).toEqual([{ reason: `break` }])
     expect(await sql`SELECT pressure FROM engine_load_limits`).toEqual([{ pressure: 40 }])
     expect(await sql`SELECT id FROM audit_events`).toHaveLength(1)

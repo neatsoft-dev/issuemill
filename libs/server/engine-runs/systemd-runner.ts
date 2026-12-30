@@ -10,6 +10,7 @@
 import { type } from "arktype"
 import { type CommandSpawner, runCommand } from "@spy4x/platform/server/run-command"
 import { DOCKER_TIMEOUT_MS, LEFTOVERS_MS, RESCUE_PUSH_MS, unitName } from "./run.ts"
+import { RUNS_SLICE } from "./slice-cpu.ts"
 import type { Runner, RunnerResult, UnitSpec, UnitState } from "./runner.ts"
 
 /** The most processes and memory one run's unit may use. */
@@ -70,7 +71,7 @@ export function unitCommand(spec: UnitSpec): string[] {
     `systemd-run`,
     `--user`,
     `--unit=${unitName(spec.id)}`,
-    `--slice=app-issuemill.slice`,
+    `--slice=${RUNS_SLICE}`,
     `--collect`,
     `--quiet`,
     // The main command reaches the process as given: no `$VAR` is replaced in it.
