@@ -350,6 +350,35 @@ class LiveFiling(unittest.TestCase):
         self.assertEqual(len(self.posts), 2)
         self.assertIn("Fix ＃2", self.posts[-1][1])
 
+    def test_stale_text_match_cannot_confirm_a_concurrent_timeout(self):
+        self.save("2026-53", "First")
+        self.pages = [self.page([self.issue("First")]), self.page([])]
+        self.reply = TimeoutError()
+        live_state = self.live["review"]["state"]
+        file_issues = live_state["file_issues"]
+
+        def interleave(path, project, lookup, create):
+            def overlap(*args):
+                found = lookup(*args)
+                with self.assertRaises(RuntimeError):
+                    self.file()
+                return found
+
+            live_state["file_issues"] = file_issues
+            file_issues(path, project, overlap, create)
+
+        with patch.dict(live_state, file_issues=interleave):
+            self.assertEqual(self.file(), 0)
+        self.assertEqual(len(self.posts), 1)
+        with state["ledger"](self.path) as db:
+            self.assertEqual(db.execute(
+                "SELECT charged_week IS NOT NULL, resolved FROM filings"
+            ).fetchall(), [(1, 0)])
+        self.pages = [self.page([self.issue(body="<!-- weekly-scan:2026-53:0 -->")])]
+        self.assertEqual(self.file(), 1)
+        self.assertEqual(self.file(), 1)
+        self.assertEqual(len(self.posts), 1)
+
     def test_uncertain_send_keeps_charge_until_exact_marker_is_seen(self):
         self.save("2026-53", "First", "Second", "Third", "Fourth")
         self.reply = "https://github.com/example-owner/seed/issues/1"

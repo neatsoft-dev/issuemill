@@ -111,10 +111,9 @@ def file_project(path, project, *, owner, dry_run=False):
         markers, coverage = history
         if f"<!-- {marker} -->" in markers:
             return True
-        # A matching proposal alone cannot confirm an interrupted send.
-        if db.execute("SELECT 1 FROM filings WHERE marker = ?", (marker,)).fetchone():
-            return False
-        return _key(group["proposal"]) in coverage or _key(_plain(group)) in coverage
+        if _key(group["proposal"]) in coverage or _key(_plain(group)) in coverage:
+            return review["state"]["TEXT_MATCH"]
+        return False
 
     def create(project, marker, group, priority):
         nonlocal blocked
@@ -156,7 +155,7 @@ def file_project(path, project, *, owner, dry_run=False):
     with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
         if not db.execute("SELECT 1 FROM reviews WHERE json_array_length(groups) > 0").fetchone():
             return 0
-        review["state"]["file_issues"](path, project, lookup, create)
+    review["state"]["file_issues"](path, project, lookup, create)
     if blocked:
         raise RuntimeError("weekly issue failed preflight")
     return filed_count(path, datetime.now(timezone.utc).strftime("%G-%V"))

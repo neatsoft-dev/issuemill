@@ -209,6 +209,9 @@ def plain_proposal(group):
     return "".join(chr(ord(c) + 0xfee0) if c in "@<>[]`#!" else c for c in text if c.isprintable())
 
 
+TEXT_MATCH = object()
+
+
 def file_issues(path, project, lookup, create, *, dry_run=False):
     """File reviewed groups through trusted engine callbacks, oldest first."""
     if dry_run:
@@ -227,13 +230,16 @@ def file_issues(path, project, lookup, create, *, dry_run=False):
         for marker, raw in pending:
             group = json.loads(raw)
             found = lookup(project, marker, group)
-            if type(found) != bool:
+            if type(found) != bool and found is not TEXT_MATCH:
                 raise ValueError("expected a definitive issue lookup")
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 # Compare immutable proposals under the same lock as the reservation.
-                # Only the original marker's lookup can confirm an interrupted send.
-                if not db.execute("SELECT 1 FROM filings WHERE marker = ?", (marker,)).fetchone():
+                if db.execute("SELECT 1 FROM filings WHERE marker = ?", (marker,)).fetchone():
+                    # A reservation may have appeared during lookup. Only its marker confirms it.
+                    if found is not True:
+                        continue
+                else:
                     charged = db.execute("""
                         SELECT f.resolved, g.value FROM reviews r, json_each(r.groups) g
                         JOIN filings f ON f.marker = 'weekly-scan:' || r.week || ':' || g.key
