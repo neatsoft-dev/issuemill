@@ -79,11 +79,14 @@ in the installer's dashboard. A moved or renamed option requires a fresh choice.
 The workspace, app, channel and Slack user must match the current install. The message timestamp
 must be at least as recent as that install. The installer still needs administrator access and
 access to the project. A successful press returns an empty 200 and saves the same answer as the
-dashboard. The usual tick handles it. If the store refuses the answer, the webhook acknowledges
-the press with an empty 200 and tries once to tell the person privately to check the dashboard.
-It posts only to a signed `https://hooks.slack.com/actions/…` URL, without following redirects
-or replacing the original message. Delivery times out after two seconds. Malformed actions and
-missing or untrusted response URLs get no follow-up.
+dashboard. The usual tick handles it. The webhook asks Slack to replace the question and buttons
+with the person who answered and their exact choice in plain text. A refused or duplicate press
+also returns an empty 200, but only the person who pressed sees a prompt to check the dashboard.
+
+Neither acknowledgment waits for Slack. The webhook posts once to a signed
+`https://hooks.slack.com/actions/…` URL, without following redirects. Delivery times out after
+two seconds. A failed update leaves the answer saved. Malformed actions and missing or untrusted
+response URLs get no follow-up.
 
 ## The stored install
 

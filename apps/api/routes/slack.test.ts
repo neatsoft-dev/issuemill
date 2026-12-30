@@ -871,10 +871,10 @@ describe(`Slack's events`, () => {
       expect((await press(api, body, headers)).status).toBe(401)
     }
     expect(calls).toEqual([])
+    expect(slack.calls).toEqual([])
     const response = await press(api, body)
     expect(response.status).toBe(200)
     expect(await response.text()).toBe(``)
-    expect(slack.calls).toEqual([])
     expect(calls).toEqual([{
       teamId: `T1`,
       appId: `A1`,
@@ -960,8 +960,61 @@ describe(`Slack's events`, () => {
     expect(requests.length).toBe(1)
   })
 
-  it(`skips missing or untrusted Slack refusal URLs`, async () => {
-    const { api, slack } = setUp()
+  it(`replaces the question once with the Slack answer and keeps a duplicate private`, async () => {
+    const requests: Request[] = []
+    const send = (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push(new Request(input, init))
+      return Promise.resolve(new Response(null, { status: 503 }))
+    }
+    const { api, installs, logged } = setUp({ clientOptions: { fetch: send as typeof fetch } })
+    let attempts = 0
+    installs.answer = () => Promise.resolve(++attempts === 1)
+    const value = `<!channel> <@U3> & *go* :wave: \n`.padEnd(200, `x`)
+    const body = form({ user: { id: `W2` }, actions: [{ ...button, value }] })
+    for (let i = 0; i < 2; i++) {
+      const response = await press(api, body)
+      expect(response.status).toBe(200)
+      expect(await response.text()).toBe(``)
+    }
+    expect(attempts).toBe(2)
+    expect(requests.map((request) => request.url)).toEqual([responseUrl, responseUrl])
+    expect(await requests[0].json()).toEqual({
+      response_type: `in_channel`,
+      replace_original: true,
+      blocks: [
+        { type: `section`, text: { type: `mrkdwn`, text: `<@W2> chose` } },
+        { type: `section`, text: { type: `plain_text`, text: value, emoji: false } },
+      ],
+    })
+    expect(await requests[1].json()).toEqual({
+      response_type: `ephemeral`,
+      replace_original: false,
+      text: `Couldn’t save this answer. Check the dashboard.`,
+    })
+    expect(logged).toEqual([])
+  })
+
+  it(`acknowledges a saved Slack answer even when delivery throws or rejects`, async () => {
+    let sends = 0
+    const send = () => {
+      if (++sends === 1) throw new Error(responseUrl)
+      return Promise.reject(new Error(responseUrl))
+    }
+    const { api, installs, logged } = setUp({ clientOptions: { fetch: send as typeof fetch } })
+    let saves = 0
+    installs.answer = () => (saves++, Promise.resolve(true))
+    for (let i = 0; i < 2; i++) {
+      const response = await press(api, form())
+      expect(response.status).toBe(200)
+      expect(await response.text()).toBe(``)
+    }
+    expect(saves).toBe(2)
+    expect(sends).toBe(2)
+    expect(logged).toEqual([])
+  })
+
+  it(`skips missing or untrusted Slack response URLs`, async () => {
+    const { api, installs, slack } = setUp()
     const skipped = [
       undefined,
       `bad`,
@@ -973,17 +1026,21 @@ describe(`Slack's events`, () => {
       responseUrl + `?query`,
       responseUrl + `#fragment`,
     ]
-    for (const response_url of skipped) {
-      expect((await press(api, form({ response_url }))).status).toBe(200)
+    for (const saved of [true, false]) {
+      installs.answer = () => Promise.resolve(saved)
+      for (const response_url of skipped) {
+        expect((await press(api, form({ response_url }))).status).toBe(200)
+      }
     }
     expect(slack.calls).toEqual([])
   })
 
   it(`does not acknowledge a Slack answer when the store fails`, async () => {
-    const { api, installs } = setUp()
+    const { api, installs, slack } = setUp()
     installs.answer = () => Promise.reject(new Error(`offline`))
     api.onError((_error, c) => c.body(null, 500))
     expect((await press(api, form())).status).toBe(500)
+    expect(slack.calls).toEqual([])
   })
 
   it(`is not found while the app is off`, async () => {

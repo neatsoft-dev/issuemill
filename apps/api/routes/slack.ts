@@ -407,26 +407,39 @@ export function createSlackWebhookRoute(slack: SlackApp | null): Hono<APIContext
         input,
         requestId: c.get(`requestId`) ?? null,
       })
-      // Slack ignores the acknowledgment body. Only the signed action URL can carry a refusal.
+      // Slack ignores the acknowledgment body. Only reply through the signed action URL.
       const { responseUrl } = press.interaction
       if (
-        !saved && responseUrl &&
+        responseUrl &&
         /^https:\/\/hooks\.slack\.com\/actions\/[\w-]+\/[\w-]+\/[\w-]+$/.test(responseUrl)
       ) {
         const send = slack.clientOptions?.fetch ?? fetch
-        void send(responseUrl, {
+        // Let Slack build the screen-reader fallback from the blocks so the label stays plain.
+        const reply = saved
+          ? {
+            response_type: `in_channel`,
+            replace_original: true,
+            blocks: [
+              { type: `section`, text: { type: `mrkdwn`, text: `<@${userId}> chose` } },
+              { type: `section`, text: { type: `plain_text`, text: button.value, emoji: false } },
+            ],
+          }
+          : {
+            response_type: `ephemeral`,
+            replace_original: false,
+            text: `Couldn’t save this answer. Check the dashboard.`,
+          }
+        const init: RequestInit = {
           method: `POST`,
           headers: { "content-type": `application/json` },
           redirect: `error`,
           signal: AbortSignal.timeout(2_000),
-          body: JSON.stringify({
-            response_type: `ephemeral`,
-            replace_original: false,
-            text: `Couldn’t save this answer. Check the dashboard.`,
-          }),
-        }).then((response) => response.body?.cancel()).catch(() => {
-          // Delivery is best effort. The error may contain the secret URL.
-        })
+          body: JSON.stringify(reply),
+        }
+        void Promise.resolve().then(() => send(responseUrl, init))
+          .then((response) => response.body?.cancel()).catch(() => {
+            // Delivery is best effort. The error may contain the secret URL.
+          })
       }
       return c.body(null, 200)
     }
