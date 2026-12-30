@@ -281,6 +281,44 @@ Deno.test(`every Claude account of a live project is read through its own comman
   })
 })
 
+Deno.test(`overlapping usage refreshes ping and save each account once, then check live accounts again`, async () => {
+  const { state, refresh } = world({ accounts: [NEATSOFT, PERSONAL] })
+  await Promise.all([refresh(), refresh()])
+  expect(state.calls.map(({ account }) => account)).toEqual([`neatsoft`, `personal`])
+  expect(state.saves).toBe(2)
+
+  state.accounts = [PERSONAL]
+  state.now = at(USAGE_READ_EVERY_MS)
+  await refresh()
+  expect(state.calls.map(({ account }) => account)).toEqual([`neatsoft`, `personal`, `personal`])
+})
+
+Deno.test(`overlapping usage refreshes share a pending ping's failure and retry after one minute`, async () => {
+  const started = Promise.withResolvers<void>()
+  const ping = Promise.withResolvers<RunCommandResult>()
+  const { state, refresh } = world({
+    run: () => {
+      started.resolve()
+      return ping.promise
+    },
+  })
+  const first = refresh()
+  await started.promise
+  const second = refresh()
+  ping.resolve(ran(``, 1))
+  const [a, b] = await Promise.allSettled([first, second])
+  if (a.status !== `rejected` || b.status !== `rejected`) throw new Error(`Both polls must reject`)
+  expect(b.reason).toBe(a.reason)
+  expect(state.calls).toHaveLength(1)
+
+  state.now = at(USAGE_RETRY_MS - 1)
+  await refresh()
+  expect(state.calls).toHaveLength(1)
+  state.now = at(USAGE_RETRY_MS)
+  await expect(refresh()).rejects.toThrow(`personal`)
+  expect(state.calls).toHaveLength(2)
+})
+
 Deno.test(`with no live project nothing is read or written`, async () => {
   const { state, refresh } = world({ accounts: [] })
   await refresh()

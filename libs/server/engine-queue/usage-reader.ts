@@ -159,8 +159,8 @@ export interface UsageRefresherDeps {
 }
 
 /**
- * A function to call on every poll. For each Claude account a live project runs on with no reading
- * younger than {@link USAGE_READ_EVERY_MS} (a run's or this one's), it pings the account
+ * Overlapping calls share one poll and its result. For each Claude account a live project runs on
+ * with no reading younger than {@link USAGE_READ_EVERY_MS}, it pings the account
  * ({@link readAccountUsage}) and stores the reading; the accounts are pinged at once. Per account,
  * the next attempt waits {@link USAGE_READ_EVERY_MS} after a success, {@link USAGE_RETRY_MS} after a
  * failed read or save, and {@link USAGE_READ_EVERY_MS} once after every {@link USAGE_RETRIES}
@@ -201,7 +201,7 @@ export function usageRefresher(deps: UsageRefresherDeps): () => Promise<void> {
       throw new DiagnosticError(`${account.account}: ${failureCategory(error)}`)
     }
   }
-  return async () => {
+  const poll = async () => {
     const accounts: { account: UsageAccount; previous: Date | null }[] = []
     for (const account of await deps.store.accounts()) {
       const previous = await due(account)
@@ -215,6 +215,11 @@ export function usageRefresher(deps: UsageRefresherDeps): () => Promise<void> {
     )
     if (reasons.length > 0) throw new DiagnosticError(reasons.join(`; `))
   }
+  let pending: Promise<void> | undefined
+  return () =>
+    pending ??= poll().finally(() => {
+      pending = undefined
+    })
 }
 
 /** What {@link accountsRecorder} runs on. */
