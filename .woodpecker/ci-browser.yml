@@ -162,8 +162,8 @@ steps:
             }
           }
           '
-      - e2e/mpa/run.sh
-      - SPA_SERVER=nginx e2e/spa/run.sh
+      - if [ "$${CI_PIPELINE_EVENT}" = manual ]; then e2e/mpa/run.sh --retries=1; else e2e/mpa/run.sh; fi
+      - if [ "$${CI_PIPELINE_EVENT}" = manual ]; then SPA_SERVER=nginx e2e/spa/run.sh --retries=1; else SPA_SERVER=nginx e2e/spa/run.sh; fi
     depends_on: []
 
   lighthouse:

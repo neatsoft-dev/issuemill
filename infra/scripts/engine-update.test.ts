@@ -2097,7 +2097,10 @@ Deno.test(`an unsent push of a held engine keeps the hold's reason for its retry
 
 const pushCheck = { context: `ci/woodpecker/push/ci`, state: `SUCCESS`, targetUrl: null }
 const run = { number: 71, event: `manual`, ref: `refs/heads/main`, commit: NEW }
-const steps = [`browser`, `lighthouse`].map((name) => ({ name, state: `success` }))
+const steps = [
+  { name: `browser`, state: `success`, id: 20 },
+  { name: `lighthouse`, state: `success` },
+]
 const workflow = { name: `ci-browser`, state: `success`, children: steps }
 const server = {
   name: `ci`,
@@ -2110,9 +2113,13 @@ const server = {
 const shard = {
   name: `e2e-nightly`,
   state: `success`,
-  children: [{ name: `e2e-full`, state: `success` }],
+  children: [{ name: `e2e-full`, state: `success`, id: 21 }],
 }
-const passed = { ...run, status: `success`, workflows: [workflow, server, shard, shard] }
+const secondShard = {
+  ...shard,
+  children: [{ ...shard.children[0], id: 22 }],
+}
+const passed = { ...run, status: `success`, workflows: [workflow, server, shard, secondShard] }
 
 /** Answer the real update pass with one pinned manual pipeline and count its starts. */
 function candidate(result: unknown, started = run) {
@@ -2128,6 +2135,9 @@ function candidate(result: unknown, started = run) {
       return Promise.resolve(Response.json(started))
     }
     if (path === `/api/repos/15/pipelines/71`) return Promise.resolve(Response.json(result))
+    if (/\/api\/repos\/15\/logs\/71\/(20|21|22)$/.test(path)) {
+      return Promise.resolve(Response.json([{ data: btoa(`  5 passed (3.2s)`) }]))
+    }
     return Promise.resolve(Response.json({ id: 15, cancel_previous_pipeline_events: [] }))
   }
   return { ...fake, starts, commits }
@@ -2137,7 +2147,7 @@ const cancelled = { ...pushCheck, state: `ERROR`, description: `Pipeline was can
 const images = [`image-api`, `image-spa-prod`, `image-admin-prod`, `image-mpa-prod`]
   .map((name) => ({ name, state: `success` }))
 const built = { ...server, children: [...server.children, ...images] }
-const verified = { ...passed, workflows: [workflow, built, shard, shard] }
+const verified = { ...passed, workflows: [workflow, built, shard, secondShard] }
 const suiteFile = `${dirname(UPDATE_HOLD)}/hourly-suite.json`
 
 /** Run the suite while the push is pending, then answer exact lookups after cancellation. */
@@ -2641,16 +2651,15 @@ const flakyLog = (titles: string[], count = titles.length) => [
 ]
 
 /**
- * {@link candidate} with a Playwright step id on both e2e shards (21 and 22) and the logs those
- * ids answer with; a missing log is a 404. Records every issue write.
+ * {@link candidate} with Playwright step ids on `browser` (20) and both e2e shards (21 and 22)
+ * and the logs those ids answer with; `20` defaults to a clean passing log unless given, and a
+ * missing or `null` log is a 404. Records every issue write.
  */
-function recovering(logs: Record<number, string[]>, result: typeof passed = passed) {
-  const [first, second] = [21, 22].map((id) => ({
-    ...shard,
-    children: [{ ...shard.children[0], id }],
-  }))
-  const others = result.workflows.filter(({ name }) => name !== `e2e-nightly`)
-  const fake = candidate({ ...result, workflows: [...others, first, second] })
+function recovering(
+  logs: Record<number, readonly string[] | null>,
+  result: typeof passed = passed,
+) {
+  const fake = candidate(result)
   const writes: { to: string; body: string; labels?: readonly string[] }[] = []
   const open = new Map<string, { ref: string; body: string; comments: IssueView[`comments`] }>()
   fake.deps.issues = {
@@ -2676,7 +2685,8 @@ function recovering(logs: Record<number, string[]>, result: typeof passed = pass
   fake.deps.ci.fetch = (url, init) => {
     const step = new URL(String(url)).pathname.match(/\/logs\/71\/(\d+)$/)?.[1]
     if (!step) return fetch(url, init)
-    const lines = logs[Number(step)]
+    const id = Number(step)
+    const lines = id in logs ? logs[id] : id === 20 ? [`  5 passed (3.2s)`] : undefined
     if (!lines) return Promise.resolve(new Response(``, { status: 404 }))
     return Promise.resolve(Response.json(lines.map((line) => ({
       data: btoa(String.fromCharCode(...new TextEncoder().encode(line))),
@@ -2705,18 +2715,101 @@ const red = {
   ),
 }
 
-Deno.test(`a green suite records each shard's recovered test on one issue and still deploys`, async () => {
-  const { deps, writes, ran } = recovering({ 21: flakyLog([`one`]), 22: flakyLog([`two`]) })
+Deno.test(`a green suite records browser and each shard's recovered test on one issue and still deploys`, async () => {
+  const { deps, writes, ran } = recovering({
+    20: flakyLog([`browser-one`]),
+    21: flakyLog([`one`]),
+    22: flakyLog([`two`]),
+  })
   await updatePass(deps)
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({ to: FLAKY_TITLE, labels: [`bug`, `p1-tooling`] })
-  for (const part of [`e2e/a.e2e.ts › one`, `e2e/a.e2e.ts › two`, NEW, `pipeline 71`]) {
+  for (
+    const part of [
+      `e2e/a.e2e.ts › browser-one`,
+      `e2e/a.e2e.ts › one`,
+      `e2e/a.e2e.ts › two`,
+      NEW,
+      `pipeline 71`,
+    ]
+  ) {
     expect(writes[0].body).toContain(part)
   }
   expect(writes[0].body.startsWith(`<!-- agent -->\n<!-- recovered-tests 71 -->\n`)).toBe(true)
   expect(writes[0].body).not.toContain(`could not be read`)
   expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
 })
+
+for (
+  const [name, flowName, stepName, logs] of [
+    [`browser`, `ci-browser`, `browser`, { 20: null }],
+    [`e2e-full`, `e2e-nightly`, `e2e-full`, { 21: null }],
+    [`browser empty`, `ci-browser`, `browser`, { 20: [] }],
+    [`e2e-full empty`, `e2e-nightly`, `e2e-full`, { 21: [] }],
+  ] as const
+) {
+  Deno.test(`a green suite with unreadable ${name} retry log blocks deploy and reports the step`, async () => {
+    const { deps, writes, ran, gate, lines } = recovering(logs)
+    await updatePass(deps)
+    expect((await gate()).waiting).toBeNull()
+    expect((await gate()).green).toBeNull()
+    expect(ran).not.toContain(DEPLOY)
+    expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`]])
+    expect(writes[0].body).toContain(`${flowName} ${stepName}: retry log unreadable`)
+    expect(lines).toContain(
+      `no log for ${flowName} ${stepName} of pipeline 71: recovered tests unread`,
+    )
+  })
+}
+
+for (const target of [`ci-browser`, `e2e-nightly`] as const) {
+  const stepName = target === `ci-browser` ? `browser` : `e2e-full`
+  Deno.test(`a green suite with missing ${target} ${stepName} step id blocks deploy and reports the step`, async () => {
+    const workflows = passed.workflows.map((flow) => {
+      if (flow.name !== target) return flow
+      return {
+        ...flow,
+        children: flow.children.map((step) =>
+          step.name === stepName ? { name: step.name, state: step.state } : step
+        ),
+      }
+    })
+    const { deps, writes, ran, gate, lines } = recovering({}, {
+      ...passed,
+      workflows: workflows as typeof passed.workflows,
+    })
+    await updatePass(deps)
+    expect((await gate()).waiting).toBeNull()
+    expect((await gate()).green).toBeNull()
+    expect(ran).not.toContain(DEPLOY)
+    expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`]])
+    expect(writes[0].body).toContain(`${target} ${stepName}: retry log missing step id`)
+    expect(lines).toContain(
+      `no log for ${target} ${stepName} of pipeline 71: recovered tests unread`,
+    )
+  })
+}
+
+for (
+  const [label, flowName, stepName, logs] of [
+    [`browser`, `ci-browser`, `browser`, { 20: flakyLog([`one`], 2) }],
+    [`e2e-full`, `e2e-nightly`, `e2e-full`, { 21: flakyLog([`one`], 2) }],
+  ] as const
+) {
+  Deno.test(`a green suite with incomplete ${label} retry summary posts both issues and blocks deploy`, async () => {
+    const { deps, writes, ran, gate } = recovering(logs)
+    await updatePass(deps)
+    expect((await gate()).waiting).toBeNull()
+    expect((await gate()).green).toBeNull()
+    expect(ran).not.toContain(DEPLOY)
+    expect(writes.map(({ labels }) => labels)).toEqual([
+      [`bug`, `p1-tooling`],
+      [`bug`, `p1-critical`],
+    ])
+    expect(writes[0].body).toContain(`Some names could not be read`)
+    expect(writes[1].body).toContain(`${flowName} ${stepName}: retry result incomplete`)
+  })
+}
 
 Deno.test(`a repeated poll of one pipeline records its recovered tests once`, async () => {
   const fake = recovering({ 21: flakyLog([`one`]), 22: flakyLog([`two`]) })

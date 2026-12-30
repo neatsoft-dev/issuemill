@@ -216,8 +216,11 @@ the host with it.
 - Both browser-test steps stop after that many failed tests (`e2e-full` counts them per pass).
   With sign-in broken every test fails, each after 30 s, and a step would otherwise run into its
   limit for one pass: 25 minutes for `e2e-smoke`, 55 for `e2e-full`.
-- A failed test is not retried: one failure fails the step, so a test that fails every second run
-  shows red, not green (`tests/playwright-retries.test.ts`).
+- Pull requests, tags, nightly cron runs and local runs do not retry failed tests: one failure
+  fails the step, so a test that fails every second run shows red, not green
+  (`tests/playwright-retries.test.ts`). Only the hourly `manual` pipeline retries failed browser
+  tests once (`--retries=1` in `browser` and `e2e-full`), records every recovered test on a
+  separate `p1-tooling` repair issue, and blocks the update if any retry result cannot be read.
 
 None of these steps needs a secret. A pull request from a fork waits until someone approves it in
 Woodpecker, because the repository requires approval for forks.
@@ -266,7 +269,8 @@ then deploys the newest verified commit. Its Woodpecker account needs
 permission to request manual pipelines. A hotfix uses the same checks immediately.
 The manual pipeline includes integration, runtime checks, all four deployed image builds,
 MPA, SPA, quick Lighthouse and both end-to-end shards. The updater reports failures, and tests
-that passed only on a retry, separately from merge checks. If the push ends in `ERROR` with
+that passed only on a retry, separately from merge checks, and blocks deployment if any retry log
+is missing, unreadable, empty or incomplete. If the push ends in `ERROR` with
 `Pipeline was canceled`, the updater can still deploy that SHA when the suite proves all four
 image builds passed and every other check succeeded. It checks the exact SHA again before
 deployment, even after the commit leaves the 20 most recent main commits.

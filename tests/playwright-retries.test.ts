@@ -1,12 +1,14 @@
 /**
- * Holds that CI never retries a browser test. With a retry, a test that fails every second run
- * shows green, and the flake reaches `main` unseen (spy4x/template#394). Each Playwright
- * configuration is loaded the way CI loads it, with `CI` set. Also holds that the configuration
- * e2e-local.sh writes records no trace in CI.
+ * Holds that CI never retries a browser test, except the hourly `manual` pipeline's `browser`
+ * and `e2e-full` steps, which pass `--retries=1` so the engine updater records every recovered
+ * test on its repair issue and blocks deploy if any retry log is missing or incomplete
+ * (docs/woodpecker-ci-setup.md). Each Playwright configuration is loaded the way CI loads it,
+ * with `CI` set. Also holds that the configuration e2e-local.sh writes records no trace in CI.
  */
 
 import { expect } from "@std/expect"
 import { fromFileUrl } from "@std/path"
+import { parse } from "@std/yaml"
 import { playwrightBaseConfig } from "@jsr/spy4x__preact-system/playwright"
 import { trackedFiles } from "./tracked-files.ts"
 
@@ -96,4 +98,37 @@ Deno.test("every Playwright configuration of the repository is checked", async (
     found.sort(),
     `Every Playwright configuration is checked for retries (tests/playwright-retries.test.ts); list each one in loadConfigs in that file, and drop one that is gone.`,
   ).toEqual(Object.keys(await loadConfigs()).sort())
+})
+
+Deno.test("only the hourly manual browser and e2e-full steps pass --retries=1", async () => {
+  const workflows = (await trackedFiles(ROOT)).filter((path) =>
+    /^\.woodpecker\/.+\.ya?ml$/.test(path)
+  )
+  const found: { path: string; step: string; command: string }[] = []
+  for (const path of workflows) {
+    const parsed = parse(await Deno.readTextFile(`${ROOT}${path}`)) as {
+      steps?: Record<string, { commands?: string[] }>
+    }
+    for (const [step, body] of Object.entries(parsed.steps ?? {})) {
+      for (const command of body.commands ?? []) {
+        if (command.includes(`--retries`)) found.push({ path, step, command: command.trim() })
+      }
+    }
+  }
+  const allowed = new Set([
+    `.woodpecker/ci-browser.yml:browser`,
+    `.woodpecker/e2e-nightly.yml:e2e-full`,
+  ])
+  expect(found.length).toBeGreaterThan(0)
+  for (const entry of found) {
+    expect(allowed.has(`${entry.path}:${entry.step}`)).toBe(true)
+    const match = entry.command.match(
+      /^if \[ "\$\$\{CI_PIPELINE_EVENT\}" = manual \]; then (.+); else (.+); fi$/,
+    )
+    expect(match, `expected manual-only conditional in ${entry.path}:${entry.step}`).not.toBeNull()
+    const [, manual, other] = match!
+    expect(manual.match(/--retries=\S+/g)).toEqual([`--retries=1`])
+    expect(other).not.toContain(`--retries`)
+    expect(manual.replace(/\s+--retries=1\b/, ``)).toBe(other)
+  }
 })
