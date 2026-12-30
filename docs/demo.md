@@ -225,7 +225,8 @@ updates the demo in the same PR:
   `oauth_client_id`, [mcp.md](mcp.md#connect-an-app)) are wiped like the rest and seeded with
   nothing: only a person can approve an app, and a secret is shown once, so seeded credentials
   could connect nothing.
-- **The engine's runs** (`runs`, `run_events`, [engine-runs.md](engine-runs.md)) are wiped like
+- **The engine's runs** (`runs`, `run_events`, `retained_runs`, `retained_run_prs`,
+  [engine-runs.md](engine-runs.md)) are wiped like
   the rest and seeded with nothing: only `engine:run start` on the host adds a run.
 - **Nightly documentation checks** (`docs_runs`, [engine-docs.md](engine-docs.md)) are wiped
   with their saved progress. The demo runs no checks and seeds none.

@@ -174,6 +174,16 @@ Claude, mirrored and interactive sessions still count calls on the day of each c
 `v_goal` counts whole runs on their start day and excludes interactive work. Its cost can differ
 from headless `v_output` when calls cross midnight, are missing or differ from a run's estimate.
 
+Migration `t_2026_12_30_100650_run_reporting.sql` adds `v_run_reports`. It reads each run once,
+preferring the live row to `retained_runs`. The session, output and goal views use it.
+`v_run_prs` keeps the repository and number available after expiry, so a later merge can still
+credit the issue and the account. A parked run's nonempty merge list counts as a handoff even
+when it names no valid PR.
+
+To preserve a completed run, lock it and call `retain_run_report(id)` before deleting it in the
+same transaction. The function copies only reporting fields and validated PR associations.
+It skips active runs. The migration schedules no cleanup and deletes no runs.
+
 Three functions give SQLite's results:
 
 - `engine_julianday(at)`: SQLite's `julianday`, from whole milliseconds.

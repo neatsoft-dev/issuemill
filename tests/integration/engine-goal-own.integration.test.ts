@@ -4,6 +4,7 @@ import postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { Provider } from "@domain/engine"
 import { readKpis } from "@server/engine-overview/kpis.ts"
+import { readAccountMerged } from "@server/engine-overview/account-stats.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
@@ -481,6 +482,143 @@ Deno.test(`v_goal shows the day's headless merged PRs and changed lines, not int
 })
 
 const ISSUE = `spy4x/ringmaster-next#1`
+
+// Only the test simulates expiry. The future cleanup owns deletion in the same transaction.
+async function expire(sql: postgres.Sql) {
+  await sql.begin(async (tx) => {
+    await tx`SELECT retain_run_report(id) FROM runs`
+    await tx`DELETE FROM runs WHERE ended_at IS NOT NULL`
+  })
+}
+
+Deno.test(`run retention rolls back with expiry, skips active runs and counts overlap once`, async () => {
+  await withSchema(async (sql) => {
+    const id = await ownRun(sql, {
+      issue: ISSUE,
+      result: { answer: `private`, prs: [prUrl(1), prUrl(1)] },
+    })
+    await sql`UPDATE runs SET name = 'chat', activity = 'private', cause = 'merge'`
+    const active = await ownRun(sql, { status: 1 })
+    await expect(sql.begin(async (tx) => {
+      await tx`SELECT retain_run_report(${id})`
+      await tx`DELETE FROM runs WHERE id = ${id}`
+      throw new Error(`abort expiry`)
+    })).rejects.toThrow(`abort expiry`)
+    expect(await sql`SELECT id FROM runs WHERE id = ${id}`).toHaveLength(1)
+    expect(await sql`SELECT * FROM retained_runs`).toHaveLength(0)
+    await sql`SELECT retain_run_report(id) FROM runs`
+    expect(await sql`SELECT * FROM v_run_reports`).toHaveLength(2)
+    expect(await sql`SELECT * FROM v_run_prs`).toHaveLength(2)
+    await expire(sql)
+    await sql`SELECT retain_run_report(${id})`
+    expect([...await sql`SELECT id FROM runs`]).toEqual([{ id: active }])
+    expect([...await sql`SELECT * FROM retained_runs`]).toEqual([{
+      id,
+      issue: ISSUE,
+      cwd: `/home/me/sync/code`,
+      account: `personal`,
+      mode: 3,
+      status: 2,
+      provider: 1,
+      started_at: NOON,
+      ended_at: NOON,
+      cost_micros: `1000000`,
+      estimate_micros: `0`,
+      cause: `merge`,
+      is_chat: true,
+      has_merge: false,
+    }])
+    expect(await sql`SELECT * FROM v_run_prs`).toHaveLength(1)
+  })
+})
+
+Deno.test(`run retention preserves mirror precedence, handoffs, session kind and provider costs`, async () => {
+  await withSchema(async (sql) => {
+    const id = await ownRun(sql, { status: 3, result: { merge: [{ pr: `o/r#1` }] } })
+    await session(sql, id)
+    await call(sql, id, 2)
+    await call(sql, `${id}:agent`, 3)
+    const codex = await ownRun(sql, {
+      status: 3,
+      provider: Provider.Codex,
+      costMicros: 4_000_000,
+      estimateMicros: 9_000_000,
+      result: { merge: [] },
+    })
+    const other = await ownRun(sql, {
+      status: 3,
+      provider: Provider.Antigravity,
+      costMicros: null,
+      estimateMicros: 8_000_000,
+      result: { merge: `invalid` },
+    })
+    await call(sql, codex, 16)
+    await call(sql, other, 32)
+    await mirroredRun(sql, { id: await ownRun(sql, { status: 3 }), costMicros: 2_000_000 })
+    const check = async () => {
+      expect(await kindOf(sql, id)).toEqual({ kind: `headless`, run_id: id })
+      expect(await goal(sql)).toMatchObject({
+        cost_usd: 15,
+        runs_done: 1,
+        runs_handed: 1,
+        runs_parked: 2,
+      })
+      expect([...await sql`SELECT kind, cost_usd, start_cost_usd FROM v_output`])
+        .toEqual([{ kind: `headless`, cost_usd: 17, start_cost_usd: 2 }])
+    }
+    await check()
+    await expire(sql)
+    await check()
+  })
+})
+
+Deno.test(`run retention keeps dot and hyphen repository names for queue recovery`, async () => {
+  await withSchema(async (sql) => {
+    await ownRun(sql, { issue: ISSUE, result: { prs: [`o/.github#1`, `o/-repo#2`] } })
+    const check = async () => {
+      expect([...await sql`SELECT repo FROM v_run_prs ORDER BY number`])
+        .toEqual([{ repo: `o/.github` }, { repo: `o/-repo` }])
+      expect([...await sql`SELECT issue, url FROM v_own_prs ORDER BY right(url, 1)`]).toEqual([
+        { issue: ISSUE, url: prUrl(1, `o/.github`) },
+        { issue: ISSUE, url: prUrl(2, `o/-repo`) },
+      ])
+    }
+    await check()
+    await expire(sql)
+    await check()
+  })
+})
+
+const lateMerges: [string, postgres.JSONValue][] = [
+  [`prs`, {
+    prs: [prUrl(1), prUrl(1).toUpperCase(), `private`, 12, `--flag/r#1`, `o/r#0`, `o/r#1234567890`],
+  }],
+  [`merge`, { merge: [{ pr: ISSUE, head: `private` }, { pr: `invalid` }] }],
+]
+for (const [source, result] of lateMerges) {
+  Deno.test(`run retention credits a late merge from ${source} once to output, issue and account`, async () => {
+    await withSchema(async (sql) => {
+      await project(sql, `ringmaster-next`, false)
+      await ownItem(sql, ISSUE)
+      const id = await ownRun(sql, { issue: ISSUE, result })
+      await expire(sql)
+      expect([...await sql`SELECT run_id, lower(repo) AS repo, number FROM retained_run_prs`])
+        .toEqual([
+          { run_id: id, repo: NEXT, number: 1 },
+        ])
+      expect(await readAccountMerged(sql, NOON)).toHaveLength(0)
+      const day = `2026-12-21`
+      await pr(sql, 1, { mergedAt: noonOf(day) })
+      expect(await issueDays(sql)).toEqual([{ day, merged_issues: 1 }])
+      expect([...await readAccountMerged(sql, noonOf(day))])
+        .toEqual([{ account: `personal`, today: 1, week: 1 }])
+      expect([
+        ...await sql`SELECT kind, merged_prs::int, changed_lines::int FROM v_output
+        WHERE day = ${day}`,
+      ]).toEqual(HEADLESS_ONE)
+    })
+  })
+}
 
 Deno.test(`a new-engine issue lands on the day its PR merged, not the day its row changed`, async () => {
   await withSchema(async (sql) => {
