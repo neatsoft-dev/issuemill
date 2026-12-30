@@ -1548,6 +1548,7 @@ export default {
     "Issuemill 将无法再访问 {workspace}，也不会保留你选择的频道。你可以随时重新添加 Issuemill。",
   "ProfileSlack.disconnect": "断开连接",
   "ProfileSlack.disconnecting": "正在断开连接…",
+  "ProfileSlack.changed": "Slack 连接已更改。再次断开连接前，请先核对工作区。",
   "ProfileSlack.disconnectFailed": "无法断开与 Slack 的连接。请检查网络连接后重试。",
   "ProfileTelegram.title": "Telegram",
   "ProfileTelegram.statusFailed": "无法加载你的 Telegram 关联状态。请检查网络连接后重试。",

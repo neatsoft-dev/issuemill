@@ -1974,6 +1974,8 @@ export default {
     "Issuemill n’aura plus accès à {workspace} et oubliera le canal que vous avez choisi. Vous pourrez ajouter à nouveau Issuemill à tout moment.",
   "ProfileSlack.disconnect": "Dissocier",
   "ProfileSlack.disconnecting": "Dissociation…",
+  "ProfileSlack.changed":
+    "La connexion à Slack a changé. Vérifiez l’espace de travail avant de le déconnecter à nouveau.",
   "ProfileSlack.disconnectFailed":
     "Impossible de dissocier Slack. Vérifiez votre connexion et réessayez.",
   "ProfileTelegram.title": "Telegram",

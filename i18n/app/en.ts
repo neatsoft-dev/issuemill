@@ -1758,6 +1758,8 @@ export default {
     "Issuemill loses access to {workspace} and forgets the channel you chose. You can add it again anytime.",
   "ProfileSlack.disconnect": "Disconnect",
   "ProfileSlack.disconnecting": "Disconnecting…",
+  "ProfileSlack.changed":
+    "The Slack connection changed. Review the workspace before disconnecting it again.",
   "ProfileSlack.disconnectFailed":
     "Could not disconnect Slack. Check your connection and try again.",
   "ProfileTelegram.title": "Telegram",

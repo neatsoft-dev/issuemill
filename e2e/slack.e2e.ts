@@ -177,6 +177,14 @@ test("disconnecting asks first, stays open on a failure, and ends at Add to Slac
     await confirm.click()
     await expect(dialog).toContainText("Could not disconnect Slack.")
 
+    stub.disconnectStatus = 409
+    await confirm.click()
+    await expect(dialog).toBeHidden()
+    const disconnect = page.locator("[data-e2e=slack-disconnect]")
+    await expect(disconnect).toHaveAccessibleDescription(/The Slack connection changed/)
+    await expect(disconnect).toBeFocused()
+    await disconnect.press("Enter")
+    await expect(dialog).toBeVisible()
     stub.disconnectStatus = 200
     await confirm.click()
     await expect(dialog).toBeHidden()
@@ -184,6 +192,36 @@ test("disconnecting asks first, stays open on a failure, and ends at Add to Slac
     await expect(page.locator("[data-e2e=slack-add]")).toBeFocused()
   })
 })
+
+for (const moved of [false, true]) {
+  test(`disabled Slack after retry ${moved ? "keeps outside focus" : "returns to notifications"}`, async ({ page, request }) => {
+    await withAccount(request, async (email) => {
+      await signIn(page, email, password)
+      const reply = Promise.withResolvers<void>()
+      let failed = false
+      await page.route("**/api/slack", async (route) => {
+        if (!failed) {
+          failed = true
+          return route.fulfill({
+            status: 500,
+            json: { error: { code: "internal", message: "No" } },
+          })
+        }
+        await reply.promise
+        return route.fulfill({ json: { enabled: false, installs: [] } })
+      })
+      await gotoApp(page, "/profile/notifications", card(page))
+      const push = page.locator("[data-e2e=push-devices] [data-e2e=push-register]")
+      const digest = page.locator("[data-e2e=digest-on] [role=switch]")
+      await expect(push).toBeVisible()
+      await page.locator("[data-e2e=slack-status-failed] button").press("Enter")
+      if (moved) await digest.focus()
+      reply.resolve()
+      await expect(card(page)).toHaveCount(0)
+      await expect(moved ? digest : push).toBeFocused()
+    })
+  })
+}
 
 test("the Arabic card fits a phone at 390 and 360 px, connected and not", async ({ browser, request }) => {
   await withAccount(request, async (email) => {

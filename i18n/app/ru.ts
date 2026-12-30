@@ -2003,6 +2003,8 @@ export default {
     "Issuemill потеряет доступ к «{workspace}» и забудет выбранный канал. Подключить Slack снова можно в любой момент.",
   "ProfileSlack.disconnect": "Отключить",
   "ProfileSlack.disconnecting": "Отключаем…",
+  "ProfileSlack.changed":
+    "Подключение к Slack изменилось. Проверьте рабочее пространство перед повторным отключением.",
   "ProfileSlack.disconnectFailed":
     "Не удалось отключить Slack. Проверьте подключение к интернету и попробуйте ещё раз.",
   "ProfileTelegram.title": "Telegram",

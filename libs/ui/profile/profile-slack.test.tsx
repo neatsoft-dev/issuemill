@@ -75,6 +75,7 @@ const ACME: SlackWorkspace = {
   saveFailed: false,
   disconnecting: false,
   disconnectFailed: false,
+  generation: 1,
 }
 
 /** Draws the card, or draws it again with other props; `calls` says what it asked for. */
@@ -119,10 +120,51 @@ describe("the profile's Slack card", () => {
 
   it("moves focus to the first control once a failed status is read", async () => {
     await draw({ failed: true })
+    find("[data-e2e=slack-status-failed] button").focus()
     await click("[data-e2e=slack-status-failed] button")
     expect(calls).toEqual(["reload"])
     await draw({ workspaces: [] })
     expect(focused()).toBe("slack-add")
+  })
+
+  for (const moved of [false, true]) {
+    it(`a disabled Slack retry ${moved ? "keeps outside focus" : "returns to push devices"}`, async () => {
+      const push = document.createElement("div")
+      push.dataset.e2e = "push-devices"
+      push.innerHTML = '<button id="register"></button><button id="outside"></button>'
+      document.body.append(push)
+      await draw({ failed: true })
+      const retry = "[data-e2e=slack-status-failed] button"
+      find(retry).focus()
+      await click(retry)
+      await draw({ failed: true, loading: true })
+      if (moved) find("#outside").focus()
+      await draw({})
+      expect(focused()).toBe(moved ? "outside" : "register")
+    })
+  }
+
+  it("returns to the digest switch when no push action is available", async () => {
+    const digest = document.createElement("div")
+    digest.dataset.e2e = "digest-on"
+    digest.innerHTML = '<button role="switch" id="digest"></button>'
+    document.body.append(digest)
+    await draw({ failed: true })
+    const retry = "[data-e2e=slack-status-failed] button"
+    find(retry).focus()
+    await click(retry)
+    await draw({})
+    expect(focused()).toBe("digest")
+  })
+
+  it("keeps outside focus when a delayed retry finds a workspace", async () => {
+    await draw({ failed: true })
+    await click("[data-e2e=slack-status-failed] button")
+    const outside = document.createElement("button")
+    document.body.append(outside)
+    outside.focus()
+    await draw(acme())
+    expect(document.activeElement === outside).toBe(true)
   })
 
   it("lands a person back from Slack on the picker that needs a channel", async () => {
@@ -342,6 +384,50 @@ describe("the profile's Slack card", () => {
     expect(find("a[data-e2e=slack-add-again]").getAttribute("href")).toBe("/api/slack/install")
   })
 
+  it("requires a fresh confirmation for the same id and name in a batched refresh", async () => {
+    await draw(acme())
+    await click("[data-e2e=slack-disconnect]")
+    await click("[data-e2e=slack-disconnect-confirm]")
+    await draw(acme({ generation: 2, disconnectFailed: true }))
+    expect(has("[data-e2e=slack-disconnect-dialog]")).toBe(false)
+    await click("[data-e2e=slack-disconnect]")
+    expect(has("[data-e2e=slack-disconnect-confirm]")).toBe(true)
+    expect(has("[data-e2e=slack-disconnect-error]")).toBe(false)
+    expect(calls).toEqual(["disconnect w1"])
+  })
+
+  it("explains a replacement after a failed refresh on the new Disconnect button", async () => {
+    await draw(acme())
+    await click("[data-e2e=slack-disconnect]")
+    find("[data-e2e=slack-disconnect-confirm]").focus()
+    await click("[data-e2e=slack-disconnect-confirm]")
+    await draw({ loading: true })
+    await draw({ failed: true })
+    expect(document.activeElement === find("[data-e2e=slack-status-failed] button")).toBe(true)
+    await click("[data-e2e=slack-status-failed] button")
+    await draw({
+      workspaces: [{ ...ACME, id: "w2", generation: 3 }, { ...ACME, generation: 3 }],
+    })
+    const replacement = find("[data-e2e=slack-disconnect][aria-describedby]")
+    expect(document.activeElement === replacement).toBe(true)
+    const id = replacement.getAttribute("aria-describedby")
+    expect(text(`#${id}`)).toContain("The Slack connection changed.")
+    expect(find("#slack-changed").closest("dd")).not.toBeNull()
+    expect(has("[data-e2e=slack-disconnect-dialog]")).toBe(false)
+  })
+
+  for (const remaining of [false, true]) {
+    it(`a delayed removal focuses ${remaining ? "another Disconnect" : "Add to Slack"}`, async () => {
+      await draw(acme())
+      await click("[data-e2e=slack-disconnect]")
+      find("[data-e2e=slack-disconnect-confirm]").focus()
+      await click("[data-e2e=slack-disconnect-confirm]")
+      await draw({ loading: true })
+      await draw({ workspaces: remaining ? [{ ...ACME, id: "w2", generation: 2 }] : [] })
+      expect(focused()).toBe(remaining ? "slack-disconnect" : "slack-add")
+    })
+  }
+
   it("asks before it disconnects, keeps the dialog on a failure, then lands on Add to Slack", async () => {
     const dialog = "[data-e2e=slack-disconnect-dialog]"
     const connected = { ...acme({ channelId: "C1" }) }
@@ -357,6 +443,7 @@ describe("the profile's Slack card", () => {
     expect(has(dialog)).toBe(true)
     expect(text("[data-e2e=slack-disconnect-error]")).toContain("Could not disconnect")
 
+    find("[data-e2e=slack-disconnect-confirm]").focus()
     await draw({ workspaces: [] })
     expect(has(dialog)).toBe(false)
     expect(focused()).toBe("slack-add")

@@ -2064,6 +2064,7 @@ export default {
     "سيفقد Issuemill إمكانية الوصول إلى {workspace} ولن يحتفظ بالقناة التي اخترتها. يمكنك إضافته مجددًا في أي وقت.",
   "ProfileSlack.disconnect": "إلغاء الربط",
   "ProfileSlack.disconnecting": "جارٍ إلغاء الربط…",
+  "ProfileSlack.changed": "تغيّر اتصال Slack. راجع مساحة العمل قبل محاولة قطع الاتصال مجددًا.",
   "ProfileSlack.disconnectFailed": "تعذّر إلغاء ربط Slack. تحقّق من اتصالك وحاول مجددًا.",
   "ProfileTelegram.title": "Telegram",
   "ProfileTelegram.statusFailed": "تعذّر تحميل ربط Telegram. تحقّق من اتصالك وحاول مجددًا.",

@@ -1865,6 +1865,8 @@ export default {
     "Issuemill verliert den Zugriff auf {workspace} und vergisst den ausgewählten Channel. Du kannst es jederzeit wieder hinzufügen.",
   "ProfileSlack.disconnect": "Trennen",
   "ProfileSlack.disconnecting": "Wird getrennt …",
+  "ProfileSlack.changed":
+    "Die Slack-Verbindung hat sich geändert. Prüfe den Workspace, bevor du die Verbindung erneut trennst.",
   "ProfileSlack.disconnectFailed":
     "Slack konnte nicht getrennt werden. Prüfe deine Internetverbindung und versuche es noch einmal.",
   "ProfileTelegram.title": "Telegram",

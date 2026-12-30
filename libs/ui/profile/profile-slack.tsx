@@ -11,6 +11,7 @@ import { Stack } from "@spy4x/preact-ui/layout"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { TOUCH_TARGET } from "@spy4x/preact-ui/page-header"
 import { SettingGroup, SettingList, SettingRow } from "@spy4x/preact-ui/setting-row"
+import { useFocusFallback } from "@spy4x/preact-ui/use-focus-after-removal"
 import type {
   SlackChannel,
   SlackChannelsResponse,
@@ -21,6 +22,8 @@ import { useAppText } from "../shell/i18n.ts"
 
 /** One connected workspace as the card shows it. */
 export interface SlackWorkspace extends SlackInstallView {
+  /** Status snapshot that owns this install. A reinstall can reuse both its id and name. */
+  generation: number
   /** Its public channels, or `null` until Slack has answered once. */
   channels: SlackChannelsResponse | null
   /** The channels are being read. */
@@ -76,13 +79,27 @@ const pickerId = (id: string) => `slack-channel-${id}`
  */
 export function SlackCard(props: SlackCardProps): JSX.Element | null {
   const { workspaces, failed, loading, outcome } = props
-  const [confirming, setConfirming] = useState<{ id: string; sent: boolean } | null>(null)
+  const [confirming, setConfirming] = useState<
+    {
+      id: string
+      generation: number
+      sent: boolean
+    } | null
+  >(null)
   const root = useRef<HTMLDivElement>(null)
-  const retried = useRef(false)
-  const count = useRef(0)
+  const previousRoot = root.current
   const t = useAppText()
   const focusOn = (selector: string) => root.current?.querySelector<HTMLElement>(selector)?.focus()
-  const focusFirstAction = () => focusOn(`[data-e2e=slack-add], [data-e2e=slack-disconnect]`)
+  const actions = `[data-e2e=slack-add], [data-e2e=slack-disconnect]`
+  useFocusFallback(
+    root,
+    () =>
+      root.current?.querySelector<HTMLElement>(`[aria-describedby=slack-changed]`) ??
+        root.current?.querySelector<HTMLElement>(workspaces ? actions : `button, [role=status]`) ??
+        previousRoot?.ownerDocument.querySelector<HTMLElement>(
+          `[data-e2e=push-devices] button:not([disabled]), [data-e2e=digest-on] [role=switch]`,
+        ),
+  )
 
   const known = workspaces !== null
   useEffect(() => {
@@ -91,23 +108,27 @@ export function SlackCard(props: SlackCardProps): JSX.Element | null {
       const next = workspaces.find((workspace) => !workspace.channelId) ?? workspaces[0]
       if (outcome !== `installed`) focusOn(`[data-e2e=slack-outcome]`)
       else if (next) focusOn(`#${pickerId(next.id)}`)
-      else focusFirstAction()
+      else focusOn(actions)
       root.current?.scrollIntoView({ block: `center` })
-    } else if (retried.current) focusFirstAction()
-    retried.current = false
+    }
   }, [known, outcome])
 
   const connected = workspaces?.length ?? 0
-  useEffect(() => {
-    // The dialog went in the same render, so its own focus restore ran before this.
-    if (connected < count.current) focusFirstAction()
-    count.current = connected
-  }, [connected])
-
-  if (!workspaces && !failed) return null
+  if (!workspaces && !failed) {
+    // Keep a focus target between losing the dialog and receiving the replacement status.
+    return loading && confirming
+      ? (
+        <div ref={root}>
+          <span role="status" tabIndex={-1}>{t.t(`ProfileNotifications.working`)}</span>
+        </div>
+      )
+      : null
+  }
   const nameOf = (workspace: SlackWorkspace) =>
     workspace.teamName ? isolate(workspace.teamName) : t.t(`ProfileSlack.unnamed`)
-  const leaving = workspaces?.find((workspace) => workspace.id === confirming?.id)
+  const selected = workspaces?.find((workspace) => workspace.id === confirming?.id)
+  const leaving = selected?.generation === confirming?.generation ? selected : undefined
+  const replacement = leaving ? undefined : selected
   const add = (
     <Button
       href={INSTALL_HREF}
@@ -139,10 +160,7 @@ export function SlackCard(props: SlackCardProps): JSX.Element | null {
                 class={TOUCH_TARGET}
                 busy={loading}
                 busyLabel={t.t(`ProfileNotifications.working`)}
-                onClick={() => {
-                  retried.current = true
-                  props.onReload()
-                }}
+                onClick={props.onReload}
               >
                 {t.t(`ProfileSlack.tryAgain`)}
               </Button>
@@ -183,7 +201,14 @@ export function SlackCard(props: SlackCardProps): JSX.Element | null {
           <SettingList key={workspace.id}>
             <SettingRow
               label={t.t(`ProfileSlack.workspace`)}
-              value={<span class="wrap-anywhere">{nameOf(workspace)}</span>}
+              value={
+                <>
+                  <span class="wrap-anywhere">{nameOf(workspace)}</span>
+                  {workspace === replacement && (
+                    <Notice id="slack-changed" tone="info">{t.t(`ProfileSlack.changed`)}</Notice>
+                  )}
+                </>
+              }
               dataE2E="slack-workspace"
               action={
                 <Button
@@ -192,7 +217,13 @@ export function SlackCard(props: SlackCardProps): JSX.Element | null {
                   size="sm"
                   class={TOUCH_TARGET}
                   data-e2e="slack-disconnect"
-                  onClick={() => setConfirming({ id: workspace.id, sent: false })}
+                  aria-describedby={workspace === replacement ? "slack-changed" : undefined}
+                  onClick={() =>
+                    setConfirming({
+                      id: workspace.id,
+                      generation: workspace.generation,
+                      sent: false,
+                    })}
                 >
                   <Rich
                     parts={t.parts(`ProfileSlack.disconnectHidden`, {

@@ -1706,6 +1706,8 @@ export default {
     "Issuemillは{workspace}にアクセスできなくなり、チャンネルの選択も解除されます。Issuemillはいつでも追加し直せます。",
   "ProfileSlack.disconnect": "連携を解除",
   "ProfileSlack.disconnecting": "連携を解除しています…",
+  "ProfileSlack.changed":
+    "Slack の接続が変更されました。もう一度接続を解除する前に、ワークスペースを確認してください。",
   "ProfileSlack.disconnectFailed":
     "Slackの連携を解除できませんでした。接続を確認して、もう一度お試しください。",
   "ProfileTelegram.title": "Telegram",

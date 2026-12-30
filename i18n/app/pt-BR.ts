@@ -1902,6 +1902,8 @@ export default {
     "O Issuemill perde o acesso a {workspace} e esquece o canal que você escolheu. Você pode adicionar o Issuemill de novo quando quiser.",
   "ProfileSlack.disconnect": "Desconectar",
   "ProfileSlack.disconnecting": "Desconectando…",
+  "ProfileSlack.changed":
+    "A conexão com o Slack mudou. Confira o espaço de trabalho antes de desconectá-lo novamente.",
   "ProfileSlack.disconnectFailed":
     "Não foi possível desconectar o Slack. Confira sua conexão e tente de novo.",
   "ProfileTelegram.title": "Telegram",
