@@ -3569,7 +3569,8 @@ CREATE TABLE engine_quota_history (
     resets_at TIMESTAMPTZ(3),
     source INT2 NOT NULL,
     refill BOOLEAN NOT NULL DEFAULT FALSE,
-    PRIMARY KEY (provider, subscription, pool, first_at),
+    tie_order INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (provider, subscription, pool, first_at, tie_order),
     CHECK (last_at >= first_at)
 );
 

@@ -253,7 +253,7 @@ const record = (sql: postgres.Sql, sample: Sample = {}) =>
 const rows = async (sql: postgres.Sql) => [
   ...await sql`SELECT provider, subscription, pool, first_at AS "firstAt", last_at AS "lastAt",
       percent, resets_at AS "resetsAt", source, refill
-    FROM engine_quota_history ORDER BY provider, subscription, pool, first_at`,
+    FROM engine_quota_history ORDER BY provider, subscription, pool, first_at, tie_order`,
 ]
 
 const row = (
@@ -372,12 +372,37 @@ const DECISIONS: [string, Sample | null, Sample, ReturnType<typeof row>[]][] = [
     [row(NOW), row(minutes(1), minutes(1), 40, null)],
   ],
   [
-    `a new row in the same millisecond is dated just after the latest`,
+    `distinct readings in one millisecond keep their observation time`,
     {},
     { percent: 41 },
-    [row(NOW), row(new Date(NOW.getTime() + 1), new Date(NOW.getTime() + 1), 41)],
+    [row(NOW), row(NOW, NOW, 41)],
   ],
 ]
+
+for (const count of [2, 3]) {
+  Deno.test(`a refill one millisecond after ${count} tied readings appears once`, () =>
+    withSchema(async (sql) => {
+      await offer(sql, `agy`)
+      const values = [40, 41, 42].slice(0, count)
+      for (const percent of values) await record(sql, { percent })
+      expect(await record(sql, { percent: 41 })).toBe(count === 2)
+      await record(sql, { percent: values.at(-1)!, source: QuotaSource.HostFiles })
+      const at = new Date(NOW.getTime() + 1)
+      const refill = { percent: 0, at, refill: true }
+      expect(await record(sql, refill)).toBe(true)
+      expect(await record(sql, refill)).toBe(false)
+      expect(await rows(sql)).toEqual([
+        ...values.map((percent, i) =>
+          row(NOW, NOW, percent, RESET, i === count - 1 ? QuotaSource.HostFiles : QuotaSource.Ping)
+        ),
+        row(at, at, 0, RESET, QuotaSource.Ping, true),
+      ])
+      expect(await sql`SELECT tie_order FROM engine_quota_history ORDER BY first_at, tie_order`)
+        .toEqual([...values.keys(), 0].map((tie_order) => ({ tie_order })))
+      const [timeline] = await readQuotaHistory(sql, null, at)
+      expect(timeline.observations.map((o) => o.percent)).toEqual([...values, 0])
+    }))
+}
 
 for (const [name, first, next, expected] of DECISIONS) {
   Deno.test(name, () =>
@@ -531,8 +556,10 @@ Deno.test(`fractional quota migration keeps whole readings and rejects nonfinite
   const migration = `t_2026_12_30_064500_fractional_quota.sql`
   await withFreshSchema(async (sql, before) => {
     await offer(sql, `agy`)
-    await record(before)
-    await applyMigrations(sql, [migration])
+    await before`INSERT INTO engine_quota_history
+      (provider, subscription, pool, first_at, last_at, percent, resets_at, source)
+      VALUES (${Provider.Antigravity}, 'agy', 'all', ${NOW}, ${NOW}, 40, ${RESET}, ${QuotaSource.Ping})`
+    await applyMigrations(sql, [migration, `t_2026_12_30_081938_quota_ties.sql`])
     await record(sql, { percent: 40.01, at: minutes(1) })
     expect(await rows(sql)).toEqual([row(NOW), row(minutes(1), minutes(1), 40.01)])
     for (const percent of [NaN, Infinity, -Infinity, -0.01]) {

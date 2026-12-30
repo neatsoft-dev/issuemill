@@ -88,13 +88,14 @@ export async function recordQuota(
   const timeline = `${provider}:${subscription}:${pool}`
   await tx`SELECT pg_advisory_xact_lock(${QUOTA_LOCK}, hashtext(${timeline}))`
   const [latest] = await tx<
-    Pick<QuotaObservation, "firstAt" | "lastAt" | "percent" | "resetsAt" | "refill">[]
+    (Omit<QuotaObservation, "source"> & { tieOrder: number })[]
   >`
-    SELECT first_at AS "firstAt", last_at AS "lastAt", percent, resets_at AS "resetsAt", refill
+    SELECT first_at AS "firstAt", tie_order AS "tieOrder", last_at AS "lastAt",
+      percent, resets_at AS "resetsAt", refill
       FROM engine_quota_history
      WHERE provider = ${provider} AND subscription = ${subscription} AND pool = ${pool}
-     ORDER BY first_at DESC LIMIT 1`
-  let firstAt = at
+     ORDER BY first_at DESC, tie_order DESC LIMIT 1`
+  let tieOrder = 0
   if (latest) {
     const reset = resetsAt?.getTime()
     const latestReset = latest.resetsAt?.getTime()
@@ -107,7 +108,7 @@ export async function recordQuota(
         UPDATE engine_quota_history
            SET last_at = ${at}, source = ${source}
          WHERE provider = ${provider} AND subscription = ${subscription} AND pool = ${pool}
-           AND first_at = ${latest.firstAt}`
+           AND first_at = ${latest.firstAt} AND tie_order = ${latest.tieOrder}`
       return true
     }
     if (reset !== undefined && latestReset !== undefined) {
@@ -115,12 +116,12 @@ export async function recordQuota(
       if (reset === latestReset && percent < latest.percent && !refill) return false
     }
     // Keep distinct ordinary readings in the same millisecond in write order.
-    if (elapsed === 0) firstAt = new Date(at.getTime() + 1)
+    if (at.getTime() === latest.firstAt.getTime()) tieOrder = latest.tieOrder + 1
   }
   await tx`
     INSERT INTO engine_quota_history
-      (provider, subscription, pool, first_at, last_at, percent, resets_at, source, refill)
-    VALUES (${provider}, ${subscription}, ${pool}, ${firstAt}, ${firstAt}, ${percent},
+      (provider, subscription, pool, first_at, tie_order, last_at, percent, resets_at, source, refill)
+    VALUES (${provider}, ${subscription}, ${pool}, ${at}, ${tieOrder}, ${at}, ${percent},
       ${resetsAt}, ${source}, ${refill})`
   return true
 }
@@ -155,7 +156,7 @@ export async function readQuotaHistory(
       JOIN engine_quota_history h
         ON h.provider = a.provider AND h.subscription = COALESCE(a.quota_primary, a.account)
      WHERE h.last_at >= ${since} AND ${visible}
-     ORDER BY a.account, h.pool, h.first_at`
+     ORDER BY a.account, h.pool, h.first_at, h.tie_order`
   const timelines: QuotaTimeline[] = []
   const resolve = activePromotions(promotions, now)
   for (let i = 0; i < rows.length;) {
