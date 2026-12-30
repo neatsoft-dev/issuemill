@@ -2579,25 +2579,10 @@ Deno.test(`#2580 a hotfix tests the tip immediately and never substitutes a prev
 })
 
 Deno.test(`#2580 hourly promotion keeps the last full green across a newer red, reported once per tip`, async () => {
-  const { deps, clock, ran, starts, commits } = candidate(passed)
-  const requests: string[] = []
-  const reports: string[] = []
-  deps.issues = {
-    openIssueByTitle: () => Promise.resolve(reports.length ? `${REPO}#13` : null),
-    viewIssue: () => Promise.reject(new Error(`no issue to view`)),
-    createIssue(repo, _title, body, labels) {
-      expect(repo).toBe(REPO)
-      expect(labels).toContain(`p1-critical`)
-      requests.push(`create`)
-      reports.push(body)
-      return Promise.resolve(`${REPO}#13`)
-    },
-    commentIssue(ref, body) {
-      requests.push(ref)
-      reports.push(body)
-      return Promise.resolve()
-    },
-  }
+  const { deps, clock, ran, starts, commits, writes } = recovering({
+    21: flakyLog([]),
+    22: flakyLog([]),
+  })
   await releaseTarget(deps, NEW, false)
   const original = deps.run
   let tip = MID
@@ -2606,16 +2591,18 @@ Deno.test(`#2580 hourly promotion keeps the last full green across a newer red, 
   const fetch = deps.ci.fetch
   deps.ci.fetch = async (url, init) => {
     const path = new URL(String(url)).pathname
-    if (path.endsWith(`/logs/71/12`)) {
+    const number = tip === MID ? 72 : 73
+    if (path.endsWith(`/logs/${number}/12`)) {
       return Response.json(
         [` FAILURES`, `schema snapshot => ./db.test.ts:1:1`].map((line) => ({ data: btoa(line) })),
       )
     }
     const answer = await fetch(url, init)
-    if (init?.method === `POST`) return Response.json({ ...run, commit: tip })
-    if (path.endsWith(`/pipelines/71`)) {
+    if (init?.method === `POST`) return Response.json({ ...run, number, commit: tip })
+    if (path.endsWith(`/pipelines/${number}`)) {
       return Response.json({
         ...run,
+        number,
         commit: tip,
         status: `failure`,
         workflows: [{
@@ -2634,13 +2621,15 @@ Deno.test(`#2580 hourly promotion keeps the last full green across a newer red, 
     await updatePass(deps)
   }
   expect(starts).toHaveLength(3)
-  expect(requests).toEqual([`create`, `${REPO}#13`])
+  expect(writes.map(({ to }) => to)).toEqual([SUITE_TITLE, `${REPO}#50`])
+  const reports = writes.map(({ body }) => body)
   expect(reports[0]).toContain(`schema snapshot`)
   expect(reports[0]).toContain(`${NEW}...${MID}`)
   expect(reports[1]).toContain(`${NEW}...${tip}`)
   expect(ran.filter((step) => DEPLOY_STEPS.includes(step))).toEqual(DEPLOY_STEPS)
 })
 
+const SUITE_TITLE = `Repair Issuemill's hourly main suite`
 const FLAKY_TITLE = `Repair flaky tests in Issuemill's hourly suite`
 type IssueView = Awaited<ReturnType<UpdateDeps[`issues`][`viewIssue`]>>
 /** A Playwright log whose summary counts `count` recovered tests and names `titles`. */
@@ -2744,12 +2733,20 @@ for (
   const [name, flowName, stepName, logs] of [
     [`browser`, `ci-browser`, `browser`, { 20: null }],
     [`e2e-full`, `e2e-nightly`, `e2e-full`, { 21: null }],
+    [`browser rejected`, `ci-browser`, `browser`, { 21: flakyLog([]), 22: flakyLog([]) }],
     [`browser empty`, `ci-browser`, `browser`, { 20: [] }],
     [`e2e-full empty`, `e2e-nightly`, `e2e-full`, { 21: [] }],
   ] as const
 ) {
   Deno.test(`a green suite with unreadable ${name} retry log blocks deploy and reports the step`, async () => {
     const { deps, writes, ran, gate, lines } = recovering(logs)
+    if (name === `browser rejected`) {
+      const fetch = deps.ci.fetch
+      deps.ci.fetch = (url, init) =>
+        String(url).endsWith(`/logs/71/20`)
+          ? Promise.reject(new Error(`offline`))
+          : fetch(url, init)
+    }
     await updatePass(deps)
     expect((await gate()).waiting).toBeNull()
     expect((await gate()).green).toBeNull()
@@ -2811,29 +2808,54 @@ for (
   })
 }
 
-Deno.test(`a repeated poll of one pipeline records its recovered tests once`, async () => {
-  const fake = recovering({ 21: flakyLog([`one`]), 22: flakyLog([`two`]) })
-  loseOneSave(fake)
-  expect(await updatePass(fake.deps)).toEqual({ success: false, error: `disk full` })
-  expect((await fake.gate()).pending).not.toBeNull()
-  await updatePass(fake.deps)
-  expect(fake.writes).toHaveLength(1)
-  expect((await fake.gate()).pending).toBeNull()
-})
-
-Deno.test(`an open flaky-test issue gets one comment per pipeline`, async () => {
-  const fake = recovering({ 21: flakyLog([`one`]), 22: flakyLog([]) })
-  // An earlier pipeline recorded the same test, and an outsider quoted this pipeline's marker.
-  fake.open.set(FLAKY_TITLE, {
-    ref: `${REPO}#13`,
-    body: `<!-- recovered-tests 70 -->\n- "e2e/a.e2e.ts › one"`,
-    comments: [{ author: { login: `outsider` }, body: `<!-- recovered-tests 71 -->` }],
+for (
+  const [title, marker, result, priority] of [
+    [SUITE_TITLE, `hourly-suite`, red, `p1-critical`],
+    [FLAKY_TITLE, `recovered-tests`, passed, `p1-tooling`],
+  ] as const
+) {
+  const logs = { 21: flakyLog(result === red ? [] : [`one`]), 22: flakyLog([]) }
+  Deno.test(`#3144 ${marker} issue body prevents a duplicate after a lost save`, async () => {
+    const fake = recovering(logs, result)
+    loseOneSave(fake)
+    expect(await updatePass(fake.deps)).toEqual({ success: false, error: `disk full` })
+    expect((await fake.gate()).pending).not.toBeNull()
+    await updatePass(fake.deps)
+    expect(fake.writes.map(({ to, labels }) => [to, labels])).toEqual([[title, [`bug`, priority]]])
+    expect(fake.writes[0].body).toContain(`<!-- ${marker} 71 -->`)
+    expect((await fake.gate()).pending).toBeNull()
   })
-  loseOneSave(fake)
-  await updatePass(fake.deps)
-  await updatePass(fake.deps)
-  expect(fake.writes.map(({ to }) => to)).toEqual([`${REPO}#13`])
-})
+
+  Deno.test(`#3144 only the owner's ${marker} comment for this pipeline prevents a repeat`, async () => {
+    const fake = recovering(logs, result)
+    fake.open.set(title, {
+      ref: `${REPO}#13`,
+      body: `<!-- ${marker} 70 -->`,
+      comments: [{ author: { login: `outsider` }, body: `<!-- ${marker} 71 -->` }],
+    })
+    loseOneSave(fake)
+    expect(await updatePass(fake.deps)).toEqual({ success: false, error: `disk full` })
+    await updatePass(fake.deps)
+    expect(fake.writes.map(({ to }) => to)).toEqual([`${REPO}#13`])
+    expect((await fake.gate()).pending).toBeNull()
+  })
+
+  Deno.test(`a failed ${marker} write keeps the run pending for the next pass`, async () => {
+    const fake = recovering(logs, result)
+    const create = fake.deps.issues.createIssue
+    fake.deps.issues.createIssue = () => {
+      fake.deps.issues.createIssue = create
+      return Promise.reject(new Error(`GitHub is down`))
+    }
+    expect(await updatePass(fake.deps)).toEqual({ success: false, error: `GitHub is down` })
+    expect((await fake.gate()).pending).not.toBeNull()
+    expect(fake.ran).not.toContain(DEPLOY)
+    await updatePass(fake.deps)
+    expect(fake.writes).toHaveLength(1)
+    if (result === passed) expect(fake.ran.slice(-3)).toEqual(DEPLOY_STEPS)
+    else expect(fake.ran).not.toContain(DEPLOY)
+  })
+}
 
 Deno.test(`a green suite without recovered tests makes no issue call`, async () => {
   const log = [`  5 passed (3.2s)`]
@@ -2884,6 +2906,27 @@ for (
   })
 }
 
+Deno.test(`#3144 neither report embeds Markdown images from test names`, async () => {
+  const title = String.raw`![plain](https://example.com) \\![escaped](https://example.com)`
+  const failed = {
+    ...server,
+    state: `failure`,
+    children: [{ name: `integration`, state: `failure`, id: 12 }],
+  }
+  const { deps, writes } = recovering({
+    21: flakyLog([title]),
+    22: flakyLog([]),
+    12: [` FAILURES`, `${title} => ./db.test.ts:1:1`],
+  }, { ...red, workflows: [workflow, failed, shard, secondShard] })
+  await updatePass(deps)
+  expect(writes).toHaveLength(2)
+  for (const { body } of writes) {
+    expect(body).toContain(`[plain]`)
+    expect(body).toContain(`[escaped]`)
+    expect(body).not.toContain(`![`)
+  }
+})
+
 Deno.test(`a recovered test's name cannot mention, hide or draw anything`, async () => {
   const { deps, writes } = recovering({
     21: flakyLog([`@someone <!-- <b>bold</b>`]),
@@ -2901,21 +2944,6 @@ Deno.test(`a record of more than 40 recovered tests says how many it left out`, 
   await updatePass(deps)
   expect(writes[0].body.match(/^- "/gm)).toHaveLength(40)
   expect(writes[0].body).toContain(`3 more names left out.`)
-})
-
-Deno.test(`a failed flaky-test write keeps the run pending for the next pass`, async () => {
-  const fake = recovering({ 21: flakyLog([`one`]), 22: flakyLog([]) })
-  const create = fake.deps.issues.createIssue
-  fake.deps.issues.createIssue = () => {
-    fake.deps.issues.createIssue = create
-    return Promise.reject(new Error(`GitHub is down`))
-  }
-  expect(await updatePass(fake.deps)).toEqual({ success: false, error: `GitHub is down` })
-  expect((await fake.gate()).pending).not.toBeNull()
-  expect(fake.ran).not.toContain(DEPLOY)
-  await updatePass(fake.deps)
-  expect(fake.writes).toHaveLength(1)
-  expect(fake.ran.slice(-3)).toEqual(DEPLOY_STEPS)
 })
 
 Deno.test(`#2580 a failed hotfix retry revokes an earlier pass of the same SHA`, async () => {

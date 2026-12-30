@@ -874,7 +874,7 @@ const MAX_NAMES = 40
 /** Test names from a CI log as a list: bounded, and unable to mention anyone or open markup. */
 const nameList = (names: readonly string[]) =>
   [...new Set(names)].slice(0, MAX_NAMES).map((name) =>
-    `- ${quote(name, 180).replaceAll(`@`, `＠`).replaceAll(`<`, `&lt;`)}`
+    `- ${quote(name, 180).replaceAll(`@`, `＠`).replaceAll(`<`, `&lt;`).replaceAll(`![`, `&#33;[`)}`
   ).join(`\n`)
 
 /**
@@ -947,19 +947,28 @@ Find why each test below failed the first time and repair it.
 ${[nameList([...found]), ...notes].filter(Boolean).join(`\n\n`)}
 
 </details>`
-  const owner = REPO.split(`/`)[0]
-  const ref = await deps.issues.openIssueByTitle(REPO, FLAKY_TITLE, owner)
-  if (!ref) {
-    await deps.issues.createIssue(REPO, FLAKY_TITLE, body, [`bug`, `p1-tooling`])
-    return problems
-  }
-  // A pass that stopped after posting polls the same pipeline again. An outsider's comment does
-  // not count, so it cannot keep a pipeline off the issue.
-  const issue = await deps.issues.viewIssue(ref)
-  const ours = issue.comments.filter(({ author }) => author?.login === owner)
-  if ([issue, ...ours].some((post) => post.body.includes(marker))) return problems
-  await deps.issues.commentIssue(ref, body)
+  await postReport(deps.issues, FLAKY_TITLE, `p1-tooling`, marker, body)
   return problems
+}
+
+/** A poll after a lost save can repeat a report. Only the owner's posts count. */
+async function postReport(
+  issues: UpdateDeps[`issues`],
+  title: string,
+  priority: string,
+  marker: string,
+  body: string,
+) {
+  const owner = REPO.split(`/`)[0]
+  const ref = await issues.openIssueByTitle(REPO, title, owner)
+  if (!ref) {
+    await issues.createIssue(REPO, title, body, [`bug`, priority])
+    return
+  }
+  const issue = await issues.viewIssue(ref)
+  const ours = issue.comments.filter(({ author }) => author?.login === owner)
+  if ([issue, ...ours].some((post) => post.body.includes(marker))) return
+  await issues.commentIssue(ref, body)
 }
 
 /** Publish only bounded test names and the exact comparison, never logs or commit messages. */
@@ -984,7 +993,9 @@ async function reportSuite(
   const from = green ?? (await deps.readState()).deployed
   const changes = from ? `compare/${from}...${run.commit}` : `commits/${run.commit}`
   const names = nameList(failed)
+  const marker = `<!-- hourly-suite ${run.number} -->`
   const body = `<!-- agent -->
+${marker}
 ## In short
 
 Hourly pipeline ${run.number} failed on ${run.commit}. Merges continue.
@@ -1006,9 +1017,7 @@ Check the [commits since the last green run](https://github.com/${REPO}/${change
 ${names || `No test names available. Check pipeline ${run.number}.`}
 
 </details>`
-  const ref = await deps.issues.openIssueByTitle(REPO, TITLE, REPO.split(`/`)[0])
-  if (ref) await deps.issues.commentIssue(ref, body)
-  else await deps.issues.createIssue(REPO, TITLE, body, [`bug`, `p1-critical`])
+  await postReport(deps.issues, TITLE, `p1-critical`, marker, body)
 }
 
 /** Identify the suite request whether it stalled before or after the headers arrived. */
