@@ -49,9 +49,7 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
   match with `agent-run link <new> --blocked-by <open>`. Ignore translation catalogs, routes,
   the nav and shared docs.
 
-### Before you brief an implementer
-
-Settle these in the brief:
+### In the brief before an implementer starts
 
 - **Neighbours.** Name each open PR that changes a file this issue will change
   (`gh pr list -R <owner>/<repo> --author {{owner}} --json number,headRefName,files`), so the implementer keeps
@@ -79,7 +77,11 @@ Settle these in the brief:
 - **Tests to run.** Search all test files for each changed module, route, component, table and
   deleted file. List each file by its exact, existing path (no folder), a file that runs for
   minutes with `--filter "<test name>"`, and one mutation check per decision the done-when names.
-- **Design of the change.** The home of any general helper, by the `shared-libs` skill.
+- **Design.** Place general helpers per `shared-libs`.
+- **`Siblings` table.** Name a test per row. Cover every operation, input form, caller, failure
+  path and branch of new or changed decisions. List applicable outcomes (success, failure,
+  refusal, late answer, repeat, malformed input). Test worst accepted untrusted input and its
+  time and memory cost.
 - **Edge cases and invariants** (empty, duplicate, concurrent and failing input, each state of a
   live tick: claimed or not, answered or not, a label present or absent; what stays true),
   **Callers and side-effects** (each caller of a changed export; what else the change writes,
@@ -99,12 +101,9 @@ Settle these in the brief:
   once, even after a fix, then only its failed tests; leave the full check, whole integration files
   and browser tests to CI, saying so in the PR body. Brief reviewers the same. Before
   review, run the guards task (`AGENTS.md`), loaded or not.
-- Before review, the PR body holds two lists. `New tests`: each new test, run on the old
-  code (loaded or not), with its failing assertion, never a missing import or timeout; one that
-  cannot fail there (a new module, behaviour kept) gives a red `Mutation:` line instead. `Siblings`:
-  every operation, input form and caller of the thing changed, each with its test or why none; and,
-  each with a test, every branch of a new or changed decision, every failure path and, for
-  untrusted input, the worst input accepted and its cost in time and memory.
+- Keep `Siblings` in the PR body, adding rows as found. In `New tests`, list each new test's
+  failing assertion on old code even under load (never an import error or timeout). If it
+  cannot fail there (new module, behaviour kept), give a red `Mutation:` line.
 - Never add, loosen or waive a check or a rule (a lint allowance, a private-names
   entry, a rule's wording) in the issue's PR: name the need in the report, and you land that change
   first (global "Rules about rules").
@@ -149,8 +148,9 @@ or `preact-components` type.
   then push and run `engine-facts <pr> <facts-file> --worktree <the PR's worktree>`, which
   rewrites the Facts block with each command's literal output at the head and refuses an unbacked
   or stale claim: fix, rerun until it exits 0, before any reviewer.
-- Before any reviewer, check both lists: `New tests` holds every test the diff adds, each red on an
-  assertion, and your `git grep` finds no sibling missing. A gap → an implementer first.
+- Before review, verify each added test's red assertion in `New tests` and `git grep` for
+  missing siblings. Gaps → implementer first.
+- Give each reviewer `Siblings`. Ask: “Compared with the diff, which row is missing?”
 - Right before the first review and before ending `parked` on CI, rerun the neighbour check and
   name each PR opened or merged since the brief that changes a file this PR changes. One that fixes
   the same issue or failing spec → keep the first PR and close the later one with a comment
