@@ -2,6 +2,8 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { PROJECT_LIVE_SET_EVENT, RunMode } from "@domain/engine"
+import { answerRow } from "@server/engine-asks/+lib.ts"
+import { UserRole } from "@domain/identity"
 import { QueueStatus } from "@server/engine-queue/+lib.ts"
 import { insertRun, RunStatus } from "@server/engine-runs/+lib.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
@@ -196,5 +198,43 @@ Deno.test(`all-shadow shared repo_id uses PROJECT_LIVE_SET_EVENT tie-breaker`, a
     expect(resolved.ownerOf(`beta`)).toBe(`beta`)
     expect(resolved.ownerOf(`alpha-renamed`)).toBe(`beta`)
     expect(resolved.displayNameOf(`beta`)).toBe(`alpha-renamed`)
+  })
+})
+
+Deno.test(`answerRow redacts decision option labels naming a renamed project alias`, async () => {
+  await withSchema(async (sql, app) => {
+    const groupA = await engineGroup(sql)
+    await accountInGroup(sql, `acct-a`, groupA)
+    await onAccount(sql, `shop`, `acct-a`)
+    const groupB = await otherGroup(sql)
+    await accountInGroup(sql, `acct-b`, groupB)
+    await onAccount(sql, `site`, `acct-b`)
+
+    await sql`INSERT INTO queue_projects (project, shadow, repo_id, repo_name, updated_at) VALUES
+      ('shop', FALSE, 1001, 'acme/shop', ${NOW}),
+      ('site', FALSE, 1002, 'acme/site-next', ${NOW})`
+
+    const [{ id: userId }] = await sql<{ id: number }[]>`
+      WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+      INSERT INTO users (id, first_name, last_name, role)
+      SELECT id, 'Test', 'Operator', ${UserRole.ADMIN} FROM auth_user RETURNING id`
+
+    const askId = uuidV7()
+    const options = [{ label: `Close site-next#42`, detail: `` }]
+    await sql`INSERT INTO asks (id, project, issue, source, kind, question, options, created_at)
+      VALUES (${askId}, 'shop', 'acme/shop#1', 'github:acme/shop#1', 'decision',
+        'Pick one', ${sql.json(options)}, ${NOW})`
+
+    const scopeA = { groups: new Set([groupA]), unassigned: false }
+    const result = await answerRow(
+      app,
+      { askId, option: 0 },
+      { userId, requestId: null },
+      scopeA,
+    )
+    expect(result.outcome).toBe(`answered`)
+    if (result.outcome === `answered`) {
+      expect(result.answer.option).toBe(`Close another group's issue`)
+    }
   })
 })

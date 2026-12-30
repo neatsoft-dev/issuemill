@@ -20,6 +20,7 @@ import { codeProject, ownerRepo } from "@server/engine-settings/install.ts"
 import { type GroupScope, readProjectGroups } from "@server/engine-settings/groups.ts"
 import { isoTime } from "@server/engine-overview/days.ts"
 import { allRuns, readRunStats, signInAccount } from "@server/engine-overview/runs.ts"
+import { readProjectAliases } from "@server/engine-overview/project-aliases.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { readRelations } from "@server/engine-queue/+lib.ts"
@@ -169,7 +170,14 @@ export async function readEngineRun(
     if (page === null) return null
     const full = { ...page, ...await readAround(db, page, sees) }
     if (scope === null) return full
-    return scopedRun(full, scope, await readProjectGroups(db), await readProjectNames(db))
+    const aliases = await readProjectAliases(db)
+    return scopedRun(
+      full,
+      scope,
+      await readProjectGroups(db),
+      await readProjectNames(db, aliases),
+      aliases.ownerOf,
+    )
   })
 }
 

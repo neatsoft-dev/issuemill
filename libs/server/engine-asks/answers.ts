@@ -21,6 +21,7 @@ import {
 } from "@domain/engine"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
+import { readProjectAliases } from "@server/engine-overview/project-aliases.ts"
 import { issueScope } from "@server/engine-overview/project-scope.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
@@ -83,7 +84,8 @@ export async function answerInTransaction(
     : { askId: null, issue: input.issue, since: input.since, option: undefined }
   // Its own statement, so the read below is newer than a sync it waited for.
   if (askId !== null) await db`SELECT 1 FROM asks WHERE id = ${askId} FOR UPDATE`
-  const { rows } = await readWaiting(db)
+  const aliases = await readProjectAliases(db)
+  const { rows } = await readWaiting(db, null, undefined, aliases)
   const row = rows.find((row) =>
     askId !== null
       ? row.askId === askId
@@ -100,8 +102,10 @@ export async function answerInTransaction(
   let shown = full
   if (scope !== null && full !== undefined) {
     const groups = await readProjectGroups(db)
-    const names = await readProjectNames(db)
-    shown = issueScope(scope, groups, names, row.project).cutLabels(options)[option!]
+    const names = await readProjectNames(db, aliases)
+    shown = issueScope(scope, groups, names, row.project, aliases.ownerOf).cutLabels(options)[
+      option!
+    ]
   }
   if (full !== undefined && posted !== undefined && posted !== shown) {
     return { outcome: `option_invalid` }

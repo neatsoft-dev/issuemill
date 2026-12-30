@@ -185,4 +185,19 @@ describe(`scopedRun`, () => {
     const everything = { groups: new Set([G1, G2]), unassigned: true }
     expect(scopedRun(page(), everything, GROUPS, NAMES)).toEqual(page())
   })
+
+  it(`redacts short-form alias references when given ownerOf`, () => {
+    const ownerOf = (name: string) => name.toLowerCase() === `site-next` ? `site` : name
+    const full = {
+      ...page(),
+      title: `Fix site-next#42`,
+      events: [{ at: AT, kind: `note`, detail: `Blocked on site-next#42` }],
+      needsYou: [waiting(`shop`, `Close site-next#42`)],
+    }
+    const cut = scopedRun(full, OPERATOR, GROUPS, NAMES, ownerOf)
+    expect(cut.title).toBe(`Fix another group's issue`)
+    expect(cut.events[0].detail).toBe(`Blocked on another group's issue`)
+    expect(cut.needsYou[0].options[0].label).toBe(`Close another group's issue`)
+    expect(cut.needsYou[0].answer!.option).toBe(`Close another group's issue`)
+  })
 })
