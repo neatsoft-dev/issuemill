@@ -13,6 +13,7 @@ import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { readDeletedGroupStops } from "@server/engine-settings/groups.ts"
 import { isoTime } from "./days.ts"
 import { choicesOf, decisionOf } from "./json.ts"
+import { EMPTY_PROJECT_ALIASES, type ProjectAliases } from "./project-aliases.ts"
 
 interface Triage {
   project: string
@@ -314,9 +315,13 @@ export async function readWaiting(
   sql: postgres.Sql,
   project: string | null = null,
   sees?: (project: string) => boolean,
+  aliases: ProjectAliases = EMPTY_PROJECT_ALIASES,
 ): Promise<EngineWaiting> {
-  const mine = (name: string) =>
-    (project === null || name === project) && (sees === undefined || sees(name))
+  const target = project === null ? null : aliases.ownerOf(project)
+  const mine = (name: string) => {
+    const owner = aliases.ownerOf(name)
+    return (target === null || owner === target) && (sees === undefined || sees(owner))
+  }
   const mirrored = await sql<AskRecord[]>`
     SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
       a.source, a.created_at AS "createdAt"
@@ -337,7 +342,9 @@ export async function readWaiting(
         AND EXISTS (SELECT 1 FROM queue_items q WHERE q.run_id = a.run_id
           AND q.status = ${QueueStatus.Blocked})))
     ORDER BY a.created_at, a.id`
-  const asks = [...mirrored, ...own].filter((row) => mine(row.project))
+  const asks = [...mirrored, ...own]
+    .filter((row) => mine(row.project))
+    .map((row) => ({ ...row, project: aliases.ownerOf(row.project) }))
   const projects = await sql<{ project: string; live: boolean; stopped: boolean }[]>`
     SELECT project, shadow IS FALSE AS live, s.project IS NOT NULL AS stopped
     FROM queue_projects FULL JOIN project_stops s USING (project)`
@@ -355,7 +362,7 @@ export async function readWaiting(
     ORDER BY "blockedAt", issue`
     .then((rows) =>
       rows.flatMap(({ project: column, own, ...row }) => {
-        const name = own ? column : projectOf(row.issue, ``, ``)
+        const name = aliases.ownerOf(own ? column : projectOf(row.issue, ``, ``))
         return live.has(name) === own && mine(name) ? [row] : []
       })
     )

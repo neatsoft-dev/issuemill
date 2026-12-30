@@ -239,13 +239,20 @@ export function projectNames(
   registered: readonly string[],
   root: string,
   projects?: ReadonlyMap<string, string>,
+  resolve: (name: string) => string = (name) => name,
 ): string[] {
   const counts = new Map<string, number>()
   for (const run of runs) {
-    const name = projectOf(run.issue, run.cwd, root, projects)
+    const raw = projectOf(run.issue, run.cwd, root, projects)
+    const name = raw === WORKSPACE || raw === OTHER ? raw : resolve(raw)
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
-  for (const name of [...queueIssues.map((issue) => projectOf(issue, ``, ``)), ...registered]) {
+  for (
+    const name of [
+      ...queueIssues.map((issue) => resolve(projectOf(issue, ``, ``))),
+      ...registered.map((name) => resolve(name)),
+    ]
+  ) {
     counts.set(name, counts.get(name) ?? 0)
   }
   counts.delete(WORKSPACE)

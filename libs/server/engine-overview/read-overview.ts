@@ -33,6 +33,11 @@ import { readKpis, readTodayMicros } from "./kpis.ts"
 import { readOutcomes } from "./outcomes.ts"
 import { readProjectNames } from "./projects.ts"
 import {
+  EMPTY_PROJECT_ALIASES,
+  type ProjectAliases,
+  readProjectAliases,
+} from "./project-aliases.ts"
+import {
   cutQueueItem,
   cutRow,
   type IssueScope,
@@ -68,19 +73,25 @@ export async function readEngineOverview(
 ): Promise<EngineOverview> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
+    const aliases = await readProjectAliases(db)
     const sees = scope === null
       ? undefined
-      : projectScope(scope, groups ?? await readProjectGroups(db)).sees
-    const projects = await readProjectNames(db)
-    const banner = await readBanner(db, now, await readTodayMicros(db, now, sees), scope)
-    const { cards } = await readCards(db, now, null, projects, scope, sees)
+      : projectScope(scope, groups ?? await readProjectGroups(db), aliases.ownerOf).sees
+    const projects = await readProjectNames(db, aliases)
+    const banner = await readBanner(
+      db,
+      now,
+      await readTodayMicros(db, now, sees, aliases.ownerOf),
+      scope,
+    )
+    const { cards } = await readCards(db, now, null, projects, scope, sees, aliases)
     const standstills = await readStandstills(db, now)
     return {
       ...cards,
       projects,
       banner,
       standstills,
-      kpis: await readKpis(db, now, sees),
+      kpis: await readKpis(db, now, sees, aliases.ownerOf),
       runs: null,
       queue: null,
     }
@@ -101,12 +112,18 @@ export async function readAdminOverview(
 ): Promise<AdminOverview> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
+    const aliases = await readProjectAliases(db)
     const sees = scope === null
       ? undefined
-      : projectScope(scope, groups ?? await readProjectGroups(db)).sees
-    const projects = await readProjectNames(db)
-    const banner = await readBanner(db, now, await readTodayMicros(db, now, sees), scope)
-    const { anyRun, cards } = await readCards(db, now, null, projects, scope, sees)
+      : projectScope(scope, groups ?? await readProjectGroups(db), aliases.ownerOf).sees
+    const projects = await readProjectNames(db, aliases)
+    const banner = await readBanner(
+      db,
+      now,
+      await readTodayMicros(db, now, sees, aliases.ownerOf),
+      scope,
+    )
+    const { anyRun, cards } = await readCards(db, now, null, projects, scope, sees, aliases)
     const detail = await readBannerDetail(db, now)
     return {
       ...cards,
@@ -114,11 +131,11 @@ export async function readAdminOverview(
       empty: !anyRun && detail.lastImport === null,
       banner: { ...banner, ...detail },
       todayMicros: banner.todayMicros,
-      kpis: await readKpis(db, now, sees),
-      daily: await readDaily(db, now, sees, projects),
-      runs: await readRuns(db, null, sees),
-      queue: await readQueue(db, null, QUEUE_SHOWN, sees),
-      acrossProjects: await readAcrossProjects(db, now, projects, scope !== null),
+      kpis: await readKpis(db, now, sees, aliases.ownerOf),
+      daily: await readDaily(db, now, sees, aliases.knownNames(projects), aliases.ownerOf),
+      runs: await readRuns(db, null, sees, aliases.ownerOf),
+      queue: await readQueue(db, null, QUEUE_SHOWN, sees, aliases),
+      acrossProjects: await readAcrossProjects(db, now, projects, scope !== null, aliases),
     }
   })
 }
@@ -136,16 +153,18 @@ export async function readEngineProject(
 ): Promise<EngineOverview | null> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
-    const projects = await readProjectNames(db)
-    if (!projects.includes(project)) return null
-    const group = (await readProjectGroups(db)).get(project)?.group ?? null
+    const aliases = await readProjectAliases(db)
+    const owner = aliases.ownerOf(project)
+    const projects = await readProjectNames(db, aliases)
+    if (!projects.includes(owner)) return null
+    const group = (await readProjectGroups(db)).get(owner)?.group ?? null
     if (!inScope(scope, group?.id ?? null)) return null
-    const { cards } = await readCards(db, now, project, projects, scope)
+    const { cards } = await readCards(db, now, owner, projects, scope, undefined, aliases)
     return {
       ...cards,
       kpis: null,
-      runs: await readRuns(db, project),
-      queue: await readQueue(db, project, QUEUE_SHOWN),
+      runs: await readRuns(db, owner, undefined, aliases.ownerOf),
+      queue: await readQueue(db, owner, QUEUE_SHOWN, undefined, aliases),
     }
   })
 }
@@ -164,6 +183,7 @@ async function readCards(
   projects: string[],
   scope: GroupScope | null = null,
   sees?: (project: string) => boolean,
+  aliases: ProjectAliases = EMPTY_PROJECT_ALIASES,
 ): Promise<{ anyRun: boolean; cards: Omit<EngineOverview, `kpis` | `runs` | `queue`> }> {
   const visible = project === null ? (sees ? projects.filter(sees) : projects) : [project]
   const [{ anyRun, anyLeadLimit, leadLimit }] = await db<
@@ -178,21 +198,25 @@ async function readCards(
       ? db`NULL::int4`
       : db`COALESCE((SELECT max_leads FROM v_lead_limits WHERE project = ${project}), 0)`
   } AS "leadLimit"`
+  const displayName = project === null ? null : aliases.displayNameOf(project)
   const cards = {
     now: now.toISOString(),
     project,
-    repo: project === null ? null : ownerRepo(project),
+    ...(project !== null && displayName !== null && displayName !== project ? { displayName } : {}),
+    repo: project === null ? null : aliases.repoOf(project) ?? ownerRepo(project),
     projects: null,
     banner: null,
-    running: await readRunning(db, project, sees),
+    running: await readRunning(db, project, sees, aliases.ownerOf),
     anyLeadLimit,
     leadLimit,
     account: project === null ? null : await readAccount(db, project, scope),
     review: project === null ? null : await readProjectReview(db, project),
-    spend7Micros: project === null
-      ? null
-      : spendByProject(await readSlugSpend(db, now), projects).get(project)?.micros ?? 0,
-    waiting: await readWaiting(db, project),
+    spend7Micros: project === null ? null : spendByProject(
+      await readSlugSpend(db, now),
+      aliases.knownNames(projects),
+      aliases.ownerOf,
+    ).get(project)?.micros ?? 0,
+    waiting: await readWaiting(db, project, undefined, aliases),
   }
   return { anyRun, cards }
 }
@@ -235,6 +259,7 @@ export function scopedPage(
   scope: GroupScope | null,
   groups: ReadonlyMap<string, ProjectGroup>,
   names: readonly string[],
+  ownerOf: (name: string) => string = (name) => name,
 ): EngineOverview | null {
   if (page === null || page.account === null || scope === null) return page
   if (!inScope(scope, page.account.group?.id ?? null)) return null
@@ -244,6 +269,8 @@ export function scopedPage(
     scope,
     groups,
     names,
+    scope,
+    ownerOf,
   )
 }
 
@@ -263,9 +290,10 @@ function withoutUnseenLinks<T extends EngineOverview>(
   groups: ProjectGroupIds,
   names: readonly string[],
   reader: GroupScope = scope,
+  ownerOf: (name: string) => string = (name) => name,
 ): T {
-  const { seesIssue, cutText } = issueScope(scope, groups, names)
-  const scopeOf = (project: string) => issueScope(scope, groups, names, project)
+  const { seesIssue, cutText } = issueScope(scope, groups, names, null, ownerOf)
+  const scopeOf = (project: string) => issueScope(scope, groups, names, project, ownerOf)
   const cutOrNull = (text: string | null, { cutText }: IssueScope) =>
     text === null ? null : cutText(text)
   const cutRun = <T extends EngineRun>(run: T): T => {
@@ -295,7 +323,9 @@ function withoutUnseenLinks<T extends EngineOverview>(
     runs: overview.runs && overview.runs.map(cutRun),
     waiting: {
       ...waiting,
-      rows: waiting.rows.map((row) => cutRow(row, issueScope(reader, groups, names, row.project))),
+      rows: waiting.rows.map((row) =>
+        cutRow(row, issueScope(reader, groups, names, row.project, ownerOf))
+      ),
     },
     running: overview.running.map((run) => ({
       ...cutRun(run),
@@ -303,7 +333,9 @@ function withoutUnseenLinks<T extends EngineOverview>(
     })),
     queue: queue && {
       ...queue,
-      open: queue.open.map((item) => cutQueueItem(item, scopeOf(projectOf(item.issue, ``, ``)))),
+      open: queue.open.map((item) =>
+        cutQueueItem(item, scopeOf(ownerOf(projectOf(item.issue, ``, ``))))
+      ),
     },
   }
 }
@@ -326,9 +358,10 @@ export function scopedOverview<T extends EngineOverview>(
   scope: GroupScope | null,
   groups: ReadonlyMap<string, ProjectGroup>,
   reader: GroupScope | null = scope,
+  ownerOf: (name: string) => string = (name) => name,
 ): T {
   if (scope === null) return overview
-  const { sees, seesAll } = projectScope(scope, groups)
+  const { sees, seesAll } = projectScope(scope, groups, ownerOf)
   const { banner, waiting, queue, standstills } = overview
   const cut: T = {
     ...overview,
@@ -346,7 +379,10 @@ export function scopedOverview<T extends EngineOverview>(
       failures: waiting.failures.filter((failure) => sees(failure.repo.split(`/`)[1] ?? ``)),
     },
     queue: queue &&
-      { ...queue, open: queue.open.filter((item) => sees(projectOf(item.issue, ``, ``))) },
+      {
+        ...queue,
+        open: queue.open.filter((item) => sees(ownerOf(projectOf(item.issue, ``, ``)))),
+      },
   }
   return withoutUnseenLinks(
     isAdmin(cut) ? withoutUnseenAdminRows(cut, sees, seesAll) : cut,
@@ -354,6 +390,7 @@ export function scopedOverview<T extends EngineOverview>(
     groups,
     overview.projects ?? [],
     reader ?? scope,
+    ownerOf,
   )
 }
 
@@ -402,12 +439,14 @@ export async function viewerOverview<T extends EngineOverview>(
   if (selected === null) return null
   const scope = selected.rows
   const groups = await readProjectGroups(sql)
+  const aliases = await readProjectAliases(sql)
   const overview = withoutEndedPause(
     scopedOverview(
-      await kept(projectScope(scope, groups).seesAll ? null : scope, groups),
+      await kept(projectScope(scope, groups, aliases.ownerOf).seesAll ? null : scope, groups),
       scope,
       groups,
       selected.choices,
+      aliases.ownerOf,
     ),
     now,
   )
@@ -435,11 +474,13 @@ async function readAcrossProjects(
   now: Date,
   projects: string[],
   scoped: boolean,
+  aliases: ProjectAliases = EMPTY_PROJECT_ALIASES,
 ): Promise<EngineAcrossProjects> {
+  const known = aliases.knownNames(projects)
   return {
-    spend: await readSpend(db, now, projects),
+    spend: await readSpend(db, now, known, aliases.ownerOf),
     timeLost: scoped ? [] : await readTimeLost(db, now),
-    slowSteps: await readSlowSteps(db, now, projects),
+    slowSteps: await readSlowSteps(db, now, known, aliases.ownerOf),
     outcomes: scoped ? [] : await readOutcomes(db, now),
   }
 }

@@ -2,6 +2,7 @@ import type postgres from "postgres"
 import { type EngineQueue, projectOf, type QueueBlocker } from "@domain/engine"
 import { QueueStatus } from "@server/engine-queue/+lib.ts"
 import { stringList } from "./json.ts"
+import { EMPTY_PROJECT_ALIASES, type ProjectAliases } from "./project-aliases.ts"
 
 /** How many open items the queue card lists at most. */
 export const QUEUE_SHOWN = 200
@@ -55,10 +56,12 @@ export async function readQueue(
   project: string | null = null,
   shown: number | null = QUEUE_SHOWN,
   sees?: (project: string) => boolean,
+  aliases: ProjectAliases = EMPTY_PROJECT_ALIASES,
 ): Promise<EngineQueue> {
+  const target = project === null ? null : aliases.ownerOf(project)
   const mine = (issue: string) => {
-    const of = projectOf(issue, ``, ``)
-    return (project === null || of === project) && (sees === undefined || sees(of))
+    const of = aliases.ownerOf(projectOf(issue, ``, ``))
+    return (target === null || of === target) && (sees === undefined || sees(of))
   }
   const counts = (await sql<{ issue: string; status: string }[]>`
     SELECT issue, status FROM ${queueRows(sql)} ORDER BY status, issue`)
@@ -88,7 +91,7 @@ export async function readQueue(
       ELSE 3 END, q.rank, q.issue
     LIMIT ${project === null && sees === undefined ? shown : null}`
   const listed = open.filter((row) => mine(row.issue)).slice(0, shown ?? undefined)
-  const blockers = await readBlockers(sql, listed.map((row) => row.issue))
+  const blockers = await readBlockers(sql, listed.map((row) => row.issue), aliases)
   return {
     counts: Object.fromEntries(counts),
     open: listed.map((row) => ({
@@ -115,10 +118,28 @@ export async function readQueue(
 async function readBlockers(
   sql: postgres.Sql,
   issues: string[],
+  aliases: ProjectAliases = EMPTY_PROJECT_ALIASES,
 ): Promise<Map<string, QueueBlocker[]>> {
   const out = new Map<string, QueueBlocker[]>()
   if (issues.length === 0) return out
-  const keys = [...new Set(issues.map((issue) => issue.toLowerCase()))]
+  const canonical = new Map<string, string[]>()
+  const addKey = (key: string, target: string) => {
+    const list = canonical.get(key) ?? []
+    if (!list.includes(target)) list.push(target)
+    canonical.set(key, list)
+  }
+  for (const issue of issues) {
+    const target = issue.toLowerCase()
+    addKey(target, target)
+    const match = /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(issue)
+    if (!match) continue
+    const [, org, repo, num] = match
+    const owner = aliases.ownerOf(repo)
+    for (const name of [owner, ...aliases.aliasesOf(owner)]) {
+      addKey(`${org}/${name}#${num}`.toLowerCase(), target)
+    }
+  }
+  const keys = [...canonical.keys()]
   const rows = await sql<{ from: string; to: string; title: string | null }[]>`
     SELECT "from", "to", title FROM (
       SELECT from_issue AS "from", to_issue AS "to", title FROM engine_issue_links
@@ -130,11 +151,13 @@ async function readBlockers(
     LIMIT ${BLOCKERS_READ}`
   const seen = new Set<string>()
   for (const row of rows) {
-    const from = row.from.toLowerCase()
-    const pair = `${from} ${row.to.toLowerCase()}`
-    if (seen.has(pair)) continue
-    seen.add(pair)
-    out.set(from, [...out.get(from) ?? [], { issue: row.to, title: row.title }])
+    const targets = canonical.get(row.from.toLowerCase()) ?? []
+    for (const from of targets) {
+      const pair = `${from} ${row.to.toLowerCase()}`
+      if (seen.has(pair)) continue
+      seen.add(pair)
+      out.set(from, [...out.get(from) ?? [], { issue: row.to, title: row.title }])
+    }
   }
   return out
 }

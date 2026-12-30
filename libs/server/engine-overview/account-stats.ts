@@ -74,6 +74,7 @@ export function accountStats(
   runs: readonly AccountRun[],
   accounts: ReadonlyMap<string, string>,
   merged: readonly AccountMerged[],
+  ownerOf: (name: string) => string = (name) => name,
 ): Map<string, AccountStats> {
   const stats = new Map(names.map((name) => [name, {
     runsToday: 0,
@@ -84,7 +85,7 @@ export function accountStats(
     spend7Micros: 0,
   }]))
   for (const run of runs) {
-    const name = run.account ?? accountOf(accounts, codeProject(run.issue, run.cwd))
+    const name = run.account ?? accountOf(accounts, ownerOf(codeProject(run.issue, run.cwd)))
     const row = name === null ? undefined : stats.get(name)
     if (row === undefined) continue
     const micros = Number(run.micros ?? 0)
