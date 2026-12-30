@@ -1,0 +1,162 @@
+/**
+ * Seven days of weekly quota readings for each subscription and model pool
+ * (docs/queue-dispatch.md, "Quota history"). A row of `engine_quota_history` is one stretch of equal
+ * readings: `first_at` when first seen, `last_at` its freshness. Aliases of one subscription
+ * (`engine_accounts.quota_primary`) write and read one timeline.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import type { Provider } from "@domain/engine"
+import { type GroupScope } from "@server/engine-settings/groups.ts"
+
+/** Where a reading came from. */
+export enum QuotaSource {
+  RunStream = 1,
+  HostFiles = 2,
+  Ping = 3,
+  PlanRead = 4,
+}
+
+/** The pool of the weekly window that covers all models. */
+export const QUOTA_POOL_ALL = `all`
+
+/** How long a sample is kept after its freshness. */
+export const QUOTA_HISTORY_MS = 7 * 24 * 60 * 60_000
+
+/** Equal readings further apart than this stay two rows, so the gap stays visible. */
+export const QUOTA_GAP_MS = 15 * 60_000
+
+/** The first key of the per-timeline lock; the second is the hash of the timeline's identity. */
+const QUOTA_LOCK = 4_903_119
+
+/** One accepted weekly reading of `account`. */
+export interface QuotaReading {
+  account: string
+  pool: string
+  percent: number
+  resetsAt: Date | null
+  at: Date
+  source: QuotaSource
+  /** The provider confirmed a refill, so the percent may drop within the window. */
+  refill: boolean
+}
+
+/** One stretch of equal readings. */
+export interface QuotaObservation {
+  firstAt: Date
+  lastAt: Date
+  percent: number
+  resetsAt: Date | null
+  source: QuotaSource
+  refill: boolean
+}
+
+/** What one offered account sees of one pool. It never names the subscription behind it. */
+export interface QuotaTimeline {
+  account: string
+  provider: Provider
+  pool: string
+  observations: QuotaObservation[]
+}
+
+/**
+ * Adds `reading` to the timeline of its account's subscription, in the caller's transaction. An
+ * account that is not on offer has no verified identity, so nothing is written. An equal reading
+ * within {@link QUOTA_GAP_MS} extends the latest row. A reading of an older window, or a lower
+ * percent of the same window without a refill, is a late one and adds nothing. Writers of one
+ * timeline queue on a lock, taken after any row the caller already holds.
+ */
+export async function recordQuota(
+  tx: postgres.TransactionSql,
+  reading: QuotaReading,
+): Promise<void> {
+  const { account, pool, percent, resetsAt, at, source, refill } = reading
+  const [identity] = await tx<{ provider: number; subscription: string }[]>`
+    SELECT provider, COALESCE(quota_primary, account) AS subscription
+      FROM engine_accounts WHERE account = ${account}`
+  if (!identity) return
+  const { provider, subscription } = identity
+  const timeline = `${provider}:${subscription}:${pool}`
+  await tx`SELECT pg_advisory_xact_lock(${QUOTA_LOCK}, hashtext(${timeline}))`
+  const [latest] = await tx<
+    { firstAt: Date; lastAt: Date; percent: number; resetsAt: Date | null }[]
+  >`
+    SELECT first_at AS "firstAt", last_at AS "lastAt", percent, resets_at AS "resetsAt"
+      FROM engine_quota_history
+     WHERE provider = ${provider} AND subscription = ${subscription} AND pool = ${pool}
+     ORDER BY first_at DESC LIMIT 1`
+  let firstAt = at
+  if (latest) {
+    const reset = resetsAt?.getTime()
+    const latestReset = latest.resetsAt?.getTime()
+    const equal = latest.percent === percent && latestReset === reset
+    if (equal && at.getTime() - latest.lastAt.getTime() <= QUOTA_GAP_MS) {
+      await tx`
+        UPDATE engine_quota_history
+           SET last_at = GREATEST(last_at, ${at}), refill = refill OR ${refill}, source = ${source}
+         WHERE provider = ${provider} AND subscription = ${subscription} AND pool = ${pool}
+           AND first_at = ${latest.firstAt}`
+      return
+    }
+    if (reset !== undefined && latestReset !== undefined) {
+      if (reset < latestReset) return
+      if (reset === latestReset && percent < latest.percent && !refill) return
+    }
+    // Rows of a timeline never overlap, so a late write is dated after the latest one.
+    firstAt = new Date(Math.max(at.getTime(), latest.lastAt.getTime() + 1))
+  }
+  await tx`
+    INSERT INTO engine_quota_history
+      (provider, subscription, pool, first_at, last_at, percent, resets_at, source, refill)
+    VALUES (${provider}, ${subscription}, ${pool}, ${firstAt}, ${firstAt}, ${percent},
+      ${resetsAt}, ${source}, ${refill})`
+}
+
+/**
+ * The samples of the last {@link QUOTA_HISTORY_MS} of every offered account that `scope` sees
+ * (`null`: all), by account and pool, oldest first. A deleted group counts as no group. Aliases of
+ * one subscription each get the shared samples under their own name.
+ */
+export async function readQuotaHistory(
+  sql: postgres.Sql,
+  scope: GroupScope | null,
+  now: Date,
+): Promise<QuotaTimeline[]> {
+  const since = new Date(now.getTime() - QUOTA_HISTORY_MS)
+  const visible = scope === null ? sql`TRUE` : sql`(
+    g.id::text = ANY(${[...scope.groups]}::text[]) OR (g.id IS NULL AND ${scope.unassigned}))`
+  const rows = await sql<
+    (QuotaObservation & { account: string; provider: number; pool: string })[]
+  >`
+    SELECT a.account, a.provider, h.pool, h.first_at AS "firstAt", h.last_at AS "lastAt",
+      h.percent, h.resets_at AS "resetsAt", h.source, h.refill
+      FROM engine_accounts a
+      LEFT JOIN account_groups m ON m.account = a.account
+      LEFT JOIN groups g ON g.id = m.group_id AND g.deleted_at IS NULL
+      JOIN engine_quota_history h
+        ON h.provider = a.provider AND h.subscription = COALESCE(a.quota_primary, a.account)
+     WHERE h.last_at >= ${since} AND ${visible}
+     ORDER BY a.account, h.pool, h.first_at`
+  const timelines: QuotaTimeline[] = []
+  for (const { account, provider, pool, ...observation } of rows) {
+    let timeline = timelines.at(-1)
+    if (timeline?.account !== account || timeline.pool !== pool) {
+      timeline = { account, provider, pool, observations: [] }
+      timelines.push(timeline)
+    }
+    timeline.observations.push(observation)
+  }
+  return timelines
+}
+
+/**
+ * Removes every timeline's samples older than {@link QUOTA_HISTORY_MS} at `now`, also those of
+ * accounts no longer on offer. Returns how many rows went.
+ */
+export async function purgeQuotaHistory(sql: postgres.Sql, now: Date): Promise<number> {
+  const removed = await sql`
+    DELETE FROM engine_quota_history
+     WHERE last_at < ${new Date(now.getTime() - QUOTA_HISTORY_MS)}`
+  return removed.count
+}

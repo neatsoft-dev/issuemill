@@ -41,6 +41,7 @@ import {
   messageText,
   NO_RESUME,
   PROMPT_MAX_BYTES,
+  QuotaSource,
   readRunStop,
   recordStop,
   rulesThenBrief,
@@ -3605,6 +3606,33 @@ Deno.test(`a budget stop that systemd refused is logged`, async () => {
 /** A sign-in read that throws, as a host whose sign-in files cannot be read. */
 const unreadable = () => Promise.reject(new Error(`the host's files are away`))
 
+Deno.test(`the limits Codex keeps in its session file enter the quota history as host files`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const id = await started(w, CODEX_INPUT)
+    const run = (await getRun(sql, id))!
+    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(10, answerLine))
+    const session = `${CODEX_HOME}/sessions/2026/11/12/` +
+      `rollout-2026-11-12T10-00-00-0199a213-81c0-7800-8aa1-bbab2a035a53.jsonl`
+    w.deps.accountFiles = accountHost({
+      [`${CODEX_HOME}/auth.json`]: `{}`,
+      [session]: `${
+        JSON.stringify({
+          type: `event_msg`,
+          payload: {
+            type: `token_count`,
+            rate_limits: { primary: { used_percent: 36, window_minutes: 10080 } },
+          },
+        })
+      }\n`,
+    }).port
+    await watchOnce(w.deps, run)
+    expect([
+      ...await sql`SELECT subscription, percent, source FROM engine_quota_history`,
+    ]).toEqual([{ subscription: CODEX_ACCOUNT, percent: 36, source: QuotaSource.HostFiles }])
+  })
+})
+
 Deno.test(`the supervisor still stops a Codex run over its budget when its usage cannot be read`, async () => {
   await withSchema(async (sql) => {
     const w = await codexWorld(sql)
@@ -4194,9 +4222,9 @@ Deno.test(`a newer usage reading announces an engine change, an older one kept o
         weekly: null,
       })
       const before = await hints.fence()
-      await saveUsage(sql, `personal`, reading(10), T0)
+      await saveUsage(sql, `personal`, reading(10), T0, QuotaSource.Ping)
       expect(await hints.fence()).toBe(before + 1)
-      await saveUsage(sql, `personal`, reading(5), T0)
+      await saveUsage(sql, `personal`, reading(5), T0, QuotaSource.Ping)
       expect(await hints.fence()).toBe(before + 1)
     })
   )

@@ -49,6 +49,11 @@ const NIGHTLY = ".woodpecker/e2e-nightly.yml"
 const SUITE = "deno task e2e:local --max-failures=10"
 // The nightly run's form: Woodpecker writes each matrix value into `${SHARD}`.
 const SHARDED_SUITE = `${SUITE} --shard=\${SHARD}`
+const MANUAL_SHARDED_SUITE = `${SUITE} --retries=1 --shard=\${SHARD}`
+const HOURLY_SHARDED_SUITE =
+  `if [ "$\${CI_PIPELINE_EVENT}" = manual ]; then ${MANUAL_SHARDED_SUITE}; else ${SHARDED_SUITE}; fi`
+const manualOnly = (command: string, retried: string) =>
+  `if [ "$\${CI_PIPELINE_EVENT}" = manual ]; then ${retried}; else ${command}; fi`
 const SMOKE = `deno task e2e:local ${SMOKE_FLAG} --max-failures=3`
 
 /** A `path` condition: the list form holds include patterns only. */
@@ -495,7 +500,7 @@ Deno.test("the smoke and whole-suite steps try the install three times before de
   // `deno task` installs node_modules itself, once, before the script's own retries start.
   const steps = [
     [await browserWorkflow(), `e2e-smoke`, SMOKE],
-    [await nightlyWorkflow(), `e2e-full`, SHARDED_SUITE],
+    [await nightlyWorkflow(), `e2e-full`, HOURLY_SHARDED_SUITE],
   ] as const
   for (const [parsed, name, suite] of steps) {
     const commands = list(parsed.steps?.[name]?.commands)
@@ -516,11 +521,11 @@ Deno.test("a pull request runs the smoke set in a step that fails the pipeline",
 
 Deno.test("nightly and hourly runs cover the whole suite instead of repeating smoke", async () => {
   const nightly = await nightlyWorkflow()
-  expect(blockingSteps(nightly, SHARDED_SUITE, "cron", "main")).toEqual(["e2e-full"])
+  expect(blockingSteps(nightly, HOURLY_SHARDED_SUITE, "cron", "main")).toEqual(["e2e-full"])
   // A push to main would be cancelled by the next merge before the suite ends, and a tag's images
   // must not wait for the whole suite.
   expect(list(nightly.when).flatMap(({ event }) => list(event))).toEqual([`cron`, `manual`])
-  expect(blockingSteps(nightly, SHARDED_SUITE, `manual`, `main`)).toEqual([`e2e-full`])
+  expect(blockingSteps(nightly, HOURLY_SHARDED_SUITE, `manual`, `main`)).toEqual([`e2e-full`])
   const ci = await browserWorkflow()
   expect(Object.keys(ci.steps ?? {})).not.toContain("e2e-full")
   for (const event of [`push`, `pull_request`, `tag`, `cron`]) {
@@ -541,7 +546,7 @@ Deno.test("the nightly shards together run every test of the suite exactly once"
     Array.from({ length: total }, (_, i) => `${i + 1}/${total}`),
   )
   // The step that names no shard would run the whole suite in every workflow of the matrix.
-  expect(runs((await nightlyWorkflow()).steps![`e2e-full`], SHARDED_SUITE)).toBe(true)
+  expect(runs((await nightlyWorkflow()).steps![`e2e-full`], HOURLY_SHARDED_SUITE)).toBe(true)
 })
 
 Deno.test("the nightly suite starts after ci-browser has ended, also when it is red", async () => {
@@ -967,7 +972,12 @@ Deno.test("backup and alert tests run only for their inputs on both PR events", 
 Deno.test("the nginx test builds the SPA once", async () => {
   const browser = (await browserWorkflow()).steps!.browser
   expect(runs(browser, `deno task build`)).toBe(false)
-  expect(runs(browser, `SPA_SERVER=nginx e2e/spa/run.sh`)).toBe(true)
+  expect(
+    runs(
+      browser,
+      manualOnly(`SPA_SERVER=nginx e2e/spa/run.sh`, `SPA_SERVER=nginx e2e/spa/run.sh --retries=1`),
+    ),
+  ).toBe(true)
 })
 
 Deno.test(`only main pushes share PR slots, cron needs fast agents (#2570, #2828)`, async () => {
@@ -1000,8 +1010,8 @@ Deno.test(`#2580 hourly candidate runs all browser checks even after engine-only
   const changed = [`infra/scripts/engine-update.ts`]
   for (
     const command of [
-      `e2e/mpa/run.sh`,
-      `SPA_SERVER=nginx e2e/spa/run.sh`,
+      manualOnly(`e2e/mpa/run.sh`, `e2e/mpa/run.sh --retries=1`),
+      manualOnly(`SPA_SERVER=nginx e2e/spa/run.sh`, `SPA_SERVER=nginx e2e/spa/run.sh --retries=1`),
       `deno task lighthouse`,
     ]
   ) {

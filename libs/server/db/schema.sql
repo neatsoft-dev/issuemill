@@ -3533,7 +3533,27 @@ CREATE TABLE engine_accounts (
     -- The coding agent its sign-in is for: 1 Claude Code, 2 Codex, 3 Antigravity
     -- (docs/engine-providers.md).
     provider INT2 NOT NULL DEFAULT 1
-        CONSTRAINT engine_accounts_provider_check CHECK (provider BETWEEN 1 AND 3)
+        CONSTRAINT engine_accounts_provider_check CHECK (provider BETWEEN 1 AND 3),
+    -- The name whose quota this account shares, such as the login an alias points at; NULL is
+    -- its own.
+    quota_primary TEXT CHECK (quota_primary ~ '^[a-z0-9][a-z0-9-]{0,39}$')
+);
+
+-- Seven days of weekly quota readings per subscription (the primary's name) and model pool
+-- (docs/queue-dispatch.md, "Quota history"). A row is one stretch of equal readings: first seen at
+-- first_at, fresh as of last_at.
+CREATE TABLE engine_quota_history (
+    provider INT2 NOT NULL CHECK (provider BETWEEN 1 AND 3),
+    subscription TEXT NOT NULL,
+    pool TEXT NOT NULL,
+    first_at TIMESTAMPTZ(3) NOT NULL,
+    last_at TIMESTAMPTZ(3) NOT NULL,
+    percent INT4 NOT NULL CHECK (percent >= 0),
+    resets_at TIMESTAMPTZ(3),
+    source INT2 NOT NULL,
+    refill BOOLEAN NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (provider, subscription, pool, first_at),
+    CHECK (last_at >= first_at)
 );
 
 -- The command the usage ping runs as a Claude Code account, such as `claude-as personal`; runs do

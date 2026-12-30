@@ -58,7 +58,7 @@ steps:
           fi
       # Stops after ten failed tests in a pass: when sign-in itself is broken every test fails
       # slowly. Woodpecker writes this workflow's shard into `${SHARD}`.
-      - deno task e2e:local --max-failures=10 --shard=${SHARD}
+      - if [ "$${CI_PIPELINE_EVENT}" = manual ]; then deno task e2e:local --max-failures=10 --retries=1 --shard=${SHARD}; else deno task e2e:local --max-failures=10 --shard=${SHARD}; fi
 
 services:
   # Copies of ci-browser.yml's services; the reasons for the Postgres settings are in ci.yml.

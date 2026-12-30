@@ -6,6 +6,7 @@
  */
 import type postgres from "postgres"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
+import { QUOTA_POOL_ALL, QuotaSource, recordQuota } from "./quota-history.ts"
 
 /** One window of a reading: percent used, and when it resets, `null` when the source says not. */
 export interface UsageWindow {
@@ -34,12 +35,30 @@ export interface UsageReading {
  * same time with a lower percent. An equal reading is saved, so `read_at` stays fresh. A saved
  * reading announces the change (`announceEngineChange`), at the commit when `sql` is a transaction;
  * a rejected one announces nothing. Returns whether the row was written.
+ *
+ * A written row whose reading has a weekly window is added to the quota history as read from
+ * `source` (`recordQuota`), in one transaction with the row: the caller's, or one of its own.
  */
 export async function saveUsage(
   sql: postgres.Sql | postgres.TransactionSql,
   account: string,
   reading: UsageReading,
   at: Date,
+  source: QuotaSource,
+  refillStartedAt?: Date,
+): Promise<boolean> {
+  const write = (tx: postgres.TransactionSql) =>
+    writeUsage(tx, account, reading, at, source, refillStartedAt)
+  return await (`savepoint` in sql ? sql.savepoint(write) : sql.begin(write)) as boolean
+}
+
+/** {@link saveUsage} inside its transaction. */
+async function writeUsage(
+  sql: postgres.TransactionSql,
+  account: string,
+  reading: UsageReading,
+  at: Date,
+  source: QuotaSource,
   refillStartedAt?: Date,
 ): Promise<boolean> {
   const { session, weekly } = reading
@@ -75,6 +94,18 @@ export async function saveUsage(
         u.weekly_resets_at > excluded.weekly_resets_at OR
         (${!refillStartedAt} AND u.weekly_resets_at = excluded.weekly_resets_at
           AND u.weekly > excluded.weekly)))`
+  // The history's lock comes after the usage row's, so aliases of one timeline cannot deadlock.
+  if (saved.count === 1 && weekly) {
+    await recordQuota(sql, {
+      account,
+      pool: QUOTA_POOL_ALL,
+      percent: weekly.percent,
+      resetsAt: weekly.resetsAt,
+      at,
+      source,
+      refill: refillStartedAt !== undefined,
+    })
+  }
   await announceEngineChange(sql, saved.count)
   return saved.count === 1
 }

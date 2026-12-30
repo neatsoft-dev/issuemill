@@ -19,6 +19,7 @@ import type { AccountFilesPort, SignInReading } from "./account-token.ts"
 import { type Agent, agentOf, type AgentPaths, offeredAccounts } from "./agent.ts"
 import { agyPath } from "./agy.ts"
 import { rememberLeadRefusals } from "./codex-refusal.ts"
+import { QuotaSource } from "./quota-history.ts"
 import { saveUsage } from "./usage.ts"
 import { deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
 import { freezeMeter } from "./freeze-meter.ts"
@@ -810,7 +811,7 @@ async function readAgentLimits(deps: EngineDeps, run: Run): Promise<void> {
   if (signIn === null) return
   const files = { run: deps.files, account: deps.accountFiles }
   const reading = await agent.readLimits(files, signIn, runFiles(deps.runsDir, run.id).events)
-  if (reading) await saveUsage(deps.sql, account, reading, deps.now())
+  if (reading) await saveUsage(deps.sql, account, reading, deps.now(), QuotaSource.HostFiles)
 }
 
 /**

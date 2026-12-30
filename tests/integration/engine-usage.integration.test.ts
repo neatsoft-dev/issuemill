@@ -1,4 +1,5 @@
 import { expect } from "@std/expect"
+import { QuotaSource } from "@server/engine-runs/quota-history.ts"
 import { saveUsage } from "@server/engine-runs/usage.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
@@ -30,8 +31,16 @@ for (
 ) {
   Deno.test(`weekly usage dates the accepted reading: ${name}`, async () => {
     await withSchema(async (sql) => {
-      if (previous) await saveUsage(sql, "personal", { session: null, weekly: previous }, first)
-      await saveUsage(sql, "personal", reading, later)
+      if (previous) {
+        await saveUsage(
+          sql,
+          "personal",
+          { session: null, weekly: previous },
+          first,
+          QuotaSource.Ping,
+        )
+      }
+      await saveUsage(sql, "personal", reading, later, QuotaSource.Ping)
       const [row] = await sql`
         SELECT weekly, weekly_resets_at, weekly_read_at, read_at FROM engine_usage
         WHERE account = 'personal'`

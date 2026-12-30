@@ -31,7 +31,7 @@ import { HELD_DAYS } from "@server/engine-queue/testing/held-passes.ts"
 import { NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
-import { saveUsage } from "@server/engine-runs/+lib.ts"
+import { QuotaSource, saveUsage } from "@server/engine-runs/+lib.ts"
 import { onAccount } from "./engine-groups.ts"
 import { hintsDuring } from "./engine-hints.ts"
 import {
@@ -1113,15 +1113,27 @@ Deno.test(`the ranking's pace is its account's weekly pace, and 0 after the acco
     await project(sql, SEED, 1, 1)
     await onAccount(sql, `seed`, `neatsoft`)
     // personal: 36% used 36 hours before its reset, so 64% is left for those hours.
-    await saveUsage(sql, `personal`, {
-      session: null,
-      weekly: { percent: 36, resetsAt: HOURS(-36) },
-    }, NOW)
+    await saveUsage(
+      sql,
+      `personal`,
+      {
+        session: null,
+        weekly: { percent: 36, resetsAt: HOURS(-36) },
+      },
+      NOW,
+      QuotaSource.Ping,
+    )
     // neatsoft: its weekly window reset an hour ago, so its reading is stale.
-    await saveUsage(sql, `neatsoft`, {
-      session: null,
-      weekly: { percent: 10, resetsAt: HOURS(1) },
-    }, HOURS(30))
+    await saveUsage(
+      sql,
+      `neatsoft`,
+      {
+        session: null,
+        weekly: { percent: 10, resetsAt: HOURS(1) },
+      },
+      HOURS(30),
+      QuotaSource.Ping,
+    )
     const { standings } = (await livePassInputs(sql)).ranking!
     const paceOf = (name: string) => standings.find((s) => s.name === name)!.pace
     expect(paceOf(`shop`)).toBeCloseTo(64 / 36)

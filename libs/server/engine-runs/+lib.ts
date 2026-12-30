@@ -158,4 +158,5 @@ export {
   systemdRunner,
   TASKS_MAX,
 } from "./systemd-runner.ts"
+export { QuotaSource } from "./quota-history.ts"
 export { saveUsage, type UsageReading, type UsageWindow } from "./usage.ts"

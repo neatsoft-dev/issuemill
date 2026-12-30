@@ -878,30 +878,46 @@ const nameList = (names: readonly string[]) =>
   ).join(`\n`)
 
 /**
- * Record the tests a retry turned green, once per pipeline, whether the suite passed or not. The
- * status alone still decides what deploys. A log that cannot be read is only logged.
+ * Record the tests a retry turned green, once per pipeline, whether the suite passed or not.
+ * Returns one reason per Playwright step whose retry log is missing, unreadable, empty, or
+ * incomplete so a green hourly suite cannot deploy without verified retry evidence.
  */
-async function reportRecovered(deps: UpdateDeps, id: number, run: typeof Suite.infer) {
+async function reportRecovered(
+  deps: UpdateDeps,
+  id: number,
+  run: typeof Suite.infer,
+): Promise<string[]> {
   const ci = hostCiPipelines(deps.ci)
   const found = new Set<string>()
+  const problems: string[] = []
   let complete = true
   for (const flow of run.workflows ?? []) {
     for (const step of flow.children ?? []) {
       if (PLAYWRIGHT_STEPS[flow.name] !== step.name) continue
-      const log = step.id &&
-        await ci.stepLog({ id: String(id), number: String(run.number) }, step.id)
-      if (!log) {
+      if (!step.id) {
         deps.log(
           `no log for ${flow.name} ${step.name} of pipeline ${run.number}: recovered tests unread`,
         )
+        problems.push(`${flow.name} ${step.name}: retry log missing step id`)
+        continue
+      }
+      const log = await ci.stepLog({ id: String(id), number: String(run.number) }, step.id)
+      if (!log?.length) {
+        deps.log(
+          `no log for ${flow.name} ${step.name} of pipeline ${run.number}: recovered tests unread`,
+        )
+        problems.push(`${flow.name} ${step.name}: retry log unreadable`)
         continue
       }
       const read = recoveredTests(log)
       for (const test of read.tests) found.add(test)
-      complete &&= read.complete
+      if (!read.complete) {
+        complete = false
+        problems.push(`${flow.name} ${step.name}: retry result incomplete`)
+      }
     }
   }
-  if (!found.size && complete) return
+  if (!found.size && complete) return problems
   const marker = `<!-- recovered-tests ${run.number} -->`
   const left = found.size - MAX_NAMES
   const notes = [
@@ -935,14 +951,15 @@ ${[nameList([...found]), ...notes].filter(Boolean).join(`\n\n`)}
   const ref = await deps.issues.openIssueByTitle(REPO, FLAKY_TITLE, owner)
   if (!ref) {
     await deps.issues.createIssue(REPO, FLAKY_TITLE, body, [`bug`, `p1-tooling`])
-    return
+    return problems
   }
   // A pass that stopped after posting polls the same pipeline again. An outsider's comment does
   // not count, so it cannot keep a pipeline off the issue.
   const issue = await deps.issues.viewIssue(ref)
   const ours = issue.comments.filter(({ author }) => author?.login === owner)
-  if ([issue, ...ours].some((post) => post.body.includes(marker))) return
+  if ([issue, ...ours].some((post) => post.body.includes(marker))) return problems
   await deps.issues.commentIssue(ref, body)
+  return problems
 }
 
 /** Publish only bounded test names and the exact comparison, never logs or commit messages. */
@@ -951,8 +968,9 @@ async function reportSuite(
   id: number,
   run: typeof Suite.infer,
   green: string | null,
+  reasons: readonly string[] = [],
 ) {
-  const failed = []
+  const failed: string[] = [...reasons]
   const ci = hostCiPipelines(deps.ci)
   for (const flow of run.workflows ?? []) {
     for (const step of flow.children ?? []) {
@@ -1031,17 +1049,19 @@ async function finishSuite(
       await new Promise((resolve) => setTimeout(resolve, 30_000))
       continue
     }
-    const passed = read.status === `success` && Object.entries(REQUIRED).every(([flow, steps]) => {
-      const matches = read.workflows?.filter(({ name }) => name === flow)
-      return matches?.length === (flow === `e2e-nightly` ? 2 : 1) &&
-        matches.every((found) =>
-          found.state === `success` &&
-          steps.every((name) =>
-            found.children?.find((step) => step.name === name)?.state === `success`
+    const suitePassed = read.status === `success` &&
+      Object.entries(REQUIRED).every(([flow, steps]) => {
+        const matches = read.workflows?.filter(({ name }) => name === flow)
+        return matches?.length === (flow === `e2e-nightly` ? 2 : 1) &&
+          matches.every((found) =>
+            found.state === `success` &&
+            steps.every((name) =>
+              found.children?.find((step) => step.name === name)?.state === `success`
+            )
           )
-        )
-    })
-    await reportRecovered(deps, id, read)
+      })
+    const problems = await reportRecovered(deps, id, read)
+    const passed = suitePassed && problems.length === 0
     gate.waiting = passed ? run.commit : null
     const children = read.workflows?.find(({ name }) => name === `ci`)?.children
     gate.waitingImages = passed && IMAGES.every((name) => {
@@ -1051,7 +1071,7 @@ async function finishSuite(
       ? run.commit
       : null
     if (!passed) {
-      await reportSuite(deps, id, read, gate.green)
+      await reportSuite(deps, id, read, gate.green, suitePassed ? problems : [])
       deps.log(`${label} failed or incomplete`)
     }
     // Retesting the same SHA replaces its previous evidence, even while the push is pending.

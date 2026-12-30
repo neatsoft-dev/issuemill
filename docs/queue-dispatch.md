@@ -83,6 +83,28 @@ chain, and neither replaces the other. A read that fails or finds no pipeline is
 next poll. Two limits remain: a step can wait for the chain in hand, about a minute, longer with
 release steps, and a PR that turns green after main passed waits for the next pass.
 
+### Quota history
+
+Seven days of weekly readings are kept in `engine_quota_history`, one timeline per provider,
+subscription and model pool. Every accepted reading with a weekly window adds to it in the same
+transaction as `engine_usage`: from a run's stream, an agent's files on the host, the Claude ping
+and the Codex plan read, each recorded as its `source`. The only pool read today is `all`, the
+window that covers every model.
+
+- **Aliases.** `engine_accounts.quota_primary` names the login whose quota an account shares; only
+  verified Antigravity aliases have one. They write and read one timeline and keep their own
+  `engine_usage` rows. A removed or remapped alias reads under its own identity at once; the old
+  timeline stays until it expires. An account that is not offered records nothing.
+- **Rows and gaps.** A row is one stretch of equal readings: `first_at` when first seen, `last_at`
+  its freshness. Equal readings more than 15 minutes apart start a new row, so the gap stays
+  visible. A confirmed refill that lowers the percent is a new row marked `refill`. A late reading
+  of an older window, or a lower percent without a refill, adds nothing.
+- **Scope.** A read returns only offered accounts of the caller's groups, under their own names,
+  never the subscription's. Accounts of no group, or of a deleted one, need an administrator's
+  scope. No screen or API reads it yet.
+- **Retention.** A sample is kept for seven days after `last_at`; reads leave older ones out and the
+  nightly cleanup deletes them. A row holds no credential, prompt, run, project or group.
+
 ### The start lock
 
 Tick and merge starts share one lock from the fresh check of the pause, ceiling, project limits and
