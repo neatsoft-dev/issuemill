@@ -35,27 +35,28 @@ export async function projectDirections(
   repo: string,
   git: (args: string[]) => Promise<RunCommandResult>,
 ): Promise<string> {
-  const failed = new Error(`Could not read the project direction`)
+  const failed = `Could not read the project direction`
   const read = async (...args: string[]) => {
-    const result = await git(args).catch(() => null)
-    if (!result?.success) throw failed
-    return result.stdout
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await git(args).catch(() => null)
+      if (args[0] === `grep` && result?.code === 1 && !result.stderr) return ``
+      if (result?.success) return result.stdout
+    }
+    throw new Error(`${failed}: git ${args[0]} failed`)
   }
   await read(`fetch`, `-q`, `origin`, `main`)
   const sha = (await read(`rev-parse`, `origin/main`)).trim()
-  const index = await git([`grep`, `^repos:`, sha, `--`, `directions/`]).catch(() => null)
-  if (index?.code === 1 && !index.stderr) return ``
-  if (!index?.success) throw failed
+  const index = await read(`grep`, `^repos:`, sha, `--`, `directions/`)
   const slug = repo.toLowerCase()
   const wildcard = slug.split(`/`)[0] + `/*`
   const matched: string[] = []
   const seen = new Set<string>()
-  for (const line of index.stdout.split(`\n`)) {
+  for (const line of index.split(`\n`)) {
     const [, path, ...header] = line.split(`:`)
     if (!path || seen.has(path) || !directionIds([path]).length) continue
     seen.add(path)
     const repos = reposOf(header.join(`:`))
-    if (!Array.isArray(repos)) throw failed
+    if (!Array.isArray(repos)) throw new Error(`${failed}: invalid repos header`)
     if (repos.some((item) => [slug, wildcard].includes(item.toLowerCase()))) {
       matched.push(await read(`show`, `${sha}:${path}`))
     }
