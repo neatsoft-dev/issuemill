@@ -1054,9 +1054,18 @@ under 0.1%. The quota persists, and one removed or changed by hand comes back on
 never changes `CPUWeight` or the quota period, and a failed read or set leaves the quota as it is.
 
 **Setup.** Nothing to install beyond the dispatcher. Until someone saves the settings, the
-controller sets nothing and the capacity stays as it is. Saving arrives with
-[#3074](https://github.com/spy4x/issuemill/issues/3074). The weight is a separate setting that you
-set by hand ([Choose the agents' CPU settings](mixed-load.md) recommends one):
+controller sets nothing and the capacity stays as it is. An administrator can save one policy for
+all groups over the socket or `POST /api/call/engine.workstation_cpu.set`. Send exactly `value`
+and `expected`, each with `selection` (`automatic`, `focus`, `normal` or `away`) and three
+percentages (`focus`, `normal`, `away`) greater than 0 and at most 100. Fractions are allowed.
+The first save activates the controller even with the defaults (automatic, all three at 100).
+
+The command returns `{ previous, settings }`. A repeat of the saved policy writes nothing.
+A different edit with stale `expected` returns 409 `WORKSTATION_CPU_CHANGED` with
+`details.current`. Invalid settings return 400 `WORKSTATION_CPU_INVALID`. A save records the old
+and new settings in `engine.workstation_cpu_set` and leaves the last applied percentage intact.
+
+Set the weight separately by hand ([Choose the agents' CPU settings](mixed-load.md) recommends one):
 
 ```sh
 systemctl --user set-property app-issuemill.slice CPUWeight=50

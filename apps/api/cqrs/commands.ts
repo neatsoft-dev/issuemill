@@ -30,6 +30,7 @@ import type {
   RunStop,
   TestPushRequest,
   WaitingAnswer,
+  WorkstationCpuChange,
 } from "@domain/engine"
 export interface UserProfileUpdatePayload {
   actor: Actor
@@ -320,6 +321,13 @@ export class EngineCeilingSetCommand implements Command<EngineWritePayload, Ceil
 /** An administrator sets the new engine's own load-hold limit (docs/queue-limits.md). */
 export class EngineLoadLimitsSetCommand implements Command<EngineWritePayload, LoadLimitsChange> {
   __resultType?: LoadLimitsChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator sets the CPU budgets shared by all groups. */
+export class EngineWorkstationCpuSetCommand
+  implements Command<EngineWritePayload, WorkstationCpuChange> {
+  __resultType?: WorkstationCpuChange
   constructor(public data: EngineWritePayload) {}
 }
 

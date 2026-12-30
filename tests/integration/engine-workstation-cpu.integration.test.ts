@@ -8,6 +8,7 @@ import {
   recordWorkstationCpu,
   setWorkstationCpu,
 } from "@server/engine-settings/workstation-cpu.ts"
+import { engineCalls } from "./engine-calls.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 const initial = { selection: `automatic`, focus: 100, normal: 100, away: 100 } as const
@@ -30,6 +31,47 @@ Deno.test(`workstation CPU defaults to automatic full capacity without an applie
       configured: false,
     })
     expect(await sql`SELECT * FROM engine_workstation_cpu`).toHaveLength(0)
+  })
+})
+
+for (const lastPercent of [null, 25.25]) {
+  Deno.test(`workstation CPU first explicit defaults activate once with lastPercent ${lastPercent}`, async () => {
+    await withSchema(async (sql) => {
+      if (lastPercent !== null) await recordWorkstationCpu(sql, lastPercent)
+      expect((await setWorkstationCpu(sql, initial, initial, actor)).outcome).toBe(`set`)
+      expect(await readWorkstationCpu(sql)).toEqual({
+        settings: initial,
+        lastPercent,
+        configured: true,
+      })
+      expect((await setWorkstationCpu(sql, initial, initial, actor)).outcome).toBe(`unchanged`)
+      expect(await sql`SELECT details FROM audit_events`).toEqual([{
+        details: { old: initial, new: initial },
+      }])
+    })
+  })
+}
+
+Deno.test(`workstation CPU command audits the signed-in administrator and refuses stale edits`, async () => {
+  await withSchema(async (sql, app) => {
+    const call = engineCalls(app, 1, () => new Date())
+    const name = `engine.workstation_cpu.set`
+    const body = { value: manual, expected: initial }
+    const saved = await call(name, body)
+    expect(saved.status).toBe(200)
+    expect(await saved.json()).toEqual({ previous: initial, settings: manual })
+    const stale = await call(name, { ...body, value: initial })
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toMatchObject({
+      error: { reason: `WORKSTATION_CPU_CHANGED`, details: { current: manual } },
+    })
+    await sql`UPDATE users SET role = ${UserRole.OPERATOR} WHERE id = 1`
+    expect((await call(name, {})).status).toBe(403)
+    expect((await readWorkstationCpu(sql)).settings).toEqual(manual)
+    const audit = await sql`SELECT actor_user_id, request_id FROM audit_events`
+    expect(audit).toHaveLength(1)
+    expect(audit[0].actor_user_id).toBe(1)
+    expect(audit[0].request_id).toMatch(/^[0-9a-f-]{36}$/)
   })
 })
 

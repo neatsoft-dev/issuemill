@@ -20,6 +20,7 @@ import {
   setProjectLive,
   setProjectReview,
   setProjectStop,
+  setWorkstationCpu,
 } from "@server/engine-settings/+lib.ts"
 import type { EngineHandlerDependencies } from "../features/engine/handlers.ts"
 import { sql } from "../services/db.ts"
@@ -60,6 +61,7 @@ export const engineDependencies: EngineHandlerDependencies = {
   setProjectReview: (name, on, actor) => setProjectReview(sql, { name, on }, actor),
   setProjectStop: (name, value, expected, actor) =>
     setProjectStop(sql, name, value, expected, actor),
+  setWorkstationCpu: (value, expected, actor) => setWorkstationCpu(sql, value, expected, actor),
   stopRun: (id, now, actor, scope, at) => askStop(sql, id, now, actor, scope, at),
   undoAnswer: (id, actor, scope) => undoAnswer(sql, id, actor, scope),
 }

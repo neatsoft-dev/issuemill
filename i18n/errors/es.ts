@@ -222,6 +222,9 @@ export default {
   "Reason.CEILING_CHANGED":
     "El tope de ejecuciones principales cambió desde que abriste esta página. No se guardó nada.",
   "Reason.CEILING_INVALID": "Elige un número entero del 0 al 99; 0 es sin tope. No se guardó nada.",
+  "Reason.WORKSTATION_CPU_CHANGED": "Los presupuestos de CPU cambiaron. Recarga antes de guardar.",
+  "Reason.WORKSTATION_CPU_INVALID":
+    "Elige un modo de CPU y porcentajes mayores que 0 y menores o iguales a 100.",
   "Reason.LOAD_LIMITS_CHANGED":
     "El límite de CPU cambió desde que abriste esta página. No se guardó nada.",
   "Reason.LOAD_LIMITS_INVALID":

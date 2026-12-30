@@ -1,5 +1,5 @@
 import type postgres from "postgres"
-import { WorkstationCpu, type WorkstationMode } from "@domain/engine"
+import { WorkstationCpu, type WorkstationCpuChange, type WorkstationMode } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import type { ProjectActor } from "./add-project.ts"
 
@@ -40,8 +40,8 @@ export async function readWorkstationCpu(
   return { settings, lastPercent, configured }
 }
 
-type Outcome =
-  | { outcome: `set` | `unchanged`; change: { previous: WorkstationCpu; settings: WorkstationCpu } }
+export type SetWorkstationCpuOutcome =
+  | { outcome: `set` | `unchanged`; change: WorkstationCpuChange }
   | { outcome: `changed`; current: WorkstationCpu }
 
 function same(a: WorkstationCpu, b: WorkstationCpu) {
@@ -55,14 +55,14 @@ export async function setWorkstationCpu(
   value: WorkstationCpu,
   expected: WorkstationCpu,
   actor: ProjectActor,
-): Promise<Outcome> {
+): Promise<SetWorkstationCpuOutcome> {
   const settings = { ...WorkstationCpu.assert(value) }
   const original = { ...WorkstationCpu.assert(expected) }
-  return await sql.begin<Outcome>(async (tx) => {
+  return await sql.begin<SetWorkstationCpuOutcome>(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(4900272)`
-    const { settings: current } = await readWorkstationCpu(tx)
+    const { settings: current, configured } = await readWorkstationCpu(tx)
     const change = { previous: current, settings }
-    if (same(settings, current)) return { outcome: `unchanged`, change }
+    if (configured && same(settings, current)) return { outcome: `unchanged`, change }
     if (!same(original, current)) return { outcome: `changed`, current }
     await tx`
       INSERT INTO engine_workstation_cpu (selection, focus, normal, away, updated_by)

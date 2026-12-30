@@ -44,6 +44,7 @@ export function fakeEngineDependencies(
     setProjectChecks: missing(`setProjectChecks`),
     setProjectReview: missing(`setProjectReview`),
     setProjectStop: missing(`setProjectStop`),
+    setWorkstationCpu: missing(`setWorkstationCpu`),
     stopRun: missing(`stopRun`),
     undoAnswer: missing(`undoAnswer`),
     ...over,

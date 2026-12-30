@@ -215,6 +215,8 @@ const ENGINE_ERROR_CODES: Record<
   ACCOUNT_IN_USE: "conflict",
   CEILING_INVALID: "bad_request",
   CEILING_CHANGED: "conflict",
+  WORKSTATION_CPU_INVALID: "bad_request",
+  WORKSTATION_CPU_CHANGED: "conflict",
   LOAD_LIMITS_INVALID: "bad_request",
   LOAD_LIMITS_CHANGED: "conflict",
   PRIORITIES_INVALID: "bad_request",

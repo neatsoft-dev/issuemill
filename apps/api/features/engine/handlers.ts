@@ -33,6 +33,8 @@ import {
   RunMessageBody,
   StopRunBody,
   type TestPushRequest,
+  type WorkstationCpu,
+  WorkstationCpuBody,
 } from "@domain/engine"
 import { canSteerEngine, type UserRole } from "@domain/identity"
 import type { CommandHandler } from "@spy4x/platform/cqrs"
@@ -62,6 +64,7 @@ import {
   type SetProjectLiveOutcome,
   type SetProjectReviewOutcome,
   type SetProjectStopOutcome,
+  type SetWorkstationCpuOutcome,
 } from "@server/engine-settings/+lib.ts"
 import type {
   EngineAccountGroupCommand,
@@ -86,6 +89,7 @@ import type {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWorkstationCpuSetCommand,
   EngineWritePayload,
 } from "../../cqrs/commands.ts"
 
@@ -258,6 +262,11 @@ export interface EngineHandlerDependencies {
     expected: string | null,
     actor: AnswerActor,
   ): Promise<SetProjectStopOutcome>
+  setWorkstationCpu(
+    value: WorkstationCpu,
+    expected: WorkstationCpu,
+    actor: AnswerActor,
+  ): Promise<SetWorkstationCpuOutcome>
   /**
    * Asks run `id` to stop at `at`, gracefully or now, with its audit row; a run of a group outside
    * `scope` is `not_found`.
@@ -997,6 +1006,22 @@ export function createEngineLoadLimitsSetHandler(
     if (body instanceof type.errors) throw new EngineError(`LOAD_LIMITS_INVALID`)
     const result = await dependencies.setLoadLimits(body.value, body.expected, actor)
     if (result.outcome === `changed`) throw new EngineError(`LOAD_LIMITS_CHANGED`, result.current)
+    return result.change
+  }
+}
+
+/** Save one workstation policy for all groups after checking the live role. */
+export function createEngineWorkstationCpuSetHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineWorkstationCpuSetCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = WorkstationCpuBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`WORKSTATION_CPU_INVALID`)
+    const result = await dependencies.setWorkstationCpu(body.value, body.expected, actor)
+    if (result.outcome === `changed`) {
+      throw new EngineError(`WORKSTATION_CPU_CHANGED`, result.current)
+    }
     return result.change
   }
 }

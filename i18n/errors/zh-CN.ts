@@ -187,6 +187,8 @@ export default {
     "请填写 1 到 300 个字符的原因，结束时间可不填或设在未来 366 天内，或恢复运行。未保存任何内容。",
   "Reason.CEILING_CHANGED": "你打开此页面后，主运行总上限已被更改。未保存任何内容。",
   "Reason.CEILING_INVALID": "请选择 0 到 99 之间的整数，0 表示不设上限。未保存任何内容。",
+  "Reason.WORKSTATION_CPU_CHANGED": "CPU 配额已更改。请刷新页面后再保存。",
+  "Reason.WORKSTATION_CPU_INVALID": "请选择 CPU 模式，并输入大于 0 且不超过 100 的百分比。",
   "Reason.LOAD_LIMITS_CHANGED": "你打开此页面后，CPU 上限已被更改。未保存任何内容。",
   "Reason.LOAD_LIMITS_INVALID": "请选择 0 到 100 的整数 CPU 压力，0 表示关闭。未保存任何内容。",
   "Reason.PRIORITIES_CHANGED": "自你打开此页面后，优先级已更改。未保存任何内容。",

@@ -122,6 +122,8 @@ export default {
     "The lead ceiling changed since you opened this page. Nothing was saved.",
   "Reason.CEILING_INVALID":
     "Choose a whole number from 0 to 99, where 0 is no ceiling. Nothing was saved.",
+  "Reason.WORKSTATION_CPU_CHANGED": "The CPU budgets changed. Reload before saving.",
+  "Reason.WORKSTATION_CPU_INVALID": "Choose a CPU mode and percentages above 0 and up to 100.",
   "Reason.LOAD_LIMITS_CHANGED":
     "The CPU limit changed since you opened this page. Nothing was saved.",
   "Reason.LOAD_LIMITS_INVALID":

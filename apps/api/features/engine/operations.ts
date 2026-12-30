@@ -14,6 +14,7 @@ import type {
   ProjectStopChange,
   TestPushRequest,
   WaitingAnswer,
+  WorkstationCpuChange,
 } from "@domain/engine"
 import type { Actor } from "@domain/identity"
 import type { Operations } from "@spy4x/realtime/operations"
@@ -44,6 +45,7 @@ import {
   type EngineRunMessageResult,
   EngineRunStopCommand,
   type EngineRunStopResult,
+  EngineWorkstationCpuSetCommand,
 } from "../../cqrs/commands.ts"
 import { discardingPages, type KeptPages } from "../../services/engine-news.ts"
 import type { OperationBuses } from "../operation-buses.ts"
@@ -70,6 +72,7 @@ export interface EngineOperationDependencies {
   setProjectLive(command: EngineProjectLiveCommand): Promise<ProjectLiveChange>
   setProjectReview(command: EngineProjectReviewCommand): Promise<ProjectReviewChange>
   setProjectStop(command: EngineProjectStopCommand): Promise<ProjectStopChange>
+  setWorkstationCpu(command: EngineWorkstationCpuSetCommand): Promise<WorkstationCpuChange>
   stopRun(command: EngineRunStopCommand): Promise<EngineRunStopResult>
   undoAnswer(command: EngineAnswerUndoCommand): Promise<{ id: string }>
 }
@@ -103,6 +106,7 @@ export function engineOperationsOnBuses(
     setProjectLive: (command) => commandBus.execute(command),
     setProjectReview: (command) => commandBus.execute(command),
     setProjectStop: (command) => commandBus.execute(command),
+    setWorkstationCpu: (command) => commandBus.execute(command),
     stopRun: (command) => commandBus.execute(command),
     undoAnswer: (command) => commandBus.execute(command),
   })
@@ -256,6 +260,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setLoadLimits(
           new EngineLoadLimitsSetCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.workstation_cpu.set": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setWorkstationCpu(
+          new EngineWorkstationCpuSetCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.priorities.set": {

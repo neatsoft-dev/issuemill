@@ -230,6 +230,10 @@ export default {
     "Die Obergrenze für Lead-Läufe hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.CEILING_INVALID":
     "Wähle eine ganze Zahl von 0 bis 99; 0 heißt keine Obergrenze. Es wurde nichts gespeichert.",
+  "Reason.WORKSTATION_CPU_CHANGED":
+    "Die CPU-Budgets haben sich geändert. Laden Sie die Seite vor dem Speichern neu.",
+  "Reason.WORKSTATION_CPU_INVALID":
+    "Wählen Sie einen CPU-Modus und Prozentwerte über 0 bis einschließlich 100.",
   "Reason.LOAD_LIMITS_CHANGED":
     "Die CPU-Grenze hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.LOAD_LIMITS_INVALID":

@@ -233,6 +233,9 @@ export default {
     "Le plafond d’exécutions principales a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
   "Reason.CEILING_INVALID":
     "Choisissez un nombre entier de 0 à 99 ; 0 signifie aucun plafond. Rien n’a été enregistré.",
+  "Reason.WORKSTATION_CPU_CHANGED": "Les budgets CPU ont changé. Rechargez avant d’enregistrer.",
+  "Reason.WORKSTATION_CPU_INVALID":
+    "Choisissez un mode CPU et des pourcentages supérieurs à 0 et inférieurs ou égaux à 100.",
   "Reason.LOAD_LIMITS_CHANGED":
     "La limite CPU a changé depuis que vous avez ouvert cette page. Rien n’a été enregistré.",
   "Reason.LOAD_LIMITS_INVALID":

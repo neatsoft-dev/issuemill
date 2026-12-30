@@ -214,6 +214,10 @@ export default {
     "このページを開いた後にリード実行の上限が変更されました。何も保存されていません。",
   "Reason.CEILING_INVALID":
     "0から99までの整数を選んでください（0は上限なし）。何も保存されていません。",
+  "Reason.WORKSTATION_CPU_CHANGED":
+    "CPU 割り当てが変更されました。保存する前に再読み込みしてください。",
+  "Reason.WORKSTATION_CPU_INVALID":
+    "CPU モードを選び、0 より大きく 100 以下の割合を指定してください。",
   "Reason.LOAD_LIMITS_CHANGED":
     "このページを開いた後にCPUの上限が変更されました。何も保存されていません。",
   "Reason.LOAD_LIMITS_INVALID":

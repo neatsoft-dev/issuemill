@@ -13,6 +13,17 @@ export const WorkstationCpu = type({
 
 export type WorkstationCpu = typeof WorkstationCpu.infer
 
+export const WorkstationCpuBody = type({
+  "+": `reject`,
+  value: WorkstationCpu,
+  expected: WorkstationCpu,
+})
+
+export interface WorkstationCpuChange {
+  previous: WorkstationCpu
+  settings: WorkstationCpu
+}
+
 interface WorkstationState {
   /** Logical CPUs online before applying the shared quota. */
   onlineCpus: number

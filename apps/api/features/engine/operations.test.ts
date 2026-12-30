@@ -19,6 +19,7 @@ import {
   type ProjectCheck,
   type RunStop,
   type WaitingAnswer,
+  type WorkstationCpu,
 } from "@domain/engine"
 import { canSteerEngine, UserMFAStatus, UserRole } from "@domain/identity"
 import { ApiTokenError } from "@domain/api-tokens"
@@ -57,6 +58,7 @@ import {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWorkstationCpuSetCommand,
 } from "../../cqrs/commands.ts"
 import { createSessionGate } from "../../cqrs/session-gate.ts"
 import { createCallRoute } from "../../routes/call.ts"
@@ -84,6 +86,7 @@ import {
   createEnginePushTestHandler,
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
+  createEngineWorkstationCpuSetHandler,
 } from "./handlers.ts"
 import { createEngineOperations, engineOperationsOnBuses } from "./operations.ts"
 
@@ -144,6 +147,8 @@ const STATES: Record<string, Exclude<ProjectCheck, `free`>> = {
 /** Today's spend of a group the fake store answers, in micro-dollars. */
 const TODAY_MICROS = 12_500_000
 /** The CPU limit the fake store starts with. */
+const CPU = { selection: `automatic`, focus: 100, normal: 100, away: 100 } as const
+const FOCUS = { ...CPU, selection: `focus`, focus: 12.25 } as const
 const LIMITS: LoadLimits = { pressure: 40 }
 /** The priorities the fake store starts with: two projects, the old engine's defaults. */
 const PRIORITIES: Priorities = {
@@ -199,6 +204,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const reviewed = new Set<string>()
   const ceilingSets: [number, number, Audit][] = []
   const testPushes: [Audit, Date][] = []
+  const cpuSets: [WorkstationCpu, WorkstationCpu, Audit][] = []
   const loadLimitSets: [LoadLimits, LoadLimits, Audit][] = []
   const prioritySets: [Priorities, Priorities, Audit, GroupScope, Date][] = []
   const registered = new Set(Object.keys(STATES))
@@ -527,6 +533,10 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       ceiling = value
       return Promise.resolve({ outcome: `set` as const, change })
     },
+    setWorkstationCpu: (settings: WorkstationCpu, previous: WorkstationCpu, actor: Audit) => {
+      cpuSets.push([settings, previous, actor])
+      return Promise.resolve({ outcome: `set` as const, change: { settings, previous } })
+    },
     setLoadLimits: (value: LoadLimits, expected: LoadLimits, actor: Audit) => {
       loadLimitSets.push([value, expected, actor])
       const current = loadLimits
@@ -584,6 +594,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineProjectGroupCommand, createEngineProjectGroupHandler(dependencies))
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
+  bus.register(EngineWorkstationCpuSetCommand, createEngineWorkstationCpuSetHandler(dependencies))
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
   bus.register(EnginePushTestCommand, createEnginePushTestHandler(dependencies))
   const logged: unknown[][] = []
@@ -650,6 +661,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       accountSets,
       ceilingSets,
       loadLimitSets,
+      cpuSets,
       prioritySets,
       groupSets,
       groupLimitSets,
@@ -701,6 +713,7 @@ describe(`engine operations`, () => {
       setProjectGroup: () => Promise.reject(new Error(`not sent`)),
       setCeiling: () => Promise.reject(new Error(`not sent`)),
       setLoadLimits: () => Promise.reject(new Error(`not sent`)),
+      setWorkstationCpu: () => Promise.reject(new Error(`not sent`)),
       setPriorities: () => Promise.reject(new Error(`not sent`)),
       requestTestPush: () => Promise.reject(new Error(`not sent`)),
     })
@@ -725,6 +738,7 @@ describe(`engine operations`, () => {
       [`engine.group.limit`, `command`],
       [`engine.ceiling.set`, `command`],
       [`engine.load_limits.set`, `command`],
+      [`engine.workstation_cpu.set`, `command`],
       [`engine.priorities.set`, `command`],
       [`engine.push.test`, `command`],
     ])
@@ -862,6 +876,7 @@ const WRITES = [
   ],
   [`engine.group.limit`, json({ group: OWN_GROUP, value: 120, expected: 300 })],
   [`engine.ceiling.set`, json({ value: 2, expected: 0 })],
+  [`engine.workstation_cpu.set`, json({ value: FOCUS, expected: CPU })],
   [`engine.load_limits.set`, json({ value: { ...LIMITS, pressure: 60 }, expected: LIMITS })],
   [`engine.priorities.set`, json({ value: { ...PRIORITIES, waitHours: 0 }, expected: PRIORITIES })],
   [`engine.push.test`, json({})],
@@ -2359,6 +2374,31 @@ describe(`engine.ceiling.set over POST /api/call`, () => {
 
 const limitsBody = (value: unknown, expected: unknown = LIMITS) => json({ value, expected })
 const BUSIER: LoadLimits = { pressure: 60 }
+
+describe(`engine.workstation_cpu.set over POST /api/call`, () => {
+  it(`rejects missing, invalid and extra settings before writing`, async () => {
+    const { call, writes } = harness()
+    const valid = { value: FOCUS, expected: CPU }
+    for (
+      const body of [
+        { value: FOCUS },
+        { expected: CPU },
+        { ...valid, groupId: 1 },
+        { ...valid, command: `stop` },
+        { ...valid, value: { ...FOCUS, unit: `host` } },
+        { ...valid, expected: { ...CPU, groupId: 1 } },
+        { ...valid, value: { ...FOCUS, focus: 0 } },
+        { ...valid, expected: { ...CPU, normal: 101 } },
+        { ...valid, value: { ...FOCUS, selection: `pause` } },
+        { ...valid, expected: { ...CPU, pressure: 40 } },
+      ]
+    ) {
+      expect(await refusal(await call(`engine.workstation_cpu.set`, json(body))), json(body))
+        .toMatchObject(refused(400, `WORKSTATION_CPU_INVALID`))
+    }
+    expect(writes().flat()).toEqual([])
+  })
+})
 
 describe(`engine.load_limits.set over POST /api/call`, () => {
   it(`sets the CPU limit and answers it with the one before`, async () => {

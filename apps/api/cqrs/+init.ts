@@ -62,6 +62,7 @@ import {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWorkstationCpuSetCommand,
   FeedbackSendCommand,
   OnboardingMarkCommand,
   PreferencesDeviceCommand,
@@ -249,6 +250,7 @@ import {
   createEnginePushTestHandler,
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
+  createEngineWorkstationCpuSetHandler,
 } from "../features/engine/handlers.ts"
 import { engineDependencies } from "./engine-dependencies.ts"
 import {
@@ -403,6 +405,10 @@ commandBus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(engin
 commandBus.register(
   EngineLoadLimitsSetCommand,
   createEngineLoadLimitsSetHandler(engineDependencies),
+)
+commandBus.register(
+  EngineWorkstationCpuSetCommand,
+  createEngineWorkstationCpuSetHandler(engineDependencies),
 )
 commandBus.register(
   EnginePrioritiesSetCommand,
