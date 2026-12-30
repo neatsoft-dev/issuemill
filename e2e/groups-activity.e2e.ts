@@ -1,6 +1,6 @@
 import { type APIRequestContext } from "@playwright/test"
 import { expect, test } from "./fixtures/stack.ts"
-import { gotoApp, signIn } from "./fixtures/app.ts"
+import { goInApp, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { payForGroup, signUpWithCode } from "./fixtures/sign-up.ts"
 import { openGroupTab } from "./fixtures/groups.ts"
@@ -76,17 +76,19 @@ test.describe("group activity", () => {
           await expect(other.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
           const activity = `/groups/${groupId}/activity`
           const list = other.locator("[data-e2e=activity-list]")
+          await goInApp(other, activity)
           if (email === admin) {
-            await gotoApp(other, activity, list)
+            await expect(list).toBeVisible()
             await expect(list).toContainText("added the note “Plan”")
             return
           }
 
-          await gotoApp(other, activity, other.locator("[data-e2e=activity-forbidden]"))
+          await expect(other.locator("[data-e2e=activity-forbidden]")).toBeVisible()
           await expect(list).toHaveCount(0)
           const refused = await other.request.get(`${apiBase}/api${activity}`)
           expect(refused.status()).toBe(403)
-          await gotoApp(other, `/groups/${groupId}`, other.locator("[data-e2e=group-general-name]"))
+          await goInApp(other, `/groups/${groupId}`)
+          await expect(other.locator("[data-e2e=group-general-name]")).toBeVisible()
           await expect(other.getByRole("tab", { name: "Activity" })).toHaveCount(0)
         } finally {
           await context.close()

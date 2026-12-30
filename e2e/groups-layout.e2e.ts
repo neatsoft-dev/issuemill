@@ -162,7 +162,9 @@ test.describe("group screens in the shared column", () => {
       for (const width of [375, 1280]) {
         await page.setViewportSize({ width, height: 2400 })
         for (const { path, ready } of screens) {
-          await gotoApp(page, path, ready)
+          // Load the API fixtures once, then keep the signed-in app running between screens.
+          if (width === 375 && path === "/groups") await gotoApp(page, path, ready)
+          else await goInApp(page, path)
           await expect(ready).toBeVisible()
           expect(await violationsInMain(page), `${path} at ${width} px`).toEqual([])
           expect(await overflow(page), `${path} scrolls sideways at ${width} px`)
@@ -171,13 +173,14 @@ test.describe("group screens in the shared column", () => {
       }
       // The members tab with a pending invitation, at the width of a common phone.
       await page.setViewportSize({ width: 390, height: 2400 })
-      await gotoApp(page, members.path, members.ready)
+      await goInApp(page, members.path)
       await expect(members.ready).toBeVisible()
       expect(await violationsInMain(page), `${members.path} at 390 px`).toEqual([])
 
       // "Open the note" is a link that looks like one and opens the note.
       const link = page.locator("[data-e2e=activity-note-link]").first()
-      await gotoApp(page, `/groups/${groupId}/activity`, link)
+      await goInApp(page, `/groups/${groupId}/activity`)
+      await expect(link).toBeVisible()
       expect(await link.evaluate((element) => getComputedStyle(element).textDecorationLine))
         .toBe("underline")
       await expect(page.getByRole("link", { name: "Back to group settings" })).toHaveCount(0)
