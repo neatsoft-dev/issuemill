@@ -364,7 +364,7 @@ app.route(
         await projectOverviews.get(aliases.ownerOf(name)),
         await readGroupScope(sql, viewer.id, viewer.role),
         await readProjectGroups(sql),
-        await readProjectNames(sql, aliases),
+        aliases.knownNames(await readProjectNames(sql, aliases)),
         aliases.ownerOf,
       )
     },

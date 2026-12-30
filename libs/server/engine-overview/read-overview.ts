@@ -359,6 +359,7 @@ export function scopedOverview<T extends EngineOverview>(
   groups: ReadonlyMap<string, ProjectGroup>,
   reader: GroupScope | null = scope,
   ownerOf: (name: string) => string = (name) => name,
+  names: readonly string[] = overview.projects ?? [],
 ): T {
   if (scope === null) return overview
   const { sees, seesAll } = projectScope(scope, groups, ownerOf)
@@ -388,7 +389,7 @@ export function scopedOverview<T extends EngineOverview>(
     isAdmin(cut) ? withoutUnseenAdminRows(cut, sees, seesAll) : cut,
     scope,
     groups,
-    overview.projects ?? [],
+    names,
     reader ?? scope,
     ownerOf,
   )
@@ -440,13 +441,18 @@ export async function viewerOverview<T extends EngineOverview>(
   const scope = selected.rows
   const groups = await readProjectGroups(sql)
   const aliases = await readProjectAliases(sql)
+  const raw = await kept(
+    projectScope(scope, groups, aliases.ownerOf).seesAll ? null : scope,
+    groups,
+  )
   const overview = withoutEndedPause(
     scopedOverview(
-      await kept(projectScope(scope, groups, aliases.ownerOf).seesAll ? null : scope, groups),
+      raw,
       scope,
       groups,
       selected.choices,
       aliases.ownerOf,
+      aliases.knownNames(raw.projects ?? []),
     ),
     now,
   )

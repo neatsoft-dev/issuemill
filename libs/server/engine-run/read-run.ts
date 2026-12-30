@@ -20,7 +20,7 @@ import { codeProject, ownerRepo } from "@server/engine-settings/install.ts"
 import { type GroupScope, readProjectGroups } from "@server/engine-settings/groups.ts"
 import { isoTime } from "@server/engine-overview/days.ts"
 import { allRuns, readRunStats, signInAccount } from "@server/engine-overview/runs.ts"
-import { readProjectAliases } from "@server/engine-overview/project-aliases.ts"
+import { type ProjectAliases, readProjectAliases } from "@server/engine-overview/project-aliases.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { readRelations } from "@server/engine-queue/+lib.ts"
@@ -168,14 +168,14 @@ export async function readEngineRun(
     }
     const page = await readMirrorRun(db, id, now) ?? await readNewRun(db, id, now, scope)
     if (page === null) return null
-    const full = { ...page, ...await readAround(db, page, sees) }
-    if (scope === null) return full
     const aliases = await readProjectAliases(db)
+    const full = { ...page, ...await readAround(db, page, sees, aliases) }
+    if (scope === null) return full
     return scopedRun(
       full,
       scope,
       await readProjectGroups(db),
-      await readProjectNames(db, aliases),
+      aliases.knownNames(await readProjectNames(db, aliases)),
       aliases.ownerOf,
     )
   })
@@ -223,8 +223,9 @@ export async function readAround(
   sql: postgres.Sql,
   page: Pick<EngineRunPage, `id` | `startedAt`>,
   sees: ((run: RunTextOwner) => boolean) | null,
+  aliases?: ProjectAliases,
 ): Promise<Pick<EngineRunPage, `needsYou` | `previousId` | `nextId`>> {
-  const { rows } = await readWaiting(sql)
+  const { rows } = await readWaiting(sql, null, undefined, aliases)
   const previousId = await nearestRun(sql, page, `previous`, sees)
   const nextId = await nearestRun(sql, page, `next`, sees)
   return { needsYou: rows.filter((row) => row.runId === page.id), previousId, nextId }

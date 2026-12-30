@@ -159,4 +159,61 @@ describe(`buildProjectAliases`, () => {
       `See ${HIDDEN_ISSUE} and ${HIDDEN_ISSUE}`,
     )
   })
+
+  it(`does not let an ambiguous repo_id group's short name be claimed by another repo_id`, () => {
+    const aliases = buildProjectAliases([
+      { project: `proj-b1`, shadow: false, repoId: `800`, repoName: `org-b/shared` },
+      { project: `proj-b2`, shadow: false, repoId: `800`, repoName: `org-b/shared` },
+      { project: `proj-a`, shadow: false, repoId: `900`, repoName: `org-a/shared` },
+    ])
+    expect(aliases.ownerOf(`shared`)).toBe(`shared`)
+    expect(aliases.ownerOf(`SHARED`)).toBe(`SHARED`)
+    expect(aliases.displayNameOf(`proj-b1`)).toBe(`proj-b1`)
+    expect(aliases.displayNameOf(`proj-b2`)).toBe(`proj-b2`)
+    expect(aliases.displayNameOf(`proj-a`)).toBe(`proj-a`)
+    expect(aliases.repoOf(`proj-b1`)).toBeNull()
+    expect(aliases.repoOf(`proj-b2`)).toBeNull()
+    expect(aliases.repoOf(`proj-a`)).toBeNull()
+
+    const gA = `01900000-0000-7000-8000-000000000001`
+    const gB = `01900000-0000-7000-8000-000000000002`
+    const groups = new Map([
+      [`proj-a`, { group: { id: gA } }],
+      [`proj-b1`, { group: { id: gB } }],
+      [`proj-b2`, { group: { id: gB } }],
+    ])
+    const scopeA = { groups: new Set([gA]), unassigned: false }
+    const { cutText } = issueScope(
+      scopeA,
+      groups,
+      aliases.knownNames([`proj-a`, `proj-b1`, `proj-b2`, `shared`]),
+      `proj-a`,
+      aliases.ownerOf,
+    )
+    expect(cutText(`See shared#42`)).toBe(`See ${HIDDEN_ISSUE}`)
+  })
+
+  it(`does not let repo_name short name hijack extraProjects without queue_projects rows`, () => {
+    const aliases = buildProjectAliases(
+      [{ project: `proj-a`, shadow: false, repoId: `950`, repoName: `org-a/shared` }],
+      new Map(),
+      [`shared`, `SHARED`],
+    )
+    expect(aliases.ownerOf(`shared`)).toBe(`shared`)
+    expect(aliases.ownerOf(`SHARED`)).toBe(`SHARED`)
+    expect(aliases.displayNameOf(`proj-a`)).toBe(`proj-a`)
+    expect(aliases.repoOf(`proj-a`)).toBeNull()
+
+    const gA = `01900000-0000-7000-8000-000000000001`
+    const groups = new Map([[`proj-a`, { group: { id: gA } }]])
+    const scopeA = { groups: new Set([gA]), unassigned: false }
+    const { cutText } = issueScope(
+      scopeA,
+      groups,
+      aliases.knownNames([`proj-a`, `shared`, `SHARED`]),
+      `proj-a`,
+      aliases.ownerOf,
+    )
+    expect(cutText(`See shared#42 and SHARED#9`)).toBe(`See ${HIDDEN_ISSUE} and ${HIDDEN_ISSUE}`)
+  })
 })

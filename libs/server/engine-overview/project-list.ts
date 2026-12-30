@@ -136,7 +136,7 @@ export async function readProjectList(
       // A planning run's repositories and issues may be in any letter case.
       plans: await readPlanOrders(
         db,
-        issueScope(choices, owners, names, null, aliases.ownerOf).seesName,
+        issueScope(choices, owners, aliases.knownNames(names), null, aliases.ownerOf).seesName,
       ),
       accounts: await readAccountUsage(db, seen, now, scope, aliases),
       groups: await readGroupChoices(db, choices),

@@ -147,7 +147,7 @@ function engineReader(
   const viewer = async () => {
     const aliases = await readProjectAliases(sql)
     const groups = await readProjectGroups(sql)
-    const names = await readProjectNames(sql, aliases)
+    const names = aliases.knownNames(await readProjectNames(sql, aliases))
     return {
       aliases,
       sees: projectScope(scope, groups, aliases.ownerOf).sees,

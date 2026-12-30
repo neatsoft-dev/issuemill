@@ -93,7 +93,9 @@ export async function answerInTransaction(
   )
   if (!row) return { outcome: `not_waiting` }
   // Before the answered check, so a writer outside the group learns nothing of the row.
-  if (!inScope(scope, await readProjectGroup(db, row.project))) return { outcome: `not_waiting` }
+  if (!inScope(scope, await readProjectGroup(db, aliases.ownerOf(row.project)))) {
+    return { outcome: `not_waiting` }
+  }
   if (row.answer !== null) return { outcome: `answered_already` }
   // The row's options, validated by readWaiting, are the ones the decision dock offered.
   const options = row.options.map((choice) => choice.label)
@@ -102,7 +104,7 @@ export async function answerInTransaction(
   let shown = full
   if (scope !== null && full !== undefined) {
     const groups = await readProjectGroups(db)
-    const names = await readProjectNames(db, aliases)
+    const names = aliases.knownNames(await readProjectNames(db, aliases))
     shown = issueScope(scope, groups, names, row.project, aliases.ownerOf).cutLabels(options)[
       option!
     ]
@@ -192,7 +194,9 @@ export async function undoAnswer(
     if (!owner) return `not_found`
     // A blocked item of the old engine's queue: its project is its issue's repository.
     const project = owner.project ?? (owner.askId === null ? projectOf(owner.issue, ``, ``) : null)
-    const group = project === null ? null : await readProjectGroup(db, project)
+    const group = project === null
+      ? null
+      : await readProjectGroup(db, (await readProjectAliases(db)).ownerOf(project))
     // Before the update, so a writer outside the group learns nothing of whether it is undone.
     if (!inScope(scope, group)) return `not_found`
     const [undone] = await db<{ askId: string | null; issue: string | null; since: Date | null }[]>`

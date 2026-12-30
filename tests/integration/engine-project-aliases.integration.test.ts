@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { PROJECT_LIVE_SET_EVENT, RunMode } from "@domain/engine"
-import { answerRow } from "@server/engine-asks/+lib.ts"
+import { answerRow, undoAnswer } from "@server/engine-asks/+lib.ts"
 import { UserRole } from "@domain/identity"
 import { QueueStatus } from "@server/engine-queue/+lib.ts"
 import { insertRun, RunStatus } from "@server/engine-runs/+lib.ts"
@@ -115,6 +115,7 @@ Deno.test(`project rename history unifies reads, spend, list, priorities, and re
     expect(aliases.ownerOf(`ringmaster-prototype`)).toBe(`ringmaster-prototype`)
     expect(aliases.ownerOf(`ledger`)).toBe(`ledger`)
     expect(aliases.ownerOf(`wallet`)).toBe(`wallet`)
+    expect(aliases.repoOf(`ringmaster-prototype`)).toBe(`acme/ringmaster-prototype`)
 
     // Project names list one owner and keep prototype + ambiguous ledger/wallet separate.
     const names = await readProjectNames(app, aliases)
@@ -236,5 +237,75 @@ Deno.test(`answerRow redacts decision option labels naming a renamed project ali
     if (result.outcome === `answered`) {
       expect(result.answer.option).toBe(`Close another group's issue`)
     }
+  })
+})
+
+Deno.test(`answerRow authorizes blocked queue_items of a renamed repo by its canonical owner`, async () => {
+  await withSchema(async (sql, app) => {
+    const groupA = await engineGroup(sql)
+    await accountInGroup(sql, `acct-a`, groupA)
+    await onAccount(sql, `ringmaster`, `acct-a`)
+    const groupB = await otherGroup(sql)
+
+    await sql`INSERT INTO queue_projects (project, shadow, repo_id, repo_name, updated_at) VALUES
+      ('ringmaster', FALSE, 1449783249, 'acme/issuemill', ${NOW}),
+      ('ringmaster-next', TRUE, 1449783249, 'acme/issuemill', ${NOW})`
+
+    await sql`INSERT INTO queue_items (
+      id, project, issue, title, status, source, rank, blocked_at, planned_at, updated_at
+    ) VALUES (
+      ${uuidV7()}, 'ringmaster', 'acme/issuemill#42', 'Blocked task', ${QueueStatus.Blocked}, 'p1',
+      1, ${NOW}, ${NOW}, ${NOW}
+    )`
+
+    const [{ id: userId }] = await sql<{ id: number }[]>`
+      WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+      INSERT INTO users (id, first_name, last_name, role)
+      SELECT id, 'Test', 'Operator', ${UserRole.ADMIN} FROM auth_user RETURNING id`
+
+    const input = { issue: `acme/issuemill#42`, since: NOW.toISOString() }
+    const actor = { userId, requestId: null }
+    const scopeBAdmin = { groups: new Set([groupB]), unassigned: true }
+    const scopeA = { groups: new Set([groupA]), unassigned: false }
+
+    expect(await answerRow(app, input, actor, scopeBAdmin)).toEqual({ outcome: `not_waiting` })
+    expect((await answerRow(app, input, actor, scopeA)).outcome).toBe(`answered`)
+  })
+})
+
+Deno.test(`undoAnswer authorizes an engine_asks answer under a shadow alias by its canonical owner`, async () => {
+  await withSchema(async (sql, app) => {
+    const groupA = await engineGroup(sql)
+    await accountInGroup(sql, `acct-a`, groupA)
+    await onAccount(sql, `ringmaster`, `acct-a`)
+    const groupB = await otherGroup(sql)
+
+    await sql`INSERT INTO queue_projects (project, shadow, repo_id, repo_name, updated_at) VALUES
+      ('ringmaster', FALSE, 1449783249, 'acme/issuemill', ${NOW}),
+      ('ringmaster-next', TRUE, 1449783249, 'acme/issuemill', ${NOW})`
+
+    const [{ id: userId }] = await sql<{ id: number }[]>`
+      WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+      INSERT INTO users (id, first_name, last_name, role)
+      SELECT id, 'Test', 'Operator', ${UserRole.ADMIN} FROM auth_user RETURNING id`
+
+    const askId = uuidV7()
+    const runId = uuidV7()
+    const answerId = uuidV7()
+    await sql`INSERT INTO engine_asks (
+      id, project, issue, run_id, source, kind, question, created_at
+    ) VALUES (
+      ${askId}, 'ringmaster-next', 'acme/ringmaster-next#7', ${runId}, ${`run:${runId}`},
+      'action', 'Check deploy', ${NOW}
+    )`
+    await sql`INSERT INTO ask_answers (id, ask_id, kind, answered_by, answered_at)
+      VALUES (${answerId}, ${askId}, 'done', ${userId}, ${NOW})`
+
+    const actor = { userId, requestId: null }
+    const scopeBAdmin = { groups: new Set([groupB]), unassigned: true }
+    const scopeA = { groups: new Set([groupA]), unassigned: false }
+
+    expect(await undoAnswer(app, answerId, actor, scopeBAdmin)).toBe(`not_found`)
+    expect(await undoAnswer(app, answerId, actor, scopeA)).toBe(`undone`)
   })
 })

@@ -162,6 +162,7 @@ export function waitingRows(
   answers: readonly AnswerRecord[] = [],
   triage: readonly Triage[] = [],
   stopped: ReadonlySet<string> = new Set(),
+  ownerOf: (name: string) => string = (name) => name,
 ): WaitingRow[] {
   const shown = (answer: AnswerRecord | undefined): WaitingAnswer | null =>
     answer
@@ -210,7 +211,7 @@ export function waitingRows(
   for (const item of blocked) {
     if (item.runId !== null && asked.has(item.runId)) continue
     rows.push({
-      project: projectOf(item.issue, ``, ``),
+      project: ownerOf(projectOf(item.issue, ``, ``)),
       kind: `blocked`,
       title: item.title,
       url: null,
@@ -388,7 +389,7 @@ export async function readWaiting(
     null,
   )
   return {
-    rows: waitingRows(asks, blocked, pushes, answers, triage, stopped),
+    rows: waitingRows(asks, blocked, pushes, answers, triage, stopped, aliases.ownerOf),
     checkedAt: isoTime(newest),
     failures,
   }

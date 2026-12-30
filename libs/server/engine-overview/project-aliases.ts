@@ -45,16 +45,31 @@ export const EMPTY_PROJECT_ALIASES: ProjectAliases = {
 export function buildProjectAliases(
   rows: readonly ProjectAliasRow[],
   tieBreakers: ReadonlyMap<string, string> = new Map(),
+  extraProjects: readonly string[] = [],
 ): ProjectAliases {
   if (rows.length === 0) return EMPTY_PROJECT_ALIASES
 
+  const shortOf = (repoName: string | null): string => {
+    if (!repoName) return ``
+    const slash = repoName.indexOf(`/`)
+    return slash >= 0 ? repoName.slice(slash + 1) : repoName
+  }
+  const knownProjects = new Set(rows.map((r) => r.project))
   const byRepoId = new Map<string, ProjectAliasRow[]>()
   const repoIdsByLower = new Map<string, Set<string | null>>()
-  for (const row of rows) {
-    const lower = row.project.toLowerCase()
+  const indexRepoId = (name: string, repoId: string | null) => {
+    const lower = name.toLowerCase()
     const ids = repoIdsByLower.get(lower) ?? new Set<string | null>()
-    ids.add(row.repoId)
+    ids.add(repoId)
     repoIdsByLower.set(lower, ids)
+  }
+  for (const name of extraProjects) {
+    if (!knownProjects.has(name)) indexRepoId(name, null)
+  }
+  for (const row of rows) {
+    indexRepoId(row.project, row.repoId)
+    const short = shortOf(row.repoName)
+    if (short !== ``) indexRepoId(short, row.repoId)
     if (row.repoId === null) continue
     const group = byRepoId.get(row.repoId) ?? []
     group.push(row)
@@ -100,16 +115,7 @@ export function buildProjectAliases(
     }
     if (!owner) continue
 
-    const slash = owner.repoName?.indexOf(`/`) ?? -1
-    const short = owner.repoName
-      ? (slash >= 0 ? owner.repoName.slice(slash + 1) : owner.repoName)
-      : ``
-    if (short !== ``) {
-      const lower = short.toLowerCase()
-      const ids = repoIdsByLower.get(lower) ?? new Set<string | null>()
-      ids.add(repoId)
-      repoIdsByLower.set(lower, ids)
-    }
+    const short = shortOf(owner.repoName)
     resolved.push({ repoId, group, owner, short })
   }
 
@@ -180,5 +186,7 @@ export async function readProjectAliases(
     if (row) tieBreakers.set(repoId, row.project)
   }
 
-  return buildProjectAliases(rows, tieBreakers)
+  const extra = await sql<{ name: string }[]>`
+    SELECT name FROM projects_added UNION SELECT project AS name FROM project_accounts`
+  return buildProjectAliases(rows, tieBreakers, extra.map((row) => row.name))
 }

@@ -112,10 +112,13 @@ export function issueScope(
     (name) => name.toLowerCase(),
   )
   const seesOne = (name: string) => {
+    if (name === own) return true
+    if (groups.has(name)) return inScope(scope, groups.get(name)!.group.id)
     const resolved = ownerOf(name)
     return resolved === ownOwner || sees(resolved)
   }
   const seesName = (name: string) => {
+    if (groups.has(name) || name === own) return seesOne(name)
     const resolved = ownerOf(name)
     return groups.has(resolved) || resolved === ownOwner
       ? seesOne(resolved)

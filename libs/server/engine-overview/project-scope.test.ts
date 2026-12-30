@@ -3,6 +3,7 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { LABEL_MAX, type WaitingRow } from "@domain/engine"
 import type { GroupScope } from "@server/engine-settings/+lib.ts"
+import { buildProjectAliases } from "./project-aliases.ts"
 import { cutRow, HIDDEN_ISSUE as CUT, issueScope } from "./project-scope.ts"
 
 const G1 = `01900000-0000-7000-8000-000000000001`
@@ -289,5 +290,26 @@ describe(`issueScope`, () => {
       ownerOf,
     )
     expect(aliased.cutText(`See issuemill#42 and shop#1`)).toBe(`See ${CUT} and shop#1`)
+  })
+
+  it(`redacts mixed-case refs when an unfolded alias case-collides with another group's project`, () => {
+    const aliases = buildProjectAliases([
+      { project: `site`, shadow: false, repoId: `10`, repoName: `acme/site` },
+      { project: `site-old`, shadow: true, repoId: `10`, repoName: `acme/site` },
+      { project: `SITE-OLD`, shadow: false, repoId: `20`, repoName: `acme/SITE-OLD` },
+    ])
+    const groups = new Map([
+      [`site`, { group: { id: G2 } }],
+      [`SITE-OLD`, { group: { id: G1 } }],
+    ])
+    const scoped = issueScope(
+      operator,
+      groups,
+      aliases.knownNames([`site`, `SITE-OLD`]),
+      `SITE-OLD`,
+      aliases.ownerOf,
+    )
+    expect(scoped.cutText(`Site-Old#42, site-old#42, SITE-OLD#42`))
+      .toBe(`${CUT}, ${CUT}, SITE-OLD#42`)
   })
 })
