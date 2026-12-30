@@ -81,3 +81,32 @@ Deno.test(`#1782 a projectless start needs an explicit account before reading a 
   expect(outcome.code).toBe(2)
   if (!outcome.body.success) expect(outcome.body.error).toContain(`--account`)
 })
+
+Deno.test(`start rejects --no-tools with write mode or --allow before reading a brief`, async () => {
+  const reads: string[] = []
+  for (
+    const [extra, expected] of [
+      [[`--mode`, `write`, `--no-tools`], `--no-tools needs --mode read`],
+      [[`--mode`, `read`, `--no-tools`, `--allow`, `WebFetch`], `--no-tools takes no --allow`],
+    ] as const
+  ) {
+    const outcome = await main(
+      [
+        `start`,
+        `--account`,
+        `team`,
+        `--model`,
+        `haiku`,
+        `--cwd`,
+        `/work`,
+        `--brief`,
+        `-`,
+        ...extra,
+      ],
+      untouched(reads),
+    )
+    expect(outcome.code).toBe(2)
+    if (!outcome.body.success) expect(outcome.body.error).toContain(expected)
+  }
+  expect(reads).toEqual([])
+})

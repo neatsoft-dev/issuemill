@@ -265,7 +265,16 @@ export function claudeArgs(
   } else if (run.mode === RunMode.Read) {
     args.push(`--permission-mode`, `dontAsk`, `--permission-prompts`, `none`)
     if (run.allow.length > 0) args.push(`--allowedTools`, ...run.allow)
-    if (run.noTools) args.push(`--tools`, run.imageDir ? `Read` : ``)
+    if (run.noTools) {
+      // Drop user/project settings and MCP servers too; keep `--settings` stop/message hooks.
+      args.push(
+        `--tools`,
+        run.imageDir ? `Read` : ``,
+        `--setting-sources`,
+        ``,
+        `--strict-mcp-config`,
+      )
+    }
     const tools = run.noTools ? null : ownFolderTools(run.allow)
     if (tools) {
       // Not `--safe-mode`: it also drops the hooks of `--settings`, and with them the stop flag.

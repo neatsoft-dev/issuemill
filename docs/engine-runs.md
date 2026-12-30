@@ -183,6 +183,7 @@ the run is left alone.
 | `--budget-usd <n>`       | `20`    | Above 0, at most 1000                                                 |
 | `--max-turns <n>`        | `300`   | At most 99999                                                         |
 | `--allow <tool>`         |         | Repeatable: a tool a read run may use, such as `Bash(git log:*)`      |
+| `--no-tools`             |         | Read runs only, without `--allow`: no tools, settings or MCP servers  |
 
 Example for an account named `team`:
 

@@ -143,10 +143,12 @@ Deno.test(`a read run with nothing allowed passes no allowed tools`, () => {
   expect(claudeArgs({ ...RUN, allow: [] }, FLAG, MESSAGES, null)).not.toContain(`--allowedTools`)
 })
 
-Deno.test(`a read run with no tools gets an empty --tools list and still the refused tools`, () => {
+Deno.test(`a read run with no tools gets an empty --tools list, no settings or MCP and still the refused tools`, () => {
   const args = claudeArgs({ ...RUN, allow: [], noTools: true }, FLAG, MESSAGES, null)
   expect(after(args, `--tools`)).toBe(``)
   expect(args[args.indexOf(`--tools`) + 2]).toMatch(/^--/)
+  expect(after(args, `--setting-sources`)).toBe(``)
+  expect(args).toContain(`--strict-mcp-config`)
   expect(args.slice(args.indexOf(`--disallowedTools`) + 1)).toEqual([...READ_RUN_REFUSED])
   expect(args).not.toContain(`--add-dir`)
 })
@@ -166,6 +168,8 @@ Deno.test(`a no-tools run with an image gets Read alone, its run folder and no c
   const args = claudeArgs(run, FLAG, MESSAGES, null)
   expect(after(args, `--tools`)).toBe(`Read`)
   expect(args[args.indexOf(`--tools`) + 2]).toMatch(/^--/)
+  expect(after(args, `--setting-sources`)).toBe(``)
+  expect(args).toContain(`--strict-mcp-config`)
   expect(after(args, `--add-dir`)).toBe(IMAGE_DIR)
   expect(args.slice(args.indexOf(`--disallowedTools`) + 1)).toEqual([
     ...READ_RUN_REFUSED,

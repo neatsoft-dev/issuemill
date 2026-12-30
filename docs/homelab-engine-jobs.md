@@ -517,16 +517,35 @@ Deno, but not the scanner tools.
 
 ### Review saved findings
 
-Call `review(path, repo, search, run, seconds=budget)` from the same module with the project
-ledger path and trusted Git root. Zero seconds or `dry_run=True` skips even opening the ledger.
-Empty queues cost nothing. The first nonempty attempt reserves the project's UTC ISO week
-before reading sources. Missing objects, failed searches, runner errors and invalid replies
-leave findings pending for next week. Repair missing or oversized inputs before retrying.
+Call `review(path, repo, search, run, seconds=budget)` from `scan-state.py` with the project
+ledger path and trusted Git root, or call `review_project(path, repo, project, ...)` from
+`infra/scripts/scan-review.py`, which wires live read-only callbacks:
 
-The caller supplies two read-only callbacks. `search(evidence)` checks existing project issues
-and returns up to 16,384 characters of matches (empty string for none). `run(evidence, matches,
-seconds)` must enforce the positive whole-second timeout and treat all inputs as untrusted
-data. Neither callback may edit files or issues. No provider or timer is connected here.
+- `search_for(project, owner=<login>, seconds=30, gh="gh")` runs `gh issue list` with a scrubbed
+  environment (no database secrets), filters results in Python to issues authored by `owner`,
+  ranks them by token overlap with the batch evidence, and caps output at 16,384 characters.
+- `reviewer_for(repo, model="sonnet", effort="medium", budget_usd=1.0, max_turns=3, ...)` starts
+  a read-only, toolless `engine:run` (`--mode read --no-tools --deadline <seconds>s --budget-usd
+  <budget_usd> --max-turns <max_turns> --brief -`), waits within the remaining wall-clock budget,
+  and calls `stop <id> --now` on timeout or unexpected wait failure. Briefs escape `<` inside
+  `<scan_evidence>` and `<existing_issues>` as `\u003c` and stay within 512 KiB.
+
+For a manual dry run that opens no ledger and starts neither `gh` nor `engine:run`:
+
+```sh
+python3 -I infra/scripts/scan-review.py REPO LEDGER PROJECT --owner OWNER --seconds 300 --budget-usd 1.0
+```
+
+Budget and retry behavior:
+
+- Zero seconds or `dry_run=True` skips opening the ledger and spends nothing. Empty queues cost
+  nothing.
+- The first nonempty attempt reserves the project's UTC ISO week before reading sources. Each
+  project gets at most one review attempt per UTC ISO week (default 300s deadline, `$1` cap,
+  3 turns, no built-in tools).
+- Missing objects, failed searches, timeouts, runner errors, and invalid replies stay visible,
+  spend that week's single attempt, and leave findings pending for the next UTC ISO week. Repair
+  missing or oversized inputs before retrying.
 
 Evidence maps each identity to its saved commit, kind, row and list of source excerpts
 (left then right for duplicates, one reported line otherwise). Each attempt reads at most

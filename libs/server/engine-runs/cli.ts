@@ -29,6 +29,7 @@ export interface CliDeps extends EngineDeps {
 export const USAGE = [
   `start --mode read|write --model <m> --cwd <dir> --brief <file>|- [--name <n>] [--effort <e>]`,
   `      [--account <name>] [--deadline 2h] [--budget-usd 20] [--max-turns 300] [--allow <tool>]...`,
+  `      [--no-tools]`,
   `supervise <id> [--no-tools] | finish <id>   (the unit runs these)`,
   `wait <id> [--timeout 1h] | stop <id> [--now] | status [<id>]`,
 ].join(`\n`)
