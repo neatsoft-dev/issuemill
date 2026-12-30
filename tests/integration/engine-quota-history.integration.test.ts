@@ -6,6 +6,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type GroupScope, Provider } from "@domain/engine"
 import { holdStore, usageStore } from "@server/engine-queue/+lib.ts"
 import { insertRun, saveIngest } from "@server/engine-runs/+lib.ts"
+import { readAgyQuota } from "@server/engine-runs/agy-quota.ts"
 import {
   purgeQuotaHistory,
   QUOTA_GAP_MS,
@@ -20,6 +21,7 @@ import { saveUsage, type UsageReading } from "@server/engine-runs/usage.ts"
 import { type HostAccount, saveOfferedAccounts } from "@server/engine-settings/account.ts"
 import { cleanupSteps } from "@server/jobs/cleanup.ts"
 import { migratedSchema } from "./migrated-schema.ts"
+import { applyMigrations, migrationNames } from "./migrations.ts"
 import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 
 /**
@@ -332,6 +334,61 @@ Deno.test(`a name offered under another provider does not continue its old timel
     expect((await rows(sql)).map((r) => r.provider)).toEqual([Provider.Claude, Provider.Codex])
     const [timeline] = await readQuotaHistory(sql, null, minutes(2))
     expect([timeline.provider, timeline.observations.length]).toEqual([Provider.Codex, 1])
+  }))
+
+Deno.test(`fractional quota migration keeps whole readings and rejects nonfinite values`, async () => {
+  const migration = `t_2026_12_30_064500_fractional_quota.sql`
+  await withFreshSchema(async (sql, before) => {
+    await offer(sql, `agy`)
+    await record(before)
+    await applyMigrations(sql, [migration])
+    await record(sql, { percent: 40.01, at: minutes(1) })
+    expect(await rows(sql)).toEqual([row(NOW), row(minutes(1), minutes(1), 40.01)])
+    for (const percent of [NaN, Infinity, -Infinity, -0.01]) {
+      await expect(sql`UPDATE engine_quota_history SET percent = ${percent}`).rejects.toThrow(
+        `engine_quota_history_percent_check`,
+      )
+    }
+  }, migrationNames().filter((name) => name < migration))
+})
+
+Deno.test(`fractional weekly changes and the first deadline survive per pool (#3198)`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `agy`)
+    const reset = new Date(`2099-01-01T00:00:00Z`)
+    for (
+      const [minute, gemini, third] of [[0, 0.9568, 1], [1, 0.9537, 0.9989], [2, 0.9537, 0.9989]]
+    ) {
+      const weekly = { window: `weekly`, reset_time: `2099-01-01T00:00:00Z` }
+      const buckets = [
+        { ...weekly, id: `gemini-weekly`, remaining_fraction: gemini },
+        {
+          ...weekly,
+          id: `3p-weekly`,
+          remaining_fraction: third,
+          reset_time: minute ? weekly.reset_time : null,
+        },
+      ]
+      const output = JSON.stringify({
+        status: `SUCCESS`,
+        num_turns: 0,
+        command: { name: `usage`, data: { groups: [{ buckets }] } },
+      })
+      const reading = await readAgyQuota(() => Promise.resolve({ success: true, output }))
+      for (const pool of [`gemini`, `3p`] as const) {
+        const window = reading?.[pool]
+        if (!window) throw new Error(`Missing ${pool} reading`)
+        await record(sql, { pool, ...window, at: minutes(minute) })
+      }
+    }
+    const read = await readQuotaHistory(sql, null, minutes(2))
+    expect(read.map(({ pool, observations }) => [
+      pool,
+      observations.map(({ percent, resetsAt, lastAt }) => [percent, resetsAt, lastAt]),
+    ])).toEqual([
+      [`3p`, [[0, null, NOW], [0.11, reset, minutes(2)]]],
+      [`gemini`, [[4.32, reset, NOW], [4.63, reset, minutes(2)]]],
+    ])
   }))
 
 Deno.test(`two model pools of one subscription stay separate`, () =>

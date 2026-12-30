@@ -26,7 +26,7 @@ function weekly(buckets: unknown[], id: string, now: number): UsageWindow | null
     resetsAt &&
     (!(resetsAt.getTime() > now) || resetsAt.toISOString() !== reset_time?.replace(`Z`, `.000Z`))
   ) return null
-  return { percent: Math.round((1 - remaining_fraction) * 100), resetsAt }
+  return { percent: Math.round((1 - remaining_fraction) * 10_000) / 100, resetsAt }
 }
 
 /**

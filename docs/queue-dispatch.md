@@ -92,7 +92,8 @@ and the Codex plan read, each recorded as its `source`. The only pool read today
 window that covers every model.
 
 The Antigravity reader uses only `agy usage --json` and accepts a successful response with zero
-turns. It reports `gemini-weekly` and `3p-weekly` separately, ignoring five-hour windows. A null
+turns. It reports the percentage used in `gemini-weekly` and `3p-weekly` separately to the nearest
+hundredth of a percentage point, ignoring five-hour windows. History keeps that precision. A null
 reset leaves the reset unknown. An invalid, expired or duplicate weekly bucket leaves that pool
 unknown. After 15 seconds the reader requests cancellation and discards late results. It has no
 poller or history writer yet. The dispatcher will be responsible for choosing the verified login,

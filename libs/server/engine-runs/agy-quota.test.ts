@@ -30,7 +30,7 @@ Deno.test(`reads weekly pools separately with one usage command and no turn`, as
   })
   expect(calls).toEqual([[`agy`, `usage`, `--json`]])
   expect(result).toEqual({
-    gemini: { percent: 5, resetsAt: new Date(gemini.reset_time) },
+    gemini: { percent: 5.05, resetsAt: new Date(gemini.reset_time) },
     "3p": unused,
   })
 })

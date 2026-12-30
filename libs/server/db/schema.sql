@@ -3559,7 +3559,7 @@ CREATE TABLE engine_quota_history (
     pool TEXT NOT NULL,
     first_at TIMESTAMPTZ(3) NOT NULL,
     last_at TIMESTAMPTZ(3) NOT NULL,
-    percent INT4 NOT NULL CHECK (percent >= 0),
+    percent FLOAT8 NOT NULL CHECK (percent >= 0 AND percent < 'Infinity'::FLOAT8),
     resets_at TIMESTAMPTZ(3),
     source INT2 NOT NULL,
     refill BOOLEAN NOT NULL DEFAULT FALSE,
