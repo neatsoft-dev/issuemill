@@ -66,8 +66,8 @@ The answer is the first page of notes:
 - **Up to 25 tokens.** Revoke one to create another.
 - **Your password.** Creating a token asks for it, so an account with no password cannot create
   one.
-- **Only the API.** A token works under `/api/v1` and, when your account is an operator's or above, on
-  the read-only [MCP server](mcp.md) at `/api/mcp`, there too for its group only. The rest of the
+- **Only the API.** A token works under `/api/v1` and, when your account is an operator's or above,
+  on the read-only [MCP server](mcp.md) at `/api/mcp`, there too for its group only. The rest of the
   app ignores it. It can never change your password, e-mail address, sessions or other tokens. A
   signed-in browser session is ignored at both addresses.
 - **Not for blog videos.** The blog's upload tokens (`tpu_`) are a separate kind, made by operators
@@ -680,6 +680,14 @@ The nightly `outbox.cleanup` job runs `purgeExpiredApiTokens`, which deletes a r
 `API_TOKEN_PURGE_GRACE_DAYS` (30) days after it expired or was revoked, by the database clock, so a
 row may live up to a day longer. A token that never expires stays until it is revoked.
 
+Every request to `/api/v1`, its `/mcp` included, with a live personal token adds one to its
+group's row in `api_calls_daily` for the UTC day by the database clock (`countApiCall`), even on
+403, 404 or 429. An unknown token counts nowhere, and requests to the engine's MCP server
+(`/api/mcp`) are not counted. No path, body or token is kept. A failed count is reported and the
+request is answered as usual. The same nightly job runs
+`purgeOldApiCallCounts`, which deletes days more than `API_CALL_RETENTION_DAYS` (732 days, the
+overview's longest range and the period before it) before today.
+
 Every token row in `auth_audits` (created 8, used 9, revoked 10, purged 11, refused 12; an app's
 approval is 51 when it is given and 52 when it ends, and shares the others) names the
 token in `identifier`: `<id> group=<group id> access=<read|write>[ reason=<why>] name=<name>`,
@@ -696,11 +704,12 @@ and 54 when they are deleted, as `<id> reason=<owner|operator:id> name=<name>`.
 
 ### Approved apps
 
-A row of `api_tokens` can also be a person's approval of an OAuth client ([mcp.md](mcp.md#connect-an-app)):
-`oauth_client_id` names the client, `token_hash` and `group_id` are empty, the access is read only
-and the row always expires. The table's checks hold all of that. `/api/mcp` alone accepts that
-client's access token (`apps/api/services/mcp-grants.ts`), when it was issued for this endpoint and
-names the approval as its subject; every other route answers it as an unknown token.
+A row of `api_tokens` can also be a person's approval of an OAuth client
+([mcp.md](mcp.md#connect-an-app)): `oauth_client_id` names the client, `token_hash` and `group_id`
+are empty, the access is read only and the row always expires. The table's checks hold all of that.
+`/api/mcp` alone accepts that client's access token (`apps/api/services/mcp-grants.ts`), when it was
+issued for this endpoint and names the approval as its subject; every other route answers it as an
+unknown token.
 
 An approval names no group because it covers all of the person's, so leaving or deleting a group
 never ends it. It counts towards the 25 tokens and ends as a personal token does, except with a
@@ -713,10 +722,10 @@ share its client id.
 The profile and the admin panel list approvals among the tokens. In the profile's list each has an
 `app` field: `clientId` is the client's id, `host` is that of the client's metadata address, or the
 one a person's own credentials send people back to, and `selfName` is the name the client gives
-itself in its metadata document (`api_tokens.oauth_client_name`). Nobody has checked that name, so it is kept only when it differs
-from the row's name, and no mail or audit row shows it. An approval waiting to replace an earlier one
-stays out of the profile's list until the app uses it, so one app is one row. Revoking that row also
-ends the waiting approval.
+itself in its metadata document (`api_tokens.oauth_client_name`). Nobody has checked that name, so
+it is kept only when it differs from the row's name, and no mail or audit row shows it. An approval
+waiting to replace an earlier one stays out of the profile's list until the app uses it, so one app
+is one row. Revoking that row also ends the waiting approval.
 
 The authorization server (`apps/api/routes/mcp-oauth.ts`) is `@spy4x/server/mcp-oauth` at the web
 app's root, on the paths of `libs/platform/oauth-paths.ts`. `GET /authorize` only draws the page,
@@ -741,8 +750,8 @@ about each approval and each new set of credentials.
 ## Adding routes for a product
 
 For whoever builds a product on Seed. `/api/v1` is mounted whatever `NOTES` says: the token lookup,
-the two rate limits, `WWW-Authenticate`, the refusal audit and the error body are the shell
-(`apps/api/routes/token-api.ts`). The routes come from resources, listed in one file,
+the two rate limits, `WWW-Authenticate`, the refusal audit, the call count and the error body are
+the shell (`apps/api/routes/token-api.ts`). The routes come from resources, listed in one file,
 `apps/api/features/token-api-resources.ts`. The notes are one resource, listed only while the notes
 are on; the notes' files are another, listed only while the notes and the files are on
 (`features/attachments/token-resource.ts`); the tags are a third, listed always, since tags stay on

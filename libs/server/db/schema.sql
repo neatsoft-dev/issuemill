@@ -908,6 +908,17 @@ CREATE INDEX idx_api_tokens_user_id ON api_tokens (user_id, created_at DESC);
 -- The cascade from a deleted group.
 CREATE INDEX idx_api_tokens_group_id ON api_tokens (group_id);
 
+-- How many requests each group's API tokens sent to the token API, per UTC day. Counts only: no
+-- path, body or token. The token API adds one per request with an upsert on the key; the worker's
+-- nightly cleanup deletes the days past the overview's longest range and the period before it.
+-- See migration t_2026_12_30_032319_api_calls_daily.sql.
+CREATE TABLE api_calls_daily (
+    group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    day DATE NOT NULL,
+    calls INT4 NOT NULL,
+    PRIMARY KEY (group_id, day)
+);
+
 -- spy4x/issuemill#2183: the records of the authorization server in `@spy4x/server/mcp-oauth`
 -- (consents, codes, access and refresh tokens). Every secret in a key is hashed by the library;
 -- `expires_at` is in milliseconds.
