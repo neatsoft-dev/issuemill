@@ -4,11 +4,15 @@
  */
 import { expect } from "@std/expect"
 import { afterEach, beforeEach, describe, it } from "@std/testing/bdd"
+import { RealtimeRequestError } from "@spy4x/realtime"
+import { GroupRole } from "@domain/groups"
 import { engineAnswersHttp } from "./engine-answers.ts"
 import { engineOverviewStore, needsYouStore } from "./engine-overview.ts"
 import { engineProjectsStore } from "./engine-projects.ts"
 import { groupLimitHttp } from "./group-limit-actions.ts"
-import { limitsEngineHttp, limitsLeadLimitHttp } from "./limits-actions.ts"
+import { groupsStore } from "./groups.ts"
+import { createLimitsPage, limitsEngineHttp, limitsLeadLimitHttp } from "./limits-actions.ts"
+import { allMyGroups } from "./now-scope.ts"
 import { prioritiesHttp } from "./priorities-actions.ts"
 import { projectAccountHttp } from "./project-account.ts"
 import { projectActionsHttp } from "./project-actions.ts"
@@ -62,6 +66,13 @@ interface Writer {
 const shop = () => engineOverviewStore.open(`shop`)
 const overviewPage = { store: engineOverviewStore, open: shop }
 const projectsPage = { store: engineProjectsStore, open: () => engineProjectsStore.open() }
+const automation = (setLive: typeof limitsEngineHttp.setLive) =>
+  createLimitsPage({
+    engine: { ...limitsEngineHttp, setLive },
+    toast: () => {},
+    removeToast: () => {},
+    focusLeadLimit: () => {},
+  })
 const projectValues = {
   before: page(`personal`, 1, false),
   after: page(`other`, 3, false),
@@ -163,19 +174,116 @@ const WRITERS: Writer[] = [
 
 describe(`a save shown over a read already on its way`, () => {
   let close: () => void = () => {}
+  const reads: string[] = []
 
   beforeEach(() => {
     selectionStore.known.value = true
     pending = []
-    globalThis.fetch = () =>
-      new Promise<Response>((resolve) => pending.push((body) => resolve(Response.json(body))))
+    reads.length = 0
+    globalThis.fetch = (input) => {
+      reads.push(String(input))
+      return new Promise<Response>((resolve) =>
+        pending.push((body) => resolve(Response.json(body)))
+      )
+    }
   })
 
   afterEach(() => {
     close()
+    allMyGroups.value = false
+    groupsStore.groups.value = []
     selectionStore.reset()
     for (const store of [engineOverviewStore, needsYouStore, engineProjectsStore]) store.reset()
     globalThis.fetch = realFetch
+  })
+
+  for (const scope of [`selected group`, `All groups`]) {
+    it(`keeps Automation off through a late read, retry and reload in ${scope}`, async () => {
+      groupsStore.groups.value = [`home`, `work`].map((id) => ({
+        id,
+        name: id,
+        role: GroupRole.OWNER,
+        authorizationRevision: `1`,
+        changeSequence: `1`,
+        updatedAt: `2026-01-01T00:00:00Z`,
+      }))
+      selectionStore.groupId.value = `home`
+      allMyGroups.value = scope === `All groups`
+      const path = `/api/engine/projects` + (scope === `All groups` ? `` : `?group=home`)
+      const sibling = { name: `blog`, live: true }
+      const on = [{ name: `shop`, live: true }, sibling]
+      const off = [{ name: `shop`, live: false }, sibling]
+      let persisted = on
+      const actions = automation(({ name, live }) => {
+        persisted = persisted.map((row) => row.name === name ? { name, live } : row)
+        return Promise.resolve({ name, live, previous: true })
+      })
+      const store = engineProjectsStore
+      try {
+        close = store.open()
+        await settle()
+        pending[0]({ ...list(1), projects: on })
+        await settle()
+        expect(store.projects.value).toEqual(on)
+        const refresh = store.refresh()
+        await settle()
+        expect(reads).toEqual([path, path])
+        await actions.changeLive(`shop`, false)
+        expect(store.projects.value).toEqual(off)
+        pending[1]({ ...list(1), projects: on })
+        await settle()
+        expect(store.projects.value).toEqual(off)
+        expect(reads).toEqual([path, path, path])
+        pending[2]({ ...list(2), projects: persisted })
+        await refresh
+        expect(store.engine.value?.ceiling).toBe(2)
+        expect(store.projects.value).toEqual(off)
+
+        close()
+        store.reset()
+        allMyGroups.value = false
+        close = store.open()
+        await settle()
+        expect(store.projects.value).toBeNull()
+        expect(reads).toEqual([path, path, path, `/api/engine/projects?group=home`])
+        pending[3]({ ...list(2), projects: persisted })
+        await settle()
+        expect(store.projects.value).toEqual(off)
+        if (scope === `All groups`) {
+          allMyGroups.value = true
+          await settle()
+          expect(reads[4]).toBe(path)
+          pending[4]({ ...list(2), projects: persisted })
+          await settle()
+          expect(store.projects.value).toEqual(off)
+        }
+      } finally {
+        actions.dispose()
+      }
+    })
+  }
+
+  it(`explains a conflict and a failed save without changing confirmed Automation`, async () => {
+    const projects = [{ name: `shop`, live: true }]
+    close = engineProjectsStore.open()
+    await settle()
+    pending[0]({ ...list(1), projects })
+    await settle()
+    let error: Error = new RealtimeRequestError(`conflict`, `Project changed.`)
+    const actions = automation(() => Promise.reject(error))
+    try {
+      await actions.changeLive(`shop`, false)
+      expect(actions.liveMessage(`shop`).value).toBe(`Project changed.`)
+      expect(engineProjectsStore.projects.value).toEqual(projects)
+      error = new Error(`offline`)
+      await actions.changeLive(`shop`, false)
+      expect(actions.liveMessage(`shop`).value).toBe(
+        `Couldn't change Automation. Check your connection, then try again.`,
+      )
+      expect(engineProjectsStore.projects.value).toEqual(projects)
+    } finally {
+      actions.dispose()
+    }
   })
 
   for (const writer of WRITERS) {
