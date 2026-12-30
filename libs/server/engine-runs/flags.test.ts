@@ -122,3 +122,10 @@ Deno.test(`#1782 start accepts only one valid named account`, () => {
   expect(() => flags(`--account`, `../other`)).toThrow()
   expect(() => flags(`--account`, `team`, `--account`, `other`)).toThrow()
 })
+
+Deno.test(`start accepts --no-tools only on read runs without --allow`, () => {
+  expect(startInput(flags(`--no-tools`), `Judge.`)).toHaveProperty(`noTools`, true)
+  expect(startInput(flags(), `Judge.`)).not.toHaveProperty(`noTools`)
+  expect(() => flags(`--mode`, `write`, `--no-tools`)).toThrow(`--no-tools needs --mode read`)
+  expect(() => flags(`--no-tools`, `--allow`, `WebFetch`)).toThrow(`--no-tools takes no --allow`)
+})
