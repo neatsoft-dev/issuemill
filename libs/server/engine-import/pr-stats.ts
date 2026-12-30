@@ -40,7 +40,7 @@ const PrView = type({
 })
 
 /** A repository as `gh --repo` takes it, so no value from a transcript can pass as a flag. */
-export const REPO = /^\w[\w.-]*\/\w[\w.-]*$/
+export const REPO = /^\w[\w.-]*\/(?!\.{1,2}$)[\w.-]+$/
 
 const PR_STATS = tableSpec(`pr_stats`)
 

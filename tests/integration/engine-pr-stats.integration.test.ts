@@ -279,6 +279,36 @@ Deno.test("open PRs checked under an hour ago make no gh call, then 50 are read 
   })
 })
 
+Deno.test("PR stats and main CI accept repository prefixes only in safe owner/name paths", async () => {
+  await withSchema(async (sql) => {
+    const valid = [`o/tools`, `o/.github`, `o/-tools`]
+    const invalid = [
+      `/tools`,
+      `o/`,
+      `o/r/x`,
+      `o/.`,
+      `o/..`,
+      `o/r?`,
+      `o/r x`,
+      `--web/x`,
+      `.owner/x`,
+      `o!/x`,
+    ]
+    for (const [i, repo] of [...valid, ...invalid].entries()) {
+      await linkPr(sql, repo, 1, i)
+      await mergedRow(sql, 2, at(i), { repo, merge_commit: SHA })
+    }
+    const calls: string[] = []
+    const fake = gh({}, calls)
+    await refresh(sql, fake, 30)
+    await ciRefresh(sql, fake)
+    expect(calls).toEqual([
+      ...valid.map((repo) => `${repo}#1`),
+      ...valid.map((repo) => `${repo}@${SHA}`),
+    ])
+  })
+})
+
 Deno.test("a repository name that could pass as a gh flag, or a number that is no PR, never reaches gh", async () => {
   await withSchema(async (sql) => {
     await linkPr(sql, `--web/x`, 1, 1)
