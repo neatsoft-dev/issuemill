@@ -15,7 +15,8 @@ CLI only through it. [engine-runs.md](engine-runs.md) describes a run itself.
 | Antigravity | 3          | `agy` on PATH or one `~/.config/agy-<name>/` folder| nothing: the OS keyring                          |
 
 `engine_accounts.provider` records each account's agent, and `runs.provider` each run's; both
-default to Claude Code.
+default to Claude Code. `engine_accounts.quota_primary` records the login a verified Antigravity
+alias shares its quota with ([Quota history](queue-dispatch.md#quota-history)).
 
 Runs, usage pings and both review dry runs use `claude-as <name>` for subscriptions. Only
 an explicit API key starts `claude` directly. Existing [usage commands](queue-dispatch.md#accounts)

@@ -6,7 +6,8 @@
  *
  * @module
  */
-import { type OfferedAccount, Provider } from "@domain/engine"
+import { Provider } from "@domain/engine"
+import type { HostAccount } from "@server/engine-settings/account.ts"
 import {
   type AccountFilesPort,
   ANTHROPIC_API_KEY_PREFIX,
@@ -210,11 +211,6 @@ export function agentFor(provider: Provider): Agent {
 /** The agent `run` starts: its provider's, Claude Code's for a run recorded before providers. */
 export function agentOf(run: Run): Agent {
   return agentFor(run.provider ?? Provider.Claude)
-}
-
-interface HostAccount extends OfferedAccount {
-  /** Within this provider, aliases use the primary account's quota. Others use their own. */
-  quotaPrimary?: string
 }
 
 /**

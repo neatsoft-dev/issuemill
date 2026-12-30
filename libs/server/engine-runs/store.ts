@@ -16,6 +16,7 @@ import type { Estimate } from "./cost.ts"
 import { DEFAULT_ACCOUNT, Provider, type RunMode } from "@domain/engine"
 import { type Run, RunEventKind, RunStatus } from "./run.ts"
 import { ACTIVITY_MAX, type StreamState, toStreamState } from "./stream.ts"
+import { QuotaSource } from "./quota-history.ts"
 import { saveUsage, type UsageReading } from "./usage.ts"
 
 /** The longest event detail kept: a brief's start or an error, never a whole file. */
@@ -269,7 +270,9 @@ export async function saveIngest(
       RETURNING account`
     if (moved.count !== 1) return false
     await announceEngineChange(tx, moved.count)
-    if (step.limits) await saveUsage(tx, moved[0].account, step.limits, step.at)
+    if (step.limits) {
+      await saveUsage(tx, moved[0].account, step.limits, step.at, QuotaSource.RunStream)
+    }
     if (step.outcome) {
       await tx`UPDATE runs SET cost_micros = ${step.outcome.costMicros},
         turns = ${step.outcome.turns}, result = ${

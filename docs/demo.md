@@ -277,7 +277,7 @@ updates the demo in the same PR:
 - **The push state and test pushes** (`engine_push_state` and `engine_push_tests`,
   [engine-pushes.md](engine-pushes.md#push-state-and-test-pushes)) are wiped like the rest and
   seeded with nothing: a demo server runs no dispatcher, so the read answers no state.
-- **The engine's own pause and usage** (`engine_pause` and `engine_usage`,
+- **The engine's own pause and usage** (`engine_pause`, `engine_usage` and `engine_quota_history`,
   [queue-inputs.md](queue-inputs.md#what-it-reads)) are wiped like the rest and seeded with nothing:
   a demo server runs no engine.
 - **Answers and inbox triage** (`ask_answers` including `pending_decision_issue`, `waiting_triage`,

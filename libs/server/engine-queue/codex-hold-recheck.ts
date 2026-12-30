@@ -10,6 +10,7 @@ import { holdRefilled, LIMIT_HOLD_MS, Provider } from "@domain/engine"
 import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
 import type { RateLimitsRead } from "@server/engine-runs/+lib.ts"
 import { saveUsage, type UsageReading } from "@server/engine-runs/usage.ts"
+import { QuotaSource } from "@server/engine-runs/quota-history.ts"
 import { DiagnosticError, failureCategory } from "./failure.ts"
 
 /** How long one account waits between two reads, whatever the first one gave. */
@@ -56,7 +57,9 @@ export function holdStore(sql: postgres.Sql): HoldStore {
              AND run_id IS NOT DISTINCT FROM ${hold.runId} AND created_at = ${hold.createdAt}
              AND failures_wait_ms IS NULL AND NOT sign_in
           FOR UPDATE`
-        if (!current || !await saveUsage(tx, hold.account, reading, readAt, startedAt)) return false
+        const saved = current &&
+          await saveUsage(tx, hold.account, reading, readAt, QuotaSource.PlanRead, startedAt)
+        if (!saved) return false
         await tx`DELETE FROM engine_account_holds WHERE account = ${hold.account}`
         return true
       }),

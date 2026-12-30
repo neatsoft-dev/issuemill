@@ -21,6 +21,7 @@ import { removeStaleSignInCodeRequests } from "./sign-in-code-mail.ts"
 import { removeStalePasswordResetRequests } from "./password-reset-mail.ts"
 import { removeStaleSubscriptionRequests } from "./subscriber-mail.ts"
 import { purgeContactMessages } from "./contact-message.ts"
+import { purgeQuotaHistory } from "../engine-runs/quota-history.ts"
 import { removeStaleTelegramMessages } from "./telegram-notification.ts"
 import { removeStalePushMessages } from "./push-notification.ts"
 import { clearOldJobTraceAddresses, OUTBOX_RETENTION_DAYS } from "./jobs.ts"
@@ -140,6 +141,10 @@ export function cleanupSteps(
     ["purge old contact messages", async () => {
       const messages = await purgeContactMessages(sql)
       if (messages > 0) log(`Removed ${messages} contact message(s) past their retention`)
+    }],
+    ["purge old quota history", async () => {
+      const samples = await purgeQuotaHistory(sql, new Date())
+      if (samples > 0) log(`Removed ${samples} quota history row(s) past their retention`)
     }],
     ["delete accounts whose wait is over", async () => {
       const accounts = await hardDeleteDueAccounts(sql, log)

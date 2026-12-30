@@ -75,6 +75,7 @@ import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lesso
 import { answerRow } from "@server/engine-asks/answers.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import {
+  QuotaSource,
   readEvents,
   RunEventKind,
   RunStatus,
@@ -613,7 +614,7 @@ const refresherAt = (sql: postgres.Sql, weekly: number, now = NOW, resetsAt = WE
 
 /** Saves the usage a run of `account` reported in a real event line at `session` (a fraction). */
 const runReported = (sql: postgres.Sql, account: string, session: number, at = NOW) =>
-  saveUsage(sql, account, readEvents([rateLimitLine(session)]).limits!, at)
+  saveUsage(sql, account, readEvents([rateLimitLine(session)]).limits!, at, QuotaSource.RunStream)
 
 Deno.test(`a run's reading is stored, and a live tick starts at 99% of the session`, async () => {
   const start = [[DecisionKind.Start, `next in the queue: p1`]]
@@ -747,8 +748,8 @@ Deno.test(`an older reading saved after a newer one leaves the newer one stored`
   await withSchema(async (sql) => {
     // One account per case, named after it, so every case is compared at once.
     for (const [name, stored, incoming] of cases) {
-      if (stored) await saveUsage(sql, name, stored, NOW)
-      await saveUsage(sql, name, incoming, later)
+      if (stored) await saveUsage(sql, name, stored, NOW, QuotaSource.Ping)
+      await saveUsage(sql, name, incoming, later, QuotaSource.Ping)
     }
     const rows = await sql<{ account: string }[]>`
       SELECT account, session, weekly, session_resets_at, weekly_resets_at, read_at

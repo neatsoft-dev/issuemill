@@ -16,10 +16,10 @@ import {
   claudeCommand,
   commandArgv,
   matchesClaudeAccount,
-  type OfferedAccount,
   Provider,
 } from "@domain/engine"
 import {
+  type HostAccount,
   readAccountProviders,
   readProjectAccounts,
   saveOfferedAccounts,
@@ -27,6 +27,7 @@ import {
 import { readAccountCommands } from "@server/engine-settings/account-command.ts"
 import { readEvents } from "@server/engine-runs/stream.ts"
 import { saveUsage, type UsageReading } from "@server/engine-runs/usage.ts"
+import { QuotaSource } from "@server/engine-runs/quota-history.ts"
 
 /** How often usage is read, as the old engine reads it. */
 export const USAGE_READ_EVERY_MS = 6 * 60_000
@@ -145,7 +146,7 @@ export function usageStore(sql: postgres.Sql): UsageStore {
       return row?.read_at ?? null
     },
     save: async (account, reading, readAt) => {
-      await saveUsage(sql, account, reading, readAt)
+      await saveUsage(sql, account, reading, readAt, QuotaSource.Ping)
     },
   }
 }
@@ -216,9 +217,9 @@ export function usageRefresher(deps: UsageRefresherDeps): () => Promise<void> {
 /** What {@link accountsRecorder} runs on. */
 export interface AccountsRecorderDeps {
   /** The accounts with a sign-in on the host now, under every agent (`offeredAccounts`). */
-  signedIn(): Promise<OfferedAccount[]>
+  signedIn(): Promise<HostAccount[]>
   /** Replaces `engine_accounts` with `accounts`. */
-  save(accounts: OfferedAccount[], at: Date): Promise<void>
+  save(accounts: HostAccount[], at: Date): Promise<void>
   /** Writes one line to the dispatcher's log. */
   log(line: string): void
   now(): Date
@@ -276,6 +277,6 @@ export function usagePoll(deps: UsagePollDeps): () => Promise<void> {
 }
 
 /** The `save` of {@link accountsRecorder} on `sql`. */
-export const saveAccounts = (sql: postgres.Sql) => async (accounts: OfferedAccount[], at: Date) => {
+export const saveAccounts = (sql: postgres.Sql) => async (accounts: HostAccount[], at: Date) => {
   await saveOfferedAccounts(sql, accounts, at)
 }
