@@ -94,14 +94,15 @@ window that covers every model.
 - **Aliases.** `engine_accounts.quota_primary` names the login whose quota an account shares; only
   verified Antigravity aliases have one. They write and read one timeline and keep their own
   `engine_usage` rows. A removed or remapped alias reads under its own identity at once; the old
-  timeline stays until it expires. An account that is not offered records nothing.
+  timeline stays until it expires. An account that is not offered saves usage without history.
 - **Rows and gaps.** A row is one stretch of equal readings: `first_at` when first seen, `last_at`
   its freshness. Equal readings more than 15 minutes apart start a new row, so the gap stays
   visible. A confirmed refill that lowers the percent is a new row marked `refill`.
 - **Ordering.** History ignores observations older than `last_at`, earlier resets and unconfirmed
   drops within a known window. A refill must be newer than the latest observation. A marked row
   ignores replays at the same instant and readings that omit its known reset. Distinct ordinary
-  readings in the same millisecond keep their write order.
+  readings in the same millisecond keep their write order. When history rejects a reading, the
+  account keeps its previous usage and any hold stays in place.
 - **Scope.** A read returns only offered accounts of the caller's groups, under their own names,
   never the subscription's. Accounts of no group, or of a deleted one, need an administrator's
   scope. No screen or API reads it yet.

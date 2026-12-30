@@ -36,8 +36,8 @@ export interface UsageReading {
  * reading announces the change (`announceEngineChange`), at the commit when `sql` is a transaction;
  * a rejected one announces nothing. Returns whether the row was written.
  *
- * A written row whose reading has a weekly window is added to the quota history as read from
- * `source` (`recordQuota`), in one transaction with the row: the caller's, or one of its own.
+ * An offered account's weekly reading must also pass the shared quota history's ordering
+ * checks. A rejection rolls back the whole reading, leaving the caller's transaction usable.
  */
 export async function saveUsage(
   sql: postgres.Sql | postgres.TransactionSql,
@@ -96,7 +96,7 @@ async function writeUsage(
           AND u.weekly > excluded.weekly)))`
   // The history's lock comes after the usage row's, so aliases of one timeline cannot deadlock.
   if (saved.count === 1 && weekly) {
-    await recordQuota(sql, {
+    const accepted = await recordQuota(sql, {
       account,
       pool: QUOTA_POOL_ALL,
       percent: weekly.percent,
@@ -105,6 +105,10 @@ async function writeUsage(
       source,
       refill: refillStartedAt !== undefined,
     })
+    if (!accepted) {
+      await sql.rollback()
+      return false
+    }
   }
   await announceEngineChange(sql, saved.count)
   return saved.count === 1

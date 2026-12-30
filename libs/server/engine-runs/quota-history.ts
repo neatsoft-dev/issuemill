@@ -65,17 +65,18 @@ export interface QuotaTimeline {
  * account that is not on offer has no verified identity, so nothing is written. An equal reading
  * within {@link QUOTA_GAP_MS} extends the latest row. An older observation or window, or a lower
  * percent of the same window without a refill, is a late one and adds nothing. Writers of one
- * timeline queue on a lock, taken after any row the caller already holds.
+ * timeline queue on a lock, taken after any row the caller already holds. Returns false only
+ * when the timeline rejects the reading. An unoffered account can still save its own usage.
  */
 export async function recordQuota(
   tx: postgres.TransactionSql,
   reading: QuotaReading,
-): Promise<void> {
+): Promise<boolean> {
   const { account, pool, percent, resetsAt, at, source, refill } = reading
   const [identity] = await tx<{ provider: number; subscription: string }[]>`
     SELECT provider, COALESCE(quota_primary, account) AS subscription
       FROM engine_accounts WHERE account = ${account}`
-  if (!identity) return
+  if (!identity) return true
   const { provider, subscription } = identity
   const timeline = `${provider}:${subscription}:${pool}`
   await tx`SELECT pg_advisory_xact_lock(${QUOTA_LOCK}, hashtext(${timeline}))`
@@ -91,8 +92,8 @@ export async function recordQuota(
     const reset = resetsAt?.getTime()
     const latestReset = latest.resetsAt?.getTime()
     const elapsed = at.getTime() - latest.lastAt.getTime()
-    if (elapsed < 0 || (elapsed === 0 && (latest.refill || refill))) return
-    if (latest.refill && latestReset !== undefined && reset === undefined) return
+    if (elapsed < 0 || (elapsed === 0 && (latest.refill || refill))) return false
+    if (latest.refill && latestReset !== undefined && reset === undefined) return false
     const equal = latest.percent === percent && latestReset === reset
     if (equal && elapsed <= QUOTA_GAP_MS) {
       await tx`
@@ -100,11 +101,11 @@ export async function recordQuota(
            SET last_at = ${at}, refill = refill OR ${refill}, source = ${source}
          WHERE provider = ${provider} AND subscription = ${subscription} AND pool = ${pool}
            AND first_at = ${latest.firstAt}`
-      return
+      return true
     }
     if (reset !== undefined && latestReset !== undefined) {
-      if (reset < latestReset) return
-      if (reset === latestReset && percent < latest.percent && !refill) return
+      if (reset < latestReset) return false
+      if (reset === latestReset && percent < latest.percent && !refill) return false
     }
     // Keep distinct ordinary readings in the same millisecond in write order.
     if (elapsed === 0) firstAt = new Date(at.getTime() + 1)
@@ -114,6 +115,7 @@ export async function recordQuota(
       (provider, subscription, pool, first_at, last_at, percent, resets_at, source, refill)
     VALUES (${provider}, ${subscription}, ${pool}, ${firstAt}, ${firstAt}, ${percent},
       ${resetsAt}, ${source}, ${refill})`
+  return true
 }
 
 /**

@@ -4,6 +4,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { Provider } from "@domain/engine"
 import { holdRecheck, holdStore } from "@server/engine-queue/+lib.ts"
 import type { RateLimitsRead } from "@server/engine-runs/+lib.ts"
+import { QUOTA_POOL_ALL, QuotaSource, recordQuota } from "@server/engine-runs/quota-history.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -140,6 +141,25 @@ for (
       ).toEqual([{ ...full, read_at: CREATED, ...update }])
     }))
 }
+
+Deno.test(`a refill tied with a newer quota observation leaves the hold and usage intact`, () =>
+  withSchema(async (sql) => {
+    await heldAtLimit(sql)
+    const after = await recheck(sql, () =>
+      sql.begin((tx) =>
+        recordQuota(tx, {
+          account: `codex`,
+          pool: QUOTA_POOL_ALL,
+          percent: 100,
+          resetsAt: UNTIL,
+          at: minutes(1),
+          source: QuotaSource.RunStream,
+          refill: false,
+        })
+      ))
+    expect(after).toEqual({ lifted: false, logged: [], held: true, usage: full })
+    expect(await sql`SELECT percent FROM engine_quota_history`).toEqual([{ percent: 100 }])
+  }))
 
 Deno.test(`a weekly-only refill lifts the Codex hold and clears the full session`, () =>
   withSchema(async (sql) => {

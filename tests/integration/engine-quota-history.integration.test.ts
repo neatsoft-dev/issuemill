@@ -237,6 +237,65 @@ for (const [percent, resetsAt] of [[31, RESET], [79, LATER]] as const) {
     }))
 }
 
+for (
+  const [percent, reset, source] of [
+    [31, RESET, QuotaSource.RunStream],
+    [79, LATER, QuotaSource.HostFiles],
+  ] as const
+) {
+  Deno.test(`a delayed ${percent}% reading cannot undo a weekly refill (#3152)`, () =>
+    withSchema(async (sql) => {
+      await offer(sql, `agy`)
+      await saveUsage(sql, `agy`, weekly(percent), NOW, source)
+      const zero = weekly(0, reset)
+      expect(await saveUsage(sql, `agy`, zero, minutes(2), QuotaSource.Ping, minutes(1))).toBe(true)
+      const delayed = weekly(percent, reset)
+      const saved = await saveUsage(sql, `agy`, delayed, minutes(1), source)
+      expect(await sql`SELECT weekly, weekly_resets_at, weekly_read_at, read_at FROM engine_usage`)
+        .toEqual([{
+          weekly: 0,
+          weekly_resets_at: reset,
+          weekly_read_at: minutes(2),
+          read_at: minutes(2),
+        }])
+      expect(saved).toBe(false)
+      expect(await rows(sql)).toEqual([
+        row(NOW, NOW, percent, RESET, source),
+        row(minutes(2), minutes(2), 0, reset, QuotaSource.Ping, true),
+      ])
+    }))
+}
+
+for (
+  const [name, reading, at] of [
+    [`tied replay`, weekly(31, LATER), NOW],
+    [`missing reset`, weekly(31, null), minutes(1)],
+    [`earlier reset`, weekly(31), minutes(1)],
+    [`unverified drop`, weekly(0, LATER), minutes(1)],
+  ] as const
+) {
+  Deno.test(`a refill rejects an alias (${name}) and preserves the caller's transaction`, () =>
+    withSchema(async (sql) => {
+      await aliases(sql)
+      await record(sql, { percent: 10, resetsAt: LATER, refill: true })
+      await sql.begin(async (tx) => {
+        expect(await saveUsage(tx, `agy-one`, reading, at, QuotaSource.RunStream)).toBe(false)
+        expect(await tx`SELECT account FROM engine_usage`).toEqual([])
+        expect(await saveUsage(tx, `agy`, weekly(12, LATER), minutes(2), QuotaSource.Ping)).toBe(
+          true,
+        )
+      })
+      expect(await sql`SELECT account, weekly FROM engine_usage`).toEqual([{
+        account: `agy`,
+        weekly: 12,
+      }])
+      expect(await rows(sql)).toEqual([
+        row(NOW, NOW, 10, LATER, QuotaSource.Ping, true),
+        row(minutes(2), minutes(2), 12, LATER),
+      ])
+    }))
+}
+
 Deno.test(`three aliases of one login read one timeline and keep their own usage rows`, () =>
   withSchema(async (sql) => {
     await aliases(sql)
@@ -285,9 +344,10 @@ Deno.test(`two model pools of one subscription stay separate`, () =>
       .toEqual([[QUOTA_POOL_ALL, 1], [`opus`, 1]])
   }))
 
-Deno.test(`an account that is not offered records nothing`, () =>
+Deno.test(`an account that is not offered saves usage without history`, () =>
   withSchema(async (sql) => {
-    await saveUsage(sql, `unknown`, weekly(10), NOW, QuotaSource.Ping)
+    expect(await saveUsage(sql, `unknown`, weekly(10), NOW, QuotaSource.Ping)).toBe(true)
+    expect(await sql`SELECT weekly FROM engine_usage`).toEqual([{ weekly: 10 }])
     expect(await rows(sql)).toEqual([])
   }))
 
@@ -502,7 +562,11 @@ Deno.test(`an alias writing while another is uncommitted waits and extends its r
       .finally(() => done = true)
     await lockWaiter(sql, () => done)
     release.resolve()
-    await Promise.all([first, second])
+    await first
+    expect(await second).toBe(true)
+    expect(await sql`SELECT weekly FROM engine_usage WHERE account = 'agy-two'`).toEqual([{
+      weekly: 40,
+    }])
     expect(await rows(sql)).toEqual([row(NOW, minutes(1))])
   }))
 
@@ -510,15 +574,16 @@ Deno.test(`a concurrent stale alias waits for the refill before checking freshne
   withSchema(async (sql) => {
     await aliases(sql)
     await record(sql, { percent: 31 })
-    let stale!: Promise<unknown>
+    let stale!: Promise<boolean>
     await sql.begin(async (tx) => {
       await saveUsage(tx, `agy-one`, weekly(0), minutes(2), QuotaSource.Ping, minutes(1))
       let done = false
-      stale = record(sql, { account: `agy-two`, percent: 31, at: minutes(1) })
+      stale = saveUsage(sql, `agy-two`, weekly(31), minutes(1), QuotaSource.RunStream)
         .finally(() => done = true)
       await lockWaiter(sql, () => done)
     })
-    await stale
+    expect(await stale).toBe(false)
+    expect(await sql`SELECT account FROM engine_usage`).toEqual([{ account: `agy-one` }])
     expect(await rows(sql)).toEqual([
       row(NOW, NOW, 31),
       row(minutes(2), minutes(2), 0, RESET, QuotaSource.Ping, true),
