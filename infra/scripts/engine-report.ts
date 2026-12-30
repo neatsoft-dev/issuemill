@@ -73,6 +73,11 @@ export function hostReportDeps(
   return {
     now: () => new Date(),
     read: (since, now) => readDigest(sql, since, now),
+    scanStatus: async () => {
+      const home = env.get(`HOME`)
+      if (!home) throw new Error(`HOME is not set`)
+      return await runtimeFileSystem.readText(`${home}/.local/state/issuemill/scans/status.json`)
+    },
     obstacles: () => readObstacles(exec),
     mergeWaits: (since, now) => readMergeWaits(exec, since, now),
     memory: () => readMemory(exec, memoryDir()),

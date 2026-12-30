@@ -38,6 +38,75 @@ function world(facts = FULL): World {
   }
 }
 
+const scan = {
+  week: `2026-46`,
+  updated: `2026-11-11T03:00:00.000000+00:00`,
+  retry: [],
+  projects: {},
+}
+const row = { scanned: 1, filed: 2, findings: 9, proposals: 5, retry: [] }
+const snapshot = { ...scan, projects: { "acme/app": row } }
+
+for (
+  const [scenario, status, result] of [
+    [`missing`, null, `no scan`],
+    [`empty`, scan, `no scan`],
+    [`stale`, { ...snapshot, updated: `2026-11-11T02:59:59Z` }, `no scan`],
+    [`at the window end`, { ...snapshot, updated: NOW }, `no scan`],
+    [`invalid JSON`, `{`, `unavailable`],
+    [`invalid slug`, { ...scan, projects: { "acme/app\nprivate": row } }, `unavailable`],
+    [`missing count`, {
+      ...scan,
+      projects: { "acme/app": { scanned: 1, retry: [] } },
+    }, `unavailable`],
+    [`zero filings`, {
+      ...scan,
+      projects: { "acme/app": { ...row, filed: 0 } },
+    }, `acme/app: succeeded · 0 filed`],
+    [`invalid count`, { ...scan, projects: { "acme/app": { ...row, filed: -1 } } }, `unavailable`],
+    [`unreadable`, new Error(`private`), `unavailable`],
+    [`settings retry`, { ...scan, retry: [`settings`] }, `failed or incomplete`],
+    [`partial checkout`, { ...snapshot, retry: [`checkout`] }, `failed or incomplete`],
+    [
+      `partial filing`,
+      { ...scan, projects: { "acme/app": { ...row, retry: [`file`] } } },
+      `acme/app: failed or incomplete · 2 filed`,
+    ],
+    [`ledger failure`, {
+      ...scan,
+      projects: { "acme/app": { scanned: 0, retry: [`settings-or-ledger`] } },
+    }, `acme/app: failed or incomplete · count unknown`],
+  ] as const
+) {
+  Deno.test(`weekly scan ${scenario} reports ${result}`, async () => {
+    const w = world(QUIET)
+    w.deps.scanStatus = () => {
+      if (status instanceof Error) throw status
+      return Promise.resolve(
+        typeof status === `string` || status === null ? status : JSON.stringify(status),
+      )
+    }
+    const { text } = await main([`--store`], w.deps)
+    expect(text).toContain(result.startsWith(`acme/`) ? result : `Weekly scan: ${result}`)
+    expect(JSON.stringify(w.stored)).not.toContain(`private`)
+  })
+}
+
+Deno.test(`weekly scan retries keep the same confirmed count even without new changes`, async () => {
+  const w = world(QUIET)
+  for (const scanned of [1, 0, 0]) {
+    w.deps.scanStatus = () =>
+      Promise.resolve(JSON.stringify({ ...scan, projects: { "acme/app": { ...row, scanned } } }))
+    const { text } = await main([`--store`], w.deps)
+    expect(text).toContain(`acme/app: ${scanned ? `succeeded` : `no changes`} · 2 filed`)
+  }
+  expect(w.stored.map(({ facts }) => facts.scan)).toEqual([true, false, false].map((scanned) => ({
+    week: scan.week,
+    failed: false,
+    projects: [{ repo: `acme/app`, scanned, failed: false, filed: 2 }],
+  })))
+})
+
 const HOUR_MS = 3_600_000
 /** `hours` before {@link NOW}. */
 const before = (hours: number) => new Date(NOW.getTime() - hours * HOUR_MS)
