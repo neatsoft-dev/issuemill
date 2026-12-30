@@ -162,8 +162,8 @@ export interface ReviewDeps {
   signals(cwd: string, out: string): Promise<CommandAnswer>
   /** Starts one run through the lifecycle. */
   start(input: StartInput): Promise<Outcome>
-  /** Runs `fn` while no other job runs it for `project`; a second caller waits. */
-  exclusive<T>(project: string, fn: () => Promise<T>): Promise<T>
+  /** A second caller with the same key waits until `fn` finishes. */
+  exclusive<T>(key: string, fn: () => Promise<T>): Promise<T>
   /** Runs `claude -p` in `cwd` with `args` and `brief` as its prompt, for a dry run. */
   ask(args: string[], brief: string, cwd: string): Promise<CommandAnswer>
   /** Tells the owner that a review could not start. */
@@ -173,7 +173,7 @@ export interface ReviewDeps {
 }
 
 /**
- * The first key of the job's per-project lock. Not the switch's `REVIEW_LOCK`, which the switch
+ * The first key of the review jobs' lock. Not the switch's `REVIEW_LOCK`, which the switch
  * holds as a transaction lock for its whole signals task.
  */
 const REVIEW_JOB_LOCK = 4_900_724
@@ -181,7 +181,7 @@ const REVIEW_JOB_LOCK = 4_900_724
 /**
  * The review's database reads and its lock. A review run is a run named `review` in read mode
  * that carries {@link pushRule}: `runs` has no kind column, and no other run carries that rule.
- * The lock is a session-level advisory lock per project on a connection of its own, so the
+ * The lock is a session-level advisory lock on a connection of its own, so the
  * database must be Postgres itself, not a pooler in transaction mode.
  */
 export function reviewReads(
@@ -534,6 +534,9 @@ async function live(deps: ReviewDeps): Promise<CommandAnswer> {
           if (`refused` in ready) throw new Error(ready.refused)
           stop = await engineStop(deps, deadline)
           if (stop) return `review: ${stop}`
+          if (!(await deps.reviews()).includes(project)) return `review ${project}: switched off`
+          const reason = await projectStop(deps, cwd)
+          if (reason) return `review ${project}: ${reason}`
           const { body } = await deps.start(
             reviewInput(ready.brief, ready.cwd, project, ready.host),
           )

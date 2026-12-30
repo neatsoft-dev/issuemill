@@ -70,8 +70,8 @@ already went out today`.
 - **Tools:** `Read`, `Grep` and `Glob` inside the checkout, and `gh issue list`, `gh issue view`,
   `gh pr list`, `gh pr view` and `gh search` to read, as in the
   [daily review](engine-review.md#the-run); `gitleaks stdin --redact` to scan each body; the
-  engine's `engine:agent-run push --notice`; and, for each entry `R` of the file's `repos:` line, only
-  `gh issue create --repo R …` and `gh issue comment --repo R …`, which a hook also
+  engine's `engine:agent-run push --notice`; and, for each entry `R` of the file's `repos:` line,
+  only `gh issue create --repo R …` and `gh issue comment --repo R …`, which a hook also
   checks as a whole ([below](#text-that-tries-to-steer-the-run)).
 - **What it files:** at most ten issues a run, the highest targets first, each body starting with
   `<!-- agent -->` and a hidden `issue-origin` record. In repositories owned by `ENGINE_OWNER`,
@@ -83,8 +83,8 @@ already went out today`.
 - **A client's file:** a build gap goes only to a repository where the file says issues are filed.
   Anything about the relationship goes only into the push.
 - **The push:** one, titled `Direction review: <file id>`: how many issues it filed, with a GitHub
-  search link listing them (direct issue links when any destination is external); how many gaps remain; which lines to reword or drop, by section and
-  number.
+  search link listing them (direct issue links when any destination is external); how many gaps
+  remain; which lines to reword or drop, by section and number.
 
 ## Privacy
 
@@ -126,7 +126,9 @@ run is only an instruction too.
 ## What stops it
 
 The job checks the first two stops at entry and again just before each launch. A stop leaves
-earlier results and errors intact. The other checks apply to each file separately.
+earlier results and errors intact. All weekly jobs share one lock from the final engine check
+through the start. After any deploy wait the job checks stops 3 to 5 for that file, so the next
+job sees both the new run in its checkout and the budget it used.
 
 1. During a deploy the job checks again every minute, up to 135 minutes from job entry.
    If the deploy still runs at the deadline, the old engine may run, a deploy hold remains or a

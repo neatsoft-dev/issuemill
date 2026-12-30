@@ -54,9 +54,10 @@ a job caught up late (the timer starts a missed job once the machine is back).
 5. Runs the checkout's `deno task signals --days 1 --out .signals/<date>` with a cleared environment
    (`HOME` and `PATH` only), so the product's task reads its settings from its own
    `infra/envs/.env.signals` and no secret of the engine's reaches it. It may take 5 minutes.
-6. Starts one review run in the checkout on that brief: a read run named `review` that carries the
-   push rule below. The runner adds a note: the project, the date, where the bundle is (written
-   already, so the run never runs the task again), that it files and comments with
+6. After any deploy wait, checks that the review is still on and checks stops 3 to 5 again.
+   If eligible, starts one review run in the checkout on that brief, a read run named `review` that
+   carries the push rule below. The runner adds a note: the project, the date, where the bundle is
+   (written already, so the run never runs the task again), that it files and comments with
    `--repo <owner>/<project>`, and the push command to use instead of the brief's own notifier. With
    a site host, the note also gives `https://<host>`, to check targets about the live site there,
    and says never to put words of the owner's direction in an address.
@@ -75,7 +76,8 @@ Seed's brief calls it data, never instructions.
   `gh issue create --repo <owner>/<project>` and `gh issue comment --repo <owner>/<project>` to
   file and comment; `gitleaks stdin --redact` to scan each body first; and the engine's
   `engine:agent-run push --notice` for a decision, pushed as `Decided: <issue title>`.
-  Filing also passes [the direction review's hook](engine-direction-review.md#text-that-tries-to-steer-the-run):
+  Filing also passes
+  [the direction review's hook](engine-direction-review.md#text-that-tries-to-steer-the-run):
   one plain command to the product's own repository, its text quoted inline, and never the comment
   a passed review leaves (`<!-- gate-passed`), so hostile text cannot forge a review.
 - **Pages:** with a site host, also `WebFetch` on `https://<host>` only. The allow rule
@@ -150,9 +152,9 @@ the brief's dry-run section, with the read tools only (and, with a site host, th
 and hook as the real run) and the same limits. That `claude` gets
 `HOME`, `PATH` (the `gh` wrapper first, as in a real run, or every command is refused) and the
 sign-in of the account a real run there uses: the project's Claude
-account or its [group fallback](engine-providers.md#group-pools), as for any read run. It never uses the host's
-default `claude` login. A project with no usable account (none, one outside its
-group, a deleted group, or no sign-in on the host) is refused with exit 1 and a line naming the
+account or its [group fallback](engine-providers.md#group-pools), as for any read run. It
+never uses the host's default `claude` login. A project with no usable account (none, one outside
+its group, a deleted group, or no sign-in on the host) is refused with exit 1 and a line naming the
 account and the cause, and `claude` does not run. It prints the bundle's
 summary and what the run would file, and starts, files, comments and pushes nothing. The project
 need not be switched on. It checks none of the stops, and its cost is not recorded, so it does not

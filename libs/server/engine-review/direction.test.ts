@@ -1,7 +1,8 @@
 /// <reference lib="deno.ns" />
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { reviewDeployTests } from "./deploy.testing.ts"
+import { FakeTime } from "@std/testing/time"
+import { deployBeforeLaunch, reviewDeployTests } from "./deploy.testing.ts"
 import { RunMode } from "@domain/engine"
 import {
   claudeArgs,
@@ -12,7 +13,7 @@ import {
 } from "@server/engine-runs/+lib.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
-import { type CommandAnswer, pushCommand, REVIEW_READ_ALLOW } from "./review.ts"
+import { type CommandAnswer, pushCommand, REVIEW_READ_ALLOW, type ReviewDeps } from "./review.ts"
 import {
   DIRECTION_BRIEF,
   DIRECTION_BUDGET_MICROS,
@@ -88,9 +89,22 @@ function deps(facts: Facts = {}): { deps: DirectionDeps; calls: Calls } {
     }
     return { code: 1, text: `unexpected git ${verb}` }
   }
+  const locks = new Map<string, Promise<void>>()
+  const exclusive: ReviewDeps[`exclusive`] = async (key, fn) => {
+    const previous = locks.get(key)
+    const next = Promise.withResolvers<void>()
+    locks.set(key, next.promise)
+    await previous
+    try {
+      return await fn()
+    } finally {
+      next.resolve()
+    }
+  }
   return {
     calls,
     deps: {
+      exclusive,
       oldEngineState: () => Promise.resolve(facts.oldState ?? `inactive\n`),
       deployRefusal: () => Promise.resolve(null),
       project: (repo) =>
@@ -145,12 +159,63 @@ Deno.test(`weekly review stops on a hold between files (#2732)`, async () => {
   expect(calls.pushes).toEqual([notice(fault)])
 })
 
+const widgets = { "directions/widgets.md": TREE[`directions/widgets.md`] }
 reviewDeployTests(`weekly`, () => {
-  const { deps: d, calls } = deps({
-    tree: { "directions/widgets.md": TREE[`directions/widgets.md`] },
-  })
+  const { deps: d, calls } = deps({ tree: widgets })
   return { deps: d, run: () => main([], d), starts: calls.starts, work: calls.git }
 })
+
+const room = DIRECTION_WEEK_BUDGET_MICROS - DIRECTION_BUDGET_MICROS
+for (
+  const [reason, change] of Object.entries({
+    held: { groupHold: { [`${ROOT}/widgets`]: `held` } },
+    recent: { lastReview: { [`${ROOT}/widgets`]: NOW } },
+    over: { weekCost: room + 1 },
+    fits: { weekCost: room },
+  })
+) {
+  Deno.test(`weekly review checks eligibility after deployment: ${reason} (#2774)`, async () => {
+    using time = new FakeTime()
+    const facts: Facts = { tree: widgets }
+    const { deps: d, calls } = deps(facts)
+    deployBeforeLaunch(d, calls.git)
+    const result = main([], d)
+    await time.tickAsync(59_999)
+    expect(calls.git.length).toBeGreaterThan(0)
+    Object.assign(facts, change)
+    await time.tickAsync(1)
+    expect((await result).code).toBe(0)
+    expect(calls.starts).toHaveLength(reason === `fits` ? 1 : 0)
+    expect(calls.pushes).toEqual([])
+  })
+}
+
+for (const same of [true, false]) {
+  const limit = same ? `one checkout` : `one remaining budget`
+  Deno.test(`concurrent weekly jobs respect ${limit} after deployment (#2774)`, async () => {
+    using time = new FakeTime()
+    const facts: Facts = { tree: widgets, weekCost: same ? 0 : room }
+    const { deps: d, calls } = deps(facts)
+    deployBeforeLaunch(d, calls.git)
+    // Neither job sees the new run until the lifecycle records it.
+    const record = Promise.withResolvers<void>()
+    d.start = async (input) => {
+      calls.starts.push(input)
+      await record.promise
+      facts.lastReview = { [input.cwd]: NOW }
+      facts.weekCost = (facts.weekCost ?? 0) + DIRECTION_BUDGET_MICROS
+      return STARTED
+    }
+    const other = same ? widgets : { "directions/other.md": direction(`acme/other`) }
+    const jobs = [main([], d), main([], { ...d, git: deps({ tree: other }).deps.git })]
+    await time.tickAsync(59_999)
+    expect(calls.starts).toHaveLength(0)
+    await time.tickAsync(1)
+    record.resolve()
+    for (const job of jobs) expect((await job).code).toBe(0)
+    expect(calls.starts).toHaveLength(1)
+  })
+}
 
 Deno.test(`never reviews a README, at the top or under clients/, nor a file in another folder`, async () => {
   const { deps: d, calls } = deps()
@@ -333,7 +398,6 @@ Deno.test(`a direction review there 7 days ago does not stop the next`, async ()
 })
 
 Deno.test(`the week's spend skips a file once this run's $4 would pass $16, and not before`, async () => {
-  const room = DIRECTION_WEEK_BUDGET_MICROS - DIRECTION_BUDGET_MICROS
   const fits = deps({ weekCost: room })
   expect((await main([], fits.deps)).code).toBe(0)
   expect(fits.calls.starts).toHaveLength(2)

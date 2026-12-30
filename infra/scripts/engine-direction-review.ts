@@ -27,7 +27,7 @@ import {
   directionReads,
 } from "../../libs/server/engine-review/+lib.ts"
 import { start } from "../../libs/server/engine-runs/+lib.ts"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
 import { hostEngineDeps } from "./engine-run.ts"
 import { askSignedIn } from "./engine-review.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
@@ -52,7 +52,7 @@ export async function main(args: string[]): Promise<number> {
     console.log(`Missing environment variable: HOME`)
     return 1
   }
-  const sql = createHostSql(processEnv)
+  const sql = createHostSql(processEnv, HOST_LOCK_POOL_MAX)
   if (!sql) {
     console.log(`Missing environment variable: DB_HOST`)
     return 1

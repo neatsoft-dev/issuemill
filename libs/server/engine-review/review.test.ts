@@ -22,7 +22,8 @@ import {
   type ReviewDeps,
   SIGNALS_BRIEF,
 } from "./review.ts"
-import { reviewDeployTests } from "./deploy.testing.ts"
+import { FakeTime } from "@std/testing/time"
+import { deployBeforeLaunch, reviewDeployTests } from "./deploy.testing.ts"
 
 const HOME = `/home/owner`
 const NOW = new Date(`2026-12-02T00:00:00.000Z`)
@@ -165,6 +166,7 @@ Deno.test(`each project's stop check and start happen inside that project's lock
   expect((await main([], d)).code).toBe(0)
   expect(calls.order).toEqual([
     `lock seed`,
+    `last review ${cwdOf(`seed`)}`,
     `last review ${cwdOf(`seed`)}`,
     `start ${cwdOf(`seed`)}`,
     `unlock seed`,
@@ -325,6 +327,30 @@ reviewDeployTests(`daily`, () => {
   const { deps: d, calls } = deps({ reviews: [`ledger`] })
   return { deps: d, run: () => main([], d), starts: calls.starts, work: calls.signals }
 })
+
+for (
+  const [reason, change] of Object.entries({
+    disabled: { reviews: [] },
+    held: { groupHold: { [cwdOf(`ledger`)]: `held` } },
+    recent: { lastReview: { [cwdOf(`ledger`)]: NOW } },
+    over: { dayCost: REVIEW_DAY_BUDGET_MICROS - REVIEW_BUDGET_MICROS + 1 },
+  })
+) {
+  Deno.test(`daily review skips a project now ${reason} after deployment (#2774)`, async () => {
+    using time = new FakeTime()
+    const facts: Facts = { reviews: [`ledger`] }
+    const { deps: d, calls } = deps(facts)
+    deployBeforeLaunch(d, calls.signals)
+    const result = main([], d)
+    await time.tickAsync(59_999)
+    expect(calls.signals).toHaveLength(1)
+    Object.assign(facts, change)
+    await time.tickAsync(1)
+    expect((await result).code).toBe(0)
+    expect(calls.starts).toHaveLength(0)
+    expect(calls.pushes).toEqual([])
+  })
+}
 
 Deno.test(`the old engine, a deploy or the engine's pause stops every review, with exit 0`, async () => {
   for (

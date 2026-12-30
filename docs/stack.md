@@ -109,7 +109,7 @@ connections to Postgres among them, lending one for each transaction.
 | postgres-exporter, backup         | Postgres    | 1 each                                    | Monitoring and `pg_dump`, outside the apps                     |
 | PgBouncer to Postgres             | Postgres    | `PGBOUNCER_POOL_SIZE` (20)                | Shared by every API process and worker                         |
 | A run's supervisor (`engine:run`) | Postgres    | 1 per running run                         | It runs on the host, where only Postgres' port is published    |
-| Other engine processes            | Postgres    | 1 each; 4 for dispatch; 2 for tick, import, docs, review and retro | They run on the host too                                       |
+| Other engine processes            | Postgres    | 1 each; 4 for dispatch; 2 for tick, import, docs, both reviews and retro | They run on the host too                                       |
 
 The other engine processes are the dispatcher (`engine:dispatch`, which also runs the tick), the
 chat starter (`engine:chat`), the timer jobs in `infra/systemd` (`engine:import`, `engine:mirror`,
@@ -117,9 +117,9 @@ chat starter (`engine:chat`), the timer jobs in `infra/systemd` (`engine:import`
 failure notices' `engine:push`, and the commands a lead or the owner runs, such as
 `engine:agent-run` and `engine:settings`. Each takes its pool from `createHostSql`
 (`apps/api/services/db-direct.ts`). The dispatcher, `engine:tick`, `engine:import`, `engine:docs`,
-`engine:review` and `engine:retro` hold a lock on a connection of their own while they query, so
-they get a second one. The dispatcher opens a third for merge locks and a fourth for the locks of
-pending launches.
+`engine:review`, `engine:direction-review` and `engine:retro` hold a lock on a connection of their
+own while they query, so they get a second one. The dispatcher opens a third for merge locks and a
+fourth for the locks of pending launches.
 
 An API query or transaction that finds all 10 connections busy waits up to 10 seconds for one
 (`queue_timeout` in `apps/api/services/db-pool.ts`). After that the driver rejects it with
@@ -128,16 +128,16 @@ An API query or transaction that finds all 10 connections busy waits up to 10 se
 PgBouncer accepts up to `PGBOUNCER_MAX_CLIENT_CONN` (200) connections from the apps. Postgres'
 connections, at most:
 
-- 42 that do not depend on runs: PgBouncer 20; the API's `LISTEN`, postgres-exporter, the backup,
+- 43 that do not depend on runs: PgBouncer 20; the API's `LISTEN`, postgres-exporter, the backup,
   `migrate` and a `psql` session 1 each (5); the dispatcher 4 and the chat starter 1 (5); every
-  timer job at once, as after a reboot, `engine:import`, `engine:retro`, `engine:docs` and
-  `engine:review` 2 each, `engine:mirror`, `engine:report` and `engine:direction-review` 1 each
-  (11); and one failure notice (1).
+  timer job at once, as after a reboot, `engine:import`, `engine:retro`, `engine:docs`,
+  `engine:review` and `engine:direction-review` 2 each, `engine:mirror` and `engine:report` 1 each
+  (12); and one failure notice (1).
 - 2 for every run that runs: its supervisor, and the one command its agent runs at a time. This
   counts every kind of run: lead runs, chat runs, the daily retro, at most two docs runs
   (`engine:docs`) and one review run per project whose review is on (`engine:review`).
 
-With 64, that leaves room for 11 runs at once, 64 connections: a lead ceiling of 11 with no
+With 64, that leaves room for 10 runs at once, 63 connections: a lead ceiling of 10 with no
 other run beside it. The lead ceiling counts only lead runs, and Limits allows up to 99 or none,
 so a higher ceiling, or more reviewed projects, needs `max_connections` raised again, 2 for each
 run more, and the memory settings must still fit `DB_MEM_LIMIT` (`tests/compose-postgres.test.ts`).

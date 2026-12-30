@@ -78,6 +78,7 @@ export interface DirectionDeps extends
     | `deployRefusal`
     | `ownPause`
     | `groupHold`
+    | `exclusive`
     | `readText`
     | `exists`
     | `start`
@@ -100,8 +101,11 @@ export function directionReads(
   sql: postgres.Sql,
   now: () => Date,
   github: GitHub,
-): Pick<DirectionDeps, `project` | `ownPause` | `groupHold` | `lastDirectionReview` | `weekCost`> {
-  const { ownPause, groupHold } = reviewReads(sql, now)
+): Pick<
+  DirectionDeps,
+  `project` | `ownPause` | `groupHold` | `exclusive` | `lastDirectionReview` | `weekCost`
+> {
+  const { ownPause, groupHold, exclusive } = reviewReads(sql, now)
   let registered: Set<string> | undefined
   let aliases: Awaited<ReturnType<typeof repoAliases>> | undefined
   return {
@@ -122,6 +126,7 @@ export function directionReads(
     },
     ownPause,
     groupHold,
+    exclusive,
     lastDirectionReview: (cwd) => lastRunOf(sql, sql`name = ${DIRECTION_NAME}`, cwd),
     weekCost: () =>
       costSince(sql, sql`name = ${DIRECTION_NAME}`, new Date(now().getTime() - WEEK_MS)),
@@ -367,22 +372,22 @@ async function live(deps: DirectionDeps): Promise<CommandAnswer> {
     }
     const at = `direction ${id} (${ready.project})`
     try {
-      const why = await fileStop(deps, ready.cwd)
-      if (why) {
-        lines.push(`${at}: ${why}`)
-        continue
-      }
-      stop = await engineStop(deps, deadline)
-      if (stop) {
-        lines.push(`direction: ${stop}`)
-        break
-      }
-      const { body } = await deps.start(directionInput(id, ready))
-      if (!body.success) throw new Error(body.error)
-      lines.push(`${at}: started ${JSON.stringify(body.output)}`)
+      // All checkouts share the weekly budget. The slash keeps this key outside project names.
+      lines.push(
+        await deps.exclusive(`review/direction`, async () => {
+          stop = await engineStop(deps, deadline)
+          if (stop) return `direction: ${stop}`
+          const why = await fileStop(deps, ready.cwd)
+          if (why) return `${at}: ${why}`
+          const { body } = await deps.start(directionInput(id, ready))
+          if (!body.success) throw new Error(body.error)
+          return `${at}: started ${JSON.stringify(body.output)}`
+        }),
+      )
     } catch (error) {
       fault(`${at}: could not start: ${(error as Error).message}`)
     }
+    if (stop) break
   }
   const answer = { code: faults.length ? 1 : 0, text: lines.join(`\n`) }
   return tellOwner(deps, WEEKLY_NOTICE, answer, faults)
