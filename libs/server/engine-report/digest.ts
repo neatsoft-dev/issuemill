@@ -14,6 +14,7 @@ import {
   outcomesLine,
 } from "./outcomes.ts"
 import { OBSTACLES_MAX } from "./obstacles.ts"
+import { lessonCost } from "./lesson-cost.ts"
 import type { MergeWait } from "./merge-waits.ts"
 import type { DocsTrouble } from "./docs-troubles.ts"
 import type { DigestStretch } from "./standstills.ts"
@@ -258,15 +259,6 @@ function prRef(url: string): string {
 export function goalText(span: string, merged: number, micros: number): string {
   const value = merged === 0 || micros <= 0 ? `–` : (merged / (micros / 1e6) * 100).toFixed(1)
   return `Merged issues per $100, ${span}: ${value} (${merged} merged for ${dollars(micros)})`
-}
-
-/** A lesson kind's count and cost, as `3 open, 40 min, 5000 tokens`. */
-function lessonCost(kind: LessonKind): string {
-  return [
-    `${kind.open} open`,
-    kind.minutes ? `${kind.minutes} min` : null,
-    kind.tokens ? `${kind.tokens} tokens` : null,
-  ].filter(Boolean).join(`, `)
 }
 
 /** Done items grouped by repository, the repository with the most first, each in done order. */

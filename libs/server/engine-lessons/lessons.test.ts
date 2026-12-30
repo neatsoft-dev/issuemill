@@ -1,4 +1,6 @@
 import "@server/engine-settings/testing.ts"
+import { digestText } from "@server/engine-report/digest.ts"
+import { QUIET } from "@server/engine-report/testing/facts.ts"
 import { expect } from "@std/expect"
 import {
   DENIALS_MAX,
@@ -7,17 +9,26 @@ import {
   DENIED_TOOL_MAX,
   deniedCalls,
   deniedLesson,
-  lessonCost,
   lessonLines,
   refusalReason,
 } from "./lessons.ts"
 
 const group = { kind: `k`, open: 2, minutes: 0, tokens: 0, newest: `2026-11-12`, details: [`d`] }
 
-Deno.test(`a lesson cost leaves out zero minutes and zero tokens`, () => {
-  expect(lessonCost(group)).toBe(`2 open`)
-  expect(lessonCost({ ...group, minutes: 40, tokens: 5000 })).toBe(`2 open, 40 min, 5000 tokens`)
-  expect(lessonCost({ ...group, tokens: 7 })).toBe(`2 open, 7 tokens`)
+Deno.test(`the brief and digest always show the open count and omit zero costs`, () => {
+  const cases = [
+    [0, 0, 0, `0 open`],
+    [2, 0, 0, `2 open`],
+    [2, 40, 0, `2 open, 40 min`],
+    [2, 0, 7, `2 open, 7 tokens`],
+    [2, 40, 5000, `2 open, 40 min, 5000 tokens`],
+  ] as const
+  for (const [open, minutes, tokens, cost] of cases) {
+    const lesson = { ...group, open, minutes, tokens }
+    expect(lessonLines([lesson])).toBe(`- k: ${cost}, newest 2026-11-12. Newest: "d"`)
+    const lessons = [{ ...lesson, detail: `d`, runId: null }]
+    expect(digestText({ ...QUIET, lessons }).split(`\n`)).toContain(`- k (${cost}): "d"`)
+  }
 })
 
 Deno.test(`a lesson line cannot start a second line, whatever its detail holds`, () => {
