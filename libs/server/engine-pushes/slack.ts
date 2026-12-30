@@ -8,8 +8,17 @@ type SlackFailure = `Slack lookup failed` | `Slack push failed`
 /** Only the host knows about installed workspaces and where to record a failure. */
 export interface SlackPushes {
   destinations(
+    message: string,
     askId?: string,
-  ): Promise<readonly { channel: string; token: string; labels?: string[]; original?: string[] }[]>
+  ): Promise<
+    readonly {
+      channel: string
+      token: string
+      message: string
+      labels?: string[]
+      original?: string[]
+    }[]
+  >
   recordFailure(reason: SlackFailure): Promise<void>
 }
 
@@ -31,13 +40,10 @@ export async function postSlack(
 
   let destinations
   try {
-    destinations = await deadline(slack.destinations(askId), 3_000)
+    destinations = await deadline(slack.destinations(message, askId), 3_000)
   } catch {
     return await failed(`Slack lookup failed`)
   }
-  // Even if every character expands to &amp;, stay within Slack's 40,000 characters.
-  const text = cutBytes(message, 8_000).replaceAll(`&`, `&amp;`).replaceAll(`<`, `&lt;`)
-    .replaceAll(`>`, `&gt;`)
   // Scan both the source and the dashboard variants once, even across multiple installs.
   const choices = new Set(
     destinations.flatMap(({ original = [], labels = [] }) => [...original, ...labels]),
@@ -50,8 +56,11 @@ export async function postSlack(
       // The question passed its own scan. Keep the dashboard fallback.
     }
   }
-  await Array.fromAsync(pooledMap(4, destinations, async ({ channel, token, labels }) => {
+  await Array.fromAsync(pooledMap(4, destinations, async ({ channel, token, labels, message }) => {
     try {
+      // Even if every character expands to &amp;, stay within Slack's 40,000 characters.
+      const text = cutBytes(message, 8_000).replaceAll(`&`, `&amp;`).replaceAll(`<`, `&lt;`)
+        .replaceAll(`>`, `&gt;`)
       const client = new SlackClient({ token }, {
         fetch: send,
         requestTimeoutMs: 5_000,

@@ -14,7 +14,7 @@ const TAKEN = {
   priority: `3`,
 }
 const SENT = { sent: true, title: `Review`, live: true, heldBack: false }
-const FIRST = { token: `first`, channel: `C1` }
+const FIRST = { token: `first`, channel: `C1`, message: `Review\nShip?` }
 const askId = `01990000-0000-7000-8000-000000000001`
 
 /** Route both clients to local fakes and keep the outgoing Slack requests for inspection. */
@@ -22,7 +22,7 @@ function setup(reply?: (request: Request) => Promise<Response>) {
   const ntfy = fakeNtfy()
   const requests: Request[] = []
   const failures: string[] = []
-  const destinations = [FIRST]
+  const destinations: { token: string; channel: string }[] = [FIRST]
   const deps: DeliverDeps = {
     env: envOf(LIVE),
     readAccounts: () => Promise.resolve(ACCOUNTS),
@@ -36,7 +36,7 @@ function setup(reply?: (request: Request) => Promise<Response>) {
       return Promise.resolve(Response.json({ ok: true, channel: `C1`, ts: `1.0` }))
     },
     slack: {
-      destinations: () => Promise.resolve([...destinations]),
+      destinations: (message) => Promise.resolve(destinations.map((row) => ({ ...row, message }))),
       recordFailure: (reason) => {
         failures.push(reason)
         return Promise.resolve()
@@ -115,7 +115,8 @@ Deno.test(`different installer choices share one scan but only reach their own c
 
 Deno.test(`a rejected or broken label scan keeps both plain sends and exposes no choice`, async () => {
   const { deps, requests, ntfy } = setup()
-  deps.slack!.destinations = () => Promise.resolve([{ ...FIRST, labels: [`private`, `Wait`] }])
+  deps.slack!.destinations = () =>
+    Promise.resolve([{ ...FIRST, message: `Scoped & safe`, labels: [`private`, `Wait`] }])
   for (
     const fail of [() => Promise.resolve(false), () => {
       throw new Error(`offline`)
@@ -130,7 +131,7 @@ Deno.test(`a rejected or broken label scan keeps both plain sends and exposes no
     expect(await deliver(decision, PUSH)).toEqual(SENT)
     expect(scanned).toEqual([`Review\nShip?`, `private\nWait`])
     const post = await requests.shift()!.json()
-    expect(post.text).toBe(`Review\nShip?`)
+    expect(post.text).toBe(`Scoped &amp; safe`)
     expect(post.blocks).toBeUndefined()
     expect(ntfy.taken.shift()).toEqual(TAKEN)
   }
@@ -145,7 +146,8 @@ Deno.test(`held questions, ordinary pushes and empty choices never include block
       [PushKind.Notice, true, [`private`]],
     ] as const
   ) {
-    deps.slack!.destinations = () => Promise.resolve([{ ...FIRST, labels: [...labels] }])
+    deps.slack!.destinations = (message) =>
+      Promise.resolve([{ ...FIRST, message, labels: [...labels] }])
     const decision = {
       ...deps,
       askId,

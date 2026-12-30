@@ -72,9 +72,10 @@ The app asks for two scopes: `chat:write` to post and `channels:read` to list ch
 
 ## Answer buttons
 
-For new and retried decisions, the engine checks that the question is still open and unanswered.
-Only installers with access to the project get buttons in their channels. Each channel sees the
-current labels as shown on its installer's dashboard, including shortened issue references.
+For each new or retried decision, the engine checks the installer's current access to the project.
+Only channels whose installer can see it get the question, even on installs without a Slack link.
+The question and choices hide the same issue references as the installer's dashboard.
+Buttons require a linked install, choices and an open decision with no pending or recorded answer.
 The engine scans the original and displayed labels together. If that scan fails or finds a secret,
 the question and dashboard link still go out without choices. A held-back question never includes
 buttons.

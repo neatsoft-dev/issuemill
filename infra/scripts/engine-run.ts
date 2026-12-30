@@ -276,7 +276,7 @@ export function hostPusher(
         console.error(reason)
         return Promise.resolve()
       },
-      async destinations(askId) {
+      async destinations(message, askId) {
         const key = env.get(`SLACK_TOKEN_KEY`)?.trim()
         if (!key) return []
         if (!isHexKey(key)) throw new Error(`Slack lookup failed`)
@@ -285,53 +285,60 @@ export function hostPusher(
         async function lookup(tx: postgres.TransactionSql) {
           await tx`SET LOCAL statement_timeout = '2s'`
           const rows = await tx<
-            { team: string; channel: string; sealed: string; installer: number | null }[]
+            { team: string; channel: string; sealed: string; installer: number; linked: boolean }[]
           >`
             SELECT team_id AS team, channel_id AS channel, bot_token_encrypted AS sealed,
-              CASE WHEN installer_slack_id IS NOT NULL THEN user_id END AS installer
+              user_id AS installer, installer_slack_id IS NOT NULL AS linked
             FROM slack_installs JOIN users ON users.id = slack_installs.user_id
             WHERE channel_id IS NOT NULL AND role = ${UserRole.ADMIN}
               AND deleted_at IS NULL AND blocked_at IS NULL AND guest_since IS NULL`
-          const installers = new Set(
-            rows.flatMap(({ installer }) => installer === null ? [] : [installer]),
-          )
-          const choices = new Map<number, { labels: string[]; original: string[] }>()
-          if (askId && installers.size) {
+          const visible = new Map<
+            number,
+            { message: string; choices: { labels: string[]; original: string[] } }
+          >()
+          if (askId && rows.length) {
             const [ask] = await tx<{ project: string; labels: string[] }[]>`
-              SELECT project, jsonb_path_query_array(options, '$[*].label') AS labels FROM asks
-              WHERE id = ${askId} AND kind = 'decision' AND closed_at IS NULL AND answered_at IS NULL
-                AND NOT EXISTS (SELECT FROM ask_answers WHERE ask_id = asks.id AND undone_at IS NULL)`
-            if (ask?.labels.length) {
+              SELECT project, CASE WHEN closed_at IS NULL AND answered_at IS NULL
+                AND NOT EXISTS (SELECT FROM ask_answers WHERE ask_id = asks.id AND undone_at IS NULL)
+                THEN jsonb_path_query_array(options, '$[*].label') ELSE '[]' END AS labels
+              FROM asks WHERE id = ${askId} AND kind = 'decision'`
+            if (ask) {
               const groups = await readProjectGroups(tx)
               const names = await readProjectNames(tx)
               const group = groups.get(ask.project)?.group.id ?? null
-              for (const installer of installers) {
+              for (const installer of new Set(rows.map((row) => row.installer))) {
                 const scope = await readGroupScope(
                   tx as unknown as postgres.Sql,
                   installer,
                   UserRole.ADMIN,
                 )
                 if (!inScope(scope, group)) continue
-                const labels = issueScope(scope, groups, names, ask.project).cutLabels(ask.labels)
-                choices.set(installer, { labels, original: ask.labels })
+                const view = issueScope(scope, groups, names, ask.project)
+                visible.set(installer, {
+                  message: view.cutText(message),
+                  choices: { labels: view.cutLabels(ask.labels), original: ask.labels },
+                })
               }
             }
           }
           // Restore the caller's statement timeout before recording ntfy.
           await tx.rollback()
-          return { rows, choices }
+          return { rows, visible }
         }
-        const { rows, choices } = `savepoint` in connection
+        const { rows, visible } = `savepoint` in connection
           ? await connection.savepoint(lookup)
           : await connection.begin(lookup)
         const destinations = []
-        for (const { team, channel, sealed, installer } of rows) {
+        for (const { team, channel, sealed, installer, linked } of rows) {
+          const destination = askId ? visible.get(installer) : { message, choices: undefined }
+          if (!destination) continue
           try {
             const token = await cipher.decrypt(sealed, `slack_installs:${team}`)
             destinations.push({
               channel,
               token,
-              ...installer === null ? {} : choices.get(installer),
+              message: destination.message,
+              ...linked && destination.choices,
             })
           } catch {
             await this.recordFailure(`Slack lookup failed`)

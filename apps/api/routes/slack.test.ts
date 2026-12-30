@@ -976,8 +976,8 @@ describe(`Slack's events`, () => {
     }
     await postSlack(
       {
-        destinations: () =>
-          Promise.resolve([{ token: TOKEN, channel: `C1`, labels: [`Ship`, value] }]),
+        destinations: (message) =>
+          Promise.resolve([{ token: TOKEN, channel: `C1`, message, labels: [`Ship`, value] }]),
         recordFailure: () => Promise.resolve(),
       },
       send as typeof fetch,
