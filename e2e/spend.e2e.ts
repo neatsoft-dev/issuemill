@@ -225,18 +225,28 @@ test.describe("Spend", () => {
       await page.emulateMedia({ colorScheme: "light" })
       await page.setViewportSize({ width: 375, height: 2400 })
       await gotoApp(page, `/spend`, figures)
+      await expect(page.getByRole("button", { name: "All my groups" })).toBeVisible()
       const stepper = page.getByRole("group", { name: "Month" })
-      const arrows = await stepper.getByRole("button", { name: "Previous month" }).boundingBox()
-      const name = await stepper.locator("[aria-live=polite]").boundingBox()
-      expect(arrows, `the previous-month arrow has a box`).not.toBeNull()
-      expect(name, `the month's name has a box`).not.toBeNull()
-      const nameMiddle = name!.y + name!.height / 2
+      const previousMonth = stepper.getByRole("button", { name: "Previous month" })
+      await expect(previousMonth).toBeVisible()
+      await expect(stepper.locator("[aria-live=polite]")).toBeVisible()
+      // Read both boxes together so a shift of the whole stepper cannot change their alignment.
+      const { arrow, nameMiddle, nameHeight } = await previousMonth.evaluate((button) => {
+        const label = button.closest("[role=group]")!.querySelector("[aria-live=polite]")!
+        const arrow = button.getBoundingClientRect()
+        const month = label.getBoundingClientRect()
+        return {
+          arrow: { top: arrow.top, bottom: arrow.bottom, height: arrow.height },
+          nameMiddle: month.y + month.height / 2,
+          nameHeight: month.height,
+        }
+      })
       expect(nameMiddle, `the month's name sits beside its arrows, 375 px`)
-        .toBeGreaterThan(arrows!.y)
+        .toBeGreaterThan(arrow.top)
       expect(nameMiddle, `the month's name sits beside its arrows, 375 px`)
-        .toBeLessThan(arrows!.y + arrows!.height)
-      expect(name!.height, `the month's name fits on one line, 375 px`)
-        .toBeLessThan(arrows!.height)
+        .toBeLessThan(arrow.bottom)
+      expect(nameHeight, `the month's name fits on one line, 375 px`)
+        .toBeLessThan(arrow.height)
     } finally {
       await cleanup(request, email)
     }
