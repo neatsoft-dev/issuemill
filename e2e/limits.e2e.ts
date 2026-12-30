@@ -345,7 +345,32 @@ test.describe("the Limits page", () => {
       await page.keyboard.press("ArrowRight")
       await expect(chip("120")).toBeChecked()
       await expect(chip("120")).toBeFocused()
-      for (const value of ["30", "never"]) {
+      for (const value of ["240", "480", "tomorrow", "duration", "date"]) {
+        await page.keyboard.press("ArrowRight")
+        await expect(chip(value)).toBeFocused()
+        await expect(chip(value)).toBeChecked()
+      }
+      await page.keyboard.press("Tab")
+      await expect(pauseDialog.locator("input[type=datetime-local]")).toBeFocused()
+      await chip("date").focus()
+      await page.keyboard.press("ArrowLeft")
+      await expect(chip("duration")).toBeFocused()
+      await page.keyboard.press("Tab")
+      await expect(pauseDialog.getByLabel("Hours", { exact: true })).toBeFocused()
+      await page.keyboard.press("Tab")
+      const minutes = pauseDialog.getByLabel("Minutes", { exact: true })
+      await expect(minutes).toBeFocused()
+      await minutes.fill("")
+      await minutes.press("-")
+      await page.locator("[data-e2e=limits-dialog-confirm]").click()
+      await expect(minutes).toBeFocused()
+      await expect(pauseDialog).toContainText("Use whole numbers, 0 or more.")
+      await page.keyboard.press("Escape")
+      await expect(pauseButton).toBeFocused()
+      await pauseButton.click()
+      await page.locator("[data-e2e=limits-pause-reason]").fill("  e2e: checking the pause  ")
+      await chip("120").locator("xpath=..").click()
+      for (const value of ["30", "duration", "date", "never"]) {
         const box = await chip(value).locator("xpath=..").boundingBox()
         expect(box?.height, `the ${value} chip is finger-sized`).toBeGreaterThanOrEqual(44)
       }

@@ -32,8 +32,10 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
     (the time alone when the end is today, else the date and time), and a quiet button. "Pause…"
     opens a dialog that asks for a reason (1 to 300 characters once trimmed, checked in the dialog
     before any request) and when to resume: In 30 min, In 1 hour (checked), In 2, 4 or 8 hours,
-    Tomorrow 09:00 (the next calendar day, in the browser's time zone) or Until I resume (no end).
-    The end is counted from the clock when the dialog is confirmed and sent as `until`
+    Tomorrow 09:00, In hours and minutes, At a date and time or Until I resume (no end).
+    Both date choices use the device's time zone. Enter whole hours and minutes (a blank counts as
+    zero), or choose a future date and time up to 366 days away. The dialog previews the end and
+    keeps both drafts until closed. Durations start when you press Pause. The end is sent as `until`
     ([engine-pause.md](engine-pause.md#a-pause-until-a-time)); when it passes, the page reads again
     and shows the engine running. "Resume" opens one that only asks to confirm. The page sends
     the pause shown when the dialog opened, as `expected` and `expectedUntil`: the engine's own

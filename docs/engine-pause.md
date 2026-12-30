@@ -63,7 +63,8 @@ pause overwrites the old reason
 and end. Now, the admin overview and the daily report show the pause only while it is in force.
 
 Limits sets an end by default: its pause dialog offers 30 minutes, 1, 2, 4 or 8 hours (1 hour
-checked), tomorrow 09:00 in the browser's time zone, or "Until I resume", which sends no end
+checked), tomorrow 09:00, "In hours and minutes", "At a date and time" (both dates use the
+device's time zone), or "Until I resume", which sends no end
 ([limits-page.md](limits-page.md#what-it-shows)). Both reads carry the end, as an ISO time in UTC:
 the projects read's `pauseUntil` (`readProjectList`) for the own pause, and the overview's
 `banner.pausedUntil` for the pause a pass obeys, `null` for the mirrored one, which has no end
