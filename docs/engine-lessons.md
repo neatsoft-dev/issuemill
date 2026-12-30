@@ -198,7 +198,11 @@ to write to the database or reach another one. Two parts make sure of it:
   nothing else. It lists them rather than reading every table because Seed's tables hold secrets
   (`user_totp`, `auth_keys`, `sign_up_requests`): a table added later stays unreadable until it is
   listed. A view reads its tables as its owner, so the role needs no grant on what a view reads.
-  It revokes PUBLIC's `EXECUTE` on `lo_create`, `lo_creat` and `lo_from_bytea` in the
+  For example, `v_retro_projects` shows registration, live mode, lead limits, weights and pauses
+  without stop reasons or actor details. Missing limits and weights stay null. A current pause
+  carries the stop row's update time. After a resume, only a retained `project.stop_set` event
+  that cleared the stop supplies a time. These settings describe the present, not a past tick.
+  The role setup revokes PUBLIC's `EXECUTE` on `lo_create`, `lo_creat` and `lo_from_bytea` in the
   engine's database, since a large object is stored data no table grant covers; writing to a
   large object the role does not own needs a grant it never gets. It then revokes PUBLIC's
   `CONNECT` on every other database the role could connect to (on the server: `postgres` and

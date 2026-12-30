@@ -21,7 +21,7 @@ export interface Slot {
 
 /** Why a run had no lead slot, when a decision's reason says so: see {@link noSlotIn}. */
 export enum NoSlot {
-  /** Its project ran as many lead runs as its limit allows. */
+  /** Its project reached its limit or had no limit in the map. */
   Project = 1,
   /** The overall ceiling of lead runs was reached. */
   Ceiling = 2,
@@ -31,12 +31,14 @@ export enum NoSlot {
 export const projectFull = (project: string, leads: number, limit: number) =>
   `${project} has ${leads} of ${limit} lead runs`
 
+const missingLimit = (project: string) => `no lead limit found for ${project}`
+
 /** The reason of a pass the overall ceiling holds back. */
 export const ceilingReached = (leads: number, ceiling: number) =>
   `${leads} of ${ceiling} lead runs are active overall`
 
 /**
- * Whether `reason` is exactly one that {@link projectFull} (for `project`) or
+ * Whether `reason` is exactly one that {@link projectFull}, {@link missingLimit} (for `project`) or
  * {@link ceilingReached} builds, and which; else `null`. The numbers are read back and the reason
  * built again, so only a reason those functions made matches.
  */
@@ -45,8 +47,10 @@ export function noSlotIn(reason: string, project: string | null): NoSlot | null 
   if (ceiling && reason === ceilingReached(Number(ceiling[1]), Number(ceiling[2]))) {
     return NoSlot.Ceiling
   }
+  if (project === null) return null
+  if (reason === missingLimit(project)) return NoSlot.Project
   const prefix = `${project} has `
-  if (project === null || !reason.startsWith(prefix)) return null
+  if (!reason.startsWith(prefix)) return null
   const full = /^(\d+) of (\d+) lead runs$/.exec(reason.slice(prefix.length))
   return full && reason === projectFull(project, Number(full[1]), Number(full[2]))
     ? NoSlot.Project
@@ -137,9 +141,9 @@ export function noLeadRoom(
       total: false,
     }
   }
-  const limit = inputs.limits.get(slot.project) ?? 0
-  if (mine >= limit && !isUnblock(slot.source) && !mergeRun) {
-    return { why: projectFull(slot.project, mine, limit), total: false }
-  }
+  if (mergeRun || isUnblock(slot.source)) return null
+  const limit = inputs.limits.get(slot.project)
+  if (limit === undefined) return { why: missingLimit(slot.project), total: false }
+  if (mine >= limit) return { why: projectFull(slot.project, mine, limit), total: false }
   return null
 }

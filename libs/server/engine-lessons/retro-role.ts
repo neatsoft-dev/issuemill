@@ -38,6 +38,7 @@ export const RETRO_TABLES = [
   `v_goal`,
   `v_output`,
   `v_restarted_heads`,
+  `v_retro_projects`,
   `v_slow_steps`,
   `v_stalls`,
   `v_tool_stats`,
