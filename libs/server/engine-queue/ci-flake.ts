@@ -424,7 +424,7 @@ export function recoveredTests(
       unread = Number(count)
     } else if (unread && text) {
       const test = PLAYWRIGHT_TEST.exec(line)?.[1] ?? ``
-      const title = test.search(TEST_LOCATION) < 0
+      const title = test.search(TEST_LOCATION) <= 0
         ? ``
         : playwrightTitle(line)?.replace(TRAILING_RULE, ``).trim()
       if (title) {

@@ -130,6 +130,8 @@ for (
       [ONE, TWO],
       false,
     ],
+    [`a header with an empty spec`, [`  1 flaky`, header(`one`, ``)], [], false],
+    [`a header without a location`, [`  1 flaky`, `    [chromium] › a.ts › one`], [], false],
     [`a header without a title`, [`  1 flaky`, `    [chromium] › e2e/a.e2e.ts:3:1 › `], [], false],
     [`a title that is only the rule`, [`  1 flaky`, header(`──────`)], [], false],
     [`a line that is no test`, [`  1 flaky`, `Error: boom`, header(`one`)], [], false],
