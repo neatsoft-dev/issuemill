@@ -6,7 +6,8 @@ import { PROJECT_REVIEW_SET_EVENT } from "@domain/engine"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readEngineProject } from "@server/engine-overview/read-overview.ts"
 import { readProjectReviews } from "@server/engine-review/+lib.ts"
-import { setProjectReview } from "@server/engine-settings/+lib.ts"
+import { setProjectLive, setProjectReview } from "@server/engine-settings/+lib.ts"
+import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -40,6 +41,114 @@ interface Actor {
   userId: number
   requestId: string
 }
+
+/** Both names have a page, but beta alone is live. */
+async function renamed(sql: postgres.Sql) {
+  await sql`INSERT INTO queue_projects (project, shadow, repo_id, updated_at)
+    VALUES ('alpha', true, 11, now()), ('beta', false, 11, now())`
+  await sql`INSERT INTO project_reviews (project, updated_by) VALUES ('alpha', 1)`
+}
+
+Deno.test(`#3256 schedules both switches once and clears both in one commit`, async () => {
+  await withSchema(async (sql, app, by) => {
+    await renamed(sql)
+    await sql`INSERT INTO project_reviews (project, updated_by) VALUES ('beta', 1)`
+    expect(await readProjectReviews(sql)).toEqual([`beta`])
+    const seen: number[] = []
+    const marker = Promise.withResolvers<void>()
+    const { unlisten } = await sql.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
+      const { changed } = JSON.parse(payload)
+      if (changed === -1) marker.resolve()
+      else seen.push(changed)
+    })
+    try {
+      const off = () => setProjectReview(app, { name: `beta`, on: false }, by)
+      const results = await Promise.all([off(), off()])
+      expect(results.map((r) => r.outcome).sort()).toEqual([`set`, `unchanged`])
+      expect(await sql`SELECT project FROM project_reviews`).toHaveLength(0)
+      expect(await audits(sql)).toEqual([
+        { project: `alpha`, old: true, new: false },
+        { project: `beta`, old: true, new: false },
+      ])
+      await sql`SELECT pg_notify(${ENGINE_CHANGE_CHANNEL}, '{"changed":-1}')`
+      const timer = setTimeout(() => marker.reject(new Error(`Missing notice marker`)), 5000)
+      try {
+        await marker.promise
+      } finally {
+        clearTimeout(timer)
+      }
+      expect(seen).toEqual([2])
+    } finally {
+      await unlisten()
+    }
+  })
+})
+
+Deno.test(`#3256 the last paused owner inherits the old switch without writing on again`, async () => {
+  await withSchema(async (sql, app, by) => {
+    await renamed(sql)
+    await setProjectLive(app, `beta`, false, by)
+    expect((await readEngineProject(app, NOW, `beta`))?.review).toBe(true)
+    expect((await readEngineProject(app, NOW, `alpha`))?.review).toBe(false)
+    expect(await readProjectReviews(sql)).toEqual([`beta`])
+    expect((await setProjectReview(app, { name: `beta`, on: true }, by)).outcome).toBe(`unchanged`)
+    for (const name of [`alpha`, `ghost`]) {
+      expect(await setProjectReview(app, { name, on: false }, by)).toEqual({ outcome: `not_found` })
+    }
+    expect(await audits(sql)).toEqual([])
+    expect(await setProjectReview(app, { name: `beta`, on: false }, by)).toEqual({
+      outcome: `set`,
+      change: { name: `beta`, previous: true, on: false },
+    })
+    expect(await audits(sql)).toEqual([{ project: `alpha`, old: true, new: false }])
+    expect(await readProjectReviews(sql)).toEqual([])
+  })
+})
+
+Deno.test(`#3256 ambiguous names neither schedule nor control a review`, async () => {
+  await withSchema(async (sql, app, by) => {
+    await renamed(sql)
+    for (const shadow of [true, false]) {
+      await sql`UPDATE queue_projects SET shadow = ${shadow}`
+      expect(await readProjectReviews(sql)).toEqual([])
+      for (const name of [`alpha`, `beta`]) {
+        expect((await setProjectReview(app, { name, on: false }, by)).outcome).toBe(`not_found`)
+      }
+    }
+    expect(await sql`SELECT project FROM project_reviews`).toHaveLength(1)
+    expect(await audits(sql)).toEqual([])
+  })
+})
+
+Deno.test(`#3256 disabling a rename preserves other ids, null ids and unqueued switches`, async () => {
+  await withSchema(async (sql, app, by) => {
+    await renamed(sql)
+    await sql`INSERT INTO queue_projects (project, repo_id, updated_at)
+      VALUES ('third', 12, now()), ('fourth', null, now()), ('fifth', null, now())`
+    await sql`INSERT INTO project_reviews (project, updated_by)
+      VALUES ('third', 1), ('fourth', 1), ('fifth', 1), ('sixth', 1)`
+    await setProjectReview(app, { name: `beta`, on: false }, by)
+    expect(await readProjectReviews(sql)).toEqual([`fifth`, `fourth`, `sixth`, `third`])
+  })
+})
+
+Deno.test(`#3256 a failed audit rolls back both deletes and the earlier audit`, async () => {
+  await withSchema(async (sql, app, by) => {
+    await renamed(sql)
+    await sql`INSERT INTO project_reviews (project, updated_by) VALUES ('beta', 1)`
+    await sql`ALTER TABLE audit_events ADD CONSTRAINT reject_beta CHECK (details->>'project' <> 'beta')`
+    try {
+      await expect(setProjectReview(app, { name: `beta`, on: false }, by)).rejects.toThrow(
+        /reject_beta/,
+      )
+    } finally {
+      await sql`ALTER TABLE audit_events DROP CONSTRAINT reject_beta`
+    }
+    expect(await sql`SELECT project FROM project_reviews`).toHaveLength(2)
+    expect(await audits(sql)).toEqual([])
+    expect(await readProjectReviews(sql)).toEqual([`beta`])
+  })
+})
 
 /** The details of every `project.review_set` audit row, oldest first. */
 async function audits(sql: postgres.Sql): Promise<unknown[]> {

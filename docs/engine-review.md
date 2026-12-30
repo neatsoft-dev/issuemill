@@ -11,8 +11,10 @@ runs it every day and notifies the owner through its own push.
 
 Turn it on with the "Daily review" row on the project's page, or from a shell with
 `deno task engine:settings set review on --project <name>`, as
-[engine-projects.md](engine-projects.md#turn-on-the-daily-review) says. Either adds or deletes the
-project's row in `project_reviews`: no row, no review.
+[engine-projects.md](engine-projects.md#turn-on-the-daily-review) says. A `project_reviews` row
+under any name sharing a verified repository ID schedules one review under the sole live name,
+or the last name paused when all are paused. Without a clear owner, the job skips that repository
+and keeps its settings. Names without a verified ID keep independent switches.
 
 What the review reads (the Umami website, the product's database, the log and metrics stores) is
 set in the product's own checkout, in `infra/envs/.env.signals`, as Seed's `docs/self-improving.md`

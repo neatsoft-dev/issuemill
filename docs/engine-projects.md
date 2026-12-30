@@ -425,9 +425,12 @@ check. The answers, in order:
 | 200    |                          | `{ name, on, previous }`: the state now and the one before.                       |
 
 A review already in the asked state answers 200 with `previous` equal to `on` and writes nothing.
-A change writes, in one transaction under a lock per project, the project's `project_reviews` row
-(turning on adds it with who did it; turning off deletes it), an `audit_events` row of kind
-`project.review_set` with `{ project, old, new }` in `details`, and an engine change notification.
+Names sharing a verified repository ID share one switch. Only the sole live name, or the last
+one paused when all are paused, can change it. Other names return 404. Turning on adds a
+`project_reviews` row with who did it. Turning off deletes every enabled name for that repository.
+One transaction locks the registrations, writes an `audit_events` row of kind `project.review_set`
+with `{ project, old, new }` in `details` for each changed row and sends one engine change
+notification.
 
 ## Set the lead ceiling
 

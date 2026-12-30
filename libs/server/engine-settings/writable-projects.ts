@@ -2,17 +2,9 @@ import type postgres from "postgres"
 import { PROJECT_LIVE_SET_EVENT } from "@domain/engine"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 
-/**
- * Only one registration can steer a renamed repository. Keep its last live name when paused,
- * so turning automation off cannot transfer control to an alias. With no clear owner, the only
- * safe change is to turn off a live registration. Never expose the other names to the caller.
- */
-export async function writableProjects(
-  sql: postgres.Sql | postgres.TransactionSql,
-  disabling = false,
-): Promise<Set<string>> {
-  const names = new Set(await readProjectNames(sql))
-  const blocked = await sql<{ project: string }[]>`
+/** One owner per shared repository, retaining the last live name when paused. */
+export function projectOwners(sql: postgres.Sql | postgres.TransactionSql) {
+  return sql`
     WITH shared AS (
       SELECT repo_id, array_agg(project) AS names,
              array_agg(project) FILTER (WHERE NOT shadow) AS live
@@ -28,7 +20,20 @@ export async function writableProjects(
            ORDER BY id DESC LIMIT 1
         )
       END AS owner FROM shared
-    )
+    )`
+}
+
+/**
+ * With no clear owner, the only safe change is to turn off a live registration.
+ * Never expose the other names to the caller.
+ */
+export async function writableProjects(
+  sql: postgres.Sql | postgres.TransactionSql,
+  disabling = false,
+): Promise<Set<string>> {
+  const names = new Set(await readProjectNames(sql))
+  const blocked = await sql<{ project: string }[]>`
+    ${projectOwners(sql)}
     SELECT project FROM queue_projects JOIN owners USING (repo_id)
      WHERE project IS DISTINCT FROM owner AND (shadow OR NOT ${disabling})`
   for (const { project } of blocked) names.delete(project)
