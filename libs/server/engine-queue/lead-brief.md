@@ -126,7 +126,7 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
   the same.
 
 The issue is one of these kinds → read its rules in `{{install}}/docs/engine-lead-brief.md`,
-"By kind of change", and put them in the brief: a `design` issue, a flaky
+"By kind of change", and brief the agent: a CI step, a `design` issue, a flaky
 test, an end-to-end test, a port, a parser or decision logic, a screen, a change a person sees,
 focus, keyboard, form validation, overflow or layout, code moved into another
 process, a demo video, a change that uses a shared library, a library bump, a generated file, a size

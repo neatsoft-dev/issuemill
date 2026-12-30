@@ -22,6 +22,10 @@ as a separate step after first review and before merge. Reviewers still check in
 Include the applicable rules in the implementer's brief, adjusting their timing under load
 as described above.
 
+- **A CI step:** before designing the step, check who can create each token it needs. Prefer the
+  built-in job token (`GITHUB_TOKEN` in GitHub Actions) if its permissions suffice. Before merging,
+  verify without exposing values that every required token is provisioned and available to the
+  intended job on the triggering event. Automatic issuance at runtime counts.
 - **A `design` issue:** follow the `design` skill. Post the spec on the issue, build it and
   merge after code and design review. Keep previews optional. Never ask a `decision` or end
   `blocked` for a design choice. Still stop for a separate risk such as spending money or
