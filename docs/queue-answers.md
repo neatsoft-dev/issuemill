@@ -44,7 +44,9 @@ pull request.
   unless an open decision or question on that issue in `asks` or `engine_asks` still needs an
   answer. The pass locks the answer it posts against Undo. Another answer counts only once posted
   or applied, and never if undone. A GitHub question's own mirror (source
-  `github:question:…`) does not count. The post records the labelled issue in
+  `github:question:…`) does not count as a separate decision. If sync has opened a new question
+  for a label reapplied after the latest pending answer, cleanup drops the old request and leaves
+  the new label in place. The post records the labelled issue in
   `ask_answers.pending_decision_issue`. After all posts commit, the pass retries outstanding
   labels once per issue, including when Mark done settled the last question. A failed lookup or
   removal logs `could not remove needs-decision from <issue>: <error>`. Only cleanup retries.

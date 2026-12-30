@@ -379,6 +379,11 @@ Deno.test(`publication survives failed removal and concurrent retries clear once
     fake.refused.clear()
     fake.calls.length = 0
     fake.views.get(ref)!.comments = []
+    const source = `github:question:https://github.com/${SHOP}/issues/7`
+    const mirror = { kind: `question`, source: `${source}@${NOW.toISOString()}` }
+    await addAsk(sql, { ...mirror, closedAt: NOW })
+    await addAsk(sql, { ...mirror, issue: `${SHOP}#8` })
+    await addAsk(sql, { kind: `question`, source: `${source}@${EARLIER.toISOString()}` })
     const store = sqlCommentStore(sql)
     const pending = await store.pendingLabels()
     store.pendingLabels = () => Promise.resolve(pending)
