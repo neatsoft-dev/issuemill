@@ -588,17 +588,18 @@ export const LAUNCH_DEADLINE_MS = 5 * 60_000
 /**
  * Serialize a fresh room check and its start. A failed start must not poison the next one, and a
  * launch that hangs holds the next only for {@link LAUNCH_DEADLINE_MS}. It reads again only what can
- * change in the moments since the tick: the pause, the stops, the row and the room.
+ * change in the moments since the tick: the pause, the stops, the row and the room. Check room
+ * again under the run insertion lock, after slow work and any claim on the queued item.
  */
 export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
   return <T>(
     candidate: Pick<Decision, `issue` | `project` | `mergeRun`> & { kind?: DecisionKind },
-    start: () => Promise<T>,
+    start: (guarded: StarterDeps) => Promise<T>,
   ) => {
     const launch = async () => {
       const { project, issue } = candidate
       if (!project) return
-      const free = await sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => {
+      const hasRoom = async (tx: postgres.TransactionSql, initial = false) => {
         const now = starter.now()
         const live = await liveProjects(tx)
         if (await readOwnPause(tx, now) || !live.has(project)) {
@@ -608,7 +609,7 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
         const items = await readItems(tx, now)
         const item = items.find((row) => row.issue === issue)
         const queued = candidate.kind === DecisionKind.Start
-        if (queued && item?.status !== QueueStatus.Queued) return false
+        if (initial && queued && item?.status !== QueueStatus.Queued) return false
         const ceiling = (await readOwnCeiling(tx)) ?? null
         const limits = new Map(
           (await readOwnLimits(tx, live)).map((row) => [row.project, row.max_leads]),
@@ -627,11 +628,20 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
           ...(continues && { continues }),
         }
         return !noLeadRoom(slot, items, { ceiling, limits, running }, [], candidate.mergeRun)
-      }).catch((error) => {
+      }
+      const free = await sql.begin(
+        `ISOLATION LEVEL REPEATABLE READ READ ONLY`,
+        (tx) => hasRoom(tx, true),
+      ).catch((error) => {
         starter.log(`starter: room unreadable: ${failureCategory(error)}`)
         return false
       })
-      if (free) return await start()
+      if (free) {
+        return await start({
+          ...starter,
+          start: (input) => starter.start({ ...input, hasRoom }),
+        })
+      }
     }
     let release!: () => void
     const gate = new Promise<void>((resolve) => release = resolve)
@@ -705,7 +715,7 @@ export async function startingPass(
   // The briefs reuse the tick's reads, so a pass reads each load signal at most once.
   const starts = tick.signals ? { ...starter, signals: tick.signals } : starter
   if (stopped(`the starts`)) return null
-  const withRoom = startRoom(deps.sql, starter)
+  const withRoom = startRoom(deps.sql, starts)
   const failed = await startDecided(tick.decisions, starts, withRoom)
   const rest = {
     deps,
@@ -816,7 +826,7 @@ async function afterPass(
   if (wait) log(`dispatcher: release steps wait: ${wait}`)
   else {
     if (room && !room.stop && !signal.aborted) {
-      await recover(deps, starts, slots, startRoom(deps.sql, starter), signal, checkouts).catch(
+      await recover(deps, starts, slots, startRoom(deps.sql, starts), signal, checkouts).catch(
         (error) => log(`dispatcher: recovery failed: ${failureCategory(error)}`),
       )
     }
@@ -874,11 +884,11 @@ async function mergePass(
     redHeads: redHeads(deps.sql, deps.now),
     room,
     startLead: async (item, cause) =>
-      await startRoom(deps.sql, starter)(
+      await startRoom(deps.sql, starts)(
         { project: projectOf(item.issue), issue: item.issue },
-        async () => {
+        async (guarded) => {
           if ((await readGroupHolds(deps.sql, deps.now())).has(projectOf(item.issue))) return
-          return await startUnqueued(starts, item, cause)
+          return await startUnqueued(guarded, item, cause)
         },
       ) ??
         { line: `lead run not started: no longer room`, notStarted: true },

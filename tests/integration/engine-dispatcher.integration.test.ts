@@ -1,5 +1,6 @@
 import { withDeadline } from "@spy4x/server/healthcheck"
 import { expect } from "@std/expect"
+import { FakeTime } from "@std/testing/time"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { limitHold, Provider, RunMode } from "@domain/engine"
@@ -34,6 +35,7 @@ import {
   PLAN_MIN_GAP_MS,
   PLAN_RELATIONS_MAX,
   planBriefText,
+  projectOf,
   type QueueItem,
   QueueStatus,
   readBriefItem,
@@ -70,7 +72,7 @@ import {
   withTickLock,
 } from "@server/engine-queue/+lib.ts"
 import { type CheckoutPorts, runningRuns } from "@server/engine-queue/close-out.ts"
-import { afterChain } from "@server/engine-queue/dispatcher.ts"
+import { afterChain, LAUNCH_DEADLINE_MS } from "@server/engine-queue/dispatcher.ts"
 import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/lessons.ts"
 import { answerRow } from "@server/engine-asks/answers.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
@@ -1757,6 +1759,7 @@ Deno.test(`a live project with new candidates starts one planning run over two p
     // planning again; its free slot starts a lead run.
     await planPass(sql, NOW, deps)
     const plans = started.filter((input) => input.mode === RunMode.Plan)
+    expect(plans[0].hasRoom).toBeDefined()
     expect(plans.map(({ name, mode, cwd }) => ({ name, mode, cwd }))).toEqual([
       { name: `plan acme/shop`, mode: RunMode.Plan, cwd: `/home/u/sync/code/shop` },
     ])
@@ -3187,6 +3190,7 @@ Deno.test(`a pass held by the CPU starts a red PR's lead run and no queued issue
     })
     const started: string[] = []
     const { deps } = starter(sql, (input) => {
+      expect(input.hasRoom).toBeDefined()
       started.push(input.issue as string)
       return Promise.resolve()
     })
@@ -4437,9 +4441,11 @@ Deno.test(`#2470 recovery skips a local launch after its session loses the lock`
 
 Deno.test(`#2470 recovery retries an interrupted continuation only once`, async () => {
   await withSchema(async (sql) => {
+    await liveShop(sql)
     const parked = uuidV7()
     const starts: string[] = []
     const { deps } = starter(sql, async (input) => {
+      expect(input.hasRoom).toBeDefined()
       starts.push(input.id!)
       const [claim] =
         await sql`SELECT pending_run_id FROM tick_parked_events WHERE parked_id = ${parked}`
@@ -4455,15 +4461,19 @@ Deno.test(`#2470 recovery retries an interrupted continuation only once`, async 
         handoff: `next`,
       })
     const attempt = () =>
-      startDecided([{
-        kind: DecisionKind.Continue,
-        reason: `continue`,
-        project: `shop`,
-        issue: ISSUE,
-        rank: null,
-        waitsOn: [],
-        parked,
-      }], deps)
+      startDecided(
+        [{
+          kind: DecisionKind.Continue,
+          reason: `continue`,
+          project: `shop`,
+          issue: ISSUE,
+          rank: null,
+          waitsOn: [],
+          parked,
+        }],
+        deps,
+        startRoom(sql, deps),
+      )
     expect([...(await attempt()).values()]).toEqual([`interrupted`])
     await deps.reconcileLaunches()
     expect((await attempt()).size).toBe(0)
@@ -4567,6 +4577,7 @@ Deno.test(`recovery starts one more run for a conflict its lead run left in plac
     const started = await sweepClaimPr(sql, NOW, CONFLICTING)
     expect(started.map((input) => [input.issue, input.cause])).toEqual([[ISSUE, `conflict`]])
     expect(started[0].brief).toContain(`merge origin/main into it`)
+    expect(started[0].hasRoom).toBeDefined()
     expect(started[0].brief).toContain(earlier)
     expect(await sweepClaimPr(sql, LATER_SWEEP, CONFLICTING)).toEqual([])
   })
@@ -4902,6 +4913,7 @@ Deno.test(`recovery holds a blocked issue's failed job and still diagnoses a job
     const log = (line: string) => void lines.push(line)
     const started = await sweepClaimPr(sql, NOW, {}, undefined, { log }, BLOCKED)
     expect(started.map(({ name }) => name)).toEqual([`diagnose ${free}`])
+    expect(started[0].hasRoom).toBeDefined()
     expect(await repairClaims(sql)).toEqual([`run:${free}`])
     expect(lines).toContain(`recovery: job ${blocked} held: ${ISSUE} waits on acme/shop#4`)
   })
@@ -6613,6 +6625,58 @@ async function queuedShop(sql: postgres.Sql) {
   await liveShop(sql)
   await signedIn(sql)
   await queueRow(sql, QueueStatus.Queued)
+}
+
+// https://github.com/spy4x/issuemill/issues/2476
+for (
+  const [limit, other, allowed] of [
+    [`global`, `acme/seed#2`, false],
+    [`project`, `acme/shop#2`, false],
+    [`another project`, `acme/seed#2`, true],
+    [`merge`, `acme/shop#2`, true],
+    [`unblock`, `acme/shop#2`, true],
+  ] as const
+) {
+  Deno.test(`a delayed dispatcher start rechecks room after the deadline: ${limit}`, async () => {
+    await withSchema(async (sql) => {
+      await queuedShop(sql)
+      await project(sql, `acme/seed`, 1)
+      await sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES ('seed', FALSE, ${NOW})`
+      if (limit === `global`) {
+        await sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (1, 1)`
+      }
+      if (limit === `unblock`) await sql`UPDATE queue_items SET source = 'unblock:dependency'`
+      const { deps } = starter(sql, () => Promise.resolve())
+      const room = startRoom(sql, deps)
+      using time = new FakeTime()
+      deps.start = async (input) => {
+        const second = room(
+          { issue: other, project: projectOf(other) },
+          () => startedRow(sql, other, NOW),
+        )
+        await time.tickAsync(LAUNCH_DEADLINE_MS)
+        await second
+        return await start(fakeEngineDeps(sql), input)
+      }
+      const failed = await startDecided(
+        [{
+          kind: DecisionKind.Start,
+          reason: `next`,
+          project: `shop`,
+          issue: ISSUE,
+          rank: 1,
+          waitsOn: [],
+          mergeRun: limit === `merge`,
+        }],
+        deps,
+        room,
+      )
+      const rows = await sql`SELECT issue FROM runs ORDER BY issue`
+      expect(rows.map((row) => row.issue)).toEqual(allowed ? [ISSUE, other].sort() : [other])
+      expect(failed.size).toBe(allowed ? 0 : 1)
+      expect((await claimOf(sql)).status).toBe(allowed ? QueueStatus.Claimed : QueueStatus.Queued)
+    })
+  })
 }
 
 Deno.test(`zero lets another lead launch while Live, stops, a positive cap and the ceiling still gate it`, async () => {

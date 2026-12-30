@@ -636,14 +636,17 @@ export async function startUnqueued(
 export async function startDecided(
   decisions: readonly Decision[],
   deps: StarterDeps,
-  withRoom: (decision: Decision, start: () => Promise<void>) => Promise<void> = (_, start) =>
-    start(),
+  withRoom: (decision: Decision, start: (guarded: StarterDeps) => Promise<void>) => Promise<void> =
+    (_, start) => start(deps),
 ): Promise<ReadonlyMap<Decision, string>> {
   const failed = new Map<Decision, string>()
-  const attempt = async (decision: Decision, start: () => Promise<string | null>) => {
+  const attempt = async (
+    decision: Decision,
+    start: (guarded: StarterDeps) => Promise<string | null>,
+  ) => {
     let why: string | null = `no room`
-    await withRoom(decision, async () => {
-      why = await start()
+    await withRoom(decision, async (guarded) => {
+      why = await start(guarded)
     })
     if (why !== null) failed.set(decision, why)
   }
@@ -660,14 +663,14 @@ export async function startDecided(
       return [{
         decision,
         run: (brief: string, facts: PassFacts) =>
-          attempt(decision, () => startOne(deps, decision, start, brief, facts)),
+          attempt(decision, (guarded) => startOne(guarded, decision, start, brief, facts)),
       }]
     }
     if (decision.kind === DecisionKind.Continue && decision.parked) {
       return [{
         decision,
         run: (brief: string, facts: PassFacts) =>
-          attempt(decision, () => continueOne(deps, decision, brief, facts)),
+          attempt(decision, (guarded) => continueOne(guarded, decision, brief, facts)),
       }]
     }
     return []
@@ -676,7 +679,8 @@ export async function startDecided(
     decision.kind === DecisionKind.Plan && decision.plan
       ? [{
         decision,
-        run: (brief: string) => attempt(decision, () => planOne(deps, decision.plan!, brief)),
+        run: (brief: string) =>
+          attempt(decision, (guarded) => planOne(guarded, decision.plan!, brief)),
       }]
       : []
   )

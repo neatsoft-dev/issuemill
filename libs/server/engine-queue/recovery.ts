@@ -124,16 +124,16 @@ export async function recover(
   const claimAndStart = (
     target: Parameters<typeof launch>[0],
     claim: Claim | string,
-    start: (id: string) => Promise<boolean | undefined>,
+    start: (id: string, guarded: StarterDeps) => Promise<boolean | undefined>,
   ) =>
-    launch(target, async () => {
+    launch(target, async (guarded) => {
       if (signal.aborted || await refused()) return
       const id = uuidV7()
       if (typeof claim === `string`) {
-        return starter.launchClaim({ key: claim }, id, at, () => start(id))
+        return starter.launchClaim({ key: claim }, id, at, () => start(id, guarded))
       }
       if (!await claim.take()) return
-      const started = await start(id)
+      const started = await start(id, guarded)
       if (started === false) await claim.release()
       return started ?? true
     })
@@ -238,9 +238,9 @@ export async function recover(
       const started = await claimAndStart(
         { issue: item, project: projectOf(item) },
         claim,
-        async (id) => {
+        async (id, guarded) => {
           const result = await startUnqueued(
-            starter,
+            guarded,
             {
               issue: item,
               title: view.title,
@@ -339,24 +339,28 @@ export async function recover(
       const cwd = checkoutOf(repo)
       if (codeProject(null, cwd) !== project) continue
       const claim = `run:${job.id}`
-      const started = await claimAndStart({ project, issue: job.issue }, claim, async (id) => {
-        const result = await starter.start({
-          id,
-          name: `diagnose ${job.id}`,
-          cwd,
-          mode: RunMode.Lead,
-          ...(job.issue ? { issue: job.issue } : {}),
-          model: `opus`,
-          effort: `medium`,
-          allow: [],
-          deadlineSec: LEAD_DEADLINE_SEC,
-          budgetMicros: LEAD_BUDGET_MICROS,
-          maxTurns: LEAD_MAX_TURNS,
-          brief: `${diagnosis} Stay within ${item}. Do not rerun the job or alter production. ` +
-            `If a code change is needed, use the project rules and a reviewed PR. Report evidence and outcome.`,
-        })
-        return result.body.success
-      })
+      const started = await claimAndStart(
+        { project, issue: job.issue },
+        claim,
+        async (id, guarded) => {
+          const result = await guarded.start({
+            id,
+            name: `diagnose ${job.id}`,
+            cwd,
+            mode: RunMode.Lead,
+            ...(job.issue ? { issue: job.issue } : {}),
+            model: `opus`,
+            effort: `medium`,
+            allow: [],
+            deadlineSec: LEAD_DEADLINE_SEC,
+            budgetMicros: LEAD_BUDGET_MICROS,
+            maxTurns: LEAD_MAX_TURNS,
+            brief: `${diagnosis} Stay within ${item}. Do not rerun the job or alter production. ` +
+              `If a code change is needed, use the project rules and a reviewed PR. Report evidence and outcome.`,
+          })
+          return result.body.success
+        },
+      )
       if (cut) return
       if (started) room.take(item)
     } catch {
