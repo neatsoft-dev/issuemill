@@ -290,7 +290,8 @@ updates the demo in the same PR:
   [engine-queue.md](engine-queue.md)) is wiped like the rest and seeded with nothing: only
   `engine:tick` and the dispatcher (`engine:dispatch`) on the host fill it. The demo has no
   project opted into the merge trial or manual merging. Both `queue_projects.merge_all` and
-  `queue_projects.manual_only` default to false and reset with the project row.
+  `queue_projects.manual_only` default to false and reset with the project row. So does
+  `queue_projects.repo_name`, which is NULL until the tick reads it.
 - **The engine's pushes** (`pushes`, [engine-pushes.md](engine-pushes.md)) are wiped like the
   rest and seeded with nothing: only the engine on the host sends them.
 - **The engine's asks** (`asks`, [engine-asks.md](engine-asks.md)) are wiped like the rest and

@@ -2903,7 +2903,9 @@ CREATE TABLE queue_projects (
     -- Merge every ready PR while the last completed main build is green.
     merge_all BOOLEAN NOT NULL DEFAULT FALSE,
     -- Workers may open PRs but only a person can merge them.
-    manual_only BOOLEAN NOT NULL DEFAULT FALSE
+    manual_only BOOLEAN NOT NULL DEFAULT FALSE,
+    -- The repository's current `owner/name` as GitHub last answered it for `repo_id`; NULL until read.
+    repo_name TEXT
 );
 
 -- The mirror views that read the new engine's tables too (migrations

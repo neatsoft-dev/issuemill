@@ -2445,7 +2445,7 @@ Deno.test(`a dry pass keeps no repository id, alias row, blocker state or plan`,
   await withSchema(async (sql) => {
     const fake = await everyWrite(sql)
     const saved = async () => ({
-      projects: await sql`SELECT project, repo_id FROM queue_projects ORDER BY project`,
+      projects: await sql`SELECT project, repo_id, repo_name FROM queue_projects ORDER BY project`,
       items: await sql`SELECT issue, status, updated_at FROM queue_items ORDER BY issue`,
       links: await sql`SELECT from_issue, to_issue, open FROM issue_links`,
       plan: await sql`SELECT * FROM queue_plan`,

@@ -121,8 +121,12 @@ twice, once under each name, and a blocker under the new name looked like anothe
 `aliases.ts` holds the rule:
 
 - On each pass that builds the queue, the tick reads every registered project's repository id and
-  current name (`gh api repos/<repo>`), once per repository and process. It stores the id in
-  `queue_projects.repo_id` while the project's row has none. If a former name in `projects_added`
+  current name (`gh api repos/<repo>`), once per repository and process, so a long-running
+  dispatcher sees a later rename after its next restart. It stores the id in
+  `queue_projects.repo_id` while the project's row has none, and the verified current name in
+  `queue_projects.repo_name`, even when another project is registered under that name. A failed
+  read keeps the stored name unless another registered name with the stored id answers. An answer
+  with another id stores nothing. If a former name in `projects_added`
   shares an id with an earlier queue project in the order below, the tick remembers that name
   in a new shadow row. Adding the current name would give that row the live project's PRs in
   the gate sweep. A failed read appears in the pass's output. Stored ids still link the
@@ -144,8 +148,8 @@ twice, once under each name, and a blocker under the new name looked like anothe
   and a link from an issue to itself is deleted. An open link waits until the pass has read its
   target's state. A link another process changed during the pass waits for a later pass. A pass
   that read no state at all, or built no queue, moves none.
-- The ids and the moved rows are written in the pass's save step, at its end; until then the pass
-  works with the rows under their registered names.
+- The ids, the names and the moved rows are written in the pass's save step, at its end; until
+  then the pass works with the rows under their registered names.
 - `engine:settings` refuses a per-project set on a shadow name of a live project's repository
   ([Read and change the settings](homelab-engine-jobs.md#read-and-change-the-settings)).
 

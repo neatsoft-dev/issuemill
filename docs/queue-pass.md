@@ -74,10 +74,10 @@ process deleted, and an item new to the pass loses to a row another process made
 The pass changes a carried
 row and a landing (after a merge, a release or a watch) in memory, decides on them, and writes them
 in the save step, which writes, in this order: the gate and red main records, the
-repository ids, the carried holds, the alias moves, the landed merges with their releases, the
-landed releases, the landed watches, the changed queue rows, the links moved to their registered
-names, the blocker links and the plan's hashes. A pass that stops early (a pause, a full lead
-ceiling) still writes its carry and landings.
+repository ids and names, the carried holds, the alias moves, the landed merges with their
+releases, the landed releases, the landed watches, the changed queue rows, the links moved to
+their registered names, the blocker links and the plan's hashes. A pass that stops early (a pause,
+a full lead ceiling) still writes its carry and landings.
 What the pass logs:
 
 - an alias row it renames or deletes: `kept <alias> as it changed during the pass`. The row is left

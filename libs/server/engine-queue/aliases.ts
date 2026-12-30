@@ -74,12 +74,15 @@ export function canonPlan(plan: readonly Candidate[], canon: Canon): Candidate[]
 }
 
 /**
- * Every registered project with its stored repository id and what GitHub answers for its
+ * Every registered project with its stored repository id and name, and what GitHub answers for its
  * repository now, live projects first, then by name as the gate sweep orders them.
  */
 async function* registryReads(sql: postgres.ISql, github: GitHub) {
-  const rows = await sql<{ project: string; repoId: string | null; own: boolean }[]>`
-    SELECT r.project, q.repo_id::TEXT AS "repoId", q.project IS NOT NULL AS own
+  const rows = await sql<
+    { project: string; repoId: string | null; repoName: string | null; own: boolean }[]
+  >`
+    SELECT r.project, q.repo_id::TEXT AS "repoId", q.repo_name AS "repoName",
+        q.project IS NOT NULL AS own
       FROM (SELECT project FROM queue_projects UNION SELECT name FROM projects_added) r
       LEFT JOIN queue_projects q USING (project)
      ORDER BY COALESCE(q.shadow, TRUE), r.project`
@@ -97,6 +100,20 @@ export interface NameRead {
 }
 
 /**
+ * What GitHub says of a registered repository: its own read, else the read of another registered
+ * name that answers with its stored id. `null` when neither was read, or when the answer's id is
+ * not the stored one (another repository took the old name).
+ */
+function verifiedRead(
+  reads: readonly NameRead[],
+  { storedId, read: own }: NameRead,
+): RepoIdentity | null {
+  const read = own ??
+    reads.find((other) => storedId !== null && other.read?.id === storedId)?.read
+  return !read || (storedId !== null && storedId !== read.id) ? null : read
+}
+
+/**
  * Each renamed registered repository, lowercased, to its current name. One keeps its registered
  * name when neither it nor another name with its stored id could be read, when the answer's id is
  * not its stored one (another repository took the old name), or when the current name is registered
@@ -104,11 +121,10 @@ export interface NameRead {
  */
 export function currentNames(reads: readonly NameRead[]): Map<string, string> {
   const names = new Map<string, string>()
-  for (const { repo, storedId, read: own } of reads) {
-    // A failed read is answered by another registered name of the repository with the stored id.
-    const read = own ??
-      reads.find((other) => storedId !== null && other.read?.id === storedId)?.read
-    if (!read || (storedId !== null && storedId !== read.id)) continue
+  for (const entry of reads) {
+    const { repo } = entry
+    const read = verifiedRead(reads, entry)
+    if (!read) continue
     const to = read.name.toLowerCase()
     const taken = reads.some((other) =>
       other.repo.toLowerCase() === to && (other.storedId ?? other.read?.id) !== read.id
@@ -162,17 +178,19 @@ export async function readCurrentNames(
   return renamer(currentNames(reads))
 }
 
-/** A repository id that {@link saveRepoIds} stores on `project`'s `queue_projects` row. */
+/** A repository id and current name that {@link saveRepoIds} stores on `project`'s row. */
 export interface RepoId {
   project: string
   id: number
+  name: string
   own: boolean
 }
 
 /**
  * The pass's {@link Canon}. Reads every registered project's repository id and current name once
  * per instance (`github` caches it), live projects first, then by name as the gate sweep orders
- * them. Returns missing queue ids and verified aliases of queue projects for the save step.
+ * them. Returns for the save step each queue project whose id is missing or whose verified current
+ * name is not the stored one, and the verified former names of queue projects.
  * A failed read adds a line to `lines` and leaves any stored identity in effect;
  * `identified` then names the registered repositories, lower-case, whose id is known: a ref of any
  * other may be a registered project's under a name not aliased yet. It is `null` when no read failed.
@@ -183,24 +201,33 @@ export async function repoAliases(
   lines: string[],
 ): Promise<{ canon: Canon; ids: RepoId[]; identified: ReadonlySet<string> | null }> {
   const known: Known[] = []
-  const ids: RepoId[] = []
-  const queueIds = new Set<number>()
+  const reads: (NameRead & { project: string; storedName: string | null; own: boolean })[] = []
   let unread = false
-  for await (const [{ project, repoId, own }, result] of registryReads(tx, github)) {
+  for await (const [{ project, repoId, repoName, own }, result] of registryReads(tx, github)) {
     const repo = ownerRepo(project)
     if (result.status === `rejected`) {
       unread = true
       lines.push(`could not read the repository of ${repo}: ${result.reason.message}`)
     }
     const read = result.status === `fulfilled` ? result.value : null
-    const id = repoId === null ? read?.id ?? null : Number(repoId)
-    if (own && id !== null) queueIds.add(id)
-    if (repoId === null && read) {
-      // The gate sweep gives a registered current name its own PRs. Only add former names.
-      const former = repo.toLowerCase() !== read.name.toLowerCase()
-      if (own || (former && queueIds.has(read.id))) ids.push({ project, id: read.id, own })
+    const storedId = repoId === null ? null : Number(repoId)
+    reads.push({ repo, project, storedId, storedName: repoName, own, read })
+    known.push({ repo, id: storedId ?? read?.id ?? null, name: read?.name ?? null })
+  }
+  // A sibling's read can stand in for a failed one, so this needs every read.
+  const ids: RepoId[] = []
+  const queueIds = new Set<number>()
+  for (const entry of reads) {
+    const { repo, project, storedId, storedName, own } = entry
+    const id = storedId ?? entry.read?.id
+    if (own && id !== undefined) queueIds.add(id)
+    const read = verifiedRead(reads, entry)
+    if (!read || (storedId !== null && storedName === read.name)) continue
+    // The gate sweep gives a registered current name its own PRs. Only add former names.
+    const former = repo.toLowerCase() !== read.name.toLowerCase()
+    if (own || (former && queueIds.has(read.id))) {
+      ids.push({ project, id: read.id, name: read.name, own })
     }
-    known.push({ repo, id, name: read?.name ?? null })
   }
   const identified = unread
     ? new Set(known.filter(({ id }) => id !== null).map(({ repo }) => repo.toLowerCase()))
@@ -208,18 +235,21 @@ export async function repoAliases(
   return { canon: canonOf(aliasMap(known), known.map(({ repo }) => repo)), ids, identified }
 }
 
-/** Fill missing ids. Only a still-registered alias may create a new shadow row. */
+/**
+ * Fills missing ids and stores current names, never on a row that holds another id by now. Only a
+ * still-registered alias may create a new shadow row.
+ */
 export async function saveRepoIds(
   tx: postgres.TransactionSql,
   ids: readonly RepoId[],
 ): Promise<void> {
-  for (const { project, id, own } of ids) {
+  for (const { project, id, name, own } of ids) {
     if (own) {
-      await tx`UPDATE queue_projects SET repo_id = ${id}
-              WHERE project = ${project} AND repo_id IS NULL`
+      await tx`UPDATE queue_projects SET repo_id = ${id}, repo_name = ${name}
+              WHERE project = ${project} AND (repo_id IS NULL OR repo_id = ${id})`
     } else {
-      await tx`INSERT INTO queue_projects (project, repo_id, updated_at)
-        SELECT name, ${id}, now() FROM projects_added WHERE name = ${project} FOR KEY SHARE
+      await tx`INSERT INTO queue_projects (project, repo_id, repo_name, updated_at)
+        SELECT name, ${id}, ${name}, now() FROM projects_added WHERE name = ${project} FOR KEY SHARE
         ON CONFLICT (project) DO NOTHING`
     }
   }
