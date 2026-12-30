@@ -124,6 +124,7 @@ import {
   workstationCpuDeps,
 } from "../../libs/server/engine-settings/+lib.ts"
 import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
+import type postgres from "postgres"
 import {
   hostAccountFiles,
   hostEngineDeps,
@@ -349,10 +350,7 @@ export async function main(signal: AbortSignal): Promise<number> {
   const locks = createHostSql(processEnv)!
   // The CPU budget's own connection, so no pass waits for it and it waits for no pass.
   const cpuSql = createHostSql(processEnv, 1)!
-  const cpuStop = new AbortController()
-  let cpu: Promise<void> | undefined
-  const updates = new Map<string, Promise<void>>()
-  try {
+  return await runDispatcher(signal, { sql, locks, mergeLocks, cpuSql }, async (updates) => {
     const { run, github, graphqlReset } = tickCommands(processEnv)
     const scratch = {
       run,
@@ -466,12 +464,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       () => watchedRepos(sql, install().owner),
       (repos) => tick.github.defaultTips(repos),
     )
-    // Beside the passes and through a stop's drain, until `dispatch` has returned.
-    cpu = runWorkstationCpu(
-      workstationCpuDeps(cpuSql, cpuStop.signal, (line) => console.error(`dispatcher: ${line}`)),
-      cpuStop.signal,
-    )
-    await dispatch({
+    const deps: DispatcherDeps = {
       graphqlReset,
       // Merge steps share the maps the passes keep, so neither redoes the other's work.
       mains: {
@@ -519,7 +512,35 @@ export async function main(signal: AbortSignal): Promise<number> {
         )
       },
       ...loopDeps(processEnv, (argv, { signal }) => runCommand(argv, { signal }), signal),
-    }, signal)
+    }
+    return (stop) => dispatch(deps, stop)
+  })
+}
+
+/** Keep CPU control running through the dispatcher's drain, then close all four pools. */
+export async function runDispatcher(
+  signal: AbortSignal,
+  { sql, locks, mergeLocks, cpuSql }: {
+    sql: postgres.Sql
+    locks: postgres.Sql
+    mergeLocks: postgres.Sql
+    cpuSql: postgres.Sql
+  },
+  prepare: (
+    updates: Map<string, Promise<void>>,
+  ) => Promise<(signal: AbortSignal) => Promise<void>>,
+  runCpu = runWorkstationCpu,
+): Promise<number> {
+  const cpuStop = new AbortController()
+  let cpu: Promise<void> | undefined
+  const updates = new Map<string, Promise<void>>()
+  try {
+    const run = await prepare(updates)
+    cpu = runCpu(
+      workstationCpuDeps(cpuSql, cpuStop.signal, (line) => console.error(`dispatcher: ${line}`)),
+      cpuStop.signal,
+    )
+    await run(signal)
     console.error(`dispatcher: stopped`)
     return 0
   } finally {

@@ -2,6 +2,7 @@ import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { FakeTime } from "@std/testing/time"
+import type postgres from "postgres"
 import { fromFileUrl, relative } from "@std/path"
 import { LEAD_BRIEF_FILE, PLAN_BRIEF_FILE } from "../../libs/server/engine-queue/+lib.ts"
 import { PERMISSIONS } from "./engine-tick.ts"
@@ -16,12 +17,64 @@ import {
   BEAT_COMMAND,
   loopDeps,
   readLeadBrief,
+  runDispatcher,
   tickCommands,
   watchdogBeat,
 } from "./engine-dispatch.ts"
 import { KILL_AFTER_S, PUSH_MS } from "../../libs/server/engine-queue/scratch-tree.ts"
 
 const UNIT = `infra/systemd/issuemill-engine-dispatcher.service`
+
+for (const outcome of [`returns`, `throws`, `setup fails`]) {
+  Deno.test(`CPU control and pool shutdown when dispatch ${outcome}`, async () => {
+    using time = new FakeTime()
+    const stop = new AbortController()
+    const update = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    const events: string[] = []
+    const closed: string[] = []
+    const pool = (name: string) =>
+      ({
+        end() {
+          closed.push(name)
+          return Promise.resolve()
+        },
+      }) as postgres.Sql
+    const error = new Error(outcome)
+    const result = runDispatcher(
+      stop.signal,
+      { sql: pool(`sql`), locks: pool(`locks`), mergeLocks: pool(`merge`), cpuSql: pool(`cpu`) },
+      async (updates) => {
+        if (outcome === `setup fails`) throw error
+        return async (signal) => {
+          events.push(`dispatch`)
+          updates.set(`branch`, update.promise)
+          stop.abort()
+          expect(signal.aborted).toBe(true)
+          if (outcome === `throws`) throw error
+        }
+      },
+      (_, signal) => {
+        events.push(`start`)
+        signal.addEventListener(`abort`, () => events.push(`stop`))
+        return finish.promise
+      },
+    ).catch((cause) => cause)
+
+    if (outcome !== `setup fails`) {
+      await time.tickAsync(0)
+      expect(events).toEqual([`start`, `dispatch`])
+      update.resolve()
+      await time.tickAsync(0)
+      expect(events).toEqual([`start`, `dispatch`, `stop`])
+      expect(closed).toEqual([])
+    }
+    finish.resolve()
+    expect(await result).toBe(outcome === `returns` ? 0 : error)
+    if (outcome === `setup fails`) expect(events).toEqual([])
+    expect(closed.sort()).toEqual([`cpu`, `locks`, `merge`, `sql`])
+  })
+}
 
 /** The values of `key` in a unit file, in order. */
 function values(unit: string, key: string): string[] {
