@@ -545,14 +545,17 @@ Budget and retry behavior:
 - The first nonempty attempt reserves the project's UTC ISO week before reading sources. Each
   project gets at most one review attempt per UTC ISO week (default 300s deadline, `$1` cap,
   3 turns, no built-in tools).
-- Missing objects, failed searches, timeouts, runner errors, and invalid replies stay visible,
-  spend that week's single attempt, and leave findings pending for the next UTC ISO week. Repair
-  missing or oversized inputs before retrying.
+- Each attempt takes up to 20 pending findings from the front of the queue. It moves them
+  behind the other findings before reading sources. New arrivals join behind them.
+- Missing objects or lines, unreadable sources and oversized findings stay pending. The job
+  prints each skipped identity and reason to stderr and reviews what fits. If nothing fits,
+  the attempt fails. Failed searches, runner errors, timeouts and invalid replies also spend
+  the week and leave the batch pending.
 
-Evidence maps each identity to its saved commit, kind, row and list of source excerpts
-(left then right for duplicates, one reported line otherwise). Each attempt reads at most
-20 pending rows in insertion order, up to 1 MiB per blob, and sends at most 256 KiB of JSON.
-Oversized findings stay pending while smaller findings in the batch can proceed.
+Evidence maps each identity to its saved commit, kind, row and list of source excerpts.
+Duplicates include both reported ranges, left then right. Survivors include the reported
+line. Complexity findings include up to 40 lines starting at the reported line.
+Each blob is limited to 1 MiB and the whole batch to 256 KiB of JSON.
 Return a dictionary with each real identity exactly once, following this example.
 
 ```json

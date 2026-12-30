@@ -7,6 +7,8 @@ import subprocess
 import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -53,6 +55,12 @@ class Review(unittest.TestCase):
     def review(self, **options):
         state["review"](self.path, self.repo, self.search, self.run, **options)
 
+    def save_source(self, text):
+        (self.repo / "a.ts").write_text(text)
+        self.git("commit", "-qam", "update source")
+        self.manifest["commit"] = self.git("rev-parse", "HEAD")
+        self.manifest["corpus"]["a.ts"] = self.git("rev-parse", "HEAD:a.ts")
+
     def test_dry_and_zero_budget_never_open_or_change_ledger(self):
         for options in (dict(seconds=5, dry_run=True), dict(seconds=0)):
             self.review(**options)
@@ -87,7 +95,7 @@ class Review(unittest.TestCase):
         def respond(evidence, matches, seconds):
             self.assertEqual((matches, seconds), ("Existing issue 7", 17))
             self.assertEqual(evidence[pair], (self.head, "duplicates", PAIR, ["one\ntwo", "five\nsix"]))
-            self.assertEqual(evidence[complexity][-1], ["two"])
+            self.assertEqual(evidence[complexity][-1], ["two\nthree"])
             self.assertEqual(evidence[survivor][-1], ["two"])
             self.seed({"survivors": [dict(SITE, line=3)]})
             return {"dismissed": [pair], "groups": groups}
@@ -145,6 +153,104 @@ class Review(unittest.TestCase):
         self.assertEqual(list(self.run.call_args.args[0]), keys[20:])
         with ledger(self.path) as db:
             self.assertFalse(snapshot(db)[1])
+
+    def test_unavailable_findings_stay_visible_and_do_not_block_readable_work(self):
+        for mode, content, line in (
+                ("missing", None, 1), ("trailing", b"one\n", 2), ("empty", b"", 1),
+                ("invalid", b"\xff", 1), ("blob", b"x\n" + b"x" * 1048576, 1),
+                ("item", b"x" * 262144, 1)):
+            with self.subTest(mode=mode), patch("sys.stderr", new_callable=StringIO) as errors:
+                self.path = self.repo / (mode + ".db")
+                if content is not None:
+                    (self.repo / "bad.ts").write_bytes(content)
+                    self.git("add", "bad.ts")
+                self.save_source("one\n\n")
+                self.manifest["corpus"]["bad.ts"] = ("0" * 40 if content is None
+                                                     else self.git("rev-parse", "HEAD:bad.ts"))
+                bad, good = self.seed({"survivors": [dict(file="bad.ts", line=line), SITE]})
+                self.review(seconds=5)
+                self.assertIn(bad, errors.getvalue())
+                self.assertEqual(list(self.search.call_args.args[0]), [good])
+                self.assertEqual(self.run.call_args.args[0][good][-1], [""])
+                with ledger(self.path) as db:
+                    self.assertEqual(list(snapshot(db)[1]), [bad])
+
+    def test_full_unavailable_window_yields_and_retries_even_as_queue_grows(self):
+        self.save_source("row\n" * 61)
+        rows = [dict(SITE, line=n) for n in range(1, 62)]
+        keys = self.seed({"survivors": rows[:21]})
+        with patch.dict(state["review"].__globals__, {"datetime": Mock()}) as clock:
+            now = clock["datetime"].now.return_value
+            now.strftime.return_value = "2026-01"
+            with patch("subprocess.check_output", side_effect=OSError) as reads:
+                with self.assertRaises(OSError):
+                    self.review(seconds=5)
+                self.assertEqual(reads.call_count, 20)
+            self.review(seconds=5)
+            self.search.assert_not_called()
+            self.seed({"survivors": rows[21:41]})
+            now.strftime.return_value = "2026-02"
+            self.review(seconds=5)
+            self.assertEqual(list(self.run.call_args.args[0]), [keys[20], *keys[:19]])
+            self.seed({"survivors": rows[41:]})
+            now.strftime.return_value = "2026-03"
+            self.review(seconds=5)
+            self.assertEqual(next(iter(self.run.call_args.args[0])), keys[19])
+
+    def test_twenty_oversized_rows_leave_room_next_week(self):
+        rows = [dict(SITE, line=n, detail="x" * 262144) for n in range(4, 24)]
+        keys = self.seed({"survivors": [*rows, SITE]})
+        with patch("subprocess.check_output", wraps=subprocess.check_output) as reads:
+            with self.assertRaises(ValueError):
+                self.review(seconds=5)
+            reads.assert_not_called()
+        self.search.assert_not_called()
+        with patch.dict(state["review"].__globals__, {"datetime": Mock()}) as clock:
+            clock["datetime"].now.return_value.strftime.return_value = "2100-01"
+            self.review(seconds=5)
+        self.assertEqual(list(self.run.call_args.args[0]), keys[20:])
+        with ledger(self.path) as db:
+            self.assertEqual(set(snapshot(db)[1]), set(keys[:20]))
+
+    def test_complexity_shows_up_to_forty_saved_lines_including_branches(self):
+        body = "function f() {\n  if (x) return 1\n  else return 2\n}" + "\n//" * 36
+        self.save_source("before\n" + body + "\nafter\n")
+        key, = self.seed({"complexity": [dict(SITE, score=31)]})
+        self.review(seconds=5)
+        self.assertEqual(self.run.call_args.args[0][key][-1], [body])
+
+    def test_combined_json_limit_defers_second_individually_valid_excerpt(self):
+        self.save_source(("x" * 131072 + "\n") * 2)
+        first, second = self.seed({"survivors": [dict(SITE, line=1), SITE]})
+        self.review(seconds=5)
+        self.assertEqual(list(self.run.call_args.args[0]), [first])
+        with ledger(self.path) as db:
+            self.assertEqual(list(snapshot(db)[1]), [second])
+        with patch.dict(state["review"].__globals__, {"datetime": Mock()}) as clock:
+            clock["datetime"].now.return_value.strftime.return_value = "2100-01"
+            self.review(seconds=5)
+        self.assertEqual(list(self.run.call_args.args[0]), [second])
+
+    def test_new_year_in_same_utc_iso_week_spends_one_attempt(self):
+        self.seed({"survivors": [SITE]})
+        with patch.dict(state["review"].__globals__, {"datetime": Mock()}) as clock:
+            now = clock["datetime"].now
+            now.side_effect = [datetime(2026, 12, 31), datetime(2027, 1, 1)]
+            self.review(seconds=5)
+            self.seed({"survivors": [dict(SITE, line=1)]})
+            self.review(seconds=5)
+            self.assertEqual([call.args for call in now.call_args_list], [(timezone.utc,)] * 2)
+        self.run.assert_called_once()
+
+    def test_size_and_blob_reads_disable_lazy_fetch_and_replacements(self):
+        self.seed({"survivors": [SITE]})
+        with patch("subprocess.check_output", wraps=subprocess.check_output) as reads:
+            self.review(seconds=5)
+        commands = [call.args[0] for call in reads.call_args_list]
+        self.assertEqual([cmd[-2] for cmd in commands], ["-s", "blob"])
+        for cmd in commands:
+            self.assertIn("--no-lazy-fetch", cmd)
+            self.assertIn("--no-replace-objects", cmd)
 
     def test_invalid_seconds_do_not_spend_the_week(self):
         self.seed()
@@ -214,7 +320,9 @@ class Review(unittest.TestCase):
     def test_large_first_finding_does_not_block_a_smaller_one(self):
         oversized = dict(SITE, line=99, detail="x" * 262144)
         large, small = self.seed({"survivors": [oversized, dict(SITE, line=1)]})
-        self.review(seconds=5)
+        with patch("sys.stderr", new_callable=StringIO) as errors:
+            self.review(seconds=5)
+        self.assertIn(large, errors.getvalue())
         self.assertEqual(list(self.run.call_args.args[0]), [small])
         with ledger(self.path) as db:
             self.assertEqual(list(snapshot(db)[1]), [large])
