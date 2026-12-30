@@ -21,6 +21,7 @@ import {
   withTickLock,
 } from "@server/engine-queue/+lib.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { RunStatus } from "@server/engine-runs/+lib.ts"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { type FakeGh, fakeRepoId } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
@@ -70,6 +71,26 @@ async function shop(sql: postgres.Sql, open = 5): Promise<FakeGh> {
   }
   return fake
 }
+
+Deno.test(`#3267 a concurrent writer keeps a reopened row and cancels its start`, async () => {
+  await withSchema(async (sql) => {
+    const pass = deps(sql, await shop(sql, 1))
+    await leftRow(sql, ref(1), { status: QueueStatus.Done })
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status, issue)
+      VALUES (${uuidV7()}, 'r', 3, 'opus', 'medium', '/r', 60, 1, 1, ${NOW}, ${NOW},
+        ${RunStatus.Done}, ${ref(1)})`
+    pass.github.latestReopens = async () => {
+      await sql`UPDATE queue_items SET status = ${QueueStatus.Blocked}, reason = 'new block',
+          updated_at = ${new Date(+NOW + 1000)}`
+      return new Map([[ref(1), +NOW + 1000]])
+    }
+    const result = await tick(pass)
+    expect((await items(sql))[0].reason).toBe(`new block`)
+    expect(result?.decisions.some((d) => d.kind === DecisionKind.Start)).toBe(false)
+    expect(result?.room.started).toEqual([])
+  })
+})
 
 function close(fake: FakeGh, n: number) {
   fake.restIssues.set(ref(n), { number: n, state: `closed`, repository_url: `x` })

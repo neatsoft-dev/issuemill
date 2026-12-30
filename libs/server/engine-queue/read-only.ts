@@ -16,6 +16,7 @@ import { mergeRefused } from "./merge-green.ts"
  */
 export const GITHUB_READS = [
   `listIssues`,
+  `latestReopens`,
   `listMilestones`,
   `viewIssue`,
   `openBlockedBy`,

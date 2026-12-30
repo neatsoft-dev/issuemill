@@ -273,6 +273,10 @@ const RepositoryBatch = type({
   },
   "errors?": type({ path: [`string`, `...`, `unknown[]`] }).array(),
 })
+const Reopen = type({
+  state: `"OPEN" | "CLOSED"`,
+  timelineItems: { nodes: type([{ createdAt: `string.date.iso` }]).or(type([])) },
+})
 const BlockerRepo = type({ nameWithOwner: /^[\w.-]+\/[\w.-]+$/ })
 const BlockerList = type({
   repository: BlockerRepo,
@@ -1250,6 +1254,8 @@ export const WAITING_PULLS_LIMIT = 100
 export interface GitHub {
   /** The open issues the owner (`ENGINE_OWNER`) opened in a repository, at most {@link ISSUES_MAX}. */
   listIssues(repo: string): Promise<Issue[]>
+  /** Latest reopen in milliseconds for each still-open issue, null without one. */
+  latestReopens(refs: readonly string[]): Promise<Map<string, number | null | Error>>
   /** A repository's open milestones, at most 100. */
   listMilestones(repo: string): Promise<Milestone[]>
   /** One issue with its state, body and comments. */
@@ -1949,6 +1955,20 @@ export function ghCli(
           ISSUE_FIELDS,
         ],
         Issue.array(),
+      ),
+    latestReopens: (refs) =>
+      repositoryBatch<number | null>(
+        refs,
+        `issue`,
+        `state timelineItems(itemTypes: [REOPENED_EVENT], last: 1) {
+          nodes { ... on ReopenedEvent { createdAt } }
+        }`,
+        (raw) => {
+          const issue = Reopen(raw)
+          if (issue instanceof type.errors) return issue
+          const event = issue.timelineItems.nodes[0]
+          return issue.state === `OPEN` && event ? Date.parse(event.createdAt) : null
+        },
       ),
     listMilestones: (repo) =>
       gh([`api`, `repos/${repo}/milestones?state=open&per_page=100`], Milestone.array()),

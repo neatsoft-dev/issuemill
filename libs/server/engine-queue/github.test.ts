@@ -19,6 +19,34 @@ import { issue } from "./testing/sample.ts"
 
 const REF = `acme/shop#3`
 
+Deno.test(`#3267 the latest reopen counts only on a readable open issue`, async () => {
+  const createdAt = `2026-11-12T04:59:59Z`
+  const open = { state: `OPEN`, timelineItems: { nodes: [{ createdAt }] } }
+  const data = {
+    r0: { issue: open },
+    r1: { issue: { ...open, state: `CLOSED` } },
+    r2: { issue: { ...open, timelineItems: { nodes: [] } } },
+    r3: { issue: { ...open, timelineItems: { nodes: [{ createdAt: `bad` }] } } },
+    r4: { issue: null },
+    r5: { issue: open },
+  }
+  const github = ghCli((argv) => {
+    expect(argv[4]).toContain(`timelineItems(itemTypes: [REOPENED_EVENT], last: 1)`)
+    const stdout = JSON.stringify({ data, errors: [{ path: [`r5`, `issue`] }] })
+    return Promise.resolve({ success: false, code: 1, stdout, stderr: `` })
+  })
+  const refs = Object.keys(data).map((_, i) => `acme/shop#${i + 1}`)
+  const events = await github.latestReopens(refs)
+  expect([...events.values()]).toEqual([
+    Date.parse(createdAt),
+    null,
+    null,
+    expect.any(Error),
+    expect.any(Error),
+    expect.any(Error),
+  ])
+})
+
 function setup(): { fake: FakeGh; github: ReturnType<typeof ghCli> } {
   const fake = fakeGh()
   return { fake, github: ghCli(fake.exec) }

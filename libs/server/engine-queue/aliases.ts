@@ -199,7 +199,14 @@ export async function repoAliases(
   tx: postgres.ISql,
   github: GitHub,
   lines: string[],
-): Promise<{ canon: Canon; ids: RepoId[]; identified: ReadonlySet<string> | null }> {
+): Promise<
+  {
+    canon: Canon
+    ids: RepoId[]
+    identified: ReadonlySet<string> | null
+    aliases: Map<string, string>
+  }
+> {
   const known: Known[] = []
   const reads: (NameRead & { project: string; storedName: string | null; own: boolean })[] = []
   let unread = false
@@ -232,7 +239,8 @@ export async function repoAliases(
   const identified = unread
     ? new Set(known.filter(({ id }) => id !== null).map(({ repo }) => repo.toLowerCase()))
     : null
-  return { canon: canonOf(aliasMap(known), known.map(({ repo }) => repo)), ids, identified }
+  const aliases = aliasMap(known)
+  return { canon: canonOf(aliases, known.map(({ repo }) => repo)), ids, identified, aliases }
 }
 
 /**

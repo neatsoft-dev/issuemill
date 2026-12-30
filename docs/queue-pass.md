@@ -292,6 +292,10 @@ Any other database error still fails the whole pass, which starts nothing.
    milestone keeps its place but takes the source `milestone:<title>`. The plan moves past a
    milestone whose open issues are all settled: waiting or claimed in this queue, claimed in the
    old one or worked on by a running run, or `blocked` or `done` in the old queue.
+   A completed item returns to planning when GitHub still shows it open and its latest
+   reopen happened after the last lead ended. The pass checks up to 100 issues per query.
+   An edit, a comment or an unreadable history leaves the item done. When the plan picks it,
+   the item gets its current rank and title and loses the previous run's handoff and merge steps.
    New issues are queued,
    items the plan no longer holds are dropped (an item that continues an
    [unfinished pull request](queue-pulls.md#unfinished-pull-requests) stays,

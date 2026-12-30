@@ -47,6 +47,44 @@ export async function readItems(
   return rows.map(queueItem)
 }
 
+/**
+ * Settlement clears run_id on success. A merge or release instead keeps its parked lead.
+ * Take the latest lead across all names before checking its end, using runs_lead_by_issue.
+ */
+export async function completedLeads(sql: postgres.Sql, names: ReadonlyMap<string, string>) {
+  return await sql<{ issue: string; ended: Date }[]>`
+    SELECT issue, ended_at AS ended FROM (
+      SELECT DISTINCT ON (ref) ref AS issue, lead.*
+      FROM unnest(${[...names.keys()]}::text[], ${[...names.values()]}::text[]) AS names(alias, ref)
+      CROSS JOIN LATERAL (
+        SELECT id, status, started_at, ended_at FROM runs
+        WHERE mode = ${RunMode.Lead} AND lower(issue) = lower(alias)
+        ORDER BY started_at DESC, id DESC LIMIT 1
+      ) lead
+      ORDER BY ref, started_at DESC, id DESC
+    ) latest
+    WHERE ended_at IS NOT NULL AND (status = ${RunStatus.Done} OR
+      (status = ${RunStatus.Parked} AND EXISTS (
+        SELECT 1 FROM queue_items WHERE run_id = latest.id AND status = ${QueueStatus.Done}
+      )))`
+}
+
+/**
+ * A fresh assignment outlives the reopen pass. Its planned_at is later than the completed
+ * lead, including one parked for a merge or release. An unfinished park keeps its run_id.
+ */
+export async function supersededHandoffs(sql: postgres.Sql, names: ReadonlyMap<string, string>) {
+  return await sql<{ issue: string }[]>`
+    SELECT DISTINCT ref AS issue
+    FROM unnest(${[...names.keys()]}::text[], ${[...names.values()]}::text[]) AS names(alias, ref)
+    JOIN queue_items q ON q.issue = ref
+    WHERE EXISTS (
+      SELECT 1 FROM runs r WHERE r.mode = ${RunMode.Lead} AND lower(r.issue) = lower(alias)
+        AND r.status IN (${RunStatus.Done}, ${RunStatus.Parked})
+        AND r.ended_at < q.planned_at AND r.id IS DISTINCT FROM q.run_id
+    )`
+}
+
 /** A `queue_items` row, every column selected, as a {@link QueueItem}. */
 export function queueItem(row: postgres.Row): QueueItem {
   return {
@@ -136,9 +174,10 @@ export async function saveUnlessChanged(
   item: QueueItem,
   now: Date,
   clearHandoff = false,
+  reopened = false,
 ): Promise<boolean> {
   const claimed = item.status === QueueStatus.Claimed
-  const clear = !claimed && (item.status === QueueStatus.Dropped || clearHandoff)
+  const clear = !claimed && (item.status === QueueStatus.Dropped || clearHandoff || reopened)
   const keepRetry = item.status === QueueStatus.Queued && !clearHandoff
   const updated = await tx`
     UPDATE queue_items SET title = ${item.title}, source = ${item.source}, rank = ${item.rank},
@@ -149,7 +188,14 @@ export async function saveUnlessChanged(
         OR (${keepRetry}::boolean AND status = ${QueueStatus.Queued}::int2) THEN lease_until END,
       handoff = CASE WHEN ${clear}::boolean THEN NULL ELSE handoff END,
       watches = CASE WHEN ${clear}::boolean THEN NULL ELSE watches END, updated_at = ${now}
-    WHERE id = ${item.id} AND updated_at IN (${item.updatedAt ?? now}, ${now})`
+      ${
+    reopened
+      ? tx`, planned_at = ${now}, attempts = 0, run_id = NULL,
+        last_run_status = NULL, merges = NULL, releases = NULL`
+      : tx``
+  }
+    WHERE id = ${item.id} AND updated_at IN (${item.updatedAt ?? now}, ${now})
+      AND (NOT ${reopened}::boolean OR status = ${QueueStatus.Done})`
   if (updated.count > 0) return true
   if (item.updatedAt !== null) return false
   const inserted = await tx`

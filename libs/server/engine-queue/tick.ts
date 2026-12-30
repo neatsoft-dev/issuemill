@@ -31,6 +31,7 @@ import {
   BLOCKER_STATES_MAX,
   type BlockerStates,
   dropClosedWaiting,
+  newItem,
   queueBlockers,
   readStates,
   refreshBlockers,
@@ -134,7 +135,7 @@ import {
   WATCHING,
 } from "./queue.ts"
 import { liveMains, type RedMain, shadowStep, type StreakStep } from "./red-main.ts"
-import { ISSUE_REF, neededPipelines, repoOf, startDateHold } from "./refs.ts"
+import { ISSUE_REF, neededPipelines, repoOf, startDateHold, underRepo } from "./refs.ts"
 import { scheduledItems } from "./rank.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 import { resumable, staleClaims } from "./stale.ts"
@@ -143,6 +144,7 @@ import { ownInputs } from "./own-settings.ts"
 import { NO_FOCUS, NO_QUEUED_ITEM, noneStarted, stopReason } from "./stops.ts"
 import {
   checkRules,
+  completedLeads,
   expireClaims,
   insertDecisions,
   keptLine,
@@ -162,6 +164,7 @@ import {
   savePlan,
   saveRedStreaks,
   saveUnlessChanged,
+  supersededHandoffs,
   unrecordedRefusals,
   withTickLock,
 } from "./store.ts"
@@ -694,7 +697,8 @@ async function onePass(
       stop(NO_FOCUS)
     } else {
       // Renamed repositories first: every later step sees refs under their registered names.
-      const { canon, ids, identified } = await repoAliases(deps.sql, deps.github, lines)
+      const repositories = await repoAliases(deps.sql, deps.github, lines)
+      const { canon, ids, identified } = repositories
       repoIds = ids
       const merged = await mergeAliases(deps.sql, rows, canon)
       moves = merged.moves
@@ -729,8 +733,7 @@ async function onePass(
         wakes,
         now,
         releasing,
-        canon,
-        identified,
+        repositories,
         registered,
         decide,
         linkMoves.filter((move) => move.open).map((move) => move.newTo ?? move.to),
@@ -828,20 +831,24 @@ async function onePass(
         kept.add(item.issue)
         lines.push(keptLine(item.issue))
       }
-      // Before anything reads the pass's starts: the decisions and the slots.
+      for (const issue of rows.changed) {
+        const item = rows.items.get(issue)!
+        const reopened = built?.reopened.has(issue)
+        // A lead run that ends during the pass settles its row; losing that one write keeps the pass.
+        if (
+          !kept.has(issue) &&
+          !await saveUnlessChanged(tx, item, now, rows.handoffGone.has(issue), reopened)
+        ) {
+          kept.add(issue)
+          lines.push(keptLine(issue))
+        }
+        if (reopened && kept.has(issue)) refused.add(item)
+      }
+      // A refused reopen must not start with the previous assignment's instructions.
       const stays = new Set([...refused].map((item) => item.issue))
       remove(decisions, (each) => each.kind === DecisionKind.Start && stays.has(each.issue!))
       remove(started, (slot) => refused.has(slot as QueueItem))
       if (held) remove(held.letThrough, (issue) => stays.has(issue))
-      for (const issue of rows.changed) {
-        if (kept.has(issue)) continue
-        const item = rows.items.get(issue)!
-        // A lead run that ends during the pass settles its row; losing that one write keeps the pass.
-        if (!await saveUnlessChanged(tx, item, now, rows.handoffGone.has(issue))) {
-          kept.add(issue)
-          lines.push(keptLine(issue))
-        }
-      }
       if (built?.links) {
         const { waiting, states } = built.links
         const moved = await saveLinkMoves(tx, records.links, readableLinks(linkMoves, states))
@@ -954,8 +961,7 @@ async function buildQueue(
   wakes: Wakes,
   now: Date,
   releasing: readonly string[],
-  canon: Canon,
-  identified: ReadonlySet<string> | null,
+  { canon, identified, aliases }: Awaited<ReturnType<typeof repoAliases>>,
   registered: ReadonlySet<string>,
   decide: Decide,
   linkTargets: readonly string[],
@@ -992,7 +998,9 @@ async function buildQueue(
     }
   }
   // A lead's `in-progress` label outlives its run, so an item that names a run claims its issue.
-  const held = [...rows.items.values()].filter((item) => item.runId !== null)
+  const held = [...rows.items.values()].filter((item) =>
+    item.runId !== null && item.status !== QueueStatus.Done
+  )
     .map((item) => item.issue)
   // Set these rows aside through the walk. Neither a replan nor a wake may change them.
   const heldBack = new Map<string, QueueItem>()
@@ -1048,19 +1056,69 @@ async function buildQueue(
       canon,
     ),
   ]
+  // Only an explicit reopen after the last completed lead makes a done row unsettled.
+  const candidates = new Map<string, string>()
+  const former = Map.groupBy(aliases.keys(), (alias) => aliases.get(alias)!)
+  const addNames = (names: Map<string, string>, ref: string) => {
+    names.set(ref, ref)
+    const repo = repoOf(ref)
+    for (const alias of former.get(repo) ?? []) names.set(underRepo(ref, alias, repo), ref)
+  }
+  const busy = new Set(
+    [...inputs.taken, ...inputs.running.flatMap((r) => r.issue ?? [])].map(canon),
+  )
+  for (const { repo, issues } of [...focus, ...tooling]) {
+    for (const issue of issues) {
+      const ref = canon(`${repo}#${issue.number}`)
+      if (
+        rows.items.get(ref)?.status !== QueueStatus.Done || busy.has(ref) ||
+        !isCandidate(issue, stale.has(ref))
+      ) continue
+      addNames(candidates, ref)
+    }
+  }
+  const confirmed = new Set<string>()
+  const settled = settledIssues(rows.items.values(), inputs)
+  const leads = candidates.size ? await completedLeads(sql, candidates) : []
+  for (let i = 0; i < leads.length; i += BLOCKER_STATES_MAX) {
+    const batch = leads.slice(i, i + BLOCKER_STATES_MAX)
+    try {
+      const events = await github.latestReopens(batch.map((lead) => lead.issue))
+      for (const { issue, ended } of batch) {
+        const event = events.get(issue)
+        if (typeof event === `number` && event > ended.getTime()) {
+          confirmed.add(issue)
+          settled.delete(issue)
+        }
+      }
+    } catch (error) {
+      lines.push(`could not read reopen events: ${failureCategory(error)}`)
+    }
+  }
   const plans = projectPlans(
     focus,
     tooling,
-    settledIssues(rows.items.values(), inputs),
+    settled,
     inputs.orders,
     ours,
     inputs.repoAccounts,
   )
   const hashes = await planHashes(focus, tooling)
   const drained = drainedProjects(plans, rows.items, canon)
-  const why = replanReason(drained, await readPlan(sql), hashes, now)
+  const reopened = new Set<string>()
+  const why =
+    confirmed.size && plans.some((p) => p.plan.some(({ issue }) => confirmed.has(canon(issue))))
+      ? `issue reopened`
+      : replanReason(drained, await readPlan(sql), hashes, now)
   if (why) {
     const plan = canonPlan(plans.flatMap((p) => p.plan), canon)
+    for (const [index, { issue, title, source }] of plan.entries()) {
+      if (!confirmed.has(issue)) continue
+      const { id, updatedAt } = rows.items.get(issue)!
+      rows.items.set(issue, { ...newItem(issue, title, source, index + 1), id, updatedAt })
+      inputs.handoffs.delete(issue)
+      reopened.add(issue)
+    }
     // A watch read this pass, settled or not, still sits on its row until `landWatches` clears it.
     const settled = [...wakes.woken.values()].filter((wake) => wake.kind === WakeKind.Watch)
     replan(
@@ -1073,6 +1131,13 @@ async function buildQueue(
     )
     lines.push(`planned ${plan.length} item(s): ${why}`)
     lines.push(...await waitOnBlockers(rows, github, plan, inputs, canon))
+  }
+  const mirrored = new Map<string, string>()
+  for (const ref of inputs.handoffs.keys()) {
+    if (rows.items.has(ref)) addNames(mirrored, ref)
+  }
+  if (mirrored.size) {
+    for (const { issue } of await supersededHandoffs(sql, mirrored)) inputs.handoffs.delete(issue)
   }
   let { states } = refreshed
   const missed = new Set<string>()
@@ -1144,6 +1209,7 @@ async function buildQueue(
     heldBack,
     heldSkips,
     facts: released.facts,
+    reopened,
     hashes: why ? hashes : null,
   }
 }
