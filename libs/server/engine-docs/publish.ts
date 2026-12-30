@@ -7,6 +7,7 @@
  * @module
  */
 import { basename, dirname, join } from "@std/path"
+import { marked } from "marked"
 import { checkoutOf, install, ownerRepo } from "@server/engine-settings/+lib.ts"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import {
@@ -161,8 +162,56 @@ const entryFault = ({ status, modes: [before, after] }: RawChange): string | nul
 const PLAIN = [`-c`, `core.symlinks=false`, `-c`, `core.fileMode=false`]
 const RAW = [`diff`, `--raw`, `--no-abbrev`, `--no-renames`, `-z`]
 
-/** {@link DocsGit} over `ports`; `scan` answers whether a text holds no secret. */
-export function docsGit(ports: ScratchPorts, scan: SecretScan): DocsGit {
+const guide = (path: string) => path.startsWith(`docs/`) && path.endsWith(`.md`)
+
+/** Break only single spaces outside links, preserving the rendered Markdown and existing lines. */
+function wrapGuide(path: string, before: string, text: string, problems: string[]): string {
+  // Bound the extra Markdown parses. Larger guides still pass when they need no correction.
+  if (Math.max(before.length, text.length) > 128 * 1024) {
+    throw new StepStop(`not pushed: ${problems[0]}`)
+  }
+  const existing = new Set(before.split(`\n`))
+  const lines = text.split(`\n`)
+  for (const problem of problems) {
+    const index = Number.parseInt(problem.slice(path.length + 1)) - 1
+    let line = lines[index]
+    const stop = new StepStop(`not pushed: ${problem}`)
+    if (existing.has(line) || !/^[\p{L}\d\[`]/u.test(line) || /[|<>\\]|``|^\d+[.)]\s/.test(line)) {
+      throw stop
+    }
+    const parts = []
+    while (line.length > 100) {
+      let cut = -1
+      let depth = 0
+      let code = false
+      for (let i = 0; i <= 100; i++) {
+        if (line[i] === "`") code = !code
+        if (code) continue
+        if (`[(`.includes(line[i])) depth++
+        if (`])`.includes(line[i])) depth--
+        if (
+          depth === 0 && line[i] === ` ` && !/\s/.test(line[i - 1]) &&
+          /[\p{L}\[`]/u.test(line[i + 1])
+        ) cut = i
+      }
+      if (cut < 1) throw stop
+      parts.push(line.slice(0, cut))
+      line = line.slice(cut + 1)
+    }
+    lines[index] = [...parts, line].join(`\n`)
+  }
+  const wrapped = lines.join(`\n`)
+  const render = (md: string) => marked.parse(md, { async: false }).replaceAll(`\n`, ` `)
+  if (render(text) !== render(wrapped)) throw new StepStop(`not pushed: ${problems[0]}`)
+  return wrapped
+}
+
+/** {@link DocsGit} over `ports`; the host supplies its own trusted guide check. */
+export function docsGit(
+  ports: ScratchPorts,
+  scan: SecretScan,
+  guideProblems: (path: string, text: string) => string[],
+): DocsGit {
   const { files } = ports
   const refsOf = (id: string) => ({
     main: `refs/ringmaster-next/docs/${id}/main`,
@@ -249,6 +298,20 @@ export function docsGit(ports: ScratchPorts, scan: SecretScan): DocsGit {
   const textAt = (steps: Steps, tree: Tree, commit: string, path: string): Promise<string> =>
     steps.step(`reading a file`, tree.git(`show`, `${commit}:${path}`))
 
+  /** Recognize the hook in fetched main without running or importing target code. */
+  const checksGuides = async (steps: Steps, tree: Tree, main: string) => {
+    const hook = `.githooks/pre-push`
+    const script = `infra/scripts/early-guards.ts`
+    const paths = await steps.step(
+      `reading the guide check`,
+      tree.git(`ls-tree`, `--name-only`, main, `--`, hook, script),
+    )
+    if (!paths.includes(hook) || !paths.includes(script)) return false
+    const source = await textAt(steps, tree, main, script)
+    return (await textAt(steps, tree, main, hook)).includes(script) &&
+      source.includes(`...guideProblems(path,`) && source.includes(`wrap prose at 100 columns.`)
+  }
+
   /**
    * The documents that `main`'s instructions for agents name, so that agents follow them too: a
    * change to one is a change to how agents work, never this run's.
@@ -293,17 +356,30 @@ export function docsGit(ports: ScratchPorts, scan: SecretScan): DocsGit {
   }
 
   /** Throws unless everything between `main` and `HEAD` is documentation, and holds no secret. */
-  const checkAll = async (steps: Steps, tree: Tree, main: string, kept: Set<string>) => {
+  const checkAll = async (
+    steps: Steps,
+    tree: Tree,
+    main: string,
+    kept: Set<string>,
+    guarded: boolean,
+  ) => {
     const base = (await steps.step(`finding the base`, tree.git(`merge-base`, main, `HEAD`))).trim()
     const listing = await steps.step(`listing the changes`, tree.git(...RAW, base, `HEAD`))
     for (const entry of rawChanges(listing)) {
       const { path } = entry
-      const fault = entryFault(entry) ?? (kept.has(path) ? FOLLOWED : null) ?? docsOnlyFault({
+      const blocked = entryFault(entry) ?? (kept.has(path) ? FOLLOWED : null)
+      if (blocked) throw new StepStop(`not pushed: ${path} ${blocked}`)
+      const after = await textAt(steps, tree, `HEAD`, path)
+      const fault = docsOnlyFault({
         path,
         before: await textAt(steps, tree, base, path),
-        after: await textAt(steps, tree, `HEAD`, path),
+        after,
       })
       if (fault !== null) throw new StepStop(`not pushed: ${path} ${fault}`)
+      if (guarded && guide(path)) {
+        const [problem] = guideProblems(path, after)
+        if (problem) throw new StepStop(`not pushed: ${problem}`)
+      }
     }
     const patch = await steps.step(`reading the patch`, tree.git(`diff`, base, `HEAD`))
     if (!await scan(patch)) throw new StepStop(`not pushed: the secret scan refused the changes`)
@@ -322,7 +398,7 @@ export function docsGit(ports: ScratchPorts, scan: SecretScan): DocsGit {
     copyForReview: (id, repo, open) =>
       inTree(id, repo, open, null, async (steps, tree, main) => {
         const kept = await followed(steps, tree, main)
-        const patch = await checkAll(steps, tree, main, kept)
+        const patch = await checkAll(steps, tree, main, kept, await checksGuides(steps, tree, main))
         const dir = copyDir(id, repo)
         await exportTree(steps, tree, dir, { name: `changes.diff`, text: patch })
         return { dir, tree: await headOf(steps, tree) }
@@ -333,6 +409,7 @@ export function docsGit(ports: ScratchPorts, scan: SecretScan): DocsGit {
         const branch = open?.branch ?? `${DOCS_BRANCH}${id}`
         const kept = await followed(steps, tree, main)
         const { taken, leftOut } = await takeEdits(steps, tree, copyDir(id, repo), kept)
+        const guarded = await checksGuides(steps, tree, main)
         if (taken.length > 0) {
           // Formatting that fails is no stop: the repository's own pre-push check decides.
           await steps.attempt(
@@ -341,6 +418,17 @@ export function docsGit(ports: ScratchPorts, scan: SecretScan): DocsGit {
             FMT_MS + 10_000,
             tree.dir,
           ).catch(() => null)
+          if (guarded) {
+            for (const path of taken.filter(guide)) {
+              const file = join(tree.dir, path)
+              const text = await files.readText(file)
+              if (text === null) throw new StepStop(`could not read ${path}`)
+              const problems = guideProblems(path, text)
+              if (!problems.length) continue
+              const before = await textAt(steps, tree, `HEAD`, path)
+              await files.writeText(file, wrapGuide(path, before, text, problems))
+            }
+          }
           await steps.step(`staging the changes`, tree.git(`add`, `--`, ...taken))
         }
         const staged = await steps.step(
@@ -363,7 +451,7 @@ export function docsGit(ports: ScratchPorts, scan: SecretScan): DocsGit {
         if (open ? head === open.head : changed.length === 0) {
           return { head: null, branch, files: changed, leftOut }
         }
-        await checkAll(steps, tree, main, kept)
+        await checkAll(steps, tree, main, kept, guarded)
         await beforePush?.()
         // Read where the push runs, because git's settings may differ from folder to folder.
         await checkOrigin(repo, tree.dir)

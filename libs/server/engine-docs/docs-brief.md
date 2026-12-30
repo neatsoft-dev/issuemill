@@ -25,6 +25,10 @@ Plain sentences, one idea each, and the shortest that stays complete. Say what i
 what it was before or which pull request changed it. Keep the terms, the heading levels and the
 line width of the file. Keep every fact, link, warning and reason that is still true.
 
+If the pre-push hook checks guide prose at 100 columns, wrap edited prose in Markdown under
+`docs/` at 100 columns or fewer. Keep links intact. Leave tables, code blocks and standalone URLs
+as they are.
+
 # What you may change
 
 Only the prose of existing documents (Markdown files in the repository's root, in a `docs/` folder,
