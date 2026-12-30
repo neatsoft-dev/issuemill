@@ -161,6 +161,33 @@ Deno.test(`refills during a pass queue one fresh pass`, async () => {
 })
 
 describe(`The recheck of held Codex accounts`, () => {
+  it(`dates the plan read after candidate selection and before the reply`, async () => {
+    const run = setup([`codex-a`], async () => {
+      run.clock.at += 1000
+      return refilled
+    })
+    run.store.candidates = async () => {
+      run.clock.at += 1000
+      return [held(`codex-a`)]
+    }
+    const starts: Date[] = []
+    run.store.lift = async (_hold, _reading, startedAt) => {
+      starts.push(startedAt)
+      return true
+    }
+    await run.recheck()
+    expect(starts).toEqual([new Date(NOW.getTime() + 1000)])
+  })
+
+  it(`keeps the hold if the returned window expired during the read`, async () => {
+    const run = setup([`codex-a`], async () => {
+      run.clock.at = LATER.getTime()
+      return refilled
+    })
+    expect(await run.recheck()).toBe(false)
+    expect(run.lifted).toEqual([])
+  })
+
   it(`lifts a refilled account's hold and says so`, async () => {
     const run = setup([`codex-a`], () => Promise.resolve(refilled))
     await run.recheck()

@@ -115,7 +115,10 @@ Deno.test(`a weekly-only refill lowers usage at the same reset and clears the he
       weekly_resets_at: resetsAt,
     })
     expect(await sql`SELECT read_at, weekly_read_at FROM engine_usage`).toEqual([
-      { read_at: minutes(1), weekly_read_at: minutes(1) },
+      { read_at: NOW, weekly_read_at: NOW },
+    ])
+    expect(await sql`SELECT first_at, last_at, percent FROM engine_quota_history`).toEqual([
+      { first_at: NOW, last_at: NOW, percent: 50 },
     ])
     expect(after.lifted).toBe(true)
     expect(after.held).toBe(false)
@@ -142,6 +145,30 @@ for (
     }))
 }
 
+Deno.test(`a slow plan read preserves a newer alias observation and the hold (#3164)`, () =>
+  withSchema(async (sql) => {
+    await heldAtLimit(sql)
+    await sql`INSERT INTO engine_accounts (account, provider, quota_primary)
+      VALUES ('alias', ${Provider.Codex}, 'codex')`
+    const at = new Date(NOW.getTime() + 1000)
+    const after = await recheck(sql, () =>
+      sql.begin((tx) =>
+        recordQuota(tx, {
+          account: `alias`,
+          pool: QUOTA_POOL_ALL,
+          percent: 100,
+          resetsAt: UNTIL,
+          at,
+          source: QuotaSource.RunStream,
+          refill: false,
+        })
+      ))
+    expect(after).toEqual({ lifted: false, logged: [], held: true, usage: full })
+    expect(await sql`SELECT percent, last_at FROM engine_quota_history`).toEqual([
+      { percent: 100, last_at: at },
+    ])
+  }))
+
 Deno.test(`a refill tied with a newer quota observation leaves the hold and usage intact`, () =>
   withSchema(async (sql) => {
     await heldAtLimit(sql)
@@ -152,7 +179,7 @@ Deno.test(`a refill tied with a newer quota observation leaves the hold and usag
           pool: QUOTA_POOL_ALL,
           percent: 100,
           resetsAt: UNTIL,
-          at: minutes(1),
+          at: NOW,
           source: QuotaSource.RunStream,
           refill: false,
         })
@@ -187,7 +214,7 @@ Deno.test(`a refill with both windows stores both new limits`, () =>
       session: { percent: 7, resetsAt: minutes(200) },
       weekly: { percent: 2, resetsAt: NEW_RESET },
     }
-    expect(await store.lift(candidate, reading, NOW, NOW)).toBe(true)
+    expect(await store.lift(candidate, reading, NOW)).toBe(true)
     expect(await usage(sql)).toEqual([{
       session: 7,
       session_resets_at: minutes(200),

@@ -118,7 +118,7 @@ export interface UsageStore {
   /** When `account`'s stored reading was taken, by a run or here, or `null`. */
   readAt(account: string): Promise<Date | null>
   /** Stores `reading` as `account`'s (`saveUsage`, which keeps a window the reading lacks). */
-  save(account: string, reading: UsageReading, readAt: Date): Promise<void>
+  save(account: string, reading: UsageReading, readAt: Date, previous?: Date | null): Promise<void>
 }
 
 /** The {@link UsageStore} on `sql`. */
@@ -145,8 +145,8 @@ export function usageStore(sql: postgres.Sql): UsageStore {
         SELECT read_at FROM engine_usage WHERE account = ${account}`
       return row?.read_at ?? null
     },
-    save: async (account, reading, readAt) => {
-      await saveUsage(sql, account, reading, readAt, QuotaSource.Ping)
+    save: async (account, reading, readAt, previous) => {
+      await saveUsage(sql, account, reading, readAt, QuotaSource.Ping, undefined, previous)
     },
   }
 }
@@ -180,12 +180,12 @@ export function usageRefresher(deps: UsageRefresherDeps): () => Promise<void> {
     const last = attempts.get(account)
     if (last) {
       const wait = last.failures % (USAGE_RETRIES + 1) === 0 ? USAGE_READ_EVERY_MS : USAGE_RETRY_MS
-      if (recent(last.at, wait)) return false
+      if (recent(last.at, wait)) return
     }
     const readAt = await deps.store.readAt(account)
-    return !(readAt && recent(readAt, USAGE_READ_EVERY_MS))
+    if (!readAt || !recent(readAt, USAGE_READ_EVERY_MS)) return readAt
   }
-  const refresh = async (account: UsageAccount) => {
+  const refresh = async (account: UsageAccount, previous: Date | null) => {
     // Counted as failed until the save is done, so a throw anywhere below counts.
     const at = deps.now()
     attempts.set(account.account, {
@@ -195,18 +195,21 @@ export function usageRefresher(deps: UsageRefresherDeps): () => Promise<void> {
     try {
       const read = await readAccountUsage(deps.run, account)
       if (!read.success) throw new DiagnosticError(read.error)
-      await deps.store.save(account.account, read.output, deps.now())
+      await deps.store.save(account.account, read.output, at, previous)
       attempts.set(account.account, { at, failures: 0 })
     } catch (error) {
       throw new DiagnosticError(`${account.account}: ${failureCategory(error)}`)
     }
   }
   return async () => {
-    const accounts: UsageAccount[] = []
+    const accounts: { account: UsageAccount; previous: Date | null }[] = []
     for (const account of await deps.store.accounts()) {
-      if (await due(account)) accounts.push(account)
+      const previous = await due(account)
+      if (previous !== undefined) accounts.push({ account, previous })
     }
-    const results = await Promise.allSettled(accounts.map(refresh))
+    const results = await Promise.allSettled(
+      accounts.map(({ account, previous }) => refresh(account, previous)),
+    )
     const reasons = results.flatMap((result) =>
       result.status === `rejected` ? [(result.reason as Error).message] : []
     )

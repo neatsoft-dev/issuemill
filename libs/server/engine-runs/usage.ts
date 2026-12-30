@@ -22,6 +22,7 @@ export interface UsageReading {
 
 /**
  * Stores `reading`, taken at `at`, as `account`'s row, also over a row dated ahead of the clock.
+ * A ping can replace a future date only if it saw that date before making the request.
  * A window the reading leaves out keeps the stored one while that has not reset by `at`, and reads
  * 0 after; a window without a reset time keeps the stored reset time while it lies after `at`.
  * A confirmed refill can lower weekly usage at the same reset and clears an omitted session
@@ -46,9 +47,10 @@ export async function saveUsage(
   at: Date,
   source: QuotaSource,
   refillStartedAt?: Date,
+  previous?: Date | null,
 ): Promise<boolean> {
   const write = (tx: postgres.TransactionSql) =>
-    writeUsage(tx, account, reading, at, source, refillStartedAt)
+    writeUsage(tx, account, reading, at, source, refillStartedAt, previous)
   return await (`savepoint` in sql ? sql.savepoint(write) : sql.begin(write)) as boolean
 }
 
@@ -60,8 +62,14 @@ async function writeUsage(
   at: Date,
   source: QuotaSource,
   refillStartedAt?: Date,
+  previous?: Date | null,
 ): Promise<boolean> {
   const { session, weekly } = reading
+  const fresh = refillStartedAt
+    ? sql`u.read_at < ${refillStartedAt}`
+    : source === QuotaSource.Ping
+    ? sql`(u.read_at <= excluded.read_at OR u.read_at = ${previous ?? null})`
+    : sql`TRUE`
   const keepSession = refillStartedAt && !session
     ? sql`FALSE`
     : sql`u.session_resets_at > excluded.read_at`
@@ -86,7 +94,7 @@ async function writeUsage(
       weekly_read_at = COALESCE(excluded.weekly_read_at,
         CASE WHEN u.weekly_resets_at > excluded.read_at THEN u.weekly_read_at END),
       read_at = excluded.read_at
-    WHERE ${refillStartedAt ? sql`u.read_at < ${refillStartedAt}` : sql`TRUE`} AND NOT (
+    WHERE ${fresh} AND NOT (
       excluded.session_resets_at IS NOT NULL AND u.session_resets_at IS NOT NULL AND (
         u.session_resets_at > excluded.session_resets_at OR
         (u.session_resets_at = excluded.session_resets_at AND u.session > excluded.session))

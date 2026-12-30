@@ -622,6 +622,21 @@ Deno.test(`the offered accounts store, change and clear the quota mapping`, () =
     expect(await save()).toBe(false)
   }))
 
+Deno.test(`the usage ping cannot rewind an account without quota history (#3164)`, () =>
+  withSchema(async (sql) => {
+    const store = usageStore(sql)
+    await store.save(`gone`, weekly(10), minutes(1))
+    await store.save(`gone`, weekly(90), NOW)
+    expect(await sql`SELECT weekly, read_at, weekly_read_at FROM engine_usage`).toEqual([
+      { weekly: 10, read_at: minutes(1), weekly_read_at: minutes(1) },
+    ])
+    // A date already in the future before the request is clock skew, not a concurrent write.
+    await store.save(`gone`, weekly(20), NOW, minutes(1))
+    expect(await sql`SELECT weekly, read_at FROM engine_usage`).toEqual([
+      { weekly: 20, read_at: NOW },
+    ])
+  }))
+
 Deno.test(`the usage ping and the Codex plan read record their own source`, () =>
   withSchema(async (sql) => {
     await offer(sql, `claude`, null, Provider.Claude)
@@ -631,7 +646,7 @@ Deno.test(`the usage ping and the Codex plan read record their own source`, () =
       VALUES ('codex', ${RESET}, ${uuidV7()}, ${minutes(-60)})`
     const holds = holdStore(sql)
     const [held] = await holds.candidates(minutes(1))
-    expect(await holds.lift(held, weekly(2, LATER), NOW, NOW)).toBe(true)
+    expect(await holds.lift(held, weekly(2, LATER), NOW)).toBe(true)
     expect((await rows(sql)).map((r) => [r.subscription, r.source, r.refill])).toEqual([
       [`claude`, QuotaSource.Ping, false],
       [`codex`, QuotaSource.PlanRead, true],

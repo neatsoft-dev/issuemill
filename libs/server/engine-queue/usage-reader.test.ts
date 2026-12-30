@@ -100,6 +100,7 @@ function world({ accounts = [PERSONAL], rows = {}, run, failSave, failLive }: Wo
     rows: { ...rows },
     calls: [] as { account: string; argv: string[] }[],
     saves: 0,
+    previous: undefined as Date | null | undefined,
   }
   const refresh = usageRefresher({
     run: (account, argv, options) => {
@@ -109,8 +110,9 @@ function world({ accounts = [PERSONAL], rows = {}, run, failSave, failLive }: Wo
     store: {
       accounts: () => failLive ? Promise.reject(secret()) : Promise.resolve(state.accounts),
       readAt: (account) => Promise.resolve(state.rows[account]?.readAt ?? null),
-      save: (account, reading, readAt) => {
+      save: (account, reading, readAt, previous) => {
         if (failSave) return Promise.reject(secret())
+        state.previous = previous
         state.saves++
         state.rows[account] = { reading, readAt }
         return Promise.resolve()
@@ -306,7 +308,7 @@ Deno.test(`a second refresh under 6 minutes after a read makes no call`, async (
   expect(state.calls.length).toBe(1)
 })
 
-Deno.test(`a first read with no row stores the reading, dated after the read ends`, async () => {
+Deno.test(`a slow ping dates its reading at request start (#3164)`, async () => {
   const later = at(5_000)
   const { state, refresh } = world({
     run: () => {
@@ -315,7 +317,7 @@ Deno.test(`a first read with no row stores the reading, dated after the read end
     },
   })
   await refresh()
-  expect(state.rows).toEqual({ personal: { reading: WEEKLY, readAt: later } })
+  expect(state.rows).toEqual({ personal: { reading: WEEKLY, readAt: NOW } })
 })
 
 Deno.test(`exactly 6 minutes after the last attempt, a 6-minute-old row is read again`, async () => {
@@ -331,6 +333,7 @@ Deno.test(`a row dated in the future is read again and overwritten`, async () =>
   const { state, refresh } = world({ rows: { personal: { reading: WEEKLY, readAt: at(60_000) } } })
   await refresh()
   expect(state.calls.length).toBe(1)
+  expect(state.previous).toEqual(at(60_000))
   expect(state.rows.personal.readAt).toEqual(NOW)
 })
 

@@ -32,7 +32,7 @@ export interface HoldStore {
    */
   candidates(now: Date): Promise<HeldAccount[]>
   /** Stores the refill and removes the matching hold together, or returns false for stale data. */
-  lift(hold: HeldAccount, reading: UsageReading, startedAt: Date, readAt: Date): Promise<boolean>
+  lift(hold: HeldAccount, reading: UsageReading, startedAt: Date): Promise<boolean>
 }
 
 /** The {@link HoldStore} on `sql`. */
@@ -49,7 +49,7 @@ export function holdStore(sql: postgres.Sql): HoldStore {
       const paused = await readAccountPauses(sql, now)
       return rows.filter((row) => !paused.has(row.account))
     },
-    lift: (hold, reading, startedAt, readAt) =>
+    lift: (hold, reading, startedAt) =>
       sql.begin(async (tx) => {
         const [current] = await tx`
           SELECT account FROM engine_account_holds
@@ -58,7 +58,7 @@ export function holdStore(sql: postgres.Sql): HoldStore {
              AND failures_wait_ms IS NULL AND NOT sign_in
           FOR UPDATE`
         const saved = current &&
-          await saveUsage(tx, hold.account, reading, readAt, QuotaSource.PlanRead, startedAt)
+          await saveUsage(tx, hold.account, reading, startedAt, QuotaSource.PlanRead, startedAt)
         if (!saved) return false
         await tx`DELETE FROM engine_account_holds WHERE account = ${hold.account}`
         return true
@@ -97,11 +97,11 @@ export function holdRecheck(deps: HoldRecheckDeps): () => Promise<boolean> {
     if (!hold) return false
     attempts.set(hold.account, now)
     try {
+      const startedAt = deps.now()
       const read = await deps.read(hold.account)
       if (!read.success) throw new DiagnosticError(read.error)
-      const readAt = deps.now()
-      if (!holdRefilled(read.output.limits, hold.until, readAt)) return false
-      if (!await deps.store.lift(hold, read.output.reading, new Date(now), readAt)) return false
+      if (!holdRefilled(read.output.limits, hold.until, deps.now())) return false
+      if (!await deps.store.lift(hold, read.output.reading, startedAt)) return false
       deps.log(
         `dispatcher: ${hold.account}: Codex refilled its allowance; its hold until ` +
           `${hold.until.toISOString()} is lifted`,

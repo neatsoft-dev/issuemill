@@ -106,7 +106,7 @@ for (const refill of [`weekly-only`, `both windows`]) {
         session: refill === `weekly-only` ? null : { percent: 10, resetsAt: laterReset },
         weekly: { percent: 99, resetsAt: laterReset },
       }
-      expect(await holdStore(sql).lift(hold, reading, at(-9), at(-9))).toBe(true)
+      expect(await holdStore(sql).lift(hold, reading, at(-9))).toBe(true)
       await record(sql, files)
       expect(await holds(sql)).toEqual([])
     })
