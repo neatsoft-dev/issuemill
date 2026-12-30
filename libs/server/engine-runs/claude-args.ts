@@ -261,6 +261,7 @@ export function claudeArgs(
   if (run.resumeId) args.push(`--resume`, run.resumeId, `--fork-session`)
   if (run.mode === RunMode.Plan) {
     args.push(`--permission-mode`, `dontAsk`, `--permission-prompts`, `none`, `--tools`, ``)
+    args.push(`--setting-sources`, ``, `--strict-mcp-config`)
     args.push(`--disallowedTools`, ...READ_RUN_REFUSED)
   } else if (run.mode === RunMode.Read) {
     args.push(`--permission-mode`, `dontAsk`, `--permission-prompts`, `none`)

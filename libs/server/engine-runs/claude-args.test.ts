@@ -211,6 +211,9 @@ Deno.test(`a planning run gets no tool and asks for no permission, whatever its 
       `none`,
       `--tools`,
       ``,
+      `--setting-sources`,
+      ``,
+      `--strict-mcp-config`,
       `--disallowedTools`,
       ...READ_RUN_REFUSED,
     ])
