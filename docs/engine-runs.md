@@ -1040,8 +1040,8 @@ budget. Existing runs stay in their original slice. Each agent and its shells in
 
 The dispatcher is the one controller of the slice's CPU quota
 (`libs/server/engine-settings/workstation-cpu-controller.ts`). The saved settings hold three
-percentages of the host's online CPUs, Focus, Normal and Away, and a selection. Every five seconds
-it applies one of them, without restarting a run:
+percentages of the host's online CPUs, Focus, Normal and Away, and a selection. The controller waits
+five seconds between checks and applies one budget without restarting a run:
 
 - A selected Focus, Normal or Away applies whatever the desktops do.
 - Automatic applies Normal while any local graphical session is unlocked, and Away when all are
@@ -1052,6 +1052,10 @@ it applies one of them, without restarting a run:
 16 online CPUs at 62.55% make `CPUQuota=1000.80%`: fractions stay, rounded down to 0.01%, and never
 under 0.1%. The quota persists, and one removed or changed by hand comes back on the next step. It
 never changes `CPUWeight` or the quota period, and a failed read or set leaves the quota as it is.
+
+If a database call takes over five seconds, the dispatcher logs which call timed out. The controller
+keeps the quota in force and skips checks until that call settles, then reads fresh settings.
+Stopping the dispatcher interrupts the controller's wait.
 
 **Setup.** Nothing to install beyond the dispatcher. Until someone saves the settings, the
 controller sets nothing and the capacity stays as it is. An administrator can save one policy for
