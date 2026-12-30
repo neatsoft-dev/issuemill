@@ -433,7 +433,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       store: usageStore(sql),
       now: () => new Date(),
     })
-    const recheckHolds = holdRecheck({
+    const pollCodex = holdRecheck({
       read: (account) => readRateLimits(() => codexAppServer(processEnv)(account)),
       store: holdStore(sql),
       now: () => new Date(),
@@ -495,7 +495,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       },
       refreshUsage: recheckedPoll(
         usagePoll({ record: recordAccounts, refresh, log: console.error }),
-        recheckHolds,
+        pollCodex,
         console.error,
       ),
       pushes,

@@ -90,6 +90,20 @@ subscription and model pool. The `all` pool covers every model. Its sources are 
 an agent's files on the host, the Claude ping and the Codex plan read. These readings are saved
 with `engine_usage` in one transaction. Antigravity plan reads write only the two pool timelines.
 
+For live projects the dispatcher checks Codex's `all` pool with the free
+`account/rateLimits/read` request to `codex app-server`. It starts no turn and has no paid
+fallback. A weekly reading less than six minutes old and before reset skips the request.
+A session reading alone does not count. Future dates count as stale. An owner pause, a sign-in
+hold or a failure hold skips the account. A timeout (15 seconds), failure, missing week or week
+without a future reset adds nothing and follows the Claude retry schedule below. The dispatcher
+dates the reading at request start. A valid week alone keeps an unexpired session.
+
+Overlapping Codex polls share one pass. A due hold check and a due weekly read for the same
+Codex subscription share one reply or failure. Only an explicit quota mapping joins different
+account names. Separate reads run in sequence to avoid racing token refreshes. A refill must
+pass the [hold checks](#a-refusal-at-the-usage-limit) before it can clear a hold. An ordinary
+weekly reading never clears one.
+
 The Antigravity reader uses only `agy usage --json` and accepts a successful response with zero
 turns. It reports the percentage used in `gemini-weekly` and `3p-weekly` separately to the nearest
 hundredth of a percentage point, ignoring five-hour windows. History keeps that precision. A null
@@ -242,9 +256,10 @@ reset the hold waits for (spy4x/ringmaster#2461). On its poll, after the usage p
 dispatcher reads the plan limits of one held Codex account through the `account/rateLimits/read`
 request of `codex app-server`, which starts no thread and no turn and so costs no allowance. It
 reads only a usage-limit hold that ends more than an hour after it was set, of an account the owner
-has not paused: never a failure or a sign-in hold. Each account is read at most once in 10 minutes,
-and one account a poll. The hold is lifted only when the answer says ordinary use is allowed (a
-missing answer keeps the hold), its main limit has a weekly window that resets more than 2 minutes
+has not paused: never a failure or a sign-in hold. It checks one hold per poll and waits at
+least 10 minutes between hold checks for one account. The hold is lifted only when the answer
+says ordinary use is allowed (a missing answer keeps the hold), its main limit has a weekly
+window that resets more than 2 minutes
 after the hold's end, and nothing in it says otherwise: no window full, without a future reset or
 ending with the hold, and no limit or spend control reached (`holdRefilled` in
 `libs/domain/engine/limit-hold.ts`). A hold that waits for the five-hour window also ends when the
