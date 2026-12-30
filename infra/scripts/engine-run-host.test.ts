@@ -225,6 +225,35 @@ Deno.test(`#1782 usage launches the named account in / without inherited or setu
   })
 })
 
+Deno.test(`Antigravity usage rechecks the login, strips keys and forwards cancellation`, async () => {
+  await inTempDir(async (home) => {
+    await Deno.mkdir(join(home, `.config/agy-team`), { recursive: true })
+    const env = {
+      get: (name: string) => ({ HOME: home, PATH: `.:/bin`, GEMINI_API_KEY: `fake` })[name],
+    }
+    const signal = AbortSignal.timeout(10000)
+    const args = [`agy`, `usage`, `--json`]
+    const run = usageRun(env, (argv, options) => {
+      expect(argv).toEqual(args)
+      expect(options?.signal).toBe(signal)
+      expect(options?.clearEnv).toBe(true)
+      expect(options?.cwd).toBe(`/`)
+      expect(options?.env).toEqual({ HOME: home, PATH: `/bin` })
+      return runCommand([ENV_BIN], options)
+    })
+    const read = (agyPrimary: string) =>
+      run({ account: `team`, command: null, agyPrimary }, args, { signal })
+    expect((await read(`team`)).success).toBe(true)
+    await expect(read(`wrong`)).rejects.toThrow(`no sign-in`)
+    await Deno.mkdir(join(home, `.gemini/antigravity-cli`), { recursive: true })
+    await Deno.writeTextFile(
+      join(home, `.gemini/antigravity-cli/settings.json`),
+      `{"modelProvider":"gemini"}`,
+    )
+    await expect(read(`team`)).rejects.toThrow(`no sign-in`)
+  })
+})
+
 Deno.test(`a usage ping with an explicit API key runs claude with that key only`, async () => {
   await inTempDir(async (home) => {
     await Deno.mkdir(join(home, `.config/claude-team`), { recursive: true })

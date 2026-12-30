@@ -108,6 +108,12 @@ function world({ accounts = [PERSONAL], rows = {}, run, failSave, failLive }: Wo
       return run ? run(account, argv, options) : Promise.resolve(ran(PING_OUTPUT))
     },
     store: {
+      agyFresh: () => {
+        throw new Error(`unexpected Antigravity read`)
+      },
+      saveAgy: () => {
+        throw new Error(`unexpected Antigravity write`)
+      },
       accounts: () => failLive ? Promise.reject(secret()) : Promise.resolve(state.accounts),
       readAt: (account) => Promise.resolve(state.rows[account]?.readAt ?? null),
       save: (account, reading, readAt, previous) => {

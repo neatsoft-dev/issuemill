@@ -4,7 +4,7 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type GroupScope, Provider } from "@domain/engine"
-import { holdStore, usageStore } from "@server/engine-queue/+lib.ts"
+import { holdStore, usageRefresher, usageStore } from "@server/engine-queue/+lib.ts"
 import { insertRun, saveIngest } from "@server/engine-runs/+lib.ts"
 import { readAgyQuota } from "@server/engine-runs/agy-quota.ts"
 import {
@@ -56,6 +56,174 @@ async function aliases(sql: postgres.Sql) {
   await offer(sql, `agy`)
   await offer(sql, `agy-one`, `agy`)
   await offer(sql, `agy-two`, `agy`)
+}
+
+/** A live project for each name, including aliases in distinct groups. */
+async function live(sql: postgres.Sql, ...names: string[]) {
+  for (const name of names) {
+    await onAccount(sql, name, name)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES (${name}, FALSE, ${NOW})`
+  }
+}
+
+/** A zero-turn command whose reply, completion time and account changes the test controls. */
+function polling(sql: postgres.Sql) {
+  const state = {
+    now: NOW,
+    pools: [`gemini`, `3p`],
+    reset: null as string | null,
+    success: true,
+    calls: [] as string[],
+    during: async () => {},
+  }
+  const refresh = usageRefresher({
+    store: usageStore(sql),
+    now: () => state.now,
+    run: async ({ account }, argv) => {
+      state.calls.push(account)
+      expect(argv).toEqual([`agy`, `usage`, `--json`])
+      await state.during()
+      const buckets = state.pools.map((pool) => ({
+        id: `${pool}-weekly`,
+        window: `weekly`,
+        reset_time: state.reset,
+        remaining_fraction: pool === `gemini` ? 0.9568 : 1,
+      }))
+      const stdout = JSON.stringify({
+        status: `SUCCESS`,
+        num_turns: 0,
+        command: { name: `usage`, data: { groups: [{ buckets }] } },
+      })
+      return { success: state.success, code: state.success ? 0 : 1, stdout, stderr: `` }
+    },
+  })
+  return { state, refresh }
+}
+
+Deno.test(`Antigravity polls live aliases once per login and dates both pools at request start (#3199)`, () =>
+  withSchema(async (sql) => {
+    await aliases(sql)
+    await offer(sql, `other`)
+    await offer(sql, `codex`, null, Provider.Codex)
+    const { state, refresh } = polling(sql)
+    await refresh()
+    expect(state.calls).toEqual([])
+    const group = await otherGroup(sql)
+    await accountInGroup(sql, `agy-two`, group)
+    await live(sql, `agy`, `agy-one`, `agy-two`, `other`, `codex`)
+    await sql`INSERT INTO engine_account_pauses (account, reason, updated_by) VALUES ('agy', 'wait', 1)`
+    await sql`INSERT INTO engine_account_holds (account, until, run_id) VALUES ('agy-one', ${RESET}, ${uuidV7()})`
+    state.during = async () => {
+      await Promise.resolve()
+      state.now = minutes(1)
+    }
+    await Promise.all([refresh(), refresh()])
+    expect(state.calls.sort()).toEqual([`agy`, `other`])
+    expect((await rows(sql)).map((r) => [r.subscription, r.pool, r.percent, r.lastAt, r.source]))
+      .toEqual(
+        [`agy`, `other`].flatMap(
+          (name) => [[name, `3p`, 0, NOW, QuotaSource.PlanRead], [
+            name,
+            `gemini`,
+            4.32,
+            NOW,
+            QuotaSource.PlanRead,
+          ]],
+        ),
+      )
+    expect(await sql`SELECT account FROM engine_usage`).toEqual([])
+    expect(await sql`SELECT account FROM engine_account_pauses`).toEqual([{ account: `agy` }])
+    expect(await sql`SELECT account FROM engine_account_holds`).toEqual([{ account: `agy-one` }])
+    const visible = await readQuotaHistory(
+      sql,
+      { groups: new Set([group]), unassigned: false },
+      state.now,
+    )
+    expect(visible.map((t) => t.account)).toEqual([`agy-two`, `agy-two`])
+    const restarted = polling(sql)
+    restarted.state.now = minutes(5)
+    await restarted.refresh()
+    expect(restarted.state.calls).toEqual([])
+    await sql`UPDATE engine_quota_history SET resets_at = ${
+      minutes(5)
+    } WHERE subscription='agy' AND pool='3p'`
+    state.now = minutes(5)
+    await refresh()
+    expect(state.calls.length).toBe(3)
+    restarted.state.now = minutes(6)
+    await restarted.refresh()
+    expect(restarted.state.calls).toEqual([`other`])
+  }))
+
+Deno.test(`Antigravity retries missing pools and failed or empty commands without filling unknowns`, () =>
+  withSchema(async (sql) => {
+    await aliases(sql)
+    await live(sql, `agy-one`)
+    const { state, refresh } = polling(sql)
+    state.success = false
+    await expect(refresh()).rejects.toThrow()
+    await refresh()
+    expect(state.calls.length).toBe(1)
+    state.now = minutes(1)
+    state.success = true
+    state.pools = []
+    await expect(refresh()).rejects.toThrow()
+    expect(await rows(sql)).toEqual([])
+    state.now = minutes(2)
+    state.pools = [`3p`]
+    await expect(refresh()).rejects.toThrow()
+    expect((await rows(sql)).map((r) => r.pool)).toEqual([`3p`])
+    state.now = minutes(3)
+    state.pools.push(`gemini`)
+    await refresh()
+    expect(state.calls.length).toBe(4)
+    expect((await rows(sql)).map((r) => r.lastAt)).toEqual([minutes(3), minutes(3)])
+  }))
+
+Deno.test(`Antigravity backs off after a rejected reading and keeps the accepted pool (#3199)`, () =>
+  withSchema(async (sql) => {
+    await aliases(sql)
+    await live(sql, `agy-one`)
+    const { state, refresh } = polling(sql)
+    state.reset = `2099-01-01T00:00:00Z`
+    await record(sql, { pool: `gemini`, percent: 5, resetsAt: new Date(state.reset) })
+    state.now = minutes(6)
+    await expect(refresh()).rejects.toThrow()
+    expect((await rows(sql)).map((r) => [r.pool, r.lastAt])).toEqual([
+      [`3p`, minutes(6)],
+      [`gemini`, NOW],
+    ])
+    state.now = minutes(6.25)
+    await refresh()
+    expect(state.calls.length).toBe(1)
+    state.now = minutes(7)
+    await expect(refresh()).rejects.toThrow()
+    expect(state.calls.length).toBe(2)
+  }))
+
+Deno.test(`Antigravity rolls back both pools when the second insert fails`, () =>
+  withFreshSchema(async (sql) => {
+    await aliases(sql)
+    await live(sql, `agy-one`)
+    await sql`ALTER TABLE engine_quota_history ADD CONSTRAINT reject CHECK (pool <> '3p')`
+    await expect(polling(sql).refresh()).rejects.toThrow()
+    expect(await rows(sql)).toEqual([])
+  }))
+
+for (const change of [`removed`, `remapped`]) {
+  Deno.test(`Antigravity discards an in-flight reading for a ${change} alias`, () =>
+    withSchema(async (sql) => {
+      await aliases(sql)
+      await live(sql, `agy-one`)
+      const { state, refresh } = polling(sql)
+      state.during = async () => {
+        if (change === `removed`) await sql`DELETE FROM engine_accounts WHERE account='agy-one'`
+        else await offer(sql, `agy-one`, `other`)
+      }
+      await refresh()
+      expect(state.calls).toEqual([`agy-one`])
+      expect(await rows(sql)).toEqual([])
+    }))
 }
 
 interface Sample {

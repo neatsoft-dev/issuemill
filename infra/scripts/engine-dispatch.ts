@@ -100,8 +100,10 @@ import {
 } from "../../libs/server/engine-queue/+lib.ts"
 import { BRIEF_LESSON_KINDS, lessonKinds } from "../../libs/server/engine-lessons/lessons.ts"
 import { claudeCommand } from "../../libs/domain/engine/account.ts"
+import { agyAccounts } from "../../libs/server/engine-runs/agy.ts"
 import {
   activeRuns,
+  agyPath,
   type AppServer,
   BRIEF_MAX_BYTES,
   claudeAgent,
@@ -149,6 +151,19 @@ export const usageRun =
   (env: EnvReader, exec = runCommand): AccountExec => async (account, argv, { signal }) => {
     const home = env.get(`HOME`)
     if (!home) throw new DiagnosticError(`no sign-in: HOME is not set`)
+    if (account.agyPrimary !== undefined) {
+      const [primary] = await agyAccounts(hostAccountFiles, home, account.account)
+      if (primary !== account.agyPrimary) {
+        throw new DiagnosticError(`no sign-in: invalid Antigravity login`)
+      }
+      signal.throwIfAborted()
+      return await exec(argv, {
+        signal,
+        clearEnv: true,
+        cwd: `/`,
+        env: { ...keptEnv(env), PATH: agyPath(env.get(`PATH`) ?? ``) },
+      })
+    }
     const read = await claudeAgent.readSignIn(hostAccountFiles, home, account.account)
     if (read.signIn === null) {
       // A cause is `readClaudeSignIn`'s own words, never a sign-in file's or an error's text.

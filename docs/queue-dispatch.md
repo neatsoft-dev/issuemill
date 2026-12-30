@@ -86,18 +86,23 @@ release steps, and a PR that turns green after main passed waits for the next pa
 ### Quota history
 
 Seven days of weekly readings are kept in `engine_quota_history`, one timeline per provider,
-subscription and model pool. Each accepted weekly reading is offered to history in the same
-transaction as `engine_usage`: from a run's stream, an agent's files on the host, the Claude ping
-and the Codex plan read, each recorded as its `source`. The only pool read today is `all`, the
-window that covers every model.
+subscription and model pool. The `all` pool covers every model. Its sources are a run's stream,
+an agent's files on the host, the Claude ping and the Codex plan read. These readings are saved
+with `engine_usage` in one transaction. Antigravity plan reads write only the two pool timelines.
 
 The Antigravity reader uses only `agy usage --json` and accepts a successful response with zero
 turns. It reports the percentage used in `gemini-weekly` and `3p-weekly` separately to the nearest
 hundredth of a percentage point, ignoring five-hour windows. History keeps that precision. A null
 reset leaves the reset unknown. An invalid, expired or duplicate weekly bucket leaves that pool
-unknown. After 15 seconds the reader requests cancellation and discards late results. It has no
-poller or history writer yet. The dispatcher will be responsible for choosing the verified login,
-dating each observation and checking freshness before reuse.
+unknown. After 15 seconds the reader requests cancellation and discards late results.
+
+The dispatcher reads once per verified Antigravity login used by live projects. Outside the retry
+wait, it skips a read when both `gemini` and `3p` have observations less than six minutes old and
+neither has reached a known reset. It dates both at request start. If a pool is missing or its
+timeline rejects the reading, the dispatcher saves any accepted pool and follows the same retry
+schedule as a failed Claude ping, even while a pool is stale. A failed or empty reply adds nothing.
+The host rechecks the sign-in and subscription settings before launch. If the chosen account
+disappears or changes login during the read, the dispatcher discards the reply.
 
 - **Aliases.** `engine_accounts.quota_primary` names the login whose quota an account shares; only
   verified Antigravity aliases have one. They write and read one timeline and keep their own
