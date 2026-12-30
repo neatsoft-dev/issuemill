@@ -278,4 +278,16 @@ describe(`issueScope`, () => {
     expect([shown(`site#2`), shown(`site#9`)]).toEqual([`${CUT} (2)`, CUT])
     expect(cutRow(row(``), own).issue).toBeNull()
   })
+
+  it(`hides short-form references under an alias of another group's project`, () => {
+    const ownerOf = (name: string) => name.toLowerCase() === `issuemill` ? `site` : name
+    const aliased = issueScope(
+      { ids: [G1], ungrouped: false },
+      GROUPS,
+      [`shop`, `site`],
+      null,
+      ownerOf,
+    )
+    expect(aliased.cutText(`See issuemill#42 and shop#1`)).toBe(`See ${CUT} and shop#1`)
+  })
 })

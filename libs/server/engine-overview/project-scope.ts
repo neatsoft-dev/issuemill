@@ -121,7 +121,9 @@ export function issueScope(
       ? seesOne(resolved)
       : (known.get(name.toLowerCase()) ?? [name]).every(seesOne)
   }
-  const isKnown = (name?: string) => name !== undefined && known.has(name.toLowerCase())
+  const isKnown = (name?: string) =>
+    name !== undefined &&
+    (known.has(name.toLowerCase()) || known.has(ownerOf(name).toLowerCase()))
   const bare = (name?: string) => isKnown(name) ? name : name?.replace(/^[_.-]+|_{1,2}$/g, ``)
   const cutReferences = (text: string, files: boolean) =>
     text.replace(REFERENCE, (match, ...found) => {
