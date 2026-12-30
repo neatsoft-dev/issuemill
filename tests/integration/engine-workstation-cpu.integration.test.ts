@@ -146,13 +146,28 @@ Deno.test(`workstation CPU rejects invalid edits and expectations even on retrie
 })
 
 Deno.test(`workstation CPU concurrent first edits have one winner and retain the applied budget`, async () => {
-  await withSchema(async (sql) => {
+  await withSchema(async (sql, app) => {
     const other = { ...manual, selection: `away` } as const
-    const [a, b] = await Promise.all([
-      setWorkstationCpu(sql, manual, initial, actor),
-      setWorkstationCpu(sql, other, initial, actor),
-      recordWorkstationCpu(sql, 36.5),
-    ])
+    let settled: Promise<unknown> | undefined
+    const { writes } = await app.begin(async (tx) => {
+      // Allow both edits to read the empty table, but hold back every insert.
+      await tx`LOCK TABLE engine_workstation_cpu IN SHARE MODE`
+      const writes = [
+        setWorkstationCpu(sql, manual, initial, actor),
+        setWorkstationCpu(sql, other, initial, actor),
+        recordWorkstationCpu(sql, 36.5),
+      ] as const
+      settled = Promise.allSettled(writes)
+      const deadline = Date.now() + 15000
+      while (Date.now() < deadline) {
+        const waiting = await app`SELECT pid FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'`
+        if (waiting.length === writes.length) return { writes }
+        await tx`SELECT pg_sleep(0.05)`
+      }
+      throw new Error(`The CPU edits and budget write did not all reach a lock`)
+    }).finally(async () => await settled)
+    const [a, b] = await Promise.all(writes)
     const winner = a.outcome === `set` ? manual : other
     expect([a.outcome, b.outcome].sort()).toEqual([`changed`, `set`])
     expect(a.outcome === `set` ? b : a).toEqual({ outcome: `changed`, current: winner })
