@@ -2,7 +2,7 @@
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { OTHER, RunMode, WORKSPACE } from "@domain/engine"
-import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { checkoutOf, codeProject, isOwnRef, ownerRepo } from "@server/engine-settings/install.ts"
 import { refOfUrl, REVIEW_QUESTION, reviewFailure } from "@server/engine-waiting/classify.ts"
 import { recheckActions } from "./action-recheck.ts"
@@ -289,6 +289,10 @@ export async function recover(
       AND NOT EXISTS (SELECT 1 FROM asks WHERE (run_id = r.id OR issue = r.issue)
         AND closed_at IS NULL AND answered_at IS NULL)
       AND NOT EXISTS (SELECT 1 FROM runs n WHERE (n.started_at, n.id) > (r.started_at, r.id)
+        -- A released diagnosis registration is audit history, not later work on the issue.
+        AND NOT (n.name = 'diagnose ' || r.id AND n.status IN (${RunStatus.Stopped}, ${RunStatus.Failed})
+          AND n.result IS NULL AND n.events_offset = 0
+          AND NOT EXISTS (SELECT 1 FROM run_events WHERE run_id = n.id AND kind = ${RunEventKind.Start}))
         AND (n.issue = r.issue OR (n.issue IS NULL AND r.issue IS NULL AND n.name = r.name AND n.cwd = r.cwd)))
       AND (q.issue IS NULL OR (q.run_id = r.id AND q.status = ${QueueStatus.Blocked}
         AND q.attempts = ${MAX_ATTEMPTS} AND q.reason IN ('failed: no answer', 'timeout: no answer',

@@ -197,9 +197,14 @@ A one-time PR or job claim and a parked continuation carry the intended run's id
 reservation. If the start throws or the dispatcher stops, the next dispatcher pass or recovery
 sweep checks the pending ids. A launcher holds a Postgres session lock on its id until it
 returns, even past the five-minute room deadline. The check skips locked ids. After taking the
-lock it reads `runs` again, confirms a matching run even if it ended, and releases a reservation
-only if its run is absent. Older claims, permanent refusals and the sweep itself have no pending
-id and stay untouched.
+lock it releases a reservation with no run. Registration alone does not prove the worker started.
+The launcher records Start under the run's row lock before asking the host to start the unit.
+That event counts even if the host has since collected the unit. Without it, a bare registration
+or one already closed as failed or stopped can be retried if the unit is known to be dead.
+Recovery closes an open registration as stopped before releasing its claim, so a delayed launcher
+cannot proceed. A live unit confirms the claim. An unknown unit state leaves it pending for the
+next pass. Older claims, permanent refusals and the sweep itself have no pending id and stay
+untouched.
 
 The lead run starts outside the queue (`startUnqueued`, `starter.ts`), with the reason in its
 brief, but only where a queue start could: the tick hands merge on green what its pass left of the

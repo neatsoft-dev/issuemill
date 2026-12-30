@@ -430,7 +430,14 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
       return { success: false, error: `the run's files: ${(error as Error).message}` }
     }
     const note = input.startNote ?? input.brief.slice(0, 300)
-    await addEvent(deps.sql, run.id, RunEventKind.Start, note, deps.now())
+    // Recovery can retire a registration if this launcher lost its session during file setup.
+    const ready = await deps.sql.begin(async (tx) => {
+      const [row] = await tx`SELECT status FROM runs WHERE id = ${run.id} FOR UPDATE`
+      if (row.status !== RunStatus.Running) return false
+      await addEvent(tx, run.id, RunEventKind.Start, note, deps.now())
+      return true
+    })
+    if (!ready) return { success: false, error: `run closed before launch` }
     return await deps.runner.start({
       id: run.id,
       deadlineSec: run.deadlineSec,

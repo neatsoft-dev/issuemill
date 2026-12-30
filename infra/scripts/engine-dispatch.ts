@@ -276,7 +276,7 @@ function hostStarter(
     giveBack: (runId) => giveBackItem(sql, runId, new Date()),
     readParked: (id) => readParked(sql, id),
     claimParked: (parkedId, runId, now) => claimParked(sql, parkedId, runId, now),
-    ...launchClaims(sql, locks),
+    ...launchClaims(sql, locks, engine.runner),
     planBrief: async () =>
       new TextDecoder().decode(
         await hostFiles.readText(fromFileUrl(PLAN_BRIEF_FILE), BRIEF_MAX_BYTES),
