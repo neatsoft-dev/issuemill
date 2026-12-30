@@ -282,7 +282,7 @@ describe(`issueScope`, () => {
   it(`hides short-form references under an alias of another group's project`, () => {
     const ownerOf = (name: string) => name.toLowerCase() === `issuemill` ? `site` : name
     const aliased = issueScope(
-      { ids: [G1], ungrouped: false },
+      operator,
       GROUPS,
       [`shop`, `site`],
       null,
