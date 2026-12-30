@@ -57,11 +57,10 @@ export function noSlotIn(reason: string, project: string | null): NoSlot | null 
 export function ceilingFull(
   inputs: Pick<Inputs, `ceiling` | `running`>,
   started: readonly Slot[],
+  reason = ceilingReached,
 ): string | null {
   const leads = inputs.running.filter((run) => run.lead).length + started.length
-  return inputs.ceiling !== null && leads >= inputs.ceiling
-    ? ceilingReached(leads, inputs.ceiling)
-    : null
+  return inputs.ceiling !== null && leads >= inputs.ceiling ? reason(leads, inputs.ceiling) : null
 }
 
 /**

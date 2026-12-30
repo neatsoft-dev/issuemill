@@ -3749,6 +3749,7 @@ Deno.test(`#1806 a save of the diagnoses that fails half-way keeps the old ones`
 Deno.test(`recovery respects live owner holds, pending checks and both PR and issue labels`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
+    await signedIn(sql)
     const fake = gatePassedGh()
     const failed = {
       author: { login: `acme` },
@@ -3811,6 +3812,7 @@ Deno.test(`recovery respects live owner holds, pending checks and both PR and is
 Deno.test(`recovery rechecks owner requests, and repairs still run when that throws`, async () => {
   await withFreshSchema(async (sql) => {
     await liveShop(sql)
+    await signedIn(sql)
     const ask = uuidV7()
     await sql`INSERT INTO asks (id, project, source, kind, question, created_at)
       VALUES (${ask}, 'shop', 'ask:session', 'action', 'Send PR #44 to Sam.', ${NOW})`
@@ -3850,6 +3852,7 @@ Deno.test(`recovery rechecks owner requests, and repairs still run when that thr
 Deno.test(`recovery leaves a failed nightly docs run to its own job`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
+    await signedIn(sql)
     const [docs, other] = [uuidV7(), uuidV7()]
     await runRow(sql, docs, RunStatus.Failed)
     await runRow(sql, other, RunStatus.Failed)
@@ -4068,6 +4071,7 @@ async function sweepClaimPr(
     checkouts = null as CheckoutPorts | null,
   } = {},
 ) {
+  await signedIn(sql)
   const fake = gatePassedGh()
   fake.mergeViews.set(GATE_PR, {
     ...fake.mergeViews.get(GATE_PR) as object,
@@ -4444,6 +4448,7 @@ Deno.test(`#2470 recovery skips a local launch after its session loses the lock`
 Deno.test(`#2470 recovery retries an interrupted continuation only once`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
+    await signedIn(sql)
     const parked = uuidV7()
     const starts: string[] = []
     const { deps } = starter(sql, async (input) => {
@@ -4939,6 +4944,7 @@ Deno.test(`recovery holds a repair when the item's blockers cannot be read`, asy
 Deno.test(`recovery continues to an older job when the first launch throws`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
+    await signedIn(sql)
     const first = uuidV7()
     const next = uuidV7()
     await runRow(sql, first, RunStatus.Timeout)
@@ -4968,6 +4974,7 @@ Deno.test(`recovery continues to an older job when the first launch throws`, asy
 Deno.test(`recovery keeps a job's claim when its start throws, and releases it on a failure`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
+    await signedIn(sql)
     const threw = uuidV7()
     const failed = uuidV7()
     await runRow(sql, threw, RunStatus.Timeout)
@@ -6737,14 +6744,162 @@ Deno.test(`a continuation launches past a queued exclusive item of its project, 
   })
 })
 
-Deno.test(`a start is not re-checked against an account hold, a group limit or a stored merge at its launch`, async () => {
+Deno.test(`a stored merge alone does not prevent launch`, async () => {
   await withSchema(async (sql) => {
     await queuedShop(sql)
-    await sql`INSERT INTO engine_account_holds (account, until, run_id, sign_in)
-      VALUES ('personal', ${FUTURE}, ${uuidV7()}, FALSE)`
-    await sql`UPDATE group_daily_limits SET usd = 0`
     await sql`UPDATE queue_items SET merges = ${sql.json([RELEASE_ENTRY])}`
     expect(await launched(sql, DecisionKind.Start)).toBe(true)
+  })
+})
+
+Deno.test(`#1951 launch requires an active group and an assigned account even after planning`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    const group = await engineGroup(sql)
+    await sql`UPDATE groups SET deleted_at = ${NOW} WHERE id = ${group}`
+    expect(await launched(sql, DecisionKind.Start)).toBe(false)
+    await sql`UPDATE groups SET deleted_at = NULL WHERE id = ${group}`
+    expect(await launched(sql, DecisionKind.Start)).toBe(true)
+    await sql`DELETE FROM project_accounts WHERE project = 'shop'`
+    expect(await launched(sql, DecisionKind.Start)).toBe(false)
+  })
+})
+
+Deno.test(`#1951 launch checks the pause, queue status and duplicate issue before claiming`, async () => {
+  await withSchema(async (sql) => {
+    await queuedShop(sql)
+    await sql`INSERT INTO engine_pause (reason) VALUES ('wait')`
+    expect(await launched(sql, DecisionKind.Start)).toBe(false)
+    await sql`DELETE FROM engine_pause`
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Waiting}`
+    expect(await launched(sql, DecisionKind.Start)).toBe(false)
+    expect(await launched(sql, DecisionKind.Continue)).toBe(true)
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Queued}`
+    await sql`UPDATE project_lead_limits SET max_leads = 2`
+    await startedRow(sql, ISSUE, NOW)
+    expect(await launched(sql, DecisionKind.Start)).toBe(false)
+  })
+})
+
+for (const stage of [`after planning`, `after claim`]) {
+  for (const hold of [`account`, `group`, `unreadable`]) {
+    Deno.test(`#1951 ${hold} guard ${stage} refuses one launch without spending an attempt`, async () => {
+      await withFreshSchema(async (sql) => {
+        await liveShop(sql)
+        await freshUsage(sql, NOW)
+        const { deps } = starter(sql, () => Promise.resolve())
+        const runner = fakeRunner()
+        const engine = fakeEngineDeps(sql, { runner, now: () => NOW })
+        let changed = false
+        const change = async () => {
+          if (changed) return
+          changed = true
+          if (hold === `account`) {
+            await sql`INSERT INTO engine_account_holds (account, until, run_id)
+              VALUES ('personal', ${FUTURE}, ${uuidV7()})`
+          } else if (hold === `group`) await sql`UPDATE group_daily_limits SET usd = 0`
+          else await sql`ALTER TABLE group_daily_limits RENAME TO unavailable_limits`
+        }
+        deps.leadBrief = async () => {
+          if (stage === `after planning`) await change()
+          return `The brief.`
+        }
+        deps.start = async (input) => {
+          if (stage === `after claim`) await change()
+          return await start(engine, input)
+        }
+        await startingPass(tickDeps(sql, NOW), deps, () => {})
+        expect(changed).toBe(true)
+        expect((await claimOf(sql)).run_id !== null).toBe(stage === `after claim`)
+        expect(runner.started).toHaveLength(0)
+        expect(await sql`SELECT issue FROM runs`).toEqual([])
+        expect(await settledOf(sql)).toMatchObject({
+          status: QueueStatus.Queued,
+          attempts: 0,
+          lease_until: null,
+        })
+        if (hold === `unreadable`) {
+          await sql`ALTER TABLE unavailable_limits RENAME TO group_daily_limits`
+        }
+        await sql`DELETE FROM engine_account_holds`
+        await sql`UPDATE group_daily_limits SET usd = 1000`
+        await passAt(sql, NOW, deps)
+        await passAt(sql, NOW, deps)
+        expect(runner.started).toHaveLength(1)
+      })
+    })
+  }
+}
+
+Deno.test(`#1951 a newly held primary still starts on its eligible reserve`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await accountInGroup(sql, `reserve`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
+    const group = await engineGroup(sql)
+    const { deps } = starter(sql, () => Promise.resolve())
+    deps.leadBrief = async () => {
+      await sql`INSERT INTO engine_account_holds (account, until, run_id)
+        VALUES ('personal', ${FUTURE}, ${uuidV7()})`
+      return `The brief.`
+    }
+    deps.start = (input) => start(fakeEngineDeps(sql, { now: () => NOW }), input)
+    setInstall({
+      ...TEST_INSTALL,
+      groupPools: [{ group, accounts: [`personal`, `reserve`], claude: `reserve` }],
+    })
+    try {
+      await passAt(sql, NOW, deps)
+      expect(await sql`SELECT account FROM runs`).toEqual([{ account: `reserve` }])
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
+  })
+})
+
+Deno.test(`#1951 a primary held after placement waits for a retry on the reserve`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await accountInGroup(sql, `reserve`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
+    const group = await engineGroup(sql)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const runner = fakeRunner()
+    const selected: string[] = []
+    const engine = fakeEngineDeps(sql, {
+      runner,
+      now: () => NOW,
+      async signIn(_provider, account) {
+        selected.push(account)
+        if (account === `personal`) {
+          await sql`INSERT INTO engine_account_holds (account, until, run_id)
+            VALUES ('personal', ${FUTURE}, ${uuidV7()})`
+        }
+        return { signIn: `fake-token` }
+      },
+    })
+    deps.start = (input) => start(engine, input)
+    setInstall({
+      ...TEST_INSTALL,
+      groupPools: [{ group, accounts: [`personal`, `reserve`], claude: `reserve` }],
+    })
+    try {
+      await passAt(sql, NOW, deps)
+      expect(selected).toEqual([`personal`])
+      expect(runner.started).toHaveLength(0)
+      expect(await sql`SELECT account FROM runs`).toEqual([])
+      expect(await settledOf(sql)).toMatchObject({
+        status: QueueStatus.Queued,
+        attempts: 0,
+        lease_until: null,
+      })
+      await passAt(sql, NOW, deps)
+      await passAt(sql, NOW, deps)
+      expect(runner.started).toHaveLength(1)
+      expect(await sql`SELECT account FROM runs`).toEqual([{ account: `reserve` }])
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
   })
 })
 

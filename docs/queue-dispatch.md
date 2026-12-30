@@ -118,9 +118,13 @@ dating each observation and checking freshness before reuse.
 
 ### The start lock
 
-Tick and merge starts share one lock from the fresh check of the pause, ceiling, project limits and
-running runs through the launch, and the conditional queue claim lets only one starter take the
-item. A launch holds the lock for at most 5 minutes (`LAUNCH_DEADLINE_MS`): past it, one line
+Tick, recovery and merge starts share one lock. Before claiming a queue item and again under the
+run insertion lock, the dispatcher checks the pause, project stops, account and group holds, lead
+limits and running runs. An eligible reserve can take a held account's place. If a check fails or
+cannot be read, no worker starts. A claimed item returns to the queue with its attempt count intact.
+The conditional queue claim lets only one starter take the item.
+
+A launch holds the shared lock for at most 5 minutes (`LAUNCH_DEADLINE_MS`): past it, one line
 `starter: the launch of <issue> ran past 5 minutes, so the next start goes on` is logged and the
 next start goes on; the slow launch is not cancelled. A lead that ends while a pass runs gets one
 follow-up pass.

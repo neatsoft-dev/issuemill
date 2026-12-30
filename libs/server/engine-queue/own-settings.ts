@@ -207,18 +207,15 @@ export async function readOwnRuns(
 }
 
 /**
- * Each project's account (`accounts`) and, by account, why nothing on it starts at `now`
- * (`accountHolds`): `accountStop`'s reason, unless its group pool offers another account.
- * Only the pace comparison uses the account a write would run on.
+ * The settings that can refuse a start, read in the caller's transaction. A pool with a usable
+ * alternative releases its primary's quota hold. Only the tick needs the data for ranking.
  */
-export async function readOwnAccountHolds(
+export async function readStartInputs(
   tx: postgres.Sql | postgres.TransactionSql,
   now: Date,
-): Promise<{
-  accounts: Map<string, string>
-  accountHolds: Map<string, string>
-  paceAccounts: Map<string, string>
-}> {
+  projects: readonly string[],
+  live: ReadonlySet<string>,
+) {
   const accountRows = await tx<{ project: string; account: string }[]>`
     SELECT project, account FROM project_accounts`
   const offered = new Map(
@@ -243,6 +240,39 @@ export async function readOwnAccountHolds(
     if (hold !== null) accountHolds.set(account, hold)
     else if (pool) accountHolds.set(account, `no eligible account in its group pool`)
   }
+  const stops = new Map(projects.filter((p) => !accounts.has(p)).map((p) => [p, noAccount(p)]))
+  for (const [project, reason] of await readDeletedGroupStops(tx)) stops.set(project, reason)
+  // An explicit stop takes precedence over a missing account or deleted group.
+  const manual = await tx<{ project: string; reason: string }[]>`
+    SELECT project, reason FROM project_stops`
+  for (const { project, reason } of manual) stops.set(project, reason)
+  const inputs = {
+    paused: await readOwnPause(tx, now),
+    ceiling: await readOwnCeiling(tx) ?? null,
+    limits: new Map((await readOwnLimits(tx, live)).map((row) => [row.project, row.max_leads])),
+    stops,
+    accounts,
+    accountHolds,
+    groupHolds: await readGroupHolds(tx, now),
+  }
+  return { inputs, pools, offered }
+}
+
+/** The tick adds focus, ranking, newer plans and live projects' own history to the start settings. */
+export async function ownInputs(
+  tx: postgres.Sql | postgres.TransactionSql,
+  mirrored: Inputs,
+  now: Date,
+  live: ReadonlySet<string>,
+): Promise<Inputs> {
+  const projects = await readOwnProjects(tx)
+  const { inputs, pools, offered } = await readStartInputs(
+    tx,
+    now,
+    projects.map((p) => p.name),
+    live,
+  )
+  const { accounts, limits } = inputs
   const paceAccounts = new Map(accounts)
   for (const [project, account] of accounts) {
     const pool = pools.get(account)
@@ -252,31 +282,6 @@ export async function readOwnAccountHolds(
     if (target) paceAccounts.set(project, target.account)
     else paceAccounts.delete(project)
   }
-  return { accounts, accountHolds, paceAccounts }
-}
-
-/**
- * `mirrored` with the pause, lead limits, project stops (a deleted group's projects among them),
- * focus (in the priorities' order) replaced by the new engine's own, the projects' accounts, each held account's reason (`accountStop`) and each project held by its
- * group's daily limit or its group's deletion (`readGroupHolds`) added, read
- * in the tick's start reads along with the ceiling and CPU limit. A newer planning
- * input supersedes the imported one and replaces the order once a planning run's answer gave
- * one (`apply-plan.ts`). The ranking (`standings.ts`) reads the same priorities.
- * The `live` projects' ended runs are their own ones ({@link withOwnRuns}).
- */
-export async function ownInputs(
-  tx: postgres.Sql | postgres.TransactionSql,
-  mirrored: Inputs,
-  now: Date,
-  live: ReadonlySet<string>,
-): Promise<Inputs> {
-  const { accounts, accountHolds, paceAccounts } = await readOwnAccountHolds(tx, now)
-  const ceiling = await readOwnCeiling(tx)
-  const loadLimits = await readOwnLoadLimits(tx)
-  const limits = new Map((await readOwnLimits(tx, live)).map((row) => [row.project, row.max_leads]))
-  const stops = await tx<{ project: string; reason: string }[]>`
-    SELECT project, reason FROM project_stops`
-  const projects = await readOwnProjects(tx)
   const repoAccounts = new Map(
     projects.flatMap((p) => {
       const account = accountOf(accounts, p.name)
@@ -302,24 +307,11 @@ export async function ownInputs(
   return withOwnRuns(
     {
       ...mirrored,
+      ...inputs,
       orders,
       planInputs,
-      paused: await readOwnPause(tx, now),
-      ceiling: ceiling ?? null,
-      loadLimits,
-      limits,
-      // A project with no account belongs to no group: nothing of it starts (docs/engine-projects.md,
-      // "Groups"), so it is held like a stopped one, with that reason; so is one whose group is
-      // deleted. A hand stop comes last, so its own reason wins.
-      stops: new Map([
-        ...projects.filter((p) => !accounts.has(p.name)).map((p) => [p.name, noAccount(p.name)]),
-        ...await readDeletedGroupStops(tx),
-        ...stops.map((row) => [row.project, row.reason]),
-      ] as [string, string][]),
-      accounts,
+      loadLimits: await readOwnLoadLimits(tx),
       repoAccounts,
-      accountHolds,
-      groupHolds: await readGroupHolds(tx, now),
       focus,
       ranking: await readRanking(tx, priorities, now, paceAccounts),
     },

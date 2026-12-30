@@ -9,7 +9,6 @@
 import type postgres from "postgres"
 import { delay } from "@std/async"
 import { recover } from "./recovery.ts"
-import { readGroupHolds } from "@server/engine-settings/groups.ts"
 import type { Pusher } from "@server/engine-pushes/+lib.ts"
 import { WAITING_EVERY_MS } from "@server/engine-waiting/+lib.ts"
 import type { CiPipelines } from "./ci-flake.ts"
@@ -44,7 +43,14 @@ import {
 import type { ReleaseBumps } from "./release-bump.ts"
 import { recordPulls, storeMergeWaits, storePullSteps } from "./pull-steps.ts"
 import { projectOf } from "./refs.ts"
-import { ownInputs, readOwnCeiling, readOwnLimits, readOwnPause } from "./own-settings.ts"
+import {
+  ownInputs,
+  readOwnCeiling,
+  readOwnLimits,
+  readOwnPause,
+  readStartInputs,
+} from "./own-settings.ts"
+import { projectHold } from "./holds.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 import { hostStandstillDeps, standstill } from "./standstill.ts"
 import { guard, startDecided, type StarterDeps, startUnqueued } from "./starter.ts"
@@ -588,7 +594,7 @@ export const LAUNCH_DEADLINE_MS = 5 * 60_000
 /**
  * Serialize a fresh room check and its start. A failed start must not poison the next one, and a
  * launch that hangs holds the next only for {@link LAUNCH_DEADLINE_MS}. It reads again only what can
- * change in the moments since the tick: the pause, the stops, the row and the room. Check room
+ * change in the moments since the tick: the pause, holds, queue row and lead limits. Check room
  * again under the run insertion lock, after slow work and any claim on the queued item.
  */
 export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
@@ -599,21 +605,24 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
     const launch = async () => {
       const { project, issue } = candidate
       if (!project) return
-      const hasRoom = async (tx: postgres.TransactionSql, initial = false) => {
+      const hasRoom = async (tx: postgres.TransactionSql, selected: string | null) => {
         const now = starter.now()
         const live = await liveProjects(tx)
-        if (await readOwnPause(tx, now) || !live.has(project)) {
+        if (!live.has(project)) return false
+        const { inputs, pools } = await readStartInputs(tx, now, [project], live)
+        if (inputs.paused || projectHold(inputs, project)) return false
+        // After placement, a free reserve cannot stand in for the account already signed in.
+        const primary = inputs.accounts.get(project)
+        if (!primary) return false
+        const pool = pools.get(primary)
+        if (selected !== null && pool && !pool.available.some((a) => a.account === selected)) {
           return false
         }
-        if ((await tx`SELECT 1 FROM project_stops WHERE project = ${project}`).length) return false
         const items = await readItems(tx, now)
         const item = items.find((row) => row.issue === issue)
         const queued = candidate.kind === DecisionKind.Start
-        if (initial && queued && item?.status !== QueueStatus.Queued) return false
-        const ceiling = (await readOwnCeiling(tx)) ?? null
-        const limits = new Map(
-          (await readOwnLimits(tx, live)).map((row) => [row.project, row.max_leads]),
-        )
+        if (selected === null && queued && item?.status !== QueueStatus.Queued) return false
+        const { ceiling, limits } = inputs
         const running = (await readRunningRows(tx)).map(runningRunOf)
         if (issue && running.some((run) => run.issue?.toLowerCase() === issue.toLowerCase())) {
           return false
@@ -629,17 +638,22 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
         }
         return !noLeadRoom(slot, items, { ceiling, limits, running }, [], candidate.mergeRun)
       }
-      const free = await sql.begin(
-        `ISOLATION LEVEL REPEATABLE READ READ ONLY`,
-        (tx) => hasRoom(tx, true),
-      ).catch((error) => {
+      const unreadable = (error: unknown) => {
         starter.log(`starter: room unreadable: ${failureCategory(error)}`)
         return false
-      })
+      }
+      const free = await sql.begin(
+        `ISOLATION LEVEL REPEATABLE READ READ ONLY`,
+        (tx) => hasRoom(tx, null),
+      ).catch(unreadable)
       if (free) {
         return await start({
           ...starter,
-          start: (input) => starter.start({ ...input, hasRoom }),
+          start: (input) =>
+            starter.start({
+              ...input,
+              hasRoom: (tx, account) => hasRoom(tx, account).catch(unreadable),
+            }),
         })
       }
     }
@@ -886,10 +900,7 @@ async function mergePass(
     startLead: async (item, cause) =>
       await startRoom(deps.sql, starts)(
         { project: projectOf(item.issue), issue: item.issue },
-        async (guarded) => {
-          if ((await readGroupHolds(deps.sql, deps.now())).has(projectOf(item.issue))) return
-          return await startUnqueued(guarded, item, cause)
-        },
+        (guarded) => startUnqueued(guarded, item, cause),
       ) ??
         { line: `lead run not started: no longer room`, notStarted: true },
     mergeMain,
