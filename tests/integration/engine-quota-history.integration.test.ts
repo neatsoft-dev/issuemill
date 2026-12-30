@@ -130,9 +130,9 @@ const DECISIONS: [string, Sample | null, Sample, ReturnType<typeof row>[]][] = [
     [row(NOW, minutes(1), 40, null)],
   ],
   [
-    `a late equal reading does not move the freshness back`,
+    `a late equal reading cannot change the source or mark a refill`,
     {},
-    { at: minutes(-1) },
+    { at: minutes(-1), source: QuotaSource.HostFiles, refill: true },
     [row(NOW)],
   ],
   [
@@ -172,6 +172,30 @@ const DECISIONS: [string, Sample | null, Sample, ReturnType<typeof row>[]][] = [
     [row(NOW), row(minutes(1), minutes(1), 41)],
   ],
   [
+    `a refill at the current observation time cannot lower the percent`,
+    {},
+    { percent: 0, refill: true },
+    [row(NOW)],
+  ],
+  [
+    `a verified refill ignores a higher reading at the same instant`,
+    { percent: 0, refill: true },
+    { percent: 31 },
+    [row(NOW, NOW, 0, RESET, QuotaSource.Ping, true)],
+  ],
+  [
+    `a verified refill ignores a duplicate confirmation from another source`,
+    { percent: 0, refill: true },
+    { percent: 0, refill: true, source: QuotaSource.HostFiles },
+    [row(NOW, NOW, 0, RESET, QuotaSource.Ping, true)],
+  ],
+  [
+    `a verified refill ignores a newer reading missing its reset`,
+    { percent: 0, refill: true },
+    { percent: 31, resetsAt: null, at: minutes(1) },
+    [row(NOW, NOW, 0, RESET, QuotaSource.Ping, true)],
+  ],
+  [
     `a reading that loses the reset time adds a row`,
     {},
     { resetsAt: null, at: minutes(1) },
@@ -192,6 +216,24 @@ for (const [name, first, next, expected] of DECISIONS) {
       if (first) await record(sql, first)
       await record(sql, next)
       expect(await rows(sql)).toEqual(expected)
+    }))
+}
+
+for (const [percent, resetsAt] of [[31, RESET], [79, LATER]] as const) {
+  Deno.test(`a verified refill from ${percent}% to zero survives a late alias reading (#3120)`, () =>
+    withSchema(async (sql) => {
+      await aliases(sql)
+      await record(sql, { percent })
+      const refill = { percent: 0, resetsAt, at: minutes(2), refill: true }
+      await record(sql, refill)
+      await record(sql, { ...refill, account: `agy-one` })
+      await record(sql, { account: `agy-two`, percent, resetsAt, at: minutes(1) })
+      expect(await rows(sql)).toEqual([
+        row(NOW, NOW, percent),
+        row(minutes(2), minutes(2), 0, resetsAt, QuotaSource.Ping, true),
+      ])
+      await record(sql, { percent: 3, resetsAt, at: minutes(3) })
+      expect((await rows(sql)).at(-1)).toEqual(row(minutes(3), minutes(3), 3, resetsAt))
     }))
 }
 
@@ -462,6 +504,25 @@ Deno.test(`an alias writing while another is uncommitted waits and extends its r
     release.resolve()
     await Promise.all([first, second])
     expect(await rows(sql)).toEqual([row(NOW, minutes(1))])
+  }))
+
+Deno.test(`a concurrent stale alias waits for the refill before checking freshness`, () =>
+  withSchema(async (sql) => {
+    await aliases(sql)
+    await record(sql, { percent: 31 })
+    let stale!: Promise<unknown>
+    await sql.begin(async (tx) => {
+      await saveUsage(tx, `agy-one`, weekly(0), minutes(2), QuotaSource.Ping, minutes(1))
+      let done = false
+      stale = record(sql, { account: `agy-two`, percent: 31, at: minutes(1) })
+        .finally(() => done = true)
+      await lockWaiter(sql, () => done)
+    })
+    await stale
+    expect(await rows(sql)).toEqual([
+      row(NOW, NOW, 31),
+      row(minutes(2), minutes(2), 0, RESET, QuotaSource.Ping, true),
+    ])
   }))
 
 Deno.test(`concurrent writes from several aliases neither deadlock nor lose or double a row`, () =>

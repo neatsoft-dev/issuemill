@@ -63,7 +63,7 @@ export interface QuotaTimeline {
 /**
  * Adds `reading` to the timeline of its account's subscription, in the caller's transaction. An
  * account that is not on offer has no verified identity, so nothing is written. An equal reading
- * within {@link QUOTA_GAP_MS} extends the latest row. A reading of an older window, or a lower
+ * within {@link QUOTA_GAP_MS} extends the latest row. An older observation or window, or a lower
  * percent of the same window without a refill, is a late one and adds nothing. Writers of one
  * timeline queue on a lock, taken after any row the caller already holds.
  */
@@ -80,9 +80,9 @@ export async function recordQuota(
   const timeline = `${provider}:${subscription}:${pool}`
   await tx`SELECT pg_advisory_xact_lock(${QUOTA_LOCK}, hashtext(${timeline}))`
   const [latest] = await tx<
-    { firstAt: Date; lastAt: Date; percent: number; resetsAt: Date | null }[]
+    Pick<QuotaObservation, "firstAt" | "lastAt" | "percent" | "resetsAt" | "refill">[]
   >`
-    SELECT first_at AS "firstAt", last_at AS "lastAt", percent, resets_at AS "resetsAt"
+    SELECT first_at AS "firstAt", last_at AS "lastAt", percent, resets_at AS "resetsAt", refill
       FROM engine_quota_history
      WHERE provider = ${provider} AND subscription = ${subscription} AND pool = ${pool}
      ORDER BY first_at DESC LIMIT 1`
@@ -90,11 +90,14 @@ export async function recordQuota(
   if (latest) {
     const reset = resetsAt?.getTime()
     const latestReset = latest.resetsAt?.getTime()
+    const elapsed = at.getTime() - latest.lastAt.getTime()
+    if (elapsed < 0 || (elapsed === 0 && (latest.refill || refill))) return
+    if (latest.refill && latestReset !== undefined && reset === undefined) return
     const equal = latest.percent === percent && latestReset === reset
-    if (equal && at.getTime() - latest.lastAt.getTime() <= QUOTA_GAP_MS) {
+    if (equal && elapsed <= QUOTA_GAP_MS) {
       await tx`
         UPDATE engine_quota_history
-           SET last_at = GREATEST(last_at, ${at}), refill = refill OR ${refill}, source = ${source}
+           SET last_at = ${at}, refill = refill OR ${refill}, source = ${source}
          WHERE provider = ${provider} AND subscription = ${subscription} AND pool = ${pool}
            AND first_at = ${latest.firstAt}`
       return
@@ -103,8 +106,8 @@ export async function recordQuota(
       if (reset < latestReset) return
       if (reset === latestReset && percent < latest.percent && !refill) return
     }
-    // Rows of a timeline never overlap, so a late write is dated after the latest one.
-    firstAt = new Date(Math.max(at.getTime(), latest.lastAt.getTime() + 1))
+    // Keep distinct ordinary readings in the same millisecond in write order.
+    if (elapsed === 0) firstAt = new Date(at.getTime() + 1)
   }
   await tx`
     INSERT INTO engine_quota_history

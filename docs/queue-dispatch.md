@@ -86,7 +86,7 @@ release steps, and a PR that turns green after main passed waits for the next pa
 ### Quota history
 
 Seven days of weekly readings are kept in `engine_quota_history`, one timeline per provider,
-subscription and model pool. Every accepted reading with a weekly window adds to it in the same
+subscription and model pool. Each accepted weekly reading is offered to history in the same
 transaction as `engine_usage`: from a run's stream, an agent's files on the host, the Claude ping
 and the Codex plan read, each recorded as its `source`. The only pool read today is `all`, the
 window that covers every model.
@@ -97,8 +97,11 @@ window that covers every model.
   timeline stays until it expires. An account that is not offered records nothing.
 - **Rows and gaps.** A row is one stretch of equal readings: `first_at` when first seen, `last_at`
   its freshness. Equal readings more than 15 minutes apart start a new row, so the gap stays
-  visible. A confirmed refill that lowers the percent is a new row marked `refill`. A late reading
-  of an older window, or a lower percent without a refill, adds nothing.
+  visible. A confirmed refill that lowers the percent is a new row marked `refill`.
+- **Ordering.** History ignores observations older than `last_at`, earlier resets and unconfirmed
+  drops within a known window. A refill must be newer than the latest observation. A marked row
+  ignores replays at the same instant and readings that omit its known reset. Distinct ordinary
+  readings in the same millisecond keep their write order.
 - **Scope.** A read returns only offered accounts of the caller's groups, under their own names,
   never the subscription's. Accounts of no group, or of a deleted one, need an administrator's
   scope. No screen or API reads it yet.
