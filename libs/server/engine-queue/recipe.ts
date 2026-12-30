@@ -21,13 +21,15 @@ export const RECIPE_MAX = TEXT_MAX
 const Argv = type(`string > 0`).array().atLeastLength(1)
 
 /**
- * A release recipe. `bump` writes `{version}` into the packages; `checks` run on the merged bump
+ * A release recipe. `bump` writes `{version}` into the packages. Optional `readiness` reports
+ * `ready` or `pending` for `{commit}` before `checks` run on the merged bump
  * before the tag (`{privateNames}` names the owner's private-names file); `tag` names the tag and
  * contains `{version}`; `jsr` lists every package the tag build publishes. Unknown keys are refused.
  */
 const RecipeType = type({
   "+": `reject`,
   bump: Argv,
+  "readiness?": Argv,
   checks: Argv.array(),
   tag: /^(?:[A-Za-z0-9][\w./-]*)?\{version\}[\w./-]*$/,
   jsr: type(/^@[a-z0-9][a-z0-9-]{0,39}\/[a-z0-9][a-z0-9-]{0,63}$/).array().atLeastLength(1),

@@ -71,6 +71,8 @@ const RECIPE = {
   jsr: [`@spy4x/preact-ui`],
 }
 
+const GATED = { ...RECIPE, readiness: [`ci`, `--sha={commit}`] }
+
 /** The rule of a project with no required check whose merging on green is on. */
 const MERGING: CheckRule = { ...NO_RULE, merging: true }
 
@@ -769,6 +771,67 @@ Deno.test(`a tag on origin is read from its exact line, peeled when annotated`, 
   expect(remoteTag(``, `v1.4.3`)).toBeNull()
 })
 
+Deno.test(`pending readiness resumes checks at the saved merge on a later pass`, () =>
+  withRig(async (r) => {
+    const probe = `timeout --kill-after=5s 30s ci --sha=${r.squash}`
+    r.state.check = () => Promise.resolve(ok(` pending\n`))
+    await r.tag({ recipe: GATED, attempts: 1, since: NOW })
+    expect(r.checks()).toEqual([probe])
+    expect(r.state.saved).toEqual({ error: `release readiness pending`, attempts: `1` })
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+
+    await git(r.main, `commit`, `--allow-empty`, `-m`, `later change`)
+    await git(r.main, `push`, `origin`, `main`)
+    r.state.check = () => Promise.resolve(ok(`ready\n`))
+    await r.tag({ recipe: GATED, attempts: 1, since: NOW, error: r.state.saved.error })
+    expect(r.checks().slice(0, 3)).toEqual([
+      probe,
+      probe,
+      `timeout --kill-after=5s 600s deno task check`,
+    ])
+    expect(r.state.log).toContain(`save attempts 2`)
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBe(r.squash)
+  }))
+
+Deno.test(`readiness skips a stopped project and restarts the wait clock on resume`, () =>
+  withRig(async (r) => {
+    r.state.stopped = `paused`
+    await r.tag({ recipe: GATED, since: before(PENDING_MS) })
+    expect(r.checks()).toEqual([])
+    expect(r.state.saved).toEqual({})
+    r.state.stopped = null
+    r.state.check = () => Promise.resolve(ok(`pending`))
+    await r.tag({ recipe: GATED })
+    expect(r.state.saved).toEqual({ clock: ``, error: `release readiness pending`, attempts: `0` })
+  }))
+
+Deno.test(`expired readiness fails even when CI is ready`, () =>
+  withRig(async (r) => {
+    r.state.check = () => Promise.resolve(ok(`ready`))
+    await r.tag({ recipe: GATED, since: before(PENDING_MS) })
+    expect(r.state.saved.failed).toContain(`after 2 hours`)
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+  }))
+
+for (
+  const [kind, result] of Object.entries({
+    malformed: ok(`ready\npending`),
+    failure: ok(`failed`),
+    nonzero: { ...failed(1), stdout: `ready` },
+    timeout: failed(124),
+  })
+) {
+  Deno.test(`readiness ${kind} fails without checking or tagging`, () =>
+    withRig(async (r) => {
+      r.state.check = () => Promise.resolve(result)
+      await r.tag({ recipe: GATED, since: NOW })
+      expect(r.state.saved.failed).toContain(`readiness`)
+      expect(r.checks()).toHaveLength(1)
+      expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+    }))
+}
+
 Deno.test(`passing checks tag the squash commit, push the tag and move the release to tag-build`, () =>
   withRig(async (r) => {
     expect(await r.tag()).toEqual([`${NAME}: checked and pushed v1.4.3 at ${r.squash}`])
@@ -836,7 +899,8 @@ Deno.test(`a tag origin already has at the squash commit is adopted with no chec
   withRig(async (r) => {
     await git(r.main, `tag`, `-a`, `-m`, `release`, `v1.4.3`, r.squash)
     await git(r.main, `push`, `-q`, `origin`, `refs/tags/v1.4.3`)
-    expect(await r.tag()).toEqual([`${NAME}: adopted v1.4.3 at ${r.squash}`])
+    r.state.stopped = `paused`
+    expect(await r.tag({ recipe: GATED })).toEqual([`${NAME}: adopted v1.4.3 at ${r.squash}`])
     expect(r.state.saved).toEqual({ tagged: `v1.4.3` })
     expect(r.checks()).toEqual([])
     expect(r.state.log.some((line) => line.includes(` push `))).toBe(false)
@@ -859,7 +923,7 @@ Deno.test(`a tag on origin at another commit fails the release and runs no check
   withRig(async (r) => {
     await git(r.main, `tag`, `v1.4.3`, r.branch)
     await git(r.main, `push`, `-q`, `origin`, `refs/tags/v1.4.3`)
-    await r.tag()
+    await r.tag({ recipe: GATED })
     expect(r.state.saved).toEqual({
       failed: `the checks step stopped: v1.4.3 exists on origin at ${r.branch}, not at ${r.squash}`,
     })
@@ -872,7 +936,7 @@ Deno.test(`a tag on origin at another commit fails the release and runs no check
 
 Deno.test(`a merge commit that is not on origin's main fails the release and runs no check`, () =>
   withRig(async (r) => {
-    await r.tag({ mergeCommit: r.branch })
+    await r.tag({ mergeCommit: r.branch, recipe: GATED })
     expect(r.state.saved).toEqual({
       failed: `the checks step stopped: ${r.branch} is not on origin's main`,
     })

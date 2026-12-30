@@ -41,8 +41,8 @@ it with steps left, and a new plan does not drop it. Its blockers, its start dat
 issue names, its own among them, do not hold it. Project limits still do. A closed-unmerged item
 with no steps is not kept that way: a closed issue or a new plan drops it.
 
-A recipe is valid when it is JSON of at most 65,536 characters that the old engine's schema
-accepts (`recipe.ts`: `bump`, `checks`, `tag` and `jsr`, unknown keys refused). A recorded release
+A recipe is valid when it is JSON of at most 65,536 characters that `recipe.ts` accepts
+(`bump`, `checks`, `tag`, `jsr` and optional `readiness`, unknown keys refused). A recorded release
 is a `queue_releases` row with `stage = 'queued'`, the item as `issue`, the entry's `level`, its
 `after` and the recipe as read; `source` is the merged PR and unique, so recording it twice keeps
 one row. While the row is `queued` with no pushed `head`, it takes the highest requested level
@@ -223,6 +223,19 @@ being on `main` already.
 | At another commit                                     | Fails                                                                             |
 | Absent                                                | In a scratch worktree at `merge_commit`, which must be on origin's main (else it fails): `error` set to `the checks step stopped: started at <ISO time> and did not finish` and `attempts + 1`, so a pass killed during the checks (the dispatcher's `WatchdogSec=30min`) leaves a trace and counts one attempt, then each recipe check with `{version}` and `{privateNames}` (`/srv/code/memory/private-names.txt`) filled (argv, under `timeout 600s`), then `git tag -f <tag> <merge_commit>` and a push of `refs/tags/<tag>` that is never forced |
 | Pushed or adopted                                     | `tag`, `stage = 'tag-build'`, `since` now, `error` cleared, `attempts = 0`        |
+
+With no tag, a recipe can require CI on the saved merge before the checks start. Set
+`"readiness": ["deno", "task", "release:ready", "{commit}"]` to run that command once per pass
+in the same scratch worktree after the main ancestry check. The command is a nonempty array of
+nonempty strings. It gets the full merge SHA in place of `{commit}` and has 30 seconds to exit
+zero with exactly `ready` or `pending` on stdout, ignoring surrounding whitespace. Any other
+result or timeout fails the release. Omit `readiness` to start checks immediately.
+
+`pending` saves the reason in `error` and leaves the row in `checks` without spending an attempt.
+The next pass asks again. Only `ready` within two hours of entering `checks` starts ordinary checks.
+A project hold clears the wait clock. If a newer push cancels CI, rerun the canceled pipeline
+on the saved `merge_commit`. A pass on the newer commit cannot establish readiness for this one.
+If the release already failed, follow the manual recovery steps below.
 
 If a recipe check reaches its deadline, the pass stops without tagging. The next pass checks the
 tag and main again and reruns all checks at the saved `merge_commit` if the tag is still absent.

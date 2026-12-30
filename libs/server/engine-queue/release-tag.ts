@@ -62,6 +62,7 @@ import {
   FinalStop,
   type Limit,
   MAX_ATTEMPTS,
+  PENDING_MS,
   QUEUE_LIMIT,
   reason,
   type ReleaseHold,
@@ -78,6 +79,7 @@ import { checkRules, liveProjects, manualOnly } from "./store.ts"
 
 /** How long one recipe check may run before `timeout` stops it. */
 export const CHECK_MS = 600_000
+const READINESS_MS = 30_000
 /** The time past {@link CHECK_MS} the check's step still waits for `timeout` to end it. */
 const CHECK_GRACE_MS = 10_000
 
@@ -133,8 +135,7 @@ export interface TagPorts {
 }
 
 /**
- * The releases in `stage` whose issue's project is live, by repository, with their errors: a
- * `checks` row with one runs no check again ({@link checkAndTag}).
+ * The releases in `stage` whose issue's project is live, by repository, with their last errors.
  */
 export async function releasesAt(sql: postgres.Sql, stage: TagStage): Promise<MergingRelease[]> {
   const live = await liveProjects(sql)
@@ -448,7 +449,7 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
       ])
     }
     if (at === null) {
-      let higher: string | null = null
+      let waitReason: string | null = null
       const ref = `refs/ringmaster-next/release/${r.id}`
       const spec = {
         repo: r.repo,
@@ -464,6 +465,29 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
         )
         if (onMain.code === 1) throw new FinalStop(`${commit} is not on origin's main`)
         if (!onMain.success) throw new Error(`checking the merge commit is on main failed`)
+        if (r.recipe.readiness) {
+          const argv = r.recipe.readiness.map((word) => word.replaceAll(`{commit}`, commit))
+          const bounded = [`timeout`, `--kill-after=5s`, `${READINESS_MS / 1000}s`, ...argv]
+          const result = await steps.attempt(
+            `release readiness`,
+            bounded,
+            READINESS_MS + CHECK_GRACE_MS,
+            tree.dir,
+          ).catch(() => null)
+          if (!result?.success) throw new FinalStop(`release readiness failed`)
+          const status = result.stdout.trim()
+          if (status !== `ready` && status !== `pending`) {
+            throw new FinalStop(`invalid release readiness result`)
+          }
+          // Even a ready answer can arrive too late.
+          if (
+            status === `pending` ||
+            (r.since && ports.now().getTime() - new Date(r.since).getTime() >= PENDING_MS)
+          ) {
+            waitReason = `release readiness pending`
+            return false
+          }
+        }
         if (!await saves.checking(r.id, r.attempts + 1)) return false
         started = true
         for (const [index, check] of r.recipe.checks.entries()) {
@@ -474,23 +498,23 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
           if (!result.success) throw new FinalStop(`${phase} failed`)
         }
         // The checks take minutes, so another request or a stop may have arrived.
-        higher = await higherChange(ports, r, commit)
-        if (higher) return false
+        waitReason = await higherChange(ports, r, commit)
+        if (waitReason) return false
         stopped = await ports.held(r, `checks`)
         if (stopped !== null) return false
         await steps.step(`tagging the merge commit`, tree.git(`tag`, `-f`, tag, commit))
         await pushRef(scratch, steps, tree, `refs/tags/${tag}`, `pushing the tag`)
         return true
       })
-      if (higher) {
-        // The checks finished. Replace the crash marker without spending an attempt on a wait.
+      if (waitReason) {
+        // Preserve the original attempt count, replacing any checks start marker.
         try {
-          if (!await saves.retry(r.id, `checks`, higher, r.attempts)) return [left]
+          if (!await saves.retry(r.id, `checks`, waitReason, r.attempts)) return [left]
         } catch {
           return [`${name} could not save the wait at checks`]
         }
-        return await waitRelease(saves, r, `checks`, ports.now(), higher, [
-          `${name} waits: ${higher}`,
+        return await waitRelease(saves, r, `checks`, ports.now(), waitReason, [
+          `${name} waits: ${waitReason}`,
         ])
       }
       if (!stayed) return [stopped === null ? left : `${name} held: ${stopped}`]

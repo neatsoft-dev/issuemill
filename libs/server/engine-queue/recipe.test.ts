@@ -13,6 +13,8 @@ const parse = (value: unknown) => parseRecipe(JSON.stringify(value), REPO)
 
 Deno.test(`a valid recipe parses to itself`, () => {
   expect(parse(VALID)).toEqual(VALID)
+  const recipe = { ...VALID, readiness: [`ci`, `{commit}`] }
+  expect(parse(recipe)).toEqual(recipe)
   expect(parse({ ...VALID, checks: [], tag: `platform/{version}-x` })).toMatchObject({ checks: [] })
 })
 
@@ -42,6 +44,10 @@ Deno.test(`a recipe the schema refuses is invalid with a summary`, () => {
     { ...VALID, bump: `deno task bump` },
     { ...VALID, bump: [``] },
     { ...VALID, checks: [[]] },
+    { ...VALID, readiness: [] },
+    { ...VALID, readiness: [``] },
+    { ...VALID, readiness: `ci` },
+    { ...VALID, readiness: null },
     { ...VALID, jsr: [] },
     { ...VALID, jsr: [`platform`] },
     { bump: VALID.bump, checks: VALID.checks, tag: VALID.tag },
