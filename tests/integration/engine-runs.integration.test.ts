@@ -559,12 +559,16 @@ Deno.test(`a read run's claude gets the supervisor's DB_HOST and DB_PORT`, async
     const env = await childEnvWithDb(sql, INPUT, DB_ADDRESS)
     expect(env.DB_HOST).toBe(`127.0.0.1`)
     expect(env.DB_PORT).toBe(`5442`)
+    expect(env.ENGINE_DB_HOST).toBe(DB_ADDRESS.DB_HOST)
+    expect(env.ENGINE_DB_PORT).toBe(DB_ADDRESS.DB_PORT)
   })
 })
 
 Deno.test(`a read run's claude gets no DB_HOST or DB_PORT when the supervisor has none`, async () => {
   await withSchema(async (sql) => {
     const env = await childEnvWithDb(sql, INPUT, {})
+    expect(`ENGINE_DB_HOST` in env).toBe(false)
+    expect(`ENGINE_DB_PORT` in env).toBe(false)
     expect(`DB_HOST` in env).toBe(false)
     expect(`DB_PORT` in env).toBe(false)
   })

@@ -220,8 +220,9 @@ A read run's `claude` also gets `DB_HOST` and `DB_PORT` when they are set, so it
 as
 `deno task engine:lesson`, reach the database. A write run never gets them: it runs the
 repository's integration tests, and the engine's address would aim them at its Postgres.
-The worker’s `gh` wrapper uses `ENGINE_DB_HOST` and `ENGINE_DB_PORT` to ask
-`engine:agent-run check-merge` for permission. These names leave the project's settings alone. A
+Both read and write runs of `claude` get `ENGINE_DB_HOST` and `ENGINE_DB_PORT` for the `gh`
+wrapper's `engine:agent-run check-merge` call. The wrapper refuses a merge if either is missing.
+It reports a missing project or a manual merge requirement separately from a failed check. A
 `claude` the unit cannot find means it is not on the `PATH` you start from.
 The unit's `PATH` is the one you start from with this checkout's `infra/bin` put first ("Inside a
 run").

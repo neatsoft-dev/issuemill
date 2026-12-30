@@ -711,12 +711,10 @@ export function childEnv(
     ...agent.signInEnv(signIn),
     ...agent.runEnv?.(paths),
   }
-  // Only the merge guard uses these names. Project tests must never inherit DB_HOST/DB_PORT.
-  if (run.mode !== RunMode.Read) {
-    for (const name of [`DB_HOST`, `DB_PORT`]) {
-      const value = env.get(name)
-      if (value) child[`ENGINE_${name}`] = value
-    }
+  // The merge guard needs the engine address even in read runs such as the retro.
+  for (const name of [`DB_HOST`, `DB_PORT`]) {
+    const value = env.get(name)
+    if (value) child[`ENGINE_${name}`] = value
   }
   if (agent.provider === Provider.Antigravity) {
     child.PATH = agyPath(child.PATH ?? ``) || `/usr/bin:/bin`

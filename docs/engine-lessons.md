@@ -314,7 +314,9 @@ fails is ignored.
 The main checkout lends its objects and remote only: its files, current branch and uncommitted
 changes are never touched, so the owner's work in progress neither stops the row nor travels with
 it. A failed
-attempt starts again from a fresh `origin/main`, 3 attempts in all. When a pull request's state
+attempt starts again from a fresh `origin/main`, 3 attempts in all. If Issuemill refuses merge
+permission, the command checks the result after closing the pull request and stops without
+opening another. When a pull request's state
 after a failed merge or refusal is neither merged nor closed, or cannot be read, no attempt
 follows, so the row cannot be doubled, and the reason says `<pull request URL> may have merged, so
 it was not tried again`. A row that did not land exits
