@@ -92,16 +92,16 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
 
 - The smallest diff that meets the done-when: no unasked option, layer, rename or reformat
   (global "Build less").
-- Commit and push after each passing step. Both of you push with `run_in_background`, shell
-  `timeout 2400` and Bash tool `timeout` 2460000 ms. For a full check use `timeout 4200` and
-  4260000 ms. In the same turn, poll output under a deadline until the push exits or `[killed]`
-  signals failure. Run the full check once, after the scoped tests pass; a
-  `FULL_CHECK=1` push counts. The host is loaded when `Load` shows CPU pressure above 40% or a CI
-  backlog above 4, or `uptime`'s 1-minute load exceeds `nproc` before a test run. Loaded → run each
-  scoped test once plus format, lint and type check; run a test file that took over 3 minutes only
-  once, even after a fix, then only its failed tests; leave the full check, whole integration files
-  and browser tests to CI, saying so in the PR body. Brief reviewers the same. Before
-  review, run the guards task (`AGENTS.md`), loaded or not.
+- Commit and push after each passing step. Both push with `run_in_background`, shell
+  `timeout 2400` and Bash timeout 2460000 ms (full check: 4200 s and 4260000 ms).
+  Poll output this turn under a deadline until exit or `[killed]` (failure).
+  Run one full check after scoped tests pass (`FULL_CHECK=1` push counts).
+- Loaded means `Load` CPU pressure above 40%, CI backlog above 4 or pre-test `uptime`
+  1-minute load above `nproc`. Under load run scoped tests once plus format, lint and type check.
+  Files over 3 minutes run once even across fixes, then failed tests only. Leave the full
+  check, whole integration files and routine browser suite to CI. Say so in the PR body.
+  Brief reviewers likewise. Always run guards before review.
+- Include "Browser work under load" from `{{install}}/docs/engine-lead-brief.md` in every brief.
 - Keep `Siblings` in the PR body, adding rows as found. In `New tests`, list each new test's
   failing assertion on old code even under load (never an import error or timeout). If it
   cannot fail there (new module, behaviour kept), give a red `Mutation:` line.

@@ -6,9 +6,21 @@ brief holds only what the lead's global rules
 and skills do not say, because every turn of every run re-reads it. This page holds the rules a lead
 reads only for some kinds of change, and the reasons behind the brief's rules.
 
+## Browser work under load
+
+On a loaded host, cap local browser work per unit before first review to leave time for review.
+Reuse one running stack for at most one required browser run, one changed-page walk
+(390 px, one language, at most one screenshot) and one mutation per done-when decision.
+Keep the required failing assertions. Run image builds as a separate step.
+
+This cap overrides the pre-review timing below except for library bumps. Leave repeats, extra
+languages and widths, and walks of other callers to CI where covered. Schedule the rest
+as a separate step after first review and before merge. Reviewers still check independently.
+
 ## By kind of change
 
-A lead whose issue is one of these kinds puts its rules in the implementer's brief.
+Include the applicable rules in the implementer's brief, adjusting their timing under load
+as described above.
 
 - **A `design` issue:** follow the `design` skill. Post the spec on the issue, build it and
   merge after code and design review. Keep previews optional. Never ask a `decision` or end
