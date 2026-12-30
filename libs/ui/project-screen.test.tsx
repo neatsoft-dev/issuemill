@@ -29,7 +29,7 @@ import {
   ProjectScreen,
   type ProjectScreenProps,
 } from "./project-screen.tsx"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { LOADING_DELAY_MS as SKELETON_DELAY_MS } from "./notes/notes-screen.tsx"
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()

@@ -46,8 +46,8 @@ import {
   type NowAlarm,
   nowAlarms,
   nowBanners,
-  SKELETON_DELAY_MS,
 } from "./now-text.ts"
+import { useWaited } from "./notes/notes-screen.tsx"
 import { type Navigate, RINGMASTER_PATHS } from "./shell/progressive.tsx"
 
 /** Where the add-project page will live (ui-layout rule 2: creating is never a dialog). */
@@ -217,16 +217,12 @@ function SkeletonSection({ rows }: { rows: number }): JSX.Element {
 }
 
 /**
- * Nothing for {@link SKELETON_DELAY_MS}, then skeletons shaped like Now: the first line, the
+ * Nothing for a fast read, then skeletons shaped like Now: the first line, the
  * "Today" meter, then Running now and Needs you as rows.
  */
 function Loading(): JSX.Element {
   const t = useAppText()
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const shown = useWaited(true)
   return (
     <div role="status" aria-label={t.t(`Now.loading`)} data-e2e="now-loading">
       {shown

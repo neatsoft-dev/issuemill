@@ -62,7 +62,8 @@ import {
 } from "./limits-parts.tsx"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
 import { useAppText } from "./shell/i18n.ts"
-import { dayAwareTime, SKELETON_DELAY_MS } from "./now-text.ts"
+import { dayAwareTime } from "./now-text.ts"
+import { useWaited } from "./notes/notes-screen.tsx"
 import { type Navigate, RINGMASTER_PATHS, ScreenForm } from "./shell/progressive.tsx"
 import type { LeadLimitState } from "./project-screen.tsx"
 
@@ -651,15 +652,11 @@ function moveFocus(page: HTMLElement | null, by: 1 | -1): void {
   controls[next].focus()
 }
 
-/** Nothing for {@link SKELETON_DELAY_MS}, then `rows` skeleton rows, named `label`. */
+/** Nothing for a fast read, then `rows` skeleton rows, named `label`. */
 export function Loading(
   { rows, label = T.loading }: { rows: number; label?: string },
 ): JSX.Element {
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const shown = useWaited(true)
   return (
     <div role="status" aria-label={label} data-e2e="limits-loading">
       {shown ? <LoadingSkeleton rows={rows} /> : null}

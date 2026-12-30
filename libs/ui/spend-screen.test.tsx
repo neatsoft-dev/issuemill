@@ -21,7 +21,7 @@ import { perHundredText, SpendScreen, type SpendScreenProps } from "./spend-scre
 import { parseBudget } from "./budget-field.tsx"
 import { usd, usdMicros } from "./engine-overview-text.ts"
 import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./shell/i18n-testing.ts"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { LOADING_DELAY_MS as SKELETON_DELAY_MS } from "./notes/notes-screen.tsx"
 
 const NOW = `2026-11-12T05:00:00.000Z`
 const NOVEMBER: Period = { from: `2026-11-01`, to: `2026-11-30`, unit: PeriodUnit.Month }

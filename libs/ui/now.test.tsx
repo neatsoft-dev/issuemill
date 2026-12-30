@@ -5,6 +5,7 @@
  */
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { spy } from "@std/testing/mock"
 import { FakeTime } from "@std/testing/time"
 import { Window } from "happy-dom"
 import { render } from "preact"
@@ -25,7 +26,7 @@ import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./shell/i18n-testing.ts"
 import { duration } from "./engine-overview-text.ts"
 import { NO_BREAK_SPACE } from "./engine-parts.tsx"
 import { NowScreen, type NowScreenProps } from "./now-screen.tsx"
-import { age, dayAwareTime, firstLine, SKELETON_DELAY_MS } from "./now-text.ts"
+import { age, dayAwareTime, firstLine } from "./now-text.ts"
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
@@ -908,7 +909,7 @@ describe(`Now while loading, failing and offline`, () => {
     using time = new FakeTime()
     await mount({ overview: null })
     expect(one(`now-loading`)?.children.length).toBe(0)
-    await act(() => time.tick(SKELETON_DELAY_MS - 1))
+    await act(() => time.tick(299))
     expect(one(`now-loading`)?.children.length).toBe(0)
     await act(() => time.tick(1))
     expect(one(`now-loading`)?.children.length).toBe(1)
@@ -916,6 +917,32 @@ describe(`Now while loading, failing and offline`, () => {
     expect(all(`now-skeleton-row`).length).toBe(5)
     // A row's skeleton is as tall as a real row: 44 px and up on a phone.
     expect(one(`now-skeleton-row`)?.className).toContain(`min-h-14`)
+  })
+
+  it(`cancels the skeleton timer when the read finishes early`, async () => {
+    using time = new FakeTime()
+    using scheduled = spy(globalThis, `setTimeout`)
+    using cleared = spy(globalThis, `clearTimeout`)
+    await mount({ overview: null })
+    const timer = scheduled.calls.find(({ args }) => args[1] === 300)?.returned
+    expect(timer).toBeDefined()
+    await act(() => time.tick(299))
+    await mount()
+    expect(one(`now-loading`)).toBeNull()
+    expect(cleared.calls.map(({ args }) => args[0])).toContain(timer)
+  })
+
+  it(`cancels the timer on leaving and waits a full 300 ms on return`, async () => {
+    using time = new FakeTime()
+    await mount({ overview: null })
+    await act(() => time.tick(299))
+    await act(() => render(null, root!))
+    expect(time.next()).toBe(false)
+    await mount({ overview: null })
+    await act(() => time.tick(299))
+    expect(one(`now-loading`)?.children.length).toBe(0)
+    await act(() => time.tick(1))
+    expect(one(`now-loading`)?.children.length).toBe(1)
   })
 
   it(`gives each section its own error with Try again when the server could not be reached`, async () => {

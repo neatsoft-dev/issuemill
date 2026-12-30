@@ -9,7 +9,7 @@
  */
 import type { JSX } from "preact"
 import { useAppText } from "./shell/i18n.ts"
-import { useEffect, useState } from "preact/hooks"
+import { useState } from "preact/hooks"
 import { Button } from "@spy4x/preact-ui/button"
 import { DataTable, type DataTableColumn } from "@spy4x/preact-ui/data-table"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
@@ -45,7 +45,7 @@ import {
 } from "@domain/engine"
 import { usdMicros } from "./engine-overview-text.ts"
 import { INLINE_ROW_LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { useWaited } from "./notes/notes-screen.tsx"
 import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS } from "./shell/progressive.tsx"
 import { PROJECT_ADD_TEXT } from "./project-add-text.ts"
 
@@ -146,13 +146,9 @@ function Header({ navigate, canAdd }: { navigate?: Navigate; canAdd: boolean }):
   )
 }
 
-/** Nothing for {@link SKELETON_DELAY_MS}, then skeletons shaped like the rows. */
+/** Nothing for a fast read, then skeletons shaped like the rows. */
 function Loading(): JSX.Element {
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const shown = useWaited(true)
   return (
     <div role="status" aria-label={PROJECTS_TEXT.loading} data-e2e="projects-loading">
       {shown ? <LoadingSkeleton rows={4} /> : null}

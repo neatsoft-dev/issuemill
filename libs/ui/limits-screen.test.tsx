@@ -39,7 +39,7 @@ import {
 import { type LimitsPushes, PUSH_TEST_BUTTON } from "./limits-pushes.tsx"
 import { BUDGET_TEXT } from "./budget-field.tsx"
 import { LIMITS_TEXT } from "./limits-text.ts"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { LOADING_DELAY_MS as SKELETON_DELAY_MS } from "./notes/notes-screen.tsx"
 
 const row = (over: Partial<ProjectListRow> = {}): ProjectListRow => ({
   name: `shop`,

@@ -16,7 +16,7 @@ import { createFormatters } from "@spy4x/time/format"
 import { ARABIC, ENGLISH } from "./shell/i18n-testing.ts"
 import { PROJECTS_TEXT, ProjectsScreen, type ProjectsScreenProps } from "./projects-screen.tsx"
 import { projectPath } from "./shell/progressive.tsx"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { LOADING_DELAY_MS as SKELETON_DELAY_MS } from "./notes/notes-screen.tsx"
 
 const row = (name: string, over: Partial<ProjectListRow> = {}): ProjectListRow => ({
   name,

@@ -71,7 +71,7 @@ import {
 } from "./engine-rows.tsx"
 import { AccountLabel } from "./account-label.tsx"
 import { useAppText } from "./shell/i18n.ts"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { useWaited } from "./notes/notes-screen.tsx"
 import {
   type Navigate,
   PROJECT_NEW_PATH,
@@ -287,14 +287,10 @@ function LoadLine({ overview }: { overview: EngineOverview }): JSX.Element {
   return <>{parts.filter(Boolean).join(` · `)}</>
 }
 
-/** Nothing for {@link SKELETON_DELAY_MS}, then skeletons shaped like the sections. */
+/** Nothing for a fast read, then skeletons shaped like the sections. */
 function Loading(): JSX.Element {
   const t = useAppText()
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const shown = useWaited(true)
   return (
     <div role="status" aria-label={t.t(`Project.loading`)} data-e2e="project-loading">
       {shown
