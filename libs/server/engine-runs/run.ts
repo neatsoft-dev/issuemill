@@ -26,6 +26,20 @@ export enum RunStatus {
   Limited = 11,
 }
 
+/** One closing step, in the order `finish` does them; stored in `runs.closing_steps`. */
+export enum ClosingStep {
+  RunPushes = 1,
+  SignInNotice,
+  OverAlert,
+  AlertPush,
+  InjectionPush,
+  GoodPush,
+  /** Due only when the closing transaction could not store the asks. */
+  Asks,
+  Lessons,
+  FailureHold,
+}
+
 /** What a `run_events` row records. The numbers are stored in `run_events.kind`. */
 export enum RunEventKind {
   Start = 1,

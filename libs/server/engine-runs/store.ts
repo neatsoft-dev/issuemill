@@ -145,7 +145,7 @@ export async function saveIssueLink(
  * evidence"), against the item's current `reason`, in the item's own spelling. A second record of
  * the same block before the tick applies the first keeps the first. Answers `no run` or
  * `not blocked`, and stores nothing, when no run has that id or the issue has no blocked item, and
- * `waits on owner` when the item's run has an open decision or injection report.
+ * `waits on owner` while the item's run owes an ask write or has an open decision or injection.
  */
 export async function saveEvidence(
   sql: postgres.Sql,

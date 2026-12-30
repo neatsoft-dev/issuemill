@@ -14,7 +14,7 @@ import { type Pusher, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 import { answerLink } from "@server/engine-asks/+lib.ts"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { pushRunAsks } from "./asks.ts"
-import { closeWithSteps, ClosingStep, doClosingStep } from "./closing.ts"
+import { closeWithSteps, doClosingStep } from "./closing.ts"
 import type { AccountFilesPort, SignInReading } from "./account-token.ts"
 import { type Agent, agentOf, type AgentPaths, offeredAccounts } from "./agent.ts"
 import { agyPath } from "./agy.ts"
@@ -60,6 +60,7 @@ import { readAccountProvider } from "@server/engine-settings/account.ts"
 import { readAccountPauses, readGroupAccountPauses } from "@server/engine-settings/account-pause.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
 import {
+  ClosingStep,
   DEADLINE_STOP,
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
   DEADLINE_WRAP_SEC,
