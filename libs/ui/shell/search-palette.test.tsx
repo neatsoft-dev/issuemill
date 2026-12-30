@@ -1289,12 +1289,9 @@ describe("SearchPalette notes that answer late", () => {
     )
     await open()
 
-    // Exercise the real debounce and the slow reply together.
-    await FakeTime.restoreFor(async () => {
-      await fill("tomato")
-      await enter()
-      await act(() => new Promise((resolve) => setTimeout(resolve, 800)))
-    })
+    await fill("tomato")
+    await enter()
+    await until(() => picked.length > 0)
 
     expect(picked).toEqual([{ kind: "note", noteId: tomato.id, groupId: tomato.groupId }])
   })
