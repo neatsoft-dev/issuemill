@@ -6,7 +6,7 @@ the Notifications section of their profile (`libs/ui/profile/profile-weekly-dige
 then the weekday, the hour and the time zone. An operator sees it on the person's Notifications tab
 in the admin app (`libs/ui/admin/person-weekly-digest.tsx`) and can turn it off there after a
 confirm; that writes the audit event `WEEKLY_DIGEST_TURNED_OFF_BY_OPERATOR`, on the person with the
-identifier `operator:<id>`. The operator cannot turn it on or change it. This page is the server
+identifier `operator:<id>`. The operator cannot turn it on or change it. This page covers the server
 ([#210](https://github.com/spy4x/seed/issues/210)) and the unsubscribe page
 ([#1172](https://github.com/spy4x/seed/issues/1172)).
 
