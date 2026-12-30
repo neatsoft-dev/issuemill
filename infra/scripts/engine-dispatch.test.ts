@@ -25,6 +25,23 @@ import { KILL_AFTER_S, PUSH_MS } from "../../libs/server/engine-queue/scratch-tr
 
 const UNIT = `infra/systemd/issuemill-engine-dispatcher.service`
 
+Deno.test(`the default CPU runner reads settings on its dedicated pool`, async () => {
+  const reads: string[] = []
+  const pool = (name: string) =>
+    Object.assign(() => {
+      reads.push(name)
+      // Stop the controller before it can inspect the host.
+      throw new Error(`settings unavailable`)
+    }, { end: () => Promise.resolve() } as postgres.Sql)
+
+  await runDispatcher(
+    new AbortController().signal,
+    { sql: pool(`sql`), locks: pool(`locks`), mergeLocks: pool(`merge`), cpuSql: pool(`cpu`) },
+    () => Promise.resolve(() => Promise.resolve()),
+  )
+  expect(reads).toEqual([`cpu`])
+})
+
 for (const outcome of [`returns`, `throws`, `setup fails`]) {
   Deno.test(`CPU control and pool shutdown when dispatch ${outcome}`, async () => {
     using time = new FakeTime()
