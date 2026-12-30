@@ -2284,6 +2284,8 @@ CREATE TABLE engine_session_prs (
     PRIMARY KEY (session_id, url)
 );
 
+CREATE INDEX engine_session_prs_root_idx ON engine_session_prs (split_part(session_id, ':', 1));
+
 -- The dashboard's views, with the old names and columns, giving the same values as SQLite does on
 -- the same rows (`deno task engine:compare` checks it). Where the two engines differ:
 --   - SQLite's date(x, 'localtime') uses the machine's zone. `engine_local_day` uses the engine's,
