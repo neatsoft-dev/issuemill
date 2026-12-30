@@ -119,6 +119,46 @@ describe(`buildProjectAliases`, () => {
     expect(aliases.repoOf(`other`)).toBeNull()
   })
 
+  for (
+    const { source, rows, extra } of [
+      {
+        source: `a null repo_id`,
+        rows: [{ project: `SITE-OLD`, shadow: false, repoId: null, repoName: null }],
+      },
+      { source: `an extra project`, rows: [], extra: [`SITE-OLD`] },
+      {
+        source: `an ambiguous repo_id`,
+        rows: [
+          { project: `SITE-OLD`, shadow: false, repoId: `20`, repoName: null },
+          { project: `other`, shadow: false, repoId: `20`, repoName: null },
+        ],
+      },
+    ]
+  ) {
+    it(`keeps a shadow alias separate from ${source} with different case`, () => {
+      const aliases = buildProjectAliases(
+        [
+          { project: `site`, shadow: false, repoId: `10`, repoName: null },
+          { project: `site-old`, shadow: true, repoId: `10`, repoName: null },
+          ...rows,
+        ],
+        undefined,
+        extra,
+      )
+      expect(aliases.ownerOf(`SITE-OLD`)).toBe(`SITE-OLD`)
+      expect(aliases.ownerOf(`site-old`)).toBe(`site`)
+      expect(aliases.ownerOf(`SiTe`)).toBe(`site`)
+    })
+  }
+
+  it(`keeps a null repo_id project separate from a differently cased owner`, () => {
+    const aliases = buildProjectAliases([
+      { project: `Foo`, shadow: false, repoId: `10`, repoName: null },
+      { project: `foo`, shadow: false, repoId: null, repoName: null },
+    ])
+    expect(aliases.ownerOf(`foo`)).toBe(`foo`)
+  })
+
   it(`prefers exact case match over lower-case conflict`, () => {
     const aliases = buildProjectAliases([
       { project: `Foo`, shadow: false, repoId: `1`, repoName: null },

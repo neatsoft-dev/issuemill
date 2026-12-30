@@ -68,17 +68,24 @@ export function buildProjectAliases(
   }
   for (const row of rows) {
     indexRepoId(row.project, row.repoId)
-    const short = shortOf(row.repoName)
-    if (short !== ``) indexRepoId(short, row.repoId)
     if (row.repoId === null) continue
     const group = byRepoId.get(row.repoId) ?? []
     group.push(row)
     byRepoId.set(row.repoId, group)
   }
 
+  // A rejected short name must not block a unique project registration.
+  const lowerConflicts = new Set<string>()
+  for (const [lower, ids] of repoIdsByLower) {
+    if (ids.size > 1) lowerConflicts.add(lower)
+  }
+  for (const row of rows) {
+    const short = shortOf(row.repoName)
+    if (short !== ``) indexRepoId(short, row.repoId)
+  }
+
   const ownerByName = new Map<string, string>()
   const ownerByLower = new Map<string, string>()
-  const lowerConflicts = new Set<string>()
   const displayByOwner = new Map<string, string>()
   const repoByOwner = new Map<string, string>()
   const aliasesByOwner = new Map<string, string[]>()
@@ -86,12 +93,7 @@ export function buildProjectAliases(
   const setOwner = (alias: string, owner: string) => {
     ownerByName.set(alias, owner)
     const lower = alias.toLowerCase()
-    const existing = ownerByLower.get(lower)
-    if (existing !== undefined && existing !== owner) {
-      lowerConflicts.add(lower)
-    } else {
-      ownerByLower.set(lower, owner)
-    }
+    if (!lowerConflicts.has(lower)) ownerByLower.set(lower, owner)
   }
 
   const resolved: {
@@ -141,7 +143,6 @@ export function buildProjectAliases(
     if (aliases.size > 0) aliasesByOwner.set(owner.project, [...aliases])
   }
 
-  for (const lower of lowerConflicts) ownerByLower.delete(lower)
   const aliasKeys = [...ownerByName.keys()]
 
   return {
