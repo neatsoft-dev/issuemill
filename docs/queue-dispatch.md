@@ -91,6 +91,13 @@ transaction as `engine_usage`: from a run's stream, an agent's files on the host
 and the Codex plan read, each recorded as its `source`. The only pool read today is `all`, the
 window that covers every model.
 
+The Antigravity reader uses only `agy usage --json` and accepts a successful response with zero
+turns. It reports `gemini-weekly` and `3p-weekly` separately, ignoring five-hour windows. A null
+reset leaves the reset unknown. An invalid, expired or duplicate weekly bucket leaves that pool
+unknown. After 15 seconds the reader requests cancellation and discards late results. It has no
+poller or history writer yet. The dispatcher will be responsible for choosing the verified login,
+dating each observation and checking freshness before reuse.
+
 - **Aliases.** `engine_accounts.quota_primary` names the login whose quota an account shares; only
   verified Antigravity aliases have one. They write and read one timeline and keep their own
   `engine_usage` rows. A removed or remapped alias reads under its own identity at once; the old

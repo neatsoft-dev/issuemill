@@ -1,0 +1,102 @@
+import { expect } from "@std/expect"
+import { FakeTime } from "@std/testing/time"
+import { readAgyQuota } from "./agy-quota.ts"
+
+const gemini = {
+  id: `gemini-weekly`,
+  window: `weekly`,
+  remaining_fraction: 0.9495292901992798,
+  reset_time: `2027-01-04T03:39:59Z`,
+}
+const third = { ...gemini, id: `3p-weekly`, remaining_fraction: 1, reset_time: null }
+const unused = { percent: 0, resetsAt: null }
+const usage = (...groups: unknown[][]) => ({
+  status: `SUCCESS`,
+  num_turns: 0,
+  command: { name: `usage`, data: { groups: groups.map((buckets) => ({ buckets })) } },
+})
+const ok = (output: string) => Promise.resolve({ success: true, output })
+
+Deno.test(`reads weekly pools separately with one usage command and no turn`, async () => {
+  using _time = new FakeTime(new Date(`2027-01-01T00:00:00Z`))
+  const calls: string[][] = []
+  const response = usage(
+    [gemini, { ...gemini, id: `gemini-5h`, window: `5h` }],
+    [third, { ...third, id: `3p-5h`, window: `5h` }],
+  )
+  const result = await readAgyQuota((argv) => {
+    calls.push(argv)
+    return ok(JSON.stringify(response).padEnd(65_536))
+  })
+  expect(calls).toEqual([[`agy`, `usage`, `--json`]])
+  expect(result).toEqual({
+    gemini: { percent: 5, resetsAt: new Date(gemini.reset_time) },
+    "3p": unused,
+  })
+})
+
+Deno.test(`missing, invalid or ambiguous weekly values leave their sibling intact`, async () => {
+  using _time = new FakeTime(new Date(`2027-01-01T00:00:00Z`))
+  for (
+    const buckets of [
+      [],
+      [null],
+      [{ ...gemini, id: `other-weekly` }],
+      [{ ...gemini, window: `5h` }],
+      [gemini, gemini],
+      [gemini, { ...gemini, remaining_fraction: 0 }],
+      ...[undefined, null, -0.1, 1.1, `0.1`].map((
+        remaining_fraction,
+      ) => [{ ...gemini, remaining_fraction }]),
+      ...[undefined, `bad`, `2027-02-30T00:00:00Z`, `2026-12-31T23:59:59Z`, `2027-01-01T00:00:00Z`]
+        .map((reset_time) => [{ ...gemini, reset_time }]),
+    ]
+  ) {
+    expect(await readAgyQuota(() => ok(JSON.stringify(usage([third], buckets))))).toEqual({
+      gemini: null,
+      "3p": unused,
+    })
+  }
+})
+
+Deno.test(`rejects oversized, malformed or non-usage output without exposing it`, async () => {
+  const response = usage([third])
+  for (
+    const output of [
+      ``,
+      `private`,
+      JSON.stringify(response).padEnd(65_537),
+      JSON.stringify({ ...response, status: `FAILED` }),
+      JSON.stringify({ ...response, num_turns: 1 }),
+      JSON.stringify({ ...response, command: { ...response.command, name: `other` } }),
+      JSON.stringify({ ...response, command: { name: `usage`, data: {} } }),
+    ]
+  ) expect(await readAgyQuota(() => ok(output))).toBeNull()
+})
+
+Deno.test(`discards failed commands and missing executable errors`, async () => {
+  expect(
+    await readAgyQuota(() =>
+      Promise.resolve({ success: false, output: JSON.stringify(usage([third])), error: `private` })
+    ),
+  ).toBeNull()
+  expect(
+    await readAgyQuota(() => {
+      throw new Error(`missing executable: private`)
+    }),
+  ).toBeNull()
+})
+
+Deno.test(`aborts at fifteen seconds even when the command later succeeds`, async () => {
+  using time = new FakeTime()
+  const late = Promise.withResolvers<{ success: boolean; output: string }>()
+  let aborted = false
+  const result = readAgyQuota((_, signal) => {
+    signal.addEventListener(`abort`, () => aborted = true)
+    return late.promise
+  })
+  await time.tickAsync(15_000)
+  expect(aborted).toBe(true)
+  expect(await result).toBeNull()
+  late.resolve({ success: true, output: JSON.stringify(usage([third])) })
+})
