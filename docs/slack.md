@@ -4,7 +4,8 @@ The [engine sender](engine-pushes.md) mirrors live pushes to one channel per Sla
 Everyone in the channel can read the scanned text, including questions and failed gates.
 Test pushes stay on ntfy. A supplied digest goes to both services. The daily report stays
 in the panel.
-Answers from Slack are separate ([#1109](https://github.com/spy4x/issuemill/issues/1109)).
+On a linked install, everyone in the channel can also see [answer choices](#answer-buttons).
+Only the installer can submit one.
 
 ## Connect a workspace
 
@@ -70,6 +71,15 @@ option. A second hint at the end of the list can wait.
 The app asks for two scopes: `chat:write` to post and `channels:read` to list channels.
 
 ## Answer buttons
+
+For new and retried decisions, the engine checks that the question is still open and unanswered.
+Only installers with access to the project get buttons in their channels. Each channel sees the
+current labels as shown on its installer's dashboard, including shortened issue references.
+The engine scans the original and displayed labels together. If that scan fails or finds a secret,
+the question and dashboard link still go out without choices. A held-back question never includes
+buttons.
+Long or similar labels appear in full in a numbered list with matching “Answer 1”, “Answer 2”
+buttons. Option details stay in the dashboard.
 
 Set the Interactivity Request URL to the same webhook as Event Subscriptions. Send a single
 `button` action in a `block_actions` form. Its `action_id` is `answer:<ask UUID>:<option index>`

@@ -7,6 +7,7 @@ import { Hono, type MiddlewareHandler } from "hono"
 import { CryptoError, CryptoErrorCode, CryptoService } from "@spy4x/server/crypto"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import { UserMFAStatus } from "@domain/identity"
+import { postSlack } from "@server/engine-pushes/slack.ts"
 import type { APIContext } from "../_types.ts"
 import { buildAuthData } from "../_testing/fake-auth.ts"
 import {
@@ -968,9 +969,26 @@ describe(`Slack's events`, () => {
     }
     const { api, installs, logged } = setUp({ clientOptions: { fetch: send as typeof fetch } })
     let attempts = 0
-    installs.answer = () => Promise.resolve(++attempts === 1)
     const value = `<!channel> <@U3> & *go* :wave: \n`.padEnd(200, `x`)
-    const body = form({ user: { id: `W2` }, actions: [{ ...button, value }] })
+    installs.answer = ({ input }) => {
+      expect(input).toEqual({ askId: INSTALL_ID, option: 1, optionLabel: value })
+      return Promise.resolve(++attempts === 1)
+    }
+    await postSlack(
+      {
+        destinations: () =>
+          Promise.resolve([{ token: TOKEN, channel: `C1`, labels: [`Ship`, value] }]),
+        recordFailure: () => Promise.resolve(),
+      },
+      send as typeof fetch,
+      `Ship?`,
+      () => Promise.resolve(true),
+      INSTALL_ID,
+    )
+    const { blocks } = await requests.shift()!.json()
+    // Slack adds the containing block's generated ID to the pressed element.
+    const action = { ...blocks.at(-1).elements[1], block_id: `choices` }
+    const body = form({ user: { id: `W2` }, actions: [action] })
     for (let i = 0; i < 2; i++) {
       const response = await press(api, body)
       expect(response.status).toBe(200)

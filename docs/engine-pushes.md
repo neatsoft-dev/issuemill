@@ -83,7 +83,9 @@ Delivery waits for both sends. Slack allows 3 seconds for lookup, then runs up t
 once. Each slot allows 5 seconds for the request and another second to record a failure. As soon
 as a slot frees up, it can take the next destination. With nine destinations and every slot busy
 for all 6 seconds, the ninth starts after 12 seconds. A lookup that takes nearly 3 seconds brings
-the total Slack wait to nearly 21 seconds.
+the total Slack wait to nearly 21 seconds, plus up to 60 seconds for one separate scan of
+[decision labels](slack.md#answer-buttons) before posting to linked installs. That scan includes
+each distinct original and displayed label once across all channels.
 
 Either send can fail independently. Only ntfy counts toward daily limits, so retrying a notice
 after ntfy fails can repeat a Slack message. Only the dispatcher adds `slack.com:443` to its

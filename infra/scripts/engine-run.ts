@@ -34,6 +34,8 @@ import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import type postgres from "postgres"
 import { CryptoService, isHexKey } from "@spy4x/server/crypto"
 import { UserRole } from "@domain/identity"
+import { issueScope } from "../../libs/server/engine-overview/project-scope.ts"
+import { readProjectNames } from "../../libs/server/engine-overview/projects.ts"
 import {
   gitleaksScan,
   type Pusher,
@@ -64,7 +66,13 @@ import {
   type RunFilesPort,
   systemdRunner,
 } from "../../libs/server/engine-runs/+lib.ts"
-import { install, projectDirections } from "../../libs/server/engine-settings/+lib.ts"
+import {
+  inScope,
+  install,
+  projectDirections,
+  readGroupScope,
+  readProjectGroups,
+} from "../../libs/server/engine-settings/+lib.ts"
 import { createHostSql } from "../../apps/api/services/db-direct.ts"
 
 /** The checkout this script runs from. */
@@ -268,7 +276,7 @@ export function hostPusher(
         console.error(reason)
         return Promise.resolve()
       },
-      async destinations() {
+      async destinations(askId) {
         const key = env.get(`SLACK_TOKEN_KEY`)?.trim()
         if (!key) return []
         if (!isHexKey(key)) throw new Error(`Slack lookup failed`)
@@ -276,23 +284,55 @@ export function hostPusher(
         // Inside a notice this is a savepoint. A failed lookup must not abort its push record.
         async function lookup(tx: postgres.TransactionSql) {
           await tx`SET LOCAL statement_timeout = '2s'`
-          const rows = await tx<{ team: string; channel: string; sealed: string }[]>`
-            SELECT team_id AS team, channel_id AS channel, bot_token_encrypted AS sealed
+          const rows = await tx<
+            { team: string; channel: string; sealed: string; installer: number | null }[]
+          >`
+            SELECT team_id AS team, channel_id AS channel, bot_token_encrypted AS sealed,
+              CASE WHEN installer_slack_id IS NOT NULL THEN user_id END AS installer
             FROM slack_installs JOIN users ON users.id = slack_installs.user_id
             WHERE channel_id IS NOT NULL AND role = ${UserRole.ADMIN}
               AND deleted_at IS NULL AND blocked_at IS NULL AND guest_since IS NULL`
+          const installers = new Set(
+            rows.flatMap(({ installer }) => installer === null ? [] : [installer]),
+          )
+          const choices = new Map<number, { labels: string[]; original: string[] }>()
+          if (askId && installers.size) {
+            const [ask] = await tx<{ project: string; labels: string[] }[]>`
+              SELECT project, jsonb_path_query_array(options, '$[*].label') AS labels FROM asks
+              WHERE id = ${askId} AND kind = 'decision' AND closed_at IS NULL AND answered_at IS NULL
+                AND NOT EXISTS (SELECT FROM ask_answers WHERE ask_id = asks.id AND undone_at IS NULL)`
+            if (ask?.labels.length) {
+              const groups = await readProjectGroups(tx)
+              const names = await readProjectNames(tx)
+              const group = groups.get(ask.project)?.group.id ?? null
+              for (const installer of installers) {
+                const scope = await readGroupScope(
+                  tx as unknown as postgres.Sql,
+                  installer,
+                  UserRole.ADMIN,
+                )
+                if (!inScope(scope, group)) continue
+                const labels = issueScope(scope, groups, names, ask.project).cutLabels(ask.labels)
+                choices.set(installer, { labels, original: ask.labels })
+              }
+            }
+          }
           // Restore the caller's statement timeout before recording ntfy.
           await tx.rollback()
-          return rows
+          return { rows, choices }
         }
-        const rows = `savepoint` in connection
+        const { rows, choices } = `savepoint` in connection
           ? await connection.savepoint(lookup)
           : await connection.begin(lookup)
         const destinations = []
-        for (const { team, channel, sealed } of rows) {
+        for (const { team, channel, sealed, installer } of rows) {
           try {
             const token = await cipher.decrypt(sealed, `slack_installs:${team}`)
-            destinations.push({ channel, token })
+            destinations.push({
+              channel,
+              token,
+              ...installer === null ? {} : choices.get(installer),
+            })
           } catch {
             await this.recordFailure(`Slack lookup failed`)
           }

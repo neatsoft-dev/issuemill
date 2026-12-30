@@ -158,7 +158,7 @@ export async function pushAsk(
   link: string,
   runId: string | null,
 ): Promise<PushOutcome> {
-  const outcome = await push(askPush(ask.project, ask.question, link), runId)
+  const outcome = await push(askPush(ask.project, ask.question, link), runId, ask.id)
   if (outcome.sent) {
     try {
       await sql`UPDATE asks SET push_due_at = NULL WHERE id = ${ask.id}`
