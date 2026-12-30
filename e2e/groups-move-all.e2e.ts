@@ -49,8 +49,7 @@ test.describe("moving all of a group's data", () => {
       const [ownerPage, watcherPage, strangerPage] = await Promise.all(
         contexts.map((context) => context.newPage()),
       )
-      await signInOnline(ownerPage, owner)
-      await signInOnline(strangerPage, stranger)
+      await Promise.all([signInOnline(ownerPage, owner), signInOnline(strangerPage, stranger)])
 
       const groups = { Source: uuidV7(), Target: uuidV7() }
       for (const [name, groupId] of Object.entries(groups)) {
@@ -83,15 +82,17 @@ test.describe("moving all of a group's data", () => {
         expect(note.status(), await note.text()).toBe(201)
       }
 
-      await signInOnline(watcherPage, watcher)
+      await Promise.all([
+        signInOnline(watcherPage, watcher),
+        gotoApp(
+          ownerPage,
+          `/groups/${groups.Source}`,
+          ownerPage.locator("[data-e2e=group-general-name]"),
+        ),
+      ])
       await openNotes(watcherPage, "Target")
       await expect(watcherPage.getByText("No notes yet")).toBeVisible()
 
-      await gotoApp(
-        ownerPage,
-        `/groups/${groups.Source}`,
-        ownerPage.locator("[data-e2e=group-general-name]"),
-      )
       await ownerPage.getByRole("button", { name: "More actions" }).click()
       await ownerPage.getByRole("menuitem", { name: "Move all data…" }).click()
       const dialog = ownerPage.locator("[data-e2e=group-move-all-dialog]")
