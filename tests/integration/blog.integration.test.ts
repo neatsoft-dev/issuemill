@@ -687,7 +687,11 @@ Deno.test(`blog: a post and its live translations name each other, and read next
     const [english, german, spanish, other] = [uuidV7(), uuidV7(), uuidV7(), uuidV7()]
     await blog.create(english, fields(`hello`), maya)
     await blog.create(german, fields(`hallo`, { language: `de`, translationOf: english }), maya)
-    await blog.create(spanish, fields(`hola`, { language: `es`, translationOf: english }), maya)
+    await blog.create(
+      spanish,
+      fields(`hola`, { language: `es`, translationOf: english, topic: `Engineering` }),
+      maya,
+    )
     await blog.create(other, fields(`anderes`, { language: `de` }), maya)
     for (const id of [english, german, other]) await blog.publish(id, 1, null, null, maya)
 
@@ -700,6 +704,42 @@ Deno.test(`blog: a post and its live translations name each other, and read next
     expect(translation!.post.translations).toEqual([{ language: `en`, slug: `hello` }])
     expect(translation!.readNext.map((post) => post.slug)).toEqual([`anderes`])
     expect((await readPublicPost(sql, `anderes`))!.post.translations).toEqual([])
+
+    const en = { language: `en`, slug: `hello` }
+    const de = { language: `de`, slug: `hallo` }
+    const es = { language: `es`, slug: `hola` }
+    expect(await listPublicPosts(sql, `Engineering`)).toEqual([])
+    const before = await listPublicPosts(sql, null)
+    expect(before.map((post) => post.translations)).toEqual([[], [en], [de]])
+    await blog.publish(spanish, 1, null, null, maya)
+    const [future, dropped, withdrawn] = [uuidV7(), uuidV7(), uuidV7()]
+    await blog.create(future, fields(`later`, { language: `fr`, translationOf: english }), maya)
+    await blog.publish(future, 1, LATER(), null, maya)
+    await blog.create(
+      dropped,
+      fields(`moin`, { language: `nds` as Language, translationOf: english }),
+      maya,
+    )
+    await blog.publish(dropped, 1, null, null, maya)
+    await blog.create(withdrawn, fields(`gone`, { language: `ru`, translationOf: english }), maya)
+    await blog.publish(withdrawn, 1, null, null, maya)
+    await blog.unpublish(withdrawn, 2, maya)
+
+    let queries = 0
+    sql.options.debug = () => ++queries
+    const posts = await listPublicPosts(sql, null)
+    expect(queries).toBe(1)
+    expect(posts.map(({ slug, translations }) => [slug, translations])).toEqual([
+      [`hola`, [de, en]],
+      [`anderes`, []],
+      [`hallo`, [en, es]],
+      [`hello`, [de, es]],
+    ])
+    expect(await listPublicPosts(sql, `Engineering`)).toEqual([posts[0]])
+    for (const post of posts) {
+      expect(post).not.toHaveProperty(`id`)
+      expect(post).not.toHaveProperty(`translationOf`)
+    }
   })
 })
 
