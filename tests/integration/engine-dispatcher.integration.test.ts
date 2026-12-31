@@ -4410,6 +4410,32 @@ for (const family of [`parked`, `one-time`]) {
     })
   }
 
+  for (const dispatched of [false, true]) {
+    const name = dispatched
+      ? `settles another machine's ${family} launch that has a start event`
+      : `leaves another machine's ${family} launch pending with no start event`
+    Deno.test(`reconcile ${name}`, async () => {
+      await withSchema(async (sql) => {
+        const { launchClaim, reconcileLaunches } = launchClaims(sql, sql, fakeRunner())
+        const target = family === `parked` ? { parked: uuidV7() } : { key: uuidV7() }
+        const id = uuidV7()
+        await launchClaim(target, id, NOW, async () => {
+          await runRow(sql, id, RunStatus.Running)
+          await sql`UPDATE runs SET worker_node = ${uuidV7()} WHERE id = ${id}`
+          if (dispatched) await addEvent(sql, id, RunEventKind.Start, `lead`, NOW)
+          return undefined
+        })
+        await reconcileLaunches()
+        const [run] = await sql`SELECT status FROM runs WHERE id = ${id}`
+        expect(run.status).toBe(RunStatus.Running)
+        const pending = await sql`
+          SELECT pending_run_id FROM tick_parked_events WHERE pending_run_id IS NOT NULL
+          UNION ALL SELECT pending_run_id FROM recovery_claims WHERE pending_run_id IS NOT NULL`
+        expect(pending).toEqual(dispatched ? [] : [{ pending_run_id: id }])
+      })
+    })
+  }
+
   Deno.test(`#2470 recovery leaves a replacement ${family} claim on explicit failure`, async () => {
     await withSchema(async (sql) => {
       const key = uuidV7()

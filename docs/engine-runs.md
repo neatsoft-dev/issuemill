@@ -150,7 +150,15 @@ boot (the `btime` of `/proc/stat`), else `failed`. A `stopped` run counts toward
 the row leaves it `stopped` after a stop or a restart, else `failed`, with the cost stored already
 or else the stored estimate. The End event says
 `unit gone without finish`. A row under a minute old, or one whose unit systemd cannot report,
-stays `running`. The dispatcher also settles an ended run whose queue item is still claimed
+stays `running`.
+
+`runs.worker_node` names the machine a run belongs to; `NULL` is the engine's own host, and nothing
+writes another value yet. A `running` run of another machine has no unit here, so `status`, `wait`
+and the dispatcher keep it `running` without asking systemd or docker. A launch claim of such a run
+with no Start event and no work stays pending. `engine:run stop`, with or without `--now`, refuses
+it.
+
+The dispatcher also settles an ended run whose queue item is still claimed
 ([queue-claims.md](queue-claims.md#claims)).
 
 ### Closing steps

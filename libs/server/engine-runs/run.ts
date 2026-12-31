@@ -142,6 +142,11 @@ export interface Run {
    * without it is Claude Code's.
    */
   provider?: Provider
+  /**
+   * The machine it runs on (`runs.worker_node`): `null` or unset is the engine's own host. Another
+   * machine's run has no unit here, so this host never closes or stops it.
+   */
+  workerNode?: string | null
 }
 
 /** How long a graceful stop waits for the run to wrap up before the supervisor stops it at once. */

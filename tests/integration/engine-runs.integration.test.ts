@@ -37,6 +37,7 @@ import {
   ingest,
   INGEST_POLL_MS,
   ingestState,
+  insertRun,
   messageFile,
   messageText,
   NO_RESUME,
@@ -2315,6 +2316,104 @@ Deno.test(`a run whose unit is gone is closed as failed when the boot time is un
     w.boot.at = null
     await goneAfterMinute(w, id)
     expect((await getRun(sql, id))!.status).toBe(RunStatus.Failed)
+  })
+})
+
+/** A started run that belongs to another machine: this host has no unit for it. */
+async function startedElsewhere(w: World): Promise<string> {
+  const id = await started(w)
+  await w.deps.sql`UPDATE runs SET worker_node = ${uuidV7()} WHERE id = ${id}`
+  w.runner.states.set(id, { alive: false, result: `success` })
+  return id
+}
+
+/** Every run id `activeRuns` asks this host's systemd about. */
+function askedUnits(w: World): string[] {
+  const asked: string[] = []
+  const status = w.runner.status
+  w.runner.status = (id) => {
+    asked.push(id)
+    return status(id)
+  }
+  return asked
+}
+
+Deno.test(`a run keeps the worker node it was inserted with, and none when started here`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const local = (await getRun(sql, await started(w)))!
+    const workerNode = uuidV7()
+    const id = uuidV7()
+    await insertRun(sql, { ...local, id, workerNode })
+    expect((await getRun(sql, id))!.workerNode).toBe(workerNode)
+    const rows = await sql`SELECT worker_node FROM runs WHERE id = ${local.id}`
+    expect(rows).toEqual([{ worker_node: null }])
+  })
+})
+
+Deno.test(`another machine's run stays running while a local run with a gone unit is closed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const remote = await startedElsewhere(w)
+    const local = await started(w, { ...INPUT, id: uuidV7() })
+    w.runner.states.set(local, { alive: false, result: `success` })
+    w.clock.at += 61_000
+    const asked = askedUnits(w)
+    expect((await activeRuns(w.deps)).map((run) => run.id)).toEqual([remote])
+    expect((await getRun(sql, remote))!.status).toBe(RunStatus.Running)
+    expect((await getRun(sql, local))!.status).toBe(RunStatus.Failed)
+    expect(asked).toEqual([local])
+    expect(w.docker.calls.flat().filter((arg) => arg.includes(remote))).toEqual([])
+  })
+})
+
+Deno.test(`another machine's run started before this host booted stays running`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await startedElsewhere(w)
+    w.boot.at = new Date(T0.getTime() + 30_000)
+    w.clock.at += 61_000
+    expect((await activeRuns(w.deps)).map((run) => run.id)).toEqual([id])
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Running)
+    expect(w.docker.calls).toEqual([])
+  })
+})
+
+for (const now of [false, true]) {
+  const form = now ? `stop --now` : `stop`
+  Deno.test(`${form} refuses another machine's running run and changes nothing`, async () => {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      const id = await startedElsewhere(w)
+      const before = await kinds(sql, id)
+      const written: string[] = []
+      const write = w.files.writePrivate
+      w.files.writePrivate = (path, text) => {
+        written.push(path)
+        return write(path, text)
+      }
+      const outcome = await stop(w.deps, id, now)
+      expect(outcome.body).toEqual({
+        success: false,
+        error: `run ${id} is on another machine and cannot be stopped from here`,
+      })
+      expect(await kinds(sql, id)).toEqual(before)
+      expect(await readRunStop(sql, id)).toBeNull()
+      expect(written).toEqual([])
+      expect(w.runner.stopped).toEqual([])
+    })
+  })
+}
+
+Deno.test(`stop answers the status of another machine's run that has ended`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await startedElsewhere(w)
+    await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = now() WHERE id = ${id}`
+    expect((await stop(w.deps, id, false)).body).toEqual({
+      success: true,
+      output: { id, status: `done` },
+    })
   })
 })
 

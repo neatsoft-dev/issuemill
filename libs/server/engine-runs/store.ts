@@ -50,6 +50,7 @@ function toRun(row: postgres.Row): Run {
     account: row.account,
     resumeId: row.resume_id ?? null,
     provider: (row.provider ?? Provider.Claude) as Provider,
+    workerNode: row.worker_node ?? null,
   }
 }
 
@@ -84,12 +85,13 @@ export async function insertRun(
     }
     const added = await tx`
     INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
-      allow, issue, started_at, status, cause, account, finishing, resume_id, provider)
+      allow, issue, started_at, status, cause, account, finishing, resume_id, provider,
+      worker_node)
     VALUES (${run.id}, ${run.name}, ${run.mode}, ${run.model}, ${run.effort}, ${run.cwd},
       ${run.deadlineSec}, ${run.budgetMicros}, ${run.maxTurns}, ${run.allow}::text[],
       ${run.issue}, ${run.startedAt}, ${RunStatus.Running}, ${run.cause ?? null},
       ${account}, ${finishing}, ${run.resumeId},
-      ${run.provider ?? Provider.Claude})
+      ${run.provider ?? Provider.Claude}, ${run.workerNode ?? null})
     ON CONFLICT (issue) WHERE status = 1 AND mode = 3 AND issue IS NOT NULL DO NOTHING`
     await announceEngineChange(tx, added.count)
     return added.count === 1

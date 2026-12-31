@@ -1153,7 +1153,8 @@ function logStopFailure(
  * `finish` would store ({@link closeWithSteps}). Such a row's queue item moves on
  * and it counts toward its account's failure hold; a failure of the settle or of a step is logged
  * and the next row still goes on. A row under a minute old, or one whose unit systemd
- * cannot report, is kept rather than guessed.
+ * cannot report, is kept rather than guessed. Another machine's row (`workerNode`) is kept too,
+ * without asking: its unit is not here.
  */
 export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
   const active: Run[] = []
@@ -1163,6 +1164,10 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
   }
   let booted: Promise<Date | null> | undefined
   for (const run of await runningRuns(deps.sql)) {
+    if (run.workerNode) {
+      active.push(run)
+      continue
+    }
     const state = await deps.runner.status(run.id)
     const young = deps.now().getTime() - run.startedAt.getTime() < YOUNG_MS
     if (!state || state.alive || young) {
@@ -1229,9 +1234,14 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
  * the flag file its hook reads; the supervisor stops it at once after {@link GRACEFUL_STOP_SEC}.
  * With `now` it stops the unit and waits for it to go. A stop that outlasts that wait is still ok
  * once the run's row is closed: `finish` closes it before it pushes unpushed work (`rescue.ts`).
+ * A running run of another machine (`workerNode`) is refused: nothing here can stop it.
  */
 export async function stop(deps: EngineDeps, id: string, now: boolean): Promise<Outcome> {
-  if (!await getRun(deps.sql, id)) return fail(`no run ${id}`, 2)
+  const run = await getRun(deps.sql, id)
+  if (!run) return fail(`no run ${id}`, 2)
+  if (run.status === RunStatus.Running && run.workerNode) {
+    return fail(`run ${id} is on another machine and cannot be stopped from here`)
+  }
   const active = await activeRuns(deps)
   if (!active.some((run) => run.id === id)) {
     return ok({ id, status: STATUS_NAMES[(await getRun(deps.sql, id))!.status] })

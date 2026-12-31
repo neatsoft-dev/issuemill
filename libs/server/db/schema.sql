@@ -2723,6 +2723,8 @@ CREATE TABLE runs (
     stream_state JSONB,
     -- An ended run's closing steps still to be carried out (`ClosingStep`, docs/engine-runs.md).
     closing_steps INT2[] NOT NULL DEFAULT '{}',
+    -- The machine a run belongs to; NULL is the engine's own host.
+    worker_node UUID,
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
     CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3, 4)),
     CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 11),
