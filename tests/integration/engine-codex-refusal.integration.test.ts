@@ -434,13 +434,15 @@ Deno.test(`a hold the database refuses to write refuses no call and stops no lea
   })
 })
 
-/** Starts a run over the session `files` and answers its brief. */
+/** Starts a run on `personal`, the first by weight, over the session `files`; answers its brief. */
 async function started(
   sql: postgres.Sql,
   files: Record<string, string>,
   input: Partial<StartInput> = {},
   over: Partial<EngineDeps> = {},
 ) {
+  await account(sql, `personal`, Provider.Claude)
+  await sql`UPDATE account_groups SET weight = 10 WHERE account = 'personal'`
   const host = accountHost(files)
   const runFiles: FakeFiles = fakeFiles()
   const deps = fakeEngineDeps(sql, {

@@ -20,37 +20,10 @@ Deno.test(`a write or lead run runs on its project's account, whatever its agent
   }
 })
 
-Deno.test(`group pool chooses only eligible providers, never personal by default`, () => {
-  const pool = {
-    claude: `work`,
-    available: [
-      { account: `agy`, provider: Provider.Antigravity },
-      { account: `work`, provider: Provider.Claude },
-    ],
-  }
-  const place = (mode: RunMode, options = pool) =>
-    runPlacement(mode, `codex`, Provider.Codex, options)
-  for (const mode of [RunMode.Read, RunMode.Plan]) {
-    expect(place(mode)).toEqual(pool.available[1])
-    expect(place(mode, { ...pool, claude: `agy` })).toBeNull()
-  }
-  for (const mode of [RunMode.Write, RunMode.Lead]) {
-    expect(place(mode)).toEqual(pool.available[0])
-    expect(place(mode, { ...pool, available: [] })).toBeNull()
-  }
-})
-
 const primary = { account: `primary`, provider: Provider.Claude }
 const other = { account: `other`, provider: Provider.Claude }
 const codex = { account: `codex`, provider: Provider.Codex }
 const agy = { account: `agy`, provider: Provider.Antigravity }
-
-Deno.test(`legacy groups prefer the eligible primary in every mode`, () => {
-  const pool = { claude: other.account, available: [other, primary] }
-  for (const mode of [RunMode.Read, RunMode.Plan, RunMode.Write, RunMode.Lead]) {
-    expect(runPlacement(mode, primary.account, primary.provider, pool)).toEqual(primary)
-  }
-})
 
 Deno.test(`empty weighted groups never fall back to the primary`, () => {
   for (const mode of [RunMode.Read, RunMode.Plan, RunMode.Write, RunMode.Lead]) {
@@ -102,18 +75,16 @@ Deno.test(`zero weights wait for all positives then rotate by starts in pool ord
 })
 
 for (
-  const [weights, expected] of [
-    [[1, 1, 1], [20, 20, 20]],
-    [[3, 2, 1], [30, 20, 10]],
-  ]
+  const [weights, expected, total] of [
+    [[1, 1, 1], [20, 20, 20], 60],
+    [[3, 2, 1], [30, 20, 10], 60],
+    [[3, 1], [6, 2], 8],
+  ] as const
 ) {
-  Deno.test(`weights ${weights.join(`:`)} split 60 starts into ${expected.join(`, `)}`, () => {
-    const available = [primary, codex, agy].map((entry, i) => ({
-      ...entry,
-      weight: weights[i],
-      starts: 0,
-    }))
-    for (let i = 0; i < 60; i++) {
+  Deno.test(`weights ${weights.join(`:`)} split ${total} starts into ${expected.join(`, `)}`, () => {
+    const accounts = [primary, codex, agy]
+    const available = weights.map((weight, i) => ({ ...accounts[i], weight, starts: 0 }))
+    for (let i = 0; i < total; i++) {
       const pick = runPlacement(RunMode.Lead, primary.account, primary.provider, { available })
       const chosen = available.find((entry) => entry.account === pick?.account)
       if (!chosen) throw new Error(`Expected a group account`)

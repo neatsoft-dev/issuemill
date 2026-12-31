@@ -62,7 +62,10 @@ export async function readAccountProviders(sql: postgres.Sql): Promise<Map<strin
 }
 
 /** The coding agent `account` signs in to: its offered row's, else Claude Code. */
-export async function readAccountProvider(sql: postgres.Sql, account: string): Promise<Provider> {
+export async function readAccountProvider(
+  sql: postgres.Sql | postgres.TransactionSql,
+  account: string,
+): Promise<Provider> {
   const [row] = await sql<{ provider: number }[]>`
     SELECT provider FROM engine_accounts WHERE account = ${account}`
   return (row?.provider ?? Provider.Claude) as Provider

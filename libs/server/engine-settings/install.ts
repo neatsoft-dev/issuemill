@@ -20,7 +20,6 @@ import {
 } from "@domain/engine"
 import { processEnv } from "@spy4x/platform/server/process"
 import type { EnvReader } from "@spy4x/platform/server/process"
-import { GroupPools } from "./group-pools.ts"
 import { type } from "arktype"
 
 /** The installation's settings. */
@@ -49,8 +48,6 @@ export interface Install {
   woodpeckerUrl: string | null
   /** Pending workflows a repository may have before full CI waits for another sweep. */
   ciPendingRepoLimit: number
-  /** Ordered eligible accounts and the Claude fallback for each opted-in group. */
-  groupPools?: typeof GroupPools.infer
 }
 
 /**
@@ -156,11 +153,6 @@ export function readInstall(env: EnvReader): Install {
     .replace(/(.)\/+$/, `$1`)
   if (!ABSOLUTE.test(memoryDir)) throw new Error(`ENGINE_MEMORY_DIR must be absolute`)
   const timeZone = readTimeZone(env)
-  const raw = env.get(`ENGINE_GROUP_POOLS`)?.trim()
-  const pools = raw ? type(`string.json.parse`).to(GroupPools)(raw) : []
-  if (pools instanceof type.errors) {
-    throw new Error(`ENGINE_GROUP_POOLS must list unique groups with accounts including claude`)
-  }
   const woodpeckerUrl = readWoodpeckerUrl(env)
   const rawLimit = env.get(`ENGINE_CI_PENDING_REPO_LIMIT`)?.trim()
   const limit = rawLimit ? type(`string.integer.parse`).to(`number.integer >= 0`)(rawLimit) : 6
@@ -177,7 +169,6 @@ export function readInstall(env: EnvReader): Install {
     timeZone,
     woodpeckerUrl,
     ciPendingRepoLimit: limit,
-    ...(pools.length ? { groupPools: pools } : {}),
   }
 }
 

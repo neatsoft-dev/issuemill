@@ -217,13 +217,23 @@ Deno.test(`a dry run's claude receives no credentials`, async () => {
   }
 })
 
-Deno.test(`a group pool dry run uses the same Claude fallback as a real read`, async () => {
+Deno.test(`a group's dry run signs in as the Claude account a read would start on`, async () => {
+  const entry = { weight: 1, starts: 0 }
+  const codex = { account: `openai`, provider: Provider.Codex, ...entry }
+  const claude = { account: `work`, provider: Provider.Claude, ...entry }
   const run = {
     account: `openai`,
     problem: null,
-    pool: { claude: `work`, available: [{ account: `work`, provider: Provider.Claude }] },
+    pool: { group: `g`, available: [codex, claude] },
   }
   const { deps, calls } = dryDeps(run, { signIn: SETUP_TOKEN }, Provider.Codex)
   await dryRunEnv(deps, CWD)
   expect(calls.signIn).toEqual([`work`])
+
+  const none = { ...run, pool: { group: `g`, available: [codex] } }
+  const refused = dryDeps(none, { signIn: SETUP_TOKEN }, Provider.Codex)
+  expect(await dryRunEnv(refused.deps, CWD)).toEqual({
+    refused: `the dry run cannot sign in as openai: no eligible Claude account in its group`,
+  })
+  expect(refused.calls.signIn).toEqual([])
 })

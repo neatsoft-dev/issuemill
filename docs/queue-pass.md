@@ -143,10 +143,10 @@ Any other database error still fails the whole pass, which starts nothing.
 2. **The stops**, in the old engine's order: paused, the overall ceiling reached. No dollar amount
    stops a whole pass. The first that holds is one `stopped` row, and the pass ends. No usage
    percentage stops a pass or holds a project. An account with no sign-in, a pause or a refusal
-   still running holds only its projects, whose items record `its account is held: …`
+   still running holds only its projects, and only while no other account of their group can take a
+   run. Their items record `its account is held: …`
    ([Accounts](queue-dispatch.md#accounts)). A group whose projects spent its daily limit today
-   holds only its
-   projects, which record `its group is held: …` ([A group's daily
+   holds only its projects, which record `its group is held: …` ([A group's daily
    limit](engine-budget.md#a-groups-daily-limit)).
 
    **The load hold** comes next and does not end the pass. It holds when the host's CPU pressure

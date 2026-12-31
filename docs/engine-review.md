@@ -153,8 +153,8 @@ same way, then runs `claude -p` in the foreground in the checkout on the same br
 the brief's dry-run section, with the read tools only (and, with a site host, the same fetch rule
 and hook as the real run) and the same limits. That `claude` gets
 `HOME`, `PATH` (the `gh` wrapper first, as in a real run, or every command is refused) and the
-sign-in of the account a real run there uses: the project's Claude
-account or its [group fallback](engine-providers.md#group-pools), as for any read run. It
+sign-in of the account a real run there would start on, a Claude Code account of the project's
+[group](engine-providers.md#group-pools). It
 never uses the host's default `claude` login. A project with no usable account (none, one outside
 its group, a deleted group, or no sign-in on the host) is refused with exit 1 and a line naming the
 account and the cause, and `claude` does not run. It prints the bundle's

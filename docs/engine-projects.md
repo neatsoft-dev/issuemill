@@ -123,14 +123,14 @@ While any project is live, the dispatcher and the tick use the same view.
 
 ## Set the account
 
-Each project has one primary account ([group fallback](engine-providers.md#group-pools)): a profile
-name such as `personal`, `neatsoft` or a client's,
-lowercase letters, digits and dashes, up to 40. A Claude Code account's sign-in is the token file
-`~/.config/claude-<name>/token` on the engine's host, which `claude-as <name> --setup` writes
-(dotfiles `docs/claude-accounts.md`), or instead an Anthropic API key in
+Each project has one account of its own, and its group's other accounts share its new runs
+([group pools](engine-providers.md#group-pools)). An account is a profile name such as `personal`,
+`neatsoft` or a client's, lowercase letters, digits and dashes, up to 40. A Claude Code account's
+sign-in is the token file `~/.config/claude-<name>/token` on the engine's host, which `claude-as
+<name> --setup` writes (dotfiles `docs/claude-accounts.md`), or instead an Anthropic API key in
 `~/.config/claude-<name>/api-key` ([engine-runs.md](engine-runs.md#accounts)). Only the name is
-stored, in `project_accounts`, with the project's group ([Groups](#groups)); a project without a
-row belongs to no group and runs nothing, never on another account. How a run uses the token:
+stored, in `project_accounts`, with the project's group ([Groups](#groups)); a project without a row
+belongs to no group and runs nothing, never on another account. How a run uses the token:
 [engine-runs.md](engine-runs.md#accounts).
 
 The accounts on offer are the ones of the project's group whose sign-in the dispatcher last
@@ -238,7 +238,8 @@ Each account's membership stores a whole weight from 0 to 10. Existing and new m
 start at 1. Moving the account to another group resets it to 1. Assigning the same group again
 keeps the weight. Only a live administrator who belongs to the group can change it. A change
 writes an `account.weight_set` audit event with `{ account, group, old, new }` and sends one
-engine change notification. The dispatcher does not use these weights yet.
+engine change notification. The weights share the group's
+new runs over its accounts ([group pools](engine-providers.md#group-pools)).
 
 Two commands move them, each with an idempotency key, the administrator role and the second
 factor, like the lead limit. Limits uses the first to assign an account of no group, or of a

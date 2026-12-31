@@ -26,10 +26,9 @@ export interface OfferedAccount {
   provider: Provider
 }
 
-/** Accounts in configuration order after checking membership, sign-in and holds. */
+/** A group's accounts that may start runs, each with its share and its recent starts. */
 export interface ProviderPool {
-  claude: string
-  available: OfferedAccount[]
+  available: readonly WeightedAccount[]
 }
 
 interface WeightedAccount extends OfferedAccount {
@@ -43,31 +42,24 @@ function compareAccounts(a: WeightedAccount, b: WeightedAccount): number {
   return a.starts / a.weight - b.starts / b.weight || b.weight - a.weight
 }
 
-/** Weighted groups share starts among eligible accounts. Legacy pools prefer the primary. */
+/**
+ * The account and agent a run in `mode` starts on, `null` for none: the next one of `pool` by
+ * weight, else, without a pool, `account`. A read or planning run runs Claude Code only.
+ */
 export function runPlacement(
   mode: RunMode,
   account: string,
   provider: Provider,
-  pool?: ProviderPool | { available: readonly WeightedAccount[] },
+  pool?: ProviderPool,
 ): OfferedAccount | null {
   const readOnly = mode === RunMode.Read || mode === RunMode.Plan
-  if (pool && !(`claude` in pool)) {
+  if (pool) {
     let best: WeightedAccount | undefined
     for (const entry of pool.available) {
       if (readOnly && entry.provider !== Provider.Claude) continue
       if (!best || compareAccounts(entry, best) < 0) best = entry
     }
     return best ? { account: best.account, provider: best.provider } : null
-  }
-  if (pool) {
-    const primary = pool.available.find((entry) => entry.account === account)
-    if (!readOnly) return primary ?? pool.available[0] ?? null
-    if (primary?.provider === Provider.Claude) return primary
-    const claude = pool.available.find((entry) =>
-      entry.account === pool.claude && entry.provider === Provider.Claude
-    )
-    if (claude) return claude
-    return null
   }
   if (readOnly && provider !== Provider.Claude) return null
   return { account, provider }

@@ -28,14 +28,12 @@ import {
   OTHER,
   PROJECT_GROUP_SET_EVENT,
   type ProjectGroupChange,
-  Provider,
-  type ProviderPool,
+  type Provider,
   reachedLimit,
-  RunMode,
   WORKSPACE,
 } from "@domain/engine"
-import { readRunPools } from "./group-pools.ts"
-import { codeProject, install } from "./install.ts"
+import { type GroupPool, readGroupPools } from "./project-pool.ts"
+import { codeProject } from "./install.ts"
 import { canSteerEngine, UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
@@ -277,7 +275,7 @@ export async function readGroupChoices(
  * no account at all. The two groups differ only if the database's tie between them was lost.
  */
 export async function readProjectBinding(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   project: string,
 ): Promise<ProjectBinding | null> {
   const [row] = await sql<ProjectBinding[]>`
@@ -298,7 +296,7 @@ interface ProjectBinding {
 }
 
 /** The account a run of a project signs in as, or why nothing of that project may start. */
-export type RunAccount = { account: string; problem: null; pool?: ProviderPool } | {
+export type RunAccount = { account: string; problem: null; pool?: GroupPool } | {
   account: string | null
   problem: string
 }
@@ -308,12 +306,13 @@ export type RunAccount = { account: string; problem: null; pool?: ProviderPool }
  * project's group. A project with no account is refused ({@link noAccount}), and so is one whose
  * account is in another group ({@link accountOutsideGroup}), never run on another account instead.
  * A project whose group is deleted is refused too ({@link groupDeleted}) until it moves.
- * Outside a project only an explicit account is eligible.
+ * Outside a project only an explicit account is eligible. A `launch` in a project also gets its
+ * group's pool at `launch.now` ({@link readGroupPools}).
  */
 export async function readRunAccount(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   project: string,
-  launch?: { mode: RunMode; now: Date; account?: string },
+  launch?: { now: Date; account?: string },
 ): Promise<RunAccount> {
   if (project === WORKSPACE || project === OTHER) {
     return launch?.account
@@ -329,28 +328,8 @@ export async function readRunAccount(
     return { account: binding.account, problem: accountOutsideGroup(binding.account) }
   }
   const account = binding.account
-  if (launch && install().groupPools?.some((pool) => pool.group === binding.group)) {
-    const pool = (await readRunPools(sql, install().groupPools, launch.now)).get(account)
-    if (!pool) return { account, problem: accountOutsideGroup(account) }
-    return { account, problem: null, pool }
-  }
-  // Without a configured pool only a unique Claude login in this group may handle a read.
-  if (launch && (launch.mode === RunMode.Read || launch.mode === RunMode.Plan)) {
-    const available = await sql<{ account: string; provider: Provider }[]>`
-      SELECT a.account, e.provider FROM account_groups a JOIN engine_accounts e USING (account)
-       WHERE a.group_id = ${binding.group} AND e.provider = ${Provider.Claude}
-         AND EXISTS (SELECT 1 FROM engine_accounts p
-                      WHERE p.account = ${account} AND p.provider <> ${Provider.Claude})
-         AND NOT EXISTS (SELECT 1 FROM engine_account_holds h
-                          WHERE h.account = a.account AND h.until > ${launch.now})
-         AND NOT EXISTS (SELECT 1 FROM engine_account_pauses s
-                          WHERE s.account = a.account
-                            AND (s.until IS NULL OR s.until > ${launch.now}))`
-    if (available.length === 1 && available[0].account !== account) {
-      return { account, problem: null, pool: { claude: available[0].account, available } }
-    }
-  }
-  return { account, problem: null }
+  const pool = launch && (await readGroupPools(sql, launch.now)).get(account)
+  return { account, problem: null, pool }
 }
 
 /** The account weights of one live group within the caller's scope. */

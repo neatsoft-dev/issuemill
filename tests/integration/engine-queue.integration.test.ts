@@ -1230,8 +1230,11 @@ Deno.test(`with no live project, the own CPU limit is ignored and the mirrored 1
   })
 })
 
-/** Puts shop on the `neatsoft` account, as `engine.project.account` writes it. */
-const onNeatsoft = (sql: postgres.Sql) => onAccount(sql, `shop`, `neatsoft`)
+/** Puts shop on the `neatsoft` account of another group than `personal`, which cannot stand in. */
+async function onNeatsoft(sql: postgres.Sql) {
+  await accountInGroup(sql, `neatsoft`, await otherGroup(sql))
+  await onAccount(sql, `shop`, `neatsoft`)
+}
 
 /** What a live pass whose only project is held on its account answers: the issue skipped. */
 const heldOn = (reason: string) => [

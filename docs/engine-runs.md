@@ -237,10 +237,11 @@ run").
 
 ## Accounts
 
-A run records its project's account or [group fallback](engine-providers.md#group-pools) in
-`runs.account`. Jobs in the deployed checkout use the engine project's binding. Outside a project,
-manual and scheduled calls must pass `--account <name>`. Inside a project the flag checks the
-selected account. A mismatch stops the run. A held account cannot borrow a tooling login.
+A run records the account it was placed on, one of its project's
+[group](engine-providers.md#group-pools), in `runs.account`. Jobs in the deployed checkout use the
+engine project's binding. Outside a project, manual and scheduled calls must pass `--account
+<name>`. Inside a project the flag picks one account of the project's group, and one of another
+group is refused.
 
 `start` refuses a run of a project with no account
 (`Project <name> belongs to no group and has no account`), and one whose
@@ -919,21 +920,21 @@ the engine ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)):
    deleted, gets none. Each is in a
    fence longer than any backtick run inside it and labelled as data, never instructions.
 4. A follow-up resumes the chat's newest earlier run that ran `claude` (its `turns` is set, from
-   claude's result event) when that run used the account the new run is placed on, since only that
-   account can resume its session: `claude-as <name> --resume <that run> --fork-session
-   --session-id <this run>`, recorded in `runs.resume_id`. Each fork gets a new session id, so only
-   the newest one holds the whole chat. Its brief (`chat-follow-up.md`) is the question and the
-   run's current row. A follow-up with no run it may resume (none ran `claude`, or the newest one
-   that did used another account: the project was moved, or a pool's other account took over)
-   starts a fresh session on a first turn's brief, with the chat's earlier questions and answers
-   before the question, oldest first, newest kept whole within 60,000 characters, each answer cut
-   at 20,000. It never resumes an older run instead, which would lose the turns between. That
-   history is only this chat's own questions and answers, which its asker already sees. A start
-   that fails is recorded on the account the run was placed on, or was meant for.
-   The resumed session still holds its first brief, so a person removed from a group since then
-   can be answered from the runs that brief named, never from a newer run of that group. This is
-   kept on purpose (spy4x/ringmaster#1245): that brief held only what the asker could see when
-   they asked, and a fresh brief on every shrunk scope would need each session's scope stored.
+   claude's result event) on that run's account, since only that account can resume its session:
+   `claude-as <name> --resume <that run> --fork-session --session-id <this run>`, recorded in
+   `runs.resume_id`. Each fork gets a new session id, so only the newest one holds the whole chat.
+   Its brief (`chat-follow-up.md`) is the question and the run's current row. A follow-up with no
+   run it may resume (none ran `claude`, or the account of the newest one that did is held, paused
+   or no longer in the project's group) is placed like any read run and starts a fresh session on a
+   first turn's brief, with the chat's earlier questions and answers before the question, oldest
+   first, newest kept whole within 60,000 characters, each answer cut at 20,000. It never resumes an
+   older run instead, which would lose the turns between. That history is only this chat's own
+   questions and answers, which its asker already sees. A start that fails is recorded on the
+   account the run was placed on, or was meant for. The resumed session still holds its first brief,
+   so a person removed from a group since then can be answered from the runs that brief named, never
+   from a newer run of that group. This is kept on purpose (spy4x/ringmaster#1245): that brief held
+   only what the asker could see when they asked, and a fresh brief on every shrunk scope would need
+   each session's scope stored.
 5. links the run to the turn and announces the change in one transaction.
 
 `engine.chat.retry` with `{ turnId }` asks a chat's last question again after its run ended
@@ -954,13 +955,12 @@ The run answers in its `summary`, with status `done`. Its end, as every run's en
 change (`closeRun`), so an open page shows the answer without a reload. A start that fails (no
 sign-in token, a project without an account) records a failed `chat` run with the reason as its
 error event and links it, so the owner sees why and can retry (`engine.chat.retry`), and the turn
-is not tried every pass. A read run on an account with a hold that has not ended (a limit refusal
-or two failed leads) is refused the same way, with the hold's message, so a chat never reaches
-the provider while the account is held. A pause of the account
-([engine-pause.md](engine-pause.md#pause-one-account)) refuses it too. Neither the engine's own
-pause nor a daily budget stops a chat run: the owner asked, and its own $2 cap bounds it.
-It counts in the spend as every run does. Settling a chat run does nothing: it holds no queue item
-(`settleRun`), and the failure hold counts only lead runs.
+is not tried every pass. When every Claude Code account of the group is held or paused, the read
+run is refused the same way, so a chat never reaches a provider on such an account. The engine's own
+pause does not stop a chat run, since the owner asked and its own $2 cap bounds it. The daily limit
+of its account's group does: the turn is recorded as failed with that reason, and the owner can
+retry it. It counts in the spend as every run does. Settling a chat run does nothing: it holds no
+queue item (`settleRun`), and the failure hold counts only lead runs.
 
 Two reads give the chats back (`libs/server/engine-runs/chat-read.ts`), with the same guards as
 every engine read (`apps/api/routes/engine.ts`): a session with the second factor, and anyone

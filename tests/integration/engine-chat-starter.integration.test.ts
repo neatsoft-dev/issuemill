@@ -1,7 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
-import { ChatContext, DEFAULT_ACCOUNT, Provider, RunMode } from "@domain/engine"
+import { ChatContext, DEFAULT_ACCOUNT, Provider } from "@domain/engine"
 import {
   addEvent,
   type ChatDeps,
@@ -16,24 +16,16 @@ import {
   runEvents,
   runProject,
   RunStatus,
-  runTarget,
   type StartInput,
 } from "@server/engine-runs/+lib.ts"
-import { setInstall } from "@server/engine-settings/+lib.ts"
-import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import "@server/engine-settings/testing.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { UserRole } from "@domain/identity"
-import {
-  accountInGroup,
-  engineGroup,
-  joinEngineGroup,
-  onAccount,
-  otherGroup,
-} from "./engine-groups.ts"
+import { accountInGroup, joinEngineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -539,11 +531,10 @@ Deno.test(`a retried turn whose start fails records the failed run under its ret
 /** The project every chat run is of: they all start in the install folder. */
 const CHAT_PROJECT = runProject(null, INSTALL_DIR)
 
-/** {@link ports} whose target is `start`'s own choice, as `engine:chat` wires it. */
+/** {@link ports} whose target is the engine's own choice, as `engine:chat` wires it. */
 function realPorts(sql: postgres.Sql) {
   const made = ports(sql)
-  made.deps.target = async () =>
-    (await runTarget(sql, { mode: RunMode.Read, cwd: INSTALL_DIR }, NOW)).target
+  made.deps.target = chatReads(sql, () => NOW).target
   return made
 }
 
@@ -608,20 +599,11 @@ Deno.test(`a refused turn retried on the new account starts without resume and w
   })
 })
 
-/** Runs `body` with `one` and `two` in a pool of the engine's group whose Claude login is `two`. */
-async function withPool(sql: postgres.Sql, body: () => Promise<void>) {
+/** Offers `one`, the chat project's account, and `two` of the same group on the host. */
+async function offerPair(sql: postgres.Sql) {
   await sql`INSERT INTO engine_accounts (account) VALUES ('one'), ('two')`
   await onAccount(sql, CHAT_PROJECT, `one`)
   await accountInGroup(sql, `two`)
-  setInstall({
-    ...TEST_INSTALL,
-    groupPools: [{ group: await engineGroup(sql), accounts: [`one`, `two`], claude: `two` }],
-  })
-  try {
-    await body()
-  } finally {
-    setInstall(TEST_INSTALL)
-  }
 }
 
 /** Holds `account` at its usage limit for an hour from NOW. */
@@ -629,19 +611,23 @@ const holdUntilLater = (sql: postgres.Sql, account: string) =>
   sql`INSERT INTO engine_account_holds (account, until, run_id)
     VALUES (${account}, ${new Date(NOW.getTime() + 3_600_000)}, ${uuidV7()})`
 
-Deno.test(`a follow-up starts fresh when the project's account is held and the pool's Claude takes over`, async () => {
-  await withSchema((sql) =>
-    withPool(sql, async () => {
-      const chatId = await chat(sql, null)
-      await turn(sql, chatId, 1, `First?`, await answeredOn(sql, `one`, `from one`))
-      await holdUntilLater(sql, `one`)
-      await turn(sql, chatId, 2, `Second?`)
-      const { deps, started } = realPorts(sql)
-      await chatPass(deps)
-      expect(started[0].resume).toBeUndefined()
-      expect(started[0].brief).toContain(`Answer: from one`)
-    })
-  )
+Deno.test(`a follow-up resumes on its account though weight prefers a peer, and starts fresh on the peer while it is held`, async () => {
+  await withSchema(async (sql) => {
+    await offerPair(sql)
+    await sql`UPDATE account_groups SET weight = 10 WHERE account = 'one'`
+    const chatId = await chat(sql, null)
+    const first = await answeredOn(sql, `two`, `from two`)
+    await turn(sql, chatId, 1, `First?`, first)
+    await turn(sql, chatId, 2, `Second?`)
+    const { deps, started } = realPorts(sql)
+    await chatPass(deps)
+    expect(started[0].resume).toBe(first)
+    await holdUntilLater(sql, `two`)
+    await turn(sql, chatId, 3, `Third?`)
+    await chatPass(deps)
+    expect(started[1].resume).toBeUndefined()
+    expect(started[1].brief).toContain(`Answer: from two`)
+  })
 })
 
 /** The account and provider of the run a failed start records for one new chat turn. */
@@ -654,27 +640,19 @@ async function failedStartOn(sql: postgres.Sql) {
   return [run.account, run.provider]
 }
 
-Deno.test(`a failed start with no account placeable records the project's Claude account`, async () => {
-  await withSchema((sql) =>
-    withPool(sql, async () => {
+for (const provider of [Provider.Claude, Provider.Codex]) {
+  Deno.test(`a failed start with no account placeable records the project's own: ${Provider[provider]}`, async () => {
+    await withSchema(async (sql) => {
+      await offerPair(sql)
+      await sql`UPDATE engine_accounts SET provider = ${provider} WHERE account = 'one'`
       await holdUntilLater(sql, `one`)
       await holdUntilLater(sql, `two`)
-      expect(await failedStartOn(sql)).toEqual([`one`, Provider.Claude])
+      expect(await failedStartOn(sql)).toEqual([`one`, provider])
     })
-  )
-})
+  })
+}
 
-Deno.test(`a failed start of a Codex project records the pool's Claude account when none can be placed`, async () => {
-  await withSchema((sql) =>
-    withPool(sql, async () => {
-      await sql`UPDATE engine_accounts SET provider = ${Provider.Codex} WHERE account = 'one'`
-      await holdUntilLater(sql, `two`)
-      expect(await failedStartOn(sql)).toEqual([`two`, Provider.Claude])
-    })
-  )
-})
-
-Deno.test(`a failed start of a Codex project with no pool records its own account and agent`, async () => {
+Deno.test(`a failed start of a Codex project with no Claude peer records its own account and agent`, async () => {
   await withSchema(async (sql) => {
     await sql`INSERT INTO engine_accounts (account, provider) VALUES ('codex', ${Provider.Codex})`
     await onAccount(sql, CHAT_PROJECT, `codex`)

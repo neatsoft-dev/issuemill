@@ -6882,7 +6882,6 @@ Deno.test(`#1951 a newly held primary still starts on its eligible reserve`, asy
     await liveShop(sql)
     await accountInGroup(sql, `reserve`)
     await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
-    const group = await engineGroup(sql)
     const { deps } = starter(sql, () => Promise.resolve())
     deps.leadBrief = async () => {
       await sql`INSERT INTO engine_account_holds (account, until, run_id)
@@ -6890,16 +6889,8 @@ Deno.test(`#1951 a newly held primary still starts on its eligible reserve`, asy
       return `The brief.`
     }
     deps.start = (input) => start(fakeEngineDeps(sql, { now: () => NOW }), input)
-    setInstall({
-      ...TEST_INSTALL,
-      groupPools: [{ group, accounts: [`personal`, `reserve`], claude: `reserve` }],
-    })
-    try {
-      await passAt(sql, NOW, deps)
-      expect(await sql`SELECT account FROM runs`).toEqual([{ account: `reserve` }])
-    } finally {
-      setInstall(TEST_INSTALL)
-    }
+    await passAt(sql, NOW, deps)
+    expect(await sql`SELECT account FROM runs`).toEqual([{ account: `reserve` }])
   })
 })
 
@@ -6908,7 +6899,6 @@ Deno.test(`#1951 a primary held after placement waits for a retry on the reserve
     await liveShop(sql)
     await accountInGroup(sql, `reserve`)
     await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
-    const group = await engineGroup(sql)
     const { deps } = starter(sql, () => Promise.resolve())
     const runner = fakeRunner()
     const selected: string[] = []
@@ -6925,27 +6915,19 @@ Deno.test(`#1951 a primary held after placement waits for a retry on the reserve
       },
     })
     deps.start = (input) => start(engine, input)
-    setInstall({
-      ...TEST_INSTALL,
-      groupPools: [{ group, accounts: [`personal`, `reserve`], claude: `reserve` }],
+    await passAt(sql, NOW, deps)
+    expect(selected).toEqual([`personal`])
+    expect(runner.started).toHaveLength(0)
+    expect(await sql`SELECT account FROM runs`).toEqual([])
+    expect(await settledOf(sql)).toMatchObject({
+      status: QueueStatus.Queued,
+      attempts: 0,
+      lease_until: null,
     })
-    try {
-      await passAt(sql, NOW, deps)
-      expect(selected).toEqual([`personal`])
-      expect(runner.started).toHaveLength(0)
-      expect(await sql`SELECT account FROM runs`).toEqual([])
-      expect(await settledOf(sql)).toMatchObject({
-        status: QueueStatus.Queued,
-        attempts: 0,
-        lease_until: null,
-      })
-      await passAt(sql, NOW, deps)
-      await passAt(sql, NOW, deps)
-      expect(runner.started).toHaveLength(1)
-      expect(await sql`SELECT account FROM runs`).toEqual([{ account: `reserve` }])
-    } finally {
-      setInstall(TEST_INSTALL)
-    }
+    await passAt(sql, NOW, deps)
+    await passAt(sql, NOW, deps)
+    expect(runner.started).toHaveLength(1)
+    expect(await sql`SELECT account FROM runs`).toEqual([{ account: `reserve` }])
   })
 })
 

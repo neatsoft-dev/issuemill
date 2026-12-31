@@ -222,7 +222,8 @@ sign-in on the host holds any account's projects (`its account is held: No sign-
 …`). So does the owner's pause of the account
 ([engine-pause.md](engine-pause.md#pause-one-account)),
 and a limit refusal whose hold has not ended ([below](#a-refusal-at-the-usage-limit)). When several
-apply, the item records the first in that order.
+apply, the item records the first in that order. None of these holds a project while another
+account of its group can take a run ([group pools](engine-providers.md#group-pools)).
 Usage percentages hold nothing, whatever they read or however old the reading is: each group's
 daily limit decides what runs, and a refusal holds the account its provider refused.
 

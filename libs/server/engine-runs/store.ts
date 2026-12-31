@@ -57,6 +57,9 @@ function toRun(row: postgres.Row): Run {
 /** A competing launch took the room this lead expected. */
 export class NoLeadRoom extends Error {}
 
+/** The run's account is no longer the one its group's pool gives it. */
+export class PlacedElsewhere extends Error {}
+
 export interface RunAdmission {
   /** It finishes work already begun (`runs.finishing`). */
   finishing?: boolean
@@ -69,20 +72,24 @@ export interface RunAdmission {
  * Adds a run, `running` from `run.startedAt`. Answers false, adding nothing, when it is a lead run
  * on an issue another running lead holds (`runs_one_lead_per_issue`); any other error throws.
  * The load hold counts finishing and red-main slots separately until the run ends. An added
- * run announces the change (`announceEngineChange`) at its commit.
+ * run announces the change (`announceEngineChange`) at its commit. `stillPlaced` checks the
+ * run's account in the same transaction, after the lead room: false adds nothing and throws
+ * {@link PlacedElsewhere}.
  */
 export async function insertRun(
   sql: postgres.Sql,
   run: Run,
   { finishing = false, hasRoom }: RunAdmission = {},
+  stillPlaced?: (tx: postgres.TransactionSql) => Promise<boolean>,
 ): Promise<boolean> {
-  return await sql.begin(hasRoom ? `isolation level read committed` : ``, async (tx) => {
+  return await sql.begin(`isolation level read committed`, async (tx) => {
     const account = run.account ?? DEFAULT_ACCOUNT
     if (hasRoom) {
       // A separate statement after the wait sees the previous launch's committed insert.
       await tx`SELECT pg_advisory_xact_lock(hashtextextended('engine-lead-room', 0))`
       if (!await hasRoom(tx, account)) throw new NoLeadRoom()
     }
+    if (stillPlaced && !await stillPlaced(tx)) throw new PlacedElsewhere()
     const added = await tx`
     INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
       allow, issue, started_at, status, cause, account, finishing, resume_id, provider,
@@ -99,7 +106,10 @@ export async function insertRun(
 }
 
 /** One run, or null. */
-export async function getRun(sql: postgres.Sql, id: string): Promise<Run | null> {
+export async function getRun(
+  sql: postgres.Sql | postgres.TransactionSql,
+  id: string,
+): Promise<Run | null> {
   const [row] = await sql`SELECT * FROM runs WHERE id = ${id}`
   return row ? toRun(row) : null
 }

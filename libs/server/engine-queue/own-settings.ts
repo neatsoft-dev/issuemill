@@ -12,13 +12,13 @@ import {
   type LoadLimits,
   noAccount,
   type OfferedAccount,
+  Provider,
   RunMode,
   runPlacement,
 } from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
-import { readRunPools } from "@server/engine-settings/group-pools.ts"
-import { install } from "@server/engine-settings/install.ts"
+import { readGroupPools } from "@server/engine-settings/project-pool.ts"
 import { readDeletedGroupStops, readGroupHolds } from "@server/engine-settings/groups.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
 import { ENDED_RUNS, type EndedRun } from "./holds.ts"
@@ -207,8 +207,9 @@ export async function readOwnRuns(
 }
 
 /**
- * The settings that can refuse a start, read in the caller's transaction. A pool with a usable
- * alternative releases its primary's quota hold. Only the tick needs the data for ranking.
+ * The settings that can refuse a start, read in the caller's transaction. An account's hold, pause
+ * or missing sign-in holds its projects only while no account of its group may start runs. Only the
+ * tick needs the data for ranking.
  */
 export async function readStartInputs(
   tx: postgres.Sql | postgres.TransactionSql,
@@ -225,7 +226,7 @@ export async function readStartInputs(
   const accounts = new Map(accountRows.map((row) => [row.project, row.account]))
   const held = await readAccountHolds(tx)
   const pauses = await readAccountPauses(tx, now)
-  const pools = await readRunPools(tx, install().groupPools, now)
+  const pools = await readGroupPools(tx, now)
   const accountHolds = new Map<string, string>()
   for (const account of new Set([DEFAULT_ACCOUNT, ...accounts.values()])) {
     const hold = accountStop(
@@ -235,10 +236,7 @@ export async function readStartInputs(
       now,
       pauses.get(account),
     )
-    const pool = pools.get(account)
-    if (pool?.available.length) continue
-    if (hold !== null) accountHolds.set(account, hold)
-    else if (pool) accountHolds.set(account, `no eligible account in its group pool`)
+    if (hold !== null && !pools.get(account)?.available.length) accountHolds.set(account, hold)
   }
   const stops = new Map(projects.filter((p) => !accounts.has(p)).map((p) => [p, noAccount(p)]))
   for (const [project, reason] of await readDeletedGroupStops(tx)) stops.set(project, reason)
@@ -277,8 +275,8 @@ export async function ownInputs(
   for (const [project, account] of accounts) {
     const pool = pools.get(account)
     if (!pool) continue
-    const provider = offered.get(account)
-    const target = provider && runPlacement(RunMode.Write, account, provider, pool)
+    const provider = offered.get(account) ?? Provider.Claude
+    const target = runPlacement(RunMode.Write, account, provider, pool)
     if (target) paceAccounts.set(project, target.account)
     else paceAccounts.delete(project)
   }

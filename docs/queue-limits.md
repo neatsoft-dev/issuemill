@@ -152,6 +152,6 @@ last 24
 hours, a running run counting up to now, read in the tick's start reads from both engines' runs
 (`engine_runs` and `runs`, a run in both counting once); the last start and the runs running
 come from the same rows (`libs/server/engine-queue/standings.ts`). The pace comes from the
-assigned account's `engine_usage` row in the same snapshot. In a group pool, a quota hold or pause
-switches the comparison to the first eligible account until the primary returns. The pace is 0
+`engine_usage` row, in the same snapshot, of the account the project's next lead would start on
+([group pools](engine-providers.md#group-pools)). The pace is 0
 if no account is eligible, its row is missing or its reset has passed or is more than a week ahead.

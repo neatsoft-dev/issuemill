@@ -31,46 +31,44 @@ the set changes. Remove one of the two folders to offer it again.
 
 ## Which agent a run starts
 
-- A write or lead run prefers the project's assigned account. An opted-in group can provide
-  alternatives.
-- Reads and planning runs (a chat, a planning pass, the retro) start Claude Code on the
-  project's Claude account or the group's fallback. Without a pool, a non-Claude project needs a
-  single available Claude account in its own group. Its brief and its tool
-  limits (`--allowedTools`, `dontAsk`; no tools at all for a planning run) are Claude Code's.
-  `start` refuses it, with the hold's message and no run, while its account has a hold that has
-  not ended (`engine_account_holds`); a write or lead run is not refused by it, except in a
-  [group pool](#group-pools), where holds can leave it no account. The owner's pause of the
-  account refuses every run
-  ([engine-pause.md](engine-pause.md#pause-one-account)). A usage-limit hold, unlike the other
-  holds, also refuses the account's command line inside runs of other accounts
-  ([engine-runs.md](engine-runs.md#inside-a-run)).
+- A new run of a project starts on an account of the project's group, chosen by weight
+  ([group pools](#group-pools)).
+- Reads and planning runs (a chat, a planning pass, the retro) start only on the group's Claude
+  Code accounts. Their brief and their tool limits (`--allowedTools`, `dontAsk`; no tools at all
+  for a planning run) are Claude Code's.
+- An account with a hold that has not ended (`engine_account_holds`) or a pause of the owner
+  ([engine-pause.md](engine-pause.md#pause-one-account)) gets no new run of a group's project. A
+  usage-limit hold, unlike the other holds, also refuses the account's command line inside runs of
+  other accounts ([engine-runs.md](engine-runs.md#inside-a-run)).
 - Only a Claude Code run can continue another run's session: `start` refuses a Codex or
   Antigravity run with `--resume`.
 
 ### Group pools
 
-Assign accounts to their group first. Use the group's ID from `engine:settings` and set
-`ENGINE_GROUP_POOLS` in the host's engine environment to a JSON array like this one.
+Every live group shares its projects' new runs over its accounts, in proportion to the weights
+set on Limits. An account can take a run when the host has a sign-in for it and no hold or pause of
+it is in force. The next run goes to the account with the fewest new runs per weight. On a tie the
+higher weight goes first, then the earlier name. Weight 0 is a reserve: it takes runs only while no
+account with a weight can.
 
-```json
-[{"group":"01990000-0000-7000-8000-000000000001","accounts":["agy","codex","work"],"claude":"work"}]
-```
+The count covers the last 24 hours, over the projects the group owns now, without resumed runs. It
+is read again under a lock of the group when a run is recorded, so runs that start together do not
+all land on one account.
 
-Include the project's assigned account and the chosen Claude fallback in the list. On a quota
-hold or a pause, new writes and leads take the first available account in list order. A missing or
-refused sign-in, or repeated failures, on the primary still stop the project. The dispatcher
-and launcher ignore
-accounts outside the group, offline accounts, held accounts and paused accounts. Reads and
-plans need
-the assigned Claude account or the named Claude fallback. No eligible account means no
-launch. A group budget
-stop still applies. Existing runs keep their account and a resume cannot switch accounts.
+- **A held or paused account** gets no new run. Its projects go on with the group's other accounts,
+  and it takes its share again when the hold or pause ends. A project waits only while no account of
+  its group can take a run, and then says why its own account cannot.
+- **`--account <name>`** starts on any account of the project's group that can take the run. One
+  outside the group is refused.
+- **`--resume <run>`** stays on that run's account, since only it holds the session. While it is
+  held or paused, the resume is refused.
+- **No Claude Code account** that can take a run in the group means its reads and plans are refused.
+- **A group none of whose accounts has a sign-in on the host** shares nothing: its projects' runs
+  are refused for their own account's missing sign-in.
 
-The separate `readProjectPool` settings query shows eligible group members without requiring
-the primary profile. It keeps zero-weight reserves and limits reads and plans to Claude. Each
-account's count covers new runs started in the last 24 hours across projects the group owns
-now. Outstanding new starts supplied by the caller count once by run ID. A stored run takes
-precedence, even when it is a resume. This query does not change dispatch or launch.
+The group's daily limit and its deletion stop every account's runs. Existing runs keep their
+account. `readGroupPools` in `libs/server/engine-settings/project-pool.ts` reads the pools, and
+`runTarget` in `libs/server/engine-runs/lifecycle.ts` places a run.
 
 ## What each agent takes from the harness
 
@@ -216,11 +214,11 @@ mkdir -p ~/.config/issuemill/agy-aliases/agy-personal ~/.config/issuemill/agy-al
 Each entry named `agy-<suffix>` offers that full account name. Use lowercase letters, digits
 and hyphens, starting the suffix with a letter or digit, up to 40 characters including `agy-`.
 After the dispatcher discovers the names, assign each unused alias to its own group in Limits.
-Add it to that group's [pool](#group-pools) and reload the engine environment. Keep the group's
+It then shares that group's runs by its [weight](#group-pools). Keep the group's
 own Claude account for Read and Plan. A name shared with another provider is unavailable.
 
-To undo this, restore the previous pools and reload the engine environment. Move any projects
-on an alias back to a primary in their group before removing its empty marker with `rmdir`.
+To undo this, move any projects on an alias to another account of their group, then remove its
+empty marker with `rmdir`.
 Launch checks the marker and subscription settings again.
 
 **Command line.**

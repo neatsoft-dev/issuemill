@@ -1,5 +1,4 @@
-import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { readInstall, setInstall } from "@server/engine-settings/+lib.ts"
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -26,7 +25,8 @@ import { readNewRun } from "@server/engine-run/+lib.ts"
 import { getRun, RunStatus, start } from "@server/engine-runs/+lib.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { migratedSchema } from "./migrated-schema.ts"
-import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
+import { failureHold, limitHold, signInHold } from "@domain/engine"
+import { accountInGroup, onAccount, otherGroup } from "./engine-groups.ts"
 
 /**
  * The holds and counts a pass with a live project reads from the new engine's own runs, never from
@@ -542,13 +542,11 @@ Deno.test(`a done run settled late reads the end before it, not a failed run tha
 })
 
 // spy4x/issuemill#2493
-Deno.test(`group pool ranks equal shares by the eligible write account until the hold expires`, async () => {
+Deno.test(`a group ranks equal shares by the account its next write starts on`, async () => {
   await withSchema(async (sql) => {
     await live(sql)
-    const group = await engineGroup(sql)
-    const other = await otherGroup(sql)
     await accountInGroup(sql, `reserve`)
-    await accountInGroup(sql, `client`, other)
+    await accountInGroup(sql, `client`, await otherGroup(sql))
     await sql`INSERT INTO projects_added (name, repo, added_at, position)
       VALUES ('peer', 'acme/peer', ${NOW}, 1)`
     await onAccount(sql, `peer`, `client`)
@@ -566,122 +564,72 @@ Deno.test(`group pool ranks equal shares by the eligible write account until the
     const primary = [[`shop`, 9], [`peer`, 6]]
     const fallback = [[`peer`, 6], [`shop`, 3]]
     expect(await order()).toEqual(primary)
-    setInstall({
-      ...TEST_INSTALL,
-      groupPools: [
-        { group, accounts: [`client`, `reserve`, `personal`], claude: `reserve` },
-        { group: other, accounts: [`client`], claude: `client` },
-      ],
-    })
-    try {
-      expect(await order()).toEqual(primary)
-      await sql`INSERT INTO engine_account_holds (account, until, run_id)
-        VALUES ('personal', ${minutesAgo(-1)}, ${uuidV7()})`
-      expect(await order()).toEqual(fallback)
-      await sql`UPDATE engine_account_holds SET until = ${NOW}`
-      expect(await order()).toEqual(primary)
-      await sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
-        VALUES ('personal', 'saving quota', 1)`
-      expect(await order()).toEqual(fallback)
-      await sql`DELETE FROM engine_usage WHERE account = 'reserve'`
-      expect(await order()).toEqual([[`peer`, 6], [`shop`, 0]])
+    await sql`INSERT INTO engine_account_holds (account, until, run_id)
+      VALUES ('personal', ${minutesAgo(-1)}, ${uuidV7()})`
+    expect(await order()).toEqual(fallback)
+    await sql`UPDATE engine_account_holds SET until = ${NOW}`
+    expect(await order()).toEqual(primary)
+    await sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
+      VALUES ('personal', 'saving quota', 1)`
+    expect(await order()).toEqual(fallback)
+    await sql`DELETE FROM engine_account_pauses`
+    await sql`UPDATE account_groups SET weight = 2 WHERE account = 'reserve'`
+    expect(await order()).toEqual(fallback)
+    // The project's own account is not signed in on the host: its pace is still the peer's.
+    await sql`DELETE FROM engine_accounts WHERE account = 'personal'`
+    expect(await order()).toEqual(fallback)
+    await sql`DELETE FROM engine_usage WHERE account = 'reserve'`
+    expect(await order()).toEqual([[`peer`, 6], [`shop`, 0]])
+    await sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
+      VALUES ('reserve', 'saving quota', 1)`
+    expect(await order()).toEqual([[`peer`, 6], [`shop`, 0]])
+  })
+})
+
+for (
+  const [hold, reason] of [
+    [`usage-limit`, limitHold],
+    [`failure`, failureHold],
+    [`sign-in`, signInHold],
+  ] as const
+) {
+  Deno.test(`a ${hold} hold on a project's account stops its new work only while no peer is eligible`, async () => {
+    await withSchema(async (sql) => {
+      await live(sql)
+      await accountInGroup(sql, `reserve`)
+      await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
+      const until = new Date(NOW.getTime() + 60_000)
+      const wait = hold === `failure` ? 60_000 : null
+      await sql`INSERT INTO engine_account_holds (account, until, run_id, failures_wait_ms, sign_in)
+        VALUES ('personal', ${until}, ${uuidV7()}, ${wait}, ${hold === `sign-in`})`
+      expect((await pass(sql, 1))[0].kind).toBe(DecisionKind.Start)
       await sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
         VALUES ('reserve', 'saving quota', 1)`
-      expect(await order()).toEqual([[`peer`, 6], [`shop`, 0]])
-      expect((await pass(sql, 1))[0].kind).toBe(DecisionKind.Skipped)
-    } finally {
-      setInstall(TEST_INSTALL)
-    }
+      expect((await pass(sql, 2))[0]).toMatchObject({
+        kind: DecisionKind.Skipped,
+        reason: `its account is held: ${reason(`personal`, until.toISOString())}`,
+      })
+      await sql`UPDATE engine_account_holds SET until = ${NOW}`
+      expect((await pass(sql, 3))[0].kind).toBe(DecisionKind.Start)
+    })
   })
-})
+}
 
-Deno.test(`group pool releases a quota hold only while an eligible alternative exists`, async () => {
+// spy4x/issuemill#2125
+Deno.test(`a paused account's project runs on a peer of its group, unless all are paused`, async () => {
   await withSchema(async (sql) => {
     await live(sql)
-    const group = await engineGroup(sql)
-    await accountInGroup(sql, `reserve`)
-    await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
-    await sql`INSERT INTO engine_account_holds (account, until, run_id)
-      VALUES ('personal', ${new Date(NOW.getTime() + 60000)}, ${uuidV7()})`
-    const config = JSON.stringify([{ group, accounts: [`personal`, `reserve`], claude: `reserve` }])
-    const vars = new Map([[`ENGINE_OWNER`, TEST_INSTALL.owner], [
-      `ENGINE_CODE_ROOT`,
-      TEST_INSTALL.codeRoot,
-    ], [`ENGINE_GROUP_POOLS`, config]])
-    setInstall(readInstall(vars))
-    try {
-      expect((await pass(sql, 1))[0].kind).toBe(DecisionKind.Start)
-      await sql`UPDATE engine_account_holds SET failures_wait_ms = 60000`
-      expect((await pass(sql, 2))[0].kind).toBe(DecisionKind.Skipped)
-      await sql`UPDATE engine_account_holds SET failures_wait_ms = NULL`
-      await sql`DELETE FROM engine_accounts WHERE account = 'reserve'`
-      expect((await pass(sql, 3))[0].kind).toBe(DecisionKind.Skipped)
-    } finally {
-      setInstall(TEST_INSTALL)
-    }
-  })
-})
-
-// spy4x/issuemill#2125: a pause of the primary permits the fallback exactly as a quota hold does.
-Deno.test(`group pool runs a paused primary's project on another account, unless all are paused`, async () => {
-  await withSchema(async (sql) => {
-    await live(sql)
-    const group = await engineGroup(sql)
     await accountInGroup(sql, `reserve`)
     await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
     const paused = (account: string) =>
       sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
         VALUES (${account}, 'saving quota', 1)`
-    setInstall({
-      ...TEST_INSTALL,
-      groupPools: [{ group, accounts: [`personal`, `reserve`], claude: `reserve` }],
+    await paused(`personal`)
+    expect((await pass(sql, 1))[0].kind).toBe(DecisionKind.Start)
+    await paused(`reserve`)
+    expect((await pass(sql, 2))[0]).toMatchObject({
+      kind: DecisionKind.Skipped,
+      reason: `its account is held: personal is paused: saving quota; it waits until it is resumed`,
     })
-    try {
-      await paused(`personal`)
-      expect((await pass(sql, 1))[0].kind).toBe(DecisionKind.Start)
-      await paused(`reserve`)
-      expect((await pass(sql, 2))[0]).toMatchObject({
-        kind: DecisionKind.Skipped,
-        reason:
-          `its account is held: personal is paused: saving quota; it waits until it is resumed`,
-      })
-      await sql`DELETE FROM engine_account_pauses WHERE account = 'reserve'`
-      await sql`INSERT INTO engine_account_holds (account, until, run_id, failures_wait_ms)
-        VALUES ('personal', ${new Date(NOW.getTime() + 60000)}, ${uuidV7()}, 60000)`
-      expect((await pass(sql, 3))[0].kind).toBe(DecisionKind.Skipped)
-    } finally {
-      setInstall(TEST_INSTALL)
-    }
-  })
-})
-
-// spy4x/issuemill#2242: a refused sign-in waits for the owner; the pool does not spend another login.
-Deno.test(`group pool starts nothing while its primary needs a sign-in, paused or not`, async () => {
-  await withSchema(async (sql) => {
-    await live(sql)
-    const group = await engineGroup(sql)
-    await accountInGroup(sql, `reserve`)
-    await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
-    const until = new Date(NOW.getTime() + 60000)
-    const reason =
-      `its account is held: personal needs a sign-in: its provider refused access; it waits until ${until.toISOString()}`
-    setInstall({
-      ...TEST_INSTALL,
-      groupPools: [{ group, accounts: [`personal`, `reserve`], claude: `reserve` }],
-    })
-    try {
-      expect((await pass(sql, 1))[0].kind).toBe(DecisionKind.Start)
-      await sql`INSERT INTO engine_account_holds (account, until, run_id, sign_in)
-        VALUES ('personal', ${until}, ${uuidV7()}, TRUE)`
-      expect((await pass(sql, 2))[0]).toMatchObject({ kind: DecisionKind.Skipped, reason })
-      await sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
-        VALUES ('personal', 'saving quota', 1)`
-      expect((await pass(sql, 3))[0].kind).toBe(DecisionKind.Skipped)
-      await sql`DELETE FROM engine_account_pauses`
-      await sql`UPDATE engine_account_holds SET until = ${NOW}`
-      expect((await pass(sql, 4))[0].kind).toBe(DecisionKind.Start)
-    } finally {
-      setInstall(TEST_INSTALL)
-    }
   })
 })

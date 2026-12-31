@@ -95,12 +95,11 @@ account that lost its sign-in can still be resumed.
 answers 409 `PAUSE_CHANGED` when the account's reason or end changed. The CLI sends what it read.
 
 While the pause lasts, `start` refuses every new run on the account, whatever its mode. Runs already
-going finish. The tick skips the account's projects, whose items stay in the queue and record
+going finish. New work of the account's projects goes to the other accounts of their group
+([group pools](engine-providers.md#group-pools)). While none of them can take a run, the tick skips
+those projects, whose items stay in the queue and record
 `its account is held: <account> is paused: <reason>; it waits until <time>`, or
-`…; it waits until it is resumed` without an end. In a
-[group pool](engine-providers.md#group-pools),
-a paused account is passed over like one at its usage limit, so new work goes to the pool's next
-account.
+`…; it waits until it is resumed` without an end.
 
 The pause is the account's row in `engine_account_pauses`, apart from the holds below, so no hold
 overwrites or ends it. A change writes an `audit_events` row of kind `account.pause_set`, with
@@ -131,7 +130,8 @@ streak and clears a failure hold that ran out. Stopped runs (a stop, a shutdown,
 refused at the usage limit or the sign-in are skipped: they judge no work. Read, write and planning
 runs never count. The hold is the account's row in `engine_account_holds`, the table a refusal at
 the usage limit writes too ([engine-runs.md](engine-runs.md#a-refusal-at-the-usage-limit)), with
-`failures_wait_ms` set to the wait. The tick skips that account's projects with
+`failures_wait_ms` set to the wait. The other accounts of its group take its projects' new runs.
+While none can, the tick skips those projects with
 `its account is held: two lead runs of <account> failed in a row; it waits until <time>`, and
 Limits and All groups say "Two lead runs failed in a row. Its projects wait until <time>." under
 the account. The engine's pause is not touched.

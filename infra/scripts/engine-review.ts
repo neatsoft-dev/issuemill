@@ -130,8 +130,7 @@ export async function askSignedIn(
   timeoutMs: number,
 ): Promise<{ code: number; text: string }> {
   const ready = await dryRunEnv({
-    runAccount: (dir) =>
-      readRunAccount(sql, runProject(null, dir), { mode: RunMode.Read, now: new Date() }),
+    runAccount: (dir) => readRunAccount(sql, runProject(null, dir), { now: new Date() }),
     signIn: (account) => signIn(Provider.Claude, account),
     provider: (account) => readAccountProvider(sql, account),
     get: (name) => processEnv.get(name),
