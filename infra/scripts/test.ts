@@ -270,7 +270,7 @@ export const GROUPS: TestGroup[] = [
   // The repository rules below read the code, the pipelines, the compose files and the docs.
   {
     flags: [
-      `--allow-read=apps,libs,e2e,docs,deno.jsonc,Dockerfile.base,.dockerignore,.gitignore,infra/deploy/include.txt,infra/compose,infra/configs/garage.toml,infra/postgres,infra/envs/.env.example,infra/scripts/e2e-local.sh,infra/configs/glitchtip-db.sql,infra/agents,.woodpecker,tests,playwright.config.ts`,
+      `--allow-read=apps,libs,e2e,docs,deno.jsonc,Dockerfile.base,.dockerignore,.gitignore,infra/backup/end-access.sql,infra/deploy/include.txt,infra/compose,infra/configs/garage.toml,infra/postgres,infra/envs/.env.example,infra/scripts/e2e-local.sh,infra/configs/glitchtip-db.sql,infra/agents,.woodpecker,tests,playwright.config.ts`,
     ],
     paths: [
       `tests/api-operation-budget.test.ts`,
@@ -281,6 +281,7 @@ export const GROUPS: TestGroup[] = [
       `tests/native-apps.test.ts`,
       `tests/nginx-cache.test.ts`,
       `tests/realtime-listeners.test.ts`,
+      `tests/restore-access.test.ts`,
       `tests/tasks-doc.test.ts`,
       `tests/ui-arrows.test.ts`,
     ],

@@ -25,7 +25,7 @@ const checked = new Error("Migration check complete")
 try {
   const report = await runMigrations(tracked.driver, {
     folder: migrationsFolder,
-    beforeApply({ missing }) {
+    beforeApply({ missing, pending }) {
       if (missing.length) {
         const names = missing.map((name) => JSON.stringify(name)).join("\n")
         console.error(`Recorded migrations missing from this release:\n${names}`)
@@ -35,7 +35,10 @@ try {
           )
         }
       }
-      if (processEnv.get("MIGRATION_CHECK_ONLY") === "1") throw checked
+      if (processEnv.get("MIGRATION_CHECK_ONLY") === "1") {
+        console.log(`MIGRATION_PENDING_COUNT=${pending.length}`)
+        throw checked
+      }
       return Promise.resolve()
     },
   })

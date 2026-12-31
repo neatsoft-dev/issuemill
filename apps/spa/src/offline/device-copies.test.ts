@@ -448,6 +448,42 @@ describe("device reads across sync and sign-out", () => {
     }
   })
 
+  it("closes a product's queue with the layer", async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, `indexedDB`)
+    const db = new IDBFactory()
+    Object.defineProperty(globalThis, `indexedDB`, { configurable: true, value: db })
+    const registered = browserStorage.writableCollections
+    let tasks: ReturnType<typeof registered>[`notes`] | undefined
+    const product = stub(browserStorage, `writableCollections`, (userId, storage, copy) => {
+      const definitions = registered(userId, storage, copy)
+      tasks = { ...definitions.notes, name: `tasks`, database: `offline:user:7:tasks-outbox` }
+      return { ...definitions, tasks }
+    })
+    try {
+      const layer = signIn(browserStorage, () => new Promise(() => {}))
+      await layer.loaded
+      await stopOffline({ forget: true })
+      await wipeDevice()
+
+      expect(tasks?.store).toBeDefined()
+      await expect(tasks!.store!.putEntry({
+        key: "task-key",
+        kind: "create",
+        entityId: "late-task",
+        baseVersion: 0,
+        payload: { groupId, title: "Late", body: "", tagIds: [] },
+        attempted: false,
+        status: "pending",
+        queuedAt: stamps.createdAt,
+      })).rejects.toThrow("The offline queue is closed")
+      expect(await db.databases()).toEqual([])
+    } finally {
+      product.restore()
+      if (original) Object.defineProperty(globalThis, `indexedDB`, original)
+      else Reflect.deleteProperty(globalThis, `indexedDB`)
+    }
+  })
+
   it("does not save the server's note or tag for a write that was being sent", async () => {
     const { storage, notesOf, tagsOf } = browser()
     const sends: { name: string; answer: (value: unknown) => void }[] = []
