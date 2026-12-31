@@ -1,10 +1,10 @@
 /**
- * The engine holds an account after two of its lead runs failed in a row (docs/engine-pause.md, "A
- * failing account is held"), so a broken sign-in, adapter or checkout does not spend that account's
- * budget one failed run after another, while the other accounts go on (spy4x/issuemill#937). The
- * hold ends by itself: 15 minutes at first, and twice as long each time that account's leads fail
- * again after it, up to 4 hours, so a fault that passes costs minutes and one that stays costs few
- * runs.
+ * The engine holds an account after two of its lead runs in a row failed by a fault of the account
+ * or its agent (docs/engine-pause.md, "A failing account is held"), so a broken sign-in, adapter or
+ * checkout does not spend that account's budget one failed run after another, while the other
+ * accounts go on (spy4x/issuemill#937). The hold ends by itself: 15 minutes at first, and twice as
+ * long each time that account's leads fail again after it, up to 4 hours, so a fault that passes
+ * costs minutes and one that stays costs few runs.
  *
  * @module
  */
@@ -12,14 +12,7 @@ import type postgres from "postgres"
 import { DEFAULT_ACCOUNT, failureHold, RunMode } from "@domain/engine"
 import { type Pusher, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 import { type Run, RunStatus, STATUS_NAMES } from "./run.ts"
-
-/** The ends that count as a failed attempt: the same set settlement counts. */
-export const FAILED_ENDS: readonly RunStatus[] = [
-  RunStatus.Failed,
-  RunStatus.Timeout,
-  RunStatus.Budget,
-  RunStatus.Turns,
-]
+import { answerStatus } from "./final-status.ts"
 
 /** The ends that cost no attempt, so the streak skips them. */
 export const SKIPPED_ENDS: readonly RunStatus[] = [
@@ -49,7 +42,14 @@ export function nextFailureWait(before: number | null): number {
 }
 
 /** One ended lead run, as the streak reads it. */
-export type EndedLead = Pick<Run, `id` | `issue` | `status`>
+export type EndedLead = Pick<Run, `id` | `issue` | `status` | `result`>
+
+/**
+ * Whether `run` ended by a fault of its account or agent: failed with no valid answer. A timeout, a
+ * budget or turns stop and an answer that says failed show an account that works.
+ */
+const isFault = (run: EndedLead): boolean =>
+  run.status === RunStatus.Failed && answerStatus(run.result) === undefined
 
 /**
  * The urgent push that says the engine held `account`: why, both runs, and when its leads start
@@ -71,15 +71,16 @@ export function failureHoldPush(account: string, runs: EndedLead[], until: Date)
 }
 
 /**
- * After `run` closed: when it is a lead run that failed and the ended lead run of its account
- * before it failed too (stopped runs and runs refused at the usage limit, which judge no work,
- * are skipped; other accounts' runs are not read), holds that account in `engine_account_holds`
+ * After `run` closed: when it is a lead run that ended by a fault ({@link isFault}) and the ended
+ * lead run of its account before it did too (stopped runs and runs refused at the usage limit,
+ * which judge no work, are skipped; other accounts' runs are not read), holds that account in
+ * `engine_account_holds`
  * until `now` plus {@link nextFailureWait}: the wait doubles when the account's row left from
  * before is a failure hold that ran out. An account held already, for either reason, is left
  * alone and sends nothing, so a second finish of the same run sends nothing either. A wait of
  * {@link PUSH_FROM_MS} or more sends one urgent push when this call wrote the hold. A lead run
- * that ended well removes its account's failure hold that ran out, so the next wait is the first
- * again. Touches no pause. Answers the push's outcome, or `null` for none.
+ * that ended with no fault removes its account's failure hold that ran out, so the next wait is
+ * the first again. Touches no pause. Answers the push's outcome, or `null` for none.
  */
 export async function holdOnTwoFailures(
   sql: postgres.Sql,
@@ -89,19 +90,19 @@ export async function holdOnTwoFailures(
 ): Promise<PushOutcome | null> {
   if (run.mode !== RunMode.Lead || SKIPPED_ENDS.includes(run.status)) return null
   const account = run.account ?? DEFAULT_ACCOUNT
-  if (!FAILED_ENDS.includes(run.status)) {
+  if (!isFault(run)) {
     await sql`
       DELETE FROM engine_account_holds
       WHERE account = ${account} AND failures_wait_ms IS NOT NULL AND until <= ${now}`
     return null
   }
   const last = await sql<EndedLead[]>`
-    SELECT id, issue, status FROM runs
+    SELECT id, issue, status, result FROM runs
     WHERE mode = ${RunMode.Lead} AND account = ${account} AND ended_at IS NOT NULL
       AND status NOT IN ${sql(SKIPPED_ENDS)}
     ORDER BY ended_at DESC, id DESC
     LIMIT 2`
-  if (last.length < 2 || !last.every((ended) => FAILED_ENDS.includes(ended.status))) return null
+  if (last.length < 2 || !last.every(isFault)) return null
   const [left] = await sql<{ until: Date; waitMs: number | null }[]>`
     SELECT until, failures_wait_ms AS "waitMs" FROM engine_account_holds
     WHERE account = ${account}`

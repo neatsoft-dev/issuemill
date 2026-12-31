@@ -365,7 +365,7 @@ Deno.test(`a later pass judges the failure hold of a killed run, and repeated af
   await withSchema(async (sql) => {
     const w = world(sql)
     await failedBefore(sql)
-    const id = await ending(w, { service: `timeout`, events: [], lead: true })
+    const id = await ending(w, { service: `exit-code`, events: [], lead: true })
     await killed(w, id)
     expect(await holds(sql)).toEqual([])
     await pass(w)
@@ -392,7 +392,7 @@ for (
         lead: true,
         ...(status === RunStatus.Done
           ? { answer: { status: `done` } }
-          : { service: `timeout`, events: [] }),
+          : { service: `exit-code`, events: [] }),
       })
       await killed(w, id)
       const newer = uuidV7()
@@ -416,7 +416,7 @@ Deno.test(`a failure hold push ntfy refused is not tried again`, async () => {
     const before = await failedBefore(sql)
     await sql`INSERT INTO engine_account_holds (account, until, run_id, failures_wait_ms)
       VALUES ('personal', ${new Date(T0.getTime() - 1)}, ${before}, ${30 * 60_000})`
-    const id = await ending(w, { service: `timeout`, events: [], lead: true })
+    const id = await ending(w, { service: `exit-code`, events: [], lead: true })
     w.ntfy.status = 500
     await finish(w.deps, id)
     w.ntfy.status = 200

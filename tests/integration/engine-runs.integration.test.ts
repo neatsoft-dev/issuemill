@@ -3107,15 +3107,100 @@ Deno.test(`a refusal that ends after a failure hold turns it into a limit hold`,
   })
 })
 
-Deno.test(`a timed-out lead and a lead over its budget hold their account`, async () => {
-  await withSchema(async (sql) => {
-    const w = world(sql)
-    await endedLead(w, `spy4x/seed#1`, `timeout`)
-    const budget = resultLine({ subtype: `error_max_budget_usd`, structured_output: undefined })
-    const last = await endedLead(w, `spy4x/seed#2`, `success`, budget)
-    expect((await getRun(sql, last))!.status).toBe(RunStatus.Budget)
-    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 15, failures: 15 }])
-  })
+/** One way a lead ends: `endedLead`'s systemd result and event line, and the status it stores. */
+type LeadEnd = [name: string, service: string, line: string | undefined, status: RunStatus]
+
+/** A result event of `subtype` that holds no answer, plus `fields`. */
+const unanswered = (subtype: string, fields: Record<string, unknown> = {}) =>
+  resultLine({ subtype, structured_output: undefined, ...fields })
+
+/** Ends that are no fault of the account: its agent worked. */
+const NO_FAULTS: LeadEnd[] = [
+  [`timeout`, `timeout`, undefined, RunStatus.Timeout],
+  [`budget`, `success`, unanswered(`error_max_budget_usd`), RunStatus.Budget],
+  [`turns`, `success`, unanswered(`error_max_turns`), RunStatus.Turns],
+  [
+    `an answer that says failed`,
+    `success`,
+    resultLine({ structured_output: { ...ANSWER, status: `failed` } }),
+    RunStatus.Failed,
+  ],
+]
+
+/** Ends by a fault of the account or its agent: `failed` with no valid answer. */
+const FAULTS: LeadEnd[] = [
+  [`no result`, `exit-code`, undefined, RunStatus.Failed],
+  [`an error result`, `exit-code`, unanswered(`error_during_execution`), RunStatus.Failed],
+  [
+    `a success with no answer`,
+    `exit-code`,
+    unanswered(`success`, {
+      is_error: true,
+      result: `API Error: Unable to connect to API: SSL certificate has expired`,
+    }),
+    RunStatus.Failed,
+  ],
+  [
+    `an invalid answer`,
+    `success`,
+    resultLine({ structured_output: { status: `failed` } }),
+    RunStatus.Failed,
+  ],
+]
+
+/** Ends a lead on issue `n` the way `end` says, and checks the status it stored. */
+async function leadEnds(w: World, n: number, [, service, line, status]: LeadEnd) {
+  const id = await endedLead(w, `spy4x/seed#${n}`, service, line)
+  expect((await getRun(w.deps.sql, id))!.status).toBe(status)
+}
+
+Deno.test(`two leads in a row that end by timeout, budget, turns or a failed answer hold nothing`, async () => {
+  for (const end of NO_FAULTS) {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      await leadEnds(w, 1, end)
+      await leadEnds(w, 2, end)
+      expect([end[0], await accountHolds(sql)]).toEqual([end[0], []])
+    })
+  }
+})
+
+Deno.test(`a timeout, budget, turns or failed answer between two faults breaks the streak`, async () => {
+  for (const end of NO_FAULTS) {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      await leadEnds(w, 1, FAULTS[0])
+      await leadEnds(w, 2, end)
+      await leadEnds(w, 3, FAULTS[0])
+      expect([end[0], await accountHolds(sql)]).toEqual([end[0], []])
+    })
+  }
+})
+
+Deno.test(`a timeout, budget, turns or failed answer clears a failure hold that ran out`, async () => {
+  for (const end of NO_FAULTS) {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      await heldBefore(w, 120)
+      await leadEnds(w, 1, end)
+      expect([end[0], await accountHolds(sql)]).toEqual([end[0], []])
+      await leadEnds(w, 2, FAULTS[0])
+      await leadEnds(w, 3, FAULTS[0])
+      expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 15, failures: 15 }])
+    })
+  }
+})
+
+Deno.test(`two leads in a row that fail with no valid answer hold their account`, async () => {
+  for (const end of FAULTS) {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      await leadEnds(w, 1, end)
+      await leadEnds(w, 2, end)
+      expect([end[0], await accountHolds(sql)])
+        .toEqual([end[0], [{ account: `personal`, minutes: 15, failures: 15 }]])
+    })
+  }
 })
 
 Deno.test(`two failed runs that are not leads hold nothing`, async () => {
