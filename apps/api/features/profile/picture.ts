@@ -24,6 +24,7 @@ import {
 import type { AttachmentUploadBudget } from "@domain/attachments"
 import type { StoredPicture } from "@server/auth/profile-pictures.ts"
 import {
+  bareType,
   deleteOrQueue,
   type FileFacts,
   FileRefusal,
@@ -218,7 +219,7 @@ export function createPictureConfirmHandler(
     if (!confirmed.success) throw refusalError(confirmed.error)
     const result = await pictures.set(
       data.actor.userId,
-      { id: upload.id, contentType: upload.contentType },
+      { id: upload.id, contentType: bareType(upload.contentType) },
       data.request,
     )
     if (!result) {

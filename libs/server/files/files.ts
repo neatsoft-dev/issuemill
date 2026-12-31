@@ -134,16 +134,15 @@ export function fileRule(types: readonly string[], maxBytes: number): FileRule {
 }
 
 /** The bare type of a `Content-Type` value: lower case, without parameters. */
-function bareType(contentType: string): string {
+export function bareType(contentType: string): string {
   return contentType.split(`;`)[0].trim().toLowerCase()
 }
 
 /** Why `file` breaks `rule`, or `null` when it does not. */
 function breaks(rule: FileRule, file: FileFacts): FileRefusal | null {
   // A rule built by hand could name a type the bytes cannot confirm: refuse it here too.
-  if (
-    !rule.types.includes(file.contentType) || !SNIFFABLE_CONTENT_TYPES.includes(file.contentType)
-  ) {
+  const type = bareType(file.contentType)
+  if (!rule.types.includes(type) || !SNIFFABLE_CONTENT_TYPES.includes(type)) {
     return FileRefusal.Type
   }
   if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > rule.maxBytes) {
