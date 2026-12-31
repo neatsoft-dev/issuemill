@@ -8,6 +8,10 @@
 #   deno task e2e:local -g "signing another"     tests whose title matches
 #   deno task e2e:local --smoke                  the smoke set: the specs CI runs on a pull request
 #                                                (`SMOKE_SPECS` of `e2e-local-plan.ts`)
+#   deno task e2e:local --tier=issuemill,core    the specs of those tiers (`TIERS` of
+#                                                `e2e-local-plan.ts`), with no spec or `--smoke`
+#                                                beside it; `--shard=1/2` takes a part of them,
+#                                                and a shard that gets none passes and runs nothing
 #
 # Website specs (`e2e/mpa/*.mpa.ts`) run instead when one is named, with every argument, through
 # `e2e/mpa/run.sh`: this script gives it Postgres and Valkey (containers, or `E2E_SERVICES` below)
@@ -129,6 +133,11 @@ while IFS= read -r line; do
       PASS_ARGS+=("")
       ;;
     "arg "*) PASS_ARGS[-1]+="${line#arg }"$'\n' ;;
+    # Nothing is started yet, so there is nothing to clean up.
+    "empty "*)
+      echo "[e2e:local] shard ${line#empty } got no spec of the chosen tiers: nothing to run"
+      exit 0
+      ;;
   esac
 done <<<"$PLAN"
 [ ${#PASS_SERVER[@]} -gt 0 ] || { echo "e2e-local-plan.ts gave no pass"; exit 1; }

@@ -144,6 +144,8 @@ Make one pull request on a branch of its own.
    entry or splits one at a space. If the patch fails, `.seed/commit` still names the old commit.
    See [When the patch does not apply](#when-the-patch-does-not-apply).
 
+   A browser spec that Seed adds needs a [tier](browser-tests.md#tiers).
+
 2. Check [migrations](#migrations), then run every check before opening the pull request:
 
    ```sh

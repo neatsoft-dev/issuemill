@@ -464,3 +464,32 @@ Deno.test(`without-slot.sh closes the lock and passes arguments, streams and exi
     await Deno.remove(dir, { recursive: true })
   }
 })
+
+/** Runs the script to its end with `plan` as the plan, and returns what it did. */
+async function runPlan(plan: string) {
+  const repo = await checkout()
+  try {
+    const { code } = await repo.start({ FAKE_PLAN: plan }).status
+    return {
+      code,
+      out: await repo.read(`out.log`),
+      podman: await repo.read(`podman.log`),
+      started: await repo.holders(),
+    }
+  } finally {
+    await repo.remove()
+  }
+}
+
+Deno.test(`e2e:local exits 0 on an empty shard and starts nothing`, async () => {
+  expect(await runPlan(`empty 21/21`)).toEqual({
+    code: 0,
+    out: [`[e2e:local] shard 21/21 got no spec of the chosen tiers: nothing to run`],
+    podman: [],
+    started: [],
+  })
+})
+
+Deno.test(`e2e:local fails on a plan with no pass that names no empty shard`, async () => {
+  expect(await runPlan(``)).toMatchObject({ code: 1, out: [`e2e-local-plan.ts gave no pass`] })
+})

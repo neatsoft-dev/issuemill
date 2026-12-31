@@ -6,7 +6,7 @@
 import { expect } from "@std/expect"
 import { fromFileUrl, globToRegExp } from "@std/path"
 import { parse } from "@std/yaml"
-import { SMOKE_FLAG, SMOKE_SPECS } from "../infra/scripts/e2e-local-plan.ts"
+import { SMOKE_FLAG, SMOKE_SPECS, TIERS } from "../infra/scripts/e2e-local-plan.ts"
 
 const ROOT = new URL("../", import.meta.url)
 const read = (path: string) => Deno.readTextFile(fromFileUrl(new URL(path, ROOT)))
@@ -841,4 +841,17 @@ Deno.test(`a manual main run tests integration, runtimes and deployed images wit
     expect(stages(ci, `manual`, `main`, changed).flat().sort(), rule)
       .toEqual([`check`, `integration`, `runtimes`, `secrets`, ...Object.keys(DEPLOYED)].sort())
   }
+})
+
+Deno.test("every spec in e2e/ is in exactly one tier, and every tier names files there", async () => {
+  const specs: string[] = []
+  for await (const entry of Deno.readDir(fromFileUrl(new URL(`e2e`, ROOT)))) {
+    if (entry.isFile && entry.name.endsWith(`.e2e.ts`)) specs.push(entry.name)
+  }
+  const tiered = Object.values(TIERS).flat()
+  const notInOne = specs.map((name) => ({ name, tiers: tiered.filter((t) => t === name).length }))
+    .filter(({ tiers }) => tiers !== 1)
+  expect({ notInOne }).toEqual({ notInOne: [] })
+  expect({ noSuchFile: tiered.filter((name) => !specs.includes(name)) })
+    .toEqual({ noSuchFile: [] })
 })

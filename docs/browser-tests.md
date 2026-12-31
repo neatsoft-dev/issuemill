@@ -23,6 +23,7 @@ deno task e2e:local
 | One spec                    | `deno task e2e:local e2e/sessions.e2e.ts`        |
 | The test at one line        | `deno task e2e:local e2e/sessions.e2e.ts:42`     |
 | Tests by name               | `deno task e2e:local -g "signing another"`       |
+| The specs of some tiers     | `deno task e2e:local --tier=issuemill,core`      |
 | One website spec            | `deno task e2e:local e2e/mpa/site.mpa.ts`        |
 | Against the `dev` stack     | `deno task e2e`, at http://app.localhost         |
 | The report of the last run  | `deno task e2e:report`                           |
@@ -64,6 +65,26 @@ A page that needs data first takes `--setup <name>` in place of the route: the s
 for each language's new account and returns the route to open. To add one, add its name and role to
 `SETUPS` in `e2e/fixtures/screen-walk.ts` and a function in `e2e/fixtures/screen-walk-setups.ts`
 that calls the `/api/test/*` dev routes and returns the route.
+
+## Tiers
+
+Every `e2e/*.e2e.ts` is in one tier, listed in `TIERS` in
+[`infra/scripts/e2e-local-plan.ts`](../infra/scripts/e2e-local-plan.ts). CI does not pick tiers yet.
+
+| Tier          | Holds                                                                          |
+| ------------- | ------------------------------------------------------------------------------ |
+| `issuemill`   | The pages Issuemill shows                                                      |
+| `core`        | What every page relies on, such as sign-in, the shell, groups and offline      |
+| `seed-hidden` | Seed's pages the SPA links from nowhere, and admin pages without an engine part |
+
+To add a spec, add its file name to one tier. When in doubt, pick `core`: a spec wrongly in
+`seed-hidden` could miss a break. `deno task check` fails and names a spec with no tier or two, and
+a tier's name with no file.
+
+`--tier` takes one tier or several, separated by commas. It refuses a named spec, `--smoke` and a
+website spec beside it. `--shard=<i>/<n>` (or `--shard <i>/<n>`) then takes every n-th spec of the
+chosen ones, from the i-th on, so the n shards together run each once. A shard that gets no spec
+says so and passes without starting anything. Without `--tier`, `--shard` goes to Playwright.
 
 ## The two passes
 
