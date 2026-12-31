@@ -33,7 +33,7 @@ fi
 printf 'tests/runtimes/smoke.sh\\0infra/configs\\0'`,
   tar: `[ -z "$IN_TAR" ] || exit 99
 export IN_TAR=1
-if [[ "$*" == *-cf* && "$*" != *--ignore-failed-read* ]]; then
+if [[ " $* " == *" -cf "* && "$*" != *--ignore-failed-read* ]]; then
   echo copying >&2
   case "$COPY_CASE" in
     churn)
@@ -131,7 +131,8 @@ interface Case {
 async function smoke({ exits = ``, silent = ``, failCheck = ``, copy }: Case) {
   const dir = await Deno.makeTempDir({
     dir: fromFileUrl(new URL(`.`, import.meta.url)),
-    prefix: `.scratch-`,
+    // `-cf` in the path: the fake tar must not take an extraction into it for an archive.
+    prefix: `.scratch-cf-`,
   })
   try {
     for (const path of [`bin`, `tmp`, `infra/configs`]) {
@@ -267,7 +268,7 @@ Deno.test(`runtime copy stops before install on a dependency read error`, async 
   const { code, lines } = await smoke({ copy: `error` })
   expect(code, lines.join(`\n`)).not.toBe(0)
   expect(lines.join(`\n`)).toContain(`node_modules/missing`)
-  expect(lines.filter((line) => line === `copying`)).toHaveLength(2)
+  expect(lines.filter((line) => line === `copying`), lines.join(`\n`)).toHaveLength(2)
   expect(lines).not.toContain(`installing`)
 })
 
