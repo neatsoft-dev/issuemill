@@ -50,9 +50,13 @@ async function signInDevice(device: APIRequestContext, email: string) {
   expect(response.ok(), await response.text()).toBe(true)
 }
 
-/** The previous toast can cover the menu button, so use the keyboard for both steps. */
+/**
+ * The previous toast can cover the menu button, so use the keyboard for both steps. An opening menu
+ * focuses its first item a moment after it shows, so a key pressed before that picks that item.
+ */
 async function openAction(ops: Page, action: string): Promise<void> {
   await ops.locator("[data-e2e=admin-user-menu]").press("Enter")
+  await expect(ops.locator("[role=menuitem]:focus")).toBeVisible()
   await ops.locator(`[data-e2e=${action}]`).press("Enter")
 }
 
