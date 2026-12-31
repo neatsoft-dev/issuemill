@@ -6,7 +6,8 @@ import { payForGroup, signUpWithCode } from "./fixtures/sign-up.ts"
 
 /**
  * The benchmark page on a small group: choose it, run every measure, and read the results
- * line. The dev server serves the SPA here, which is what opens the page.
+ * line. The page exists on the dev server and on the public demo only, so the test turns the
+ * demo on in `/config.json`, which opens it in the built SPA too.
  */
 
 const apiBase = "http://app.localhost"
@@ -56,17 +57,20 @@ test("retries a failed benchmark load, runs every measure on a small group with 
       data: { email, password },
     })
     expect(signedUp.ok(), await signedUp.text()).toBe(true)
+    await page.route("**/config.json", async (route) => {
+      const response = await route.fetch()
+      await route.fulfill({ response, json: { ...await response.json(), demo: true } })
+    })
     await signIn(page, email, password)
     await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
     const groupId = await smallGroup(page, "Bench small", 6)
 
-    await page.route(
-      (url) => url.pathname.endsWith("/BenchmarkView.tsx"),
-      (route) => route.abort(),
-      { times: 1 },
-    )
+    // The module on the dev server, or its chunk in the built SPA.
+    const view = /\/BenchmarkView(\.tsx|-[\w-]+\.js)$/
+    await page.route(view, (route) => route.abort())
     const error = page.getByRole("alert").filter({ hasText: "Could not open the benchmark" })
     await gotoApp(page, "/benchmark", error)
+    await page.unroute(view)
     await gotoApp(
       page,
       "/benchmark",

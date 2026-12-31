@@ -19,8 +19,11 @@ when:
   - event: cron
   - event: tag
 
+# `speed: fast` keeps the browser steps off machines too busy for their time and score limits
+# (#3326).
 labels:
   lane: "${CI_COMMIT_SOURCE_BRANCH:0:4}"
+  speed: fast
 
 steps:
   ready:

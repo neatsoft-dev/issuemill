@@ -490,6 +490,12 @@ Deno.test("the nightly shards together run every test of the suite exactly once"
   expect(runs((await nightlyWorkflow()).steps![`e2e-full`], HOURLY_SHARDED_SUITE)).toBe(true)
 })
 
+Deno.test("the nightly shards run every spec on the built SPA", async () => {
+  // On a busy CI host the dev server is too slow for the suite's limits.
+  const { environment } = (await nightlyWorkflow()).steps![`e2e-full`]
+  expect(environment?.E2E_SPA).toBe(`built`)
+})
+
 Deno.test("the nightly suite starts after ci-browser has ended, also when it is red", async () => {
   // Lighthouse in ci-browser measures with no suite beside it, and a red step there must not
   // cost the night its whole-suite result.
@@ -513,6 +519,13 @@ Deno.test("e2e-nightly.yml runs the suite in ci-browser's image, services and ag
   const { postgres, valkey } = browser.services
   expect(nightly.services).toEqual({ postgres, valkey })
   expect(nightly.labels).toEqual(browser.labels)
+})
+
+Deno.test("the browser steps run only on agents labelled fast (#3326)", async () => {
+  for (const path of [BROWSER, NIGHTLY]) {
+    const { labels } = parse(await read(path)) as { labels: Record<string, string> }
+    expect({ path, speed: labels.speed }).toEqual({ path, speed: `fast` })
+  }
 })
 
 Deno.test("a push to main runs only check, secrets and the four deployed images, whatever it changes", async () => {

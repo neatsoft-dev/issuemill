@@ -138,12 +138,15 @@ the host with it.
   browser fails here.
 - `e2e-full`, in `e2e-nightly.yml`, runs every `e2e/*.e2e.ts` hourly and nightly: `deno task
   e2e:local --max-failures=10 --shard=<n>/2`, one workflow per shard (the `matrix` list; it must
-  hold every shard of the total), with the built SPA in the container's own nginx for the offline
-  specs (`OFFLINE_SPECS`; `E2E_BUILT=nginx`). The suite is split because one workflow cannot hold it
+  hold every shard of the total), all in one pass on the built SPA in the container's own nginx
+  (`E2E_SPA=built`, `E2E_BUILT=nginx`): on a busy host the dev server, which sends every module on
+  its own, is too slow for the limits. The suite is split because one workflow cannot hold it
   within the server's 90-minute limit. The workflow waits for `ci-browser.yml`, so Lighthouse
   measures with no suite beside it, and runs when that one is red too. It is not part of the
   pull-request check, so it blocks no pull request by its checks; a red nightly run says a merge
   broke a screen outside the smoke set.
+- Both files carry `speed: fast`, so only the machines with that label run them. On a busier one the
+  browser tests and Lighthouse missed their limits.
 - The browser steps of both files run in Seed's CI image ("The CI image" below), built on
   `mcr.microsoft.com/playwright`, which ships Chromium and its system libraries, with the pinned
   Deno release in it. Playwright's own browser download, run through Deno in the plain Deno image,
@@ -152,7 +155,7 @@ the host with it.
   `valkey-smoke`, so it cannot take jobs from `browser` or lose its own jobs to that worker.
   The website and SPA scripts in `browser` still share the checkout's key file and `valkey`,
   so they run in sequence. Each stack has its own database on the same Postgres service.
-- Both browser-test steps stop after that many failed tests (`e2e-full` counts them per pass).
+- Both browser-test steps stop after that many failed tests.
   With sign-in broken every test fails, each after 30 s, and a step would otherwise run into its
   limit for one pass: 25 minutes for `e2e-smoke`, 55 for `e2e-full`.
 - Pull requests, tags, nightly cron runs and local runs do not retry failed tests: one failure

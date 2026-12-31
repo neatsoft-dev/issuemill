@@ -81,7 +81,8 @@ A run that needs both makes two passes: the dev server first, then the built SPA
 - The traces of a pass's failed tests stay in `results/` of its report folder, whatever the
   reporter: open one with `deno run -A npm:playwright@1.57.0 show-trace <trace.zip>`. A run with
   `CI` set records none.
-- `E2E_SPA=dev` or `E2E_SPA=built` puts every spec on that one server.
+- `E2E_SPA=dev` or `E2E_SPA=built` puts every spec on that one server. The hourly and nightly
+  `e2e-full` step sets `built`.
 - A spec that saves screenshots for a reviewer saves them under `e2e/results/shots/`, which git
   ignores. The HTML reporter empties `e2e/report` when it writes the report, so a file saved there
   is gone when the run ends.
