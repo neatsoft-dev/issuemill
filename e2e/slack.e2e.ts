@@ -73,17 +73,22 @@ async function expectAccessible(page: Page): Promise<void> {
     .toEqual([])
 }
 
-test("a person back from Slack picks a channel by keyboard, and it is kept after a reload", async ({ page, email }) => {
+test("a disconnected Slack card links to installation", async ({ page, email }) => {
   await signIn(page, email, password)
-  const stub = await stubSlack(page, false)
+  await stubSlack(page, false)
   await page.setViewportSize({ width: 390, height: 844 })
   await gotoApp(page, "/profile/notifications", card(page))
   await expect(card(page)).toContainText("Not connected")
   await expect(page.locator("[data-e2e=slack-add]")).toHaveAttribute("href", "/api/slack/install")
   await expectFits(page, "en", 390)
   await expectAccessible(page)
+})
 
+test("a person back from Slack picks a channel by keyboard, and it is kept after a reload", async ({ page, email }) => {
+  await signIn(page, email, password)
+  const stub = await stubSlack(page, false)
   stub.installs = [{ id: uuidV7(), teamName: "Acme", channelId: null }]
+  await page.setViewportSize({ width: 390, height: 844 })
   await gotoApp(page, "/profile?slack=installed", card(page))
   await expect(page).toHaveURL(/\/profile\/notifications$/)
   await expect(picker(page)).toBeFocused()
