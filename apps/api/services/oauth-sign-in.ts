@@ -43,8 +43,9 @@
  *   it through the foreign key, so unlinking the method this device signed in with signs it out.
  * - **A sign-in a moment ago stands in for the password.** An account made with a provider
  *   has no password to confirm a deletion, a first password or a new address with. Its proof is
- *   the session itself: one a provider sign-in started less than `PROVIDER_PROOF_MINUTES` ago
- *   (`proofUntil`). It proves the browser is signed in to the provider, not who sits at it: on a
+ *   the session itself: one that a provider, passkey or mailed-code sign-in started less than
+ *   `PROVIDER_PROOF_MINUTES` ago (`proofUntil`). A provider sign-in proves the browser is signed in
+ *   to the provider, not who sits at it: on a
  *   browser where the provider is still signed in, signing in again is one click. That is enough
  *   for this product, which aims below bank-level proofs. An old session cannot make
  *   itself recent: the one way to get a provider sign-in without the owner's provider account
@@ -294,8 +295,8 @@ export interface OAuthOperations {
   methods(state: AppAuthState): Promise<SignInMethodsResponse>
   /**
    * Until when the request's session confirms a step that asks an account with no password for
-   * proof: `PROVIDER_PROOF_MINUTES` after a provider sign-in started it. `null` for a session a
-   * password started, and for one that is older.
+   * proof: `PROVIDER_PROOF_MINUTES` after a sign-in with a provider, a passkey or a mailed code
+   * started it. `null` for a session a password started, and for one that is older.
    */
   proofUntil(state: AppAuthState): Promise<Date | null>
   /** Only a recent passkey sign-in verifies the person without the authenticator or password. */
