@@ -611,6 +611,122 @@ for (
   })
 }
 
+/** A run of `command` as the one fact a Checks bullet cites, answering `out`. */
+async function cite(command: string, out: RunCommandResult = ran(`passed\n`)) {
+  // The runner strips the slot wrapper before it executes.
+  const line = splitCommand(command.replace(/^(! |bash infra\/scripts\/heavy\.sh )/, ``)).join(` `)
+  const w = world({
+    facts: `unit: ${command}`,
+    body: `## Checks\n- passed (at ${SHORT}) (fact: unit)`,
+    facts_out: { [line]: out },
+  })
+  return { ...await main([`7`, FILE], w.deps), w }
+}
+
+/** What a refused Checks citation says, with every program that is accepted. */
+const REFUSED = `unit must run a check directly: deno, go, cargo, npm test, pytest, ` +
+  `ruff check, ruff format --check, tsc --noEmit, vitest run`
+
+for (
+  const command of [
+    `pytest`,
+    `.venv/bin/pytest -v tests`,
+    `/abs/.venv/bin/pytest -k one`,
+    `ruff check .`,
+    `.venv/bin/ruff check .`,
+    `/abs/.venv/bin/ruff check`,
+    `ruff format --check .`,
+    `ruff format . --check --diff`,
+    `tsc --noEmit`,
+    `node_modules/.bin/tsc --noEmit`,
+    `/abs/node_modules/.bin/tsc --noEmit -p x`,
+    `tsc -p x --noemit`,
+    `vitest run`,
+    `node_modules/.bin/vitest run a.test.ts`,
+    `/abs/node_modules/.bin/vitest run`,
+  ]
+) {
+  Deno.test(`Checks accept ${command}`, async () => {
+    const { code, w } = await cite(command)
+    expect(code).toBe(0)
+    expect(w.written[0]).toContain(`passed`)
+  })
+}
+
+for (
+  const command of [
+    `ruff format .`,
+    `ruff`,
+    `ruff clean`,
+    `tsc`,
+    `tsc --noEmit false`,
+    `tsc --noEmit --noEmit null`,
+    `vitest`,
+    `vitest list`,
+    ...[`--version`, `-V`, `--collect-only`, `--collectonly`, `--co`, `--fixtures`, `--funcargs`]
+      .map((arg) => `pytest ${arg}`),
+    ...[`--fixtures-per-test`, `--markers`, `--setup-plan`, `--setupplan`, `--cache-show`]
+      .map((arg) => `.venv/bin/pytest ${arg}`),
+    ...[`--setup-only`, `--setuponly`].map((arg) => `pytest ${arg}`),
+    ...[`--version`, `-V`, `--show-files`, `--show-settings`, `--exit-zero`, `-e`]
+      .map((arg) => `ruff check ${arg} .`),
+    ...[`--fix-only`, `--add-noqa`].map((arg) => `ruff check ${arg} .`),
+    `tsc --noEmit --noCheck`,
+    ...[`--version`, `-v`, `--init`, `--showConfig`, `--listFilesOnly`, `--all`, `--SHOWCONFIG`]
+      .map((arg) => `tsc --noEmit ${arg}`),
+    ...[`-version`, `-showConfig`, `'-?'`, `-help`, `-H`].map((arg) => `tsc --noEmit ${arg}`),
+    ...[`--version`, `-v`, `--passWithNoTests`, `--passWithNoTests=true`, `--pass-with-no-tests`]
+      .map((arg) => `vitest run ${arg}`),
+    `grep passed pytest.log`,
+    `cat vitest`,
+    `/x/pytest/run`,
+    `! pytest`,
+  ]
+) {
+  Deno.test(`Checks refuse ${command} and name what is accepted`, async () => {
+    const { text, w } = await cite(command)
+    expect(text).toBe(
+      `facts not written: the body's claims need fixing:\n` +
+        `- Checks: "- passed (at ${SHORT}) (fact: unit)": ${REFUSED}`,
+    )
+    expect(w.calls.some((c) => c.clean)).toBe(false)
+  })
+}
+
+for (
+  const command of [
+    `tsc --noEmit`,
+    `node_modules/.bin/tsc --noEmit`,
+    `bash infra/scripts/heavy.sh node_modules/.bin/tsc --noEmit`,
+  ]
+) {
+  Deno.test(`a silent passing ${command} is proof`, async () => {
+    const { code, w } = await cite(command, ran(``))
+    expect(code).toBe(0)
+    expect(w.written[0]).toContain(`(no output)`)
+  })
+}
+
+for (const command of [`pytest`, `ruff check .`, `vitest run`, `tsc`]) {
+  Deno.test(`a silent passing ${command} proves nothing`, async () => {
+    const w = world({ facts: `unit: ${command}`, facts_out: { [command]: ran(``) } })
+    expect((await main([`7`, FILE], w.deps)).text).toContain(`unit: exit 0, no output`)
+    expect(w.written).toEqual([])
+  })
+}
+
+Deno.test(`a silent tsc that fails or times out is not proof`, async () => {
+  const failed = await cite(`tsc --noEmit`, ran(``, 1))
+  expect(failed.text).toContain(`unit: exit 1`)
+  expect(failed.w.written).toEqual([])
+  const slow = world({
+    facts: `unit: tsc --noEmit`,
+    facts_out: { [`tsc --noEmit`]: afterAbort(ran(``)) },
+  })
+  expect((await main([`7`, FILE], slow.deps)).text).toContain(`unit: timed out`)
+  expect(slow.written).toEqual([])
+})
+
 Deno.test(`docs-only pushes show the actual tested head through a timeout and another push`, async () => {
   const first = world({ repo: docsRepo, facts: checks })
   expect((await main([`7`, FILE], first.deps)).code).toBe(0)

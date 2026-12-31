@@ -10,9 +10,9 @@
  * `|`, `;`, `&`, `<`, `>`, `$` or backtick is refused, and a lead that needs a pipe writes
  * `bash -c '…'` itself. Every output is masked by `scrubCommand` and each fact's section passes the
  * engine's secret scan before anything reaches GitHub; a section the scan flags stops the write and
- * is named. So does a fact that proves nothing: a failed command or empty output, or, for a command
- * the facts file starts with `! ` to expect that, a success with output; and any command that timed
- * out, was killed or did not start.
+ * is named. So does a fact that proves nothing: a failed command or empty output (a passing
+ * `tsc --noEmit` may be empty), or, for a command the facts file starts with `! ` to expect that, a
+ * success with output; and any command that timed out, was killed or did not start.
  *
  * Only the text between {@link BEGIN} and {@link END} changes; the rest of the body stays byte for
  * byte. A body without the markers gets the block appended. Before any fact runs, a body whose
@@ -379,11 +379,61 @@ function factCommand(fact: Fact) {
   return { argv, prefix, task }
 }
 
+/**
+ * Python and TypeScript check tools, found by the last segment of the program's path: `checks` says
+ * whether the arguments run a check, `info` holds those that only print information or pass without
+ * checking anything, and `flag` spells an argument the way the two compare it.
+ */
+const TOOLS = new Map(
+  Object.entries({
+    pytest: {
+      checks: () => true,
+      info: `--version -V --collect-only --collectonly --co --fixtures --funcargs ` +
+        `--fixtures-per-test --markers --setup-plan --setupplan --setup-only --setuponly --cache-show`,
+    },
+    ruff: {
+      checks: ([action, ...args]: string[]) =>
+        action === `check` || (action === `format` && args.includes(`--check`)),
+      info: `--version -V --show-files --show-settings --exit-zero -e --fix-only --add-noqa`,
+    },
+    tsc: {
+      checks: (args: string[]) =>
+        args.includes(`--noemit`) &&
+        !args.some((arg, i) => arg === `--noemit` && [`false`, `null`].includes(args[i + 1])),
+      info: `--version --v --init --showconfig --listfilesonly --all --help --h --? --nocheck`,
+      // tsc ignores the case of an option name and takes one dash or two.
+      flag: (arg: string) =>
+        arg.startsWith(`-`) ? `--${arg.replace(/^-+/, ``).toLowerCase()}` : arg,
+    },
+    vitest: {
+      checks: ([action]: string[]) => action === `run`,
+      info: `--version -v --passWithNoTests --pass-with-no-tests`,
+    },
+  }).map(([name, { info, ...tool }]) => [name, {
+    flag: (arg: string) => arg.split(`=`)[0],
+    ...tool,
+    info: new Set(info.split(` `)),
+  }]),
+)
+
+/** The programs {@link directCheck} accepts, as a refusal names them. */
+const ACCEPTED =
+  `deno, go, cargo, npm test, pytest, ruff check, ruff format --check, tsc --noEmit, vitest run`
+
+/** `.venv/bin/pytest` is `pytest`. */
+const toolName = (program: string): string => program.slice(program.lastIndexOf(`/`) + 1)
+
 /** Only a direct check can establish which revision produced a result. */
 function directCheck(fact: Fact): boolean {
   if (fact.expectsNothing || fact.argv.some((arg) => arg === `--help` || arg === `-h`)) return false
-  const { argv: [program, action, ...args], task } = factCommand(fact)
+  const { argv: [program, ...rest], task } = factCommand(fact)
   if (task) return CHECK_TASKS.has(task)
+  const tool = TOOLS.get(toolName(program))
+  if (tool) {
+    const args = rest.map(tool.flag)
+    return tool.checks(args) && !args.some((arg) => tool.info.has(arg))
+  }
+  const [action, ...args] = rest
   if (program === `deno`) {
     return [`test`, `lint`, `check`].includes(action) ||
       (action === `fmt` && args.includes(`--check`))
@@ -449,7 +499,7 @@ export function checkClaims(body: string, facts: Fact[], head: string): string[]
       if (ref !== `none` && !names.has(ref)) {
         problems.push(`${said} names ${ref}, not in the facts file`)
       } else if (section === `Checks` && indirect.has(ref)) {
-        problems.push(`${said}: ${ref} must run a check directly`)
+        problems.push(`${said}: ${ref} must run a check directly: ${ACCEPTED}`)
       }
     }
     if (section !== `Checks`) continue
@@ -469,7 +519,8 @@ export function checkClaims(body: string, facts: Fact[], head: string): string[]
 
 /**
  * Why the run `out` of `fact` proves nothing, or undefined when it does. A command that did not
- * finish (`timedOut`, killed, not started) never proves anything, marked or not.
+ * finish (`timedOut`, killed, not started) never proves anything, marked or not. Empty output
+ * proves nothing either, except from an accepted `tsc --noEmit`, which prints nothing on success.
  */
 function unproven(
   fact: Fact,
@@ -484,7 +535,8 @@ function unproven(
     return !failed && printed ? `exit 0 with output, though marked "!"` : undefined
   }
   if (failed) return status
-  return printed ? undefined : `exit 0, no output`
+  const silentPass = directCheck(fact) && toolName(factCommand(fact).argv[0]) === `tsc`
+  return printed || silentPass ? undefined : `exit 0, no output`
 }
 
 /** Runs `fact` in `cwd` and records its status, combined output and whether it proves anything. */

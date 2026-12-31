@@ -628,11 +628,12 @@ prove nothing adds one line per problem):
 - **The secret scan flags a fact**, named in the reason. Every command and output is masked with
   `scrubCommand` from `@spy4x/platform` first, then each fact passes `gitleaks`, as a push does.
 - **A fact proves nothing.** A command without `!` exited non-zero, or exited 0 and printed nothing
-  (whitespace and terminal colours are nothing). A command with `!` exited 0 and printed something.
-  Either kind timed out, was killed or did not start: it never finished, so `!` does not accept it.
-  Every fact is checked first; the reason then names each bad one with its status, never its output.
-  The
-  secret scan's refusal comes before this one.
+  (whitespace and terminal colours are nothing). The one exception is a `tsc --noEmit` that counts
+  as a direct check (see below): it prints nothing on success, so a silent exit 0 is proof. A
+  command with `!` exited 0 and printed something. Either kind timed out, was killed or did not
+  start: it never finished, so `!` does not accept it. Every fact is checked first; the reason then
+  names each bad one with its status, never its output. The secret scan's refusal comes before this
+  one.
 - **The PR body has broken markers**, or the PR's author, head or body changed while the facts ran.
 - **A claim in the body is unbacked or stale.** The reason is `the body's claims need fixing:`
   and one line per problem; no fact has run yet (see below).
@@ -645,7 +646,19 @@ any case, up to the next heading. Every list item there (nested ones too, its co
 included) must name the fact it rests on, as `(fact: <name>)` with a name from the facts file. A
 "What changed" item may say `(fact: none)` when there is nothing to check; a Checks item may not.
 Name a fact that runs the check directly, such as
-`deno task test libs/server/engine-queue/facts.test.ts`.
+`deno task test libs/server/engine-queue/facts.test.ts`. These count, alone or behind
+`infra/scripts/heavy.sh`:
+
+- `deno test`, `deno lint`, `deno check`, `deno fmt --check` and the repository's check tasks
+  through `deno task`;
+- `go test`, `go vet`, `cargo test`, `cargo check`, `cargo clippy` and `npm test`;
+- `pytest`, `ruff check`, `ruff format --check`, `tsc --noEmit` (not `--noEmit false` or `null`) and
+  `vitest run`. These four programs may be called by a path, such as `.venv/bin/pytest`. An argument
+  that only prints information or passes without checking is refused: `--version`, `pytest
+  --collect-only`, `ruff check --exit-zero`, `tsc --noCheck`, `vitest run --passWithNoTests` and
+  the like.
+
+A command marked `!`, or with a `--help` or `-h` argument, never counts.
 The engine saves the result with the tested commit and shows that commit on reuse. After a code
 change, run the check again. A saved log can support "What changed" but printing it cannot prove
 a check, even on retry. Every fact sharing a cited Checks name must run a check directly.
@@ -665,7 +678,8 @@ heading passes.
 - `deno task test libs/server/engine-queue/facts.test.ts`: 48 passed (fact: facts-tests) (at 1a2b3c4)
 ```
 
-A command that fails or prints nothing backs no claim unless its line starts with `! `. The lead
+A command that fails or prints nothing backs no claim unless its line starts with `! ` (a silent
+passing `tsc --noEmit` is the exception above). The lead
 fixes the body or the facts file and reruns until `engine:facts` exits 0, before a reviewer starts.
 
 ## From the API
