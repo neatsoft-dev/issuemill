@@ -309,8 +309,12 @@ export const GROUPS: TestGroup[] = [
       `tests/test-locks.test.ts`,
       `tests/root-tasks.test.ts`,
       `tests/worker-demo-admins.test.ts`,
-      `tests/affected-graph.test.ts`,
     ],
+  },
+  // Also lists the tracked files with git.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-env`, `--allow-run=deno,git`],
+    paths: [`tests/affected-graph.test.ts`],
   },
   {
     flags: [

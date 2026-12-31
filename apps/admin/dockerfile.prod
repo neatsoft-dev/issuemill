@@ -5,8 +5,11 @@ ARG BASE_IMAGE=localhost/app/deno-base:${DENO_VERSION}
 FROM ${BASE_IMAGE} AS build
 
 # The base supplies the workspace manifests and lock. The editor also previews the site's figures.
+# A new input needs a COPY line here (tests/affected-graph.test.ts).
 USER root
-COPY --chown=1000:1000 libs libs
+COPY --chown=1000:1000 libs/domain libs/domain
+COPY --chown=1000:1000 libs/platform libs/platform
+COPY --chown=1000:1000 libs/ui libs/ui
 COPY --chown=1000:1000 i18n i18n
 COPY --chown=1000:1000 apps/mpa/post-figures.tsx apps/mpa/post-figures.tsx
 COPY --chown=1000:1000 apps/mpa/components/post-figure.tsx apps/mpa/components/post-figure.tsx

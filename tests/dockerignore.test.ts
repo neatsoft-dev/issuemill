@@ -1,7 +1,8 @@
 /**
  * Holds `.dockerignore` to one rule: nothing under `infra/envs` or `infra/configs` enters a build
- * context. On the server those folders hold the env file and the Web Push private key, and every
- * image copies its whole context (`COPY . .`), so a gap here bakes secrets into an image layer.
+ * context. On the server those folders hold the env file and the Web Push private key, and images
+ * copy whole folders of the context (the Node and Bun ones all of it, `COPY . .`), so a gap here
+ * bakes secrets into an image layer.
  */
 
 import { expect } from "@std/expect"
@@ -183,7 +184,7 @@ Deno.test("lets in the admin panel video of apps/mpa/media/video", async () => {
     const path = `apps/mpa/media/video/${name}`
     expect(
       { path, ignored: isIgnored(rules, path) },
-      `The MPA image copies its build context (apps/mpa/dockerfile.prod), so the admin panel video must stay in it or it answers 404; remove the .dockerignore rule that ignores the path below.`,
+      `The MPA image copies apps/mpa (apps/mpa/dockerfile.prod), so the admin panel video must stay in it or it answers 404; remove the .dockerignore rule that ignores the path below.`,
     ).toEqual({ path, ignored: false })
   }
 })

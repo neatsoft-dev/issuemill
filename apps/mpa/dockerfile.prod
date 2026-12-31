@@ -5,8 +5,18 @@ ARG DENO_VERSION=2.9.7
 ARG BASE_IMAGE=localhost/app/deno-base:${DENO_VERSION}
 FROM ${BASE_IMAGE}
 
+# Only what the website loads or serves. A new input needs a COPY line here
+# (tests/affected-graph.test.ts).
 USER root
-COPY --chown=1000:1000 . .
+COPY --chown=1000:1000 libs/domain libs/domain
+COPY --chown=1000:1000 libs/platform libs/platform
+COPY --chown=1000:1000 libs/ui libs/ui
+COPY --chown=1000:1000 libs/server/blog/seed-posts libs/server/blog/seed-posts
+COPY --chown=1000:1000 i18n i18n
+COPY --chown=1000:1000 docs docs
+COPY --chown=1000:1000 media media
+COPY --chown=1000:1000 apps/healthcheck.ts apps/healthcheck.ts
+COPY --chown=1000:1000 apps/mpa apps/mpa
 USER 1000:1000
 
 # The bundler downloads esbuild on first use. deno.lock does not list it, so the install cannot
@@ -18,7 +28,7 @@ RUN timeout 300 deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/health
 # The build puts its id into asset addresses (`?__v=`), which the server sends as immutable
 # for a year. It takes the id from CI_COMMIT_SHA (`apps/mpa/font-version.ts`); the image has no
 # .git, so a hash of the sources stands in.
-RUN CI_COMMIT_SHA="$(find apps libs docs deno.jsonc deno.lock -name node_modules -prune -o -type f \
+RUN CI_COMMIT_SHA="$(find apps libs i18n docs media deno.jsonc deno.lock -name node_modules -prune -o -type f \
       -exec sha1sum {} + | sort | sha1sum | cut -d' ' -f1)" deno task mpa:build
 # The container healthcheck runs this file; cached here so it never downloads at run time. Retried
 # twice so one transient JSR or network error does not fail the build.

@@ -1,10 +1,16 @@
 /**
  * Holds `infra/scripts/affected.ts`'s table to the real import graph: every file a deployed part
- * loads must mark that part as affected, or a change to it would ship stale code.
+ * loads must mark that part as affected, or a change to it would ship stale code. It also holds each
+ * production Dockerfile's `COPY` lines to the same inputs: all of them copied, and nothing copied
+ * that would leave its image unaffected.
  */
 import { expect } from "@std/expect"
 import { dirname, fromFileUrl, relative, toFileUrl } from "@std/path"
 import { affectedBy, TABLE, type Target, TARGETS } from "../infra/scripts/affected.ts"
+import { VIDEO_FILES } from "../apps/mpa/routes/video/[file].ts"
+import { instructions } from "./dockerfiles.test.ts"
+import { isIgnored } from "./dockerignore.test.ts"
+import { trackedFiles } from "./tracked-files.ts"
 
 const ROOT = fromFileUrl(new URL(`../`, import.meta.url))
 
@@ -25,8 +31,10 @@ const ENTRIES: Record<Target, string[]> = {
       .map((name) => `apps/worker/${name}.ts`),
     `infra/scripts/seed-data.ts`,
     `infra/scripts/db-migrate.ts`,
+    // Compose's health check of this image, and of the website's.
+    `apps/healthcheck.ts`,
   ],
-  spa: [`apps/spa/src/main.tsx`, `apps/spa/vite.config.ts`],
+  spa: [`apps/spa/src/main.tsx`, `apps/spa/src/sw.ts`, `apps/spa/vite.config.ts`],
   admin: [
     `apps/admin/src/main.tsx`,
     `apps/admin/vite.config.ts`,
@@ -39,10 +47,15 @@ const ENTRIES: Record<Target, string[]> = {
     ),
     ...sources(`apps/mpa/routes`),
     ...sources(`apps/mpa/islands`),
+    `apps/healthcheck.ts`,
   ],
-  engine: Array.from(Deno.readDirSync(`${ROOT}infra/scripts`))
-    .filter((entry) => /^engine-.*(?<!\.test)\.ts$/.test(entry.name))
-    .map((entry) => `infra/scripts/${entry.name}`),
+  engine: [
+    ...Array.from(Deno.readDirSync(`${ROOT}infra/scripts`))
+      .filter((entry) => /^engine-.*(?<!\.test)\.ts$/.test(entry.name))
+      .map((entry) => `infra/scripts/${entry.name}`),
+    `infra/scripts/scan-projects.ts`,
+    `infra/scripts/website-numbers-issue.ts`,
+  ],
 }
 
 interface Graph {
@@ -115,4 +128,234 @@ Deno.test(`every row of the affected table names something on disk`, () => {
     }
   })
   expect(dead, `remove or rename these rows of TABLE in infra/scripts/affected.ts`).toEqual([])
+})
+
+type Image = Exclude<Target, `engine`>
+
+const DOCKERFILES: Record<Image, string> = {
+  api: `apps/api/dockerfile`,
+  spa: `apps/spa/dockerfile.prod`,
+  admin: `apps/admin/dockerfile.prod`,
+  mpa: `apps/mpa/dockerfile.prod`,
+}
+const IMAGES = Object.keys(DOCKERFILES) as Image[]
+
+/** A file or folder an image needs that no import shows. */
+interface Input {
+  path: string
+  why: string
+  /** Narrows a folder to the files that are read. */
+  only?: RegExp
+  /** Written by a task and ignored by git, so it may be absent. */
+  generated?: boolean
+}
+
+const TAILWIND: Input = { path: `libs/ui`, why: `Tailwind scans it as text (sources.css)` }
+
+/** What a Vite app's build reads beside its imports, and the nginx that serves it. */
+const nginxApp = (app: `spa` | `admin`): Input[] => [
+  { path: `apps/${app}/index.html`, why: `Vite's entry page` },
+  { path: `apps/${app}/public`, why: `Vite copies it into the build` },
+  { path: `apps/${app}/nginx.conf`, why: `the last stage copies it` },
+  TAILWIND,
+]
+
+const INPUTS: Record<Image, Input[]> = {
+  api: [
+    { path: `libs/server/db/migrations`, why: `db-migrate.ts reads the SQL files` },
+    ...[`engine-queue/lead-brief`, `engine-queue/plan-brief`, `engine-review/direction-brief`].map(
+      (name) => ({
+        path: `libs/server/${name}.md`,
+        why: `the engine code under libs/server names it by URL`,
+      }),
+    ),
+    {
+      path: `libs/server/blog/seed-posts`,
+      only: /\.md$/,
+      why: `the worker and the demo seed read the posts (seed-posts.ts)`,
+    },
+  ],
+  spa: [
+    ...nginxApp(`spa`),
+    ...[`public-env.allow`, `runtime-config.sh`, `csp-connect.sh`, `upload-sourcemaps.sh`]
+      .map((file) => ({ path: `apps/spa/${file}`, why: `a later stage copies it` })),
+  ],
+  admin: [
+    ...nginxApp(`admin`),
+    { path: `apps/mpa/post-figures.tsx`, why: `the blog editor previews the figures` },
+    { path: `apps/mpa/islands/post`, why: `vite.config.ts reads the folder; a glob bundles it` },
+  ],
+  mpa: [
+    { path: `apps/mpa/routes`, why: `an import.meta.glob loads the pages (main.ts)` },
+    { path: `apps/mpa/islands`, why: `an import.meta.glob loads them (client.ts)` },
+    { path: `apps/mpa/static`, why: `the build serves these files` },
+    ...Object.entries(VIDEO_FILES).map(([file, folder]) => ({
+      path: `${folder.name}${file}`,
+      why: `the video route serves it`,
+    })),
+    ...[`covers`, `og`].map((folder) => ({
+      path: `libs/server/blog/seed-posts/${folder}`,
+      why: `routes/blog/${folder} serves the pictures`,
+    })),
+    { path: `apps/mpa/changelog.json`, why: `vite.config.ts reads it`, generated: true },
+    TAILWIND,
+  ],
+}
+
+const MAIL = { "i18n/mail": `mail is written by the API and the engine` }
+
+/** Folders an image copies along with their parent and never loads. */
+const UNUSED: Record<Image, Record<string, string>> = {
+  api: {
+    "libs/server/engine-mirror": `only the engine's scripts load it`,
+    "libs/server/engine-projects": `only the engine's scripts load it`,
+    "i18n/site": `copied with i18n; only the web apps show these words`,
+  },
+  spa: MAIL,
+  admin: MAIL,
+  mpa: MAIL,
+}
+
+/** The sources of every `COPY` and `ADD` that reads the build context. */
+function copySources(dockerfile: string): string[] {
+  return instructions(dockerfile).flatMap((line) => {
+    const [name, ...words] = line.split(/\s+/)
+    if (!/^(COPY|ADD)$/i.test(name) || words.some((word) => word.startsWith(`--from=`))) return []
+    return words.filter((word) => !word.startsWith(`--`)).slice(0, -1)
+      .map((source) => source.replace(/^\.\//, ``).replace(/\/$/, ``))
+  })
+}
+
+/** Whether copying `source`, a file or a folder, takes `path` along. */
+function covers(source: string, path: string): boolean {
+  return source === `.` || path === source || path.startsWith(`${source}/`)
+}
+
+/** The `files` no source copies, or that `.dockerignore` keeps out of the build context. */
+function uncovered(files: string[], sources: string[], rules: string): string[] {
+  return files.filter((path) =>
+    isIgnored(rules, path) || !sources.some((source) => covers(source, path))
+  )
+}
+
+/** The `tracked` files the Dockerfile puts in the image that would not mark it as affected. */
+function unmarked(image: Image, dockerfile: string, tracked: string[], rules: string): string[] {
+  const sources = copySources(dockerfile)
+  return tracked.filter((path) =>
+    sources.some((source) => covers(source, path)) && !isIgnored(rules, path) &&
+    !Object.keys(UNUSED[image]).some((folder) => covers(folder, path)) &&
+    !affectedBy([path]).has(image)
+  )
+}
+
+/** The files a listed input stands for; none when it is gone. */
+function inputFiles({ path, only, generated }: Input, tracked: string[]): string[] {
+  if (generated) return [path]
+  return tracked.filter((file) => covers(path, file) && (only?.test(file) ?? true))
+}
+
+/** The excepted folders that are gone or that the Dockerfile no longer copies. */
+function deadExceptions(folders: string[], dockerfile: string, tracked: string[]): string[] {
+  const sources = copySources(dockerfile)
+  return folders.filter((folder) =>
+    !tracked.some((path) => covers(folder, path)) ||
+    !sources.some((source) => covers(source, folder))
+  )
+}
+
+/** What an image's tests read: its Dockerfile, the files it needs and the repository. */
+async function imageFacts(image: Image) {
+  const read = (path: string) => Deno.readTextFile(`${ROOT}${path}`)
+  const tracked = await trackedFiles(ROOT)
+  const listed = INPUTS[image].flatMap((input) => inputFiles(input, tracked))
+  return {
+    dockerfile: await read(DOCKERFILES[image]),
+    base: copySources(await read(`Dockerfile.base`)),
+    rules: await read(`.dockerignore`),
+    tracked,
+    listed,
+    needed: [...new Set([...await localFiles(ENTRIES[image]), ...listed])],
+  }
+}
+
+for (const image of IMAGES) {
+  const path = DOCKERFILES[image]
+
+  Deno.test(`the ${image} image copies every file it loads or lists`, async () => {
+    const { dockerfile, base, rules, tracked, listed, needed } = await imageFacts(image)
+    expect(
+      INPUTS[image].filter((input) => inputFiles(input, tracked).length === 0),
+      `these listed inputs are gone; fix INPUTS in tests/affected-graph.test.ts`,
+    ).toEqual([])
+    expect(
+      uncovered(needed, [...base, ...copySources(dockerfile)], rules),
+      `add a COPY line to ${path} (or a .dockerignore exception) for these files`,
+    ).toEqual([])
+    expect(
+      listed.filter((file) => !affectedBy([file]).has(image)),
+      `give ${image} to these files' rows in TABLE of infra/scripts/affected.ts`,
+    ).toEqual([])
+  })
+
+  Deno.test(`the ${image} image copies nothing that leaves it unaffected`, async () => {
+    const { dockerfile, rules, tracked } = await imageFacts(image)
+    expect(
+      unmarked(image, dockerfile, tracked, rules),
+      `narrow the COPY lines of ${path}, or give ${image} to these files' rows in TABLE`,
+    ).toEqual([])
+    expect(
+      deadExceptions(Object.keys(UNUSED[image]), dockerfile, tracked),
+      `remove these folders from UNUSED in tests/affected-graph.test.ts`,
+    ).toEqual([])
+  })
+
+  Deno.test(`each COPY line of the ${image} image is needed`, async () => {
+    const { dockerfile, base, rules, needed } = await imageFacts(image)
+    const lines = instructions(dockerfile)
+    const copies = lines.filter((line) => copySources(line).length > 0)
+    expect(copies.length).toBeGreaterThan(0)
+    const dead = copies.filter((copy) => {
+      const rest = lines.filter((line) => line !== copy).join(`\n`)
+      return uncovered(needed, [...base, ...copySources(rest)], rules).length === 0
+    })
+    expect(dead, `remove these lines from ${path}, or list what needs them in INPUTS`).toEqual([])
+  })
+
+  for (const copy of [`COPY . .`, ...(image === `api` ? [] : [`COPY libs libs`])]) {
+    Deno.test(`${copy} in the ${image} image would copy files that leave it unaffected`, async () => {
+      const { dockerfile, rules, tracked } = await imageFacts(image)
+      expect(unmarked(image, `${dockerfile}\n${copy}`, tracked, rules)).not.toEqual([])
+    })
+  }
+}
+
+Deno.test(`a COPY covers its folder or exact file, not a path that only starts like it`, () => {
+  const sources = copySources(`COPY --chown=1000:1000 libs/ui libs/ui\nADD ./deno.lock ./`)
+  const files = [`libs/ui/a.ts`, `libs/ui-extra/a.ts`, `deno.lock`, `deno.lock.bak`]
+  expect(uncovered(files, sources, ``)).toEqual([`libs/ui-extra/a.ts`, `deno.lock.bak`])
+})
+
+Deno.test(`every source of a COPY counts, and a COPY --from counts none`, () => {
+  expect(copySources(`COPY a b/ dest/\nCOPY --from=build /app/c c\nRUN cp d e`))
+    .toEqual([`a`, `b`])
+})
+
+Deno.test(`the manifests and vendored files of Dockerfile.base count as copied`, async () => {
+  const base = copySources(await Deno.readTextFile(`${ROOT}Dockerfile.base`))
+  expect(uncovered([`deno.jsonc`, `infra/vendor/.gitkeep`], base, ``)).toEqual([])
+})
+
+Deno.test(`a copied file that .dockerignore keeps out is not covered`, () => {
+  expect(uncovered([`apps/a.ts`, `apps/b.ts`], [`apps`], `apps/b.ts`)).toEqual([`apps/b.ts`])
+})
+
+Deno.test(`a listed input that is gone stands for no file, unless it is generated`, () => {
+  const gone = { path: `apps/gone`, why: `` }
+  expect(inputFiles(gone, [`apps/gone-too.ts`])).toEqual([])
+  expect(inputFiles({ ...gone, generated: true }, [])).toEqual([`apps/gone`])
+})
+
+Deno.test(`an excepted folder that is gone or no longer copied is reported`, () => {
+  expect(deadExceptions([`a/kept`, `a/gone`, `b`], `COPY a a`, [`a/kept/x`, `b/x`]))
+    .toEqual([`a/gone`, `b`])
 })

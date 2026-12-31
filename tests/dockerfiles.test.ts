@@ -683,7 +683,7 @@ const NGINX_DOCKERFILES = [`apps/spa/dockerfile.prod`, `apps/admin/dockerfile.pr
 Deno.test("unrelated apps do not invalidate the nginx bundles", async () => {
   for (const path of NGINX_DOCKERFILES) {
     const app = path.split(`/`)[1]
-    const inputs = [`libs`, `i18n`, `apps/${app}`]
+    const inputs = [`libs/domain`, `libs/platform`, `libs/ui`, `i18n`, `apps/${app}`]
     if (app === `admin`) {
       // The editor previews the website's live figures. A missing glob silently drops them.
       inputs.push(

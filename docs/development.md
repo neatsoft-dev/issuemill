@@ -183,7 +183,9 @@ Keep the usual `deno task guards` and `deno task check` before review.
 `deno task affected --base <commit>` names the deployed parts (`api`, `spa`, `admin`, `mpa`,
 `engine`) that the commits since `<commit>` touch, so later steps can skip the others. A path it
 does not know, or a base it cannot trust, affects every part. Add a new folder to the table in
-[`infra/scripts/affected.ts`](../infra/scripts/affected.ts).
+[`infra/scripts/affected.ts`](../infra/scripts/affected.ts). The API, SPA, admin and website
+Dockerfiles copy only their own inputs, so a new input also needs a `COPY` line there.
+`tests/affected-graph.test.ts` names a file that lacks one; list in it any input no import shows.
 
 With `CI=woodpecker` or `CI=true`, `TEST_GROUPS` sets how many unit groups run at once (1 to 6).
 `TEST_WORKERS` sets Deno workers per parallel group (1 to 12). Missing or invalid values default
