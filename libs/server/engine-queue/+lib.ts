@@ -66,6 +66,7 @@ export {
 export { main as factsCli, parseFacts } from "./facts.ts"
 export { DiagnosticError } from "./failure.ts"
 export { gatePassedAt, isMergeTrain, requiresMergeCommit, sweepGates } from "./gate-sweep.ts"
+export { withLocalGit } from "./git-local.ts"
 export {
   Actor,
   type Exec,

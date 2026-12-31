@@ -98,6 +98,7 @@ import {
   usageRefresher,
   usageStore,
   watchedRepos,
+  withLocalGit,
 } from "../../libs/server/engine-queue/+lib.ts"
 import { BRIEF_LESSON_KINDS, lessonKinds } from "../../libs/server/engine-lessons/lessons.ts"
 import { claudeCommand } from "../../libs/domain/engine/account.ts"
@@ -327,9 +328,10 @@ function hostStarter(
 export function tickCommands(env: EnvReader, spawn?: CommandSpawner) {
   const run = scrubbedRun(env, spawn)
   let retryAt = 0
-  const github = ghCli(run, undefined, (reset) => {
+  const gh = ghCli(run, undefined, (reset) => {
     retryAt = reset
   })
+  const github = withLocalGit(gh, run, console.error)
   return { run, github, graphqlReset: () => retryAt }
 }
 

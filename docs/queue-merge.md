@@ -235,9 +235,16 @@ stopped projects alone.
 
 In every project, with `merge-all` on or off, the dispatcher compares the PR's paths with what main
 changed since the branch last took main, including both names of a renamed file. CI tests the branch
-alone, so those changes were never tested with it. A shared path other than Markdown or a comparison
-at GitHub's 300-file limit sends the PR through the existing base update and fresh checks. A failed
-comparison or a tip that moved during it holds the PR.
+alone, so those changes were never tested with it. A shared path other than Markdown sends the PR
+through the existing base update and fresh checks.
+
+The dispatcher answers this, and the migration and workflow checks, from the project's main
+checkout, fetching a commit it lacks. It reads main's tip for the last two from GitHub. When git
+cannot answer (such as no checkout, a shallow clone, no common ancestor, or a failed or slow fetch),
+it asks GitHub's comparison instead. Only there does a limit apply: when main changed something and
+either side reaches 300 files, the PR also gets the base update. A failed comparison, or a tip that
+moved during the migration check, holds the PR.
+
 The main watch cancels older pending or running push builds only after matching the newest push
 to GitHub's main tip. It leaves deployments, other workflows and unknown steps alone.
 
@@ -257,7 +264,8 @@ It does the same for a PR that adds a migration while the base branch gained ano
 branch left it: the PR's checks never applied the two together, and a migration that sorts before
 one already applied breaks main. Only `.sql` files directly in a `migrations` folder count. The rule
 goes by the branch point, so two migrations already in the right order also cost one more CI run.
-When the base branch or the file trees cannot be read, or GitHub cuts a tree short, the PR is held.
+When neither git nor GitHub can read the base branch and its files (GitHub cutting a file tree short
+included), the PR is held.
 The update (the merge, the push and what follows) runs off the pass, so the pass does not wait for
 the network: it logs `merging origin/<base> into its branch off the pass`, and the update logs its
 own last line when it ends. The repository's other ready PRs merge meanwhile.

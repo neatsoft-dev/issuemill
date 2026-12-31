@@ -1130,7 +1130,7 @@ const PULL_REF = /(?:github\.com\/)?\b([\w.-]+\/[\w.-]+)(?:\/pull\/|#)(\d+)\b/g
 export const PENDING_PULLS_MAX = 20
 
 /** `owner/repo#n` split, refusing a `.` or `..` name, which would walk another API path. */
-function parts(ref: string): [repo: string, n: string] {
+export function parts(ref: string): [repo: string, n: string] {
   const match = ISSUE_REF.exec(ref)
   if (!match || match[1].split(`/`).some((name) => /^\.+$/.test(name))) {
     throw new Error(`${ref.slice(0, 120)} is no owner/repo#n`)
@@ -1659,7 +1659,7 @@ const Quota = type({ resources: { graphql: { remaining: `0`, reset: `number.inte
 class GraphQLLimit extends DiagnosticError {}
 
 /** The {@link GitHub.overlaps} answers one client keeps before it starts over. */
-const MAX_OVERLAPS = 500
+export const MAX_OVERLAPS = 500
 
 /** {@link GitHub} over `gh`, with a shared reset time for calls using the same account. */
 export function ghCli(

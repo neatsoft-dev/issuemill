@@ -172,6 +172,29 @@ Deno.test(`the dispatcher's tick gives gh only its login and kept environment, w
   expect(seen).toEqual([[`gh`, true, { ...locale, GH_TOKEN: `login` }], [`gh`, true, locale]])
 })
 
+Deno.test(`the dispatcher's overlap check asks git in the checkout, not gh`, async () => {
+  const seen: string[] = []
+  const { github } = tickCommands(new Map(), (command, options) => ({
+    output() {
+      const args = options.args ?? []
+      seen.push(command)
+      const answer = args.includes(`rev-parse`)
+        ? `false`
+        : args.includes(`merge-base`)
+        ? `a`.repeat(40)
+        : ``
+      return Promise.resolve({
+        success: true,
+        code: 0,
+        stdout: new TextEncoder().encode(answer),
+        stderr: new Uint8Array(),
+      })
+    },
+  }))
+  expect(await github.overlaps(`acme/shop`, `b`.repeat(40), `c`.repeat(40))).toBe(false)
+  expect(seen).toEqual([`git`, `git`, `git`])
+})
+
 Deno.test(`the dispatcher reports the GraphQL reset in milliseconds only after confirmation`, async () => {
   using time = new FakeTime(1_799_999_999_000)
   const release = Promise.withResolvers<void>()
