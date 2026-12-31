@@ -98,8 +98,9 @@ What the pass logs:
   `moved N links to their registered names`, and `kept N links as they changed during the pass` for
   those left for a later pass.
 - a red main's record in `tick_red_mains`: `kept the red main of <repo> as it changed during the
-  pass`. The pass writes or deletes it only over the pipeline and fix issue it read, and changes its
-  history only then. A record already deleted stays deleted; the pass says so only when it meant to
+  pass`. The pass writes or deletes only a shadow row with the pipeline and fix issue it read,
+  and changes its history only then. If Live claimed it, the pass drops its pending release.
+  A record already deleted stays deleted; the pass says so only when it meant to
   write it, not to delete it.
 - a lock it could not release, after its connection dropped:
   `could not release the tick's lock: <error>`. A pass that failed loses this line.
@@ -121,6 +122,8 @@ Any other database error still fails the whole pass, which starts nothing.
    main is the dispatcher's
    ([a red main of a live project](queue-main.md#a-red-main-of-a-live-project)), so
    its mirrored row is ignored and its `tick_red_mains` row is never rewritten or deleted here.
+   This protection follows a streak the dispatcher claimed even after its project leaves Live.
+   Only the dispatcher can end it when monitoring resumes.
    While the pass is paused (by the own pause with a live project, else by the old engine's) this
    step does nothing at all: no row, and `tick_red_mains` stays as it is. Otherwise it compares the
    mirrored `engine_red_mains` with `tick_red_mains`. A repository with no recorded row, another
@@ -129,7 +132,7 @@ Any other database error still fails the whole pass, which starts nothing.
    because the mirror usually first shows a streak after the old tick already filed and alerted. A
    fix issue appearing on a recorded streak is stored with no row. The row's `since`, when the
    streak began, moves only with a new pipeline: a new fix issue on the same pipeline keeps it, as
-   main stayed red. A recorded repository the mirror no longer shows went green: its row is deleted
+   main stayed red. A shadow streak the mirror no longer shows went green: its row is deleted
    and one `would_release` row records when the streak ended. Older passes can also show
    `would_hold_merge`. The tick now reads only which queued or waiting issues have pending
    merges. They keep their ordinary queue decision even when the merge details are unreadable.

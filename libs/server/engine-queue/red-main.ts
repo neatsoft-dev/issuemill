@@ -14,6 +14,8 @@ export interface RedMain {
   pipeline: number
   /** The streak's fix issue, `owner/repo#n`, or `null` while it has none. */
   issue: string | null
+  /** The dispatcher owns this recorded streak even after the project leaves Live. */
+  live?: boolean
 }
 
 /** What {@link streakStep} answers. */
@@ -63,7 +65,13 @@ export const shadowStep = (
   mirrored: readonly RedMain[],
   recorded: readonly RedMain[],
   live: ReadonlySet<string>,
-): StreakStep => streakStep(shadowMains(mirrored, live), shadowMains(recorded, live))
+): StreakStep => {
+  const owned = new Set(recorded.filter((row) => row.live).map((row) => row.repo))
+  return streakStep(
+    shadowMains(mirrored, live).filter((row) => !owned.has(row.repo)),
+    shadowMains(recorded, live).filter((row) => !row.live),
+  )
+}
 
 /** The fix-issue and alert decisions of the new streak of `main`. */
 function newStreak(main: RedMain): Decision[] {

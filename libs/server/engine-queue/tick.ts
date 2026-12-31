@@ -803,7 +803,9 @@ async function onePass(
     const stopped = reason ?? (inputs.focus.length === 0 ? NO_FOCUS : null)
     const save = async (tx: postgres.TransactionSql) => {
       await saveAdoptions(tx, records.adopted, now)
-      lines.push(...await saveRedStreaks(tx, records.reds, records.redsRead))
+      const reds = await saveRedStreaks(tx, records.reds, records.redsRead)
+      lines.push(...reds.lines)
+      remove(decisions, (d) => d.kind === DecisionKind.WouldRelease && reds.taken.has(d.project!))
       await saveRepoIds(tx, repoIds)
       const kept = new Set<string>()
       // The items a refused carry or landing left as another writer has them: they start nothing.

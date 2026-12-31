@@ -2,7 +2,8 @@
 
 A claim, a fix-issue link or a removal of a `tick_red_mains` row that changed a row announces
 `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)); a claim that finds
-the row there announces nothing.
+an existing Live claim announces nothing. A Live failure takes over a shadow streak, preserving
+its start and fix issue. The `live` flag stays set until the dispatcher removes the row.
 
 `red_main_streaks` keeps the history: one row per streak, with its start, its end, its first red
 pipeline and its fix issue. A streak with no end is open, and a repository has at most one. A

@@ -270,6 +270,22 @@ Deno.test(`a ceiling stop still records the streak and explains the unreached sh
   }
 })
 
+Deno.test(`the migration protects Live projects and remembered failures but leaves shadow streaks alone`, async () => {
+  const origin = `t_2026_12_30_214721`
+  await withFreshSchema(async (sql) => {
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES ('seed', FALSE, ${NOW})`
+    await sql`INSERT INTO tick_red_mains (repo, pipeline, failed) VALUES
+      (${SEED}, 1, '[]'), (${SHOP}, 2, '[{"context":"build"}]'), ('acme/other', 3, '[]')`
+    await applyMigrations(sql, migrationNames().filter((name) => name >= origin))
+    const rows = await sql.begin(readRedStreaks)
+    expect(rows).toEqual([
+      { repo: `acme/other`, pipeline: 3, issue: null, live: false },
+      { repo: SEED, pipeline: 1, issue: null, live: true },
+      { repo: SHOP, pipeline: 2, issue: null, live: true },
+    ])
+  }, migrationNames().filter((name) => name < origin))
+})
+
 Deno.test(`a streak seeded by the migration records no fix or alert decision`, async () => {
   await withFreshSchema(async (sql) => {
     await redMain(sql, SHOP, 7, `${SHOP}#90`)
@@ -326,6 +342,12 @@ Deno.test(`a live project's red main is recorded from GitHub and the shadow tick
       { repo: SHOP, pipeline: 7, issue: null },
     ])
     expect(fake.calls.filter((call) => call[2] === `create`).map((call) => call[4])).toEqual([SEED])
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES ('shop', FALSE, ${NOW})`
+    await step()
+    const adopted = await sqlRedStore(sql).read(SHOP)
+    expect(adopted?.live).toBe(true)
+    expect(adopted?.pipeline).toBe(7)
+    expect(adopted?.failed.map((check) => check.context)).toEqual([`ci/woodpecker/push/ci`])
   })
 })
 
@@ -347,6 +369,53 @@ Deno.test(`a red-main claim, issue set and removal that change a row announce on
 const history = (sql: postgres.Sql) =>
   sql`SELECT repo, pipeline, issue, ended_at IS NOT NULL AS ended FROM red_main_streaks
     ORDER BY started_at`
+
+Deno.test(`leaving Live with an empty mirror keeps the streak open until Live sees green`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await project(sql, SEED, 2, 1)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES ('seed', FALSE, ${NOW})`
+    await ownUsage(sql)
+    const fake = github(P1(1))
+    fake.issues.set(SEED, [])
+    const row = { repo: SEED, pipeline: 12, issue: null }
+    await sqlRedStore(sql).claim(row)
+    await sql`UPDATE queue_projects SET shadow = TRUE WHERE project = 'seed'`
+    await tick(deps(sql, fake))
+    await tick(deps(sql, fake))
+    expect(await redKinds(sql)).toEqual([])
+    await redMain(sql, SEED, 13)
+    await tick(deps(sql, fake))
+    expect(await redKinds(sql)).toEqual([])
+    expect(await streaks(sql)).toEqual([row])
+    expect(await history(sql)).toEqual([{ ...row, ended: false }])
+    await sql`UPDATE queue_projects SET shadow = FALSE WHERE project = 'seed'`
+    fake.mainCommits.set(SEED, [{
+      oid: `b`.repeat(40),
+      state: `SUCCESS`,
+      contexts: [{ context: `ci/woodpecker/push/ci`, state: `SUCCESS`, targetUrl: null }],
+    }])
+    await liveRedMains(hostLiveRedDeps(sql, ghCli(fake.exec), () => {}))
+    expect(await streaks(sql)).toEqual([])
+    expect(await history(sql)).toEqual([{ ...row, ended: true }])
+  })
+})
+
+Deno.test(`a Live takeover survives a stale shadow update and deletion on the same pipeline`, async () => {
+  await withSchema(async (sql) => {
+    const row = { repo: SEED, pipeline: 12, issue: null }
+    await sql.begin((tx) => saveRedStreaks(tx, { write: [row], remove: [] }, []))
+    const read = await sql.begin(readRedStreaks) as Awaited<ReturnType<typeof readRedStreaks>>
+    await sqlRedStore(sql).claim(row)
+    await sql.begin((tx) =>
+      saveRedStreaks(tx, { write: [{ ...row, pipeline: 13 }], remove: [] }, read)
+    )
+    expect(await streaks(sql)).toEqual([row])
+    await sql.begin((tx) => saveRedStreaks(tx, { write: [], remove: [SEED] }, read))
+    expect(await streaks(sql)).toEqual([row])
+    expect(await history(sql)).toEqual([{ ...row, ended: false }])
+  })
+})
 
 Deno.test(`a live red main's claim, fix issue and removal are one ended streak in the history`, async () => {
   await withSchema(async (sql) => {

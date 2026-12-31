@@ -286,7 +286,7 @@ export function livePlan(call: MainCall, row: LiveRow | null, fix: FixState): Li
   if (over && call.red.unseen) return { act: LiveAct.Clear, close: false }
   return {
     act: LiveAct.Red,
-    claim: row === null,
+    claim: row === null || row.live === false,
     file: fix === `none` || fix === `closed` || fix === `gone`,
   }
 }
@@ -378,7 +378,7 @@ export function coveringIssue(
 /** The engine's own red mains, in `tick_red_mains`. */
 export interface RedStore {
   read(repo: string): Promise<LiveRow | null>
-  /** Inserts `main` with its failed checks; a row already there stays as it is. */
+  /** Inserts or takes over a shadow streak with its failed checks. Live claims are idempotent. */
   claim(main: RedMain, failed?: readonly FailedCheck[]): Promise<void>
   setFailed(repo: string, failed: readonly FailedCheck[]): Promise<void>
   setIssue(repo: string, issue: string): Promise<void>
@@ -394,15 +394,16 @@ export interface RedStore {
 export const sqlRedStore = (sql: postgres.Sql): RedStore => ({
   async read(repo) {
     const [row] = await sql<(RedMain & { failed: unknown })[]>`
-      SELECT repo, pipeline, issue, failed FROM tick_red_mains WHERE repo = ${repo}`
+      SELECT repo, pipeline, issue, failed, live FROM tick_red_mains WHERE repo = ${repo}`
     return row ? { ...row, failed: Failed.array().assert(row.failed) } : null
   },
   async claim({ repo, pipeline, issue }, failed = []) {
     await sql.begin(async (tx) => {
       const result = await tx`
-        INSERT INTO tick_red_mains (repo, pipeline, issue, failed)
-        VALUES (${repo}, ${pipeline}, ${issue}, ${tx.json([...failed])})
-        ON CONFLICT (repo) DO NOTHING`
+        INSERT INTO tick_red_mains (repo, pipeline, issue, failed, live)
+        VALUES (${repo}, ${pipeline}, ${issue}, ${tx.json([...failed])}, TRUE)
+        ON CONFLICT (repo) DO UPDATE SET live = TRUE, failed = excluded.failed
+        WHERE NOT tick_red_mains.live`
       if (result.count > 0) {
         await tx`
           INSERT INTO red_main_streaks (repo, pipeline, issue)
@@ -768,7 +769,7 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
     )
   }
   const { red } = call
-  if (row && !sameChecks(row.failed, red.checks)) {
+  if (row && !plan.claim && !sameChecks(row.failed, red.checks)) {
     const known = new Set(row.failed.map((check) => check.context))
     // A row without remembered checks is from before they were kept: nothing in it is new.
     const added = known.size > 0 ? red.checks.filter((check) => !known.has(check.context)) : []

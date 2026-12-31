@@ -530,7 +530,8 @@ export async function recordLoadHold(
 
 /** The red streaks the tick has already decided. */
 export async function readRedStreaks(tx: postgres.TransactionSql): Promise<RedMain[]> {
-  const rows = await tx<RedMain[]>`SELECT repo, pipeline, issue FROM tick_red_mains ORDER BY repo`
+  const rows = await tx<RedMain[]>`
+    SELECT repo, pipeline, issue, live FROM tick_red_mains ORDER BY repo`
   return rows.map((row) => ({ ...row }))
 }
 
@@ -540,14 +541,15 @@ export async function readRedStreaks(tx: postgres.TransactionSql): Promise<RedMa
  * left it. `red_main_streaks`, the history, changes only for a row written or deleted here: a streak
  * opens with its first row and ends with its removal. A row's `since` is when it was written, and
  * again when its pipeline changes; a new fix issue on the same pipeline keeps it, as main has been
- * red all along. Answers one line per write left; a removal of a row already deleted gives none.
+ * red all along. A Live takeover also invalidates the shadow pass's pending release decision.
  */
 export async function saveRedStreaks(
   tx: postgres.TransactionSql,
   { write, remove }: Pick<StreakStep, `write` | `remove`>,
   read: readonly RedMain[],
-): Promise<string[]> {
+): Promise<{ lines: string[]; taken: Set<string> }> {
   const before = new Map(read.map((main) => [main.repo, main]))
+  const taken = new Set<string>()
   const lines: string[] = []
   const kept = (repo: string) =>
     lines.push(`kept the red main of ${repo} as it changed during the pass`)
@@ -557,7 +559,7 @@ export async function saveRedStreaks(
       ? await tx`
         UPDATE tick_red_mains SET pipeline = ${pipeline}, issue = ${issue},
           since = CASE WHEN pipeline = ${pipeline} THEN since ELSE now() END
-         WHERE repo = ${repo} AND pipeline = ${was.pipeline}
+         WHERE repo = ${repo} AND NOT live AND pipeline = ${was.pipeline}
            AND issue IS NOT DISTINCT FROM ${was.issue}`
       : await tx`
         INSERT INTO tick_red_mains (repo, pipeline, issue) VALUES (${repo}, ${pipeline}, ${issue})
@@ -575,15 +577,17 @@ export async function saveRedStreaks(
     const was = before.get(repo)
     const deleted = await tx`
       DELETE FROM tick_red_mains WHERE repo = ${repo} AND pipeline = ${was?.pipeline ?? null}
-        AND issue IS NOT DISTINCT FROM ${was?.issue ?? null}`
+        AND NOT live AND issue IS NOT DISTINCT FROM ${was?.issue ?? null}`
     if (deleted.count > 0) {
       await tx`UPDATE red_main_streaks SET ended_at = now()
         WHERE repo = ${repo} AND ended_at IS NULL`
-    } else if ((await tx`SELECT 1 FROM tick_red_mains WHERE repo = ${repo}`).length > 0) {
-      kept(repo)
+    } else {
+      const [current] = await tx`SELECT live FROM tick_red_mains WHERE repo = ${repo}`
+      if (current) kept(repo)
+      if (current?.live) taken.add(repo.split(`/`)[1])
     }
   }
-  return lines
+  return { lines, taken }
 }
 
 /** The last plan's hashes and time, or `null` before the first plan. */

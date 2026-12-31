@@ -16,6 +16,7 @@ import {
   RELEASING,
   saveLandings,
   saveRedStreaks,
+  sqlRedStore,
   tick,
   type TickResult,
   withTickLock,
@@ -532,6 +533,20 @@ const keptRed = (repo: string) => `kept the red main of ${repo} as it changed du
 const redRecords = (sql: postgres.Sql) =>
   sql`SELECT repo, pipeline, issue FROM tick_red_mains ORDER BY repo`
 
+Deno.test(`a red-main takeover by Live during the pass prevents a stale green decision`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await shop(sql, 1)
+    const row = { repo: `acme/seed`, pipeline: 6, issue: null }
+    await sql.begin((tx) => saveRedStreaks(tx, { write: [row], remove: [] }, []))
+    await tick({
+      ...deps(sql, fake),
+      github: during(fake, () => sqlRedStore(sql).claim(row)),
+    })
+    expect((await decisions(sql)).map((d) => d.kind)).not.toContain(DecisionKind.WouldRelease)
+    expect(await redRecords(sql)).toEqual([row])
+  })
+})
+
 Deno.test(`a red-main record changed during a pass keeps that change`, async () => {
   await withSchema(async (sql) => {
     const fake = await shop(sql, 1)
@@ -564,7 +579,7 @@ Deno.test(`a red-main record and its history are written only over the row the p
     await sql`UPDATE tick_red_mains SET issue = 'x#2' WHERE repo IN ('a/refiled', 'b/redder')`
     await sql`DELETE FROM tick_red_mains WHERE repo IN ('a/gone', 'b/cleared')`
     await sql`INSERT INTO tick_red_mains (repo, pipeline) VALUES ('a/raced', 3)`
-    const lines = await sql.begin((tx) =>
+    const { lines } = await sql.begin((tx) =>
       saveRedStreaks(tx, {
         write: [
           { repo: `a/same`, pipeline: 2, issue: `x#1` },
