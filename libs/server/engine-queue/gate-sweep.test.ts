@@ -1,7 +1,14 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { readInstall, setInstall } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
-import { findGatePassed, gatePassedAt, gatePassedHead } from "./gate-sweep.ts"
+import {
+  findGatePassed,
+  gatePassedAt,
+  gatePassedHead,
+  isMergeTrain,
+  requiresMergeCommit,
+  TRAIN_MARKER,
+} from "./gate-sweep.ts"
 import { ghCli } from "./github.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { TEXT_MAX } from "./refs.ts"
@@ -129,6 +136,36 @@ Deno.test(`reviewed batches stay open but never enter the squash queue`, async (
     expect(result.open).toEqual([PR])
     expect(result.found).toEqual([])
   }
+})
+
+Deno.test(`isMergeTrain and requiresMergeCommit recognize train titles, branches and markers`, () => {
+  expect(isMergeTrain(`[Train] Merge 2 reviewed PRs`, `feat/x`)).toBe(true)
+  expect(isMergeTrain(`renamed`, `train/abc1234-1`)).toBe(true)
+  expect(isMergeTrain(`renamed`, `feat/x`, `<!-- agent -->\n${TRAIN_MARKER}`)).toBe(true)
+  expect(isMergeTrain(`feat: normal`, `feat/normal`, `<!-- agent -->`)).toBe(false)
+  expect(requiresMergeCommit(`[Train] Merge 2 reviewed PRs`, `feat/x`)).toBe(true)
+  expect(requiresMergeCommit(`renamed`, `train/abc1234-1`)).toBe(true)
+})
+
+Deno.test(`open train PRs never enter the squash queue and do not trigger retired batch holds`, async () => {
+  const train = {
+    title: `[Train] Merge 2 reviewed PRs`,
+    headRefName: `train/abc1234-1`,
+    state: `OPEN`,
+    isDraft: false,
+    mergeable: `MERGEABLE`,
+    mergeStateStatus: `CLEAN`,
+    baseRefName: `main`,
+    isCrossRepository: false,
+    statusCheckRollup: [],
+    body: `${AGENT}\n${TRAIN_MARKER}\n\nIncluded PRs:\n- #5 at ${HEAD}`,
+    labels: [{ name: `manual` }],
+  }
+  const fake = github({ [PR]: view(), [COMBINED]: view(train) })
+  fake.mergeViews.set(COMBINED, view(train))
+  const result = await find(fake)
+  expect(result.lines).toEqual([])
+  expect(result.found.map(({ pr }) => pr)).toEqual([PR])
 })
 
 Deno.test(`the gate searches mapped repositories and trusts only the operator's PRs and claims`, async () => {

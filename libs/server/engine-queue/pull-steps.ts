@@ -329,7 +329,12 @@ export function recordPulls(
         async has(pr, head, act) {
           const has = await ports.redHeads.has(pr, head, act)
           // One of another commit, such as the default branch's tip, is not about this head.
-          if (has && act !== RedAct.BaseTried) noting(() => note(pr).acts.add(act))
+          if (
+            has && act !== RedAct.BaseTried && act !== RedAct.TrainFailed &&
+            act !== RedAct.TrainCancelled
+          ) {
+            noting(() => note(pr).acts.add(act))
+          }
           return has
         },
         async tally(pr, head, act) {

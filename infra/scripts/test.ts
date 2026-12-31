@@ -92,6 +92,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-runs/message-hook.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
+      `libs/server/engine-queue/merge-train.test.ts`,
       `libs/server/engine-docs/publish.test.ts`,
       `libs/server/engine-queue/release-bump.test.ts`,
       `libs/server/engine-queue/release-tag.test.ts`,
@@ -200,6 +201,7 @@ export const GROUPS: TestGroup[] = [
     paths: [
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
+      `libs/server/engine-queue/merge-train.test.ts`,
       `libs/server/engine-docs/publish.test.ts`,
       `libs/server/engine-queue/release-bump.test.ts`,
       `libs/server/engine-queue/release-tag.test.ts`,

@@ -72,6 +72,7 @@ import {
   LEAD_BRIEF_FILE,
   mergeMainer,
   mergeStep,
+  mergeTrainer,
   oldEngineState,
   pinBumper,
   PLAN_BRIEF_FILE,
@@ -359,6 +360,7 @@ export async function main(signal: AbortSignal): Promise<number> {
     }
     // A merge's push may take far longer than a stop may wait, so it alone is told of the stop.
     const mergeMain = mergeMainer({ ...scratch, stop: signal })
+    const mergeTrain = mergeTrainer({ ...scratch, stop: signal })
     for (const line of await clearScratchTrees(scratch, signal)) {
       console.error(`dispatcher: ${line}`)
     }
@@ -482,6 +484,7 @@ export async function main(signal: AbortSignal): Promise<number> {
             log: console.log,
             ci: hostCiReads(),
             mergeMain,
+            mergeTrain,
             checkouts,
             signal,
           }),
@@ -509,6 +512,7 @@ export async function main(signal: AbortSignal): Promise<number> {
           checkouts,
           bumps,
           signal,
+          mergeTrain,
         )
       },
       ...loopDeps(processEnv, (argv, { signal }) => runCommand(argv, { signal }), signal),

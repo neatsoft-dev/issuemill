@@ -1548,6 +1548,121 @@ Deno.test(`the merge squashes, deletes the branch and pins the head commit`, asy
   ]])
 })
 
+Deno.test(`mergePull supports merge commits when requested`, async () => {
+  const { fake, github } = setup()
+  await github.mergePull(REF, `a`.repeat(40), `merge`)
+  expect(fake.calls).toEqual([[
+    `gh`,
+    `pr`,
+    `merge`,
+    `3`,
+    `--repo`,
+    `acme/shop`,
+    `--merge`,
+    `--delete-branch`,
+    `--match-head-commit`,
+    `a`.repeat(40),
+  ]])
+})
+
+Deno.test(`allowsMergeCommit reads the repository setting and throws on unexpected answers`, async () => {
+  const { fake, github } = setup()
+  expect(await github.allowsMergeCommit(`acme/shop`)).toBe(true)
+  fake.allowMergeCommit.set(`acme/shop`, false)
+  expect(await github.allowsMergeCommit(`acme/shop`)).toBe(false)
+  fake.failing.add(`acme/shop`)
+  await expect(github.allowsMergeCommit(`acme/shop`)).rejects.toThrow(`HTTP 502`)
+  fake.calls.length = 0
+  await expect(github.allowsMergeCommit(`..`)).rejects.toThrow(`no owner/repo#n`)
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`deleteBranch deletes remote branches, ignores missing ones, and refuses default or unsafe names`, async () => {
+  const { fake, github } = setup()
+  await github.deleteBranch(`acme/shop`, `train/abc1234-1`)
+  expect(fake.deletedBranches).toEqual([`acme/shop:train/abc1234-1`])
+  fake.calls.length = 0
+  await expect(github.deleteBranch(`acme/shop`, `main`)).rejects.toThrow(`refuses`)
+  await expect(github.deleteBranch(`acme/shop`, `master`)).rejects.toThrow(`refuses`)
+  await expect(github.deleteBranch(`acme/shop`, `a..b`)).rejects.toThrow(`no branch name`)
+  expect(fake.calls).toEqual([])
+  fake.refused.add(`delete-branch acme/shop:train/locked`)
+  await expect(github.deleteBranch(`acme/shop`, `train/locked`)).rejects.toThrow(
+    `gh api delete branch failed`,
+  )
+})
+
+Deno.test(`openTrainPulls lists only the owner's non-fork engine-marked train PRs oldest first`, async () => {
+  const { fake, github } = setup()
+  const sha = `a`.repeat(40)
+  const markerBody = `<!-- agent -->\n<!-- issuemill-merge-train -->\n`
+  fake.titledPulls.set(`acme/shop`, [
+    {
+      number: 9,
+      title: `[Train] Merge 3 reviewed PRs`,
+      headRefName: `train/abc-2`,
+      headRefOid: sha,
+      author: { login: `acme` },
+      isCrossRepository: false,
+      body: markerBody,
+    },
+    {
+      number: 4,
+      title: `feat: renamed train`,
+      headRefName: `train/abc-1`,
+      headRefOid: sha,
+      author: { login: `acme` },
+      isCrossRepository: false,
+      body: markerBody,
+    },
+    {
+      number: 3,
+      title: `[Train] hand-made wave`,
+      headRefName: `train/wave2-a`,
+      headRefOid: sha,
+      author: { login: `acme` },
+      isCrossRepository: false,
+      body: `Hand-made train without marker.`,
+    },
+    {
+      number: 5,
+      title: `[Train] outsider`,
+      headRefName: `train/other`,
+      headRefOid: sha,
+      author: { login: `other` },
+      isCrossRepository: false,
+      body: markerBody,
+    },
+    {
+      number: 6,
+      title: `[Train] fork`,
+      headRefName: `train/fork`,
+      headRefOid: sha,
+      author: { login: `acme` },
+      isCrossRepository: true,
+      body: markerBody,
+    },
+    {
+      number: 7,
+      title: `feat: normal pr`,
+      headRefName: `feat/normal`,
+      headRefOid: sha,
+      author: { login: `acme` },
+      isCrossRepository: false,
+      body: ``,
+    },
+  ])
+  expect(await github.openTrainPulls(`acme/shop`)).toEqual([
+    { number: 4, title: `feat: renamed train`, headRefName: `train/abc-1`, headRefOid: sha },
+    {
+      number: 9,
+      title: `[Train] Merge 3 reviewed PRs`,
+      headRefName: `train/abc-2`,
+      headRefOid: sha,
+    },
+  ])
+})
+
 Deno.test(`removing a label edits the issue on the named repository`, async () => {
   const { fake, github } = setup()
   await github.removeLabel(REF, `needs-decision`)

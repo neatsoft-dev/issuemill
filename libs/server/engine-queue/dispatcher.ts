@@ -32,6 +32,7 @@ import {
   type RoomState,
 } from "./merge-green.ts"
 import { MainMerged, type MergeMain } from "./merge-main.ts"
+import type { MergeTrainGit } from "./merge-train.ts"
 import {
   ceilingOf,
   readInputs,
@@ -712,6 +713,7 @@ export async function startingPass(
   checkouts: CheckoutPorts | null = null,
   bumps: ReleaseBumps = NO_BUMPS,
   signal: AbortSignal = NEVER,
+  mergeTrain?: MergeTrainGit,
 ): Promise<AfterPass | null> {
   const stopped = stopping(signal, log)
   if (stopped(`the dead runs`)) return null
@@ -740,6 +742,7 @@ export async function startingPass(
     ci,
     push,
     mergeMain,
+    mergeTrain,
     checkouts,
     bumps,
     signal,
@@ -778,6 +781,7 @@ interface AfterDeps {
   ci: CiPipelines
   push: Pusher
   mergeMain: MergeMain
+  mergeTrain?: MergeTrainGit
   checkouts: CheckoutPorts | null
   bumps: ReleaseBumps
   signal: AbortSignal
@@ -805,7 +809,8 @@ interface AfterDeps {
  */
 async function afterPass(
   tick: Awaited<ReturnType<typeof runTick>>,
-  { deps, starter, starts, failed, log, ci, push, mergeMain, checkouts, bumps, signal }: AfterDeps,
+  { deps, starter, starts, failed, log, ci, push, mergeMain, mergeTrain, checkouts, bumps, signal }:
+    AfterDeps,
 ): Promise<void> {
   const { decisions, toMerge, room, focus, hold } = tick
   const stopped = stopping(signal, log)
@@ -820,6 +825,7 @@ async function afterPass(
       log,
       ci,
       mergeMain,
+      mergeTrain,
       checkouts,
       signal,
     }, {
@@ -861,7 +867,7 @@ async function afterPass(
 /** What a merge pass needs of {@link AfterDeps}. */
 type MergeParts = Pick<
   AfterDeps,
-  `deps` | `starter` | `starts` | `log` | `ci` | `mergeMain` | `checkouts` | `signal`
+  `deps` | `starter` | `starts` | `log` | `ci` | `mergeMain` | `mergeTrain` | `checkouts` | `signal`
 >
 
 /**
@@ -869,7 +875,7 @@ type MergeParts = Pick<
  */
 async function mergePass(
   toMerge: readonly MergeCandidate[],
-  { deps, starter, starts, log, ci, mergeMain, checkouts, signal }: MergeParts,
+  { deps, starter, starts, log, ci, mergeMain, mergeTrain, checkouts, signal }: MergeParts,
   { room, swept, only, tickId }: {
     room: LeadRoom
     swept: boolean
@@ -904,6 +910,7 @@ async function mergePass(
       ) ??
         { line: `lead run not started: no longer room`, notStarted: true },
     mergeMain,
+    mergeTrain,
     conflictHolds: deps.conflictHolds,
     diagnosed: diagnosed ?? new Map(),
     previousBases: deps.previousBases,

@@ -3883,7 +3883,7 @@ CREATE TABLE ci_red_heads (
     -- CI restart progress by repository id/pipeline number or Actions run. Null is spent on act 1.
     restarts JSONB,
     PRIMARY KEY (pr, head, act),
-    CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 14)
+    CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 16)
 );
 
 -- How each restarted head ended, for the retro (docs/engine-lessons.md), without refused restarts.

@@ -1143,6 +1143,8 @@ for (const mergeable of [`UNKNOWN`, `SOMETHING_NEW`]) {
 Deno.test(`the fresh read holds a batch even after a title change`, () => {
   held({ title: `[Batch] two fixes` }, `this branch needs a manual merge commit`)
   held({ headRefName: `batch/abc` }, `this branch needs a manual merge commit`)
+  held({ title: `[Train] Merge 2 reviewed PRs` }, `this branch needs a manual merge commit`)
+  held({ headRefName: `train/abc-1` }, `this branch needs a manual merge commit`)
 })
 
 Deno.test(`a [WIP] title is dropped and the PR does not merge this pass`, async () => {

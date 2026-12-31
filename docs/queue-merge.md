@@ -24,6 +24,33 @@ proceed on their own checks. If the sweep cannot verify a possible hold, that re
 for another sweep. A saved merge for the combined PR returns to a lead with its follow-up steps
 when the usual grace period ends and no other PR in the item can still merge.
 
+#### Merge trains
+
+A single ready, gate-passed PR still merges immediately via squash with zero wait. When a live
+project has `merging` on, `manual-only` off, `main` green, merge commits enabled on GitHub
+(`allow_merge_commit`), and no active train PR (`[Train]` title or `train/` branch), merge on
+green (`merge-train.ts`) can combine at least two eligible gate-passed owner PRs that are queued
+behind `BEHIND` or held by a push wait when `merge-all` is off.
+
+Eligible PRs are ordered oldest first (capped at 10), excluding drafts, `[WIP]`, owner labels,
+active lead runs, outdated gates, `.github/` changes, and heads previously marked
+`RedAct.TrainFailed`. Assembly runs in a scratch worktree with `git merge --no-ff --no-edit` so
+source commits keep their history; any conflicting candidate aborts and is skipped, and fewer than
+two clean merges fall back to single-PR handling. The train PR opens on `train/<base>-<ts>` with
+the hidden `<!-- issuemill-merge-train -->` marker, the included PR heads, and exact `Closes #n`
+lines for same-repo issues.
+
+Before merging a green train PR with `--merge`, merge on green checks for overlapping edits and
+migrations gained on `main` since the train branched off (refreshing on a hit) and re-verifies
+every listed source PR freshly from GitHub and git (state, owner, labels, active runs, exact head,
+gate marker, issues, exact clean merge trees, and zero `.github/` paths including renames). Only
+PRs carrying `<!-- issuemill-merge-train -->` are managed by the engine; hand-made or owner-labeled
+train PRs are never closed or deleted. On a real CI failure, repeated cancelled CI, refresh cap,
+merge-failure cap, or two-hour pending timeout, `RedAct.TrainFailed` is recorded per source head
+before closing the train so unaffected PRs return to the single-PR queue without looping. After a
+`--merge` landing, each unchanged source remote branch is deleted and runs `closeOut` and
+`closeNarrowed`.
+
 Each project has its own merge switch (`queue_projects.merge_on_green`), off on a new project, so
 its first green PRs wait for the person to look. While it is off, a green, gate-passed PR that
 would merge stays open, with the line `<repo>#<n> held: merging on green is off for this project`.

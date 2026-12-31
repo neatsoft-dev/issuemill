@@ -60,6 +60,13 @@ import {
 import { projectHold, projectStopped } from "./holds.ts"
 import { namesOf } from "./escapes.ts"
 import { MainMerged, type MergeMain } from "./merge-main.ts"
+import {
+  formMergeTrain,
+  isPushWait,
+  type MergeTrainGit,
+  settleActiveTrain,
+  type TrainHelpers,
+} from "./merge-train.ts"
 import { MERGE_PUSH_MS } from "./scratch-tree.ts"
 import type { Inputs } from "./mirror.ts"
 import { closeNarrowed } from "./narrowed.ts"
@@ -723,6 +730,16 @@ export enum RedAct {
    * default branch's tip then, so a head held stuck is tried again only once that tip moved.
    */
   BaseTried = 14,
+  /**
+   * A merge train containing this PR at this head failed CI; the head returns to the ordinary
+   * single-PR queue instead of forming another train.
+   */
+  TrainFailed = 15,
+  /**
+   * A merge train containing this PR at this head closed after cancelled/stopped CI; repeated closes
+   * mark {@link RedAct.TrainFailed} so the same heads never loop indefinitely.
+   */
+  TrainCancelled = 16,
 }
 
 /** Where the lead run of a red head stands, as {@link RedHeads.lead} reads it. */
@@ -909,6 +926,8 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   startLead(item: BriefItem, cause: FollowUpCause): Promise<LeadStart>
   /** Merges a conflicting PR's base branch into it (`merge-main.ts`). */
   mergeMain: MergeMain
+  /** Git operations for automatic merge trains (`merge-train.ts`); absent disables trains. */
+  mergeTrain?: MergeTrainGit
   /** Conflicting heads whose repair could not start, kept across passes. */
   conflictHolds?: Map<string, ConflictHold>
   /** PRs whose red head awaits diagnosis, kept across dispatcher passes. */
@@ -2646,6 +2665,7 @@ async function issuesHold(
   { github, pulls: openPulls, observed }: MergeSweep,
   { pr, listedAs, fixesRedMain }: MergeCandidate,
   issues: readonly string[],
+  ignoreRef?: string,
 ): Promise<string | null> {
   const said = <W extends string | null>(answer: Issues, why: W): W => {
     observed?.(pr, { issues: answer })
@@ -2663,7 +2683,7 @@ async function issuesHold(
   openPulls.set(repo, pulls)
   for (const other of pulls) {
     const ref = `${repo}#${other.number}`
-    if (ref === pr || other.author?.login !== install().owner) continue
+    if (ref === pr || ref === ignoreRef || other.author?.login !== install().owner) continue
     const same = prIssues(ref, other.closingIssuesReferences, null, listedAs)
       .find((i) => issues.includes(i))
     if (same) return said(Issues.Owner, `${ref} is open for the same issue ${same}`)
@@ -2892,11 +2912,52 @@ export async function mergeGreen(
   open.sort(redFixFirst)
   let left = 0
   let inspected = 0
+  const trainHelpers: TrainHelpers = {
+    readMain: (repo) => readMain(repo, deps),
+    mainHold,
+    pushHold: (pr, view, main) => pushHold(pr, view, main, deps),
+    issuesHold: (pr, issues, ignoreRef) => issuesHold(deps, pr, issues, ignoreRef),
+    async checks(pr, view) {
+      const rollup = activeChecks(pr, await mergeChecks(view, deps.ci))
+      return { rollup, hold: checksHold(rollup, pr.checks) }
+    },
+    hasTrainFailed: (pr, head) => deps.redHeads.has(pr, head, RedAct.TrainFailed),
+    async markTrainFailed(pr, head) {
+      await deps.redHeads.tally(pr, head, RedAct.TrainFailed)
+    },
+    tallyTrainCancelled: (pr, head) => deps.redHeads.tally(pr, head, RedAct.TrainCancelled),
+    tallyPending: (pr, head) => deps.redHeads.tally(pr, head, RedAct.Pending),
+    tallyMergeFailed: (pr, head) => deps.redHeads.tally(pr, head, RedAct.MergeFailed),
+    async leadLive(pr, head, item) {
+      return await deps.redHeads.lead(pr, head, item) === LeadState.Live
+    },
+    cachedView: (pr) => deps.views.get(pr),
+    recordTrainMerged(repo, rule, tip) {
+      if (tip) {
+        const bases = deps.previousBases?.get(repo) ?? []
+        deps.previousBases?.set(repo, [...bases, tip].slice(-20))
+        if (!rule.mergeAll) deps.pushes.set(repo, `waiting for the previous merge's push`)
+      }
+      deps.commits.delete(repo)
+      deps.pulls.delete(repo)
+      deps.merged.add(repo)
+    },
+    markSourceMerged(pr, view) {
+      deps.observed?.(pr, { merged: true })
+      deps.views.set(pr, { ...view, state: `MERGED` })
+      deps.updated.delete(pr)
+    },
+    mainTip: (repo) => tipOf(repo, deps),
+  }
   /** One repository's PRs in inspection order, one at a time; a branch update off the pass is not. */
   const lane = async (
     repo: string,
     open: MergeCandidate[],
   ) => {
+    const train = await settleActiveTrain(repo, open, deps, trainHelpers)
+    if (train.riding.size > 0) {
+      open = open.filter((pr) => pr.fixesRedMain || !train.riding.has(pr.pr))
+    }
     // An update changes the PR's head, so nothing is decided about it before the update ends.
     const updating = open.filter((pr) => deps.updates?.has(pr.pr))
     for (const pr of updating) {
@@ -2982,12 +3043,14 @@ export async function mergeGreen(
     const bySlot = (a: MergeCandidate, b: MergeCandidate) => gateOrder(a, b) || byPosition(a, b)
     merging.sort(bySlot)
     if (stopped()) return
+    const pushHeld: MergeCandidate[] = []
     for (const [i, pr] of merging.entries()) {
       // A push hold costs no read, so it is logged even past the time limit.
       const held = deps.signal?.aborted ? undefined : deps.pushes.get(repo)
       if (!held && stopped()) return
       if (held) {
         deps.log(oneLine(`${SOURCE}: ${pr.pr} held: ${held}`))
+        if (!pr.checks.mergeAll && isPushWait(held)) pushHeld.push(pr)
         record(pr, null)
         continue
       }
@@ -3000,7 +3063,13 @@ export async function mergeGreen(
           continue
         }
       }
+      const pushBefore = deps.pushes.get(repo)
       const answer = await settleOrLog(pr, deps, [Defer.Unknown, Defer.Behind, Defer.Conflict])
+      const pushAfter = deps.pushes.get(repo)
+      if (
+        answer === null && !pr.checks.mergeAll && pushAfter && pushAfter !== pushBefore &&
+        deps.views.get(pr.pr)?.state !== `MERGED` && isPushWait(pushAfter)
+      ) pushHeld.push(pr)
       record(pr, answer)
       // Our merge made GitHub call the other PRs UNKNOWN, so the rest wait without a read.
       if (answer === Defer.Unknown && deps.merged.has(repo)) {
@@ -3020,6 +3089,20 @@ export async function mergeGreen(
         if (!trial && late && deps.merged.has(repo)) {
           behind.push(...unknown.slice(i + 1).map((pr) => ({ pr, outOfDate: false })))
           break
+        }
+      }
+    }
+    if (!train.active && !train.closed && deps.mergeTrain && !deps.signal?.aborted) {
+      const pool = [...behind.map(({ pr }) => pr), ...pushHeld]
+      if (pool.length >= 2) {
+        const trained = await formMergeTrain(repo, pool, deps, trainHelpers)
+        if (trained.size > 0) {
+          for (let i = behind.length - 1; i >= 0; i--) {
+            if (trained.has(behind[i].pr.pr)) {
+              remaining.delete(behind[i].pr)
+              behind.splice(i, 1)
+            }
+          }
         }
       }
     }

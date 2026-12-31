@@ -26,6 +26,7 @@ import {
   REPO_NAME_JQ,
   TITLED_FIELDS,
   TITLED_PR_FIELDS,
+  TRAIN_PR_FIELDS,
   WAITING_ISSUE_FIELDS,
   WAITING_PR_FIELDS,
   woodpeckerHooksJq,
@@ -131,6 +132,10 @@ export interface FakeGh {
    * repository not here answers `main`, and `default-branch <repo>` in `failing` fails the read.
    */
   defaultBranches: Map<string, string>
+  /** Whether `owner/repo` allows merge commits; missing ones answer `true`. */
+  allowMergeCommit: Map<string, boolean>
+  /** Remote branches deleted via `DELETE repos/<repo>/git/refs/heads/<branch>`, as `repo:branch`. */
+  deletedBranches: string[]
   /**
    * When each `owner/repo#n` last changed base, as `pullBase` reads it; never when not here.
    * `pull-base <ref>` in `failing` fails the read.
@@ -379,6 +384,8 @@ export function fakeGh(): FakeGh {
     search: [],
     renames: new Map(),
     defaultBranches: new Map(),
+    allowMergeCommit: new Map(),
+    deletedBranches: [],
     baseChanges: new Map(),
     gateViews: new Map(),
     mergeViews: new Map(),
@@ -610,7 +617,10 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
       fake.branchPulls.get(`${repo}:${branch}`) ?? [],
     )
   }
-  if (args[0] === `pr` && args[1] === `list` && args.includes(TITLED_PR_FIELDS)) {
+  if (
+    args[0] === `pr` && args[1] === `list` &&
+    (args.includes(TITLED_PR_FIELDS) || args.includes(TRAIN_PR_FIELDS))
+  ) {
     const repo = args[3]
     return fake.failing.has(repo) ? failed(`HTTP 502`) : json(fake.titledPulls.get(repo) ?? [])
   }
@@ -997,6 +1007,18 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (statusCall) return statusCall
   const bodyCall = pullBodyAnswer(fake, args)
   if (bodyCall) return bodyCall
+  if (args[0] === `api` && args[1] === `--method` && args[2] === `DELETE`) {
+    const del = /^repos\/([^/]+\/[^/]+)\/git\/refs\/heads\/(.+)$/.exec(args[3] ?? ``)
+    if (del) {
+      const branch = del[2].split(`/`).map(decodeURIComponent).join(`/`)
+      const key = `${del[1]}:${branch}`
+      if (fake.refused.has(`delete-branch ${key}`) || fake.failing.has(del[1])) {
+        return failed(`HTTP 403: forbidden`)
+      }
+      fake.deletedBranches.push(key)
+      return done(``)
+    }
+  }
   if (args[0] === `api` && args[1] === `--method` && args[2] === `POST`) {
     const link = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/dependencies\/blocked_by$/.exec(args[3])
     const id = Number(args[5]?.slice(`issue_id=`.length))
@@ -1016,6 +1038,12 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (named && args[2] === `--jq` && args[3] === `.default_branch`) {
     if (fake.failing.has(`default-branch ${named[1]}`)) return failed(`HTTP 502: Bad Gateway`)
     return done(`${fake.defaultBranches.get(named[1]) ?? `main`}\n`)
+  }
+  if (named && args[2] === `--jq` && args[3] === `.allow_merge_commit`) {
+    if (fake.failing.has(named[1]) || fake.failing.has(`allow-merge-commit ${named[1]}`)) {
+      return failed(`HTTP 502: Bad Gateway`)
+    }
+    return done(`${fake.allowMergeCommit.get(named[1]) ?? true}\n`)
   }
   if (named && args[2] === `--jq` && args[3] === REPO_IDENTITY_JQ) {
     if (fake.failing.has(named[1])) return failed(`HTTP 502: Bad Gateway`)

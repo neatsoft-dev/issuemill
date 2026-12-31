@@ -65,7 +65,7 @@ export {
 } from "./dispatcher.ts"
 export { main as factsCli, parseFacts } from "./facts.ts"
 export { DiagnosticError } from "./failure.ts"
-export { gatePassedAt, requiresMergeCommit, sweepGates } from "./gate-sweep.ts"
+export { gatePassedAt, isMergeTrain, requiresMergeCommit, sweepGates } from "./gate-sweep.ts"
 export {
   Actor,
   type Exec,
@@ -105,6 +105,7 @@ export {
   UNFINISHED,
 } from "./merge-green.ts"
 export { mergeMainer } from "./merge-main.ts"
+export { mergeTrainer, type MergeTrainGit } from "./merge-train.ts"
 export { milestoneFirst } from "./milestone-first.ts"
 export { doneKey, hostMilestoneDeps, milestonePushes, stuckKey } from "./milestone-pushes.ts"
 export { readInputs, readParked, readRelations, spentToday, USAGE_MAX_AGE_MS } from "./mirror.ts"

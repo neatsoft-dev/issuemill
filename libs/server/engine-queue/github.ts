@@ -502,6 +502,20 @@ export interface BranchPull {
 /** The fields {@link GitHub.openPullsTitled} reads of the open pull requests into main. */
 export const TITLED_PR_FIELDS = `number,title,author,headRefName,headRefOid,isCrossRepository`
 
+/** The fields {@link GitHub.openTrainPulls} reads of open pull requests. */
+export const TRAIN_PR_FIELDS = `${TITLED_PR_FIELDS},body`
+
+/** An open pull request as `gh pr list --json <TRAIN_PR_FIELDS>` gives it. */
+const TrainPullRow = type({
+  number: `number.integer > 0`,
+  title: `string`,
+  author: Login,
+  headRefName: `string`,
+  headRefOid: `string`,
+  isCrossRepository: `boolean`,
+  "body?": `string | null`,
+})
+
 /** An open pull request as `gh pr list --json <TITLED_PR_FIELDS>` gives it. */
 const TitledPullRow = type({
   number: `number.integer > 0`,
@@ -1410,8 +1424,23 @@ export interface GitHub {
   mainFile(repo: string, path: string, ref?: string): Promise<string | null>
   /** Sets the title of the pull request `ref`, which drops its `[WIP]`. */
   dropWip(ref: string, title: string): Promise<void>
-  /** Squash-merges the pull request `ref`; GitHub refuses when its head is no longer `head`. */
-  mergePull(ref: string, head: string): Promise<void>
+  /**
+   * Merges the pull request `ref` (`--squash` by default, or `--merge` for merge trains), deleting
+   * its branch; GitHub refuses when its head is no longer `head`.
+   */
+  mergePull(ref: string, head: string, method?: `squash` | `merge`): Promise<void>
+  /** Whether `repo` allows merge commits (`allow_merge_commit`). */
+  allowsMergeCommit(repo: string): Promise<boolean>
+  /**
+   * Deletes the remote branch `branch` of `repo`, ignoring one already absent. Refuses default or
+   * malformed branch names before calling `gh`.
+   */
+  deleteBranch(repo: string, branch: string): Promise<void>
+  /**
+   * The owner's open merge-train pull requests of `repo`, from the repository's own branches,
+   * oldest (lowest number) first.
+   */
+  openTrainPulls(repo: string): Promise<TitledPull[]>
   /** Comments `body` on the pull request `ref`; throws when `gh` fails. */
   commentPull(ref: string, body: string): Promise<void>
   /** Closes an already landed PR with a comment, keeping its branch. */
@@ -2588,7 +2617,7 @@ export function ghCli(
       const [repo, n] = parts(ref)
       await write([`issue`, `edit`, n, `-R`, repo, `--remove-label`, label])
     },
-    mergePull(ref, head) {
+    mergePull(ref, head, method = `squash`) {
       const [repo, n] = parts(ref)
       return write([
         `pr`,
@@ -2596,11 +2625,53 @@ export function ghCli(
         n,
         `--repo`,
         repo,
-        `--squash`,
+        method === `merge` ? `--merge` : `--squash`,
         `--delete-branch`,
         `--match-head-commit`,
         head,
       ])
+    },
+    async allowsMergeCommit(repo) {
+      const [checked] = parts(`${repo}#1`)
+      const out = await exec(
+        [`gh`, `api`, `repos/${checked}`, `--jq`, `.allow_merge_commit`],
+        { signal: AbortSignal.timeout(GH_TIMEOUT_MS) },
+      )
+      if (!out.success) throw ghFailed(`gh api`, out)
+      const value = out.stdout.trim()
+      if (value === `true`) return true
+      if (value === `false`) return false
+      throw new Error(`gh api answered ${value.slice(0, 40)}`)
+    },
+    async deleteBranch(repo, branch) {
+      const [checked] = parts(`${repo}#1`)
+      if (!safeBranch(branch)) throw new Error(`${branch.slice(0, 120)} is no branch name`)
+      if ([`main`, `master`].includes(branch)) {
+        throw new Error(`deleteBranch refuses to delete ${branch}`)
+      }
+      const refPath = branch.split(`/`).map(encodeURIComponent).join(`/`)
+      const out = await exec(
+        [`gh`, `api`, `--method`, `DELETE`, `repos/${checked}/git/refs/heads/${refPath}`],
+        { signal: AbortSignal.timeout(GH_TIMEOUT_MS) },
+      )
+      if (out.success || /\bHTTP (404|422)\b|Reference does not exist/i.test(out.stderr)) return
+      throw ghFailed(`gh api delete branch`, out)
+    },
+    async openTrainPulls(repo) {
+      const [checked] = parts(`${repo}#1`)
+      const list = [`pr`, `list`, `-R`, checked, `--state`, `open`, `--limit`, `1000`]
+      const found = await gh([...list, `--json`, TRAIN_PR_FIELDS], TrainPullRow.array())
+      return found.filter((pull) =>
+        pull.author?.login === install().owner && !pull.isCrossRepository &&
+        pull.body?.includes(`<!-- issuemill-merge-train -->`) === true
+      )
+        .sort((a, b) => a.number - b.number)
+        .map(({ number, title, headRefName, headRefOid }) => ({
+          number,
+          title,
+          headRefName,
+          headRefOid,
+        }))
     },
     closePull(ref, body) {
       const [repo, n] = parts(ref)

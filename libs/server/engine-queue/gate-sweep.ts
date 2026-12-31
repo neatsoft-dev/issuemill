@@ -28,9 +28,18 @@ export const SWEEP_EVERY_MS = 10 * 60_000
 /** What starts every decision reason the gate sweep writes, and its lines. */
 const GATE_SOURCE = `gate-sweep`
 
-/** Never adopt or squash historical combined branches. */
+/** Hidden marker written into every automatic merge-train pull request body. */
+export const TRAIN_MARKER = `<!-- issuemill-merge-train -->`
+
+/** Whether a pull request is an automatic merge train. */
+export const isMergeTrain = (title: string, branch?: string, body?: string | null): boolean =>
+  title.includes(`[Train]`) || branch?.startsWith(`train/`) === true ||
+  body?.includes(TRAIN_MARKER) === true
+
+/** Never adopt or squash historical combined branches or merge-train PRs. */
 export const requiresMergeCommit = (title: string, branch?: string) =>
-  title.includes(`[Batch]`) || branch?.startsWith(`batch/`) === true
+  title.includes(`[Batch]`) || branch?.startsWith(`batch/`) === true ||
+  isMergeTrain(title, branch)
 
 /** The longest error kept for one failed read, in characters. */
 const ERROR_MAX = 300
@@ -248,7 +257,9 @@ export async function findGatePassed(
       if (!view) throw new Error(`no answer for ${pr}`)
       if (view instanceof Error) throw view
       if (requiresMergeCommit(view.title, view.headRefName)) {
-        if (view.author?.login === install().owner) inspect.set(pr, old ?? listedAs)
+        if (!isMergeTrain(view.title, view.headRefName) && view.author?.login === install().owner) {
+          inspect.set(pr, old ?? listedAs)
+        }
         continue
       }
       const head = view.headRefOid
@@ -287,7 +298,10 @@ export async function findGatePassed(
       const view = await github.mergeView(pr)
       if (view.state === `CLOSED` || view.state === `MERGED`) continue
       if (view.author?.login !== install().owner || view.isCrossRepository) continue
-      if (!requiresMergeCommit(view.title, view.headRefName)) continue
+      if (
+        !requiresMergeCommit(view.title, view.headRefName) ||
+        isMergeTrain(view.title, view.headRefName)
+      ) continue
       if (view.state !== `OPEN` || !view.labels) throw new Error(`missing state or labels`)
       if (!view.labels.some(({ name }) => OWNER_LABELS.includes(name))) continue
       const lines = view.body && view.body.length <= TEXT_MAX ? view.body.split(/\r?\n/) : []
