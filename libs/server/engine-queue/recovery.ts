@@ -91,8 +91,8 @@ export async function otherIssueHolds(
  * A hand-off whose conflict run or stuck run ended (or never began) with the PR still conflicting
  * or behind its base gets one more run per head, passed gate or not.
  * No run starts on an issue while its blocked-by list holds it ({@link blockerHold}).
- * Before the repairs, the issue of an idle unfinished pull request (`[WIP]`, or conflicting with no
- * passed gate) goes back in the queue, once per head and whatever room there is
+ * Before the repairs, the issue of an idle unfinished pull request (`[WIP]`, or with no passed
+ * gate) goes back in the queue, once per head and whatever room there is
  * ({@link queueUnfinished}).
  */
 export async function recover(
