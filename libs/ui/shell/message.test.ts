@@ -191,6 +191,7 @@ const REASONS: Record<ErrorReason, true> = {
   RUN_ENDED: true,
   SAME_GROUP: true,
   SEARCH_RATE_LIMITED: true,
+  SEARCH_TOO_SLOW: true,
   SEAT_PRICE_NOT_ACCEPTED: true,
   SHARE_NOT_FOUND: true,
   SIGN_UP_CLOSED: true,

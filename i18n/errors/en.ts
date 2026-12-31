@@ -291,6 +291,7 @@ export default {
   "Reason.MESSAGE_INVALID": "Write a message of 1 to 2,000 characters. Nothing was sent.",
   "Reason.SAME_GROUP": "This is already in that group.",
   "Reason.SEARCH_RATE_LIMITED": "Too many searches. Wait a minute and try again.",
+  "Reason.SEARCH_TOO_SLOW": "The search took too long. Try fewer or different words.",
   "Reason.SEAT_PRICE_NOT_ACCEPTED": "Confirm that each new member adds to the group's bill.",
   "Reason.SHARE_NOT_FOUND": "This share no longer exists.",
   "Reason.SIGN_UP_CLOSED":

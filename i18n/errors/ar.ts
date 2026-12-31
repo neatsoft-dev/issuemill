@@ -307,6 +307,7 @@ export default {
   "Reason.MESSAGE_INVALID": "اكتب رسالة من 1 إلى 2000 حرف. لم يُرسَل شيء.",
   "Reason.SAME_GROUP": "هذا موجود في تلك المجموعة بالفعل.",
   "Reason.SEARCH_RATE_LIMITED": "عمليات بحث كثيرة. انتظر دقيقة وحاول مرة أخرى.",
+  "Reason.SEARCH_TOO_SLOW": "استغرق البحث وقتًا أطول من اللازم. جرّب كلمات أقل أو كلمات أخرى.",
   "Reason.SEAT_PRICE_NOT_ACCEPTED": "أكّد أن كل عضو جديد يزيد فاتورة المجموعة.",
   "Reason.SHARE_NOT_FOUND": "هذه المشاركة لم تعد موجودة.",
   "Reason.SIGN_UP_CLOSED": "لا يمكن إنشاء حساب على هذا الخادم إلا بدعوة. اطلب دعوة من أحد الأعضاء.",

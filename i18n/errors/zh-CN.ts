@@ -257,6 +257,7 @@ export default {
   "Reason.MESSAGE_INVALID": "请填写 1 到 2000 个字符的消息。未发送任何内容。",
   "Reason.SAME_GROUP": "它已经在那个群组中了。",
   "Reason.SEARCH_RATE_LIMITED": "搜索次数过多，请一分钟后再试。",
+  "Reason.SEARCH_TOO_SLOW": "搜索耗时过长，请减少关键词或换个关键词再试。",
   "Reason.SEAT_PRICE_NOT_ACCEPTED": "请确认每增加一位新成员，群组的费用都会相应增加。",
   "Reason.SHARE_NOT_FOUND": "这条分享记录已不存在。",
   "Reason.SIGN_UP_CLOSED": "此服务器仅限受邀注册。请向成员索取邀请。",

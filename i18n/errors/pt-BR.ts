@@ -300,6 +300,7 @@ export default {
   "Reason.MESSAGE_INVALID": "Escreva uma mensagem de 1 a 2.000 caracteres. Nada foi enviado.",
   "Reason.SAME_GROUP": "Isto já está nesse grupo.",
   "Reason.SEARCH_RATE_LIMITED": "Muitas buscas. Espere um minuto e tente de novo.",
+  "Reason.SEARCH_TOO_SLOW": "A busca demorou demais. Tente com menos palavras ou com outras.",
   "Reason.SEAT_PRICE_NOT_ACCEPTED": "Confirme que cada novo membro aumenta a conta do grupo.",
   "Reason.SHARE_NOT_FOUND": "Esta divulgação não existe mais.",
   "Reason.SIGN_UP_CLOSED":

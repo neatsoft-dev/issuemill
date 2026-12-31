@@ -205,6 +205,7 @@ keeps it out of the address, the history and the device cache.
 | File                          | What it holds                                                          |
 | ----------------------------- | ---------------------------------------------------------------------- |
 | `state/notes.ts`              | The store: reads with `apiAsUser`, writes with `callCommand`, shows conflicts |
+| `state/note-edit.ts`          | What the store keeps of an open note: the typed text and its start     |
 | `state/notes.test.ts`         | The store against fake calls                                           |
 | `views/NotesView.tsx`         | Passes the store and the role to `NotesScreen`                         |
 | `views/NoteEditorView.tsx`    | Passes the store and the role to `NoteEditorScreen`                    |
@@ -246,7 +247,7 @@ A new column on notes, such as a colour, touches these files, in this order. To 
 existing field touches, run `git grep -c -w tagIds`; the group time zone (#785) is a recent
 example of a whole field change.
 
-1. **Migration.** A new file in `libs/server/db/migrations/` ("Naming a migration" above) and and the
+1. **Migration.** A new file in `libs/server/db/migrations/` ("Naming a migration" above) and the
    same column in `libs/server/db/schema.sql`.
 2. **Domain.** The field on `Note` and in the two payload schemas, all in
    `libs/domain/notes/+lib.ts`. The schemas are `noteCreatePayloadSchema` and

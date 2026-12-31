@@ -14,7 +14,9 @@ import { Router, useLocation } from "wouter-preact"
 import { memoryLocation } from "wouter-preact/memory-location"
 import { GroupRole } from "@domain/groups"
 import { UserMFAStatus, UserRole } from "@domain/identity"
+import { noteAttachmentsStore } from "../state/attachments.ts"
 import { groupsStore } from "../state/groups.ts"
+import { leaveGuard } from "../state/leave.ts"
 import { type NoteItem, notesStore } from "../state/notes.ts"
 import { selectionStore } from "../state/selection.ts"
 import { sessionState } from "../state/session.ts"
@@ -36,6 +38,7 @@ const NAMES = [
   `Element`,
   `Node`,
   `ResizeObserver`,
+  `FormData`,
   `localStorage`,
   `fetch`,
 ] as const
@@ -75,6 +78,7 @@ const user = {
 
 let root: HTMLElement | null = null
 let path: () => string = () => ``
+let go: (to: string) => void = () => {}
 /** The copies the page asked for. */
 let created: { title: string; body?: string }[] = []
 /** What a copy's create waits for, as it would for a slow server. */
@@ -150,8 +154,9 @@ afterAll(async () => {
 /** The note's page or, anywhere else, nothing: what `app.tsx` routes these addresses to. */
 function Page() {
   const [at] = useLocation()
-  if (at === `/notes/new`) return <NoteEditorView />
-  return at.startsWith(`/notes/`) ? <NoteEditorView noteId={at.slice(`/notes/`.length)} /> : null
+  if (at === `/notes/new`) return <NoteEditorView key="new" />
+  const id = at.slice(`/notes/`.length)
+  return at.startsWith(`/notes/`) ? <NoteEditorView key={id} noteId={id} /> : null
 }
 
 async function settle(): Promise<void> {
@@ -163,6 +168,7 @@ async function settle(): Promise<void> {
 async function openPage(at: string): Promise<void> {
   const memory = memoryLocation({ path: at, record: true })
   path = () => memory.history.at(-1)!
+  go = memory.navigate
   root = window.document.createElement(`div`) as unknown as HTMLElement
   window.document.body.appendChild(root as never)
   await act(() =>
@@ -378,5 +384,104 @@ describe(`Choosing another group`, () => {
     expect(question()).toBeNull()
     expect(selectionStore.groupId.value).toBe(WORK)
     expect(path()).toBe(`/tags`)
+  })
+})
+
+describe(`a write that finishes after its page was left (spy4x/seed#3023)`, () => {
+  const COPY = `01900000-0000-7000-8000-0000000000b2`
+  const created = { ...saved, id: COPY, title: `First` }
+  const real = {
+    create: notesStore.create,
+    save: notesStore.save,
+    attached: noteAttachmentsStore.created,
+  }
+  let adopted: string[] = []
+
+  beforeEach(() => {
+    adopted = []
+    noteAttachmentsStore.created = (id) => Promise.resolve(void adopted.push(id))
+  })
+  afterEach(() => {
+    Object.assign(notesStore, { create: real.create, save: real.save })
+    noteAttachmentsStore.created = real.attached
+  })
+
+  const body = () => find<HTMLTextAreaElement>(`[data-e2e=note-body]`)
+
+  async function typeBody(value: string): Promise<void> {
+    body().value = value
+    await act(() => {
+      body().dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
+    })
+  }
+
+  async function submit(): Promise<void> {
+    await act(() => {
+      find(`[data-e2e=note-save]`).closest(`form`)!.dispatchEvent(
+        new window.SubmitEvent(`submit`, { bubbles: true, cancelable: true }) as unknown as Event,
+      )
+    })
+  }
+
+  /** Leaves for `to` as a link does, answering "Leave" to the question about unsaved text. */
+  async function leaveFor(to: string): Promise<void> {
+    await act(() => leaveGuard.navigate(() => go(to)))
+    await answer(`Leave`)
+  }
+
+  /** Starts a create the test answers with the returned function. */
+  async function startCreate() {
+    await openPage(`/notes/new`)
+    const reply = Promise.withResolvers<NoteItem | null>()
+    let asked = 0
+    notesStore.create = () => (asked++, reply.promise)
+    await typeTitle(created.title)
+    await submit()
+    expect(asked).toBe(1)
+    return async () => {
+      reply.resolve(created)
+      await settle()
+    }
+  }
+
+  it(`keeps another note's draft open when the create finishes`, async () => {
+    const finish = await startCreate()
+    await leaveFor(`/notes/${NOTE}`)
+    expect(path()).toBe(`/notes/${NOTE}`)
+    await typeBody(`Socks and gloves`)
+
+    await finish()
+    expect([path(), body().value, question() !== null])
+      .toEqual([`/notes/${NOTE}`, `Socks and gloves`, false])
+    expect(adopted).toEqual([])
+  })
+
+  it(`stays on the page the person went to when the create finishes`, async () => {
+    const finish = await startCreate()
+    await leaveFor(`/notes`)
+    await finish()
+    expect(path()).toBe(`/notes`)
+  })
+
+  it(`opens the created note when the person stayed`, async () => {
+    const finish = await startCreate()
+    await finish()
+    expect([path(), adopted]).toEqual([`/notes/${COPY}`, [COPY]])
+  })
+
+  it(`keeps the page the person went to when a save finishes`, async () => {
+    await openPage(`/notes/${NOTE}`)
+    const reply = Promise.withResolvers<boolean>()
+    let asked = 0
+    notesStore.save = () => (asked++, reply.promise)
+    await typeBody(`Socks and gloves`)
+    await submit()
+    expect(asked).toBe(1)
+    await leaveFor(`/notes/new`)
+    await typeTitle(`Second`)
+
+    reply.resolve(true)
+    await settle()
+    expect([path(), notesStore.draft.value.title]).toEqual([`/notes/new`, `Second`])
   })
 })
