@@ -117,7 +117,7 @@ chat starter (`engine:chat`), the timer jobs in `infra/systemd` (`engine:import`
 `engine:report`, `engine:retro`, `engine:docs`, `engine:review`, `engine:direction-review`), the
 failure notices' `engine:push`, and the commands a lead or the owner runs, such as
 `engine:agent-run` and `engine:settings`. Each takes its pool from `createHostSql`
-(`apps/api/services/db-direct.ts`). The dispatcher, `engine:tick`, `engine:import`, `engine:docs`,
+(`libs/server/db/host-sql.ts`). The dispatcher, `engine:tick`, `engine:import`, `engine:docs`,
 `engine:review`, `engine:direction-review` and `engine:retro` hold a lock on a connection of their
 own while they query, so they get a second one. The dispatcher opens a third for merge locks and a
 fourth for the locks of pending launches.

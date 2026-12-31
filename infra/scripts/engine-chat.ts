@@ -31,7 +31,7 @@ import {
   start,
 } from "../../libs/server/engine-runs/+lib.ts"
 import { deployMarkerPath, deployRefusalAt } from "../../libs/server/engine-queue/deploy-marker.ts"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../libs/server/db/host-sql.ts"
 import { hostEngineDeps } from "./engine-run.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 import { RunMode } from "../../libs/domain/engine/run-mode.ts"

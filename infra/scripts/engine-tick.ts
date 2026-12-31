@@ -30,7 +30,7 @@ import {
   tickCli,
 } from "../../libs/server/engine-queue/+lib.ts"
 import { install } from "../../libs/server/engine-settings/+lib.ts"
-import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
+import { createHostSql, HOST_LOCK_POOL_MAX } from "../../libs/server/db/host-sql.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 import { accountsFile, hostScan } from "./engine-run.ts"
 

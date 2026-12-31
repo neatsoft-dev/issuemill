@@ -2,7 +2,7 @@
 import { processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../libs/server/db/host-sql.ts"
 import {
   deployMarkerPath,
   deployRefusalAt,

@@ -578,6 +578,10 @@
       "command": "deno task test --affected",
       "description": "Preview unit tests that import changed source files locally, without type-checking"
     },
+    "affected": {
+      "command": "deno run --no-prompt --allow-run=git ./infra/scripts/affected.ts",
+      "description": "Prints which deployed parts a change since --base <commit> touches"
+    },
     "test:runtime": {
       "command": "deno task test --no-check",
       "description": "Unit tests for check:all, which already runs ts:check"

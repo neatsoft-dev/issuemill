@@ -62,6 +62,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `clock:check`                | Fails on a new upper bound on a duration measured from the clock in a test (below the table)    |
 | `guards`                     | The fast repo-wide guards: `only:check`, `clock:check`, `tests/*.test.ts`, and the translation, page, guide and lead-brief checks; run after merging `main`, before review |
 | `test:affected`              | Local preview of unit tests that import the changed files (below the table)                      |
+| `affected`                   | Prints which deployed parts changed since `--base <commit>` (below the table)                   |
 | `test`                       | Unit tests, in parallel; one file or folder too (below the table)                               |
 | `test:runtime`               | Unit tests without type checking, paired with `ts:check` in `check:all`                         |
 | `guards`                     | Fast checks that read the whole repository; run after the last merge of `main`, before review   |
@@ -178,6 +179,11 @@ imports in every permission group without type-checking. A preview with no match
 Missing files, configuration, fixtures and paths outside supported app and library sources trigger
 a full unit run. The preview can miss tests that read a file or start a process at runtime.
 Keep the usual `deno task guards` and `deno task check` before review.
+
+`deno task affected --base <commit>` names the deployed parts (`api`, `spa`, `admin`, `mpa`,
+`engine`) that the commits since `<commit>` touch, so later steps can skip the others. A path it
+does not know, or a base it cannot trust, affects every part. Add a new folder to the table in
+[`infra/scripts/affected.ts`](../infra/scripts/affected.ts).
 
 With `CI=woodpecker` or `CI=true`, `TEST_GROUPS` sets how many unit groups run at once (1 to 6).
 `TEST_WORKERS` sets Deno workers per parallel group (1 to 12). Missing or invalid values default

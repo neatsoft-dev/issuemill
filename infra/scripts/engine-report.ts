@@ -45,7 +45,7 @@ import {
   storeDigest,
 } from "../../libs/server/engine-report/+lib.ts"
 import { getRun, INSTALL_DIR, start } from "../../libs/server/engine-runs/+lib.ts"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../libs/server/db/host-sql.ts"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { hostEngineDeps } from "./engine-run.ts"
 import { readUpdateState, stoppedDeploys, updatePaths } from "./engine-update.ts"

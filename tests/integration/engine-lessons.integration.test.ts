@@ -29,7 +29,7 @@ import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { resultLine } from "@server/engine-runs/testing/sample.ts"
 import { accountInGroup, ENGINE_GROUP, engineGroup, onAccount } from "./engine-groups.ts"
-import { HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
+import { HOST_LOCK_POOL_MAX } from "../../libs/server/db/host-sql.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { createMarked, withDatabasesStill } from "./test-database.ts"
 

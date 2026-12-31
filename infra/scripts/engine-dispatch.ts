@@ -125,7 +125,7 @@ import {
   warnOwnerCasing,
   workstationCpuDeps,
 } from "../../libs/server/engine-settings/+lib.ts"
-import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
+import { createHostSql, HOST_LOCK_POOL_MAX } from "../../libs/server/db/host-sql.ts"
 import type postgres from "postgres"
 import {
   hostAccountFiles,

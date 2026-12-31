@@ -37,7 +37,7 @@ import {
   type SignInReading,
   start,
 } from "../../libs/server/engine-runs/+lib.ts"
-import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
+import { createHostSql, HOST_LOCK_POOL_MAX } from "../../libs/server/db/host-sql.ts"
 import { hostEngineDeps } from "./engine-run.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 import { claudeCommand, noSignIn } from "../../libs/domain/engine/account.ts"

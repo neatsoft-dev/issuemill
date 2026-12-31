@@ -99,7 +99,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/release-tag.test.ts`,
       `libs/server/engine-queue/scratch-tree.test.ts`,
       `libs/server/engine-queue/scratch-leftovers.test.ts`,
-      `apps/api/services/db-direct.test.ts`,
+      `libs/server/db/host-sql.test.ts`,
       `apps/api/services/cache.test.ts`,
       `apps/api/services/config.test.ts`,
     ],
@@ -119,7 +119,7 @@ export const GROUPS: TestGroup[] = [
   },
   // postgres.js reads a PG* variable for each of its options when it builds a client, which the
   // host pool's test does without connecting.
-  { flags: [`--allow-env=PG*`], paths: [`apps/api/services/db-direct.test.ts`] },
+  { flags: [`--allow-env=PG*`], paths: [`libs/server/db/host-sql.test.ts`] },
   // The chat starter's test runs one pass of the real `main` against a held engine, which reads the
   // brief templates and builds a client, which reads PG* variables, without connecting.
   {
@@ -309,6 +309,7 @@ export const GROUPS: TestGroup[] = [
       `tests/test-locks.test.ts`,
       `tests/root-tasks.test.ts`,
       `tests/worker-demo-admins.test.ts`,
+      `tests/affected-graph.test.ts`,
     ],
   },
   {
@@ -407,6 +408,7 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/deploy-plan.test.ts`,
       `infra/scripts/engine-run-host.test.ts`,
       `infra/scripts/only-check.test.ts`,
+      `infra/scripts/affected.test.ts`,
       `infra/scripts/clock-check.test.ts`,
       `infra/scripts/test.test.ts`,
       `infra/scripts/engine-issue.test.ts`,
@@ -461,6 +463,11 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno`],
     paths: [`infra/scripts/only-check.test.ts`],
+  },
+  // Maps changes in temporary git repositories, and runs the `affected` task itself.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno`],
+    paths: [`infra/scripts/affected.test.ts`],
   },
   // Run the clock check and the test runners as Deno subprocesses in temporary git repositories.
   {

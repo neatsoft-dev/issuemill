@@ -13,7 +13,7 @@ import {
   workingDirectory,
 } from "@spy4x/platform/server/process"
 import { askCli } from "../../libs/server/engine-asks/+lib.ts"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../libs/server/db/host-sql.ts"
 import { hostPusher } from "./engine-run.ts"
 
 /**

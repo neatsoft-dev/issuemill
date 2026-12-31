@@ -23,7 +23,7 @@ import {
   importTranscripts,
   type TranscriptFiles,
 } from "../../libs/server/engine-import/+lib.ts"
-import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
+import { createHostSql, HOST_LOCK_POOL_MAX } from "../../libs/server/db/host-sql.ts"
 
 /** Runs `read`, answering null when the path does not exist. */
 async function orNull<T>(read: () => Promise<T>): Promise<T | null> {

@@ -73,7 +73,7 @@ import {
   readGroupScope,
   readProjectGroups,
 } from "../../libs/server/engine-settings/+lib.ts"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../libs/server/db/host-sql.ts"
 
 /** The checkout this script runs from. */
 const ROOT = fromFileUrl(new URL(`../..`, import.meta.url)).replace(/\/$/, ``)

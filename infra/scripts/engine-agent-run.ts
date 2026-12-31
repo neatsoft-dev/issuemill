@@ -16,7 +16,7 @@ import {
 import type { CommandSpawner } from "@spy4x/platform/server/run-command"
 import { agentRunCli } from "../../libs/server/engine-runs/+lib.ts"
 import { ghCli, type GitHub, scrubbedRun } from "../../libs/server/engine-queue/+lib.ts"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../libs/server/db/host-sql.ts"
 import { tempScan } from "./engine-issue.ts"
 
 /** The `engine:agent-run` task's permissions; `tests` in this folder hold the task to them. */
