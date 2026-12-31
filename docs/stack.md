@@ -298,6 +298,11 @@ rules have no data and the host's own disk rule watches the disk instead:
   responses and unexpected WebSocket request failures together.
 - **BillingWebhookFailures** - in 5 minutes, a project's `POST /api/webhooks/billing` returned
   HTTP 500 at least once or HTTP 400 at least twice. Check payment deliveries and the API log.
+- **QueueStalled** - the oldest due job has waited over five minutes. The Postgres exporter
+  reads the queue even when the worker stops. Check the worker logs and the System page.
+- **QueueUnreadable** - vmagent reports the Postgres target but the queue gauge has been
+  missing for two minutes. Check the exporter logs and database access. On a shared host,
+  update each project's exporter before installing these rules.
 - **DataDiskSpaceLow** - the disk holding `.volumes` (Postgres' data too) has under 2 GiB free
   for 10 minutes. The bundled VictoriaMetrics reports this about its own storage and vmagent
   scrapes it, so no host exporter is needed. It has data only in the bundled mode.
