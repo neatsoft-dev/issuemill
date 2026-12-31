@@ -432,10 +432,15 @@ const TagBuild = type({
   "status?": Status,
 })
 
+const ListedTag = type({ ref: `string` })
+
 /**
  * Find the release's build among the newest 50 tags, or reuse its saved address. Verify the
  * repository and pipeline detail every pass. A listed build can wait through an unreadable
- * detail response, but only a matching detail can supply its status.
+ * detail response, but only a matching detail can supply its status. `false` only when the list
+ * was read and every row names another tag: Woodpecker has no pipeline for this one. `null` for
+ * anything uncertain, a row of this tag that does not match included, since `false` has the tag's
+ * push sent again (`release-publish.ts`) and a second build can publish twice.
  */
 export async function tagPipeline(
   host: ConditionHost,
@@ -443,7 +448,7 @@ export async function tagPipeline(
   tag: string,
   commit: string,
   saved: string | null,
-): Promise<{ url: string; status: string | null } | null> {
+): Promise<{ url: string; status: string | null } | false | null> {
   try {
     const token = await tokenOf(host)
     if (!token) return null
@@ -456,8 +461,12 @@ export async function tagPipeline(
     let number: string
     if (saved === null) {
       const list = await woodpecker(host, token, `${path}?perPage=50&event=tag`)
-      const build = Array.isArray(list) && list.find(matches)
-      if (!build) return null
+      if (!Array.isArray(list)) return null
+      const build = list.find(matches)
+      if (!build) {
+        const other = (row: unknown) => ListedTag.allows(row) && row.ref !== `refs/tags/${tag}`
+        return list.every(other) ? false : null
+      }
       number = String(build.number)
     } else {
       const [, id, n] = pipelineUrl().exec(saved) ?? []

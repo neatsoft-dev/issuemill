@@ -89,6 +89,7 @@ export const GITHUB_WRITES = [
   `createPull`,
   `redeliverPull`,
   `redeliverMain`,
+  `redeliverTag`,
   `triggerPipeline`,
   `postStatus`,
   `renameIssue`,

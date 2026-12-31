@@ -10,6 +10,7 @@
  *   request (`engine-docs/nightly.ts`); the last four for a red GitHub Actions run, a
  *   gate-passed head with no checks (the middle two) and a Woodpecker status left pending after
  *   its workflow finished;
+ * - {@link GitHub.redeliverTag}: a release tag whose push webhook was lost (`release-publish.ts`);
  * - {@link GitHub.mergePull}: merge on green and the merge of a release's bump PR
  *   (`release-tag.ts`);
  * - {@link GitHub.closeIssue}: a narrowed issue after a separate comment (`narrowed.ts`), or a
@@ -1051,6 +1052,9 @@ export const DELIVERY_PULL_JQ = `.request.payload.pull_request | "\\(.number) \\
 export const DELIVERY_MAIN_JQ = `.request.payload | .repository.default_branch as $main | ` +
   `"\\(if .ref and $main then .ref == "refs/heads/\\($main)" else null end) \\(.after)"`
 
+/** The same for a tag's push: the ref it pushed and the commit the ref was left at. */
+export const DELIVERY_TAG_JQ = `.request.payload | "\\(.ref) \\(.after)"`
+
 /** The `--jq` filter that prints a pull request's body, or nothing when it has none. */
 export const PULL_BODY_JQ = `.body // ""`
 
@@ -1072,7 +1076,7 @@ const Delivery = type({
 })
 const Deliveries = Delivery.array()
 
-/** What {@link GitHub.redeliverPull} or {@link GitHub.redeliverMain} did. */
+/** What {@link GitHub.redeliverPull}, `redeliverMain` or `redeliverTag` did. */
 export enum Redelivered {
   /** GitHub accepted the redelivery of the delivery `delivery`. */
   Sent = 1,
@@ -1580,6 +1584,11 @@ export interface GitHub {
    * the same limits. The payload read prints only whether the branch matches and the commit.
    */
   redeliverMain(repo: string, head: string): Promise<Redelivery>
+  /**
+   * The same for the newest failed `push` delivery that left the tag `tag` of `repo` at `commit`.
+   * The payload read prints only the ref and the commit.
+   */
+  redeliverTag(repo: string, tag: string, commit: string): Promise<Redelivery>
   /**
    * Edits the body of the pull request `ref` so GitHub sends an `edited` webhook, on which
    * Woodpecker runs a pipeline at the PR's head. The body keeps one hidden line,
@@ -2916,6 +2925,12 @@ export function ghCli(
       const [checked] = parts(`${repo}#1`)
       const listed = (d: typeof Delivery.infer) => d.event === `push`
       return redeliver(checked, { listed, jq: DELIVERY_MAIN_JQ, wanted: `true ${head}` })
+    },
+    redeliverTag(repo, tag, commit) {
+      const [checked] = parts(`${repo}#1`)
+      const listed = (d: typeof Delivery.infer) => d.event === `push`
+      const wanted = `refs/tags/${tag} ${commit}`
+      return redeliver(checked, { listed, jq: DELIVERY_TAG_JQ, wanted })
     },
     async triggerPipeline(ref, head) {
       const [repo, n] = parts(ref)

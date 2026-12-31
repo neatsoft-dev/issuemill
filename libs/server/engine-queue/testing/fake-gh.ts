@@ -13,6 +13,7 @@ import {
   type CommitStatus,
   DELIVERY_MAIN_JQ,
   DELIVERY_PULL_JQ,
+  DELIVERY_TAG_JQ,
   type Exec,
   GATE_PR_FIELDS,
   type GateView,
@@ -72,6 +73,8 @@ export interface FakeDelivery {
   sha: string
   /** The branch of a `push`; the default branch is `main`. */
   branch?: string
+  /** The tag of a `push` of a tag, which then has no `branch`. */
+  tag?: string
 }
 
 /** A repository's webhook; its URL decides whether it posts to Woodpecker. */
@@ -438,7 +441,8 @@ export function fakeGh(): FakeGh {
 
 /**
  * The answer to a webhook call `redeliverPull` sends, or `null` for any other call. The hook list
- * applies {@link woodpeckerHooksJq} of the installation's Woodpecker and a delivery read {@link DELIVERY_PULL_JQ}, as `gh` would;
+ * applies {@link woodpeckerHooksJq} of the installation's Woodpecker and a delivery read one of the
+ * `DELIVERY_*_JQ` filters, as `gh` would;
  * any other filter fails. A repository in `failing` fails every hook call.
  */
 function hookAnswer(fake: FakeGh, args: string[]): RunCommandResult | null {
@@ -482,6 +486,10 @@ function hookAnswer(fake: FakeGh, args: string[]): RunCommandResult | null {
   }
   if (args[2] !== `--jq`) return failed(`unknown filter`)
   if (args[3] === DELIVERY_MAIN_JQ) return done(`${delivery.branch === `main`} ${delivery.sha}\n`)
+  if (args[3] === DELIVERY_TAG_JQ) {
+    const ref = delivery.tag ? `refs/tags/${delivery.tag}` : `refs/heads/${delivery.branch}`
+    return done(`${ref} ${delivery.sha}\n`)
+  }
   if (args[3] !== DELIVERY_PULL_JQ) return failed(`unknown filter`)
   return done(`${delivery.number} ${delivery.sha}\n`)
 }

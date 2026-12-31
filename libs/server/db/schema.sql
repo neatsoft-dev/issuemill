@@ -2889,7 +2889,10 @@ CREATE TABLE queue_releases (
     updated_at TIMESTAMPTZ(3) NOT NULL,
     -- The retryable stops of its current stage; at three it fails (docs/engine-queue.md, "A
     -- stopped release").
-    attempts INTEGER NOT NULL DEFAULT 0
+    attempts INTEGER NOT NULL DEFAULT 0,
+    -- When the tag's lost push webhook was last asked for again (docs/queue-checks.md, "A release
+    -- tag with no build").
+    resend_tried_at TIMESTAMPTZ(3)
 );
 
 -- One row per decision of a tick: what it would start, skipped, found waiting or dropped, or why

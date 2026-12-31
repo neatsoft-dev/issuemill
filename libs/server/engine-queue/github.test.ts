@@ -14,10 +14,43 @@ import {
   REPO_IDENTITY_JQ,
 } from "./github.ts"
 import { failureCategory } from "./failure.ts"
-import { type FakeGh, fakeGh, fakeRepoId } from "./testing/fake-gh.ts"
+import { type FakeDelivery, type FakeGh, fakeGh, fakeRepoId } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
 
 const REF = `acme/shop#3`
+
+Deno.test(`only the failed push delivery of the tag and its commit is redelivered`, async () => {
+  const commit = `a`.repeat(40)
+  const push: FakeDelivery = {
+    id: `1`,
+    event: `push`,
+    action: ``,
+    status_code: 502,
+    number: 0,
+    sha: commit,
+    tag: `v1.0.0`,
+  }
+  const others: FakeDelivery[] = [
+    { ...push, id: `2`, tag: `v1.0.1` },
+    { ...push, id: `3`, sha: `b`.repeat(40) },
+    { ...push, id: `4`, tag: undefined, branch: `v1.0.0` },
+    { ...push, id: `5`, event: `pull_request`, action: `opened` },
+    { ...push, id: `6`, status_code: 200 },
+  ]
+  const fake = fakeGh()
+  const hook = `https://ci.example.com/api/hook?access_token=x`
+  const hooks = [
+    { id: 1, url: `https://example.com/hook`, deliveries: [{ ...push, id: `7` }] },
+    { id: 2, url: hook, deliveries: others },
+  ]
+  fake.hooks.set(`acme/shop`, hooks)
+  const github = ghCli(fake.exec)
+  await github.redeliverTag(`acme/shop`, `v1.0.0`, commit)
+  expect(fake.redelivered).toEqual([])
+  hooks[1].deliveries = [...others, push]
+  await github.redeliverTag(`acme/shop`, `v1.0.0`, commit)
+  expect(fake.redelivered).toEqual([`1`])
+})
 
 Deno.test(`#3267 the latest reopen counts only on a readable open issue`, async () => {
   const createdAt = `2026-11-12T04:59:59Z`

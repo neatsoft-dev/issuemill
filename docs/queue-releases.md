@@ -257,7 +257,7 @@ and JSR are read as the wakes read them (`wakes.ts`): the token goes only to
 
 | `tag-build`, the row                               | What the pass does                                                                     |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| No `pipeline`                                      | Lists the repository's 50 newest tag pipelines and saves the first `tag` event with `ref = refs/tags/<tag>` and `commit = merge_commit` |
+| No `pipeline`                                      | Lists the repository's 50 newest tag pipelines and saves the first `tag` event with `ref = refs/tags/<tag>` and `commit = merge_commit`. When no row names the tag, its push may be [sent again](queue-checks.md#a-release-tag-with-no-build) |
 | New or saved pipeline                              | Looks up the repository on every pass and checks its id against the address. The detail must match the pipeline number, tag event, ref and merge commit before its status counts. |
 | The pipeline is `success`                          | `stage = 'publish'`, `since` now, `error` cleared, `attempts = 0`                      |
 | `created`, `pending` or `running`                  | No line, a wait of up to 24 hours: a long CI queue can hold a tag pipeline pending for hours before it starts |

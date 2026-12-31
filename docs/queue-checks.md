@@ -138,6 +138,24 @@ The engine does not cover: a commit whose webhook Woodpecker accepted without st
 since there is no failed delivery to resend; an older commit once main has a newer one, whose build
 tests both; and a repository that is paused or not live.
 
+#### A release tag with no build
+
+A tag's push can lose its webhook like a pull request's or main's, and then the release waits at
+`tag-build` for a pipeline that never starts ([the release's
+build](queue-releases.md#the-releases-build-and-publish)). The engine asks Woodpecker first. It
+acts only when Woodpecker lists the repository's tag pipelines and no row names this tag. A failed
+or odd answer, or a row of this tag that does not match the merge commit, sends nothing, since a
+second build could publish the release twice.
+
+10 minutes into `tag-build` (`RESEND_MS`, `release-publish.ts`) the engine asks GitHub to send the
+failed `push` delivery of `refs/tags/<tag>` at the merge commit again (`redeliverTag`, `github.ts`).
+Each try is saved in `queue_releases.resend_tried_at` before the call, and whatever its outcome the
+next one is at least 10 minutes later, until the release fails 3 hours into `tag-build`. A pass that
+cannot reach Woodpecker is no try. The payload read prints only the ref and the commit.
+
+Not covered: a tag whose webhook Woodpecker accepted without starting a pipeline, since there is no
+failed delivery to resend.
+
 #### A head with only its wip check
 
 A PR whose title lost `[WIP]` while its wip pipeline still ran sometimes gets no pipeline at all:

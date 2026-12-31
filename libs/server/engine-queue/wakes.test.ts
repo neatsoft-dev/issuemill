@@ -590,7 +590,9 @@ for (
 ) {
   Deno.test(`a listed tag build with a different or absent ${name} cannot qualify`, async () => {
     const { host } = hostOf(tagsOf([{ ...BUILD, ...changed }]))
-    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, null)).toBe(null)
+    // A row of another tag means this one has no pipeline; a row of this tag says nothing sure.
+    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, null))
+      .toBe(name === `ref` ? false : null)
   })
   for (const saved of [null, TAG_URL]) {
     Deno.test(`${saved ? "saved" : "new"} tag build ignores success with inconsistent ${name}`, async () => {
@@ -644,10 +646,18 @@ Deno.test(`a repository name is URL-encoded segment by segment in the tag pipeli
   expect(calls[0].url).toBe(`https://ci.example.com/api/repos/lookup/acme/a%20b%3F`)
 })
 
-Deno.test(`a tag Woodpecker does not list, or an odd or failed answer, finds no pipeline`, async () => {
+Deno.test(`a tag list with no row of the tag answers that Woodpecker has no pipeline`, async () => {
+  for (const tags of [[], [{ number: 51, ref: `refs/tags/v1.5.0` }]]) {
+    const { host } = hostOf(tagsOf(tags))
+    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, null)).toBe(false)
+  }
+})
+
+Deno.test(`a tag row on another commit, an odd list or a failed answer is no answer`, async () => {
   const answers = [
-    tagsOf([{ number: 51, ref: `refs/tags/v1.5.0` }]),
-    tagsOf([]),
+    tagsOf([{ ...BUILD, commit: `b`.repeat(40) }]),
+    tagsOf([{ number: 51, ref: `refs/tags/v1.5.0` }, { number: 52 }]),
+    tagsOf([null]),
     tagsOf([{ number: `51`, ref: `refs/tags/v1.5.1` }]),
     tagsOf({ number: 51 }),
     (url: string) => url === LOOKUP ? json({ id: 15 }, 404) : tagsOf([])(url),
