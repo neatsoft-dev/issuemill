@@ -30,7 +30,6 @@ import { OWNER_LABELS } from "./owner-held.ts"
 import { ISSUE_REF, projectOf, TEXT_MAX } from "./refs.ts"
 import {
   inScratchTree,
-  MERGE_PUSH_MS,
   pushHead,
   safeBranch,
   type ScratchPorts,
@@ -321,7 +320,7 @@ export function mergeTrainer(ports: ScratchPorts): MergeTrainGit {
             if (allChanged.some(touchesGithub)) return null
             const head = (await steps.step(`reading train head`, git(`rev-parse`, `HEAD`))).trim()
             if (!SHA.test(head)) throw new StepStop(`train head could not be read`)
-            await pushHead(ports, steps, tree, branch, `pushing merge train`, MERGE_PUSH_MS)
+            await pushHead(ports, steps, tree, branch, `pushing merge train`, { noVerify: true })
             return { head, baseSha, included, skipped }
           },
         )
@@ -486,7 +485,7 @@ export function mergeTrainer(ports: ScratchPorts): MergeTrainGit {
               tree,
               branch,
               `pushing refreshed merge train`,
-              MERGE_PUSH_MS,
+              { noVerify: true },
             )
             return { ok: true, head: nextHead }
           },

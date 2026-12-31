@@ -7946,10 +7946,10 @@ Deno.test(`a running branch update keeps the turn while its push may still run`,
       now: () => new Date(ROOM_NOW.getTime() + minutes * 60_000),
     })
   await after(0)
-  // An hour of push and the 30 minutes of the steps before it.
-  await after(89)
+  // 5 minutes of push and the 30 minutes of the steps before it.
+  await after(34)
   expect(calls).toEqual([PR])
-  await after(91)
+  await after(36)
   expect(calls).toEqual([PR, `${REPO}#6`])
   pushed.resolve({ kind: MainMerged.Nothing })
   await Promise.all(updates.values())

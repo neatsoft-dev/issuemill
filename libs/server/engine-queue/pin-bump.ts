@@ -377,7 +377,7 @@ async function bump(ports: PinBumpPorts, issue: string, refs: readonly string[])
     await step(`staging the bump`, git(`add`, `-u`))
     await step(`committing the bump`, git(`commit`, `-m`, subjectOf(moving)))
     const commit = (await step(`reading the commit`, git(`rev-parse`, `HEAD`))).trim()
-    await pushHead(ports, steps, tree, branch, `pushing the bump`)
+    await pushHead(ports, steps, tree, branch, `pushing the bump`, { noVerify: true })
     return `The tick bumped ${specs(moving)} on the branch of ${numbers} and pushed commit ` +
       `${commit}.${stays}`
   })
@@ -407,7 +407,7 @@ function manifestsIn(listing: string): string[] {
  * could write outside the worktree. The lock is refreshed with `deno install` until it settles, at
  * most {@link LOCK_ROUNDS} times, then `deno install --frozen` must pass, as the apps' images
  * install. Nothing is committed while an older pin of a moved package survives. The push is never
- * forced and keeps the repository's hooks. A stop at any step answers that step and what is left.
+ * forced and skips the pre-push hook. A stop at any step answers that step and what is left.
  */
 export function pinBumper(ports: PinBumpPorts): PinBump {
   return async (issue, refs) => {

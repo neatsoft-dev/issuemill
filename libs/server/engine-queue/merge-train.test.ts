@@ -945,6 +945,45 @@ Deno.test(`real git mergeTrainer assembles history-preserving train, skips confl
   }
 })
 
+Deno.test(`a failing pre-push hook stops neither the train's push nor its refresh`, async () => {
+  const r = await gitRig()
+  try {
+    const trainer = mergeTrainer(r.ports)
+    const s1 = await r.commit(`feat/one`, { "a.txt": `a1\n` }, r.base0)
+    const s2 = await r.commit(`feat/two`, { "b.txt": `b1\n` }, r.base0)
+    const hook = join(r.main, `.git`, `hooks`, `pre-push`)
+    // The rig pushes its own commits too, so the hook is there only around the trainer's calls.
+    const hooked = async <T>(work: () => Promise<T>) => {
+      await Deno.writeTextFile(hook, `#!/bin/sh\nexit 1\n`)
+      await Deno.chmod(hook, 0o755)
+      try {
+        return await work()
+      } finally {
+        await Deno.remove(hook)
+      }
+    }
+    const remote = () => gitCmd(r.bare, `rev-parse`, `refs/heads/train/test-1`)
+    const train = { repo: REPO, base: `main`, branch: `train/test-1` }
+
+    const assembled = await hooked(() =>
+      trainer.assemble({
+        ...train,
+        candidates: [
+          { pr: `${REPO}#1`, head: s1, branch: `feat/one`, issues: [] },
+          { pr: `${REPO}#2`, head: s2, branch: `feat/two`, issues: [] },
+        ],
+      })
+    )
+    expect(await remote()).toBe(assembled!.head)
+
+    await r.commit(`main`, { "c.txt": `c1\n` }, r.base0)
+    const refreshed = await hooked(() => trainer.refresh({ ...train, trainHead: assembled!.head }))
+    expect(refreshed).toEqual({ ok: true, head: await remote() })
+  } finally {
+    await r.cleanup()
+  }
+})
+
 Deno.test(`red main prevents forming a merge train`, async () => {
   const train = fakeTrainGit()
   const { gh, deps } = harness(train)

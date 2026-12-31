@@ -288,7 +288,7 @@ towards the limit on full CI runs.
 PRs that are only `BEHIND` update one at a time per repository, the first in merge order first,
 because the first merge makes every other update stale and each costs a full CI run. The others log
 `held: it is behind the base branch, and the update of <pr> goes first`. The updated PR keeps the
-turn while its update runs, at most 90 minutes, and then while the checks of the head it pushed
+turn while its update runs, at most 35 minutes, and then while the checks of the head it pushed
 run, at most 45 minutes. After a restart the engine reads the time of the push from its own gate
 comment for the current head. The batch read holds a PR's first 20 comments; a fresh read of the PR
 finds a later one. An updated PR that is no candidate of a later pass is read once in that pass and

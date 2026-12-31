@@ -46,9 +46,9 @@ NotifyAccess=all
 WatchdogSignal=SIGKILL
 ExecStopPost=-/bin/sh %Y/../scripts/engine-db-env.sh /bin/sh -c 'test "$$SERVICE_RESULT" = watchdog || exit 0; exec deno task --config=%Y/../../deno.jsonc engine:push --urgent --title "issuemill: dispatcher hung" "The engine dispatcher pinged its watchdog neither from a poll nor from a pass for 30 minutes, so systemd killed and restarted it. Read why: journalctl --user -u issuemill-engine-dispatcher -n 50 --no-pager"'
 # SIGTERM ends the pass before its next phase; the phase in hand, such as a merge, still finishes.
-# A push may take 15 minutes (PUSH_MS), with 10 more for the work around it. A merge of main's push
-# may take 60 (MERGE_PUSH_MS), but gets at most 15 more once asked to stop. That covers a push
-# running when the stop comes, or one that starts within about 10 minutes of it, not a later one.
+# A push may take 15 minutes (PUSH_MS), with 10 more for the work around it; one that skips the
+# pre-push hook takes at most 5 (NO_VERIFY_PUSH_MS). That covers a push running when the stop comes,
+# or one that starts within about 10 minutes of it, not a later one.
 TimeoutStopSec=25min
 # A stop sends SIGTERM to `deno task` alone, which hands it to the dispatcher once. The default
 # sends it to every process as well, and the dispatcher's listener takes only the first: a second
