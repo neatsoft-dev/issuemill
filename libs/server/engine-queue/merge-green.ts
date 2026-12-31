@@ -10,8 +10,8 @@
  * unless GitHub calls its `mergeStateStatus` `BEHIND`, which merges its base branch in after its
  * repository's merges. A head that can never report a required check, because the base branch
  * gained its workflow file after the branch left it, gets the base branch merged in too, as does
- * one that adds a migration while the base branch gained another since the branch left it. These
- * base merges run after the pass's merges, off the pass when the dispatcher gives `updates`. A
+ * one that adds a migration while the base branch gained an overlapping one since the branch left
+ * it. These base merges run after the pass's merges, off the pass when the dispatcher gives `updates`. A
  * running one holds back its own PR and the updates of those that are only `BEHIND`, which go one at
  * a time ({@link updateTurn}), and no merge. Only active projects enter the sweep. Outcomes are log
  * lines, and one PR's failure never stops the next.
@@ -1728,8 +1728,8 @@ function offPass(
  * What to do about `pr`, read fresh as `view`, which is behind its base branch
  * (`mergeStateStatus === "BEHIND"`, or `gh pr merge` failed as out of date), or, for `reason`, can
  * never report a required check without it ({@link gainedCheck}) or adds a migration while the
- * base branch gained another ({@link GitHub.migrationsGained}): merge its base branch into its
- * branch (`merge-main.ts`). A stopped merge starts a stuck lead run once per head, and records the
+ * base branch gained an overlapping one ({@link GitHub.migrationsGained}): merge its base branch
+ * into its branch (`merge-main.ts`). A stopped merge starts a stuck lead run once per head, and records the
  * base branch's tip ({@link RedAct.BaseTried}). A stuck head is merged again only once that run
  * ended or never began, and the tip moved.
  * Without `reason` it waits for its turn ({@link updateTurn}). It waits while CI is full, and runs
@@ -2418,7 +2418,7 @@ async function cleanupPipelines(pr: MergeCandidate, checks: Rollup, deps: MergeS
  * ({@link issuesHold}), then by its project's switch ({@link MERGING_OFF}), and merged at its head
  * even when that lacks main's newest commits unless GitHub calls its `mergeStateStatus` `BEHIND`.
  * A head that can never report a required check ({@link gainedCheck}) is treated as `BEHIND`, and
- * so is one that adds a migration while the base branch gained another
+ * so is one that adds a migration while the base branch gained an overlapping one
  * ({@link GitHub.migrationsGained}), asked right before the merge.
  * A live head its checks hold past {@link MAX_PENDING_MS}, counted from the first sweep that saw them
  * hold it, or whose merge GitHub refused {@link MAX_MERGE_FAILURES} times ({@link mergeRefused}),
@@ -2584,8 +2584,8 @@ async function settlePull(
     const because = `main changed a file of this PR that the branch does not have yet`
     return await settleBehindPull(pr, view, deps, because)
   }
-  // The head's checks ran without the migrations the base gained since, so the two were never
-  // applied together. A failed read throws, which holds the PR.
+  // The head's checks ran without the migrations the base gained since, so two that overlap were
+  // never applied together. A failed read throws, which holds the PR.
   const migrations = await deps.github.migrationsGained(
     repo,
     view.baseRefName,

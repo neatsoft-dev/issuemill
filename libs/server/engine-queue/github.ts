@@ -39,6 +39,7 @@ import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { install, isOwnRef } from "@server/engine-settings/install.ts"
 import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
+import { overlappingMigrations } from "./migration-overlap.ts"
 import { DiagnosticError, GhError } from "./failure.ts"
 // `stale.ts` imports from here too; neither side uses the other's values before a call.
 import { byOwner } from "./stale.ts"
@@ -1559,9 +1560,10 @@ export interface GitHub {
   workflowsGained(repo: string, base: string, head: string): Promise<string[]>
   /**
    * The migration files (`.sql` files directly in a `migrations` folder) that `base`'s tip has and
-   * the merge base of `base` and the commit `head` lacks, when `head` has a migration file the
-   * merge base lacks too, else none. Throws on a malformed `repo`, `base` or `head` before any `gh`
-   * call, on any other failure, on an answer that is no commit id and on a truncated file tree.
+   * the merge base of `base` and the commit `head` lacks, and that overlap with one `head` added
+   * since then ({@link overlappingMigrations}); none when `head` added none. Throws on a malformed
+   * `repo`, `base` or `head` before any `gh` call, on any other failure (a migration that cannot be
+   * read included), on an answer that is no commit id and on a truncated file tree.
    */
   migrationsGained(
     repo: string,
@@ -2893,7 +2895,19 @@ export function ghCli(
       }
       const old = new Set(await migrations(fork))
       const added = async (at: string) => (await migrations(at)).filter((path) => !old.has(path))
-      return (await added(head)).length === 0 ? [] : await added(tip)
+      const mine = await added(head)
+      if (mine.length === 0) return []
+      return await overlappingMigrations(
+        { commit: head, paths: mine },
+        { commit: tip, paths: await added(tip) },
+        async (commit, path) => {
+          const file = path.split(`/`).map(encodeURIComponent).join(`/`)
+          const url = `repos/${repo}/contents/${file}?ref=${commit}`
+          const out = await apiText(url, `-H`, RAW_FILE)
+          if (!out.success) throw ghFailed(`gh api contents`, out)
+          return out.stdout
+        },
+      )
     },
     async workflowsGained(repo, base, head) {
       const { tip, fork, read } = await sinceFork(repo, base, head)

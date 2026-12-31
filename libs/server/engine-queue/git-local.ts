@@ -7,6 +7,7 @@
  */
 import { checkoutOf } from "@server/engine-settings/install.ts"
 import { type GitHub, MAX_OVERLAPS, parts } from "./github.ts"
+import { overlappingMigrations } from "./migration-overlap.ts"
 import { safeBranch, type ScratchRun } from "./scratch-tree.ts"
 
 /** How long one local git command may take. */
@@ -159,7 +160,13 @@ export function withLocalGit(
           (await changed(fork, at, true)).filter((path) =>
             /(^|\/)migrations\/[^/]+\.sql$/.test(path)
           )
-        return (await added(head)).length === 0 ? [] : await added(tip)
+        const mine = await added(head)
+        if (mine.length === 0) return []
+        return await overlappingMigrations(
+          { commit: head, paths: mine },
+          { commit: tip, paths: await added(tip) },
+          (commit, path) => git(checkoutOf(checked), [`cat-file`, `blob`, `${commit}:${path}`]),
+        )
       }, () => github.migrationsGained(repo, base, head, expectedTip))
     },
     async workflowsGained(repo, base, head) {

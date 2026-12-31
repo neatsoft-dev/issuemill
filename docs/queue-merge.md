@@ -41,9 +41,10 @@ the hidden `<!-- issuemill-merge-train -->` marker, the included PR heads, and e
 lines for same-repo issues.
 
 Before merging a green train PR with `--merge`, merge on green checks for overlapping edits and
-migrations gained on `main` since the train branched off (refreshing on a hit) and re-verifies
-every listed source PR freshly from GitHub and git (state, owner, labels, active runs, exact head,
-gate marker, issues, exact clean merge trees, and zero `.github/` paths including renames). Only
+overlapping migrations gained on `main` since the train branched off (refreshing on a hit) and
+re-verifies every listed source PR freshly from GitHub and git (state, owner, labels, active runs,
+exact head, gate marker, issues, exact clean merge trees, and zero `.github/` paths including
+renames). Only
 PRs carrying `<!-- issuemill-merge-train -->` are managed by the engine; hand-made or owner-labeled
 train PRs are never closed or deleted. On a real CI failure, repeated cancelled CI, refresh cap,
 merge-failure cap, or two-hour pending timeout, `RedAct.TrainFailed` is recorded per source head
@@ -192,7 +193,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | Another open PR by `ENGINE_OWNER` closes one of its issues; never a PR that fixes its repository's red main | Held, naming that PR |
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
 | `mergeStateStatus` is `BEHIND`                                                 | Main merged in after the pass's merges, one PR per repository at a time |
-| It adds a migration and main gained another since it left main                 | Main merged in after the pass's merges |
+| It adds a migration and main gained an overlapping one since it left main     | Main merged in after the pass's merges |
 | Anything else                                                                  | Squash-merged, branch deleted                |
 
 A check is a GitHub check run (GitHub Actions, CircleCI's GitHub App) or a commit status
@@ -260,11 +261,23 @@ fix-first rule on a red main then handles. When a repository requires branches t
 [never report a required check](queue-checks.md#required-checks), merge on green merges
 `origin/<base>` into the PR's branch after its repository's merges
 and moves its gate marker instead.
-It does the same for a PR that adds a migration while the base branch gained another since the
-branch left it: the PR's checks never applied the two together, and a migration that sorts before
-one already applied breaks main. Only `.sql` files directly in a `migrations` folder count. The rule
-goes by the branch point, so two migrations already in the right order also cost one more CI run.
-When neither git nor GitHub can read the base branch and its files (GitHub cutting a file tree short
+It does the same for a PR that adds a migration while the base branch gained an overlapping one
+since the branch left it, because the PR's checks never applied the two together. Only `.sql` files
+directly in a `migrations` folder count, and the rule goes by the branch point.
+
+Two migrations overlap when one changes a table, view, function or other object that the other names
+anywhere outside a comment. Two new tables that both reference an untouched table do not. These
+always overlap:
+
+- a file not named by its UTC time (`YYYY_MM_DD_HHMMSS_`, with or without `t_`);
+- a statement the reader does not know, such as `DO`, `TRUNCATE`, `DROP INDEX` or `WITH`;
+- `execute` in a string or function body, or `cascade` other than after `on delete` or `on update`;
+- an unclosed or nested comment or quote, a quoted name with other characters than letters, digits
+  and `_`, a three-part name, or a file over 200,000 characters;
+- the same path added on both sides, or more than 50 files added by both sides together.
+
+Indirect effects are not followed, such as a trigger that fires on another table's rows. When
+neither git nor GitHub can read the base branch and its files (GitHub cutting a file tree short
 included), the PR is held.
 The update (the merge, the push and what follows) runs off the pass, so the pass does not wait for
 the network: it logs `merging origin/<base> into its branch off the pass`, and the update logs its

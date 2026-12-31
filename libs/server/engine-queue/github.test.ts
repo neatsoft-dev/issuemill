@@ -2849,6 +2849,57 @@ Deno.test(`migrationsGained throws on a failed compare or tree read and on a tru
   }
 })
 
+const MINE = `${DB}/t_2027_01_01_000001_mine.sql`
+const THEIRS = `${DB}/t_2027_01_01_000002_theirs.sql`
+const APART = `${DB}/t_2027_01_01_000003_apart.sql`
+
+/** `migrations`, the head adding {@link MINE} which alters `a`, `main` adding `gained`'s SQL. */
+function blobs(gained: Record<string, string>, encode = (path: string) => path) {
+  const made = migrations([OLD, MINE], [OLD, ...Object.keys(gained)])
+  const file = (path: string, sha: string, sql: string) =>
+    made.fake.mainFiles.set(`acme/shop:${encode(path)}?ref=${sha}`, sql)
+  file(MINE, LEFT, `alter table a add b int;`)
+  for (const [path, sql] of Object.entries(gained)) file(path, TIP, sql)
+  return made
+}
+const contentsReads = (calls: string[][]) =>
+  calls.map((argv) => argv[2]).filter((path) => path?.includes(`/contents/`))
+
+Deno.test(`migrationsGained answers none when the gained migration changes another table`, async () => {
+  const { gained } = blobs({ [APART]: `alter table c add d int;` })
+  expect(await gained()).toEqual([])
+})
+
+Deno.test(`migrationsGained names only the gained migration that overlaps the head's`, async () => {
+  const { gained } = blobs({
+    [APART]: `alter table c add d int;`,
+    [THEIRS]: `create table e (a_id int references a);`,
+  })
+  expect(await gained()).toEqual([THEIRS])
+})
+
+Deno.test(`migrationsGained lists a counter-named migration without reading a file`, async () => {
+  const { fake, gained } = migrations([OLD, MINE], [OLD, `${DB}/2_b.sql`])
+  expect(await gained()).toEqual([`${DB}/2_b.sql`])
+  expect(contentsReads(fake.calls)).toEqual([])
+})
+
+Deno.test(`migrationsGained throws when a migration cannot be read`, async () => {
+  const { fake, gained } = blobs({ [APART]: `alter table c add d int;` })
+  fake.mainFiles.delete(`acme/shop:${APART}?ref=${TIP}`)
+  await expect(gained()).rejects.toThrow(`gh api contents failed`)
+})
+
+Deno.test(`migrationsGained encodes each segment of a migration's path`, async () => {
+  const path = `a #?%/migrations/t_2027_01_01_000002_x.sql`
+  const encode = (of: string) => of.split(`/`).map(encodeURIComponent).join(`/`)
+  const { fake, gained } = blobs({ [path]: `alter table c add d int;` }, encode)
+  expect(await gained()).toEqual([])
+  expect(contentsReads(fake.calls).at(-1)).toBe(
+    `repos/acme/shop/contents/a%20%23%3F%25/migrations/t_2027_01_01_000002_x.sql?ref=${TIP}`,
+  )
+})
+
 Deno.test(`migrationsGained refuses a malformed repository, base, head or answered sha`, async () => {
   const { fake, github } = setup()
   await expect(github.migrationsGained(`acme/..`, `main`, LEFT)).rejects.toThrow(`no owner/repo#n`)

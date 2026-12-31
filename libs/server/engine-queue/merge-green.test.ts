@@ -9731,6 +9731,24 @@ for (
   })
 }
 
+for (
+  const [name, sql, apart] of [
+    [`another table than main's is merged`, `alter table c add d int;`, true],
+    [`the same table as main's is not merged`, `alter table a add d int;`, false],
+  ] as const
+) {
+  Deno.test(`a PR whose timestamped migration changes ${name}`, async () => {
+    const mine = `${MIGRATIONS}/t_2027_01_01_000001_mine.sql`
+    const theirs = `${MIGRATIONS}/t_2027_01_01_000002_theirs.sql`
+    const { writes } = await run([candidate()], (gh) => {
+      migrated({ head: [mine], main: [theirs] })(gh)
+      gh.mainFiles.set(`${REPO}:${mine}?ref=${HEAD}`, `alter table a add b int;`)
+      gh.mainFiles.set(`${REPO}:${theirs}?ref=${TIP}`, sql)
+    })
+    expect(mergesOf(writes)).toEqual(apart ? [mergeOf()] : [])
+  })
+}
+
 Deno.test(`a PR whose main has not moved is merged without reading a file tree`, async () => {
   const { fake, writes } = await run([candidate()])
   expect(mergesOf(writes)).toEqual([mergeOf()])

@@ -61,7 +61,13 @@ async function rig(files: Record<string, string> = { "a.ts": `a\n` }) {
   await git(home, `clone`, `-q`, origin, checkout)
   setInstall({ ...TEST_INSTALL, codeRoot: home })
 
-  const state = { tip: base, gitTimesOut: false, tipFails: false, originalThrows: false }
+  const state = {
+    tip: base,
+    gitTimesOut: false,
+    tipFails: false,
+    blobFails: false,
+    originalThrows: false,
+  }
   const commands: string[][] = []
   const originalCalls: string[] = []
   const logged: string[] = []
@@ -76,6 +82,9 @@ async function rig(files: Record<string, string> = { "a.ts": `a\n` }) {
       )
     }
     if (state.gitTimesOut) return Promise.resolve({ ...failed, signal: `SIGTERM` })
+    if (state.blobFails && argv.includes(`cat-file`)) {
+      return Promise.resolve({ ...failed, code: 128, stderr: `fatal: bad object` })
+    }
     return runCommand(argv, options)
   }
   const original = <T>(method: string, answer: T) => (): Promise<T> => {
@@ -229,6 +238,63 @@ Deno.test(`only the yaml files added directly in the workflows folder are gained
     r.state.tip = edited
     expect(await r.github.workflowsGained(REPO, `main`, head)).toEqual([])
     expect(r.originalCalls).toEqual([])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+const MINE = `db/migrations/t_2027_01_01_000001_mine.sql`
+const THEIRS = `db/migrations/t_2027_01_01_000002_theirs.sql`
+const APART = `db/migrations/t_2027_01_01_000003_apart.sql`
+
+/** A head that alters table `a`, and a `main` that gained `gained`, both off one commit. */
+async function migrated(gained: Record<string, string>) {
+  const r = await rig()
+  const head = await r.commit(r.base, { [MINE]: `alter table a add b int;\n` })
+  r.state.tip = await r.commit(r.base, gained)
+  const blobReads = () => r.commands.filter((argv) => argv.includes(`cat-file`))
+  return { ...r, blobReads, gained: () => r.github.migrationsGained(REPO, `main`, head) }
+}
+
+Deno.test(`local git answers none when the gained migration changes another table`, async () => {
+  const r = await migrated({ [APART]: `alter table c add d int;\n` })
+  try {
+    expect(await r.gained()).toEqual([])
+    expect(r.originalCalls).toEqual([])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`local git names only the gained migration that overlaps the head's`, async () => {
+  const r = await migrated({
+    [APART]: `alter table c add d int;\n`,
+    [THEIRS]: `create table e (a_id int references a);\n`,
+  })
+  try {
+    expect(await r.gained()).toEqual([THEIRS])
+    expect(r.originalCalls).toEqual([])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`local git lists a counter-named migration without reading a file`, async () => {
+  const r = await migrated({ "db/migrations/2.sql": `alter table c add d int;\n` })
+  try {
+    expect(await r.gained()).toEqual([`db/migrations/2.sql`])
+    expect(r.blobReads()).toEqual([])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a failed local migration read falls back to GitHub`, async () => {
+  const r = await migrated({ [APART]: `alter table c add d int;\n` })
+  try {
+    r.state.blobFails = true
+    expect(await r.gained()).toEqual(FALLBACK.migrations)
+    expect(r.logged[0]).toContain(`git cat-file failed: fatal: bad object`)
   } finally {
     await r.cleanup()
   }
