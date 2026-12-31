@@ -600,7 +600,10 @@ async function startOne(
  * says why, but the load and the open lessons, as {@link passFacts} reads them.
  */
 export async function startUnqueued(
-  deps: Pick<StarterDeps, `leadBrief` | `start` | `home` | `signals` | `openLessons` | `log`>,
+  deps: Pick<
+    StarterDeps,
+    `leadBrief` | `readItem` | `start` | `home` | `signals` | `openLessons` | `log`
+  >,
   item: BriefItem,
   cause: FollowUpCause,
   id = uuidV7(),
@@ -609,6 +612,14 @@ export async function startUnqueued(
   try {
     const brief = await deps.leadBrief()
     if (!brief.trim()) throw new Error(`the lead brief is empty`)
+    if (cause === `red-ci`) {
+      const row = await deps.readItem(item.issue)
+      if (row && row.issue !== item.issue) throw new Error(`issue changed`)
+      if (row?.handoff) {
+        const handoff = item.handoff ? `${item.handoff}\n\n${row.handoff}` : row.handoff
+        item = { ...item, handoff }
+      }
+    }
     input = leadInput(item, brief, NO_WHY, await passFacts(deps))
   } catch (error) {
     return { line: `lead run not started: ${messageOf(error)}`, notStarted: true }
