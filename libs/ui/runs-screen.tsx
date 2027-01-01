@@ -9,7 +9,7 @@
  * @module
  */
 import type { JSX } from "preact"
-import { useEffect, useRef } from "preact/hooks"
+import { useEffect, useRef, useState } from "preact/hooks"
 import { createInViewObserver } from "@spy4x/preact-charts/use-in-view"
 import { Button } from "@spy4x/preact-ui/button"
 import { DataTable, type DataTableColumn } from "@spy4x/preact-ui/data-table"
