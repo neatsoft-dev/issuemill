@@ -282,7 +282,7 @@ describe("a page with no socket", () => {
         userId: 7,
         flushOutbox: done,
         profile: { refresh: done },
-        selection: { refresh: done },
+        selection: { refresh: done, groupId: signal(null) },
         groups: {
           groups: signal([]),
           // As the groups store: a read that failed rejects.
@@ -497,7 +497,7 @@ describe("a page whose socket module is on", () => {
       userId: 7,
       flushOutbox: done,
       profile: { refresh: done },
-      selection: { refresh: done },
+      selection: { refresh: done, groupId: signal(null) },
       groups: { groups: signal([]), refresh: done },
       notes: { groupId: signal(null), refresh: done },
       members: { groupId: signal(null), refresh: done },
@@ -813,7 +813,7 @@ describe("the start-up reads of a page whose socket module is on", () => {
       groups,
       advance: advanceGroupCursor,
       flushOutbox: refresh,
-      selection: { refresh },
+      selection: { refresh, groupId: signal<string | null>(null) },
       notifications: { refresh },
       profile: { refresh: () => Promise.resolve(void marker++) },
       members: { groupId: signal(null), refresh },

@@ -80,8 +80,9 @@ the demo is on, that job writes all sample groups in one transaction before writ
 note. The worker waits for the disk once instead of hundreds of times. If the transaction fails,
 none of the sample groups' rows remain in the database.
 A slow or failing write never fails a sign-up, and a failed job is retried. In the demo, a guest's
-start waits up to 3 seconds for this job, so `/try` opens on a sample group, not on an empty first
-group; a slower job still lands later. Sign-up and guest start outside the demo never wait for it.
+start waits up to 10 seconds for this job, so `/try` opens on a sample group, not on an empty first
+group; a slower job still lands later, and its commit tells the open page, which then moves to the
+sample group. Sign-up and guest start outside the demo never wait for it.
 An account that is in any group besides its first one has its sample groups already and gets
 nothing more, so a retry or a second sign-in adds nothing. The population's fake people get none.
 
