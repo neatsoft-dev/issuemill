@@ -1,0 +1,26 @@
+# The weekly message (docs/weekly-message.md): stores what shipped last week, Monday to Sunday, and
+# up to ten low-priority ideas in this checkout's Postgres, then pushes one notice. A second run in
+# the same week pushes nothing once the first push went out. Started by the timer of the same name;
+# install and check it as docs/homelab-engine-jobs.md, "The weekly message", says.
+[Unit]
+Description=Issuemill (next): the weekly message
+After=network-online.target
+OnFailure=issuemill-engine-failed@%N.service
+
+[Service]
+Type=oneshot
+# No pass while a deploy holds the engine, or after one left code and database apart.
+ExecCondition=/usr/bin/test ! -e %h/.local/state/issuemill/deploy-held
+# The database credentials and the push settings come from infra/envs/.env, which
+# `deno task engine:weekly` loads; engine-db-env.sh sets DB_HOST and DB_PORT from its DB_HOST_PORT,
+# where this host reaches Postgres, over the file's own, which name the Compose network.
+Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
+# gh signs in with GH_TOKEN from this file, because its login keyring stays locked after a reboot
+# until someone logs in. `-`: without the file gh falls back to the keyring, and the check below
+# logs one line that says so.
+EnvironmentFile=-%h/.config/issuemill/github.env
+ExecStartPre=-/bin/sh -c 'test -n "$$GH_TOKEN" || echo "github: GH_TOKEN is unset, so gh needs the login keyring, which stays locked after a reboot until login. Write %h/.config/issuemill/github.env as docs/homelab-engine-jobs.md, GitHub sign-in after a reboot, says." >&2'
+ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh %h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:weekly
+ExecStartPost=-/bin/sh %Y/../scripts/engine-unit-failed.sh ok %N
+TimeoutStartSec=15min
+Nice=10
