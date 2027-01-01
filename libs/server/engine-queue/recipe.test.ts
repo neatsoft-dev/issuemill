@@ -63,3 +63,31 @@ Deno.test(`a recipe the schema refuses is invalid with a summary`, () => {
     )
   }
 })
+
+Deno.test(`a batch of a positive number of hours and relative ignore paths parses`, () => {
+  for (const ignore of [[], [`infra`, `pages`, `deno.lock`, `a b/*:x`, `-x`, `dir/`, `.github`]]) {
+    const recipe = { ...VALID, batch: { everyHours: 0.5, ignore } }
+    expect(parse(recipe)).toEqual(recipe)
+  }
+  expect(parse({ ...VALID, batch: { everyHours: 168, ignore: [] } })).toMatchObject({
+    tag: VALID.tag,
+  })
+})
+
+Deno.test(`a bad batch is refused with a reason that names the bad key`, () => {
+  const hours = [0, -1, 169, `3`, null]
+  const paths = [``, `/abs`, `.`, `..`, `a/../b`, `./a`, `a\nb`, `a\u0000`, 1]
+  const bad: [unknown, string][] = [
+    ...hours.map((everyHours): [unknown, string] => [{ everyHours, ignore: [] }, `everyHours`]),
+    ...paths.map((path): [unknown, string] => [{ everyHours: 3, ignore: [path] }, `ignore`]),
+    [{ everyHours: 3 }, `ignore`],
+    [{ ignore: [] }, `everyHours`],
+    [{ everyHours: 3, ignore: `infra` }, `ignore`],
+    [{ everyHours: 3, ignore: [], extra: 1 }, `extra`],
+    [null, `batch`],
+  ]
+  for (const [batch, key] of bad) {
+    const reason = parse({ ...VALID, batch })
+    expect(reason).toMatch(new RegExp(`is invalid: .*batch.*${key === `batch` ? `` : key}`))
+  }
+})

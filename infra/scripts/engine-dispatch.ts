@@ -13,7 +13,8 @@
  * (`merge-main.ts`), both in `~/.local/state/issuemill/pins`, where a recorded release's
  * bump (`release-bump.ts`) also runs its recipe under `timeout` after reading `jsr.io`, and its
  * checks before the tag (`release-tag.ts`), before it watches the tag's build and JSR and says on
- * the issue that the release is out (`release-publish.ts`); a failed release is resolved once its
+ * the issue that the release is out (`release-publish.ts`); the owner is told of a failed batched
+ * release (`release-batch-record.ts`); a failed release is resolved once its
  * bump PR is closed or JSR shows its version or a newer one (`release-stop.ts`), and
  * `gitleaks`, which scans each test push asked for before it goes to the ntfy server: `ENGINE_NTFY_URL`, or else the
  * `NTFY_URL` of the account tokens file, whose host the task appends to its network permission
@@ -82,6 +83,7 @@ import {
   readRelations,
   readSignals,
   recheckedPoll,
+  releaseAlerter,
   releaseBumper,
   releasePublisher,
   releaseResolver,
@@ -397,14 +399,17 @@ export async function main(signal: AbortSignal): Promise<number> {
     // The failed releases first, so one resolved this pass lets the next bump of its repository
     // open; the merge and tag next, so one pass can merge a bump PR and tag it; the tag's build
     // and publish next, which watch the tags of earlier passes.
+    const push = hostPusher(sql, processEnv)
+    // Before the resolver, which frees some failed rows at once.
+    const alerter = releaseAlerter(sql, { github: tick.github, push, now: () => new Date() })
     const bumps = async () => [
+      ...await alerter(),
       ...await resolver(),
       ...await tagger(),
       ...await publisher(),
       ...await bumper(),
     ]
     const starter = hostStarter(locks, sql, home, tick.github)
-    const push = hostPusher(sql, processEnv)
     const outage = hostTickOutage(sql, push, () => new Date(), console.error)
     const pushes = async () => {
       await pushStatePoll({

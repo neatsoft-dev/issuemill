@@ -2,10 +2,10 @@
  * How a recorded release stops (docs/queue-releases.md, "A stopped release"), ported from the old
  * engine's `fail` and `resolution` (`src/release.ts`) with bounded retries the old engine did not
  * have. Each step of a release (`release-bump.ts`, `release-tag.ts`, `release-publish.ts`) ends a
- * pass in one of three ways besides moving on: it waits, it stops in a way a retry can fix, or it
- * stops for good. A wait fails once it has lasted past its stage's limit, measured from `since`; a
- * retryable stop fails on its {@link MAX_ATTEMPTS}th time; a final stop fails at once. A `failed`
- * row holds its repository (`queuedToOpen`) until {@link resolveFailed} sees it abandoned, finished
+ * pass in one of three ways besides moving on (a batch's wait, `release-batch.ts`, has no limit):
+ * it waits, it stops in a way a retry can fix, or it stops for good. A wait fails once it has
+ * lasted past its stage's limit, measured from `since`; a retryable stop fails on its
+ * {@link MAX_ATTEMPTS}th time; a final stop fails at once. A `failed` row holds its repository (`queuedToOpen`) until {@link resolveFailed} sees it abandoned, finished
  * by hand or overtaken, and the tick hands its item to a lead (`landReleases` in `landed.ts`).
  * Before its tag is pushed, a release of a stopped project is held instead ({@link releaseHold}).
  *
@@ -253,7 +253,7 @@ export interface ResolvePorts {
   /** JSR's latest stable version of the package `name`, or `null` when it cannot be read. */
   jsrLatest(name: string): Promise<string | null>
   /** Deletes the release branch of `version`, only while it is at `head` (`release-bump.ts`). */
-  deleteBranch(repo: string, version: string, head: string): Promise<void>
+  deleteBranch(repo: string, version: string, head: string): Promise<unknown>
   /** `failed` → `resolved`; answers whether the row was still `failed`. */
   resolved(id: string): Promise<boolean>
 }

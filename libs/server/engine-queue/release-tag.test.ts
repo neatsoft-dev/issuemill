@@ -207,6 +207,7 @@ async function rig() {
     fetch: () => Promise.resolve(Response.json({ latest: state.latest })),
     saves: {
       merged: save(`merged`),
+      recut: save(`recut`),
       tagged: async (id, tag) => {
         const kept = await save(`tagged`)(id, tag)
         if (kept) {
@@ -1330,4 +1331,63 @@ Deno.test(`a followed bump PR is held while the project's merging on green is of
     expect(await r.merge({ checks: NO_RULE })).toEqual([`${NAME}: ${PR} held: ${MERGING_OFF}`])
     expect(r.state.saved).toEqual({})
     expect(r.merges()).toEqual([])
+  }))
+
+/** A recipe released in batches. */
+const BATCHED = { ...RECIPE, batch: { everyHours: 3, ignore: [`infra`] } }
+
+/** Tags origin's first commit `v1.4.2`, then lands a commit titled `subject` on origin's main. */
+async function landSinceTag(r: Rig, subject: string): Promise<string> {
+  const first = await git(r.main, `rev-list`, `--max-parents=0`, `main`)
+  await git(r.main, `push`, `-q`, `origin`, `${first}:refs/tags/v1.4.2`)
+  await Deno.writeTextFile(join(r.main, `feature.txt`), `${subject}\n`)
+  await git(r.main, `add`, `.`)
+  await git(r.main, `commit`, `-q`, `-m`, subject)
+  await git(r.main, `push`, `-q`, `origin`, `main`)
+  return await git(r.main, `rev-parse`, `HEAD`)
+}
+
+const onBranch = (r: Rig) => git(r.bare, `rev-parse`, `-q`, `--verify`, `release/v1.4.3`)
+
+Deno.test(`a batched bump that needs a higher version loses its branch and is queued again`, () =>
+  withRig(async (r) => {
+    await landSinceTag(r, `feat: a panel (#8)`)
+    r.gh.bumpViews.set(PR, view({ headRefOid: r.branch }))
+    const lines = await r.merge({ recipe: BATCHED, head: r.branch })
+    expect(r.merges()).toEqual([])
+    expect(r.state.saved).toEqual({ recut: `` })
+    expect(await onBranch(r).catch(() => null)).toBeNull()
+    expect(lines.join()).toContain(`queued it again`)
+  }))
+
+Deno.test(`a batched bump PR whose branch moved is not queued again`, () =>
+  withRig(async (r) => {
+    await landSinceTag(r, `feat: a panel (#8)`)
+    r.gh.bumpViews.set(PR, view())
+    await r.merge({ recipe: BATCHED })
+    expect(r.state.saved).toEqual({ clock: `` })
+    expect(await onBranch(r)).toBe(r.branch)
+  }))
+
+Deno.test(`a followed PR, a checks row and a recipe without batch are never recut`, () =>
+  withRig(async (r) => {
+    await landSinceTag(r, `feat: a panel (#8)`)
+    r.gh.bumpViews.set(PR, view({ headRefOid: r.branch, headRefName: `lead/branch` }))
+    await r.merge({ recipe: BATCHED, head: r.branch })
+    expect(r.state.saved.recut).toBeUndefined()
+    r.gh.bumpViews.set(PR, view({ headRefOid: r.branch }))
+    await r.merge({ head: r.branch })
+    await r.tag({ recipe: BATCHED, mergeCommit: await git(r.main, `rev-parse`, `main`) })
+    expect(r.state.saved.recut).toBeUndefined()
+    expect(await onBranch(r)).toBe(r.branch)
+  }))
+
+Deno.test(`a batched squash holding a higher change is not tagged`, () =>
+  withRig(async (r) => {
+    const squash = await landSinceTag(r, `feat!: drop a prop (#8)`)
+    r.gh.compares.set(`${REPO}:${squash}...${FIX}`, `behind`)
+    const lines = await r.tag({ recipe: BATCHED, mergeCommit: squash })
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+    expect(r.state.saved.tagged).toBeUndefined()
+    expect(lines.join()).toContain(`need a major release`)
   }))

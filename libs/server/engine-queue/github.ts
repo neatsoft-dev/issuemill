@@ -1538,12 +1538,12 @@ export interface GitHub {
   pullsOnBranch(repo: string, branch: string): Promise<BranchPull[]>
   /**
    * The owner's open pull requests into main of `repo` whose title is `title` or `[WIP] <title>`,
-   * from the repository's own branches, oldest (lowest number) first. It lists up to 1000 open
-   * ones and filters them here, with no `--author` or `--search`: either goes through GitHub's
-   * search index, which lags behind a pull request just opened. Throws on a malformed `repo` before
-   * any `gh` call, and when `gh` fails or answers another shape.
+   * or matches the pattern `title`, from the repository's own branches, oldest (lowest number)
+   * first. It lists up to 1000 open ones and filters them here, with no `--author` or `--search`:
+   * either goes through GitHub's search index, which lags behind a pull request just opened. Throws
+   * on a malformed `repo` before any `gh` call, and when `gh` fails or answers another shape.
    */
-  openPullsTitled(repo: string, title: string): Promise<TitledPull[]>
+  openPullsTitled(repo: string, title: string | RegExp): Promise<TitledPull[]>
   /**
    * Whether the tag `tag` of `repo` contains the commit `commit`, by GitHub's compare of the two:
    * `true` when the tag is at the commit or past it, `false` when the commit is newer or on
@@ -2831,7 +2831,8 @@ export function ghCli(
         TitledPullRow.array(),
       )
       return found.filter((pull) =>
-        isTitled(pull.title, title) && pull.author?.login === install().owner &&
+        (typeof title === `string` ? isTitled(pull.title, title) : title.test(pull.title)) &&
+        pull.author?.login === install().owner &&
         !pull.isCrossRepository
       )
         .sort((a, b) => a.number - b.number)

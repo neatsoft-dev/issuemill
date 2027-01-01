@@ -340,6 +340,12 @@ Deno.test(`viewIssue requests the URL that distinguishes a failed job's PR from 
   expect(result).toMatchObject({ url })
 })
 
+Deno.test(`viewIssue reads a merged pull request, whose comments a batch alert looks through`, async () => {
+  const { fake, github } = setup()
+  fake.views.set(REF, { ...fake.view(issue(3)), state: `MERGED` })
+  expect(await github.viewIssue(REF)).toMatchObject({ state: `MERGED`, comments: [] })
+})
+
 Deno.test(`an open pull request or a closed issue is no open issue`, async () => {
   const { fake, github } = setup()
   fake.views.set(`acme/seed#1`, { ...fake.view(issue(1)), url: `https://github.com/x/pull/1` })

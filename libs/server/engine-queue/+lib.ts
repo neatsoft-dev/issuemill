@@ -141,6 +141,7 @@ export {
 } from "./queue.ts"
 export { recover } from "./recovery.ts"
 export { projectOf, TEXT_MAX } from "./refs.ts"
+export { releaseAlerter } from "./release-batch-record.ts"
 export {
   deleteReleaseBranch,
   jsrLatest,

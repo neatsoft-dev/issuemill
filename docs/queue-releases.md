@@ -42,7 +42,8 @@ issue names, its own among them, do not hold it. Project limits still do. A clos
 with no steps is not kept that way: a closed issue or a new plan drops it.
 
 A recipe is valid when it is JSON of at most 65,536 characters that `recipe.ts` accepts
-(`bump`, `checks`, `tag`, `jsr` and optional `readiness`, unknown keys refused). A recorded release
+(`bump`, `checks`, `tag`, `jsr` and optional `readiness` and [`batch`](#releases-in-batches),
+unknown keys refused). A recorded release
 is a `queue_releases` row with `stage = 'queued'`, the item as `issue`, the entry's `level`, its
 `after` and the recipe as read; `source` is the merged PR and unique, so recording it twice keeps
 one row. While the row is `queued` with no pushed `head`, it takes the highest requested level
@@ -139,7 +140,8 @@ Only a changed version is saved, so an unchanged one keeps the wait clock. With 
 version stays. Before merging, the engine checks `main` for higher-level queued changes. Before
 adopting or pushing a tag it checks the squash commit, repeating the check after the recipe runs.
 A change outside that revision or already in the tag of JSR's `latest` does not raise the level.
-An included, unshipped change that needs a higher level holds the release.
+An included, unshipped change that needs a higher level holds the release, except as
+[batches recut](#releases-in-batches).
 If the comparison after the recipe makes the release wait, the engine replaces the checks'
 start marker with the wait reason and restores the attempt count from before the checks.
 The original wait limit still applies.
@@ -149,13 +151,73 @@ and again before running checks or adopting a tag, it verifies that the squash c
 requesting PR's merge commit. A missing fix or unreadable comparison is a wait under the limits
 below, even for a green release. A crash retry with the fix present can reuse the merge and tag.
 
+### Releases in batches
+
+A recipe's optional `batch` releases a repository's merged changes together:
+
+```json
+"batch": { "everyHours": 3, "ignore": ["infra", "pages", "deno.lock"] }
+```
+
+Both keys are required and no other is allowed. `everyHours` is above 0 and at most 168. `ignore`
+lists paths relative to the repository root, maybe none: a commit that touches only those asks for
+no release. A recipe without `batch` releases one request at a time, with no extra read.
+
+**Level.** The engine reads the commits from the last release tag (the recipe's `tag` with the
+highest version) to `main`. A `!` after the type or a `BREAKING CHANGE:` footer asks for `major`,
+`feat` for `minor`, `fix` and `perf` for `patch`; other types ask for none. A release takes the
+highest of its row's level, the other queued rows' and these commits'. With no tag yet, it goes on
+as without `batch`.
+
+**Time.** A queued release with no saved version starts nothing, saves nothing and runs no wait
+clock while any of these holds, one line per pass:
+
+- fewer than `everyHours` have passed since the last tag's commit (the line says when it opens);
+- the owner has an open PR into `main` titled `chore: release <another version>`, with or without
+  `[WIP]`;
+- `main` holds a release commit that no tag names;
+- the tags or commits cannot be read.
+
+An open owner PR titled exactly `chore: release <the computed version>` is followed at once, inside
+the time wait too. A row with a saved version never waits for the time.
+
+**Urgent changes.** A lead's requested release waits for the batch like any other. To release
+sooner, open the release PR yourself, titled with the computed version: the queued release follows
+it at once. With no queued release, the pass records none before the time, so publish by hand.
+
+**Merged changes with no request.** Each pass, before the bumps, for every repository that has had
+a release, has none `queued`, in flight or `failed`, whose own project is live and not stopped,
+and whose recipe on `main` has `batch`, the same conditions apply. When they pass, the newest
+releasable commit whose first line ends ` (#n)`, whose PR has no release row and whose PR merged as
+that commit is recorded as a `queued` release with that PR as both `source` and `issue`, at the
+highest level, and can open in the same pass. An unreadable recipe, commit list or PR is one line
+and never stops the next repository.
+
+A repository records nothing for `everyHours` after a release the batch recorded was resolved (it
+failed, then stopped holding the repository). Otherwise a bump that always fails would record the
+next merged PR each time and push the owner once per PR. The line says when it tries again. A
+resolved release a lead asked for does not hold it.
+
+**Recut.** A batched release's own bump PR (never a followed one) that finds `main` needs a higher
+version is not held: the engine deletes `release/v<version>` while it is at the saved head, which
+closes the PR, then queues the row again with no version, PR or head. A crash between the two
+leaves a closed PR, which fails the row and frees the repository. In `checks` the release waits as
+any other does. Before merging and before tagging, a batched release counts the commits since the
+previous tag too.
+
+**Alert.** No lead hears of a release the batch recorded, so each `failed` one of a live project is
+pushed to the owner as urgent, naming the saved error, and then gets one comment on its PR without
+the error. A push not sent or a comment that failed is tried again next pass, also for one day after
+the release is `resolved`, and no longer.
+
 ### How a release stops
 
 Every step of a release (the bump above, the merge and tag, the build and publish below) ends a
 pass that does not move its row in one of three ways (`release-stop.ts`). Each failure logs
 `release of <repo> failed at <stage>: <why>`, and every error is saved as `the <stage> step stopped:
 <why>`, at most 300 characters. Every save that moves a row to a new stage, `failed` included, sets
-`attempts = 0` and `since` to now.
+`attempts = 0` and `since` to now. A [batch's wait](#releases-in-batches) is not one of the three:
+it logs one line, runs no clock and has no limit.
 
 | The stop                                                          | What the pass does                                                                                                          |
 | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
