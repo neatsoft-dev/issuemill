@@ -580,6 +580,15 @@ describe("billing configuration", () => {
     }
   })
 
+  it("reports every charge as missing in development, which records none", async () => {
+    const billing = createFakeBilling("price_dev")
+    expect(typeof billing.readCharge).toBe("function")
+    expect(await billing.readCharge({ chargeId: "ch_unknown" })).toEqual({
+      ok: false,
+      error: { code: "provider_error", message: "charge not found", status: 404 },
+    })
+  })
+
   it("gives each development checkout, portal session and refund a version 7 id", async () => {
     const billing = createFakeBilling("price_dev")
     const url = "http://app.localhost/groups/g/billing"
