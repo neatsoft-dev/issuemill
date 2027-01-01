@@ -954,3 +954,39 @@ Deno.test(`\`check\` refuses scopes that miss a needed step before it runs the t
   const commands = list((await workflow()).steps?.check.commands).map((line) => line.trim())
   expect(commands.at(-2)).toBe(`deno task affected --check-scopes`)
 })
+
+Deno.test(`playwright.config.ts and e2e-local.sh match on navigation and spec timeouts`, async () => {
+  const readTimeout = (source: string, pattern: RegExp, label: string) => {
+    const match = pattern.exec(source)
+    if (!match) throw new Error(`missing ${label}`)
+    return Number(match[1].replaceAll(`_`, ``))
+  }
+  const files = [`playwright.config.ts`, `infra/scripts/e2e-local.sh`]
+  const configs = await Promise.all(
+    files.map(async (file) => {
+      const source = await read(file)
+      return {
+        file,
+        navigationTimeout: readTimeout(
+          source,
+          /\bnavigationTimeout:\s*([\d_]+)/,
+          `${file} navigationTimeout`,
+        ),
+        timeout: readTimeout(source, /^ {2}timeout:\s*([\d_]+)/m, `${file} timeout`),
+      }
+    }),
+  )
+  for (const config of configs) {
+    expect({ file: config.file, navigationTimeout: config.navigationTimeout }).toEqual({
+      file: config.file,
+      navigationTimeout: 90_000,
+    })
+    expect({ file: config.file, timeout: config.timeout }).toEqual({
+      file: config.file,
+      timeout: 120_000,
+    })
+    expect(config.timeout).toBeGreaterThan(config.navigationTimeout)
+  }
+  expect(configs[0].navigationTimeout).toBe(configs[1].navigationTimeout)
+  expect(configs[0].timeout).toBe(configs[1].timeout)
+})

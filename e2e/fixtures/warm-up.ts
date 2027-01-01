@@ -2,9 +2,9 @@
 export const WARM_ATTEMPTS = 3
 
 /**
- * How long one navigation or wait of the warm-up may take: three times the specs' 30 s. At a load
- * average of 64 on 16 CPUs a cold dev server's first compile of a page took longer than 30 s in
- * every attempt.
+ * How long one navigation or wait of the warm-up may take: matches the specs' navigation timeout.
+ * At a load average of 64 on 16 CPUs a cold dev server's first compile of a page took longer than
+ * 30 s in every attempt.
  */
 export const WARM_TIMEOUT = 90_000
 

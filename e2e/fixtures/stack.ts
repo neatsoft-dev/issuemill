@@ -66,7 +66,7 @@ async function browseApp(context: BrowserContext, email: string, headers: Record
  * A busy machine can fail the warm-up itself. A dependency Vite finds only while a page loads
  * makes it bundle its dependencies again, and it answers the modules of the old bundle with
  * `504 (Outdated Optimize Dep)`, so that page never boots; and a cold dev server can take longer
- * than the specs' 30 s navigation timeout, so the warm-up allows `WARM_TIMEOUT`. Vite goes on with
+ * than the specs' 30 s action timeout, so the warm-up allows `WARM_TIMEOUT`. Vite goes on with
  * its work either way, so a failed attempt is made again in a fresh context, up to three times,
  * and the specs start on a warm server. The last failure names the load as the likely cause.
  */
