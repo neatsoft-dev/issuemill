@@ -1050,6 +1050,24 @@ export interface MainCommit {
   contexts: StatusContext[]
 }
 
+/** Whether `context` is a check of pushed code: any but Woodpecker's other events. */
+export const ofPush = ({ context }: { context: string }) =>
+  !context.startsWith(`ci/woodpecker/`) || context.startsWith(`ci/woodpecker/push/`)
+
+/**
+ * `commits` as the hold on main reads them: a scheduled, tag or manual run says nothing of the
+ * pushed code, so its check is dropped and the state is that of the checks left, `null` for none.
+ * A history with no check of pushed code comes back unchanged: there is nothing else to read. Pure.
+ */
+export function pushedCommits(commits: readonly MainCommit[]): readonly MainCommit[] {
+  if (!commits.some((commit) => commit.contexts.some(ofPush))) return commits
+  return commits.map((commit) => {
+    const contexts = commit.contexts.filter(ofPush)
+    if (contexts.length === commit.contexts.length) return commit
+    return { ...commit, contexts, state: combinedState(contexts.map(({ state }) => state)) }
+  })
+}
+
 /**
  * The `--jq` filter that prints the id of each webhook of a repository that posts to the Woodpecker
  * at `origin` (`ENGINE_WOODPECKER_URL`). Only ids leave `gh`: a hook's URL holds the Woodpecker

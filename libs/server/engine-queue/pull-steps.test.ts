@@ -483,6 +483,32 @@ Deno.test(`a missing main build after a green push holds only projects outside t
   }
 })
 
+Deno.test(`#2162 the recorded main agrees with the hold on which checks count`, async () => {
+  const [push, cron] = [`ci/woodpecker/push/ci`, `ci/woodpecker/cron/ci`]
+  const commit = (n: string, state: string, ...checks: [string, string][]): MainCommit => ({
+    oid: n.repeat(40),
+    state,
+    contexts: checks.map(([context, s]) => ({ context, state: s, targetUrl: `` })),
+  })
+  const passed = commit(`2`, `SUCCESS`, [push, `SUCCESS`])
+  const failed = commit(`2`, `FAILURE`, [push, `FAILURE`])
+  const cronRed = (state: string) => commit(`1`, `FAILURE`, [push, state], [cron, `FAILURE`])
+  const cases: [string, MainCommit[], Main][] = [
+    [`push passed, cron failed`, [cronRed(`SUCCESS`)], Main.Green],
+    [`push failed`, [cronRed(`FAILURE`)], Main.Red],
+    [`push pending over a passed one`, [cronRed(`PENDING`), passed], Main.Green],
+    [`push pending over a failed one`, [cronRed(`PENDING`), failed], Main.Red],
+    [`only a failed cron so far`, [commit(`1`, `FAILURE`, [cron, `FAILURE`]), passed], Main.Green],
+    [`no push check at all`, [commit(`1`, `FAILURE`, [cron, `FAILURE`])], Main.Red],
+  ]
+  for (const [name, commits, expected] of cases) {
+    const { rows, log } = await pass(candidate(), (gh) => gh.mainCommits.set(REPO, commits))
+    expect([name, only(rows).facts.main]).toEqual([name, expected])
+    const holds = log.some((line) => line.includes(`main is red at`))
+    expect([name, holds]).toEqual([name, expected === Main.Red])
+  }
+})
+
 Deno.test(`a held pull request is recorded with what holds it`, async () => {
   const cases: [Record<string, unknown>, string, Record<string, unknown>, WaitFor | null][] = [
     [

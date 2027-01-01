@@ -205,8 +205,8 @@ function redCall(
 
 /**
  * What `main` says, given the checks `remembered` as failed. Red while any check still fails
- * ({@link stillFailing}); else by the rule merge on green holds by ({@link deciding}), so a row
- * lasts at least as long as the hold: the newest commit with a finished rollup decides, and a
+ * ({@link stillFailing}); else by {@link deciding} over every check, where merge on green holds
+ * by those of pushed code only: the newest commit with a finished rollup decides, and a
  * canceled pipeline under a newer commit is passed over, in the red streak too. Unreadable, or
  * without a failed check no finished commit or a state neither green nor red, is `unknown`. Pure.
  */
@@ -557,7 +557,7 @@ export function fixBody(repo: string, red: RedRead): string {
 ## In short
 
 Checks failed on the default branch of ${repo}. See ${pipelineText(red)}.
-While the newest finished commit is red, only the pull request for this issue can merge.
+Only a red check of a push holds other pull requests; this issue's one can still merge.
 
 ## Why it matters
 
@@ -596,8 +596,8 @@ These checks now also fail on the default branch of ${repo}:
 
 ${list}
 
-Fix these checks in the pull request for this issue. While the newest finished commit on the
-default branch is red, only that pull request can merge.`
+Fix these checks in the pull request for this issue. Only a red check of a push holds the other
+pull requests.`
 }
 
 /** What {@link fileFix} did: the fix issue, `null` for a fixing PR, and its log line. */

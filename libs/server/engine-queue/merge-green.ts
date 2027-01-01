@@ -52,6 +52,7 @@ import {
   type IssueClosure,
   type MainCommit,
   type MergeView,
+  pushedCommits,
   RED,
   RED_CHECK,
   Redelivered,
@@ -606,16 +607,18 @@ export function checksHold(rollup: Rollup, rule: CheckRule): string | null {
 }
 
 /**
- * Why the default branch holds the PR, or `null` when it allows the merge. The newest commit with a
- * finished rollup decides ({@link deciding} passes over a canceled or superseded one), so a newer
- * one still running does not hold it. A red main lets only its fix issue's PR through
+ * Why the default branch holds the PR, or `null` when it allows the merge. Only checks of pushed
+ * code count ({@link pushedCommits}). The newest commit whose checks finished decides
+ * ({@link deciding} passes over a canceled or superseded one), so a newer one still running does
+ * not hold it. A red main lets only its fix issue's PR through
  * ({@link MergeCandidate.fixesRedMain}), and a main that says nothing holds every PR.
  */
 function mainHold(main: MainRead, pr: MergeCandidate): string | null {
   if (`error` in main) return `main could not be read: ${main.error}`
-  const at = deciding(main.commits)
+  const commits = pushedCommits(main.commits)
+  const at = deciding(commits)
   if (at === null) return `no commit of main has finished checks`
-  const { oid, state } = main.commits[at]
+  const { oid, state } = commits[at]
   if (state === MAIN_GREEN) return null
   if (!RED.includes(state!)) return `main reports ${state} at ${oid.slice(0, 7)}`
   if (pr.fixesRedMain) return null
@@ -627,8 +630,8 @@ function mainHold(main: MainRead, pr: MergeCandidate): string | null {
  * one whose rollup finished. `null` when none has. A commit with a newer one whose pipeline was
  * only canceled ({@link canceled}) is skipped, since that says nothing about main, and so is one
  * whose failed checks all passed on a newer commit ({@link superseded}). Merge on green holds by
- * this; the live red main (`live-red-main.ts`) also follows each failed check by name, so its row
- * can outlast the hold.
+ * this over {@link pushedCommits}; the live red main (`live-red-main.ts`) also follows each failed
+ * check by name, so its row can outlast the hold.
  */
 export function deciding(commits: readonly MainCommit[]): number | null {
   const at = commits.findIndex((commit, i) =>

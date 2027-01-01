@@ -30,7 +30,9 @@ When a check the row did not remember fails while the fix issue is open, a comme
 names it, and it is remembered once the comment is posted; with the issue's state unread it waits
 for the next pass. Without a failed
 check, main is read by the rule merge on green holds by: the newest commit of main with finished
-checks decides. What holds merges is that rule alone. The commits of main are
+checks decides. What holds merges is that rule alone, read over the checks of pushed code only:
+Woodpecker's cron, tag, manual and other non-push checks are left out, unless no commit read has a
+check of pushed code. The commits of main are
 the first-parent chain among GitHub's 20 newest commits: the commits a merge
 commit brought in are left out, but they count towards the 20, so merging a long PR leaves fewer
 to read. Check runs of `pull_request`, `pull_request_target` and `pull_request_review` workflows
@@ -83,7 +85,7 @@ pass closes the issue or finds it closed or gone.
 Only an issue whose title starts with either prefix
 is closed; another one the step adopted for naming the failing tests stays open. The kept row holds
 no merge: merge on green reads main itself, so a row kept for a nightly check lets every PR through
-while the newest finished commit is green. Every outcome is logged as a `red-main:` line.
+while main's checks of pushed code are green. Every outcome is logged as a `red-main:` line.
 
 One kind of red main has nothing for a lead run to fix, so it files no issue: a spec already being
 fixed. The logs are read only to file a fix issue, when no open fix issue and no covering

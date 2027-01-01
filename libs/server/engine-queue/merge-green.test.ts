@@ -2197,7 +2197,7 @@ Deno.test(`#1767 a push restarted after the batch read holds the whole lane with
 })
 
 Deno.test(`#1846 main turning red after the batch read holds though its push check passed`, async () => {
-  const red = checked(`FAILURE`, OTHER, [PUSH_CI, `SUCCESS`], [`ci/woodpecker/cron/ci`, `FAILURE`])
+  const red = checked(`FAILURE`, OTHER, [PUSH_CI, `SUCCESS`], [`build`, `FAILURE`])
   const { writes, log } = await run([candidate()], (gh) => {
     batch(gh, [snapshot({}, `SUCCESS`)])
     gh.mainCommits.set(REPO, [pushed])
@@ -2210,6 +2210,78 @@ Deno.test(`#1846 main turning red after the batch read holds though its push che
   })
   expect(writes).toEqual([])
   expect(log[0]).toContain(`held: main is red at`)
+})
+
+const CRON = `ci/woodpecker/cron/ci`
+/** Why {@link candidate} is held while main is red at `oid`. */
+const redAt = (oid: string) => `main is red at ${oid.slice(0, 7)}`
+const [NEWEST, OLDER, OLDEST] = [`1`, `2`, `3`].map((digit) => digit.repeat(40))
+const passedPush = checked(`SUCCESS`, OLDER, [PUSH_CI, `SUCCESS`])
+const failedPush = checked(`FAILURE`, OLDER, [PUSH_CI, `FAILURE`])
+
+Deno.test(`#2162 a failed cron check does not hold a PR while the push passed`, () => {
+  merges([checked(`FAILURE`, NEWEST, [PUSH_CI, `SUCCESS`], [CRON, `FAILURE`])])
+})
+
+Deno.test(`#2162 a failed tag or manual check does not hold a PR while the push passed`, () => {
+  for (const context of [`ci/woodpecker/tag/ci`, `ci/woodpecker/manual/release`]) {
+    merges([checked(`FAILURE`, NEWEST, [PUSH_CI, `SUCCESS`], [context, `FAILURE`])])
+  }
+})
+
+Deno.test(`#2162 a failed push check holds though the cron check passed`, () => {
+  const main = [checked(`FAILURE`, NEWEST, [PUSH_CI, `FAILURE`], [CRON, `SUCCESS`])]
+  held({}, redAt(NEWEST), main)
+})
+
+Deno.test(`#2162 a failed push check holds beside a failed cron check`, () => {
+  const main = [checked(`FAILURE`, NEWEST, [PUSH_CI, `FAILURE`], [CRON, `FAILURE`])]
+  held({}, redAt(NEWEST), main)
+})
+
+Deno.test(`#2162 a pending push under a failed cron leaves a green older commit to decide`, () => {
+  merges([
+    checked(`FAILURE`, NEWEST, [PUSH_CI, `PENDING`], [CRON, `FAILURE`]),
+    passedPush,
+  ])
+})
+
+Deno.test(`#2162 a pending push under a failed cron leaves a red older commit to decide`, () => {
+  const newest = checked(`FAILURE`, NEWEST, [PUSH_CI, `PENDING`], [CRON, `FAILURE`])
+  held({}, redAt(OLDER), [newest, failedPush])
+})
+
+Deno.test(`#2162 a commit with only a failed cron check so far is passed over`, () => {
+  merges([checked(`FAILURE`, NEWEST, [CRON, `FAILURE`]), passedPush])
+})
+
+Deno.test(`#2162 a pending cron check does not make a passed push wait`, () => {
+  merges([checked(`PENDING`, NEWEST, [PUSH_CI, `SUCCESS`], [CRON, `PENDING`])])
+})
+
+Deno.test(`#2162 a stopped push under a newer commit is passed over beside a failed cron`, () => {
+  for (const state of [`ERROR`, `CANCELLED`]) {
+    merges([
+      checked(`PENDING`, NEWEST, [PUSH_CI, `PENDING`]),
+      checked(`FAILURE`, OLDER, [PUSH_CI, state], [CRON, `FAILURE`]),
+      checked(`SUCCESS`, OLDEST, [PUSH_CI, `SUCCESS`]),
+    ])
+  }
+})
+
+Deno.test(`#2162 a failed non-Woodpecker check holds though the push passed`, () => {
+  const main = [checked(`FAILURE`, NEWEST, [PUSH_CI, `SUCCESS`], [`build`, `FAILURE`])]
+  held({}, redAt(NEWEST), main)
+})
+
+Deno.test(`#2162 a repository with no check of pushed code is still held by a failed cron`, () => {
+  held({}, redAt(NEWEST), [checked(`FAILURE`, NEWEST, [CRON, `FAILURE`])])
+})
+
+Deno.test(`#2162 a failed push admits the PR that fixes it and holds the others`, () => {
+  const main = [checked(`FAILURE`, NEWEST, [PUSH_CI, `FAILURE`], [CRON, `FAILURE`])]
+  merges(main, candidate({ fixesRedMain: true }))
+  held({}, redAt(NEWEST), main)
 })
 
 Deno.test(`#1767 a failed push still admits its reviewed repair alone`, async () => {

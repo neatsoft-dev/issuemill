@@ -11,7 +11,14 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { canceledWip, type Pipeline, pipelineRef, type RedKind } from "./ci-flake.ts"
 import { gateOutdated, gatePassedHead, requiresMergeCommit } from "./gate-sweep.ts"
 import { failureCategory } from "./failure.ts"
-import { checkState, type GitHub, type MainCommit, type MergeView, RED } from "./github.ts"
+import {
+  checkState,
+  type GitHub,
+  type MainCommit,
+  type MergeView,
+  pushedCommits,
+  RED,
+} from "./github.ts"
 import {
   activeChecks,
   checksHold,
@@ -126,7 +133,9 @@ function checksOf(
   return checksHold(rollup, rule) === null ? Checks.Green : Checks.Pending
 }
 
-function mainOf(commits: readonly MainCommit[]): Main {
+/** What main is to merge on green's hold, which this must agree with. */
+function mainOf(all: readonly MainCommit[]): Main {
+  const commits = pushedCommits(all)
   const at = deciding(commits)
   if (at === null) return Main.Unread
   const { state } = commits[at]
