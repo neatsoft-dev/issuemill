@@ -1,4 +1,4 @@
-import { effect, untracked } from "@preact/signals"
+import { effect, signal, untracked } from "@preact/signals"
 import { isGuest } from "@domain/identity"
 import { ConnectionLostError, type GapReport } from "@spy4x/realtime"
 import { type CallPort, type RetryOptions, sendCommand, sendQuery } from "@spy4x/realtime/calls"
@@ -10,10 +10,18 @@ import {
   connectionDisplay as socketDisplay,
   connectRealtime,
   disconnectRealtime,
+  OFFLINE_QUIET_MS,
   socketCalls,
   socketFirstOpen,
   waitForFirstSync,
 } from "./realtime/index.ts"
+import {
+  clearSocketClosed,
+  recheckDataAge,
+  recordSocketClosed,
+  resetDataAgeLosses,
+  setDeviceOnline,
+} from "./state/data-age.ts"
 import {
   activeLayer,
   currentLayer as offlineLayer,
@@ -328,6 +336,7 @@ export function startModules(userId: number, reads: ChangeReads, options: StartO
   // engine read a hidden tab owes; while polling, the full check reads the engine.
   const wake = () => {
     if (document.visibilityState === `hidden`) return
+    recheckDataAge()
     if (!opened.polling) return void reads.engine?.shown().catch(() => {})
     opened.full = true
   }
@@ -353,7 +362,21 @@ export function startModules(userId: number, reads: ChangeReads, options: StartO
   if (switches.realtime) {
     // A change made before the server adopted the new socket reaches this page by no hint.
     const reconnected = () => void reads.engine?.refresh().catch(() => {})
-    connectRealtime(userId, reads.pull, (open) => poll(!open), reconnected)
+    let wasOpen = false
+    connectRealtime(
+      userId,
+      reads.pull,
+      (open) => {
+        if (open) {
+          wasOpen = true
+          clearSocketClosed()
+        } else if (wasOpen) {
+          recordSocketClosed()
+        }
+        poll(!open)
+      },
+      reconnected,
+    )
   }
   // The first run is the start-up pull.
   poll(true)
@@ -407,6 +430,9 @@ export function stopChanges(): void {
   session = null
   closing?.runner.stop()
   closing?.stopEvents()
+  clearOfflineTimer()
+  offlineSlow.value = false
+  resetDataAgeLosses()
   disconnectRealtime()
 }
 
@@ -429,15 +455,43 @@ export function advanceGroupCursor(groupId: string, sequence: number): void {
 /** Whether the browser has a network: what a page with no socket shows as its connection. */
 export const network = createOnlineStatus()
 
+const offlineSlow = signal(false)
+let offlineTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearOfflineTimer(): void {
+  if (offlineTimer !== null) {
+    clearTimeout(offlineTimer)
+    offlineTimer = null
+  }
+}
+
+effect(() => {
+  const online = network.online.value
+  untracked(() => {
+    setDeviceOnline(online)
+    if (online) {
+      clearOfflineTimer()
+      offlineSlow.value = false
+    } else if (offlineTimer === null && !offlineSlow.value) {
+      offlineTimer = setTimeout(() => {
+        offlineTimer = null
+        if (!network.online.value) offlineSlow.value = true
+      }, OFFLINE_QUIET_MS)
+    }
+  })
+})
+
 /**
- * What the connection indicator shows. A page with no socket shows the browser's network: its
- * calls go over HTTP, so it is online whenever the browser is.
+ * What the connection indicator shows. A device offline past {@link OFFLINE_QUIET_MS} shows
+ * "closed"; otherwise a page with a socket shows {@link socketDisplay}, and a page with no socket
+ * shows "open".
  */
 export function connectionDisplay(
   state: Pick<SessionState, "wsStatus" | "wsResume">,
 ): ReturnType<typeof socketDisplay> {
+  if (offlineSlow.value) return `closed`
   if (switches.realtime) return socketDisplay(state)
-  return network.online.value ? `open` : `closed`
+  return `open`
 }
 
 /**

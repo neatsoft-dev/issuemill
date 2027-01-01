@@ -2,13 +2,8 @@ import { signal } from "@preact/signals"
 import type { DigestList, DigestPage, DigestRow } from "@domain/engine"
 import { ReadRefused } from "@spy4x/realtime/read-cache"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
-import {
-  copyTime,
-  type EngineReadFailure,
-  failedRead,
-  readFailure,
-  refusedRead,
-} from "./engine-read.ts"
+import { createDataAge } from "./data-age.ts"
+import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
 import { READ_KEYS } from "./read-keys.ts"
 import { apiFetch } from "./api.ts"
 
@@ -54,7 +49,9 @@ export function createDigestsStore(
   dependencies: DigestsDependencies = digestsHttp,
   device: LocalReads = noLocalReads,
 ) {
-  const readAt = signal<string | null>(null)
+  const age = createDataAge()
+  const readAt = age.readAt
+  const refreshing = signal(false)
   const digests = signal<DigestRow[] | null>(null)
   const next = signal<string | null>(null)
   const error = signal<string | null>(null)
@@ -74,8 +71,12 @@ export function createDigestsStore(
   async function refresh(): Promise<void> {
     if (!isOpen()) return
     const read = ++reads
-    function show(list: DigestList | null, at: string | null) {
-      readAt.value = at
+    const startedAt = Date.now()
+    refreshing.value = true
+    function show(list: DigestList | null, savedAt: number | null) {
+      if (!list) age.reset()
+      else if (savedAt === null) age.fresh()
+      else age.copied(savedAt)
       if (list && (expanded || more.value === `loading`) && digests.value) {
         const newest = new Set(list.digests.map((row) => row.id))
         digests.value = [...list.digests, ...digests.value.filter((row) => !newest.has(row.id))]
@@ -94,18 +95,23 @@ export function createDigestsStore(
         },
         (copy) => {
           if (read !== reads || (copy && digests.value !== null)) return false
-          show(copy?.value ?? null, copy ? copyTime(copy) : null)
+          show(copy?.value ?? null, copy ? copy.savedAt : null)
           error.value = null
         },
       )
       if (read !== reads) return
-      show(answer.value, copyTime(answer))
+      if (answer.fresh) show(answer.value, null)
+      else if (digests.value === null) show(answer.value, answer.savedAt)
+      else age.failed(startedAt)
       error.value = null
     } catch (cause) {
       if (read !== reads) return
       const failure = failedRead(cause)
       if (failure.refused) clear()
+      else if (digests.value !== null) age.failed(startedAt)
       error.value = failure.error
+    } finally {
+      if (read === reads) refreshing.value = false
     }
   }
 
@@ -144,8 +150,9 @@ export function createDigestsStore(
   function clear(): void {
     reads++
     generation++
+    refreshing.value = false
     expanded = false
-    readAt.value = null
+    age.reset()
     digests.value = null
     next.value = null
     error.value = null
@@ -157,7 +164,19 @@ export function createDigestsStore(
     clear()
   }
 
-  return { digests, readAt, open, next, error, more, isOpen, refresh, loadMore, reset }
+  return {
+    digests,
+    readAt,
+    refreshing,
+    open,
+    next,
+    error,
+    more,
+    isOpen,
+    refresh,
+    loadMore,
+    reset,
+  }
 }
 
 /**
@@ -169,7 +188,9 @@ export function createDigestStore(
   dependencies: DigestsDependencies = digestsHttp,
   device: LocalReads = noLocalReads,
 ) {
-  const readAt = signal<string | null>(null)
+  const age = createDataAge()
+  const readAt = age.readAt
+  const refreshing = signal(false)
   const digest = signal<DigestPage | null>(null)
   const error = signal<string | null>(null)
   const missing = signal<string | null>(null)
@@ -180,6 +201,8 @@ export function createDigestStore(
     const id = openId
     if (id === null) return
     const read = ++reads
+    const startedAt = Date.now()
+    refreshing.value = true
     try {
       const answer = await device.through(
         READ_KEYS.engineDigest(id),
@@ -190,14 +213,20 @@ export function createDigestStore(
         (copy) => {
           if (read !== reads || (copy && digest.value !== null)) return false
           digest.value = copy?.value ?? null
-          readAt.value = copy ? copyTime(copy) : null
+          if (copy) age.copied(copy.savedAt)
+          else age.reset()
           missing.value = null
           error.value = null
         },
       )
       if (read !== reads) return
-      digest.value = answer.value
-      readAt.value = copyTime(answer)
+      if (answer.fresh) {
+        digest.value = answer.value
+        age.fresh()
+      } else if (digest.value === null) {
+        digest.value = answer.value
+        age.copied(answer.savedAt)
+      } else age.failed(startedAt)
       error.value = null
       missing.value = null
     } catch (cause) {
@@ -205,8 +234,8 @@ export function createDigestStore(
       const failure = failedRead(cause)
       if (failure.refused) {
         digest.value = null
-        readAt.value = null
-      }
+        age.reset()
+      } else if (digest.value !== null) age.failed(startedAt)
       if (cause instanceof ReadRefused && cause.status === 404 && cause.code === `not_found`) {
         error.value = null
         missing.value = id
@@ -214,6 +243,8 @@ export function createDigestStore(
         missing.value = null
         error.value = failure.error
       }
+    } finally {
+      if (read === reads) refreshing.value = false
     }
   }
 
@@ -226,14 +257,25 @@ export function createDigestStore(
 
   function reset(): void {
     reads++
-    readAt.value = null
+    refreshing.value = false
+    age.reset()
     openId = null
     digest.value = null
     error.value = null
     missing.value = null
   }
 
-  return { digest, readAt, error, missing, open, isOpen: () => openId !== null, refresh, reset }
+  return {
+    digest,
+    readAt,
+    refreshing,
+    error,
+    missing,
+    open,
+    isOpen: () => openId !== null,
+    refresh,
+    reset,
+  }
 }
 
 /** The app's one digest list store and one digest page store. */

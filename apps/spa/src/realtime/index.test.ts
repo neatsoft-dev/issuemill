@@ -1,5 +1,6 @@
 import { expect } from "@std/expect"
 import { afterEach, beforeEach, describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
 import { ReadRefused } from "@spy4x/realtime/read-cache"
 import { configureModules, startModules, stopChanges } from "../modules.ts"
 import { onlineTags } from "../state/tags.ts"
@@ -24,6 +25,8 @@ import {
   connectionDisplay,
   connectRealtime,
   disconnectRealtime,
+  OFFLINE_QUIET_MS,
+  RECONNECT_QUIET_MS,
   sessionGate,
   UPDATE_CHECK_GAP_MS,
   updateCheck,
@@ -535,6 +538,53 @@ describe("connectRealtime", () => {
       expect(updates).toBe(1)
     } finally {
       disconnectRealtime({ forget: true })
+      storage.restore()
+    }
+  })
+
+  it("stays open for 9 s when an open socket drops, becomes reconnecting at 10 s, and returns open immediately when reopened", async () => {
+    const storage = installLocalStorage()
+    const time = new FakeTime()
+    try {
+      expect(RECONNECT_QUIET_MS).toBe(10_000)
+      expect(OFFLINE_QUIET_MS).toBe(2_000)
+      FakeWebSocket.opened = []
+      globals.location = { protocol: "https:", host: "app.example.test" }
+      globals.WebSocket = FakeWebSocket
+      visiblePage()
+
+      connectRealtime(7, () => {})
+      const socket = FakeWebSocket.opened[0]
+      socket.accept()
+      await time.runMicrotasks()
+      const sync = socket.sent.find((frame) => frame.kind === "client.sync")
+      socket.receive({ kind: "server.ack", ackId: sync?.id })
+      await time.runMicrotasks()
+      expect(connectionDisplay(sessionState.value)).toBe("open")
+
+      socket.drop()
+      await time.runMicrotasks()
+      expect(connectionDisplay(sessionState.value)).toBe("open")
+
+      await time.tickAsync(9_000)
+      expect(connectionDisplay(sessionState.value)).toBe("open")
+
+      await time.tickAsync(1_000)
+      expect(connectionDisplay(sessionState.value)).toBe("reconnecting")
+
+      // A reopened socket clears the reconnecting display immediately.
+      const nextSocket = FakeWebSocket.opened[FakeWebSocket.opened.length - 1]
+      if (nextSocket && nextSocket !== socket) {
+        nextSocket.accept()
+        await time.runMicrotasks()
+        const nextSync = nextSocket.sent.find((frame) => frame.kind === "client.sync")
+        nextSocket.receive({ kind: "server.ack", ackId: nextSync?.id })
+        await time.runMicrotasks()
+        expect(connectionDisplay(sessionState.value)).toBe("open")
+      }
+    } finally {
+      disconnectRealtime({ forget: true })
+      time.restore()
       storage.restore()
     }
   })

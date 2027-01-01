@@ -308,4 +308,54 @@ describe(`digest page store`, () => {
     await settled()
     expect(one.digest.value).toBeNull()
   })
+
+  it(`keeps the fresher digest list and page when a failed read returns an older saved copy`, async () => {
+    const freshList = { digests: [row(2)], next: null }
+    const staleList = { digests: [row(1)], next: null }
+    const stalePage = { ...PAGE, text: `old` }
+    let listCalls = 0
+    let pageCalls = 0
+    let resolveList!: () => void
+    let resolvePage!: () => void
+    const device = {
+      through: async <T>(_key: string, fn: () => Promise<T>) => {
+        const isList = _key === READ_KEYS.engineDigests
+        if (isList) {
+          listCalls++
+          if (listCalls === 1) return { value: await fn(), fresh: true, savedAt: 100 }
+          await new Promise<void>((r) => resolveList = r)
+          return { value: staleList as T, fresh: false, savedAt: 1 }
+        }
+        pageCalls++
+        if (pageCalls === 1) return { value: await fn(), fresh: true, savedAt: 100 }
+        await new Promise<void>((r) => resolvePage = r)
+        return { value: stalePage as T, fresh: false, savedAt: 1 }
+      },
+      clear: () => Promise.resolve(),
+    } as unknown as Parameters<typeof createDigestsStore>[1]
+    const deps = {
+      list: () => Promise.resolve({ ok: true as const, list: freshList }),
+      read: () => Promise.resolve({ ok: true as const, digest: PAGE as DigestPage }),
+    }
+    const list = createDigestsStore(deps, device)
+    const one = createDigestStore(deps, device)
+    await list.open()
+    await one.open(id(1))
+    expect(list.digests.value).toEqual([row(2)])
+    expect(one.digest.value).toEqual(PAGE)
+
+    const p1 = list.refresh()
+    const p2 = one.refresh()
+    expect(list.refreshing.value).toBe(true)
+    expect(one.refreshing.value).toBe(true)
+    resolveList()
+    resolvePage()
+    await Promise.all([p1, p2])
+    expect(list.refreshing.value).toBe(false)
+    expect(one.refreshing.value).toBe(false)
+    expect(list.digests.value).toEqual([row(2)])
+    expect(one.digest.value).toEqual(PAGE)
+    expect(list.readAt.value).toBeNull()
+    expect(one.readAt.value).toBeNull()
+  })
 })
