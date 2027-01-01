@@ -187,25 +187,75 @@ export const PR_PASSES: {
   },
 ]
 
-/** A commit status call's path: `repos/<repo>/commits/<sha>/status`. */
-const STATUS_PATH = /^repos\/(.+)\/commits\/([^/]+)\/status$/
+/** Reads `-f key=value` pairs from a `gh api graphql` argument list. */
+function graphqlVars(args: string[]): Record<string, string> {
+  const vars: Record<string, string> = {}
+  for (let i = 2; i < args.length - 1; i++) {
+    if (args[i] !== `-f`) continue
+    const eq = args[i + 1].indexOf(`=`)
+    if (eq > 0) vars[args[i + 1].slice(0, eq)] = args[i + 1].slice(eq + 1)
+    i++
+  }
+  return vars
+}
+
+/** Converts a legacy REST combined status answer into the GraphQL `statusCheckRollup` shape. */
+function asRollup(answer: Record<string, unknown>): Record<string, unknown> {
+  if (
+    `data` in answer || typeof answer.total_count !== `number` || typeof answer.state !== `string`
+  ) {
+    return answer
+  }
+  if (answer.total_count === 0) {
+    return { data: { repository: { object: { statusCheckRollup: null } } } }
+  }
+  const statuses = Array.isArray(answer.statuses) ? answer.statuses : []
+  return {
+    data: {
+      repository: {
+        object: {
+          statusCheckRollup: {
+            state: answer.state.toUpperCase(),
+            contexts: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: statuses.map((s) => ({
+                __typename: `StatusContext`,
+                ...(s as Record<string, unknown>),
+              })),
+            },
+          },
+        },
+      },
+    },
+  }
+}
 
 /**
  * A fake `gh` over `answers`: `gh pr view <number> --repo <repo>` answers `<repo>#<number>` and
- * `gh api repos/<repo>/commits/<sha>/status` answers `<repo>@<sha>`. Records each call's key in
- * `calls`.
+ * `gh api graphql` for `statusCheckRollup` answers `<owner>/<name>@<oid>` (or
+ * `<owner>/<name>@<oid>#<after>` for later pages). Legacy REST status objects are adapted to the
+ * GraphQL shape. Records each call's key in `calls`.
  */
 export function fixtureGh(answers: Record<string, GhAnswer>, calls: string[] = []) {
   return (args: string[], _signal: AbortSignal) => {
-    const status = args[0] === `api` ? STATUS_PATH.exec(args[1]) : null
-    const key = status ? `${status[1]}@${status[2]}` : `${args[4]}#${args[2]}`
+    let key: string
+    const isGraphql = args[0] === `api` && args[1] === `graphql`
+    if (isGraphql) {
+      const vars = graphqlVars(args)
+      const base = `${vars.owner}/${vars.name}@${vars.oid}`
+      key = vars.after ? `${base}#${vars.after}` : base
+    } else {
+      key = `${args[4]}#${args[2]}`
+    }
     calls.push(key)
     const answer = answers[key]
     if (answer === THROW) return Promise.reject(new Error(`gh: not found`))
     if (answer === undefined || answer === FAIL) {
       return Promise.resolve({ success: false, stdout: `` })
     }
-    const stdout = typeof answer === `string` ? answer : JSON.stringify(answer)
+    const stdout = typeof answer === `string`
+      ? answer
+      : JSON.stringify(isGraphql ? asRollup(answer) : answer)
     return Promise.resolve({ success: true, stdout })
   }
 }
