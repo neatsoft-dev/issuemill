@@ -110,8 +110,9 @@ export async function recordBatches(
       if (used) continue
       const view = await github.bumpView(source)
       if (view.mergeCommit?.oid !== landed) continue
-      // A train carries other PRs' changes: with the real source unlisted, it must wait instead.
-      if (merges.length > 0 && requiresMergeCommit(view.title, view.headRefName)) continue
+      // A train carries other PRs' changes, even on main's first-parent line: skip it so the real
+      // source is used or the repository waits instead.
+      if (requiresMergeCommit(view.title, view.headRefName)) continue
       const now = ports.now()
       const inserted = await changed(
         await sql`INSERT INTO queue_releases

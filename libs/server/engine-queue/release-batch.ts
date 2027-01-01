@@ -76,8 +76,8 @@ export function parseHistory(out: string): HistoryCommit[] {
 /**
  * Answers, for a commit of `history` (the tip first, every child before its parents), the merges
  * that brought it towards the tip's first-parent line, innermost first; none for a commit on that
- * line. A merge brought the commit when the merge holds it and its first parent does not. A merge
- * that only holds it through that line did not bring it.
+ * line. A merge brought the commit when the merge holds it and its first parent does not. Off that
+ * line, a merge that only holds it through that line did not bring it.
  */
 export function broughtBy(history: readonly HistoryCommit[]): (sha: string) => string[] {
   const byId = new Map(history.map((commit) => [commit.sha, commit]))
@@ -89,9 +89,12 @@ export function broughtBy(history: readonly HistoryCommit[]): (sha: string) => s
     const holds = new Set([sha])
     const merges: string[] = []
     for (const { sha: id, parents } of oldestFirst) {
-      if (!parents.some((parent) => holds.has(parent))) continue
+      const from = line.has(id)
+        ? parents.some((parent) => holds.has(parent))
+        : parents.some((parent) => holds.has(parent) && !line.has(parent))
+      if (!from) continue
       if (parents.length > 1 && !holds.has(parents[0])) merges.push(id)
-      if (!line.has(id)) holds.add(id)
+      holds.add(id)
     }
     return merges
   }
