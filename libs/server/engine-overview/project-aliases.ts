@@ -74,14 +74,14 @@ export function buildProjectAliases(
     byRepoId.set(row.repoId, group)
   }
 
-  // A rejected short name must not block a unique project registration.
-  const lowerConflicts = new Set<string>()
-  for (const [lower, ids] of repoIdsByLower) {
-    if (ids.size > 1) lowerConflicts.add(lower)
-  }
   for (const row of rows) {
     const short = shortOf(row.repoName)
     if (short !== ``) indexRepoId(short, row.repoId)
+  }
+
+  const lowerConflicts = new Set<string>()
+  for (const [lower, ids] of repoIdsByLower) {
+    if (ids.size > 1) lowerConflicts.add(lower)
   }
 
   const ownerByName = new Map<string, string>()
@@ -89,6 +89,7 @@ export function buildProjectAliases(
   const displayByOwner = new Map<string, string>()
   const repoByOwner = new Map<string, string>()
   const aliasesByOwner = new Map<string, string[]>()
+  const extraKnown = new Set<string>()
 
   const setOwner = (alias: string, owner: string) => {
     ownerByName.set(alias, owner)
@@ -137,13 +138,15 @@ export function buildProjectAliases(
         if (short !== owner.project) aliases.add(short)
         displayByOwner.set(owner.project, short)
         repoByOwner.set(owner.project, owner.repoName!)
+      } else {
+        extraKnown.add(short)
       }
     }
 
     if (aliases.size > 0) aliasesByOwner.set(owner.project, [...aliases])
   }
 
-  const aliasKeys = [...ownerByName.keys()]
+  const aliasKeys = [...new Set([...ownerByName.keys(), ...extraKnown])]
 
   return {
     ownerOf: (name) => ownerByName.get(name) ?? ownerByLower.get(name.toLowerCase()) ?? name,

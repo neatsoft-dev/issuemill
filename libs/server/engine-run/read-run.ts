@@ -160,7 +160,8 @@ export async function readEngineRun(
 ): Promise<EngineRunPage | null> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
-    const sees = scope && await readRunTextScope(db, scope, viewerId)
+    const aliases = await readProjectAliases(db)
+    const sees = scope && await readRunTextScope(db, scope, viewerId, aliases.ownerOf)
     if (sees !== null) {
       const [run] = await db<RunTextOwner[]>`
         SELECT r.id, r.name, r.issue, r.cwd, r.account FROM ${allRuns(db)} WHERE r.id = ${id}`
@@ -168,7 +169,6 @@ export async function readEngineRun(
     }
     const page = await readMirrorRun(db, id, now) ?? await readNewRun(db, id, now, scope)
     if (page === null) return null
-    const aliases = await readProjectAliases(db)
     const full = { ...page, ...await readAround(db, page, sees, aliases) }
     if (scope === null) return full
     return scopedRun(

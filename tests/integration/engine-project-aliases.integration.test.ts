@@ -3,6 +3,7 @@ import { expect } from "@std/expect"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { PROJECT_LIVE_SET_EVENT, RunMode } from "@domain/engine"
 import { answerRow, undoAnswer } from "@server/engine-asks/+lib.ts"
+import { GroupRole } from "@domain/groups"
 import { UserRole } from "@domain/identity"
 import { QueueStatus } from "@server/engine-queue/+lib.ts"
 import { insertRun, RunStatus } from "@server/engine-runs/+lib.ts"
@@ -10,11 +11,14 @@ import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { readProjectAliases } from "@server/engine-overview/project-aliases.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { readQueue } from "@server/engine-overview/queue.ts"
 import {
   readAdminOverview,
   readEngineProject,
   scopedPage,
 } from "@server/engine-overview/read-overview.ts"
+import { tokenReader } from "@server/engine-overview/tools.ts"
+import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { readProjectGroups } from "@server/engine-settings/+lib.ts"
 import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
@@ -307,5 +311,97 @@ Deno.test(`undoAnswer authorizes an engine_asks answer under a shadow alias by i
 
     expect(await undoAnswer(app, answerId, actor, scopeBAdmin)).toBe(`not_found`)
     expect(await undoAnswer(app, answerId, actor, scopeA)).toBe(`undone`)
+  })
+})
+
+Deno.test(`old-engine run under a shadow alias is hidden from other-group admins and readable by its owner`, async () => {
+  await withSchema(async (sql, app) => {
+    const groupA = await engineGroup(sql)
+    await accountInGroup(sql, `acct-a`, groupA)
+    await onAccount(sql, `ringmaster`, `acct-a`)
+    const groupB = await otherGroup(sql)
+
+    await sql`INSERT INTO queue_projects (project, shadow, repo_id, repo_name, updated_at) VALUES
+      ('ringmaster', FALSE, 1449783249, 'acme/issuemill', ${NOW}),
+      ('ringmaster-next', TRUE, 1449783249, 'acme/issuemill', ${NOW})`
+
+    const runOld = uuidV7()
+    const started = new Date(`2026-12-29T10:00:00Z`)
+    const ended = new Date(`2026-12-29T10:15:00Z`)
+    await sql`INSERT INTO engine_runs (
+      id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns, allow,
+      project, issue, started_at, ended_at, status, cost_micros
+    ) VALUES (
+      ${runOld}, 'old-run', ${RunMode.Lead}, 'sonnet', 'medium', '/home/u/sync/code/ringmaster-next',
+      600, 1000000, 10, '[]'::jsonb,
+      'ringmaster-next', 'acme/ringmaster-next#1', ${started}, ${ended}, 'done', 1000000
+    )`
+    await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail) VALUES
+      (1, ${runOld}, ${started}, 'note', 'confidential group A detail')`
+
+    const [{ id: adminB }] = await sql<{ id: number }[]>`
+      WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+      INSERT INTO users (id, first_name, last_name, role)
+      SELECT id, 'Admin', 'B', ${UserRole.ADMIN} FROM auth_user RETURNING id`
+    const [{ id: opA }] = await sql<{ id: number }[]>`
+      WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+      INSERT INTO users (id, first_name, last_name, role)
+      SELECT id, 'Operator', 'A', ${UserRole.OPERATOR} FROM auth_user RETURNING id`
+    await sql`INSERT INTO group_members (group_id, user_id, role) VALUES
+      (${groupB}, ${adminB}, ${GroupRole.ADMIN}), (${groupA}, ${opA}, ${GroupRole.EDITOR})`
+
+    const readerB = await tokenReader(app, { userId: adminB, groupId: null }, UserRole.ADMIN)
+    const readerA = await tokenReader(app, { userId: opA, groupId: null }, UserRole.OPERATOR)
+    const scopeBAdmin = { groups: new Set([groupB]), unassigned: true }
+    const scopeA = { groups: new Set([groupA]), unassigned: false }
+
+    expect(await readerB.listRuns({ limit: 20 })).toEqual([])
+    expect(await readerB.getRun(runOld)).toBeNull()
+    expect(await readEngineRun(app, runOld, NOW, scopeBAdmin)).toBeNull()
+
+    expect((await readerA.listRuns({ limit: 20 })).map((r) => r.id)).toEqual([runOld])
+    expect((await readerA.getRun(runOld))?.events.map((e) => e.detail)).toContain(
+      `confidential group A detail`,
+    )
+    expect((await readEngineRun(app, runOld, NOW, scopeA))?.events.map((e) => e.detail)).toContain(
+      `confidential group A detail`,
+    )
+  })
+})
+
+Deno.test(`readQueue and readProjectList exclude engine_queue rows whose repo resolves to a live owner`, async () => {
+  await withSchema(async (sql, app) => {
+    const groupA = await engineGroup(sql)
+    await accountInGroup(sql, `acct-a`, groupA)
+    await onAccount(sql, `ringmaster`, `acct-a`)
+
+    await sql`INSERT INTO queue_projects (project, shadow, repo_id, repo_name, updated_at) VALUES
+      ('ringmaster', FALSE, 1449783249, 'acme/issuemill', ${NOW}),
+      ('ringmaster-next', TRUE, 1449783249, 'acme/issuemill', ${NOW})`
+
+    await sql`INSERT INTO queue_items (
+      id, project, issue, title, status, source, rank, planned_at, updated_at
+    ) VALUES (
+      ${uuidV7()}, 'ringmaster', 'acme/issuemill#42', 'Live item', ${QueueStatus.Queued}, 'p1', 1,
+      ${NOW}, ${NOW}
+    )`
+
+    await sql`INSERT INTO engine_queue (
+      issue, title, source, rank, status, planned_at, updated_at
+    ) VALUES (
+      'acme/issuemill#42', 'Stale duplicate', 'p1', 1, 'queued', ${NOW}, ${NOW}
+    ), (
+      'acme/ringmaster-next#43', 'Stale shadow item', 'p1', 2, 'queued', ${NOW}, ${NOW}
+    )`
+
+    const aliases = await readProjectAliases(app)
+    const queue = await readQueue(app, null, 50, undefined, aliases)
+    expect(queue.counts.queued).toBe(1)
+    expect(queue.open).toHaveLength(1)
+    expect(queue.open[0].issue).toBe(`acme/issuemill#42`)
+
+    const list = await readProjectList(app, NOW)
+    const rm = list.projects.find((p) => p.name === `ringmaster`)!
+    expect(rm.queued).toBe(1)
   })
 })

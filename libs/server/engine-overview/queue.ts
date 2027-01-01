@@ -1,6 +1,6 @@
 import type postgres from "postgres"
 import { type EngineQueue, projectOf, type QueueBlocker } from "@domain/engine"
-import { QueueStatus } from "@server/engine-queue/+lib.ts"
+import { liveProjects, QueueStatus } from "@server/engine-queue/+lib.ts"
 import { stringList } from "./json.ts"
 import { EMPTY_PROJECT_ALIASES, type ProjectAliases } from "./project-aliases.ts"
 
@@ -32,13 +32,13 @@ const REPO_OF_ISSUE = String.raw`^[\w.-]+/([\w.-]+)#\d+$`
 export function queueRows(sql: postgres.Sql): postgres.PendingQuery<postgres.Row[]> {
   return sql`(
     SELECT q.issue, q.title, q.status, q.source, q.reason, NULL::text AS skip_reason, q.attempts,
-      q.waits_on, q.rank, r.result -> 'prs' AS prs
+      q.waits_on, q.rank, r.result -> 'prs' AS prs, FALSE AS own
     FROM engine_queue q LEFT JOIN engine_runs r ON r.id = q.run_id
     WHERE NOT EXISTS (SELECT 1 FROM queue_projects p
       WHERE NOT p.shadow AND p.project = substring(q.issue FROM ${REPO_OF_ISSUE}))
     UNION ALL
     SELECT i.issue, i.title, ${sql.json(STATUS_NAMES)} ->> i.status::text, i.source, i.reason,
-      i.skip_reason, i.attempts, to_jsonb(i.waits_on), i.rank, r.result -> 'prs'
+      i.skip_reason, i.attempts, to_jsonb(i.waits_on), i.rank, r.result -> 'prs', TRUE AS own
     FROM queue_items i JOIN queue_projects p ON p.project = i.project AND NOT p.shadow
       LEFT JOIN runs r ON r.id = i.run_id) q`
 }
@@ -58,14 +58,16 @@ export async function readQueue(
   sees?: (project: string) => boolean,
   aliases: ProjectAliases = EMPTY_PROJECT_ALIASES,
 ): Promise<EngineQueue> {
+  const live = await liveProjects(sql)
   const target = project === null ? null : aliases.ownerOf(project)
-  const mine = (issue: string) => {
+  const mine = (issue: string, own: boolean) => {
     const of = aliases.ownerOf(projectOf(issue, ``, ``))
-    return (target === null || of === target) && (sees === undefined || sees(of))
+    return (own || !live.has(of)) && (target === null || of === target) &&
+      (sees === undefined || sees(of))
   }
-  const counts = (await sql<{ issue: string; status: string }[]>`
-    SELECT issue, status FROM ${queueRows(sql)} ORDER BY status, issue`)
-    .filter((row) => mine(row.issue))
+  const counts = (await sql<{ issue: string; status: string; own: boolean }[]>`
+    SELECT issue, status, own FROM ${queueRows(sql)} ORDER BY status, issue`)
+    .filter((row) => mine(row.issue, row.own))
     .reduce<Map<string, number>>(
       (sums, row) => sums.set(row.status, (sums.get(row.status) ?? 0) + 1),
       new Map(),
@@ -81,16 +83,16 @@ export async function readQueue(
       attempts: number
       waitsOn: unknown
       prs: unknown
+      own: boolean
     }[]
   >`
     SELECT q.issue, q.title, q.status, q.source, q.reason, q.skip_reason AS "skipReason", q.attempts,
-      q.waits_on AS "waitsOn", q.prs
+      q.waits_on AS "waitsOn", q.prs, q.own
     FROM ${queueRows(sql)}
     WHERE q.status IN ('blocked', 'waiting', 'claimed', 'queued')
     ORDER BY CASE q.status WHEN 'blocked' THEN 0 WHEN 'waiting' THEN 1 WHEN 'claimed' THEN 2
-      ELSE 3 END, q.rank, q.issue
-    LIMIT ${project === null && sees === undefined ? shown : null}`
-  const listed = open.filter((row) => mine(row.issue)).slice(0, shown ?? undefined)
+      ELSE 3 END, q.rank, q.issue`
+  const listed = open.filter((row) => mine(row.issue, row.own)).slice(0, shown ?? undefined)
   const blockers = await readBlockers(sql, listed.map((row) => row.issue), aliases)
   return {
     counts: Object.fromEntries(counts),

@@ -83,11 +83,15 @@ export async function readProjectList(
     const aliases = await readProjectAliases(db)
     const names = await readProjectNames(db, aliases)
     const running = await readRunningByProject(db, aliases)
+    const live = await liveProjects(db)
     const queued = new Map<string, number>()
     for (
-      const item of await db<{ issue: string }[]>`
-        SELECT issue FROM ${queueRows(db)} WHERE status = 'queued'`
-    ) tally(queued, aliases.ownerOf(projectOf(item.issue, ``, ``)))
+      const item of await db<{ issue: string; own: boolean }[]>`
+        SELECT issue, own FROM ${queueRows(db)} WHERE status = 'queued'`
+    ) {
+      const owner = aliases.ownerOf(projectOf(item.issue, ``, ``))
+      if (item.own || !live.has(owner)) tally(queued, owner)
+    }
     const limits = new Map(
       (await db<{ project: string; maxLeads: number }[]>`
         SELECT project, max_leads AS "maxLeads" FROM v_lead_limits`)
@@ -102,7 +106,6 @@ export async function readProjectList(
       aliases.knownNames(names),
       aliases.ownerOf,
     )
-    const live = await liveProjects(db)
     const owners = await readProjectGroups(db)
     const seen = names.filter((name) => inScope(scope, owners.get(name)?.group.id ?? null))
     const projects = seen.map((name) => {

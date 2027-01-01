@@ -172,7 +172,12 @@ function engineReader(
   return {
     listRuns: async (filter) => {
       const { aliases, from } = await viewer()
-      const runs = await listRuns(sql, filter, await readRunScope(sql, scope), aliases.ownerOf)
+      const runs = await listRuns(
+        sql,
+        filter,
+        await readRunScope(sql, scope, aliases.ownerOf),
+        aliases.ownerOf,
+      )
       return runs.map((run) => cutRunRow(run, from(run.project)))
     },
     getRun: async (id) => {
@@ -180,7 +185,7 @@ function engineReader(
       const run = await getRun(
         sql,
         id,
-        await readRunTextScope(sql, scope, viewerId),
+        await readRunTextScope(sql, scope, viewerId, aliases.ownerOf),
         aliases.ownerOf,
       )
       return run && cutRunDetail(run, from(run.project))

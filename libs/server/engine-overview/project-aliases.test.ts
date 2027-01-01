@@ -109,7 +109,7 @@ describe(`buildProjectAliases`, () => {
       { project: `free`, shadow: true, repoId: null, repoName: null },
     ])
     expect(aliases.ownerOf(`taken`)).toBe(`taken`)
-    expect(aliases.ownerOf(`Taken`)).toBe(`taken`)
+    expect(aliases.ownerOf(`Taken`)).toBe(`Taken`)
     expect(aliases.displayNameOf(`old`)).toBe(`old`)
     expect(aliases.repoOf(`old`)).toBeNull()
     expect(aliases.aliasesOf(`old`)).toEqual([])

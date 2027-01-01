@@ -43,7 +43,7 @@ const READS = {
   "slow steps": /t\.duration_ms >= COALESCE/,
   outcomes: /SELECT status, COUNT\(\*\)::int4 AS runs/,
   "newest runs": /r\.cost_micros AS "costMicros", r\.title FROM/,
-  queue: /SELECT issue, status FROM/,
+  queue: /SELECT issue, status, own FROM/,
   /** Now's only; the red mains only while a group stands still. */
   standstills: /FROM engine_standstills/,
   "red mains": /FROM tick_red_mains/,
