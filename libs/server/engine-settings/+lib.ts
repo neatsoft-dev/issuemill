@@ -37,6 +37,13 @@ export {
   type SetAccountPauseOutcome,
 } from "./account-pause.ts"
 export {
+  readAccountGroupPause,
+  readGroupPauses,
+  readProjectGroupPause,
+  setGroupPause,
+  type SetGroupPauseOutcome,
+} from "./group-pause.ts"
+export {
   readAccountProvider,
   readOfferedAccounts,
   saveOfferedAccounts,

@@ -10,6 +10,7 @@ import {
   setAccountPause,
   setCeiling,
   setGroupLimit,
+  setGroupPause,
   setLeadLimit,
   setLoadLimits,
   setPause,
@@ -47,6 +48,8 @@ export const engineDependencies: EngineHandlerDependencies = {
   setCeiling: (value, expected, actor) => setCeiling(sql, value, expected, actor),
   setGroupLimit: (group, value, expected, actor, scope, at) =>
     setGroupLimit(sql, group, value, expected, actor, scope, at),
+  setGroupPause: (group, value, expected, actor, until, at, scope) =>
+    setGroupPause(sql, group, value, expected, actor, until, at, scope),
   setLeadLimit: (name, value, expected, actor) => setLeadLimit(sql, name, value, expected, actor),
   setLoadLimits: (value, expected, actor) => setLoadLimits(sql, value, expected, actor),
   setPause: (value, expected, actor, until, at) => setPause(sql, value, expected, actor, until, at),

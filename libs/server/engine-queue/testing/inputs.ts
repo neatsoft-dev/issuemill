@@ -35,6 +35,7 @@ export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   stops: new Map(),
   repoGroups: new Map(),
   accountHolds: new Map(),
+  groupPauses: new Map(),
   groupHolds: new Map(),
   endedRuns: new Map(),
   loadLimits: { pressure: 40 },

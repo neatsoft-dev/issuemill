@@ -851,7 +851,7 @@ export interface RoomState {
   items: readonly QueueItem[]
   inputs: Pick<
     Inputs,
-    `ceiling` | `limits` | `running` | `stops` | `accountHolds` | `groupHolds`
+    `ceiling` | `limits` | `running` | `stops` | `groupPauses` | `accountHolds` | `groupHolds`
   >
   /** The lead runs this pass starts already. */
   started: readonly Slot[]

@@ -8,6 +8,7 @@
 import type postgres from "postgres"
 import {
   DEFAULT_ACCOUNT,
+  groupPauseStop,
   type LoadLimits,
   noAccount,
   Provider,
@@ -15,8 +16,13 @@ import {
   runPlacement,
 } from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { readGroupPauses } from "@server/engine-settings/group-pause.ts"
 import { type GroupPool, readGroupPools } from "@server/engine-settings/project-pool.ts"
-import { readDeletedGroupStops, readGroupHolds } from "@server/engine-settings/groups.ts"
+import {
+  readDeletedGroupStops,
+  readGroupHolds,
+  readProjectGroups,
+} from "@server/engine-settings/groups.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
 import { ENDED_RUNS, type EndedRun } from "./holds.ts"
 import {
@@ -224,6 +230,18 @@ export async function readStartInputs(
     const reason = pools.get(group)?.reason
     if (reason) accountHolds.set(project, reason)
   }
+  const activeGroupPauses = await readGroupPauses(tx, now)
+  const projectOwners = activeGroupPauses.size === 0 ? new Map() : await readProjectGroups(tx)
+  const groupPauses = new Map<string, string>()
+  for (const [project, { group }] of projectOwners) {
+    const pause = activeGroupPauses.get(group.id)
+    if (pause) {
+      groupPauses.set(
+        project,
+        groupPauseStop(group.name, pause.reason, pause.until?.toISOString() ?? null),
+      )
+    }
+  }
   const stops = new Map(projects.filter((p) => !groups.has(p)).map((p) => [p, noAccount(p)]))
   for (const [project, reason] of await readDeletedGroupStops(tx)) stops.set(project, reason)
   // An explicit stop takes precedence over a missing account or deleted group.
@@ -236,6 +254,7 @@ export async function readStartInputs(
     limits: new Map((await readOwnLimits(tx, live)).map((row) => [row.project, row.max_leads])),
     stops,
     accountHolds,
+    groupPauses,
     groupHolds: await readGroupHolds(tx, now),
   }
   return { inputs, pools, groups }

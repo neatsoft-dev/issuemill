@@ -48,6 +48,7 @@ import {
   EngineChatRetryCommand,
   EngineChatSendCommand,
   EngineGroupLimitCommand,
+  EngineGroupPauseSetCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
@@ -236,6 +237,7 @@ import {
   createEngineChatRetryHandler,
   createEngineChatSendHandler,
   createEngineGroupLimitHandler,
+  createEngineGroupPauseSetHandler,
   createEngineLoadLimitsSetHandler,
   createEnginePauseSetHandler,
   createEnginePrioritiesSetHandler,
@@ -380,6 +382,10 @@ commandBus.register(
   createEngineProjectLeadLimitHandler(engineDependencies),
 )
 commandBus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(engineDependencies))
+commandBus.register(
+  EngineGroupPauseSetCommand,
+  createEngineGroupPauseSetHandler(engineDependencies),
+)
 commandBus.register(EnginePauseSetCommand, createEnginePauseSetHandler(engineDependencies))
 commandBus.register(
   EngineAccountPauseSetCommand,

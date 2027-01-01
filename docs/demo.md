@@ -256,6 +256,9 @@ updates the demo in the same PR:
 - **Account pauses** (`engine_account_pauses`, [engine-pause.md](engine-pause.md#pause-one-account))
   are wiped like the rest and seeded with nothing: only `engine:settings set account-pause` on the
   host fills it.
+- **Group pauses** (`engine_group_pauses`, [engine-pause.md](engine-pause.md#pause-a-group)) are
+  wiped like the rest and seeded with nothing: a demo server runs no engine for a group pause to
+  hold.
 - **Account groups** (`account_groups` and `project_accounts.group_id`,
   [engine-projects.md](engine-projects.md#groups)) are wiped like the rest and seeded with nothing:
   with no Claude sign-in and no project, there is no account to put in a group. A seeded group

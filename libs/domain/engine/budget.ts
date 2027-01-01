@@ -39,6 +39,11 @@ export interface GroupLimit {
   limitUsd: number
   /** What the runs of the group's projects that started today cost, in micros. */
   todayMicros: number
+  /**
+   * The owner's pause on the group now, with its end, ISO 8601 (`null`: until resumed); `null`
+   * when not paused, absent from an older server.
+   */
+  pause?: { reason: string; until: string | null } | null
 }
 
 /** What a group limit set answers: the limit now, the one before, and the group's spend today. */

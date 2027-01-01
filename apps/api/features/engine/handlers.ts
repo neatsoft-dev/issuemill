@@ -13,6 +13,7 @@ import {
   ChatSendBody,
   EngineError,
   GroupLimitBody,
+  GroupPauseBody,
   type GroupScope,
   inScope,
   LeadLimitBody,
@@ -55,6 +56,7 @@ import {
   type SetAccountPauseOutcome,
   type SetCeilingOutcome,
   type SetGroupLimitOutcome,
+  type SetGroupPauseOutcome,
   type SetLeadLimitOutcome,
   type SetLoadLimitsOutcome,
   type SetPauseOutcome,
@@ -75,6 +77,7 @@ import type {
   EngineChatRetryCommand,
   EngineChatSendCommand,
   EngineGroupLimitCommand,
+  EngineGroupPauseSetCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
@@ -187,6 +190,19 @@ export interface EngineHandlerDependencies {
     scope: GroupScope,
     at: Date,
   ): Promise<SetGroupLimitOutcome>
+  /**
+   * Pauses `group` for `value` until `until` (`null`: no end), or resumes it on `null`, when the
+   * pause in force at `at` is `expected`; a group outside `scope` is `not_found`.
+   */
+  setGroupPause(
+    group: string,
+    value: string | null,
+    expected: AccountPause | null,
+    actor: AnswerActor,
+    until: Date | null,
+    at: Date,
+    scope: GroupScope,
+  ): Promise<SetGroupPauseOutcome>
   /** Sets a project's lead limit to `value` when it is `expected` now, with its audit row. */
   setLeadLimit(
     name: string,
@@ -844,6 +860,44 @@ export function createEngineAccountPauseSetHandler(
     const scope = await dependencies.scopeOf(data.actor.userId)
     const result = await dependencies.setAccountPause(
       body.account,
+      body.value,
+      pauseSeen(body),
+      actor,
+      until,
+      at,
+      scope,
+    )
+    if (result.outcome === `not_found`) throw new EngineError(`GROUP_NOT_FOUND`)
+    if (result.outcome === `changed`) throw new EngineError(`PAUSE_CHANGED`, result.current)
+    return result.change
+  }
+}
+
+/**
+ * `engine.group_pause.set`: pauses one group or resumes it with a `GroupPauseBody`
+ * `{ group, value, expected, expectedUntil?, until? }` and answers the `PauseChange`. A group
+ * outside the writer's scope, deleted, or unknown is `GROUP_NOT_FOUND` before checking `expected`;
+ * a payload that is no `GroupPauseBody`, or an `until` not ahead within {@link PAUSE_UNTIL_MAX_DAYS}
+ * days, is `PAUSE_INVALID`; a reason or end that is not the expected one now is `PAUSE_CHANGED` with
+ * the reason now.
+ */
+export function createEngineGroupPauseSetHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineGroupPauseSetCommand> {
+  const now = dependencies.now ?? (() => new Date())
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = GroupPauseBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`PAUSE_INVALID`)
+    const at = now()
+    const until = body.until ?? null
+    const ahead = until === null ? 1 : until.getTime() - at.getTime()
+    if (ahead <= 0 || ahead > PAUSE_UNTIL_MAX_DAYS * 86_400_000) {
+      throw new EngineError(`PAUSE_INVALID`)
+    }
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    const result = await dependencies.setGroupPause(
+      body.group,
       body.value,
       pauseSeen(body),
       actor,

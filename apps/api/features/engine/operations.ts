@@ -28,6 +28,7 @@ import {
   EngineChatSendCommand,
   type EngineChatSendResult,
   EngineGroupLimitCommand,
+  EngineGroupPauseSetCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
@@ -62,6 +63,7 @@ export interface EngineOperationDependencies {
   setAccountPause(command: EngineAccountPauseSetCommand): Promise<PauseChange>
   setCeiling(command: EngineCeilingSetCommand): Promise<CeilingChange>
   setGroupLimit(command: EngineGroupLimitCommand): Promise<GroupLimitChange>
+  setGroupPause(command: EngineGroupPauseSetCommand): Promise<PauseChange>
   setLeadLimit(command: EngineProjectLeadLimitCommand): Promise<LeadLimitChange>
   setLoadLimits(command: EngineLoadLimitsSetCommand): Promise<LoadLimitsChange>
   setPause(command: EnginePauseSetCommand): Promise<PauseChange>
@@ -96,6 +98,7 @@ export function engineOperationsOnBuses(
     setAccountPause: (command) => commandBus.execute(command),
     setCeiling: (command) => commandBus.execute(command),
     setGroupLimit: (command) => commandBus.execute(command),
+    setGroupPause: (command) => commandBus.execute(command),
     setLeadLimit: (command) => commandBus.execute(command),
     setLoadLimits: (command) => commandBus.execute(command),
     setPause: (command) => commandBus.execute(command),
@@ -190,6 +193,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setAccountPause(
           new EngineAccountPauseSetCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.group_pause.set": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setGroupPause(
+          new EngineGroupPauseSetCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.project.live": {

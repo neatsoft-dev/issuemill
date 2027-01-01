@@ -34,6 +34,7 @@ export function fakeEngineDependencies(
     setAccountPause: missing(`setAccountPause`),
     setCeiling: missing(`setCeiling`),
     setGroupLimit: missing(`setGroupLimit`),
+    setGroupPause: missing(`setGroupPause`),
     setLeadLimit: missing(`setLeadLimit`),
     setLoadLimits: missing(`setLoadLimits`),
     setPause: missing(`setPause`),

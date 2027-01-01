@@ -30,6 +30,7 @@ import {
   EngineError,
   type EngineFixedCode,
   GroupLimitBody,
+  GroupPauseBody,
   LeadLimitBody,
   type LoadLimits,
   LoadLimitsBody,
@@ -78,6 +79,7 @@ import {
   setAccountPause,
   type SetAccountPauseOutcome,
 } from "./account-pause.ts"
+import { setGroupPause, type SetGroupPauseOutcome } from "./group-pause.ts"
 import type { ProjectActor } from "./add-project.ts"
 import {
   createGroup,
@@ -144,6 +146,8 @@ export interface GroupSettings {
   /** Whole dollars; 0 starts nothing. */
   limitUsd: number
   todayUsd: number
+  /** The active pause on the group, or `null` when not paused. */
+  pause: { reason: string; until: string | null } | null
 }
 
 /** Everything the read prints: the settings, each group's limit and spend, and the usage readings. */
@@ -252,6 +256,15 @@ export interface SettingsStore {
     actor: ProjectActor,
     now: Date,
   ): Promise<SetGroupLimitOutcome>
+  /** Pauses `group` for the reason `value` until `until`, or resumes it with `null`. */
+  setGroupPause(
+    group: string,
+    value: string | null,
+    expected: AccountPause | null,
+    actor: ProjectActor,
+    until: Date | null,
+    now: Date,
+  ): Promise<SetGroupPauseOutcome>
   /** Makes group `name` owned by `ownerId`, or answers the live one of that name. */
   createGroup(name: string, ownerId: number, requestId: string): Promise<CreateGroupOutcome>
   /** Moves `account` and every project on it into `group`, by id. */
@@ -639,6 +652,34 @@ export const SETTINGS: Record<string, Setting> = {
       return result.change
     },
   },
+  "group-pause": {
+    perProject: false,
+    perGroup: true,
+    async set({ store, value, group, until, actor, now }) {
+      const { id, name, pause } = group as GroupSettings
+      const body = GroupPauseBody({
+        group: id,
+        value: reasonOrOff(value),
+        expected: pause?.reason ?? null,
+        expectedUntil: pause?.until ?? null,
+        until,
+      })
+      if (body instanceof type.errors) throw new Refusal(BAD_GROUP_PAUSE)
+      const end = body.until ?? null
+      if (!endAhead(end, now)) throw new Refusal(BAD_GROUP_PAUSE)
+      const seen = pauseSeen(body)
+      const result = await store.setGroupPause(body.group, body.value, seen, actor, end, now)
+      if (result.outcome === `not_found`) throw new EngineError(`GROUP_NOT_FOUND`)
+      if (result.outcome === `changed`) {
+        throw new Refusal(
+          `group ${name}'s pause changed since it was read: it is now ` +
+            (result.current === null ? `not paused` : `paused: ${result.current}`) +
+            `; nothing was saved`,
+        )
+      }
+      return result.change
+    },
+  },
 }
 
 /** A refusal of the command line alone, which the API has no code for. */
@@ -656,6 +697,9 @@ const NOT_CLAUDE = `the command is only for Claude Code accounts, where the usag
 const BAD_ACCOUNT_PAUSE = `give a reason of 1 to ${PAUSE_REASON_MAX} characters, and an --until ` +
   `with a time zone, ahead of now and within ${PAUSE_UNTIL_MAX_DAYS} days, or none; off takes no ` +
   `--until; nothing was saved`
+
+/** Why a group's pause is refused. */
+const BAD_GROUP_PAUSE = BAD_ACCOUNT_PAUSE
 
 /** The live group of `state` called `name` (or with that id), or why there is none to pick. */
 function findGroup(state: EngineSettings, name: string): GroupSettings | string {
@@ -735,8 +779,8 @@ export async function main(
   if (!setting.perGroup && group !== null) return fail(`${name} takes no --group`)
   if (setting.perAccount && account === null) return fail(`${name} needs --account <name>`)
   if (!setting.perAccount && account !== null) return fail(`${name} takes no --account`)
-  if (until !== null && name !== `pause` && name !== `account-pause`) {
-    return fail(`only pause takes --until, and account-pause for one account`)
+  if (until !== null && name !== `pause` && name !== `account-pause` && name !== `group-pause`) {
+    return fail(`only pause, account-pause and group-pause take --until`)
   }
   const userId = await deps.store.owner()
   if (userId === null) return fail(NO_OWNER)
@@ -916,6 +960,8 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
       setAccountPause(sql, account, value, expected, actor, until, now),
     setGroupLimit: (group, value, expected, actor, now) =>
       setGroupLimit(sql, group, value, expected, actor, null, now),
+    setGroupPause: (group, value, expected, actor, until, now) =>
+      setGroupPause(sql, group, value, expected, actor, until, now),
     createGroup: (name, ownerId, requestId) => createGroup(sql, name, ownerId, requestId),
     moveAccount: (account, group, actor) => moveAccountWithProjects(sql, account, group, actor),
   }

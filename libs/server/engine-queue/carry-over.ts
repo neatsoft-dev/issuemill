@@ -167,6 +167,7 @@ const NOT_OLD_QUEUE = [
   `parked`,
   `stops`,
   `repoGroups`,
+  `groupPauses`,
   `accountHolds`,
   `groupHolds`,
   `endedRuns`,
