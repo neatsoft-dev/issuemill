@@ -73,6 +73,7 @@ function api(app: postgres.Sql, role: UserRole | null, userId = 1) {
     now: () => new Date(FIXTURE_NOW),
     overview: notHere,
     project: notHere,
+    quota: notHere,
     run: notHere,
     runs: notHere,
     runCursor: { encode: notHere, decode: notHere },

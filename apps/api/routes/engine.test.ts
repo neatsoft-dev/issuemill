@@ -20,6 +20,7 @@ import {
   PAUSE_REASON_MAX,
   type ProjectCheck,
   type ProjectListRow,
+  type QuotaPools,
   type RunListRow,
 } from "@domain/engine"
 import { UserRole } from "@domain/identity"
@@ -228,6 +229,11 @@ function buildApp(
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(group === OTHER_GROUP ? null : projectList)
     },
+    quota: (now, viewer, group) => {
+      calls.push([`quota`, now, viewer, group])
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      return Promise.resolve(group === OTHER_GROUP ? null : QUOTA)
+    },
     runs: (request, format, language, viewer, group) => {
       calls.push([`runs`, request, format, language, viewer, group])
       if (group === OTHER_GROUP) return Promise.resolve(null)
@@ -277,6 +283,8 @@ function buildApp(
     live,
   }
 }
+
+const QUOTA: QuotaPools = { now: NOW.toISOString(), pools: [] }
 
 const DICTATED: DictationOutcome = { success: true, output: { text: `Hello.`, raw: `hello` } }
 
@@ -644,6 +652,40 @@ describe(`engine routes`, () => {
     expect(body.length).toBeLessThan(20_000)
     expect(JSON.parse(largest).runs).toHaveLength(500)
     expect(largest.length).toBeLessThan(170_000)
+  })
+})
+
+describe(`weekly quota route`, () => {
+  const operator = buildAuthData({ user: { id: 7, role: UserRole.OPERATOR } })
+  const getQuota = (app: ReturnType<typeof buildApp>[`app`], query = ``) =>
+    app.request(`${API_URL}/engine/quota${query}`, { headers: sameOriginHeaders })
+
+  it(`answers an operator's allowances as of one server time, of every group or the one asked for`, async () => {
+    const { app, calls, limited } = buildApp(operator)
+    const response = await getQuota(app)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(QUOTA)
+    expect((await getQuota(app, `?group=${RUN_ID}`)).status).toBe(200)
+    const viewer = { id: 7, role: UserRole.OPERATOR }
+    expect(calls).toEqual([[`quota`, NOW, viewer, null], [`quota`, NOW, viewer, RUN_ID]])
+    expect(limited).toHaveLength(2)
+  })
+
+  it(`answers 404 to a group the person is no member of, and 400 without a read to no UUID`, async () => {
+    const { app, calls } = buildApp(operator)
+    const hidden = await getQuota(app, `?group=${OTHER_GROUP}`)
+    expect([hidden.status, (await apiError(hidden)).reason]).toEqual([404, `GROUP_NOT_FOUND`])
+    calls.length = 0
+    const invalid = await getQuota(app, `?group=x`)
+    expect([invalid.status, (await apiError(invalid)).message])
+      .toEqual([400, PROJECTS_QUERY_INVALID])
+    expect(calls).toEqual([])
+  })
+
+  it(`answers 404 without a read below operator`, async () => {
+    const { app, calls } = buildApp(buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }))
+    expect((await getQuota(app)).status).toBe(404)
+    expect(calls).toEqual([])
   })
 })
 

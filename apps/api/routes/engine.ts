@@ -28,6 +28,7 @@ import {
   type EngineSpend,
   type ProjectCheck,
   ProjectName,
+  type QuotaPools,
   RepositoryName,
   RUN_SEARCH_MAX,
   type RunListPage,
@@ -176,6 +177,12 @@ export interface EngineRouteDependencies {
    */
   projects(now: Date, viewer: EngineViewer, group: string | null): Promise<EngineProjectList | null>
   /**
+   * Reads the weekly allowances behind the accounts `viewer` sees as of `now`, one per subscription
+   * and model pool, with their last seven days: the accounts {@link projects} shows for `group`.
+   * `null` as there.
+   */
+  quota(now: Date, viewer: EngineViewer, group: string | null): Promise<QuotaPools | null>
+  /**
    * Reads one page of the Runs page's list: the runs of the groups `viewer` sees that `request`
    * keeps, after its position, with the menus' counts and choices over those runs only
    * (docs/engine-projects.md, "Groups"). `format` writes the title line the search matches, and the
@@ -248,6 +255,12 @@ export interface EngineRouteDependencies {
  *   {@link ProjectName} answers 404 and reads nothing; a valid name that no project with a page has
  *   answers 404 too, as the old dashboard's missing project page did. The name reaches SQL only as
  *   a value compared in code, never as SQL text.
+ * - `GET /quota` answers the {@link QuotaPools}: one weekly allowance per subscription and model
+ *   pool behind the accounts `/projects` shows for the same `?group=`, with the same 400 and 404,
+ *   compared with the week as the dispatcher does, and its last seven days of readings. It names no
+ *   account outside the viewer's groups, not even one that shares the allowance. Apart from
+ *   `/projects` because the history can be far larger than the rest of the page. It asks no
+ *   provider.
  * - Both `/runs` and `/spend` accept `group` as above, with the same 400 and 404 responses.
  *   Selecting one group excludes unassigned work even for administrators.
  * - `GET /runs?q=&status=&project=&kind=&since=&tz=&locale=&hour=&cursor=&limit=` answers the
@@ -339,6 +352,16 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       const list = await dependencies.projects(now(), viewerOf(c), query.group ?? null)
       return list
         ? c.json(list)
+        : errorResponse(c, `not_found`, { message: GROUP_NOT_FOUND, reason: `GROUP_NOT_FOUND` })
+    })
+    .get(`/quota`, async (c) => {
+      const query = ProjectsQuery(c.req.query())
+      if (query instanceof type.errors) {
+        return errorResponse(c, `bad_request`, { message: PROJECTS_QUERY_INVALID })
+      }
+      const quota = await dependencies.quota(now(), viewerOf(c), query.group ?? null)
+      return quota
+        ? c.json(quota)
         : errorResponse(c, `not_found`, { message: GROUP_NOT_FOUND, reason: `GROUP_NOT_FOUND` })
     })
     .get(`/projects/:name`, async (c) => {

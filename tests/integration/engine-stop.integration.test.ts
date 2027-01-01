@@ -74,6 +74,7 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
     now: () => NOW,
     overview: () => Promise.reject(new Error(`not read here`)),
     project: () => Promise.reject(new Error(`not read here`)),
+    quota: () => Promise.reject(new Error(`not read here`)),
     projects: () => Promise.reject(new Error(`not read here`)),
     run: (id, now) => readEngineRun(app, id, now, null),
     runs: () => Promise.reject(new Error(`not read here`)),
