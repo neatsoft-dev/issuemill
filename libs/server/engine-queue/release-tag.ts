@@ -145,14 +145,18 @@ export interface TagPorts {
 /**
  * The releases in `stage` whose issue's project is live, by repository, with their last errors.
  */
-export async function releasesAt(sql: postgres.Sql, stage: TagStage): Promise<MergingRelease[]> {
+export async function releasesAt(
+  sql: postgres.Sql,
+  stage: TagStage,
+  target?: string,
+): Promise<MergingRelease[]> {
   const live = await liveProjects(sql)
   const rules = await checkRules(sql)
   const rows = await sql<Omit<MergingRelease, `checks`>[]>`
     SELECT id, repo, issue, source, recipe, version, pr, head, merge_commit AS "mergeCommit", error,
            attempts, since
       FROM queue_releases
-     WHERE stage = ${stage}
+     WHERE stage = ${stage} AND repo = COALESCE(${target ?? null}, repo)
      ORDER BY repo, created_at, id`
   return rows.filter((row) => live.has(projectOf(row.issue)))
     .map((row) => ({ ...row, checks: rules.get(row.repo.split(`/`)[1]) ?? NO_RULE }))
@@ -576,7 +580,7 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
 }
 
 /** Merges and tags every release that may move now; answers what happened, in lines. */
-export type ReleaseTags = () => Promise<string[]>
+export type ReleaseTags = (target?: string) => Promise<string[]>
 
 /**
  * This host's merge and tag of releases: each pass merges every live `bump-pr` release's PR, then
@@ -599,11 +603,15 @@ export function releaseTagger(
     now,
     refused: new Map<string, string>(),
   }
-  return async () => {
+  return async (target) => {
     const lines: string[] = []
     try {
-      for (const row of await releasesAt(sql, `bump-pr`)) lines.push(...await mergeBump(all, row))
-      for (const row of await releasesAt(sql, `checks`)) lines.push(...await checkAndTag(all, row))
+      for (const row of await releasesAt(sql, `bump-pr`, target)) {
+        lines.push(...await mergeBump(all, row))
+      }
+      for (const row of await releasesAt(sql, `checks`, target)) {
+        lines.push(...await checkAndTag(all, row))
+      }
     } catch (error) {
       lines.push(`releases not read: ${reason(error)}`)
     }

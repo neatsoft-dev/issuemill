@@ -40,7 +40,11 @@ export type RecordPorts = Pick<BumpPorts, `scratch` | `fetch`> & {
  * that commit or the innermost such merge, read from the newest merged PRs, never to a train.
  * Never throws: a read that fails is one line, and never stops the next repository.
  */
-export async function recordBatches(sql: postgres.Sql, ports: RecordPorts): Promise<string[]> {
+export async function recordBatches(
+  sql: postgres.Sql,
+  ports: RecordPorts,
+  target?: string,
+): Promise<string[]> {
   const { github } = ports
   // The stages in which a release row speaks for its repository, so no batch records another. Read
   // here: this module and `release-bump.ts` import each other.
@@ -127,7 +131,8 @@ export async function recordBatches(sql: postgres.Sql, ports: RecordPorts): Prom
   try {
     const live = await liveProjects(sql)
     const rows = await sql<{ repo: string }[]>`
-      SELECT DISTINCT repo FROM queue_releases r WHERE NOT EXISTS (
+      SELECT DISTINCT repo FROM queue_releases r
+       WHERE repo = COALESCE(${target ?? null}, repo) AND NOT EXISTS (
         SELECT 1 FROM queue_releases o WHERE o.repo = r.repo AND o.stage IN ${sql(busy)})
       ORDER BY repo`
     repos = rows.map((row) => row.repo).filter((repo) => live.has(repo.split(`/`)[1]))
@@ -165,17 +170,17 @@ interface FailedBatch {
 export function releaseAlerter(
   sql: postgres.Sql,
   ports: { github: Pick<GitHub, `viewIssue` | `commentIssue`>; push: Pusher; now: () => Date },
-): () => Promise<string[]> {
+): (target?: string) => Promise<string[]> {
   /** The rows this process is done with, and those it pushed but has yet to comment on. */
   const [done, pushed] = [new Set<string>(), new Set<string>()]
-  return async () => {
+  return async (target) => {
     let rows: FailedBatch[]
     try {
       const live = await liveProjects(sql)
       const dayAgo = new Date(ports.now().getTime() - 24 * 3_600_000)
       rows = (await sql<FailedBatch[]>`
         SELECT id, repo, source, version, pr, error FROM queue_releases
-         WHERE issue = source
+         WHERE issue = source AND repo = COALESCE(${target ?? null}, repo)
            AND (stage = 'failed' OR stage = 'resolved' AND updated_at > ${dayAgo})
          ORDER BY created_at, id`)
         .filter((row) => live.has(projectOf(row.source)) && !done.has(row.id))

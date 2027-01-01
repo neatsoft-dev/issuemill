@@ -87,6 +87,10 @@ commits is not held, and a failed read holds the item until the next pass
 
 ### The release's bump PR
 
+The dispatcher calls the release steps for all repositories. Passing a repository to the internal
+`bumps` call limits alerts, resolution, tagging, publication and bumps (including batches) to that
+exact `queue_releases.repo`. The issue that requested the release can belong to another project.
+
 Each pass of the dispatcher, after the merges and outside the tick, because the bump
 and its push take minutes, opens the bump PR of a recorded release (`release-bump.ts`, ported from
 the old engine's `openBump`). With a live project, it and the merge and tag below first read the
