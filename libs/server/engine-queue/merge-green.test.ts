@@ -185,7 +185,7 @@ async function run(
   if (!fake.closingPulls.has(REPO)) fake.closingPulls.set(REPO, [])
   setup(fake, fakes)
   const log: string[] = []
-  await mergeGreen(candidates, {
+  const look = await mergeGreen(candidates, {
     manualOnly: fakes.manualOnly ?? (() => Promise.resolve(false)),
     github: fakes.github ?? ghCli(fake.exec),
     oldEngineState: oldEngine,
@@ -211,7 +211,7 @@ async function run(
   const writes = fake.calls.filter((argv) =>
     argv[1] === `pr` && ![`view`, `list`].includes(argv[2])
   )
-  return { fake, log, writes, ...fakes, merges }
+  return { fake, log, writes, ...fakes, merges, look }
 }
 
 const mergeOf = (pr = `5`, repo = REPO, head = HEAD) => [
@@ -8915,6 +8915,17 @@ Deno.test(`#1806 B: the snapshot step stops at 40 s`, async () => {
   ])
 })
 
+Deno.test(`#3355 a PR the pass never reached goes before one that waits for a turn`, async () => {
+  const deferred = new Map<string, string>()
+  const { look } = await run(numbered(5, 6), (gh, fakes) => {
+    fakes.deferred = deferred
+    batch(gh, [snapshot({}, `SUCCESS`), snapshot({ number: 6 })])
+    slowMainRead(gh, fakes, 41_000)
+  })
+  expect(look).toEqual({ inspected: [PR], uninspected: [`${REPO}#6`], counted: false })
+  expect([...deferred.keys()]).toEqual([`${REPO}#6`, PR])
+})
+
 Deno.test(`#1806 actions still start at 39 s`, async () => {
   const { writes } = await run([candidate()], (gh, fakes) => {
     batch(gh, [snapshot({}, `SUCCESS`)])
@@ -9254,6 +9265,19 @@ Deno.test(`#1806 D: a head red only on a wip check is never held on a remembered
   expect(first.log).toEqual([AWAITS])
   const second = await pass(canceled)
   expect(mergesOf(second.writes)).toHaveLength(1)
+})
+
+Deno.test(`#3355 a pass says that it counted a try to read a red pipeline`, async () => {
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+  await fakes.heads.claim(PR, HEAD, RedAct.Restarted, candidate().item)
+  const { look, log } = await run(
+    [candidate()],
+    (gh) => gh.mergeViews.set(PR, redView()),
+    undefined,
+    fakes,
+  )
+  expect(log.join(`\n`)).toContain(`1 of ${MAX_UNREAD_PIPELINES} tries`)
+  expect(look.counted).toBe(true)
 })
 
 Deno.test(`#1806 G: the left line splits not inspected from waiting for a turn`, async () => {
