@@ -26,8 +26,8 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
 - `Claim: stale` below → re-claim it with a comment naming your run id, and resume on its
   open PR's branch if any.
 - `Why now` says a merged PR references the issue → read those PRs and the issue's `Done when`
-  before any implementer starts. All done → comment on the issue naming the PR for each
-  item, close it and end `done`. Some left → build only those.
+  before any implementer starts. All done → comment naming the PR for each item, close it and
+  end `done`. Some left → build only those.
 
 ### Size and split
 
@@ -45,17 +45,16 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
   `in-progress`/`origin-*` (and milestone, if the library has it), its body naming its dependency floors
   ("A library child"), link this issue `--blocked-by` it, build only the child and end `waiting`.
 - File as `issuemill` (`issues` skill) with `--label origin-agent` (drop if refused). First find
-  the newest open issue in the repo changing the same
-  source module, skipping `manual`, `needs-decision`, `p4-low` and `p5-someday`. Link to that
-  match with `agent-run link <new> --blocked-by <open>`. Ignore translation catalogs, routes,
-  the nav and shared docs.
+  the newest open issue changing the same source module, skipping `manual`, `needs-decision`,
+  `p4-low` and `p5-someday`. Link to that match with `agent-run link <new> --blocked-by <open>`.
+  Ignore translation catalogs, routes, the nav and shared docs.
 
 ### In the brief before an implementer starts
 
 - **Neighbours.** Name open {{owner}} PRs sharing files. Minimize overlap, merge `origin/main`
   as each lands and let `gate-passed` PRs land first. Avoid migration numbers on main or open PRs.
   Before claiming, search all {{owner}} PRs by issue and failing test or symptom. Another fix →
-  no implementer. Merged → link it in a comment, close issue, end `done`. Open → end `waiting`
+  no implementer. Merged → comment linking it, close, end `done`. Open → end `waiting`
   with that PR in `waits_on`.
 - Once your claim is visible, immediately recheck open {{owner}} PRs before implementation
   (all pulls API pages, even empty claims) by issue, symptom and branch. Confirmed duplicates →
@@ -195,7 +194,7 @@ or `preact-components` type.
   the secret-token question (global "TS style") end `blocked` with `decision` filled.
 - Your session compacted twice → note it and end `parked` with the `wave`
   skill's full handoff ("The handoff") in `handoff`.
-- Past 90 minutes since this run started or resumed (a nudge arrives) → start no new subagent or
+- Past 90 minutes from start or resume (a nudge arrives) → start no new subagent or
   review round: let the step in hand finish, push, comment on the issue and end `parked` with the
   full handoff, naming the split into steps when the issue needs more than one run.
 - An obstacle outside your issue → file it at `p1-tooling` (the `issues` skill, "Obstacles") and
@@ -234,12 +233,12 @@ or `preact-components` type.
   `after` holds only what must happen after the merge that the close-out does not do: a release,
   the live-data check above, or what the repository's `AGENTS.md` says to apply after a merge beyond
   `git merge --ff-only` in the main checkout (a service restart, a unit link), even when
-  `deno.json(c)` has an `after-merge` task. Nothing left → leave `after` out. A release of a
+  `deno.json(c)` has an `after-merge` task. Else omit `after`. A release of a
   library whose repository has `.ringmaster/release.json` goes in
   `"release": "major" | "minor" | "patch"` instead of `after`: the tick cuts it from that recipe.
-  Otherwise leave `merge` out.
+  Else omit `merge`.
 - `watch`: when `parked` only to wait for a Woodpecker pipeline no PR in `merge` carries (a release
   tag's build, a deploy pipeline), one entry per pipeline:
   `{ "pipeline": "{{woodpecker}}/repos/<id>/pipeline/<n>", "after": "<steps>" }`.
   Once it passes, a short run does `after`; a failed one comes back with its failed steps. Never
-  end a run only to check that pipeline again later. Otherwise leave `watch` out.
+  end a run only to check that pipeline again later. Else omit `watch`.
