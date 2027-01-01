@@ -161,6 +161,10 @@ note already filed and the step search of the [close-out](queue-merge.md#merge-o
 answers keep the
 registered name, and the step search finds bodies that name the issue under either name.
 
+The recovery sweep also compares `queue_items.merges`, `closingIssuesReferences`, and open `asks`
+under the registered name, so conflicting or behind PRs of a renamed repository retry on their
+closing issue and open questions match under either name.
+
 The daily report and the merge log also show the current name; queue rows, scheduling and stored
 facts keep the registered one. The [daily report](engine-report.md#what-the-report-says) reads each
 registered repository's id and current name (`readCurrentNames`), and keeps the registered name when

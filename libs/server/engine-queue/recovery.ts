@@ -9,7 +9,7 @@ import { recheckActions } from "./action-recheck.ts"
 import { type Canon, repoAliases } from "./aliases.ts"
 import { handoffWith } from "./answered.ts"
 import type { CheckoutPorts } from "./close-out.ts"
-import { hasOpenAsk, mayWorkOn } from "./owner-held.ts"
+import { mayWorkOn, openAsk } from "./owner-held.ts"
 import { gatePassedHead, itemOf, requiresMergeCommit } from "./gate-sweep.ts"
 import type { startRoom } from "./dispatcher.ts"
 import { checkState, type GateView, type GitHub } from "./github.ts"
@@ -31,6 +31,7 @@ import {
   LEAD_BUDGET_MICROS,
   LEAD_DEADLINE_SEC,
   LEAD_MAX_TURNS,
+  oneLine,
   type StarterDeps,
   startUnqueued,
 } from "./starter.ts"
@@ -147,20 +148,36 @@ export async function recover(
   }
   const rules = await checkRules(sql)
   const heads = redHeads(sql, now)
+  const { canon } = await repoAliases(sql, github, [])
   const candidates = await sql<{ url: string }[]>`
     SELECT url FROM waiting WHERE kind IN ('gate-failed', 'no-green-check')
     UNION SELECT 'https://github.com/' || replace(pr, '#', '/pull/') FROM ci_red_heads
       WHERE act = ${RedAct.Retaken}
-    UNION SELECT 'https://github.com/' || replace(pr, '#', '/pull/') FROM ci_red_heads h
-      WHERE act IN (${RedAct.Conflict}, ${RedAct.Stuck}) AND EXISTS (SELECT 1 FROM queue_items
-        WHERE status IN (${QueueStatus.Queued}, ${QueueStatus.Waiting})
-          AND merges @> jsonb_build_array(jsonb_build_object('pr', h.pr)))
     ORDER BY url`
-  const { canon } = await repoAliases(sql, github, [])
+  const conflictHeads = await sql<{ pr: string }[]>`
+    SELECT DISTINCT pr FROM ci_red_heads WHERE act IN (${RedAct.Conflict}, ${RedAct.Stuck})
+    ORDER BY pr`
+  const activeMerges = await sql<{ merges: { pr?: string }[] }[]>`
+    SELECT merges FROM queue_items
+    WHERE status IN (${QueueStatus.Queued}, ${QueueStatus.Waiting}) AND merges IS NOT NULL`
+  const mergedPrs = new Set(
+    activeMerges.flatMap(({ merges }) =>
+      Array.isArray(merges)
+        ? merges.flatMap((m) => typeof m?.pr === `string` ? [canon(m.pr).toLowerCase()] : [])
+        : []
+    ),
+  )
+  const candidateUrls = [
+    ...candidates.map(({ url }) => url),
+    ...conflictHeads
+      .filter(({ pr }) => mergedPrs.has(canon(pr).toLowerCase()))
+      .map(({ pr }) => `https://github.com/${pr.replace(`#`, `/pull/`)}`),
+  ]
   const seen = new Set<string>()
-  for (const { url } of candidates) {
+  for (const url of candidateUrls) {
     if (signal.aborted) return
-    const pr = refOfUrl(url)
+    const rawPr = refOfUrl(url)
+    const pr = rawPr ? canon(rawPr) : null
     if (!pr || !isOwnRef(pr) || !live.has(projectOf(pr)) || seen.has(pr)) continue
     seen.add(pr)
     try {
@@ -171,9 +188,16 @@ export async function recover(
         !mayWorkOn(view) || view.isDraft || view.isCrossRepository ||
         requiresMergeCommit(view.title, view.headRefName) || !/^[a-f0-9]{40}$/.test(head)
       ) continue
-      const item = itemOf(pr, view)
+      const item = itemOf(pr, view, canon)
       seen.add(item)
-      if (await hasOpenAsk(sql, [item, pr]) || (pr !== item && await room.why(item))) continue
+      const ask = await openAsk(sql, [item, pr], canon)
+      if (ask) {
+        starter.log(
+          `recovery: ${pr} held by open ${ask.kind} (${ask.id}): ${oneLine(ask.question)}`,
+        )
+        continue
+      }
+      if (pr !== item && await room.why(item)) continue
       if (pr !== item && !mayWorkOn(await github.viewIssue(item))) continue
       if (await otherIssueHolds(sql, github, canon, pr, item, view)) continue
       const comments = view.comments ?? []

@@ -143,6 +143,40 @@ export function firstPushAt(
   return isoTime(first)
 }
 
+/** A `WaitingRow` built from an open ask, or `null` for an invalid decision. */
+export function askWaitingRow(
+  ask: AskRecord,
+  pushedAt: string | null = null,
+  answer: WaitingAnswer | null = null,
+): WaitingRow | null {
+  const decision = ask.kind === `decision`
+    ? decisionOf(ask.question, ask.options, ask.context)
+    : null
+  if (ask.kind === `decision` && decision === null) return null
+  // A GitHub question's options, parsed from its issue body, are offered as a decision's are.
+  const choices = decision?.options ?? (ask.kind === `question` ? choicesOf(ask.options) : [])
+  return {
+    project: ask.project,
+    kind: ask.kind,
+    title: ask.question,
+    url: ask.url,
+    issue: ask.issue,
+    runId: ask.runId,
+    reason: decision ? `` : ask.context,
+    options: choices,
+    context: decision?.context ?? ``,
+    since: ask.createdAt.toISOString(),
+    ask: true,
+    pushedAt,
+    askId: ask.id,
+    answer,
+  }
+}
+
+/** Whether a waiting row is a decision whose first option approves something. */
+export const isApprovalDecision = (row: Pick<WaitingRow, `kind` | `options`>): boolean =>
+  row.kind === `decision` && /^approve\b/i.test(row.options[0]?.label ?? ``)
+
 /**
  * Owner requests without agent failures, triaged requests or copies of the same step,
  * oldest first; asks come before blocked items of the same moment. A decision whose options are
@@ -181,30 +215,15 @@ export function waitingRows(
   // Asks raised with `engine:ask`: they stand for no blocked item and lose to an own copy.
   const raised = new Set<string>()
   for (const ask of asks) {
-    const decision = ask.kind === `decision`
-      ? decisionOf(ask.question, ask.options, ask.context)
-      : null
-    if (ask.kind === `decision` && decision === null) continue
-    // A GitHub question's options, parsed from its issue body, are offered as a decision's are.
-    const choices = decision?.options ?? (ask.kind === `question` ? choicesOf(ask.options) : [])
+    const row = askWaitingRow(
+      ask,
+      firstPushAt(pushes, ask.runId, ask.createdAt),
+      shown(live.get(rowKey(ask.id, null, null))),
+    )
+    if (!row) continue
     if (ask.source.startsWith(`ask:`)) raised.add(ask.id)
     else if (ask.runId && (ask.kind === `decision` || ask.kind === `action`)) asked.add(ask.runId)
-    rows.push({
-      project: ask.project,
-      kind: ask.kind,
-      title: ask.question,
-      url: ask.url,
-      issue: ask.issue,
-      runId: ask.runId,
-      reason: decision ? `` : ask.context,
-      options: choices,
-      context: decision?.context ?? ``,
-      since: ask.createdAt.toISOString(),
-      ask: true,
-      pushedAt: firstPushAt(pushes, ask.runId, ask.createdAt),
-      askId: ask.id,
-      answer: shown(live.get(rowKey(ask.id, null, null))),
-    })
+    rows.push(row)
   }
   for (const item of blocked) {
     if (item.runId !== null && asked.has(item.runId)) continue
@@ -235,13 +254,13 @@ export function waitingRows(
   // Rows hidden only while the manual issue at this URL is listed with them.
   const behind = new Map<WaitingRow, string>()
   const triaged = rows.filter((row) => {
-    const { project, kind, title, reason, options } = row
+    const { project, kind, title, reason } = row
     if (row.answer || kind === `outside`) return true
     if (kind === `gate-failed`) {
       return title.startsWith(`Which change should resolve the repeated review finding`)
     }
     if (kind === `no-green-check`) return title.startsWith(`Approve the CI run for `)
-    const approval = kind === `decision` && /^approve\b/i.test(options[0].label)
+    const approval = isApprovalDecision(row)
     if (stopped.has(project) && !approval) {
       if (kind === `action` && /^The dispatcher (queued|resumed)\b/.test(title)) return false
       if (kind === `decision` && title.startsWith(`Should the background lead build `)) return false

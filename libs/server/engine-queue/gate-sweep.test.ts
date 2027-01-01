@@ -6,9 +6,11 @@ import {
   gatePassedAt,
   gatePassedHead,
   isMergeTrain,
+  itemOf,
   requiresMergeCommit,
   TRAIN_MARKER,
 } from "./gate-sweep.ts"
+import { canonOf } from "./aliases.ts"
 import { ghCli } from "./github.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { TEXT_MAX } from "./refs.ts"
@@ -559,4 +561,30 @@ Deno.test(`gatePassedAt gives when the gate first passed on the named head`, () 
   expect(gatePassedAt([...comments, at(HEAD, `2026-12-01T03:00:00Z`)], HEAD))
     .toBe(`2026-12-01T02:00:00Z`)
   expect(gatePassedAt(comments, `c`.repeat(40))).toBeNull()
+})
+
+Deno.test(`itemOf resolves a closing issue under a renamed repository's current name`, () => {
+  const canon = canonOf(new Map([[`acme/store`, `acme/shop`]]))
+  expect(itemOf(`acme/shop#9`, { closingIssuesReferences: [closes(`acme`, `store`, 1)] }, canon))
+    .toBe(`acme/shop#1`)
+  expect(
+    itemOf(`acme/store#9`, { closingIssuesReferences: [closes(`acme`, `store`, 1)] }, canon),
+  ).toBe(`acme/shop#1`)
+  // Duplicate under both old and new name collapses to one registered issue.
+  expect(
+    itemOf(`acme/shop#9`, {
+      closingIssuesReferences: [closes(`acme`, `shop`, 1), closes(`acme`, `store`, 1)],
+    }, canon),
+  ).toBe(`acme/shop#1`)
+})
+
+Deno.test(`itemOf falls back to canonical PR for unrelated repo or multiple distinct issues`, () => {
+  const canon = canonOf(new Map([[`acme/store`, `acme/shop`]]))
+  expect(itemOf(`acme/store#9`, { closingIssuesReferences: [closes(`acme`, `other`, 1)] }, canon))
+    .toBe(`acme/shop#9`)
+  expect(
+    itemOf(`acme/shop#9`, {
+      closingIssuesReferences: [closes(`acme`, `store`, 1), closes(`acme`, `shop`, 2)],
+    }, canon),
+  ).toBe(`acme/shop#9`)
 })

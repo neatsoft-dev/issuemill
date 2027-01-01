@@ -8,6 +8,14 @@
  * @module
  */
 import type postgres from "postgres"
+import {
+  type AskRecord,
+  askWaitingRow,
+  isApprovalDecision,
+  readWaiting,
+  triageRequest,
+} from "@server/engine-overview/waiting.ts"
+import { asIs, type Canon } from "./aliases.ts"
 import type { GitHub, HistoryEntry, MergeView } from "./github.ts"
 import { install } from "@server/engine-settings/install.ts"
 
@@ -24,6 +32,70 @@ export const mayWorkOn = (
   author?.login === install().owner && state === `OPEN` &&
   // A PR view may come without labels, and then it is skipped too.
   labels?.some(({ name }) => OWNER_LABELS.includes(name)) === false
+
+/** An open ask holding a PR or issue. */
+export interface OpenAsk {
+  id: string
+  issue: string
+  kind: string
+  question: string
+}
+
+interface OpenAskRow extends AskRecord {
+  issue: string
+  disposition: string | null
+  triageRequest: unknown
+  prerequisite: string | null
+}
+
+/**
+ * The oldest open ask on one of `refs` (canonicalized with `canon`, case-insensitive) that is
+ * still visible in the owner panel (`waiting_triage` does not hide it as `repeated`/`completed`),
+ * or `null`.
+ */
+export async function openAsk(
+  sql: postgres.Sql | postgres.TransactionSql,
+  refs: readonly string[],
+  canon: Canon = asIs,
+): Promise<OpenAsk | null> {
+  if (refs.length === 0) return null
+  const wanted = new Set(refs.map((ref) => canon(ref).toLowerCase()))
+  const rows = await sql<OpenAskRow[]>`
+    SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context,
+      a.url, a.source, a.created_at AS "createdAt",
+      t.disposition, t.request AS "triageRequest", t.prerequisite
+    FROM asks a
+    LEFT JOIN waiting_triage t
+      ON t.project = a.project AND t.row_key = 'ask:' || a.id::text
+    WHERE a.issue IS NOT NULL
+      AND a.closed_at IS NULL
+      AND a.answered_at IS NULL
+      AND a.kind IN ('action','decision','manual','question')
+    ORDER BY a.created_at, a.id`
+  const manualUrlsByProject = new Map<string, Set<string>>()
+  for (const row of rows) {
+    if (!wanted.has(canon(row.issue).toLowerCase())) continue
+    const found: OpenAsk = { id: row.id, issue: row.issue, kind: row.kind, question: row.question }
+    if (row.disposition !== `repeated` && row.disposition !== `completed`) return found
+    const waitingRow = askWaitingRow(row)
+    if (!waitingRow || isApprovalDecision(waitingRow)) return found
+    if (JSON.stringify(triageRequest(waitingRow).request) !== JSON.stringify(row.triageRequest)) {
+      return found
+    }
+    if (row.prerequisite !== null) {
+      let manualUrls = manualUrlsByProject.get(row.project)
+      if (!manualUrls) {
+        const waiting = await readWaiting(sql as postgres.Sql, row.project)
+        manualUrls = new Set(
+          waiting.rows.flatMap((r) => r.kind === `manual` && !r.answer && r.url ? [r.url] : []),
+        )
+        manualUrlsByProject.set(row.project, manualUrls)
+      }
+      if (!manualUrls.has(row.prerequisite)) return found
+    }
+  }
+  return null
+}
 
 /** Whether an open ask on one of `refs`, in any case, waits on the owner. */
 export const hasOpenAsk = async (

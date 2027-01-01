@@ -15,6 +15,7 @@
  */
 import type postgres from "postgres"
 import { install, isOwnRef, ownerRepo } from "@server/engine-settings/install.ts"
+import { asIs, type Canon } from "./aliases.ts"
 import { type GateView, type GitHub, OPEN_PULLS_MAX } from "./github.ts"
 import type { RunningRun } from "./mirror.ts"
 import { readPassPause } from "./own-settings.ts"
@@ -150,19 +151,33 @@ export interface SweepFound {
 const message = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MAX)
 
-/** The issues in `pr`'s repository that `view` of `pr` closes, `owner/repo#n`. */
-function closingOf(pr: string, view: Pick<GateView, `closingIssuesReferences`>): string[] {
-  const repo = pr.slice(0, pr.indexOf(`#`))
+/** The issues in `pr`'s repository that `view` of `pr` closes, `owner/repo#n`, under `canon`. */
+function closingOf(
+  pr: string,
+  view: Pick<GateView, `closingIssuesReferences`>,
+  canon: Canon = asIs,
+): string[] {
+  const repo = repoOf(canon(pr)).toLowerCase()
+  const seen = new Set<string>()
   return (view.closingIssuesReferences ?? []).flatMap((ref) => {
-    const issue = `${ref.repository.owner.login}/${ref.repository.name}#${ref.number}`
-    return issue.startsWith(`${repo}#`) && ISSUE_REF.test(issue) ? [issue] : []
+    const raw = `${ref.repository.owner.login}/${ref.repository.name}#${ref.number}`
+    if (!ISSUE_REF.test(raw)) return []
+    const issue = canon(raw)
+    const key = issue.toLowerCase()
+    if (repoOf(issue).toLowerCase() !== repo || seen.has(key)) return []
+    seen.add(key)
+    return [issue]
   })
 }
 
-/** The item `view` of `pr` is merged under: its one closing issue in `pr`'s repository, else `pr`. */
-export function itemOf(pr: string, view: Pick<GateView, `closingIssuesReferences`>): string {
-  const closing = closingOf(pr, view)
-  return closing.length === 1 ? closing[0] : pr
+/** The item `view` of `pr` is merged under: its one closing issue in `pr`'s repository, else `canon(pr)`. */
+export function itemOf(
+  pr: string,
+  view: Pick<GateView, `closingIssuesReferences`>,
+  canon: Canon = asIs,
+): string {
+  const closing = closingOf(pr, view, canon)
+  return closing.length === 1 ? closing[0] : canon(pr)
 }
 
 /**
