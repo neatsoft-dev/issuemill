@@ -244,8 +244,9 @@ shows why:
   `systemctl --user start issuemill-engine-dispatcher.service`.
 - **It hangs.** Outside a pass, each poll pings the unit's watchdog with
   `systemd-notify`. A pass pings it at the start and every 10 minutes for its first 2 hours.
-  If a merge chain part (merges, release steps or pushes) runs for 2 hours, all pings stop
-  until that part ends. The journal says
+  If any merge chain job (a repository's merges or release steps, or the shared recovery/push
+  chain) runs for 2 hours, all pings stop until that job ends. Other repositories keep merging
+  meanwhile. The journal says
   `dispatcher: merge chain running past 2 hours, the watchdog is no longer told` once per hung
   part. After 30 minutes without a ping, systemd kills and restarts the dispatcher and
   `ExecStopPost=` sends `issuemill: dispatcher hung` through `deno task engine:push` alone.

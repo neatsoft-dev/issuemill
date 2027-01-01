@@ -1,7 +1,7 @@
 ### Merge on green
 
-After its starts, a pass's merge chain
-([When a pass runs](queue-dispatch.md#when-a-pass-runs)) merges the
+After its starts, the dispatcher's per-repository merge chains
+([When a pass runs](queue-dispatch.md#when-a-pass-runs)) merge the
 gate-passed PRs its sweep found, without a lead run (`merge-green.ts`). The merges walk every open
 PR of every live project and can take ten minutes, while a merge never frees a slot the tick
 already decided on, so the decided runs start first, and the next pass, which may start more, does

@@ -54,19 +54,31 @@ When no tick has committed for an hour, the dispatcher sends one urgent push
 ([trouble pushes](queue-pushes.md#trouble-pushes)).
 
 A pass ends once its starts are done. What it leaves,
-[merge on green](queue-merge.md#merge-on-green), the
-release steps and the pushes, runs on the dispatcher's merge chain, so the next pass and its tick
-can start while the last pass's merges run (spy4x/issuemill#1075). One chain runs at a time. A
-chain that is due while another runs waits for it, and a newer pass's chain replaces a waiting
-pass's chain, which never runs (`dispatcher: a waiting merge chain is dropped for a newer pass's`),
-since the newer tick read fresher candidates. A replaced chain whose tick searched for gate-passed
-PRs releases that sweep time, so the next pass searches again. A chain that fails is one
-`dispatcher: merge chain failed: <category>` line, and the next one still runs.
-On a stop, no chain starts (`dispatcher:
-stopping, no merge chain starts`), a waiting one never runs, and the dispatcher exits once the chain
-in hand finishes. Merges that throw are one `dispatcher: merge step failed: <category>` line, and
-the release steps and the pushes still run. When the check before the release steps throws, those
-steps wait for the next pass and the pushes still run.
+[merge on green](queue-merge.md#merge-on-green) and the release steps, runs on one chain per
+repository, so a slow repository delays only itself (spy4x/issuemill#3435). At most 8 repository
+jobs run at once across all repositories (`MERGE_LANES` in
+`libs/server/engine-queue/merge-green.ts`).
+Each repository has at most one running job and one waiting pass job. A newer pass's job for a
+repository replaces its waiting pass job, which never runs
+(`dispatcher: a waiting merge chain for <repo> is dropped for a newer pass's`), since the newer
+tick read fresher candidates. A replaced swept job releases its sweep time for that repository
+only, so the next pass searches it again. Each repository's release steps run after its merges on
+the same chain, scoped to that repository, so a release merge and an ordinary merge of the same
+repository never overlap. A repository with pending releases or eligible batches gets a job even
+when no pull request is ready, and runs only its release steps unless it has merge candidates, is
+covered by a clean partial search, or has remembered pull requests on a full sweep.
+Recovery and the pushes run on a small single-flight chain of their own right after the starts,
+not gated by the 8 repository slots and not waiting for any merge. `busySince` reports the start
+of the oldest running job across all chains, so one job running past 2 hours still stops watchdog
+pings while other repositories keep merging. A job that fails is one
+`dispatcher: merge chain failed: <category>` line, and the next one still runs. Each repository
+job logs its start and finish with active count, limit, wait time, wait reason (`none`,
+`same-repo`, or `limit`), and duration.
+On a stop, no chain starts (`dispatcher: stopping, no merge chain starts`), waiting jobs are
+cleared (`dispatcher: stopping, the waiting merge chain never runs`), and the dispatcher exits once
+every running job finishes. Merges that throw are one `dispatcher: merge step failed: <category>`
+line, and the release steps still run. When the check before the release steps throws, those
+steps wait for the next pass.
 
 The dispatcher also merges as soon as main passes. Every 15 seconds, unless the engine is paused, it
 reads the last ten Woodpecker pushes to `main` of each live project that has merge on green on and
@@ -83,11 +95,12 @@ no release steps and no pushes, and starts no lead run (`dispatcher: main's chec
 merge step for it`). A step in which GitHub failed is tried again on the next polls, 3 tries in all,
 then the next pass takes over. One in which GitHub refused a merge is not, so a PR's refusal counts
 once. After a restart the dispatcher has seen nothing, so a pipeline that passed earlier starts one
-step too, and a check that finished meanwhile is not lost. A step runs on the same merge chain, so
-two merge parts never run at once: it waits for the chain in hand and runs before a waiting pass's
-chain, and neither replaces the other. A read that fails or finds no pipeline is tried again at the
-next poll. Two limits remain: a step can wait for the chain in hand, about a minute, longer with
-release steps, and a PR that turns green after main passed waits for the next pass.
+step too, and a check that finished meanwhile is not lost. A step runs on that repository's merge
+chain, so two merge parts for the same repository never run at once: it waits for the job in hand
+and runs before a waiting pass job for that repository, and neither replaces the other. A read that
+fails or finds no pipeline is tried again at the next poll. Two limits remain: a step can wait for
+its repository's job in hand (or for one of the 8 global slots), and a PR that turns green after
+main passed waits for the next pass.
 
 ### Quota history
 

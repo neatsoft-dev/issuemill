@@ -2863,6 +2863,7 @@ async function replacedPass(sql: postgres.Sql, fake: FakeGh, deps: StarterDeps, 
 Deno.test(`merges whose after part a pass with no search replaced are found by the next pass`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
+    await seedReleaseRow(sql, SHOP_REPO, `acme/shop#99`)
     const fake = gatePassedGh()
     const { deps } = starter(sql, () => Promise.resolve())
     await replacedPass(sql, fake, deps, 1)
@@ -6023,6 +6024,7 @@ Deno.test(`release bumps that throw are logged by category`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
     await freshUsage(sql, NOW)
+    await seedReleaseRow(sql, SHOP_REPO, ISSUE)
     const { deps } = starter(sql, () => Promise.resolve())
     const log: string[] = []
     await startingPass(
@@ -6202,6 +6204,7 @@ Deno.test(`the trouble pushes see a lead run of a live project only`, async () =
 Deno.test(`a pass opens the release bumps after the tick commits and logs their lines`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
+    await seedReleaseRow(sql, SHOP_REPO, `acme/shop#99`)
     await freshUsage(sql, NOW)
     const { deps } = starter(sql, () => Promise.resolve())
     const log: string[] = []
@@ -6264,6 +6267,7 @@ async function passWithPause(
   until: Date | null,
 ): Promise<{ calls: number; log: string[] }> {
   await liveShop(sql)
+  await seedReleaseRow(sql, SHOP_REPO, `acme/shop#99`)
   await freshUsage(sql, NOW)
   await sql`INSERT INTO engine_pause (reason, until) VALUES (${reason}, ${until})`
   const { deps } = starter(sql, () => Promise.resolve())
@@ -6358,6 +6362,7 @@ async function stoppedPass(
 Deno.test(`a pass whose signal never aborts runs every phase, from the dead runs to the release steps`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
+    await seedReleaseRow(sql, SHOP_REPO, `acme/shop#99`)
     await freshUsage(sql, NOW)
     const pass = await stoppedPass(sql, new AbortController().signal)
     expect(pass.log.filter((line) => line.includes(`stopping`))).toEqual([])
@@ -6612,6 +6617,9 @@ async function troubledAfterPass(
 ) {
   await liveShop(sql)
   await freshUsage(sql, NOW)
+  await seedReleaseRow(sql, SHOP_REPO, `acme/shop#99`)
+  await sql`INSERT INTO gate_sweep (swept_at, owed)
+    VALUES (${new Date(NOW.getTime() - 60_000)}, ${[SHOP_REPO]}::text[])`
   const fake = shopGh()
   fake.failing.add(`blocked_by ${ISSUE}`)
   const log: string[] = []
@@ -7749,3 +7757,146 @@ for (const how of [`is locked out`, `throws`, `finds merges paused`] as const) {
     })
   })
 }
+
+async function seedReleaseRow(sql: postgres.Sql, repo: string, issue: string): Promise<void> {
+  const id = uuidV7()
+  await sql`INSERT INTO queue_releases
+      (id, source, repo, issue, level, recipe, stage, created_at, updated_at)
+    VALUES (${id}, ${`${repo}#${id}`}, ${repo}, ${issue}, 'patch', '{}'::jsonb, 'queued', ${NOW}, ${NOW})`
+}
+
+Deno.test(`a repository job forwards its repository to all five release operations and leaves another untouched`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    await seedReleaseRow(sql, SHOP_REPO, `acme/shop#1`)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const seen: Record<string, (string | undefined)[]> = {
+      alerter: [],
+      resolver: [],
+      tagger: [],
+      publisher: [],
+      bumper: [],
+    }
+    const bumps = async (target?: string) => {
+      for (const name of [`alerter`, `resolver`, `tagger`, `publisher`, `bumper`]) {
+        seen[name].push(target)
+      }
+      return []
+    }
+    const after = await passUntilStarts(
+      { ...tickDeps(sql, NOW), github: ghCli(fake.exec) },
+      deps,
+      () => {},
+      undefined,
+      undefined,
+      undefined,
+      null,
+      bumps,
+    )
+    const shopJob = after!.repos!.find((job) => job.repo === SHOP_REPO)
+    expect(shopJob).toBeDefined()
+    await shopJob!.run()
+    for (const name of [`alerter`, `resolver`, `tagger`, `publisher`, `bumper`]) {
+      expect(seen[name]).toEqual([SHOP_REPO])
+    }
+  })
+})
+
+Deno.test(`a repository with a pending release and no ready PR runs releases without clearing remembered PRs`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    fake.search = []
+    await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
+    await seedReleaseRow(sql, SHOP_REPO, `acme/shop#1`)
+    await seedDiagnoses(sql, `acme/shop#77`)
+    const deferred = new Map([[`acme/shop#77`, `deadbeef`]])
+    const { deps } = starter(sql, () => Promise.resolve())
+    const bumpedRepos: (string | undefined)[] = []
+    const after = await passUntilStarts(
+      {
+        ...tickDeps(sql, new Date(NOW.getTime() + 60_000)),
+        github: ghCli(fake.exec),
+        mergeLocks: sql,
+        deferred,
+      },
+      deps,
+      () => {},
+      undefined,
+      undefined,
+      undefined,
+      null,
+      (target) => {
+        bumpedRepos.push(target)
+        return Promise.resolve([])
+      },
+    )
+    const shopJob = after!.repos!.find((job) => job.repo === SHOP_REPO)
+    expect(shopJob).toBeDefined()
+    await shopJob!.run()
+    expect(bumpedRepos).toEqual([SHOP_REPO])
+    expect(deferred.has(`acme/shop#77`)).toBe(true)
+    expect(await diagnosedPrs(sql)).toEqual([`acme/shop#77`])
+  })
+})
+
+Deno.test(`a repository with a remembered PR on a clean sweep gets a job with only its repo and clears it`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    fake.search = [{ number: 4, repository: { nameWithOwner: MASTER_REPO }, url: `x` }]
+    await seedDiagnoses(sql, `acme/shop#88`)
+    const deferred = new Map([[`acme/shop#88`, `deadbeef`]])
+    const { deps } = starter(sql, () => Promise.resolve())
+    const after = await passUntilStarts(
+      { ...tickDeps(sql, NOW), github: ghCli(fake.exec), mergeLocks: sql, deferred },
+      deps,
+      () => {},
+    )
+    const shopJob = after!.repos!.find((job) => job.repo === SHOP_REPO)
+    expect(shopJob).toBeDefined()
+    await shopJob!.run()
+    expect(deferred.has(`acme/shop#88`)).toBe(false)
+    expect(await diagnosedPrs(sql)).toEqual([])
+  })
+})
+
+Deno.test(`a partial unclean search with no candidates clears no remembered PRs`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    await sql`INSERT INTO gate_sweep (swept_at, owed) VALUES (${NOW}, ${[SHOP_REPO]}::text[])`
+    fake.search = null
+    await seedDiagnoses(sql, `acme/shop#99`, `acme/ringmaster#99`)
+    const deferred = new Map([[`acme/shop#99`, `deadbeef`]])
+    const { deps } = starter(sql, () => Promise.resolve())
+    const after = await passUntilStarts(
+      {
+        ...tickDeps(sql, new Date(NOW.getTime() + 60_000)),
+        github: ghCli(fake.exec),
+        mergeLocks: sql,
+        deferred,
+      },
+      deps,
+      () => {},
+    )
+    await after!()
+    expect(deferred.has(`acme/shop#99`)).toBe(true)
+    expect(await diagnosedPrs(sql)).toEqual([`acme/ringmaster#99`, `acme/shop#99`])
+  })
+})
+
+Deno.test(`a dropped waiting repo job calls oweSweeps for that repository only`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const after = await passUntilStarts(
+      { ...tickDeps(sql, NOW), github: ghCli(fake.exec) },
+      deps,
+      () => {},
+    )
+    const shopJob = after!.repos!.find((job) => job.repo === SHOP_REPO)
+    expect(shopJob).toBeDefined()
+    await shopJob!.dropped!()
+    const [row] = await sweepRow(sql)
+    expect(row.swept_at).toEqual(NOW)
+    expect(row.owed).toEqual([SHOP_REPO])
+  })
+})
