@@ -1,5 +1,5 @@
 import { expect } from "@std/expect"
-import { Provider, type ProviderPool, runPlacement } from "./provider.ts"
+import { placeRun, Provider, type ProviderPool, runPlacement } from "./provider.ts"
 import { RunMode } from "./run-mode.ts"
 
 Deno.test(`without a pool a read run starts on a Claude account only`, () => {
@@ -112,3 +112,96 @@ for (
     expect(available.map((entry) => entry.starts)).toEqual(expected)
   })
 }
+
+Deno.test(`equal weights prefer higher remaining pace per hour`, () => {
+  const pool: ProviderPool = {
+    available: [
+      { ...primary, weight: 1, starts: 0, pace: 98 / 134 },
+      { ...codex, weight: 1, starts: 0, pace: 62 / 6 },
+      { ...agy, weight: 1, starts: 0, pace: 30 / 154 },
+    ],
+  }
+  const placed = placeRun(RunMode.Write, primary.account, primary.provider, pool)
+  expect(placed).toEqual({
+    ...codex,
+    reason: `behind weekly pace (10.33%/h, weight 1)`,
+  })
+})
+
+Deno.test(`session-limited accounts yield to eligible non-limited accounts and stay eligible if all are full`, () => {
+  const limited = { ...primary, weight: 1, starts: 0, pace: 10, sessionLimited: true }
+  const open = { ...codex, weight: 1, starts: 5, pace: 0, sessionLimited: false }
+  expect(placeRun(RunMode.Write, primary.account, primary.provider, { available: [limited, open] }))
+    .toEqual({
+      ...codex,
+      reason: `weighted rotation (5 starts, weight 1)`,
+    })
+  expect(placeRun(RunMode.Write, primary.account, primary.provider, { available: [limited] }))
+    .toEqual({
+      ...primary,
+      reason: `weighted rotation (0 starts, weight 1, session full)`,
+    })
+})
+
+Deno.test(`assigned runs divide urgency score so simultaneous starts spread out`, () => {
+  const first = { ...primary, weight: 1, starts: 0, pace: 6, assigned: 1 }
+  const second = { ...codex, weight: 1, starts: 0, pace: 4, assigned: 0 }
+  expect(placeRun(RunMode.Write, primary.account, primary.provider, { available: [first, second] }))
+    .toEqual({
+      ...codex,
+      reason: `behind weekly pace (4.00%/h, weight 1)`,
+    })
+  const busy = { ...second, assigned: 1 }
+  expect(placeRun(RunMode.Write, primary.account, primary.provider, { available: [first, busy] }))
+    .toEqual({
+      ...primary,
+      reason: `behind weekly pace (6.00%/h, weight 1, 1 active)`,
+    })
+})
+
+Deno.test(`weighted urgency ties fall back to starts per weight then higher weight then pool order`, () => {
+  const pool: ProviderPool = {
+    available: [
+      { ...primary, weight: 1, starts: 1, pace: 6 },
+      { ...agy, weight: 2, starts: 2, pace: 3 },
+      { ...codex, weight: 2, starts: 2, pace: 3 },
+    ],
+  }
+  expect(runPlacement(RunMode.Write, primary.account, primary.provider, pool)).toEqual(agy)
+  const startsTie: ProviderPool = {
+    available: [
+      { ...primary, weight: 1, starts: 2, pace: 6 },
+      { ...codex, weight: 2, starts: 2, pace: 3 },
+    ],
+  }
+  expect(runPlacement(RunMode.Write, primary.account, primary.provider, startsTie)).toEqual(codex)
+})
+
+Deno.test(`zero-weight accounts stay reserves even with high pace and all-zero prefers non-session-limited`, () => {
+  const reserve = { ...primary, weight: 0, starts: 0, pace: 100 }
+  const active = { ...codex, weight: 1, starts: 50, sessionLimited: true }
+  expect(
+    placeRun(RunMode.Write, primary.account, primary.provider, { available: [reserve, active] }),
+  )
+    .toEqual({
+      ...codex,
+      reason: `weighted rotation (50 starts, weight 1, session full)`,
+    })
+  const reserveFull = { ...primary, weight: 0, starts: 0, sessionLimited: true }
+  const reserveOpen = { ...other, weight: 0, starts: 3 }
+  expect(
+    placeRun(RunMode.Write, primary.account, primary.provider, {
+      available: [reserveFull, reserveOpen],
+    }),
+  ).toEqual({
+    ...other,
+    reason: `zero-weight reserve (3 starts)`,
+  })
+})
+
+Deno.test(`placeRun gives a reason without a pool`, () => {
+  expect(placeRun(RunMode.Write, primary.account, primary.provider)).toEqual({
+    ...primary,
+    reason: `project account`,
+  })
+})

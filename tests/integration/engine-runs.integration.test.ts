@@ -370,7 +370,9 @@ Deno.test(`a run started with a start note records that note as its start event,
       brief,
       startNote: `direction review of a (product)`,
     })
-    expect((await runEvents(sql, plain))[0].detail).toBe(brief)
+    expect((await runEvents(sql, plain))[0].detail).toBe(
+      `account personal: weighted rotation (0 starts, weight 1)\n${brief}`,
+    )
     const [event] = await runEvents(sql, noted)
     expect(event).toMatchObject({
       kind: RunEventKind.Start,

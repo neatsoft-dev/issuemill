@@ -46,11 +46,11 @@ import {
   OLD_REPO,
   OTHER,
   pauseHold,
+  placeRun,
   Provider,
   PROVIDER_NAMES,
   REPO,
   RunMode,
-  runPlacement,
   signInHold,
   WORKSPACE,
 } from "@domain/engine"
@@ -289,7 +289,7 @@ function pathWith(dir: string, path = ``): string {
 
 /** Where {@link start} places a run, or why it places none. */
 export type RunTarget =
-  | { problem: null; target: OfferedAccount; pool?: GroupPool }
+  | { problem: null; target: OfferedAccount; pool?: GroupPool; reason?: string }
   /** `target`: the account the run was meant for, or `null` when its project has none. */
   | { problem: string; unavailable: boolean; target: OfferedAccount | null }
 
@@ -329,8 +329,20 @@ export async function runTarget(
   const candidates = pool && named
     ? { available: pool.available.filter((entry) => entry.account === named) }
     : pool
-  const placement = runPlacement(input.mode, target.account, target.provider, candidates)
-  if (placement) return { problem: null, target: placement, pool }
+  const placement = placeRun(input.mode, target.account, target.provider, candidates)
+  if (placement) {
+    const reason = input.resume
+      ? `resumed session`
+      : input.account
+      ? `named account`
+      : placement.reason
+    return {
+      problem: null,
+      target: { account: placement.account, provider: placement.provider },
+      pool,
+      reason,
+    }
+  }
   // Outside a project there is no pool to say why, so the account's own pause or hold does.
   const own = pool ? null : await pauseReason(sql, target.account, now) ??
     await holdReason(sql, target.account, now)
@@ -482,7 +494,11 @@ export async function start(deps: EngineDeps, input: StartInput, tries = 3): Pro
     } catch (error) {
       return { success: false, error: `the run's files: ${(error as Error).message}` }
     }
-    const note = input.startNote ?? input.brief.slice(0, 300)
+    const note = input.startNote ??
+      (placed.reason ? `account ${account}: ${placed.reason}\n${input.brief}` : input.brief).slice(
+        0,
+        300,
+      )
     // Recovery can retire a registration if this launcher lost its session during file setup.
     const ready = await deps.sql.begin(async (tx) => {
       const [row] = await tx`SELECT status FROM runs WHERE id = ${run.id} FOR UPDATE`

@@ -31,14 +31,42 @@ export interface ProviderPool {
   available: readonly WeightedAccount[]
 }
 
-interface WeightedAccount extends OfferedAccount {
+export interface WeightedAccount extends OfferedAccount {
   weight: number
   starts: number
+  /** Remaining effective weekly allowance per charge-hour when behind pace; 0 otherwise. */
+  pace?: number
+  /** Running runs and runs started since the latest quota reading, across all subscription aliases. */
+  assigned?: number
+  /** Whether the account's current 5-hour session reading is full (100% before reset). */
+  sessionLimited?: boolean
 }
 
-/** Prefer fewer starts per unit of weight. Zero-weight accounts are reserves. */
+/** A selected account and agent along with the human-readable reason for choosing it. */
+export interface RunPlacement extends OfferedAccount {
+  reason: string
+}
+
+function urgencyScore(entry: WeightedAccount): number {
+  return !entry.sessionLimited && (entry.pace ?? 0) > 0
+    ? ((entry.pace ?? 0) * entry.weight) / (1 + Math.max(0, entry.assigned ?? 0))
+    : 0
+}
+
+/**
+ * Prefer non-session-limited accounts with positive weight, then higher quota urgency score
+ * (`pace * weight / (1 + assigned)`), then fewer starts per unit of weight, then higher weight.
+ * Zero-weight accounts are reserves.
+ */
 function compareAccounts(a: WeightedAccount, b: WeightedAccount): number {
-  if (!a.weight || !b.weight) return b.weight - a.weight || a.starts - b.starts
+  if (!a.weight || !b.weight) {
+    if (a.weight !== b.weight) return b.weight - a.weight
+    if (Boolean(a.sessionLimited) !== Boolean(b.sessionLimited)) return a.sessionLimited ? 1 : -1
+    return a.starts - b.starts
+  }
+  if (Boolean(a.sessionLimited) !== Boolean(b.sessionLimited)) return a.sessionLimited ? 1 : -1
+  const diff = urgencyScore(b) - urgencyScore(a)
+  if (Math.abs(diff) > 1e-9) return diff
   return a.starts / a.weight - b.starts / b.weight || b.weight - a.weight
 }
 
@@ -53,9 +81,38 @@ function supportsMode(provider: Provider, mode: RunMode): boolean {
 }
 
 /**
- * The account and agent a run in `mode` starts on, `null` for none: the next one of `pool` by
- * weight, else, without a pool, `account`. An account whose agent cannot run `mode`
- * ({@link supportsMode}) is never one.
+ * The account, agent and reason a run in `mode` starts on, `null` for none: the best eligible
+ * account of `pool` by quota pace and weight, else, without a pool, `account`. An account whose
+ * agent cannot run `mode` ({@link supportsMode}) is never one.
+ */
+export function placeRun(
+  mode: RunMode,
+  account: string,
+  provider: Provider,
+  pool?: ProviderPool,
+): RunPlacement | null {
+  if (pool) {
+    let best: WeightedAccount | undefined
+    for (const entry of pool.available) {
+      if (!supportsMode(entry.provider, mode)) continue
+      if (!best || compareAccounts(entry, best) < 0) best = entry
+    }
+    if (!best) return null
+    const limited = best.sessionLimited ? `, session full` : ``
+    const reason = best.weight === 0
+      ? `zero-weight reserve (${best.starts} starts${limited})`
+      : !best.sessionLimited && (best.pace ?? 0) > 0
+      ? `behind weekly pace (${best.pace!.toFixed(2)}%/h, weight ${best.weight}${
+        best.assigned ? `, ${best.assigned} active` : ``
+      })`
+      : `weighted rotation (${best.starts} starts, weight ${best.weight}${limited})`
+    return { account: best.account, provider: best.provider, reason }
+  }
+  return supportsMode(provider, mode) ? { account, provider, reason: `project account` } : null
+}
+
+/**
+ * The account and agent a run in `mode` starts on, `null` for none: delegates to {@link placeRun}.
  */
 export function runPlacement(
   mode: RunMode,
@@ -63,13 +120,6 @@ export function runPlacement(
   provider: Provider,
   pool?: ProviderPool,
 ): OfferedAccount | null {
-  if (pool) {
-    let best: WeightedAccount | undefined
-    for (const entry of pool.available) {
-      if (!supportsMode(entry.provider, mode)) continue
-      if (!best || compareAccounts(entry, best) < 0) best = entry
-    }
-    return best ? { account: best.account, provider: best.provider } : null
-  }
-  return supportsMode(provider, mode) ? { account, provider } : null
+  const placed = placeRun(mode, account, provider, pool)
+  return placed ? { account: placed.account, provider: placed.provider } : null
 }

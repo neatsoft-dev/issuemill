@@ -47,15 +47,31 @@ the set changes. Remove one of the two folders to offer it again.
 
 ### Group pools
 
-Every live group shares its projects' new runs over its accounts, in proportion to the weights
-set on Limits. An account can take a run when the host has a sign-in for it and no hold or pause of
-it is in force. The next run goes to the account with the fewest new runs per weight. On a tie the
-higher weight goes first, then the earlier name. Weight 0 is a reserve: it takes runs only while no
-account with a weight can.
+Every live group shares its projects' new runs over its accounts. An account can take a run when
+the host has a sign-in for it and no hold or pause of it is in force. Weight 0 is a reserve: it
+takes runs only while no account with a positive weight can.
 
-The count covers the last 24 hours, over the projects the group owns now, without resumed runs. It
-is read again under a lock of the group when a run is recorded, so runs that start together do not
-all land on one account.
+Among positive-weight accounts that can run the mode:
+
+- **Session limits** (a 5-hour reading of 100% before `session_resets_at`) move an account behind
+  non-session-limited accounts, without removing it from the pool so a percentage alone cannot stop
+  the group.
+- **Quota pace** prioritizes accounts behind their weekly pace using remaining effective allowance
+  per charge-hour (`pace * weight / (1 + assigned)`). Pace accounts for fresh weekly readings
+  (within 15 minutes), confirmed refills inside the window, and active or expired trusted
+  promotion intervals (excluding unstarted future offers and never double-counting provider-adjusted
+  readings; conflicting promotions cancel urgency). Missing, stale, future-dated, passed, or > 7 day
+  resets produce no urgency.
+- **Subscription aliases** (`quota_primary`) share one quota timeline and count `assigned` runs
+  (running runs and runs started since the latest quota reading) across every alias of the
+  subscription.
+- **Fallback rotation**: when urgency ties or is 0, the next run goes to the account with the fewest
+  new runs per weight over the last 24 hours (without resumed runs). On a tie the higher weight goes
+  first, then the earlier name.
+
+Selection runs again under the group's advisory lock when a run is recorded, so simultaneous starts
+see newly assigned runs and spread out. When `startNote` is omitted, the run's `Start` event records
+the selected account and placement reason.
 
 - **A held or paused account** gets no new run. Its projects go on with the group's other accounts,
   and it takes its share again when the hold or pause ends. A project waits only while no account of

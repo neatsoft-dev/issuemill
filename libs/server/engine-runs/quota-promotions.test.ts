@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { Provider } from "@domain/engine"
-import { activePromotions, type QuotaPromotion } from "./quota-promotions.ts"
+import { activePromotions, type QuotaPromotion, windowPromotions } from "./quota-promotions.ts"
 
 const day = (n: number) => new Date(Date.UTC(2026, 11, n))
 const scope = { provider: Provider.Codex, subscription: `primary`, pool: `all` }
@@ -97,4 +97,36 @@ Deno.test(`duplicates count once and conflicting active terms cancel the benefit
       expect(activePromotions(records, day(4))(scope, week)).toBeNull()
     }
   }
+})
+
+Deno.test(`windowPromotions keeps expired and active intervals clipped to the window and skips future ones`, () => {
+  const expired: QuotaPromotion = { ...offer, start: day(0), end: day(3), multiplier: 2 }
+  const active: QuotaPromotion = { ...offer, start: day(3), end: day(10), multiplier: 2 }
+  const future: QuotaPromotion = { ...offer, start: day(5), end: day(7), multiplier: 3 }
+  const resolved = windowPromotions([expired, active, future], day(4))(scope, day(8), day(2))
+  expect(resolved).toEqual([
+    { start: day(2), end: day(3), multiplier: 2 },
+    { start: day(3), end: day(8), multiplier: 2 },
+  ])
+})
+
+Deno.test(`windowPromotions skips double-counting adjusted records and cancels on conflict`, () => {
+  const adjusted: QuotaPromotion = { ...offer, providerAdjusted: true }
+  expect(windowPromotions([adjusted], day(4))(scope, day(8), null)).toEqual([])
+  expect(windowPromotions([adjusted, offer], day(4))(scope, day(8), null)).toBeNull()
+  expect(windowPromotions([offer, adjusted], day(4))(scope, day(8), null)).toBeNull()
+  expect(
+    windowPromotions([offer, { ...offer, start: day(4), end: day(6), multiplier: 3 }], day(4))(
+      scope,
+      day(8),
+      null,
+    ),
+  ).toBeNull()
+})
+
+Deno.test(`windowPromotions deduplicates identical records and filters scope and invalid entries`, () => {
+  const otherScope = { ...offer, subscription: `other` }
+  const bad = { ...offer, multiplier: 1 }
+  expect(windowPromotions([offer, { ...offer }, otherScope, bad], day(4))(scope, day(8), null))
+    .toEqual([interval])
 })
