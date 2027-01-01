@@ -9,11 +9,14 @@ import { checkoutOf } from "@server/engine-settings/install.ts"
 import { type GitHub, MAX_OVERLAPS, parts } from "./github.ts"
 import { overlappingMigrations } from "./migration-overlap.ts"
 import { safeBranch, type ScratchRun } from "./scratch-tree.ts"
+import { oneLine } from "./starter.ts"
 
 /** How long one local git command may take. */
 const GIT_TIMEOUT_MS = 10_000
 /** How long the fetch of missing commits may take. */
 const FETCH_TIMEOUT_MS = 20_000
+/** How long a repository is not fetched after a fetch timed out: a pass has no time to wait again. */
+const FETCH_PAUSE_MS = 5 * 60_000
 /** How long the read of main's tip may take. */
 const TIP_TIMEOUT_MS = 30_000
 
@@ -31,9 +34,12 @@ export function withLocalGit(
   github: GitHub,
   run: ScratchRun,
   log: (line: string) => void,
+  now: () => number = Date.now,
 ): GitHub {
   const overlapping = new Map<string, Promise<boolean>>()
   const fallingBack = new Set<string>()
+  /** When each repository whose fetch timed out may be fetched again. */
+  const fetchAgainAt = new Map<string, number>()
 
   /** A failed command's error: `what`, then a timeout, the first line of stderr or `silent`. */
   const failed = (
@@ -55,7 +61,7 @@ export function withLocalGit(
   /**
    * The checkout of `repo`, the merge base of `tip` and `head` in it, and `changed`, the paths that
    * differ between two commits (with `added`, only the new ones; a rename lists both names).
-   * Commits the checkout lacks are fetched once.
+   * Commits the checkout lacks are fetched once, unless a fetch timed out a short time ago.
    */
   const sinceFork = async (repo: string, tip: string, head: string) => {
     const checkout = checkoutOf(repo)
@@ -64,8 +70,9 @@ export function withLocalGit(
     let merged = await command(checkout, [`merge-base`, tip, head])
     // 128 is git's "no such commit"; 1, no common ancestor, is no reason to fetch.
     if (merged.code === 128) {
+      if (now() < (fetchAgainAt.get(repo) ?? 0)) throw new Error(`a recent git fetch timed out`)
       // Objects only: no ref and no FETCH_HEAD, so it cannot race another fetch.
-      await git(checkout, [
+      const fetched = await command(checkout, [
         `fetch`,
         `--no-write-fetch-head`,
         `--no-tags`,
@@ -76,6 +83,8 @@ export function withLocalGit(
         tip,
         head,
       ], FETCH_TIMEOUT_MS)
+      if (fetched.signal) fetchAgainAt.set(repo, now() + FETCH_PAUSE_MS)
+      if (!fetched.success) throw failed(`git fetch`, fetched)
       merged = await command(checkout, [`merge-base`, tip, head])
     }
     if (!merged.success) throw failed(`git merge-base`, merged, `no common ancestor`)
@@ -108,9 +117,8 @@ export function withLocalGit(
       if (error instanceof MainMoved) throw error
       if (!fallingBack.has(repo)) {
         fallingBack.add(repo)
-        log(
-          `${repo}: merge checks ask GitHub, local git cannot answer: ${(error as Error).message}`,
-        )
+        const why = (error as Error).message
+        log(oneLine(`${repo}: merge checks ask GitHub, local git cannot answer: ${why}`))
       }
       return await original()
     }

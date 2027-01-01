@@ -64,6 +64,10 @@ async function rig(files: Record<string, string> = { "a.ts": `a\n` }) {
   const state = {
     tip: base,
     gitTimesOut: false,
+    diffFails: false,
+    /** How every `git fetch` fails, or null to run it. */
+    fetchFails: null as { signal?: string; stderr?: string } | null,
+    now: 0,
     tipFails: false,
     blobFails: false,
     originalThrows: false,
@@ -82,6 +86,12 @@ async function rig(files: Record<string, string> = { "a.ts": `a\n` }) {
       )
     }
     if (state.gitTimesOut) return Promise.resolve({ ...failed, signal: `SIGTERM` })
+    if (state.diffFails && argv.includes(`diff-tree`)) {
+      return Promise.resolve({ ...failed, code: 128, stderr: `fatal: unable to read tree` })
+    }
+    if (state.fetchFails && argv.includes(`fetch`)) {
+      return Promise.resolve({ ...failed, ...state.fetchFails })
+    }
     if (state.blobFails && argv.includes(`cat-file`)) {
       return Promise.resolve({ ...failed, code: 128, stderr: `fatal: bad object` })
     }
@@ -100,6 +110,7 @@ async function rig(files: Record<string, string> = { "a.ts": `a\n` }) {
     } as Partial<GitHub> as GitHub,
     run,
     (line) => logged.push(line),
+    () => state.now,
   )
   const cleanup = async () => {
     setInstall(TEST_INSTALL)
@@ -116,6 +127,7 @@ async function rig(files: Record<string, string> = { "a.ts": `a\n` }) {
     logged,
     github,
     cleanup,
+    fetches: () => commands.filter((argv) => argv.includes(`fetch`)).length,
     /** All three answers for a branch `head` while main's tip is `tip`. */
     async ask(tip: string, head: string) {
       state.tip = tip
@@ -384,11 +396,20 @@ for (
       await Deno.rename(r.checkout, `${r.checkout}-gone`)
       return { head: r.base }
     }],
-    [`the clone is shallow`, async (r) => {
-      await r.commit(r.base, { "b.ts": `b\n` })
+    [`the clone is shallow, though it holds the merge base`, async (r) => {
+      const tip = await r.commit(r.base, { "b.ts": `b\n` })
+      const head = await r.commit(tip, { "c.ts": `c\n` })
       await Deno.rename(r.checkout, `${r.checkout}-full`)
-      await git(r.origin, `clone`, `-q`, `--depth`, `1`, `file://${r.origin}`, r.checkout)
-      return { head: await git(r.checkout, `rev-parse`, `HEAD`) }
+      await git(r.origin, `clone`, `-q`, `--depth`, `2`, `file://${r.origin}`, r.checkout)
+      expect(await git(r.checkout, `merge-base`, tip, head)).toBe(tip)
+      return { tip, head }
+    }],
+    [`the file comparison fails`, async (r) => {
+      r.state.diffFails = true
+      return {
+        tip: await r.commit(r.base, { "b.ts": `b\n` }),
+        head: await r.commit(r.base, { "c.ts": `c\n` }),
+      }
     }],
     [`the histories are unrelated`, async (r) => {
       await git(r.origin, `checkout`, `-q`, `--orphan`, `alone`)
@@ -398,13 +419,13 @@ for (
       r.state.gitTimesOut = true
       return Promise.resolve({ head: r.base })
     }],
-  ] as [string, (r: Awaited<ReturnType<typeof rig>>) => Promise<{ head: string }>][]
+  ] as [string, (r: Awaited<ReturnType<typeof rig>>) => Promise<{ tip?: string; head: string }>][]
 ) {
   Deno.test(`the original client answers when ${name}, logged once`, async () => {
     const r = await rig()
     try {
-      const { head } = await arrange(r)
-      expect(await r.ask(r.base, head)).toEqual(FALLBACK)
+      const { tip = r.base, head } = await arrange(r)
+      expect(await r.ask(tip, head)).toEqual(FALLBACK)
       expect(r.originalCalls).toEqual([`overlaps`, `migrationsGained`, `workflowsGained`])
       expect(r.logged.length).toBe(1)
       expect(r.logged[0]).toContain(`${REPO}: merge checks ask GitHub`)
@@ -424,6 +445,64 @@ Deno.test(`a failed tip read falls back and logs only the first line of stderr`,
     expect(r.logged.length).toBe(1)
     expect(r.logged[0]).toContain(`HTTP 502`)
     expect(r.logged[0]).not.toContain(`second line`)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`the fallback line drops control characters and has a length limit`, async () => {
+  const r = await rig()
+  try {
+    const head = await r.commit(r.base, { "b.ts": `b\n` })
+    r.state.fetchFails = { stderr: `remote:\x1b[31mno\rentry\x07${`x`.repeat(5_000)}` }
+    expect(await r.github.overlaps(REPO, r.base, head)).toBe(true)
+    expect(r.logged.length).toBe(1)
+    expect(r.logged[0]).toContain(`git fetch failed: remote: [31mno entry xxx`)
+    expect(r.logged[0]).not.toMatch(/\p{Cc}/u)
+    expect(r.logged[0].length).toBe(500)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a fetch that timed out is not tried again in that repository for five minutes`, async () => {
+  const r = await rig()
+  try {
+    const other = `acme/other`
+    await git(r.origin, `clone`, `-q`, r.origin, join(dirname(r.checkout), `other`))
+    const head = await r.commit(r.base, { "b.ts": `b\n` })
+    const later = await r.commit(r.base, { "c.ts": `c\n` })
+    r.state.fetchFails = { signal: `SIGTERM` }
+    expect(await r.ask(r.base, head)).toEqual(FALLBACK)
+    expect(r.fetches()).toBe(1)
+    expect(r.logged).toEqual([
+      `${REPO}: merge checks ask GitHub, local git cannot answer: git fetch failed: timed out`,
+    ])
+
+    r.state.fetchFails = null
+    r.state.now = 5 * 60_000 - 1
+    expect(await r.github.overlaps(REPO, r.base, later)).toBe(true)
+    expect(r.fetches()).toBe(1)
+    // Commits the checkout has need no fetch, and another repository has its own remote.
+    expect(await r.github.overlaps(REPO, r.base, r.base)).toBe(false)
+    expect(await r.github.overlaps(other, r.base, later)).toBe(false)
+    expect(r.fetches()).toBe(2)
+
+    r.state.now = 5 * 60_000
+    expect(await r.github.migrationsGained(REPO, `main`, later)).toEqual([])
+    expect(r.fetches()).toBe(3)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a fetch that fails without a timeout is tried again by the next check`, async () => {
+  const r = await rig()
+  try {
+    const head = await r.commit(r.base, { "b.ts": `b\n` })
+    r.state.fetchFails = { stderr: `fatal: no route` }
+    expect(await r.ask(r.base, head)).toEqual(FALLBACK)
+    expect(r.fetches()).toBe(3)
   } finally {
     await r.cleanup()
   }
