@@ -33,9 +33,11 @@ the set changes. Remove one of the two folders to offer it again.
 
 - A new run of a project starts on an account of the project's group, chosen by weight
   ([group pools](#group-pools)).
-- Reads and planning runs (a chat, a planning pass, the retro) start only on the group's Claude
-  Code accounts. Their brief and their tool limits (`--allowedTools`, `dontAsk`; no tools at all
-  for a planning run) are Claude Code's.
+- Reads (a chat, the retro) start only on the group's Claude Code accounts. Their brief and their
+  tool limits (`--allowedTools`, `dontAsk`) are Claude Code's.
+- A planning run starts on the group's Claude Code or Antigravity accounts, never on Codex. Claude
+  Code runs it without tools, and Antigravity with its file, command, page and MCP actions denied
+  ([Antigravity](#antigravity)).
 - An account with a hold that has not ended (`engine_account_holds`) or a pause of the owner
   ([engine-pause.md](engine-pause.md#pause-one-account)) gets no new run of a group's project. A
   usage-limit hold, unlike the other holds, also refuses the account's command line inside runs of
@@ -62,7 +64,8 @@ all land on one account.
   outside the group is refused.
 - **`--resume <run>`** stays on that run's account, since only it holds the session. While it is
   held or paused, the resume is refused.
-- **No Claude Code account** that can take a run in the group means its reads and plans are refused.
+- **No Claude Code account** that can take a run in the group means its reads are refused. Its
+  planning runs are refused only when no Antigravity account can take one either.
 - **A group none of whose accounts has a sign-in on the host** shares nothing: its projects' runs
   are refused for their own account's missing sign-in.
 
@@ -215,7 +218,7 @@ Each entry named `agy-<suffix>` offers that full account name. Use lowercase let
 and hyphens, starting the suffix with a letter or digit, up to 40 characters including `agy-`.
 After the dispatcher discovers the names, assign each unused alias to its own group in Limits.
 It then shares that group's runs by its [weight](#group-pools). Keep the group's
-own Claude account for Read and Plan. A name shared with another provider is unavailable.
+own Claude account for reads. A name shared with another provider is unavailable.
 
 To undo this, move any projects on an alias to another account of their group, then remove its
 empty marker with `rmdir`.
@@ -227,6 +230,21 @@ Launch checks the marker and subscription settings again.
 agy --input-format stream-json --output-format stream-json --json-schema '<answer schema>' \
   --model <model> [--effort <effort>] --dangerously-skip-permissions
 ```
+
+A planning run replaces `--dangerously-skip-permissions` with:
+
+```sh
+  --mode plan --sandbox --settings '<planning settings>'
+```
+
+The planning settings (`AGY_PLAN_SETTINGS` in `agy.ts`) deny reading and writing files, running
+commands, opening web pages and calling MCP tools. The first two flags alone are not enough: on a
+host whose own settings approve every tool, such a run still wrote files and read a `.env`. Every
+action is denied outright, because one left to ask ends a headless run without an answer. The
+settings cannot deny two things:
+
+- **Web search.** Its queries reach Google, which already receives the brief.
+- **Starting a subagent.** It runs under the same denials.
 
 `--effort` passes the run's effort only when the model's slug names none: `agy` refuses it beside
 a slug such as `gemini-4-carbon-high`, which carries its own.

@@ -601,8 +601,8 @@ async function projectContext(deps: EngineDeps, run: Run): Promise<string> {
 
 /**
  * The file `supervise` feeds the agent: the brief (`prompt.md`) for Claude Code, which takes the
- * harness's rules as a flag, and for any agent without {@link Agent.stdin} on a read run or without
- * a harness. Any other agent reads the harness's rules in front of the brief
+ * harness's rules as a flag, and for any agent without {@link Agent.stdin} on a read or planning
+ * run or without a harness. Any other agent reads the harness's rules in front of the brief
  * ({@link rulesThenBrief}), in the form its `stdin` gives, from a file of their own written anew
  * each time, so `prompt.md` stays the brief and a second supervisor never adds the rules or the
  * wrapping twice. Throws when the brief is missing or over {@link PROMPT_MAX_BYTES}.
@@ -615,7 +615,7 @@ async function agentPrompt(
   paths: ReturnType<typeof runFiles>,
   context: string,
 ): Promise<string> {
-  const rules = harness !== null && run.mode !== RunMode.Read &&
+  const rules = harness !== null && run.mode !== RunMode.Read && run.mode !== RunMode.Plan &&
       agent.provider !== Provider.Claude
     ? harness.rules
     : null

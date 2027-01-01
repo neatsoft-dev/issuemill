@@ -44,6 +44,30 @@ export function agyModel(model: string): string {
 }
 
 /**
+ * The settings a planning run gets as `--settings`. `--mode plan --sandbox` alone is not enough: on
+ * a host whose settings approve every tool, such a run still wrote files, read a `.env` and had
+ * network. Every action is denied by name, because one left to ask ends a headless run without an
+ * answer. No action covers web search or starting a subagent, so both stay
+ * possible; a subagent runs under the same denials.
+ */
+export const AGY_PLAN_SETTINGS = {
+  toolPermission: `strict`,
+  allowNonWorkspaceAccess: false,
+  permissions: {
+    allow: [],
+    ask: [],
+    deny: [
+      `read_file(*)`,
+      `write_file(*)`,
+      `command(*)`,
+      `read_url(*)`,
+      `execute_url(*)`,
+      `mcp(*)`,
+    ],
+  },
+}
+
+/**
  * The `agy` command line of `run`; the brief comes on standard input as one stream-json `user`
  * message ({@link agyStdin}). Since `agy` 1.5.27 `-p` takes the prompt as its value, so a brief
  * there would hit the 128 KiB limit on one argument; `--input-format stream-json` reads it from
@@ -51,7 +75,7 @@ export function agyModel(model: string): string {
  * schema inline, and its root is an object, as `agy` requires. Budget and turns have no flag: the
  * supervisor stops the run on its estimate. The owner's messages and the stop flag reach the model
  * through the `PreInvocation` hook ({@link AGY_HOOKS}), not through a flag, so `paths` is unused
- * here.
+ * here. A planning run is sandboxed under {@link AGY_PLAN_SETTINGS}; any other skips permissions.
  *
  * Throws for a read run, which keeps running on Claude Code because `agy` has no per-command allow
  * list, and for a resumed run, which Antigravity cannot fork under a new id.
@@ -73,7 +97,9 @@ export function agyArgs(run: Run, _paths: AgentPaths): string[] {
     `--model`,
     model,
     ...effort,
-    `--dangerously-skip-permissions`,
+    ...(run.mode === RunMode.Plan
+      ? [`--mode`, `plan`, `--sandbox`, `--settings`, JSON.stringify(AGY_PLAN_SETTINGS)]
+      : [`--dangerously-skip-permissions`]),
   ]
 }
 

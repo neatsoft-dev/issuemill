@@ -4057,6 +4057,34 @@ Deno.test(`an Antigravity write run on the machine's own harness reads its brief
   })
 })
 
+Deno.test(`a group with only an Antigravity account plans on it, sandboxed, on the brief alone without the harness rules`, async () => {
+  await withSchema(async (sql) => {
+    const w = await agyWorld(sql)
+    w.deps.harness = () => Promise.resolve(HARNESS)
+    const id = await started(w, { ...AGY_INPUT, mode: RunMode.Plan })
+    expect(await accountOf(w, id)).toBe(AGY_ACCOUNT)
+    await supervise(w.deps, id)
+    const argv = w.execs.at(-1)!
+    expect(argv).toContain(`agy`)
+    expect(argv.slice(argv.indexOf(`--mode`), -1))
+      .toEqual([`--mode`, `plan`, `--sandbox`, `--settings`])
+    expect(argv).not.toContain(`--dangerously-skip-permissions`)
+    expect(stdinOf(w, argv)).toBe(agyStdin(AGY_INPUT.brief))
+  })
+})
+
+Deno.test(`a group with only an Antigravity account refuses a read and starts nothing`, async () => {
+  await withSchema(async (sql) => {
+    const w = await agyWorld(sql)
+    expect((await start(w.deps, { ...AGY_INPUT, mode: RunMode.Read })).body).toEqual({
+      success: false,
+      error: `no eligible account in the group pool for read`,
+    })
+    expect(await sql`SELECT id FROM runs`).toEqual([])
+    expect(w.runner.started).toEqual([])
+  })
+})
+
 Deno.test(`an Antigravity run supervised twice reads its wrapped brief once and keeps its brief file as it was`, async () => {
   await withSchema(async (sql) => {
     const w = await agyWorld(sql)

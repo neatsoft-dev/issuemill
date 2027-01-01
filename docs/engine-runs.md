@@ -113,6 +113,8 @@ gets the handoff advice. Write and lead mode leave out `Workflow` and `ScheduleW
 [planning run](queue-tables.md#planning-runs-on-a-live-project), runs with `dontAsk`, the same
 refusals as read mode and always `--tools ""`: it has no built-in tool, and its brief holds the
 issue texts it needs, the owner's only. Without tool calls it never sees a graceful stop's text.
+On an Antigravity account it gets [that agent's own limits](engine-providers.md#antigravity)
+instead.
 Only the dispatcher starts a lead or planning run: `--mode` takes `read` or `write`.
 
 ## Commands
@@ -267,8 +269,9 @@ cost. It has no subscription windows, so the Limits page shows no reading for it
 pace reads 0 ([queue-limits.md](queue-limits.md#the-ranking)).
 
 An account signed in to Codex runs `codex exec` instead, and one signed in to Antigravity runs
-`agy --input-format stream-json`. A read or planning run always runs
-Claude Code: [engine-providers.md](engine-providers.md) says how, and what differs. The rest of
+`agy --input-format stream-json`. A read run always runs Claude Code, and a planning run Claude
+Code or Antigravity: [engine-providers.md](engine-providers.md) says how, and what differs. The
+rest of
 this page describes Claude Code's runs.
 
 ## The harness
@@ -319,7 +322,8 @@ neither
 takes them on its command line. It reads `rules.md`'s text, a line that ends it, then its brief,
 from `rules-prompt.md` in the run's folder, rewritten each time the run starts; `prompt.md` stays
 the brief alone. An Antigravity run always reads `rules-prompt.md`: it holds the rules and the
-brief, or the brief alone without a harness, as one stream-json `user` message.
+brief, or the brief alone for a planning run or without a harness, as one stream-json `user`
+message.
 
 Every lead or write run also gets a short headless rule as `--append-system-prompt`
 (`HEADLESS_RULE` in `claude-args.ts`), whatever `ENGINE_HARNESS` says, `machine` included: run

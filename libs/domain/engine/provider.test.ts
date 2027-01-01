@@ -1,14 +1,19 @@
 import { expect } from "@std/expect"
-import { Provider, runPlacement } from "./provider.ts"
+import { Provider, type ProviderPool, runPlacement } from "./provider.ts"
 import { RunMode } from "./run-mode.ts"
 
-Deno.test(`a read or planning run on a Codex account needs a group Claude account`, () => {
-  for (const mode of [RunMode.Read, RunMode.Plan]) {
-    expect(runPlacement(mode, `work`, Provider.Codex))
-      .toBeNull()
-    expect(runPlacement(mode, `work`, Provider.Claude))
-      .toEqual({ account: `work`, provider: Provider.Claude })
+Deno.test(`without a pool a read run starts on a Claude account only`, () => {
+  expect(runPlacement(RunMode.Read, `work`, Provider.Claude))
+    .toEqual({ account: `work`, provider: Provider.Claude })
+  expect(runPlacement(RunMode.Read, `work`, Provider.Antigravity)).toBeNull()
+  expect(runPlacement(RunMode.Read, `work`, Provider.Codex)).toBeNull()
+})
+
+Deno.test(`without a pool a planning run starts on a Claude or Antigravity account, never on Codex`, () => {
+  for (const provider of [Provider.Claude, Provider.Antigravity]) {
+    expect(runPlacement(RunMode.Plan, `work`, provider)).toEqual({ account: `work`, provider })
   }
+  expect(runPlacement(RunMode.Plan, `work`, Provider.Codex)).toBeNull()
 })
 
 Deno.test(`a write or lead run runs on its project's account, whatever its agent`, () => {
@@ -31,22 +36,36 @@ Deno.test(`empty weighted groups never fall back to the primary`, () => {
   }
 })
 
-Deno.test(`Read and Plan rank only Claude accounts by starts per weight`, () => {
+Deno.test(`Read ranks only Claude accounts by starts per weight`, () => {
   const available = [
     { ...codex, weight: 1, starts: 0 },
     { ...agy, weight: 1, starts: 0 },
   ]
-  for (const mode of [RunMode.Read, RunMode.Plan]) {
-    expect(runPlacement(mode, primary.account, primary.provider, { available })).toBeNull()
-    const pool = {
+  const placed = (pool: ProviderPool) =>
+    runPlacement(RunMode.Read, primary.account, primary.provider, pool)
+  expect(placed({ available })).toBeNull()
+  expect(placed({
+    available: [
+      ...available,
+      { ...primary, weight: 1, starts: 2 },
+      { ...other, weight: 2, starts: 3 },
+    ],
+  })).toEqual(other)
+})
+
+Deno.test(`Plan ranks Claude and Antigravity accounts by starts per weight and skips Codex`, () => {
+  const placed = (agyStarts: number) =>
+    runPlacement(RunMode.Plan, primary.account, primary.provider, {
       available: [
-        ...available,
+        { ...codex, weight: 1, starts: 0 },
         { ...primary, weight: 1, starts: 2 },
-        { ...other, weight: 2, starts: 3 },
+        { ...agy, weight: 2, starts: agyStarts },
       ],
-    }
-    expect(runPlacement(mode, primary.account, primary.provider, pool)).toEqual(other)
-  }
+    })
+  expect(placed(3)).toEqual(agy)
+  expect(placed(5)).toEqual(primary)
+  const available = [{ ...codex, weight: 1, starts: 0 }]
+  expect(runPlacement(RunMode.Plan, primary.account, primary.provider, { available })).toBeNull()
 })
 
 Deno.test(`Write and Lead break equal ratios by higher weight then pool order`, () => {
