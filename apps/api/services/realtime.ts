@@ -199,6 +199,7 @@ const ENGINE_ERROR_CODES: Record<
   PAUSE_CHANGED: "conflict",
   PUSH_TEST_INVALID: "bad_request",
   PROJECT_LIVE_INVALID: "bad_request",
+  PROJECT_CLOUD_INVALID: "bad_request",
   PROJECT_CHECKS_INVALID: "bad_request",
   PROJECT_STOP_INVALID: "bad_request",
   PROJECT_STOP_CHANGED: "conflict",

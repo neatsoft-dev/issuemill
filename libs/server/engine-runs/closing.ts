@@ -175,7 +175,8 @@ async function carryOut(
       }, run.id)
     }
     case ClosingStep.OverAlert:
-      return await warnOver(sql, deps.push, run, run.costMicros ?? 0, `final`, deps.now())
+      if (run.costMicros === null) return null
+      return await warnOver(sql, deps.push, run, run.costMicros, `final`, deps.now())
     case ClosingStep.AlertPush:
     case ClosingStep.InjectionPush:
     case ClosingStep.GoodPush: {
