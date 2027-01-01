@@ -133,6 +133,8 @@ Deno.test(`#3200 live Codex polls skip idle, paused and fresh accounts and date 
       VALUES ('codex', ${Provider.Codex}), ('paused', ${Provider.Codex})`
     await live(sql, `paused`)
     await pause(sql, `paused`)
+    // A group of its own, so only its shadow project can name it.
+    await accountInGroup(sql, `codex`, await otherGroup(sql))
     await live(sql, `codex`)
     await sql`UPDATE queue_projects SET shadow = TRUE WHERE project = 'codex'`
     const { state, poll } = polling(sql)

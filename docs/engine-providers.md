@@ -59,15 +59,15 @@ all land on one account.
 
 - **A held or paused account** gets no new run. Its projects go on with the group's other accounts,
   and it takes its share again when the hold or pause ends. A project waits only while no account of
-  its group can take a run, and then says why its own account cannot.
+  its group can take a run, and then says why each of them cannot.
 - **`--account <name>`** starts on any account of the project's group that can take the run. One
   outside the group is refused.
 - **`--resume <run>`** stays on that run's account, since only it holds the session. While it is
   held or paused, the resume is refused.
 - **No Claude Code account** that can take a run in the group means its reads are refused. Its
   planning runs are refused only when no Antigravity account can take one either.
-- **A group none of whose accounts has a sign-in on the host** shares nothing: its projects' runs
-  are refused for their own account's missing sign-in.
+- **A group with no account, or none with a sign-in on the host,** runs nothing: its projects'
+  runs are refused, naming what is missing.
 
 The group's daily limit and its deletion stop every account's runs. Existing runs keep their
 account. `readGroupPools` in `libs/server/engine-settings/project-pool.ts` reads the pools, and

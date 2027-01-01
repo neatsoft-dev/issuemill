@@ -610,13 +610,11 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
         const now = starter.now()
         const live = await liveProjects(tx)
         if (!live.has(project)) return false
-        const { inputs, pools } = await readStartInputs(tx, now, [project], live)
+        const { inputs, pools, groups } = await readStartInputs(tx, now, [project], live)
         if (inputs.paused || projectHold(inputs, project)) return false
         // After placement, a free reserve cannot stand in for the account already signed in.
-        const primary = inputs.accounts.get(project)
-        if (!primary) return false
-        const pool = pools.get(primary)
-        if (selected !== null && pool && !pool.available.some((a) => a.account === selected)) {
+        const pool = pools.get(groups.get(project)!)
+        if (selected !== null && !pool?.available.some((a) => a.account === selected)) {
           return false
         }
         const items = await readItems(tx, now)

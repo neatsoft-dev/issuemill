@@ -21,7 +21,10 @@ const OPTIONS = [{ label: `Approve`, detail: `build it` }, { label: `Change`, de
 
 const { withSchema } = migratedSchema({
   max: 2,
-  seed: (sql) => onAccount(sql, `shop`, `personal`),
+  seed: async (sql) => {
+    await onAccount(sql, `shop`, `personal`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
+  },
 })
 
 /** Finish a lead on a design issue with the supplied structured answer. */

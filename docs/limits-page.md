@@ -176,8 +176,8 @@ Each account carries `stats`, its numbers, for every account at once: runs and s
 over both engines' runs, merged PRs from a second (`readAccountRuns`, `readAccountMerged` and
 `accountStats`, `libs/server/engine-overview/account-stats.ts`, called by `readAccountUsage`). A new
 engine's run counts for the account it signed in as. An old engine's run, whose table names no
-account, counts for its project's account now, and for none when that project has none. Runs and
-spend count by when the run started: "today" is the engine day (`engine_local_day`, as the group
+account, counts for its project's stored account now, and for none when that project has none. Runs
+and spend count by when the run started: "today" is the engine day (`engine_local_day`, as the group
 spend counts it), "7 days" the 7 × 24 hours before the read. Spend is a run's cost or, for a new
 engine's run without one, its estimate, as the group spend reads it.
 

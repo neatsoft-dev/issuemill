@@ -40,7 +40,7 @@ import {
 import { createHostSql, HOST_LOCK_POOL_MAX } from "../../libs/server/db/host-sql.ts"
 import { hostEngineDeps } from "./engine-run.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
-import { claudeCommand, noSignIn } from "../../libs/domain/engine/account.ts"
+import { claudeCommand, DEFAULT_ACCOUNT, noSignIn } from "../../libs/domain/engine/account.ts"
 import { Provider, runPlacement } from "../../libs/domain/engine/provider.ts"
 import { RunMode } from "../../libs/domain/engine/run-mode.ts"
 import {
@@ -99,14 +99,13 @@ export async function dryRunEnv(
   const refused = (account: string | null, cause: string) => ({
     refused: `the dry run cannot sign in${account === null ? `` : ` as ${account}`}: ${cause}`,
   })
-  if (run.problem !== null) return refused(run.account, run.problem)
-  const placement = runPlacement(
-    RunMode.Read,
-    run.account,
-    await deps.provider(run.account),
-    run.pool,
-  )
-  if (!placement) return refused(run.account, `no eligible Claude account in its group`)
+  if (run.problem !== null) return refused(null, run.problem)
+  // A project's pool names the account; outside a project the run's own is the one.
+  const own = run.account ?? DEFAULT_ACCOUNT
+  const placement = runPlacement(RunMode.Read, own, await deps.provider(own), run.pool)
+  if (!placement) {
+    return refused(run.account, run.pool?.reason ?? `no eligible Claude account in its group`)
+  }
   const { account } = placement
   const reading = await deps.signIn(account)
   if (reading.signIn === null) return refused(account, noSignIn(account, reading.cause))

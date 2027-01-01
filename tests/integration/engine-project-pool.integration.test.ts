@@ -12,18 +12,15 @@ const { withSchema } = migratedSchema({ max: 1 })
 const now = RUN.startedAt
 const later = new Date(now.getTime() + 1)
 
-for (const state of [`deleted`, `no profiles`]) {
-  Deno.test(`a group has no pool: ${state}`, async () => {
-    await withSchema(async (sql) => {
-      await onAccount(sql, `shop`, `main`)
-      if (state === `deleted`) {
-        await sql`INSERT INTO engine_accounts (account) VALUES ('main')`
-        await sql`UPDATE groups SET deleted_at = ${now} WHERE id = ${await engineGroup(sql)}`
-      }
-      expect((await readGroupPools(sql, now)).get(`main`)).toBeUndefined()
-    })
+Deno.test(`a deleted group has no pool`, async () => {
+  await withSchema(async (sql) => {
+    await onAccount(sql, `shop`, `main`)
+    const group = await engineGroup(sql)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('main')`
+    await sql`UPDATE groups SET deleted_at = ${now} WHERE id = ${group}`
+    expect((await readGroupPools(sql, now)).get(group)).toBeUndefined()
   })
-}
+})
 
 Deno.test(`a group whose every offered account is paused has an empty pool`, async () => {
   await withSchema(async (sql) => {
@@ -31,8 +28,14 @@ Deno.test(`a group whose every offered account is paused has an empty pool`, asy
     await sql`INSERT INTO engine_accounts (account) VALUES ('main')`
     await sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
       VALUES ('main', 'rest', 1)`
-    expect((await readGroupPools(sql, now)).get(`main`))
-      .toEqual({ group: await engineGroup(sql), available: [] })
+    const group = await engineGroup(sql)
+    const paused = `main is paused: rest; it waits until it is resumed`
+    expect((await readGroupPools(sql, now)).get(group)).toEqual({
+      group,
+      members: new Map([[`main`, paused]]),
+      available: [],
+      reason: paused,
+    })
   })
 })
 
@@ -52,10 +55,11 @@ Deno.test(`every member shares its own group's weighted accounts, one without a 
     await accountInGroup(sql, `outside`, await otherGroup(sql))
     await sql`INSERT INTO engine_accounts (account) VALUES ('outside')`
     const pools = await readGroupPools(sql, now)
-    for (const account of [`missing`, `beta`]) {
-      expect(pools.get(account)?.available).toEqual(members)
-    }
-    expect(pools.get(`outside`)?.available.map((a) => a.account)).toEqual([`outside`])
+    const pool = pools.get(await engineGroup(sql))
+    expect(pool?.available).toEqual(members)
+    expect(pool?.members.get(`missing`)).toBe(`No sign-in for account missing`)
+    expect(pool?.reason).toBeNull()
+    expect(pools.get(await otherGroup(sql))?.available.map((a) => a.account)).toEqual([`outside`])
   })
 })
 
@@ -74,9 +78,10 @@ for (const block of [`indefinite`, `pause`, `quota`, `failure`, `sign-in`]) {
           block === `sign-in`
         })`
       }
-      const active = (await readGroupPools(sql, now)).get(`main`)
+      const group = await engineGroup(sql)
+      const active = (await readGroupPools(sql, now)).get(group)
       expect(active?.available.map((a) => a.account)).toEqual([`peer`])
-      const expired = (await readGroupPools(sql, later)).get(`main`)
+      const expired = (await readGroupPools(sql, later)).get(group)
       expect(expired?.available.map((a) => a.account)).toEqual(
         block === `indefinite` ? [`peer`] : [`main`, `peer`],
       )
@@ -104,7 +109,7 @@ Deno.test(`a group's pool counts the recent new starts of its own projects only`
         { startedAt: later },
       ]
     ) await insertRun(sql, { ...run, id: uuidV7(), ...changes })
-    const pool = (await readGroupPools(sql, now)).get(`main`)
+    const pool = (await readGroupPools(sql, now)).get(await engineGroup(sql))
     expect(pool?.available.map(({ account, starts }) => [account, starts])).toEqual([
       [`main`, 0],
       [`peer`, 2],

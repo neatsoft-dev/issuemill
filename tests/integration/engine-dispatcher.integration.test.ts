@@ -4301,6 +4301,7 @@ for (const family of [`parked`, `one-time`]) {
   Deno.test(`#2648 retry a registered ${family} launch once and fence its delayed start`, async () => {
     await withSchema(async (sql, other) => {
       await liveShop(sql)
+      await signedIn(sql)
       const runner = fakeRunner()
       const engine = fakeEngineDeps(sql, { runner })
       const session = await other.reserve()

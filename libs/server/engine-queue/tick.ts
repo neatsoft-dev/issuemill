@@ -749,7 +749,7 @@ async function onePass(
         settledIssues(rows.items.values(), inputs),
         inputs.orders,
         built.ours,
-        inputs.repoAccounts,
+        inputs.repoGroups,
       )
       const planGroup = async (isSpare: boolean) => {
         const group = plans.filter(({ repo }) => spare.has(repo.split(`/`)[1]) === isSpare)
@@ -1103,7 +1103,7 @@ async function buildQueue(
     settled,
     inputs.orders,
     ours,
-    inputs.repoAccounts,
+    inputs.repoGroups,
   )
   const hashes = await planHashes(focus, tooling)
   const drained = drainedProjects(plans, rows.items, canon)

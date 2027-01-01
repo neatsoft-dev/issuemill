@@ -285,12 +285,13 @@ Any other database error still fails the whole pass, which starts nothing.
    the old engine's (`p1-critical`, `p1-tooling`, `p2-high` tooling fixes, the due-first
    milestone, else the backlog, in the planning run's order; the backlog's `p4-low` and then
    `p5-someday` issues stay behind the rest whatever that order says). A tooling repository's issues
-   join only the plan of the first focus repository on the same account, so they rank in
-   that plan and a planning run, which signs in as its project's account, never reads or orders
-   another account's issues. A repository's account is that of the project whose repository it
-   is; repositories with none (the shadow plan, which reads no accounts) count as one account.
-   With no focus repository on its account, a repository's issues are planned nowhere.
-   A lead run signs in as its issue's own repository's account whichever plan holds the issue
+   join only the plan of the first focus repository of the same group, so they rank in
+   that plan and a planning run, which signs in as an account of its project's group, never reads
+   or orders another group's issues. A repository's group is that of the project whose repository
+   it is; repositories with none (the shadow plan, which reads no groups) count as one group.
+   With no focus repository in its group, a repository's issues are planned nowhere.
+   A lead run signs in as an account of its issue's own repository's group whichever plan holds
+   the issue
    (`libs/server/engine-runs/lifecycle.ts`). A `p1-tooling` issue of the planned
    milestone keeps its place but takes the source `milestone:<title>`. The plan moves past a
    milestone whose open issues are all settled: waiting or claimed in this queue, claimed in the

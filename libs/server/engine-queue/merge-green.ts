@@ -851,7 +851,7 @@ export interface RoomState {
   items: readonly QueueItem[]
   inputs: Pick<
     Inputs,
-    `ceiling` | `limits` | `running` | `stops` | `accounts` | `accountHolds` | `groupHolds`
+    `ceiling` | `limits` | `running` | `stops` | `accountHolds` | `groupHolds`
   >
   /** The lead runs this pass starts already. */
   started: readonly Slot[]
@@ -861,7 +861,7 @@ export interface RoomState {
 
 /**
  * The room the queue's own starts left, checked in the queue's order: the stop holds every lead run
- * on a red pipeline; the project's stop and its account's or group's hold (`projectHold`) hold it;
+ * on a red pipeline; the project's stop and its group's holds (`projectHold`) hold it;
  * the ceiling and the project limits count the lead runs as they start (`room.ts`); a running run
  * that works on the item holds it last, since that reads GitHub. Pure but for its count of what
  * it took and the overlap's reads.

@@ -152,25 +152,11 @@ Deno.test(`a dry run with an API key gets HOME, PATH and ANTHROPIC_API_KEY only`
   })
 })
 
-Deno.test(`a dry run of a project with no account is refused with the problem and reads no sign-in`, async () => {
-  const problem = `Project widgets belongs to no group and has no account`
-  const { deps, calls } = dryDeps({ account: null, problem }, { signIn: SETUP_TOKEN })
-  expect(await dryRunEnv(deps, CWD)).toEqual({
-    refused: `the dry run cannot sign in: ${problem}`,
-  })
-  expect(calls.signIn).toEqual([])
-})
-
-Deno.test(`a dry run whose account is outside the project's group or whose group is deleted is refused, naming the account`, async () => {
-  for (
-    const problem of [
-      `Account neatsoft does not belong to the project's group`,
-      `Group a was deleted`,
-    ]
-  ) {
-    const { deps, calls } = dryDeps({ account: `neatsoft`, problem }, { signIn: SETUP_TOKEN })
+Deno.test(`a dry run of a project in no group or a deleted one is refused with the problem`, async () => {
+  for (const problem of [`Project widgets belongs to no group`, `Group a was deleted`]) {
+    const { deps, calls } = dryDeps({ account: null, problem }, { signIn: SETUP_TOKEN })
     expect(await dryRunEnv(deps, CWD)).toEqual({
-      refused: `the dry run cannot sign in as neatsoft: ${problem}`,
+      refused: `the dry run cannot sign in: ${problem}`,
     })
     expect(calls.signIn).toEqual([])
   }
@@ -221,19 +207,24 @@ Deno.test(`a group's dry run signs in as the Claude account a read would start o
   const entry = { weight: 1, starts: 0 }
   const codex = { account: `openai`, provider: Provider.Codex, ...entry }
   const claude = { account: `work`, provider: Provider.Claude, ...entry }
-  const run = {
-    account: `openai`,
-    problem: null,
-    pool: { group: `g`, available: [codex, claude] },
-  }
+  const pool = { group: `g`, members: new Map(), reason: null, available: [codex, claude] }
+  const run = { account: null, problem: null, pool }
   const { deps, calls } = dryDeps(run, { signIn: SETUP_TOKEN }, Provider.Codex)
   await dryRunEnv(deps, CWD)
   expect(calls.signIn).toEqual([`work`])
 
-  const none = { ...run, pool: { group: `g`, available: [codex] } }
+  const none = { ...run, pool: { ...pool, available: [codex] } }
   const refused = dryDeps(none, { signIn: SETUP_TOKEN }, Provider.Codex)
   expect(await dryRunEnv(refused.deps, CWD)).toEqual({
-    refused: `the dry run cannot sign in as openai: no eligible Claude account in its group`,
+    refused: `the dry run cannot sign in: no eligible Claude account in its group`,
   })
   expect(refused.calls.signIn).toEqual([])
+
+  const reason = `Group Clients has no account`
+  const empty = dryDeps({ ...run, pool: { ...pool, reason, available: [] } }, {
+    signIn: SETUP_TOKEN,
+  })
+  expect(await dryRunEnv(empty.deps, CWD)).toEqual({
+    refused: `the dry run cannot sign in: ${reason}`,
+  })
 })

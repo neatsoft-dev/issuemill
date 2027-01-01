@@ -42,6 +42,7 @@ const { withSchema, withFreshSchema } = migratedSchema({
   seed: async (sql) => {
     // A project runs only on an account of its group: these runs are in `seed`, on `personal`.
     await onAccount(sql, `seed`, `personal`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
   },
 })
 

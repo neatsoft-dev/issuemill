@@ -661,8 +661,9 @@ Deno.test(`a project of a deleted group runs nothing, and its page names the gro
   await withSchema(async (sql, app) => {
     await deletedOther(sql)
     const reason = `Group ${OTHER_GROUP} was deleted`
-    expect(await readRunAccount(app, `clientapp`)).toEqual({ account: `client`, problem: reason })
-    expect(await readRunAccount(app, `shop`)).toEqual({ account: `neatsoft`, problem: null })
+    expect(await readRunAccount(app, `clientapp`, { now: NOW }))
+      .toEqual({ account: null, problem: reason })
+    expect(await readRunAccount(app, `shop`, { now: NOW })).toMatchObject({ problem: null })
     const page = await readEngineProject(app, NOW, `clientapp`)
     expect(page?.account).toMatchObject({
       name: null,
@@ -759,7 +760,8 @@ Deno.test(`an administrator assigns a deleted group's account to a live group, a
       { event_kind: `project.group_set`, details: { project: `clientsite`, ...moved } },
     ])
     for (const project of [`clientapp`, `clientsite`]) {
-      expect(await readRunAccount(app, project)).toEqual({ account: `client`, problem: null })
+      expect(await readRunAccount(app, project, { now: NOW }))
+        .toMatchObject({ problem: null, pool: { group: mine } })
     }
   })
 })

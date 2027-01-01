@@ -7,18 +7,15 @@
  */
 import type postgres from "postgres"
 import {
-  accountOf,
   DEFAULT_ACCOUNT,
   type LoadLimits,
   noAccount,
-  type OfferedAccount,
   Provider,
   RunMode,
   runPlacement,
 } from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
-import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
-import { readGroupPools } from "@server/engine-settings/project-pool.ts"
+import { type GroupPool, readGroupPools } from "@server/engine-settings/project-pool.ts"
 import { readDeletedGroupStops, readGroupHolds } from "@server/engine-settings/groups.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
 import { ENDED_RUNS, type EndedRun } from "./holds.ts"
@@ -32,7 +29,7 @@ import {
 } from "./mirror.ts"
 import { projectOf } from "./refs.ts"
 import { readRanking } from "./standings.ts"
-import { type AccountHold, accountStop } from "./stops.ts"
+import type { AccountHold } from "./stops.ts"
 import { liveProjects, readPlanInputs } from "./store.ts"
 
 /** One `engine_usage` row: one account's reading, with each window's reset when known. */
@@ -207,9 +204,9 @@ export async function readOwnRuns(
 }
 
 /**
- * The settings that can refuse a start, read in the caller's transaction. An account's hold, pause
- * or missing sign-in holds its projects only while no account of its group may start runs. Only the
- * tick needs the data for ranking.
+ * The settings that can refuse a start, read in the caller's transaction. A project's accounts are
+ * its group's: holds, pauses and missing sign-ins hold it only while no account of the group may
+ * start runs. Only the tick needs the data for ranking.
  */
 export async function readStartInputs(
   tx: postgres.Sql | postgres.TransactionSql,
@@ -217,28 +214,16 @@ export async function readStartInputs(
   projects: readonly string[],
   live: ReadonlySet<string>,
 ) {
-  const accountRows = await tx<{ project: string; account: string }[]>`
-    SELECT project, account FROM project_accounts`
-  const offered = new Map(
-    (await tx<OfferedAccount[]>`SELECT account, provider FROM engine_accounts`)
-      .map((row) => [row.account, row.provider]),
-  )
-  const accounts = new Map(accountRows.map((row) => [row.project, row.account]))
-  const held = await readAccountHolds(tx)
-  const pauses = await readAccountPauses(tx, now)
+  const groupRows = await tx<{ project: string; group: string }[]>`
+    SELECT project, group_id AS "group" FROM project_accounts`
+  const groups = new Map(groupRows.map((row) => [row.project, row.group]))
   const pools = await readGroupPools(tx, now)
   const accountHolds = new Map<string, string>()
-  for (const account of new Set([DEFAULT_ACCOUNT, ...accounts.values()])) {
-    const hold = accountStop(
-      account,
-      offered.has(account),
-      held.get(account),
-      now,
-      pauses.get(account),
-    )
-    if (hold !== null && !pools.get(account)?.available.length) accountHolds.set(account, hold)
+  for (const [project, group] of groups) {
+    const reason = pools.get(group)?.reason
+    if (reason) accountHolds.set(project, reason)
   }
-  const stops = new Map(projects.filter((p) => !accounts.has(p)).map((p) => [p, noAccount(p)]))
+  const stops = new Map(projects.filter((p) => !groups.has(p)).map((p) => [p, noAccount(p)]))
   for (const [project, reason] of await readDeletedGroupStops(tx)) stops.set(project, reason)
   // An explicit stop takes precedence over a missing account or deleted group.
   const manual = await tx<{ project: string; reason: string }[]>`
@@ -249,11 +234,29 @@ export async function readStartInputs(
     ceiling: await readOwnCeiling(tx) ?? null,
     limits: new Map((await readOwnLimits(tx, live)).map((row) => [row.project, row.max_leads])),
     stops,
-    accounts,
     accountHolds,
     groupHolds: await readGroupHolds(tx, now),
   }
-  return { inputs, pools, offered }
+  return { inputs, pools, groups }
+}
+
+/**
+ * The account the next run in `mode` of each project in `groups` would take from its group's pool,
+ * without the projects whose pool has none for that mode. The pool names the account, so the
+ * account and agent passed in decide nothing.
+ */
+export function nextAccounts(
+  groups: ReadonlyMap<string, string>,
+  pools: ReadonlyMap<string, GroupPool>,
+  mode: RunMode,
+): Map<string, string> {
+  return new Map(
+    [...groups].flatMap(([project, group]) => {
+      const pool = pools.get(group)
+      const target = pool && runPlacement(mode, DEFAULT_ACCOUNT, Provider.Claude, pool)
+      return target ? [[project, target.account] as const] : []
+    }),
+  )
 }
 
 /** The tick adds focus, ranking, newer plans and live projects' own history to the start settings. */
@@ -264,26 +267,19 @@ export async function ownInputs(
   live: ReadonlySet<string>,
 ): Promise<Inputs> {
   const projects = await readOwnProjects(tx)
-  const { inputs, pools, offered } = await readStartInputs(
+  const { inputs, pools, groups } = await readStartInputs(
     tx,
     now,
     projects.map((p) => p.name),
     live,
   )
-  const { accounts, limits } = inputs
-  const paceAccounts = new Map(accounts)
-  for (const [project, account] of accounts) {
-    const pool = pools.get(account)
-    if (!pool) continue
-    const provider = offered.get(account) ?? Provider.Claude
-    const target = runPlacement(RunMode.Write, account, provider, pool)
-    if (target) paceAccounts.set(project, target.account)
-    else paceAccounts.delete(project)
-  }
-  const repoAccounts = new Map(
+  const { limits } = inputs
+  // Pace is read for the account the project's next write run would take.
+  const paceAccounts = nextAccounts(groups, pools, RunMode.Write)
+  const repoGroups = new Map(
     projects.flatMap((p) => {
-      const account = accountOf(accounts, p.name)
-      return account === null ? [] : [[p.repo, account] as const]
+      const group = groups.get(p.name)
+      return group === undefined ? [] : [[p.repo, group] as const]
     }),
   )
   const priorities = await readPriorities(tx)
@@ -309,7 +305,7 @@ export async function ownInputs(
       orders,
       planInputs,
       loadLimits: await readOwnLoadLimits(tx),
-      repoAccounts,
+      repoGroups,
       focus,
       ranking: await readRanking(tx, priorities, now, paceAccounts),
     },

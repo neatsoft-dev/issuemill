@@ -245,23 +245,21 @@ engine project's binding. Outside a project, manual and scheduled calls must pas
 <name>`. Inside a project the flag picks one account of the project's group, and one of another
 group is refused.
 
-`start` refuses a run of a project with no account
-(`Project <name> belongs to no group and has no account`), and one whose
-account is not in the project's group (`Account <name> does not belong to the project's group`),
-which only a lost database tie allows ([Groups](engine-projects.md#groups)). It refuses a run on an
-account the owner paused ([Pause one account](engine-pause.md#pause-one-account)). It also refuses a
-run
-whose account has no sign-in: it answers `No sign-in for account <name>: <cause>` and leaves no row,
-file or unit. The sign-in is one non-empty file of at most 4 KiB in `~/.config/claude-<name>/`:
-`token`, the subscription's setup token, or `api-key`, an Anthropic API key (it starts with
-`sk-ant-api`). The cause names which mistake it is, never the file's value: neither file holds one,
-both do (`so remove one`), `api-key` holds no API key, or `token` holds a key
-(`so move it to api-key`).
-The supervisor checks the sign-in again before launch. For a subscription it runs
-`claude-as <name>`, which reads its own token. Only an explicit API key runs `claude` directly
-with `ANTHROPIC_API_KEY` in the child's environment. Neither secret appears in the command line,
-prompt, event, log, row or API answer. A file removed in between fails the run with that error
-event. A failed sign-in never triggers a switch to another account.
+`start` refuses a run of a project in no group
+(`Project <name> belongs to no group`), and one on a named or resumed account that
+is not in the project's group (`Account <name> does not belong to the project's group`)
+([Groups](engine-projects.md#groups)). It refuses a run on an account the owner paused ([Pause one
+account](engine-pause.md#pause-one-account)). It also refuses a run whose account has no sign-in: it
+answers `No sign-in for account <name>: <cause>` and leaves no row, file or unit. The sign-in is one
+non-empty file of at most 4 KiB in `~/.config/claude-<name>/`: `token`, the subscription's setup
+token, or `api-key`, an Anthropic API key (it starts with `sk-ant-api`). The cause names which
+mistake it is, never the file's value: neither file holds one, both do (`so remove one`), `api-key`
+holds no API key, or `token` holds a key (`so move it to api-key`). The supervisor checks the
+sign-in again before launch. For a subscription it runs `claude-as <name>`, which reads its own
+token. Only an explicit API key runs `claude` directly with `ANTHROPIC_API_KEY` in the child's
+environment. Neither secret appears in the command line, prompt, event, log, row or API answer. A
+file removed in between fails the run with that error event. A failed sign-in never triggers a
+switch to another account.
 
 To run an account on an API key, write the key into `~/.config/claude-<name>/api-key` with mode
 600 and remove `token`. Its runs are billed to the key; spend still comes from each run's reported
@@ -969,12 +967,12 @@ the spend still counts every run.
 
 The run answers in its `summary`, with status `done`. Its end, as every run's end, announces a
 change (`closeRun`), so an open page shows the answer without a reload. A start that fails (no
-sign-in token, a project without an account) records a failed `chat` run with the reason as its
+sign-in token, a project in no group) records a failed `chat` run with the reason as its
 error event and links it, so the owner sees why and can retry (`engine.chat.retry`), and the turn
 is not tried every pass. When every Claude Code account of the group is held or paused, the read
 run is refused the same way, so a chat never reaches a provider on such an account. The engine's own
 pause does not stop a chat run, since the owner asked and its own $2 cap bounds it. The daily limit
-of its account's group does: the turn is recorded as failed with that reason, and the owner can
+of its project's group does: the turn is recorded as failed with that reason, and the owner can
 retry it. It counts in the spend as every run does. Settling a chat run does nothing: it holds no
 queue item (`settleRun`), and the failure hold counts only lead runs.
 

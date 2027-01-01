@@ -54,15 +54,17 @@ export function holdStore(sql: postgres.Sql): HoldStore {
       return sql<DueAccount[]>`
       SELECT DISTINCT ON (COALESCE(a.quota_primary, a.account))
         a.account, COALESCE(a.quota_primary, a.account) AS subscription, u.read_at AS previous
-      FROM queue_projects q JOIN project_accounts p USING (project)
-      JOIN engine_accounts a ON a.account = p.account
+      FROM engine_accounts a JOIN account_groups m ON m.account = a.account
       LEFT JOIN engine_usage u ON u.account = a.account
       LEFT JOIN LATERAL (
         SELECT last_at, resets_at FROM engine_quota_history
         WHERE provider = a.provider AND subscription = COALESCE(a.quota_primary, a.account)
           AND pool = ${QUOTA_POOL_ALL} ORDER BY first_at DESC LIMIT 1
       ) h ON TRUE
-      WHERE NOT q.shadow AND a.provider = ${Provider.Codex}
+      WHERE a.provider = ${Provider.Codex} AND m.group_id IN (SELECT p.group_id FROM queue_projects q
+            JOIN project_accounts p USING (project)
+            JOIN groups g ON g.id = p.group_id AND g.deleted_at IS NULL
+           WHERE NOT q.shadow)
         AND NOT EXISTS (SELECT FROM engine_account_pauses WHERE account = a.account
           AND (until IS NULL OR until > ${now}))
         AND NOT EXISTS (SELECT FROM engine_account_holds WHERE account = a.account

@@ -21,7 +21,7 @@ import { RunMode } from "@domain/engine"
 import { type } from "arktype"
 import { delay } from "@std/async"
 import { DEPLOY_MARKER_MAX_MS, guard, readOwnPause } from "@server/engine-queue/+lib.ts"
-import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
+import { readProjectGroupHold } from "@server/engine-settings/groups.ts"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { checkoutOf, ownerRepo } from "@server/engine-settings/install.ts"
 import {
@@ -142,7 +142,7 @@ export interface ReviewDeps {
   deployRefusal(onRunning: () => void): Promise<string | null>
   /** Why the new engine is paused (`engine_pause`), or null. */
   ownPause(): Promise<string | null>
-  /** Why the group of the account a run in `cwd` signs in as reached its daily limit, or null. */
+  /** Why the group of the project a run in `cwd` is of reached its daily limit, or null. */
   groupHold(cwd: string): Promise<string | null>
   /** When the newest review in `cwd` that did not fail or hit the usage limit started, or null. */
   lastReview(cwd: string): Promise<Date | null>
@@ -208,10 +208,7 @@ export function reviewReads(
       }
     },
     ownPause: () => readOwnPause(sql, now()),
-    groupHold: async (cwd) => {
-      const { account } = await readRunAccount(sql, runProject(null, cwd))
-      return account === null ? null : await readAccountGroupHold(sql, account, now())
-    },
+    groupHold: (cwd) => readProjectGroupHold(sql, runProject(null, cwd), now()),
     lastReview: (cwd) => lastRunOf(sql, marked(), cwd),
     lastStarts: async () => {
       const rows = await sql<{ cwd: string; at: Date }[]>`

@@ -81,6 +81,7 @@ const { withSchema, withFreshSchema } = migratedSchema({
   max: 1,
   seed: async (sql) => {
     await onAccount(sql, `seed`, `personal`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
   },
 })
 

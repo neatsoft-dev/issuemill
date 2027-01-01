@@ -71,7 +71,7 @@ A focus repository of a live project that step 6 would plan gets `plan`, under t
 ceiling and per-project limits as a `start`. Its repository must be a plain `owner/name`, and every
 candidate an issue of it or of `<owner>/dotfiles` or `spy4x/ringmaster-prototype`, the tooling fixes
 the first
-focus repository on the same account carries; the folder comes from the repository alone. The tick
+focus repository of the same group carries; the folder comes from the repository alone. The tick
 checks this
 before the lead slot, so a plan that fails it is `skipped` and takes no slot. That row is written
 once per project and reason while the row is kept (30 days): a pass whose refusal a `skipped` row
