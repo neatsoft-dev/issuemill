@@ -332,6 +332,90 @@ describe(`waitingRows answers`, () => {
     expect(waitingRows([], [blocked({ blockedAt: at(3), reason: `x` })], [], [unsaid])[0].answer)
       .toBeNull()
   })
+
+  it(`drops a non-holding answered ask once commented or applied`, () => {
+    const row = ask({ kind: `action` })
+    expect(waitingRows([row], [], [], [answer({ askId: ASK, commentedAt: at(6) })])).toEqual([])
+    expect(waitingRows([row], [], [], [answer({ askId: ASK, appliedAt: at(6) })])).toEqual([])
+    expect(
+      waitingRows([row], [], [], [answer({ askId: ASK, commentedAt: null, appliedAt: null })])
+        .map((item) => [item.askId, item.answer?.kind]),
+    ).toEqual([[ASK, `done`]])
+  })
+
+  it(`keeps an answered blocked item until its answer is applied`, () => {
+    const item = blocked()
+    const commented = answer({
+      issue: item.issue,
+      blockedSince: item.blockedAt,
+      commentedAt: at(6),
+    })
+    const applied = answer({ issue: item.issue, blockedSince: item.blockedAt, appliedAt: at(6) })
+    expect(
+      waitingRows([], [item], [], [commented]).map((row) => [row.kind, row.answer?.kind]),
+    ).toEqual([[`blocked`, `done`]])
+    expect(waitingRows([], [item], [], [applied])).toEqual([])
+  })
+
+  it(`keeps a run ask holding a blocked item until applied, but drops an engine:ask copy on comment`, () => {
+    const item = blocked({ runId: RUN })
+    const own = ask({ kind: `action`, runId: RUN, source: `run:${RUN}` })
+    const raised = ask({ kind: `action`, runId: RUN, source: `ask:${RUN}` })
+    const commented = answer({ askId: ASK, commentedAt: at(6) })
+    const applied = answer({ askId: ASK, appliedAt: at(6) })
+    expect(
+      waitingRows([own], [item], [], [commented]).map((row) => [row.askId, row.answer?.kind]),
+    ).toEqual([[ASK, `done`]])
+    expect(waitingRows([own], [item], [], [applied])).toEqual([])
+    expect(
+      waitingRows([raised], [item], [], [commented]).map((row) => row.kind),
+    ).toEqual([`blocked`])
+  })
+
+  it(`keeps an answered outside row even after commented or applied`, () => {
+    const row = ask({ kind: `outside` })
+    for (
+      const settled of [
+        { commentedAt: at(6) },
+        { appliedAt: at(6) },
+        { commentedAt: at(6), appliedAt: at(7) },
+      ]
+    ) {
+      expect(
+        waitingRows([row], [], [], [answer({ askId: ASK, ...settled })])
+          .map((item) => [item.kind, item.answer?.kind]),
+      ).toEqual([[`outside`, `done`]])
+    }
+  })
+
+  it(`drops a settled manual row before dedup so it does not hide an unanswered action`, () => {
+    const manualId = `01900000-0000-7000-8000-0000000000m1`
+    const actionId = `01900000-0000-7000-8000-0000000000a2`
+    const manual = ask({
+      id: manualId,
+      kind: `manual`,
+      runId: null,
+      question: `Upload a recording`,
+      context: `Steps`,
+    })
+    const action = ask({
+      id: actionId,
+      kind: `action`,
+      runId: OTHER_RUN,
+      source: `run:${OTHER_RUN}`,
+      question: `Upload a recording`,
+      context: `Steps`,
+    })
+    const rows = waitingRows(
+      [manual, action],
+      [],
+      [],
+      [answer({ askId: manualId, commentedAt: at(6) })],
+    )
+    expect(rows.map((row) => [row.kind, row.askId, row.answer])).toEqual([
+      [`action`, actionId, null],
+    ])
+  })
 })
 
 describe(`readAnswers`, () => {

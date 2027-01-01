@@ -227,7 +227,9 @@ label is stored, and the answer returned has the shown one. `note` is trimmed an
 characters. Each
 row in Now's data carries `answer`: `null`, or its live answer as `engine.answer` returns it. An
 answered
-row stays listed, but the rail's count, Now's first line and the "Needs you" counts count only the
+row stays listed until its answer is used (`commented_at` or `applied_at` is set, or `applied_at`
+alone for a blocked item or a run's own ask still holding one; an `outside` row stays listed).
+The rail's count, Now's first line and the "Needs you" counts count only the
 unanswered ones (the rail's count and the first line also add each group held by its daily limit).
 Now reads only the live answers of the rows it lists, never one of a closed ask or
 an earlier block. A decision's row also carries its `options` (`label` and `detail` each, nothing

@@ -456,8 +456,10 @@ export async function closeGithubAsksOutside(
  * which run's block it answers.
  *
  * An action (the run's `needs_owner`) is a to-do that can outlive its item, so it closes only when
- * its issue has no row or only a dropped one, or when the run ended blocked and the item moved on
- * since: the block was lifted another way. An action of a run that ended done stays open.
+ * its issue has no row or only a dropped one, or when the run ended blocked and either the item
+ * moved on since (the block was lifted another way) or a later run of the same issue ended with an
+ * answer (done, parked, waiting, or blocked with its own open action or decision). An action of a
+ * run that ended done stays open.
  *
  * A red CI lead can start without a queue item. Its missing row says nothing about whether the
  * owner has acted on the red PR, so every action of a red-CI run stays open then.
@@ -470,17 +472,33 @@ export async function closeStaleDecisions(sql: postgres.Sql, at: Date): Promise<
   const closed = await sql`UPDATE asks SET closed_at = ${at}
     WHERE kind IN ('decision', 'action') AND source LIKE 'run:%' AND closed_at IS NULL
       AND issue IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM queue_items q
-        WHERE q.issue = asks.issue
-          AND q.status NOT IN (${QueueStatus.Dropped}, ${QueueStatus.Done}))
       AND NOT (kind = 'action'
         AND EXISTS (SELECT 1 FROM runs r WHERE asks.source = 'run:' || r.id AND r.cause = 'red-ci')
         AND NOT EXISTS (SELECT 1 FROM queue_items q WHERE q.issue = asks.issue))
-      AND (kind = 'decision'
-        OR NOT EXISTS (SELECT 1 FROM queue_items q
-          WHERE q.issue = asks.issue AND q.status <> ${QueueStatus.Dropped})
-        OR EXISTS (SELECT 1 FROM runs r
-          WHERE asks.source = 'run:' || r.id AND r.status = ${RunStatus.Blocked}))
+      AND (
+        (NOT EXISTS (SELECT 1 FROM queue_items q
+          WHERE q.issue = asks.issue
+            AND q.status NOT IN (${QueueStatus.Dropped}, ${QueueStatus.Done}))
+          AND (kind = 'decision'
+            OR NOT EXISTS (SELECT 1 FROM queue_items q
+              WHERE q.issue = asks.issue AND q.status <> ${QueueStatus.Dropped})
+            OR EXISTS (SELECT 1 FROM runs r
+              WHERE asks.source = 'run:' || r.id AND r.status = ${RunStatus.Blocked})))
+        OR (kind = 'action'
+          AND EXISTS (SELECT 1 FROM runs r
+            WHERE asks.source = 'run:' || r.id AND r.status = ${RunStatus.Blocked}
+              AND EXISTS (SELECT 1 FROM runs r2
+                WHERE r2.issue = asks.issue
+                  AND (r2.started_at > r.started_at
+                    OR (r2.started_at = r.started_at AND r2.id > r.id))
+                  AND r2.status IN (${RunStatus.Done}, ${RunStatus.Parked},
+                    ${RunStatus.Blocked}, ${RunStatus.Waiting})
+                  AND (r2.status <> ${RunStatus.Blocked}
+                    OR EXISTS (SELECT 1 FROM asks a2
+                      WHERE a2.source = 'run:' || r2.id
+                        AND a2.kind IN ('action', 'decision')
+                        AND a2.closed_at IS NULL)))))
+      )
     RETURNING id`
   return closed.length
 }

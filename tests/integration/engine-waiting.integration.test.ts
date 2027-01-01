@@ -20,6 +20,7 @@ import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
 import { checkWaiting, REASONS, WAITING_EVERY_MS } from "@server/engine-waiting/+lib.ts"
 import type { WaitingItem } from "@server/engine-waiting/classify.ts"
 import { syncGithubAsks } from "@server/engine-waiting/waiting.ts"
+import { hasOpenAsk } from "@server/engine-queue/owner-held.ts"
 import { hintsDuring } from "./engine-hints.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
@@ -867,6 +868,138 @@ Deno.test(`a run's action closes only when its item is gone or dropped, or its b
     expect(open.map((row) => row.id).sort()).toEqual(staying.sort())
     const closed = await sql`SELECT id FROM asks WHERE closed_at IS NOT NULL`
     expect(closed.map((row) => row.id).sort()).toEqual(closing.sort())
+  })
+})
+
+/** Adds a run of `issue` starting at `offsetMs` after NOW with `status`, returning `run:<id>`. */
+async function issueRun(
+  sql: postgres.Sql,
+  issue: string,
+  status: RunStatus,
+  offsetMs: number,
+) {
+  const id = uuidV7()
+  const startedAt = later(offsetMs)
+  const endedAt = status === RunStatus.Running ? null : later(offsetMs + 1)
+  await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status, issue)
+    VALUES (${id}, 'lead', 3, 'opus', 'medium', '/home/u/sync/code/shop', 600, 1000000, 10,
+      ${startedAt}, ${endedAt}, ${status}, ${issue})`
+  return `run:${id}`
+}
+
+Deno.test(`a blocked run's action closes when a later run answers, keeping only the newest blocked ask`, async () => {
+  await withSchema(async (sql) => {
+    const chain = `${SHOP}#10`
+    await queued(sql, chain, QueueStatus.Queued)
+    const chainAsks: string[] = []
+    for (let i = 0; i < 6; i++) {
+      const run = await issueRun(sql, chain, RunStatus.Blocked, i * 1000)
+      chainAsks.push(await ask(sql, run, chain, `action`))
+    }
+
+    const decided = `${SHOP}#11`
+    await queued(sql, decided, QueueStatus.Queued)
+    const decidedOld = await ask(
+      sql,
+      await issueRun(sql, decided, RunStatus.Blocked, 0),
+      decided,
+      `action`,
+    )
+    const decidedNew = await ask(
+      sql,
+      await issueRun(sql, decided, RunStatus.Blocked, 1000),
+      decided,
+      `decision`,
+    )
+
+    const silent = `${SHOP}#12`
+    await queued(sql, silent, QueueStatus.Queued)
+    const silentAsk = await ask(
+      sql,
+      await issueRun(sql, silent, RunStatus.Blocked, 0),
+      silent,
+      `action`,
+    )
+    await issueRun(sql, silent, RunStatus.Blocked, 1000)
+
+    const answered = [RunStatus.Done, RunStatus.Parked, RunStatus.Waiting]
+    const answeredClosing: string[] = []
+    const answeredIssues: string[] = []
+    for (const [idx, status] of answered.entries()) {
+      const issue = `${SHOP}#${20 + idx}`
+      answeredIssues.push(issue)
+      await queued(sql, issue, QueueStatus.Queued)
+      answeredClosing.push(
+        await ask(sql, await issueRun(sql, issue, RunStatus.Blocked, 0), issue, `action`),
+      )
+      await issueRun(sql, issue, status, 1000)
+    }
+
+    const nonAnswers = [
+      RunStatus.Failed,
+      RunStatus.Timeout,
+      RunStatus.Budget,
+      RunStatus.Turns,
+      RunStatus.Stopped,
+      RunStatus.Limited,
+      RunStatus.Running,
+    ]
+    const nonAnswerKeeping: string[] = []
+    for (const [idx, status] of nonAnswers.entries()) {
+      const issue = `${SHOP}#${30 + idx}`
+      await queued(sql, issue, QueueStatus.Queued)
+      nonAnswerKeeping.push(
+        await ask(sql, await issueRun(sql, issue, RunStatus.Blocked, 0), issue, `action`),
+      )
+      await issueRun(sql, issue, status, 1000)
+    }
+
+    const doneVsDone = `${SHOP}#40`
+    await queued(sql, doneVsDone, QueueStatus.Queued)
+    const doneAsk1 = await ask(
+      sql,
+      await issueRun(sql, doneVsDone, RunStatus.Done, 0),
+      doneVsDone,
+      `action`,
+    )
+    await issueRun(sql, doneVsDone, RunStatus.Done, 1000)
+
+    const doneVsBlocked = `${SHOP}#41`
+    await queued(sql, doneVsBlocked, QueueStatus.Queued)
+    const doneAsk2 = await ask(
+      sql,
+      await issueRun(sql, doneVsBlocked, RunStatus.Done, 0),
+      doneVsBlocked,
+      `action`,
+    )
+    await issueRun(sql, doneVsBlocked, RunStatus.Blocked, 1000)
+
+    const redIssue = `${SHOP}#42`
+    const redSource = await redCi(sql, redIssue, [], RunStatus.Blocked)
+    const redAsk = await ask(sql, redSource, redIssue, `action`)
+    await issueRun(sql, redIssue, RunStatus.Done, 1000)
+
+    const closing = [...chainAsks.slice(0, 5), decidedOld, ...answeredClosing]
+    const staying = [
+      chainAsks[5],
+      decidedNew,
+      silentAsk,
+      ...nonAnswerKeeping,
+      doneAsk1,
+      doneAsk2,
+      redAsk,
+    ]
+
+    expect((await checkWaiting(deps(sql, github()), NOW)).stale).toBe(closing.length)
+    const open = await sql`SELECT id FROM asks WHERE closed_at IS NULL AND source LIKE 'run:%'`
+    expect(open.map((row) => row.id).sort()).toEqual(staying.sort())
+    const closed = await sql`SELECT id FROM asks WHERE closed_at IS NOT NULL`
+    expect(closed.map((row) => row.id).sort()).toEqual(closing.sort())
+
+    for (const issue of answeredIssues) {
+      expect(await hasOpenAsk(sql, [issue])).toBe(false)
+    }
   })
 })
 
