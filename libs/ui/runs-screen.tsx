@@ -8,7 +8,7 @@
  * @module
  */
 import type { JSX } from "preact"
-import { useEffect, useRef, useState } from "preact/hooks"
+import { useEffect, useRef } from "preact/hooks"
 import { createInViewObserver } from "@spy4x/preact-charts/use-in-view"
 import { Button } from "@spy4x/preact-ui/button"
 import { DataTable, type DataTableColumn } from "@spy4x/preact-ui/data-table"
@@ -37,7 +37,7 @@ import { EngineStatus, OfflineCopy, OfflinePage, ReadFailure, ROW_LINK } from ".
 import { duration, modeName, runLabel, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { runTitle } from "./engine-run-text.ts"
 import { useAppText } from "./shell/i18n.ts"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { useWaited } from "./notes/notes-screen.tsx"
 import type { Navigate } from "./shell/progressive.tsx"
 
 /** The period menu's choices, in order; `all` is the default. */
@@ -137,13 +137,9 @@ function Header({ navigate }: { navigate?: Navigate }): JSX.Element {
   )
 }
 
-/** Nothing for {@link SKELETON_DELAY_MS}, then skeletons shaped like the rows. */
+/** Nothing for a fast read, then skeletons shaped like the rows. */
 function Loading(): JSX.Element {
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const shown = useWaited(true)
   return (
     <div role="status" aria-label={RUNS_TEXT.loading} data-e2e="runs-loading">
       {shown ? <LoadingSkeleton rows={8} /> : null}

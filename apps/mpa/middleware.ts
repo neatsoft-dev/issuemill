@@ -7,7 +7,7 @@ import { createNewsletterStatus } from "./newsletter.ts"
 import { BLOG_PATH } from "./blog.ts"
 import { CONTACT_SENT_PATH } from "./contact-page.tsx"
 import { redirectTarget } from "./redirects.ts"
-import { define, type State } from "./utils.ts"
+import { define, isPageView, type State } from "./utils.ts"
 import { HttpError, type ServeInfo, staticFiles } from "@spy4x/preact-server"
 import { FORM_ACTIONS } from "@ui/shell/progressive.tsx"
 import { HTTPException } from "hono/http-exception"
@@ -86,6 +86,7 @@ export async function securityHeadersMiddleware(config: MpaConfig) {
     } catch (error) {
       response = errorResponse(error)
     }
+    console.log(`website status=${response.status}`)
     const image = response.headers.get(`content-type`)?.toLowerCase().startsWith(`image/`)
     return withSecurityHeaders(
       response,
@@ -211,11 +212,6 @@ const READS = [`GET`, `HEAD`]
  * one-time id and what the visitor typed) and the contact sent page, which names the sender.
  */
 const NO_STORE_PATHS: string[] = [...Object.values(FORM_ACTIONS), CONTACT_SENT_PATH]
-
-/** A browser opening a page, the only request whose newsletter forms need a ticket. */
-function isPageView(request: Request): boolean {
-  return request.method === `GET` && (request.headers.get(`accept`) ?? ``).includes(`text/html`)
-}
 
 function withPageHeaders(response: Response, pathname: string): Response {
   const headers = new Headers(response.headers)

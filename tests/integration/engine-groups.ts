@@ -61,6 +61,14 @@ export async function onAccount(
     ON CONFLICT (project) DO UPDATE SET account = EXCLUDED.account, group_id = EXCLUDED.group_id`
 }
 
+/** Puts `project` in `group` (the engine's by default) with no stored account. */
+export async function inGroup(sql: postgres.Sql, project: string, group?: string): Promise<void> {
+  const id = group ?? await engineGroup(sql)
+  await sql`
+    INSERT INTO project_accounts (project, group_id, updated_by) VALUES (${project}, ${id}, 1)
+    ON CONFLICT (project) DO UPDATE SET account = NULL, group_id = EXCLUDED.group_id`
+}
+
 /**
  * A new run of the new engine, of no project, on the account `client` of the {@link otherGroup},
  * so it belongs to that group; ended with `status` unless that is running. Answers its id and its

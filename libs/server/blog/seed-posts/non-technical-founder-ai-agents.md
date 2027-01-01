@@ -101,7 +101,7 @@ of what merged.
 Three ways, from the cheapest:
 
 - **A developer you already know** sets it up. {product} is free and open source under the AGPL-3.0
-  licence, with every feature, once the source opens.
+  licence, with every feature.
 - **I set it up for you**: $1,500, fixed, on your machine with your own Claude subscriptions, up to
   five repositories (a repository is one project's code), the first week read together and 30 days
   of email help. The first five customers pay $900.

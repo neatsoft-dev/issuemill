@@ -64,7 +64,7 @@ export {
   wrapUpText,
 } from "./claude-args.ts"
 export { type CliDeps, main as runCli } from "./cli.ts"
-export { ClosingStep, finishClosingSteps } from "./closing.ts"
+export { finishClosingSteps } from "./closing.ts"
 export { type AppServer, type RateLimitsRead, readRateLimits } from "./codex-rate-limits.ts"
 export { recordCodexRefusal, rememberLeadRefusals } from "./codex-refusal.ts"
 export { codexRunFiles } from "./codex.ts"
@@ -121,6 +121,7 @@ export {
 export { askPush, sendRunPushes } from "./push-request.ts"
 export { readRunTextScope, type RunTextOwner } from "./run-text.ts"
 export {
+  ClosingStep,
   DEADLINE_STOP,
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
   DEADLINE_WRAP_SEC,

@@ -20,7 +20,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { install, isOwnRef } from "@server/engine-settings/install.ts"
 import type { Canon } from "./aliases.ts"
 import { handoffWith } from "./answered.ts"
-import { gatePassedHead, GATES_PER_QUERY, requiresMergeCommit } from "./gate-sweep.ts"
+import { gatePassedHead, GATES_PER_QUERY, isMergeTrain, requiresMergeCommit } from "./gate-sweep.ts"
 import type { GateView, GitHub, PrHead, PrState } from "./github.ts"
 import type { Inputs } from "./mirror.ts"
 import { type QueueItem, QueueStatus, type RunMerge } from "./queue.ts"
@@ -397,6 +397,9 @@ function stuckWhy(
   if (stop !== undefined) {
     return `${NEVER}, its project is stopped (${stop.replace(/\s+/g, ` `)}): ` +
       `leave it unmerged while the stop holds, end \`blocked\` and name it`
+  }
+  if (isMergeTrain(view.title, view.headRefName)) {
+    return `automatic merge train PR: do not squash or park it; leave it to merge on green`
   }
   if (requiresMergeCommit(view.title, view.headRefName)) {
     return `retired combined PR: do not squash or park it again. Respect owner holds, check which ` +

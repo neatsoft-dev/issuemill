@@ -13,7 +13,7 @@ import { dirname } from "@std/path"
 import { type } from "arktype"
 import { gatePassedHead } from "@server/engine-queue/gate-sweep.ts"
 import type { GitHub } from "@server/engine-queue/github.ts"
-import { DOCS_AGENT, issueHeader } from "@server/engine-queue/issue-origin.ts"
+import { DOCS_AGENT, issueHeader, originLabel } from "@server/engine-queue/issue-origin.ts"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { install } from "@server/engine-settings/+lib.ts"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
@@ -220,7 +220,7 @@ and the documentation where it does not.
 
 - [ ] Each place above is fixed in the code or in the documentation, or shown to be right.
 `
-    const labels = [`bug`, `p3-medium`, `effort-medium`]
+    const labels = [`bug`, `p3-medium`, `effort-medium`, originLabel(`docs`)]
     await post(text, (body) => github.createIssue(repo, FAULTS_TITLE, body, labels))
   }
 

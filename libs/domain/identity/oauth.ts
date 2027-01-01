@@ -134,8 +134,8 @@ export interface SignInMethodsResponse {
   available: OAuthProviderId[]
   /**
    * ISO 8601. Until then this session confirms a step that an account with no password cannot
-   * confirm with one: it was started by a sign-in with a provider less than
-   * `PROVIDER_PROOF_MINUTES` minutes ago. `null` for any other session.
+   * confirm with one: it was started by a sign-in with a provider, a passkey or a mailed code less
+   * than `PROVIDER_PROOF_MINUTES` minutes ago. `null` for any other session.
    */
   providerProofUntil: string | null
   /**

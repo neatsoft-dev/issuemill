@@ -153,7 +153,7 @@ export function homeHead(t: Translator<string>): { title: string; description: s
 }
 
 /** The day the home page's content last changed: the sitemap's `lastmod`. Change it with it. */
-export const HOME_UPDATED = `2026-12-22`
+export const HOME_UPDATED = `2026-12-27`
 
 /** The home page's head in English, for the page list. */
 export const HOME_HEAD = homeHead(siteEnglishText())
@@ -348,7 +348,7 @@ function HeroVideo({ video }: { video: HomeVideo }): JSX.Element {
           controls
           preload="none"
           playsInline
-          poster={video.poster}
+          poster={video.posterSmall}
           width={video.width}
           height={video.height}
           class="block h-auto w-full bg-canvas focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-400"

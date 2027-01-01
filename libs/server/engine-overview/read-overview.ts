@@ -209,7 +209,7 @@ async function readCards(
     running: await readRunning(db, project, sees, aliases.ownerOf),
     anyLeadLimit,
     leadLimit,
-    account: project === null ? null : await readAccount(db, project, scope),
+    account: project === null ? null : await readAccount(db, project, scope, now),
     review: project === null ? null : await readProjectReview(db, project),
     spend7Micros: project === null ? null : spendByProject(
       await readSlugSpend(db, now),
@@ -229,20 +229,21 @@ async function readAccount(
   db: postgres.Sql,
   project: string,
   scope: GroupScope | null,
+  now: Date,
 ): Promise<ProjectAccount> {
   const own = (await readProjectGroups(db)).get(project) ?? null
   const signedIn = await readOfferedAccounts(db)
   const groups = await readGroupChoices(db, scope)
   const choice = groups.find((group) => group.id === own?.group.id)
-  const { problem } = await readRunAccount(db, project)
+  const signIn = await readRunAccount(db, project, { now })
   return {
     name: own?.account ?? null,
-    signedIn: own !== null && signedIn.includes(own.account),
+    signedIn: own !== null && own.account !== null && signedIn.includes(own.account),
     group: own?.group ?? null,
     deletedGroup: (await readProjectBinding(db, project))?.deletedGroup ?? null,
     offered: choice?.accounts ?? [],
     agents: choice?.agents ?? {},
-    problem,
+    problem: signIn.problem ?? signIn.pool?.reason ?? null,
     groups,
   }
 }

@@ -129,7 +129,12 @@ function bumper(sql: postgres.Sql, gh: FakeGh, shipped = false) {
       gh.compares.set(`${repo}:v1.4.2...${FIX}`, shipped ? `behind` : `ahead`)
     }
   }
-  return { bumps: async () => (await merged(), await bumps()), calls, fetches, hooks }
+  return {
+    bumps: async (repo?: string) => (await merged(), await bumps(repo)),
+    calls,
+    fetches,
+    hooks,
+  }
 }
 
 const stop = (sql: postgres.Sql, project: string) =>
@@ -148,6 +153,54 @@ const waitColumns = async (sql: postgres.Sql, id: string) =>
 /** Gives the queued release `id` the saved version 1.5.0 and its pushed head. */
 const pushed = (sql: postgres.Sql, id: string) =>
   sql`UPDATE queue_releases SET version = '1.5.0', head = ${HEAD} WHERE id = ${id}`
+
+Deno.test(`repository scope opens a cross-project bump without resetting another hold`, async () => {
+  await withSchema(async (sql) => {
+    await secondProject(sql)
+    const held = await release(sql, LIBS, `queued`)
+    await sql`UPDATE queue_releases SET since = ${NOW} WHERE id = ${held}`
+    await stop(sql, `ringmaster-next`)
+    await release(sql, UI, `queued`, 1, OTHER_ISSUE)
+    const gh = fakeGh()
+    const pass = bumper(sql, gh)
+    expect(await pass.bumps(``)).toEqual([])
+    expect(await pass.bumps(UI)).toEqual([`release of ${UI} 1.5.0: opened ${UI}#1`])
+    expect((await waitColumns(sql, held)).since).toEqual(NOW)
+    expect(await pass.bumps(LIBS)).toEqual([HELD.replace(UI, LIBS)])
+    expect((await waitColumns(sql, held)).since).toBeNull()
+  })
+})
+
+Deno.test(`repository scope resolves failed branches and reports holds once per repository`, async () => {
+  await withSchema(async (sql) => {
+    const gh = fakeGh()
+    const deleted: string[] = []
+    for (const repo of [UI, LIBS]) {
+      await release(sql, repo, `queued`)
+      const id = await release(sql, repo, `failed`)
+      await pushed(sql, id)
+      await sql`UPDATE queue_releases SET pr = ${`${repo}#7`} WHERE id = ${id}`
+      gh.prStates.set(`${repo}#7`, { state: `OPEN` })
+    }
+    const resolve = releaseResolver(sql, {
+      github: ghCli(gh.exec),
+      jsrPublished: () => Promise.resolve(false),
+      jsrLatest: () => Promise.resolve(null),
+      deleteBranch: (repo) => Promise.resolve(deleted.push(repo)),
+    }, () => new Date(NOW.getTime() + 4 * 3_600_000))
+    expect(await resolve(``)).toEqual([])
+    expect(gh.calls).toEqual([])
+    for (const repo of [UI, LIBS]) {
+      expect(await resolve(repo)).toEqual([expect.stringContaining(`${repo} are held`)])
+      expect(await resolve(repo)).toEqual([])
+      gh.prStates.set(`${repo}#7`, { state: `CLOSED` })
+    }
+    expect(await resolve(LIBS)).toHaveLength(1)
+    expect(deleted).toEqual([LIBS])
+    expect(await resolve()).toHaveLength(1)
+    expect(deleted).toEqual([LIBS, UI])
+  })
+})
 
 Deno.test(`a held release with no saved version is passed over for another project's release of its repository`, async () => {
   await withSchema(async (sql) => {

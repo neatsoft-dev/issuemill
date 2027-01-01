@@ -425,7 +425,7 @@ describe(`QueueOrder`, () => {
     const issues = set(104, { blockedBy: 101 }).map((issue) =>
       issue.number === 105 ? { ...issue, label: `p4-low` as const } : issue
     )
-    expect(rows(issues)).toEqual([`102 next`, `103 waits`, `104 waits`, `101 queued`, `105 queued`])
+    expect(rows(issues)).toEqual([`102 next`, `103 waits`, `104 waits`, `101 queued`, `105 out`])
   })
 
   it(`puts a tooling fix the milestone needs first ahead of it, even when the milestone could start`, () => {
@@ -511,7 +511,7 @@ describe(`QueueOrder`, () => {
     expect(rows(issues)).toEqual([`103 waits`, `104 next`, `102 queued`, `105 out`, `101 out`])
   })
 
-  it(`plans p4-low after the rest of the backlog once the whole milestone waits`, () => {
+  it(`leaves p4-low out once the whole milestone waits`, () => {
     const issues = patch({
       101: { label: `p4-low` },
       104: { blockedBy: 101 },
@@ -522,11 +522,11 @@ describe(`QueueOrder`, () => {
       `103 waits`,
       `104 waits`,
       `105 queued`,
-      `101 queued`,
+      `101 out`,
     ])
   })
 
-  it(`plans p4-low after the rest of the backlog when there is no milestone`, () => {
+  it(`leaves p4-low out when there is no milestone`, () => {
     const issues = patch({ 101: { label: `p4-low` }, 105: { label: `p3-medium` } })
       .map((issue) => ({ ...issue, milestone: false }))
     expect(rows(issues)).toEqual([
@@ -534,7 +534,7 @@ describe(`QueueOrder`, () => {
       `103 waits`,
       `104 queued`,
       `105 queued`,
-      `101 queued`,
+      `101 out`,
     ])
   })
 

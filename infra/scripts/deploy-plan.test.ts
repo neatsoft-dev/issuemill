@@ -116,7 +116,7 @@ Deno.test(`the switch filters the staged tree as the copy filters this checkout`
   expect(step(steps, `Switching to the new files`).args).toEqual([
     `-tt`,
     `h`,
-    `rsync -a --delete ${staged.join(` `)} '/srv/it'\\''s.next/' '/srv/it'\\''s/' && ` +
+    `rsync -a --checksum --delete ${staged.join(` `)} '/srv/it'\\''s.next/' '/srv/it'\\''s/' && ` +
     `cp -p '/srv/it'\\''s.next/infra/envs/.env' '/srv/it'\\''s/infra/envs/.env' && ` +
     `cd '/srv/it'\\''s.next' && sh infra/scripts/deploy-hold.sh switched`,
   ])
@@ -243,6 +243,12 @@ async function deploy(
     const live = join(dir, `server/my app`)
     await write(`server/my app/apps/api/main.ts`, `old version\n`)
     await write(`server/my app/apps/api/gone.ts`, `old\n`)
+    // The same size and modification time in the checkout, the staging folder and the live one.
+    for (const folder of [`repo`, `server/my app.next`, `server/my app`]) {
+      const path = `${folder}/apps/api/same-size.ts`
+      await write(path, folder === `repo` ? `new\n` : `old\n`)
+      await Deno.utime(join(dir, path), 1_700_000_000, 1_700_000_000)
+    }
     await write(`server/my app/infra/envs/.env`, `ENV=prod\nOLD=1\n`, 0o600)
     await write(`server/my app/infra/envs/.env.accounts`, `live only\n`)
     await write(`server/my app/infra/configs/vapid.json`, `live key\n`, 0o600)
@@ -358,6 +364,15 @@ Deno.test(`a deploy replaces the live code and env file, and keeps what only the
   })
 })
 
+Deno.test(`a deploy replaces a file whose new version has the same size and modification time`, async () => {
+  await deploy(`nothing fails`, async ({ code, output, live }) => {
+    expect(code, output).toBe(0)
+    for (const folder of [`${live}.next`, live]) {
+      expect(await Deno.readTextFile(`${folder}/apps/api/same-size.ts`), folder).toBe(`new\n`)
+    }
+  })
+})
+
 Deno.test(`a failed build leaves the live folder as it was, and nothing after it runs`, async () => {
   await deploy(`compose build`, async ({ code, output, tasks, live, before }) => {
     expect(await snapshot(live)).toEqual(before)
@@ -432,7 +447,7 @@ Deno.test(`a switch cut short after the migration leaves the engine held`, async
   await deploy(`nothing fails`, ({ code, output, state }) => {
     expect(code, output).toBe(3)
     expect(state).toEqual(heldOnly(NOT_COPIED))
-  }, { env: { VERBS: `migrating migrated`, FAIL_SSH: `rsync -a --delete` } })
+  }, { env: { VERBS: `migrating migrated`, FAIL_SSH: `rsync -a --checksum --delete` } })
 })
 
 for (

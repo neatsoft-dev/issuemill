@@ -19,6 +19,7 @@ import {
   type ProjectCheck,
   type RunStop,
   type WaitingAnswer,
+  type WorkstationCpu,
 } from "@domain/engine"
 import { canSteerEngine, UserMFAStatus, UserRole } from "@domain/identity"
 import { ApiTokenError } from "@domain/api-tokens"
@@ -43,6 +44,7 @@ import {
   EngineChatRetryCommand,
   EngineChatSendCommand,
   EngineGroupLimitCommand,
+  EngineGroupPauseSetCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
@@ -57,6 +59,7 @@ import {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWorkstationCpuSetCommand,
 } from "../../cqrs/commands.ts"
 import { createSessionGate } from "../../cqrs/session-gate.ts"
 import { createCallRoute } from "../../routes/call.ts"
@@ -70,6 +73,7 @@ import {
   createEngineChatRetryHandler,
   createEngineChatSendHandler,
   createEngineGroupLimitHandler,
+  createEngineGroupPauseSetHandler,
   createEngineLoadLimitsSetHandler,
   createEnginePauseSetHandler,
   createEnginePrioritiesSetHandler,
@@ -84,6 +88,7 @@ import {
   createEnginePushTestHandler,
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
+  createEngineWorkstationCpuSetHandler,
 } from "./handlers.ts"
 import { createEngineOperations, engineOperationsOnBuses } from "./operations.ts"
 
@@ -144,6 +149,8 @@ const STATES: Record<string, Exclude<ProjectCheck, `free`>> = {
 /** Today's spend of a group the fake store answers, in micro-dollars. */
 const TODAY_MICROS = 12_500_000
 /** The CPU limit the fake store starts with. */
+const CPU = { selection: `automatic`, focus: 100, normal: 100, away: 100 } as const
+const FOCUS = { ...CPU, selection: `focus`, focus: 12.25 } as const
 const LIMITS: LoadLimits = { pressure: 40 }
 /** The priorities the fake store starts with: two projects, the old engine's defaults. */
 const PRIORITIES: Priorities = {
@@ -191,6 +198,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     active?.reason !== seen?.reason || active?.until?.getTime() !== seen?.until?.getTime()
   const pauseSets: [string | null, Seen, Audit, Date | null, Date][] = []
   const accountPauses = new Map<string, { reason: string; until: Date | null }>()
+  const groupPauses = new Map<string, { reason: string; until: Date | null }>()
   const liveSets: [string, boolean, Audit][] = []
   const checkSets: [string, { required: string[]; withoutCi: boolean }, Audit][] = []
   const stopSets: [string, string | null, string | null, Audit][] = []
@@ -199,6 +207,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const reviewed = new Set<string>()
   const ceilingSets: [number, number, Audit][] = []
   const testPushes: [Audit, Date][] = []
+  const cpuSets: [WorkstationCpu, WorkstationCpu, Audit][] = []
   const loadLimitSets: [LoadLimits, LoadLimits, Audit][] = []
   const prioritySets: [Priorities, Priorities, Audit, GroupScope, Date][] = []
   const registered = new Set(Object.keys(STATES))
@@ -449,6 +458,33 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
           : `set` as const
       return Promise.resolve({ outcome, change })
     },
+    setGroupPause: (
+      group: string,
+      value: string | null,
+      expected: Seen,
+      _actor: Audit,
+      until: Date | null,
+      _at: Date,
+      scope: GroupScope,
+    ) => {
+      if (!inScope(scope, group) || (group !== OWN_GROUP && group !== SPARE_GROUP)) {
+        return Promise.resolve({ outcome: `not_found` as const })
+      }
+      const active = groupPauses.get(group)
+      const current = active?.reason ?? null
+      if (differs(active ?? null, expected)) {
+        return Promise.resolve({ outcome: `changed` as const, current })
+      }
+      const nextUntil = value === null ? null : until
+      if (value === null) groupPauses.delete(group)
+      else groupPauses.set(group, { reason: value, until: nextUntil })
+      const change = { reason: value, previous: current, until: nextUntil?.toISOString() ?? null }
+      const outcome =
+        value === current && (active?.until?.getTime() ?? null) === (nextUntil?.getTime() ?? null)
+          ? `unchanged` as const
+          : `set` as const
+      return Promise.resolve({ outcome, change })
+    },
     setProjectLive: (name: string, value: boolean, actor: Audit) => {
       liveSets.push([name, value, actor])
       if (!limits.has(name)) return Promise.resolve({ outcome: `not_found` as const })
@@ -527,6 +563,10 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       ceiling = value
       return Promise.resolve({ outcome: `set` as const, change })
     },
+    setWorkstationCpu: (settings: WorkstationCpu, previous: WorkstationCpu, actor: Audit) => {
+      cpuSets.push([settings, previous, actor])
+      return Promise.resolve({ outcome: `set` as const, change: { settings, previous } })
+    },
     setLoadLimits: (value: LoadLimits, expected: LoadLimits, actor: Audit) => {
       loadLimitSets.push([value, expected, actor])
       const current = loadLimits
@@ -570,6 +610,10 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineProjectAddCommand, createEngineProjectAddHandler(dependencies))
   bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
   bus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(dependencies))
+  bus.register(
+    EngineGroupPauseSetCommand,
+    createEngineGroupPauseSetHandler(dependencies),
+  )
   bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
   bus.register(
     EngineAccountPauseSetCommand,
@@ -584,6 +628,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineProjectGroupCommand, createEngineProjectGroupHandler(dependencies))
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
+  bus.register(EngineWorkstationCpuSetCommand, createEngineWorkstationCpuSetHandler(dependencies))
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
   bus.register(EnginePushTestCommand, createEnginePushTestHandler(dependencies))
   const logged: unknown[][] = []
@@ -650,6 +695,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       accountSets,
       ceilingSets,
       loadLimitSets,
+      cpuSets,
       prioritySets,
       groupSets,
       groupLimitSets,
@@ -692,6 +738,7 @@ describe(`engine operations`, () => {
       setGroupLimit: () => Promise.reject(new Error(`not sent`)),
       setPause: () => Promise.reject(new Error(`not sent`)),
       setAccountPause: () => Promise.reject(new Error(`not sent`)),
+      setGroupPause: () => Promise.reject(new Error(`not sent`)),
       setProjectLive: () => Promise.reject(new Error(`not sent`)),
       setProjectChecks: () => Promise.reject(new Error(`not sent`)),
       setProjectStop: () => Promise.reject(new Error(`not sent`)),
@@ -701,6 +748,7 @@ describe(`engine operations`, () => {
       setProjectGroup: () => Promise.reject(new Error(`not sent`)),
       setCeiling: () => Promise.reject(new Error(`not sent`)),
       setLoadLimits: () => Promise.reject(new Error(`not sent`)),
+      setWorkstationCpu: () => Promise.reject(new Error(`not sent`)),
       setPriorities: () => Promise.reject(new Error(`not sent`)),
       requestTestPush: () => Promise.reject(new Error(`not sent`)),
     })
@@ -715,6 +763,7 @@ describe(`engine operations`, () => {
       [`engine.project.lead-limit`, `command`],
       [`engine.pause.set`, `command`],
       [`engine.account_pause.set`, `command`],
+      [`engine.group_pause.set`, `command`],
       [`engine.project.live`, `command`],
       [`engine.project.checks`, `command`],
       [`engine.project.stop`, `command`],
@@ -725,6 +774,7 @@ describe(`engine operations`, () => {
       [`engine.group.limit`, `command`],
       [`engine.ceiling.set`, `command`],
       [`engine.load_limits.set`, `command`],
+      [`engine.workstation_cpu.set`, `command`],
       [`engine.priorities.set`, `command`],
       [`engine.push.test`, `command`],
     ])
@@ -862,6 +912,7 @@ const WRITES = [
   ],
   [`engine.group.limit`, json({ group: OWN_GROUP, value: 120, expected: 300 })],
   [`engine.ceiling.set`, json({ value: 2, expected: 0 })],
+  [`engine.workstation_cpu.set`, json({ value: FOCUS, expected: CPU })],
   [`engine.load_limits.set`, json({ value: { ...LIMITS, pressure: 60 }, expected: LIMITS })],
   [`engine.priorities.set`, json({ value: { ...PRIORITIES, waitHours: 0 }, expected: PRIORITIES })],
   [`engine.push.test`, json({})],
@@ -2360,6 +2411,31 @@ describe(`engine.ceiling.set over POST /api/call`, () => {
 const limitsBody = (value: unknown, expected: unknown = LIMITS) => json({ value, expected })
 const BUSIER: LoadLimits = { pressure: 60 }
 
+describe(`engine.workstation_cpu.set over POST /api/call`, () => {
+  it(`rejects missing, invalid and extra settings before writing`, async () => {
+    const { call, writes } = harness()
+    const valid = { value: FOCUS, expected: CPU }
+    for (
+      const body of [
+        { value: FOCUS },
+        { expected: CPU },
+        { ...valid, groupId: 1 },
+        { ...valid, command: `stop` },
+        { ...valid, value: { ...FOCUS, unit: `host` } },
+        { ...valid, expected: { ...CPU, groupId: 1 } },
+        { ...valid, value: { ...FOCUS, focus: 0 } },
+        { ...valid, expected: { ...CPU, normal: 101 } },
+        { ...valid, value: { ...FOCUS, selection: `pause` } },
+        { ...valid, expected: { ...CPU, pressure: 40 } },
+      ]
+    ) {
+      expect(await refusal(await call(`engine.workstation_cpu.set`, json(body))), json(body))
+        .toMatchObject(refused(400, `WORKSTATION_CPU_INVALID`))
+    }
+    expect(writes().flat()).toEqual([])
+  })
+})
+
 describe(`engine.load_limits.set over POST /api/call`, () => {
   it(`sets the CPU limit and answers it with the one before`, async () => {
     const { call, loadLimitSets } = harness()
@@ -2616,6 +2692,75 @@ describe(`engine.account_pause.set over POST /api/call`, () => {
         await op.call(
           `engine.account_pause.set`,
           json({ account: `personal`, value: `x`, expected: null }),
+        ),
+      ),
+    ).toMatchObject(refused(403, `ENGINE_ADMIN_ONLY`))
+  })
+})
+
+describe(`engine.group_pause.set over POST /api/call`, () => {
+  it(`pauses, replays idempotent retries, rejects stale changes, and resumes an in-scope group`, async () => {
+    const { call } = harness()
+    const until = `2026-11-12T12:00:00.000Z`
+    const body = json({ group: OWN_GROUP, value: `  Evening break  `, expected: null, until })
+    const first = await call(`engine.group_pause.set`, body, `grp-pause-1`)
+    expect(first.status).toBe(200)
+    const firstJson = await first.json()
+    expect(firstJson).toEqual({
+      result: { reason: `Evening break`, previous: null, until },
+    })
+    const replay = await (await call(`engine.group_pause.set`, body, `grp-pause-1`)).json()
+    expect(replay).toEqual(firstJson)
+
+    expect(
+      await refusal(
+        await call(
+          `engine.group_pause.set`,
+          json({ group: OWN_GROUP, value: null, expected: `Evening break` }),
+        ),
+      ),
+    ).toMatchObject({ status: 409, code: `conflict`, reason: `PAUSE_CHANGED` })
+
+    const resumed = await call(
+      `engine.group_pause.set`,
+      json({ group: OWN_GROUP, value: null, expected: `Evening break`, expectedUntil: until }),
+    )
+    expect(await resumed.json()).toEqual({
+      result: { reason: null, previous: `Evening break`, until: null },
+    })
+  })
+
+  it(`answers 404 out of scope, 400 PAUSE_INVALID on bad input, and 403 ENGINE_ADMIN_ONLY for non-admins`, async () => {
+    const { call } = harness()
+    expect(
+      await refusal(
+        await call(
+          `engine.group_pause.set`,
+          json({ group: OTHER_GROUP, value: `x`, expected: null }),
+        ),
+      ),
+    ).toMatchObject(refused(404, `GROUP_NOT_FOUND`))
+
+    for (
+      const bad of [
+        json({ group: `not-a-uuid`, value: `x`, expected: null }),
+        json({ group: OWN_GROUP, value: `   `, expected: null }),
+        json({ group: OWN_GROUP, value: null, expected: null, until: NOW.toISOString() }),
+        json({ group: OWN_GROUP, value: `x`, expected: null, until: NOW.toISOString() }),
+        json({ group: OWN_GROUP, value: `x`, expected: null, expectedUntil: NOW.toISOString() }),
+        json({ group: OWN_GROUP, value: `x`, expected: null, extra: true }),
+      ]
+    ) {
+      expect(await refusal(await call(`engine.group_pause.set`, bad)), bad)
+        .toMatchObject(refused(400, `PAUSE_INVALID`))
+    }
+
+    const op = harness(UserRole.OPERATOR)
+    expect(
+      await refusal(
+        await op.call(
+          `engine.group_pause.set`,
+          json({ group: OWN_GROUP, value: `x`, expected: null }),
         ),
       ),
     ).toMatchObject(refused(403, `ENGINE_ADMIN_ONLY`))

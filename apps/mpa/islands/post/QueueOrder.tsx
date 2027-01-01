@@ -54,8 +54,8 @@ export const START: readonly ToyIssue[] = [
  * `p1-tooling` issues first; then `p1-tooling` outside it, which goes ahead of the milestone when
  * the milestone needs it first. Once the milestone has no issue a run could take, `p1-tooling` in
  * and outside it goes ahead of it, and the backlog follows (no milestone, `p2-high`, `p3-medium`
- * or no label, then `p4-low`). A planned issue blocked by an open one waits; the first one that does
- * not wait starts next.
+ * or no label). `p4-low` outside the milestone waits for the owner and is never planned. A
+ * planned issue blocked by an open one waits; the first one that does not wait starts next.
  */
 export function queueOrder(issues: readonly ToyIssue[]): Place[] {
   const byAge = [...issues].sort((a, b) => a.number - b.number)
@@ -95,7 +95,7 @@ export function queueOrder(issues: readonly ToyIssue[]): Place[] {
     ...group(tooling.filter(ahead), `tooling`),
     ...group(work, `milestone`),
     ...group(tooling.filter((issue) => !ahead(issue)), `tooling`),
-    ...(milestoneOpen ? [] : [...group(backlog, `backlog`), ...group(low, `low`)]),
+    ...(milestoneOpen ? [] : group(backlog, `backlog`)),
   ]
   let started = false
   const places = planned.map(([issue, group]): Place => {
@@ -109,8 +109,11 @@ export function queueOrder(issues: readonly ToyIssue[]): Place[] {
   })
   const outside = (list: ToyIssue[], group: Group) =>
     list.map((issue): Place => ({ number: issue.number, group, state: `out`, blockedBy: null }))
-  if (!milestoneOpen) return places
-  return [...places, ...outside(backlog, `later`), ...outside(low, `low`)]
+  return [
+    ...places,
+    ...(milestoneOpen ? outside(backlog, `later`) : []),
+    ...outside(low, `low`),
+  ]
 }
 
 /** The RSS feed's sentence: the order of the post's case. */

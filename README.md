@@ -11,7 +11,9 @@ while they watch, steer and merge. One person signs in: sign-up is closed.
 ## Status
 
 In daily use on the owner's machine, and installable by others from [docs/install.md](docs/install.md).
-The source is private for now and opens under AGPL-3.0.
+The source is public under AGPL-3.0. For now the work happens in a private repository, and this copy
+is updated from it. Issues and pull requests are not open to others here yet, and links to the
+private repository's issues do not open.
 
 ## Install
 

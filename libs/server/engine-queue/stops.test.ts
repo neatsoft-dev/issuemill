@@ -73,25 +73,12 @@ Deno.test(`a paused account waits with its reason, before any hold, until the pa
   expect(accountStop(`work`, true, hold, until, ending)).toBe(limit)
 })
 
-Deno.test(`a project is held by its own account only, never personal's, and its stop comes first`, () => {
-  const held = inputs({
-    accounts: new Map([[`shop`, `neatsoft`]]),
-    accountHolds: new Map([[`neatsoft`, `No sign-in for account neatsoft`]]),
-  })
+Deno.test(`a project is held by its own hold only, and its stop comes first`, () => {
+  const held = inputs({ accountHolds: new Map([[`shop`, `No sign-in for account neatsoft`]]) })
   expect(projectHold(held, `shop`)).toBe(
     `its account is held: No sign-in for account neatsoft`,
   )
   expect(projectHold(held, `seed`)).toBe(null)
-  const personal = {
-    ...held,
-    accountHolds: new Map([[`personal`, `No sign-in for account personal`]]),
-  }
-  // `seed` has no account: `personal`'s hold is not its (it is held as having none, in `stops`).
-  expect(projectHold(personal, `seed`)).toBe(null)
-  expect(projectHold({ ...personal, accounts: new Map([[`seed`, `personal`]]) }, `seed`)).toBe(
-    `its account is held: No sign-in for account personal`,
-  )
-  expect(projectHold(personal, `shop`)).toBe(null)
   const stopped = { ...held, stops: new Map([[`shop`, `broken CI`]]) }
   expect(projectHold(stopped, `shop`)).toBe(`its project is stopped: broken CI`)
 })
@@ -99,14 +86,13 @@ Deno.test(`a project is held by its own account only, never personal's, and its 
 Deno.test(`a project whose group reached its daily limit is held, another group's is not, and its own stop or account hold comes first`, () => {
   const reason = groupLimitStop(`Clients`, 50_000_000, 50)!
   const held = inputs({
-    accounts: new Map([[`shop`, `neatsoft`], [`seed`, `personal`]]),
     groupHolds: new Map([[`shop`, reason]]),
   })
   expect(projectHold(held, `shop`)).toBe(
     `its group is held: group Clients spent $50.00 today, its $50 daily limit`,
   )
   expect(projectHold(held, `seed`)).toBe(null)
-  const account = { ...held, accountHolds: new Map([[`neatsoft`, `No sign-in`]]) }
+  const account = { ...held, accountHolds: new Map([[`shop`, `No sign-in`]]) }
   expect(projectHold(account, `shop`)).toBe(`its account is held: No sign-in`)
   const stopped = { ...held, stops: new Map([[`shop`, `broken CI`]]) }
   expect(projectHold(stopped, `shop`)).toBe(`its project is stopped: broken CI`)

@@ -15,6 +15,7 @@ import {
   ownInputs,
   projectStopped,
   QueueStatus,
+  readBriefItem,
   readInputs,
   readItems,
   RELEASE_RECORDED,
@@ -43,6 +44,7 @@ import {
   github,
   held,
   items,
+  JSR,
   livePassInputs,
   liveShop,
   loadHolds,
@@ -1228,8 +1230,11 @@ Deno.test(`with no live project, the own CPU limit is ignored and the mirrored 1
   })
 })
 
-/** Puts shop on the `neatsoft` account, as `engine.project.account` writes it. */
-const onNeatsoft = (sql: postgres.Sql) => onAccount(sql, `shop`, `neatsoft`)
+/** Puts shop on the `neatsoft` account of another group than `personal`, which cannot stand in. */
+async function onNeatsoft(sql: postgres.Sql) {
+  await accountInGroup(sql, `neatsoft`, await otherGroup(sql))
+  await onAccount(sql, `shop`, `neatsoft`)
+}
 
 /** What a live pass whose only project is held on its account answers: the issue skipped. */
 const heldOn = (reason: string) => [
@@ -2178,6 +2183,132 @@ async function mergedRelease(sql: postgres.Sql, recipe?: string) {
 
 const releaseRows = (sql: postgres.Sql) =>
   sql`SELECT source, repo, issue, level, recipe, stage, after FROM queue_releases ORDER BY source`
+
+/** Read the finished lead back as the run host does before settlement. */
+async function repairRun(
+  sql: postgres.Sql,
+  status = RunStatus.Parked,
+  cause = `red-ci`,
+  start = minutesLater(-10),
+) {
+  const id = uuidV7()
+  const result = {
+    handoff: `Check publication`,
+    merge: [{ pr: SHOP + `#7`, head: HEAD, release: `patch` }],
+    waits_on: [JSR],
+  }
+  await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status, result, issue, cause)
+    VALUES (${id}, 'lead', ${RunMode.Lead}, 'opus', 'medium', '/work', 600, 1000000, 10,
+      ${start}, ${NOW}, ${status}, ${sql.json(result)}, ${SHOP + `#1`}, ${cause})`
+  return (await getRun(sql, id))!
+}
+
+Deno.test(`red PR settlement replaces an earlier park and records the release after merge`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql, 1)
+    await ownUsage(sql)
+    await settledRow(sql, SHOP + `#1`, {})
+    const fake = github(P1(1))
+    fake.prStates.set(SHOP + `#7`, { state: `MERGED` })
+    fake.mainFiles.set(`${SHOP}:.ringmaster/release.json`, VALID_RECIPE)
+    const prior = await repairRun(sql, RunStatus.Parked, `handoff`, minutesLater(-30))
+    await sql`UPDATE queue_items SET run_id = ${prior.id}`
+    const repair = await repairRun(sql)
+    const host = deps(sql, fake)
+    await settleRun(host, repair)
+    expect((await readBriefItem(sql, SHOP + `#1`))?.handoff).toBe(`Check publication`)
+    await tick(host)
+    expect([...await releaseRows(sql)]).toMatchObject([{ source: SHOP + `#7`, level: `patch` }])
+  })
+})
+
+Deno.test(`red PR settlement saves a JSR wait once and leaves the next lead its handoff`, async () => {
+  await withSchema(async (sql) => {
+    await settledRow(sql, SHOP + `#1`, {})
+    const repair = await repairRun(sql, RunStatus.Waiting)
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Waiting}, waits_on = ARRAY['old']`
+    const host = deps(sql, github())
+    await settleRun(host, repair)
+    const [item] = await readItems(sql, NOW)
+    expect(item.status).toBe(QueueStatus.Waiting)
+    expect(item.waitsOn).toEqual([JSR])
+    expect((await readBriefItem(sql, SHOP + `#1`))?.handoff).toBe(`Check publication`)
+    await sql`UPDATE queue_items SET handoff = 'later'`
+    await settleRun(host, repair)
+    expect((await readItems(sql, NOW))[0].handoff).toBe(`later`)
+  })
+})
+
+for (const conflict of [`missing`, `claimed`]) {
+  Deno.test(`red PR settlement reports a ${conflict} item once without publishing the answer`, async () => {
+    await withSchema(async (sql) => {
+      const fake = github(P1(1))
+      const ref = SHOP + `#1`
+      fake.views.set(ref, fake.view(P1(1), SHOP))
+      if (conflict === `claimed`) {
+        await settledRow(sql, ref, { handoff: `busy` })
+        await sql`UPDATE queue_items SET status = ${QueueStatus.Claimed}, run_id = ${uuidV7()},
+          lease_until = ${NOW}`
+      }
+      const before = await readItems(sql, NOW)
+      const repair = await repairRun(sql)
+      const host = deps(sql, fake)
+      await settleRun(host, repair)
+      await settleRun(host, repair)
+      expect(await readItems(sql, NOW)).toEqual(before)
+      const notes = await sql`SELECT detail FROM run_events WHERE run_id = ${repair.id}`
+      expect(notes).toHaveLength(1)
+      expect(notes[0].detail).toContain(conflict)
+      const comments = fake.views.get(ref)!.comments
+      expect(comments).toHaveLength(1)
+      expect(comments[0].body).toBe(`<!-- agent -->\n${notes[0].detail}`)
+      expect(comments[0].body).not.toContain(`Check publication`)
+    })
+  })
+}
+
+for (const reason of [`an outside author`, `an unreadable issue`]) {
+  Deno.test(`red PR settlement logs without commenting for ${reason}`, async () => {
+    await withSchema(async (sql) => {
+      const fake = github(P1(1))
+      const ref = SHOP + `#1`
+      fake.views.set(ref, { ...fake.view(P1(1), SHOP), author: { login: `other` } })
+      const host = deps(sql, fake)
+      if (reason === `an unreadable issue`) {
+        host.github.viewIssue = () => Promise.reject(new Error(`unavailable`))
+      }
+      const repair = await repairRun(sql)
+      await settleRun(host, repair)
+      expect(await sql`SELECT detail FROM run_events WHERE run_id = ${repair.id}`).toHaveLength(1)
+      expect(fake.views.get(ref)!.comments).toHaveLength(0)
+    })
+  })
+}
+
+Deno.test(`red PR settlement respects terminal rows, newer leads and ordinary claims`, async () => {
+  await withSchema(async (sql) => {
+    const host = deps(sql, github())
+    await settledRow(sql, SHOP + `#1`, { handoff: `keep` })
+    const repair = await repairRun(sql)
+    for (const status of [QueueStatus.Done, QueueStatus.Blocked, QueueStatus.Dropped]) {
+      await sql`UPDATE queue_items SET status = ${status}`
+      await settleRun(host, repair)
+      expect((await readItems(sql, NOW))[0].handoff).toBe(`keep`)
+    }
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Queued}`
+    const done = await repairRun(sql, RunStatus.Done, `red-ci`, minutesLater(-5))
+    await settleRun(host, done)
+    const other = await repairRun(sql, RunStatus.Waiting, `handoff`, NOW)
+    await settleRun(host, other)
+    await settleRun(host, repair)
+    expect((await readItems(sql, NOW))[0].handoff).toBe(`keep`)
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Claimed}, run_id = ${other.id},
+      lease_until = ${NOW}`
+    await settleRun(host, other)
+    expect((await readItems(sql, NOW))[0].waitsOn).toEqual([JSR])
+  })
+})
 
 Deno.test(`a live merged release with a valid recipe is recorded once and takes no lead slot`, async () => {
   await withSchema(async (sql) => {

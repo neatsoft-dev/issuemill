@@ -1,7 +1,16 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { readInstall, setInstall } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
-import { findGatePassed, gatePassedAt, gatePassedHead } from "./gate-sweep.ts"
+import {
+  findGatePassed,
+  gatePassedAt,
+  gatePassedHead,
+  isMergeTrain,
+  itemOf,
+  requiresMergeCommit,
+  TRAIN_MARKER,
+} from "./gate-sweep.ts"
+import { canonOf } from "./aliases.ts"
 import { ghCli } from "./github.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { TEXT_MAX } from "./refs.ts"
@@ -84,7 +93,7 @@ function retired(labels: string[], over: Record<string, unknown> = {}) {
 
 for (const labels of [[`manual`], [`needs-decision`], [`manual`, `needs-decision`]]) {
   Deno.test(`#2772 ${labels.join(` and `)} holds only the combined PR's sources across pushes`, async () => {
-    const result = await findGatePassed(ghCli(retired(labels).exec), [], `acme/rostok`)
+    const result = await findGatePassed(ghCli(retired(labels).exec), [], [`acme/rostok`])
     expect(result.lines).toEqual([])
     expect(result.found.map(({ pr }) => pr)).toEqual([`acme/rostok#7`])
   })
@@ -129,6 +138,36 @@ Deno.test(`reviewed batches stay open but never enter the squash queue`, async (
     expect(result.open).toEqual([PR])
     expect(result.found).toEqual([])
   }
+})
+
+Deno.test(`isMergeTrain and requiresMergeCommit recognize train titles, branches and markers`, () => {
+  expect(isMergeTrain(`[Train] Merge 2 reviewed PRs`, `feat/x`)).toBe(true)
+  expect(isMergeTrain(`renamed`, `train/abc1234-1`)).toBe(true)
+  expect(isMergeTrain(`renamed`, `feat/x`, `<!-- agent -->\n${TRAIN_MARKER}`)).toBe(true)
+  expect(isMergeTrain(`feat: normal`, `feat/normal`, `<!-- agent -->`)).toBe(false)
+  expect(requiresMergeCommit(`[Train] Merge 2 reviewed PRs`, `feat/x`)).toBe(true)
+  expect(requiresMergeCommit(`renamed`, `train/abc1234-1`)).toBe(true)
+})
+
+Deno.test(`open train PRs never enter the squash queue and do not trigger retired batch holds`, async () => {
+  const train = {
+    title: `[Train] Merge 2 reviewed PRs`,
+    headRefName: `train/abc1234-1`,
+    state: `OPEN`,
+    isDraft: false,
+    mergeable: `MERGEABLE`,
+    mergeStateStatus: `CLEAN`,
+    baseRefName: `main`,
+    isCrossRepository: false,
+    statusCheckRollup: [],
+    body: `${AGENT}\n${TRAIN_MARKER}\n\nIncluded PRs:\n- #5 at ${HEAD}`,
+    labels: [{ name: `manual` }],
+  }
+  const fake = github({ [PR]: view(), [COMBINED]: view(train) })
+  fake.mergeViews.set(COMBINED, view(train))
+  const result = await find(fake)
+  expect(result.lines).toEqual([])
+  expect(result.found.map(({ pr }) => pr)).toEqual([PR])
 })
 
 Deno.test(`the gate searches mapped repositories and trusts only the operator's PRs and claims`, async () => {
@@ -505,14 +544,14 @@ Deno.test(`a failed search is a line and reads no PR`, async () => {
 Deno.test(`a sweep for one repository reads only its PRs and lists no open ones`, async () => {
   const other = `acme/seed#9`
   const fake = github({ [PR]: view(), [other]: view() })
-  const result = await findGatePassed(ghCli(fake.exec), [`rostok`, `seed`], `acme/rostok`)
+  const result = await findGatePassed(ghCli(fake.exec), [`rostok`, `seed`], [`acme/rostok`])
   expect(result).toEqual({ found: [expect.objectContaining({ pr: PR })], lines: [] })
   expect(fake.calls.filter((argv) => argv.join(` `).includes(`seed`))).toEqual([])
 })
 
 Deno.test(`a sweep for a renamed repository takes the name the engine registers`, async () => {
   const fake = renamed()
-  const result = await findGatePassed(ghCli(fake.exec), [`tally`], `acme/tally`)
+  const result = await findGatePassed(ghCli(fake.exec), [`tally`], [`acme/tally`])
   expect(result.found.map(({ pr }) => pr)).toEqual([`acme/tally#485`])
 })
 
@@ -522,4 +561,30 @@ Deno.test(`gatePassedAt gives when the gate first passed on the named head`, () 
   expect(gatePassedAt([...comments, at(HEAD, `2026-12-01T03:00:00Z`)], HEAD))
     .toBe(`2026-12-01T02:00:00Z`)
   expect(gatePassedAt(comments, `c`.repeat(40))).toBeNull()
+})
+
+Deno.test(`itemOf resolves a closing issue under a renamed repository's current name`, () => {
+  const canon = canonOf(new Map([[`acme/store`, `acme/shop`]]))
+  expect(itemOf(`acme/shop#9`, { closingIssuesReferences: [closes(`acme`, `store`, 1)] }, canon))
+    .toBe(`acme/shop#1`)
+  expect(
+    itemOf(`acme/store#9`, { closingIssuesReferences: [closes(`acme`, `store`, 1)] }, canon),
+  ).toBe(`acme/shop#1`)
+  // Duplicate under both old and new name collapses to one registered issue.
+  expect(
+    itemOf(`acme/shop#9`, {
+      closingIssuesReferences: [closes(`acme`, `shop`, 1), closes(`acme`, `store`, 1)],
+    }, canon),
+  ).toBe(`acme/shop#1`)
+})
+
+Deno.test(`itemOf falls back to canonical PR for unrelated repo or multiple distinct issues`, () => {
+  const canon = canonOf(new Map([[`acme/store`, `acme/shop`]]))
+  expect(itemOf(`acme/store#9`, { closingIssuesReferences: [closes(`acme`, `other`, 1)] }, canon))
+    .toBe(`acme/shop#9`)
+  expect(
+    itemOf(`acme/shop#9`, {
+      closingIssuesReferences: [closes(`acme`, `store`, 1), closes(`acme`, `shop`, 2)],
+    }, canon),
+  ).toBe(`acme/shop#9`)
 })

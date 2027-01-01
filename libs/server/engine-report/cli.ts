@@ -6,6 +6,7 @@
  *
  * @module
  */
+import { type } from "arktype"
 import { parseDuration } from "@server/engine-runs/duration.ts"
 import {
   type Digest,
@@ -31,6 +32,8 @@ export interface ReportCliDeps {
    * be read, as when this fails; left out, the report says nothing of them.
    */
   mergeWaits?(since: Date, now: Date): Promise<Digest[`mergeWaits`]>
+  /** The latest Sunday scan status, null if the scanner has never published one. */
+  scanStatus?(): Promise<string | null>
   /** The memory checkout's state, or `null` when git could not read it; left out, it is skipped. */
   memory?(): Promise<MemoryState | null>
   /**
@@ -75,6 +78,39 @@ export interface ReportCliDeps {
    * digest has none.
    */
   summarise?(facts: Digest): Promise<string | null>
+}
+
+const statusSchema = type({
+  week: /^\d{4}-\d{2}$/,
+  updated: `string.date.iso`,
+  retry: `string[]`,
+  projects: {
+    "[string]": {
+      scanned: `0 | 1`,
+      "filed?": `number.integer >= 0`,
+      retry: `string[]`,
+    },
+  },
+})
+const slug = type(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}$/)
+
+/** Take confirmed weekly totals once, even if a retry found no new head to scan. */
+async function weeklyScan(deps: ReportCliDeps, since: Date, now: Date): Promise<Digest[`scan`]> {
+  if (!deps.scanStatus) return undefined
+  const raw = await deps.scanStatus()
+  if (raw === null) return `none`
+  const status = statusSchema(JSON.parse(raw))
+  if (status instanceof type.errors) return null
+  const updated = new Date(status.updated)
+  if (updated < since || updated >= now) return `none`
+  const projects = []
+  for (const [repo, row] of Object.entries(status.projects)) {
+    const failed = row.retry.length > 0
+    if (!slug.allows(repo) || (!failed && row.filed === undefined)) return null
+    projects.push({ repo, failed, scanned: !!row.scanned, filed: row.filed ?? null })
+  }
+  const failed = status.retry.length > 0
+  return failed || projects.length ? { week: status.week, failed, projects } : `none`
 }
 
 /** The command's exit code and the text it prints. */
@@ -157,8 +193,10 @@ export async function main(
     const seedLags = await Promise.resolve().then(() => deps.seedLags?.()).catch(() => undefined)
     const mergeWaits = await Promise.resolve().then(() => deps.mergeWaits?.(since, now))
       .catch(() => null)
+    const scan = await weeklyScan(deps, since, now).catch(() => null)
     facts = {
       ...read,
+      ...scan !== undefined ? { scan } : {},
       obstacles,
       memory,
       worktrees,

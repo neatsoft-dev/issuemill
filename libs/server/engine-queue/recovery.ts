@@ -2,22 +2,24 @@
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { OTHER, RunMode, WORKSPACE } from "@domain/engine"
-import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { checkoutOf, codeProject, isOwnRef, ownerRepo } from "@server/engine-settings/install.ts"
 import { refOfUrl, REVIEW_QUESTION, reviewFailure } from "@server/engine-waiting/classify.ts"
 import { recheckActions } from "./action-recheck.ts"
 import { type Canon, repoAliases } from "./aliases.ts"
 import { handoffWith } from "./answered.ts"
 import type { CheckoutPorts } from "./close-out.ts"
-import { hasOpenAsk, mayWorkOn } from "./owner-held.ts"
+import { mayWorkOn, openAsk } from "./owner-held.ts"
 import { gatePassedHead, itemOf, requiresMergeCommit } from "./gate-sweep.ts"
 import type { startRoom } from "./dispatcher.ts"
 import { checkState, type GateView, type GitHub } from "./github.ts"
 import {
+  activeChecks,
   blockerHold,
   busyWorktree,
   type LeadRoom,
   LeadState,
+  NO_RULE,
   readLog,
   RedAct,
   redChecks,
@@ -29,10 +31,11 @@ import {
   LEAD_BUDGET_MICROS,
   LEAD_DEADLINE_SEC,
   LEAD_MAX_TURNS,
+  oneLine,
   type StarterDeps,
   startUnqueued,
 } from "./starter.ts"
-import { liveProjects, redHeads } from "./store.ts"
+import { checkRules, liveProjects, redHeads } from "./store.ts"
 import type { TickDeps } from "./tick.ts"
 import { queueUnfinished } from "./unfinished.ts"
 
@@ -89,8 +92,8 @@ export async function otherIssueHolds(
  * A hand-off whose conflict run or stuck run ended (or never began) with the PR still conflicting
  * or behind its base gets one more run per head, passed gate or not.
  * No run starts on an issue while its blocked-by list holds it ({@link blockerHold}).
- * Before the repairs, the issue of an idle unfinished pull request (`[WIP]`, or conflicting with no
- * passed gate) goes back in the queue, once per head and whatever room there is
+ * Before the repairs, the issue of an idle unfinished pull request (`[WIP]`, or with no passed
+ * gate) goes back in the queue, once per head and whatever room there is
  * ({@link queueUnfinished}).
  */
 export async function recover(
@@ -124,16 +127,16 @@ export async function recover(
   const claimAndStart = (
     target: Parameters<typeof launch>[0],
     claim: Claim | string,
-    start: (id: string) => Promise<boolean | undefined>,
+    start: (id: string, guarded: StarterDeps) => Promise<boolean | undefined>,
   ) =>
-    launch(target, async () => {
+    launch(target, async (guarded) => {
       if (signal.aborted || await refused()) return
       const id = uuidV7()
       if (typeof claim === `string`) {
-        return starter.launchClaim({ key: claim }, id, at, () => start(id))
+        return starter.launchClaim({ key: claim }, id, at, () => start(id, guarded))
       }
       if (!await claim.take()) return
-      const started = await start(id)
+      const started = await start(id, guarded)
       if (started === false) await claim.release()
       return started ?? true
     })
@@ -143,21 +146,38 @@ export async function recover(
   } catch {
     starter.log(`recovery: could not queue unfinished pull requests`)
   }
+  const rules = await checkRules(sql)
   const heads = redHeads(sql, now)
+  const { canon } = await repoAliases(sql, github, [])
   const candidates = await sql<{ url: string }[]>`
     SELECT url FROM waiting WHERE kind IN ('gate-failed', 'no-green-check')
     UNION SELECT 'https://github.com/' || replace(pr, '#', '/pull/') FROM ci_red_heads
       WHERE act = ${RedAct.Retaken}
-    UNION SELECT 'https://github.com/' || replace(pr, '#', '/pull/') FROM ci_red_heads h
-      WHERE act IN (${RedAct.Conflict}, ${RedAct.Stuck}) AND EXISTS (SELECT 1 FROM queue_items
-        WHERE status IN (${QueueStatus.Queued}, ${QueueStatus.Waiting})
-          AND merges @> jsonb_build_array(jsonb_build_object('pr', h.pr)))
     ORDER BY url`
-  const { canon } = await repoAliases(sql, github, [])
+  const conflictHeads = await sql<{ pr: string }[]>`
+    SELECT DISTINCT pr FROM ci_red_heads WHERE act IN (${RedAct.Conflict}, ${RedAct.Stuck})
+    ORDER BY pr`
+  const activeMerges = await sql<{ merges: { pr?: string }[] }[]>`
+    SELECT merges FROM queue_items
+    WHERE status IN (${QueueStatus.Queued}, ${QueueStatus.Waiting}) AND merges IS NOT NULL`
+  const mergedPrs = new Set(
+    activeMerges.flatMap(({ merges }) =>
+      Array.isArray(merges)
+        ? merges.flatMap((m) => typeof m?.pr === `string` ? [canon(m.pr).toLowerCase()] : [])
+        : []
+    ),
+  )
+  const candidateUrls = [
+    ...candidates.map(({ url }) => url),
+    ...conflictHeads
+      .filter(({ pr }) => mergedPrs.has(canon(pr).toLowerCase()))
+      .map(({ pr }) => `https://github.com/${pr.replace(`#`, `/pull/`)}`),
+  ]
   const seen = new Set<string>()
-  for (const { url } of candidates) {
+  for (const url of candidateUrls) {
     if (signal.aborted) return
-    const pr = refOfUrl(url)
+    const rawPr = refOfUrl(url)
+    const pr = rawPr ? canon(rawPr) : null
     if (!pr || !isOwnRef(pr) || !live.has(projectOf(pr)) || seen.has(pr)) continue
     seen.add(pr)
     try {
@@ -168,14 +188,24 @@ export async function recover(
         !mayWorkOn(view) || view.isDraft || view.isCrossRepository ||
         requiresMergeCommit(view.title, view.headRefName) || !/^[a-f0-9]{40}$/.test(head)
       ) continue
-      const item = itemOf(pr, view)
+      const item = itemOf(pr, view, canon)
       seen.add(item)
-      if (await hasOpenAsk(sql, [item, pr]) || (pr !== item && await room.why(item))) continue
+      const ask = await openAsk(sql, [item, pr], canon)
+      if (ask) {
+        starter.log(
+          `recovery: ${pr} held by open ${ask.kind} (${ask.id}): ${oneLine(ask.question)}`,
+        )
+        continue
+      }
+      if (pr !== item && await room.why(item)) continue
       if (pr !== item && !mayWorkOn(await github.viewIssue(item))) continue
       if (await otherIssueHolds(sql, github, canon, pr, item, view)) continue
       const comments = view.comments ?? []
       const failure = reviewFailure(comments)
-      const checks = view.statusCheckRollup ?? []
+      const checks = activeChecks(
+        { pr, checks: rules.get(projectOf(pr)) ?? NO_RULE },
+        view.statusCheckRollup ?? [],
+      )
       const red = redChecks(checks)
       if (
         failure?.startsWith(REVIEW_QUESTION) ||
@@ -238,9 +268,9 @@ export async function recover(
       const started = await claimAndStart(
         { issue: item, project: projectOf(item) },
         claim,
-        async (id) => {
+        async (id, guarded) => {
           const result = await startUnqueued(
-            starter,
+            guarded,
             {
               issue: item,
               title: view.title,
@@ -289,6 +319,10 @@ export async function recover(
       AND NOT EXISTS (SELECT 1 FROM asks WHERE (run_id = r.id OR issue = r.issue)
         AND closed_at IS NULL AND answered_at IS NULL)
       AND NOT EXISTS (SELECT 1 FROM runs n WHERE (n.started_at, n.id) > (r.started_at, r.id)
+        -- A released diagnosis registration is audit history, not later work on the issue.
+        AND NOT (n.name = 'diagnose ' || r.id AND n.status IN (${RunStatus.Stopped}, ${RunStatus.Failed})
+          AND n.result IS NULL AND n.events_offset = 0
+          AND NOT EXISTS (SELECT 1 FROM run_events WHERE run_id = n.id AND kind = ${RunEventKind.Start}))
         AND (n.issue = r.issue OR (n.issue IS NULL AND r.issue IS NULL AND n.name = r.name AND n.cwd = r.cwd)))
       AND (q.issue IS NULL OR (q.run_id = r.id AND q.status = ${QueueStatus.Blocked}
         AND q.attempts = ${MAX_ATTEMPTS} AND q.reason IN ('failed: no answer', 'timeout: no answer',
@@ -335,24 +369,28 @@ export async function recover(
       const cwd = checkoutOf(repo)
       if (codeProject(null, cwd) !== project) continue
       const claim = `run:${job.id}`
-      const started = await claimAndStart({ project, issue: job.issue }, claim, async (id) => {
-        const result = await starter.start({
-          id,
-          name: `diagnose ${job.id}`,
-          cwd,
-          mode: RunMode.Lead,
-          ...(job.issue ? { issue: job.issue } : {}),
-          model: `opus`,
-          effort: `medium`,
-          allow: [],
-          deadlineSec: LEAD_DEADLINE_SEC,
-          budgetMicros: LEAD_BUDGET_MICROS,
-          maxTurns: LEAD_MAX_TURNS,
-          brief: `${diagnosis} Stay within ${item}. Do not rerun the job or alter production. ` +
-            `If a code change is needed, use the project rules and a reviewed PR. Report evidence and outcome.`,
-        })
-        return result.body.success
-      })
+      const started = await claimAndStart(
+        { project, issue: job.issue },
+        claim,
+        async (id, guarded) => {
+          const result = await guarded.start({
+            id,
+            name: `diagnose ${job.id}`,
+            cwd,
+            mode: RunMode.Lead,
+            ...(job.issue ? { issue: job.issue } : {}),
+            model: `opus`,
+            effort: `medium`,
+            allow: [],
+            deadlineSec: LEAD_DEADLINE_SEC,
+            budgetMicros: LEAD_BUDGET_MICROS,
+            maxTurns: LEAD_MAX_TURNS,
+            brief: `${diagnosis} Stay within ${item}. Do not rerun the job or alter production. ` +
+              `If a code change is needed, use the project rules and a reviewed PR. Report evidence and outcome.`,
+          })
+          return result.body.success
+        },
+      )
       if (cut) return
       if (started) room.take(item)
     } catch {

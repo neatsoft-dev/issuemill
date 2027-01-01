@@ -174,6 +174,12 @@ Then, in this order, each section only when it has something:
    many of Seed's commits it lacks, read from GitHub as [Seed syncs](queue-main.md#seed-syncs)
    reads them: `- acme/shop: 299 commits`, `- acme/shop: up to date`, or `- acme/shop: could not be
    read`. A reader that fails leaves the section out. The report files no sync issue.
+
+   **Weekly scan** reads the latest `~/.local/state/issuemill/scans/status.json` updated in the
+   report window. A missing, empty or out-of-window snapshot means no scan. An unreadable or
+   malformed snapshot means status unavailable. A retry marks a failed or incomplete stage.
+   Each project shows the latest result and its confirmed grouped issues for the UTC ISO week.
+   A retry with no new changes keeps the weekly count. Never add counts across reports.
 6. **Bottlenecks**: the load holds, the 5 lesson kinds with the most minutes, and the 5 slowest
    steps.
 

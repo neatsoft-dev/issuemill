@@ -130,6 +130,8 @@ for (
       [ONE, TWO],
       false,
     ],
+    [`a header with an empty spec`, [`  1 flaky`, header(`one`, ``)], [], false],
+    [`a header without a location`, [`  1 flaky`, `    [chromium] › a.ts › one`], [], false],
     [`a header without a title`, [`  1 flaky`, `    [chromium] › e2e/a.e2e.ts:3:1 › `], [], false],
     [`a title that is only the rule`, [`  1 flaky`, header(`──────`)], [], false],
     [`a line that is no test`, [`  1 flaky`, `Error: boom`, header(`one`)], [], false],
@@ -2071,4 +2073,105 @@ Deno.test(`#2646 a push build is found by its commit, and a failed read is not a
   rows.push({ number: 5, event: `push`, status: `success` } as typeof rows[number])
   expect(await ci.hasPush(REPO, `a`)).toBe(true)
   expect(await ci.hasPush(REPO, `b`)).toBe(null)
+})
+
+Deno.test(`#2580 stale browser work cannot suppress a missing or failed ci repair`, async () => {
+  const commit = `a`.repeat(40)
+  const request = {
+    number: 2,
+    commit,
+    ref: `refs/pull/5/merge`,
+    event: `pull_request`,
+    status: `running`,
+    workflows: [{ name: `ci-browser`, state: `running` }],
+  }
+  const { ci } = host((url) => {
+    if (url.includes(`/lookup/`)) return Response.json({ id: 3 })
+    return Response.json(url.endsWith(`/2`) ? request : [request])
+  })
+  expect(await ci.activeFull(`spy4x/issuemill`, 5, commit)).toBe(false)
+  expect(await ci.activeFull(`spy4x/ringmaster`, 5, commit)).toBe(false)
+  expect(await ci.activeFull(`acme/seed`, 5, commit)).toBe(`running`)
+  request.workflows.push({ name: `ci`, state: `running` })
+  expect(await ci.activeFull(`spy4x/issuemill`, 5, commit)).toBe(`running`)
+})
+
+Deno.test(`#3407 seed#2782 npm download failure inside a test is a network fault, not mixed failures`, () => {
+  const npmFailure = [
+    `ERRORS`,
+    `check-types.test.ts => ./tests/check-types.test.ts:5:6`,
+    `error: Failed loading https://registry.npmjs.org/playwright-core for package "playwright-core"`,
+    `Caused by:`,
+    `    error reading a body from connection`,
+    `FAILURES`,
+    `check-types.test.ts => ./tests/check-types.test.ts:5:6`,
+    `FAILED | 27 passed | 1 failed (12s)`,
+    `error: Test failed`,
+  ]
+  expect(classifyLog(npmFailure)).toEqual({
+    fault: `network`,
+    tests: [`check-types.test.ts`],
+  })
+  const mixed = [
+    `ERRORS`,
+    `check-types.test.ts => ./tests/check-types.test.ts:5:6`,
+    `error: Failed loading https://registry.npmjs.org/playwright-core for package "playwright-core"`,
+    `Caused by:`,
+    `    error reading a body from connection`,
+    `real.test.ts => ./tests/real.test.ts:12:4`,
+    `AssertionError: Values are not equal: 1 !== 2`,
+    `FAILURES`,
+    `check-types.test.ts => ./tests/check-types.test.ts:5:6`,
+    `real.test.ts => ./tests/real.test.ts:12:4`,
+    `FAILED | 26 passed | 2 failed (12s)`,
+    `error: Test failed`,
+  ]
+  expect(classifyLog(mixed).fault).not.toBe(`network`)
+  const notFound = [
+    `ERRORS`,
+    `check-types.test.ts => ./tests/check-types.test.ts:5:6`,
+    `error: Failed loading https://registry.npmjs.org/missing-pkg for package "missing-pkg"`,
+    `Caused by:`,
+    `    HTTP 404 Not Found`,
+    `FAILURES`,
+    `check-types.test.ts => ./tests/check-types.test.ts:5:6`,
+    `FAILED | 27 passed | 1 failed (12s)`,
+    `error: Test failed`,
+  ]
+  expect(classifyLog(notFound).fault).not.toBe(`network`)
+})
+
+Deno.test(`#3407 seed#2990 test runner min deadline with 0 failed tests is a timeout fault`, () => {
+  const deadline = [
+    `Stopped: apps/api ... docs/screenshots: hit the 15 min deadline`,
+    `test: FAILED | 1634 passed (949 steps) | 0 failed | 1 of 35 groups failed | 935s`,
+  ]
+  expect(classifyLog(deadline)).toEqual({ fault: `timeout`, tests: [] })
+  const withFailure = [
+    `Stopped: apps/api ... docs/screenshots: hit the 15 min deadline`,
+    `test: FAILED | 1633 passed (949 steps) | 1 failed | 1 of 35 groups failed | 935s`,
+  ]
+  expect(classifyLog(withFailure).fault).toBeNull()
+})
+
+Deno.test(`#3407 seed#3545 build registry:5000 connection refused is a registry fault, other hosts stay real`, () => {
+  const localRegistry = [
+    `error checking push permissions: checking push permission for "registry:5000/base:ci": creating push check transport for registry:5000 failed: Get "https://registry:5000/v2/": dial tcp 192.168.208.4:5000: connect: connection refused; Get "http://registry:5000/v2/": dial tcp 192.168.208.4:5000: connect: connection refused`,
+  ]
+  expect(classifyLog(localRegistry)).toEqual({ fault: `registry`, tests: [] })
+  const otherHost = [
+    `Get "http://127.0.0.1:8000/health": dial tcp 127.0.0.1:8000: connect: connection refused`,
+  ]
+  expect(classifyLog(otherHost).fault).toBeNull()
+})
+
+Deno.test(`#3407 seed#3862 vanished scratch dir during image build copy is a load fault`, () => {
+  const vanished = [
+    `error building image: error building stage: failed to execute command: copying dir: copying dir: readdirent /woodpecker/src/github.com/spy4x/seed/tests/.scratch-deploy-lock-828665f1cfe3b83e/home/.local/state/seed-deploy/44cd1136895a6bb3: no such file or directory`,
+  ]
+  expect(classifyLog(vanished)).toEqual({ fault: `load`, tests: [] })
+  const missingFile = [
+    `error: Module not found "file:///src/missing.ts": no such file or directory`,
+  ]
+  expect(classifyLog(missingFile).fault).toBeNull()
 })

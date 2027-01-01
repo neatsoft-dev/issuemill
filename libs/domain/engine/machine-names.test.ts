@@ -5,6 +5,7 @@ import {
   isRepo,
   isRepoOrigin,
   OLD_REPO,
+  PUBLIC_REPO,
   REPO,
   RUNS_DIR,
   runUnit,
@@ -13,7 +14,11 @@ import {
 } from "./machine-names.ts"
 
 Deno.test(`the machine names are Issuemill's, with the checkout and the old slug kept`, () => {
-  expect([REPO, OLD_REPO]).toEqual([`spy4x/issuemill`, `spy4x/ringmaster`])
+  expect([REPO, OLD_REPO, PUBLIC_REPO]).toEqual([
+    `spy4x/issuemill`,
+    `spy4x/ringmaster`,
+    `neatsoft-dev/issuemill`,
+  ])
   expect([STATE_DIR, SHARE_DIR, RUNS_DIR, CHECKOUT_DIR]).toEqual([
     `.local/state/issuemill`,
     `.local/share/issuemill`,
@@ -65,4 +70,25 @@ Deno.test(`isRepoOrigin rejects other repositories, hosts and trailing text`, ()
     `git@github.com:spy4x/issuemill.git.git`,
   ]
   for (const url of rejected) expect(isRepoOrigin(url)).toBe(false)
+})
+
+Deno.test(`isRepo and isRepoOrigin accept PUBLIC_REPO only when passed as the active repo`, () => {
+  expect(isRepo(PUBLIC_REPO)).toBe(false)
+  expect(isRepo(PUBLIC_REPO, PUBLIC_REPO)).toBe(true)
+  expect(isRepo(`NeatSoft-Dev/IssueMill`, PUBLIC_REPO)).toBe(true)
+  expect(isRepo(REPO, PUBLIC_REPO)).toBe(true)
+  expect(isRepo(OLD_REPO, PUBLIC_REPO)).toBe(true)
+  expect(isRepo(`evil/issuemill`, PUBLIC_REPO)).toBe(false)
+
+  const publicUrls = [
+    `git@github.com:neatsoft-dev/issuemill.git`,
+    `git@github.com:neatsoft-dev/issuemill`,
+    `ssh://git@github.com/neatsoft-dev/issuemill.git`,
+    `https://github.com/neatsoft-dev/issuemill`,
+    `https://github.com/neatsoft-dev/issuemill.git`,
+  ]
+  for (const url of publicUrls) {
+    expect(isRepoOrigin(url)).toBe(false)
+    expect(isRepoOrigin(url, PUBLIC_REPO)).toBe(true)
+  }
 })

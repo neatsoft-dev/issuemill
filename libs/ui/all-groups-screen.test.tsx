@@ -21,7 +21,7 @@ import {
 } from "./all-groups-screen.tsx"
 import { ALL_GROUPS_TEXT as T } from "./all-groups-text.ts"
 import { LIMITS_TEXT as L } from "./limits-text.ts"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { LOADING_DELAY_MS as SKELETON_DELAY_MS } from "./notes/notes-screen.tsx"
 
 const CLIENT: GroupRef = { id: `01a1cc62-8ac8-75b4-ba95-0229c4530d01`, name: `Client A` }
 const PERSONAL: GroupRef = { id: `01a1cc62-8ac8-75b4-ba95-0229c4530d02`, name: `Personal` }

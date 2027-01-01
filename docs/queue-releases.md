@@ -41,8 +41,9 @@ it with steps left, and a new plan does not drop it. Its blockers, its start dat
 issue names, its own among them, do not hold it. Project limits still do. A closed-unmerged item
 with no steps is not kept that way: a closed issue or a new plan drops it.
 
-A recipe is valid when it is JSON of at most 65,536 characters that the old engine's schema
-accepts (`recipe.ts`: `bump`, `checks`, `tag` and `jsr`, unknown keys refused). A recorded release
+A recipe is valid when it is JSON of at most 65,536 characters that `recipe.ts` accepts
+(`bump`, `checks`, `tag`, `jsr` and optional `readiness` and [`batch`](#releases-in-batches),
+unknown keys refused). A recorded release
 is a `queue_releases` row with `stage = 'queued'`, the item as `issue`, the entry's `level`, its
 `after` and the recipe as read; `source` is the merged PR and unique, so recording it twice keeps
 one row. While the row is `queued` with no pushed `head`, it takes the highest requested level
@@ -85,6 +86,10 @@ commits is not held, and a failed read holds the item until the next pass
 `- Merge run:` line of its brief covers its deploy.
 
 ### The release's bump PR
+
+The dispatcher calls the release steps for all repositories. Passing a repository to the internal
+`bumps` call limits alerts, resolution, tagging, publication and bumps (including batches) to that
+exact `queue_releases.repo`. The issue that requested the release can belong to another project.
 
 Each pass of the dispatcher, after the merges and outside the tick, because the bump
 and its push take minutes, opens the bump PR of a recorded release (`release-bump.ts`, ported from
@@ -139,7 +144,8 @@ Only a changed version is saved, so an unchanged one keeps the wait clock. With 
 version stays. Before merging, the engine checks `main` for higher-level queued changes. Before
 adopting or pushing a tag it checks the squash commit, repeating the check after the recipe runs.
 A change outside that revision or already in the tag of JSR's `latest` does not raise the level.
-An included, unshipped change that needs a higher level holds the release.
+An included, unshipped change that needs a higher level holds the release, except as
+[batches recut](#releases-in-batches).
 If the comparison after the recipe makes the release wait, the engine replaces the checks'
 start marker with the wait reason and restores the attempt count from before the checks.
 The original wait limit still applies.
@@ -149,13 +155,82 @@ and again before running checks or adopting a tag, it verifies that the squash c
 requesting PR's merge commit. A missing fix or unreadable comparison is a wait under the limits
 below, even for a green release. A crash retry with the fix present can reuse the merge and tag.
 
+### Releases in batches
+
+A recipe's optional `batch` releases a repository's merged changes together:
+
+```json
+"batch": { "everyHours": 3, "ignore": ["infra", "pages", "deno.lock"] }
+```
+
+Both keys are required and no other is allowed. `everyHours` is above 0 and at most 168. `ignore`
+lists paths relative to the repository root, maybe none: a commit that touches only those asks for
+no release. A recipe without `batch` releases one request at a time, with no extra read.
+
+**Level.** The engine reads the commits from the last release tag (the recipe's `tag` with the
+highest version) to `main`. A `!` after the type or a `BREAKING CHANGE:` footer asks for `major`,
+`feat` for `minor`, `fix` and `perf` for `patch`; other types ask for none. A release takes the
+highest of its row's level, the other queued rows' and these commits'. With no tag yet, it goes on
+as without `batch`.
+
+**Time.** A queued release with no saved version starts nothing, saves nothing and runs no wait
+clock while any of these holds, one line per pass:
+
+- fewer than `everyHours` have passed since the last tag's commit (the line says when it opens);
+- the owner has an open PR into `main` titled `chore: release <another version>`, with or without
+  `[WIP]`;
+- `main` holds a release commit that no tag names;
+- the tags or commits cannot be read.
+
+An open owner PR titled exactly `chore: release <the computed version>` is followed at once, inside
+the time wait too. A row with a saved version never waits for the time.
+
+**Urgent changes.** A lead's requested release waits for the batch like any other. To release
+sooner, open the release PR yourself, titled with the computed version: the queued release follows
+it at once. With no queued release, the pass records none before the time, so publish by hand.
+
+**Merged changes with no request.** Each pass, before the bumps, for every repository that has had
+a release, has none `queued`, in flight or `failed`, whose own project is live and not stopped,
+and whose recipe on `main` has `batch`, the same conditions apply. When they pass, the newest
+releasable commit whose merged PR has no release row gives that PR: it is recorded as a `queued`
+release with that PR as both `source` and `issue`, at the highest level, and can open in the same
+pass. An unreadable recipe, commit list or PR is one line and never stops the next repository.
+
+How the PR of a releasable commit is found:
+
+- On `main`'s first-parent line (a squash, rebase or merge commit): its first line ends ` (#n)`,
+  and PR `n` merged as that commit; a merge train is never the source here either.
+- Brought in by a merge (a merge train, or a merge commit): the commit itself, then the merges that
+  brought it in, innermost first. The first of them that is a merged PR's merge commit gives the
+  PR. The ` (#n)` text is not used, and a merge train is never the source. Only the 50 newest
+  merged PRs are read, so a source older than those is not found. A commit with no source is
+  passed over, and with no other the repository waits with a line.
+
+A repository records nothing for `everyHours` after a release the batch recorded was resolved (it
+failed, then stopped holding the repository). Otherwise a bump that always fails would record the
+next merged PR each time and push the owner once per PR. The line says when it tries again. A
+resolved release a lead asked for does not hold it.
+
+**Recut.** A batched release's own bump PR (never a followed one) that finds `main` needs a higher
+version is not held: the engine deletes `release/v<version>` while it is at the saved head, which
+closes the PR, then queues the row again with no version, PR or head. A crash between the two
+leaves a closed PR, which fails the row and frees the repository. In `checks` the release waits as
+any other does. Before merging and before tagging, a batched release counts the commits since the
+previous tag too.
+
+**Alert.** No lead hears of a release the batch recorded, so each `failed` one of a live project is
+pushed to the owner as urgent, naming the saved error, and then gets one comment on its PR without
+the error. A push not sent or a comment that failed is tried again next pass, also for one day after
+the release is `resolved`, and no longer.
+
 ### How a release stops
 
 Every step of a release (the bump above, the merge and tag, the build and publish below) ends a
 pass that does not move its row in one of three ways (`release-stop.ts`). Each failure logs
 `release of <repo> failed at <stage>: <why>`, and every error is saved as `the <stage> step stopped:
 <why>`, at most 300 characters. Every save that moves a row to a new stage, `failed` included, sets
-`attempts = 0` and `since` to now.
+`attempts = 0` and `since` to now. A [batch's wait](#releases-in-batches) is not one of the three:
+it logs one line, runs no clock and has no limit.
 
 | The stop                                                          | What the pass does                                                                                                          |
 | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -224,6 +299,19 @@ being on `main` already.
 | Absent                                                | In a scratch worktree at `merge_commit`, which must be on origin's main (else it fails): `error` set to `the checks step stopped: started at <ISO time> and did not finish` and `attempts + 1`, so a pass killed during the checks (the dispatcher's `WatchdogSec=30min`) leaves a trace and counts one attempt, then each recipe check with `{version}` and `{privateNames}` (`/srv/code/memory/private-names.txt`) filled (argv, under `timeout 600s`), then `git tag -f <tag> <merge_commit>` and a push of `refs/tags/<tag>` that is never forced |
 | Pushed or adopted                                     | `tag`, `stage = 'tag-build'`, `since` now, `error` cleared, `attempts = 0`        |
 
+With no tag, a recipe can require CI on the saved merge before the checks start. Set
+`"readiness": ["deno", "task", "release:ready", "{commit}"]` to run that command once per pass
+in the same scratch worktree after the main ancestry check. The command is a nonempty array of
+nonempty strings. It gets the full merge SHA in place of `{commit}` and has 30 seconds to exit
+zero with exactly `ready` or `pending` on stdout, ignoring surrounding whitespace. Any other
+result or timeout fails the release. Omit `readiness` to start checks immediately.
+
+`pending` saves the reason in `error` and leaves the row in `checks` without spending an attempt.
+The next pass asks again. Only `ready` within two hours of entering `checks` starts ordinary checks.
+A project hold clears the wait clock. If a newer push cancels CI, rerun the canceled pipeline
+on the saved `merge_commit`. A pass on the newer commit cannot establish readiness for this one.
+If the release already failed, follow the manual recovery steps below.
+
 If a recipe check reaches its deadline, the pass stops without tagging. The next pass checks the
 tag and main again and reruns all checks at the saved `merge_commit` if the tag is still absent.
 A deadline on the third attempt fails the release. The start already counts the attempt, even if
@@ -244,7 +332,7 @@ and JSR are read as the wakes read them (`wakes.ts`): the token goes only to
 
 | `tag-build`, the row                               | What the pass does                                                                     |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| No `pipeline`                                      | Lists the repository's 50 newest tag pipelines and saves the first `tag` event with `ref = refs/tags/<tag>` and `commit = merge_commit` |
+| No `pipeline`                                      | Lists the repository's 50 newest tag pipelines and saves the first `tag` event with `ref = refs/tags/<tag>` and `commit = merge_commit`. When no row names the tag, its push may be [sent again](queue-checks.md#a-release-tag-with-no-build) |
 | New or saved pipeline                              | Looks up the repository on every pass and checks its id against the address. The detail must match the pipeline number, tag event, ref and merge commit before its status counts. |
 | The pipeline is `success`                          | `stage = 'publish'`, `since` now, `error` cleared, `attempts = 0`                      |
 | `created`, `pending` or `running`                  | No line, a wait of up to 24 hours: a long CI queue can hold a tag pipeline pending for hours before it starts |

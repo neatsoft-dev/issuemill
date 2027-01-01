@@ -403,13 +403,14 @@ describe("the group overview", () => {
 
   it("shows d on the date range's button, announced, only while the single keys are on", async () => {
     const range = () => find("[data-e2e=overview-range]")
+    const hint = "[data-e2e=overview-range] + [role=tooltip] [data-hotkey-hint]"
     await mount(READY, { singleKeys: true })
     expect(range().getAttribute("aria-keyshortcuts")).toBe("D")
-    expect(range().querySelector("[data-hotkey-hint]")?.textContent).toBe("D")
+    expect(find(hint).textContent).toBe("D")
     await act(() => render(null, root!))
     await mount(READY, { singleKeys: false })
     expect(range().hasAttribute("aria-keyshortcuts")).toBe(false)
-    expect(range().querySelector("[data-hotkey-hint]")).toBe(null)
+    expect(document.querySelector(hint)).toBe(null)
   })
 
   it("returns focus to More actions when Customise closes with Done or the ✕", async () => {

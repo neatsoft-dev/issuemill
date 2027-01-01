@@ -2,7 +2,7 @@
 # The Lighthouse check of the public website (`deno task lighthouse`): every page in
 # lighthouserc.json must score, in Lighthouse mobile, at least 95 for performance and 100 for
 # accessibility, best practices and SEO, the median of three runs ("Design gate" in the global
-# agent rules). `LIGHTHOUSE_PAGES=quick`, which pull requests set (.woodpecker/ci-browser.yml), measures
+# agent rules). `LIGHTHOUSE_PAGES=quick`, which hourly runs set (.woodpecker/ci-browser.yml), measures
 # only the pages in quick.ts, with the same three runs and scores, except that performance only
 # warns when none of the pull request's changed files feeds a page (quick.ts, `feedsPages`); `all`, the default, measures
 # every page. A busy machine lowers only the performance score, so when that is all that failed, on

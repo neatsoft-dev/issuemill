@@ -1,4 +1,5 @@
-import "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import {
   fetchHookCommand,
   INSTALL_DIR,
@@ -14,6 +15,7 @@ import {
   type CommandAnswer,
   dryArgs,
   main,
+  milestoneReads,
   pushCommand,
   REVIEW_BUDGET_MICROS,
   REVIEW_DAY_BUDGET_MICROS,
@@ -223,11 +225,27 @@ Deno.test(`a review run may read, file and comment with its own product's --repo
     `Bash(gh pr list:*)`,
     `Bash(gh pr view:*)`,
     `Bash(gh search:*)`,
+    `Bash(gh label list:*)`,
+    `Bash(gh run list:*)`,
+    `Bash(gh api repos/acme/seed/milestones)`,
     `Bash(gh issue create --repo acme/seed *)`,
     `Bash(gh issue comment --repo acme/seed *)`,
     `Bash(gitleaks stdin --redact)`,
     `Bash(deno task --config ${INSTALL_DIR}/deno.jsonc engine:agent-run push:*)`,
   ])
+})
+
+Deno.test(`a review's brief names every gh read its allow list has, and asks what stayed unread (#2835)`, async () => {
+  const { deps: d, calls } = deps({ reviews: [`seed`] })
+  await main([], d)
+  const { allow, brief } = calls.starts[0]
+  const reads = allow.flatMap((rule) =>
+    /^Bash\((gh (?!issue create|issue comment).+?)(?::\*)?\)$/.exec(rule)?.[1] ?? []
+  )
+  expect(reads).toContain(`gh api repos/acme/seed/milestones`)
+  for (const read of reads) expect(brief).toContain(`\`${read}`)
+  expect(brief).toContain(`\`gitleaks stdin --redact <<'EOF'\``)
+  expect(brief).toContain(`Could not read:`)
 })
 
 Deno.test(`each review may open pages of its own product's site only, and its brief gives that address`, async () => {
@@ -295,7 +313,11 @@ Deno.test(`a dry run of a product with a site host gets the fetch rule, the hook
   expect((await main([`--dry-run`, `seed`], d)).code).toBe(0)
   const [{ args, brief }] = calls.asks
   expect(args.slice(args.indexOf(`--allowedTools`) + 1, args.indexOf(`--disallowedTools`)))
-    .toEqual([...REVIEW_READ_ALLOW, `WebFetch(domain:example.com)`])
+    .toEqual([
+      ...REVIEW_READ_ALLOW,
+      ...milestoneReads([`acme/seed`]),
+      `WebFetch(domain:example.com)`,
+    ])
   expect(args.indexOf(`--settings`)).toBeGreaterThan(-1)
   expect(args.indexOf(`--settings`)).toBeLessThan(args.indexOf(`--allowedTools`))
   expect(JSON.parse(args[args.indexOf(`--settings`) + 1])).toEqual({
@@ -468,7 +490,7 @@ Deno.test(`a dry run writes the bundle, asks claude with read tools only, in the
   expect(calls.asks.length).toBe(1)
   const [ask] = calls.asks
   expect(ask.cwd).toBe(cwdOf(`seed`))
-  expect(ask.args).toEqual(dryArgs())
+  expect(ask.args).toEqual(dryArgs(milestoneReads([`acme/seed`])))
   expect(ask.args).not.toContain(`--settings`)
   const allowed = ask.args.slice(
     ask.args.indexOf(`--allowedTools`) + 1,
@@ -514,7 +536,10 @@ Deno.test(`refuses unknown arguments or a bad project, with exit 2, and runs not
   ) {
     const { deps: d, calls } = deps()
     const outcome = await main(args, d)
-    expect(outcome).toEqual({ code: 2, text: `usage: engine:review [--dry-run <project>]` })
+    expect(outcome).toEqual({
+      code: 2,
+      text: `usage: engine:review [--dry-run <project> | --check-briefs]`,
+    })
     expect(calls.starts).toEqual([])
     expect(calls.signals).toEqual([])
     expect(calls.asks).toEqual([])
@@ -627,4 +652,182 @@ Deno.test(`a name that is not a slug is refused before the others are ordered, a
       `review ledger: started {"id":"r1","unit":"u1"}`,
   )
   expect(calls.exists.some((path) => path.includes(`..`))).toBe(false)
+})
+
+Deno.test(`--check-briefs reports an empty enabled list and exits 0 without touching the machine`, async () => {
+  const { deps: d, calls } = deps({ reviews: [] })
+  const outcome = await main([`--check-briefs`], d)
+  expect(outcome).toEqual({ code: 0, text: `review: no project has its review on` })
+  expect(calls.exists).toEqual([])
+  expect(calls.signals).toEqual([])
+  expect(calls.starts).toEqual([])
+  expect(calls.asks).toEqual([])
+  expect(calls.pushes).toEqual([])
+  expect(calls.order).toEqual([])
+})
+
+Deno.test(`--check-briefs checks healthy projects read-only and never leaks brief content or paths`, async () => {
+  const { deps: d, calls } = deps({ reviews: [`ledger`, `seed`] })
+  const readPaths: string[] = []
+  const origRead = d.readText
+  d.readText = (path) => {
+    readPaths.push(path)
+    return path.endsWith(SIGNALS_BRIEF)
+      ? Promise.resolve(`SECRET_MARKER do not leak`)
+      : origRead(path)
+  }
+  const outcome = await main([`--check-briefs`], d)
+  expect(outcome).toEqual({
+    code: 0,
+    text: `review ledger: ok (${SIGNALS_BRIEF} available)\n` +
+      `review seed: ok (${SIGNALS_BRIEF} available)`,
+  })
+  expect(outcome.text).not.toContain(`SECRET_MARKER`)
+  expect(outcome.text).not.toContain(`/home/`)
+  expect(calls.exists).toEqual([cwdOf(`ledger`), cwdOf(`seed`)])
+  expect(readPaths).toEqual([
+    `${cwdOf(`ledger`)}/${SIGNALS_BRIEF}`,
+    `${cwdOf(`seed`)}/${SIGNALS_BRIEF}`,
+  ])
+  expect(calls.signals).toEqual([])
+  expect(calls.starts).toEqual([])
+  expect(calls.asks).toEqual([])
+  expect(calls.pushes).toEqual([])
+  expect(calls.order).toEqual([])
+})
+
+Deno.test(`--check-briefs skips disabled projects not returned by reviews()`, async () => {
+  const { deps: d, calls } = deps({
+    reviews: [`seed`],
+    missing: [cwdOf(`ledger`)],
+    briefless: [`apex`],
+  })
+  const outcome = await main([`--check-briefs`], d)
+  expect(outcome).toEqual({
+    code: 0,
+    text: `review seed: ok (${SIGNALS_BRIEF} available)`,
+  })
+  expect(calls.exists).toEqual([cwdOf(`seed`)])
+})
+
+Deno.test(`--check-briefs distinguishes missing checkout and missing brief without absolute paths`, async () => {
+  const missing = deps({ reviews: [`ledger`, `seed`], missing: [cwdOf(`ledger`)] })
+  const missingOutcome = await main([`--check-briefs`], missing.deps)
+  expect(missingOutcome).toEqual({
+    code: 1,
+    text: `review ledger: missing checkout: clone the repository into the configured code root\n` +
+      `review seed: ok (${SIGNALS_BRIEF} available)`,
+  })
+  expect(missingOutcome.text).not.toContain(`/home/`)
+  expect(missing.calls.pushes).toEqual([])
+
+  const briefless = deps({ reviews: [`ledger`, `seed`], briefless: [`ledger`] })
+  const brieflessOutcome = await main([`--check-briefs`], briefless.deps)
+  expect(brieflessOutcome).toEqual({
+    code: 1,
+    text: `review ledger: missing ${SIGNALS_BRIEF}: take Seed's self-improving feature first\n` +
+      `review seed: ok (${SIGNALS_BRIEF} available)`,
+  })
+  expect(brieflessOutcome.text).not.toContain(`/home/`)
+  expect(briefless.calls.pushes).toEqual([])
+})
+
+Deno.test(`--check-briefs visits every enabled project across mixed failures and invalid names`, async () => {
+  const { deps: d, calls } = deps({
+    reviews: [`../x`, `a/b`, `Seed`, `bad\nline`, `ledger`, `apex`, `seed`],
+    missing: [cwdOf(`ledger`)],
+    briefless: [`apex`],
+  })
+  const outcome = await main([`--check-briefs`], d)
+  expect(outcome.code).toBe(1)
+  expect(outcome.text).toBe(
+    `review ../x: refused: not a project name\n` +
+      `review a/b: refused: not a project name\n` +
+      `review Seed: refused: not a project name\n` +
+      `review bad line: refused: not a project name\n` +
+      `review ledger: missing checkout: clone the repository into the configured code root\n` +
+      `review apex: missing ${SIGNALS_BRIEF}: take Seed's self-improving feature first\n` +
+      `review seed: ok (${SIGNALS_BRIEF} available)`,
+  )
+  expect(calls.exists).toEqual([cwdOf(`ledger`), cwdOf(`apex`), cwdOf(`seed`)])
+  expect(calls.pushes).toEqual([])
+})
+
+Deno.test(`--check-briefs hides raw errors from checkoutOf, exists, readText, and reviews`, async () => {
+  const collision = deps({ reviews: [`ledger`, `seed`] })
+  setInstall({
+    ...TEST_INSTALL,
+    projects: new Map([[`ledger`, `other/repo`]]),
+  })
+  try {
+    const out = await main([`--check-briefs`], collision.deps)
+    expect(out.code).toBe(1)
+    expect(out.text).toBe(
+      `review ledger: checkout unavailable: verify ENGINE_CHECKOUTS and clone the repository\n` +
+        `review seed: ok (${SIGNALS_BRIEF} available)`,
+    )
+    expect(out.text).not.toContain(`No checkout for`)
+    expect(out.text).not.toContain(`/home/`)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+
+  const fsFail = deps({ reviews: [`ledger`, `seed`] })
+  fsFail.deps.exists = (path) =>
+    path === cwdOf(`ledger`)
+      ? Promise.reject(new Error(`EACCES: /home/u/sync/code/ledger`))
+      : Promise.resolve(true)
+  fsFail.deps.readText = (path) =>
+    path === `${cwdOf(`seed`)}/${SIGNALS_BRIEF}`
+      ? Promise.reject(new Error(`EISDIR: /home/u/sync/code/seed/${SIGNALS_BRIEF}`))
+      : Promise.resolve(BRIEF)
+  const fsOut = await main([`--check-briefs`], fsFail.deps)
+  expect(fsOut.code).toBe(1)
+  expect(fsOut.text).toBe(
+    `review ledger: could not check checkout: check host permissions\n` +
+      `review seed: could not read ${SIGNALS_BRIEF}: verify it is a readable file`,
+  )
+  expect(fsOut.text).not.toContain(`EACCES`)
+  expect(fsOut.text).not.toContain(`EISDIR`)
+  expect(fsOut.text).not.toContain(`/home/`)
+
+  const dbFail = deps({ reviewsThrows: `ECONNREFUSED db.internal:5432` })
+  const dbOut = await main([`--check-briefs`], dbFail.deps)
+  expect(dbOut).toEqual({ code: 1, text: `review: could not list enabled projects` })
+  expect(dbOut.text).not.toContain(`db.internal`)
+  expect(dbFail.calls.pushes).toEqual([])
+})
+
+Deno.test(`--check-briefs refuses extra arguments with exit 2 and runs nothing`, async () => {
+  for (const args of [[`--check-briefs`, `seed`], [`--check-briefs`, `--dry-run`, `seed`]]) {
+    const { deps: d, calls } = deps()
+    const outcome = await main(args, d)
+    expect(outcome).toEqual({
+      code: 2,
+      text: `usage: engine:review [--dry-run <project> | --check-briefs]`,
+    })
+    expect(calls.exists).toEqual([])
+    expect(calls.signals).toEqual([])
+    expect(calls.starts).toEqual([])
+    expect(calls.asks).toEqual([])
+    expect(calls.pushes).toEqual([])
+  }
+})
+
+Deno.test(`a live review ensures origin-review before start, ignores its failure, and names it in the brief`, async () => {
+  const { deps: d, calls } = deps()
+  const ensured: [string, readonly string[]][] = []
+  d.ensureLabels = (repo, labels) => {
+    ensured.push([repo, labels])
+    calls.order.push(`ensure ${repo}`)
+    return Promise.reject(new Error(`forbidden`))
+  }
+  const outcome = await main([], d)
+  expect(outcome.code).toBe(0)
+  expect(ensured).toEqual([
+    [`acme/ledger`, [`origin-review`]],
+    [`acme/seed`, [`origin-review`]],
+  ])
+  expect(calls.starts[0].brief).toContain(`--label origin-review`)
+  expect(calls.starts[0].brief).toContain(`if GitHub refuses that label, file without it`)
 })

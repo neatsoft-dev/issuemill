@@ -127,6 +127,8 @@ exec "$REAL_TIMEOUT" "$@"
         CHROME_PATH: `/bin/true`,
         XDG_RUNTIME_DIR: root,
         LIGHTHOUSE_PAGES: `all`,
+        // CI sets this to the changed files; a name in it would match the wrong case of FAKE_DENO.
+        CI_PIPELINE_FILES: ``,
       },
     }).output()
     const text = new TextDecoder()

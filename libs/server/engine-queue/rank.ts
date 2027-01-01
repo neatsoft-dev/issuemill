@@ -10,6 +10,7 @@
  * @module
  */
 import { DEFAULT_WEIGHT, type Priorities } from "@domain/engine"
+import type { OwnStarts } from "./own-cap.ts"
 import { isUnblock, type QueueItem } from "./queue.ts"
 
 /** The window run hours are counted over, in hours. */
@@ -46,6 +47,8 @@ export interface Standing {
 export interface Ranking {
   policy: Policy
   standings: Standing[]
+  /** Rolling 24-hour lead and planning starts for the own-work quarter cap (`own-cap.ts`). */
+  starts?: OwnStarts
 }
 
 /** Why a project is placed where it is. */

@@ -2,6 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { stub } from "@std/testing/mock"
 import { FakeTime } from "@std/testing/time"
+import { ORIGIN_LABELS, originLabel } from "./issue-origin.ts"
 import {
   CLOSURE_JQ,
   ghCli,
@@ -14,10 +15,71 @@ import {
   REPO_IDENTITY_JQ,
 } from "./github.ts"
 import { failureCategory } from "./failure.ts"
-import { type FakeGh, fakeGh, fakeRepoId } from "./testing/fake-gh.ts"
+import { type FakeDelivery, type FakeGh, fakeGh, fakeRepoId } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
 
 const REF = `acme/shop#3`
+
+Deno.test(`only the failed push delivery of the tag and its commit is redelivered`, async () => {
+  const commit = `a`.repeat(40)
+  const push: FakeDelivery = {
+    id: `1`,
+    event: `push`,
+    action: ``,
+    status_code: 502,
+    number: 0,
+    sha: commit,
+    tag: `v1.0.0`,
+  }
+  const others: FakeDelivery[] = [
+    { ...push, id: `2`, tag: `v1.0.1` },
+    { ...push, id: `3`, sha: `b`.repeat(40) },
+    { ...push, id: `4`, tag: undefined, branch: `v1.0.0` },
+    { ...push, id: `5`, event: `pull_request`, action: `opened` },
+    { ...push, id: `6`, status_code: 200 },
+  ]
+  const fake = fakeGh()
+  const hook = `https://ci.example.com/api/hook?access_token=x`
+  const hooks = [
+    { id: 1, url: `https://example.com/hook`, deliveries: [{ ...push, id: `7` }] },
+    { id: 2, url: hook, deliveries: others },
+  ]
+  fake.hooks.set(`acme/shop`, hooks)
+  const github = ghCli(fake.exec)
+  await github.redeliverTag(`acme/shop`, `v1.0.0`, commit)
+  expect(fake.redelivered).toEqual([])
+  hooks[1].deliveries = [...others, push]
+  await github.redeliverTag(`acme/shop`, `v1.0.0`, commit)
+  expect(fake.redelivered).toEqual([`1`])
+})
+
+Deno.test(`#3267 the latest reopen counts only on a readable open issue`, async () => {
+  const createdAt = `2026-11-12T04:59:59Z`
+  const open = { state: `OPEN`, timelineItems: { nodes: [{ createdAt }] } }
+  const data = {
+    r0: { issue: open },
+    r1: { issue: { ...open, state: `CLOSED` } },
+    r2: { issue: { ...open, timelineItems: { nodes: [] } } },
+    r3: { issue: { ...open, timelineItems: { nodes: [{ createdAt: `bad` }] } } },
+    r4: { issue: null },
+    r5: { issue: open },
+  }
+  const github = ghCli((argv) => {
+    expect(argv[4]).toContain(`timelineItems(itemTypes: [REOPENED_EVENT], last: 1)`)
+    const stdout = JSON.stringify({ data, errors: [{ path: [`r5`, `issue`] }] })
+    return Promise.resolve({ success: false, code: 1, stdout, stderr: `` })
+  })
+  const refs = Object.keys(data).map((_, i) => `acme/shop#${i + 1}`)
+  const events = await github.latestReopens(refs)
+  expect([...events.values()]).toEqual([
+    Date.parse(createdAt),
+    null,
+    null,
+    expect.any(Error),
+    expect.any(Error),
+    expect.any(Error),
+  ])
+})
 
 function setup(): { fake: FakeGh; github: ReturnType<typeof ghCli> } {
   const fake = fakeGh()
@@ -277,6 +339,12 @@ Deno.test(`viewIssue requests the URL that distinguishes a failed job's PR from 
   const result = await github.viewIssue(REF)
   expect(fake.calls[0].at(-1)?.split(`,`)).toContain(`url`)
   expect(result).toMatchObject({ url })
+})
+
+Deno.test(`viewIssue reads a merged pull request, whose comments a batch alert looks through`, async () => {
+  const { fake, github } = setup()
+  fake.views.set(REF, { ...fake.view(issue(3)), state: `MERGED` })
+  expect(await github.viewIssue(REF)).toMatchObject({ state: `MERGED`, comments: [] })
 })
 
 Deno.test(`an open pull request or a closed issue is no open issue`, async () => {
@@ -1258,6 +1326,122 @@ Deno.test(`a label create carries the known colour and description, and none for
   expect(fake.calls[2]).toEqual([`gh`, `label`, `create`, `custom`, `-R`, `acme/shop`])
 })
 
+Deno.test(`originLabel maps every issue source trigger to its origin label`, () => {
+  expect(originLabel(`note`)).toBe(`origin-owner`)
+  expect(originLabel(`docs`)).toBe(`origin-review`)
+  expect(originLabel(`retro`)).toBe(`origin-review`)
+  expect(originLabel(`website`)).toBe(`origin-review`)
+  expect(originLabel(`product`)).toBe(`origin-review`)
+  expect(originLabel(`direction`)).toBe(`origin-review`)
+  expect(originLabel(`sync`)).toBe(`origin-agent`)
+  expect(originLabel(`upgrade`)).toBe(`origin-agent`)
+  expect(originLabel(`checks`)).toBe(`origin-agent`)
+  expect(originLabel(`flaky`)).toBe(`origin-agent`)
+})
+
+Deno.test(`a missing origin label is created with its colour and description, and an existing label error still files with all labels`, async () => {
+  const { fake, github } = setup()
+  fake.missingLabels.add(`origin-agent`)
+  expect(await github.createIssue(`acme/shop`, `T`, `B`, [`bug`, `p1-critical`, `origin-agent`]))
+    .toBe(`acme/shop#1`)
+  expect(fake.calls.find((call) => call[1] === `label` && call[3] === `origin-agent`)).toEqual([
+    `gh`,
+    `label`,
+    `create`,
+    `origin-agent`,
+    `-R`,
+    `acme/shop`,
+    `--color`,
+    `D4C5F9`,
+    `--description`,
+    `An agent filed it while doing other work`,
+  ])
+  expect(fake.issues.get(`acme/shop`)?.[0].labels).toEqual([
+    { name: `bug` },
+    { name: `p1-critical` },
+    { name: `origin-agent` },
+  ])
+})
+
+Deno.test(`a refused origin label is dropped first so priority and type labels stay`, async () => {
+  const calls: string[][] = []
+  const github = ghCli((argv) => {
+    calls.push(argv)
+    if (argv[1] === `label`) {
+      return Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `forbidden` })
+    }
+    if (argv.includes(`origin-agent`)) {
+      return Promise.resolve({
+        success: false,
+        code: 1,
+        stdout: ``,
+        stderr: `could not add label: 'origin-agent' not found`,
+      })
+    }
+    return Promise.resolve({
+      success: true,
+      code: 0,
+      stdout: `https://github.com/acme/shop/issues/9\n`,
+      stderr: ``,
+    })
+  })
+  expect(await github.createIssue(`acme/shop`, `T`, `B`, [`bug`, `p1-critical`, `origin-agent`]))
+    .toBe(`acme/shop#9`)
+  const creates = calls.filter((call) => call[1] === `issue` && call[2] === `create`)
+  expect(creates.map((call) => call.filter((_, i, all) => all[i - 1] === `--label`))).toEqual([
+    [`bug`, `p1-critical`, `origin-agent`],
+    [`bug`, `p1-critical`, `origin-agent`],
+    [`bug`, `p1-critical`],
+  ])
+})
+
+Deno.test(`ensureLabels creates each origin label best-effort and ignores errors`, async () => {
+  const calls: string[][] = []
+  const github = ghCli((argv) => {
+    calls.push(argv)
+    return Promise.reject(new Error(`label already exists`))
+  })
+  await github.ensureLabels(`acme/shop`, ORIGIN_LABELS)
+  expect(calls).toEqual([
+    [
+      `gh`,
+      `label`,
+      `create`,
+      `origin-owner`,
+      `-R`,
+      `acme/shop`,
+      `--color`,
+      `0E8A16`,
+      `--description`,
+      `The owner asked for it or wrote it`,
+    ],
+    [
+      `gh`,
+      `label`,
+      `create`,
+      `origin-review`,
+      `-R`,
+      `acme/shop`,
+      `--color`,
+      `BFD4F2`,
+      `--description`,
+      `Filed by a daily or weekly review`,
+    ],
+    [
+      `gh`,
+      `label`,
+      `create`,
+      `origin-agent`,
+      `-R`,
+      `acme/shop`,
+      `--color`,
+      `D4C5F9`,
+      `--description`,
+      `An agent filed it while doing other work`,
+    ],
+  ])
+})
+
 Deno.test(`an issue with a marker is found only when the owner opened it, by its UUID alone`, async () => {
   const { fake, github } = setup()
   const id = `019a0000-0000-7000-8000-000000000001`
@@ -1487,6 +1671,121 @@ Deno.test(`the merge squashes, deletes the branch and pins the head commit`, asy
   ]])
 })
 
+Deno.test(`mergePull supports merge commits when requested`, async () => {
+  const { fake, github } = setup()
+  await github.mergePull(REF, `a`.repeat(40), `merge`)
+  expect(fake.calls).toEqual([[
+    `gh`,
+    `pr`,
+    `merge`,
+    `3`,
+    `--repo`,
+    `acme/shop`,
+    `--merge`,
+    `--delete-branch`,
+    `--match-head-commit`,
+    `a`.repeat(40),
+  ]])
+})
+
+Deno.test(`allowsMergeCommit reads the repository setting and throws on unexpected answers`, async () => {
+  const { fake, github } = setup()
+  expect(await github.allowsMergeCommit(`acme/shop`)).toBe(true)
+  fake.allowMergeCommit.set(`acme/shop`, false)
+  expect(await github.allowsMergeCommit(`acme/shop`)).toBe(false)
+  fake.failing.add(`acme/shop`)
+  await expect(github.allowsMergeCommit(`acme/shop`)).rejects.toThrow(`HTTP 502`)
+  fake.calls.length = 0
+  await expect(github.allowsMergeCommit(`..`)).rejects.toThrow(`no owner/repo#n`)
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`deleteBranch deletes remote branches, ignores missing ones, and refuses default or unsafe names`, async () => {
+  const { fake, github } = setup()
+  await github.deleteBranch(`acme/shop`, `train/abc1234-1`)
+  expect(fake.deletedBranches).toEqual([`acme/shop:train/abc1234-1`])
+  fake.calls.length = 0
+  await expect(github.deleteBranch(`acme/shop`, `main`)).rejects.toThrow(`refuses`)
+  await expect(github.deleteBranch(`acme/shop`, `master`)).rejects.toThrow(`refuses`)
+  await expect(github.deleteBranch(`acme/shop`, `a..b`)).rejects.toThrow(`no branch name`)
+  expect(fake.calls).toEqual([])
+  fake.refused.add(`delete-branch acme/shop:train/locked`)
+  await expect(github.deleteBranch(`acme/shop`, `train/locked`)).rejects.toThrow(
+    `gh api delete branch failed`,
+  )
+})
+
+Deno.test(`openTrainPulls lists only the owner's non-fork engine-marked train PRs oldest first`, async () => {
+  const { fake, github } = setup()
+  const sha = `a`.repeat(40)
+  const markerBody = `<!-- agent -->\n<!-- issuemill-merge-train -->\n`
+  fake.titledPulls.set(`acme/shop`, [
+    {
+      number: 9,
+      title: `[Train] Merge 3 reviewed PRs`,
+      headRefName: `train/abc-2`,
+      headRefOid: sha,
+      author: { login: `acme` },
+      isCrossRepository: false,
+      body: markerBody,
+    },
+    {
+      number: 4,
+      title: `feat: renamed train`,
+      headRefName: `train/abc-1`,
+      headRefOid: sha,
+      author: { login: `acme` },
+      isCrossRepository: false,
+      body: markerBody,
+    },
+    {
+      number: 3,
+      title: `[Train] hand-made wave`,
+      headRefName: `train/wave2-a`,
+      headRefOid: sha,
+      author: { login: `acme` },
+      isCrossRepository: false,
+      body: `Hand-made train without marker.`,
+    },
+    {
+      number: 5,
+      title: `[Train] outsider`,
+      headRefName: `train/other`,
+      headRefOid: sha,
+      author: { login: `other` },
+      isCrossRepository: false,
+      body: markerBody,
+    },
+    {
+      number: 6,
+      title: `[Train] fork`,
+      headRefName: `train/fork`,
+      headRefOid: sha,
+      author: { login: `acme` },
+      isCrossRepository: true,
+      body: markerBody,
+    },
+    {
+      number: 7,
+      title: `feat: normal pr`,
+      headRefName: `feat/normal`,
+      headRefOid: sha,
+      author: { login: `acme` },
+      isCrossRepository: false,
+      body: ``,
+    },
+  ])
+  expect(await github.openTrainPulls(`acme/shop`)).toEqual([
+    { number: 4, title: `feat: renamed train`, headRefName: `train/abc-1`, headRefOid: sha },
+    {
+      number: 9,
+      title: `[Train] Merge 3 reviewed PRs`,
+      headRefName: `train/abc-2`,
+      headRefOid: sha,
+    },
+  ])
+})
+
 Deno.test(`removing a label edits the issue on the named repository`, async () => {
   const { fake, github } = setup()
   await github.removeLabel(REF, `needs-decision`)
@@ -1499,6 +1798,22 @@ Deno.test(`a refused label removal throws with GitHub's error`, async () => {
   const { fake, github } = setup()
   fake.refused.add(`label ${REF}`)
   await expect(github.removeLabel(REF, `needs-decision`)).rejects.toThrow(
+    `gh issue edit failed: GitHub refused`,
+  )
+})
+
+Deno.test(`adding a label edits the issue on the named repository`, async () => {
+  const { fake, github } = setup()
+  await github.addLabel(REF, `p3-medium`)
+  expect(fake.calls).toEqual([
+    [`gh`, `issue`, `edit`, `3`, `-R`, `acme/shop`, `--add-label`, `p3-medium`],
+  ])
+})
+
+Deno.test(`a refused label addition throws with GitHub's error`, async () => {
+  const { fake, github } = setup()
+  fake.refused.add(`label ${REF}`)
+  await expect(github.addLabel(REF, `p3-medium`)).rejects.toThrow(
     `gh issue edit failed: GitHub refused`,
   )
 })
@@ -2671,6 +2986,57 @@ Deno.test(`migrationsGained throws on a failed compare or tree read and on a tru
     cut.fake.trees.set(`acme/shop:${sha}`, listed.replace(`false`, `true`))
     await expect(cut.gained()).rejects.toThrow(`truncated`)
   }
+})
+
+const MINE = `${DB}/t_2027_01_01_000001_mine.sql`
+const THEIRS = `${DB}/t_2027_01_01_000002_theirs.sql`
+const APART = `${DB}/t_2027_01_01_000003_apart.sql`
+
+/** `migrations`, the head adding {@link MINE} which alters `a`, `main` adding `gained`'s SQL. */
+function blobs(gained: Record<string, string>, encode = (path: string) => path) {
+  const made = migrations([OLD, MINE], [OLD, ...Object.keys(gained)])
+  const file = (path: string, sha: string, sql: string) =>
+    made.fake.mainFiles.set(`acme/shop:${encode(path)}?ref=${sha}`, sql)
+  file(MINE, LEFT, `alter table a add b int;`)
+  for (const [path, sql] of Object.entries(gained)) file(path, TIP, sql)
+  return made
+}
+const contentsReads = (calls: string[][]) =>
+  calls.map((argv) => argv[2]).filter((path) => path?.includes(`/contents/`))
+
+Deno.test(`migrationsGained answers none when the gained migration changes another table`, async () => {
+  const { gained } = blobs({ [APART]: `alter table c add d int;` })
+  expect(await gained()).toEqual([])
+})
+
+Deno.test(`migrationsGained names only the gained migration that overlaps the head's`, async () => {
+  const { gained } = blobs({
+    [APART]: `alter table c add d int;`,
+    [THEIRS]: `create table e (a_id int references a);`,
+  })
+  expect(await gained()).toEqual([THEIRS])
+})
+
+Deno.test(`migrationsGained lists a counter-named migration without reading a file`, async () => {
+  const { fake, gained } = migrations([OLD, MINE], [OLD, `${DB}/2_b.sql`])
+  expect(await gained()).toEqual([`${DB}/2_b.sql`])
+  expect(contentsReads(fake.calls)).toEqual([])
+})
+
+Deno.test(`migrationsGained throws when a migration cannot be read`, async () => {
+  const { fake, gained } = blobs({ [APART]: `alter table c add d int;` })
+  fake.mainFiles.delete(`acme/shop:${APART}?ref=${TIP}`)
+  await expect(gained()).rejects.toThrow(`gh api contents failed`)
+})
+
+Deno.test(`migrationsGained encodes each segment of a migration's path`, async () => {
+  const path = `a #?%/migrations/t_2027_01_01_000002_x.sql`
+  const encode = (of: string) => of.split(`/`).map(encodeURIComponent).join(`/`)
+  const { fake, gained } = blobs({ [path]: `alter table c add d int;` }, encode)
+  expect(await gained()).toEqual([])
+  expect(contentsReads(fake.calls).at(-1)).toBe(
+    `repos/acme/shop/contents/a%20%23%3F%25/migrations/t_2027_01_01_000002_x.sql?ref=${TIP}`,
+  )
 })
 
 Deno.test(`migrationsGained refuses a malformed repository, base, head or answered sha`, async () => {

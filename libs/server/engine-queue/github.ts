@@ -10,6 +10,7 @@
  *   request (`engine-docs/nightly.ts`); the last four for a red GitHub Actions run, a
  *   gate-passed head with no checks (the middle two) and a Woodpecker status left pending after
  *   its workflow finished;
+ * - {@link GitHub.redeliverTag}: a release tag whose push webhook was lost (`release-publish.ts`);
  * - {@link GitHub.mergePull}: merge on green and the merge of a release's bump PR
  *   (`release-tag.ts`);
  * - {@link GitHub.closeIssue}: a narrowed issue after a separate comment (`narrowed.ts`), or a
@@ -20,8 +21,10 @@
  *   (`library-upgrade.ts`), and the faults the nightly docs job noticed;
  * - {@link GitHub.renameIssue}: the commit count in the title of a Seed sync (`seed-sync.ts`) and
  *   the version in a library upgrade's (`library-upgrade.ts`);
+ * - {@link GitHub.addLabel}: approving or undoing a weekly idea (`weekly-ideas.ts`);
  * - {@link GitHub.removeLabel}: the close-out after a merge (`close-out.ts`), an answered decision
- *   or Mark done (`answered.ts`), and an answer posted on GitHub (`answer-comments.ts`);
+ *   or Mark done (`answered.ts`), an answer posted on GitHub (`answer-comments.ts`), and approving
+ *   or undoing a weekly idea (`weekly-ideas.ts`);
  * - {@link GitHub.commentIssue}: the close-out after a merge, an answer posted on GitHub, the
  *   publish step of a release (`release-publish.ts`), and more faults the nightly docs job noticed;
  * - {@link GitHub.linkBlockedBy}: a run through `engine:agent-run link` (`agent-run.ts`), settling
@@ -35,9 +38,11 @@ import { type } from "arktype"
 import { abortable, delay } from "@std/async"
 import { isRepo } from "../../domain/engine/machine-names.ts"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
-import { install, isOwnRef } from "@server/engine-settings/install.ts"
+import { install, isOwnRef, issuemillRepo } from "@server/engine-settings/install.ts"
+import { ORIGIN_LABEL_LOOKS } from "./issue-origin.ts"
 import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
+import { overlappingMigrations } from "./migration-overlap.ts"
 import { DiagnosticError, GhError } from "./failure.ts"
 // `stale.ts` imports from here too; neither side uses the other's values before a call.
 import { byOwner } from "./stale.ts"
@@ -82,7 +87,7 @@ function ghFailed(
 export const GH_TIMEOUT_MS = 60_000
 
 /** The `gh label create` flags of the labels the engine files issues with, as this repo has them. */
-const LABEL_LOOKS: Record<string, string[]> = {
+const LABEL_LOOKS: Record<string, readonly string[]> = {
   bug: [`--color`, `d73a4a`, `--description`, `Something isn't working`],
   "p1-critical": [`--color`, `B60205`, `--description`, `Urgent task or critical bug`],
   "p2-high": [`--color`, `D93F0B`, `--description`, `Needed for a project or consumer app`],
@@ -93,6 +98,7 @@ const LABEL_LOOKS: Record<string, string[]> = {
     `--description`,
     `Obstacle to building: fix or take right after p1-critical`,
   ],
+  ...ORIGIN_LABEL_LOOKS,
 }
 
 /** The most issues {@link GitHub.allOpenIssueTexts} and {@link GitHub.ownIssueThreads} list. */
@@ -272,6 +278,10 @@ const RepositoryBatch = type({
     }).or(`null`),
   },
   "errors?": type({ path: [`string`, `...`, `unknown[]`] }).array(),
+})
+const Reopen = type({
+  state: `"OPEN" | "CLOSED"`,
+  timelineItems: { nodes: type([{ createdAt: `string.date.iso` }]).or(type([])) },
 })
 const BlockerRepo = type({ nameWithOwner: /^[\w.-]+\/[\w.-]+$/ })
 const BlockerList = type({
@@ -496,6 +506,20 @@ export interface BranchPull {
 
 /** The fields {@link GitHub.openPullsTitled} reads of the open pull requests into main. */
 export const TITLED_PR_FIELDS = `number,title,author,headRefName,headRefOid,isCrossRepository`
+
+/** The fields {@link GitHub.openTrainPulls} reads of open pull requests. */
+export const TRAIN_PR_FIELDS = `${TITLED_PR_FIELDS},body`
+
+/** An open pull request as `gh pr list --json <TRAIN_PR_FIELDS>` gives it. */
+const TrainPullRow = type({
+  number: `number.integer > 0`,
+  title: `string`,
+  author: Login,
+  headRefName: `string`,
+  headRefOid: `string`,
+  isCrossRepository: `boolean`,
+  "body?": `string | null`,
+})
 
 /** An open pull request as `gh pr list --json <TITLED_PR_FIELDS>` gives it. */
 const TitledPullRow = type({
@@ -1030,6 +1054,24 @@ export interface MainCommit {
   contexts: StatusContext[]
 }
 
+/** Whether `context` is a check of pushed code: any but Woodpecker's other events. */
+export const ofPush = ({ context }: { context: string }) =>
+  !context.startsWith(`ci/woodpecker/`) || context.startsWith(`ci/woodpecker/push/`)
+
+/**
+ * `commits` as the hold on main reads them: a scheduled, tag or manual run says nothing of the
+ * pushed code, so its check is dropped and the state is that of the checks left, `null` for none.
+ * A history with no check of pushed code comes back unchanged: there is nothing else to read. Pure.
+ */
+export function pushedCommits(commits: readonly MainCommit[]): readonly MainCommit[] {
+  if (!commits.some((commit) => commit.contexts.some(ofPush))) return commits
+  return commits.map((commit) => {
+    const contexts = commit.contexts.filter(ofPush)
+    if (contexts.length === commit.contexts.length) return commit
+    return { ...commit, contexts, state: combinedState(contexts.map(({ state }) => state)) }
+  })
+}
+
 /**
  * The `--jq` filter that prints the id of each webhook of a repository that posts to the Woodpecker
  * at `origin` (`ENGINE_WOODPECKER_URL`). Only ids leave `gh`: a hook's URL holds the Woodpecker
@@ -1046,6 +1088,9 @@ export const DELIVERY_PULL_JQ = `.request.payload.pull_request | "\\(.number) \\
 /** The same for a push: whether it went to the default branch, and the commit it left there. */
 export const DELIVERY_MAIN_JQ = `.request.payload | .repository.default_branch as $main | ` +
   `"\\(if .ref and $main then .ref == "refs/heads/\\($main)" else null end) \\(.after)"`
+
+/** The same for a tag's push: the ref it pushed and the commit the ref was left at. */
+export const DELIVERY_TAG_JQ = `.request.payload | "\\(.ref) \\(.after)"`
 
 /** The `--jq` filter that prints a pull request's body, or nothing when it has none. */
 export const PULL_BODY_JQ = `.body // ""`
@@ -1068,7 +1113,7 @@ const Delivery = type({
 })
 const Deliveries = Delivery.array()
 
-/** What {@link GitHub.redeliverPull} or {@link GitHub.redeliverMain} did. */
+/** What {@link GitHub.redeliverPull}, `redeliverMain` or `redeliverTag` did. */
 export enum Redelivered {
   /** GitHub accepted the redelivery of the delivery `delivery`. */
   Sent = 1,
@@ -1108,7 +1153,7 @@ const PULL_REF = /(?:github\.com\/)?\b([\w.-]+\/[\w.-]+)(?:\/pull\/|#)(\d+)\b/g
 export const PENDING_PULLS_MAX = 20
 
 /** `owner/repo#n` split, refusing a `.` or `..` name, which would walk another API path. */
-function parts(ref: string): [repo: string, n: string] {
+export function parts(ref: string): [repo: string, n: string] {
   const match = ISSUE_REF.exec(ref)
   if (!match || match[1].split(`/`).some((name) => /^\.+$/.test(name))) {
     throw new Error(`${ref.slice(0, 120)} is no owner/repo#n`)
@@ -1250,6 +1295,8 @@ export const WAITING_PULLS_LIMIT = 100
 export interface GitHub {
   /** The open issues the owner (`ENGINE_OWNER`) opened in a repository, at most {@link ISSUES_MAX}. */
   listIssues(repo: string): Promise<Issue[]>
+  /** Latest reopen in milliseconds for each still-open issue, null without one. */
+  latestReopens(refs: readonly string[]): Promise<Map<string, number | null | Error>>
   /** A repository's open milestones, at most 100. */
   listMilestones(repo: string): Promise<Milestone[]>
   /** One issue with its state, body and comments. */
@@ -1400,8 +1447,23 @@ export interface GitHub {
   mainFile(repo: string, path: string, ref?: string): Promise<string | null>
   /** Sets the title of the pull request `ref`, which drops its `[WIP]`. */
   dropWip(ref: string, title: string): Promise<void>
-  /** Squash-merges the pull request `ref`; GitHub refuses when its head is no longer `head`. */
-  mergePull(ref: string, head: string): Promise<void>
+  /**
+   * Merges the pull request `ref` (`--squash` by default, or `--merge` for merge trains), deleting
+   * its branch; GitHub refuses when its head is no longer `head`.
+   */
+  mergePull(ref: string, head: string, method?: `squash` | `merge`): Promise<void>
+  /** Whether `repo` allows merge commits (`allow_merge_commit`). */
+  allowsMergeCommit(repo: string): Promise<boolean>
+  /**
+   * Deletes the remote branch `branch` of `repo`, ignoring one already absent. Refuses default or
+   * malformed branch names before calling `gh`.
+   */
+  deleteBranch(repo: string, branch: string): Promise<void>
+  /**
+   * The owner's open merge-train pull requests of `repo`, from the repository's own branches,
+   * oldest (lowest number) first.
+   */
+  openTrainPulls(repo: string): Promise<TitledPull[]>
   /** Comments `body` on the pull request `ref`; throws when `gh` fails. */
   commentPull(ref: string, body: string): Promise<void>
   /** Closes an already landed PR with a comment, keeping its branch. */
@@ -1450,10 +1512,15 @@ export interface GitHub {
   /**
    * Opens an issue in `repo` and answers it as `owner/repo#n`. When GitHub refuses a label, each
    * label is created (an existing one stays as it is) and the issue is opened again with them; if
-   * GitHub still refuses one, it is opened without labels, so the issue is never lost. Throws when
-   * `gh` fails otherwise or prints no issue address.
+   * GitHub still refuses one, origin labels are dropped first so priority and type labels stay,
+   * and only if a label is still refused is it opened without labels. Throws when `gh` fails
+   * otherwise or prints no issue address.
    */
   createIssue(repo: string, title: string, body: string, labels: readonly string[]): Promise<string>
+  /** Best-effort: ensures each label exists in `repo` using known colour and description flags. */
+  ensureLabels(repo: string, labels: readonly string[]): Promise<void>
+  /** Adds `label` to the issue `ref`; throws when `gh` fails. */
+  addLabel(ref: string, label: string): Promise<void>
   /** Removes `label` from the issue `ref`; throws when `gh` fails. */
   removeLabel(ref: string, label: string): Promise<void>
   /**
@@ -1498,12 +1565,12 @@ export interface GitHub {
   pullsOnBranch(repo: string, branch: string): Promise<BranchPull[]>
   /**
    * The owner's open pull requests into main of `repo` whose title is `title` or `[WIP] <title>`,
-   * from the repository's own branches, oldest (lowest number) first. It lists up to 1000 open
-   * ones and filters them here, with no `--author` or `--search`: either goes through GitHub's
-   * search index, which lags behind a pull request just opened. Throws on a malformed `repo` before
-   * any `gh` call, and when `gh` fails or answers another shape.
+   * or matches the pattern `title`, from the repository's own branches, oldest (lowest number)
+   * first. It lists up to 1000 open ones and filters them here, with no `--author` or `--search`:
+   * either goes through GitHub's search index, which lags behind a pull request just opened. Throws
+   * on a malformed `repo` before any `gh` call, and when `gh` fails or answers another shape.
    */
-  openPullsTitled(repo: string, title: string): Promise<TitledPull[]>
+  openPullsTitled(repo: string, title: string | RegExp): Promise<TitledPull[]>
   /**
    * Whether the tag `tag` of `repo` contains the commit `commit`, by GitHub's compare of the two:
    * `true` when the tag is at the commit or past it, `false` when the commit is newer or on
@@ -1520,9 +1587,10 @@ export interface GitHub {
   workflowsGained(repo: string, base: string, head: string): Promise<string[]>
   /**
    * The migration files (`.sql` files directly in a `migrations` folder) that `base`'s tip has and
-   * the merge base of `base` and the commit `head` lacks, when `head` has a migration file the
-   * merge base lacks too, else none. Throws on a malformed `repo`, `base` or `head` before any `gh`
-   * call, on any other failure, on an answer that is no commit id and on a truncated file tree.
+   * the merge base of `base` and the commit `head` lacks, and that overlap with one `head` added
+   * since then ({@link overlappingMigrations}); none when `head` added none. Throws on a malformed
+   * `repo`, `base` or `head` before any `gh` call, on any other failure (a migration that cannot be
+   * read included), on an answer that is no commit id and on a truncated file tree.
    */
   migrationsGained(
     repo: string,
@@ -1575,6 +1643,11 @@ export interface GitHub {
    */
   redeliverMain(repo: string, head: string): Promise<Redelivery>
   /**
+   * The same for the newest failed `push` delivery that left the tag `tag` of `repo` at `commit`.
+   * The payload read prints only the ref and the commit.
+   */
+  redeliverTag(repo: string, tag: string, commit: string): Promise<Redelivery>
+  /**
    * Edits the body of the pull request `ref` so GitHub sends an `edited` webhook, on which
    * Woodpecker runs a pipeline at the PR's head. The body keeps one hidden line,
    * `<!-- ci-trigger <head> -->`, which replaces any earlier head's; when the body already holds
@@ -1615,7 +1688,7 @@ const Quota = type({ resources: { graphql: { remaining: `0`, reset: `number.inte
 class GraphQLLimit extends DiagnosticError {}
 
 /** The {@link GitHub.overlaps} answers one client keeps before it starts over. */
-const MAX_OVERLAPS = 500
+export const MAX_OVERLAPS = 500
 
 /** {@link GitHub} over `gh`, with a shared reset time for calls using the same account. */
 export function ghCli(
@@ -1949,6 +2022,20 @@ export function ghCli(
           ISSUE_FIELDS,
         ],
         Issue.array(),
+      ),
+    latestReopens: (refs) =>
+      repositoryBatch<number | null>(
+        refs,
+        `issue`,
+        `state timelineItems(itemTypes: [REOPENED_EVENT], last: 1) {
+          nodes { ... on ReopenedEvent { createdAt } }
+        }`,
+        (raw) => {
+          const issue = Reopen(raw)
+          if (issue instanceof type.errors) return issue
+          const event = issue.timelineItems.nodes[0]
+          return issue.state === `OPEN` && event ? Date.parse(event.createdAt) : null
+        },
       ),
     listMilestones: (repo) =>
       gh([`api`, `repos/${repo}/milestones?state=open&per_page=100`], Milestone.array()),
@@ -2385,7 +2472,7 @@ export function ghCli(
         // The hourly updater owns these failures and files its own repair. A red
         // release candidate must never hold PRs, including under the old repo name.
         const kept = nodes.filter((node) =>
-          !(isRepo(repo) &&
+          !(isRepo(repo, issuemillRepo()) &&
             /^ci\/woodpecker\/manual\/(?:ci(?:-browser)?|e2e-nightly(?:\/\d+)?)$/.test(
               node.context ?? ``,
             )) &&
@@ -2546,7 +2633,13 @@ export function ghCli(
           await run([`label`, `create`, label, `-R`, checked, ...LABEL_LOOKS[label] ?? []])
         }
         out = await run(withLabels)
-        if (!out.success && /label/i.test(out.stderr)) out = await run(create)
+        if (!out.success && /label/i.test(out.stderr)) {
+          const withoutOrigin = labels.filter((label) => !label.startsWith(`origin-`))
+          if (withoutOrigin.length !== labels.length && withoutOrigin.length > 0) {
+            out = await run([...create, ...withoutOrigin.flatMap((label) => [`--label`, label])])
+          }
+          if (!out.success && /label/i.test(out.stderr)) out = await run(create)
+        }
       }
       if (!out.success) {
         throw ghFailed(`gh issue create`, out)
@@ -2555,11 +2648,28 @@ export function ghCli(
       if (!number) throw new Error(`gh issue create printed no issue address`)
       return `${checked}#${number}`
     },
+    async ensureLabels(repo, labels) {
+      const [checked] = parts(`${repo}#1`)
+      for (const label of labels) {
+        try {
+          await exec(
+            [`gh`, `label`, `create`, label, `-R`, checked, ...LABEL_LOOKS[label] ?? []],
+            { signal: AbortSignal.timeout(GH_TIMEOUT_MS) },
+          )
+        } catch {
+          // Best-effort: existing labels or refused label creation never blocks a caller.
+        }
+      }
+    },
+    async addLabel(ref, label) {
+      const [repo, n] = parts(ref)
+      await write([`issue`, `edit`, n, `-R`, repo, `--add-label`, label])
+    },
     async removeLabel(ref, label) {
       const [repo, n] = parts(ref)
       await write([`issue`, `edit`, n, `-R`, repo, `--remove-label`, label])
     },
-    mergePull(ref, head) {
+    mergePull(ref, head, method = `squash`) {
       const [repo, n] = parts(ref)
       return write([
         `pr`,
@@ -2567,11 +2677,53 @@ export function ghCli(
         n,
         `--repo`,
         repo,
-        `--squash`,
+        method === `merge` ? `--merge` : `--squash`,
         `--delete-branch`,
         `--match-head-commit`,
         head,
       ])
+    },
+    async allowsMergeCommit(repo) {
+      const [checked] = parts(`${repo}#1`)
+      const out = await exec(
+        [`gh`, `api`, `repos/${checked}`, `--jq`, `.allow_merge_commit`],
+        { signal: AbortSignal.timeout(GH_TIMEOUT_MS) },
+      )
+      if (!out.success) throw ghFailed(`gh api`, out)
+      const value = out.stdout.trim()
+      if (value === `true`) return true
+      if (value === `false`) return false
+      throw new Error(`gh api answered ${value.slice(0, 40)}`)
+    },
+    async deleteBranch(repo, branch) {
+      const [checked] = parts(`${repo}#1`)
+      if (!safeBranch(branch)) throw new Error(`${branch.slice(0, 120)} is no branch name`)
+      if ([`main`, `master`].includes(branch)) {
+        throw new Error(`deleteBranch refuses to delete ${branch}`)
+      }
+      const refPath = branch.split(`/`).map(encodeURIComponent).join(`/`)
+      const out = await exec(
+        [`gh`, `api`, `--method`, `DELETE`, `repos/${checked}/git/refs/heads/${refPath}`],
+        { signal: AbortSignal.timeout(GH_TIMEOUT_MS) },
+      )
+      if (out.success || /\bHTTP (404|422)\b|Reference does not exist/i.test(out.stderr)) return
+      throw ghFailed(`gh api delete branch`, out)
+    },
+    async openTrainPulls(repo) {
+      const [checked] = parts(`${repo}#1`)
+      const list = [`pr`, `list`, `-R`, checked, `--state`, `open`, `--limit`, `1000`]
+      const found = await gh([...list, `--json`, TRAIN_PR_FIELDS], TrainPullRow.array())
+      return found.filter((pull) =>
+        pull.author?.login === install().owner && !pull.isCrossRepository &&
+        pull.body?.includes(`<!-- issuemill-merge-train -->`) === true
+      )
+        .sort((a, b) => a.number - b.number)
+        .map(({ number, title, headRefName, headRefOid }) => ({
+          number,
+          title,
+          headRefName,
+          headRefOid,
+        }))
     },
     closePull(ref, body) {
       const [repo, n] = parts(ref)
@@ -2729,7 +2881,8 @@ export function ghCli(
         TitledPullRow.array(),
       )
       return found.filter((pull) =>
-        isTitled(pull.title, title) && pull.author?.login === install().owner &&
+        (typeof title === `string` ? isTitled(pull.title, title) : title.test(pull.title)) &&
+        pull.author?.login === install().owner &&
         !pull.isCrossRepository
       )
         .sort((a, b) => a.number - b.number)
@@ -2793,7 +2946,19 @@ export function ghCli(
       }
       const old = new Set(await migrations(fork))
       const added = async (at: string) => (await migrations(at)).filter((path) => !old.has(path))
-      return (await added(head)).length === 0 ? [] : await added(tip)
+      const mine = await added(head)
+      if (mine.length === 0) return []
+      return await overlappingMigrations(
+        { commit: head, paths: mine },
+        { commit: tip, paths: await added(tip) },
+        async (commit, path) => {
+          const file = path.split(`/`).map(encodeURIComponent).join(`/`)
+          const url = `repos/${repo}/contents/${file}?ref=${commit}`
+          const out = await apiText(url, `-H`, RAW_FILE)
+          if (!out.success) throw ghFailed(`gh api contents`, out)
+          return out.stdout
+        },
+      )
     },
     async workflowsGained(repo, base, head) {
       const { tip, fork, read } = await sinceFork(repo, base, head)
@@ -2896,6 +3061,12 @@ export function ghCli(
       const [checked] = parts(`${repo}#1`)
       const listed = (d: typeof Delivery.infer) => d.event === `push`
       return redeliver(checked, { listed, jq: DELIVERY_MAIN_JQ, wanted: `true ${head}` })
+    },
+    redeliverTag(repo, tag, commit) {
+      const [checked] = parts(`${repo}#1`)
+      const listed = (d: typeof Delivery.infer) => d.event === `push`
+      const wanted = `refs/tags/${tag} ${commit}`
+      return redeliver(checked, { listed, jq: DELIVERY_TAG_JQ, wanted })
     },
     async triggerPipeline(ref, head) {
       const [repo, n] = parts(ref)

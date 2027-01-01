@@ -13,6 +13,10 @@ six agents the desktop answered faster than under the ten-CPU quota in both runs
 finished as many changes per hour as under the quota with three slots. On a busy host the quota with
 five slots finished more, 337 an hour against 295, though the two ranges overlap.
 
+Once someone saves CPU budgets, the dispatcher sets the slice's quota itself and undoes a quota set
+by hand within seconds ([Shared CPU budget](engine-runs.md#shared-cpu-budget)): then leave the quota
+to it and set only the weight.
+
 1. On a host with the dotfiles `desktop-activity.timer`, stop it first. While the desktop is
    unlocked it puts the quota back every five seconds:
 

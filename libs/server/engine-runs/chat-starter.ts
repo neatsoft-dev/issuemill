@@ -5,9 +5,9 @@
  * turn. The run's id is its turn's id, or its `retry_id` once the owner retried the turn, so a
  * crash between the start and the link starts no second run: the next pass finds the run by that
  * id and links it. A follow-up resumes the Claude session of its chat's newest earlier run that
- * ran `claude`, when the new run is placed on that run's account, since only that account can
- * resume it; otherwise it starts a fresh session that is given the chat's earlier questions and
- * answers. Every machine access is a port, so the tests start no run.
+ * ran `claude`, on that run's account, since only that account can resume it. While that account
+ * may start no run, the follow-up is placed as any run is and starts a fresh session that is given
+ * the chat's earlier questions and answers. Every machine access is a port, so the tests start no run.
  *
  * @module
  */
@@ -22,7 +22,8 @@ import {
 } from "@domain/engine"
 import { parseReport } from "@server/engine-run/+lib.ts"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
-import { type Outcome, runView, type StartInput } from "./lifecycle.ts"
+import { INSTALL_DIR } from "./harness.ts"
+import { type Outcome, runTarget, runView, type StartInput } from "./lifecycle.ts"
 import { type Run, RunEventKind, runFiles, RunStatus } from "./run.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { readGroupScope } from "@server/engine-settings/groups.ts"
@@ -119,10 +120,11 @@ export interface ChatDeps {
   /** The oldest unanswered turns, at most `limit`. */
   unanswered(limit: number): Promise<ChatTurn[]>
   /**
-   * The account and agent a chat run starting now is placed on, or was meant for when none can be
-   * (`runTarget`); `null` when its project has no account.
+   * The account and agent the run of `turn` is placed on now: the one of the chat's newest Claude
+   * run while it may start runs, else the group's next (`runTarget`). When none can take it, the
+   * group's first by name; `null` when the group has no account.
    */
-  target(): Promise<OfferedAccount | null>
+  target(turn: ChatTurn): Promise<OfferedAccount | null>
   /**
    * The run of the newest earlier turn of `turn`'s chat that ran `claude`, when that was Claude
    * Code on `target`'s account; else `null`, never an older run.
@@ -359,8 +361,8 @@ export const chatInput = (
  * for each oldest unanswered turn while fewer than {@link CHAT_RUNNING_MAX} chat runs run, and
  * links it. A start that fails is recorded as a failed run with its reason and linked too, so the
  * owner sees why and can retry the turn (`engine.chat.retry`), and the turn is not tried every
- * pass. Neither the engine's own pause nor a daily budget stops it, since the owner asked and the
- * run's own budget bounds it; a pause of its account does. Answers one line per start; a
+ * pass. The engine's own pause does not stop it, since the owner asked and the run's own budget
+ * bounds it; a pause of its account or its group's daily limit does. Answers one line per start; a
  * failed query throws.
  */
 export async function chatPass(deps: ChatDeps): Promise<string[]> {
@@ -370,7 +372,7 @@ export async function chatPass(deps: ChatDeps): Promise<string[]> {
   const slots = CHAT_RUNNING_MAX - await deps.runningChats()
   if (slots <= 0) return lines
   for (const turn of await deps.unanswered(slots)) {
-    const target = await deps.target()
+    const target = await deps.target(turn)
     const { brief, resume } = await chatBrief(deps, turn, target)
     const input = chatInput(turn, brief, resume, deps.cwd)
     const { body } = await deps.start(input)
@@ -416,7 +418,17 @@ export async function chatLoop(deps: LoopDeps, signal: AbortSignal, once: boolea
 export function chatReads(
   sql: postgres.Sql,
   now: () => Date,
-): Omit<ChatDeps, `start` | `target` | `templates` | `cwd` | `runsDir`> {
+): Omit<ChatDeps, `start` | `templates` | `cwd` | `runsDir`> {
+  /** The run of the newest earlier turn of `turn`'s chat that ran `claude`, on any agent. */
+  const newestRun = async (turn: ChatTurn) => {
+    // `turns` comes from claude's result event, so its session was saved.
+    const [row] = await sql<{ id: string; account: string; provider: Provider }[]>`
+      SELECT r.id, r.account, r.provider FROM chat_turns t JOIN runs r ON r.id = t.run_id
+      WHERE t.chat_id = ${turn.chatId} AND t.id <> ${turn.id} AND t.asked_at <= ${turn.askedAt}
+        AND r.turns > 0
+      ORDER BY t.asked_at DESC, t.id DESC LIMIT 1`
+    return row
+  }
   return {
     linkStarted: () =>
       sql.begin(async (tx) => {
@@ -438,13 +450,17 @@ export function chatReads(
           (SELECT i.bytes FROM chat_images i WHERE i.turn_id = t.id) AS image
         FROM chat_turns t JOIN chats c ON c.id = t.chat_id
         WHERE t.run_id IS NULL ORDER BY t.asked_at, t.id LIMIT ${limit}`,
+    target: async (turn) => {
+      const run = { mode: RunMode.Read, cwd: INSTALL_DIR }
+      const resume = (await newestRun(turn))?.id
+      if (resume) {
+        const own = await runTarget(sql, { ...run, resume }, now())
+        if (own.problem === null) return own.target
+      }
+      return (await runTarget(sql, run, now())).target
+    },
     resumable: async (turn, target) => {
-      // `turns` comes from claude's result event, so its session was saved.
-      const [row] = await sql<{ id: string; account: string; provider: Provider }[]>`
-        SELECT r.id, r.account, r.provider FROM chat_turns t JOIN runs r ON r.id = t.run_id
-        WHERE t.chat_id = ${turn.chatId} AND t.id <> ${turn.id} AND t.asked_at <= ${turn.askedAt}
-          AND r.turns > 0
-        ORDER BY t.asked_at DESC, t.id DESC LIMIT 1`
+      const row = await newestRun(turn)
       return row?.provider === Provider.Claude && row.account === target?.account ? row.id : null
     },
     earlier: async (turn) => {

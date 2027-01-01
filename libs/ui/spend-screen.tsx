@@ -11,7 +11,6 @@
 import type { JSX } from "preact"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { IconChevronDown } from "@spy4x/preact-icons"
-import { useEffect, useState } from "preact/hooks"
 import { DEFAULT_CHART_PALETTE } from "@spy4x/preact-charts/colors"
 import { Kpi } from "@spy4x/preact-charts/kpi"
 import { LineChart } from "@spy4x/preact-charts/line-chart"
@@ -48,7 +47,8 @@ import {
   unbroken,
 } from "./engine-parts.tsx"
 import { type Navigate, RINGMASTER_PATHS } from "./shell/progressive.tsx"
-import { SKELETON_DELAY_MS, STALE_CHECK_MS } from "./now-text.ts"
+import { STALE_CHECK_MS } from "./now-text.ts"
+import { useWaited } from "./notes/notes-screen.tsx"
 
 /** One hue for every bar: each list ranks one measure, so a colour per rank would say nothing. */
 const ONE_HUE = [DEFAULT_CHART_PALETTE[0]]
@@ -164,14 +164,10 @@ export function SpendScreen(props: SpendScreenProps): JSX.Element {
   )
 }
 
-/** Nothing for {@link SKELETON_DELAY_MS}, then skeletons. */
+/** Nothing for a fast read, then skeletons. */
 function Loading({ rows = 6 }: { rows?: number }): JSX.Element {
   const t = useAppText()
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const shown = useWaited(true)
   return (
     <div role="status" aria-label={t.t(`Spend.loading`)} data-e2e="spend-loading">
       {shown ? <LoadingSkeleton rows={rows} /> : null}

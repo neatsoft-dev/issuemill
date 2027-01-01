@@ -15,6 +15,7 @@
 # `FRONT_PORT`, `API_PORT`, `MPA_PORT` and `SPA_PORT` default to 8080, 8000, 8001 and 8002.
 # A second MPA from the same build runs on `BOT_CHECK_MPA_PORT` (8003) with the bot check on, for
 # `bot-check.mpa.ts`; the first one and the API keep the check off.
+# A third runs on `NO_ANALYTICS_MPA_PORT` (8004) with analytics off for `security-headers.mpa.ts`.
 # Its arguments go to `playwright test`, which runs from `apps/mpa` and matches a spec path against
 # the file's absolute path, so a path from the repository root works:
 #   e2e/mpa/run.sh e2e/mpa/site.mpa.ts:42 -g "the home page"
@@ -26,6 +27,7 @@ API_PORT=${API_PORT:-8000}
 MPA_PORT=${MPA_PORT:-8001}
 SPA_PORT=${SPA_PORT:-8002}
 BOT_CHECK_MPA_PORT=${BOT_CHECK_MPA_PORT:-8003}
+NO_ANALYTICS_MPA_PORT=${NO_ANALYTICS_MPA_PORT:-8004}
 # The proxy sends everything but /api to SITE_PORT: the SPA's stand-in.
 SITE_PORT=$SPA_PORT
 export FRONT_PORT API_PORT MPA_PORT SPA_PORT SITE_PORT
@@ -164,5 +166,12 @@ MPA_DOMAIN="127.0.0.1:$BOT_CHECK_MPA_PORT" TURNSTILE_SITE_KEY=1x0000000000000000
   >"$SCRATCH/mpa-bot-check.log" 2>&1 &
 PIDS+=($!)
 wait_for mpa-bot-check "${PIDS[-1]}" "$BOT_CHECK_MPA_BASE_URL/health"
+
+export NO_ANALYTICS_MPA_BASE_URL="http://127.0.0.1:$NO_ANALYTICS_MPA_PORT"
+MPA_DOMAIN="127.0.0.1:$NO_ANALYTICS_MPA_PORT" MPA_UMAMI_ORIGIN= MPA_UMAMI_WEBSITE_ID= \
+  deno serve --allow-all --port "$NO_ANALYTICS_MPA_PORT" --host 127.0.0.1 apps/mpa/dist/server.js \
+  >"$SCRATCH/mpa-no-analytics.log" 2>&1 &
+PIDS+=($!)
+wait_for mpa-no-analytics "${PIDS[-1]}" "$NO_ANALYTICS_MPA_BASE_URL/health"
 
 deno task --cwd apps/mpa e2e "$@"

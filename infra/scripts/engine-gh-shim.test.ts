@@ -111,6 +111,21 @@ async function gh(options: Options = {}) {
 
 const worker = { ENGINE_RUN_ID: `manual`, ENGINE_DB_HOST: `engine`, ENGINE_DB_PORT: `5432` }
 
+for (
+  const [id, message] of [
+    [`manual`, `manual merge required`],
+    [`missing`, `no such project`],
+    [`error`, `could not verify merge permission`],
+  ]
+) {
+  Deno.test(`merge refusal prints only the fixed reason for ${id}`, async () => {
+    const env = { ...worker, ENGINE_RUN_ID: id }
+    const result = await gh({ args: [`pr`, `merge`], env })
+    expect(result.printed).toBe(`gh: Issuemill ${message}\n`)
+    expect(result.realRuns).toBe(0)
+  })
+}
+
 Deno.test(`a worker cannot merge directly, enable auto-merge or enqueue through gh`, async () => {
   for (
     const args of [

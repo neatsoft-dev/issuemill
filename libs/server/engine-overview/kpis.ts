@@ -81,9 +81,10 @@ export async function readKpis(
   ownerOf: (name: string) => string = (name) => name,
 ): Promise<EngineKpis> {
   if (counts !== undefined) {
+    const since = zonedDateTime(localDays(now, 30)[0], `00:00`, engineTimeZone())
     const runs = [
-      ...await readRunFacts(sql, null, ownerOf),
-      ...await readNewRunFacts(sql, null, ownerOf),
+      ...await readRunFacts(sql, since, ownerOf, true),
+      ...await readNewRunFacts(sql, since, ownerOf, true),
     ]
     const merged = await readMergedCounts(sql, now, counts, ownerOf)
     return projectKpis(runs.filter((run) => counts(run.project)), merged, now)

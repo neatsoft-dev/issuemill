@@ -2,6 +2,8 @@
 
 Thank you for helping. Issuemill is free software under the [GNU AGPL-3.0](LICENSE).
 
+Issues and pull requests are not open to others yet: [the README](README.md#status) says why.
+
 ## Before your first pull request
 
 Your first pull request asks you to sign the [contributor licence agreement](CLA.md), once, by a

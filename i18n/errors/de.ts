@@ -230,6 +230,10 @@ export default {
     "Die Obergrenze für Lead-Läufe hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.CEILING_INVALID":
     "Wähle eine ganze Zahl von 0 bis 99; 0 heißt keine Obergrenze. Es wurde nichts gespeichert.",
+  "Reason.WORKSTATION_CPU_CHANGED":
+    "Die CPU-Budgets haben sich geändert. Laden Sie die Seite vor dem Speichern neu.",
+  "Reason.WORKSTATION_CPU_INVALID":
+    "Wählen Sie einen CPU-Modus und Prozentwerte über 0 bis einschließlich 100.",
   "Reason.LOAD_LIMITS_CHANGED":
     "Die CPU-Grenze hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.LOAD_LIMITS_INVALID":
@@ -320,6 +324,8 @@ export default {
   "Reason.SAME_GROUP": "Das ist schon in dieser Gruppe.",
   "Reason.SEARCH_RATE_LIMITED":
     "Zu viele Suchen. Warte eine Minute und versuche es dann noch einmal.",
+  "Reason.SEARCH_TOO_SLOW":
+    "Die Suche hat zu lange gedauert. Versuche es mit weniger oder anderen Wörtern.",
   "Reason.SEAT_PRICE_NOT_ACCEPTED":
     "Bestätige, dass jedes neue Mitglied die Rechnung der Gruppe erhöht.",
   "Reason.SHARE_NOT_FOUND": "Diesen geteilten Eintrag gibt es nicht mehr.",
@@ -340,14 +346,16 @@ export default {
   "Reason.TAG_NAME_TAKEN": "Einen Tag mit diesem Namen gibt es schon.",
   "Reason.TAG_NOT_FOUND": "Diesen Tag gibt es nicht mehr.",
   "Reason.TOKEN_ALREADY_REVOKED": "Dieses Token wurde bereits widerrufen.",
-  "Reason.TOKEN_INVALID": "Dieses Token fehlt, wurde widerrufen oder ist abgelaufen.",
+  "Reason.TOKEN_INVALID":
+    "Das Token oder die App-Freigabe fehlt, wurde widerrufen oder ist abgelaufen.",
   "Reason.TOKEN_NOT_FOUND": "Dieses Token gibt es nicht mehr.",
   "Reason.CREDENTIALS_NOT_FOUND": "Diese Zugangsdaten gibt es nicht mehr.",
   "Reason.TOKEN_SCOPE": "Dieses Token darf das nicht.",
   "Reason.TOO_MANY": "Hier ist alles voll. Lösche zuerst einen Eintrag.",
   "Reason.TOO_MANY_CHANNELS": "Mehr Kanäle passen nicht. Lösche zuerst einen.",
   "Reason.TOO_MANY_LINKS": "Mehr Links passen nicht. Entferne zuerst einen.",
-  "Reason.TOO_MANY_TOKENS": "Mehr Tokens oder Apps passen nicht. Widerrufe zuerst eines davon.",
+  "Reason.TOO_MANY_TOKENS":
+    "Du hast das gemeinsame Limit für Tokens und freigegebene Apps erreicht. Widerrufe ein Token oder den Zugriff einer App und versuche es erneut.",
   "Reason.TOO_MANY_CREDENTIALS": "Mehr Zugangsdaten passen nicht. Lösche zuerst welche.",
   "Reason.TOO_SOON":
     "Das hast du vor weniger als einem Tag schon angefordert. Versuche es morgen noch einmal.",

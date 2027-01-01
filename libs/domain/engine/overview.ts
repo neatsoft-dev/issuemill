@@ -459,8 +459,8 @@ export interface EngineQueueItem {
   status: string
   /**
    * Why the planner queued the item where it is (`engine_queue.source`): `p1`, `p1-tooling`,
-   * `tooling`, `milestone:<title>`, `backlog`, `backlog:p4-low`, `backlog:p5-someday`,
-   * `unblock:<issue>` or `unfinished`; empty when nothing set one.
+   * `tooling`, `milestone:<title>`, `backlog`, `unblock:<issue>` or `unfinished`; empty when
+   * nothing set one.
    */
   source: string
   reason: string | null

@@ -1,7 +1,9 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
 import type { EngineSpend } from "@domain/engine"
 import type { DateRange } from "@spy4x/time/date"
+import { DATA_AGE_ALLOWANCE_MS } from "./data-age.ts"
 import { createEngineSpendStore, engineSpendPath, type EngineSpendRead } from "./engine-spend.ts"
 import { memoryDevice } from "./memory-reads.ts"
 import { READ_KEYS } from "./read-keys.ts"
@@ -193,19 +195,27 @@ describe(`engine spend store on the device`, () => {
     })
   }
 
-  it(`marks a fallback after a fresh read until the server answers again (#1963)`, async () => {
+  it(`marks a fallback after a fresh read once the allowance ends until the server answers again (#1963)`, async () => {
     const { data, pending } = onDevice()
     data.open(NOVEMBER)
     pending[0]({ ok: true, spend: spendOf(NOVEMBER) })
     await tick()
-    const fallback = data.refresh()
-    pending[1]({ ok: false, status: 502, error: `Bad gateway` })
-    await fallback
-    expect(data.readAt.value).toBe(`1970-01-01T00:00:00.000Z`)
-    const retry = data.refresh()
-    pending[2]({ ok: true, spend: spendOf(NOVEMBER) })
-    await retry
-    expect(data.readAt.value).toBeNull()
+    const time = new FakeTime()
+    try {
+      const startedAt = Date.now()
+      const fallback = data.refresh()
+      pending[1]({ ok: false, status: 502, error: `Bad gateway` })
+      await fallback
+      expect(data.readAt.value).toBeNull()
+      await time.tickAsync(DATA_AGE_ALLOWANCE_MS)
+      expect(data.readAt.value).toBe(new Date(startedAt).toISOString())
+      const retry = data.refresh()
+      pending[2]({ ok: true, spend: spendOf(NOVEMBER) })
+      await retry
+      expect(data.readAt.value).toBeNull()
+    } finally {
+      time.restore()
+    }
   })
 
   it(`shows the device's copy of the month before the server answers`, async () => {
@@ -312,5 +322,37 @@ describe(`engine spend store on the device`, () => {
     expect(data.spend.value).toBeNull()
     expect(data.error.value).toBe(`Forbidden`)
     expect(copies.has(READ_KEYS.engineSpendCurrent)).toBe(false)
+  })
+
+  it(`keeps the fresher spend on screen when a failed read returns an older saved copy`, async () => {
+    const fresh = spendOf(NOVEMBER)
+    const stale = { ...fresh, todayMicros: 1 }
+    let calls = 0
+    let resolveSecond!: () => void
+    const device = {
+      through: async <T>(_key: string, fn: () => Promise<T>) => {
+        calls++
+        if (calls === 1) return { value: await fn(), fresh: true, savedAt: 100 }
+        await new Promise<void>((r) => resolveSecond = r)
+        return { value: stale as T, fresh: false, savedAt: 1 }
+      },
+      clear: () => Promise.resolve(),
+    } as unknown as Parameters<typeof createEngineSpendStore>[1]
+    const data = createEngineSpendStore(
+      { read: () => Promise.resolve({ ok: true, spend: fresh }) },
+      device,
+    )
+    data.open(NOVEMBER)
+    await tick()
+    expect(data.spend.value).toEqual(fresh)
+    expect(data.refreshing.value).toBe(false)
+
+    const second = data.refresh()
+    expect(data.refreshing.value).toBe(true)
+    resolveSecond()
+    await second
+    expect(data.refreshing.value).toBe(false)
+    expect(data.spend.value).toEqual(fresh)
+    expect(data.readAt.value).toBeNull()
   })
 })

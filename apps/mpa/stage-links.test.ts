@@ -1,21 +1,20 @@
 import { expect } from "@std/expect"
-import { describe, it } from "@std/testing/bdd"
+import { afterAll, beforeAll, describe, it } from "@std/testing/bdd"
 import { renderMarkdown } from "@spy4x/platform/universal/markdown"
 import { h } from "preact"
 import { renderToString } from "preact-render-to-string"
 import { Changelog } from "./routes/[[lang]]/changelog.tsx"
-import { feedItemLink } from "./routes/changelog.xml.ts"
+import { changelogFeed } from "./routes/changelog.xml.ts"
 import { REPOSITORY_URL } from "./brand.ts"
-import { type ChangelogEntry, changelogHistoryUrl, changeMonth, groupByMonth } from "./changelog.ts"
-import { SITE_STAGE, stageActions } from "./config.ts"
+import { type ChangelogEntry, changelogHistoryUrl } from "./changelog.ts"
+import { SITE_STAGE, STAGE_ACTIONS, type StageActions, stageActions } from "./config.ts"
 import { docEditUrl, DOCS_PATH, PUBLISHED_DOCS, rewriteDocLinks } from "./docs-site.ts"
 import { SITE_PAGES } from "./pages.ts"
-import { siteApp, TEST_CONFIG } from "./page-test-kit.ts"
-import { newsletterOffAction } from "./subscribers.tsx"
+import { hrefs, siteApp, TEST_CONFIG } from "./page-test-kit.ts"
 import { SiteLanguage } from "./use-site.tsx"
 
-// Issue #702: while the source is private, no page links into it, since a visitor would land on
-// GitHub's 404. At the `source` stage every one of those links comes back.
+// Issue #702: at the `closed` stage no page links into the source, since a visitor would land on
+// GitHub's 404. The website speaks for the `source` stage, where every one of those links is drawn.
 
 const site = TEST_CONFIG.webAppOrigin
 
@@ -59,10 +58,20 @@ const LINKING_GUIDES = PUBLISHED_DOCS.flatMap(({ docs }) => docs).filter(({ slug
     .includes(REPOSITORY_URL)
 )
 
-describe(`while the source is private`, () => {
-  it(`is the stage the website speaks for`, () => {
-    expect(SITE_STAGE).toBe(`closed`)
-    expect(stageActions().source).toBeUndefined()
+describe(`at the closed stage`, () => {
+  // The pages read the website's own stage, so this block swaps the `closed` actions in for it.
+  const stages: Record<string, StageActions> = STAGE_ACTIONS
+  const published = stages[SITE_STAGE]
+  beforeAll(() => {
+    stages[SITE_STAGE] = stageActions(`closed`)
+  })
+  afterAll(() => {
+    stages[SITE_STAGE] = published
+  })
+
+  it(`names neither the repository nor the install guide`, () => {
+    expect(stageActions(`closed`).source).toBeUndefined()
+    expect(stageActions(`closed`).install).toBeUndefined()
   })
 
   it(`links no page of the website, the newsletter-off page and the feed included, into the repository`, async () => {
@@ -70,8 +79,16 @@ describe(`while the source is private`, () => {
       const app = await siteApp({ newsletter })
       for (const path of [...SITE_PAGES.map(({ path }) => path), `/changelog.xml`]) {
         const status = !newsletter && path === `/subscribe` ? 503 : 200
-        expect(await body(app, path, status), `${path}, newsletter ${newsletter}`)
+        const html = await body(app, path, status)
+        // The install guide's `git clone` names the repository in a command, which links nothing.
+        expect(html.replace(/<pre\b[\s\S]*?<\/pre>/g, ``), `${path}, newsletter ${newsletter}`)
           .not.toContain(REPOSITORY_URL)
+        expect(html, `${path}, newsletter ${newsletter}`).not.toContain(
+          `data-e2e="site-phone-github"`,
+        )
+        expect(html, `${path}, newsletter ${newsletter}`).not.toContain(
+          `data-e2e="developers-hero-actions"`,
+        )
       }
     }
   })
@@ -110,16 +127,21 @@ describe(`while the source is private`, () => {
     expect(html).toContain(`Thing.`)
     expect(html).not.toContain(REPOSITORY_URL)
     expect(html).not.toContain(`data-e2e="changelog-history"`)
-    expect(changeMonth(groupByMonth([entry(612)])[0]).added[0].href).toBeUndefined()
     expect(changelogHistoryUrl()).toBeUndefined()
   })
 
-  it(`links every feed item to its month on the changelog`, () => {
-    expect(feedItemLink(entry(612), `${site}/changelog`)).toBe(`${site}/changelog#2026-10`)
+  it(`gives every feed item its own address on the changelog page`, () => {
+    const unnumbered: ChangelogEntry = { kind: `new`, text: `Other.`, date: `2026-10-03T00:00:00Z` }
+    const xml = changelogFeed([entry(612), entry(613), unnumbered], site)
+
+    expect([...xml.matchAll(/<guid[^>]*>([^<]*)<\/guid>/g)].map((match) => match[1])).toEqual([
+      `${site}/changelog?change=612`,
+      `${site}/changelog?change=613`,
+      `${site}/changelog?change=2026-10-03T00%3A00%3A00Z%20Other.`,
+    ])
   })
 
   it(`sends the newsletter-off page's reader to the contact page, in the page's language`, async () => {
-    expect(newsletterOffAction()).toMatchObject({ href: `/contact`, github: false })
     const html = await body(await siteApp(), `/subscribe`, 503)
     const button = html.match(/<a [^>]*data-e2e="newsletter-off-contact"[^>]*>/)?.[0]
 
@@ -129,11 +151,27 @@ describe(`while the source is private`, () => {
   })
 })
 
-describe(`once the source is public`, () => {
+describe(`at the source stage`, () => {
   const source = stageActions(`source`).source
 
-  it(`is the repository`, () => {
+  it(`is the repository, and the stage the website speaks for`, () => {
     expect(source).toBe(REPOSITORY_URL)
+    expect(SITE_STAGE).toBe(`source`)
+  })
+
+  it(`answers every page with the repository in its header and the repository and the install guide in its footer`, async () => {
+    const app = await siteApp({ newsletter: true })
+    for (const { path } of SITE_PAGES) {
+      const html = await body(app, path)
+      const header = html.slice(html.indexOf(`<header`), html.indexOf(`</header>`))
+      const footer = html.slice(html.lastIndexOf(`<footer`), html.lastIndexOf(`</footer>`))
+
+      expect(hrefs(header), path).toContain(REPOSITORY_URL)
+      expect(hrefs(footer), path).toEqual(
+        expect.arrayContaining([REPOSITORY_URL, `${DOCS_PATH}/install`]),
+      )
+    }
+    expect(await body(app, `${DOCS_PATH}/install`)).toContain(`Install Issuemill`)
   })
 
   it(`links a guide's repository file on GitHub, marked as leaving the site`, () => {
@@ -153,27 +191,11 @@ describe(`once the source is public`, () => {
     expect(docEditUrl(`docs/deploy.md`, source)).toBe(`${REPOSITORY_URL}/edit/main/docs/deploy.md`)
   })
 
-  it(`links each pull request and the older history on the changelog`, () => {
+  it(`links the older history on the changelog, and no pull request`, () => {
     const html = changelogHtml(source)
 
-    expect(html).toContain(`href="${REPOSITORY_URL}/pull/612"`)
+    expect(html).not.toContain(`/pull/`)
     expect(html).toContain(`href="${REPOSITORY_URL}/commits/main"`)
     expect(html).toContain(`data-e2e="changelog-history"`)
-    expect(html).toContain(`each linked to its pull request`)
-  })
-
-  it(`links a feed item to its pull request, and one without a number to its month`, () => {
-    expect(feedItemLink(entry(612), `${site}/changelog`, source))
-      .toBe(`${REPOSITORY_URL}/pull/612`)
-    expect(feedItemLink(entry(), `${site}/changelog`, source)).toBe(`${site}/changelog#2026-10`)
-  })
-
-  it(`sends the newsletter-off page's reader to the releases on GitHub`, () => {
-    expect(newsletterOffAction(source)).toEqual({
-      href: `${REPOSITORY_URL}/releases`,
-      github: true,
-      lead: `NewsletterOff.lead`,
-      label: `NewsletterOff.releases`,
-    })
   })
 })

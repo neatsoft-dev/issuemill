@@ -1,6 +1,7 @@
 /// <reference lib="deno.ns" />
 /**
- * Runs `tests/runtimes/smoke.sh` against fake tools to check the checkout copy and process logs.
+ * Runs `tests/runtimes/smoke.sh` against fake tools to check the checkout copy and process logs, and
+ * that a failed database drop fails the run without hiding an earlier failure.
  */
 
 import { expect } from "@std/expect"
@@ -33,7 +34,7 @@ fi
 printf 'tests/runtimes/smoke.sh\\0infra/configs\\0'`,
   tar: `[ -z "$IN_TAR" ] || exit 99
 export IN_TAR=1
-if [[ "$*" == *-cf* && "$*" != *--ignore-failed-read* ]]; then
+if [[ " $* " == *" -cf "* && "$*" != *--ignore-failed-read* ]]; then
   echo copying >&2
   case "$COPY_CASE" in
     churn)
@@ -70,11 +71,17 @@ exec "$REAL_TAR" "$@"`,
     cat "$file"
     echo changed >"$file" || exit 1
     echo "source: $(cat "$FAKE/$file")" ;;
-  *"stack-database.ts create"*) echo template_runtimes_fake ;;
+  *"stack-database.ts create"*) [ "$FAIL_CREATE" = true ] && exit 23; echo template_runtimes_fake ;;
+  *"stack-database.ts drop"*)
+    echo "$DB_NAME \${!#}" >>"$FAKE/drops"
+    echo "private drop output"
+    echo "private drop error" >&2
+    exit "$DROP_CODE" ;;
   "task vapid-key:create") echo '{}' >infra/configs/vapid.json ;;
   *"check.ts api"*) echo "check api"; [ "$FAIL_CHECK" != api ] && echo worker >"$FAKE/current" ;;
   *"check.ts website"*)
     echo "check website"
+    if [ -n "$SIGNAL" ]; then kill -s "$SIGNAL" "$PPID"; fi
     [ "$FAIL_CHECK" != website ] || exit 1
     if [ "$FAIL_CHECK" = bun-website ] && [ -e "$FAKE/pid-bun-website" ]; then exit 1; fi
     # The next runtime must write its own logs before curl answers.
@@ -125,13 +132,20 @@ interface Case {
   silent?: string
   /** The `check.ts` call that fails. */
   failCheck?: string
+  dropCode?: number
+  failCreate?: boolean
+  signal?: string
 }
 
 /** Runs the script with fake runtimes and returns its exit code and output lines. */
-async function smoke({ exits = ``, silent = ``, failCheck = ``, copy }: Case) {
+async function smoke(
+  { exits = ``, silent = ``, failCheck = ``, copy, dropCode = 0, failCreate = false, signal = `` }:
+    Case,
+) {
   const dir = await Deno.makeTempDir({
     dir: fromFileUrl(new URL(`.`, import.meta.url)),
-    prefix: `.scratch-`,
+    // `-cf` in the path: the fake tar must not take an extraction into it for an archive.
+    prefix: `.scratch-cf-`,
   })
   try {
     for (const path of [`bin`, `tmp`, `infra/configs`]) {
@@ -142,6 +156,7 @@ async function smoke({ exits = ``, silent = ``, failCheck = ``, copy }: Case) {
       await Deno.chmod(`${dir}/bin/${name}`, 0o755)
     }
     await Deno.copyFile(`${dir}/bin/node`, `${dir}/bin/bun`)
+    await Deno.writeTextFile(`${dir}/drops`, ``)
     const result = await new Deno.Command(`bash`, {
       args: [
         `-c`,
@@ -152,6 +167,7 @@ async function smoke({ exits = ``, silent = ``, failCheck = ``, copy }: Case) {
       ],
       cwd: dir,
       env: {
+        LC_ALL: `C`, // Keep unavailable host locales from adding Bash warnings.
         RUNTIMES_SMOKE_COPY: copy ? `` : `1`,
         COPY_CASE: copy ?? ``,
         SCRIPT,
@@ -164,6 +180,9 @@ async function smoke({ exits = ``, silent = ``, failCheck = ``, copy }: Case) {
         EXITS: exits,
         SILENT: silent,
         FAIL_CHECK: failCheck,
+        DROP_CODE: String(dropCode),
+        FAIL_CREATE: String(failCreate),
+        SIGNAL: signal,
       },
     }).output()
     const processes = await new Deno.Command(`bash`, {
@@ -182,6 +201,15 @@ async function smoke({ exits = ``, silent = ``, failCheck = ``, copy }: Case) {
       new TextDecoder().decode(processes.stderr),
       `tests/runtimes/smoke.sh left these processes running: stop them in "cleanup".`,
     ).toBe(``)
+    expect(await Array.fromAsync(Deno.readDir(`${dir}/tmp`))).toEqual([])
+    await expect(Deno.lstat(`${dir}/vapid.json`)).rejects.toThrow(Deno.errors.NotFound)
+    // A copy whose install or archive fails ends before the database is created.
+    expect(await Deno.readTextFile(`${dir}/drops`)).toBe(
+      failCreate || copy === `broken` || copy === `error`
+        ? ``
+        : `postgres template_runtimes_fake\n`,
+    )
+    expect(new TextDecoder().decode(result.stdout)).not.toContain(`private drop`)
     return {
       code: result.code,
       lines: new TextDecoder().decode(result.stdout).split(`\n`),
@@ -267,7 +295,7 @@ Deno.test(`runtime copy stops before install on a dependency read error`, async 
   const { code, lines } = await smoke({ copy: `error` })
   expect(code, lines.join(`\n`)).not.toBe(0)
   expect(lines.join(`\n`)).toContain(`node_modules/missing`)
-  expect(lines.filter((line) => line === `copying`)).toHaveLength(2)
+  expect(lines.filter((line) => line === `copying`), lines.join(`\n`)).toHaveLength(2)
   expect(lines).not.toContain(`installing`)
 })
 
@@ -315,8 +343,43 @@ Deno.test(`tests/runtimes/smoke.sh prints no log when every check passes`, async
   const output = lines.join(`\n`)
   expect(code, `tests/runtimes/smoke.sh must pass when every fake succeeds:\n${output}`).toBe(0)
   expect(lines).toContain(`website: home page, stylesheet and video`)
+  expect(lines).not.toContain(
+    `Failed to drop the runtime smoke database. Check for a leftover database.`,
+  )
   expect(
     lines.filter((line) => /^(api|worker|website) line \d+$|^Worker started$/.test(line)),
     `tests/runtimes/smoke.sh must print a process log only when that process fails.`,
   ).toEqual([])
+})
+
+const DROP_ERROR = `Failed to drop the runtime smoke database. Check for a leftover database.`
+
+for (const dropCode of [42, 124]) {
+  Deno.test(`a passing smoke run fails when database cleanup exits ${dropCode}`, async () => {
+    const { code, lines } = await smoke({ dropCode })
+    expect(code).not.toBe(0)
+    expect(lines).toContain(DROP_ERROR)
+  })
+}
+
+Deno.test(`a failed website check keeps its status and log when the drop fails`, async () => {
+  const { code, lines } = await smoke({ failCheck: `website`, dropCode: 42 })
+  expect(code).toBe(1)
+  expect(lines).toContain(`website line 1`)
+  expect(lines).toContain(`website line ${LINES}`)
+  expect(lines).toContain(DROP_ERROR)
+})
+
+for (const [signal, status] of [[`INT`, 130], [`TERM`, 143]] as const) {
+  Deno.test(`a failed drop preserves the ${signal} exit status`, async () => {
+    const { code, lines } = await smoke({ signal, dropCode: 42 })
+    expect(code).toBe(status)
+    expect(lines).toContain(DROP_ERROR)
+  })
+}
+
+Deno.test(`a failed database creation skips the drop`, async () => {
+  const { code, lines } = await smoke({ failCreate: true })
+  expect(code).toBe(23)
+  expect(lines).not.toContain(DROP_ERROR)
 })

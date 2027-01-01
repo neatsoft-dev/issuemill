@@ -20,7 +20,7 @@ import { main as retroCli, retroReads } from "../../libs/server/engine-lessons/r
 import { ensureRetroRole } from "../../libs/server/engine-lessons/retro-role.ts"
 import { INSTALL_DIR, start } from "../../libs/server/engine-runs/+lib.ts"
 import { expireRunFolders } from "../../libs/server/engine-runs/retention.ts"
-import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
+import { createHostSql, HOST_LOCK_POOL_MAX } from "../../libs/server/db/host-sql.ts"
 import { hostEngineDeps, listRunFolders, runsDir } from "./engine-run.ts"
 import { updatePaths } from "./engine-update.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"

@@ -26,18 +26,24 @@ When the dispatcher loop or its pass catches an error, the line it logs names th
 of a fixed set of categories (`failureCategory` in `libs/server/engine-queue/failure.ts`), never the
 error's own text, which can hold private input. A message this codebase wrote for the log
 (`DiagnosticError`), such as `the dispatcher is stopping: …`, is printed as it is. Lines that other
-modules log to the same journal are not covered. A failed `gh` call names its cause: `GitHub: rate
+modules log to the same journal are not covered. A failed GitHub call names its cause: `GitHub: rate
 limited`, `timed out`, `not signed in`, `not found or no access`, `access refused`, `server error`,
-`not reached`, or `call failed` when `gh` printed nothing known. To find the cause behind
+`not reached`, or `call failed` for nothing known. To find the cause behind
 `unexpected error` or `GitHub: call failed`, run the operation again by hand.
+
+With `GH_TOKEN` set ([where it comes from](homelab-engine-jobs.md#github-sign-in-after-a-reboot)),
+the dispatcher makes the merge pass's GitHub reads over HTTP in its own process
+(`libs/server/engine-queue/github-http.ts`), which takes half the time of a `gh` process per read.
+Writes and every other read stay on `gh`, as do all reads without the token. An unchanged REST
+answer is reused by its ETag, which costs no quota.
 
 When a GraphQL call reports a primary rate limit, the GitHub adapter checks
 `gh api rate_limit` once for concurrent failures. If GraphQL has no calls left and the reset
 falls within the next day, the error names the command and the UTC retry time. That adapter
-skips `gh issue`, `gh pr`, `gh search prs` and `gh api graphql` until then. REST calls continue.
-Handoffs wait without caching an answer if checks hit that limit or their deadline expires
-while the probe is running. Restarting the process
-or creating another adapter starts with no recorded reset.
+skips `gh issue`, `gh pr`, `gh search prs` and `gh api graphql` until then, over HTTP too.
+REST calls continue. Handoffs wait without caching an answer if checks hit that limit or their
+deadline expires while the probe is running. Restarting the process or creating
+another adapter starts with no recorded reset.
 
 The dispatcher logs each upcoming reset once. On the first poll at or after reset it requests
 a fresh pass, subject to the usual slot and rest limits. If a pass is running, one follow-up
@@ -48,19 +54,31 @@ When no tick has committed for an hour, the dispatcher sends one urgent push
 ([trouble pushes](queue-pushes.md#trouble-pushes)).
 
 A pass ends once its starts are done. What it leaves,
-[merge on green](queue-merge.md#merge-on-green), the
-release steps and the pushes, runs on the dispatcher's merge chain, so the next pass and its tick
-can start while the last pass's merges run (spy4x/issuemill#1075). One chain runs at a time. A
-chain that is due while another runs waits for it, and a newer pass's chain replaces a waiting
-pass's chain, which never runs (`dispatcher: a waiting merge chain is dropped for a newer pass's`),
-since the newer tick read fresher candidates. A replaced chain whose tick searched for gate-passed
-PRs releases that sweep time, so the next pass searches again. A chain that fails is one
-`dispatcher: merge chain failed: <category>` line, and the next one still runs.
-On a stop, no chain starts (`dispatcher:
-stopping, no merge chain starts`), a waiting one never runs, and the dispatcher exits once the chain
-in hand finishes. Merges that throw are one `dispatcher: merge step failed: <category>` line, and
-the release steps and the pushes still run. When the check before the release steps throws, those
-steps wait for the next pass and the pushes still run.
+[merge on green](queue-merge.md#merge-on-green) and the release steps, runs on one chain per
+repository, so a slow repository delays only itself (spy4x/issuemill#3435). At most 8 repository
+jobs run at once across all repositories (`MERGE_LANES` in
+`libs/server/engine-queue/merge-green.ts`).
+Each repository has at most one running job and one waiting pass job. A newer pass's job for a
+repository replaces its waiting pass job, which never runs
+(`dispatcher: a waiting merge chain for <repo> is dropped for a newer pass's`), since the newer
+tick read fresher candidates. A replaced swept job releases its sweep time for that repository
+only, so the next pass searches it again. Each repository's release steps run after its merges on
+the same chain, scoped to that repository, so a release merge and an ordinary merge of the same
+repository never overlap. A repository with pending releases or eligible batches gets a job even
+when no pull request is ready, and runs only its release steps unless it has merge candidates, is
+covered by a clean partial search, or has remembered pull requests on a full sweep.
+Recovery and the pushes run on a small single-flight chain of their own right after the starts,
+not gated by the 8 repository slots and not waiting for any merge. `busySince` reports the start
+of the oldest running job across all chains, so one job running past 2 hours still stops watchdog
+pings while other repositories keep merging. A job that fails is one
+`dispatcher: merge chain failed: <category>` line, and the next one still runs. Each repository
+job logs its start and finish with active count, limit, wait time, wait reason (`none`,
+`same-repo`, or `limit`), and duration.
+On a stop, no chain starts (`dispatcher: stopping, no merge chain starts`), waiting jobs are
+cleared (`dispatcher: stopping, the waiting merge chain never runs`), and the dispatcher exits once
+every running job finishes. Merges that throw are one `dispatcher: merge step failed: <category>`
+line, and the release steps still run. When the check before the release steps throws, those
+steps wait for the next pass.
 
 The dispatcher also merges as soon as main passes. Every 15 seconds, unless the engine is paused, it
 reads the last ten Woodpecker pushes to `main` of each live project that has merge on green on and
@@ -77,39 +95,92 @@ no release steps and no pushes, and starts no lead run (`dispatcher: main's chec
 merge step for it`). A step in which GitHub failed is tried again on the next polls, 3 tries in all,
 then the next pass takes over. One in which GitHub refused a merge is not, so a PR's refusal counts
 once. After a restart the dispatcher has seen nothing, so a pipeline that passed earlier starts one
-step too, and a check that finished meanwhile is not lost. A step runs on the same merge chain, so
-two merge parts never run at once: it waits for the chain in hand and runs before a waiting pass's
-chain, and neither replaces the other. A read that fails or finds no pipeline is tried again at the
-next poll. Two limits remain: a step can wait for the chain in hand, about a minute, longer with
-release steps, and a PR that turns green after main passed waits for the next pass.
+step too, and a check that finished meanwhile is not lost. A step runs on that repository's merge
+chain, so two merge parts for the same repository never run at once: it waits for the job in hand
+and runs before a waiting pass job for that repository, and neither replaces the other. A read that
+fails or finds no pipeline is tried again at the next poll. Two limits remain: a step can wait for
+its repository's job in hand (or for one of the 8 global slots), and a PR that turns green after
+main passed waits for the next pass.
 
 ### Quota history
 
 Seven days of weekly readings are kept in `engine_quota_history`, one timeline per provider,
-subscription and model pool. Every accepted reading with a weekly window adds to it in the same
-transaction as `engine_usage`: from a run's stream, an agent's files on the host, the Claude ping
-and the Codex plan read, each recorded as its `source`. The only pool read today is `all`, the
-window that covers every model.
+subscription and model pool. The `all` pool covers every model. Its sources are a run's stream,
+an agent's files on the host, the Claude ping and the Codex plan read. These readings are saved
+with `engine_usage` in one transaction. Antigravity plan reads write only the two pool timelines.
+
+For live projects the dispatcher checks Codex's `all` pool with the free
+`account/rateLimits/read` request to `codex app-server`. It starts no turn and has no paid
+fallback. A weekly reading less than six minutes old and before reset skips the request.
+A session reading alone does not count. Future dates count as stale. An owner pause, a sign-in
+hold or a failure hold skips the account. A timeout (15 seconds), failure, missing week or week
+without a future reset adds nothing and follows the Claude retry schedule below. The dispatcher
+dates the reading at request start. A valid week alone keeps an unexpired session.
+
+Overlapping Codex polls share one pass. A due hold check and a due weekly read for the same
+Codex subscription share one reply or failure. Only an explicit quota mapping joins different
+account names. Separate reads run in sequence to avoid racing token refreshes. A refill must
+pass the [hold checks](#a-refusal-at-the-usage-limit) before it can clear a hold. An ordinary
+weekly reading never clears one.
+
+The Antigravity reader uses only `agy usage --json` and accepts a successful response with zero
+turns. It reports the percentage used in `gemini-weekly` and `3p-weekly` separately to the nearest
+hundredth of a percentage point, ignoring five-hour windows. History keeps that precision. A null
+reset leaves the reset unknown. An invalid, expired or duplicate weekly bucket leaves that pool
+unknown. After 15 seconds the reader requests cancellation and discards late results.
+
+The dispatcher reads once per verified Antigravity login used by live projects. Outside the retry
+wait, it skips a read when both `gemini` and `3p` have observations less than six minutes old and
+neither has reached a known reset. It dates both at request start. If a pool is missing or its
+timeline rejects the reading, the dispatcher saves any accepted pool and follows the same retry
+schedule as a failed Claude ping, even while a pool is stale. A failed or empty reply adds nothing.
+The host rechecks the sign-in and subscription settings before launch. If the chosen account
+disappears or changes login during the read, the dispatcher discards the reply.
 
 - **Aliases.** `engine_accounts.quota_primary` names the login whose quota an account shares; only
   verified Antigravity aliases have one. They write and read one timeline and keep their own
   `engine_usage` rows. A removed or remapped alias reads under its own identity at once; the old
-  timeline stays until it expires. An account that is not offered records nothing.
+  timeline stays until it expires. An account that is not offered saves usage without history.
 - **Rows and gaps.** A row is one stretch of equal readings: `first_at` when first seen, `last_at`
   its freshness. Equal readings more than 15 minutes apart start a new row, so the gap stays
-  visible. A confirmed refill that lowers the percent is a new row marked `refill`. A late reading
-  of an older window, or a lower percent without a refill, adds nothing.
+  visible. Each accepted refill starts a row marked `refill`, even at the same percent and reset.
+  Later equal readings extend that row without moving the confirmation time. Older rows that
+  combined a refill with earlier readings cannot recover the exact confirmation time.
+- **Ordering.** History ignores observations older than `last_at`, earlier resets and unconfirmed
+  drops within a known window. A refill must be newer than the latest observation. A marked row
+  ignores replays at the same instant and readings that omit its known reset. Distinct ordinary
+  readings in the same millisecond keep their write order. When history rejects a reading, the
+  account keeps its previous usage and any hold stays in place.
 - **Scope.** A read returns only offered accounts of the caller's groups, under their own names,
   never the subscription's. Accounts of no group, or of a deleted one, need an administrator's
   scope. No screen or API reads it yet.
 - **Retention.** A sample is kept for seven days after `last_at`; reads leave older ones out and the
   nightly cleanup deletes them. A row holds no credential, prompt, run, project or group.
 
+#### Weekly promotions
+
+The server can pass a fourth argument to `readQuotaHistory`, an array of `QuotaPromotion` records.
+It defaults to empty. Supply only a provider confirmation (`evidence: "provider"`) or a promotion
+explicitly recorded by the operator (`"explicit"`). A possible reset or a change in usage is
+insufficient. Each record names the provider, verified primary login (`subscription`) and exact
+pool, with `start` and `end` dates, a finite allowance `multiplier` above one and a
+`providerAdjusted` flag. Set it to true if the percentage already includes the benefit.
+
+The timeline's `promotion` gives the extra allowance only while active, from the inclusive start
+to the exclusive end, clipped to the current week and its latest confirmed refill. Identical terms
+count once. Conflicting active terms, an already adjusted reading or an unknown, expired or
+implausible reset yield `null` (ordinary allowance). Percentages stay as reported. A multiplier
+applies only within the returned interval, never to cumulative usage for the whole week.
+
 ### The start lock
 
-Tick and merge starts share one lock from the fresh check of the pause, ceiling, project limits and
-running runs through the launch, and the conditional queue claim lets only one starter take the
-item. A launch holds the lock for at most 5 minutes (`LAUNCH_DEADLINE_MS`): past it, one line
+Tick, recovery and merge starts share one lock. Before claiming a queue item and again under the
+run insertion lock, the dispatcher checks the pause, project stops, account and group holds, lead
+limits and running runs. An eligible reserve can take a held account's place. If a check fails or
+cannot be read, no worker starts. A claimed item returns to the queue with its attempt count intact.
+The conditional queue claim lets only one starter take the item.
+
+A launch holds the shared lock for at most 5 minutes (`LAUNCH_DEADLINE_MS`): past it, one line
 `starter: the launch of <issue> ran past 5 minutes, so the next start goes on` is logged and the
 next start goes on; the slow launch is not cancelled. A lead that ends while a pass runs gets one
 follow-up pass.
@@ -143,6 +214,19 @@ another account's read, and is one `dispatcher: usage not refreshed: <account>: 
 - `no sign-in: <cause>`: the account has no command and no sign-in file the run could use.
 - `<category>`: a start or a database write threw ([the categories](#when-a-pass-runs)).
 
+An Antigravity login's reason is one of these:
+
+- `agy could not start`: such as `agy` missing or not in the task's `--allow-run` list.
+- `agy timed out after 15 s`: the read was cancelled.
+- `agy failed with exit code <n>`: it started and failed.
+- `agy printed an unexpected reply`: over 64 KiB, not JSON, or not a successful zero-turn usage
+  reply.
+- `agy printed no weekly usage`: the reply is valid and neither weekly pool can be read.
+- `partial weekly usage`, `rejected weekly usage`: one pool was saved, but the other was missing or
+  a timeline refused a reading.
+- `no sign-in: <cause>`: the host no longer has that login.
+- `<category>`: a start or a database write threw.
+
 Then it records whether pushes are on and sends the test pushes the API recorded
 ([push state and test pushes](engine-pushes.md#push-state-and-test-pushes)); a failure there is a
 `dispatcher:` line too and never skips the poll.
@@ -165,12 +249,13 @@ add shows only on the next real pass.
 
 ### Accounts
 
-Each live project's account is held on its own, and the other accounts' projects go on. No
-sign-in on the host holds any account's projects (`its account is held: No sign-in for account
-…`). So does the owner's pause of the account
-([engine-pause.md](engine-pause.md#pause-one-account)),
-and a limit refusal whose hold has not ended ([below](#a-refusal-at-the-usage-limit)). When several
-apply, the item records the first in that order.
+A live project waits only while no account of its group can take a run ([group
+pools](engine-providers.md#group-pools)); other groups' projects go on. An account cannot take one
+without a sign-in on the host, while the owner pauses it
+([engine-pause.md](engine-pause.md#pause-one-account)), or while a limit refusal's hold has not
+ended ([below](#a-refusal-at-the-usage-limit)). When several apply to one account, the first in
+that order counts. The item records every account's reason
+(`its account is held: No sign-in for account …; …`), or `Group <name> has no account`.
 Usage percentages hold nothing, whatever they read or however old the reading is: each group's
 daily limit decides what runs, and a refusal holds the account its provider refused.
 
@@ -204,9 +289,10 @@ reset the hold waits for (spy4x/ringmaster#2461). On its poll, after the usage p
 dispatcher reads the plan limits of one held Codex account through the `account/rateLimits/read`
 request of `codex app-server`, which starts no thread and no turn and so costs no allowance. It
 reads only a usage-limit hold that ends more than an hour after it was set, of an account the owner
-has not paused: never a failure or a sign-in hold. Each account is read at most once in 10 minutes,
-and one account a poll. The hold is lifted only when the answer says ordinary use is allowed (a
-missing answer keeps the hold), its main limit has a weekly window that resets more than 2 minutes
+has not paused: never a failure or a sign-in hold. It checks one hold per poll and waits at
+least 10 minutes between hold checks for one account. The hold is lifted only when the answer
+says ordinary use is allowed (a missing answer keeps the hold), its main limit has a weekly
+window that resets more than 2 minutes
 after the hold's end, and nothing in it says otherwise: no window full, without a future reset or
 ending with the hold, and no limit or spend control reached (`holdRefilled` in
 `libs/domain/engine/limit-hold.ts`). A hold that waits for the five-hour window also ends when the

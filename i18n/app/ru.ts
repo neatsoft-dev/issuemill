@@ -723,6 +723,8 @@ export default {
   "GroupPicker.sheetHeading": "Группа",
   "GroupTransfer.explanation":
     "Участник станет владельцем, а вы — администратором. Только владелец может удалить группу, управлять её тарифом или снова передать её. Чтобы удалить свой аккаунт, сначала передайте все группы, которыми пользуетесь вместе с другими.",
+  "GroupTransfer.subscription":
+    "Ваша подписка закончится в конце текущего расчётного периода, а новый владелец выберет тариф.",
   "GroupTransfer.newOwner": "Новый владелец",
   "GroupTransfer.typeName": "Чтобы подтвердить, введите «{name}»",
   "GroupTransfer.password": "Ваш пароль",
@@ -1205,7 +1207,7 @@ export default {
   "PlanRefusalNotice.rolesText":
     "На тарифе этой группы можно понизить роль участника или исключить его, но не повысить.",
   "PlanRefusalNotice.openBilling": "Открыть вкладку «Оплата»",
-  "PlanRefusalNotice.askOwner": "Попросите владельца группы перейти на платный тариф.",
+  "PlanRefusalNotice.askOwner": "Попросите владельца группы сменить тариф.",
   "PlanRefusalNotice.noNotesTitle": "Заметки не входят в тариф группы {group}",
   "PlanRefusalNotice.noNotesTitleUnnamed": "Заметки не входят в тариф этой группы",
   "PlanRefusalNotice.noNotesText": "Чтобы добавлять заметки, выберите тариф.",
@@ -1441,6 +1443,8 @@ export default {
   "NoGroup.title": "Такой группы нет.",
   "NoGroup.back": "К группам",
   "NoteAttachments.title": "Файлы",
+  "NoteAttachments.retry": "Повторить",
+  "NoteAttachments.loading": "Загрузка…",
   "NoteAttachments.count": "{count} из {max}",
   "NoteAttachments.attach": "Прикрепить файлы",
   "NoteAttachments.empty": "Перетащите сюда изображения или PDF либо выберите файлы.",
@@ -2003,6 +2007,8 @@ export default {
     "Issuemill потеряет доступ к «{workspace}» и забудет выбранный канал. Подключить Slack снова можно в любой момент.",
   "ProfileSlack.disconnect": "Отключить",
   "ProfileSlack.disconnecting": "Отключаем…",
+  "ProfileSlack.changed":
+    "Подключение к Slack изменилось. Проверьте рабочее пространство перед повторным отключением.",
   "ProfileSlack.disconnectFailed":
     "Не удалось отключить Slack. Проверьте подключение к интернету и попробуйте ещё раз.",
   "ProfileTelegram.title": "Telegram",
@@ -2826,7 +2832,8 @@ export default {
   "Benchmark.stepSave": "Сохранить на устройство",
   "Benchmark.stepStartOffline": "Открыть офлайн из сохранённой копии",
   "Benchmark.stepFirstNotes": "Показать первые заметки",
-  "Benchmark.stepScroll": "Прокрутить список",
+  "Benchmark.stepSteadyScroll": "Прокрутка со скоростью 3 000 пикс/с",
+  "Benchmark.stepScroll": "Прокрутка всего списка за 2 с",
   "Benchmark.stepSearch": "Поиск на устройстве",
   "Benchmark.stepFilter": "Фильтр списка",
   "Benchmark.stepMemory": "Память страницы",
@@ -2835,6 +2842,7 @@ export default {
   "Benchmark.budgetDownload": "Бюджет: меньше 10 с на 4G",
   "Benchmark.budgetSecond": "Бюджет: меньше 1 с",
   "Benchmark.budgetScroll": "Бюджет: меньше 5% пропущенных кадров",
+  "Benchmark.stressTest": "Стресс-тест · Целевой показатель не задан",
   "Benchmark.budgetFast": "Бюджет: меньше 100 мс",
   "Benchmark.noBudget": "Без бюджета",
   "Benchmark.within": "В бюджете",
@@ -3044,6 +3052,12 @@ export default {
   },
   "Chat.openRun": "Открыть запуск",
   "Chat.history": "История",
+  "Chat.historyLimit": {
+    "one": "Показан только {count} последний чат.",
+    "few": "Показаны только {count} последних чата.",
+    "many": "Показаны только {count} последних чатов.",
+    "other": "Показано только {count} последнего чата.",
+  },
   "Chat.close": "Закрыть",
   "Chat.context": "Что может читать ответ",
   "Chat.contextNone": "Ничего",
@@ -3534,8 +3548,6 @@ export default {
   "QueueSource.tooling": "Приоритетное исправление инструментов агентов.",
   "QueueSource.milestone": "Входит в веху {milestone}.",
   "QueueSource.backlog": "Из бэклога.",
-  "QueueSource.backlogLow": "Из бэклога, низкий приоритет.",
-  "QueueSource.backlogSomeday": "Из бэклога, когда-нибудь.",
   "QueueSource.unblock": "Идёт первой: её ждёт {issue}.",
   "QueueCount.blocked": {
     "one": "Заблокировано: {count}",

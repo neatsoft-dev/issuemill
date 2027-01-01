@@ -276,8 +276,8 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     `decision and prs.`,
   queue: `The work queue: counts by status, and the blocked, waiting, claimed and queued ` +
     `items, blocked first, then by rank, each with its source (why the planner queued it: ` +
-    `p1, p1-tooling, tooling, milestone:<title>, backlog, backlog:p4-low, backlog:p5-someday, ` +
-    `unblock:<issue> or unfinished). Optional project and limit 1 to 200 (default ${QUEUE_DEFAULT}). ` +
+    `p1, p1-tooling, tooling, milestone:<title>, backlog, unblock:<issue> or unfinished). ` +
+    `Optional project and limit 1 to 200 (default ${QUEUE_DEFAULT}). ` +
     `The total counts all matching open items before the limit.`,
   needs_me: `What waits on the owner, oldest first: open asks, and blocked queue items no ` +
     `open ask of their run covers, without the ones answered on Now. Also what holds new ` +

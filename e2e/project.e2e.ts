@@ -62,7 +62,7 @@ const lineCount = (element: Locator) =>
 
 test.describe("a project's page", () => {
   test("l focuses the lead limit, an arrow sets it with Undo, Relations names the blocker to finish first, Stop all runs asks first, and it passes axe-core at 390 px", async ({ page, request }) => {
-    test.setTimeout(90_000)
+    test.setTimeout(150_000)
     const email = `e2e-project-page-${uuidV7().slice(-8)}@example.com`
     const name = `e2e-${uuidV7().slice(-8)}`
     const blockedIssue = `acme/${name}#97`

@@ -495,8 +495,6 @@ describe(`queueSource`, () => {
       [`tooling`, `QueueSource.tooling`],
       [`milestone:Beta 2`, `QueueSource.milestone`, { milestone: isolate(`Beta 2`) }],
       [`backlog`, `QueueSource.backlog`],
-      [`backlog:p4-low`, `QueueSource.backlogLow`],
-      [`backlog:p5-someday`, `QueueSource.backlogSomeday`],
       [`unblock:acme/shop#99`, `QueueSource.unblock`, { issue: isolate(`acme/shop#99`) }],
     ]
     for (const [source, key, params] of cases) {
@@ -506,7 +504,16 @@ describe(`queueSource`, () => {
 
   it(`gives no line for an empty, unknown or half-written source`, () => {
     for (
-      const source of [``, `github`, `backlog:p3-medium`, `milestone:`, `milestone: `, `unblock:`]
+      const source of [
+        ``,
+        `github`,
+        `backlog:p3-medium`,
+        `backlog:p4-low`,
+        `backlog:p5-someday`,
+        `milestone:`,
+        `milestone: `,
+        `unblock:`,
+      ]
     ) {
       expect(queueSource(source, PSEUDO)).toBeNull()
     }

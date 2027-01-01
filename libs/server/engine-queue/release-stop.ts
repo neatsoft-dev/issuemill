@@ -2,10 +2,10 @@
  * How a recorded release stops (docs/queue-releases.md, "A stopped release"), ported from the old
  * engine's `fail` and `resolution` (`src/release.ts`) with bounded retries the old engine did not
  * have. Each step of a release (`release-bump.ts`, `release-tag.ts`, `release-publish.ts`) ends a
- * pass in one of three ways besides moving on: it waits, it stops in a way a retry can fix, or it
- * stops for good. A wait fails once it has lasted past its stage's limit, measured from `since`; a
- * retryable stop fails on its {@link MAX_ATTEMPTS}th time; a final stop fails at once. A `failed`
- * row holds its repository (`queuedToOpen`) until {@link resolveFailed} sees it abandoned, finished
+ * pass in one of three ways besides moving on (a batch's wait, `release-batch.ts`, has no limit):
+ * it waits, it stops in a way a retry can fix, or it stops for good. A wait fails once it has
+ * lasted past its stage's limit, measured from `since`; a retryable stop fails on its
+ * {@link MAX_ATTEMPTS}th time; a final stop fails at once. A `failed` row holds its repository (`queuedToOpen`) until {@link resolveFailed} sees it abandoned, finished
  * by hand or overtaken, and the tick hands its item to a lead (`landReleases` in `landed.ts`).
  * Before its tag is pushed, a release of a stopped project is held instead ({@link releaseHold}).
  *
@@ -253,7 +253,7 @@ export interface ResolvePorts {
   /** JSR's latest stable version of the package `name`, or `null` when it cannot be read. */
   jsrLatest(name: string): Promise<string | null>
   /** Deletes the release branch of `version`, only while it is at `head` (`release-bump.ts`). */
-  deleteBranch(repo: string, version: string, head: string): Promise<void>
+  deleteBranch(repo: string, version: string, head: string): Promise<unknown>
   /** `failed` → `resolved`; answers whether the row was still `failed`. */
   resolved(id: string): Promise<boolean>
 }
@@ -332,12 +332,14 @@ async function heldLines(
   live: ReadonlySet<string>,
   now: Date,
   reported: Set<string>,
+  target?: string,
 ): Promise<string[]> {
   const rows = await sql<HeldRow[]>`
     SELECT f.id, f.repo, f.version, f.pr, COALESCE(f.since, f.updated_at) AS "failedAt", q.issue,
       q.created_at AS "queuedAt"
     FROM queue_releases f JOIN queue_releases q ON q.repo = f.repo AND q.stage = 'queued'
-    WHERE f.stage = 'failed' ORDER BY f.created_at, f.id`
+    WHERE f.stage = 'failed' AND f.repo = COALESCE(${target ?? null}, f.repo)
+    ORDER BY f.created_at, f.id`
   const held = new Map<string, { row: HeldRow; count: number; since: number }>()
   for (const row of rows.filter((row) => live.has(projectOf(row.issue)))) {
     const since = Math.max(row.queuedAt.getTime(), row.failedAt.getTime())
@@ -368,7 +370,7 @@ async function heldLines(
  * Resolves every failed release that no longer holds its repository and reports those that have
  * held a queued one for long; answers lines.
  */
-export type ReleaseResolves = () => Promise<string[]>
+export type ReleaseResolves = (target?: string) => Promise<string[]>
 
 /**
  * This host's resolution of failed releases: each pass reads every `failed` row of a live project,
@@ -390,17 +392,18 @@ export function releaseResolver(
     )
   /** The failed rows this process already reported as holding others. */
   const reported = new Set<string>()
-  return async () => {
+  return async (target) => {
     const lines: string[] = []
     try {
       const live = await liveProjects(sql)
       const rows = await sql<FailedRelease[]>`
         SELECT id, repo, issue, recipe, version, pr, head FROM queue_releases
-         WHERE stage = 'failed' ORDER BY created_at, id`
+         WHERE stage = 'failed' AND repo = COALESCE(${target ?? null}, repo)
+         ORDER BY created_at, id`
       for (const row of rows.filter((row) => live.has(projectOf(row.issue)))) {
         lines.push(...await resolveFailed({ ...ports, resolved }, row))
       }
-      lines.push(...await heldLines(sql, live, now(), reported))
+      lines.push(...await heldLines(sql, live, now(), reported, target))
     } catch (error) {
       lines.push(`failed releases not read: ${reason(error)}`)
     }

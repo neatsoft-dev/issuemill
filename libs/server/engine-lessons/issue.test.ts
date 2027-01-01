@@ -101,16 +101,18 @@ const ALLOWED = [
   `effort-low`,
   `effort-medium`,
   `effort-high`,
+  `origin-review`,
 ]
 
-Deno.test(`create takes every label of the list, and none`, async () => {
+Deno.test(`create takes every label of the list, and none, always adding origin-review once`, async () => {
   for (const given of [[], ALLOWED]) {
     const { deps, posts } = world()
     const flags = given.flatMap((label) => [`--label`, label])
     const args = [`create`, `-R`, `acme/issuemill`, `--title`, `t`, ...flags]
     expect((await main(args, deps)).code).toBe(0)
+    const expected = [...new Set([...given, `origin-review`])]
     expect(posts[0].filter((arg) => arg.startsWith(`--label`)))
-      .toEqual(given.map((label) => `--label=${label}`))
+      .toEqual(expected.map((label) => `--label=${label}`))
   }
 })
 
@@ -194,6 +196,7 @@ Deno.test(`create posts the title and body it scanned together through gh and pr
     `--title=Tick waits`,
     `--label=bug`,
     `--label=p1-tooling`,
+    `--label=origin-review`,
     `--body=${created}`,
   ]])
 })
@@ -349,4 +352,59 @@ Deno.test(`a post gh refuses answers exit 1 with gh's reason`, async () => {
   const { deps } = world({ gh: () => ran(1, ``, `HTTP 404: Not Found`) })
   const outcome = await main([`comment`, `7`, `-R`, `acme/issuemill`], deps)
   expect(outcome).toEqual({ code: 1, body: { success: false, error: `HTTP 404: Not Found` } })
+})
+
+Deno.test(`create creates origin-review on a label error and drops it if still refused, keeping priority and type`, async () => {
+  const calls: string[][] = []
+  const { deps } = world({
+    gh: (argv) => {
+      calls.push(argv)
+      if (argv[1] === `label`) return ran(1, ``, `forbidden`)
+      if (argv.includes(`--label=origin-review`)) {
+        return ran(1, ``, `could not add label: 'origin-review' not found`)
+      }
+      return ran(0, `${URL}\n`)
+    },
+  })
+  const args = [
+    `create`,
+    `-R`,
+    `acme/issuemill`,
+    `--title`,
+    `t`,
+    `--label`,
+    `p1-tooling`,
+    `--label`,
+    `bug`,
+  ]
+  expect((await main(args, deps)).code).toBe(0)
+  expect(calls.map((c) => c.slice(1, 3).join(` `))).toEqual([
+    `issue create`,
+    `label create`,
+    `issue create`,
+    `issue create`,
+  ])
+  expect(calls[1]).toEqual([
+    `gh`,
+    `label`,
+    `create`,
+    `origin-review`,
+    `-R`,
+    `acme/issuemill`,
+    `--color`,
+    `BFD4F2`,
+    `--description`,
+    `Filed by a daily or weekly review`,
+  ])
+  expect(calls[3].filter((arg) => arg.startsWith(`--label`))).toEqual([
+    `--label=p1-tooling`,
+    `--label=bug`,
+  ])
+})
+
+Deno.test(`create fails without retrying on a non-label error`, async () => {
+  const { deps, posts } = world({ gh: () => ran(1, ``, `HTTP 500`) })
+  const args = [`create`, `-R`, `acme/issuemill`, `--title`, `t`, `--label`, `p1-tooling`]
+  expect(await main(args, deps)).toEqual({ code: 1, body: { success: false, error: `HTTP 500` } })
+  expect(posts).toHaveLength(1)
 })

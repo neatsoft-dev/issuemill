@@ -40,7 +40,8 @@ before left behind, and it never counts once 18 is there. A server still on 16 h
 `.volumes/postgres`, and moves straight to 19.
 
 **What you see when you deploy without upgrading:** `deno task deploy` skips the migrations, puts
-the new files live and then fails at "Starting the app" with that message. The containers that were running keep running: the
+the new files live and then fails at "Starting the app" with that message. The containers that were
+running keep running: the
 old Postgres, the old API and the old worker still serve the app. Nothing is lost and nothing is
 empty; the deploy is simply not finished until the upgrade has run.
 
@@ -106,6 +107,14 @@ five `DB_SHARED_BUFFERS`-style variables listed under it in `infra/envs/.env.exa
    deno task db:upgrade
    ```
 
+   Use the actual app directory as `PATH_ON_SERVER`. A symlink to it gives the deploy and upgrade
+   different locks. The task takes both server locks before reading the app configuration.
+   If either is busy, the upgrade exits without touching the database. Wait for the deployment
+   or upgrade to finish, check that the intended version is still in place, then repeat step 2.
+   If locking still fails, check `flock` and write access to the app's parent directory.
+   Leave the lock files in place. A deployment waits up to 30 minutes for the upgrade, including
+   any automatic recovery. If it times out, check the upgrade result before retrying the deploy.
+
 3. Check it: the database answers as 19, every container is up, and you can sign in.
 
    ```bash
@@ -167,7 +176,8 @@ The hold records the units it stopped or froze in `.db-upgrade/held-writers.json
 written atomically) as it goes, and removes the file once they are released. If the engine update
 is killed while `db:upgrade` runs, its `ExecStopPost=` runs `deno task db:upgrade --release`, which
 acquires `.db-upgrade/lock` (skipping if another upgrade is active), validates the unit names,
-thaws and starts everything recorded, and removes the file.
+thaws and starts everything recorded, and removes the file. `--release` takes neither server lock,
+so a deploy in progress never leaves those units held.
 
 The script never renames, writes or deletes an older data directory.
 

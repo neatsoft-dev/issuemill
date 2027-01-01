@@ -9,6 +9,7 @@ infra/***
 # The next line only lets rsync step into docs/; without it no guide is sent at all.
 # tests/deploy-list.test.ts fails when a file the build context lets in is missing here.
 docs/
+docs/install.md
 docs/deploy.md
 docs/certificates.md
 docs/operator-access.md
@@ -28,6 +29,7 @@ media/demo/
 media/demo/demo.webm
 media/demo/demo.mp4
 media/demo/poster.webp
+media/demo/poster-640.webp
 media/how-it-works/
 media/how-it-works/how-it-works.webm
 media/how-it-works/how-it-works.mp4

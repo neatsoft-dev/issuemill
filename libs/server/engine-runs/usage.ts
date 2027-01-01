@@ -22,6 +22,7 @@ export interface UsageReading {
 
 /**
  * Stores `reading`, taken at `at`, as `account`'s row, also over a row dated ahead of the clock.
+ * A poll can replace a future date only if it saw that date before making the request.
  * A window the reading leaves out keeps the stored one while that has not reset by `at`, and reads
  * 0 after; a window without a reset time keeps the stored reset time while it lies after `at`.
  * A confirmed refill can lower weekly usage at the same reset and clears an omitted session
@@ -36,8 +37,8 @@ export interface UsageReading {
  * reading announces the change (`announceEngineChange`), at the commit when `sql` is a transaction;
  * a rejected one announces nothing. Returns whether the row was written.
  *
- * A written row whose reading has a weekly window is added to the quota history as read from
- * `source` (`recordQuota`), in one transaction with the row: the caller's, or one of its own.
+ * An offered account's weekly reading must also pass the shared quota history's ordering
+ * checks. A rejection rolls back the whole reading, leaving the caller's transaction usable.
  */
 export async function saveUsage(
   sql: postgres.Sql | postgres.TransactionSql,
@@ -46,9 +47,10 @@ export async function saveUsage(
   at: Date,
   source: QuotaSource,
   refillStartedAt?: Date,
+  previous?: Date | null,
 ): Promise<boolean> {
   const write = (tx: postgres.TransactionSql) =>
-    writeUsage(tx, account, reading, at, source, refillStartedAt)
+    writeUsage(tx, account, reading, at, source, refillStartedAt, previous)
   return await (`savepoint` in sql ? sql.savepoint(write) : sql.begin(write)) as boolean
 }
 
@@ -60,8 +62,14 @@ async function writeUsage(
   at: Date,
   source: QuotaSource,
   refillStartedAt?: Date,
+  previous?: Date | null,
 ): Promise<boolean> {
   const { session, weekly } = reading
+  const fresh = refillStartedAt
+    ? sql`u.read_at < ${refillStartedAt}`
+    : source === QuotaSource.Ping || source === QuotaSource.PlanRead
+    ? sql`(u.read_at <= excluded.read_at OR u.read_at = ${previous ?? null})`
+    : sql`TRUE`
   const keepSession = refillStartedAt && !session
     ? sql`FALSE`
     : sql`u.session_resets_at > excluded.read_at`
@@ -86,7 +94,7 @@ async function writeUsage(
       weekly_read_at = COALESCE(excluded.weekly_read_at,
         CASE WHEN u.weekly_resets_at > excluded.read_at THEN u.weekly_read_at END),
       read_at = excluded.read_at
-    WHERE ${refillStartedAt ? sql`u.read_at < ${refillStartedAt}` : sql`TRUE`} AND NOT (
+    WHERE ${fresh} AND NOT (
       excluded.session_resets_at IS NOT NULL AND u.session_resets_at IS NOT NULL AND (
         u.session_resets_at > excluded.session_resets_at OR
         (u.session_resets_at = excluded.session_resets_at AND u.session > excluded.session))
@@ -96,7 +104,7 @@ async function writeUsage(
           AND u.weekly > excluded.weekly)))`
   // The history's lock comes after the usage row's, so aliases of one timeline cannot deadlock.
   if (saved.count === 1 && weekly) {
-    await recordQuota(sql, {
+    const accepted = await recordQuota(sql, {
       account,
       pool: QUOTA_POOL_ALL,
       percent: weekly.percent,
@@ -105,6 +113,10 @@ async function writeUsage(
       source,
       refill: refillStartedAt !== undefined,
     })
+    if (!accepted) {
+      await sql.rollback()
+      return false
+    }
   }
   await announceEngineChange(sql, saved.count)
   return saved.count === 1

@@ -28,6 +28,7 @@ import {
 import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
 import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
+import { waitUntilBlockedBy } from "./wait-until-blocked.ts"
 import { applyMigrations } from "./migrations.ts"
 import { accountInGroup, engineGroup, joinEngineGroup, otherGroup } from "./engine-groups.ts"
 
@@ -310,6 +311,56 @@ for (const limit of [null, 0, 2]) {
     })
   })
 }
+
+Deno.test(`an add queued behind an account move checks scope against the new group`, async () => {
+  await withSchema(async (sql, app) => {
+    const actor = { userId: await account(sql, UserRole.ADMIN), requestId: null }
+    const scope = { groups: new Set([await engineGroup(sql)]), unassigned: true }
+    const other = await otherGroup(sql)
+    await recordCheckouts(sql, [`shop`], NOW)
+    const before = await written(sql)
+    let add!: Promise<string>
+    await sql.begin(async (tx) => {
+      const [{ pid }] = await tx`SELECT pg_backend_pid() AS pid, pg_advisory_xact_lock(4900375)`
+      add = addProject(app, `shop`, `neatsoft`, actor, scope)
+      await waitUntilBlockedBy(sql, pid, add)
+      await tx`UPDATE account_groups SET group_id = ${other} WHERE account = 'neatsoft'`
+    })
+    expect(await add).toBe(`not_offered`)
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`an add on an account of a deleted group writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const actor = { userId: await account(sql, UserRole.ADMIN), requestId: null }
+    await recordCheckouts(sql, [`shop`], NOW)
+    await sql`UPDATE groups SET deleted_at = now() WHERE id = ${await engineGroup(sql)}`
+    const before = await written(sql)
+    const outside = { groups: new Set<string>(), unassigned: true }
+    expect(await addProject(app, `shop`, `neatsoft`, actor, outside)).toBe(`not_offered`)
+    expect(await addProject(app, `shop`, `neatsoft`, actor, null)).toBe(`no_group`)
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`an add holds its target group against soft deletion until it commits`, async () => {
+  await withSchema(async (sql, app) => {
+    const actor = { userId: await account(sql, UserRole.ADMIN), requestId: null }
+    const group = await engineGroup(sql)
+    await recordCheckouts(sql, [`shop`], NOW)
+    let add!: Promise<string>
+    const available = await sql.begin(async (tx) => {
+      const [{ pid }] = await tx`
+        SELECT pg_backend_pid() AS pid, pg_advisory_xact_lock(4900201, hashtext('shop'))`
+      add = addProject(app, `shop`, `neatsoft`, actor, null)
+      await waitUntilBlockedBy(sql, pid, add)
+      return await tx`SELECT id FROM groups WHERE id = ${group} FOR NO KEY UPDATE SKIP LOCKED`
+    })
+    expect(await add).toBe(`added`)
+    expect(available).toEqual([])
+  })
+})
 
 Deno.test(`two adds of one name at once add it once`, async () => {
   await withSchema(async (sql, app) => {

@@ -128,6 +128,7 @@ async function rig() {
     log: [] as string[],
     saved: {} as Record<string, string>,
     queued: true,
+    now: NOW,
     /** A command whose text contains this fails, as a broken `git` would. */
     failOn: null as string | null,
     jsr: answer(`{"latest":"1.4.2"}`) as (url: string) => Promise<Response>,
@@ -165,9 +166,10 @@ async function rig() {
         await save(`error`)(id, error) && await save(`attempts`)(id, attempts),
       fail: (id, _stage, error) => save(`failed`)(id, error),
       clock: (id) => save(`clock`)(id),
+      unclock: (id) => save(`unclock`)(id),
     },
     held: () => Promise.resolve(null),
-    now: () => NOW,
+    now: () => state.now,
   }
   return {
     gh,
@@ -632,6 +634,21 @@ Deno.test(`a push origin refuses stops the bump with no head saved`, async () =>
     expect(r.state.log.some((line) => line.startsWith(`save head`))).toBe(false)
     expect(await r.tip(`release/v1.4.3`)).toBeNull()
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a failing pre-push hook stops the release bump's push`, async () => {
+  const r = await rig()
+  try {
+    const hook = join(r.main, `.git`, `hooks`, `pre-push`)
+    await Deno.writeTextFile(hook, `#!/bin/sh\nexit 1\n`)
+    await Deno.chmod(hook, 0o755)
+    await r.open({ version: `1.4.3` })
+    expect(r.state.saved.error).toMatch(/^the queued step stopped: pushing the bump failed: /)
+    expect(r.state.log.some((line) => line.startsWith(`save head`))).toBe(false)
+    expect(await r.tip(`release/v1.4.3`)).toBeNull()
   } finally {
     await r.cleanup()
   }
@@ -1467,4 +1484,117 @@ Deno.test(`a malformed saved version fails at once even with a higher level wait
       `release of ${REPO} failed at queued: the saved version is no x.y.z`,
     ])
     expect(r.state.log.filter((line) => line.startsWith(`fetch`))).toEqual([])
+  }))
+
+/** The commit time of the tag `v1.4.2` that {@link batched} makes. */
+const TAGGED = new Date()
+/** A recipe that releases at most every three hours. */
+const BATCHED = { ...release().recipe, batch: { everyHours: 3, ignore: [`infra`] } }
+
+/** Tags main `v1.4.2`, then commits `subjects` and pushes; the pass runs `hours` after the tag. */
+async function batched(r: Awaited<ReturnType<typeof rig>>, hours: number, ...subjects: string[]) {
+  await tagReleased(r.main, manifestOf(`8.0.0`))
+  for (const subject of subjects) {
+    await git(r.main, `commit`, `-q`, `--allow-empty`, `-m`, `empty`)
+    await Deno.writeTextFile(join(r.main, `code.txt`), `${subject}\n`, { append: true })
+    await git(r.main, `add`, `.`)
+    await git(r.main, `commit`, `-q`, `-m`, subject)
+  }
+  await git(r.main, `push`, `-q`, `origin`, `main`)
+  r.state.now = new Date(TAGGED.getTime() + hours * 3_600_000)
+}
+
+/** An open release PR of the owner's, on the branch `theirs`. */
+const releasePull = (version: string) => ({
+  number: 8,
+  title: `[WIP] chore: release ${version}`,
+  author: { login: `acme` },
+  headRefName: `theirs`,
+  headRefOid: SHA,
+  isCrossRepository: false,
+})
+
+Deno.test(`a batched release waits for its time with no clock, version or bump`, () =>
+  onRig(async (r) => {
+    await batched(r, 1)
+    const [line] = await r.open({ recipe: BATCHED })
+    expect(line).toMatch(new RegExp(`^release of ${REPO} waits: its batch opens at `))
+    expect(r.state.saved).toEqual({})
+    expect(await r.tip(`release/v1.4.3`)).toBeNull()
+    await r.open({ recipe: BATCHED, since: before(PENDING_MS * 2) })
+    expect(Object.keys(r.state.saved)).toEqual([`unclock`])
+  }))
+
+Deno.test(`a batched release opens after its time at the level of the unreleased commits`, () =>
+  onRig(async (r) => {
+    await batched(r, 4, `feat(ui): a new thing`, `fix: a bug`)
+    expect(await r.open({ recipe: BATCHED })).toEqual([
+      `release of ${REPO} 1.5.0: opened ${REPO}#1`,
+    ])
+  }))
+
+Deno.test(`a batched release waits while another release is open or untagged on main`, () =>
+  onRig(async (r) => {
+    await batched(r, 4)
+    r.gh.titledPulls.set(REPO, [releasePull(`1.6.0`)])
+    expect(await r.open({ recipe: BATCHED })).toEqual([
+      `release of ${REPO} waits: #8 already releases another version`,
+    ])
+    r.gh.titledPulls.set(REPO, [])
+    await git(r.main, `commit`, `-q`, `--allow-empty`, `-m`, `x`)
+    await Deno.writeTextFile(join(r.main, `infra.txt`), `x`)
+    await git(r.main, `add`, `.`)
+    await git(r.main, `commit`, `-q`, `-m`, `chore: release 1.4.3 (#4)`)
+    await git(r.main, `push`, `-q`, `origin`, `main`)
+    expect(await r.open({ recipe: BATCHED })).toEqual([
+      `release of ${REPO} waits: main holds a release commit with no tag`,
+    ])
+    expect(r.state.saved).toEqual({})
+  }))
+
+Deno.test(`an open release PR of the computed version is followed inside the batch's wait`, () =>
+  onRig(async (r) => {
+    await batched(r, 1)
+    r.gh.titledPulls.set(REPO, [releasePull(`1.4.3`)])
+    expect(await r.open({ recipe: BATCHED })).toEqual([
+      `release of ${REPO} 1.4.3: follows ${REPO}#8`,
+    ])
+    expect(r.state.saved.version).toBe(`1.4.3`)
+  }))
+
+Deno.test(`a batch read that fails waits with no clock, version or failure`, () =>
+  onRig(async (r) => {
+    await batched(r, 4)
+    for (const failOn of [`ls-remote --tags`, `unreleased`, `--format=%H`]) {
+      r.state.failOn = failOn === `unreleased` ? `fetch --refmap=` : failOn
+      const [line] = await r.open({ recipe: BATCHED })
+      expect(line).toContain(`waits: could not read its unreleased commits: `)
+    }
+    r.state.failOn = null
+    r.gh.failing.add(REPO)
+    expect(await r.open({ recipe: BATCHED })).toEqual([
+      `release of ${REPO} waits: could not list its pull requests`,
+    ])
+    expect(r.state.saved).toEqual({})
+  }))
+
+Deno.test(`a batched release with a saved version waits for no time and counts the commits`, () =>
+  onRig(async (r) => {
+    await batched(r, 1, `feat: a new thing`)
+    r.state.jsr = answer(`{"latest":"1.4.2","versions":{"1.4.3":{}}}`)
+    await r.open({ recipe: BATCHED, version: `1.4.3` })
+    expect(r.state.saved.version).toBe(`1.5.0`)
+    expect(r.state.saved.opened).toBeDefined()
+  }))
+
+Deno.test(`a batched release with no tag goes on as today, and one without batch reads none`, () =>
+  onRig(async (r) => {
+    expect(await r.open({ recipe: BATCHED })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#1`,
+    ])
+    r.state.log.length = 0
+    await r.open({ version: null })
+    expect(r.state.log.some((line) => line.includes(`ls-remote --tags`) && line.includes(`%H`)))
+      .toBe(false)
+    expect(r.state.log.some((line) => line.includes(` log `) && line.includes(`%H`))).toBe(false)
   }))

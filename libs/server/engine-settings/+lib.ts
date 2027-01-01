@@ -37,6 +37,13 @@ export {
   type SetAccountPauseOutcome,
 } from "./account-pause.ts"
 export {
+  readAccountGroupPause,
+  readGroupPauses,
+  readProjectGroupPause,
+  setGroupPause,
+  type SetGroupPauseOutcome,
+} from "./group-pause.ts"
+export {
   readAccountProvider,
   readOfferedAccounts,
   saveOfferedAccounts,
@@ -63,6 +70,7 @@ export {
   readHeldGroups,
   readLimitsSum,
   readProjectBinding,
+  readProjectGroupHold,
   readProjectGroups,
   readRunAccount,
   readRunScope,
@@ -84,9 +92,11 @@ export {
   codeProject,
   engineTimeZone,
   install,
+  issuemillRepo,
   ownerRepo,
   publishTimeZone,
   readInstall,
+  readIssuemillRepo,
   readTimeZone,
   readWoodpeckerUrl,
   recordTimeZone,
@@ -97,9 +107,11 @@ export {
 } from "./install.ts"
 export { setLeadLimit, type SetLeadLimitOutcome } from "./lead-limit.ts"
 export { setProjectLive, type SetProjectLiveOutcome } from "./live.ts"
+export { setWorkstationCpu, type SetWorkstationCpuOutcome } from "./workstation-cpu.ts"
 export { readLoadLimits, setLoadLimits, type SetLoadLimitsOutcome } from "./load-limits.ts"
 export { setPause, type SetPauseOutcome } from "./pause.ts"
 export { readPriorities, setPriorities, type SetPrioritiesOutcome } from "./priorities.ts"
-export { readProjectPool } from "./project-pool.ts"
+export { readGroupPools } from "./project-pool.ts"
 export { setProjectReview, type SetProjectReviewOutcome } from "./review.ts"
 export { setProjectStop, type SetProjectStopOutcome } from "./stop.ts"
+export { runWorkstationCpu, workstationCpuDeps } from "./workstation-cpu-controller.ts"

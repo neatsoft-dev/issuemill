@@ -2,19 +2,19 @@
 
 Each project lists the checks its PRs need green, by name, in `queue_projects.required_checks`,
 and says in `merge_without_ci` whether a head with no checks may merge. Both are set from the
-settings CLI or `engine.project.checks` ([engine-projects.md](engine-projects.md#set-a-projects-checks)).
-Every check on the head must be green, listed or not, except those of a replaced Actions run
-(above). Each named check must also exist, so a check that never started does not slip through.
-When a project requires several Woodpecker workflows, their links must identify the same
-repository and pipeline. The `ringmaster` project lists
-`ci/woodpecker/pr/ci` and `ci/woodpecker/pr/ci-browser`, set by the migration that added the
-columns, on an installation that registers it; a later migration (`t_2026_12_15_230001`,
-spy4x/issuemill#873) drops that row where no registry names `ringmaster`, so a fresh database has
-no project row. A later migration (`t_2026_12_14_204056`, spy4x/issuemill#799) gives the owner's other
-live projects the checks their Woodpecker CI reports: `ci/woodpecker/pr/ci` and
-`ci/woodpecker/pr/ci-browser`, or `ci/woodpecker/pr/woodpecker` where the workflow file is
-`woodpecker.yml` or the repository has a one-file `.woodpecker.yml` config. It skips a row that
-already lists a check or allows merging without CI. Every other project starts with an empty list
+settings CLI or `engine.project.checks`
+([engine-projects.md](engine-projects.md#set-a-projects-checks)). Every check on the head must be
+green, listed or not, except those of a replaced Actions run (above). Each named check must also
+exist, so a check that never started does not slip through. When a project requires several
+Woodpecker workflows, their links must identify the same repository and pipeline.
+
+For Issuemill require `ci/woodpecker/pr/ci` alone. It includes the linked-library guard.
+A green `ci` supersedes WIP and ready jobs on the same head. The obsolete PR browser
+status cannot hold a merge, start a repair or conceal a missing `ci` webhook.
+The [hourly suite](woodpecker-ci-setup.md#how-a-merge-reaches-the-live-instance)
+gates deployment. Set this list explicitly on an existing installation. Older migrations
+could seed both `ci` and `ci-browser`. Other repositories keep their own required lists.
+Every other project starts with an empty list
 and merging without CI off.
 
 | Head's checks | Required list | Without CI | Result                                                          |
@@ -26,6 +26,9 @@ and merging without CI off.
 
 The second row's hold redelivers no webhook, starts no clock and no lead run: only the owner can
 fix it, by listing the checks or allowing merges without CI.
+
+Where merging without CI is on, the engine's own pushes to a pull request branch run the
+repository's pre-push hook, since no CI may follow them.
 
 A check's name is what GitHub shows on the PR's Checks tab and in `gh pr checks <n>`; list it
 exactly:
@@ -61,13 +64,13 @@ check and only unrelated checks have appeared, even a skipped or pending one. Re
 take precedence, and any Woodpecker check, including wip, rules out a lost webhook.
 
 From ten minutes after the owner's gate comment on that head until
-the trigger at 15 minutes (below), merge on green asks GitHub to redeliver it (`redeliverPull`, `github.ts`, ported from the old engine's
-`redeliver` in `src/merge-ready.ts`): among the webhooks of the PR's own repository that post to
-the installation's Woodpecker (`ENGINE_WOODPECKER_URL`), it takes the newest failed delivery of an `opened`, `synchronize` or
-`reopened` event whose payload names the PR at that head, reading at most 10 payloads, and
-redelivers that one. A hook's URL, which holds the Woodpecker token, never leaves `gh`: the hook
-list prints only ids and a payload read only the PR number and head, and no error text of these
-calls is kept.
+the trigger at 15 minutes (below), merge on green asks GitHub to redeliver it (`redeliverPull`,
+`github.ts`, ported from the old engine's `redeliver` in `src/merge-ready.ts`): among the webhooks
+of the PR's own repository that post to the installation's Woodpecker (`ENGINE_WOODPECKER_URL`), it
+takes the newest failed delivery of an `opened`, `synchronize` or `reopened` event whose payload
+names the PR at that head, reading at most 10 payloads, and redelivers that one. A hook's URL, which
+holds the Woodpecker token, never leaves `gh`: the hook list prints only ids and a payload read only
+the PR number and head, and no error text of these calls is kept.
 
 Each head is redelivered once: its `ci_red_heads` row (act 6) is written before the call, so no
 later sweep sends a second one, even when GitHub refused it. Only a pass that found no matching
@@ -95,11 +98,12 @@ then, not 2 hours later.
 
 A push to main can lose its webhook too, when Woodpecker is unreachable at that moment
 (spy4x/issuemill#2646). Then no pipeline tests that commit, and main has no result for it. The
-engine notices this when it reads main ([a red main of a live project](queue-main.md#a-red-main-of-a-live-project)):
-the newest commit of main is 15 minutes old by its commit date (`LOST_MAIN_AFTER_MS`,
-`lost-main.ts`) and has no `ci/woodpecker/push/` status, while an older commit read with it has one.
-It then asks Woodpecker for a push pipeline of that commit. A build that is only late or queued is
-there, so nothing is sent, and while Woodpecker does not answer, nothing is sent either.
+engine notices this when it reads main ([a red main of a live
+project](queue-main.md#a-red-main-of-a-live-project)): the newest commit of main is 15 minutes old
+by its commit date (`LOST_MAIN_AFTER_MS`, `lost-main.ts`) and has no `ci/woodpecker/push/` status,
+while an older commit read with it has one. It then asks Woodpecker for a push pipeline of that
+commit. A build that is only late or queued is there, so nothing is sent, and while Woodpecker does
+not answer, nothing is sent either.
 
 When Woodpecker has none, the engine asks GitHub to send the lost webhook again (`redeliverMain`,
 `github.ts`): the newest failed `push` delivery that names this commit on the default branch. The
@@ -136,6 +140,24 @@ gh api -X POST "repos/<owner>/<repo>/hooks/<hook>/deliveries/<delivery>/attempts
 The engine does not cover: a commit whose webhook Woodpecker accepted without starting a pipeline,
 since there is no failed delivery to resend; an older commit once main has a newer one, whose build
 tests both; and a repository that is paused or not live.
+
+#### A release tag with no build
+
+A tag's push can lose its webhook like a pull request's or main's, and then the release waits at
+`tag-build` for a pipeline that never starts ([the release's
+build](queue-releases.md#the-releases-build-and-publish)). The engine asks Woodpecker first. It
+acts only when Woodpecker lists the repository's tag pipelines and no row names this tag. A failed
+or odd answer, or a row of this tag that does not match the merge commit, sends nothing, since a
+second build could publish the release twice.
+
+10 minutes into `tag-build` (`RESEND_MS`, `release-publish.ts`) the engine asks GitHub to send the
+failed `push` delivery of `refs/tags/<tag>` at the merge commit again (`redeliverTag`, `github.ts`).
+Each try is saved in `queue_releases.resend_tried_at` before the call, and whatever its outcome the
+next one is at least 10 minutes later, until the release fails 3 hours into `tag-build`. A pass that
+cannot reach Woodpecker is no try. The payload read prints only the ref and the commit.
+
+Not covered: a tag whose webhook Woodpecker accepted without starting a pipeline, since there is no
+failed delivery to resend.
 
 #### A head with only its wip check
 
@@ -199,9 +221,9 @@ start gives the row back. The
 merge error in that reason is labelled untrusted text, JSON-quoted and cut, as a red head's test
 names are. A merge that fails for another reason than a refusal or an out-of-date branch may have
 happened with its answer lost, so the PR is read once: merged at that head, the pass goes on as
-after any merge. Only a refusal about the PR counts: `gh`'s "not mergeable", a required check or review,
-a rule violation, or a head or base that moved. Any other failed merge, such as no sign-in, a
-network error or a 5xx, is about `gh` or GitHub, which no lead run can fix: it holds the PR on one
+after any merge. Only a refusal about the PR counts: `gh`'s "not mergeable", a required check or
+review, a rule violation, or a head or base that moved. Any other failed merge, such as no sign-in,
+a network error or a 5xx, is about `gh` or GitHub, which no lead run can fix: it holds the PR on one
 line a sweep and counts nothing. The same fault fails the tick's own `gh` reads, which the trouble
 push already reports.
 

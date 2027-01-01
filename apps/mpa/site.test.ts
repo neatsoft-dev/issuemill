@@ -208,18 +208,28 @@ function jsonLdGraph(html: string): Record<string, unknown>[] {
 
 describe("the public website", () => {
   // A code font that arrives after the text moves the rows of a guide's table under the reader.
-  it("loads the code font early on the home page and docs, in every language", async () => {
+  it("loads the code font early on developers and docs, in every language, and not on the home page", async () => {
     const loadsCodeFont = async (path: string) =>
       /<link rel="preload" href="\/fonts\/geist-mono[^"]*"/.test((await page(path)).html)
 
-    for (const path of ["/", "/ar", "/docs", "/ar/docs", "/docs/settings", "/ar/docs/settings"]) {
+    for (
+      const path of [
+        "/developers",
+        "/ar/developers",
+        "/docs",
+        "/ar/docs",
+        "/docs/settings",
+        "/ar/docs/settings",
+      ]
+    ) {
       expect([path, await loadsCodeFont(path)]).toEqual([path, true])
     }
-    expect(await loadsCodeFont("/pricing")).toBe(false)
-    expect(await loadsCodeFont("/docs-extra")).toBe(false)
+    for (const path of ["/", "/ar", "/de", "/pricing", "/docs-extra"]) {
+      expect([path, await loadsCodeFont(path)]).toEqual([path, false])
+    }
   })
 
-  it("answers the home page with one headline, Write to me to the contact page, the quiet link for developers and its head tags, and no sign-in or source link", async () => {
+  it("answers the home page with one headline, Write to me to the contact page, the quiet link for developers and its head tags, and no sign-in link", async () => {
     const { status, html } = await page("/")
     const hero = html.slice(html.indexOf(`id="hero"`), html.indexOf(`id="how"`))
 
@@ -234,7 +244,6 @@ describe("the public website", () => {
     expect(html).not.toContain(`sign-in`)
     expect(html).not.toContain(`${spa}/sign-in`)
     expect(html).not.toMatch(/>\s*Sign in\s*</)
-    expect(html).not.toContain(REPOSITORY_URL)
     expect(html).toContain(`<title>${HOME_HEAD.title}</title>`)
     expect(html).toContain(`<link rel="canonical" href="${site}/"`)
     expect(metaContent(html, "description")).toBe(HOME_HEAD.description)
@@ -257,7 +266,7 @@ describe("the public website", () => {
     expect(open).toContain(`preload="none"`)
     expect(open).not.toContain(`autoplay`)
     expect(open).toContain(`controls`)
-    expect(open).toContain(`poster="${DEMO_VIDEO.poster}"`)
+    expect(open).toContain(`poster="${DEMO_VIDEO.posterSmall}"`)
     expect(open).toContain(`width="1280" height="800"`)
     expect(open).toContain(
       `aria-label="Issuemill at work, a video of ${DEMO_VIDEO.seconds} seconds with music and no speech"`,
@@ -423,7 +432,6 @@ describe("the public website", () => {
       const name of [
         `music.opus`,
         `captions.vtt`,
-        `poster-640.webp`,
         `MUSIC.md`,
       ]
     ) {
@@ -788,7 +796,7 @@ describe("the public website", () => {
     expect(body.slice(body.indexOf("</main>")).match(/<footer\b/g)).toHaveLength(1)
   })
 
-  it("draws a sticky header with how it works, pricing, developers and blog both in the row and in the phone menu, no sign-in, no source link while the source is closed, and the contact page as its button", async () => {
+  it("draws a sticky header with how it works, pricing, developers and blog both in the row and in the phone menu, no sign-in, a link to the source, and the contact page as its button", async () => {
     for (const app of [handler, withBlog]) {
       const { html } = await page("/", app)
       const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"))
@@ -798,7 +806,13 @@ describe("the public website", () => {
       expect(header).toMatch(/^<header class="[^"]*(?<!:)sticky top-0 z-20/)
       expect(header).toContain(`data-e2e="site-header-menu-button"`)
       expect(header).toContain(`aria-label="Menu"`)
-      expect(header).not.toContain(`data-e2e="site-github"`)
+      expect(hrefOf(header.match(/<a\b[^>]*data-e2e="site-github"[^>]*>/)?.[0])).toBe(
+        REPOSITORY_URL,
+      )
+      const phoneGithub = panel.match(/<a\b[^>]*data-e2e="site-phone-github"[^>]*>/)?.[0]
+      expect(hrefOf(phoneGithub)).toBe(REPOSITORY_URL)
+      expect(phoneGithub).toContain("min-h-11")
+      expect(panel).toContain("sm:hidden")
       expect(header).not.toContain(`data-e2e="site-sign-in"`)
       expect(header).not.toMatch(/href="[^"]*sign-in/)
       expect(hrefOf(contact)).toBe("/contact")
@@ -838,14 +852,14 @@ describe("the public website", () => {
     expect(linkNamed(header, "Developers")).not.toContain(`aria-current`)
   })
 
-  it("describes the home page as the site about one software entity, claiming no source code while the source is closed", async () => {
+  it("describes the home page as the site about one software entity, with its source code on GitHub", async () => {
     const { html } = await page("/")
     const graph = jsonLdGraph(html)
     const software = graph.find((entity) => entity["@id"] === `${site}/#software`)
 
     expect(software?.name).toBe("Issuemill")
-    expect(software?.["@type"]).toBe("SoftwareApplication")
-    expect(software?.codeRepository).toBeUndefined()
+    expect(software?.["@type"]).toEqual(["SoftwareApplication", "SoftwareSourceCode"])
+    expect(software?.codeRepository).toBe(REPOSITORY_URL)
     expect(graph.find((entity) => entity["@type"] === "WebSite")?.about).toEqual({
       "@id": `${site}/#software`,
     })
@@ -1027,10 +1041,11 @@ describe("the public website", () => {
     expect(hrefOf(linkNamed(footer, "Terms"))).toBe("/terms")
   })
 
-  it("keeps the footer free of links to the repository, which is private", async () => {
+  it("links the repository and the install guide in the footer", async () => {
     const footer = element((await page("/")).html, "footer")!
 
-    expect(footer).not.toContain(REPOSITORY_URL)
+    expect(footer).toContain(`href="${REPOSITORY_URL}"`)
+    expect(footer).toContain(`href="/docs/install"`)
   })
 
   it("moves the notes API reference that came with Seed to the docs, in the page's language, keeping the query", async () => {
@@ -1146,13 +1161,12 @@ describe("the public website", () => {
     }
   })
 
-  it("shows the changelog's empty state and feed, and promises no copy to run before the source opens", async () => {
+  it("shows the changelog's empty state and feed, and links the source", async () => {
     const { status, html } = await page("/changelog")
 
     expect(status).toBe(200)
     expect(html).toContain(`data-e2e="changelog-empty"`)
-    expect(html).toContain(`Its source will open under AGPL-3.0`)
-    expect(html).not.toContain(`href="/docs/deploy"`)
+    expect(element(html, "main")).toContain(`Its source is on <a href="${REPOSITORY_URL}"`)
     expect(html).toMatch(
       /<link rel="alternate" type="application\/rss\+xml"[^>]*href="https:\/\/www\.example\.com\/changelog\.xml"/,
     )
@@ -1179,7 +1193,7 @@ describe("the public website", () => {
     }
   })
 
-  it("lists every public page in llms.txt, no source link while the source is closed, and the newsletter only while it is on", async () => {
+  it("lists every public page in llms.txt, the source, and the newsletter only while it is on", async () => {
     const text = await (await withNewsletter(new Request(`${site}/llms.txt`), info)).text()
     const off = await (await handler(new Request(`${site}/llms.txt`), info)).text()
 
@@ -1187,7 +1201,7 @@ describe("the public website", () => {
     for (const { path, title, description } of SITE_PAGES) {
       expect(text, path).toContain(`- [${title}](${site}${path}): ${description}\n`)
     }
-    expect(text).not.toContain(REPOSITORY_URL)
+    expect(text).toContain(REPOSITORY_URL)
     expect(text).not.toMatch(/\bSeed\b|MIT/)
     expect(off).not.toContain(`${site}/subscribe)`)
     expect(off).toContain(`${site}/terms)`)

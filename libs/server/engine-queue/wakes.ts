@@ -17,7 +17,8 @@ import { readBoundedJson } from "@spy4x/net/bounded-body"
 import { pooledMap } from "@std/async"
 import { type } from "arktype"
 import { stringList } from "@server/engine-overview/json.ts"
-import { escape, install } from "@server/engine-settings/install.ts"
+import { isRepo } from "../../domain/engine/machine-names.ts"
+import { escape, install, issuemillRepo } from "@server/engine-settings/install.ts"
 import { handoffWith } from "./answered.ts"
 import { newItem, READ_POOL, type Rows } from "./build.ts"
 import type { GitHub } from "./github.ts"
@@ -432,10 +433,15 @@ const TagBuild = type({
   "status?": Status,
 })
 
+const ListedTag = type({ ref: `string` })
+
 /**
  * Find the release's build among the newest 50 tags, or reuse its saved address. Verify the
  * repository and pipeline detail every pass. A listed build can wait through an unreadable
- * detail response, but only a matching detail can supply its status.
+ * detail response, but only a matching detail can supply its status. `false` only when the list
+ * was read and every row names another tag: Woodpecker has no pipeline for this one. `null` for
+ * anything uncertain, a row of this tag that does not match included, since `false` has the tag's
+ * push sent again (`release-publish.ts`) and a second build can publish twice.
  */
 export async function tagPipeline(
   host: ConditionHost,
@@ -443,7 +449,7 @@ export async function tagPipeline(
   tag: string,
   commit: string,
   saved: string | null,
-): Promise<{ url: string; status: string | null } | null> {
+): Promise<{ url: string; status: string | null } | false | null> {
   try {
     const token = await tokenOf(host)
     if (!token) return null
@@ -456,8 +462,12 @@ export async function tagPipeline(
     let number: string
     if (saved === null) {
       const list = await woodpecker(host, token, `${path}?perPage=50&event=tag`)
-      const build = Array.isArray(list) && list.find(matches)
-      if (!build) return null
+      if (!Array.isArray(list)) return null
+      const build = list.find(matches)
+      if (!build) {
+        const other = (row: unknown) => ListedTag.allows(row) && row.ref !== `refs/tags/${tag}`
+        return list.every(other) ? false : null
+      }
       number = String(build.number)
     } else {
       const [, id, n] = pipelineUrl().exec(saved) ?? []
@@ -899,7 +909,11 @@ export async function mainPipeline(
     if (!token) return null
     const found = await pipelineRepo(host, token, repo)
     if (found instanceof type.errors) return null
-    if (requests && found.full_name === `${install().owner}/issuemill`) {
+    if (
+      requests && found.full_name &&
+      (found.full_name === `${install().owner}/issuemill` ||
+        isRepo(found.full_name, issuemillRepo()))
+    ) {
       await requests(repo, found.id, token).catch(() => {})
     }
     const path = `repos/${found.id}/pipelines?event=push&branch=main&perPage=10`
@@ -978,6 +992,9 @@ const Push = type({
 export function checkRequests(
   host: ConditionHost,
   github: Pick<GitHub, `mergeView`>,
+  requiredChecks?: (
+    repo: string,
+  ) => readonly string[] | undefined | Promise<readonly string[] | undefined>,
 ) {
   let seen = new Set<number>()
   return async (repo: string, id: number, token: string) => {
@@ -1015,13 +1032,16 @@ export function checkRequests(
         ) return true
       }
       const view = await github.mergeView(`${repo}#${edit.ref.split(`/`)[2]}`)
+      const required = await requiredChecks?.(repo)
+      const needsWoodpecker = !required || required.includes(`ci/woodpecker/pr/ci`)
       if (
         view.author?.login !== install().owner || view.isCrossRepository ||
         view.state !== `OPEN` || view.isDraft || view.title.startsWith(`[WIP]`) ||
         view.headRefOid !== edit.commit ||
         `${view.headRefName}:${view.baseRefName}` !== edit.refspec ||
-        view.statusCheckRollup?.some(({ context }) =>
-          context === `ci/woodpecker/pr/ci` || context === `ci/woodpecker/pr/ci-browser`
+        view.statusCheckRollup?.some(({ context, name }) =>
+          context === `ci/woodpecker/pr/ci` ||
+          (!needsWoodpecker && required.includes(`ci`) && (name ?? context) === `ci`)
         )
       ) return true
       return !!await woodpecker(host, token, `${base}/${source?.number ?? edit.number}`, `POST`)

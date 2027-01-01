@@ -48,7 +48,7 @@ const VIDEO = {
   title: `Issuemill`,
   /** What the video shows, in a founder's words (spy4x/ringmaster#653). */
   claim: `Work done, checked and merged while you're away`,
-  /** The repository is private, so the end card names where the panel and its website live. */
+  /** The end card names where the panel and its website live. */
   end: `antonshubin.com`,
 }
 

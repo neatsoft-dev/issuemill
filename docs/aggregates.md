@@ -89,12 +89,12 @@ future, a name up to an hour past it passes too, so name yours one second after 
 message says. The push to `main` runs the test as well and refuses a migration its commit adds
 that is named more than an hour ahead of the clock, or of the newest migration before it.
 
-When you merge `main` into your branch and it brings a newer migration, the test fails until your
-file sorts after it: rename yours by the time now. A pull request that still adds a counter name is
-told to rename it the same way; one that forked before this rule and lands a counter name anyway
-passes on `main`. A migration taken from Seed's patch carries Seed's counter, so the pull request
-taking the patch renames each new one by the time now
-([Migrations](products.md#migrations)).
+Locally, `deno task guards` and the push hook compare your new migrations with the latest fetched
+`origin/main`, even before you merge it. If yours sorts earlier, rename it to the name the message
+gives, just after the newest migration. A pull request that still adds a counter name is told to
+rename it by the time now; one that forked before this rule and lands a counter name anyway passes
+on `main`. A migration taken from Seed's patch carries Seed's counter, so the pull request taking
+the patch renames each new one by the time now ([Migrations](products.md#migrations)).
 
 A development database that already ran the old name stops the next migration run with
 `MigrationRenamedError`, as long as the file's body is unchanged. Either recreate the database
@@ -205,6 +205,7 @@ keeps it out of the address, the history and the device cache.
 | File                          | What it holds                                                          |
 | ----------------------------- | ---------------------------------------------------------------------- |
 | `state/notes.ts`              | The store: reads with `apiAsUser`, writes with `callCommand`, shows conflicts |
+| `state/note-edit.ts`          | What the store keeps of an open note: the typed text and its start     |
 | `state/notes.test.ts`         | The store against fake calls                                           |
 | `views/NotesView.tsx`         | Passes the store and the role to `NotesScreen`                         |
 | `views/NoteEditorView.tsx`    | Passes the store and the role to `NoteEditorScreen`                    |
@@ -246,7 +247,7 @@ A new column on notes, such as a colour, touches these files, in this order. To 
 existing field touches, run `git grep -c -w tagIds`; the group time zone (#785) is a recent
 example of a whole field change.
 
-1. **Migration.** A new file in `libs/server/db/migrations/` ("Naming a migration" above) and and the
+1. **Migration.** A new file in `libs/server/db/migrations/` ("Naming a migration" above) and the
    same column in `libs/server/db/schema.sql`.
 2. **Domain.** The field on `Note` and in the two payload schemas, all in
    `libs/domain/notes/+lib.ts`. The schemas are `noteCreatePayloadSchema` and
@@ -261,6 +262,9 @@ example of a whole field change.
 6. **SPA.** The store (`apps/spa/src/state/notes.ts`) and the device's copy and queue.
    They are in `apps/spa/src/offline/notes-collection.ts`, `notes-cache.ts` and `device-copy.ts`,
    over the shared `aggregate-collection.ts` and `aggregate-cache.ts`.
+   Register writable collections in `writableCollections` in `offline/index.ts`, parents first.
+   Use a database name under `offline:user:<id>:`. Sign-out reads these definitions to protect
+   discarded writes until the browser deletes their queues.
 7. **Screens and words.** `libs/ui/notes/note-editor-screen.tsx` and
    `libs/ui/notes/notes-screen.tsx`; each new message in `i18n/app/en.ts`
    ([i18n/TRANSLATING.md](../i18n/TRANSLATING.md), "The loop").

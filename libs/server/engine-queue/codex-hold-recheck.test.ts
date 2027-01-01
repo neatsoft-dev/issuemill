@@ -18,6 +18,7 @@ const LATER = new Date(NOW.getTime() + 6 * 24 * 3_600_000)
 
 const held = (account: string): HeldAccount => ({
   account,
+  subscription: account,
   until: UNTIL,
   runId: `run`,
   createdAt: NOW,
@@ -45,6 +46,8 @@ function setup(accounts: string[], answer: () => Promise<RateLimitsRead>) {
   const lifted: string[] = []
   const logged: string[] = []
   const store: HoldStore = {
+    due: async () => [],
+    save: async () => true,
     candidates: () => Promise.resolve(accounts.map(held)),
     lift: (hold) => {
       lifted.push(hold.account)
@@ -62,6 +65,40 @@ function setup(accounts: string[], answer: () => Promise<RateLimitsRead>) {
   })
   return { recheck, clock, reads, lifted, logged, store }
 }
+
+Deno.test(`overlapping Codex polls select accounts and read the plan once`, async () => {
+  const run = setup([], async () => refilled)
+  let selections = 0
+  run.store.due = async () => {
+    selections++
+    return [{ account: `codex`, subscription: `codex`, previous: null }]
+  }
+  await Promise.all([run.recheck(), run.recheck()])
+  expect(selections).toBe(1)
+  expect(run.reads).toEqual([`codex`])
+})
+
+Deno.test(`live Codex polls discard missing and expired weeks, then save a valid week alone`, async () => {
+  const answer = structuredClone(refilled)
+  const run = setup([], async () => answer)
+  const saved: number[] = []
+  run.store.due = async () => [{ account: `codex`, subscription: `codex`, previous: null }]
+  run.store.save = async () => {
+    saved.push(run.clock.at)
+    return true
+  }
+  const weekly = answer.output.reading.weekly
+  answer.output.reading.weekly = null
+  await run.recheck()
+  run.clock.at += 60_000
+  answer.output.reading.weekly = { percent: 2, resetsAt: NOW }
+  await run.recheck()
+  run.clock.at += 60_000
+  answer.output.reading.weekly = weekly
+  await run.recheck()
+  expect(run.reads).toEqual([`codex`, `codex`, `codex`])
+  expect(saved).toEqual([NOW.getTime() + 120_000])
+})
 
 // https://github.com/spy4x/issuemill/issues/2483
 for (
@@ -161,6 +198,33 @@ Deno.test(`refills during a pass queue one fresh pass`, async () => {
 })
 
 describe(`The recheck of held Codex accounts`, () => {
+  it(`dates the plan read after candidate selection and before the reply`, async () => {
+    const run = setup([`codex-a`], async () => {
+      run.clock.at += 1000
+      return refilled
+    })
+    run.store.candidates = async () => {
+      run.clock.at += 1000
+      return [held(`codex-a`)]
+    }
+    const starts: Date[] = []
+    run.store.lift = async (_hold, _reading, startedAt) => {
+      starts.push(startedAt)
+      return true
+    }
+    await run.recheck()
+    expect(starts).toEqual([new Date(NOW.getTime() + 1000)])
+  })
+
+  it(`keeps the hold if the returned window expired during the read`, async () => {
+    const run = setup([`codex-a`], async () => {
+      run.clock.at = LATER.getTime()
+      return refilled
+    })
+    expect(await run.recheck()).toBe(false)
+    expect(run.lifted).toEqual([])
+  })
+
   it(`lifts a refilled account's hold and says so`, async () => {
     const run = setup([`codex-a`], () => Promise.resolve(refilled))
     await run.recheck()

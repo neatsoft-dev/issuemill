@@ -51,6 +51,22 @@ for (
   })
 }
 
+Deno.test(`weekly scan reads the latest status from the operator home`, async () => {
+  const home = await Deno.makeTempDir({ dir: `tests` })
+  try {
+    const { scanStatus } = hostReportDeps(untouched, () => {
+      throw new Error(`unexpected command`)
+    }, { get: (name) => name === `HOME` ? home : undefined })
+    expect(await scanStatus?.()).toBeNull()
+    const dir = `${home}/.local/state/issuemill/scans`
+    await Deno.mkdir(dir, { recursive: true })
+    await Deno.writeTextFile(`${dir}/status.json`, `{}`)
+    expect(await scanStatus?.()).toBe(`{}`)
+  } finally {
+    await Deno.remove(home, { recursive: true })
+  }
+})
+
 Deno.test(`host report deps wire memory reads to the configured memory directory`, async () => {
   const calls: string[][] = []
   const exec: Exec = (argv) => {

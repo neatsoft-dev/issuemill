@@ -110,6 +110,19 @@ class Product(unittest.TestCase):
         self.histories({"old": "old"}, {"old": "fix"}, {"old": None, "new": "old"})
         self.assertEqual(self.plan(), (None, ["old"]))
 
+    def test_issuemill_requires_ci_without_browser(self):
+        job = {"context": "ci/woodpecker/pr/ci", "state": "success",
+               "target_url": "https://example.org/pipeline/1/1"}
+        def api(path):
+            return {"sha": "tip", "statuses": [job]}
+        def passed():
+            return sync["checks_pass"](api, "spy4x/issuemill", "tip", False)
+        self.assertTrue(passed())
+        job["state"] = "failure"
+        self.assertFalse(passed())
+        job["context"] = "ci/woodpecker/pr/wip"
+        self.assertIsNone(passed())
+
     def test_woodpecker_only_waits_for_one_whole_pipeline_and_current_head(self):
         self.histories({"a": "old"}, {"a": "new"}, {})
         self.remote()
@@ -244,6 +257,42 @@ class Product(unittest.TestCase):
         git("--git-dir=upstream.git", "update-ref", "refs/heads/main", self.base)
         sync["run"](api, wait=False)
         self.assertEqual(issues[0]["state"], "closed")
+
+    def test_checks_pass_for_neatsoft_dev_issuemill(self):
+        head = "a" * 40
+        repo = "neatsoft-dev/issuemill"
+        pipeline = f"https://ci.example.com/repos/1/pipeline/42/1"
+
+        def wp_api(path):
+            self.assertEqual(path, f"repos/{repo}/commits/{head}/status")
+            return {"sha": head, "statuses": [
+                {"context": "ci/woodpecker/pr/ci", "state": "success", "target_url": pipeline}
+            ]}
+
+        self.assertIs(sync["checks_pass"](wp_api, repo, head, False), True)
+
+        for status, conclusion, slug, expected in [
+            ("completed", "success", "github-actions", True),
+            ("completed", "success", "other-app", None),
+            ("in_progress", None, "github-actions", None),
+            ("completed", "failure", "github-actions", False),
+        ]:
+            def gha_api(path, status=status, conclusion=conclusion, slug=slug):
+                if path.endswith("/status"):
+                    return {"sha": head, "statuses": []}
+                if path.endswith("/check-runs?per_page=100"):
+                    return {"check_runs": [
+                        {
+                            "name": "ci",
+                            "head_sha": head,
+                            "status": status,
+                            "conclusion": conclusion,
+                            "app": {"slug": slug},
+                        }
+                    ]}
+                self.fail(path)
+
+            self.assertIs(sync["checks_pass"](gha_api, repo, head, False), expected)
 
 
 if __name__ == "__main__":

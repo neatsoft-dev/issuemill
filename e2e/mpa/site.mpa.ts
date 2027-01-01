@@ -130,7 +130,7 @@ test("a direct link to the Arabic home FAQ lands on its heading (#2978)", async 
   await expect(page.locator("#faq-title")).toBeInViewport()
 })
 
-for (const path of ["/", "/ar"]) {
+for (const path of ["/", "/ar", "/ru", "/ja"]) {
   test(`a phone defers offscreen content on ${path} until the visitor scrolls near it (#2978)`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto(path)
@@ -191,6 +191,7 @@ test("a phone visitor without JavaScript opens the header's menu, finds How it w
   const menu = panel.getByRole("navigation", { name: "Main navigation" })
   // The blog's link follows them once a post is live.
   await expect(menu.getByRole("link")).toContainText(["How it works", "Pricing", "Developers"])
+  await expect(panel.locator("[data-e2e=site-phone-github]")).toBeVisible()
   for (const link of await menu.getByRole("link").all()) {
     const box = (await link.boundingBox())!
     expect(box.height).toBeGreaterThanOrEqual(44)
@@ -293,7 +294,7 @@ test.describe("the phone menu with JavaScript", () => {
     await expect(button).toHaveAttribute("aria-expanded", "false")
   })
 
-  for (const path of ["/", "/ar"]) {
+  for (const path of ["/", "/ar", "/ru", "/ja"]) {
     for (const colorScheme of ["light", "dark"] as const) {
       test(`the open phone menu on ${path} has no accessibility violations in the ${colorScheme} theme`, async ({ page }) => {
         await page.emulateMedia({ colorScheme })

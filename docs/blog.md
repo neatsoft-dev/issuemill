@@ -62,13 +62,16 @@ those files outside demo mode. This leaves posts already in the database in plac
 ## Languages and translations
 
 Every post has a `language`, one the website serves (`SITE_LANGUAGES`), and may name the
-post it translates in `translation_of` ([seed#527](https://github.com/spy4x/seed/issues/527)). A translation names the original, never another
+post it translates in `translation_of` ([seed#527](https://github.com/spy4x/seed/issues/527)). A
+translation names the original, never another
 translation, and in another language; a post has at most one translation per language. The
 editor's Language and "Translation of" fields set both; anything else is refused with
 `TRANSLATION_INVALID`. A save that leaves out `language` or `translationOf` keeps the post's own
-([seed#530](https://github.com/spy4x/seed/issues/530)). The check reads the original under a share lock, so two saves at once cannot build a chain
+([seed#530](https://github.com/spy4x/seed/issues/530)). The check reads the original under a share
+lock, so two saves at once cannot build a chain
 of translations. Deleting the original keeps its translations linked: the one in the main
-language, else the oldest, becomes the original, and the others translate it ([seed#530](https://github.com/spy4x/seed/issues/530)). Changing a
+language, else the oldest, becomes the original, and the others translate it
+([seed#530](https://github.com/spy4x/seed/issues/530)). Changing a
 published post's language moves its address; the editor says where, and the old address
 redirects there.
 
@@ -78,7 +81,8 @@ to that one. Slugs are unique across languages.
 
 ## Old addresses
 
-A post that has been live keeps every slug it had before **Change URL** ([seed#418](https://github.com/spy4x/seed/issues/418)), so links already
+A post that has been live keeps every slug it had before **Change URL**
+([seed#418](https://github.com/spy4x/seed/issues/418)), so links already
 shared, indexed or mailed in a newsletter keep working. `/blog/<old>` and `/<language>/blog/<old>`
 answer 301 to the post's current address, in its own language.
 
@@ -132,19 +136,22 @@ short" with the key points (when there are any) and a "Read the post" button to 
 address on `MPA_DOMAIN`. The subject is the title, so the body does not repeat it. The issue id is
 the post's id.
 
-**Nothing goes out before the website shows the post** ([seed#733](https://github.com/spy4x/seed/issues/733)). Before it queues the issue or the
+**Nothing goes out before the website shows the post**
+([seed#733](https://github.com/spy4x/seed/issues/733)). Before it queues the issue or the
 Dev.to cross-post, the job asks the website for the post's address: it must answer 200, without a
 redirect, with the post's title on the page. Otherwise the job fails with `BlogPostNotLiveError`
 and the job system tries again later ([jobs.md](jobs.md)), so no reader follows a link to a page
 that is not there yet. The question is asked only while an email or a cross-post waits.
 
-**An issue goes only to the subscribers of the post's language** ([seed#527](https://github.com/spy4x/seed/issues/527)). A subscriber's language is
+**An issue goes only to the subscribers of the post's language**
+([seed#527](https://github.com/spy4x/seed/issues/527)). A subscriber's language is
 the one of the page they signed up on (`subscribers.language`); one with none, such as an address
 from before languages existed, counts as the main language's. The issue stores its language
 (`subscriber_issue_content.language`), the send job mails only those subscribers, and the button
 label and the footer come from the mail catalog in that language, so nobody gets a post in a
 language they did not sign up in. The publish dialog counts only those subscribers and names the
-language; with none, it offers no email ([seed#530](https://github.com/spy4x/seed/issues/530)). An issue
+language; with none, it offers no email ([seed#530](https://github.com/spy4x/seed/issues/530)). An
+issue
 queued with `subscribers:send` in the worker container
 ([Mailing list issues](development.md#mailing-list-issues)) has no language and goes to the whole
 list.
@@ -158,7 +165,8 @@ publishing again, not when two runs race (the post is locked). The send itself i
 Emailing needs mail subscriptions on and `MPA_DOMAIN` set; otherwise the admin API refuses a list
 with `NEWSLETTER_OFF`, and `GET /api/admin/blog/newsletter` says `enabled: false`.
 
-**A post that goes live while the newsletter is off is never emailed** ([seed#414](https://github.com/spy4x/seed/issues/414)). That happens to a
+**A post that goes live while the newsletter is off is never emailed**
+([seed#414](https://github.com/spy4x/seed/issues/414)). That happens to a
 post scheduled with a list before the newsletter was turned off, or to a list the app no longer
 has. The job publishes it and settles it as never emailed: it clears `newsletter_list` and sets
 `newsletter_sent_at`, as for a post file that does not ask for the newsletter. Turning the
@@ -197,7 +205,8 @@ topic as its tag, the cover, and an "Originally published at" line.
 
 ## Automatic posts
 
-A channel of a kind Issuemill can post to (Dev.to, Telegram, Mastodon, Bluesky, Hashnode and LinkedIn)
+A channel of a kind Issuemill can post to (Dev.to, Telegram, Mastodon, Bluesky, Hashnode and
+LinkedIn)
 has a "Post automatically" switch, on for a new channel. With it on, a post that goes live goes to
 the channel by itself: `blog.publish` gives each such channel that has the post to do an automatic
 "to do" row and queues its kind's job (`blog.post-telegram`, `blog.post-mastodon`,
@@ -252,8 +261,9 @@ The video list shows each send's address or failure.
   they have no lookup, so it keeps "Couldn't post: {reason}" and the operator checks the channel.
 - **A clear refusal is retried** by the job system and the row shows the reason meanwhile.
   "Try again" on the row asks once more (`POST /api/admin/blog/posts/:id/shares/:channelId/retry`,
-  operators only, written to the audit log) and clears the mark, so use it only once the channel
-  shows no copy.
+  operators only, written to the audit log). The API clears the mark even while the job is
+  running. A retry can then post a second copy. Wait for the job to finish and check the
+  channel for a copy before using "Try again". If you find one, mark the row posted instead.
 - **Without its keys** a kind stays manual: the row names each key the server's env lacks,
   `MPA_DOMAIN` included, and the worker logs one line. Setting the keys later posts nothing by
   itself; "Try again" does. Keys stay in the
@@ -691,7 +701,8 @@ The website (`apps/mpa`) renders every blog page on its server, with no JavaScri
 
 `apps/mpa/blog.ts` reads the public API and checks each answer's shape. A post that is not live
 answers 404 "This post is not here". With no live post, `/blog` says so and keeps out of search
-results, and the Blog link, the RSS link and the sitemap entries stay hidden; the website asks the API at most once a minute whether a post is live
+results, and the Blog link, the RSS link and the sitemap entries stay hidden; the website asks the
+API at most once a minute whether a post is live
 (`blogLinkMiddleware`). Each post page carries `BlogPosting` and `BreadcrumbList` JSON-LD and
 `og:type` `article`. A post with an author link (`author_url`, the editor's "Author link") shows
 the author's name as a link to it with `rel="author"`, and its `BlogPosting` author carries the
@@ -701,18 +712,21 @@ name shows no link and its author is the site, with no `url` or `@id`. Its `inLa
 post's language, and the page names its live translations as `hreflang` alternates and links them
 by name under the byline ("Also in"); a post with none names neither. The blog index of a language
 names the indexes of the other languages that have a live post, and the language links send a
-language without one to its home page, never to its empty blog ([seed#530](https://github.com/spy4x/seed/issues/530)). A post in a language the
+language without one to its home page, never to its empty blog
+([seed#530](https://github.com/spy4x/seed/issues/530)). A post in a language the
 website does not serve is left out of every public read, so cutting a language from
 `SITE_LANGUAGES` hides its posts instead of failing the blog. The Blog link shows on a
 language's pages only while that language has one, and the sitemap lists each language's index
 and each post once, at its own address.
 
-The Lighthouse run (`deno task lighthouse`) measures `/blog` and two post pages, fixture posts of
-its own in `apps/mpa/lighthouse/posts/`, in the same format: a typical post, and a short one with an
-interactive figure, so island hydration is measured. It needs no
+The Lighthouse run (`deno task lighthouse`) measures `/blog` and two English posts from
+`apps/mpa/lighthouse/posts/`. They link to each other under "Read next". One also links to its
+German translation and loads an interactive cost calculator, so the run measures the time it
+takes to make the calculator interactive. The run needs no
 database: `apps/mpa/lighthouse/blog-api.ts` answers the public routes with that folder's posts only,
 so the site's own posts never show there. It borrows one real post's cover, so deleting that cover
-breaks the check: give the fixture another cover in the same change. The fixtures never appear on the website.
+breaks the check: give the fixture another cover in the same change. The fixtures never appear on
+the website.
 
 ## What the website never sees
 
@@ -731,7 +745,8 @@ published now or moved to another time, unless the operator unticks it or the ne
 
 Beside the description and the "In short" points, a post has an **Intro**, two or three sentences
 that open its newsletter issue and its Dev.to copy but do not show on its page, and a **Related
-feature**, the slug of one of Seed's feature pages (`realtime` for `/features/realtime`). Issuemill's
+feature**, the slug of one of Seed's feature pages (`realtime` for `/features/realtime`).
+Issuemill's
 website has no feature pages, so a post shows no link for it.
 Both are kept in the post's earlier versions.
 

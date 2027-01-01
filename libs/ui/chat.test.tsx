@@ -972,6 +972,27 @@ describe(`history`, () => {
     costMicros: null,
   }]
 
+  it(`counts the saved chats about a run only when the open history is truncated`, async () => {
+    const history = {
+      about: { href: `/runs/${RUN}`, title: `Fix CI` },
+      chats: [CHAT, TURN].map((id) => ({ ...rows()[0], id, runId: RUN, context: `run` as const })),
+      listReadAt: saved,
+      hasMore: true,
+    }
+    await mount(newChat(history))
+    const note = `Only the 2 most recent chats are shown.`
+    expect(document.body.textContent).not.toContain(note)
+    await openHistory()
+    expect(one(`chat-list`)?.nextElementSibling?.textContent).toBe(note)
+    await mount(newChat({ chats: history.chats }))
+    expect(one(`chat-list`)?.children.length).toBe(2)
+    expect(document.body.textContent).not.toContain(note)
+    for (const state of [{ chats: [] }, { chats: null }, { chats: null, error: `down` }]) {
+      await mount(newChat({ ...history, ...state }))
+      expect(one(`chat-history`)?.textContent).not.toContain(`most recent chats`)
+    }
+  })
+
   it(`lists no chat until it opens, then tells the app so, on a new chat's page and on a chat's`, async () => {
     let opened = 0
     await mount(newChat({ chats: rows(), onHistory: () => opened++ }))

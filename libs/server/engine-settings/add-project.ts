@@ -10,7 +10,7 @@ import type postgres from "postgres"
 import { PROJECT_ADDED_EVENT, type ProjectCheck } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { checkProject } from "@server/engine-overview/check-project.ts"
-import { type GroupScope, inScope } from "./groups.ts"
+import { GROUP_LOCK, type GroupScope, inScope, lockProjectGroup } from "./groups.ts"
 import { ownerRepo } from "./install.ts"
 
 /**
@@ -42,8 +42,8 @@ export const LIVE_LOCK = 4_900_220
 /**
  * Adds `name` with its configured repository on `account` in that
  * account's group when {@link checkProject} says `free`, the host has a sign-in for `account`
- * and `scope` sees its group (`not_offered` otherwise; `no_group` for an account no group owns
- * yet), in one transaction with its `project_accounts` row, its `project.added` audit row and a
+ * and `scope` sees its group (`not_offered` otherwise; `no_group` for an account without a live
+ * group), in one transaction with its `project_accounts` row, its `project.added` audit row and a
  * change notice that refreshes open dashboards. Adding it again answers `exists` and writes
  * nothing, also when two adds race: they take one lock, and the insert does nothing on a conflict.
  */
@@ -61,10 +61,12 @@ export async function addProject(
     if (check !== `free`) return check
     const [offered] = await db`SELECT 1 FROM engine_accounts WHERE account = ${account}`
     if (!offered) return `not_offered`
+    await db`SELECT pg_advisory_xact_lock(${GROUP_LOCK})`
     const [owner] = await db<{ group: string }[]>`
       SELECT group_id AS "group" FROM account_groups WHERE account = ${account}`
     if (!owner) return `no_group`
     if (!inScope(scope, owner.group)) return `not_offered`
+    if (!(await lockProjectGroup(db, owner.group))) return `no_group`
     // Queue history can give a project a Live switch before registration. Serialize the decision
     // with both setters so a concurrent change takes effect entirely before or after the add.
     await db`SELECT pg_advisory_xact_lock(${LEAD_LIMIT_LOCK}, hashtext(${name}))`

@@ -11,7 +11,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | ---------------------------- | ----------------------------------------------------------------------------------------------- |
 | **Set up and run**           |                                                                                                 |
 | `init`                       | Once after cloning: the env file with generated secrets, and the web push keys                  |
-| `link`                       | Tests a ts-libs or preact-components commit in this workspace and in CI                        |
+| `link`                       | Installs a ts-libs or preact-components commit in this workspace                               |
 | `unlink`                     | Removes the links and installs the released library versions                                   |
 | `seed:sync`                  | [Sync a product with Seed](products.md#take-seeds-changes), or just list conflicts with `--preview` |
 | `dev`                        | Creates missing web push keys, starts Traefik unless one runs, then builds and starts the whole development stack |
@@ -46,6 +46,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:tick`                | One tick: builds the queue, records its decisions, starts nothing ([guide](engine-queue.md)) |
 | `engine:dispatch`            | Runs until stopped: a tick as soon as a lead slot frees, then a lead run for each project off shadow mode, refusing every start while the old engine's unit is active ([guide](queue-dispatch.md#when-a-pass-runs)) |
 | `engine:report`              | The daily report of the window, from both engines' tables; `--store` stores it and starts where the last stored one ended; it pushes nothing ([guide](engine-report.md)) |
+| `engine:weekly`              | Builds and stores the previous week's shipped summary and low-priority ideas list, and sends one idempotent ntfy notice; `--dry-run` stores and pushes nothing, `--no-push` stores without pushing ([guide](weekly-message.md)) |
 | `engine:compare`             | Compares every dashboard view, or with `--tables` every transcript table, between the old SQLite file and Postgres ([guide](engine-mirror-views.md#compare-the-views)) |
 | `engine:update` | Deploys a newer green commit on `origin/main` from the update's own clean clone ([guide](homelab-engine-jobs.md#the-engine-update)) |
 | `errors:setup`               | With the `errors` profile: makes GlitchTip's projects and fills the two DSNs ([guide](stack.md#error-tracking)) |
@@ -62,6 +63,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `clock:check`                | Fails on a new upper bound on a duration measured from the clock in a test (below the table)    |
 | `guards`                     | The fast repo-wide guards: `only:check`, `clock:check`, `tests/*.test.ts`, and the translation, page, guide and lead-brief checks; run after merging `main`, before review |
 | `test:affected`              | Local preview of unit tests that import the changed files (below the table)                      |
+| `affected`                   | Prints which deployed parts changed since `--base <commit>` (below the table)                   |
 | `test`                       | Unit tests, in parallel; one file or folder too (below the table)                               |
 | `test:runtime`               | Unit tests without type checking, paired with `ts:check` in `check:all`                         |
 | `guards`                     | Fast checks that read the whole repository; run after the last merge of `main`, before review   |
@@ -179,6 +181,17 @@ Missing files, configuration, fixtures and paths outside supported app and libra
 a full unit run. The preview can miss tests that read a file or start a process at runtime.
 Keep the usual `deno task guards` and `deno task check` before review.
 
+`deno task affected --base <commit>` names the deployed parts (`api`, `spa`, `admin`, `mpa`,
+`engine`) that the commits since `<commit>` touch, so later steps can skip the others. A path it
+does not know, or a base it cannot trust, affects every part. Add a new folder to the table in
+[`infra/scripts/affected.ts`](../infra/scripts/affected.ts). The API, SPA, admin and website
+Dockerfiles copy only their own inputs, so a new input also needs a `COPY` line there.
+`tests/affected-graph.test.ts` names a file that lacks one; list in it any input no import shows.
+
+The same file names the CI steps each part needs (`CI_STEPS`), which the hourly check uses to
+start only those. `deno task affected --check-scopes`, in CI's `check` step, fails when
+`AFFECTED_SCOPES` misses one.
+
 With `CI=woodpecker` or `CI=true`, `TEST_GROUPS` sets how many unit groups run at once (1 to 6).
 `TEST_WORKERS` sets Deno workers per parallel group (1 to 12). Missing or invalid values default
 independently to two groups and four workers. Locally, two groups run at once with Deno's usual
@@ -256,9 +269,9 @@ in the same locale and on the working tree, without a `heavy.sh` slot. Test file
 `tests/integration` and `tests/files` are left to their own tasks. A red part refuses the push the
 same way. Tests in other files that import a changed one run in CI on the pull request.
 
-The hook and `deno task guards` first check migration order at the fork from `origin/main` and
-prose width in changed and new guides under `docs/`, including subfolders. Wrap prose at 100
-columns. Fetch main before checking migrations.
+The hook and `deno task guards` first check that new migrations sort after the newest one
+on the fetched `origin/main`, and prose width in changed and new guides under `docs/`, including
+subfolders. Wrap prose at 100 columns. Fetch main before checking migrations.
 
 A push that changes only internal Markdown runs `deno task fmt:check` instead: root `*.md`, any
 `README.md`, `docs/**/*.md` and `i18n/*.md`, the Markdown part of `markdown_only` in
@@ -334,28 +347,36 @@ exclude work outside tests. The four workers overlap, so use Deno's summary for 
 
 ## Trying a library change before its release
 
-To test an unreleased ts-libs or preact-components change, use its full commit ID. The
-package versions at that commit must match Issuemill’s JSR pins. Deno can otherwise warn and use
-the published version. The link task rejects that mismatch.
+You need Deno, Git and access to `codeload.github.com`. A fresh checkout with links also needs
+`sh` and `timeout`. Check who wrote the commit before you link it. GitHub can serve a fork’s
+commit under the original repository’s address.
+
+To test an unreleased ts-libs or preact-components change, use either command or both with full
+40-digit hexadecimal commit IDs. The package versions at each commit must match Issuemill’s JSR
+pins. Deno can otherwise warn and use the published version. The link task rejects that mismatch.
 
 ```sh
 deno task link ts-libs <commit>
 deno task link preact-components <commit>
 ```
 
-Use either command or both. Commit `linked.txt`, `deno.jsonc` and the generated `deno.lock`.
-The lock diff can span hundreds of lines. Each line in `linked.txt` names a library and a
-40-digit hexadecimal commit. Check who wrote it before you run it. GitHub can serve a fork’s
-commit under the original repository’s address.
+`link` only installs the pinned code. Run a test that exercises the change separately.
+For example, to check the notes menu, run `deno task test libs/ui/notes/notes.test.tsx`.
+Browser tests still use released npm copies under `@jsr/spy4x__*`, so linking cannot test
+a change to preact-playwright itself.
+
+- **Local experiment:** Run `deno task unlink` before committing to restore the existing pins.
+- **Share with CI:** Commit `linked.txt`, `deno.jsonc` and the generated `deno.lock`.
+  The lock diff can span hundreds of lines.
 
 In a fresh checkout of the pull request, run `sh infra/scripts/linked.sh install` **before any Deno
 command**. Deno needs `infra/vendor/<library>` even to read the task list. CI does this for you.
 The script keeps the workspace packages, aligns their dependencies with Issuemill’s pins and leaves
-type checking inside the library to its own checks. Browser tests still use released npm copies
-under `@jsr/spy4x__*`, so this cannot test a change to preact-playwright itself.
+type checking inside the library to its own checks.
 
 The required release check fails while `linked.txt` or a root `links` or `patch` key remains.
-After publication, pass the released versions to `unlink`. This example updates ts-libs.
+After publication and before merging, pass the released versions to `unlink`. This example
+updates ts-libs.
 
 ```sh
 deno task unlink ts-libs=1.163.0
@@ -374,9 +395,9 @@ signals on the server while a checkout is linked. Without it the server bundle h
 
 ## The smoke set
 
-`deno task e2e:local --smoke` runs these specs, the ones the pull-request check runs
-([What CI runs](browser-tests.md#what-ci-runs); it also runs each spec the pull request changes,
-with `--changed`):
+`deno task e2e:local --smoke` runs the specs used on tags.
+[Nightly checks, and hourly ones that need it](browser-tests.md#what-ci-runs), run the whole
+suite.
 
 - `auth-profile-ws-push.e2e.ts`
 - `sign-in-next.e2e.ts`

@@ -13,6 +13,7 @@ import {
   ChatSendBody,
   EngineError,
   GroupLimitBody,
+  GroupPauseBody,
   type GroupScope,
   inScope,
   LeadLimitBody,
@@ -33,6 +34,8 @@ import {
   RunMessageBody,
   StopRunBody,
   type TestPushRequest,
+  type WorkstationCpu,
+  WorkstationCpuBody,
 } from "@domain/engine"
 import { canSteerEngine, type UserRole } from "@domain/identity"
 import type { CommandHandler } from "@spy4x/platform/cqrs"
@@ -53,6 +56,7 @@ import {
   type SetAccountPauseOutcome,
   type SetCeilingOutcome,
   type SetGroupLimitOutcome,
+  type SetGroupPauseOutcome,
   type SetLeadLimitOutcome,
   type SetLoadLimitsOutcome,
   type SetPauseOutcome,
@@ -62,6 +66,7 @@ import {
   type SetProjectLiveOutcome,
   type SetProjectReviewOutcome,
   type SetProjectStopOutcome,
+  type SetWorkstationCpuOutcome,
 } from "@server/engine-settings/+lib.ts"
 import type {
   EngineAccountGroupCommand,
@@ -72,6 +77,7 @@ import type {
   EngineChatRetryCommand,
   EngineChatSendCommand,
   EngineGroupLimitCommand,
+  EngineGroupPauseSetCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
@@ -86,6 +92,7 @@ import type {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWorkstationCpuSetCommand,
   EngineWritePayload,
 } from "../../cqrs/commands.ts"
 
@@ -183,6 +190,19 @@ export interface EngineHandlerDependencies {
     scope: GroupScope,
     at: Date,
   ): Promise<SetGroupLimitOutcome>
+  /**
+   * Pauses `group` for `value` until `until` (`null`: no end), or resumes it on `null`, when the
+   * pause in force at `at` is `expected`; a group outside `scope` is `not_found`.
+   */
+  setGroupPause(
+    group: string,
+    value: string | null,
+    expected: AccountPause | null,
+    actor: AnswerActor,
+    until: Date | null,
+    at: Date,
+    scope: GroupScope,
+  ): Promise<SetGroupPauseOutcome>
   /** Sets a project's lead limit to `value` when it is `expected` now, with its audit row. */
   setLeadLimit(
     name: string,
@@ -258,6 +278,11 @@ export interface EngineHandlerDependencies {
     expected: string | null,
     actor: AnswerActor,
   ): Promise<SetProjectStopOutcome>
+  setWorkstationCpu(
+    value: WorkstationCpu,
+    expected: WorkstationCpu,
+    actor: AnswerActor,
+  ): Promise<SetWorkstationCpuOutcome>
   /**
    * Asks run `id` to stop at `at`, gracefully or now, with its audit row; a run of a group outside
    * `scope` is `not_found`.
@@ -849,6 +874,44 @@ export function createEngineAccountPauseSetHandler(
 }
 
 /**
+ * `engine.group_pause.set`: pauses one group or resumes it with a `GroupPauseBody`
+ * `{ group, value, expected, expectedUntil?, until? }` and answers the `PauseChange`. A group
+ * outside the writer's scope, deleted, or unknown is `GROUP_NOT_FOUND` before checking `expected`;
+ * a payload that is no `GroupPauseBody`, or an `until` not ahead within {@link PAUSE_UNTIL_MAX_DAYS}
+ * days, is `PAUSE_INVALID`; a reason or end that is not the expected one now is `PAUSE_CHANGED` with
+ * the reason now.
+ */
+export function createEngineGroupPauseSetHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineGroupPauseSetCommand> {
+  const now = dependencies.now ?? (() => new Date())
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = GroupPauseBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`PAUSE_INVALID`)
+    const at = now()
+    const until = body.until ?? null
+    const ahead = until === null ? 1 : until.getTime() - at.getTime()
+    if (ahead <= 0 || ahead > PAUSE_UNTIL_MAX_DAYS * 86_400_000) {
+      throw new EngineError(`PAUSE_INVALID`)
+    }
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    const result = await dependencies.setGroupPause(
+      body.group,
+      body.value,
+      pauseSeen(body),
+      actor,
+      until,
+      at,
+      scope,
+    )
+    if (result.outcome === `not_found`) throw new EngineError(`GROUP_NOT_FOUND`)
+    if (result.outcome === `changed`) throw new EngineError(`PAUSE_CHANGED`, result.current)
+    return result.change
+  }
+}
+
+/**
  * `engine.project.live`: turns Live on or off for project `name` with `{ name, live }`
  * and answers the `ProjectLiveChange`. A name that is not a `ProjectName`, or that no project with
  * a page has, is `PROJECT_NOT_FOUND`; a payload that is no object, or whose other keys are no
@@ -997,6 +1060,22 @@ export function createEngineLoadLimitsSetHandler(
     if (body instanceof type.errors) throw new EngineError(`LOAD_LIMITS_INVALID`)
     const result = await dependencies.setLoadLimits(body.value, body.expected, actor)
     if (result.outcome === `changed`) throw new EngineError(`LOAD_LIMITS_CHANGED`, result.current)
+    return result.change
+  }
+}
+
+/** Save one workstation policy for all groups after checking the live role. */
+export function createEngineWorkstationCpuSetHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineWorkstationCpuSetCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = WorkstationCpuBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`WORKSTATION_CPU_INVALID`)
+    const result = await dependencies.setWorkstationCpu(body.value, body.expected, actor)
+    if (result.outcome === `changed`) {
+      throw new EngineError(`WORKSTATION_CPU_CHANGED`, result.current)
+    }
     return result.change
   }
 }

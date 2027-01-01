@@ -6,7 +6,8 @@ import { payForGroup, signUpWithCode } from "./fixtures/sign-up.ts"
 
 /**
  * The benchmark page on a small group: choose it, run every measure, and read the results
- * line. The dev server serves the SPA here, which is what opens the page.
+ * line. The page exists on the dev server and on the public demo only, so the test turns the
+ * demo on in `/config.json`, which opens it in the built SPA too.
  */
 
 const apiBase = "http://app.localhost"
@@ -56,17 +57,20 @@ test("retries a failed benchmark load, runs every measure on a small group with 
       data: { email, password },
     })
     expect(signedUp.ok(), await signedUp.text()).toBe(true)
+    await page.route("**/config.json", async (route) => {
+      const response = await route.fetch()
+      await route.fulfill({ response, json: { ...await response.json(), demo: true } })
+    })
     await signIn(page, email, password)
     await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
     const groupId = await smallGroup(page, "Bench small", 6)
 
-    await page.route(
-      (url) => url.pathname.endsWith("/BenchmarkView.tsx"),
-      (route) => route.abort(),
-      { times: 1 },
-    )
+    // The module on the dev server, or its chunk in the built SPA.
+    const view = /\/BenchmarkView(\.tsx|-[\w-]+\.js)$/
+    await page.route(view, (route) => route.abort())
     const error = page.getByRole("alert").filter({ hasText: "Could not open the benchmark" })
     await gotoApp(page, "/benchmark", error)
+    await page.unroute(view)
     await gotoApp(
       page,
       "/benchmark",
@@ -77,9 +81,21 @@ test("retries a failed benchmark load, runs every measure on a small group with 
     await expect(page.locator("[data-e2e=benchmark-no-large-group]")).toContainText(
       `deno task load:group M --member ${email}`,
     )
-    await page.locator("[data-e2e=benchmark-group]").selectOption(groupId)
+    const group = page.locator("[data-e2e=benchmark-group]")
+    await group.selectOption(groupId)
     // `r` presses Run while the single keys are on, as the button's key hint says.
-    await expect(page.locator("[data-e2e=benchmark-run] [data-hotkey-hint]")).toHaveText("R")
+    const run = page.locator("[data-e2e=benchmark-run]")
+    const hint = page.locator("[data-e2e=benchmark-run] + [role=tooltip] [data-hotkey-hint]")
+    await expect(run).toHaveAttribute("aria-keyshortcuts", "R")
+    await group.focus()
+    await page.keyboard.press("Tab")
+    await expect(run).toBeFocused()
+    await expect(hint).toHaveText("R")
+    await expect(hint).toBeVisible()
+    await group.focus()
+    await expect(hint).toBeHidden()
+    await run.hover()
+    await expect(hint).toBeVisible()
     await pressOnPage(page, "r")
     await expect(page.locator("[data-e2e=benchmark-stop]")).toBeFocused()
 
@@ -90,10 +106,12 @@ test("retries a failed benchmark load, runs every measure on a small group with 
     const states = Object.values(results.measures).map((measure) =>
       (measure as { state: string }).state
     )
-    expect(states).toHaveLength(10)
+    expect(states).toHaveLength(11)
     // Chromium reports memory and storage; a measure it does not report stays "unavailable".
     expect(states.every((state) => state === "done" || state === "unavailable")).toBe(true)
     expect(results.measures.download.ms).toBeGreaterThan(0)
+    expect(results.measures.steadyScroll.droppedPercent).toBeGreaterThanOrEqual(0)
+    expect(results.measures.scroll.droppedPercent).toBeGreaterThanOrEqual(0)
     expect(results.errors).toEqual([])
     expect(line).not.toContain(email)
     expect(line).not.toContain(groupId)
@@ -104,12 +122,14 @@ test("retries a failed benchmark load, runs every measure on a small group with 
     await list.getByRole("switch", { name: "Single-key shortcuts" }).click()
     await page.keyboard.press("Escape")
     await expect(list).toBeHidden()
-    await expect(page.locator("[data-e2e=benchmark-run-again] [data-hotkey-hint]")).toHaveCount(0)
+    const again = page.locator("[data-e2e=benchmark-run-again]")
+    await expect(again).not.toHaveAttribute("aria-keyshortcuts")
+    await expect(page.locator("[data-e2e=benchmark-run-again] + [role=tooltip]")).toHaveCount(0)
     await pressOnPage(page, "r")
     // A run would draw Stop in the same task as the key press; give it a frame to show.
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)))
     await expect(page.locator("[data-e2e=benchmark-stop]")).toHaveCount(0)
-    await expect(page.locator("[data-e2e=benchmark-run-again]")).toBeVisible()
+    await expect(again).toBeVisible()
   } finally {
     await cleanup(request, email)
   }

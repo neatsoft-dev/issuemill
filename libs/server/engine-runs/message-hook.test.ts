@@ -474,11 +474,19 @@ Deno.test(`the filing hook accepts the filing forms a daily review's brief gives
     dry: false,
     host: null,
   })
-  const forms = [...brief.matchAll(/`(gh issue [^`]+)`/g)].map((match) => match[1])
+  const forms = [...brief.matchAll(/`(gh issue (?:create|comment) [^`]+)`/g)].map((match) =>
+    match[1]
+  )
   expect(forms.length).toBe(2)
   for (const form of forms) {
     const command = form.replaceAll(`…`, `It'\\''s \`x\` for $5`).replace(`<label>`, `type:bug`)
       .replace(`<number>`, `12`)
     expect({ command, ...await runFilingHook(bashCall(command)) }).toEqual({ command, ...NOTHING })
   }
+})
+
+Deno.test(`the filing hook accepts an origin label alongside a priority label`, async () => {
+  const command =
+    `gh issue create --repo acme/widgets --title 'a' --body 'b' --label p3-medium --label origin-review`
+  expect(await runFilingHook(bashCall(command))).toEqual(NOTHING)
 })

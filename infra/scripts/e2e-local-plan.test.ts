@@ -1,5 +1,5 @@
 import { expect } from "@std/expect"
-import { exactSpec, planLines, planPasses, SMOKE_SPECS } from "./e2e-local-plan.ts"
+import { exactSpec, planLines, planPasses, SMOKE_SPECS, TIERS } from "./e2e-local-plan.ts"
 
 /** The filter Playwright gets for spec `name`. */
 const x = exactSpec
@@ -171,4 +171,114 @@ Deno.test("the plan is printed as one pass line followed by one line for each ar
     `arg -g`,
     `arg two words`,
   ])
+})
+
+const anySpec = (path: string): boolean => /\.(e2e|mpa)\.ts$/.test(path)
+const specFilters = (specs: string[]): string[] => specs.map(x).sort()
+/** The spec filters of every pass, sorted, repeats kept. */
+const planned = (args: string[]): string[] =>
+  planPasses(args, undefined, anySpec).flatMap((pass) =>
+    pass.server === `empty` ? [] : pass.args.filter((arg) => arg.startsWith(`/`))
+  ).sort()
+
+Deno.test("--tier=issuemill runs exactly its 20 specs, engine-copies on the built SPA", () => {
+  const [dev, built, ...rest] = planPasses([`--tier=issuemill`], undefined, anySpec)
+  const others = TIERS.issuemill.filter((name) => name !== `engine-copies.e2e.ts`)
+  expect(TIERS.issuemill.length).toBe(20)
+  expect(rest).toEqual([])
+  expect(dev).toEqual({ server: `dev`, specs: `other`, args: others.map(x) })
+  expect(built).toEqual({ server: `built`, specs: `offline`, args: [x(`engine-copies.e2e.ts`)] })
+})
+
+Deno.test("--tier with several or repeated tiers runs each of their specs once", () => {
+  const both = specFilters([...TIERS.issuemill, ...TIERS.core])
+  expect(planned([`--tier=issuemill,core`])).toEqual(both)
+  expect(planned([`--tier=core,issuemill,core`, `--tier=issuemill`])).toEqual(both)
+})
+
+Deno.test("without --tier, --shard is passed on to every pass", () => {
+  for (const shard of [[`--shard=2/2`], [`--shard`, `2/2`]]) {
+    expect(planPasses(shard, undefined, isSpecFile)).toEqual([
+      { server: `dev`, specs: `other`, args: shard },
+      { server: `built`, specs: `offline`, args: shard },
+    ])
+  }
+})
+
+Deno.test("--tier with E2E_SPA makes one pass on that server with the tier's specs", () => {
+  expect(planPasses([`--tier=issuemill`], `built`, anySpec)).toEqual([
+    { server: `built`, specs: `all`, args: TIERS.issuemill.map(x) },
+  ])
+})
+
+Deno.test("the shards of every tier hold each chosen spec exactly once", () => {
+  const picks = [...Object.keys(TIERS), Object.keys(TIERS).join(`,`)]
+  for (const pick of picks) {
+    const chosen = specFilters(pick.split(`,`).flatMap((tier) => TIERS[tier]))
+    for (const n of [1, 2, 3, 7, chosen.length, chosen.length + 5]) {
+      const union = Array.from(
+        { length: n },
+        (_, i) => planned([`--tier=${pick}`, `--shard=${i + 1}/${n}`]),
+      ).flat().sort()
+      expect({ pick, n, union }).toEqual({ pick, n, union: chosen })
+    }
+  }
+})
+
+Deno.test("--shard as two arguments picks the same specs, and Playwright does not get it", () => {
+  const joined = planPasses([`--tier=core`, `--shard=1/2`], undefined, anySpec)
+  expect(planPasses([`--shard`, `1/2`, `--tier=core`], undefined, anySpec)).toEqual(joined)
+  expect(joined.flatMap((pass) => pass.args).filter((arg) => !arg.startsWith(`/`))).toEqual([])
+})
+
+Deno.test("the other arguments of a --tier call go to every pass", () => {
+  const passes = planPasses(
+    [`--retries=1`, `--tier=issuemill`, `-g`, `x`, `--shard=1/1`],
+    undefined,
+    anySpec,
+  )
+  expect(passes.map((pass) => pass.args.slice(-3))).toEqual([
+    [`--retries=1`, `-g`, `x`],
+    [`--retries=1`, `-g`, `x`],
+  ])
+})
+
+Deno.test("a shard with specs of one kind makes that pass only", () => {
+  const kinds = (args: string[]) =>
+    planPasses(args, undefined, anySpec).map((pass) => [pass.specs, pass.args.length])
+  // engine-copies, the tier's one offline spec, is the sixth.
+  expect(kinds([`--tier=issuemill`, `--shard=6/20`])).toEqual([[`offline`, 1]])
+  expect(kinds([`--tier=issuemill`, `--shard=1/20`])).toEqual([[`other`, 1]])
+})
+
+Deno.test("a shard with no spec is planned as one empty line, however large the shard count", () => {
+  for (const shard of [`21/21`, `${10 ** 12}/${10 ** 12}`]) {
+    const passes = planPasses([`--tier=issuemill`, `--shard=${shard}`, `-g`, `x`], `built`, anySpec)
+    expect(planLines(passes)).toEqual([`empty ${shard}`])
+  }
+})
+
+Deno.test("an unknown, empty or bare --tier is an error that names the known tiers", () => {
+  const known = `the tiers are ${Object.keys(TIERS).join(`, `)}`
+  for (const [arg, name] of [`nope`, `constructor`, `__proto__`].map((t) => [`--tier=${t}`, t])) {
+    expect(() => planPasses([arg], undefined, anySpec)).toThrow(`unknown tier "${name}"; ${known}`)
+  }
+  for (const arg of [`--tier=`, `--tier`, `--tier=core,`]) {
+    expect(() => planPasses([arg], undefined, anySpec)).toThrow(known)
+  }
+})
+
+Deno.test("a malformed or out-of-range shard with --tier is an error", () => {
+  for (const shard of [`0/2`, `3/2`, `1/0`, `x`, `1/2/3`, ``]) {
+    expect(() => planPasses([`--tier=core`, `--shard=${shard}`], undefined, anySpec))
+      .toThrow(`--shard is "${shard}"`)
+  }
+  expect(() => planPasses([`--tier=core`, `--shard`], undefined, anySpec)).toThrow(`--shard is ""`)
+})
+
+Deno.test("--tier refuses a named spec, --smoke and a website spec", () => {
+  for (const arg of [`e2e/notes.e2e.ts:3`, `notes.e2e.ts`, `--smoke`, `e2e/mpa/site.mpa.ts`]) {
+    expect(() => planPasses([`--tier=core`, arg], undefined, anySpec))
+      .toThrow(`--tier takes no spec and no --smoke`)
+  }
 })

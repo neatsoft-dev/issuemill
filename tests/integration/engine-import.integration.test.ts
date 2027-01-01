@@ -3,6 +3,7 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { compareTables } from "@server/engine-mirror/compare.ts"
 import {
+  expireMessages,
   IMPORT_LOCK,
   type ImportOptions,
   importTranscripts,
@@ -27,6 +28,8 @@ import {
 } from "@server/engine-import/testing/fixture.ts"
 import { OLD_ROWS } from "@server/engine-import/testing/old-rows.ts"
 import { callCost } from "@server/engine-runs/+lib.ts"
+import { readStalls } from "@server/engine-overview/banner.ts"
+import { landsFirst } from "./lands-first.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 
@@ -523,10 +526,130 @@ Deno.test("a subagent's lines belong to the subagent, though they carry the main
   })
 })
 
+Deno.test("expiry removes root and subagent text once and keeps fork costs and stall totals", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    files.put(ORIGINAL_PATH, ORIGINAL_LINES + userLine(20, `private`), FIRST_MTIME)
+    files.put(SUBAGENT_PATH, callLine(ORIGINAL, `s1`, 1, 2000), FIRST_MTIME)
+    files.put(FORK_PATH, FORK_TEXT, FIRST_MTIME)
+    await pass(sql, files)
+    await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, deadline_sec,
+      budget_micros, max_turns, allow, started_at, status)
+      VALUES (${ORIGINAL}::uuid, 'lead', 3, 'opus', 'medium', '/home/me', 600, 1000000, 10, '[]',
+        ${SINCE}, 'done')`
+    const before = await owners(sql)
+    const bins = await sql`SELECT * FROM engine_api_call_bins ORDER BY session_id, bin`
+    const stalls = await sql`SELECT * FROM v_stalls`
+    const since = new Date(`2026-11-02T09:10:00Z`)
+    expect(stalls).toHaveLength(1)
+    await sql.begin((tx) => expireMessages(tx, []))
+    await sql.begin((tx) => expireMessages(tx, [SESSION]))
+    expect(await owners(sql)).toEqual(before)
+    for (const ids of [[ORIGINAL, ORIGINAL], [ORIGINAL]]) {
+      await sql.begin((tx) => expireMessages(tx, ids))
+      expect(await owners(sql)).toEqual({
+        [FORK]: OLD_OWNERS[FORK],
+        [ORIGINAL]: { ...OLD_OWNERS[ORIGINAL], messages: null },
+        [`${ORIGINAL}:s1`]: { ...before[`${ORIGINAL}:s1`], messages: null },
+      })
+      expect(await sql`SELECT * FROM v_stalls`).toEqual(stalls)
+      expect(await sql`SELECT * FROM engine_api_call_bins ORDER BY session_id, bin`).toEqual(bins)
+      expect(await readStalls(sql, since)).toEqual([stalls[0].to_at])
+    }
+    const markers = await sql`SELECT * FROM engine_expired_messages`
+    expect(markers).toHaveLength(4)
+    expect(Object.keys(markers[0]).sort()).toEqual([`at`, `session_id`, `uuid`])
+    expect(await sql`SELECT * FROM engine_expired_transcripts ORDER BY id`.values())
+      .toEqual([[SESSION], [ORIGINAL]])
+  })
+})
+
+for (const forkFirst of [true, false]) {
+  Deno.test(`expiry blocks replay with the ${forkFirst ? "fork" : "original"} first`, async () => {
+    await withSchema(async (sql) => {
+      const files = memoryFiles()
+      files.put(ORIGINAL_PATH, ORIGINAL_LINES + userLine(3), FIRST_MTIME)
+      await pass(sql, files)
+      await sql.begin((tx) => expireMessages(tx, [ORIGINAL]))
+      await sql`DELETE FROM engine_transcript_files`
+      files.remove(ORIGINAL_PATH)
+      files.reads.length = 0
+      const fork = [FORK_PATH, FORK_TEXT + userLine(3) + callLine(ORIGINAL, `late`, 5, 3000)]
+      const original = [ORIGINAL_PATH, ORIGINAL_LINES + userLine(4)]
+      const [first, second] = forkFirst ? [fork, original] : [original, fork]
+      files.put(first[0], first[1], FIRST_MTIME)
+      await pass(sql, files)
+      files.put(second[0], second[1], FIRST_MTIME)
+      files.put(SUBAGENT_PATH, userLine(6), FIRST_MTIME)
+      await pass(sql, files)
+      const replay = files.reads.map(([path]) => path)
+        .filter((path) => path === ORIGINAL_PATH || path === FORK_PATH)
+      expect(replay).toEqual(forkFirst ? [FORK_PATH, ORIGINAL_PATH] : [ORIGINAL_PATH, FORK_PATH])
+      expect(await sql`SELECT uuid FROM engine_messages`.values()).toEqual([[`m-f1`]])
+      expect((await owners(sql))[FORK]).toMatchObject({ calls: 2, cost: cost(4000, 3000) })
+    })
+  })
+}
+
+Deno.test("expiry rolls back both the deletion and the replay guard", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    files.put(PATH, userLine(1), FIRST_MTIME)
+    await pass(sql, files)
+    await expect(sql.begin(async (tx) => {
+      await expireMessages(tx, [SESSION])
+      expect(await tx`SELECT uuid FROM engine_messages`.values()).toEqual([])
+      throw new Error(`abort expiry`)
+    })).rejects.toThrow(`abort expiry`)
+    files.append(PATH, userLine(2), SECOND_MTIME)
+    await pass(sql, files)
+    expect(await count(sql, `engine_messages`)).toBe(2)
+    await sql`DELETE FROM engine_messages`
+    await sql`DELETE FROM engine_transcript_files`
+    await pass(sql, files)
+    expect(await count(sql, `engine_messages`)).toBe(2)
+  })
+})
+
+Deno.test("expiry before the first import holds the pass until commit and blocks late lines", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    files.put(PATH, userLine(1), FIRST_MTIME)
+    await landsFirst(sql, (tx) => expireMessages(tx, [SESSION]), () => pass(sql, files))
+    expect(await count(sql, `engine_messages`)).toBe(0)
+  })
+})
+
+Deno.test("expiry waits for an active import and removes its committed messages", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    files.put(PATH, userLine(1), FIRST_MTIME)
+    const read = files.readFrom
+    let expiry: Promise<unknown> | undefined
+    files.readFrom = async (...args) => {
+      expiry = sql.begin((tx) => expireMessages(tx, [SESSION]))
+      expiry.catch(() => {}) // Awaited after the importer releases the lock.
+      await waitFor(async () => {
+        const waiting = await sql`SELECT 1 FROM pg_locks JOIN pg_stat_activity USING (pid)
+          WHERE locktype = 'advisory' AND objid = ${IMPORT_LOCK} AND NOT granted
+            AND application_name = current_setting('application_name')`
+        return waiting.length > 0
+      })
+      return read(...args)
+    }
+    try {
+      await pass(sql, files)
+    } finally {
+      await expiry
+    }
+    expect(await count(sql, `engine_messages`)).toBe(0)
+  })
+})
+
 /** Waits up to two seconds for `ready`, then fails. */
-async function waitFor(ready: () => boolean): Promise<void> {
+async function waitFor(ready: () => boolean | Promise<boolean>): Promise<void> {
   const deadline = Date.now() + 2000
-  while (!ready()) {
+  while (!await ready()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting`)
     await new Promise((resolve) => setTimeout(resolve, 20))
   }

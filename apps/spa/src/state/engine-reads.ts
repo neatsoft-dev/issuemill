@@ -8,6 +8,7 @@ import { engineSpendStore } from "./engine-spend.ts"
 import { digestsStore, digestStore } from "./engine-digests.ts"
 import { resetRunForms } from "./run-forms.ts"
 import { engineAnswers } from "./engine-answers.ts"
+import { clearHiddenSkipped, recordHiddenSkipped } from "./data-age.ts"
 
 /** Open engine pages and the rail badge share the mirror hint and sign-out cleanup. */
 const stores = [
@@ -54,8 +55,10 @@ function read(store: EngineStore): Promise<void> {
     if (queued.get(store) !== trailing) return
     queued.delete(store)
     // A tab hidden meanwhile reads when it is shown again.
-    if (hidden()) due = true
-    else if (store.isOpen()) return read(store)
+    if (hidden()) {
+      due = true
+      recordHiddenSkipped()
+    } else if (store.isOpen()) return read(store)
   })
   queued.set(store, trailing)
   return trailing
@@ -65,7 +68,10 @@ export const engineReads = {
   /** Reads every open engine store. A hidden tab only notes that it owes a read ({@link shown}). */
   async refresh() {
     due = hidden()
-    if (due) return
+    if (due) {
+      recordHiddenSkipped()
+      return
+    }
     await Promise.all(stores.filter((store) => store.isOpen()).map(read))
   },
   /** The tab is shown again: reads once if a read is owed. */
@@ -74,6 +80,7 @@ export const engineReads = {
   },
   reset() {
     due = false
+    clearHiddenSkipped()
     queued.clear()
     for (const store of stores) store.reset()
     // Drafts and errors typed or seen by the person signing out leave with the session.

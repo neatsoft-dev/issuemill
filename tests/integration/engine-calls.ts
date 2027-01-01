@@ -21,6 +21,7 @@ import {
   setProjectLive,
   setProjectReview,
   setProjectStop,
+  setWorkstationCpu,
 } from "@server/engine-settings/+lib.ts"
 import { requestTestPush } from "@server/engine-pushes/+lib.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -54,6 +55,7 @@ import {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWorkstationCpuSetCommand,
 } from "../../apps/api/cqrs/commands.ts"
 import { createSessionGate } from "../../apps/api/cqrs/session-gate.ts"
 import {
@@ -78,6 +80,7 @@ import {
   createEnginePushTestHandler,
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
+  createEngineWorkstationCpuSetHandler,
 } from "../../apps/api/features/engine/handlers.ts"
 import { noKeptPages } from "../../apps/api/_testing/fake-engine-dependencies.ts"
 import { engineOperationsOnBuses } from "../../apps/api/features/engine/operations.ts"
@@ -143,6 +146,7 @@ export function engineCalls(
       setGroupLimit(app, group, value, expected, actor, scope, at),
     setCeiling: (value, expected, actor) => setCeiling(app, value, expected, actor),
     setLoadLimits: (value, expected, actor) => setLoadLimits(app, value, expected, actor),
+    setWorkstationCpu: (value, expected, actor) => setWorkstationCpu(app, value, expected, actor),
     setPriorities: (value, expected, actor, scope) =>
       setPriorities(app, value, expected, actor, scope),
     requestTestPush: (actor, at) => requestTestPush(app, actor, at),
@@ -167,6 +171,7 @@ export function engineCalls(
   bus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(dependencies))
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
+  bus.register(EngineWorkstationCpuSetCommand, createEngineWorkstationCpuSetHandler(dependencies))
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
   bus.register(EnginePushTestCommand, createEnginePushTestHandler(dependencies))
   const route = createCallRoute({

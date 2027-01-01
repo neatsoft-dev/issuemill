@@ -1,5 +1,5 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { readInstall, setInstall, setPause } from "@server/engine-settings/+lib.ts"
+import { setInstall, setPause } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -37,6 +37,7 @@ import {
   ingest,
   INGEST_POLL_MS,
   ingestState,
+  insertRun,
   messageFile,
   messageText,
   NO_RESUME,
@@ -88,6 +89,7 @@ import {
   failureHold,
   limitHold,
   noAccount,
+  noSignIn,
   OLD_REPO,
   PAUSE_SET_EVENT,
   Provider,
@@ -104,6 +106,7 @@ import {
   ANSWER,
   RATE_LIMIT_LINE,
   resultLine,
+  RUN,
   SESSION_ONLY_LINE,
   SESSION_RESETS_AT,
   spendLine,
@@ -125,7 +128,7 @@ import {
 } from "@server/engine-runs/testing/agy-stream.ts"
 import { type Push, PushKind } from "@server/engine-pushes/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
-import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
+import { accountInGroup, engineGroup, onAccount, OTHER_GROUP, otherGroup } from "./engine-groups.ts"
 
 /**
  * The run lifecycle (docs/engine-runs.md) on a real Postgres with every migration applied, with
@@ -161,8 +164,16 @@ const { withSchema, withFreshSchema } = migratedSchema({
   seed: async (sql) => {
     // A project runs only on an account of its group: these runs' projects are on `personal`.
     for (const project of [`seed`, `shop`]) await onAccount(sql, project, `personal`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
   },
 })
+
+/** Puts `client-app` on `neatsoft`, which the host offers, in a group of their own. */
+async function signedClientApp(sql: postgres.Sql): Promise<void> {
+  await accountInGroup(sql, `neatsoft`, await otherGroup(sql))
+  await onAccount(sql, `client-app`, `neatsoft`)
+  await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft') ON CONFLICT DO NOTHING`
+}
 
 /** The engine's deps over fakes; the clock is `clock.at`, and `sleep` moves it. */
 interface World {
@@ -359,7 +370,9 @@ Deno.test(`a run started with a start note records that note as its start event,
       brief,
       startNote: `direction review of a (product)`,
     })
-    expect((await runEvents(sql, plain))[0].detail).toBe(brief)
+    expect((await runEvents(sql, plain))[0].detail).toBe(
+      `account personal: weighted rotation (0 starts, weight 1)\n${brief}`,
+    )
     const [event] = await runEvents(sql, noted)
     expect(event).toMatchObject({
       kind: RunEventKind.Start,
@@ -559,12 +572,16 @@ Deno.test(`a read run's claude gets the supervisor's DB_HOST and DB_PORT`, async
     const env = await childEnvWithDb(sql, INPUT, DB_ADDRESS)
     expect(env.DB_HOST).toBe(`127.0.0.1`)
     expect(env.DB_PORT).toBe(`5442`)
+    expect(env.ENGINE_DB_HOST).toBe(DB_ADDRESS.DB_HOST)
+    expect(env.ENGINE_DB_PORT).toBe(DB_ADDRESS.DB_PORT)
   })
 })
 
 Deno.test(`a read run's claude gets no DB_HOST or DB_PORT when the supervisor has none`, async () => {
   await withSchema(async (sql) => {
     const env = await childEnvWithDb(sql, INPUT, {})
+    expect(`ENGINE_DB_HOST` in env).toBe(false)
+    expect(`ENGINE_DB_PORT` in env).toBe(false)
     expect(`DB_HOST` in env).toBe(false)
     expect(`DB_PORT` in env).toBe(false)
   })
@@ -585,7 +602,7 @@ const NEATSOFT_INPUT: StartInput = { ...INPUT, cwd: `/home/u/sync/code/client-ap
 Deno.test(`project and manual runs launch their own named accounts`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    await onAccount(sql, `client-app`, `neatsoft`)
+    await signedClientApp(sql)
     const client = await started(w, NEATSOFT_INPUT)
     const other = await started(w, { ...INPUT, cwd: `/work`, account: `personal` })
     expect((await getRun(sql, client))!.account).toBe(`neatsoft`)
@@ -603,7 +620,7 @@ Deno.test(`project and manual runs launch their own named accounts`, async () =>
 Deno.test(`a run's rate_limit_event becomes its account's usage, and a later one without a window keeps that window`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    await onAccount(sql, `client-app`, `neatsoft`)
+    await signedClientApp(sql)
     w.env.set(`SERVICE_RESULT`, `success`)
     /** Runs one run of client-app whose stream holds `line`, from start to finish. */
     const runWith = async (line: string) => {
@@ -636,7 +653,7 @@ Deno.test(`a run's rate_limit_event becomes its account's usage, and a later one
 Deno.test(`a project whose account has no token file starts no run and leaves nothing`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    await onAccount(sql, `client-app`, `neatsoft`)
+    await signedClientApp(sql)
     w.tokens.delete(`neatsoft`)
     const outcome = await start(w.deps, NEATSOFT_INPUT)
     expect(outcome.body).toEqual({ success: false, error: `No sign-in for account neatsoft` })
@@ -652,8 +669,8 @@ Deno.test(`a project whose account has no token file starts no run and leaves no
 Deno.test(`a project whose account is signed in under two agents starts no run and leaves nothing`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    await onAccount(sql, `client-app`, `neatsoft`)
-    // The dispatcher offers the name under neither, so it has no engine_accounts row.
+    await signedClientApp(sql)
+    // The dispatcher has not read the host since, so the account's offered row is still there.
     w.deps.accountFiles = accountHost({
       [`/home/owner/.config/claude-neatsoft/token`]: `fake-token-neatsoft`,
       [`/home/owner/.config/codex-neatsoft/auth.json`]: `{}`,
@@ -670,17 +687,15 @@ Deno.test(`a project whose account is signed in under two agents starts no run a
   })
 })
 
-Deno.test(`a project whose account is signed in to Claude Code only, with no offered row, runs Claude Code`, async () => {
+Deno.test(`a group with no offered account starts no run, though the host has a sign-in`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     await onAccount(sql, `client-app`, `neatsoft`)
-    w.deps.accountFiles = accountHost({
-      [`/home/owner/.config/claude-neatsoft/token`]: `fake-token-neatsoft`,
-      [`/home/owner/.config/codex-work/auth.json`]: `{}`,
-    }).port
-    const id = await started(w, { ...NEATSOFT_INPUT, mode: RunMode.Write })
-    const run = (await getRun(sql, id))!
-    expect([run.account, run.provider]).toEqual([`neatsoft`, Provider.Claude])
+    await sql`DELETE FROM engine_accounts`
+    const outcome = await start(w.deps, { ...NEATSOFT_INPUT, mode: RunMode.Write })
+    const error = `${noSignIn(`neatsoft`)}; ${noSignIn(`personal`)}`
+    expect(outcome.body).toEqual({ success: false, error })
+    expect(await sql`SELECT id FROM runs`).toEqual([])
   })
 })
 
@@ -696,16 +711,16 @@ Deno.test(`a project with no account starts no run, never on personal, and anoth
   })
 })
 
-Deno.test(`a project whose account is in another group starts no run, even with the database's tie gone`, async () => {
+Deno.test(`a project never runs on its stored account once that left its group, even with the database's tie gone`, async () => {
   await withFreshSchema(async (sql) => {
     const w = world(sql)
-    await onAccount(sql, `client-app`, `neatsoft`)
+    await signedClientApp(sql)
     // Only a lost constraint lets the pair drift; the supervisor still refuses it.
     await sql`ALTER TABLE project_accounts DROP CONSTRAINT project_accounts_account_group_fkey`
-    const other = await otherGroup(sql)
+    const other = await engineGroup(sql)
     await sql`UPDATE account_groups SET group_id = ${other} WHERE account = 'neatsoft'`
     const outcome = await start(w.deps, NEATSOFT_INPUT)
-    expect(outcome.body).toEqual({ success: false, error: accountOutsideGroup(`neatsoft`) })
+    expect(outcome.body).toEqual({ success: false, error: `Group ${OTHER_GROUP} has no account` })
     expect(await sql`SELECT id FROM runs`).toEqual([])
     expect(w.runner.started).toEqual([])
     await started(w)
@@ -716,7 +731,7 @@ Deno.test(`a project whose account is in another group starts no run, even with 
 Deno.test(`a token removed after the start fails the run in the supervisor, with no fallback`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    await onAccount(sql, `client-app`, `neatsoft`)
+    await signedClientApp(sql)
     const id = await started(w, NEATSOFT_INPUT)
     w.tokens.delete(`neatsoft`)
     const outcome = await supervise(w.deps, id)
@@ -734,7 +749,7 @@ const BOTH = `it has both token and api-key, so remove one`
 Deno.test(`a refused sign-in's cause reaches start's answer, and no run row is left`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    await onAccount(sql, `client-app`, `neatsoft`)
+    await signedClientApp(sql)
     w.tokens.delete(`neatsoft`)
     w.causes.set(`neatsoft`, BOTH)
     const outcome = await start(w.deps, NEATSOFT_INPUT)
@@ -750,7 +765,7 @@ Deno.test(`a refused sign-in's cause reaches start's answer, and no run row is l
 Deno.test(`a sign-in that goes bad after the start fails the run with its cause`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    await onAccount(sql, `client-app`, `neatsoft`)
+    await signedClientApp(sql)
     const id = await started(w, NEATSOFT_INPUT)
     w.tokens.delete(`neatsoft`)
     w.causes.set(`neatsoft`, BOTH)
@@ -1970,6 +1985,7 @@ Deno.test(`a failed lead room check releases the lock without starting`, async (
 Deno.test(`concurrent guarded leads serialize their room checks until commit`, async () => {
   await migratedSchema({ max: 2 }).withFreshSchema(async (sql) => {
     await onAccount(sql, `shop`, `personal`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
     const w = world(sql)
     const checks: boolean[] = []
     const launches = [7, 8].map((n) =>
@@ -2314,6 +2330,104 @@ Deno.test(`a run whose unit is gone is closed as failed when the boot time is un
   })
 })
 
+/** A started run that belongs to another machine: this host has no unit for it. */
+async function startedElsewhere(w: World): Promise<string> {
+  const id = await started(w)
+  await w.deps.sql`UPDATE runs SET worker_node = ${uuidV7()} WHERE id = ${id}`
+  w.runner.states.set(id, { alive: false, result: `success` })
+  return id
+}
+
+/** Every run id `activeRuns` asks this host's systemd about. */
+function askedUnits(w: World): string[] {
+  const asked: string[] = []
+  const status = w.runner.status
+  w.runner.status = (id) => {
+    asked.push(id)
+    return status(id)
+  }
+  return asked
+}
+
+Deno.test(`a run keeps the worker node it was inserted with, and none when started here`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const local = (await getRun(sql, await started(w)))!
+    const workerNode = uuidV7()
+    const id = uuidV7()
+    await insertRun(sql, { ...local, id, workerNode })
+    expect((await getRun(sql, id))!.workerNode).toBe(workerNode)
+    const rows = await sql`SELECT worker_node FROM runs WHERE id = ${local.id}`
+    expect(rows).toEqual([{ worker_node: null }])
+  })
+})
+
+Deno.test(`another machine's run stays running while a local run with a gone unit is closed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const remote = await startedElsewhere(w)
+    const local = await started(w, { ...INPUT, id: uuidV7() })
+    w.runner.states.set(local, { alive: false, result: `success` })
+    w.clock.at += 61_000
+    const asked = askedUnits(w)
+    expect((await activeRuns(w.deps)).map((run) => run.id)).toEqual([remote])
+    expect((await getRun(sql, remote))!.status).toBe(RunStatus.Running)
+    expect((await getRun(sql, local))!.status).toBe(RunStatus.Failed)
+    expect(asked).toEqual([local])
+    expect(w.docker.calls.flat().filter((arg) => arg.includes(remote))).toEqual([])
+  })
+})
+
+Deno.test(`another machine's run started before this host booted stays running`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await startedElsewhere(w)
+    w.boot.at = new Date(T0.getTime() + 30_000)
+    w.clock.at += 61_000
+    expect((await activeRuns(w.deps)).map((run) => run.id)).toEqual([id])
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Running)
+    expect(w.docker.calls).toEqual([])
+  })
+})
+
+for (const now of [false, true]) {
+  const form = now ? `stop --now` : `stop`
+  Deno.test(`${form} refuses another machine's running run and changes nothing`, async () => {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      const id = await startedElsewhere(w)
+      const before = await kinds(sql, id)
+      const written: string[] = []
+      const write = w.files.writePrivate
+      w.files.writePrivate = (path, text) => {
+        written.push(path)
+        return write(path, text)
+      }
+      const outcome = await stop(w.deps, id, now)
+      expect(outcome.body).toEqual({
+        success: false,
+        error: `run ${id} is on another machine and cannot be stopped from here`,
+      })
+      expect(await kinds(sql, id)).toEqual(before)
+      expect(await readRunStop(sql, id)).toBeNull()
+      expect(written).toEqual([])
+      expect(w.runner.stopped).toEqual([])
+    })
+  })
+}
+
+Deno.test(`stop answers the status of another machine's run that has ended`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await startedElsewhere(w)
+    await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = now() WHERE id = ${id}`
+    expect((await stop(w.deps, id, false)).body).toEqual({
+      success: true,
+      output: { id, status: `done` },
+    })
+  })
+})
+
 Deno.test(`a settle that throws for a gone unit closed as stopped is recorded on the run`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
@@ -2530,7 +2644,13 @@ async function endedLead(
   mode = RunMode.Lead,
   input = INPUT,
 ): Promise<string> {
+  // A group starts nothing on a held account, so the run starts as one already going when the
+  // hold was set.
+  const held = await w.deps.sql`DELETE FROM engine_account_holds RETURNING *`
   const id = await started(w, { ...input, id: uuidV7(), mode, issue: issue ?? undefined })
+  for (const row of held) {
+    await w.deps.sql`INSERT INTO engine_account_holds ${w.deps.sql(row)}`
+  }
   if (line) w.files.append(runFiles(RUNS_DIR, id).events, `${line}\n`)
   w.clock.at += 1000
   await finished(w, id, result)
@@ -2571,7 +2691,7 @@ async function heldBefore(
   return until
 }
 
-Deno.test(`a read run on a held account is refused with the hold's message and leaves nothing, a lapsed hold does not refuse, and a write run is not refused`, async () => {
+Deno.test(`a read run on a held account is refused with the hold's message and leaves nothing, a lapsed hold does not refuse, and neither does its group start a write`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     const limit = await heldBefore(w, null, 60_000)
@@ -2581,7 +2701,7 @@ Deno.test(`a read run on a held account is refused with the hold's message and l
     })
     expect(await sql`SELECT id FROM runs`).toEqual([])
     expect(w.runner.started).toEqual([])
-    await started(w, { ...INPUT, mode: RunMode.Write })
+    expect((await start(w.deps, { ...INPUT, mode: RunMode.Write })).accountUnavailable).toBe(true)
     // A hold the failed leads set refuses in its own words.
     await sql`DELETE FROM engine_account_holds`
     const failed = await heldBefore(w, 15, 60_000)
@@ -2597,12 +2717,14 @@ Deno.test(`a read run on a held account is refused with the hold's message and l
 Deno.test(`#1782 no implicit account, project override or borrowing a tooling account on hold`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
+    await accountInGroup(sql, `neatsoft`, await otherGroup(sql))
     await onAccount(sql, `ringmaster`, `neatsoft`)
     await sql`INSERT INTO engine_accounts (account,provider) VALUES ('neatsoft',${Provider.Claude})`
     const manual = { ...INPUT, cwd: `/work` }
     expect((await start(w.deps, manual)).body).toMatchObject({ success: false })
-    expect((await start(w.deps, { ...INPUT, account: `neatsoft` })).body).toMatchObject({
+    expect((await start(w.deps, { ...INPUT, account: `neatsoft` })).body).toEqual({
       success: false,
+      error: accountOutsideGroup(`neatsoft`),
     })
     const limit = await heldBefore(w, null, 60_000)
     for (const mode of [RunMode.Read, RunMode.Plan]) {
@@ -2656,7 +2778,7 @@ Deno.test(`two failed lead runs of an account hold it for 15 minutes, with no pu
 Deno.test(`a failed lead of one account and then one of another hold neither, and the first's next failure holds only it`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
-    await onAccount(sql, `client-app`, `neatsoft`)
+    await signedClientApp(sql)
     await endedLead(w, `spy4x/seed#1`)
     await endedLead(w, `acme/client-app#1`, `exit-code`, undefined, RunMode.Lead, NEATSOFT_INPUT)
     expect(await accountHolds(sql)).toEqual([])
@@ -3004,15 +3126,100 @@ Deno.test(`a refusal that ends after a failure hold turns it into a limit hold`,
   })
 })
 
-Deno.test(`a timed-out lead and a lead over its budget hold their account`, async () => {
-  await withSchema(async (sql) => {
-    const w = world(sql)
-    await endedLead(w, `spy4x/seed#1`, `timeout`)
-    const budget = resultLine({ subtype: `error_max_budget_usd`, structured_output: undefined })
-    const last = await endedLead(w, `spy4x/seed#2`, `success`, budget)
-    expect((await getRun(sql, last))!.status).toBe(RunStatus.Budget)
-    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 15, failures: 15 }])
-  })
+/** One way a lead ends: `endedLead`'s systemd result and event line, and the status it stores. */
+type LeadEnd = [name: string, service: string, line: string | undefined, status: RunStatus]
+
+/** A result event of `subtype` that holds no answer, plus `fields`. */
+const unanswered = (subtype: string, fields: Record<string, unknown> = {}) =>
+  resultLine({ subtype, structured_output: undefined, ...fields })
+
+/** Ends that are no fault of the account: its agent worked. */
+const NO_FAULTS: LeadEnd[] = [
+  [`timeout`, `timeout`, undefined, RunStatus.Timeout],
+  [`budget`, `success`, unanswered(`error_max_budget_usd`), RunStatus.Budget],
+  [`turns`, `success`, unanswered(`error_max_turns`), RunStatus.Turns],
+  [
+    `an answer that says failed`,
+    `success`,
+    resultLine({ structured_output: { ...ANSWER, status: `failed` } }),
+    RunStatus.Failed,
+  ],
+]
+
+/** Ends by a fault of the account or its agent: `failed` with no valid answer. */
+const FAULTS: LeadEnd[] = [
+  [`no result`, `exit-code`, undefined, RunStatus.Failed],
+  [`an error result`, `exit-code`, unanswered(`error_during_execution`), RunStatus.Failed],
+  [
+    `a success with no answer`,
+    `exit-code`,
+    unanswered(`success`, {
+      is_error: true,
+      result: `API Error: Unable to connect to API: SSL certificate has expired`,
+    }),
+    RunStatus.Failed,
+  ],
+  [
+    `an invalid answer`,
+    `success`,
+    resultLine({ structured_output: { status: `failed` } }),
+    RunStatus.Failed,
+  ],
+]
+
+/** Ends a lead on issue `n` the way `end` says, and checks the status it stored. */
+async function leadEnds(w: World, n: number, [, service, line, status]: LeadEnd) {
+  const id = await endedLead(w, `spy4x/seed#${n}`, service, line)
+  expect((await getRun(w.deps.sql, id))!.status).toBe(status)
+}
+
+Deno.test(`two leads in a row that end by timeout, budget, turns or a failed answer hold nothing`, async () => {
+  for (const end of NO_FAULTS) {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      await leadEnds(w, 1, end)
+      await leadEnds(w, 2, end)
+      expect([end[0], await accountHolds(sql)]).toEqual([end[0], []])
+    })
+  }
+})
+
+Deno.test(`a timeout, budget, turns or failed answer between two faults breaks the streak`, async () => {
+  for (const end of NO_FAULTS) {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      await leadEnds(w, 1, FAULTS[0])
+      await leadEnds(w, 2, end)
+      await leadEnds(w, 3, FAULTS[0])
+      expect([end[0], await accountHolds(sql)]).toEqual([end[0], []])
+    })
+  }
+})
+
+Deno.test(`a timeout, budget, turns or failed answer clears a failure hold that ran out`, async () => {
+  for (const end of NO_FAULTS) {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      await heldBefore(w, 120)
+      await leadEnds(w, 1, end)
+      expect([end[0], await accountHolds(sql)]).toEqual([end[0], []])
+      await leadEnds(w, 2, FAULTS[0])
+      await leadEnds(w, 3, FAULTS[0])
+      expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 15, failures: 15 }])
+    })
+  }
+})
+
+Deno.test(`two leads in a row that fail with no valid answer hold their account`, async () => {
+  for (const end of FAULTS) {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      await leadEnds(w, 1, end)
+      await leadEnds(w, 2, end)
+      expect([end[0], await accountHolds(sql)])
+        .toEqual([end[0], [{ account: `personal`, minutes: 15, failures: 15 }]])
+    })
+  }
 })
 
 Deno.test(`two failed runs that are not leads hold nothing`, async () => {
@@ -3390,6 +3597,8 @@ const CODEX_INPUT: StartInput = {
 async function codexWorld(sql: postgres.Sql): Promise<World> {
   const w = world(sql)
   await onAccount(sql, `codex-app`, CODEX_ACCOUNT)
+  // The host offers no other account of the group until a test offers one.
+  await sql`DELETE FROM engine_accounts`
   await sql`
     INSERT INTO engine_accounts (account, provider) VALUES (${CODEX_ACCOUNT}, ${Provider.Codex})`
   w.tokens.set(CODEX_ACCOUNT, CODEX_HOME)
@@ -3533,7 +3742,7 @@ Deno.test(`a Codex run whose subagents' files cannot be read records its own est
 Deno.test(`a read run of a Codex project runs Claude Code on personal`, async () => {
   await withSchema(async (sql) => {
     const w = await codexWorld(sql)
-    await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
     const id = await started(w, { ...CODEX_INPUT, mode: RunMode.Read })
     const run = (await getRun(sql, id))!
     expect([run.account, run.provider]).toEqual([`personal`, Provider.Claude])
@@ -3748,6 +3957,8 @@ const AGY_INPUT: StartInput = { ...CODEX_INPUT, cwd: `/home/u/sync/code/agy-app`
 async function agyWorld(sql: postgres.Sql): Promise<World> {
   const w = world(sql)
   await onAccount(sql, `agy-app`, AGY_ACCOUNT)
+  // The host offers no other account of the group until a test offers one.
+  await sql`DELETE FROM engine_accounts`
   await sql`
     INSERT INTO engine_accounts (account, provider) VALUES (${AGY_ACCOUNT}, ${Provider.Antigravity})`
   w.tokens.set(AGY_ACCOUNT, `/home/owner/.config/agy-google`)
@@ -3863,6 +4074,34 @@ Deno.test(`an Antigravity write run on the machine's own harness reads its brief
     await supervise(w.deps, id)
     expect(stdinOf(w, w.execs.at(-1)!)).toBe(agyStdin(given(AGY_INPUT.brief)))
     expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(given(AGY_INPUT.brief))
+  })
+})
+
+Deno.test(`a group with only an Antigravity account plans on it, sandboxed, on the brief alone without the harness rules`, async () => {
+  await withSchema(async (sql) => {
+    const w = await agyWorld(sql)
+    w.deps.harness = () => Promise.resolve(HARNESS)
+    const id = await started(w, { ...AGY_INPUT, mode: RunMode.Plan })
+    expect(await accountOf(w, id)).toBe(AGY_ACCOUNT)
+    await supervise(w.deps, id)
+    const argv = w.execs.at(-1)!
+    expect(argv).toContain(`agy`)
+    expect(argv.slice(argv.indexOf(`--mode`), -1))
+      .toEqual([`--mode`, `plan`, `--sandbox`, `--settings`])
+    expect(argv).not.toContain(`--dangerously-skip-permissions`)
+    expect(stdinOf(w, argv)).toBe(agyStdin(AGY_INPUT.brief))
+  })
+})
+
+Deno.test(`a group with only an Antigravity account refuses a read and starts nothing`, async () => {
+  await withSchema(async (sql) => {
+    const w = await agyWorld(sql)
+    expect((await start(w.deps, { ...AGY_INPUT, mode: RunMode.Read })).body).toEqual({
+      success: false,
+      error: `no eligible account in the group pool for read`,
+    })
+    expect(await sql`SELECT id FROM runs`).toEqual([])
+    expect(w.runner.started).toEqual([])
   })
 })
 
@@ -4230,55 +4469,215 @@ Deno.test(`a newer usage reading announces an engine change, an older one kept o
   )
 })
 
-Deno.test(`group pool keeps Read and Plan on group Claude and switches writes only on quota`, async () => {
+/** Offers each account of `weights` on the host, in the engine's group, with its weight. */
+async function offer(w: World, weights: Record<string, number>): Promise<void> {
+  for (const [account, weight] of Object.entries(weights)) {
+    await accountInGroup(w.deps.sql, account)
+    await w.deps.sql`UPDATE account_groups SET weight = ${weight} WHERE account = ${account}`
+    await w.deps.sql`INSERT INTO engine_accounts (account) VALUES (${account})
+      ON CONFLICT DO NOTHING`
+    if (!w.tokens.has(account)) w.tokens.set(account, `fake-token-${account}`)
+  }
+}
+
+const accountOf = async (w: World, id: string) => (await getRun(w.deps.sql, id))!.account
+
+Deno.test(`a group's runs are shared by weight, and its zero-weight reserve starts one only while the others are held`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await offer(w, { personal: 3, neatsoft: 1, areserve: 0 })
+    const used: (string | null | undefined)[] = []
+    for (let i = 0; i < 8; i++) {
+      used.push(await accountOf(w, await started(w, { ...INPUT, mode: RunMode.Write })))
+    }
+    expect(used.filter((account) => account === `personal`)).toHaveLength(6)
+    expect(used.filter((account) => account === `neatsoft`)).toHaveLength(2)
+    await heldBefore(w, null, 60_000, `personal`)
+    await heldBefore(w, null, 60_000, `neatsoft`)
+    expect(await accountOf(w, await started(w))).toBe(`areserve`)
+  })
+})
+
+Deno.test(`two starts of a group that were both placed before either was recorded end on two accounts`, async () => {
+  await migratedSchema({ max: 3 }).withFreshSchema(async (sql) => {
+    await onAccount(sql, `seed`, `personal`)
+    const w = world(sql)
+    await offer(w, { personal: 1, neatsoft: 1 })
+    let starts: ReturnType<typeof start>[] = []
+    // No run can be recorded until this transaction ends, with both starts waiting to record one.
+    await sql.begin(async (tx) => {
+      await tx`LOCK TABLE runs IN SHARE MODE`
+      starts = [start(w.deps, INPUT), start(w.deps, INPUT)]
+      for (let i = 0, waiting = 0; waiting < 2; i++) {
+        if (i === 500) throw new Error(`the two starts never waited to record their runs`)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        const [row] = await tx<{ waiting: number }[]>`
+          WITH RECURSIVE blocked AS (
+            SELECT pg_backend_pid() AS pid
+            UNION SELECT a.pid FROM pg_stat_activity a JOIN blocked b
+              ON b.pid = ANY(pg_blocking_pids(a.pid)))
+          SELECT count(*)::int - 1 AS waiting FROM blocked`
+        waiting = row.waiting
+      }
+    })
+    const outcomes = await Promise.all(starts)
+    expect(outcomes.map((outcome) => outcome.body.success)).toEqual([true, true])
+    const rows = await sql<{ account: string }[]>`SELECT account FROM runs ORDER BY account`
+    expect(rows.map((row) => row.account)).toEqual([`neatsoft`, `personal`])
+  })
+})
+
+/** `w`'s deps with `meanwhile` run after each placement, before the run is recorded. */
+const placedThen = (w: World, meanwhile: (account: string) => Promise<unknown>): EngineDeps => ({
+  ...w.deps,
+  async signIn(provider, account) {
+    await meanwhile(account)
+    return await w.deps.signIn(provider, account)
+  },
+})
+
+Deno.test(`a start that loses its turn three times runs on the account it chose last`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await offer(w, { personal: 1, neatsoft: 1 })
+    const chosen: string[] = []
+    const deps = placedThen(w, async (account) => {
+      chosen.push(account)
+      for (let i = 0; i < 2; i++) {
+        await insertRun(sql, {
+          ...RUN,
+          id: uuidV7(),
+          startedAt: T0,
+          account,
+          issue: null,
+          cwd: INPUT.cwd,
+        })
+      }
+    })
+    const outcome = await start(deps, INPUT)
+    if (!outcome.body.success) throw new Error(outcome.body.error)
+    expect(chosen).toEqual([`neatsoft`, `personal`, `neatsoft`])
+    expect(w.runner.started).toHaveLength(1)
+    expect(await accountOf(w, w.runner.started[0].id)).toBe(`neatsoft`)
+  })
+})
+
+Deno.test(`an account paused between placement and recording gets no run`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await offer(w, { personal: 1, neatsoft: 1 })
+    const deps = placedThen(w, (account) => pauseAccount(sql, account))
+    expect(await start(deps, INPUT)).toMatchObject({
+      accountUnavailable: true,
+      body: {
+        error: `neatsoft is paused: saving quota; it waits until it is resumed; ` +
+          `personal is paused: saving quota; it waits until it is resumed`,
+      },
+    })
+    expect(await sql`SELECT id FROM runs`).toEqual([])
+  })
+})
+
+Deno.test(`--account starts any eligible account of the project's group and none outside it`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await offer(w, { personal: 10, neatsoft: 0 })
+    await accountInGroup(sql, `outside`, await otherGroup(sql))
+    await sql`INSERT INTO engine_accounts (account) VALUES ('outside')`
+    w.tokens.set(`outside`, `fake-token-outside`)
+    const named = { ...INPUT, mode: RunMode.Write, account: `neatsoft` }
+    expect(await accountOf(w, await started(w, named))).toBe(`neatsoft`)
+
+    const outside = await start(w.deps, { ...named, account: `outside` })
+    expect(outside.body).toEqual({ success: false, error: accountOutsideGroup(`outside`) })
+    expect(outside.accountUnavailable).toBeFalsy()
+
+    const until = await heldBefore(w, null, 60_000, `neatsoft`)
+    expect(await start(w.deps, named)).toMatchObject({
+      accountUnavailable: true,
+      body: { success: false, error: limitHold(`neatsoft`, until.toISOString()) },
+    })
+    await pauseAccount(sql, `neatsoft`)
+    expect(await start(w.deps, named)).toMatchObject({
+      accountUnavailable: true,
+      body: { error: `neatsoft is paused: saving quota; it waits until it is resumed` },
+    })
+    expect(w.runner.started).toHaveLength(1)
+  })
+})
+
+Deno.test(`--resume stays on the earlier run's account and starts on no other`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    await offer(w, { personal: 10, neatsoft: 0 })
+    const input = { ...CODEX_INPUT, mode: RunMode.Read }
+    const resume = await started(w, { ...input, account: `neatsoft` })
+    expect(await accountOf(w, await started(w, { ...input, resume }))).toBe(`neatsoft`)
+
+    const other = await start(w.deps, { ...input, resume, account: `personal` })
+    expect(other.body).toEqual({
+      success: false,
+      error: `only the original Claude account can resume a session`,
+    })
+    const codex = await started(w, { ...CODEX_INPUT, account: CODEX_ACCOUNT })
+    expect((await start(w.deps, { ...CODEX_INPUT, resume: codex })).body)
+      .toEqual({ success: false, error: NO_RESUME })
+
+    const until = await heldBefore(w, null, 60_000, `neatsoft`)
+    expect(await start(w.deps, { ...input, resume })).toMatchObject({
+      accountUnavailable: true,
+      body: { success: false, error: limitHold(`neatsoft`, until.toISOString()) },
+    })
+    await sql`DELETE FROM engine_account_holds`
+
+    await accountInGroup(sql, `outside`, await otherGroup(sql))
+    await onAccount(sql, `codex-app`, `outside`)
+    expect((await start(w.deps, { ...input, resume })).body)
+      .toEqual({ success: false, error: accountOutsideGroup(`neatsoft`) })
+    expect(w.runner.started).toHaveLength(3)
+  })
+})
+
+Deno.test(`a group's reads and plans run on its Claude account, and its daily limit, holds of all or deletion stop every start`, async () => {
   await withSchema(async (sql) => {
     const w = await codexWorld(sql)
     const group = await engineGroup(sql)
-    await accountInGroup(sql, `neatsoft`)
-    const other = await otherGroup(sql)
-    await accountInGroup(sql, `outside`, other)
-    await sql`INSERT INTO engine_accounts (account, provider) VALUES
-      ('neatsoft', ${Provider.Claude}), ('outside', ${Provider.Antigravity})`
-    const config = JSON.stringify([{
-      group,
-      accounts: [CODEX_ACCOUNT, `outside`, `neatsoft`],
-      claude: `neatsoft`,
-    }, { group: other, accounts: [`outside`, `other-claude`], claude: `other-claude` }])
-    const vars = new Map([[`ENGINE_OWNER`, TEST_INSTALL.owner], [
-      `ENGINE_CODE_ROOT`,
-      TEST_INSTALL.codeRoot,
-    ], [`ENGINE_GROUP_POOLS`, config]])
-    setInstall(readInstall(vars))
-    try {
-      for (const mode of [RunMode.Read, RunMode.Plan, RunMode.Write]) {
-        const id = await started(w, { ...CODEX_INPUT, mode })
-        expect((await getRun(sql, id))!.account).toBe(
-          mode === RunMode.Write ? CODEX_ACCOUNT : `neatsoft`,
-        )
-      }
-      const until = new Date(T0.getTime() + 60000)
-      await sql`INSERT INTO engine_account_holds (account, until, run_id)
-        VALUES (${CODEX_ACCOUNT}, ${until}, ${uuidV7()})`
-      const id = await started(w, CODEX_INPUT)
-      expect((await getRun(sql, id))!.account).toBe(`neatsoft`)
-      await sql`UPDATE group_daily_limits SET usd = 0 WHERE group_id = ${group}`
-      expect((await start(w.deps, CODEX_INPUT)).code).not.toBe(0)
-      await sql`UPDATE group_daily_limits SET usd = 100 WHERE group_id = ${group}`
-      await sql`INSERT INTO engine_account_holds (account, until, run_id)
-        VALUES ('neatsoft', ${until}, ${uuidV7()})`
-      for (const mode of [RunMode.Read, RunMode.Write]) {
-        expect((await start(w.deps, { ...CODEX_INPUT, mode })).code).not.toBe(0)
-      }
-    } finally {
-      setInstall(TEST_INSTALL)
+    await offer(w, { neatsoft: 1 })
+    await accountInGroup(sql, `outside`, await otherGroup(sql))
+    await sql`INSERT INTO engine_accounts (account, provider)
+      VALUES ('outside', ${Provider.Antigravity})`
+    for (const mode of [RunMode.Read, RunMode.Plan, RunMode.Write]) {
+      expect(await accountOf(w, await started(w, { ...CODEX_INPUT, mode })))
+        .toBe(mode === RunMode.Write ? CODEX_ACCOUNT : `neatsoft`)
     }
+    const until = await heldBefore(w, null, 60_000, CODEX_ACCOUNT)
+    expect(await accountOf(w, await started(w, CODEX_INPUT))).toBe(`neatsoft`)
+    await sql`UPDATE group_daily_limits SET usd = 0 WHERE group_id = ${group}`
+    expect((await start(w.deps, CODEX_INPUT)).accountUnavailable).toBe(true)
+    await sql`UPDATE group_daily_limits SET usd = 100 WHERE group_id = ${group}`
+    await sql`UPDATE groups SET deleted_at = ${T0} WHERE id = ${group}`
+    expect((await start(w.deps, CODEX_INPUT)).code).not.toBe(0)
+    await sql`UPDATE groups SET deleted_at = NULL WHERE id = ${group}`
+    await heldBefore(w, null, 60_000, `neatsoft`)
+    for (const mode of [RunMode.Read, RunMode.Write]) {
+      expect((await start(w.deps, { ...CODEX_INPUT, mode })).body)
+        .toEqual({
+          success: false,
+          error: [
+            limitHold(`neatsoft`, until.toISOString()),
+            noSignIn(`personal`),
+            limitHold(CODEX_ACCOUNT, until.toISOString()),
+          ].join(`; `),
+        })
+    }
+    expect(w.runner.started).toHaveLength(4)
   })
 })
 
 Deno.test(`#1797 a held Claude account blocks both direct and fallback reads before launch`, async () => {
   await withSchema(async (sql) => {
     const w = await codexWorld(sql)
-    await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
     await heldBefore(w, null, 60_000)
     for (const cwd of [INPUT.cwd, CODEX_INPUT.cwd]) {
       expect(await start(w.deps, { ...INPUT, cwd })).toMatchObject({
@@ -4291,41 +4690,23 @@ Deno.test(`#1797 a held Claude account blocks both direct and fallback reads bef
   })
 })
 
-Deno.test(`a group pool is optional but an unconfigured group never borrows personal`, async () => {
+Deno.test(`a Codex group's read waits for a Claude account of its own and never borrows personal`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     const group = await otherGroup(sql)
     await accountInGroup(sql, CODEX_ACCOUNT, group)
     await onAccount(sql, `codex-app`, CODEX_ACCOUNT)
     await sql`INSERT INTO engine_accounts (account, provider) VALUES
-      (${CODEX_ACCOUNT}, ${Provider.Codex}), ('personal', ${Provider.Claude})`
+      (${CODEX_ACCOUNT}, ${Provider.Codex}), ('personal', ${Provider.Claude})
+      ON CONFLICT (account) DO NOTHING`
     const input = { ...CODEX_INPUT, mode: RunMode.Read }
-    expect((await start(w.deps, input)).code).not.toBe(0)
+    expect((await start(w.deps, input)).body).toEqual({
+      success: false,
+      error: `no eligible account in the group pool for read`,
+    })
     await accountInGroup(sql, `neatsoft`, group)
     await sql`INSERT INTO engine_accounts (account, provider) VALUES ('neatsoft', ${Provider.Claude})`
     expect((await getRun(sql, await started(w, input)))!.account).toBe(`neatsoft`)
-  })
-})
-
-Deno.test(`a group pool lets the same Claude fallback resume its own read`, async () => {
-  await withSchema(async (sql) => {
-    const w = await codexWorld(sql)
-    await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
-    const input = { ...CODEX_INPUT, mode: RunMode.Read }
-    const resume = await started(w, input)
-    expect((await start(w.deps, { ...input, resume })).code).toBe(0)
-  })
-})
-
-Deno.test(`a group pool cannot resume another Claude account's session after a move`, async () => {
-  await withSchema(async (sql) => {
-    const w = await codexWorld(sql)
-    await sql`INSERT INTO engine_accounts (account) VALUES ('personal'), ('neatsoft')`
-    await onAccount(sql, `codex-app`, `neatsoft`)
-    const input = { ...CODEX_INPUT, mode: RunMode.Read }
-    const resume = await started(w, input)
-    await onAccount(sql, `codex-app`, `personal`)
-    expect((await start(w.deps, { ...input, resume })).code).not.toBe(0)
   })
 })
 
@@ -4384,8 +4765,10 @@ async function briefWith(
     await accountInGroup(sql, `agy-a`)
     await accountInGroup(sql, `codex-b`, await otherGroup(sql))
     await sql`INSERT INTO engine_accounts (account, provider) VALUES
-      ('codex-a', ${Provider.Codex}), ('agy-a', ${Provider.Antigravity}),
-      ('codex-b', ${Provider.Codex})`
+      ('personal', ${Provider.Claude}), ('codex-a', ${Provider.Codex}),
+      ('agy-a', ${Provider.Antigravity}), ('codex-b', ${Provider.Codex})
+      ON CONFLICT (account) DO NOTHING`
+    await sql`UPDATE account_groups SET weight = 10 WHERE account = 'personal'`
     for (const [account, until] of pauses) await pauseAccount(sql, account, until)
     for (const [account, until, failuresWaitMs = null, signIn = false] of holds) {
       await sql`INSERT INTO engine_account_holds (account, until, run_id, failures_wait_ms, sign_in)
@@ -4417,7 +4800,6 @@ Deno.test(`a lead's brief names each spent account of its group once, with its r
     [`codex-a`, one],
     [`agy-a`, one],
     [`codex-b`, one],
-    [`personal`, one],
   ])
   expect(brief?.startsWith(`${LEAD.brief}\n\n## Paused or spent accounts\n\n`)).toBe(true)
   expect(brief?.split(`\n`).filter((line) => line.startsWith(`- `))).toEqual([
@@ -4437,7 +4819,6 @@ Deno.test(`a brief is unchanged by a pause or hold that does not count, none, or
     await briefWith(LEAD, [], [
       [`codex-a`, T0],
       [`codex-b`, later],
-      [`personal`, later],
       [`agy-a`, later, 900_000],
       [`spare`, later, null, true],
     ]),
@@ -4445,78 +4826,47 @@ Deno.test(`a brief is unchanged by a pause or hold that does not count, none, or
   expect(await briefWith(INPUT, [], [[`codex-a`, later]])).toBe(given(INPUT.brief))
 })
 
-Deno.test(`group pool passes over paused accounts and returns to the primary when its pause ends or is lifted`, async () => {
+Deno.test(`a group passes over paused accounts and uses one again when its pause ends or is lifted`, async () => {
   await withSchema(async (sql) => {
     const w = await codexWorld(sql)
-    const group = await engineGroup(sql)
-    await sql`INSERT INTO engine_accounts (account) VALUES ('personal'), ('neatsoft')`
-    await accountInGroup(sql, `neatsoft`)
-    setInstall({
-      ...TEST_INSTALL,
-      groupPools: [{
-        group,
-        accounts: [CODEX_ACCOUNT, `neatsoft`, `personal`],
-        claude: `personal`,
-      }],
-    })
-    const placed = async () => (await getRun(sql, await started(w, CODEX_INPUT)))!.account
-    try {
-      await pauseAccount(sql, CODEX_ACCOUNT)
-      expect(await placed()).toBe(`neatsoft`)
-      await pauseAccount(sql, `neatsoft`)
-      expect(await placed()).toBe(`personal`)
-      await sql`UPDATE engine_account_pauses SET until = ${T0} WHERE account = ${CODEX_ACCOUNT}`
-      expect(await placed()).toBe(CODEX_ACCOUNT)
-      await sql`UPDATE engine_account_pauses SET until = NULL`
-      expect(await placed()).toBe(`personal`)
-      await sql`DELETE FROM engine_account_pauses WHERE account = ${CODEX_ACCOUNT}`
-      expect(await placed()).toBe(CODEX_ACCOUNT)
-      // A failure hold forbids the switch, paused or not.
-      await pauseAccount(sql, CODEX_ACCOUNT)
-      await heldBefore(w, 1, 60_000, CODEX_ACCOUNT)
-      expect((await start(w.deps, CODEX_INPUT)).code).not.toBe(0)
-    } finally {
-      setInstall(TEST_INSTALL)
-    }
+    await offer(w, { personal: 1, neatsoft: 1 })
+    const placed = async () => await accountOf(w, await started(w, CODEX_INPUT))
+    await pauseAccount(sql, CODEX_ACCOUNT)
+    expect(await placed()).toBe(`neatsoft`)
+    await pauseAccount(sql, `neatsoft`)
+    expect(await placed()).toBe(`personal`)
+    await sql`UPDATE engine_account_pauses SET until = ${T0} WHERE account = ${CODEX_ACCOUNT}`
+    expect(await placed()).toBe(CODEX_ACCOUNT)
+    await sql`UPDATE engine_account_pauses SET until = NULL`
+    expect(await placed()).toBe(`personal`)
+    await sql`DELETE FROM engine_account_pauses WHERE account = ${CODEX_ACCOUNT}`
+    expect(await placed()).toBe(CODEX_ACCOUNT)
   })
 })
 
-Deno.test(`group pool places no write or lead while its primary needs a sign-in, unlike a quota hold`, async () => {
-  await withSchema(async (sql) => {
-    const w = await codexWorld(sql)
-    const group = await engineGroup(sql)
-    await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft')`
-    await accountInGroup(sql, `neatsoft`)
-    setInstall({
-      ...TEST_INSTALL,
-      groupPools: [{ group, accounts: [CODEX_ACCOUNT, `neatsoft`], claude: `neatsoft` }],
+for (const block of [`pause`, `usage-limit hold`, `failure hold`, `sign-in hold`]) {
+  Deno.test(`a ${block} on a project's own account sends its writes and leads to a peer until it ends`, async () => {
+    await withSchema(async (sql) => {
+      const w = await codexWorld(sql)
+      await offer(w, { neatsoft: 1 })
+      const until = new Date(T0.getTime() + 60_000)
+      if (block === `pause`) await pauseAccount(sql, CODEX_ACCOUNT, until)
+      else await heldBefore(w, block === `failure hold` ? 1 : null, 60_000, CODEX_ACCOUNT)
+      if (block === `sign-in hold`) await sql`UPDATE engine_account_holds SET sign_in = true`
+      const lead = { ...LEAD, cwd: CODEX_INPUT.cwd, issue: `acme/codex-app#1` }
+      for (const input of [CODEX_INPUT, lead]) {
+        expect(await accountOf(w, await started(w, input))).toBe(`neatsoft`)
+      }
+      w.clock.at = until.getTime()
+      expect(await accountOf(w, await started(w, CODEX_INPUT))).toBe(CODEX_ACCOUNT)
     })
-    const lead = { ...LEAD, cwd: CODEX_INPUT.cwd, issue: `acme/codex-app#1` }
-    try {
-      await heldBefore(w, null, 60_000, CODEX_ACCOUNT)
-      await sql`UPDATE engine_account_holds SET sign_in = true`
-      for (const input of [CODEX_INPUT, lead]) {
-        expect((await start(w.deps, input)).code).not.toBe(0)
-      }
-      expect(await sql`SELECT account FROM runs`).toEqual([])
-      expect(w.runner.started).toEqual([])
-      await sql`UPDATE engine_account_holds SET sign_in = false`
-      for (const input of [CODEX_INPUT, lead]) {
-        expect((await getRun(sql, await started(w, input)))!.account).toBe(`neatsoft`)
-      }
-      // A sign-in hold on another member only leaves that member out.
-      await sql`UPDATE engine_account_holds SET account = 'neatsoft', sign_in = true`
-      expect((await getRun(sql, await started(w, CODEX_INPUT)))!.account).toBe(CODEX_ACCOUNT)
-    } finally {
-      setInstall(TEST_INSTALL)
-    }
   })
-})
+}
 
-Deno.test(`without a pool a Codex project's read does not fall back to a paused Claude account`, async () => {
+Deno.test(`a Codex project's read is not placed on a paused Claude account`, async () => {
   await withSchema(async (sql) => {
     const w = await codexWorld(sql)
-    await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
     const read = { ...CODEX_INPUT, mode: RunMode.Read }
     await pauseAccount(sql, `personal`)
     expect((await start(w.deps, read)).body).toEqual({

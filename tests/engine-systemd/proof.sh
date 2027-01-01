@@ -10,9 +10,18 @@
 #   b. a run with a 20s deadline is killed with its whole process tree and recorded as `timeout`;
 #   c. a run in a folder that does not exist is recorded as `failed` by its own `finish`, at once.
 # Units, the container and the temp folder are removed on exit, whatever happens.
+# With `cpu` it proves the shared CPU budget instead (cpu-proof.ts).
 set -euo pipefail
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# `deno task test:engine-systemd cpu`: the shared CPU budget's controller on a scratch slice. It
+# needs no Docker and no database.
+if [ "${1:-}" = cpu ]; then
+  cd "$(dirname "$0")/../.."
+  exec deno run --no-prompt --allow-env \
+    --allow-run=systemctl,systemd-run,loginctl,/usr/bin/cat tests/engine-systemd/cpu-proof.ts
+fi
 
 command -v systemd-run >/dev/null || fail "no systemd-run on this host"
 systemctl --user show-environment >/dev/null 2>&1 || fail "no systemd user manager (systemctl --user)"

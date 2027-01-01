@@ -12,8 +12,8 @@ import {
 import type { HourCycle } from "@spy4x/time/format"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
+import { createDataAge } from "./data-age.ts"
 import {
-  copyTime,
   type EngineReadFailure,
   failureOf,
   type ReadFailure,
@@ -116,8 +116,10 @@ export function createEngineRunsStore(
   const meta = signal<RunsMeta | null>(null)
   const answered = signal<RunFilters>(NO_FILTERS)
   const failure = signal<ReadFailure | null>(null)
-  // When the device's copy shown was taken (ISO); `null` while the runs shown are fresh, or none.
-  const readAt = signal<string | null>(null)
+  const age = createDataAge()
+  // When the device's copy shown was taken (ISO); `null` while fresh or within the grace period.
+  const readAt = age.readAt
+  const refreshing = signal(false)
   const more = signal<RunsMore>(`idle`)
   let query: RunsQuery = {
     filters: NO_FILTERS,
@@ -133,13 +135,17 @@ export function createEngineRunsStore(
   async function load(limit: number): Promise<void> {
     if (!isOpen()) return
     const read = ++reads
+    const startedAt = Date.now()
     const current = () => read === reads && opened > 0
     reading = true
+    refreshing.value = true
     if (more.value === `failed`) more.value = `idle`
     const asked = query
-    const show = (list: EngineRunList | null, copiedAt: string | null = null) => {
+    const show = (list: EngineRunList | null, savedAt: number | null = null) => {
       const { runs: page = null, ...rest } = list ?? {}
-      readAt.value = list ? copiedAt : null
+      if (!list) age.reset()
+      else if (savedAt === null) age.fresh()
+      else age.copied(savedAt)
       runs.value = page
       answered.value = list ? asked.filters : NO_FILTERS
       meta.value = list ? rest as RunsMeta : null
@@ -191,24 +197,29 @@ export function createEngineRunsStore(
         },
         (copy) => {
           if (!current() || (copy && runs.value !== null && sameFilters())) return false
-          show(copy?.value ?? null, copy ? copyTime(copy) : null)
+          show(copy?.value ?? null, copy ? copy.savedAt : null)
         },
       )
       if (!current()) return
       if (!answer.fresh && limit > RUN_PAGE_MAX && answer.value.runs.length < limit) {
         failure.value = `unreachable`
+        if (runs.value !== null && sameFilters()) age.failed(startedAt)
         return
       }
-      show(full ?? answer.value, copyTime(answer))
+      if (answer.fresh) show(full ?? answer.value, null)
+      else if (runs.value === null || !sameFilters()) show(answer.value, answer.savedAt)
+      else age.failed(startedAt)
       failure.value = null
     } catch (cause) {
       if (!current()) return
       failure.value = failureOf(cause)
       const changedSearch = (asked.filters.q || answered.value.q) && !sameFilters()
       if (failure.value === `refused` || changedSearch) show(null)
+      else if (runs.value !== null && sameFilters()) age.failed(startedAt)
     } finally {
       if (read === reads) {
         reading = false
+        if (opened > 0) refreshing.value = false
         if (more.value === `loading`) void readNext()
       }
     }
@@ -274,7 +285,7 @@ export function createEngineRunsStore(
         const shown = new Set(runs.value?.map((run) => run.id))
         runs.value = [...runs.value ?? [], ...page.filter((run) => !shown.has(run.id))]
         meta.value = rest
-        readAt.value = null
+        age.fresh()
         failure.value = null
         more.value = `idle`
         if (asked.filters.q || runs.value.length > RUN_PAGE_MAX) return
@@ -303,10 +314,11 @@ export function createEngineRunsStore(
   function reset(): void {
     reads++
     reading = false
+    refreshing.value = false
     runs.value = null
     answered.value = NO_FILTERS
     meta.value = null
-    readAt.value = null
+    age.reset()
     failure.value = null
     more.value = `idle`
   }
@@ -316,6 +328,7 @@ export function createEngineRunsStore(
     answered,
     meta,
     readAt,
+    refreshing,
     failure,
     more,
     isOpen,

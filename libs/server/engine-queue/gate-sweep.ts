@@ -15,6 +15,7 @@
  */
 import type postgres from "postgres"
 import { install, isOwnRef, ownerRepo } from "@server/engine-settings/install.ts"
+import { asIs, type Canon } from "./aliases.ts"
 import { type GateView, type GitHub, OPEN_PULLS_MAX } from "./github.ts"
 import type { RunningRun } from "./mirror.ts"
 import { readPassPause } from "./own-settings.ts"
@@ -28,9 +29,18 @@ export const SWEEP_EVERY_MS = 10 * 60_000
 /** What starts every decision reason the gate sweep writes, and its lines. */
 const GATE_SOURCE = `gate-sweep`
 
-/** Never adopt or squash historical combined branches. */
+/** Hidden marker written into every automatic merge-train pull request body. */
+export const TRAIN_MARKER = `<!-- issuemill-merge-train -->`
+
+/** Whether a pull request is an automatic merge train. */
+export const isMergeTrain = (title: string, branch?: string, body?: string | null): boolean =>
+  title.includes(`[Train]`) || branch?.startsWith(`train/`) === true ||
+  body?.includes(TRAIN_MARKER) === true
+
+/** Never adopt or squash historical combined branches or merge-train PRs. */
 export const requiresMergeCommit = (title: string, branch?: string) =>
-  title.includes(`[Batch]`) || branch?.startsWith(`batch/`) === true
+  title.includes(`[Batch]`) || branch?.startsWith(`batch/`) === true ||
+  isMergeTrain(title, branch)
 
 /** The longest error kept for one failed read, in characters. */
 const ERROR_MAX = 300
@@ -141,19 +151,33 @@ export interface SweepFound {
 const message = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MAX)
 
-/** The issues in `pr`'s repository that `view` of `pr` closes, `owner/repo#n`. */
-function closingOf(pr: string, view: Pick<GateView, `closingIssuesReferences`>): string[] {
-  const repo = pr.slice(0, pr.indexOf(`#`))
+/** The issues in `pr`'s repository that `view` of `pr` closes, `owner/repo#n`, under `canon`. */
+function closingOf(
+  pr: string,
+  view: Pick<GateView, `closingIssuesReferences`>,
+  canon: Canon = asIs,
+): string[] {
+  const repo = repoOf(canon(pr)).toLowerCase()
+  const seen = new Set<string>()
   return (view.closingIssuesReferences ?? []).flatMap((ref) => {
-    const issue = `${ref.repository.owner.login}/${ref.repository.name}#${ref.number}`
-    return issue.startsWith(`${repo}#`) && ISSUE_REF.test(issue) ? [issue] : []
+    const raw = `${ref.repository.owner.login}/${ref.repository.name}#${ref.number}`
+    if (!ISSUE_REF.test(raw)) return []
+    const issue = canon(raw)
+    const key = issue.toLowerCase()
+    if (repoOf(issue).toLowerCase() !== repo || seen.has(key)) return []
+    seen.add(key)
+    return [issue]
   })
 }
 
-/** The item `view` of `pr` is merged under: its one closing issue in `pr`'s repository, else `pr`. */
-export function itemOf(pr: string, view: Pick<GateView, `closingIssuesReferences`>): string {
-  const closing = closingOf(pr, view)
-  return closing.length === 1 ? closing[0] : pr
+/** The item `view` of `pr` is merged under: its one closing issue in `pr`'s repository, else `canon(pr)`. */
+export function itemOf(
+  pr: string,
+  view: Pick<GateView, `closingIssuesReferences`>,
+  canon: Canon = asIs,
+): string {
+  const closing = closingOf(pr, view, canon)
+  return closing.length === 1 ? closing[0] : canon(pr)
 }
 
 /**
@@ -196,13 +220,13 @@ async function registeredNames(
  * over. A PR of a repository GitHub renamed is found under the name its `registered` project has
  * ({@link registeredNames}), so the red main, rules and queue items stored under that name match
  * it. A failed read of one PR is logged and the rest go on; a failed
- * search is a line. With `only`, a registered repository, only its PRs are read, and no `open`
+ * search is a line. With `only`, registered repositories, only their PRs are read, and no `open`
  * list is answered, since it would not name every open PR. Never throws.
  */
 export async function findGatePassed(
   github: GitHub,
   registered: readonly string[] = [],
-  only?: string,
+  only?: readonly string[],
 ): Promise<SweepFound> {
   const out: SweepFound = { found: [], lines: [] }
   let hits
@@ -220,7 +244,7 @@ export async function findGatePassed(
   const names = await registeredNames(github, listed, registered, out.lines)
   if (only !== undefined) {
     own = own.filter(({ repository: { nameWithOwner } }) =>
-      (names.get(nameWithOwner) ?? nameWithOwner) === only
+      only.includes(names.get(nameWithOwner) ?? nameWithOwner)
     )
   } else if (hits.length < OPEN_PULLS_MAX && !out.lines.length) out.open = []
   // A failed gate read can hide a combined PR. Check it only if its repository has candidates.
@@ -248,7 +272,9 @@ export async function findGatePassed(
       if (!view) throw new Error(`no answer for ${pr}`)
       if (view instanceof Error) throw view
       if (requiresMergeCommit(view.title, view.headRefName)) {
-        if (view.author?.login === install().owner) inspect.set(pr, old ?? listedAs)
+        if (!isMergeTrain(view.title, view.headRefName) && view.author?.login === install().owner) {
+          inspect.set(pr, old ?? listedAs)
+        }
         continue
       }
       const head = view.headRefOid
@@ -287,7 +313,10 @@ export async function findGatePassed(
       const view = await github.mergeView(pr)
       if (view.state === `CLOSED` || view.state === `MERGED`) continue
       if (view.author?.login !== install().owner || view.isCrossRepository) continue
-      if (!requiresMergeCommit(view.title, view.headRefName)) continue
+      if (
+        !requiresMergeCommit(view.title, view.headRefName) ||
+        isMergeTrain(view.title, view.headRefName)
+      ) continue
       if (view.state !== `OPEN` || !view.labels) throw new Error(`missing state or labels`)
       if (!view.labels.some(({ name }) => OWNER_LABELS.includes(name))) continue
       const lines = view.body && view.body.length <= TEXT_MAX ? view.body.split(/\r?\n/) : []
@@ -326,6 +355,9 @@ export async function sweptProjects(
  * in one statement that only one of two overlapping ticks can win, so the other reads nothing.
  * Only the winner gets `reserved`, so a tick that stops, throws or finds the merges paused can give
  * its own sweep back.
+ * Between sweeps, the repositories owed a search of their own ({@link oweSweeps}) are claimed, one
+ * of two overlapping ticks getting them, and only they are searched: `searched` names them, and the
+ * last sweep's time stays. A full sweep owes nothing any more.
  * The registered projects (`queue_projects`, shadow ones too) name renamed repositories' PRs, the
  * ones off shadow mode first: a repository two projects were renamed to is the live project's, so
  * its PRs are merged and not only judged.
@@ -334,24 +366,48 @@ export async function sweptProjects(
 export async function sweepGates(
   deps: { sql: postgres.Sql; github: GitHub },
   now: Date,
-): Promise<SweepFound & { reserved?: boolean }> {
+): Promise<SweepFound & { reserved?: boolean; searched?: string[] }> {
   let reserved = false
+  let searched: string[] | undefined
   let registered: string[]
   try {
     if (await readPassPause(deps.sql) !== null) return { found: [], lines: [] }
     const since = new Date(now.getTime() - SWEEP_EVERY_MS)
     const won = await deps.sql`INSERT INTO gate_sweep (swept_at) VALUES (${now})
-      ON CONFLICT (id) DO UPDATE SET swept_at = excluded.swept_at
+      ON CONFLICT (id) DO UPDATE SET swept_at = excluded.swept_at, owed = excluded.owed
       WHERE gate_sweep.swept_at <= ${since}
       RETURNING swept_at`
-    if (won.length === 0) return { found: [], lines: [] }
+    if (won.length === 0) {
+      // The row lock makes a second claim read the emptied list.
+      const [claim] = await deps.sql<{ owed: string[] }[]>`
+        WITH was AS (SELECT owed FROM gate_sweep WHERE cardinality(owed) > 0 FOR UPDATE)
+        UPDATE gate_sweep SET owed = '{}' FROM was RETURNING was.owed`
+      if (!claim) return { found: [], lines: [] }
+      searched = claim.owed
+    }
     reserved = true
     registered = await sweptProjects(deps.sql)
   } catch (error) {
     const lines = [`${GATE_SOURCE} failed: ${message(error)}`]
-    return { reserved, failed: true, found: [], lines }
+    return { reserved, searched, failed: true, found: [], lines }
   }
-  return { reserved, ...await findGatePassed(deps.github, registered) }
+  return { reserved, searched, ...await findGatePassed(deps.github, registered, searched) }
+}
+
+/**
+ * Makes the gate search of `repos` due again, for a pass that searched at `asOf` and merged
+ * nothing of them. A full sweep that started since covers them, and with no sweep stored a full
+ * one is due anyway.
+ */
+export async function oweSweeps(
+  sql: postgres.Sql,
+  repos: readonly string[],
+  asOf: Date,
+): Promise<void> {
+  if (!repos.length) return
+  await sql`UPDATE gate_sweep
+    SET owed = ARRAY(SELECT DISTINCT unnest(owed || ${repos as string[]}::text[]))
+    WHERE swept_at <= ${asOf}`
 }
 
 /**

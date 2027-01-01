@@ -68,11 +68,16 @@ already went out today`.
 - **Limits:** model opus at effort medium, $4, 100 turns and 45 minutes per run, in read mode. Its
   spend counts against the project's account and group limits.
 - **Tools:** `Read`, `Grep` and `Glob` inside the checkout, and `gh issue list`, `gh issue view`,
-  `gh pr list`, `gh pr view` and `gh search` to read, as in the
-  [daily review](engine-review.md#the-run); `gitleaks stdin --redact` to scan each body; the
+  `gh pr list`, `gh pr view`, `gh label list`, `gh run list` and `gh search` to read, as in
+  the [daily review](engine-review.md#the-run); `gh api repos/R/milestones` for each single
+  repository `R` the file names, never for an `owner/*`; `Read` on the planning documents of the
+  other named repositories that have a checkout (the `.md` files at the root and `docs/`, never the
+  code); `gitleaks stdin --redact` to scan each body; the
   engine's `engine:agent-run push --notice`; and, for each entry `R` of the file's `repos:` line,
   only `gh issue create --repo R …` and `gh issue comment --repo R …`, which a hook also
   checks as a whole ([below](#text-that-tries-to-steer-the-run)).
+- **What it could not read:** the brief names every command that works, and the final answer ends
+  with a `Could not read:` line.
 - **What it files:** at most ten issues a run, the highest targets first, each body starting with
   `<!-- agent -->` and a hidden `issue-origin` record. In repositories owned by `ENGINE_OWNER`,
   the first visible line is `From the owner's direction, <date>`. Elsewhere the work comes first.
@@ -151,13 +156,12 @@ deno task engine:direction-review --dry-run clients/globex
 Without arguments it is the weekly job. `--dry-run <file id>` builds the same brief, told to file,
 comment and push nothing, and runs `claude -p` in the foreground in the file's checkout with the
 read tools only, the same model and limits, and only `HOME`, `PATH` and a sign-in set: it signs in
-as the account a real run there uses: the project's, or `personal` when the project's account
-runs Codex or Antigravity, as for any read run. It never uses the host's default `claude` login. A
-project with no usable account (none, one outside its group, a deleted group, or no sign-in on the
-host) is refused with exit 1 and a line naming the account and the cause, and `claude` does not
-run. It prints what the run would file and starts nothing. An id that is not lower-case letters,
-digits, `.`, `_` and `-` (with an optional `clients/` before it) is exit 2; a file that is not
-on `origin/main` is exit 1.
+as a Claude Code account of the project's group, as for any read run. It never uses the host's
+default `claude` login. A project with no usable account (no group, a deleted group, or no account
+of its group that can take the run) is refused with exit 1 and a line naming the cause, and `claude`
+does not run. It prints what the run would file and starts nothing. An id that is not lower-case
+letters, digits, `.`, `_` and `-` (with an optional `clients/` before it) is exit 2; a file that is
+not on `origin/main` is exit 1.
 
 Run it on the host from the deployed checkout:
 

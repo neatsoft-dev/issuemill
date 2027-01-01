@@ -23,6 +23,7 @@ deno task e2e:local
 | One spec                    | `deno task e2e:local e2e/sessions.e2e.ts`        |
 | The test at one line        | `deno task e2e:local e2e/sessions.e2e.ts:42`     |
 | Tests by name               | `deno task e2e:local -g "signing another"`       |
+| The specs of some tiers     | `deno task e2e:local --tier=issuemill,core`      |
 | One website spec            | `deno task e2e:local e2e/mpa/site.mpa.ts`        |
 | Against the `dev` stack     | `deno task e2e`, at http://app.localhost         |
 | The report of the last run  | `deno task e2e:report`                           |
@@ -65,6 +66,26 @@ for each language's new account and returns the route to open. To add one, add i
 `SETUPS` in `e2e/fixtures/screen-walk.ts` and a function in `e2e/fixtures/screen-walk-setups.ts`
 that calls the `/api/test/*` dev routes and returns the route.
 
+## Tiers
+
+Every `e2e/*.e2e.ts` is in one tier, listed in `TIERS` in
+[`infra/scripts/e2e-local-plan.ts`](../infra/scripts/e2e-local-plan.ts). CI does not pick tiers yet.
+
+| Tier          | Holds                                                                          |
+| ------------- | ------------------------------------------------------------------------------ |
+| `issuemill`   | The pages Issuemill shows                                                      |
+| `core`        | What every page relies on, such as sign-in, the shell, groups and offline      |
+| `seed-hidden` | Seed's pages the SPA links from nowhere, and admin pages without an engine part |
+
+To add a spec, add its file name to one tier. When in doubt, pick `core`: a spec wrongly in
+`seed-hidden` could miss a break. `deno task check` fails and names a spec with no tier or two, and
+a tier's name with no file.
+
+`--tier` takes one tier or several, separated by commas. It refuses a named spec, `--smoke` and a
+website spec beside it. `--shard=<i>/<n>` (or `--shard <i>/<n>`) then takes every n-th spec of the
+chosen ones, from the i-th on, so the n shards together run each once. A shard that gets no spec
+says so and passes without starting anything. Without `--tier`, `--shard` goes to Playwright.
+
 ## The two passes
 
 These specs start the app with no network or take an open page offline: `e2e/offline.e2e.ts`,
@@ -81,34 +102,30 @@ A run that needs both makes two passes: the dev server first, then the built SPA
 - The traces of a pass's failed tests stay in `results/` of its report folder, whatever the
   reporter: open one with `deno run -A npm:playwright@1.57.0 show-trace <trace.zip>`. A run with
   `CI` set records none.
-- `E2E_SPA=dev` or `E2E_SPA=built` puts every spec on that one server.
+- `E2E_SPA=dev` or `E2E_SPA=built` puts every spec on that one server. The hourly and nightly
+  `e2e-full` step sets `built`.
 - A spec that saves screenshots for a reviewer saves them under `e2e/results/shots/`, which git
   ignores. The HTML reporter empties `e2e/report` when it writes the report, so a file saved there
   is gone when the run ends.
 
 ## What CI runs
 
-A merge needs the pull-request check, so that check runs a smoke set, unless the pull request
-changes only files the browser steps skip (Markdown outside the product, engine server files and
-tests: [the list](woodpecker-ci-setup.md)). The whole suite runs nightly on `main` in two shards
-(`.woodpecker/e2e-nightly.yml`). Every other step below
-is in `.woodpecker/ci-browser.yml`, a workflow that runs beside `ci.yml` and reports
-`ci/woodpecker/pr/ci-browser`. Every step of the pipeline is in
-[the CI guide](woodpecker-ci-setup.md).
+The hourly release check requests a manual run on the pinned main commit. It starts the browser
+steps only when the changes since the last green commit can reach them, and every step in any doubt
+([the CI guide](woodpecker-ci-setup.md)).
+A PR never starts a browser workflow. Run the affected specs locally before pushing.
+See [the CI guide](woodpecker-ci-setup.md) for the workflows.
 
 | When                    | Step         | Specs                                                    |
 | ----------------------- | ------------ | -------------------------------------------------------- |
-| Pull request            | `e2e-smoke`  | The smoke set below and the changed specs                |
+| Manual or hourly        | `e2e-full`   | Both shards of the app suite                             |
 | A tag                   | `e2e-smoke`  | The smoke set below (`deno task e2e:local --smoke`)      |
 | The `nightly` schedule  | `e2e-full`   | Every `e2e/*.e2e.ts` (`deno task e2e:local --shard=…`)   |
 | All three               | `browser`    | The website's `e2e/mpa/*.mpa.ts`                         |
 | All three               | `browser`    | `e2e/spa/*.spa.ts`, on the SPA behind nginx              |
 | All three, see below    | `lighthouse` | The website's Lighthouse budget (`deno task lighthouse`) |
 
-A push to `main` runs none of these: its pull request already did. A pull request runs
-`lighthouse` only when it changes a file the website is built from; the nightly run and a tag
-run it whatever changed, unless `browser` failed. The file list and the nightly run are in
-[the CI guide](woodpecker-ci-setup.md).
+Manual runs measure the quick Lighthouse pages. Tags and nightly runs measure all pages.
 
 The smoke set is `SMOKE_SPECS` in
 [`infra/scripts/e2e-local-plan.ts`](../infra/scripts/e2e-local-plan.ts):
@@ -124,12 +141,8 @@ The smoke set is `SMOKE_SPECS` in
 | `e2e/engine-run-stop.e2e.ts`    | A run asked to wrap up, then stopped                            |
 | `e2e/project.e2e.ts`            | A project's lead limit changed, and all its runs stopped        |
 
-A spec outside the smoke set runs on a pull request only when the pull request changes the spec
-file. A change to the screen it tests is checked only in the nightly run on `main`, so a red
-`e2e-full` there means a merge since the last green night broke one. It turns the README's badge
-red until the next push to `main` and sends
-[a notice](woodpecker-ci-setup.md#the-notice-of-a-red-night). The engine holds merges while the
-latest completed run on `main` is red.
+The hourly and nightly suites cover specs outside the smoke set. The engine
+[tracks red checks on main](queue-main.md#a-red-main-of-a-live-project).
 
 Both steps stop early: `e2e-smoke` after three failed tests, the whole suite after ten in a
 pass. A red step may list only some failures, so run the specs on your machine for the rest.
@@ -146,8 +159,7 @@ pass. A red step may list only some failures, so run the specs on your machine f
    the only one, 1500 s by default, which ten runs of a long spec such as `e2e/notes.e2e.ts`
    outgrow on a busy machine.
 
-2. Add it to `SMOKE_SPECS` only when every run passed. A spec that fails once blocks every pull
-   request.
+2. Add it to `SMOKE_SPECS` only when every run passed. A spec that fails once can hold a deployment.
 3. Name it in the table above, in "The smoke set" of [Every task](development.md#the-smoke-set) and
    in [the CI guide](woodpecker-ci-setup.md). `tests/ci-browser-tests.test.ts` reads the last two
    and fails until both name it.

@@ -29,7 +29,7 @@ import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { resultLine } from "@server/engine-runs/testing/sample.ts"
 import { accountInGroup, ENGINE_GROUP, engineGroup, onAccount } from "./engine-groups.ts"
-import { HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
+import { HOST_LOCK_POOL_MAX } from "../../libs/server/db/host-sql.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { createMarked, withDatabasesStill } from "./test-database.ts"
 
@@ -46,13 +46,19 @@ const TEMPLATE = `# Retro\n\nRead {{database}}; logs in {{state}}.\n`
 
 const { withSchema, withFreshSchema } = migratedSchema({
   max: 4,
-  seed: (sql) => onAccount(sql, `ringmaster`, DEFAULT_ACCOUNT),
+  seed: async (sql) => {
+    await onAccount(sql, `ringmaster`, DEFAULT_ACCOUNT)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
+  },
 })
 
 /** The host's pool: a retro that needs more connections than its lock leaves would hang. */
 const { withSchema: withHostPool } = migratedSchema({
   max: HOST_LOCK_POOL_MAX,
-  seed: (sql) => onAccount(sql, `ringmaster`, DEFAULT_ACCOUNT),
+  seed: async (sql) => {
+    await onAccount(sql, `ringmaster`, DEFAULT_ACCOUNT)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
+  },
 })
 
 /** `engine:lesson` with `args` at `now`, inside run `runId` when given. */
@@ -713,6 +719,63 @@ Deno.test(`the retro's role counts a day's restarted heads by their first end, w
   })
 })
 
+Deno.test(`the retro's role reads raw project settings and the last recorded pause change`, async () => {
+  await withSchema(async (sql) => {
+    const limit = later(1)
+    const priority = later(2)
+    const stop = later(3)
+    const resume = later(4)
+    await sql`INSERT INTO projects_added (name, repo) VALUES
+      ('bare', 'acme/bare'), ('zero', 'acme/zero'), ('busy', 'acme/busy')`
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('zero', false, ${T0}), ('busy', true, ${T0})`
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
+      VALUES ('zero', 0, ${limit}), ('busy', 2, ${limit}), ('old', 1, ${limit})`
+    await sql`INSERT INTO project_priorities (project, position, weight, updated_at)
+      VALUES ('busy', 1, 4, ${priority})`
+    await sql`INSERT INTO project_stops (project, reason, updated_by, updated_at)
+      VALUES ('busy', 'private', 1, ${stop})`
+    await sql`INSERT INTO audit_events (event_kind, details, created_at) VALUES
+      ('project.stop_set', '{"project":"zero","new":"private"}', ${stop}),
+      ('project.stop_set', '{"project":"zero","new":null}', ${resume}),
+      ('project.live_set', '{"project":"zero"}', ${later(5)})`
+    const rows = await sql`SELECT * FROM v_retro_projects ORDER BY project`
+    const bare = {
+      project: `bare`,
+      registered: true,
+      live: false,
+      max_leads: null,
+      limit_updated_at: null,
+      weight: null,
+      weight_updated_at: null,
+      paused: false,
+      pause_updated_at: null,
+    }
+    expect(rows.map((row) => ({ ...row }))).toEqual([
+      bare,
+      {
+        ...bare,
+        project: `busy`,
+        max_leads: 2,
+        limit_updated_at: limit,
+        weight: 4,
+        weight_updated_at: priority,
+        paused: true,
+        pause_updated_at: stop,
+      },
+      { ...bare, project: `old`, registered: false, max_leads: 1, limit_updated_at: limit },
+      {
+        ...bare,
+        project: `zero`,
+        live: true,
+        max_leads: 0,
+        limit_updated_at: limit,
+        pause_updated_at: resume,
+      },
+    ])
+  })
+})
+
 Deno.test(`the retro's role reads only listed tables and views, not ci_red_heads or user_totp even after a grant, and cannot write, even with read-only turned off`, async () => {
   await withRole(async (sql) => {
     // The tests' tables live in a schema of their own, so `public`, which the role reads, may lack
@@ -721,8 +784,16 @@ Deno.test(`the retro's role reads only listed tables and views, not ci_red_heads
       (await sql<{ name: string }[]>`
         SELECT name FROM unnest(${names}::text[]) AS name
         WHERE to_regclass('public.' || name) IS NULL`).map(({ name }) => `public.${name}`)
-    const made = await missing([`runs`, `user_totp`, `ci_red_heads`])
-    const views = await missing([`v_restarted_heads`])
+    const privateTables = [
+      `project_lead_limits`,
+      `project_priorities`,
+      `project_stops`,
+      `projects_added`,
+      `queue_projects`,
+      `audit_events`,
+    ]
+    const made = await missing([`runs`, `user_totp`, `ci_red_heads`, ...privateTables])
+    const views = await missing([`v_restarted_heads`, `v_retro_projects`])
     for (const table of made) await sql`CREATE TABLE ${sql(table)} (secret text)`
     for (const view of views) {
       await sql`CREATE VIEW ${sql(view)} AS SELECT count(*) FROM public.ci_red_heads`
@@ -752,6 +823,14 @@ Deno.test(`the retro's role reads only listed tables and views, not ci_red_heads
           tx.savepoint(query).then(() => `ran`, (error: Error) => error.message)
         expect(await refusal((point) => point`SELECT count(*) FROM public.runs`)).toBe(`ran`)
         expect(await refusal((point) => point`SELECT * FROM public.v_restarted_heads`)).toBe(`ran`)
+        expect(await refusal((point) => point`SELECT * FROM public.v_retro_projects`)).toBe(`ran`)
+        for (const table of privateTables) {
+          expect(await refusal((point) => point`SELECT * FROM ${point(`public.${table}`)} LIMIT 0`))
+            .toBe(`permission denied for table ${table}`)
+        }
+        const [rights] = await tx`
+          SELECT has_table_privilege('public.v_retro_projects', 'INSERT, UPDATE, DELETE') AS writes`
+        expect(rights.writes).toBe(false)
         expect(await refusal((point) => point`SELECT count(*) FROM public.ci_red_heads`))
           .toBe(`permission denied for table ci_red_heads`)
         expect(await refusal((point) => point`CREATE TABLE public.retro_written (x int)`))

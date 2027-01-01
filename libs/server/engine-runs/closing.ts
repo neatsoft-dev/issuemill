@@ -20,23 +20,9 @@ import type { EngineDeps } from "./lifecycle.ts"
 import { holdAccount, type LimitRefusal } from "./limit-refusal.ts"
 import { answerPushes, warnOver } from "./pushes.ts"
 import { sendRunPushes } from "./push-request.ts"
-import { type Run, RunEventKind, runFiles } from "./run.ts"
+import { ClosingStep, type Run, RunEventKind, runFiles } from "./run.ts"
 import { addEvent, closeRun, getRun, ingestState } from "./store.ts"
 import { STOP_TIMEOUT_SEC } from "./systemd-runner.ts"
-
-/** One closing step, in the order `finish` does them; stored in `runs.closing_steps`. */
-export enum ClosingStep {
-  RunPushes = 1,
-  SignInNotice,
-  OverAlert,
-  AlertPush,
-  InjectionPush,
-  GoodPush,
-  /** Due only when the closing transaction could not store the asks. */
-  Asks,
-  Lessons,
-  FailureHold,
-}
 
 /** The end of the title of each push of {@link answerPushes}, by its step. */
 const ANSWER_TITLES = new Map([

@@ -2,8 +2,8 @@
 
 Pause or resume the new engine in this instance from [Limits](limits-page.md#what-it-shows), which
 sends the command below after a confirmation, or through the API directly. Failed lead runs pause
-nothing: two in a row on one account hold only that account for a while
-([below](#a-failing-account-is-held)). One account can also be paused alone
+nothing: two in a row that fail by a fault of one account or its agent hold only that account for a
+while ([below](#a-failing-account-is-held)). One account can also be paused alone
 ([Pause one account](#pause-one-account)).
 
 **You need:** an account with the administrator role and its second factor. Anyone else signed in
@@ -63,7 +63,8 @@ pause overwrites the old reason
 and end. Now, the admin overview and the daily report show the pause only while it is in force.
 
 Limits sets an end by default: its pause dialog offers 30 minutes, 1, 2, 4 or 8 hours (1 hour
-checked), tomorrow 09:00 in the browser's time zone, or "Until I resume", which sends no end
+checked), tomorrow 09:00, "In hours and minutes", "At a date and time" (both dates use the
+device's time zone), or "Until I resume", which sends no end
 ([limits-page.md](limits-page.md#what-it-shows)). Both reads carry the end, as an ISO time in UTC:
 the projects read's `pauseUntil` (`readProjectList`) for the own pause, and the overview's
 `banner.pausedUntil` for the pause a pass obeys, `null` for the mirrored one, which has no end
@@ -94,12 +95,11 @@ account that lost its sign-in can still be resumed.
 answers 409 `PAUSE_CHANGED` when the account's reason or end changed. The CLI sends what it read.
 
 While the pause lasts, `start` refuses every new run on the account, whatever its mode. Runs already
-going finish. The tick skips the account's projects, whose items stay in the queue and record
+going finish. New work of the account's projects goes to the other accounts of their group
+([group pools](engine-providers.md#group-pools)). While none of them can take a run, the tick skips
+those projects, whose items stay in the queue and record
 `its account is held: <account> is paused: <reason>; it waits until <time>`, or
-`…; it waits until it is resumed` without an end. In a
-[group pool](engine-providers.md#group-pools),
-a paused account is passed over like one at its usage limit, so new work goes to the pool's next
-account.
+`…; it waits until it is resumed` without an end.
 
 The pause is the account's row in `engine_account_pauses`, apart from the holds below, so no hold
 overwrites or ends it. A change writes an `audit_events` row of kind `account.pause_set`, with
@@ -118,22 +118,66 @@ reading's ping ([queue-dispatch.md](queue-dispatch.md#accounts)), a dry run of t
 review, a person's own shell, and a run that starts the real program by its full path or a bare
 `claude` pointed at that account's sign-in.
 
+## Pause a group
+
+To pause every project and account of one group without pausing each account separately, send
+`engine.group_pause.set` or use `engine:settings` on the host. Other groups keep running, and
+individual account pauses stay separate.
+
+```sh
+deno task engine:settings set group-pause "Evening break" --group Personal
+deno task engine:settings set group-pause "Evening break" --group Personal --until 2026-12-28T08:00:00Z
+deno task engine:settings set group-pause off --group Personal
+```
+
+`engine.group_pause.set` takes `{ group, value, expected, expectedUntil?, until? }` and follows
+the same validation, expiry, conflict (`PAUSE_CHANGED`), administrator, and group-scope rules as
+`engine.account_pause.set`. A group outside the caller's scope, deleted, or unknown answers 404
+`GROUP_NOT_FOUND` before checking `expected`.
+
+The pause is stored in `engine_group_pauses` (removed with the group via `ON DELETE CASCADE`).
+Each change writes an `audit_events` row of kind `group.pause_set`, with
+`{ group, old, new, oldUntil, until }` in `details`, and an engine change notification
+(`setGroupPause` in `libs/server/engine-settings/group-pause.ts`).
+
+While a group is paused:
+
+- No new run starts for its projects or on its accounts, including manual runs and runs started
+  with `hasRoom`.
+- Queued items wait and record
+  `its group is held: group <name> is paused: <reason>; it waits until <time>` (or
+  `…; it waits until it is resumed` without an end). Project stops take precedence over a group
+  pause; a group pause takes precedence over account holds and the group's daily limit.
+- Runs already going finish, and finished work still merges and releases. Only the engine's pause
+  stops merges and releases.
+- Calls to `codex`, `agy` and `claude-as` inside a run of the group are refused naming the group's
+  pause.
+- Codex hold rechecks skip accounts of the paused group.
+- Standstill checks treat the group as held, so no standstill push is sent and any open standstill
+  stretch closes.
+- Paused groups are excluded from `readHeldGroups` ("Needs you").
+- An account or project moved into a paused group is paused; moved out, it is not. An account's own
+  pause moves with it. Resuming a group leaves individually paused accounts paused.
+
 ## A failing account is held
 
-When a lead run ends `failed`, `timeout`, `budget` or `turns`, and the lead run of the same account
-that ended before it did too, the engine holds that account, so a broken sign-in, adapter or
-checkout does not spend its budget one failed run after another. The other accounts go on
-(https://github.com/spy4x/issuemill/issues/937). Stopped runs (a stop, a shutdown, a reboot) and
-runs refused at the usage limit or the sign-in are skipped: they judge no work. Read, write and
-planning runs
-never count. The hold is the account's row in `engine_account_holds`, the table a refusal at the
-usage limit writes too ([engine-runs.md](engine-runs.md#a-refusal-at-the-usage-limit)), with
-`failures_wait_ms` set to the wait. The tick skips that account's projects with
+A lead run is a fault when it ends `failed` with no valid answer: none stored, an error, or a
+broken answer. When a lead run is a fault, and the lead run of the same account that ended before it
+was one too, the engine holds that account, so a broken sign-in, adapter or checkout does not spend
+its budget one failed run after another. The other accounts go on
+(https://github.com/spy4x/issuemill/issues/937). A `timeout`, `budget` or `turns` end, and a valid
+answer that says `failed`, are no fault: the account works, so such a run ends well. It breaks the
+streak and clears a failure hold that ran out. Stopped runs (a stop, a shutdown, a reboot) and runs
+refused at the usage limit or the sign-in are skipped: they judge no work. Read, write and planning
+runs never count. The hold is the account's row in `engine_account_holds`, the table a refusal at
+the usage limit writes too ([engine-runs.md](engine-runs.md#a-refusal-at-the-usage-limit)), with
+`failures_wait_ms` set to the wait. The other accounts of its group take its projects' new runs.
+While none can, the tick skips those projects with
 `its account is held: two lead runs of <account> failed in a row; it waits until <time>`, and
 Limits and All groups say "Two lead runs failed in a row. Its projects wait until <time>." under
 the account. The engine's pause is not touched.
 
-The hold ends by itself. The first one lasts 15 minutes. When the account's next lead run fails
+The hold ends by itself. The first one lasts 15 minutes. When the account's next lead run is a fault
 too, the engine holds it again for twice as long: 30 minutes, 1 hour, 2 hours, then 4 hours each
 time. So a fault that passes, such as a network outage, costs minutes, and one that stays costs
 one failed lead run per wait. The wait starts at 15 minutes again after a lead run of that account
@@ -141,7 +185,7 @@ that ends well once the hold ran out, which deletes the row, and after a refusal
 which turns the row into the refusal's hold (`holdOnTwoFailures` in
 `libs/server/engine-runs/failure-pause.ts`, `holdAccount` in `limit-refusal.ts`). A lead run that
 ends well while the hold is still in force, because it started before the hold, leaves the wait
-as it is: its success says little about the fault. No call lifts a hold early.
+as it is: it says little about the fault. No call lifts a hold early.
 
 A hold of 15 or 30 minutes sends no push. From 1 hour on, each hold sends one urgent push titled
 `Issuemill held <account>`, which names the reason, both runs with their issues, and when the
@@ -166,7 +210,9 @@ A pass with a live project obeys this pause and ignores the mirrored one
 ([queue-inputs.md](queue-inputs.md#what-it-reads)). Now, the admin overview and the daily report
 show the same pause a pass obeys: this one while any project is live, else the mirrored
 `engine_meta.paused`, where an empty value means not paused (`readPassPause` in
-`libs/server/engine-queue/own-settings.ts`). The set itself is `setPause` in
+`libs/server/engine-queue/own-settings.ts`). The dispatcher's
+[CPU budget](engine-runs.md#shared-cpu-budget) reads the same one, to keep the last percentage while
+paused. The set itself is `setPause` in
 `libs/server/engine-settings/pause.ts`.
 
 The set never writes `engine_meta` nor the old engine's file, so a pass with no live project keeps

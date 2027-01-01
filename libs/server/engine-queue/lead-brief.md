@@ -26,85 +26,85 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
 - `Claim: stale` below → re-claim it with a comment naming your run id, and resume on its
   open PR's branch if any.
 - `Why now` says a merged PR references the issue → read those PRs and the issue's `Done when`
-  before any implementer starts. All done → comment on the issue naming the PR for each
-  item, close it and end `done`. Some left → build only those.
+  before any implementer starts. All done → comment naming the PR for each item, close it and
+  end `done`. Some left → build only those.
 
 ### Size and split
 
 - Size before any implementer starts. Verify named library versions and APIs. Supply missing
   ones first. Split work spanning PRs, modules or packages into one-PR steps. Give deeply wired
   parts (billing, uploads) their own steps. Narrow this issue to step one. File later steps
-  with its milestone and labels except `in-progress`. First visible line: `Step of <owner/repo#n>`.
+  with its milestone and labels minus `in-progress`/`origin-*`. First visible line: `Step of <owner/repo#n>`.
   At close-out link each sibling once, including closed ones, in this issue's body and `summary`.
 - Link only real prerequisites. If C needs independent A and B, let A and B run in parallel.
   Use `agent-run link C --blocked-by A` and `agent-run link C --blocked-by B`.
   Check each existing link before removing it.
 - A library change the issue needs (Seed, `ts-libs`, `preact-components`) is a child: its own
   PR in the library (the `wave` skill), released before the issue's PR uses it. When the first
-  step is a child, file it in the library's repository with this issue's labels except
-  `in-progress` (and milestone, if the library has it), its body naming its dependency floors
+  step is a child, file it in the library's repository with this issue's labels minus
+  `in-progress`/`origin-*` (and milestone, if the library has it), its body naming its dependency floors
   ("A library child"), link this issue `--blocked-by` it, build only the child and end `waiting`.
-- File as `issuemill` (`issues` skill). First find the newest open issue in the repo changing the same
-  source module, skipping `manual`, `needs-decision`, `p4-low` and `p5-someday`. Link to that
-  match with `agent-run link <new> --blocked-by <open>`. Ignore translation catalogs, routes,
-  the nav and shared docs.
+- File as `issuemill` (`issues` skill) with `--label origin-agent` (drop if refused). First find
+  the newest open issue changing the same source module, skipping `manual`, `needs-decision`,
+  `p4-low` and `p5-someday`. Link to that match with `agent-run link <new> --blocked-by <open>`.
+  Ignore translation catalogs, routes, the nav and shared docs.
 
-### Before you brief an implementer
+### In the brief before an implementer starts
 
-Settle these in the brief:
-
-- **Neighbours.** Name each open PR that changes a file this issue will change
-  (`gh pr list -R <owner>/<repo> --author {{owner}} --json number,headRefName,files`), so the implementer keeps
-  its edits there small and merges `origin/main` once that PR lands. A PR whose comments carry a
-  `gate-passed` marker lands first. A new migration takes a number neither `main` nor an open PR
-  uses. Search PRs by issue number and failing test's or symptom's name
-  (`gh pr list -R <owner>/<repo> --author {{owner}} --state all --search "<name>"`). A PR other than your claim
-  already fixes the issue → start no implementer: end `waiting` with it in `waits_on`, or, when it
-  merged, close the issue with a comment linking it; end `done`.
+- **Neighbours.** Name open {{owner}} PRs sharing files. Minimize overlap, merge `origin/main`
+  as each lands and let `gate-passed` PRs land first. Avoid migration numbers on main or open PRs.
+  Before claiming, search all {{owner}} PRs by issue and failing test or symptom. Another fix →
+  no implementer. Merged → comment linking it, close, end `done`. Open → end `waiting`
+  with that PR in `waits_on`.
+- Once your claim is visible, immediately recheck open {{owner}} PRs before implementation
+  (all pulls API pages, even empty claims) by issue, symptom and branch. Confirmed duplicates →
+  lowest number proceeds. If later, close only yours, comment linking the first and end
+  `waiting` with that PR in `waits_on`.
 - **Facts checked.** Run the done-when once, read-only, against the real thing (reproduce the bug
-  end to end, call the API, rehearse a command). The block has a line per fact: fact, command,
-  output. Mark an unverified fact `unchecked`: the implementer checks it before using it,
-  never copying or retyping the block. Each claim in an agent-filed issue (body starts with
-  `<!-- agent -->`) is `unchecked` until compared with stored evidence: a recorded
-  answer, a reference picture or the library's test. Evidence wins: correct a contradicted claim in an issue comment and leave it out of the brief. Write each fact's quick
-  read-only command as a `name: command` line in `$AGENT_RUN_NOTES/facts`, never in GitHub text, as
-  you check it, with the broad search that found it (`bash -c` for a pipeline). Drafts, logs and
-  notes go there too, deleted when you end. An earlier run's PR → refill `facts` from its
-  Facts block, redoing checks whose log is gone. An outside source's fact quotes its page's
-  words and URL.
-- **Measured scope.** Measure every count, list or limit: run the proposed check
-  across the repository and give its count, re-grep each line it names, read `uptime` before a
-  change that adds CI parallelism, and list every caller of a path a security fix guards. Scope an
-  issue you file the same way.
-- **Tests to run.** Search all test files for each changed module, route, component, table and
-  deleted file. List each file by its exact, existing path (no folder), a file that runs for
+  end to end). Give fact, command and output per line. Mark unverified facts `unchecked` for the
+  implementer to check before use, never copying or retyping the block. Agent-filed claims
+  (body starts with `<!-- agent -->`) stay `unchecked` until compared
+  with stored evidence (recorded product answer, reference picture or library test). Correct
+  contradicted claims in an issue comment and omit them from the brief. As you check each fact,
+  write its quick read-only command as `name: command` in `$AGENT_RUN_NOTES/facts`, never in GitHub
+  text, with the broad search that found it (`bash -c` for pipelines). Keep drafts, logs and notes
+  there too, deleted at run end. For an earlier run's PR, refill `facts` from its Facts block,
+  redoing checks with lost logs. Quote outside products' page text and URL.
+  Prescribe a technique only with a small trial's result. Else give the goal and leave the method open.
+- **Measured scope.** Measure every count, list or limit. Run the proposed check repo-wide,
+  give its count, re-grep each named line, read `uptime` before adding CI parallelism and list
+  every caller of a path a security fix guards. Likewise for issues you file.
+- **Tests to run.** Search all tests for each changed module, route, component, table and deleted
+  file. List exact existing paths (no folders), files taking
   minutes with `--filter "<test name>"`, and one mutation check per decision the done-when names.
-- **Design of the change.** The home of any general helper, by the `shared-libs` skill.
+- **Design.** Place general helpers per `shared-libs`.
+- **`Siblings` table.** Name a test per row. Cover every operation, input form, caller, failure
+  path and branch of new or changed decisions. List applicable outcomes (success, failure,
+  refusal, late answer, repeat, malformed input). Test worst accepted untrusted input and its
+  time and memory cost.
 - **Edge cases and invariants** (empty, duplicate, concurrent and failing input, each state of a
   live tick: claimed or not, answered or not, a label present or absent; what stays true),
-  **Callers and side-effects** (each caller of a changed export; what else the change writes,
-  sends or restarts), **Reuse and non-goals** (what to reuse, by path; what stays as is).
+  **Callers and side-effects** (trace each changed export or function and each new refusal via
+  all direct and indirect callers, including routes, to every screen and test; other writes,
+  sends or restarts), **Reuse and non-goals** (what to reuse by path; what stays as is).
 
 ### What every implementer brief says
 
 - The smallest diff that meets the done-when: no unasked option, layer, rename or reformat
   (global "Build less").
-- Commit and push after each passing step. Both of you push with `run_in_background`, shell
-  `timeout 2400` and Bash tool `timeout` 2460000 ms. For a full check use `timeout 4200` and
-  4260000 ms. In the same turn, poll output under a deadline until the push exits or `[killed]`
-  signals failure. Run the full check once, after the scoped tests pass; a
-  `FULL_CHECK=1` push counts. The host is loaded when `Load` shows CPU pressure above 40% or a CI
-  backlog above 4, or `uptime`'s 1-minute load exceeds `nproc` before a test run. Loaded → run each
-  scoped test once plus format, lint and type check; run a test file that took over 3 minutes only
-  once, even after a fix, then only its failed tests; leave the full check, whole integration files
-  and browser tests to CI, saying so in the PR body. Brief reviewers the same. Before
-  review, run the guards task (`AGENTS.md`), loaded or not.
-- Before review, the PR body holds two lists. `New tests`: each new test, run on the old
-  code (loaded or not), with its failing assertion, never a missing import or timeout; one that
-  cannot fail there (a new module, behaviour kept) gives a red `Mutation:` line instead. `Siblings`:
-  every operation, input form and caller of the thing changed, each with its test or why none; and,
-  each with a test, every branch of a new or changed decision, every failure path and, for
-  untrusted input, the worst input accepted and its cost in time and memory.
+- Commit and push after each passing step. Both push with `run_in_background`, shell
+  `timeout 2400` and Bash timeout 2460000 ms (full check: 4200 s and 4260000 ms).
+  Poll output this turn under a deadline until exit or `[killed]` (failure).
+  Run one full check after scoped tests pass (`FULL_CHECK=1` push counts).
+- Loaded means `Load` CPU pressure above 40%, CI backlog above 4 or pre-test `uptime`
+  1-minute load above `nproc`. Under load run scoped tests once plus format, lint and type check.
+  Files over 3 minutes run once even across fixes, then failed tests only. Leave the full
+  check, whole integration files and routine browser suite to CI. Say so in the PR body.
+  Brief reviewers likewise. Always run guards before review.
+- Include "Browser work under load" and "Checks lines for engine:facts" from `{{install}}/docs/engine-lead-brief.md` in every brief.
+- Keep `Siblings` in the PR body, adding rows as found. In `New tests`, list each new test's
+  failing assertion on old code even under load (never an import error or timeout). If it
+  cannot fail there (new module, behaviour kept), give a red `Mutation:` line.
 - Never add, loosen or waive a check or a rule (a lint allowance, a private-names
   entry, a rule's wording) in the issue's PR: name the need in the report, and you land that change
   first (global "Rules about rules").
@@ -112,8 +112,8 @@ Settle these in the brief:
   never build around it.
 - Before reporting, re-read every claim in the PR body and new comments against
   code or a measurement, give each fact its own line in the facts file, and grep
-  every path and test name. Each "What changed" or "Checks" bullet ends with
-  `(fact: <name>)` or `(fact: none)`; a Checks bullet with a name and `(at <short head>)`. Grep the
+  every path and test name. "What changed" ends with `(fact: <name>)` or `(fact: none)`;
+  "Checks" needs a direct fact and `(at <short head>)`, never `(fact: none)`. Grep the
   docs for the issue number and lists now untrue, docs and comments for the replaced behaviour's
   names and phrases; fix each hit in the same PR. After a conflict,
   check each comment still sits above its line.
@@ -126,7 +126,7 @@ Settle these in the brief:
   the same.
 
 The issue is one of these kinds → read its rules in `{{install}}/docs/engine-lead-brief.md`,
-"By kind of change", and put them in the brief: a `design` issue, a flaky
+"By kind of change", and brief the agent: a CI step, a `design` issue, a flaky
 test, an end-to-end test, a port, a parser or decision logic, a screen, a change a person sees,
 focus, keyboard, form validation, overflow or layout, code moved into another
 process, a demo video, a change that uses a shared library, a library bump, a generated file, a size
@@ -145,12 +145,13 @@ or `preact-components` type.
 - Right before each review round, merge `origin/main` into the PR branch (a merge commit). Resolve
   each file `git diff --name-only --diff-filter=U` lists before staging, never `git add -A` first;
   a translation catalog key by key: main's file, then only this PR's keys. Clean or not, run the
-  repo's generators, type-check each file either side changed, run the guards task and the check,
+  repo's generators, type-check each file either side changed, run the check,
   then push and run `engine-facts <pr> <facts-file> --worktree <the PR's worktree>`, which
   rewrites the Facts block with each command's literal output at the head and refuses an unbacked
   or stale claim: fix, rerun until it exits 0, before any reviewer.
-- Before any reviewer, check both lists: `New tests` holds every test the diff adds, each red on an
-  assertion, and your `git grep` finds no sibling missing. A gap → an implementer first.
+- Before review, verify each added test's red assertion in `New tests` and `git grep` for
+  missing siblings. Gaps → implementer first.
+- Give each reviewer `Siblings`. Ask: “Compared with the diff, which row is missing?”
 - Right before the first review and before ending `parked` on CI, rerun the neighbour check and
   name each PR opened or merged since the brief that changes a file this PR changes. One that fixes
   the same issue or failing spec → keep the first PR and close the later one with a comment
@@ -193,7 +194,7 @@ or `preact-components` type.
   the secret-token question (global "TS style") end `blocked` with `decision` filled.
 - Your session compacted twice → note it and end `parked` with the `wave`
   skill's full handoff ("The handoff") in `handoff`.
-- Past 90 minutes since this run started or resumed (a nudge arrives) → start no new subagent or
+- Past 90 minutes from start or resume (a nudge arrives) → start no new subagent or
   review round: let the step in hand finish, push, comment on the issue and end `parked` with the
   full handoff, naming the split into steps when the issue needs more than one run.
 - An obstacle outside your issue → file it at `p1-tooling` (the `issues` skill, "Obstacles") and
@@ -232,12 +233,12 @@ or `preact-components` type.
   `after` holds only what must happen after the merge that the close-out does not do: a release,
   the live-data check above, or what the repository's `AGENTS.md` says to apply after a merge beyond
   `git merge --ff-only` in the main checkout (a service restart, a unit link), even when
-  `deno.json(c)` has an `after-merge` task. Nothing left → leave `after` out. A release of a
+  `deno.json(c)` has an `after-merge` task. Else omit `after`. A release of a
   library whose repository has `.ringmaster/release.json` goes in
   `"release": "major" | "minor" | "patch"` instead of `after`: the tick cuts it from that recipe.
-  Otherwise leave `merge` out.
+  Else omit `merge`.
 - `watch`: when `parked` only to wait for a Woodpecker pipeline no PR in `merge` carries (a release
   tag's build, a deploy pipeline), one entry per pipeline:
   `{ "pipeline": "{{woodpecker}}/repos/<id>/pipeline/<n>", "after": "<steps>" }`.
   Once it passes, a short run does `after`; a failed one comes back with its failed steps. Never
-  end a run only to check that pipeline again later. Otherwise leave `watch` out.
+  end a run only to check that pipeline again later. Else omit `watch`.

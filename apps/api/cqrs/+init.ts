@@ -48,6 +48,7 @@ import {
   EngineChatRetryCommand,
   EngineChatSendCommand,
   EngineGroupLimitCommand,
+  EngineGroupPauseSetCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
@@ -62,6 +63,7 @@ import {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWorkstationCpuSetCommand,
   FeedbackSendCommand,
   OnboardingMarkCommand,
   PreferencesDeviceCommand,
@@ -235,6 +237,7 @@ import {
   createEngineChatRetryHandler,
   createEngineChatSendHandler,
   createEngineGroupLimitHandler,
+  createEngineGroupPauseSetHandler,
   createEngineLoadLimitsSetHandler,
   createEnginePauseSetHandler,
   createEnginePrioritiesSetHandler,
@@ -249,6 +252,7 @@ import {
   createEnginePushTestHandler,
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
+  createEngineWorkstationCpuSetHandler,
 } from "../features/engine/handlers.ts"
 import { engineDependencies } from "./engine-dependencies.ts"
 import {
@@ -378,6 +382,10 @@ commandBus.register(
   createEngineProjectLeadLimitHandler(engineDependencies),
 )
 commandBus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(engineDependencies))
+commandBus.register(
+  EngineGroupPauseSetCommand,
+  createEngineGroupPauseSetHandler(engineDependencies),
+)
 commandBus.register(EnginePauseSetCommand, createEnginePauseSetHandler(engineDependencies))
 commandBus.register(
   EngineAccountPauseSetCommand,
@@ -403,6 +411,10 @@ commandBus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(engin
 commandBus.register(
   EngineLoadLimitsSetCommand,
   createEngineLoadLimitsSetHandler(engineDependencies),
+)
+commandBus.register(
+  EngineWorkstationCpuSetCommand,
+  createEngineWorkstationCpuSetHandler(engineDependencies),
 )
 commandBus.register(
   EnginePrioritiesSetCommand,

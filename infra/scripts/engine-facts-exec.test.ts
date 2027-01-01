@@ -98,8 +98,25 @@ Deno.test(`#2597 only clean integration facts provision isolated services, once 
       await writeTasks(setup)
       const out = await factExec(task, options)
       expect(out.stdout).not.toContain(`ordinary`)
+      expect(out.success).toBe(false)
       expect(out.code).toBe(125)
+      expect(out.stderr).toMatch(
+        /engine:facts set exit 125: throwaway integration task exited \d+ without printing "ready [^"]+" on stderr\.\n$/,
+      )
+      if (setup === `false`) {
+        expect(out.stderr).toMatch(
+          /test:integration:throwaway.*false\nengine:facts set exit 125: throwaway integration task exited 1 without printing "ready [^"]+" on stderr\.\n$/,
+        )
+      }
     }
+    await writeTasks(`bash no-ready-fail.sh`)
+    await Deno.writeTextFile(`${cwd}/no-ready-fail.sh`, `printf 'boom' >&2\nexit 2`)
+    const failed = await factExec(task, options)
+    expect(failed.success).toBe(false)
+    expect(failed.code).toBe(125)
+    expect(failed.stderr).toMatch(
+      /\nboom\nengine:facts set exit 125: throwaway integration task exited 2 without printing "ready [^"]+" on stderr\.\n$/,
+    )
     await writeTasks(`bash wait.sh`)
     await Deno.writeTextFile(`${cwd}/pid`, ``)
     await Deno.writeTextFile(
@@ -123,6 +140,45 @@ Deno.test(`#2597 only clean integration facts provision isolated services, once 
     Deno.env.set(`PATH`, path)
     if (password === undefined) Deno.env.delete(`DB_PASS`)
     else Deno.env.set(`DB_PASS`, password)
+    await Deno.remove(cwd, { recursive: true })
+  }
+})
+
+Deno.test(`passing integration facts keep exit 0 with or without the ready line`, async () => {
+  const cwd = await Deno.makeTempDir({ dir: `/tmp` })
+  try {
+    const task = [`deno`, `task`, `test:integration`]
+    const options = {
+      signal: AbortSignal.timeout(PATIENCE_MS),
+      cwd,
+      slow: true,
+      clean: true as const,
+    }
+    const writeTask = (throwaway: string) =>
+      Deno.writeTextFile(
+        `${cwd}/deno.json`,
+        JSON.stringify({ tasks: { "test:integration:throwaway": throwaway } }),
+      )
+
+    await writeTask(`bash no-ready-pass.sh`)
+    await Deno.writeTextFile(`${cwd}/no-ready-pass.sh`, `echo "ok | 2 passed"\necho "note" >&2`)
+    const withoutReady = await factExec(task, options)
+    expect(withoutReady.success).toBe(true)
+    expect(withoutReady.code).toBe(0)
+    expect(withoutReady.stdout).toBe(`ok | 2 passed\n`)
+    expect(withoutReady.stderr).toMatch(/no-ready-pass\.sh\nnote\n$/)
+
+    await writeTask(`bash ready-pass.sh`)
+    await Deno.writeTextFile(
+      `${cwd}/ready-pass.sh`,
+      `echo "ready $FACT_INTEGRATION_ID" >&2\necho "ok | 3 passed"\necho "note" >&2`,
+    )
+    const withReady = await factExec(task, options)
+    expect(withReady.success).toBe(true)
+    expect(withReady.code).toBe(0)
+    expect(withReady.stdout).toBe(`ok | 3 passed\n`)
+    expect(withReady.stderr).toMatch(/ready-pass\.sh\nnote\n$/)
+  } finally {
     await Deno.remove(cwd, { recursive: true })
   }
 })
@@ -251,5 +307,88 @@ Deno.test(`a clean fact command gets no variable outside the allowlist`, async (
     expect(clean).not.toContain(`DB_PASS`)
   } finally {
     Deno.env.delete(`DB_PASS`)
+  }
+})
+
+Deno.test(`SIGTERM to engine-facts stops cleanly, logs saved proofs on stderr, and exits 143`, async () => {
+  const dir = await Deno.makeTempDir({ dir: `/tmp` })
+  const head = `a`.repeat(40)
+  const factsFile = `${dir}/facts.txt`
+  const pidFile = `${dir}/pid`
+  const bin = `${dir}/bin`
+  try {
+    await Deno.mkdir(bin)
+    await Deno.writeTextFile(
+      `${bin}/gh`,
+      `#!/bin/sh
+if [ "$1" = "api" ] && [ "$2" = "repos/{owner}/{repo}" ]; then
+  echo "acme/ringmaster"
+elif [ "$1" = "api" ] && [ "$2" = "repos/acme/ringmaster/pulls/7" ]; then
+  printf '%s\\n' '{"user":{"login":"acme"},"head":{"sha":"${head}"},"body":"<!-- agent -->\\n\\nIntro.\\n"}'
+else
+  exit 1
+fi`,
+      { mode: 0o755 },
+    )
+    await Deno.writeTextFile(
+      `${bin}/git`,
+      `#!/bin/sh
+case "$*" in
+  *"ls-files"*) exit 1 ;;
+  *"rev-parse HEAD"*) echo "${head}" ;;
+  *"status"*) exit 0 ;;
+  *) exit 1 ;;
+esac`,
+      { mode: 0o755 },
+    )
+    await Deno.writeTextFile(`${bin}/gitleaks`, `#!/bin/sh\nexit 0\n`, { mode: 0o755 })
+    await Deno.writeTextFile(pidFile, ``)
+    await Deno.writeTextFile(
+      `${dir}/wait.sh`,
+      `echo $$ > '${pidFile}'\nexec sleep ${SLEEP_S}\n`,
+    )
+    await Deno.writeTextFile(
+      factsFile,
+      `fast: echo original\nslow: bash '${dir}/wait.sh'\n`,
+    )
+    const script = new URL(`./engine-facts.ts`, import.meta.url).pathname
+    const child = new Deno.Command(Deno.execPath(), {
+      args: [`run`, `--no-prompt`, `-E`, `-R`, `-W`, `--allow-run`, script, `7`, factsFile],
+      cwd: dir,
+      env: {
+        HOME: dir,
+        INIT_CWD: dir,
+        PATH: `${bin}:${Deno.env.get(`PATH`)!}`,
+        ENGINE_OWNER: `acme`,
+        ENGINE_CODE_ROOT: dir,
+      },
+      stdout: `piped`,
+      stderr: `piped`,
+    }).spawn()
+    const output = child.output()
+    try {
+      await readyPid(pidFile, output)
+      child.kill(`SIGTERM`)
+      const result = await output
+      const stdout = new TextDecoder().decode(result.stdout).trim()
+      const stderr = new TextDecoder().decode(result.stderr)
+      expect(result.code).toBe(143)
+      expect(stdout).toBe(`facts not written: stopped; saved proofs: fast`)
+      expect(stderr).toContain(`fact fast: start`)
+      expect(stderr).toContain(`fact fast: exit 0`)
+      expect(stderr).toContain(`fact slow: start`)
+      expect(stderr).toContain(`fact slow: stopped`)
+      expect(stderr).toContain(`stopped; saved proofs: fast`)
+      expect(await retryStore(dir, 7).take()).toContain(`original`)
+    } finally {
+      try {
+        child.kill(`SIGKILL`)
+      } catch {
+        // Already exited.
+      }
+      await output.catch(() => {})
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true })
   }
 })

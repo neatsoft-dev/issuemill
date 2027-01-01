@@ -6,6 +6,7 @@ import { randomBase64Url } from "@spy4x/platform/tokens"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { AppCredentialsCreateResponse } from "@domain/api-tokens"
 import { AuthAuditEventType, UserRole } from "@domain/identity"
+import { countApiCall } from "@server/api-tokens/api-call-counts.ts"
 import { createNoteListCursor } from "@server/notes/note-list-cursor.ts"
 import { createActivityCursor } from "@server/groups/activity-cursor.ts"
 import { NOTES_ON } from "@server/notes/setup.ts"
@@ -186,6 +187,7 @@ export async function buildApp(
         limitByIp: passThrough,
         limitByToken: passThrough,
         auditRefusal,
+        countCall: (_c, groupId) => countApiCall(sql, groupId),
         reportError: (_c, error) => void reported.push(error),
       },
       createTokenApiResources({

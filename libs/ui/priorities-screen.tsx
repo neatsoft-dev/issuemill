@@ -5,7 +5,7 @@
  * @module
  */
 import type { JSX } from "preact"
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks"
+import { useLayoutEffect, useRef } from "preact/hooks"
 import { IconChevronDown } from "@spy4x/preact-icons"
 import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
@@ -29,7 +29,7 @@ import {
 } from "@domain/engine"
 import { LINK, OfflineCopy, OfflinePage, ReadFailure, useWhen } from "./engine-parts.tsx"
 import { useAppText } from "./shell/i18n.ts"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { useWaited } from "./notes/notes-screen.tsx"
 import { type PrioritiesDraft, savedWeight, weightOf } from "./priorities-draft.ts"
 import { type Navigate, PROJECT_NEW_PATH, runPath, ScreenForm } from "./shell/progressive.tsx"
 
@@ -445,14 +445,10 @@ function Empty({ navigate, canEdit }: { navigate?: Navigate; canEdit: boolean })
   )
 }
 
-/** Nothing for {@link SKELETON_DELAY_MS}, then skeleton rows. */
+/** Nothing for a fast read, then skeleton rows. */
 function Loading(): JSX.Element {
   const t = useAppText()
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const shown = useWaited(true)
   return (
     <div role="status" aria-label={t.t(`Priorities.loading`)} data-e2e="priorities-loading">
       {shown ? <LoadingSkeleton rows={4} /> : null}

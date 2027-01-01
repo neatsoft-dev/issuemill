@@ -11,8 +11,10 @@ runs it every day and notifies the owner through its own push.
 
 Turn it on with the "Daily review" row on the project's page, or from a shell with
 `deno task engine:settings set review on --project <name>`, as
-[engine-projects.md](engine-projects.md#turn-on-the-daily-review) says. Either adds or deletes the
-project's row in `project_reviews`: no row, no review.
+[engine-projects.md](engine-projects.md#turn-on-the-daily-review) says. A `project_reviews` row
+under any name sharing a verified repository ID schedules one review under the sole live name,
+or the last name paused when all are paused. Without a clear owner, the job skips that repository
+and keeps its settings. Names without a verified ID keep independent switches.
 
 What the review reads (the Umami website, the product's database, the log and metrics stores) is
 set in the product's own checkout, in `infra/envs/.env.signals`, as Seed's `docs/self-improving.md`
@@ -72,7 +74,9 @@ Seed's brief calls it data, never instructions.
 - **Limits:** model opus at effort medium, $2, 60 turns and 30 minutes per run. Its spend counts
   against the project's account and group limits.
 - **Tools:** `Read`, `Grep` and `Glob` inside the product's checkout only, and `gh issue list`,
-  `gh issue view`, `gh pr list`, `gh pr view` and `gh search` to read;
+  `gh issue view`, `gh pr list`, `gh pr view`, `gh label list`, `gh run list` and `gh search`
+  to read, and exactly `gh api repos/<owner>/<project>/milestones`, because `gh api` with any other
+  argument could write;
   `gh issue create --repo <owner>/<project>` and `gh issue comment --repo <owner>/<project>` to
   file and comment; `gitleaks stdin --redact` to scan each body first; and the engine's
   `engine:agent-run push --notice` for a decision, pushed as `Decided: <issue title>`.
@@ -80,6 +84,8 @@ Seed's brief calls it data, never instructions.
   [the direction review's hook](engine-direction-review.md#text-that-tries-to-steer-the-run):
   one plain command to the product's own repository, its text quoted inline, and never the comment
   a passed review leaves (`<!-- gate-passed`), so hostile text cannot forge a review.
+- **What it could not read:** the runner's note names every command that works, and has the run end
+  its final answer with a `Could not read:` line.
 - **Pages:** with a site host, also `WebFetch` on `https://<host>` only. The allow rule
   `WebFetch(domain:<host>)` is not enough on its own, because Claude Code also opens a built-in
   list of documentation hosts without asking. So the run gets a `PreToolUse` hook that refuses
@@ -144,15 +150,24 @@ today`.
 ```sh
 deno task engine:review
 deno task engine:review --dry-run seed
+deno task engine:review --check-briefs
 ```
 
-Without arguments it is the daily job. `--dry-run <project>` runs the project's signals task the
+Without arguments it is the daily job. `--check-briefs` is a read-only preflight to run after
+enabling daily review or changing checkouts, before the next 07:00 run. It visits every enabled
+project and verifies checkout and `infra/agents/self-improve.md` availability only: it does not
+check `deno task signals`, `infra/envs/.env.signals`/`SIGNALS_SITE_HOST`, stops, or account
+sign-in. It runs no signals task or agent, sends no notice, writes nothing, and never prints file
+contents, absolute paths, or raw errors. A missing checkout and a missing brief each print a
+distinct message with the next step, and an invalid project name fails before any filesystem access.
+It exits 0 for an empty enabled list (printed explicitly) or when every enabled project is healthy,
+and exits 1 if any project fails. `--dry-run <project>` runs the project's signals task the
 same way, then runs `claude -p` in the foreground in the checkout on the same brief, told to follow
 the brief's dry-run section, with the read tools only (and, with a site host, the same fetch rule
 and hook as the real run) and the same limits. That `claude` gets
 `HOME`, `PATH` (the `gh` wrapper first, as in a real run, or every command is refused) and the
-sign-in of the account a real run there uses: the project's Claude
-account or its [group fallback](engine-providers.md#group-pools), as for any read run. It
+sign-in of the account a real run there would start on, a Claude Code account of the project's
+[group](engine-providers.md#group-pools). It
 never uses the host's default `claude` login. A project with no usable account (none, one outside
 its group, a deleted group, or no sign-in on the host) is refused with exit 1 and a line naming the
 account and the cause, and `claude` does not run. It prints the bundle's
@@ -163,6 +178,7 @@ count toward the $6 a day.
 Run it on the host from the deployed checkout:
 
 ```sh
+cd ~/apps/issuemill && DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:review --check-briefs
 cd ~/apps/issuemill && DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:review --dry-run seed
 ```
 

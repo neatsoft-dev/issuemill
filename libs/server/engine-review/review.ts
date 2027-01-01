@@ -16,12 +16,12 @@
  * @module
  */
 import type postgres from "postgres"
-import { issueHeader, REVIEW_AGENT } from "@server/engine-queue/issue-origin.ts"
+import { issueHeader, originLabel, REVIEW_AGENT } from "@server/engine-queue/issue-origin.ts"
 import { RunMode } from "@domain/engine"
 import { type } from "arktype"
 import { delay } from "@std/async"
 import { DEPLOY_MARKER_MAX_MS, guard, readOwnPause } from "@server/engine-queue/+lib.ts"
-import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
+import { readProjectGroupHold } from "@server/engine-settings/groups.ts"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { checkoutOf, ownerRepo } from "@server/engine-settings/install.ts"
 import {
@@ -92,7 +92,45 @@ export const REVIEW_READ_ALLOW = [
   `Bash(gh pr list:*)`,
   `Bash(gh pr view:*)`,
   `Bash(gh search:*)`,
+  `Bash(gh label list:*)`,
+  `Bash(gh run list:*)`,
 ] as const
+
+/** The only `gh api` read a review gets: one repository's open milestones. */
+const milestoneCommand = (repo: string): string => `gh api repos/${repo}/milestones`
+
+/** The entries of `repos` that name one repository, not `owner/*`. */
+const singleRepos = (repos: readonly string[]): string[] =>
+  repos.filter((repo) => !repo.endsWith(`/*`))
+
+/**
+ * The milestone rules of a run on `repos`, each one exact command. `gh api` also writes
+ * (`-X DELETE`), so a rule with a wildcard would let it change a repository: `owner/*` gets none.
+ */
+export const milestoneReads = (repos: readonly string[]): string[] =>
+  singleRepos(repos).map((repo) => `Bash(${milestoneCommand(repo)})`)
+
+/** The note that names every read a run on `repos` may use, and has it report the ones it missed. */
+export function readNotes(repos: readonly string[]): string[] {
+  const milestones = singleRepos(repos).map((repo) => `\`${milestoneCommand(repo)}\``)
+  return [
+    `- Read files only with the Read, Grep and Glob tools, never with \`cat\`, \`ls\` or \`git\`. ` +
+    `Your start folder is the checkout, so \`cd\` is never needed.`,
+    `- Read GitHub only with \`gh issue list\`, \`gh issue view\`, \`gh pr list\`, \`gh pr view\`, ` +
+    `\`gh label list\` and \`gh run list\`, each with \`--repo <owner/repo>\`, and with ` +
+    `\`gh search\` (\`gh search repos --owner <owner>\` lists repositories).` +
+    (milestones.length
+      ? ` Open milestones: exactly ${milestones.join(`, `)}, with nothing added.`
+      : ``) +
+    ` An issue's own milestone: \`gh issue list --repo <owner/repo> --json number,title,milestone\`.`,
+    `- Run each command alone: no \`cd\`, \`;\`, \`&&\`, \`$(…)\`, loop or pipe. Narrow the output ` +
+    `with the command's own options (\`--limit\`, \`--json\`, \`--jq\`). Scan a text with ` +
+    `\`gitleaks stdin --redact <<'EOF'\`, then the text, then \`EOF\` on its own line. Any other ` +
+    `command is refused: do not try variants of it.`,
+    `- End your final answer with one line, \`Could not read:\`, and each file, repository or kind ` +
+    `of command you needed and could not read, or \`nothing\`. Never name the direction there.`,
+  ]
+}
 
 /** The deployed engine's config, whose tasks a run calls from the project's checkout. */
 export const engineConfig = (): string => `${INSTALL_DIR}/deno.jsonc`
@@ -105,8 +143,8 @@ export const pushCommand = (): string =>
 const pushRule = (): string => `Bash(${pushCommand()}:*)`
 
 /**
- * What a review run of `project` may run besides the read tools: {@link REVIEW_READ_ALLOW}, filing
- * and commenting with `--repo <owner>/<project>`, the scan and the push. The filing rules end in
+ * What a review run of `project` may run besides the read tools: {@link REVIEW_READ_ALLOW}, the
+ * repository's milestones ({@link milestoneReads}), filing and commenting with `--repo <owner>/<project>`, the scan and the push. The filing rules end in
  * ` *`, the form `claudeArgs` adds the filing hook for: it refuses a second `--repo`, another
  * repository's issue URL and the passed review's marker. With `host`, it may also fetch from it.
  */
@@ -114,6 +152,7 @@ export function reviewAllow(project: string, host: string | null = null): string
   const repo = ownerRepo(project)
   return [
     ...REVIEW_READ_ALLOW,
+    ...milestoneReads([repo]),
     `Bash(gh issue create --repo ${repo} *)`,
     `Bash(gh issue comment --repo ${repo} *)`,
     `Bash(gitleaks stdin --redact)`,
@@ -142,7 +181,7 @@ export interface ReviewDeps {
   deployRefusal(onRunning: () => void): Promise<string | null>
   /** Why the new engine is paused (`engine_pause`), or null. */
   ownPause(): Promise<string | null>
-  /** Why the group of the account a run in `cwd` signs in as reached its daily limit, or null. */
+  /** Why the group of the project a run in `cwd` is of reached its daily limit, or null. */
   groupHold(cwd: string): Promise<string | null>
   /** When the newest review in `cwd` that did not fail or hit the usage limit started, or null. */
   lastReview(cwd: string): Promise<Date | null>
@@ -160,6 +199,8 @@ export interface ReviewDeps {
   exists(path: string): Promise<boolean>
   /** Runs `deno task signals --days 1 --out <out>` in `cwd`, with a cleared environment. */
   signals(cwd: string, out: string): Promise<CommandAnswer>
+  /** Best-effort: ensures `labels` exist in `repo` before a review run starts. */
+  ensureLabels?(repo: string, labels: readonly string[]): Promise<void>
   /** Starts one run through the lifecycle. */
   start(input: StartInput): Promise<Outcome>
   /** A second caller with the same key waits until `fn` finishes. */
@@ -208,10 +249,7 @@ export function reviewReads(
       }
     },
     ownPause: () => readOwnPause(sql, now()),
-    groupHold: async (cwd) => {
-      const { account } = await readRunAccount(sql, runProject(null, cwd))
-      return account === null ? null : await readAccountGroupHold(sql, account, now())
-    },
+    groupHold: (cwd) => readProjectGroupHold(sql, runProject(null, cwd), now()),
     lastReview: (cwd) => lastRunOf(sql, marked(), cwd),
     lastStarts: async () => {
       const rows = await sql<{ cwd: string; at: Date }[]>`
@@ -305,6 +343,8 @@ export interface RunnerNotes {
 /** The two-line header is public even when GitHub hides it in rendered Markdown. */
 export function reviewOrigin(source: `product` | `direction`): string {
   return `- Start new issues only with these two lines, once. Comments keep only the agent marker. ` +
+    `Add \`--label ${originLabel(source)}\` to new issues; if GitHub refuses that label, file ` +
+    `without it. ` +
     `Use your actual model name if known more precisely than the configured alias. ` +
     `Give the specific public reason in one short sentence in why. Escape JSON on one line. ` +
     `Include no names of clients or repositories, private text, raw prompts, account or session ` +
@@ -313,7 +353,7 @@ export function reviewOrigin(source: `product` | `direction`): string {
 
 /**
  * The checkout's brief with the runner's notes after it: where today's bundle is, that it is
- * written already, the one form a filing and a comment may take (`filingHookCommand`), the push
+ * written already, the reads it may use ({@link readNotes}), the one form a filing and a comment may take (`filingHookCommand`), the push
  * that replaces the product's own notifier, the address of the product's site when it has one, and,
  * for a dry run, to file nothing.
  */
@@ -326,6 +366,7 @@ export function reviewBrief(brief: string, notes: RunnerNotes): string {
     `- Project \`${notes.project}\`, ${notes.date}.`,
     `- Today's bundle is written already: \`${notes.out}/signals.md\` and ` +
     `\`${notes.out}/signals.json\`. Do not run \`deno task signals\` again.`,
+    ...readNotes([notes.repo]),
     `- File and comment only in \`${notes.repo}\`, one command alone: ` +
     `\`gh issue create --repo ${notes.repo} --title '…' --body '…' --label <label>\` or ` +
     `\`gh issue comment --repo ${notes.repo} <number> --body '…'\`. Quote the title and body ` +
@@ -371,10 +412,12 @@ export const reviewInput = (
 
 /**
  * The `claude` arguments of a dry run: read tools only, no env file, the same model and limits as
- * the run it stands for (a review's unless given). With `host`, also the fetch rule and its hook,
+ * the run it stands for (a review's unless given). `reads` are that run's own read rules, beside
+ * {@link REVIEW_READ_ALLOW}. With `host`, also the fetch rule and its hook,
  * as the real run has them.
  */
 export const dryArgs = (
+  reads: readonly string[],
   maxTurns = REVIEW_MAX_TURNS,
   budgetMicros = REVIEW_BUDGET_MICROS,
   host: string | null = null,
@@ -397,6 +440,7 @@ export const dryArgs = (
   ...(host ? [`--settings`, JSON.stringify({ hooks: fetchHooks([host]) })] : []),
   `--allowedTools`,
   ...REVIEW_READ_ALLOW,
+  ...reads,
   ...(host ? [fetchRule(host)] : []),
   `--disallowedTools`,
   ...READ_RUN_REFUSED,
@@ -408,14 +452,19 @@ const day = (at: Date): string => at.toISOString().slice(0, 10)
 /** A project's name as the engine knows it: a short slug. */
 const ProjectName = type(/^[a-z0-9][a-z0-9._-]{0,99}$/)
 
-/** What the arguments ask for: the daily job, a dry run of one project, or a refusal. */
-export type ReviewArgs = { live: true } | { dry: string } | { refused: string }
+/** What the arguments ask for: the daily job, a dry run, a brief check, or a refusal. */
+export type ReviewArgs =
+  | { live: true }
+  | { dry: string }
+  | { checkBriefs: true }
+  | { refused: string }
 
-const USAGE = `usage: engine:review [--dry-run <project>]`
+const USAGE = `usage: engine:review [--dry-run <project> | --check-briefs]`
 
-/** Splits the arguments: none for the daily job, or `--dry-run <project>`. */
+/** Splits the arguments: none for the daily job, `--dry-run <project>`, or `--check-briefs`. */
 export function reviewArgs(args: readonly string[]): ReviewArgs {
   if (args.length === 0) return { live: true }
+  if (args.length === 1 && args[0] === `--check-briefs`) return { checkBriefs: true }
   if (args.length !== 2 || args[0] !== `--dry-run`) return { refused: USAGE }
   return ProjectName(args[1]) instanceof type.errors ? { refused: USAGE } : { dry: args[1] }
 }
@@ -537,6 +586,7 @@ async function live(deps: ReviewDeps): Promise<CommandAnswer> {
           if (!(await deps.reviews()).includes(project)) return `review ${project}: switched off`
           const reason = await projectStop(deps, cwd)
           if (reason) return `review ${project}: ${reason}`
+          await deps.ensureLabels?.(ownerRepo(project), [originLabel(`product`)]).catch(() => {})
           const { body } = await deps.start(
             reviewInput(ready.brief, ready.cwd, project, ready.host),
           )
@@ -558,7 +608,8 @@ async function dry(deps: ReviewDeps, project: string): Promise<CommandAnswer> {
   const ready = await prepare(deps, project, true)
   if (`refused` in ready) return { code: 1, text: `review ${project}: ${ready.refused}` }
   const summary = await deps.readText(`${ready.cwd}/${signalsOut(day(deps.now()))}/signals.md`)
-  const args = dryArgs(REVIEW_MAX_TURNS, REVIEW_BUDGET_MICROS, ready.host)
+  const reads = milestoneReads([ownerRepo(project)])
+  const args = dryArgs(reads, REVIEW_MAX_TURNS, REVIEW_BUDGET_MICROS, ready.host)
   const answer = await deps.ask(args, ready.brief, ready.cwd)
   return {
     code: answer.code === 0 ? 0 : 1,
@@ -576,13 +627,78 @@ async function dry(deps: ReviewDeps, project: string): Promise<CommandAnswer> {
   }
 }
 
-/** Runs the job or the dry run the arguments ask for; usage errors are exit 2. */
+/**
+ * Read-only preflight: checks every enabled project for its checkout and {@link SIGNALS_BRIEF}.
+ * Never runs project code or an agent, sends no notice, writes nothing, and never displays file
+ * contents, absolute paths, or raw errors.
+ */
+async function checkBriefs(deps: ReviewDeps): Promise<CommandAnswer> {
+  let projects: string[]
+  try {
+    projects = await deps.reviews()
+  } catch {
+    return { code: 1, text: `review: could not list enabled projects` }
+  }
+  if (projects.length === 0) return { code: 0, text: `review: no project has its review on` }
+  const lines: string[] = []
+  let failed = false
+  const fail = (line: string) => {
+    failed = true
+    lines.push(line)
+  }
+  for (const project of projects) {
+    if (ProjectName(project) instanceof type.errors) {
+      const safe = project.replace(/[\r\n\t]+/g, ` `)
+      fail(`review ${safe}: refused: not a project name`)
+      continue
+    }
+    let cwd: string
+    try {
+      cwd = projectCheckout(project)
+    } catch {
+      fail(
+        `review ${project}: checkout unavailable: verify ENGINE_CHECKOUTS and clone the repository`,
+      )
+      continue
+    }
+    let exists: boolean
+    try {
+      exists = await deps.exists(cwd)
+    } catch {
+      fail(`review ${project}: could not check checkout: check host permissions`)
+      continue
+    }
+    if (!exists) {
+      fail(
+        `review ${project}: missing checkout: clone the repository into the configured code root`,
+      )
+      continue
+    }
+    let brief: string | null
+    try {
+      brief = await deps.readText(`${cwd}/${SIGNALS_BRIEF}`)
+    } catch {
+      fail(`review ${project}: could not read ${SIGNALS_BRIEF}: verify it is a readable file`)
+      continue
+    }
+    if (brief === null) {
+      fail(`review ${project}: missing ${SIGNALS_BRIEF}: take Seed's self-improving feature first`)
+      continue
+    }
+    lines.push(`review ${project}: ok (${SIGNALS_BRIEF} available)`)
+  }
+  return { code: failed ? 1 : 0, text: lines.join(`\n`) }
+}
+
+/** Runs the job, dry run, or brief check the arguments ask for; usage errors are exit 2. */
 export async function main(args: readonly string[], deps: ReviewDeps): Promise<CommandAnswer> {
   const parsed = reviewArgs(args)
   if (`refused` in parsed) return { code: 2, text: parsed.refused }
   try {
+    if (`checkBriefs` in parsed) return await checkBriefs(deps)
     return `live` in parsed ? await live(deps) : await dry(deps, parsed.dry)
   } catch (error) {
+    if (`checkBriefs` in parsed) return { code: 1, text: `review: could not check briefs` }
     const line = `the review could not run: ${(error as Error).message}`
     return tellOwner(deps, DAILY_NOTICE, { code: 1, text: line }, `live` in parsed ? [line] : [])
   }

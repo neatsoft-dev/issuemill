@@ -18,16 +18,20 @@
  */
 import { type } from "arktype"
 import type postgres from "postgres"
-import { issueHeader } from "./issue-origin.ts"
+import { issueHeader, originLabel } from "./issue-origin.ts"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { install } from "@server/engine-settings/install.ts"
 import {
   type CiPipelines,
   classifyLog,
+  DETERMINISTIC,
   type LogReading,
   MAX_TESTS,
+  oomKilled,
+  type PipelineRef,
   pipelineRef,
   redSteps,
+  timedOut,
 } from "./ci-flake.ts"
 import {
   type GitHub,
@@ -40,17 +44,21 @@ import {
 } from "./github.ts"
 import {
   canceled,
+  type CheckRule,
   deciding,
   MAIN_GREEN,
   type MainRead,
   plainLink,
+  RedAct,
+  type RedHeads,
+  type Restarts,
   STOPPED,
   UNFINISHED,
 } from "./merge-green.ts"
-import { type LostMainDeps, recoverLostMain } from "./lost-main.ts"
+import { recoverLostMain } from "./lost-main.ts"
 import { readOwnPause, readOwnProjects } from "./own-settings.ts"
 import type { RedMain } from "./red-main.ts"
-import { liveProjects, redHeads } from "./store.ts"
+import { checkRules, liveProjects, redHeads } from "./store.ts"
 import { pipelineUrl } from "./wakes.ts"
 
 /** What starts every line this step logs. */
@@ -62,7 +70,7 @@ const FIX_PREFIXES = [FIX_TITLE, `Red main:`]
 const isFixTitle = (title: string) => FIX_PREFIXES.some((prefix) => title.startsWith(prefix))
 
 /** The labels of a fix issue; a repository missing one gets it created first. */
-export const FIX_LABELS = [`bug`, `p1-critical`]
+export const FIX_LABELS = [`bug`, `p1-critical`, originLabel(`checks`)]
 
 /** The context name prefix of a Woodpecker push pipeline's status. */
 export const PUSH_CONTEXT = `ci/woodpecker/push/`
@@ -205,8 +213,8 @@ function redCall(
 
 /**
  * What `main` says, given the checks `remembered` as failed. Red while any check still fails
- * ({@link stillFailing}); else by the rule merge on green holds by ({@link deciding}), so a row
- * lasts at least as long as the hold: the newest commit with a finished rollup decides, and a
+ * ({@link stillFailing}); else by {@link deciding} over every check, where merge on green holds
+ * by those of pushed code only: the newest commit with a finished rollup decides, and a
  * canceled pipeline under a newer commit is passed over, in the red streak too. Unreadable, or
  * without a failed check no finished commit or a state neither green nor red, is `unknown`. Pure.
  */
@@ -286,7 +294,7 @@ export function livePlan(call: MainCall, row: LiveRow | null, fix: FixState): Li
   if (over && call.red.unseen) return { act: LiveAct.Clear, close: false }
   return {
     act: LiveAct.Red,
-    claim: row === null,
+    claim: row === null || row.live === false,
     file: fix === `none` || fix === `closed` || fix === `gone`,
   }
 }
@@ -353,32 +361,66 @@ export function namingPull(
   ) ?? null
 }
 
+/** The exact evidence line recording one failed check, its commit and its link. */
+const checkEvidenceLine = ({ context, commit, url }: FailedCheck) =>
+  `- Check: ${context} at ${commit}: ${url ?? NO_LINK}`
+
+/** Whether `commits` has a newer commit than `check.commit` where `check.context` is unfinished. */
+function hasPendingReplacement(check: FailedCheck, commits: readonly MainCommit[]): boolean {
+  const at = commits.findIndex(({ oid }) => oid === check.commit)
+  const newer = at === -1 ? commits : commits.slice(0, at)
+  return newer.some(({ contexts }) =>
+    contexts.some((c) => c.context === check.context && UNFINISHED.includes(c.state))
+  )
+}
+
 /**
  * The newest of `closed` that already covers `red`: the owner's, matching {@link isFixTitle}, closed
- * in the last 24 hours, and with a whole body line naming the same pipeline (`- Pipeline: <url>`),
- * or, when `red` has no link, the same newest red commit. A line is compared whole, so one
- * pipeline's address never matches another it prefixes. Pure; a body is untrusted text.
+ * in the last 24 hours, and either:
+ * - with a whole body line naming the same pipeline (`- Pipeline: <url>`), or when `red` has no link
+ *   the same newest red commit, plus every remaining check's exact `- Check:` line when the issue
+ *   records `- Check:` lines and `red.checks` is non-empty; or
+ * - with `red.checks` non-empty, every remaining check having a link, matching its exact
+ *   `- Check:` line in the body, and having an unfinished replacement on a newer commit in
+ *   `commits`.
+ * Lines are compared whole, so one address never matches another it prefixes. Pure; a body is
+ * untrusted text.
  */
 export function coveringIssue(
   red: RedRead,
   closed: readonly Texted[],
   owner: string,
   now: number,
+  commits: readonly MainCommit[] = [],
 ): Texted | null {
-  const line = red.url ? `- Pipeline: ${red.url}` : `- Newest red commit: ${red.commit}`
+  const pipelineLine = red.url ? `- Pipeline: ${red.url}` : `- Newest red commit: ${red.commit}`
   return closed
-    .filter((issue) =>
-      issue.author === owner && isFixTitle(issue.title) && issue.closedAt !== null &&
-      now - Date.parse(issue.closedAt) <= FIXED_WITHIN_MS &&
-      issue.body.split(`\n`).some((text) => text.trim() === line)
-    )
+    .filter((issue) => {
+      if (
+        issue.author !== owner || !isFixTitle(issue.title) || issue.closedAt === null ||
+        now - Date.parse(issue.closedAt) > FIXED_WITHIN_MS
+      ) {
+        return false
+      }
+      const lines = new Set(issue.body.split(`\n`).map((text) => text.trim()))
+      const hasCheckLines = [...lines].some((text) => text.startsWith(`- Check: `))
+      const samePipeline = lines.has(pipelineLine) &&
+        (!hasCheckLines || red.checks.length === 0 ||
+          red.checks.every((check) => lines.has(checkEvidenceLine(check))))
+      const pendingReplacement = red.checks.length > 0 &&
+        red.checks.every((check) =>
+          check.url !== null && lines.has(checkEvidenceLine(check)) &&
+          hasPendingReplacement(check, commits)
+        )
+      return samePipeline || pendingReplacement
+    })
     .sort((a, b) => b.number - a.number)[0] ?? null
 }
 
 /** The engine's own red mains, in `tick_red_mains`. */
 export interface RedStore {
   read(repo: string): Promise<LiveRow | null>
-  /** Inserts `main` with its failed checks; a row already there stays as it is. */
+  /** Inserts or takes over a shadow streak with its failed checks. Live claims are idempotent. */
   claim(main: RedMain, failed?: readonly FailedCheck[]): Promise<void>
   setFailed(repo: string, failed: readonly FailedCheck[]): Promise<void>
   setIssue(repo: string, issue: string): Promise<void>
@@ -394,15 +436,16 @@ export interface RedStore {
 export const sqlRedStore = (sql: postgres.Sql): RedStore => ({
   async read(repo) {
     const [row] = await sql<(RedMain & { failed: unknown })[]>`
-      SELECT repo, pipeline, issue, failed FROM tick_red_mains WHERE repo = ${repo}`
+      SELECT repo, pipeline, issue, failed, live FROM tick_red_mains WHERE repo = ${repo}`
     return row ? { ...row, failed: Failed.array().assert(row.failed) } : null
   },
   async claim({ repo, pipeline, issue }, failed = []) {
     await sql.begin(async (tx) => {
       const result = await tx`
-        INSERT INTO tick_red_mains (repo, pipeline, issue, failed)
-        VALUES (${repo}, ${pipeline}, ${issue}, ${tx.json([...failed])})
-        ON CONFLICT (repo) DO NOTHING`
+        INSERT INTO tick_red_mains (repo, pipeline, issue, failed, live)
+        VALUES (${repo}, ${pipeline}, ${issue}, ${tx.json([...failed])}, TRUE)
+        ON CONFLICT (repo) DO UPDATE SET live = TRUE, failed = excluded.failed
+        WHERE NOT tick_red_mains.live`
       if (result.count > 0) {
         await tx`
           INSERT INTO red_main_streaks (repo, pipeline, issue)
@@ -439,6 +482,9 @@ export const sqlRedStore = (sql: postgres.Sql): RedStore => ({
   },
 })
 
+/** How long a restarted push build on main waits before filing a fix issue: 60 minutes. */
+export const MAIN_RESTART_DEADLINE_MS = 60 * 60 * 1000
+
 /** What the step needs from the machine. */
 export interface LiveRedDeps {
   github: Pick<
@@ -460,10 +506,12 @@ export interface LiveRedDeps {
   paused(): Promise<string | null>
   /** The repositories of the live projects, `owner/repo`. */
   repos(): Promise<string[]>
-  /** The failed pipeline's reads; `null` reads no log, so every red main files. */
-  ci: Pick<CiPipelines, `pipeline` | `stepLog` | `hasPush`> | null
-  /** Which commits had their lost push resent ({@link recoverLostMain}). */
-  redHeads: LostMainDeps[`redHeads`]
+  /** The failed pipeline's reads and restart; `null` reads no log, so every red main files. */
+  ci: Pick<CiPipelines, `pipeline` | `stepLog` | `hasPush` | `restart`> | null
+  /** Which commits had their lost push resent or their failed push build restarted. */
+  redHeads: Pick<RedHeads, `has` | `claim` | `advance` | `restartRecord` | `recordEnd`>
+  /** Each project's check rule, including `restartMain` and `required`. */
+  checkRules(): Promise<Map<string, CheckRule>>
   /** Now, in epoch milliseconds. */
   now(): number
   log(line: string): void
@@ -489,6 +537,7 @@ export function hostLiveRedDeps(
     github,
     store: sqlRedStore(sql),
     redHeads: redHeads(sql, () => new Date()),
+    checkRules: () => checkRules(sql),
     paused: () => readOwnPause(sql),
     repos: () => liveRepos(sql),
     ci,
@@ -552,11 +601,14 @@ const sameChecks = (a: readonly FailedCheck[], b: readonly FailedCheck[]) =>
 /** The body of the fix issue of `red` in `repo`. */
 export function fixBody(repo: string, red: RedRead): string {
   const failed = red.failed.length > 0 ? red.failed.join(`, `) : `none named`
+  const checkLines = red.checks.length > 0
+    ? `\n` + red.checks.map(checkEvidenceLine).join(`\n`)
+    : ``
   return `${issueHeader(`checks`)}
 ## In short
 
 Checks failed on the default branch of ${repo}. See ${pipelineText(red)}.
-While the newest finished commit is red, only the pull request for this issue can merge.
+Only a red check of a push holds other pull requests; this issue's one can still merge.
 
 ## Why it matters
 
@@ -579,7 +631,7 @@ for a nightly check is proved only by the next nightly run, so that pull request
 - Pipeline: ${pipelineText(red)}
 - First red commit: ${red.firstRed}
 - Newest red commit: ${red.commit}
-- Failed checks: ${failed}
+- Failed checks: ${failed}${checkLines}
 
 </details>
 `
@@ -595,14 +647,217 @@ These checks now also fail on the default branch of ${repo}:
 
 ${list}
 
-Fix these checks in the pull request for this issue. While the newest finished commit on the
-default branch is red, only that pull request can merge.`
+Fix these checks in the pull request for this issue. Only a red check of a push holds the other
+pull requests.`
 }
 
 /** What {@link fileFix} did: the fix issue, `null` for a fixing PR, and its log line. */
 interface Filed {
   issue: string | null
   line: string
+}
+
+const WOODPECKER_PREFIXES = [`ci/woodpecker/pr/`, `ci/woodpecker/push/`]
+
+/** Workflow names extracted from a project's `required_checks`. */
+function allowedWorkflows(required: readonly string[]): Set<string> {
+  const names = new Set<string>()
+  for (const check of required) {
+    const prefix = WOODPECKER_PREFIXES.find((p) => check.startsWith(p))
+    if (prefix) names.add(check.slice(prefix.length))
+  }
+  return names
+}
+
+/**
+ * Distinct Woodpecker push pipelines from `red`'s failed checks, or `null` if any check is not a
+ * push check or has no Woodpecker pipeline URL.
+ */
+function pushPipelineRefs(red: RedRead): Map<string, PipelineRef> | null {
+  const refs = new Map<string, PipelineRef>()
+  if (red.checks.length > 0) {
+    for (const check of red.checks) {
+      if (!check.context.startsWith(PUSH_CONTEXT)) return null
+      const ref = check.url ? pipelineRef(check.url) : null
+      if (!ref) return null
+      refs.set(`${ref.id}/${ref.number}`, ref)
+    }
+    return refs
+  }
+  if (red.failed.length === 0 || !red.failed.every((name) => name.startsWith(PUSH_CONTEXT))) {
+    return null
+  }
+  const ref = red.url ? pipelineRef(red.url) : null
+  if (!ref) return null
+  refs.set(`${ref.id}/${ref.number}`, ref)
+  return refs
+}
+
+/** Whether a step's log reading is safe to restart on the default branch. */
+function isMainSafeReading(reading: LogReading): boolean {
+  switch (reading.fault) {
+    case `network`:
+    case `registry`:
+    case `lighthouse`:
+      return true
+    case `timeout`:
+      return !reading.specs?.length
+    case `load`:
+      return !reading.hung?.length
+    default:
+      return false
+  }
+}
+
+/**
+ * Restarts a failed Woodpecker push build on main once per commit when the project opts in with
+ * `restartMain`, every workflow is in `required_checks`, and every failed step is an OOM kill or a
+ * main-safe passing fault. Returns `handled: true` when waiting for a rerun or after starting one.
+ */
+async function maybeRestartMain(
+  repo: string,
+  red: RedRead,
+  deps: LiveRedDeps,
+  log: (line: string) => void,
+): Promise<{ handled: boolean; readings?: Readings }> {
+  const key = `${repo}#main`
+  const currentRefs = pushPipelineRefs(red)
+  const record = await deps.redHeads.restartRecord(key, red.commit)
+  if (record) {
+    const restarts = record.restarts ?? {}
+    const failedAgain = record.ended ||
+      Object.values(restarts).some((state) => state === `refused`) ||
+      currentRefs === null ||
+      [...currentRefs.keys()].some((k) => !(k in restarts))
+    if (failedAgain) {
+      if (!record.ended) await deps.redHeads.recordEnd(key, red.commit, false)
+      log(`restart of ${short(red.commit)} on ${repo} did not clear the failure; filing`)
+      return { handled: false }
+    }
+    if (deps.now() - record.at.getTime() < MAIN_RESTART_DEADLINE_MS) {
+      log(`waiting for restarted push build at ${short(red.commit)} on ${repo}`)
+      return { handled: true }
+    }
+    await deps.redHeads.recordEnd(key, red.commit, false)
+    log(`restarted push build at ${short(red.commit)} on ${repo} passed its deadline; filing`)
+    return { handled: false }
+  }
+  if (!deps.ci || !currentRefs) return { handled: false }
+  const rules = await deps.checkRules()
+  const rule = rules.get(repo.split(`/`)[1])
+  if (!rule?.restartMain) return { handled: false }
+  const allowed = allowedWorkflows(rule.required)
+  if (allowed.size === 0) return { handled: false }
+
+  const collected: LogReading[] = []
+  let eligible = true
+  let allRead = true
+  try {
+    for (const ref of currentRefs.values()) {
+      const pipeline = await deps.ci.pipeline(ref)
+      if (!pipeline || timedOut(pipeline)) return { handled: false }
+      if (pipeline.commit && pipeline.commit !== red.commit) return { handled: false }
+      if ([`pending`, `running`, `success`].includes(pipeline.status)) return { handled: true }
+      const workflows = pipeline.workflows ?? []
+      if (workflows.length === 0 || !workflows.every((w) => allowed.has(w.name))) {
+        return { handled: false }
+      }
+      const steps = redSteps(pipeline)
+      if (steps.length === 0) return { handled: false }
+      const others = steps.filter((step) => !oomKilled(step))
+      if (others.length > 0 && others.every((step) => DETERMINISTIC.test(step.name))) {
+        return { handled: false }
+      }
+      for (const step of others) {
+        const lines = step.id === undefined ? null : await deps.ci.stepLog(ref, step.id)
+        if (!lines) return { handled: false }
+        const reading = classifyLog(lines)
+        collected.push(reading)
+        if (!isMainSafeReading(reading)) eligible = false
+      }
+      if (others.length !== steps.length) allRead = false
+    }
+  } catch {
+    return { handled: false }
+  }
+  if (!eligible) return { handled: false, ...(allRead ? { readings: collected } : {}) }
+
+  const batch: Restarts = {}
+  for (const k of currentRefs.keys()) batch[k] = `pending`
+  const claimed = await deps.redHeads.claim(key, red.commit, RedAct.Restarted, key, batch)
+  if (!claimed) return { handled: true }
+  for (const [k, ref] of currentRefs) {
+    if (!await deps.redHeads.advance(key, red.commit, k, `sending`)) return { handled: true }
+    const ok = await deps.ci.restart(ref).catch(() => null)
+    if (ok === null) {
+      log(
+        `restart outcome unknown for ${k} at ${short(red.commit)} on ${repo}; ` +
+          `waiting until deadline`,
+      )
+      return { handled: true }
+    }
+    if (ok === false) {
+      await deps.redHeads.advance(key, red.commit, k, `refused`)
+      await deps.redHeads.recordEnd(key, red.commit, false)
+      log(`Woodpecker refused restart of ${k} at ${short(red.commit)} on ${repo}; filing`)
+      return { handled: false, ...(allRead ? { readings: collected } : {}) }
+    }
+    await deps.redHeads.advance(key, red.commit, k, `sent`)
+  }
+  log(`restarted ${[...currentRefs.keys()].join(`, `)} at ${short(red.commit)} on ${repo}`)
+  return { handled: true }
+}
+
+/** An open fix issue or a closed fix issue from the last 24 hours that already covers `red`. */
+async function existingFix(
+  repo: string,
+  red: RedRead,
+  commits: readonly MainCommit[],
+  deps: LiveRedDeps,
+  log: (line: string) => void,
+): Promise<Filed | null> {
+  const { github } = deps
+  const owner = install().owner
+  for (const prefix of FIX_PREFIXES) {
+    const open = await github.openIssueByTitle(repo, prefix, owner)
+    if (open) {
+      return { issue: open, line: `adopted fix issue ${open} for the default branch of ${repo}` }
+    }
+  }
+  const recent = await deps.store.recentIssues(repo).catch((error) => {
+    log(`recent fix issues of ${repo} not read: ${messageOf(error)}`)
+    return []
+  })
+  let covering: Texted | null = null
+  for (const ref of recent) {
+    const found = await github.issueText(ref).catch((error) => {
+      log(`fix issue ${ref} not read: ${messageOf(error)}`)
+      return null
+    })
+    covering = found && coveringIssue(red, [found], owner, deps.now(), commits)
+    if (covering) break
+  }
+  if (!covering) {
+    const closed: Texted[] = []
+    for (const prefix of FIX_PREFIXES) {
+      try {
+        closed.push(...await github.closedIssueTexts(repo, prefix, owner))
+      } catch (error) {
+        log(`closed fix issues of ${repo} not read: ${messageOf(error)}`)
+      }
+    }
+    covering = coveringIssue(red, closed, owner, deps.now(), commits)
+  }
+  if (covering) {
+    const issue = `${repo}#${covering.number}`
+    const at = new Date(Date.parse(covering.closedAt!)).toISOString()
+    return {
+      issue,
+      line: `fix issue ${issue}, closed ${at}, already covers ${pipelineText(red)} ` +
+        `on the default branch of ${repo}; nothing filed`,
+    }
+  }
+  return null
 }
 
 /**
@@ -622,48 +877,12 @@ async function fileFix(
   failingTests: () => Promise<string[]>,
   deps: LiveRedDeps,
   log: (line: string) => void,
+  found?: Filed | null,
 ): Promise<Filed> {
   const { github } = deps
   const owner = install().owner
-  for (const prefix of FIX_PREFIXES) {
-    const open = await github.openIssueByTitle(repo, prefix, owner)
-    if (open) {
-      return { issue: open, line: `adopted fix issue ${open} for the default branch of ${repo}` }
-    }
-  }
-  const recent = await deps.store.recentIssues(repo).catch((error) => {
-    log(`recent fix issues of ${repo} not read: ${messageOf(error)}`)
-    return []
-  })
-  let covering: Texted | null = null
-  for (const ref of recent) {
-    const found = await github.issueText(ref).catch((error) => {
-      log(`fix issue ${ref} not read: ${messageOf(error)}`)
-      return null
-    })
-    covering = found && coveringIssue(red, [found], owner, deps.now())
-    if (covering) break
-  }
-  if (!covering) {
-    const closed: Texted[] = []
-    for (const prefix of FIX_PREFIXES) {
-      try {
-        closed.push(...await github.closedIssueTexts(repo, prefix, owner))
-      } catch (error) {
-        log(`closed fix issues of ${repo} not read: ${messageOf(error)}`)
-      }
-    }
-    covering = coveringIssue(red, closed, owner, deps.now())
-  }
-  if (covering) {
-    const issue = `${repo}#${covering.number}`
-    const at = new Date(Date.parse(covering.closedAt!)).toISOString()
-    return {
-      issue,
-      line: `fix issue ${issue}, closed ${at}, already covers ${pipelineText(red)} ` +
-        `on the default branch of ${repo}; nothing filed`,
-    }
-  }
+  const existing = found === undefined ? await existingFix(repo, red, [], deps, log) : found
+  if (existing) return existing
   const tests = await failingTests()
   if (tests.length > 0) {
     const issues = await github.openIssueTexts(repo).catch((error) => {
@@ -754,6 +973,9 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
       }
     }
     await deps.store.remove(repo)
+    await deps.redHeads.recordEnd(`${repo}#main`, call.commit, true).catch((error) =>
+      log(`restart end for ${repo} not recorded: ${messageOf(error)}`)
+    )
     log(`the default branch of ${repo}: its failed checks passed at ${at}; the red streak ended`)
     return
   }
@@ -768,7 +990,7 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
     )
   }
   const { red } = call
-  if (row && !sameChecks(row.failed, red.checks)) {
+  if (row && !plan.claim && !sameChecks(row.failed, red.checks)) {
     const known = new Set(row.failed.map((check) => check.context))
     // A row without remembered checks is from before they were kept: nothing in it is new.
     const added = known.size > 0 ? red.checks.filter((check) => !known.has(check.context)) : []
@@ -795,8 +1017,22 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
   }
   if (plan.file) {
     try {
-      const tests = async () => failingTestsOf(await readings())
-      const filed = await fileFix(repo, red, tests, deps, log)
+      const existing = await existingFix(
+        repo,
+        red,
+        `commits` in main ? main.commits : [],
+        deps,
+        log,
+      )
+      if (existing) {
+        if (existing.issue) await deps.store.setIssue(repo, existing.issue)
+        log(existing.line)
+        return
+      }
+      const restart = await maybeRestartMain(repo, red, deps, log)
+      if (restart.handled) return
+      const tests = async () => failingTestsOf(restart.readings ?? await readings())
+      const filed = await fileFix(repo, red, tests, deps, log, existing)
       if (filed.issue) await deps.store.setIssue(repo, filed.issue)
       log(filed.line)
     } catch (error) {

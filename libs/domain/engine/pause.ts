@@ -4,6 +4,12 @@ import { AccountName } from "./account.ts"
 /** The audit kind of a pause set from the API; its details are `{ old, new, oldUntil, until }`. */
 export const PAUSE_SET_EVENT = `engine.pause_set`
 
+/**
+ * The audit kind of one group paused or resumed; details `{ group, old, new, oldUntil, until }`,
+ * the group id, the reasons and the ends.
+ */
+export const GROUP_PAUSE_SET_EVENT = `group.pause_set`
+
 /** The longest reason a pause can carry, counted after the trim. */
 export const PAUSE_REASON_MAX = 300
 
@@ -59,6 +65,21 @@ export const PauseBody = type({
 export const AccountPauseBody = type({
   "+": `reject`,
   account: AccountName,
+  value: HoldReason.or(`null`),
+  expected: `string | null`,
+  "expectedUntil?": type(`string`).narrow(zoned).pipe((text) => new Date(text)).or(`null`),
+  "until?": type(`string`).narrow(zoned).pipe((text) => new Date(text)).or(`null`),
+}).narrow((body) =>
+  (body.value !== null || body.until == null) &&
+  (body.expected !== null || body.expectedUntil == null)
+)
+
+/**
+ * The payload of `engine.group_pause.set`: {@link PauseBody} plus the group id.
+ */
+export const GroupPauseBody = type({
+  "+": `reject`,
+  group: `string.uuid`,
   value: HoldReason.or(`null`),
   expected: `string | null`,
   "expectedUntil?": type(`string`).narrow(zoned).pipe((text) => new Date(text)).or(`null`),

@@ -1,6 +1,7 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { codeProject, setInstall } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
+import { guideProblems } from "../../../infra/scripts/early-guards.ts"
 import { dirname, join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeScratchFiles, type ScratchRun } from "@server/engine-queue/scratch-tree.ts"
@@ -70,6 +71,16 @@ async function rig() {
   const own = `git@github.com:acme/shop.git`
   const origin = { fetch: own, push: own, readable: true, pushInTree: null as string | null }
   const run: ScratchRun = (argv, options) => {
+    if (argv.includes(`ls-tree`) && !guardReadable) {
+      return Promise.resolve({ success: false, code: 2, stdout: ``, stderr: `read failed` })
+    }
+    if (argv.includes(`push`) && !argv.includes(`get-url`) && hook) {
+      return git(argv[argv.indexOf(`-C`) + 1], `show`, `HEAD:docs/guide.md`).then((text) => {
+        const errors = guideProblems(`docs/guide.md`, text)
+        if (errors.length) throw new Error(`push refused: ${errors[0]}`)
+        return runCommand(argv, options)
+      })
+    }
     if (argv.includes(`grep`) && !readable) {
       return Promise.resolve({ success: false, code: 2, stdout: ``, stderr: `read failed` })
     }
@@ -86,16 +97,28 @@ async function rig() {
     return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
   }
   let readable = true
+  let hook = false
+  let guardReadable = true
   let clean = true
   const scanned: string[] = []
   const docs = docsGit(
     { run, files: runtimeScratchFiles, home },
     (patch) => (scanned.push(patch), Promise.resolve(clean)),
+    guideProblems,
   )
   return {
     home,
     first,
     onMain,
+    refuseGuard: () => void (guardReadable = false),
+    async guard() {
+      await onMain({
+        ".githooks/pre-push": `deno run infra/scripts/early-guards.ts || exit 1\n`,
+        "infra/scripts/early-guards.ts":
+          `// wrap prose at 100 columns.\nproblems.push(...guideProblems(path, text))\n`,
+      })
+      hook = true
+    },
     docs,
     scanned,
     origin,
@@ -128,6 +151,106 @@ async function rig() {
 }
 
 const GUIDE = `# Guide\n\nThe shop opens at nine.\n`
+
+const prose = `${`word `.repeat(16)}[our guide](shop.md).`
+
+Deno.test(`the guide hook accepts 101 columns of prose wrapped before push and review`, async () => {
+  await withRig(async ({ guard, night, at, docs, scanned }) => {
+    await guard()
+    expect(prose.length).toBe(101)
+    const result = await night(`n1`, { "docs/guide.md": `${GUIDE}\n${prose}\n` })
+    const expected = `${GUIDE}\n${prose.replace(` [`, `\n[`)}`
+    expect(await at(result.branch, `docs/guide.md`)).toBe(expected)
+    const review = await docs.copyForReview(`r1`, REPO, {
+      branch: result.branch,
+      head: result.head!,
+    })
+    expect(await Deno.readTextFile(join(review.dir, `docs/guide.md`))).toBe(expected + `\n`)
+    expect(scanned[0]).toContain(`\n+[our guide](shop.md).`)
+    expect(scanned[1]).toBe(scanned[0])
+  })
+})
+
+Deno.test(`guide wrapping preserves inline code, initial links, numbers and hard breaks`, async () => {
+  await withRig(async ({ guard, night, at }) => {
+    await guard()
+    const lines = [
+      `[read this](shop.md) ${prose}`,
+      `2026 ${prose}`,
+      `${`word `.repeat(19)}\`two words\`  `,
+    ]
+    const text = `${lines.join(`\n\n`)}\nNext line.`
+    const { branch } = await night(`n1`, { "docs/guide.md": text })
+    const result = await at(branch, `docs/guide.md`)
+    expect(result.replaceAll(/(?<!\n| {2})\n(?!\n)/g, ` `)).toBe(text)
+    expect(result).toContain(`\n\`two words\`  \nNext line.`)
+  })
+})
+
+Deno.test(`a guide hook leaves short lines, tables, fences, URLs and root Markdown alone`, async () => {
+  await withRig(async ({ guard, night, at, onMain }) => {
+    const fence = `~~~\n${prose}\n~~~\n`
+    await onMain({ "docs/guide.md": fence + `\nOriginal\n`, "README.md": GUIDE })
+    await guard()
+    const text = `${fence}\n${prose.slice(1)}\n\n| ${prose} |\n\nhttps://github.com/${
+      `a`.repeat(110)
+    }`
+    const { branch } = await night(`n1`, { "docs/guide.md": text, "README.md": prose })
+    expect(await at(branch, `docs/guide.md`)).toBe(text)
+    expect(await at(branch, `README.md`)).toBe(prose)
+  })
+})
+
+Deno.test(`a repository without the guide hook keeps long prose unchanged`, async () => {
+  await withRig(async ({ night, at }) => {
+    const { branch } = await night(`n1`, { "docs/guide.md": prose })
+    expect(await at(branch, `docs/guide.md`)).toBe(prose)
+  })
+})
+
+Deno.test(`an unreadable guide policy prevents publication`, async () => {
+  await withRig(async ({ docs, edit, guard, branches, refuseGuard }) => {
+    refuseGuard()
+    await guard()
+    const { tree } = await docs.copy(`n1`, REPO, null, `material`)
+    await edit(`n1`, { "docs/guide.md": GUIDE })
+    await expect(docs.publish(`n1`, REPO, tree, null)).rejects.toThrow(`reading the guide check`)
+    expect(await branches()).toEqual([`main`])
+  })
+})
+
+Deno.test(`unsafe guide edits stop with their location before approval withdrawal`, async () => {
+  await withRig(async ({ guard, docs, edit, branches }) => {
+    await guard()
+    const { tree } = await docs.copy(`n1`, REPO, null, `material`)
+    for (
+      const line of [
+        `# ${prose}`,
+        `- ${prose}`,
+        `${`a`.repeat(101)} end`,
+        `${`a`.repeat(99)} # Title`,
+        `word `.repeat(27000),
+      ]
+    ) {
+      await edit(`n1`, { "docs/guide.md": `${GUIDE}\n${line}\n` })
+      const publish = docs.publish(`n1`, REPO, tree, null, () => {
+        throw new Error(`approval withdrawn`)
+      })
+      await expect(publish).rejects.toThrow(`docs/guide.md:5: wrap prose at 100 columns`)
+    }
+    expect(await branches()).toEqual([`main`])
+  })
+})
+
+Deno.test(`the final guide check covers earlier edits on an open branch after main adds the hook`, async () => {
+  await withRig(async ({ guard, night }) => {
+    const { branch, head } = await night(`n1`, { "docs/guide.md": prose })
+    await guard()
+    await expect(night(`n2`, {}, { branch, head: head! })).rejects.toThrow(
+      `not pushed: docs/guide.md:1`,
+    )
+  })
+})
 
 Deno.test(`a run's copy is the plain files of main and the material, with no git in it`, async () => {
   await withRig(async ({ docs, first }) => {
