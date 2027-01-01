@@ -592,9 +592,11 @@ Deno.test(`fractional weekly changes and the first deadline survive per pool (#3
         num_turns: 0,
         command: { name: `usage`, data: { groups: [{ buckets }] } },
       })
-      const reading = await readAgyQuota(() => Promise.resolve({ success: true, output }))
+      const reading = await readAgyQuota(() =>
+        Promise.resolve({ success: true, code: 0, stdout: output })
+      )
       for (const pool of [`gemini`, `3p`] as const) {
-        const window = reading?.[pool]
+        const window = reading.success ? reading.output[pool] : null
         if (!window) throw new Error(`Missing ${pool} reading`)
         await record(sql, { pool, ...window, at: minutes(minute) })
       }

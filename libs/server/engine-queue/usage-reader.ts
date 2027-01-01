@@ -20,7 +20,7 @@ import { saveUsage, type UsageReading } from "@server/engine-runs/usage.ts"
 import { QuotaSource, recordQuota } from "@server/engine-runs/quota-history.ts"
 
 const AGY_POOLS = [`gemini`, `3p`] as const
-type AgyReading = NonNullable<Awaited<ReturnType<typeof readAgyQuota>>>
+type AgyReading = Extract<Awaited<ReturnType<typeof readAgyQuota>>, { success: true }>[`output`]
 
 /** How often usage is read, as the old engine reads it. */
 export const USAGE_READ_EVERY_MS = 6 * 60_000
@@ -238,15 +238,10 @@ export function usageRefresher(deps: UsageRefresherDeps): () => Promise<void> {
     attempts.set(login, { at, failures: (attempts.get(login)?.failures ?? 0) + 1 })
     try {
       if (account.agyPrimary !== undefined) {
-        const reading = await readAgyQuota(async (argv, signal) => {
-          const result = await deps.run(account, argv, { signal })
-          return { success: result.success, output: result.stdout }
-        })
-        if (!reading || !AGY_POOLS.some((pool) => reading[pool])) {
-          throw new DiagnosticError(`no weekly usage`)
-        }
-        await deps.store.saveAgy(account.account, account.agyPrimary, reading, at)
-        if (!AGY_POOLS.every((pool) => reading[pool])) {
+        const read = await readAgyQuota((argv, signal) => deps.run(account, argv, { signal }))
+        if (!read.success) throw new DiagnosticError(read.error)
+        await deps.store.saveAgy(account.account, account.agyPrimary, read.output, at)
+        if (!AGY_POOLS.every((pool) => read.output[pool])) {
           throw new DiagnosticError(`partial weekly usage`)
         }
         attempts.delete(login)

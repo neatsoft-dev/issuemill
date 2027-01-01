@@ -2,6 +2,7 @@
 import "../../libs/server/engine-settings/testing.ts"
 import { answer } from "./engine-review.ts"
 import { expect } from "@std/expect"
+import { parse } from "@std/jsonc"
 import { fromFileUrl, join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import type postgres from "postgres"
@@ -15,6 +16,7 @@ import {
 } from "./engine-run.ts"
 import { codexAppServer, type SpawnPiped, usageRun } from "./engine-dispatch.ts"
 import { readRateLimits } from "../../libs/server/engine-runs/+lib.ts"
+import { readAgyQuota } from "../../libs/server/engine-runs/agy-quota.ts"
 import { delay } from "@std/async/delay"
 import { readAccountUsage } from "../../libs/server/engine-queue/usage-reader.ts"
 
@@ -252,6 +254,50 @@ Deno.test(`Antigravity usage rechecks the login, strips keys and forwards cancel
     )
     await expect(read(`team`)).rejects.toThrow(`no sign-in`)
   })
+})
+
+Deno.test(`the engine:dispatch task may start the program each usage reader builds`, async () => {
+  const programs: string[] = []
+  await inTempDir(async (home) => {
+    for (
+      const [dir, file, text] of [
+        [`claude-plan`, `token`, `fake-setup-token`],
+        [`claude-keyed`, `api-key`, `sk-ant-api-fake`],
+        [`codex-team`, `auth.json`, `{}`],
+      ]
+    ) {
+      await Deno.mkdir(`${home}/.config/${dir}`, { recursive: true })
+      await Deno.writeTextFile(`${home}/.config/${dir}/${file}`, text)
+    }
+    await Deno.mkdir(`${home}/.config/agy-team`)
+    const env = { get: (name: string) => ({ HOME: home, PATH: `/usr/bin` })[name] }
+    const run = usageRun(env, ([program]) => {
+      programs.push(program)
+      return Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` })
+    })
+    await readAccountUsage(run, { account: `plan`, command: [`claude-as`, `plan`] })
+    await readAccountUsage(run, { account: `keyed`, command: null })
+    await readAgyQuota((argv, signal) =>
+      run({ account: `team`, command: null, agyPrimary: `team` }, argv, { signal })
+    )
+    await expect(
+      codexAppServer(env, (program) => {
+        programs.push(program)
+        throw new Error(`captured`)
+      })(`team`),
+    ).rejects.toThrow(`captured`)
+  })
+  expect(programs.length).toBe(4)
+
+  const { tasks } = parse(await Deno.readTextFile(`deno.jsonc`)) as {
+    tasks: Record<string, { command: string }>
+  }
+  const allowed = tasks[`engine:dispatch`].command.match(/--allow-run=(\S+)/)![1].split(`,`)
+  expect(
+    programs.filter((program) => !allowed.includes(program)),
+    `engine:dispatch must allow every program a usage reader starts: add the ones listed below ` +
+      `to the --allow-run list of the engine:dispatch task in deno.jsonc`,
+  ).toEqual([])
 })
 
 Deno.test(`a usage ping with an explicit API key runs claude with that key only`, async () => {

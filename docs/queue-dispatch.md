@@ -201,6 +201,19 @@ another account's read, and is one `dispatcher: usage not refreshed: <account>: 
 - `no sign-in: <cause>`: the account has no command and no sign-in file the run could use.
 - `<category>`: a start or a database write threw ([the categories](#when-a-pass-runs)).
 
+An Antigravity login's reason is one of these:
+
+- `agy could not start`: such as `agy` missing or not in the task's `--allow-run` list.
+- `agy timed out after 15 s`: the read was cancelled.
+- `agy failed with exit code <n>`: it started and failed.
+- `agy printed an unexpected reply`: over 64 KiB, not JSON, or not a successful zero-turn usage
+  reply.
+- `agy printed no weekly usage`: the reply is valid and neither weekly pool can be read.
+- `partial weekly usage`, `rejected weekly usage`: one pool was saved, but the other was missing or
+  a timeline refused a reading.
+- `no sign-in: <cause>`: the host no longer has that login.
+- `<category>`: a start or a database write threw.
+
 Then it records whether pushes are on and sends the test pushes the API recorded
 ([push state and test pushes](engine-pushes.md#push-state-and-test-pushes)); a failure there is a
 `dispatcher:` line too and never skips the poll.
