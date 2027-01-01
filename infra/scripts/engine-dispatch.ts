@@ -27,7 +27,8 @@
  * ({@link watchdogBeat}, {@link loopDeps}). Once a day, before a pass, it sweeps the worktrees
  * of ended PRs (`close-out.ts`, `sweepWorktrees`). Once an hour, before a pass, it files a Seed
  * sync for an app far behind (`seed-sync.ts`) and a library upgrade for an app that misses one
- * (`library-upgrade.ts`). Each poll, pass or none, it records whether pushes
+ * (`library-upgrade.ts`), and beside the passes it returns an app linked to an unreleased library
+ * commit to the published versions (`library-unlink.ts`). Each poll, pass or none, it records whether pushes
  * are on and sends the test pushes the API recorded
  * (`engine-pushes/state.ts`, docs/engine-pushes.md, "Push state and test pushes"). Beside the
  * passes it is the one controller of the runs' shared CPU quota (`workstation-cpu-controller.ts`,
@@ -64,9 +65,11 @@ import {
   giveBackItem,
   holdRecheck,
   holdStore,
+  hostLibraryUnlinkDeps,
   hostLibraryUpgradeDeps,
   hostSeedSyncDeps,
   hostTickOutage,
+  hourlyLibraryUnlinks,
   hourlyLibraryUpgrades,
   hourlySeedSyncs,
   jsrLatest,
@@ -482,6 +485,10 @@ export async function main(signal: AbortSignal): Promise<number> {
     const libraryUpgrades = hourlyLibraryUpgrades(
       hostLibraryUpgradeDeps(sql, tick.github, console.log, signal),
     )
+    // An install takes minutes, so no pass waits for it.
+    const libraryUnlinks = hourlyLibraryUnlinks(
+      hostLibraryUnlinkDeps(sql, tick.github, scratch, console.log, signal),
+    )
     const conflictHolds = new Map<string, ConflictHold>()
     const previousBases = new Map<string, string[]>()
     const tips = pollTips(
@@ -527,6 +534,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         for (const line of await sweep()) console.log(`sweep: ${line}`)
         await seedSyncs()
         await libraryUpgrades()
+        libraryUnlinks.start()
         // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
         return await startingPass(
           { ...tick, conflictHolds, previousBases, updates, outage },
@@ -543,7 +551,13 @@ export async function main(signal: AbortSignal): Promise<number> {
       },
       ...loopDeps(processEnv, (argv, { signal }) => runCommand(argv, { signal }), signal),
     }
-    return (stop) => dispatch(deps, stop)
+    return async (stop) => {
+      try {
+        await dispatch(deps, stop)
+      } finally {
+        await libraryUnlinks.idle()
+      }
+    }
   })
 }
 

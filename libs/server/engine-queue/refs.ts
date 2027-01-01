@@ -14,6 +14,9 @@ import { install } from "@server/engine-settings/install.ts"
 /** An issue reference, `owner/repo#n`: group 1 the repository, group 2 the number. */
 export const ISSUE_REF = /^([\w.-]+\/[\w.-]+)#(\d+)$/
 
+/** The app's branch of the engine's bump pull request for its upgrade issue `issue`. */
+export const bumpBranch = (issue: number | string) => `chore/library-bump-${issue}`
+
 /** A version part or pipeline baseline: no leading zero, at most nine digits. */
 const DECIMAL = String.raw`(?:0|[1-9]\d{0,8})`
 

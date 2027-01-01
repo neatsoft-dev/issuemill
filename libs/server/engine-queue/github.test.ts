@@ -2793,7 +2793,7 @@ Deno.test(`allOpenIssueTexts lists the owner's open issues with their text, with
     `--limit`,
     `1000`,
     `--json`,
-    `number,title,body,author`,
+    `number,title,body,author,labels`,
   ]])
 })
 

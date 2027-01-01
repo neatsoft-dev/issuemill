@@ -91,6 +91,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-lessons/retro-role.test.ts`,
       `libs/server/engine-review/direction.test.ts`,
       `libs/server/engine-queue/pin-bump.test.ts`,
+      `libs/server/engine-queue/library-unlink.test.ts`,
       `libs/server/engine-runs/message-hook.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
       `libs/server/engine-queue/merge-train.test.ts`,
@@ -203,6 +204,7 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git,timeout`],
     paths: [
       `libs/server/engine-queue/pin-bump.test.ts`,
+      `libs/server/engine-queue/library-unlink.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
       `libs/server/engine-queue/merge-train.test.ts`,
       `libs/server/engine-docs/publish.test.ts`,

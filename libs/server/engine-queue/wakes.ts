@@ -215,7 +215,10 @@ const isOut = (versions: typeof JsrMeta.infer[`versions`], version: string) =>
  * ({@link jsrVersions}) counts as not published. A release is only out at its own version, so no
  * newer one counts here.
  */
-async function jsrPublished(host: Pick<SignalHost, `fetch`>, ref: string): Promise<boolean> {
+export async function jsrPublished(
+  host: Pick<SignalHost, `fetch`>,
+  ref: string,
+): Promise<boolean> {
   const read = await jsrVersions(host, ref)
   return read !== null && isOut(read.versions, read.version)
 }

@@ -459,7 +459,9 @@ Any other database error still fails the whole pass, which starts nothing.
      `in-progress` label (`covered.ts`): an open pull request by the repository's owner, in any
      letter case, that GitHub links as closing it and that was updated in the last 7 days, as for a
      named pull request (reason `an open PR closes it: <refs>`, five named and `and <n> more`; one
-     untouched for longer holds nothing), or else the owner's claim comment (the stale check's
+     untouched for longer holds nothing; nor does the engine's own [return to published
+     libraries](queue-main.md#linked-libraries), from the branch `chore/library-bump-<n>` of the
+     issue's own repository), or else the owner's claim comment (the stale check's
      words: "working on it", "session id", "run id") younger than 2 hours (reason `another session
      claimed it at <time>; held until <time + 2 hours>`, naming the newest). A pull request
      created, or a claim written, while one of the issue's ended runs ran, from its start to its

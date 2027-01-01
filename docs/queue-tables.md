@@ -133,7 +133,7 @@ pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, `close
 holds a run after a merge while `main` is not green, and `merge-green.ts`
 merges the gate-passed PRs, merging main into a conflicting one through `merge-main.ts`, and
 `live-red-main.ts` reads main of each live project, `seed-sync.ts` files an app's Seed sync,
-`library-upgrade.ts` its library upgrades, and `trouble-pushes.ts` sends the trouble pushes,
+`library-upgrade.ts` its library upgrades, `library-unlink.ts` its return from a linked library, and `trouble-pushes.ts` sends the trouble pushes,
 `tick-outage.ts` the one when no tick commits, and `standstill.ts` the standstill pushes.
 `next-step.ts` answers the one next step of a PR, and `pull-steps.ts` records it beside what merge
 on green did. A release in code moves through `release-bump.ts`, `release-tag.ts` and
