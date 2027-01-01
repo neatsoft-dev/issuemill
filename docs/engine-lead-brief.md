@@ -17,6 +17,24 @@ This cap overrides the pre-review timing below except for library bumps. Leave r
 languages and widths, and walks of other callers to CI where covered. Schedule the rest
 as a separate step after first review and before merge. Reviewers still check independently.
 
+## Checks lines for engine:facts
+
+- Each bullet under "Checks" names one fact and ends with `(fact: <name>) (at <short head>)`.
+  `(fact: none)` is allowed only under "What changed".
+- Each "Checks" fact runs one direct check command: `deno test`, `deno lint`, `deno check`,
+  `deno fmt --check`, an accepted `deno task`, `go test`, `go vet`, `cargo test`, `cargo check`,
+  `cargo clippy`, `npm test`, `pytest`, `ruff check`, `ruff format --check`, `tsc --noEmit`, or
+  `vitest run` (optional `infra/scripts/heavy.sh` prefix only; no `bash -c`, `timeout`, `!` or
+  saved-log command). See [Claims in the body](engine-runs.md#claims-in-the-body) for disallowed
+  flags and full details.
+- Ordinary facts time out at 180 seconds (`FACT_TIMEOUT_MS`); slot tasks (`check`, `guards`,
+  `e2e`, `e2e:local`, `screens`, `lighthouse`) and `test:integration` get 50 minutes. Keep
+  ordinary facts under 3 minutes (for example, one test file per fact).
+- Put skipped checks, browser runs or CI notes in prose or a separate section outside "Checks",
+  not as bullets under "Checks".
+- Run `deno task guards` once through `engine-facts` at the pushed head instead of running it
+  separately right before `engine-facts`.
+
 ## By kind of change
 
 Include the applicable rules in the implementer's brief, adjusting their timing under load

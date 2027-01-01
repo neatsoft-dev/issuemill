@@ -102,7 +102,7 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
   Files over 3 minutes run once even across fixes, then failed tests only. Leave the full
   check, whole integration files and routine browser suite to CI. Say so in the PR body.
   Brief reviewers likewise. Always run guards before review.
-- Include "Browser work under load" from `{{install}}/docs/engine-lead-brief.md` in every brief.
+- Include "Browser work under load" and "Checks lines for engine:facts" from `{{install}}/docs/engine-lead-brief.md` in every brief.
 - Keep `Siblings` in the PR body, adding rows as found. In `New tests`, list each new test's
   failing assertion on old code even under load (never an import error or timeout). If it
   cannot fail there (new module, behaviour kept), give a red `Mutation:` line.
@@ -113,8 +113,8 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
   never build around it.
 - Before reporting, re-read every claim in the PR body and new comments against
   code or a measurement, give each fact its own line in the facts file, and grep
-  every path and test name. Each "What changed" or "Checks" bullet ends with
-  `(fact: <name>)` or `(fact: none)`; a Checks bullet with a name and `(at <short head>)`. Grep the
+  every path and test name. "What changed" ends with `(fact: <name>)` or `(fact: none)`;
+  "Checks" needs a direct fact and `(at <short head>)`, never `(fact: none)`. Grep the
   docs for the issue number and lists now untrue, docs and comments for the replaced behaviour's
   names and phrases; fix each hit in the same PR. After a conflict,
   check each comment still sits above its line.
@@ -146,7 +146,7 @@ or `preact-components` type.
 - Right before each review round, merge `origin/main` into the PR branch (a merge commit). Resolve
   each file `git diff --name-only --diff-filter=U` lists before staging, never `git add -A` first;
   a translation catalog key by key: main's file, then only this PR's keys. Clean or not, run the
-  repo's generators, type-check each file either side changed, run the guards task and the check,
+  repo's generators, type-check each file either side changed, run the check,
   then push and run `engine-facts <pr> <facts-file> --worktree <the PR's worktree>`, which
   rewrites the Facts block with each command's literal output at the head and refuses an unbacked
   or stale claim: fix, rerun until it exits 0, before any reviewer.
