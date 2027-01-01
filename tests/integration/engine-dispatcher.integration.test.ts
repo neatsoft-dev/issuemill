@@ -63,6 +63,7 @@ import {
   startingPass as passUntilStarts,
   startRoom,
   stuckKey,
+  tick,
   tickCli,
   unrecordedRefusals,
   USAGE_READ_EVERY_MS,
@@ -72,7 +73,9 @@ import {
   withTickLock,
 } from "@server/engine-queue/+lib.ts"
 import { type CheckoutPorts, runningRuns } from "@server/engine-queue/close-out.ts"
-import { afterChain, LAUNCH_DEADLINE_MS } from "@server/engine-queue/dispatcher.ts"
+import { afterChain, LAUNCH_DEADLINE_MS, mergePass } from "@server/engine-queue/dispatcher.ts"
+import { NO_ROOM, NO_RULE } from "@server/engine-queue/merge-green.ts"
+import { storePullSteps } from "@server/engine-queue/pull-steps.ts"
 import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/lessons.ts"
 import { answerRow } from "@server/engine-asks/answers.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
@@ -2836,7 +2839,8 @@ Deno.test(`a deploy-refused merge sweep retries on the next pass after the tick 
     const later = new Date(NOW.getTime() + 60_000)
     await startingPass({ ...tickDeps(sql, later), github }, deps, () => {})
     expect(fake.calls.filter(isMerge)).toHaveLength(1)
-    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: later }])
+    // Only the owed repository was searched, so the last full search keeps its time.
+    expect(await sql`SELECT swept_at, owed FROM gate_sweep`).toEqual([{ swept_at: NOW, owed: [] }])
   })
 })
 
@@ -2866,7 +2870,8 @@ Deno.test(`merges whose after part a pass with no search replaced are found by t
     const next = new Date(NOW.getTime() + 2 * 60_000)
     await startingPass({ ...tickDeps(sql, next), github: ghCli(fake.exec) }, deps, () => {})
     expect(fake.calls.filter(isMerge)).toHaveLength(1)
-    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: next }])
+    // Only the owed repository was searched, so the last full search keeps its time.
+    expect(await sql`SELECT swept_at, owed FROM gate_sweep`).toEqual([{ swept_at: NOW, owed: [] }])
   })
 })
 
@@ -3721,6 +3726,8 @@ Deno.test(`#1806 unreadable diagnoses still merge a green PR and are not overwri
 Deno.test(`#1806 a failed save of the diagnoses still runs the release steps`, async () => {
   await withFreshSchema(async (sql) => {
     await liveShop(sql)
+    // A row the pass removes, so that its save has a DELETE to refuse.
+    await sql`INSERT INTO red_diagnoses (pr, key, at) VALUES (${GATE_PR}, 'gone', ${NOW})`
     await sql`CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql
       AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
     await sql`CREATE TRIGGER refuse BEFORE DELETE ON red_diagnoses
@@ -3735,13 +3742,14 @@ Deno.test(`#1806 a failed save of the diagnoses still runs the release steps`, a
 
 Deno.test(`#1806 a save of the diagnoses that fails half-way keeps the old ones`, async () => {
   await withSchema(async (sql) => {
-    await saveDiagnoses(sql, new Map([[GATE_PR, { key: `old`, at: NOW.getTime() }]]))
+    await saveDiagnoses(sql, new Map(), new Map([[GATE_PR, { key: `old`, at: NOW.getTime() }]]))
     const refused = new Map([[ISSUE, { key: `a\u0000b`, at: NOW.getTime() }]])
-    await expect(saveDiagnoses(sql, refused)).rejects.toThrow()
+    // The old row's DELETE runs first, then the refused INSERT rolls it back.
+    await expect(saveDiagnoses(sql, await readDiagnoses(sql), refused)).rejects.toThrow()
     expect(await readDiagnoses(sql)).toEqual(
       new Map([[GATE_PR, { key: `old`, at: NOW.getTime() }]]),
     )
-    await saveDiagnoses(sql, new Map())
+    await saveDiagnoses(sql, await readDiagnoses(sql), new Map())
     expect(await readDiagnoses(sql)).toEqual(new Map())
   })
 })
@@ -7483,3 +7491,261 @@ Deno.test(`#2580 recovery repairs only the active check on existing Issuemill he
     setInstall(TEST_INSTALL)
   }
 })
+
+const SHOP_REPO = `acme/shop`
+const MASTER_REPO = `acme/ringmaster`
+
+/** Two live projects, each with a gate-passed PR, both green. */
+async function twoRepos(sql: postgres.Sql) {
+  await liveShop(sql)
+  await project(sql, MASTER_REPO, 1)
+  await sql`INSERT INTO queue_projects (project, shadow, merge_on_green, updated_at)
+    VALUES ('ringmaster', FALSE, TRUE, ${NOW})`
+  const fake = gatePassedGh()
+  fake.search!.push({ number: 4, repository: { nameWithOwner: MASTER_REPO }, url: `x` })
+  fake.gateViews.set(OTHER_PR, fake.gateViews.get(GATE_PR)!)
+  fake.mergeViews.set(OTHER_PR, fake.mergeViews.get(GATE_PR)!)
+  fake.mainCommits.set(MASTER_REPO, fake.mainCommits.get(SHOP_REPO)!)
+  return fake
+}
+
+const stepOf = (sql: postgres.Sql, fake: FakeGh, signal = new AbortController().signal) => ({
+  deps: { ...tickDeps(sql, NOW), github: ghCli(fake.exec), mergeLocks: sql },
+  starter: starter(sql, () => Promise.resolve()).deps,
+  log: () => {},
+  ci: fakeCi(),
+  mergeMain: () => Promise.reject(new Error(`no merge of main`)),
+  checkouts: null,
+  signal,
+})
+
+const seedDiagnoses = (sql: postgres.Sql, ...prs: string[]) =>
+  saveDiagnoses(
+    sql,
+    new Map(),
+    new Map(prs.map((pr) => [pr, { key: `gone`, at: NOW.getTime() }])),
+  )
+
+const diagnosedPrs = async (sql: postgres.Sql) => (await savedDiagnoses(sql)).map(({ pr }) => pr)
+
+Deno.test(`two passes of one tick for different repositories both keep their state`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    for (const pr of [GATE_PR, OTHER_PR]) {
+      fake.mergeViews.set(pr, { ...fake.mergeViews.get(pr) as object, isDraft: true })
+    }
+    await seedDiagnoses(sql, GATE_PR, OTHER_PR, `acme/third#1`)
+    const tickId = uuidV7()
+    await sql`INSERT INTO tick_passes (tick_id, started_at, duration_ms, counts)
+      VALUES (${tickId}, ${NOW}, 0, '{}')`
+    const step = stepOf(sql, fake)
+    const pass = (pr: string, repo: string) =>
+      mergePass(
+        [{
+          pr,
+          head: GATE_HEAD,
+          item: pr,
+          title: `feat: thing`,
+          passedAt: `2026-12-01T00:00:00Z`,
+          fixesRedMain: false,
+          redFix: null,
+          builtFor: null,
+          checks: NO_RULE,
+          stopped: null,
+        }],
+        { ...step, starts: step.starter },
+        {
+          room: NO_ROOM,
+          swept: true,
+          only: [repo],
+          tickId,
+        },
+      )
+    await Promise.all([pass(GATE_PR, SHOP_REPO), pass(OTHER_PR, MASTER_REPO)])
+    // Queues behind the saves the passes did not wait for.
+    await storePullSteps(sql, [], () => NOW, () => {})
+    expect(await diagnosedPrs(sql)).toEqual([`acme/third#1`])
+    const [{ merge_waits }] = await sql`SELECT merge_waits FROM tick_passes`
+    expect(Object.keys(merge_waits).length).toBe(2)
+    const steps = await sql`SELECT pr FROM pull_steps ORDER BY pr`
+    expect(steps.map((row) => row.pr)).toEqual([OTHER_PR, GATE_PR])
+  })
+})
+
+Deno.test(`a saved diagnosis is written only when the pass changed it`, async () => {
+  await withSchema(async (sql) => {
+    await seedDiagnoses(sql, `acme/a#1`, `acme/b#1`, `acme/c#1`)
+    const read = await readDiagnoses(sql)
+    const after = new Map(read)
+    after.delete(`acme/a#1`)
+    after.set(`acme/b#1`, { key: `new`, at: NOW.getTime() })
+    after.set(`acme/d#1`, { key: `added`, at: NOW.getTime() })
+    // Another pass writes while this one runs.
+    await sql`UPDATE red_diagnoses SET key = 'theirs' WHERE pr = 'acme/c#1'`
+    await sql`INSERT INTO red_diagnoses (pr, key, at) VALUES ('acme/e#1', 'theirs', ${NOW})`
+    await saveDiagnoses(sql, read, after)
+    expect([...(await readDiagnoses(sql))].map(([pr, { key }]) => [pr, key]).sort()).toEqual([
+      [`acme/b#1`, `new`],
+      [`acme/c#1`, `theirs`],
+      [`acme/d#1`, `added`],
+      [`acme/e#1`, `theirs`],
+    ])
+  })
+})
+
+for (
+  const [when, left] of [
+    [`a clean search`, [OTHER_PR]],
+    [`a search with a failure line`, [OTHER_PR, GATE_PR]],
+    [`a stopping dispatcher`, [OTHER_PR, GATE_PR]],
+    [`a pause`, [OTHER_PR, GATE_PR]],
+  ] as const
+) {
+  Deno.test(`a merge step with no candidate after ${when} keeps ${left.length}`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await seedDiagnoses(sql, GATE_PR, OTHER_PR)
+      if (when === `a pause`) await sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
+      const fake = gatePassedGh()
+      fake.search = when === `a search with a failure line` ? null : []
+      const stop = new AbortController()
+      if (when === `a stopping dispatcher`) stop.abort()
+      await mergeStep(SHOP_REPO, stepOf(sql, fake, stop.signal)).catch(() => {})
+      expect(await diagnosedPrs(sql)).toEqual([...left])
+    })
+  })
+}
+
+const sweepRow = (sql: postgres.Sql) => sql`SELECT swept_at, owed FROM gate_sweep`
+
+Deno.test(`a dropped after part owes its repositories a search and keeps the sweep time`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const github = ghCli(fake.exec)
+    const after = await passUntilStarts({ ...tickDeps(sql, NOW), github }, deps, () => {})
+    await after!.dropped!()
+    const [row] = await sweepRow(sql)
+    expect(row.swept_at).toEqual(NOW)
+    expect([...row.owed].sort()).toEqual([MASTER_REPO, SHOP_REPO])
+  })
+})
+
+Deno.test(`a partial pass merges only in its repositories, and a dropped one owes them again`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    await sql`INSERT INTO gate_sweep (swept_at, owed) VALUES (${NOW}, ${[SHOP_REPO]}::text[])`
+    await seedDiagnoses(sql, `acme/shop#1`, `acme/ringmaster#1`)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const github = ghCli(fake.exec)
+    const at = new Date(NOW.getTime() + 60_000)
+    const after = await passUntilStarts({ ...tickDeps(sql, at), github }, deps, () => {})
+    await after!.dropped!()
+    expect(await sweepRow(sql)).toEqual([{ swept_at: NOW, owed: [SHOP_REPO] }])
+    await startingPass({ ...tickDeps(sql, at), github }, deps, () => {})
+    expect(fake.calls.filter(isMerge).map((argv) => argv[3])).toEqual([`9`])
+    expect(await diagnosedPrs(sql)).toEqual([`acme/ringmaster#1`])
+    expect(await sweepRow(sql)).toEqual([{ swept_at: NOW, owed: [] }])
+  })
+})
+
+Deno.test(`a deploy refusal of a partial pass owes its repositories again`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    await sql`INSERT INTO gate_sweep (swept_at, owed) VALUES (${NOW}, ${[SHOP_REPO]}::text[])`
+    const { deps } = starter(sql, () => Promise.resolve())
+    const at = new Date(NOW.getTime() + 60_000)
+    const after = await passUntilStarts(
+      { ...tickDeps(sql, at), github: ghCli(fake.exec) },
+      deps,
+      () => {},
+    )
+    deps.deployRefusal = () => Promise.resolve(`deploying`)
+    await after!()
+    expect(await sweepRow(sql)).toEqual([{ swept_at: NOW, owed: [SHOP_REPO] }])
+  })
+})
+
+for (const how of [`is stopped`, `is stopped and cannot search`] as const) {
+  Deno.test(`a partial pass that ${how} ${how === `is stopped` ? `owes` : `drops`} its repositories`, async () => {
+    await withSchema(async (sql) => {
+      const fake = await twoRepos(sql)
+      await sql`INSERT INTO gate_sweep (swept_at, owed) VALUES (${NOW}, ${[SHOP_REPO]}::text[])`
+      const stop = new AbortController()
+      const exec = ghCli(fake.exec)
+      if (how !== `is stopped`) fake.search = null
+      const github = {
+        ...exec,
+        ownOpenPulls: (owner: string) => {
+          stop.abort()
+          return exec.ownOpenPulls(owner)
+        },
+      }
+      const at = new Date(NOW.getTime() + 60_000)
+      const { deps } = starter(sql, () => Promise.resolve())
+      await passUntilStarts(
+        { ...tickDeps(sql, at), github, signal: stop.signal },
+        deps,
+        () => {},
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        stop.signal,
+      )
+      expect(await sweepRow(sql)).toEqual([
+        { swept_at: NOW, owed: how === `is stopped` ? [SHOP_REPO] : [] },
+      ])
+    })
+  })
+}
+
+Deno.test(`a dropped after part after a full search with no candidate writes nothing`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    fake.search = []
+    const { deps } = starter(sql, () => Promise.resolve())
+    const github = ghCli(fake.exec)
+    const after = await passUntilStarts({ ...tickDeps(sql, NOW), github }, deps, () => {})
+    await after!.dropped!()
+    expect(await sweepRow(sql)).toEqual([{ swept_at: NOW, owed: [] }])
+  })
+})
+
+for (const how of [`is locked out`, `throws`, `finds merges paused`] as const) {
+  Deno.test(`a partial pass that ${how} owes its repositories again`, async () => {
+    await withSchema(async (sql) => {
+      const fake = await twoRepos(sql)
+      await sql`INSERT INTO gate_sweep (swept_at, owed) VALUES (${NOW}, ${[SHOP_REPO]}::text[])`
+      const exec = ghCli(fake.exec)
+      const github = {
+        ...exec,
+        ownOpenPulls: async (owner: string) => {
+          if (how === `finds merges paused`) {
+            await sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
+          }
+          return await exec.ownOpenPulls(owner)
+        },
+        listIssues: (repo: string) =>
+          how === `throws` ? Promise.reject(new Error(`issues down`)) : exec.listIssues(repo),
+      }
+      const at = new Date(NOW.getTime() + 60_000)
+      const deps = { ...tickDeps(sql, at), github }
+      if (how === `is locked out`) {
+        let result: Awaited<ReturnType<typeof tick>> | undefined
+        await withTickLock(sql, async () => {
+          result = await tick(deps)
+        }, () => {})
+        expect(result).toBeNull()
+      } else if (how === `throws`) {
+        await expect(tick(deps)).rejects.toThrow(`issues down`)
+      } else {
+        const result = await tick(deps)
+        expect(result).not.toBeNull()
+        expect(result!.sweptAt).toBeNull()
+      }
+      expect(await sweepRow(sql)).toEqual([{ swept_at: NOW, owed: [SHOP_REPO] }])
+    })
+  })
+}

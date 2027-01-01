@@ -362,3 +362,17 @@ Deno.test(`a claim that expired is queued again by a pass that then fails, and o
     expect((await row()).attempts).toBe(1)
   })
 })
+
+Deno.test(`the green waits of a tick's passes add up, the newest of a PR winning`, async () => {
+  await withSchema(async (sql) => {
+    const tick = uuidV7()
+    await sql`INSERT INTO tick_passes (tick_id, started_at, duration_ms, counts)
+      VALUES (${tick}, ${NOW}, 0, '{}')`
+    const store = (waits: Record<string, string>) => storeMergeWaits(sql, tick, waits, () => {})
+    await store({ [SHOP]: `Main` })
+    await store({ [SEED]: `Checks` })
+    await store({ [SHOP]: `Checks` })
+    const [row] = await sql`SELECT merge_waits FROM tick_passes`
+    expect(row.merge_waits).toEqual({ [SHOP]: `Checks`, [SEED]: `Checks` })
+  })
+})

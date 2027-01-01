@@ -3768,7 +3768,9 @@ CREATE INDEX recovery_pending ON recovery_claims (pending_run_id) WHERE pending_
 -- each PR head it adopted.
 CREATE TABLE gate_sweep (
     id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
-    swept_at TIMESTAMPTZ(3) NOT NULL
+    swept_at TIMESTAMPTZ(3) NOT NULL,
+    -- The repositories whose own gate search is due (docs/queue-tables.md).
+    owed TEXT[] NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE gate_adoptions (

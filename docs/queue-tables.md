@@ -6,12 +6,12 @@
 | `tick_decisions`  | One row per decision (kind 1–16) but a live project's `skipped` one, all rows of a tick sharing `tick_id`; kept for 30 days ([what a pass writes](queue-waits.md#what-a-pass-writes)) |
 | `tick_passes`     | One row per pass: start, duration, decisions counted by kind, skips by reason (`skip_counts`), stop or hold reason, why live work waited on an idle pass (`idle_reason`), why green PRs waited by repository (`merge_waits`), `ci_pending` (the CI backlog the pass read) and `ci_pending_by_repo` (its split by repository), both `NULL` when it read none; kept for 30 days |
 | `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed, 4 chain ended |
-| `red_diagnoses`   | One row per PR whose red head awaits diagnosis: `pr`, `key` (the head and its failed check addresses) and `at`, replaced after each merge pass |
+| `red_diagnoses`   | One row per PR whose red head awaits diagnosis: `pr`, `key` (the head and its failed check addresses) and `at`; a merge pass writes only the rows it changed |
 | `pull_steps`      | One row per run of equal merge passes over a gate-passed PR: its facts, what merge on green did and what `nextStep` answers, kept for 21 days after its last pass ([One decision per pull request](queue-pulls.md#one-decision-per-pull-request)) |
 | `tick_plan_inputs` | One row per focus repository: the candidates of the last planning run the starter claimed, when, and the order its answer gave |
 | `queue_projects`  | Per project, `shadow`, `holds_carried_at`, `repo_id`, its repository's GitHub id, and `repo_name`, its current `owner/name` ([Renamed repositories](queue-inputs.md#renamed-repositories)); a project without a row is in shadow mode |
 | `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |
-| `gate_sweep`      | One row: when the last gate sweep started                                              |
+| `gate_sweep`      | One row: when the last full gate sweep started, and `owed`, the repositories still to search    |
 | `gate_adoptions`  | One row per PR head the gate sweep adopted (`pr`, `head`, `adopted_at`)                |
 | `tick_load_holds` | One row per held pass: signal, value, limit and what it let through; kept for 30 days |
 | `tick_red_mains`  | One row per red streak (`repo`, `pipeline`, `issue`, remembered `failed` checks and `since`, set on insert and again on a new pipeline for the [daily report](engine-report.md#what-the-report-says)). Only the dispatcher ends a streak marked `live`, even after a switch to shadow. |

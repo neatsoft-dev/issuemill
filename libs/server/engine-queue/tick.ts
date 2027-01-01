@@ -71,7 +71,7 @@ import {
 import { closeOutHold } from "./close-out-main.ts"
 import { coveredHold } from "./covered.ts"
 import { followUpCause } from "./follow-up.ts"
-import { adoptGates, saveAdoptions, sweepGates } from "./gate-sweep.ts"
+import { adoptGates, oweSweeps, saveAdoptions, sweepGates } from "./gate-sweep.ts"
 import { type GitHub, readRepos } from "./github.ts"
 import { type EndedRun, projectHold } from "./holds.ts"
 import {
@@ -255,9 +255,14 @@ export interface TickResult {
   toMerge: MergeCandidate[]
   /**
    * The sweep this pass won and can act on: its PRs were listed and no pause stops the merges.
-   * The dispatcher gives it back if a deploy refuses its merges.
+   * The dispatcher owes its repositories a search again if a deploy refuses its merges.
    */
   sweptAt: Date | null
+  /**
+   * The repositories a partial sweep searched, absent after a full one or none. `clean` when it
+   * read them all and they may be merged, so one with no PR left may forget what it remembered.
+   */
+  searched?: { repos: string[]; clean: boolean }
   /** What this pass left of the room for lead runs, for merge on green's red pipelines. */
   room: RoomState
   /** The focus repositories this pass read; none when it read no focus (paused, ceiling, none). */
@@ -429,12 +434,16 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
   } finally {
     // The reservation predates the save step. A later sweep may already have replaced it.
     // A pause that stops the merges, or a pass that throws, leaves a listed sweep unused, so the
-    // next pass sweeps again. A failed search keeps its wait.
+    // next pass sweeps again. A failed search keeps its wait. A partial one owes its repositories
+    // again; a failed partial one waits for the next full sweep.
     const unused = result === null || (!result && deps.signal?.aborted) ||
       (!result?.sweptAt && !swept.failed)
-    if (swept.reserved && unused) {
+    if (swept.reserved && unused && !(swept.searched && swept.failed)) {
+      const back = swept.searched
+        ? oweSweeps(deps.sql, swept.searched, now)
+        : deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${now}`
       // `undefined` is a pass that is throwing: its error must reach the caller, not this one's.
-      await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${now}`.catch((error) => {
+      await back.then(undefined, (error) => {
         if (result !== undefined) throw error
       })
     }
@@ -921,6 +930,12 @@ async function onePass(
       waiting,
       toMerge,
       sweptAt: reads?.swept.reserved && !reads.swept.failed && inputs.paused === null ? now : null,
+      ...reads?.swept.searched && {
+        searched: {
+          repos: reads.swept.searched,
+          clean: !reads.swept.failed && !reads.swept.lines.length && inputs.paused === null,
+        },
+      },
       room,
       focus: read,
       hold,

@@ -478,34 +478,55 @@ export async function storeMergeWaits(
 ) {
   if (!tickId || !Object.keys(waits).length) return
   try {
-    const write = sql`UPDATE tick_passes SET merge_waits = ${
-      sql.json(waits)
-    } WHERE tick_id = ${tickId}`
+    // Added to what another repository's pass of the same tick stored.
+    const write = sql`UPDATE tick_passes
+      SET merge_waits = COALESCE(merge_waits, '{}'::jsonb) || ${sql.json(waits)}
+      WHERE tick_id = ${tickId}`
     await withDeadline(write, SAVE_LIMIT_MS, () => write.cancel().catch(() => {}))
   } catch (error) {
     report(log, `dispatcher: merge waits not saved`, { error })
   }
 }
 
-const storing = new WeakSet<postgres.Sql>()
+interface Save {
+  /** The rows that wait, one per pull request. */
+  rows: Map<string, PullRow>
+  done: Promise<void>
+}
 
-/** A pass never waits for a save. Ignore a late connection and let the next pass try again. */
-export async function storePullSteps(
+/** The newest save of each database, and the one that waits for the save before it. */
+const saving = new WeakMap<postgres.Sql, Promise<void>>()
+const waiting = new WeakMap<postgres.Sql, Save>()
+
+/**
+ * Saves the rows one save at a time: rows that arrive while one runs wait in the next one, the
+ * newest of a pull request winning. A pass never waits for a save. Never rejects.
+ */
+export function storePullSteps(
   sql: postgres.Sql,
   rows: readonly PullRow[],
   now: () => Date,
   log: (line: string) => void,
 ): Promise<void> {
-  const failed = `dispatcher: pull steps not saved`
-  if (storing.has(sql)) return report(log, `${failed}: the last save still runs`)
-  storing.add(sql)
-  try {
-    const limit = new AbortController()
-    const writing = savePullSteps(sql, rows, now(), limit.signal)
-    await withDeadline(writing, SAVE_LIMIT_MS, () => limit.abort())
-  } catch (error) {
-    report(log, failed, { error })
-  } finally {
-    storing.delete(sql)
+  const queued = waiting.get(sql)
+  const batch = queued?.rows ?? new Map<string, PullRow>()
+  for (const row of rows) batch.set(row.pr, row)
+  if (queued) return queued.done
+  const save = async () => {
+    waiting.delete(sql)
+    try {
+      const limit = new AbortController()
+      const writing = savePullSteps(sql, [...batch.values()], now(), limit.signal)
+      await withDeadline(writing, SAVE_LIMIT_MS, () => limit.abort())
+    } catch (error) {
+      report(log, `dispatcher: pull steps not saved`, { error })
+    }
   }
+  const running = saving.get(sql)
+  const done: Promise<void> = (running ? running.then(save) : save()).then(() => {
+    if (saving.get(sql) === done) saving.delete(sql)
+  })
+  saving.set(sql, done)
+  if (running) waiting.set(sql, { rows: batch, done })
+  return done
 }

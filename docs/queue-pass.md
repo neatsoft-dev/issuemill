@@ -5,6 +5,14 @@ First, before the pass takes its lock and before the stops, **what waits on the 
 item moved on closed ([engine-waiting.md](engine-waiting.md#the-tick-step)). It never fails the
 pass; what it did is the output's `waiting`.
 
+A repository is **owed** a search (`gate_sweep.owed`) when the merge part of a pass that searched
+it is dropped, or a deploy refuses its merges, unless a newer full search has run since. A sweep
+that finds no full search due searches only the owed repositories, merges only in them and leaves
+the last full search's time alone. A full search covers and clears them. A search of owed
+repositories that fails is not asked for again: the next full search covers it. At most one merge
+runs per repository: passes of one dispatcher share one lock session, and a set in the process
+stops two of them from merging the same repository.
+
 Then, also before the lock, **the gate sweep** reads GitHub, as the old engine's
 `adoptGatePassed` does, at most every 10 minutes and never while the pass is paused (by the own
 pause with a live project, else by the old engine's). It stores the sweep's time first, so an

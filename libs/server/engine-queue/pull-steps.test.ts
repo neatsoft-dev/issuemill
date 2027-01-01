@@ -768,25 +768,60 @@ const database = (
   begin: (write: (query: () => void) => Promise<void>) => Promise<void>,
 ) => ({ begin } as unknown as postgres.Sql)
 
-Deno.test(`storing the steps holds nothing up, and a stalled save is not joined by another`, async () => {
-  const lines: string[] = []
-  const stalled = Promise.withResolvers<void>()
-  let saves = 0
-  const begin = () => {
-    saves++
-    return stalled.promise
+/** A database whose saves each wait for `release` and record the `pr@head` rows they wrote. */
+function heldSaves() {
+  const saved: string[][] = []
+  const gates: PromiseWithResolvers<void>[] = []
+  const sql = {
+    json: (value: unknown) => value,
+    async begin(write: (tx: unknown) => Promise<void>) {
+      const gate = Promise.withResolvers<void>()
+      gates.push(gate)
+      await gate.promise
+      await write((_text: unknown, ...values: unknown[]) => {
+        const rows = values.find(Array.isArray) as { pr: string; head: string }[] | undefined
+        if (rows) saved.push(rows.map(({ pr, head }) => `${pr}@${head}`))
+        return Promise.resolve()
+      })
+    },
+  } as unknown as postgres.Sql
+  const release = async (save: number, fail = false) => {
+    if (fail) gates[save].reject(new Error(`private`))
+    else gates[save].resolve()
+    await new Promise((done) => setTimeout(done))
   }
-  const sql = database(begin)
-  const store = () => storePullSteps(sql, [], () => ROOM_NOW, (line) => lines.push(line))
-  const saving = store()
-  await store()
-  expect(saves).toBe(1)
-  expect(lines).toEqual([`dispatcher: pull steps not saved: the last save still runs`])
-  stalled.reject(Object.assign(new Error(`private`), { name: `private`, code: `private` }))
-  await saving
-  expect(lines.slice(1)).toEqual([`dispatcher: pull steps not saved: unexpected error`])
-  await store()
-  expect(saves).toBe(2)
+  return { sql, saved, gates, release }
+}
+
+const stepRow = (pr: string, head: string) =>
+  ({ pr, head, facts: {}, next: { step: Step.Merge } }) as unknown as PullRow
+
+Deno.test(`rows that arrive while a save runs are saved next, one per PR, the newest`, async () => {
+  const { sql, saved, gates, release } = heldSaves()
+  const store = (...rows: PullRow[]) => storePullSteps(sql, rows, () => ROOM_NOW, () => {})
+  const saves = [
+    store(stepRow(`a#1`, `1`)),
+    store(stepRow(`b#1`, `1`), stepRow(`c#1`, `1`)),
+    store(stepRow(`b#1`, `2`)),
+  ]
+  expect(gates.length).toBe(1)
+  await release(0)
+  await release(1)
+  await Promise.all(saves)
+  expect(saved).toEqual([[`a#1@1`], [`b#1@2`, `c#1@1`]])
+})
+
+Deno.test(`a failed save still runs the one that waits, and says so once`, async () => {
+  const { sql, saved, release } = heldSaves()
+  const lines: string[] = []
+  const store = (pr: string) =>
+    storePullSteps(sql, [stepRow(pr, `1`)], () => ROOM_NOW, (line) => lines.push(line))
+  const saves = [store(`a#1`), store(`b#1`)]
+  await release(0, true)
+  await release(1)
+  await Promise.all(saves)
+  expect(saved).toEqual([[`b#1@1`]])
+  expect(lines).toEqual([`dispatcher: pull steps not saved: unexpected error`])
 })
 
 Deno.test(`a late connection runs no query and lets the next pass save after five seconds`, async () => {
@@ -801,9 +836,11 @@ Deno.test(`a late connection runs no query and lets the next pass save after fiv
   })
   const store = () => storePullSteps(sql, [], () => ROOM_NOW, () => {})
   void store()
+  // Waits behind the stalled save, and runs once that one timed out.
+  void store()
+  expect(saves).toBe(1)
   await time.tickAsync(5001)
   await time.tickAsync(0)
-  await store()
   expect(saves).toBe(2)
   connection.resolve()
   await time.tickAsync(0)
@@ -824,7 +861,7 @@ Deno.test(`a broken clock and logger cannot throw out of recording`, async () =>
   await storePullSteps(database(broken), recorded.rows(), broken, broken)
 })
 
-Deno.test(`a broken logger cannot throw on a skipped save or reject after a failed save`, async () => {
+Deno.test(`a broken logger cannot reject a failed save or the one that waits`, async () => {
   const sql = database(broken)
   const store = () => storePullSteps(sql, [], () => ROOM_NOW, broken)
   await Promise.all([store(), store()])

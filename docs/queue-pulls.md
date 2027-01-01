@@ -12,8 +12,9 @@ lost push belongs to main, so it never counts as a restart of the PR's checks.
 
 The `pull_steps` table groups consecutive identical observations by PR. Each row spans `at` to
 `last_at` and counts `passes`. A save expires rows unseen for 21 days. The dispatcher continues
-without waiting for the save. It skips overlapping saves and gives up after five seconds including
-the wait for a connection. A lock wait over one millisecond drops the save. The recorder logs only
+without waiting for the save. Rows that arrive while a save runs are saved next, the newest of each
+PR. A save gives up after five seconds including the wait for a connection. A lock wait over one
+millisecond drops it. The recorder logs only
 the error category. A restart can lose the last observations.
 
 Only `facts`, `did_step`, `did_wait`, `next_step` and `next_wait` belong in replay fixtures. Keep

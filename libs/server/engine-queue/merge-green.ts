@@ -920,10 +920,11 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   manualOnly(project: string): Promise<boolean>
   locked?: (repo: string, work: () => Promise<void>) => Promise<void>
   /**
-   * The one repository this pass merges in: nothing kept of another one is pruned, cleared or
-   * given a lane. Without it, every repository's.
+   * The repositories this pass searched and merges in: nothing kept of another one is pruned,
+   * cleared or given a lane, and what is kept of these is cleared also with no candidate. Without
+   * it, every repository's, and with no candidate nothing is cleared but the deferred PRs.
    */
-  only?: string
+  only?: readonly string[]
   /** Deferred PRs keyed by ref, oldest first. */
   deferred?: Map<string, string>
   github: GitHub
@@ -2784,9 +2785,11 @@ export async function mergeGreen(
   const deferred = ports.deferred ?? new Map<string, string>()
   const open = candidates.filter((pr) => pr.stopped === null).sort(gateOrder)
   const active = new Map(open.map((pr) => [pr.pr, pr.head]))
-  // A tick between sweeps passes no candidates, which says nothing about any PR.
-  const judged = candidates.length > 0
-  const inScope = (ref: string) => ports.only === undefined || ref.split(`#`)[0] === ports.only
+  // A tick between sweeps passes no candidates, which says nothing about any PR. A pass scoped to
+  // repositories searched them, so none left there means their PRs are gone.
+  const judged = candidates.length > 0 || ports.only !== undefined
+  const inScope = (ref: string) =>
+    ports.only === undefined || ports.only.includes(ref.split(`#`)[0])
   for (const [ref, { head }] of ports.conflictHolds ?? []) {
     if (judged && inScope(ref) && active.get(ref) !== head) ports.conflictHolds!.delete(ref)
   }

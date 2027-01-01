@@ -94,9 +94,11 @@ Actions run, so a head red only on those is read fresh. A red head that awaits d
 from its snapshot while its head and failed check addresses stay the same and every check is
 finished, for up to an hour after the diagnosis, because a failed read can look like one. A new
 commit, a rerun or that hour passing diagnoses it again. The diagnoses are kept in
-`red_diagnoses`, so a restart of the dispatcher does not. A head whose red checks a fresh read can
-all drop is never held this way, nor held from its snapshot as red while it waits for a merge of
-main. A diagnosed head that now conflicts takes the conflict path.
+`red_diagnoses`, so a restart of the dispatcher does not. A pass writes only the diagnoses it added,
+changed or removed, all or nothing, so another repository's rows stay as they are. A pass for named
+repositories that finds no candidate after a search with no failure removes their rows. A head
+whose red checks a fresh read can all drop is never held this way, nor held from its snapshot as red
+while it waits for a merge of main. A diagnosed head that now conflicts takes the conflict path.
 A mergeable PR still waiting on checks at the gated head
 can hold without separate reads of the PR and main. Its pending clock runs as usual and
 Woodpecker checks its live pipelines for redundant work. Once the title loses `[WIP]`, cleanup
