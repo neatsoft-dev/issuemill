@@ -17,7 +17,8 @@ import { readBoundedJson } from "@spy4x/net/bounded-body"
 import { pooledMap } from "@std/async"
 import { type } from "arktype"
 import { stringList } from "@server/engine-overview/json.ts"
-import { escape, install } from "@server/engine-settings/install.ts"
+import { isRepo } from "../../domain/engine/machine-names.ts"
+import { escape, install, issuemillRepo } from "@server/engine-settings/install.ts"
 import { handoffWith } from "./answered.ts"
 import { newItem, READ_POOL, type Rows } from "./build.ts"
 import type { GitHub } from "./github.ts"
@@ -908,7 +909,11 @@ export async function mainPipeline(
     if (!token) return null
     const found = await pipelineRepo(host, token, repo)
     if (found instanceof type.errors) return null
-    if (requests && found.full_name === `${install().owner}/issuemill`) {
+    if (
+      requests && found.full_name &&
+      (found.full_name === `${install().owner}/issuemill` ||
+        isRepo(found.full_name, issuemillRepo()))
+    ) {
       await requests(repo, found.id, token).catch(() => {})
     }
     const path = `repos/${found.id}/pipelines?event=push&branch=main&perPage=10`
@@ -987,6 +992,9 @@ const Push = type({
 export function checkRequests(
   host: ConditionHost,
   github: Pick<GitHub, `mergeView`>,
+  requiredChecks?: (
+    repo: string,
+  ) => readonly string[] | undefined | Promise<readonly string[] | undefined>,
 ) {
   let seen = new Set<number>()
   return async (repo: string, id: number, token: string) => {
@@ -1024,12 +1032,17 @@ export function checkRequests(
         ) return true
       }
       const view = await github.mergeView(`${repo}#${edit.ref.split(`/`)[2]}`)
+      const required = await requiredChecks?.(repo)
+      const needsWoodpecker = !required || required.includes(`ci/woodpecker/pr/ci`)
       if (
         view.author?.login !== install().owner || view.isCrossRepository ||
         view.state !== `OPEN` || view.isDraft || view.title.startsWith(`[WIP]`) ||
         view.headRefOid !== edit.commit ||
         `${view.headRefName}:${view.baseRefName}` !== edit.refspec ||
-        view.statusCheckRollup?.some(({ context }) => context === `ci/woodpecker/pr/ci`)
+        view.statusCheckRollup?.some(({ context, name }) =>
+          context === `ci/woodpecker/pr/ci` ||
+          (!needsWoodpecker && required.includes(`ci`) && (name ?? context) === `ci`)
+        )
       ) return true
       return !!await woodpecker(host, token, `${base}/${source?.number ?? edit.number}`, `POST`)
     }, false)

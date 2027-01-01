@@ -1,4 +1,6 @@
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { readInstall, setInstall } from "@server/engine-settings/install.ts"
+import type postgres from "postgres"
 import { expect } from "@std/expect"
 import {
   judgeMain,
@@ -6,6 +8,7 @@ import {
   mainWatch,
   type MainWatchPorts,
   pollTips,
+  watchedRepos,
 } from "./main-watch.ts"
 
 const NONE = { seen: null, done: null, tries: 0 }
@@ -274,4 +277,27 @@ Deno.test(`#2798 a tip GitHub cannot read is logged for its own repository and h
   expect(got).toEqual([`2`])
   expect(log).toHaveLength(1)
   expect(log[0]).toContain(`main of acme/a not watched`)
+})
+
+Deno.test(`watchedRepos resolves cross-owner repositories from ENGINE_CHECKOUTS`, async () => {
+  setInstall(readInstall({
+    get: (name: string) =>
+      ({
+        ENGINE_OWNER: `acme`,
+        ENGINE_CODE_ROOT: `/c`,
+        ENGINE_CHECKOUTS: `neatsoft-dev/issuemill=issuemill`,
+      })[name],
+  }))
+  const fakeSql = ((strings: TemplateStringsArray) => {
+    const query = strings.join(` `)
+    if (query.includes(`FROM queue_projects`)) {
+      return Promise.resolve([{ project: `issuemill` }, { project: `shop` }])
+    }
+    return Promise.resolve([])
+  }) as unknown as postgres.Sql
+  try {
+    expect(await watchedRepos(fakeSql, `acme`)).toEqual([`neatsoft-dev/issuemill`, `acme/shop`])
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
 })

@@ -85,12 +85,15 @@ export const hostTagPipeline = () => {
 
 /** This host's read of the newest push pipeline on a repository's main, for the dispatcher. */
 export const hostMainPipeline = (
-  github: GitHub,
+  github: Pick<GitHub, `mergeView`>,
   readMain: Parameters<typeof mainPipeline>[2],
+  requiredChecks?: Parameters<typeof checkRequests>[2],
+  host?: Parameters<typeof mainPipeline>[0],
 ) => {
-  const host = conditionHost()
-  const requests = checkRequests(host, github)
-  return (repo: string, donePage?: string) => mainPipeline(host, repo, readMain, requests, donePage)
+  const ciHost = host ?? conditionHost()
+  const requests = checkRequests(ciHost, github, requiredChecks)
+  return (repo: string, donePage?: string) =>
+    mainPipeline(ciHost, repo, readMain, requests, donePage)
 }
 
 /** This host's Woodpecker, for merge on green's red pipelines in the dispatcher. */

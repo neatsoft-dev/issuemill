@@ -68,6 +68,7 @@ import {
   SHARE_DIR,
   STATE_DIR,
 } from "../../libs/domain/engine/machine-names.ts"
+import { issuemillRepo } from "../../libs/server/engine-settings/install.ts"
 import { CI_STEPS, neededSteps } from "./affected.ts"
 import { accountsFile } from "./engine-run.ts"
 import type { Git } from "./git-at.ts"
@@ -217,7 +218,8 @@ async function releaseChecks(
   target: string,
   images: boolean,
 ): Promise<ChecksRead> {
-  const commits = await deps.github.mainCommits(REPO)
+  const repo = issuemillRepo()
+  const commits = await deps.github.mainCommits(repo)
   const checks = mainChecks(target, commits)
   const commit = commits.find(({ oid }) => oid === target)
   if (commit) {
@@ -225,7 +227,7 @@ async function releaseChecks(
     if (!images || pushes.length !== 1 || pushes[0].state !== `ERROR`) return checks
   }
 
-  const [owner, name] = REPO.split(`/`)
+  const [owner, name] = repo.split(`/`)
   const query = `query { repository(owner:"${owner}",name:"${name}") {
     object(expression:"${target}") { ... on Commit { oid statusCheckRollup {
       contexts(first:100) { totalCount nodes {
@@ -299,7 +301,9 @@ const skip = (reason: SkipReason, why: string): UpdateAction => ({
 /** Why the checks of `short` hold the deploy, or `null` when they are all finished and green. */
 function checksHold(short: string, checks: ChecksRead): string | null {
   if (`error` in checks) return `the checks of ${short} could not be read: ${checks.error}`
-  if (`missing` in checks) return `${short} is not among the newest commits of ${REPO} on GitHub`
+  if (`missing` in checks) {
+    return `${short} is not among the newest commits of ${issuemillRepo()} on GitHub`
+  }
   const { state } = checks
   if (state === MAIN_GREEN) return null
   if (state === null) return `${short} has no checks`
@@ -319,8 +323,8 @@ export function decide(facts: Facts): UpdateAction {
       `${short} failed to deploy ${state.failures} times; waiting for a newer commit`,
     )
   }
-  if (!isRepoOrigin(facts.originUrl)) {
-    return skip(SkipReason.Origin, `the checkout's origin is not ${REPO}`)
+  if (!isRepoOrigin(facts.originUrl, issuemillRepo())) {
+    return skip(SkipReason.Origin, `the checkout's origin is not ${issuemillRepo()}`)
   }
   if (facts.branch !== `main`) {
     // An agent's `git checkout origin/main` leaves a clean detached head that main contains:
@@ -493,7 +497,7 @@ export async function gather(deps: UpdateDeps, state: UpdateState): Promise<Fact
     DEADLINE_MS.git,
   )
   const dirty = (await output(deps, [`git`, `status`, `--porcelain`])) !== ``
-  const checks = await deps.github.mainCommits(REPO)
+  const checks = await deps.github.mainCommits(issuemillRepo())
     .then((commits) => mainChecks(target, commits, true))
     .catch((error) => ({ error: message(error) }))
   const ancestor = await deps.run(
@@ -525,8 +529,8 @@ export async function gather(deps: UpdateDeps, state: UpdateState): Promise<Fact
   }
 }
 
-/** Where {@link prepareCheckout} clones {@link REPO} from, over SSH as the unit fetches. */
-const CLONE_URL = `git@github.com:${REPO}.git`
+/** Where {@link prepareCheckout} clones the active Issuemill repository from, over SSH. */
+const cloneUrl = () => `git@github.com:${issuemillRepo()}.git`
 
 /** Logs one step of a pass. */
 const logStep = (deps: UpdateDeps, step: string, success: boolean) =>
@@ -635,7 +639,7 @@ async function prepareCheckout(deps: UpdateDeps): Promise<void> {
     // The clone runs beside its folder, which does not exist yet.
     const parent = dirname(checkout)
     await fs.mkdirp(parent)
-    const argv = [`git`, `clone`, `--quiet`, CLONE_URL, checkout]
+    const argv = [`git`, `clone`, `--quiet`, cloneUrl(), checkout]
     const result = await deps.run(argv, DEADLINE_MS.clone, parent)
     logStep(deps, `git clone`, result.success)
     if (!result.success) logOutput(deps, `git clone`, result)
@@ -919,7 +923,8 @@ async function recordSkip(
   }
   await deps.writeState({ ...after, held: { ...after.held, pushed: true, pushedAt: deps.now() } })
   const since = new Date(after.held.since).toISOString()
-  const body = `The engine update has deployed nothing of ${REPO} since ${since}: ${why}. ` +
+  const body = `The engine update has deployed nothing of ${issuemillRepo()} since ${since}: ` +
+    `${why}. ` +
     READ_WHY
   if (!(await push(deps, `--urgent`, `issuemill: update stuck`, body))) {
     await deps.writeState(after)
@@ -1074,10 +1079,11 @@ async function postReport(
   marker: string,
   body: string,
 ) {
-  const owner = REPO.split(`/`)[0]
-  const ref = await issues.openIssueByTitle(REPO, title, owner)
+  const repo = issuemillRepo()
+  const owner = repo.split(`/`)[0]
+  const ref = await issues.openIssueByTitle(repo, title, owner)
   if (!ref) {
-    await issues.createIssue(REPO, title, body, [`bug`, priority])
+    await issues.createIssue(repo, title, body, [`bug`, priority])
     return
   }
   const issue = await issues.viewIssue(ref)
@@ -1121,7 +1127,7 @@ This commit cannot go live.
 
 ## What I suggest
 
-Check the [commits since the last green run](https://github.com/${REPO}/${changes}) and repair the failure.
+Check the [commits since the last green run](https://github.com/${issuemillRepo()}/${changes}) and repair the failure.
 
 ## Done when
 
@@ -1316,7 +1322,9 @@ export async function releaseTarget(
     try {
       const token = await tokenOf(ci)
       if (!token) throw new Error(`browser checks need Woodpecker`)
-      const repo = PipelineRepo(await suiteRequest(`lookup`, ci, token, `repos/lookup/${REPO}`))
+      const repo = PipelineRepo(
+        await suiteRequest(`lookup`, ci, token, `repos/lookup/${issuemillRepo()}`),
+      )
       if (repo instanceof type.errors) throw new Error(`browser repository lookup failed`)
       const launch = async (scope?: { base: string; scopes: string[] }) => {
         const body = JSON.stringify({
@@ -1417,18 +1425,19 @@ async function skipped(
 
 /** One pass: gather, decide, act, record. Never throws. */
 export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<PassResult> {
+  const repo = issuemillRepo()
   try {
-    if (await keepPushPipelines(deps.ci, REPO)) {
+    if (await keepPushPipelines(deps.ci, repo)) {
       await push(
         deps,
         `--notice`,
         `issuemill: Woodpecker updated`,
-        `Removed push from Cancel previous pipelines for ${REPO} so merges can deploy.`,
+        `Removed push from Cancel previous pipelines for ${repo} so merges can deploy.`,
       )
     }
   } catch (error) {
     deps.log(
-      `Could not check or repair Woodpecker push cancellation for ${REPO}: ${message(error)}`,
+      `Could not check or repair Woodpecker push cancellation for ${repo}: ${message(error)}`,
     )
   }
   try {
@@ -1503,15 +1512,15 @@ export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<Pass
       const unsent = result.upgradeFailed
         ? {
           title: `issuemill: Postgres upgrade failed`,
-          body: `The engine update's Postgres upgrade failed for ${short} of ${REPO} ` +
+          body: `The engine update's Postgres upgrade failed for ${short} of ${repo} ` +
             `and skips it until main moves. ${readWhy}`,
         }
         : {
           title: `issuemill: deploy failed`,
           body: next.state.failures === MAX_FAILURES
-            ? `The engine update could not deploy ${short} of ${REPO} ` +
+            ? `The engine update could not deploy ${short} of ${repo} ` +
               `${MAX_FAILURES} times and skips it until main moves. ${readWhy}`
-            : `The engine update's last ${next.state.inRow} deploys of ${REPO} failed, ` +
+            : `The engine update's last ${next.state.inRow} deploys of ${repo} failed, ` +
               `the newest of ${short}. It tries again at the next hourly release. ${readWhy}`,
         }
       // Before any write: when one throws, the catch below records this state, not the old one.

@@ -19,6 +19,7 @@
  */
 import { type } from "arktype"
 import { isRepo } from "../../domain/engine/machine-names.ts"
+import { issuemillRepo } from "@server/engine-settings/install.ts"
 import {
   type ConditionHost,
   PIPELINE_PAGES,
@@ -798,7 +799,7 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
         const flows = run.workflows ?? []
         // Cleanup cancels pipelines, so it takes only the workflow names it knows as full.
         const workflows = flows.filter(({ name }) =>
-          isRepo(repo)
+          isRepo(repo, issuemillRepo())
             ? name === `ci`
             : cleanup
             ? name === `ci` || name === `ci-browser`

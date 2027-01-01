@@ -981,6 +981,7 @@ services:
       # The installation (docs/engine-runs.md, "The installation"): the engine pages read whose
       # items it trusts and where it works. Empty here fails only the call that needs it.
       - ENGINE_OWNER=${ENGINE_OWNER:-}
+      - ENGINE_ISSUEMILL_REPO=${ENGINE_ISSUEMILL_REPO:-}
       - ENGINE_CHECKOUTS=${ENGINE_CHECKOUTS:-}
       - ENGINE_TOOLING_REPOS=${ENGINE_TOOLING_REPOS:-}
       - ENGINE_CODE_ROOT=${ENGINE_CODE_ROOT:-}

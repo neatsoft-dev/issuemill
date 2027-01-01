@@ -20,7 +20,7 @@
  */
 import type { FollowUpCause } from "@domain/engine"
 import { isRepo } from "../../domain/engine/machine-names.ts"
-import { checkoutOf, install } from "@server/engine-settings/install.ts"
+import { checkoutOf, install, issuemillRepo } from "@server/engine-settings/install.ts"
 import { pooledMap } from "@std/async"
 import {
   canceledWip,
@@ -363,7 +363,7 @@ export function activeChecks(pr: Pick<MergeCandidate, `pr` | `checks`>, checks: 
   const [required] = pr.checks.required
   if (
     pr.checks.required.length !== 1 || required !== `ci/woodpecker/pr/ci` ||
-    !isRepo(repoOf(pr.pr))
+    !isRepo(repoOf(pr.pr), issuemillRepo())
   ) return checks
   const ready = checks.some((check) => check.context === required)
   return checks.filter((check) =>
@@ -2227,12 +2227,25 @@ async function tipOf(repo: string, deps: MergeSweep): Promise<string | undefined
   return `commits` in main ? main.commits[0]?.oid : undefined
 }
 
-/** The library workflow uses the same name for PRs and pushes. */
-export function pushContext({ required }: CheckRule): string {
-  return required.includes(`ci/woodpecker/pr/woodpecker`) &&
-      !required.includes(`ci/woodpecker/pr/ci`)
-    ? `ci/woodpecker/push/woodpecker`
-    : `ci/woodpecker/push/ci`
+/**
+ * The library workflow uses the same name for PRs and pushes. Issuemill keeps Woodpecker push CI
+ * on `main` even when its PR check is GitHub Actions `ci`.
+ */
+export function pushContext({ required }: CheckRule, repo?: string): string {
+  if (
+    required.includes(`ci/woodpecker/pr/woodpecker`) &&
+    !required.includes(`ci/woodpecker/pr/ci`)
+  ) {
+    return `ci/woodpecker/push/woodpecker`
+  }
+  if (
+    repo !== undefined && !isRepo(repo, issuemillRepo()) &&
+    required.includes(`ci`) &&
+    !required.some((name) => name.startsWith(`ci/woodpecker/pr/`))
+  ) {
+    return `ci`
+  }
+  return `ci/woodpecker/push/ci`
 }
 
 /** Whether the last finished push permits the merge trial to pass a pending or missing build. */
@@ -2259,7 +2272,7 @@ async function pushHold(
   deps: MergeSweep,
 ): Promise<{ why: string } | { why: null; tip?: string }> {
   const repo = repoOf(pr.pr)
-  const name = pushContext(pr.checks)
+  const name = pushContext(pr.checks, repo)
   const held = deps.pushes.get(repo)
   if (held) return { why: held }
   if (

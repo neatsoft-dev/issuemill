@@ -36,7 +36,7 @@ import { type } from "arktype"
 import { abortable, delay } from "@std/async"
 import { isRepo } from "../../domain/engine/machine-names.ts"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
-import { install, isOwnRef } from "@server/engine-settings/install.ts"
+import { install, isOwnRef, issuemillRepo } from "@server/engine-settings/install.ts"
 import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
 import { overlappingMigrations } from "./migration-overlap.ts"
@@ -2463,7 +2463,7 @@ export function ghCli(
         // The hourly updater owns these failures and files its own repair. A red
         // release candidate must never hold PRs, including under the old repo name.
         const kept = nodes.filter((node) =>
-          !(isRepo(repo) &&
+          !(isRepo(repo, issuemillRepo()) &&
             /^ci\/woodpecker\/manual\/(?:ci(?:-browser)?|e2e-nightly(?:\/\d+)?)$/.test(
               node.context ?? ``,
             )) &&

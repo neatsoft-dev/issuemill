@@ -1376,3 +1376,89 @@ Deno.test(`#2572 a ready edit starts full CI from the WIP push only once, even a
     ]
   ) expect(await run({}, changes)).toEqual([])
 })
+
+Deno.test(`Stage 2: wakes matches issuemillRepo on mainPipeline and ignores unrelated ci checks`, async () => {
+  const seen: string[] = []
+  const requests = (repo: string) => {
+    seen.push(repo)
+    return Promise.resolve()
+  }
+  const { host: lookupHost } = hostOf((url) => {
+    if (url.includes(`/api/repos/lookup/neatsoft-dev/issuemill`)) {
+      return json({ id: 7, full_name: `neatsoft-dev/issuemill` })
+    }
+    return json([])
+  })
+  const { setInstall } = await import(`@server/engine-settings/+lib.ts`)
+  const { TEST_INSTALL } = await import(`@server/engine-settings/testing.ts`)
+  setInstall({ ...TEST_INSTALL, issuemillRepo: `neatsoft-dev/issuemill` })
+  try {
+    await mainPipeline(
+      lookupHost,
+      `neatsoft-dev/issuemill`,
+      () => Promise.resolve(undefined),
+      requests,
+    )
+    expect(seen).toEqual([`neatsoft-dev/issuemill`])
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+
+  const commit = `a`.repeat(40)
+  const root = `https://ci.example.com/api/repos/7/pipelines`
+  const edit = {
+    number: 40,
+    event: `pull_request_metadata`,
+    ref: `refs/pull/17/head`,
+    commit,
+    refspec: `now/change:main`,
+    author: `acme`,
+    status: `success`,
+    workflows: [{ name: `ready` }],
+  }
+  const source = {
+    number: 30,
+    event: `pull_request`,
+    ref: `refs/pull/17/head`,
+    commit,
+    refspec: `now/change:main`,
+    author: `acme`,
+    status: `success`,
+    workflows: [{ name: `wip` }],
+  }
+  const view = () =>
+    Promise.resolve({
+      title: `Ready`,
+      author: { login: `acme` },
+      state: `OPEN` as const,
+      isDraft: false,
+      headRefOid: commit,
+      headRefName: `now/change`,
+      baseRefName: `main`,
+      isCrossRepository: false,
+      statusCheckRollup: [{ context: `ci`, name: `ci` }],
+      mergeable: `MERGEABLE` as const,
+      mergeStateStatus: `CLEAN` as const,
+      comments: [],
+      closingIssuesReferences: [],
+    })
+  const runCheck = async (required?: readonly string[]) => {
+    const { calls, host } = hostOf((url) => {
+      if (url.includes(`event=pull_request_metadata`)) return json([edit])
+      if (url.includes(`ref=refs%2Fpull%2F17%2Fhead`)) return json([edit, source])
+      if (url === `${root}/40`) return json(edit)
+      if (url === `${root}/30`) return json(source)
+      return json({})
+    })
+    await checkRequests(host, { mergeView: view }, required ? () => required : undefined)(
+      `acme/seed`,
+      7,
+      `tok`,
+    )
+    return calls.filter((c) => c.init?.method === `POST`).map((c) => c.url)
+  }
+  // Default (Woodpecker required): unrelated `ci` check must NOT suppress restart.
+  expect(await runCheck()).toEqual([`${root}/30`])
+  // When `ci` (not Woodpecker) is required: `ci` check suppresses restart.
+  expect(await runCheck([`ci`])).toEqual([])
+})

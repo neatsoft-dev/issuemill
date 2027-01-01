@@ -15,7 +15,7 @@ import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { byDue, type Exec, GH_TIMEOUT_MS, Milestone } from "../../libs/server/engine-queue/+lib.ts"
 import { issueHeader } from "../../libs/server/engine-queue/issue-origin.ts"
-import { install } from "../../libs/server/engine-settings/+lib.ts"
+import { install, issuemillRepo } from "../../libs/server/engine-settings/+lib.ts"
 import { tmpParent } from "./engine-experiment.ts"
 import { REPO } from "../../libs/domain/engine/machine-names.ts"
 
@@ -100,7 +100,7 @@ export function issueBody(monday: string, previous?: string): string {
     `closes this issue.`,
     ``,
     `How each number is defined: ` +
-    `[docs/website-numbers.md](https://github.com/${REPO}/blob/main/docs/website-numbers.md).`,
+    `[docs/website-numbers.md](https://github.com/${issuemillRepo()}/blob/main/docs/website-numbers.md).`,
     ``,
     `## Done when`,
     ``,
@@ -151,7 +151,8 @@ function parsed<T>(text: string, shape: (data: unknown) => T | type.errors, what
 /** The open refresh issues, oldest first: the owner's account and {@link MARKER} in the body. */
 export async function openRefreshIssues(exec: Exec): Promise<ListedIssue[]> {
   const fields = `number,body,author,createdAt`
-  const args = [`issue`, `list`, `-R`, REPO, `--state`, `open`, `--limit`, `1000`, `--json`, fields]
+  const repo = issuemillRepo()
+  const args = [`issue`, `list`, `-R`, repo, `--state`, `open`, `--limit`, `1000`, `--json`, fields]
   const issues = parsed(await gh(exec, args), ListedIssue.array(), `gh issue list`)
   return issues
     .filter((issue) => issue.author.login === install().owner && issue.body.includes(MARKER))
@@ -160,7 +161,10 @@ export async function openRefreshIssues(exec: Exec): Promise<ListedIssue[]> {
 
 /** The title of the open milestone due first, undated last, or `undefined` when none is open. */
 export async function dueMilestone(exec: Exec): Promise<string | undefined> {
-  const text = await gh(exec, [`api`, `repos/${REPO}/milestones?state=open&per_page=100`])
+  const text = await gh(exec, [
+    `api`,
+    `repos/${issuemillRepo()}/milestones?state=open&per_page=100`,
+  ])
   return byDue(parsed(text, Milestone.array(), `gh api milestones`))[0]?.title
 }
 
@@ -175,18 +179,19 @@ export async function main(deps: IssueDeps): Promise<Result> {
     const path = await deps.writeTemp(issueBody(monday, open[0]?.body))
     try {
       const title = issueTitle(monday)
+      const repo = issuemillRepo()
       const inMilestone = milestone === undefined ? [] : [`--milestone`, milestone]
       if (open.length === 0) {
         const labels = LABELS.flatMap((label) => [`--label`, label])
-        const args = [`issue`, `create`, `-R`, REPO, `--title`, title, `--body-file`, path]
+        const args = [`issue`, `create`, `-R`, repo, `--title`, title, `--body-file`, path]
         const url = (await gh(deps.exec, [...args, ...labels, ...inMilestone])).trim()
         return { success: true, output: { action: `created`, issue: url } }
       }
       const [oldest] = open
       const labels = LABELS.flatMap((label) => [`--add-label`, label])
-      const edit = [`issue`, `edit`, String(oldest.number), `-R`, REPO, `--title`, title]
+      const edit = [`issue`, `edit`, String(oldest.number), `-R`, repo, `--title`, title]
       await gh(deps.exec, [...edit, `--body-file`, path, ...labels, ...inMilestone])
-      const issue = `${REPO}#${oldest.number}`
+      const issue = `${repo}#${oldest.number}`
       if (open.length === 1) return { success: true, output: { action: `edited`, issue } }
       const others = open.slice(1).map((other) => `#${other.number}`).join(`, `)
       const warning = `${open.length} refresh issues are open; edited the oldest, close ${others}`

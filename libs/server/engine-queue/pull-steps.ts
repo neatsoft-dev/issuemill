@@ -232,7 +232,9 @@ export function recordPulls(
   ports: MergeDeps,
 ): { ports: MergeDeps; rows(): PullRow[]; waits(): Record<string, string> } {
   const candidates = new Map(toMerge.map((pr) => [pr.pr, pr]))
-  const pushes = new Map(toMerge.map((pr) => [repoOf(pr.pr), pushContext(pr.checks)]))
+  const pushes = new Map(
+    toMerge.map((pr) => [repoOf(pr.pr), pushContext(pr.checks, repoOf(pr.pr))]),
+  )
   const byItem = Map.groupBy(toMerge, (pr) => pr.item)
   const notes = new Map<string, Notes>()
   const mains = new Map<string, Pick<PullFacts, `main` | `push` | `lastPushGreen`>>()

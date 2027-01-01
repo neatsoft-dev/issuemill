@@ -485,12 +485,16 @@ export async function main(signal: AbortSignal): Promise<number> {
       // Merge steps share the maps the passes keep, so neither redoes the other's work.
       mains: {
         repos: tips.repos,
-        read: hostMainPipeline(tick.github, async (repo, fresh) => {
-          const tip = await (fresh ? tick.github.defaultTip(repo) : tips.tip(repo))
-          if (tip.branch !== `main`) return
-          const rule = (await checkRules(sql)).get(repo.split(`/`)[1])
-          return { tip: tip.oid, cancel: !!(rule?.merging && !rule.manualOnly && rule.mergeAll) }
-        }),
+        read: hostMainPipeline(
+          tick.github,
+          async (repo, fresh) => {
+            const tip = await (fresh ? tick.github.defaultTip(repo) : tips.tip(repo))
+            if (tip.branch !== `main`) return
+            const rule = (await checkRules(sql)).get(repo.split(`/`)[1])
+            return { tip: tip.oid, cancel: !!(rule?.merging && !rule.manualOnly && rule.mergeAll) }
+          },
+          async (repo) => (await checkRules(sql)).get(repo.split(`/`)[1])?.required,
+        ),
         step: (repo) =>
           mergeStep(repo, {
             deps: { ...tick, conflictHolds, previousBases, updates },

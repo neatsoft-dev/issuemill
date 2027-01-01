@@ -13,6 +13,7 @@ import {
 } from "./github.ts"
 import { findGatePassed, gateHolds, gatePassedHead } from "./gate-sweep.ts"
 import {
+  activeChecks,
   type CheckRule,
   checksHold,
   type ConflictHold,
@@ -31,6 +32,7 @@ import {
   MERGING_OFF,
   NO_CI,
   NO_RULE,
+  pushContext,
   readLog,
   RedAct,
   redChecks,
@@ -10103,5 +10105,35 @@ Deno.test(`#2580 existing heads merge on ci alone after the switch, with no obso
     )
     expect(verdict(pr, view({ statusCheckRollup: [...obsolete, status(CI, `FAILURE`)] }), main).act)
       .toBe(MergeAct.Red)
+  }
+})
+
+Deno.test(`Stage 2: pushContext keeps Woodpecker push CI for Issuemill and activeChecks follows issuemillRepo`, () => {
+  expect(pushContext({ required: [CI], withoutCi: false, merging: true }))
+    .toBe(`ci/woodpecker/push/ci`)
+  expect(
+    pushContext({ required: [`ci/woodpecker/pr/woodpecker`], withoutCi: false, merging: true }),
+  )
+    .toBe(`ci/woodpecker/push/woodpecker`)
+  expect(pushContext({ required: [`ci`], withoutCi: false, merging: true }, `acme/other-gha`))
+    .toBe(`ci`)
+
+  const pr = candidate({
+    pr: `neatsoft-dev/issuemill#5`,
+    checks: { ...WOODPECKER_RULE, required: [CI] },
+  })
+  const rollup = [status(BROWSER, `FAILURE`), status(CI)]
+  expect(activeChecks(pr, rollup)).toEqual(rollup)
+  setInstall({ ...TEST_INSTALL, issuemillRepo: `neatsoft-dev/issuemill` })
+  try {
+    expect(
+      pushContext(
+        { required: [`ci`], withoutCi: false, merging: true },
+        `neatsoft-dev/issuemill`,
+      ),
+    ).toBe(`ci/woodpecker/push/ci`)
+    expect(activeChecks(pr, rollup)).toEqual([status(CI)])
+  } finally {
+    setInstall(TEST_INSTALL)
   }
 })

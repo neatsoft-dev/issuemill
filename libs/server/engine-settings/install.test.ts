@@ -83,6 +83,8 @@ Deno.test(`reads the owner, the tooling repositories and the folders`, () => {
     timeZone: `Europe/Berlin`,
     ciPendingRepoLimit: 6,
     woodpeckerUrl: `https://ci.example.com`,
+    issuemillRepo: `spy4x/issuemill`,
+    issuemillRepoSet: false,
   })
 })
 
@@ -133,6 +135,8 @@ Deno.test(`no tooling repositories, the memory checkout in the code root and UTC
     timeZone: `UTC`,
     ciPendingRepoLimit: 6,
     woodpeckerUrl: null,
+    issuemillRepo: `spy4x/issuemill`,
+    issuemillRepoSet: false,
   })
   expect(readTimeZone(env({ ENGINE_TIME_ZONE: `  ` }))).toBe(`UTC`)
 })
@@ -368,4 +372,112 @@ Deno.test(`both names of this repository stay the owner's own references`, () =>
     expect(isOwnRef(`acme/issuemill#5`)).toBe(true)
     expect(isOwnRef(`acme/ringmaster#5`)).toBe(true)
   })
+})
+
+Deno.test(`ENGINE_ISSUEMILL_REPO defaults to spy4x/issuemill and rejects malformed slugs`, () => {
+  expect(readInstall(env(BASE)).issuemillRepo).toBe(`spy4x/issuemill`)
+  expect(
+    readInstall(env({ ...BASE, ENGINE_ISSUEMILL_REPO: `neatsoft-dev/issuemill` })).issuemillRepo,
+  )
+    .toBe(`neatsoft-dev/issuemill`)
+  for (const bad of [`not-a-slug`, `a/b/c`, `-org/repo`]) {
+    expect(() => readInstall(env({ ...BASE, ENGINE_ISSUEMILL_REPO: bad })))
+      .toThrow(`ENGINE_ISSUEMILL_REPO`)
+  }
+})
+
+Deno.test(`issuemill and paused ringmaster coexist without folderProjects collisions`, () => {
+  setInstall(
+    readInstall(env({
+      ENGINE_OWNER: `acme`,
+      ENGINE_CODE_ROOT: `/c`,
+      ENGINE_ISSUEMILL_REPO: `neatsoft-dev/issuemill`,
+      ENGINE_CHECKOUTS: `neatsoft-dev/issuemill=issuemill,spy4x/ringmaster=issuemill-private`,
+    })),
+  )
+  try {
+    expect(checkoutOf(`neatsoft-dev/issuemill`)).toBe(`/c/issuemill`)
+    expect(checkoutOf(`issuemill`)).toBe(`/c/issuemill`)
+    expect(checkoutOf(`spy4x/ringmaster`)).toBe(`/c/issuemill-private`)
+    expect(checkoutOf(`ringmaster`)).toBe(`/c/issuemill-private`)
+    expect(() => checkoutOf(`spy4x/issuemill`)).toThrow(`No checkout for spy4x/issuemill`)
+    expect(codeProject(null, `/c/issuemill`)).toBe(`issuemill`)
+    expect(codeProject(null, `/c/worktrees/issuemill/feat/x`)).toBe(`issuemill`)
+    expect(codeProject(null, `/c/issuemill-private`)).toBe(`ringmaster`)
+    expect(slugProject(`-c-issuemill`, [])).toBe(`issuemill`)
+    expect(slugProject(`-c-issuemill-private`, [])).toBe(`ringmaster`)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+})
+
+Deno.test(`ENGINE_ISSUEMILL_REPO maps the default issuemill folder to issuemill without ENGINE_CHECKOUTS`, () => {
+  setInstall(
+    readInstall(env({
+      ENGINE_OWNER: `acme`,
+      ENGINE_CODE_ROOT: `/c`,
+      ENGINE_ISSUEMILL_REPO: `neatsoft-dev/issuemill`,
+    })),
+  )
+  try {
+    expect(checkoutOf(`neatsoft-dev/issuemill`)).toBe(`/c/issuemill`)
+    expect(codeProject(null, `/c/issuemill`)).toBe(`issuemill`)
+    expect(slugProject(`-c-issuemill`, [])).toBe(`issuemill`)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+})
+
+Deno.test(`checkoutOf matches ENGINE_CHECKOUTS case-insensitively when repos coexist`, () => {
+  setInstall(
+    readInstall(env({
+      ENGINE_OWNER: `acme`,
+      ENGINE_CODE_ROOT: `/c`,
+      ENGINE_ISSUEMILL_REPO: `neatsoft-dev/issuemill`,
+      ENGINE_CHECKOUTS: `neatsoft-dev/issuemill=issuemill,spy4x/ringmaster=issuemill-private`,
+    })),
+  )
+  try {
+    expect(checkoutOf(`Spy4x/RingMaster`)).toBe(`/c/issuemill-private`)
+    expect(checkoutOf(`RingMaster`)).toBe(`/c/issuemill-private`)
+    expect(checkoutOf(`NeatSoft-Dev/IssueMill`)).toBe(`/c/issuemill`)
+    expect(() => checkoutOf(`Spy4x/IssueMill`)).toThrow(`No checkout for Spy4x/IssueMill`)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+})
+
+Deno.test(`checkoutOf keeps legacy issuemill folder when ENGINE_ISSUEMILL_REPO is unset`, () => {
+  setInstall(
+    readInstall(env({
+      ENGINE_OWNER: `acme`,
+      ENGINE_CODE_ROOT: `/c`,
+      ENGINE_CHECKOUTS: `spy4x/ringmaster=private`,
+    })),
+  )
+  try {
+    expect(checkoutOf(`spy4x/ringmaster`)).toBe(`/c/issuemill`)
+    expect(checkoutOf(`spy4x/issuemill`)).toBe(`/c/issuemill`)
+    expect(checkoutOf(`ringmaster`)).toBe(`/c/issuemill`)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+})
+
+Deno.test(`checkoutOf honours ENGINE_CHECKOUTS when ENGINE_ISSUEMILL_REPO is explicitly set to default`, () => {
+  setInstall(
+    readInstall(env({
+      ENGINE_OWNER: `acme`,
+      ENGINE_CODE_ROOT: `/c`,
+      ENGINE_ISSUEMILL_REPO: `spy4x/issuemill`,
+      ENGINE_CHECKOUTS: `spy4x/ringmaster=private`,
+    })),
+  )
+  try {
+    expect(checkoutOf(`spy4x/ringmaster`)).toBe(`/c/private`)
+    expect(checkoutOf(`ringmaster`)).toBe(`/c/private`)
+    expect(checkoutOf(`spy4x/issuemill`)).toBe(`/c/issuemill`)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
 })

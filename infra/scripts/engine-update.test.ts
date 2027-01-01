@@ -3340,6 +3340,50 @@ Deno.test(`#3349 a pending run saved without scopes needs every step`, async () 
   expect(issues).toEqual([`Repair Issuemill's hourly main suite`])
 })
 
+Deno.test(`Stage 2: engine-update targets ENGINE_ISSUEMILL_REPO for lookup and repair issues`, async () => {
+  const { setInstall } = await import(`../../libs/server/engine-settings/install.ts`)
+  const { TEST_INSTALL } = await import(`../../libs/server/engine-settings/testing.ts`)
+  setInstall({ ...TEST_INSTALL, issuemillRepo: `neatsoft-dev/issuemill` })
+  try {
+    const created: string[] = []
+    const lookedUp: string[] = []
+    const { deps, commits } = await scoped({
+      files: appSpa,
+      result: {
+        ...passed,
+        workflows: [browserSkipped, built, shard, secondShard] as typeof passed.workflows,
+      },
+    })
+    const mainRepos: string[] = []
+    deps.github.mainCommits = (repo) => {
+      mainRepos.push(repo)
+      return Promise.resolve(commits)
+    }
+    deps.issues.openIssueByTitle = (repo) => {
+      lookedUp.push(repo)
+      return Promise.resolve(null)
+    }
+    deps.issues.createIssue = (repo) => {
+      created.push(repo)
+      return Promise.resolve(`${repo}#99`)
+    }
+    const origFetch = deps.ci.fetch
+    const ciUrls: string[] = []
+    deps.ci.fetch = (url, init) => {
+      ciUrls.push(String(url))
+      return origFetch(url, init)
+    }
+    await updatePass(deps)
+    expect(mainRepos.every((repo) => repo === `neatsoft-dev/issuemill`)).toBe(true)
+    expect(mainRepos.length).toBeGreaterThan(0)
+    expect(ciUrls.some((url) => url.includes(`repos/lookup/neatsoft-dev/issuemill`))).toBe(true)
+    expect(lookedUp).toEqual([`neatsoft-dev/issuemill`])
+    expect(created).toEqual([`neatsoft-dev/issuemill`])
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+})
+
 const ENV_REPO_URL = `git@github.com:owner/env-repo.git`
 const ENV_FILE_IN_REPO = `envs/issuemill/.env.prod.age`
 const ENV_REPO_DIR = `/h/.local/share/issuemill/env-repo`
