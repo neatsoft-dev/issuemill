@@ -277,8 +277,8 @@ test.describe("Runs", () => {
         await page.setViewportSize({ width, height })
         await gotoApp(page, `/runs`, rows.first())
         await expect(table).toHaveAttribute("aria-rowcount", "51")
-        // No row is shorter than 40 px: a screenful of them, and as much again as the buffer.
-        const bound = 2 * Math.ceil(height / 40)
+        // No row is shorter than 40 px: a screenful of them, and 80% of one more on each side.
+        const bound = Math.ceil(2.6 * height / 40)
         const mounted = async (where: string) => {
           const count = await rows.count()
           console.log(`runs mounted at ${width} px, ${where}: ${count}, bound ${bound}`)

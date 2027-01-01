@@ -13,6 +13,7 @@ import { Router } from "wouter-preact"
 import { memoryLocation } from "wouter-preact/memory-location"
 import { type RunListRow, RunMode } from "@domain/engine"
 import { type User, UserRole } from "@domain/identity"
+import { addSectionRows } from "@ui/shell/table-testing.ts"
 import { engineRunsStore as store } from "../state/engine-runs.ts"
 import { selectionStore } from "../state/selection.ts"
 import { sessionState } from "../state/session.ts"
@@ -63,6 +64,7 @@ beforeEach(() => {
 })
 
 beforeAll(() => {
+  addSectionRows(window)
   Object.assign(globalThis, {
     window,
     document: window.document,

@@ -24,6 +24,7 @@ import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
 import { ARABIC, ENGLISH } from "./shell/i18n-testing.ts"
+import { addSectionRows } from "./shell/table-testing.ts"
 import { RUNS_TEXT, RunsScreen, type RunsScreenProps } from "./runs-screen.tsx"
 import { LOADING_DELAY_MS as SKELETON_DELAY_MS } from "./notes/notes-screen.tsx"
 
@@ -64,6 +65,7 @@ const own = {
 }
 
 beforeAll(() => {
+  addSectionRows(window)
   Object.assign(globalThis, {
     document: window.document,
     location: window.location,
