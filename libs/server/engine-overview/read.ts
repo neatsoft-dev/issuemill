@@ -97,11 +97,14 @@ const runRow = (row: RunRecord): RunRow => ({
   costMicros: row.costMicros === null ? null : Number(row.costMicros),
 })
 
+/** How many rows {@link listRuns} fetches per cursor batch while filtering in code. */
+const RUN_LIST_BATCH = 200
+
 /**
  * Runs of both engines ({@link allRuns}) that `sees` lets through, newest first, at most
  * `filter.limit`. `since` and `until` bound the start, `until` excluded. A new run has no project
- * column, so the project filter runs in code on each row's project, and `sees` on each row, before
- * the rows are cut to the limit.
+ * column, so the project filter runs in code on each row's project, and `sees` on each row, in
+ * bounded cursor batches until `filter.limit` matching rows are collected.
  */
 export async function listRuns(
   sql: postgres.Sql,
@@ -109,17 +112,41 @@ export async function listRuns(
   sees: (run: RunOwner) => boolean,
 ): Promise<RunRow[]> {
   const { project, status = null, since = null, until = null, limit } = filter
-  const rows = await sql<RunRecord[]>`
-    SELECT r.id, r.name, r.mode, r.cwd, r.project, r.issue, r.title, r.status, r.started_at,
-      r.ended_at, r.cost_micros::text AS cost_micros, r.account
-    FROM ${allRuns(sql)}
-    WHERE (${status}::text IS NULL OR r.status = ${status})
-      AND (${since}::timestamptz IS NULL OR r.started_at >= ${since})
-      AND (${until}::timestamptz IS NULL OR r.started_at < ${until})
-    ORDER BY r.started_at DESC, r.id DESC
-  `
-  return rows.filter(sees).map(runRow)
-    .filter((row) => project === undefined || row.project === project).slice(0, limit)
+  if (limit <= 0) return []
+  const batchSize = Math.max(limit, RUN_LIST_BATCH)
+  const kept: RunRow[] = []
+  let after: { cursorAt: string; id: string } | null = null
+  while (kept.length < limit) {
+    const batch: (RunRecord & { cursorAt: string })[] = await sql<
+      (RunRecord & { cursorAt: string })[]
+    >`
+      SELECT r.id, r.name, r.mode, r.cwd, r.project, r.issue, r.title, r.status, r.started_at,
+        r.started_at::text AS cursor_at, r.ended_at, r.cost_micros::text AS cost_micros, r.account
+      FROM ${allRuns(sql)}
+      WHERE (${status}::text IS NULL OR r.status = ${status})
+        AND (${since}::timestamptz IS NULL OR r.started_at >= ${since})
+        AND (${until}::timestamptz IS NULL OR r.started_at < ${until})
+        AND ${
+      after === null
+        ? sql`TRUE`
+        : sql`(r.started_at, r.id) < (${after.cursorAt}::timestamptz, ${after.id}::uuid)`
+    }
+      ORDER BY r.started_at DESC, r.id DESC
+      LIMIT ${batchSize}
+    `
+    for (const row of batch) {
+      if (!sees(row)) continue
+      const mapped = runRow(row)
+      if (project === undefined || mapped.project === project) {
+        kept.push(mapped)
+        if (kept.length === limit) break
+      }
+    }
+    if (batch.length < batchSize) break
+    const last = batch[batch.length - 1]
+    after = { cursorAt: last.cursorAt, id: last.id }
+  }
+  return kept
 }
 
 /**

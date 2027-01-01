@@ -107,18 +107,27 @@ export interface RunFact {
 
 /**
  * Every run that started at or after `since` (all of them without it), newest first, with its
- * project. The project comes from the issue and the folder, so a project's runs are picked here,
+ * project. With `includeRunning`, runs still running are included even when they started before
+ * `since`. The project comes from the issue and the folder, so a project's runs are picked here,
  * not in SQL.
  */
 export async function readRunFacts(
   sql: postgres.Sql,
   since: Date | null = null,
+  includeRunning = false,
 ): Promise<RunFact[]> {
   const rows = await sql<
     Pick<RunRecord, `id` | `issue` | `cwd` | `status` | `startedAt` | `costMicros`>[]
   >`
     SELECT id, issue, cwd, status, started_at AS "startedAt", cost_micros AS "costMicros"
-    FROM engine_runs WHERE ${since === null ? sql`TRUE` : sql`started_at >= ${since}`}
+    FROM engine_runs
+    WHERE ${
+    since === null
+      ? sql`TRUE`
+      : includeRunning
+      ? sql`started_at >= ${since} OR status = 'running'`
+      : sql`started_at >= ${since}`
+  }
     ORDER BY started_at DESC, id DESC`
   return rows.map((row) => ({
     id: row.id,
@@ -132,12 +141,14 @@ export async function readRunFacts(
 
 /**
  * Every run of the new engine that started at or after `since` (all of them without it) as a
- * {@link RunFact}, at its cost or, without one, at its estimate. Apart from {@link readRunFacts},
- * so a caller that wants both engines adds the two.
+ * {@link RunFact}, at its cost or, without one, at its estimate. With `includeRunning`, runs still
+ * running are included even when they started before `since`. Apart from {@link readRunFacts}, so
+ * a caller that wants both engines adds the two.
  */
 export async function readNewRunFacts(
   sql: postgres.Sql,
   since: Date | null = null,
+  includeRunning = false,
 ): Promise<RunFact[]> {
   const rows = await sql<
     {
@@ -151,7 +162,14 @@ export async function readNewRunFacts(
   >`
     SELECT id, issue, cwd, status, started_at AS "startedAt",
       COALESCE(cost_micros, estimate_micros) AS "costMicros"
-    FROM runs WHERE ${since === null ? sql`TRUE` : sql`started_at >= ${since}`}`
+    FROM runs
+    WHERE ${
+    since === null
+      ? sql`TRUE`
+      : includeRunning
+      ? sql`started_at >= ${since} OR status = ${RunStatus.Running}`
+      : sql`started_at >= ${since}`
+  }`
   return rows.map((row) => ({
     id: row.id,
     issue: row.issue,
@@ -162,32 +180,54 @@ export async function readNewRunFacts(
   }))
 }
 
+/** How many runs {@link readRuns} fetches per cursor batch while filtering in code. */
+const RUN_BATCH = 200
+
 /**
  * The last {@link RUNS_SHOWN} runs of both engines ({@link allRuns}), of `project` when given and
  * of the projects `sees` lets through when given, newest first, with their queue title and
- * parent's issue.
+ * parent's issue. When filtering by project or `sees`, reads in bounded cursor batches so it stops
+ * once {@link RUNS_SHOWN} matches are found.
  */
 export async function readRuns(
   sql: postgres.Sql,
   project: string | null = null,
   sees?: (project: string) => boolean,
 ): Promise<EngineRun[]> {
-  // A project is picked from the issue and the folder, in code, so its runs are read whole first.
-  const rows = (await sql<RunRecord[]>`
-    SELECT r.id, r.name, r.mode, r.cwd, r.parent, p.issue AS "parentIssue", r.issue,
-      r.started_at AS "startedAt", r.ended_at AS "endedAt", r.status,
-      r.cost_micros AS "costMicros", r.title
-    FROM ${allRuns(sql)} LEFT JOIN engine_runs p ON p.id = r.parent
-    ORDER BY r.started_at DESC, r.id DESC
-    ${project === null && sees === undefined ? sql`LIMIT ${RUNS_SHOWN}` : sql``}`)
-    .filter((row) => {
+  const limit = project === null && sees === undefined
+    ? RUNS_SHOWN
+    : Math.max(RUNS_SHOWN, RUN_BATCH)
+  const kept: RunRecord[] = []
+  let after: { cursorAt: string; id: string } | null = null
+  while (kept.length < RUNS_SHOWN) {
+    const batch: (RunRecord & { cursorAt: string })[] = await sql<
+      (RunRecord & { cursorAt: string })[]
+    >`
+      SELECT r.id, r.name, r.mode, r.cwd, r.parent, p.issue AS "parentIssue", r.issue,
+        r.started_at AS "startedAt", r.started_at::text AS "cursorAt",
+        r.ended_at AS "endedAt", r.status, r.cost_micros AS "costMicros", r.title
+      FROM ${allRuns(sql)} LEFT JOIN engine_runs p ON p.id = r.parent
+      WHERE ${
+      after === null
+        ? sql`TRUE`
+        : sql`(r.started_at, r.id) < (${after.cursorAt}::timestamptz, ${after.id}::uuid)`
+    }
+      ORDER BY r.started_at DESC, r.id DESC
+      LIMIT ${limit}`
+    for (const row of batch) {
       const of = codeProject(row.issue, row.cwd)
-      return (project === null || of === project) && (sees === undefined || sees(of))
-    })
-    .slice(0, RUNS_SHOWN)
-  if (rows.length === 0) return []
-  const byId = await readRunStats(sql, rows.map((row) => row.id))
-  return rows.map((row) => toEngineRun(row, byId.get(row.id)))
+      if ((project === null || of === project) && (sees === undefined || sees(of))) {
+        kept.push(row)
+        if (kept.length === RUNS_SHOWN) break
+      }
+    }
+    if (batch.length < limit) break
+    const last = batch[batch.length - 1]
+    after = { cursorAt: last.cursorAt, id: last.id }
+  }
+  if (kept.length === 0) return []
+  const byId = await readRunStats(sql, kept.map((row) => row.id))
+  return kept.map((row) => toEngineRun(row, byId.get(row.id)))
 }
 
 /**
