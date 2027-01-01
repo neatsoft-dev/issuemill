@@ -1354,7 +1354,7 @@ export async function releaseTarget(
         gate.pending = { number, event, ref, commit: run.commit, ...scope }
         await save()
       }
-      const finish = async () => {
+      const ensureCovered = async () => {
         const old = gate.pending!
         // A hotfix trusts only the whole suite, never the timer's limited run of its commit.
         const whole = hotfix && old.commit === commit
@@ -1366,16 +1366,32 @@ export async function releaseTarget(
           const cancelled = await woodpecker(ci, token, path, `POST`).catch(() => null)
           if (!cancelled) deps.log(`could not confirm that pipeline ${old.number} was cancelled`)
         }
+      }
+      const finish = async () => {
         await finishSuite(deps, gate, repo.id, token, start + (hotfix ? 180 : 45) * 60_000)
         await save()
         await confirm()
       }
-      if (gate.pending) await finish()
+      if (gate.pending) {
+        await ensureCovered()
+        await finish()
+      }
       if (due()) {
         gate.hour = hour
         await save()
         await launch(hotfix ? undefined : await scopeFor(deps, gate, commit))
-        await finish()
+        await ensureCovered()
+        const state = !hotfix && gate.green && gate.green !== commit &&
+            gate.green !== gate.pending?.commit
+          ? await deps.readState()
+          : null
+        const ready = state !== null && state.deployed !== gate.green &&
+          !(state.tried === gate.green && state.failures >= MAX_FAILURES)
+        if (ready) {
+          deps.log(`deploying ${gate.green!.slice(0, 7)} while suite ${gate.pending!.number} runs`)
+        } else {
+          await finish()
+        }
       }
     } catch (error) {
       // Keep the pending run for the next tick. Never use an older pass of a SHA under retest.

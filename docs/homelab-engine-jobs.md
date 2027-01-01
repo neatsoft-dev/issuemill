@@ -867,8 +867,13 @@ Each pass, `deno task engine:update`:
 1. Pins the tip of `origin/main` in the update clone. A dirty or divergent clone stops deployment.
 2. Resumes a pending Woodpecker pipeline or requests a manual run on changed main. The updater
    saves the hour, pipeline number, SHA and last green SHA in
-   `~/.local/state/issuemill/hourly-suite.json`. Each timer pass polls for up to 45 minutes.
-   A restarted pass resumes that pipeline. A completed red or green tip waits for a new commit.
+   `~/.local/state/issuemill/hourly-suite.json`. When a timer pass already holds a verified commit
+   that is not deployed, has not failed deployment twice and is not the SHA being retested, it
+   starts the next suite, checks that its scopes cover the launched SHA (starting a whole run and
+   cancelling the limited one if needed), saves it as pending and returns the verified commit to
+   deploy without waiting. Otherwise it polls for up to 45 minutes. A restarted pass or the next
+   pass resumes that pending pipeline without starting it twice. A completed red or green tip waits
+   for a new commit.
 
    The timer's request names the steps that the changes since the last green commit need
    (`AFFECTED_BASE` and `AFFECTED_SCOPES`, [the table](development.md#commands)). `check`,
@@ -891,8 +896,9 @@ Each pass, `deno task engine:update`:
    separate `p1-tooling` issue, `Repair flaky tests in Issuemill's hourly suite`, once per
    pipeline. A second failure, incomplete suite, missing step id, unreadable or empty Playwright
    log, or incomplete `N flaky` summary blocks the update.
-4. Selects the newest verified suite even if a newer commit failed, could not start or is still
-   running after the deadline. Rechecks the rollback hold and commit checks before deploying.
+4. Selects the newest verified suite even if a newer commit failed, could not start, just started
+   for the next pass or is still running after the deadline. Rechecks the rollback hold and commit
+   checks before deploying.
    The push must pass unless GitHub reports exactly one `ci/woodpecker/push/ci` with `ERROR`
    and `Pipeline was canceled`. That exception requires every other check to pass and the
    same manual suite to have built the API, SPA, admin and MPA images successfully, or to have
