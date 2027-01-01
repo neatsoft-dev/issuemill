@@ -42,6 +42,12 @@ handling. The train PR opens on `train/<base>-<ts>` with
 the hidden `<!-- issuemill-merge-train -->` marker, the included PR heads, and exact `Closes #n`
 lines for same-repo issues.
 
+Before refreshing a train base (`BEHIND`, overlap, new migrations, or a base-modified merge error),
+the engine skips the refresh and closes the train without recording `RedAct.TrainFailed` if any
+listed source PR has merged, closed, or moved off its manifest head (confirming missing or stale
+snapshots via a fresh read, and forcing fresh reads after a base-modified merge error). A missing
+snapshot or failed read alone never closes the train; it holds until a source can be read.
+
 Before merging a green train PR with `--merge`, merge on green checks for overlapping edits and
 overlapping migrations gained on `main` since the train branched off (refreshing on a hit) and
 re-verifies every listed source PR freshly from GitHub and git (state, owner, labels, active runs,

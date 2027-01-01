@@ -2372,3 +2372,377 @@ Deno.test(`real git mergeTrainer detects convergent edits when diff.interHunkCon
     await r.cleanup()
   }
 })
+
+function seedRefreshTrain(
+  gh: ReturnType<typeof fakeGh>,
+  over: Record<string, unknown> = {},
+  sources: readonly { pr: string; head: string; branch: string }[] = [
+    { pr: `${REPO}#1`, head: H1, branch: `feat/one` },
+    { pr: `${REPO}#2`, head: H2, branch: `feat/two` },
+  ],
+) {
+  const trainPr = `${REPO}#50`
+  const body = trainBody(
+    `main`,
+    BASE_SHA,
+    sources.map((s) => ({ ...s, issues: [] })),
+  )
+  gh.titledPulls.set(REPO, [{
+    number: 50,
+    title: `[Train] Merge ${sources.length} reviewed PRs`,
+    headRefName: `train/ccccccc-1`,
+    headRefOid: TRAIN_HEAD,
+    author: { login: `acme` },
+    isCrossRepository: false,
+    body,
+  }])
+  gh.mergeViews.set(
+    trainPr,
+    prView(TRAIN_HEAD, `train/ccccccc-1`, {
+      title: `[Train] Merge ${sources.length} reviewed PRs`,
+      mergeStateStatus: `BEHIND`,
+      body,
+      comments: [],
+      ...over,
+    }),
+  )
+  return { trainPr, body }
+}
+
+const postedRefreshMarker = (gh: ReturnType<typeof fakeGh>) =>
+  gh.calls.some((c) =>
+    c[1] === `pr` && c[2] === `comment` && c[3] === `50` &&
+    c.some((arg) => arg.includes(TRAIN_REFRESH_MARKER))
+  )
+
+Deno.test(`BEHIND refresh closes without TrainFailed when a source merged, closed, changed head, or hit refresh cap`, async () => {
+  const refreshComment = {
+    author: { login: `acme` },
+    body: `<!-- agent -->\n${TRAIN_REFRESH_MARKER}\nRefreshed.`,
+    createdAt: `2026-12-01T00:10:00Z`,
+  }
+  const cases = [
+    {
+      name: `repair merged separately`,
+      open: [cand(2, H2)],
+      source1: prView(H1, `feat/one`, { state: `MERGED` }),
+      trainOver: {},
+    },
+    {
+      name: `source closed`,
+      open: [cand(2, H2)],
+      source1: prView(H1, `feat/one`, { state: `CLOSED` }),
+      trainOver: {},
+    },
+    {
+      name: `source head changed`,
+      open: [cand(1, H3), cand(2, H2)],
+      source1: prView(H3, `feat/one`),
+      trainOver: {},
+    },
+    {
+      name: `merged at MAX_TRAIN_REFRESHES`,
+      open: [cand(2, H2)],
+      source1: prView(H1, `feat/one`, { state: `MERGED` }),
+      trainOver: { comments: Array.from({ length: MAX_TRAIN_REFRESHES }, () => refreshComment) },
+    },
+  ]
+
+  for (const tc of cases) {
+    const train = fakeTrainGit()
+    const { gh, heads, logs, deps } = harness(train)
+    seedRefreshTrain(gh, tc.trainOver)
+    gh.mergeViews.set(`${REPO}#1`, tc.source1)
+    gh.mergeViews.set(`${REPO}#2`, prView(H2, `feat/two`, { mergeStateStatus: `CLEAN` }))
+
+    await mergeGreen(tc.open, deps())
+
+    expect(train.refreshed, tc.name).toEqual([])
+    expect(postedRefreshMarker(gh), tc.name).toBe(false)
+    expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `close` && c[3] === `50`), tc.name).toBe(
+      true,
+    )
+    expect(await heads.has(`${REPO}#1`, H1, RedAct.TrainFailed), tc.name).toBe(false)
+    expect(await heads.has(`${REPO}#2`, H2, RedAct.TrainFailed), tc.name).toBe(false)
+    expect(logs.some((l) => l.includes(`${REPO}#50 closed:`)), tc.name).toBe(true)
+    if (tc.name === `repair merged separately`) {
+      // Remaining PR #2 returned to the single-PR queue in the same sweep.
+      expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `merge` && c[3] === `2`)).toBe(true)
+    }
+  }
+})
+
+Deno.test(`overlapped and migrationsGained refreshes close without TrainFailed when a source is obsolete`, async () => {
+  for (const kind of [`overlaps`, `migrations`] as const) {
+    const train = fakeTrainGit()
+    const { gh, heads, deps } = harness(train)
+    seedRefreshTrain(gh, { mergeStateStatus: `CLEAN` })
+    gh.mergeViews.set(`${REPO}#1`, prView(H1, `feat/one`, { state: `MERGED` }))
+    gh.mergeViews.set(`${REPO}#2`, prView(H2, `feat/two`))
+    const baseGh = ghCli(gh.exec)
+    const github = {
+      ...baseGh,
+      overlaps: () => Promise.resolve(kind === `overlaps`),
+      migrationsGained: () =>
+        Promise.resolve(kind === `migrations` ? [`migrations/t_2026_12_31_new.sql`] : []),
+    }
+
+    await mergeGreen([cand(2, H2)], deps({ github }))
+
+    expect(train.refreshed, kind).toEqual([])
+    expect(postedRefreshMarker(gh), kind).toBe(false)
+    expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `close` && c[3] === `50`), kind).toBe(
+      true,
+    )
+    expect(await heads.has(`${REPO}#1`, H1, RedAct.TrainFailed), kind).toBe(false)
+    expect(await heads.has(`${REPO}#2`, H2, RedAct.TrainFailed), kind).toBe(false)
+  }
+})
+
+const sourceSnap = (number: number, head: string, over: Record<string, unknown> = {}) => ({
+  state: `OPEN`,
+  number,
+  title: `feat: pr ${number}`,
+  author: { login: `acme` },
+  isDraft: false,
+  headRefOid: head,
+  mergeable: `MERGEABLE`,
+  mergeStateStatus: `CLEAN`,
+  comments: { nodes: [], pageInfo: { hasNextPage: false } },
+  labels: { nodes: [] },
+  commits: {
+    nodes: [{
+      commit: {
+        oid: head,
+        committedDate: `2026-12-01T00:00:00Z`,
+        statusCheckRollup: null,
+      },
+    }],
+  },
+  ...over,
+})
+
+Deno.test(`BEHIND_ERROR after mergePull forces fresh source reads and closes without TrainFailed`, async () => {
+  const train = fakeTrainGit()
+  const { gh, heads, deps } = harness(train)
+  const { trainPr } = seedRefreshTrain(gh, { mergeStateStatus: `CLEAN` })
+  gh.snapshots.set(`${REPO}#1`, sourceSnap(1, H1))
+  gh.snapshots.set(`${REPO}#2`, sourceSnap(2, H2))
+  gh.mergeViews.set(`${REPO}#1`, prView(H1, `feat/one`))
+  gh.mergeViews.set(`${REPO}#2`, prView(H2, `feat/two`))
+  gh.pullFiles.set(trainPr, { files: [{ path: `src/a.ts` }] })
+  gh.pullFiles.set(`${REPO}#1`, { files: [{ path: `src/a.ts` }] })
+  gh.pullFiles.set(`${REPO}#2`, { files: [{ path: `src/b.ts` }] })
+
+  const baseGh = ghCli(gh.exec)
+  const sourceCalls: string[] = []
+  let afterMergeAttempt = false
+  let trainClosed = false
+  const github = {
+    ...baseGh,
+    overlaps: () => Promise.resolve(false),
+    migrationsGained: () => Promise.resolve([]),
+    mergePull: (pr: string, head: string, mode?: `merge` | `squash`) => {
+      if (pr === trainPr) {
+        afterMergeAttempt = true
+        return Promise.reject(
+          new Error(`Head branch is out of date. Review and try the merge again.`),
+        )
+      }
+      return baseGh.mergePull(pr, head, mode)
+    },
+    closePull: (pr: string, body: string) => {
+      if (pr === trainPr) trainClosed = true
+      return baseGh.closePull(pr, body)
+    },
+    mergeView: (pr: string) => {
+      if (afterMergeAttempt && !trainClosed && pr === `${REPO}#1`) {
+        sourceCalls.push(pr)
+        return Promise.resolve(prView(H1, `feat/one`, { state: `MERGED` }) as never)
+      }
+      return baseGh.mergeView(pr)
+    },
+  }
+
+  await mergeGreen([cand(1, H1), cand(2, H2)], deps({ github }))
+
+  expect(sourceCalls).toEqual([`${REPO}#1`])
+  expect(train.refreshed).toEqual([])
+  expect(postedRefreshMarker(gh)).toBe(false)
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `close` && c[3] === `50`)).toBe(true)
+  expect(await heads.has(`${REPO}#1`, H1, RedAct.TrainFailed)).toBe(false)
+  expect(await heads.has(`${REPO}#2`, H2, RedAct.TrainFailed)).toBe(false)
+})
+
+Deno.test(`healthy BEHIND train refreshes with zero source mergeView calls`, async () => {
+  const train = fakeTrainGit()
+  const { gh, deps } = harness(train)
+  seedRefreshTrain(gh, { mergeStateStatus: `BEHIND` })
+  gh.snapshots.set(`${REPO}#1`, sourceSnap(1, H1))
+  gh.snapshots.set(`${REPO}#2`, sourceSnap(2, H2))
+  gh.mergeViews.set(`${REPO}#1`, prView(H1, `feat/one`))
+  gh.mergeViews.set(`${REPO}#2`, prView(H2, `feat/two`))
+  const baseGh = ghCli(gh.exec)
+  const sourceMergeViews: string[] = []
+  const github = {
+    ...baseGh,
+    mergeView: (pr: string) => {
+      if (pr === `${REPO}#1` || pr === `${REPO}#2`) sourceMergeViews.push(pr)
+      return baseGh.mergeView(pr)
+    },
+  }
+
+  await mergeGreen([cand(1, H1), cand(2, H2)], deps({ github }))
+
+  expect(train.refreshed).toHaveLength(1)
+  expect(postedRefreshMarker(gh)).toBe(true)
+  expect(sourceMergeViews).toEqual([])
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `close`)).toBe(false)
+})
+
+Deno.test(`missing snapshot confirms source via mergeView and failed read holds without closing`, async () => {
+  // Missing snapshot + readable OPEN source at head -> refreshes normally
+  {
+    const train = fakeTrainGit()
+    const { gh, deps } = harness(train)
+    seedRefreshTrain(gh, { mergeStateStatus: `BEHIND` })
+    gh.mergeViews.set(`${REPO}#1`, prView(H1, `feat/one`))
+    gh.mergeViews.set(`${REPO}#2`, prView(H2, `feat/two`))
+    const baseGh = ghCli(gh.exec)
+    const sourceMergeViews: string[] = []
+    const github = {
+      ...baseGh,
+      mergeSnapshots: () => Promise.resolve(new Map()),
+      mergeView: (pr: string) => {
+        if (pr === `${REPO}#1` || pr === `${REPO}#2`) sourceMergeViews.push(pr)
+        return baseGh.mergeView(pr)
+      },
+    }
+
+    await mergeGreen([cand(1, H1), cand(2, H2)], deps({ github }))
+
+    expect(sourceMergeViews).toEqual([`${REPO}#1`, `${REPO}#2`])
+    expect(train.refreshed).toHaveLength(1)
+    expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `close`)).toBe(false)
+  }
+
+  // Failed read with no confirmed obsolete -> holds without closing, marker, or push
+  {
+    const train = fakeTrainGit()
+    const { gh, heads, logs, deps } = harness(train)
+    seedRefreshTrain(gh, { mergeStateStatus: `BEHIND` })
+    gh.mergeViews.set(`${REPO}#2`, prView(H2, `feat/two`))
+    const baseGh = ghCli(gh.exec)
+    const github = {
+      ...baseGh,
+      mergeSnapshots: () => Promise.resolve(new Map()),
+      mergeView: (pr: string) => {
+        if (pr === `${REPO}#1`) return Promise.reject(new Error(`boom`))
+        return baseGh.mergeView(pr)
+      },
+    }
+
+    await mergeGreen([cand(2, H2)], deps({ github }))
+
+    expect(train.refreshed).toEqual([])
+    expect(postedRefreshMarker(gh)).toBe(false)
+    expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `close`)).toBe(false)
+    expect(await heads.has(`${REPO}#1`, H1, RedAct.TrainFailed)).toBe(false)
+    expect(logs.some((l) => l.includes(`held: source ${REPO}#1 state could not be read`))).toBe(
+      true,
+    )
+  }
+
+  // Failed read on source 1 + confirmed obsolete on source 2 -> closes cleanly without TrainFailed
+  {
+    const train = fakeTrainGit()
+    const { gh, heads, deps } = harness(train)
+    seedRefreshTrain(gh, { mergeStateStatus: `BEHIND` })
+    gh.mergeViews.set(`${REPO}#2`, prView(H2, `feat/two`, { state: `MERGED` }))
+    const baseGh = ghCli(gh.exec)
+    const github = {
+      ...baseGh,
+      mergeSnapshots: () => Promise.resolve(new Map()),
+      mergeView: (pr: string) => {
+        if (pr === `${REPO}#1`) return Promise.reject(new Error(`boom`))
+        return baseGh.mergeView(pr)
+      },
+    }
+
+    await mergeGreen([cand(1, H1), cand(2, H2)], deps({ github }))
+
+    expect(train.refreshed).toEqual([])
+    expect(postedRefreshMarker(gh)).toBe(false)
+    expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `close` && c[3] === `50`)).toBe(true)
+    expect(await heads.has(`${REPO}#1`, H1, RedAct.TrainFailed)).toBe(false)
+    expect(await heads.has(`${REPO}#2`, H2, RedAct.TrainFailed)).toBe(false)
+  }
+})
+
+Deno.test(`source changing after a healthy refresh closes via final checks on the next green sweep`, async () => {
+  const train = fakeTrainGit()
+  const { gh, heads, deps } = harness(train)
+  const { trainPr } = seedRefreshTrain(gh, { mergeStateStatus: `BEHIND` })
+  gh.mergeViews.set(`${REPO}#1`, prView(H1, `feat/one`))
+  gh.mergeViews.set(`${REPO}#2`, prView(H2, `feat/two`))
+
+  await mergeGreen([cand(1, H1), cand(2, H2)], deps())
+  expect(train.refreshed).toHaveLength(1)
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `close`)).toBe(false)
+
+  // Now source 1 merges during CI; next green sweep closes train in final verification.
+  seedRefreshTrain(gh, { mergeStateStatus: `CLEAN`, headRefOid: `8`.repeat(40) })
+  gh.mergeViews.set(`${REPO}#1`, prView(H1, `feat/one`, { state: `MERGED` }))
+  const baseGh = ghCli(gh.exec)
+  const github = {
+    ...baseGh,
+    overlaps: () => Promise.resolve(false),
+    migrationsGained: () => Promise.resolve([]),
+  }
+
+  await mergeGreen([cand(2, H2)], deps({ github }))
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `close` && c[3] === `50`)).toBe(true)
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `merge` && c[3] === `50`)).toBe(false)
+  expect(await heads.has(`${REPO}#1`, H1, RedAct.TrainFailed)).toBe(false)
+  expect(await heads.has(`${REPO}#2`, H2, RedAct.TrainFailed)).toBe(false)
+  expect(trainPr).toBe(`${REPO}#50`)
+})
+
+Deno.test(`draft, owner-labeled, and manualOnly trains preserve holds even with an obsolete source`, async () => {
+  const cases = [
+    { name: `draft`, trainOver: { isDraft: true }, manualOnly: false },
+    {
+      name: `owner-labeled`,
+      trainOver: { labels: [{ name: `manual` }] },
+      manualOnly: false,
+    },
+    {
+      name: `manualOnly on green overlaps`,
+      trainOver: { mergeStateStatus: `CLEAN` },
+      manualOnly: true,
+    },
+  ]
+
+  for (const tc of cases) {
+    const train = fakeTrainGit()
+    const { gh, deps } = harness(train)
+    seedRefreshTrain(gh, tc.trainOver)
+    gh.mergeViews.set(`${REPO}#1`, prView(H1, `feat/one`, { state: `MERGED` }))
+    gh.mergeViews.set(`${REPO}#2`, prView(H2, `feat/two`))
+    const baseGh = ghCli(gh.exec)
+    const github = {
+      ...baseGh,
+      overlaps: () => Promise.resolve(true),
+      migrationsGained: () => Promise.resolve([]),
+    }
+
+    await mergeGreen(
+      [cand(2, H2)],
+      deps({ github, manualOnly: () => Promise.resolve(tc.manualOnly) }),
+    )
+
+    expect(train.refreshed, tc.name).toEqual([])
+    expect(postedRefreshMarker(gh), tc.name).toBe(false)
+    expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `close`), tc.name).toBe(false)
+  }
+})

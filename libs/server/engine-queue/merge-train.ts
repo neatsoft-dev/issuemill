@@ -1007,7 +1007,7 @@ export async function settleActiveTrain(
   }
   if (mergeErr !== null) {
     if (BEHIND_ERROR.test(mergeErr)) {
-      return await refreshTrain(repo, trainPr, view, manifest, riding, open, deps, helpers)
+      return await refreshTrain(repo, trainPr, view, manifest, riding, open, deps, helpers, true)
     }
     const { count } = await helpers.tallyMergeFailed(trainPr, view.headRefOid)
     if (count >= MAX_TRAIN_MERGE_FAILURES) {
@@ -1084,7 +1084,32 @@ async function refreshTrain(
   open: readonly MergeCandidate[],
   deps: MergeDeps,
   helpers: TrainHelpers,
+  forceFresh = false,
 ): Promise<TrainSettle> {
+  const byPr = new Map(open.map((cand) => [cand.pr, cand]))
+  let unread: string | null = null
+  for (const { pr, head } of manifest) {
+    const cand = byPr.get(pr)
+    const cached = helpers.sourceState(pr)
+    const needsConfirm = forceFresh || !cand || cand.head !== head || !cached ||
+      cached.state !== `OPEN` || cached.headRefOid !== head
+    if (!needsConfirm) continue
+    const sourceView = await deps.github.mergeView(pr).catch(() => null)
+    if (!sourceView) {
+      unread ??= pr
+      continue
+    }
+    if (sourceView.state !== `OPEN` || sourceView.headRefOid !== head) {
+      const why = `source ${pr} merged, closed, or changed from ${head.slice(0, 7)}`
+      deps.log(oneLine(`${SOURCE}: ${trainPr} closed: ${why}`))
+      await closeTrain(deps, repo, trainPr, view.headRefName, why)
+      return closedResult()
+    }
+  }
+  if (unread !== null) {
+    deps.log(oneLine(`${SOURCE}: ${trainPr} held: source ${unread} state could not be read`))
+    return { active: true, closed: false, riding }
+  }
   const refreshes = countRefreshes(view)
   if (refreshes >= MAX_TRAIN_REFRESHES) {
     const why = `exceeded ${MAX_TRAIN_REFRESHES} base refreshes; returning PRs to single-PR queue`
