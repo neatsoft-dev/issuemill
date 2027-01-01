@@ -38,7 +38,8 @@ default branch held the first such PR in candidate order. The reason names the o
 action from [the pull record](queue-pulls.md). `MergeFailed` covers a failed or refused merge,
 `NoTurn` a PR seen without a decision, and `Other` an unclassified decision. A merge excludes
 only its own repository. The column stays `NULL` without a recorded wait, including before the
-sweep finishes. A standalone merge step has no pass to update.
+sweep finishes. Each merge pass adds its repositories' reasons to the tick's, the newest winning. A
+standalone merge step has no pass to update.
 
 `ci_pending` is the CI backlog the pass read (Woodpecker's pending workflows), a record that
 decides nothing, and

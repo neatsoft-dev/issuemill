@@ -16,7 +16,8 @@ import type { CheckoutPorts } from "./close-out.ts"
 import { runTick } from "./cli.ts"
 import { DiagnosticError, failureCategory } from "./failure.ts"
 import { mainWatch, type MainWatchPorts } from "./main-watch.ts"
-import { findGatePassed, sweptProjects } from "./gate-sweep.ts"
+import { findGatePassed, oweSweeps, sweptProjects } from "./gate-sweep.ts"
+import { withMergeLocks } from "./merge-lock.ts"
 import { withoutLiveOldQueue } from "./carry-over.ts"
 import { liveMains } from "./red-main.ts"
 import { hostMilestoneDeps, milestonePushes } from "./milestone-pushes.ts"
@@ -43,7 +44,7 @@ import {
 } from "./mirror.ts"
 import type { ReleaseBumps } from "./release-bump.ts"
 import { recordPulls, storeMergeWaits, storePullSteps } from "./pull-steps.ts"
-import { projectOf } from "./refs.ts"
+import { projectOf, repoOf } from "./refs.ts"
 import {
   ownInputs,
   readOwnCeiling,
@@ -610,13 +611,11 @@ export function startRoom(sql: postgres.Sql, starter: StarterDeps) {
         const now = starter.now()
         const live = await liveProjects(tx)
         if (!live.has(project)) return false
-        const { inputs, pools } = await readStartInputs(tx, now, [project], live)
+        const { inputs, pools, groups } = await readStartInputs(tx, now, [project], live)
         if (inputs.paused || projectHold(inputs, project)) return false
         // After placement, a free reserve cannot stand in for the account already signed in.
-        const primary = inputs.accounts.get(project)
-        if (!primary) return false
-        const pool = pools.get(primary)
-        if (selected !== null && pool && !pool.available.some((a) => a.account === selected)) {
+        const pool = pools.get(groups.get(project)!)
+        if (selected !== null && !pool?.available.some((a) => a.account === selected)) {
           return false
         }
         const items = await readItems(tx, now)
@@ -753,12 +752,15 @@ export async function startingPass(
     tick.decisions.some((d) => d.kind === DecisionKind.Start && !d.finishing && !failed.has(d))
   const { sweptAt } = tick
   if (sweptAt) {
-    // Its search's merges never ran, so the next pass searches again. A newer search's time stays.
-    after.dropped = async () => {
-      await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${sweptAt}`
-    }
+    // Its search's merges never ran, so the next pass searches those repositories again.
+    after.dropped = () => oweSweeps(deps.sql, coveredRepos(tick), sweptAt)
   }
   return after
+}
+
+/** The repositories a pass's merges stand for: those searched, else those with a candidate. */
+function coveredRepos({ searched, toMerge }: Awaited<ReturnType<typeof runTick>>): string[] {
+  return searched?.repos ?? [...new Set(toMerge.map(({ pr }) => repoOf(pr)))]
 }
 
 /** Whether `signal` aborted, logging the phase a pass then skips. */
@@ -832,10 +834,12 @@ async function afterPass(
       room: slots,
       swept: !!tick.sweptAt,
       tickId: tick.tickId,
+      // A partial search that did not read everything, with nothing to merge, clears nothing.
+      only: tick.searched && (toMerge.length || tick.searched.clean)
+        ? tick.searched.repos
+        : tick.searched && [],
     })
-    if (deploying && tick.sweptAt) {
-      await deps.sql`DELETE FROM gate_sweep WHERE swept_at = ${tick.sweptAt}`
-    }
+    if (deploying && tick.sweptAt) await oweSweeps(deps.sql, coveredRepos(tick), tick.sweptAt)
   } catch (error) {
     log(`dispatcher: merge step failed: ${failureCategory(error)}`)
   }
@@ -871,15 +875,16 @@ type MergeParts = Pick<
 >
 
 /**
- * Merge on green over `toMerge`. Answers whether the start guard refused for a deploy.
+ * Merge on green over `toMerge`. Answers whether the start guard refused for a deploy. Exported
+ * for the test that runs two at once.
  */
-async function mergePass(
+export async function mergePass(
   toMerge: readonly MergeCandidate[],
   { deps, starter, starts, log, ci, mergeMain, mergeTrain, checkouts, signal }: MergeParts,
   { room, swept, only, tickId }: {
     room: LeadRoom
     swept: boolean
-    only?: string
+    only?: readonly string[]
     tickId?: string
   },
 ): Promise<boolean> {
@@ -891,6 +896,8 @@ async function mergePass(
     log(`dispatcher: diagnoses not read: ${error instanceof Error ? error.message : error}`)
     return null
   })
+  // What the pass changes of it is what it saves.
+  const read = new Map(diagnosed ?? [])
   const recorded = recordPulls(toMerge, {
     manualOnly: (project) => manualOnly(deps.sql, project),
     github: deps.github,
@@ -924,29 +931,13 @@ async function mergePass(
   })
   const { ports } = recorded
   if (deps.mergeLocks && swept) {
-    const lock = await deps.mergeLocks.reserve()
-    try {
-      await mergeGreen(toMerge, {
-        ...ports,
-        deferred: deps.deferred,
-        async locked(repo, work) {
-          // Keep the same lock key as dispatchers still finishing a pass during the update.
-          const key = `queue-batch:${repo}`
-          const [row] = await lock`SELECT pg_try_advisory_lock(hashtextextended(${key},0)) AS won`
-          if (!row.won) return
-          try {
-            await work()
-          } finally {
-            await lock`SELECT pg_advisory_unlock(hashtextextended(${key},0))`
-          }
-        },
-      })
-    } finally {
-      lock.release()
-    }
+    await withMergeLocks(
+      deps.mergeLocks,
+      (locked) => mergeGreen(toMerge, { ...ports, deferred: deps.deferred, locked }),
+    )
   } else await mergeGreen(toMerge, ports)
   if (diagnosed) {
-    await saveDiagnoses(deps.sql, diagnosed).catch((error) =>
+    await saveDiagnoses(deps.sql, read, diagnosed).catch((error) =>
       log(`dispatcher: diagnoses not saved: ${error instanceof Error ? error.message : error}`)
     )
   }
@@ -976,9 +967,10 @@ export async function mergeStep(repo: string, at: StepDeps): Promise<void> {
   const sweep = await findGatePassed(
     stoppingGitHub(github, signal),
     await sweptProjects(deps.sql),
-    repo,
+    [repo],
   )
   for (const line of sweep.lines) log(`dispatcher: ${line}`)
+  let paused = false
   const toMerge = await deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => {
     const now = deps.now()
     const live = await liveProjects(tx)
@@ -986,6 +978,7 @@ export async function mergeStep(repo: string, at: StepDeps): Promise<void> {
     const inputs = live.size > 0
       ? withoutLiveOldQueue(await ownInputs(tx, mirrored, now, live), live)
       : mirrored
+    paused = inputs.paused !== null
     return mergeCandidates(
       sweep.found,
       inputs,
@@ -996,11 +989,13 @@ export async function mergeStep(repo: string, at: StepDeps): Promise<void> {
       await checkRules(tx),
     )
   })
-  if (toMerge.length && !signal.aborted) {
+  // With no candidate the pass only clears what it remembers of the repository, so only after a
+  // search that read everything, and never while a pause hides its PRs.
+  if ((toMerge.length || (!sweep.lines.length && !paused)) && !signal.aborted) {
     await mergePass(toMerge, { ...at, deps: { ...deps, github }, starts: at.starter }, {
       room: NO_ROOM,
       swept: true,
-      only: repo,
+      only: [repo],
     })
   }
   if ((failed || sweep.lines.length) && !refused && !signal.aborted) {

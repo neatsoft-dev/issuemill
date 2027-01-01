@@ -223,13 +223,13 @@ add shows only on the next real pass.
 
 ### Accounts
 
-Each live project's account is held on its own, and the other accounts' projects go on. No
-sign-in on the host holds any account's projects (`its account is held: No sign-in for account
-…`). So does the owner's pause of the account
-([engine-pause.md](engine-pause.md#pause-one-account)),
-and a limit refusal whose hold has not ended ([below](#a-refusal-at-the-usage-limit)). When several
-apply, the item records the first in that order. None of these holds a project while another
-account of its group can take a run ([group pools](engine-providers.md#group-pools)).
+A live project waits only while no account of its group can take a run ([group
+pools](engine-providers.md#group-pools)); other groups' projects go on. An account cannot take one
+without a sign-in on the host, while the owner pauses it
+([engine-pause.md](engine-pause.md#pause-one-account)), or while a limit refusal's hold has not
+ended ([below](#a-refusal-at-the-usage-limit)). When several apply to one account, the first in
+that order counts. The item records every account's reason
+(`its account is held: No sign-in for account …; …`), or `Group <name> has no account`.
 Usage percentages hold nothing, whatever they read or however old the reading is: each group's
 daily limit decides what runs, and a refusal holds the account its provider refused.
 

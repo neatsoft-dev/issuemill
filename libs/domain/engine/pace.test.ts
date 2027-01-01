@@ -67,3 +67,64 @@ Deno.test(`the Limits week is none while the reset is unknown or more than a wee
   expect(accountWeek(38, ahead(168.5), NOW)).toBe(null)
   expect(accountWeek(38, ahead(168), NOW)).not.toBe(null)
 })
+
+Deno.test(`a confirmed refill shortens the weekly window used for pace`, () => {
+  // Refill 10 hours ago, reset in 10 hours: 20-hour window, 50% expected used.
+  const refillAt = ahead(-10)
+  const resetsAt = ahead(10)
+  expect(weeklyPace(30, resetsAt, NOW, { refillAt })).toBeCloseTo(70 / 10)
+  expect(weeklyPace(50, resetsAt, NOW, { refillAt })).toBe(0)
+  expect(weeklyPace(60, resetsAt, NOW, { refillAt })).toBe(0)
+})
+
+Deno.test(`a future or invalid refill creates no urgency`, () => {
+  expect(weeklyPace(10, ahead(10), NOW, { refillAt: ahead(1) })).toBe(0)
+  expect(weeklyPace(10, ahead(10), NOW, { refillAt: new Date(NaN) })).toBe(0)
+})
+
+Deno.test(`an active double promotion increases remaining urgency by charge hours`, () => {
+  // 100-hour window from refill: 50h elapsed at 1x (50 charge-hours), 50h left at 2x (25 charge-hours).
+  // Total = 75 charge-hours, expected = 50/75 = 66.67%. 50% used leaves 50% over 25 charge-hours.
+  const refillAt = ahead(-50)
+  const resetsAt = ahead(50)
+  const promotions = [{ start: NOW, end: resetsAt, multiplier: 2 }]
+  expect(weeklyPace(50, resetsAt, NOW, { refillAt, promotions })).toBeCloseTo(50 / 25)
+})
+
+Deno.test(`an expired double promotion in the window prevents false urgency`, () => {
+  // 100-hour window from refill: 50h elapsed at 2x (25 charge-hours), 50h left at 1x (50 charge-hours).
+  // Total = 75 charge-hours, expected = 25/75 = 33.33%. 40% used is ahead of pace.
+  const refillAt = ahead(-50)
+  const resetsAt = ahead(50)
+  const promotions = [{ start: refillAt, end: NOW, multiplier: 2 }]
+  expect(weeklyPace(40, resetsAt, NOW, { refillAt, promotions })).toBe(0)
+  expect(weeklyPace(40, resetsAt, NOW, { refillAt })).toBeGreaterThan(0)
+})
+
+Deno.test(`duplicate promotions count once and conflicting multipliers create no urgency`, () => {
+  const refillAt = ahead(-50)
+  const resetsAt = ahead(50)
+  const promo = { start: NOW, end: resetsAt, multiplier: 2 }
+  expect(weeklyPace(50, resetsAt, NOW, { refillAt, promotions: [promo, { ...promo }] }))
+    .toBeCloseTo(50 / 25)
+  expect(
+    weeklyPace(50, resetsAt, NOW, {
+      refillAt,
+      promotions: [promo, { start: NOW, end: resetsAt, multiplier: 3 }],
+    }),
+  ).toBe(0)
+})
+
+Deno.test(`invalid or non-boosting promotions are ignored`, () => {
+  const refillAt = ahead(-50)
+  const resetsAt = ahead(50)
+  const promotions = [
+    { start: new Date(NaN), end: resetsAt, multiplier: 2 },
+    { start: NOW, end: new Date(NaN), multiplier: 2 },
+    { start: resetsAt, end: NOW, multiplier: 2 },
+    { start: NOW, end: resetsAt, multiplier: 1 },
+    { start: NOW, end: resetsAt, multiplier: NaN },
+  ]
+  expect(weeklyPace(40, resetsAt, NOW, { refillAt, promotions }))
+    .toBeCloseTo(weeklyPace(40, resetsAt, NOW, { refillAt }))
+})

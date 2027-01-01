@@ -71,11 +71,6 @@ function count(selector: string): number {
   return document.querySelectorAll(selector).length
 }
 
-/** The key hint a button draws for its hotkey, or `null` without one. */
-function hintOf(button: Element): string | null {
-  return button.querySelector("[data-hotkey-hint]")?.textContent ?? null
-}
-
 /** Clicks `element` and returns whether its default action was cancelled. */
 async function clickOn(element: Element): Promise<boolean> {
   const event = new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 })
@@ -196,7 +191,8 @@ describe("BenchmarkScreen", () => {
   it("shows r on Run and Run again and c on Copy results, announced, while the single keys are on", async () => {
     const keys = (selector: string) => {
       const button = find(selector)
-      return [button.getAttribute("aria-keyshortcuts"), hintOf(button)]
+      const hint = find(`${selector} + [role=tooltip] [data-hotkey-hint]`)
+      return [button.getAttribute("aria-keyshortcuts"), hint.textContent]
     }
     await mount(screen({ singleKeys: true }))
     expect(keys("[data-e2e=benchmark-run]")).toEqual(["R", "R"])

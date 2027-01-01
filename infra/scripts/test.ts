@@ -582,7 +582,7 @@ export const GROUPS: TestGroup[] = [
   },
   {
     flags: [
-      `--allow-read=.woodpecker,e2e,docs/browser-tests.md,docs/woodpecker-ci-setup.md,Dockerfile.base,apps/api/dockerfile,apps/admin/dockerfile.prod,apps/spa/dockerfile.prod,apps/mpa/dockerfile.prod,deno.jsonc`,
+      `--allow-read=.woodpecker,e2e,docs/browser-tests.md,docs/woodpecker-ci-setup.md,Dockerfile.base,apps/api/dockerfile,apps/admin/dockerfile.prod,apps/spa/dockerfile.prod,apps/mpa/dockerfile.prod,deno.jsonc,playwright.config.ts,infra/scripts/e2e-local.sh`,
     ],
     paths: [`tests/ci-browser-tests.test.ts`],
   },

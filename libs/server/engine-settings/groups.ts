@@ -1,9 +1,9 @@
 /**
  * Groups own accounts and projects (docs/engine-projects.md, "Groups"): `account_groups`
- * says which group each account belongs to, and `project_accounts` each project's account and
- * group, whose pair the database ties to `account_groups`. This module is the one place that
- * reads a project's, an account's or a run's group and the groups a person may see, so per-group
- * limits and statistics reuse it.
+ * says which group each account belongs to, and `project_accounts` each project's group and the
+ * account it may store, whose pair the database ties to `account_groups`. This module is the one
+ * place that reads a project's, an account's or a run's group and the groups a person may see, so
+ * per-group limits and statistics reuse it.
  *
  * @module
  */
@@ -12,7 +12,6 @@ import { type } from "arktype"
 import {
   ACCOUNT_GROUP_SET_EVENT,
   type AccountGroupChange,
-  accountOutsideGroup,
   CEILING_SET_EVENT,
   deletedGroupStop,
   GROUP_LIMIT_SET_EVENT,
@@ -44,9 +43,9 @@ import { CEILING_ENTITY, readCeiling } from "./ceiling.ts"
 
 export { type GroupScope, inScope }
 
-/** A project's account and group, as `project_accounts` holds them. */
+/** A project's account (`null` for none stored) and group, as `project_accounts` holds them. */
 export interface ProjectGroup {
-  account: string
+  account: string | null
   group: GroupRef
 }
 
@@ -57,7 +56,7 @@ export const ACCOUNT_ENTITY = `claude_account`
 export const GROUP_ENTITY = `engine_group`
 
 /** The first key of the lock every group write takes, so moves of accounts and projects queue. */
-const GROUP_LOCK = 4_900_375
+export const GROUP_LOCK = 4_900_375
 
 /** The daily limit, in whole dollars, of the first group on a fresh installation. */
 export const FIRST_GROUP_LIMIT_USD = 10
@@ -179,13 +178,13 @@ export async function readAccountGroups(
 }
 
 /**
- * Every project with an account in a live group, project to its account and group. A project of
- * a deleted group is not here: it shows no group, and {@link readGroupHolds} holds it.
+ * Every project of a live group, project to its account and group. A project of a deleted group is
+ * not here: it shows no group, and {@link readGroupHolds} holds it.
  */
 export async function readProjectGroups(
   sql: postgres.Sql | postgres.TransactionSql,
 ): Promise<Map<string, ProjectGroup>> {
-  const rows = await sql<{ project: string; account: string; id: string; name: string }[]>`
+  const rows = await sql<{ project: string; account: string | null; id: string; name: string }[]>`
     SELECT p.project, p.account, g.id, g.name
       FROM project_accounts p JOIN groups g ON g.id = p.group_id
      WHERE g.deleted_at IS NULL`
@@ -269,67 +268,60 @@ export async function readGroupChoices(
 }
 
 /**
- * What the supervisor checks before a run of `project` starts: the project's account and group
- * and the group that account belongs to now (`null` for none), and the name of the project's
- * group when that group is deleted (`deletedGroup`, else `null`), or `null` when the project has
- * no account at all. The two groups differ only if the database's tie between them was lost.
+ * What the supervisor checks before a run of `project` starts: the project's group, its name, and
+ * that name again as `deletedGroup` when the group is deleted (else `null`), or `null` when the
+ * project belongs to no group.
  */
 export async function readProjectBinding(
   sql: postgres.Sql | postgres.TransactionSql,
   project: string,
 ): Promise<ProjectBinding | null> {
   const [row] = await sql<ProjectBinding[]>`
-    SELECT p.account, p.group_id AS "group", a.group_id AS "accountGroup",
+    SELECT p.group_id AS "group", g.name,
       CASE WHEN g.deleted_at IS NOT NULL THEN g.name END AS "deletedGroup"
-      FROM project_accounts p LEFT JOIN account_groups a ON a.account = p.account
-      LEFT JOIN groups g ON g.id = p.group_id
+      FROM project_accounts p JOIN groups g ON g.id = p.group_id
      WHERE p.project = ${project}`
   return row ?? null
 }
 
-/** A project's account and group as {@link readProjectBinding} reads them. */
+/** A project's group as {@link readProjectBinding} reads it. */
 interface ProjectBinding {
-  account: string
   group: string
-  accountGroup: string | null
+  name: string
   deletedGroup: string | null
 }
 
-/** The account a run of a project signs in as, or why nothing of that project may start. */
-export type RunAccount = { account: string; problem: null; pool?: GroupPool } | {
-  account: string | null
-  problem: string
-}
+/**
+ * Where a run takes its account from: its project's group's pool, or outside a project the named
+ * account; else why nothing of it may start.
+ */
+export type RunAccount =
+  | { problem: null; account: null; pool: GroupPool }
+  | { problem: null; account: string; pool?: undefined }
+  | { problem: string; account: null; pool?: undefined }
 
 /**
- * The account a run of `project` signs in as: the project's own, when that account belongs to the
- * project's group. A project with no account is refused ({@link noAccount}), and so is one whose
- * account is in another group ({@link accountOutsideGroup}), never run on another account instead.
- * A project whose group is deleted is refused too ({@link groupDeleted}) until it moves.
- * Outside a project only an explicit account is eligible. A `launch` in a project also gets its
- * group's pool at `launch.now` ({@link readGroupPools}).
+ * The pool a run of `project` is placed on: its group's at `launch.now` ({@link readGroupPools}),
+ * whatever account the project stores. A project of no group is refused ({@link noAccount}), and
+ * so is one whose group is deleted ({@link groupDeleted}) until it moves. Outside a project only
+ * the explicit `launch.account` is eligible.
  */
 export async function readRunAccount(
   sql: postgres.Sql | postgres.TransactionSql,
   project: string,
-  launch?: { now: Date; account?: string },
+  launch: { now: Date; account?: string },
 ): Promise<RunAccount> {
   if (project === WORKSPACE || project === OTHER) {
-    return launch?.account
+    return launch.account
       ? { account: launch.account, problem: null }
       : { account: null, problem: `a run outside a project needs --account <name>` }
   }
   const binding = await readProjectBinding(sql, project)
   if (binding === null) return { account: null, problem: noAccount(project) }
-  if (binding.deletedGroup !== null) {
-    return { account: binding.account, problem: groupDeleted(binding.deletedGroup) }
-  }
-  if (binding.accountGroup !== binding.group) {
-    return { account: binding.account, problem: accountOutsideGroup(binding.account) }
-  }
-  const account = binding.account
-  const pool = launch && (await readGroupPools(sql, launch.now)).get(account)
-  return { account, problem: null, pool }
+  // Only a deleted group has no pool.
+  const pool = (await readGroupPools(sql, launch.now)).get(binding.group)
+  if (!pool) return { account: null, problem: groupDeleted(binding.name) }
+  return { account: null, problem: null, pool }
 }
 
 /** The account weights of one live group within the caller's scope. */
@@ -470,7 +462,7 @@ export async function setProjectGroup(
     // A deleted group counts as none: an administrator may move its projects to a live group.
     const owner = current?.live ? current.group : null
     if (!inScope(scope, owner)) return { outcome: `not_found` }
-    if (!inScope(scope, group) || !(await liveGroup(db, group))) {
+    if (!inScope(scope, group) || !(await lockProjectGroup(db, group))) {
       return { outcome: `group_not_found` }
     }
     const change = {
@@ -510,6 +502,12 @@ export async function setProjectGroup(
     await announceEngineChange(db, 1)
     return { outcome: `set`, change }
   }) as SetProjectGroupOutcome
+}
+
+/** Hold a live project's destination against soft deletion until the add or move commits. */
+export async function lockProjectGroup(db: postgres.Sql, group: string): Promise<boolean> {
+  const [row] = await db`SELECT 1 FROM groups WHERE id = ${group} AND deleted_at IS NULL FOR SHARE`
+  return row !== undefined
 }
 
 /** Whether `group` is a group that is not deleted. */
@@ -675,6 +673,26 @@ export async function readAccountGroupHold(
        WHERE a.account = ${account} AND g.deleted_at IS NOT NULL`
     return deleted ? deletedGroupStop(deleted.name) : null
   }
+  return await limitStopOf(sql, group, now)
+}
+
+/**
+ * {@link readAccountGroupHold} by the group of `project`, for a job that has no account yet, such
+ * as the retro; `null` for a project of no group.
+ */
+export async function readProjectGroupHold(
+  sql: postgres.Sql,
+  project: string,
+  now: Date,
+): Promise<string | null> {
+  const binding = await readProjectBinding(sql, project)
+  if (binding === null) return null
+  if (binding.deletedGroup !== null) return deletedGroupStop(binding.deletedGroup)
+  return await limitStopOf(sql, { id: binding.group, name: binding.name }, now)
+}
+
+/** Why live `group` starts nothing at `now` for its daily limit, or `null`. */
+async function limitStopOf(sql: postgres.Sql, group: GroupRef, now: Date): Promise<string | null> {
   const limit = (await readLimitsByGroup(sql)).get(group.id) ?? 0
   return groupLimitStop(group.name, (await readGroupSpendToday(sql, now)).get(group.id) ?? 0, limit)
 }

@@ -736,15 +736,27 @@ export async function readDiagnoses(sql: postgres.Sql): Promise<Map<string, Diag
   return new Map(rows.map(({ pr, key, at }) => [pr, { key, at: at.getTime() }]))
 }
 
-/** Replaces what {@link readDiagnoses} answers with `diagnosed`, all of it or nothing. */
+/**
+ * Stores what a pass changed from `read` ({@link readDiagnoses}) to `diagnosed`, all of it or
+ * nothing. A PR the pass left alone is not written, so it keeps what another pass stored meanwhile.
+ */
 export async function saveDiagnoses(
   sql: postgres.Sql,
+  read: ReadonlyMap<string, Diagnosis>,
   diagnosed: ReadonlyMap<string, Diagnosis>,
 ): Promise<void> {
-  const rows = [...diagnosed].map(([pr, { key, at }]) => ({ pr, key, at: new Date(at) }))
+  const removed = [...read.keys()].filter((pr) => !diagnosed.has(pr))
+  const rows = [...diagnosed].filter(([pr, { key, at }]) => {
+    const before = read.get(pr)
+    return before?.key !== key || before.at !== at
+  }).map(([pr, { key, at }]) => ({ pr, key, at: new Date(at) }))
+  if (!removed.length && !rows.length) return
   await sql.begin(async (tx) => {
-    await tx`DELETE FROM red_diagnoses`
-    if (rows.length) await tx`INSERT INTO red_diagnoses ${tx(rows)}`
+    if (removed.length) await tx`DELETE FROM red_diagnoses WHERE pr IN ${tx(removed)}`
+    if (rows.length) {
+      await tx`INSERT INTO red_diagnoses ${tx(rows)}
+        ON CONFLICT (pr) DO UPDATE SET key = excluded.key, at = excluded.at`
+    }
   })
 }
 

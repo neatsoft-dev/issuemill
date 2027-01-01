@@ -122,7 +122,7 @@ export interface ChatDeps {
   /**
    * The account and agent the run of `turn` is placed on now: the one of the chat's newest Claude
    * run while it may start runs, else the group's next (`runTarget`). When none can take it, the
-   * project's own; `null` when its project has no account.
+   * group's first by name; `null` when the group has no account.
    */
   target(turn: ChatTurn): Promise<OfferedAccount | null>
   /**

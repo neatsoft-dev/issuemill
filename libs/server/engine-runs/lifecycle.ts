@@ -46,11 +46,11 @@ import {
   OLD_REPO,
   OTHER,
   pauseHold,
+  placeRun,
   Provider,
   PROVIDER_NAMES,
   REPO,
   RunMode,
-  runPlacement,
   signInHold,
   WORKSPACE,
 } from "@domain/engine"
@@ -58,11 +58,7 @@ import { readProjectChecks } from "@server/engine-settings/checks.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
 import { readAccountProvider } from "@server/engine-settings/account.ts"
 import { readAccountPauses, readGroupAccountPauses } from "@server/engine-settings/account-pause.ts"
-import {
-  readAccountGroupHold,
-  readAccountGroups,
-  readRunAccount,
-} from "@server/engine-settings/groups.ts"
+import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
 import type { GroupPool } from "@server/engine-settings/project-pool.ts"
 import {
   ClosingStep,
@@ -293,7 +289,7 @@ function pathWith(dir: string, path = ``): string {
 
 /** Where {@link start} places a run, or why it places none. */
 export type RunTarget =
-  | { problem: null; target: OfferedAccount; pool?: GroupPool }
+  | { problem: null; target: OfferedAccount; pool?: GroupPool; reason?: string }
   /** `target`: the account the run was meant for, or `null` when its project has none. */
   | { problem: string; unavailable: boolean; target: OfferedAccount | null }
 
@@ -301,7 +297,8 @@ export type RunTarget =
  * The account and agent a run of `input` starts on at `now`. In a project it is the next account
  * of the group's pool by weight (`readGroupPools`); a named account, and a resumed run's own, is
  * the only candidate, and one outside the project's group is refused. When none can be placed,
- * `target` is the named account, else the project's own, and `problem` its pause or hold.
+ * `target` is the named account, else the group's first by name, else `null`, and `problem` the
+ * named account's pause, hold or missing sign-in, else the group's reason.
  */
 export async function runTarget(
   sql: postgres.Sql | postgres.TransactionSql,
@@ -318,31 +315,38 @@ export async function runTarget(
   }
   const project = runProject(input.issue ?? null, input.cwd)
   const signIn = await readRunAccount(sql, project, { now, account: input.account })
-  if (signIn.problem !== null) {
-    const { account, problem } = signIn
-    const target = account === null
-      ? null
-      : { account, provider: await readAccountProvider(sql, account) }
-    return { problem, unavailable: false, target }
-  }
   const { pool } = signIn
   const named = prior?.account ?? input.account
-  const account = named ?? signIn.account
-  const target = { account, provider: await readAccountProvider(sql, account) }
-  if (account !== signIn.account) {
-    const groups = await readAccountGroups(sql)
-    if (groups.get(account)?.id !== groups.get(signIn.account)?.id) {
-      return { problem: accountOutsideGroup(account), unavailable: false, target }
+  const account = named ?? signIn.account ?? pool?.members.keys().next().value
+  const target = account ? { account, provider: await readAccountProvider(sql, account) } : null
+  if (signIn.problem !== null) return { problem: signIn.problem, unavailable: false, target }
+  if (pool && named && !pool.members.has(named)) {
+    return { problem: accountOutsideGroup(named), unavailable: false, target }
+  }
+  const stop = pool && (named ? pool.members.get(named) : pool.reason)
+  // Only a group with no account has no target, and its reason says so.
+  if (stop || !target) return { problem: stop!, unavailable: true, target }
+  const candidates = pool && named
+    ? { available: pool.available.filter((entry) => entry.account === named) }
+    : pool
+  const placement = placeRun(input.mode, target.account, target.provider, candidates)
+  if (placement) {
+    const reason = input.resume
+      ? `resumed session`
+      : input.account
+      ? `named account`
+      : placement.reason
+    return {
+      problem: null,
+      target: { account: placement.account, provider: placement.provider },
+      pool,
+      reason,
     }
   }
-  const candidates = named && (pool || named !== signIn.account)
-    ? { available: pool?.available.filter((entry) => entry.account === named) ?? [] }
-    : pool
-  const placement = runPlacement(input.mode, account, target.provider, candidates)
-  if (placement) return { problem: null, target: placement, pool }
-  const problem = await pauseReason(sql, account, now) ?? await holdReason(sql, account, now) ??
-    noneEligible(input.mode)
-  return { problem, unavailable: true, target }
+  // Outside a project there is no pool to say why, so the account's own pause or hold does.
+  const own = pool ? null : await pauseReason(sql, target.account, now) ??
+    await holdReason(sql, target.account, now)
+  return { problem: own ?? noneEligible(input.mode), unavailable: true, target }
 }
 
 /** Why no account of a group may take a run in `mode` when none is paused or held. */
@@ -397,7 +401,7 @@ async function stillPlaced(
 /**
  * Records a run, writes its brief and launches its unit. A unit that cannot start ends the run as
  * failed with an error event. A second lead on an issue a lead runs on is refused, and so is a run
- * whose project has no account, whose account is in another group than the project, or whose
+ * whose project belongs to no group, whose named account is outside that group, or whose
  * selected account has no sign-in on the host, or is signed in there under
  * two agents, since the run could not tell which to start: each leaves no row, no files and no
  * unit, and other projects' runs go on. {@link runTarget} chooses the account and its agent. When
@@ -490,7 +494,11 @@ export async function start(deps: EngineDeps, input: StartInput, tries = 3): Pro
     } catch (error) {
       return { success: false, error: `the run's files: ${(error as Error).message}` }
     }
-    const note = input.startNote ?? input.brief.slice(0, 300)
+    const note = input.startNote ??
+      (placed.reason ? `account ${account}: ${placed.reason}\n${input.brief}` : input.brief).slice(
+        0,
+        300,
+      )
     // Recovery can retire a registration if this launcher lost its session during file setup.
     const ready = await deps.sql.begin(async (tx) => {
       const [row] = await tx`SELECT status FROM runs WHERE id = ${run.id} FOR UPDATE`

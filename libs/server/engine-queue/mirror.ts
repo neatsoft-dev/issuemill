@@ -183,20 +183,15 @@ export interface Inputs {
    */
   stops: Map<string, string>
   /**
-   * The account of each project that has one set (`project_accounts`); any other belongs to
-   * no group and is in `stops`. The new engine's own setting, so the mirror gives none.
+   * The group of each registered project's repository, `owner/repo` → group id: what keeps
+   * another group's tooling issues out of a plan (`projectPlans`). Repositories of no group count
+   * as one. The new engine's own setting, so the mirror gives none.
    */
-  accounts: Map<string, string>
+  repoGroups: Map<string, string>
   /**
-   * The account of each registered project's repository, `owner/repo` → account: what
-   * keeps another account's tooling issues out of a plan (`projectPlans`). A repository of no
-   * project is `personal`. The new engine's own setting, so the mirror gives none.
-   */
-  repoAccounts: Map<string, string>
-  /**
-   * Why each held account starts nothing (docs/queue-dispatch.md, "Accounts"): no sign-in on
-   * the host, or a refusal at its usage limit not yet reset. Only a pass with a live project reads
-   * them; an account with no entry is free.
+   * Why nothing of each project whose group has no account that may start runs starts, by project
+   * (docs/queue-dispatch.md, "Accounts"): no account, no sign-in on the host, a pause, or a hold
+   * not yet ended. Only a pass with a live project reads them; a project with no entry is free.
    */
   accountHolds: Map<string, string>
   /**
@@ -493,8 +488,7 @@ export async function readInputs(
     blockedOrDone: held.filter((row) => row.status !== `waiting`).map((row) => row.issue),
     held: new Map(held.map((row) => [row.issue, { ...row, waitsOn: stringList(row.waitsOn) }])),
     stops: new Map(),
-    accounts: new Map(),
-    repoAccounts: new Map(),
+    repoGroups: new Map(),
     accountHolds: new Map(),
     groupHolds: new Map(),
     endedRuns,

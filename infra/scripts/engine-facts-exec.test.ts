@@ -253,3 +253,86 @@ Deno.test(`a clean fact command gets no variable outside the allowlist`, async (
     Deno.env.delete(`DB_PASS`)
   }
 })
+
+Deno.test(`SIGTERM to engine-facts stops cleanly, logs saved proofs on stderr, and exits 143`, async () => {
+  const dir = await Deno.makeTempDir({ dir: `/tmp` })
+  const head = `a`.repeat(40)
+  const factsFile = `${dir}/facts.txt`
+  const pidFile = `${dir}/pid`
+  const bin = `${dir}/bin`
+  try {
+    await Deno.mkdir(bin)
+    await Deno.writeTextFile(
+      `${bin}/gh`,
+      `#!/bin/sh
+if [ "$1" = "api" ] && [ "$2" = "repos/{owner}/{repo}" ]; then
+  echo "acme/ringmaster"
+elif [ "$1" = "api" ] && [ "$2" = "repos/acme/ringmaster/pulls/7" ]; then
+  printf '%s\\n' '{"user":{"login":"acme"},"head":{"sha":"${head}"},"body":"<!-- agent -->\\n\\nIntro.\\n"}'
+else
+  exit 1
+fi`,
+      { mode: 0o755 },
+    )
+    await Deno.writeTextFile(
+      `${bin}/git`,
+      `#!/bin/sh
+case "$*" in
+  *"ls-files"*) exit 1 ;;
+  *"rev-parse HEAD"*) echo "${head}" ;;
+  *"status"*) exit 0 ;;
+  *) exit 1 ;;
+esac`,
+      { mode: 0o755 },
+    )
+    await Deno.writeTextFile(`${bin}/gitleaks`, `#!/bin/sh\nexit 0\n`, { mode: 0o755 })
+    await Deno.writeTextFile(pidFile, ``)
+    await Deno.writeTextFile(
+      `${dir}/wait.sh`,
+      `echo $$ > '${pidFile}'\nexec sleep ${SLEEP_S}\n`,
+    )
+    await Deno.writeTextFile(
+      factsFile,
+      `fast: echo original\nslow: bash '${dir}/wait.sh'\n`,
+    )
+    const script = new URL(`./engine-facts.ts`, import.meta.url).pathname
+    const child = new Deno.Command(Deno.execPath(), {
+      args: [`run`, `--no-prompt`, `-E`, `-R`, `-W`, `--allow-run`, script, `7`, factsFile],
+      cwd: dir,
+      env: {
+        HOME: dir,
+        INIT_CWD: dir,
+        PATH: `${bin}:${Deno.env.get(`PATH`)!}`,
+        ENGINE_OWNER: `acme`,
+        ENGINE_CODE_ROOT: dir,
+      },
+      stdout: `piped`,
+      stderr: `piped`,
+    }).spawn()
+    const output = child.output()
+    try {
+      await readyPid(pidFile, output)
+      child.kill(`SIGTERM`)
+      const result = await output
+      const stdout = new TextDecoder().decode(result.stdout).trim()
+      const stderr = new TextDecoder().decode(result.stderr)
+      expect(result.code).toBe(143)
+      expect(stdout).toBe(`facts not written: stopped; saved proofs: fast`)
+      expect(stderr).toContain(`fact fast: start`)
+      expect(stderr).toContain(`fact fast: exit 0`)
+      expect(stderr).toContain(`fact slow: start`)
+      expect(stderr).toContain(`fact slow: stopped`)
+      expect(stderr).toContain(`stopped; saved proofs: fast`)
+      expect(await retryStore(dir, 7).take()).toContain(`original`)
+    } finally {
+      try {
+        child.kill(`SIGKILL`)
+      } catch {
+        // Already exited.
+      }
+      await output.catch(() => {})
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+})

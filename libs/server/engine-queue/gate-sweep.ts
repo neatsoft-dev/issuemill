@@ -205,13 +205,13 @@ async function registeredNames(
  * over. A PR of a repository GitHub renamed is found under the name its `registered` project has
  * ({@link registeredNames}), so the red main, rules and queue items stored under that name match
  * it. A failed read of one PR is logged and the rest go on; a failed
- * search is a line. With `only`, a registered repository, only its PRs are read, and no `open`
+ * search is a line. With `only`, registered repositories, only their PRs are read, and no `open`
  * list is answered, since it would not name every open PR. Never throws.
  */
 export async function findGatePassed(
   github: GitHub,
   registered: readonly string[] = [],
-  only?: string,
+  only?: readonly string[],
 ): Promise<SweepFound> {
   const out: SweepFound = { found: [], lines: [] }
   let hits
@@ -229,7 +229,7 @@ export async function findGatePassed(
   const names = await registeredNames(github, listed, registered, out.lines)
   if (only !== undefined) {
     own = own.filter(({ repository: { nameWithOwner } }) =>
-      (names.get(nameWithOwner) ?? nameWithOwner) === only
+      only.includes(names.get(nameWithOwner) ?? nameWithOwner)
     )
   } else if (hits.length < OPEN_PULLS_MAX && !out.lines.length) out.open = []
   // A failed gate read can hide a combined PR. Check it only if its repository has candidates.
@@ -340,6 +340,9 @@ export async function sweptProjects(
  * in one statement that only one of two overlapping ticks can win, so the other reads nothing.
  * Only the winner gets `reserved`, so a tick that stops, throws or finds the merges paused can give
  * its own sweep back.
+ * Between sweeps, the repositories owed a search of their own ({@link oweSweeps}) are claimed, one
+ * of two overlapping ticks getting them, and only they are searched: `searched` names them, and the
+ * last sweep's time stays. A full sweep owes nothing any more.
  * The registered projects (`queue_projects`, shadow ones too) name renamed repositories' PRs, the
  * ones off shadow mode first: a repository two projects were renamed to is the live project's, so
  * its PRs are merged and not only judged.
@@ -348,24 +351,48 @@ export async function sweptProjects(
 export async function sweepGates(
   deps: { sql: postgres.Sql; github: GitHub },
   now: Date,
-): Promise<SweepFound & { reserved?: boolean }> {
+): Promise<SweepFound & { reserved?: boolean; searched?: string[] }> {
   let reserved = false
+  let searched: string[] | undefined
   let registered: string[]
   try {
     if (await readPassPause(deps.sql) !== null) return { found: [], lines: [] }
     const since = new Date(now.getTime() - SWEEP_EVERY_MS)
     const won = await deps.sql`INSERT INTO gate_sweep (swept_at) VALUES (${now})
-      ON CONFLICT (id) DO UPDATE SET swept_at = excluded.swept_at
+      ON CONFLICT (id) DO UPDATE SET swept_at = excluded.swept_at, owed = excluded.owed
       WHERE gate_sweep.swept_at <= ${since}
       RETURNING swept_at`
-    if (won.length === 0) return { found: [], lines: [] }
+    if (won.length === 0) {
+      // The row lock makes a second claim read the emptied list.
+      const [claim] = await deps.sql<{ owed: string[] }[]>`
+        WITH was AS (SELECT owed FROM gate_sweep WHERE cardinality(owed) > 0 FOR UPDATE)
+        UPDATE gate_sweep SET owed = '{}' FROM was RETURNING was.owed`
+      if (!claim) return { found: [], lines: [] }
+      searched = claim.owed
+    }
     reserved = true
     registered = await sweptProjects(deps.sql)
   } catch (error) {
     const lines = [`${GATE_SOURCE} failed: ${message(error)}`]
-    return { reserved, failed: true, found: [], lines }
+    return { reserved, searched, failed: true, found: [], lines }
   }
-  return { reserved, ...await findGatePassed(deps.github, registered) }
+  return { reserved, searched, ...await findGatePassed(deps.github, registered, searched) }
+}
+
+/**
+ * Makes the gate search of `repos` due again, for a pass that searched at `asOf` and merged
+ * nothing of them. A full sweep that started since covers them, and with no sweep stored a full
+ * one is due anyway.
+ */
+export async function oweSweeps(
+  sql: postgres.Sql,
+  repos: readonly string[],
+  asOf: Date,
+): Promise<void> {
+  if (!repos.length) return
+  await sql`UPDATE gate_sweep
+    SET owed = ARRAY(SELECT DISTINCT unnest(owed || ${repos as string[]}::text[]))
+    WHERE swept_at <= ${asOf}`
 }
 
 /**

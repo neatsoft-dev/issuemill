@@ -63,6 +63,7 @@ export {
   readHeldGroups,
   readLimitsSum,
   readProjectBinding,
+  readProjectGroupHold,
   readProjectGroups,
   readRunAccount,
   readRunScope,

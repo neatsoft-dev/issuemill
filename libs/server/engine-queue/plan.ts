@@ -5,7 +5,6 @@
  *
  * @module
  */
-import { accountOf } from "@domain/engine"
 import { install } from "@server/engine-settings/install.ts"
 import type { Canon } from "./aliases.ts"
 import type { Issue, Milestone } from "./github.ts"
@@ -179,11 +178,12 @@ export function ordered<T extends Candidate>(
 /**
  * Each focus repository's plan, in the order listed: its {@link buildPlan}, ordered by its planning
  * run's stored order (`orders`, repository → refs), and no issue twice across repositories. Each
- * tooling group goes with the first focus repository on the same account (`accounts`,
- * repository → account; repositories with none, as in the mirror's shadow plan, count as one),
- * so a planning run, which signs in as its project's account, reads and orders only issues of its
- * own account; a group whose account has no focus repository is planned nowhere. A lead run signs in as its issue's own repository's
- * account whatever plan holds the issue (`lifecycle.ts`).
+ * tooling group goes with the first focus repository of the same project group (`groups`,
+ * repository → group; repositories with none, as in the mirror's shadow plan, count as one),
+ * so a planning run, which signs in on an account of its project's group, reads and orders only
+ * issues of that group; a tooling repository whose group has no focus repository is planned
+ * nowhere. A lead run signs in on an account of its issue's own repository's group whatever plan
+ * holds the issue (`lifecycle.ts`).
  */
 export function projectPlans(
   focus: readonly FocusState[],
@@ -191,11 +191,11 @@ export function projectPlans(
   settled: ReadonlySet<string>,
   orders: ReadonlyMap<string, readonly string[]> = new Map(),
   ours: ReadonlySet<string> = new Set(),
-  accounts: ReadonlyMap<string, string> = new Map(),
+  groups: ReadonlyMap<string, string> = new Map(),
 ): { repo: string; plan: Candidate[] }[] {
   const seen = new Set<string>()
-  const account = (repo: string) => accountOf(accounts, repo)
-  const carrier = (repo: string) => focus.find((state) => account(state.repo) === account(repo))
+  const carrier = (repo: string) =>
+    focus.find((state) => groups.get(state.repo) === groups.get(repo))
   return focus.map((state) => {
     const fixes = tooling.filter((group) => carrier(group.repo) === state)
     const own = buildPlan(state, fixes, settled, ours)

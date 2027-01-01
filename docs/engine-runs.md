@@ -245,23 +245,21 @@ engine project's binding. Outside a project, manual and scheduled calls must pas
 <name>`. Inside a project the flag picks one account of the project's group, and one of another
 group is refused.
 
-`start` refuses a run of a project with no account
-(`Project <name> belongs to no group and has no account`), and one whose
-account is not in the project's group (`Account <name> does not belong to the project's group`),
-which only a lost database tie allows ([Groups](engine-projects.md#groups)). It refuses a run on an
-account the owner paused ([Pause one account](engine-pause.md#pause-one-account)). It also refuses a
-run
-whose account has no sign-in: it answers `No sign-in for account <name>: <cause>` and leaves no row,
-file or unit. The sign-in is one non-empty file of at most 4 KiB in `~/.config/claude-<name>/`:
-`token`, the subscription's setup token, or `api-key`, an Anthropic API key (it starts with
-`sk-ant-api`). The cause names which mistake it is, never the file's value: neither file holds one,
-both do (`so remove one`), `api-key` holds no API key, or `token` holds a key
-(`so move it to api-key`).
-The supervisor checks the sign-in again before launch. For a subscription it runs
-`claude-as <name>`, which reads its own token. Only an explicit API key runs `claude` directly
-with `ANTHROPIC_API_KEY` in the child's environment. Neither secret appears in the command line,
-prompt, event, log, row or API answer. A file removed in between fails the run with that error
-event. A failed sign-in never triggers a switch to another account.
+`start` refuses a run of a project in no group
+(`Project <name> belongs to no group`), and one on a named or resumed account that
+is not in the project's group (`Account <name> does not belong to the project's group`)
+([Groups](engine-projects.md#groups)). It refuses a run on an account the owner paused ([Pause one
+account](engine-pause.md#pause-one-account)). It also refuses a run whose account has no sign-in: it
+answers `No sign-in for account <name>: <cause>` and leaves no row, file or unit. The sign-in is one
+non-empty file of at most 4 KiB in `~/.config/claude-<name>/`: `token`, the subscription's setup
+token, or `api-key`, an Anthropic API key (it starts with `sk-ant-api`). The cause names which
+mistake it is, never the file's value: neither file holds one, both do (`so remove one`), `api-key`
+holds no API key, or `token` holds a key (`so move it to api-key`). The supervisor checks the
+sign-in again before launch. For a subscription it runs `claude-as <name>`, which reads its own
+token. Only an explicit API key runs `claude` directly with `ANTHROPIC_API_KEY` in the child's
+environment. Neither secret appears in the command line, prompt, event, log, row or API answer. A
+file removed in between fails the run with that error event. A failed sign-in never triggers a
+switch to another account.
 
 To run an account on an API key, write the key into `~/.config/claude-<name>/api-key` with mode
 600 and remove `token`. Its runs are billed to the key; spend still comes from each run's reported
@@ -593,10 +591,13 @@ files. The full unit suite reads the docs, so it and guards always run again on 
 
 The command runs each needed fact in the worktree (`--worktree`, else the folder it was called
 from), one
-at a time. Most commands get three minutes. `deno task guards` gets ten minutes and
-`deno task test:integration` gets 50 minutes. `deno task guards` and heavy tasks such as
-`deno task check`, which get 50 minutes, can wait up to 30 minutes for a slot before their time
-starts. A timeout stops the whole process group, including a pipeline inside `bash -c`. For slow
+at a time. Most commands get three minutes. `deno task guards`, `deno task test:integration` and
+heavy tasks such as `deno task check` get 50 minutes. `deno task guards` and heavy tasks can wait
+up to 30 minutes for a slot before their time starts. Progress lines (`fact <name>: start`,
+`waiting for slot`, `<status>`, `reused` and `stopped`) go to stderr; stdout stays the single
+final outcome line. Each passing proof is saved incrementally so a `SIGTERM` or `SIGINT` stops
+the in-flight fact, keeps earlier passed proofs on disk and exits 143 listing them. A timeout stops
+the whole process group, including a pipeline inside `bash -c`. For slow
 tasks the runner also stops nested
 process groups in the same Linux session. These tasks reserve exit codes 124–127 and
 129–192 for timeouts, launch failures and possible signals. Slot commands also reserve
@@ -611,14 +612,15 @@ A fact command inherits only `HOME`, `PATH`, `LANG`, `LC_ALL`, `USER`, `TMPDIR`,
 engine's own
 environment (its `.env` secrets). The command writes its name, command, status and output between
 `<!-- facts -->` and
-`<!-- /facts -->` in the PR body with `gh pr edit --body-file`. The status is `exit <n>`, `timed
+`<!-- /facts -->` in the PR body with `gh api --method PATCH`. The status is `exit <n>`, `timed
 out after <n> s`, `timed out waiting for a slot`, `timed out (exit <n>)`, `killed by <signal>`
 or `did not start: <why>`. The output is stripped of terminal
 colours and keeps the ends of stdout and stderr within 40 lines and 3,000 characters in total.
 Each stream can use space the other leaves free. The ends of up to four preceding non-blank lines
 help mask secrets split across the cut. Discarded lines stay out even when masking combines lines.
 If a stream's last line exceeds its share of the 3,000 characters, the block shows the end of the
-masked line or `<REDACTED>` if the line and its context exceed the masking limit of 4,000 characters.
+masked line or `<REDACTED>` if the line and its context exceed the masking limit of 4,000
+characters.
 A marker counts only on a line of
 its own, so a sentence that names it is left alone. The first run appends the block; later runs
 replace only what lies between the markers, so the rest of the body stays byte for byte. It prints
@@ -641,9 +643,10 @@ prove nothing adds one line per problem):
 - **The secret scan flags a fact**, named in the reason. Every command and output is masked with
   `scrubCommand` from `@spy4x/platform` first, then each fact passes `gitleaks`, as a push does.
 - **A fact proves nothing.** A command without `!` exited non-zero, or exited 0 and printed nothing
-  (whitespace and terminal colours are nothing). The one exception is a `tsc --noEmit` or
-  `tsc -b --noEmit` that counts as a direct check (see below): it prints nothing on success, so a
-  silent exit 0 is proof. A
+  (whitespace and terminal colours are nothing). The exceptions are a `tsc --noEmit`,
+  `tsc -b --noEmit` or `deno check` that counts as a direct check (see below): they may print
+  nothing on success, so a silent exit 0 is proof (a silent passing `deno check` records
+  `exit 0, no output`). A
   command with `!` exited 0 and printed something. Either kind timed out, was killed or did not
   start: it never finished, so `!` does not accept it. Every fact is checked first; the reason then
   names each bad one with its status, never its output. The secret scan's refusal comes before this
@@ -696,6 +699,27 @@ heading passes.
 ## Checks
 
 - `deno task test libs/server/engine-queue/facts.test.ts`: 48 passed (fact: facts-tests) (at 1a2b3c4)
+```
+
+For a Python project, suppose you saved only the earlier pytest summary (`1 failed, 7 passed`)
+in `$AGENT_RUN_NOTES/pytest-summary.txt`. Give it a separate name in the facts file so the
+engine can rerun pytest on the PR head.
+
+```text
+before: bash -c 'cat "$AGENT_RUN_NOTES/pytest-summary.txt"'
+unit: pytest
+```
+
+If all eight tests now pass on head `1a2b3c4`, write the PR body like this.
+
+```markdown
+## What changed
+
+- The earlier pytest run had one failure and seven passes (fact: before)
+
+## Checks
+
+- `pytest` passed all eight tests (fact: unit) (at 1a2b3c4)
 ```
 
 A command that fails or prints nothing backs no claim unless its line starts with `! ` (a silent
@@ -964,12 +988,12 @@ the spend still counts every run.
 
 The run answers in its `summary`, with status `done`. Its end, as every run's end, announces a
 change (`closeRun`), so an open page shows the answer without a reload. A start that fails (no
-sign-in token, a project without an account) records a failed `chat` run with the reason as its
+sign-in token, a project in no group) records a failed `chat` run with the reason as its
 error event and links it, so the owner sees why and can retry (`engine.chat.retry`), and the turn
 is not tried every pass. When every Claude Code account of the group is held or paused, the read
 run is refused the same way, so a chat never reaches a provider on such an account. The engine's own
 pause does not stop a chat run, since the owner asked and its own $2 cap bounds it. The daily limit
-of its account's group does: the turn is recorded as failed with that reason, and the owner can
+of its project's group does: the turn is recorded as failed with that reason, and the owner can
 retry it. It counts in the spend as every run does. Settling a chat run does nothing: it holds no
 queue item (`settleRun`), and the failure hold counts only lead runs.
 

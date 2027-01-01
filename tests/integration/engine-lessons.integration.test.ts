@@ -46,13 +46,19 @@ const TEMPLATE = `# Retro\n\nRead {{database}}; logs in {{state}}.\n`
 
 const { withSchema, withFreshSchema } = migratedSchema({
   max: 4,
-  seed: (sql) => onAccount(sql, `ringmaster`, DEFAULT_ACCOUNT),
+  seed: async (sql) => {
+    await onAccount(sql, `ringmaster`, DEFAULT_ACCOUNT)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
+  },
 })
 
 /** The host's pool: a retro that needs more connections than its lock leaves would hang. */
 const { withSchema: withHostPool } = migratedSchema({
   max: HOST_LOCK_POOL_MAX,
-  seed: (sql) => onAccount(sql, `ringmaster`, DEFAULT_ACCOUNT),
+  seed: async (sql) => {
+    await onAccount(sql, `ringmaster`, DEFAULT_ACCOUNT)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
+  },
 })
 
 /** `engine:lesson` with `args` at `now`, inside run `runId` when given. */

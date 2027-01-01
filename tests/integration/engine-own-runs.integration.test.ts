@@ -236,6 +236,7 @@ async function queued(sql: postgres.Sql, ref: string) {
 Deno.test(`a start the index refuses gives its item back and the next decision goes on`, async () => {
   await withSchema(async (sql) => {
     await onAccount(sql, `shop`, `personal`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
     await queued(sql, ISSUE)
     await queued(sql, OTHER_ISSUE)
     const first = await newRun(sql, { issue: ISSUE })

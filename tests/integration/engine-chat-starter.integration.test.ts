@@ -545,7 +545,7 @@ async function answeredOn(sql: postgres.Sql, account: string, summary: string): 
   return id
 }
 
-Deno.test(`a follow-up resumes on the same account and starts fresh with the history once the project moves to another`, async () => {
+Deno.test(`a follow-up resumes on the same account and starts fresh with the history once the project moves to another group`, async () => {
   await withSchema(async (sql) => {
     await onAccount(sql, CHAT_PROJECT, `one`)
     const chatId = await chat(sql, null)
@@ -556,6 +556,7 @@ Deno.test(`a follow-up resumes on the same account and starts fresh with the his
     await chatPass(deps)
     expect(started[0].resume).toBe(first)
     expect(started[0].brief).toMatch(/^FOLLOW /)
+    await accountInGroup(sql, `two`, await otherGroup(sql))
     await onAccount(sql, CHAT_PROJECT, `two`)
     await turn(sql, chatId, 3, `Third?`)
     await chatPass(deps)

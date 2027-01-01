@@ -26,7 +26,7 @@ import { getRun, RunStatus, start } from "@server/engine-runs/+lib.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { failureHold, limitHold, signInHold } from "@domain/engine"
-import { accountInGroup, onAccount, otherGroup } from "./engine-groups.ts"
+import { accountInGroup, engineGroup, inGroup, onAccount, otherGroup } from "./engine-groups.ts"
 
 /**
  * The holds and counts a pass with a live project reads from the new engine's own runs, never from
@@ -362,6 +362,7 @@ Deno.test(`a live item that continues a handoff is a finishing start; a first ru
 Deno.test(`the starter marks a finishing start's run, and leaves a first run unmarked`, async () => {
   await withSchema(async (sql) => {
     await onAccount(sql, `shop`, `personal`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
     for (const n of [1, 2]) {
       await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status,
           planned_at, updated_at)
@@ -412,15 +413,16 @@ Deno.test(`the starter marks a finishing start's run, and leaves a first run unm
   })
 })
 
-Deno.test(`each registered repository carries its project's account, personal when none is set`, async () => {
+Deno.test(`each registered repository carries its project's group`, async () => {
   await withSchema(async (sql) => {
     await live(sql)
     await sql`INSERT INTO projects_added (name, repo, added_at, position)
       VALUES ('ringmaster', 'acme/ringmaster', ${NOW}, 1)`
-    await onAccount(sql, `ringmaster`, `neatsoft`)
-    expect([...(await liveInputs(sql)).repoAccounts]).toEqual([
-      [SHOP, `personal`],
-      [`acme/ringmaster`, `neatsoft`],
+    const other = await otherGroup(sql)
+    await inGroup(sql, `ringmaster`, other)
+    expect([...(await liveInputs(sql)).repoGroups]).toEqual([
+      [SHOP, await engineGroup(sql)],
+      [`acme/ringmaster`, other],
     ])
   })
 })
@@ -557,7 +559,6 @@ Deno.test(`a group ranks equal shares by the account its next write starts on`, 
       VALUES ('reserve', 10, 70, ${NOW}, ${reset}), ('client', 10, 40, ${NOW}, ${reset})`
     const order = async () => {
       const inputs = await liveInputs(sql)
-      expect(inputs.accounts.get(`shop`)).toBe(`personal`)
       return rankProjects(inputs.ranking!.standings, { waitHours: 0 }, NOW.getTime())
         .map(({ standing }) => [standing.name, standing.pace])
     }
@@ -607,7 +608,9 @@ for (
         VALUES ('reserve', 'saving quota', 1)`
       expect((await pass(sql, 2))[0]).toMatchObject({
         kind: DecisionKind.Skipped,
-        reason: `its account is held: ${reason(`personal`, until.toISOString())}`,
+        reason: `its account is held: ${
+          reason(`personal`, until.toISOString())
+        }; reserve is paused: saving quota; it waits until it is resumed`,
       })
       await sql`UPDATE engine_account_holds SET until = ${NOW}`
       expect((await pass(sql, 3))[0].kind).toBe(DecisionKind.Start)
@@ -629,7 +632,8 @@ Deno.test(`a paused account's project runs on a peer of its group, unless all ar
     await paused(`reserve`)
     expect((await pass(sql, 2))[0]).toMatchObject({
       kind: DecisionKind.Skipped,
-      reason: `its account is held: personal is paused: saving quota; it waits until it is resumed`,
+      reason:
+        `its account is held: personal is paused: saving quota; it waits until it is resumed; reserve is paused: saving quota; it waits until it is resumed`,
     })
   })
 })

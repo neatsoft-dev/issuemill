@@ -107,7 +107,7 @@ export async function setAccountPause(
         const [known] = await db`
           SELECT 1 FROM engine_accounts WHERE account = ${account}
           UNION ALL
-          SELECT 1 FROM project_accounts WHERE account = ${account}
+          SELECT 1 FROM account_groups WHERE account = ${account}
           LIMIT 1`
         if (!known) return { outcome: `not_found` }
       }

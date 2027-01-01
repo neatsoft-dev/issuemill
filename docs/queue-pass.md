@@ -5,6 +5,14 @@ First, before the pass takes its lock and before the stops, **what waits on the 
 item moved on closed ([engine-waiting.md](engine-waiting.md#the-tick-step)). It never fails the
 pass; what it did is the output's `waiting`.
 
+A repository is **owed** a search (`gate_sweep.owed`) when the merge part of a pass that searched
+it is dropped, or a deploy refuses its merges, unless a newer full search has run since. A sweep
+that finds no full search due searches only the owed repositories, merges only in them and leaves
+the last full search's time alone. A full search covers and clears them. A search of owed
+repositories that fails is not asked for again: the next full search covers it. At most one merge
+runs per repository: passes of one dispatcher share one lock session, and a set in the process
+stops two of them from merging the same repository.
+
 Then, also before the lock, **the gate sweep** reads GitHub, as the old engine's
 `adoptGatePassed` does, at most every 10 minutes and never while the pass is paused (by the own
 pause with a live project, else by the old engine's). It stores the sweep's time first, so an
@@ -285,12 +293,13 @@ Any other database error still fails the whole pass, which starts nothing.
    the old engine's (`p1-critical`, `p1-tooling`, `p2-high` tooling fixes, the due-first
    milestone, else the backlog, in the planning run's order; the backlog's `p4-low` and then
    `p5-someday` issues stay behind the rest whatever that order says). A tooling repository's issues
-   join only the plan of the first focus repository on the same account, so they rank in
-   that plan and a planning run, which signs in as its project's account, never reads or orders
-   another account's issues. A repository's account is that of the project whose repository it
-   is; repositories with none (the shadow plan, which reads no accounts) count as one account.
-   With no focus repository on its account, a repository's issues are planned nowhere.
-   A lead run signs in as its issue's own repository's account whichever plan holds the issue
+   join only the plan of the first focus repository of the same group, so they rank in
+   that plan and a planning run, which signs in as an account of its project's group, never reads
+   or orders another group's issues. A repository's group is that of the project whose repository
+   it is; repositories with none (the shadow plan, which reads no groups) count as one group.
+   With no focus repository in its group, a repository's issues are planned nowhere.
+   A lead run signs in as an account of its issue's own repository's group whichever plan holds
+   the issue
    (`libs/server/engine-runs/lifecycle.ts`). A `p1-tooling` issue of the planned
    milestone keeps its place but takes the source `milestone:<title>`. The plan moves past a
    milestone whose open issues are all settled: waiting or claimed in this queue, claimed in the

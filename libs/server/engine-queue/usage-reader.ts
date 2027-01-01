@@ -125,9 +125,12 @@ export function usageStore(sql: postgres.Sql): UsageStore {
         sql<{ account: string; provider: number; login: string }[]>`
           SELECT DISTINCT ON (a.provider, COALESCE(a.quota_primary, a.account))
             a.account, a.provider, COALESCE(a.quota_primary, a.account) AS login
-          FROM queue_projects q JOIN project_accounts p USING (project)
-          JOIN engine_accounts a ON a.account = p.account
-          WHERE NOT q.shadow AND a.provider IN (${Provider.Claude}, ${Provider.Antigravity})
+          FROM engine_accounts a JOIN account_groups m ON m.account = a.account
+          WHERE a.provider IN (${Provider.Claude}, ${Provider.Antigravity})
+            AND m.group_id IN (SELECT p.group_id FROM queue_projects q
+            JOIN project_accounts p USING (project)
+            JOIN groups g ON g.id = p.group_id AND g.deleted_at IS NULL
+           WHERE NOT q.shadow)
           ORDER BY a.provider, COALESCE(a.quota_primary, a.account), a.account`,
         readAccountCommands(sql),
       ])

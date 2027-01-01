@@ -145,7 +145,7 @@ const listed = (over: Partial<MergeCandidate> = {}) =>
 interface Fakes {
   now?: () => Date
   deferred?: Map<string, string>
-  only?: string
+  only?: string[]
   gh: FakeGh
   ci: ReturnType<typeof fakeCi>
   heads: ReturnType<typeof fakeRedHeads>
@@ -8930,7 +8930,7 @@ Deno.test(`#2520 the five cleanups skipped at 40 s run in the next equally slow 
   expect(started).toEqual(Array.from({ length: 40 }, (_, i) => i + 10))
   expect(deferred.size).toBe(0)
   await run([candidate({ pr: NEXT, stopped: `broken CI` })], (_, fakes) => {
-    fakes.only = NEXT.split(`#`)[0]
+    fakes.only = [NEXT.split(`#`)[0]]
     fakes.deferred = deferred
   })
   const next: number[] = []
@@ -9429,7 +9429,7 @@ const scoped = (over: Partial<Fakes> = {}): Fakes => ({
   ci: fakeCi(),
   heads: fakeRedHeads(),
   leads: fakeLeads(),
-  only: REPO,
+  only: [REPO],
   ...over,
 })
 Deno.test(`a one-repository pass keeps another repository's diagnosis`, async () => {

@@ -147,8 +147,9 @@ not be read; once they arrive after Try again, focus goes to the checked chip or
 refusal for the account goes as soon as a chip is picked. Projects shows each
 project's account. If the host lacks a sign-in, Projects tells admins to sign in on the host
 or switch accounts on the project page. Readers see a prompt to ask an admin to switch accounts.
-The project page also warns that runs cannot start. Limits shows each account's usage, and its
-runs, merged PRs and spend today and in 7 days ([limits-page.md](limits-page.md)).
+The project page also warns about that
+account, though the group's other accounts may still run the project. Limits shows each account's
+usage, and its runs, merged PRs and spend today and in 7 days ([limits-page.md](limits-page.md)).
 
 The command `engine.project.account` with `{ "name": "shop", "value": "neatsoft", "expected":
 "personal" }` sets it, with an idempotency key, the administrator role and the second factor,
@@ -178,22 +179,20 @@ A group owns its accounts and its projects, so a client's work runs only on that
 accounts (spy4x/ringmaster#375). An account belongs to at most one group, in
 `account_groups`; the dispatcher never writes there, so an account it finds with no row belongs to
 no group, is offered to no project, and shows "No group" on Limits with an "Assign to group" menu.
-There is no default group. A project belongs to the group of its account: its `project_accounts`
-row holds the account and the group, and the database ties that pair to `account_groups`, so no
-write can put a project on another group's account. So an account of a live group cannot change
-group from the app while a project runs on it. The supervisor checks the pair again before a run
-starts
-([engine-runs.md](engine-runs.md#accounts)). A project with no row, and one whose account sits in
-another group, runs nothing, and its page says why; the other projects keep running. When a group
-is deleted, runs in progress finish. Each project's new runs, merges and queued releases wait
-until the group is restored or an administrator moves the project to an active group. A release
-whose tag was already pushed continues. The project counts as one of no group, so only an
-administrator
-sees it, and its page names the deleted group and offers to move it to a live one. Its account
-cannot change until it moves (`PROJECT_NO_GROUP`); restoring the group runs it again as it was. An
-account of a
-deleted group shows "No group" on Limits too, and when an administrator assigns it to a live group
-there, every project on it moves with it. A group's hard
+There is no default group. A project belongs to a group: its `project_accounts` row
+holds the group and may name an account of it. The database ties that pair to `account_groups`,
+so no write can put a project on another group's account, and runs take the group's accounts
+whether or not one is named. So an account of a live group cannot change
+group from the app while a project runs on it. The supervisor places a run only on an account of the
+project's group ([engine-runs.md](engine-runs.md#accounts)). A project with no row, and one whose
+group has no account that can take a run, runs nothing, and its page says why; the other projects
+keep running. When a group is deleted, runs in progress finish. Each project's new runs, merges and
+queued releases wait until the group is restored or an administrator moves the project to an active
+group. A release whose tag was already pushed continues. The project counts as one of no group, so
+only an administrator sees it, and its page names the deleted group and offers to move it to a live
+one. Its account cannot change until it moves (`PROJECT_NO_GROUP`); restoring the group runs it
+again as it was. An account of a deleted group shows "No group" on Limits too, and when an
+administrator assigns it to a live group there, every project on it moves with it. A group's hard
 delete takes its accounts and its projects' rows with it, so those projects then run nothing.
 
 A person sees and changes only the accounts and projects of their own groups (`group_members`);

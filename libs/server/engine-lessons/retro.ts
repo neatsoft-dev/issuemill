@@ -13,7 +13,7 @@ import { localDayBounds } from "@server/engine-overview/days.ts"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { guard, readOwnPause } from "@server/engine-queue/+lib.ts"
 import { RETRO_AGENT } from "@server/engine-queue/issue-origin.ts"
-import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
+import { readProjectGroupHold } from "@server/engine-settings/groups.ts"
 import { fillInstall, runProject } from "@server/engine-runs/harness.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/+lib.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
@@ -123,8 +123,8 @@ export interface RetroDeps {
   /** Why the new engine is paused (`engine_pause`), or null. */
   ownPause(): Promise<string | null>
   /**
-   * Why the group of the account a run in `cwd` signs in as has reached its daily limit
-   * (`readAccountGroupHold`), or null.
+   * Why the group of the project a run in `cwd` is of has reached its daily limit
+   * (`readProjectGroupHold`), or null.
    */
   groupHold(cwd: string): Promise<string | null>
   /** When the newest counted retro ({@link countedRetro}) started, or null. */
@@ -170,11 +170,7 @@ export function retroReads(
       return outcome.value as T | null
     },
     ownPause: () => readOwnPause(sql, now()),
-    groupHold: async (cwd) => {
-      // A run the start would refuse for its account is not held here: the start says why.
-      const { account } = await readRunAccount(sql, runProject(null, cwd))
-      return account === null ? null : await readAccountGroupHold(sql, account, now())
-    },
+    groupHold: (cwd) => readProjectGroupHold(sql, runProject(null, cwd), now()),
     lastRetro: async () => {
       const [row] = await sql<{ at: Date | null }[]>`
         SELECT MAX(started_at) AS at FROM runs WHERE ${countedRetro(sql)}`

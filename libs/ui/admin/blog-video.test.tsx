@@ -237,18 +237,53 @@ describe("AdminBlogVideoScreen", () => {
   it("switches between the video and the Short through its callback", async () => {
     const calls: unknown[][] = []
     await mount(<AdminBlogVideoScreen {...props(calls)} />)
-    const tabs = [...document.querySelectorAll("[data-e2e=admin-blog-video-tab]")]
-    // Each tab's text ends with its hotkey hint.
-    expect(tabs.map((tab) => [tab.textContent, tab.getAttribute("aria-selected")])).toEqual([
-      ["Video1", "true"],
-      ["Short2", "false"],
+    const selector = "[data-e2e=admin-blog-video-tab]"
+    const tabs = [...document.querySelectorAll<HTMLElement>(selector)]
+    expect(tabs.map((tab) => [
+      tab.textContent,
+      tab.getAttribute("aria-selected"),
+      tab.getAttribute("aria-keyshortcuts"),
+    ])).toEqual([
+      ["Video", "true", "1"],
+      ["Short", "false", "2"],
     ])
-    await act(() => {
-      tabs[1]!.dispatchEvent(
-        new window.MouseEvent("click", { bubbles: true, button: 0 }) as unknown as Event,
-      )
-    })
-    expect(calls).toContainEqual(["kind", PostVideoKind.SHORT])
+    const hints = document.querySelectorAll(`${selector} + [role=tooltip] [data-hotkey-hint]`)
+    expect([...hints].map((hint) => hint.textContent)).toEqual(["1", "2"])
+    await click(`${selector}[aria-selected=false]`)
+    expect(calls).toEqual([["kind", PostVideoKind.SHORT]])
+    await mount(<AdminBlogVideoScreen {...props(calls, { kind: PostVideoKind.SHORT })} />)
+    expect(find(`${selector}[aria-selected=true]`).textContent).toBe("Short")
+  })
+
+  it("selects the video and Short with 1 and 2 and moves focus with the arrow keys", async () => {
+    const calls: unknown[][] = []
+    await mount(<AdminBlogVideoScreen {...props(calls)} />)
+    const video = find("[data-e2e=admin-blog-video-tab][aria-selected=true]")
+    const short = find("[data-e2e=admin-blog-video-tab][aria-selected=false]")
+    // The shortcut ignores controls without a box. Happy DOM has no layout.
+    for (const tab of [video, short]) {
+      tab.getClientRects = () => [tab.getBoundingClientRect()] as unknown as DOMRectList
+    }
+    const press = (key: string) =>
+      act(() => {
+        document.activeElement!.dispatchEvent(
+          new window.KeyboardEvent("keydown", {
+            key,
+            bubbles: true,
+            cancelable: true,
+          }) as unknown as Event,
+        )
+      })
+    video.focus()
+    await press("ArrowRight")
+    expect(document.activeElement).toBe(short)
+    expect(calls).toEqual([["kind", PostVideoKind.SHORT]])
+    await mount(<AdminBlogVideoScreen {...props(calls, { kind: PostVideoKind.SHORT })} />)
+    await press("1")
+    expect(calls.at(1)).toEqual(["kind", PostVideoKind.VIDEO])
+    await mount(<AdminBlogVideoScreen {...props(calls)} />)
+    await press("2")
+    expect(calls.at(2)).toEqual(["kind", PostVideoKind.SHORT])
   })
 
   it("says it is loading while the cuts are read", async () => {

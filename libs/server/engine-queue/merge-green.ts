@@ -851,7 +851,7 @@ export interface RoomState {
   items: readonly QueueItem[]
   inputs: Pick<
     Inputs,
-    `ceiling` | `limits` | `running` | `stops` | `accounts` | `accountHolds` | `groupHolds`
+    `ceiling` | `limits` | `running` | `stops` | `accountHolds` | `groupHolds`
   >
   /** The lead runs this pass starts already. */
   started: readonly Slot[]
@@ -861,7 +861,7 @@ export interface RoomState {
 
 /**
  * The room the queue's own starts left, checked in the queue's order: the stop holds every lead run
- * on a red pipeline; the project's stop and its account's or group's hold (`projectHold`) hold it;
+ * on a red pipeline; the project's stop and its group's holds (`projectHold`) hold it;
  * the ceiling and the project limits count the lead runs as they start (`room.ts`); a running run
  * that works on the item holds it last, since that reads GitHub. Pure but for its count of what
  * it took and the overlap's reads.
@@ -920,10 +920,11 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   manualOnly(project: string): Promise<boolean>
   locked?: (repo: string, work: () => Promise<void>) => Promise<void>
   /**
-   * The one repository this pass merges in: nothing kept of another one is pruned, cleared or
-   * given a lane. Without it, every repository's.
+   * The repositories this pass searched and merges in: nothing kept of another one is pruned,
+   * cleared or given a lane, and what is kept of these is cleared also with no candidate. Without
+   * it, every repository's, and with no candidate nothing is cleared but the deferred PRs.
    */
-  only?: string
+  only?: readonly string[]
   /** Deferred PRs keyed by ref, oldest first. */
   deferred?: Map<string, string>
   github: GitHub
@@ -2784,9 +2785,11 @@ export async function mergeGreen(
   const deferred = ports.deferred ?? new Map<string, string>()
   const open = candidates.filter((pr) => pr.stopped === null).sort(gateOrder)
   const active = new Map(open.map((pr) => [pr.pr, pr.head]))
-  // A tick between sweeps passes no candidates, which says nothing about any PR.
-  const judged = candidates.length > 0
-  const inScope = (ref: string) => ports.only === undefined || ref.split(`#`)[0] === ports.only
+  // A tick between sweeps passes no candidates, which says nothing about any PR. A pass scoped to
+  // repositories searched them, so none left there means their PRs are gone.
+  const judged = candidates.length > 0 || ports.only !== undefined
+  const inScope = (ref: string) =>
+    ports.only === undefined || ports.only.includes(ref.split(`#`)[0])
   for (const [ref, { head }] of ports.conflictHolds ?? []) {
     if (judged && inScope(ref) && active.get(ref) !== head) ports.conflictHolds!.delete(ref)
   }

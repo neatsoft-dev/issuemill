@@ -32,7 +32,7 @@ import { NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 import { QuotaSource, saveUsage } from "@server/engine-runs/+lib.ts"
-import { onAccount } from "./engine-groups.ts"
+import { accountInGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { hintsDuring } from "./engine-hints.ts"
 import {
   BUSY,
@@ -1180,7 +1180,11 @@ Deno.test(`the ranking's pace is its account's weekly pace, and 0 after the acco
   await withSchema(async (sql) => {
     await liveShop(sql)
     await project(sql, SEED, 1, 1)
+    // A group of its own, so that neither project's next run could go to the other's account.
+    await accountInGroup(sql, `neatsoft`, await otherGroup(sql))
     await onAccount(sql, `seed`, `neatsoft`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal'), ('neatsoft')
+      ON CONFLICT DO NOTHING`
     // personal: 36% used 36 hours before its reset, so 64% is left for those hours.
     await saveUsage(
       sql,
