@@ -603,6 +603,11 @@ export default {
     "Die <install>Installationsanleitung</install> führt von einem frischen Linux-Rechner bis zum ersten Lauf.",
   "Dev.installNews":
     "Hinterlasse deine E-Mail-Adresse, dann bekommst du eine kurze Nachricht, wenn sich {site} ändert.",
+  "Dev.installAction": "Issuemill installieren",
+  "Dev.sourceAction": "Quellcode auf GitHub lesen",
+  "Dev.closeTitle": "Auf dem eigenen Backlog ausführen",
+  "Dev.closeText":
+    "Kostenlos unter AGPL-3.0. Läuft auf deinem eigenen Linux-Rechner mit deinem eigenen Claude-Abo.",
   "Dev.readHow": "So funktioniert es, Schritt für Schritt",
   "Dev.readSecurity": "Worauf ein Agent-Lauf zugreifen kann und worauf nicht",
   "CmpFacts.source": "Quelle: <link>{host}</link>, geprüft am <time>{date}</time>",

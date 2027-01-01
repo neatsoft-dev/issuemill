@@ -83,6 +83,12 @@ describe(`at the closed stage`, () => {
         // The install guide's `git clone` names the repository in a command, which links nothing.
         expect(html.replace(/<pre\b[\s\S]*?<\/pre>/g, ``), `${path}, newsletter ${newsletter}`)
           .not.toContain(REPOSITORY_URL)
+        expect(html, `${path}, newsletter ${newsletter}`).not.toContain(
+          `data-e2e="site-phone-github"`,
+        )
+        expect(html, `${path}, newsletter ${newsletter}`).not.toContain(
+          `data-e2e="developers-hero-actions"`,
+        )
       }
     }
   })

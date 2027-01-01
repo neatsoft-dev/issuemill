@@ -12,8 +12,8 @@ added and a dry run that shows which issue the engine would start first.
 - a Claude subscription, for Claude Code;
 - a GitHub account that owns the repositories Issuemill will work on.
 
-[homelab.md](homelab.md) shows the owner's own installation, with a domain, backups and Traefik
-shared with other projects. Read it as an example, not as the path.
+[The reference installation guide](homelab.md) shows the owner's own installation, with a domain,
+backups and Traefik shared with other projects. Read it as an example, not as the path.
 
 ## 1. Install the tools
 
@@ -59,7 +59,7 @@ echo issuemill | deno task init
 | Setting                       | Value                                                                              |
 | ----------------------------- | ---------------------------------------------------------------------------------- |
 | `ENV`                         | `prod`                                                                             |
-| `DOMAIN`                      | `issuemill.localhost` on this machine, or your domain ([deploy.md](deploy.md))     |
+| `DOMAIN`                      | `issuemill.localhost` on this machine, or your domain ([a real domain with Let's Encrypt](deploy.md)) |
 | `ADMIN_DOMAIN`                | `admin.issuemill.localhost`, or `admin.` and your domain                           |
 | `SIGN_UP`                     | `invite`, so nobody else can make an account                                       |
 | `COMPOSE_PROFILES`            | `files`                                                                            |
@@ -72,7 +72,7 @@ echo issuemill | deno task init
 | `ENGINE_WOODPECKER_URL`       | empty, or your Woodpecker CI's https origin, such as `https://ci.example.com`      |
 | `ENGINE_SQLITE_PATH`          | empty, unless an old engine runs here: its SQLite file, an absolute path           |
 
-Every engine setting is explained in [engine-runs.md](engine-runs.md#the-installation).
+Every engine setting is explained in [the engine runs guide](engine-runs.md#the-installation).
 
 ## 3. Start the stack
 
@@ -150,8 +150,8 @@ mkdir -p ~/.config/issuemill
 ```
 
 Runs and units both sign `gh` in from `github.env`, and use `gh`'s own login without it
-([homelab-engine-jobs.md](homelab-engine-jobs.md#github-sign-in-after-a-reboot)). Write the file
-again after each `gh auth login`. If `gh` hangs or answers `HTTP 401`, see
+([GitHub sign-in after a reboot](homelab-engine-jobs.md#github-sign-in-after-a-reboot)). Write the
+file again after each `gh auth login`. If `gh` hangs or answers `HTTP 401`, see
 [When the keyring locks during a run](homelab-engine-jobs.md#when-the-keyring-locks-during-a-run).
 
 ## 8. Clone your first project
@@ -176,12 +176,12 @@ cd ~/issuemill
 ```
 
 Put a priority label, such as `p2-high`, on each issue you want worked on
-([queue-inputs.md](queue-inputs.md#what-it-reads)).
+([what the queue reads](queue-inputs.md#what-it-reads)).
 
 ## 9. Start the systemd units
 
 The mirror records your checkouts for "Add project" every 5 minutes, and the dispatcher runs the
-engine's passes ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-dispatcher)). Link
+engine's passes ([the engine dispatcher](homelab-engine-jobs.md#the-engine-dispatcher)). Link
 them from the checkout, so they find it by their own path:
 
 ```sh
@@ -202,7 +202,7 @@ session.
 
 ## 10. Put the account in a group
 
-Each project runs on an account of its own group ([engine-projects.md](engine-projects.md#groups)).
+Each project runs on an account of its own group ([account groups](engine-projects.md#groups)).
 The dispatcher records the account from step 6 on its first pass; then:
 
 ```sh
@@ -230,7 +230,7 @@ deno task engine:settings
 
 Merging stays off on a new project: a run opens PRs and you merge them. Once you trust it, turn on
 merge on green with `set merge-on-green on --project shop`
-([queue-merge.md](queue-merge.md#merge-on-green)). The ceiling (one lead at a time) and the
+([merge on green](queue-merge.md#merge-on-green)). The ceiling (one lead at a time) and the
 group's daily limit ($10) are the defaults; change them on **Limits** or with `set ceiling` and
 `set group-limit <dollars> --group Personal`.
 
@@ -251,7 +251,7 @@ deno task engine:settings set live on --project shop
 deno task engine:tick --dry-run
 ```
 
-It prints one JSON line and writes nothing ([queue-dispatch.md](queue-dispatch.md#dry-run)). Its
+It prints one JSON line and writes nothing ([dry-run output](queue-dispatch.md#dry-run)). Its
 `decisions` should hold a `start` of one of your issues, such as `you/shop#4`, with the reason
 `next in the queue`. Not what you expected → `set live off --project
 shop`, fix the labels or limits, and run it again.
@@ -264,9 +264,27 @@ systemctl --user start issuemill-engine-dispatcher.service
 
 Follow it on **Now** in the app.
 
+## Something went wrong
+
+- **Permission denied on `docker`:** you did not log out and back in after step 1, so your shell
+  does not have the `docker` group yet. Log out and back in, or run `newgrp docker` in the current
+  shell, then repeat the command.
+- **`systemctl --user` fails to connect:** through `su` or `sudo`, your session environment is
+  missing. Set `export XDG_RUNTIME_DIR=/run/user/$(id -u)` first, or run the command from a normal
+  login shell.
+- **`gh` hangs or returns `HTTP 401`:** the desktop keyring locked or `github.env` is stale. See
+  [When the keyring locks during a run](homelab-engine-jobs.md#when-the-keyring-locks-during-a-run)
+  and rewrite `~/.config/issuemill/github.env` after each `gh auth login`.
+- **Add project says the account belongs to no group:** step 10 has not run yet, or the dispatcher
+  has not completed its first pass to record the account. Wait a moment for the dispatcher pass,
+  then run `engine:settings group create` and `engine:settings group move-account`.
+- **`engine:tick --dry-run` starts nothing:** check that the project is set `live on`, that at
+  least one open issue you opened has a priority label such as `p2-high`, and that the account's
+  group has a daily limit above 0.
+
 ## Next
 
-- [deploy.md](deploy.md): a real domain with Let's Encrypt.
-- [engine-projects.md](engine-projects.md): the account, groups, stopping a project.
-- [homelab-engine-jobs.md](homelab-engine-jobs.md): the other units (the daily report, the review,
-  the chat starter) and the settings CLI.
+- [Deploy on a real domain with Let's Encrypt](deploy.md).
+- [Manage projects, accounts and groups](engine-projects.md).
+- [Other engine units and the settings CLI](homelab-engine-jobs.md) (the daily report, the review,
+  and the chat starter).

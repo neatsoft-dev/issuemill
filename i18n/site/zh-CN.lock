@@ -217,9 +217,12 @@ ContactPage.title	74b73511801a7cbf
 ContactSent.home	9c37d08158d175fb
 ContactSent.text	ab95b9be254f2237
 ContactSent.title	0a1f2fbcba7a4924
+Dev.closeText	a5417967aad40bb8
+Dev.closeTitle	2a363650c008e076
 Dev.crumb	fc799da2088d4e67
 Dev.description	b66f9e1f0a4e03a3
 Dev.heading	c517329caf157e6e
+Dev.installAction	8c1c8ccb642eac43
 Dev.installNews	49367ab029f4751b
 Dev.installText	6ab75d8c3e5dd2f6
 Dev.installTitle	569ca49f4aaf7846
@@ -260,6 +263,7 @@ Dev.short2	dcc8047668463b89
 Dev.short3	a2f416d213d6e8c1
 Dev.short4	abe15106b2fbfe40
 Dev.short5	2b9a83ba1b8b78f7
+Dev.sourceAction	aca34a3a9e8c82cf
 Dev.stackLicence	8726aa9d61bd2600
 Dev.stackNeeds	4090d607d5edf03a
 Dev.stackText	8da2b724278325aa

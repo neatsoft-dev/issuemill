@@ -588,6 +588,11 @@ export default {
     "<install>インストールガイド</install>では、まっさらな Linux マシンから最初の実行まで進みます。",
   "Dev.installNews":
     "メールアドレスを登録すると、{site} に変更があったときに短いお知らせが届きます。",
+  "Dev.installAction": "Issuemill をインストール",
+  "Dev.sourceAction": "GitHub でソースを読む",
+  "Dev.closeTitle": "自分のバックログで動かす",
+  "Dev.closeText":
+    "AGPL-3.0 のもとで無料。自分の Linux マシンと Claude サブスクリプションで動きます。",
   "Dev.readHow": "しくみをステップごとに",
   "Dev.readSecurity": "エージェントの実行が触れられるもの、触れられないもの",
   "CmpFacts.source": "出典：<link>{host}</link>（<time>{date}</time> に確認）",

@@ -212,7 +212,18 @@ describe("the public website", () => {
     const loadsCodeFont = async (path: string) =>
       /<link rel="preload" href="\/fonts\/geist-mono[^"]*"/.test((await page(path)).html)
 
-    for (const path of ["/", "/ar", "/docs", "/ar/docs", "/docs/settings", "/ar/docs/settings"]) {
+    for (
+      const path of [
+        "/",
+        "/ar",
+        "/developers",
+        "/ar/developers",
+        "/docs",
+        "/ar/docs",
+        "/docs/settings",
+        "/ar/docs/settings",
+      ]
+    ) {
       expect([path, await loadsCodeFont(path)]).toEqual([path, true])
     }
     expect(await loadsCodeFont("/pricing")).toBe(false)
@@ -800,6 +811,10 @@ describe("the public website", () => {
       expect(hrefOf(header.match(/<a\b[^>]*data-e2e="site-github"[^>]*>/)?.[0])).toBe(
         REPOSITORY_URL,
       )
+      const phoneGithub = panel.match(/<a\b[^>]*data-e2e="site-phone-github"[^>]*>/)?.[0]
+      expect(hrefOf(phoneGithub)).toBe(REPOSITORY_URL)
+      expect(phoneGithub).toContain("min-h-11")
+      expect(panel).toContain("sm:hidden")
       expect(header).not.toContain(`data-e2e="site-sign-in"`)
       expect(header).not.toMatch(/href="[^"]*sign-in/)
       expect(hrefOf(contact)).toBe("/contact")

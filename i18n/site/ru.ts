@@ -593,6 +593,11 @@ export default {
   "Dev.installText":
     "<install>Руководство по установке</install> ведёт от чистой машины с Linux до первого запуска.",
   "Dev.installNews": "Оставьте свой email, чтобы получать короткое письмо, когда {site} меняется.",
+  "Dev.installAction": "Установить Issuemill",
+  "Dev.sourceAction": "Читать исходный код на GitHub",
+  "Dev.closeTitle": "Запустите на своём бэклоге",
+  "Dev.closeText":
+    "Бесплатно по лицензии AGPL-3.0. Работает на вашей собственной машине с Linux и вашей подпиской Claude.",
   "Dev.readHow": "Как это работает, шаг за шагом",
   "Dev.readSecurity": "К чему запуск агента имеет доступ, а к чему нет",
   "CmpFacts.source": "Источник: <link>{host}</link>, проверено <time>{date}</time>",

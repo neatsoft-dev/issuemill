@@ -214,6 +214,18 @@ describe(`the published guides`, () => {
       ].sort(),
     )
     expect(source).not.toMatch(/sign[- ]?up|live demo|try it|\bSeed\b/i)
+    expect(doc.headings[0]?.text).toBe(`Run it yourself`)
+    expect(source).not.toContain(`It runs on my own machine`)
+    expect(source).not.toContain(`**You need:** a browser`)
+    expect(source).not.toContain(`is where a short video of it goes`)
+  })
+
+  it(`gives the install guide a troubleshooting section and descriptive link labels instead of raw .md filenames`, async () => {
+    const doc = readDoc(`install`, english)!
+    const source = await Deno.readTextFile(`${ROOT}docs/install.md`)
+    expect(doc.headings.map(({ text }) => text)).toContain(`Something went wrong`)
+    const rawMdLabels = [...source.matchAll(/\[([^\]]*\.md)\]\(/g)].map(([, label]) => label)
+    expect(rawMdLabels).toEqual([])
   })
 
   it(`keeps seedsaas.com pointer lines out of every doc, as the sync copies docs into products`, async () => {

@@ -5,13 +5,18 @@ run it for you.
 
 Issuemill runs AI coding agents (Claude Code) on GitHub issues. Each run takes one issue, a second
 agent reviews every change against written rules before it merges, and a daily limit per Claude
-account caps the spend. It runs on my own machine, on my own Claude Code subscription.
+account caps the spend.
 
-**You need:** a browser. To follow the build by email, an email address.
+## Run it yourself
+
+The source is on [GitHub](../README.md) under AGPL-3.0, free to run on your
+own server with every feature. It is a job for a developer: [the install guide](install.md) starts
+from a clean Linux machine, and the other Self-host guides cover a domain and backups.
 
 ## Watch it work
 
-The [home page](/#watch) is where a short video of it goes: one issue, from the queue to the merge.
+The [home page](/#watch) shows a short video of one issue going from the queue to a merged pull
+request.
 
 ## Follow the build
 
@@ -24,12 +29,6 @@ The [home page](/#watch) is where a short video of it goes: one issue, from the 
 Issuemill is how I work every day: agents follow written rules, a second agent checks every change
 before it merges, and a daily limit you set caps the spend. I set it up on your servers, run it for
 you every month, or set up the same workflow for your team.
-
-## Run it yourself
-
-The source is on [GitHub](../README.md) under AGPL-3.0, free to run on your
-own server with every feature. It is a job for a developer: [the install guide](install.md) starts
-from a clean Linux machine, and the other Self-host guides cover a domain and backups.
 
 ## Next
 

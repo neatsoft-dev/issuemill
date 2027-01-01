@@ -1,10 +1,14 @@
 import type { ComponentChildren } from "preact"
 import type { Language } from "@domain/identity"
 import type { Translator } from "@spy4x/platform/universal/i18n"
+import { IconGitHub } from "@spy4x/preact-icons"
+import { Button } from "@spy4x/preact-ui/button"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { siteEnglishText } from "@ui/newsletter/site-text.ts"
+import { REPOSITORY_URL } from "../../brand.ts"
 import { InnerPage, innerPageJsonLd } from "../../components/inner-page.tsx"
 import { stageActions } from "../../config.ts"
+import CopyBlock from "../../islands/copy-block.tsx"
 import { websiteNumber } from "../../numbers.ts"
 import { NewsletterForm, SITE_NAME, SiteFrame } from "../../site.tsx"
 import { code, useSite } from "../../use-site.tsx"
@@ -13,8 +17,11 @@ import { define } from "../../utils.ts"
 /** The page's path in the default language. */
 export const DEVELOPERS_PATH = `/developers`
 
+/** The clone command shown in the hero when the repository is public. */
+export const CLONE_COMMAND = `git clone ${REPOSITORY_URL}.git ~/issuemill`
+
 /** The day the page's content last changed. */
-export const DEVELOPERS_UPDATED = `2026-12-27`
+export const DEVELOPERS_UPDATED = `2027-01-01`
 
 /**
  * The properties every run's systemd unit gets, as `libs/server/engine-runs/systemd-runner.ts`
@@ -123,7 +130,53 @@ export default define.page(function Developers({ state }) {
         title={t.t(`Dev.heading`)}
         lead={t.t(`Dev.lead`, site)}
         updated={DEVELOPERS_UPDATED}
-        note={rich(`Dev.note`, { source: link(source), install: guide })}
+        note={source && install
+          ? undefined
+          : rich(`Dev.note`, { source: link(source), install: guide })}
+        hero={source && install
+          ? (
+            <div class="flex flex-col gap-4" data-e2e="developers-hero-actions">
+              <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+                <Button
+                  href={href(install)}
+                  size="lg"
+                  class="w-full sm:w-auto"
+                  data-e2e="developers-install-cta"
+                >
+                  {t.t(`Dev.installAction`)}
+                </Button>
+                <Button
+                  href={source}
+                  variant="secondary"
+                  size="lg"
+                  class="w-full sm:w-auto"
+                  data-e2e="developers-source-cta"
+                >
+                  <IconGitHub class="size-5 shrink-0" aria-hidden="true" />
+                  {t.t(`Dev.sourceAction`)}
+                </Button>
+              </div>
+              <div data-e2e="developers-clone">
+                <CopyBlock
+                  text={CLONE_COMMAND}
+                  singleLine
+                  textLabel={t.t(`CopyBlock.textLabel`)}
+                  copyLabel={t.t(`CopyBlock.copyLabel`)}
+                  copiedLabel={t.t(`CopyButton.copiedLabel`)}
+                  failedLabel={t.t(`CopyButton.failedLabel`)}
+                />
+              </div>
+            </div>
+          )
+          : undefined}
+        contact={source && install
+          ? {
+            title: t.t(`Dev.closeTitle`),
+            text: t.t(`Dev.closeText`),
+            action: t.t(`Dev.installAction`),
+            href: install,
+          }
+          : undefined}
         from="developers"
         inShort={[
           t.t(`Dev.short1`),

@@ -537,6 +537,11 @@ export default {
   "Dev.installTitle": "安装",
   "Dev.installText": "<install>安装指南</install>从一台干净的 Linux 机器开始，一直到第一次运行。",
   "Dev.installNews": "留下你的邮箱，{site} 有变化时，你会收到一封简短的通知。",
+  "Dev.installAction": "安装 Issuemill",
+  "Dev.sourceAction": "在 GitHub 上阅读源码",
+  "Dev.closeTitle": "在自己的待办列表上运行",
+  "Dev.closeText":
+    "遵循 AGPL-3.0 协议免费使用。运行在你自己的 Linux 机器上，使用你自己的 Claude 订阅。",
   "Dev.readHow": "一步步看它如何工作",
   "Dev.readSecurity": "智能体运行能碰什么，不能碰什么",
   "CmpFacts.source": "来源：<link>{host}</link>，核对于<time>{date}</time>",

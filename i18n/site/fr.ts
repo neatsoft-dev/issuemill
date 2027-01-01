@@ -608,6 +608,11 @@ export default {
   "Dev.installText":
     "Le <install>guide d’installation</install> va d’une machine Linux vierge à la première exécution.",
   "Dev.installNews": "Laissez votre e-mail pour recevoir un court message quand {site} évolue.",
+  "Dev.installAction": "Installer Issuemill",
+  "Dev.sourceAction": "Lire le code sur GitHub",
+  "Dev.closeTitle": "Faites-le tourner sur votre propre backlog",
+  "Dev.closeText":
+    "Gratuit sous licence AGPL-3.0. Tourne sur votre propre machine Linux, avec votre propre abonnement Claude.",
   "Dev.readHow": "Comment ça marche, étape par étape",
   "Dev.readSecurity": "Ce qu’une exécution d’agent peut toucher, et ce qu’elle ne peut pas",
   "CmpFacts.source": "Source : <link>{host}</link>, vérifié le <time>{date}</time>",

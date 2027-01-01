@@ -53,24 +53,63 @@ describe(`the developers page`, () => {
     expect(graph.some((node) => node[`@type`] === `FAQPage`)).toBe(false)
   })
 
-  it(`asks for contact only in the closing band, and reads on to How it works and Security`, async () => {
+  it(`points the closing band to the install guide on the source stage, and reads on to How it works and Security`, async () => {
     const { html } = await get(localePath(`de`, DEVELOPERS_PATH))
     expect(html).not.toContain(`data-e2e="inner-contact"`)
     expect(html).toContain(`data-e2e="inner-contact-band"`)
     expect(hrefs(main(html))).toEqual(
       expect.arrayContaining([
-        localePath(`de`, contactPath()),
+        localePath(`de`, `/docs/install`),
         localePath(`de`, `/how-it-works`),
         localePath(`de`, `/security`),
       ]),
     )
+    const closing = main(html).match(/<a\b[^>]*data-e2e="inner-contact-band"[^>]*>/)?.[0]
+    expect(closing).toContain(`href="${localePath(`de`, `/docs/install`)}"`)
+    expect(closing).not.toContain(`data-umami-event="contact"`)
   })
 
-  it(`links the source and the install guide, in the note under the title and the install section`, async () => {
+  it(`shows install, source, and copyable clone command in the hero on the source stage in all 9 languages`, async () => {
+    for (const language of SITE_LANGUAGES) {
+      const { html } = await get(localePath(language, DEVELOPERS_PATH))
+      const body = main(html)
+      const t = siteTranslator(language)
+      expect(body, language).toContain(`data-e2e="developers-hero-actions"`)
+      expect(body, language).toContain(`data-e2e="developers-install-cta"`)
+      expect(body, language).toContain(`data-e2e="developers-source-cta"`)
+      expect(body, language).toContain(`data-e2e="developers-clone"`)
+      expect(body, language).toContain(`git clone ${REPOSITORY_URL}.git ~/issuemill`)
+      expect(body, language).toContain(t.t(`Dev.installAction`))
+      expect(body, language).toContain(t.t(`Dev.sourceAction`))
+      expect(body, language).toContain(t.t(`Dev.closeTitle`))
+      expect(body, language).toContain(t.t(`Dev.closeText`))
+    }
+  })
+
+  it(`links the source and the install guide in the hero, the install section and the closing band`, async () => {
     const { html } = await get(DEVELOPERS_PATH)
     const links = hrefs(main(html))
     expect(links).toContain(REPOSITORY_URL)
-    expect(links.filter((href) => href === `/docs/install`)).toHaveLength(2)
+    expect(links.filter((href) => href === `/docs/install`)).toHaveLength(3)
+  })
+
+  it(`omits hero actions, clone box and GitHub link in the closed stage, keeping Dev.note and contact band`, async () => {
+    const { STAGE_ACTIONS, SITE_STAGE } = await import("./config.ts")
+    const stages = STAGE_ACTIONS as Record<string, typeof STAGE_ACTIONS[typeof SITE_STAGE]>
+    const published = stages[SITE_STAGE]
+    stages[SITE_STAGE] = stageActions(`closed`)
+    try {
+      const { html } = await get(localePath(`de`, DEVELOPERS_PATH))
+      const body = main(html)
+      expect(body).not.toContain(`data-e2e="developers-hero-actions"`)
+      expect(body).not.toContain(`data-e2e="developers-clone"`)
+      expect(body).not.toContain(REPOSITORY_URL)
+      const closing = body.match(/<a\b[^>]*data-e2e="inner-contact-band"[^>]*>/)?.[0]
+      expect(closing).toContain(`href="${localePath(`de`, contactPath())}"`)
+      expect(closing).toContain(`data-umami-event="contact"`)
+    } finally {
+      stages[SITE_STAGE] = published
+    }
   })
 
   it(`offers the email list in the install section, in place of the footer's form`, async () => {
@@ -91,10 +130,14 @@ describe(`the developers page`, () => {
     expect(main(html)).not.toContain(siteTranslator(`en`).t(`NewsletterForm.submitPosts`))
   })
 
-  it(`keeps the install guide's link, with no form, while the newsletter is off`, async () => {
+  it(`keeps the hero install, source, clone box and install section link, with no form, while the newsletter is off`, async () => {
     const { html } = await getWithoutNewsletter(DEVELOPERS_PATH)
     expect(html).not.toContain(`subscribe-email`)
-    expect(hrefs(main(html))).toContain(`/docs/install`)
+    const body = main(html)
+    expect(body).toContain(`data-e2e="developers-hero-actions"`)
+    expect(body).toContain(`data-e2e="developers-clone"`)
+    expect(hrefs(body)).toContain(`/docs/install`)
+    expect(hrefs(body)).toContain(REPOSITORY_URL)
   })
 
   it(`is in the sitemap and llms.txt's page list`, () => {
