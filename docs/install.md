@@ -10,17 +10,18 @@ added and a dry run that shows which issue the engine would start first.
 
 - a Linux user with `sudo` and systemd 254 or later (`systemctl --version`);
 - a Claude subscription, for Claude Code;
-- a GitHub account that owns the repositories Issuemill will work on, and read access to this
-  repository, which is private for now.
+- a GitHub account that owns the repositories Issuemill will work on.
 
 [homelab.md](homelab.md) shows the owner's own installation, with a domain, backups and Traefik
 shared with other projects. Read it as an example, not as the path.
 
 ## 1. Install the tools
 
-Docker with Compose, Deno, the GitHub CLI and Claude Code:
+Docker with Compose, Deno, the GitHub CLI and Claude Code. The first line installs what the
+downloads need:
 
 ```sh
+sudo apt-get update && sudo apt-get install -y curl git unzip
 curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker "$USER"
 curl -fsSL https://deno.land/install.sh | sh -s -- -y
@@ -33,10 +34,10 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubc
 sudo apt-get update && sudo apt-get install -y gh
 ```
 
-On another distribution, install `gh` from its own package
-([cli.github.com](https://cli.github.com)). Log out and back in, so your shell has the `docker`
-group and `deno` and `claude` on its `PATH`. Let your user's services run while you are logged
-out:
+On another distribution, install `curl`, `git` and `unzip` with its package manager, and `gh` from
+its own package ([cli.github.com](https://cli.github.com)). Log out and back in, so your shell has
+the `docker` group and `deno` and `claude` on its `PATH`. Let your user's services run while you are
+logged out:
 
 ```sh
 sudo loginctl enable-linger "$USER"
@@ -48,7 +49,7 @@ print a version.
 ## 2. Get the code and make the env file
 
 ```sh
-git clone https://github.com/spy4x/ringmaster.git ~/issuemill
+git clone https://github.com/neatsoft-dev/issuemill.git ~/issuemill
 cd ~/issuemill
 echo issuemill | deno task init
 ```
@@ -194,9 +195,10 @@ systemctl --user enable --now issuemill-engine-dispatcher.service
 ```
 
 Check: `journalctl --user -u issuemill-engine-mirror -n 5` shows
-`"msg":"engine-mirror checkouts","checkouts":1`. A fresh installation has no old engine and
-leaves `ENGINE_SQLITE_PATH` empty, so the line before it says `engine-mirror skipped`. Through `su` or `sudo`, set
-`XDG_RUNTIME_DIR=/run/user/$(id -u)` first, or `systemctl --user` cannot reach your session.
+`"msg":"engine-mirror checkouts","checkouts":1`. A fresh installation has no old engine and leaves
+`ENGINE_SQLITE_PATH` empty, so the line before it says `engine-mirror skipped`. Through `su` or
+`sudo`, set `XDG_RUNTIME_DIR=/run/user/$(id -u)` first, or `systemctl --user` cannot reach your
+session.
 
 ## 10. Put the account in a group
 

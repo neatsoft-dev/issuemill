@@ -58,7 +58,8 @@ export default function SiteHeaderBar(
               size="none"
               aria-label={source.label}
               title={source.label}
-              class="size-11 sm:size-9"
+              // A phone's row has no room for it; the footer links the source on every page.
+              class="size-9 max-sm:hidden"
               data-e2e="site-github"
             >
               <IconGitHub class="size-5" aria-hidden="true" />

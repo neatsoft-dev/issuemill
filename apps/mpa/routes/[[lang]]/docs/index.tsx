@@ -14,7 +14,7 @@ import { define } from "../../../utils.ts"
 export const DOCS_HEAD = {
   title: `${SITE_NAME} docs: start, then run your own copy`,
   description:
-    `How to start with ${SITE_NAME} today, and how to deploy, back up and run your own copy once its source opens. Kept in step with main.`,
+    `How to start with ${SITE_NAME} today, and how to install, deploy and back up your own copy. Kept in step with main.`,
 }
 
 /** One card of the index: a guide. */
@@ -84,9 +84,8 @@ export default define.page(function DocsIndex({ state }) {
             </h1>
             <p class="text-lg text-muted text-pretty">
               How to start with {SITE_NAME}{" "}
-              today, and how to deploy, back up and run your own copy once its source opens. The
-              same guides as the repository's <code dir="ltr">docs</code> folder, kept in step with
-              {" "}
+              today, and how to install, deploy and back up your own copy. The same guides as the
+              repository's <code dir="ltr">docs</code> folder, kept in step with{" "}
               <code dir="ltr">main</code>.
             </p>
           </header>

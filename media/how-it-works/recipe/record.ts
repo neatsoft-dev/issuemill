@@ -35,7 +35,7 @@ const VIDEO = {
   script: `media/how-it-works/recipe/record.ts`,
   title: `Issuemill`,
   claim: `How it works: the loop in four steps`,
-  /** The repository is private, so the end card names where the panel and its website live. */
+  /** The end card names where the panel and its website live. */
   end: `antonshubin.com`,
   /** Served beside the home video's files by one flat list of names (`routes/video/[file].ts`). */
   name: `how-it-works`,

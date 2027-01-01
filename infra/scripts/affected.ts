@@ -71,6 +71,7 @@ export const TABLE: Readonly<Record<string, readonly Target[]>> = {
   "docs/backups.md": [`mpa`],
   "docs/certificates.md": [`mpa`],
   "docs/deploy.md": [`mpa`],
+  "docs/install.md": [`mpa`],
   "docs/operator-access.md": [`mpa`],
   "docs/releases.md": [`mpa`],
   "docs/restore.md": [`mpa`],

@@ -42,7 +42,7 @@ const VIDEO = {
   script: `media/digest/recipe/record.ts`,
   title: `Issuemill`,
   claim: `How it works: the retro and the digest`,
-  /** The repository is private, so the end card names where the panel and its website live. */
+  /** The end card names where the panel and its website live. */
   end: `antonshubin.com`,
   /** Served beside the other videos' files by one flat list of names (`routes/video/[file].ts`). */
   name: `retro-digest`,

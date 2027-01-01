@@ -9,7 +9,7 @@ tldr:
   - "Chaque formule demande votre propre abonnement Claude (de 20 à 200 $ par mois) et une machine sur laquelle tournent les agents."
   - "Le travail des agents coûte peu : 5,59 $ de Claude en médiane par modification fusionnée, sur 859 des miennes, au tarif public de l’API, alors que je payais un abonnement."
   - "Le vrai coût, c’est une personne : quelqu’un qui répond aux agents, lit ce qu’ils livrent et fait tourner la machine."
-  - "{product} sera gratuit à faire tourner vous-même dès l’ouverture du code source ; l’installation coûte 1 500 $ (900 $ pour les cinq premiers clients), le service managé à partir de 2 000 $ par mois."
+  - "{product} est gratuit à faire tourner vous-même ; l’installation coûte 1 500 $ (900 $ pour les cinq premiers clients), le service managé à partir de 2 000 $ par mois."
 topic: "Pour les fondateurs"
 intro: "Le développement logiciel avec des agents IA coûte un abonnement Claude, une machine et le temps d’une personne. Le travail des agents est la petite partie : la modification médiane fusionnée par mes agents en novembre a consommé 5,59 $ de Claude au tarif public de l’API, alors que je payais un abonnement. Voici chaque coût, avec mes propres chiffres."
 coverAlt: "Sur une balance, un petit robot qui empile des cubes en bois pour faire une maisonnette monte dans le plateau léger, tandis que le plateau lourd s’enfonce sous un grand sablier et une chaise de bureau vide avec une tasse de café sur l’assise."
@@ -49,8 +49,8 @@ formule je ne vous revends Claude, et les sections suivantes expliquent pourquoi
 
 « Vous le faites tourner vous-même » veut dire le produit entier, avec toutes ses fonctions, sous
 licence AGPL-3.0 : libre à utiliser et à modifier, et si vous proposez une copie modifiée à d’autres
-personnes sous forme de service, vous partagez vos modifications. Vous pourrez le télécharger quand
-le code source sera ouvert. D’ici là, les trois autres lignes sont le moyen de l’obtenir.
+personnes sous forme de service, vous partagez vos modifications.
+[Le code source est sur GitHub](https://github.com/neatsoft-dev/issuemill).
 
 Les frais d’installation couvrent l’installation sur votre machine, jusqu’à cinq de vos dépôts de
 code connectés (un dépôt, c’est le code d’un projet et son historique), les règles adaptées à votre

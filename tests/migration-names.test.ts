@@ -12,7 +12,7 @@
  * prefix sorts after every one of them. They keep their names: databases know them by name.
  *
  * The test compares the working tree with a base it reads from git, and uses no network: only
- * Woodpecker's clone step holds this private repository's GitHub login.
+ * Woodpecker's clone step fetches.
  *
  * - A `pull_request` run compares with `refs/remotes/origin/<target>`, which its clone fetches, and
  *   where the branch forked from it. A new file must be named by the time and sort after the newest

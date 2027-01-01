@@ -1,6 +1,7 @@
 /**
  * Holds `docs/README.md`, the docs map, to the files under `docs/`: every Markdown file there is
- * linked from the map, and every Markdown file the map links to exists. An agent reads the map to
+ * linked from the map or named there as private (the public copy of the repository leaves those
+ * out), and every Markdown file the map links to exists. An agent reads the map to
  * find the doc for its task, so a doc missing from it is a doc nobody finds.
  */
 
@@ -30,8 +31,15 @@ async function mapLinks(): Promise<Set<string>> {
   return new Set(links.filter((link) => !link.startsWith(`../`) && !link.includes(`://`)))
 }
 
+/** The Markdown files the map names as private: a path in backticks, then the words below. */
+async function privateFiles(): Promise<Set<string>> {
+  const text = await Deno.readTextFile(`${DOCS}/${MAP}`)
+  const named = text.matchAll(/`([^`\s]+\.md)`\s+\(not\s+in\s+the\s+public\s+copy\)/g)
+  return new Set([...named].map((match) => match[1]))
+}
+
 Deno.test(`docs map: links every Markdown file under docs/`, async () => {
-  const links = await mapLinks()
+  const links = (await mapLinks()).union(await privateFiles())
   const missing = (await docFiles()).filter((file) => !links.has(file))
   expect(
     missing,

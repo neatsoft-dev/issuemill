@@ -32,7 +32,7 @@ doing it yourself first, because it is a good case.
 ## Why would you run the agents yourself?
 
 It costs nothing but your time. {product} is free under the AGPL-3.0 licence with every feature,
-nothing held back for a paid tier, and you can run it yourself once the source opens. Your bill is
+nothing held back for a paid tier, and you can run it yourself today. Your bill is
 your Claude subscription and a machine. What that comes to is in
 [What it costs to have AI agents build your software](/blog/what-ai-agents-cost-to-build-your-software).
 

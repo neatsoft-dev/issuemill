@@ -7,7 +7,7 @@ when:
 labels:
   lane: "${CI_COMMIT_SOURCE_BRANCH:0:4}"
 
-# As in release.yml, only the trusted clone plugin can fetch both refs in this private repo.
+# As in release.yml, the trusted clone plugin fetches both refs, so a private copy works too.
 clone:
   main:
     image: docker.io/woodpeckerci/plugin-git:2.11.0

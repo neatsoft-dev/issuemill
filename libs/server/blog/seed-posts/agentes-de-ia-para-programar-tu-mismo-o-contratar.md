@@ -32,8 +32,7 @@ primero la opción de hacerlo tú mismo, porque tiene buenos argumentos.
 ## ¿Por qué usar los agentes tú mismo?
 
 No cuesta nada más que tu tiempo. {product} es gratis bajo la licencia AGPL-3.0, con todas las
-funciones y nada reservado para un plan de pago, y podrás instalarlo tú mismo cuando se abra el
-código fuente. Tu factura es tu suscripción a Claude y una máquina. A cuánto suma eso lo cuento en
+funciones y nada reservado para un plan de pago, y ya puedes instalarlo tú mismo. Tu factura es tu suscripción a Claude y una máquina. A cuánto suma eso lo cuento en
 [Cuánto cuesta desarrollar software con agentes de IA](/es/blog/cuanto-cuesta-desarrollar-software-con-agentes-de-ia).
 
 Nadie se interpone entre tú y tu código. Los agentes trabajan en tu máquina, en tu GitHub, con tu

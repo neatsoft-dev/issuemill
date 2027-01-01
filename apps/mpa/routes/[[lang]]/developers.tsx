@@ -14,7 +14,7 @@ import { define } from "../../utils.ts"
 export const DEVELOPERS_PATH = `/developers`
 
 /** The day the page's content last changed. */
-export const DEVELOPERS_UPDATED = `2026-12-25`
+export const DEVELOPERS_UPDATED = `2026-12-27`
 
 /**
  * The properties every run's systemd unit gets, as `libs/server/engine-runs/systemd-runner.ts`
@@ -73,11 +73,11 @@ function P({ children }: { children: ComponentChildren }) {
 /**
  * `/developers`: the technical deep dive a developer reads before trusting the software. How the
  * queue picks, the run and its systemd unit, the reviewer and merge on green, the limits, the real
- * numbers (when `numbers.json` has them), the MCP server, the stack, and the email list for the
- * day the source opens. The only page with the list's form; it hides the footer's then.
+ * numbers (when `numbers.json` has them), the MCP server, the stack, the install guide and
+ * the email list. The only page with the list's form; it hides the footer's then.
  */
 export default define.page(function Developers({ state }) {
-  const { t, language, rich } = useSite()
+  const { t, language, href, rich } = useSite()
   const format = useFormat().utc()
   const count = new Intl.NumberFormat(language)
   const head = {
@@ -107,6 +107,10 @@ export default define.page(function Developers({ state }) {
     }]
     : []
   const ticket = state.formTicket
+  const { source, install, subscribe } = stageActions()
+  const link = (to?: string) => (text: ComponentChildren) =>
+    to ? <a href={to} class="underline underline-offset-4">{text}</a> : text
+  const guide = link(install && href(install))
   return (
     <SiteFrame
       state={state}
@@ -119,11 +123,7 @@ export default define.page(function Developers({ state }) {
         title={t.t(`Dev.heading`)}
         lead={t.t(`Dev.lead`, site)}
         updated={DEVELOPERS_UPDATED}
-        note={ticket
-          ? rich(`Dev.note`, {
-            install: (text) => <a href="#install" class="underline underline-offset-4">{text}</a>,
-          })
-          : t.t(`Dev.installNoForm`)}
+        note={rich(`Dev.note`, { source: link(source), install: guide })}
         from="developers"
         inShort={[
           t.t(`Dev.short1`),
@@ -229,18 +229,17 @@ export default define.page(function Developers({ state }) {
           {
             id: `install`,
             title: t.t(`Dev.installTitle`),
-            children: ticket
-              ? (
-                <div class="flex flex-col gap-4" data-e2e="developers-install">
-                  <P>{t.t(`Dev.installText`, site)}</P>
-                  <NewsletterForm
-                    id="developers"
-                    ticket={ticket}
-                    submit={t.t(stageActions().subscribe)}
-                  />
-                </div>
-              )
-              : <P>{t.t(`Dev.installNoForm`)}</P>,
+            children: (
+              <div class="flex flex-col gap-4" data-e2e="developers-install">
+                <P>{rich(`Dev.installText`, { install: guide })}</P>
+                {ticket && (
+                  <>
+                    <P>{t.t(`Dev.installNews`, site)}</P>
+                    <NewsletterForm id="developers" ticket={ticket} submit={t.t(subscribe)} />
+                  </>
+                )}
+              </div>
+            ),
           },
         ]}
         readNext={[

@@ -59,12 +59,10 @@ export default {
   "NewsletterForm.placeholder": "vous@exemple.fr",
   "NewsletterForm.submit": "S’abonner",
   "NewsletterForm.honeypot": "Laissez ce champ vide",
-  "NewsletterOff.lead": "Pour savoir quand {site} évolue, suivez ses versions sur GitHub.",
   "NewsletterOff.leadClosed": "Pour savoir quand {site} évolue, écrivez-moi.",
   "NewsletterOff.notice":
     "Ce site ne prend pas d’abonnements pour le moment et n’envoie pas la newsletter. Les liens de confirmation et de désabonnement fonctionneront à nouveau dès sa réactivation.",
   "NewsletterOff.noticeTitle": "La newsletter est désactivée",
-  "NewsletterOff.releases": "Versions sur GitHub",
   "NewsletterOff.title": "La newsletter de {site}",
   "NewsletterOff.signupUnavailable":
     "L’inscription est temporairement indisponible. Veuillez réessayer dans une minute.",
@@ -275,7 +273,7 @@ export default {
   "Pricing.freeName": "Le faire tourner vous-même",
   "Pricing.freePrice": "Gratuit",
   "Pricing.freeFits":
-    "Pour une équipe avec un développeur qui l’installe et le fait tourner seul. Toutes les fonctions, gratuitement, dès l’ouverture du code source.",
+    "Pour une équipe avec un développeur qui l’installe et le fait tourner seul. Toutes les fonctions, gratuitement.",
   "Pricing.pilot":
     "{pilot} pour les cinq premiers. Vous l’avez avant qu’il soit peaufiné, et vous me dites ce qui a cassé.",
   "Pricing.included": "Ce qui est inclus",
@@ -291,7 +289,7 @@ export default {
     "Parce que les agents tournent avec votre propre abonnement Claude, que vous connectez vous-même sur votre serveur. Votre connexion ne m’arrive jamais, et vous voyez exactement ce que Claude vous coûte. Je ne paie jamais cet usage, je ne le revends pas et il ne passe jamais par moi.",
   "Pricing.q2": "Puis-je commencer par la version gratuite et commander l’installation plus tard ?",
   "Pricing.a2":
-    "Oui. Dès l’ouverture du code source, votre développeur peut l’installer et le faire tourner seul, gratuitement. Si vous voulez ensuite que je l’installe, écrivez-moi pour vous renseigner sur l’installation.",
+    "Oui. Votre développeur peut l’installer et le faire tourner seul, gratuitement. Si vous voulez ensuite que je l’installe, écrivez-moi pour vous renseigner sur l’installation.",
   "Pricing.q3": "Que comprend l’installation ?",
   "Pricing.a3":
     "Je l’installe sur votre serveur, je connecte jusqu’à cinq projets, je fixe les règles et je passe en revue la première semaine avec vous. Sa page détaille chaque étape et ce que vous avez à la fin.",
@@ -384,7 +382,7 @@ export default {
     "Faire tourner le logiciel sur votre propre serveur, pas sur celui de quelqu’un d’autre.",
   "Glossary.agplName": "Open source, AGPL-3.0",
   "Glossary.agplText":
-    "Le code est libre d’utilisation et de modification. Si vous le modifiez et le proposez à d’autres sur internet, vous devez partager vos changements sous la même licence. Le code source n’est pas encore public.",
+    "Le code est libre d’utilisation et de modification. Si vous le modifiez et le proposez à d’autres sur internet, vous devez partager vos changements sous la même licence. Le code source est sur GitHub.",
   "About.title": "À propos de {site} et d’Anton Shubin, qui le construit",
   "About.description":
     "Anton Shubin a créé {site} pour ses propres projets et le fait tourner dessus chaque jour. Il est libre sous AGPL-3.0 ; ses services d’installation et de gestion le financent.",
@@ -504,7 +502,7 @@ export default {
   "Security.reportText1":
     "Signalez-la en privé, s’il vous plaît, jamais dans une issue ou une publication publique. Dites ce qu’un attaquant peut faire, ce dont il a besoin au préalable, et comment reproduire le problème.",
   "Security.reportText2":
-    "Le code source n’est pas encore public, donc pour l’instant, <contact>écrivez-moi</contact>. Une fois qu’il sera ouvert, utilisez le signalement privé de GitHub sur le dépôt, comme l’indique sa politique de sécurité. Vous recevez une réponse sous 7 jours.",
+    "Utilisez le <github>signalement privé de GitHub</github> : l’onglet Security du dépôt, puis « Report a vulnerability ». Ou <contact>écrivez-moi</contact>. Vous recevez une réponse sous 7 jours.",
   "Security.reportText3":
     "Les failles de Claude Code, de GitHub ou de votre CI relèvent de leurs éditeurs. Signalez-les-leur.",
   "Security.readHow": "Comment fonctionne {site}, étape par étape",
@@ -533,7 +531,7 @@ export default {
   "Dev.lead":
     "{site} lance Claude Code en mode headless sur votre propre machine Linux, une exécution par issue GitHub. Chaque exécution a des limites systemd, un agent relecteur vérifie chaque changement, et le changement est mergé dès que la CI est verte. C’est un logiciel libre sous AGPL-3.0.",
   "Dev.note":
-    "Le code source n’est pas encore public. <install>Recevez un e-mail à son ouverture</install>.",
+    "Le code source est sur <source>GitHub</source>. Lisez le <install>guide d’installation</install> pour le faire tourner vous-même.",
   "Dev.short1":
     "Une exécution de planification ordonne chaque backlog. Du code construit la file à partir des labels, des milestones et des liens « bloqué par », puis choisit l’issue suivante.",
   "Dev.short2": "Une exécution lead par issue, dans son propre git worktree.",
@@ -608,8 +606,8 @@ export default {
     "Il lui faut Linux avec systemd, Postgres, Claude Code, la CLI GitHub <code>gh</code> connectée, et <code>gitleaks</code>, qui analyse chaque réponse qu’il publie sur GitHub.",
   "Dev.installTitle": "Installation",
   "Dev.installText":
-    "Le code source sera bientôt ouvert. Laissez votre e-mail pour recevoir un court message à son ouverture, et quand {site} évoluera.",
-  "Dev.installNoForm": "Le code source sera bientôt ouvert.",
+    "Le <install>guide d’installation</install> va d’une machine Linux vierge à la première exécution.",
+  "Dev.installNews": "Laissez votre e-mail pour recevoir un court message quand {site} évolue.",
   "Dev.readHow": "Comment ça marche, étape par étape",
   "Dev.readSecurity": "Ce qu’une exécution d’agent peut toucher, et ce qu’elle ne peut pas",
   "CmpFacts.source": "Source : <link>{host}</link>, vérifié le <time>{date}</time>",
@@ -1088,8 +1086,7 @@ export default {
   "Service.costServerAmount":
     "Par exemple un {serverName} avec {serverMemory} de mémoire : {server} par mois et des frais d’installation uniques de {serverSetup}, hors TVA.",
   "Service.costSite": "{site} lui-même",
-  "Service.costSiteAmount":
-    "Gratuit dès l’ouverture du code source, sous licence <agpl>AGPL-3.0</agpl>.",
+  "Service.costSiteAmount": "Gratuit, sous licence <agpl>AGPL-3.0</agpl>.",
   "Service.costsWhyTeam":
     "Pourquoi la formule Team pour une entreprise : Anthropic range ses formules Free, Pro et Max dans l’usage individuel, et sa formule Team dans l’usage commercial (<claude-terms>page juridique d’Anthropic</claude-terms>).",
   "Service.costsWhyServer":
@@ -1454,7 +1451,7 @@ export default {
   "Home.totalCost":
     "En plus de mon tarif, vous payez à Anthropic un abonnement Claude et à votre hébergeur un serveur. Je ne revends jamais d’usage d’IA.",
   "Home.freeRoute":
-    "Vous avez un développeur et voulez le faire tourner vous-même ? <developers>Ce sera gratuit, avec toutes les fonctions, dès l’ouverture du code source.</developers>",
+    "Vous avez un développeur et voulez le faire tourner vous-même ? <developers>C’est gratuit, avec toutes les fonctions.</developers>",
   "Home.compare": "Comparer les offres en détail",
   "Home.faqTitle": "Questions",
   "Home.faq1Question": "Dois-je m’y connaître en technique ?",
@@ -1467,7 +1464,7 @@ export default {
   "Home.faq3Answer": "À vous. Il est écrit dans votre propre compte GitHub et y reste.",
   "Home.faq4Question": "Que se passe-t-il si j’arrête ?",
   "Home.faq4Answer":
-    "Tout continue de tourner et reste à vous : le code, le serveur et le logiciel, que vous pourrez utiliser gratuitement dès l’ouverture du code source.",
+    "Tout continue de tourner et reste à vous : le code, le serveur et le logiciel, que vous pouvez utiliser gratuitement.",
   "Home.faq5Question": "Vous travaillez seul. Et si vous n’êtes pas disponible ?",
   "Home.faq5Answer":
     "Les agents s’arrêtent et attendent au lieu de deviner, et rien ne dépasse votre limite quotidienne. Votre code et votre serveur restent à vous : un autre ingénieur peut prendre le relais.",

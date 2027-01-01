@@ -43,7 +43,7 @@ any event you wire up, a schedule included, and by default writes its result to 
 My setup is a small program on my own machine that starts `claude -p` for each run, in its own
 systemd unit, and records everything in Postgres. How the loop works, from issue to merge, is in
 [Running Claude Code unattended on GitHub issues](/blog/running-claude-code-unattended-on-github-issues).
-It is {product}, free under AGPL-3.0; the source opens later.
+It is {product}, free under AGPL-3.0, and [its source is on GitHub](https://github.com/neatsoft-dev/issuemill).
 
 |                             | Claude Code GitHub Actions                                                                                            | Your own server                |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------ |

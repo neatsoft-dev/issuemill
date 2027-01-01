@@ -30,7 +30,7 @@ import { define } from "../../utils.ts"
 export const CHANGELOG_HEAD = {
   title: `${SITE_NAME} changelog: what changed, month by month`,
   description:
-    `Every feature and fix merged into ${SITE_NAME}, newest first, each linked to its pull request. ${SITE_NAME} is built in public and changes most weeks.`,
+    `Every feature and fix merged into ${SITE_NAME}, newest first. ${SITE_NAME} is built in public and changes most weeks.`,
 }
 
 /** The title of the monthly post a month links to once it is live. */
@@ -113,8 +113,8 @@ export const handler = define.handlers({
 const LINK = `font-medium text-primary underline`
 
 /**
- * The page's content, apart from its frame. Pull requests and the older history link to the
- * public `source`; while it is private (`undefined`), the page links neither.
+ * The page's content, apart from its frame. The older history links to the public
+ * `source`; while it is private (`undefined`), the page does not link it.
  */
 export function Changelog(
   { entries, posts, newsletter, now, source = stageActions().source }: {
@@ -162,11 +162,9 @@ export function Changelog(
             What changed in {SITE_NAME}
           </h1>
           <p class="text-lg text-muted text-pretty">
-            Every feature and fix merged into{" "}
-            {SITE_NAME}, newest first{history !== undefined && `, each linked to its pull request`}.
-            {" "}
-            {SITE_NAME} has no version numbers: what is on <code dir="ltr">main</code>{" "}
-            is the current {SITE_NAME}.
+            Every feature and fix merged into {SITE_NAME}, newest first. {SITE_NAME}{" "}
+            has no version numbers: what is on <code dir="ltr">main</code> is the current{" "}
+            {SITE_NAME}.
           </p>
           {pulse && (
             <p class="text-sm text-muted" data-e2e="changelog-pulse">
@@ -181,8 +179,12 @@ export function Changelog(
           )}
           <p class="text-sm text-muted text-pretty">
             {SITE_NAME}{" "}
-            is built by one developer, Anton Shubin, who runs it for his own work every day. Its
-            source will open under AGPL-3.0.
+            is built by one developer, Anton Shubin, who runs it for his own work every day.{" "}
+            {source === undefined ? `It is free software under AGPL-3.0.` : (
+              <>
+                Its source is on <a href={source} class={LINK}>GitHub</a> under AGPL-3.0.
+              </>
+            )}
           </p>
           <p class="text-sm">
             Subscribe:{" "}
@@ -202,14 +204,11 @@ export function Changelog(
             </aside>
             <div class="mt-12 flex min-w-0 flex-col gap-12 xl:col-start-2" data-e2e="changelog">
               <ChangeList
-                labels={{
-                  ...CHANGE_LIST_LABELS,
-                  pullRequest: (n) => `Pull request ${n} on GitHub`,
-                }}
+                labels={CHANGE_LIST_LABELS}
                 months={months.map((month) => {
                   const post = posts.get(monthPostTitle(month.title))
                   return {
-                    ...changeMonth(month, source),
+                    ...changeMonth(month),
                     note: post && (
                       <a href={post} class={LINK}>Read "{monthPostTitle(month.title)}"</a>
                     ),

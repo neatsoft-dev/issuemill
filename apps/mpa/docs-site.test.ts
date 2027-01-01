@@ -3,6 +3,7 @@ import { describe, it } from "@std/testing/bdd"
 import { walk } from "@std/fs/walk"
 import { fromFileUrl } from "@std/path"
 import { REPOSITORY_URL } from "./brand.ts"
+import { WATCH_ID } from "./islands/watch-button.tsx"
 import { localePath } from "./languages.ts"
 import {
   DOC_SLUGS,
@@ -195,14 +196,22 @@ describe(`the published guides`, () => {
     expect(pointing).toEqual([])
   })
 
-  it(`leads from the start guide only to the video, the blog, the newsletter, pricing and the contact page, naming no sign-up, live demo or Seed`, async () => {
+  it(`leads from the start guide only to the video, the blog, the newsletter, pricing, the contact page, the source and the install guide, naming no sign-up, live demo or Seed`, async () => {
     const doc = readDoc(`start-with-issuemill`, siteGerman)!
     const source = await Deno.readTextFile(`${ROOT}docs/start-with-issuemill.md`)
     const hrefs = [...doc.html.matchAll(/<a href="([^"]*)"/g)].map(([, href]) => href)
 
     expect(DOC_SLUGS[0]).toBe(`start-with-issuemill`)
     expect(hrefs.sort()).toEqual(
-      [`/de#demo`, `/de/blog`, `/de/subscribe`, `/de/pricing`, `/de/contact`].sort(),
+      [
+        `/de#${WATCH_ID}`,
+        `/de/blog`,
+        `/de/subscribe`,
+        `/de/pricing`,
+        `/de/contact`,
+        `/de/docs/install`,
+        `${REPOSITORY_URL}/blob/main/README.md`,
+      ].sort(),
     )
     expect(source).not.toMatch(/sign[- ]?up|live demo|try it|\bSeed\b/i)
   })

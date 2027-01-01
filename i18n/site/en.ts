@@ -54,12 +54,10 @@ export default {
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "Subscribe",
   "NewsletterForm.honeypot": "Leave this field blank",
-  "NewsletterOff.lead": "To hear when {site} changes, watch its releases on GitHub.",
   "NewsletterOff.leadClosed": "To hear when {site} changes, write to me.",
   "NewsletterOff.notice":
     "This site isn't taking subscriptions right now and isn't sending the newsletter. Confirm and unsubscribe links will work again once it's back on.",
   "NewsletterOff.noticeTitle": "The newsletter is off",
-  "NewsletterOff.releases": "Releases on GitHub",
   "NewsletterOff.title": "The {site} newsletter",
   "NewsletterOff.signupUnavailable":
     "Signup is temporarily unavailable. Please try again in a minute.",
@@ -254,7 +252,7 @@ export default {
   "Pricing.freeName": "Run it yourself",
   "Pricing.freePrice": "Free",
   "Pricing.freeFits":
-    "For a team with a developer, who installs and runs it alone. Every feature, free, once the source opens.",
+    "For a team with a developer, who installs and runs it alone. Every feature, free.",
   "Pricing.pilot":
     "{pilot} for the first five. You get it before it is polished and tell me what broke.",
   "Pricing.included": "What's included",
@@ -269,7 +267,7 @@ export default {
     "Because the agents run on your own Claude subscription, signed in by you on your server. Your login never reaches me, and you see exactly what Claude costs you. I never pay for, resell or route that usage.",
   "Pricing.q2": "Can I start with the free version and buy setup later?",
   "Pricing.a2":
-    "Yes. Once the source opens, your developer can install and run it alone, for free. If you want me to set it up later, write to me and ask about the setup.",
+    "Yes. Your developer can install and run it alone, for free. If you want me to set it up later, write to me and ask about the setup.",
   "Pricing.q3": "What does the setup include?",
   "Pricing.a3":
     "I install it on your server, connect up to five projects, set the rules and read the first week with you. Its page lists every step and what you have at the end.",
@@ -358,7 +356,7 @@ export default {
   "Glossary.selfHostedText": "Running the software on your own server, not on anyone else's.",
   "Glossary.agplName": "Open source, AGPL-3.0",
   "Glossary.agplText":
-    "The code is free to use and change. If you change it and offer it to others over the internet, you must share your changes under the same licence. The source is not public yet.",
+    "The code is free to use and change. If you change it and offer it to others over the internet, you must share your changes under the same licence. The source is on GitHub.",
   "About.title": "About {site} and Anton Shubin, who builds it",
   "About.description":
     "Anton Shubin built {site} for his own projects and runs it on them every day. It is free under AGPL-3.0; his setup and managed services pay for it.",
@@ -475,7 +473,7 @@ export default {
   "Security.reportText1":
     "Please report it privately, never in a public issue or post. Say what an attacker can do, what they need first, and how to reproduce it.",
   "Security.reportText2":
-    "The source is not public yet, so for now <contact>write to me</contact>. Once it opens, use GitHub's private reporting on the repository, as its security policy says. You get an answer within 7 days.",
+    "Use <github>GitHub's private reporting</github>: the repository's Security tab, then “Report a vulnerability”. Or <contact>write to me</contact>. You get an answer within 7 days.",
   "Security.reportText3":
     "Holes in Claude Code, GitHub or your CI belong to their makers. Report those to them.",
   "Security.readHow": "How {site} works, step by step",
@@ -502,7 +500,8 @@ export default {
   "Dev.heading": "Run Claude Code unattended on your GitHub issues",
   "Dev.lead":
     "{site} starts headless Claude Code on your own Linux machine, one run per GitHub issue. Every run has systemd limits, a reviewer agent checks every change, and the change merges once CI is green. It is free software under AGPL-3.0.",
-  "Dev.note": "The source is not public yet. <install>Get an email when it opens</install>.",
+  "Dev.note":
+    "The source is on <source>GitHub</source>. Read the <install>install guide</install> to run it yourself.",
   "Dev.short1":
     "A planning run puts each backlog in order. Code builds the queue from labels, milestones and blocked-by links, and picks the next issue.",
   "Dev.short2": "One lead run per issue, in its own git worktree.",
@@ -574,8 +573,8 @@ export default {
     "It needs Linux with systemd, Postgres, Claude Code, the GitHub CLI <code>gh</code> signed in, and <code>gitleaks</code>, which scans every answer it posts on GitHub.",
   "Dev.installTitle": "Install",
   "Dev.installText":
-    "The source opens soon. Leave your email to get a short note when it opens, and when {site} changes.",
-  "Dev.installNoForm": "The source opens soon.",
+    "The <install>install guide</install> goes from a clean Linux machine to the first run.",
+  "Dev.installNews": "Leave your email to get a short note when {site} changes.",
   "Dev.readHow": "How it works, step by step",
   "Dev.readSecurity": "What an agent run can and cannot touch",
   "CmpFacts.source": "Source: <link>{host}</link>, checked <time>{date}</time>",
@@ -1038,7 +1037,7 @@ export default {
   "Service.costServerAmount":
     "For example a {serverName} with {serverMemory} of memory: {server} a month and a one-time {serverSetup} setup fee, before VAT.",
   "Service.costSite": "{site} itself",
-  "Service.costSiteAmount": "Free once the source opens, under the <agpl>AGPL-3.0</agpl> licence.",
+  "Service.costSiteAmount": "Free, under the <agpl>AGPL-3.0</agpl> licence.",
   "Service.costsWhyTeam":
     "Why the Team plan for a company: Anthropic puts its Free, Pro and Max plans under individual use, and its Team plan under commercial use (<claude-terms>Anthropic's legal page</claude-terms>).",
   "Service.costsWhyServer":
@@ -1379,7 +1378,7 @@ export default {
   "Home.totalCost":
     "Besides my price, you pay Anthropic for a Claude subscription and your host for a server. I never resell AI usage.",
   "Home.freeRoute":
-    "Have a developer and want to run it yourself? <developers>It will be free, every feature, once the source opens.</developers>",
+    "Have a developer and want to run it yourself? <developers>It is free, with every feature.</developers>",
   "Home.compare": "Compare the offers in detail",
   "Home.faqTitle": "Questions",
   "Home.faq1Question": "Do I need to be technical?",
@@ -1392,7 +1391,7 @@ export default {
   "Home.faq3Answer": "You do. It is written into your own GitHub account and stays there.",
   "Home.faq4Question": "What happens if I stop?",
   "Home.faq4Answer":
-    "Everything keeps running and stays yours: the code, the server and the software, which will be free to run once the source opens.",
+    "Everything keeps running and stays yours: the code, the server and the software, which is free to run.",
   "Home.faq5Question": "You are one person. What if you are unavailable?",
   "Home.faq5Answer":
     "The agents stop and wait instead of guessing, and nothing runs past your daily limit. Your code and server stay yours, so another engineer can take over.",

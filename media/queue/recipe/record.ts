@@ -32,7 +32,7 @@ const VIDEO = {
   script: `media/queue/recipe/record.ts`,
   title: `Issuemill`,
   claim: `How it works: code picks the next issue`,
-  /** The repository is private, so the end card names where the panel and its website live. */
+  /** The end card names where the panel and its website live. */
   end: `antonshubin.com`,
   /** Served beside the other videos' files by one flat list of names (`routes/video/[file].ts`). */
   name: `queue`,

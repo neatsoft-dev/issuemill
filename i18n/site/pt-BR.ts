@@ -60,12 +60,10 @@ export default {
   "NewsletterForm.placeholder": "voce@exemplo.com",
   "NewsletterForm.submit": "Inscrever-se",
   "NewsletterForm.honeypot": "Deixe este campo em branco",
-  "NewsletterOff.lead": "Para saber quando o {site} mudar, acompanhe as releases no GitHub.",
   "NewsletterOff.leadClosed": "Para saber quando o {site} mudar, fale comigo.",
   "NewsletterOff.notice":
     "No momento, este site não está aceitando inscrições nem enviando a newsletter. Os links de confirmação e de cancelamento voltam a funcionar quando ela for reativada.",
   "NewsletterOff.noticeTitle": "A newsletter está pausada",
-  "NewsletterOff.releases": "Releases no GitHub",
   "NewsletterOff.title": "A newsletter do {site}",
   "NewsletterOff.signupUnavailable":
     "A inscrição está temporariamente indisponível. Tente novamente em um minuto.",
@@ -268,7 +266,7 @@ export default {
   "Pricing.freeName": "Rode você mesmo",
   "Pricing.freePrice": "Grátis",
   "Pricing.freeFits":
-    "Para um time com um desenvolvedor, que instala e roda o software sozinho. Todos os recursos, de graça, quando o código-fonte abrir.",
+    "Para um time com um desenvolvedor, que instala e roda o software sozinho. Todos os recursos, de graça.",
   "Pricing.pilot":
     "{pilot} para os cinco primeiros clientes. Você recebe antes do acabamento final e me conta o que quebrou.",
   "Pricing.included": "O que está incluído",
@@ -283,7 +281,7 @@ export default {
     "Porque os agentes rodam na sua própria assinatura do Claude, com o login feito por você no seu servidor. Seu login nunca chega até mim, e você vê exatamente quanto o Claude custa para você. Nunca pago, revendo ou faço passar por mim esse uso.",
   "Pricing.q2": "Posso começar com a versão grátis e contratar a instalação depois?",
   "Pricing.a2":
-    "Sim. Quando o código-fonte abrir, seu desenvolvedor pode instalar e rodar o software sozinho, de graça. Se mais tarde você quiser que eu faça a instalação, é só me escrever e perguntar sobre ela.",
+    "Sim. Seu desenvolvedor pode instalar e rodar o software sozinho, de graça. Se mais tarde você quiser que eu faça a instalação, é só me escrever e perguntar sobre ela.",
   "Pricing.q3": "O que a instalação inclui?",
   "Pricing.a3":
     "Eu instalo no seu servidor, conecto até cinco projetos, defino as regras e acompanho a primeira semana com você. A página da instalação mostra cada passo e o que você tem no final.",
@@ -373,7 +371,7 @@ export default {
   "Glossary.selfHostedText": "Rodar o software no seu próprio servidor, não no de outra pessoa.",
   "Glossary.agplName": "Código aberto, AGPL-3.0",
   "Glossary.agplText":
-    "O código é livre para usar e alterar. Se você o alterar e oferecer a outras pessoas pela internet, precisa compartilhar suas mudanças sob a mesma licença. O código-fonte ainda não é público.",
+    "O código é livre para usar e alterar. Se você o alterar e oferecer a outras pessoas pela internet, precisa compartilhar suas mudanças sob a mesma licença. O código-fonte está no GitHub.",
   "About.title": "Sobre o {site} e Anton Shubin, quem o constrói",
   "About.description":
     "Anton Shubin criou o {site} para os próprios projetos e o usa neles todos os dias. É livre sob AGPL-3.0; os serviços de instalação e gestão dele pagam o projeto.",
@@ -491,7 +489,7 @@ export default {
   "Security.reportText1":
     "Por favor, relate em particular, nunca em uma issue ou post público. Diga o que um atacante consegue fazer, do que ele precisa antes e como reproduzir.",
   "Security.reportText2":
-    "O código-fonte ainda não é público, então, por enquanto, <contact>escreva para mim</contact>. Quando ele for aberto, use o relato privado do GitHub no repositório, como diz a política de segurança dele. Você recebe uma resposta em até 7 dias.",
+    "Use o <github>relato privado do GitHub</github>: a aba Security do repositório e depois “Report a vulnerability”. Ou <contact>escreva para mim</contact>. Você recebe uma resposta em até 7 dias.",
   "Security.reportText3":
     "Falhas no Claude Code, no GitHub ou na sua CI são responsabilidade de quem os faz. Relate a eles.",
   "Security.readHow": "Como o {site} funciona, passo a passo",
@@ -519,7 +517,7 @@ export default {
   "Dev.lead":
     "O {site} inicia o Claude Code em modo headless na sua própria máquina Linux, uma execução por issue do GitHub. Cada execução tem limites do systemd, um agente revisor confere cada mudança e a mudança recebe merge assim que a CI fica verde. É software livre sob a AGPL-3.0.",
   "Dev.note":
-    "O código-fonte ainda não é público. <install>Receba um e-mail quando ele for aberto</install>.",
+    "O código-fonte está no <source>GitHub</source>. Leia o <install>guia de instalação</install> para rodar por conta própria.",
   "Dev.short1":
     "Uma execução de planejamento coloca cada backlog em ordem. O código monta a fila a partir de labels, milestones e links de “bloqueada por”, e escolhe a próxima issue.",
   "Dev.short2": "Uma execução lead por issue, no próprio git worktree.",
@@ -593,8 +591,8 @@ export default {
     "Ele precisa de Linux com systemd, Postgres, Claude Code, a CLI do GitHub <code>gh</code> conectada e o <code>gitleaks</code>, que examina cada resposta que ele publica no GitHub.",
   "Dev.installTitle": "Instalação",
   "Dev.installText":
-    "O código-fonte será aberto em breve. Deixe seu e-mail para receber um aviso curto quando ele for aberto e quando o {site} mudar.",
-  "Dev.installNoForm": "O código-fonte será aberto em breve.",
+    "O <install>guia de instalação</install> vai de uma máquina Linux limpa até a primeira execução.",
+  "Dev.installNews": "Deixe seu e-mail para receber um aviso curto quando o {site} mudar.",
   "Dev.readHow": "Como funciona, passo a passo",
   "Dev.readSecurity": "Em que uma execução de agente pode mexer, e em que não pode",
   "CmpFacts.source": "Fonte: <link>{host}</link>, verificado em <time>{date}</time>",
@@ -1070,8 +1068,7 @@ export default {
   "Service.costServerAmount":
     "Por exemplo, um {serverName} com {serverMemory} de memória: {server} por mês e uma taxa única de instalação de {serverSetup}, sem impostos.",
   "Service.costSite": "O próprio {site}",
-  "Service.costSiteAmount":
-    "Grátis quando o código-fonte abrir, sob a licença <agpl>AGPL-3.0</agpl>.",
+  "Service.costSiteAmount": "Grátis, sob a licença <agpl>AGPL-3.0</agpl>.",
   "Service.costsWhyTeam":
     "Por que o plano Team para uma empresa: a Anthropic coloca os planos Free, Pro e Max como uso individual, e o plano Team como uso comercial (<claude-terms>página jurídica da Anthropic</claude-terms>).",
   "Service.costsWhyServer":
@@ -1433,7 +1430,7 @@ export default {
   "Home.totalCost":
     "Além do meu preço, você paga à Anthropic uma assinatura do Claude e à sua hospedagem um servidor. Nunca revendo uso de IA.",
   "Home.freeRoute":
-    "Tem um desenvolvedor e quer rodar por conta própria? <developers>Vai ser grátis, com todos os recursos, quando o código-fonte abrir.</developers>",
+    "Tem um desenvolvedor e quer rodar por conta própria? <developers>É grátis, com todos os recursos.</developers>",
   "Home.compare": "Compare as opções em detalhes",
   "Home.faqTitle": "Perguntas",
   "Home.faq1Question": "Preciso entender de tecnologia?",
@@ -1446,7 +1443,7 @@ export default {
   "Home.faq3Answer": "Seu. Ele é escrito na sua própria conta do GitHub e fica lá.",
   "Home.faq4Question": "O que acontece se eu parar?",
   "Home.faq4Answer":
-    "Tudo continua funcionando e continua seu: o código, o servidor e o software, que você vai poder usar de graça quando o código-fonte abrir.",
+    "Tudo continua funcionando e continua seu: o código, o servidor e o software, que você pode usar de graça.",
   "Home.faq5Question": "Você é uma pessoa só. E se você ficar indisponível?",
   "Home.faq5Answer":
     "Os agentes param e esperam em vez de adivinhar, e nada passa do seu limite diário. Seu código e seu servidor continuam seus, então outro engenheiro pode assumir.",

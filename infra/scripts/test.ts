@@ -797,8 +797,8 @@ export async function git(args: string[]): Promise<string> {
  * The changes are the diff between the head and the target branch's tip, which also counts the
  * target's newer changes: a test whose imports reach neither runs the same code the target
  * already passed. The tip is `refs/remotes/origin/<target>`, which Woodpecker's clone step
- * fetches on a `pull_request` event (`fetch_target_branch` in `.woodpecker/ci.yml`): only that
- * step holds this private repository's GitHub login, so this function uses no network.
+ * fetches on a `pull_request` event (`fetch_target_branch` in `.woodpecker/ci.yml`): no later
+ * step fetches, so this function uses no network.
  * Title edits have no target ref. Use the forge list only when every path still exists
  * in this checkout. Missing paths may be deletions, renames or a stale list.
  * On a pull request, a git failure throws rather than quietly running every

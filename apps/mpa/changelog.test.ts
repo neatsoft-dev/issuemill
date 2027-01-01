@@ -110,12 +110,12 @@ describe(`groupByMonth`, () => {
     expect(months[1].fixed.map(({ number }) => number)).toEqual([3])
   })
 
-  it(`links each number to its pull request on GitHub`, () => {
+  it(`links no change to a pull request: the public source has none`, () => {
     const [month] = groupByMonth([entry(`new`, `Thing.`, AT, 612), entry(`new`, `Other.`, AT)])
 
-    expect(changeMonth(month, REPOSITORY_URL).added).toEqual([
-      { text: `Thing.`, number: 612, href: `${REPOSITORY_URL}/pull/612` },
-      { text: `Other.`, number: undefined, href: undefined },
+    expect(changeMonth(month).added).toEqual([
+      { text: `Thing.`, number: 612 },
+      { text: `Other.`, number: undefined },
     ])
   })
 })
@@ -165,7 +165,7 @@ describe(`the changelog page`, () => {
     expect(html).not.toContain(`data-e2e="changelog-pulse"`)
   })
 
-  it(`lists six months in full, names each pull request, and links a month's post once it exists, with every link to the history marked`, () => {
+  it(`lists six months in full, links no pull request, and links a month's post once it exists, with every link to the history marked`, () => {
     const entries = Array.from(
       { length: 8 },
       (_, index) =>
@@ -180,7 +180,9 @@ describe(`the changelog page`, () => {
 
     const months = [...html.matchAll(/<h2 id="(\d{4}-\d{2})"/g)].map((match) => match[1])
     expect(months).toEqual([`2026-10`, `2026-09`, `2026-08`, `2026-07`, `2026-06`, `2026-05`])
-    expect(html).toContain(`aria-label="Pull request 600 on GitHub"`)
+    expect(html).toContain(`Change 0.`)
+    expect(html).not.toContain(`Pull request 600`)
+    expect(html).not.toContain(`/pull/`)
     expect(html).toContain(`href="/blog/october"`)
     expect(html.match(new RegExp(`Read (?:&quot;|")What(?:&#39;|')s new in ${SITE_NAME}`, `g`)))
       .toHaveLength(1)

@@ -68,8 +68,8 @@ the host with it.
 - `check` runs `deno task check`: format, lint, type check and unit tests. On a pull request, the
   unit tests and `integration` run only the test files whose imports reach a file the pull request
   changes, against the tip of its target branch, and the log says how many ran and how many were
-  skipped. The clone step fetches that tip (`fetch_target_branch` in `clone:`), because only it
-  holds this private repository's GitHub login; when git cannot list the changes, the step fails.
+  skipped. The clone step fetches that tip (`fetch_target_branch` in `clone:`), because no later
+  step fetches; when git cannot list the changes, the step fails.
   A change the imports cannot show (`deno.lock`, a `deno.json`, `.woodpecker/`, the migrations,
   `schema.sql`, fixtures, the test scripts: `RUN_ALL` in `infra/scripts/test.ts`) runs them all,
   as does an edit with missing or invalid file data. Edits use Woodpecker’s `CI_PIPELINE_FILES`
@@ -79,8 +79,8 @@ the host with it.
   CI has no `heavy.sh` limiter, so `check` runs at once ([development.md](development.md)).
 - `secrets` scans commits for secrets with gitleaks, beside `check`, on every event `check` runs
   on. Every event scans the whole history of the commit, so a key added and then removed still
-  fails it. The workflow clones the whole history for it (`clone:` in ci.yml), because only the
-  clone step holds this private repository's GitHub login. The log shows each finding with its
+  fails it. The workflow clones the whole history for it (`clone:` in ci.yml), because no later
+  step fetches. The log shows each finding with its
   value redacted. Run it locally with `gitleaks git . --redact` (every branch) or
   `gitleaks git . --redact --log-opts=origin/main..HEAD` (only your branch's commits). A fake
   secret in a test file (`*.test.ts`, `*.test.tsx`) passes when its value contains `fake` (any

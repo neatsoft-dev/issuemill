@@ -129,20 +129,16 @@ describe(`the pricing page`, () => {
     expect(head).not.toMatch(/[\u2066-\u2069]|\\u206[6-9]/)
   })
 
-  it(`says in every language that running it yourself is free once the source opens`, async () => {
+  it(`says in every language that running it yourself is free`, async () => {
     for (const language of SITE_LANGUAGES) {
       const t = siteTranslator(language)
       const { html } = await open(localePath(language, `/pricing`))
       const costs = html.slice(html.indexOf(`id="costs"`), html.indexOf(`id="yours"`))
       const row = [...costs.matchAll(/<tr\b[\s\S]*?<\/tr>/g)].map(([tr]) => tr)
         .find((tr) => tr.includes(`AGPL-3.0`)) ?? ``
-      // The words `Pricing.freeFits` uses for the source opening: Japanese and Chinese put them
-      // before the features, the other languages end with them.
-      const clauses = t.t(`Pricing.freeFits`).split(/[.,。、，،]/).filter(Boolean)
-      const opening = clauses.at(language === `ja` || language === `zh-CN` ? -2 : -1)!.trim()
 
-      if (language === `en`) expect(opening).toBe(`once the source opens`)
-      expect(unescape(row.replace(/<[^>]+>/g, ``))).toContain(opening)
+      expect(unescape(row.replace(/<[^>]+>/g, ``)))
+        .toContain(t.t(`Service.costSiteAmount`).replace(/<[^>]+>/g, ``))
     }
   })
 

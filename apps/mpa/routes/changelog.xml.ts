@@ -5,9 +5,7 @@ import {
   CHANGELOG_FEED_PATH,
   CHANGELOG_PATH,
   type ChangelogEntry,
-  pullRequestUrl,
 } from "../changelog.ts"
-import { stageActions } from "../config.ts"
 import { define } from "../utils.ts"
 import { CHANGELOG_HEAD } from "./[[lang]]/changelog.tsx"
 
@@ -15,40 +13,31 @@ import { CHANGELOG_HEAD } from "./[[lang]]/changelog.tsx"
 export const FEED_ITEMS = 50
 
 /**
- * A feed item's link: the change's pull request in the public `source`, or its month on the
- * changelog `page` when it has no number or the source is private.
+ * The RSS 2.0 feed of `entries`: the newest {@link FEED_ITEMS}, or a valid feed with no items. Feed
+ * readers tell items apart by their link, so each carries its own `change` on the changelog page.
  */
-export function feedItemLink(
-  entry: ChangelogEntry,
-  page: string,
-  source: string | undefined = stageActions().source,
-): string {
-  return pullRequestUrl(entry, source) ?? `${page}#${entry.date.slice(0, 7)}`
+export function changelogFeed(entries: readonly ChangelogEntry[], origin: string): string {
+  const page = `${origin}${CHANGELOG_PATH}`
+  return rssXml(
+    {
+      title: `${SITE_NAME} changelog`,
+      link: page,
+      description: CHANGELOG_HEAD.description,
+      feedUrl: `${origin}${CHANGELOG_FEED_PATH}`,
+      language: `en`,
+    },
+    entries.slice(0, FEED_ITEMS).map((entry) => ({
+      title: `${entry.kind === `new` ? `New` : `Fixed`}: ${entry.text}`,
+      link: `${page}?change=${encodeURIComponent(entry.number ?? `${entry.date} ${entry.text}`)}`,
+      description: entry.text,
+      pubDate: new Date(entry.date),
+    })),
+  )
 }
 
-/**
- * The changelog's RSS 2.0 feed: its newest {@link FEED_ITEMS} changes, each linked as
- * {@link feedItemLink} says. With no history it is a valid feed with no items.
- */
 export const handler = define.handlers({
   GET(ctx) {
-    const origin = ctx.state.webAppOrigin
-    const page = `${origin}${CHANGELOG_PATH}`
-    const body = rssXml(
-      {
-        title: `${SITE_NAME} changelog`,
-        link: page,
-        description: CHANGELOG_HEAD.description,
-        feedUrl: `${origin}${CHANGELOG_FEED_PATH}`,
-        language: `en`,
-      },
-      CHANGELOG.entries.slice(0, FEED_ITEMS).map((entry) => ({
-        title: `${entry.kind === `new` ? `New` : `Fixed`}: ${entry.text}`,
-        link: feedItemLink(entry, page),
-        description: entry.text,
-        pubDate: new Date(entry.date),
-      })),
-    )
+    const body = changelogFeed(CHANGELOG.entries, ctx.state.webAppOrigin)
     return new Response(body, { headers: { "content-type": "application/rss+xml; charset=utf-8" } })
   },
 })

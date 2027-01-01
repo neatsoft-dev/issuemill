@@ -146,8 +146,7 @@ email. The first five customers pay $900. They accept rough edges and tell me wh
 own machine is the only one it has run on so far.
 
 You can also do every step yourself. {product} is free and open source under the AGPL-3.0 licence
-(you may use and change it, and changes you share stay open), with every feature, once the source
-opens. If you would rather I keep running it after the first week, that is the managed service, and
+(you may use and change it, and changes you share stay open), with every feature. If you would rather I keep running it after the first week, that is the managed service, and
 [how it works week by week](/blog/managed-ai-development-week-by-week) is its own post. If you want
 the setup, [tell me about your repositories](/contact).
 

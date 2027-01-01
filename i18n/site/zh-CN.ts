@@ -53,12 +53,10 @@ export default {
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "订阅",
   "NewsletterForm.honeypot": "请将此栏留空",
-  "NewsletterOff.lead": "想了解 {site} 的更新，可以在 GitHub 上关注它的版本发布。",
   "NewsletterOff.leadClosed": "想了解 {site} 的更新，可以给我留言。",
   "NewsletterOff.notice":
     "本站目前不接受订阅，也不发送邮件简报。重新开启后，确认链接和退订链接会恢复可用。",
   "NewsletterOff.noticeTitle": "邮件简报已关闭",
-  "NewsletterOff.releases": "GitHub 上的版本发布",
   "NewsletterOff.title": "{site} 邮件简报",
   "NewsletterOff.signupUnavailable": "暂时无法订阅。请一分钟后重试。",
   "NewsletterPage.about": "关于邮件简报",
@@ -235,8 +233,7 @@ export default {
   "Pricing.offersTitle": "合作方式，逐档说明",
   "Pricing.freeName": "自己运行",
   "Pricing.freePrice": "免费",
-  "Pricing.freeFits":
-    "适合有开发人员的团队，由开发人员独立安装和运行。源代码开放后，所有功能都免费。",
+  "Pricing.freeFits": "适合有开发人员的团队，由开发人员独立安装和运行。所有功能都免费。",
   "Pricing.pilot": "前五位客户 {pilot}。你会在它打磨完善之前就用上，并告诉我哪里出了问题。",
   "Pricing.included": "包含哪些内容",
   "Pricing.includedAbout": "包含哪些内容：{offer}",
@@ -250,7 +247,7 @@ export default {
     "因为智能体使用的是你自己的 Claude 订阅，由你在自己的服务器上登录。你的登录凭据永远不会到我手里，Claude 花了你多少钱，你也看得清清楚楚。我从不代付、转售或中转这部分用量。",
   "Pricing.q2": "我可以先用免费版，以后再购买部署服务吗？",
   "Pricing.a2":
-    "可以。源代码开放后，你的开发人员可以独立安装和运行，完全免费。之后如果想让我来部署，给我留言，咨询部署服务就行。",
+    "可以。你的开发人员可以独立安装和运行，完全免费。之后如果想让我来部署，给我留言，咨询部署服务就行。",
   "Pricing.q3": "部署服务包含哪些内容？",
   "Pricing.a3":
     "我把它安装到你的服务器上，接入最多五个项目，设定规则，并和你一起看完第一周的工作。部署服务的页面列出了每一个步骤，以及最终你会得到什么。",
@@ -334,7 +331,7 @@ export default {
   "Glossary.selfHostedText": "在你自己的服务器上运行软件，而不是在别人的服务器上。",
   "Glossary.agplName": "开源，AGPL-3.0",
   "Glossary.agplText":
-    "代码可以免费使用和修改。如果你修改了它，并通过互联网提供给他人使用，就必须以同一许可证公开你的修改。源代码尚未公开。",
+    "代码可以免费使用和修改。如果你修改了它，并通过互联网提供给他人使用，就必须以同一许可证公开你的修改。源代码已在 GitHub 上公开。",
   "About.title": "关于 {site} 和打造它的 Anton Shubin",
   "About.description":
     "Anton Shubin 为自己的项目打造了 {site}，每天都在这些项目上运行它。它以 AGPL-3.0 免费开源，由他的安装和托管运维服务支撑。",
@@ -444,7 +441,7 @@ export default {
   "Security.reportText1":
     "请私下报告，切勿发在公开的 Issue 或帖子里。说明攻击者能做什么、事先需要什么，以及如何复现。",
   "Security.reportText2":
-    "源代码尚未公开，所以目前请<contact>写信给我</contact>。开放之后，请按仓库安全政策的说明，使用 GitHub 的私密报告功能。你会在 7 天内收到回复。",
+    "请使用 <github>GitHub 的私密报告功能</github>：在仓库的“Security”标签页中选择“Report a vulnerability”。你也可以<contact>写信给我</contact>。你会在 7 天内收到回复。",
   "Security.reportText3":
     "Claude Code、GitHub 或你的 CI 中的漏洞归各自的开发方处理。请向他们报告。",
   "Security.readHow": "一步步看 {site} 如何工作",
@@ -470,7 +467,8 @@ export default {
   "Dev.heading": "让 Claude Code 无人值守地处理你的 GitHub Issue",
   "Dev.lead":
     "{site} 在你自己的 Linux 机器上以无头模式启动 Claude Code，每个 GitHub Issue 一次运行。每次运行都有 systemd 限制，评审智能体会检查每一处改动，CI 变绿后改动即被合并。它是采用 AGPL-3.0 许可的自由软件。",
-  "Dev.note": "源代码尚未公开。<install>开放时发邮件通知我</install>。",
+  "Dev.note":
+    "源代码已在 <source>GitHub</source> 上公开。想自己运行，请阅读<install>安装指南</install>。",
   "Dev.short1":
     "一次规划运行为每个待办列表排好顺序。代码根据标签、里程碑和 blocked-by 关联构建队列，并挑选下一个 Issue。",
   "Dev.short2": "每个 Issue 一次主管运行，各自在独立的 git worktree 中。",
@@ -537,9 +535,8 @@ export default {
   "Dev.stackNeeds":
     "它需要带 systemd 的 Linux、Postgres、Claude Code、已登录的 GitHub CLI <code>gh</code>，以及 <code>gitleaks</code>，用来扫描它在 GitHub 上发布的每一条回复。",
   "Dev.installTitle": "安装",
-  "Dev.installText":
-    "源代码即将开放。留下你的邮箱，开放时以及 {site} 有变化时，你会收到一封简短的通知。",
-  "Dev.installNoForm": "源代码即将开放。",
+  "Dev.installText": "<install>安装指南</install>从一台干净的 Linux 机器开始，一直到第一次运行。",
+  "Dev.installNews": "留下你的邮箱，{site} 有变化时，你会收到一封简短的通知。",
   "Dev.readHow": "一步步看它如何工作",
   "Dev.readSecurity": "智能体运行能碰什么，不能碰什么",
   "CmpFacts.source": "来源：<link>{host}</link>，核对于<time>{date}</time>",
@@ -968,7 +965,7 @@ export default {
   "Service.costServerAmount":
     "例如一台内存 {serverMemory} 的 {serverName}：每月 {server}，外加一次性 {serverSetup} 开通费，均为税前价格。",
   "Service.costSite": "{site} 本身",
-  "Service.costSiteAmount": "源代码开放后免费，采用 <agpl>AGPL-3.0</agpl> 许可证。",
+  "Service.costSiteAmount": "免费，采用 <agpl>AGPL-3.0</agpl> 许可证。",
   "Service.costsWhyTeam":
     "为什么公司要用 Team 套餐：Anthropic 把 Free、Pro 和 Max 套餐归为个人使用，把 Team 套餐归为商业使用（<claude-terms>Anthropic 的法律页面</claude-terms>）。",
   "Service.costsWhyServer":
@@ -1269,8 +1266,7 @@ export default {
   "Home.askAbout": "咨询这项服务：{offer}",
   "Home.totalCost":
     "除了我的费用，你还要向 Anthropic 支付 Claude 订阅费，向主机商支付服务器费用。我从不转售 AI 用量。",
-  "Home.freeRoute":
-    "有开发人员，想自己运行？<developers>源代码开放后，所有功能都将免费。</developers>",
+  "Home.freeRoute": "有开发人员，想自己运行？<developers>所有功能都免费。</developers>",
   "Home.compare": "详细比较各方案",
   "Home.faqTitle": "常见问题",
   "Home.faq1Question": "我需要懂技术吗？",
@@ -1281,7 +1277,7 @@ export default {
   "Home.faq3Question": "代码归谁所有？",
   "Home.faq3Answer": "归你。代码写在你自己的 GitHub 账号里，并一直留在那里。",
   "Home.faq4Question": "如果我停止合作会怎样？",
-  "Home.faq4Answer": "一切照常运行，并且都归你：代码、服务器，以及源代码开放后可免费运行的软件。",
+  "Home.faq4Answer": "一切照常运行，并且都归你：代码、服务器，以及可免费运行的软件。",
   "Home.faq5Question": "你只有一个人。如果你联系不上怎么办？",
   "Home.faq5Answer":
     "智能体会停下来等待，而不是瞎猜，任何操作都不会超出你的每日上限。代码和服务器都归你，其他工程师可以接手。",

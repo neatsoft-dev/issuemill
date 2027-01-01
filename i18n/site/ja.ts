@@ -57,12 +57,10 @@ export default {
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "購読する",
   "NewsletterForm.honeypot": "この欄は空欄のままにしてください",
-  "NewsletterOff.lead": "{site}の変更を知りたい場合は、GitHubでリリースをウォッチしてください。",
   "NewsletterOff.leadClosed": "{site}の変更を知りたい場合は、お気軽にご連絡ください。",
   "NewsletterOff.notice":
     "このサイトでは現在、購読の受け付けとニュースレターの配信を停止しています。再開すれば、確認リンクと購読解除リンクも再び使えるようになります。",
   "NewsletterOff.noticeTitle": "ニュースレターは停止中です",
-  "NewsletterOff.releases": "GitHubのリリース",
   "NewsletterOff.title": "{site}ニュースレター",
   "NewsletterOff.signupUnavailable":
     "現在、一時的に登録できません。1分後にもう一度お試しください。",
@@ -264,7 +262,7 @@ export default {
   "Pricing.freeName": "自分で動かす",
   "Pricing.freePrice": "無料",
   "Pricing.freeFits":
-    "開発者がいて、その方が自力でインストールし運用するチーム向け。ソースコードの公開後は、すべての機能を無料で使えます。",
+    "開発者がいて、その方が自力でインストールし運用するチーム向け。すべての機能を無料で使えます。",
   "Pricing.pilot":
     "先着 5 社は {pilot}。仕上げ前の段階でお使いいただき、うまく動かなかったところを教えていただきます。",
   "Pricing.included": "含まれる内容",
@@ -279,7 +277,7 @@ export default {
     "エージェントは、お客様ご自身がサーバー上でログインした、お客様の Claude のサブスクリプションで動くからです。ログイン情報が私に届くことはなく、Claude にいくらかかっているかを正確に把握できます。その利用分を私が支払ったり、転売したり、私を経由させたりすることは一切ありません。",
   "Pricing.q2": "まず無料版で始めて、あとから導入を依頼できますか？",
   "Pricing.a2":
-    "はい。ソースコードの公開後は、開発者の方が自力で、無料でインストールして運用できます。あとから私に導入を任せたくなったら、導入について私にご連絡ください。",
+    "はい。開発者の方が自力で、無料でインストールして運用できます。あとから私に導入を任せたくなったら、導入について私にご連絡ください。",
   "Pricing.q3": "導入には何が含まれますか？",
   "Pricing.a3":
     "お客様のサーバーにインストールし、最大 5 つのプロジェクトをつなぎ、ルールを設定して、最初の 1 週間を一緒に確認します。導入のページに、すべての手順と最後に手元に残るものを載せています。",
@@ -370,7 +368,7 @@ export default {
     "ほかの誰かのサーバーではなく、自分のサーバーでソフトウェアを動かすことです。",
   "Glossary.agplName": "オープンソース、AGPL-3.0",
   "Glossary.agplText":
-    "コードは自由に使い、変更できます。変更したものをインターネット経由でほかの人に提供する場合は、同じライセンスで変更内容を公開する必要があります。ソースはまだ公開していません。",
+    "コードは自由に使い、変更できます。変更したものをインターネット経由でほかの人に提供する場合は、同じライセンスで変更内容を公開する必要があります。ソースは GitHub で公開しています。",
   "About.title": "{site} と、それを作る Anton Shubin について",
   "About.description":
     "Anton Shubin は自分のプロジェクトのために {site} を作り、毎日そこで動かしています。AGPL-3.0 の自由なソフトウェアで、彼のセットアップと運用のサービスが費用をまかなっています。",
@@ -488,7 +486,7 @@ export default {
   "Security.reportText1":
     "公開の Issue や投稿ではなく、必ず非公開で報告してください。攻撃者に何ができるか、そのために何が必要か、どう再現するかを書いてください。",
   "Security.reportText2":
-    "ソースはまだ公開されていないので、今は<contact>私にご連絡ください</contact>。公開後は、リポジトリのセキュリティポリシーに従って、GitHub の非公開報告機能を使ってください。7日以内に返信します。",
+    "<github>GitHub の非公開報告機能</github>を使ってください。リポジトリの「Security」タブから「Report a vulnerability」を選びます。<contact>私に直接ご連絡いただく</contact>こともできます。7日以内に返信します。",
   "Security.reportText3":
     "Claude Code、GitHub、お客様の CI のセキュリティホールは、それぞれの開発元が扱うものです。そちらに報告してください。",
   "Security.readHow": "{site} のしくみをステップごとに",
@@ -516,7 +514,7 @@ export default {
   "Dev.lead":
     "{site} は、ご自身の Linux マシンでヘッドレスの Claude Code を起動します。GitHub の Issue 1つにつき、実行は1つです。どの実行にも systemd の制限があり、レビュー担当のエージェントがすべての変更を確認し、CI がグリーンになった時点で変更はマージされます。AGPL-3.0 のフリーソフトウェアです。",
   "Dev.note":
-    "ソースはまだ公開されていません。<install>公開時にメールで知らせを受け取る</install>。",
+    "ソースは <source>GitHub</source> で公開しています。ご自身で運用するには、<install>インストールガイド</install>をお読みください。",
   "Dev.short1":
     "計画用の実行が、各バックログの順番を決めます。コードがラベル、マイルストーン、blocked-by のリンクからキューを組み立て、次の Issue を選びます。",
   "Dev.short2": "Issue ごとにリードの実行が1つ。それぞれ専用の git worktree で動きます。",
@@ -588,8 +586,9 @@ export default {
     "必要なのは、systemd のある Linux、Postgres、Claude Code、サインイン済みの GitHub CLI <code>gh</code>、そして GitHub に投稿するすべての回答をスキャンする <code>gitleaks</code> です。",
   "Dev.installTitle": "インストール",
   "Dev.installText":
-    "ソースはまもなく公開します。メールアドレスを登録すると、公開時と {site} に変更があったときに短いお知らせが届きます。",
-  "Dev.installNoForm": "ソースはまもなく公開します。",
+    "<install>インストールガイド</install>では、まっさらな Linux マシンから最初の実行まで進みます。",
+  "Dev.installNews":
+    "メールアドレスを登録すると、{site} に変更があったときに短いお知らせが届きます。",
   "Dev.readHow": "しくみをステップごとに",
   "Dev.readSecurity": "エージェントの実行が触れられるもの、触れられないもの",
   "CmpFacts.source": "出典：<link>{host}</link>（<time>{date}</time> に確認）",
@@ -1058,8 +1057,7 @@ export default {
   "Service.costServerAmount":
     "たとえばメモリ {serverMemory} の {serverName}：月額 {server} と、1回だけの初期費用 {serverSetup}（いずれも税抜き）。",
   "Service.costSite": "{site} 本体",
-  "Service.costSiteAmount":
-    "ソースコードの公開後は無料です。ライセンスは <agpl>AGPL-3.0</agpl> です。",
+  "Service.costSiteAmount": "無料です。ライセンスは <agpl>AGPL-3.0</agpl> です。",
   "Service.costsWhyTeam":
     "企業に Team プランを選ぶ理由：Anthropic は Free、Pro、Max プランを個人利用、Team プランを商用利用と位置づけています（<claude-terms>Anthropic の規約ページ</claude-terms>）。",
   "Service.costsWhyServer":
@@ -1397,7 +1395,7 @@ export default {
   "Home.totalCost":
     "私の料金のほか、Claude のサブスクリプション代を Anthropic に、サーバー代をホスティング会社にお支払いいただきます。AI の利用分を私が再販することはありません。",
   "Home.freeRoute":
-    "開発者がいて、ご自身で運用したいですか？<developers>ソースコードの公開後は、すべての機能を無料で使えます。</developers>",
+    "開発者がいて、ご自身で運用したいですか？<developers>すべての機能を無料で使えます。</developers>",
   "Home.compare": "プランを詳しく比較する",
   "Home.faqTitle": "よくある質問",
   "Home.faq1Question": "技術の知識は必要ですか？",
@@ -1411,7 +1409,7 @@ export default {
     "お客様のものです。コードはお客様自身の GitHub アカウントに書き込まれ、そこに残ります。",
   "Home.faq4Question": "やめたらどうなりますか？",
   "Home.faq4Answer":
-    "すべてそのまま動き続け、お客様のものとして残ります。コードも、サーバーも、ソースコードの公開後は無料で動かせるソフトウェアもです。",
+    "すべてそのまま動き続け、お客様のものとして残ります。コードも、サーバーも、無料で動かせるソフトウェアもです。",
   "Home.faq5Question": "お一人で対応されていますよね。連絡が取れなくなったら？",
   "Home.faq5Answer":
     "エージェントは推測せずに止まって待ち、1 日の上限を超えて動くことはありません。コードとサーバーはお客様のものなので、別のエンジニアが引き継げます。",

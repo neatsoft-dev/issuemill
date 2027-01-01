@@ -108,7 +108,7 @@ contaría con una revisión semanal de lo que se incorporó.
 De tres formas, de la más barata a la más cara (precios en dólares estadounidenses):
 
 - **Un desarrollador que ya conoces** lo instala. {product} es gratis y de código abierto bajo la
-  licencia AGPL-3.0, con todas las funciones, cuando se abra el código fuente.
+  licencia AGPL-3.0, con todas las funciones.
 - **Lo instalo yo por ti**: $1500, precio fijo, en tu máquina con tus propias suscripciones a
   Claude, hasta cinco repositorios (un repositorio es el código de un proyecto), la primera semana
   revisada juntos y 30 días de ayuda por correo. Los primeros cinco clientes pagan $900.

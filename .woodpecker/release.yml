@@ -79,15 +79,15 @@ variables:
         esac
 
 # The clone gives `guard` the main branch and `changelog` the whole history, because no later step
-# can fetch them: only Woodpecker's own clone image (its trusted clone plugin) receives the GitHub
-# login of this private repository. plugin-git 2.11.0 fetches one ref per run and checks it out,
+# fetches them. plugin-git 2.11.0 fetches one ref per run and checks it out,
 # and none of its settings also keeps main on a tag (`fetch_target_branch` acts on pull requests
 # only). So the two entries run in order: `main` clones main, and git fills
 # refs/remotes/origin/main from that fetch, since the ref matches the remote's default fetch
 # line; `git` then fetches the tagged commit and resets the workspace to it. Both take the whole
 # history (`depth: 0`, `partial: false`). The image is pinned by version alone, as in ci.yml:
-# Woodpecker 3.20.1 does not count a digest-pinned name as trusted, and the clone then has no
-# login. An entry must stay a plugin (no `commands` or `environment`) to receive it.
+# in a private copy of this repository only Woodpecker's own clone image (its trusted clone plugin)
+# receives the GitHub login, and Woodpecker 3.20.1 does not count a digest-pinned name as trusted.
+# An entry must stay a plugin (no `commands` or `environment`) to receive it.
 clone:
   main:
     image: docker.io/woodpeckerci/plugin-git:2.11.0
@@ -106,7 +106,7 @@ steps:
     # Stops a mistaken release: a tag pushed on a commit that is not on main fails here. It is not
     # a security boundary. Woodpecker reads this file from the tagged commit and hands global
     # secrets out by event only, so a tag on a commit whose own release.yml lacks this step still
-    # reaches the token. It fetches nothing (it has no login): main comes from the clone above,
+    # reaches the token. It fetches nothing: main comes from the clone above,
     # and the step fails when the clone left none.
     image: alpine/git:2.52.0@sha256:4a0e72d49596a1f5d3701aeedafdadc5c0da4062be4657c7bdc4017387f591cc
     commands:

@@ -169,7 +169,7 @@ Kauf und sagen mir, was kaputtging, denn bisher lief es nur auf meiner eigenen M
 
 Sie können auch jeden Schritt selbst machen. {product} ist kostenlos und Open Source unter der
 Lizenz AGPL-3.0 (Sie dürfen es nutzen und ändern, und Änderungen, die Sie weitergeben, bleiben
-offen). Sobald der Quellcode veröffentlicht ist, bekommen Sie es mit jeder Funktion. Wenn ich es
+offen). Sie bekommen es mit jeder Funktion. Wenn ich es
 nach der ersten Woche lieber weiter für Sie betreiben soll, ist das der Managed Service, und
 [wie er Woche für Woche läuft](/de/blog/ki-softwareentwicklung-als-managed-service), steht in einem
 eigenen Artikel. Wenn Sie die Einrichtung wollen,

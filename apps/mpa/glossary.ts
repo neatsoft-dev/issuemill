@@ -5,7 +5,7 @@
 export const GLOSSARY_PATH = `/glossary`
 
 /** The day the glossary's terms last changed. */
-export const GLOSSARY_UPDATED = `2026-12-01`
+export const GLOSSARY_UPDATED = `2026-12-27`
 
 /** One term: its anchor, and its name and definition as catalog keys. */
 export interface GlossaryTerm {

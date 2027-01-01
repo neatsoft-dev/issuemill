@@ -111,7 +111,7 @@ prévoirais une lecture hebdomadaire de ce qui a été fusionné.
 Trois façons, de la moins chère à la plus chère :
 
 - **Un développeur que vous connaissez déjà** fait l’installation. {product} est gratuit et open
-  source sous licence AGPL-3.0, avec toutes ses fonctions, dès l’ouverture du code source.
+  source sous licence AGPL-3.0, avec toutes ses fonctions.
 - **Je l’installe pour vous** : 1 500 $ (dollars américains), prix fixe, sur votre machine avec vos
   propres abonnements Claude, jusqu’à cinq dépôts (un dépôt, c’est le code d’un projet), la première
   semaine lue ensemble et 30 jours d’aide par e-mail. Les cinq premiers clients paient 900 $.

@@ -9,6 +9,7 @@ import apiErrors from "../../docs/api-errors.md" with { type: "text" }
 import backups from "../../docs/backups.md" with { type: "text" }
 import certificates from "../../docs/certificates.md" with { type: "text" }
 import deploy from "../../docs/deploy.md" with { type: "text" }
+import install from "../../docs/install.md" with { type: "text" }
 import operatorAccess from "../../docs/operator-access.md" with { type: "text" }
 import releases from "../../docs/releases.md" with { type: "text" }
 import restore from "../../docs/restore.md" with { type: "text" }
@@ -39,6 +40,12 @@ export const PUBLISHED_DOCS: readonly PublishedDocGroup[] = [
   {
     title: `Self-host`,
     docs: [
+      {
+        file: `docs/install.md`,
+        slug: `install`,
+        text: install,
+        summary: `From a clean Linux machine to the first run.`,
+      },
       {
         file: `docs/deploy.md`,
         slug: `deploy`,

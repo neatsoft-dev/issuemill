@@ -34,8 +34,8 @@ Les montants en dollars de cet article sont en dollars américains.
 ## Pourquoi faire tourner les agents vous-même ?
 
 Ça ne coûte que votre temps. {product} est gratuit sous licence AGPL-3.0, avec toutes ses fonctions,
-rien de réservé à une offre payante, et vous pourrez le faire tourner vous-même dès l’ouverture du
-code source. Votre facture, c’est votre abonnement Claude et une machine. Je détaille ce montant
+rien de réservé à une offre payante, et vous pouvez le faire tourner vous-même dès
+aujourd’hui. Votre facture, c’est votre abonnement Claude et une machine. Je détaille ce montant
 dans [l’article sur le coût du développement logiciel avec des agents
 IA](/fr/blog/cout-developpement-logiciel-agents-ia).
 

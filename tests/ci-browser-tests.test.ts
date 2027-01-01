@@ -738,8 +738,8 @@ Deno.test(`wip.yml shares CI setup and secrets and checks directly after the cla
 })
 
 Deno.test("ci.yml and wip.yml clone the whole history and the target branch with the trusted clone image", async () => {
-  // Only Woodpecker's own clone image gets the private repository's login, so no later step can
-  // fetch: `secrets` needs the whole history, and `check` and `integration` diff a pull request
+  // In a private copy of this repository only Woodpecker's own clone image gets the login, so no
+  // later step fetches: `secrets` needs the whole history, and `check` and `integration` diff a pull request
   // against `refs/remotes/origin/<target>`, which `fetch_target_branch` fetches on a pull request.
   // Either one missing fails its step with "could not read Username" or a bad revision.
   const clone = async (path: string) =>
@@ -747,7 +747,7 @@ Deno.test("ci.yml and wip.yml clone the whole history and the target branch with
   const ci = await clone(CI)
   expect(ci).toEqual({
     git: {
-      // A digest makes Woodpecker distrust the image, so it gets no login.
+      // A digest makes Woodpecker distrust the image, so a private copy's clone gets no login.
       image: expect.stringMatching(/^docker\.io\/woodpeckerci\/plugin-git:[\d.]+$/),
       settings: { depth: 0, partial: false, fetch_target_branch: true },
     },

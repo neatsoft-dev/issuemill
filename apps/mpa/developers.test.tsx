@@ -3,6 +3,7 @@ import { describe, it } from "@std/testing/bdd"
 import { MEMORY_MAX, runtimeMaxSec, TASKS_MAX } from "@server/engine-runs/+lib.ts"
 import { LEAD_DEADLINE_SEC } from "@server/engine-queue/+lib.ts"
 import Developers, { DEVELOPERS_PATH } from "./routes/[[lang]]/developers.tsx"
+import { REPOSITORY_URL } from "./brand.ts"
 import { contactPath } from "./contact-path.ts"
 import { stageActions } from "./config.ts"
 import { SITE_PAGES } from "./pages.ts"
@@ -65,10 +66,16 @@ describe(`the developers page`, () => {
     )
   })
 
+  it(`links the source and the install guide, in the note under the title and the install section`, async () => {
+    const { html } = await get(DEVELOPERS_PATH)
+    const links = hrefs(main(html))
+    expect(links).toContain(REPOSITORY_URL)
+    expect(links.filter((href) => href === `/docs/install`)).toHaveLength(2)
+  })
+
   it(`offers the email list in the install section, in place of the footer's form`, async () => {
     const { html } = await get(DEVELOPERS_PATH)
     expect(main(html)).toContain(`data-e2e="developers-subscribe-email"`)
-    expect(hrefs(main(html))).toContain(`#install`)
     expect(html).not.toContain(`data-e2e="footer-subscribe-email"`)
   })
 
@@ -84,10 +91,10 @@ describe(`the developers page`, () => {
     expect(main(html)).not.toContain(siteTranslator(`en`).t(`NewsletterForm.submitPosts`))
   })
 
-  it(`says the source opens soon, with no form, while the newsletter is off`, async () => {
+  it(`keeps the install guide's link, with no form, while the newsletter is off`, async () => {
     const { html } = await getWithoutNewsletter(DEVELOPERS_PATH)
     expect(html).not.toContain(`subscribe-email`)
-    expect(main(html)).toContain(siteTranslator(`en`).t(`Dev.installNoForm`))
+    expect(hrefs(main(html))).toContain(`/docs/install`)
   })
 
   it(`is in the sitemap and llms.txt's page list`, () => {
