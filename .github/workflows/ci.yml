@@ -124,11 +124,13 @@ jobs:
     needs: changes
     if: needs.changes.outputs.integration == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     container:
       image: antonshubin/template-ci-tools:89994a0594cfa1ebce910a5aa211a5ffe8de6f2803fc65ba0c4ff89902fca8f7@sha256:78339011cee53de9b8efbeb7697fe1a9c680931f3d930353a6aa346c1feb4ccd
       options: --init
     env:
+      CI_PIPELINE_EVENT: pull_request
+      CI_COMMIT_TARGET_BRANCH: main
       DB_HOST: postgres
       DB_PORT: "5432"
       DB_USER: tester

@@ -222,6 +222,14 @@ Deno.test(`unit-tests sets PR env vars and fetches full history for related test
   )
 })
 
+Deno.test(`integration sets PR env vars, fetches full history, and raises timeout to 60 minutes`, () => {
+  const integration = github.jobs.integration
+  expect(integration.env?.CI_PIPELINE_EVENT).toBe(`pull_request`)
+  expect(integration.env?.CI_COMMIT_TARGET_BRANCH).toBe(`main`)
+  expect(integration.steps[0].with?.[`fetch-depth`]).toBe(0)
+  expect(integration[`timeout-minutes`]).toBe(60)
+})
+
 Deno.test(`lint-fmt, ts-check, secrets, integration, and video run the expected commands`, () => {
   const runs = (name: string) =>
     github.jobs[name].steps.flatMap(({ run }) => run ? [run.trim()] : [])
