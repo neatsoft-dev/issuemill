@@ -140,6 +140,25 @@ const COMMITS: Commit[] = [
   [`3`, `feat: a panel (#7)`],
 ]
 
+Deno.test(`repository scope records and opens only the selected batch`, async () => {
+  await withSchema(async (sql) => {
+    const gh = fakeGh()
+    for (const repo of [UI, LIBS]) {
+      await release(sql, repo, `done`)
+      recipeOnMain(gh, repo, BATCHED)
+      merged(gh, repo, 8, `2`)
+    }
+    const pass = host(sql, gh, COMMITS)
+    expect(await pass.bumps(``)).toEqual([])
+    expect(pass.calls).toEqual([])
+    expect(gh.calls).toEqual([])
+    expect(await pass.bumps(UI)).toHaveLength(2)
+    expect((await rows(sql)).map((r) => r.source)).toEqual([`${UI}#8`])
+    expect(gh.calls.flat()).not.toContain(LIBS)
+    expect(await pass.bumps(LIBS)).toHaveLength(2)
+  })
+})
+
 Deno.test(`a repository with no busy release records a batch and opens it in the same pass`, async () => {
   await withSchema(async (sql) => {
     await release(sql, UI, `done`)
@@ -294,6 +313,27 @@ async function failedBatch(sql: postgres.Sql, gh: FakeGh) {
   )
   return () => gh.views.get(source)!.comments.map((comment) => comment.body)
 }
+
+Deno.test(`repository scope alerts failed and recently resolved batches once each`, async () => {
+  await withSchema(async (sql) => {
+    const gh = fakeGh()
+    const comments = await failedBatch(sql, gh)
+    await release(sql, LIBS, `resolved`, 8, `${LIBS}#8`)
+    gh.views.set(`${LIBS}#8`, structuredClone(gh.views.get(`${UI}#8`)!))
+    const host = alerts(sql, gh)
+    const alert = host.alerter()
+    expect(await alert(`unknown/repo`)).toEqual([])
+    expect(gh.calls).toEqual([])
+    expect(await alert(LIBS)).toHaveLength(1)
+    expect(comments()).toEqual([])
+    expect(await alert(UI)).toHaveLength(1)
+    expect(await alert()).toEqual([])
+    expect(host.pushes.map((push) => push.title)).toEqual([
+      `Release of ${LIBS} failed`,
+      `Release of ${UI} failed`,
+    ])
+  })
+})
 
 Deno.test(`a failed batch release pushes the owner its error and comments once without it`, async () => {
   await withSchema(async (sql) => {

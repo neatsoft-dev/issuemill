@@ -409,12 +409,12 @@ export async function main(signal: AbortSignal): Promise<number> {
     const push = hostPusher(sql, processEnv)
     // Before the resolver, which frees some failed rows at once.
     const alerter = releaseAlerter(sql, { github: tick.github, push, now: () => new Date() })
-    const bumps = async () => [
-      ...await alerter(),
-      ...await resolver(),
-      ...await tagger(),
-      ...await publisher(),
-      ...await bumper(),
+    const bumps = async (target?: string) => [
+      ...await alerter(target),
+      ...await resolver(target),
+      ...await tagger(target),
+      ...await publisher(target),
+      ...await bumper(target),
     ]
     const starter = hostStarter(locks, sql, home, tick.github)
     const outage = hostTickOutage(sql, push, () => new Date(), console.error)

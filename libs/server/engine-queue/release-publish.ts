@@ -112,13 +112,14 @@ export interface PublishPorts {
 export async function publishingAt(
   sql: postgres.Sql,
   stage: PublishStage,
+  target?: string,
 ): Promise<PublishingRelease[]> {
   const live = await liveProjects(sql)
   const rows = await sql<PublishingRelease[]>`
     SELECT id, repo, issue, recipe, version, pr, tag, merge_commit AS "mergeCommit",
            pipeline, error, attempts, since, resend_tried_at AS "resendTriedAt"
       FROM queue_releases
-     WHERE stage = ${stage}
+     WHERE stage = ${stage} AND repo = COALESCE(${target ?? null}, repo)
      ORDER BY repo, created_at, id`
   return rows.filter((row) => live.has(projectOf(row.issue)))
 }
@@ -319,7 +320,7 @@ export async function confirmPublish(
 }
 
 /** Watches and confirms every release that may move now; answers what happened, in lines. */
-export type ReleasePublishes = () => Promise<string[]>
+export type ReleasePublishes = (target?: string) => Promise<string[]>
 
 /**
  * This host's build and publish of releases: each pass watches every live `tag-build` release's
@@ -332,13 +333,13 @@ export function releasePublisher(
   now: () => Date,
 ): ReleasePublishes {
   const all = { ...ports, saves: sqlPublishSaves(sql, now), now }
-  return async () => {
+  return async (target) => {
     const lines: string[] = []
     try {
-      for (const row of await publishingAt(sql, `tag-build`)) {
+      for (const row of await publishingAt(sql, `tag-build`, target)) {
         lines.push(...await watchTagBuild(all, row))
       }
-      for (const row of await publishingAt(sql, `publish`)) {
+      for (const row of await publishingAt(sql, `publish`, target)) {
         lines.push(...await confirmPublish(all, row))
       }
     } catch (error) {

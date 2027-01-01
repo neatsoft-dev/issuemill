@@ -150,7 +150,7 @@ export interface BumpPorts {
 }
 
 /** Opens the bump PR of every release that may open one now; answers what happened, in lines. */
-export type ReleaseBumps = () => Promise<string[]>
+export type ReleaseBumps = (target?: string) => Promise<string[]>
 
 /** The next version after `latest` (`x.y.z`) at `level`. */
 export function nextVersion(latest: string, level: Level): string {
@@ -211,12 +211,13 @@ export async function jsrLatest(fetch: BumpPorts[`fetch`], name: string): Promis
 export async function queuedToOpen(
   sql: postgres.Sql,
   passOver?: (row: Omit<QueuedRelease, `others`>) => Promise<boolean>,
+  target?: string,
 ): Promise<QueuedRelease[]> {
   const live = await liveProjects(sql)
   const holding = [...IN_FLIGHT, `failed`]
   const rows = await sql<Omit<QueuedRelease, `others`>[]>`
     SELECT id, repo, issue, source, level, recipe, version, head, attempts, since FROM queue_releases r
-     WHERE stage = 'queued' AND NOT EXISTS (
+     WHERE stage = 'queued' AND repo = COALESCE(${target ?? null}, repo) AND NOT EXISTS (
        SELECT 1 FROM queue_releases o WHERE o.repo = r.repo AND o.stage IN ${sql(holding)})
      ORDER BY repo, version IS NULL, created_at, id`
   const open = new Map<string, QueuedRelease>()
@@ -776,17 +777,17 @@ export function releaseBumper(
 ): ReleaseBumps {
   const saves = sqlBumpSaves(sql, now)
   const held = releaseHold(sql, now)
-  return async () => {
+  return async (target) => {
     const lines: string[] = []
     const passOver = async (row: Omit<QueuedRelease, `others`>) => {
       const why = await held(row, `queued`)
       if (why !== null) lines.push(`release of ${row.repo} held: ${why}`)
       return why !== null
     }
-    lines.push(...await recordBatches(sql, { ...ports, held, now }))
+    lines.push(...await recordBatches(sql, { ...ports, held, now }, target))
     let rows: QueuedRelease[]
     try {
-      rows = await queuedToOpen(sql, passOver)
+      rows = await queuedToOpen(sql, passOver, target)
     } catch (error) {
       return [`releases not read: ${error instanceof Error ? error.message : String(error)}`]
     }

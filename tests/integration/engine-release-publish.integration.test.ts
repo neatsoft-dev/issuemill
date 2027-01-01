@@ -162,6 +162,27 @@ Deno.test(`a save to a release that left the stage it read changes nothing`, asy
   })
 })
 
+Deno.test(`repository scope follows builds and announces only the selected publication`, async () => {
+  await withSchema(async (sql) => {
+    const build = await release(sql, `tag-build`)
+    await sql`UPDATE queue_releases SET repo = 'acme/other' WHERE id = ${build}`
+    const publish = await release(sql, `publish`)
+    await sql`UPDATE queue_releases SET repo = 'acme/another' WHERE id = ${publish}`
+    const target = await release(sql, `tag-build`)
+    const gh = fakeGh()
+    issueOf(gh)
+    const { calls, reads } = readsOf({ found: PIPELINE, status: `success`, published: true })
+    const pass = releasePublisher(sql, { reads, github: ghCli(gh.exec) }, () => LATER)
+    expect(await pass(`unknown/repo`)).toEqual([])
+    expect(calls).toEqual([])
+    expect(await pass(UI)).toHaveLength(3)
+    expect((await row(sql, target)).stage).toBe(`done`)
+    expect((await row(sql, build)).stage).toBe(`tag-build`)
+    expect((await row(sql, publish)).stage).toBe(`publish`)
+    expect(comments(gh)).toBe(1)
+  })
+})
+
 Deno.test(`a release of a project in shadow mode stays untouched, with no read or gh call`, async () => {
   await withSchema(async (sql) => {
     const building = await release(sql, `tag-build`, { issue: `spy4x/seed#4` })
