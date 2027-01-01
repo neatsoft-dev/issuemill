@@ -2,7 +2,7 @@
  * `deno task engine:dispatch`: the new engine's dispatcher (docs/queue-dispatch.md, "When a pass
  * runs"). Polls the mirror and runs one tick per pass in this process, wired as `engine:tick` wires
  * it, then starts the lead runs the tick decided (`starter.ts`) and merges
- * the gate-passed PRs it found (`merge-green.ts`, through the same `gh` port). Runs until SIGINT or
+ * the gate-passed PRs it found (`merge-green.ts`, through the same GitHub client). Runs until SIGINT or
  * SIGTERM, then ends the pass before its next phase and closes the query, merge and launch lock
  * pools. It is the only engine
  * command that starts runs from the queue or merges: beyond the tick's `gh` and `/usr/bin/cat` it
@@ -60,6 +60,7 @@ import {
   type DispatcherDeps,
   ghCli,
   type GitHub,
+  githubHttp,
   giveBackItem,
   holdRecheck,
   holdStore,
@@ -326,11 +327,15 @@ function hostStarter(
   }
 }
 
-/** The tick's scratch commands and GitHub client. */
-export function tickCommands(env: EnvReader, spawn?: CommandSpawner) {
+/**
+ * The tick's scratch commands and GitHub client. The client's reads go over HTTP when `env` holds
+ * the login, and through `gh`, which finds its own, when it does not.
+ */
+export function tickCommands(env: EnvReader, spawn?: CommandSpawner, request = fetch) {
   const run = scrubbedRun(env, spawn)
+  const token = env.get(`GH_TOKEN`)
   let retryAt = 0
-  const gh = ghCli(run, undefined, (reset) => {
+  const gh = ghCli(token ? githubHttp(run, { token, fetch: request }) : run, undefined, (reset) => {
     retryAt = reset
   })
   const github = withLocalGit(gh, run, console.error)

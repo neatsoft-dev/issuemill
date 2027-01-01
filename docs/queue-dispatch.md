@@ -26,18 +26,24 @@ When the dispatcher loop or its pass catches an error, the line it logs names th
 of a fixed set of categories (`failureCategory` in `libs/server/engine-queue/failure.ts`), never the
 error's own text, which can hold private input. A message this codebase wrote for the log
 (`DiagnosticError`), such as `the dispatcher is stopping: …`, is printed as it is. Lines that other
-modules log to the same journal are not covered. A failed `gh` call names its cause: `GitHub: rate
+modules log to the same journal are not covered. A failed GitHub call names its cause: `GitHub: rate
 limited`, `timed out`, `not signed in`, `not found or no access`, `access refused`, `server error`,
-`not reached`, or `call failed` when `gh` printed nothing known. To find the cause behind
+`not reached`, or `call failed` for nothing known. To find the cause behind
 `unexpected error` or `GitHub: call failed`, run the operation again by hand.
+
+With `GH_TOKEN` set ([where it comes from](homelab-engine-jobs.md#github-sign-in-after-a-reboot)),
+the dispatcher makes the merge pass's GitHub reads over HTTP in its own process
+(`libs/server/engine-queue/github-http.ts`), which takes half the time of a `gh` process per read.
+Writes and every other read stay on `gh`, as do all reads without the token. An unchanged REST
+answer is reused by its ETag, which costs no quota.
 
 When a GraphQL call reports a primary rate limit, the GitHub adapter checks
 `gh api rate_limit` once for concurrent failures. If GraphQL has no calls left and the reset
 falls within the next day, the error names the command and the UTC retry time. That adapter
-skips `gh issue`, `gh pr`, `gh search prs` and `gh api graphql` until then. REST calls continue.
-Handoffs wait without caching an answer if checks hit that limit or their deadline expires
-while the probe is running. Restarting the process
-or creating another adapter starts with no recorded reset.
+skips `gh issue`, `gh pr`, `gh search prs` and `gh api graphql` until then, over HTTP too.
+REST calls continue. Handoffs wait without caching an answer if checks hit that limit or their
+deadline expires while the probe is running. Restarting the process or creating
+another adapter starts with no recorded reset.
 
 The dispatcher logs each upcoming reset once. On the first poll at or after reset it requests
 a fresh pass, subject to the usual slot and rest limits. If a pass is running, one follow-up

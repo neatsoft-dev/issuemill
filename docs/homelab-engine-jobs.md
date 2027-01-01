@@ -74,7 +74,9 @@ in, so before that every `gh` call of a unit gets `HTTP 401`. The units that run
 dispatcher, the engine update, the transcript import, the daily report, the nightly docs check and
 the numbers issue) read
 `GH_TOKEN` from `~/.config/issuemill/github.env` instead. Without the file they fall back to
-the keyring, and each pass logs one line that starts with `github: GH_TOKEN is unset`.
+the keyring, and each pass logs one line that starts with `github: GH_TOKEN is unset`. The
+dispatcher then also starts a `gh` process for each read it would make over HTTP, so passes are
+slower ([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)).
 
 Write the file once, while logged in, and again after each `gh auth login` or `gh auth refresh`,
 which replace the token. Run it in your own shell, never inside a run, whose `gh` answers with the

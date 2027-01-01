@@ -165,11 +165,33 @@ Deno.test(`the dispatcher's tick gives gh only its login and kept environment, w
       })
     },
   }))
-  await github.defaultBranch(`acme/shop`)
+  await github.commentIssue(`acme/shop#3`, `text`)
   env.delete(`GH_TOKEN`)
-  await github.defaultBranch(`acme/store`)
+  await github.commentIssue(`acme/shop#3`, `text`)
   const locale = { LANG: `en_US.UTF-8`, LC_ALL: `en_US.UTF-8` }
   expect(seen).toEqual([[`gh`, true, { ...locale, GH_TOKEN: `login` }], [`gh`, true, locale]])
+})
+
+Deno.test(`#3356 the dispatcher reads GitHub over HTTP with a login, and through gh without one`, async () => {
+  const read = async (env: Map<string, string>) => {
+    const seen: string[] = []
+    const { github } = tickCommands(env, (command) => ({
+      output() {
+        seen.push(command)
+        const stdout = new TextEncoder().encode(`main`)
+        return Promise.resolve({ success: true, code: 0, stdout, stderr: new Uint8Array() })
+      },
+    }), (url) => {
+      seen.push(String(url))
+      return Promise.resolve(Response.json({ default_branch: `main` }))
+    })
+    expect(await github.defaultBranch(`acme/shop`)).toBe(`main`)
+    return seen
+  }
+  expect(await read(new Map([[`GH_TOKEN`, `login`]])))
+    .toEqual([`https://api.github.com/repos/acme/shop`])
+  expect(await read(new Map())).toEqual([`gh`])
+  expect(await read(new Map([[`GH_TOKEN`, ``]]))).toEqual([`gh`])
 })
 
 Deno.test(`the dispatcher's overlap check asks git in the checkout, not gh`, async () => {
@@ -300,7 +322,7 @@ Deno.test(`the engine:dispatch task may start runs, read usage, the account toke
   expect(flags).toEqual([
     `--no-prompt`,
     `-E`,
-    `-N=$DB_HOST:$DB_PORT,jsr.io<dispatch-hosts>`,
+    `-N=$DB_HOST:$DB_PORT,jsr.io,api.github.com:443<dispatch-hosts>`,
     `-R=./infra/envs/.env.accounts<read-paths>,$HOME/.config,$HOME/.codex/sessions,$HOME/.gemini/antigravity-cli/settings.json,$HOME/.gemini/config/hooks.json,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins,$HOME/.local/state/issuemill/deploying,$HOME/.local/state/issuemill/deploy-held`,
     `-W=$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins`,
     `--allow-run=gh,git,deno,timeout,/usr/bin/cat,/usr/bin/which,systemctl,systemd-run,systemd-notify,loginctl,claude,claude-as,gitleaks,docker`,

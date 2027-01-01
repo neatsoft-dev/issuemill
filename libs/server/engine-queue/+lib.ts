@@ -84,6 +84,7 @@ export {
   type WaitingIssue,
   type WaitingPull,
 } from "./github.ts"
+export { githubHttp } from "./github-http.ts"
 export { accountHeld, groupHeld, projectStopped } from "./holds.ts"
 export {
   AFTER_MERGE,
