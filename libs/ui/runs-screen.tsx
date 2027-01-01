@@ -297,6 +297,8 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
     },
   ]
 
+  // The windowed table sizes its columns by the first rows and lets a cell break anywhere. The
+  // least widths leave room for a longer value further down, and `wrap-normal` keeps words whole.
   const columns: DataTableColumn<RunListRow, `id`>[] = [
     {
       id: `run`,
@@ -349,7 +351,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
       header: RUNS_TEXT.status,
       // Above the row's link, so the meaning's tooltip shows on hover.
       render: (run) => (
-        <span class="relative whitespace-nowrap">
+        <span class="relative inline-block min-w-30 wrap-normal">
           <EngineStatus label={runLabel(run, t)} />
         </span>
       ),
@@ -357,19 +359,25 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
     {
       id: `started`,
       header: RUNS_TEXT.started,
-      render: (run) => <span class="whitespace-nowrap">{when(run.startedAt)}</span>,
+      render: (run) => <span class="inline-block min-w-28 wrap-normal">{when(run.startedAt)}</span>,
     },
     {
       id: `duration`,
       header: RUNS_TEXT.duration,
-      render: (run) => <RunDuration run={run} copyAt={copyAt} />,
+      render: (run) => (
+        <span class="inline-block min-w-20">
+          <RunDuration run={run} copyAt={copyAt} />
+        </span>
+      ),
     },
     {
       id: `cost`,
       header: RUNS_TEXT.cost,
       align: `right`,
       render: (run) => (
-        <span class="tabular-nums whitespace-nowrap">{usdMicros(run.costMicros)}</span>
+        <span class="inline-block min-w-14 tabular-nums wrap-normal">
+          {usdMicros(run.costMicros)}
+        </span>
       ),
     },
   ]

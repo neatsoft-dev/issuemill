@@ -301,6 +301,13 @@ test.describe("Runs", () => {
         await expect(link(999)).toHaveCount(0)
         await expect(rows.first()).toBeAttached()
         await mounted("middle")
+        if (width === 1440) {
+          // The status, start, duration and cost each fit one line, beside a title that wraps.
+          const wrapped = await rows.locator("td:nth-child(n+3) > span").evaluateAll((els) =>
+            els.filter((el) => el.getBoundingClientRect().height > 30).map((el) => el.textContent)
+          )
+          expect(wrapped, "cells on more than one line").toEqual([])
+        }
         expect(await violationsInMain(page), `/runs at ${width} px`).toEqual([])
         const sideways = await page.evaluate(() =>
           document.documentElement.scrollWidth - document.documentElement.clientWidth
