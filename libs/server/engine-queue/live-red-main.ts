@@ -361,25 +361,59 @@ export function namingPull(
   ) ?? null
 }
 
+/** The exact evidence line recording one failed check, its commit and its link. */
+const checkEvidenceLine = ({ context, commit, url }: FailedCheck) =>
+  `- Check: ${context} at ${commit}: ${url ?? NO_LINK}`
+
+/** Whether `commits` has a newer commit than `check.commit` where `check.context` is unfinished. */
+function hasPendingReplacement(check: FailedCheck, commits: readonly MainCommit[]): boolean {
+  const at = commits.findIndex(({ oid }) => oid === check.commit)
+  const newer = at === -1 ? commits : commits.slice(0, at)
+  return newer.some(({ contexts }) =>
+    contexts.some((c) => c.context === check.context && UNFINISHED.includes(c.state))
+  )
+}
+
 /**
  * The newest of `closed` that already covers `red`: the owner's, matching {@link isFixTitle}, closed
- * in the last 24 hours, and with a whole body line naming the same pipeline (`- Pipeline: <url>`),
- * or, when `red` has no link, the same newest red commit. A line is compared whole, so one
- * pipeline's address never matches another it prefixes. Pure; a body is untrusted text.
+ * in the last 24 hours, and either:
+ * - with a whole body line naming the same pipeline (`- Pipeline: <url>`), or when `red` has no link
+ *   the same newest red commit, plus every remaining check's exact `- Check:` line when the issue
+ *   records `- Check:` lines and `red.checks` is non-empty; or
+ * - with `red.checks` non-empty, every remaining check having a link, matching its exact
+ *   `- Check:` line in the body, and having an unfinished replacement on a newer commit in
+ *   `commits`.
+ * Lines are compared whole, so one address never matches another it prefixes. Pure; a body is
+ * untrusted text.
  */
 export function coveringIssue(
   red: RedRead,
   closed: readonly Texted[],
   owner: string,
   now: number,
+  commits: readonly MainCommit[] = [],
 ): Texted | null {
-  const line = red.url ? `- Pipeline: ${red.url}` : `- Newest red commit: ${red.commit}`
+  const pipelineLine = red.url ? `- Pipeline: ${red.url}` : `- Newest red commit: ${red.commit}`
   return closed
-    .filter((issue) =>
-      issue.author === owner && isFixTitle(issue.title) && issue.closedAt !== null &&
-      now - Date.parse(issue.closedAt) <= FIXED_WITHIN_MS &&
-      issue.body.split(`\n`).some((text) => text.trim() === line)
-    )
+    .filter((issue) => {
+      if (
+        issue.author !== owner || !isFixTitle(issue.title) || issue.closedAt === null ||
+        now - Date.parse(issue.closedAt) > FIXED_WITHIN_MS
+      ) {
+        return false
+      }
+      const lines = new Set(issue.body.split(`\n`).map((text) => text.trim()))
+      const hasCheckLines = [...lines].some((text) => text.startsWith(`- Check: `))
+      const samePipeline = lines.has(pipelineLine) &&
+        (!hasCheckLines || red.checks.length === 0 ||
+          red.checks.every((check) => lines.has(checkEvidenceLine(check))))
+      const pendingReplacement = red.checks.length > 0 &&
+        red.checks.every((check) =>
+          check.url !== null && lines.has(checkEvidenceLine(check)) &&
+          hasPendingReplacement(check, commits)
+        )
+      return samePipeline || pendingReplacement
+    })
     .sort((a, b) => b.number - a.number)[0] ?? null
 }
 
@@ -567,6 +601,9 @@ const sameChecks = (a: readonly FailedCheck[], b: readonly FailedCheck[]) =>
 /** The body of the fix issue of `red` in `repo`. */
 export function fixBody(repo: string, red: RedRead): string {
   const failed = red.failed.length > 0 ? red.failed.join(`, `) : `none named`
+  const checkLines = red.checks.length > 0
+    ? `\n` + red.checks.map(checkEvidenceLine).join(`\n`)
+    : ``
   return `${issueHeader(`checks`)}
 ## In short
 
@@ -594,7 +631,7 @@ for a nightly check is proved only by the next nightly run, so that pull request
 - Pipeline: ${pipelineText(red)}
 - First red commit: ${red.firstRed}
 - Newest red commit: ${red.commit}
-- Failed checks: ${failed}
+- Failed checks: ${failed}${checkLines}
 
 </details>
 `
@@ -775,6 +812,7 @@ async function maybeRestartMain(
 async function existingFix(
   repo: string,
   red: RedRead,
+  commits: readonly MainCommit[],
   deps: LiveRedDeps,
   log: (line: string) => void,
 ): Promise<Filed | null> {
@@ -796,7 +834,7 @@ async function existingFix(
       log(`fix issue ${ref} not read: ${messageOf(error)}`)
       return null
     })
-    covering = found && coveringIssue(red, [found], owner, deps.now())
+    covering = found && coveringIssue(red, [found], owner, deps.now(), commits)
     if (covering) break
   }
   if (!covering) {
@@ -808,7 +846,7 @@ async function existingFix(
         log(`closed fix issues of ${repo} not read: ${messageOf(error)}`)
       }
     }
-    covering = coveringIssue(red, closed, owner, deps.now())
+    covering = coveringIssue(red, closed, owner, deps.now(), commits)
   }
   if (covering) {
     const issue = `${repo}#${covering.number}`
@@ -843,7 +881,7 @@ async function fileFix(
 ): Promise<Filed> {
   const { github } = deps
   const owner = install().owner
-  const existing = found === undefined ? await existingFix(repo, red, deps, log) : found
+  const existing = found === undefined ? await existingFix(repo, red, [], deps, log) : found
   if (existing) return existing
   const tests = await failingTests()
   if (tests.length > 0) {
@@ -979,7 +1017,13 @@ async function settle(repo: string, deps: LiveRedDeps): Promise<void> {
   }
   if (plan.file) {
     try {
-      const existing = await existingFix(repo, red, deps, log)
+      const existing = await existingFix(
+        repo,
+        red,
+        `commits` in main ? main.commits : [],
+        deps,
+        log,
+      )
       if (existing) {
         if (existing.issue) await deps.store.setIssue(repo, existing.issue)
         log(existing.line)

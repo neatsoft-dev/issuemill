@@ -135,12 +135,23 @@ the skip stays off and the red main files as the table's first row says.
   issue or PR by anyone else never counts, so nobody else can silence the filer. A list that
   cannot be read files, with one line.
 
-A red main whose pipeline a fix issue closed lately is not filed again. Such an issue covers the
-red main when the owner opened it, its title starts
-with either prefix, it closed in the last 24 hours
-and its body has the line `- Pipeline: <the red pipeline's address>` (the line `- Newest red commit:
-<sha>` when no check named a link), compared as a whole line, so `.../pipeline/2797/1` never matches
-`.../pipeline/27971/1`. When no open fix issue is adopted, the step first reads by number
+A red main whose pipeline a fix issue closed lately is not filed again. Fix issues record exact
+per-check evidence lines (`- Check: <name> at <sha>: <url>`) when failed checks are known. Such an
+issue covers the red main when the owner opened it, its title starts with either prefix, it closed
+in the last 24 hours, and either:
+
+- its body has the line `- Pipeline: <the red pipeline's address>` (or `- Newest red commit: <sha>`
+  when no check named a link), compared as a whole line so `.../pipeline/2797/1` never matches
+  `.../pipeline/27971/1`, and—when the issue has `- Check:` lines and the red main lists checks—
+  every remaining failed check has its exact `- Check:` line in the body; or
+- every remaining failed check has a link, appears verbatim as a `- Check: <name> at <sha>: <url>`
+  line in the body, and has an unfinished replacement (`PENDING` or `EXPECTED`) on a newer commit of
+  the default branch.
+
+Workflow run IDs alone are never compared, so a retry with a new job ID, a different run, a new
+failing job, a failed replacement, or inconclusive evidence (such as a missing link) files a new
+issue. A pending replacement cannot defer a repair past the 24-hour close window. When no open fix
+issue is adopted, the step first reads by number
 the fix issues in `red_main_streaks`, of the open streak and of the streaks that ended in the last
 24 hours, newest streak first, and takes the first that covers. A read by number works under a
 repository's old name. When none covers, it searches the owner's 30 newest closed issues for each
@@ -148,7 +159,8 @@ prefix (`gh issue list --state closed`, under the repository's current name, sor
 creation) and takes the covering one with the highest number. The covering issue is the row's issue,
 nothing is filed and the step logs one line; the next pass finds it again for as long as it closed
 less than 24 hours ago. This covers a fix just merged, which closed its issue while main stays red
-until the fix's own pipeline passes, and a main whose deciding commit falls back to an old red
+until the fix's own pipeline passes, a multi-job run whose first job passed while a remaining job's
+replacement is still pending, and a main whose deciding commit falls back to an old red
 pipeline while a cron pipeline on the new head still runs, after the green main closed the fix issue
 and deleted the row. A newer failed pipeline, on
 any commit, files a new issue. A streak's issue that
