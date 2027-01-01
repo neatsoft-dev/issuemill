@@ -1,7 +1,8 @@
 /**
  * What a recipe's `batch` reads before it releases merged changes together
  * (docs/queue-releases.md, "Releases in batches"): the commits since the last release tag, the
- * version level they ask for, and whether a bump may start now.
+ * merges that brought each onto main, the version level they ask for, and whether a bump may start
+ * now.
  *
  * Commit messages are untrusted text: they are only parsed, never passed to a command. The
  * recipe's ignore paths reach `git` as argv elements after `--`, each a literal exclude.
@@ -54,6 +55,48 @@ export function parseCommits(out: string): BatchCommit[] {
   })
 }
 
+/** A commit since the last release tag and its parents, the first parent first. */
+export interface HistoryCommit {
+  sha: string
+  parents: string[]
+}
+
+/** The commits of `git log --format=%H %P`, in its order; throws on any other line. */
+export function parseHistory(out: string): HistoryCommit[] {
+  return out.split(`\n`).filter(Boolean).map((line) => {
+    const ids = line.trimEnd()
+    if (!/^[0-9a-f]{40}(?: [0-9a-f]{40})*$/.test(ids)) {
+      throw new Error(`git log printed a line that is no commit ids`)
+    }
+    const [sha, ...parents] = ids.split(` `)
+    return { sha, parents }
+  })
+}
+
+/**
+ * Answers, for a commit of `history` (the tip first, every child before its parents), the merges
+ * that brought it towards the tip's first-parent line, innermost first; none for a commit on that
+ * line. A merge brought the commit when the merge holds it and its first parent does not. A merge
+ * that only holds it through that line did not bring it.
+ */
+export function broughtBy(history: readonly HistoryCommit[]): (sha: string) => string[] {
+  const byId = new Map(history.map((commit) => [commit.sha, commit]))
+  const line = new Set<string>()
+  for (let at = history.at(0); at; at = byId.get(at.parents[0])) line.add(at.sha)
+  const oldestFirst = history.toReversed()
+  return (sha) => {
+    if (line.has(sha)) return []
+    const holds = new Set([sha])
+    const merges: string[] = []
+    for (const { sha: id, parents } of oldestFirst) {
+      if (!parents.some((parent) => holds.has(parent))) continue
+      if (parents.length > 1 && !holds.has(parents[0])) merges.push(id)
+      if (!line.has(id)) holds.add(id)
+    }
+    return merges
+  }
+}
+
 /** What one read of the commits since the last release tag answers. */
 export interface BatchRead {
   /** The commit time of the last release tag. */
@@ -62,6 +105,8 @@ export interface BatchRead {
   level: Level | null
   /** The releasable commits outside the ignored paths, newest first. */
   commits: BatchCommit[]
+  /** Every commit since the tag, the tip first; empty when {@link BatchRead.commits} is. */
+  history: HistoryCommit[]
   /** Whether a release commit that no tag names is among all the commits since the tag. */
   untagged: boolean
 }
@@ -114,11 +159,14 @@ export async function readBatch(
     // With no ignore path: a bump may touch only ignored files.
     const untagged = logged(await log(`reading the release commits`, ...format))
       .some(({ message }) => RELEASE_COMMIT.test(message.split(`\n`, 1)[0].trimEnd()))
+    const history = commits.length === 0 ? [] : parseHistory(
+      await log(`reading the history`, `--topo-order`, `--format=%H %P`, range, `--`),
+    )
     const level = commits.reduce<Level | null>(
       (high, commit) => high && rank(high) >= rank(commit.level) ? high : commit.level,
       null,
     )
-    return { taggedAt: new Date(Number(time) * 1000), level, commits, untagged }
+    return { taggedAt: new Date(Number(time) * 1000), level, commits, history, untagged }
   } finally {
     for (const ref of [main, tag]) {
       await run(git(`update-ref`, `-d`, ref), { signal: AbortSignal.timeout(STEP_MS) })

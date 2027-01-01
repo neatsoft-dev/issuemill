@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
 import {
   ghCli,
   releaseAlerter,
@@ -13,14 +13,16 @@ import {
   type ScratchRun,
 } from "@server/engine-queue/+lib.ts"
 import { install } from "@server/engine-settings/install.ts"
+import { recordBatches } from "@server/engine-queue/release-batch-record.ts"
+import { gitRig } from "@server/engine-queue/testing/git-rig.ts"
 import type { Push, PushOutcome } from "@server/engine-pushes/+lib.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The passes a batched release adds (`release-batch-record.ts`) on a real Postgres, with a fake
- * `gh`, a fake JSR and a scripted git. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`; it
- * fails when they are missing rather than skipping.
+ * `gh`, a fake JSR and a scripted git; the merge trains run on real git. Needs `DB_HOST`,
+ * `DB_USER`, `DB_PASS` and `DB_NAME`; it fails when they are missing rather than skipping.
  */
 
 const NOW = new Date(`2026-11-28T05:00:00.000Z`)
@@ -578,4 +580,323 @@ Deno.test(`a release queued while the batch records one leaves the insert with n
     await host(sql, gh, COMMITS).bumps()
     expect((await rows(sql)).map((row) => row.source)).toEqual([`${UI}#30`])
   })
+})
+
+/** Runs git through `sh`, which this folder's tests may start; `git` itself they may not. */
+const viaSh = (argv: string[]) => runCommand([`sh`, `-c`, `exec "$@"`, `sh`, ...argv])
+
+const WAITS =
+  `batched release of ${UI} waits: no merged pull request without a release names an unreleased commit`
+
+/** {@link UI} on real git, tagged `v1.4.2`, with a fake `gh` that knows the PRs of {@link pr}. */
+async function trains(
+  sql: postgres.Sql,
+  body: (t: Awaited<ReturnType<typeof trainRig>>) => Promise<void>,
+) {
+  const home = await Deno.makeTempDir()
+  try {
+    await body(await trainRig(sql, home))
+  } finally {
+    await Deno.remove(home, { recursive: true })
+  }
+}
+
+async function trainRig(sql: postgres.Sql, home: string) {
+  const git = await gitRig(viaSh, home)
+  await git.git(`tag`, `v1.4.2`)
+  await release(sql, UI, `done`)
+  const gh = fakeGh()
+  recipeOnMain(gh, UI, BATCHED)
+  const calls: string[] = []
+  const real = gh.exec
+  gh.exec = (...call) => {
+    calls.push(call[0].join(` `))
+    return real(...call)
+  }
+  /** Makes `UI#n` a PR merged as `sha`; a `listed` one is among the newest merged PRs. */
+  const pr = (
+    n: number,
+    sha: string,
+    { title = `fix: a bug`, head = `fix/a-bug`, listed = true } = {},
+  ) => {
+    merged(gh, UI, n, `0`)
+    const view = gh.bumpViews.get(`${UI}#${n}`)!
+    gh.bumpViews.set(`${UI}#${n}`, { ...view, title, headRefName: head, mergeCommit: { oid: sha } })
+    if (listed) {
+      gh.pulls.set(UI, [...gh.pulls.get(UI) ?? [], {
+        number: n,
+        title,
+        body: ``,
+        author: { login: `acme` },
+        mergedAt: NOW.toISOString(),
+        mergeCommit: { oid: sha },
+      }])
+    }
+  }
+  const trainPr = (n: number, sha: string) =>
+    pr(n, sha, { title: `[Train] fix: changes`, head: `train/1` })
+  /** Commits `message` on a new branch `name` cut from `from`. */
+  const branch = async (name: string, message: string, file = `src/${name}`, from = `main`) => {
+    await git.on(name, from)
+    return await git.commit(message, file)
+  }
+  /** Lands `branches` on main through the train `train/1`; answers each merge, the train's last. */
+  const train = async (...branches: string[]) => {
+    await git.on(`train/1`, `main`)
+    const merges: string[] = []
+    for (const name of branches) merges.push(await git.merge(`train/1`, name))
+    return [...merges, await git.merge(`main`, `train/1`)]
+  }
+  /** Pushes main and runs one pass, after the batch's time. */
+  const pass = async () => {
+    await git.push()
+    return await recordBatches(sql, {
+      scratch: { run: viaSh, files: FILES, home },
+      github: ghCli(gh.exec),
+      fetch: () => Promise.resolve(Response.json({ latest: `1.4.2` })),
+      held: () => Promise.resolve(null),
+      now: () => new Date(Date.now() + 4 * 3_600_000),
+    })
+  }
+  /** The queued release's PR number and level. */
+  const queued = async () =>
+    (await rows(sql)).map((row) => [Number(row.source.split(`#`)[1]), row.level])
+  return { ...git, home, gh, calls, pr, trainPr, branch, train, pass, queued }
+}
+
+const recorded = (level: string, n: number) => [
+  `release of ${UI}: recorded a ${level} batch for ${UI}#${n}`,
+]
+
+Deno.test(`a batch landed only by a train makes one release, against a source PR`, async () => {
+  await withSchema((sql) =>
+    trains(sql, async (t) => {
+      await t.branch(`a`, `fix: a`)
+      await t.branch(`b`, `feat: b`)
+      const [a, b, train] = await t.train(`a`, `b`)
+      t.pr(11, a)
+      t.pr(12, b)
+      t.trainPr(13, train)
+      const lines = await t.pass()
+      const queued = await t.queued()
+      expect(queued.map(([, level]) => level)).toEqual([`minor`])
+      const source = Number(queued[0][0])
+      expect([11, 12]).toContain(source)
+      expect(lines).toEqual(recorded(`minor`, source))
+      expect(await t.pass()).toEqual([])
+      expect((await t.queued()).length).toBe(1)
+    })
+  )
+})
+
+for (const newest of [`squash`, `train`]) {
+  Deno.test(`a train and a squash merge, the ${newest} last, make one release at the highest level`, async () => {
+    await withSchema((sql) =>
+      trains(sql, async (t) => {
+        const squash = async (message: string) => {
+          await t.on(`main`)
+          t.pr(5, await t.commit(message, `src/s`))
+        }
+        if (newest === `train`) await squash(`fix: s (#5)`)
+        await t.branch(`a`, newest === `train` ? `feat: a` : `fix: a`)
+        const [a, train] = await t.train(`a`)
+        t.pr(11, a)
+        t.trainPr(13, train)
+        if (newest === `squash`) await squash(`feat: s (#5)`)
+        expect((await t.pass()).length).toBe(1)
+        const queued = await t.queued()
+        expect(queued.map(([, level]) => level)).toEqual([`minor`])
+        expect([5, 11]).toContain(queued[0][0])
+      })
+    )
+  })
+}
+
+Deno.test(`a train that changed only ignored paths records nothing`, async () => {
+  await withSchema((sql) =>
+    trains(sql, async (t) => {
+      await t.branch(`a`, `fix: a`, `infra/a`)
+      const [a, train] = await t.train(`a`)
+      t.pr(11, a)
+      t.trainPr(13, train)
+      expect(await t.pass()).toEqual([])
+      expect(await t.queued()).toEqual([])
+    })
+  )
+})
+
+Deno.test(`a mixed train never records the PR that changed only ignored paths`, async () => {
+  await withSchema((sql) =>
+    trains(sql, async (t) => {
+      await t.branch(`a`, `fix: a`)
+      await t.branch(`b`, `feat: only ignored`, `infra/b`)
+      const [a, b, train] = await t.train(`a`, `b`)
+      t.pr(11, a)
+      t.pr(12, b)
+      t.trainPr(13, train)
+      expect(await t.pass()).toEqual(recorded(`patch`, 11))
+    })
+  )
+})
+
+for (const [what, real] of [[`a merged PR`, true], [`no PR`, false]] as const) {
+  Deno.test(`a train commit's false number that names ${what} is not read`, async () => {
+    await withSchema((sql) =>
+      trains(sql, async (t) => {
+        await t.branch(`a`, `fix: a (#77)`)
+        const [a, train] = await t.train(`a`)
+        t.pr(11, a)
+        t.trainPr(13, train)
+        if (real) t.pr(77, `7`.repeat(40))
+        expect(await t.pass()).toEqual(recorded(`patch`, 11))
+        expect(t.calls.filter((call) => call.includes(`pr view 77 `))).toEqual([])
+      })
+    )
+  })
+}
+
+Deno.test(`a train refreshed with main records each source once, and a squash as its own PR`, async () => {
+  await withSchema((sql) =>
+    trains(sql, async (t) => {
+      await t.branch(`a`, `fix: a`)
+      await t.on(`train/1`, `main`)
+      t.pr(11, await t.merge(`train/1`, `a`))
+      await t.on(`main`)
+      t.pr(5, await t.commit(`fix: squashed (#5)`, `src/s`))
+      await t.merge(`train/1`, `main`)
+      await t.branch(`b`, `fix: b`)
+      t.pr(12, await t.merge(`train/1`, `b`))
+      t.trainPr(13, await t.merge(`main`, `train/1`))
+      const sources: unknown[] = []
+      for (let i = 0; i < 3; i++) {
+        await t.pass()
+        sources.push(...(await t.queued()).map(([source]) => source))
+        await sql`UPDATE queue_releases SET stage = 'done'`
+      }
+      expect(sources.sort()).toEqual([11, 12, 5])
+      expect(await t.pass()).toEqual([WAITS])
+    })
+  )
+})
+
+Deno.test(`a squash on main that a train's refresh also holds needs no merged list`, async () => {
+  await withSchema((sql) =>
+    trains(sql, async (t) => {
+      await t.on(`train/1`, `main`)
+      await t.on(`main`)
+      t.pr(5, await t.commit(`fix: squashed (#5)`, `src/s`), { listed: false })
+      await t.merge(`train/1`, `main`)
+      await t.merge(`main`, `train/1`)
+      expect(await t.pass()).toEqual(recorded(`patch`, 5))
+    })
+  )
+})
+
+Deno.test(`a source branch with merges of its own records the source PR`, async () => {
+  await withSchema((sql) =>
+    trains(sql, async (t) => {
+      await t.branch(`a`, `fix: a`)
+      await t.on(`main`)
+      await t.commit(`docs: d`, `src/d`)
+      await t.merge(`a`, `main`)
+      await t.branch(`sub`, `fix: sub`, `src/sub`, `a`)
+      await t.merge(`a`, `sub`)
+      const [a, train] = await t.train(`a`)
+      t.pr(11, a)
+      t.trainPr(13, train)
+      expect(await t.pass()).toEqual(recorded(`patch`, 11))
+      await sql`UPDATE queue_releases SET stage = 'done'`
+      expect(await t.pass()).toEqual([WAITS])
+    })
+  )
+})
+
+Deno.test(`an ordinary PR landed by a merge commit is recorded`, async () => {
+  await withSchema((sql) =>
+    trains(sql, async (t) => {
+      await t.branch(`a`, `fix: a`)
+      t.pr(11, await t.merge(`main`, `a`))
+      expect(await t.pass()).toEqual(recorded(`patch`, 11))
+    })
+  )
+})
+
+Deno.test(`a used innermost PR moves to the next commit, never to the PR around it`, async () => {
+  await withSchema((sql) =>
+    trains(sql, async (t) => {
+      await t.branch(`outer`, `docs: d`)
+      await t.branch(`inner`, `fix: c`, `src/c`, `outer`)
+      t.pr(20, await t.merge(`outer`, `inner`))
+      t.pr(21, await t.merge(`main`, `outer`))
+      await release(sql, UI, `done`, 20)
+      expect(await t.pass()).toEqual([WAITS])
+    })
+  )
+})
+
+Deno.test(`a source missing from the merged list waits, never recording the train`, async () => {
+  await withSchema((sql) =>
+    trains(sql, async (t) => {
+      await t.branch(`a`, `fix: a`)
+      const [, train] = await t.train(`a`)
+      t.trainPr(13, train)
+      expect(await t.pass()).toEqual([WAITS])
+      expect(await t.queued()).toEqual([])
+    })
+  )
+})
+
+Deno.test(`a PR that only merged main after a commit landed is not its source`, async () => {
+  await withSchema((sql) =>
+    trains(sql, async (t) => {
+      await t.branch(`b`, `docs: b`)
+      await t.branch(`a`, `fix: a`)
+      await t.train(`a`)
+      await t.merge(`b`, `main`)
+      await t.on(`train/2`, `v1.4.2`)
+      t.pr(12, await t.merge(`train/2`, `b`))
+      await t.merge(`main`, `train/2`)
+      expect(await t.pass()).toEqual([WAITS])
+    })
+  )
+})
+
+Deno.test(`a PR whose view names another merge commit is read once and not recorded`, async () => {
+  await withSchema((sql) =>
+    trains(sql, async (t) => {
+      await t.branch(`a`, `fix: a`)
+      await t.commit(`fix: again`, `src/a`)
+      const [a, train] = await t.train(`a`)
+      t.pr(11, a)
+      t.trainPr(13, train)
+      const view = t.gh.bumpViews.get(`${UI}#11`)!
+      t.gh.bumpViews.set(`${UI}#11`, { ...view, mergeCommit: { oid: `9`.repeat(40) } })
+      expect(await t.pass()).toEqual([WAITS])
+      expect(t.calls.filter((call) => call.includes(`pr view 11 `)).length).toBe(1)
+    })
+  )
+})
+
+Deno.test(`an unreadable merged list is one line and the next repository still records`, async () => {
+  await withSchema((sql) =>
+    trains(sql, async (t) => {
+      await t.branch(`a`, `fix: a`)
+      await t.train(`a`)
+      const libs = await gitRig(viaSh, t.home, `ts-libs`)
+      await libs.git(`tag`, `v1.4.2`)
+      const sha = await libs.commit(`fix: l (#2)`, `src/l`)
+      await libs.push()
+      await release(sql, LIBS, `done`)
+      recipeOnMain(t.gh, LIBS, BATCHED)
+      merged(t.gh, LIBS, 2, `0`)
+      const view = t.gh.bumpViews.get(`${LIBS}#2`)!
+      t.gh.bumpViews.set(`${LIBS}#2`, { ...view, mergeCommit: { oid: sha } })
+      breakGh(t.gh, (args) => args.includes(`--state merged`) && args.includes(UI))
+      const lines = await t.pass()
+      expect(lines.length).toBe(2)
+      expect(lines[0]).toContain(`batched release of ${UI} waits: `)
+      expect(lines[0]).toContain(`HTTP 502`)
+      expect(lines[1]).toBe(`release of ${LIBS}: recorded a patch batch for ${LIBS}#2`)
+    })
+  )
 })

@@ -188,10 +188,19 @@ it at once. With no queued release, the pass records none before the time, so pu
 **Merged changes with no request.** Each pass, before the bumps, for every repository that has had
 a release, has none `queued`, in flight or `failed`, whose own project is live and not stopped,
 and whose recipe on `main` has `batch`, the same conditions apply. When they pass, the newest
-releasable commit whose first line ends ` (#n)`, whose PR has no release row and whose PR merged as
-that commit is recorded as a `queued` release with that PR as both `source` and `issue`, at the
-highest level, and can open in the same pass. An unreadable recipe, commit list or PR is one line
-and never stops the next repository.
+releasable commit whose merged PR has no release row gives that PR: it is recorded as a `queued`
+release with that PR as both `source` and `issue`, at the highest level, and can open in the same
+pass. An unreadable recipe, commit list or PR is one line and never stops the next repository.
+
+How the PR of a releasable commit is found:
+
+- On `main`'s first-parent line (a squash or rebase merge): its first line ends ` (#n)`, and PR
+  `n` merged as that commit.
+- Brought in by a merge (a merge train, or a merge commit): the commit itself, then the merges that
+  brought it in, innermost first. The first of them that is a merged PR's merge commit gives the
+  PR. The ` (#n)` text is not used, and a merge train is never the source. Only the 50 newest
+  merged PRs are read, so a source older than those is not found. A commit with no source is
+  passed over, and with no other the repository waits with a line.
 
 A repository records nothing for `everyHours` after a release the batch recorded was resolved (it
 failed, then stopped holding the repository). Otherwise a bump that always fails would record the

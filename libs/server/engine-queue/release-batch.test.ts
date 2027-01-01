@@ -1,9 +1,15 @@
-import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { setInstall } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
-import { join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
-import { batchGate, commitLevel, parseCommits, readBatch, RELEASE_TITLE } from "./release-batch.ts"
+import {
+  batchGate,
+  broughtBy,
+  commitLevel,
+  parseCommits,
+  parseHistory,
+  readBatch,
+  RELEASE_TITLE,
+} from "./release-batch.ts"
+import { gitRig } from "./testing/git-rig.ts"
 import type { Recipe } from "./recipe.ts"
 
 /**
@@ -44,7 +50,7 @@ Deno.test(`a commit's PR number is the one that ends its first line`, () => {
 
 Deno.test(`the gate waits for another release, then follows its own, then waits for the time`, () => {
   const taggedAt = new Date(`2027-01-01T00:00:00Z`)
-  const read = { taggedAt, level: `patch` as const, commits: [], untagged: false }
+  const read = { taggedAt, level: `patch` as const, commits: [], history: [], untagged: false }
   const pull = (title: string) => ({ number: 7, title, headRefName: `x`, headRefOid: `y` })
   const early = new Date(`2027-01-01T02:59:00Z`)
   const late = new Date(`2027-01-01T03:00:00Z`)
@@ -77,31 +83,7 @@ const run = (argv: string[], { signal }: { signal: AbortSignal }) => runCommand(
 /** A main checkout of {@link REPO} under a temporary home with a bare `origin`. */
 async function rig() {
   const home = await Deno.makeTempDir()
-  setInstall({ ...TEST_INSTALL, codeRoot: join(home, `sync`, `code`) })
-  const main = join(home, `sync`, `code`, `preact-components`)
-  const bare = join(home, `origin.git`)
-  await Deno.mkdir(main, { recursive: true })
-  const git = async (...args: string[]) => {
-    const out = await runCommand([
-      ...[`git`, `-C`, main, `-c`, `user.name=Test`, `-c`, `user.email=test@example.com`],
-      ...[`-c`, `commit.gpgsign=false`, `-c`, `tag.gpgsign=false`, ...args],
-    ])
-    if (!out.success) throw new Error(`git ${args.join(` `)}: ${out.stderr}`)
-    return out.stdout.trim()
-  }
-  const commit = async (message: string, file: string) => {
-    await Deno.mkdir(join(main, file, `..`), { recursive: true })
-    await Deno.writeTextFile(join(main, file), `${message}\n`, { append: true })
-    await git(`--literal-pathspecs`, `add`, `--`, file)
-    await git(`commit`, `-q`, `-m`, message)
-    return await git(`rev-parse`, `HEAD`)
-  }
-  await runCommand([`git`, `init`, `-q`, `--bare`, `-b`, `main`, bare])
-  await git(`init`, `-q`, `-b`, `main`)
-  await git(`remote`, `add`, `origin`, bare)
-  await commit(`chore: first`, `src/a`)
-  const push = () => git(`push`, `-q`, `--tags`, `origin`, `main`)
-  return { home, git, commit, push }
+  return { home, ...await gitRig((argv) => runCommand(argv), home) }
 }
 
 Deno.test(`the reader takes the commits since the last tag, outside the ignored paths`, async () => {
@@ -150,4 +132,37 @@ Deno.test(`the reader answers null with no tag and throws when a step fails`, as
   } finally {
     await Deno.remove(t.home, { recursive: true })
   }
+})
+
+Deno.test(`the reader gives a train's commits and the merges that brought each in`, async () => {
+  const t = await rig()
+  try {
+    await t.git(`tag`, `v1.0.0`)
+    await t.on(`train/1`, `main`)
+    await t.on(`fix/a`, `main`)
+    const a = await t.commit(`fix: a`, `src/a1`)
+    await t.on(`chore/ignored`, `main`)
+    await t.commit(`fix: only ignored`, `infra/x`)
+    const mergedA = await t.merge(`train/1`, `fix/a`)
+    await t.merge(`train/1`, `chore/ignored`)
+    await t.on(`main`)
+    const squash = await t.commit(`fix: squashed (#5)`, `src/s`)
+    const train = await t.merge(`main`, `train/1`)
+    await t.push()
+    const read = await readBatch(run, { repo: REPO, recipe: RECIPE }, `main`)
+    expect(read?.commits.map((commit) => commit.sha).sort()).toEqual([a, squash].sort())
+    const merges = broughtBy(read!.history)
+    expect([merges(a), merges(squash), merges(train)]).toEqual([[mergedA, train], [], []])
+  } finally {
+    await Deno.remove(t.home, { recursive: true })
+  }
+})
+
+Deno.test(`a history line that is not commit ids fails the read`, () => {
+  const id = `a`.repeat(40)
+  expect(parseHistory(`${id} ${id}\n${id} \n`)).toEqual([
+    { sha: id, parents: [id] },
+    { sha: id, parents: [] },
+  ])
+  expect(() => parseHistory(`${id} --x\n`)).toThrow(`no commit ids`)
 })

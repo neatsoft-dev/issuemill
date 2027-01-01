@@ -8,10 +8,11 @@
 import { type Pusher, PushKind } from "@server/engine-pushes/+lib.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type postgres from "postgres"
+import { requiresMergeCommit } from "./gate-sweep.ts"
 import type { GitHub } from "./github.ts"
 import { parseRecipe, RECIPE_PATH } from "./recipe.ts"
 import { projectOf, pullUrl } from "./refs.ts"
-import { batchGate, readBatch, RELEASE_TITLE } from "./release-batch.ts"
+import { batchGate, broughtBy, readBatch, RELEASE_TITLE } from "./release-batch.ts"
 import {
   type BumpPorts,
   checkRepo,
@@ -25,7 +26,7 @@ import { liveProjects } from "./store.ts"
 
 /** What {@link recordBatches} needs from the host. */
 export type RecordPorts = Pick<BumpPorts, `scratch` | `fetch`> & {
-  github: Pick<GitHub, `mainFile` | `openPullsTitled` | `bumpView`>
+  github: Pick<GitHub, `mainFile` | `openPullsTitled` | `bumpView` | `mergedPullTexts`>
   held: ReleaseHold
   now: () => Date
 }
@@ -34,8 +35,10 @@ export type RecordPorts = Pick<BumpPorts, `scratch` | `fetch`> & {
  * Records a `queued` release for each repository that has had a release, has none busy now, whose
  * project is live and not stopped, whose recipe on main has a `batch` and whose gate is open
  * (`release-batch.ts`). The newest releasable commit whose merged pull request has no release yet
- * becomes its `source` and `issue`. Never throws: a read that fails is one line, and never stops
- * the next repository.
+ * gives that PR as the release's `source` and `issue`. A commit on main's first-parent line names
+ * its PR as ` (#n)`. A commit a merge brought in belongs to the merged PR whose merge commit is
+ * that commit or the innermost such merge, read from the newest merged PRs, never to a train.
+ * Never throws: a read that fails is one line, and never stops the next repository.
  */
 export async function recordBatches(sql: postgres.Sql, ports: RecordPorts): Promise<string[]> {
   const { github } = ports
@@ -79,11 +82,32 @@ export async function recordBatches(sql: postgres.Sql, ports: RecordPorts): Prom
     }
     const gate = batchGate(open, read, recipe.batch.everyHours, version, ports.now())
     if (`wait` in gate) return waits(gate.wait)
+    const mergesOf = broughtBy(read.history)
+    /** The newest merged PRs by merge commit, read once, for the first commit a merge brought. */
+    let pulls: Map<string | null, number> | undefined
+    const asked = new Set<number>()
     for (const { pr, sha } of read.commits) {
-      if (pr === null) continue
-      const source = `${repo}#${pr}`
+      const merges = mergesOf(sha)
+      let [number, landed] = [pr, sha]
+      // A commit a merge brought in: its first line's number is not trusted, nor even read.
+      if (merges.length > 0) {
+        pulls ??= new Map(
+          (await github.mergedPullTexts(repo)).map((pull) => [pull.mergeCommit, pull.number]),
+        )
+        const merge = [sha, ...merges].find((id) => pulls?.has(id))
+        number = merge ? pulls.get(merge) ?? null : null
+        if (!merge || number === null || asked.has(number)) continue
+        asked.add(number)
+        landed = merge
+      }
+      if (number === null) continue
+      const source = `${repo}#${number}`
       const [used] = await sql`SELECT 1 FROM queue_releases WHERE source = ${source}`
-      if (used || (await github.bumpView(source)).mergeCommit?.oid !== sha) continue
+      if (used) continue
+      const view = await github.bumpView(source)
+      if (view.mergeCommit?.oid !== landed) continue
+      // A train carries other PRs' changes: with the real source unlisted, it must wait instead.
+      if (merges.length > 0 && requiresMergeCommit(view.title, view.headRefName)) continue
       const now = ports.now()
       const inserted = await changed(
         await sql`INSERT INTO queue_releases

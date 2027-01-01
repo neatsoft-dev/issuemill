@@ -135,7 +135,13 @@ export interface BumpPorts {
   scratch: ScratchPorts
   github: Pick<
     GitHub,
-    `bumpView` | `tagContains` | `pullsOnBranch` | `openPullsTitled` | `createPull` | `mainFile`
+    | `bumpView`
+    | `tagContains`
+    | `pullsOnBranch`
+    | `openPullsTitled`
+    | `createPull`
+    | `mainFile`
+    | `mergedPullTexts`
   >
   fetch: (input: string, init: RequestInit) => Promise<Response>
   saves: BumpSaves
