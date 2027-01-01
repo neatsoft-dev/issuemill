@@ -14,6 +14,11 @@ import {
   type ChatImage,
   type ChatImageErrorCode,
   ChatsQuery,
+  DailyDigestDateParam,
+  type DailyDigestList,
+  DailyDigestListQuery,
+  type DailyDigestPage,
+  DailyDigestPageQuery,
   type DigestList,
   DigestListQuery,
   type DigestPage,
@@ -81,6 +86,9 @@ export const PROJECT_NOT_FOUND = ENGINE_ERROR_MESSAGES.PROJECT_NOT_FOUND
 
 /** The answer to a run id that is no UUID, or that names no run. */
 export const RUN_NOT_FOUND = ENGINE_ERROR_MESSAGES.RUN_NOT_FOUND
+
+/** The answer to a days list or day page query with a bad date or group id. */
+export const DAYS_QUERY_INVALID = `Ask for days with a valid YYYY-MM-DD date and optional group id.`
 
 /** The answer to a digest id that is no UUID, or that names no digest. */
 export const DIGEST_NOT_FOUND = `Digest not found`
@@ -215,6 +223,19 @@ export interface EngineRouteDependencies {
   run(id: string, now: Date, viewer: EngineViewer): Promise<EngineRunPage | null>
   /** What adding a valid repository name would come to now. */
   checkProject(name: string): Promise<ProjectCheck>
+  /**
+   * Reads one page of stored daily digest calendar days for `viewer`'s scope (narrowed to `group`
+   * when given); `null` when `group` is outside `viewer`'s scope.
+   */
+  days?(
+    opts: { group: string | null; before: string | null },
+    viewer: EngineViewer,
+  ): Promise<DailyDigestList | null>
+  /**
+   * Reads one calendar day's structured digest page for `viewer`'s scope (narrowed to `group`
+   * when given); `null` when `group` is outside `viewer`'s scope.
+   */
+  day?(date: string, group: string | null, viewer: EngineViewer): Promise<DailyDigestPage | null>
   /**
    * Reads one page of the stored digests, newest first, after the digest `before` (`null`: from
    * the newest); `null` when `before` names no digest. A `viewer` who does not see every group
@@ -436,6 +457,36 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       const id = runId(c.req.param(`id`))
       const run = id === null ? null : await dependencies.run(id, now(), viewerOf(c))
       return run ? c.json(run) : errorResponse(c, `not_found`, { message: RUN_NOT_FOUND })
+    })
+    .get(`/days`, async (c) => {
+      const query = DailyDigestListQuery(c.req.query())
+      if (query instanceof type.errors) {
+        return errorResponse(c, `bad_request`, { message: DAYS_QUERY_INVALID })
+      }
+      if (!dependencies.days) {
+        return errorResponse(c, `not_found`, { message: DIGEST_NOT_FOUND })
+      }
+      const list = await dependencies.days(
+        { group: query.group ?? null, before: query.before ?? null },
+        viewerOf(c),
+      )
+      return list
+        ? c.json(list)
+        : errorResponse(c, `not_found`, { message: GROUP_NOT_FOUND, reason: `GROUP_NOT_FOUND` })
+    })
+    .get(`/days/:date`, async (c) => {
+      const date = DailyDigestDateParam(c.req.param(`date`))
+      const query = DailyDigestPageQuery(c.req.query())
+      if (date instanceof type.errors || query instanceof type.errors) {
+        return errorResponse(c, `bad_request`, { message: DAYS_QUERY_INVALID })
+      }
+      if (!dependencies.day) {
+        return errorResponse(c, `not_found`, { message: DIGEST_NOT_FOUND })
+      }
+      const page = await dependencies.day(date, query.group ?? null, viewerOf(c))
+      return page
+        ? c.json(page)
+        : errorResponse(c, `not_found`, { message: GROUP_NOT_FOUND, reason: `GROUP_NOT_FOUND` })
     })
     .get(`/digests`, async (c) => {
       const query = DigestListQuery(c.req.query())

@@ -45,7 +45,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:retro-sql` | The retro run's one read: a single query as the read-only role `engine_retro`, refusing a second argument or a backslash ([guide](engine-lessons.md#the-retros-database-access)) |
 | `engine:tick`                | One tick: builds the queue, records its decisions, starts nothing ([guide](engine-queue.md)) |
 | `engine:dispatch`            | Runs until stopped: a tick as soon as a lead slot frees, then a lead run for each project off shadow mode, refusing every start while the old engine's unit is active ([guide](queue-dispatch.md#when-a-pass-runs)) |
-| `engine:report`              | The daily report of the window, from both engines' tables; `--store` stores it and starts where the last stored one ended; it pushes nothing ([guide](engine-report.md)) |
+| `engine:report`              | The daily report of the window, from both engines' tables; `--store` stores it with no AI summary and upserts group-scoped `daily_digests` calendar-day records; `--date` regenerates one date; it pushes nothing ([guide](engine-report.md)) |
 | `engine:weekly`              | Builds and stores the previous week's shipped summary and low-priority ideas list, and sends one idempotent ntfy notice; `--dry-run` stores and pushes nothing, `--no-push` stores without pushing ([guide](weekly-message.md)) |
 | `engine:compare`             | Compares every dashboard view, or with `--tables` every transcript table, between the old SQLite file and Postgres ([guide](engine-mirror-views.md#compare-the-views)) |
 | `engine:update` | Deploys a newer green commit on `origin/main` from the update's own clean clone ([guide](homelab-engine-jobs.md#the-engine-update)) |
