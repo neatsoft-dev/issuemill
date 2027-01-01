@@ -123,6 +123,7 @@ import { pushDueAsks } from "../../libs/server/engine-asks/+lib.ts"
 import { pushStatePoll, pushStateStore } from "../../libs/server/engine-pushes/+lib.ts"
 import {
   install,
+  readProjectChecks,
   runWorkstationCpu,
   warnOwnerCasing,
   workstationCpuDeps,
@@ -361,6 +362,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       run,
       files: runtimeScratchFiles,
       home,
+      withoutCi: async (project: string) => (await readProjectChecks(sql, project)).withoutCi,
     }
     // A merge's push may take far longer than a stop may wait, so it alone is told of the stop.
     const mergeMain = mergeMainer({ ...scratch, stop: signal })

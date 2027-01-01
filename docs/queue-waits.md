@@ -222,7 +222,8 @@ name stops it before any git command too, and only `main` or `master` may show i
 It runs `deno install` until `deno.lock` stops changing (at most 6 times), then
 `deno install --frozen` must pass, and it commits nothing while an older pin of a moved package
 survives. Then it commits once and pushes to the branch, never forced and without the pre-push hook
-(`--no-verify`): CI on the pushed head runs the same checks, and the merge waits for them.
+(`--no-verify`): CI on the pushed head runs the same checks, and the merge waits for them. Where the
+project may merge with no CI, or that setting cannot be read, the hook runs.
 
 What happened becomes the requeued item's reason, which the next lead brief shows: the commit it
 pushed, the packages it left because the branch pins them higher, or the step that stopped it. A

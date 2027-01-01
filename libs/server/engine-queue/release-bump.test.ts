@@ -639,6 +639,21 @@ Deno.test(`a push origin refuses stops the bump with no head saved`, async () =>
   }
 })
 
+Deno.test(`a failing pre-push hook stops the release bump's push`, async () => {
+  const r = await rig()
+  try {
+    const hook = join(r.main, `.git`, `hooks`, `pre-push`)
+    await Deno.writeTextFile(hook, `#!/bin/sh\nexit 1\n`)
+    await Deno.chmod(hook, 0o755)
+    await r.open({ version: `1.4.3` })
+    expect(r.state.saved.error).toMatch(/^the queued step stopped: pushing the bump failed: /)
+    expect(r.state.log.some((line) => line.startsWith(`save head`))).toBe(false)
+    expect(await r.tip(`release/v1.4.3`)).toBeNull()
+  } finally {
+    await r.cleanup()
+  }
+})
+
 /** A pull request on the release branch as `gh pr list` gives it. */
 const pull = (number: number, headRefOid: string, state: `OPEN` | `MERGED` | `CLOSED`) => ({
   number,

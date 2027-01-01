@@ -6,7 +6,8 @@
  * fresh temporary folder, removed on every path (a killed process's by `scratch-leftovers.ts`),
  * and a push is bounded and never forced. It keeps the repository's hooks unless its caller asks for
  * `--no-verify`: the engine's pushes to a PR branch do, since CI runs the same checks on the pushed
- * head and the merge waits for them.
+ * head and the merge waits for them, except in a project that may merge with no CI
+ * ({@link pushPrHead}).
  *
  * @module
  */
@@ -126,6 +127,12 @@ export interface ScratchPorts {
   stop?: AbortSignal
   /** That time after a stop; {@link PUSH_MS} unless a test shortens it. */
   stopPushMs?: number
+}
+
+/** What work that pushes to a pull request's branch needs ({@link pushPrHead}). */
+export interface PrPushPorts extends ScratchPorts {
+  /** Whether `project`, a repository's name, may merge with no CI. */
+  withoutCi(project: string): Promise<boolean>
 }
 
 /** A step that stopped the work: what the answer names. */
@@ -334,6 +341,23 @@ export async function pushHead(
   options?: PushOptions,
 ): Promise<void> {
   await pushRef(ports, steps, tree, `HEAD:refs/heads/${branch}`, name, undefined, options)
+}
+
+/**
+ * {@link pushHead} to a pull request's `branch` in `owner/repo`. It skips the pre-push hook, since
+ * CI checks the pushed head, but keeps it where the project may merge with no CI, and where that
+ * cannot be read. Read at each push: the owner can change it while the process runs.
+ */
+export async function pushPrHead(
+  ports: PrPushPorts,
+  steps: Steps,
+  tree: Tree,
+  repo: string,
+  branch: string,
+  name: string,
+): Promise<void> {
+  const withoutCi = await ports.withoutCi(repo.slice(repo.indexOf(`/`) + 1)).catch(() => true)
+  await pushHead(ports, steps, tree, branch, name, { noVerify: !withoutCi })
 }
 
 /**

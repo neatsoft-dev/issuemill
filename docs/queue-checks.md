@@ -27,6 +27,9 @@ and merging without CI off.
 The second row's hold redelivers no webhook, starts no clock and no lead run: only the owner can
 fix it, by listing the checks or allowing merges without CI.
 
+Where merging without CI is on, the engine's own pushes to a pull request branch run the
+repository's pre-push hook, since no CI may follow them.
+
 A check's name is what GitHub shows on the PR's Checks tab and in `gh pr checks <n>`; list it
 exactly:
 
