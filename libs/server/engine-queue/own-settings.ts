@@ -29,6 +29,7 @@ import {
 } from "./mirror.ts"
 import { projectOf } from "./refs.ts"
 import { readRanking } from "./standings.ts"
+import { STANDSTILL_PUSH_MS } from "./standstill.ts"
 import type { AccountHold } from "./stops.ts"
 import { liveProjects, readPlanInputs } from "./store.ts"
 
@@ -298,6 +299,12 @@ export async function ownInputs(
     planInputs.set(repo, { at: own.at, refs: own.refs })
     if (own.order) orders.set(repo, own.order)
   }
+  const [{ standstill }] = await tx<{ standstill: boolean }[]>`
+    SELECT EXISTS (
+      SELECT 1 FROM engine_standstills
+       WHERE ended_at IS NULL
+         AND started_at <= ${new Date(now.getTime() - STANDSTILL_PUSH_MS)}
+    ) AS standstill`
   return withOwnRuns(
     {
       ...mirrored,
@@ -308,6 +315,7 @@ export async function ownInputs(
       repoGroups,
       focus,
       ranking: await readRanking(tx, priorities, now, paceAccounts),
+      standstill,
     },
     live,
     await readOwnRuns(tx, live),

@@ -12,6 +12,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { isRepo } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { install } from "@server/engine-settings/install.ts"
@@ -99,6 +100,13 @@ import { type MergeCandidate, mergeCandidates, type RoomState } from "./merge-gr
 import { type Inputs, readInputs, type RunningRun } from "./mirror.ts"
 import { milestoneFirst } from "./milestone-first.ts"
 import { otherRunOverlap } from "./overlap.ts"
+import {
+  isOwnCapExempt,
+  isOwnRun,
+  ownCapExceeded,
+  ownCapReason,
+  type OwnStarts,
+} from "./own-cap.ts"
 import { ownerChanged } from "./owner-change.ts"
 import { ownerHold } from "./owner-held.ts"
 import { referencedReason } from "./referenced.ts"
@@ -219,6 +227,14 @@ export const PIPELINES_MAX = 5
  */
 export const START_CAP = 2
 export const START_CAP_REASON = `held: at most ${START_CAP} new start(s) per pass`
+const START_KINDS = new Set([
+  DecisionKind.Start,
+  DecisionKind.WouldStart,
+  DecisionKind.Continue,
+  DecisionKind.WouldContinue,
+  DecisionKind.Plan,
+  DecisionKind.WouldPlan,
+])
 
 /** What the tick needs. */
 export interface TickDeps {
@@ -623,7 +639,20 @@ async function onePass(
   const parkedEvents: ParkedEvent[] = []
   const decisions: Decision[] = []
   const lines: string[] = []
-  const decide: Decide = (decision) => decisions.push({ rank: null, waitsOn: [], ...decision })
+  let ownStarts: OwnStarts | null = null
+  const decide: Decide = (decision) => {
+    decisions.push({ rank: null, waitsOn: [], ...decision })
+    if (ownStarts && START_KINDS.has(decision.kind)) {
+      ownStarts.total++
+      if (
+        decision.plan
+          ? isRepo(decision.plan.repo)
+          : decision.project && isOwnRun(decision.issue, decision.project)
+      ) {
+        ownStarts.own++
+      }
+    }
+  }
   const stop = (reason: string) =>
     decide({ kind: DecisionKind.Stopped, reason, project: null, issue: null })
   const waiting = reads?.waiting ?? NOT_READ
@@ -644,6 +673,7 @@ async function onePass(
   const run = async (): Promise<TickResult> => {
     const start = await startPass(deps.sql, now, answers.ready, swept.found, dry, reviews.ready)
     const { live, inputs, records, streaks, rows, versions, carry } = start
+    ownStarts = inputs.ranking?.starts ? { ...inputs.ranking.starts } : null
     lines.push(...start.lines)
     decisions.push(...start.decisions)
     const redFixes = new Set(streaks.flatMap(({ issue }) => issue ? [issue] : []))
@@ -761,15 +791,39 @@ async function onePass(
         built.ours,
         inputs.repoGroups,
       )
-      const planGroup = async (isSpare: boolean) => {
-        const group = plans.filter(({ repo }) => spare.has(repo.split(`/`)[1]) === isSpare)
+      const ownCritical = new Set<string>()
+      const ownTooling = new Set<string>()
+      for (const { repo, issues } of [...built.focus, ...built.tooling]) {
+        if (!isRepo(repo)) continue
+        for (const issue of issues) {
+          const ref = canon(`${repo}#${issue.number}`)
+          if (hasLabel(issue, `p1-critical`)) ownCritical.add(ref)
+          if (hasLabel(issue, `p1-tooling`)) ownTooling.add(ref)
+        }
+      }
+      const deferredPlans: typeof plans = []
+      const runPlans = async (group: typeof plans) => {
         if (!group.length) return
         const planned = planners(group, inputs, rows.items.values(), started, live, now)
         for (const decision of await unrecordedRefusals(deps.sql, planned)) decide(decision)
       }
+      const planGroup = async (isSpare: boolean) => {
+        const group = plans.filter(({ repo }) => spare.has(repo.split(`/`)[1]) === isSpare)
+        if (!group.length) return
+        if (ownStarts && ownCapExceeded(ownStarts.own, ownStarts.total)) {
+          deferredPlans.push(...group.filter(({ repo }) => isRepo(repo)))
+          await runPlans(group.filter(({ repo }) => !isRepo(repo)))
+          return
+        }
+        await runPlans(group)
+      }
       await planGroup(false)
       const counts = await pass(rows, deps.github, inputs, live, {
         spare,
+        ownStarts,
+        ownCritical,
+        ownTooling,
+        runDeferredPlans: () => runPlans(deferredPlans.splice(0)),
         async finishWeighted(focusCapped, weightedCapped) {
           if (!focusCapped && await continueRuns(weightedOutside)) return true
           if (weightedCapped) return false
@@ -1233,6 +1287,10 @@ async function buildQueue(
 /** What {@link pass} carries over: the slots taken so far, the claims and the time. */
 interface PassState {
   spare: ReadonlySet<string>
+  ownStarts: OwnStarts | null
+  ownCritical: ReadonlySet<string>
+  ownTooling: ReadonlySet<string>
+  runDeferredPlans: () => Promise<void>
   /** Resume weighted outside runs, then open the spare group unless the cap held weighted work. */
   finishWeighted: (focusCapped: boolean, weightedCapped: boolean) => Promise<boolean>
   signal?: AbortSignal
@@ -1299,6 +1357,16 @@ async function pass(
   let weightedCapped = false
   let weightedDone = false
   let skipped = 0
+  const deferredOwn: { item: QueueItem; at: Ahead }[] = []
+  const skipDeferredOwn = () => {
+    if (!state.ownStarts || deferredOwn.length === 0) return
+    const reason = ownCapReason(state.ownStarts.own, state.ownStarts.total)
+    for (const { item } of deferredOwn) {
+      decide({ kind: DecisionKind.Skipped, reason, ...of(item) })
+      skipped++
+    }
+    deferredOwn.length = 0
+  }
   const watching = new Set([...inputs.watching, ...state.wakes.unsettled])
   // Before the walk, whose own moves to `waiting` get a `waiting` row instead. An open watch is
   // named, because the old tick clears it when it wakes the item, whatever else the item waits on.
@@ -1344,7 +1412,10 @@ async function pass(
   for (const item of queued) {
     const spare = state.spare.has(item.project)
     if (spare && !weightedDone) {
-      if (await state.finishWeighted(focusCapped, weightedCapped)) return null
+      if (await state.finishWeighted(focusCapped, weightedCapped)) {
+        skipDeferredOwn()
+        return null
+      }
       weightedDone = true
     }
     // First of all, before any GitHub read: no run can start for it, so it takes no slot.
@@ -1420,6 +1491,7 @@ async function pass(
     const passesLimit = mergeRun?.after === true
     const room = noLeadRoom(item, rows.items.values(), inputs, state.started, passesLimit)
     if (room?.total) {
+      skipDeferredOwn()
       decide({ kind: DecisionKind.Stopped, reason: room.why, project: null, issue: null })
       return null
     }
@@ -1438,6 +1510,20 @@ async function pass(
       ended,
       checks,
       mains,
+    }
+    if (
+      state.ownStarts &&
+      !isOwnCapExempt(item, {
+        finishing,
+        redFix,
+        standstill: Boolean(inputs.standstill),
+        p1Critical: state.ownCritical.has(item.issue),
+        p1Tooling: state.ownTooling.has(item.issue),
+      }) &&
+      ownCapExceeded(state.ownStarts.own, state.ownStarts.total)
+    ) {
+      deferredOwn.push({ item, at })
+      continue
     }
     // Before {@link startCheck}, so a capped item costs no GitHub read there.
     if ((!finishing && newStarts >= START_CAP) || (spare && weightedCapped)) {
@@ -1479,7 +1565,51 @@ async function pass(
     else newStarts++
   }
   // Spare projects can have parked runs or plans without any queued items.
-  if (!weightedDone && await state.finishWeighted(focusCapped, weightedCapped)) return null
+  if (!weightedDone && await state.finishWeighted(focusCapped, weightedCapped)) {
+    skipDeferredOwn()
+    return null
+  }
+  if (!focusCapped && !weightedCapped) await state.runDeferredPlans()
+  if (state.ownStarts) {
+    for (const { item, at } of deferredOwn) {
+      const room = noLeadRoom(item, rows.items.values(), inputs, state.started, at.passesLimit)
+      if (room || (!at.finishing && newStarts >= START_CAP)) {
+        decide({
+          kind: DecisionKind.Skipped,
+          reason: ownCapReason(state.ownStarts.own, state.ownStarts.total),
+          ...of(item),
+        })
+        skipped++
+        continue
+      }
+      const previous = item.reason
+      const { decision, lines } = await startCheck(item, github, live, state, state.started, at)
+      if (item.reason !== previous) rows.changed.add(item.issue)
+      state.lines.push(...lines)
+      if (decision.kind === DecisionKind.Dropped || decision.kind === DecisionKind.Waiting) {
+        item.status = decision.kind === DecisionKind.Dropped
+          ? QueueStatus.Dropped
+          : QueueStatus.Waiting
+        if (decision.kind === DecisionKind.Dropped) item.handoff = null
+        item.reason = decision.reason
+        item.waitsOn = decision.waitsOn
+        rows.changed.add(item.issue)
+        decide(decision)
+        continue
+      }
+      if (decision.kind !== DecisionKind.Start && decision.kind !== DecisionKind.WouldStart) {
+        decide(decision)
+        skipped++
+        continue
+      }
+      decide(decision)
+      state.started.push(item)
+      loadHeld?.letThrough.push(item.issue)
+      starts++
+      if (at.finishing) lastFinishing = item
+      else newStarts++
+    }
+  }
   return { starts, skipped, capped: focusCapped || weightedCapped }
 }
 

@@ -228,6 +228,8 @@ export interface Inputs {
    * without one keeps the queue's rank order.
    */
   ranking?: Ranking
+  /** Whether any project group has an open standstill of at least `STANDSTILL_PUSH_MS`. */
+  standstill?: boolean
 }
 
 /** An old queue row the old tick does not start as it stands: `done`, `blocked` or `waiting`. */

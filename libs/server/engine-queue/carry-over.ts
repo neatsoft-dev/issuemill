@@ -173,6 +173,7 @@ const NOT_OLD_QUEUE = [
   `loadLimits`,
   `handoffs`,
   `ranking`,
+  `standstill`,
 ] as const satisfies readonly (keyof Inputs)[]
 
 /** The fields of {@link Inputs} the old queue's rows, releases and red mains fill. */
