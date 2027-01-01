@@ -474,7 +474,9 @@ Deno.test(`the filing hook accepts the filing forms a daily review's brief gives
     dry: false,
     host: null,
   })
-  const forms = [...brief.matchAll(/`(gh issue [^`]+)`/g)].map((match) => match[1])
+  const forms = [...brief.matchAll(/`(gh issue (?:create|comment) [^`]+)`/g)].map((match) =>
+    match[1]
+  )
   expect(forms.length).toBe(2)
   for (const form of forms) {
     const command = form.replaceAll(`…`, `It'\\''s \`x\` for $5`).replace(`<label>`, `type:bug`)
