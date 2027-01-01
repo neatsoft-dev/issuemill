@@ -517,11 +517,11 @@ for (
   const [command, seconds, slot] of [
     [`git grep guards`, 180, false],
     [`deno task check:other`, 180, false],
-    [`deno task guards`, 600, true],
+    [`deno task guards`, 3000, true],
     [`deno task test:integration file.ts`, 3000, false],
     [`bash infra/scripts/heavy.sh grep x`, 180, true],
     [`./infra/scripts/heavy.sh grep x`, 180, true],
-    [`infra/scripts/heavy.sh deno task guards`, 600, true],
+    [`infra/scripts/heavy.sh deno task guards`, 3000, true],
     [`bash ./infra/scripts/heavy.sh grep x`, 180, true],
     [`bash infra/scripts/heavy.sh deno task test:integration file.ts`, 3000, true],
     ...[`check`, `e2e`, `e2e:local`, `screens`, `lighthouse`].map((task) =>
@@ -822,6 +822,159 @@ Deno.test(`a silent tsc that fails or times out is not proof`, async () => {
   })
   expect((await main([`7`, FILE], slow.deps)).text).toContain(`unit: timed out`)
   expect(slow.written).toEqual([])
+})
+
+for (
+  const [command, out] of [
+    [`deno check libs/server/engine-queue/facts.ts`, ran(``)],
+    [`bash infra/scripts/heavy.sh deno check libs/server/engine-queue/facts.ts`, ran(``)],
+    [`deno check libs/server/engine-queue/facts.ts`, ran(`   \n\x1b[32m\x1b[0m  `)],
+  ] as const
+) {
+  Deno.test(`a silent passing ${command} (${JSON.stringify(out.stdout)}) is proof`, async () => {
+    const { code, w } = await cite(command, out)
+    expect(code).toBe(0)
+    expect(w.written[0]).toContain(`exit 0, no output`)
+  })
+}
+
+Deno.test(`deno check with output writes its literal output`, async () => {
+  const { code, w } = await cite(
+    `deno check libs/server/engine-queue/facts.ts`,
+    ran(`Check file:///work/tree/libs/server/engine-queue/facts.ts`),
+  )
+  expect(code).toBe(0)
+  expect(w.written[0]).toContain(`Check file:///work/tree/libs/server/engine-queue/facts.ts`)
+  expect(w.written[0]).not.toContain(`exit 0, no output`)
+})
+
+Deno.test(`a silent deno check that fails or times out is not proof`, async () => {
+  const failed = await cite(`deno check libs/server/engine-queue/facts.ts`, ran(``, 1))
+  expect(failed.text).toContain(`unit: exit 1`)
+  expect(failed.w.written).toEqual([])
+  const slow = world({
+    facts: `unit: deno check libs/server/engine-queue/facts.ts`,
+    facts_out: { [`deno check libs/server/engine-queue/facts.ts`]: afterAbort(ran(``)) },
+  })
+  expect((await main([`7`, FILE], slow.deps)).text).toContain(`unit: timed out`)
+  expect(slow.written).toEqual([])
+})
+
+Deno.test(`a silent passing deno check --help proves nothing`, async () => {
+  const w = world({
+    facts: `unit: deno check --help`,
+    facts_out: { [`deno check --help`]: ran(``) },
+  })
+  expect((await main([`7`, FILE], w.deps)).text).toContain(`unit: exit 0, no output`)
+  expect(w.written).toEqual([])
+})
+
+Deno.test(`logs start, slot wait, end and reused facts`, async () => {
+  const logs: string[] = []
+  const first = world({
+    repo: docsRepo,
+    facts: `unit: ${unit}\nguards: deno task guards`,
+    facts_out: {
+      [unit]: ran(`ok`),
+      [`deno task guards`]: ran(`guards ok`),
+    },
+  })
+  first.deps.log = (line) => logs.push(line)
+  expect((await main([`7`, FILE], first.deps)).code).toBe(0)
+  expect(logs).toEqual([
+    `fact unit: start`,
+    `fact unit: exit 0`,
+    `fact guards: start`,
+    `fact guards: waiting for slot`,
+    `fact guards: exit 0`,
+  ])
+
+  const nextLogs: string[] = []
+  const next = push(first, {
+    facts: `unit: ${unit}\nguards: deno task guards`,
+    facts_out: { [`deno task guards`]: ran(`guards ok`) },
+  })
+  next.deps.log = (line) => nextLogs.push(line)
+  expect((await main([`7`, FILE], next.deps)).code).toBe(0)
+  expect(nextLogs).toEqual([
+    `fact unit: reused (tested at ${HEAD.slice(0, 7)})`,
+    `fact guards: start`,
+    `fact guards: waiting for slot`,
+    `fact guards: exit 0`,
+  ])
+})
+
+Deno.test(`stopping halfway keeps passed facts and next run reports reuse`, async () => {
+  const controller = new AbortController()
+  const logs: string[] = []
+  const first = world({
+    facts: `fast: a\nslow: b`,
+    facts_out: {
+      a: ran(`original`),
+      b: async (signal) => {
+        controller.abort()
+        await new Promise((r) => setTimeout(r, 10))
+        expect(signal.aborted).toBe(true)
+        return ran(`late`)
+      },
+    },
+  })
+  first.deps.log = (line) => logs.push(line)
+  first.deps.signal = controller.signal
+  const stopped = await main([`7`, FILE], first.deps)
+  expect(stopped.code).toBe(143)
+  expect(stopped.text).toBe(`facts not written: stopped; saved proofs: fast`)
+  expect(first.written).toEqual([])
+  expect(logs).toEqual([
+    `fact fast: start`,
+    `fact fast: exit 0`,
+    `fact slow: start`,
+    `fact slow: stopped`,
+    `stopped; saved proofs: fast`,
+  ])
+
+  const nextLogs: string[] = []
+  const next = world({
+    facts: `fast: a\nslow: b`,
+    facts_out: { b: ran(`finished`) },
+  })
+  next.deps.retry = first.deps.retry
+  next.deps.log = (line) => nextLogs.push(line)
+  expect((await main([`7`, FILE], next.deps)).code).toBe(0)
+  expect(next.calls.filter((c) => c.clean).map((c) => c.argv)).toEqual([[`b`]])
+  expect(nextLogs).toEqual([
+    `fact fast: reused`,
+    `fact slow: start`,
+    `fact slow: exit 0`,
+  ])
+  expect(next.written[0]).toMatch(/\*\*fast\*\*.*original.*\*\*slow\*\*.*finished/s)
+})
+
+Deno.test(`stopping before any fact passes leaves no retry`, async () => {
+  const controller = new AbortController()
+  const logs: string[] = []
+  const first = world({
+    facts: `slow: b`,
+    facts_out: {
+      b: async (signal) => {
+        controller.abort()
+        await new Promise((r) => setTimeout(r, 10))
+        expect(signal.aborted).toBe(true)
+        return ran(`late`)
+      },
+    },
+  })
+  first.deps.log = (line) => logs.push(line)
+  first.deps.signal = controller.signal
+  const stopped = await main([`7`, FILE], first.deps)
+  expect(stopped.code).toBe(143)
+  expect(stopped.text).toBe(`facts not written: stopped; no saved proofs`)
+  expect(await first.deps.retry(7).take()).toBeNull()
+  expect(logs).toEqual([
+    `fact slow: start`,
+    `fact slow: stopped`,
+    `stopped; no saved proofs`,
+  ])
 })
 
 Deno.test(`docs-only pushes show the actual tested head through a timeout and another push`, async () => {

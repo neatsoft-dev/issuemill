@@ -11,8 +11,9 @@
  * `bash -c '…'` itself. Every output is masked by `scrubCommand` and each fact's section passes the
  * engine's secret scan before anything reaches GitHub; a section the scan flags stops the write and
  * is named. So does a fact that proves nothing: a failed command or empty output (a passing
- * `tsc --noEmit` may be empty), or, for a command the facts file starts with `! ` to expect that, a
- * success with output; and any command that timed out, was killed or did not start.
+ * `tsc --noEmit` or `deno check` may be empty), or, for a command the facts file starts with `! `
+ * to expect that, a success with output; and any command that timed out, was killed or did not
+ * start.
  *
  * Only the text between {@link BEGIN} and {@link END} changes; the rest of the body stays byte for
  * byte. A body without the markers gets the block appended. Before any fact runs, a body whose
@@ -98,6 +99,10 @@ export interface FactsDeps {
   /** The caller's folder: the worktree when `--worktree` is not given, and where paths start. */
   cwd: string
   factTimeoutMs?: number
+  /** Receives progress lines as facts start, wait for a slot, finish, are reused or stop. */
+  log?: (line: string) => void
+  /** Stops running facts between or during commands while keeping already saved proofs. */
+  signal?: AbortSignal
 }
 
 /** One line of the facts file: a short name and the command that checks it. */
@@ -342,7 +347,12 @@ function inline(text: string): string {
 
 /** One fact's section of the block: name, command, status and its output in a fence. */
 export function renderFact(fact: FactResult): string {
-  const output = defuse(fact.output) || `(no output)`
+  const { argv } = factCommand(fact)
+  const emptyText = !fact.expectsNothing && !fact.unproven && directCheck(fact) &&
+      argv[0] === `deno` && argv[1] === `check`
+    ? `exit 0, no output`
+    : `(no output)`
+  const output = defuse(fact.output) || emptyText
   const fence = `\``.repeat(Math.max(3, longestTicks(output) + 1))
   const command = defuse(scrubCommand(fact.command))
   return `**${defuse(fact.name)}** · ${inline(command)} · ${fact.status}\n\n` +
@@ -570,7 +580,8 @@ export function checkClaims(body: string, facts: Fact[], head: string): string[]
 /**
  * Why the run `out` of `fact` proves nothing, or undefined when it does. A command that did not
  * finish (`timedOut`, killed, not started) never proves anything, marked or not. Empty output
- * proves nothing either, except from an accepted `tsc --noEmit`, which prints nothing on success.
+ * proves nothing either, except from an accepted `tsc --noEmit` or `deno check`, which may print
+ * nothing on success.
  */
 function unproven(
   fact: Fact,
@@ -585,7 +596,9 @@ function unproven(
     return !failed && printed ? `exit 0 with output, though marked "!"` : undefined
   }
   if (failed) return status
-  const silentPass = directCheck(fact) && toolName(factCommand(fact).argv[0]) === `tsc`
+  const { argv } = factCommand(fact)
+  const silentPass = directCheck(fact) &&
+    (toolName(argv[0]) === `tsc` || (argv[0] === `deno` && argv[1] === `check`))
   return printed || silentPass ? undefined : `exit 0, no output`
 }
 
@@ -595,16 +608,13 @@ async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactRe
   const heavy = task && SLOT_TASKS.has(task)
   // Integration groups have a 2700s ceiling of their own.
   const runMs = deps.factTimeoutMs ??
-    (task === `guards`
-      ? 600_000
-      : heavy || task === `test:integration`
-      ? 3_000_000
-      : FACT_TIMEOUT_MS)
+    (heavy || task === `test:integration` ? 3_000_000 : FACT_TIMEOUT_MS)
   const slot = prefix || heavy ? { seconds: runMs / 1000, prefix } : undefined
   const ms = runMs + (slot ? SLOT_WAIT_MS : 0)
   const timeout = AbortSignal.timeout(ms)
+  const signal = deps.signal ? AbortSignal.any([timeout, deps.signal]) : timeout
   const slow = !!slot || task === `test:integration`
-  const out = await deps.exec(argv, { cwd, signal: timeout, clean: true, slot, slow })
+  const out = await deps.exec(argv, { cwd, signal, clean: true, slot, slow })
   const timedOut = timeout.aborted || (!!slot && out.code === 75) ||
     (slow && [124, 137].includes(out.code))
   // The supervising shell reports signals as 128 + the signal number. Neither such a status
@@ -788,13 +798,22 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
     const scope = JSON.stringify([5, repo, pr, tree, pull.author.login])
     const retry = deps.retry(pr)
     const saved = await takeProofs(retry, scope, repo, deps, tree, head, pull.body)
+    const retryBody = await sha256Hex(pull.body)
+    const save = async (savedProofs: typeof Snapshot.infer.proofs, bodyHash?: string) => {
+      if (!savedProofs.length) return
+      const payload = JSON.stringify({ head, retryBody: bodyHash, proofs: savedProofs })
+      await retry.write(await sha256Hex(scope + payload) + payload).catch(() => {})
+    }
+    const clearRetry = () => retry.take().catch(() => {})
     const proofs: typeof Snapshot.infer.proofs = []
+    const savedNames: string[] = []
     const sections: string[] = []
     const flagged: string[] = []
     const empty: string[] = []
     const occurrences = new Map<string, number>()
     let timedOut = false
     for (const fact of facts) {
+      if (deps.signal?.aborted) break
       const id = await sha256Hex(JSON.stringify([fact.name, fact.command]))
       const index = occurrences.get(id) ?? 0
       occurrences.set(id, index + 1)
@@ -802,7 +821,25 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
       const cached = saved && (saved.same || CHECK.test(fact.command))
         ? saved.byKey.get(key)
         : undefined
-      const result = cached ? undefined : await runFact(fact, tree, deps)
+      const { prefix, task } = factCommand(fact)
+      const usesSlot = !!(prefix || (task && SLOT_TASKS.has(task)))
+      let result: FactResult | undefined
+      if (cached) {
+        deps.log?.(
+          cached.tested === head
+            ? `fact ${fact.name}: reused`
+            : `fact ${fact.name}: reused (tested at ${cached.tested.slice(0, 7)})`,
+        )
+      } else {
+        deps.log?.(`fact ${fact.name}: start`)
+        if (usesSlot) deps.log?.(`fact ${fact.name}: waiting for slot`)
+        result = await runFact(fact, tree, deps)
+        if (deps.signal?.aborted) {
+          deps.log?.(`fact ${fact.name}: stopped`)
+          break
+        }
+        deps.log?.(`fact ${fact.name}: ${result.status}`)
+      }
       if (result?.timedOut) timedOut = true
       const section = result ? renderFact(result) : cached!.section
       const tested = cached?.tested ?? head
@@ -812,21 +849,37 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
       sections.push(shown)
       if (!await deps.scan(shown)) flagged.push(fact.name)
       else if (result?.unproven) empty.push(`${fact.name}: ${result.unproven}`)
-      else proofs.push({ key, section, tested })
+      else {
+        proofs.push({ key, section, tested })
+        savedNames.push(fact.name)
+        await save(proofs, retryBody)
+      }
+    }
+    if (deps.signal?.aborted) {
+      const msg = savedNames.length
+        ? `stopped; saved proofs: ${savedNames.join(`, `)}`
+        : `stopped; no saved proofs`
+      deps.log?.(msg)
+      return { code: 143, text: `facts not written: ${msg}` }
     }
     const now = await viewPull(deps, pr, repo)
     if (
       now.author.login !== pull.author.login || now.headRefOid !== head || now.body !== pull.body
     ) {
+      await clearRetry()
       return refuse(`${repo}#${pr} changed while the facts ran; run it again`)
     }
-    await checkTree()
-    const save = async (proofs: typeof Snapshot.infer.proofs, retryBody?: string) => {
-      if (!proofs.length) return
-      const payload = JSON.stringify({ head, retryBody, proofs })
-      await retry.write(await sha256Hex(scope + payload) + payload).catch(() => {})
+    try {
+      await checkTree()
+    } catch (error) {
+      await clearRetry()
+      throw error
     }
-    if (timedOut) await save(proofs, await sha256Hex(pull.body))
+    if (timedOut) {
+      if (!proofs.length) await clearRetry()
+    } else if (flagged.length || empty.length) {
+      await clearRetry()
+    }
     if (flagged.length) return refuse(`the secret scan flagged: ${flagged.join(`, `)}`)
     if (empty.length) {
       return refuse(
@@ -837,7 +890,9 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
 
     bodyFile = await deps.writeTemp(replaceBlock(pull.body, renderBlock(sections, head)))
     await step(deps, [`gh`, `pr`, `edit`, String(pr), `--repo`, repo, `--body-file`, bodyFile])
-    await save(proofs.filter((_, i) => CHECK.test(facts[i].command)))
+    const checkProofs = proofs.filter((_, i) => CHECK.test(facts[i].command))
+    if (checkProofs.length) await save(checkProofs)
+    else await clearRetry()
     return { code: 0, text: `facts written: ${facts.length} at ${head} to ${repo}#${pr}` }
   } catch (error) {
     return refuse((error as Error).message)

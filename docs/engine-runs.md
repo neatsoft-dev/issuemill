@@ -593,10 +593,13 @@ files. The full unit suite reads the docs, so it and guards always run again on 
 
 The command runs each needed fact in the worktree (`--worktree`, else the folder it was called
 from), one
-at a time. Most commands get three minutes. `deno task guards` gets ten minutes and
-`deno task test:integration` gets 50 minutes. `deno task guards` and heavy tasks such as
-`deno task check`, which get 50 minutes, can wait up to 30 minutes for a slot before their time
-starts. A timeout stops the whole process group, including a pipeline inside `bash -c`. For slow
+at a time. Most commands get three minutes. `deno task guards`, `deno task test:integration` and
+heavy tasks such as `deno task check` get 50 minutes. `deno task guards` and heavy tasks can wait
+up to 30 minutes for a slot before their time starts. Progress lines (`fact <name>: start`,
+`waiting for slot`, `<status>`, `reused` and `stopped`) go to stderr; stdout stays the single
+final outcome line. Each passing proof is saved incrementally so a `SIGTERM` or `SIGINT` stops
+the in-flight fact, keeps earlier passed proofs on disk and exits 143 listing them. A timeout stops
+the whole process group, including a pipeline inside `bash -c`. For slow
 tasks the runner also stops nested
 process groups in the same Linux session. These tasks reserve exit codes 124–127 and
 129–192 for timeouts, launch failures and possible signals. Slot commands also reserve
@@ -618,7 +621,8 @@ colours and keeps the ends of stdout and stderr within 40 lines and 3,000 charac
 Each stream can use space the other leaves free. The ends of up to four preceding non-blank lines
 help mask secrets split across the cut. Discarded lines stay out even when masking combines lines.
 If a stream's last line exceeds its share of the 3,000 characters, the block shows the end of the
-masked line or `<REDACTED>` if the line and its context exceed the masking limit of 4,000 characters.
+masked line or `<REDACTED>` if the line and its context exceed the masking limit of 4,000
+characters.
 A marker counts only on a line of
 its own, so a sentence that names it is left alone. The first run appends the block; later runs
 replace only what lies between the markers, so the rest of the body stays byte for byte. It prints
@@ -641,9 +645,10 @@ prove nothing adds one line per problem):
 - **The secret scan flags a fact**, named in the reason. Every command and output is masked with
   `scrubCommand` from `@spy4x/platform` first, then each fact passes `gitleaks`, as a push does.
 - **A fact proves nothing.** A command without `!` exited non-zero, or exited 0 and printed nothing
-  (whitespace and terminal colours are nothing). The one exception is a `tsc --noEmit` or
-  `tsc -b --noEmit` that counts as a direct check (see below): it prints nothing on success, so a
-  silent exit 0 is proof. A
+  (whitespace and terminal colours are nothing). The exceptions are a `tsc --noEmit`,
+  `tsc -b --noEmit` or `deno check` that counts as a direct check (see below): they may print
+  nothing on success, so a silent exit 0 is proof (a silent passing `deno check` records
+  `exit 0, no output`). A
   command with `!` exited 0 and printed something. Either kind timed out, was killed or did not
   start: it never finished, so `!` does not accept it. Every fact is checked first; the reason then
   names each bad one with its status, never its output. The secret scan's refusal comes before this

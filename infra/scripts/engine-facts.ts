@@ -162,11 +162,17 @@ export async function main(args: string[]): Promise<number> {
     console.log(`facts not written: neither INIT_CWD nor PWD is set`)
     return 1
   }
+  const controller = new AbortController()
+  const onSignal = () => controller.abort()
+  Deno.addSignalListener(`SIGTERM`, onSignal)
+  Deno.addSignalListener(`SIGINT`, onSignal)
   const scanDir = await fs.makeTempDir!(tmpParent(processEnv))
   try {
     const outcome = await factsCli(args, {
       retry: (pr) => retryStore(processEnv.get(`HOME`), pr),
       exec: factExec,
+      log: (line) => console.error(line),
+      signal: controller.signal,
       async readText(path) {
         const text = await fs.readText(path)
         if (text === null) throw new Error(`cannot read ${path}`)
@@ -189,6 +195,8 @@ export async function main(args: string[]): Promise<number> {
     console.log(outcome.text)
     return outcome.code
   } finally {
+    Deno.removeSignalListener(`SIGTERM`, onSignal)
+    Deno.removeSignalListener(`SIGINT`, onSignal)
     await fs.removeTree!(scanDir)
   }
 }
