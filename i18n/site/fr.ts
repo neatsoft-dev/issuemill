@@ -175,7 +175,7 @@ export default {
   "PostFigure.QueueOrder.why.later":
     "Backlog : planifiée quand le milestone n’a plus rien à démarrer.",
   "PostFigure.QueueOrder.why.low":
-    "p4-low : après le reste du backlog, quand le milestone n’a plus rien à démarrer.",
+    "p4-low : attend le propriétaire sauf s’il est dans le milestone.",
   "PostFigure.QueueOrder.why.milestone":
     "Dans le milestone : p1-tooling d’abord, puis la plus ancienne.",
   "PostFigure.QueueOrder.why.tooling":

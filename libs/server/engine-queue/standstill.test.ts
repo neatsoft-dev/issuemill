@@ -476,3 +476,10 @@ Deno.test(`failed starts: a shadow would-start still ends the stretch`, async ()
   await standstill(decisions, room, deps, new Map())
   expect(stretches[0].endedAt).toEqual(NOW)
 })
+
+Deno.test(`a group with no queued items opens no standstill stretch`, async () => {
+  const { deps, pushes, stretches } = fake()
+  await standstill([], { stop: null, items: [] }, deps, new Map())
+  expect(stretches).toEqual([])
+  expect(pushes).toEqual([])
+})

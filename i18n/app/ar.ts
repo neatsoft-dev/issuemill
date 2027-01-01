@@ -3639,8 +3639,6 @@ export default {
   "QueueSource.tooling": "إصلاح عالي الأولوية لأدوات الوكلاء.",
   "QueueSource.milestone": "جزء من المرحلة {milestone}.",
   "QueueSource.backlog": "من قائمة المهام المؤجلة.",
-  "QueueSource.backlogLow": "من قائمة المهام المؤجلة، بأولوية منخفضة.",
-  "QueueSource.backlogSomeday": "من قائمة المهام المؤجلة، دون موعد محدد.",
   "QueueSource.unblock": "تأتي أولًا لأن {issue} تنتظرها.",
   "QueueCount.blocked": {
     "zero": "{count} عالقة",

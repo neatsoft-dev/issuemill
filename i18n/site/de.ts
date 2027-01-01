@@ -172,8 +172,7 @@ export default {
   "PostFigure.QueueOrder.why.critical": "p1-critical kommt zuerst.",
   "PostFigure.QueueOrder.why.later":
     "Backlog: geplant, sobald der Meilenstein nichts mehr zu starten hat.",
-  "PostFigure.QueueOrder.why.low":
-    "p4-low: nach dem übrigen Backlog, sobald der Meilenstein nichts zu starten hat.",
+  "PostFigure.QueueOrder.why.low": "p4-low: wartet auf den Eigentümer, außer im Meilenstein.",
   "PostFigure.QueueOrder.why.milestone":
     "Im Meilenstein: zuerst p1-tooling, dann das älteste zuerst.",
   "PostFigure.QueueOrder.why.tooling":

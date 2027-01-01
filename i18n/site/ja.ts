@@ -171,8 +171,7 @@ export default {
   "PostFigure.QueueOrder.why.critical": "p1-criticalが最初。",
   "PostFigure.QueueOrder.why.later":
     "バックログ：マイルストーンに開始できる作業がなくなったら計画に入ります。",
-  "PostFigure.QueueOrder.why.low":
-    "p4-low：マイルストーンに開始できるものがなくなったら、残りのバックログの後。",
+  "PostFigure.QueueOrder.why.low": "p4-low：マイルストーンに含まれない限り、オーナー待ち。",
   "PostFigure.QueueOrder.why.milestone": "マイルストーン内：p1-toolingが先、次に古い順。",
   "PostFigure.QueueOrder.why.tooling":
     "p1-toolingはマイルストーンの後。マイルストーン全体が待機中か、先に必要とする場合は前。",

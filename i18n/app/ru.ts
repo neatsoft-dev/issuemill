@@ -3548,8 +3548,6 @@ export default {
   "QueueSource.tooling": "Приоритетное исправление инструментов агентов.",
   "QueueSource.milestone": "Входит в веху {milestone}.",
   "QueueSource.backlog": "Из бэклога.",
-  "QueueSource.backlogLow": "Из бэклога, низкий приоритет.",
-  "QueueSource.backlogSomeday": "Из бэклога, когда-нибудь.",
   "QueueSource.unblock": "Идёт первой: её ждёт {issue}.",
   "QueueCount.blocked": {
     "one": "Заблокировано: {count}",

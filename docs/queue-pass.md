@@ -291,8 +291,8 @@ Any other database error still fails the whole pass, which starts nothing.
    session or run id, for 48 hours; and no running run works on it),
    the old engine's queue claimed it, or its item in the new queue names a run. The plan is
    the old engine's (`p1-critical`, `p1-tooling`, `p2-high` tooling fixes, the due-first
-   milestone, else the backlog, in the planning run's order; the backlog's `p4-low` and then
-   `p5-someday` issues stay behind the rest whatever that order says). A tooling repository's issues
+   milestone, else the backlog, in the planning run's order; `p4-low` and `p5-someday` outside
+   milestones wait for the owner and are not planned in the backlog). A tooling repository's issues
    join only the plan of the first focus repository of the same group, so they rank in
    that plan and a planning run, which signs in as an account of its project's group, never reads
    or orders another group's issues. A repository's group is that of the project whose repository

@@ -166,8 +166,7 @@ export default {
   "PostFigure.QueueOrder.why.backlog": "قائمة الانتظار، الأقدم أولًا.",
   "PostFigure.QueueOrder.why.critical": "p1-critical أولًا.",
   "PostFigure.QueueOrder.why.later": "قائمة الانتظار: تدخل الخطة حين لا يبقى في المرحلة ما يبدأ.",
-  "PostFigure.QueueOrder.why.low":
-    "p4-low: بعد بقية قائمة المهام، عندما لا يبقى في المرحلة ما يمكن بدؤه.",
+  "PostFigure.QueueOrder.why.low": "p4-low: ينتظر المالك ما لم يكن ضمن المرحلة.",
   "PostFigure.QueueOrder.why.milestone": "ضمن المرحلة: p1-tooling أولًا، ثم الأقدم أولًا.",
   "PostFigure.QueueOrder.why.tooling":
     "p1-tooling بعد المرحلة، إلا إذا كانت المرحلة كلها تنتظر أو تحتاج إليها أولًا.",

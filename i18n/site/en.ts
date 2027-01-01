@@ -160,8 +160,7 @@ export default {
   "PostFigure.QueueOrder.why.backlog": "Backlog, oldest first.",
   "PostFigure.QueueOrder.why.critical": "p1-critical goes first.",
   "PostFigure.QueueOrder.why.later": "Backlog: planned once the milestone has nothing to start.",
-  "PostFigure.QueueOrder.why.low":
-    "p4-low: after the rest of the backlog, once the milestone has nothing to start.",
+  "PostFigure.QueueOrder.why.low": "p4-low: waits for the owner unless it is in the milestone.",
   "PostFigure.QueueOrder.why.milestone": "In the milestone: p1-tooling first, then oldest first.",
   "PostFigure.QueueOrder.why.tooling":
     "p1-tooling: after the milestone, unless the whole milestone waits or needs it first.",

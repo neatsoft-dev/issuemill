@@ -3405,8 +3405,6 @@ export default {
   "QueueSource.tooling": "Uma correção de alta prioridade nas ferramentas dos agentes.",
   "QueueSource.milestone": "Faz parte do marco {milestone}.",
   "QueueSource.backlog": "Vem do backlog.",
-  "QueueSource.backlogLow": "Vem do backlog, com prioridade baixa.",
-  "QueueSource.backlogSomeday": "Vem do backlog, para algum dia.",
   "QueueSource.unblock": "Vai na frente: {issue} espera por ela.",
   "QueueCount.blocked": {
     "one": "{count} bloqueada",

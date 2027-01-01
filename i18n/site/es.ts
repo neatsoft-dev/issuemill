@@ -171,8 +171,7 @@ export default {
   "PostFigure.QueueOrder.why.critical": "p1-critical va primero.",
   "PostFigure.QueueOrder.why.later":
     "Backlog: entra en el plan cuando el hito no tiene nada que empezar.",
-  "PostFigure.QueueOrder.why.low":
-    "p4-low: después del resto del backlog, cuando el hito ya no tiene nada que empezar.",
+  "PostFigure.QueueOrder.why.low": "p4-low: espera al propietario salvo que esté en el hito.",
   "PostFigure.QueueOrder.why.milestone": "En el hito: primero p1-tooling, luego la más antigua.",
   "PostFigure.QueueOrder.why.tooling":
     "p1-tooling: después del hito, salvo que el hito entero espere o la necesite antes.",

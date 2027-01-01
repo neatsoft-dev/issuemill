@@ -659,7 +659,7 @@ PostFigure.QueueOrder.waits	91a6f5afb5a77725
 PostFigure.QueueOrder.why.backlog	139a0e46f2973faa
 PostFigure.QueueOrder.why.critical	135e23084851788f
 PostFigure.QueueOrder.why.later	657988ccbad40c60
-PostFigure.QueueOrder.why.low	5cc71cf568a0cf42
+PostFigure.QueueOrder.why.low	734e529f2b4e1634
 PostFigure.QueueOrder.why.milestone	570ca6e6c6924d1f
 PostFigure.QueueOrder.why.tooling	f1ad63850894156a
 PostFigure.WeeklyPace.ahead	421e909117cf1a85

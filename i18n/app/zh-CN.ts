@@ -2844,8 +2844,6 @@ export default {
   "QueueSource.tooling": "对智能体工具的高优先级修复。",
   "QueueSource.milestone": "属于里程碑 {milestone}。",
   "QueueSource.backlog": "来自待办列表。",
-  "QueueSource.backlogLow": "来自待办列表，低优先级。",
-  "QueueSource.backlogSomeday": "来自待办列表，有空再做。",
   "QueueSource.unblock": "优先处理：{issue} 在等它。",
   "QueueCount.blocked": {
     "other": "{count} 个已阻塞",

@@ -909,7 +909,6 @@ Deno.test("the queue route writes a queued item with the source and rank it is g
     const source of [
       `p1`,
       `backlog`,
-      `backlog:p5-someday`,
       `milestone:v2.0`,
       `unblock:spy4x/seed#3`,
     ]
@@ -925,6 +924,13 @@ Deno.test("the queue route writes a queued item with the source and rank it is g
     expect(queries[0].text).toContain(`ON CONFLICT (issue) DO UPDATE SET`)
     expect(queries[0].values).toEqual([`spy4x/seed#430`, `Sign-in fails after a reset`, source, 2])
     expect(queries[1].text).toContain(`pg_notify`)
+  }
+  for (const source of [`backlog:p4-low`, `backlog:p5-someday`]) {
+    const { status, queries } = await postEngineRun(
+      { issue: `spy4x/seed#430`, title: `Sign-in fails after a reset`, source, rank: 2 },
+      `/engine-queue`,
+    )
+    expect([status, queries], source).toEqual([400, []])
   }
 })
 

@@ -2767,9 +2767,8 @@ CREATE TABLE queue_items (
     -- The repository's name, `seed` for `spy4x/seed#3`: the project whose lead limit applies.
     project TEXT NOT NULL,
     title TEXT NOT NULL,
-    -- What put it in the queue: `p1`, `p1-tooling`, `tooling`, `milestone:<title>`, `backlog`,
-    -- `backlog:p4-low`, `backlog:p5-someday` or `unblock:<owner/repo#n>` (an issue that item waits
-    -- on, taken first).
+    -- What put it in the queue: `p1`, `p1-tooling`, `tooling`, `milestone:<title>`, `backlog` or
+    -- `unblock:<owner/repo#n>` (an issue that item waits on, taken first).
     source TEXT NOT NULL,
     -- Lowest first; 0 for an unblock item.
     rank INT4 NOT NULL,

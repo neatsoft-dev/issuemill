@@ -3512,8 +3512,6 @@ export default {
   "QueueSource.tooling": "Un correctif prioritaire pour les outils des agents.",
   "QueueSource.milestone": "Fait partie du jalon {milestone}.",
   "QueueSource.backlog": "Vient du backlog.",
-  "QueueSource.backlogLow": "Vient du backlog, priorité basse.",
-  "QueueSource.backlogSomeday": "Vient du backlog, à faire un jour.",
   "QueueSource.unblock": "Passe en premier : {issue} en dépend.",
   "QueueCount.blocked": {
     "one": "{count} bloquée",

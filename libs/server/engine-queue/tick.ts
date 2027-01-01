@@ -31,6 +31,7 @@ import {
   BLOCKER_STATES_MAX,
   type BlockerStates,
   dropClosedWaiting,
+  hasRetiredBacklog,
   newItem,
   queueBlockers,
   readStates,
@@ -1123,10 +1124,17 @@ async function buildQueue(
   const hashes = await planHashes(focus, tooling)
   const drained = drainedProjects(plans, rows.items, canon)
   const reopened = new Set<string>()
+  // A watch read this pass, settled or not, still sits on its row until `landWatches` clears it.
+  const settledWatches = [...wakes.woken.values()].filter((wake) => wake.kind === WakeKind.Watch)
+  const watching = new Set([...wakes.unsettled, ...settledWatches.map((w) => w.issue)])
+  const lists = [...focus, ...tooling]
   const why =
     confirmed.size && plans.some((p) => p.plan.some(({ issue }) => confirmed.has(canon(issue))))
       ? `issue reopened`
-      : replanReason(drained, await readPlan(sql), hashes, now)
+      : replanReason(drained, await readPlan(sql), hashes, now) ??
+        (hasRetiredBacklog(rows.items.values(), inputs, releasing, watching, lists)
+          ? `low-priority backlog retired`
+          : null)
   if (why) {
     const plan = canonPlan(plans.flatMap((p) => p.plan), canon)
     for (const [index, { issue, title, source }] of plan.entries()) {
@@ -1136,16 +1144,7 @@ async function buildQueue(
       inputs.handoffs.delete(issue)
       reopened.add(issue)
     }
-    // A watch read this pass, settled or not, still sits on its row until `landWatches` clears it.
-    const settled = [...wakes.woken.values()].filter((wake) => wake.kind === WakeKind.Watch)
-    replan(
-      rows,
-      plan,
-      inputs,
-      releasing,
-      new Set([...wakes.unsettled, ...settled.map((w) => w.issue)]),
-      [...focus, ...tooling],
-    )
+    replan(rows, plan, inputs, releasing, watching, lists)
     lines.push(`planned ${plan.length} item(s): ${why}`)
     lines.push(...await waitOnBlockers(rows, github, plan, inputs, canon))
   }

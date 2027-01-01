@@ -3105,8 +3105,6 @@ export default {
   "QueueSource.tooling": "エージェントのツールの優先度が高い修正です。",
   "QueueSource.milestone": "マイルストーン{milestone}の一部です。",
   "QueueSource.backlog": "バックログから。",
-  "QueueSource.backlogLow": "バックログから（優先度：低）。",
-  "QueueSource.backlogSomeday": "バックログから（いつか対応）。",
   "QueueSource.unblock": "{issue} がこれを待っているため、先に進めます。",
   "QueueCount.blocked": {
     "other": "ブロック中 {count}",

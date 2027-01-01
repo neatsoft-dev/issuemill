@@ -169,8 +169,7 @@ export default {
   "PostFigure.QueueOrder.why.backlog": "Бэклог, сначала старые.",
   "PostFigure.QueueOrder.why.critical": "p1-critical идёт первой.",
   "PostFigure.QueueOrder.why.later": "Бэклог: попадёт в план, когда майлстоуну нечего стартовать.",
-  "PostFigure.QueueOrder.why.low":
-    "p4-low: после остального бэклога, когда в майлстоуне нечего запускать.",
+  "PostFigure.QueueOrder.why.low": "p4-low: ждёт владельца, если не входит в майлстоун.",
   "PostFigure.QueueOrder.why.milestone": "В майлстоуне: сначала p1-tooling, затем старые.",
   "PostFigure.QueueOrder.why.tooling":
     "p1-tooling идёт после майлстоуна. Раньше него — только если весь майлстоун ждёт или это исправление нужно ему в первую очередь.",

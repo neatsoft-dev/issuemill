@@ -157,7 +157,7 @@ export default {
   "PostFigure.QueueOrder.why.backlog": "待办，最早的在前。",
   "PostFigure.QueueOrder.why.critical": "p1-critical 排第一。",
   "PostFigure.QueueOrder.why.later": "待办：等里程碑没有可开始的工作时才进计划。",
-  "PostFigure.QueueOrder.why.low": "p4-low：里程碑没有可开始的任务后，排在其余待办事项之后。",
+  "PostFigure.QueueOrder.why.low": "p4-low：除非在里程碑内，否则等待负责人确认。",
   "PostFigure.QueueOrder.why.milestone": "在里程碑中：p1-tooling 优先，然后最早的在前。",
   "PostFigure.QueueOrder.why.tooling":
     "p1-tooling 排在里程碑之后，除非整个里程碑都在等待，或里程碑需要先完成它。",

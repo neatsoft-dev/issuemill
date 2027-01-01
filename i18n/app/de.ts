@@ -3359,8 +3359,6 @@ export default {
   "QueueSource.tooling": "Ein dringender Fix an den Tools der Agenten.",
   "QueueSource.milestone": "Gehört zum Meilenstein {milestone}.",
   "QueueSource.backlog": "Aus dem Backlog.",
-  "QueueSource.backlogLow": "Aus dem Backlog, niedrige Priorität.",
-  "QueueSource.backlogSomeday": "Aus dem Backlog, irgendwann.",
   "QueueSource.unblock": "Kommt zuerst dran: {issue} wartet darauf.",
   "QueueCount.blocked": {
     "one": "{count} blockiert",

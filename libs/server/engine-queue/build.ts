@@ -333,6 +333,45 @@ function missedByFullList(lists: readonly RepoIssues[], ref: string): boolean {
   )
 }
 
+/** Sources retired from the backlog plan (`spy4x/issuemill#3440`). */
+const RETIRED_BACKLOG = new Set([`backlog:p4-low`, `backlog:p5-someday`])
+
+/** Whether `item` is protected from being dropped as unplanned by {@link replan}. */
+function keptWhenUnplanned(
+  item: QueueItem,
+  merges: MergeRuns,
+  releasing: readonly string[],
+  watching: ReadonlySet<string>,
+  lists: readonly RepoIssues[],
+): boolean {
+  return keptOutsidePlan(item.source) || merges.mergeAfter.includes(item.issue) ||
+    item.merges !== null || finishesStuckMerge(item) ||
+    releasing.includes(item.issue) || watching.has(item.issue) ||
+    missedByFullList(lists, item.issue)
+}
+
+/**
+ * Whether `items` holds a queued row from a retired low-priority backlog source that
+ * {@link replan} would drop now. Uses the exact same protection predicate as {@link replan}, so
+ * kept rows (such as open PRs) do not trigger repeated replans.
+ */
+export function hasRetiredBacklog(
+  items: Iterable<QueueItem>,
+  merges: MergeRuns,
+  releasing: readonly string[] = [],
+  watching: ReadonlySet<string> = new Set(),
+  lists: readonly RepoIssues[] = [],
+): boolean {
+  for (const item of items) {
+    if (
+      item.status === QueueStatus.Queued &&
+      RETIRED_BACKLOG.has(item.source) &&
+      !keptWhenUnplanned(item, merges, releasing, watching, lists)
+    ) return true
+  }
+  return false
+}
+
 /**
  * Puts `plan` in the queue, ranked from 1 in its order. A new issue is queued. A queued or dropped
  * one is queued with its new rank, title and source (a dropped one loses its reason), except that
@@ -386,10 +425,7 @@ export function replan(
   for (const item of items.values()) {
     if (
       item.status !== QueueStatus.Queued || planned.has(item.issue) ||
-      keptOutsidePlan(item.source) || merges.mergeAfter.includes(item.issue) ||
-      item.merges !== null || finishesStuckMerge(item) ||
-      releasing.includes(item.issue) || watching.has(item.issue) ||
-      missedByFullList(lists, item.issue)
+      keptWhenUnplanned(item, merges, releasing, watching, lists)
     ) continue
     item.status = QueueStatus.Dropped
     item.reason = `no longer a candidate`
