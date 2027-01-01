@@ -238,15 +238,46 @@ const SCRUB_CHARS = 4_000
 export const CONTEXT_LINES = 4
 
 /**
+ * Find quoted secret fields and command arguments before dropping their names. Scan past
+ * escaped quotes, withholding an unfinished value to the end of the stream. Only copy text
+ * inside the original window, even when one value spans thousands of lines.
+ */
+function maskQuotedTail(text: string, start: number): string {
+  // Include the field, assignment and flag forms scrubCommand can mask across lines.
+  const field =
+    /(?:pass(?:word|wd)?|pwd|token|secret|key|credentials?|auth|cookie|session|otp)[\w.-]{0,60}["']?\s*[:=]\s*/
+  const flag = /--?[\w-]{0,40}(?:password|passwd|token|secret|api-key|auth-token)[\w-]{0,40}\s+/
+  const argument = /--user(?:=|\s+)|-[up]\s*|aws_(?:secret_access_key|session_token)\s+/
+  const opener = new RegExp(`(?:${field.source}|${flag.source}|${argument.source})(["'])`, `gi`)
+  let result = ``
+  let match
+  while ((match = opener.exec(text))) {
+    const from = opener.lastIndex - 1
+    let end = from + 1
+    while (end < text.length && text[end] !== match[1]) {
+      end += text[end] === `\\` ? 2 : 1
+    }
+    opener.lastIndex = end + 1
+    // Leave complete single-line values to scrubCommand, which knows e.g. Docker port flags.
+    if (end < start || (end < text.length && !text.slice(from, end).includes(`\n`))) continue
+    result += text.slice(start, from) + `<REDACTED>`
+    start = end + 1
+  }
+  return result + text.slice(start)
+}
+
+/**
  * Reserve room for the entire tail by keeping just the ends of nonblank context lines.
  * If the cut falls inside a private key, restart the key at the cut so it stays masked.
  */
 function maskWindow(lines: string[], cut: number): string[] {
-  const tail = lines.slice(cut).join(`\n`)
-  if (tail.length > SCRUB_CHARS) return [`<REDACTED>`]
+  const length = lines.slice(cut).join(`\n`).length
+  if (length > SCRUB_CHARS) return [`<REDACTED>`]
+  const text = lines.join(`\n`)
+  const tail = maskQuotedTail(text, text.length - length)
   if (!cut) return scrubCommand(tail).split(`\n`)
 
-  const lastKey = [...lines.slice(0, cut).join(`\n`).matchAll(PEM_LINE)].at(-1)
+  const lastKey = [...text.slice(0, text.length - length).matchAll(PEM_LINE)].at(-1)
   if (lastKey?.[1] === `BEGIN`) {
     const key = lastKey[0] + tail
     return key.length > SCRUB_CHARS ? [`<REDACTED>`] : scrubCommand(key).split(`\n`)
@@ -295,24 +326,6 @@ export function tailOutput(stdout: string, stderr = ``): string {
   const outLines = maskedTail(stdout, [])
   // Include stdout as masking context before inserting the heading, which could consume a mask.
   const errLines = maskedTail(stderr, stdout && stderr ? stdout.split(`\n`) : [])
-  // A closing quote on stderr can extend a mask far beyond the four context lines.
-  // Keep only the prefix and suffix that survive masking the streams together.
-  if (/["']/.test(stdout) && /["']/.test(stderr)) {
-    const room = SCRUB_CHARS - 1
-    const left = stdout.slice(-Math.max(room - stderr.length, Math.ceil(room / 2)))
-    const right = stderr.slice(0, room - left.length)
-    const joined = scrubCommand(`${left}\n${right}`).split(`\n`)
-    const before = scrubCommand(left).split(`\n`)
-    const changed = before.findIndex((line, i) => line !== joined[i])
-    if (changed >= 0) {
-      const removed = before.length - changed
-      outLines.splice(Math.max(0, outLines.length - removed), removed, `<REDACTED>`)
-    }
-    const after = scrubCommand(right).split(`\n`)
-    let kept = stderr.slice(right.length).split(`\n`).length - 1
-    for (let i = 1; i <= after.length && after.at(-i) === joined.at(-i); i++) kept++
-    if (kept < errLines.length) errLines.splice(0, errLines.length - kept, `<REDACTED>`)
-  }
   const separator = stderr ? (stdout ? `\nstderr:\n` : `stderr:\n`) : ``
   // Drop whole lines from the larger stream first. Only split a line after masking it.
   const lineLimit = stderr ? MAX_LINES - 1 : MAX_LINES
@@ -795,7 +808,7 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
     const bad = checkClaims(pull.body, facts, head)
     if (bad.length) return refuse(`the body's claims need fixing:\n- ${bad.join(`\n- `)}`)
 
-    const scope = JSON.stringify([5, repo, pr, tree, pull.author.login])
+    const scope = JSON.stringify([6, repo, pr, tree, pull.author.login])
     const retry = deps.retry(pr)
     const saved = await takeProofs(retry, scope, repo, deps, tree, head, pull.body)
     const retryBody = await sha256Hex(pull.body)

@@ -445,6 +445,50 @@ Deno.test(`a password label on stdout masks its value on stderr`, async () => {
   expect(output).toContain(`done`)
 })
 
+for (
+  const [cut, filler] of [
+    [`line`, `middle\n`.repeat(MAX_LINES + 5)],
+    [`character`, (`x`.repeat(500) + `\n`).repeat(12)],
+  ]
+) {
+  for (const stream of [`stdout`, `stderr`]) {
+    Deno.test(`#2793 a ${cut} cut on ${stream} hides quoted lines before the summary`, async () => {
+      for (
+        const start of [
+          `password: "`,
+          `"token": '`,
+          `KEY="`,
+          `--token '`,
+          `curl -u"`,
+          `sshpass -p '`,
+          `aws configure set aws_session_token "`,
+        ]
+      ) {
+        const quote = start.at(-1)
+        const text = `${start}first\n${filler}hidden\\${quote}stillHidden${quote}\n${summary}`
+        const output = stream === `stdout` ? await published(text, ``) : await published(``, text)
+        expect(output.startsWith(notice + (stream === `stderr` ? `\nstderr:\n` : `\n`))).toBe(true)
+        expect(/middle|hidden|stillHidden/.test(output)).toBe(false)
+        expect(output.endsWith(summary)).toBe(true)
+      }
+    })
+  }
+}
+
+Deno.test(`#2793 ordinary quoted arguments keep their spelling beside a short secret`, () => {
+  const command = `docker run -p "8080:80" app`
+  expect(tailOutput(`${command}\npassword: "first\nsecond"\n${summary}`)).toBe(
+    `${command}\npassword: <REDACTED>\n${summary}`,
+  )
+})
+
+Deno.test(`#2793 repeated and unfinished quoted values hide the rest of either stream`, () => {
+  const repeated = `password: "first\nlast"\n`.repeat(50_000)
+  const output = tailOutput(`${repeated}${summary}\n--token 'first\nlast`, `continuation`)
+  expect(/first|last'|\nlast|continuation/.test(output)).toBe(false)
+  expect(output).toContain(summary)
+})
+
 Deno.test(`a quoted password spanning both streams stays masked across a line cut`, async () => {
   for (const prefix of [``, `noise\n`.repeat(MAX_LINES), `x`.repeat(5000) + `\n`]) {
     const stdout = `${prefix}summary\npassword: "aa\nb1\nb2\nb3\nb4\nb5`
@@ -1054,6 +1098,24 @@ Deno.test(`after a timeout only the unfinished fact runs again before one ordere
   expect(w.written[0]).toMatch(/\*\*fast\*\*.*original.*\*\*slow\*\*.*\*\*missing\*\*.*exit 1/s)
   expect(await w.deps.retry(7).take()).toBeNull()
 })
+
+for (const changed of [false, true]) {
+  Deno.test(`#2793 rerun old proofs at ${changed ? "a docs push" : "the same head"}`, async () => {
+    const first = world({
+      repo: docsRepo,
+      facts: checks + `\nslow: b`,
+      facts_out: { b: afterAbort(ran(`late`)) },
+    })
+    expect((await main([`7`, FILE], first.deps)).text).toContain(`slow: timed out`)
+    const store = first.deps.retry(7)
+    const payload = (await store.take())!.slice(64)
+    const oldScope = JSON.stringify([5, docsRepo, 7, TREE, `acme`])
+    await store.write(await sha256Hex(oldScope + payload) + payload)
+    const next = push(first, changed ? {} : { head: HEAD, worktreeHead: HEAD })
+    expect((await main([`7`, FILE], next.deps)).code).toBe(0)
+    expect(next.calls.filter((c) => c.clean)).toHaveLength(3)
+  })
+}
 
 Deno.test(`retry reruns proofs saved with the combined output tail`, async () => {
   const w = await retry()
