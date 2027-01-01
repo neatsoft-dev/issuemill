@@ -12,7 +12,7 @@ import {
   parseSubject,
 } from "./changelog.ts"
 import { REPOSITORY_URL, SITE_NAME } from "./brand.ts"
-import { CHANGELOG_START } from "./changelog-overrides.ts"
+import { CHANGELOG_OVERRIDES, CHANGELOG_START } from "./changelog-overrides.ts"
 import { Changelog, monthPostTitle } from "./routes/[[lang]]/changelog.tsx"
 import { SiteLanguage } from "./use-site.tsx"
 
@@ -88,6 +88,80 @@ describe(`applyOverrides`, () => {
       entry(`new`, `A plain sentence.`, AT, 1),
       entry(`new`, `No number.`, AT),
     ])
+  })
+})
+
+describe(`CHANGELOG_OVERRIDES`, () => {
+  it(`rewords merge-train entry #777 without PR numbers or train jargon`, () => {
+    const result = applyOverrides([
+      entry(`new`, `Train of #687, #688, #689, #690 and #691.`, AT, 777),
+    ])
+    expect(result).toHaveLength(1)
+    expect(result[0].text).not.toMatch(/#\d+/)
+    expect(result[0].text).not.toMatch(/train of/i)
+    expect(result[0].text).toMatch(/security/i)
+    expect(result[0].text).not.toMatch(/glossary/i)
+    expect(result[0].text).not.toBe(`Train of #687, #688, #689, #690 and #691.`)
+  })
+
+  it(`rewords merge-train entry #635 without PR numbers or train jargon`, () => {
+    const result = applyOverrides([entry(`fixed`, `Train of #630 and #631.`, AT, 635)])
+    expect(result).toHaveLength(1)
+    expect(result[0].text).not.toMatch(/#\d+/)
+    expect(result[0].text).not.toMatch(/train of/i)
+    expect(result[0].text).not.toMatch(/closed/i)
+    expect(result[0].text).not.toBe(`Train of #630 and #631.`)
+  })
+
+  it(`rewords merge-train entry #636 without PR numbers or train jargon`, () => {
+    const result = applyOverrides([
+      entry(`new`, `Train of #582, #579, #629, #628, #576 and #632.`, AT, 636),
+    ])
+    expect(result).toHaveLength(1)
+    expect(result[0].text).not.toMatch(/#\d+/)
+    expect(result[0].text).not.toMatch(/train of/i)
+    expect(result[0].text).toMatch(/pause the engine/i)
+    expect(result[0].text).not.toMatch(/project group/i)
+    expect(result[0].text).not.toBe(`Train of #582, #579, #629, #628, #576 and #632.`)
+  })
+
+  it(`hides private-repo link removal entry #759`, () => {
+    expect(applyOverrides([entry(`fixed`, `No links into the private repository.`, AT, 759)]))
+      .toEqual([])
+  })
+
+  it(`hides private-repo footer link removal entry #85`, () => {
+    expect(applyOverrides([entry(`fixed`, `Drop footer links to the private repo.`, AT, 85)]))
+      .toEqual([])
+  })
+
+  it(`rewords internal review-wave entry #1014 into plain visitor text`, () => {
+    const result = applyOverrides([
+      entry(`fixed`, `Close rare gaps from wave 4 reviews.`, AT, 1014),
+    ])
+    expect(result).toHaveLength(1)
+    expect(result[0].text).not.toMatch(/wave\s+\d+|review/i)
+    expect(result[0].text).not.toBe(`Close rare gaps from wave 4 reviews.`)
+  })
+
+  it(`rewords entry #2376 to describe refusing public Docker Hub repositories`, () => {
+    const result = applyOverrides([
+      entry(`fixed`, `Push source images only to private repos.`, AT, 2376),
+    ])
+    expect(result).toHaveLength(1)
+    expect(result[0].text).not.toMatch(/private repo/i)
+    expect(result[0].text).toMatch(/public Docker Hub repositor/i)
+  })
+
+  it(`keeps every non-null override as a plain sentence without PR numbers or jargon`, () => {
+    for (const [number, text] of Object.entries(CHANGELOG_OVERRIDES)) {
+      if (text === null) continue
+      expect(text, `#${number}`).toMatch(/[.!?]$/)
+      expect(text, `#${number}`).not.toMatch(/#\d+/)
+      expect(text, `#${number}`).not.toMatch(/private repo/i)
+      expect(text, `#${number}`).not.toMatch(/train of/i)
+      expect(text, `#${number}`).not.toMatch(/wave\s+\d+|review/i)
+    }
   })
 })
 

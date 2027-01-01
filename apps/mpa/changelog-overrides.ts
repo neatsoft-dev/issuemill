@@ -19,4 +19,12 @@ export const CHANGELOG_OVERRIDES: Readonly<Record<number, string | null>> = {
   11: `The website says how Anton sets the same agent workflow up for a team.`,
   15:
     `The website has pricing, privacy and terms pages, the docs, the API reference and this changelog.`,
+  85: null,
+  635: `The queue counts only live CI pipelines in its hold and alerts when the backlog stalls.`,
+  636:
+    `You can pause the engine until a chosen time, and Priorities lists every project shown on Projects.`,
+  759: null,
+  777: `The website adds how-it-works, service, comparison, developer, and security pages.`,
+  1014: `Keep denied lessons when a read fails and accept notification bodies starting with --.`,
+  2376: `Refuse to publish source container images to public Docker Hub repositories.`,
 }
