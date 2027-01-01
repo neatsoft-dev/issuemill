@@ -8,9 +8,12 @@
  * @module
  */
 import type postgres from "postgres"
-import { ColumnKind, RECORD_TYPES } from "./columns.ts"
-import type { MappedRow } from "./read-snapshot.ts"
-import type { TableSpec } from "./tables.ts"
+import {
+  ColumnKind,
+  type MappedRow,
+  recordShape,
+  type TableSpec,
+} from "@server/engine-import/+lib.ts"
 
 /** Rows per upsert statement. */
 export const CHUNK_ROWS = 2000
@@ -24,15 +27,6 @@ export interface WriteCounts {
 
 const quote = (name: string) => `"${name}"`
 
-/** `AS r("id" uuid, ...)`: how `jsonb_to_recordset` types the given columns. */
-export function recordShape(spec: TableSpec, names: readonly string[]): string {
-  const types = names.map((name) => {
-    const column = spec.columns.find((candidate) => candidate.name === name)!
-    return `${quote(name)} ${RECORD_TYPES[column.kind]}`
-  })
-  return `(${types.join(`, `)})`
-}
-
 /** Deletes every row whose key is not among `$1`, a JSON array of keys. */
 export function deleteSql(spec: TableSpec): string {
   const keys = spec.key.map(quote)
@@ -43,25 +37,32 @@ export function deleteSql(spec: TableSpec): string {
 }
 
 /**
- * Inserts the rows in `$1` and updates a row whose key exists only when one of its values differs,
- * so an unchanged row is neither rewritten nor counted. Each returned row says whether it was new.
+ * Inserts the rows in `$1` and updates a row whose key exists only when one of its values differs.
+ * An unchanged row is filtered out before the insert, so it is neither rewritten, locked nor
+ * counted: `ON CONFLICT ... DO UPDATE` locks every row it meets, and each lock is written to the
+ * log. `mirrorEngine` holds `MIRROR_LOCK`, but the transcript import (`importSince`) can still
+ * insert `import_since` into `engine_meta` during a pass: that row then conflicts and takes the
+ * mirror's value, so the result is still right. Each returned row says whether it was new.
  */
 export function upsertSql(spec: TableSpec): string {
   const names = spec.columns.map((column) => column.name)
   const values = spec.columns.map((column) =>
-    column.kind === ColumnKind.Json ? `${quote(column.name)}::jsonb` : quote(column.name)
+    column.kind === ColumnKind.Json ? `r.${quote(column.name)}::jsonb` : `r.${quote(column.name)}`
   )
   const rest = names.filter((name) => !spec.key.includes(name)).map(quote)
   const target = quote(spec.target)
+  const sameKey = spec.key.map((name) => `t.${quote(name)} = r.${quote(name)}`).join(` AND `)
+  const incoming = values.filter((_, index) => !spec.key.includes(names[index]))
   return `INSERT INTO ${target} (${names.map(quote).join(`, `)}) ` +
     `SELECT ${values.join(`, `)} FROM jsonb_to_recordset($1::text::jsonb) AS r${
       recordShape(spec, names)
     } ` +
+    `WHERE NOT EXISTS (SELECT 1 FROM ${target} AS t WHERE ${sameKey} ` +
+    `AND (${rest.map((name) => `t.${name}`).join(`, `)}) IS NOT DISTINCT FROM ` +
+    `(${incoming.join(`, `)})) ` +
     `ON CONFLICT (${spec.key.map(quote).join(`, `)}) DO UPDATE SET ` +
     rest.map((name) => `${name} = excluded.${name}`).join(`, `) +
-    ` WHERE (${rest.map((name) => `${target}.${name}`).join(`, `)}) IS DISTINCT FROM ` +
-    `(${rest.map((name) => `excluded.${name}`).join(`, `)}) ` +
-    `RETURNING (xmax = 0) AS inserted`
+    ` RETURNING (xmax = 0) AS inserted`
 }
 
 /** Writes `rows` into the spec's table inside the caller's transaction `tx`. */

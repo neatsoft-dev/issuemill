@@ -11,11 +11,11 @@ import { type } from "arktype"
 import { RunMode } from "@domain/engine"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import type { EnvReader } from "@spy4x/platform/server/process"
-import { readOwnPause } from "@server/engine-queue/own-settings.ts"
-import { guard } from "@server/engine-queue/starter.ts"
+import { guard, readOwnPause } from "@server/engine-queue/+lib.ts"
+import { RETRO_AGENT } from "@server/engine-queue/issue-origin.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
 import { fillInstall, runProject } from "@server/engine-runs/harness.ts"
-import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
+import type { Outcome, StartInput } from "@server/engine-runs/+lib.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { retroBrief } from "./brief.ts"
 import type { LessonGroup } from "./lessons.ts"
@@ -52,7 +52,7 @@ export const RETRO_MAX_TURNS = 150
 
 /** The brief's `## Commands` line. */
 export const RETRO_COMMANDS =
-  `agent-run is \`deno task engine:agent-run\`, with the commands note, link, push and lesson; ` +
+  `agent-run is \`deno task engine:agent-run\`, with the commands note, push and lesson; ` +
   `lessons are also \`deno task engine:lesson\`; ` +
   `a decision row is \`deno task engine:experiment "<row>"\``
 
@@ -71,7 +71,9 @@ export const RETRO_ALLOW = [
   `Bash(gh pr view:*)`,
   `Bash(gh search:*)`,
   `Bash(gitleaks stdin --redact)`,
-  `Bash(deno task engine:agent-run:*)`,
+  `Bash(deno task engine:agent-run note:*)`,
+  `Bash(deno task engine:agent-run push:*)`,
+  `Bash(deno task engine:agent-run lesson:*)`,
   `Bash(deno task engine:lesson:*)`,
   `Bash(deno task engine:experiment:*)`,
   `Bash(deno task engine:issue:*)`,
@@ -116,7 +118,7 @@ export interface RetroDeps {
   expire(): Promise<number>
   /** What `systemctl --user is-active` printed for the old engine; throws if it never ran. */
   oldEngineState(): Promise<string>
-  /** Why a running deploy refuses starts (`deploy-marker.ts`), or null. */
+  /** Why a running deploy or its hold refuses starts (`deploy-marker.ts`), or null. */
   deployRefusal(): Promise<string | null>
   /** Why the new engine is paused (`engine_pause`), or null. */
   ownPause(): Promise<string | null>
@@ -158,7 +160,7 @@ export function retroReads(
 ): Pick<RetroDeps, `ownPause` | `groupHold` | `lastRetro` | `retroTries` | `alone`> {
   return {
     // Holds one connection while `work` queries on another, so the pool needs two. The key names
-    // the schema, as `lockTick`'s does: an advisory lock spans the database.
+    // the schema, as `withTickLock`'s does: an advisory lock spans the database.
     alone: async <T>(work: () => Promise<T>) => {
       const outcome = await sql.begin(async (tx) => {
         const [{ locked }] = await tx<{ locked: boolean }[]>`
@@ -244,8 +246,7 @@ export async function retroStops(deps: RetroDeps): Promise<string | null> {
 const retroInput = (brief: string, cwd: string): StartInput => ({
   name: RETRO_NAME,
   mode: RunMode.Read,
-  model: `opus`,
-  effort: `high`,
+  ...RETRO_AGENT,
   cwd,
   deadlineSec: RETRO_DEADLINE_SEC,
   budgetMicros: RETRO_BUDGET_MICROS,

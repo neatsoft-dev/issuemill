@@ -10,13 +10,15 @@ import {
 } from "@domain/billing"
 import { GroupRole } from "@domain/groups"
 import { canOpenAdmin, type UserRole } from "@domain/identity"
-import { GROUP_PATHS, NOTE_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
-import { useAppText } from "@ui/i18n.ts"
+import { GROUP_PATHS, homePath, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
+import { useAppText } from "@ui/shell/i18n.ts"
 import { billingStore } from "../state/billing.ts"
 import { groupsStore } from "../state/groups.ts"
 import { selectionStore } from "../state/selection.ts"
 import { sessionState } from "../state/session.ts"
 import { isGuestSession } from "../state/guest.ts"
+import { notesOn } from "../modules.ts"
+import { sellingOn } from "../native-app.ts"
 
 /** What {@link landingPath} decides from. */
 export interface Landing {
@@ -36,33 +38,58 @@ export interface Landing {
   billing: GroupBilling | null | undefined
   /** The plan catalog, `PLANS` unless a test passes its own. */
   plans?: readonly Plan[]
+  /** Whether the notes example is on (`SPA_NOTES`); left out, it is. Off, home is the overview. */
+  notes?: boolean
+  /** Whether the app may sell; left out, it may. Off (the native apps), the Billing tab never opens. */
+  selling?: boolean
+}
+
+/**
+ * Whether the overview tells the person to choose a plan: they own the group, the free plan allows
+ * nothing, they are no guest and every group they belong to is their own, as in
+ * {@link landingPath}.
+ */
+export function asksForFirstPlan(
+  { role, groups, guest, plans = PLANS }: {
+    role: GroupRole | undefined
+    groups: NonNullable<Landing["groups"]>
+    guest: boolean
+    plans?: readonly Plan[]
+  },
+): boolean {
+  return role === GroupRole.OWNER && freePlanAllowsNothing(plans) && !guest &&
+    groups.every((group) => group.role === GroupRole.OWNER)
 }
 
 /**
  * Where the app's home sends a person, or `null` while it cannot tell yet. Without a `next`, every
  * sign-in lands here. When the free plan allows nothing, the owner of a group that never paid opens
  * its Billing tab, so their first screen is not a row of refusals; anyone else, and everyone under
- * a free plan that allows something, opens the notes.
+ * a free plan that allows something, opens the app's first page ({@link homePath}): the notes, or
+ * the overview when the product turns the notes off.
  *
- * A person in any group they do not own came for that group, so they never meet the plan, even
- * though sign-up gave them an empty first group of their own. A guest cannot pay. A billing that
- * could not be read opens the notes rather than leave the person on a spinner. An operator stays:
+ * A person in any group they do not own came for that group, so they never meet the plan. A sign-up
+ * from its invitation gives them no group of their own; one who joined later still has the empty
+ * first group sign-up made. A guest cannot pay, and the native apps sell nothing
+ * (`selling: false`). A billing that could not be read opens the first page rather than leave the
+ * person on a spinner. An operator stays:
  * their home is Now, which `/` draws as soon as the role says so (`app.tsx`), so until the role is
  * known nobody is sent on.
  */
 export function landingPath(landing: Landing): string | null {
   const plans = landing.plans ?? PLANS
+  const home = homePath(landing.notes)
   if (!landing.signedIn) return SCREEN_PATHS.signIn
   if (landing.role === undefined || canOpenAdmin(landing.role)) return null
-  if (!freePlanAllowsNothing(plans) || landing.guest) return NOTE_PATHS.list
+  if (!freePlanAllowsNothing(plans) || landing.guest || landing.selling === false) return home
   if (landing.groups === null) return null
-  if (landing.groups.some((group) => group.role !== GroupRole.OWNER)) return NOTE_PATHS.list
-  if (landing.groups.length === 0) return NOTE_PATHS.list
+  if (landing.groups.some((group) => group.role !== GroupRole.OWNER)) return home
+  if (landing.groups.length === 0) return home
   if (landing.selectedGroupId === null) return null
   if (landing.billing === undefined) return null
   return landing.billing !== null && needsFirstPlan(landing.billing, plans)
     ? GROUP_PATHS.billing(landing.selectedGroupId)
-    : NOTE_PATHS.list
+    : home
 }
 
 /**
@@ -77,7 +104,8 @@ export function HomeView() {
   const user = sessionState.value.user
   const signedIn = user !== null
   const groupId = selectionStore.groupId.value
-  const asks = signedIn && freePlanAllowsNothing() && !isGuestSession()
+  const selling = sellingOn()
+  const asks = signedIn && freePlanAllowsNothing() && !isGuestSession() && selling
   useEffect(() => {
     if (asks && groupId !== null) void billingStore.load(groupId)
   }, [asks, groupId])
@@ -89,6 +117,8 @@ export function HomeView() {
     guest: isGuestSession(),
     groups: groupsStore.loading.value ? null : groupsStore.groups.value,
     selectedGroupId: groupId,
+    notes: notesOn(),
+    selling,
     billing: current?.groupId === groupId
       ? current.billing
       : failure?.groupId === groupId

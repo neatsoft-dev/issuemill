@@ -7,9 +7,11 @@
  */
 import { accountOf } from "@domain/engine"
 import { install } from "@server/engine-settings/install.ts"
+import type { Canon } from "./aliases.ts"
 import type { Issue, Milestone } from "./github.ts"
 import type { Inputs } from "./mirror.ts"
 import { type QueueItem, QueueStatus } from "./queue.ts"
+import { repoOf } from "./refs.ts"
 
 /** Labels that keep an issue out of the queue everywhere. */
 const NEVER = [`manual`, `needs-decision`, `in-progress`]
@@ -203,16 +205,27 @@ export function projectPlans(
   })
 }
 
-/** One plan for several focus repositories: {@link projectPlans}, one after the other. */
-export function buildPlans(
-  focus: readonly FocusState[],
-  tooling: readonly RepoIssues[],
-  settled: ReadonlySet<string>,
-  orders: ReadonlyMap<string, readonly string[]> = new Map(),
-  ours: ReadonlySet<string> = new Set(),
-  accounts: ReadonlyMap<string, string> = new Map(),
-): Candidate[] {
-  return projectPlans(focus, tooling, settled, orders, ours, accounts).flatMap((p) => p.plan)
+/**
+ * The focus repositories of `plans` ({@link projectPlans}) with no queued item of their own in
+ * `items` while their plan would add one: a candidate, under its `canon` name, with no row or a
+ * dropped one. Another repository's queued item does not count, a tooling issue the plan carries
+ * included.
+ */
+export function drainedProjects(
+  plans: readonly { repo: string; plan: readonly Candidate[] }[],
+  items: ReadonlyMap<string, QueueItem>,
+  canon: Canon,
+): string[] {
+  const queued = new Set<string>()
+  for (const item of items.values()) {
+    if (item.status === QueueStatus.Queued) queued.add(repoOf(canon(item.issue)).toLowerCase())
+  }
+  return plans.filter(({ repo, plan }) =>
+    !queued.has(repo.toLowerCase()) && plan.some(({ issue }) => {
+      const row = items.get(canon(issue))
+      return !row || row.status === QueueStatus.Dropped
+    })
+  ).map(({ repo }) => repo)
 }
 
 /**
@@ -289,17 +302,18 @@ export async function planHashes(
 
 /**
  * Why the queue must be planned again, or `null` to keep its order, as the old engine decides:
- * no queued item; no plan yet; another list of focus repositories; another current milestone or
- * set of its issues; another set of urgent candidates; a plan {@link PLAN_MAX_AGE_MS} old. Any
- * other change, such as an issue whose `needs-decision` label is removed, waits for one of these.
+ * a `drained` project ({@link drainedProjects}); no plan yet; another list of focus repositories;
+ * another current milestone or set of its issues; another set of urgent candidates; a plan
+ * {@link PLAN_MAX_AGE_MS} old. Any other change, such as an issue whose `needs-decision` label is
+ * removed, waits for one of these. The old engine looked for one queued item in the whole queue.
  */
 export function replanReason(
-  queued: number,
+  drained: readonly string[],
   last: PlanState | null,
   now: PlanHashes,
   at: Date,
 ): string | null {
-  if (queued === 0) return `no queued item`
+  if (drained.length > 0) return `no queued item in ${drained.join(`, `)}`
   if (!last || last.focus !== now.focus) return `the project list changed`
   if (last.milestone !== now.milestone) return `the milestone's issues changed`
   if (last.urgent !== now.urgent) return `the p1-critical or tooling issues changed`

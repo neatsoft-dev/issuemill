@@ -7,38 +7,38 @@ import { readKpis, readTodayMicros } from "@server/engine-overview/kpis.ts"
 import { readOutcomes } from "@server/engine-overview/outcomes.ts"
 import { readProjectList, readRunningByProject } from "@server/engine-overview/project-list.ts"
 import { readQueue } from "@server/engine-overview/queue.ts"
-import { readEngineOverview } from "@server/engine-overview/read-overview.ts"
+import { readAdminOverview } from "@server/engine-overview/read-overview.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { readRecentRuns, readRunning } from "@server/engine-overview/runs.ts"
-import { readEngineRun } from "@server/engine-run/read-run.ts"
-import { runTick } from "@server/engine-queue/cli.ts"
-import { readSignals } from "@server/engine-queue/dispatcher.ts"
-import { ghCli } from "@server/engine-queue/github.ts"
-import { readParked, readRelations, spentToday } from "@server/engine-queue/mirror.ts"
+import { readEngineRun } from "@server/engine-run/+lib.ts"
 import {
   anotherRunWorks,
-  type Decision,
-  DecisionKind,
-  QueueStatus,
-} from "@server/engine-queue/queue.ts"
-import { projectFull } from "@server/engine-queue/room.ts"
-import { startDecided, type StarterDeps } from "@server/engine-queue/starter.ts"
-import {
   claimItem,
   claimParked,
   claimPlan,
+  type Decision,
+  DecisionKind,
+  ghCli,
   giveBackItem,
-  giveBackParked,
+  launchClaims,
+  projectFull,
+  QueueStatus,
   readBriefItem,
-} from "@server/engine-queue/store.ts"
+  readParked,
+  readRelations,
+  readSignals,
+  runTick,
+  spentToday,
+  startDecided,
+  type StarterDeps,
+} from "@server/engine-queue/+lib.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
-import { start } from "@server/engine-runs/lifecycle.ts"
-import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
+import { RunEventKind, RunStatus, start } from "@server/engine-runs/+lib.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
-import { readGroupHolds } from "@server/engine-settings/groups.ts"
+import { readGroupHolds } from "@server/engine-settings/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { ENGINE_GROUP, engineGroup, onAccount } from "./engine-groups.ts"
 
@@ -256,10 +256,11 @@ Deno.test(`a start the index refuses gives its item back and the next decision g
       giveBack: (runId) => giveBackItem(sql, runId, NOW),
       readParked: (id) => readParked(sql, id),
       claimParked: (parkedId, runId, now) => claimParked(sql, parkedId, runId, now),
-      giveBackParked: (runId) => giveBackParked(sql, runId),
+      ...launchClaims(sql, sql, runner),
       planBrief: () => Promise.resolve(`The plan brief.`),
       claimPlan: (repo, refs, now) => claimPlan(sql, repo, refs, now),
       readRelations: (refs) => readRelations(sql, refs),
+      readThreads: () => Promise.resolve([]),
       closeDeadRuns: () => Promise.resolve(),
       signals: { pressure: () => Promise.resolve(null), ciPending: () => Promise.resolve(null) },
       openLessons: () => Promise.resolve([]),
@@ -310,10 +311,11 @@ Deno.test(`a plan decision records a running planning run that takes a lead slot
       giveBack: (runId) => giveBackItem(sql, runId, NOW),
       readParked: (id) => readParked(sql, id),
       claimParked: (parkedId, runId, now) => claimParked(sql, parkedId, runId, now),
-      giveBackParked: (runId) => giveBackParked(sql, runId),
+      ...launchClaims(sql, sql, runner),
       planBrief: () => Promise.resolve(`The plan brief.`),
       claimPlan: (repo, refs, now) => claimPlan(sql, repo, refs, now),
       readRelations: (refs) => readRelations(sql, refs),
+      readThreads: () => Promise.resolve([]),
       closeDeadRuns: () => Promise.resolve(),
       signals: { pressure: () => Promise.resolve(null), ciPending: () => Promise.resolve(null) },
       openLessons: () => Promise.resolve([]),
@@ -385,7 +387,7 @@ Deno.test(`old and new runs on one day sum up in the spend sum, on Now, on Limit
     await newRun(sql, { status: RunStatus.Done, costMicros: 200, estimateMicros: 999 })
     await newRun(sql, { issue: OTHER_ISSUE, estimateMicros: 30 })
     expect(await spentToday(sql, NOW)).toBe(1_230)
-    const overview = await readEngineOverview(sql, NOW)
+    const overview = await readAdminOverview(sql, NOW)
     expect(overview.todayMicros).toBe(1_230)
     // The Limits page shows the banner's figure (`LimitsView.tsx`).
     expect(overview.banner.todayMicros).toBe(1_230)
@@ -408,7 +410,8 @@ Deno.test(`the key figures add the new engine's spend, runs today and running ru
     expect(await readKpis(sql, NOW, (project) => project === `shop`)).toMatchObject({
       cost7Micros: 1_230,
       cost30Micros: 1_230,
-      merged7: 1,
+      // A run that ended done is not a merged issue until a queue holds the issue as done.
+      merged7: 0,
       runsToday: 3,
       runningNow: 2,
     })
@@ -512,10 +515,8 @@ Deno.test(`the banner lists a failed new run of the last 24 hours, not an older 
   await withSchema(async (sql) => {
     const recent = await newRun(sql, { status: RunStatus.Failed, startedAt: hoursAgo(23) })
     await newRun(sql, { status: RunStatus.Failed, startedAt: hoursAgo(25) })
-    for (const project of [null, `shop`]) {
-      expect((await readRecentRuns(sql, NOW, project)).map((run) => [run.id, run.status]))
-        .toEqual([[recent, `failed`]])
-    }
+    expect((await readRecentRuns(sql, NOW)).map((run) => [run.id, run.status]))
+      .toEqual([[recent, `failed`]])
   })
 })
 
@@ -575,7 +576,7 @@ Deno.test(`Now shows a running new run's newest note, and none without one`, asy
 Deno.test(`a mirror with only new-engine runs and no import is not empty`, async () => {
   await withSchema(async (sql) => {
     await newRun(sql, { status: RunStatus.Done })
-    expect((await readEngineOverview(sql, NOW)).empty).toBe(false)
+    expect((await readAdminOverview(sql, NOW)).empty).toBe(false)
     expect((await readEngineSpend(sql, NOW, null)).empty).toBe(false)
   })
 })

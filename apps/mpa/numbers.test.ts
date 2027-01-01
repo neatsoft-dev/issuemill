@@ -69,11 +69,11 @@ Deno.test(`money writes a whole amount without decimals and others with two, in 
 
 const german = createFormatters({ locale: `de`, timeZone: `America/Los_Angeles` })
 
-Deno.test(`a page's values write every number in its language, with the days in UTC`, () => {
+Deno.test(`a page's values write every number in its language, with the days as written`, () => {
   const values = websiteValues(german)
   expect(values.runs).toBe(new Intl.NumberFormat(`de`).format(websiteNumbers.runs?.total ?? -1))
-  expect(values.from).toBe(german.utc().date(websiteNumbers.period?.from ?? ``))
-  expect(values.from).not.toBe(german.date(websiteNumbers.period?.from ?? ``))
+  const [year, month, day] = (websiteNumbers.period?.from ?? ``).split(`-`)
+  expect(values.from).toBe(`${day}.${month}.${year}`)
   expect(values.median).toMatch(/\$/)
 })
 

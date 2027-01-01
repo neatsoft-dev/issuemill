@@ -19,21 +19,22 @@ On the owner's workstation (portable, `spy4x-mini-pc`), next to the old dashboar
 | The admin app      | `https://issuemill-admin.antonshubin.com`; the old `ringmaster-admin.antonshubin.com` redirects |
 | The website        | `https://issuemill.com` (`MPA_DOMAIN`); `www.issuemill.com` redirects    |
 | Profiles           | `admin,files,mpa`                                                        |
+| Monitoring         | the host's shared stack ([Monitoring](#monitoring))                      |
 | Postgres, Valkey   | `127.0.0.1:5442`, `127.0.0.1:6390`                                       |
 | Env file           | `infra/envs/.env`, decrypted from `infra/envs/.env.prod.age`             |
 
 The age key that decrypts `.env.prod.age` lives in `.age/key.txt` of the main checkout and in the
 owner's password manager; the engine update copies it into its own clone when it changes
-([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)). Seed's own env files in `infra/envs/` stay encrypted with Seed's key.
+([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)).
 
 ## How a person reaches it
 
 Nothing of Issuemill or its proxy listens beyond loopback: not for the internet, the home network
 or the VPN. The path of a request:
 
-1. Cloudflare DNS points the app and admin hosts and their old names at the cloud server, which passes
-   them through (SNI) to Pangolin.
-2. Pangolin sends the request down the newt tunnel to `https://127.0.0.1:443` on portable. It asks
+1. Cloudflare DNS points the app and admin hosts and their old names at the server `gcp-sg-1`, where
+   Pangolin answers on ports 80 and 443.
+2. Pangolin sends the request down the newt tunnel to `https://127.0.0.1:443` on this machine. It asks
    for no sign-in of its own on these hosts (`sso-enabled: false`), so MCP clients reach
    `/api/mcp` with their API token alone ([mcp.md](mcp.md#claude-desktop)).
 3. There the machine's shared Seed Traefik, container `traefik` on the `proxy` network, routes by
@@ -57,15 +58,18 @@ from the SPA, the admin app and the newsletter mails lead nowhere. Its visits co
 Umami, `https://stats.antonshubin.com`, as the website "Issuemill" (`MPA_UMAMI_ORIGIN` and
 `MPA_UMAMI_WEBSITE_ID`, [Analytics](analytics.md)).
 
-All of it is declared in the `homelab` repository: `servers/portable/configs/newt/blueprint.yaml`
-(the Pangolin resources, with SSO off for the SPA and the admin app), `servers/cloud/configs/traefik/dynamic/02-pangolin.yml`
-(the SNI routes) and `servers/home/configs/gatus.yml` (the uptime checks).
-`servers/portable/configs/newt/README.md` lists the steps outside that repository.
+Most of it is declared in the `homelab` repository: `servers/mini/configs/newt/blueprint.yaml`
+(the Pangolin resources, with SSO off for the SPA and the admin app), `servers/tower/configs/gatus.yml`
+(the uptime checks of the app and the admin app) and `servers/cloud/configs/gatus.yml` (the
+website's). `servers/mini/configs/newt/README.md` lists the steps outside that repository.
 
 Every request reaches the API from the same address, because no hop carries the client's own, so
 the per-address rate limits are one budget for every visitor
-([#64](https://github.com/spy4x/ringmaster/issues/64)). The password sign-in keeps the owner
-out of that budget, and out of the lock on their name that strangers' wrong passwords set off: a
+([#64](https://github.com/spy4x/ringmaster/issues/64)). The contact form's limit is one such
+budget, so it is set higher here ([contact.md](contact.md#what-happens-on-send)).
+
+The password sign-in keeps the owner out of the shared sign-in budget, and out of the lock on
+their name that strangers' wrong passwords set off: a
 right password leaves a signed device cookie for that login, and the browser's later sign-ins to it
 spend a budget of their own, 10 attempts in 15 minutes per device
 ([#77](https://github.com/spy4x/ringmaster/issues/77), `apps/api/services/sign-in-device.ts`).
@@ -77,8 +81,8 @@ so a stolen cookie gets no more guesses than a name does. A browser without a wo
 The shared Traefik is the one every Seed development stack on this machine uses. It runs from the
 directory above, with `PROXY_HTTPS_HOST_PORT=127.0.0.1:443` and `PROXY_HTTP_HOST_PORT=127.0.0.1:80`,
 so it answers on loopback only. **It must stay on loopback**: on `0.0.0.0` anyone on the same
-network as this machine (home, a café's Wi-Fi, the VPN) reaches both hosts directly, without the
-cloud server and Pangolin in between. Check it:
+network as this machine (home, a café's Wi-Fi, the VPN) reaches both hosts directly, without
+Pangolin in between. Check it:
 
 ```sh
 sudo ss -ltnp | grep -E ':(80|443) '   # every line must show 127.0.0.1
@@ -100,8 +104,11 @@ deno task env:decrypt
 deno task deploy
 ```
 
-The deploy reaches this machine over SSH as `spy4x@localhost`, copies the files to the directory
-above and runs `deno task compose up -d --build` there.
+The deploy reaches this machine over SSH as `spy4x@localhost`, builds and migrates in
+`/home/spy4x/apps/issuemill.next`, then copies that folder over the directory above and runs
+`deno task compose up -d` there ([What a deploy does](deploy-updates.md#what-a-deploy-does)). The
+engine's timers load their code from the directory above, so a failed build or migration changes
+nothing for them.
 
 This machine runs Fedora with SELinux on, and the web push key the deploy makes
 (`infra/configs/vapid.json`) gets a label containers may not read, so the API stops at start with
@@ -114,10 +121,20 @@ cd /home/spy4x/apps/issuemill &&
   docker restart ringmaster-api ringmaster-worker
 ```
 
+### Upgrade Postgres
+
+A merge that raises the Postgres major version makes every deploy stop at "Starting the app" until
+`deno task db:upgrade` has run in `/home/spy4x/apps/issuemill`. The engine update runs it by itself,
+once, and then deploys again; if it fails, it sends an urgent push
+([The engine update](homelab-engine-jobs.md#the-engine-update)). A person, or a session in a shell
+outside the engine's runs, can still run it by hand, never a lead run. The script holds the engine
+while it runs: [Moving a server to a new Postgres major version](postgres-upgrade.md).
+
 ### After a merge that adds a migration
 
-A merge to `main` reaches this instance through the engine update's next pass, within about five
-minutes once its checks are green ([The engine update](homelab-engine-jobs.md#the-engine-update)).
+A merge to `main` reaches this instance through the engine update's next pass, within about an
+hour once its checks are green, or at once by hand
+([The engine update](homelab-engine-jobs.md#the-engine-update)).
 Until that deploy, or while the update skips a commit, the database stays behind `main`.
 Two pull requests can land their migrations in either order, so the newest name alone can match
 while an older one is still pending. From a checkout of `main`, list every migration file the
@@ -135,30 +152,75 @@ pending migrations before the API and the worker start. Do not apply them alone:
 that fills the new columns ships with the deploy, so a migrated database with the old code leaves
 them empty.
 
-The deploy does not restart the engine's jobs. Afterwards,
-[restart the dispatcher](homelab-engine-jobs.md#the-engine-dispatcher) so it loads the new code.
+The deploy's last step reloads the engine's systemd units, links new ones, and restarts the
+[dispatcher](homelab-engine-jobs.md#the-engine-dispatcher) and the
+[chat starter](homelab-engine-jobs.md#the-chat-starter) when each runs, so they load the new code.
+It also starts either one that is enabled and had failed, and leaves a stopped one stopped: start
+that one yourself. A new timer is linked but not started: enable it with
+`systemctl --user enable --now <timer>`. The deploy sends one notice push naming the new timers that
+are not enabled.
+
+## Monitoring
+
+This instance has no stores or alerts of its own: it uses the machine's shared stack, rostok's
+`victoria-metrics` ([Shared stack on the same host](stack.md#shared-stack-on-the-same-host)). A
+deploy starts the collectors (vmagent, Vector, its socket proxy and the Postgres exporter), and it
+fails if the network `victoria-metrics_metrics` is missing.
+
+- **Metrics:** the host's VictoriaMetrics, `project="ringmaster"`, kept 14 days.
+- **Logs:** the host's VictoriaLogs, `project:ringmaster`, kept 14 days. The host's promtail stores
+  them; Vector sends none.
+- **Grafana:** `127.0.0.1:3000` on this machine.
+- **Alerts:** the host's `hl-vmalert` evaluates them and `hl-alertmanager` sends them to the owner's
+  ntfy. The rules are `servers/mini/configs/victoria-metrics/alerts/seed-projects.yml` in the
+  `homelab` repository, a copy of Seed's rules: a rule changed in this repository does nothing live
+  until it is copied there. Of these rules only `ApiErrors` has data for this instance: the two disk
+  rules need the bundled stack, and `BackupMissing` needs the `backup` profile. The host's own
+  `HostDiskSpaceLow` (under 10% free) watches the disk that holds this instance's data.
+
+Check each part:
+
+```sh
+# Metrics: the API's request counter.
+docker exec hl-victoria-metrics wget -qO- \
+  'http://127.0.0.1:8428/api/v1/query?query=api_requests_total{project="ringmaster"}'
+# Alerts: ApiErrors is among the rules.
+curl -s http://127.0.0.1:8880/api/v1/rules
+# Logs: one line of this project's log.
+curl -s http://127.0.0.1:9428/select/logsql/query \
+  --data-urlencode 'query=project:ringmaster' --data-urlencode 'limit=1'
+```
 
 ## Backups
 
 Seed's `backup` profile ([Backups](backups.md)) stays off here: it needs an S3 bucket away from the
 server, and there is none. Instead the homelab's nightly backup on this machine (rostok's runner,
-19:00 local, from root's crontab) saves the database (`.volumes/postgres18`), the file store
-(`.volumes/garage`) and the web push keys (`infra/configs/vapid.json`) into the restic repository
-`/home/spy4x/sync/backups/ringmaster-next`, which Syncthing copies to the other machines. It stops
-`ringmaster-db` and `ringmaster-garage` for about 20 seconds; the API and the worker reconnect. The
-env file is not in it: it is `infra/envs/.env.prod.age` in this repository.
+19:00 local, from root's crontab) saves the database (`.volumes/postgres<version>`, the one in use),
+the file store (`.volumes/garage`) and the web push keys (`infra/configs/vapid.json`) into the
+restic repository `/home/spy4x/sync/backups/ringmaster-next`, which Syncthing copies to the other
+machines. It stops `ringmaster-db` and `ringmaster-garage` for about 20 seconds; the API and the
+worker reconnect. The env file is not in it: it is `infra/envs/.env.prod.age` in this repository.
 
-The config and the restore steps are in the `homelab` repository:
-`servers/portable/configs/backup/ringmaster-next.backup.ts` and `docs/servers/portable.md`,
-"ringmaster-next backed up by the runner". Restore by hand, as written there, not with rostok's
+Two things report trouble, both to the owner's ntfy topic for backups:
+
+- **A backup that failed**: the runner itself, right after its run.
+- **A backup that did not run**: `backup-watch`, a user timer on this machine at 19:30. It writes the
+  time of the last successful backup into the `backup_status` table, which the admin's System page
+  shows, and pushes when that time is more than 48 hours old. When it cannot read the runner's log
+  or the database, it pushes that it could not tell. Its log: `journalctl --user -u backup-watch`.
+
+The config, the watch and the restore steps are in the `homelab` repository:
+`servers/mini/configs/backup/ringmaster-next.backup.ts`, `servers/mini/configs/backup/backup-watch.ts`
+and `docs/servers/mini.md`, "Restore". Restore by hand, as written there, not with rostok's
 `restore.ts`, which does not work for this stack (spy4x/rostok#578). List the snapshots:
 
 ```sh
 sudo -n sh -c '. /home/spy4x/rostok/backup/.env && RESTIC_PASSWORD="$BACKUPS_PASSWORD" restic -r /home/spy4x/sync/backups/ringmaster-next snapshots'
 ```
 
-To restore one in place, follow the steps in that section of `docs/servers/portable.md`. They
-were rehearsed on 2026-11-12 on the live stack, and the original data was put back afterwards.
+The steps restore a snapshot of the running Postgres version, and one made before a major upgrade.
+Both were rehearsed on 2026-12-25 beside the live stack, on copies; holding the engine and starting
+the app again were not part of it.
 
 ## The operator
 

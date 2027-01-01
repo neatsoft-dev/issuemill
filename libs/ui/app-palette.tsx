@@ -4,11 +4,18 @@ import {
   type CommandPaletteLabels,
   type CommandPaletteOption,
 } from "@spy4x/preact-ui/command-palette"
+import { isSingleKey } from "@spy4x/preact-ui/hotkeys"
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { CHAT_PATH, PROJECT_NEW_PATH, RINGMASTER_PATHS, SCREEN_PATHS } from "./progressive.tsx"
-import type { PageCommand } from "./search-palette.tsx"
-import { useAppText } from "./i18n.ts"
-import { englishText } from "./message.ts"
+import {
+  APP_PATHS,
+  CHAT_PATH,
+  PROJECT_NEW_PATH,
+  RINGMASTER_PATHS,
+  SCREEN_PATHS,
+} from "./shell/progressive.tsx"
+import type { PageCommand } from "./shell/search-palette.tsx"
+import { useAppText } from "./shell/i18n.ts"
+import { englishText } from "./shell/message.ts"
 
 /** The keys that open the palette from every page: Ctrl K (⌘K on a Mac), and `/`. */
 export const PALETTE_HOTKEYS: readonly string[] = ["mod+k", "/"]
@@ -43,6 +50,8 @@ export interface AppPaletteProps {
   onSelect: (choice: PaletteChoice) => void
   /** The open page's own commands, listed first. */
   pageCommands?: readonly PageCommand[]
+  /** Whether "Connect an app" is listed: only the operator's apps can be approved. */
+  connectApp?: boolean
   /**
    * Whether `/` opens the palette too, and the rows name their single keys. Defaults to `true`;
    * `false` while the person turned the single-key shortcuts off on this device. Ctrl K (⌘K) always
@@ -103,12 +112,22 @@ const PAGES = [
   {
     key: `Palette.priorities`,
     href: RINGMASTER_PATHS.priorities,
-    aliases: [`order`, `rank`, `focus`, `focus today`, `queue`, `приоритеты`],
+    aliases: [`order`, `rank`, `queue`, `приоритеты`],
   },
   {
     key: `Palette.allGroups`,
     href: RINGMASTER_PATHS.allGroups,
-    aliases: [`groups`, `overview`, `accounts`, `claude accounts`, `holds`, `held`, `группы`],
+    aliases: [
+      `groups`,
+      `overview`,
+      `accounts`,
+      `claude accounts`,
+      `subscriptions`,
+      `weekly usage`,
+      `holds`,
+      `held`,
+      `группы`,
+    ],
   },
   {
     key: `Palette.digests`,
@@ -135,7 +154,7 @@ const PAGES = [
  */
 export function paletteOptions(
   t: Translator<string>,
-  { pageCommands = [], singleKeys = true }: Omit<AppPaletteProps, "onSelect">,
+  { pageCommands = [], connectApp = false, singleKeys = true }: Omit<AppPaletteProps, "onSelect">,
 ): PaletteOption[] {
   const english = (key: string) => [englishText(key)]
   const goTo = t.t(`Shortcuts.goTo`)
@@ -144,7 +163,8 @@ export function paletteOptions(
     ...pageCommands.map((command): PaletteOption => ({
       id: `command-${command.id}`,
       label: command.label,
-      aliases: command.aliases,
+      aliases: [...command.englishWords ?? [], ...command.aliases ?? []],
+      kbd: command.kbd && (singleKeys || !isSingleKey(command.kbd)) ? command.kbd : undefined,
       group: t.t(`Shortcuts.page`),
       choice: { kind: `command`, id: command.id },
     })),
@@ -162,6 +182,28 @@ export function paletteOptions(
       group: general,
       choice: { kind: `page`, href: PROJECT_NEW_PATH },
     },
+    ...(connectApp
+      ? [{
+        id: `connect-app`,
+        label: t.t(`ApiTokens.connectApp`),
+        aliases: [
+          ...english(`ApiTokens.connectApp`),
+          `ai assistant`,
+          `mcp`,
+          `oauth`,
+          `client id`,
+          `client secret`,
+          `app credentials`,
+          `connector`,
+          `claude`,
+          `gemini`,
+          `подключить приложение`,
+          `ассистент`,
+        ],
+        group: general,
+        choice: { kind: `page`, href: APP_PATHS.new } as const,
+      }]
+      : []),
     {
       id: `shortcuts`,
       label: t.t(`Palette.shortcuts`),

@@ -5,8 +5,7 @@ import { stripChatImage } from "./chat-images.ts"
 
 /**
  * `stripChatImage` with a fake `processImage` (what it asks vips, what it keeps and how it answers
- * a refusal or a failure) and once with the real `vips`, which runs only where the tool is
- * installed: CI's test image has none, so the real-vips test shows as ignored there.
+ * a refusal or a failure) and with real `vips`, required in CI and optional locally.
  */
 
 const exists = (path: string) => Deno.stat(path).then(() => true, () => false)
@@ -119,11 +118,12 @@ async function jpegWithExif(width: number, height: number, marker: string): Prom
 }
 
 const latin1 = (bytes: Uint8Array) => new TextDecoder(`latin1`).decode(bytes)
-const vips = await hasVips()
+const ci = Deno.env.get(`CI`)
+const skipVips = ci !== `true` && ci !== `woodpecker` && !await hasVips()
 
 Deno.test({
   name: `stripChatImage with real vips stores a WebP of at most 1568 px that carries no EXIF`,
-  ignore: !vips,
+  ignore: skipVips,
   async fn() {
     const source = await jpegWithExif(2000, 1000, `SECRETGPS`)
     expect(latin1(source)).toContain(`SECRETGPS`)
@@ -144,7 +144,7 @@ Deno.test({
 Deno.test({
   name:
     `stripChatImage with real vips never enlarges a small image and refuses bytes that are no image`,
-  ignore: !vips,
+  ignore: skipVips,
   async fn() {
     const small = await stripChatImage(await jpegWithExif(100, 50, `x`))
     if (typeof small === `string`) throw new Error(`refused: ${small}`)

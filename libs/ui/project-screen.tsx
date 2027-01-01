@@ -4,7 +4,7 @@
  * now and "Needs you" (Now's rows), the queue with the blocked items first, and the newest runs.
  * Under it the account the project's runs sign in as, picked from the host's sign-ins, and
  * the daily review's switch.
- * `l` focuses the lead limit; its arrows step it and `0` turns it off. "Stop all runs", in the
+ * `l` focuses the lead limit; its arrows step it and `0` removes the cap. "Stop all runs", in the
  * More actions menu, asks first. Its words are the `app` catalog's `Project.*` keys; money and
  * counts are in the person's region format.
  *
@@ -32,6 +32,7 @@ import { NumberStepper } from "@spy4x/preact-ui/number-stepper"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { RadioChips } from "@spy4x/preact-ui/radio-chips"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import {
   type EngineOverview,
   type EngineQueueItem,
@@ -39,6 +40,7 @@ import {
   githubHref,
   issueUrl,
   projectLabel,
+  waitingKey,
 } from "@domain/engine"
 import {
   centsMicros,
@@ -68,14 +70,16 @@ import {
   waitingTarget,
 } from "./engine-rows.tsx"
 import { AccountLabel } from "./account-label.tsx"
-import { useAppText } from "./i18n.ts"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
-import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
+import { useAppText } from "./shell/i18n.ts"
+import { useWaited } from "./notes/notes-screen.tsx"
+import {
+  type Navigate,
+  PROJECT_NEW_PATH,
+  RINGMASTER_PATHS,
+  ScreenForm,
+} from "./shell/progressive.tsx"
 import { LEAD_LIMIT_MAX, queueOrder, RECENT_RUNS_SHOWN } from "./project-text.ts"
 import { type QueueRelations, queueRelations } from "./project-relations.ts"
-
-/** A link alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
 
 /**
  * Under an account notice: with its block's `gap-2` it makes 32 px, the same as the space above it
@@ -105,7 +109,7 @@ export const ACCOUNT_ID = `project-account`
 export interface AccountState {
   /** The account shown while a change is being saved; `null` shows the page's own. */
   value: string | null
-  /** Why the last change was not saved, in the API's words, or `null`. */
+  /** Why the last change was not saved, or `null`. */
   message: string | null
 }
 
@@ -116,11 +120,13 @@ export const REVIEW_ID = `project-review`
 export interface ReviewState {
   /** A change is on its way: the button is busy and refuses a second press. */
   pending: boolean
-  /** Why the last change was not saved, in the API's words, or `null`. */
+  /** Why the last change was not saved, or `null`. */
   message: string | null
 }
 
 export interface ProjectScreenProps {
+  /** Whether this person can change project settings and stop runs. */
+  canEdit: boolean
   /** The project's name, as the address has it. */
   project: string
   /** The project's last read, or `null` while none has arrived. Kept while offline. */
@@ -185,7 +191,7 @@ export function ProjectScreen(props: ProjectScreenProps): JSX.Element {
         <div class="flex max-w-prose flex-col gap-4" data-e2e="project-missing">
           <p class="wrap-anywhere" dir="auto">{t.t(`Project.notFoundBody`, { name: project })}</p>
           <Link
-            class={`${LINK} ${TAP} inline-flex items-center self-start`}
+            class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center self-start`}
             href={PROJECT_NEW_PATH}
             navigate={navigate}
           >
@@ -198,7 +204,7 @@ export function ProjectScreen(props: ProjectScreenProps): JSX.Element {
   const running = overview?.running ?? []
   const repo = overview?.repo ? githubHref(`https://github.com/${overview.repo}`) : null
   const menu = [
-    online && running.length > 0
+    props.canEdit && online && running.length > 0
       ? (
         <DropdownItem
           key="stop"
@@ -237,7 +243,7 @@ export function ProjectScreen(props: ProjectScreenProps): JSX.Element {
         : failure !== null
         ? <SectionErrors failure={failure} onRetry={props.onRetry} />
         : <Loading />}
-      {props.stopConfirm && running.length > 0
+      {props.canEdit && props.stopConfirm && running.length > 0
         ? (
           <ConfirmDialog
             title={t.t(`Project.stopTitle`, { name: projectLabel(project) })}
@@ -267,28 +273,24 @@ function LoadLine({ overview }: { overview: EngineOverview }): JSX.Element {
   const t = useAppText()
   const running = overview.running.length
   const limit = overview.leadLimit ?? 0
-  const queued = overview.queue.counts.queued ?? 0
+  const queued = overview.queue?.counts.queued ?? 0
   const spend = overview.spend7Micros ?? 0
   const parts = [
     limit > 0
       ? t.t(`Project.loadOf`, { count: running, limit })
       : running > 0
-      ? t.t(`Project.loadRunningOff`, { count: running })
-      : t.t(`Project.loadOff`),
+      ? t.t(`Project.loadRunningUnlimited`, { count: running })
+      : t.t(`Project.loadUnlimited`),
     queued > 0 ? t.t(`Project.queued`, { count: queued }) : null,
     spend > 0 ? t.t(`Project.spend7`, { amount: centsMicros(spend, format.locale) }) : null,
   ]
   return <>{parts.filter(Boolean).join(` · `)}</>
 }
 
-/** Nothing for {@link SKELETON_DELAY_MS}, then skeletons shaped like the sections. */
+/** Nothing for a fast read, then skeletons shaped like the sections. */
 function Loading(): JSX.Element {
   const t = useAppText()
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const shown = useWaited(true)
   return (
     <div role="status" aria-label={t.t(`Project.loading`)} data-e2e="project-loading">
       {shown
@@ -350,7 +352,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
   useHotkeys([{
     keys: `l`,
     handler: () => stepper.current?.querySelector<HTMLElement>(`[role="spinbutton"]`)?.focus(),
-  }], { enabled: singleKeys })
+  }], { enabled: props.canEdit && singleKeys })
 
   // Answered rows stay listed, after the ones that still wait.
   const waiting = [
@@ -359,9 +361,15 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
   ]
   const unanswered = overview.waiting.rows.length -
     overview.waiting.rows.filter((row) => row.answer !== null).length
-  const queue = queueOrder(overview.queue.open)
+  const queue = queueOrder(overview.queue?.open ?? [])
+  const counts = overview.queue?.counts
+  const total = Math.max(
+    queue.length,
+    (counts?.queued ?? 0) + (counts?.blocked ?? 0) + (counts?.waiting ?? 0) +
+      (counts?.claimed ?? 0),
+  )
   const relations = queueRelations(queue, project, t)
-  const recent = overview.runs.slice(0, RECENT_RUNS_SHOWN)
+  const recent = (overview.runs ?? []).slice(0, RECENT_RUNS_SHOWN)
   // The project's page has no answer form: a "Needs you" row opens its run or its GitHub item.
   const needsTargets = waiting.map((row): CursorRow => {
     const { page, github } = waitingTarget(row, runHref)
@@ -381,6 +389,12 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
   ]
   const cursor = useRowCursor({
     count: rows.length,
+    rowKeys: [
+      ...overview.running.map((run) => `running:${run.id}`),
+      ...waiting.map((row) => `needs:${row.kind}:${waitingKey(row)}`),
+      ...queue.map((item) => `queue:${item.issue}`),
+      ...recent.map((run) => `recent:${run.id}`),
+    ],
     onOpen: (index) => {
       const row = rows[index]
       if (row?.page) navigate ? navigate(row.page) : onOpenUrl(row.page)
@@ -415,9 +429,15 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
           />
         )
         : null}
-      <LeadLimit {...props} overview={overview} stepper={stepper} />
-      <Account {...props} overview={overview} />
-      <Review {...props} overview={overview} />
+      {props.canEdit
+        ? (
+          <>
+            <LeadLimit {...props} overview={overview} stepper={stepper} />
+            <Account {...props} overview={overview} />
+            <Review {...props} overview={overview} />
+          </>
+        )
+        : <SavedSettings overview={overview} />}
       {overview.running.length > 0
         ? (
           <Section
@@ -464,7 +484,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
           </Section>
         )
         : null}
-      <Section title={t.t(`Project.queueTitle`, { count: queue.length })} data-e2e="project-queue">
+      <Section title={t.t(`Project.queueTitle`, { count: total })} data-e2e="project-queue">
         {queue.length > 0
           ? (
             <Card class="divide-y divide-subtle overflow-hidden">
@@ -476,6 +496,11 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
               {t.t(`Project.queueEmpty`)}
             </p>
           )}
+        {total > queue.length && (
+          <p class="text-sm text-muted wrap-anywhere">
+            {t.t(`Project.queuePartial`, { shown: queue.length, total })}
+          </p>
+        )}
       </Section>
       {relations ? <Relations relations={relations} /> : null}
       {recent.length > 0
@@ -487,7 +512,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
               <Link
                 href={runsOf(project)}
                 navigate={navigate}
-                class={`${LINK} ${TAP} inline-flex items-center`}
+                class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
                 aria-label={t.t(`Project.viewAllLabel`, { name: projectLabel(project) })}
                 data-e2e="project-view-all"
               >
@@ -513,9 +538,65 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
   )
 }
 
+/** Readers see the last saved values, including any reason the account cannot start runs. */
+function SavedSettings({ overview }: { overview: EngineOverview }): JSX.Element {
+  const t = useAppText()
+  const { leadLimit, account, review } = overview
+  const row = `flex flex-wrap items-center justify-between gap-x-4 gap-y-2 wrap-anywhere`
+  return (
+    <dl class="flex flex-col gap-4">
+      <div class={row} data-e2e="project-lead-limit">
+        <dt class="font-medium">{t.t(`Project.leadLimit`)}</dt>
+        <dd>{leadLimit || t.t(`Project.unlimited`)}</dd>
+      </div>
+      {account && (
+        <div class={row} data-e2e="project-account">
+          <dt class="font-medium">{t.t(`Project.account`)}</dt>
+          {account.name && (
+            <dd>
+              <AccountLabel
+                name={account.name}
+                agent={account.agents?.[account.name]}
+                group={account.group?.name}
+              />
+            </dd>
+          )}
+          {!account.group || !account.name
+            ? (
+              <dd class="text-danger" data-e2e="project-no-group">
+                {account.deletedGroup === null
+                  ? t.t(`Project.noGroupTitle`)
+                  : t.t(`Project.groupDeletedTitle`, { name: isolate(account.deletedGroup) })}
+              </dd>
+            )
+            : !account.signedIn
+            ? (
+              <dd class="text-danger" data-e2e="project-no-sign-in">
+                {t.t(`Project.noSignInTitle`, { name: account.name })}
+              </dd>
+            )
+            : account.problem && (
+              <dd class="text-danger" dir="auto" data-e2e="project-account-problem">
+                {account.problem}
+              </dd>
+            )}
+        </div>
+      )}
+      {typeof review === `boolean` && (
+        <div class={row} data-e2e="project-review">
+          <dt class="font-medium">{t.t(`Project.review`)}</dt>
+          <dd data-e2e="project-review-state">
+            {t.t(review ? `Project.reviewOn` : `Project.reviewOff`)}
+          </dd>
+        </div>
+      )}
+    </dl>
+  )
+}
+
 /**
  * "Lead limit − 3 +" with its help under it: the stepper applies each change at once, offline it
- * is inert and says why, and a refused change shows the API's words under it.
+ * is inert and says why, and a refused change shows why under it.
  */
 function LeadLimit(
   { project, overview, online, leadLimit, onLeadLimit, stepper }: ProjectScreenProps & {
@@ -540,7 +621,7 @@ function LeadLimit(
             value={value}
             onChange={onLeadLimit}
             max={LEAD_LIMIT_MAX}
-            zeroLabel={t.t(`Project.off`)}
+            zeroLabel={t.t(`Project.unlimited`)}
             disabled={!online}
             aria-labelledby={`${LEAD_LIMIT_ID}-label`}
             aria-describedby={described}
@@ -569,7 +650,7 @@ function LeadLimit(
 /**
  * "Daily review  On  [Turn off]" laid out like the lead limit, with what the review does under it.
  * The button flips the switch through a form, so a pending change is busy and refuses a second
- * press. Offline the button is inert and says why; a refused change shows the API's words under it.
+ * press. Offline the button is inert and says why; a refused change shows why under it.
  * Not destructive, so no confirmation. Nothing on the overview of all projects. A `Button`, not
  * `ToggleSwitch`: the switch has no busy state, and disabling it while pending would drop focus.
  * A read with no review state, or from an older engine without the field, hides the row.
@@ -606,7 +687,7 @@ function Review(
             <Button
               type="submit"
               variant="secondary"
-              class={TAP}
+              class={TOUCH_HEIGHT}
               disabled={!online || onReview === undefined}
               busy={pending}
               id={`${REVIEW_ID}-toggle`}
@@ -660,7 +741,7 @@ function AccountRow({ children }: { children: ComponentChildren }): JSX.Element 
  * then focus goes to the now-checked chip. A grouped pick saves at once; once that save lands or is
  * refused, focus on any chip moves to the checked one, so an arrow pressed while it saved does not
  * leave focus on a chip that is not the account. Offline
- * the chips are inert and say why; a refused change shows the API's words under them.
+ * the chips are inert and say why; a refused change shows why under them.
  */
 function Account(
   { project, overview, online, account: state, onAccount, onGroup }: ProjectScreenProps & {
@@ -772,7 +853,7 @@ function Account(
           <div>
             <Button
               variant="primary"
-              class={TAP}
+              class={TOUCH_HEIGHT}
               disabled={inert || pending !== null || choice === undefined}
               onClick={() => {
                 if (choice === undefined) return
@@ -856,7 +937,7 @@ const QUEUE_LINK =
 
 /** An issue it waits on, above the row's link, in a box a finger can hit. */
 const WAITS_ON_LINK =
-  `relative inline-flex min-h-11 min-w-11 items-center justify-center sm:min-h-9 sm:min-w-0`
+  `relative inline-flex min-w-11 items-center justify-center sm:min-w-0 ${TOUCH_HEIGHT}`
 
 /**
  * Which open issues block which queue items: the blocker to finish first, the graph, which scrolls
@@ -885,7 +966,7 @@ function Relations(
         />
         <details class="group/relations" data-e2e="project-relations-list">
           <summary
-            class={`${TAP} flex w-fit cursor-pointer items-center rounded-xs text-sm font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`}
+            class={`${TOUCH_HEIGHT} flex w-fit cursor-pointer items-center rounded-xs text-sm font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`}
           >
             {t.t(`Project.showAsList`)}
             <IconChevronDown

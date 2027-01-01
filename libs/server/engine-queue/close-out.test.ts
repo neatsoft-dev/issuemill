@@ -1,8 +1,12 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { readInstall, setInstall } from "@server/engine-settings/install.ts"
+import { readInstall, setInstall } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
+import type postgres from "postgres"
 import { runCommand } from "@spy4x/platform/server/run-command"
+import { Provider } from "@domain/engine"
+import { agyWorktreeLog } from "@server/engine-runs/testing/agy-stream.ts"
+import { codexRelativeLog } from "@server/engine-runs/testing/codex-stream.ts"
 import {
   closeOut,
   dailyWorktreeSweep,
@@ -10,6 +14,7 @@ import {
   IN_PROGRESS,
   mergedComment,
   prIssues,
+  runningRuns,
   SWEEP_EVERY_MS,
   sweepWorktrees,
   unrebuildable,
@@ -19,7 +24,7 @@ import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
 
 /**
- * The close-out after a merge (docs/engine-queue.md, "Merge on green"). `gh` is faked; git is real,
+ * The close-out after a merge (docs/queue-merge.md, "Merge on green"). `gh` is faked; git is real,
  * in a temporary home. Needs `--allow-read --allow-write --allow-run=git` (`infra/scripts/test.ts`).
  */
 
@@ -61,7 +66,7 @@ async function rig() {
     home,
     main,
     calls,
-    ports: { home, exec },
+    ports: { home, exec, active: () => Promise.resolve([]) },
     /** A linked worktree on {@link BRANCH} with one commit of its own; its path and head. */
     async worktree() {
       const path = join(home, `sync`, `code`, `worktrees`, `rostok`, BRANCH)
@@ -96,7 +101,8 @@ const exists = (path: string) => Deno.stat(path).then(() => true, () => false)
 function ghWith(labels: string[] = [], comments: string[] = []): FakeGh {
   const fake = fakeGh()
   const view = fake.view(issue(1, labels), `acme/rostok`)
-  fake.views.set(ISSUE, { ...view, comments: comments.map((body) => ({ author: null, body })) })
+  const author = { login: TEST_INSTALL.owner }
+  fake.views.set(ISSUE, { ...view, comments: comments.map((body) => ({ author, body })) })
   return fake
 }
 
@@ -140,6 +146,58 @@ Deno.test(`a renamed repository's PR still drops a closing issue of a third repo
 })
 
 // The issues.
+
+for (const login of [`outside`, null]) {
+  Deno.test(`a matching merge comment by ${login ?? `a deleted author`} does not count`, async () => {
+    const fake = ghWith()
+    const author = login ? { login } : null
+    fake.views.get(ISSUE)!.comments.push({ author, body: mergedComment(PR) })
+    await closeOut(ghCli(fake.exec), null, merged(`a`.repeat(40)))
+    expect(issueWrites(fake, `comment`)).toHaveLength(1)
+  })
+}
+
+for (const reason of [`outside author`, `missing author`, `failed read`]) {
+  rigTest(`an issue with ${reason} gets no writes and cleanup continues`, async (r) => {
+    const { head, path } = await r.worktree()
+    const fake = ghWith([IN_PROGRESS])
+    const view = fake.views.get(ISSUE)!
+    if (reason === `outside author`) view.author.login = `outside`
+    if (reason === `missing author`) Reflect.deleteProperty(view, `author`)
+    if (reason === `failed read`) fake.failing.add(ISSUE)
+    const next = `acme/rostok#8`
+    fake.views.set(next, fake.view(issue(8, [IN_PROGRESS]), `acme/rostok`))
+    const lines = await closeOut(ghCli(fake.exec), r.ports, merged(head, [ISSUE, next]))
+    expect(issueWrites(fake, `edit`).map((args) => args[3])).toEqual([`8`])
+    expect(issueWrites(fake, `comment`).map((args) => args[3])).toEqual([`8`])
+    expect(lines[0]).toContain(`${ISSUE} not closed out:`)
+    expect(await exists(path)).toBe(false)
+  })
+}
+
+Deno.test(`after a lost comment response only missing writes repeat across issues`, async () => {
+  const fake = ghWith([IN_PROGRESS])
+  const next = `acme/rostok#8`
+  fake.views.set(next, fake.view(issue(8, [IN_PROGRESS]), `acme/rostok`))
+  fake.refused.add(`label ${ISSUE}`)
+  fake.refused.add(`comment ${next}`)
+  const github = ghCli(fake.exec)
+  const pr = merged(`a`.repeat(40), [ISSUE, next])
+  const lost = {
+    ...github,
+    async commentIssue(ref: string, body: string) {
+      await github.commentIssue(ref, body)
+      throw new Error(`response lost`)
+    },
+  }
+  const lines = await closeOut(lost, null, pr)
+  expect(lines).toContain(`${ISSUE} got no merge comment: response lost`)
+  fake.refused.clear()
+  await closeOut(github, null, pr)
+  expect(issueWrites(fake, `view`).map((args) => args[3])).toEqual([`1`, `8`, `1`, `8`])
+  expect(issueWrites(fake, `edit`).map((args) => args[3])).toEqual([`1`, `8`, `1`])
+  expect(issueWrites(fake, `comment`).map((args) => args[3])).toEqual([`1`, `8`, `8`])
+})
 
 Deno.test(`an issue with in-progress loses the label and gets the merge comment`, async () => {
   const fake = ghWith([IN_PROGRESS, `p1`])
@@ -210,6 +268,22 @@ rigTest(
     expect(r.calls.map((argv) => argv.slice(3).join(` `)).at(-1)).toBe(`worktree prune`)
   },
 )
+
+for (const use of [`cwd`, `tool`, `unreadable log`, `failed read`]) {
+  rigTest(`#2292 immediate close-out keeps a running run's worktree: ${use}`, async (r) => {
+    const { path, head } = await r.worktree()
+    const active = () =>
+      use === `failed read` ? Promise.reject(new Error()) : Promise.resolve([{
+        id: `a`,
+        cwd: use === `cwd` ? path : r.main,
+        toolInput: use === `unreadable log` ? null : use === `tool` ? `git -C ${path} status` : ``,
+      }])
+    const lines = await closeOut(ghCli(fakeGh().exec), { ...r.ports, active }, merged(head, []))
+    expect(lines[0]).toContain(`kept the worktree ${path} and the branch ${BRANCH}:`)
+    expect(lines[0]).toContain(`running run`)
+    expect([await exists(path), await r.hasBranch()]).toEqual([true, true])
+  })
+}
 
 rigTest(`a worktree with an untracked file is kept with its branch`, async (r) => {
   const { path, head } = await r.worktree()
@@ -283,6 +357,38 @@ rigTest(`a failed worktree removal keeps the branch and says why`, async (r) => 
   expect(await r.hasBranch()).toBe(true)
 })
 
+/** `git` whose `worktree remove` loses the folder, then fails; `prune` fails too when told to. */
+const halfRemoval = (r: Rig, path: string, pruneFails = false): Exec => async (argv, options) => {
+  const failed = { success: false, code: 128, stdout: ``, stderr: `fatal: no` }
+  if (pruneFails && argv.includes(`prune`)) return failed
+  if (!argv.includes(`remove`)) return r.ports.exec(argv, options)
+  await Deno.remove(path, { recursive: true })
+  return failed
+}
+
+rigTest(
+  `a removal that fails after the folder is gone leaves no stale worktree entry`,
+  async (r) => {
+    const { path, head } = await r.worktree()
+    const ports = { ...r.ports, exec: halfRemoval(r, path) }
+    const lines = await closeOut(ghCli(fakeGh().exec), ports, merged(head, []))
+    expect(await git(r.main, `worktree`, `list`, `--porcelain`)).not.toContain(path)
+    expect(lines).toEqual([
+      `kept the branch ${BRANCH}: the worktree ${path} was not removed: fatal: no`,
+    ])
+    expect(await r.hasBranch()).toBe(true)
+  },
+)
+
+rigTest(`a failed prune after a failed removal is its own line`, async (r) => {
+  const { path, head } = await r.worktree()
+  const ports = { ...r.ports, exec: halfRemoval(r, path, true) }
+  expect(await closeOut(ghCli(fakeGh().exec), ports, merged(head, []))).toEqual([
+    `kept the branch ${BRANCH}: the worktree ${path} was not removed: fatal: no`,
+    `git worktree prune failed in ${r.main}: fatal: no`,
+  ])
+})
+
 rigTest(`a git that throws is a line, and the issues are still closed out`, async (r) => {
   const fake = ghWith([IN_PROGRESS])
   const exec: Exec = () => Promise.reject(new Error(`spawn failed`))
@@ -337,7 +443,7 @@ const pull = (state: string, headRefOid: string, isCrossRepository = false) => (
 async function sweepOn(
   r: Rig,
   pulls: ReturnType<typeof pull>[] | null,
-  active: { id: string; cwd: string; events: string | null }[] | null = [],
+  active: { id: string; cwd: string; toolInput: string | null }[] | null = [],
   days = 0,
 ) {
   const origin = join(r.home, `origin.git`)
@@ -631,6 +737,182 @@ rigTest(
   },
 )
 
+/** The close-out's lines for the worktree at `path` when nothing keeps it. */
+const removed = (path: string) => [
+  `removed the worktree ${path}`,
+  `deleted the branch ${BRANCH}`,
+]
+
+rigTest(
+  `after a merge, an ignored file named like a cache folder keeps the worktree`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const head = await ignore(path, `dist`)
+    await put(path, `dist`, `only copy`)
+    expect(await closeMerged(r, head)).toEqual([keptFor(path, `dist`)])
+  },
+)
+
+// The main checkout's `has` holds the same text as the worktree's `ignored`, but is not its copy.
+for (
+  const [name, has, ignored, pattern, kept] of [
+    [`folder where main has a file`, `data`, `data/data`, `data/`, `data/`],
+    [`file where main has a folder`, `rev/rev`, `rev`, `rev`, `rev`],
+  ]
+) {
+  rigTest(`after a merge, an ignored ${name} keeps the worktree`, async (r) => {
+    const { path } = await r.worktree()
+    const head = await ignore(path, pattern)
+    await put(r.main, has, `same`)
+    await put(path, ignored, `same`)
+    expect(await closeMerged(r, head)).toEqual([keptFor(path, kept)])
+  })
+}
+
+for (
+  const [file, pattern, kept] of [
+    [`infra/x.local`, `*.local`, `infra/x.local`],
+    [`infra/samples/one.csv`, `samples/`, `infra/samples/`],
+  ]
+) {
+  rigTest(
+    `an ignored ${kept} main reaches by a parent link into the worktree keeps it`,
+    async (r) => {
+      const { path } = await r.worktree()
+      const head = await ignore(path, pattern)
+      await put(path, file, `only copy`)
+      await Deno.symlink(join(path, `infra`), join(r.main, `infra`))
+      expect(await closeMerged(r, head)).toEqual([keptFor(path, kept)])
+    },
+  )
+}
+
+rigTest(
+  `an ignored folder main reaches by a parent link keeps the worktree, whatever its own git says`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const head = await ignore(path, `samples/`)
+    await put(path, `infra/samples/one.csv`, `only copy`)
+    await git(join(path, `infra/samples`), `init`, `-q`)
+    await git(join(path, `infra/samples`), `config`, `core.worktree`, r.main)
+    await Deno.symlink(join(path, `infra`), join(r.main, `infra`))
+    expect(await closeMerged(r, head)).toEqual([keptFor(path, `infra/samples/`)])
+  },
+)
+
+rigTest(
+  `an ignored file main reaches by a link to another of its folders does not keep the worktree`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const head = await ignore(path, `*.local`)
+    await put(r.main, `real/x.local`, `same`)
+    await Deno.symlink(`real`, join(r.main, `infra`))
+    await put(path, `infra/x.local`, `same`)
+    expect(await closeMerged(r, head)).toEqual(removed(path))
+  },
+)
+
+rigTest(
+  `copies in a main checkout that is itself reached through a link do not keep the worktree`,
+  async (r) => {
+    await Deno.rename(r.main, `${r.main}-real`)
+    await Deno.symlink(`${r.main}-real`, r.main)
+    const { path } = await r.worktree()
+    const head = await ignore(path, `*.local`, `samples/`)
+    for (const root of [r.main, path]) {
+      await put(root, `settings.local`, `same`)
+      await put(root, `samples/one.csv`, `same`)
+    }
+    expect(await closeMerged(r, head)).toEqual(removed(path))
+  },
+)
+
+for (
+  const [kind, make] of [
+    [`folder`, (age: string) => put(age, `inner`, `dummy`)],
+    [`link`, (age: string) => Deno.symlink(`elsewhere`, age)],
+  ] as const
+) {
+  rigTest(`a tracked ${kind} named as the encrypted copy keeps the worktree`, async (r) => {
+    const { path } = await r.worktree()
+    await Deno.mkdir(join(path, `infra`))
+    await make(join(path, `infra`, `.env.prod.age`))
+    await git(path, `add`, `infra`)
+    const head = await ignore(path, `.env.prod`)
+    await put(path, `infra/.env.prod`, `dummy`)
+    expect(await closeMerged(r, head)).toEqual([keptFor(path, `infra/.env.prod`)])
+  })
+}
+
+rigTest(
+  `an ignored file whose name git could read as a pattern is not covered by another .age file`,
+  async (r) => {
+    const { path } = await r.worktree()
+    await put(path, `x.age`, `dummy encrypted text`)
+    await git(path, `add`, `x.age`)
+    const head = await ignore(path, `x`)
+    await put(path, `:/x`, `only copy`)
+    expect(await closeMerged(r, head)).toEqual([keptFor(path, `:/x`)])
+  },
+)
+
+/** Puts `00.local` up to `count` files, not included, in main and in the worktree at `path`. */
+async function copies(r: Rig, path: string, from: number, count: number) {
+  for (let i = from; i < count; i++) {
+    const file = `${String(i).padStart(2, `0`)}.local`
+    await put(r.main, file, `same`)
+    await put(path, file, `same`)
+  }
+}
+
+rigTest(`after a merge, 50 ignored files with copies do not keep the worktree`, async (r) => {
+  const { path } = await r.worktree()
+  const head = await ignore(path, `*.local`)
+  await copies(r, path, 0, 50)
+  expect(await closeMerged(r, head)).toEqual(removed(path))
+})
+
+rigTest(`more than 50 ignored files keep the worktree without being compared`, async (r) => {
+  const { path } = await r.worktree()
+  const head = await ignore(path, `*.local`)
+  const gitCalls: number[] = []
+  let from = 0
+  for (const count of [51, 80]) {
+    await copies(r, path, from, count)
+    from = count
+    const before = r.calls.length
+    expect(await closeMerged(r, head)).toEqual([
+      `${keptFor(path, `00.local, 01.local, 02.local and ${count - 3} more`)}, ` +
+      `too many to compare`,
+    ])
+    gitCalls.push(r.calls.length - before)
+  }
+  expect(gitCalls[1]).toBe(gitCalls[0])
+})
+
+// A git that fails proves nothing, whatever it printed.
+for (
+  const [command, prepare, inMain] of [
+    [`--is-inside-work-tree`, (path: string) => ignore(path, `.env.prod`), true],
+    [`hash-object`, (path: string) => ignore(path, `.env.prod`), true],
+    [`ls-tree`, encrypted, false],
+  ] as const
+) {
+  rigTest(`a git ${command} that fails keeps the worktree`, async (r) => {
+    const { path } = await r.worktree()
+    const head = await prepare(path)
+    for (const root of inMain ? [r.main, path] : [path]) {
+      await put(root, `infra/.env.prod`, `dummy`)
+    }
+    const exec: Exec = async (argv, options) => {
+      const result = await r.ports.exec(argv, options)
+      return argv.includes(command) ? { ...result, success: false, code: 128 } : result
+    }
+    const lines = await closeOut(ghCli(fakeGh().exec), { ...r.ports, exec }, merged(head, []))
+    expect(lines).toEqual([keptFor(path, `infra/.env.prod`)])
+  })
+}
+
 rigTest(
   `the sweep removes a merged worktree whose ignored files exist elsewhere`,
   async (r) => {
@@ -661,11 +943,11 @@ rigTest(
   `a worktree a running run uses is kept, and an unreadable run log keeps every one`,
   async (r) => {
     const { path, head } = await r.worktree()
-    const used = await sweepOn(r, [pull(`MERGED`, head)], [{ id: `a`, cwd: path, events: `` }])
+    const used = await sweepOn(r, [pull(`MERGED`, head)], [{ id: `a`, cwd: path, toolInput: `` }])
     expect(await sweepWorktrees(used)).toEqual([`kept the worktree ${path}: a running run uses it`])
     const unread = {
       ...used,
-      active: () => Promise.resolve([{ id: `b`, cwd: r.main, events: null }]),
+      active: () => Promise.resolve([{ id: `b`, cwd: r.main, toolInput: null }]),
     }
     expect(await sweepWorktrees(unread)).toEqual([
       `kept the worktree ${path}: the log of a running run could not be read`,
@@ -677,6 +959,29 @@ rigTest(
     expect(await exists(path)).toBe(true)
   },
 )
+
+for (
+  const [name, provider, events, tree] of [
+    [
+      `Codex`,
+      Provider.Codex,
+      codexRelativeLog,
+      (path: string) => path.slice(path.indexOf(`/worktrees/`) + 1),
+    ],
+    [`Antigravity`, Provider.Antigravity, agyWorktreeLog, (path: string) => path],
+  ] as const
+) {
+  rigTest(`a worktree a running ${name} run names is kept`, async (r) => {
+    const { path, head } = await r.worktree()
+    const rows = [{ id: `live`, cwd: `/elsewhere`, provider }]
+    const sql = (() => Promise.resolve(rows)) as unknown as postgres.Sql
+    const read = () => Promise.resolve(events(tree(path), `/nowhere`))
+    const deps = await sweepOn(r, [pull(`MERGED`, head)])
+    const lines = await sweepWorktrees({ ...deps, active: () => runningRuns(sql, read) })
+    expect(lines).toEqual([`kept the worktree ${path}: a running run uses it`])
+    expect(await exists(path)).toBe(true)
+  })
+}
 
 /**
  * Two worktrees of merged PRs on `r`, on branches `feat/one` and `feat/two`, with sweep ports

@@ -14,8 +14,8 @@ import { install } from "@server/engine-settings/install.ts"
 /** An issue reference, `owner/repo#n`: group 1 the repository, group 2 the number. */
 export const ISSUE_REF = /^([\w.-]+\/[\w.-]+)#(\d+)$/
 
-/** One part of a version: no leading zero, at most nine digits. */
-const VERSION_PART = String.raw`(?:0|[1-9]\d{0,8})`
+/** A version part or pipeline baseline: no leading zero, at most nine digits. */
+const DECIMAL = String.raw`(?:0|[1-9]\d{0,8})`
 
 /**
  * A JSR version a run may wait for, `jsr:@scope/name@1.2.3`: groups 1 to 3 are the scope, the
@@ -23,7 +23,7 @@ const VERSION_PART = String.raw`(?:0|[1-9]\d{0,8})`
  */
 export const JSR_REF = new RegExp(
   String.raw`^jsr:@([a-z0-9][a-z0-9-]{0,39})/([a-z0-9][a-z0-9-]{0,63})@` +
-    String.raw`(${VERSION_PART}\.${VERSION_PART}\.${VERSION_PART}` +
+    String.raw`(${DECIMAL}\.${DECIMAL}\.${DECIMAL}` +
     String.raw`(?:-[0-9A-Za-z-]{1,32}(?:\.[0-9A-Za-z-]{1,32}){0,4})?)$`,
 )
 
@@ -56,11 +56,12 @@ export function issueRefs(raw: unknown, own: string): string[] {
 }
 
 /**
- * What a waiting run's `waits_on` may name, in its order: the issues {@link issueRefs} keeps and
- * the JSR versions {@link JSR_REF} matches. Anything else is dropped, a start date too.
+ * A sample must stand alone: the first met condition wakes the row, so accepting a sample
+ * alongside other dependencies could bypass them. Otherwise keep only issues and JSR versions.
  */
 export function waitRefs(raw: unknown, own: string): string[] {
   if (!Array.isArray(raw)) return []
+  if (raw.length === 1 && typeof raw[0] === `string` && SAMPLE_REF.test(raw[0])) return [raw[0]]
   return runWaits(raw.flatMap((ref) =>
     issueRef(ref, own) ??
       (typeof ref === `string` && ref.length <= RUN_REF_MAX && JSR_REF.test(ref) ? [ref] : [])
@@ -82,6 +83,12 @@ export function startDateArrived(ref: string, now: Date): boolean {
 /** Why an item wakes on the {@link NOT_BEFORE_REF} entry `ref`, in the old engine's words. */
 export const startDateReason = (ref: string): string =>
   `its start date ${NOT_BEFORE_REF.exec(ref)?.[1]} arrived`
+
+/** Why an item wakes on the awaited JSR version `awaited`, met by the published `found`. */
+export const jsrReason = (awaited: string, found: string): string =>
+  found === awaited
+    ? `${awaited} is published`
+    : `${found} is published, newer than the awaited ${awaited}`
 
 /** The {@link NOT_BEFORE_REF} entry that holds an item until `date` (`YYYY-MM-DD`). */
 export const notBeforeEntry = (date: string): string => `not before ${date}`
@@ -134,11 +141,20 @@ export const PIPELINES_REF = new RegExp(
   String.raw`^pipelines (${PIPELINES_REPO}) ([a-z_]+) (${PIPELINES_COUNT}) after (\d{1,9})$`,
 )
 
+/** A run's sample of 1–600 pipelines, any event or status, above an exclusive baseline. */
+export const SAMPLE_REF = new RegExp(
+  String.raw`^(?=.{1,${RUN_REF_MAX}}$)sample (${PIPELINES_REPO}) ` +
+    String.raw`(600|[1-5]\d\d|[1-9]\d?) after (${DECIMAL})$`,
+)
+
+/** Both forms wake through Woodpecker and never name an issue on GitHub. */
+export const isPipelineHold = (ref: string) => PIPELINES_REF.test(ref) || SAMPLE_REF.test(ref)
+
 /** The `waits_on` entry for {@link PIPELINES_REF}. */
 export const pipelinesEntry = (repo: string, event: string, count: number, after: number): string =>
   `pipelines ${repo} ${event} ${count} after ${after}`
 
-/** Why an item wakes on the {@link PIPELINES_REF} entry `ref`, in the old engine's words. */
+/** Why an item wakes on a pipeline hold. */
 export const pipelinesReason = (ref: string): string => `its pipelines hold is met: ${ref}`
 
 /**
@@ -373,135 +389,23 @@ export function textBlockers(body: string, comments: readonly Comment[], own: st
 
 /**
  * The body and the owner's newest {@link COMMENTS_MAX} comments, each cut to {@link TEXT_MAX} and
- * passed through `read`, by default blanking its fenced code: the texts an issue says what it waits
- * on in.
+ * without its fenced code: the texts an issue says what it waits on in.
  */
-function ownerTexts(body: string, comments: readonly Comment[], read = unfenced): string[] {
+function ownerTexts(body: string, comments: readonly Comment[]): string[] {
   const owner = install().owner
   const owners = comments.filter((c) => c.author?.login === owner).slice(-COMMENTS_MAX)
-  return [body, ...owners.map((c) => c.body)].map((text) => read(text.slice(0, TEXT_MAX)))
+  return [body, ...owners.map((c) => c.body)].map((text) => unfenced(text.slice(0, TEXT_MAX)))
 }
 
-/** The most refs an issue's text names that the start check reads; the rest are not read. */
-export const NAMED_REFS_MAX = 20
-
-/** A pull request URL: group 1 the repository, group 2 the number. */
-const PULL_URL = /(?:https?:\/\/)?github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g
-
-/**
- * Every issue or pull request an issue's text names anywhere, as `owner/repo#n` (see
- * {@link refsIn}; pull request URLs too), in text order, once each and at most
- * {@link NAMED_REFS_MAX}: read in the same texts as {@link textBlockers}. `own` is left out.
- */
-export function namedRefs(body: string, comments: readonly Comment[], own: string): string[] {
-  const refs = ownerTexts(body, comments).flatMap((text) =>
-    refsIn(text.replace(PULL_URL, ` $1#$2`), own)
-  )
-  return [...new Set(refs)].filter((ref) => ref !== own).slice(0, NAMED_REFS_MAX)
-}
-
-/**
- * The words that declare a wait: a base ("based on", "stacked") or a blocker ("blocked by",
- * "needs", "merge after"). "needs to" and "blocked by it" or "by this" (no "PR" after it)
- * declare nothing.
- */
-const WAIT_WORDS = String.raw`(?<![a-z])(?:base|based on|stacked|on top of|builds? on|built on|` +
-  String.raw`depends on|branch(?:ed)? from|blocked (?:by|on)` +
-  String.raw`(?![\s*_]+(?:this(?! (?:pr|pull request)\b)|it)(?![a-z]))|` +
-  String.raw`wait(?:s|ing)? on|needs(?![ \t]+to(?![a-z]))|(?:start|land|merge)s? after)(?![a-z])`
-
-/** The first {@link WAIT_WORDS} of a line. */
-const WAIT_PHRASE = new RegExp(WAIT_WORDS, `i`)
-
-/** A line that ends with {@link WAIT_WORDS}: only marks, or "PR" or "pull request", follow them. */
-const WAIT_OPEN = new RegExp(
-  String.raw`${WAIT_WORDS}[^a-z0-9#]*(?:(?:prs?|pull requests?)(?![a-z])[^a-z0-9#]*)?$`,
-  `i`,
-)
-
-/**
- * The issues and pull requests an issue's text says it waits on or builds on, such as `Base PR: #8`
- * or `Blocked by PR #8`, in the texts {@link namedRefs} reads: each ref after the first
- * {@link WAIT_PHRASE} of its line; each ref of the next block, up to its blank line, when the words
- * end their line ({@link WAIT_OPEN}) or a colon ends it; and a "Needs first:" paragraph's pull
- * request URLs too. One pass over the lines, so linear.
- */
-export function declaredWaits(body: string, comments: readonly Comment[], own: string): string[] {
-  return ownerTexts(body, comments).flatMap((raw) => {
-    const text = raw.replace(PULL_URL, ` $1#$2`)
-    // `open`: the block after a phrase has not started yet; `block`: inside it.
-    let open = false
-    let block = false
-    const waits = text.split(`\n`).flatMap((line) => {
-      // `trim`, not `BLANK`: a body's lines may end with `\r`.
-      if (!line.trim()) {
-        block = false
-        return []
-      }
-      block ||= open
-      const phrase = WAIT_PHRASE.exec(line)
-      const rest = block ? line : phrase ? line.slice(phrase.index + phrase[0].length) : ``
-      open = WAIT_OPEN.test(line) || (!!phrase && /:[\s*_]*$/.test(line))
-      return refsIn(rest, own)
-    })
-    return [...needsFirst(text, own), ...waits]
-  })
-}
-
-/**
- * Whether the body or the owner's comments, fenced code included (a pasted log names files), name
- * one of `paths`, by its full path or its file name as a whole token: `tick.ts:360` and
- * `a/tick.ts` name `libs/x/tick.ts`, `mytick.ts` and `tick.ts.snap` do not. A full path holds the
- * file name after a `/`, so the name is all it looks for.
- */
-export function namesFile(
-  body: string,
-  comments: readonly Comment[],
-  paths: readonly string[],
-): boolean {
-  if (paths.length === 0) return false
-  const names = paths.map((path) => RegExp.escape(path.slice(path.lastIndexOf(`/`) + 1)))
-  const named = new RegExp(String.raw`(?<![\w$+@~-]|\w\.)(?:${names.join(`|`)})(?!\.?[\w-])`)
-  return ownerTexts(body, comments, (text) => text).some((text) => named.test(text))
-}
-
-/** A pull request an issue names, as `GitHub.namedPulls` reads it. */
-export interface NamedPull {
-  /** `OPEN`, `MERGED` or `CLOSED`. */
-  state: string
-  /** Its author's login; `null` for a deleted account. */
-  author: string | null
-  updatedAt: string
-  /** The issues it closes, as `owner/repo#n`. */
-  closes: string[]
-  /** The paths it changes; `null` when GitHub gave no list or there are more than 100. */
-  files: string[] | null
-}
-
-/** How long after its last update the owner's open pull request still holds an issue naming it. */
+/** How long after its last update the owner's open pull request still covers the issue it closes. */
 export const PULL_HOLD_MS = 7 * 24 * 60 * 60 * 1000
 
-/** Whether a pull request last updated at `updatedAt` still holds at `now` ({@link PULL_HOLD_MS}). */
+/** Whether a pull request last updated at `updatedAt` still counts at `now` ({@link PULL_HOLD_MS}). */
 export const pullFresh = (updatedAt: string, now: Date) =>
   now.getTime() - Date.parse(updatedAt) <= PULL_HOLD_MS
 
-/**
- * The pull requests of `pulls` that `own` waits on, sorted: each one open, by the installation's
- * owner, updated within {@link PULL_HOLD_MS} before `now`, and closing no issue that `canon` maps
- * to `own` (that one is a claim on `own`, not a base). A merged, closed, outsider's or stale pull
- * request never holds it. `cyclicPulls` (`pull-cycles.ts`) then releases the ones whose closed
- * issue waits on `own`.
- */
-export function pullHolds(
-  pulls: ReadonlyMap<string, NamedPull>,
-  own: string,
-  now: Date,
-  canon: (ref: string) => string,
-): string[] {
-  const owner = install().owner
-  return [...pulls].filter(([, pull]) =>
-    pull.state === `OPEN` && pull.author === owner &&
-    pullFresh(pull.updatedAt, now) &&
-    !pull.closes.some((ref) => canon(ref).toLowerCase() === own.toLowerCase())
-  ).map(([ref]) => ref).sort()
-}
+/** The marker a passed reviewer gate leaves in the owner's `<!-- agent -->` PR comment. */
+export const GATE_PASSED = /<!-- gate-passed ([0-9a-f]{40}) -->/
+
+/** How every {@link GATE_PASSED} marker starts; no read run may post a text that holds it. */
+export const GATE_MARKER = `<!-- gate-passed`

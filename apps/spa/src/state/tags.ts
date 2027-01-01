@@ -1,10 +1,12 @@
 import { computed, signal } from "@preact/signals"
-import { describeError, RealtimeRequestError } from "@spy4x/realtime"
+import { RealtimeRequestError } from "@spy4x/realtime"
 import { DEFAULT_TAG_COLOR, TAG_NAME_MAX_LENGTH, type TagColor } from "@domain/tags"
+import type { Message } from "@ui/shell/message.ts"
 import { apiAsUser } from "./realtime-call.ts"
-import { refusedField } from "../i18n.ts"
+import { sentVersion } from "./sent-version.ts"
+import { describeMessage, refusedField } from "../i18n.ts"
 import { ReadRefused } from "@spy4x/realtime/read-cache"
-import { callCommand, currentLayer, offlineTags } from "../modules.ts"
+import { callCommand, callQuery, currentLayer, offlineTags, socketAvailable } from "../modules.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 
 /** A tag as the API sends it: dates are ISO strings, the sequence a decimal string. */
@@ -29,7 +31,7 @@ export interface TagItem {
 /** What the tags store needs from the outside. Injected so tests need no network. */
 export interface TagsDependencies {
   /** Reads a group's tags, over REST: the same read at start-up and after a push. */
-  fetchList(groupId: string): Promise<TagItem[]>
+  fetchList(groupId: string, allowCached?: boolean): Promise<TagItem[]>
   create(input: { groupId: string; id: string; name: string; color: TagColor }): Promise<
     { tag: TagItem }
   >
@@ -40,11 +42,16 @@ export interface TagsDependencies {
   newId(): string
   /** What the device already holds of a group's tags, shown before the read answers. */
   readLocal?(groupId: string): Promise<readonly TagItem[]>
+  /**
+   * The row as the server last answered it, or undefined while a write of it still waits on this
+   * device.
+   */
+  readSent?(groupId: string, id: string): Promise<TagItem | undefined>
 }
 
 /**
  * What the store says went wrong, as keys of the `app` catalog: the screen shows each in the
- * person's language (`libs/ui/message.ts`).
+ * person's language (`libs/ui/shell/message.ts`).
  */
 export const TAG_MESSAGES = {
   nameRequired: `TagMessages.nameRequired`,
@@ -70,8 +77,8 @@ export interface TagForm {
 
 /** The error text of a form: for the name, or for the whole form. */
 export interface TagFormErrors {
-  name: string | null
-  form: string | null
+  name: Message | null
+  form: Message | null
 }
 
 const NO_ERRORS: TagFormErrors = { name: null, form: null }
@@ -99,11 +106,13 @@ export function createTagsStore(dependencies: TagsDependencies) {
   const groupId = signal<string | null>(null)
   const tags = signal<readonly TagItem[]>([])
   const loading = signal(false)
-  const listError = signal<string | null>(null)
+  const listError = signal<Message | null>(null)
   const form = signal<TagForm | null>(null)
   const formErrors = signal<TagFormErrors>(NO_ERRORS)
   const saving = signal(false)
   const deleting = signal<string | null>(null)
+  /** Counts group changes: an answer that was asked in an earlier one is dropped. */
+  let session = 0
   /** The tag by id, for the chips a note shows. */
   const byId = computed(() => new Map(tags.value.map((tag) => [tag.id, tag])))
   /** The person changed the name or the colour, and no save has taken it yet. */
@@ -115,28 +124,36 @@ export function createTagsStore(dependencies: TagsDependencies) {
   let inFlight: Promise<void> | null = null
   let queued: Promise<void> | null = null
 
-  function start(): Promise<void> {
+  function start(allowCached = false): Promise<void> {
     const forGroup = groupId.value
     if (!forGroup) return Promise.resolve()
     loading.value = true
-    inFlight = dependencies.fetchList(forGroup).then((all) => {
+    const read = dependencies.fetchList(forGroup, allowCached).then((all) => {
       // The person may have opened another group while this read ran.
       if (groupId.value === forGroup) tags.value = all
     }).finally(() => {
+      // A read of a group closed meanwhile leaves the open group's read alone.
+      if (inFlight !== read) return
       inFlight = null
       loading.value = false
     })
-    return inFlight
+    inFlight = read
+    return read
   }
 
   /** Reads the open group's tags again; exactly one more read is queued behind a running one. */
   function refresh(): Promise<void> {
     if (!inFlight) return start()
-    queued ??= inFlight.catch(() => {}).then(() => {
-      queued = null
-      return start()
+    if (queued) return queued
+    const forGroup = groupId.value
+    // A group switch meanwhile empties the queue; this read then belongs to a closed group and
+    // leaves the new group's queue and reads alone.
+    const own: Promise<void> = inFlight.catch(() => {}).then(() => {
+      if (queued === own) queued = null
+      if (groupId.value === forGroup) return start()
     })
-    return queued
+    queued = own
+    return own
   }
 
   /** Shows what the device holds while the read runs, unless the read answered first. */
@@ -155,20 +172,29 @@ export function createTagsStore(dependencies: TagsDependencies) {
     void showLocal(nextGroupId)
     listError.value = null
     try {
-      await refresh()
+      // Opening a group may show cached data. A sync refresh must reach the server.
+      await start(true)
     } catch (cause) {
-      listError.value = describeError(cause, TAG_MESSAGES.load)
+      // A failed read of a group closed meanwhile is not the open group's failure.
+      if (groupId.value === nextGroupId) listError.value = describeMessage(cause, TAG_MESSAGES.load)
     }
   }
 
   /**
    * Opens the editor to create a tag. What the person typed into an earlier create form stays, as
-   * a note's draft does; an edit form is replaced.
+   * a note's draft does; an edit form is replaced. `name`, given, replaces the typed name, as the
+   * palette's `New tag: "…"` does; the colour picked earlier stays.
    */
-  function startCreate(): void {
-    if (form.value?.id === null) return
+  function startCreate(name?: string): void {
+    const current = form.value
+    if (current?.id === null) {
+      if (name === undefined) return
+      form.value = { ...current, name }
+      formErrors.value = NO_ERRORS
+      return
+    }
     const base = { name: "", color: DEFAULT_TAG_COLOR }
-    form.value = { id: null, ...base, version: 0, base }
+    form.value = { id: null, ...base, name: name ?? "", version: 0, base }
     formErrors.value = NO_ERRORS
   }
 
@@ -220,6 +246,7 @@ export function createTagsStore(dependencies: TagsDependencies) {
     }
     saving.value = true
     formErrors.value = NO_ERRORS
+    const mine = session
     try {
       const { tag } = current.id === null
         ? await dependencies.create({
@@ -233,21 +260,32 @@ export function createTagsStore(dependencies: TagsDependencies) {
           id: current.id,
           name: name.slice(0, TAG_NAME_MAX_LENGTH),
           color: current.color,
-          version: current.version,
+          version: await sentVersion(
+            current.version,
+            dependencies.readSent?.(forGroup, current.id),
+            (row) => row.name === current.base.name && row.color === current.base.color,
+          ),
         })
+      if (mine !== session) return null
       const known = byId.value.get(tag.id)?.noteCount ?? (current.id === null ? 0 : undefined)
       const saved = known === undefined ? tag : { ...tag, noteCount: known }
       tags.value = sorted([saved, ...tags.value.filter((existing) => existing.id !== tag.id)])
-      form.value = toForm(saved)
+      if (form.value?.id === current.id) form.value = toForm(saved)
+      // The list's message was about an earlier change; this one went through.
+      listError.value = null
       return saved
     } catch (cause) {
+      if (mine !== session) return null
       const code = tagCode(cause)
+      const conflicted = code === "VERSION_CONFLICT" || code === "TAG_NOT_FOUND"
+      // Saving would write over the other change: read the latest and show it instead of what
+      // was typed. A deleted tag leaves the list, and the editor says so.
+      if (conflicted) await refresh().catch(() => {})
+      // The person may have left the group meanwhile, or opened another tag's form.
+      if (mine !== session || form.value?.id !== current.id) return null
       if (code === "TAG_NAME_TAKEN") {
         formErrors.value = { name: TAG_MESSAGES.nameTaken, form: null }
-      } else if (code === "VERSION_CONFLICT" || code === "TAG_NOT_FOUND") {
-        // Saving would write over the other change: read the latest and show it instead of what
-        // was typed. A deleted tag leaves the list, and the editor says so.
-        await refresh().catch(() => {})
+      } else if (conflicted) {
         const latest = current.id === null ? undefined : byId.value.get(current.id)
         form.value = latest ? toForm(latest) : null
         formErrors.value = {
@@ -260,12 +298,12 @@ export function createTagsStore(dependencies: TagsDependencies) {
           name,
           form: name
             ? null
-            : describeError(cause, current.id === null ? TAG_MESSAGES.create : TAG_MESSAGES.save),
+            : describeMessage(cause, current.id === null ? TAG_MESSAGES.create : TAG_MESSAGES.save),
         }
       }
       return null
     } finally {
-      saving.value = false
+      if (mine === session) saving.value = false
     }
   }
 
@@ -276,26 +314,35 @@ export function createTagsStore(dependencies: TagsDependencies) {
     if (!forGroup || !tag || deleting.value) return false
     deleting.value = id
     listError.value = null
+    const mine = session
     try {
-      await dependencies.delete({ groupId: forGroup, id, version: tag.version })
+      const version = await sentVersion(
+        tag.version,
+        dependencies.readSent?.(forGroup, id),
+        (row) => row.name === tag.name && row.color === tag.color,
+      )
+      await dependencies.delete({ groupId: forGroup, id, version })
+      if (mine !== session) return false
       tags.value = tags.value.filter((existing) => existing.id !== id)
       if (form.value?.id === id) closeForm()
       return true
     } catch (cause) {
+      if (mine !== session) return false
       const code = tagCode(cause)
       listError.value = code === "VERSION_CONFLICT"
         ? TAG_MESSAGES.conflict
         : code === "TAG_NOT_FOUND"
         ? TAG_MESSAGES.gone
-        : describeError(cause, TAG_MESSAGES.delete)
+        : describeMessage(cause, TAG_MESSAGES.delete)
       if (code === "VERSION_CONFLICT" || code === "TAG_NOT_FOUND") await refresh().catch(() => {})
       return false
     } finally {
-      deleting.value = null
+      if (mine === session) deleting.value = null
     }
   }
 
   function reset(): void {
+    session++
     groupId.value = null
     tags.value = []
     loading.value = false
@@ -341,9 +388,13 @@ function sorted(all: TagItem[]): TagItem[] {
   )
 }
 
-/** The tags as the server serves them: reads over REST, writes through the calls port. */
+/** Read over the open socket or REST. Writes always use the calls port. */
 export const onlineTags: TagsDependencies = {
   async fetchList(groupId) {
+    if (socketAvailable()) {
+      const { tags } = await callQuery<{ tags: TagItem[] }>(`tag.list`, { groupId })
+      return tags
+    }
     const result = await apiAsUser<{ tags: TagItem[] }>(`/api/groups/${groupId}/tags`)
     if (!result.ok) throw new ReadRefused(result.error.message, result.status, result.error.code)
     return result.data.tags

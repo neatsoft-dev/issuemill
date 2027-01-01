@@ -1,7 +1,9 @@
 # Mirror the old engine's data
 
 The engine mirror gives this instance a current copy of the old Issuemill's state, so its screens
-and the shadow tick work on real data. The old engine is off, so the copy no longer changes. It copies one way, from the old engine's SQLite file into
+and the shadow tick work on real data. The old engine starts no more leads, but its `agent-run`
+command still records lessons, pushes and a few runs from sessions outside this engine, so the copy
+still gains rows. It copies one way, from the old engine's SQLite file into
 Postgres, and never writes to that file.
 
 **You need:** this instance's Postgres with its migrations applied, and read access to the old
@@ -18,8 +20,8 @@ One pass, every 5 minutes from a systemd timer ([homelab-engine-data.md](homelab
 3. Checks every row against its column types. One bad row fails the pass, and the error names its
    table and key.
 4. In one Postgres transaction, deletes the rows whose key left SQLite, then inserts new rows and
-   updates the rows that differ. An unchanged row is not rewritten. In the same transaction it
-   fills the empty PR fields from `pr_stats` (below).
+   updates the rows that differ. An unchanged row is neither rewritten nor locked. In the same
+   transaction it fills the empty PR fields from `pr_stats` (below).
 5. Prints one JSON line per table: rows in SQLite (`source`), rows in Postgres after the pass
    (`target`), and how many were `inserted`, `updated` and `deleted`. The `pr_stats` line
    counts the rows filled in `updated`; its `inserted` and `deleted` are always 0.
@@ -81,8 +83,9 @@ the folder has a different name.
   name's case included. Only that file is read: no `git` process, no GitHub call. A worktree,
   whose `.git` is a file, and a missing or unreadable config are skipped.
 
-The names replace the rows of `engine_checkouts (name, seen_at)` in one transaction, and one JSON
-line reports them: `{"msg":"engine-mirror checkouts","checkouts":7,"inserted":0,"deleted":0}`.
+The names replace the rows of `engine_checkouts (name, seen_at)` in one transaction: a name already
+there keeps its row unwritten, so `seen_at` is when it was first recorded. One JSON line reports
+them: `{"msg":"engine-mirror checkouts","checkouts":7,"inserted":0,"deleted":0}`.
 With `ENGINE_CODE_ROOT` unset, the line says the step was skipped and the last list stays. A root
 that does not exist fails the step, keeps the last list, and makes the run exit with 1, so a wrong
 path never empties the list. A failed mirror pass still records the checkouts, and the run exits
@@ -95,15 +98,16 @@ channel `engine_change`, with the payload `{"changed": <rows>, "schema": "<schem
 transaction, so it goes out at the commit and never after a rollback. An unchanged pass sends
 nothing.
 
-The API batches notifications on that channel for one second, then discards the pages it keeps in
-memory and sends one hint to every operator's sockets. An open dashboard reads the overview again
+The API discards the pages it keeps in memory as soon as it hears a notification on that channel.
+It batches notifications for one second, then sends one hint to every operator's sockets. An open
+dashboard reads the overview again
 ([engine-overview.md](engine-overview.md#live-updates)). A payload that is not a whole number of
 at least 1 is dropped.
 
 The [transcript import](engine-import.md) announces on the same channel, after a pass that changed
 rows, and so do a run's writes ([engine-runs.md](engine-runs.md#units-and-state)), a tick pass that
 took the lock, a red main's claim, fix-issue link and removal, and every release save that changed
-a row ([engine-queue.md](engine-queue.md#what-a-pass-writes)), and the tick's
+a row ([queue-waits.md](queue-waits.md#what-a-pass-writes)), and the tick's
 [waiting read](engine-waiting.md#the-tick-step) after a call that changed rows.
 
 The channel is shared by everything connected to the same database, so a second instance on that

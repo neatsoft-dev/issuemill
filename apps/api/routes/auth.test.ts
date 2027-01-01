@@ -1,6 +1,10 @@
 import { expect } from "@std/expect"
+import { NAME_MAX_LENGTH } from "@domain/identity"
 import { describe, it } from "@std/testing/bdd"
+import { Hono } from "hono"
 import type { SignIn } from "../services/sign-in.ts"
+import type { SignInParts } from "../services/sign-in-parts.ts"
+import { createViewAsOperations } from "../services/view-as.ts"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import { buildAuthData } from "../_testing/fake-auth.ts"
 import {
@@ -20,7 +24,10 @@ import { PASSWORD_LOCK_POLICY } from "../services/password-failures.ts"
 import { PasswordLockedError } from "../services/password-locked.ts"
 import type { RateLimitStore } from "@spy4x/platform/rate-limit"
 import { createAuthRoute } from "./auth.ts"
+import { DEMO_ADMIN_ELSEWHERE } from "../middlewares/admin-host.ts"
+import { PUBLIC_DEMO_ADMIN } from "@server/auth/demo-accounts.ts"
 import { apiError } from "../_testing/api-error.ts"
+import { BOT_CHECK_OFF } from "../_testing/bot-check.ts"
 import {
   anonymousRoutes,
   brokenStore,
@@ -266,6 +273,7 @@ describe("auth routes rate-limit", () => {
         signInDevice: testSignInDevice,
         emailCodeFailures: fakeTotpFailures([]),
         requestEmailCode: () => Promise.resolve(),
+        botCheck: BOT_CHECK_OFF,
       }),
       buildAuthData(),
     )
@@ -367,6 +375,18 @@ describe("auth routes rate-limit", () => {
     expect(await response.json()).toEqual({ secondFactor: "Pending" })
   })
 
+  it(`keeps the view operator behind the pending second factor on GET /auth/me`, async () => {
+    const { app } = buildApp({
+      ...buildAuthData({ session: { secondFactor: SecondFactorStatus.Pending } }),
+      viewAs: { operatorId: 7 },
+    })
+
+    const response = await app.request(`${API_URL}/auth/me`, { headers: sameOriginHeaders })
+
+    expect(response.status).toBe(202)
+    expect(await response.json()).toEqual({ secondFactor: "Pending" })
+  })
+
   it("answers POST /auth/password/check with 202 and no profile while the second factor is pending", async () => {
     const { app } = buildApp(undefined, { secondFactor: SecondFactorStatus.Pending })
 
@@ -397,13 +417,63 @@ describe("auth routes rate-limit", () => {
     const secondFactor of [SecondFactorStatus.NotRequired, SecondFactorStatus.Completed]
   ) {
     it(`answers GET /auth/me with 200 when the second factor is ${SecondFactorStatus[secondFactor]}`, async () => {
-      const { app } = buildApp(buildAuthData({ session: { secondFactor } }))
+      const auth = buildAuthData({ session: { secondFactor } })
+      const { app } = buildApp(auth)
 
-      const response = await app.request(`${API_URL}/auth/me`, { headers: sameOriginHeaders })
+      const response = await app.request(`${API_URL}/auth/me?operatorId=7`, {
+        headers: sameOriginHeaders,
+      })
 
       expect(response.status).toBe(200)
+      expect(await response.json()).toEqual(JSON.parse(JSON.stringify(auth.user)))
     })
   }
+
+  const longest = `A`.repeat(NAME_MAX_LENGTH)
+  for (
+    const [profile, operatorName] of [
+      [{ firstName: ` Ada `, lastName: ` Lovelace ` }, `Ada Lovelace`],
+      [{ firstName: longest, lastName: longest }, `${longest} ${longest}`],
+      [{ firstName: null, lastName: ` Lee ` }, `Lee`],
+      [{ firstName: ` `, lastName: `` }, null],
+      [{ firstName: null, lastName: null }, null],
+      [null, null],
+    ] as const
+  ) {
+    it(`returns only the view operator id and name for ${JSON.stringify(profile)} on GET /auth/me`, async () => {
+      const auth = buildAuthData({ session: { secondFactor: SecondFactorStatus.Completed } })
+      const lookups: number[] = []
+      const signIn = createViewAsOperations({
+        db: {
+          user: {
+            findOne({ id }: { id: number }) {
+              lookups.push(id)
+              return Promise.resolve(profile && { ...profile, email: `private@example.com` })
+            },
+          },
+        },
+      } as SignInParts)
+      const { app } = buildApp({ ...auth, viewAs: { operatorId: 7 } }, { signIn })
+      const response = await app.request(`${API_URL}/auth/me?operatorId=8`, {
+        headers: sameOriginHeaders,
+      })
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({
+        ...JSON.parse(JSON.stringify(auth.user)),
+        viewAs: { operatorId: 7, operatorName },
+      })
+      expect(lookups).toEqual([7])
+    })
+  }
+
+  it(`fails GET /auth/me safely when the view operator lookup throws`, async () => {
+    const { app } = buildApp({ ...buildAuthData(), viewAs: { operatorId: 7 } }, {
+      signIn: { viewAsOperatorName: () => Promise.reject(new Error(`private failure`)) },
+    })
+    const response = await app.request(`${API_URL}/auth/me`, { headers: sameOriginHeaders })
+    expect(response.status).toBe(500)
+    expect(await response.text()).not.toContain(`private failure`)
+  })
 
   it("answers GET /auth/me with 401 without a session", async () => {
     const { app } = buildApp(null)
@@ -575,6 +645,18 @@ describe("auth routes lock a sign-in name after repeated wrong passwords", () =>
     return { ...built, clock, signIn }
   }
 
+  for (const login of [`alice@example.com`, `unknown@example.com`]) {
+    it(`gives the same sign-in refusal for ${login} with a wrong password`, async () => {
+      const { signIn } = lockedApp()
+      const response = await signIn(0, login, `wrong-horse`)
+      expect(response.status).toBe(401)
+      expect(await apiError(response)).toMatchObject({
+        reason: `INVALID_CREDENTIALS`,
+        message: `Invalid e-mail, username or password`,
+      })
+    })
+  }
+
   it("locks the name for a minute after six wrong passwords from six addresses, and says when to try again", async () => {
     const { signIn, calls } = lockedApp()
     const statuses = []
@@ -679,17 +761,191 @@ describe("auth routes lock a sign-in name after repeated wrong passwords", () =>
   })
 })
 
-describe("password/check budgets around the device cookie (#77)", () => {
+describe("auth routes on the public demo (docs/demo.md)", () => {
+  /** The request's own host, so the test's same-origin headers still pass the mutation guard. */
+  const HERE = new URL(API_URL).host
+  const demoLogin = { login: ` Demo-Admin@Example.com `, password: PUBLIC_DEMO_ADMIN.password }
+  const checkPassword = (
+    app: ReturnType<typeof buildApp>["app"],
+    body: unknown,
+    headers: Record<string, string> = {},
+  ) =>
+    app.request(`${API_URL}/auth/password/check`, {
+      method: "POST",
+      headers: {
+        ...sameOriginWithoutCookieHeaders,
+        "content-type": "application/json",
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    })
+
+  it("publishes the public admin account only while the demo is on", async () => {
+    const off = buildApp(null).app
+    const on = buildApp(null, { demo: { adminHost: HERE } }).app
+
+    expect(await (await off.request(`${API_URL}/auth/demo`)).json()).toEqual({ admin: null })
+    expect(await (await on.request(`${API_URL}/auth/demo`)).json()).toEqual({
+      admin: { email: PUBLIC_DEMO_ADMIN.email, password: PUBLIC_DEMO_ADMIN.password },
+    })
+  })
+
+  it("refuses the public admin account's sign-in outside the admin host, password unchecked", async () => {
+    for (const adminHost of [`admin.example.com`, null]) {
+      const { app, calls } = buildApp(null, { demo: { adminHost } })
+      const response = await checkPassword(app, demoLogin)
+
+      expect(response.status).toBe(403)
+      expect(await apiError(response)).toMatchObject({
+        message: DEMO_ADMIN_ELSEWHERE,
+        reason: "DEMO_ADMIN_ELSEWHERE",
+      })
+      expect(calls).toEqual([])
+    }
+  })
+
+  it("signs the public admin account in on the admin host, with no lock on its name", async () => {
+    const { app, passwordFailureCalls } = buildApp(null, {
+      demo: { adminHost: HERE },
+      passwordLockedForMs: 60_000,
+    })
+
+    expect((await checkPassword(app, demoLogin)).status).toBe(200)
+    expect(passwordFailureCalls).toEqual([])
+  })
+
+  it("gives the public admin account no device cookie", async () => {
+    const { app } = buildApp(null, { demo: { adminHost: HERE } })
+    const response = await checkPassword(app, demoLogin)
+
+    expect(response.status).toBe(200)
+    expect(response.headers.getSetCookie().filter((line) => line.startsWith("sign_in_device=")))
+      .toEqual([])
+  })
+
+  it("spends the address's strict budget on every try at the public admin account", async () => {
+    for (const adminHost of [HERE, `admin.example.com`]) {
+      const { app, calls } = buildApp(null, {
+        demo: { adminHost },
+        rateLimits: createAuthRateLimits({
+          windowMs: 60_000,
+          strictLimit: 3,
+          limit: 1_000,
+          otpWindowMs: 900_000,
+          otpLimit: 1_000,
+          store: memoryStore,
+          onStoreError: () => {},
+        }),
+      })
+      const statuses: number[] = []
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const response = await checkPassword(app, demoLogin, { "x-real-ip": "192.0.2.1" })
+        statuses.push(response.status)
+      }
+
+      const allowed = adminHost === HERE ? 200 : 403
+      expect(statuses).toEqual([allowed, allowed, allowed, 429])
+      expect(calls.length).toBe(adminHost === HERE ? 3 : 0)
+    }
+  })
+
+  it("answers a wrong password for the public admin account with 401 and counts nothing", async () => {
+    const { app, passwordFailureCalls } = buildApp(null, {
+      demo: { adminHost: HERE },
+      succeed: false,
+    })
+
+    const response = await checkPassword(app, demoLogin)
+    expect(response.status).toBe(401)
+    expect((await apiError(response)).reason).toBe(`INVALID_CREDENTIALS`)
+    expect(passwordFailureCalls).toEqual([])
+  })
+
+  it("refuses the public admin account's published password while the demo is off, unchecked", async () => {
+    const { app, calls, passwordFailureCalls } = buildApp(null, {
+      demo: null,
+      rateLimits: createAuthRateLimits({
+        windowMs: 60_000,
+        strictLimit: 3,
+        limit: 1_000,
+        otpWindowMs: 900_000,
+        otpLimit: 1_000,
+        store: memoryStore,
+        onStoreError: () => {},
+      }),
+    })
+    const statuses: number[] = []
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const response = await checkPassword(app, demoLogin, { "x-real-ip": "192.0.2.1" })
+      statuses.push(response.status)
+      expect(response.headers.getSetCookie()).toEqual([])
+    }
+
+    expect(statuses).toEqual([401, 401, 401, 429])
+    expect(calls).toEqual([])
+    expect(passwordFailureCalls).toEqual([])
+  })
+
+  it("treats other names as usual on the demo", async () => {
+    const other = buildApp(null, { demo: { adminHost: `admin.example.com` } })
+    expect((await checkPassword(other.app, credentials)).status).toBe(200)
+    expect(other.passwordFailureCalls).toEqual([`begin`, `refund`])
+  })
+
+  it("keeps the public admin account on the address's budget, with no device cookie set or honoured", async () => {
+    const oneAddress = {
+      ...sameOriginWithoutCookieHeaders,
+      "content-type": "application/json",
+      "x-real-ip": "192.0.2.1",
+    }
+    // A device cookie of the same login, signed as a sign-in signs it. No sign-in gives one.
+    const earned = await new Hono().get("/", async (c) => {
+      await testSignInDevice.remember(c, demoLogin.login)
+      return c.body(null)
+    }).request("/")
+    const cookie = earned.headers.getSetCookie().find((line) => line.startsWith(`sign_in_device=`))
+    if (!cookie) throw new Error(`the sign-in set no device cookie`)
+    let deviceChecks = 0
+    const limits = createAuthRateLimits({ ...deviceLimits, strictLimit: 2 })
+    const { app, passwordFailureCalls } = buildApp(null, {
+      demo: { adminHost: HERE },
+      rateLimits: {
+        ...limits,
+        deviceSignIn: (loginKey) => (deviceChecks++, limits.deviceSignIn(loginKey)),
+      },
+    })
+
+    const answers = []
+    for (let attempt = 0; attempt < 3; attempt++) {
+      answers.push(
+        await app.request(`${API_URL}/auth/password/check`, {
+          method: "POST",
+          headers: { ...oneAddress, cookie: cookie.split(`;`)[0] },
+          body: JSON.stringify(demoLogin),
+        }),
+      )
+    }
+
+    expect(answers.map((answer) => answer.status)).toEqual([200, 200, 429])
+    expect(answers.some((answer) => answer.headers.getSetCookie().length > 0)).toBe(false)
+    expect(deviceChecks).toBe(0)
+    expect(passwordFailureCalls).toEqual([])
+  })
+})
+
+/** Strict limits for the device cookie's budgets: three sign-ins per address and window. */
+const deviceLimits = {
+  windowMs: 60_000,
+  strictLimit: 3,
+  limit: 1_000,
+  otpWindowMs: 900_000,
+  otpLimit: 1_000,
+  store: memoryStore,
+  onStoreError: () => {},
+}
+
+describe("password/check budgets around the device cookie (#1071)", () => {
   const signInRoute = anonymousRoutes.find((route) => route.path === "/auth/password/check")!
-  const strictLimits = {
-    windowMs: 60_000,
-    strictLimit: 3,
-    limit: 1_000,
-    otpWindowMs: 900_000,
-    otpLimit: 1_000,
-    store: memoryStore,
-    onStoreError: () => {},
-  }
   const oneAddress = { ...sameOriginWithoutCookieHeaders, "x-real-ip": "192.0.2.1" }
 
   /** The device cookie a right password earns, as the browser sends it back. */
@@ -698,15 +954,15 @@ describe("password/check budgets around the device cookie (#77)", () => {
     const response = await send(app, signInRoute, oneAddress)
     expect(response.status).toBe(200)
     const cookie = response.headers.getSetCookie().find((line) =>
-      line.startsWith("sign_in_device=")
+      line.startsWith(`sign_in_device=`)
     )
-    if (!cookie) throw new Error("the sign-in set no device cookie")
-    return cookie.split(";")[0]
+    if (!cookie) throw new Error(`the sign-in set no device cookie`)
+    return cookie.split(`;`)[0]
   }
 
   it("spends the address's strict budget on bodies it cannot read or validate", async () => {
     const { app, calls } = buildApp(null, {
-      rateLimits: createAuthRateLimits(strictLimits),
+      rateLimits: createAuthRateLimits(deviceLimits),
       succeed: false,
     })
     const unreadable = await app.request(`${API_URL}/auth/password/check`, {
@@ -733,7 +989,7 @@ describe("password/check budgets around the device cookie (#77)", () => {
     const response = await send(app, signInRoute, oneAddress)
 
     expect(response.status).toBe(202)
-    expect(response.headers.getSetCookie().some((line) => line.startsWith("sign_in_device=")))
+    expect(response.headers.getSetCookie().some((line) => line.startsWith(`sign_in_device=`)))
       .toBe(true)
   })
 
@@ -743,14 +999,21 @@ describe("password/check budgets around the device cookie (#77)", () => {
     const response = await send(app, signInRoute, oneAddress)
 
     expect(response.status).toBe(401)
-    expect(response.headers.getSetCookie().some((line) => line.startsWith("sign_in_device=")))
+    expect(response.headers.getSetCookie().some((line) => line.startsWith(`sign_in_device=`)))
       .toBe(false)
+  })
+
+  it(`gives the same refusal with a remembered device`, async () => {
+    const { app } = buildApp(null, { succeed: false })
+    const response = await send(app, signInRoute, { ...oneAddress, cookie: await deviceCookie() })
+    expect(response.status).toBe(401)
+    expect((await apiError(response)).reason).toBe(`INVALID_CREDENTIALS`)
   })
 
   it("refuses a sign-in with a device cookie without checking the password while the device budget's store is down", async () => {
     const cookie = await deviceCookie()
     const { app, calls, passwordFailureCalls } = buildApp(null, {
-      rateLimits: createAuthRateLimits({ ...strictLimits, store: brokenStore }),
+      rateLimits: createAuthRateLimits({ ...deviceLimits, store: brokenStore }),
     })
 
     const response = await send(app, signInRoute, { ...oneAddress, cookie })

@@ -16,8 +16,8 @@ import {
   Provider,
 } from "@domain/engine"
 export { accountOf } from "@domain/engine"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
-import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
+import { writableProjects } from "./writable-projects.ts"
 import { PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
 import { type GroupScope, inScope } from "./groups.ts"
 
@@ -62,38 +62,57 @@ export async function readAccountProviders(sql: postgres.Sql): Promise<Map<strin
 }
 
 /** The coding agent `account` signs in to: its offered row's, else Claude Code. */
-export async function readAccountProvider(sql: postgres.Sql, account: string): Promise<Provider> {
+export async function readAccountProvider(
+  sql: postgres.Sql | postgres.TransactionSql,
+  account: string,
+): Promise<Provider> {
   const [row] = await sql<{ provider: number }[]>`
     SELECT provider FROM engine_accounts WHERE account = ${account}`
   return (row?.provider ?? Provider.Claude) as Provider
 }
 
+/** An account signed in on the host, with what only the host can tell about it. */
+export interface HostAccount extends OfferedAccount {
+  /** Within this provider, aliases use the primary account's quota. Others use their own. */
+  quotaPrimary?: string
+}
+
 /**
- * Replaces the accounts on offer with `accounts` when the set or a provider differs, in one
- * transaction with a change notice so open pages show it; the same set writes nothing. Run by the
+ * Replaces the accounts on offer with `accounts` when the set, a provider or a quota mapping
+ * differs, in one transaction with a change notice so open pages show it; the same set writes
+ * nothing. Run by the
  * dispatcher on the host, the only process that can see the sign-in files. Each name must be an
  * `AccountName` and appear once (`accountsRecorder` drops a name under two providers).
  */
 export async function saveOfferedAccounts(
   sql: postgres.Sql,
-  accounts: readonly OfferedAccount[],
+  accounts: readonly HostAccount[],
   now: Date,
 ): Promise<boolean> {
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
     await db`SELECT pg_advisory_xact_lock(${ACCOUNT_LOCK})`
-    const key = (name: string, provider: Provider) => `${name}:${provider}`
-    const before = [...await readAccountProviders(db)].map(([name, p]) => key(name, p)).sort()
-    const after = [...new Map(accounts.map((a) => [a.account, a.provider]))]
-      .map(([name, provider]) => ({ account: name, provider }))
+    const key = (a: { account: string; provider: number; quota_primary: string | null }) =>
+      `${a.account}:${a.provider}:${a.quota_primary ?? ``}`
+    const before = (await db<{ account: string; provider: number; primary: string | null }[]>`
+      SELECT account, provider, quota_primary AS "primary" FROM engine_accounts`)
+      .map(({ primary, ...row }) => key({ ...row, quota_primary: primary })).sort()
+    const after = [...new Map(accounts.map((a) => [a.account, a]))]
+      .map(([account, a]) => ({
+        account,
+        provider: a.provider,
+        quota_primary: a.quotaPrimary ?? null,
+      }))
       .sort((a, b) => a.account < b.account ? -1 : 1)
-    if (before.join(`\n`) === after.map((a) => key(a.account, a.provider)).join(`\n`)) return false
+    // Both sides sorted by key: `agy-one:` sorts before `agy:`, unlike the names.
+    if (before.join(`\n`) === after.map(key).sort().join(`\n`)) return false
     const names = after.map((a) => a.account)
     await db`DELETE FROM engine_accounts WHERE NOT (account = ANY(${names}::text[]))`
     if (after.length > 0) {
       await db`
         INSERT INTO engine_accounts ${db(after.map((a) => ({ ...a, seen_at: now })))}
-        ON CONFLICT (account) DO UPDATE SET provider = EXCLUDED.provider`
+        ON CONFLICT (account) DO UPDATE SET provider = EXCLUDED.provider,
+          quota_primary = EXCLUDED.quota_primary`
     }
     await announceEngineChange(db, 1)
     return true
@@ -124,7 +143,7 @@ export async function setProjectAccount(
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
     await db`SELECT pg_advisory_xact_lock(${ACCOUNT_LOCK}, hashtext(${project}))`
-    if (!(await readProjectNames(db)).includes(project)) return { outcome: `not_found` }
+    if (!(await writableProjects(db)).has(project)) return { outcome: `not_found` }
     const [found] = await db<{ account: string; group: string; live: boolean }[]>`
       SELECT p.account, p.group_id AS "group", g.deleted_at IS NULL AS live
         FROM project_accounts p LEFT JOIN groups g ON g.id = p.group_id

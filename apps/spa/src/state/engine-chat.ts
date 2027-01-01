@@ -7,14 +7,29 @@
  *
  * @module
  */
-import { signal } from "@preact/signals"
-import type { ChatContextName, EngineChat, EngineChatList } from "@domain/engine"
+import { computed, type Signal, signal } from "@preact/signals"
+import {
+  CHAT_IMAGE_MAX_BYTES,
+  CHAT_IMAGE_TYPES,
+  type ChatContextName,
+  type ChatDictation,
+  type EngineChat,
+  type EngineChatList,
+} from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import { ReadRefused } from "@spy4x/realtime/read-cache"
 import { callCommand, type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
-import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
+import {
+  copyTime,
+  type EngineReadFailure,
+  failedRead,
+  readFailure,
+  refusedRead,
+} from "./engine-read.ts"
 import { READ_KEYS } from "./read-keys.ts"
+import type { ChatImageDraft } from "@ui/chat-screen.tsx"
+import type { Message } from "@ui/shell/message.ts"
 
 /** The API path of one chat. */
 export const engineChatPath = (id: string): string => `/api/engine/chats/${encodeURIComponent(id)}`
@@ -22,6 +37,37 @@ export const engineChatPath = (id: string): string => `/api/engine/chats/${encod
 /** The API path of the chats list: those about run `run`, or every chat for `null`. */
 export const engineChatsPath = (run: string | null): string =>
   run === null ? `/api/engine/chats` : `/api/engine/chats?run=${encodeURIComponent(run)}`
+
+const CHAT_IMAGES_PATH = `/api/engine/chat-images`
+
+/** The API path of one uploaded chat image: its bytes, and its removal. */
+export const chatImagePath = (id: string): string => `${CHAT_IMAGES_PATH}/${encodeURIComponent(id)}`
+
+/** How long an upload may take: the server converts the picture, which can take a minute. */
+const UPLOAD_TIMEOUT_MS = 120_000
+
+/** Send the clip once. A network failure must never replay a metered request. */
+export async function transcribeChat(
+  clip: Blob,
+  signal: AbortSignal,
+): Promise<ChatDictation | `off` | `budget` | `failed`> {
+  try {
+    const result = await apiFetch<ChatDictation>(`/api/engine/chat-dictation`, {
+      method: `POST`,
+      body: clip,
+      headers: { "content-type": clip.type },
+      timeoutMs: UPLOAD_TIMEOUT_MS,
+      signal,
+    })
+    if (!result.ok) {
+      if (result.error.reason === `CHAT_DICTATION_OFF`) return `off`
+      return result.error.reason === `CHAT_DICTATION_BUDGET` ? `budget` : `failed`
+    }
+    return result.data.text.trim() ? result.data : `failed`
+  } catch {
+    return `failed`
+  }
+}
 
 /** One chat's read: the chat, no such chat, or why it could not be read. */
 export type EngineChatRead =
@@ -41,7 +87,15 @@ export interface ChatAsk {
   runId?: string
   context?: ChatContextName
   text: string
+  /** The uploaded image the question carries. */
+  imageId?: string
 }
+
+/** An upload's end: the stored image, or the API's sentence (`null` when it never answered). */
+export type ChatImageUpload = { ok: true; id: string } | { ok: false; message: string | null }
+
+/** Why an upload did not store its image. */
+type ChatImageRefusal = Extract<ChatImageUpload, { ok: false }>
 
 /** What the store calls. Injected so tests need no network. */
 export interface EngineChatDependencies {
@@ -51,6 +105,9 @@ export interface EngineChatDependencies {
   send(ask: ChatAsk): Promise<{ chatId: string; turnId: string }>
   /** The command `engine.chat.retry`; a refusal rejects with `RealtimeRequestError`. */
   retry(turnId: string): Promise<{ chatId: string; turnId: string }>
+  /** Uploads one image. Rejects when no answer came, `signal` aborted included. */
+  uploadImage(file: File, signal: AbortSignal): Promise<ChatImageUpload>
+  deleteImage(id: string): Promise<void>
 }
 
 /** The reads over HTTP and the command over the calls port. A chat's 404 is no such chat. */
@@ -68,6 +125,21 @@ export const engineChatHttp: EngineChatDependencies = {
   },
   send: (ask) => callCommand(`engine.chat.send`, ask),
   retry: (turnId) => callCommand(`engine.chat.retry`, { turnId }),
+  uploadImage: async (file, signal) => {
+    const result = await apiFetch<{ id: string }>(CHAT_IMAGES_PATH, {
+      method: `POST`,
+      body: file,
+      headers: { "content-type": file.type },
+      signal,
+      timeoutMs: UPLOAD_TIMEOUT_MS,
+    })
+    return result.ok
+      ? { ok: true, id: result.data.id }
+      : { ok: false, message: result.error.message }
+  },
+  deleteImage: async (id) => {
+    await apiFetch(chatImagePath(id), { method: `DELETE` })
+  },
 }
 
 /**
@@ -95,6 +167,7 @@ const askedRun = (target: { run: string | null; context: ChatContextName }) =>
 /**
  * Chat's state: the open chat (`null` until its first read), the chats list of a new chat's page,
  * why the last read failed, the chat's id when there is no such chat, and the question on its way.
+ * Why a question or a retry failed is kept for the page it was asked on and shown on that page only.
  * It reads only while a chat page is open (`open` returns the close), so the mirror's hints cost
  * nothing elsewhere. An answer for another page, older than a later read, or arriving after the
  * page closed or the person signed out, is dropped. A failed read keeps what is shown, unless the
@@ -107,14 +180,36 @@ export function createEngineChatStore(
 ) {
   const chat = signal<EngineChat | null>(null)
   const list = signal<EngineChatList | null>(null)
+  const chatReadAt = signal<string | null>(null)
+  const listReadAt = signal<string | null>(null)
   const error = signal<string | null>(null)
   const missing = signal<string | null>(null)
   const sending = signal(false)
-  const sendError = signal<ChatSendError | null>(null)
   const retrying = signal(false)
-  const retryError = signal<ChatSendError | null>(null)
+  /** The key of `target`, for the errors below to follow the page open. */
+  const current = signal<string | null>(null)
+  const sendErrors = signal<ReadonlyMap<string, ChatSendError>>(new Map())
+  const retryErrors = signal<ReadonlyMap<string, ChatSendError>>(new Map())
+  const sendError = computed(() => sendErrors.value.get(current.value ?? ``) ?? null)
+  const retryError = computed(() => retryErrors.value.get(current.value ?? ``) ?? null)
+  /** An error of `target`'s page arrived while that page was closed, so nobody saw it yet. */
+  let unseen = false
   /** The turn this page just asked, so the screen can move focus to its answer once. */
   const asked = signal<string | null>(null)
+  /** The draft's image, which stays while the person moves between chat pages, like its text. */
+  const image = signal<ChatImageDraft | null>(null)
+  const imageError = signal<Message | null>(null)
+  /** The question typed so far: one draft, kept while the person moves between chat pages. */
+  const draft = signal(``)
+  /**
+   * The upload in flight; `done` answers why it failed, `aborted` when it was cancelled or
+   * replaced, or `null` once the image is stored.
+   */
+  let upload:
+    | { abort: AbortController; done: Promise<ChatImageRefusal | `aborted` | null> }
+    | null = null
+  /** Counts sign-outs: what was started before the last one changes nothing. */
+  let session = 0
   let target: ChatTarget | null = null
   let opened = 0
   const isOpen = () => opened > 0
@@ -139,10 +234,12 @@ export function createEngineChatStore(
           (copy) => {
             if (!current() || (copy && chat.value !== null)) return false
             chat.value = copy?.value ?? null
+            chatReadAt.value = copy ? copyTime(copy) : null
           },
         )
         if (!current()) return
         chat.value = answer.value
+        chatReadAt.value = copyTime(answer)
       } else {
         const run = askedRun(open)
         const answer = await device.through(
@@ -154,10 +251,12 @@ export function createEngineChatStore(
           (copy) => {
             if (!current() || (copy && list.value !== null)) return false
             list.value = copy?.value ?? null
+            listReadAt.value = copy ? copyTime(copy) : null
           },
         )
         if (!current()) return
         list.value = answer.value
+        listReadAt.value = copyTime(answer)
       }
       error.value = null
       missing.value = null
@@ -165,6 +264,7 @@ export function createEngineChatStore(
       if (!current()) return
       if (cause instanceof ReadRefused && (cause.failure as { missing?: boolean }).missing) {
         chat.value = null
+        chatReadAt.value = null
         error.value = null
         missing.value = `chat` in open ? open.chat : null
         return
@@ -173,25 +273,52 @@ export function createEngineChatStore(
       if (failed.refused) {
         chat.value = null
         list.value = null
+        chatReadAt.value = null
+        listReadAt.value = null
       }
       error.value = failed.error
     }
   }
 
+  /** Keeps `error` for page `key`, or forgets that page's with `null`. */
+  function keep(
+    errors: Signal<ReadonlyMap<string, ChatSendError>>,
+    key: string,
+    error: ChatSendError | null,
+  ): void {
+    const next = new Map(errors.peek())
+    if (error) next.set(key, error)
+    else next.delete(key)
+    errors.value = next
+    if (error && !isOpen() && key === current.peek()) unseen = true
+  }
+
+  /** The key of the chat page open now, `null` while none is. */
+  const openKey = (): string | null => isOpen() ? current.peek() : null
+
   /** A chat page opened: read now, and on every refresh until the returned close runs. */
   function open(next: ChatTarget): () => void {
-    if (target === null || targetKey(target) !== targetKey(next)) {
+    const key = targetKey(next)
+    if (current.peek() !== key) {
+      // An error seen on the page being left is gone with it.
+      const left = current.peek()
+      if (left !== null && !unseen) {
+        keep(sendErrors, left, null)
+        keep(retryErrors, left, null)
+      }
       // Another page: drop what the last one showed, so it never stands in for this one.
       reads++
       chat.value = null
       list.value = null
+      chatReadAt.value = null
+      listReadAt.value = null
       error.value = null
       missing.value = null
-      sendError.value = null
-      retryError.value = null
       // `asked` stays: a new chat's question opens that chat's page, which focuses its answer.
       target = next
+      current.value = key
     }
+    unseen = false
     opened++
     void refresh()
     let closed = false
@@ -215,78 +342,193 @@ export function createEngineChatStore(
     else error.value = result.error
   }
 
+  /** Deletes a stored image nobody will send; the server sweeps one this fails to delete. */
+  function discard(id: string): void {
+    void dependencies.deleteImage(id).catch(() => {})
+  }
+
+  /** The stored image alone, once nothing is on its way. */
+  const stored = (id: string | null): ChatImageDraft | null =>
+    id === null ? null : { id, uploading: false }
+
+  /**
+   * Uploads `file` as the draft's image, in place of an upload in flight. A wrong type or size is
+   * refused here, and nothing is sent. The earlier stored image stays until the new one is stored,
+   * and after a refusal.
+   */
+  function attach(file: File): void {
+    imageError.value = null
+    if (!CHAT_IMAGE_TYPES.includes(file.type)) {
+      imageError.value = `Reason.CHAT_IMAGE_TYPE`
+      return
+    }
+    if (file.size > CHAT_IMAGE_MAX_BYTES) {
+      imageError.value = `Reason.CHAT_IMAGE_TOO_LARGE`
+      return
+    }
+    upload?.abort.abort()
+    const abort = new AbortController()
+    const started = session
+    const previous = image.peek()?.id ?? null
+    image.value = { id: previous, uploading: true }
+    const done = (async () => {
+      let result: ChatImageUpload
+      try {
+        result = await dependencies.uploadImage(file, abort.signal)
+      } catch {
+        result = { ok: false, message: null }
+      }
+      if (abort.signal.aborted) {
+        // A late answer never wins. After a sign-out nothing is sent, a DELETE included.
+        if (result.ok && started === session) discard(result.id)
+        return `aborted`
+      }
+      upload = null
+      if (result.ok) {
+        image.value = stored(result.id)
+        if (previous !== null) discard(previous)
+        return null
+      }
+      image.value = stored(previous)
+      imageError.value = result.message ?? `Chat.imageUploadFailed`
+      return result
+    })()
+    upload = { abort, done }
+  }
+
+  /**
+   * Cancels the upload in flight, which keeps an earlier image, or else drops the stored one. With
+   * a question on its way and no upload in flight it does nothing: that question carries the image.
+   */
+  function removeImage(): void {
+    if (!upload && sending.peek()) return
+    imageError.value = null
+    const id = image.peek()?.id ?? null
+    if (upload) {
+      upload.abort.abort()
+      upload = null
+      image.value = stored(id)
+      return
+    }
+    image.value = null
+    if (id !== null) discard(id)
+  }
+
   /**
    * Asks `text`: a follow-up in the open chat, or a new chat in the new chat page's context.
    * Refuses a second question while one is on its way. A recorded question reads the open chat
-   * again; a refusal keeps the API's words in `sendError`, and no answer at all keeps `null` words.
+   * again; a refusal keeps the API's words in the asking page's `sendError`, and no answer at all
+   * keeps `null` words.
+   * An upload in flight is waited for, and its failure or cancel asks nothing; the question
+   * carries the stored image, whose own failures show in `imageError`. An image the server says is
+   * gone is dropped, and the page still open is read again.
    */
   async function send(text: string): Promise<ChatSent> {
     const open = target
     if (sending.peek() || open === null) return null
     sending.value = true
-    sendError.value = null
+    const key = targetKey(open)
+    keep(sendErrors, key, null)
+    const started = session
     try {
+      const failed = upload && await upload.done
+      if (started !== session || failed === `aborted`) return null
+      if (failed) {
+        if (failed.message === null) imageError.value = `Chat.imageNotSent`
+        return null
+      }
+      const imageId = image.peek()?.id
       const run = `chat` in open ? null : askedRun(open)
       const ask: ChatAsk = `chat` in open
         ? { chatId: open.chat, text }
         : run === null
         ? { context: open.context, text }
         : { context: open.context, runId: run, text }
+      if (imageId) ask.imageId = imageId
       const sent = await dependencies.send(ask)
+      if (started !== session) return null
+      image.value = null
+      imageError.value = null
       asked.value = sent.turnId
       if (`chat` in open) void refresh()
       return sent
     } catch (cause) {
-      sendError.value = {
-        message: cause instanceof RealtimeRequestError && cause.message ? cause.message : null,
+      if (started !== session) return null
+      const code = cause instanceof RealtimeRequestError
+        ? (cause.details as { code?: unknown } | undefined)?.code
+        : undefined
+      if (code === `CHAT_IMAGE_NOT_FOUND`) {
+        image.value = null
+        imageError.value = `Chat.imageGone`
+        void refresh()
+        return null
       }
+      keep(sendErrors, key, {
+        message: cause instanceof RealtimeRequestError && cause.message ? cause.message : null,
+      })
       return null
     } finally {
-      sending.value = false
+      if (started === session) sending.value = false
     }
   }
 
   /**
    * Asks turn `turnId` again after its run ended without an answer. Refuses a second retry while
    * one is on its way. A recorded retry reads the open chat again and marks the turn as asked, so
-   * focus moves to its new answer; a refusal keeps the API's words in `retryError`, and no answer
-   * at all keeps `null` words.
+   * focus moves to its new answer; a refusal keeps the API's words in that chat's `retryError`, and
+   * no answer at all keeps `null` words.
    */
   async function retry(turnId: string): Promise<void> {
     const open = target
     if (retrying.peek() || open === null || !(`chat` in open)) return
     retrying.value = true
-    retryError.value = null
+    const key = targetKey(open)
+    keep(retryErrors, key, null)
+    const started = session
     try {
       await dependencies.retry(turnId)
+      if (started !== session) return
       asked.value = turnId
       void refresh()
     } catch (cause) {
-      retryError.value = {
+      if (started !== session) return
+      keep(retryErrors, key, {
         message: cause instanceof RealtimeRequestError && cause.message ? cause.message : null,
-      }
+      })
     } finally {
-      retrying.value = false
+      if (started === session) retrying.value = false
     }
   }
 
   function reset(): void {
+    session++
+    upload?.abort.abort()
+    upload = null
+    image.value = null
+    imageError.value = null
+    draft.value = ``
     reads++
     target = null
     chat.value = null
     list.value = null
+    chatReadAt.value = null
+    listReadAt.value = null
     error.value = null
     missing.value = null
     sending.value = false
-    sendError.value = null
+    current.value = null
+    sendErrors.value = new Map()
+    retryErrors.value = new Map()
+    unseen = false
     retrying.value = false
-    retryError.value = null
     asked.value = null
   }
 
   return {
     chat,
     list,
+    chatReadAt,
+    listReadAt,
     error,
     missing,
     sending,
@@ -294,7 +536,13 @@ export function createEngineChatStore(
     retrying,
     retryError,
     asked,
+    image,
+    imageError,
+    draft,
+    attach,
+    removeImage,
     isOpen,
+    openKey,
     refresh,
     readHistory,
     open,

@@ -24,8 +24,8 @@ import {
   type CheckoutFiles,
   recordCheckouts,
   scanCheckouts,
-} from "../../libs/server/engine-mirror/checkouts.ts"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+} from "../../libs/server/engine-projects/checkouts.ts"
+import { createHostSql } from "../../libs/server/db/host-sql.ts"
 
 /** The old engine's SQLite file. Required: there is no default, so no run guesses a file. */
 export function engineSqlitePath(env: EnvReader = processEnv): string {

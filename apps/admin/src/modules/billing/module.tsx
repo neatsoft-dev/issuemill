@@ -7,13 +7,17 @@ import {
   adminBillingFilterQuery,
   parseAdminBillingFilter,
 } from "@domain/billing"
-import { ADMIN_BILLING_PATHS, AdminBillingListScreen } from "@ui/admin-billing-list.tsx"
-import { AdminBillingCustomerScreen } from "@ui/admin-billing-detail.tsx"
-import { AdminNeverPaidScreen } from "@ui/admin-never-paid.tsx"
+import { ADMIN_BILLING_PATHS, AdminBillingListScreen } from "@ui/admin/billing-list.tsx"
+import { AdminBillingCustomerScreen } from "@ui/admin/billing-detail.tsx"
+import { AdminNeverPaidScreen } from "@ui/admin/never-paid.tsx"
 import { operatorOf } from "../../state.ts"
-import { useAdminText } from "@ui/i18n.ts"
+import { REPOSITORY_URL } from "@ui/shell/brand.ts"
+import { useAdminText } from "@ui/shell/i18n.ts"
 import type { AdminContext, AdminModule } from "../types.ts"
 import { type BillingState, createBillingState } from "./state.ts"
+
+/** The product's billing setup guide, linked when billing is off. */
+const ADMIN_BILLING_SETUP_URL = `${REPOSITORY_URL}/blob/main/docs/billing.md`
 
 /** One billing state per signed-in session: a new session starts with nothing loaded. */
 const states = new WeakMap<AdminContext, BillingState>()
@@ -42,12 +46,15 @@ function BillingView({ context }: { context: AdminContext }): JSX.Element {
   }, [filter])
   const list = state.list.value
   const figures = state.figures.value
-  const go = (next: AdminBillingFilter) => {
+  const go = (next: AdminBillingFilter, replace?: boolean) => {
     const query = adminBillingFilterQuery(next)
-    context.navigate(query ? `${ADMIN_BILLING_PATHS.list}?${query}` : ADMIN_BILLING_PATHS.list)
+    context.navigate(query ? `${ADMIN_BILLING_PATHS.list}?${query}` : ADMIN_BILLING_PATHS.list, {
+      replace,
+    })
   }
   return (
     <AdminBillingListScreen
+      setupUrl={ADMIN_BILLING_SETUP_URL}
       filter={filter}
       figures={figures.figures}
       figuresError={figures.error}
@@ -101,11 +108,13 @@ function CustomerView(
   const id = params.groupId ?? ``
   const groupId = UUID.test(id) ? id.toLowerCase() : null
   useEffect(() => {
-    state.closeDialog()
     if (groupId === null) return
     state.loadCustomer(groupId)
     state.loadPayment(groupId)
-    return () => state.stopWaiting()
+    return () => {
+      state.leaveDialog()
+      state.stopWaiting()
+    }
   }, [groupId])
   const customer = state.customer.value
   const dialog = state.dialog.value
@@ -130,6 +139,7 @@ function CustomerView(
       pending={dialog.pending}
       onAction={(action) => state.act(action)}
       waiting={current ? customer.waiting : null}
+      demoAdmin={context.demoAdmin?.value}
       navigate={context.navigate}
     />
   )

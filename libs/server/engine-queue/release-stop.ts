@@ -1,12 +1,13 @@
 /**
- * How a recorded release stops (docs/engine-queue.md, "A stopped release"), ported from the old
+ * How a recorded release stops (docs/queue-releases.md, "A stopped release"), ported from the old
  * engine's `fail` and `resolution` (`src/release.ts`) with bounded retries the old engine did not
  * have. Each step of a release (`release-bump.ts`, `release-tag.ts`, `release-publish.ts`) ends a
- * pass in one of three ways besides moving on: it waits, it stops in a way a retry can fix, or it
- * stops for good. A wait fails once it has lasted past its stage's limit, measured from `since`; a
- * retryable stop fails on its {@link MAX_ATTEMPTS}th time; a final stop fails at once. A `failed`
- * row holds its repository (`queuedToOpen`) until {@link resolveFailed} sees it abandoned or
- * finished by hand, and the tick hands its item to a lead (`landReleases` in `landed.ts`).
+ * pass in one of three ways besides moving on (a batch's wait, `release-batch.ts`, has no limit):
+ * it waits, it stops in a way a retry can fix, or it stops for good. A wait fails once it has
+ * lasted past its stage's limit, measured from `since`; a retryable stop fails on its
+ * {@link MAX_ATTEMPTS}th time; a final stop fails at once. A `failed` row holds its repository (`queuedToOpen`) until {@link resolveFailed} sees it abandoned, finished
+ * by hand or overtaken, and the tick hands its item to a lead (`landReleases` in `landed.ts`).
+ * Before its tag is pushed, a release of a stopped project is held instead ({@link releaseHold}).
  *
  * Every save is guarded by the row still being in the stage it was read in, and every error keeps
  * the convention `the <stage> step stopped: <why>`, at most {@link TAIL_CHARS} characters.
@@ -14,8 +15,11 @@
  * @module
  */
 import type postgres from "postgres"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
+import { readDeletedGroupStops } from "@server/engine-settings/groups.ts"
 import type { GitHub } from "./github.ts"
+import { projectStopped } from "./holds.ts"
+import { compareVersions } from "./pin-bump.ts"
 import type { Recipe } from "./recipe.ts"
 import { projectOf } from "./refs.ts"
 import { StepStop, TAIL_CHARS } from "./scratch-tree.ts"
@@ -31,7 +35,7 @@ export const WATCH_MS = 3 * 60 * 60 * 1000
 /**
  * How long a release may wait on a tag pipeline Woodpecker lists as created, pending or running,
  * or on a check of its bump PR that has not ended: a long CI queue can hold one pending for hours
- * before it starts (spy4x/issuemill#1361, #1977).
+ * before it starts (spy4x/issuemill#1361, #1977). A followed bump PR's every wait may last as long.
  */
 export const QUEUE_MS = 24 * 60 * 60 * 1000
 /** How long a release may wait for JSR to show its version: the old `MAX_PUBLISH_MS`. */
@@ -111,6 +115,47 @@ export function sqlStopSaves(sql: postgres.Sql, now: () => Date): StopSaves {
         await sql`UPDATE queue_releases SET since = ${now()}, updated_at = ${now()}
           WHERE id = ${id} AND stage = ${stage} AND since IS NULL`,
       ),
+  }
+}
+
+/** A stage before the release's tag is pushed, where a project stop holds it. */
+export type HeldStage = `queued` | `bump-pr` | `checks`
+
+/** Why the release `r` in `stage` is held, or `null` when it may go on. Never throws. */
+export type ReleaseHold = (
+  r: StoppableRelease & { issue: string },
+  stage: HeldStage,
+) => Promise<string | null>
+
+/**
+ * Holds a release while the project of its repository or issue is stopped manually or belongs to
+ * a deleted group, or if either read fails. A held release's wait clock is cleared, so its
+ * limit starts anew after the stop is cleared, and `attempts` goes back to what the step read, so
+ * checks a stop interrupted count none. A row that already is so is not written.
+ */
+export function releaseHold(sql: postgres.Sql, now: () => Date): ReleaseHold {
+  const changed = announcing(sql)
+  return async (r, stage) => {
+    try {
+      const projects = [r.repo.split(`/`)[1], projectOf(r.issue)]
+      const [stop] = await sql<{ reason: string }[]>`
+        SELECT reason FROM project_stops WHERE project IN ${sql(projects)} ORDER BY project LIMIT 1`
+      let why: string | undefined = stop?.reason
+      if (why === undefined) {
+        const deleted = await readDeletedGroupStops(sql)
+        why = deleted.get(projects[0]) ?? deleted.get(projects[1])
+        if (why === undefined) return null
+      }
+      await changed(
+        await sql`UPDATE queue_releases SET since = NULL, attempts = ${r.attempts},
+            updated_at = ${now()}
+          WHERE id = ${r.id} AND stage = ${stage}
+            AND (since IS NOT NULL OR attempts <> ${r.attempts})`,
+      )
+      return projectStopped(why)
+    } catch (error) {
+      return `its project's stop could not be read: ${reason(error).slice(0, TAIL_CHARS)}`
+    }
   }
 }
 
@@ -198,36 +243,57 @@ export interface FailedRelease {
   recipe: Recipe
   version: string | null
   pr: string | null
+  head: string | null
 }
 
 /** What {@link resolveFailed} needs from the host. */
 export interface ResolvePorts {
   github: Pick<GitHub, `prState`>
   jsrPublished: ConditionReads[`jsrPublished`]
+  /** JSR's latest stable version of the package `name`, or `null` when it cannot be read. */
+  jsrLatest(name: string): Promise<string | null>
+  /** Deletes the release branch of `version`, only while it is at `head` (`release-bump.ts`). */
+  deleteBranch(repo: string, version: string, head: string): Promise<unknown>
   /** `failed` → `resolved`; answers whether the row was still `failed`. */
   resolved(id: string): Promise<boolean>
 }
 
 /**
- * Why the `failed` release `r` no longer holds its repository, or `null` while it does: it failed
- * before its bump PR existed, its bump PR was closed unmerged (abandoned), or JSR shows every
- * package of its recipe at its version (finished by hand). Throws when its PR cannot be read.
+ * Why the `failed` release `r` no longer holds its repository, or `null` while it does. It was
+ * abandoned: it failed before its bump PR existed, or that PR was closed unmerged; its branch is
+ * then deleted first, while still at the saved head. Or JSR shows every package of its recipe at
+ * its version (finished by hand), or every one at a newer version (overtaken). Throws when its PR
+ * cannot be read or its branch cannot be deleted.
  */
 async function resolution(ports: ResolvePorts, r: FailedRelease): Promise<string | null> {
-  if (!r.pr) return `it failed before its bump PR existed`
-  if (await ports.github.prState(r.pr) === `closed`) return `${r.pr} was closed unmerged`
-  if (!r.version || r.recipe.jsr.length === 0) return null
-  for (const name of r.recipe.jsr) {
-    if (!await ports.jsrPublished(`jsr:${name}@${r.version}`)) return null
+  const abandoned = !r.pr
+    ? `it failed before its bump PR existed`
+    : await ports.github.prState(r.pr) === `closed`
+    ? `${r.pr} was closed unmerged`
+    : null
+  if (abandoned) {
+    if (r.version && r.head) await ports.deleteBranch(r.repo, r.version, r.head)
+    return abandoned
   }
-  return `${r.version} is on JSR`
+  if (!r.version || r.recipe.jsr.length === 0) return null
+  let published = true
+  for (const name of r.recipe.jsr) {
+    published = await ports.jsrPublished(`jsr:${name}@${r.version}`)
+    if (!published) break
+  }
+  if (published) return `${r.version} is on JSR`
+  for (const name of r.recipe.jsr) {
+    const latest = await ports.jsrLatest(name)
+    if (!latest || compareVersions(latest, r.version) <= 0) return null
+  }
+  return `a newer version than ${r.version} is on JSR`
 }
 
 /**
  * Moves the `failed` release `r` to `resolved` once it no longer holds its repository
  * ({@link resolution}) and answers what happened, in lines. Never throws: an unreadable PR is a
- * line and keeps the row. JSR's read cannot tell an unreadable answer from a version it does not
- * show (`wakes.ts`), so both keep the row with no line.
+ * line and keeps the row, as does a branch delete that fails. JSR's reads cannot tell an unreadable
+ * answer from a version it does not show (`wakes.ts`), so both keep the row with no line.
  */
 export async function resolveFailed(ports: ResolvePorts, r: FailedRelease): Promise<string[]> {
   let why
@@ -241,13 +307,74 @@ export async function resolveFailed(ports: ResolvePorts, r: FailedRelease): Prom
   return [`the failed release of ${r.repo} no longer holds it: ${why}`]
 }
 
-/** Resolves every failed release that no longer holds its repository; answers lines. */
+/** How long a queued release waits behind a failed one before it is reported as held. */
+export const HELD_MS = 4 * 60 * 60 * 1000
+
+/** A `queued` release behind a `failed` one of its repository, with both rows' times. */
+interface HeldRow {
+  id: string
+  repo: string
+  version: string | null
+  pr: string | null
+  failedAt: Date
+  issue: string
+  queuedAt: Date
+}
+
+/**
+ * A line for each `failed` release not yet in `reported` whose repository has `queued` releases of
+ * `live` projects, the longest waiting for {@link HELD_MS} or more: it names them and the way out,
+ * and adds the failed row to `reported`. A wait starts at the later of the queued row's making and
+ * the failure.
+ */
+async function heldLines(
+  sql: postgres.Sql,
+  live: ReadonlySet<string>,
+  now: Date,
+  reported: Set<string>,
+): Promise<string[]> {
+  const rows = await sql<HeldRow[]>`
+    SELECT f.id, f.repo, f.version, f.pr, COALESCE(f.since, f.updated_at) AS "failedAt", q.issue,
+      q.created_at AS "queuedAt"
+    FROM queue_releases f JOIN queue_releases q ON q.repo = f.repo AND q.stage = 'queued'
+    WHERE f.stage = 'failed' ORDER BY f.created_at, f.id`
+  const held = new Map<string, { row: HeldRow; count: number; since: number }>()
+  for (const row of rows.filter((row) => live.has(projectOf(row.issue)))) {
+    const since = Math.max(row.queuedAt.getTime(), row.failedAt.getTime())
+    const seen = held.get(row.id)
+    held.set(row.id, {
+      row,
+      count: (seen?.count ?? 0) + 1,
+      since: Math.min(since, seen?.since ?? since),
+    })
+  }
+  const lines: string[] = []
+  for (const [id, { row, count, since }] of held) {
+    if (reported.has(id) || now.getTime() - since < HELD_MS) continue
+    reported.add(id)
+    const wayOut = row.pr
+      ? `finish it by hand so JSR shows that version or a newer one, or close ${row.pr} ` +
+        `unmerged if it is still open`
+      : `the line on why it stays failed says what stops it`
+    lines.push(
+      `releases of ${row.repo} are held: ${count} queued behind its failed release of ` +
+        `${row.version ?? `no version`}, waiting since ${new Date(since).toISOString()}; ${wayOut}`,
+    )
+  }
+  return lines
+}
+
+/**
+ * Resolves every failed release that no longer holds its repository and reports those that have
+ * held a queued one for long; answers lines.
+ */
 export type ReleaseResolves = () => Promise<string[]>
 
 /**
  * This host's resolution of failed releases: each pass reads every `failed` row of a live project,
  * oldest first, and resolves it through `ports` and a save on `sql` guarded by `stage = 'failed'`.
- * Never throws: a failed read is one line.
+ * Then it reports each row, of any project, still holding a live queued release for
+ * {@link HELD_MS}, once per process. Never throws: a failed read is one line.
  */
 export function releaseResolver(
   sql: postgres.Sql,
@@ -261,16 +388,19 @@ export function releaseResolver(
         updated_at = ${now()}
         WHERE id = ${id} AND stage = 'failed'`,
     )
+  /** The failed rows this process already reported as holding others. */
+  const reported = new Set<string>()
   return async () => {
     const lines: string[] = []
     try {
       const live = await liveProjects(sql)
       const rows = await sql<FailedRelease[]>`
-        SELECT id, repo, issue, recipe, version, pr FROM queue_releases
+        SELECT id, repo, issue, recipe, version, pr, head FROM queue_releases
          WHERE stage = 'failed' ORDER BY created_at, id`
       for (const row of rows.filter((row) => live.has(projectOf(row.issue)))) {
         lines.push(...await resolveFailed({ ...ports, resolved }, row))
       }
+      lines.push(...await heldLines(sql, live, now(), reported))
     } catch (error) {
       lines.push(`failed releases not read: ${reason(error)}`)
     }

@@ -5,12 +5,14 @@
  * - `set <name> <value> [--project <name or repo>] [--group <name>] [--account <name>]
  *   [--until <time>]` changes one setting through its setter in this folder, as the owner, with the
  *   value it has just read as `expected` (`live`, `review`, `checks`, `merge-without-ci`,
- *   `merge-on-green` and `command` take none);
+ *   `merge-on-green`, `merge-all`, `manual-only`, `restart-main` and `command` take none). `--until` ends a `pause` or an
+ *   `account-pause`;
  * - `group create <name>` makes a group the owner owns, and `group move-account <account> <group>`
  *   moves an account with every project on it into a group.
  *
  * A set checks its value with the API's body and refuses with the API's messages, and the setter
- * writes the same row, audit row and change notice as a set from the page. Prints nothing itself;
+ * writes the same row, audit row and change notice as a set from the page. A per-project set on
+ * another name of a live project is refused; to know, it may ask GitHub. Prints nothing itself;
  * the entry script prints the outcome as one JSON line. Settings only: no env value or token is
  * read here.
  *
@@ -33,8 +35,10 @@ import {
   LoadLimitsBody,
   matchesClaudeAccount,
   MICROS_PER_USD,
+  PAUSE_REASON_MAX,
   PAUSE_UNTIL_MAX_DAYS,
   PauseBody,
+  pauseSeen,
   type Priorities,
   PrioritiesBody,
   type ProjectChecks,
@@ -43,13 +47,19 @@ import {
   ProjectReviewBody,
   ProjectStopBody,
   Provider,
+  type WorkstationCpu,
 } from "@domain/engine"
 import { parseGroupName } from "@domain/groups"
 import { UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
-import { readProjectReview } from "@server/engine-review/settings.ts"
-import { ownUsage, readActivePause, readOwnProjects } from "@server/engine-queue/own-settings.ts"
+import { readProjectReview } from "@server/engine-review/+lib.ts"
+import {
+  type GitHub,
+  ownUsage,
+  readActivePause,
+  readOwnProjects,
+} from "@server/engine-queue/+lib.ts"
 import {
   readAccountProviders,
   readOfferedAccounts,
@@ -62,6 +72,12 @@ import {
   readAccountCommands,
   setAccountCommand,
 } from "./account-command.ts"
+import {
+  type AccountPause,
+  readAccountPauses,
+  setAccountPause,
+  type SetAccountPauseOutcome,
+} from "./account-pause.ts"
 import type { ProjectActor } from "./add-project.ts"
 import {
   createGroup,
@@ -86,6 +102,11 @@ import { setPause, type SetPauseOutcome } from "./pause.ts"
 import { readPriorities, setPriorities, type SetPrioritiesOutcome } from "./priorities.ts"
 import { setProjectReview, type SetProjectReviewOutcome } from "./review.ts"
 import { readProjectStop, setProjectStop, type SetProjectStopOutcome } from "./stop.ts"
+import {
+  readWorkstationCpu,
+  readWorkstationCpuStatus,
+  type WorkstationCpuStatus,
+} from "./workstation-cpu.ts"
 
 /** One project's settings as the read prints them. */
 export interface ProjectSettings {
@@ -137,19 +158,29 @@ export interface EngineSettings {
   providers: Record<string, Provider>
   /** The command the usage ping runs as each Claude Code account that has one (`set command`). */
   commands: { account: string; command: string }[]
+  /** The accounts the owner pauses now (`set account-pause`), by name. */
+  accountPauses: { account: string; reason: string; until: string | null }[]
   usage: UsageReading[]
   projects: ProjectSettings[]
   groups: GroupSettings[]
+  /** The saved CPU budgets and the dispatcher's last check of them; no command sets them yet. */
+  workstationCpu: {
+    settings: WorkstationCpu
+    configured: boolean
+    status: (WorkstationCpuStatus & { checkedAt: string }) | null
+  }
 }
 
 /** What the command reads and writes; {@link sqlSettingsStore} is the real one. */
 export interface SettingsStore {
   /** The owner's user id: the oldest live administrator; `null` when there is none. */
   owner(): Promise<number | null>
+  /** The name of the live project stored under GitHub repository `id`; `null` when none is. */
+  liveProjectOfRepo(id: number): Promise<string | null>
   read(now: Date): Promise<EngineSettings>
   setPause(
     value: string | null,
-    expected: string | null,
+    expected: AccountPause | null,
     actor: ProjectActor,
     until: Date | null,
     now: Date,
@@ -164,7 +195,6 @@ export interface SettingsStore {
     value: Priorities,
     expected: Priorities,
     actor: ProjectActor,
-    now: Date,
   ): Promise<SetPrioritiesOutcome>
   setProjectLive(
     project: string,
@@ -206,6 +236,15 @@ export interface SettingsStore {
     value: string | null,
     actor: ProjectActor,
   ): Promise<AccountCommandChange>
+  /** Pauses `account` for the reason `value` until `until`, or resumes it with `null`. */
+  setAccountPause(
+    account: string,
+    value: string | null,
+    expected: AccountPause | null,
+    actor: ProjectActor,
+    until: Date | null,
+    now: Date,
+  ): Promise<SetAccountPauseOutcome>
   setGroupLimit(
     group: string,
     value: number,
@@ -222,6 +261,7 @@ export interface SettingsStore {
 /** What the command needs. */
 export interface SettingsCliDeps {
   store: SettingsStore
+  github: Pick<GitHub, "repoIdentity">
   now(): Date
 }
 
@@ -256,11 +296,14 @@ const USAGE = `usage: engine:settings [set <name> <value> [--project <name>] [--
 
 /**
  * Reads the arguments: none is a read, `set` a change, `group` a group command. Flags take the
- * word after them. A group name may have spaces: the words after `create` are the name.
+ * word after them, never one that starts with `--`. A group name may have spaces: the words after
+ * `create` are the name, and none may start with `--` either.
  */
 export function settingsAction(args: readonly string[]): SettingsAction {
   if (args.length === 0) return { read: true }
   if (args[0] === `group`) {
+    const flag = args.slice(2).find((word) => word.startsWith(`--`))
+    if (flag) return { refused: `unknown flag ${flag}` }
     if (args[1] === `create` && args.length > 2) return { create: args.slice(2).join(` `) }
     if (args[1] === `move-account` && args.length > 3) {
       return { move: { account: args[2], group: args.slice(3).join(` `) } }
@@ -274,7 +317,7 @@ export function settingsAction(args: readonly string[]): SettingsAction {
     const arg = args[i]
     if ([`--project`, `--group`, `--account`, `--until`].includes(arg)) {
       const value = args[++i]
-      if (value === undefined) return { refused: `${arg} takes a value` }
+      if (value === undefined || value.startsWith(`--`)) return { refused: `${arg} takes a value` }
       flags[arg.slice(2)] = value
     } else if (arg.startsWith(`--`)) return { refused: `unknown flag ${arg}` }
     else words.push(arg)
@@ -321,10 +364,12 @@ interface Setting {
 
 /** A whole number, or `NaN`, which the setting's body then refuses. */
 const whole = (text: string) => /^-?\d+$/.test(text) ? Number(text) : NaN
-/** `on` or `off`, or `undefined`, which the setting's body then refuses. */
-const onOff = (text: string) => text === `on` ? true : text === `off` ? false : undefined
+/** Whether the value is the word `off`, in any letter case. */
+const isOff = (text: string) => text.toLowerCase() === `off`
+/** `on` or `off` in any letter case, or `undefined`, which the setting's body then refuses. */
+const onOff = (text: string) => text.toLowerCase() === `on` ? true : isOff(text) ? false : undefined
 /** A reason, or `null` for `off`, which clears it. */
-const reasonOrOff = (text: string) => text === `off` ? null : text
+const reasonOrOff = (text: string) => isOff(text) ? null : text
 
 /** `body(payload)`, or the setting's `INVALID` error when the payload is not one. */
 function checked<T>(
@@ -335,23 +380,6 @@ function checked<T>(
   const result = body(payload)
   if (result instanceof type.errors) throw new EngineError(code)
   return result
-}
-
-/** A load limit, set by its key over the limits in force. */
-function loadLimit(key: keyof LoadLimits): Setting {
-  return {
-    perProject: false,
-    async set({ store, state, value, actor }) {
-      const expected = state.loadLimits
-      const body = checked(LoadLimitsBody, {
-        value: { ...expected, [key]: whole(value) },
-        expected,
-      }, `LOAD_LIMITS_INVALID`)
-      const result = await store.setLoadLimits(body.value, body.expected, actor)
-      if (result.outcome === `changed`) throw new EngineError(`LOAD_LIMITS_CHANGED`, result.current)
-      return result.change
-    },
-  }
 }
 
 /** A priorities setting: `change` makes the new priorities from the ones in force. */
@@ -365,18 +393,20 @@ function priority(perProject: boolean, change: (input: SetInput) => Priorities):
         { value: change(input), expected },
         `PRIORITIES_INVALID`,
       )
-      const result = await input.store.setPriorities(
-        body.value,
-        body.expected,
-        input.actor,
-        input.now,
-      )
+      const result = await input.store.setPriorities(body.value, body.expected, input.actor)
       if (result.outcome === `invalid`) throw new EngineError(`PRIORITIES_INVALID`)
       if (result.outcome === `changed`) throw new EngineError(`PRIORITIES_CHANGED`, result.current)
       return result.change
     },
   }
 }
+
+// Only the operator CLI may set these switches.
+const CLI_CHECKS = ProjectChecksBody.merge({
+  "mergeAll?": `boolean`,
+  "manualOnly?": `boolean`,
+  "restartMain?": `boolean`,
+})
 
 /**
  * One field of a project's check rule, `parse`d from the value: the rule read with the new field
@@ -392,7 +422,7 @@ function projectChecks<K extends keyof ProjectChecks>(
     perProject: true,
     async set({ store, state, value, project, actor }) {
       const rule = { ...projectIn(state, project).checks, [field]: parse(value) }
-      const body = checked(ProjectChecksBody, rule, `PROJECT_CHECKS_INVALID`)
+      const body = checked(CLI_CHECKS, rule, `PROJECT_CHECKS_INVALID`)
       const result = await store.setProjectChecks(project, { [field]: body[field] }, actor)
       if (result.outcome === `not_found`) throw new EngineError(`PROJECT_NOT_FOUND`)
       return result.change
@@ -411,20 +441,26 @@ const projectIn = (state: EngineSettings, name: string) =>
 export const NO_BUDGET = `there is no engine-wide budget any more: each group has its own daily ` +
   `limit; set it with "set group-limit <dollars> --group <name>"`
 
+/**
+ * Whether a pause's end `end` (`null`: none) is ahead of `now`, within
+ * {@link PAUSE_UNTIL_MAX_DAYS} days: the API's check.
+ */
+function endAhead(end: Date | null, now: Date): boolean {
+  const ahead = end === null ? 1 : end.getTime() - now.getTime()
+  return ahead > 0 && ahead <= PAUSE_UNTIL_MAX_DAYS * 86_400_000
+}
+
 /** Every setting by its name. */
 export const SETTINGS: Record<string, Setting> = {
   pause: {
     perProject: false,
     async set({ store, state, value, until, actor, now }) {
-      const payload = { value: reasonOrOff(value), expected: state.pause.reason, until }
+      const { reason: expected, until: expectedUntil } = state.pause
+      const payload = { value: reasonOrOff(value), expected, expectedUntil, until }
       const body = checked(PauseBody, payload, `PAUSE_INVALID`)
-      // The API's check: an end ahead of now, within PAUSE_UNTIL_MAX_DAYS.
       const end = body.until ?? null
-      const ahead = end === null ? 1 : end.getTime() - now.getTime()
-      if (ahead <= 0 || ahead > PAUSE_UNTIL_MAX_DAYS * 86_400_000) {
-        throw new EngineError(`PAUSE_INVALID`)
-      }
-      const result = await store.setPause(body.value, body.expected, actor, end, now)
+      if (!endAhead(end, now)) throw new EngineError(`PAUSE_INVALID`)
+      const result = await store.setPause(body.value, pauseSeen(body), actor, end, now)
       if (result.outcome === `changed`) throw new EngineError(`PAUSE_CHANGED`, result.current)
       return result.change
     },
@@ -442,15 +478,19 @@ export const SETTINGS: Record<string, Setting> = {
       return result.change
     },
   },
-  "load-pressure": loadLimit(`pressure`),
-  "load-ci": loadLimit(`ci`),
-  "load-pressure-other": loadLimit(`pressureOther`),
-  "load-ci-other": loadLimit(`ciOther`),
-  "finish-cap": loadLimit(`finishCap`),
-  mode: priority(false, ({ state, value }) => ({
-    ...state.priorities,
-    mode: value as Priorities[`mode`],
-  })),
+  "load-pressure": {
+    perProject: false,
+    async set({ store, state, value, actor }) {
+      const body = checked(
+        LoadLimitsBody,
+        { value: { pressure: whole(value) }, expected: state.loadLimits },
+        `LOAD_LIMITS_INVALID`,
+      )
+      const result = await store.setLoadLimits(body.value, body.expected, actor)
+      if (result.outcome === `changed`) throw new EngineError(`LOAD_LIMITS_CHANGED`, result.current)
+      return result.change
+    },
+  },
   "wait-hours": priority(false, ({ state, value }) => ({
     ...state.priorities,
     waitHours: whole(value),
@@ -463,17 +503,6 @@ export const SETTINGS: Record<string, Setting> = {
     ...state.priorities,
     weights: { ...state.priorities.weights, [project]: whole(value) },
   })),
-  focus: priority(true, ({ state, value, project }) => {
-    const on = onOff(value)
-    if (on === undefined) throw new EngineError(`PRIORITIES_INVALID`)
-    const focus = new Set(state.priorities.focus)
-    if (on) focus.add(project)
-    else focus.delete(project)
-    return {
-      ...state.priorities,
-      focus: state.priorities.order.filter((name) => focus.has(name)),
-    }
-  }),
   live: {
     perProject: true,
     async set({ store, value, project, actor }) {
@@ -494,10 +523,13 @@ export const SETTINGS: Record<string, Setting> = {
   },
   checks: projectChecks(
     `required`,
-    (value) => value === `off` ? [] : value.split(`,`).map((name) => name.trim()),
+    (value) => isOff(value) ? [] : value.split(`,`).map((name) => name.trim()),
   ),
   "merge-without-ci": projectChecks(`withoutCi`, onOff),
   "merge-on-green": projectChecks(`merging`, onOff),
+  "merge-all": projectChecks(`mergeAll`, onOff),
+  "manual-only": projectChecks(`manualOnly`, onOff),
+  "restart-main": projectChecks(`restartMain`, onOff),
   stop: {
     perProject: true,
     async set({ store, state, value, project, actor }) {
@@ -554,12 +586,44 @@ export const SETTINGS: Record<string, Setting> = {
     set({ store, state, value, account, actor }) {
       if (!state.signedIn.includes(account)) throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
       if (state.providers[account] !== Provider.Claude) throw new Refusal(NOT_CLAUDE)
-      const command = value === `off` ? null : AccountCommand(value)
+      const command = isOff(value) ? null : AccountCommand(value)
       if (
         command instanceof type.errors ||
         !matchesClaudeAccount(account, command === null ? null : commandArgv(command))
       ) throw new Refusal(BAD_COMMAND)
       return store.setAccountCommand(account, command, actor)
+    },
+  },
+  "account-pause": {
+    perProject: false,
+    perAccount: true,
+    async set({ store, state, value, account, until, actor, now }) {
+      const paused = state.accountPauses.find((one) => one.account === account)
+      if (!paused && !state.signedIn.includes(account)) {
+        throw new Refusal(`${account} has no sign-in on this machine; nothing was saved`)
+      }
+      const body = PauseBody({
+        value: reasonOrOff(value),
+        expected: paused?.reason ?? null,
+        expectedUntil: paused?.until ?? null,
+        until,
+      })
+      if (body instanceof type.errors) throw new Refusal(BAD_ACCOUNT_PAUSE)
+      const end = body.until ?? null
+      if (!endAhead(end, now)) throw new Refusal(BAD_ACCOUNT_PAUSE)
+      const seen = pauseSeen(body)
+      const result = await store.setAccountPause(account, body.value, seen, actor, end, now)
+      if (result.outcome === `not_found`) {
+        throw new Refusal(`${account} was not found; nothing was saved`)
+      }
+      if (result.outcome === `changed`) {
+        throw new Refusal(
+          `${account}'s pause changed since it was read: it is now ` +
+            (result.current === null ? `not paused` : `paused: ${result.current}`) +
+            `; nothing was saved`,
+        )
+      }
+      return result.change
     },
   },
   "group-limit": {
@@ -587,6 +651,11 @@ export const BAD_COMMAND = `write a command of 1 to ${ACCOUNT_COMMAND_MAX} chara
 /** Why a command is refused for an account of another coding agent. */
 const NOT_CLAUDE = `the command is only for Claude Code accounts, where the usage ping ` +
   `runs it; nothing was saved`
+
+/** Why an account's pause is refused. */
+const BAD_ACCOUNT_PAUSE = `give a reason of 1 to ${PAUSE_REASON_MAX} characters, and an --until ` +
+  `with a time zone, ahead of now and within ${PAUSE_UNTIL_MAX_DAYS} days, or none; off takes no ` +
+  `--until; nothing was saved`
 
 /** The live group of `state` called `name` (or with that id), or why there is none to pick. */
 function findGroup(state: EngineSettings, name: string): GroupSettings | string {
@@ -666,7 +735,9 @@ export async function main(
   if (!setting.perGroup && group !== null) return fail(`${name} takes no --group`)
   if (setting.perAccount && account === null) return fail(`${name} needs --account <name>`)
   if (!setting.perAccount && account !== null) return fail(`${name} takes no --account`)
-  if (until !== null && name !== `pause`) return fail(`only pause takes --until`)
+  if (until !== null && name !== `pause` && name !== `account-pause`) {
+    return fail(`only pause takes --until, and account-pause for one account`)
+  }
   const userId = await deps.store.owner()
   if (userId === null) return fail(NO_OWNER)
   const state = await deps.store.read(now)
@@ -679,6 +750,8 @@ export async function main(
     const known = state.projects.map((one) => one.name).join(`, `)
     return fail(`unknown project "${project}"; one of: ${known}`)
   }
+  const alias = found ? await aliasRefusal(deps, state.projects, found) : null
+  if (alias !== null) return fail(alias)
   try {
     const change = await setting.set({
       store: deps.store,
@@ -697,6 +770,31 @@ export async function main(
     if (error instanceof Refusal) return fail(`${name}: ${error.message}`)
     throw error
   }
+}
+
+/**
+ * Why a set on `project` must be refused: GitHub knows its repository by the id a live project is
+ * stored under, so the set would change nothing that runs; or GitHub could not say. `null` when
+ * the set may go ahead. A live project, or one with no live project beside it, reads nothing.
+ */
+async function aliasRefusal(
+  { store, github }: SettingsCliDeps,
+  projects: readonly ProjectSettings[],
+  project: ProjectSettings,
+): Promise<string | null> {
+  const { repo, live } = project
+  if (live || repo === null || !projects.some((one) => one.live)) return null
+  let id: number
+  try {
+    id = (await github.repoIdentity(repo)).id
+  } catch (error) {
+    return `GitHub could not be asked whether ${repo} is another name of a live project: ` +
+      `${(error as Error).message}; nothing was saved`
+  }
+  const twin = await store.liveProjectOfRepo(id)
+  return twin === null
+    ? null
+    : `${repo} runs as "${twin}"; use --project ${twin}; nothing was saved`
 }
 
 /** The settings of every project with a page, in name order. */
@@ -758,18 +856,31 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
          ORDER BY id LIMIT 1`
       return row ? Number(row.id) : null
     },
+    liveProjectOfRepo: async (id) => {
+      const [row] = await sql<{ project: string }[]>`
+        SELECT project FROM queue_projects
+         WHERE repo_id = ${id} AND NOT shadow ORDER BY project LIMIT 1`
+      return row?.project ?? null
+    },
     read: async (now) => {
       const pause = await readActivePause(sql, now)
+      const { settings, configured } = await readWorkstationCpu(sql)
+      const cpu = await readWorkstationCpuStatus(sql)
       return {
         pause: { reason: pause?.reason ?? null, until: pause?.until?.toISOString() ?? null },
         ceiling: await readCeiling(sql),
         loadLimits: await readLoadLimits(sql),
-        priorities: await readPriorities(sql, now),
+        priorities: await readPriorities(sql),
         signedIn: await readOfferedAccounts(sql),
         providers: Object.fromEntries(await readAccountProviders(sql)),
         commands: [...await readAccountCommands(sql)].map(([account, command]) => ({
           account,
           command,
+        })),
+        accountPauses: [...await readAccountPauses(sql, now)].map(([account, pause]) => ({
+          account,
+          reason: pause.reason,
+          until: pause.until?.toISOString() ?? null,
         })),
         usage: await readUsage(sql, now),
         projects: await readProjects(sql),
@@ -777,6 +888,11 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
           ...group,
           todayUsd: todayMicros / MICROS_PER_USD,
         })),
+        workstationCpu: {
+          settings,
+          configured,
+          status: cpu && { ...cpu, checkedAt: cpu.checkedAt.toISOString() },
+        },
       }
     },
     setPause: (value, expected, actor, until, now) =>
@@ -784,8 +900,7 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
     setCeiling: (value, expected, actor) => setCeiling(sql, value, expected, actor),
     setLoadLimits: (value, expected, actor) => setLoadLimits(sql, value, expected, actor),
     // The host's command line sees every group.
-    setPriorities: (value, expected, actor, now) =>
-      setPriorities(sql, value, expected, actor, null, now),
+    setPriorities: (value, expected, actor) => setPriorities(sql, value, expected, actor, null),
     setProjectLive: (project, live, actor) => setProjectLive(sql, project, live, actor),
     setProjectReview: (project, on, actor) => setProjectReview(sql, { name: project, on }, actor),
     setProjectChecks: (project, rule, actor) => setProjectChecks(sql, project, rule, actor),
@@ -797,6 +912,8 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
       // The command line runs on the host as the owner, who sees every group.
       setProjectAccount(sql, project, value, expected, actor, null),
     setAccountCommand: (account, value, actor) => setAccountCommand(sql, account, value, actor),
+    setAccountPause: (account, value, expected, actor, until, now) =>
+      setAccountPause(sql, account, value, expected, actor, until, now),
     setGroupLimit: (group, value, expected, actor, now) =>
       setGroupLimit(sql, group, value, expected, actor, null, now),
     createGroup: (name, ownerId, requestId) => createGroup(sql, name, ownerId, requestId),

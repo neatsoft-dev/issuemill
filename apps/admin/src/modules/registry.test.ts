@@ -1,7 +1,7 @@
 import { expect } from "@std/expect"
 import { it } from "@std/testing/bdd"
 import { ADMIN_API_MODULES } from "../../../api/routes/admin/registry.ts"
-import { ADMIN_USER_TABS } from "@ui/admin-user-screen.tsx"
+import { ADMIN_USER_TABS } from "@ui/admin/user-screen.tsx"
 import { ADMIN_MODULES, adminPersonTabs, shownModules } from "./registry.ts"
 import { adminText } from "../i18n.ts"
 
@@ -46,4 +46,9 @@ it("shows the catalog only once the API lists it among the modules that are on",
   expect(ids([])).not.toContain("catalog")
   expect(ids([])).toContain("blog")
   expect(ids(["catalog"])).toContain("catalog")
+})
+
+it("ignores an id the API lists that names no module, such as the notes", () => {
+  const ids = (on: string[]) => shownModules(ADMIN_MODULES, new Set(on)).map((module) => module.id)
+  expect(ids(["notes"])).toEqual(ids([]))
 })

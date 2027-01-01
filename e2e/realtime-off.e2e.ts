@@ -74,6 +74,10 @@ async function signUpInBrowser(page: Page, email: string): Promise<void> {
 
 async function signInBrowser(page: Page, email: string): Promise<void> {
   await gotoApp(page, "/sign-in", page.locator("[data-e2e=auth-form-login]"))
+  await submitSignIn(page, email)
+}
+
+async function submitSignIn(page: Page, email: string): Promise<void> {
   await page.locator("[data-e2e=auth-form-login]").fill(email)
   await page.locator("[data-e2e=auth-form-password]").fill(password)
   await submitAuthForm(page, "/notes", page.locator("[data-e2e=shell-ws-status]"))
@@ -82,24 +86,32 @@ async function signInBrowser(page: Page, email: string): Promise<void> {
 test.describe("the app with the WebSocket module switched off", () => {
   test("a person signs up, signs in again, and creates a group and creates, edits and deletes a note without a socket", async ({ browser, request }) => {
     const email = "e2e_realtime_off_solo@example.com"
+    const start = performance.now()
+    function phase(name: string) {
+      console.log(`[realtime-off solo +${Math.round(performance.now() - start)}ms] ${name}`)
+    }
+    phase("initial cleanup")
     await cleanup(request, email)
+    phase("open browser context")
     const { context, page, sockets, calls } = await socketFree(browser)
     try {
+      phase("sign up")
       await signUpInBrowser(page, email)
       // With no socket the indicator shows the browser's network.
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
 
-      // Sign out and in again, through the forms.
+      phase("sign out")
       await page.locator("[data-e2e=account-menu-button]").click()
       await page.getByRole("menuitem", { name: "Sign out" }).click()
       await page.locator("[data-e2e=auth-form-login]").waitFor()
-      await signInBrowser(page, email)
+      phase("sign in")
+      await submitSignIn(page, email)
 
-      // A group.
+      phase("create group")
       await openGroups(page)
       await createGroup(page, "Socket-free team")
 
-      // A note: created, edited, deleted.
+      phase("create note")
       await openNotes(page, "Socket-free team")
       const titles = page.locator("[data-e2e=note-item-title]")
       await page.locator("[data-e2e=note-new]").click()
@@ -110,16 +122,18 @@ test.describe("the app with the WebSocket module switched off", () => {
       await page.locator("[data-e2e=page-back]").click()
       await expect(titles).toHaveText(["Groceries"])
 
+      phase("edit note")
       await page.getByRole("link", { name: "Groceries" }).click()
       await page.locator("[data-e2e=note-title]").fill("Groceries for Friday")
       await page.locator("[data-e2e=note-save]").click()
       await expect(page).toHaveURL("/notes")
       await expect(titles).toHaveText(["Groceries for Friday"])
 
-      // A reload reads the same list from the server.
+      phase("reload notes")
       await page.reload()
       await expect(titles).toHaveText(["Groceries for Friday"])
 
+      phase("delete note")
       await page.getByRole("link", { name: "Groceries for Friday" }).click()
       await page.locator("[data-e2e=note-menu]").click()
       await page.getByRole("menuitem", { name: "Delete" }).click()
@@ -133,12 +147,18 @@ test.describe("the app with the WebSocket module switched off", () => {
       )
       expect(sockets).toEqual([])
     } finally {
-      await context.close()
-      await cleanup(request, email)
+      phase("close browser context")
+      try {
+        await context.close()
+      } finally {
+        phase("clean up user")
+        await cleanup(request, email)
+        phase("cleanup complete")
+      }
     }
   })
 
-  test("a note written in one browser shows in another browser's open tab within one poll, without a socket or a reload", async ({ browser, request }) => {
+  test("a note from one browser shows in another browser's open tab within one poll, without a socket or a reload", async ({ browser, request }) => {
     test.setTimeout(150_000)
     const owner = "e2e_realtime_off_owner@example.com"
     const member = "e2e_realtime_off_member@example.com"

@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import type { Exec } from "@server/engine-queue/github.ts"
+import type { Exec } from "@server/engine-queue/+lib.ts"
 import {
   ATTEMPTS,
   type ExperimentDeps,
@@ -30,11 +30,13 @@ interface World {
 
 /**
  * A fake `git` and `gh`: every call is recorded and succeeds, except the ones `fail` answers a
- * stderr for. `worktree add` fills the worktree with `origin/main`'s log, when `log` is set.
+ * stderr for. `worktree add` fills the worktree with `origin/main`'s log, when `log` is set, and
+ * `gh pr view` answers `state`. A folder's removal is recorded among the calls, to hold its order.
  */
 function world(
   fail: (argv: string[], call: number) => string | null = () => null,
   log: string | null = `${LOG_HEADER}- old row\n`,
+  state = `CLOSED`,
 ): World {
   const calls: string[][] = []
   const files = new Map<string, string>()
@@ -49,7 +51,8 @@ function world(
     if (argv[3] === `worktree` && argv[4] === `add` && log !== null) {
       files.set(`${argv.at(-2)}/${LOG_FILE}`, log)
     }
-    const stdout = argv[0] === `gh` && argv[2] === `create` ? `${URL}\n` : ``
+    const answers: Record<string, string> = { create: URL, view: state }
+    const stdout = argv[0] === `gh` ? `${answers[argv[2]] ?? ``}\n` : ``
     return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
   }
   return {
@@ -71,6 +74,7 @@ function world(
         },
         removeTree: (path) => {
           removed.push(path)
+          calls.push([`removeTree`, path])
           return Promise.resolve()
         },
         exists: (path) => Promise.resolve(files.has(path)),
@@ -121,6 +125,8 @@ function landing(tree: string, id: string): string[][] {
     [PR_IS_MINE, `acme/memory`, `7`, tree],
     [`gh`, `pr`, `merge`, URL, `--squash`, `--delete-branch`, `--repo`, `acme/memory`],
     [`git`, `-C`, MEMORY, `worktree`, `remove`, `--force`, tree],
+    [`removeTree`, tree.slice(0, tree.lastIndexOf(`/`))],
+    [`git`, `-C`, MEMORY, `worktree`, `prune`],
     [`git`, `-C`, MEMORY, `branch`, `-D`, branch],
   ]
 }
@@ -170,7 +176,7 @@ Deno.test(`a failed attempt starts again from a fresh origin/main and a fresh wo
   expect(w.calls.filter((argv) => argv[3] === `fetch`).length).toBe(3)
   expect(w.calls.filter((argv) => argv[3] === `worktree` && argv[4] === `remove`).length).toBe(3)
   expect(w.removed).toEqual([`/tmp/tmp-1`, `/tmp/tmp-2`, `/tmp/tmp-3`])
-  expect(w.calls.slice(-10)).toEqual(landing(`/tmp/tmp-3/memory`, `id-3`))
+  expect(w.calls.slice(-12)).toEqual(landing(`/tmp/tmp-3/memory`, `id-3`))
 })
 
 Deno.test(`a pull request that does not merge is closed with its branch, then tried again`, async () => {
@@ -181,7 +187,71 @@ Deno.test(`a pull request that does not merge is closed with its branch, then tr
     [`gh`, `pr`, `close`, URL, `--delete-branch`, `--repo`, `acme/memory`],
   ])
   expect(w.calls.filter((argv) => argv[2] === `create`).length).toBe(2)
+  // The state is read after the close: a closed pull request can no longer merge.
+  const verbs = w.calls.filter((argv) => argv[0] === `gh`).map((argv) => argv[2])
+  expect(verbs.slice(0, 4)).toEqual([`create`, `merge`, `close`, `view`])
+  expect(w.calls.find((argv) => argv[2] === `view`)).toEqual(
+    [`gh`, `pr`, `view`, URL, `--json`, `state`, `--jq`, `.state`, `--repo`, `acme/memory`],
+  )
 })
+
+const pushesAndCreates = (w: World) => [
+  w.calls.filter((argv) => argv[3] === `push`).length,
+  w.calls.filter((argv) => argv[2] === `create`).length,
+]
+
+for (
+  const reason of [`manual merge required`, `no such project`, `could not verify merge permission`]
+) {
+  Deno.test(`the retro closes one PR and stops when Issuemill reports ${reason}`, async () => {
+    const refusal = `gh: Issuemill ${reason}`
+    const w = world((argv) => argv[2] === `merge` ? refusal : null)
+    expect(await main([`row`], w.deps)).toEqual({
+      code: 1,
+      text: `not logged: gh pr merge failed: ${refusal}`,
+    })
+    expect(w.calls.filter(([cmd]) => cmd === `gh`).map((argv) => argv[2])).toEqual([
+      `create`,
+      `merge`,
+      `close`,
+      `view`,
+    ])
+    expect(w.removed).toHaveLength(1)
+  })
+}
+
+Deno.test(`a merge that lands and then times out is logged, once`, async () => {
+  const w = world(() => null, undefined, `MERGED`)
+  const { exec } = w.deps
+  w.deps.exec = (argv, options) =>
+    argv[2] === `merge`
+      ? Promise.reject(new DOMException(`Signal timed out.`, `TimeoutError`))
+      : exec(argv, options)
+  expect(await main([`row`], w.deps)).toEqual({ code: 0, text: `logged: ${URL}` })
+  expect(pushesAndCreates(w)).toEqual([1, 1])
+})
+
+for (
+  const [name, state, viewError] of [
+    [`still open`, `OPEN`, null],
+    [`empty`, ``, null],
+    [`unreadable`, `CLOSED`, `HTTP 502`],
+  ] as const
+) {
+  Deno.test(`a failed merge whose PR's state is ${name} is not tried again, naming the PR`, async () => {
+    const w = world(
+      (argv) => argv[2] === `merge` ? `timeout` : argv[2] === `view` ? viewError : null,
+      undefined,
+      state,
+    )
+    expect(await main([`row`], w.deps)).toEqual({
+      code: 1,
+      text: `not logged: gh pr merge failed: timeout; ${URL} may have merged, ` +
+        `so it was not tried again`,
+    })
+    expect(pushesAndCreates(w)).toEqual([1, 1])
+  })
+}
 
 Deno.test(`a pull request pr-is-mine refuses is closed with its branch, never merged`, async () => {
   const w = world((argv) =>
@@ -209,13 +279,24 @@ Deno.test(`a merge the gh shim refuses after pr-is-mine passed closes the PR and
   expect(w.calls.filter((argv) => argv[2] === `close`).length).toBe(ATTEMPTS)
 })
 
+/** The clean-up of one attempt, in order: `branch -D` refuses while a stale entry is left. */
+const cleanup = (n: number) => [
+  [`git`, `-C`, MEMORY, `worktree`, `remove`, `--force`, `/tmp/tmp-${n}/memory`],
+  [`removeTree`, `/tmp/tmp-${n}`],
+  [`git`, `-C`, MEMORY, `worktree`, `prune`],
+  [`git`, `-C`, MEMORY, `branch`, `-D`, `experiment/id-${n}`],
+]
+
+Deno.test(`a failed worktree removal is pruned after its folder goes, before the branch`, async () => {
+  const w = world((argv) => argv[4] === `remove` ? `fatal: locked` : null)
+  expect((await main([`row`], w.deps)).code).toBe(0)
+  expect(w.calls.slice(-4)).toEqual(cleanup(1))
+})
+
 Deno.test(`the local branch is deleted after the worktree, on success and on failure`, async () => {
   const ok = world()
   expect((await main([`row`], ok.deps)).code).toBe(0)
-  expect(ok.calls.slice(-2)).toEqual([
-    [`git`, `-C`, MEMORY, `worktree`, `remove`, `--force`, `/tmp/tmp-1/memory`],
-    [`git`, `-C`, MEMORY, `branch`, `-D`, `experiment/id-1`],
-  ])
+  expect(ok.calls.slice(-4)).toEqual(cleanup(1))
   expect(ok.removed).toEqual([`/tmp/tmp-1`])
   const failed = world((argv) => argv[3] === `commit` ? `nothing to commit` : null)
   expect((await main([`row`], failed.deps)).code).toBe(1)

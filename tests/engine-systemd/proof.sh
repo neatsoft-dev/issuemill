@@ -3,14 +3,25 @@
 # manager (docs/engine-runs.md, "The systemd proof"). Host only, never in `check`: it needs
 # `systemd-run --user`, Docker and Deno, and fails loudly when one is missing.
 #
-# It starts a throwaway Postgres, puts a fake `claude-as` first on PATH, and checks three runs:
+# It starts a throwaway Postgres and runs the engine from a stand-in checkout (checkout.sh) whose
+# env file names it. A run finds the real account shim (infra/bin/claude-as) first on its PATH, and
+# a fake `claude-as` stands behind it. The proof checks three runs:
 #   a. a short run ends `done`, its cost and result are in Postgres, and its unit is gone;
-#   b. a run with a 5s deadline is killed with its whole process tree and recorded as `timeout`;
+#   b. a run with a 20s deadline is killed with its whole process tree and recorded as `timeout`;
 #   c. a run in a folder that does not exist is recorded as `failed` by its own `finish`, at once.
 # Units, the container and the temp folder are removed on exit, whatever happens.
+# With `cpu` it proves the shared CPU budget instead (cpu-proof.ts).
 set -euo pipefail
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# `deno task test:engine-systemd cpu`: the shared CPU budget's controller on a scratch slice. It
+# needs no Docker and no database.
+if [ "${1:-}" = cpu ]; then
+  cd "$(dirname "$0")/../.."
+  exec deno run --no-prompt --allow-env \
+    --allow-run=systemctl,systemd-run,loginctl,/usr/bin/cat tests/engine-systemd/cpu-proof.ts
+fi
 
 command -v systemd-run >/dev/null || fail "no systemd-run on this host"
 systemctl --user show-environment >/dev/null 2>&1 || fail "no systemd user manager (systemctl --user)"
@@ -30,10 +41,12 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# The throwaway Postgres, on a random local port.
+# The throwaway Postgres, on a random local port, its data in memory.
 PASS=$(openssl rand -hex 16)
-docker run -d --rm --name "$NAME" -e POSTGRES_USER=tester -e POSTGRES_PASSWORD="$PASS" \
-  -e POSTGRES_DB=engine_proof -p 127.0.0.1::5432 postgres:18.6-alpine >/dev/null
+docker run -d --rm --name "$NAME" --pids-limit=500 --memory=2g --tmpfs /var/lib/postgresql:size=1g \
+  -e POSTGRES_USER=tester -e POSTGRES_PASSWORD="$PASS" \
+  -e POSTGRES_DB=engine_proof -p 127.0.0.1::5432 postgres:19.0-alpine \
+  -c max_wal_size=256MB >/dev/null
 for _ in $(seq 60); do
   docker exec "$NAME" pg_isready -U tester -d engine_proof -h 127.0.0.1 >/dev/null 2>&1 && break
   sleep 1
@@ -43,11 +56,17 @@ export DB_HOST=127.0.0.1 DB_PORT=$PORT DB_USER=tester DB_PASS=$PASS DB_NAME=engi
 query() { docker exec "$NAME" psql -U tester -d engine_proof -tAc "$1"; }
 (cd "$ROOT" && deno task -q db:migrate >/dev/null)
 
-# The units read the login from this file; the runs live under the temp folder.
+# The stand-in checkout's env file is read by the units for the login and by the account shim for
+# the database; the runs live under the temp folder.
+mkdir "$TMP/checkout"
+sh "$ROOT/tests/engine-systemd/checkout.sh" "$TMP/checkout"
+ENV_FILE="$TMP/checkout/infra/envs/.env.prod"
 umask 077
-printf 'DB_USER=%s\nDB_PASS=%s\nDB_NAME=%s\n' tester "$PASS" engine_proof > "$TMP/env"
-printf 'ENGINE_OWNER=acme\nENGINE_CODE_ROOT=%s\n' "$TMP/code" >> "$TMP/env"
-export ENGINE_ENV_FILE="$TMP/env" ENGINE_RUNS_DIR="$TMP/runs"
+printf 'DB_HOST_PORT=127.0.0.1:%s\nDB_USER=%s\nDB_PASS=%s\nDB_NAME=%s\n' \
+  "$PORT" tester "$PASS" engine_proof > "$ENV_FILE"
+printf 'ENGINE_OWNER=acme\nENGINE_CODE_ROOT=%s\n' "$TMP/code" >> "$ENV_FILE"
+unset ENGINE_ENV_FILE ENGINE_TASK_ENV_FILE DB_USER DB_PASS DB_NAME
+export ENGINE_RUNS_DIR="$TMP/runs"
 export ENGINE_OWNER=acme ENGINE_CODE_ROOT="$TMP/code"
 
 # The fake `claude-as`: answers a short brief at once; a long one starts a child `sleep`, records
@@ -56,7 +75,10 @@ mkdir "$TMP/bin" "$TMP/work"
 cat > "$TMP/bin/claude-as" <<FAKE
 #!/bin/sh
 [ "\$1" = proof ] || exit 2
-brief=\$(cat)
+# The engine appends its GitHub instructions after the brief.
+brief=\$(sed -n '1p')
+# The estimate takes a call's output from these events: the stream's output_tokens is a placeholder.
+echo '{"type":"system","subtype":"thinking_tokens","estimated_tokens_delta":1000}'
 echo '{"type":"assistant","message":{"id":"msg_1","model":"claude-haiku-4-5","usage":{"output_tokens":1000},"content":[]}}'
 if [ "\$brief" = long ]; then
   sleep 300 &
@@ -73,7 +95,7 @@ export HOME="$TMP/home"
 mkdir -p "$HOME/.config/claude-proof"
 printf 'fake-setup-token' > "$HOME/.config/claude-proof/token"
 
-run() { (cd "$ROOT" && deno task -q engine:run "$@"); }
+run() { (cd "$TMP/checkout" && deno task -q engine:run "$@"); }
 field() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p"; }
 
 # Starts a run (brief, deadline, folder) and sets RUN to its id. Not called in `$(…)`: the trap needs IDS in this shell.
@@ -107,10 +129,11 @@ modes=$(stat -c '%a' "$D" "$D/prompt.md" "$D/events.jsonl" "$D/stderr.log" | tr 
 [ "$modes" = "700 600 600 600 " ] || fail "run folder and file modes are $modes"
 echo "   ok: done, cost and result in Postgres, unit gone, run files private ($modes)"
 
-echo "b. a run past its 5s deadline"
-start_run long 5s
+echo "b. a run past its 20s deadline"
+# Long enough for the shim's account check, which takes seconds, before the fake starts.
+start_run long 20s
 B=$RUN
-for _ in $(seq 20); do [ -s "$TMP/child.pid" ] && break; sleep 0.5; done
+for _ in $(seq 38); do [ -s "$TMP/child.pid" ] && break; sleep 0.5; done
 CHILD=$(cat "$TMP/child.pid") || fail "the fake claude never started its child"
 kill -0 "$CHILD" 2>/dev/null || fail "the child sleep $CHILD is not running before the deadline"
 code=0

@@ -2,14 +2,16 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type {
+  AdminOverview,
   BannerRun,
   EngineOverview,
   EngineQueueItem,
   GroupScope,
   RunningRun,
+  Standstill,
   WaitingRow,
 } from "@domain/engine"
-import type { ProjectGroup } from "@server/engine-settings/groups.ts"
+import type { ProjectGroup } from "@server/engine-settings/+lib.ts"
 import { scopedOverview, scopedPage, withoutEndedPause } from "./read-overview.ts"
 
 const NOW = `2026-11-11T22:00:00.000Z`
@@ -77,7 +79,7 @@ const queueItem = (project: string): EngineQueueItem => ({
 })
 
 /** An overview of all projects with one row of each project in every list that names one. */
-function fullOverview(): EngineOverview {
+function fullOverview(): AdminOverview {
   return {
     now: NOW,
     project: null,
@@ -147,7 +149,7 @@ function fullOverview(): EngineOverview {
 }
 
 /** The projects each list that names one keeps, and whether "Time lost" is kept. */
-function seen(overview: EngineOverview) {
+function seen(overview: AdminOverview) {
   const across = overview.acrossProjects!
   return {
     projects: overview.projects,
@@ -166,7 +168,7 @@ function seen(overview: EngineOverview) {
 }
 
 /** The parts `scopedOverview` leaves as the overview it cuts has them. */
-function engineWide(overview: EngineOverview) {
+function engineWide(overview: AdminOverview) {
   const { kpis, daily, todayMicros, empty, anyLeadLimit, now } = overview
   const { paused, todayMicros: bannerToday, limitsUsd, stalls, lastImport } = overview.banner
   return {
@@ -259,7 +261,7 @@ describe(`scopedOverview`, () => {
   })
 
   it(`cuts an overview with nothing in it to the same empty lists`, () => {
-    const empty: EngineOverview = {
+    const empty: AdminOverview = {
       ...fullOverview(),
       projects: [],
       empty: true,
@@ -286,7 +288,7 @@ describe(`scopedOverview`, () => {
  * `alpha`, of `beta` and of `loose` (no group), whose sources free an issue of `alpha`, of `beta`,
  * and none.
  */
-function linkedOverview(): EngineOverview {
+function linkedOverview(): AdminOverview {
   const links = [`acme/alpha#5`, `acme/beta#6`, `acme/loose#7`]
   const run = (parentIssue: string | null) => ({ ...running(`alpha`), parent: `p`, parentIssue })
   const runs = [`acme/beta#9`, `acme/alpha#8`, null].map(run)
@@ -309,11 +311,11 @@ function linkedOverview(): EngineOverview {
 /** The issues the rows of `overview` link to. */
 function linked(overview: EngineOverview) {
   return {
-    runs: overview.runs.map((run) => run.parentIssue),
+    runs: overview.runs!.map((run) => run.parentIssue),
     running: overview.running.map((run) => run.parentIssue),
-    sources: overview.queue.open.map((item) => item.source),
-    waitsOn: overview.queue.open.map((item) => item.waitsOn),
-    blockers: overview.queue.open.map((item) => item.blockers.map((blocker) => blocker.title)),
+    sources: overview.queue!.open.map((item) => item.source),
+    waitsOn: overview.queue!.open.map((item) => item.waitsOn),
+    blockers: overview.queue!.open.map((item) => item.blockers.map((blocker) => blocker.title)),
   }
 }
 
@@ -360,13 +362,210 @@ describe(`scopedOverview's links to other groups' issues (#1139)`, () => {
     const scoped = scopedOverview(overview, memberOfA(true), GROUPS)
     expect(scoped.runs.map((run) => run.parentIssue)).toEqual([null])
   })
+
+  it(`hides an issue of a project of no group from an operator who sees its namesake in other letters (#2045)`, () => {
+    const issue = `acme/Alpha#9`
+    const overview = linkedOverview()
+    overview.projects = [...PROJECTS, `Alpha`]
+    overview.runs = [{ ...overview.runs[0], parentIssue: issue }]
+    overview.queue.open = [{ ...queueItem(`alpha`), waitsOn: [issue], reason: `waits: ${issue}` }]
+    const shown = (unassigned: boolean) => {
+      const { runs, queue } = scopedOverview(overview, memberOfA(unassigned), GROUPS)
+      return [runs[0].parentIssue, queue.open[0].waitsOn, queue.open[0].reason]
+    }
+    expect(shown(false)).toEqual([null, [], `waits: another group's issue`])
+    expect(shown(true)).toEqual([issue, [issue], `waits: ${issue}`])
+  })
+})
+
+const TEXT = `acme/alpha#5 then acme/beta#6`
+const CUT = `acme/alpha#5 then another group's issue`
+
+/** A run, a running run, a waiting row and an open item of `project`, each text of them `text`. */
+function wordedOverview(project: string, text: string): AdminOverview {
+  const run = { ...running(project), name: text, title: text }
+  const answer = { id: `answer`, kind: `answer`, option: text, note: text, at: NOW } as const
+  const row = { ...waitingRow(project), title: text, reason: text, context: text, askId: `ask` }
+  const item = {
+    ...queueItem(project),
+    title: text,
+    reason: text,
+    skipped: text,
+    source: `milestone:${text}`,
+  }
+  const blockers = [{ issue: `acme/${project}#4`, title: text }]
+  return {
+    ...fullOverview(),
+    runs: [run],
+    running: [{ ...run, note: text }],
+    waiting: {
+      rows: [{ ...row, options: [{ label: text, detail: text }], answer }],
+      checkedAt: NOW,
+      failures: [],
+    },
+    queue: { counts: { queued: 1 }, open: [{ ...item, blockers }] },
+  }
+}
+
+/** The rows of `overview` that carry agents' texts. */
+const worded = ({ runs, running, waiting, queue }: EngineOverview) => ({
+  runs,
+  running,
+  rows: waiting.rows,
+  open: queue?.open,
+})
+
+describe(`scopedOverview's texts that name other groups' issues (#2093)`, () => {
+  it(`hides another group's issue in every text of a run, a waiting row and a queue item`, () => {
+    const scoped = scopedOverview(wordedOverview(`alpha`, TEXT), memberOfA(false), GROUPS)
+    expect(worded(scoped)).toEqual(worded(wordedOverview(`alpha`, CUT)))
+  })
+
+  it(`hides them on Now, which has no runs list and no queue`, () => {
+    const now = (text: string) => ({ ...wordedOverview(`alpha`, text), runs: null, queue: null })
+    const scoped = scopedOverview<EngineOverview>(now(TEXT), memberOfA(false), GROUPS)
+    expect(worded(scoped)).toEqual(worded(now(CUT)))
+  })
+
+  it(`drops a waiting row's address and issue of another group, keeping what answers the row`, () => {
+    const overview = fullOverview()
+    const own = { url: `https://github.com/acme/alpha/issues/2`, issue: `acme/alpha#2` }
+    const other = { url: `https://github.com/acme/beta/issues/6`, issue: `acme/beta#6` }
+    const blocked = { ...waitingRow(`alpha`), kind: `blocked`, ask: false }
+    const ask = { ...waitingRow(`alpha`), askId: `ask` }
+    overview.waiting.rows = [blocked, { ...ask, ...own }, { ...ask, ...other }]
+    expect(scopedOverview(overview, memberOfA(false), GROUPS).waiting.rows)
+      .toEqual([blocked, { ...ask, ...own }, { ...ask, url: null, issue: null }])
+  })
+
+  it(`keeps a row's own issues when a namesake in other letters is of another group`, () => {
+    const groups = new Map([...GROUPS, [`Loose`, GROUPS.get(`beta`)!]])
+    const overview = wordedOverview(`loose`, `acme/loose#7`)
+    const scoped = scopedOverview(overview, memberOfA(true), groups)
+    expect(worded(scoped)).toEqual(worded(overview))
+    const others = scopedOverview(wordedOverview(`alpha`, `acme/loose#7`), memberOfA(true), groups)
+    expect(worded(others)).toEqual(worded(wordedOverview(`alpha`, `another group's issue`)))
+  })
+
+  it(`leaves every text to a viewer who sees every group and no group`, () => {
+    const scope = { groups: new Set([A, B]), unassigned: true }
+    const overview = wordedOverview(`alpha`, TEXT)
+    expect(scopedOverview(overview, scope, GROUPS)).toEqual(overview)
+  })
+
+  it(`keeps a missing title, note, skip, answer and blocker title missing`, () => {
+    const overview = wordedOverview(`alpha`, TEXT)
+    overview.runs[0].title = null
+    overview.running[0] = { ...overview.running[0], title: null, note: null }
+    const [row] = overview.waiting.rows
+    overview.waiting.rows = [
+      { ...row, answer: null },
+      { ...row, answer: { ...row.answer!, option: null, note: null } },
+    ]
+    Object.assign(overview.queue.open[0], { reason: null, skipped: null })
+    overview.queue.open[0].blockers[0].title = null
+    const scoped = scopedOverview(overview, memberOfA(false), GROUPS)
+    expect(scoped.runs[0].title).toBeNull()
+    expect([scoped.running[0].title, scoped.running[0].note]).toEqual([null, null])
+    expect(scoped.waiting.rows.map(({ answer }) => answer))
+      .toEqual([null, { ...row.answer, option: null, note: null }])
+    expect(scoped.queue.open[0]).toMatchObject({ reason: null, skipped: null })
+    expect(scoped.queue.open[0].blockers).toEqual([{ issue: `acme/alpha#4`, title: null }])
+  })
+})
+
+const pull = (repo: string) => `https://github.com/acme/${repo}/pull/1`
+const PULLS = [pull(`alpha`), pull(`beta`), pull(`loose`)]
+
+/** An overview whose open items are one of each of `projects`, each with the pull requests `prs`. */
+const pullsOverview = (prs: string[], projects = [`alpha`]): AdminOverview => ({
+  ...fullOverview(),
+  queue: { counts: {}, open: projects.map((project) => ({ ...queueItem(project), prs })) },
+})
+
+const pulls = ({ queue }: EngineOverview) => queue!.open.map((item) => item.prs)
+
+describe(`a queue item's pull requests (#2057)`, () => {
+  it(`drops those in another group's repository, keeping no group's only for who sees those`, () => {
+    const shown = (unassigned: boolean) =>
+      pulls(scopedOverview(pullsOverview(PULLS), memberOfA(unassigned), GROUPS))
+    expect(shown(false)).toEqual([[pull(`alpha`)]])
+    expect(shown(true)).toEqual([[pull(`alpha`), pull(`loose`)]])
+  })
+
+  it(`counts a repository that differs only in letter case as that project's`, () => {
+    const overview = pullsOverview([`https://github.com/Acme/Beta/pull/9`])
+    expect(pulls(scopedOverview(overview, memberOfA(true), GROUPS))).toEqual([[]])
+  })
+
+  it(`keeps a row's own when a namesake in other letters is of another group`, () => {
+    const groups = new Map([...GROUPS, [`Loose`, GROUPS.get(`beta`)!]])
+    const overview = pullsOverview([pull(`loose`)], [`alpha`, `loose`])
+    expect(pulls(scopedOverview(overview, memberOfA(true), groups))).toEqual([[], [pull(`loose`)]])
+  })
+
+  it(`drops an entry that is no pull request address, also for a viewer of every group`, () => {
+    const others = [
+      `12`,
+      `#12`,
+      `acme/alpha#12`,
+      `https://github.com/acme/alpha/issues/12`,
+      `https://gitlab.com/acme/alpha/pull/12`,
+      `https://github.com/acme/alpha/pull/6/files`,
+    ]
+    const overview = pullsOverview([...others, ...PULLS])
+    const everyGroup = { groups: new Set([A, B]), unassigned: true }
+    expect(pulls(scopedOverview(overview, everyGroup, GROUPS))).toEqual([PULLS])
+    expect(scopedOverview(overview, null, GROUPS)).toBe(overview)
+  })
+})
+
+/** An open stretch of `group`, whose cause and red mains name an issue of each {@link GROUPS} project. */
+const standstill = (id: string, group: string): Standstill => ({
+  id,
+  group: { id: group, name: `Group ${id}` },
+  startedAt: NOW,
+  cause: `blocked by acme/alpha#5, acme/beta#6`,
+  ceiling: false,
+  redMains: [
+    { repo: `acme/alpha`, issue: `acme/alpha#5` },
+    { repo: `acme/alpha-site`, issue: `acme/beta#6` },
+    { repo: `acme/alpha-docs`, issue: null },
+  ],
+})
+
+describe(`scopedOverview's groups that stand still (#919)`, () => {
+  const overview = () => ({
+    ...fullOverview(),
+    standstills: [standstill(`one`, A), standstill(`two`, B)],
+  })
+
+  it(`keeps only the lines of the viewer's groups`, () => {
+    const lines = (scope: GroupScope) =>
+      scopedOverview(overview(), scope, GROUPS).standstills?.map((line) => line.id)
+    expect(lines(memberOfA(false))).toEqual([`one`])
+    expect(lines({ groups: new Set([B]), unassigned: true })).toEqual([`two`])
+    expect(lines({ groups: new Set(), unassigned: true })).toEqual([])
+    expect(lines({ groups: new Set([A, B]), unassigned: true })).toEqual([`one`, `two`])
+  })
+
+  it(`hides another group's issue in the cause and in a red main's fix`, () => {
+    const [line] = scopedOverview(overview(), memberOfA(false), GROUPS).standstills!
+    expect(line.cause).toBe(`blocked by acme/alpha#5, another group's issue`)
+    expect(line.redMains).toEqual([
+      { repo: `acme/alpha`, issue: `acme/alpha#5` },
+      { repo: `acme/alpha-site`, issue: null },
+      { repo: `acme/alpha-docs`, issue: null },
+    ])
+  })
 })
 
 describe(`scopedPage`, () => {
   const page = (): EngineOverview => ({
     ...linkedOverview(),
     project: `alpha`,
-    acrossProjects: null,
+    projects: null,
+    banner: null,
     account: {
       name: `a@example.com`,
       signedIn: true,
@@ -381,11 +580,11 @@ describe(`scopedPage`, () => {
 
   it(`returns the host's page unchanged`, () => {
     const host = page()
-    expect(scopedPage(host, null, GROUPS)).toBe(host)
+    expect(scopedPage(host, null, GROUPS, PROJECTS)).toBe(host)
   })
 
   it(`drops another group's linked issues from the page of a project the viewer sees`, () => {
-    const scoped = linked(scopedPage(page(), memberOfA(false), GROUPS)!)
+    const scoped = linked(scopedPage(page(), memberOfA(false), GROUPS, PROJECTS)!)
     expect(scoped).toEqual({
       runs: [null, `acme/alpha#8`, null],
       running: [null, `acme/alpha#8`, null],
@@ -394,6 +593,28 @@ describe(`scopedPage`, () => {
       blockers: Array(3).fill([`Title of acme/alpha#5`]),
     })
   })
+
+  it(`drops a queue item's pull requests in another group's repository (#2057)`, () => {
+    const read = { ...page(), queue: pullsOverview(PULLS).queue }
+    const scoped = scopedPage(read, memberOfA(false), GROUPS, PROJECTS)!
+    expect(pulls(scoped)).toEqual([[pull(`alpha`)]])
+  })
+
+  it(`hides another group's issue in every text of a run, a waiting row and a queue item (#2093)`, () => {
+    const { account } = page()
+    const read = { ...wordedOverview(`alpha`, TEXT), account }
+    const scoped = scopedPage(read, memberOfA(false), GROUPS, PROJECTS)!
+    expect(worded(scoped)).toEqual(worded(wordedOverview(`alpha`, CUT)))
+  })
+
+  it(`tells a namesake in other letters by the names it is given, not by the page's own list (#2045)`, () => {
+    const own = { ...page(), projects: [] }
+    own.runs = [{ ...own.runs![0], parentIssue: `acme/Alpha#9` }]
+    const parent = (names: string[]) =>
+      scopedPage(own, memberOfA(false), GROUPS, names)!.runs![0].parentIssue
+    expect(parent([...PROJECTS, `Alpha`])).toBeNull()
+    expect(parent(PROJECTS)).toBe(`acme/Alpha#9`)
+  })
 })
 
 describe(`withoutEndedPause`, () => {
@@ -401,7 +622,7 @@ describe(`withoutEndedPause`, () => {
     const overview = fullOverview()
     return { ...overview, banner: { ...overview.banner, paused: `deploy`, pausedUntil } }
   }
-  const pauseOf = ({ banner }: EngineOverview) => [banner.paused, banner.pausedUntil]
+  const pauseOf = ({ banner }: EngineOverview) => [banner?.paused, banner?.pausedUntil]
 
   it(`drops a timed pause whose end has come, as a kept overview read before it still has it`, () => {
     const kept = paused(`2026-11-11T22:30:00.000Z`)

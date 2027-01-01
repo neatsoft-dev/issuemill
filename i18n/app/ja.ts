@@ -2,6 +2,16 @@ import type { Catalog } from "@spy4x/platform/universal/i18n"
 
 export default {
   "AppShell.attachFiles": "このメモにファイルを添付",
+  "AppShell.copyNoteLink": "このメモのリンクをコピー",
+  "AppShell.deleteGroup": "このグループを削除",
+  "AppShell.deleteNote": "このメモを削除",
+  "AppShell.deleteTag": "このタグを削除",
+  "AppShell.duplicateNote": "このメモを複製",
+  "AppShell.exportGroup": "このグループをJSONでエクスポート",
+  "AppShell.exportGroupSpreadsheets": "このグループを表計算ファイルでエクスポート",
+  "AppShell.leaveGroup": "このグループを退出",
+  "AppShell.moveNote": "このメモを別のグループに移動",
+  "AppShell.transferGroup": "このグループのオーナー権限を譲渡",
   "AttachmentMessages.load": "ファイルを読み込めませんでした",
   "AttachmentMessages.type":
     "{name}は添付できません。添付できるのはJPEG、PNG、WebP、GIFの画像とPDFファイルのみです。",
@@ -18,7 +28,6 @@ export default {
     "other":
       "1つのメモに添付できるファイルは{max}件までです。{count}件は添付されませんでした：{names}。",
   },
-  "AttachmentMessages.uploaded": "{name}をアップロードしました",
   "AttachmentMessages.notReallyPdf": "{name}は実際にはPDFではないため、添付されませんでした。",
   "AttachmentMessages.notReallyJpeg":
     "{name}は実際にはJPEG画像ではないため、添付されませんでした。",
@@ -28,6 +37,34 @@ export default {
   "AttachmentMessages.notReallyGif": "{name}は実際にはGIF画像ではないため、添付されませんでした。",
   "AttachmentMessages.remove": "{name}を外せませんでした。接続を確認して、もう一度お試しください。",
   "AttachmentMessages.linkExpired": "このリンクは期限切れです。もう一度お試しください。",
+  "BlogComment.title": "コメントを書く",
+  "BlogComment.loading": "記事を読み込んでいます…",
+  "BlogComment.loadFailed": "記事を読み込めませんでした。接続を確認して、もう一度お試しください。",
+  "BlogComment.retry": "再試行",
+  "BlogComment.gone": "この記事はもうありません。",
+  "BlogComment.field": "コメント",
+  "BlogComment.hint": "コメントは、担当者が1件ずつ読んでから表示されます。",
+  "BlogComment.send": "送信",
+  "BlogComment.sending": "送信しています…",
+  "BlogComment.back": "記事に戻る",
+  "BlogComment.sentTitle": "コメントは承認待ちです",
+  "BlogComment.sentText": "承認されると、記事の下に表示されます。",
+  "BlogComment.tooMany": {
+    "other": "短い時間に何件もコメントを送信しました。{count}分後にもう一度お試しください。",
+  },
+  "BlogComment.offlineTitle": "オフラインです",
+  "BlogComment.offline":
+    "コメントの送信にはインターネット接続が必要です。書いた内容は、オンラインに戻るまでここに残ります。",
+  "BlogComment.discardTitle": "コメントを破棄しますか？",
+  "BlogComment.discardMessage": "このコメントはまだ送信されていません。",
+  "BlogComment.discardLeave": "コメントを破棄",
+  "BlogComment.discardStay": "書き続ける",
+  "Frame.overview": "概要",
+  "Frame.notes": "メモ",
+  "Frame.activity": "アクティビティ",
+  "Frame.groups": "グループ",
+  "Frame.search": "検索",
+  "Frame.tags": "タグ",
   "Frame.shortcuts": "キーボードショートカット",
   "Frame.signOut": "ログアウト",
   "Frame.user": "ユーザー",
@@ -35,7 +72,8 @@ export default {
   "GroupActivity.forbiddenHint": "何が変わったか知りたいときは、管理者に聞いてください。",
   "GroupActivity.loading": "アクティビティを読み込んでいます…",
   "GroupActivity.empty": "まだ何も起きていません。",
-  "GroupActivity.emptyHint": "グループやメモの変更がここに表示されます。",
+  "GroupActivity.emptyHint": "グループ、メモ、タグの変更がここに表示されます。",
+  "GroupActivity.emptyHintGroupOnly": "グループの変更がここに表示されます。",
   "GroupActivity.loadingMore": "読み込んでいます…",
   "GroupActivity.loadMore": "さらに読み込む",
   "GroupActivity.openNote": "メモを開く",
@@ -161,7 +199,10 @@ export default {
   "GroupEditor.onlyGroup": "唯一のグループです",
   "GroupEditor.switch": "このグループに切り替える",
   "GroupEditor.transfer": "オーナー権限を譲渡",
-  "GroupEditor.export": "グループをエクスポート…",
+  "GroupEditor.export": "JSONでエクスポート",
+  "GroupEditor.exportHint": "再インポートできるのはこれだけです",
+  "GroupEditor.exportSpreadsheets": "表計算ファイルでエクスポート",
+  "GroupEditor.exportSpreadsheetsHint": "表計算アプリや会計士向けのZIP",
   "GroupEditor.exporting": "準備しています…",
   "GroupEditor.offline": "オフラインです",
   "GroupEditor.moveAll": "すべてのデータを移動…",
@@ -195,6 +236,8 @@ export default {
     "other":
       "グループは中身ごと、すべてのメンバーの画面からすぐに消えます。開いていたメンバーは自分の別のグループに切り替わり、グループがなくなった人には「Personal」という空のグループが新しく作られます。{count}日間は「グループ」ページから復元できます。それを過ぎると、中身ごと完全に削除されます。",
   },
+  "GroupEditor.deleteProjects":
+    "進行中の実行はそのまま完了します。各プロジェクトでは、グループを復元するか、管理者がそのプロジェクトを有効なグループに移動するまで、新しい実行、マージ、キューに入っているリリースは保留になります。",
   "GroupEditor.optional": "任意",
   "GroupEditor.offlineCreate":
     "今のうちに入力しておけますが、グループの作成にはインターネット接続が必要です。",
@@ -262,6 +305,7 @@ export default {
   "GroupImport.tooLarge": "ファイルが{size} MBを超えています。",
   "GroupImport.checking": "ファイルを確認しています…",
   "GroupImport.contains": "内容：{contents}。",
+  "GroupImport.skipped": "このアプリではオフになっているため、インポートされません：{contents}。",
   "GroupImport.refused": "このファイルはインポートできません。何も保存されていません。",
   "GroupImport.unchecked": "ファイルを確認できませんでした。",
   "GroupImport.title": "グループをインポート",
@@ -285,6 +329,16 @@ export default {
     "other":
       "新しいグループは無料プランから始まり、メモは{count}件まで保存できます。このファイルには{notes}が含まれています。",
   },
+  "GroupImport.planMembers": {
+    "other":
+      "新しいグループは無料プランから始まり、メンバーは{count}人までです。このファイルはその上限を超えています。",
+  },
+  "GroupImport.planFiles": {
+    "other":
+      "新しいグループは無料プランから始まり、ファイルは{count}件までです。このファイルはその上限を超えています。",
+  },
+  "GroupImport.planStorage":
+    "新しいグループは無料プランから始まり、添付ファイルは合計{size} MBまでです。このファイルはその上限を超えています。",
   "GroupImport.failed": "インポートが中断され、何も保存されませんでした。もう一度お試しください。",
   "GroupImport.name": "名前",
   "GroupImport.importing": "インポートしています…",
@@ -292,6 +346,118 @@ export default {
   "GroupImport.imported": "グループをインポートしました",
   "GroupImport.importedBody": "{contents}を「{name}」にインポートしました。",
   "GroupImport.nameInvalid": "グループ名は1〜100文字で入力してください。",
+  "Import.title": "インポート",
+  "Import.file": "ファイル",
+  "Import.fileHint":
+    "{types} ファイル、{size} MB・{rows} 行まで。1 行目に列名を書くこともできます。",
+  "Import.optionsFirst": "先に上の項目を入力してください。",
+  "Import.browse": "ファイルを選択",
+  "Import.tooLarge": "{name} は {size} MB を超えています。",
+  "Import.wrongType": "{name} は {types} ファイルではありません。",
+  "Import.uploading": "{file} をアップロード中…",
+  "Import.uploadFailed": "ファイルをアップロードできませんでした。もう一度お試しください。",
+  "Import.recent": "最近のインポート",
+  "Import.statusReading": "読み込み中",
+  "Import.statusReady": "列の対応付け待ち",
+  "Import.statusFailed": "失敗",
+  "Import.statusNeedsInput": "入力待ち",
+  "Import.statusCommitting": "インポート中",
+  "Import.statusCommitted": "インポート済み",
+  "Import.statusUndone": "取り消し済み",
+  "Import.reading": "{file} を読み込み中…",
+  "Import.readFailed": "このファイルを読み込めませんでした",
+  "Import.chooseAnother": "別のファイルを選択",
+  "Import.needsInput": "このファイルには追加の情報が必要です",
+  "Import.needsInputNoForm":
+    "このファイルはここでは読み込めません。別のファイルを選択してください。",
+  "Import.readAgain": "もう一度読み込む",
+  "Import.readingAgain": "もう一度読み込んでいます…",
+  "Import.match": "列を対応付けてください",
+  "Import.checked": {
+    "other": "{count} 行のうち {valid} 行をインポートできます。",
+  },
+  "Import.further": "ファイルのさらに先",
+  "Import.line": "行",
+  "Import.emptyCell": "空",
+  "Import.problem": "問題",
+  "Import.more": {
+    "other": "ほか{count}件",
+  },
+  "Import.noValid": "すべての行に問題があります。ファイルを直すか、列を変えてください。",
+  "Import.allSkipped": "すべての行がスキップされるため、何もインポートされません。",
+  "Import.review": "行を確認",
+  "Import.reviewTable": "ファイルの行",
+  "Import.toImport": {
+    "other": "インポート {count} 件",
+  },
+  "Import.skipped": {
+    "other": "スキップ {count} 件",
+  },
+  "Import.filter": "表示する行",
+  "Import.filterAll": "すべて",
+  "Import.filterToImport": "インポートする行",
+  "Import.filterSkipped": "スキップ",
+  "Import.reviewNone": "該当する行はありません。",
+  "Import.status": "状態",
+  "Import.willImport": "インポートされます",
+  "Import.keep": "それでもインポート",
+  "Import.keepLine": "{line} 行目をそれでもインポート",
+  "Import.choiceLine": "{field}（{line} 行目）",
+  "Import.showMore": {
+    "other": "さらに {count} 件表示",
+  },
+  "Import.committing": "インポート中…",
+  "Import.leave": "このページを離れても、インポートは続きます。",
+  "Import.leftOut": {
+    "other": "問題のある {count} 行はインポートされませんでした。",
+  },
+  "Import.saveFailed": "何もインポートされませんでした",
+  "Import.importAnother": "別のファイルをインポート",
+  "Import.undo": "インポートを取り消す",
+  "Import.undoing": "取り消し中…",
+  "Import.cancel": "キャンセル",
+  "Import.cancelImport": "インポートを中止",
+  "Import.cancelling": "中止しています…",
+  "Import.cancelTitle": "このインポートを中止しますか？",
+  "Import.cancelText":
+    "ファイルとプレビューは削除されます。このファイルからはまだ何も保存されていません。",
+  "Import.cancelKeep": "残す",
+  "Import.undone": "インポートを取り消しました",
+  "Import.gone": "このインポートはもうありません",
+  "Import.goneText": "インポートされなかったファイルは 1 日後に削除されます。",
+  "Import.viewer":
+    "{group} でのあなたの役割は閲覧者です。管理者かオーナーに編集者の役割を頼んでください。",
+  "Import.offline": "オフラインです。ファイルをインポートするには接続が必要です。",
+  "Import.failed": "問題が発生しました。何も変更されていません。もう一度お試しください。",
+  "ImportNotes.title": "メモをインポート",
+  "ImportNotes.fieldTitle": "タイトル",
+  "ImportNotes.fieldBody": "本文",
+  "ImportNotes.submit": {
+    "other": "{count}件のメモをインポート",
+  },
+  "ImportNotes.committing": {
+    "other": "{count}件のメモをインポート中…",
+  },
+  "ImportNotes.committingUncounted": "メモをインポート中…",
+  "ImportNotes.committed": {
+    "other": "{count}件のメモをインポートしました",
+  },
+  "ImportNotes.undoTitle": {
+    "other": "このインポートの{count}件のメモを削除しますか？",
+  },
+  "ImportNotes.undoText": {
+    "other":
+      "削除したメモに移り、グループの誰でも {count} 日間は復元できます。インポート後に編集したメモも削除されます。",
+  },
+  "ImportNotes.undoConfirm": {
+    "other": "{count}件のメモを削除",
+  },
+  "ImportNotes.undone": {
+    "other": "{count}件のメモを削除したメモに移しました。",
+  },
+  "ImportNotes.showRemoved": "削除したメモを表示",
+  "ImportNotes.goTo": "メモへ移動",
+  "ImportNotes.viewerTitle": "ここではメモをインポートできません",
   "GroupInvitations.viewersOnly":
     "このグループのプランでは、招待で追加できるのは閲覧者のみです。編集者や管理者も招待するには、有料プランにアップグレードしてください。",
   "GroupInvitations.copyNow": "今すぐこのリンクをコピーしてください。二度と表示されません。",
@@ -347,7 +513,7 @@ export default {
   "GroupInvitations.verifyEmail": "メールアドレスを確認",
   "GroupInvitations.notForYou":
     "この招待は別のメールアドレス宛てに送られています。ご自身のアドレスであれば、先に<link>プロフィール</link>で確認するか、そのアドレスを使っているアカウントでログインしてください。",
-  "GroupInvitations.somethingWrong": "問題が発生しました。もう一度お試しください。",
+  "GroupInvitations.somethingWrong": "招待の操作を完了できませんでした。もう一度お試しください。",
   "GroupInvitations.unreachable": "サーバーに接続できません。もう一度お試しください。",
   "GroupMembers.unnamed": "名前のないメンバー",
   "GroupMembers.title": "メンバー",
@@ -357,6 +523,8 @@ export default {
     "other": "メンバー{count}人のうち、最初の{shown}人を表示しています。",
   },
   "GroupMembers.you": "自分",
+  "GroupMembers.guest": "ゲスト",
+  "GroupMembers.waitingForDeletion": "削除待ち",
   "GroupMembers.lastSeen": "最終アクセス<value>{when}</value>",
   "GroupMembers.saving": "保存しています…",
   "GroupMembers.actions": "{name}の操作",
@@ -390,10 +558,13 @@ export default {
     "{notes}を「<value>{from}</value>」から「<value>{to}</value>」に移動しました。削除済みのメモはこのグループに残り、グループを削除すると一緒に削除されます。",
   "GroupMoveAll.doneWithTags":
     "{notes}と{tags}を「<value>{from}</value>」から「<value>{to}</value>」に移動しました。削除済みのメモはこのグループに残り、グループを削除すると一緒に削除されます。",
+  "GroupMoveAll.doneUnnamed":
+    "{notes}を「<value>{from}</value>」から別のグループに移動しました。削除済みのメモはこのグループに残り、グループを削除すると一緒に削除されます。",
+  "GroupMoveAll.doneWithTagsUnnamed":
+    "{notes}と{tags}を「<value>{from}</value>」から別のグループに移動しました。削除済みのメモはこのグループに残り、グループを削除すると一緒に削除されます。",
   "GroupMoveAll.keep": "グループを残す",
   "GroupMoveAll.delete": "「{name}」を削除…",
   "GroupMoveAll.failed": "データを移動できませんでした",
-  "GroupMoveAll.otherGroup": "移動先のグループ",
   "GroupPicker.label": "グループ：{name}",
   "GroupPicker.choose": "グループを選択",
   "GroupPicker.tip": "{name} · {role}",
@@ -403,6 +574,8 @@ export default {
   "GroupPicker.sheetHeading": "グループ",
   "GroupTransfer.explanation":
     "相手がオーナーになり、ご自身は管理者になります。グループの削除、プランの管理、再度の譲渡ができるのはオーナーだけです。アカウントを削除する前に、他の人と共有しているグループをすべて譲渡してください。",
+  "GroupTransfer.subscription":
+    "現在の請求期間が終了すると、あなたのサブスクリプションは終了し、新しいオーナーがプランを選びます。",
   "GroupTransfer.newOwner": "新しいオーナー",
   "GroupTransfer.typeName": "確認のため「{name}」と入力してください",
   "GroupTransfer.password": "現在のパスワード",
@@ -412,7 +585,7 @@ export default {
   "GroupTransfer.failed": "グループを譲渡できませんでした",
   "GroupTransfer.unreachable": "サーバーに接続できません。もう一度お試しください。",
   "GroupTransfer.tooManyAttempts": "試行回数が多すぎます。数分待ってから、もう一度お試しください。",
-  "GroupTransfer.somethingWrong": "問題が発生しました。もう一度お試しください。",
+  "GroupTransfer.somethingWrong": "オーナー権限を譲渡できませんでした。もう一度お試しください。",
   "Groups.title": "グループ",
   "Groups.new": "新しいグループ",
   "Groups.import": "グループをインポート…",
@@ -440,7 +613,7 @@ export default {
   "Groups.roleEditor": "編集者",
   "Groups.roleAdmin": "管理者",
   "Groups.roleOwner": "オーナー",
-  "Groups.loadFailed": "グループを読み込めませんでした",
+  "Groups.loadFailed": "グループを読み込めませんでした。接続を確認して、もう一度お試しください。",
   "Groups.deleteFailed": "グループを削除できませんでした",
   "Groups.restoreFailed": "グループを復元できませんでした",
   "InvitationNew.back": "メンバー一覧に戻る",
@@ -464,14 +637,17 @@ export default {
   "InvitationNew.discardLeave": "変更を破棄",
   "InvitationNew.discardStay": "編集を続ける",
   "GroupBillingPanel.planFree": "無料",
+  "GroupBillingPanel.noPlan": "<plan>プランなし</plan>",
   "GroupBillingPanel.paymentFailed": {
     "other":
       "支払いに失敗しました。{plan}を続けるには、{count}日以内（{date}まで）に「カードを変更」からカード情報を更新してください。",
   },
   "GroupBillingPanel.paymentFailedFree":
     "支払いに失敗したため、グループは無料プランに切り替わりました。{plan}に戻すには、「カードを変更」からカード情報を更新してください。",
+  "GroupBillingPanel.paymentFailedNoPlan":
+    "支払いに失敗したため、グループに有効なプランがなくなりました。{plan}に戻すには、「カードを変更」からカード情報を更新してください。",
   "GroupBillingPanel.offline": "サーバーに接続できません。もう一度お試しください。",
-  "GroupBillingPanel.unreadable": "プランを読み込めませんでした。",
+  "GroupBillingPanel.unreadable": "プランを読み込めませんでした",
   "GroupBillingPanel.unsafePage":
     "決済サービスから、このアプリでは開けないアドレスが返されました。",
   "GroupBillingPanel.checkoutUnreachable":
@@ -501,6 +677,8 @@ export default {
   },
   "GroupBillingPanel.upgrade": "{plan}にアップグレード",
   "GroupBillingPanel.trialUsed": "無料トライアルは別のグループですでに使用済みです。",
+  "GroupBillingPanel.trialUsedOn":
+    "無料トライアルはグループ「<name>{name}</name>」ですでに使用済みです。",
   "GroupBillingPanel.finePrint":
     "メンバー1人ごとに毎月請求されます。いつでも解約でき、期間の終わりまで{plan}を使えます。",
   "GroupBillingPanel.trialEnds": {
@@ -515,7 +693,13 @@ export default {
     "{plan}は{date}に終了し、その後グループは無料プランに切り替わります。",
   "GroupBillingPanel.endingNoDate":
     "{plan}は今の期間の終わりに終了し、その後グループは無料プランに切り替わります。",
+  "GroupBillingPanel.endingNoPlan":
+    "{plan}は{date}に終了し、その後グループに有効なプランはなくなります。",
+  "GroupBillingPanel.endingNoDateNoPlan":
+    "{plan}は今の期間の終わりに終了し、その後グループに有効なプランはなくなります。",
   "GroupBillingPanel.renew": "{plan}を更新",
+  "GroupBillingPanel.gift": "このプランは{date}までギフトとして提供されています。",
+  "GroupBillingPanel.giftNoEnd": "このプランはギフトとして提供されています。終了日はありません。",
   "GroupBillingPanel.planHeading": "<plan>{plan}</plan>プラン",
   "GroupBillingPanel.confirming":
     "Stripeがプランを確認しています。このページは自動で更新されます。",
@@ -523,7 +707,7 @@ export default {
   "GroupBillingPanel.paymentMethodText": "このプランの料金をStripeが請求するカードです。",
   "GroupBillingPanel.changeCard": "カードを変更",
   "GroupBillingPanel.invoices": "請求書",
-  "GroupBillingPanel.invoicesText": "すべての請求書と領収書を閲覧・ダウンロードできます。",
+  "GroupBillingPanel.invoicesText": "プランの請求書と領収書を閲覧・ダウンロードできます。",
   "GroupBillingPanel.viewInvoices": "請求書を見る",
   "GroupBillingPanel.cancelTitle": "{plan}を解約",
   "GroupBillingPanel.cancelFree": "{date}より前に解約すれば、料金はかかりません。",
@@ -569,8 +753,67 @@ export default {
   "GroupBillingPanel.refund": {
     "other": "気が変わったら、{count}日以内にお申し出いただければ全額返金します。",
   },
+  "GroupBillingPanel.yearlyOffer": "年払いなら年額{price}で、{amount}お得です。",
+  "GroupBillingPanel.yearlyOfferMember":
+    "年払いならメンバー1人あたり年額{price}で、{amount}お得です。",
+  "GroupBillingPanel.continueToPaymentYear": "年払いで支払いに進む",
+  "GroupBillingPanel.upgradeYear": "{plan}に年払いでアップグレード",
+  "GroupBillingPanel.renewsYear": "本日{amount}、その後は解約するまで毎年{amount}が請求されます。",
+  "GroupBillingPanel.renewsYearTrial": {
+    "other": "{count}日間無料、その後は解約するまで毎年{amount}が請求されます。",
+  },
   "GroupBillingPanel.joinInstead":
     "ほかの人のグループに参加する場合は、支払いはせずに、そのグループのオーナーから招待リンクをもらってください。",
+  "ReferralLink.title": "友だちを招待",
+  "ReferralLink.description":
+    "リンクをシェアしましょう。友だちがこのリンクから登録して支払うと、お二人とも1か月無料になります。",
+  "ReferralLink.label": "あなたの紹介リンク",
+  "ReferralLink.copy": "リンクをコピー",
+  "ReferralLink.copied": "リンクをコピーしました",
+  "GroupPurchases.title": "買い切りの商品",
+  "GroupPurchases.description": "お支払いは1回限りで、その後の請求はありません。",
+  "GroupPurchases.bought": "<group>{group}</group>が購入した商品です。",
+  "GroupPurchases.boughtMember":
+    "<group>{group}</group>が購入した商品です。購入できるのは、グループのオーナーだけです。",
+  "GroupPurchases.buy": "購入",
+  "GroupPurchases.buyLabel": "{product}を購入（Stripeが開きます）",
+  "GroupPurchases.total": "お支払いの前に、Stripeで合計金額を確認できます。",
+  "GroupPurchases.history": "購入履歴",
+  "GroupPurchases.confirming":
+    "お支払い済みの場合、Stripe が支払いを確認すると、購入内容がここに表示されます。確認には数日かかることがあります。再度支払う前に購入履歴をご確認ください。",
+  "GroupPurchases.checkHistory": "「{group}」の最近の購入内容をご確認ください。",
+  "PurchaseList.credits": "クレジットパック",
+  "PurchaseList.times": "× {count}",
+  "PurchaseList.refunded": "{date}に返金済み",
+  "PlanOffer.heading": "{name}（お支払いは1回のみ）",
+  "PlanOffer.covers": {
+    "other":
+      "サブスクリプションのすべての内容を、グループ全体で使えます（メンバー{count}人まで）。お支払いは一度だけで、更新はありません。",
+  },
+  "PlanOffer.coversNoCap":
+    "サブスクリプションのすべての内容を、グループ全体で使えます。お支払いは一度だけで、更新はありません。",
+  "PlanOffer.until": "{date}（UTC）まで{now}。以降は{price}です。",
+  "PlanOffer.onSaleUntil": "{date}（UTC）まで{now}。",
+  "PlanOffer.subscribed":
+    "購入すると、サブスクリプションは現在の期間の終わりに終了し、以降の請求はありません。",
+  "PlanOffer.subscribedUntil":
+    "購入すると、サブスクリプションは{date}に終了し、以降の請求はありません。",
+  "PlanOffer.alreadyCancelled":
+    "サブスクリプションはすでに解約済みで、{date}に終了します。以降の請求はありません。",
+  "PlanOffer.pastDue":
+    "購入すると、サブスクリプションは{date}に終了し、更新されません。それまでは、失敗したお支払いをStripeが引き続き請求する場合があります。",
+  "PlanOffer.confirming":
+    "お支払いが済んでいれば、Stripeで確認が取れしだい、このページは自動で更新されます。数日かかることがあるため、もう一度支払わないでください。",
+  "PlanOffer.done": "お支払いを確認しました",
+  "PlanOffer.doneText": "「{group}」は{plan}プランになりました。",
+  "PlanOffer.buy": "{product}を購入",
+  "OwnedPlan.text": "1回のお支払いで購入済みです。更新はありません。",
+  "OwnedPlan.ending": "サブスクリプションは{date}に終了し、以降の請求はありません。",
+  "OwnedPlan.cancel": "{plan}は購入済みのため、解約しても失うものはありません。",
+  "PurchaseList.quantity": "数量：{count}",
+  "PurchaseList.limit": {
+    "other": "最新の{count}件の購入を表示しています。",
+  },
   "HomeView.opening": "アプリを開いています…",
   "GroupBillingView.trialStarted": {
     "other": "{plan}の{count}日間トライアルが始まりました",
@@ -578,10 +821,10 @@ export default {
   "GroupBillingView.trialUntil": "「{group}」は{date}まで{plan}を利用できます。",
   "GroupBillingView.paid": "{plan}をご利用中です",
   "GroupBillingView.paidText": "Stripeが「{group}」のお支払いを確認しました。",
-  "NotificationsScreen.loadFailed": "通知を読み込めませんでした。",
-  "NotificationsScreen.loadMoreFailed": "これ以上通知を読み込めませんでした。",
-  "NotificationsScreen.readFailed": "既読にできませんでした。",
-  "NotificationsScreen.readAllFailed": "既読にできませんでした。",
+  "NotificationsScreen.loadFailed": "通知を読み込めませんでした",
+  "NotificationsScreen.loadMoreFailed": "続きの通知を読み込めませんでした",
+  "NotificationsScreen.readFailed": "既読にできませんでした",
+  "NotificationsScreen.readAllFailed": "すべて既読にできませんでした",
   "NotificationsScreen.invitedViewer": "「<group>{group}</group>」に閲覧者として招待されました。",
   "NotificationsScreen.invitedEditor": "「<group>{group}</group>」に編集者として招待されました。",
   "NotificationsScreen.invitedAdmin": "「<group>{group}</group>」に管理者として招待されました。",
@@ -593,10 +836,13 @@ export default {
   "NotificationsScreen.roleOwner": "「<group>{group}</group>」のオーナーになりました。",
   "NotificationsScreen.roleMember": "「<group>{group}</group>」のメンバーになりました。",
   "NotificationsScreen.invited": "「<group>{group}</group>」に招待されました。",
+  "NotificationsScreen.invitedUnnamed": "グループに招待されました。",
   "NotificationsScreen.roleChanged": "「<group>{group}</group>」でのロールが変更されました。",
+  "NotificationsScreen.roleChangedUnnamed": "グループでのロールが変更されました。",
   "NotificationsScreen.removed": "「<group>{group}</group>」から外されました。",
+  "NotificationsScreen.removedUnnamed": "グループから外されました。",
   "NotificationsScreen.owned": "「<group>{group}</group>」のオーナーになりました。",
-  "NotificationsScreen.someGroup": "あるグループ",
+  "NotificationsScreen.ownedUnnamed": "グループのオーナーになりました。",
   "NotificationsScreen.reminderFirstNote":
     "書いたばかりのメモを残しておきましょう。今はこのブラウザにしか保存されていません。ログイン方法を追加すると、どのデバイスからでも開けます。",
   "NotificationsScreen.reminderThirdVisit":
@@ -631,6 +877,8 @@ export default {
   "OnboardingCard.inviteTitle": "グループに誰かを招待する",
   "OnboardingCard.inviteText":
     "招待した人は、割り当てたロールで同じメモをリアルタイムに見られます。",
+  "OnboardingCard.inviteTextPlain":
+    "招待した人は、割り当てたロールでグループの変更をリアルタイムに見られます。",
   "OnboardingCard.inviteAction": "招待する",
   "OnboardingCard.notificationsTitle": "通知をオンにする",
   "OnboardingCard.notificationsText": "アプリを閉じていても、変更があれば通知が届きます。",
@@ -644,6 +892,8 @@ export default {
   "OnboardingCard.tourGroupsTitle": "グループ",
   "OnboardingCard.tourGroupsText":
     "メモはグループの中にあります。ここでグループを作成し、メンバーを招待してロールを選べます。",
+  "OnboardingCard.tourGroupsTextPlain":
+    "ここでグループを作成し、メンバーを招待してロールを選べます。",
   "OnboardingCard.tourNotificationsTitle": "通知",
   "OnboardingCard.tourNotificationsText": "招待など、離れている間に起きたこと。",
   "OnboardingCard.tourProfileTitle": "プロフィール",
@@ -652,6 +902,7 @@ export default {
   "OnboardingCard.goTo": "{place}へ移動",
   "OnboardingCard.goToHighlighted": "ハイライトされた項目へ移動",
   "OnboardingCard.title": "はじめに",
+  "OnboardingCard.firstSteps": "最初のステップ",
   "OnboardingCard.tourOffer": "はじめてですか？簡単なツアーをどうぞ。",
   "OnboardingCard.tourStart": "ツアーを見る",
   "OnboardingCard.tourSkip": "ツアーをスキップ",
@@ -678,10 +929,12 @@ export default {
   "OverviewScreen.emptyGroup": "{group}にはまだメモがありません",
   "OverviewScreen.emptyGroupText": "グループのメンバーがメモを追加すると、概要が埋まっていきます。",
   "OverviewScreen.newNote": "新しいメモ",
-  "OverviewScreen.choosePlanText": "追加を始めるには、プランを選んでください。",
+  "OverviewScreen.choosePlanText": "メモを追加するには、プランを選んでください。",
   "OverviewScreen.choosePlan": "プランを選ぶ",
   "OverviewScreen.allHidden": "すべてのウィジェットが非表示です",
   "OverviewScreen.allHiddenText": "表示したいウィジェットを選んでください。",
+  "OverviewScreen.noWidgets": "まだ表示するものはありません",
+  "OverviewScreen.noWidgetsText": "{group}のウィジェットがここに表示されます。",
   "OverviewScreen.gridLabel": "{group}の概要",
   "OverviewScreen.customiseText":
     "表示するウィジェットとその順番を選べます。レイアウトは他のデバイスにも反映されます。",
@@ -724,9 +977,15 @@ export default {
     "このグループのプランでは、メンバーのロールを下げたり外したりはできますが、上げることはできません。",
   "PlanRefusalNotice.openBilling": "「請求」タブを開く",
   "PlanRefusalNotice.askOwner": "グループのオーナーにプランのアップグレードを依頼してください。",
-  "PlanRefusalNotice.noPlanTitle": "{group}には有料プランがありません",
-  "PlanRefusalNotice.noPlanTitleUnnamed": "このグループには有料プランがありません",
-  "PlanRefusalNotice.noPlanText": "追加を始めるには、プランを選んでください。",
+  "PlanRefusalNotice.noNotesTitle": "{group}のプランではメモを追加できません",
+  "PlanRefusalNotice.noNotesTitleUnnamed": "このグループのプランではメモを追加できません",
+  "PlanRefusalNotice.noNotesText": "メモを追加するには、プランを選んでください。",
+  "PlanRefusalNotice.noMembersTitle": "{group}のプランでは他のメンバーを追加できません",
+  "PlanRefusalNotice.noMembersTitleUnnamed": "このグループのプランでは他のメンバーを追加できません",
+  "PlanRefusalNotice.noMembersText": "メンバーを追加するには、プランを選んでください。",
+  "PlanRefusalNotice.noFilesTitle": "{group}のプランではファイルを添付できません",
+  "PlanRefusalNotice.noFilesTitleUnnamed": "このグループのプランではファイルを添付できません",
+  "PlanRefusalNotice.noFilesText": "ファイルを添付するには、プランを選んでください。",
   "GuestProfile.accountType": "アカウントの種類",
   "GuestProfile.guestAccount": "ゲストアカウント。このブラウザからしか開けません。",
   "GuestProfile.methods": "ログイン方法",
@@ -750,12 +1009,15 @@ export default {
   "GuestProfile.uploadTitle": "インポートするにはログイン方法が必要です",
   "GuestProfile.uploadText":
     "先にアカウントにログイン方法を追加してから、ファイルをインポートしてください。",
-  "GuestProfile.billingTitle": "有料プランにはログイン方法が必要です",
+  "GuestProfile.billingTitle": "お支払いにはログイン方法が必要です",
   "GuestProfile.billingText":
-    "プランは、いつでもログインし直せるアカウントに請求されます。先にログイン方法を追加してください。",
+    "お支払いは、いつでもログインし直せるアカウントに紐づきます。先にログイン方法を追加してください。",
   "GuestProfile.telegramTitle": "Telegramにはログイン方法が必要です",
   "GuestProfile.telegramText":
     "連携したチャットは、ブラウザの外から本人として操作します。先にログイン方法を追加してください。",
+  "GuestProfile.commentTitle": "コメントするにはログイン方法が必要です",
+  "GuestProfile.commentText":
+    "先にアカウントにログイン方法を追加してから、コメントを書いてください。",
   "GuestProfile.otherTitle": "この操作にはログイン方法が必要です",
   "GuestProfile.otherText": "先にアカウントにログイン方法を追加してから、もう一度お試しください。",
   "GuestProfile.notNow": "今はしない",
@@ -776,6 +1038,8 @@ export default {
   "GuestScreens.offText": "ここでは、アカウントなしでアプリを試すことはできません。",
   "GuestScreens.terms":
     "続行すると、<terms>利用規約</terms>と<privacy>プライバシーポリシー</privacy>に同意したことになります。",
+  "GuestScreens.privacyOnly":
+    "データの利用方法については、<privacy>プライバシーポリシー</privacy>をご覧ください。",
   "GuestScreens.tryNow": "今すぐ試す",
   "GuestScreens.tryLine":
     "アカウントは不要です。あとでログイン方法を追加すれば、作ったものを残せます。",
@@ -784,8 +1048,8 @@ export default {
   "GuestScreens.tryFromSignIn": "このブラウザに、まっさらな新しいアカウントが作られます。",
   "GuestScreens.tryFromSignInDemo":
     "自由に試せるサンプルデータ入りの新しいアカウントが作られます。",
-  "GuestScreens.demoWipe":
-    "公開デモのゲストアカウントを使っています。ここのデータは、ログイン方法を追加していても毎晩{time}にすべてリセットされます。アカウントを残す流れを試すために、追加してみてください。",
+  "GuestScreens.demoWipe": "公開デモです。毎日{time}に消去されます。",
+  "GuestScreens.createRealAccount": "本番のアカウントを作成",
   "GuestScreens.banner":
     "このアカウントはこのブラウザの中にしかありません。ブラウザのデータが消去されると、なくなってしまいます。残すには、ログイン方法を追加してください。",
   "GuestScreens.hide": "このメッセージを非表示",
@@ -854,7 +1118,7 @@ export default {
   "GuestScreens.signOutAnyway": "ログアウトする",
   "GuestScreens.signOutText":
     "このアカウントにはログイン方法がないため、再びログインすることはできません。中のデータはすべて失われます。",
-  "GuestScreens.offline": "オフラインです。接続してから、もう一度お試しください。",
+  "GuestScreens.offline": "サーバーに接続できません。もう一度お試しください。",
   "GuestScreens.providerFailed":
     "{provider}での手続きが完了しませんでした。アカウントは変更されていません。もう一度試すか、別の方法を選んでください。",
   "GuestScreens.noPasskey":
@@ -871,6 +1135,7 @@ export default {
   "OAuthNotice.guestTaken": "そのログイン方法は別のアカウントのものです。",
   "PasswordResetScreen.forgotFailed": "コードを送信できませんでした",
   "PasswordResetScreen.resetFailed": "パスワードを変更できませんでした",
+  "PasswordResetScreen.sentTitle": "パスワード再設定コードを入力",
   "PasswordResetScreen.sent":
     "<email>{email}</email>で登録されたアカウントがあれば、そのアドレスにコードを送信しました。",
   "PasswordResetScreen.forgotDescription": {
@@ -894,10 +1159,25 @@ export default {
   "PasswordResetScreen.save": "新しいパスワードを保存",
   "MoveNote.title": "グループに移動",
   "MoveNote.cancel": "キャンセル",
-  "MoveNote.question":
-    "「<title>{title}</title>」の移動先を選んでください。そのグループの全員に表示されます。",
+  "MoveNote.hint": "移動先のグループの全員に表示されます。",
+  "MoveNote.move": "移動",
   "NewNote.title": "新しいメモ",
   "NewNote.close": "閉じる",
+  "Feedback.title": "フィードバックを送る",
+  "Feedback.close": "閉じる",
+  "Feedback.message": "メッセージ",
+  "Feedback.rating": "評価（任意）",
+  "Feedback.noRating": "評価なし",
+  "Feedback.mayQuote": "ウェブサイトで引用してもかまいません",
+  "Feedback.quoteName": "表示する名前（任意）",
+  "Feedback.quoteNameHint": "引用と一緒に表示されます。空欄にすると、名前なしで引用されます。",
+  "Feedback.showPicture": "プロフィール写真を表示する",
+  "Feedback.cancel": "キャンセル",
+  "Feedback.send": "送信",
+  "Feedback.sending": "送信しています…",
+  "Feedback.sent": "フィードバックを送信しました。ありがとうございます。",
+  "Feedback.failed":
+    "フィードバックを送信できませんでした。接続を確認して、もう一度お試しください。",
   "NewNote.titleLabel": "タイトル",
   "NewNote.groupLabel": "グループ",
   "NewNote.chooseGroup": "グループを選択",
@@ -915,6 +1195,8 @@ export default {
   "NoGroup.title": "このグループは存在しません。",
   "NoGroup.back": "グループ一覧に戻る",
   "NoteAttachments.title": "添付ファイル",
+  "NoteAttachments.retry": "再試行",
+  "NoteAttachments.loading": "読み込んでいます…",
   "NoteAttachments.count": "{count} / {max}",
   "NoteAttachments.attach": "ファイルを添付",
   "NoteAttachments.empty": "画像やPDFをここにドロップするか、ファイルを選択してください。",
@@ -971,23 +1253,29 @@ export default {
   "NoteEditor.tags": "タグ",
   "NoteEditorView.createdTitle": "メモを追加しました",
   "NoteEditorView.created": "「{title}」を作成しました。",
+  "NoteEditorView.copyTitle": "{title}（コピー）",
+  "NoteEditorView.duplicateFailed": "メモを複製できませんでした",
   "NoteEditorView.savedTitle": "メモを保存しました",
   "NoteEditorView.saved": "「{title}」を保存しました。",
+  "NoteEditor.lostAccess":
+    "このグループにはアクセスできなくなりました。ページを離れる前に下書きをコピーしてください。",
+  "NoteEditorView.groupChanged":
+    "別の場所でグループが変更されました。切り替えるには、この下書きを保存するか破棄してください。",
   "NoteEditorView.unsaved": "保存していない変更があります。今移動すると、変更は失われます。",
   "NoteMessages.titleRequired": "タイトルを入力してください。",
   "NoteMessages.conflict": "このメモは、開いた後に他の人によって変更されました。",
   "NoteMessages.deleteConflict": "そのメモは他の人によって変更されたため、削除されませんでした。",
   "NoteMessages.gone": "このメモは削除されました。",
-  "NoteMessages.load": "メモを読み込めませんでした",
+  "NoteMessages.load": "メモを読み込めませんでした。",
   "NoteMessages.create": "メモを作成できませんでした。もう一度お試しください。",
-  "NoteMessages.save": "メモを保存できませんでした",
-  "NoteMessages.delete": "メモを削除できませんでした",
-  "NoteMessages.move": "メモを移動できませんでした",
+  "NoteMessages.save": "メモを保存できませんでした。",
+  "NoteMessages.delete": "メモを削除できませんでした。",
+  "NoteMessages.move": "メモを移動できませんでした。",
   "NoteMessages.moveOffline":
     "メモの移動にはインターネット接続が必要です。オンラインに戻ってから、もう一度お試しください。",
   "NoteMessages.moveNone": "移動したいメモを選択してください。",
   "NoteMessages.moveUnsaved": "メモを移動する前に、変更を保存するか破棄してください。",
-  "NoteMessages.restore": "メモを復元できませんでした",
+  "NoteMessages.restore": "メモを復元できませんでした。",
   "NoteMessages.restoreOffline":
     "メモの復元にはインターネット接続が必要です。オンラインに戻ってから、もう一度お試しください。",
   "NoteMessages.restoreGone": "そのメモは削除済みのメモにもうありません。",
@@ -1020,6 +1308,7 @@ export default {
   "Notes.showLive": "メモを表示",
   "Notes.showDeleted": "削除したメモを表示",
   "Notes.select": "メモを選択",
+  "Notes.import": "メモをインポート…",
   "Notes.manageTags": "タグを管理",
   "Notes.readOnly": "これらのメモは閲覧できますが、変更できるのは編集者だけです。",
   "Notes.deletedBanner": {
@@ -1036,7 +1325,7 @@ export default {
     "other": "{count}件選択中",
   },
   "Notes.cancelSelect": "キャンセル",
-  "Notes.moveTo": "グループに移動",
+  "Notes.moveTo": "移動先のグループ",
   "Notes.moving": "移動しています…",
   "Notes.move": "移動",
   "Notes.updated": "<date>{date}</date>に更新",
@@ -1054,7 +1343,6 @@ export default {
   "NotesFilter.allTags": "すべてのタグを含む",
   "NotesFilter.author": "作成者",
   "NotesFilter.anyone": "全員",
-  "NotesFilter.you": "自分",
   "NotesFilter.search": "メモを検索",
   "NotesFilter.mine": "自分が作成",
   "NotesFilter.sortUpdated": "最終更新日",
@@ -1122,6 +1410,11 @@ export default {
   },
   "OfflineStatus.mine": "自分のバージョン",
   "OfflineStatus.noteGone": "このメモはもうこのグループにありません。",
+  "OfflineStatus.otherGroup": {
+    "other": "{group} の変更{count}件があなたの選択を待っています。",
+  },
+  "OfflineStatus.review": "変更を確認",
+  "OfflineStatus.reviewIn": "{group} の変更を確認",
   "OfflineStatus.sync": "同期",
   "OfflineStatus.tag": "タグ「{name}」",
   "OfflineStatus.tagGone": "このタグはもうこのグループにありません。",
@@ -1131,7 +1424,7 @@ export default {
       "オフラインで作成したタグを保存できなかったため、メモ{count}件からそのタグを外しました。メモはタグなしで保存されています。",
   },
   "OfflineStatus.theirs": "サーバーのバージョン",
-  "OfflineStatus.theirsUnknown": "サーバーのバージョンを取得できません。",
+  "OfflineStatus.theirsUnknown": "現在は取得できません。",
   "OfflineStatus.untitledNote": "無題のメモ",
   "OfflineStatus.useServers": "サーバーの内容を使う",
   "OfflineStatus.youDeletedNote": "このメモは自分で削除しました。",
@@ -1157,6 +1450,8 @@ export default {
   "Preferences.clockFromFormat": "表示形式に合わせる（{clock}）",
   "Preferences.clock12": "12時間制",
   "Preferences.clock24": "24時間制",
+  "Preferences.firstDay": "週の始まり",
+  "Preferences.firstDayFromFormat": "表示形式に合わせる（{day}）",
   "Preferences.deviceZone": "このデバイスは{city}時間（{offset}）に設定されています。",
   "Preferences.useZone": "{city}時間を使う",
   "Preferences.keepZone": "{city}時間のままにする",
@@ -1172,16 +1467,18 @@ export default {
     "オフラインのため、何も保存されませんでした。オンラインに戻ってから、もう一度お試しください。",
   "Preferences.failedInvalid": "それぞれの値をリストから選んでください。",
   "Preferences.updatedElsewhere": "別のデバイスから設定が更新されました。",
+  "Preferences.saved": "保存しました",
   "SeatPriceConfirm.hint":
     "メンバーが1人増えるごとに月額{price}が加算されるため、あと1人加わるとグループの料金は{now}から{next}になります。今の期間の残りの差額は、次回の請求書で請求されます。",
   "SeatPriceConfirm.hintYear":
     "メンバーが1人増えるごとに年額{price}が加算されるため、あと1人加わるとグループの料金は{now}から{next}になります。今の期間の残りの差額は、次回の請求書で請求されます。",
   "SeatPriceConfirm.accept": "参加者が増えるごとに料金が上がることに同意します",
+  "SeatPriceConfirm.notInApp":
+    "このグループはメンバーが増えるごとに請求額が上がるため、このアプリからは招待できません。",
   "ProfileAccount.name": "名前",
   "ProfileAccount.notSet": "未設定",
   "ProfileAccount.editName": "<hidden>名前を</hidden>編集",
   "ProfileAccount.email": "メールアドレス",
-  "ProfileAccount.enterCode": "コードを入力",
   "ProfileAccount.addEmail": "<hidden>メールアドレスを</hidden>追加",
   "ProfileAccount.changeEmail": "<hidden>メールアドレスを</hidden>変更",
   "ProfileAccount.editTitle": "名前を編集",
@@ -1192,12 +1489,16 @@ export default {
   "ProfileAccount.none": "なし。",
   "ProfileAccount.noneProvider":
     "なし。{provider}から確認済みのメールアドレスが共有されませんでした。",
+  "ProfileAccount.loadingEmail": "メールアドレスを読み込んでいます",
+  "ProfileAccount.pendingEmail":
+    "新しいメールアドレス<email>{email}</email>はコードの入力待ちです。",
   "ProfileExport.asking": "リクエストしています…",
   "ProfileExport.never":
-    "プロフィール、グループ、メモをJSONとCSVファイルにまとめたZIPです。作成には数分かかり、準備ができたらメールでお知らせします。",
+    "ZIPには、プロフィール、所属グループ、メモ、チャットでの質問、「対応が必要なこと」への回答がJSONとCSV形式で入っています。準備ができたらお知らせします。",
+  "ProfileExport.neverPlain":
+    "ZIPには、プロフィール、所属グループ、チャットでの質問、「対応が必要なこと」への回答がJSONとCSV形式で入っています。準備ができたらお知らせします。",
   "ProfileExport.download": "データをダウンロード",
-  "ProfileExport.preparing":
-    "ファイルを準備しています。準備ができたら、メールと通知でお知らせします。",
+  "ProfileExport.preparing": "ファイルを準備しています。準備ができたらお知らせします。",
   "ProfileExport.ready":
     "<hidden>ファイルの準備ができました。</hidden>準備完了：{size}、<day></day>まで。",
   "ProfileExport.changed": "その後に何か変更しましたか？<button>新しいファイルを準備する</button>",
@@ -1212,13 +1513,37 @@ export default {
     "ファイルのリクエストは1日1回までです。今日の{time}以降にもう一度お試しください。",
   "ProfileExport.tooSoonTomorrow":
     "ファイルのリクエストは1日1回までです。明日の{time}以降にもう一度お試しください。",
+  "DigestUnsubscribe.title": "週次ダイジェストを停止",
+  "DigestUnsubscribe.question": "週次ダイジェストのメールを停止しますか？",
+  "DigestUnsubscribe.submit": "ダイジェストを停止",
+  "DigestUnsubscribe.unsubscribing": "停止しています…",
+  "DigestUnsubscribe.unavailable":
+    "現在ダイジェストを停止できません。しばらくしてからもう一度お試しください。",
+  "DigestUnsubscribe.doneTitle": "ダイジェストを停止しました",
+  "DigestUnsubscribe.doneText": "週次ダイジェストのメールは届かなくなります。",
+  "DigestUnsubscribe.settings": "通知設定",
+  "DigestUnsubscribe.invalidTitle": "このリンクは使えません",
+  "DigestUnsubscribe.invalidText":
+    "リンクが不完全か、すでに無効です。最新のダイジェストメールにあるリンクを開いてください。",
   "ProfileNotifications.emptyTitle": "まだデバイスがありません",
   "ProfileNotifications.emptyText": "このブラウザを追加すると、ここで通知を受け取れます。",
-  "ProfileNotifications.device": "デバイス{id}",
+  "ProfileNotifications.unknownDevice": "不明なデバイス",
+  "ProfileNotifications.thisDevice": "このデバイス",
   "ProfileNotifications.added": "{date}に追加",
-  "ProfileNotifications.remove": "<hidden>デバイス{id}を</hidden>削除",
+  "ProfileNotifications.remove": "<hidden>{date}に追加した{device}を</hidden>削除",
   "ProfileNotifications.working": "処理しています…",
   "ProfileNotifications.add": "このデバイスを追加",
+  "ProfileWeeklyDigest.title": "週次ダイジェスト",
+  "ProfileWeeklyDigest.on": "週次ダイジェストのメール",
+  "ProfileWeeklyDigest.onHint": "グループで他の人が変更した内容を、週に1回お届けします。",
+  "ProfileWeeklyDigest.weekday": "曜日",
+  "ProfileWeeklyDigest.hour": "時刻",
+  "ProfileWeeklyDigest.save": "保存",
+  "ProfileWeeklyDigest.next": "次のダイジェスト: {date}",
+  "ProfileWeeklyDigest.loadFailed":
+    "ダイジェストの設定を今は読み込めません。しばらくしてからもう一度お試しください。",
+  "ProfileWeeklyDigest.saveFailed":
+    "ダイジェストの設定を今は保存できません。しばらくしてからもう一度お試しください。",
   "ProfilePicture.network":
     "写真をアップロードできませんでした。接続を確認して、もう一度お試しください。",
   "ProfilePicture.offline":
@@ -1261,6 +1586,8 @@ export default {
     "このデバイスを追加できませんでした。ブラウザでこのサイトの通知を許可してから、もう一度お試しください。",
   "ProfileScreen.pushRemoveFailed":
     "このデバイスを削除できませんでした。接続を確認して、もう一度お試しください。",
+  "ProfileScreen.pushUnavailable":
+    "現在このデバイスを追加できません。しばらくしてから、もう一度お試しください。",
   "ProfileScreen.account": "アカウント",
   "ProfileScreen.accountText": "写真、名前、メールアドレス、データのコピー。",
   "ProfileScreen.security": "ログインとセキュリティ",
@@ -1271,9 +1598,9 @@ export default {
   "ProfileScreen.appearanceText": "このデバイスでのアプリの見た目。",
   "ProfileScreen.notifications": "通知",
   "ProfileScreen.notificationsText": "グループで変更があったときの通知先。",
-  "ProfileScreen.apiTokens": "APIトークン",
+  "ProfileScreen.apiTokens": "APIトークンとアプリ",
   "ProfileScreen.apiTokensText":
-    "スクリプトや他のサービスが、パスワードなしでグループの1つを使えるようにします。",
+    "スクリプトや AI アシスタントが、パスワードなしで実行、キュー、支出を読み取れるようにします。",
   "ProfileScreen.dangerZone": "アカウントを削除",
   "ProfileScreen.dangerZoneText": "アカウントと、自分だけが見られるすべてのデータを削除します。",
   "ProfileScreen.codeTitle": "ワンタイムコードを入力",
@@ -1333,6 +1660,60 @@ export default {
     "ログイン時にはパスワードだけが求められるようになります。本人確認のため、パスワードを入力してください。2段階認証はいつでもオンに戻せます。",
   "ProfileSecurity.turningOff": "オフにしています…",
   "ProfileSecurity.turnOff": "オフにする",
+  "ProfileSlack.title": "Slack",
+  "ProfileSlack.description":
+    "Slackのワークスペースと連携して、Issuemillの通知に使うチャンネルを選べます。",
+  "ProfileSlack.statusFailedTitle": "Slackの連携状態を読み込めませんでした",
+  "ProfileSlack.statusFailed": "接続を確認して、もう一度お試しください。",
+  "ProfileSlack.tryAgain": "再試行",
+  "ProfileSlack.workspace": "ワークスペース",
+  "ProfileSlack.notConnected": "未連携",
+  "ProfileSlack.unnamed": "Slackワークスペース",
+  "ProfileSlack.add": "Slackに追加",
+  "ProfileSlack.cancelledTitle": "Slackとの連携は行われませんでした",
+  "ProfileSlack.cancelled": "ワークスペースには何も追加されていません。いつでもやり直せます。",
+  "ProfileSlack.failedTitle": "Slackと連携できませんでした",
+  "ProfileSlack.failed":
+    "リクエストの有効期限が切れた可能性があります。もう一度「Slackに追加」を押して、10分以内に完了してください。",
+  "ProfileSlack.channel": "チャンネル",
+  "ProfileSlack.channelNamed": "{workspace}のチャンネル",
+  "ProfileSlack.channelPlaceholder": "チャンネルを選択",
+  "ProfileSlack.channelsLoading": "チャンネルを読み込んでいます…",
+  "ProfileSlack.channelNoMatch": "「{query}」に一致するパブリックチャンネルはありません。",
+  "ProfileSlack.channelsNone": "表示できるチャンネルがありません。",
+  "ProfileSlack.publicOnly": "パブリックチャンネルのみ表示されます。",
+  "ProfileSlack.partialEmpty":
+    "読み込んだ範囲にパブリックチャンネルはありません。一覧の続きにあるかもしれません。",
+  "ProfileSlack.firstOnly": "パブリックチャンネルのうち、最初の{count}件のみ表示されます。",
+  "ProfileSlack.channelsCapped":
+    "一覧に一度に表示されるのは{count}件までです。ほかのチャンネルは名前を入力して検索できます。",
+  "ProfileSlack.saving": "保存しています…",
+  "ProfileSlack.member": "Issuemillは{channel}に投稿できます。",
+  "ProfileSlack.notMember":
+    "Issuemillはまだ{channel}に参加していません。投稿できるようにするには、Slackでこのチャンネルを開き、Issuemillアプリを追加してください。",
+  "ProfileSlack.channelMissing":
+    "選択したチャンネルがこの一覧にありません。アーカイブされたか、プライベートに変更された場合は、別のチャンネルを選んでください。",
+  "ProfileSlack.saveFailed":
+    "チャンネルを保存できませんでした。接続を確認して、もう一度お試しください。",
+  "ProfileSlack.channelsFailedTitle": "チャンネルを読み込めませんでした",
+  "ProfileSlack.channelsFailed":
+    "Slackが混み合っている可能性があります。1分ほど待ってから、もう一度お試しください。",
+  "ProfileSlack.channelsEmptyTitle": "パブリックチャンネルがまだありません",
+  "ProfileSlack.channelsEmpty":
+    "Slackでパブリックチャンネルを作成してから、もう一度確認してください。",
+  "ProfileSlack.checkAgain": "もう一度確認",
+  "ProfileSlack.refusedTitle": "Slackとの連携が無効になりました",
+  "ProfileSlack.refused": "もう一度連携するには、Issuemillを{workspace}に追加し直してください。",
+  "ProfileSlack.disconnectHidden": "<hidden>{workspace}の</hidden>連携を解除",
+  "ProfileSlack.disconnectTitle": "Slackの連携を解除しますか？",
+  "ProfileSlack.disconnectText":
+    "Issuemillは{workspace}にアクセスできなくなり、チャンネルの選択も解除されます。Issuemillはいつでも追加し直せます。",
+  "ProfileSlack.disconnect": "連携を解除",
+  "ProfileSlack.disconnecting": "連携を解除しています…",
+  "ProfileSlack.changed":
+    "Slack の接続が変更されました。もう一度接続を解除する前に、ワークスペースを確認してください。",
+  "ProfileSlack.disconnectFailed":
+    "Slackの連携を解除できませんでした。接続を確認して、もう一度お試しください。",
   "ProfileTelegram.title": "Telegram",
   "ProfileTelegram.statusFailed":
     "Telegramの連携状態を読み込めませんでした。接続を確認して、もう一度お試しください。",
@@ -1362,6 +1743,7 @@ export default {
     "other": "Telegramからの応答を待っています…コードは1回だけ、{count}分間有効です。",
   },
   "ProfileView.codeMissing": "認証アプリのコードを入力してください",
+  "ProfileView.nameInvalid": "改行や不可視文字を含めず、1〜{max}文字で入力してください。",
   "ProfileView.telegramLinked": "Telegramと連携しました",
   "ProfileView.telegramLinkedBody": "今後、通知はTelegramに届きます。",
   "ProfileView.switched": "自分のアカウントにログインしました",
@@ -1381,9 +1763,7 @@ export default {
   "ProfileView.profileSaved": "プロフィールを保存しました",
   "ProfileView.profileSavedBody": "プロフィールを更新しました。",
   "ProfileView.passwordChanged": "パスワードを変更しました",
-  "ProfileView.tokensRevoked": {
-    "other": "APIトークン{count}件を取り消しました。",
-  },
+  "ProfileView.tokensRevoked": { "other": "APIトークンとアプリ{count}件を取り消しました。" },
   "ProfileView.usePassword": "次回のログインからは新しいパスワードを使ってください。",
   "ProfileView.passwordSet": "パスワードを設定しました",
   "ProfileView.passwordSetBody":
@@ -1396,7 +1776,11 @@ export default {
   "ProfileView.emailVerified": "メールアドレスを確認しました",
   "ProfileView.emailVerifiedBody": "メールアドレスの確認が完了しました。",
   "ProfileView.tokenRevoked": "トークンを取り消しました",
-  "ProfileView.tokenRevokedBody": "そのトークンはもう使えません。",
+  "ProfileView.tokenRevokedBody": "「{name}」はもう使えません。",
+  "ProfileView.appRevoked": "アクセスを取り消しました",
+  "ProfileView.appRevokedBody": "{app}は、あなたの実行、キュー、支出を読み取れなくなりました。",
+  "ProfileView.credentialsDeleted": "認証情報を削除しました",
+  "ProfileView.credentialsDeletedBody": "「{name}」は接続できなくなりました。",
   "ProviderProof.passkey": "パスキー",
   "ProviderProof.link": "メールのコード",
   "ProviderProof.fresh": "少し前に{methods}でログインしたため、パスワードは不要です。",
@@ -1417,7 +1801,8 @@ export default {
   "SignInCodeScreen.confirmDescription":
     "<email>{email}</email>にコードをお送りします。次の画面でそのコードを入力して、本人確認を完了してください。",
   "CodeStep.sent": "<email>{email}</email>にコードを送信しました。",
-  "CodeStep.invalid": "コードは8文字です。抜けている文字がないか確認してください。",
+  "CodeStep.invalid":
+    "コードは英字、数字、-、_ からなる8文字です。確認して、もう一度お試しください。",
   "SignInCodeScreen.guest":
     "ゲストとしてアプリを使っています。ログインすると、ここで作ったものはこのメールアドレスで保存されます。このメールアドレスのアカウントがすでにある場合は、先にお尋ねします。",
   "CodeStep.deadTitle": "このコードはもう使えません",
@@ -1469,12 +1854,13 @@ export default {
   "SignInMethods.addedUsed": "<added></added>に追加 · 最終使用<used></used>",
   "SignInMethods.addedUnused": "<added></added>に追加 · 未使用",
   "SignInMethods.usedHere": "このデバイスで使用中",
+  "SignInMethods.linkedAccount": "連携済みのアカウント",
   "SignInMethods.onlyPasskey": "これが唯一のログイン方法のため、削除できません。",
   "SignInMethods.onlyLinked": "これが唯一のログイン方法のため、連携を解除できません。",
   "SignInMethods.passkeyNotSaved": "パスキーを保存できませんでした。もう一度お試しください。",
   "SignInMethods.passkeyOnDevice": "このデバイスには、このアカウントのパスキーがすでにあります。",
   "SignUpCodeScreen.checkFailed": "コードを確認できませんでした",
-  "SignUpCodeScreen.offline": "オフラインです。接続してから、もう一度お試しください。",
+  "SignUpCodeScreen.offline": "サーバーに接続できません。もう一度お試しください。",
   "SignUpCodeScreen.title": "受信トレイを確認してください",
   "SignUpCodeScreen.loading": "読み込んでいます…",
   "SignUpCodeScreen.code": "コード",
@@ -1492,6 +1878,7 @@ export default {
     "other": "{count}分以上かかったか、コードの入力ミスが多すぎました。何も作成されていません。",
   },
   "SignUpCodeScreen.startAgain": "最初からやり直す",
+  "SignUpCodeScreen.label": "<label>{label}</label> のマークが付いたメールだけを使ってください。",
   "SignedInDevices.failed": "そのデバイスをログアウトできませんでした",
   "SignedInDevices.savedTitle": "保存されたデバイス一覧",
   "SignedInDevices.savedBody":
@@ -1515,20 +1902,24 @@ export default {
   "SignedInDevices.lastActive": "最終アクティブ<when></when>",
   "SignedInDevices.ip": "<label>IPアドレス</label> <ip>{ip}</ip>",
   "Search.search": "検索",
-  "Search.placeholder": "メモとグループを検索",
+  "Search.placeholder": "検索またはコマンド",
   "Search.close": "検索を閉じる",
   "Search.loading": "検索しています…",
   "Search.error": "検索できませんでした。検索語を変えてもう一度お試しください。",
   "Search.tooShort": {
     "other": "メモを検索するには{count}文字以上入力してください。",
   },
-  "Search.empty": "「{query}」に一致するメモやグループはありません。",
   "Search.emptyOnDevice":
     "このデバイスには「{query}」に一致するものはありません。オンラインに戻ってから、もう一度検索してください。",
   "Search.notes": "メモ",
   "Search.notesOnDevice": "このデバイス上のメモ",
   "Search.groups": "グループ",
-  "Search.actions": "操作",
+  "Search.create": "作成",
+  "Search.settings": "設定",
+  "Search.account": "アカウント",
+  "Search.switchTo": "{group} に切り替える",
+  "Search.installApp": "アプリをインストール",
+  "Search.needsConnection": "接続が必要です",
   "Search.untitled": "無題のメモ",
   "Search.current": "現在",
   "Search.inGroup": "{group}内",
@@ -1537,24 +1928,34 @@ export default {
     "新規登録、アカウント作成、またはログイン方法を追加してゲストアカウントを保存",
   "Search.newNote": "新しいメモ",
   "Search.newTag": "新しいタグ",
+  "Search.importNotes": "メモをインポート",
   "Search.newGroup": "新しいグループ",
+  "Search.withText": "{label}:「{text}」",
+  "Search.commands": "コマンド",
+  "Search.themeRow": "テーマ → {theme}",
   "Search.openOverview": "概要を開く",
   "Search.openNotifications": "通知を開く",
   "Search.openProfile": "プロフィールを開く",
-  "Search.profileDetail": "名前、メールアドレス、パスワード、2段階認証",
   "Search.downloadData": "データをダウンロード",
-  "Search.downloadDetail": "プロフィール、グループ、メモをまとめたZIP",
+  "Search.downloadDetail": "アカウント情報、メモ、アクティビティをまとめたZIP",
+  "Search.downloadDetailPlain": "アカウント情報、アクティビティをまとめたZIP",
   "Search.changePicture": "プロフィール写真を変更",
+  "Search.turnOffTwoFactor": "2段階認証をオフにする",
+  "Search.feedback": "フィードバックを送る",
   "Shortcuts.general": "全般",
   "Shortcuts.goTo": "移動",
   "Shortcuts.newNote": "新しいメモで",
   "Shortcuts.page": "このページ",
+  "Shortcuts.commands": "コマンドパレットのコマンド",
   "Shortcuts.show": "キーボードショートカットを表示",
   "Shortcuts.close": "ダイアログやメニューを閉じる",
   "Shortcuts.switchLabel": "1キーショートカット",
   "Shortcuts.inFields": "入力欄で入力している間は、ショートカットは使えません。",
   "Shortcuts.off":
     "このデバイスでは1キーショートカットがオフになっています。コマンドパレット（<palette>Ctrl K</palette>）からは引き続きすべての操作を開けます。",
+  "Shortcuts.search": "検索またはコマンドを実行",
+  "Shortcuts.feedbackRow": "フィードバックを送る",
+  "Shortcuts.notifications": "通知",
   "Shortcuts.profile": "プロフィール",
   "Shortcuts.dateRange": "期間を変更",
   "Shortcuts.customise": "概要をカスタマイズ",
@@ -1601,6 +2002,7 @@ export default {
   "TagParts.deleteNone": "このタグが付いたメモはありません。",
   "TagParts.deleteUnknown":
     "このタグが付いたすべてのメモからタグが外れます。メモはそのまま残ります。",
+  "TagParts.deletePlain": "このタグが付いているすべての項目からタグが外れます。",
   "TagParts.deleteCount": {
     "other": "メモ{count}件からタグが外れます。メモはそのまま残ります。",
   },
@@ -1613,6 +2015,7 @@ export default {
   "Tags.loading": "タグを読み込んでいます…",
   "Tags.empty": "まだタグがありません",
   "Tags.emptyHint": "メモにタグを付けておくと、あとで見つけやすくなります。",
+  "Tags.emptyHintPlain": "タグを作っておくと、あとで見つけやすくなります。",
   "Tags.edit": "{name}を編集",
   "Tags.showNotes": {
     "other": "タグ「{name}」が付いたメモ{count}件を表示",
@@ -1620,6 +2023,7 @@ export default {
   "Tags.actions": "{name}の操作",
   "Tags.editTag": "タグを編集",
   "Tags.deleteTag": "タグを削除",
+  "Tags.deleting": "削除しています…",
   "Tags.deleteTitle": "タグ「{name}」を削除しますか？",
   "Tags.cancel": "キャンセル",
   "TagToasts.deletedTitle": "タグを削除しました",
@@ -1648,7 +2052,7 @@ export default {
   },
   "TelegramBot.stale": {
     "other":
-      "このボタンはもう使えません。すでに使用されたか、新しいボタンに置き換えられたか、発行から{count}分以上経っています。このチャットを連携するには、アプリで新しいコードを作成してください。",
+      "このボタンはもう使えません。すでに使用されたか、新しいボタンに置き換えられたか、発行から{count}分以上経ったか、アカウントのパスワードがリセットまたは変更されたか、アカウントが削除またはブロックされた可能性があります。このチャットを連携するには、アプリで新しいコードを作成してください。",
   },
   "TelegramBot.privateOnly": "それは個別チャットで送ってください。",
   "TelegramBot.codeSpent":
@@ -1670,7 +2074,7 @@ export default {
   "ApiDocsLink.newTab": "（新しいタブで開きます）",
   "ApiTokenNewScreen.title": "新しいAPIトークン",
   "ApiTokenNewScreen.copyTitle": "トークンをコピーしてください",
-  "ApiTokenNewScreen.back": "APIトークン一覧に戻る",
+  "ApiTokenNewScreen.back": "APIトークンとアプリに戻る",
   "ApiTokenNewScreen.intro": "トークンを使うと、スクリプトがAPI経由で1つのグループを利用できます。",
   "ApiTokenNewScreen.docs": "APIドキュメントを読む",
   "ApiTokenNewScreen.loadingGroups": "グループを読み込んでいます…",
@@ -1714,23 +2118,40 @@ export default {
   "ApiTokenNewView.discardMessage": "このトークンはまだ作成されていません。",
   "ApiTokenNewView.discard": "変更を破棄",
   "ApiTokenNewView.keepEditing": "編集を続ける",
-  "ApiTokens.failed": "APIトークンで問題が発生しました。",
-  "ApiTokens.savedCopyTitle": "保存されたAPIトークン一覧",
+  "ApiTokens.failed":
+    "トークンとアプリを読み込めないか、変更できませんでした。もう一度お試しください。",
+  "ApiTokens.savedCopyTitle": "保存されたトークンとアプリの一覧",
   "ApiTokens.savedCopyBody":
-    "サーバーに接続できません。このデバイスに保存された一覧（{time}時点）を表示しています。それ以降に作成または取り消したトークンは含まれていません。",
+    "サーバーに接続できません。このデバイスに保存された一覧（{time}時点）を表示しています。それ以降に追加または取り消したものは含まれていません。",
+  "ApiTokens.savedCopyList":
+    "このデバイスに保存された一覧（{time}時点）を表示しています。それ以降に追加または取り消したものは含まれていません。",
+  "ApiTokens.connectApp": "アプリを接続する",
   "ApiTokens.new": "新しいトークン",
   "ApiTokens.howToUse": "トークンの使い方",
-  "ApiTokens.loading": "トークンを読み込んでいます…",
-  "ApiTokens.emptyTitle": "APIトークンはありません",
+  "ApiTokens.loading": "トークンとアプリを読み込んでいます…",
+  "ApiTokens.emptyTitle": "アクセスを許可したものはまだありません",
   "ApiTokens.emptyText":
-    "トークンは、1つのグループで本人として動作します。読み取り専用か、読み書き可能かを選べます。",
-  "ApiTokens.revokeNamed": "<name>{name}</name>を取り消す",
+    "スクリプト用にトークンを作成するか、ClaudeやGeminiなどのアプリを接続します。",
+  "ApiTokens.emptyTextTokens": "スクリプト用にトークンを作成します。",
+  "ApiTokens.allGroups": "すべてのグループ",
+  "ApiTokens.revokeFailed": "「{name}」を取り消せませんでした。{reason}",
+  "ApiTokens.alreadyEnded":
+    "「{name}」にはもうアクセス権がありません。取り消すものは残っていません。",
+  "ApiTokens.stillApproved":
+    "このアプリは複数回承認されていて、まだアクセスできます。一覧で取り消してください。",
+  "ApiTokens.revokeNamed": "取り消す<name>：{name}</name>",
+  "ApiTokens.appBadge": "アプリ",
+  "ApiTokens.selfNamed": "「<name>{selfName}</name>」と名乗っています",
   "ApiTokens.passwordRevokes":
-    "パスワードを変更または再設定すると、すべてのトークンが取り消されます。",
+    "パスワードを変更または再設定すると、すべてのトークンとアプリが取り消されます。",
   "ApiTokens.revokeTitle": "「<name>{name}</name>」を取り消しますか？",
   "ApiTokens.revokeMessage":
     "このトークンを使っているものは、すぐに動かなくなります。この操作は元に戻せません。",
   "ApiTokens.revoke": "取り消す",
+  "ApiTokens.revokeAppTitle": "「<name>{name}</name>」のアクセスを取り消しますか？",
+  "ApiTokens.revokeAppMessage":
+    "今後、ここの内容は何も読み取れなくなります。すでに読み取った内容は、提供元の会社に残ります。もう一度使うには、接続し直してください。",
+  "ApiTokens.revokeApp": "アクセスを取り消す",
   "ApiTokens.cancel": "キャンセル",
   "ApiTokens.readWrite": "読み書き",
   "ApiTokens.readOnly": "読み取り専用",
@@ -1738,6 +2159,72 @@ export default {
   "ApiTokens.neverExpires": "無期限",
   "ApiTokens.lastUsed": "最終使用<when>{when}</when>",
   "ApiTokens.neverUsed": "未使用",
+  "AppCredentials.title": "アプリの認証情報",
+  "AppCredentials.text": "アプリ用に作成したClient IDとClient secretです。",
+  "AppCredentials.redirect": "戻り先：<host>{redirectHost}</host>",
+  "AppCredentials.created": "<date>{date}</date>に作成",
+  "AppCredentials.deleteNamed": "削除<name>：{name}</name>",
+  "AppCredentials.deleteTitle": "認証情報「<name>{name}</name>」を削除しますか？",
+  "AppCredentials.deleteMessage":
+    "これを使っているアプリはすぐにアクセスできなくなります。元に戻せませんが、新しく作成できます。",
+  "AppCredentials.delete": "認証情報を削除",
+  "AppCredentials.cancel": "キャンセル",
+  "AppCredentials.failed":
+    "アプリの認証情報を読み込めないか、削除できませんでした。もう一度お試しください。",
+  "AppCredentials.deleteFailed": "「{name}」を削除できませんでした。{reason}",
+  "AppCredentials.alreadyDeleted": "認証情報「{name}」はすでに削除されています。",
+  "AppNewScreen.title": "アプリを接続する",
+  "AppNewScreen.back": "APIトークンとアプリに戻る",
+  "AppNewScreen.intro":
+    "ClaudeやGeminiなどのAIアシスタントに、実行、キュー、支出について質問できます。承認するまで、アシスタントは何も読み取れません。",
+  "AppNewScreen.addressTitle": "1. サーバーのアドレスをコピーする",
+  "AppNewScreen.addressText": "アプリでサーバーのアドレスまたはURLを求められた欄に貼り付けます。",
+  "AppNewScreen.copyAddress": "アドレスをコピー",
+  "AppNewScreen.addressEnough":
+    "アプリが他に何も求めない場合、ここでの作業は完了です。アプリを承認するページに移動します。",
+  "AppNewScreen.credentialsTitle": "2. アプリが求める場合は認証情報を作成する",
+  "AppNewScreen.credentialsText": "Geminiなど一部のアプリは、Client IDとClient secretも求めます。",
+  "AppNewScreen.name": "名前",
+  "AppNewScreen.nameHint": "接続するアプリの名前（例：「Gemini」）。",
+  "AppNewScreen.nameMissing": "名前を入力してください。",
+  "AppNewScreen.redirect": "リダイレクト先のアドレス",
+  "AppNewScreen.redirectHint":
+    "アプリに「Redirect URI」などとして表示されます。そのまま正確にコピーしてください。",
+  "AppNewScreen.redirectMissing": "アプリに表示されたリダイレクト先のアドレスを入力してください。",
+  "AppNewScreen.redirectInvalid": "https://で始まる完全なアドレスを入力してください。",
+  "AppNewScreen.password": "パスワード",
+  "AppNewScreen.passwordHint": "認証情報を作成する前に、本人確認を行います。",
+  "AppNewScreen.passwordMissing": "認証情報を作成するには、パスワードを入力してください。",
+  "AppNewScreen.noPassword":
+    "このアカウントにはパスワードがありません。先にプロフィールで設定してください。",
+  "AppNewScreen.cancel": "キャンセル",
+  "AppNewScreen.create": "認証情報を作成",
+  "AppNewScreen.creating": "作成しています…",
+  "AppNewScreen.limit":
+    "認証情報は同時に{max}組まで作成できます。使わなくなったものを削除してから、もう一度お試しください。",
+  "AppNewScreen.createFailed": "認証情報を作成できませんでした。もう一度お試しください。",
+  "AppNewScreen.answerLost":
+    "サーバーから応答がありません。認証情報はすでに作成されている可能性があります。もう一度試す前に、プロフィールを確認してください。",
+  "AppNewScreen.offline":
+    "認証情報を作成するには接続が必要です。オンラインに戻ってから、もう一度お試しください。",
+  "AppNewScreen.copyTitle": "認証情報をコピーする",
+  "AppNewScreen.copyNow":
+    "Client secretを今すぐコピーしてください。後からもう一度見ることはできません。",
+  "AppNewScreen.address": "サーバーのアドレス",
+  "AppNewScreen.clientId": "Client ID",
+  "AppNewScreen.copyId": "Client IDをコピー",
+  "AppNewScreen.clientSecret": "Client secret",
+  "AppNewScreen.copySecret": "Client secretをコピー",
+  "AppNewScreen.copied": "コピーしました",
+  "AppNewScreen.copyFailed": "コピーできませんでした。テキストを選択して手動でコピーしてください。",
+  "AppNewScreen.next":
+    "3つすべてをアプリに貼り付けて接続します。アプリを承認するページに移動します。",
+  "AppNewScreen.lostSecret":
+    "後でsecretをなくした場合は、この認証情報を削除して新しく作成してください。",
+  "AppNewScreen.done": "完了",
+  "AppNewView.leaveMessage":
+    "Client secretは二度と表示できません。控えていない場合は、この認証情報を削除して新しく作成する必要があります。",
+  "AppNewView.discardMessage": "この認証情報はまだ作成されていません。",
   "AccountDelete.members": "まだ他の人が使っています。譲渡するか、メンバーを外してください。",
   "AccountDelete.subscription": "有料プランが残っています。先にプランを解約してください。",
   "AccountDelete.planEnding":
@@ -1759,15 +2246,95 @@ export default {
   "AccountDelete.deleting": "削除しています…",
   "AccountDelete.blocked":
     "他の人がまだ使っている、または料金を支払っているグループのオーナーになっています。それぞれのグループを先に整理してから、ここに戻ってください。",
+  "ApprovalPage.pageTitle": "{app}を接続 · {product}",
+  "ApprovalPage.title": "{app}を{product}に接続しますか？",
+  "ApprovalPage.selfNamed":
+    "このアプリは「<name>{selfName}</name>」と名乗っています。この名前は確認していません。",
+  "ApprovalPage.ownCredentials": "この認証情報は{date}にあなたが作成しました。",
+  "ApprovalPage.signedInAs": "ログイン中のアカウント",
+  "ApprovalPage.sendsBackTo": "戻り先",
+  "ApprovalPage.thisComputer": "このコンピューター（{redirectHost}）",
+  "ApprovalPage.accessEnds": "アクセス権の期限",
+  "ApprovalPage.accessEndsValue": "{date}、またはプロフィールで取り消すまで",
+  "ApprovalPage.replaces":
+    "{date}に{app}を承認済みです。アプリが再び接続すると、今回の承認が前回の承認に置き換わります。",
+  "ApprovalPage.canTitle": "すべてのグループで、次の内容を読み取れます:",
+  "ApprovalPage.canRuns": "実行とその要約、かかった費用",
+  "ApprovalPage.canQueue": "キューと、対応が必要なこと",
+  "ApprovalPage.canIssues": "Issue のタイトル（非公開リポジトリを含む）",
+  "ApprovalPage.canSpend": "日別・プロジェクト別の支出",
+  "ApprovalPage.laterGroups": "今後参加するグループも含まれます。",
+  "ApprovalPage.unassigned":
+    "あなたは管理者なので、どのグループにも属していないプロジェクトも読み取りの対象になります。",
+  "ApprovalPage.cannot":
+    "何も変更できません。実行の開始、質問への回答、Issue の編集はできません。パスワードがアプリに渡ることはありません。",
+  "ApprovalPage.data":
+    "{app}が読み取った内容は、アプリの提供会社に送信され、その会社の規約に従って扱われます。アクセス権を取り消すと新たな読み取りは止まりますが、送信済みの内容は削除されません。",
+  "ApprovalPage.loopbackTitle": "お使いのコンピューター上のプログラムを接続します",
+  "ApprovalPage.loopback":
+    "このコンピューターで今{app}を使っている場合だけ承認してください。別のプログラムがその名前を使っている可能性があります。",
+  "ApprovalPage.startedByYou":
+    "ご自身が{app}で今この操作を始めた場合だけ承認してください。このリンクが誰かから送られてきた場合は、キャンセルしてください。",
+  "ApprovalPage.password": "パスワード",
+  "ApprovalPage.passwordHint":
+    "アプリに見られることはありません。ほかの人が勝手にアプリを承認できないようにするための確認です。",
+  "ApprovalPage.code": "認証アプリのコード",
+  "ApprovalPage.approve": "アクセスを承認",
+  "ApprovalPage.cancel": "キャンセル",
+  "ApprovalPage.passwordMissing": "アクセスを承認するにはパスワードを入力してください。",
+  "ApprovalPage.codeMissing": "パスワードをもう一度入力し、認証アプリのコードも入力してください。",
+  "ApprovalPage.codeInvalid":
+    "コードが正しくありません。パスワードをもう一度入力し、新しいコードを入力してください。",
+  "ApprovalPage.locked": "間違いが続きました。しばらく待ってから、もう一度お試しください。",
+  "ApprovalPage.failed":
+    "サーバー側で問題が発生しました。何も承認されていません。もう一度お試しください。",
+  "ApprovalPage.expiredTitle": "このリクエストは期限切れです",
+  "ApprovalPage.expiredText": "何も承認されていません。アプリに戻って、もう一度接続してください。",
+  "ApprovalPage.unknownTitle": "このアプリを確認できません",
+  "ApprovalPage.unknownText":
+    "アプリに入力したClient IDを確認してください。認証情報を削除した場合は、新しく作成してください。",
+  "ApprovalPage.unreachableTitle": "アプリの情報を取得できませんでした",
+  "ApprovalPage.unreachableText":
+    "{app}から必要な情報が届きませんでした。数分待ってから、アプリからもう一度接続してください。",
+  "ApprovalPage.redirectTitle": "リダイレクト先のアドレスが一致しません",
+  "ApprovalPage.redirectText":
+    "データを守るため、ここで処理を止めました。アプリからもう一度接続してください。何度も起こる場合は、アプリの開発元にお知らせください。",
+  "ApprovalPage.redirectOwnText":
+    "データを守るため、ここで処理を止めました。この認証情報を削除し、アプリに表示されているとおりのアドレスで新しく作成してください。",
+  "ApprovalPage.notYoursTitle": "この認証情報は別のアカウントのものです",
+  "ApprovalPage.notYoursText":
+    "承認できるのは、作成したアカウントだけです。ご自身のアカウントの場合は、そのアカウントでログインして、もう一度接続してください。そうでない場合は、ご自身の認証情報を作成してください。",
+  "ApprovalPage.operatorTitle": "アプリを接続できるのはオペレーターだけです",
+  "ApprovalPage.operatorText":
+    "このアカウントはオペレーターではありません。この Issuemill の管理者に役割の変更を依頼してから、もう一度接続してください。",
+  "ApprovalPage.noPasswordTitle": "先にパスワードを設定してください",
+  "ApprovalPage.noPasswordText":
+    "アプリの承認にはパスワードが必要ですが、このアカウントには設定されていません。プロフィールで設定してから、アプリからもう一度接続してください。",
+  "ApprovalPage.limitTitle": "トークンとアプリの上限に達しました",
+  "ApprovalPage.limitText":
+    "同時に使えるのは{max}件までです。使わなくなったものを取り消してから、アプリからもう一度接続してください。",
+  "ApprovalPage.brokenTitle": "このリンクは不完全です",
+  "ApprovalPage.brokenText":
+    "アプリに戻って、もう一度接続してください。コピーしたリンクは使わないでください。",
+  "ApprovalPage.openTokens": "APIトークンとアプリを開く",
+  "ApprovalPage.openCredentials": "アプリの認証情報を開く",
+  "ApprovalPage.openProduct": "{product}を開く",
   "AuthScreen.demoNote":
-    "これは毎晩リセットされる公開デモです。新しいアカウントには、自由に試せるサンプルデータが入っています。",
-  "AuthScreen.demoGuestNote":
-    "これは毎晩リセットされる公開デモです。ゲストかどうかにかかわらず、新しいアカウントにはすべて、自由に試せるサンプルデータが入っています。",
+    "この公開デモは毎日消去されます。メールアドレスはほかの訪問者にも見えます。",
+  "AuthScreen.demoMore": "デモについて詳しく",
+  "AuthScreen.demoDetails":
+    "新しいアカウントには、自由に試せるサンプルデータが入っています。デモの管理画面も公開されているため、次に消去されるまでは、ほかの訪問者もあなたのメールアドレスとIPアドレスを見られます。",
+  "AuthScreen.demoGuestDetails":
+    "ゲストかどうかにかかわらず、新しいアカウントにはすべて、自由に試せるサンプルデータが入っています。デモの管理画面も公開されているため、次に消去されるまでは、ほかの訪問者もあなたのメールアドレスとIPアドレスを見られます。",
   "AuthScreen.tryFirst": "まずはアプリを試すか、メールアドレスで新規登録してください。",
   "AuthScreen.invitedTitle": "グループに招待されています",
   "AuthScreen.invitedSignIn": "ログインして招待を確認し、参加してください。",
   "AuthScreen.invitedSignUp":
     "アカウントを作成して招待を確認し、参加してください。すでにアカウントをお持ちの場合は、ログインしてください。",
+  "AuthScreen.inviteOnlyTitle": "招待が必要です",
+  "AuthScreen.inviteOnly":
+    "このサーバーでは、招待された方のみ新規登録できます。メンバーに招待リンクを送ってもらってください。",
+  "AuthScreen.signIn": "ログイン",
   "AuthScreen.loginOrUsername": "メールアドレスまたはユーザー名",
   "AuthScreen.email": "メールアドレス",
   "AuthScreen.signInTitle": "おかえりなさい",
@@ -1799,6 +2366,9 @@ export default {
   "AuthScreen.sending": "送信しています…",
   "AuthScreen.orCreate": "またはアカウントを作成",
   "AuthScreen.createAccount": "アカウントを作成",
+  "AuthScreen.connectSignIn": "アプリの接続を続けるにはログインしてください。",
+  "AuthScreen.connectSignUp": "アプリの接続を続けるにはアカウントを作成してください。",
+  "AuthScreen.connectAgain": "アプリの接続を続けるには、もう一度ログインしてください。",
   "AuthScreen.continue": "続行",
   "AuthScreen.codeHint": "認証アプリに表示された6桁の数字。",
   "AuthScreen.forgotPassword": "パスワードをお忘れですか？",
@@ -1806,7 +2376,12 @@ export default {
   "AuthScreen.waitingDevice": "デバイスの応答を待っています…",
   "AuthScreen.passkey": "パスキーでログイン",
   "AuthScreen.continueWith": "{provider}で続行",
+  "Honeypot.label": "この欄は空欄のままにしてください",
   "ConfirmSignUpScreen.failed": "アカウントを作成できませんでした",
+  "AppSignInScreen.title": "アプリで完了してください",
+  "AppSignInScreen.openApp": "このログインはアプリで始まりました。アプリに戻って完了してください。",
+  "AppSignInScreen.signInHere": "代わりにここでログイン",
+  "AppSignInScreen.pending": "ログインしています…",
   "ConfirmSignUpScreen.title": "新しいアカウントを作成しますか？",
   "ConfirmSignUpScreen.goneTitle": "確認するものはありません",
   "ConfirmSignUpScreen.gone":
@@ -1826,7 +2401,7 @@ export default {
   "EmailScreen.verifyFailed": "コードを確認できませんでした",
   "EmailScreen.sendFailed": "新しいコードを送信できませんでした",
   "EmailScreen.changeFailed": "メールアドレスを変更できませんでした",
-  "EmailScreen.loadFailed": "メールアドレスを読み込めませんでした。",
+  "EmailScreen.loadFailed": "メールアドレスを読み込めませんでした",
   "EmailScreen.enterCode": "コードを入力",
   "EmailScreen.banner":
     "<email>{email}</email>に送ったコードで、メールアドレスを確認してください。",
@@ -1844,7 +2419,7 @@ export default {
     "other":
       "<email>{email}</email>宛てのメールに記載されたコードを入力してください。コードは1回だけ、{count}分間有効です。それまでは<current>{current}</current>でログインできます。",
   },
-  "EmailScreen.confirm": "メールアドレスを確認",
+  "EmailScreen.verify": "メールアドレスを確認",
   "EmailScreen.noMail": "届いていませんか？<button>新しいコードを送信</button>",
   "EmailScreen.changeProvider":
     "新しいメールアドレスにコードをお送りします。コードを入力すると、メールアドレスが変更されます。ログインには引き続き{providers}を使えます。",
@@ -1860,6 +2435,8 @@ export default {
   "Benchmark.title": "ベンチマーク",
   "Benchmark.subtitle": "大きなグループがこのデバイスでどれだけ快適に動くか。",
   "Benchmark.opening": "ベンチマークを開いています…",
+  "Benchmark.loadFailed":
+    "ベンチマークを開けませんでした。ページを再読み込みして、もう一度お試しください。",
   "Benchmark.groupLabel": "測定するグループ",
   "Benchmark.groupPlaceholder": "グループを選択",
   "Benchmark.groupHint":
@@ -1876,7 +2453,8 @@ export default {
   "Benchmark.stepSave": "このデバイスに保存",
   "Benchmark.stepStartOffline": "保存したコピーからオフラインで起動",
   "Benchmark.stepFirstNotes": "最初のメモを表示",
-  "Benchmark.stepScroll": "一覧をスクロール",
+  "Benchmark.stepSteadyScroll": "毎秒3,000 pxでスクロール",
+  "Benchmark.stepScroll": "2秒でリストの最初から最後までスクロール",
   "Benchmark.stepSearch": "このデバイス上で検索",
   "Benchmark.stepFilter": "一覧を絞り込み",
   "Benchmark.stepMemory": "ページのメモリ使用量",
@@ -1885,6 +2463,7 @@ export default {
   "Benchmark.budgetDownload": "目標：4Gで10秒未満",
   "Benchmark.budgetSecond": "目標：1秒未満",
   "Benchmark.budgetScroll": "目標：フレーム落ち5%未満",
+  "Benchmark.stressTest": "負荷テスト · 目標なし",
   "Benchmark.budgetFast": "目標：100ミリ秒未満",
   "Benchmark.noBudget": "目標なし",
   "Benchmark.within": "目標内",
@@ -1947,9 +2526,10 @@ export default {
   "GroupSpreadsheets.readme":
     "このグループのデータを表計算ファイルにしたものです。項目の種類ごとに1つのCSVファイルがあり、文字コードはUTF-8、1行目は見出しです。日時はISO 8601形式（UTC）です。グループを別のアプリに移すには、代わりにJSONファイルをダウンロードしてください。インポートできるのはJSONファイルだけです。",
   "GroupSpreadsheets.notSpreadsheets": "表計算ファイルにないもの（JSONファイルに含まれます）：",
+  "FirstGroup.name": "個人用",
   "Search.stateChanged": "{label}: {state}",
   "Search.commandsHint": "> でコマンド",
-  "Search.withText": "{label}:「{text}」",
+  "Search.hasChildren": "ほかの選択肢があります",
   "Search.back": "戻る",
   "Search.recent": "最近",
   "Search.bestMatch": "最も一致",
@@ -2042,7 +2622,7 @@ export default {
   "Chat.thisRun": "この実行",
   "Chat.question": "質問",
   "Chat.followUp": "追加の質問",
-  "Chat.hint": "回答は読み取り専用です。何も変更しません。",
+  "Chat.hint": "回答は読み取り専用です。何も変更しません。ここに画像を貼り付けることもできます。",
   "Chat.keys": "<send>Ctrl Enter</send> で質問",
   "Chat.ask": "質問する",
   "Chat.asking": "送信中…",
@@ -2083,12 +2663,47 @@ export default {
   },
   "Chat.openRun": "実行を開く",
   "Chat.history": "履歴",
+  "Chat.historyLimit": {
+    "other": "最新のチャット{count}件のみを表示しています。",
+  },
   "Chat.close": "閉じる",
   "Chat.context": "回答が読めるデータ",
   "Chat.contextNone": "なし",
   "Chat.contextRecent": "最近の実行",
   "Chat.contextRun": "この実行",
   "Chat.contextNote": "別の選択肢を選ぶと、新しいチャットが始まります。",
+  "Chat.attachImage": "画像を添付",
+  "Chat.dictate": "質問を音声入力",
+  "Chat.micPermission": "マイクの許可を待っています…",
+  "Chat.recording": "録音中",
+  "Chat.transcribing": "文字起こし中…",
+  "Chat.cancelRecording": "キャンセル",
+  "Chat.stopRecording": "停止",
+  "Chat.restoreTranscript": "元の文字起こしに戻す",
+  "Chat.micDenied": "音声入力にはマイクへのアクセスを許可してください。",
+  "Chat.micUnavailable": "マイクを使用できません。端末を確認してやり直してください。",
+  "Chat.dictationOff": "音声入力はオフです。メッセージを手入力してください。",
+  "Chat.dictationBudget": "この時間の音声入力の上限に達しました。後でもう一度お試しください。",
+  "Chat.dictationFailed": "録音を文字にできませんでした。もう一度お試しください。",
+  "Chat.dictationLong": "文字数の上限を超えます。下書きを短くしてやり直してください。",
+  "Chat.replaceImage": "画像を差し替え",
+  "Chat.removeImage": "画像を削除",
+  "Chat.imageUploading": "画像をアップロード中…",
+  "Chat.imageAttached": "画像を添付しました",
+  "Chat.imageRemoved": "画像を削除しました",
+  "Chat.cancelUpload": "アップロードをキャンセル",
+  "Chat.askWaits":
+    "画像のアップロードが終わると質問を送信します。中止するには「アップロードをキャンセル」を使ってください。",
+  "Chat.uploadCancelled": "アップロードをキャンセルしました。何も送信していません。",
+  "Chat.imageUploadFailed":
+    "画像をアップロードできませんでした。接続を確認して、もう一度添付してください。",
+  "Chat.imageNotSent":
+    "画像をアップロードできなかったため、何も送信していません。もう一度添付するか、画像なしで質問してください。",
+  "Chat.imageGone":
+    "この画像は使えなくなったため、今回は何も送信していません。すでに同じ質問をした場合は、チャットから探してください。まだの場合は、画像をもう一度添付するか、画像なしで質問してください。",
+  "Chat.viewImage": "画像を表示",
+  "Chat.turnImage": "質問に添付した画像",
+  "Chat.imageBroken": "画像を読み込めませんでした。",
   "TextComposer.count": "{count} / {max}",
   "TextComposer.limit": "上限に達しました。",
   "RunMessage.action": "指示を出す",
@@ -2097,23 +2712,21 @@ export default {
   "RunMessage.keys": "<send>Ctrl Enter</send> で送信",
   "RunMessage.send": "送信",
   "RunMessage.sending": "送信中…",
-  "RunMessage.empty": "先にメッセージを入力してください。",
+  "RunMessage.empty": "先に指示を入力してください。",
   "RunMessage.sent": "指示を送信しました。",
-  "RunMessage.delivered": "エージェント用にキューに入れました。",
+  "RunMessage.delivered": "エージェントが指示を読みました。",
   "RunMessage.you": "あなた",
-  "RunMessage.waiting": "まだキューに入っていません",
-  "RunMessage.deliveredAt": "{time} にエージェント用にキューに入れました",
-  "RunMessage.notDelivered": "キューに入っていません: 先に実行が終了しました",
-  "RunMessage.ended":
-    "実行が終了したため、このメッセージは届きません。必要ならコピーしてください。",
-  "RunMessage.invalid": "メッセージは 1〜2,000 文字です。",
-  "RunMessage.sendFailed":
-    "メッセージを送信できませんでした。接続を確認して、もう一度お試しください。",
+  "RunMessage.waiting": "エージェントが読むのを待っています",
+  "RunMessage.deliveredAt": "{time} にエージェントが読みました",
+  "RunMessage.notDelivered": "未読：先に実行が終了しました",
+  "RunMessage.ended": "実行が終了したため、この指示は届きません。必要ならコピーしてください。",
+  "RunMessage.invalid": "指示は 1〜2,000 文字にしてください。",
+  "RunMessage.sendFailed": "指示を送信できませんでした。接続を確認して、もう一度お試しください。",
   "RunMessage.offline": "オフラインです。オンラインに戻ったら送信してください。",
   "RunMessage.endedDraft": "送信する前に実行が終了しました。",
-  "RunMessage.copy": "メッセージをコピー",
+  "RunMessage.copy": "指示をコピー",
   "RunMessage.copied": "コピーしました",
-  "RunMessage.timelineLabel": "進捗メモとあなたのメッセージ (古い順)",
+  "RunMessage.timelineLabel": "進捗メモと指示（古い順）",
   "RunPage.loading": "実行を読み込んでいます",
   "RunPage.error": "この実行を読み込めませんでした。接続を確認して、もう一度お試しください。",
   "RunPage.refused":
@@ -2323,6 +2936,11 @@ export default {
   "Now.groupHeldBody":
     "進行中の実行はそのまま完了しますが、プロジェクトはエンジンの時計で深夜0時まで新しい実行を始めません。",
   "Now.openLimits": "上限を開く",
+  "Now.standstill": "{group}は{length}、新しい実行を始めていません",
+  "Now.redMain": "{repo} のデフォルトブランチでチェックに失敗しました。",
+  "Now.openFix": "修正を開く：{issue}",
+  "Now.viewCommits": "デフォルトブランチのコミットを表示",
+  "Now.openRuns": "実行を開く",
   "Now.paused": "リードは一時停止中です",
   "Now.pausedBody": "一時停止中は新しい実行を始めません。",
   "Now.resumesAt": "<value>{time}</value>に再開します。",
@@ -2343,8 +2961,8 @@ export default {
     "other": "さらに{count}件を表示",
   },
   "Now.nothingRunning": "実行中のものはありません。リードは30分ごとにキューを確認します。",
-  "Now.allLimitsZero":
-    "実行中のものはありません。すべてのプロジェクトのリード上限が0のため、リードは実行を始めません。",
+  "Now.noLiveProjects":
+    "実行中のものはありません。プロジェクト画面で Automation をオンにすると、新しい実行と自動マージが許可されます。",
   "Now.openProjects": "プロジェクトを開く",
   "Now.noProjectsTitle": "プロジェクトはまだありません",
   "Now.noProjectsBody": "プロジェクトを追加すると、リードがその Issue に取り組めるようになります。",
@@ -2385,7 +3003,8 @@ export default {
   },
   "EngineOverview.noneRunning": "実行中のものはありません",
   "EngineOverview.failed7": "失敗した実行（7日間）",
-  "EngineOverview.failedHint": "2回続けて失敗するとリードが一時停止します",
+  "EngineOverview.failedHint":
+    "同一アカウントでリードの実行が2回連続失敗すると、そのアカウントを一時停止",
   "EngineOverview.runsTitle": "リードの実行",
   "EngineOverview.runsCaption": "直近20件、新しい順",
   "EngineOverview.runColumn": "実行",
@@ -2513,6 +3132,7 @@ export default {
   "SessionKind.interactive": "対話型",
   "SessionKind.headless": "ヘッドレス",
   "SessionKind.subagent": "サブエージェント",
+  "SessionKind.docs": "夜間ドキュメントチェック",
   "Spend.title": "支出",
   "Spend.subtitle": "セッションの費用（日別・プロジェクト別）",
   "Spend.keyFigures": "今日とここ数週間",
@@ -2564,9 +3184,9 @@ export default {
   "Project.notFoundTitle": "プロジェクトが見つかりません",
   "Project.notFoundBody":
     "「{name}」という名前のプロジェクトはありません。名前を確認するか、プロジェクトとして追加してください。",
-  "Project.loadOff": "リード上限オフ",
-  "Project.loadRunningOff": {
-    "other": "実行中 {count} 件 · リード上限オフ",
+  "Project.loadUnlimited": "リード上限無制限",
+  "Project.loadRunningUnlimited": {
+    "other": "実行中 {count} 件 · リード上限無制限",
   },
   "Project.loadOf": {
     "other": "実行中 {count} / {limit}",
@@ -2576,9 +3196,9 @@ export default {
   },
   "Project.spend7": "{amount}（7日間）",
   "Project.leadLimit": "リード上限",
-  "Project.off": "オフ",
+  "Project.unlimited": "無制限",
   "Project.leadLimitHelp":
-    "リードが{name}で同時に進める実行の最大数です。0にすると、実行を始めません。",
+    "{name} で通常の実行を同時に行える上限です。課題のブロックを解除する実行や、マージに伴う一部の追加作業は上限を超えることがあります。0 は無制限です。共通の上限は引き続き適用されます。",
   "Project.leadLimitOffline": "リード上限を変更するには、オンラインに接続してください。",
   "Project.leadLimitFailed":
     "リード上限を変更できませんでした。接続を確認して、もう一度お試しください。",
@@ -2587,8 +3207,7 @@ export default {
   "Project.leadLimitSet": "リード上限を{limit}にしました。",
   "Project.leadLimitIs": "リード上限は{limit}です。",
   "Project.leadLimitAlready": "ほかの場所ですでに設定されていたため、元に戻すものはありません。",
-  "Project.loweredToZero":
-    "進行中の実行はそのまま完了します。上限が{limit}の間は、新しい実行は始まりません。",
+  "Project.sharedLimits": "共通の上限は引き続き適用されます。",
   "Project.lowered": {
     "other":
       "進行中の実行はそのまま完了します。実行中の数が{count}件を下回るまで、新しい実行は始まりません。",
@@ -2635,6 +3254,7 @@ export default {
   "Project.noGroupNone":
     "参加しているグループに、ログイン情報のあるアカウントがありません。先に「上限」でアカウントを割り当ててください。",
   "Project.groupSet": "プロジェクトを{group}に移動しました。",
+  "Project.queuePartial": "オープンの Issue {total} 件のうち {shown} 件を表示しています。",
   "Project.queueTitle": {
     "other": "キュー · {count}",
   },
@@ -2658,7 +3278,7 @@ export default {
   "Project.stopTitle": "{name}のすべての実行を停止しますか？",
   "Project.stopBody": {
     "other":
-      "進行中の{count}件の実行は作業をプッシュし、10分以内に停止します。各 Issue はキューに戻るため、リード上限が0より大きい間は、リードがまた実行を始めることがあります。",
+      "進行中の{count}件の実行は作業をプッシュし、10分以内に停止します。各 Issue はキューに戻るため、プロジェクトの Live がオンの間は、リードがまた実行を始めることがあります。",
   },
   "Project.stopConfirm": "すべての実行を停止",
   "Project.stopping": "停止中…",
@@ -2679,21 +3299,13 @@ export default {
   "Project.stopAgain":
     "もう一度試すには、「その他の操作」を開いて「すべての実行を停止」を選んでください。",
   "Priorities.title": "優先順位",
-  "Priorities.subtitle": "次の空き実行をどのプロジェクトが受け取るか、先頭から順に並べます。",
   "Priorities.help":
-    "スイッチで「今日のフォーカス」をオンにできます。これはエンジンの時計で深夜0時に終わります。シェアモードでは、重みが大きいほど空き実行を多く受け取ります。重み0のプロジェクトは、ほかのプロジェクトに作業がないときだけ実行されます（「今日のフォーカス」がオンの場合を除きます）。",
-  "Priorities.was": "以前は{position}",
+    "重みが大きいプロジェクトほど、実行時間の配分が増えます。重みが 0 のプロジェクトは、重みが大きいプロジェクトがどれも開始できないときだけ実行されます。",
+  "Priorities.spare": "空きがあるときのみ",
   "Priorities.weightWas": "以前の重みは{weight}",
   "Priorities.weight": "重み",
   "Priorities.weightLabel": "重み：{name}",
-  "Priorities.sharing": "配分",
-  "Priorities.mode": "配分モード",
-  "Priorities.modeShare": "シェア",
-  "Priorities.modeStrict": "厳密",
-  "Priorities.shareHint":
-    "空き実行は、直近24時間の実績をもとに重みに応じて配分されます。同じ場合は順番で決まります。",
-  "Priorities.strictHint":
-    "空き実行は順番どおりに進みます。重み0のプロジェクトは、「今日のフォーカス」がオンでない限り、ほかのプロジェクトを待ちます。",
+  "Priorities.sharing": "すべてのグループに共通の設定",
   "Priorities.wait": "最長待ち時間",
   "Priorities.waitHint": {
     "other":
@@ -2701,9 +3313,6 @@ export default {
   },
   "Priorities.waitOff": "オフ",
   "Priorities.waitOffHint": "オフ。待ち時間を理由に先に進むプロジェクトはありません。",
-  "Priorities.focus": "今日のフォーカス：{name}",
-  "Priorities.moveUp": "{name}を上へ移動",
-  "Priorities.moveDown": "{name}を下へ移動",
   "Priorities.unsaved": {
     "other": "未保存の変更 {count}件",
   },
@@ -2715,11 +3324,10 @@ export default {
   "Priorities.saveFailed":
     "優先順位を保存できませんでした。接続を確認してから、もう一度お試しください。",
   "Priorities.saved": "優先順位を保存しました。",
-  "Priorities.savedBody": "次の空き実行は{name}が受け取ります。",
   "Priorities.already": "優先順位はすでにこの設定です。",
   "Priorities.alreadyBody": "変更はありません。",
   "Priorities.emptyTitle": "まだプロジェクトがありません。",
-  "Priorities.emptyBody": "プロジェクトを追加してから、ここで順番を決めてください。",
+  "Priorities.emptyBody": "プロジェクトを追加して、ここで重みを設定してください。",
   "Priorities.readError":
     "優先順位を読み込めませんでした。接続を確認してから、もう一度お試しください。",
   "Priorities.readRefused":
@@ -2735,6 +3343,7 @@ export default {
   },
   "Priorities.openRun": "実行を開く",
   "Priorities.limitsLabel": "優先順位",
-  "Priorities.limitsValue": "次の空き実行を受け取るプロジェクト",
+  "Priorities.limitsValue": "プロジェクト間の実行時間の配分",
   "Priorities.limitsLink": "優先順位を編集",
+  "Priorities.limitsViewLink": "優先順位を表示",
 } satisfies Catalog

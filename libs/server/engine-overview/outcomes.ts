@@ -1,6 +1,6 @@
 import type postgres from "postgres"
 import type { RunOutcome } from "@domain/engine"
-import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { RunStatus, STATUS_NAMES } from "@server/engine-runs/+lib.ts"
 import { acrossSince } from "./since.ts"
 
 /**

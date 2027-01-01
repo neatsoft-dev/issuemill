@@ -1,23 +1,32 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { setInstall } from "@server/engine-settings/install.ts"
+import { setInstall } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
 import type postgres from "postgres"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
-import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
+import { Provider } from "@domain/engine"
+import { claudeToolInput, RunEventKind, RunStatus } from "@server/engine-runs/+lib.ts"
+import { agyWorktreeLog } from "@server/engine-runs/testing/agy-stream.ts"
+import { codexAbsoluteLog, codexRelativeLog } from "@server/engine-runs/testing/codex-stream.ts"
 import type { Exec } from "./github.ts"
 import {
   type ActiveRun,
-  beforeDeadline,
   namesPath,
-  ownToolInput,
   parseWorktrees,
-  rescueRun,
-  rescueUnpushed,
+  type RescuedRun,
+  rescueRun as rescueRunBoth,
+  rescueUnpushed as rescueBoth,
 } from "./rescue.ts"
+import { beforeDeadline } from "./deadline.ts"
+
+/** The hand-off lines alone, which most tests here are about. */
+const rescueUnpushed = async (...args: Parameters<typeof rescueBoth>) =>
+  (await rescueBoth(...args)).lines
+const rescueRun = async (...args: Parameters<typeof rescueRunBoth>) =>
+  (await rescueRunBoth(...args)).lines
 
 /**
- * The rescue of a run with no answer (docs/engine-queue.md, "Claims"), ported from the old
+ * The rescue of a run with no answer (docs/queue-claims.md, "Claims"), ported from the old
  * engine's `src/run-rescue.test.ts`, on real git in a temporary home with a bare `origin`. `gh` is
  * faked. Needs `--allow-read --allow-write --allow-run=git` (`infra/scripts/test.ts`).
  */
@@ -135,8 +144,12 @@ function rigTest(name: string, body: (r: Rig) => Promise<void>) {
 
 /** Rescues a run that worked in `cwd` and whose only tool call ran `command`. */
 function rescue(r: Rig, cwd: string, command = ``, active: ActiveRun[] = []) {
-  const events = command ? toolCall(command) : ``
-  return rescueUnpushed(r.ports, ISSUE, { cwd, startedAt: LONG_AGO, events }, active)
+  return rescueUnpushed(
+    r.ports,
+    ISSUE,
+    { cwd, startedAt: LONG_AGO, toolInput: command, mergeHeads: [] },
+    active,
+  )
 }
 
 rigTest(`pushes a worktree the run's own tool call names, with path, branch, count`, async (r) => {
@@ -147,6 +160,150 @@ rigTest(`pushes a worktree the run's own tool call names, with path, branch, cou
     `## Unpushed work`,
     `- \`${path}\` on branch \`fix/a\`: 2 commits pushed to origin.`,
   ])
+})
+
+/** A worktree on `fix/a` pushed at `head`, with one later commit only in the worktree. */
+async function gated(r: Rig) {
+  const path = await r.worktree(`fix/a`, 0)
+  // Its own message: two empty commits alike in one second are one commit, on both branches.
+  await git(path, `commit`, `-q`, `--allow-empty`, `-m`, `gated`)
+  await git(path, `push`, `-q`, `origin`, `fix/a`)
+  const head = await git(path, `rev-parse`, `HEAD`)
+  await git(path, `commit`, `-q`, `--allow-empty`, `-m`, `after the gate`)
+  return { path, head }
+}
+
+/** `gh`'s answer listing one pull request of the branch in `state`, at `head`. */
+const pull = (state: string, head: string) =>
+  ok(JSON.stringify([{ number: 7, headRefOid: head, state }]))
+
+/** The line of a branch not pushed because `head` of it was handed over for merging. */
+const keptLine = (path: string, head: string, amount = `1 commit`) =>
+  `- \`${path}\` on branch \`fix/a\`: not pushed, because commit ${head.slice(0, 7)} of it was ` +
+  `handed over for merging, and a push would hold that merge. Only that worktree holds its ` +
+  `${amount} not on origin.`
+
+rigTest(`does not push a branch whose open pull request is at a handed-over commit`, async (r) => {
+  const { path, head } = await gated(r)
+  r.gh.answer = pull(`OPEN`, head)
+  const run = { cwd: path, startedAt: LONG_AGO, toolInput: ``, mergeHeads: [head] }
+  const kept = { lines: [`## Unpushed work`, keptLine(path, head)], unpushed: [path] }
+  expect(await rescueBoth(r.ports, ISSUE, run, [])).toEqual(kept)
+  expect(await r.pushed(`fix/a`)).toBe(1)
+})
+
+rigTest(`keeps a handed-over commit back with a deadline of 0, asking gh nothing`, async (r) => {
+  const { path, head } = await gated(r)
+  const run = { cwd: path, startedAt: LONG_AGO, toolInput: ``, mergeHeads: [head] }
+  const kept = { lines: [`## Unpushed work`, keptLine(path, head)], unpushed: [path] }
+  expect(await rescueBoth(r.ports, ISSUE, run, [], 0)).toEqual(kept)
+  expect(r.gh.calls).toEqual([])
+  expect(await r.pushed(`fix/a`)).toBe(1)
+})
+
+rigTest(`says nothing when a merged pull request holds HEAD and a handed-over one`, async (r) => {
+  const { path, head } = await gated(r)
+  r.gh.answer = ok(JSON.stringify([
+    { number: 7, headRefOid: head, state: `OPEN` },
+    { number: 8, headRefOid: await git(path, `rev-parse`, `HEAD`), state: `MERGED` },
+  ]))
+  const run = { cwd: path, startedAt: LONG_AGO, toolInput: ``, mergeHeads: [head] }
+  expect(await rescueBoth(r.ports, ISSUE, run, [])).toEqual({ lines: [], unpushed: [] })
+  expect(await r.pushed(`fix/a`)).toBe(1)
+})
+
+rigTest(`names the handed-over commit the open pull request is at, of several`, async (r) => {
+  const { path, head } = await gated(r)
+  const later = await git(path, `rev-parse`, `HEAD`)
+  r.gh.answer = pull(`OPEN`, head)
+  const run = { cwd: path, startedAt: LONG_AGO, toolInput: ``, mergeHeads: [head, later] }
+  const { lines } = await rescueBoth(r.ports, ISSUE, run, [])
+  expect(lines[1]).toBe(keptLine(path, head))
+  expect(await r.pushed(`fix/a`)).toBe(1)
+})
+
+for (
+  const [name, answer] of [
+    [`fails`, { success: false, code: 1, stdout: ``, stderr: `HTTP 502` }],
+    [`is not JSON`, ok(`not json`)],
+    [`is no list`, ok(`{"number":7}`)],
+    [`does not finish`, null],
+  ] as const
+) {
+  rigTest(`keeps a handed-over commit back when the gh check ${name}`, async (r) => {
+    const { path, head } = await gated(r)
+    const exec: Exec = (argv, options) =>
+      argv[0] !== `gh`
+        ? r.ports.exec(argv, options)
+        : answer
+        ? Promise.resolve(answer)
+        : new Promise<never>(() => {})
+    const run = { cwd: path, startedAt: LONG_AGO, toolInput: ``, mergeHeads: [head] }
+    const rescued = await rescueBoth({ ...r.ports, exec }, ISSUE, run, [], answer ? 60_000 : 2_000)
+    expect(rescued).toEqual({
+      lines: [`## Unpushed work`, keptLine(path, head)],
+      unpushed: [path],
+    })
+    expect(await r.pushed(`fix/a`)).toBe(1)
+  })
+}
+
+rigTest(`leaves a handed-over branch whose merged pull request is older than HEAD`, async (r) => {
+  const { path, head } = await gated(r)
+  r.gh.answer = pull(`MERGED`, head)
+  const run = { cwd: path, startedAt: LONG_AGO, toolInput: ``, mergeHeads: [head] }
+  const { lines, unpushed } = await rescueBoth(r.ports, ISSUE, run, [])
+  expect(lines[1]).toContain(`pull request #7 already merged`)
+  expect(unpushed).toEqual([])
+  expect(await r.pushed(`fix/a`)).toBe(1)
+})
+
+for (
+  const [name, answer] of [
+    [`no pull request of its own`, () => ok(`[]`)],
+    [`an open pull request at another commit`, () => pull(`OPEN`, `b`.repeat(40))],
+    [`only a closed pull request at it`, (head: string) => pull(`CLOSED`, head)],
+  ] as const
+) {
+  rigTest(`pushes a branch holding a handed-over commit with ${name}`, async (r) => {
+    const { path, head } = await gated(r)
+    r.gh.answer = answer(head)
+    const run = { cwd: path, startedAt: LONG_AGO, toolInput: ``, mergeHeads: [head] }
+    const { unpushed } = await rescueBoth(r.ports, ISSUE, run, [])
+    expect(await r.pushed(`fix/a`)).toBe(2)
+    expect(unpushed).toEqual([])
+  })
+}
+
+rigTest(`ignores malformed pull request entries and gives git no short commit`, async (r) => {
+  const path = await r.worktree(`fix/a`, 1)
+  r.gh.answer = ok(JSON.stringify([
+    null,
+    { number: 1, state: `MERGED` },
+    { number: 2, headRefOid: `HEAD`, state: `MERGED` },
+    { number: 3, headRefOid: await git(path, `rev-parse`, `HEAD`) },
+  ]))
+  const lines = await rescue(r, path)
+  expect(lines[1]).toContain(`pull request #1 already merged`)
+  expect(await r.pushed(`fix/a`)).toBeNull()
+})
+
+rigTest(`still pushes a worktree that does not hold the commit handed over`, async (r) => {
+  const { path, head } = await gated(r)
+  const other = await r.worktree(`fix/b`, 2)
+  const toolInput = `${path} ${other}`
+  r.gh.answer = pull(`OPEN`, head)
+  const run = { cwd: `/elsewhere`, startedAt: LONG_AGO, toolInput, mergeHeads: [head] }
+  await rescueUnpushed(r.ports, ISSUE, run, [])
+  expect(await r.pushed(`fix/b`)).toBe(2)
+  expect(await r.pushed(`fix/a`)).toBe(1)
+})
+
+rigTest(`a handed-over commit git does not have stops no push`, async (r) => {
+  const path = await r.worktree(`fix/a`, 2)
+  const run = { cwd: path, startedAt: LONG_AGO, toolInput: ``, mergeHeads: [`f`.repeat(40)] }
+  await rescueUnpushed(r.ports, ISSUE, run, [])
+  expect(await r.pushed(`fix/a`)).toBe(2)
 })
 
 rigTest(`says one commit in the singular`, async (r) => {
@@ -172,7 +329,12 @@ rigTest(`a path deep inside a tool call's input names the worktree`, async (r) =
   const input = { edits: [{ target: { file_path: `${path}/src/a.ts` } }] }
   const content = [{ type: `tool_use`, name: `MultiEdit`, input }]
   const events = JSON.stringify({ type: `assistant`, message: { content } })
-  await rescueUnpushed(r.ports, ISSUE, { cwd: `/elsewhere`, startedAt: LONG_AGO, events }, [])
+  await rescueUnpushed(r.ports, ISSUE, {
+    cwd: `/elsewhere`,
+    startedAt: LONG_AGO,
+    toolInput: claudeToolInput(events)!,
+    mergeHeads: [],
+  }, [])
   expect(await r.pushed(`fix/a`)).toBe(2)
 })
 
@@ -185,8 +347,8 @@ rigTest(`a sentence that ends on the path names the worktree`, async (r) => {
 rigTest(`a path only in a tool result selects nothing`, async (r) => {
   const path = await r.worktree(`fix/a`, 2)
   const content = [{ type: `tool_result`, content: `worktree ${path}` }]
-  const events = JSON.stringify({ type: `user`, message: { content } })
-  const run = { cwd: `/elsewhere`, startedAt: LONG_AGO, events }
+  const toolInput = claudeToolInput(JSON.stringify({ type: `user`, message: { content } }))!
+  const run = { cwd: `/elsewhere`, startedAt: LONG_AGO, toolInput, mergeHeads: [] }
   expect(await rescueUnpushed(r.ports, ISSUE, run, [])).toEqual([])
   expect(await r.pushed(`fix/a`)).toBeNull()
 })
@@ -207,20 +369,12 @@ rigTest(
       `{"type":"assistant","message":{"content":[{"type":"tool_use","input":{"command":"cd ${path}`,
       `null`,
     ].join(`\n`)
-    const run = { cwd: `/elsewhere`, startedAt: LONG_AGO, events }
+    const toolInput = claudeToolInput(events)!
+    const run = { cwd: `/elsewhere`, startedAt: LONG_AGO, toolInput, mergeHeads: [] }
     expect(await rescueUnpushed(r.ports, ISSUE, run, [])).toEqual([])
     expect(await r.pushed(`fix/a`)).toBeNull()
   },
 )
-
-Deno.test(`ownToolInput keeps every string of a tool call and nothing else`, () => {
-  const content = [
-    { type: `text`, text: `thinking` },
-    { type: `tool_use`, input: { command: `ls`, list: [`a`, { deep: `b` }], count: 3 } },
-  ]
-  const events = [`garbage`, JSON.stringify({ type: `assistant`, message: { content } })]
-  expect(ownToolInput(events.join(`\n`))).toBe(`ls\na\nb`)
-})
 
 Deno.test(`namesPath scans a tool input naming many paths once each`, () => {
   const text = Array.from({ length: 10_000 }, (_, n) => `/w/fix/foo-${n}`).join(` `)
@@ -260,14 +414,14 @@ rigTest(`a name that continues with a plus does not name the shorter worktree`, 
 
 rigTest(`leaves a worktree that is another active run's working folder`, async (r) => {
   const path = await r.worktree(`fix/a`, 2)
-  const active = [{ id: `live`, cwd: path, events: `` }]
+  const active = [{ id: `live`, cwd: path, toolInput: `` }]
   expect(await rescue(r, `/elsewhere`, `cd ${path}`, active)).toEqual([])
   expect(await r.pushed(`fix/a`)).toBeNull()
 })
 
 rigTest(`leaves a worktree another active run's own tool call names`, async (r) => {
   const path = await r.worktree(`fix/a`, 2)
-  const active = [{ id: `live`, cwd: `/elsewhere`, events: toolCall(`cd ${path}`) }]
+  const active = [{ id: `live`, cwd: `/elsewhere`, toolInput: `cd ${path}` }]
   expect(await rescue(r, `/elsewhere`, `cd ${path}`, active)).toEqual([])
   expect(await r.pushed(`fix/a`)).toBeNull()
 })
@@ -277,15 +431,15 @@ rigTest(
   async (r) => {
     const path = await r.worktree(`fix/a`, 2)
     const content = [{ type: `tool_result`, content: path }]
-    const events = JSON.stringify({ type: `user`, message: { content } })
-    await rescue(r, `/elsewhere`, `cd ${path}`, [{ id: `live`, cwd: `/elsewhere`, events }])
+    const toolInput = claudeToolInput(JSON.stringify({ type: `user`, message: { content } }))
+    await rescue(r, `/elsewhere`, `cd ${path}`, [{ id: `live`, cwd: `/elsewhere`, toolInput }])
     expect(await r.pushed(`fix/a`)).toBe(2)
   },
 )
 
 rigTest(`an unreadable active run's log holds back a worktree that is not the cwd`, async (r) => {
   const path = await r.worktree(`fix/a`, 2)
-  const active = [{ id: `live-run`, cwd: `/elsewhere`, events: null }]
+  const active = [{ id: `live-run`, cwd: `/elsewhere`, toolInput: null }]
   const lines = await rescue(r, `/elsewhere`, `cd ${path}`, active)
   expect(await r.pushed(`fix/a`)).toBeNull()
   expect(lines[1]).toContain(`not pushed`)
@@ -294,29 +448,85 @@ rigTest(`an unreadable active run's log holds back a worktree that is not the cw
 
 rigTest(`an unreadable active run's log does not hold back the run's own cwd`, async (r) => {
   const path = await r.worktree(`fix/a`, 2)
-  await rescue(r, path, ``, [{ id: `live-run`, cwd: `/elsewhere`, events: null }])
+  await rescue(r, path, ``, [{ id: `live-run`, cwd: `/elsewhere`, toolInput: null }])
   expect(await r.pushed(`fix/a`)).toBe(2)
 })
 
 rigTest(`leaves a branch whose tip is older than the run's start, with no line`, async (r) => {
   const path = await r.worktree(`fix/a`, 0)
   await r.commitAt(path, `2026-03-01T12:00:00Z`)
-  const run = { cwd: path, startedAt: new Date(`2026-03-01T12:00:01.000Z`), events: `` }
+  const run = {
+    cwd: path,
+    startedAt: new Date(`2026-03-01T12:00:01.000Z`),
+    toolInput: ``,
+    mergeHeads: [],
+  }
   expect(await rescueUnpushed(r.ports, ISSUE, run, [])).toEqual([])
   expect(await r.pushed(`fix/a`)).toBeNull()
 })
 
+/** A run that started after `path`'s only commit, as the next run on an item does. */
+async function laterRun(r: Rig, over: Partial<RescuedRun> = {}) {
+  const path = await r.worktree(`fix/a`, 0)
+  await r.commitAt(path, `2026-03-01T12:00:00Z`)
+  const startedAt = new Date(`2026-03-01T13:00:00.000Z`)
+  return {
+    path,
+    run: {
+      cwd: `/elsewhere`,
+      startedAt,
+      toolInput: ``,
+      mergeHeads: [],
+      leftBefore: [path],
+      ...over,
+    },
+  }
+}
+
+rigTest(
+  `pushes an older tip an earlier run left unpushed, though this run names no path`,
+  async (r) => {
+    const { run } = await laterRun(r)
+    expect((await rescueBoth(r.ports, ISSUE, run, [])).unpushed).toEqual([])
+    expect(await r.pushed(`fix/a`)).toBe(1)
+  },
+)
+
+rigTest(
+  `names a worktree an earlier run left unpushed when its push is refused again`,
+  async (r) => {
+    await r.hook(`exit 1`)
+    const { path, run } = await laterRun(r)
+    expect((await rescueBoth(r.ports, ISSUE, run, [])).unpushed).toEqual([path])
+  },
+)
+
+rigTest(
+  `leaves a worktree an earlier run left unpushed to the active run that uses it`,
+  async (r) => {
+    const { path, run } = await laterRun(r)
+    const active = [{ id: `r2`, cwd: path, toolInput: `` }]
+    expect(await rescueBoth(r.ports, ISSUE, run, active)).toEqual({ lines: [], unpushed: [] })
+    expect(await r.pushed(`fix/a`)).toBeNull()
+  },
+)
+
 rigTest(`pushes a tip made in the same second the run started`, async (r) => {
   const path = await r.worktree(`fix/a`, 0)
   await r.commitAt(path, `2026-03-01T12:00:00Z`)
-  const run = { cwd: path, startedAt: new Date(`2026-03-01T12:00:00.700Z`), events: `` }
+  const run = {
+    cwd: path,
+    startedAt: new Date(`2026-03-01T12:00:00.700Z`),
+    toolInput: ``,
+    mergeHeads: [],
+  }
   await rescueUnpushed(r.ports, ISSUE, run, [])
   expect(await r.pushed(`fix/a`)).toBe(1)
 })
 
 rigTest(`a merged pull request keeps the deleted remote branch deleted`, async (r) => {
   const path = await r.worktree(`fix/a`, 3)
-  r.gh.answer = ok(`[{"number":7}]`)
+  r.gh.answer = ok(`[{"number":7,"state":"MERGED"}]`)
   const lines = await rescue(r, path)
   expect(await r.pushed(`fix/a`)).toBeNull()
   expect(r.gh.calls).toEqual([[
@@ -327,9 +537,9 @@ rigTest(`a merged pull request keeps the deleted remote branch deleted`, async (
     `acme/shop`,
     `--head=fix/a`,
     `--state`,
-    `merged`,
+    `all`,
     `--json`,
-    `number`,
+    `number,headRefOid,state`,
   ]])
   expect(lines[1]).toContain(`pull request #7 already merged`)
   expect(lines[1]).not.toContain(`pushed`)
@@ -397,14 +607,87 @@ rigTest(`pushes a branch with no origin ref when no pull request merged`, async 
   expect(r.gh.calls.length).toBe(1)
 })
 
-rigTest(`pushes a branch whose origin ref is behind without asking gh`, async (r) => {
-  const path = await r.worktree(`fix/a`, 1)
+rigTest(`pushes a branch whose origin ref is behind when no pull request merged`, async (r) => {
+  const path = await r.worktree(`fix/a`, 0)
+  // Its own message: two empty commits alike in one second are one commit, on both branches.
+  await git(path, `commit`, `-q`, `--allow-empty`, `-m`, `gated`)
   await git(path, `push`, `-q`, `origin`, `fix/a`)
   await git(path, `commit`, `-q`, `--allow-empty`, `-m`, `more`)
   const lines = await rescue(r, path)
   expect(await r.pushed(`fix/a`)).toBe(2)
-  expect(r.gh.calls).toEqual([])
+  expect(r.gh.calls.length).toBe(1)
   expect(lines[1]).toContain(`1 commit pushed to origin.`)
+})
+
+/** A branch whose pull request merged, with `origin/fix/a` left stale or deleted. */
+async function merged(r: Rig, staleRef: boolean, later: boolean) {
+  const path = await r.worktree(`fix/a`, 1)
+  if (staleRef) await git(path, `push`, `-q`, `origin`, `fix/a`)
+  await git(path, `commit`, `-q`, `--allow-empty`, `-m`, `more`)
+  const head = await git(path, `rev-parse`, `HEAD`)
+  if (later) await git(path, `commit`, `-q`, `--allow-empty`, `-m`, `after the merge`)
+  r.gh.answer = pull(`MERGED`, head)
+  const run = { cwd: path, startedAt: LONG_AGO, toolInput: ``, mergeHeads: [] }
+  return { path, rescued: await rescueBoth(r.ports, ISSUE, run, []) }
+}
+
+for (const staleRef of [true, false]) {
+  const ref = staleRef ? `with a stale origin ref` : `with no origin ref`
+  rigTest(`says nothing of a branch whose merged pull request holds HEAD, ${ref}`, async (r) => {
+    const { rescued } = await merged(r, staleRef, false)
+    expect(rescued).toEqual({ lines: [], unpushed: [] })
+    expect(await r.pushed(`fix/a`)).toBe(staleRef ? 1 : null)
+  })
+
+  rigTest(`leaves commits made after the merge unpushed and names no path, ${ref}`, async (r) => {
+    const { rescued } = await merged(r, staleRef, true)
+    expect(rescued.lines[1]).toContain(`pull request #7 already merged`)
+    expect(rescued.unpushed).toEqual([])
+    expect(await r.pushed(`fix/a`)).toBe(staleRef ? 1 : null)
+  })
+}
+
+rigTest(`treats a merged head it does not have as commits after the merge`, async (r) => {
+  const path = await r.worktree(`fix/a`, 1)
+  r.gh.answer = pull(`MERGED`, `b`.repeat(40))
+  const lines = await rescue(r, path)
+  expect(lines[1]).toContain(`pull request #7 already merged`)
+  expect(await r.pushed(`fix/a`)).toBeNull()
+})
+
+/** What a rescue of `path` reports as left only on this machine. */
+const unpushedOf = async (r: Rig, path: string, active: ActiveRun[] = [], pushMs?: number) => {
+  const run = { cwd: `/elsewhere`, startedAt: LONG_AGO, toolInput: path, mergeHeads: [] }
+  return (await rescueBoth(r.ports, ISSUE, run, active, pushMs)).unpushed
+}
+
+rigTest(`names a refused push's worktree as unpushed, and no pushed one`, async (r) => {
+  const refused = await r.worktree(`fix/a`, 1)
+  const fine = await r.worktree(`fix/b`, 1)
+  await r.hook(`grep -q refs/heads/fix/a && exit 1; exit 0`)
+  expect(await unpushedOf(r, `${refused} ${fine}`)).toEqual([refused])
+})
+
+rigTest(`names a worktree an unreadable active run holds back as unpushed`, async (r) => {
+  const path = await r.worktree(`fix/a`, 1)
+  const active = [{ id: `live`, cwd: `/live`, toolInput: null }]
+  expect(await unpushedOf(r, path, active)).toEqual([path])
+})
+
+rigTest(`names a worktree whose merged check failed as unpushed`, async (r) => {
+  const path = await r.worktree(`fix/a`, 1)
+  r.gh.answer = { success: false, code: 1, stdout: ``, stderr: `HTTP 502` }
+  expect(await unpushedOf(r, path)).toEqual([path])
+})
+
+rigTest(`pushes nothing with a deadline of 0 and names the worktree`, async (r) => {
+  const path = await r.worktree(`fix/a`, 1)
+  const run = { cwd: path, startedAt: LONG_AGO, toolInput: ``, mergeHeads: [] }
+  const { lines, unpushed } = await rescueBoth(r.ports, ISSUE, run, [], 0)
+  expect(unpushed).toEqual([path])
+  expect(lines[1]).toContain(`the deadline passed before the push of 1 commit started`)
+  expect(await r.pushed(`fix/a`)).toBeNull()
+  expect(r.gh.calls).toEqual([])
 })
 
 rigTest(`leaves a worktree on a detached HEAD`, async (r) => {
@@ -478,7 +761,7 @@ rigTest(`reports a worktree whose last commit time cannot be read`, async (r) =>
     argv.includes(`log`)
       ? Promise.resolve({ success: false, code: 128, stdout: ``, stderr: `bad object` })
       : r.ports.exec(argv, options)
-  const run = { cwd: path, startedAt: LONG_AGO, events: `` }
+  const run = { cwd: path, startedAt: LONG_AGO, toolInput: ``, mergeHeads: [] }
   const lines = await rescueUnpushed({ home: r.home, exec }, ISSUE, run, [])
   expect(await r.pushed(`fix/a`)).toBeNull()
   expect(lines[1]).toContain(`could not read the time of its last commit: bad object`)
@@ -488,7 +771,7 @@ Deno.test(`reports a missing main checkout instead of throwing`, async () => {
   const home = await Deno.makeTempDir()
   setInstall({ ...TEST_INSTALL, codeRoot: join(home, `sync`, `code`) })
   try {
-    const run = { cwd: `/elsewhere`, startedAt: LONG_AGO, events: `` }
+    const run = { cwd: `/elsewhere`, startedAt: LONG_AGO, toolInput: ``, mergeHeads: [] }
     const lines = await rescueUnpushed({ home, exec: runCommand }, ISSUE, run, [])
     expect(lines[0]).toBe(`## Unpushed work`)
     expect(lines[1]).toContain(
@@ -501,7 +784,7 @@ Deno.test(`reports a missing main checkout instead of throwing`, async () => {
 
 Deno.test(`reports a git that throws instead of throwing`, async () => {
   const exec: Exec = () => Promise.reject(new Error(`no git here`))
-  const run = { cwd: `/elsewhere`, startedAt: LONG_AGO, events: `` }
+  const run = { cwd: `/elsewhere`, startedAt: LONG_AGO, toolInput: ``, mergeHeads: [] }
   const lines = await rescueUnpushed({ home: `/h`, exec }, ISSUE, run, [])
   expect(lines[1]).toContain(`no git here`)
 })
@@ -515,20 +798,26 @@ function deadlineExec(pushes: string[], push: (signal: AbortSignal) => Promise<R
     if (argv.includes(`worktree`)) return Promise.resolve(ok(porcelain))
     if (argv.includes(`rev-list`)) return Promise.resolve(ok(`2\n`))
     if (argv.includes(`log`)) return Promise.resolve(ok(`2000000000\n`))
-    if (argv.includes(`rev-parse`)) return Promise.resolve(ok(`${`a`.repeat(40)}\n`))
+    if (argv[0] === `gh`) return Promise.resolve(ok(`[]`))
     pushes.push(argv[2])
     return push(signal)
   }
   return exec
 }
 
-const DEADLINE_RUN = { cwd: `/elsewhere`, startedAt: LONG_AGO, events: toolCall(`/w/a /w/b`) }
+const DEADLINE_RUN = {
+  cwd: `/elsewhere`,
+  startedAt: LONG_AGO,
+  toolInput: `/w/a /w/b`,
+  mergeHeads: [],
+}
 
 Deno.test(`all pushes share one deadline, and a hanging hook cannot hold the run past it`, async () => {
   const pushes: string[] = []
   // A hook's children hold git's output pipe open, so the result never arrives.
   const exec = deadlineExec(pushes, () => new Promise<never>(() => {}))
-  const lines = await rescueUnpushed({ home: `/h`, exec }, ISSUE, DEADLINE_RUN, [], 20)
+  const { lines, unpushed } = await rescueBoth({ home: `/h`, exec }, ISSUE, DEADLINE_RUN, [], 20)
+  expect(unpushed).toEqual([`/w/a`, `/w/b`])
   expect(pushes).toEqual([`/w/a`])
   expect(lines.length).toBe(3)
   expect(lines[1]).toContain(`the push of 2 commits did not finish by the deadline`)
@@ -555,7 +844,6 @@ Deno.test(`a merged check past the deadline means no push`, async () => {
   const pushes: string[] = []
   const exec: Exec = (argv, { signal }) => {
     if (argv[0] === `gh`) return new Promise<never>(() => {})
-    if (argv.includes(`rev-parse`)) return Promise.resolve({ ...ok(``), success: false, code: 1 })
     return deadlineExec(pushes, () => Promise.resolve(ok(``)))(argv, { signal })
   }
   const lines = await rescueUnpushed({ home: `/h`, exec }, ISSUE, DEADLINE_RUN, [], 20)
@@ -595,7 +883,7 @@ interface FakeSql {
 
 /** A fake `sql`: a SELECT answers `running` (or throws `null` as an error), an INSERT `insert`. */
 function fakeSql(
-  running: { id: string; cwd: string }[] | null,
+  running: { id: string; cwd: string; provider?: Provider }[] | null,
   insert: () => Promise<unknown> = () => Promise.resolve([]),
 ): FakeSql {
   const queries: FakeSql[`queries`] = []
@@ -636,7 +924,7 @@ rigTest(`rescueRun pushes the run's own worktree and records one note per line`,
       return Promise.resolve(``)
     },
   }
-  const lines = await rescueRun(deps, { id: RUN_ID, cwd: path, startedAt: LONG_AGO }, ISSUE)
+  const lines = await rescueRun(deps, { id: RUN_ID, cwd: path, startedAt: LONG_AGO }, ISSUE, [])
   const line = `- \`${path}\` on branch \`fix/a\`: 2 commits pushed to origin.`
   expect(lines).toEqual([`## Unpushed work`, line])
   expect(await r.pushed(`fix/a`)).toBe(2)
@@ -656,7 +944,7 @@ rigTest(`rescueRun leaves a worktree a running run's log names`, async (r) => {
     readEvents: (id: string) => Promise.resolve(logs[id]),
   }
   const run = { id: RUN_ID, cwd: `/elsewhere`, startedAt: LONG_AGO }
-  expect(await rescueRun(deps, run, ISSUE)).toEqual([])
+  expect(await rescueRun(deps, run, ISSUE, [])).toEqual([])
   expect(await r.pushed(`fix/a`)).toBeNull()
   expect(notes(fake)).toEqual([])
 })
@@ -667,7 +955,12 @@ rigTest(`rescueRun holds back when a running run's log cannot be read`, async (r
   const readEvents = (id: string) =>
     id === `live` ? Promise.reject(new Error(`gone`)) : Promise.resolve(toolCall(`cd ${path}`))
   const deps = { ...r.ports, sql: fake.sql, now: () => NOW, readEvents }
-  const lines = await rescueRun(deps, { id: RUN_ID, cwd: `/elsewhere`, startedAt: LONG_AGO }, ISSUE)
+  const lines = await rescueRun(
+    deps,
+    { id: RUN_ID, cwd: `/elsewhere`, startedAt: LONG_AGO },
+    ISSUE,
+    [],
+  )
   expect(await r.pushed(`fix/a`)).toBeNull()
   expect(lines[1]).toContain(`the log of active run live could not be read`)
 })
@@ -681,7 +974,12 @@ rigTest(`rescueRun counts running runs it cannot list as one unreadable run`, as
     now: () => NOW,
     readEvents: () => Promise.resolve(toolCall(`cd ${path}`)),
   }
-  const lines = await rescueRun(deps, { id: RUN_ID, cwd: `/elsewhere`, startedAt: LONG_AGO }, ISSUE)
+  const lines = await rescueRun(
+    deps,
+    { id: RUN_ID, cwd: `/elsewhere`, startedAt: LONG_AGO },
+    ISSUE,
+    [],
+  )
   expect(await r.pushed(`fix/a`)).toBeNull()
   expect(lines[1]).toContain(`the log of active run unknown could not be read`)
 })
@@ -696,7 +994,7 @@ rigTest(`rescueRun with its own log unreadable checks only its cwd and says so`,
     now: () => NOW,
     readEvents: () => Promise.resolve(null),
   }
-  const lines = await rescueRun(deps, { id: RUN_ID, cwd, startedAt: LONG_AGO }, ISSUE)
+  const lines = await rescueRun(deps, { id: RUN_ID, cwd, startedAt: LONG_AGO }, ISSUE, [])
   expect(await r.pushed(`fix/cwd`)).toBe(1)
   expect(await r.pushed(`fix/named`)).toBeNull()
   expect(lines.join(`\n`)).not.toContain(named)
@@ -714,7 +1012,12 @@ rigTest(`rescueRun with its own log unreadable and nothing to push still says so
     now: () => NOW,
     readEvents: () => Promise.resolve(null),
   }
-  const lines = await rescueRun(deps, { id: RUN_ID, cwd: `/elsewhere`, startedAt: LONG_AGO }, ISSUE)
+  const lines = await rescueRun(
+    deps,
+    { id: RUN_ID, cwd: `/elsewhere`, startedAt: LONG_AGO },
+    ISSUE,
+    [],
+  )
   expect(lines[0]).toBe(`## Unpushed work`)
   expect(lines.length).toBe(2)
   expect(lines[1]).toContain(`The log of this run could not be read`)
@@ -724,6 +1027,77 @@ rigTest(`rescueRun returns its lines when a note cannot be recorded`, async (r) 
   const path = await r.worktree(`fix/a`, 2)
   const fake = fakeSql([], () => Promise.reject(new Error(`db down`)))
   const deps = { ...r.ports, sql: fake.sql, now: () => NOW, readEvents: () => Promise.resolve(``) }
-  const lines = await rescueRun(deps, { id: RUN_ID, cwd: path, startedAt: LONG_AGO }, ISSUE)
+  const lines = await rescueRun(deps, { id: RUN_ID, cwd: path, startedAt: LONG_AGO }, ISSUE, [])
   expect(lines[1]).toContain(`2 commits pushed to origin.`)
 })
+
+/** The recorded logs of the providers other than Claude Code; `tree` is how each names `path`. */
+const RECORDED = [
+  {
+    log: `Codex log that names it only relatively`,
+    provider: Provider.Codex,
+    events: codexRelativeLog,
+    tree: () => `worktrees/fix/a`,
+  },
+  {
+    log: `Codex log with a file change and an absolute path`,
+    provider: Provider.Codex,
+    events: codexAbsoluteLog,
+    tree: (path: string) => path,
+  },
+  {
+    log: `Antigravity log`,
+    provider: Provider.Antigravity,
+    events: agyWorktreeLog,
+    tree: (path: string) => path,
+  },
+]
+
+for (const { log, provider, events, tree } of RECORDED) {
+  rigTest(`rescueRun pushes and names the worktree of a ${log}`, async (r) => {
+    const path = await r.worktree(`fix/a`, 2)
+    // One commit more: with as many, both branches can hold the same commits, and the push of
+    // `fix/a` would leave nothing to push here even when this worktree counts.
+    const quoted = await r.worktree(`fix/other`, 3)
+    const fake = fakeSql([])
+    const readEvents = () => Promise.resolve(events(tree(path), quoted))
+    const deps = { ...r.ports, sql: fake.sql, now: () => NOW, readEvents }
+    const run = { id: RUN_ID, cwd: `/elsewhere`, startedAt: LONG_AGO, provider }
+    expect(await rescueRun(deps, run, ISSUE, [])).toEqual([
+      `## Unpushed work`,
+      `- \`${path}\` on branch \`fix/a\`: 2 commits pushed to origin.`,
+    ])
+    expect(await r.pushed(`fix/other`)).toBeNull()
+  })
+
+  rigTest(`rescueRun leaves a worktree a running run's ${log} names`, async (r) => {
+    const path = await r.worktree(`fix/a`, 2)
+    const fake = fakeSql([{ id: `live`, cwd: `/elsewhere`, provider }])
+    const readEvents = (id: string) =>
+      Promise.resolve(id === `live` ? events(tree(path), `/nowhere`) : toolCall(`cd ${path}`))
+    const deps = { ...r.ports, sql: fake.sql, now: () => NOW, readEvents }
+    const run = { id: RUN_ID, cwd: `/elsewhere`, startedAt: LONG_AGO }
+    expect(await rescueRun(deps, run, ISSUE, [])).toEqual([])
+    expect(await r.pushed(`fix/a`)).toBeNull()
+  })
+}
+
+for (
+  const [name, provider, text] of [
+    [`in no shape its reader knows`, Provider.Claude, codexRelativeLog(`x`, `y`)],
+    [`of a provider with no agent`, 9 as Provider, toolCall(`ls`)],
+  ] as const
+) {
+  rigTest(`rescueRun counts a log ${name} as unreadable`, async (r) => {
+    const fake = fakeSql([])
+    const deps = {
+      ...r.ports,
+      sql: fake.sql,
+      now: () => NOW,
+      readEvents: () => Promise.resolve(text),
+    }
+    const run = { id: RUN_ID, cwd: `/elsewhere`, startedAt: LONG_AGO, provider }
+    const lines = await rescueRun(deps, run, ISSUE, [])
+    expect(lines.at(-1)).toContain(`The log of this run could not be read`)
+  })
+}

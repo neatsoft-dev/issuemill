@@ -30,6 +30,9 @@ export default {
   "Blog.intro": "What we are building, and what we learn on the way.",
   "Blog.minutes": { "one": "· {count} min read", "other": "· {count} min read" },
   "Blog.morePosts": "More posts",
+  "Blog.comments": "Comments",
+  "Blog.commentByNobody": "A reader",
+  "Blog.writeComment": "Write a comment",
   "Blog.name": "{site} blog",
   "Blog.newsLead":
     "A short email when a new post is out or something ships. Confirm once by email, unsubscribe in one click.",
@@ -50,6 +53,7 @@ export default {
   "NewsletterForm.email": "Email",
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "Subscribe",
+  "NewsletterForm.honeypot": "Leave this field blank",
   "NewsletterOff.lead": "To hear when {site} changes, watch its releases on GitHub.",
   "NewsletterOff.leadClosed": "To hear when {site} changes, write to me.",
   "NewsletterOff.notice":
@@ -57,6 +61,8 @@ export default {
   "NewsletterOff.noticeTitle": "The newsletter is off",
   "NewsletterOff.releases": "Releases on GitHub",
   "NewsletterOff.title": "The {site} newsletter",
+  "NewsletterOff.signupUnavailable":
+    "Signup is temporarily unavailable. Please try again in a minute.",
   "NewsletterPage.about": "About the newsletter",
   "NewsletterPage.description": "Confirm or end your subscription to the {site} newsletter.",
   "NewsletterPage.heading": "Get a short email when {site} has news",
@@ -115,6 +121,8 @@ export default {
   "PostFigure.OfflineSyncDemo.device": "This device",
   "PostFigure.OfflineSyncDemo.fallback":
     "Offline, a new note is saved on the device and marked “Waiting to sync”. When the network is back, the queue goes to the server in the order it was written.",
+  "PostFigure.OfflineSyncDemo.noScript":
+    "Shown offline, with one note waiting to sync. Turn on JavaScript to try it yourself.",
   "PostFigure.OfflineSyncDemo.full": "That's enough notes for a demo.",
   "PostFigure.OfflineSyncDemo.lead": "Write a note while offline, then turn the network back on.",
   "PostFigure.OfflineSyncDemo.network": "Network",
@@ -132,8 +140,7 @@ export default {
   "PostFigure.QueueOrder.caption":
     "The queue's own rule, cut down to one repository where every issue is open. Nothing you set leaves this page.",
   "PostFigure.QueueOrder.fallback":
-    "In the post's case, #105 (p1-critical) starts next, #102 (p1-tooling) waits for the milestone, #103 waits on #104, #104 is queued, and #101 stays out of the plan while the milestone has work.",
-  "PostFigure.QueueOrder.held": "Waits for the milestone",
+    "In the post's case, #105 (p1-critical) starts next, #103 waits on #104, #104 is queued, #102 (p1-tooling) is queued after the milestone, and #101 stays out of the plan while the milestone has work.",
   "PostFigure.QueueOrder.issue101": "Export notes as CSV",
   "PostFigure.QueueOrder.issue102": "Speed up the test script",
   "PostFigure.QueueOrder.issue103": "Sign-up page",
@@ -144,20 +151,22 @@ export default {
   "PostFigure.QueueOrder.milestone": "In the milestone",
   "PostFigure.QueueOrder.next": "Starts next",
   "PostFigure.QueueOrder.noLabel": "No priority",
-  "PostFigure.QueueOrder.none": "Nothing can start: every planned issue waits.",
+  "PostFigure.QueueOrder.none": "Nothing can start: every planned issue waits. Order: {order}.",
   "PostFigure.QueueOrder.nothing": "Nothing",
   "PostFigure.QueueOrder.order": "The queue, in order",
   "PostFigure.QueueOrder.out": "Not planned",
   "PostFigure.QueueOrder.queued": "Queued",
-  "PostFigure.QueueOrder.status": "Next to start: #{issue}.",
+  "PostFigure.QueueOrder.status": "Next to start: #{issue}. Order: {order}.",
   "PostFigure.QueueOrder.title": "Try the queue's rule on five issues",
   "PostFigure.QueueOrder.waits": "Waits on #{issue}",
   "PostFigure.QueueOrder.why.backlog": "Backlog, oldest first.",
   "PostFigure.QueueOrder.why.critical": "p1-critical goes first.",
   "PostFigure.QueueOrder.why.later": "Backlog: planned once the milestone has nothing to start.",
-  "PostFigure.QueueOrder.why.low": "p4-low stays out unless it is in the milestone.",
-  "PostFigure.QueueOrder.why.milestone": "In the milestone, oldest first.",
-  "PostFigure.QueueOrder.why.tooling": "p1-tooling goes second.",
+  "PostFigure.QueueOrder.why.low":
+    "p4-low: after the rest of the backlog, once the milestone has nothing to start.",
+  "PostFigure.QueueOrder.why.milestone": "In the milestone: p1-tooling first, then oldest first.",
+  "PostFigure.QueueOrder.why.tooling":
+    "p1-tooling: after the milestone, unless the whole milestone waits or needs it first.",
   "PostFigure.WeeklyPace.ahead": {
     "one": "That is {points} point ahead of an even pace.",
     "other": "That is {points} points ahead of an even pace.",
@@ -196,6 +205,11 @@ export default {
     "We've sent you a link to confirm your subscription. It works for three days.",
   "SubscribeForm.sentTitle": "Check your inbox",
   "SubscribeForm.submit": "Subscribe",
+  "SubscribeForm.botCheckHandoff":
+    "One more step: once the bot check below passes, this page sends your sign-up by itself. If nothing happens, press Subscribe.",
+  "SubscribeForm.botCheckRefused": "Confirm you are a person, then try again.",
+  "SubscribeForm.botCheckNoScript":
+    "The bot check needs JavaScript. Turn it on in your browser to subscribe.",
   "SubscribeForm.title": "Get the news by email",
   "SubscriptionConfirm.askAgain": "Ask for a new link",
   "SubscriptionConfirm.confirming": "Confirming…",
@@ -427,7 +441,7 @@ export default {
     "So put {site} on a server, and under a user, that holds only what you are happy for the agents to reach.",
   "Security.loginsTitle": "Whose subscription and logins it uses",
   "Security.loginsText1":
-    "Yours. Each run signs in with the <subscription>Claude subscription</subscription> you chose for that project, and its cost counts against that subscription. {site} does not take API keys, and a run never falls back to another account.",
+    "Yours. Each Claude Code run signs in with the account you chose for its project: a <subscription>Claude subscription</subscription> or an Anthropic API key. Its cost counts against that account. A run can start on another account only if you put both in one group.",
   "Security.loginsText2":
     "The Claude login is a file on your server, handed only to Claude Code when a run starts. No command line, log, page or database row of {site} holds it. Work on GitHub happens under the GitHub login you give the server.",
   "Security.termsTitle": "What Anthropic's terms say",
@@ -447,7 +461,7 @@ export default {
   "Security.stopLimit":
     "<b>Daily limits.</b> Each account has a <limit>daily limit</limit> in dollars. Once it is reached, no new run starts on that account until the next day; a run already going finishes. A new account starts at $0, so nothing runs until you set a limit.",
   "Security.stopPause":
-    "<b>Pause.</b> The Limits page pauses new runs, until a time you pick or until you resume. {site} also pauses itself for a while when two lead runs in a row fail, then tries again, and tells you if they keep failing.",
+    "<b>Pause.</b> The Limits page pauses new runs, until a time you pick or until you resume. When two lead runs in a row fail on one account, {site} starts no new lead run on that account for a while, then tries again, and tells you if they keep failing.",
   "Security.stopNow":
     "<b>Stop.</b> A run's page can stop it now, or ask it to wrap up within 10 minutes.",
   "Security.reviewTitle": "The reviewer, CI, and what they can miss",
@@ -499,13 +513,13 @@ export default {
     "Each account has a daily limit in dollars. Weekly pace ranks the work and stops nothing.",
   "Dev.queueTitle": "How the queue picks the next issue",
   "Dev.queueOrder":
-    "The queue reads the open GitHub issues you opened yourself, and never an issue someone else wrote. Issues labelled <code>p1-critical</code> go first. Then comes the milestone that is due first, and tooling fixes labelled <code>p1-tooling</code> wait until its work is done. With no milestone, it takes the backlog.",
+    "The queue reads the open GitHub issues you opened yourself, and never an issue someone else wrote. Issues labelled <code>p1-critical</code> go first. Then comes the milestone that is due first. Tooling fixes labelled <code>p1-tooling</code> take the run slots it leaves, and go before it when it needs them first. With no milestone, it takes the backlog.",
   "Dev.queuePlan":
     "A planning run, which is Claude Code too, puts each repository's backlog in order. Code then picks from that order. Until the next planning run, code ranks a new issue by itself.",
   "Dev.queueBlocked":
     "An issue that GitHub shows as blocked by an open issue waits. It goes back into the queue once its blockers close.",
   "Dev.queueProjects":
-    "Across projects, code decides whose issue goes next, from what you set on Priorities. A project that has gone without a run for longer than your longest wait goes first. Then come the projects you focus on today. After that, share mode gives each project runs by its weight over the last 24 hours, and strict mode follows your order.",
+    "Across projects, code decides whose issue goes next, from what you set on Priorities. A project that has gone without a run for longer than your longest wait goes first. After that, each project gets runs by its weight over the last 24 hours, and your order breaks a tie.",
   "Dev.runsTitle": "One lead run per issue, in its own worktree",
   "Dev.runsLead":
     "Each issue gets one lead run: headless Claude Code with a written brief, in its own git worktree and on its own branch. The lead opens the pull request and fixes what fails.",
@@ -518,7 +532,8 @@ export default {
   "Dev.unitTitle": "Every run is a systemd unit with a deadline and caps",
   "Dev.unitLead":
     "Each run starts as a transient systemd user unit, through <code>systemd-run --user</code>. The unit outlives whatever started it, and systemd enforces its limits:",
-  "Dev.unitDeadline": "The deadline. A lead run gets 3 hours, then systemd stops it.",
+  "Dev.unitDeadline":
+    "The last resort. The engine itself stops a lead run after 3 hours of work; this limit ends one it could not stop.",
   "Dev.unitKill": "When the unit stops, every process the run started stops with it.",
   "Dev.unitMemory": "At most 8 GB of memory.",
   "Dev.unitTasks": "At most 4,000 processes and threads.",
@@ -679,7 +694,7 @@ export default {
     "OpenAI Codex, GitHub Copilot, Google Jules and Devin run your tasks on their vendors' clouds.",
   "CmpHosted.short2": "On the pages I read, each one starts from a task a person gives it.",
   "CmpHosted.short3":
-    "{site} runs Claude Code only. If your team lives in ChatGPT, GitHub or Google's tools, that vendor's agent is the better pick.",
+    "{site} is built for Claude Code. It can also run OpenAI Codex and Google Antigravity, but that support is experimental. If your team lives in ChatGPT, GitHub or Google's tools, that vendor's agent is the better pick.",
   "CmpHosted.factsTitle": "The hosted agents, one by one",
   "CmpHosted.factsText":
     "Each line links to the vendor's own page where I read it, with the day. Prices are in US dollars, before tax.",
@@ -788,7 +803,7 @@ export default {
     "A task that needs your choice waits for you, and each morning a short report says what happened.",
   "Hiw.queueTitle": "The queue: what comes next",
   "Hiw.queueText":
-    "Open GitHub issues in your projects become tasks, except low-priority ones outside a milestone and ones marked as waiting for you. Code, not an AI model, puts them in order: critical work first, then the milestone due soonest, then the rest of the backlog. A task blocked by another open task waits until that one is closed.",
+    "Open GitHub issues in your projects become tasks, except ones marked as waiting for you. Code, not an AI model, puts them in order: critical work first, then the milestone due soonest, then the rest of the backlog, low-priority issues last. A task blocked by another open task waits until that one is closed.",
   "Hiw.queueLink": "How the queue works",
   "Hiw.runTitle": "The run: an agent does the work",
   "Hiw.runText":
@@ -840,34 +855,33 @@ export default {
     "Code, not an AI model, decides which <issue>GitHub issue</issue> comes next: by its labels, the milestone it belongs to and the issues that block it. Only one <run>run</run> works on an issue at a time.",
   "HiwQueue.seeTitle": "What you see",
   "HiwQueue.see1":
-    'The Priorities page of the panel sets how your projects share the work. Each project gets a weight from 0 to 10, and you can mark one "Focus today" to put it first. You also choose the longest any project may wait for its turn: six hours unless you change it.',
+    "The Priorities page of the panel sets how your projects share the work. Each project gets a weight from 0 to 10. You also choose the longest any project may wait for its turn: six hours unless you change it.",
   "HiwQueue.see2":
-    "Under Sharing on the same page, you choose one of two modes. Share mode splits free runs by weight over the last 24 hours. Strict mode gives them out in the order you set.",
+    "Free runs are split by weight over the last 24 hours, so a project with twice the weight gets about twice the run time. The order you set on the same page breaks a tie.",
   "HiwQueue.decidesTitle": "How it decides",
   "HiwQueue.decides1":
-    "Inside a project, critical work comes first. Then come the issues of the milestone due soonest, then the rest of the backlog, in the order a planning run last set. Fixes to the tools the agents use wait while the milestone still has work, unless the milestone needs them.",
+    "Inside a project, critical work comes first. Then come the issues of the milestone due soonest, then the rest of the backlog, in the order a planning run last set. Fixes to the tools the agents use take the run slots the milestone leaves free, and go before it when it needs them first.",
   "HiwQueue.decides2":
-    "Between projects, one that has waited past the longest wait you set goes first, then the one marked Focus today. Next, in share mode, comes the project that has had the fewest run hours for its weight, and when two are close, the <pace>weekly pace</pace> of their accounts decides. In strict mode, the order you set decides.",
+    "Between projects, one that has waited past the longest wait you set goes first. Next comes the project that has had the fewest run hours for its weight. When two are close, the <pace>weekly pace</pace> of their accounts decides, and then the order you set.",
   "HiwQueue.decides3":
     "An issue that GitHub shows as blocked by another open issue waits. Once every blocker is closed, it joins the queue again on its own.",
   "HiwQueue.notTitle": "What it does not do",
   "HiwQueue.not1":
-    "It never starts a second run on an issue that already has one. It starts nothing new while your <server>server</server> is busy: above 40% CPU pressure, or with more than four test pipelines waiting.",
+    "It never starts a second run on an issue that already has one. It starts nothing new while your <server>server</server> is busy, above 40% CPU pressure. Repairs and work already under way go on.",
   "HiwQueue.not2":
     'It does not take work from strangers. An issue someone else wrote waits for you under "Needs you" instead of going into the queue.',
   "HiwQueue.exampleTitle": "From real use",
   "HiwQueue.example1":
     "From {from} to {to}, the queue fed {runs} runs across {projects} of my projects, and {merged} pull requests were merged.",
-  "HiwQueue.videoTitle": "How the queue picks the next issue, and how you change the order",
+  "HiwQueue.videoTitle": "How the queue picks the next issue and how projects share run time",
   "HiwQueue.video1": "A title card: “{site}. How it works: code picks the next issue.”",
   "HiwQueue.video2":
-    "The Priorities page lists the projects in the order you want them done: shop, ringmaster, seed, ts-libs and preact-components. A “Focus today” switch beside each one puts that project first until midnight.",
+    "Priorities shows each project’s weight. The weight for issuemill is 3 and the weight for seed is 2.",
   "HiwQueue.video3":
     "The seed project's page lists its queue, and each issue says why it sits there. A bug labelled critical, “Password reset link expires at once”, goes first. Then “Invite teammates by link”, part of the milestone Teams. Then “Export notes as Markdown”, from the backlog.",
   "HiwQueue.video4":
-    "Back on Priorities, seed moves up to the top of the list and the order is saved. The page says seed gets the next free run.",
-  "HiwQueue.video5":
-    "On Now, the next run starts on seed's critical bug. The order is a rule you can read and change, never a guess.",
+    "Back on Priorities, two clicks on the plus button raise seed’s weight from 2 to 4. Clicking Save gives seed a larger share of run time.",
+  "HiwQueue.video5": "On Now, the next run starts on seed’s critical bug.",
   "HiwQueue.video6": "An end card: “antonshubin.com”.",
   "HiwReviewer.title": "AI code review before merge: how {site} gates it",
   "HiwReviewer.description":
@@ -915,7 +929,7 @@ export default {
   "HiwLimits.see1":
     'The Limits page shows each account\'s spend today against its daily limit, and a line for its <pace>weekly pace</pace>, such as "Behind pace: 62% of the week left · resets in 30 hours".',
   "HiwLimits.see2":
-    "Each account covers the projects that sign in with it. A run always uses its own project's account and never borrows another's.",
+    "Each account covers the projects that sign in with it. A run uses its own project's account, and can start on another only if you put both in one group.",
   "HiwLimits.decidesTitle": "How it decides",
   "HiwLimits.decides1":
     "The day starts when your own day starts. A limit can be any whole number of dollars, from $0 up, and a limit of $0 starts nothing for that account.",
@@ -1055,7 +1069,8 @@ export default {
     "Finished code from every run. From {from} to {to}, {done} of {runs} runs on my projects finished their task and {parked} handed it on to the next run; the rest asked me a question, were blocked or failed.",
   "Service.limitTerms":
     "That Anthropic keeps its terms and limits as they are today. If they change, what your subscription allows may change too.",
-  "Service.limitAgents": "Agents other than Claude Code. Today {site} runs Claude Code only.",
+  "Service.limitAgents":
+    "Agents other than Claude Code. {site} can also run some others, but that support is experimental.",
   "Service.questionsTitle": "Questions",
   "Service.otherTitle": "Not the right fit?",
   "Service.cardSetup": "Setup, {setup} fixed",

@@ -101,14 +101,11 @@ test.describe("group list and settings pages", () => {
 
     await cleanup()
     try {
-      const signUp = await signUpWithCode(request, `${apiBase}/api/auth/password/sign-up`, {
+      const signUp = await signUpWithCode(page.request, `${apiBase}/api/auth/password/sign-up`, {
         headers,
         data: { email, password },
       })
       expect(signUp.ok()).toBe(true)
-      // Signed in at the default width: below 640 px the connection status that `signIn` waits for
-      // is hidden.
-      await signIn(page, email, password)
       await page.setViewportSize({ width: 375, height: 812 })
       const longName = "A group with a very long name that must wrap and never push the page wider"
       const created = await page.request.post(`${apiBase}/api/groups`, {
@@ -190,6 +187,9 @@ test.describe("group list and settings pages", () => {
       await expect(page.locator("[data-e2e=group-item-name]").filter({ hasText: "Trip 2027" }))
         .toHaveCount(1)
       await expect(page.locator("[data-e2e=deleted-group-list]")).toHaveCount(0)
+      // No deleted group is left, so focus moves to the restored group's own link.
+      await expect(page.locator("[data-e2e=group-open]").filter({ hasText: "Trip 2027" }))
+        .toBeFocused()
     } finally {
       await cleanup({ soft: true })
     }

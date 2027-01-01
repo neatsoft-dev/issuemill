@@ -1,0 +1,26 @@
+import type postgres from "postgres"
+import { readRunPage } from "@server/engine-overview/runs.ts"
+import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
+import { readProjectList } from "@server/engine-overview/project-list.ts"
+import { readSelectedScope } from "@server/engine-settings/+lib.ts"
+import type { EngineRouteDependencies } from "../../routes/engine.ts"
+
+/** Dashboard pages share the same group selection and live membership checks. */
+export function dashboardReads(
+  sql: postgres.Sql,
+): Pick<EngineRouteDependencies, `projects` | `runs` | `spend`> {
+  return {
+    projects: async (now, viewer, group) => {
+      const scope = await readSelectedScope(sql, viewer.id, viewer.role, group)
+      return scope && readProjectList(sql, now, scope.rows, scope.choices)
+    },
+    runs: async (request, format, language, viewer, group) => {
+      const scope = await readSelectedScope(sql, viewer.id, viewer.role, group)
+      return scope && readRunPage(sql, scope.rows, request, format, language)
+    },
+    spend: async (now, range, viewer, group) => {
+      const scope = await readSelectedScope(sql, viewer.id, viewer.role, group)
+      return scope && readEngineSpend(sql, now, range, scope.rows)
+    },
+  }
+}

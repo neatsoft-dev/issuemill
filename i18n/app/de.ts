@@ -2,6 +2,16 @@ import type { Catalog } from "@spy4x/platform/universal/i18n"
 
 export default {
   "AppShell.attachFiles": "Dateien an diese Notiz anhängen",
+  "AppShell.copyNoteLink": "Link zu dieser Notiz kopieren",
+  "AppShell.deleteGroup": "Diese Gruppe löschen",
+  "AppShell.deleteNote": "Diese Notiz löschen",
+  "AppShell.deleteTag": "Diesen Tag löschen",
+  "AppShell.duplicateNote": "Diese Notiz duplizieren",
+  "AppShell.exportGroup": "Diese Gruppe als JSON exportieren",
+  "AppShell.exportGroupSpreadsheets": "Diese Gruppe als Tabellen exportieren",
+  "AppShell.leaveGroup": "Diese Gruppe verlassen",
+  "AppShell.moveNote": "Diese Notiz in eine andere Gruppe verschieben",
+  "AppShell.transferGroup": "Inhaberschaft dieser Gruppe übertragen",
   "AttachmentMessages.load": "Die Dateien konnten nicht geladen werden",
   "AttachmentMessages.type":
     "{name} kann nicht angehängt werden. Erlaubt sind nur Bilder (JPEG, PNG, WebP, GIF) und PDF-Dateien.",
@@ -21,7 +31,6 @@ export default {
     "other":
       "Eine Notiz kann höchstens {max} Dateien haben. {count} Dateien wurden nicht angehängt: {names}.",
   },
-  "AttachmentMessages.uploaded": "{name} hochgeladen",
   "AttachmentMessages.notReallyPdf":
     "{name} ist in Wahrheit keine PDF-Datei und wurde deshalb nicht angehängt.",
   "AttachmentMessages.notReallyJpeg":
@@ -35,6 +44,38 @@ export default {
   "AttachmentMessages.remove":
     "{name} konnte nicht entfernt werden. Prüfe deine Verbindung und versuche es noch einmal.",
   "AttachmentMessages.linkExpired": "Dieser Link ist abgelaufen. Versuche es noch einmal.",
+  "BlogComment.title": "Kommentar schreiben",
+  "BlogComment.loading": "Beitrag wird geladen …",
+  "BlogComment.loadFailed":
+    "Der Beitrag konnte nicht geladen werden. Prüfe deine Verbindung und versuche es noch einmal.",
+  "BlogComment.retry": "Erneut versuchen",
+  "BlogComment.gone": "Diesen Beitrag gibt es nicht mehr.",
+  "BlogComment.field": "Dein Kommentar",
+  "BlogComment.hint": "Ein Mensch liest jeden Kommentar, bevor er erscheint.",
+  "BlogComment.send": "Senden",
+  "BlogComment.sending": "Wird gesendet …",
+  "BlogComment.back": "Zurück zum Beitrag",
+  "BlogComment.sentTitle": "Dein Kommentar wartet auf Freigabe",
+  "BlogComment.sentText": "Er erscheint unter dem Beitrag, sobald er freigegeben ist.",
+  "BlogComment.tooMany": {
+    "one":
+      "Du hast in kurzer Zeit mehrere Kommentare gesendet. Versuche es in {count} Minute noch einmal.",
+    "other":
+      "Du hast in kurzer Zeit mehrere Kommentare gesendet. Versuche es in {count} Minuten noch einmal.",
+  },
+  "BlogComment.offlineTitle": "Du bist offline",
+  "BlogComment.offline":
+    "Zum Senden eines Kommentars brauchst du eine Verbindung. Dein Text bleibt hier, bis du wieder online bist.",
+  "BlogComment.discardTitle": "Kommentar verwerfen?",
+  "BlogComment.discardMessage": "Du hast ihn noch nicht gesendet.",
+  "BlogComment.discardLeave": "Kommentar verwerfen",
+  "BlogComment.discardStay": "Weiterschreiben",
+  "Frame.overview": "Übersicht",
+  "Frame.notes": "Notizen",
+  "Frame.activity": "Aktivität",
+  "Frame.groups": "Gruppen",
+  "Frame.search": "Suche",
+  "Frame.tags": "Tags",
   "Frame.shortcuts": "Tastenkürzel",
   "Frame.signOut": "Abmelden",
   "Frame.user": "Nutzer",
@@ -42,7 +83,9 @@ export default {
   "GroupActivity.forbiddenHint": "Frag einen Admin, wenn du wissen musst, was sich geändert hat.",
   "GroupActivity.loading": "Aktivität wird geladen …",
   "GroupActivity.empty": "Hier ist noch nichts passiert.",
-  "GroupActivity.emptyHint": "Änderungen an der Gruppe und ihren Notizen erscheinen hier.",
+  "GroupActivity.emptyHint":
+    "Änderungen an der Gruppe, ihren Notizen und ihren Tags erscheinen hier.",
+  "GroupActivity.emptyHintGroupOnly": "Änderungen an der Gruppe erscheinen hier.",
   "GroupActivity.loadingMore": "Wird geladen …",
   "GroupActivity.loadMore": "Mehr laden",
   "GroupActivity.openNote": "Notiz öffnen",
@@ -186,7 +229,10 @@ export default {
   "GroupEditor.onlyGroup": "Das ist deine einzige Gruppe",
   "GroupEditor.switch": "Zu dieser Gruppe wechseln",
   "GroupEditor.transfer": "Inhaberschaft übertragen",
-  "GroupEditor.export": "Gruppe exportieren …",
+  "GroupEditor.export": "Als JSON exportieren",
+  "GroupEditor.exportHint": "Nur diese Datei kannst du wieder importieren",
+  "GroupEditor.exportSpreadsheets": "Als Tabellen exportieren",
+  "GroupEditor.exportSpreadsheetsHint": "ZIP-Datei für Tabellen-Apps oder die Buchhaltung",
   "GroupEditor.exporting": "Wird vorbereitet …",
   "GroupEditor.offline": "Du bist offline",
   "GroupEditor.moveAll": "Alle Daten verschieben …",
@@ -224,6 +270,8 @@ export default {
     "other":
       "Die Gruppe verschwindet sofort für alle Mitglieder, mit allem, was darin ist. Wer sie gerade offen hat, wechselt in eine andere seiner Gruppen, und wer dann keine Gruppe mehr hat, bekommt eine neue, leere Gruppe namens „Personal“. Auf der Seite „Gruppen“ kannst du sie noch {count} Tage lang wiederherstellen. Danach ist sie mit allem Inhalt endgültig gelöscht.",
   },
+  "GroupEditor.deleteProjects":
+    "Laufende Ausführungen werden abgeschlossen. Für jedes Projekt werden neue Ausführungen, Merges und Releases aus der Warteschlange zurückgestellt, bis du die Gruppe wiederherstellst oder ein Administrator das Projekt in eine aktive Gruppe verschiebt.",
   "GroupEditor.optional": "Optional",
   "GroupEditor.offlineCreate":
     "Du kannst das schon ausfüllen, aber zum Erstellen der Gruppe brauchst du eine Verbindung.",
@@ -299,6 +347,7 @@ export default {
   "GroupImport.tooLarge": "Die Datei ist größer als {size} MB.",
   "GroupImport.checking": "Datei wird geprüft …",
   "GroupImport.contains": "Enthält: {contents}.",
+  "GroupImport.skipped": "Nicht importiert, weil sie in dieser App ausgeschaltet sind: {contents}.",
   "GroupImport.refused": "Diese Datei lässt sich nicht importieren. Es wurde nichts gespeichert.",
   "GroupImport.unchecked": "Die Datei konnte nicht geprüft werden.",
   "GroupImport.title": "Gruppe importieren",
@@ -326,6 +375,20 @@ export default {
     "other":
       "Eine neue Gruppe startet im kostenlosen Tarif, der höchstens {count} Notizen erlaubt. Diese Datei enthält {notes}.",
   },
+  "GroupImport.planMembers": {
+    "one":
+      "Eine neue Gruppe startet im kostenlosen Tarif, der höchstens {count} Mitglied erlaubt. Diese Datei enthält mehr.",
+    "other":
+      "Eine neue Gruppe startet im kostenlosen Tarif, der höchstens {count} Mitglieder erlaubt. Diese Datei enthält mehr.",
+  },
+  "GroupImport.planFiles": {
+    "one":
+      "Eine neue Gruppe startet im kostenlosen Tarif, der höchstens {count} Datei erlaubt. Diese Datei enthält mehr.",
+    "other":
+      "Eine neue Gruppe startet im kostenlosen Tarif, der höchstens {count} Dateien erlaubt. Diese Datei enthält mehr.",
+  },
+  "GroupImport.planStorage":
+    "Eine neue Gruppe startet im kostenlosen Tarif, der höchstens {size} MB an Dateien erlaubt. Diese Datei enthält mehr.",
   "GroupImport.failed":
     "Der Import wurde abgebrochen, es wurde nichts gespeichert. Versuche es noch einmal.",
   "GroupImport.name": "Name",
@@ -334,6 +397,132 @@ export default {
   "GroupImport.imported": "Gruppe importiert",
   "GroupImport.importedBody": "{contents} in „{name}“ importiert.",
   "GroupImport.nameInvalid": "Gib der Gruppe einen Namen mit 1 bis 100 Zeichen.",
+  "Import.title": "Import",
+  "Import.file": "Datei",
+  "Import.fileHint":
+    "Eine {types}-Datei, bis {size} MB und {rows} Zeilen. Die erste Zeile darf die Spalten benennen.",
+  "Import.optionsFirst": "Fülle zuerst die Felder oben aus.",
+  "Import.browse": "Datei auswählen",
+  "Import.tooLarge": "{name} ist größer als {size} MB.",
+  "Import.wrongType": "{name} ist keine {types}-Datei.",
+  "Import.uploading": "{file} wird hochgeladen…",
+  "Import.uploadFailed": "Die Datei konnte nicht hochgeladen werden. Versuche es noch einmal.",
+  "Import.recent": "Deine letzten Importe",
+  "Import.statusReading": "Wird gelesen",
+  "Import.statusReady": "Spalten zuordnen",
+  "Import.statusFailed": "Fehlgeschlagen",
+  "Import.statusNeedsInput": "Wartet auf dich",
+  "Import.statusCommitting": "Wird importiert",
+  "Import.statusCommitted": "Importiert",
+  "Import.statusUndone": "Rückgängig gemacht",
+  "Import.reading": "{file} wird gelesen…",
+  "Import.readFailed": "Diese Datei konnte nicht gelesen werden",
+  "Import.chooseAnother": "Andere Datei auswählen",
+  "Import.needsInput": "Diese Datei braucht noch etwas von dir",
+  "Import.needsInputNoForm":
+    "Diese Datei lässt sich hier nicht lesen. Wähle eine andere Datei aus.",
+  "Import.readAgain": "Erneut lesen",
+  "Import.readingAgain": "Wird erneut gelesen…",
+  "Import.match": "Spalten zuordnen",
+  "Import.checked": {
+    "one": "{valid} von {count} Zeile kann importiert werden.",
+    "other": "{valid} von {count} Zeilen können importiert werden.",
+  },
+  "Import.further": "Weiter unten in der Datei",
+  "Import.line": "Zeile",
+  "Import.emptyCell": "Leer",
+  "Import.problem": "Problem",
+  "Import.more": {
+    "one": "und {count} weitere",
+    "other": "und {count} weitere",
+  },
+  "Import.noValid": "Jede Zeile hat ein Problem. Korrigiere die Datei oder ändere die Spalten.",
+  "Import.allSkipped": "Jede Zeile wird übersprungen, es würde also nichts importiert.",
+  "Import.review": "Zeilen prüfen",
+  "Import.reviewTable": "Die Zeilen der Datei",
+  "Import.toImport": {
+    "one": "{count} zum Importieren",
+    "other": "{count} zum Importieren",
+  },
+  "Import.skipped": {
+    "one": "{count} übersprungen",
+    "other": "{count} übersprungen",
+  },
+  "Import.filter": "Welche Zeilen",
+  "Import.filterAll": "Alle",
+  "Import.filterToImport": "Zum Importieren",
+  "Import.filterSkipped": "Übersprungen",
+  "Import.reviewNone": "Hier sind keine Zeilen.",
+  "Import.status": "Status",
+  "Import.willImport": "Wird importiert",
+  "Import.keep": "Trotzdem importieren",
+  "Import.keepLine": "Trotzdem importieren, Zeile {line}",
+  "Import.choiceLine": "{field}, Zeile {line}",
+  "Import.showMore": {
+    "one": "{count} weitere anzeigen",
+    "other": "{count} weitere anzeigen",
+  },
+  "Import.committing": "Wird importiert…",
+  "Import.leave": "Du kannst die Seite verlassen. Der Import läuft weiter.",
+  "Import.leftOut": {
+    "one": "{count} Zeile wurde wegen eines Problems ausgelassen.",
+    "other": "{count} Zeilen wurden wegen Problemen ausgelassen.",
+  },
+  "Import.saveFailed": "Nichts wurde importiert",
+  "Import.importAnother": "Andere Datei importieren",
+  "Import.undo": "Import rückgängig machen",
+  "Import.undoing": "Wird rückgängig gemacht…",
+  "Import.cancel": "Abbrechen",
+  "Import.cancelImport": "Import abbrechen",
+  "Import.cancelling": "Wird abgebrochen…",
+  "Import.cancelTitle": "Diesen Import abbrechen?",
+  "Import.cancelText":
+    "Die Datei und ihre Vorschau werden gelöscht. Daraus wurde nichts gespeichert.",
+  "Import.cancelKeep": "Behalten",
+  "Import.undone": "Import rückgängig gemacht",
+  "Import.gone": "Diesen Import gibt es nicht mehr",
+  "Import.goneText": "Eine Datei, die nie importiert wurde, wird nach einem Tag entfernt.",
+  "Import.viewer":
+    "Du bist Betrachter in {group}. Bitte einen Admin oder den Eigentümer um die Rolle Bearbeiter.",
+  "Import.offline": "Du bist offline. Zum Importieren einer Datei brauchst du eine Verbindung.",
+  "Import.failed": "Etwas ist schiefgelaufen, nichts wurde geändert. Versuche es noch einmal.",
+  "ImportNotes.title": "Notizen importieren",
+  "ImportNotes.fieldTitle": "Titel",
+  "ImportNotes.fieldBody": "Text",
+  "ImportNotes.submit": {
+    "one": "{count} Notiz importieren",
+    "other": "{count} Notizen importieren",
+  },
+  "ImportNotes.committing": {
+    "one": "{count} Notiz wird importiert…",
+    "other": "{count} Notizen werden importiert…",
+  },
+  "ImportNotes.committingUncounted": "Die Notizen werden importiert…",
+  "ImportNotes.committed": {
+    "one": "{count} Notiz importiert",
+    "other": "{count} Notizen importiert",
+  },
+  "ImportNotes.undoTitle": {
+    "one": "Die Notiz aus diesem Import löschen?",
+    "other": "Die {count} Notizen aus diesem Import löschen?",
+  },
+  "ImportNotes.undoText": {
+    "one":
+      "Sie kommen zu den gelöschten Notizen, wo jeder in der Gruppe sie {count} Tag lang wiederherstellen kann. Notizen, die du seit dem Import bearbeitet hast, werden auch gelöscht.",
+    "other":
+      "Sie kommen zu den gelöschten Notizen, wo jeder in der Gruppe sie {count} Tage lang wiederherstellen kann. Notizen, die du seit dem Import bearbeitet hast, werden auch gelöscht.",
+  },
+  "ImportNotes.undoConfirm": {
+    "one": "{count} Notiz löschen",
+    "other": "{count} Notizen löschen",
+  },
+  "ImportNotes.undone": {
+    "one": "{count} Notiz ist jetzt bei den gelöschten Notizen.",
+    "other": "{count} Notizen sind jetzt bei den gelöschten Notizen.",
+  },
+  "ImportNotes.showRemoved": "Gelöschte Notizen anzeigen",
+  "ImportNotes.goTo": "Zu den Notizen",
+  "ImportNotes.viewerTitle": "Du kannst hier keine Notizen importieren",
   "GroupInvitations.viewersOnly":
     "Im Tarif dieser Gruppe können Einladungen nur Betrachter hinzufügen. Wechsle auf einen bezahlten Tarif, um auch Bearbeiter und Admins einzuladen.",
   "GroupInvitations.copyNow": "Kopiere diesen Link jetzt. Du siehst ihn nicht noch einmal.",
@@ -393,7 +582,8 @@ export default {
   "GroupInvitations.verifyEmail": "E-Mail-Adresse bestätigen",
   "GroupInvitations.notForYou":
     "Diese Einladung ging an eine andere E-Mail-Adresse. Wenn es deine ist, bestätige sie zuerst in deinem <link>Profil</link>, oder melde dich mit dem Konto an, das sie verwendet.",
-  "GroupInvitations.somethingWrong": "Etwas ist schiefgelaufen. Versuche es noch einmal.",
+  "GroupInvitations.somethingWrong":
+    "Die Einladung konnte nicht verarbeitet werden. Versuche es noch einmal.",
   "GroupInvitations.unreachable": "Der Server ist nicht erreichbar. Versuche es noch einmal.",
   "GroupMembers.unnamed": "Mitglied ohne Namen",
   "GroupMembers.title": "Mitglieder",
@@ -404,6 +594,8 @@ export default {
     "other": "Du siehst die ersten {shown} von {count} Mitgliedern.",
   },
   "GroupMembers.you": "du",
+  "GroupMembers.guest": "Gast",
+  "GroupMembers.waitingForDeletion": "Wartet auf Löschung",
   "GroupMembers.lastSeen": "Zuletzt aktiv <value>{when}</value>",
   "GroupMembers.saving": "Wird gespeichert …",
   "GroupMembers.actions": "Aktionen für {name}",
@@ -439,10 +631,13 @@ export default {
     "{notes} von „<value>{from}</value>“ nach „<value>{to}</value>“ verschoben. Gelöschte Notizen bleiben in dieser Gruppe und verschwinden mit ihr, wenn du sie löschst.",
   "GroupMoveAll.doneWithTags":
     "{notes} und {tags} von „<value>{from}</value>“ nach „<value>{to}</value>“ verschoben. Gelöschte Notizen bleiben in dieser Gruppe und verschwinden mit ihr, wenn du sie löschst.",
+  "GroupMoveAll.doneUnnamed":
+    "{notes} aus „<value>{from}</value>“ in die andere Gruppe verschoben. Gelöschte Notizen bleiben in dieser Gruppe und verschwinden mit ihr, wenn du sie löschst.",
+  "GroupMoveAll.doneWithTagsUnnamed":
+    "{notes} und {tags} aus „<value>{from}</value>“ in die andere Gruppe verschoben. Gelöschte Notizen bleiben in dieser Gruppe und verschwinden mit ihr, wenn du sie löschst.",
   "GroupMoveAll.keep": "Gruppe behalten",
   "GroupMoveAll.delete": "„{name}“ löschen …",
   "GroupMoveAll.failed": "Die Daten konnten nicht verschoben werden",
-  "GroupMoveAll.otherGroup": "die andere Gruppe",
   "GroupPicker.label": "Gruppe: {name}",
   "GroupPicker.choose": "Gruppe auswählen",
   "GroupPicker.tip": "{name} · {role}",
@@ -452,6 +647,8 @@ export default {
   "GroupPicker.sheetHeading": "Gruppe",
   "GroupTransfer.explanation":
     "Die Person wird Inhaber, und du wirst Admin. Nur der Inhaber kann die Gruppe löschen, ihren Tarif verwalten oder sie weiter übertragen. Bevor du dein Konto löschen kannst, musst du jede Gruppe übertragen, die du mit anderen teilst.",
+  "GroupTransfer.subscription":
+    "Dein Abo endet am Ende des aktuellen Abrechnungszeitraums, und der neue Inhaber wählt einen Tarif.",
   "GroupTransfer.newOwner": "Neuer Inhaber",
   "GroupTransfer.typeName": "Gib „{name}“ zur Bestätigung ein",
   "GroupTransfer.password": "Dein Passwort",
@@ -462,7 +659,8 @@ export default {
   "GroupTransfer.unreachable": "Der Server ist nicht erreichbar. Versuche es noch einmal.",
   "GroupTransfer.tooManyAttempts":
     "Zu viele Versuche. Warte ein paar Minuten und versuche es dann noch einmal.",
-  "GroupTransfer.somethingWrong": "Etwas ist schiefgelaufen. Versuche es noch einmal.",
+  "GroupTransfer.somethingWrong":
+    "Die Inhaberschaft konnte nicht übertragen werden. Versuche es noch einmal.",
   "Groups.title": "Gruppen",
   "Groups.new": "Neue Gruppe",
   "Groups.import": "Gruppe importieren …",
@@ -494,7 +692,8 @@ export default {
   "Groups.roleEditor": "Bearbeiter",
   "Groups.roleAdmin": "Admin",
   "Groups.roleOwner": "Inhaber",
-  "Groups.loadFailed": "Die Gruppen konnten nicht geladen werden",
+  "Groups.loadFailed":
+    "Wir konnten deine Gruppen nicht laden. Prüfe deine Verbindung und versuche es noch einmal.",
   "Groups.deleteFailed": "Die Gruppe konnte nicht gelöscht werden",
   "Groups.restoreFailed": "Die Gruppe konnte nicht wiederhergestellt werden",
   "InvitationNew.back": "Zurück zu den Mitgliedern",
@@ -518,6 +717,7 @@ export default {
   "InvitationNew.discardLeave": "Änderungen verwerfen",
   "InvitationNew.discardStay": "Weiter bearbeiten",
   "GroupBillingPanel.planFree": "Free",
+  "GroupBillingPanel.noPlan": "<plan>Kein Tarif</plan>",
   "GroupBillingPanel.paymentFailed": {
     "one":
       "Eine Zahlung ist fehlgeschlagen. Damit du {plan} behältst, aktualisiere deine Karte über „Karte ändern“ innerhalb von {count} Tag, bis zum {date}.",
@@ -526,8 +726,10 @@ export default {
   },
   "GroupBillingPanel.paymentFailedFree":
     "Eine Zahlung ist fehlgeschlagen, deshalb ist die Gruppe jetzt im kostenlosen Tarif. Aktualisiere deine Karte über „Karte ändern“, um {plan} zurückzubekommen.",
+  "GroupBillingPanel.paymentFailedNoPlan":
+    "Eine Zahlung ist fehlgeschlagen, deshalb hat die Gruppe keinen Tarif mehr. Aktualisiere deine Karte über „Karte ändern“, um {plan} zurückzubekommen.",
   "GroupBillingPanel.offline": "Der Server ist nicht erreichbar. Versuche es noch einmal.",
-  "GroupBillingPanel.unreadable": "Der Tarif konnte nicht geladen werden.",
+  "GroupBillingPanel.unreadable": "Der Tarif konnte nicht geladen werden",
   "GroupBillingPanel.unsafePage":
     "Der Zahlungsanbieter hat eine Adresse zurückgeschickt, die diese App nicht öffnet.",
   "GroupBillingPanel.checkoutUnreachable":
@@ -559,6 +761,8 @@ export default {
     "other": "{count} Tage kostenlos testen",
   },
   "GroupBillingPanel.upgrade": "Auf {plan} upgraden",
+  "GroupBillingPanel.trialUsedOn":
+    "Du hast deine kostenlose Testphase schon für die Gruppe <name>{name}</name> genutzt.",
   "GroupBillingPanel.trialUsed":
     "Du hast deine kostenlose Testphase schon für eine andere Gruppe genutzt.",
   "GroupBillingPanel.finePrint":
@@ -577,7 +781,13 @@ export default {
     "{plan} endet am {date}. Danach wechselt die Gruppe in den kostenlosen Tarif.",
   "GroupBillingPanel.endingNoDate":
     "{plan} endet mit diesem Zeitraum. Danach wechselt die Gruppe in den kostenlosen Tarif.",
+  "GroupBillingPanel.endingNoPlan":
+    "{plan} endet am {date}. Danach hat die Gruppe keinen Tarif mehr.",
+  "GroupBillingPanel.endingNoDateNoPlan":
+    "{plan} endet mit diesem Zeitraum. Danach hat die Gruppe keinen Tarif mehr.",
   "GroupBillingPanel.renew": "{plan} verlängern",
+  "GroupBillingPanel.gift": "Dieser Tarif ist ein Geschenk bis zum {date}.",
+  "GroupBillingPanel.giftNoEnd": "Dieser Tarif ist ein Geschenk ohne Enddatum.",
   "GroupBillingPanel.planHeading": "Tarif <plan>{plan}</plan>",
   "GroupBillingPanel.confirming":
     "Stripe bestätigt gerade deinen Tarif. Diese Seite aktualisiert sich von selbst.",
@@ -585,7 +795,8 @@ export default {
   "GroupBillingPanel.paymentMethodText": "Die Karte, die Stripe für diesen Tarif belastet.",
   "GroupBillingPanel.changeCard": "Karte ändern",
   "GroupBillingPanel.invoices": "Rechnungen",
-  "GroupBillingPanel.invoicesText": "Alle Rechnungen und Belege zum Ansehen oder Herunterladen.",
+  "GroupBillingPanel.invoicesText":
+    "Rechnungen und Belege für den Tarif zum Ansehen oder Herunterladen.",
   "GroupBillingPanel.viewInvoices": "Rechnungen ansehen",
   "GroupBillingPanel.cancelTitle": "{plan} kündigen",
   "GroupBillingPanel.cancelFree": "Wenn du vor dem {date} kündigst, zahlst du nichts.",
@@ -637,8 +848,70 @@ export default {
     "other":
       "Anders überlegt? Melde dich innerhalb von {count} Tagen und du bekommst den vollen Betrag zurück.",
   },
+  "GroupBillingPanel.yearlyOffer": "Oder {price} im Jahr, {amount} weniger.",
+  "GroupBillingPanel.yearlyOfferMember": "Oder {price} pro Mitglied und Jahr, {amount} weniger.",
+  "GroupBillingPanel.continueToPaymentYear": "Weiter zur jährlichen Zahlung",
+  "GroupBillingPanel.upgradeYear": "Jährlich auf {plan} upgraden",
+  "GroupBillingPanel.renewsYear": "Heute {amount}, danach {amount} jedes Jahr, bis du kündigst.",
+  "GroupBillingPanel.renewsYearTrial": {
+    "one": "{count} Tag kostenlos, danach {amount} jedes Jahr, bis du kündigst.",
+    "other": "{count} Tage kostenlos, danach {amount} jedes Jahr, bis du kündigst.",
+  },
   "GroupBillingPanel.joinInstead":
     "Du möchtest der Gruppe einer anderen Person beitreten? Bitte ihren Inhaber um einen Einladungslink, statt selbst zu bezahlen.",
+  "ReferralLink.title": "Freunde einladen",
+  "ReferralLink.description":
+    "Teile deinen Link. Wenn sich jemand darüber registriert und bezahlt, bekommt ihr beide einen Monat gratis.",
+  "ReferralLink.label": "Dein Empfehlungslink",
+  "ReferralLink.copy": "Link kopieren",
+  "ReferralLink.copied": "Link kopiert",
+  "GroupPurchases.title": "Einmalkäufe",
+  "GroupPurchases.description": "Du zahlst jeweils nur einmal. Danach wird nichts mehr abgebucht.",
+  "GroupPurchases.bought": "Das hat <group>{group}</group> gekauft.",
+  "GroupPurchases.boughtMember":
+    "Das hat <group>{group}</group> gekauft. Nur der Inhaber der Gruppe kann etwas kaufen.",
+  "GroupPurchases.buy": "Kaufen",
+  "GroupPurchases.buyLabel": "{product} kaufen (öffnet Stripe)",
+  "GroupPurchases.total": "Stripe zeigt dir den Gesamtbetrag, bevor du bezahlst.",
+  "GroupPurchases.history": "Bisherige Käufe",
+  "GroupPurchases.confirming":
+    "Wenn du bezahlt hast, erscheint dein Kauf hier, sobald Stripe die Zahlung bestätigt. Das kann einige Tage dauern. Prüfe vor einer erneuten Zahlung deine Kaufhistorie.",
+  "GroupPurchases.checkHistory": "Sieh dir die letzten Käufe von „{group}“ an.",
+  "PurchaseList.credits": "Guthabenpaket",
+  "PurchaseList.times": "× {count}",
+  "PurchaseList.refunded": "Erstattet am {date}",
+  "PlanOffer.heading": "{name}, einmal bezahlt",
+  "PlanOffer.covers": {
+    "one":
+      "Alles aus dem Abo, für die ganze Gruppe, bis zu {count} Mitglied. Einmal zahlen, ohne Verlängerung.",
+    "other":
+      "Alles aus dem Abo, für die ganze Gruppe, bis zu {count} Mitglieder. Einmal zahlen, ohne Verlängerung.",
+  },
+  "PlanOffer.coversNoCap":
+    "Alles aus dem Abo, für die ganze Gruppe. Einmal zahlen, ohne Verlängerung.",
+  "PlanOffer.until": "{now} bis {date} (UTC), danach {price}.",
+  "PlanOffer.onSaleUntil": "{now} bis {date} (UTC).",
+  "PlanOffer.subscribed":
+    "Wenn du das kaufst, endet dein Abo zum Ende des laufenden Zeitraums und wird nicht erneut abgebucht.",
+  "PlanOffer.subscribedUntil":
+    "Wenn du das kaufst, endet dein Abo am {date} und wird nicht erneut abgebucht.",
+  "PlanOffer.alreadyCancelled":
+    "Dein Abo ist bereits gekündigt und endet am {date}. Es wird nicht erneut abgebucht.",
+  "PlanOffer.pastDue":
+    "Wenn du das kaufst, endet dein Abo am {date} und verlängert sich nicht. Bis dahin kann Stripe noch versuchen, die fehlgeschlagene Zahlung einzuziehen.",
+  "PlanOffer.confirming":
+    "Wenn du bezahlt hast, aktualisiert sich diese Seite von selbst, sobald Stripe die Zahlung bestätigt. Das kann einige Tage dauern, also bezahle nicht noch einmal.",
+  "PlanOffer.done": "Zahlung bestätigt",
+  "PlanOffer.doneText": "„{group}“ hat jetzt den Tarif {plan}.",
+  "PlanOffer.buy": "{product} kaufen",
+  "OwnedPlan.text": "Einmal bezahlt, ohne Verlängerung.",
+  "OwnedPlan.ending": "Dein Abo endet am {date} und wird nicht erneut abgebucht.",
+  "OwnedPlan.cancel": "Du hast {plan} bereits gekauft, durch eine Kündigung verlierst du nichts.",
+  "PurchaseList.quantity": "Anzahl: {count}",
+  "PurchaseList.limit": {
+    "one": "Nur der neueste Kauf wird angezeigt.",
+    "other": "Nur die neuesten {count} Käufe werden angezeigt.",
+  },
   "HomeView.opening": "App wird geöffnet …",
   "GroupBillingView.trialStarted": {
     "one": "Deine {count}-tägige Testphase für {plan} hat begonnen",
@@ -647,12 +920,11 @@ export default {
   "GroupBillingView.trialUntil": "„{group}“ hat {plan} bis zum {date}.",
   "GroupBillingView.paid": "Du hast jetzt {plan}",
   "GroupBillingView.paidText": "Stripe hat die Zahlung für „{group}“ bestätigt.",
-  "NotificationsScreen.loadFailed": "Die Benachrichtigungen konnten nicht geladen werden.",
-  "NotificationsScreen.loadMoreFailed": "Weitere Benachrichtigungen konnten nicht geladen werden.",
-  "NotificationsScreen.readFailed":
-    "Die Benachrichtigung konnte nicht als gelesen markiert werden.",
+  "NotificationsScreen.loadFailed": "Die Benachrichtigungen konnten nicht geladen werden",
+  "NotificationsScreen.loadMoreFailed": "Weitere Benachrichtigungen konnten nicht geladen werden",
+  "NotificationsScreen.readFailed": "Die Benachrichtigung konnte nicht als gelesen markiert werden",
   "NotificationsScreen.readAllFailed":
-    "Die Benachrichtigungen konnten nicht als gelesen markiert werden.",
+    "Die Benachrichtigungen konnten nicht als gelesen markiert werden",
   "NotificationsScreen.invitedViewer":
     "Du wurdest als Betrachter in „<group>{group}</group>“ eingeladen.",
   "NotificationsScreen.invitedEditor":
@@ -669,10 +941,13 @@ export default {
   "NotificationsScreen.roleOwner": "Du bist jetzt Inhaber von „<group>{group}</group>“.",
   "NotificationsScreen.roleMember": "Du bist jetzt Mitglied in „<group>{group}</group>“.",
   "NotificationsScreen.invited": "Du wurdest in „<group>{group}</group>“ eingeladen.",
+  "NotificationsScreen.invitedUnnamed": "Du wurdest in eine Gruppe eingeladen.",
   "NotificationsScreen.roleChanged": "Deine Rolle in „<group>{group}</group>“ hat sich geändert.",
+  "NotificationsScreen.roleChangedUnnamed": "Deine Rolle in einer Gruppe hat sich geändert.",
   "NotificationsScreen.removed": "Du wurdest aus „<group>{group}</group>“ entfernt.",
+  "NotificationsScreen.removedUnnamed": "Du wurdest aus einer Gruppe entfernt.",
   "NotificationsScreen.owned": "„<group>{group}</group>“ gehört jetzt dir.",
-  "NotificationsScreen.someGroup": "eine Gruppe",
+  "NotificationsScreen.ownedUnnamed": "Dir gehört jetzt eine Gruppe.",
   "NotificationsScreen.reminderFirstNote":
     "Behalte die Notiz, die du gerade geschrieben hast. Noch liegt sie nur in diesem Browser. Füge eine Anmeldemethode hinzu, um sie auf jedem Gerät zu öffnen.",
   "NotificationsScreen.reminderThirdVisit":
@@ -706,6 +981,8 @@ export default {
   "OnboardingCard.inviteTitle": "Lade jemanden in deine Gruppe ein",
   "OnboardingCard.inviteText":
     "Die Person sieht dieselben Notizen live, mit der Rolle, die du ihr gibst.",
+  "OnboardingCard.inviteTextPlain":
+    "Die Person sieht die Änderungen der Gruppe live, mit der Rolle, die du ihr gibst.",
   "OnboardingCard.inviteAction": "Jemanden einladen",
   "OnboardingCard.notificationsTitle": "Benachrichtigungen einschalten",
   "OnboardingCard.notificationsText": "Erfahre von Änderungen, auch wenn die App geschlossen ist.",
@@ -720,6 +997,8 @@ export default {
   "OnboardingCard.tourGroupsTitle": "Gruppen",
   "OnboardingCard.tourGroupsText":
     "Notizen gehören zu Gruppen. Hier erstellst du Gruppen, lädst Leute ein und legst ihre Rollen fest.",
+  "OnboardingCard.tourGroupsTextPlain":
+    "Hier erstellst du Gruppen, lädst Leute ein und legst ihre Rollen fest.",
   "OnboardingCard.tourNotificationsTitle": "Benachrichtigungen",
   "OnboardingCard.tourNotificationsText":
     "Was passiert ist, während du weg warst – zum Beispiel eine Einladung.",
@@ -729,6 +1008,7 @@ export default {
   "OnboardingCard.goTo": "{place} öffnen",
   "OnboardingCard.goToHighlighted": "Hervorgehobenes Element öffnen",
   "OnboardingCard.title": "Los geht’s",
+  "OnboardingCard.firstSteps": "Erste Schritte",
   "OnboardingCard.tourOffer": "Neu hier? Mach eine kurze Tour.",
   "OnboardingCard.tourStart": "Tour starten",
   "OnboardingCard.tourSkip": "Tour überspringen",
@@ -757,10 +1037,12 @@ export default {
   "OverviewScreen.emptyGroupText":
     "Die Übersicht füllt sich, sobald Leute in der Gruppe Notizen anlegen.",
   "OverviewScreen.newNote": "Neue Notiz",
-  "OverviewScreen.choosePlanText": "Wähle einen Tarif, um etwas hinzuzufügen.",
+  "OverviewScreen.choosePlanText": "Wähle einen Tarif, um Notizen hinzuzufügen.",
   "OverviewScreen.choosePlan": "Tarif wählen",
   "OverviewScreen.allHidden": "Alle Widgets sind ausgeblendet",
   "OverviewScreen.allHiddenText": "Wähle aus, welche du sehen willst.",
+  "OverviewScreen.noWidgets": "Noch nichts zu sehen",
+  "OverviewScreen.noWidgetsText": "Hier erscheinen die Widgets für {group}.",
   "OverviewScreen.gridLabel": "Übersicht von {group}",
   "OverviewScreen.customiseText":
     "Wähle, welche Widgets du siehst und in welcher Reihenfolge. Dein Layout gilt auch auf deinen anderen Geräten.",
@@ -808,9 +1090,16 @@ export default {
     "Im Tarif dieser Gruppe kannst du die Rolle eines Mitglieds herabstufen oder es entfernen, aber nicht hochstufen.",
   "PlanRefusalNotice.openBilling": "Reiter „Abrechnung“ öffnen",
   "PlanRefusalNotice.askOwner": "Bitte den Inhaber der Gruppe, den Tarif zu upgraden.",
-  "PlanRefusalNotice.noPlanTitle": "{group} hat keinen bezahlten Tarif",
-  "PlanRefusalNotice.noPlanTitleUnnamed": "Diese Gruppe hat keinen bezahlten Tarif",
-  "PlanRefusalNotice.noPlanText": "Wähle einen Tarif, um etwas hinzuzufügen.",
+  "PlanRefusalNotice.noNotesTitle": "Der Tarif von {group} enthält keine Notizen",
+  "PlanRefusalNotice.noNotesTitleUnnamed": "Der Tarif dieser Gruppe enthält keine Notizen",
+  "PlanRefusalNotice.noNotesText": "Wähle einen Tarif, um Notizen hinzuzufügen.",
+  "PlanRefusalNotice.noMembersTitle": "Der Tarif von {group} enthält keine weiteren Mitglieder",
+  "PlanRefusalNotice.noMembersTitleUnnamed":
+    "Der Tarif dieser Gruppe enthält keine weiteren Mitglieder",
+  "PlanRefusalNotice.noMembersText": "Wähle einen Tarif, um Mitglieder hinzuzufügen.",
+  "PlanRefusalNotice.noFilesTitle": "Der Tarif von {group} enthält keine Dateien",
+  "PlanRefusalNotice.noFilesTitleUnnamed": "Der Tarif dieser Gruppe enthält keine Dateien",
+  "PlanRefusalNotice.noFilesText": "Wähle einen Tarif, um Dateien hinzuzufügen.",
   "GuestProfile.accountType": "Kontotyp",
   "GuestProfile.guestAccount": "Gastkonto. Nur dieser Browser kann es öffnen.",
   "GuestProfile.methods": "Anmeldemethoden",
@@ -835,12 +1124,15 @@ export default {
     "Ein Token öffnet dieses Konto von außerhalb des Browsers. Füge zuerst eine Anmeldemethode hinzu.",
   "GuestProfile.uploadTitle": "Zum Importieren brauchst du eine Anmeldemethode",
   "GuestProfile.uploadText": "Füge deinem Konto zuerst eine hinzu und importiere dann die Datei.",
-  "GuestProfile.billingTitle": "Für bezahlte Tarife brauchst du eine Anmeldemethode",
+  "GuestProfile.billingTitle": "Zum Bezahlen brauchst du eine Anmeldemethode",
   "GuestProfile.billingText":
-    "Tarife werden einem Konto berechnet, bei dem du dich jederzeit wieder anmelden kannst. Füge zuerst eine Anmeldemethode hinzu.",
+    "Zahlungen gehören zu einem Konto, bei dem du dich jederzeit wieder anmelden kannst. Füge zuerst eine Anmeldemethode hinzu.",
   "GuestProfile.telegramTitle": "Für Telegram brauchst du eine Anmeldemethode",
   "GuestProfile.telegramText":
     "Ein verknüpfter Chat handelt von außerhalb des Browsers in deinem Namen. Füge zuerst eine Anmeldemethode hinzu.",
+  "GuestProfile.commentTitle": "Zum Kommentieren brauchst du eine Anmeldemethode",
+  "GuestProfile.commentText":
+    "Füge deinem Konto zuerst eine hinzu und schreibe dann deinen Kommentar.",
   "GuestProfile.otherTitle": "Dafür brauchst du eine Anmeldemethode",
   "GuestProfile.otherText": "Füge deinem Konto zuerst eine hinzu und versuche es dann noch einmal.",
   "GuestProfile.notNow": "Nicht jetzt",
@@ -861,6 +1153,8 @@ export default {
   "GuestScreens.offText": "Ohne Konto ausprobieren geht hier nicht.",
   "GuestScreens.terms":
     "Wenn du fortfährst, stimmst du den <terms>Nutzungsbedingungen</terms> und der <privacy>Datenschutzerklärung</privacy> zu.",
+  "GuestScreens.privacyOnly":
+    "Wie deine Daten verwendet werden, steht in der <privacy>Datenschutzerklärung</privacy>.",
   "GuestScreens.tryNow": "Jetzt ausprobieren",
   "GuestScreens.tryLine":
     "Kein Konto nötig. Füge später eine Anmeldemethode hinzu, um deine Arbeit zu behalten.",
@@ -869,8 +1163,8 @@ export default {
   "GuestScreens.tryFromSignIn": "Du bekommst ein neues, leeres Konto in diesem Browser.",
   "GuestScreens.tryFromSignInDemo":
     "Du bekommst ein neues Konto mit Beispieldaten zum Ausprobieren.",
-  "GuestScreens.demoWipe":
-    "Du nutzt ein Gastkonto in einer öffentlichen Demo. Hier wird jede Nacht um {time} alles zurückgesetzt, auch mit Anmeldemethode. Füge trotzdem eine hinzu, um zu sehen, wie das Behalten eines Kontos funktioniert.",
+  "GuestScreens.demoWipe": "Öffentliche Demo, wird täglich um {time} gelöscht.",
+  "GuestScreens.createRealAccount": "Echtes Konto erstellen",
   "GuestScreens.banner":
     "Dieses Konto gibt es nur in diesem Browser. Werden die Browserdaten gelöscht, ist es weg. Füge eine Anmeldemethode hinzu, um es zu behalten.",
   "GuestScreens.hide": "Diese Meldung ausblenden",
@@ -946,7 +1240,7 @@ export default {
   "GuestScreens.signOutAnyway": "Trotzdem abmelden",
   "GuestScreens.signOutText":
     "Dieses Konto hat keine Anmeldemethode, du kannst dich also nicht wieder anmelden. Alles darin geht verloren.",
-  "GuestScreens.offline": "Du bist offline. Stell eine Verbindung her und versuche es noch einmal.",
+  "GuestScreens.offline": "Der Server ist nicht erreichbar. Versuche es noch einmal.",
   "GuestScreens.providerFailed":
     "{provider} wurde nicht abgeschlossen. Dein Konto bleibt unverändert. Versuche es noch einmal oder wähle eine andere Methode.",
   "GuestScreens.noPasskey":
@@ -963,6 +1257,7 @@ export default {
   "OAuthNotice.guestTaken": "Diese Anmeldemethode gehört zu einem anderen Konto.",
   "PasswordResetScreen.forgotFailed": "Der Code konnte nicht gesendet werden",
   "PasswordResetScreen.resetFailed": "Das Passwort konnte nicht geändert werden",
+  "PasswordResetScreen.sentTitle": "Gib den Code zum Zurücksetzen ein",
   "PasswordResetScreen.sent":
     "Falls es ein Konto mit <email>{email}</email> gibt, haben wir einen Code dorthin geschickt.",
   "PasswordResetScreen.forgotDescription": {
@@ -988,10 +1283,26 @@ export default {
   "PasswordResetScreen.save": "Neues Passwort speichern",
   "MoveNote.title": "In Gruppe verschieben",
   "MoveNote.cancel": "Abbrechen",
-  "MoveNote.question":
-    "Wähle, wohin „<title>{title}</title>“ verschoben werden soll. Alle in dieser Gruppe sehen die Notiz dann.",
+  "MoveNote.hint": "Alle in der gewählten Gruppe sehen die Notiz dann.",
+  "MoveNote.move": "Verschieben",
   "NewNote.title": "Neue Notiz",
   "NewNote.close": "Schließen",
+  "Feedback.title": "Feedback senden",
+  "Feedback.close": "Schließen",
+  "Feedback.message": "Nachricht",
+  "Feedback.rating": "Bewertung (optional)",
+  "Feedback.noRating": "Keine Bewertung",
+  "Feedback.mayQuote": "Du darfst mich auf der Website zitieren",
+  "Feedback.quoteName": "Angezeigter Name (optional)",
+  "Feedback.quoteNameHint":
+    "Wird mit deinem Zitat angezeigt. Leer lassen, um ohne Namen zitiert zu werden.",
+  "Feedback.showPicture": "Mein Profilbild anzeigen",
+  "Feedback.cancel": "Abbrechen",
+  "Feedback.send": "Senden",
+  "Feedback.sending": "Wird gesendet …",
+  "Feedback.sent": "Danke, dein Feedback wurde gesendet.",
+  "Feedback.failed":
+    "Dein Feedback wurde nicht gesendet. Prüf deine Verbindung und versuch es noch mal.",
   "NewNote.titleLabel": "Titel",
   "NewNote.groupLabel": "Gruppe",
   "NewNote.chooseGroup": "Gruppe auswählen",
@@ -1003,7 +1314,7 @@ export default {
   "NewNote.add": "Notiz hinzufügen",
   "NewNote.adding": "Wird hinzugefügt …",
   "NewNote.open": "Notiz öffnen",
-  "NewNote.keys": "<add>Enter</add> fügt hinzu · <open>Ctrl Enter</open> fügt hinzu und öffnet",
+  "NewNote.keys": "<add>Enter</add> fügt hinzu · <open>Strg Enter</open> fügt hinzu und öffnet",
   "NewNote.added": "„<title>{title}</title>“ zu <group>{group}</group> hinzugefügt.",
   "NewNote.onDevice":
     "Auf diesem Gerät gespeichert. Wird synchronisiert, sobald du wieder online bist.",
@@ -1011,6 +1322,8 @@ export default {
   "NoGroup.title": "Diese Gruppe gibt es nicht.",
   "NoGroup.back": "Zurück zu den Gruppen",
   "NoteAttachments.title": "Dateien",
+  "NoteAttachments.retry": "Erneut versuchen",
+  "NoteAttachments.loading": "Wird geladen …",
   "NoteAttachments.count": "{count} von {max}",
   "NoteAttachments.attach": "Dateien anhängen",
   "NoteAttachments.empty": "Zieh Bilder oder PDFs hierher oder wähle Dateien aus.",
@@ -1070,25 +1383,31 @@ export default {
   "NoteEditor.tags": "Tags",
   "NoteEditorView.createdTitle": "Notiz hinzugefügt",
   "NoteEditorView.created": "„{title}“ wurde erstellt.",
+  "NoteEditorView.copyTitle": "{title} (Kopie)",
+  "NoteEditorView.duplicateFailed": "Die Notiz konnte nicht dupliziert werden",
   "NoteEditorView.savedTitle": "Notiz gespeichert",
   "NoteEditorView.saved": "„{title}“ wurde gespeichert.",
+  "NoteEditor.lostAccess":
+    "Du hast keinen Zugriff mehr auf diese Gruppe. Kopiere deinen Entwurf, bevor du die Seite verlässt.",
+  "NoteEditorView.groupChanged":
+    "Du hast die Gruppe an anderer Stelle gewechselt. Speichere oder verwirf diesen Entwurf, um auch hier zu wechseln.",
   "NoteEditorView.unsaved": "Du hast ungespeicherte Änderungen. Wenn du jetzt gehst, sind sie weg.",
   "NoteMessages.titleRequired": "Gib einen Titel ein.",
   "NoteMessages.conflict": "Jemand hat diese Notiz geändert, seit du sie geöffnet hast.",
   "NoteMessages.deleteConflict":
     "Jemand hat diese Notiz geändert, deshalb wurde sie nicht gelöscht.",
   "NoteMessages.gone": "Diese Notiz wurde gelöscht.",
-  "NoteMessages.load": "Die Notizen konnten nicht geladen werden",
+  "NoteMessages.load": "Die Notizen konnten nicht geladen werden.",
   "NoteMessages.create": "Die Notiz konnte nicht erstellt werden. Versuche es noch einmal.",
-  "NoteMessages.save": "Die Notiz konnte nicht gespeichert werden",
-  "NoteMessages.delete": "Die Notiz konnte nicht gelöscht werden",
-  "NoteMessages.move": "Die Notizen konnten nicht verschoben werden",
+  "NoteMessages.save": "Die Notiz konnte nicht gespeichert werden.",
+  "NoteMessages.delete": "Die Notiz konnte nicht gelöscht werden.",
+  "NoteMessages.move": "Die Notizen konnten nicht verschoben werden.",
   "NoteMessages.moveOffline":
     "Zum Verschieben von Notizen brauchst du eine Verbindung. Versuche es noch einmal, wenn du wieder online bist.",
   "NoteMessages.moveNone": "Wähle die Notizen aus, die du verschieben willst.",
   "NoteMessages.moveUnsaved":
     "Speichere oder verwirf deine Änderungen, bevor du die Notiz verschiebst.",
-  "NoteMessages.restore": "Die Notiz konnte nicht wiederhergestellt werden",
+  "NoteMessages.restore": "Die Notiz konnte nicht wiederhergestellt werden.",
   "NoteMessages.restoreOffline":
     "Zum Wiederherstellen einer Notiz brauchst du eine Verbindung. Versuche es noch einmal, wenn du wieder online bist.",
   "NoteMessages.restoreGone": "Diese Notiz ist nicht mehr bei den gelöschten Notizen.",
@@ -1124,6 +1443,7 @@ export default {
   "Notes.showLive": "Notizen anzeigen",
   "Notes.showDeleted": "Gelöschte Notizen anzeigen",
   "Notes.select": "Notizen auswählen",
+  "Notes.import": "Notizen importieren…",
   "Notes.manageTags": "Tags verwalten",
   "Notes.readOnly": "Du kannst diese Notizen ansehen, aber nur Bearbeiter können sie ändern.",
   "Notes.deletedBanner": {
@@ -1142,7 +1462,7 @@ export default {
     "other": "{count} ausgewählt",
   },
   "Notes.cancelSelect": "Abbrechen",
-  "Notes.moveTo": "In Gruppe verschieben",
+  "Notes.moveTo": "In die Gruppe",
   "Notes.moving": "Wird verschoben …",
   "Notes.move": "Verschieben",
   "Notes.updated": "Geändert <date>{date}</date>",
@@ -1160,7 +1480,6 @@ export default {
   "NotesFilter.allTags": "Allen diesen Tags",
   "NotesFilter.author": "Autor",
   "NotesFilter.anyone": "Alle",
-  "NotesFilter.you": "Du",
   "NotesFilter.search": "Notizen durchsuchen",
   "NotesFilter.mine": "Von mir erstellt",
   "NotesFilter.sortUpdated": "Zuletzt geändert",
@@ -1236,6 +1555,12 @@ export default {
   },
   "OfflineStatus.mine": "Deine Version",
   "OfflineStatus.noteGone": "Die Notiz ist nicht mehr in dieser Gruppe.",
+  "OfflineStatus.otherGroup": {
+    "one": "1 Änderung in {group} wartet auf deine Entscheidung.",
+    "other": "{count} Änderungen in {group} warten auf deine Entscheidung.",
+  },
+  "OfflineStatus.review": "Änderungen prüfen",
+  "OfflineStatus.reviewIn": "Änderungen in {group} prüfen",
   "OfflineStatus.sync": "Synchronisieren",
   "OfflineStatus.tag": "Tag {name}",
   "OfflineStatus.tagGone": "Der Tag ist nicht mehr in dieser Gruppe.",
@@ -1247,7 +1572,7 @@ export default {
       "Ein Tag, den du offline erstellt hast, konnte nicht gespeichert werden. Wir haben ihn deshalb von {count} Notizen entfernt. Die Notizen sind ohne ihn gespeichert.",
   },
   "OfflineStatus.theirs": "Version auf dem Server",
-  "OfflineStatus.theirsUnknown": "Die Version auf dem Server ist nicht verfügbar.",
+  "OfflineStatus.theirsUnknown": "Gerade nicht verfügbar.",
   "OfflineStatus.untitledNote": "Notiz ohne Titel",
   "OfflineStatus.useServers": "Server-Version nehmen",
   "OfflineStatus.youDeletedNote": "Du hast diese Notiz gelöscht.",
@@ -1274,6 +1599,8 @@ export default {
   "Preferences.clockFromFormat": "Wie im Format ({clock})",
   "Preferences.clock12": "12 Stunden",
   "Preferences.clock24": "24 Stunden",
+  "Preferences.firstDay": "Erster Wochentag",
+  "Preferences.firstDayFromFormat": "Wie im Format ({day})",
   "Preferences.deviceZone": "Dieses Gerät nutzt die Zeit von {city} ({offset}).",
   "Preferences.useZone": "Zeit von {city} verwenden",
   "Preferences.keepZone": "Zeit von {city} beibehalten",
@@ -1289,16 +1616,18 @@ export default {
     "Du bist offline, deshalb wurde nichts gespeichert. Versuche es noch einmal, wenn du wieder online bist.",
   "Preferences.failedInvalid": "Wähle jeden Wert aus seiner Liste.",
   "Preferences.updatedElsewhere": "Einstellungen wurden auf einem anderen Gerät geändert.",
+  "Preferences.saved": "Gespeichert",
   "SeatPriceConfirm.hint":
     "Jedes neue Mitglied kostet {price} mehr im Monat – mit einem weiteren Mitglied steigt der Preis der Gruppe also von {now} auf {next}. Die Differenz für den Rest dieses Zeitraums steht auf der nächsten Rechnung.",
   "SeatPriceConfirm.hintYear":
     "Jedes neue Mitglied kostet {price} mehr im Jahr – mit einem weiteren Mitglied steigt der Preis der Gruppe also von {now} auf {next}. Die Differenz für den Rest dieses Zeitraums steht auf der nächsten Rechnung.",
   "SeatPriceConfirm.accept": "Ich akzeptiere den höheren Preis für jede Person, die beitritt",
+  "SeatPriceConfirm.notInApp":
+    "Neue Mitglieder erhöhen die Abrechnung dieser Gruppe, deshalb kannst du sie in dieser App nicht einladen.",
   "ProfileAccount.name": "Name",
   "ProfileAccount.notSet": "Nicht festgelegt",
   "ProfileAccount.editName": "Bearbeiten<hidden>: Name</hidden>",
   "ProfileAccount.email": "E-Mail-Adresse",
-  "ProfileAccount.enterCode": "Code eingeben",
   "ProfileAccount.addEmail": "Hinzufügen<hidden>: E-Mail-Adresse</hidden>",
   "ProfileAccount.changeEmail": "Ändern<hidden>: E-Mail-Adresse</hidden>",
   "ProfileAccount.editTitle": "Name bearbeiten",
@@ -1309,12 +1638,16 @@ export default {
   "ProfileAccount.none": "Keine.",
   "ProfileAccount.noneProvider":
     "Keine. {provider} hat keine bestätigte E-Mail-Adresse übermittelt.",
+  "ProfileAccount.loadingEmail": "Deine E-Mail-Adresse wird geladen",
+  "ProfileAccount.pendingEmail": "Die neue Adresse <email>{email}</email> wartet auf ihren Code.",
   "ProfileExport.asking": "Wird angefordert …",
   "ProfileExport.never":
-    "Eine ZIP-Datei mit deinem Profil, deinen Gruppen und Notizen als JSON- und CSV-Dateien. Das dauert ein paar Minuten, und wir schicken dir eine E-Mail, sobald sie fertig ist.",
+    "Die ZIP-Datei enthält dein Profil, deine Gruppenmitgliedschaften, deine Notizen, deine Fragen im Chat und deine Antworten unter „Braucht dich“ als JSON- und CSV-Dateien. Wir geben dir Bescheid, sobald sie fertig ist.",
+  "ProfileExport.neverPlain":
+    "Die ZIP-Datei enthält dein Profil, deine Gruppenmitgliedschaften, deine Fragen im Chat und deine Antworten unter „Braucht dich“ als JSON- und CSV-Dateien. Wir geben dir Bescheid, sobald sie fertig ist.",
   "ProfileExport.download": "Meine Daten herunterladen",
   "ProfileExport.preparing":
-    "Deine Datei wird vorbereitet. Sobald sie fertig ist, bekommst du eine E-Mail und eine Benachrichtigung.",
+    "Deine Datei wird vorbereitet. Wir geben dir Bescheid, sobald sie fertig ist.",
   "ProfileExport.ready":
     "<hidden>Deine Datei ist fertig. </hidden>Fertig: {size}, bis <day></day>.",
   "ProfileExport.changed": "Seitdem etwas geändert? <button>Neue Datei vorbereiten.</button>",
@@ -1329,14 +1662,38 @@ export default {
     "Du kannst eine Datei pro Tag anfordern. Versuche es heute nach {time} noch einmal.",
   "ProfileExport.tooSoonTomorrow":
     "Du kannst eine Datei pro Tag anfordern. Versuche es morgen nach {time} noch einmal.",
+  "DigestUnsubscribe.title": "Wöchentliche Zusammenfassung beenden",
+  "DigestUnsubscribe.question": "Keine wöchentliche Zusammenfassung mehr per E-Mail bekommen?",
+  "DigestUnsubscribe.submit": "Zusammenfassung beenden",
+  "DigestUnsubscribe.unsubscribing": "Wird beendet …",
+  "DigestUnsubscribe.unavailable":
+    "Die Zusammenfassung konnte gerade nicht beendet werden. Versuche es später erneut.",
+  "DigestUnsubscribe.doneTitle": "Die Zusammenfassung ist aus",
+  "DigestUnsubscribe.doneText": "Du bekommst keine wöchentliche Zusammenfassung mehr per E-Mail.",
+  "DigestUnsubscribe.settings": "Benachrichtigungseinstellungen",
+  "DigestUnsubscribe.invalidTitle": "Dieser Link funktioniert nicht",
+  "DigestUnsubscribe.invalidText":
+    "Der Link ist unvollständig oder funktioniert nicht mehr. Öffne den Link in der letzten Zusammenfassung per E-Mail.",
   "ProfileNotifications.emptyTitle": "Noch keine Geräte",
   "ProfileNotifications.emptyText":
     "Füge diesen Browser hinzu, um hier Benachrichtigungen zu bekommen.",
-  "ProfileNotifications.device": "Gerät {id}",
+  "ProfileNotifications.unknownDevice": "Unbekanntes Gerät",
+  "ProfileNotifications.thisDevice": "Dieses Gerät",
   "ProfileNotifications.added": "Hinzugefügt am {date}",
-  "ProfileNotifications.remove": "Entfernen<hidden>: Gerät {id}</hidden>",
+  "ProfileNotifications.remove": "Entfernen<hidden>: {device}, hinzugefügt am {date}</hidden>",
   "ProfileNotifications.working": "Einen Moment …",
   "ProfileNotifications.add": "Dieses Gerät hinzufügen",
+  "ProfileWeeklyDigest.title": "Wöchentliche Zusammenfassung",
+  "ProfileWeeklyDigest.on": "Wöchentliche Zusammenfassung per E-Mail",
+  "ProfileWeeklyDigest.onHint": "Was andere in deinen Gruppen geändert haben, einmal pro Woche.",
+  "ProfileWeeklyDigest.weekday": "Tag",
+  "ProfileWeeklyDigest.hour": "Uhrzeit",
+  "ProfileWeeklyDigest.save": "Speichern",
+  "ProfileWeeklyDigest.next": "Nächste Zusammenfassung: {date}",
+  "ProfileWeeklyDigest.loadFailed":
+    "Deine Einstellung zur Zusammenfassung lässt sich gerade nicht lesen. Versuche es später noch einmal.",
+  "ProfileWeeklyDigest.saveFailed":
+    "Deine Einstellung zur Zusammenfassung lässt sich gerade nicht speichern. Versuche es später noch einmal.",
   "ProfilePicture.network":
     "Dein Bild konnte nicht hochgeladen werden. Prüfe deine Verbindung und versuche es noch einmal.",
   "ProfilePicture.offline": "Du bist offline. Lade dein Bild hoch, wenn du wieder online bist.",
@@ -1378,6 +1735,8 @@ export default {
     "Dieses Gerät konnte nicht hinzugefügt werden. Erlaube Benachrichtigungen für diese Website in deinem Browser und versuche es dann noch einmal.",
   "ProfileScreen.pushRemoveFailed":
     "Dieses Gerät konnte nicht entfernt werden. Prüfe deine Verbindung und versuche es noch einmal.",
+  "ProfileScreen.pushUnavailable":
+    "Dieses Gerät kann gerade nicht hinzugefügt werden. Versuche es später noch einmal.",
   "ProfileScreen.account": "Konto",
   "ProfileScreen.accountText":
     "Dein Bild, dein Name, deine E-Mail-Adresse und eine Kopie deiner Daten.",
@@ -1390,9 +1749,9 @@ export default {
   "ProfileScreen.notifications": "Benachrichtigungen",
   "ProfileScreen.notificationsText":
     "Wo wir dich benachrichtigen, wenn sich in deinen Gruppen etwas ändert.",
-  "ProfileScreen.apiTokens": "API-Tokens",
+  "ProfileScreen.apiTokens": "API-Tokens und Apps",
   "ProfileScreen.apiTokensText":
-    "Lass ein Skript oder einen anderen Dienst ohne dein Passwort auf eine deiner Gruppen zugreifen.",
+    "Lass ein Skript oder einen KI-Assistenten ohne dein Passwort deine Läufe, deine Warteschlange und deine Ausgaben lesen.",
   "ProfileScreen.dangerZone": "Konto löschen",
   "ProfileScreen.dangerZoneText": "Lösche dein Konto und alles, was nur du sehen kannst.",
   "ProfileScreen.codeTitle": "Gib deinen Einmalcode ein",
@@ -1459,6 +1818,61 @@ export default {
     "Die Anmeldung fragt dann nur noch nach deinem Passwort. Gib dein Passwort ein, um zu bestätigen, dass du es bist. Du kannst den Zwei-Faktor-Schutz jederzeit wieder einschalten.",
   "ProfileSecurity.turningOff": "Wird ausgeschaltet …",
   "ProfileSecurity.turnOff": "Ausschalten",
+  "ProfileSlack.title": "Slack",
+  "ProfileSlack.description":
+    "Verbinde einen Slack-Workspace und wähle den Channel für die Benachrichtigungen von Issuemill.",
+  "ProfileSlack.statusFailedTitle": "Deine Slack-Verbindung konnte nicht geladen werden",
+  "ProfileSlack.statusFailed": "Prüfe deine Internetverbindung und versuche es noch einmal.",
+  "ProfileSlack.tryAgain": "Erneut versuchen",
+  "ProfileSlack.workspace": "Workspace",
+  "ProfileSlack.notConnected": "Nicht verbunden",
+  "ProfileSlack.unnamed": "Slack-Workspace",
+  "ProfileSlack.add": "Zu Slack hinzufügen",
+  "ProfileSlack.cancelledTitle": "Slack wurde nicht verbunden",
+  "ProfileSlack.cancelled":
+    "In deinem Workspace wurde nichts hinzugefügt. Du kannst es jederzeit noch einmal versuchen.",
+  "ProfileSlack.failedTitle": "Slack konnte nicht verbunden werden",
+  "ProfileSlack.failed":
+    "Vielleicht ist die Anfrage abgelaufen. Tippe noch einmal auf „Zu Slack hinzufügen“ und schließe den Vorgang innerhalb von 10 Minuten ab.",
+  "ProfileSlack.channel": "Channel",
+  "ProfileSlack.channelNamed": "Channel in {workspace}",
+  "ProfileSlack.channelPlaceholder": "Channel auswählen",
+  "ProfileSlack.channelsLoading": "Channels werden geladen …",
+  "ProfileSlack.channelNoMatch": "Kein öffentlicher Channel passt zu „{query}“.",
+  "ProfileSlack.channelsNone": "Keine Channels zum Anzeigen.",
+  "ProfileSlack.publicOnly": "Hier stehen nur öffentliche Channels.",
+  "ProfileSlack.partialEmpty":
+    "Im geladenen Teil der Liste gibt es keine öffentlichen Channels. Vielleicht gibt es weiter unten noch welche.",
+  "ProfileSlack.firstOnly": "Hier stehen nur die ersten {count} öffentlichen Channels.",
+  "ProfileSlack.channelsCapped":
+    "Die Liste zeigt höchstens {count} Channels auf einmal. Tippe, um weitere zu finden.",
+  "ProfileSlack.saving": "Wird gespeichert …",
+  "ProfileSlack.member": "Issuemill kann in {channel} posten.",
+  "ProfileSlack.notMember":
+    "Issuemill ist noch nicht in {channel}. Damit es dort posten kann, öffne den Channel in Slack und füge die Issuemill-App hinzu.",
+  "ProfileSlack.channelMissing":
+    "Der ausgewählte Channel ist nicht in dieser Liste. Falls er archiviert oder auf privat umgestellt wurde, wähle einen anderen.",
+  "ProfileSlack.saveFailed":
+    "Der Channel konnte nicht gespeichert werden. Prüfe deine Internetverbindung und versuche es noch einmal.",
+  "ProfileSlack.channelsFailedTitle": "Die Channels konnten nicht geladen werden",
+  "ProfileSlack.channelsFailed":
+    "Slack ist vielleicht gerade überlastet. Warte eine Minute und versuche es noch einmal.",
+  "ProfileSlack.channelsEmptyTitle": "Noch keine öffentlichen Channels",
+  "ProfileSlack.channelsEmpty":
+    "Erstelle in Slack einen öffentlichen Channel und prüfe es dann noch einmal.",
+  "ProfileSlack.checkAgain": "Erneut prüfen",
+  "ProfileSlack.refusedTitle": "Slack akzeptiert diese Verbindung nicht mehr",
+  "ProfileSlack.refused": "Füge Issuemill noch einmal zu {workspace} hinzu, um das zu beheben.",
+  "ProfileSlack.disconnectHidden": "Trennen<hidden>: {workspace}</hidden>",
+  "ProfileSlack.disconnectTitle": "Slack trennen?",
+  "ProfileSlack.disconnectText":
+    "Issuemill verliert den Zugriff auf {workspace} und vergisst den ausgewählten Channel. Du kannst es jederzeit wieder hinzufügen.",
+  "ProfileSlack.disconnect": "Trennen",
+  "ProfileSlack.disconnecting": "Wird getrennt …",
+  "ProfileSlack.changed":
+    "Die Slack-Verbindung hat sich geändert. Prüfe den Workspace, bevor du die Verbindung erneut trennst.",
+  "ProfileSlack.disconnectFailed":
+    "Slack konnte nicht getrennt werden. Prüfe deine Internetverbindung und versuche es noch einmal.",
   "ProfileTelegram.title": "Telegram",
   "ProfileTelegram.statusFailed":
     "Deine Telegram-Verknüpfung konnte nicht geladen werden. Prüfe deine Verbindung und versuche es noch einmal.",
@@ -1489,6 +1903,7 @@ export default {
     "other": "Warte auf Telegram … Der Code funktioniert einmal und {count} Minuten lang.",
   },
   "ProfileView.codeMissing": "Gib den Code aus deiner Authenticator-App ein",
+  "ProfileView.nameInvalid": "1 bis {max} Zeichen in einer Zeile, ohne unsichtbare Zeichen.",
   "ProfileView.telegramLinked": "Telegram verknüpft",
   "ProfileView.telegramLinkedBody": "Deine Benachrichtigungen kommen jetzt bei Telegram an.",
   "ProfileView.switched": "Bei deinem Konto angemeldet",
@@ -1510,8 +1925,8 @@ export default {
   "ProfileView.profileSavedBody": "Dein Profil wurde aktualisiert.",
   "ProfileView.passwordChanged": "Passwort geändert",
   "ProfileView.tokensRevoked": {
-    "one": "Dein API-Token wurde widerrufen.",
-    "other": "Deine {count} API-Tokens wurden widerrufen.",
+    "one": "Dein API-Token oder deine App wurde widerrufen.",
+    "other": "Deine {count} API-Tokens und Apps wurden widerrufen.",
   },
   "ProfileView.usePassword": "Melde dich beim nächsten Mal mit dem neuen Passwort an.",
   "ProfileView.passwordSet": "Passwort festgelegt",
@@ -1525,7 +1940,12 @@ export default {
   "ProfileView.emailVerified": "E-Mail-Adresse bestätigt",
   "ProfileView.emailVerifiedBody": "Deine E-Mail-Adresse ist bestätigt.",
   "ProfileView.tokenRevoked": "Token widerrufen",
-  "ProfileView.tokenRevokedBody": "Dieses Token funktioniert nicht mehr.",
+  "ProfileView.tokenRevokedBody": "„{name}“ funktioniert nicht mehr.",
+  "ProfileView.appRevoked": "Zugriff widerrufen",
+  "ProfileView.appRevokedBody":
+    "{app} kann deine Läufe, deine Warteschlange und deine Ausgaben nicht mehr lesen.",
+  "ProfileView.credentialsDeleted": "Zugangsdaten gelöscht",
+  "ProfileView.credentialsDeletedBody": "„{name}“ kann sich nicht mehr verbinden.",
   "ProviderProof.passkey": "einem Passkey",
   "ProviderProof.link": "einem Code per E-Mail",
   "ProviderProof.fresh":
@@ -1549,7 +1969,8 @@ export default {
   "SignInCodeScreen.confirmDescription":
     "Wir schicken einen Code an <email>{email}</email>. Gib ihn im nächsten Schritt ein, um zu bestätigen, dass du es bist.",
   "CodeStep.sent": "Wir haben einen Code an <email>{email}</email> geschickt.",
-  "CodeStep.invalid": "Der Code hat 8 Zeichen. Schau nach, ob eins fehlt.",
+  "CodeStep.invalid":
+    "Ein Code hat 8 Zeichen: Buchstaben, Ziffern, - oder _. Prüfe ihn und versuche es noch einmal.",
   "SignInCodeScreen.guest":
     "Du nutzt die App als Gast. Wenn du dich anmeldest, speichern wir alles, was du hier erstellt hast, unter dieser E-Mail-Adresse. Gibt es dafür schon ein Konto, fragen wir dich vorher.",
   "CodeStep.deadTitle": "Dieser Code funktioniert nicht mehr",
@@ -1604,6 +2025,7 @@ export default {
   "SignInMethods.addedUsed": "Hinzugefügt <added></added> · Zuletzt genutzt <used></used>",
   "SignInMethods.addedUnused": "Hinzugefügt <added></added> · Noch nicht genutzt",
   "SignInMethods.usedHere": "Auf diesem Gerät genutzt",
+  "SignInMethods.linkedAccount": "Verknüpftes Konto",
   "SignInMethods.onlyPasskey":
     "Das ist deine einzige Anmeldemethode, deshalb kannst du sie nicht entfernen.",
   "SignInMethods.onlyLinked":
@@ -1612,8 +2034,7 @@ export default {
     "Der Passkey konnte nicht gespeichert werden. Versuche es noch einmal.",
   "SignInMethods.passkeyOnDevice": "Dieses Gerät hat schon einen Passkey für dein Konto.",
   "SignUpCodeScreen.checkFailed": "Der Code konnte nicht geprüft werden",
-  "SignUpCodeScreen.offline":
-    "Du bist offline. Stell eine Verbindung her und versuche es noch einmal.",
+  "SignUpCodeScreen.offline": "Der Server ist nicht erreichbar. Versuche es noch einmal.",
   "SignUpCodeScreen.title": "Schau in dein Postfach",
   "SignUpCodeScreen.loading": "Wird geladen …",
   "SignUpCodeScreen.code": "Code",
@@ -1634,6 +2055,7 @@ export default {
       "Es hat länger als {count} Minuten gedauert, oder der Code wurde zu oft falsch eingegeben. Es wurde nichts erstellt.",
   },
   "SignUpCodeScreen.startAgain": "Neu beginnen",
+  "SignUpCodeScreen.label": "Verwende nur die E-Mail mit der Markierung <label>{label}</label>.",
   "SignedInDevices.failed": "Das Gerät konnte nicht abgemeldet werden",
   "SignedInDevices.savedTitle": "Gespeicherte Kopie deiner Geräte",
   "SignedInDevices.savedBody":
@@ -1659,7 +2081,7 @@ export default {
   "SignedInDevices.lastActive": "Zuletzt aktiv <when></when>",
   "SignedInDevices.ip": "<label>IP-Adresse</label> <ip>{ip}</ip>",
   "Search.search": "Suche",
-  "Search.placeholder": "Notizen und Gruppen durchsuchen",
+  "Search.placeholder": "Suchen oder Befehl",
   "Search.close": "Suche schließen",
   "Search.loading": "Wird gesucht …",
   "Search.error":
@@ -1668,13 +2090,17 @@ export default {
     "one": "Gib mindestens {count} Zeichen ein, um Notizen zu durchsuchen.",
     "other": "Gib mindestens {count} Zeichen ein, um Notizen zu durchsuchen.",
   },
-  "Search.empty": "Keine Notizen oder Gruppen zu „{query}“.",
   "Search.emptyOnDevice":
     "Auf diesem Gerät passt nichts zu „{query}“. Suche noch einmal, wenn du wieder online bist.",
   "Search.notes": "Notizen",
   "Search.notesOnDevice": "Notizen auf diesem Gerät",
   "Search.groups": "Gruppen",
-  "Search.actions": "Aktionen",
+  "Search.create": "Erstellen",
+  "Search.settings": "Einstellungen",
+  "Search.account": "Konto",
+  "Search.switchTo": "Zu {group} wechseln",
+  "Search.installApp": "App installieren",
+  "Search.needsConnection": "Nur online verfügbar",
   "Search.untitled": "Notiz ohne Titel",
   "Search.current": "Aktuell",
   "Search.inGroup": "In {group}",
@@ -1683,24 +2109,34 @@ export default {
     "Registrieren, anmelden oder dieses Gastkonto mit einer Anmeldemethode sichern",
   "Search.newNote": "Neue Notiz",
   "Search.newTag": "Neuer Tag",
+  "Search.importNotes": "Notizen importieren",
   "Search.newGroup": "Neue Gruppe",
+  "Search.withText": "{label}: „{text}“",
+  "Search.commands": "Befehle",
+  "Search.themeRow": "Design → {theme}",
   "Search.openOverview": "Übersicht öffnen",
   "Search.openNotifications": "Benachrichtigungen öffnen",
   "Search.openProfile": "Profil öffnen",
-  "Search.profileDetail": "Name, E-Mail-Adresse, Passwort, Zwei-Faktor-Schutz",
   "Search.downloadData": "Meine Daten herunterladen",
-  "Search.downloadDetail": "Eine ZIP-Datei mit deinem Profil, deinen Gruppen und Notizen",
+  "Search.downloadDetail": "ZIP-Datei mit deinen Kontodaten, Notizen und Aktivitäten",
+  "Search.downloadDetailPlain": "ZIP-Datei mit deinen Kontodaten und Aktivitäten",
   "Search.changePicture": "Profilbild ändern",
+  "Search.turnOffTwoFactor": "Zwei-Faktor-Schutz ausschalten",
+  "Search.feedback": "Feedback senden",
   "Shortcuts.general": "Allgemein",
   "Shortcuts.goTo": "Gehe zu",
   "Shortcuts.newNote": "Unter „Neue Notiz“",
   "Shortcuts.page": "Diese Seite",
+  "Shortcuts.commands": "Befehle der Befehlspalette",
   "Shortcuts.show": "Tastenkürzel anzeigen",
   "Shortcuts.close": "Dialog oder Menü schließen",
   "Shortcuts.switchLabel": "Kürzel mit einer Taste",
   "Shortcuts.inFields": "Kürzel funktionieren nicht, während du in ein Feld tippst.",
   "Shortcuts.off":
-    "Kürzel mit einer Taste sind auf diesem Gerät ausgeschaltet. Die Befehlspalette (<palette>Ctrl K</palette>) öffnet weiterhin jede Aktion.",
+    "Kürzel mit einer Taste sind auf diesem Gerät ausgeschaltet. Die Befehlspalette (<palette>Strg K</palette>) öffnet weiterhin jede Aktion.",
+  "Shortcuts.search": "Suchen oder Befehl ausführen",
+  "Shortcuts.feedbackRow": "Feedback senden",
+  "Shortcuts.notifications": "Benachrichtigungen",
   "Shortcuts.profile": "Profil",
   "Shortcuts.dateRange": "Zeitraum ändern",
   "Shortcuts.customise": "Übersicht anpassen",
@@ -1749,6 +2185,7 @@ export default {
   "TagParts.deleteNone": "Keine Notiz hat diesen Tag.",
   "TagParts.deleteUnknown":
     "Er wird von allen Notizen entfernt, die ihn haben. Die Notizen bleiben.",
+  "TagParts.deletePlain": "Er wird überall entfernt, wo er verwendet wird.",
   "TagParts.deleteCount": {
     "one": "Er wird von {count} Notiz entfernt. Die Notiz bleibt.",
     "other": "Er wird von {count} Notizen entfernt. Die Notizen bleiben.",
@@ -1762,6 +2199,7 @@ export default {
   "Tags.loading": "Tags werden geladen …",
   "Tags.empty": "Noch keine Tags",
   "Tags.emptyHint": "Versieh Notizen mit Tags, damit du sie später leicht wiederfindest.",
+  "Tags.emptyHintPlain": "Leg Tags an, damit du später alles leicht wiederfindest.",
   "Tags.edit": "{name} bearbeiten",
   "Tags.showNotes": {
     "one": "Die Notiz mit dem Tag {name} anzeigen",
@@ -1770,6 +2208,7 @@ export default {
   "Tags.actions": "Aktionen für {name}",
   "Tags.editTag": "Tag bearbeiten",
   "Tags.deleteTag": "Tag löschen",
+  "Tags.deleting": "Wird gelöscht …",
   "Tags.deleteTitle": "Tag „{name}“ löschen?",
   "Tags.cancel": "Abbrechen",
   "TagToasts.deletedTitle": "Tag gelöscht",
@@ -1801,9 +2240,9 @@ export default {
   },
   "TelegramBot.stale": {
     "one":
-      "Dieser Button funktioniert nicht mehr. Er wurde schon benutzt, durch einen neueren ersetzt oder ist älter als {count} Minute. Um diesen Chat zu verknüpfen, erstelle in der App einen neuen Code.",
+      "Dieser Button funktioniert nicht mehr: Er wurde schon benutzt, ein neuerer hat ihn ersetzt, er ist älter als {count} Minute, das Passwort des Kontos wurde zurückgesetzt oder geändert, oder das Konto wurde gelöscht oder gesperrt. Um diesen Chat zu verknüpfen, erstelle in der App einen neuen Code.",
     "other":
-      "Dieser Button funktioniert nicht mehr. Er wurde schon benutzt, durch einen neueren ersetzt oder ist älter als {count} Minuten. Um diesen Chat zu verknüpfen, erstelle in der App einen neuen Code.",
+      "Dieser Button funktioniert nicht mehr: Er wurde schon benutzt, ein neuerer hat ihn ersetzt, er ist älter als {count} Minuten, das Passwort des Kontos wurde zurückgesetzt oder geändert, oder das Konto wurde gelöscht oder gesperrt. Um diesen Chat zu verknüpfen, erstelle in der App einen neuen Code.",
   },
   "TelegramBot.privateOnly": "Schick mir das in einem privaten Chat.",
   "TelegramBot.codeSpent":
@@ -1824,7 +2263,7 @@ export default {
   "ApiDocsLink.newTab": ", öffnet in einem neuen Tab",
   "ApiTokenNewScreen.title": "Neues API-Token",
   "ApiTokenNewScreen.copyTitle": "Kopiere dein Token",
-  "ApiTokenNewScreen.back": "Zurück zu den API-Tokens",
+  "ApiTokenNewScreen.back": "Zurück zu API-Tokens und Apps",
   "ApiTokenNewScreen.intro":
     "Mit einem Token kann ein Skript über die API auf eine Gruppe zugreifen.",
   "ApiTokenNewScreen.docs": "API-Dokumentation lesen",
@@ -1870,23 +2309,39 @@ export default {
   "ApiTokenNewView.discardMessage": "Du hast dieses Token noch nicht erstellt.",
   "ApiTokenNewView.discard": "Änderungen verwerfen",
   "ApiTokenNewView.keepEditing": "Weiter bearbeiten",
-  "ApiTokens.failed": "Bei deinen API-Tokens ist etwas schiefgelaufen.",
-  "ApiTokens.savedCopyTitle": "Gespeicherte Kopie deiner API-Tokens",
+  "ApiTokens.failed":
+    "Deine Tokens und Apps konnten nicht geladen oder geändert werden. Versuche es noch einmal.",
+  "ApiTokens.savedCopyTitle": "Gespeicherte Kopie deiner Tokens und Apps",
   "ApiTokens.savedCopyBody":
-    "Der Server ist nicht erreichbar. Du siehst die auf diesem Gerät gespeicherte Liste vom {time}. Tokens, die seitdem erstellt oder widerrufen wurden, fehlen.",
+    "Der Server ist nicht erreichbar. Du siehst die auf diesem Gerät gespeicherte Liste vom {time}. Was seitdem hinzugefügt oder widerrufen wurde, fehlt.",
+  "ApiTokens.savedCopyList":
+    "Du siehst die auf diesem Gerät gespeicherte Liste vom {time}. Was seitdem hinzugefügt oder widerrufen wurde, fehlt.",
+  "ApiTokens.connectApp": "App verbinden",
   "ApiTokens.new": "Neues Token",
   "ApiTokens.howToUse": "So nutzt du ein Token",
-  "ApiTokens.loading": "Deine Tokens werden geladen …",
-  "ApiTokens.emptyTitle": "Keine API-Tokens",
+  "ApiTokens.loading": "Deine Tokens und Apps werden geladen …",
+  "ApiTokens.emptyTitle": "Noch hat nichts Zugriff",
   "ApiTokens.emptyText":
-    "Ein Token handelt in einer Gruppe in deinem Namen – nur lesend oder lesend und schreibend.",
+    "Erstelle ein Token für ein Skript oder verbinde eine App wie Claude oder Gemini.",
+  "ApiTokens.emptyTextTokens": "Erstelle ein Token für ein Skript.",
+  "ApiTokens.allGroups": "Alle deine Gruppen",
+  "ApiTokens.revokeFailed": "„{name}“ konnte nicht widerrufen werden. {reason}",
+  "ApiTokens.alreadyEnded": "„{name}“ hat keinen Zugriff mehr. Es gibt nichts mehr zu widerrufen.",
+  "ApiTokens.stillApproved":
+    "Die App wurde mehrmals freigegeben und hat noch Zugriff. Widerrufe ihn in der Liste.",
   "ApiTokens.revokeNamed": "Widerrufen<name>: {name}</name>",
+  "ApiTokens.appBadge": "App",
+  "ApiTokens.selfNamed": "Nennt sich „<name>{selfName}</name>“",
   "ApiTokens.passwordRevokes":
-    "Wenn du dein Passwort änderst oder zurücksetzt, werden alle Tokens widerrufen.",
+    "Wenn du dein Passwort änderst oder zurücksetzt, werden alle Tokens und Apps widerrufen.",
   "ApiTokens.revokeTitle": "„<name>{name}</name>“ widerrufen?",
   "ApiTokens.revokeMessage":
     "Alles, was dieses Token nutzt, funktioniert ab sofort nicht mehr. Das lässt sich nicht rückgängig machen.",
   "ApiTokens.revoke": "Widerrufen",
+  "ApiTokens.revokeAppTitle": "Zugriff von „<name>{name}</name>“ widerrufen?",
+  "ApiTokens.revokeAppMessage":
+    "Sie kann hier ab sofort nichts mehr lesen. Was sie schon gelesen hat, bleibt bei der Firma dahinter. Um sie wieder zu nutzen, verbinde sie erneut.",
+  "ApiTokens.revokeApp": "Zugriff widerrufen",
   "ApiTokens.cancel": "Abbrechen",
   "ApiTokens.readWrite": "Lesen und schreiben",
   "ApiTokens.readOnly": "Nur lesen",
@@ -1894,6 +2349,77 @@ export default {
   "ApiTokens.neverExpires": "Läuft nie ab",
   "ApiTokens.lastUsed": "Zuletzt genutzt <when>{when}</when>",
   "ApiTokens.neverUsed": "Noch nie genutzt",
+  "AppCredentials.title": "App-Zugangsdaten",
+  "AppCredentials.text":
+    "Jede Client ID und jedes Client secret, die du für eine App erstellt hast.",
+  "AppCredentials.redirect": "Leitet dich zurück zu <host>{redirectHost}</host>",
+  "AppCredentials.created": "Erstellt am <date>{date}</date>",
+  "AppCredentials.deleteNamed": "Löschen<name>: {name}</name>",
+  "AppCredentials.deleteTitle": "Zugangsdaten „<name>{name}</name>“ löschen?",
+  "AppCredentials.deleteMessage":
+    "Die App, die sie nutzt, verliert sofort den Zugriff. Das lässt sich nicht rückgängig machen, aber du kannst neue erstellen.",
+  "AppCredentials.delete": "Zugangsdaten löschen",
+  "AppCredentials.cancel": "Abbrechen",
+  "AppCredentials.failed":
+    "Deine App-Zugangsdaten konnten nicht geladen oder gelöscht werden. Versuche es noch einmal.",
+  "AppCredentials.deleteFailed": "„{name}“ konnte nicht gelöscht werden. {reason}",
+  "AppCredentials.alreadyDeleted": "Die Zugangsdaten „{name}“ sind schon gelöscht.",
+  "AppNewScreen.title": "App verbinden",
+  "AppNewScreen.back": "Zurück zu API-Tokens und Apps",
+  "AppNewScreen.intro":
+    "Frag einen KI-Assistenten wie Claude oder Gemini nach deinen Läufen, deiner Warteschlange und deinen Ausgaben. Du gibst ihn frei, bevor er etwas lesen kann.",
+  "AppNewScreen.addressTitle": "1. Serveradresse kopieren",
+  "AppNewScreen.addressText":
+    "Füge sie in der App dort ein, wo sie nach einer Serveradresse oder URL fragt.",
+  "AppNewScreen.copyAddress": "Adresse kopieren",
+  "AppNewScreen.addressEnough":
+    "Wenn die App sonst nichts verlangt, bist du hier fertig. Sie leitet dich zu einer Seite weiter, auf der du sie freigibst.",
+  "AppNewScreen.credentialsTitle": "2. Zugangsdaten erstellen, falls die App sie verlangt",
+  "AppNewScreen.credentialsText":
+    "Manche Apps, zum Beispiel Gemini, verlangen auch eine Client ID und ein Client secret.",
+  "AppNewScreen.name": "Name",
+  "AppNewScreen.nameHint": "Die App, die du verbindest, zum Beispiel „Gemini“.",
+  "AppNewScreen.nameMissing": "Gib einen Namen ein.",
+  "AppNewScreen.redirect": "Weiterleitungsadresse",
+  "AppNewScreen.redirectHint":
+    "Die App zeigt sie an, oft als „Redirect URI“. Kopiere sie genau so.",
+  "AppNewScreen.redirectMissing": "Gib die Weiterleitungsadresse ein, die die App anzeigt.",
+  "AppNewScreen.redirectInvalid": "Gib die vollständige Adresse ein, beginnend mit https://.",
+  "AppNewScreen.password": "Dein Passwort",
+  "AppNewScreen.passwordHint":
+    "Bestätigt, dass du es bist, bevor die Zugangsdaten erstellt werden.",
+  "AppNewScreen.passwordMissing": "Gib dein Passwort ein, um Zugangsdaten zu erstellen.",
+  "AppNewScreen.noPassword":
+    "Dieses Konto hat kein Passwort. Lege zuerst eines in deinem Profil fest.",
+  "AppNewScreen.cancel": "Abbrechen",
+  "AppNewScreen.create": "Zugangsdaten erstellen",
+  "AppNewScreen.creating": "Wird erstellt …",
+  "AppNewScreen.limit":
+    "Du kannst höchstens {max} Paare von Zugangsdaten gleichzeitig haben. Lösche eines, das du nicht mehr brauchst, und versuche es noch einmal.",
+  "AppNewScreen.createFailed":
+    "Die Zugangsdaten konnten nicht erstellt werden. Versuche es noch einmal.",
+  "AppNewScreen.answerLost":
+    "Keine Antwort vom Server. Die Zugangsdaten wurden möglicherweise erstellt. Sieh in deinem Profil nach, bevor du es noch einmal versuchst.",
+  "AppNewScreen.offline":
+    "Du brauchst eine Verbindung, um Zugangsdaten zu erstellen. Versuche es noch einmal, wenn du wieder online bist.",
+  "AppNewScreen.copyTitle": "Kopiere deine Zugangsdaten",
+  "AppNewScreen.copyNow":
+    "Kopiere das Client secret jetzt. Du kannst es später nicht mehr ansehen.",
+  "AppNewScreen.address": "Serveradresse",
+  "AppNewScreen.clientId": "Client ID",
+  "AppNewScreen.copyId": "Client ID kopieren",
+  "AppNewScreen.clientSecret": "Client secret",
+  "AppNewScreen.copySecret": "Client secret kopieren",
+  "AppNewScreen.copied": "Kopiert",
+  "AppNewScreen.copyFailed": "Kopieren fehlgeschlagen. Markiere den Text und kopiere ihn selbst.",
+  "AppNewScreen.next":
+    "Füge alle drei Werte in der App ein und verbinde sie. Sie leitet dich zu einer Seite weiter, auf der du sie freigibst.",
+  "AppNewScreen.lostSecret":
+    "Das Secret später verloren? Lösche diese Zugangsdaten und erstelle neue.",
+  "AppNewScreen.done": "Fertig",
+  "AppNewView.leaveMessage":
+    "Du kannst das Client secret nicht noch einmal ansehen. Ohne das Secret musst du diese Zugangsdaten löschen und neue erstellen.",
+  "AppNewView.discardMessage": "Du hast diese Zugangsdaten noch nicht erstellt.",
   "AccountDelete.members":
     "Andere nutzen sie noch. Übertrage sie oder entferne die anderen Mitglieder.",
   "AccountDelete.subscription": "Sie hat noch einen bezahlten Tarif. Kündige zuerst den Tarif.",
@@ -1920,16 +2446,98 @@ export default {
   "AccountDelete.deleting": "Wird gelöscht …",
   "AccountDelete.blocked":
     "Dir gehören Gruppen, die andere noch nutzen oder für die noch bezahlt wird. Kläre zuerst jede davon und komm dann zurück.",
+  "ApprovalPage.pageTitle": "{app} verbinden · {product}",
+  "ApprovalPage.title": "{app} mit {product} verbinden?",
+  "ApprovalPage.selfNamed":
+    "Die App nennt sich „<name>{selfName}</name>“. Diesen Namen haben wir nicht geprüft.",
+  "ApprovalPage.ownCredentials": "Du hast diese Zugangsdaten am {date} erstellt.",
+  "ApprovalPage.signedInAs": "Angemeldet als",
+  "ApprovalPage.sendsBackTo": "Ziel der Weiterleitung",
+  "ApprovalPage.thisComputer": "Dieser Computer ({redirectHost})",
+  "ApprovalPage.accessEnds": "Zugriff endet",
+  "ApprovalPage.accessEndsValue": "{date} oder wenn du ihn in deinem Profil widerrufst",
+  "ApprovalPage.replaces":
+    "Du hast {app} am {date} freigegeben. Sobald sich die App wieder verbindet, ersetzt diese Freigabe die alte.",
+  "ApprovalPage.canTitle": "Die App kann in allen deinen Gruppen lesen:",
+  "ApprovalPage.canRuns": "Läufe, ihre Zusammenfassungen und was sie gekostet haben",
+  "ApprovalPage.canQueue": "Die Warteschlange und was dich braucht",
+  "ApprovalPage.canIssues": "Issue-Titel, auch aus privaten Repositorys",
+  "ApprovalPage.canSpend": "Ausgaben nach Tag und Projekt",
+  "ApprovalPage.laterGroups": "Gruppen, denen du später beitrittst, gehören auch dazu.",
+  "ApprovalPage.unassigned":
+    "Weil du Administratorrechte hast, liest sie auch Projekte, die zu keiner Gruppe gehören.",
+  "ApprovalPage.cannot":
+    "Sie kann nichts ändern: keinen Lauf starten, keine Frage beantworten und kein Issue bearbeiten. Dein Passwort bekommt sie nie.",
+  "ApprovalPage.data":
+    "Was {app} liest, wird an das Unternehmen gesendet, das hinter der App steht, und nach dessen Bedingungen verarbeitet. Widerrufst du den Zugriff, liest die App nichts Neues mehr. Bereits Gesendetes wird dadurch nicht gelöscht.",
+  "ApprovalPage.loopbackTitle": "Hier verbindet sich ein Programm auf deinem Computer",
+  "ApprovalPage.loopback":
+    "Gib den Zugriff nur frei, wenn {app} gerade auf diesem Computer läuft. Ein anderes Programm könnte denselben Namen verwenden.",
+  "ApprovalPage.startedByYou":
+    "Gib den Zugriff nur frei, wenn du das gerade selbst in {app} gestartet hast. Hat dir jemand diesen Link geschickt, brich ab.",
+  "ApprovalPage.password": "Dein Passwort",
+  "ApprovalPage.passwordHint":
+    "Die App sieht es nie. Wir fragen danach, damit niemand anderes eine App für dich freigeben kann.",
+  "ApprovalPage.code": "Code aus deiner Authenticator-App",
+  "ApprovalPage.approve": "Zugriff freigeben",
+  "ApprovalPage.cancel": "Abbrechen",
+  "ApprovalPage.passwordMissing": "Gib dein Passwort ein, um den Zugriff freizugeben.",
+  "ApprovalPage.codeMissing":
+    "Gib dein Passwort noch einmal ein und dazu den Code aus deiner Authenticator-App.",
+  "ApprovalPage.codeInvalid":
+    "Der Code hat nicht funktioniert. Gib dein Passwort noch einmal ein und dazu einen neuen Code.",
+  "ApprovalPage.locked": "Zu viele falsche Versuche. Warte eine Weile und versuche es noch einmal.",
+  "ApprovalPage.failed":
+    "Bei uns ist etwas schiefgegangen. Es wurde nichts freigegeben. Versuche es noch einmal.",
+  "ApprovalPage.expiredTitle": "Diese Anfrage ist abgelaufen",
+  "ApprovalPage.expiredText":
+    "Hier wurde nichts freigegeben. Geh zurück zur App und verbinde sie noch einmal.",
+  "ApprovalPage.unknownTitle": "Wir kennen diese App nicht",
+  "ApprovalPage.unknownText":
+    "Prüfe die Client ID, die du in der App eingegeben hast. Hast du ihre Zugangsdaten gelöscht, erstelle neue.",
+  "ApprovalPage.unreachableTitle": "Wir konnten diese App nicht prüfen",
+  "ApprovalPage.unreachableText":
+    "{app} hat die nötigen Angaben nicht gesendet. Warte ein paar Minuten und verbinde dich dann in der App noch einmal.",
+  "ApprovalPage.redirectTitle": "Die Weiterleitungsadresse stimmt nicht überein",
+  "ApprovalPage.redirectText":
+    "Wir haben hier angehalten, um deine Daten zu schützen. Verbinde dich in der App noch einmal. Passiert das öfter, sag den Entwicklern der App Bescheid.",
+  "ApprovalPage.redirectOwnText":
+    "Wir haben hier angehalten, um deine Daten zu schützen. Lösche diese Zugangsdaten und erstelle neue mit genau der Adresse, die die App anzeigt.",
+  "ApprovalPage.notYoursTitle": "Diese Zugangsdaten gehören zu einem anderen Konto",
+  "ApprovalPage.notYoursText":
+    "Nur das Konto, das sie erstellt hat, kann sie freigeben. Ist es deins, melde dich damit an und verbinde dich noch einmal. Wenn nicht, erstelle eigene Zugangsdaten.",
+  "ApprovalPage.operatorTitle": "Nur ein Operator kann eine App verbinden",
+  "ApprovalPage.operatorText":
+    "Dein Konto ist kein Operator. Bitte die Person, die dieses Issuemill betreibt, deine Rolle zu ändern, und verbinde dich dann noch einmal.",
+  "ApprovalPage.noPasswordTitle": "Lege zuerst ein Passwort fest",
+  "ApprovalPage.noPasswordText":
+    "Um eine App freizugeben, brauchst du dein Passwort, und dieses Konto hat keins. Lege eins in deinem Profil fest und verbinde dich dann in der App noch einmal.",
+  "ApprovalPage.limitTitle": "Du hast das Limit für Tokens und Apps erreicht",
+  "ApprovalPage.limitText":
+    "Du kannst {max} gleichzeitig haben. Widerrufe etwas, das du nicht mehr nutzt, und verbinde dich dann in der App noch einmal.",
+  "ApprovalPage.brokenTitle": "Dieser Link ist unvollständig",
+  "ApprovalPage.brokenText":
+    "Geh zurück zur App und verbinde sie noch einmal. Verwende keinen kopierten Link.",
+  "ApprovalPage.openTokens": "API-Tokens und Apps öffnen",
+  "ApprovalPage.openCredentials": "App-Zugangsdaten öffnen",
+  "ApprovalPage.openProduct": "{product} öffnen",
   "AuthScreen.demoNote":
-    "Das ist eine öffentliche Demo, die jede Nacht zurückgesetzt wird. Neue Konten bekommen Beispieldaten zum Ausprobieren.",
-  "AuthScreen.demoGuestNote":
-    "Das ist eine öffentliche Demo, die jede Nacht zurückgesetzt wird. Jedes neue Konto, ob Gast oder nicht, bekommt Beispieldaten zum Ausprobieren.",
+    "Diese öffentliche Demo wird täglich gelöscht. Andere sehen deine E-Mail-Adresse.",
+  "AuthScreen.demoMore": "Mehr über die Demo",
+  "AuthScreen.demoDetails":
+    "Neue Konten bekommen Beispieldaten zum Ausprobieren. Auch der Adminbereich der Demo ist öffentlich: Bis zur nächsten Löschung sehen andere Besucher deine E-Mail-Adresse und deine IP-Adresse.",
+  "AuthScreen.demoGuestDetails":
+    "Jedes neue Konto, ob Gast oder nicht, bekommt Beispieldaten zum Ausprobieren. Auch der Adminbereich der Demo ist öffentlich: Bis zur nächsten Löschung sehen andere Besucher deine E-Mail-Adresse und deine IP-Adresse.",
   "AuthScreen.tryFirst":
     "Probier die App erst aus oder registriere dich mit deiner E-Mail-Adresse.",
   "AuthScreen.invitedTitle": "Du bist in eine Gruppe eingeladen",
   "AuthScreen.invitedSignIn": "Melde dich an, um die Einladung zu sehen und beizutreten.",
   "AuthScreen.invitedSignUp":
     "Erstelle ein Konto, um die Einladung zu sehen und beizutreten. Du hast schon eins? Dann melde dich an.",
+  "AuthScreen.inviteOnlyTitle": "Du brauchst eine Einladung",
+  "AuthScreen.inviteOnly":
+    "Auf diesem Server kannst du dich nur mit einer Einladung registrieren. Bitte ein Mitglied, dir einen Einladungslink zu schicken.",
+  "AuthScreen.signIn": "Anmelden",
   "AuthScreen.loginOrUsername": "E-Mail-Adresse oder Benutzername",
   "AuthScreen.email": "E-Mail-Adresse",
   "AuthScreen.signInTitle": "Willkommen zurück",
@@ -1968,6 +2576,9 @@ export default {
   "AuthScreen.sending": "Wird gesendet …",
   "AuthScreen.orCreate": "oder ein Konto erstellen",
   "AuthScreen.createAccount": "Konto erstellen",
+  "AuthScreen.connectSignIn": "Melde dich an, um die App weiter zu verbinden.",
+  "AuthScreen.connectSignUp": "Erstelle ein Konto, um die App weiter zu verbinden.",
+  "AuthScreen.connectAgain": "Melde dich noch einmal an, um die App weiter zu verbinden.",
   "AuthScreen.continue": "Weiter",
   "AuthScreen.codeHint": "Sechs Ziffern aus deiner Authenticator-App.",
   "AuthScreen.forgotPassword": "Passwort vergessen?",
@@ -1975,7 +2586,13 @@ export default {
   "AuthScreen.waitingDevice": "Warte auf dein Gerät …",
   "AuthScreen.passkey": "Mit Passkey anmelden",
   "AuthScreen.continueWith": "Weiter mit {provider}",
+  "Honeypot.label": "Lass dieses Feld leer",
   "ConfirmSignUpScreen.failed": "Dein Konto konnte nicht erstellt werden",
+  "AppSignInScreen.title": "In der App abschließen",
+  "AppSignInScreen.openApp":
+    "Du hast diese Anmeldung in der App begonnen. Kehre zur App zurück, um sie abzuschließen.",
+  "AppSignInScreen.signInHere": "Stattdessen hier anmelden",
+  "AppSignInScreen.pending": "Du wirst angemeldet …",
   "ConfirmSignUpScreen.title": "Ein neues Konto erstellen?",
   "ConfirmSignUpScreen.goneTitle": "Nichts zu bestätigen",
   "ConfirmSignUpScreen.gone":
@@ -1994,7 +2611,7 @@ export default {
   "EmailScreen.verifyFailed": "Der Code konnte nicht geprüft werden",
   "EmailScreen.sendFailed": "Es konnte kein neuer Code gesendet werden",
   "EmailScreen.changeFailed": "Deine E-Mail-Adresse konnte nicht geändert werden",
-  "EmailScreen.loadFailed": "Deine E-Mail-Adresse konnte nicht geladen werden.",
+  "EmailScreen.loadFailed": "Deine E-Mail-Adresse konnte nicht geladen werden",
   "EmailScreen.enterCode": "Code eingeben",
   "EmailScreen.banner": "Bestätige <email>{email}</email> mit dem Code, den wir dorthin schicken.",
   "EmailScreen.tryAgain": "Erneut versuchen",
@@ -2015,7 +2632,7 @@ export default {
     "other":
       "Gib den Code aus der E-Mail an <email>{email}</email> ein. Er funktioniert einmal und {count} Minuten lang. Bis dahin meldest du dich weiter mit <current>{current}</current> an.",
   },
-  "EmailScreen.confirm": "E-Mail-Adresse bestätigen",
+  "EmailScreen.verify": "E-Mail-Adresse bestätigen",
   "EmailScreen.noMail": "Nichts angekommen? <button>Neuen Code senden</button>",
   "EmailScreen.changeProvider":
     "Wir schicken einen Code an deine neue E-Mail-Adresse. Sobald du ihn eingibst, wird die Adresse geändert. Du meldest dich weiter mit {providers} an.",
@@ -2031,6 +2648,8 @@ export default {
   "Benchmark.title": "Benchmark",
   "Benchmark.subtitle": "Wie sich eine große Gruppe auf diesem Gerät verhält.",
   "Benchmark.opening": "Benchmark wird geöffnet…",
+  "Benchmark.loadFailed":
+    "Der Benchmark konnte nicht geöffnet werden. Lade die Seite neu, um es noch einmal zu versuchen.",
   "Benchmark.groupLabel": "Zu messende Gruppe",
   "Benchmark.groupPlaceholder": "Gruppe auswählen",
   "Benchmark.groupHint": "Der Lauf lädt jede Notiz der Gruppe auf dieses Gerät.",
@@ -2046,7 +2665,8 @@ export default {
   "Benchmark.stepSave": "Auf diesem Gerät speichern",
   "Benchmark.stepStartOffline": "Offline aus der gespeicherten Kopie starten",
   "Benchmark.stepFirstNotes": "Erste Notizen anzeigen",
-  "Benchmark.stepScroll": "Liste scrollen",
+  "Benchmark.stepSteadyScroll": "Mit 3.000 px/s scrollen",
+  "Benchmark.stepScroll": "In 2 s durch die gesamte Liste scrollen",
   "Benchmark.stepSearch": "Auf diesem Gerät suchen",
   "Benchmark.stepFilter": "Liste filtern",
   "Benchmark.stepMemory": "Speicher der Seite",
@@ -2055,6 +2675,7 @@ export default {
   "Benchmark.budgetDownload": "Budget: unter 10 s über 4G",
   "Benchmark.budgetSecond": "Budget: unter 1 s",
   "Benchmark.budgetScroll": "Budget: unter 5 % verlorene Frames",
+  "Benchmark.stressTest": "Stresstest · Kein Budget",
   "Benchmark.budgetFast": "Budget: unter 100 ms",
   "Benchmark.noBudget": "Kein Budget",
   "Benchmark.within": "Im Budget",
@@ -2117,9 +2738,10 @@ export default {
   "GroupSpreadsheets.readme":
     "Die Daten der Gruppe als Tabellen: eine CSV-Datei pro Art von Einträgen, in UTF-8 mit einer Kopfzeile. Datum und Uhrzeit stehen im Format ISO 8601, in UTC. Um die Gruppe in eine andere App mitzunehmen, lade stattdessen die JSON-Datei herunter: Nur sie lässt sich importieren.",
   "GroupSpreadsheets.notSpreadsheets": "Nicht als Tabelle verfügbar (in der JSON-Datei enthalten):",
+  "FirstGroup.name": "Persönlich",
   "Search.stateChanged": "{label}: {state}",
   "Search.commandsHint": "> für Befehle",
-  "Search.withText": "{label}: „{text}“",
+  "Search.hasChildren": "Enthält weitere Optionen",
   "Search.back": "Zurück",
   "Search.recent": "Zuletzt",
   "Search.bestMatch": "Bester Treffer",
@@ -2215,8 +2837,9 @@ export default {
   "Chat.thisRun": "diesem Lauf",
   "Chat.question": "Deine Frage",
   "Chat.followUp": "Nachfrage",
-  "Chat.hint": "Die Antwort ist nur lesend. Sie ändert nichts.",
-  "Chat.keys": "<send>Ctrl Enter</send> fragt",
+  "Chat.hint":
+    "Die Antwort ist nur lesend. Sie ändert nichts. Du kannst hier auch ein Bild einfügen.",
+  "Chat.keys": "<send>Strg Enter</send> fragt",
   "Chat.ask": "Fragen",
   "Chat.asking": "Wird gesendet…",
   "Chat.empty": "Schreib zuerst eine Frage.",
@@ -2261,37 +2884,76 @@ export default {
   },
   "Chat.openRun": "Lauf öffnen",
   "Chat.history": "Verlauf",
+  "Chat.historyLimit": {
+    "one": "Nur der neueste Chat wird angezeigt.",
+    "other": "Nur die {count} neuesten Chats werden angezeigt.",
+  },
   "Chat.close": "Schließen",
   "Chat.context": "Was die Antwort lesen darf",
   "Chat.contextNone": "Nichts",
   "Chat.contextRecent": "Letzte Läufe",
   "Chat.contextRun": "Dieser Lauf",
   "Chat.contextNote": "Eine andere Auswahl startet einen neuen Chat.",
+  "Chat.attachImage": "Bild anhängen",
+  "Chat.dictate": "Frage diktieren",
+  "Chat.micPermission": "Warte auf Mikrofonzugriff…",
+  "Chat.recording": "Aufnahme läuft",
+  "Chat.transcribing": "Transkription läuft…",
+  "Chat.cancelRecording": "Abbrechen",
+  "Chat.stopRecording": "Stopp",
+  "Chat.restoreTranscript": "Originaltext wiederherstellen",
+  "Chat.micDenied": "Erlaube den Mikrofonzugriff zum Diktieren.",
+  "Chat.micUnavailable": "Kein Mikrofon verfügbar. Prüfe dein Gerät und versuche es erneut.",
+  "Chat.dictationOff":
+    "Die Diktierfunktion ist deaktiviert. Tippe stattdessen deine Nachricht ein.",
+  "Chat.dictationBudget":
+    "Du hast das Diktierlimit für diese Stunde erreicht. Versuche es später erneut.",
+  "Chat.dictationFailed": "Die Aufnahme konnte nicht transkribiert werden. Versuche es erneut.",
+  "Chat.dictationLong":
+    "Der Text passt nicht mehr hinein. Kürze den Entwurf und versuche es erneut.",
+  "Chat.replaceImage": "Bild ersetzen",
+  "Chat.removeImage": "Bild entfernen",
+  "Chat.imageUploading": "Bild wird hochgeladen…",
+  "Chat.imageAttached": "Bild angehängt",
+  "Chat.imageRemoved": "Bild entfernt",
+  "Chat.cancelUpload": "Upload abbrechen",
+  "Chat.askWaits":
+    "Deine Frage wird gesendet, sobald das Bild hochgeladen ist. Zum Stoppen nutze „Upload abbrechen“.",
+  "Chat.uploadCancelled": "Upload abgebrochen. Nichts wurde gesendet.",
+  "Chat.imageUploadFailed":
+    "Das Bild konnte nicht hochgeladen werden. Prüf deine Verbindung und häng es noch einmal an.",
+  "Chat.imageNotSent":
+    "Das Bild wurde nicht hochgeladen, deshalb wurde nichts gesendet. Häng es noch einmal an oder frag ohne Bild.",
+  "Chat.imageGone":
+    "Dieses Bild kann nicht mehr verwendet werden, deshalb wurde gerade nichts gesendet. Wenn du das schon gefragt hast, such in deinen Chats danach. Wenn nicht, häng das Bild noch einmal an oder frag ohne Bild.",
+  "Chat.viewImage": "Bild ansehen",
+  "Chat.turnImage": "Bild zur Frage",
+  "Chat.imageBroken": "Das Bild konnte nicht geladen werden.",
   "TextComposer.count": "{count} / {max}",
   "TextComposer.limit": "Limit erreicht.",
   "RunMessage.action": "Anweisungen geben",
   "RunMessage.label": "Deine Anweisungen",
   "RunMessage.hint": "Der Agent liest sie nach seinem nächsten Tool-Aufruf.",
-  "RunMessage.keys": "<send>Ctrl Enter</send> sendet",
+  "RunMessage.keys": "<send>Strg Enter</send> sendet",
   "RunMessage.send": "Senden",
   "RunMessage.sending": "Wird gesendet…",
-  "RunMessage.empty": "Schreib zuerst eine Nachricht.",
+  "RunMessage.empty": "Schreib zuerst deine Anweisungen.",
   "RunMessage.sent": "Anweisungen gesendet.",
-  "RunMessage.delivered": "Für den Agenten vorgemerkt.",
+  "RunMessage.delivered": "Der Agent hat sie gelesen.",
   "RunMessage.you": "Du",
-  "RunMessage.waiting": "Noch nicht vorgemerkt",
-  "RunMessage.deliveredAt": "Für den Agenten vorgemerkt um {time}",
-  "RunMessage.notDelivered": "Nicht vorgemerkt: Der Lauf war vorher zu Ende",
+  "RunMessage.waiting": "Warten darauf, dass der Agent sie liest",
+  "RunMessage.deliveredAt": "Vom Agenten um {time} gelesen",
+  "RunMessage.notDelivered": "Nicht gelesen: Der Lauf war vorher zu Ende",
   "RunMessage.ended":
-    "Der Lauf ist beendet und bekommt diese Nachricht nicht mehr. Kopier sie, wenn du sie brauchst.",
-  "RunMessage.invalid": "Eine Nachricht hat 1 bis 2.000 Zeichen.",
+    "Der Lauf ist beendet, diese Anweisungen erreichen ihn nicht mehr. Kopier sie, wenn du sie brauchst.",
+  "RunMessage.invalid": "Anweisungen müssen 1 bis 2.000 Zeichen lang sein.",
   "RunMessage.sendFailed":
-    "Die Nachricht konnte nicht gesendet werden. Prüf deine Verbindung und versuch es noch einmal.",
+    "Die Anweisungen konnten nicht gesendet werden. Prüf deine Verbindung und versuch es noch einmal.",
   "RunMessage.offline": "Du bist offline. Sende sie, sobald du wieder online bist.",
   "RunMessage.endedDraft": "Der Lauf endete, bevor du das gesendet hast.",
-  "RunMessage.copy": "Nachricht kopieren",
+  "RunMessage.copy": "Anweisungen kopieren",
   "RunMessage.copied": "Kopiert",
-  "RunMessage.timelineLabel": "Fortschrittsnotizen und deine Nachrichten, älteste zuerst",
+  "RunMessage.timelineLabel": "Fortschrittsnotizen und deine Anweisungen, älteste zuerst",
   "RunPage.loading": "Lauf wird geladen",
   "RunPage.error":
     "Dieser Lauf konnte nicht geladen werden. Prüf deine Verbindung und versuch es noch einmal.",
@@ -2420,17 +3082,17 @@ export default {
   "RunName.onIssue": "Lauf zu {issue}",
   "RunName.at": "{name}, {when}",
   "OfflineCopy.runs":
-    "Nicht live: Du siehst den Stand der Läufe von {time}. Sobald der Server antwortet, geht es live weiter.",
+    "Nicht live: Du siehst die Läufe (Stand: {time}). Sobald der Server antwortet, geht es live weiter.",
   "OfflineCopy.projects":
-    "Nicht live: Du siehst den Stand der Projekte von {time}. Sobald der Server antwortet, geht es live weiter.",
+    "Nicht live: Du siehst die Projekte (Stand: {time}). Sobald der Server antwortet, geht es live weiter.",
   "OfflineCopy.spend":
-    "Nicht live: Du siehst den Stand der Ausgaben von {time}. Sobald der Server antwortet, geht es live weiter.",
+    "Nicht live: Du siehst die Ausgaben (Stand: {time}). Sobald der Server antwortet, geht es live weiter.",
   "OfflineCopy.groups":
-    "Nicht live: Du siehst den Stand der Gruppen von {time}. Sobald der Server antwortet, geht es live weiter.",
+    "Nicht live: Du siehst die Gruppen (Stand: {time}). Sobald der Server antwortet, geht es live weiter.",
   "OfflineCopy.run":
-    "Nicht live: Du siehst den Stand dieses Laufs von {time}. Sobald der Server antwortet, geht es live weiter.",
+    "Nicht live: Du siehst diesen Lauf (Stand: {time}). Sobald der Server antwortet, geht es live weiter.",
   "OfflineCopy.page":
-    "Nicht live: Du siehst den Stand dieser Seite von {time}. Sobald der Server antwortet, geht es live weiter.",
+    "Nicht live: Du siehst diese Seite (Stand: {time}). Sobald der Server antwortet, geht es live weiter.",
   "AnswerPanel.withKey": "{label} ({key})",
   "AnswerPanel.withKeys": "{label} ({first} oder {second})",
   "AnswerPanel.runOn": "Lauf zu {issue}",
@@ -2515,11 +3177,16 @@ export default {
   "Now.groupHeldBody":
     "Ihre laufenden Läufe werden fertig; ihre Projekte starten bis Mitternacht nach der Uhr der Engine nichts Neues.",
   "Now.openLimits": "Limits öffnen",
+  "Now.standstill": "{group} hat seit {length} nichts gestartet",
+  "Now.redMain": "Die Prüfungen für den Standardbranch in {repo} sind fehlgeschlagen.",
+  "Now.openFix": "Korrektur öffnen, {issue}",
+  "Now.viewCommits": "Commits des Standardbranches ansehen",
+  "Now.openRuns": "Läufe öffnen",
   "Now.paused": "Der Lead ist pausiert",
   "Now.pausedBody": "Solange er pausiert ist, startet kein neuer Lauf.",
   "Now.resumesAt": "Geht um <value>{time}</value> weiter.",
   "Now.stale":
-    "Zuletzt um {time} bei GitHub nachgesehen. Der Lead ist vielleicht gestoppt, also ist diese Liste eventuell nicht aktuell.",
+    "Letzte GitHub-Prüfung: {time}. Der Lead ist vielleicht gestoppt, also ist diese Liste eventuell nicht aktuell.",
   "Now.unread": "GitHub konnte für {repo} nicht gelesen werden. Einträge daraus fehlen eventuell.",
   "Now.runningTitle": {
     "one": "Läuft gerade · {count}",
@@ -2532,20 +3199,20 @@ export default {
     "other": "Braucht dich · {count}",
   },
   "Now.answerNext": "Nächste beantworten",
-  "Now.pushed": "Benachrichtigt um {time}",
+  "Now.pushed": "Benachrichtigt: {time}",
   "Now.showMore": {
     "one": "{count} weiteren anzeigen",
     "other": "{count} weitere anzeigen",
   },
   "Now.nothingRunning": "Nichts läuft. Der Lead prüft die Warteschlange alle 30 Minuten.",
-  "Now.allLimitsZero":
-    "Nichts läuft. Das Lead-Limit jedes Projekts ist 0, daher startet der Lead keine Läufe.",
+  "Now.noLiveProjects":
+    "Nichts läuft. Aktiviere unter „Projekte“ die Option „Automation“, um neue Läufe und automatische Merges zu erlauben.",
   "Now.openProjects": "Projekte öffnen",
   "Now.noProjectsTitle": "Noch keine Projekte",
   "Now.noProjectsBody": "Füge ein Projekt hinzu, damit der Lead an seinen Issues arbeiten kann.",
   "Now.addProject": "Projekt hinzufügen",
   "Now.offline":
-    "Nicht live: Du siehst, was um {time} lief. Sobald der Server antwortet, geht es live weiter.",
+    "Nicht live: Du siehst, was zuletzt lief (Stand: {time}). Sobald der Server antwortet, geht es live weiter.",
   "Now.offlineEmpty": "Du bist offline. „Jetzt“ erscheint hier, sobald du wieder online bist.",
   "Now.reconnecting": "Live-Updates pausiert. Verbindung wird wiederhergestellt …",
   "Now.liveAgain": "Wieder live.",
@@ -2582,7 +3249,8 @@ export default {
   },
   "EngineOverview.noneRunning": "Keiner läuft gerade",
   "EngineOverview.failed7": "Fehlgeschlagene Läufe, 7 Tage",
-  "EngineOverview.failedHint": "2 in Folge pausieren den Lead",
+  "EngineOverview.failedHint":
+    "2 fehlgeschlagene Lead-Läufe in Folge auf demselben Konto pausieren dieses Konto",
   "EngineOverview.runsTitle": "Lead-Läufe",
   "EngineOverview.runsCaption": "Die letzten 20, neueste zuerst",
   "EngineOverview.runColumn": "Lauf",
@@ -2725,6 +3393,7 @@ export default {
   "SessionKind.interactive": "Interaktiv",
   "SessionKind.headless": "Headless",
   "SessionKind.subagent": "Subagenten",
+  "SessionKind.docs": "Nächtliche Doku-Prüfung",
   "Spend.title": "Ausgaben",
   "Spend.subtitle": "Was Sitzungen kosten, nach Tag und Projekt",
   "Spend.keyFigures": "Heute und die letzten Wochen",
@@ -2779,10 +3448,10 @@ export default {
   "Project.notFoundTitle": "Projekt nicht gefunden",
   "Project.notFoundBody":
     "Es gibt kein Projekt namens „{name}“. Prüfe den Namen oder füge es als Projekt hinzu.",
-  "Project.loadOff": "Lead-Limit aus",
-  "Project.loadRunningOff": {
-    "one": "{count} läuft · Lead-Limit aus",
-    "other": "{count} laufen · Lead-Limit aus",
+  "Project.loadUnlimited": "Lead-Limit unbegrenzt",
+  "Project.loadRunningUnlimited": {
+    "one": "{count} läuft · Lead-Limit unbegrenzt",
+    "other": "{count} laufen · Lead-Limit unbegrenzt",
   },
   "Project.loadOf": {
     "one": "{count} von {limit} läuft",
@@ -2794,9 +3463,9 @@ export default {
   },
   "Project.spend7": "{amount} in 7 Tagen",
   "Project.leadLimit": "Lead-Limit",
-  "Project.off": "Aus",
+  "Project.unlimited": "Unbegrenzt",
   "Project.leadLimitHelp":
-    "So viele Läufe startet der Lead in {name} höchstens gleichzeitig. 0: keine.",
+    "Maximale Anzahl gleichzeitiger regulärer Läufe in {name}. Läufe, die Issues freigeben, und manche Folgeaufgaben bei Merges dürfen das Limit überschreiten. 0 bedeutet unbegrenzt. Gemeinsame Limits gelten weiterhin.",
   "Project.leadLimitOffline": "Verbinde dich, um das Lead-Limit zu ändern.",
   "Project.leadLimitFailed":
     "Das Lead-Limit konnte nicht geändert werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
@@ -2806,8 +3475,7 @@ export default {
   "Project.leadLimitIs": "Das Lead-Limit ist {limit}.",
   "Project.leadLimitAlready":
     "Es wurde schon an anderer Stelle gesetzt, es gibt also nichts rückgängig zu machen.",
-  "Project.loweredToZero":
-    "Aktuelle Läufe laufen noch zu Ende. Solange das Limit {limit} ist, startet kein neuer.",
+  "Project.sharedLimits": "Gemeinsame Limits gelten weiterhin.",
   "Project.lowered": {
     "one":
       "Aktuelle Läufe laufen noch zu Ende. Ein neuer startet erst, wenn weniger als {count} läuft.",
@@ -2855,6 +3523,7 @@ export default {
   "Project.noGroupNone":
     "Keine deiner Gruppen hat ein Konto mit Anmeldung. Weise zuerst unter Limits eines zu.",
   "Project.groupSet": "Projekt nach {group} verschoben.",
+  "Project.queuePartial": "{shown} von {total} offenen Issues werden angezeigt.",
   "Project.queueTitle": {
     "one": "Warteschlange · {count}",
     "other": "Warteschlange · {count}",
@@ -2880,9 +3549,9 @@ export default {
   "Project.stopTitle": "Alle Läufe in {name} stoppen?",
   "Project.stopBody": {
     "one":
-      "Der aktuelle Lauf pusht seine Arbeit und stoppt innerhalb von 10 Minuten. Sein Issue kommt zurück in die Warteschlange, der Lead kann es also wieder starten, solange das Lead-Limit über 0 liegt.",
+      "Der aktuelle Lauf pusht seine Arbeit und stoppt innerhalb von 10 Minuten. Sein Issue kommt zurück in die Warteschlange, der Lead kann es also wieder starten, solange Live für das Projekt aktiv ist.",
     "other":
-      "Die {count} aktuellen Läufe pushen ihre Arbeit und stoppen innerhalb von 10 Minuten. Ihre Issues kommen zurück in die Warteschlange, der Lead kann sie also wieder starten, solange das Lead-Limit über 0 liegt.",
+      "Die {count} aktuellen Läufe pushen ihre Arbeit und stoppen innerhalb von 10 Minuten. Ihre Issues kommen zurück in die Warteschlange, der Lead kann sie also wieder starten, solange Live für das Projekt aktiv ist.",
   },
   "Project.stopConfirm": "Alle Läufe stoppen",
   "Project.stopping": "Wird gestoppt …",
@@ -2907,21 +3576,13 @@ export default {
   "Project.stopAgain":
     "Um es noch einmal zu versuchen, öffne „Weitere Aktionen“ und wähle „Alle Läufe stoppen“.",
   "Priorities.title": "Prioritäten",
-  "Priorities.subtitle": "Wer den nächsten freien Lauf bekommt, vom ersten bis zum letzten.",
   "Priorities.help":
-    "Der Schalter schaltet „Heute im Fokus“ ein; das endet um Mitternacht nach der Uhr der Engine. Im Modus „Anteile“ bekommt ein höheres Gewicht mehr freie Läufe; ein Projekt mit Gewicht 0 läuft nur, wenn kein anderes Projekt Arbeit hat – es sei denn, „Heute im Fokus“ ist dafür an.",
-  "Priorities.was": "war {position}",
+    "Je höher das Gewicht, desto mehr Laufzeit erhält ein Projekt. Mit Gewicht 0 läuft es nur, wenn kein Projekt mit höherem Gewicht starten kann.",
+  "Priorities.spare": "Nur freie Kapazität",
   "Priorities.weightWas": "Gewicht war {weight}",
   "Priorities.weight": "Gewicht",
   "Priorities.weightLabel": "Gewicht: {name}",
-  "Priorities.sharing": "Verteilung",
-  "Priorities.mode": "Verteilungsmodus",
-  "Priorities.modeShare": "Anteile",
-  "Priorities.modeStrict": "Strikt",
-  "Priorities.shareHint":
-    "Freie Läufe werden nach Gewicht über die letzten 24 Stunden verteilt. Bei Gleichstand entscheidet die Reihenfolge.",
-  "Priorities.strictHint":
-    "Freie Läufe gehen nach der Reihenfolge. Ein Projekt mit Gewicht 0 wartet trotzdem auf die anderen, es sei denn, „Heute im Fokus“ ist dafür an.",
+  "Priorities.sharing": "Einstellungen für alle Gruppen",
   "Priorities.wait": "Längste Wartezeit",
   "Priorities.waitHint": {
     "one":
@@ -2931,9 +3592,6 @@ export default {
   },
   "Priorities.waitOff": "Aus",
   "Priorities.waitOffHint": "Aus. Kein Projekt kommt wegen Wartens zuerst.",
-  "Priorities.focus": "Heute im Fokus: {name}",
-  "Priorities.moveUp": "{name} nach oben schieben",
-  "Priorities.moveDown": "{name} nach unten schieben",
   "Priorities.unsaved": {
     "one": "{count} ungespeicherte Änderung",
     "other": "{count} ungespeicherte Änderungen",
@@ -2946,11 +3604,10 @@ export default {
   "Priorities.saveFailed":
     "Die Prioritäten konnten nicht gespeichert werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
   "Priorities.saved": "Prioritäten gespeichert.",
-  "Priorities.savedBody": "{name} bekommt den nächsten freien Lauf.",
   "Priorities.already": "Die Prioritäten sind schon so eingestellt.",
   "Priorities.alreadyBody": "Es hat sich nichts geändert.",
   "Priorities.emptyTitle": "Noch keine Projekte.",
-  "Priorities.emptyBody": "Füge ein Projekt hinzu und lege dann hier seinen Platz fest.",
+  "Priorities.emptyBody": "Füge ein Projekt hinzu und lege hier sein Gewicht fest.",
   "Priorities.readError":
     "Die Prioritäten konnten nicht geladen werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
   "Priorities.readRefused":
@@ -2969,6 +3626,7 @@ export default {
   },
   "Priorities.openRun": "Lauf öffnen",
   "Priorities.limitsLabel": "Prioritäten",
-  "Priorities.limitsValue": "Welches Projekt den nächsten freien Lauf bekommt",
+  "Priorities.limitsValue": "Wie sich die Projekte die Laufzeit teilen",
   "Priorities.limitsLink": "Prioritäten bearbeiten",
+  "Priorities.limitsViewLink": "Prioritäten ansehen",
 } satisfies Catalog

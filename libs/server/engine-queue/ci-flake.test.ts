@@ -1,5 +1,5 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { setInstall } from "@server/engine-settings/install.ts"
+import { setInstall } from "@server/engine-settings/+lib.ts"
 import { fullCiPace } from "./full-ci-pace.ts"
 import { expect } from "@std/expect"
 import {
@@ -11,6 +11,7 @@ import {
   type Pipeline,
   pipelineRef,
   quote,
+  recoveredTests,
   RedKind,
 } from "./ci-flake.ts"
 import { fakeCi, pipelineOf, pipelineUrl } from "./testing/fake-ci.ts"
@@ -83,6 +84,74 @@ const TOKEN = `t0ken`
 
 const encode = (line: string) => ({
   data: btoa(String.fromCharCode(...new TextEncoder().encode(line))),
+})
+
+// The recovered (flaky) tests.
+
+/** A test's header line under a Playwright 1.57 summary, without the trailing rule. */
+const header = (title: string, spec = `e2e/a.e2e.ts`) => `    [chromium] › ${spec}:3:1 › ${title}`
+const ONE = `e2e/a.e2e.ts › one`
+const TWO = `e2e/a.e2e.ts › two`
+
+for (
+  const [name, log, tests, complete] of [
+    [`no summary`, [`  5 passed (3.2s)`], [], true],
+    [`an empty log`, [], [], true],
+    [`two flaky tests`, [`  2 flaky`, header(`one`), header(`two`)], [ONE, TWO], true],
+    [
+      `a failed test above a flaky one`,
+      [`  1 failed`, header(`two`), `  1 flaky`, header(`one`)],
+      [ONE],
+      true,
+    ],
+    [
+      `two Playwright runs`,
+      [`  1 flaky`, header(`one`), `  1 passed`, `  1 flaky`, header(`two`)],
+      [ONE, TWO],
+      true,
+    ],
+    [
+      `the same test in two summaries`,
+      [`  1 flaky`, header(`one`), `  1 flaky`, header(`one`)],
+      [ONE],
+      true,
+    ],
+    [
+      `the same title in two spec files`,
+      [`  2 flaky`, header(`one`), header(`one`, `e2e/b.e2e.ts`)],
+      [ONE, `e2e/b.e2e.ts › one`],
+      true,
+    ],
+    [`fewer names than counted`, [`  2 flaky`, header(`one`), `  3 passed`], [ONE], false],
+    [`a summary at the end of a cut log`, [`  1 flaky`], [], false],
+    [
+      `a second summary before the first one's names`,
+      [`  2 flaky`, header(`one`), `  1 flaky`, header(`two`)],
+      [ONE, TWO],
+      false,
+    ],
+    [`a header with an empty spec`, [`  1 flaky`, header(`one`, ``)], [], false],
+    [`a header without a location`, [`  1 flaky`, `    [chromium] › a.ts › one`], [], false],
+    [`a header without a title`, [`  1 flaky`, `    [chromium] › e2e/a.e2e.ts:3:1 › `], [], false],
+    [`a title that is only the rule`, [`  1 flaky`, header(`──────`)], [], false],
+    [`a line that is no test`, [`  1 flaky`, `Error: boom`, header(`one`)], [], false],
+    [
+      `colour codes, a tag and the trailing rule`,
+      [`\x1b[33m  1 flaky\x1b[39m`, `\x1b[33m${header(`group › one @x`)} ─────────\x1b[39m`],
+      [`e2e/a.e2e.ts › group › one @x`],
+      true,
+    ],
+    [`a flaky count inside a test's title`, [`  ✓  1 ${header(`has 1 flaky`)}`], [], true],
+  ] as const
+) {
+  Deno.test(`recovered tests are read from ${name}`, () => {
+    expect(recoveredTests(log)).toEqual({ tests: [...tests], complete })
+  })
+}
+
+Deno.test(`recovered tests are read before the newest lines classifyLog keeps`, () => {
+  const later = Array.from({ length: 5000 }, () => `  ok`)
+  expect(recoveredTests([`  1 flaky`, header(`one`), ...later]).tests).toEqual([ONE])
 })
 
 // The classifier.
@@ -224,6 +293,95 @@ for (
     expect(classifyLog(lines).fault).toBeNull()
   })
 }
+
+// The test runner's own time limit, which cuts `deno test` off before it prints a summary.
+
+const RUNNER_TIMEOUT =
+  `Timed out after 1800s: deno test --no-prompt -E -N --parallel --no-check tests/integration`
+const PASSED = `./tests/integration/db.test.ts => reads a row ... ok (12ms)`
+
+Deno.test(`a test run cut off by the runner's time limit, with no failed test, is a timeout`, () => {
+  expect(classifyLog([PASSED, RUNNER_TIMEOUT])).toEqual({ fault: `timeout`, tests: [] })
+})
+
+Deno.test(`a cut-off unit group that lists its unfinished tests is a timeout`, () => {
+  const lines = [PASSED, RUNNER_TIMEOUT, `Unfinished tests:`, `  reads a row`, `  writes a row`]
+  expect(classifyLog(lines)).toEqual({ fault: `timeout`, tests: [] })
+})
+
+for (
+  const [name, line] of [
+    [`a test`, `bad one ... FAILED (445µs)`],
+    [
+      `a parallel test`,
+      `\x1b[0m\x1b[38;5;245m./a.test.ts => \x1b[0mbad one ... \x1b[0m\x1b[31mFAILED\x1b[0m ` +
+      `\x1b[0m\x1b[38;5;245m(560µs)\x1b[0m`,
+    ],
+    [`a step`, `  inner bad ... \x1b[0m\x1b[31mFAILED\x1b[0m (0ms)`],
+    [`a parallel step`, `./b.test.ts => outer ... inner bad ... FAILED (0ms)`],
+    [`a test failed by its step`, `outer ... FAILED (due to 1 failed step) (584µs)`],
+    [
+      `a file that threw`,
+      `\x1b[0mUncaught error from ./bad.test.ts \x1b[0m\x1b[31mFAILED\x1b[0m`,
+    ],
+  ]
+) {
+  Deno.test(`a cut-off test run after ${name} failed is no passing fault`, () => {
+    expect(classifyLog([line, PASSED, RUNNER_TIMEOUT]).fault).toBeNull()
+  })
+}
+
+Deno.test(`a test that failed over 2000 lines before the cut-off is no passing fault`, () => {
+  const lines = [`bad one ... FAILED (445µs)`, ...Array(2100).fill(PASSED), RUNNER_TIMEOUT]
+  expect(classifyLog(logLines(lines.map(encode))).fault).toBeNull()
+})
+
+Deno.test(`a real failure over 2000 lines before the cut-off is no passing fault`, () => {
+  const lines = [`Connection refused (os error 111)`, ...Array(2100).fill(PASSED), RUNNER_TIMEOUT]
+  expect(classifyLog(logLines(lines.map(encode))).fault).toBeNull()
+})
+
+Deno.test(`a cut-off test run with a failed test is no network fault either`, () => {
+  const lines = [`bad one ... FAILED (445µs)`, `ECONNRESET`, RUNNER_TIMEOUT]
+  expect(classifyLog(lines).fault).toBeNull()
+})
+
+for (
+  const [name, line] of [
+    [`a plain failure`, `error: AssertionError: Values are not equal.`],
+    [`a clock miss`, `error: AssertionError: Expected 1910.45 to be lower than 1000`],
+  ]
+) {
+  Deno.test(`a cut-off test group next to a finished one with ${name} is no passing fault`, () => {
+    const lines = [...denoLog([`lock`, [line]]), RUNNER_TIMEOUT]
+    expect(classifyLog(lines)).toEqual({ fault: null, tests: [`lock`] })
+  })
+}
+
+Deno.test(`the runner's time limit far above the end is no passing fault`, () => {
+  expect(classifyLog([RUNNER_TIMEOUT, ...Array(60).fill(PASSED)]).fault).toBeNull()
+})
+
+Deno.test(`a passing test named after failures leaves a cut-off run a timeout`, () => {
+  const lines = [`a FAILED job runs again ... ok (5ms)`, RUNNER_TIMEOUT]
+  expect(classifyLog(lines).fault).toBe(`timeout`)
+})
+
+Deno.test(`a log without the runner's time limit judges only its newest 2000 lines`, () => {
+  const lines = [`error: Test failed`, ...Array(2100).fill(PASSED), `ECONNRESET`]
+  expect(classifyLog(logLines(lines.map(encode))).fault).toBe(`network`)
+})
+
+Deno.test(`a red pipeline whose test run the runner cut off is restarted`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 7]]))
+  ci.logs.set(`3/41/7`, [PASSED, RUNNER_TIMEOUT])
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({
+    kind: RedKind.Restart,
+    pipelines: [REF],
+    faults: [`timeout`],
+  })
+})
 
 // axe-core's analyze past Playwright's test timeout.
 
@@ -509,6 +667,61 @@ Deno.test(`a red pipeline whose every failed step ends on a passing fault is res
   })
   expect(ci.logReads).toEqual([`3/41/7`])
 })
+
+// Docker stopped workflow 1 of pipeline 9218 before the last two steps ran.
+const collision =
+  `Error response from daemon: network with name wp_01max4qdza6hqh5wd1yxyy0gs3_0_default already exists`
+const killed = { name: `integration`, state: `killed`, id: 7, exit_code: 0, error: null }
+const failedFlow = { name: `ci`, state: `failure`, error: collision }
+
+Deno.test(`a Docker network collision restarts killed steps with null or empty logs`, async () => {
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, {
+    status: `failure`,
+    workflows: [{
+      ...failedFlow,
+      children: [killed, { ...killed, name: `runtimes`, id: 8 }],
+    }],
+  })
+  ci.logs.set(`3/41/8`, [])
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({
+    kind: RedKind.Restart,
+    pipelines: [REF],
+    faults: [`network`],
+  })
+})
+
+const stopped = { ...failedFlow, children: [killed] }
+for (
+  const [why, flow, log, other] of [
+    [`missing error`, { ...stopped, error: null }],
+    [`another network`, { ...stopped, error: collision.replace(`wp_`, `app_`) }],
+    [`successful workflow`, { ...stopped, state: `success` }],
+    [`nonzero exit`, { ...failedFlow, children: [{ ...killed, exit_code: 137 }] }],
+    [`step error`, { ...failedFlow, children: [{ ...killed, error: `Canceled` }] }],
+    [`missing id`, { ...failedFlow, children: [{ ...killed, id: undefined }] }],
+    [`failed step`, { ...failedFlow, children: [{ ...killed, state: `failure` }] }],
+    [`real failure log`, stopped, [`error: AssertionError: broken`]],
+    [`failed sibling`, {
+      ...failedFlow,
+      children: [killed, { ...killed, id: 8, state: `failure` }],
+    }],
+    [`another workflow`, { ...stopped, error: null }, undefined, {
+      ...failedFlow,
+      name: `browser`,
+    }],
+  ] as const
+) {
+  Deno.test(`Docker network collision goes to a lead: ${why}`, async () => {
+    const ci = fakeCi()
+    ci.pipelines.set(`3/41`, {
+      status: `failure`,
+      workflows: [{ ...flow, children: [...flow.children] }, ...other ? [other] : []],
+    })
+    if (log) ci.logs.set(`3/41/7`, [...log])
+    expect((await judgeRed(ci, REPO, [URL])).kind).toBe(RedKind.Lead)
+  })
+}
 
 // Pipeline 1531 of #420: canceled mid-run, its steps `killed`, none failed.
 const CANCELED = pipelineOf(
@@ -1095,7 +1308,6 @@ Deno.test(`a load step beside a step failing in a file the PR changes goes to a 
 for (
   const [name, setup, urls] of [
     [`a red check that is no Woodpecker pipeline`, () => {}, [`https://github.com/x`]],
-    [`a pipeline that cannot be read`, () => {}, [URL]],
     [`a pipeline with no failed step`, (ci) => ci.pipelines.set(`3/41`, pipelineOf([])), [URL]],
     [
       `a failed step with no id`,
@@ -1115,6 +1327,34 @@ for (
     expect((await judgeRed(ci, REPO, urls)).kind).toBe(RedKind.Lead)
   })
 }
+
+Deno.test(`a pipeline that cannot be read returns Unread`, async () => {
+  const ci = fakeCi()
+  expect(await judgeRed(ci, REPO, [URL])).toEqual({
+    kind: RedKind.Unread,
+    reason: `Woodpecker could not read ${URL}`,
+  })
+})
+
+Deno.test(`a second Woodpecker pipeline that cannot be read returns Unread`, async () => {
+  const second = `https://ci.example.com/repos/3/pipeline/42`
+  for (const status of [`canceled`, `failure`]) {
+    const ci = fakeCi()
+    ci.pipelines.set(`3/41`, pipelineOf([[`test`, status, 7]], status))
+    expect(await judgeRed(ci, REPO, [URL, second])).toEqual({
+      kind: RedKind.Unread,
+      reason: `Woodpecker could not read ${second}`,
+    })
+  }
+})
+
+Deno.test(`an unread Woodpecker pipeline beside a non-Woodpecker check goes to a lead`, async () => {
+  const ci = fakeCi()
+  expect(await judgeRed(ci, REPO, [URL, `https://github.com/x`])).toEqual({
+    kind: RedKind.Lead,
+    reason: `a red check runs on a CI the engine cannot restart`,
+  })
+})
 
 // This machine's Woodpecker.
 
@@ -1146,6 +1386,13 @@ Deno.test(`a restart is one POST with the token in its Authorization header only
       Authorization: `Bearer ${TOKEN}`,
     }, `error`],
   ])
+})
+
+Deno.test(`#2472 a lost POST response leaves the restart outcome unknown`, async () => {
+  const { ci } = host(() => {
+    throw new Error(`lost reply`)
+  })
+  await expect(ci.restart(REF)).rejects.toThrow(`lost reply`)
 })
 
 Deno.test(`a restart Woodpecker answers with an error counts as refused`, async () => {
@@ -1782,4 +2029,149 @@ Deno.test(`a running woodpecker workflow is an active full run that cleanup neve
   expect(await ci.activeFull(REPO, 5, head)).toBe(`running`)
   expect(await ci.cancelRedundantPipelines(REPO, 5, head)).toEqual([])
   expect(calls.filter(({ init }) => init?.method === `POST`)).toEqual([])
+})
+
+Deno.test(`#2572 a ready request does not count as a running full check`, async () => {
+  const commit = `a`.repeat(40)
+  const request = {
+    number: 2,
+    commit,
+    ref: `refs/pull/5/merge`,
+    event: `pull_request_metadata`,
+    status: `running`,
+    workflows: [{ name: `ready`, state: `running` }],
+  }
+  const { ci } = host((url) => {
+    if (url.endsWith(`/lookup/${REPO}`)) return Response.json({ id: 3 })
+    return Response.json(url.endsWith(`/2`) ? request : [request])
+  })
+  expect(await ci.activeFull(REPO, 5, commit)).toBe(false)
+})
+
+Deno.test(`#2646 a push build is found by its commit, and a failed read is not a missing build`, async () => {
+  const rows = [
+    { number: 7, event: `push`, commit: `a`, status: `running` },
+    { number: 6, event: `cron`, commit: `b`, status: `success` },
+  ]
+  const asked: string[] = []
+  const { ci } = host((url) => {
+    asked.push(new globalThis.URL(url).pathname + new globalThis.URL(url).search)
+    return Response.json(url.includes(`/lookup/`) ? { id: 3 } : rows)
+  })
+  expect(await ci.hasPush(REPO, `a`)).toBe(true)
+  expect(await ci.hasPush(REPO, `b`)).toBe(false)
+  expect(asked.slice(0, 2)).toEqual([
+    `/api/repos/lookup/spy4x/seed`,
+    `/api/repos/3/pipelines?event=push&perPage=50`,
+  ])
+  const down = host((url) =>
+    url.includes(`/lookup/`) ? Response.json({ id: 3 }) : new Response(``, { status: 502 })
+  )
+  expect(await down.ci.hasPush(REPO, `a`)).toBe(null)
+  expect(await host(() => new Response(``, { status: 502 })).ci.hasPush(REPO, `a`)).toBe(null)
+  // A push pipeline that names no commit may be the one asked for.
+  rows.push({ number: 5, event: `push`, status: `success` } as typeof rows[number])
+  expect(await ci.hasPush(REPO, `a`)).toBe(true)
+  expect(await ci.hasPush(REPO, `b`)).toBe(null)
+})
+
+Deno.test(`#2580 stale browser work cannot suppress a missing or failed ci repair`, async () => {
+  const commit = `a`.repeat(40)
+  const request = {
+    number: 2,
+    commit,
+    ref: `refs/pull/5/merge`,
+    event: `pull_request`,
+    status: `running`,
+    workflows: [{ name: `ci-browser`, state: `running` }],
+  }
+  const { ci } = host((url) => {
+    if (url.includes(`/lookup/`)) return Response.json({ id: 3 })
+    return Response.json(url.endsWith(`/2`) ? request : [request])
+  })
+  expect(await ci.activeFull(`spy4x/issuemill`, 5, commit)).toBe(false)
+  expect(await ci.activeFull(`spy4x/ringmaster`, 5, commit)).toBe(false)
+  expect(await ci.activeFull(`acme/seed`, 5, commit)).toBe(`running`)
+  request.workflows.push({ name: `ci`, state: `running` })
+  expect(await ci.activeFull(`spy4x/issuemill`, 5, commit)).toBe(`running`)
+})
+
+Deno.test(`#3407 seed#2782 npm download failure inside a test is a network fault, not mixed failures`, () => {
+  const npmFailure = [
+    `ERRORS`,
+    `check-types.test.ts => ./tests/check-types.test.ts:5:6`,
+    `error: Failed loading https://registry.npmjs.org/playwright-core for package "playwright-core"`,
+    `Caused by:`,
+    `    error reading a body from connection`,
+    `FAILURES`,
+    `check-types.test.ts => ./tests/check-types.test.ts:5:6`,
+    `FAILED | 27 passed | 1 failed (12s)`,
+    `error: Test failed`,
+  ]
+  expect(classifyLog(npmFailure)).toEqual({
+    fault: `network`,
+    tests: [`check-types.test.ts`],
+  })
+  const mixed = [
+    `ERRORS`,
+    `check-types.test.ts => ./tests/check-types.test.ts:5:6`,
+    `error: Failed loading https://registry.npmjs.org/playwright-core for package "playwright-core"`,
+    `Caused by:`,
+    `    error reading a body from connection`,
+    `real.test.ts => ./tests/real.test.ts:12:4`,
+    `AssertionError: Values are not equal: 1 !== 2`,
+    `FAILURES`,
+    `check-types.test.ts => ./tests/check-types.test.ts:5:6`,
+    `real.test.ts => ./tests/real.test.ts:12:4`,
+    `FAILED | 26 passed | 2 failed (12s)`,
+    `error: Test failed`,
+  ]
+  expect(classifyLog(mixed).fault).not.toBe(`network`)
+  const notFound = [
+    `ERRORS`,
+    `check-types.test.ts => ./tests/check-types.test.ts:5:6`,
+    `error: Failed loading https://registry.npmjs.org/missing-pkg for package "missing-pkg"`,
+    `Caused by:`,
+    `    HTTP 404 Not Found`,
+    `FAILURES`,
+    `check-types.test.ts => ./tests/check-types.test.ts:5:6`,
+    `FAILED | 27 passed | 1 failed (12s)`,
+    `error: Test failed`,
+  ]
+  expect(classifyLog(notFound).fault).not.toBe(`network`)
+})
+
+Deno.test(`#3407 seed#2990 test runner min deadline with 0 failed tests is a timeout fault`, () => {
+  const deadline = [
+    `Stopped: apps/api ... docs/screenshots: hit the 15 min deadline`,
+    `test: FAILED | 1634 passed (949 steps) | 0 failed | 1 of 35 groups failed | 935s`,
+  ]
+  expect(classifyLog(deadline)).toEqual({ fault: `timeout`, tests: [] })
+  const withFailure = [
+    `Stopped: apps/api ... docs/screenshots: hit the 15 min deadline`,
+    `test: FAILED | 1633 passed (949 steps) | 1 failed | 1 of 35 groups failed | 935s`,
+  ]
+  expect(classifyLog(withFailure).fault).toBeNull()
+})
+
+Deno.test(`#3407 seed#3545 build registry:5000 connection refused is a registry fault, other hosts stay real`, () => {
+  const localRegistry = [
+    `error checking push permissions: checking push permission for "registry:5000/base:ci": creating push check transport for registry:5000 failed: Get "https://registry:5000/v2/": dial tcp 192.168.208.4:5000: connect: connection refused; Get "http://registry:5000/v2/": dial tcp 192.168.208.4:5000: connect: connection refused`,
+  ]
+  expect(classifyLog(localRegistry)).toEqual({ fault: `registry`, tests: [] })
+  const otherHost = [
+    `Get "http://127.0.0.1:8000/health": dial tcp 127.0.0.1:8000: connect: connection refused`,
+  ]
+  expect(classifyLog(otherHost).fault).toBeNull()
+})
+
+Deno.test(`#3407 seed#3862 vanished scratch dir during image build copy is a load fault`, () => {
+  const vanished = [
+    `error building image: error building stage: failed to execute command: copying dir: copying dir: readdirent /woodpecker/src/github.com/spy4x/seed/tests/.scratch-deploy-lock-828665f1cfe3b83e/home/.local/state/seed-deploy/44cd1136895a6bb3: no such file or directory`,
+  ]
+  expect(classifyLog(vanished)).toEqual({ fault: `load`, tests: [] })
+  const missingFile = [
+    `error: Module not found "file:///src/missing.ts": no such file or directory`,
+  ]
+  expect(classifyLog(missingFile).fault).toBeNull()
 })

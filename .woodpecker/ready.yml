@@ -1,0 +1,18 @@
+# GitHub sends the same edited event for dropping [WIP] and fixing a typo.
+# Record the request without checking out code. The dispatcher checks this PR's
+# history before starting full checks. An edit must not cancel a running full push.
+when:
+  - event: pull_request_metadata
+    evaluate: >-
+      CI_PIPELINE_EVENT_REASON contains "edited" && not (CI_COMMIT_MESSAGE startsWith "[WIP]") &&
+      CI_PIPELINE_PARENT in ["0"]
+
+labels:
+  lane: "${CI_COMMIT_SOURCE_BRANCH:0:4}"
+
+skip_clone: true
+steps:
+  request:
+    image: antonshubin/template-ci-tools:89994a0594cfa1ebce910a5aa211a5ffe8de6f2803fc65ba0c4ff89902fca8f7@sha256:78339011cee53de9b8efbeb7697fe1a9c680931f3d930353a6aa346c1feb4ccd
+    commands:
+      - echo "Full checks requested"

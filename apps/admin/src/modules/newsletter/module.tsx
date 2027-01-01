@@ -7,7 +7,11 @@ import {
   adminSubscriberFilterQuery,
   parseAdminSubscriberFilter,
 } from "@domain/subscribers"
-import { AdminNewsletterScreen, type AdminNewsletterTab } from "@ui/admin-newsletter-screen.tsx"
+import { AdminNewsletterScreen, type AdminNewsletterTab } from "@ui/admin/newsletter-screen.tsx"
+import { type AdminPageCommand, adminPageCommand } from "@ui/admin/palette-commands.ts"
+import type { Translator } from "@spy4x/platform/universal/i18n"
+import { useAdminText } from "@ui/shell/i18n.ts"
+import { usePageCommands } from "../../page-commands.ts"
 import type { AdminContext, AdminModule } from "../types.ts"
 import { createNewsletterState, type NewsletterState } from "./state.ts"
 
@@ -19,7 +23,7 @@ const states = new WeakMap<AdminContext, NewsletterState>()
 function newsletterState(context: AdminContext): NewsletterState {
   let state = states.get(context)
   if (!state) {
-    state = createNewsletterState(context.request, context.toasts)
+    state = createNewsletterState(context.request, context.toasts, context.signedOut)
     states.set(context, state)
   }
   return state
@@ -34,6 +38,26 @@ export function newsletterHref(filter: AdminSubscriberFilter, tab: AdminNewslett
   if (tab !== `subscribers`) params.set(`tab`, tab)
   const query = params.toString()
   return query ? `${PATH}?${query}` : PATH
+}
+
+/**
+ * The page's palette commands: Export, which runs what the Export button runs. None while an
+ * export runs, as the button is disabled then.
+ */
+export function newsletterPageCommands(
+  t: Translator<string>,
+  exporting: boolean,
+  exportCsv: () => void,
+): AdminPageCommand[] {
+  if (exporting) return []
+  return [
+    adminPageCommand(t, `newsletter-export`, `AdminNewsletter.export`, exportCsv, [
+      `csv`,
+      `download subscribers`,
+      `экспорт`,
+      `выгрузить подписчиков`,
+    ]),
+  ]
 }
 
 /**
@@ -57,11 +81,13 @@ function NewsletterView({ context }: { context: AdminContext }): JSX.Element {
   }, [filter])
   const list = state.list.value
   const dialog = state.dialog.value
-  const go = (next: AdminSubscriberFilter) => {
+  const t = useAdminText()
+  usePageCommands(newsletterPageCommands(t, state.exporting.value, () => state.exportCsv()))
+  const go = (next: AdminSubscriberFilter, replace?: boolean) => {
     state.query.value = next.query
     // A new search alone leaves the address as it is: no history entry that only repeats it.
     const href = newsletterHref(next, tab)
-    if (href !== newsletterHref(filter, tab)) context.navigate(href)
+    if (href !== newsletterHref(filter, tab)) context.navigate(href, { replace })
   }
   return (
     <AdminNewsletterScreen

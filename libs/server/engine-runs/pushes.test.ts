@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { PushKind } from "@server/engine-pushes/push.ts"
+import { PushKind } from "@server/engine-pushes/+lib.ts"
 import { answerPushes, runLines } from "./pushes.ts"
 import { RunStatus } from "./run.ts"
 import { ANSWER, RUN } from "./testing/sample.ts"

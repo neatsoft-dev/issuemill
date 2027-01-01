@@ -63,7 +63,8 @@ engines, since the old one stopped on 2026-11-19
 ([spy4x/ringmaster#265](https://github.com/spy4x/ringmaster/issues/265)):
 
 - A session whose id is a new-engine run (`runs`) is `headless`, so `v_sessions` and `v_goal`'s
-  review rounds count it. `v_output`'s spend still splits by the old engine's runs only.
+  review rounds count it. `v_output`'s spend splits by both engines' runs too, since
+  `t_2026_12_26_135900_output_new_engine.sql` (below).
 - `merged_issues` adds each issue a new-engine run finished in a live project: a `queue_items`
   row with a `last_run_status`, done, or dropped as closed while it still holds a parked run's
   merges (the tick merged them and GitHub closed the issue) or after its last run ended done
@@ -126,14 +127,62 @@ Migration `t_2026_12_04_221358_goal_merged_view.sql` adds `v_goal_merged` (`day`
 ([spy4x/ringmaster#875](https://github.com/spy4x/ringmaster/issues/875)). It finds each
 new-engine issue's merged PRs in one join instead of a subquery per queue item, which took 11.8
 seconds on this instance's rows. Every column, type and row of `v_goal` stays as it was. The
-overview's key figures read `v_goal_merged`, so they no longer compute the whole of `v_goal`.
-`engine:compare` does not compare it, since the old file has no such view.
+overview's key figures no longer compute the whole of `v_goal`. `engine:compare` does not compare
+it, since the old file has no such view.
 
 Migration `t_2026_12_06_211134_goal_merged_done_closed.sql` also counts a row dropped as closed
 whose last run ended done
 ([spy4x/ringmaster#474](https://github.com/spy4x/ringmaster/issues/474)). A lead run that ends
 done while GitHub still shows its issue open requeues the item, and the next tick drops it as
 closed; before, such a row counted only with merges on it. Columns and types stay as they were.
+
+Migration `t_2026_12_25_221635_goal_merged_issues.sql` adds `v_goal_merged_issues` (`issue`,
+`day`), one row per merged issue, and `v_goal_merged` counts its rows, so `v_goal_merged` and
+`v_goal` keep every column, type and row
+([spy4x/issuemill#2284](https://github.com/spy4x/issuemill/issues/2284)). The overview's key
+figures read these rows, overall and per group, so both count the same issues on the same engine
+days.
+
+Migration `t_2026_12_26_090458_goal_merged_issues_at.sql` adds the column `at` to
+`v_goal_merged_issues`, the instant `day` comes from, for the daily report's window
+([spy4x/issuemill#2286](https://github.com/spy4x/issuemill/issues/2286)). The rows, `issue`, `day`
+and `v_goal_merged` stay as they were.
+
+Migration `t_2026_12_26_135900_output_new_engine.sql` makes `v_output` count the new engine in
+spend and finished issues, with the same columns and types
+([spy4x/issuemill#2383](https://github.com/spy4x/issuemill/issues/2383)):
+
+- A call is `headless` when its session, or the session it is a subagent of, is a run of either
+  engine (`engine_runs` or `runs`, a run in both once).
+- A merged PR counts once by its merge commit (without one, its repository in any letter case) and
+  its number, as Limits counts it, so one stored under a repository's old and new name adds its
+  lines once. It is `headless` when any of those rows is.
+- `features_done`, `steps_done` and `dependencies_done` count the rows of
+  `v_goal_merged_issues`, so the merged issues of both queues. A feature is one that no issue
+  waits on: no issue of either queue that is not dropped is `blocked_by` it. A step has a
+  `step_of` link, and a dependency is a held issue that is not a step. Only the old engine
+  recorded `step_of` links (`engine_issue_links`), so a later step the new engine finishes counts
+  as a dependency or a feature unless the old engine recorded its link.
+
+Migration `t_2026_12_27_145000_output_provider_cost.sql` adds Codex and Antigravity to
+`v_output`'s headless cost and cost per merged PR. Each run counts once on its local start day,
+at its recorded cost (including zero) or its estimate while the cost is unknown. Calls under
+those runs are ignored. Neither provider reports a first-call cost, so neither contributes to
+`start_cost_usd`, which counts the first call of each top-level session.
+
+Claude, mirrored and interactive sessions still count calls on the day of each call.
+`v_goal` counts whole runs on their start day and excludes interactive work. Its cost can differ
+from headless `v_output` when calls cross midnight, are missing or differ from a run's estimate.
+
+Migration `t_2026_12_30_100650_run_reporting.sql` adds `v_run_reports`. It reads each run once,
+preferring the live row to `retained_runs`. The session, output and goal views use it.
+`v_run_prs` keeps the repository and number available after expiry, so a later merge can still
+credit the issue and the account. A parked run's nonempty merge list counts as a handoff even
+when it names no valid PR.
+
+To preserve a completed run, lock it and call `retain_run_report(id)` before deleting it in the
+same transaction. The function copies only reporting fields and validated PR associations.
+It skips active runs. The migration schedules no cleanup and deletes no runs.
 
 Three functions give SQLite's results:
 

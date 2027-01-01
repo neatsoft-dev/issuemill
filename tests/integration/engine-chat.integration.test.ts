@@ -13,14 +13,16 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
-import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
-import { createOldEngine, insertSample, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
-import { keepChatImage } from "@server/engine-runs/chat-images.ts"
-import { sendChat } from "@server/engine-runs/chat-request.ts"
-import { readChat } from "@server/engine-runs/chat-read.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
-import { closeRun, insertRun } from "@server/engine-runs/store.ts"
+import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
+import { RUN_ID, SAMPLE_ROWS } from "@server/engine-overview/testing/sample.ts"
+import {
+  closeRun,
+  insertRun,
+  keepChatImage,
+  readChat,
+  RunStatus,
+  sendChat,
+} from "@server/engine-runs/+lib.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
@@ -30,6 +32,7 @@ import {
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
 import { joinEngineGroup, otherGroupRun } from "./engine-groups.ts"
+import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { applyMigrations } from "./migrations.ts"
 
@@ -108,6 +111,7 @@ Deno.test(`a question about a run writes a new chat, its first turn, one audit r
     await insertRun(sql, RUN)
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       max: 1,
       onnotice: () => {},
     })
@@ -251,10 +255,7 @@ Deno.test(`a follow-up keeps its chat's context, and one naming another context 
 Deno.test(`a question about a run not in runs, the old instance's, a random id or no UUID, answers 404 and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    const db = createOldEngine()
-    insertSample(db)
-    const pass = await mirrorEngine(db, sql)
-    if (!pass.success) throw new Error(`the pass failed: ${pass.error}`)
+    await seedEngine(sql, SAMPLE_ROWS)
     const before = await written(sql)
     for (const runId of [RUN_ID, uuidV7(), `42`]) {
       const response = await asker(app, admin)({ runId, text: `hi` })
@@ -727,6 +728,59 @@ Deno.test(`a follow-up in a chat about a run of a group the administrator is not
   })
 })
 
+/** A run that answered a chat about no run `starter` opened, so only they may read it. */
+async function privateRun(sql: postgres.Sql, app: postgres.Sql, starter: number) {
+  const { turnId } = await (await asker(app, starter)({ text: `What failed?` })).json()
+  const id = await endedRun(sql)
+  await sql`UPDATE runs SET name = 'chat' WHERE id = ${id}`
+  await answer(sql, turnId, id)
+  return id
+}
+
+Deno.test(`a question about the run of another administrator's private chat answers 404 RUN_NOT_FOUND and writes nothing, and its starter's is recorded (#2235)`, async () => {
+  await withSchema(async (sql, app) => {
+    const [admin, other] = [
+      await account(sql, UserRole.ADMIN),
+      await account(sql, UserRole.ADMIN),
+    ]
+    const runId = await privateRun(sql, app, other)
+    const before = await written(sql)
+    const response = await asker(app, admin)({ runId, text: `What does it say?` })
+    expect(response.status).toBe(404)
+    expect((await response.json()).error.message).toBe(`No such run`)
+    expect(await written(sql)).toEqual(before)
+    expect((await asker(app, other)({ runId, text: `What does it say?` })).status).toBe(200)
+  })
+})
+
+Deno.test(`a follow-up and a retry in a chat about the run of another administrator's private chat answer 404 CHAT_NOT_FOUND and write nothing (#2235)`, async () => {
+  await withSchema(async (sql, app) => {
+    const [admin, other] = [
+      await account(sql, UserRole.ADMIN),
+      await account(sql, UserRole.ADMIN),
+    ]
+    const runId = await privateRun(sql, app, other)
+    // Asked from the host, which reads every run.
+    const chat = await sendChat(
+      app,
+      { chatId: null, runId, context: ChatContext.Run, imageId: null, text: `Why?` },
+      { userId: admin, requestId: null },
+      null,
+      NOW,
+    )
+    if (chat.outcome !== `sent`) throw new Error(`the chat was not opened: ${chat.outcome}`)
+    await answer(sql, chat.turnId, await endedWith(sql, RunStatus.Failed))
+    const before = await written(sql)
+    const followUp = await asker(app, admin)({ chatId: chat.chatId, text: `And then?` })
+    expect(followUp.status).toBe(404)
+    expect((await followUp.json()).error.reason).toBe(`CHAT_NOT_FOUND`)
+    const retried = await retrier(app, admin)({ turnId: chat.turnId })
+    expect(retried.status).toBe(404)
+    expect((await retried.json()).error.reason).toBe(`CHAT_NOT_FOUND`)
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
 Deno.test(`a question and a follow-up about a run of a group the administrator is in are recorded`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
@@ -816,6 +870,7 @@ Deno.test(`a retry of the last turn, whose run ended with any status but done, c
       const chat = await answeredChat(sql, app, admin, status)
       const listener = postgres({
         ...buildPostgresOptions(requireDbConnection()),
+        database: schema,
         max: 1,
         onnotice: () => {},
       })

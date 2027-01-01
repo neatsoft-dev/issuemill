@@ -12,28 +12,15 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { RunMode } from "@domain/engine"
-import { codeProject, ownerRepo } from "@server/engine-settings/install.ts"
+import { codeProject } from "@server/engine-settings/install.ts"
 import { stringList } from "@server/engine-overview/json.ts"
-import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
-import {
-  CI_KEY,
-  CI_OTHER_KEY,
-  ciLimitOf,
-  ciOtherLimitOf,
-  FINISH_CAP_KEY,
-  finishCapOf,
-  type LoadLimits,
-  PRESSURE_KEY,
-  PRESSURE_OTHER_KEY,
-  pressureLimitOf,
-  pressureOtherLimitOf,
-} from "./load-hold.ts"
+import { ENDED_RUNS, type EndedRun } from "./holds.ts"
+import { type LoadLimits, PRESSURE_KEY, pressureLimitOf } from "./load-hold.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
-import { ParkedEventKind, UNBLOCK } from "./queue.ts"
-import type { PendingMerge, RedMain } from "./red-main.ts"
+import { ParkedEventKind } from "./queue.ts"
+import type { RedMain } from "./red-main.ts"
 import { ISSUE_REF } from "./refs.ts"
 import type { Ranking } from "./rank.ts"
-import type { ChainItem, MirroredRelease } from "./releases.ts"
 
 /** The runs that take a lead slot. */
 export const SLOT_MODES = [RunMode.Lead, RunMode.Plan]
@@ -62,8 +49,8 @@ const PlanInputJson = type(`string.json.parse`).pipe((data) => PlanInput(data))
 
 /** A run of either engine that is still running. */
 export interface RunningRun {
-  /** The run took the CI backlog's emergency slot, even if its main is green now. */
-  redFix?: true
+  /** Pull requests linked by this session or recorded in its result. */
+  prs?: string[]
   /** `owner/repo#n`, or `null` for a run on no issue. */
   issue: string | null
   project: string
@@ -149,11 +136,9 @@ export interface Inputs {
   paused: string | null
   /** The overall lead ceiling, or `null` for none. */
   ceiling: number | null
-  /** The focus repositories, `owner/repo`: registered projects with a lead limit above 0. */
+  /** The focus repositories, `owner/repo`: registered projects eligible for planning. */
   focus: string[]
-  /** The registered projects' repositories with "Focus today" on now, lead limit or not. */
-  focusToday: string[]
-  /** Each project's lead limit; a project not here has 0. */
+  /** Each project's effective cap, Infinity for unlimited. A missing project has no slots. */
   limits: Map<string, number>
   /** Each focus repository's planning-run order. */
   orders: Map<string, string[]>
@@ -191,11 +176,10 @@ export interface Inputs {
    * starts only `queued` items, though it may queue a waiting one again first.
    */
   held: Map<string, HeldItem>
-  /** Each project's idle hold (`idle_hold:<project>`), an ISO time, ended or not. */
-  idleHolds: Map<string, string>
   /**
    * Each stopped project with why (`project_stops`, docs/engine-projects.md, "Stop a project"): the
    * new engine's own setting, so the mirror gives none and a pass with a live project reads it.
+   * A project with no account or a deleted group is here too.
    */
   stops: Map<string, string>
   /**
@@ -210,26 +194,25 @@ export interface Inputs {
    */
   repoAccounts: Map<string, string>
   /**
-   * Why each held account starts nothing (docs/engine-queue.md, "Accounts"): no sign-in on
+   * Why each held account starts nothing (docs/queue-dispatch.md, "Accounts"): no sign-in on
    * the host, or a refusal at its usage limit not yet reset. Only a pass with a live project reads
    * them; an account with no entry is free.
    */
   accountHolds: Map<string, string>
   /**
    * Why nothing of each project whose group spent its daily limit today starts, by project
-   * (docs/engine-budget.md, "A group's daily limit"). Only a pass with a live project reads them;
+   * (docs/engine-budget.md, "A group's daily limit"), or whose group is deleted (those are in
+   * `stops` too). Only a pass with a live project reads them;
    * a project with no entry is free.
    */
   groupHolds: Map<string, string>
   /**
-   * Each issue's last {@link EMPTY_PARK_RUNS} runs that are not running, newest first, of any name
-   * and mode: what the old `emptyParkHold` reads.
+   * Each issue's last {@link ENDED_RUNS} runs that are not running, newest first, of any name
+   * and mode: what `coveredHold` (`covered.ts`) reads.
    */
   endedRuns: Map<string, EndedRun[]>
   /** The load hold's limits. */
   loadLimits: LoadLimits
-  /** The running runs the old engine marked as finishing (`engine_events` kind `finishing`). */
-  finishing: number
   /**
    * The queued and waiting issues with a non-empty handoff, with its text. A held pass lets a
    * queued one through as finishing, and a waiting one when the old `requeueWaiting` would queue it
@@ -242,12 +225,8 @@ export interface Inputs {
   mergeStopped: string[]
   /** The mains the old engine last read as red (`engine_red_mains`). */
   redMains: RedMain[]
-  /** The queued and waiting issues with `engine_queue.merges` set, with the stored value. */
-  pendingMerges: PendingMerge[]
-  /** Every mirrored release (`engine_releases`), oldest first, without its recipe. */
-  releases: MirroredRelease[]
-  /** The old queue's rows with an `unblock:` source, which chain releases together. */
-  releaseChain: ChainItem[]
+  /** The queued and waiting issues with `engine_queue.merges` set. */
+  pendingMerges: string[]
   /**
    * The projects' standings and the priority policy, which order a pass's queued items across
    * projects (`rank.ts`). Only a pass with a live project reads them (`ownInputs`); a pass
@@ -271,17 +250,12 @@ export interface HeldItem {
 }
 
 /** The `meta` keys read; the planner orders and inputs are `planner_order:<repo>` and
- * `planner_input:<repo>`, the idle holds `idle_hold:<project>`. */
+ * `planner_input:<repo>`. */
 const KEYS = [
   `paused`,
   `max_leads`,
   PRESSURE_KEY,
-  CI_KEY,
-  PRESSURE_OTHER_KEY,
-  CI_OTHER_KEY,
-  FINISH_CAP_KEY,
 ]
-const IDLE_HOLD = `idle_hold:`
 
 /**
  * A run's project as the old engine names it: its column, else its issue's repository name, else
@@ -297,19 +271,10 @@ export function ceilingOf(value: string | undefined): number | null {
 }
 
 /**
- * The load-hold limits the `engine_meta` rows `meta` set, each invalid or missing one read as its
- * default; a lower limit's default is half of its upper limit in force.
+ * The CPU limit the `engine_meta` rows `meta` set, an invalid or missing one read as the default.
  */
 export function loadLimitsOf(meta: ReadonlyMap<string, string>): LoadLimits {
-  const pressure = pressureLimitOf(meta.get(PRESSURE_KEY))
-  const ci = ciLimitOf(meta.get(CI_KEY))
-  return {
-    pressure,
-    ci,
-    pressureOther: pressureOtherLimitOf(meta.get(PRESSURE_OTHER_KEY), pressure),
-    ciOther: ciOtherLimitOf(meta.get(CI_OTHER_KEY), ci),
-    finishCap: finishCapOf(meta.get(FINISH_CAP_KEY)),
-  }
+  return { pressure: pressureLimitOf(meta.get(PRESSURE_KEY)) }
 }
 
 /** The planning-run order a `planner_order:<repo>` value holds; throws when it is no list of refs. */
@@ -369,7 +334,7 @@ export async function spentToday(
 
 /** A running run's row in either engine's table; the new engine's `runs` has no `project`. */
 export interface RunningRow {
-  redFix: boolean
+  prs?: string[]
   id: string
   project: string | null
   issue: string | null
@@ -380,16 +345,24 @@ export interface RunningRow {
 /** The running runs of both engines: the mirror's `engine_runs` and this instance's `runs`. */
 export function readRunningRows(sql: postgres.Sql | postgres.TransactionSql) {
   return sql<RunningRow[]>`
-    SELECT id, project, issue, cwd, mode, false AS "redFix" FROM engine_runs WHERE status = 'running'
-    UNION ALL
-    SELECT id, NULL, issue, cwd, mode, red_fix FROM runs WHERE status = ${RunStatus.Running}`
+    SELECT r.*, ARRAY(
+      SELECT COALESCE(repo || '#' || number, url) FROM engine_session_prs
+        WHERE split_part(session_id, ':', 1) = r.id::text
+      UNION
+      SELECT repo || '#' || number FROM v_run_prs WHERE run_id = r.id
+    ) AS prs
+    FROM (
+      SELECT id, project, issue, cwd, mode FROM engine_runs WHERE status = 'running'
+      UNION ALL
+      SELECT id, NULL, issue, cwd, mode FROM runs WHERE status = ${RunStatus.Running}
+    ) r`
 }
 
 /** A running row as the tick counts it: its project by `runProject`, a lead by `SLOT_MODES`. */
 export function runningRunOf(run: RunningRow): RunningRun {
   return {
-    ...(run.redFix ? { redFix: true } : {}),
     issue: run.issue,
+    ...run.prs?.length && { prs: run.prs },
     project: runProject(run.project, run.issue, run.cwd),
     lead: SLOT_MODES.includes(run.mode),
     mode: run.mode,
@@ -398,7 +371,7 @@ export function runningRunOf(run: RunningRow): RunningRun {
 }
 
 /**
- * Reads every input inside the tick's transaction, which is `REPEATABLE READ`, so a mirror pass
+ * Reads every input in the tick's start reads, one `REPEATABLE READ` snapshot, so a mirror pass
  * that lands meanwhile is seen whole or not at all. The parked runs are the old `uncontinued`:
  * top-level lead runs, not named `tick`, that ended `parked` with a non-empty handoff, claimed no
  * queue item, were never continued and were refused fewer than {@link MAX_REFUSALS} times, by
@@ -410,28 +383,16 @@ export function runningRunOf(run: RunningRow): RunningRun {
  */
 export async function readInputs(
   tx: postgres.TransactionSql,
-  now: Date,
   live = false,
 ): Promise<Inputs> {
-  const metaRows = live
-    ? await tx<{ key: string; value: string }[]>`
-    SELECT key, value FROM engine_meta WHERE starts_with(key, 'idle_hold:')`
-    : await tx<{ key: string; value: string }[]>`
+  const metaRows = live ? [] : await tx<{ key: string; value: string }[]>`
     SELECT key, value FROM engine_meta WHERE key IN ${tx(KEYS)} OR key LIKE 'planner_order:%'
-       OR key LIKE 'planner_input:%' OR key LIKE 'idle_hold:%'`
+       OR key LIKE 'planner_input:%'`
   const meta = new Map(metaRows.map((row) => [row.key, row.value]))
-  const idleHolds = new Map(
-    metaRows.filter((row) => row.key.startsWith(IDLE_HOLD))
-      .map((row) => [row.key.slice(IDLE_HOLD.length), row.value]),
-  )
   const projects = live ? [] : await tx<{ repo: string; leads: number }[]>`
     SELECT p.repo, COALESCE(l.max_leads, 0) AS leads FROM engine_projects p
       LEFT JOIN engine_project_limits l ON l.project = p.name
      ORDER BY p.position, p.name`
-  const focusDates = live ? [] : await tx<{ name: string; until: string }[]>`
-    SELECT p.name, f.focus_until AS until FROM engine_projects p
-      JOIN engine_project_priorities f ON f.project = p.name
-     WHERE f.focus_until IS NOT NULL ORDER BY p.position, p.name`
   const limits = live ? [] : await tx<{ project: string; max_leads: number }[]>`
     SELECT project, max_leads FROM engine_project_limits`
   const runs = await readRunningRows(tx)
@@ -499,26 +460,15 @@ export async function readInputs(
      WHERE status IN ('queued', 'waiting') AND (merge_after OR merge_stopped) ORDER BY issue`
   const redMains = await tx<RedMain[]>`
     SELECT repo, pipeline, issue FROM engine_red_mains ORDER BY repo`
-  const pendingMerges = await tx<PendingMerge[]>`
-    SELECT issue, merges FROM engine_queue
+  const pendingMerges = await tx<{ issue: string }[]>`
+    SELECT issue FROM engine_queue
      WHERE status IN ('queued', 'waiting') AND merges IS NOT NULL ORDER BY issue`
-  const releases = await tx<MirroredRelease[]>`
-    SELECT id, repo, issue, version, stage, joined_to AS "joinedTo", created_at AS "createdAt"
-      FROM engine_releases ORDER BY id`
-  const releaseChain = await tx<ChainItem[]>`
-    SELECT issue, source, status IN ('queued', 'claimed')
-        AND issue NOT IN (SELECT issue FROM engine_releases) AS unmerged
-      FROM engine_queue WHERE source LIKE ${`${UNBLOCK}%`} ORDER BY issue`
-  const [{ finishing }] = await tx<{ finishing: number }[]>`
-    SELECT COUNT(DISTINCT e.run_id)::int AS finishing FROM engine_events e
-      JOIN engine_runs r ON r.id = e.run_id
-     WHERE e.kind = 'finishing' AND r.status = 'running'`
   // About 1,200 runs on the mirror in 2026-11 read in 3 ms, so every issue's are read.
   const ended = await tx<(EndedRun & { issue: string })[]>`
     SELECT issue, status, started_at AS "startedAt", ended_at AS "endedAt", result FROM (
       SELECT *, row_number() OVER (PARTITION BY issue ORDER BY started_at DESC, id DESC) AS n
         FROM engine_runs WHERE issue IS NOT NULL AND status <> 'running') r
-     WHERE n <= ${EMPTY_PARK_RUNS} ORDER BY issue, n`
+     WHERE n <= ${ENDED_RUNS} ORDER BY issue, n`
   const endedRuns = new Map<string, EndedRun[]>()
   for (const { issue, ...run } of ended) {
     endedRuns.set(issue, [...endedRuns.get(issue) ?? [], run])
@@ -529,9 +479,6 @@ export async function readInputs(
     paused: meta.get(`paused`) || null,
     ceiling: ceilingOf(meta.get(`max_leads`)),
     focus,
-    // Compared here, not in SQL: the old engine compares the text byte by byte, a collation may not.
-    focusToday: focusDates.filter((row) => row.until > now.toISOString())
-      .map((row) => ownerRepo(row.name)),
     limits: new Map(limits.map((row) => [row.project, row.max_leads])),
     orders,
     planInputs,
@@ -545,7 +492,6 @@ export async function readInputs(
     waitingMerges: waitingMerges.map((row) => row.issue),
     blockedOrDone: held.filter((row) => row.status !== `waiting`).map((row) => row.issue),
     held: new Map(held.map((row) => [row.issue, { ...row, waitsOn: stringList(row.waitsOn) }])),
-    idleHolds,
     stops: new Map(),
     accounts: new Map(),
     repoAccounts: new Map(),
@@ -553,13 +499,10 @@ export async function readInputs(
     groupHolds: new Map(),
     endedRuns,
     loadLimits: loadLimitsOf(meta),
-    finishing,
     handoffs: new Map(handoffs.map((row) => [row.issue, row.handoff])),
     mergeAfter: mergeRuns.filter((row) => row.after).map((row) => row.issue),
     mergeStopped: mergeRuns.filter((row) => row.stopped).map((row) => row.issue),
     redMains: redMains.map((row) => ({ ...row })),
-    pendingMerges: pendingMerges.map((row) => ({ ...row })),
-    releases: releases.map((row) => ({ ...row })),
-    releaseChain: releaseChain.map((row) => ({ ...row })),
+    pendingMerges: pendingMerges.map((row) => row.issue),
   }
 }

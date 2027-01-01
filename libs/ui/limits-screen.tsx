@@ -3,13 +3,11 @@
  * comes first (spy4x/ringmaster#274): its pause, which a dialog confirms with a reason, and
  * the lead ceiling, a stepper. For an administrator, Pushes follows: whether the engine's pushes
  * are on and where they go, with "Send a test push" while they are (spy4x/issuemill#905,
- * `limits-pushes.tsx`). Then the load hold's five limits, read only, with one button that
- * opens a form dialog for them (spy4x/ringmaster#337). Then each account with its agent, its own
+ * `limits-pushes.tsx`). Then the CPU limit, read only, with one button that opens a
+ * form dialog for it (spy4x/ringmaster#337). Then each account with its agent, its own
  * usage and any hold after a refusal at its limit, read only (spy4x/ringmaster#358, #365).
- * Then each group's daily limit, an inline field that saves once on Enter or blur; then one row per
- * project with its lead limit, a stepper that applies each step at once, and its live switch,
- * which a dialog confirms. No control saves a value the owner did not change. `j` and `k` move
- * between the buttons and steppers; the live switches are reached by Tab. Under each setting a
+ * Each group's daily limit saves on Enter or blur. A link opens project controls beside activity.
+ * No control saves a value the owner did not change. Under each setting a
  * line says who changed it last, and when (spy4x/ringmaster#336).
  *
  * @module
@@ -17,24 +15,25 @@
 import { Fragment, type JSX } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
 import { Button, buttonClasses } from "@spy4x/preact-ui/button"
-import { Card } from "@spy4x/preact-ui/card"
 import { ConfirmDialog } from "@spy4x/preact-ui/confirm-dialog"
+import { DateTimeField } from "@spy4x/preact-ui/date-time-field"
+import { createFormatters, deviceFormat } from "@spy4x/time/format"
 import { Dropdown, DropdownItem } from "@spy4x/preact-ui/dropdown"
-import { EmptyState } from "@spy4x/preact-ui/empty-state"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { Field } from "@spy4x/preact-ui/field"
 import { useFormat, When } from "@spy4x/preact-ui/format"
 import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import { Input } from "@spy4x/preact-ui/input"
-import { Stack } from "@spy4x/preact-ui/layout"
+import { Cluster, Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { RadioChips } from "@spy4x/preact-ui/radio-chips"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { NumberStepper } from "@spy4x/preact-ui/number-stepper"
+import { DashboardGroups, type DashboardScope } from "./dashboard-groups.tsx"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { SettingGroup, SettingList, SettingRow } from "@spy4x/preact-ui/setting-row"
-import { ToggleSwitch } from "@spy4x/preact-ui/toggle-switch"
 import { Tooltip } from "@spy4x/preact-ui/tooltip"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import {
   type AccountUsage,
   type AccountWeek,
@@ -43,37 +42,33 @@ import {
   type GroupRef,
   type LoadLimits,
   MAX_LEAD_CEILING,
-  MAX_LOAD_COUNT,
   MAX_PRESSURE_PERCENT,
   PAUSE_REASON_MAX,
-  projectLabel,
+  PAUSE_UNTIL_MAX_DAYS,
   type ProjectListRow,
   reachedLimit,
-  type SettingChange,
   type SettingChanges,
   usdToMicros,
 } from "@domain/engine"
 import { centsMicros, usd } from "./engine-overview-text.ts"
-import { LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
+import { INLINE_ROW_LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
 import { BudgetField } from "./budget-field.tsx"
 import { ALL_GROUPS_TEXT as G } from "./all-groups-text.ts"
 import { type LimitsPushes, PUSH_TEST_BUTTON, PushesList } from "./limits-pushes.tsx"
+import {
+  ChangedLine,
+  ConfirmChange,
+  describedBy,
+  LIMITS_COPY_ID,
+  LIMITS_OFFLINE_ID,
+  useConfirm,
+} from "./limits-parts.tsx"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
-import { useAppText } from "./i18n.ts"
-import { pauseEndLabel, SKELETON_DELAY_MS } from "./now-text.ts"
-import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS } from "./progressive.tsx"
+import { useAppText } from "./shell/i18n.ts"
+import { dayAwareTime } from "./now-text.ts"
+import { useWaited } from "./notes/notes-screen.tsx"
+import { type Navigate, RINGMASTER_PATHS, ScreenForm } from "./shell/progressive.tsx"
 import type { LeadLimitState } from "./project-screen.tsx"
-import { LEAD_LIMIT_MAX } from "./project-text.ts"
-
-/** A link or button alone on its line, or inline: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
-
-/**
- * A link inside a row: accent, underlined on hover (ui-layout "Links inside rows"). The accent text
- * utility is `text-primary`: the theme has no `text-accent`.
- */
-export const ROW_LINK =
-  `rounded-xs text-primary underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`
 
 /** The start of every group limit field's `data-e2e`, which `j` and `k` look for. */
 const GROUP_LIMIT_EDIT = `limits-group-limit-`
@@ -82,56 +77,56 @@ const HOUR_MS = 3600_000
 /** `data-e2e` of group `id`'s daily limit field, around its edit button and its text field. */
 export const groupLimitEdit = (id: string): string => `${GROUP_LIMIT_EDIT}${id}`
 
-/** The id of the offline line every control points at while offline. */
-export const LIMITS_OFFLINE_ID = `limits-offline`
-
-/** The id of the copy's notice every control points at while online over a saved copy. */
-export const LIMITS_COPY_ID = `limits-copy-notice`
-
 /**
  * The page's props with why its setting controls are disabled: the id of the line that says so,
  * offline the offline line, online over a saved copy the copy's notice; `null` while they work.
  */
 type Locked = LimitsScreenProps & { lock: string | null }
 
-/** The id of a project's lead limit spinbutton, which focus returns to after its Undo. */
-export const leadLimitId = (name: string): string => `limits-lead-${encodeURIComponent(name)}`
-
 /** `data-e2e` of the pause button, which reads "Pause…" or "Resume". */
 export const PAUSE_BUTTON = `limits-pause`
+
+/** The start of every account's Pause/Resume button's `data-e2e`, which `j` and `k` look for. */
+export const ACCOUNT_PAUSE_PREFIX = `limits-account-pause-`
+
+/** `data-e2e` of account `name`'s Pause/Resume button. */
+export const accountPauseButton = (name: string): string => `${ACCOUNT_PAUSE_PREFIX}${name}`
 
 /** The id of the lead ceiling's spinbutton, which focus returns to after its Undo. */
 export const CEILING_ID = `limits-ceiling`
 
-/** The id of a project's live switch. */
-export const liveId = (name: string): string => `limits-live-${encodeURIComponent(name)}`
-
-/** `data-e2e` of the load limits' Change button, which focus returns to after its Undo. */
+/** `data-e2e` of the CPU limit's Change button, which focus returns to after its Undo. */
 export const LOAD_BUTTON = `limits-load-change`
 
-/** Why a load-limits save was refused: the words to show and, after a 409, the limits now. */
+/** Why a load-limits save was refused: the words to show and, after a 409, the limit now. */
 export interface LoadLimitsRefusal {
   message: string
   current?: LoadLimits
 }
 
 /**
- * The engine's own pause, the lead ceiling and the load limits, as the projects read gives them;
- * an older server sends no load limits, and the page then shows no load hold.
+ * The engine's own pause, the lead ceiling and the CPU limit, as the projects read gives them;
+ * an older server sends no CPU limit, and the page then shows no such group.
  */
 export type LimitsEngine = Pick<
   EngineProjectList,
   `pause` | `pauseUntil` | `ceiling` | `loadLimits`
 >
 
+/** A pause as the person saw it when they opened a dialog; `null` when running. */
+type SeenPause = NonNullable<AccountUsage[`pause`]> | null
+
 /** The confirm dialog open on the page, if any. */
 type LimitsDialog =
-  | { kind: `pause` }
-  | { kind: `resume` }
+  | { kind: `pause`; seen: SeenPause }
+  | { kind: `resume`; seen: SeenPause }
+  | { kind: `accountPause`; name: string; resetAt: string | null; seen: SeenPause }
+  | { kind: `accountResume`; name: string; seen: SeenPause }
   | { kind: `load` }
-  | { kind: `live`; name: string; live: boolean }
 
 export interface LimitsScreenProps {
+  scope?: DashboardScope
+  canEditPriorities: boolean
   /** Every project's row, in the API's order, or `null` while none has arrived. */
   projects: ProjectListRow[] | null
   /** Why the last read of the projects failed: refused, or unreachable; `null`: it did not. */
@@ -142,20 +137,29 @@ export interface LimitsScreenProps {
    */
   readAt?: string | null
   onRetryProjects: () => void
-  /** Where `name`'s lead limit stands while the page changes it. */
-  leadLimitOf: (name: string) => LeadLimitState
-  /** Sets `name`'s lead limit to `next`, at once. */
-  onLeadLimit: (name: string, next: number) => void
   /** The engine's pause and ceiling, from the projects read; `null` while none has arrived. */
   engine: LimitsEngine | null
   /** Why the last pause or resume was not saved, or `null`. */
   pauseMessage: string | null
   /**
    * Pauses the engine for `reason`, already trimmed and valid, until `until` (an ISO time, `null`
-   * for no end), or resumes it on `null`, after its dialog confirmed. Resolves once the API
-   * answered either way; the dialog closes then.
+   * for no end), or resumes it on `null`, after its dialog confirmed. `seen` is the pause shown
+   * when the dialog opened. Resolves once the API answered either way; the dialog closes then.
    */
-  onPause: (reason: string | null, until?: string | null) => Promise<void>
+  onPause: (
+    reason: string | null,
+    until: string | null | undefined,
+    seen: SeenPause,
+  ) => Promise<void>
+  /** Pauses or resumes one account after its dialog confirmed, with `seen` as in `onPause`. */
+  onAccountPause?: (
+    account: string,
+    reason: string | null,
+    until: string | null | undefined,
+    seen: SeenPause,
+  ) => Promise<void>
+  /** Why `account`'s last pause or resume was not saved, or `null`. */
+  accountPauseMessageOf?: (account: string) => string | null
   /** The clock the pause dialog's end and the status's "today" read. Default: the device's. */
   now?: () => Date
   /** Where the lead ceiling stands while the page changes it. */
@@ -163,25 +167,16 @@ export interface LimitsScreenProps {
   /** Sets the lead ceiling to `next`, at once. */
   onCeiling: (next: number) => void
   /**
-   * Saves the load limits `next`, already valid, from their dialog. Resolves with `null` once they
+   * Saves the CPU limit `next`, already valid, from its dialog. Resolves with `null` once it
    * landed or nothing changed, and the dialog closes; or with a refusal, which keeps it open.
-   * `base` is the limits the dialog opened with (or a 409 showed), sent as `expected`, so a change
+   * `base` is the limit the dialog opened with (or a 409 showed), sent as `expected`, so a change
    * made elsewhere while it is open is refused, never silently overwritten.
    */
   onLoadLimits: (next: LoadLimits, base: LoadLimits) => Promise<LoadLimitsRefusal | null>
-  /** Why the last Undo of the load limits was refused, or `null`. */
+  /** Why the last Undo of the CPU limit was refused, or `null`. */
   loadLimitsMessage?: string | null
-  /** Why `name`'s last live switch was not saved, or `null`. */
-  liveMessageOf: (name: string) => string | null
-  /**
-   * Turns Live on or off for `name` after confirmation. The dialog closes when the API responds,
-   * even if the request fails.
-   */
-  onLive: (name: string, live: boolean) => Promise<void>
   /** Whether the browser has a network; offline every control is disabled. */
   online: boolean
-  /** A project's page. */
-  projectHref: (name: string) => string
   navigate?: Navigate
   /** Whether single-key shortcuts (`j`, `k`) are on. */
   singleKeys?: boolean
@@ -201,34 +196,9 @@ export interface LimitsScreenProps {
    * Saves `next` as `group`'s daily limit over the one shown. Resolves with the words of a refusal,
    * which keep the field open, or `null` once it landed.
    */
-  onGroupLimit?: (group: string, next: number) => Promise<string | null>
+  onGroupLimit?: (group: string, next: number, opened: number) => Promise<string | null>
   /** Whether the engine's pushes are on, and its test push; absent, no Pushes group shows. */
   pushes?: LimitsPushes
-}
-
-/**
- * "Changed by Ada Lovelace, 3 days ago" under a setting: `the engine` for its own change, `a deleted
- * account` when the person's account is gone. Nothing when the setting was never changed here.
- */
-function ChangedLine(
-  { change, lead = T.changedBy, dataE2E }: {
-    change: SettingChange | null | undefined
-    lead?: string
-    dataE2E: string
-  },
-): JSX.Element | null {
-  if (!change) return null
-  return (
-    <span class="text-xs text-muted wrap-anywhere" data-e2e={dataE2E}>
-      {lead}
-      {` `}
-      {change.engine
-        ? T.byEngine
-        : change.by === null
-        ? T.byDeleted
-        : <bdi translate={false}>{change.by}</bdi>}, <When at={change.at} />
-    </span>
-  )
 }
 
 /** The Limits page; see the module's comment. */
@@ -255,6 +225,7 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
     <div ref={page}>
       <Stack gap="lg">
         <PageHeader title={T.title} subtitle={T.subtitle} titleDataE2E="page-title" />
+        <DashboardGroups {...props.scope} />
         {online ? null : (
           <p
             id={LIMITS_OFFLINE_ID}
@@ -318,7 +289,7 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
                   description={T.accountsHelp}
                   dataE2E="limits-accounts"
                 >
-                  <AccountList {...locked} accounts={props.accounts} />
+                  <AccountList {...locked} accounts={props.accounts} onOpen={setDialog} />
                 </SettingGroup>
               )
               : null}
@@ -337,25 +308,30 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
                 </SettingGroup>
               )
               : null}
-            <SettingGroup title={T.leadTitle} description={T.leadHelp} dataE2E="limits-leads">
-              {projects !== null
-                ? (
-                  <>
-                    {lock === null ? readError : null}
-                    <LeadList {...locked} projects={projects} onOpen={setDialog} />
-                  </>
-                )
-                : readError ?? <Loading rows={3} />}
-            </SettingGroup>
+            {projects !== null && lock === null ? readError : null}
           </>
         )}
         <SettingList>
+          <SettingRow
+            label={t.t(`Frame.projects`)}
+            value={`${T.live} · ${t.t(`Project.leadLimit`)}`}
+            action={
+              <Link
+                class={`${INLINE_ROW_LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
+                href={RINGMASTER_PATHS.projects}
+                navigate={props.navigate}
+              >
+                {t.t(`Now.openProjects`)}
+              </Link>
+            }
+            dataE2E="limits-projects"
+          />
           <SettingRow
             label={G.limitsLabel}
             value={G.limitsValue}
             action={
               <Link
-                class={`${ROW_LINK} ${TAP} inline-flex items-center`}
+                class={`${INLINE_ROW_LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
                 href={RINGMASTER_PATHS.allGroups}
                 navigate={props.navigate}
               >
@@ -369,11 +345,13 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
             value={t.t(`Priorities.limitsValue`)}
             action={
               <Link
-                class={`${ROW_LINK} ${TAP} inline-flex items-center`}
+                class={`${INLINE_ROW_LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
                 href={RINGMASTER_PATHS.priorities}
                 navigate={props.navigate}
               >
-                {t.t(`Priorities.limitsLink`)}
+                {props.canEditPriorities
+                  ? t.t(`Priorities.limitsLink`)
+                  : t.t(`Priorities.limitsViewLink`)}
               </Link>
             }
             dataE2E="limits-priorities"
@@ -383,11 +361,24 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
       {dialog === null ? null : dialog.kind === `pause`
         ? (
           <PauseDialog
-            onPause={props.onPause}
+            onPause={(reason, until) => props.onPause(reason, until, dialog.seen)}
             now={props.now ?? deviceNow}
             onClose={() => setDialog(null)}
           />
         )
+        : dialog.kind === `accountPause`
+        ? (props.onAccountPause
+          ? (
+            <PauseDialog
+              account={dialog.name}
+              resetAt={dialog.resetAt}
+              onPause={(reason, until) =>
+                props.onAccountPause!(dialog.name, reason, until, dialog.seen)}
+              now={props.now ?? deviceNow}
+              onClose={() => setDialog(null)}
+            />
+          )
+          : null)
         : dialog.kind === `load`
         ? (engine?.loadLimits
           ? (
@@ -404,59 +395,12 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
             dialog={dialog}
             onConfirm={() =>
               dialog.kind === `resume`
-                ? props.onPause(null)
-                : props.onLive(dialog.name, dialog.live)}
+                ? props.onPause(null, undefined, dialog.seen)
+                : props.onAccountPause!(dialog.name, null, undefined, dialog.seen)}
             onClose={() => setDialog(null)}
           />
         )}
     </div>
-  )
-}
-
-/**
- * A confirm dialog that runs `onConfirm`, busy until it settles, then closes. Every way of
- * cancelling is refused while busy, as {@link ConfirmDialog} does: the request is already sent.
- */
-function useConfirm(onConfirm: () => Promise<void>, onClose: () => void) {
-  const [busy, setBusy] = useState(false)
-  return {
-    busy,
-    run: () => {
-      if (busy) return
-      setBusy(true)
-      void onConfirm().finally(onClose)
-    },
-  }
-}
-
-/** "Resume the engine?" or "Set shop live?": no input, one confirm. */
-function ConfirmChange(
-  { dialog, onConfirm, onClose }: {
-    dialog: Exclude<LimitsDialog, { kind: `pause` | `load` }>
-    onConfirm: () => Promise<void>
-    onClose: () => void
-  },
-): JSX.Element {
-  const { busy, run } = useConfirm(onConfirm, onClose)
-  const name = dialog.kind === `live` ? projectLabel(dialog.name) : ``
-  const [title, message, confirm] = dialog.kind === `resume`
-    ? [T.resumeTitle, T.resumeBody, T.resumeConfirm]
-    : dialog.live
-    ? [T.liveTitle(name), T.liveBody, T.liveConfirm]
-    : [T.liveOffTitle(name), T.liveOffBody, T.liveOffConfirm]
-  return (
-    <ConfirmDialog
-      title={title}
-      message={message}
-      confirmLabel={confirm}
-      cancelLabel={T.cancel}
-      busy={busy}
-      onConfirm={run}
-      onCancel={onClose}
-      dataE2E={dialog.kind === `resume` ? `limits-resume-dialog` : `limits-live-dialog`}
-      confirmDataE2E="limits-dialog-confirm"
-      cancelDataE2E="limits-dialog-cancel"
-    />
   )
 }
 
@@ -488,33 +432,143 @@ export function pauseEndAt(choice: string, now: Date): string | null {
  * the engine resumes on its own ({@link LIMITS_TEXT.pauseEnds}), counted from `now` at confirm.
  */
 function PauseDialog(
-  { onPause, now, onClose }: {
+  { account, resetAt = null, onPause, now, onClose }: {
+    account?: string
+    resetAt?: string | null
     onPause: (reason: string, until: string | null) => Promise<void>
     now: () => Date
     onClose: () => void
   },
 ): JSX.Element {
+  const { locale, hourCycle } = useFormat()
+  const [format] = useState(() =>
+    createFormatters({ locale, hourCycle, timeZone: deviceFormat().timeZone })
+  )
+  const [openedAt] = useState(now)
+  const [clock, setClock] = useState(openedAt)
+  useEffect(() => {
+    const timer = setInterval(() => setClock(now()), 1000)
+    return () => clearInterval(timer)
+  }, [now])
   const [reason, setReason] = useState(``)
   const [end, setEnd] = useState(PAUSE_END_DEFAULT)
+  const [duration, setDuration] = useState<{ hours: string | null; minutes: string | null }>({
+    hours: `1`,
+    minutes: `0`,
+  })
+  const [date, setDate] = useState(() => pauseEndAt(`tomorrow`, openedAt))
+  // DateTimeField keeps partial edits local. Never submit the previous instant for one.
+  const [incomplete, setIncomplete] = useState(false)
+  const [endTried, setEndTried] = useState(false)
   const [tried, setTried] = useState(false)
   const field = useRef<HTMLInputElement>(null)
   const trimmed = reason.trim()
   const problem = trimmed === ``
-    ? T.reasonEmpty
+    ? (account ? T.accountReasonEmpty(account) : T.reasonEmpty)
     : trimmed.length > PAUSE_REASON_MAX
     ? T.reasonLong(PAUSE_REASON_MAX)
     : null
-  const { busy, run } = useConfirm(() => onPause(trimmed, pauseEndAt(end, now())), onClose)
+  const resetAhead = resetAt !== null && Date.parse(resetAt) > openedAt.getTime()
+  const units = [`hours`, `minutes`] as const
+  /** Resolve the preview and the confirmed instant with the same bounds, on their own clocks. */
+  function resolve(at: Date) {
+    const limit = PAUSE_UNTIL_MAX_DAYS * 24 * 60
+    if (end === `duration`) {
+      for (const unit of units) {
+        const n = Number(duration[unit])
+        if (duration[unit] === null || !Number.isInteger(n) || n < 0) {
+          return { error: T.whole, target: unit }
+        }
+      }
+      const minutes = Number(duration.hours) * 60 + Number(duration.minutes)
+      if (!minutes) return { error: T.tooShort, target: `hours` }
+      if (minutes > limit) return { error: T.tooLong, target: `hours` }
+      return { until: pauseEndAt(String(minutes), at) }
+    }
+    if (end === `date`) {
+      if (!date || incomplete) return { error: T.missingDate, target: `date` }
+      const delay = Date.parse(date) - at.getTime()
+      if (delay <= 0) return { error: T.passed, target: `date` }
+      if (delay > limit * 60_000) return { error: T.tooLate, target: `date` }
+      return { until: date }
+    }
+    if (end === `reset` && resetAt) {
+      return Date.parse(resetAt) <= at.getTime()
+        ? { error: T.pauseEndResetPassed, target: `end-reset` }
+        : { until: resetAt }
+    }
+    return { until: pauseEndAt(end, at) }
+  }
+  const result = resolve(clock)
+  const error = endTried ? result.error : null
+  const confirmed = useRef<string | null>(null)
+  const { busy, run } = useConfirm(() => onPause(trimmed, confirmed.current), onClose)
+  const preview = result.until === undefined
+    ? null
+    : (
+      <span id="limits-pause-preview" data-e2e="limits-pause-preview" dir="auto">
+        {result.until === null ? T.noEnd : (
+          <>
+            {T.resumes}{" "}
+            <time dir="auto" dateTime={result.until}>
+              {dayAwareTime(format, result.until, clock)}
+            </time>
+          </>
+        )}
+      </span>
+    )
+  const options = T.pauseEnds.flatMap((option) => {
+    const item = {
+      value: option.value,
+      label: option.label as string | JSX.Element,
+      disabled: busy,
+      inputAttributes: { "data-e2e": `limits-pause-end-${option.value}` },
+    }
+    if (option.value === `duration` && resetAhead && resetAt) {
+      return [
+        {
+          value: `reset`,
+          label: (
+            <span>
+              {T.pauseEndWeeklyResetLead}
+              <time dir="auto" dateTime={resetAt}>
+                {dayAwareTime(format, resetAt, openedAt)}
+              </time>
+              {`)`}
+            </span>
+          ),
+          disabled: busy,
+          inputAttributes: { "data-e2e": `limits-pause-end-reset` },
+        },
+        item,
+      ]
+    }
+    return [item]
+  })
   return (
     <ConfirmDialog
-      title={T.pauseTitle}
+      title={account ? T.accountPauseTitle(account) : T.pauseTitle}
       confirmLabel={T.pauseConfirm}
       cancelLabel={T.cancel}
       busy={busy}
       onConfirm={() => {
         setTried(true)
-        if (problem === null) run()
-        else field.current?.focus()
+        if (problem !== null) {
+          field.current?.focus()
+          return
+        }
+        const at = now()
+        setClock(at)
+        const choice = resolve(at)
+        if (choice.until === undefined) {
+          setEndTried(true)
+          field.current?.closest(`dialog`)?.querySelector<HTMLElement>(
+            `#limits-pause-${choice.target}, [data-e2e="limits-pause-${choice.target}"]`,
+          )?.focus()
+          return
+        }
+        confirmed.current = choice.until
+        run()
       }}
       onCancel={onClose}
       dataE2E="limits-pause-dialog"
@@ -522,7 +576,9 @@ function PauseDialog(
       cancelDataE2E="limits-dialog-cancel"
     >
       <Stack gap="md">
-        <p dir="auto" data-e2e="limits-pause-body">{T.pauseBody}</p>
+        <p dir="auto" data-e2e="limits-pause-body">
+          {account ? T.accountPauseBody : T.pauseBody}
+        </p>
         <Field id={REASON_ID} label={T.reasonLabel} error={tried ? problem : null} required>
           <Input
             ref={field}
@@ -537,14 +593,78 @@ function PauseDialog(
           legendClass="pc-label mb-2"
           name="limits-pause-end"
           value={end}
-          onChange={setEnd}
-          options={T.pauseEnds.map((option) => ({
-            value: option.value,
-            label: option.label,
-            disabled: busy,
-            inputAttributes: { "data-e2e": `limits-pause-end-${option.value}` },
-          }))}
+          onChange={(next) => {
+            setEnd(next)
+            setEndTried(false)
+          }}
+          options={options}
         />
+        {end === `duration` && (
+          <div class="flex flex-wrap gap-3">
+            {units.map((unit) => (
+              <Field key={unit} id={`limits-pause-${unit}`} label={T[unit]} class="w-24">
+                <Input
+                  type="number"
+                  min={0}
+                  disabled={busy}
+                  data-e2e={`limits-pause-${unit}`}
+                  aria-invalid={error && result.target === unit ? true : undefined}
+                  aria-describedby={error
+                    ? `limits-pause-error`
+                    : preview
+                    ? `limits-pause-preview`
+                    : undefined}
+                  value={duration[unit] ?? ``}
+                  onInput={({ currentTarget }) => {
+                    setDuration({
+                      ...duration,
+                      [unit]: currentTarget.validity.badInput ? null : currentTarget.value,
+                    })
+                    setEndTried(false)
+                  }}
+                />
+              </Field>
+            ))}
+          </div>
+        )}
+        {end === `date`
+          ? (
+            <div
+              data-e2e="limits-pause-date-field"
+              onInputCapture={() => setIncomplete(true)}
+              onBlurCapture={() => {
+                if (incomplete) setDate(null)
+              }}
+            >
+              <DateTimeField
+                id="limits-pause-date"
+                label={T.date}
+                timeZone={format.timeZone}
+                value={date}
+                onChange={(value) => {
+                  setDate(value)
+                  setIncomplete(false)
+                  setEndTried(false)
+                }}
+                required
+                disabled={busy}
+                error={error}
+                hint={preview}
+              />
+            </div>
+          )
+          : error
+          ? (
+            <p
+              id="limits-pause-error"
+              class="text-sm text-danger"
+              role="alert"
+              data-e2e="limits-pause-end-error"
+            >
+              {error}
+            </p>
+          )
+          : preview}
       </Stack>
     </ConfirmDialog>
   )
@@ -570,7 +690,7 @@ function EngineList(
                   <>
                     {`${T.pausedUntil} `}
                     <time dateTime={engine.pauseUntil}>
-                      {pauseEndLabel(format, engine.pauseUntil, (now ?? deviceNow)())}
+                      {dayAwareTime(format, engine.pauseUntil, (now ?? deviceNow)())}
                     </time>
                     {`: ${engine.pause}`}
                   </>
@@ -590,9 +710,15 @@ function EngineList(
         action={
           <Button
             variant="secondary"
-            class={TAP}
+            class={TOUCH_HEIGHT}
             disabled={lock !== null}
-            onClick={() => onOpen({ kind: paused ? `resume` : `pause` })}
+            onClick={() =>
+              onOpen({
+                kind: paused ? `resume` : `pause`,
+                seen: engine.pause === null
+                  ? null
+                  : { reason: engine.pause, until: engine.pauseUntil ?? null },
+              })}
             aria-describedby={describedBy(lock, pauseMessage, `${PAUSE_BUTTON}-message`)}
             data-e2e={PAUSE_BUTTON}
           >
@@ -637,15 +763,14 @@ function EngineList(
 
 /**
  * Focuses the next (`by` 1) or previous (-1) limit on the page, in page order: the pause button,
- * the ceiling's stepper, "Send a test push", the load limits' Change button, each group limit's edit button, then each
- * project's stepper. The live switches
- * are left to Tab. With none focused, `j` takes the first and `k` the last; the ends do not wrap.
+ * the ceiling's stepper, "Send a test push", the CPU limit's Change button, each account's Pause
+ * or Resume button, then each group limit's edit button. With none focused, `j` takes the first and `k` the last; the ends do not wrap.
  */
 function moveFocus(page: HTMLElement | null, by: 1 | -1): void {
   if (!page) return
   const controls = [
     ...page.querySelectorAll<HTMLElement>(
-      `[data-e2e="${PAUSE_BUTTON}"]:not(:disabled), [data-e2e="${PUSH_TEST_BUTTON}"]:not(:disabled), [data-e2e="${LOAD_BUTTON}"]:not(:disabled), [data-e2e^="${GROUP_LIMIT_EDIT}"] button:not(:disabled), [role="spinbutton"]`,
+      `[data-e2e="${PAUSE_BUTTON}"]:not(:disabled), [data-e2e="${PUSH_TEST_BUTTON}"]:not(:disabled), [data-e2e="${LOAD_BUTTON}"]:not(:disabled), button[data-e2e^="${ACCOUNT_PAUSE_PREFIX}"]:not(:disabled), [data-e2e^="${GROUP_LIMIT_EDIT}"] button:not(:disabled), [role="spinbutton"]`,
     ),
   ]
   if (controls.length === 0) return
@@ -656,15 +781,11 @@ function moveFocus(page: HTMLElement | null, by: 1 | -1): void {
   controls[next].focus()
 }
 
-/** Nothing for {@link SKELETON_DELAY_MS}, then `rows` skeleton rows, named `label`. */
+/** Nothing for a fast read, then `rows` skeleton rows, named `label`. */
 export function Loading(
   { rows, label = T.loading }: { rows: number; label?: string },
 ): JSX.Element {
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const shown = useWaited(true)
   return (
     <div role="status" aria-label={label} data-e2e="limits-loading">
       {shown ? <LoadingSkeleton rows={rows} /> : null}
@@ -681,10 +802,6 @@ export function ReadError(
   )
 }
 
-/** The ids a control points at: why it is disabled ({@link Locked}), then its own message. */
-const describedBy = (lock: string | null, message: string | null, messageId: string) =>
-  [lock, message ? messageId : null].filter(Boolean).join(` `) || undefined
-
 /** From this percent of its limit a group's row says what is left; display only, no queue reads it. */
 const NEAR_LIMIT_PERCENT = 80
 
@@ -698,7 +815,7 @@ function GroupLimitList(
   { limits, online, onGroupLimit }: {
     limits: readonly GroupLimit[]
     online: boolean
-    onGroupLimit: (group: string, next: number) => Promise<string | null>
+    onGroupLimit: NonNullable<LimitsScreenProps[`onGroupLimit`]>
   },
 ): JSX.Element {
   return (
@@ -744,7 +861,7 @@ function GroupLimitList(
               <BudgetField
                 budgetUsd={group.limitUsd}
                 online={online}
-                onBudget={(next) => onGroupLimit(group.id, next)}
+                onBudget={(next, opened) => onGroupLimit(group.id, next, opened)}
                 dataE2E={groupLimitEdit(group.id)}
                 editLabel={T.groupLimitEdit(group.name)}
                 inputLabel={T.groupLimitInput(group.name)}
@@ -764,7 +881,7 @@ function GroupLimitList(
  * taller box.
  */
 const RESET_TRIGGER =
-  `min-h-11 -my-4 items-center sm:min-h-9 sm:-my-3 focus-visible:ring-0 focus-visible:ring-offset-0`
+  `-my-4 items-center sm:-my-3 focus-visible:ring-0 focus-visible:ring-offset-0 ${TOUCH_HEIGHT}`
 
 /**
  * Where the hidden tooltip sits, since it still takes up room and can make the page scroll
@@ -896,10 +1013,22 @@ export function AccountStatsLines(
  * tone: they stop nothing.
  */
 function AccountList(
-  { accounts, groups = [], groupLimits = [], onAssignAccount, assignMessage = null, lock }:
+  {
+    accounts,
+    groups = [],
+    groupLimits = [],
+    onAssignAccount,
+    assignMessage = null,
+    onAccountPause,
+    accountPauseMessageOf,
+    now,
+    lock,
+    onOpen,
+  }:
     & Locked
     & {
       accounts: readonly AccountUsage[]
+      onOpen: (dialog: LimitsDialog) => void
     },
 ): JSX.Element {
   const format = useFormat()
@@ -920,6 +1049,75 @@ function AccountList(
         {accounts.map((account) => {
           const usage = account.usage
           const warning = account.signedIn ? null : T.accountNoSignIn
+          const paused = account.pause ?? null
+          const pauseBtnId = accountPauseButton(account.name)
+          const accountPauseMessage = accountPauseMessageOf?.(account.name) ?? null
+          const assignButton = account.group === null && onAssignAccount && groups.length > 0
+            ? (lock !== null
+              ? (
+                // The menu's trigger cannot be disabled, and a menu of greyed items says
+                // nothing about why: a disabled button points at the line that does.
+                <Button
+                  variant="secondary"
+                  size="md"
+                  class={TOUCH_HEIGHT}
+                  disabled
+                  aria-label={T.assignGroupFor(account.name)}
+                  aria-describedby={lock}
+                  data-e2e={`limits-account-assign-${account.name}`}
+                >
+                  {T.assignGroup}
+                </Button>
+              )
+              : (
+                <Dropdown
+                  trigger={T.assignGroup}
+                  triggerLabel={T.assignGroupFor(account.name)}
+                  triggerClasses={`${buttonClasses(`secondary`, `md`)} ${TOUCH_HEIGHT}`}
+                  triggerDataE2E={`limits-account-assign-${account.name}`}
+                >
+                  {groups.map((group) => (
+                    <DropdownItem
+                      key={group.id}
+                      dataE2E={`limits-account-assign-group`}
+                      onClick={() => {
+                        assigned.current = account.name
+                        onAssignAccount(account.name, group.id)
+                      }}
+                    >
+                      <bdi>{group.name}</bdi>
+                    </DropdownItem>
+                  ))}
+                </Dropdown>
+              ))
+            : null
+          const pauseButton = onAccountPause
+            ? (
+              <Button
+                variant="secondary"
+                class={TOUCH_HEIGHT}
+                disabled={lock !== null}
+                onClick={() =>
+                  onOpen(
+                    paused !== null
+                      ? { kind: `accountResume`, name: account.name, seen: paused }
+                      : {
+                        kind: `accountPause`,
+                        name: account.name,
+                        resetAt: account.week?.resetsAt ?? null,
+                        seen: null,
+                      },
+                  )}
+                aria-label={paused !== null
+                  ? T.accountResumeFor(account.name)
+                  : T.accountPauseOpenFor(account.name)}
+                aria-describedby={describedBy(lock, accountPauseMessage, `${pauseBtnId}-message`)}
+                data-e2e={pauseBtnId}
+              >
+                {paused !== null ? T.resume : T.pauseOpen}
+              </Button>
+            )
+            : null
           return (
             <SettingRow
               key={account.name}
@@ -933,6 +1131,31 @@ function AccountList(
                         {T.accountAgent(account.provider)}
                       </span>
                     )}
+                  {paused === null ? null : (
+                    <span
+                      class="text-sm text-warning wrap-anywhere"
+                      dir="auto"
+                      data-e2e="limits-account-pause"
+                    >
+                      {paused.until
+                        ? (
+                          <>
+                            {`${T.pausedUntil} `}
+                            <time dir="auto" dateTime={paused.until}>
+                              {dayAwareTime(format, paused.until, (now ?? deviceNow)())}
+                            </time>
+                            {`: `}
+                            <bdi>{paused.reason}</bdi>
+                          </>
+                        )
+                        : (
+                          <>
+                            {`${T.pausedPrefix} `}
+                            <bdi>{paused.reason}</bdi>
+                          </>
+                        )}
+                    </span>
+                  )}
                   {usage === null
                     ? (warning === null
                       ? (
@@ -952,7 +1175,7 @@ function AccountList(
                     )}
                   <AccountPaceLine week={account.week} />
                   <AccountStatsLines account={account} groupLimits={groupLimits} />
-                  {account.hold === null
+                  {paused !== null || account.hold === null
                     ? null
                     : (
                       <span class="text-sm text-warning" dir="auto" data-e2e="limits-account-hold">
@@ -979,13 +1202,26 @@ function AccountList(
                   )}
                   {account.group === null
                     ? (
-                      <span
-                        class="text-sm text-danger"
-                        dir="auto"
-                        data-e2e="limits-account-no-group"
-                      >
-                        {T.accountNoGroup}
-                      </span>
+                      <>
+                        <span
+                          class="text-sm text-danger"
+                          dir="auto"
+                          data-e2e="limits-account-no-group"
+                        >
+                          {T.accountNoGroup}
+                        </span>
+                        {onAssignAccount && groups.length === 0
+                          ? (
+                            <span
+                              class="text-sm text-muted"
+                              dir="auto"
+                              data-e2e="limits-assign-no-groups"
+                            >
+                              {T.assignNoGroups}
+                            </span>
+                          )
+                          : null}
+                      </>
                     )
                     : (
                       <span
@@ -1002,57 +1238,23 @@ function AccountList(
                       ? T.accountNoProjects
                       : <ProjectNames names={account.projects} />}
                   </span>
+                  {accountPauseMessage === null ? null : (
+                    <span id={`${pauseBtnId}-message`}>
+                      <ErrorState
+                        message={accountPauseMessage}
+                        class="mx-0 max-w-none text-start"
+                        dataE2E="limits-account-pause-message"
+                      />
+                    </span>
+                  )}
                 </span>
               }
-              action={account.group === null && onAssignAccount
+              action={assignButton || pauseButton
                 ? (
-                  groups.length === 0
-                    ? (
-                      <span
-                        class="text-sm text-muted"
-                        dir="auto"
-                        data-e2e="limits-assign-no-groups"
-                      >
-                        {T.assignNoGroups}
-                      </span>
-                    )
-                    : lock !== null
-                    ? (
-                      // The menu's trigger cannot be disabled, and a menu of greyed items says
-                      // nothing about why: a disabled button points at the line that does.
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        class={TAP}
-                        disabled
-                        aria-label={T.assignGroupFor(account.name)}
-                        aria-describedby={lock}
-                        data-e2e={`limits-account-assign-${account.name}`}
-                      >
-                        {T.assignGroup}
-                      </Button>
-                    )
-                    : (
-                      <Dropdown
-                        trigger={T.assignGroup}
-                        triggerLabel={T.assignGroupFor(account.name)}
-                        triggerClasses={`${buttonClasses(`secondary`, `sm`)} ${TAP}`}
-                        triggerDataE2E={`limits-account-assign-${account.name}`}
-                      >
-                        {groups.map((group) => (
-                          <DropdownItem
-                            key={group.id}
-                            dataE2E={`limits-account-assign-group`}
-                            onClick={() => {
-                              assigned.current = account.name
-                              onAssignAccount(account.name, group.id)
-                            }}
-                          >
-                            <bdi>{group.name}</bdi>
-                          </DropdownItem>
-                        ))}
-                      </Dropdown>
-                    )
+                  <Cluster gap="sm">
+                    {assignButton}
+                    {pauseButton}
+                  </Cluster>
                 )
                 : undefined}
               stack
@@ -1088,181 +1290,8 @@ function ProjectNames({ names }: { names: readonly string[] }): JSX.Element {
   )
 }
 
-/** One row per project, in the API's order, or how to add the first one. */
-function LeadList(
-  props: Locked & {
-    projects: ProjectListRow[]
-    onOpen: (dialog: LimitsDialog) => void
-  },
-): JSX.Element {
-  const { projects, navigate } = props
-  if (projects.length === 0) {
-    return (
-      // Inside a card of its own, as wide as the budget's, never a dashed box beside it.
-      <Card data-e2e="limits-empty">
-        <EmptyState
-          inset
-          title={T.emptyTitle}
-          description={T.emptyBody}
-          headingLevel={3}
-          action={
-            <Link
-              class={`${LINK} ${TAP} inline-flex items-center`}
-              href={PROJECT_NEW_PATH}
-              navigate={navigate}
-            >
-              {T.addProject}
-            </Link>
-          }
-        />
-      </Card>
-    )
-  }
-  return (
-    // A long project name wraps, at most to two lines, instead of pushing the stepper away.
-    <div class="[&_dt]:line-clamp-2 [&_dt]:wrap-anywhere">
-      <SettingList>
-        {projects.map((project) => <LeadRow key={project.name} {...props} project={project} />)}
-      </SettingList>
-    </div>
-  )
-}
-
-/**
- * "shop · 2 running · View project · [ ] Live · − 3 +", the API's words under it after a
- * refusal. The switch only opens its dialog; the read's `live` moves it once the API confirmed.
- */
-function LeadRow(
-  {
-    project,
-    changes,
-    lock,
-    leadLimitOf,
-    onLeadLimit,
-    liveMessageOf,
-    onOpen,
-    projectHref,
-    navigate,
-  }:
-    & Locked
-    & { project: ProjectListRow; onOpen: (dialog: LimitsDialog) => void },
-): JSX.Element {
-  const format = useFormat()
-  const name = projectLabel(project.name)
-  const state = leadLimitOf(project.name)
-  const id = leadLimitId(project.name)
-  const switchId = liveId(project.name)
-  const liveMessage = liveMessageOf(project.name)
-  return (
-    <SettingRow
-      label={name}
-      value={
-        <span class="flex flex-col gap-2">
-          <span class="flex flex-wrap items-center gap-x-1">
-            <span data-e2e="limits-running">
-              {T.running(project.running, format.number(project.running))}
-            </span>
-            {/* On a phone the link wraps under the count, so the dot would end a line alone. */}
-            <span aria-hidden="true" class="hidden sm:inline">·</span>
-            <Link
-              class={`${ROW_LINK} ${TAP} inline-flex items-center`}
-              href={projectHref(project.name)}
-              navigate={navigate}
-              aria-label={T.viewProjectLabel(name)}
-              data-e2e="limits-view-project"
-            >
-              {T.viewProject}
-            </Link>
-          </span>
-          <ChangedLine
-            change={changes?.leadLimit[project.name]}
-            lead={T.leadLimitChangedBy}
-            dataE2E="limits-lead-changed"
-          />
-          {/* The label makes the word a touch target too: a click on it presses the switch. */}
-          <label class={`${TAP} inline-flex w-fit cursor-pointer items-center gap-2`}>
-            <ToggleSwitch
-              id={switchId}
-              value={project.live}
-              onChange={(live) => onOpen({ kind: `live`, name: project.name, live })}
-              disabled={lock !== null}
-              ariaLabel={T.liveOf(name)}
-              aria-describedby={describedBy(lock, liveMessage, `${switchId}-message`)}
-            />
-            <span data-e2e="limits-live-label">{T.live}</span>
-          </label>
-          {/* Right under the switch, and named, so it never reads as the lead limit's. */}
-          <ChangedLine
-            change={changes?.live[project.name]}
-            lead={T.liveChangedBy}
-            dataE2E="limits-live-changed"
-          />
-          {liveMessage
-            ? (
-              <span id={`${switchId}-message`}>
-                <ErrorState message={liveMessage} dataE2E="limits-live-message" />
-              </span>
-            )
-            : null}
-          {state.message
-            ? (
-              <span id={`${id}-message`}>
-                <ErrorState message={state.message} dataE2E="limits-lead-message" />
-              </span>
-            )
-            : null}
-        </span>
-      }
-      action={
-        <NumberStepper
-          id={id}
-          value={state.value ?? project.leadLimit}
-          onChange={(next) => onLeadLimit(project.name, next)}
-          max={LEAD_LIMIT_MAX}
-          zeroLabel={T.off}
-          disabled={lock !== null}
-          label={T.leadLimitOf(name)}
-          aria-describedby={describedBy(lock, state.message, `${id}-message`)}
-        />
-      }
-      dataE2E="limits-row"
-    />
-  )
-}
-
-/** The load limits in the form's order, each with its field's words and highest value. */
-const LOAD_FIELDS: readonly {
-  key: keyof LoadLimits
-  label: string
-  /** The accessible name, when the label alone repeats another field's. */
-  name?: string
-  hint: string
-  max: number
-}[] = [
-  { key: `pressure`, label: T.loadPressure, hint: T.loadPressureHint, max: MAX_PRESSURE_PERCENT },
-  { key: `ci`, label: T.loadCi, hint: T.loadCiHint, max: MAX_LOAD_COUNT },
-  {
-    key: `pressureOther`,
-    label: T.loadPressure,
-    name: T.loadPressureFocus,
-    hint: T.loadPressureFocusHint,
-    max: MAX_PRESSURE_PERCENT,
-  },
-  {
-    key: `ciOther`,
-    label: T.loadCi,
-    name: T.loadCiFocus,
-    hint: T.loadCiFocusHint,
-    max: MAX_LOAD_COUNT,
-  },
-  { key: `finishCap`, label: T.loadFinishCap, hint: T.loadFinishCapHint, max: MAX_LOAD_COUNT },
-]
-
-/** The id of a load limit's field, and its `data-e2e`. */
-export const loadFieldId = (key: keyof LoadLimits): string => `limits-load-${key}`
-
-/** The id of the finishing runs' fieldset help. */
-const FINISH_HELP_ID = `limits-load-finish-help`
+/** The id of the CPU limit's field, and its `data-e2e`. */
+export const LOAD_FIELD_ID = `limits-load-pressure`
 
 /** `text` as a whole number from 0 to `max`, or `null`: `40.5`, `1e2`, `-1` and `` are none. */
 function wholeIn(text: string, max: number): number | null {
@@ -1272,20 +1301,12 @@ function wholeIn(text: string, max: number): number | null {
   return value <= max ? value : null
 }
 
-/** Each limit as its field shows it. */
-const asText = (limits: LoadLimits) =>
-  Object.fromEntries(LOAD_FIELDS.map(({ key }) => [key, String(limits[key])])) as Record<
-    keyof LoadLimits,
-    string
-  >
-
 /**
- * "Change load limits": five whole-number fields in three fieldsets, checked on Save before any
- * request, focus going to the first bad one. A focus-only limit at or above its hold-every-run limit
- * (neither off) gets a muted hint and still saves. While the save is on its way the fields are
- * disabled and the dialog cannot be cancelled. A refusal keeps the dialog open with the API's words
- * above the buttons, the typed values kept, or after a 409 the limits now, and focus on the first
- * field. Offline or over a saved copy (`lock`, see {@link Locked}), Save sends nothing and says so.
+ * "Change the CPU limit": one whole-number field, checked on Save before any request. While the
+ * save is on its way the field is disabled and the dialog cannot be cancelled. A refusal keeps the
+ * dialog open with why above the buttons, the typed value kept, or after a 409 the limit now, and
+ * focus on the field. Offline or over a saved copy (`lock`, see {@link Locked}), Save sends nothing
+ * and says so.
  */
 function LoadDialog(
   { known, lock, onSave, onClose }: {
@@ -1295,94 +1316,39 @@ function LoadDialog(
     onClose: () => void
   },
 ): JSX.Element {
-  // The limits the fields started from; a newer read while the dialog is open does not move it.
+  // The limit the field started from; a newer read while the dialog is open does not move it.
   const [base, setBase] = useState(known)
-  const [values, setValues] = useState(() => asText(known))
+  const [value, setValue] = useState(() => String(known.pressure))
   const [tried, setTried] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
-  // Bumped after each refusal: focus goes to the first field once it is enabled again, as on open.
+  // Bumped after each refusal: focus goes to the field once it is enabled again, as on open.
   const [refusals, setRefusals] = useState(0)
-  const fields = useRef<Partial<Record<keyof LoadLimits, HTMLInputElement | null>>>({})
-  useEffect(() => fields.current.pressure?.focus(), [refusals])
-  const parsed = Object.fromEntries(
-    LOAD_FIELDS.map(({ key, max }) => [key, wholeIn(values[key], max)]),
-  ) as Record<keyof LoadLimits, number | null>
-  const neverActs = (low: number | null, high: number | null) =>
-    low !== null && high !== null && low > 0 && high > 0 && low >= high
+  const field = useRef<HTMLInputElement>(null)
+  const submit = useRef<HTMLButtonElement>(null)
+  useEffect(() => field.current?.focus(), [refusals])
+  const pressure = wholeIn(value, MAX_PRESSURE_PERCENT)
 
   async function save() {
-    if (busy) return
     setTried(true)
     if (lock !== null) return
-    const bad = LOAD_FIELDS.find(({ key }) => parsed[key] === null)
-    if (bad) {
-      fields.current[bad.key]?.focus()
+    if (pressure === null) {
+      field.current?.focus()
       return
     }
     setBusy(true)
     setMessage(null)
-    const refused = await onSave(parsed as LoadLimits, base)
+    const refused = await onSave({ pressure }, base)
     if (refused === null) return onClose()
     setBusy(false)
     setMessage(refused.message)
     if (refused.current) {
       setBase(refused.current)
-      setValues(asText(refused.current))
+      setValue(String(refused.current.pressure))
     }
     setRefusals((n) => n + 1)
   }
 
-  const field = (at: number) => {
-    const { key, label, name, hint, max } = LOAD_FIELDS[at]
-    const never = key === `pressureOther`
-      ? neverActs(parsed.pressureOther, parsed.pressure)
-      : key === `ciOther`
-      ? neverActs(parsed.ciOther, parsed.ci)
-      : false
-    return (
-      <Field
-        id={loadFieldId(key)}
-        label={label}
-        hint={
-          // Each its own direction, so a right-to-left page reads the numbers in order.
-
-
-            <>
-              <span dir="auto">{hint}</span>
-              {never
-                ? (
-                  <span class="block" dir="auto" data-e2e="limits-load-never">
-                    {T.loadNeverActs}
-                  </span>
-                )
-                : null}
-            </>
-
-        }
-        error={tried && parsed[key] === null ? T.loadWhole(max) : null}
-      >
-        <Input
-          ref={(input) => {
-            fields.current[key] = input
-          }}
-          // showModal() runs after this dialog's effects and focuses the autofocus element.
-          autoFocus={key === `pressure`}
-          inputMode="numeric"
-          autocomplete="off"
-          aria-label={name}
-          value={values[key]}
-          onInput={(event) => {
-            const typed = event.currentTarget.value
-            setValues((now) => ({ ...now, [key]: typed }))
-          }}
-          data-e2e={loadFieldId(key)}
-        />
-      </Field>
-    )
-  }
-
-  const legend = `mb-2 text-sm font-semibold`
   return (
     <ConfirmDialog
       title={T.loadDialogTitle}
@@ -1390,56 +1356,54 @@ function LoadDialog(
       cancelLabel={T.cancel}
       busy={busy}
       busyLabel={T.loadSaving}
-      onConfirm={() => void save()}
+      onConfirm={() => submit.current?.click()}
       onCancel={onClose}
       dataE2E="limits-load-dialog"
       confirmDataE2E="limits-dialog-confirm"
       cancelDataE2E="limits-dialog-cancel"
     >
-      {/* Enter in any field saves, as a form's submit would: the dialog's buttons sit outside. */}
-      <div
-        class="flex flex-col gap-6"
-        onKeyDown={(event) => {
-          if (event.key !== `Enter` || (event.target as HTMLElement).tagName !== `INPUT`) return
-          event.preventDefault()
-          void save()
-        }}
-      >
-        <fieldset class="flex flex-col gap-3" disabled={busy}>
-          <legend class={legend}>{T.loadAllLegend}</legend>
-          {field(0)}
-          {field(1)}
-        </fieldset>
-        <fieldset class="flex flex-col gap-3" disabled={busy}>
-          <legend class={legend}>{T.loadFocusLegend}</legend>
-          {field(2)}
-          {field(3)}
-        </fieldset>
-        <fieldset class="flex flex-col gap-3" disabled={busy} aria-describedby={FINISH_HELP_ID}>
-          <legend class={legend}>{T.loadFinishLegend}</legend>
-          <p id={FINISH_HELP_ID} dir="auto" class="text-sm text-muted">{T.loadFinishHelp}</p>
-          {field(4)}
-        </fieldset>
-        {lock === null
-          ? null
-          : (
-            <p class="text-sm text-muted" dir="auto" data-e2e="limits-load-offline">
-              {lock === LIMITS_OFFLINE_ID ? T.loadOffline : T.loadCopy}
-            </p>
-          )}
-        <ErrorState
-          message={message}
-          class="mx-0 max-w-none text-start"
-          dataE2E="limits-load-dialog-message"
-        />
-      </div>
+      <ScreenForm pending={busy} onSubmit={() => void save()}>
+        <div class="flex flex-col gap-6">
+          <Field
+            id={LOAD_FIELD_ID}
+            label={T.loadPressure}
+            hint={<span dir="auto">{T.loadPressureHint}</span>}
+            error={tried && pressure === null ? T.loadWhole(MAX_PRESSURE_PERCENT) : null}
+          >
+            <Input
+              ref={field}
+              // showModal() runs after this dialog's effects and focuses the autofocus element.
+              autoFocus
+              inputMode="numeric"
+              autocomplete="off"
+              value={value}
+              onInput={(event) => setValue(event.currentTarget.value)}
+              data-e2e={LOAD_FIELD_ID}
+            />
+          </Field>
+          {lock === null
+            ? null
+            : (
+              <p class="text-sm text-muted" dir="auto" data-e2e="limits-load-offline">
+                {lock === LIMITS_OFFLINE_ID ? T.loadOffline : T.loadCopy}
+              </p>
+            )}
+          <ErrorState
+            message={message}
+            class="mx-0 max-w-none text-start"
+            dataE2E="limits-load-dialog-message"
+          />
+        </div>
+        {/* Enter submits only through a submit button, and the dialog's Save sits outside. */}
+        <button ref={submit} type="submit" hidden />
+      </ScreenForm>
     </ConfirmDialog>
   )
 }
 
 /**
- * "Limits · Hold every new run: CPU above 40% · CI above 4 … · [Change…]": the five load limits as
- * text, who changed them last, and why an Undo was refused.
+ * "CPU pressure · New work waits above 40% · [Change…]": the CPU limit as text, who changed it
+ * last, and why an Undo was refused.
  */
 function LoadList(
   { limits, changes, lock, loadLimitsMessage = null, onOpen }: Locked & {
@@ -1454,17 +1418,9 @@ function LoadList(
         label={T.loadLabel}
         value={
           <span class="flex flex-col gap-2">
-            {/* Each line its own direction, so a right-to-left page reads it whole and in order. */}
-            <span class="flex flex-col gap-1 tabular-nums">
-              <span dir="auto" data-e2e="limits-load-all">
-                {T.loadAll(limits.pressure, limits.ci)}
-              </span>
-              <span dir="auto" data-e2e="limits-load-focus">
-                {T.loadFocus(limits.pressureOther, limits.ciOther)}
-              </span>
-              <span dir="auto" data-e2e="limits-load-finish">
-                {T.loadFinish(limits.finishCap)}
-              </span>
+            {/* Its own direction, so a right-to-left page reads it whole and in order. */}
+            <span dir="auto" class="tabular-nums" data-e2e="limits-load-all">
+              {T.loadNow(limits.pressure)}
             </span>
             <ChangedLine change={changes?.loadLimits} dataE2E="limits-load-changed" />
             {loadLimitsMessage
@@ -1479,7 +1435,7 @@ function LoadList(
         action={
           <Button
             variant="secondary"
-            class={TAP}
+            class={TOUCH_HEIGHT}
             disabled={lock !== null}
             onClick={() => onOpen({ kind: `load` })}
             aria-label={T.loadOpenLabel}

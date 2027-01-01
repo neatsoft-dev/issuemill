@@ -1,5 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { HONEYPOT_FIELD_NAME } from "@spy4x/platform/universal/honeypot"
 import { SignInCodeOutcome } from "../services/sign-in-codes.ts"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import { buildAuthData } from "../_testing/fake-auth.ts"
@@ -15,7 +16,7 @@ import {
   SIGN_IN_CODE_UNCONFIRMED,
 } from "./auth-sign-in-codes.ts"
 import { apiError } from "../_testing/api-error.ts"
-import { anonymousRoutes, buildApp, send } from "../_testing/auth-routes.ts"
+import { anonymousRoutes, buildApp, EMPTY_HONEYPOT, send } from "../_testing/auth-routes.ts"
 
 describe("auth routes sign in and sign up by e-mailed code (#391, #752)", () => {
   const request = anonymousRoutes.find((route) => route.path === "/auth/code")!
@@ -23,7 +24,10 @@ describe("auth routes sign in and sign up by e-mailed code (#391, #752)", () => 
   const resend = anonymousRoutes.find((route) => route.path === "/auth/code/resend")!
   /** The headers of an anonymous request from `ip`. */
   const from = (ip: string) => ({ ...sameOriginWithoutCookieHeaders, "x-real-ip": ip })
-  const askFor = (body: unknown, ip = "192.0.2.1") => ({ route: { ...request, body }, ip })
+  const askFor = (body: object, ip = "192.0.2.1") => ({
+    route: { ...request, body: { ...EMPTY_HONEYPOT, ...body } },
+    ip,
+  })
 
   it("answers the same for every address and asks for the code with the address normalised", async () => {
     const { app, codes } = buildApp(null)
@@ -49,6 +53,24 @@ describe("auth routes sign in and sign up by e-mailed code (#391, #752)", () => 
     }
 
     expect(codes.map((code) => code.next)).toEqual(["/notes?tag=work", null, null])
+  })
+
+  it("refuses a request without the honeypot field or with it filled with 400, mailing no code", async () => {
+    const { app, codes } = buildApp(null)
+
+    const missing = await send(
+      app,
+      { ...request, body: { email: "alice@example.com" } },
+      from("192.0.2.1"),
+    )
+    const filled = await send(
+      app,
+      askFor({ email: "alice@example.com", [HONEYPOT_FIELD_NAME]: "alice" }).route,
+      from("192.0.2.2"),
+    )
+
+    expect([missing.status, filled.status]).toEqual([400, 400])
+    expect(codes).toEqual([])
   })
 
   it("refuses an address it cannot normalise, and queues nothing", async () => {
@@ -150,10 +172,11 @@ describe("auth routes sign in and sign up by e-mailed code (#391, #752)", () => 
       next: "/notes",
       created: false,
       secondFactorPending: true,
+      invitationAccepted: false,
     })
   })
 
-  it("says a new account was made, and sends a guest whose address is taken to the switch", async () => {
+  it("says a new account was made and joined its invitation's group, and sends a guest whose address is taken to the switch", async () => {
     const created = buildApp(null, {
       signIn: {
         completeSignInCode: async () => ({
@@ -161,6 +184,7 @@ describe("auth routes sign in and sign up by e-mailed code (#391, #752)", () => 
           signedIn: buildAuthData(),
           email: "new@example.com",
           next: null,
+          invitationAccepted: true,
         }),
       },
     })
@@ -179,8 +203,53 @@ describe("auth routes sign in and sign up by e-mailed code (#391, #752)", () => 
       next: null,
       created: true,
       secondFactorPending: false,
+      invitationAccepted: true,
     })
     expect(await switched.json()).toEqual({ guestTaken: true })
+  })
+
+  it("hands the code's sign-in a referral code, and ignores a malformed one instead of refusing", async () => {
+    const valid = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    const referrals: unknown[] = []
+    const { app } = buildApp(null, {
+      signIn: {
+        completeSignInCode: (_c, _code, _invitation, referral) => {
+          referrals.push(referral)
+          return Promise.resolve({ outcome: SignInCodeOutcome.Unconfirmed })
+        },
+      },
+    })
+    const statuses = []
+    for (const referral of [valid, "not-a-code", "", "x".repeat(65), undefined]) {
+      const response = await send(
+        app,
+        { ...redeem, body: { code: "abcd1234", referral } },
+        sameOriginWithoutCookieHeaders,
+      )
+      statuses.push(response.status)
+    }
+
+    expect(referrals).toEqual([valid, null, null, null, null])
+    expect(statuses).toEqual([409, 409, 409, 409, 409])
+  })
+
+  it("closes the guest's other sockets when a code keeps the guest's account", async () => {
+    const { app, emitted } = buildApp(null, {
+      signIn: {
+        completeSignInCode: () =>
+          Promise.resolve({
+            outcome: SignInCodeOutcome.GuestKept,
+            signedIn: buildAuthData({ user: { id: 7 } }),
+            email: "new@example.com",
+            next: null,
+            invitationAccepted: false,
+          }),
+      },
+    })
+    const response = await send(app, redeem, sameOriginWithoutCookieHeaders)
+
+    expect(response.status).toBe(200)
+    expect(emitted.map((event) => event.data.userId)).toEqual([7])
   })
 
   it("tells the mailbox's holder that an unconfirmed account uses the address", async () => {
@@ -192,6 +261,9 @@ describe("auth routes sign in and sign up by e-mailed code (#391, #752)", () => 
     const response = await send(app, redeem, sameOriginWithoutCookieHeaders)
 
     expect(response.status).toBe(409)
-    expect((await apiError(response)).message).toBe(SIGN_IN_CODE_UNCONFIRMED)
+    expect(await apiError(response)).toMatchObject({
+      message: SIGN_IN_CODE_UNCONFIRMED,
+      reason: `SIGN_IN_CODE_UNCONFIRMED`,
+    })
   })
 })

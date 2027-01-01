@@ -1,7 +1,8 @@
 import { type ArkErrors, type } from "arktype"
 import type { Command, Query } from "@spy4x/platform/cqrs"
 import type { Actor } from "@domain/identity"
-import { canRead, type GroupColor, GroupError, GroupRole, type GroupSummary } from "./+lib.ts"
+import { type GroupColor, GroupError, GroupRole, type GroupSummary } from "./group.ts"
+import { canRead } from "./permissions.ts"
 import type { MoveAllAllowances } from "./move-all.ts"
 
 /**
@@ -79,7 +80,7 @@ export interface GroupExportSettings {
   timeZone?: string
 }
 
-/** Why a file cannot be imported. The app words each one; see `libs/ui/group-import-screen.tsx`. */
+/** Why a file cannot be imported. The app words each one; see `libs/ui/groups/group-import-screen.tsx`. */
 export type GroupImportProblem =
   /** Not JSON, or JSON that is not a group export. */
   | { kind: "not_export" }
@@ -147,16 +148,25 @@ export interface GroupFilePart {
   other: string
 }
 
-/** What a checked file holds: the group's name and how many of each kind, in display order. */
+/**
+ * What a checked file holds: the group's name and how many of each kind, in display order.
+ * `skipped` lists the kinds this app has switched off (such as the notes with `NOTES=false`) that
+ * the file holds entries of: the import leaves them out. It is empty when nothing is left out.
+ */
 export interface GroupImportSummary {
   name: string
   parts: GroupFilePart[]
+  skipped: GroupFilePart[]
 }
 
-/** The group an import created, and what went into it. */
+/**
+ * The group an import created, and what went into it. `skipped` lists what it left out, as in
+ * {@link GroupImportSummary}.
+ */
 export interface GroupImportResult {
   group: GroupSummary
   parts: GroupFilePart[]
+  skipped: GroupFilePart[]
 }
 
 /** Only the owner exports: the file holds everything the group keeps. */

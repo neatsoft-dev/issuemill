@@ -9,8 +9,6 @@ import {
   deployRefusalAt,
   type MarkerRead,
   readDeployMarker,
-  removeDeployMarker,
-  writeDeployMarker,
 } from "./deploy-marker.ts"
 
 const COMMIT = `a`.repeat(40)
@@ -72,8 +70,8 @@ Deno.test(`a marker from the future still counts as fresh`, () => {
   )
 })
 
-Deno.test(`a marker 45 minutes old or older is ignored, so a left-behind one never stops the engine`, () => {
-  expect(DEPLOY_MARKER_MAX_MS).toBe(45 * MIN)
+Deno.test(`a marker 135 minutes old or older is ignored, so a left-behind one never stops the engine`, () => {
+  expect(DEPLOY_MARKER_MAX_MS).toBe(135 * MIN)
   expect(deployRefusal(ok(NOW - DEPLOY_MARKER_MAX_MS), NOW)).toBeNull()
   expect(deployRefusal(ok(NOW - 3 * 60 * MIN), NOW)).toBeNull()
 })
@@ -101,14 +99,39 @@ Deno.test(`a marker that cannot be read refuses starts, as the old-engine guard 
   expect(lines).toEqual([])
 })
 
-Deno.test(`a written marker reads back as fresh, and a removed one as missing`, async () => {
-  const files = new Map<string, string>()
-  const fs = memoryFs(files)
-  await writeDeployMarker(fs, PATH, { commit: COMMIT, since: NOW }, 42)
-  expect([...files.keys()]).toEqual([PATH])
+Deno.test(`a marker on disk reads back as fresh, and a removed one as missing`, async () => {
+  const fs = memoryFs(new Map([[PATH, `{"commit":"${COMMIT}","since":${NOW}}\n`]]))
   expect(await readDeployMarker(fs, PATH)).toEqual(ok(NOW))
   expect(await deployRefusalAt(fs, PATH, NOW + MIN, () => {})).toContain(`aaaaaaa`)
-  await removeDeployMarker(fs, PATH)
-  await removeDeployMarker(fs, PATH)
+  await fs.remove(PATH)
   expect(await readDeployMarker(fs, PATH)).toEqual({ kind: `missing` })
+})
+
+/** Where the hold lives beside the marker. */
+const HOLD = `/home/someone/.local/state/issuemill/deploy-held`
+const refusalOf = (files: Record<string, string>, failing = new Set<string>()) =>
+  deployRefusalAt(memoryFs(new Map(Object.entries(files)), failing), PATH, NOW, () => {})
+
+Deno.test(`a hold refuses starts with its reason, however old, and a fresh marker speaks first`, async () => {
+  const held = { [HOLD]: `a database migration did not finish\n` }
+  const reason = `the engine is held until a deploy succeeds: a database migration did not finish`
+  expect(await refusalOf(held)).toBe(reason)
+  expect(await refusalOf({ ...held, [PATH]: `{"since":0}` })).toBe(reason)
+  expect(await refusalOf({ ...held, [PATH]: `not json` })).toBe(reason)
+  expect(await refusalOf({ ...held, [PATH]: `{"commit":"${COMMIT}","since":${NOW}}` }))
+    .toContain(`a deploy of aaaaaaa runs since`)
+})
+
+Deno.test(`an empty hold file still refuses starts`, async () => {
+  expect(await refusalOf({ [HOLD]: `` }))
+    .toBe(`the engine is held until a deploy succeeds: no reason was written`)
+})
+
+Deno.test(`a hold that cannot be read refuses starts`, async () => {
+  await expect(refusalOf({}, new Set([HOLD]))).rejects.toThrow(`Permission denied: ${HOLD}`)
+})
+
+Deno.test(`a marker without a commit, from a deploy without git, still refuses starts`, async () => {
+  expect(await refusalOf({ [PATH]: `{"since":${NOW}}` }))
+    .toBe(`a deploy runs since 2026-11-28T12:00:00.000Z`)
 })

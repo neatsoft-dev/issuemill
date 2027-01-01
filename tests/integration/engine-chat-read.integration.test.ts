@@ -4,12 +4,17 @@ import type postgres from "postgres"
 import { CHAT_TOOLS_MAX, CHAT_TURNS_MAX, CHATS_MAX } from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { keepChatImage } from "@server/engine-runs/chat-images.ts"
-import { readChat, readChats } from "@server/engine-runs/chat-read.ts"
-import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
-import { closeRun, insertRun } from "@server/engine-runs/store.ts"
+import {
+  closeRun,
+  insertRun,
+  keepChatImage,
+  readChat,
+  readChats,
+  RunEventKind,
+  RunStatus,
+} from "@server/engine-runs/+lib.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
-import { type GroupScope, readGroupScope } from "@server/engine-settings/groups.ts"
+import { type GroupScope, readGroupScope } from "@server/engine-settings/+lib.ts"
 import { accountInGroup, engineGroup, joinEngineGroup, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
@@ -55,7 +60,7 @@ async function run(
   result: Record<string, string> | null = null,
 ): Promise<string> {
   const id = uuidV7()
-  await insertRun(sql, { ...RUN, id, name: `chat`, startedAt: at(start) })
+  await insertRun(sql, { ...RUN, id, startedAt: at(start) })
   if (status !== RunStatus.Running) await closeRun(sql, id, status, at(start + 1), costMicros)
   if (result !== null) await sql`UPDATE runs SET result = ${sql.json(result)} WHERE id = ${id}`
   return id
@@ -207,7 +212,7 @@ Deno.test(`a chat about a run names the run and its status`, async () => {
     await turn(sql, id, `why did it fail?`, 3, null)
     expect((await readBoth(sql, app, id))?.about).toEqual({
       id: about,
-      name: `chat`,
+      name: RUN.name,
       issue: null,
       title: null,
       status: `failed`,
@@ -335,9 +340,9 @@ Deno.test(`the chats list is empty without chats`, async () => {
   await withSchema(async (sql, app) => {
     const viewer = await owner(sql)
     expect(await readChats(app, null, NOW, viewer, ADMIN))
-      .toEqual({ now: NOW.toISOString(), chats: [] })
+      .toEqual({ now: NOW.toISOString(), chats: [], hasMore: false })
     expect(await readChats(app, uuidV7(), NOW, viewer, ADMIN))
-      .toEqual({ now: NOW.toISOString(), chats: [] })
+      .toEqual({ now: NOW.toISOString(), chats: [], hasMore: false })
   })
 })
 
@@ -486,6 +491,16 @@ Deno.test(`a chat about a run of another group shows to no one outside it, an ad
   })
 })
 
+Deno.test(`a chat about the run of a private chat shows to that chat's starter only (#2235)`, async () => {
+  await withGroups(async ({ sql, app, runs, operator, admin }) => {
+    await sql`UPDATE runs SET name = 'chat' WHERE id = ${runs.g1}`
+    await turn(sql, await chat(sql, null, 1, operator), `why?`, 1, runs.g1)
+    const id = await chat(sql, runs.g1, 2, admin)
+    expect(await sees(app, id, operator, UserRole.OPERATOR)).toBe(true)
+    expect(await sees(app, id, admin, UserRole.ADMIN)).toBe(false)
+  })
+})
+
 Deno.test(`a chat about a run of no group shows to an administrator only`, async () => {
   await withGroups(async ({ sql, app, runs, operator, admin }) => {
     const id = await chat(sql, runs.none, 1, operator)
@@ -506,6 +521,31 @@ Deno.test(`the chats about a run the viewer does not see list empty`, async () =
     await chat(sql, runs.g2, 1, operator)
     const scope = await readGroupScope(app, operator, UserRole.OPERATOR)
     expect((await readChats(app, runs.g2, NOW, operator, scope)).chats).toEqual([])
+  })
+})
+
+Deno.test(`the chats list flags only older visible chats matching the requested run`, async () => {
+  await withGroups(async ({ sql, app, runs, operator, admin }) => {
+    const scope = await readGroupScope(app, operator, UserRole.OPERATOR)
+    const ids: string[] = []
+    for (let i = CHATS_MAX - 1; i >= 0; i--) ids.push(await chat(sql, runs.g1, i, admin))
+    const other = await chat(sql, runs.none, CHATS_MAX, admin)
+
+    const visible = await readChats(app, null, NOW, operator, scope)
+    expect(visible.chats.map((row) => row.id)).toEqual(ids)
+    expect(visible.hasMore).toBe(false)
+    const adminScope = await readGroupScope(app, admin, UserRole.ADMIN)
+    const filtered = await readChats(app, runs.g1, NOW, admin, adminScope)
+    expect(filtered.chats.map((row) => row.id)).toEqual(ids)
+    expect(filtered.hasMore).toBe(false)
+
+    const all = await readChats(app, null, NOW, admin, adminScope)
+    expect(all.chats.map((row) => row.id)).toEqual([other, ...ids.slice(0, -1)])
+    expect(all.hasMore).toBe(true)
+    const newest = await chat(sql, runs.g1, CHATS_MAX + 1, admin)
+    const expanded = await readChats(app, runs.g1, NOW, operator, scope)
+    expect(expanded.chats.map((row) => row.id)).toEqual([newest, ...ids.slice(0, -1)])
+    expect(expanded.hasMore).toBe(true)
   })
 })
 

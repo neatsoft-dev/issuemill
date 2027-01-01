@@ -4,7 +4,8 @@ import type { PublicBlogPostSummary } from "@domain/blog"
  * Blog post covers. A post file's cover is a file in the repository
  * (`libs/server/blog/seed-posts/covers/`, served at {@link COVERS_PATH}): one SVG, or a WebP in
  * three widths; a
- * product's post may name an `https://` picture instead (`coverUrl`).
+ * product's post may name an `https://` picture instead (`coverUrl`). Images uploaded from the editor
+ * are for a post's body, not its cover: `apps/mpa/routes/blog/images/`.
  *
  * @module
  */
@@ -74,7 +75,7 @@ export function ogCard(
 }
 
 /** How wide a cover is drawn in a post list: beside the text from 640 px, full width below. */
-export const LIST_COVER_SIZES = `(min-width: 640px) 192px, calc(100vw - 32px)`
+export const LIST_COVER_SIZES = `(min-width: 640px) 224px, calc(100vw - 32px)`
 
 /** The cover of `post` as a `PostList` row draws it, or `undefined` when it has none. */
 export function listCoverImage(

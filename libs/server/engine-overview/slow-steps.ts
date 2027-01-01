@@ -1,6 +1,6 @@
 import type postgres from "postgres"
 import { MAX_TOOL, RANKED_SHOWN, type SlowStep, stepRun } from "@domain/engine"
-import { slugProject } from "@server/engine-settings/install.ts"
+import { slugProject } from "@server/engine-settings/+lib.ts"
 import { acrossSpan, before, type Span } from "./since.ts"
 
 /** A slow step as `v_slow_steps` gives it, without its `summary`, which holds the call's input. */

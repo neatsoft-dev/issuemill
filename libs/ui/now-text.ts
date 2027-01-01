@@ -20,9 +20,6 @@ export const STALE_CHECK_MS = 15 * MINUTE
 /** How many "Needs you" rows Now shows before "Show N more". */
 export const NEEDS_YOU_SHOWN = 10
 
-/** How long Now shows nothing while it loads, before the skeletons appear. */
-export const SKELETON_DELAY_MS = 300
-
 /** How long "Live again." stays after the live connection comes back. */
 export const LIVE_AGAIN_MS = 4000
 
@@ -74,15 +71,15 @@ export type NowBanner =
   | { kind: `unread`; repo: string }
 
 /**
- * A pause's end as a screen shows it: the time alone when it falls on the same calendar day as
+ * A moment as a screen shows it: the time alone when `at` falls on the same calendar day as
  * `now` in the person's time zone, else the date and time.
  */
-export function pauseEndLabel(
+export function dayAwareTime(
   format: Pick<Formatters, `date` | `time` | `dateTime`>,
-  until: string,
+  at: string,
   now: Date | string,
 ): string {
-  return format.date(until) === format.date(now) ? format.time(until) : format.dateTime(until)
+  return format.date(at) === format.date(now) ? format.time(at) : format.dateTime(at)
 }
 
 /**
@@ -92,7 +89,7 @@ export function pauseEndLabel(
  */
 export function nowBanners(overview: EngineOverview): NowBanner[] {
   const { checkedAt, failures } = overview.waiting
-  const { paused, pausedUntil } = overview.banner
+  const { paused, pausedUntil } = overview.banner ?? { paused: null, pausedUntil: null }
   const stale = checkedAt !== null &&
     Date.parse(overview.now) - Date.parse(checkedAt) > STALE_CHECK_MS
   return [
@@ -110,8 +107,7 @@ export const ANSWER_SHOWN_CHARS = 40
 /**
  * What an answered row says it was answered with: the chosen option, a question's typed answer
  * (its first line, cut at {@link ANSWER_SHOWN_CHARS}), "Done" for Mark done, or "Own answer" for a
- * decision answered with a note alone. The engine stores a question's answer as Mark done with a
- * note, so the row's kind tells the two apart.
+ * decision answered with a note alone. Older typed replies were stored as Mark done with a note.
  */
 export function answeredWith(kind: string, answer: WaitingAnswer, t: Translator<string>): string {
   if (answer.option !== null) return answer.option

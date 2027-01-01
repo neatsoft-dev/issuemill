@@ -19,13 +19,13 @@ import {
   type RunListRow,
   runTitle,
 } from "@domain/engine"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
-import { ARABIC, ENGLISH } from "./i18n-testing.ts"
+import { ARABIC, ENGLISH } from "./shell/i18n-testing.ts"
 import { RUNS_TEXT, RunsScreen, type RunsScreenProps } from "./runs-screen.tsx"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { LOADING_DELAY_MS as SKELETON_DELAY_MS } from "./notes/notes-screen.tsx"
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
@@ -243,6 +243,13 @@ describe(`Runs' rows`, () => {
     expect(texts).toContain(`#104 Crypto accounts`)
     expect(texts).toContain(`shop`)
     expect(bdis.some((bdi) => bdi.querySelector(`time`) !== null)).toBe(true)
+  })
+
+  it(`keeps a long project's full name in the project cell's tooltip`, async () => {
+    const project = `a-project-with-a-long-name-0123abcd`
+    await mount({ all: [run(1, { project })] })
+    const cell = rows()[0].children[1]
+    expect(cell.querySelector(`[title]`)?.getAttribute(`title`)).toBe(project)
   })
 
   it(`draws no numbered pager, and counts every run kept, not only those shown`, async () => {
@@ -603,6 +610,7 @@ describe(`Runs' keys`, () => {
 
 describe(`Runs' states`, () => {
   it(`says the runs shown are a copy, with the time it was taken, even while online`, async () => {
+    using _time = new FakeTime(NOW)
     await mount({ readAt: NOW, failure: `unreachable` })
     expect(one(`runs-offline`)?.textContent).toBe(
       `Not live: showing runs as of 10:00. Live updates resume once the server answers.`,
@@ -614,7 +622,16 @@ describe(`Runs' states`, () => {
     expect(one(`runs-offline`)).toBeNull()
   })
 
+  it(`names the date of a copy taken on another day`, async () => {
+    using _time = new FakeTime(Date.parse(NOW) + 24 * 3_600_000)
+    await mount({ readAt: NOW, failure: `unreachable` })
+    expect(one(`runs-offline`)?.textContent?.replace(/\s/g, ` `)).toBe(
+      `Not live: showing runs as of 12 Nov 2026, 10:00. Live updates resume once the server answers.`,
+    )
+  })
+
   it(`says the runs shown are a copy in Arabic, with the time in the sentence`, async () => {
+    using _time = new FakeTime(NOW)
     await mount({ readAt: NOW, failure: `unreachable` }, ARABIC)
     const notice = one(`runs-offline`)?.textContent
     expect(notice).toBe(ARABIC.t(`OfflineCopy.runs`, { time: `10:00` }))

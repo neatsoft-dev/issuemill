@@ -7,7 +7,7 @@
  * @module
  */
 import { RunMode } from "@domain/engine"
-import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
+import type { Outcome, StartInput } from "@server/engine-runs/+lib.ts"
 import { type Run, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { type Digest, FAILED } from "./digest.ts"
 
@@ -25,7 +25,7 @@ export const SUMMARY_MAX_CHARS = 1200
 
 /** The run's name on the Runs page. */
 export const SUMMARY_NAME = `digest-summary`
-/** The run's deadline: systemd stops its unit then. */
+/** The run's deadline: its supervisor stops it then. */
 export const SUMMARY_DEADLINE_SEC = 90
 /** How long the report waits for the run's answer, its deadline and the unit's stop included. */
 export const SUMMARY_WAIT_MS = 120_000
@@ -44,7 +44,7 @@ export interface SummaryInput {
   spentTodayUsd: number
   dailyLimitsUsd: number
   leadPaused: boolean
-  waitingOnYou: { kind: `needs_owner` | `injection`; issue: string | null; text: string }[]
+  waitingOnYou: { kind: string; issue: string | null; text: string | null }[]
   waitingOnYouNotListed: number
   failedRuns: { issue: string | null; status: string }[]
   failedRunsNotListed: number
@@ -66,19 +66,23 @@ function quote(text: string | null | undefined): string | null {
 }
 
 /**
+ * The place of an ask's kind among what waits on the owner: agents' questions, blocked issues, any
+ * other ask, then the owner's own chores on GitHub, which are many and weeks old.
+ */
+function askRank(kind: string): number {
+  if (kind === `decision` || kind === `question`) return 0
+  if (kind === `blocked`) return 1
+  return kind === `manual` || kind === `outside` ? 3 : 2
+}
+
+/**
  * The model's input from `d`: what waits on the owner, failures, spend and the top bottlenecks.
  * Each list and each agent text is capped, so its size has a fixed upper bound whatever the night
  * was like.
  */
 export function summaryInput(d: Digest): SummaryInput {
   const usd = (micros: number) => Math.round(micros / 1e4) / 100
-  const owner = d.runs.flatMap((run) =>
-    ([[`needs_owner`, run.answer?.needsOwner], [`injection`, run.answer?.injection]] as const)
-      .flatMap(([kind, text]) => {
-        const said = quote(text)
-        return said ? [{ kind, issue: run.issue, text: said }] : []
-      })
-  )
+  const owner = d.needsYou.toSorted((a, b) => askRank(a.kind) - askRank(b.kind))
   const failed = d.runs.filter((run) => FAILED.includes(run.status))
   const rest = (list: unknown[]) => Math.max(0, list.length - SUMMARY_ITEMS_MAX)
   return {
@@ -88,7 +92,11 @@ export function summaryInput(d: Digest): SummaryInput {
     spentTodayUsd: usd(d.todayMicros),
     dailyLimitsUsd: d.limitsUsd,
     leadPaused: d.paused !== null,
-    waitingOnYou: owner.slice(0, SUMMARY_ITEMS_MAX),
+    waitingOnYou: owner.slice(0, SUMMARY_ITEMS_MAX).map(({ kind, issue, title, reason }) => ({
+      kind,
+      issue,
+      text: quote([title, reason].filter(Boolean).join(`: `)),
+    })),
     waitingOnYouNotListed: rest(owner),
     failedRuns: failed.slice(0, SUMMARY_ITEMS_MAX).map((run) => ({
       issue: run.issue,

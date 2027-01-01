@@ -3,22 +3,16 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { type EngineSpend, rangeDays } from "@domain/engine"
-import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
-import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
-import {
-  createOldEngine,
-  insertSample,
-  SAMPLE_ROWS,
-  type SqliteRow,
-} from "@server/engine-mirror/testing/old-engine.ts"
+import { type Sample, SAMPLE_ROWS } from "@server/engine-overview/testing/sample.ts"
+import { addLesson, closeKind, expireLessons } from "@server/engine-lessons/lessons.ts"
 import { readKpis } from "@server/engine-overview/kpis.ts"
-import { readEngineOverview } from "@server/engine-overview/read-overview.ts"
+import { readAdminOverview, readEngineOverview } from "@server/engine-overview/read-overview.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
-import { readGroupScope } from "@server/engine-settings/groups.ts"
+import { readGroupScope } from "@server/engine-settings/+lib.ts"
 import { type CiWaits, type LessonRecord, timeLostRows } from "@server/engine-overview/time-lost.ts"
 import {
+  ACROSS_FIXTURE,
   FIXTURE_NOW,
-  insertAcrossFixture,
   spend as sessionSpend,
 } from "@server/engine-overview/testing/fixture.ts"
 import { createEngineRoute } from "../../apps/api/routes/engine.ts"
@@ -38,6 +32,7 @@ import {
   onAccount,
   otherGroup,
 } from "./engine-groups.ts"
+import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -58,14 +53,10 @@ const fixture = migratedSchema({ max: 4, appMax: 2 })
  */
 async function withSchema(
   body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
-  extra: Record<string, SqliteRow[]> = {},
+  extra: Sample = {},
 ): Promise<void> {
   await fixture.withSchema(async (sql, app) => {
-    const db = createOldEngine()
-    insertAcrossFixture(db)
-    insertSample(db, extra)
-    const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
-    if (!result.success) throw new Error(`the pass failed: ${result.error}`)
+    await seedEngine(sql, ...ACROSS_FIXTURE, extra)
     await body(sql, app)
   })
 }
@@ -92,6 +83,7 @@ function api(app: postgres.Sql, role: UserRole | null, userId = 1) {
     digests: notHere,
     digest: notHere,
     pushes: notHere,
+    dictate: null,
     chatImagesFull: notHere,
     stripChatImage: notHere,
     keepChatImage: notHere,
@@ -158,8 +150,8 @@ async function expectSectionsMatchSql(sql: postgres.Sql, spend: EngineSpend) {
 
   const lessons = await sql<LessonRecord[]>`
     SELECT left(kind, 100) AS kind, left(detail, 201) AS detail, minutes, tokens::float8 AS tokens
-    FROM engine_lessons WHERE status = 'open' AND minutes > 0
-      AND engine_local_day(at) BETWEEN ${from} AND ${last}
+    FROM (SELECT * FROM lessons UNION ALL SELECT * FROM engine_lessons) AS both_tables
+    WHERE minutes > 0 AND engine_local_day(at) BETWEEN ${from} AND ${last}
     ORDER BY minutes DESC, at, id`
   const [ci] = await sql<(Omit<CiWaits, `micros`> & { micros: string | null })[]>`
     SELECT COUNT(*)::int4 AS waits, SUM(sec)::float8 AS sec,
@@ -217,6 +209,57 @@ Deno.test(`a range that cuts through the data leaves out the days around it`, as
   })
 })
 
+Deno.test(`Spend counts recorded lessons of both tables, open, closed or expired, from the span's start to before its end`, async () => {
+  // 1 and 2 October in the engine's zone, where the fixture has nothing.
+  const since = new Date(`2026-09-30T17:00:00.000Z`)
+  const until = new Date(`2026-10-02T17:00:00.000Z`)
+  const inside = new Date(`2026-10-01T08:00:00.000Z`)
+  const extra = {
+    lessons: [{
+      ...SAMPLE_ROWS.lessons[0],
+      id: `01a1cc63-0000-7000-8000-0000000000f1`,
+      run_id: null,
+      at: inside.toISOString(),
+      kind: `flaky-test`,
+      minutes: 5,
+      tokens: 100,
+      detail: `old engine`,
+      status: `closed`,
+      closed_reason: `fixed`,
+    }],
+  }
+  await withSchema(async (sql, app) => {
+    const record = (kind: string, minutes: number | null, detail: string, at = inside) =>
+      addLesson(sql, at, { kind, minutes, tokens: null, detail, runId: null })
+    await record(`flaky-test`, 8, `new engine`)
+    await record(`rework`, 6, `at the start`, since)
+    await record(`rework`, null, `no minutes`)
+    await record(`rework`, 0, `zero minutes`)
+    await record(`stall`, 99, `before the start`, new Date(since.getTime() - 1))
+    await record(`stall`, 98, `at the end`, until)
+    await record(`tooling-bug`, 4, `left to expire`)
+    const timeLost = async () => (await spendOf(app, `?from=2026-10-01&to=2026-10-02`)).timeLost
+    const rows = [
+      {
+        label: `Flaky test`,
+        note: `new engine (and 1 more)`,
+        minutes: 13,
+        tokens: 100,
+        micros: null,
+      },
+      { label: `Rework`, note: `at the start`, minutes: 6, tokens: null, micros: null },
+      { label: `Tooling bug`, note: `left to expire`, minutes: 4, tokens: null, micros: null },
+    ]
+    expect(await timeLost()).toEqual(rows)
+
+    expect(await closeKind(sql, `flaky-test`, `Filed #1`)).toBe(1)
+    // A month on, every lesson still open has had no newer one of its kind for 7 days.
+    const later = new Date(new Date(FIXTURE_NOW).getTime() + 30 * 24 * 60 * 60 * 1000)
+    expect(await expireLessons(sql, later, null)).toBe(6)
+    expect(await timeLost()).toEqual(rows)
+  }, extra)
+})
+
 Deno.test(`a range past today charts only up to today, and one after today charts nothing`, async () => {
   await withSchema(async (sql, app) => {
     const month = await spendOf(app, ``)
@@ -250,7 +293,7 @@ Deno.test(`today, the group limits' sum and the key figures are as of now whatev
       expect(spend.todayMicros).toBe(Number(today.micros))
       expect(spend.kpis).toEqual(overview.kpis)
       expect(spend.limitsUsd).toBe(300)
-      expect(spend.lastImport).toBe(overview.banner.lastImport)
+      expect(spend.lastImport).toBeNull()
     }
   })
 })
@@ -357,14 +400,13 @@ Deno.test(`an administrator in one group sees its projects and those of no group
     expect(spend.todayMicros).toBe(host.todayMicros - ZOND_RUN.cost_micros)
     const [week] = await sql<{ micros: string }[]>`
       SELECT COALESCE(SUM(cost_micros), 0)::text AS micros FROM engine_runs
-      WHERE started_at >= ${new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)}
-        AND id <> ${ZOND_RUN.id}`
+      WHERE engine_local_day(started_at) >= '2026-11-06' AND id <> ${ZOND_RUN.id}`
     expect(spend.kpis.cost7Micros).toBe(Number(week.micros))
     expect([spend.held.map((group) => group.id), spend.limitsUsd]).toEqual([[seed], 100])
   })
 })
 
-Deno.test(`an operator in one group sees only its projects, in rows and totals, by the project page's rules`, async () => {
+Deno.test(`an operator in one group sees only its projects, in rows and totals`, async () => {
   await withTwoGroups(async (sql, app, { seed }) => {
     const operator = await member(sql, seed)
     const kpis = await readKpis(app, new Date(FIXTURE_NOW), (project) => project === `seed`)
@@ -415,12 +457,29 @@ Deno.test(`a project of a deleted group counts as no group: an administrator see
   })
 })
 
-Deno.test(`on an empty database every viewer gets the host's empty Spend`, async () => {
+Deno.test(`Spend reports a completed idle import while the admin banner keeps session activity`, async () => {
   await fixture.withSchema(async (sql, app) => {
+    const activity = `2026-11-11T21:00:00.000Z`
+    const completed = `2026-11-11T21:59:00.123Z`
+    const now = new Date(FIXTURE_NOW)
+    await seedEngine(sql, { sessions: [sessionSpend(`idle`, `project`, activity, 0).session] })
+    await sql`INSERT INTO engine_import_completion (completed_at) VALUES (${completed})`
+    const spend = await readEngineSpend(app, now, WEEK)
+    expect(spend.empty).toBe(false)
+    expect(spend.lastImport).toBe(completed)
+    expect((await readAdminOverview(app, now)).banner.lastImport).toBe(activity)
+  })
+})
+
+Deno.test(`on an empty database an import leaves Spend empty for every viewer until a run`, async () => {
+  await fixture.withSchema(async (sql, app) => {
+    await sql`INSERT INTO engine_import_completion (completed_at) VALUES (${new Date(FIXTURE_NOW)})`
     const host = JSON.parse(JSON.stringify(await readEngineSpend(app, new Date(FIXTURE_NOW), WEEK)))
     expect(host.empty).toBe(true)
     for (const role of [UserRole.ADMIN, UserRole.OPERATOR]) {
       expect(await spendOf(app, WEEK_QUERY, role, await member(sql))).toEqual(host)
     }
+    await seedEngine(sql, { runs: [SAMPLE_ROWS.runs[0]] })
+    expect((await readEngineSpend(app, new Date(FIXTURE_NOW), WEEK)).empty).toBe(false)
   })
 })

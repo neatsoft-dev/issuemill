@@ -2,8 +2,14 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { recordTimeZone } from "@server/engine-settings/install.ts"
+import { recordTimeZone } from "@server/engine-settings/+lib.ts"
 import { applyMigrations } from "./migrations.ts"
+import {
+  changeDatabases,
+  createMarked,
+  createTestDatabase,
+  dropTestDatabase,
+} from "./test-database.ts"
 
 interface Fixture {
   max: number
@@ -15,8 +21,13 @@ interface Fixture {
 type Case = (sql: postgres.Sql, app: postgres.Sql, schema: string) => Promise<void>
 
 /**
- * One schema per serial test file. Each case gets new pools so session settings, prepared
- * statements and locks cannot cross cases. Use withFreshSchema for DDL and partial migrations.
+ * One database per serial test file, copied ready-made ({@link createTestDatabase}). Each case gets
+ * new pools so session settings, prepared statements and locks cannot cross cases. Use
+ * withFreshSchema for DDL, and for partial migrations, which run on an empty database.
+ *
+ * The tables are in a schema named like the database, and `public` is empty, so a case can tell its
+ * own change notices from another file's. A connection a case opens itself needs
+ * `database: schema`: Postgres delivers a notice inside one database only.
  */
 export function migratedSchema({ max, camel, appMax, seed }: Fixture) {
   let shared: string | undefined
@@ -32,18 +43,44 @@ export function migratedSchema({ max, camel, appMax, seed }: Fixture) {
       onnotice: () => {},
     })
     try {
-      await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+      await dropTestDatabase(admin, schema)
     } finally {
       await admin.end({ timeout: 5 })
     }
   }
 
-  /** Only publish a shared schema once its migrations have succeeded. */
+  async function create(schema: string, names?: readonly string[]) {
+    const settings = {
+      ...buildPostgresOptions(requireDbConnection()),
+      max: 1,
+      onnotice: () => {},
+    }
+    const admin = postgres(settings)
+    const own = postgres({ ...settings, database: schema })
+    try {
+      if (names) {
+        await changeDatabases(admin, () => createMarked(admin, schema))
+        await own`CREATE SCHEMA ${own(schema)}`
+        await own`SELECT set_config('search_path', ${schema}, false)`
+        await applyMigrations(own, names)
+      } else {
+        await createTestDatabase(admin, schema)
+        await own`ALTER SCHEMA public RENAME TO ${own(schema)}`
+        await own`CREATE SCHEMA public`
+        await own`GRANT USAGE ON SCHEMA public TO PUBLIC`
+      }
+    } finally {
+      await Promise.all([own.end({ timeout: 5 }), admin.end({ timeout: 5 })])
+    }
+  }
+
+  /** Only publish a shared database once it is complete. */
   async function run(body: Case, fresh: boolean, names?: readonly string[]) {
     const reuse = fresh ? undefined : shared
     const schema = reuse ?? `test_${uuidV7().replaceAll(`-`, ``)}`
     const options = {
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       connection: { options: `-c search_path=${schema}`, application_name: schema },
       onnotice: () => {},
     }
@@ -53,8 +90,7 @@ export function migratedSchema({ max, camel, appMax, seed }: Fixture) {
       if (reuse) {
         await reset(sql)
       } else {
-        await sql`CREATE SCHEMA ${sql(schema)}`
-        await applyMigrations(sql, names)
+        await create(schema, names)
         if (!fresh) shared = schema
       }
       await seed?.(sql)

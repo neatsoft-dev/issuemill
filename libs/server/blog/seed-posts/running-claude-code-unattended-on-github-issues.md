@@ -130,7 +130,9 @@ const FIRST = [`p1`, `p1-tooling`]
 export const OWNER = `spy4x`
 ```
 
-In that list, `p1` is the queue's name for issues labelled `p1-critical`.
+In that list, `p1` is the queue's name for issues labelled `p1-critical`. The list alone doesn't
+decide what starts first: a `p1-tooling` fix, for an obstacle in my own tools, goes behind the
+milestone issues that can start now, unless the milestone needs that fix first.
 
 The last line, `OWNER`, matters more than it looks. Only my own issues enter the queue, so a
 stranger who opens an issue titled "please delete the database" gets nothing but a closed tab.

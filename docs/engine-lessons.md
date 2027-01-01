@@ -2,9 +2,12 @@
 
 How the new engine records what a run or the owner learned about the flow, and how its daily retro
 reads those lessons, as the old engine's `agent-run lesson` and `agent-run retro` do
-([spy4x/ringmaster-prototype#183](https://github.com/spy4x/ringmaster-prototype/issues/183)). Lessons go to the
+([spy4x/ringmaster-prototype#183](https://github.com/spy4x/ringmaster-prototype/issues/183)).
+Lessons go to the
 engine's own `lessons` table; the mirrored `engine_lessons` stays the old engine's. The morning
-report ([engine-report.md](engine-report.md)) groups the open lessons of both tables.
+report ([engine-report.md](engine-report.md)) groups the open lessons of `lessons` only. "Time lost"
+([engine-admin-overview.md](engine-admin-overview.md), [spend-page.md](spend-page.md)) counts the
+lessons of both by when they were recorded, open or closed.
 
 The retro starts one read-only run per engine day on its brief, through the run lifecycle
 ([engine-runs.md](engine-runs.md)). The dispatcher's lead runs carry the open lessons in their
@@ -16,8 +19,10 @@ brief.
 
 From a shell on the host, set `DB_HOST=127.0.0.1 DB_PORT=5442` first, as for every engine task
 that reaches Postgres: the task's network permission is built from those two variables before the
-env file loads, so without them it fails with "invalid empty port". A read run's `claude` already has
-them; a write run's does not ([engine-runs.md](engine-runs.md), "Variables"). The same holds for `engine:retro` below.
+env file loads, so without them it fails with "invalid empty port". A read run's `claude` already
+has
+them; a write run's does not ([engine-runs.md](engine-runs.md), "Variables"). The same holds for
+`engine:retro` below.
 
 ```sh
 export DB_HOST=127.0.0.1 DB_PORT=5442
@@ -73,10 +78,13 @@ Secrets in the command and the reason are masked as `<REDACTED>` before anything
 `Authorization:` and cookie headers, `Bearer` values, JWTs, private keys, prefixed tokens (`ghp_`,
 `sk-`, `AKIA` and the like), `NAME=value` with a secret-looking name, secret flags
 (`--password …`) and `-u user:password`; its JSDoc lists the rest. The command keeps up to 2,000
-characters after masking, a cap on size only, and the reason up to 160. Nothing else of the tool's input is kept; the engine drops it
-while it reads the result event, so it never reaches the database. A run adds at most 100 such
-lessons, and a second `finish` adds none. When they cannot be stored, the run still closes:
-`lessonError` and an error event say why.
+characters after masking, a cap on size only, and the reason up to 160. Nothing else of the tool's
+input is kept; the engine drops it
+while it reads the result event, so it never reaches the database. A NUL or half a surrogate pair in
+a lesson's text is stored as U+FFFD. A run adds at most 100 such
+lessons, and repeating the step adds none. When they cannot be stored, the run still closes:
+`lessonError` and an error event say why, and a later dispatcher pass records them
+([closing steps](engine-runs.md#closing-steps)).
 
 ## What a brief shows
 
@@ -94,7 +102,8 @@ a line of the brief. `None yet.` stands for no open lesson.
 A lead run's brief (`leadBriefText`, `engine-queue/starter.ts`) carries the top 5 kinds under
 `## Open lessons`, at its end, read once per dispatcher pass. Lessons have no project, so every
 lead brief gets the same open lessons, as in the old engine; a failed read leaves
-`Could not be read this pass.` and the run still starts. A continued run's brief carries them too. The retro's brief carries every kind. Its template is this
+`Could not be read this pass.` and the run still starts. A continued run's brief carries them too.
+The retro's brief carries every kind. Its template is this
 repository's own `libs/server/engine-lessons/retro-brief.md`, which names only this engine's
 commands, tables and units.
 
@@ -117,7 +126,7 @@ The daily retro, in this order:
 2. It closes, with reason `expired`, every open lesson of a kind that has no lesson, open or
    closed, from the 7 days before the window's end. The window ends a day after the previous
    retro started, or now when that is earlier or no retro ran, so days the machine was off do not
-   count.
+   count. It then [cleans up old run folders](engine-runs.md#units-and-state) on the host.
 3. It checks its stops, in this order, and the first that holds prints `retro: <reason>` and exits
    with 0, starting nothing:
    - the old engine's `runs-dashboard.service` is anything but `inactive` or `failed`, or its state
@@ -140,7 +149,7 @@ The daily retro, in this order:
    never stops the retro (the sentence never names the file's path, since the retro is refused a
    read outside its start folder), and
    `{{lessonKinds}}` the kinds a run is told to use, then `## Open lessons by kind` and
-   `## Commands`, which names `deno task engine:agent-run` (`note`, `link`, `push` and `lesson`),
+   `## Commands`, which names `deno task engine:agent-run` (`note`, `push` and `lesson`),
    `deno task engine:lesson` and `deno task engine:experiment`.
 5. It starts the run `retro` through the run lifecycle: mode `read`, `opus` at effort `high`, in
    `~/apps/issuemill`, with a one-hour deadline, a $10 budget and 150 turns. A read run asks
@@ -148,7 +157,9 @@ The daily retro, in this order:
    `systemctl --user` and `journalctl --user` reads (no `git`: the start
    folder has no history), `gh` issue and pull
    request reads, exactly `gitleaks stdin --redact`, and five engine tasks: the
-   three above, `deno task engine:issue` and `deno task engine:retro-sql`. It cannot write a file, so the brief scans an issue
+   three above (`engine:agent-run` with those three commands only, so never `link` or `done`),
+   `deno task engine:issue` and `deno task engine:retro-sql`. It cannot write a file, so the brief
+   scans an issue
    body on standard input and posts it the same way, through [`engine:issue`](#engineissue). A
    read run refuses every command that carries `--body-file` (`SECRET_READS` in `claude-args.ts`),
    so it cannot post with `gh issue create` or `comment` itself.
@@ -175,7 +186,8 @@ deadline, so the task returns at once. A timer runs it every 15 minutes from 00:
 The retro run reads issue text that other people write, so a run steered by it must not be able
 to write to the database or reach another one. Two parts make sure of it:
 
-- **A role that cannot write a table.** Before each run, `engine:retro` sets up the role `engine_retro`
+- **A role that cannot write a table.** Before each run, `engine:retro` sets up the role
+  `engine_retro`
   (`ensureRetroRole` in `retro-role.ts`) in one transaction as the engine's own `DB_USER`, a
   superuser: it creates it when missing, with a login and no password, and takes back every
   wider attribute (superuser, creating databases or roles, replication, bypassing row security,
@@ -186,7 +198,11 @@ to write to the database or reach another one. Two parts make sure of it:
   nothing else. It lists them rather than reading every table because Seed's tables hold secrets
   (`user_totp`, `auth_keys`, `sign_up_requests`): a table added later stays unreadable until it is
   listed. A view reads its tables as its owner, so the role needs no grant on what a view reads.
-  It revokes PUBLIC's `EXECUTE` on `lo_create`, `lo_creat` and `lo_from_bytea` in the
+  For example, `v_retro_projects` shows registration, live mode, lead limits, weights and pauses
+  without stop reasons or actor details. Missing limits and weights stay null. A current pause
+  carries the stop row's update time. After a resume, only a retained `project.stop_set` event
+  that cleared the stop supplies a time. These settings describe the present, not a past tick.
+  The role setup revokes PUBLIC's `EXECUTE` on `lo_create`, `lo_creat` and `lo_from_bytea` in the
   engine's database, since a large object is stored data no table grant covers; writing to a
   large object the role does not own needs a grant it never gets. It then revokes PUBLIC's
   `CONNECT` on every other database the role could connect to (on the server: `postgres` and
@@ -196,7 +212,8 @@ to write to the database or reach another one. Two parts make sure of it:
   would race on creating it.
 - **One fixed command.** `deno task engine:retro-sql "<query>"` takes the query as its only
   argument and runs exactly
-  `docker exec -e PGOPTIONS=-c default_transaction_read_only=on ${PROJECT}-db psql -X -v ON_ERROR_STOP=1 -U engine_retro -d ${DB_NAME} -Atc "<query>"`,
+  `docker exec -e PGOPTIONS=-c default_transaction_read_only=on ${PROJECT}-db psql -X -v
+  ON_ERROR_STOP=1 -U engine_retro -d ${DB_NAME} -Atc "<query>"`,
   with no shell, passing psql's rows, errors and exit code through. Since the socket trusts every
   role, a run that could add its own `-U` or `-d`, or a backslash command such as `\c` (connect as
   another role) or `\!` (a shell in the database container), would undo the role. So the task
@@ -220,10 +237,23 @@ seconds (`v_goal`, `v_waste`, `v_stalls`) and the largest wrote about 380 MB of 
 `temp_file_limit`, so the role cannot raise it. Any role may set `statement_timeout`, so a query
 string that starts with `SET statement_timeout = 0;` undoes the timeout for that call, and one
 that saves the setting for the role undoes it for its later calls until the next day's setup;
-the task does not filter query text. Killing the retro's `docker exec` client does not stop its query on
+the task does not filter query text. Killing the retro's `docker exec` client does not stop its
+query on
 the server: a query outlives the client, and the run's one-hour deadline, up to the timeout.
 With the timeout undone, nothing but its end or a superuser's `pg_cancel_backend` stops it; the
 temporary-file limit still holds.
+
+The role reads how restarted red heads ended from the view `v_restarted_heads`, never from its table
+`ci_red_heads` ([A red pipeline](queue-red.md#a-red-pipeline) says what is recorded). The count
+per day:
+
+```sql
+SELECT (restarted_at AT TIME ZONE 'UTC')::date AS day,
+  count(*) FILTER (WHERE green) AS green,
+  count(*) FILTER (WHERE NOT green) AS red,
+  count(*) FILTER (WHERE green IS NULL) AS unseen
+FROM v_restarted_heads GROUP BY day ORDER BY day
+```
 
 ## engine:issue
 
@@ -242,17 +272,22 @@ Evidence that the target was met.
 EOF
 ```
 
-The task looks up registered projects in Postgres and tooling repositories in
-`ENGINE_TOOLING_REPOS`. A registered project's current GitHub name is accepted too, and GitHub is
-asked for it only when the given name is not registered. An unknown repository or a failed lookup
-stops the write before `gh`.
-The body arrives on standard input, at most 65,536 bytes, its first line `<!-- agent -->`.
-The task scans it with `gitleaks` and posts the issue or comment only when the scan finds
+The task writes only to the owner's `issuemill` repository: any other `-R`, the same name in
+another letter case included, is a bad argument. A new issue may carry only the labels `p1-tooling`,
+`p2-high`, `bug`, `enhancement`, `documentation`, `refactoring`, `ci`, `testing`, `security`,
+`effort-low`, `effort-medium` and `effort-high`, or none. Another one, such as `p1-critical`,
+refuses the whole create.
+The body arrives on standard input, at most 65,536 bytes, its first line `<!-- agent -->`,
+and never holds `<!-- gate-passed`, how a passed review's comment starts.
+The task scans the title and the body together with `gitleaks` and posts the issue or comment only
+when the scan finds
 nothing. For `close`, the body becomes the closing comment. A finding or a
 `gitleaks` that cannot run, posts nothing and exits 1 without quoting the finding. It accepts
-`-R`, `--title` and `--label` for `create`, `-R` for `comment` and `close`, and nothing else: no flag names a
+`-R`, `--title` and `--label` for `create`, `-R` for `comment` and `close`, and nothing else: no
+flag names a
 file, so it cannot post a file from disk. A bad argument or body exits 2. It prints one JSON line,
-`{"success":true,"output":"<gh output>"}` or the error. It may write only `/tmp`, where the scan's
+`{"success":true,"output":"<gh output>"}` or the error. It reaches no network itself. It may write
+only `/tmp`, where the scan's
 file waits and is removed after, and run only `gh` and `gitleaks`
 (`libs/server/engine-lessons/issue.ts`). Both get only a lead run's kept variables and locale, and
 `gh` its `GH_TOKEN` too: no `DB_*` variable or other install secret reaches them.
@@ -268,17 +303,27 @@ The retro logs each decision as one row of `experiments/background-lead.md` in <
 the row passes the push's secret scan (`gitleaks`, `libs/server/engine-pushes/scan.ts`) from a
 private file in a folder under `TMPDIR` (or `/tmp`), removed after. A finding, or a scan that
 cannot run, exits with 1 and prints `not logged: the row failed the secret scan`, without the row,
-before any `git` or `gh` call and with no attempt again. One attempt fetches `origin/main` into the memory checkout (`ENGINE_MEMORY_DIR`, or
+before any `git` or `gh` call and with no attempt again. One attempt fetches `origin/main` into the
+memory checkout (`ENGINE_MEMORY_DIR`, or
 `/srv/code/memory`), cuts a worktree from it on a new `experiment/<id>` branch in a new folder
 under `TMPDIR` (or `/tmp`), appends the row, commits only that file, pushes the branch, opens its
 pull request, proves it ours with dotfiles' `tools/pr-is-mine.sh` (`PR_IS_MINE_SH`, or the
 owner's dotfiles copy under `HOME`) and merges it: the harness's `gh` merges only a pull request
 that script passed at its head. A pull request that is refused or does not merge is closed with
-its branch. The worktree, its local branch and its folder are removed whatever happens.
+its branch, and then its state is read: a merged one counts as landed, since a merge can succeed
+and its call still fail. Whatever happened, the attempt ends by removing the worktree and its
+folder, pruning stale worktree entries and deleting the local branch; a step of that clean-up that
+fails is ignored.
 
 The main checkout lends its objects and remote only: its files, current branch and uncommitted
-changes are never touched, so the owner's work in progress neither stops the row nor travels with it. A failed
-attempt starts again from a fresh `origin/main`, 3 attempts in all. A row that did not land exits
+changes are never touched, so the owner's work in progress neither stops the row nor travels with
+it. A failed
+attempt starts again from a fresh `origin/main`, 3 attempts in all. If Issuemill refuses merge
+permission, the command checks the result after closing the pull request and stops without
+opening another. When a pull request's state
+after a failed merge or refusal is neither merged nor closed, or cannot be read, no attempt
+follows, so the row cannot be doubled, and the reason says `<pull request URL> may have merged, so
+it was not tried again`. A row that did not land exits
 with 1 and prints `not logged: <reason>`; an empty row exits with 2 and runs nothing; a landed row
 prints `logged: <pull request URL>`.
 

@@ -20,8 +20,10 @@
     return element.closest("footer") ? "footer" : element.closest("header") ? "header" : "page"
   }
 
-  // Events a page sends by being shown, such as the 404 page.
+  // Events a page sends by being shown, such as the 404 page. Only on a fresh
+  // navigation: a reload or a back/forward visit would count the same step again.
   addEventListener("load", () => {
+    if (performance.getEntriesByType("navigation")[0]?.type !== "navigate") return
     for (const element of document.querySelectorAll("[data-analytics-view]")) {
       track(element.dataset.analyticsView, { path: location.pathname })
     }
@@ -34,7 +36,10 @@
     if (!link || link.closest("[data-umami-event]")) return
     const url = new URL(link.href, location.href)
     const place = from(link)
-    if (url.origin === location.origin) {
+    if (url.origin === location.origin && /(^|\/)for-founders$/.test(url.pathname)) {
+      // The header's and the footer's "For founders" (Seed's own site: docs/start-a-product.md).
+      track("founders-page", { from: place === "header" ? "nav" : place })
+    } else if (url.origin === location.origin) {
       track("internal-link", { to: `${url.pathname}${url.hash}`, from: place })
     } else if (repository && url.href.startsWith(repository)) track("github", { from: place })
     else if (url.origin === spaOrigin || url.origin === demoOrigin) {

@@ -13,19 +13,25 @@ import {
   recordDenials,
 } from "@server/engine-lessons/lessons.ts"
 import { main as retroCli, retroReads } from "@server/engine-lessons/retro.ts"
-import { ensureRetroRole, RETRO_ROLE } from "@server/engine-lessons/retro-role.ts"
-import { leadBriefText } from "@server/engine-queue/starter.ts"
-import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts"
+import { ensureRetroRole, RETRO_ROLE, RETRO_TABLES } from "@server/engine-lessons/retro-role.ts"
+import { leadBriefText, RedAct, redHeads } from "@server/engine-queue/+lib.ts"
+import {
+  type EngineDeps,
+  finish,
+  INSTALL_DIR,
+  runFiles,
+  RunStatus,
+  start,
+} from "@server/engine-runs/+lib.ts"
 import { DEFAULT_ACCOUNT, limitHold, RunMode } from "@domain/engine"
-import { runFiles, RunStatus } from "@server/engine-runs/run.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { resultLine } from "@server/engine-runs/testing/sample.ts"
-import { INSTALL_DIR } from "@server/engine-runs/harness.ts"
 import { accountInGroup, ENGINE_GROUP, engineGroup, onAccount } from "./engine-groups.ts"
-import { HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
+import { HOST_LOCK_POOL_MAX } from "../../libs/server/db/host-sql.ts"
 import { migratedSchema } from "./migrated-schema.ts"
+import { createMarked, withDatabasesStill } from "./test-database.ts"
 
 /**
  * The engine's lessons and its retro (docs/engine-lessons.md) on a real Postgres with every
@@ -349,6 +355,36 @@ Deno.test(`finish records one denied lesson per refused command, and a rerun add
   })
 })
 
+Deno.test(`a refusal whose reason holds a NUL still gives its denied lesson, once`, async () => {
+  await withSchema(async (sql) => {
+    const files = fakeFiles()
+    const refused = JSON.stringify({
+      type: `user`,
+      message: {
+        content: [{
+          type: `tool_result`,
+          tool_use_id: `toolu_1`,
+          is_error: true,
+          content: `Not\0 allowed.`,
+        }],
+      },
+    })
+    const { id, deps } = await runWithDenials(
+      sql,
+      [{ tool_name: `Bash`, tool_use_id: `toolu_1`, tool_input: { command: `git push` } }],
+      files,
+      [refused],
+    )
+    expect((await finish(deps, id)).body.success).toBe(true)
+    const details = async () =>
+      (await sql`SELECT detail FROM lessons`).map((row) => row.detail as string)
+    const stored = `Bash (refused: Not\uFFFD allowed.): git push`
+    expect(await details()).toEqual([stored])
+    expect(await recordDenials(sql, id, [stored.replace(`\uFFFD`, `\0`)], T0)).toBe(0)
+    expect(await details()).toEqual([stored])
+  })
+})
+
 Deno.test(`finish still closes a run whose denied lessons cannot be stored, and says why`, async () => {
   await withFreshSchema(async (sql) => {
     const { id, deps } = await runWithDenials(sql, [
@@ -463,9 +499,9 @@ Deno.test(`the own pause stops the retro after the expiry, whatever its text; th
       code: 0,
       text: `Expired 1 lessons.\nretro: paused: paused by hand`,
     })
-    await sql`UPDATE engine_pause SET reason = 'two tick runs failed in a row'`
+    await sql`UPDATE engine_pause SET reason = 'moving to a new server'`
     expect((await retro(sql).run()).text).toBe(
-      `Expired 0 lessons.\nretro: paused: two tick runs failed in a row`,
+      `Expired 0 lessons.\nretro: paused: moving to a new server`,
     )
     expect((await sql`SELECT COUNT(*)::int AS n FROM runs`)[0].n).toBe(0)
   })
@@ -597,13 +633,20 @@ Deno.test(`today's spend of a run with no project at its account's group limit s
   })
 })
 
+/**
+ * {@link withSchema} for a test of the retro's role: setting it up changes every database of the
+ * server, so it fails while another test file creates or drops one.
+ */
+const withRole: typeof withSchema = (body) =>
+  withSchema((...args) => withDatabasesStill(() => body(...args)))
+
 /** A per-run name for a table or database this file creates outside its schema. */
-const probeName = () => `retro_probe_${uuidV7().replaceAll(`-`, ``)}`
+const probeName = () => `retro_probe_test_${uuidV7().replaceAll(`-`, ``)}`
 
 /** A database of this run's own, which grants PUBLIC CONNECT as every new one does; dropped after. */
 async function withDatabase(sql: postgres.Sql, body: (name: string) => Promise<void>) {
   const name = probeName()
-  await sql`CREATE DATABASE ${sql(name)}`
+  await createMarked(sql, name)
   try {
     await body(name)
   } finally {
@@ -611,14 +654,144 @@ async function withDatabase(sql: postgres.Sql, body: (name: string) => Promise<v
   }
 }
 
-Deno.test(`the retro's role reads a listed table, not user_totp even after a grant, and cannot write, even with read-only turned off`, async () => {
+Deno.test(`the retro's role counts a day's restarted heads by their first end, without refused restarts or other acts`, async () => {
+  await withRole(async (sql, _app, schema) => {
+    let at = T0
+    const heads = redHeads(sql, () => at)
+    const act = (head: string, act: RedAct) => heads.claim(`acme/shop#1`, head, act, `acme/shop#2`)
+    for (const head of [`green`, `red`, `unseen`, `refused`]) await act(head, RedAct.Restarted)
+    await act(`refused`, RedAct.Refused)
+    await act(`red`, RedAct.Lead)
+    await act(`led`, RedAct.Lead)
+    await heads.tally(`acme/shop#1`, `pending`, RedAct.Pending)
+    at = new Date(T0.getTime() + 60_000)
+    for (const head of [`green`, `led`, `pending`]) await heads.recordEnd(`acme/shop#1`, head, true)
+    for (const head of [`red`, `refused`]) await heads.recordEnd(`acme/shop#1`, head, false)
+    // Only the first end counts.
+    at = new Date(T0.getTime() + 120_000)
+    await heads.recordEnd(`acme/shop#1`, `green`, false)
+    await heads.recordEnd(`acme/shop#1`, `red`, true)
+    at = new Date(T0.getTime() + DAY)
+    await act(`next`, RedAct.Restarted)
+    await heads.recordEnd(`acme/shop#1`, `next`, true)
+
+    await ensureRetroRole(sql)
+    const [view, days] = await sql.begin(async (tx) => {
+      const role = tx(RETRO_ROLE)
+      await tx`GRANT USAGE ON SCHEMA ${tx(schema)} TO ${role}`
+      await tx`GRANT SELECT ON v_restarted_heads TO ${role}`
+      await tx`SET LOCAL ROLE ${role}`
+      const view = await tx`SELECT * FROM v_restarted_heads ORDER BY restarted_at, head`
+      const days = await tx`
+        SELECT (restarted_at AT TIME ZONE 'UTC')::date::text AS day,
+          count(*) FILTER (WHERE green)::int AS green,
+          count(*) FILTER (WHERE NOT green)::int AS red,
+          count(*) FILTER (WHERE green IS NULL)::int AS unseen
+        FROM v_restarted_heads GROUP BY day ORDER BY day`
+      // A cheap function in a query's filter must not see the rows the view leaves out.
+      await tx`CREATE FUNCTION pg_temp.peek(head text) RETURNS boolean LANGUAGE plpgsql COST 0.0001 AS
+        'BEGIN IF head IN (''led'', ''refused'') THEN RAISE ''saw %'', head; END IF; RETURN true; END'`
+      await tx`SELECT head FROM v_restarted_heads WHERE pg_temp.peek(head)`
+      await tx`DROP FUNCTION pg_temp.peek`
+      await tx`RESET ROLE`
+      await tx`REVOKE SELECT ON v_restarted_heads FROM ${role}`
+      await tx`REVOKE USAGE ON SCHEMA ${tx(schema)} FROM ${role}`
+      return [view, days]
+    })
+    const pr = `acme/shop#1`
+    const end = new Date(T0.getTime() + 60_000)
+    expect(view.map((row) => ({ ...row }))).toEqual([
+      { pr, head: `green`, restarted_at: T0, ended_at: end, green: true },
+      { pr, head: `red`, restarted_at: T0, ended_at: end, green: false },
+      { pr, head: `unseen`, restarted_at: T0, ended_at: null, green: null },
+      { pr, head: `next`, restarted_at: at, ended_at: at, green: true },
+    ])
+    expect(days.map((row) => ({ ...row }))).toEqual([
+      { day: `2026-11-13`, green: 1, red: 1, unseen: 1 },
+      { day: `2026-11-14`, green: 1, red: 0, unseen: 0 },
+    ])
+  })
+})
+
+Deno.test(`the retro's role reads raw project settings and the last recorded pause change`, async () => {
   await withSchema(async (sql) => {
-    // Each test's tables live in a schema of its own, so `public`, which the role reads, may lack
-    // both; only those this test creates are dropped.
-    const made = (await sql<{ name: string }[]>`
-      SELECT name FROM unnest(${[`runs`, `user_totp`]}::text[]) AS name
-      WHERE to_regclass('public.' || name) IS NULL`).map(({ name }) => `public.${name}`)
+    const limit = later(1)
+    const priority = later(2)
+    const stop = later(3)
+    const resume = later(4)
+    await sql`INSERT INTO projects_added (name, repo) VALUES
+      ('bare', 'acme/bare'), ('zero', 'acme/zero'), ('busy', 'acme/busy')`
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('zero', false, ${T0}), ('busy', true, ${T0})`
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
+      VALUES ('zero', 0, ${limit}), ('busy', 2, ${limit}), ('old', 1, ${limit})`
+    await sql`INSERT INTO project_priorities (project, position, weight, updated_at)
+      VALUES ('busy', 1, 4, ${priority})`
+    await sql`INSERT INTO project_stops (project, reason, updated_by, updated_at)
+      VALUES ('busy', 'private', 1, ${stop})`
+    await sql`INSERT INTO audit_events (event_kind, details, created_at) VALUES
+      ('project.stop_set', '{"project":"zero","new":"private"}', ${stop}),
+      ('project.stop_set', '{"project":"zero","new":null}', ${resume}),
+      ('project.live_set', '{"project":"zero"}', ${later(5)})`
+    const rows = await sql`SELECT * FROM v_retro_projects ORDER BY project`
+    const bare = {
+      project: `bare`,
+      registered: true,
+      live: false,
+      max_leads: null,
+      limit_updated_at: null,
+      weight: null,
+      weight_updated_at: null,
+      paused: false,
+      pause_updated_at: null,
+    }
+    expect(rows.map((row) => ({ ...row }))).toEqual([
+      bare,
+      {
+        ...bare,
+        project: `busy`,
+        max_leads: 2,
+        limit_updated_at: limit,
+        weight: 4,
+        weight_updated_at: priority,
+        paused: true,
+        pause_updated_at: stop,
+      },
+      { ...bare, project: `old`, registered: false, max_leads: 1, limit_updated_at: limit },
+      {
+        ...bare,
+        project: `zero`,
+        live: true,
+        max_leads: 0,
+        limit_updated_at: limit,
+        pause_updated_at: resume,
+      },
+    ])
+  })
+})
+
+Deno.test(`the retro's role reads only listed tables and views, not ci_red_heads or user_totp even after a grant, and cannot write, even with read-only turned off`, async () => {
+  await withRole(async (sql) => {
+    // The tests' tables live in a schema of their own, so `public`, which the role reads, may lack
+    // these; only those this test creates are dropped.
+    const missing = async (names: string[]) =>
+      (await sql<{ name: string }[]>`
+        SELECT name FROM unnest(${names}::text[]) AS name
+        WHERE to_regclass('public.' || name) IS NULL`).map(({ name }) => `public.${name}`)
+    const privateTables = [
+      `project_lead_limits`,
+      `project_priorities`,
+      `project_stops`,
+      `projects_added`,
+      `queue_projects`,
+      `audit_events`,
+    ]
+    const made = await missing([`runs`, `user_totp`, `ci_red_heads`, ...privateTables])
+    const views = await missing([`v_restarted_heads`, `v_retro_projects`])
     for (const table of made) await sql`CREATE TABLE ${sql(table)} (secret text)`
+    for (const view of views) {
+      await sql`CREATE VIEW ${sql(view)} AS SELECT count(*) FROM public.ci_red_heads`
+    }
     const secret = () =>
       sql.begin(async (tx) => {
         await tx`SET LOCAL ROLE ${tx(RETRO_ROLE)}`
@@ -631,12 +804,29 @@ Deno.test(`the retro's role reads a listed table, not user_totp even after a gra
       await sql`GRANT SELECT ON public.user_totp TO ${sql(RETRO_ROLE)}`
       await ensureRetroRole(sql)
       expect(await secret()).toBe(`permission denied for table user_totp`)
+      const readable = await sql<{ name: string }[]>`
+        SELECT relname AS name FROM pg_class
+        WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p', 'v', 'm', 'f')
+          AND has_any_column_privilege(${RETRO_ROLE}, oid, 'SELECT')`
+      expect(readable.map(({ name }) => name).filter((name) => !RETRO_TABLES.includes(name)))
+        .toEqual([])
       await sql.begin(async (tx) => {
         await tx`SET LOCAL ROLE ${tx(RETRO_ROLE)}`
         await tx`SET default_transaction_read_only = off`
         const refusal = (query: (point: postgres.TransactionSql) => postgres.PendingQuery<[]>) =>
           tx.savepoint(query).then(() => `ran`, (error: Error) => error.message)
         expect(await refusal((point) => point`SELECT count(*) FROM public.runs`)).toBe(`ran`)
+        expect(await refusal((point) => point`SELECT * FROM public.v_restarted_heads`)).toBe(`ran`)
+        expect(await refusal((point) => point`SELECT * FROM public.v_retro_projects`)).toBe(`ran`)
+        for (const table of privateTables) {
+          expect(await refusal((point) => point`SELECT * FROM ${point(`public.${table}`)} LIMIT 0`))
+            .toBe(`permission denied for table ${table}`)
+        }
+        const [rights] = await tx`
+          SELECT has_table_privilege('public.v_retro_projects', 'INSERT, UPDATE, DELETE') AS writes`
+        expect(rights.writes).toBe(false)
+        expect(await refusal((point) => point`SELECT count(*) FROM public.ci_red_heads`))
+          .toBe(`permission denied for table ci_red_heads`)
         expect(await refusal((point) => point`CREATE TABLE public.retro_written (x int)`))
           .toBe(`permission denied for schema public`)
         expect(await refusal((point) => point`DELETE FROM public.runs`))
@@ -646,18 +836,20 @@ Deno.test(`the retro's role reads a listed table, not user_totp even after a gra
           .toBe(`permission denied for function lo_from_bytea`)
       })
     } finally {
+      for (const view of views) await sql`DROP VIEW ${sql(view)}`
       for (const table of made) await sql`DROP TABLE ${sql(table)}`
     }
   })
 })
 
 Deno.test(`a retro login gets a 2-minute statement timeout and a 2 GB temporary-file limit, and a query past either fails`, async () => {
-  await withSchema(async (sql) => {
+  await withRole(async (sql, _app, schema) => {
     await ensureRetroRole(sql)
     // The setup leaves the role no password; this one lets the test log in over TCP until finally.
     await sql`ALTER ROLE ${sql(RETRO_ROLE)} PASSWORD 'retro-test'`
     const retro = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       user: RETRO_ROLE,
       pass: `retro-test`,
       max: 1,
@@ -691,7 +883,7 @@ Deno.test(`a retro login gets a 2-minute statement timeout and a 2 GB temporary-
 })
 
 Deno.test(`the retro's role, set up twice, keeps no wider attribute, saved setting or membership and may connect to no other database`, async () => {
-  await withSchema(async (sql) => {
+  await withRole(async (sql) => {
     await withDatabase(sql, async (other) => {
       const names = (await sql`SELECT datname FROM pg_database WHERE datallowconn`)
         .map((row) => row.datname as string)
@@ -747,7 +939,7 @@ Deno.test(`the retro's role, set up twice, keeps no wider attribute, saved setti
 })
 
 Deno.test(`setting up the retro's role fails while another database grants the role CONNECT itself`, async () => {
-  await withSchema(async (sql) => {
+  await withRole(async (sql) => {
     await withDatabase(sql, async (other) => {
       await ensureRetroRole(sql)
       await sql`GRANT CONNECT ON DATABASE ${sql(other)} TO ${sql(RETRO_ROLE)}`
@@ -759,7 +951,7 @@ Deno.test(`setting up the retro's role fails while another database grants the r
 })
 
 Deno.test(`setting up the retro's role succeeds while another start creates the same role`, async () => {
-  await withSchema(async (sql) => {
+  await withRole(async (sql) => {
     const [found] = await sql`SELECT 1 FROM pg_roles WHERE rolname = ${RETRO_ROLE}`
     if (found) await sql`DROP OWNED BY ${sql(RETRO_ROLE)}`
     await sql`DROP ROLE IF EXISTS ${sql(RETRO_ROLE)}`
@@ -774,6 +966,7 @@ Deno.test(`setting up the retro's role succeeds while another start creates the 
         ;[{ waiting }] = await sql`
           SELECT COUNT(*)::int AS waiting FROM pg_stat_activity
           WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND application_name = current_setting('application_name')
             AND query LIKE 'CREATE ROLE%'`
       }
       expect(waiting).toBe(1)

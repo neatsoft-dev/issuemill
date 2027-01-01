@@ -9,12 +9,12 @@ import type { Context } from "hono"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import { AuthConflictError } from "@spy4x/server/auth"
 import { PASSWORD_METHOD, PasswordSignInError } from "@spy4x/server/auth/password"
-import { requestInfoFromContext } from "@spy4x/platform/request-info"
 import { AuthAuditEventType, hasPasswordAddress, UserMFAStatus } from "@domain/identity"
+import { visitorRequestInfo } from "./client-ip.ts"
 import type { AppDbBase } from "./db-base.ts"
 import { dropCodeKeys, passwordKeyOf, readEmailStatus } from "@server/auth/email-verification.ts"
 import type { AppAuthState } from "./sign-in.ts"
-import type { SignInParts } from "./sign-in-parts.ts"
+import { dropUnfinishedTotp, type SignInParts } from "./sign-in-parts.ts"
 
 /** What {@link PasswordOperations.setPassword} did. */
 export enum PasswordSetOutcome {
@@ -38,8 +38,8 @@ export interface PasswordOperations {
    * way it revokes every personal API token of the user, each with its audit row, in the same
    * transaction as the password, so a failed revoke leaves the old password in place, and answers
    * how many: a token is what a stolen session leaves behind, and a person who changes the
-   * password after a break-in expects it gone. `null` when the current password is wrong or
-   * the new one is refused. The current password is counted as {@link checkPassword} counts it.
+   * password after a break-in expects it gone. An authenticator set-up that is not finished ends
+   * too; a finished one stays. `null` when the current password is wrong or the new one is refused. The current password is counted as {@link checkPassword} counts it.
    */
   changePassword(
     c: Context,
@@ -80,15 +80,15 @@ export interface PasswordOperations {
   hasPassword(userId: number, over?: AppDbBase): Promise<boolean>
   /**
    * Whether the request's session confirms a step that an account with no password cannot give a
-   * password for: a sign-in with Google or GitHub started it less than `PROVIDER_PROOF_MINUTES`
-   * ago.
+   * password for: a sign-in with Google or GitHub, a passkey or a mailed code started it less than
+   * `PROVIDER_PROOF_MINUTES` ago.
    */
   confirmedByProvider(state: AppAuthState): Promise<boolean>
   /**
-   * Gives an account that has no password its first one, after a provider sign-in a moment ago
+   * Gives an account that has no password its first one, after a sign-in a moment ago
    * ({@link confirmedByProvider}): a new password key on the address the account has, proven, and
-   * an audit row, in one transaction. Every other session of the user ends, as a password change
-   * ends them; this one keeps its cookie.
+   * an audit row, in one transaction. Every other session of the user ends, and so does an
+   * unfinished authenticator set-up, as a password change ends them; this one keeps its cookie.
    */
   setPassword(c: Context, state: AppAuthState, newPassword: string): Promise<PasswordSetOutcome>
 }
@@ -109,33 +109,36 @@ export function createPasswordOperations(own: SignInParts): PasswordOperations {
     deviceOf,
     unlinkTelegramOf,
   } = own
-  // Password change: the session that changed it already gave the second factor. Built over the
-  // change's transaction, so the new password and the new session join it.
+  // Password change: the session that changed it already gave the second factor.
+  const secondFactorAtChange = secondFactorFrom((user) =>
+    user?.mfa === UserMFAStatus.CONFIGURED
+      ? SecondFactorStatus.Completed
+      : SecondFactorStatus.NotRequired
+  )
+  // Built over the change's transaction, so the new password and the new session join it.
   const changePasswordsOver = (tx: AppDbBase) =>
     passwordsOver({
       store: tx.authStore,
       sessions: sessionsOver(tx.sessionStore),
-      secondFactorFor: secondFactorFrom((user) =>
-        user?.mfa === UserMFAStatus.CONFIGURED
-          ? SecondFactorStatus.Completed
-          : SecondFactorStatus.NotRequired
-      ),
+      secondFactorFor: (user) => secondFactorAtChange(tx, user),
     })
   return {
     async changePassword(c, { user, session: current }, password, newPassword, endOthers = true) {
       const change = { userId: user.id, currentPassword: password, newPassword }
-      const request = requestInfoFromContext(c, { trustedProxy: true })
+      const request = visitorRequestInfo(c)
       // One transaction: the password and the tokens change together or not at all, so a
       // failed revoke never leaves a new password with live tokens. The provider is built over
       // the transaction's stores, as at sign-up. The connection is held for one hash and one
       // verify.
       const run = () =>
         db.begin(async (tx) => {
-          // Key first, then the user's row: the order a reset takes them in. A token create holds
+          // Auth user, key, then profile: the order a reset takes them in. A token create holds
           // the user's row while it checks the password and inserts, so it either commits before
           // this revoke runs or sees the new password.
+          await tx.lockAuthUser(user.id)
           await tx.lockPasswordKey({ userId: user.id })
           await tx.lockUser(user.id)
+          await dropUnfinishedTotp(tx, user.id)
           const passwords = changePasswordsOver(tx)
           // The person may choose to stay signed in elsewhere: the password is replaced after the
           // same checks, and no session is touched or created, so this device keeps its cookie.
@@ -149,11 +152,15 @@ export function createPasswordOperations(own: SignInParts): PasswordOperations {
           } else {
             await passwords.changePassword({ ...change, keepSessions: true })
           }
+          const auditedRequest = { ip: request.ip || null, userAgent: request.userAgent || null }
           const revokedTokens = await tx.apiTokens.revoke(
             { userId: user.id },
             "password-change",
-            { ip: request.ip || null, userAgent: request.userAgent || null },
+            auditedRequest,
           )
+          // An operator's blog upload tokens go too: one minted with a stolen session ends here.
+          await tx.blogUploadTokens.revokeAllOf(user.id, "password-change", auditedRequest)
+          await tx.operatorTokens.revokeAllOf(user.id, "password-change", auditedRequest)
           await unlinkTelegramOf(tx, c, user.id, "password-change")
           return { session, revokedTokens }
         })
@@ -243,6 +250,7 @@ export function createPasswordOperations(own: SignInParts): PasswordOperations {
           // A new way in, as a password change is: whoever else holds a session of the account
           // is signed out, and this device stays signed in.
           await signOutOthers(tx, user.id, session.id)
+          await dropUnfinishedTotp(tx, user.id)
           await tx.authAudit.insert(
             auditRow(c, user.id, AuthAuditEventType.SIGN_IN_METHOD_LINKED, PASSWORD_METHOD),
           )

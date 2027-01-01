@@ -6,35 +6,79 @@
  * - {@link GitHub.closePull}: merge on green for a PR already landed through another PR.
  * - {@link GitHub.dropWip}, {@link GitHub.commentPull}, {@link GitHub.rerunFailed},
  *   {@link GitHub.redeliverPull}, {@link GitHub.triggerPipeline} and {@link GitHub.postStatus}:
- *   only merge on green (`merge-green.ts`), the last four for a red GitHub Actions run, a
+ *   merge on green (`merge-green.ts`), and the first two also the nightly docs job on its own pull
+ *   request (`engine-docs/nightly.ts`); the last four for a red GitHub Actions run, a
  *   gate-passed head with no checks (the middle two) and a Woodpecker status left pending after
  *   its workflow finished;
+ * - {@link GitHub.redeliverTag}: a release tag whose push webhook was lost (`release-publish.ts`);
  * - {@link GitHub.mergePull}: merge on green and the merge of a release's bump PR
  *   (`release-tag.ts`);
- * - {@link GitHub.closeIssue}: the close-out of a narrowed issue (`narrowed.ts`) and the end of a
- *   live red main (`live-red-main.ts`);
- * - {@link GitHub.reopenIssue}: a design closed before the owner approved it (`design-approval.ts`);
- * - {@link GitHub.createIssue}: the fix issue of a live red main and an owner's note filed as an
- *   issue (`owner-notes.ts`);
+ * - {@link GitHub.closeIssue}: a narrowed issue after a separate comment (`narrowed.ts`), or a
+ *   close with a comment for work already landed (`merge-green.ts`) or a live red main that
+ *   recovered (`live-red-main.ts`);
+ * - {@link GitHub.createIssue}: the fix issue of a live red main, an owner's note filed as an
+ *   issue (`owner-notes.ts`), an app's Seed sync (`seed-sync.ts`) and library upgrade
+ *   (`library-upgrade.ts`), and the faults the nightly docs job noticed;
+ * - {@link GitHub.renameIssue}: the commit count in the title of a Seed sync (`seed-sync.ts`) and
+ *   the version in a library upgrade's (`library-upgrade.ts`);
  * - {@link GitHub.removeLabel}: the close-out after a merge (`close-out.ts`), an answered decision
  *   or Mark done (`answered.ts`), and an answer posted on GitHub (`answer-comments.ts`);
- * - {@link GitHub.commentIssue}: the close-out after a merge, an answer posted on GitHub, and the
- *   publish step of a release (`release-publish.ts`);
+ * - {@link GitHub.commentIssue}: the close-out after a merge, an answer posted on GitHub, the
+ *   publish step of a release (`release-publish.ts`), and more faults the nightly docs job noticed;
  * - {@link GitHub.linkBlockedBy}: a run through `engine:agent-run link` (`agent-run.ts`), settling
  *   a waiting run for its `waits_on` (`settle.ts`), and an applied plan (`apply-plan.ts`);
- * - {@link GitHub.createPull}: only the bump of a recorded release (`release-bump.ts`).
+ * - {@link GitHub.createPull}: the bump of a recorded release (`release-bump.ts`) and the nightly
+ *   docs job's pull request.
  *
  * @module
  */
 import { type } from "arktype"
+import { abortable, delay } from "@std/async"
+import { isRepo } from "../../domain/engine/machine-names.ts"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
-import { install } from "@server/engine-settings/install.ts"
-import { ISSUE_REF, type NamedPull, repoOf, underRepo } from "./refs.ts"
+import { install, isOwnRef } from "@server/engine-settings/install.ts"
+import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
-import { DiagnosticError } from "./failure.ts"
+import { overlappingMigrations } from "./migration-overlap.ts"
+import { DiagnosticError, GhError } from "./failure.ts"
+// `stale.ts` imports from here too; neither side uses the other's values before a call.
+import { byOwner } from "./stale.ts"
 
 /** Runs one command; the tick's only way to start a process. */
 export type Exec = (argv: string[], options: { signal: AbortSignal }) => Promise<RunCommandResult>
+
+/** What a failed `gh` call's stderr says of its cause; the first match wins. */
+const GH_CAUSES: [RegExp, string][] = [
+  [/rate limit|\bHTTP 429\b/i, `GitHub: rate limited`],
+  [/\bHTTP 401\b|Bad credentials|gh auth login/i, `GitHub: not signed in`],
+  [/\bHTTP 404\b|Could not resolve to a/i, `GitHub: not found or no access`],
+  [/\bHTTP 403\b/i, `GitHub: access refused`],
+  [/\bHTTP 5\d\d\b/i, `GitHub: server error`],
+  [
+    /error connecting|\b(dial|lookup|TLS|i\/o timeout|connection (reset|refused))\b/i,
+    `GitHub: not reached`,
+  ],
+]
+
+class GatewayError extends GhError {}
+
+/**
+ * The error of the failed call `command`: its message carries the start of what `gh` printed, its
+ * category only a fixed cause for the journal, matched on all of it.
+ */
+function ghFailed(
+  command: string,
+  { stderr, signal }: Pick<RunCommandResult, `stderr` | `signal`>,
+): GhError {
+  const cause = signal
+    ? `GitHub: timed out`
+    : GH_CAUSES.find(([pattern]) => pattern.test(stderr))?.[1] ?? `GitHub: call failed`
+  const message = `${command} failed: ${stderr.trim().slice(0, 300)}`
+  if (cause === `GitHub: server error` && /\bHTTP 50[234]\b/i.test(stderr)) {
+    return new GatewayError(message, cause)
+  }
+  return new GhError(message, cause)
+}
 
 /** How long one `gh` call may take before it is killed. */
 export const GH_TIMEOUT_MS = 60_000
@@ -45,7 +89,16 @@ const LABEL_LOOKS: Record<string, string[]> = {
   "p1-critical": [`--color`, `B60205`, `--description`, `Urgent task or critical bug`],
   "p2-high": [`--color`, `D93F0B`, `--description`, `Needed for a project or consumer app`],
   enhancement: [`--color`, `a2eeef`, `--description`, `New feature or request`],
+  "p1-tooling": [
+    `--color`,
+    `E99695`,
+    `--description`,
+    `Obstacle to building: fix or take right after p1-critical`,
+  ],
 }
+
+/** The most issues {@link GitHub.allOpenIssueTexts} and {@link GitHub.ownIssueThreads} list. */
+export const ALL_OPEN_MAX = 1000
 
 /** The maximum concurrent GitHub reads in the queue. */
 export const READ_POOL = 8
@@ -88,26 +141,18 @@ const Comment = type({ author: type({ login: `string` }).or(`null`), body: `stri
 
 /** One issue with its state, body and comments, as `gh issue view` gives it. */
 export const IssueView = Issue.and({
+  url: `string`,
   state: `string`,
   body: `string`,
   comments: Comment.array(),
 })
 export type IssueView = typeof IssueView.infer
 
+/** The fields {@link GitHub.ownIssueThreads} reads of an open issue. */
+const THREAD_FIELDS = `number,title,body,author,labels,milestone,comments`
+
 /** An issue as GitHub's REST API gives it, with the fields a relation needs. */
 const RestIssue = type({ number: `number.integer > 0`, state: `string`, repository_url: `string` })
-
-/** A sub-issue as GitHub's REST API lists it: a label is a name or an object with one. */
-const RestSubIssue = RestIssue.and({
-  labels: type(`string`).or({ "name?": `string | null` }).array(),
-})
-
-/** A sub-issue as {@link GitHub.subIssues} answers it. */
-export interface SubIssue {
-  ref: string
-  open: boolean
-  labels: string[]
-}
 
 /** An issue another one is linked to: GitHub's links name it by this numeric id. */
 const LinkedIssue = type({ id: `number.integer > 0` })
@@ -116,15 +161,6 @@ const Blocker = LinkedIssue.and({ state: `string`, "title?": `string | null` })
 
 const NeedView = type({ state: `string`, url: `string` })
 const State = type({ state: `string` })
-
-/** An open pull request as `gh pr list` gives it: what it says, closes and commits. */
-export const PullRequest = type({
-  title: `string`,
-  body: `string`,
-  "closingIssuesReferences?": type({ number: `number.integer` }).array().or(`null`),
-  "commits?": type({ committedDate: `string` }).array().or(`null`),
-})
-export type PullRequest = typeof PullRequest.infer
 
 /** A login, or `null` for a deleted account. */
 const Login = type({ login: `string` }).or(`null`)
@@ -174,7 +210,8 @@ export const WaitingPull = type({
 export type WaitingPull = typeof WaitingPull.infer
 
 /** The fields the gate sweep takes of a pull request (`GateView`). */
-export const GATE_PR_FIELDS = `author,headRefOid,comments,closingIssuesReferences,title,url`
+export const GATE_PR_FIELDS =
+  `author,headRefOid,headRefName,comments,closingIssuesReferences,title,url,body`
 
 /** GitHub search returns at most this many PRs. */
 export const OPEN_PULLS_MAX = 1000
@@ -194,7 +231,9 @@ const ClosingIssues = type({
 
 /** A pull request as the gate sweep reads it: its author, head, comments and what it closes. */
 export const GateView = type({
+  "body?": `string`,
   title: `string`,
+  "headRefName?": `string`,
   url: `string`,
   author: Login,
   headRefOid: `string`,
@@ -204,19 +243,19 @@ export const GateView = type({
 export type GateView = typeof GateView.infer
 
 /** The sweep needs complete comments and closing issues, never just the first page. */
-const GATE_FIELDS = `title url author { __typename login } headRefOid
+const GATE_FIELDS = `title url body author { __typename login } headRefOid headRefName
   comments(last: 100) {
     nodes { author { __typename login } body createdAt } pageInfo { hasPreviousPage }
   }
   closingIssuesReferences(first: 100) {
     nodes { number repository { name owner { login } } } pageInfo { hasNextPage }
   }`
-const Actor = type({
+export const Actor = type({
   __typename: `'Bot' | 'EnterpriseUserAccount' | 'Mannequin' | 'Organization' | 'User'`,
   login: `string > 0`,
 }).or(`null`)
 // GraphQL's Bot.login lacks the [bot] suffix gh adds. Never treat it as a user.
-const user = (actor: typeof Actor.infer) =>
+export const user = (actor: typeof Actor.infer) =>
   actor?.__typename === `User` ? { login: actor.login } : null
 const GateNode = type({
   author: Actor,
@@ -227,8 +266,18 @@ const GateNode = type({
   closingIssuesReferences: { nodes: `unknown[]`, pageInfo: { hasNextPage: `boolean` } },
 })
 const RepositoryBatch = type({
-  data: { "[string]": type({ "pullRequest?": `unknown`, "issue?": `unknown` }).or(`null`) },
+  data: {
+    "[string]": type({
+      "pullRequest?": `unknown`,
+      "issue?": `unknown`,
+      "defaultBranchRef?": `unknown`,
+    }).or(`null`),
+  },
   "errors?": type({ path: [`string`, `...`, `unknown[]`] }).array(),
+})
+const Reopen = type({
+  state: `"OPEN" | "CLOSED"`,
+  timelineItems: { nodes: type([{ createdAt: `string.date.iso` }]).or(type([])) },
 })
 const BlockerRepo = type({ nameWithOwner: /^[\w.-]+\/[\w.-]+$/ })
 const BlockerList = type({
@@ -250,6 +299,14 @@ const IssueUrl = type({ url: `string` })
 const Closing = GateView.pick(`closingIssuesReferences`)
 /** `gh pr view --json state`: only the three states GitHub gives a pull request. */
 const PrStateView = type({ state: `"OPEN" | "MERGED" | "CLOSED"` })
+/** A pull request's state, head and head commit date, as the landing reads them. */
+const HEAD_FIELDS =
+  `state headRefOid headCommit: commits(last: 1) { nodes { commit { committedDate } } }`
+const PrHeadNode = type({
+  state: `"OPEN" | "MERGED" | "CLOSED"`,
+  headRefOid: `string`,
+  headCommit: { nodes: type([{ commit: { committedDate: `string.date.iso` } }]) },
+})
 
 /** The fields merge on green reads of a pull request, right before it merges (`MergeView`). */
 export const MERGE_PR_FIELDS =
@@ -360,7 +417,7 @@ function firstParentChain<T extends { oid: string; parents: { nodes: { oid: stri
 
 /** The fields the merge of a release's bump PR reads of it (`BumpView`). */
 export const BUMP_PR_FIELDS =
-  `state,headRefOid,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`
+  `state,headRefOid,headRefName,baseRefName,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit,comments`
 
 /** A release's bump PR as its merge reads it; `mergeCommit` is `null` until it merges. */
 export const BumpView = MergeView.pick(
@@ -371,13 +428,18 @@ export const BumpView = MergeView.pick(
   `isDraft`,
   `mergeable`,
   `statusCheckRollup`,
-).and({ mergeCommit: type({ oid: `string` }).or(`null`) })
+  `comments`,
+).and({
+  headRefName: `string`,
+  baseRefName: `string`,
+  mergeCommit: type({ oid: `string` }).or(`null`),
+})
 export type BumpView = typeof BumpView.infer
 
 /** A pull request's changed files as {@link GitHub.pullFiles} reads them. */
 const PullFiles = type({ files: type({ path: `string` }).array() })
 
-/** The duplicate check needs all open PRs, including complete issue lists. */
+/** The duplicate check needs all open PRs, and complete issue lists of the owner's own. */
 const CLOSING_QUERY = `query ClosingPulls($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(first: 100, states: OPEN, after: $after) {
@@ -421,20 +483,61 @@ export interface ClosingPull {
 }
 
 /** The fields {@link GitHub.pullsOnBranch} reads of the pull requests on one branch. */
-export const BRANCH_PR_FIELDS = `number,headRefOid,isCrossRepository`
+export const BRANCH_PR_FIELDS = `number,headRefOid,isCrossRepository,state`
 
 /** A pull request as `gh pr list --json <BRANCH_PR_FIELDS>` gives it. */
 const BranchPullRow = type({
   number: `number.integer > 0`,
   headRefOid: `string`,
   isCrossRepository: `boolean`,
+  state: `"OPEN" | "MERGED" | "CLOSED"`,
 })
 
 /** A pull request from the repository's own branch, as {@link GitHub.pullsOnBranch} gives it. */
 export interface BranchPull {
   number: number
   headRefOid: string
+  state: PrState
 }
+
+/** The fields {@link GitHub.openPullsTitled} reads of the open pull requests into main. */
+export const TITLED_PR_FIELDS = `number,title,author,headRefName,headRefOid,isCrossRepository`
+
+/** The fields {@link GitHub.openTrainPulls} reads of open pull requests. */
+export const TRAIN_PR_FIELDS = `${TITLED_PR_FIELDS},body`
+
+/** An open pull request as `gh pr list --json <TRAIN_PR_FIELDS>` gives it. */
+const TrainPullRow = type({
+  number: `number.integer > 0`,
+  title: `string`,
+  author: Login,
+  headRefName: `string`,
+  headRefOid: `string`,
+  isCrossRepository: `boolean`,
+  "body?": `string | null`,
+})
+
+/** An open pull request as `gh pr list --json <TITLED_PR_FIELDS>` gives it. */
+const TitledPullRow = type({
+  number: `number.integer > 0`,
+  title: `string`,
+  author: Login,
+  headRefName: `string`,
+  headRefOid: `string`,
+  isCrossRepository: `boolean`,
+})
+
+/** A pull request as {@link GitHub.openPullsTitled} gives it. */
+export interface TitledPull {
+  number: number
+  title: string
+  headRefName: string
+  headRefOid: string
+}
+
+/** Whether a pull request's `title` is `wanted`, with or without `[WIP] ` before it. */
+export const isTitled = (title: string, wanted: string): boolean =>
+  title === wanted || title === `[WIP] ${wanted}`
 
 /** The fields the close-out of a narrowed issue reads of the issues that name it (`StepHit`). */
 export const STEP_HIT_FIELDS = `number,body,author`
@@ -479,6 +582,22 @@ export interface Texted {
   mergeCommit: string | null
 }
 
+/** An open issue as {@link THREAD_FIELDS} gives it. */
+const Thread = IssueView.pick(`number`, `title`, `body`, `labels`, `milestone`, `comments`)
+  .and({ author: Login })
+
+/** One of the owner's open issues, with no text of anyone else's. */
+export interface IssueThread {
+  /** `owner/repo#n`. */
+  issue: string
+  title: string
+  body: string
+  labels: string[]
+  milestone: string | null
+  /** The owner's comments, in GitHub's order: oldest first. */
+  comments: string[]
+}
+
 const texted = (item: typeof Texted.infer): Texted => ({
   number: item.number,
   title: item.title,
@@ -511,17 +630,42 @@ const CONTEXT_FIELDS = `nodes {
 export const MAIN_QUERY = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     defaultBranchRef { target { ... on Commit {
-      history(first: 20) { nodes { oid parents(first: 2) { nodes { oid } } statusCheckRollup {
-        state
-        contexts(first: 100) { ${CONTEXT_FIELDS} }
-      } } }
+      history(first: 20) { nodes { oid committedDate parents(first: 2) { nodes { oid } }
+        statusCheckRollup {
+          state
+          contexts(first: 100) { ${CONTEXT_FIELDS} }
+        }
+      } }
     } } }
   }
 }`
 
+/**
+ * A repository's default branch, and one PR's last base change: a person or an agent editing it,
+ * or GitHub retargeting it when the parent branch is deleted.
+ */
+const PULL_BASE_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
+    pullRequest(number: $number) {
+      timelineItems(
+        last: 1, itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]
+      ) {
+        nodes {
+          __typename
+          ... on BaseRefChangedEvent { createdAt }
+          ... on AutomaticBaseChangeSucceededEvent { createdAt }
+        }
+      }
+    }
+  }
+}`
+
+const TIP_FIELDS = `name target { oid }`
+
 /** A repository's default branch and the commit at its tip. */
 const DEFAULT_TIP_QUERY = `query($owner: String!, $name: String!) {
-  repository(owner: $owner, name: $name) { defaultBranchRef { name target { oid } } }
+  repository(owner: $owner, name: $name) { defaultBranchRef { ${TIP_FIELDS} } }
 }`
 
 /** The next 100 checks of one commit, after the cursor `after`. */
@@ -550,7 +694,7 @@ const REFERENCES_QUERY = `query($owner: String!, $name: String!, $number: Int!) 
     issue(number: $number) {
       timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 100) {
         nodes { ... on CrossReferencedEvent { source {
-          ... on PullRequest { merged number repository { nameWithOwner } }
+          ... on PullRequest { merged number author { login } repository { nameWithOwner } }
         } } }
       }
     }
@@ -567,6 +711,7 @@ const References = type({
             "source?": type({
               "merged?": `boolean`,
               "number?": `number.integer > 0`,
+              "author?": Login,
               "repository?": { nameWithOwner: `string` },
             }).or(`null`),
           }).array(),
@@ -575,6 +720,73 @@ const References = type({
     },
   },
 })
+
+/**
+ * Who last edited an issue's body, and two lists of its timeline, each the newest 100 of its own:
+ * the comments, and apart from them the label, title and removed "blocked by" events, so no number
+ * of comments pushes those out.
+ */
+const OWNER_CHANGES_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      lastEditedAt editor { login }
+      comments: timelineItems(itemTypes: [ISSUE_COMMENT], last: 100) {
+        nodes { ... on IssueComment {
+          createdAt author { login } lastEditedAt editor { login }
+        } }
+      }
+      events: timelineItems(itemTypes: [
+        LABELED_EVENT, UNLABELED_EVENT, RENAMED_TITLE_EVENT, BLOCKED_BY_REMOVED_EVENT
+      ], last: 100) {
+        nodes {
+          ... on LabeledEvent { createdAt actor { login } }
+          ... on UnlabeledEvent { createdAt actor { login } }
+          ... on RenamedTitleEvent { createdAt actor { login } }
+          ... on BlockedByRemovedEvent {
+            createdAt actor { login } blockingIssue { number repository { nameWithOwner } }
+          }
+        }
+      }
+    }
+  }
+}`
+
+/** What {@link OWNER_CHANGES_QUERY} answers. */
+const OwnerChangesView = type({
+  data: {
+    repository: {
+      issue: {
+        lastEditedAt: Time.or(`null`),
+        editor: Login,
+        comments: {
+          nodes: type({
+            createdAt: Time,
+            author: Login,
+            lastEditedAt: Time.or(`null`),
+            editor: Login,
+          }).array(),
+        },
+        events: {
+          nodes: type({
+            createdAt: Time,
+            actor: Login,
+            "blockingIssue?": type({
+              number: `number.integer > 0`,
+              repository: { nameWithOwner: `string` },
+            }).or(`null`),
+          }).array(),
+        },
+      },
+    },
+  },
+})
+
+/** When the owner last changed an issue, and last commented on it; `null` when he never did. */
+export interface OwnerChangeTimes {
+  edited: string | null
+  commented: string | null
+  removed: { ref: string; at: string; owner: boolean }[]
+}
 
 /**
  * The newest 100 label removals and comments of an issue, oldest first, as the check for a hold
@@ -724,8 +936,10 @@ const Contexts = type({
 const SNAPSHOT_PAGE = 20
 const SNAPSHOT_FIELDS = `
   number state title author { login } isDraft headRefOid mergeable mergeStateStatus
-  comments(first: 20) { nodes { author { login } body } pageInfo { hasNextPage } }
-  commits(last: 1) { nodes { commit { oid statusCheckRollup {
+  comments(first: 20) { nodes { author { login } body createdAt } pageInfo { hasNextPage } }
+  closingIssuesReferences(first: 10) { nodes { number repository { name owner { login } } } }
+  labels(first: 20) { nodes { name } }
+  commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup {
     state contexts(first: 100) { ${CONTEXT_FIELDS} }
   } } } }`
 
@@ -747,13 +961,16 @@ const MergeSnapshot = type({
   mergeable: `string`,
   mergeStateStatus: `string`,
   comments: {
-    nodes: type({ author: Login, body: `string` }).array(),
+    nodes: type({ author: Login, body: `string`, "createdAt?": `string` }).array(),
     pageInfo: { hasNextPage: `boolean` },
   },
+  "closingIssuesReferences?": { nodes: ClosingIssues },
+  "labels?": { nodes: type({ name: `string` }).array() },
   commits: {
     nodes: type({
       commit: {
         oid: `string`,
+        "committedDate?": `string`,
         statusCheckRollup: type({ state: `string`, contexts: SnapshotContexts }).or(`null`),
       },
     }).array(),
@@ -769,6 +986,7 @@ const MainHistory = type({
           history: {
             nodes: type({
               oid: `string`,
+              "committedDate?": `string`,
               parents: { nodes: type({ oid: `string` }).array() },
               statusCheckRollup: type({ state: `string`, "contexts?": Contexts }).or(`null`),
             }).array(),
@@ -779,11 +997,25 @@ const MainHistory = type({
   },
 })
 
+/** A default branch and its tip, as {@link TIP_FIELDS} asks for them. */
+const DefaultBranchRef = type({ name: `string > 0`, target: { oid: /^[0-9a-f]{40}$/ } })
+
 /** What {@link DEFAULT_TIP_QUERY} answers. */
-const DefaultTip = type({
+const DefaultTip = type({ data: { repository: { defaultBranchRef: DefaultBranchRef } } })
+
+/** What {@link PULL_BASE_QUERY} answers. */
+const PullBase = type({
   data: {
     repository: {
-      defaultBranchRef: { name: `string > 0`, target: { oid: /^[0-9a-f]{40}$/ } },
+      defaultBranchRef: { name: `string > 0` },
+      pullRequest: {
+        timelineItems: {
+          nodes: type({
+            __typename: `"BaseRefChangedEvent" | "AutomaticBaseChangeSucceededEvent"`,
+            createdAt: Time,
+          }).array(),
+        },
+      },
     },
   },
 })
@@ -812,8 +1044,28 @@ export interface StatusContext {
  */
 export interface MainCommit {
   oid: string
+  /** When it was committed, an ISO time: for a merge on GitHub, the merge. */
+  committedAt?: string
   state: string | null
   contexts: StatusContext[]
+}
+
+/** Whether `context` is a check of pushed code: any but Woodpecker's other events. */
+export const ofPush = ({ context }: { context: string }) =>
+  !context.startsWith(`ci/woodpecker/`) || context.startsWith(`ci/woodpecker/push/`)
+
+/**
+ * `commits` as the hold on main reads them: a scheduled, tag or manual run says nothing of the
+ * pushed code, so its check is dropped and the state is that of the checks left, `null` for none.
+ * A history with no check of pushed code comes back unchanged: there is nothing else to read. Pure.
+ */
+export function pushedCommits(commits: readonly MainCommit[]): readonly MainCommit[] {
+  if (!commits.some((commit) => commit.contexts.some(ofPush))) return commits
+  return commits.map((commit) => {
+    const contexts = commit.contexts.filter(ofPush)
+    if (contexts.length === commit.contexts.length) return commit
+    return { ...commit, contexts, state: combinedState(contexts.map(({ state }) => state)) }
+  })
 }
 
 /**
@@ -829,6 +1081,13 @@ export const woodpeckerHooksJq = (origin: string): string =>
 /** The `--jq` filter that prints the pull request a delivery's payload names: number and head. */
 export const DELIVERY_PULL_JQ = `.request.payload.pull_request | "\\(.number) \\(.head.sha)"`
 
+/** The same for a push: whether it went to the default branch, and the commit it left there. */
+export const DELIVERY_MAIN_JQ = `.request.payload | .repository.default_branch as $main | ` +
+  `"\\(if .ref and $main then .ref == "refs/heads/\\($main)" else null end) \\(.after)"`
+
+/** The same for a tag's push: the ref it pushed and the commit the ref was left at. */
+export const DELIVERY_TAG_JQ = `.request.payload | "\\(.ref) \\(.after)"`
+
 /** The `--jq` filter that prints a pull request's body, or nothing when it has none. */
 export const PULL_BODY_JQ = `.body // ""`
 
@@ -838,36 +1097,47 @@ const CI_TRIGGER = /\n*<!-- ci-trigger [0-9a-f]{40} -->/g
 /** The `pull_request` actions that start a Woodpecker pipeline. */
 const PIPELINE_ACTIONS = [`opened`, `synchronize`, `reopened`]
 
-/** Failed deliveries whose payload one {@link GitHub.redeliverPull} reads, at most. */
+/** Failed deliveries whose payload one redelivery reads, at most. */
 export const MAX_DELIVERY_READS = 10
 
 /** A hook's deliveries, newest first; ids pass 2^53, so they are quoted before parsing. */
-const Deliveries = type({
+const Delivery = type({
   id: /^\d+$/,
   event: `string`,
   "action?": `string | null`,
   status_code: `number`,
-}).array()
+})
+const Deliveries = Delivery.array()
 
-/** What {@link GitHub.redeliverPull} did. */
+/** What {@link GitHub.redeliverPull}, `redeliverMain` or `redeliverTag` did. */
 export enum Redelivered {
   /** GitHub accepted the redelivery of the delivery `delivery`. */
   Sent = 1,
-  /** No failed delivery of a Woodpecker webhook names the pull request at its head. */
+  /** No failed delivery of a Woodpecker webhook names the pull request or push. */
   Nothing,
   /** GitHub refused the redelivery: nothing reached Woodpecker. */
   Refused,
 }
 
-/** The outcome of one {@link GitHub.redeliverPull}. */
+/** The outcome of one redelivery. */
 export type Redelivery =
   | { kind: Redelivered.Sent; delivery: string }
   | { kind: Redelivered.Nothing | Redelivered.Refused; why: string }
 
-/** The `--jq` filter that prints, per timeline page, when `in-progress` was added, as a list. */
-const LABELED_JQ =
-  `[.[] | select(.event == "labeled" and .label.name == "in-progress") | .created_at]`
+/**
+ * The `--jq` filter that prints, per timeline page, when `label` was added, as a list. A JSON string
+ * is a jq string literal that holds no interpolation, so no label can change the filter.
+ */
+const labeledJq = (label: string) =>
+  `[.[] | select(.event == "labeled" and .label.name == ${JSON.stringify(label)}) | .created_at]`
 const Times = type(`string[]`)
+
+/** What {@link CLOSURE_JQ} prints. */
+const Closure = type(`string.json.parse`).to({
+  state: `'open' | 'closed'`,
+  reason: `string | null`,
+  labels: `string[]`,
+})
 
 /** What `gh pr checks --json bucket` prints: anything else counts as no check running. */
 const Checks = type(`string.json.parse`).to(type({ "bucket?": `unknown` }).array())
@@ -879,7 +1149,7 @@ const PULL_REF = /(?:github\.com\/)?\b([\w.-]+\/[\w.-]+)(?:\/pull\/|#)(\d+)\b/g
 export const PENDING_PULLS_MAX = 20
 
 /** `owner/repo#n` split, refusing a `.` or `..` name, which would walk another API path. */
-function parts(ref: string): [repo: string, n: string] {
+export function parts(ref: string): [repo: string, n: string] {
   const match = ISSUE_REF.exec(ref)
   if (!match || match[1].split(`/`).some((name) => /^\.+$/.test(name))) {
     throw new Error(`${ref.slice(0, 120)} is no owner/repo#n`)
@@ -899,8 +1169,12 @@ export interface BlockerState {
   title: string | null
   /** A pull request's last update; an issue has none. */
   updatedAt?: string
+  /** The sole issue closed by a same-repository pull request from the installation owner. */
+  closes?: string
   /** An issue's label names, at most 20; a pull request has none. */
   labels?: string[]
+  /** When it closed; an open one has none. */
+  closedAt?: string
 }
 
 /** What one alias of {@link blockerQuery} answers: `null` for a repository GitHub cannot find. */
@@ -911,6 +1185,12 @@ const BlockerNodes = type({
         "state?": `string`,
         "title?": `string`,
         "updatedAt?": `string`,
+        "author?": Actor,
+        "isCrossRepository?": `boolean`,
+        "closingIssuesReferences?": {
+          nodes: type({ number: `number.integer > 0`, repository: BlockerRepo }).array(),
+        },
+        "closedAt?": `string | null`,
         "labels?": { nodes: type({ name: `string` }).array() },
       }).or(`null`),
     }).or(`null`),
@@ -922,7 +1202,8 @@ const GRAPHQL_INT_MAX = 2147483647
 
 /**
  * One GraphQL query for the state and title of every `[repo, n]` pair, an issue's first 20 labels
- * and a pull request's `updatedAt`, the pair at index `i` under
+ * and a pull request's update and ownership. Two closing refs rule out a unique issue.
+ * The pair at index `i` is under
  * the alias `b<i>`. The names are safe to inline: {@link parts} lets through only letters, digits,
  * `_`, `.` and `-`, and the number only digits, with leading zeros dropped because GraphQL refuses
  * an integer like `007`, which would fail the whole query.
@@ -932,44 +1213,8 @@ function blockerQuery(pairs: readonly [repo: string, n: string][]): string {
     const [owner, name] = repo.split(`/`)
     return `b${index}: repository(owner: "${owner}", name: "${name}") { issueOrPullRequest(number: ${
       n.replace(/^0+(?=\d)/, ``)
-    }) { ... on Issue { state title labels(first: 20) { nodes { name } } } ... on PullRequest { state title updatedAt } } }`
-  })
-  return `query { ${fields.join(` `)} }`
-}
-
-/** What one alias of {@link pullQuery} answers: an issue's node is empty. */
-const PullNodes = type({
-  data: {
-    "[string]": type({
-      issueOrPullRequest: type({
-        "state?": `string`,
-        "author?": type({ login: `string` }).or(`null`),
-        "updatedAt?": `string`,
-        "closingIssuesReferences?": {
-          nodes: type({ number: `number`, repository: { nameWithOwner: `string` } }).array(),
-        },
-        "files?": type({
-          nodes: type({ path: `string` }).array(),
-          pageInfo: { hasNextPage: `boolean` },
-        }).or(`null`),
-      }).or(`null`),
-    }).or(`null`),
-  },
-})
-
-/**
- * One GraphQL query for the pull request fields of every `[repo, n]` pair, the pair at index `i`
- * under the alias `p<i>`, inlined as safely as in {@link blockerQuery}.
- */
-function pullQuery(pairs: readonly [repo: string, n: string][]): string {
-  const pull = `state author { login } updatedAt ` +
-    `closingIssuesReferences(first: 25) { nodes { number repository { nameWithOwner } } } ` +
-    `files(first: 100) { nodes { path } pageInfo { hasNextPage } }`
-  const fields = pairs.map(([repo, n], index) => {
-    const [owner, name] = repo.split(`/`)
-    return `p${index}: repository(owner: "${owner}", name: "${name}") { issueOrPullRequest(number: ${
-      n.replace(/^0+(?=\d)/, ``)
-    }) { ... on PullRequest { ${pull} } } }`
+    }) { ... on Issue { state title closedAt labels(first: 20) { nodes { name } } } ... on PullRequest { state title closedAt updatedAt author { __typename login } isCrossRepository
+      closingIssuesReferences(first: 2) { nodes { number repository { nameWithOwner } } } } } }`
   })
   return `query { ${fields.join(` `)} }`
 }
@@ -980,15 +1225,26 @@ export type IssueState = `open` | `closed` | `gone`
 /** What {@link GitHub.prState} answers: `closed` is closed unmerged. */
 export type PrState = `open` | `merged` | `closed`
 
+/** What {@link GitHub.prHeads} answers for one pull request. */
+export interface PrHead {
+  state: PrState
+  /** The head commit. */
+  head: string
+  /** When the head commit was made, ISO 8601. */
+  committedAt: string
+}
+
 /** What {@link GitHub.issueClosure} answers. */
 export interface IssueClosure {
   state: IssueState
   /** Why a closed issue closed, as GitHub's `state_reason` says: `completed`, `not_planned`. */
   reason: string | null
+  /** The names of its labels, none when it is gone. */
+  labels: string[]
 }
 
-/** The `--jq` filter that prints an issue's state and the reason it closed, on one line. */
-export const CLOSURE_JQ = `.state+" "+(.state_reason//"")`
+/** The `--jq` filter that prints an issue's state, the reason it closed and its label names. */
+export const CLOSURE_JQ = `{state,reason:.state_reason,labels:[.labels[].name]}|tojson`
 
 /** The filter {@link GitHub.repoName} reads a repository's current `owner/name` with. */
 export const REPO_NAME_JQ = `.full_name`
@@ -1024,17 +1280,19 @@ function oncePerRepo<T>(
   }
 }
 
-/** The most open issues {@link GitHub.listIssues} reads: a list this long may be cut short. */
+/** The most of the owner's open issues {@link GitHub.listIssues} reads; a full list may be cut. */
 export const ISSUES_MAX = 1000
 
 /** The waiting read requests one more of each to detect a cut list. */
-export const WAITING_ISSUES_LIMIT = 200
+export const WAITING_ISSUES_LIMIT = 1000
 export const WAITING_PULLS_LIMIT = 100
 
 /** The issue reads the queue and the tick need. */
 export interface GitHub {
-  /** A repository's open issues, at most {@link ISSUES_MAX}. */
+  /** The open issues the owner (`ENGINE_OWNER`) opened in a repository, at most {@link ISSUES_MAX}. */
   listIssues(repo: string): Promise<Issue[]>
+  /** Latest reopen in milliseconds for each still-open issue, null without one. */
+  latestReopens(refs: readonly string[]): Promise<Map<string, number | null | Error>>
   /** A repository's open milestones, at most 100. */
   listMilestones(repo: string): Promise<Milestone[]>
   /** One issue with its state, body and comments. */
@@ -1050,21 +1308,14 @@ export interface GitHub {
   /** `ref`'s parent issue, or `null` when it has none (404 or 410). Throws on any other failure. */
   parent(ref: string): Promise<string | null>
   /**
-   * `ref`'s sub-issues, open or closed, with their labels, at most 100, named as
-   * {@link openBlockedBy} names a blocker. Throws when GitHub could not say.
-   */
-  subIssues(ref: string): Promise<SubIssue[]>
-  /**
    * Whether `ref` is an open issue (not a pull request). Throws when GitHub could not say, so a
    * caller fails closed.
    */
   isOpenIssue(ref: string): Promise<boolean>
   /** Whether `gh issue view` shows `ref` as open; `true` when GitHub could not say. */
   isOpen(ref: string): Promise<boolean>
-  /** A repository's open pull requests, at most 100. */
-  openPullRequests(repo: string): Promise<PullRequest[]>
-  /** When `ref` last got its `in-progress` label, in milliseconds; 0 when its timeline shows none. */
-  inProgressSince(ref: string): Promise<number>
+  /** When `ref` last got the label `label`, in milliseconds; 0 when its timeline shows none. */
+  labelledSince(ref: string, label: string): Promise<number>
   /** Open issues with bodies, up to WAITING_ISSUES_LIMIT plus one. */
   waitingIssues(repo: string): Promise<WaitingIssue[]>
   /** Open pull requests with checks and comments, up to WAITING_PULLS_LIMIT plus one. */
@@ -1089,6 +1340,13 @@ export interface GitHub {
    */
   defaultTip(repo: string): Promise<{ branch: string; oid: string }>
   /**
+   * {@link defaultTip} of every repository in one query. One that cannot be read has its own error
+   * in the answer; throws only when the whole query fails.
+   */
+  defaultTips(
+    repos: readonly string[],
+  ): Promise<Map<string, { branch: string; oid: string } | Error>>
+  /**
    * The repository's id and current `owner/name`, read once per instance. Throws when the read
    * fails or the answer is no id and `owner/name`; the next call reads again.
    */
@@ -1111,6 +1369,8 @@ export interface GitHub {
   prState(ref: string): Promise<PrState>
   /** States for one page of stored merges, with failures isolated to their own PR. */
   prStates(refs: readonly string[]): Promise<Map<string, PrState | Error>>
+  /** As {@link prStates}, with each PR's head commit and its date. */
+  prHeads(refs: readonly string[]): Promise<Map<string, PrHead | Error>>
   /**
    * The state and title of each issue or pull request in `refs`, an issue's labels and a pull
    * request's `updatedAt`, in one GraphQL call, keyed by the
@@ -1119,13 +1379,6 @@ export interface GitHub {
    * prints no answer at all, so a caller never takes a failure for "all closed".
    */
   blockerStates(refs: readonly string[]): Promise<Map<string, BlockerState>>
-  /**
-   * The pull requests among `refs` (state, author, last update, the issues it closes), in one
-   * GraphQL call, keyed by the ref as given; none and no call for an empty list. An issue, a ref
-   * that is no `owner/repo#n` and one GitHub cannot find are left out. Throws when `gh` prints no
-   * answer at all, so a caller never takes a failure for "no pull request".
-   */
-  namedPulls(refs: readonly string[]): Promise<Map<string, NamedPull>>
   /**
    * The merged pull requests that reference the issue `ref` (GitHub's cross-reference events, the
    * newest 100), as `owner/repo#n`, sorted and once each. Throws when `gh` fails or answers another
@@ -1139,6 +1392,13 @@ export interface GitHub {
    */
   labelHistory(ref: string): Promise<HistoryEntry[]>
   /**
+   * When the owner last edited the body, title or labels of `ref` (`edited`), last wrote or edited
+   * a comment (`commented`), and each "blocked by" removal with its ownership (`removed`). It
+   * sees the newest 100 comments and, apart from them, the newest 100 of the other events. Throws
+   * when `gh` fails or answers another shape.
+   */
+  ownerChanges(ref: string): Promise<OwnerChangeTimes>
+  /**
    * The comments of the issue `ref` and the pull requests that reference it (the newest 100 of
    * both together), and the first 10 open pull requests that close it. Throws when `gh` fails or
    * answers another shape.
@@ -1150,6 +1410,11 @@ export interface GitHub {
    * or still does not know leaves it `UNKNOWN`.
    */
   mergeView(ref: string): Promise<MergeView>
+  /**
+   * The default branch of the repository of one pull request, `owner/repo#n`, and when that PR's
+   * base last changed, `null` when never. Throws when the read fails or the answer is incomplete.
+   */
+  pullBase(ref: string): Promise<{ main: string; changedAt: string | null }>
   /** Open PRs for holds and deferrals only. Actions still require a fresh mergeView. */
   mergeSnapshots(refs: readonly string[]): Promise<Map<string, typeof MergeSnapshot.infer>>
   /**
@@ -1178,8 +1443,23 @@ export interface GitHub {
   mainFile(repo: string, path: string, ref?: string): Promise<string | null>
   /** Sets the title of the pull request `ref`, which drops its `[WIP]`. */
   dropWip(ref: string, title: string): Promise<void>
-  /** Squash-merges the pull request `ref`; GitHub refuses when its head is no longer `head`. */
-  mergePull(ref: string, head: string): Promise<void>
+  /**
+   * Merges the pull request `ref` (`--squash` by default, or `--merge` for merge trains), deleting
+   * its branch; GitHub refuses when its head is no longer `head`.
+   */
+  mergePull(ref: string, head: string, method?: `squash` | `merge`): Promise<void>
+  /** Whether `repo` allows merge commits (`allow_merge_commit`). */
+  allowsMergeCommit(repo: string): Promise<boolean>
+  /**
+   * Deletes the remote branch `branch` of `repo`, ignoring one already absent. Refuses default or
+   * malformed branch names before calling `gh`.
+   */
+  deleteBranch(repo: string, branch: string): Promise<void>
+  /**
+   * The owner's open merge-train pull requests of `repo`, from the repository's own branches,
+   * oldest (lowest number) first.
+   */
+  openTrainPulls(repo: string): Promise<TitledPull[]>
   /** Comments `body` on the pull request `ref`; throws when `gh` fails. */
   commentPull(ref: string, body: string): Promise<void>
   /** Closes an already landed PR with a comment, keeping its branch. */
@@ -1192,29 +1472,34 @@ export interface GitHub {
   rerunFailed(repo: string, run: string): Promise<void>
   /**
    * The issues of `ref`'s repository, open or closed, whose body GitHub's search finds `ref` in,
-   * at most 100. Only a filter: the caller reads each body itself.
+   * at most 100. Only a filter: the caller reads each body itself. Searches under the repository's
+   * current name, and in a renamed repository for `ref` under either name. Throws when `gh` fails.
    */
   stepIssues(ref: string): Promise<StepHit[]>
-  /** Closes the issue `ref` as completed with the comment `body`; throws when `gh` fails. */
-  closeIssue(ref: string, body: string): Promise<void>
-  /** Reopens the issue `ref` with the comment `body`; throws when `gh` fails. */
-  reopenIssue(ref: string, body: string): Promise<void>
+  /** Closes `ref` as completed, commenting only when given a body. Throws when `gh` fails. */
+  closeIssue(ref: string, body?: string): Promise<void>
   /**
    * The newest open issue of `repo` that `author` opened and whose title starts with `prefix`, as
-   * `owner/repo#n`, or `null`; GitHub's title search is only a filter. Throws when `gh` fails.
+   * `owner/repo#n`, or `null`; GitHub's title search is only a filter. Searches under the
+   * repository's current name and answers under `repo`. Throws when `gh` fails.
    */
   openIssueByTitle(repo: string, prefix: string, author: string): Promise<string | null>
   /**
-   * The owner's newest 100 open issues plus one to detect truncation, optionally filtered by a test
-   * name. Throws on an unsafe query or when `gh` fails. The caller checks the returned text.
+   * The owner's newest 100 open issues plus one to detect truncation, optionally filtered by the
+   * longest part of a test name free of quotes, backslashes and control characters, searched under
+   * the repository's current name. Throws when no part can be searched or when `gh` fails. The
+   * caller checks the returned text.
    */
   openIssueTexts(repo: string, test?: string): Promise<Texted[]>
   /**
-   * The 30 issues of `repo` that `author` opened, that were closed and whose title may start with
-   * `prefix`, with their text and close time; GitHub's title search is only a filter, so the caller
-   * filters. Throws when `gh` fails.
+   * The 30 newest issues of `repo` that `author` opened, that were closed and whose title may start
+   * with `prefix`, with their text and close time; GitHub's title search is only a filter, so the
+   * caller filters. Searches under the repository's current name, since GitHub's search answers an
+   * empty list for an old one. Throws when `gh` fails.
    */
   closedIssueTexts(repo: string, prefix: string, author: string): Promise<Texted[]>
+  /** The issue `ref` (`owner/repo#n`) with its text and close time. Throws when `gh` fails. */
+  issueText(ref: string): Promise<Texted>
   /**
    * The newest 50 merged PRs of `repo` with their text and merge time, any author, without the
    * search API; the caller filters. Throws when `gh` fails.
@@ -1236,31 +1521,47 @@ export interface GitHub {
   linkBlockedBy(ref: string, blocker: string): Promise<{ open: boolean; title: string | null }>
   /**
    * The URLs of the pull requests named in `text` whose checks still run, in mention order.
-   * One pass shares successful reads across handoffs. Unreadable checks fail open for this item.
+   * One pass shares successful reads across handoffs. Unreadable checks fail open for this item
+   * unless GitHub confirmed GraphQL exhaustion, which holds this handoff without caching a result.
    */
   pendingChecks(text: string, known?: Map<string, boolean>, stop?: AbortSignal): Promise<string[]>
   /**
-   * {@link GitHub.issueState} with the reason a closed issue closed, `null` when GitHub gives none.
+   * {@link GitHub.issueState} with the reason a closed issue closed, `null` when GitHub gives none,
+   * and the issue's label names.
    * Throws on any failure but a 404 or 410, and on an answer it cannot read.
    */
   issueClosure(ref: string): Promise<IssueClosure>
-  /** Throws unless all open PRs and their closing issues could be read. */
+  /**
+   * Every open PR with its author and, for the owner's (`ENGINE_OWNER`) only, the issues it closes;
+   * any other author's has none. Throws unless all open PRs and the owner's closing issues could be
+   * read.
+   */
   closingPulls(repo: string): Promise<ClosingPull[]>
   /** Comments `body` on the issue `ref`; throws when `gh` fails. */
   commentIssue(ref: string, body: string): Promise<void>
   /**
    * An issue of `repo`, open or closed, that the owner (the owner (`ENGINE_OWNER`)) opened and whose body holds
-   * `marker`, as `owner/repo#n`, or `null`; an outsider's issue never counts. Only the UUID in
-   * `marker` goes into GitHub's search, which is only a filter. Throws when `marker` holds no UUID
-   * and when `gh` fails.
+   * `marker`, as `owner/repo#n`, or `null`; an outsider's issue never counts. It reads the newest
+   * 100 issues first, since GitHub's search index lags behind a create, and searches when none of
+   * them holds it. Only the UUID in `marker` goes into the search, which is only a filter. Reads
+   * under the repository's current name and answers under `repo`. Throws when `marker` holds no
+   * UUID and when `gh` fails.
    */
   issueWithMarker(repo: string, marker: string): Promise<string | null>
   /**
    * The pull requests of `repo` whose head is its own branch `branch`, in every state, with their
-   * head commits, at most 100; one from a fork never counts. Throws on a malformed `repo` or
-   * `branch` before any `gh` call, and when `gh` fails or answers another shape.
+   * head commits and states, at most 100; one from a fork never counts. Throws on a malformed
+   * `repo` or `branch` before any `gh` call, and when `gh` fails or answers another shape.
    */
   pullsOnBranch(repo: string, branch: string): Promise<BranchPull[]>
+  /**
+   * The owner's open pull requests into main of `repo` whose title is `title` or `[WIP] <title>`,
+   * or matches the pattern `title`, from the repository's own branches, oldest (lowest number)
+   * first. It lists up to 1000 open ones and filters them here, with no `--author` or `--search`:
+   * either goes through GitHub's search index, which lags behind a pull request just opened. Throws
+   * on a malformed `repo` before any `gh` call, and when `gh` fails or answers another shape.
+   */
+  openPullsTitled(repo: string, title: string | RegExp): Promise<TitledPull[]>
   /**
    * Whether the tag `tag` of `repo` contains the commit `commit`, by GitHub's compare of the two:
    * `true` when the tag is at the commit or past it, `false` when the commit is newer or on
@@ -1268,6 +1569,50 @@ export interface GitHub {
    * `tag` or `commit` before any `gh` call, on any other failure and on any other status.
    */
   tagContains(repo: string, tag: string, commit: string): Promise<boolean | null>
+  /**
+   * The `.yml` and `.yaml` paths in `.github/workflows` that `base`'s tip has and the merge base of
+   * `base` and the commit `head` lacks: the workflow files `base` gained since `head` left it. A
+   * missing folder (404) holds no file. Throws on a malformed `repo`, `base` or `head` before any
+   * `gh` call, on any other failure, and on an answer that is no commit id.
+   */
+  workflowsGained(repo: string, base: string, head: string): Promise<string[]>
+  /**
+   * The migration files (`.sql` files directly in a `migrations` folder) that `base`'s tip has and
+   * the merge base of `base` and the commit `head` lacks, and that overlap with one `head` added
+   * since then ({@link overlappingMigrations}); none when `head` added none. Throws on a malformed
+   * `repo`, `base` or `head` before any `gh` call, on any other failure (a migration that cannot be
+   * read included), on an answer that is no commit id and on a truncated file tree.
+   */
+  migrationsGained(
+    repo: string,
+    base: string,
+    head: string,
+    expectedTip?: string,
+  ): Promise<string[]>
+  /**
+   * Whether `head` and main's `tip` both changed a non-Markdown path since their merge base. CI
+   * tests the head alone, so what main gained since the branch last took it is untested with it.
+   */
+  overlaps(repo: string, tip: string, head: string): Promise<boolean>
+  /**
+   * How many commits `repo`'s default branch has past `commit`, or `null` when GitHub knows no
+   * such commit (404 or 410). Throws on a malformed `repo` or `commit` before any `gh` call, on any
+   * other failure and on an answer that is no count.
+   */
+  commitsBehind(repo: string, commit: string): Promise<number | null>
+  /**
+   * The owner's open issues with their text, at most {@link ALL_OPEN_MAX}, listed without the
+   * search API, whose index lags. That many may be a cut list. Throws when `gh` fails.
+   */
+  allOpenIssueTexts(repo: string): Promise<Texted[]>
+  /**
+   * The owner's open issues for a planning run's brief, at most {@link ALL_OPEN_MAX}, in GitHub's
+   * order. An issue or a comment by anyone else, a deleted account included, is left out: a stranger
+   * may write it. `gh` gives the first 100 comments of an issue. Throws when `gh` fails.
+   */
+  ownIssueThreads(repo: string): Promise<IssueThread[]>
+  /** Sets the title of the issue `ref` and nothing else; throws when `gh` fails. */
+  renameIssue(ref: string, title: string): Promise<void>
   /**
    * Opens a pull request of `repo`'s branch `head` into `base` and answers it as `owner/repo#n`.
    * Throws on a malformed `repo` or branch before any `gh` call, and when `gh` fails or prints no
@@ -1283,6 +1628,16 @@ export interface GitHub {
    * error text, when a read fails.
    */
   redeliverPull(ref: string, head: string): Promise<Redelivery>
+  /**
+   * The same for the newest failed `push` delivery that left `head` on `repo`'s default branch, with
+   * the same limits. The payload read prints only whether the branch matches and the commit.
+   */
+  redeliverMain(repo: string, head: string): Promise<Redelivery>
+  /**
+   * The same for the newest failed `push` delivery that left the tag `tag` of `repo` at `commit`.
+   * The payload read prints only the ref and the commit.
+   */
+  redeliverTag(repo: string, tag: string, commit: string): Promise<Redelivery>
   /**
    * Edits the body of the pull request `ref` so GitHub sends an `edited` webhook, on which
    * Woodpecker runs a pipeline at the PR's head. The body keeps one hidden line,
@@ -1320,8 +1675,66 @@ export const RAW_FILE = `Accept: application/vnd.github.raw+json`
 /** A UUID, the only part of a marker that goes into a search. */
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 
-/** {@link GitHub} over `gh`, run through `exec`. */
-export function ghCli(exec: Exec): GitHub {
+const Quota = type({ resources: { graphql: { remaining: `0`, reset: `number.integer` } } })
+class GraphQLLimit extends DiagnosticError {}
+
+/** The {@link GitHub.overlaps} answers one client keeps before it starts over. */
+export const MAX_OVERLAPS = 500
+
+/** {@link GitHub} over `gh`, with a shared reset time for calls using the same account. */
+export function ghCli(
+  execute: Exec,
+  wait: (ms: number) => Promise<void> = delay,
+  onGraphqlReset?: (reset: number) => void,
+): GitHub {
+  const overlapping = new Map<string, Promise<boolean>>()
+  let retryAt = 0
+  let probe: Promise<void> | undefined
+
+  /** Only a failed GraphQL call and a matching REST reading can start a hold. */
+  const exec: Exec = async (argv, options) => {
+    const [, command, action] = argv
+    const direct = command === `api` && action === `graphql`
+    const search = command === `search` && action === `prs`
+    if (!direct && !search && command !== `issue` && command !== `pr`) return execute(argv, options)
+    const limited = () =>
+      new GraphQLLimit(
+        `gh ${command} ${action}: GitHub GraphQL rate limited, retry at ${
+          new Date(retryAt).toISOString()
+        }`,
+      )
+    if (Date.now() < retryAt) throw limited()
+    const out = await execute(argv, options)
+    if (out.success || out.signal) return out
+    const primary = direct
+      ? /API rate limit (?:already )?exceeded/i
+      : /GraphQL: API rate limit (?:already )?exceeded/i
+    if (!primary.test(out.stderr)) return out
+    if (Date.now() < retryAt) throw limited()
+    probe ??= gh([`api`, `rate_limit`], Quota).then(({ resources }) => {
+      const reset = resources.graphql.reset * 1000
+      const now = Date.now()
+      // Reject a timestamp in milliseconds or an implausibly long wait.
+      if (reset > now && reset <= now + 86_400_000) {
+        retryAt = reset
+        onGraphqlReset?.(reset)
+      }
+    }).catch(() => {}).finally(() => {
+      probe = undefined
+    })
+    // An interrupted caller leaves the account-wide probe running for the others.
+    try {
+      await abortable(probe, options.signal)
+    } catch (error) {
+      if (command === `pr` && action === `checks`) {
+        throw new GraphQLLimit(`gh pr checks: interrupted while confirming GitHub quota`)
+      }
+      throw error
+    }
+    if (Date.now() < retryAt) throw limited()
+    return out
+  }
+
   /** Runs `gh args`, checks each JSON document it prints (`lines`: one per line) against `shape`. */
   const run = async <T>(
     args: string[],
@@ -1330,7 +1743,7 @@ export function ghCli(exec: Exec): GitHub {
   ): Promise<T[]> => {
     const name = `gh ${args.slice(0, 2).join(` `)}`
     const out = await exec([`gh`, ...args], { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-    if (!out.success) throw new Error(`${name} failed: ${out.stderr.trim().slice(0, 300)}`)
+    if (!out.success) throw ghFailed(name, out)
     const texts = lines ? out.stdout.split(`\n`).filter((line) => line.trim()) : [out.stdout]
     return texts.map((text) => {
       let data: unknown
@@ -1348,9 +1761,10 @@ export function ghCli(exec: Exec): GitHub {
   }
   const gh = async <T>(args: string[], shape: (data: unknown) => T | type.errors): Promise<T> =>
     (await run(args, shape))[0]
-  const openPullPage = (query: string, repo: string, after: string | null) => {
+  /** Repository GraphQL variables precede each query's number, oid or cursor. */
+  const graphqlArgs = (query: string, repo: string, ...fields: string[]) => {
     const [owner, name] = parts(`${repo}#1`)[0].split(`/`)
-    const args = [
+    return [
       `api`,
       `graphql`,
       `-f`,
@@ -1359,19 +1773,123 @@ export function ghCli(exec: Exec): GitHub {
       `owner=${owner}`,
       `-f`,
       `name=${name}`,
+      ...fields,
     ]
-    if (after) args.push(`-f`, `after=${after}`)
-    return args
+  }
+  const missing = (message: string) => /\bHTTP (404|410)\b/.test(message)
+  const apiText = (path: string, ...args: string[]) =>
+    exec([`gh`, `api`, path, ...args], { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+  const optionalText = async (name: string, path: string, ...args: string[]) => {
+    const out = await apiText(path, ...args)
+    if (out.success) return out.stdout
+    if (missing(out.stderr)) return null
+    throw ghFailed(name, out)
+  }
+  const repoField = async (repo: string, filter: string) => {
+    const [checked] = parts(`${repo}#1`)
+    const out = await apiText(`repos/${checked}`, `--jq`, filter)
+    if (!out.success) throw ghFailed(`gh api`, out)
+    return out.stdout.trim()
   }
   const view = (ref: string, fields: string) => {
     const [repo, n] = parts(ref)
     return [`issue`, `view`, n, `-R`, repo, `--json`, fields]
   }
+  /**
+   * Resends the newest failed delivery of a Woodpecker webhook of `repo` that `which.listed` keeps
+   * and whose payload `which.jq` prints as `which.wanted` ({@link GitHub.redeliverPull}).
+   */
+  const redeliver = async (
+    repo: string,
+    which: { listed(delivery: typeof Delivery.infer): boolean; jq: string; wanted: string },
+  ): Promise<Redelivery> => {
+    const nothing = {
+      kind: Redelivered.Nothing,
+      why: `no failed delivery of a Woodpecker webhook names it`,
+    } as const
+    // Without a Woodpecker no webhook can post to it: GitHub's hooks are not read.
+    const origin = install().woodpeckerUrl
+    if (!origin) return nothing
+    // Paths only: `gh`'s error text could quote a delivery, so none of it is kept.
+    const text = async (args: string[]) => {
+      const out = await exec([`gh`, `api`, ...args], {
+        signal: AbortSignal.timeout(GH_TIMEOUT_MS),
+      })
+      if (!out.success) throw new Error(`gh api ${args[0]} failed`)
+      return out.stdout
+    }
+    const hooks = (await text([`repos/${repo}/hooks`, `--jq`, woodpeckerHooksJq(origin)]))
+      .split(`\n`).filter((id) => /^\d+$/.test(id))
+    let reads = MAX_DELIVERY_READS
+    for (const hook of hooks) {
+      const path = `repos/${repo}/hooks/${hook}/deliveries`
+      const raw = (await text([`${path}?per_page=100&status=failure`])).replace(
+        /"id":\s*(\d+)/g,
+        `"id":"$1"`,
+      )
+      let listed: unknown
+      try {
+        listed = JSON.parse(raw)
+      } catch {
+        throw new Error(`gh api ${path} printed no JSON`)
+      }
+      const deliveries = Deliveries(listed)
+      if (deliveries instanceof type.errors) throw new Error(`gh api ${path} answered no list`)
+      const failed = deliveries.filter((d) =>
+        which.listed(d) && (d.status_code < 200 || d.status_code > 299)
+      )
+      for (const { id } of failed) {
+        if (reads-- <= 0) {
+          const why = `none of the ${MAX_DELIVERY_READS} newest failed deliveries names it`
+          return { kind: Redelivered.Nothing, why }
+        }
+        // One that is not read, or only in part, may be the one asked for: a later pass looks again.
+        const names = (await text([`${path}/${id}`, `--jq`, which.jq])).trim()
+        if (names.split(` `).includes(`null`)) throw new Error(`gh api ${path} answered in part`)
+        if (names !== which.wanted) continue
+        const sent = await exec(
+          [`gh`, `api`, `--method`, `POST`, `${path}/${id}/attempts`],
+          { signal: AbortSignal.timeout(GH_TIMEOUT_MS) },
+        )
+        return sent.success
+          ? { kind: Redelivered.Sent, delivery: id }
+          : { kind: Redelivered.Refused, why: `GitHub refused to redeliver ${id}` }
+      }
+    }
+    return nothing
+  }
   /** Runs `gh args`, which prints nothing to check; throws when it fails. */
   const write = async (args: string[]): Promise<void> => {
     const out = await exec([`gh`, ...args], { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
     if (out.success) return
-    throw new Error(`gh ${args.slice(0, 2).join(` `)} failed: ${out.stderr.trim().slice(0, 300)}`)
+    throw ghFailed(`gh ${args.slice(0, 2).join(` `)}`, out)
+  }
+  /**
+   * The shas of `base`'s tip and of the merge base of `base` and the commit `head`, and `read`,
+   * which asks `repo`'s API. Throws on a malformed `repo`, `base` or `head` before any `gh` call,
+   * when the compare fails and on an answer that is no commit id.
+   */
+  const sinceFork = async (repo: string, base: string, head: string) => {
+    const [checked] = parts(`${repo}#1`)
+    // `#` or `?` would end the API path, so the compare would read the base alone.
+    if (!safeBranch(base) || /[#?]/.test(base)) {
+      throw new Error(`${base.slice(0, 120)} is no branch name`)
+    }
+    const sha = (value: string) => {
+      if (/^[0-9a-f]{40}$/.test(value)) return value
+      throw new Error(`${value.slice(0, 40)} is no commit sha`)
+    }
+    const read = async (path: string, jq: string) => {
+      const argv = [`gh`, `api`, `repos/${checked}/${path}`, `--jq`, jq]
+      return await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+    }
+    const compared = await read(
+      `compare/${base}...${sha(head)}`,
+      `.base_commit.sha, .merge_base_commit.sha`,
+    )
+    if (!compared.success) throw ghFailed(`gh api compare`, compared)
+    const [tip = ``, fork = ``] = compared.stdout.trim().split(`\n`)
+    return { tip: sha(tip), fork: sha(fork), read }
   }
   /**
    * A pull request's `mergeable`: GraphQL's `graphql` unless it is `UNKNOWN`, which can last hours
@@ -1385,32 +1903,20 @@ export function ghCli(exec: Exec): GitHub {
     return (out.success && REST_MERGEABLE.get(out.stdout.trim())) || graphql
   }
   const repoName = async (repo: string): Promise<string> => {
-    const [checked] = parts(`${repo}#1`)
-    const argv = [`gh`, `api`, `repos/${checked}`, `--jq`, REPO_NAME_JQ]
-    const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-    if (!out.success) throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
-    const name = out.stdout.trim()
+    const name = await repoField(repo, REPO_NAME_JQ)
     if (!ISSUE_REF.test(`${name}#1`)) {
       throw new Error(`gh api answered the repository "${name.slice(0, 40)}"`)
     }
     return name
   }
   const readIdentity = async (repo: string): Promise<RepoIdentity> => {
-    const [checked] = parts(`${repo}#1`)
-    const argv = [`gh`, `api`, `repos/${checked}`, `--jq`, REPO_IDENTITY_JQ]
-    const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-    if (!out.success) throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
-    const answer = out.stdout.trim()
+    const answer = await repoField(repo, REPO_IDENTITY_JQ)
     const [, id, name] = answer.match(/^(\d+) ([\w.-]+\/[\w.-]+)$/) ?? []
     if (!id) throw new Error(`gh api answered the repository "${answer.slice(0, 40)}"`)
     return { id: Number(id), name }
   }
   const readDefaultBranch = async (repo: string): Promise<string> => {
-    const [checked] = parts(`${repo}#1`)
-    const argv = [`gh`, `api`, `repos/${checked}`, `--jq`, `.default_branch`]
-    const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-    if (!out.success) throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
-    const branch = out.stdout.trim()
+    const branch = await repoField(repo, `.default_branch`)
     if (!branch) throw new Error(`gh api answered no default branch`)
     return branch
   }
@@ -1421,10 +1927,13 @@ export function ghCli(exec: Exec): GitHub {
   const defaultBranch = oncePerRepo(readDefaultBranch, false)
   const currentName = oncePerRepo(repoName)
   const repoIdentity = oncePerRepo(readIdentity)
-  /** Query one bounded page. GitHub can return usable siblings beside a field error. */
+  /**
+   * Query one bounded page. GitHub can return usable siblings beside a field error. A
+   * `defaultBranchRef` belongs to the repository, so its refs' numbers say nothing.
+   */
   const repositoryBatch = async <T>(
     refs: readonly string[],
-    field: `pullRequest` | `issue`,
+    field: `pullRequest` | `issue` | `defaultBranchRef`,
     fields: string,
     decode: (raw: unknown, ref: string) => T | type.errors,
   ): Promise<Map<string, T | Error>> => {
@@ -1441,8 +1950,9 @@ export function ghCli(exec: Exec): GitHub {
         }
         const alias = `r${aliases.size}`
         aliases.set(alias, ref)
+        const target = field === `defaultBranchRef` ? field : `${field}(number: ${n})`
         selections.push(
-          `${alias}: repository(owner: "${owner}", name: "${name}") { ${field}(number: ${n}) { ${fields} } }`,
+          `${alias}: repository(owner: "${owner}", name: "${name}") { ${target} { ${fields} } }`,
         )
       } catch (error) {
         results.set(ref, error as Error)
@@ -1493,6 +2003,8 @@ export function ghCli(exec: Exec): GitHub {
           `list`,
           `-R`,
           repo,
+          `--author`,
+          install().owner,
           `--state`,
           `open`,
           `--limit`,
@@ -1502,9 +2014,24 @@ export function ghCli(exec: Exec): GitHub {
         ],
         Issue.array(),
       ),
+    latestReopens: (refs) =>
+      repositoryBatch<number | null>(
+        refs,
+        `issue`,
+        `state timelineItems(itemTypes: [REOPENED_EVENT], last: 1) {
+          nodes { ... on ReopenedEvent { createdAt } }
+        }`,
+        (raw) => {
+          const issue = Reopen(raw)
+          if (issue instanceof type.errors) return issue
+          const event = issue.timelineItems.nodes[0]
+          return issue.state === `OPEN` && event ? Date.parse(event.createdAt) : null
+        },
+      ),
     listMilestones: (repo) =>
       gh([`api`, `repos/${repo}/milestones?state=open&per_page=100`], Milestone.array()),
-    viewIssue: async (ref) => await gh(view(ref, `${ISSUE_FIELDS},state,body,comments`), IssueView),
+    viewIssue: async (ref) =>
+      await gh(view(ref, `${ISSUE_FIELDS},state,body,comments,url`), IssueView),
     async openBlockedBy(ref) {
       const [repo, n] = parts(ref)
       const issues = await gh(
@@ -1544,29 +2071,10 @@ export function ghCli(exec: Exec): GitHub {
       return await gh([`api`, `repos/${repo}/issues/${n}/parent`], RestIssue).then(
         refOf,
         (error: Error) => {
-          if (/\bHTTP (404|410)\b/.test(error.message)) return null
+          if (missing(error.message)) return null
           throw error
         },
       )
-    },
-    async subIssues(ref) {
-      const [repo, n] = parts(ref)
-      const issues = await gh(
-        [`api`, `repos/${repo}/issues/${n}/sub_issues?per_page=100`],
-        RestSubIssue.array(),
-      )
-      const children = issues.flatMap((issue) => {
-        const child = refOf(issue)
-        if (!child) return []
-        const labels = issue.labels.flatMap((label) =>
-          typeof label === `string` ? label : label.name ?? []
-        )
-        return [{ ref: child, open: issue.state === `open`, labels }]
-      })
-      if (children.every((child) => repoOf(child.ref) === repo)) return children
-      // As in `openBlockedBy`: a renamed repository's issues come under its new name.
-      const listedAs = await currentName(repo)
-      return children.map((child) => ({ ...child, ref: underRepo(child.ref, repo, listedAs) }))
     },
     async isOpenIssue(ref) {
       const found = await gh(view(ref, `state,url`), NeedView)
@@ -1580,23 +2088,7 @@ export function ghCli(exec: Exec): GitHub {
         return true
       }
     },
-    openPullRequests: (repo) =>
-      gh(
-        [
-          `pr`,
-          `list`,
-          `-R`,
-          repo,
-          `--state`,
-          `open`,
-          `--limit`,
-          `100`,
-          `--json`,
-          `title,body,closingIssuesReferences,commits`,
-        ],
-        PullRequest.array(),
-      ),
-    async inProgressSince(ref) {
+    async labelledSince(ref, label) {
       const [repo, n] = parts(ref)
       const pages = await run(
         [
@@ -1604,7 +2096,7 @@ export function ghCli(exec: Exec): GitHub {
           `repos/${repo}/issues/${n}/timeline?per_page=100`,
           `--paginate`,
           `--jq`,
-          LABELED_JQ,
+          labeledJq(label),
         ],
         Times,
         true,
@@ -1633,22 +2125,28 @@ export function ghCli(exec: Exec): GitHub {
       const [repo, n] = parts(ref)
       return gh([`pr`, `view`, n, `-R`, repo, `--json`, WAITING_PR_FIELDS], WaitingPull)
     },
-    waitingPulls: (repo) =>
-      gh(
-        [
-          `pr`,
-          `list`,
-          `-R`,
-          repo,
-          `--state`,
-          `open`,
-          `--limit`,
-          String(WAITING_PULLS_LIMIT + 1),
-          `--json`,
-          WAITING_PR_FIELDS,
-        ],
-        WaitingPull.array(),
-      ),
+    async waitingPulls(repo) {
+      const args = [
+        `pr`,
+        `list`,
+        `-R`,
+        repo,
+        `--state`,
+        `open`,
+        `--limit`,
+        String(WAITING_PULLS_LIMIT + 1),
+        `--json`,
+        WAITING_PR_FIELDS,
+      ]
+      const shape = WaitingPull.array()
+      try {
+        return await gh(args, shape)
+      } catch (error) {
+        if (!(error instanceof GatewayError)) throw error
+        await wait(5000)
+        return gh(args, shape)
+      }
+    },
     ownOpenPulls: (owner) =>
       gh(
         [
@@ -1670,22 +2168,22 @@ export function ghCli(exec: Exec): GitHub {
     repoName,
     defaultBranch,
     async defaultTip(repo) {
-      const [owner, name] = parts(`${repo}#1`)[0].split(`/`)
-      const { data } = await gh(
-        [
-          `api`,
-          `graphql`,
-          `-f`,
-          `query=${DEFAULT_TIP_QUERY}`,
-          `-f`,
-          `owner=${owner}`,
-          `-f`,
-          `name=${name}`,
-        ],
-        DefaultTip,
-      )
+      const { data } = await gh(graphqlArgs(DEFAULT_TIP_QUERY, repo), DefaultTip)
       const { name: branch, target } = data.repository.defaultBranchRef
       return { branch, oid: target.oid }
+    },
+    async defaultTips(repos) {
+      const refs = new Map(repos.map((repo) => [`${repo}#1`, repo]))
+      const tips = await repositoryBatch(
+        [...refs.keys()],
+        `defaultBranchRef`,
+        TIP_FIELDS,
+        (raw) => {
+          const ref = DefaultBranchRef(raw)
+          return ref instanceof type.errors ? ref : { branch: ref.name, oid: ref.target.oid }
+        },
+      )
+      return new Map([...tips].map(([ref, tip]) => [refs.get(ref)!, tip]))
     },
     repoIdentity,
     gateView(ref) {
@@ -1714,6 +2212,14 @@ export function ghCli(exec: Exec): GitHub {
       pullBatch<PrState>(refs, `state`, (raw) => {
         const node = PrStateView(raw)
         return node instanceof type.errors ? node : node.state.toLowerCase() as PrState
+      }),
+    prHeads: (refs) =>
+      pullBatch<PrHead>(refs, HEAD_FIELDS, (raw) => {
+        const node = PrHeadNode(raw)
+        if (node instanceof type.errors) return node
+        const { committedDate } = node.headCommit.nodes[0].commit
+        const state = node.state.toLowerCase() as PrState
+        return { state, head: node.headRefOid, committedAt: committedDate }
       }),
     async closes(ref) {
       const [repo, n] = parts(ref)
@@ -1750,7 +2256,7 @@ export function ghCli(exec: Exec): GitHub {
       try {
         answer = BlockerNodes(JSON.parse(out.stdout))
       } catch {
-        throw new Error(`gh api graphql failed: ${out.stderr.trim().slice(0, 300)}`)
+        throw ghFailed(`gh api graphql`, out)
       }
       if (answer instanceof type.errors) {
         throw new Error(
@@ -1761,64 +2267,25 @@ export function ghCli(exec: Exec): GitHub {
         const node = answer.data[`b${index}`]?.issueOrPullRequest
         if (!node?.state) continue
         const state: BlockerState = { open: node.state === `OPEN`, title: node.title ?? null }
+        if (node.closedAt) state.closedAt = node.closedAt
         if (node.updatedAt) state.updatedAt = node.updatedAt
+        const issues = node.closingIssuesReferences?.nodes
+        if (
+          issues?.length === 1 && node.isCrossRepository === false &&
+          byOwner(user(node.author ?? null)?.login ?? null)
+        ) {
+          state.closes = `${issues[0].repository.nameWithOwner}#${issues[0].number}`
+        }
         if (node.labels) state.labels = node.labels.nodes.map(({ name }) => name)
         states.set(key, state)
       }
       return states
     },
-    async namedPulls(refs) {
-      const asked = refs.flatMap((ref) => {
-        try {
-          const pair = parts(ref)
-          return Number(pair[1]) > GRAPHQL_INT_MAX ? [] : [{ ref, pair }]
-        } catch {
-          return []
-        }
-      })
-      const pulls = new Map<string, NamedPull>()
-      if (asked.length === 0) return pulls
-      const query = pullQuery(asked.map(({ pair }) => pair))
-      const argv = [`gh`, `api`, `graphql`, `-f`, `query=${query}`]
-      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-      // A ref GitHub cannot find makes `gh` exit non-zero, with the others still in `data`.
-      let answer: typeof PullNodes.infer | type.errors
-      try {
-        answer = PullNodes(JSON.parse(out.stdout))
-      } catch {
-        throw new Error(`gh api graphql failed: ${out.stderr.trim().slice(0, 300)}`)
-      }
-      if (answer instanceof type.errors) {
-        throw new Error(
-          `gh api graphql answered an unexpected shape: ${answer.summary.slice(0, 300)}`,
-        )
-      }
-      for (const [index, { ref }] of asked.entries()) {
-        const node = answer.data[`p${index}`]?.issueOrPullRequest
-        if (!node?.state || !node.updatedAt) continue
-        pulls.set(ref, {
-          state: node.state,
-          author: node.author?.login ?? null,
-          updatedAt: node.updatedAt,
-          closes: (node.closingIssuesReferences?.nodes ?? []).map((closed) =>
-            `${closed.repository.nameWithOwner}#${closed.number}`
-          ),
-          files: node.files && !node.files.pageInfo.hasNextPage
-            ? node.files.nodes.map(({ path }) => path)
-            : null,
-        })
-      }
-      return pulls
-    },
     async issueState(ref) {
       const [repo, n] = parts(ref)
-      const argv = [`gh`, `api`, `repos/${repo}/issues/${n}`, `--jq`, `.state`]
-      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-      if (!out.success) {
-        if (/\bHTTP (404|410)\b/.test(out.stderr)) return `gone`
-        throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
-      }
-      const state = out.stdout.trim()
+      const text = await optionalText(`gh api`, `repos/${repo}/issues/${n}`, `--jq`, `.state`)
+      if (text === null) return `gone`
+      const state = text.trim()
       if (state === `open` || state === `closed`) return state
       throw new Error(`gh api answered the state "${state.slice(0, 40)}"`)
     },
@@ -1829,47 +2296,52 @@ export function ghCli(exec: Exec): GitHub {
     },
     async mergedReferences(ref) {
       const [repo, n] = parts(ref)
-      const [owner, name] = repo.split(`/`)
-      const { data } = await gh(
-        [
-          `api`,
-          `graphql`,
-          `-f`,
-          `query=${REFERENCES_QUERY}`,
-          `-f`,
-          `owner=${owner}`,
-          `-f`,
-          `name=${name}`,
-          `-F`,
-          `number=${n}`,
-        ],
-        References,
-      )
+      const args = graphqlArgs(REFERENCES_QUERY, repo, `-F`, `number=${n}`)
+      const { data } = await gh(args, References)
+      // Only the owner's own work in his own repository: anyone can reference an issue.
       const merged = data.repository.issue.timelineItems.nodes.flatMap(({ source }) =>
-        source?.merged && source.number && source.repository
+        source?.merged && source.number && source.repository &&
+          byOwner(source.author?.login ?? null)
           ? [`${source.repository.nameWithOwner}#${source.number}`]
           : []
       )
-      return [...new Set(merged)].sort()
+      return [...new Set(merged)].filter(isOwnRef).sort()
+    },
+    async ownerChanges(ref) {
+      const [repo, n] = parts(ref)
+      const args = graphqlArgs(OWNER_CHANGES_QUERY, repo, `-F`, `number=${n}`)
+      const { data } = await gh(args, OwnerChangesView)
+      const { lastEditedAt, editor, comments, events } = data.repository.issue
+      const his = (actor: typeof Login.infer, at: string | null) =>
+        byOwner(actor?.login ?? null) && at !== null ? [at] : []
+      // GitHub writes every time in one form, so they sort as text.
+      const newest = (times: string[]) => times.sort().at(-1) ?? null
+      return {
+        edited: newest([
+          ...his(editor, lastEditedAt),
+          ...events.nodes.flatMap((event) =>
+            event.blockingIssue === undefined ? his(event.actor, event.createdAt) : []
+          ),
+        ]),
+        removed: events.nodes.flatMap(({ actor, createdAt, blockingIssue }) =>
+          blockingIssue
+            ? [{
+              ref: `${blockingIssue.repository.nameWithOwner}#${blockingIssue.number}`,
+              at: createdAt,
+              owner: byOwner(actor?.login ?? null),
+            }]
+            : []
+        ),
+        commented: newest(comments.nodes.flatMap((comment) => [
+          ...his(comment.author, comment.createdAt),
+          ...his(comment.editor, comment.lastEditedAt),
+        ])),
+      }
     },
     async labelHistory(ref) {
       const [repo, n] = parts(ref)
-      const [owner, name] = repo.split(`/`)
-      const { data } = await gh(
-        [
-          `api`,
-          `graphql`,
-          `-f`,
-          `query=${LABEL_HISTORY_QUERY}`,
-          `-f`,
-          `owner=${owner}`,
-          `-f`,
-          `name=${name}`,
-          `-F`,
-          `number=${n}`,
-        ],
-        LabelHistory,
-      )
+      const args = graphqlArgs(LABEL_HISTORY_QUERY, repo, `-F`, `number=${n}`)
+      const { data } = await gh(args, LabelHistory)
       return data.repository.issue.timelineItems.nodes.flatMap((node): HistoryEntry[] => {
         if (!node.createdAt) return []
         if (node.__typename === `UnlabeledEvent` && node.label) {
@@ -1884,22 +2356,8 @@ export function ghCli(exec: Exec): GitHub {
     },
     async claimActivity(ref) {
       const [repo, n] = parts(ref)
-      const [owner, name] = repo.split(`/`)
-      const { data } = await gh(
-        [
-          `api`,
-          `graphql`,
-          `-f`,
-          `query=${CLAIM_ACTIVITY_QUERY}`,
-          `-f`,
-          `owner=${owner}`,
-          `-f`,
-          `name=${name}`,
-          `-F`,
-          `number=${n}`,
-        ],
-        ClaimActivityAnswer,
-      )
+      const args = graphqlArgs(CLAIM_ACTIVITY_QUERY, repo, `-F`, `number=${n}`)
+      const { data } = await gh(args, ClaimActivityAnswer)
       const { issue } = data.repository
       const closing = (issue.closedByPullRequestsReferences?.nodes ?? []).map((pr) => ({
         ref: `${pr.repository.nameWithOwner}#${pr.number}`,
@@ -1942,6 +2400,15 @@ export function ghCli(exec: Exec): GitHub {
       }
       return snapshots
     },
+    async pullBase(ref) {
+      const [repo, n] = parts(ref)
+      const args = graphqlArgs(PULL_BASE_QUERY, repo, `-F`, `number=${n}`)
+      const { repository } = (await gh(args, PullBase)).data
+      return {
+        main: repository.defaultBranchRef.name,
+        changedAt: repository.pullRequest.timelineItems.nodes[0]?.createdAt ?? null,
+      }
+    },
     async mergeView(ref) {
       const [repo, n] = parts(ref)
       const view = await gh([`pr`, `view`, n, `-R`, repo, `--json`, MERGE_PR_FIELDS], MergeView)
@@ -1964,20 +2431,7 @@ export function ghCli(exec: Exec): GitHub {
       }
     },
     async mainCommits(repo) {
-      const [owner, name] = parts(`${repo}#1`)[0].split(`/`)
-      const { data } = await gh(
-        [
-          `api`,
-          `graphql`,
-          `-f`,
-          `query=${MAIN_QUERY}`,
-          `-f`,
-          `owner=${owner}`,
-          `-f`,
-          `name=${name}`,
-        ],
-        MainHistory,
-      )
+      const { data } = await gh(graphqlArgs(MAIN_QUERY, repo), MainHistory)
       const commits: MainCommit[] = []
       for (
         const commit of firstParentChain(data.repository.defaultBranchRef.target.history.nodes)
@@ -1992,31 +2446,32 @@ export function ghCli(exec: Exec): GitHub {
           }
           if (!page.endCursor) throw new Error(`${at} claims more checks but gives no cursor`)
           const { data: more } = await gh(
-            [
-              `api`,
-              `graphql`,
-              `-f`,
-              `query=${CONTEXTS_QUERY}`,
-              `-f`,
-              `owner=${owner}`,
-              `-f`,
-              `name=${name}`,
+            graphqlArgs(
+              CONTEXTS_QUERY,
+              repo,
               `-f`,
               `oid=${commit.oid}`,
               `-f`,
               `after=${page.endCursor}`,
-            ],
+            ),
             MoreContexts,
           )
           const { contexts } = more.repository.object.statusCheckRollup
           nodes.push(...contexts.nodes)
           page = contexts.pageInfo
         }
+        // The hourly updater owns these failures and files its own repair. A red
+        // release candidate must never hold PRs, including under the old repo name.
         const kept = nodes.filter((node) =>
+          !(isRepo(repo) &&
+            /^ci\/woodpecker\/manual\/(?:ci(?:-browser)?|e2e-nightly(?:\/\d+)?)$/.test(
+              node.context ?? ``,
+            )) &&
           !PR_EVENTS.includes(node.checkSuite?.workflowRun?.event ?? ``)
         )
         commits.push({
           oid: commit.oid,
+          ...(commit.committedDate ? { committedAt: commit.committedDate } : {}),
           state: kept.length === nodes.length
             ? commit.statusCheckRollup?.state ?? null
             : combinedState(kept.map(checkState)),
@@ -2039,11 +2494,7 @@ export function ghCli(exec: Exec): GitHub {
         throw new Error(`${ref.slice(0, 120)} is no commit id`)
       }
       const at = ref === undefined ? `` : `?ref=${ref}`
-      const argv = [`gh`, `api`, `repos/${checked}/contents/${path}${at}`, `-H`, RAW_FILE]
-      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-      if (out.success) return out.stdout
-      if (/\bHTTP (404|410)\b/.test(out.stderr)) return null
-      throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
+      return optionalText(`gh api`, `repos/${checked}/contents/${path}${at}`, `-H`, RAW_FILE)
     },
     dropWip(ref, title) {
       const [repo, n] = parts(ref)
@@ -2054,18 +2505,21 @@ export function ghCli(exec: Exec): GitHub {
       if (!/^\d{1,20}$/.test(run)) throw new Error(`${run.slice(0, 40)} is no run id`)
       await write([`run`, `rerun`, run, `--repo`, checked, `--failed`])
     },
-    stepIssues(ref) {
-      const [repo] = parts(ref)
-      return gh(
+    async stepIssues(ref) {
+      const [repo, n] = parts(ref)
+      const listedAs = await currentName(repo)
+      // A renamed repository's bodies hold either name.
+      const names = listedAs === repo ? `"${ref}"` : `"${listedAs}#${n}" OR "${ref}"`
+      return await gh(
         [
           `issue`,
           `list`,
           `-R`,
-          repo,
+          listedAs,
           `--state`,
           `all`,
           `--search`,
-          `"${ref}" in:body`,
+          `${names} in:body`,
           `--limit`,
           `100`,
           `--json`,
@@ -2076,11 +2530,9 @@ export function ghCli(exec: Exec): GitHub {
     },
     closeIssue(ref, body) {
       const [repo, n] = parts(ref)
-      return write([`issue`, `close`, n, `-R`, repo, `--reason`, `completed`, `--comment`, body])
-    },
-    reopenIssue(ref, body) {
-      const [repo, n] = parts(ref)
-      return write([`issue`, `reopen`, n, `-R`, repo, `--comment`, body])
+      const args = [`issue`, `close`, n, `-R`, repo, `--reason`, `completed`]
+      if (body !== undefined) args.push(`--comment`, body)
+      return write(args)
     },
     async openIssueByTitle(repo, prefix, author) {
       const [checked] = parts(`${repo}#1`)
@@ -2089,7 +2541,7 @@ export function ghCli(exec: Exec): GitHub {
           `issue`,
           `list`,
           `-R`,
-          checked,
+          await currentName(checked),
           `--state`,
           `open`,
           `--author`,
@@ -2113,11 +2565,14 @@ export function ghCli(exec: Exec): GitHub {
       const list = [`issue`, `list`, `-R`, checked, `--state`, `open`, `--author`, install().owner]
       list.push(`--limit`, `101`)
       if (test !== undefined) {
-        // A CI log must not end the quoted phrase or add search qualifiers.
-        if (test.length > 200 || /["\\\p{Cc}]/u.test(test) || !/[\p{L}\p{N}]/u.test(test)) {
-          throw new Error(`cannot safely search older issues by failing test name`)
-        }
-        list.push(`--search`, `"${test}" in:title,body`)
+        // A CI log must not end the quoted phrase or add search qualifiers, so the name is cut at
+        // each character that could and only its longest usable part is searched.
+        const phrase = test.split(/["\\\p{Cc}]+/u).map((part) => part.trim())
+          .filter((part) => part.length <= 200 && /[\p{L}\p{N}]/u.test(part))
+          .sort((a, b) => b.length - a.length)[0]
+        if (!phrase) throw new Error(`cannot safely search older issues by failing test name`)
+        list[3] = await currentName(checked) // The value of `-R`.
+        list.push(`--search`, `"${phrase}" in:title,body`)
       }
       return (await gh([...list, `--json`, `number,title,body,author`], Texted.array()))
         .map(texted)
@@ -2129,13 +2584,13 @@ export function ghCli(exec: Exec): GitHub {
           `issue`,
           `list`,
           `-R`,
-          checked,
+          await currentName(checked),
           `--state`,
           `closed`,
           `--author`,
           author,
           `--search`,
-          `"${prefix}" in:title`,
+          `"${prefix}" in:title sort:created-desc`,
           `--limit`,
           `30`,
           `--json`,
@@ -2143,6 +2598,9 @@ export function ghCli(exec: Exec): GitHub {
         ],
         Texted.array(),
       )).map(texted)
+    },
+    async issueText(ref) {
+      return texted(await gh(view(ref, `number,title,body,author,closedAt`), Texted))
     },
     async mergedPullTexts(repo) {
       const [checked] = parts(`${repo}#1`)
@@ -2169,7 +2627,7 @@ export function ghCli(exec: Exec): GitHub {
         if (!out.success && /label/i.test(out.stderr)) out = await run(create)
       }
       if (!out.success) {
-        throw new Error(`gh issue create failed: ${out.stderr.trim().slice(0, 300)}`)
+        throw ghFailed(`gh issue create`, out)
       }
       const number = /\/issues\/(\d+)\s*$/.exec(out.stdout)?.[1]
       if (!number) throw new Error(`gh issue create printed no issue address`)
@@ -2179,7 +2637,7 @@ export function ghCli(exec: Exec): GitHub {
       const [repo, n] = parts(ref)
       await write([`issue`, `edit`, n, `-R`, repo, `--remove-label`, label])
     },
-    mergePull(ref, head) {
+    mergePull(ref, head, method = `squash`) {
       const [repo, n] = parts(ref)
       return write([
         `pr`,
@@ -2187,11 +2645,53 @@ export function ghCli(exec: Exec): GitHub {
         n,
         `--repo`,
         repo,
-        `--squash`,
+        method === `merge` ? `--merge` : `--squash`,
         `--delete-branch`,
         `--match-head-commit`,
         head,
       ])
+    },
+    async allowsMergeCommit(repo) {
+      const [checked] = parts(`${repo}#1`)
+      const out = await exec(
+        [`gh`, `api`, `repos/${checked}`, `--jq`, `.allow_merge_commit`],
+        { signal: AbortSignal.timeout(GH_TIMEOUT_MS) },
+      )
+      if (!out.success) throw ghFailed(`gh api`, out)
+      const value = out.stdout.trim()
+      if (value === `true`) return true
+      if (value === `false`) return false
+      throw new Error(`gh api answered ${value.slice(0, 40)}`)
+    },
+    async deleteBranch(repo, branch) {
+      const [checked] = parts(`${repo}#1`)
+      if (!safeBranch(branch)) throw new Error(`${branch.slice(0, 120)} is no branch name`)
+      if ([`main`, `master`].includes(branch)) {
+        throw new Error(`deleteBranch refuses to delete ${branch}`)
+      }
+      const refPath = branch.split(`/`).map(encodeURIComponent).join(`/`)
+      const out = await exec(
+        [`gh`, `api`, `--method`, `DELETE`, `repos/${checked}/git/refs/heads/${refPath}`],
+        { signal: AbortSignal.timeout(GH_TIMEOUT_MS) },
+      )
+      if (out.success || /\bHTTP (404|422)\b|Reference does not exist/i.test(out.stderr)) return
+      throw ghFailed(`gh api delete branch`, out)
+    },
+    async openTrainPulls(repo) {
+      const [checked] = parts(`${repo}#1`)
+      const list = [`pr`, `list`, `-R`, checked, `--state`, `open`, `--limit`, `1000`]
+      const found = await gh([...list, `--json`, TRAIN_PR_FIELDS], TrainPullRow.array())
+      return found.filter((pull) =>
+        pull.author?.login === install().owner && !pull.isCrossRepository &&
+        pull.body?.includes(`<!-- issuemill-merge-train -->`) === true
+      )
+        .sort((a, b) => a.number - b.number)
+        .map(({ number, title, headRefName, headRefOid }) => ({
+          number,
+          title,
+          headRefName,
+          headRefOid,
+        }))
     },
     closePull(ref, body) {
       const [repo, n] = parts(ref)
@@ -2231,43 +2731,49 @@ export function ghCli(exec: Exec): GitHub {
         if (checks instanceof type.errors) return
         return checks.some((check) => check.bucket === `pending`)
       })
+      const held = new Set<string>()
       for await (const [[url], result] of reads) {
         if (stop?.aborted) {
           throw new DiagnosticError(`the dispatcher is stopping: pendingChecks interrupted`)
         }
+        if (result.status === `rejected` && result.reason instanceof GraphQLLimit) held.add(url)
         if (result.status === `fulfilled` && result.value !== undefined) {
           known.set(url, result.value)
         }
       }
-      return refs.flatMap(([url]) => known.get(url) ? [url] : [])
+      return refs.flatMap(([url]) => known.get(url) || held.has(url) ? [url] : [])
     },
     async issueClosure(ref) {
       const [repo, n] = parts(ref)
-      const argv = [`gh`, `api`, `repos/${repo}/issues/${n}`, `--jq`, CLOSURE_JQ]
-      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-      if (!out.success) {
-        if (/\bHTTP (404|410)\b/.test(out.stderr)) return { state: `gone`, reason: null }
-        throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
+      const text = await optionalText(`gh api`, `repos/${repo}/issues/${n}`, `--jq`, CLOSURE_JQ)
+      if (text === null) return { state: `gone`, reason: null, labels: [] }
+      const answer = Closure(text)
+      if (answer instanceof type.errors) {
+        throw new Error(`gh api answered the state "${text.trim().slice(0, 40)}"`)
       }
-      const answer = /^(open|closed) ?([a-z_]*)$/.exec(out.stdout.trim())
-      if (!answer) throw new Error(`gh api answered the state "${out.stdout.trim().slice(0, 40)}"`)
-      return { state: answer[1] as IssueState, reason: answer[2] || null }
+      return answer
     },
     async closingPulls(repo) {
       const pulls = new Map<number, ClosingPull>()
       const cursors = new Set<string>()
       let after: string | null = null
       let expected: number | undefined
-      for (let offset = 0; offset < OPEN_PULLS_MAX; offset += 100) {
-        const args = openPullPage(CLOSING_QUERY, repo, after)
+      while (true) {
+        const args = graphqlArgs(CLOSING_QUERY, repo)
+        if (after) args.push(`-f`, `after=${after}`)
         const { data } = await gh(args, ClosingPage)
         const { nodes, pageInfo, totalCount } = data.repository.pullRequests
         expected ??= totalCount
-        if (expected !== totalCount || nodes.length !== Math.min(100, expected - offset)) {
+        if (expected !== totalCount || nodes.length !== Math.min(100, expected - pulls.size)) {
           throw new Error(`inconsistent open PR count in ${repo}`)
         }
         for (const { number, author, closingIssuesReferences: issues } of nodes) {
           if (pulls.has(number)) throw new Error(`duplicate open PR ${repo}#${number}`)
+          // Another author's PR never holds a merge, so its issue list cannot fail the read.
+          if (user(author)?.login !== install().owner) {
+            pulls.set(number, { number, author: user(author), closingIssuesReferences: [] })
+            continue
+          }
           const refs = new Set(
             issues.nodes.map(({ repository, number }) =>
               `${repository.owner.login}/${repository.name}#${number}`.toLowerCase()
@@ -2289,7 +2795,6 @@ export function ghCli(exec: Exec): GitHub {
         if (!after || cursors.has(after)) throw new Error(`invalid open PR cursor`)
         cursors.add(after)
       }
-      throw new Error(`more than ${OPEN_PULLS_MAX} open PRs`)
     },
     commentIssue(ref, body) {
       const [repo, n] = parts(ref)
@@ -2299,24 +2804,14 @@ export function ghCli(exec: Exec): GitHub {
       const [checked] = parts(`${repo}#1`)
       const id = UUID.exec(marker)?.[0]
       if (!id) throw new Error(`the marker holds no UUID`)
-      const found = await gh(
-        [
-          `issue`,
-          `list`,
-          `-R`,
-          checked,
-          `--state`,
-          `all`,
-          `--search`,
-          `"${id}" in:body`,
-          `--json`,
-          STEP_HIT_FIELDS,
-        ],
-        StepHit.array(),
-      )
-      const hit = found.find((issue) =>
-        issue.author?.login === install().owner && issue.body?.includes(marker)
-      )
+      const list = [`issue`, `list`, `-R`, await currentName(checked), `--state`, `all`]
+      const marked = async (which: string[]) =>
+        (await gh([...list, ...which, `--json`, STEP_HIT_FIELDS], StepHit.array())).find((issue) =>
+          issue.author?.login === install().owner && issue.body?.includes(marker)
+        )
+      // The search index lags behind a create, so the newest issues are listed first.
+      const hit = await marked([`--limit`, `100`]) ??
+        await marked([`--search`, `"${id}" in:body`])
       return hit ? `${checked}#${hit.number}` : null
     },
     async pullsOnBranch(repo, branch) {
@@ -2340,7 +2835,110 @@ export function ghCli(exec: Exec): GitHub {
         BranchPullRow.array(),
       )
       return found.filter((pull) => !pull.isCrossRepository)
-        .map(({ number, headRefOid }) => ({ number, headRefOid }))
+        .map(({ number, headRefOid, state }) => ({
+          number,
+          headRefOid,
+          state: state.toLowerCase() as PrState,
+        }))
+    },
+    async openPullsTitled(repo, title) {
+      const [checked] = parts(`${repo}#1`)
+      const list = [`pr`, `list`, `-R`, checked, `--base`, `main`, `--state`, `open`]
+      const found = await gh(
+        [...list, `--limit`, `1000`, `--json`, TITLED_PR_FIELDS],
+        TitledPullRow.array(),
+      )
+      return found.filter((pull) =>
+        (typeof title === `string` ? isTitled(pull.title, title) : title.test(pull.title)) &&
+        pull.author?.login === install().owner &&
+        !pull.isCrossRepository
+      )
+        .sort((a, b) => a.number - b.number)
+        .map(({ number, title, headRefName, headRefOid }) => ({
+          number,
+          title,
+          headRefName,
+          headRefOid,
+        }))
+    },
+    async overlaps(repo, tip, head) {
+      const [checked] = parts(`${repo}#1`)
+      const sha = /^[0-9a-f]{40}$/
+      if (!sha.test(tip) || !sha.test(head)) throw new Error(`expected commit shas`)
+      // GitHub lists what the second commit changed since the merge base of the two.
+      const paths = async (from: string, to: string) => {
+        const files = await gh(
+          [`api`, `repos/${checked}/compare/${from}...${to}`, `--jq`, `.files`],
+          type({ filename: `string`, "previous_filename?": `string` }).array(),
+        )
+        // GitHub may truncate either side at 300. Refresh the branch to get a new baseline.
+        if (files.length >= 300) return null
+        return files.flatMap((file) =>
+          file.previous_filename ? [file.filename, file.previous_filename] : [file.filename]
+        )
+      }
+      const compare = async () => {
+        const [landed, changed] = await Promise.all([paths(head, tip), paths(tip, head)])
+        if (landed?.length === 0) return false
+        if (!landed || !changed) return true
+        const onMain = new Set(landed)
+        return changed.some((path) => !path.endsWith(`.md`) && onMain.has(path))
+      }
+      // Two commits compare the same for ever, and a pull request that waits asks in every pass.
+      const key = `${checked} ${tip} ${head}`
+      const known = overlapping.get(key)
+      if (known) return known
+      if (overlapping.size >= MAX_OVERLAPS) overlapping.clear()
+      const answer = compare()
+      overlapping.set(key, answer)
+      answer.catch(() => overlapping.delete(key))
+      return answer
+    },
+    async migrationsGained(repo, base, head, expectedTip) {
+      const { tip, fork, read } = await sinceFork(repo, base, head)
+      if (expectedTip && tip !== expectedTip) {
+        throw new Error(`main moved during the file comparison`)
+      }
+      if (tip === fork) return []
+      const migrations = async (at: string) => {
+        // `jq` only shortens the answer: the folder rule is applied here.
+        const out = await read(
+          `git/trees/${at}?recursive=1`,
+          `.truncated, (.tree[].path | select(endswith(".sql")))`,
+        )
+        if (!out.success) throw ghFailed(`gh api git/trees`, out)
+        const [truncated, ...paths] = out.stdout.split(`\n`)
+        // A cut list could miss a migration, and a miss would let the merge through.
+        if (truncated !== `false`) throw new Error(`gh api git/trees answered a truncated list`)
+        return paths.filter((path) => /(^|\/)migrations\/[^/]+\.sql$/.test(path))
+      }
+      const old = new Set(await migrations(fork))
+      const added = async (at: string) => (await migrations(at)).filter((path) => !old.has(path))
+      const mine = await added(head)
+      if (mine.length === 0) return []
+      return await overlappingMigrations(
+        { commit: head, paths: mine },
+        { commit: tip, paths: await added(tip) },
+        async (commit, path) => {
+          const file = path.split(`/`).map(encodeURIComponent).join(`/`)
+          const url = `repos/${repo}/contents/${file}?ref=${commit}`
+          const out = await apiText(url, `-H`, RAW_FILE)
+          if (!out.success) throw ghFailed(`gh api contents`, out)
+          return out.stdout
+        },
+      )
+    },
+    async workflowsGained(repo, base, head) {
+      const { tip, fork, read } = await sinceFork(repo, base, head)
+      if (tip === fork) return []
+      const workflows = async (at: string) => {
+        const out = await read(`contents/.github/workflows?ref=${at}`, `.[].path`)
+        if (out.success) return out.stdout.split(`\n`).filter((path) => /\.ya?ml$/.test(path))
+        if (/\bHTTP 404\b/.test(out.stderr)) return []
+        throw ghFailed(`gh api contents`, out)
+      }
+      const old = new Set(await workflows(fork))
+      return (await workflows(tip)).filter((path) => !old.has(path))
     },
     async tagContains(repo, tag, commit) {
       const [checked] = parts(`${repo}#1`)
@@ -2351,16 +2949,60 @@ export function ghCli(exec: Exec): GitHub {
       if (!/^[0-9a-f]{40}$/.test(commit)) {
         throw new Error(`${commit.slice(0, 40)} is no commit sha`)
       }
-      const argv = [`gh`, `api`, `repos/${checked}/compare/${tag}...${commit}`, `--jq`, `.status`]
-      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
-      if (!out.success) {
-        if (/\bHTTP (404|410)\b/.test(out.stderr)) return null
-        throw new Error(`gh api compare failed: ${out.stderr.trim().slice(0, 300)}`)
-      }
-      const status = out.stdout.trim()
+      const text = await optionalText(
+        `gh api compare`,
+        `repos/${checked}/compare/${tag}...${commit}`,
+        `--jq`,
+        `.status`,
+      )
+      if (text === null) return null
+      const status = text.trim()
       if (status === `identical` || status === `behind`) return true
       if (status === `ahead` || status === `diverged`) return false
       throw new Error(`gh api compare answered ${status.slice(0, 40)}`)
+    },
+    async commitsBehind(repo, commit) {
+      const [checked] = parts(`${repo}#1`)
+      if (!/^[0-9a-f]{40}$/.test(commit)) {
+        throw new Error(`${commit.slice(0, 40)} is no commit sha`)
+      }
+      const text = await optionalText(
+        `gh api compare`,
+        `repos/${checked}/compare/${commit}...HEAD`,
+        `--jq`,
+        `.ahead_by`,
+      )
+      if (text === null) return null
+      const count = text.trim()
+      if (!/^\d{1,9}$/.test(count)) {
+        throw new Error(`gh api compare answered ${count.slice(0, 40)}`)
+      }
+      return Number(count)
+    },
+    async allOpenIssueTexts(repo) {
+      const [checked] = parts(`${repo}#1`)
+      const list = [`issue`, `list`, `-R`, checked, `--state`, `open`, `--author`, install().owner]
+      list.push(`--limit`, `${ALL_OPEN_MAX}`, `--json`, `number,title,body,author`)
+      return (await gh(list, Texted.array())).map(texted)
+    },
+    async ownIssueThreads(repo) {
+      const [checked] = parts(`${repo}#1`)
+      const { owner } = install()
+      const list = [`issue`, `list`, `-R`, checked, `--state`, `open`, `--author`, owner]
+      list.push(`--limit`, `${ALL_OPEN_MAX}`, `--json`, THREAD_FIELDS)
+      const byOwner = (item: { author: typeof Login.infer }) => item.author?.login === owner
+      return (await gh(list, Thread.array())).filter(byOwner).map((item) => ({
+        issue: `${checked}#${item.number}`,
+        title: item.title,
+        body: item.body,
+        labels: item.labels.map((label) => label.name),
+        milestone: item.milestone?.title ?? null,
+        comments: item.comments.filter(byOwner).map((comment) => comment.body),
+      }))
+    },
+    renameIssue(ref, title) {
+      const [repo, n] = parts(ref)
+      return write([`issue`, `edit`, n, `-R`, repo, `--title`, title])
     },
     async createPull(repo, base, head, title, body) {
       const [checked] = parts(`${repo}#1`)
@@ -2370,63 +3012,29 @@ export function ghCli(exec: Exec): GitHub {
       const out = await exec([...argv, `--title`, title, `--body`, body], {
         signal: AbortSignal.timeout(GH_TIMEOUT_MS),
       })
-      if (!out.success) throw new Error(`gh pr create failed: ${out.stderr.trim().slice(0, 300)}`)
+      if (!out.success) throw ghFailed(`gh pr create`, out)
       const number = /\/pull\/(\d+)\s*$/.exec(out.stdout)?.[1]
       if (!number) throw new Error(`gh pr create printed no pull request address`)
       return `${checked}#${number}`
     },
-    async redeliverPull(ref, head) {
+    redeliverPull(ref, head) {
       const [repo, n] = parts(ref)
-      const nothing = {
-        kind: Redelivered.Nothing,
-        why: `no failed delivery of a Woodpecker webhook names it`,
-      } as const
-      // Without a Woodpecker no webhook can post to it: GitHub's hooks are not read.
-      const origin = install().woodpeckerUrl
-      if (!origin) return nothing
-      // Paths only: `gh`'s error text could quote a delivery, so none of it is kept.
-      const text = async (args: string[]) => {
-        const out = await exec([`gh`, `api`, ...args], {
-          signal: AbortSignal.timeout(GH_TIMEOUT_MS),
-        })
-        if (!out.success) throw new Error(`gh api ${args[0]} failed`)
-        return out.stdout
-      }
-      const hooks = (await text([`repos/${repo}/hooks`, `--jq`, woodpeckerHooksJq(origin)]))
-        .split(`\n`).filter((id) => /^\d+$/.test(id))
-      let reads = MAX_DELIVERY_READS
-      for (const hook of hooks) {
-        const path = `repos/${repo}/hooks/${hook}/deliveries`
-        const raw = (await text([`${path}?per_page=100`])).replace(/"id":\s*(\d+)/g, `"id":"$1"`)
-        let listed: unknown
-        try {
-          listed = JSON.parse(raw)
-        } catch {
-          throw new Error(`gh api ${path} printed no JSON`)
-        }
-        const deliveries = Deliveries(listed)
-        if (deliveries instanceof type.errors) throw new Error(`gh api ${path} answered no list`)
-        const failed = deliveries.filter((d) =>
-          d.event === `pull_request` && PIPELINE_ACTIONS.includes(d.action ?? ``) &&
-          (d.status_code < 200 || d.status_code > 299)
-        )
-        for (const { id } of failed) {
-          if (reads-- <= 0) {
-            const why = `none of the ${MAX_DELIVERY_READS} newest failed deliveries names it`
-            return { kind: Redelivered.Nothing, why }
-          }
-          const names = await text([`${path}/${id}`, `--jq`, DELIVERY_PULL_JQ]).catch(() => ``)
-          if (names.trim() !== `${n} ${head}`) continue
-          const sent = await exec(
-            [`gh`, `api`, `--method`, `POST`, `${path}/${id}/attempts`],
-            { signal: AbortSignal.timeout(GH_TIMEOUT_MS) },
-          )
-          return sent.success
-            ? { kind: Redelivered.Sent, delivery: id }
-            : { kind: Redelivered.Refused, why: `GitHub refused to redeliver ${id}` }
-        }
-      }
-      return nothing
+      return redeliver(repo, {
+        listed: (d) => d.event === `pull_request` && PIPELINE_ACTIONS.includes(d.action ?? ``),
+        jq: DELIVERY_PULL_JQ,
+        wanted: `${n} ${head}`,
+      })
+    },
+    redeliverMain(repo, head) {
+      const [checked] = parts(`${repo}#1`)
+      const listed = (d: typeof Delivery.infer) => d.event === `push`
+      return redeliver(checked, { listed, jq: DELIVERY_MAIN_JQ, wanted: `true ${head}` })
+    },
+    redeliverTag(repo, tag, commit) {
+      const [checked] = parts(`${repo}#1`)
+      const listed = (d: typeof Delivery.infer) => d.event === `push`
+      const wanted = `refs/tags/${tag} ${commit}`
+      return redeliver(checked, { listed, jq: DELIVERY_TAG_JQ, wanted })
     },
     async triggerPipeline(ref, head) {
       const [repo, n] = parts(ref)

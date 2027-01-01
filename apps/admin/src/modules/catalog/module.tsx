@@ -8,13 +8,13 @@ import {
   AdminCatalogCategoriesScreen,
   AdminCatalogCategoryEditorScreen,
   AdminCatalogScreen,
-} from "@ui/admin-catalog.tsx"
-import { AdminCatalogItemScreen } from "@ui/admin-catalog-item.tsx"
+} from "@ui/admin/catalog.tsx"
+import { AdminCatalogItemScreen } from "@ui/admin/catalog-item.tsx"
 import {
   AdminCatalogSourceEditorScreen,
   AdminCatalogSourcesScreen,
-} from "@ui/admin-catalog-sources.tsx"
-import { useAdminText } from "@ui/i18n.ts"
+} from "@ui/admin/catalog-sources.tsx"
+import { useAdminText } from "@ui/shell/i18n.ts"
 import type { AdminContext, AdminModule } from "../types.ts"
 import { type CatalogState, createCatalogState } from "./state.ts"
 
@@ -94,6 +94,9 @@ function ItemView(
   }, [editor.item])
   const catalog = state.catalog.value
   const tracking = catalog?.tracking === true
+  // `files` in the API's module list; until it is read the editor draws as with files on.
+  const moduleIds = context.moduleIds.value
+  const files = moduleIds === null || moduleIds.has(`files`)
   // The share links' numbers come after the item, so the editor never waits for them.
   useEffect(() => {
     if (tracking && editor.item) void state.readItemStats(editor.item.id)
@@ -120,7 +123,7 @@ function ItemView(
           if (await state.deleteItem()) go(ADMIN_CATALOG_PATHS.list)
         }}
         photos={editor.photos}
-        onUpload={(files) => void state.upload(files)}
+        onUpload={files ? (chosen) => void state.upload(chosen) : undefined}
         onPhotoMove={(from, to) => void state.movePhoto(from, to)}
         onPhotoSave={(photoId, change) => void state.savePhoto(photoId, change)}
         onPhotoRemove={(photoId) => void state.removePhoto(photoId)}
@@ -130,6 +133,11 @@ function ItemView(
             links: editor.links,
             copying: editor.copying,
             onCopy: (sourceId) => void state.copyLink(sourceId),
+            posts: catalog.posts,
+            writing: editor.writing,
+            texts: editor.texts,
+            onWrite: (sourceId) => void state.writePost(sourceId),
+            onCopyText: (sourceId) => void state.copyPost(sourceId),
             stats: editor.stats,
           }
           : undefined}

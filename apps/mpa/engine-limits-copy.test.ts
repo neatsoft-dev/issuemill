@@ -1,8 +1,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { LEAD_BUDGET_MICROS, LEAD_DEADLINE_SEC } from "@server/engine-queue/starter.ts"
-import { MEMORY_MAX, TASKS_MAX } from "@server/engine-runs/systemd-runner.ts"
-import { GRACEFUL_STOP_SEC } from "@server/engine-runs/run.ts"
+import { LEAD_BUDGET_MICROS, LEAD_DEADLINE_SEC } from "@server/engine-queue/+lib.ts"
+import { GRACEFUL_STOP_SEC, MEMORY_MAX, TASKS_MAX } from "@server/engine-runs/+lib.ts"
 import { SITE_LANGUAGES, siteTranslator } from "./languages.ts"
 
 const HOURS = LEAD_DEADLINE_SEC / 3600

@@ -1,7 +1,14 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { readInstall, setInstall } from "@server/engine-settings/install.ts"
+import { readInstall, setInstall } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
-import { findGatePassed, gatePassedHead } from "./gate-sweep.ts"
+import {
+  findGatePassed,
+  gatePassedAt,
+  gatePassedHead,
+  isMergeTrain,
+  requiresMergeCommit,
+  TRAIN_MARKER,
+} from "./gate-sweep.ts"
 import { ghCli } from "./github.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { TEXT_MAX } from "./refs.ts"
@@ -52,12 +59,113 @@ function github(views: Record<string, unknown>, refs = Object.keys(views)): Fake
 
 const find = (fake: FakeGh) => findGatePassed(ghCli(fake.exec))
 
+const COMBINED = `acme/rostok#8`
+const SOURCES = `${AGENT}\nIndependent review passed on ${OLD}..${HEAD}.\n\n` +
+  `- #5 at ${OLD}\n- #6 at ${HEAD}\n- #5 at ${OLD}`
+
+/** The combined PR comes last, after both sources and an unrelated PR. */
+function retired(labels: string[], over: Record<string, unknown> = {}) {
+  const pull = {
+    title: `renamed`,
+    headRefName: `batch/${HEAD}`,
+    state: `OPEN`,
+    isDraft: false,
+    mergeable: `MERGEABLE`,
+    mergeStateStatus: `CLEAN`,
+    baseRefName: `main`,
+    isCrossRepository: false,
+    statusCheckRollup: [],
+    body: SOURCES,
+    labels: labels.map((name) => ({ name })),
+    ...over,
+  }
+  const fake = github({
+    [PR]: view(),
+    [`acme/rostok#6`]: view(),
+    [`acme/rostok#7`]: view(),
+    [COMBINED]: view(pull),
+  })
+  fake.mergeViews.set(COMBINED, view(pull))
+  return fake
+}
+
+for (const labels of [[`manual`], [`needs-decision`], [`manual`, `needs-decision`]]) {
+  Deno.test(`#2772 ${labels.join(` and `)} holds only the combined PR's sources across pushes`, async () => {
+    const result = await findGatePassed(ghCli(retired(labels).exec), [], `acme/rostok`)
+    expect(result.lines).toEqual([])
+    expect(result.found.map(({ pr }) => pr)).toEqual([`acme/rostok#7`])
+  })
+}
+
+for (const state of [`CLOSED`, `MERGED`, `OPEN`]) {
+  Deno.test(`#2772 ${state} without an active hold leaves each source independent`, async () => {
+    const fake = retired(state === `OPEN` ? [] : [`manual`], { state })
+    expect((await find(fake)).found.map(({ pr }) => pr)).toEqual([
+      PR,
+      `acme/rostok#6`,
+      `acme/rostok#7`,
+    ])
+  })
+}
+
+Deno.test(`#2772 a missing, unreadable or malformed combined hold defers only that repository`, async () => {
+  for (
+    const over of [{ labels: undefined }, { body: `See #7` }, { body: SOURCES + `\n- #ab` }, null]
+  ) {
+    const fake = retired([`manual`], over ?? {})
+    if (!over) fake.mergeViews.delete(COMBINED)
+    fake.search!.push({ number: 5, repository: { nameWithOwner: `acme/shop` }, url: `x` })
+    fake.gateViews.set(`acme/shop#5`, view())
+    const result = await find(fake)
+    expect(result.found.map(({ pr }) => pr)).toEqual([`acme/shop#5`])
+    expect(result.lines).toHaveLength(1)
+  }
+})
+
+Deno.test(`#2772 an unread gate can hide a hold, so check the PR before merging its siblings`, async () => {
+  const fake = retired([`manual`])
+  fake.gateViews.delete(COMBINED)
+  expect((await find(fake)).found.map(({ pr }) => pr)).toEqual([`acme/rostok#7`])
+  fake.mergeViews.delete(COMBINED)
+  expect((await find(fake)).found).toEqual([])
+})
+
 Deno.test(`reviewed batches stay open but never enter the squash queue`, async () => {
   for (const title of [`[Batch] two fixes`, `[WIP] [Batch] two fixes`]) {
     const result = await find(github({ [PR]: view({ title }) }))
     expect(result.open).toEqual([PR])
     expect(result.found).toEqual([])
   }
+})
+
+Deno.test(`isMergeTrain and requiresMergeCommit recognize train titles, branches and markers`, () => {
+  expect(isMergeTrain(`[Train] Merge 2 reviewed PRs`, `feat/x`)).toBe(true)
+  expect(isMergeTrain(`renamed`, `train/abc1234-1`)).toBe(true)
+  expect(isMergeTrain(`renamed`, `feat/x`, `<!-- agent -->\n${TRAIN_MARKER}`)).toBe(true)
+  expect(isMergeTrain(`feat: normal`, `feat/normal`, `<!-- agent -->`)).toBe(false)
+  expect(requiresMergeCommit(`[Train] Merge 2 reviewed PRs`, `feat/x`)).toBe(true)
+  expect(requiresMergeCommit(`renamed`, `train/abc1234-1`)).toBe(true)
+})
+
+Deno.test(`open train PRs never enter the squash queue and do not trigger retired batch holds`, async () => {
+  const train = {
+    title: `[Train] Merge 2 reviewed PRs`,
+    headRefName: `train/abc1234-1`,
+    state: `OPEN`,
+    isDraft: false,
+    mergeable: `MERGEABLE`,
+    mergeStateStatus: `CLEAN`,
+    baseRefName: `main`,
+    isCrossRepository: false,
+    statusCheckRollup: [],
+    body: `${AGENT}\n${TRAIN_MARKER}\n\nIncluded PRs:\n- #5 at ${HEAD}`,
+    labels: [{ name: `manual` }],
+  }
+  const fake = github({ [PR]: view(), [COMBINED]: view(train) })
+  fake.mergeViews.set(COMBINED, view(train))
+  const result = await find(fake)
+  expect(result.lines).toEqual([])
+  expect(result.found.map(({ pr }) => pr)).toEqual([PR])
 })
 
 Deno.test(`the gate searches mapped repositories and trusts only the operator's PRs and claims`, async () => {
@@ -79,8 +187,8 @@ Deno.test(`the gate searches mapped repositories and trusts only the operator's 
       .toEqual([pr])
     expect(fake.calls[0]).toContain(`--author`)
     expect(fake.calls[0]).not.toContain(`--owner`)
-    expect(byOwner(pr, `team`)).toBe(false)
-    expect(byOwner(pr, `acme`)).toBe(true)
+    expect(byOwner(`team`)).toBe(false)
+    expect(byOwner(`acme`)).toBe(true)
   } finally {
     setInstall(TEST_INSTALL)
   }
@@ -192,6 +300,20 @@ Deno.test(`a PR outside the owner's repositories is never read`, async () => {
   ])
 })
 
+for (const batch of [false, true]) {
+  Deno.test(`#2292 Refs without a closing issue hold the PR without changing its item, batch: ${batch}`, async () => {
+    const fake = github({
+      [PR]: view({ body: `Refs #3\nRefs #3\nSee #7` }),
+      ...batch && { [`acme/rostok#6`]: view() },
+    })
+    const [pr] = (await find(fake)).found
+    const request = fake.calls[1].at(-1)!
+    if (batch) expect(request).toMatch(/pullRequest\([^)]*\)\s*\{[^{}]*\bbody\b/)
+    else expect(request.split(`,`)).toContain(`body`)
+    expect(pr).toMatchObject({ item: PR, refs: [`acme/rostok#3`] })
+  })
+}
+
 /** The item of {@link PR} closing `closing`. */
 async function itemClosing(closing: unknown[]) {
   const result = await find(github({ [PR]: view({ closingIssuesReferences: closing }) }))
@@ -202,6 +324,26 @@ Deno.test(`the item is the PR's one closing issue; two make the PR its own item`
   expect(await itemClosing([closes(`acme`, `rostok`, 3)])).toEqual([`acme/rostok#3`])
   expect(await itemClosing([closes(`acme`, `rostok`, 3), closes(`acme`, `rostok`, 4)]))
     .toEqual([PR])
+})
+
+Deno.test(`a PR closing several issues of its repository lists them all, else none`, async () => {
+  const three = closes(`acme`, `rostok`, 3)
+  const four = closes(`acme`, `rostok`, 4)
+  const listed = async (closing: unknown[]) => {
+    const [found] = (await find(github({ [PR]: view({ closingIssuesReferences: closing }) }))).found
+    return [found.item, `closes` in found ? found.closes : `absent`]
+  }
+  expect(await listed([three, four])).toEqual([PR, [`acme/rostok#3`, `acme/rostok#4`]])
+  expect(await listed([four, three])).toEqual([PR, [`acme/rostok#4`, `acme/rostok#3`]])
+  expect(await listed([three])).toEqual([`acme/rostok#3`, `absent`])
+  expect(await listed([])).toEqual([PR, `absent`])
+  expect(await listed([three, closes(`acme`, `seed`, 4)])).toEqual([`acme/rostok#3`, `absent`])
+})
+
+Deno.test(`a renamed repository's closing issues are listed under the registered name`, async () => {
+  const fake = renamed([closes(`acme`, `abacus`, 481), closes(`acme`, `abacus`, 482)])
+  const [found] = (await findGatePassed(ghCli(fake.exec), [`tally`])).found
+  expect(found.closes).toEqual([`acme/tally#481`, `acme/tally#482`])
 })
 
 Deno.test(`a closing issue in another repository is never the item`, async () => {
@@ -352,7 +494,9 @@ Deno.test(`a batched gate rejects a bot sharing the owner's login and a partial 
     [`acme/rostok#7`]: view(),
     [`acme/rostok#8`]: view(),
   })
-  fake.failing.add(`acme/rostok#7`)
+  fake.failing.add(`graphql acme/rostok#7`)
+  const ordinary = retired([], { headRefName: `fix/thing` })
+  fake.mergeViews.set(`acme/rostok#7`, ordinary.mergeViews.get(COMBINED))
   const result = await find(fake)
   expect(result.found.map(({ pr }) => pr)).toEqual([`acme/rostok#8`])
   expect(result.lines).toHaveLength(1)
@@ -395,29 +539,24 @@ Deno.test(`a failed search is a line and reads no PR`, async () => {
   expect(fake.calls.length).toBe(1)
 })
 
-Deno.test(`a failed single read names its PR as unread, in a page and alone`, async () => {
-  for (const refs of [[`acme/rostok#4`, PR], [`acme/rostok#4`]]) {
-    const result = await find(github({ [PR]: view() }, refs))
-    expect(result.unread).toEqual([`acme/rostok#4`])
-  }
+Deno.test(`a sweep for one repository reads only its PRs and lists no open ones`, async () => {
+  const other = `acme/seed#9`
+  const fake = github({ [PR]: view(), [other]: view() })
+  const result = await findGatePassed(ghCli(fake.exec), [`rostok`, `seed`], `acme/rostok`)
+  expect(result).toEqual({ found: [expect.objectContaining({ pr: PR })], lines: [] })
+  expect(fake.calls.filter((argv) => argv.join(` `).includes(`seed`))).toEqual([])
 })
 
-Deno.test(`a failed page of gate views names all its PRs as unread`, async () => {
-  const fake = github({ [PR]: view() }, [PR, `acme/rostok#4`])
-  const result = await findGatePassed({
-    ...ghCli(fake.exec),
-    gateViews: () => Promise.reject(new Error(`HTTP 502`)),
-  })
-  expect(result.unread).toEqual([PR, `acme/rostok#4`])
-})
-
-Deno.test(`a renamed repository's unread PR is named under the registered name`, async () => {
+Deno.test(`a sweep for a renamed repository takes the name the engine registers`, async () => {
   const fake = renamed()
-  fake.gateViews.clear()
-  const result = await findGatePassed(ghCli(fake.exec), [`tally`])
-  expect(result.unread).toEqual([`acme/tally#485`])
+  const result = await findGatePassed(ghCli(fake.exec), [`tally`], `acme/tally`)
+  expect(result.found.map(({ pr }) => pr)).toEqual([`acme/tally#485`])
 })
 
-Deno.test(`a sweep that reads every PR has no unread key`, async () => {
-  expect(`unread` in await find(github({ [PR]: view() }))).toBe(false)
+Deno.test(`gatePassedAt gives when the gate first passed on the named head`, () => {
+  const at = (head: string, createdAt: string) => ({ ...passed(head), createdAt })
+  const comments = [at(OLD, `2026-12-01T01:00:00Z`), at(HEAD, `2026-12-01T02:00:00Z`)]
+  expect(gatePassedAt([...comments, at(HEAD, `2026-12-01T03:00:00Z`)], HEAD))
+    .toBe(`2026-12-01T02:00:00Z`)
+  expect(gatePassedAt(comments, `c`.repeat(40))).toBeNull()
 })

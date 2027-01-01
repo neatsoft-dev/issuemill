@@ -1,4 +1,5 @@
 import type { APIResponse, ConsoleMessage, Locator, Page, Request } from "@playwright/test"
+import process from "node:process"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 
 /**
@@ -170,16 +171,42 @@ export async function submitAuthForm(page: Page, url: string, ready: Locator): P
 
 /**
  * Waits until sign-in or sign-up has landed: on Now (`/`) for the operator, once its title shows,
- * or for anyone else where Seed's home sends them on, the notes list or the group's Billing tab when
- * the catalog's free plan allows nothing. Everyone passes through `/` first, so the address alone
- * cannot tell an operator's landing from the step before another person's.
+ * or for anyone else where Seed's home sends them on: the notes list (the overview with the notes
+ * off, `spaNotesOff`), or the group's Billing tab when the catalog's free plan allows nothing.
+ * Everyone passes through `/` first, so the address alone cannot tell an operator's landing from
+ * the step before another person's.
  */
 export async function waitForLanding(page: Page): Promise<void> {
-  await page.waitForFunction(() =>
-    /^\/(notes|groups\/[0-9a-f-]{36}\/billing)$/.test(location.pathname) ||
-    (location.pathname === `/` &&
-      document.querySelector(`[data-e2e=now-title]`) !== null)
+  await page.waitForFunction(
+    (home) =>
+      location.pathname === home ||
+      /^\/groups\/[0-9a-f-]{36}\/billing$/.test(location.pathname) ||
+      (location.pathname === `/` &&
+        document.querySelector(`[data-e2e=now-title]`) !== null),
+    signedInHome(),
   )
+}
+
+/**
+ * Whether the API of this stack runs with the notes off: `NOTES=false`, which `deno task e2e:local`
+ * passes on to it and to Playwright, read as the API reads it (`readNotesSetup`).
+ */
+export function apiNotesOff(): boolean {
+  return process.env.NOTES?.trim() === `false`
+}
+
+/**
+ * Whether the SPA of this stack runs with the notes off: `SPA_NOTES` `false` or `0`, which
+ * `deno task e2e:local` writes into the SPA's `/config.json`, read as the SPA reads it
+ * (`apps/spa/src/runtime-config.ts`).
+ */
+export function spaNotesOff(): boolean {
+  return [`false`, `0`].includes(process.env.SPA_NOTES?.toLowerCase() ?? ``)
+}
+
+/** The page a signed-in person's home is: the notes, or the overview with the notes off. */
+export function signedInHome(): string {
+  return spaNotesOff() ? `/overview` : `/notes`
 }
 
 /**
@@ -210,4 +237,29 @@ export async function openProfile(page: Page, section?: string): Promise<void> {
   await page.locator(`[data-e2e=settings-nav-${section}]`).click()
   await page.waitForURL(`/profile/${section}`)
   await page.locator("[data-e2e=settings-heading]").waitFor()
+}
+
+/**
+ * Presses Tab, then Shift+Tab, `presses` times each in the open dialog `dialog` matches, and fails
+ * on the first press that puts focus on an element of the page behind it: a modal dialog keeps the
+ * keyboard inside until it closes. Past its last control Chromium hands focus to the browser's own
+ * toolbar, which leaves `document.activeElement` on `<body>`; the next press comes back into the
+ * dialog, so `<body>` counts as staying, and at least one press must land inside.
+ */
+export async function expectTabStaysIn(page: Page, dialog: string, presses = 12): Promise<void> {
+  let landedInside = 0
+  for (const key of ["Tab", "Shift+Tab"]) {
+    for (let press = 1; press <= presses; press++) {
+      await page.keyboard.press(key)
+      const where = await page.evaluate((selector) => {
+        const active = document.activeElement
+        if (active?.closest(selector)) return `inside`
+        if (!active || active === document.body) return `browser`
+        return `${active.tagName.toLowerCase()} ${active.getAttribute("data-e2e") ?? ""}`.trim()
+      }, dialog)
+      if (where === `inside`) landedInside++
+      else if (where !== `browser`) throw new Error(`${key} press ${press} reached ${where}`)
+    }
+  }
+  if (landedInside === 0) throw new Error(`no Tab press reached ${dialog}`)
 }

@@ -7,22 +7,32 @@ import {
   BLOG_INDEXNOW_JOB,
   BLOG_POST_JOBS,
   BLOG_PUBLISH_JOB,
+  BLOG_SHARE_READ_JOB,
   BLOG_SHARE_RESULTS_JOB,
+  BLOG_VIDEO_SEND_JOB,
 } from "@domain/blog"
+import { CATALOG_INDEXNOW_JOB } from "@domain/catalog"
 import { BILLING_NOTICE_JOBS } from "../billing/billing-notices.ts"
+import { GIFT_ENDING_MAIL_JOB, GIFT_ENDINGS_JOB } from "../billing/billing-gifts.ts"
+import { REFERRAL_REWARDS_JOB } from "../billing/referral-rewards.ts"
 import { SEAT_SYNC_JOB } from "../billing/seat-sync.ts"
+import { HANDOVER_CANCEL_JOB } from "../billing/handover-cancel.ts"
+import { DUPLICATE_SUBSCRIPTION_JOB } from "../billing/duplicate-subscriptions.ts"
+import { OWNED_PLAN_CANCEL_JOB } from "../billing/owned-plans.ts"
 import {
   ACCOUNT_DELETION_MAIL_JOB,
   ACCOUNT_HARD_DELETE_JOB,
   ACCOUNT_RESTORED_MAIL_JOB,
 } from "./account-deletion.ts"
 import { API_TOKEN_CREATED_MAIL_JOB } from "./api-token-mail.ts"
+import { APP_CREDENTIALS_MAIL_JOB } from "./app-credentials-mail.ts"
 import {
   DATA_EXPORT_BUILD_JOB,
   DATA_EXPORT_EXPIRE_JOB,
   DATA_EXPORT_MAIL_JOB,
 } from "./data-export.ts"
 import { EMAIL_CODE_MAIL_JOB } from "./email-code-mail.ts"
+import { FEEDBACK_REPLY_MAIL_JOB } from "./feedback-reply-mail.ts"
 import { OUTBOX_CLEANUP_JOB } from "./jobs.ts"
 import { PASSWORD_RESET_MAIL_JOB } from "./password-reset-mail.ts"
 import { SIGN_IN_METHOD_MAIL_JOB } from "./sign-in-method-mail.ts"
@@ -31,6 +41,8 @@ import { SIGN_IN_CODE_MAIL_JOB } from "./sign-in-code-mail.ts"
 import { STARTER_DATA_JOB } from "./starter-data.ts"
 import { IMAGE_PROCESS_JOB, IMAGE_WIDTHS_JOB } from "../files/images.ts"
 import { TELEGRAM_NOTIFICATION_JOB } from "./telegram-notification.ts"
+import { PUSH_NOTIFICATION_JOB } from "./push-notification.ts"
+import { WEEKLY_DIGEST_MAIL_JOB, WEEKLY_DIGEST_SCHEDULE_JOB } from "./weekly-digest-mail.ts"
 import { IMPORT_COMMIT_JOB, IMPORT_READ_JOB } from "../imports/postgres-import-repository.ts"
 import {
   SUBSCRIBER_CONFIRM_MAIL_JOB,
@@ -47,12 +59,15 @@ const QUEUED_KINDS = [
   CONTACT_PUSH_JOB,
   OUTBOX_CLEANUP_JOB,
   SEAT_SYNC_JOB,
+  HANDOVER_CANCEL_JOB,
+  DUPLICATE_SUBSCRIPTION_JOB,
   PASSWORD_RESET_MAIL_JOB,
   EMAIL_CODE_MAIL_JOB,
   SIGN_UP_CODE_MAIL_JOB,
   SIGN_IN_CODE_MAIL_JOB,
   SIGN_IN_METHOD_MAIL_JOB,
   API_TOKEN_CREATED_MAIL_JOB,
+  APP_CREDENTIALS_MAIL_JOB,
   ACCOUNT_DELETION_MAIL_JOB,
   ACCOUNT_RESTORED_MAIL_JOB,
   ACCOUNT_HARD_DELETE_JOB,
@@ -63,14 +78,25 @@ const QUEUED_KINDS = [
   DATA_EXPORT_MAIL_JOB,
   DATA_EXPORT_EXPIRE_JOB,
   TELEGRAM_NOTIFICATION_JOB,
+  PUSH_NOTIFICATION_JOB,
+  WEEKLY_DIGEST_SCHEDULE_JOB,
+  WEEKLY_DIGEST_MAIL_JOB,
   ...Object.values(BILLING_NOTICE_JOBS),
+  GIFT_ENDINGS_JOB,
+  GIFT_ENDING_MAIL_JOB,
+  REFERRAL_REWARDS_JOB,
+  OWNED_PLAN_CANCEL_JOB,
+  FEEDBACK_REPLY_MAIL_JOB,
   SUBSCRIBER_CONFIRM_MAIL_JOB,
   SUBSCRIBER_WELCOME_MAIL_JOB,
   SUBSCRIBER_SEND_ISSUE_JOB,
   BLOG_PUBLISH_JOB,
   BLOG_INDEXNOW_JOB,
+  CATALOG_INDEXNOW_JOB,
   BLOG_CROSSPOST_JOB,
+  BLOG_VIDEO_SEND_JOB,
   BLOG_SHARE_RESULTS_JOB,
+  BLOG_SHARE_READ_JOB,
   ...Object.values(BLOG_POST_JOBS),
   IMPORT_READ_JOB,
   IMPORT_COMMIT_JOB,
@@ -95,10 +121,16 @@ describe(`job registry`, () => {
     }
   })
 
-  it(`repeats the nightly cleanup at 03:00 UTC and the sharing results read hourly`, () => {
+  it(`repeats the nightly cleanup at 03:00 UTC and the gift endings at 03:30 UTC, and the referral rewards, the sharing results read and the weekly digest queue hourly`, () => {
     expect(repeatSchedules(JOBS)).toEqual({
       repeatEveryMs: {},
-      repeatCron: { [OUTBOX_CLEANUP_JOB]: `0 3 * * *`, [BLOG_SHARE_RESULTS_JOB]: `17 * * * *` },
+      repeatCron: {
+        [OUTBOX_CLEANUP_JOB]: `0 3 * * *`,
+        [GIFT_ENDINGS_JOB]: `30 3 * * *`,
+        [REFERRAL_REWARDS_JOB]: `41 * * * *`,
+        [BLOG_SHARE_RESULTS_JOB]: `17 * * * *`,
+        [WEEKLY_DIGEST_SCHEDULE_JOB]: `5 * * * *`,
+      },
     })
     expect(describeRepeat({ cron: `17 * * * *` })).toBe(`Every hour at minute 17`)
   })
@@ -149,7 +181,7 @@ describe(`describeRepeat`, () => {
 describe(`createOutboxProcessor`, () => {
   it(`refuses two jobs of one kind, naming the kind`, () => {
     const job = defineJob({ kind: `reports.daily`, label: `Daily report`, handler: noop })
-    const sql = {} as postgres.Sql
+    const sql = (() => ({})) as unknown as postgres.Sql
     const mail = { store: {} as never, sender: null, brand: { webAppUrl: `` }, log: () => {} }
     expect(() => createOutboxProcessor(sql, mail, null, null, 0, true, null, [job, job]))
       .toThrow(`Two jobs share a kind: reports.daily`)

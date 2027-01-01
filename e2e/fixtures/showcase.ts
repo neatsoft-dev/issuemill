@@ -57,8 +57,8 @@ export interface ShowcaseAsk {
   minutesAgo: number
 }
 
-/** The showcase's run on ringmaster, still going. */
-export const RUNNING_ISSUE = `acme/ringmaster#164`
+/** The showcase's run on issuemill, still going. */
+export const RUNNING_ISSUE = `acme/issuemill#164`
 /** The finished run with a report, the reviewer's verdict and a merged pull request. */
 export const REPORTED_ISSUE = `acme/shop#88`
 /** The parked run whose question the phone answers on Now. */
@@ -73,7 +73,7 @@ export const PARKED_ANSWER =
 export const SHOWCASE_ACCOUNTS = [
   {
     name: `main`,
-    projects: [`shop`, `ringmaster`, `seed`],
+    projects: [`shop`, `issuemill`, `seed`],
     session: 34,
     weekly: 46,
     resets: 70,
@@ -96,25 +96,23 @@ export const SHOWCASE_DAILY_LIMIT_USD = 50
 /** Each project's queued issues and its spend over the last 7 days, as Projects lists them. */
 const PROJECT_WEEK: Record<string, { queued: number; spend7Micros: number }> = {
   shop: { queued: 4, spend7Micros: 74_200_000 },
-  ringmaster: { queued: 2, spend7Micros: 58_600_000 },
+  issuemill: { queued: 2, spend7Micros: 58_600_000 },
   seed: { queued: 3, spend7Micros: 45_900_000 },
   "ts-libs": { queued: 1, spend7Micros: 13_400_000 },
   "preact-components": { queued: 2, spend7Micros: 10_100_000 },
 }
 
-/** The order Priorities shows, first first, with each project's weight and today's focus. */
+/** The order Priorities shows, first first, with each project's weight. */
 export const SHOWCASE_PRIORITIES = {
-  order: [`shop`, `ringmaster`, `seed`, `ts-libs`, `preact-components`],
-  weights: { shop: 5, ringmaster: 3, seed: 2, "ts-libs": 1, "preact-components": 1 },
-  focus: [`shop`],
-  mode: `share`,
+  order: [`shop`, `issuemill`, `seed`, `ts-libs`, `preact-components`],
+  weights: { shop: 5, issuemill: 3, seed: 2, "ts-libs": 1, "preact-components": 1 },
   waitHours: 6,
 }
 
 /** How many of each project's runs may go at once, as Limits shows it. */
 const LEAD_LIMITS: Record<string, number> = {
   shop: 2,
-  ringmaster: 1,
+  issuemill: 1,
   seed: 1,
   "ts-libs": 1,
   "preact-components": 1,
@@ -123,7 +121,7 @@ const LEAD_LIMITS: Record<string, number> = {
 /** The runs the screens show, newest first: the five public projects of the last week. */
 export const SHOWCASE_RUNS: ShowcaseRun[] = [
   {
-    project: `ringmaster`,
+    project: `issuemill`,
     issue: RUNNING_ISSUE,
     title: `Product screenshots for the site`,
     status: `running`,
@@ -178,13 +176,13 @@ export const SHOWCASE_RUNS: ShowcaseRun[] = [
     ...finished(`shop`, 93, `Recurring transactions`, `blocked`, 1.8, 2000, 22),
     blockedBy: [{ issue: PARKED_ISSUE, title: `Budgets per category` }],
   },
-  finished(`ringmaster`, 160, `Lessons on the run page`, `done`, 3.95, 2900, 47, 161),
+  finished(`issuemill`, 160, `Lessons on the run page`, `done`, 3.95, 2900, 47, 161),
   finished(`ts-libs`, 99, `Typed environment loader`, `done`, 1.1, 4300, 15, 100),
   finished(`shop`, 95, `Split a transaction`, `done`, 3.6, 5200, 44, 96),
   finished(`seed`, 418, `Export users as CSV in the admin panel`, `done`, 2.4, 5800, 33, 419),
   finished(`preact-components`, 214, `Tooltips on the icon rail`, `done`, 0.8, 7000, 12, 215),
   finished(`shop`, 97, `Currency rates at the transaction date`, `failed`, 2.9, 8600, 38),
-  finished(`ringmaster`, 158, `Weekly pace bar on Limits`, `done`, 4.4, 9300, 55, 159),
+  finished(`issuemill`, 158, `Weekly pace bar on Limits`, `done`, 4.4, 9300, 55, 159),
 ]
 
 /** The asks under "Needs you", oldest first: the parked run's question and one decision. */
@@ -301,7 +299,7 @@ function engineDay(date: Date): string {
 /** The spend per project over the month, most first, with its sessions. */
 const SPEND_BY_PROJECT = [
   { project: `shop`, micros: 212_400_000, sessions: 96 },
-  { project: `ringmaster`, micros: 168_900_000, sessions: 81 },
+  { project: `issuemill`, micros: 168_900_000, sessions: 81 },
   { project: `seed`, micros: 131_300_000, sessions: 64 },
   { project: `ts-libs`, micros: 38_700_000, sessions: 27 },
   { project: `preact-components`, micros: 29_100_000, sessions: 22 },

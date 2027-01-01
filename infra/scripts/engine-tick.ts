@@ -13,22 +13,24 @@
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
-import { main as tickCli } from "../../libs/server/engine-queue/cli.ts"
-import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import {
-  type LoadSignals,
-  machineSignals,
-  PRESSURE_FILE,
-} from "../../libs/server/engine-queue/load-hold.ts"
-import { type CiPipelines, hostCiPipelines } from "../../libs/server/engine-queue/ci-flake.ts"
-import {
+  checkRequests,
+  type CiPipelines,
   type ConditionHost,
   type ConditionReads,
+  ghCli,
+  type GitHub,
+  hostCiPipelines,
   hostConditions,
+  type LoadSignals,
+  machineSignals,
+  mainPipeline,
+  PRESSURE_FILE,
   tagPipeline,
-} from "../../libs/server/engine-queue/wakes.ts"
-import { install } from "../../libs/server/engine-settings/install.ts"
-import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
+  tickCli,
+} from "../../libs/server/engine-queue/+lib.ts"
+import { install } from "../../libs/server/engine-settings/+lib.ts"
+import { createHostSql, HOST_LOCK_POOL_MAX } from "../../libs/server/db/host-sql.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 import { accountsFile, hostScan } from "./engine-run.ts"
 
@@ -42,7 +44,7 @@ export const PERMISSIONS = [
   `--allow-run=gh,/usr/bin/cat,gitleaks`,
 ] as const
 
-/** How long the pressure read may take: it runs inside the tick's transaction. */
+/** How long the pressure read may take: the tick waits for it. */
 export const PRESSURE_TIMEOUT_MS = 2_000
 
 /** The pressure file's text through `cat`, or `null` when the read fails, fails to start or hangs. */
@@ -64,8 +66,6 @@ export const hostSignals = (): LoadSignals =>
     readText: (path) => runtimeFileSystem.readText(path),
     fetch: (input, init) => fetch(input, init),
     accountsFile: accountsFile(processEnv),
-    // `gh` exits non-zero when GitHub cannot find one repository, with the others still printed.
-    gh: async (args, signal) => (await runCommand([`gh`, ...args], { signal })).stdout,
   })
 
 /** This host's files, `fetch` and account tokens file, for the reads of JSR and Woodpecker. */
@@ -80,8 +80,17 @@ export const hostConditionReads = (): ConditionReads => hostConditions(condition
 
 /** This host's lookup of a release tag's Woodpecker pipeline, for the dispatcher. */
 export const hostTagPipeline = () => {
+  return tagPipeline.bind(null, conditionHost())
+}
+
+/** This host's read of the newest push pipeline on a repository's main, for the dispatcher. */
+export const hostMainPipeline = (
+  github: GitHub,
+  readMain: Parameters<typeof mainPipeline>[2],
+) => {
   const host = conditionHost()
-  return (repo: string, tag: string) => tagPipeline(host, repo, tag)
+  const requests = checkRequests(host, github)
+  return (repo: string, donePage?: string) => mainPipeline(host, repo, readMain, requests, donePage)
 }
 
 /** This host's Woodpecker, for merge on green's red pipelines in the dispatcher. */

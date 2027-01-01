@@ -1,7 +1,7 @@
 /**
  * How far an account lags behind its weekly quota (spy4x/ringmaster#566): the ranking prefers,
  * among projects it otherwise ranks alike, the one whose account would lose the most unused
- * quota at the weekly reset (docs/engine-queue.md, "The ranking"). Pure.
+ * quota at the weekly reset (docs/queue-limits.md, "The ranking"). Pure.
  *
  * @module
  */

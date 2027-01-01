@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures/stack.ts"
-import { gotoApp, openProfile, signIn } from "./fixtures/app.ts"
+import { gotoApp, signIn } from "./fixtures/app.ts"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
 
 const apiBase = "http://app.localhost"
@@ -19,7 +19,7 @@ test.describe("profile over the socket", () => {
 
     await cleanup()
     try {
-      const signUp = await signUpWithCode(request, `${apiBase}/api/auth/password/sign-up`, {
+      const signUp = await signUpWithCode(context.request, `${apiBase}/api/auth/password/sign-up`, {
         headers,
         data: { email, password },
       })
@@ -37,8 +37,7 @@ test.describe("profile over the socket", () => {
           profileWrites.push(req.url())
         }
       })
-      await signIn(first, email, password)
-      await openProfile(first)
+      await gotoApp(first, "/profile/account", first.locator("[data-e2e=profile-edit]"))
       await expect(first.getByRole("heading", { level: 1, name: "Profile" })).toBeVisible()
 
       const second = await context.newPage()
@@ -74,8 +73,7 @@ test.describe("profile over the socket", () => {
         route.connectToServer()
         openSockets.push(route)
       })
-      await gotoApp(second, "/notes", second.locator("[data-e2e=shell-ws-status]"))
-      await openProfile(second)
+      await gotoApp(second, "/profile/account", second.locator("[data-e2e=profile-edit]"))
       await expect(second.getByRole("heading", { level: 1, name: "Profile" })).toBeVisible()
       await expect(second.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
       await expect(first.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")

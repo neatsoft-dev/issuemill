@@ -1,8 +1,9 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { type } from "arktype"
-import { PushKind } from "@server/engine-pushes/push.ts"
-import { answerLink, AskInputType, askPush, clipQuestion, QUESTION_MAX } from "./ask.ts"
+import type postgres from "postgres"
+import { PushKind } from "@server/engine-pushes/+lib.ts"
+import { answerLink, AskInputType, askPush, clipQuestion, pushAsk, QUESTION_MAX } from "./ask.ts"
 
 const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] })
 
@@ -61,4 +62,19 @@ Deno.test(`without a usable DOMAIN the push names the place instead of a broken 
   const place = `the panel's Now page, "Needs you"`
   expect(answerLink(env({}))).toBe(place)
   expect(answerLink(env({ DOMAIN: `https://x.example/evil?` }))).toBe(place)
+})
+
+Deno.test(`a sent push whose ask cannot be marked still answers sent`, async () => {
+  const sql = (() => {
+    throw new Error(`the database is gone`)
+  }) as unknown as postgres.Sql
+  const sent = { sent: true, detail: `sent to ENGINE_NTFY_TOPIC` }
+  const ask = { id: `01990000-0000-7000-8000-000000000001`, project: `seed`, question: `Ship?` }
+  const calls: unknown[][] = []
+  const push = (...args: unknown[]) => {
+    calls.push(args)
+    return Promise.resolve(sent)
+  }
+  expect(await pushAsk(sql, push, ask, `link`, null)).toEqual(sent)
+  expect(calls).toEqual([[askPush(`seed`, `Ship?`, `link`), null, ask.id]])
 })

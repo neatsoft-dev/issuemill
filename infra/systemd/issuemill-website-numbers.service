@@ -6,6 +6,7 @@
 [Unit]
 Description=Issuemill (next): the weekly issue to refresh the website's numbers
 After=network-online.target
+OnFailure=issuemill-engine-failed@%N.service
 
 [Service]
 Type=oneshot
@@ -17,6 +18,7 @@ Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=-%h/.config/issuemill/github.env
 ExecStartPre=-/bin/sh -c 'test -n "$$GH_TOKEN" || echo "github: GH_TOKEN is unset, so gh needs the login keyring, which stays locked after a reboot until login. Write %h/.config/issuemill/github.env as docs/homelab-engine-jobs.md, GitHub sign-in after a reboot, says." >&2'
 ExecStart=%h/.deno/bin/deno task --config=%Y/../../deno.jsonc website:numbers-issue
+ExecStartPost=-/bin/sh %Y/../scripts/engine-unit-failed.sh ok %N
 # Three gh calls of at most a minute each.
 TimeoutStartSec=5min
 Nice=10

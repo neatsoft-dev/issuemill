@@ -10,16 +10,18 @@ import { currentPeriod, PeriodUnit } from "@spy4x/time/period"
 import { addDays, isoDateInTz, zonedDateTime } from "@spy4x/time/tz"
 import { type EngineSpend, rangeDays } from "@domain/engine"
 import {
+  engineTimeZone,
   type GroupScope,
   inScope,
+  readHeldGroups,
   readLimitsSum,
   readProjectGroups,
-} from "@server/engine-settings/groups.ts"
-import { engineTimeZone, slugProject } from "@server/engine-settings/install.ts"
-import { readBanner } from "./banner.ts"
+  slugProject,
+} from "@server/engine-settings/+lib.ts"
+import { readLastImport } from "./banner.ts"
 import { projectDailySeries, readDailyIn, readSessionSpend } from "./daily.ts"
-import { localDayBounds } from "./days.ts"
-import { projectKpis, readKpis, readTodayMicros } from "./kpis.ts"
+import { isoTime, localDayBounds, localDays } from "./days.ts"
+import { projectKpis, readKpis, readMergedCounts, readTodayMicros } from "./kpis.ts"
 import { projectScope } from "./project-scope.ts"
 import { readProjectNames } from "./projects.ts"
 import { readNewRunFacts, readRunFacts } from "./runs.ts"
@@ -27,9 +29,6 @@ import { readSlowStepsIn } from "./slow-steps.ts"
 import { projectSpend, readSlugSpendIn } from "./spend.ts"
 import type { Span } from "./since.ts"
 import { readTimeLostIn } from "./time-lost.ts"
-
-/** How far back the key figures of a project look: 30 × 24 hours ({@link projectKpis}). */
-const MONTH_MS = 30 * 24 * 60 * 60 * 1000
 
 /** The engine month that holds `now`, from its 1st to its last day. */
 export function currentMonth(now: Date, tz = engineTimeZone()): DateRange {
@@ -65,9 +64,9 @@ export function daysSpan(days: readonly string[], tz = engineTimeZone()): Span {
  * of its groups, the held groups and the limits' sum of its groups, and "Time lost" only when it
  * sees every group and no group. A scope that sees every project's group and no group, or the
  * host's `null`, gets the engine's figures. Any other gets today, the key figures and the daily
- * chart of its projects alone, by a project page's rules: today and the key figures from the runs
- * that started in the last 30 × 24 hours (merged: the distinct issues of runs that ended `done`),
- * and each day's spend from the sessions that started on it.
+ * chart of its projects alone: today and the key figures from the runs that started in the last
+ * 30 engine days (merged: the issues of its projects, as overall, {@link readMergedCounts}), and
+ * each day's spend from the sessions that started on it.
  */
 export async function readEngineSpend(
   sql: postgres.Sql,
@@ -83,7 +82,7 @@ export async function readEngineSpend(
       scope,
       scope === null ? new Map() : await readProjectGroups(db),
     )
-    const since = new Date(now.getTime() - MONTH_MS)
+    const { since } = daysSpan(localDays(now, 30))
     const runs = seesAll
       ? []
       : [...await readRunFacts(db, since), ...await readNewRunFacts(db, since)]
@@ -92,9 +91,10 @@ export async function readEngineSpend(
     const todayMicros = seesAll ? await readTodayMicros(db, now) : runs
       .filter((run) => run.startedAt >= start.toISOString() && run.startedAt < end.toISOString())
       .reduce((sum, run) => sum + run.costMicros, 0)
-    const banner = await readBanner(db, now, todayMicros)
-    const [{ anyRun }] = await db<{ anyRun: boolean }[]>`
-      SELECT EXISTS (SELECT 1 FROM engine_runs) OR EXISTS (SELECT 1 FROM runs) AS "anyRun"`
+    const lastSession = await readLastImport(db)
+    const [{ anyRun, completedAt }] = await db<{ anyRun: boolean; completedAt: Date | null }[]>`
+      SELECT EXISTS (SELECT 1 FROM engine_runs) OR EXISTS (SELECT 1 FROM runs) AS "anyRun",
+        (SELECT completed_at FROM engine_import_completion) AS "completedAt"`
     const span = days.length === 0 ? null : daysSpan(days)
     const known = span === null ? [] : await readProjectNames(db)
     const slugs = span === null ? [] : await readSlugSpendIn(db, span)
@@ -102,12 +102,14 @@ export async function readEngineSpend(
       now: now.toISOString(),
       timeZone: engineTimeZone(),
       range,
-      empty: !anyRun && banner.lastImport === null,
+      empty: !anyRun && lastSession === null,
       todayMicros,
       limitsUsd: await readLimitsSum(db, scope),
-      held: banner.held.filter((group) => inScope(scope, group.id)),
-      lastImport: banner.lastImport,
-      kpis: seesAll ? await readKpis(db, now) : projectKpis(runs, now),
+      held: (await readHeldGroups(db, now)).filter((group) => inScope(scope, group.id)),
+      lastImport: isoTime(completedAt),
+      kpis: seesAll
+        ? await readKpis(db, now)
+        : projectKpis(runs, await readMergedCounts(db, now, sees), now),
       daily: seesAll || span === null
         ? await readDailyIn(db, days)
         : projectDailySeries(days, await readSessionSpend(db, span), sees, known),

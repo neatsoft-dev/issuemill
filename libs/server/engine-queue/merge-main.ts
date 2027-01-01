@@ -1,13 +1,14 @@
 /**
  * The merge of the base branch into a gate-passed PR that GitHub calls `CONFLICTING`
- * (docs/engine-queue.md, "A conflicting PR"), ported from the old engine's `mergeBase` in
+ * (docs/queue-conflicts.md, "A conflicting PR"), ported from the old engine's `mergeBase` in
  * `src/merge-ready.ts`. In a scratch worktree (`scratch-tree.ts`) detached at the gate's head, it
  * merges `origin/<base>` with a merge commit, never a rebase. A clean merge is pushed as it is.
  * Three kinds of conflict are settled and committed: the root `deno.lock` takes the base branch's
  * lock and `deno install` settles it; a file on the base branch's generated list (`generated.ts`)
  * takes the base's side and the list's commands write it again; a `deno.json(c)` whose conflict is
  * only exact pins takes the higher version of each. Anything else pushes nothing and answers why,
- * for a lead run.
+ * for a lead run. A merge that conflicts with what landed on the base meanwhile is not pushed
+ * either: it answers {@link MainMerged.Stale}, for a later try.
  *
  * The branch names, the file names git prints and the PR's fields come from GitHub and are
  * untrusted: both branch names pass `safeBranch` before any git command sees them, the head
@@ -15,6 +16,7 @@
  *
  * @module
  */
+import { delay } from "@std/async"
 import { join } from "@std/path"
 import { entriesOf, MANIFESTS, namesOf, refuseEscapes, refuseLink } from "./escapes.ts"
 import { type Generated, GENERATED_PATH, isGenerated, parseGenerated } from "./generated.ts"
@@ -24,7 +26,8 @@ import {
   boundedStep,
   inScratchTree,
   LOCK,
-  pushHead,
+  type PrPushPorts,
+  pushPrHead,
   REGENERATE_MS,
   REGULAR_MODES,
   safeBranch,
@@ -71,6 +74,8 @@ export enum MainMerged {
   Stopped,
   /** The base already contains the PR changes, with a candidate landing commit. */
   Landed,
+  /** The base moved on meanwhile in a file the pull request changes: nothing was pushed. */
+  Stale,
 }
 
 /**
@@ -81,6 +86,7 @@ export type MainMerge =
   | { kind: MainMerged.Pushed; head: string; lock: boolean; settled?: string[] }
   | { kind: MainMerged.Nothing }
   | { kind: MainMerged.Landed; commit: string }
+  | { kind: MainMerged.Stale }
   | { kind: MainMerged.Stopped; why: string }
 
 /** Merges the base branch into a PR's branch and answers what happened. Never throws. */
@@ -396,8 +402,19 @@ async function settle(
 }
 
 /** The one merge {@link mergeMainer} makes, in steps; a failed step throws a {@link StepStop}. */
-async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerge> {
-  const steps = stepsOf(ports.run)
+async function merge(ports: PrPushPorts, pull: MergeMainPull): Promise<MainMerge> {
+  // Both fetches share their step's deadline across attempts. Never replay a push or a hook.
+  const steps = stepsOf(async (argv, options) => {
+    let result = await ports.run(argv, options)
+    if (argv[0] === `git` && argv[1] === `-C` && argv[3] === `fetch`) {
+      for (let retry = 0; !result.success && retry < 2; retry++) {
+        await delay(250, { signal: options.signal })
+        options.signal.throwIfAborted()
+        result = await ports.run(argv, options)
+      }
+    }
+    return result
+  })
   const { step } = steps
   const [, repo, number] = ISSUE_REF.exec(pull.pr) ?? []
   if (!repo || repo.split(`/`).some((part) => /^\.+$/.test(part))) {
@@ -478,17 +495,41 @@ async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerg
     }
     // A branch that already holds the base: pushing nothing would only hold the same head again.
     if (head === pull.head) return { kind: MainMerged.Nothing }
-    await pushHead(ports, steps, tree, pull.branch, `pushing the merge`)
+    // Other pull requests merge while this runs. When one changed a file this one changes too, the
+    // merge is of no use: its CI run would test a stale file. So is one that would conflict again,
+    // as when one side has a file where the other has a folder. A failed look counts as stale too.
+    // Main can still move while the push runs. The check before the merge
+    // ({@link GitHub.overlaps}) then sends the pull request here again.
+    const stale = async () => {
+      const base = (await step(`reading the merged base`, git(`rev-parse`, baseRef))).trim()
+      await step(
+        `fetching the base again`,
+        git(`fetch`, `--refmap=`, `origin`, `+refs/heads/${pull.base}:${baseRef}`),
+      )
+      const since = async (ref: string) =>
+        entriesOf(
+          await step(
+            `listing the changed files`,
+            git(`diff`, `--name-only`, `--no-renames`, `-z`, base, ref),
+          ),
+        )
+      const landed = new Set(await since(baseRef))
+      await step(`merging the base again`, git(`merge-tree`, `--write-tree`, `HEAD`, baseRef))
+      return landed.size > 0 && (await since(`HEAD`)).some((path) => landed.has(path))
+    }
+    if (await stale().catch(() => true)) return { kind: MainMerged.Stale }
+    await pushPrHead(ports, steps, tree, repo, pull.branch, `pushing the merge`)
     return { kind: MainMerged.Pushed, head, lock, ...(settled ? { settled } : {}) }
   })
 }
 
 /**
  * This host's merge of the base branch into a conflicting PR, through `ports`. The push is never
- * forced and keeps the repository's hooks; a stop at any step, the push included, answers that
- * step, with every `<!--` broken up so it cannot pose as a gate marker.
+ * forced, and runs the pre-push hook only where {@link pushPrHead} keeps it; a stop at any step,
+ * the push included, answers that step, with every `<!--` broken up so it cannot pose as a gate
+ * marker.
  */
-export function mergeMainer(ports: ScratchPorts): MergeMain {
+export function mergeMainer(ports: PrPushPorts): MergeMain {
   return async (pull) => {
     try {
       return await merge(ports, pull)

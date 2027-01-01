@@ -107,15 +107,17 @@ Adding a project and changing settings in the app need the second factor.
 
 ## 6. Sign in to Claude Code
 
-Install `claude-as` on the engine user's PATH alongside Claude Code. The launcher must read
-`~/.config/claude-<name>/token` for the requested name and stop if the token is missing.
-Use the project's account name. This example uses `personal`.
+From the repository root, install the launcher as the engine user. Replace `personal` with
+the project's account name.
 
 ```sh
-claude-as personal --setup
+install -Dm755 infra/bin/claude-as-launcher "$HOME/.local/bin/claude-as"
+"$HOME/.local/bin/claude-as" personal --setup
 ```
 
-Keep the token readable by you alone. Runs, usage pings and review dry runs use this named
+Follow Claude Code's sign-in instructions. At the launcher's prompt, paste the setup token
+and press Enter. The paste stays hidden. Only you can read the saved token in
+`~/.config/claude-<name>/token`. Runs, usage pings and review dry runs use this named
 launcher automatically. See [Accounts](engine-runs.md#accounts) for API keys.
 
 ## 7. Give it a GitHub token
@@ -146,9 +148,10 @@ mkdir -p ~/.config/issuemill
 (umask 077 && printf 'GH_TOKEN=%s\n' "$(gh auth token)" > ~/.config/issuemill/github.env)
 ```
 
-Lead runs use `gh`'s own login; the units use `github.env`
-([homelab-engine-jobs.md](homelab-engine-jobs.md)). Write the file again after each
-`gh auth login`.
+Runs and units both sign `gh` in from `github.env`, and use `gh`'s own login without it
+([homelab-engine-jobs.md](homelab-engine-jobs.md#github-sign-in-after-a-reboot)). Write the file
+again after each `gh auth login`. If `gh` hangs or answers `HTTP 401`, see
+[When the keyring locks during a run](homelab-engine-jobs.md#when-the-keyring-locks-during-a-run).
 
 ## 8. Clone your first project
 
@@ -172,7 +175,7 @@ cd ~/issuemill
 ```
 
 Put a priority label, such as `p2-high`, on each issue you want worked on
-([engine-queue.md](engine-queue.md#what-it-reads)).
+([queue-inputs.md](queue-inputs.md#what-it-reads)).
 
 ## 9. Start the systemd units
 
@@ -182,7 +185,7 @@ them from the checkout, so they find it by their own path:
 
 ```sh
 for unit in engine-mirror.service engine-mirror.timer engine-dispatcher.service \
-  engine-dispatcher-failed.service; do
+  engine-dispatcher-failed.service engine-failed@.service; do
   systemctl --user link "$PWD/infra/systemd/issuemill-$unit"
 done
 systemctl --user enable --now issuemill-engine-mirror.timer
@@ -225,7 +228,7 @@ deno task engine:settings
 
 Merging stays off on a new project: a run opens PRs and you merge them. Once you trust it, turn on
 merge on green with `set merge-on-green on --project shop`
-([engine-queue.md](engine-queue.md#merge-on-green)). The ceiling (one lead at a time) and the
+([queue-merge.md](queue-merge.md#merge-on-green)). The ceiling (one lead at a time) and the
 group's daily limit ($10) are the defaults; change them on **Limits** or with `set ceiling` and
 `set group-limit <dollars> --group Personal`.
 
@@ -246,7 +249,7 @@ deno task engine:settings set live on --project shop
 deno task engine:tick --dry-run
 ```
 
-It prints one JSON line and writes nothing ([engine-queue.md](engine-queue.md#dry-run)). Its
+It prints one JSON line and writes nothing ([queue-dispatch.md](queue-dispatch.md#dry-run)). Its
 `decisions` should hold a `start` of one of your issues, such as `you/shop#4`, with the reason
 `next in the queue`. Not what you expected → `set live off --project
 shop`, fix the labels or limits, and run it again.

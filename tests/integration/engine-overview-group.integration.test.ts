@@ -2,32 +2,38 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { DAILY_DAYS, type EngineOverview } from "@domain/engine"
+import { type AdminOverview, DAILY_DAYS, type EngineOverview } from "@domain/engine"
+import { GroupRole } from "@domain/groups"
 import { UserRole } from "@domain/identity"
-import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
-import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
-import {
-  createOldEngine,
-  insertSample,
-  SAMPLE_ROWS,
-  type SqliteRow,
-} from "@server/engine-mirror/testing/old-engine.ts"
+import { NotifyStatus } from "@spy4x/realtime"
+import { OutboxProcessor, PostgresOutboxRepository } from "@spy4x/server/outbox"
+import { GroupChangeNotifier } from "@server/groups/group-change-notify.ts"
+import { PostgresGroupRepository } from "@server/groups/postgres-group-repository.ts"
+import { listenForGroupNews } from "../../apps/api/services/group-news.ts"
+import { type Sample, SAMPLE_ROWS } from "@server/engine-overview/testing/sample.ts"
 import { localDays } from "@server/engine-overview/days.ts"
 import { createOverviewCache } from "@server/engine-overview/overview-cache.ts"
-import { readEngineOverview, viewerOverview } from "@server/engine-overview/read-overview.ts"
-import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import {
-  FIXTURE_NOW,
-  insertProjectFixture,
-  spend,
-} from "@server/engine-overview/testing/fixture.ts"
+  readAdminOverview,
+  readEngineOverview,
+  readEngineProject,
+  scopedPage,
+  viewerOverview,
+} from "@server/engine-overview/read-overview.ts"
+import { readGroupScope, readHeldGroups, readProjectGroups } from "@server/engine-settings/+lib.ts"
+import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
+import { FIXTURE_NOW, PROJECT_FIXTURE, spend } from "@server/engine-overview/testing/fixture.ts"
 import {
   accountInGroup,
+  ENGINE_GROUP,
   engineGroup,
   joinEngineGroup,
   onAccount,
+  OTHER_GROUP,
   otherGroup,
 } from "./engine-groups.ts"
+import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -51,7 +57,7 @@ const ZOND_SESSION = spend(
 )
 
 /** B's rows: a $7 run today, a session today, a queued item and an ask; and A's item on B's. */
-const GROUP_ROWS: Record<string, SqliteRow[]> = {
+const GROUP_ROWS: Sample = {
   runs: [{
     ...SAMPLE_ROWS.runs[0],
     id: `01a1b000-0000-7000-8000-0000000000f1`,
@@ -108,11 +114,7 @@ async function withGroups(
   body: (sql: postgres.Sql, app: postgres.Sql, groups: Groups) => Promise<void>,
 ): Promise<void> {
   await withSchema(async (sql, app) => {
-    const db = createOldEngine()
-    insertProjectFixture(db)
-    insertSample(db, GROUP_ROWS)
-    const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
-    if (!result.success) throw new Error(`the pass failed: ${result.error}`)
+    await seedEngine(sql, ...PROJECT_FIXTURE, GROUP_ROWS)
     const a = await engineGroup(sql)
     const b = await otherGroup(sql)
     await accountInGroup(sql, `client`, b)
@@ -169,6 +171,18 @@ async function nowOf(
   return { overview, reads: cache.reads() - before }
 }
 
+/** The admin app's overview as its route answers person `id` of `role` with `group` selected. */
+async function adminOf(
+  app: postgres.Sql,
+  id: number,
+  role: UserRole,
+  group: string | null = null,
+): Promise<AdminOverview> {
+  const read = (...[scope, groups]: Parameters<Parameters<typeof viewerOverview>[1]>) =>
+    readAdminOverview(app, NOW, scope, groups)
+  return (await viewerOverview(app, read, { id, role }, NOW, group))!
+}
+
 Deno.test(`two requests for one group's Now with no change between them read the overview once, in turn or together`, async () => {
   await withGroups(async (sql, app, { a }) => {
     const id = await member(sql, UserRole.OPERATOR, a)
@@ -196,10 +210,12 @@ Deno.test(`operators of two groups sharing one cache each get their own rows and
         seen.set(id, (await nowOf(app, id, UserRole.OPERATOR, null, cache)).overview!)
       }
       const [forA, forB] = [seen.get(ofA)!, seen.get(ofB)!]
-      expect([forA.projects, forA.todayMicros]).toEqual([[`seed`], 120_000_000])
-      expect([forB.projects, forB.todayMicros]).toEqual([[`zond`], 7_000_000])
+      expect([forA.projects, forA.banner?.todayMicros]).toEqual([[`seed`], 120_000_000])
+      expect([forB.projects, forB.banner?.todayMicros]).toEqual([[`zond`], 7_000_000])
       expect(namesB(forA, b)).toBe(false)
-      expect(forB.runs.map((run) => run.project)).toEqual([`zond`])
+      expect(namesB(await adminOf(app, ofA, UserRole.OPERATOR), b)).toBe(false)
+      const runsOfB = (await adminOf(app, ofB, UserRole.OPERATOR)).runs
+      expect(runsOfB.map((run) => run.project)).toEqual([`zond`])
     }
   })
 })
@@ -211,9 +227,9 @@ Deno.test(`an administrator who selects a group and that group's operator do not
     const people = [[admin, UserRole.ADMIN], [operator, UserRole.OPERATOR]] as const
     for (const order of [people, people.toReversed()]) {
       const cache = countedCache(app)
-      const today = new Map<number, number>()
+      const today = new Map<number, number | undefined>()
       for (const [id, role] of order) {
-        today.set(id, (await nowOf(app, id, role, a, cache)).overview!.todayMicros)
+        today.set(id, (await nowOf(app, id, role, a, cache)).overview!.banner?.todayMicros)
       }
       // The administrator also counts the projects of no group.
       expect([today.get(admin), today.get(operator)]).toEqual([121_250_000, 120_000_000])
@@ -230,7 +246,7 @@ Deno.test(`a person who leaves a group gets nothing of it on the next request, w
     await sql`DELETE FROM group_members WHERE group_id = ${a} AND user_id = ${id}`
     expect(await nowOf(app, id, UserRole.OPERATOR, a, cache)).toEqual({ overview: null, reads: 0 })
     const rest = (await nowOf(app, id, UserRole.OPERATOR, null, cache)).overview!
-    expect([rest.projects, rest.todayMicros]).toEqual([[`zond`], 7_000_000])
+    expect([rest.projects, rest.banner?.todayMicros]).toEqual([[`zond`], 7_000_000])
   })
 })
 
@@ -239,14 +255,17 @@ Deno.test(`a project moved to another group leaves the old group's rows and tota
     const id = await member(sql, UserRole.OPERATOR, a)
     const cache = countedCache(app)
     const before = (await nowOf(app, id, UserRole.OPERATOR, a, cache)).overview!
-    expect(before.todayMicros).toBe(120_000_000)
+    expect(before.banner?.todayMicros).toBe(120_000_000)
     await sql`UPDATE project_accounts SET account = 'client', group_id = ${b}
       WHERE project = 'seed'`
     const after = (await nowOf(app, id, UserRole.OPERATOR, a, cache)).overview!
-    expect([after.projects, after.runs, after.queue]).toEqual([[], [], { counts: {}, open: [] }])
-    expect([after.todayMicros, after.banner.todayMicros]).toEqual([0, 0])
-    expect(Object.values(after.kpis).every((value) => value === 0)).toBe(true)
-    expect(after.daily.kinds).toEqual({})
+    expect([after.projects, after.runs, after.queue]).toEqual([[], null, null])
+    expect(after.banner?.todayMicros).toBe(0)
+    expect(Object.values(after.kpis!).every((value) => value === 0)).toBe(true)
+    const admin = await adminOf(app, id, UserRole.OPERATOR, a)
+    expect([admin.projects, admin.runs, admin.queue]).toEqual([[], [], { counts: {}, open: [] }])
+    expect([admin.todayMicros, admin.banner.todayMicros]).toEqual([0, 0])
+    expect(admin.daily.kinds).toEqual({})
   })
 })
 
@@ -260,7 +279,7 @@ Deno.test(`a kept overview counts by the mapping it is kept under, when a projec
         WHERE project = 'seed'`,
     )
     const seen = (await nowOf(app, id, UserRole.OPERATOR, a, cache)).overview!
-    expect([seen.projects, seen.todayMicros]).toEqual([[`seed`], 120_000_000])
+    expect([seen.projects, seen.banner?.todayMicros]).toEqual([[`seed`], 120_000_000])
   })
 })
 
@@ -269,7 +288,7 @@ Deno.test(`the next request after an invalidation gets the new data`, async () =
     const id = await member(sql, UserRole.OPERATOR, a)
     const cache = countedCache(app)
     const limit = async () =>
-      (await nowOf(app, id, UserRole.OPERATOR, a, cache)).overview!.banner.limitsUsd
+      (await nowOf(app, id, UserRole.OPERATOR, a, cache)).overview!.banner?.limitsUsd
     expect(await limit()).toBe(100)
     await sql`UPDATE group_daily_limits SET usd = 50 WHERE group_id = ${a}`
     expect(await limit()).toBe(100)
@@ -283,12 +302,12 @@ Deno.test(`a timed pause that ended after the overview was kept is gone on the n
     const operator = await member(sql, UserRole.OPERATOR, a)
     const admin = await member(sql, UserRole.ADMIN, a, b)
     const cache = countedCache(app)
-    // The kept overview as read while the pause ran: it ends at the moment of the request.
-    const kept: typeof cache.get = async (scope, groups) => {
-      const overview = await cache.get(scope, groups)
-      const banner = { ...overview.banner, paused: `deploy`, pausedUntil: NOW.toISOString() }
-      return { ...overview, banner }
-    }
+    // The overview as read while the pause ran: it ends at the moment of the request.
+    const paused = <T extends EngineOverview>(overview: T): T => ({
+      ...overview,
+      banner: { ...overview.banner, paused: `deploy`, pausedUntil: NOW.toISOString() },
+    })
+    const kept: typeof cache.get = async (scope, groups) => paused(await cache.get(scope, groups))
     for (
       const [id, role, group] of [
         [operator, UserRole.OPERATOR, a],
@@ -296,8 +315,40 @@ Deno.test(`a timed pause that ended after the overview was kept is gone on the n
       ] as const
     ) {
       const { banner } = (await viewerOverview(app, kept, { id, role }, NOW, group))!
-      expect([banner.paused, banner.pausedUntil]).toEqual([null, null])
+      expect([banner?.paused, banner?.pausedUntil]).toEqual([null, null])
+      const admins = await viewerOverview(
+        app,
+        async (scope, groups) => paused(await readAdminOverview(app, NOW, scope, groups)),
+        { id, role },
+        NOW,
+        group,
+      )
+      expect([admins!.banner.paused, admins!.banner.pausedUntil]).toEqual([null, null])
     }
+  })
+})
+
+Deno.test(`a member of one group gets a project's page with no list of projects, held groups or engine totals, and nothing that names another group`, async () => {
+  await withGroups(async (sql, app, { a, b }) => {
+    // Both groups are held, so an answer that carried the engine's banner would name B.
+    const held = (await readHeldGroups(app, NOW)).map((group) => group.id)
+    expect(held.toSorted()).toEqual([a, b].toSorted())
+    // `seed`'s page as `apps/api/index.ts` answers it to an operator of `group`.
+    const pageFor = async (group: string) => {
+      const id = await member(sql, UserRole.OPERATOR, group)
+      return scopedPage(
+        await readEngineProject(app, NOW, `seed`),
+        await readGroupScope(app, id, UserRole.OPERATOR),
+        await readProjectGroups(app),
+        await readProjectNames(app),
+      )
+    }
+    const seen = (await pageFor(a))!
+    expect(seen.project).toBe(`seed`)
+    expect(namesB(seen, b)).toBe(false)
+    expect(JSON.stringify(seen)).not.toContain(OTHER_GROUP)
+    expect([seen.projects, seen.banner]).toEqual([null, null])
+    expect(await pageFor(b)).toBeNull()
   })
 })
 
@@ -316,14 +367,10 @@ async function spendOf(app: postgres.Sql, groups: string[], unassigned: boolean)
 
 Deno.test(`a member of one group gets only its rows and totals on Now, and nothing that names another group's work`, async () => {
   await withGroups(async (sql, app, { a, b }) => {
-    const host = await readEngineOverview(app, NOW)
-    const { overview } = await nowOf(
-      app,
-      await member(sql, UserRole.OPERATOR, a),
-      UserRole.OPERATOR,
-      null,
-    )
-    const seen = overview!
+    const host = await readAdminOverview(app, NOW)
+    const id = await member(sql, UserRole.OPERATOR, a)
+    const now = (await nowOf(app, id, UserRole.OPERATOR, null)).overview!
+    const seen = await adminOf(app, id, UserRole.OPERATOR)
     const spend = await spendOf(app, [a], false)
     expect(seen.projects).toEqual([`seed`])
     expect(seen.runs.map((run) => run.project)).toEqual(
@@ -348,6 +395,9 @@ Deno.test(`a member of one group gets only its rows and totals on Now, and nothi
     expect(host.acrossProjects?.outcomes).not.toEqual([])
     expect(namesB(seen, b)).toBe(false)
     expect(namesB(host, b)).toBe(true)
+    expect([now.projects, now.kpis, now.banner?.todayMicros, now.banner?.limitsUsd])
+      .toEqual([[`seed`], spend.kpis, 120_000_000, 100])
+    expect(namesB(now, b)).toBe(false)
   })
 })
 
@@ -380,15 +430,16 @@ Deno.test(`an administrator in every group with no group selected gets the host'
     const { overview, reads } = await nowOf(app, admin, UserRole.ADMIN, null)
     expect(reads).toBe(1)
     expect(overview).toEqual(host)
+    expect(await adminOf(app, admin, UserRole.ADMIN)).toEqual(await readAdminOverview(app, NOW))
   })
 })
 
 Deno.test(`an administrator who selects a group gets its rows and totals plus those of no group`, async () => {
   await withGroups(async (sql, app, { a, b }) => {
-    const host = await readEngineOverview(app, NOW)
+    const host = await readAdminOverview(app, NOW)
     const admin = await member(sql, UserRole.ADMIN, a, b)
-    const { overview } = await nowOf(app, admin, UserRole.ADMIN, a)
-    const seen = overview!
+    const now = (await nowOf(app, admin, UserRole.ADMIN, a)).overview!
+    const seen = await adminOf(app, admin, UserRole.ADMIN, a)
     const spend = await spendOf(app, [a], true)
     expect(seen.projects).toEqual(host.projects.filter((project) => project !== `zond`))
     expect(seen.runs.map((run) => run.project)).toContain(`ringmaster`)
@@ -399,13 +450,16 @@ Deno.test(`an administrator who selects a group gets its rows and totals plus th
     expect(seen.queue.counts).toEqual({ blocked: 1, waiting: 2, done: 2 })
     expect(seen.acrossProjects?.outcomes).toEqual([])
     expect(namesB(seen, b)).toBe(false)
+    expect([now.projects, now.kpis, now.banner?.todayMicros])
+      .toEqual([seen.projects, spend.kpis, 121_250_000])
+    expect(namesB(now, b)).toBe(false)
   })
 })
 
 Deno.test(`the overview read for a group works out no time lost and no outcomes`, async () => {
   await withGroups(async (_, app, { a }) => {
-    const host = await readEngineOverview(app, NOW)
-    const scoped = await readEngineOverview(app, NOW, { groups: new Set([a]), unassigned: false })
+    const host = await readAdminOverview(app, NOW)
+    const scoped = await readAdminOverview(app, NOW, { groups: new Set([a]), unassigned: false })
     expect(host.acrossProjects?.timeLost).not.toEqual([])
     expect(host.acrossProjects?.outcomes).not.toEqual([])
     expect(scoped.acrossProjects?.timeLost).toEqual([])
@@ -417,10 +471,61 @@ Deno.test(`Now of a group that owns no project is empty, with every total zero`,
   await withGroups(async (sql, app, { empty }) => {
     const id = await member(sql, UserRole.OPERATOR, empty)
     const seen = (await nowOf(app, id, UserRole.OPERATOR, empty)).overview!
-    expect([seen.projects, seen.runs, seen.running, seen.waiting.rows]).toEqual([[], [], [], []])
-    expect(seen.queue).toEqual({ counts: {}, open: [] })
-    expect([seen.todayMicros, seen.banner.todayMicros, seen.banner.limitsUsd]).toEqual([0, 0, 0])
-    expect(Object.values(seen.kpis).every((value) => value === 0)).toBe(true)
-    expect(seen.daily.kinds).toEqual({})
+    expect([seen.projects, seen.running, seen.waiting.rows]).toEqual([[], [], []])
+    expect([seen.banner?.todayMicros, seen.banner?.limitsUsd]).toEqual([0, 0])
+    expect(Object.values(seen.kpis!).every((value) => value === 0)).toBe(true)
+    const admin = await adminOf(app, id, UserRole.OPERATOR, empty)
+    expect([admin.projects, admin.runs, admin.running, admin.waiting.rows])
+      .toEqual([[], [], [], []])
+    expect(admin.queue).toEqual({ counts: {}, open: [] })
+    expect([admin.todayMicros, admin.banner.todayMicros, admin.banner.limitsUsd]).toEqual([0, 0, 0])
+    expect(Object.values(admin.kpis).every((value) => value === 0)).toBe(true)
+    expect(admin.daily.kinds).toEqual({})
+  })
+})
+
+Deno.test(`after a group held by its limit is renamed, the next read of Now shows the new name`, async () => {
+  await withGroups(async (sql, app, { a, b, empty }) => {
+    const owner = await member(sql, UserRole.OPERATOR, a)
+    await sql`UPDATE group_members SET role = ${GroupRole.ADMIN} WHERE user_id = ${owner}`
+    const admin = await member(sql, UserRole.ADMIN, a, b, empty)
+    const cache = countedCache(app)
+    const heldNames = async () => {
+      const reads = [
+        await nowOf(app, owner, UserRole.OPERATOR, null, cache),
+        await nowOf(app, admin, UserRole.ADMIN, null, cache),
+      ]
+      return reads.map(({ overview }) => overview!.banner?.held.find(({ id }) => id === a)?.name)
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let hint!: () => void
+    const hinted = new Promise<void>((resolve, reject) => {
+      hint = resolve
+      timer = setTimeout(() => reject(new Error(`no hint arrived`)), 5_000)
+    })
+    // NOTIFY is database-wide: another test file's group changes arrive here too.
+    const stop = await listenForGroupNews(
+      app,
+      {
+        notifyGroupChange(groupId) {
+          if (groupId === a) hint()
+          return Promise.resolve(NotifyStatus.NoRecipients)
+        },
+        notifyAccessLoss: () => 0,
+      },
+      () => {},
+      { overview: cache, projects: { invalidate: () => {} } },
+    )
+    try {
+      expect(await heldNames()).toEqual([ENGINE_GROUP, ENGINE_GROUP])
+      await new PostgresGroupRepository(app).rename(a, `Renamed`, owner)
+      await new OutboxProcessor(new PostgresOutboxRepository(app), new GroupChangeNotifier(app))
+        .drainOnce()
+      await hinted
+      expect(await heldNames()).toEqual([`Renamed`, `Renamed`])
+    } finally {
+      clearTimeout(timer)
+      await stop()
+    }
   })
 })

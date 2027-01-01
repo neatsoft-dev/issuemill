@@ -7,6 +7,7 @@ import {
   newInvitationToken,
   PostgresInvitationRepository,
 } from "@server/groups/postgres-invitation-repository.ts"
+import { listAdminNotifications } from "@server/notifications/admin-notifications.ts"
 import { createNotification } from "@server/notifications/create-notification.ts"
 import { PostgresNotificationRepository } from "@server/notifications/postgres-notification-repository.ts"
 import { OUTBOX_CLEANUP_JOB } from "@server/jobs/jobs.ts"
@@ -19,8 +20,8 @@ import { insertUser, team, withSchema } from "./group-team.ts"
  * A person's inbox against a real Postgres built from schema.sql: the four writers create their
  * notification in the transaction of the change, the inbox is private to its owner, its pages do
  * not skip, a change reaches the live sockets only once committed, and the worker's cleanup deletes
- * read rows after 90 days. Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME" (recipe in
- * docs/handoff.md); it fails when they are missing.
+ * read rows after 90 days. Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME"
+ * (`test:integration:throwaway`); it fails when they are missing.
  */
 
 const NO_LIMITS = { maxMembers: null, memberRoles: true }
@@ -121,7 +122,10 @@ Deno.test("notifications: each writer's notification is written in its change's 
         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION force_commit_failure();
     `)
     const heard: number[] = []
-    const stop = await listenForInboxNews(sql, { notifyUserChange: (id) => heard.push(id) })
+    const stop = await listenForInboxNews(sql, {
+      notifyUserChange: (id) => heard.push(id),
+      refreshInboxes: () => {},
+    })
     try {
       const invitations = new PostgresInvitationRepository(sql)
       const changes: Record<string, () => Promise<unknown>> = {
@@ -161,7 +165,10 @@ Deno.test("notifications: a change that rolls back leaves no notification and no
   await withSchema(async (sql) => {
     const { owner } = await team(sql)
     const heard: number[] = []
-    const stop = await listenForInboxNews(sql, { notifyUserChange: (id) => heard.push(id) })
+    const stop = await listenForInboxNews(sql, {
+      notifyUserChange: (id) => heard.push(id),
+      refreshInboxes: () => {},
+    })
     try {
       await sql.begin(async (transaction) => {
         await createNotification(transaction, {
@@ -207,7 +214,10 @@ Deno.test("notifications: reading and marking read tells the person's sockets, a
       })
     }
     const heard: number[] = []
-    const stop = await listenForInboxNews(sql, { notifyUserChange: (id) => heard.push(id) })
+    const stop = await listenForInboxNews(sql, {
+      notifyUserChange: (id) => heard.push(id),
+      refreshInboxes: () => {},
+    })
     try {
       const [first] = (await inbox.list(owner, { limit: 10 })).notifications
       expect(await inbox.markRead(owner, first.id)).toBe(true)
@@ -255,9 +265,9 @@ Deno.test("notifications: a person can neither read nor mark another person's no
 
 Deno.test("notifications: pages follow each other without skipping or repeating a row", async () => {
   await withSchema(async (sql) => {
-    const { owner } = await team(sql)
+    const owner = await insertUser(sql)
     const inbox = new PostgresNotificationRepository(sql)
-    for (let i = 1; i <= 5; i++) {
+    for (let i = 1; i <= 11; i++) {
       await createNotification(sql, {
         userId: owner,
         kind: NotificationKind.RemovedFromGroup,
@@ -270,12 +280,29 @@ Deno.test("notifications: pages follow each other without skipping or repeating 
     let after: { id: string } | undefined
     do {
       const page = await inbox.list(owner, { limit: 2, after })
-      seen.push(...page.notifications.map((n) => String(n.payload.groupName)))
-      expect(page.unreadCount).toBe(5)
+      const ids = page.notifications.map((n) => n.id)
+      if (!after) expect(ids).toEqual(["11", "10"])
+      seen.push(...ids)
+      expect(page.unreadCount).toBe(11)
       after = page.nextPageKey ?? undefined
     } while (after)
 
-    expect(seen).toEqual(["G5", "G4", "G3", "G2", "G1"])
+    expect(seen).toEqual(["11", "10", "9", "8", "7", "6", "5", "4", "3", "2", "1"])
+  })
+})
+
+Deno.test("notifications: the operator sees the newest ids first across 9 and 10", async () => {
+  await withSchema(async (sql) => {
+    const owner = await insertUser(sql)
+    await sql`
+      INSERT INTO notifications (id, user_id, kind, link)
+      SELECT id, ${owner}, ${NotificationKind.RemovedFromGroup}, '/groups'
+      FROM generate_series(8, 11) AS id
+    `
+    const page = await listAdminNotifications(sql, owner, 2)
+    expect(page.notifications.map((n) => n.id)).toEqual(["11", "10"])
+    expect(page.total).toBe(4)
+    expect(page.unread).toBe(4)
   })
 })
 

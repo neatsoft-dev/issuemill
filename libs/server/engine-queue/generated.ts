@@ -1,7 +1,7 @@
 /**
  * A repository's list of generated files: the file it keeps at {@link GENERATED_PATH} on its base
  * branch, which says which conflicting files the merge of the base branch (`merge-main.ts`) may
- * take from the base and write again, and with which `deno` commands (docs/engine-queue.md, "A
+ * take from the base and write again, and with which `deno` commands (docs/queue-conflicts.md, "A
  * conflicting PR"). Pure: no I/O.
  *
  * @module

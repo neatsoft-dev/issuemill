@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer"
+import { expectFitsInLanguages, expectNotCovered } from "@jsr/spy4x__preact-playwright"
 import type { Page } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
@@ -27,6 +29,134 @@ async function violationsInMain(page: Page): Promise<string[]> {
 }
 
 test.describe("the chat", () => {
+  test("dictates without sending and keeps the draft after denial or a spent budget", async ({ page, request }) => {
+    test.setTimeout(120_000)
+    const email = `e2e-chat-mic-${uuidV7().slice(-8)}@example.com`
+    try {
+      await signUpAdmin(request, email)
+      await signIn(page, email, password)
+      await page.setViewportSize({ width: 390, height: 1200 })
+      await page.addInitScript(() => {
+        let deniedLanguage: string | undefined
+        Object.defineProperty(navigator, "mediaDevices", {
+          value: {
+            getUserMedia() {
+              const language = document.documentElement.lang
+              if (deniedLanguage !== language) {
+                deniedLanguage = language
+                return Promise.reject(new DOMException("", "NotAllowedError"))
+              }
+              document.body.dataset.mic = "on"
+              return Promise.resolve({
+                getTracks: () => [{ stop: () => document.body.dataset.mic = "off" }],
+              })
+            },
+          },
+        })
+        class Recorder extends EventTarget {
+          static isTypeSupported(type: string) {
+            return type === "audio/webm;codecs=opus"
+          }
+          start() {}
+          stop() {
+            const data = new Blob(["clip"], { type: "audio/webm;codecs=opus" })
+            this.dispatchEvent(new BlobEvent("dataavailable", { data }))
+            this.dispatchEvent(new Event("stop"))
+          }
+        }
+        Object.assign(globalThis, { MediaRecorder: Recorder })
+      })
+      let uploads = 0
+      await page.route("**/api/engine/chat-dictation", async (route) => {
+        expect(route.request().method()).toBe("POST")
+        expect(route.request().postDataBuffer()?.toString()).toBe("clip")
+        uploads++
+        await route.fulfill(
+          uploads === 1
+            ? {
+              status: 429,
+              json: {
+                error: { code: "rate_limited", reason: "CHAT_DICTATION_BUDGET", message: "Budget" },
+              },
+            }
+            : { json: { text: "Hello.", raw: "hello" } },
+        )
+      })
+      const input = page.locator("[data-e2e=chat-input]")
+      const mic = page.locator("[data-e2e=chat-mic]")
+      const stop = page.locator("[data-e2e=chat-stop]")
+      const cancel = page.locator("[data-e2e=chat-cancel-recording]")
+      const error = page.locator("[data-e2e=chat-dictation-error]")
+      await gotoApp(page, "/chat", input)
+      await input.fill("Keep me")
+      await expect(mic).toHaveAccessibleName("Dictate question")
+      await mic.press("Enter")
+      await expect(error).toContainText("Allow microphone access")
+      await expect(mic).toBeFocused()
+      await expect(input).toHaveValue("Keep me")
+      await mic.press("Space")
+      await expect(cancel).toBeFocused()
+      await expect(page.locator("[data-e2e=chat-dictation-status]")).toHaveText("Recording")
+      await expect(page.locator("[data-e2e=chat-ask]")).toBeDisabled()
+      await input.press("Control+Enter")
+      await cancel.press("Enter")
+      await expect(mic).toBeFocused()
+      await expect(page.locator("body")).toHaveAttribute("data-mic", "off")
+      expect(uploads).toBe(0)
+      await mic.click()
+      await stop.click()
+      await expect(error).toContainText("this hour")
+      await expect(mic).toBeFocused()
+      await expect(input).toHaveValue("Keep me")
+      await page.screenshot({ path: "e2e/results/shots/chat-budget.png" })
+      await mic.click()
+      await stop.press("Enter")
+      await expect(input).toHaveValue("Keep me Hello.")
+      await expect(input).toBeFocused()
+      await page.getByRole("button", { name: "Restore original transcript" }).click()
+      await expect(input).toHaveValue("Keep me hello")
+      expect(uploads).toBe(2)
+
+      await expectFitsInLanguages(page, {
+        languages: ["en", "ar", "de", "es", "fr", "ja", "pt-BR", "ru", "zh-CN"],
+        open: async (language) => {
+          if (language !== "en") {
+            await cancel.click()
+            await page.locator("[data-e2e=rail-shell-more]").click()
+            await page.locator("[data-e2e=app-shell-sheet-language]").click()
+            const dialog = page.locator("[data-e2e=language-dialog]")
+            await dialog.locator(`[role=option] [lang="${language}"]`).last().click()
+            await expect(page.locator("html")).toHaveAttribute("lang", language)
+            await dialog.locator("[data-e2e=language-dialog-done]").click()
+            await expect(dialog).toBeHidden()
+            await expect(error).toBeHidden()
+            await mic.click()
+            await expect(error).toBeVisible()
+          }
+          await expect(page.locator("html")).toHaveAttribute("lang", language)
+          await input.fill("Long question ".repeat(280))
+          await mic.click()
+          await expect(stop).toBeVisible()
+          await expectNotCovered(cancel)
+          await expectNotCovered(stop)
+          if (language === "en" || language === "ar") {
+            for (const width of [360, 390]) {
+              await page.setViewportSize({ width, height: 1200 })
+              expect(await violationsInMain(page)).toEqual([])
+              await page.screenshot({ path: `e2e/results/shots/chat-mic-${language}-${width}.png` })
+            }
+          }
+        },
+        target: () => stop,
+      })
+    } finally {
+      const cleaned = await request.post(`${appBase}/api/test/cleanup-user`, {
+        data: { login: email },
+      })
+      expect.soft(cleaned.status(), await cleaned.text()).toBe(200)
+    }
+  })
+
   test("asks about a run from its page and shows the answer with its cost, run and tool calls", async ({ page, request }) => {
     test.setTimeout(90_000)
     const tag = uuidV7().slice(-8)
@@ -78,7 +208,9 @@ test.describe("the chat", () => {
       const answered = await request.post(`${appBase}/api/test/engine-chat/answer`, {
         data: {
           turnId,
-          summary: `It waited on CI for 40 minutes.`,
+          summary: `It waited on CI for 40 minutes.\n\n**Two** causes:\n\n` +
+            `- a slow \`deno task check\`\n- a flaky test\n\n` +
+            `Log: https://example.com/${`a`.repeat(150)}`,
           costMicros: 420_000,
           tool: `Read the runs table`,
         },
@@ -87,6 +219,16 @@ test.describe("the chat", () => {
       await expect(turn.locator("[data-e2e=chat-answer-text]")).toContainText(
         `It waited on CI for 40 minutes.`,
       )
+      const answerText = turn.locator("[data-e2e=chat-answer-text]")
+      await expect(answerText.locator(`strong`)).toBeVisible()
+      await expect(answerText.locator(`li`).first()).toBeVisible()
+      await expect(answerText.locator(`code`)).toBeVisible()
+      expect(
+        await page.evaluate(() =>
+          document.documentElement.scrollWidth - document.documentElement.clientWidth
+        ),
+        `a formatted answer scrolls sideways at 390 px`,
+      ).toBeLessThanOrEqual(0)
       await expect(turn.locator("[data-e2e=chat-answer-cost]")).toHaveText(`$0.42`)
       const tools = turn.locator("[data-e2e=chat-tools]")
       await expect(tools).not.toHaveAttribute(`open`)
@@ -174,6 +316,103 @@ test.describe("the chat", () => {
       expect(await turn.locator("[data-e2e=chat-answer-run]").getAttribute(`href`)).not.toBe(
         firstRun,
       )
+    } finally {
+      const cleaned = await request.post(`${appBase}/api/test/cleanup-user`, {
+        data: { login: email },
+      })
+      expect.soft(cleaned.status(), await cleaned.text()).toBe(200)
+    }
+  })
+
+  test("attaches an image by picker and by paste, refuses another file, and shows it on the asked turn", async ({ page, request }) => {
+    test.setTimeout(90_000)
+    const tag = uuidV7().slice(-8)
+    const email = `e2e-chat-image-${tag}@example.com`
+    try {
+      await signUpAdmin(request, email)
+      await signIn(page, email, password)
+      await page.setViewportSize({ width: 390, height: 1600 })
+      const input = page.locator("[data-e2e=chat-input]")
+      await gotoApp(page, `/chat`, input)
+      const png = await page.evaluate(() => {
+        const canvas = document.createElement(`canvas`)
+        canvas.width = 640
+        canvas.height = 400
+        const context = canvas.getContext(`2d`)!
+        context.fillStyle = `#2563eb`
+        context.fillRect(0, 0, 640, 400)
+        context.fillStyle = `#f59e0b`
+        context.fillRect(80, 80, 240, 160)
+        return canvas.toDataURL(`image/png`).split(`,`)[1]
+      })
+      const picker = page.locator("[data-e2e=chat-form] input[type=file]")
+      const row = page.locator("[data-e2e=chat-image-row]")
+      const file = { name: `shot.png`, mimeType: `image/png`, buffer: Buffer.from(png, `base64`) }
+      /** Whether the browser drew the image, not only placed the element. */
+      const drawn = (selector: string) =>
+        expect.poll(() =>
+          page.locator(selector).evaluate((image) => (image as HTMLImageElement).naturalWidth)
+        ).toBeGreaterThan(0)
+
+      // Picked: the server keeps it at once, and Remove drops it again.
+      await picker.setInputFiles(file)
+      await expect(row).toContainText(`Image attached`)
+      await drawn(`[data-e2e=chat-image-row] img`)
+      await row.getByRole(`button`, { name: `Remove image` }).click()
+      await expect(row).toHaveCount(0)
+
+      // Ask while the upload is held: "Cancel upload" is one Tab away, and nothing is sent.
+      const held = Promise.withResolvers<void>()
+      await page.route(`**/api/engine/chat-images`, async (route) => {
+        await held.promise
+        await route.continue()
+      }, { times: 1 })
+      await input.fill(`Never sent, ${tag}`)
+      await picker.setInputFiles(file)
+      await page.locator("[data-e2e=chat-ask]").click()
+      const cancel = page.getByRole(`button`, { name: `Cancel upload` })
+      await expect(cancel).toBeVisible()
+      await page.keyboard.press(`Tab`)
+      await expect(cancel).toBeFocused()
+      await page.keyboard.press(`Enter`)
+      await expect(cancel).toHaveCount(0)
+      await expect(input).toBeFocused()
+      await expect(input).toHaveValue(`Never sent, ${tag}`)
+      await expect(row).toHaveCount(0)
+      await expect(page).toHaveURL(/\/chat$/)
+      expect(await violationsInMain(page), `a cancelled upload at 390 px`).toEqual([])
+      held.resolve()
+
+      // Pasted into the question, without text in the clipboard.
+      await input.fill(`What is in this picture, ${tag}?`)
+      await input.evaluate((field, data) => {
+        const bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0))
+        const clipboardData = new DataTransfer()
+        clipboardData.items.add(new File([bytes], `paste.png`, { type: `image/png` }))
+        field.dispatchEvent(
+          new ClipboardEvent(`paste`, { clipboardData, bubbles: true, cancelable: true }),
+        )
+      }, png)
+      await expect(row).toContainText(`Image attached`)
+
+      // Another kind of file is refused; the question and the attached image stay.
+      await picker.setInputFiles({
+        name: `notes.txt`,
+        mimeType: `text/plain`,
+        buffer: Buffer.from(`not a picture`),
+      })
+      await expect(page.locator("[data-e2e=chat-form] [role=alert]")).toBeVisible()
+      await expect(input).toHaveValue(`What is in this picture, ${tag}?`)
+      await expect(row).toContainText(`Image attached`)
+      expect(await violationsInMain(page), `an attached image at 390 px`).toEqual([])
+
+      await page.locator("[data-e2e=chat-ask]").click()
+      await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/)
+      await drawn(`[data-e2e=chat-question] img`)
+      expect(await violationsInMain(page), `a turn with an image at 390 px`).toEqual([])
+      await page.getByRole(`button`, { name: `View image` }).click()
+      await expect(page.getByRole(`img`, { name: `Image attached to the question` }))
+        .toBeVisible()
     } finally {
       const cleaned = await request.post(`${appBase}/api/test/cleanup-user`, {
         data: { login: email },
@@ -270,9 +509,13 @@ test.describe("the chat", () => {
       await expect(chosen).toHaveText(`None`)
       expect(await violationsInMain(page), `a new chat at 375 px`).toEqual([])
 
-      // By keyboard alone: focus the field, type, Tab to Ask and press Enter; the chat is recorded.
+      // Tab through both tools and submit the question with Enter.
       await input.focus()
       await page.keyboard.type(`Anything slow lately?`)
+      await page.keyboard.press(`Tab`)
+      await expect(page.getByRole(`button`, { name: `Attach image` })).toBeFocused()
+      await page.keyboard.press(`Tab`)
+      await expect(page.getByRole(`button`, { name: `Dictate question` })).toBeFocused()
       await page.keyboard.press(`Tab`)
       await expect(page.locator("[data-e2e=chat-ask]")).toBeFocused()
       await page.keyboard.press(`Enter`)

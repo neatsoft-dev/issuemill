@@ -5,12 +5,13 @@ import { callOperation, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpAdmin } from "./fixtures/sign-up.ts"
 import { createGroup, openGroups } from "./fixtures/groups.ts"
+import { newAccount } from "./fixtures/approval.ts"
 
 /**
  * All groups (`/limits/groups`, spy4x/ringmaster#442): the palette and Limits' "View all groups"
  * open it, it lists the accounts of every group the person is in whatever the rail's picker
  * holds, Enter on a row opens Limits with that row's group chosen in the picker, and the page
- * passes axe-core at 390 px without sideways scrolling.
+ * passes axe-core on a phone and desktop without sideways scrolling.
  */
 
 // Double quotes: `e2e-local.sh` adds the port to this URL only when it ends in a double quote.
@@ -48,10 +49,10 @@ async function selectedGroup(page: Page): Promise<string> {
 }
 
 test.describe("the All groups page", () => {
-  test("the palette and Limits open it, and Enter on a row opens Limits with that row's group chosen", async ({ page, request }) => {
+  test("the palette and Limits open it, and Enter on a row opens Limits with that row's group chosen", async ({ page, request, browser }) => {
     test.setTimeout(120_000)
     const email = `e2e-all-groups-${uuidV7().slice(-8)}@example.com`
-    const mine = `e2e-${uuidV7().slice(-8)}m`
+    const mine = `e2e-${uuidV7().replaceAll(`-`, ``)}main`
     const theirs = `e2e-${uuidV7().slice(-8)}t`
     const clientName = `Client ${uuidV7().slice(-8)}`
     try {
@@ -62,6 +63,10 @@ test.describe("the All groups page", () => {
           data: { name: `e2e-${uuidV7().slice(-8)}`, account, login },
         })
         expect(checkout.ok(), await checkout.text()).toBe(true)
+        const usage = await request.post(`${appBase}/api/test/engine-usage`, {
+          data: { account, session: 10, weekly: 50, weeklyResetsInHours: login ? 42 : 126 },
+        })
+        expect(usage.ok(), await usage.text()).toBe(true)
       }
       await signIn(page, email, password)
       const first = await selectedGroup(page)
@@ -84,13 +89,19 @@ test.describe("the All groups page", () => {
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
       await page.keyboard.press("Control+k")
       await expect(page.locator("[data-e2e=palette]")).toBeVisible()
-      await page.keyboard.type("all groups")
+      await page.keyboard.type("weekly usage")
       await page.keyboard.press("Enter")
       await expect(page).toHaveURL(`/limits/groups`)
       await expect(page.locator("[data-e2e=page-title]")).toHaveText(`All groups`)
       // Both groups' accounts, whichever group the picker holds.
       await expect(row(mine)).toHaveCount(1)
       await expect(row(theirs)).toHaveCount(1)
+      await expect(row(mine).locator("a")).toHaveAccessibleDescription(
+        /50% used.*75% of week elapsed.*25 percentage points behind pace.*Resets.*Updated/,
+      )
+      await expect(row(theirs).locator("[role=meter]")).toContainText(
+        "25 percentage points ahead of pace",
+      )
       await expect(row(theirs).locator("a")).toHaveAccessibleName(
         `${theirs}, ${clientName}: open ${clientName}'s limits`,
       )
@@ -113,6 +124,11 @@ test.describe("the All groups page", () => {
       await page.setViewportSize({ width: 1440, height: 1600 })
       await page.locator("[data-e2e=limits-all-groups] a").click()
       await expect(page).toHaveURL(`/limits/groups`)
+      await expect(row(mine).locator("[role=meter]")).toContainText(
+        "25 percentage points behind pace",
+      )
+      expect(await violationsInMain(page), `All groups at 1440 px`).toEqual([])
+      expect(await overflow(page)).toBeLessThanOrEqual(0)
       await row(theirs).locator("a").focus()
       await page.keyboard.press("Enter")
       await expect(page).toHaveURL(`/limits`)
@@ -120,6 +136,48 @@ test.describe("the All groups page", () => {
       await expect(picker).toHaveAccessibleName(`Group: ${clientName}`)
       await expect(limitsRow(theirs)).toHaveCount(1)
       await expect(limitsRow(mine)).toHaveCount(0)
+
+      // A different operator owns only one group. The last row must be theirs, even in RTL.
+      const operator = `e2e-operator-${uuidV7().slice(-8)}@example.com`
+      const own = `e2e-${uuidV7().slice(-8)}`
+      await newAccount(request, appBase, operator)
+      try {
+        const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
+          data: { name: own, account: own, login: operator },
+        })
+        expect(checkout.ok(), await checkout.text()).toBe(true)
+        const usage = await request.post(`${appBase}/api/test/engine-usage`, {
+          data: { account: own, session: 10, weekly: 50, weeklyResetsInHours: 84 },
+        })
+        expect(usage.ok(), await usage.text()).toBe(true)
+        const context = await browser.newContext({ locale: "ar-EG", baseURL: appBase })
+        try {
+          const rtl = await context.newPage()
+          await rtl.addInitScript(() => {
+            localStorage.setItem("language", "ar")
+            localStorage.setItem("theme", "dark")
+          })
+          await signIn(rtl, operator, password)
+          const rows = rtl.locator("[data-e2e=all-groups-row]")
+          await gotoApp(rtl, "/limits/groups", rows.first())
+          await expect(rtl.locator("html")).toHaveAttribute("dir", "rtl")
+          await expect(rows).toHaveCount(1)
+          await expect(rows.last()).toContainText(own)
+          await expect(rows.last().locator("[role=meter]")).toContainText("On pace")
+          for (const width of [360, 390, 1440]) {
+            await rtl.setViewportSize({ width, height: 1600 })
+            expect(await overflow(rtl)).toBeLessThanOrEqual(0)
+            expect(await violationsInMain(rtl), `All groups at ${width} px`).toEqual([])
+          }
+          await rows.last().locator("a").focus()
+          await rtl.keyboard.press("Enter")
+          await expect(rtl).toHaveURL("/limits")
+        } finally {
+          await context.close()
+        }
+      } finally {
+        await cleanup(request, operator)
+      }
     } finally {
       await cleanup(request, email)
     }

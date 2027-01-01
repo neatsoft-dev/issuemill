@@ -1,5 +1,5 @@
-import { useState } from "preact/hooks"
-import type { PreferencesFailure, PreferencesProps } from "@ui/preferences.tsx"
+import { useRef, useState } from "preact/hooks"
+import type { PreferencesFailure, PreferencesProps } from "@ui/profile/preferences.tsx"
 import { preferencesState } from "../state/preferences.ts"
 import { themeStore } from "../state/theme.ts"
 import { languageChoice } from "./language-choice.ts"
@@ -13,11 +13,13 @@ import { languageChoice } from "./language-choice.ts"
 export function usePreferencesProps(): PreferencesProps {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<PreferencesFailure | null>(null)
+  const calls = useRef({ latest: 0, open: 0 })
   const state = preferencesState
 
   return {
     value: state.value.value,
-    device: state.device.value,
+    // "Automatic" names the region format really used: the device's in the person's language.
+    device: { ...state.device.value, locale: state.automatic.value },
     systemTheme: themeStore.system.value,
     otherZone: state.otherZone.value,
     conflict: state.conflict.value,
@@ -29,12 +31,16 @@ export function usePreferencesProps(): PreferencesProps {
     language: languageChoice(),
     onTheme: (theme) => themeStore.set(theme as Parameters<typeof themeStore.set>[0]),
     onSave: async (next, baseVersion) => {
+      // Saves overlap: pending lasts until the last one answers, and only the newest one's failure
+      // shows, so an earlier save's late answer never overwrites what a later one made of the screen.
+      const call = ++calls.current.latest
+      calls.current.open++
       setError(null)
       state.dismissConflict()
       setPending(true)
       const outcome = await state.saveDraft(baseVersion, next)
-      setPending(false)
-      if (outcome.ok || outcome.reason === `conflict`) return
+      if (--calls.current.open === 0) setPending(false)
+      if (call !== calls.current.latest || outcome.ok || outcome.reason === `conflict`) return
       setError(outcome.reason === `failed` ? `network` : outcome.reason)
     },
     onUseDeviceZone: () => void state.useDeviceZone(),

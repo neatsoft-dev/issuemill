@@ -105,6 +105,8 @@ export interface Call {
   id?: string
   model: string
   usage: Usage
+  /** The prompt tokens of the message this part belongs to, when `usage` holds none of them. */
+  prompt?: number
 }
 
 /** The running estimate: its total and the last calls it counted. */
@@ -123,12 +125,19 @@ function priceFor(model: string): Price | undefined {
 /** The token counts of a call, read as the old engine's `session-cost.ts` read them. */
 export function callTokens(usage: Usage) {
   const split = usage.cache_creation
+  const input = usage.input_tokens ?? 0
+  const read = usage.cache_read_input_tokens ?? 0
+  const write5m = split
+    ? split.ephemeral_5m_input_tokens ?? 0
+    : usage.cache_creation_input_tokens ?? 0
+  const write1h = split ? split.ephemeral_1h_input_tokens ?? 0 : 0
   return {
-    input: usage.input_tokens ?? 0,
+    input,
     output: usage.output_tokens ?? 0,
-    read: usage.cache_read_input_tokens ?? 0,
-    write5m: split ? split.ephemeral_5m_input_tokens ?? 0 : usage.cache_creation_input_tokens ?? 0,
-    write1h: split ? split.ephemeral_1h_input_tokens ?? 0 : 0,
+    read,
+    write5m,
+    write1h,
+    prompt: input + read + write5m + write1h,
   }
 }
 
@@ -138,11 +147,11 @@ export function callTokens(usage: Usage) {
  * summed, then rounded), so a transcript import stores the same `cost_micros` it did: summing
  * micro-dollars first ends one micro apart on some calls.
  */
-export function callCost(model: string, usage: Usage): number | null {
+export function callCost(model: string, usage: Usage, prompt?: number): number | null {
   const listed = priceFor(model)
   if (!listed) return null
   const t = callTokens(usage)
-  const prompt = t.input + t.read + t.write5m + t.write1h
+  prompt ??= t.prompt
   const rates: Rates = listed.longPrompt && prompt > listed.longPrompt.over
     ? listed.longPrompt
     : listed
@@ -155,13 +164,13 @@ export function callCost(model: string, usage: Usage): number | null {
 }
 
 /** One call's cost in whole micro-dollars; 0 for a model with no price, as a run's estimate. */
-export function callMicros(model: string, usage: Usage): number {
-  return callCost(model, usage) ?? 0
+export function callMicros(model: string, usage: Usage, prompt?: number): number {
+  return callCost(model, usage, prompt) ?? 0
 }
 
 /** The estimate after one more stream line of a call: a repeated id replaces its earlier cost. */
 export function addCall(estimate: Estimate, call: Call): Estimate {
-  const micros = callMicros(call.model, call.usage)
+  const micros = callMicros(call.model, call.usage, call.prompt)
   if (call.id === undefined) return { ...estimate, micros: estimate.micros + micros }
   const seen = estimate.recent.find((entry) => entry.id === call.id)
   const others = estimate.recent.filter((entry) => entry.id !== call.id)

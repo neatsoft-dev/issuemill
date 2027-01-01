@@ -29,6 +29,13 @@ export function factsJson(facts: Digest): postgres.JSONValue {
   )
 }
 
+/** When the newest digest stored before `now` was made: its window's end; `null` for none. */
+export async function lastDigestAt(sql: postgres.Sql, now: Date): Promise<Date | null> {
+  const [row] = await sql<{ at: Date }[]>`
+    SELECT at FROM digests WHERE at < ${now} ORDER BY at DESC LIMIT 1`
+  return row?.at ?? null
+}
+
 /** Stores one digest and answers its id. */
 export async function storeDigest(sql: postgres.Sql, digest: StoredDigest): Promise<string> {
   const id = uuidV7()

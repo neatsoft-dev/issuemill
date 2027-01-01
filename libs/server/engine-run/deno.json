@@ -1,6 +1,6 @@
 {
   "tasks": {
-    "check": "deno check report.ts read-run.ts testing/fixture.ts",
-    "test": "deno test report.test.ts read-run.test.ts"
+    "check": "deno check report.ts read-run.ts scoped-run.ts testing/fixture.ts",
+    "test": "deno test report.test.ts read-run.test.ts scoped-run.test.ts"
   }
 }

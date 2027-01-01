@@ -1,9 +1,8 @@
 import type postgres from "postgres"
 import { type EngineProjectList, projectOf } from "@domain/engine"
 import { codeProject } from "@server/engine-settings/install.ts"
-import { readActivePause } from "@server/engine-queue/own-settings.ts"
-import { liveProjects } from "@server/engine-queue/store.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { liveProjects, readActivePause } from "@server/engine-queue/+lib.ts"
+import { RunStatus } from "@server/engine-runs/+lib.ts"
 import {
   type GroupScope,
   inScope,
@@ -16,6 +15,7 @@ import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { readPriorities, viewPriorities } from "@server/engine-settings/priorities.ts"
 import { readAccountUsage } from "./accounts.ts"
 import { readPlanOrders } from "./plan-orders.ts"
+import { issueScope } from "./project-scope.ts"
 import { readProjectNames } from "./projects.ts"
 import { queueRows } from "./queue.ts"
 import { readSettingChanges } from "./setting-changes.ts"
@@ -51,7 +51,7 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
  * counted in code, since a run's project comes from its issue and folder, and a session's from its
  * folder slug and the project names. Each row also says whether the project is live
  * ({@link liveProjects}), and the list carries the engine's own pause and its end ({@link readActivePause}), the
- * lead ceiling ({@link readCeiling}), the load limits in force ({@link readLoadLimits}) and the
+ * lead ceiling ({@link readCeiling}), the CPU limit in force ({@link readLoadLimits}) and the
  * priorities in force ({@link readPriorities}) with each repository's newest planning order
  * ({@link readPlanOrders}): the
  * values the Limits and Priorities pages' sets compare `expected` with, who changed each Limits setting last ({@link readSettingChanges}), and every account
@@ -61,7 +61,8 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
  * every group to move to, and the daily limit and spend today of each group `scope` sees
  * ({@link readGroupLimits}). The priorities list the projects of every group `choices` sees
  * ({@link viewPriorities}), the ones the Priorities page sets, with the host-wide mode and longest
- * wait; the pause, the limits and the planning orders are the host's, for all.
+ * wait. The planning orders and the lead limit and live changes are cut to the same projects; the
+ * pause, the ceiling, the CPU limit and who changed them are the host's, for all.
  */
 export async function readProjectList(
   sql: postgres.Sql,
@@ -103,7 +104,8 @@ export async function readProjectList(
       group: owners.get(name)?.group ?? null,
     }))
     const pause = await readActivePause(db, now)
-    const priorities = await readPriorities(db, now)
+    const priorities = await readPriorities(db)
+    const sees = (name: string) => inScope(choices, owners.get(name)?.group.id ?? null)
     return {
       projects,
       pause: pause?.reason ?? null,
@@ -112,15 +114,14 @@ export async function readProjectList(
       loadLimits: await readLoadLimits(db),
       priorities: viewPriorities(
         priorities,
-        new Set(
-          priorities.order.filter((name) => inScope(choices, owners.get(name)?.group.id ?? null)),
-        ),
+        new Set(priorities.order.filter(sees)),
       ),
-      plans: await readPlanOrders(db),
+      // A planning run's repositories and issues may be in any letter case.
+      plans: await readPlanOrders(db, issueScope(choices, owners, names).seesName),
       accounts: await readAccountUsage(db, seen, now, scope),
       groups: await readGroupChoices(db, choices),
       groupLimits: await readGroupLimits(db, await readGroupChoices(db, scope), now),
-      changes: await readSettingChanges(db),
+      changes: await readSettingChanges(db, sees),
     }
   })
 }

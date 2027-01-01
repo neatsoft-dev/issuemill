@@ -1,34 +1,11 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { PushKind } from "@server/engine-pushes/push.ts"
-import {
-  failureHoldPush,
-  failurePauseReason,
-  isFailurePause,
-  nextFailureWait,
-  pauseStopsMerges,
-} from "./failure-pause.ts"
+import { PushKind } from "@server/engine-pushes/+lib.ts"
+import { failureHoldPush, nextFailureWait } from "./failure-pause.ts"
 import { RunStatus } from "./run.ts"
 
 const LAST = `0195f0a0-0000-7000-8000-000000000002`
 const FIRST = `0195f0a0-0000-7000-8000-000000000001`
-
-Deno.test(`the failure pause's reason names the last failed run`, () => {
-  expect(failurePauseReason(LAST)).toBe(`two lead runs failed in a row, the last ${LAST}`)
-})
-
-Deno.test(`only the engine's own failure pause counts as one`, () => {
-  expect(isFailurePause(failurePauseReason(LAST))).toBe(true)
-  expect(isFailurePause(`owner away`)).toBe(false)
-  expect(isFailurePause(`not ${failurePauseReason(LAST)}`)).toBe(false)
-  expect(isFailurePause(null)).toBe(false)
-})
-
-Deno.test(`every pause but the failure pause stops merges, and no pause stops none`, () => {
-  expect(pauseStopsMerges(`owner away`)).toBe(true)
-  expect(pauseStopsMerges(failurePauseReason(LAST))).toBe(false)
-  expect(pauseStopsMerges(null)).toBe(false)
-})
 
 const MINUTE = 60_000
 
@@ -50,15 +27,15 @@ Deno.test(`a wait before that is a little off a step still doubles to a whole st
 
 Deno.test(`the failure hold's push is urgent and names the account, the reason, both runs and when its leads start again`, () => {
   const push = failureHoldPush(`chatgpt`, [
-    { id: LAST, issue: `spy4x/seed#2`, status: RunStatus.Budget },
-    { id: FIRST, issue: null, status: RunStatus.Timeout },
+    { id: LAST, issue: `spy4x/seed#2`, status: RunStatus.Failed, result: null },
+    { id: FIRST, issue: null, status: RunStatus.Failed, result: null },
   ], new Date(`2026-12-06T10:00:00.000Z`))
   expect(push.kind).toBe(PushKind.Urgent)
   expect(push.title).toBe(`Issuemill held chatgpt`)
   expect(push.body.split(`\n`)).toEqual([
     `two lead runs of chatgpt failed in a row; it waits until 2026-12-06T10:00:00.000Z`,
-    `Run ${LAST} on spy4x/seed#2: budget`,
-    `Run ${FIRST} on no issue: timeout`,
+    `Run ${LAST} on spy4x/seed#2: failed`,
+    `Run ${FIRST} on no issue: failed`,
     `It starts leads of chatgpt again at 2026-12-06T10:00:00.000Z.`,
   ])
 })

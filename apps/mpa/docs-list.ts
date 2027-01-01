@@ -17,13 +17,6 @@ import settings from "../../docs/settings.md" with { type: "text" }
 import startWithIssuemill from "../../docs/start-with-issuemill.md" with { type: "text" }
 
 /**
- * The address of the website the docs' own pointer lines name (`docs/*.md`, the README). The
- * guides came from Seed unchanged, and Seed's website publishes them too; this website drops the
- * line from the page it draws.
- */
-export const DOCS_SITE_ORIGIN = `https://seedsaas.com`
-
-/**
  * The guides the website publishes: how to start, and the ones on running your own copy of
  * Issuemill. Every other file under `docs/` stays in the repository only: the guides on building
  * with Seed, the handoff, the design and product documents and the decisions. A file listed here
@@ -40,7 +33,6 @@ export const PUBLISHED_DOCS: readonly PublishedDocGroup[] = [
         slug: `start-with-issuemill`,
         text: startWithIssuemill,
         summary: `What you can do today, while sign-ups are closed.`,
-        own: true,
       },
     ],
   },

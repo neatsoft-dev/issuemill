@@ -6,6 +6,10 @@ its recent runs.
 **You need:** an account with the operator role or higher, and a database the mirror has filled
 ([engine-mirror.md](engine-mirror.md)).
 
+Operators and supervisors can read saved settings and follow runs and issues. Only administrators
+can change the lead limit, account, group or daily review, or stop all runs. Only they see the
+controls, shortcuts and palette commands for those actions.
+
 ## Where it is
 
 | Where                            | What                                                                         |
@@ -24,8 +28,9 @@ have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired b
   sessions cost since exactly 7 × 24 hours ago, read as the Projects list's "Spend · 7 days"
   ([Projects](projects-page.md)), not the lead's run costs. More actions holds "Stop all runs",
   while a run goes and the browser is online, and "Open on GitHub".
-- **Lead limit**: a stepper from 0 ("Off") to 10 that applies each change at once
-  ([Set the lead limit](engine-projects.md#set-the-lead-limit)). See [The lead limit](#the-lead-limit).
+- **Lead limit**: a stepper from 0 ("Unlimited") to 10 that applies each change at once
+  ([Set the lead limit](engine-projects.md#set-the-lead-limit)). See
+  [The lead limit](#the-lead-limit).
 - **Account**: chips, one per account with a sign-in on the host, each naming the account's agent
   ("work · Codex"; the name alone while the agent is unknown), that apply a pick at once
   with a toast and Undo ([Set the account](engine-projects.md#set-the-account)), laid out like the
@@ -56,13 +61,15 @@ have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired b
 - **Stop all runs** asks first, then asks each of this project's runs going now to wrap up and
   stop (the command `engine.run.stop` with `{ id, "now": false }`). Only the new engine's runs can
   be stopped; any other run answers "No such run", and the toast says
-  how many could not be stopped, that those keep going, and how to try again.
+  how many could not be stopped, that those keep going, and how to try again. The toast is titled
+  with the project, and a stop that answers on another project's page leaves its dialog alone.
 
 The page shows nothing for 300 ms, then skeletons; a failed read gives each section its own error
 with "Try again". A refusal (401 or 403) says the server refused, not to check the connection. When
 the server cannot be reached (no network, or a proxy's 502 during a deploy), the page shows the
-device's copy and warns, online too, that it is one, with its time ("Not live: showing this page as
-of 14:00. …"). An address with a name that has no page, or that is not a name a project can have
+device's copy and warns, online too, that it is one, with its time, and its date when that was
+not today ("Not live: showing this page as of 14:00. …"). An address with a name that has no
+page, or that is not a name a project can have
 (letters, digits, `.`, `_` and `-`, 1 to 64 characters), shows "Project not found" with a link to
 Add project.
 
@@ -74,8 +81,10 @@ on the same hints ([Live updates](engine-overview.md#live-updates)).
 
 ## The lead limit
 
+- The cap applies to regular runs. Runs that unblock issues and some merge follow-ups can exceed
+  it. Shared limits still apply.
 - A toast says "Lead limit set to N." with Undo. It adds that the runs already going finish when
-  the limit drops below them, or that its group's daily limit still applies when it rises.
+  a positive cap drops below them. Removing the cap reminds you that shared limits still apply.
 - Clicks that come while a change is saved are sent after it, each with the limit the last one set
   as `expected`.
 - Each open page saves its own changes, so a save still on its way when you leave never reports on

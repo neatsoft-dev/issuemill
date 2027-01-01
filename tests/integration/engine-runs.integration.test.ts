@@ -1,5 +1,5 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { readInstall, setInstall } from "@server/engine-settings/install.ts"
+import { setInstall, setPause } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
@@ -8,78 +8,104 @@ import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import {
   activeRuns,
+  addEvent,
+  agyStdin,
+  agyTranscriptFile,
+  askPush,
+  BRIEF_MAX_BYTES,
   BUDGET_STOP,
+  closeRun,
+  codexAgent,
+  codexRunFiles,
+  DEADLINE_STOP,
+  DEADLINE_WRAP_MIN_DEADLINE_SEC,
+  DEADLINE_WRAP_SEC,
+  deadlineCheck,
+  deadlineWrapText,
+  deliverMessages,
   type EngineDeps,
   finish,
+  freezeMeter,
+  getRun,
+  githubText,
+  GRACEFUL_STOP_SEC,
+  HANDOFF_AT_SEC,
+  HANDOFF_MIN_DEADLINE_SEC,
+  handoffText,
+  type Harness,
+  holdOnTwoFailures,
+  ingest,
+  INGEST_POLL_MS,
+  ingestState,
+  insertRun,
+  messageFile,
+  messageText,
   NO_RESUME,
+  PROMPT_MAX_BYTES,
+  QuotaSource,
+  readRunStop,
+  recordStop,
+  rulesThenBrief,
+  type Run,
+  RUN_LOCALE,
+  runCli as cliMain,
+  RunEventKind,
+  runEvents,
+  runFiles,
+  RunStatus,
+  saveIngest,
+  saveNote,
+  saveUsage,
+  sendRunPushes,
   start,
   type StartInput,
   stepFailure,
   stop,
+  STOP_POLL_MS,
+  STOP_TIMEOUT_SEC,
   stopCheck,
+  type StreamState,
   supervise,
+  type UsageReading,
   wait,
   watchOnce,
-} from "@server/engine-runs/lifecycle.ts"
-import { ingest } from "@server/engine-runs/ingest.ts"
-import { main as cliMain } from "@server/engine-runs/cli.ts"
-import { LEAD_DEADLINE_SEC, leadInput, NO_WHY } from "@server/engine-queue/starter.ts"
+  wrapUpText,
+} from "@server/engine-runs/+lib.ts"
+import {
+  expireClaims,
+  ghCli,
+  LEAD_DEADLINE_SEC,
+  leadInput,
+  NO_WHY,
+  QueueStatus,
+  readOwnPause,
+  settleEndedRuns,
+  settleRun,
+} from "@server/engine-queue/+lib.ts"
+import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { NO_FACTS } from "@server/engine-queue/testing/inputs.ts"
 import {
   accountOutsideGroup,
   failureHold,
   limitHold,
   noAccount,
+  OLD_REPO,
   PAUSE_SET_EVENT,
   Provider,
+  REPO,
   RunMode,
 } from "@domain/engine"
-import {
-  DEADLINE_WRAP_MIN_DEADLINE_SEC,
-  DEADLINE_WRAP_SEC,
-  GRACEFUL_STOP_SEC,
-  HANDOFF_AT_SEC,
-  HANDOFF_MIN_DEADLINE_SEC,
-  INGEST_POLL_MS,
-  type Run,
-  RUN_LOCALE,
-  RunEventKind,
-  runFiles,
-  RunStatus,
-  STOP_POLL_MS,
-} from "@server/engine-runs/run.ts"
-import { deadlineWrapText, handoffText, wrapUpText } from "@server/engine-runs/claude-args.ts"
-import { readOwnPause } from "@server/engine-queue/own-settings.ts"
-import { holdOnTwoFailures } from "@server/engine-runs/failure-pause.ts"
-import { setPause } from "@server/engine-settings/pause.ts"
-import { deliverMessages, messageFile, messageText } from "@server/engine-runs/message-request.ts"
-import { askPush } from "@server/engine-runs/push-request.ts"
-import { readRunStop, recordStop } from "@server/engine-runs/stop-request.ts"
-import {
-  addEvent,
-  closeRun,
-  getRun,
-  ingestState,
-  runEvents,
-  saveIngest,
-  saveNote,
-} from "@server/engine-runs/store.ts"
-import { saveUsage, type UsageReading } from "@server/engine-runs/usage.ts"
-import { announceEngineChange, ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange, ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
-import { type Harness, rulesThenBrief } from "@server/engine-runs/harness.ts"
-import { codexRunFiles } from "@server/engine-runs/codex.ts"
-import { codexAgent } from "@server/engine-runs/agent.ts"
-import type { StreamState } from "@server/engine-runs/stream.ts"
-import { agyStdin, agyTranscriptFile } from "@server/engine-runs/agy.ts"
-import { BRIEF_MAX_BYTES } from "@server/engine-runs/flags.ts"
+import { DENIED_COMMAND_MAX } from "@server/engine-lessons/lessons.ts"
 import { accountHost } from "@server/engine-runs/testing/account-host.ts"
 import {
   ANSWER,
   RATE_LIMIT_LINE,
   resultLine,
+  RUN,
   SESSION_ONLY_LINE,
   SESSION_RESETS_AT,
   spendLine,
@@ -99,7 +125,7 @@ import {
   AGY_TRANSCRIPT,
   agyResultLine,
 } from "@server/engine-runs/testing/agy-stream.ts"
-import { type Push, PushKind } from "@server/engine-pushes/push.ts"
+import { type Push, PushKind } from "@server/engine-pushes/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 
@@ -127,6 +153,9 @@ const INPUT: StartInput = {
   allow: [],
   brief: `Reply with status done and summary 'hello'`,
 }
+
+/** What a run with tools is given for `brief`. */
+const given = (brief: string) => brief + githubText()
 
 // Match the supervisor: a pool query inside a transaction would wait for its only connection.
 const { withSchema, withFreshSchema } = migratedSchema({
@@ -300,7 +329,7 @@ Deno.test(`start, supervise and finish record the status, cost, turns and result
     expect(spec.main).toEqual([`/usr/bin/deno`, `run`, `engine-run.ts`, `supervise`, id])
     expect(spec.stopPost).toEqual([`/usr/bin/deno`, `run`, `engine-run.ts`, `finish`, id])
     expect(spec.env.DB_PASS).toBeUndefined()
-    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(INPUT.brief)
+    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(given(INPUT.brief))
     expect(w.files.modes.get(runFiles(RUNS_DIR, id).dir)).toBe(0o700)
 
     expect((await supervise(w.deps, id)).code).toBe(0)
@@ -338,7 +367,7 @@ Deno.test(`a run started with a start note records that note as its start event,
       kind: RunEventKind.Start,
       detail: `direction review of a (product)`,
     })
-    expect(w.files.text(runFiles(RUNS_DIR, noted).prompt)).toBe(brief)
+    expect(w.files.text(runFiles(RUNS_DIR, noted).prompt)).toBe(given(brief))
   })
 })
 
@@ -384,6 +413,91 @@ Deno.test(`a read run started without noTools has no --no-tools and claude gets 
   })
 })
 
+Deno.test(`every run with tools reads only the owner's text on GitHub and names only the owner's repositories`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    setInstall({ ...TEST_INSTALL, owner: `octo` })
+    try {
+      const promptOf = async (over: Partial<StartInput>) =>
+        w.files.text(runFiles(RUNS_DIR, await started(w, { ...INPUT, ...over })).prompt)
+      for (const mode of [RunMode.Lead, RunMode.Read, RunMode.Write]) {
+        const prompt = await promptOf({ mode })
+        expect(prompt).toContain(`select(.author.login=="octo")`)
+        expect(prompt).toContain(`write to a repository of \`octo\``)
+        expect(prompt).toContain(`never name\nanother owner's repository, product or person`)
+      }
+      expect(await promptOf({ noTools: true })).toBe(INPUT.brief)
+      expect(await promptOf({ mode: RunMode.Plan })).toBe(INPUT.brief)
+    } finally {
+      setInstall(TEST_INSTALL)
+    }
+  })
+})
+
+const IMAGE = new Uint8Array([82, 73, 70, 70, 0, 255])
+
+Deno.test(`a run started with an image has it on disk, mode 600, before its unit and claude may read its folder`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    let atLaunch: Uint8Array | undefined
+    const launch = w.runner.start
+    w.runner.start = (spec) => {
+      atLaunch = w.files.files.get(runFiles(RUNS_DIR, spec.id).image)
+      return launch.call(w.runner, spec)
+    }
+    const id = await started(w, { ...INPUT, image: IMAGE })
+    const { dir, image } = runFiles(RUNS_DIR, id)
+    expect(atLaunch).toEqual(IMAGE)
+    expect(w.files.modes.get(image)).toBe(0o600)
+    expect(w.files.modes.get(dir)).toBe(0o700)
+    const argv = await unitClaudeArgs(w)
+    expect(argv[argv.indexOf(`--add-dir`) + 1]).toBe(dir)
+  })
+})
+
+Deno.test(`a run started without an image has no image file and claude gets no --add-dir`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    expect(w.files.files.has(runFiles(RUNS_DIR, id).image)).toBe(false)
+    expect(await unitClaudeArgs(w)).not.toContain(`--add-dir`)
+  })
+})
+
+Deno.test(`a start with an image refused for want of a sign-in writes no file`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.tokens.clear()
+    expect((await start(w.deps, { ...INPUT, image: IMAGE })).body.success).toBe(false)
+    expect(w.files.files.size).toBe(0)
+  })
+})
+
+Deno.test(`an image that cannot be written fails the start and launches no unit`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const write = w.files.writePrivate
+    w.files.writePrivate = (path, text) =>
+      path.endsWith(`/image.webp`) ? Promise.reject(new Error(`disk full`)) : write(path, text)
+    const outcome = await start(w.deps, { ...INPUT, image: IMAGE })
+    expect(outcome.body).toMatchObject({ error: expect.stringContaining(`disk full`) })
+    expect(w.runner.started).toEqual([])
+  })
+})
+
+Deno.test(`an image that cannot be looked up fails the supervisor before claude runs`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w, { ...INPUT, image: IMAGE })
+    w.files.size = () => Promise.reject(new Error(`EACCES`))
+    expect((await supervise(w.deps, id)).body).toMatchObject({
+      error: expect.stringContaining(`EACCES`),
+    })
+    expect(w.execs).toEqual([])
+    expect((await runEvents(sql, id)).at(-1)?.kind).toBe(RunEventKind.Error)
+  })
+})
+
 Deno.test(`the unit and claude get the run id as both ENGINE_RUN_ID and AGENT_RUN_ID`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
@@ -391,6 +505,40 @@ Deno.test(`the unit and claude get the run id as both ENGINE_RUN_ID and AGENT_RU
     expect(w.runner.started[0].env).toMatchObject({ ENGINE_RUN_ID: id, AGENT_RUN_ID: id })
     await supervise(w.deps, id)
     expect(w.childEnvs[0]).toMatchObject({ ENGINE_RUN_ID: id, AGENT_RUN_ID: id })
+  })
+})
+
+Deno.test(`a run writes its notes in one folder of its own, and finish deletes it with all it holds`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const other = `${RUNS_DIR}/another-run/notes/facts`
+    const notes = `${RUNS_DIR}/${id}/notes`
+    expect(w.files.modes.get(notes)).toBe(0o700)
+    await supervise(w.deps, id)
+    expect(w.childEnvs[0].AGENT_RUN_NOTES).toBe(notes)
+    w.files.append(`${notes}/facts`, `head: git log -1\n`)
+    w.files.append(`${notes}/bodies/pr.md`, `In short\n`)
+    w.files.append(other, `head: git log -1\n`)
+    await finish(w.deps, id)
+    expect([...w.files.files.keys()].filter((path) => path.startsWith(notes))).toEqual([])
+    expect(w.files.text(other)).toBeDefined()
+    expect(w.files.text(`${RUNS_DIR}/${id}/prompt.md`)).toBeDefined()
+  })
+})
+
+Deno.test(`notes that cannot be deleted are logged and the run still closes`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const logged: string[] = []
+    const deps = {
+      ...w.deps,
+      files: { ...w.files, removeDir: () => Promise.reject(new Error(`disk is read-only`)) },
+      log: (line: string) => logged.push(line),
+    }
+    expect((await finish(deps, id)).body.success).toBe(true)
+    expect(logged.join(`\n`)).toContain(`disk is read-only`)
   })
 })
 
@@ -413,12 +561,16 @@ Deno.test(`a read run's claude gets the supervisor's DB_HOST and DB_PORT`, async
     const env = await childEnvWithDb(sql, INPUT, DB_ADDRESS)
     expect(env.DB_HOST).toBe(`127.0.0.1`)
     expect(env.DB_PORT).toBe(`5442`)
+    expect(env.ENGINE_DB_HOST).toBe(DB_ADDRESS.DB_HOST)
+    expect(env.ENGINE_DB_PORT).toBe(DB_ADDRESS.DB_PORT)
   })
 })
 
 Deno.test(`a read run's claude gets no DB_HOST or DB_PORT when the supervisor has none`, async () => {
   await withSchema(async (sql) => {
     const env = await childEnvWithDb(sql, INPUT, {})
+    expect(`ENGINE_DB_HOST` in env).toBe(false)
+    expect(`ENGINE_DB_PORT` in env).toBe(false)
     expect(`DB_HOST` in env).toBe(false)
     expect(`DB_PORT` in env).toBe(false)
   })
@@ -427,6 +579,8 @@ Deno.test(`a read run's claude gets no DB_HOST or DB_PORT when the supervisor ha
 Deno.test(`a write run's claude never gets DB_HOST or DB_PORT`, async () => {
   await withSchema(async (sql) => {
     const env = await childEnvWithDb(sql, { ...INPUT, mode: RunMode.Write }, DB_ADDRESS)
+    expect(env.ENGINE_DB_HOST).toBe(DB_ADDRESS.DB_HOST)
+    expect(env.ENGINE_DB_PORT).toBe(DB_ADDRESS.DB_PORT)
     expect(`DB_HOST` in env).toBe(false)
     expect(`DB_PORT` in env).toBe(false)
   })
@@ -635,7 +789,7 @@ Deno.test(`the supervisor hands the installation's harness to claude in flags an
     const argv = w.execs.at(-1)!
     expect(argv[argv.indexOf(`--append-system-prompt-file`) + 1]).toBe(HARNESS.rulesFile)
     expect(JSON.parse(argv[argv.indexOf(`--agents`) + 1])).toEqual(HARNESS.agents)
-    expect(stdinOf(w, argv)).toBe(INPUT.brief)
+    expect(stdinOf(w, argv)).toBe(given(INPUT.brief))
   })
 })
 
@@ -647,7 +801,7 @@ Deno.test(`a claude run on the machine's own harness gets no harness flags and t
     const argv = w.execs.at(-1)!
     expect(argv).not.toContain(`--agents`)
     expect(argv).not.toContain(`--append-system-prompt-file`)
-    expect(stdinOf(w, argv)).toBe(INPUT.brief)
+    expect(stdinOf(w, argv)).toBe(given(INPUT.brief))
   })
 })
 
@@ -788,7 +942,7 @@ Deno.test(`finish removes every container the run labelled, whatever the run's s
       expect((await finish(w.deps, id)).body.success).toBe(true)
       expect(w.docker.calls, result).toEqual([
         [`ps`, `-aq`, `--filter`, `label=agent-run=${id}`],
-        [`rm`, `-f`, `c1`, `c2`],
+        [`rm`, `-f`, `-v`, `c1`, `c2`],
       ])
       expect(await kinds(sql, id)).toEqual([RunEventKind.Start, RunEventKind.End])
     }
@@ -823,6 +977,62 @@ Deno.test(`a docker that is missing or fails in finish records one error and the
       ])
       expect((await getRun(sql, id))!.endedAt).not.toBeNull()
     }
+  })
+})
+
+/** A run whose shim labelled Compose project `p`, which had nothing before; docker lists one of each. */
+async function composeRun(sql: Parameters<typeof world>[0], failing?: string) {
+  const w = world(sql)
+  w.docker.answer = (args) =>
+    args.slice(0, 2).join(` `) === failing ? FAILED_DOCKER : {
+      success: true,
+      code: 0,
+      stdout: args[1] === `ls` ? `p_${args[0]}\n` : ``,
+      stderr: ``,
+    }
+  const id = await started(w)
+  await w.files.writePrivate(
+    `${runFiles(RUNS_DIR, id).dir}/compose/p.json`,
+    JSON.stringify({ "x-kept": { volumes: [], networks: [] } }),
+  )
+  w.env.set(`SERVICE_RESULT`, `success`)
+  return { w, id }
+}
+
+Deno.test(`finish removes the networks and volumes of the run's Compose project, only once`, async () => {
+  await withSchema(async (sql) => {
+    const { w, id } = await composeRun(sql)
+    await finish(w.deps, id)
+    expect(w.docker.calls).toContainEqual([`network`, `rm`, `p_network`])
+    expect(w.docker.calls).toContainEqual([`volume`, `rm`, `p_volume`])
+    // By now somebody else may have started the project: a second finish leaves it.
+    w.docker.calls.length = 0
+    await finish(w.deps, id)
+    expect(w.docker.calls).toEqual([[`ps`, `-aq`, `--filter`, `label=agent-run=${id}`]])
+    expect(await kinds(sql, id)).toEqual([RunEventKind.Start, RunEventKind.End])
+  })
+})
+
+Deno.test(`a network that cannot be removed in finish records one error and the run still closes`, async () => {
+  await withSchema(async (sql) => {
+    const { w, id } = await composeRun(sql, `network rm`)
+    expect((await finish(w.deps, id)).body.success).toBe(true)
+    expect(w.docker.calls).toContainEqual([`volume`, `rm`, `p_volume`])
+    const errors = (await runEvents(sql, id)).filter((e) => e.kind === RunEventKind.Error)
+    expect(errors.map((e) => e.detail)).toEqual([
+      `removing networks and volumes failed: spawn docker ENOENT`,
+    ])
+    expect((await getRun(sql, id))!.endedAt).not.toBeNull()
+  })
+})
+
+Deno.test(`containers that cannot be removed in finish leave networks and volumes untried`, async () => {
+  await withSchema(async (sql) => {
+    const { w, id } = await composeRun(sql, `ps -aq`)
+    await finish(w.deps, id)
+    expect(w.docker.calls.length).toBe(1)
+    const errors = (await runEvents(sql, id)).filter((e) => e.kind === RunEventKind.Error)
+    expect(errors.length).toBe(1)
   })
 })
 
@@ -866,6 +1076,36 @@ Deno.test(`stop --now closes the run itself once the unit is gone without a fini
     w.clock.at += 61_000
     await stop(w.deps, id, true)
     expect((await getRun(sql, id))!.status).toBe(RunStatus.Stopped)
+  })
+})
+
+Deno.test(`stop --now is ok when the stop outlasts its wait after the run's row closed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const stopUnit = w.runner.stop
+    w.runner.stop = async (unit, options) => {
+      await stopUnit(unit, options)
+      // The unit's finish closes the row, then keeps pushing past systemctl's wait.
+      w.env.set(`SERVICE_RESULT`, `success`)
+      await finish(w.deps, id)
+      return { success: false, error: `the command timed out` }
+    }
+    const outcome = await stop(w.deps, id, true)
+    expect(outcome.body).toEqual({ success: true, output: { id, status: `stopped` } })
+  })
+})
+
+Deno.test(`stop --now fails when the stop fails and the run is still running`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.runner.stopResult = { success: false, error: `Failed to stop unit` }
+    const outcome = await stop(w.deps, id, true)
+    expect(outcome.body).toEqual({
+      success: false,
+      error: `the stop failed: Failed to stop unit`,
+    })
   })
 })
 
@@ -992,6 +1232,46 @@ Deno.test(`an overdue graceful stop that systemd refused is logged and sent agai
   })
 })
 
+Deno.test(`a stop refused for an hour is asked every time and logged 7 times, the first one at once`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.runner.stopResult = { success: false, error: STOP_ERROR }
+    await recordStop(sql, id, true, `api stop now by user 7`, w.deps.now())
+    const flag = { written: false }
+    await stopCheck(w.deps, id, flag)
+    expect(w.logged).toHaveLength(1)
+    for (let poll = 1; poll < 720; poll++) {
+      w.clock.at += STOP_POLL_MS
+      await stopCheck(w.deps, id, flag)
+    }
+    // The first ask, then every poll from 30 s on.
+    expect(w.runner.stopped).toHaveLength(1 + 714)
+    // The first ask, then the resends at 30 s and every 10 min after it.
+    expect(w.logged.map((line) => JSON.parse(line))).toEqual(
+      Array(7).fill(stopFailed(id, `stop-check`)),
+    )
+  })
+})
+
+Deno.test(`a first refused resend is logged after an accepted stop, and an accepted one logs nothing`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    await recordStop(sql, id, true, `api stop now by user 7`, w.deps.now())
+    const flag = { written: false }
+    await stopCheck(w.deps, id, flag)
+    w.clock.at += 30_000
+    await stopCheck(w.deps, id, flag)
+    expect(w.runner.stopped).toHaveLength(2)
+    expect(w.logged).toEqual([])
+    w.runner.stopResult = { success: false, error: STOP_ERROR }
+    w.clock.at += STOP_POLL_MS
+    await stopCheck(w.deps, id, flag)
+    expect(w.logged.map((line) => JSON.parse(line))).toEqual([stopFailed(id, `stop-check`)])
+  })
+})
+
 Deno.test(`the stop check writes the wrap-up flag of a graceful stop asked from the API, once`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
@@ -1115,7 +1395,7 @@ Deno.test(`a run killed at its deadline is recorded as timeout with the estimate
   await withSchema(async (sql) => {
     const w = world(sql)
     const id = await started(w)
-    // Opus 5.5 output at $20 a million: 1000 tokens is $0.02. The same call twice counts once.
+    // 5,000 input tokens (output * 5) at $4 a million is $0.02. The same call twice counts once.
     w.files.append(runFiles(RUNS_DIR, id).events, `${spendLine(`msg_1`, 1000)}\n`.repeat(2))
     w.env.set(`SERVICE_RESULT`, `timeout`)
     await finish(w.deps, id)
@@ -1123,6 +1403,48 @@ Deno.test(`a run killed at its deadline is recorded as timeout with the estimate
     expect(run.status).toBe(RunStatus.Timeout)
     expect(run.costMicros).toBe(20_000)
     expect(run.result).toBeNull()
+  })
+})
+
+/** The stream's first line, naming a model priced unlike the one `spendLine` uses. */
+const INIT = JSON.stringify({ type: `system`, subtype: `init`, model: `claude-sonnet-5-6` })
+const THOUGHT = JSON.stringify({
+  type: `system`,
+  subtype: `thinking_tokens`,
+  estimated_tokens_delta: 500,
+})
+
+Deno.test(`finish adds thinking still pending to the estimate, at the init line's model, once`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const events = runFiles(RUNS_DIR, id).events
+    w.files.append(events, `${INIT}\n${spendLine(`msg_1`, 1000)}\n`)
+    await ingest(sql, w.files, id, events, w.deps.now, false)
+    w.files.append(events, `${THOUGHT}\n`)
+    w.env.set(`SERVICE_RESULT`, `timeout`)
+    await finish(w.deps, id)
+    // The call's $0.02, and 500 thinking tokens at Sonnet 5.6's $10 a million.
+    expect((await getRun(sql, id))!.costMicros).toBe(25_000)
+    await finish(w.deps, id)
+    expect((await getRun(sql, id))!.costMicros).toBe(25_000)
+  })
+})
+
+Deno.test(`pending thinking adds nothing without a named model or over the CLI's own cost`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    for (
+      const [lines, cost] of [
+        [[spendLine(`msg_1`, 1000), THOUGHT], 20_000],
+        [[INIT, spendLine(`msg_1`, 1000), THOUGHT, resultLine()], 12_300],
+      ] as const
+    ) {
+      const id = await started(w)
+      w.files.append(runFiles(RUNS_DIR, id).events, `${lines.join(`\n`)}\n`)
+      await finish(w.deps, id)
+      expect((await getRun(sql, id))!.costMicros).toBe(cost)
+    }
   })
 })
 
@@ -1243,6 +1565,78 @@ Deno.test(`wait answers 0 when done, 3 when blocked and 124 while it still runs`
   })
 })
 
+Deno.test(`a NUL in a run's text, tool line and answer is stored as U+FFFD and the run ends done`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.claude.run = (events) => {
+      const said = spendLine(`msg_1`, 100, [
+        { type: `text`, text: `Reading\0 it 🙂` },
+        { type: `tool_use`, name: `Bash`, input: { description: `List\0 files` } },
+      ])
+      const answer = { ...ANSWER, summary: `hel\0lo`, noticed: [`a\0b`] }
+      w.files.append(events, `${said}\n${resultLine({ structured_output: answer })}\n`)
+      return 0
+    }
+    const id = await started(w)
+    await supervise(w.deps, id)
+    w.env.set(`SERVICE_RESULT`, `success`)
+    expect((await finish(w.deps, id)).body).toEqual({
+      success: true,
+      output: { id, status: `done` },
+    })
+
+    const run = (await getRun(sql, id))!
+    expect(run.activity).toBe(`Reading\uFFFD it 🙂`)
+    expect(run.result).toEqual({
+      ...ANSWER,
+      summary: `hel\uFFFDlo`,
+      noticed: [`a\uFFFDb`],
+      subtype: `success`,
+    })
+    expect([run.costMicros, run.turns]).toEqual([12_300, 2])
+    const tools = (await runEvents(sql, id)).filter((event) => event.kind === RunEventKind.Tool)
+    expect(tools.map((event) => event.detail)).toEqual([`Bash: List\uFFFD files`])
+  })
+})
+
+Deno.test(`a NUL in a call's id or the reader's saved state is stored as U+FFFD`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const init = { type: `system`, subtype: `init`, model: `claude-haiku\0` }
+    const lines = `${JSON.stringify(init)}\n${spendLine(`msg\0`, 100)}\n`
+    w.files.append(runFiles(RUNS_DIR, id).events, lines)
+    await watchOnce(w.deps, (await getRun(sql, id))!)
+    const state = (await ingestState(sql, id))!
+    expect(state.stream).toEqual({ model: `claude-haiku\uFFFD` })
+    expect(state.estimate.recent.map((call) => call.id)).toEqual([`msg\uFFFD`])
+  })
+})
+
+Deno.test(`a refused command cut through an emoji is stored well formed and the run ends done`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    // The emoji's first half is the last character the cut keeps.
+    const command = `${`ab `.repeat(666)}c🙂 tail`
+    expect(command.slice(0, DENIED_COMMAND_MAX).isWellFormed()).toBe(false)
+    const denials = [{ tool_name: `Bash`, tool_input: { command } }]
+    w.claude.run = (events) => {
+      w.files.append(events, `${resultLine({ permission_denials: denials })}\n`)
+      return 0
+    }
+    const id = await started(w)
+    await supervise(w.deps, id)
+    w.env.set(`SERVICE_RESULT`, `success`)
+    expect((await finish(w.deps, id)).body).toEqual({
+      success: true,
+      output: { id, status: `done` },
+    })
+    expect((await getRun(sql, id))!.result?.denied).toEqual([
+      { id: null, detail: `Bash: ${command.slice(0, DENIED_COMMAND_MAX - 1)}\uFFFD` },
+    ])
+  })
+})
+
 Deno.test(`ingest reads only new bytes and drops a read whose offset moved`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
@@ -1315,7 +1709,7 @@ Deno.test(`a lead run is nudged at exactly 90 minutes and not a second earlier`,
     await watchOnce(w.deps, run)
     expect((await runEvents(sql, run.id)).at(-1)).toMatchObject({
       kind: RunEventKind.HandoffNudge,
-      detail: `90 min since launch`,
+      detail: `90 min of work`,
     })
     expect(w.files.text(flag)).toBe(handoffText(new Date(w.clock.at)))
   })
@@ -1488,6 +1882,131 @@ const LEAD: StartInput = { ...INPUT, mode: RunMode.Lead, issue: LEAD_ISSUE }
 
 const rowsOn = async (sql: postgres.Sql, issue: string) =>
   (await sql<{ id: string }[]>`SELECT id FROM runs WHERE issue = ${issue}`).map((row) => row.id)
+
+const noLeadRoom = { code: 1, body: { success: false, error: `no longer room for a lead` } }
+
+async function freeSlot(sql: postgres.Sql | postgres.TransactionSql, project = ``) {
+  const [row] = await sql<{ free: boolean }[]>`SELECT NOT EXISTS (
+    SELECT FROM runs WHERE status = ${RunStatus.Running} AND mode = ${RunMode.Lead}
+      AND issue LIKE ${project + `%`}
+  ) AS free`
+  return row.free
+}
+
+/** Hold this launch at sign-in until a competing lead has started. */
+async function delayedLead(w: World, competing: () => Promise<void>, project = ``) {
+  const input = { ...LEAD, hasRoom: (tx: postgres.TransactionSql) => freeSlot(tx, project) }
+  return await start({
+    ...w.deps,
+    async signIn(provider, account) {
+      await competing()
+      return await w.deps.signIn(provider, account)
+    },
+  }, input)
+}
+
+// https://github.com/spy4x/issuemill/issues/2471
+Deno.test(`a delayed lead loses the last global slot to another issue without a trace`, async () => {
+  await withSchema((sql) =>
+    withHints(sql, async (hints) => {
+      const w = world(sql)
+      expect(await freeSlot(sql)).toBe(true)
+      let first: string | undefined
+      let files: number | undefined
+      const before = await hints.fence()
+      const result = await delayedLead(w, async () => {
+        first = await started(w, { ...LEAD, issue: `acme/seed#8` })
+        files = w.files.files.size
+      })
+      expect(result).toEqual(noLeadRoom)
+      expect(await rowsOn(sql, LEAD_ISSUE)).toEqual([])
+      expect(w.runner.started.map((unit) => unit.id)).toEqual([first])
+      expect(w.files.files.size).toBe(files)
+      expect(await hints.fence()).toBe(before + 1)
+    })
+  )
+})
+
+Deno.test(`a guarded lead inserts in the transaction that found room`, async () => {
+  await withSchema(async (sql) => {
+    let checked: string | undefined
+    const id = await started(world(sql), {
+      ...LEAD,
+      async hasRoom(tx) {
+        const [row] = await tx`SELECT pg_current_xact_id()::text AS id`
+        checked = row.id
+        return true
+      },
+    })
+    const [row] = await sql`SELECT xmin::text AS id FROM runs WHERE id = ${id}`
+    expect(checked).toBe(row.id)
+  })
+})
+
+Deno.test(`a full project refuses a guarded lead while another project proceeds`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const result = await delayedLead(w, async () => {
+      await started(w, { ...LEAD, issue: `acme/shop#8` })
+    }, `acme/shop#`)
+    expect(result).toEqual(noLeadRoom)
+    await started(w, {
+      ...LEAD,
+      issue: `acme/seed#9`,
+      hasRoom: (tx) => freeSlot(tx, `acme/seed#`),
+    })
+  })
+})
+
+Deno.test(`a failed lead room check releases the lock without starting`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await expect(start(w.deps, {
+      ...LEAD,
+      hasRoom: () => Promise.reject(new Error(`room unavailable`)),
+    })).rejects.toThrow(`room unavailable`)
+    expect(await rowsOn(sql, LEAD_ISSUE)).toEqual([])
+    expect(w.runner.started).toEqual([])
+    const locks = await sql`SELECT FROM pg_locks
+      WHERE pid = pg_backend_pid() AND locktype = 'advisory'`
+    expect(locks).toHaveLength(0)
+  })
+})
+
+Deno.test(`concurrent guarded leads serialize their room checks until commit`, async () => {
+  await migratedSchema({ max: 2 }).withFreshSchema(async (sql) => {
+    await onAccount(sql, `shop`, `personal`)
+    const w = world(sql)
+    const checks: boolean[] = []
+    const launches = [7, 8].map((n) =>
+      start(w.deps, {
+        ...LEAD,
+        issue: `acme/shop#${n}`,
+        async hasRoom(tx) {
+          const free = await freeSlot(tx)
+          checks.push(free)
+          // Hold the first insert until its rival waits for it or reads the same free slot.
+          const deadline = Date.now() + 5000
+          while (checks.length === 1) {
+            await tx`SELECT pg_stat_clear_snapshot()`
+            const waiting = await tx`SELECT FROM pg_stat_activity
+              WHERE application_name = current_setting('application_name')
+                AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`
+            if (waiting.length) break
+            if (Date.now() > deadline) throw new Error(`the lead launches never overlapped`)
+            await new Promise((resolve) => setTimeout(resolve, 20))
+          }
+          return free
+        },
+      })
+    )
+    await Promise.allSettled(launches)
+    const outcomes = await Promise.all(launches)
+    expect(checks).toEqual([true, false])
+    expect(outcomes.map((result) => result.code).sort()).toEqual([0, 1])
+    expect(w.runner.started.length).toBe(1)
+  })
+})
 
 Deno.test(`a second lead on a running issue is refused and leaves no trace`, async () => {
   await withSchema(async (sql) => {
@@ -1801,6 +2320,104 @@ Deno.test(`a run whose unit is gone is closed as failed when the boot time is un
   })
 })
 
+/** A started run that belongs to another machine: this host has no unit for it. */
+async function startedElsewhere(w: World): Promise<string> {
+  const id = await started(w)
+  await w.deps.sql`UPDATE runs SET worker_node = ${uuidV7()} WHERE id = ${id}`
+  w.runner.states.set(id, { alive: false, result: `success` })
+  return id
+}
+
+/** Every run id `activeRuns` asks this host's systemd about. */
+function askedUnits(w: World): string[] {
+  const asked: string[] = []
+  const status = w.runner.status
+  w.runner.status = (id) => {
+    asked.push(id)
+    return status(id)
+  }
+  return asked
+}
+
+Deno.test(`a run keeps the worker node it was inserted with, and none when started here`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const local = (await getRun(sql, await started(w)))!
+    const workerNode = uuidV7()
+    const id = uuidV7()
+    await insertRun(sql, { ...local, id, workerNode })
+    expect((await getRun(sql, id))!.workerNode).toBe(workerNode)
+    const rows = await sql`SELECT worker_node FROM runs WHERE id = ${local.id}`
+    expect(rows).toEqual([{ worker_node: null }])
+  })
+})
+
+Deno.test(`another machine's run stays running while a local run with a gone unit is closed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const remote = await startedElsewhere(w)
+    const local = await started(w, { ...INPUT, id: uuidV7() })
+    w.runner.states.set(local, { alive: false, result: `success` })
+    w.clock.at += 61_000
+    const asked = askedUnits(w)
+    expect((await activeRuns(w.deps)).map((run) => run.id)).toEqual([remote])
+    expect((await getRun(sql, remote))!.status).toBe(RunStatus.Running)
+    expect((await getRun(sql, local))!.status).toBe(RunStatus.Failed)
+    expect(asked).toEqual([local])
+    expect(w.docker.calls.flat().filter((arg) => arg.includes(remote))).toEqual([])
+  })
+})
+
+Deno.test(`another machine's run started before this host booted stays running`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await startedElsewhere(w)
+    w.boot.at = new Date(T0.getTime() + 30_000)
+    w.clock.at += 61_000
+    expect((await activeRuns(w.deps)).map((run) => run.id)).toEqual([id])
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Running)
+    expect(w.docker.calls).toEqual([])
+  })
+})
+
+for (const now of [false, true]) {
+  const form = now ? `stop --now` : `stop`
+  Deno.test(`${form} refuses another machine's running run and changes nothing`, async () => {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      const id = await startedElsewhere(w)
+      const before = await kinds(sql, id)
+      const written: string[] = []
+      const write = w.files.writePrivate
+      w.files.writePrivate = (path, text) => {
+        written.push(path)
+        return write(path, text)
+      }
+      const outcome = await stop(w.deps, id, now)
+      expect(outcome.body).toEqual({
+        success: false,
+        error: `run ${id} is on another machine and cannot be stopped from here`,
+      })
+      expect(await kinds(sql, id)).toEqual(before)
+      expect(await readRunStop(sql, id)).toBeNull()
+      expect(written).toEqual([])
+      expect(w.runner.stopped).toEqual([])
+    })
+  })
+}
+
+Deno.test(`stop answers the status of another machine's run that has ended`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await startedElsewhere(w)
+    await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = now() WHERE id = ${id}`
+    expect((await stop(w.deps, id, false)).body).toEqual({
+      success: true,
+      output: { id, status: `done` },
+    })
+  })
+})
+
 Deno.test(`a settle that throws for a gone unit closed as stopped is recorded on the run`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
@@ -1883,6 +2500,42 @@ Deno.test(`a run from before the boot whose finish throws is still closed as sto
     expect(w.settled.map((run) => run.status)).toEqual([RunStatus.Stopped])
     expect(w.logged.map((line) => JSON.parse(line))).toEqual([
       { level: `error`, event: `run.finish_failed`, runId: id, message: `docker hung up` },
+    ])
+  })
+})
+
+Deno.test(`a stopped run whose finish throws keeps its stored cost, else its estimate`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const estimated = await started(w)
+    const silent = await started(w)
+    const reported = await started(w)
+    const spend = `${spendLine(`msg_1`, 100)}\n`
+    w.files.append(runFiles(RUNS_DIR, estimated).events, spend)
+    w.files.append(runFiles(RUNS_DIR, reported).events, `${spend}${resultLine()}\n`)
+    for (const id of [estimated, silent, reported]) {
+      await watchOnce(w.deps, (await getRun(sql, id))!)
+      await recordStop(sql, id, true, `api stop now by user 7`, w.deps.now())
+      await stopCheck(w.deps, id, { written: false })
+      w.runner.states.set(id, { alive: false, result: `success` })
+    }
+    w.docker.answer = () => {
+      throw new Error(`docker hung up`)
+    }
+    w.clock.at = T0.getTime() + 61_000
+    expect(await activeRuns(w.deps)).toEqual([])
+    const estimate = await estimateOf(sql, estimated)
+    expect(estimate).toBeGreaterThan(0)
+    expect(await estimateOf(sql, reported)).not.toBe(12_300)
+    const costs = []
+    for (const id of [estimated, silent, reported]) {
+      const run = (await getRun(sql, id))!
+      costs.push([run.status, run.costMicros])
+    }
+    expect(costs).toEqual([
+      [RunStatus.Stopped, estimate],
+      [RunStatus.Stopped, null],
+      [RunStatus.Stopped, 12_300],
     ])
   })
 })
@@ -2048,12 +2701,14 @@ Deno.test(`a read run on a held account is refused with the hold's message and l
 Deno.test(`#1782 no implicit account, project override or borrowing a tooling account on hold`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
+    await accountInGroup(sql, `neatsoft`, await otherGroup(sql))
     await onAccount(sql, `ringmaster`, `neatsoft`)
     await sql`INSERT INTO engine_accounts (account,provider) VALUES ('neatsoft',${Provider.Claude})`
     const manual = { ...INPUT, cwd: `/work` }
     expect((await start(w.deps, manual)).body).toMatchObject({ success: false })
-    expect((await start(w.deps, { ...INPUT, account: `neatsoft` })).body).toMatchObject({
+    expect((await start(w.deps, { ...INPUT, account: `neatsoft` })).body).toEqual({
       success: false,
+      error: accountOutsideGroup(`neatsoft`),
     })
     const limit = await heldBefore(w, null, 60_000)
     for (const mode of [RunMode.Read, RunMode.Plan]) {
@@ -2116,7 +2771,7 @@ Deno.test(`a failed lead of one account and then one of another hold neither, an
   })
 })
 
-// spy4x/issuemill#932: a short network fault paused the engine for a day, and its push was lost.
+// spy4x/issuemill#932: a short network fault stopped leads for a day, and its push was lost.
 Deno.test(`an account's leads that fail again after a wait double it, and from an hour on each wait sends an urgent push naming it`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
@@ -2392,6 +3047,15 @@ Deno.test(`a refusal that names no reset holds its account until the session res
   })
 })
 
+Deno.test(`a refusal that names no reset holds its account an hour when no usage was read`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await endedLead(w, `spy4x/seed#1`, `exit-code`, LIMIT_WORDS)
+    const until = new Date(w.clock.at + 3_600_000)
+    expect(await holds(sql)).toEqual([{ account: `personal`, until, runId: id }])
+  })
+})
+
 Deno.test(`a later refusal with a nearer reset leaves a longer hold as it is`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
@@ -2446,15 +3110,100 @@ Deno.test(`a refusal that ends after a failure hold turns it into a limit hold`,
   })
 })
 
-Deno.test(`a timed-out lead and a lead over its budget hold their account`, async () => {
-  await withSchema(async (sql) => {
-    const w = world(sql)
-    await endedLead(w, `spy4x/seed#1`, `timeout`)
-    const budget = resultLine({ subtype: `error_max_budget_usd`, structured_output: undefined })
-    const last = await endedLead(w, `spy4x/seed#2`, `success`, budget)
-    expect((await getRun(sql, last))!.status).toBe(RunStatus.Budget)
-    expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 15, failures: 15 }])
-  })
+/** One way a lead ends: `endedLead`'s systemd result and event line, and the status it stores. */
+type LeadEnd = [name: string, service: string, line: string | undefined, status: RunStatus]
+
+/** A result event of `subtype` that holds no answer, plus `fields`. */
+const unanswered = (subtype: string, fields: Record<string, unknown> = {}) =>
+  resultLine({ subtype, structured_output: undefined, ...fields })
+
+/** Ends that are no fault of the account: its agent worked. */
+const NO_FAULTS: LeadEnd[] = [
+  [`timeout`, `timeout`, undefined, RunStatus.Timeout],
+  [`budget`, `success`, unanswered(`error_max_budget_usd`), RunStatus.Budget],
+  [`turns`, `success`, unanswered(`error_max_turns`), RunStatus.Turns],
+  [
+    `an answer that says failed`,
+    `success`,
+    resultLine({ structured_output: { ...ANSWER, status: `failed` } }),
+    RunStatus.Failed,
+  ],
+]
+
+/** Ends by a fault of the account or its agent: `failed` with no valid answer. */
+const FAULTS: LeadEnd[] = [
+  [`no result`, `exit-code`, undefined, RunStatus.Failed],
+  [`an error result`, `exit-code`, unanswered(`error_during_execution`), RunStatus.Failed],
+  [
+    `a success with no answer`,
+    `exit-code`,
+    unanswered(`success`, {
+      is_error: true,
+      result: `API Error: Unable to connect to API: SSL certificate has expired`,
+    }),
+    RunStatus.Failed,
+  ],
+  [
+    `an invalid answer`,
+    `success`,
+    resultLine({ structured_output: { status: `failed` } }),
+    RunStatus.Failed,
+  ],
+]
+
+/** Ends a lead on issue `n` the way `end` says, and checks the status it stored. */
+async function leadEnds(w: World, n: number, [, service, line, status]: LeadEnd) {
+  const id = await endedLead(w, `spy4x/seed#${n}`, service, line)
+  expect((await getRun(w.deps.sql, id))!.status).toBe(status)
+}
+
+Deno.test(`two leads in a row that end by timeout, budget, turns or a failed answer hold nothing`, async () => {
+  for (const end of NO_FAULTS) {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      await leadEnds(w, 1, end)
+      await leadEnds(w, 2, end)
+      expect([end[0], await accountHolds(sql)]).toEqual([end[0], []])
+    })
+  }
+})
+
+Deno.test(`a timeout, budget, turns or failed answer between two faults breaks the streak`, async () => {
+  for (const end of NO_FAULTS) {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      await leadEnds(w, 1, FAULTS[0])
+      await leadEnds(w, 2, end)
+      await leadEnds(w, 3, FAULTS[0])
+      expect([end[0], await accountHolds(sql)]).toEqual([end[0], []])
+    })
+  }
+})
+
+Deno.test(`a timeout, budget, turns or failed answer clears a failure hold that ran out`, async () => {
+  for (const end of NO_FAULTS) {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      await heldBefore(w, 120)
+      await leadEnds(w, 1, end)
+      expect([end[0], await accountHolds(sql)]).toEqual([end[0], []])
+      await leadEnds(w, 2, FAULTS[0])
+      await leadEnds(w, 3, FAULTS[0])
+      expect(await accountHolds(sql)).toEqual([{ account: `personal`, minutes: 15, failures: 15 }])
+    })
+  }
+})
+
+Deno.test(`two leads in a row that fail with no valid answer hold their account`, async () => {
+  for (const end of FAULTS) {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      await leadEnds(w, 1, end)
+      await leadEnds(w, 2, end)
+      expect([end[0], await accountHolds(sql)])
+        .toEqual([end[0], [{ account: `personal`, minutes: 15, failures: 15 }]])
+    })
+  }
 })
 
 Deno.test(`two failed runs that are not leads hold nothing`, async () => {
@@ -2518,8 +3267,8 @@ Deno.test(`a failure hold that throws in finish leaves the run closed and record
   await withFreshSchema(async (sql) => {
     const w = world(sql)
     await endedLead(w, `spy4x/seed#1`)
-    await sql`DROP TABLE engine_account_holds`
     const id = await started(w, { ...LEAD, id: uuidV7(), issue: `spy4x/seed#2` })
+    await sql`DROP TABLE engine_account_holds`
     w.env.set(`SERVICE_RESULT`, `exit-code`)
     const { body } = await finish(w.deps, id)
     expect(body).toMatchObject({ success: true, output: { id, status: `failed` } })
@@ -2553,8 +3302,8 @@ Deno.test(`a failure hold that throws for a dead lead is recorded on it and the 
   await withFreshSchema(async (sql) => {
     const w = world(sql)
     await endedLead(w, `spy4x/seed#1`)
-    await sql`DROP TABLE engine_account_holds`
     const dead = await started(w, { ...LEAD, id: uuidV7(), issue: `spy4x/seed#2` })
+    await sql`DROP TABLE engine_account_holds`
     w.runner.states.set(dead, { alive: false, result: `signal` })
     w.clock.at += 61_000
     expect(await activeRuns(w.deps)).toEqual([])
@@ -2587,7 +3336,14 @@ const messageFiles = (files: FakeFiles, id: string) => {
     .map((path) => [path, files.text(path)])
 }
 
-Deno.test(`run messages: one undelivered message is written framed to its own file and its delivery recorded`, async () => {
+/** What the hook does once it has shown a message: renames its file to `.read`. */
+function shown(files: FakeFiles, id: string, messageId: string) {
+  const file = messageFile(runFiles(RUNS_DIR, id).messages, messageId)
+  files.files.set(file.replace(/msg$/, `read`), files.files.get(file)!)
+  files.files.delete(file)
+}
+
+Deno.test(`run messages: one message is written framed to its own file, and not recorded until read`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     const id = await started(w)
@@ -2604,11 +3360,11 @@ Deno.test(`run messages: one undelivered message is written framed to its own fi
     )
     expect(w.files.modes.get(dir)).toBe(0o700)
     expect(w.files.modes.get(path)).toBe(0o600)
-    expect(await delivered(sql, id)).toEqual([messageId])
+    expect(await delivered(sql, id)).toEqual([])
   })
 })
 
-Deno.test(`run messages: two go out one file each in id order, then a third later, each delivered once`, async () => {
+Deno.test(`run messages: two go out one file each in id order, then a third later, each recorded once read`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     const id = await started(w)
@@ -2621,44 +3377,78 @@ Deno.test(`run messages: two go out one file each in id order, then a third late
       [messageFile(dir, first), messageText(at, `first`)],
       [messageFile(dir, second), messageText(at, `second`)],
     ])
+    shown(w.files, id, first)
+    shown(w.files, id, second)
     const later = new Date(at.getTime() + 60_000)
     const third = await messageRequest(sql, id, `third`, later)
     await deliverMessages(w.deps, id)
     expect(messageFiles(w.files, id)).toEqual([
-      [messageFile(dir, first), messageText(at, `first`)],
-      [messageFile(dir, second), messageText(at, `second`)],
+      [messageFile(dir, first).replace(/msg$/, `read`), messageText(at, `first`)],
+      [messageFile(dir, second).replace(/msg$/, `read`), messageText(at, `second`)],
       [messageFile(dir, third), messageText(later, `third`)],
     ])
+    expect(await delivered(sql, id)).toEqual([first, second])
+    shown(w.files, id, third)
+    await deliverMessages(w.deps, id)
     expect(await delivered(sql, id)).toEqual([first, second, third])
   })
 })
 
-Deno.test(`run messages: a message delivered already is never written again, after a restart`, async () => {
+Deno.test(`run messages: a waiting file is never written again, and a read one is recorded once, across a restart`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     const id = await started(w)
     const messageId = await messageRequest(sql, id, `once`, new Date(w.clock.at))
     await deliverMessages(w.deps, id)
-    // The hook showed the file and removed it; then a new supervisor looks.
-    await w.files.remove(messageFile(runFiles(RUNS_DIR, id).messages, messageId))
+    // A new supervisor finds the same files: it neither rewrites nor records the waiting one.
     const restarted = world(sql)
+    restarted.deps.files = w.files
+    let writes = 0
+    const write = w.files.writePrivateAtomic
+    w.files.writePrivateAtomic = (path, text) => (writes++, write(path, text))
+    await deliverMessages(restarted.deps, id)
+    expect([writes, await delivered(sql, id)]).toEqual([0, []])
+    shown(w.files, id, messageId)
     await deliverMessages(restarted.deps, id)
     await deliverMessages(w.deps, id)
-    expect(messageFiles(restarted.files, id)).toEqual([])
-    expect(messageFiles(w.files, id)).toEqual([])
+    expect([writes, await delivered(sql, id)]).toEqual([0, [messageId]])
+  })
+})
+
+Deno.test(`run messages: a file the hook renames during the look is not written again`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const messageId = await messageRequest(sql, id, `once`, new Date(w.clock.at))
+    await deliverMessages(w.deps, id)
+    const size = w.files.size
+    let looks = 0
+    w.files.size = async (path) => {
+      const found = await size(path)
+      if (++looks === 1) shown(w.files, id, messageId)
+      return found
+    }
+    await deliverMessages(w.deps, id)
+    await deliverMessages(w.deps, id)
+    expect(messageFiles(w.files, id).map(([path]) => path))
+      .toEqual([messageFile(runFiles(RUNS_DIR, id).messages, messageId).replace(/msg$/, `read`)])
     expect(await delivered(sql, id)).toEqual([messageId])
   })
 })
 
-Deno.test(`run messages: nothing is delivered once the run has a Stop event`, async () => {
+Deno.test(`run messages: after a Stop event a read message is recorded and an unread one is not written`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     const id = await started(w)
+    const read = await messageRequest(sql, id, `in time`, new Date(w.clock.at))
+    await deliverMessages(w.deps, id)
+    shown(w.files, id, read)
     await messageRequest(sql, id, `too late`, new Date(w.clock.at))
     await addEvent(sql, id, RunEventKind.Stop, `stop now`, w.deps.now())
     await deliverMessages(w.deps, id)
-    expect(messageFiles(w.files, id)).toEqual([])
-    expect(await delivered(sql, id)).toEqual([])
+    expect(messageFiles(w.files, id).map(([path]) => path))
+      .toEqual([messageFile(runFiles(RUNS_DIR, id).messages, read).replace(/msg$/, `read`)])
+    expect(await delivered(sql, id)).toEqual([read])
   })
 })
 
@@ -2686,6 +3476,9 @@ Deno.test(`run messages: the supervisor delivers a message while claude runs`, a
     }
     await supervise(w.deps, id)
     expect(w.files.text(path)).toContain(`steer`)
+    expect(await delivered(sql, id)).toEqual([])
+    shown(w.files, id, messageId)
+    await finish(w.deps, id)
     expect(await delivered(sql, id)).toEqual([messageId])
   })
 })
@@ -2699,6 +3492,79 @@ Deno.test(`run pushes: a push asked just before claude exits is still sent, abou
     // The fake claude exits at once, so no supervisor loop turns before it ends.
     await supervise(w.deps, id)
     expect(w.pushed).toEqual([[push, id]])
+  })
+})
+
+Deno.test(`run end: a message read just before the end is recorded, an unread one is neither recorded nor written`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const read = await messageRequest(sql, id, `read`, new Date(w.clock.at))
+    await deliverMessages(w.deps, id)
+    shown(w.files, id, read)
+    await messageRequest(sql, id, `never written`, new Date(w.clock.at))
+    await finish(w.deps, id)
+    expect(await delivered(sql, id)).toEqual([read])
+    expect(messageFiles(w.files, id).map(([path]) => path))
+      .toEqual([messageFile(runFiles(RUNS_DIR, id).messages, read).replace(/msg$/, `read`)])
+  })
+})
+
+Deno.test(`run end: messages that cannot be looked up are logged and the run still closes`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    await messageRequest(sql, id, `steer`, new Date(w.clock.at))
+    const size = w.files.size
+    w.files.size = (path) =>
+      path.endsWith(`.msg`) ? Promise.reject(new Error(`disk gone`)) : size(path)
+    await finish(w.deps, id)
+    expect((await getRun(sql, id))!.status).not.toBe(RunStatus.Running)
+    expect(w.logged).toContain(`finish: the read messages of ${id} were not recorded: disk gone`)
+  })
+})
+
+for (const [name, why] of [[`a stop`, `stop now`], [`the deadline`, `deadline: 90 minutes`]]) {
+  Deno.test(`run end: a push asked just before ${name} is sent once, however often finish runs`, async () => {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      const id = await started(w)
+      const push = { kind: PushKind.Urgent, title: `Cut off`, body: `say this` }
+      expect(await askPush(sql, id, push, new Date(w.clock.at))).toBe(true)
+      await addEvent(sql, id, RunEventKind.Stop, why, w.deps.now())
+      await finish(w.deps, id)
+      await finish(w.deps, id)
+      expect(w.pushed.filter(([sent]) => sent.title === push.title)).toEqual([[push, id]])
+    })
+  })
+}
+
+Deno.test(`run end: a push the supervisor already sent is not sent again`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const push = { kind: PushKind.Good, title: `Sent already`, body: `once` }
+    await askPush(sql, id, push, new Date(w.clock.at))
+    await sendRunPushes(w.deps, id)
+    await finish(w.deps, id)
+    expect(w.pushed.filter(([sent]) => sent.title === push.title)).toEqual([[push, id]])
+  })
+})
+
+Deno.test(`run end: a push that throws leaves the run closed with an Error event`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const push = { kind: PushKind.Good, title: `Boom`, body: `throws` }
+    await askPush(sql, id, push, new Date(w.clock.at))
+    const send = w.deps.push
+    w.deps.push = (sent, runId) =>
+      sent.title === push.title ? Promise.reject(new Error(`no network`)) : send(sent, runId)
+    const outcome = await finish(w.deps, id)
+    expect(outcome.body.success).toBe(true)
+    expect((await getRun(sql, id))!.status).not.toBe(RunStatus.Running)
+    const errors = (await runEvents(sql, id)).filter((e) => e.kind === RunEventKind.Error)
+    expect(errors.map((e) => e.detail)).toContain(`the run's pushes were not sent: no network`)
   })
 })
 
@@ -2759,6 +3625,7 @@ Deno.test(`a write run on a Codex account runs codex exec signed in by its CODEX
     // Only the kept set reaches codex: no host variable, whatever its name.
     expect(Object.keys(w.childEnvs[0]).sort()).toEqual([
       `AGENT_RUN_ID`,
+      `AGENT_RUN_NOTES`,
       `CODEX_HOME`,
       `DENO_JOBS`,
       `ENGINE_RUN_ID`,
@@ -2898,8 +3765,64 @@ Deno.test(`the supervisor stops a Codex run whose estimate passes its budget, an
   })
 })
 
+Deno.test(`a Codex run with a NUL in its text is still alerted on its cost and stopped at its budget`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const id = await started(w, { ...CODEX_INPUT, model: `opus`, budgetMicros: 100_000 })
+    const message = { type: `item.completed`, item: { type: `agent_message`, text: `On\0 it` } }
+    // 20,000,000 tokens: over the $100 alert and the $0.10 budget.
+    w.files.append(
+      runFiles(RUNS_DIR, id).events,
+      codexLines(20_000_000, JSON.stringify(message)),
+    )
+    await watchOnce(w.deps, (await getRun(sql, id))!)
+    expect(w.runner.stopped.map((stop) => stop.id)).toEqual([id])
+    expect(w.pushed.map(([push]) => push.title)).toContain(`sample: over $100`)
+    expect((await getRun(sql, id))!.activity).toBe(`On\uFFFD it`)
+  })
+})
+
+Deno.test(`a budget stop that systemd refused is logged`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const id = await started(w, { ...CODEX_INPUT, model: `opus`, budgetMicros: 100_000 })
+    w.runner.stopResult = { success: false, error: STOP_ERROR }
+    // 15,000 tokens: $0.12, over the $0.10 budget.
+    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(15_000, ``))
+    await watchOnce(w.deps, (await getRun(sql, id))!)
+    expect(w.logged.map((line) => JSON.parse(line))).toEqual([stopFailed(id, `ingest`)])
+  })
+})
+
 /** A sign-in read that throws, as a host whose sign-in files cannot be read. */
 const unreadable = () => Promise.reject(new Error(`the host's files are away`))
+
+Deno.test(`the limits Codex keeps in its session file enter the quota history as host files`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const id = await started(w, CODEX_INPUT)
+    const run = (await getRun(sql, id))!
+    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(10, answerLine))
+    const session = `${CODEX_HOME}/sessions/2026/11/12/` +
+      `rollout-2026-11-12T10-00-00-0199a213-81c0-7800-8aa1-bbab2a035a53.jsonl`
+    w.deps.accountFiles = accountHost({
+      [`${CODEX_HOME}/auth.json`]: `{}`,
+      [session]: `${
+        JSON.stringify({
+          type: `event_msg`,
+          payload: {
+            type: `token_count`,
+            rate_limits: { primary: { used_percent: 36, window_minutes: 10080 } },
+          },
+        })
+      }\n`,
+    }).port
+    await watchOnce(w.deps, run)
+    expect([
+      ...await sql`SELECT subscription, percent, source FROM engine_quota_history`,
+    ]).toEqual([{ subscription: CODEX_ACCOUNT, percent: 36, source: QuotaSource.HostFiles }])
+  })
+})
 
 Deno.test(`the supervisor still stops a Codex run over its budget when its usage cannot be read`, async () => {
   await withSchema(async (sql) => {
@@ -3031,6 +3954,60 @@ const RULES_IN_PROMPT = [
   [`an Antigravity`, agyWorld, AGY_INPUT, agyStdin],
 ] as const
 
+for (
+  const [repo, project] of [
+    [REPO, OLD_REPO.split(`/`)[1]],
+    [`acme/other`, `other`],
+    [`acme/workspace`, `workspace`],
+  ]
+) {
+  Deno.test(`${repo} reads its assigned project policy on resume`, async () => {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      const id = await started(w, LEAD)
+      await sql`UPDATE runs SET issue = ${repo + `#7`} WHERE id = ${id}`
+      await sql`INSERT INTO queue_projects (project, manual_only, updated_at)
+        VALUES (${project}, true, NOW())`
+      w.deps.projectDirections = (slug) => Promise.resolve(`direction for ${slug}`)
+      await supervise(w.deps, id)
+      const text = stdinOf(w, w.execs[0])
+      expect(text).toContain(`direction for ${repo}`)
+      expect(text).toContain(`Manual merge only`)
+    })
+  })
+}
+
+for (
+  const [name, makeWorld, input, project] of [
+    [`Claude`, world, INPUT, `seed`],
+    [`Codex`, codexWorld, CODEX_INPUT, `codex-app`],
+    [`Antigravity`, agyWorld, AGY_INPUT, `agy-app`],
+  ] as const
+) {
+  Deno.test(`${name} gets private project directions and current merge policy on each launch`, async () => {
+    await withSchema(async (sql) => {
+      const w = await makeWorld(sql)
+      const id = await started(w, { ...input, mode: RunMode.Lead, issue: `acme/${project}#8` })
+      let revision = 1
+      w.deps.projectDirections = (repo) => Promise.resolve(`private ${repo} ${revision}`)
+      await supervise(w.deps, id)
+      const first = stdinOf(w, w.execs[0])
+      expect(first).toContain(`private acme/${project} 1`)
+      expect(first).not.toContain(`Manual merge only`)
+      await sql`INSERT INTO queue_projects (project, manual_only, updated_at)
+        VALUES (${project}, true, NOW()) ON CONFLICT (project) DO UPDATE SET manual_only = true`
+      revision++
+      await supervise(w.deps, id)
+      const current = stdinOf(w, w.execs[1])
+      expect(current).toContain(`Manual merge only`)
+      expect(current).toContain(`private acme/${project} 2`)
+      expect(current).not.toContain(`private acme/${project} 1`)
+      expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(given(input.brief))
+      expect(JSON.stringify(await runEvents(sql, id))).not.toContain(`private acme/`)
+    })
+  })
+}
+
 for (const [name, makeWorld, input, onStdin] of RULES_IN_PROMPT) {
   Deno.test(`${name} lead reads the harness rules, then its brief, and gets no harness flags`, async () => {
     await withSchema(async (sql) => {
@@ -3039,11 +4016,11 @@ for (const [name, makeWorld, input, onStdin] of RULES_IN_PROMPT) {
       const id = await started(w, { ...input, mode: RunMode.Lead })
       await supervise(w.deps, id)
       const argv = w.execs.at(-1)!
-      expect(stdinOf(w, argv)).toBe(onStdin(rulesThenBrief(HARNESS.rules, input.brief)))
+      expect(stdinOf(w, argv)).toBe(onStdin(rulesThenBrief(HARNESS.rules, given(input.brief))))
       expect(argv).not.toContain(`--agents`)
       expect(argv).not.toContain(`--append-system-prompt-file`)
       expect(argv).not.toContain(HARNESS.rulesFile)
-      expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(input.brief)
+      expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(given(input.brief))
     })
   })
 }
@@ -3053,7 +4030,7 @@ Deno.test(`a Codex write run on the machine's own harness reads its brief alone`
     const w = await codexWorld(sql)
     const id = await started(w, CODEX_INPUT)
     await supervise(w.deps, id)
-    expect(stdinOf(w, w.execs.at(-1)!)).toBe(CODEX_INPUT.brief)
+    expect(stdinOf(w, w.execs.at(-1)!)).toBe(given(CODEX_INPUT.brief))
   })
 })
 
@@ -3065,8 +4042,8 @@ Deno.test(`a Codex run supervised twice reads the harness rules once and keeps i
     await supervise(w.deps, id)
     await supervise(w.deps, id)
     expect(w.execs).toHaveLength(2)
-    expect(stdinOf(w, w.execs[1])).toBe(rulesThenBrief(HARNESS.rules, CODEX_INPUT.brief))
-    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(CODEX_INPUT.brief)
+    expect(stdinOf(w, w.execs[1])).toBe(rulesThenBrief(HARNESS.rules, given(CODEX_INPUT.brief)))
+    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(given(CODEX_INPUT.brief))
   })
 })
 
@@ -3075,8 +4052,36 @@ Deno.test(`an Antigravity write run on the machine's own harness reads its brief
     const w = await agyWorld(sql)
     const id = await started(w, AGY_INPUT)
     await supervise(w.deps, id)
-    expect(stdinOf(w, w.execs.at(-1)!)).toBe(agyStdin(AGY_INPUT.brief))
-    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(AGY_INPUT.brief)
+    expect(stdinOf(w, w.execs.at(-1)!)).toBe(agyStdin(given(AGY_INPUT.brief)))
+    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(given(AGY_INPUT.brief))
+  })
+})
+
+Deno.test(`a group with only an Antigravity account plans on it, sandboxed, on the brief alone without the harness rules`, async () => {
+  await withSchema(async (sql) => {
+    const w = await agyWorld(sql)
+    w.deps.harness = () => Promise.resolve(HARNESS)
+    const id = await started(w, { ...AGY_INPUT, mode: RunMode.Plan })
+    expect(await accountOf(w, id)).toBe(AGY_ACCOUNT)
+    await supervise(w.deps, id)
+    const argv = w.execs.at(-1)!
+    expect(argv).toContain(`agy`)
+    expect(argv.slice(argv.indexOf(`--mode`), -1))
+      .toEqual([`--mode`, `plan`, `--sandbox`, `--settings`])
+    expect(argv).not.toContain(`--dangerously-skip-permissions`)
+    expect(stdinOf(w, argv)).toBe(agyStdin(AGY_INPUT.brief))
+  })
+})
+
+Deno.test(`a group with only an Antigravity account refuses a read and starts nothing`, async () => {
+  await withSchema(async (sql) => {
+    const w = await agyWorld(sql)
+    expect((await start(w.deps, { ...AGY_INPUT, mode: RunMode.Read })).body).toEqual({
+      success: false,
+      error: `no eligible account in the group pool for read`,
+    })
+    expect(await sql`SELECT id FROM runs`).toEqual([])
+    expect(w.runner.started).toEqual([])
   })
 })
 
@@ -3088,8 +4093,10 @@ Deno.test(`an Antigravity run supervised twice reads its wrapped brief once and 
     await supervise(w.deps, id)
     await supervise(w.deps, id)
     expect(w.execs).toHaveLength(2)
-    expect(stdinOf(w, w.execs[1])).toBe(agyStdin(rulesThenBrief(HARNESS.rules, AGY_INPUT.brief)))
-    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(AGY_INPUT.brief)
+    expect(stdinOf(w, w.execs[1])).toBe(
+      agyStdin(rulesThenBrief(HARNESS.rules, given(AGY_INPUT.brief))),
+    )
+    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(given(AGY_INPUT.brief))
   })
 })
 
@@ -3097,14 +4104,26 @@ Deno.test(`a Codex run whose brief is over the brief bound fails before codex st
   await withSchema(async (sql) => {
     const w = await codexWorld(sql)
     w.deps.harness = () => Promise.resolve(HARNESS)
-    const id = await started(w, { ...CODEX_INPUT, brief: `x`.repeat(BRIEF_MAX_BYTES + 1) })
+    const id = await started(w, { ...CODEX_INPUT, brief: `x`.repeat(PROMPT_MAX_BYTES + 1) })
     const outcome = await supervise(w.deps, id)
     expect(outcome.code).toBe(1)
     expect(w.execs).toEqual([])
     expect((await runEvents(sql, id)).at(-1)).toMatchObject({
       kind: RunEventKind.Error,
-      detail: `the prompt could not be written: the brief is over ${BRIEF_MAX_BYTES} bytes`,
+      detail: `the prompt could not be written: the brief is over ${PROMPT_MAX_BYTES} bytes`,
     })
+  })
+})
+
+Deno.test(`a Codex run starts on the longest brief, with the sections start adds`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    w.deps.harness = () => Promise.resolve(HARNESS)
+    const brief = `x`.repeat(BRIEF_MAX_BYTES)
+    const id = await started(w, { ...CODEX_INPUT, brief })
+    await supervise(w.deps, id)
+    expect(w.execs).toHaveLength(1)
+    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(given(brief))
   })
 })
 
@@ -3267,6 +4286,7 @@ async function withHints(sql: postgres.Sql, body: (hints: Hints) => Promise<void
   const [{ schema }] = await sql`SELECT current_schema() AS schema`
   const listener = postgres({
     ...buildPostgresOptions(requireDbConnection()),
+    database: schema,
     max: 1,
     onnotice: () => {},
   })
@@ -3421,284 +4441,207 @@ Deno.test(`a newer usage reading announces an engine change, an older one kept o
         weekly: null,
       })
       const before = await hints.fence()
-      await saveUsage(sql, `personal`, reading(10), T0)
+      await saveUsage(sql, `personal`, reading(10), T0, QuotaSource.Ping)
       expect(await hints.fence()).toBe(before + 1)
-      await saveUsage(sql, `personal`, reading(5), T0)
+      await saveUsage(sql, `personal`, reading(5), T0, QuotaSource.Ping)
       expect(await hints.fence()).toBe(before + 1)
     })
   )
 })
 
-Deno.test(`group pool keeps Read and Plan on group Claude and switches writes only on quota`, async () => {
-  await withSchema(async (sql) => {
-    const w = await codexWorld(sql)
-    const group = await engineGroup(sql)
-    await accountInGroup(sql, `neatsoft`)
-    const other = await otherGroup(sql)
-    await accountInGroup(sql, `outside`, other)
-    await sql`INSERT INTO engine_accounts (account, provider) VALUES
-      ('neatsoft', ${Provider.Claude}), ('outside', ${Provider.Antigravity})`
-    const config = JSON.stringify([{
-      group,
-      accounts: [CODEX_ACCOUNT, `outside`, `neatsoft`],
-      claude: `neatsoft`,
-    }, { group: other, accounts: [`outside`, `other-claude`], claude: `other-claude` }])
-    const vars = new Map([[`ENGINE_OWNER`, TEST_INSTALL.owner], [
-      `ENGINE_CODE_ROOT`,
-      TEST_INSTALL.codeRoot,
-    ], [`ENGINE_GROUP_POOLS`, config]])
-    setInstall(readInstall(vars))
-    try {
-      for (const mode of [RunMode.Read, RunMode.Plan, RunMode.Write]) {
-        const id = await started(w, { ...CODEX_INPUT, mode })
-        expect((await getRun(sql, id))!.account).toBe(
-          mode === RunMode.Write ? CODEX_ACCOUNT : `neatsoft`,
-        )
-      }
-      const until = new Date(T0.getTime() + 60000)
-      await sql`INSERT INTO engine_account_holds (account, until, run_id)
-        VALUES (${CODEX_ACCOUNT}, ${until}, ${uuidV7()})`
-      const id = await started(w, CODEX_INPUT)
-      expect((await getRun(sql, id))!.account).toBe(`neatsoft`)
-      await sql`UPDATE group_daily_limits SET usd = 0 WHERE group_id = ${group}`
-      expect((await start(w.deps, CODEX_INPUT)).code).not.toBe(0)
-      await sql`UPDATE group_daily_limits SET usd = 100 WHERE group_id = ${group}`
-      await sql`INSERT INTO engine_account_holds (account, until, run_id)
-        VALUES ('neatsoft', ${until}, ${uuidV7()})`
-      for (const mode of [RunMode.Read, RunMode.Write]) {
-        expect((await start(w.deps, { ...CODEX_INPUT, mode })).code).not.toBe(0)
-      }
-    } finally {
-      setInstall(TEST_INSTALL)
-    }
-  })
-})
-
-const BATCH = {
-  ...INPUT,
-  batchReview: true,
-  noTools: true,
-  model: `opus`,
-  effort: `medium`,
-  name: `batch code ${`a`.repeat(40)} ${`b`.repeat(40)}`,
-} as const
-
-/** A Claude project with one usable Codex login. The first configured Codex belongs elsewhere. */
-async function withBatchPool(sql: postgres.Sql, test: (w: World) => Promise<void>) {
-  const w = await codexWorld(sql)
-  const group = await engineGroup(sql)
-  await accountInGroup(sql, `outside`, await otherGroup(sql))
-  await sql`INSERT INTO engine_accounts (account, provider) VALUES
-    ('personal', ${Provider.Claude}), ('outside', ${Provider.Codex})`
-  w.tokens.set(`outside`, `outside`)
-  const exec = w.deps.exec
-  w.deps.exec = (args, env) => {
-    if (args[0] !== `codex`) return exec(args, env)
-    if (args.at(-1) === `status`) {
-      expect(args).toEqual([`codex`, `-c`, `cli_auth_credentials_store="file"`, `login`, `status`])
-      expect(env).toEqual({ PATH: `/usr/bin`, ...RUN_LOCALE, CODEX_HOME })
-      return Promise.resolve({
-        success: true,
-        code: 0,
-        stdout: ``,
-        stderr: `Logged in using ChatGPT\n`,
-      })
-    }
-    expect(env).toEqual({ PATH: `/usr/bin`, ...RUN_LOCALE })
-    const stdout = args[1] === `--version` ? `codex-cli 0.179.0` : JSON.stringify({
-      models: [{
-        slug: `gpt-6.3-astra`,
-        tool_mode: `code_mode_only`,
-        experimental_supported_tools: [],
-        supports_search_tool: true,
-        apply_patch_tool_type: `freeform`,
-      }],
-    })
-    return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
-  }
-  w.deps.accountFiles = accountHost({ [`${CODEX_HOME}/auth.json`]: `{}` }).port
-  setInstall({
-    ...TEST_INSTALL,
-    groupPools: [{ group, accounts: [`outside`, CODEX_ACCOUNT, `personal`], claude: `personal` }],
-  })
-  try {
-    await test(w)
-  } finally {
-    setInstall(TEST_INSTALL)
+/** Offers each account of `weights` on the host, in the engine's group, with its weight. */
+async function offer(w: World, weights: Record<string, number>): Promise<void> {
+  for (const [account, weight] of Object.entries(weights)) {
+    await accountInGroup(w.deps.sql, account)
+    await w.deps.sql`UPDATE account_groups SET weight = ${weight} WHERE account = ${account}`
+    await w.deps.sql`INSERT INTO engine_accounts (account) VALUES (${account})
+      ON CONFLICT DO NOTHING`
+    if (!w.tokens.has(account)) w.tokens.set(account, `fake-token-${account}`)
   }
 }
 
-Deno.test(`#1854 batch reviews prefer Claude then run Codex isolated on quota through the CLI`, async () => {
-  await withSchema((sql) =>
-    withBatchPool(sql, async (w) => {
-      expect((await getRun(sql, await started(w, BATCH)))!.account).toBe(`personal`)
-      await heldBefore(w, null, 3_600_000)
-      const id = await started(w, BATCH)
-      expect(await getRun(sql, id)).toMatchObject({
-        cwd: INPUT.cwd,
-        account: CODEX_ACCOUNT,
-        provider: Provider.Codex,
-      })
-      const unit = w.runner.started.at(-1)!
-      expect(unit.cwd).toBe(`${runFiles(RUNS_DIR, id).dir}/review`)
-      expect(w.files.modes.get(unit.cwd)).toBe(0o700)
-      expect((await supervise(w.deps, id)).code).not.toBe(0)
-      const exec = w.deps.exec
-      for (const probe of [`--version`, `debug`]) {
-        w.deps.exec = (args, env) =>
-          args[1] === probe
-            ? Promise.resolve({ success: true, code: 0, stdout: `unknown`, stderr: `` })
-            : exec(args, env)
-        expect((await supervise(w.deps, id, { noTools: true })).code).not.toBe(0)
-      }
-      w.deps.exec = exec
-      expect(w.execs).toEqual([])
-      w.claude.run = (events) => {
-        w.files.append(
-          events,
-          [
-            JSON.stringify({ type: `thread.started`, thread_id: uuidV7() }),
-            JSON.stringify({ type: `turn.started` }),
-            answerLine,
-            JSON.stringify({
-              type: `turn.completed`,
-              usage: { input_tokens: 1000, cached_input_tokens: 0, output_tokens: 10 },
-            }),
-          ].join(`\n`) + `\n`,
-        )
-        return 0
-      }
-      for (const result of [`success`, `exit-code`]) {
-        const current = result === `success` ? id : await started(w, BATCH)
-        const argv = await unitClaudeArgs(w)
-        expect(argv).toContain(`--ignore-user-config`)
-        expect(w.files.modes.get(`${runFiles(RUNS_DIR, current).dir}/review-models.json`)).toBe(
-          0o600,
-        )
-        expect(w.childEnvs.at(-1)).toEqual({ PATH: `/usr/bin`, ...RUN_LOCALE, CODEX_HOME })
-        w.env.set(`SERVICE_RESULT`, result)
-        await finish(w.deps, current)
-        const run = (await getRun(sql, current))!
-        expect(run.result?.summary).toBe(ANSWER.summary)
-        expect(run.costMicros).toBeGreaterThan(0)
-        expect(run.status).toBe(result === `success` ? RunStatus.Done : RunStatus.Failed)
-      }
-    })
-  )
+const accountOf = async (w: World, id: string) => (await getRun(w.deps.sql, id))!.account
+
+Deno.test(`a group's runs are shared by weight, and its zero-weight reserve starts one only while the others are held`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await offer(w, { personal: 3, neatsoft: 1, areserve: 0 })
+    const used: (string | null | undefined)[] = []
+    for (let i = 0; i < 8; i++) {
+      used.push(await accountOf(w, await started(w, { ...INPUT, mode: RunMode.Write })))
+    }
+    expect(used.filter((account) => account === `personal`)).toHaveLength(6)
+    expect(used.filter((account) => account === `neatsoft`)).toHaveLength(2)
+    await heldBefore(w, null, 60_000, `personal`)
+    await heldBefore(w, null, 60_000, `neatsoft`)
+    expect(await accountOf(w, await started(w))).toBe(`areserve`)
+  })
 })
 
-Deno.test(`#1854 a metered or uncertain Codex login cannot see the patch or expose its status`, async () => {
-  await withSchema((sql) =>
-    withBatchPool(sql, async (w) => {
-      await heldBefore(w, null, 60_000)
-      const id = await started(w, BATCH)
-      const exec = w.deps.exec
-      const chat = `Logged in using ChatGPT\n`
-      const key = `Logged in using an API key: private placeholder\n`
-      for (
-        const status of [
-          { code: 0, stdout: ``, stderr: key },
-          { code: 0, stdout: key, stderr: chat },
-          { code: 0, stdout: ``, stderr: key + chat },
-          { code: 1, stdout: ``, stderr: chat },
-          { code: 0, stdout: ``, stderr: `` },
-        ]
-      ) {
-        w.deps.exec = (args, env) =>
-          args.at(-1) === `status`
-            ? Promise.resolve({ ...status, success: status.code === 0 })
-            : exec(args, env)
-        expect((await supervise(w.deps, id, { noTools: true })).body).toEqual({
-          success: false,
-          error: `Codex batch reviews require a ChatGPT login`,
-        })
+Deno.test(`two starts of a group that were both placed before either was recorded end on two accounts`, async () => {
+  await migratedSchema({ max: 3 }).withFreshSchema(async (sql) => {
+    await onAccount(sql, `seed`, `personal`)
+    const w = world(sql)
+    await offer(w, { personal: 1, neatsoft: 1 })
+    let starts: ReturnType<typeof start>[] = []
+    // No run can be recorded until this transaction ends, with both starts waiting to record one.
+    await sql.begin(async (tx) => {
+      await tx`LOCK TABLE runs IN SHARE MODE`
+      starts = [start(w.deps, INPUT), start(w.deps, INPUT)]
+      for (let i = 0, waiting = 0; waiting < 2; i++) {
+        if (i === 500) throw new Error(`the two starts never waited to record their runs`)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        const [row] = await tx<{ waiting: number }[]>`
+          WITH RECURSIVE blocked AS (
+            SELECT pg_backend_pid() AS pid
+            UNION SELECT a.pid FROM pg_stat_activity a JOIN blocked b
+              ON b.pid = ANY(pg_blocking_pids(a.pid)))
+          SELECT count(*)::int - 1 AS waiting FROM blocked`
+        waiting = row.waiting
       }
-      expect(w.execs).toEqual([])
-      expect(w.logged).toEqual([])
-      expect(JSON.stringify(await runEvents(sql, id))).not.toContain(`private placeholder`)
     })
-  )
+    const outcomes = await Promise.all(starts)
+    expect(outcomes.map((outcome) => outcome.body.success)).toEqual([true, true])
+    const rows = await sql<{ account: string }[]>`SELECT account FROM runs ORDER BY account`
+    expect(rows.map((row) => row.account)).toEqual([`neatsoft`, `personal`])
+  })
 })
 
-Deno.test(`#1942 a Codex batch reader that cannot start records why on its run`, async () => {
-  await withSchema((sql) =>
-    withBatchPool(sql, async (w) => {
-      await heldBefore(w, null, 60_000)
-      const id = await started(w, BATCH)
-      const exec = w.deps.exec
-      const recorded = async (reason: string, noTools = true) => {
-        expect((await supervise(w.deps, id, { noTools })).body).toEqual({
-          success: false,
-          error: reason,
-        })
-        expect((await runEvents(sql, id)).at(-1)).toMatchObject({
-          kind: RunEventKind.Error,
-          detail: reason,
-        })
-      }
-      /** The probe whose second argument or last one is `probe` answers this instead. */
-      const answering = (probe: string, success: boolean, stdout: string) => {
-        w.deps.exec = (args, env) =>
-          args[1] === probe || args.at(-1) === probe
-            ? Promise.resolve({ success, code: success ? 0 : 1, stdout, stderr: `` })
-            : exec(args, env)
-      }
-      await recorded(`invalid Codex batch reader`, false)
-      answering(`--version`, true, `unknown`)
-      await recorded(`unsupported Codex batch reader version`)
-      answering(`debug`, false, ``)
-      await recorded(`Codex model catalog unavailable`)
-      answering(`debug`, true, `unknown`)
-      await recorded(`cannot prepare a tool-free Codex model`)
-      answering(`status`, true, `private placeholder`)
-      await recorded(`Codex batch reviews require a ChatGPT login`)
-      expect(JSON.stringify(await runEvents(sql, id))).not.toContain(`private placeholder`)
-    })
-  )
+/** `w`'s deps with `meanwhile` run after each placement, before the run is recorded. */
+const placedThen = (w: World, meanwhile: (account: string) => Promise<unknown>): EngineDeps => ({
+  ...w.deps,
+  async signIn(provider, account) {
+    await meanwhile(account)
+    return await w.deps.signIn(provider, account)
+  },
 })
 
-Deno.test(`#1854 only pinned tool-free batch readers may switch to a healthy pool login`, async () => {
-  await withSchema((sql) =>
-    withBatchPool(sql, async (w) => {
-      await heldBefore(w, null, 60_000)
-      for (
-        const change of [
-          { batchReview: undefined },
-          { name: `ordinary` },
-          { noTools: false },
-          { model: `haiku` },
-          { effort: `low` },
-          { allow: [`Read`] },
-          { resume: uuidV7() },
-          { issue: `acme/seed#1` },
-          { mode: RunMode.Plan },
-        ]
-      ) {
-        expect((await start(w.deps, { ...BATCH, ...change })).code).not.toBe(0)
+Deno.test(`a start that loses its turn three times runs on the account it chose last`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await offer(w, { personal: 1, neatsoft: 1 })
+    const chosen: string[] = []
+    const deps = placedThen(w, async (account) => {
+      chosen.push(account)
+      for (let i = 0; i < 2; i++) {
+        await insertRun(sql, {
+          ...RUN,
+          id: uuidV7(),
+          startedAt: T0,
+          account,
+          issue: null,
+          cwd: INPUT.cwd,
+        })
       }
-      await sql`UPDATE engine_account_holds SET sign_in = true`
-      expect((await start(w.deps, BATCH)).code).not.toBe(0)
-      await sql`UPDATE engine_account_holds SET sign_in = false, failures_wait_ms = 1000`
-      expect((await start(w.deps, BATCH)).code).not.toBe(0)
-      await sql`UPDATE engine_account_holds SET failures_wait_ms = NULL`
-      await heldBefore(w, 1, 60_000, CODEX_ACCOUNT)
-      expect((await start(w.deps, BATCH)).code).not.toBe(0)
-      await sql`DELETE FROM engine_account_holds WHERE account = ${CODEX_ACCOUNT}`
-      await sql`UPDATE group_daily_limits SET usd = 0`
-      expect((await start(w.deps, BATCH)).code).not.toBe(0)
-      await sql`UPDATE group_daily_limits SET usd = 100`
-      w.deps.accountFiles = accountHost({
-        [`${CODEX_HOME}/auth.json`]: `{}`,
-        [`/home/owner/.config/claude-work/token`]: `fake-token`,
-      }).port
-      expect((await start(w.deps, BATCH)).code).not.toBe(0)
-      setInstall(TEST_INSTALL)
-      w.deps.accountFiles = accountHost({ [`${CODEX_HOME}/auth.json`]: `{}` }).port
-      expect((await start(w.deps, BATCH)).code).not.toBe(0)
-      expect(await sql`SELECT id FROM runs`).toEqual([])
-      expect(w.runner.started).toEqual([])
     })
-  )
+    const outcome = await start(deps, INPUT)
+    if (!outcome.body.success) throw new Error(outcome.body.error)
+    expect(chosen).toEqual([`neatsoft`, `personal`, `neatsoft`])
+    expect(w.runner.started).toHaveLength(1)
+    expect(await accountOf(w, w.runner.started[0].id)).toBe(`neatsoft`)
+  })
+})
+
+Deno.test(`an account paused between placement and recording gets no run`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await offer(w, { personal: 1, neatsoft: 1 })
+    const deps = placedThen(w, (account) => pauseAccount(sql, account))
+    expect(await start(deps, INPUT)).toMatchObject({
+      accountUnavailable: true,
+      body: { error: `personal is paused: saving quota; it waits until it is resumed` },
+    })
+    expect(await sql`SELECT id FROM runs`).toEqual([])
+  })
+})
+
+Deno.test(`--account starts any eligible account of the project's group and none outside it`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await offer(w, { personal: 10, neatsoft: 0 })
+    await accountInGroup(sql, `outside`, await otherGroup(sql))
+    await sql`INSERT INTO engine_accounts (account) VALUES ('outside')`
+    w.tokens.set(`outside`, `fake-token-outside`)
+    const named = { ...INPUT, mode: RunMode.Write, account: `neatsoft` }
+    expect(await accountOf(w, await started(w, named))).toBe(`neatsoft`)
+
+    const outside = await start(w.deps, { ...named, account: `outside` })
+    expect(outside.body).toEqual({ success: false, error: accountOutsideGroup(`outside`) })
+    expect(outside.accountUnavailable).toBeFalsy()
+
+    const until = await heldBefore(w, null, 60_000, `neatsoft`)
+    expect(await start(w.deps, named)).toMatchObject({
+      accountUnavailable: true,
+      body: { success: false, error: limitHold(`neatsoft`, until.toISOString()) },
+    })
+    await pauseAccount(sql, `neatsoft`)
+    expect(await start(w.deps, named)).toMatchObject({
+      accountUnavailable: true,
+      body: { error: `neatsoft is paused: saving quota; it waits until it is resumed` },
+    })
+    expect(w.runner.started).toHaveLength(1)
+  })
+})
+
+Deno.test(`--resume stays on the earlier run's account and starts on no other`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    await offer(w, { personal: 10, neatsoft: 0 })
+    const input = { ...CODEX_INPUT, mode: RunMode.Read }
+    const resume = await started(w, { ...input, account: `neatsoft` })
+    expect(await accountOf(w, await started(w, { ...input, resume }))).toBe(`neatsoft`)
+
+    const other = await start(w.deps, { ...input, resume, account: `personal` })
+    expect(other.body).toEqual({
+      success: false,
+      error: `only the original Claude account can resume a session`,
+    })
+    const codex = await started(w, { ...CODEX_INPUT, account: CODEX_ACCOUNT })
+    expect((await start(w.deps, { ...CODEX_INPUT, resume: codex })).body)
+      .toEqual({ success: false, error: NO_RESUME })
+
+    const until = await heldBefore(w, null, 60_000, `neatsoft`)
+    expect(await start(w.deps, { ...input, resume })).toMatchObject({
+      accountUnavailable: true,
+      body: { success: false, error: limitHold(`neatsoft`, until.toISOString()) },
+    })
+    await sql`DELETE FROM engine_account_holds`
+
+    await accountInGroup(sql, `outside`, await otherGroup(sql))
+    await onAccount(sql, `codex-app`, `outside`)
+    expect((await start(w.deps, { ...input, resume })).body)
+      .toEqual({ success: false, error: accountOutsideGroup(`neatsoft`) })
+    expect(w.runner.started).toHaveLength(3)
+  })
+})
+
+Deno.test(`a group's reads and plans run on its Claude account, and its daily limit, holds of all or deletion stop every start`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const group = await engineGroup(sql)
+    await offer(w, { neatsoft: 1 })
+    await accountInGroup(sql, `outside`, await otherGroup(sql))
+    await sql`INSERT INTO engine_accounts (account, provider)
+      VALUES ('outside', ${Provider.Antigravity})`
+    for (const mode of [RunMode.Read, RunMode.Plan, RunMode.Write]) {
+      expect(await accountOf(w, await started(w, { ...CODEX_INPUT, mode })))
+        .toBe(mode === RunMode.Write ? CODEX_ACCOUNT : `neatsoft`)
+    }
+    const until = await heldBefore(w, null, 60_000, CODEX_ACCOUNT)
+    expect(await accountOf(w, await started(w, CODEX_INPUT))).toBe(`neatsoft`)
+    await sql`UPDATE group_daily_limits SET usd = 0 WHERE group_id = ${group}`
+    expect((await start(w.deps, CODEX_INPUT)).accountUnavailable).toBe(true)
+    await sql`UPDATE group_daily_limits SET usd = 100 WHERE group_id = ${group}`
+    await sql`UPDATE groups SET deleted_at = ${T0} WHERE id = ${group}`
+    expect((await start(w.deps, CODEX_INPUT)).code).not.toBe(0)
+    await sql`UPDATE groups SET deleted_at = NULL WHERE id = ${group}`
+    await heldBefore(w, null, 60_000, `neatsoft`)
+    for (const mode of [RunMode.Read, RunMode.Write]) {
+      expect((await start(w.deps, { ...CODEX_INPUT, mode })).body)
+        .toEqual({ success: false, error: limitHold(CODEX_ACCOUNT, until.toISOString()) })
+    }
+    expect(w.runner.started).toHaveLength(4)
+  })
 })
 
 Deno.test(`#1797 a held Claude account blocks both direct and fallback reads before launch`, async () => {
@@ -3717,7 +4660,7 @@ Deno.test(`#1797 a held Claude account blocks both direct and fallback reads bef
   })
 })
 
-Deno.test(`a group pool is optional but an unconfigured group never borrows personal`, async () => {
+Deno.test(`a Codex group's read waits for a Claude account of its own and never borrows personal`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     const group = await otherGroup(sql)
@@ -3726,31 +4669,426 @@ Deno.test(`a group pool is optional but an unconfigured group never borrows pers
     await sql`INSERT INTO engine_accounts (account, provider) VALUES
       (${CODEX_ACCOUNT}, ${Provider.Codex}), ('personal', ${Provider.Claude})`
     const input = { ...CODEX_INPUT, mode: RunMode.Read }
-    expect((await start(w.deps, input)).code).not.toBe(0)
+    expect((await start(w.deps, input)).body).toEqual({
+      success: false,
+      error: `no eligible account in the group pool for read`,
+    })
     await accountInGroup(sql, `neatsoft`, group)
     await sql`INSERT INTO engine_accounts (account, provider) VALUES ('neatsoft', ${Provider.Claude})`
     expect((await getRun(sql, await started(w, input)))!.account).toBe(`neatsoft`)
   })
 })
 
-Deno.test(`a group pool lets the same Claude fallback resume its own read`, async () => {
+/** Pauses `account` until `until` (`null`: no end), as `set account-pause` stores it. */
+const pauseAccount = (sql: postgres.Sql, account: string, until: Date | null = null) =>
+  sql`
+    INSERT INTO engine_account_pauses (account, reason, until, updated_by)
+    VALUES (${account}, 'saving quota', ${until}, 1)`
+
+// spy4x/issuemill#2125: the owner keeps an account's quota for manual work.
+Deno.test(`a run on a paused account is refused in every mode with the pause's reason and leaves nothing, and an ended pause does not refuse`, async () => {
   await withSchema(async (sql) => {
-    const w = await codexWorld(sql)
-    await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
-    const input = { ...CODEX_INPUT, mode: RunMode.Read }
-    const resume = await started(w, input)
-    expect((await start(w.deps, { ...input, resume })).code).toBe(0)
+    const w = world(sql)
+    await pauseAccount(sql, `personal`)
+    const byHand = { ...INPUT, cwd: `/work`, account: `personal` }
+    for (
+      const input of [
+        INPUT,
+        { ...INPUT, mode: RunMode.Write },
+        { ...INPUT, mode: RunMode.Plan },
+        LEAD,
+        byHand,
+      ]
+    ) {
+      expect(await start(w.deps, input)).toMatchObject({
+        accountUnavailable: true,
+        body: {
+          success: false,
+          error: `personal is paused: saving quota; it waits until it is resumed`,
+        },
+      })
+    }
+    expect(await sql`SELECT id FROM runs`).toEqual([])
+    expect(w.runner.started).toEqual([])
+    expect(w.files.files.size).toBe(0)
+    await sql`UPDATE engine_account_pauses SET until = ${T0}`
+    await started(w, LEAD)
   })
 })
 
-Deno.test(`a group pool cannot resume another Claude account's session after a move`, async () => {
+/**
+ * The prompt file of a run of `personal` started with `input`, with `codex-b` in another group.
+ * A hold is a usage limit's unless it carries a failure wait or a refused sign-in.
+ */
+async function briefWith(
+  input: StartInput,
+  pauses: [account: string, until: Date | null][],
+  holds: [account: string, until: Date, failuresWaitMs?: number | null, signIn?: boolean][] = [],
+): Promise<string | undefined> {
+  let brief: string | undefined
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await accountInGroup(sql, `personal`)
+    await accountInGroup(sql, `spare`)
+    await accountInGroup(sql, `codex-a`)
+    await accountInGroup(sql, `agy-a`)
+    await accountInGroup(sql, `codex-b`, await otherGroup(sql))
+    await sql`INSERT INTO engine_accounts (account, provider) VALUES
+      ('personal', ${Provider.Claude}), ('codex-a', ${Provider.Codex}),
+      ('agy-a', ${Provider.Antigravity}), ('codex-b', ${Provider.Codex})`
+    await sql`UPDATE account_groups SET weight = 10 WHERE account = 'personal'`
+    for (const [account, until] of pauses) await pauseAccount(sql, account, until)
+    for (const [account, until, failuresWaitMs = null, signIn = false] of holds) {
+      await sql`INSERT INTO engine_account_holds (account, until, run_id, failures_wait_ms, sign_in)
+        VALUES (${account}, ${until}, ${uuidV7()}, ${failuresWaitMs}, ${signIn})`
+    }
+    brief = w.files.text(runFiles(RUNS_DIR, await started(w, input)).prompt)
+  })
+  return brief
+}
+
+Deno.test(`a lead's brief names the paused accounts of its group, and no others`, async () => {
+  const brief = await briefWith(LEAD, [
+    [`codex-a`, null],
+    [`agy-a`, new Date(T0.getTime() + 3_600_000)],
+    [`codex-b`, null],
+  ])
+  expect(brief?.startsWith(`${LEAD.brief}\n\n`)).toBe(true)
+  expect(brief?.split(`\n`).filter((line) => line.startsWith(`- `))).toEqual([
+    `- antigravity: agy-a is paused: saving quota; it waits until 2026-11-12T11:00:00.000Z`,
+    `- codex: codex-a is paused: saving quota; it waits until it is resumed`,
+  ])
+  expect(brief).not.toContain(`codex-b`)
+})
+
+Deno.test(`a lead's brief names each spent account of its group once, with its reset`, async () => {
+  const [one, two] = [1, 2].map((hours) => new Date(T0.getTime() + hours * 3_600_000))
+  const brief = await briefWith(LEAD, [[`codex-a`, null]], [
+    [`spare`, two],
+    [`codex-a`, one],
+    [`agy-a`, one],
+    [`codex-b`, one],
+  ])
+  expect(brief?.startsWith(`${LEAD.brief}\n\n## Paused or spent accounts\n\n`)).toBe(true)
+  expect(brief?.split(`\n`).filter((line) => line.startsWith(`- `))).toEqual([
+    `- antigravity: A run of agy-a hit its usage limit; it waits until ${one.toISOString()}`,
+    `- codex: codex-a is paused: saving quota; it waits until it is resumed`,
+    `- A run of spare hit its usage limit; it waits until ${two.toISOString()}`,
+  ])
+})
+
+Deno.test(`a brief is unchanged by a pause or hold that does not count, none, or a run that is no lead`, async () => {
+  const later = new Date(T0.getTime() + 3_600_000)
+  expect(await briefWith(LEAD, [])).toBe(given(LEAD.brief))
+  expect(await briefWith(LEAD, [[`codex-a`, T0]])).toBe(given(LEAD.brief))
+  expect(await briefWith(LEAD, [[`codex-b`, null]])).toBe(given(LEAD.brief))
+  expect(await briefWith(INPUT, [[`codex-a`, null]])).toBe(given(INPUT.brief))
+  expect(
+    await briefWith(LEAD, [], [
+      [`codex-a`, T0],
+      [`codex-b`, later],
+      [`agy-a`, later, 900_000],
+      [`spare`, later, null, true],
+    ]),
+  ).toBe(given(LEAD.brief))
+  expect(await briefWith(INPUT, [], [[`codex-a`, later]])).toBe(given(INPUT.brief))
+})
+
+Deno.test(`a group passes over paused accounts and uses one again when its pause ends or is lifted`, async () => {
   await withSchema(async (sql) => {
     const w = await codexWorld(sql)
-    await sql`INSERT INTO engine_accounts (account) VALUES ('personal'), ('neatsoft')`
-    await onAccount(sql, `codex-app`, `neatsoft`)
-    const input = { ...CODEX_INPUT, mode: RunMode.Read }
-    const resume = await started(w, input)
-    await onAccount(sql, `codex-app`, `personal`)
-    expect((await start(w.deps, { ...input, resume })).code).not.toBe(0)
+    await offer(w, { personal: 1, neatsoft: 1 })
+    const placed = async () => await accountOf(w, await started(w, CODEX_INPUT))
+    await pauseAccount(sql, CODEX_ACCOUNT)
+    expect(await placed()).toBe(`neatsoft`)
+    await pauseAccount(sql, `neatsoft`)
+    expect(await placed()).toBe(`personal`)
+    await sql`UPDATE engine_account_pauses SET until = ${T0} WHERE account = ${CODEX_ACCOUNT}`
+    expect(await placed()).toBe(CODEX_ACCOUNT)
+    await sql`UPDATE engine_account_pauses SET until = NULL`
+    expect(await placed()).toBe(`personal`)
+    await sql`DELETE FROM engine_account_pauses WHERE account = ${CODEX_ACCOUNT}`
+    expect(await placed()).toBe(CODEX_ACCOUNT)
+  })
+})
+
+for (const block of [`pause`, `usage-limit hold`, `failure hold`, `sign-in hold`]) {
+  Deno.test(`a ${block} on a project's own account sends its writes and leads to a peer until it ends`, async () => {
+    await withSchema(async (sql) => {
+      const w = await codexWorld(sql)
+      await offer(w, { neatsoft: 1 })
+      const until = new Date(T0.getTime() + 60_000)
+      if (block === `pause`) await pauseAccount(sql, CODEX_ACCOUNT, until)
+      else await heldBefore(w, block === `failure hold` ? 1 : null, 60_000, CODEX_ACCOUNT)
+      if (block === `sign-in hold`) await sql`UPDATE engine_account_holds SET sign_in = true`
+      const lead = { ...LEAD, cwd: CODEX_INPUT.cwd, issue: `acme/codex-app#1` }
+      for (const input of [CODEX_INPUT, lead]) {
+        expect(await accountOf(w, await started(w, input))).toBe(`neatsoft`)
+      }
+      w.clock.at = until.getTime()
+      expect(await accountOf(w, await started(w, CODEX_INPUT))).toBe(CODEX_ACCOUNT)
+    })
+  })
+}
+
+Deno.test(`a Codex project's read is not placed on a paused Claude account`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
+    const read = { ...CODEX_INPUT, mode: RunMode.Read }
+    await pauseAccount(sql, `personal`)
+    expect((await start(w.deps, read)).body).toEqual({
+      success: false,
+      error: `no eligible account in the group pool for read`,
+    })
+    await sql`UPDATE engine_account_pauses SET until = ${T0}`
+    expect((await getRun(sql, await started(w, read)))!.account).toBe(`personal`)
+  })
+})
+
+const MINUTE_MS = 60_000
+/** How long the machine froze the runs of these tests. */
+const FROZEN_MS = 120 * MINUTE_MS
+const frozen = () => FROZEN_MS
+
+/** The kinds of the time-limit events run `id` recorded. */
+const limitEvents = async (sql: postgres.Sql, id: string) =>
+  (await kinds(sql, id)).filter((kind) =>
+    kind === RunEventKind.HandoffNudge || kind === RunEventKind.DeadlineWrap
+  )
+
+Deno.test(`a lead run frozen for 2 hours after 40 minutes of work gets no notice and no wrap-up`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + 40 * MINUTE_MS + FROZEN_MS
+    await watchOnce(w.deps, run, frozen)
+    expect(await limitEvents(sql, run.id)).toEqual([])
+    expect(w.files.files.has(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(false)
+  })
+})
+
+Deno.test(`a lead run that was frozen is nudged once, at 90 minutes of its own work`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + HANDOFF_AT_MS + FROZEN_MS
+    await watchOnce(w.deps, run, frozen)
+    w.clock.at += INGEST_POLL_MS
+    await watchOnce(w.deps, run, frozen)
+    expect(await limitEvents(sql, run.id)).toEqual([RunEventKind.HandoffNudge])
+  })
+})
+
+Deno.test(`a lead run that was frozen is not nudged a second before 90 minutes of its own work`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + HANDOFF_AT_MS + FROZEN_MS - 1000
+    await watchOnce(w.deps, run, frozen)
+    expect(await limitEvents(sql, run.id)).toEqual([])
+  })
+})
+
+Deno.test(`the wrap-up of a frozen run names its deadline with the frozen time added`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + LEAD_DEADLINE_SEC * 1000 + FROZEN_MS - DEADLINE_WRAP_SEC * 1000
+    await watchOnce(w.deps, run, frozen)
+    // Started at T0 with 3 hours, frozen for 2.
+    const deadline = new Date(T0.getTime() + 5 * 3_600_000)
+    expect(w.files.text(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(
+      deadlineWrapText(new Date(w.clock.at), deadline),
+    )
+    expect((await runEvents(sql, run.id)).at(-1)).toMatchObject({
+      kind: RunEventKind.DeadlineWrap,
+      detail: `cut at ${deadline.toISOString()}`,
+    })
+  })
+})
+
+Deno.test(`a freeze in the middle of one look brings no early notice`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + 40 * MINUTE_MS
+    // A meter that has watched the run's first 40 minutes without a freeze.
+    const meter = freezeMeter(w.deps.now)
+    // The machine freezes while the look reads the run's events, before the notice is judged.
+    const readFrom = w.files.readFrom
+    let froze = false
+    w.files.readFrom = (...args) => {
+      if (!froze) w.clock.at += FROZEN_MS
+      froze = true
+      return readFrom(...args)
+    }
+    await watchOnce(w.deps, run, meter)
+    expect(froze).toBe(true)
+    expect(await limitEvents(sql, run.id)).toEqual([])
+  })
+})
+
+const DEADLINE_MS = LEAD_DEADLINE_SEC * 1000
+
+/** The details of run `id`'s Stop events. */
+const stopDetails = async (sql: postgres.Sql, id: string) =>
+  (await runEvents(sql, id)).filter((event) => event.kind === RunEventKind.Stop).map((event) =>
+    event.detail
+  )
+
+Deno.test(`a run at its deadline is stopped once, without waiting`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + DEADLINE_MS
+    await deadlineCheck(w.deps, run)
+    await deadlineCheck(w.deps, run)
+    const details = await stopDetails(sql, run.id)
+    expect(details).toHaveLength(1)
+    expect(details[0].startsWith(DEADLINE_STOP)).toBe(true)
+    expect(w.runner.stopped).toEqual([{ id: run.id, wait: false }])
+  })
+})
+
+Deno.test(`a run past its deadline by the wall clock alone is not stopped`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + DEADLINE_MS + FROZEN_MS - 1000
+    await deadlineCheck(w.deps, run, frozen)
+    expect(await stopDetails(sql, run.id)).toEqual([])
+    expect(w.runner.stopped).toEqual([])
+  })
+})
+
+Deno.test(`a deadline reached by a run already stopped adds nothing, and that stop decides`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    await addEvent(sql, run.id, RunEventKind.Stop, `stop now asked`, w.deps.now())
+    w.clock.at = T0.getTime() + DEADLINE_MS
+    await deadlineCheck(w.deps, run)
+    expect(await stopDetails(sql, run.id)).toEqual([`stop now asked`])
+    expect(w.runner.stopped).toEqual([])
+    expect((await finished(w, run.id, `success`)).status).toBe(RunStatus.Stopped)
+  })
+})
+
+Deno.test(`a run at its deadline is still asked to stop with the database down`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    // An ended client refuses every query, without a server to reach.
+    const down = postgres({ max: 1 })
+    await down.end()
+    w.clock.at = T0.getTime() + DEADLINE_MS
+    await deadlineCheck({ ...w.deps, sql: down }, run)
+    expect(w.runner.stopped).toEqual([{ id: run.id, wait: false }])
+    expect(w.logged.map((line) => JSON.parse(line).step)).toEqual([`deadline`])
+  })
+})
+
+for (const [answer, events] of [[`no answer`, ``], [`an answer`, `${resultLine()}\n`]]) {
+  Deno.test(`a run stopped at its deadline with ${answer} ends timeout`, async () => {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      const run = await supervised(w)
+      w.files.append(runFiles(RUNS_DIR, run.id).events, events)
+      w.clock.at = T0.getTime() + DEADLINE_MS
+      await deadlineCheck(w.deps, run)
+      // systemd reports the supervisor's own stop as a success.
+      expect((await finished(w, run.id, `success`)).status).toBe(RunStatus.Timeout)
+      expect((await runEvents(sql, run.id)).at(-1)?.detail).toBe(`timeout (timeout)`)
+    })
+  })
+}
+
+Deno.test(`a run stopped at its deadline whose finish throws is closed as failed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + DEADLINE_MS
+    await deadlineCheck(w.deps, run)
+    w.deps.docker = () => Promise.reject(new Error(`no docker`))
+    await activeRuns(w.deps)
+    expect((await getRun(sql, run.id))!.status).toBe(RunStatus.Failed)
+  })
+})
+
+Deno.test(`the supervisor stops a run at its deadline, a freeze left out`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    // The fake claude runs until the runner stops its unit, or 10 s pass and the test fails.
+    let release = () => {}
+    const stopped = new Promise<void>((resolve) => release = resolve)
+    const guard = setTimeout(release, 10_000)
+    const stop = w.runner.stop
+    w.runner.stop = (unit, options) => {
+      release()
+      return stop(unit, options)
+    }
+    w.deps.exec = async () => {
+      await stopped
+      return { success: false, code: 143, stdout: ``, stderr: `` } as RunCommandResult
+    }
+    // The frequent loops run on the test's clock, which first jumps an hour: a freeze. The minute
+    // loop waits for the end.
+    const sleep = w.deps.sleep
+    let froze = false
+    w.deps.sleep = (ms, signal) => {
+      if (ms !== STOP_POLL_MS) return sleep(0, signal)
+      w.clock.at += froze ? ms : 60 * MINUTE_MS
+      froze = true
+      return new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    try {
+      await supervise(w.deps, id)
+    } finally {
+      clearTimeout(guard)
+    }
+    expect(w.runner.stopped).toEqual([{ id, wait: false }])
+    const event = (await runEvents(sql, id)).find((row) => row.kind === RunEventKind.Stop)!
+    expect(event.detail.startsWith(DEADLINE_STOP)).toBe(true)
+    // The run has 300 s of its own, after an hour frozen.
+    expect(event.at.getTime() - T0.getTime()).toBeGreaterThanOrEqual(60 * MINUTE_MS + 300_000)
+  })
+})
+
+Deno.test(`a run whose settle step failed takes its own answer on a later pass`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.claude.run = (events) => {
+      w.files.append(events, `${resultLine()}\n`)
+      return 0
+    }
+    const id = await started(w)
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, run_id,
+        lease_until, planned_at, updated_at)
+      VALUES (${uuidV7()}, 'acme/shop#1', 'shop', 'Fix it', 'p1', 1, ${QueueStatus.Claimed}, ${id},
+        ${T0}, ${T0}, ${T0})`
+    await supervise(w.deps, id)
+    w.env.set(`SERVICE_RESULT`, `success`)
+    w.settle.run = () => Promise.reject(new Error(`database down`))
+    await finish(w.deps, id)
+
+    w.settle.run = (run) =>
+      settleRun({
+        sql,
+        github: { ...ghCli(fakeGh().exec), isOpen: () => Promise.resolve(false) },
+        now: w.deps.now,
+      }, run)
+    // Past the lease too, so only the settle can keep the claim from expiring.
+    w.clock.at += STOP_TIMEOUT_SEC * 1000
+    await settleEndedRuns(w.deps)
+    expect(await sql.begin((tx) => expireClaims(tx, w.deps.now()))).toEqual([])
+    const [item] = await sql`SELECT status, attempts, reason, last_run_status FROM queue_items`
+    expect(item).toEqual({
+      status: QueueStatus.Done,
+      attempts: 0,
+      reason: ANSWER.summary,
+      last_run_status: RunStatus.Done,
+    })
   })
 })

@@ -13,7 +13,6 @@ import { DETAIL_MAX, LABEL_MAX } from "@domain/engine"
 // The asks entry point loads answers.ts, which imports this module through settings and gate-sweep.
 import { clipQuestion } from "@server/engine-asks/ask.ts"
 import {
-  checkState,
   type GitHub,
   readRepos,
   WAITING_ISSUES_LIMIT,
@@ -21,7 +20,7 @@ import {
   type WaitingPull,
 } from "@server/engine-queue/github.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { install, ownerRepo } from "@server/engine-settings/install.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { CI_APPROVAL, classify, refOfUrl, REVIEW_QUESTION, type WaitingItem } from "./classify.ts"
@@ -42,9 +41,9 @@ export interface WaitingDeps {
 export interface WaitingOutcome {
   /** Whether it read GitHub: false when the last read is under 10 minutes old or still running. */
   read: boolean
-  /** The repositories read without an error. */
+  /** The repositories whose read succeeded, a cut list included. */
   repos: number
-  /** The `waiting` rows those reads wrote. */
+  /** The items those reads found waiting. */
   rows: number
   /** GitHub asks opened, opened again or given new options or reason. */
   opened: number
@@ -64,11 +63,11 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 /**
  * The read, then {@link closeStaleDecisions}, as of `now`. The read is skipped when the newest
  * `waiting_checks.checked_at` is under {@link WAITING_EVERY_MS} old, or while another call holds
- * its session lock. Each repository's read replaces its rows, mirrors them into `asks` and records
- * its check time, in one transaction; a failed read records its error and keeps its old rows. Rows,
- * checks and open GitHub asks of repositories no longer read go. A call that changed rows sends one
- * `engine_change` hint at the end, after every write committed; an unchanged re-read or a new check
- * time alone sends none. Never throws.
+ * its session lock. Each repository's read writes the rows that differ, mirrors them into `asks` and
+ * records its check time and any cut list, in one transaction; a failed read records its error and
+ * keeps its old rows. Rows, checks and open GitHub asks of repositories no longer read go. A call that changed
+ * rows sends one `engine_change` hint at the end, after every write committed; an unchanged re-read
+ * or a new check time alone sends none. Never throws.
  */
 export async function checkWaiting(deps: WaitingDeps, now: Date): Promise<WaitingOutcome> {
   const out: WaitingOutcome = {
@@ -152,9 +151,10 @@ async function readAll(
     try {
       if (result.status === `rejected`) throw result.reason
       const { issues, pulls } = result.value
-      const cut = []
-      if (issues.length > WAITING_ISSUES_LIMIT) cut.push(`issues`)
-      if (pulls.length > WAITING_PULLS_LIMIT) cut.push(`pull requests`)
+      const lists = []
+      if (issues.length > WAITING_ISSUES_LIMIT) lists.push(`issues`)
+      if (pulls.length > WAITING_PULLS_LIMIT) lists.push(`pull requests`)
+      const cut = lists.length ? `cut ${lists.join(` and `)}` : null
       // The extra PR only signals truncation. Recheck known missing PRs by number, including
       // those whose only remaining record is an old ask. A failed read leaves the project intact.
       const visible = pulls.slice(0, WAITING_PULLS_LIMIT)
@@ -182,21 +182,18 @@ async function readAll(
         visible,
         now.getTime(),
       )
+      // A question asked again has a new label time. Read here, as no `gh` call runs inside the
+      // transaction, and only for an answered ask.
+      for (const row of rows) {
+        const label = ASK_LABELS[row.kind]
+        if (!label || !(await newestAsk(sql, row))?.answeredAt) continue
+        const since = await github.labelledSince(refOfUrl(row.url)!, label)
+        row.asked = new Date(since).toISOString()
+      }
       const synced = await sql.begin(async (tx) => {
-        const before = await tx<WaitingRow[]>`DELETE FROM waiting WHERE project = ${project}
-          RETURNING kind, title, url, reason, author, since`
-        const after: WaitingRow[] = []
-        for (const row of rows) {
-          after.push(
-            ...await tx<WaitingRow[]>`INSERT INTO waiting
-              (project, kind, title, url, reason, author, since)
-            VALUES (${row.project}, ${row.kind}, ${row.title}, ${row.url}, ${row.reason},
-              ${row.author}, ${new Date(row.since)})
-            ON CONFLICT (project, url) DO NOTHING
-            RETURNING kind, title, url, reason, author, since`,
-          )
-        }
-        const synced = await syncGithubAsks(tx, project, rows, now, cut.length === 0)
+        const changed = await saveWaiting(tx, project, rows)
+        const complete = issues.length <= WAITING_ISSUES_LIMIT
+        const synced = await syncGithubAsks(tx, project, rows, now, complete)
         const gone = await closeGoneRedActions(
           tx,
           repo,
@@ -204,11 +201,11 @@ async function readAll(
           now,
           pulls.length > WAITING_PULLS_LIMIT,
         )
-        const check = await saveCheck(tx, repo, now, null)
-        return { ...synced, gone, changed: rowsChanged(before, after) + check }
+        const check = await saveCheck(tx, repo, now, cut)
+        return { ...synced, gone, changed: changed + check }
       })
       total.changed += synced.opened + synced.closed + synced.gone + synced.changed
-      if (cut.length) out.errors.push(`waiting: ${repo}: cut ${cut.join(` and `)}`)
+      if (cut) out.errors.push(`waiting: ${repo}: ${cut}`)
       out.opened += synced.opened
       out.closed += synced.closed
       out.stale += synced.gone
@@ -241,11 +238,38 @@ interface WaitingRow {
 const rowKey = (row: WaitingRow) =>
   JSON.stringify([row.kind, row.title, row.url, row.reason, row.author, row.since.getTime()])
 
-/** How many rows `before` and `after` do not share, compared on every column. */
-function rowsChanged(before: readonly WaitingRow[], after: readonly WaitingRow[]): number {
-  const a = new Set(before.map(rowKey))
-  const b = new Set(after.map(rowKey))
-  return [...a].filter((key) => !b.has(key)).length + [...b].filter((key) => !a.has(key)).length
+/**
+ * Makes `project`'s `waiting` rows those of `items`, the first one of each URL. A row that stays the
+ * same in every column is not written. A second save of the project waits until the first one's
+ * transaction ends, so it compares against what that one wrote. Answers how many rows it deleted and
+ * inserted.
+ */
+async function saveWaiting(
+  tx: postgres.TransactionSql,
+  project: string,
+  items: readonly WaitingItem[],
+): Promise<number> {
+  // `checkWaiting`'s session lock is lost with its connection, while the save goes on.
+  await tx`SELECT pg_advisory_xact_lock(
+    hashtext('engine-waiting-save:' || current_schema() || ':' || ${project}))`
+  const wanted = new Map<string, WaitingRow>()
+  for (const { kind, title, url, reason, author, since } of items) {
+    if (wanted.has(url)) continue
+    wanted.set(url, { kind, title, url, reason, author, since: new Date(since) })
+  }
+  const before = await tx<WaitingRow[]>`
+    SELECT kind, title, url, reason, author, since FROM waiting WHERE project = ${project}`
+  const gone: string[] = []
+  for (const row of before) {
+    const now = wanted.get(row.url)
+    if (now && rowKey(now) === rowKey(row)) wanted.delete(row.url)
+    else gone.push(row.url)
+  }
+  if (gone.length) {
+    await tx`DELETE FROM waiting WHERE project = ${project} AND url = ANY(${gone}::text[])`
+  }
+  for (const row of wanted.values()) await tx`INSERT INTO waiting ${tx({ project, ...row })}`
+  return gone.length + wanted.size
 }
 
 /**
@@ -280,17 +304,57 @@ const optionsOf = (row: WaitingItem) =>
 export const contextOf = (row: WaitingItem): string =>
   row.text === `` ? row.reason : `${row.text}\n\n${row.reason}`
 
+/** The label that makes an issue's row of each kind, whose time tells a new question apart. */
+const ASK_LABELS: Partial<Record<WaitingItem[`kind`], string>> = {
+  question: `needs-decision`,
+  manual: `manual`,
+}
+
+const sourceOf = (row: WaitingItem) => `github:${row.kind}:${row.url}`
+
+const questionOf = (row: WaitingItem) =>
+  clipQuestion(
+    row.kind === `gate-failed` || row.kind === `no-green-check` ? row.reason : row.title,
+  )
+
+/**
+ * The newest ask of `row`'s item, kind and question, whichever episode it is (a source that is
+ * `github:<kind>:<url>` or starts with that and `@`), and when the owner answered it, `null` while
+ * he has not. An undone answer is no answer.
+ */
+async function newestAsk(sql: postgres.Sql | postgres.TransactionSql, row: WaitingItem) {
+  const base = sourceOf(row)
+  const [ask] = await sql<{ source: string; answeredAt: Date | null }[]>`
+    SELECT a.source, coalesce(
+      (SELECT w.answered_at FROM ask_answers w WHERE w.ask_id = a.id AND w.undone_at IS NULL
+        ORDER BY w.answered_at DESC LIMIT 1), a.answered_at) AS "answeredAt"
+    FROM asks a
+    WHERE a.kind = ${row.kind} AND a.question = ${questionOf(row)}
+      AND (a.source = ${base} OR starts_with(a.source, ${`${base}@`}))
+    ORDER BY a.id DESC LIMIT 1`
+  return ask
+}
+
 /**
  * Mirror `project`'s current GitHub rows into `asks`, as the old engine's `syncGithubAsks` does:
  * a new row opens an ask sourced `github:<kind>:<url>`, one that went and came back while
- * unanswered opens again, and only a complete read closes GitHub asks missing from `rows`.
+ * unanswered opens again. A row asked ({@link WaitingItem.asked}) after the owner answered the
+ * newest such ask opens a new one, sourced `github:<kind>:<url>@<asked time>`. A GitHub PR ask
+ * missing from `rows` closes; an issue's ask closes only when `complete`, meaning the issue list
+ * was not cut.
  * An unanswered ask takes the row's current options and context. An ask the owner answered stays
  * as it is: one answered on GitHub (`answered_at`) or on Now (a live, not undone `ask_answers`
- * row) neither opens again nor takes new options or context. An ask already as the row says is not written, so a second identical read changes
- * nothing. Answers how many asks it opened or changed, and how many it closed.
+ * row) neither opens again nor takes new options or context. An ask that would stay as it is is
+ * neither written nor locked, so a second identical read writes nothing. Answers how many asks it
+ * opened or changed, and how many it closed.
+ *
+ * `sql` is a transaction: an ask that would change stays locked until it ends, and `answerRow`
+ * takes the same lock, so an answer lands before the change or is judged against it. An ask it did
+ * not lock it never updates: after an Undo that lands meanwhile, the next read does. The caller
+ * lets one sync of a project run at a time ({@link saveWaiting}'s lock).
  */
 export async function syncGithubAsks(
-  sql: postgres.Sql | postgres.TransactionSql,
+  sql: postgres.TransactionSql,
   project: string,
   rows: readonly WaitingItem[],
   at: Date,
@@ -303,23 +367,35 @@ export async function syncGithubAsks(
       (row.kind === `no-green-check` && !row.reason.startsWith(CI_APPROVAL)) ||
       (row.kind === `gate-failed` && !row.reason.startsWith(REVIEW_QUESTION))
     ) continue
-    const source = `github:${row.kind}:${row.url}`
-    const question = clipQuestion(
-      row.kind === `gate-failed` || row.kind === `no-green-check` ? row.reason : row.title,
-    )
+    const newest = await newestAsk(sql, row)
+    const again = newest?.answeredAt && row.asked && Date.parse(row.asked) > +newest.answeredAt
+    const source = again ? `${sourceOf(row)}@${row.asked}` : newest?.source ?? sourceOf(row)
+    const question = questionOf(row)
     keep.add(`${source}\n${question}`)
     const options = sql.json(optionsOf(row))
-    const written = await sql`INSERT INTO asks
-        (id, project, issue, run_id, source, kind, question, options, context, url, created_at)
-      VALUES (${uuidV7()}, ${project}, ${refOfUrl(row.url)}, NULL, ${source}, ${row.kind},
-        ${question}, ${options}, ${contextOf(row)}, ${row.url}, ${new Date(row.since)})
-      ON CONFLICT (source, kind, question) DO UPDATE
-        SET closed_at = NULL, options = excluded.options, context = excluded.context
-      WHERE asks.answered_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM ask_answers w WHERE w.ask_id = asks.id AND w.undone_at IS NULL)
-        AND (asks.closed_at IS NOT NULL
-        OR asks.options <> excluded.options OR asks.context <> excluded.context)
-      RETURNING id`
+    const context = contextOf(row)
+    // Only an ask locked here is updated. Under READ COMMITTED a statement that waited for a row
+    // lock still reads other tables as they were before the wait, so it can miss an answer
+    // committed meanwhile: the update below is a new statement and sees it.
+    const [changing] = await sql<{ id: string }[]>`SELECT a.id FROM asks a
+      WHERE a.source = ${source} AND a.kind = ${row.kind} AND a.question = ${question}
+        AND a.answered_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM ask_answers w WHERE w.ask_id = a.id AND w.undone_at IS NULL)
+        AND (a.closed_at IS NOT NULL OR a.options <> ${options}::jsonb
+          OR a.context <> ${context}::text)
+      FOR UPDATE OF a`
+    // `DO NOTHING` neither writes nor locks an ask that is there already.
+    const written = changing
+      ? await sql`UPDATE asks SET closed_at = NULL, options = ${options}, context = ${context}
+          WHERE id = ${changing.id} AND NOT EXISTS
+            (SELECT 1 FROM ask_answers w WHERE w.ask_id = asks.id AND w.undone_at IS NULL)
+          RETURNING id`
+      : await sql`INSERT INTO asks
+          (id, project, issue, run_id, source, kind, question, options, context, url, created_at)
+        VALUES (${uuidV7()}, ${project}, ${refOfUrl(row.url)}, NULL, ${source}, ${row.kind},
+          ${question}, ${options}, ${context}, ${row.url}, ${new Date(row.since)})
+        ON CONFLICT (source, kind, question) DO NOTHING
+        RETURNING id`
     opened += written.length
   }
   const open = await sql<{ id: string; source: string; question: string }[]>`
@@ -349,20 +425,13 @@ export async function closeGoneRedActions(
 ): Promise<number> {
   if (!rechecked && pulls.length >= WAITING_PULLS_LIMIT) return 0
   const open = pulls.map((pull) => `${repo}#${pull.number}`)
-  const active = pulls.filter((pull) =>
-    !pull.statusCheckRollup?.length ||
-    !pull.statusCheckRollup.every((check) => checkState(check) === `SUCCESS`)
-  )
-    .map((pull) => `${repo}#${pull.number}`)
   const closed = await sql`UPDATE asks SET closed_at = ${at}
     WHERE kind = 'action' AND closed_at IS NULL AND starts_with(issue, ${`${repo}#`})
       AND EXISTS (SELECT 1 FROM runs r
         WHERE asks.source = 'run:' || r.id AND r.cause = 'red-ci'
           AND EXISTS (SELECT 1 FROM ci_red_heads h WHERE h.item = r.issue)
           AND NOT EXISTS (SELECT 1 FROM ci_red_heads h
-            WHERE h.item = r.issue AND h.pr = ANY(${open}::text[])
-              AND (asks.question NOT LIKE '% is still red at % after two lead runs: push a fix or merge it by hand'
-                OR h.pr = ANY(${active}::text[]))))
+            WHERE h.item = r.issue AND h.pr = ANY(${open}::text[])))
     RETURNING id`
   return closed.length
 }

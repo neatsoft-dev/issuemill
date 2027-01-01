@@ -1,6 +1,8 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { ghCli } from "./github.ts"
+import { FakeTime } from "@std/testing/time"
+import { dispatch, POLL_MS } from "./dispatcher.ts"
+import { type Exec, ghCli } from "./github.ts"
 import { otherRunOverlap, unreadClosing } from "./overlap.ts"
 import { anotherRunWorks } from "./queue.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
@@ -22,6 +24,68 @@ function setup() {
     otherRunOverlap(ghCli(fake.exec), issues.map((issue) => running({ issue })))
   return { fake, check }
 }
+
+Deno.test(`GraphQL reset during a pass rechecks overlap once after it finishes`, async () => {
+  using time = new FakeTime(1_800_000_000_000)
+  const reset = Date.now() + 3 * POLL_MS
+  const { fake } = setup()
+  let calls = 0
+  const execute: Exec = (argv, options) => {
+    if (argv[2] === `rate_limit`) {
+      const stdout = JSON.stringify({
+        resources: { graphql: { remaining: 0, reset: reset / 1000 } },
+      })
+      return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+    }
+    if (++calls === 1) {
+      const stderr = `GraphQL: API rate limit exceeded`
+      return Promise.resolve({ success: false, code: 1, stderr, stdout: `` })
+    }
+    return fake.exec(argv, options)
+  }
+  let retryAt = 0
+  const github = ghCli(execute, undefined, (reset) => {
+    retryAt = reset
+  })
+  const stop = new AbortController()
+  const finish = Promise.withResolvers<void>()
+  const results: (string | null)[] = []
+  const logs: string[] = []
+  await dispatch({
+    graphqlReset: () => retryAt,
+    refreshUsage: async () => {},
+    read: async () => ({ free: true, leads: [], settings: `same` }),
+    pass: async () => {
+      const check = otherRunOverlap(github, [running({ issue: PR })])
+      results.push(await check(ISSUE), await check(`acme/shop#6`))
+      if (Date.now() < reset) {
+        await finish.promise
+        results.push(`finished`)
+      }
+    },
+    now: () => Date.now(),
+    sleep: async (ms) => {
+      await time.tickAsync(0)
+      if (Date.now() < reset) expect(calls).toBe(1)
+      if (Date.now() >= reset) {
+        finish.resolve()
+        await time.tickAsync(0)
+        stop.abort()
+      } else await time.tickAsync(ms)
+    },
+    log: (line) => logs.push(line),
+  }, stop.signal)
+  expect(results).toEqual([
+    unreadClosing(ISSUE),
+    unreadClosing(`acme/shop#6`),
+    `finished`,
+    anotherRunWorks(PR),
+    null,
+  ])
+  expect(logs).toEqual([
+    `dispatcher: GitHub GraphQL rate limited, retry at ${new Date(reset).toISOString()}`,
+  ])
+})
 
 Deno.test(`an issue whose closing pull request a run works on is skipped, naming that run`, async () => {
   const { check } = setup()

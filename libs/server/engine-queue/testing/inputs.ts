@@ -19,7 +19,6 @@ export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   paused: null,
   ceiling: null,
   focus: [`acme/shop`],
-  focusToday: [],
   limits: new Map([[`shop`, 1]]),
   orders: new Map(),
   planInputs: new Map(),
@@ -33,22 +32,18 @@ export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   waitingMerges: [],
   blockedOrDone: [],
   held: new Map(),
-  idleHolds: new Map(),
   stops: new Map(),
   accounts: new Map(),
   repoAccounts: new Map(),
   accountHolds: new Map(),
   groupHolds: new Map(),
   endedRuns: new Map(),
-  loadLimits: { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 },
-  finishing: 0,
+  loadLimits: { pressure: 40 },
   handoffs: new Map(),
   mergeAfter: [],
   mergeStopped: [],
   redMains: [],
   pendingMerges: [],
-  releases: [],
-  releaseChain: [],
   ...over,
 })
 
@@ -63,14 +58,19 @@ export const signals = (
 
 /**
  * Condition reads with nothing published and every pipeline and pipelines hold unreadable, unless
- * `over` says so.
+ * `over` says so. Without a `jsrMet` in `over`, a wait is met by its own version alone, when
+ * `jsrPublished` shows it.
  */
-export const conditions = (over: Partial<ConditionReads> = {}): ConditionReads => ({
-  jsrPublished: () => Promise.resolve(false),
-  pipelineStatus: () => Promise.resolve(null),
-  pipelinesMet: () => Promise.resolve(null),
-  ...over,
-})
+export const conditions = (over: Partial<ConditionReads> = {}): ConditionReads => {
+  const published = over.jsrPublished ?? (() => Promise.resolve(false))
+  return {
+    jsrPublished: published,
+    jsrMet: async (ref) => await published(ref) ? ref : null,
+    pipelineStatus: () => Promise.resolve(null),
+    pipelinesMet: () => Promise.resolve(null),
+    ...over,
+  }
+}
 
 /** A running lead run of acme/shop on no issue, in the workspace folder. */
 export const running = (over: Partial<RunningRun> = {}): RunningRun => ({

@@ -1,12 +1,14 @@
 /**
- * The GitHub port of a dry pass (`dryTick`, docs/engine-queue.md, "Dry run"): reads go through,
+ * The GitHub port of a dry pass (`dryTick`, docs/queue-dispatch.md, "Dry run"): reads go through,
  * every other method is refused before it reaches `gh`. Also the GitHub port of a pass that stops
- * at a signal ({@link stoppingGitHub}), which refuses the reads instead.
+ * at a signal ({@link stoppingGitHub}), which refuses the reads instead, and the port that notes a
+ * failed call ({@link notingGitHub}).
  *
  * @module
  */
 import type { GitHub } from "./github.ts"
 import { DiagnosticError } from "./failure.ts"
+import { mergeRefused } from "./merge-green.ts"
 
 /**
  * Every method of {@link GitHub} that only reads. A method missing here is refused, so a write
@@ -14,16 +16,15 @@ import { DiagnosticError } from "./failure.ts"
  */
 export const GITHUB_READS = [
   `listIssues`,
+  `latestReopens`,
   `listMilestones`,
   `viewIssue`,
   `openBlockedBy`,
   `blockerLists`,
   `parent`,
-  `subIssues`,
   `isOpenIssue`,
   `isOpen`,
-  `openPullRequests`,
-  `inProgressSince`,
+  `labelledSince`,
   `claimActivity`,
   `waitingIssues`,
   `waitingPulls`,
@@ -32,6 +33,7 @@ export const GITHUB_READS = [
   `repoName`,
   `defaultBranch`,
   `defaultTip`,
+  `defaultTips`,
   `repoIdentity`,
   `gateView`,
   `gateViews`,
@@ -39,11 +41,13 @@ export const GITHUB_READS = [
   `issueState`,
   `prState`,
   `prStates`,
+  `prHeads`,
   `blockerStates`,
-  `namedPulls`,
   `mergedReferences`,
   `labelHistory`,
+  `ownerChanges`,
   `mergeView`,
+  `pullBase`,
   `mergeSnapshots`,
   `bumpView`,
   `pullFiles`,
@@ -52,6 +56,7 @@ export const GITHUB_READS = [
   `stepIssues`,
   `openIssueByTitle`,
   `closedIssueTexts`,
+  `issueText`,
   `openIssueTexts`,
   `mergedPullTexts`,
   `pendingChecks`,
@@ -59,7 +64,16 @@ export const GITHUB_READS = [
   `closingPulls`,
   `issueWithMarker`,
   `pullsOnBranch`,
+  `openPullsTitled`,
+  `openTrainPulls`,
+  `allowsMergeCommit`,
   `tagContains`,
+  `workflowsGained`,
+  `migrationsGained`,
+  `overlaps`,
+  `commitsBehind`,
+  `allOpenIssueTexts`,
+  `ownIssueThreads`,
 ] as const satisfies readonly (keyof GitHub)[]
 
 /** Every method of {@link GitHub} that changes something on GitHub. */
@@ -68,17 +82,20 @@ export const GITHUB_WRITES = [
   `mergePull`,
   `commentPull`,
   `closePull`,
+  `deleteBranch`,
   `rerunFailed`,
   `closeIssue`,
-  `reopenIssue`,
   `createIssue`,
   `removeLabel`,
   `linkBlockedBy`,
   `commentIssue`,
   `createPull`,
   `redeliverPull`,
+  `redeliverMain`,
+  `redeliverTag`,
   `triggerPipeline`,
   `postStatus`,
+  `renameIssue`,
 ] as const satisfies readonly (keyof GitHub)[]
 
 /**
@@ -114,6 +131,30 @@ export function stoppingGitHub(github: GitHub, signal: AbortSignal): GitHub {
       if (!signal.aborted || !reads.has(key)) return value
       return () =>
         Promise.reject(new DiagnosticError(`the dispatcher is stopping: ${String(key)} not read`))
+    },
+  })
+}
+
+/**
+ * `github` that calls `noted` when a merge or a method on {@link GITHUB_READS} rejects, with whether
+ * it was GitHub refusing a merge for the PR ({@link mergeRefused}). The caller still gets the same
+ * rejection, and every other method passes through untouched.
+ */
+export function notingGitHub(github: GitHub, noted: (refused: boolean) => void): GitHub {
+  const reads = new Set<string | symbol>(GITHUB_READS)
+  return new Proxy(github, {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver)
+      if (!reads.has(key) && key !== `mergePull`) return value
+      return async (...args: unknown[]) => {
+        try {
+          return await Reflect.apply(value as (...args: unknown[]) => unknown, target, args)
+        } catch (error) {
+          const text = error instanceof Error ? error.message : String(error)
+          noted(key === `mergePull` && mergeRefused(text))
+          throw error
+        }
+      }
     },
   })
 }

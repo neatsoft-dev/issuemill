@@ -2,13 +2,14 @@
  * Projects (spy4x/ringmaster-prototype#237): every project with its runs going now against its lead limit,
  * the account it runs on, its queued items, what needs the owner and its spend over 7 days,
  * so a glance tells a busy project from an idle one. An account the host has no sign-in for says
- * so, since none of its runs start. A row opens the project's page; `j`/`k`/Enter move through the rows
+ * so, since none of its runs start. A name opens the project's page; `j`/`k`/Enter move through the rows
  * and open one. Add project is the one action, hidden after a refusal; the SPA binds `c` to it.
  *
  * @module
  */
 import type { JSX } from "preact"
-import { useEffect, useState } from "preact/hooks"
+import { useAppText } from "./shell/i18n.ts"
+import { useState } from "preact/hooks"
 import { Button } from "@spy4x/preact-ui/button"
 import { DataTable, type DataTableColumn } from "@spy4x/preact-ui/data-table"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
@@ -16,20 +17,42 @@ import { useFormat } from "@spy4x/preact-ui/format"
 import { Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
+import { DashboardGroups, type DashboardScope } from "./dashboard-groups.tsx"
 import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
 import { IconPlus } from "@spy4x/preact-icons"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import type { Formatters } from "@spy4x/time/format"
-import type { AccountUsage, ProjectListRow } from "@domain/engine"
+import { ErrorState } from "@spy4x/preact-ui/error-state"
+import { ToggleSwitch } from "@spy4x/preact-ui/toggle-switch"
+import { NumberStepper } from "@spy4x/preact-ui/number-stepper"
+import {
+  ChangedLine,
+  ConfirmChange,
+  describedBy,
+  leadLimitId,
+  LIMITS_COPY_ID,
+  LIMITS_OFFLINE_ID,
+  liveId,
+} from "./limits-parts.tsx"
+import { LIMITS_TEXT as T } from "./limits-text.ts"
+import type { LeadLimitState } from "./project-screen.tsx"
+import { LEAD_LIMIT_MAX } from "./project-text.ts"
+import {
+  type AccountUsage,
+  projectLabel,
+  type ProjectListRow,
+  type SettingChanges,
+} from "@domain/engine"
 import { usdMicros } from "./engine-overview-text.ts"
-import { OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
-import { type Navigate, PROJECT_NEW_PATH } from "./progressive.tsx"
+import { INLINE_ROW_LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
+import { useWaited } from "./notes/notes-screen.tsx"
+import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS } from "./shell/progressive.tsx"
 import { PROJECT_ADD_TEXT } from "./project-add-text.ts"
 
 /** Every fixed string of the Projects page, in the spec's words. */
 export const PROJECTS_TEXT = {
   title: `Projects`,
-  subtitle: `Each project's account, lead limit, queue and spend`,
+  subtitle: `Priorities determine how projects share run time.`,
   caption: `Projects`,
   project: `Project`,
   account: `Account · group`,
@@ -43,37 +66,31 @@ export const PROJECTS_TEXT = {
   error: `Couldn't load projects. Check your connection, then try again.`,
   refused: `The server refused to show these projects. Sign in again, or try again later.`,
   retry: `Try again`,
-  /**
-   * Runs going now against the lead limit; a limit of 0 reads "Off". The numbers decide, the
-   * texts are as the locale writes them (Arabic's "٠" is no `0`).
-   */
-  load: (running: number, runningText: string, limitText: string | null) =>
-    limitText === null
-      ? running === 0 ? `Lead limit Off` : `${runningText} running · lead limit Off`
-      : `${runningText} of ${limitText} running`,
+  /** Running counts use the locale's digits. The lead control already labels an absent cap. */
+  load: (runningText: string, limitText: string | null) =>
+    limitText === null ? `${runningText} running` : `${runningText} of ${limitText} running`,
   queuedCount: (n: string) => `${n} queued`,
   needsYouCount: (n: number, text: string) => `${text} need${n === 1 ? `s` : ``} you`,
-  /** An account the host has no sign-in for: none of its projects' runs start. */
-  noSignIn: `no sign-in`,
-  /** A project of no group, so with no account: none of its runs start. */
-  noAccount: `No account`,
+  noSignIn: `No sign-in on the host.`,
+  signIn: `Sign in on the host or open the project to switch accounts.`,
+  askAdmin: `Ask an admin to switch accounts.`,
+  noGroup: `No active group. New runs can’t start.`,
+  chooseGroup: `Open the project to choose a group.`,
 } as const
 
-/** A link or button alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
-
-/**
- * On a phone only the Project column shows, its second line carrying the rest, so nothing scrolls
- * sideways; every row is positioned, so its name link's `::after` covers the whole row.
- */
+/** On narrow screens, place controls below the project's identity and activity. */
 const TABLE =
-  `[&_tbody_tr]:relative max-sm:[&_th:not(:first-child)]:hidden max-sm:[&_td:not(:first-child)]:hidden max-sm:[&_td]:px-4 max-sm:[&_th]:px-4`
-
-/** The name link: the whole row is its target, through a stretched `::after`. */
-const ROW_LINK =
-  `font-medium truncate after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus`
+  `max-lg:[&_tr]:grid max-lg:[&_tr]:grid-cols-1 max-lg:[&_th:not(:first-child)]:hidden max-lg:[&_td:not(:first-child,:last-child)]:hidden max-lg:[&_td]:px-4 max-lg:[&_td:last-child]:pt-0 max-lg:[&_th]:px-4 max-lg:[&_table]:w-full max-lg:[&_table]:table-fixed lg:[&_td]:px-2 lg:[&_th]:px-2`
 
 export interface ProjectsScreenProps {
+  scope?: DashboardScope
+  online: boolean
+  canEdit: boolean
+  changes?: SettingChanges | null
+  leadLimitOf: (name: string) => LeadLimitState
+  onLeadLimit: (name: string, next: number, known: number) => void
+  liveMessageOf: (name: string) => string | null
+  onLive: (name: string, live: boolean) => Promise<void>
   /** Every project, in the API's order; `null` until the first read arrives. */
   projects: ProjectListRow[] | null
   /** Why the last read failed: the server refused, or it could not be reached; `null`: it did not. */
@@ -94,10 +111,9 @@ export interface ProjectsScreenProps {
   singleKeys?: boolean
 }
 
-/** "2 of 3 running", or the lead limit Off: the one fact every row shows. */
+/** Every project shows its active count, even with no project limit. */
 export function loadText(row: ProjectListRow, format: Formatters): string {
   return PROJECTS_TEXT.load(
-    row.running,
     format.number(row.running),
     row.leadLimit === 0 ? null : format.number(row.leadLimit),
   )
@@ -130,13 +146,9 @@ function Header({ navigate, canAdd }: { navigate?: Navigate; canAdd: boolean }):
   )
 }
 
-/** Nothing for {@link SKELETON_DELAY_MS}, then skeletons shaped like the rows. */
+/** Nothing for a fast read, then skeletons shaped like the rows. */
 function Loading(): JSX.Element {
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const shown = useWaited(true)
   return (
     <div role="status" aria-label={PROJECTS_TEXT.loading} data-e2e="projects-loading">
       {shown ? <LoadingSkeleton rows={4} /> : null}
@@ -163,13 +175,21 @@ function Problem(
   { readAt = null, failure, onRetry }: Pick<ProjectsScreenProps, `readAt` | `failure` | `onRetry`>,
 ): JSX.Element | null {
   if (readAt !== null) {
-    return <OfflineCopy page={OfflinePage.Projects} at={readAt} dataE2E="projects-offline" />
+    return (
+      <OfflineCopy
+        page={OfflinePage.Projects}
+        at={readAt}
+        dataE2E="projects-offline"
+        id={LIMITS_COPY_ID}
+      />
+    )
   }
   return failure !== null ? <ReadError failure={failure} onRetry={onRetry} /> : null
 }
 
 /** The Projects page; see the module's comment. */
 export function ProjectsScreen(props: ProjectsScreenProps): JSX.Element {
+  const t = useAppText()
   const { projects, failure, onRetry, navigate } = props
   // A refused read means the server refuses this page, so adding a project cannot happen either.
   const canAdd = failure !== `refused`
@@ -190,7 +210,7 @@ export function ProjectsScreen(props: ProjectsScreenProps): JSX.Element {
                 <Button
                   href={PROJECT_NEW_PATH}
                   navigate={navigate}
-                  class={TAP}
+                  class={TOUCH_HEIGHT}
                   data-e2e="projects-empty-add"
                 >
                   {PROJECT_ADD_TEXT.title}
@@ -212,6 +232,32 @@ export function ProjectsScreen(props: ProjectsScreenProps): JSX.Element {
   return (
     <Stack gap="lg">
       <Header navigate={navigate} canAdd={canAdd} />
+      <DashboardGroups {...props.scope} />
+      {!!projects?.length && (
+        <div class="flex flex-wrap items-center justify-between gap-x-4 text-sm">
+          <div class="grid gap-2 text-muted lg:flex-1">
+            <p id="automation-help">{T.liveHelp}</p>
+            <p>{T.leadHelp}</p>
+          </div>
+          <div class="flex items-center gap-4">
+            <Link
+              class={`${INLINE_ROW_LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
+              href={RINGMASTER_PATHS.limits}
+              navigate={navigate}
+            >
+              {t.t(`Frame.limits`)}
+            </Link>
+            <Link
+              class={`${INLINE_ROW_LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
+              href={RINGMASTER_PATHS.priorities}
+              navigate={navigate}
+            >
+              {props.canEdit ? t.t(`Priorities.limitsLink`) : t.t(`Priorities.limitsViewLink`)}
+            </Link>
+          </div>
+        </div>
+      )}
+      {!props.online && <p id={LIMITS_OFFLINE_ID} class="text-sm text-muted">{T.offline}</p>}
       {body}
     </Stack>
   )
@@ -222,18 +268,24 @@ const shown = (n: number, format: Formatters): string | null => n === 0 ? null :
 
 /** The table over projects that exist. */
 function ProjectsTable(
-  { projects, accounts = [], projectHref, navigate, singleKeys = true }: ProjectsScreenProps & {
-    projects: ProjectListRow[]
-  },
+  { projects, accounts = [], projectHref, navigate, singleKeys = true, ...settings }:
+    & ProjectsScreenProps
+    & {
+      projects: ProjectListRow[]
+    },
 ): JSX.Element {
   const format = useFormat()
+  const t = useAppText()
+  const [dialog, onOpen] = useState<{ kind: `live`; name: string; live: boolean } | null>(null)
+  const lock = !settings.online ? LIMITS_OFFLINE_ID : settings.readAt ? LIMITS_COPY_ID : null
+  const editing = settings.canEdit && lock === null && !settings.failure
   const signedOut = new Set(accounts.filter((a) => !a.signedIn).map((a) => a.name))
-  const account = (row: ProjectListRow, extra = ``) => (
+  const account = (row: ProjectListRow) => (
     <AccountName
       name={row.account}
       group={row.group?.name ?? null}
       signedIn={row.account === null || !signedOut.has(row.account)}
-      class={extra}
+      canEdit={settings.canEdit}
     />
   )
   const columns: DataTableColumn<ProjectListRow, `name`>[] = [
@@ -244,22 +296,22 @@ function ProjectsTable(
         const queued = shown(row.queued, format)
         const needsYou = shown(row.needsYou, format)
         return (
-          <div class="flex min-w-48 max-w-sm flex-col gap-1 max-sm:min-w-0 max-sm:max-w-none">
+          <div class="grid min-w-0 grid-cols-1 gap-1 lg:w-32">
             <Link
               href={projectHref(row.name)}
               navigate={navigate}
-              class={ROW_LINK}
+              class={`${INLINE_ROW_LINK} ${TOUCH_HEIGHT} flex w-fit max-w-full items-center font-medium`}
               data-e2e="projects-row-link"
             >
-              <bdi>{row.name}</bdi>
+              <bdi class="wrap-anywhere">{row.name}</bdi>
             </Link>
-            {/* One line on a phone: the load truncates, the counts and the spend stay whole. */}
+
             <span
-              class="flex min-w-0 items-center gap-x-2 whitespace-nowrap text-muted sm:hidden"
+              class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-muted lg:hidden"
               data-e2e="projects-row-meta"
             >
-              <bdi class="w-0 min-w-0 flex-1 truncate">{loadText(row, format)}</bdi>
-              {account(row, `shrink-0`)}
+              <bdi class="rtl:text-right">{loadText(row, format)}</bdi>
+              {account(row)}
               {queued ? <bdi class="shrink-0">{PROJECTS_TEXT.queuedCount(queued)}</bdi> : null}
               {needsYou
                 ? <bdi class="shrink-0">{PROJECTS_TEXT.needsYouCount(row.needsYou, needsYou)}</bdi>
@@ -304,49 +356,145 @@ function ProjectsTable(
         </bdi>
       ),
     },
+    {
+      id: `settings`,
+      header: `${T.live} · ${t.t(`Project.leadLimit`)}`,
+      render: (project) => {
+        const { changes, leadLimitOf, liveMessageOf, onLeadLimit } = settings
+        const name = projectLabel(project.name)
+        const state = leadLimitOf(project.name)
+        const id = leadLimitId(project.name)
+        const switchId = liveId(project.name)
+        const liveMessage = liveMessageOf(project.name)
+        return (
+          <div
+            class="flex flex-col gap-1 lg:w-64"
+            data-e2e="limits-row"
+          >
+            <div class="flex flex-wrap items-end justify-between gap-2">
+              {/* The label makes the word a touch target too: a click on it presses the switch. */}
+              <label
+                title={T.liveHelp}
+                class={`${TOUCH_HEIGHT} inline-flex w-fit cursor-pointer flex-col items-start justify-end gap-1`}
+              >
+                <span class="text-xs text-muted lg:hidden" data-e2e="limits-live-label">
+                  {T.live}
+                </span>
+                <span class={`${TOUCH_HEIGHT} inline-flex items-center gap-2`}>
+                  <ToggleSwitch
+                    id={switchId}
+                    value={project.live}
+                    onChange={(live) => onOpen({ kind: `live`, name: project.name, live })}
+                    disabled={!editing}
+                    ariaLabel={T.liveOf(name)}
+                    aria-describedby={[
+                      `automation-help`,
+                      describedBy(lock, liveMessage, `${switchId}-message`),
+                    ].filter(Boolean).join(` `)}
+                  />
+                  {project.live ? T.on : T.off}
+                </span>
+              </label>
+              <div title={T.leadHelp} class="flex w-fit flex-col gap-1">
+                <span class="text-xs text-muted lg:hidden">{t.t(`Project.leadLimit`)}</span>
+                <NumberStepper
+                  id={id}
+                  value={state.value ?? project.leadLimit}
+                  onChange={(next) => onLeadLimit(project.name, next, project.leadLimit)}
+                  max={LEAD_LIMIT_MAX}
+                  zeroLabel={T.unlimited}
+                  disabled={!editing}
+                  label={T.leadLimitOf(name)}
+                  aria-describedby={describedBy(lock, state.message, `${id}-message`)}
+                />
+              </div>
+            </div>
+            {/* Right under the switch, and named, so it never reads as the lead limit's. */}
+            <ChangedLine
+              change={changes?.live[project.name]}
+              lead={T.liveChanged}
+              dataE2E="limits-live-changed"
+            />
+            {liveMessage
+              ? (
+                <span id={`${switchId}-message`}>
+                  <ErrorState message={liveMessage} dataE2E="limits-live-message" />
+                </span>
+              )
+              : null}
+            <ChangedLine
+              change={changes?.leadLimit[project.name]}
+              lead={T.leadLimitChanged}
+              dataE2E="limits-lead-changed"
+            />
+
+            {state.message
+              ? (
+                <span id={`${id}-message`}>
+                  <ErrorState message={state.message} dataE2E="limits-lead-message" />
+                </span>
+              )
+              : null}
+          </div>
+        )
+      },
+    },
   ]
   return (
-    <DataTable
-      class={TABLE}
-      columns={columns}
-      rows={projects}
-      sort={[]}
-      onSortChange={() => {}}
-      caption={PROJECTS_TEXT.caption}
-      captionHidden
-      rowKey={(row) => row.name}
-      rowDataE2E="projects-row"
-      cursor={{ onOpen: (row) => navigate?.(projectHref(row.name)), enabled: singleKeys }}
-    />
+    <>
+      <DataTable
+        class={TABLE}
+        columns={columns}
+        rows={projects}
+        sort={[]}
+        onSortChange={() => {}}
+        caption={PROJECTS_TEXT.caption}
+        captionHidden
+        rowKey={(row) => row.name}
+        rowDataE2E="projects-row"
+        cursor={{ onOpen: (row) => navigate?.(projectHref(row.name)), enabled: singleKeys }}
+      />
+      {dialog && editing && projects.some((row) => row.name === dialog.name) && (
+        <ConfirmChange
+          dialog={dialog}
+          onConfirm={() => settings.onLive(dialog.name, dialog.live)}
+          onClose={() => onOpen(null)}
+        />
+      )}
+    </>
   )
 }
 
-/**
- * An account's name and its group, with "no sign-in" in the danger tone when the host has none for
- * it, and "no account" in the danger tone for a project of no group, whose runs never start.
- */
+/** Show what blocks new runs and how the viewer can resolve it. */
 function AccountName(
-  { name, group, signedIn, class: extra }: {
+  { name, group, signedIn, canEdit }: {
     name: string | null
     group: string | null
     signedIn: boolean
-    class: string
+    canEdit: boolean
   },
 ): JSX.Element {
-  if (name === null) {
-    return (
-      <span class={`whitespace-nowrap text-danger ${extra}`} data-e2e="projects-row-account">
-        {PROJECTS_TEXT.noAccount}
-      </span>
-    )
-  }
+  const reason = name === null ? PROJECTS_TEXT.noGroup : signedIn ? null : PROJECTS_TEXT.noSignIn
   return (
-    <bdi class={`whitespace-nowrap ${extra}`} translate={false} data-e2e="projects-row-account">
-      {name}
-      {signedIn ? null : <span class="text-danger">{` · ${PROJECTS_TEXT.noSignIn}`}</span>}
-      {group === null
-        ? null
-        : <span class="text-muted" data-e2e="projects-row-group">{` · ${group}`}</span>}
+    <bdi class="wrap-anywhere whitespace-normal" data-e2e="projects-row-account">
+      {name === null ? null : <bdi translate={false}>{name}</bdi>}
+      {group === null ? null : (
+        <span class="text-muted" data-e2e="projects-row-group">
+          {` · `}
+          <bdi translate={false}>{group}</bdi>
+        </span>
+      )}
+      {reason && (
+        <>
+          <span class="block text-danger">{name === null ? reason : ` ${reason}`}</span>
+          {` `}
+          {name === null
+            ? PROJECTS_TEXT.chooseGroup
+            : canEdit
+            ? PROJECTS_TEXT.signIn
+            : PROJECTS_TEXT.askAdmin}
+        </>
+      )}
     </bdi>
   )
 }

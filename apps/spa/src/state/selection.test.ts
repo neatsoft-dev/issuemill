@@ -1,4 +1,5 @@
 import { expect } from "@std/expect"
+import { effect } from "@preact/signals"
 import { describe, it } from "@std/testing/bdd"
 import { ConnectionLostError, RealtimeRequestError } from "@spy4x/realtime"
 import type { SelectedGroup } from "@domain/groups"
@@ -35,6 +36,18 @@ function harness(options: { server?: SelectedGroup; cache?: SelectionCache } = {
 }
 
 describe("selection store", () => {
+  it(`never announces an empty selection while resolving the saved group or signing out`, async () => {
+    const { store } = harness()
+    const known: (string | null)[] = []
+    const stop = effect(() => {
+      if (store.known.value) known.push(store.groupId.value)
+    })
+    await store.refresh()
+    store.reset()
+    stop()
+    expect(known).toEqual([`home`])
+  })
+
   it("shows what the device cached until the server answers, then the server's group", async () => {
     const { store, cache } = harness({ cache: { groupId: "team", pending: false } })
     expect(store.groupId.value).toBe("team")
@@ -43,6 +56,23 @@ describe("selection store", () => {
 
     expect(store.groupId.value).toBe("home")
     expect(cache.get(USER)).toEqual({ groupId: "home", pending: false })
+  })
+
+  it("tells a selection not read yet from none, until the first read answers, even offline", async () => {
+    const online = harness({ server: { groupId: null, version: 0 } })
+    expect(online.store.known.value).toBe(false)
+    await online.store.refresh()
+    expect(online.store.known.value).toBe(true)
+    expect(online.store.groupId.value).toBeNull()
+
+    const offline = harness()
+    offline.state.reachable = false
+    await offline.store.refresh()
+    expect(offline.store.known.value).toBe(true)
+
+    expect(harness({ cache: { groupId: "team", pending: false } }).store.known.value).toBe(true)
+    offline.store.reset()
+    expect(offline.store.known.value).toBe(false)
   })
 
   it("keeps a choice made before the store started, and caches it", async () => {
@@ -152,6 +182,53 @@ describe("selection store", () => {
 
     expect(store.groupId.value).toBeNull()
     expect(cache.get(USER)).toBeNull()
+  })
+
+  describe("an offline choice sent while the person picks another group", () => {
+    /** A store with a pending "team" choice whose sends answer only when told to. */
+    function flushing() {
+      const sends: PromiseWithResolvers<SelectedGroup>[] = []
+      const store = createSelectionStore({
+        fetch: () => Promise.resolve({ groupId: "team", version: 2 }),
+        send: () => {
+          const send = Promise.withResolvers<SelectedGroup>()
+          sends.push(send)
+          return send.promise
+        },
+        readCache: () => ({ groupId: "team", pending: true }),
+        writeCache: () => {},
+      })
+      store.start(USER)
+      return { store, sends }
+    }
+
+    it("keeps the newer pick when the server takes the offline choice late", async () => {
+      const { store, sends } = flushing()
+      const read = store.refresh()
+      const pick = store.select("other")
+
+      sends[0].resolve({ groupId: "team", version: 2 })
+      await read
+
+      expect(store.groupId.value).toBe("other")
+      expect(store.pending.value).toBe(true)
+      sends[1].resolve({ groupId: "other", version: 3 })
+      await pick
+    })
+
+    it("keeps the newer pick pending when the server refuses the offline choice late", async () => {
+      const { store, sends } = flushing()
+      const read = store.refresh()
+      const pick = store.select("other")
+
+      sends[0].reject(new RealtimeRequestError("not_found", "Group not found"))
+      await read
+
+      expect(store.groupId.value).toBe("other")
+      expect(store.pending.value).toBe(true)
+      sends[1].resolve({ groupId: "other", version: 3 })
+      await pick
+    })
   })
 
   describe("a read in flight while the person picks a group", () => {

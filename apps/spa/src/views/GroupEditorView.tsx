@@ -1,31 +1,52 @@
-import { useEffect } from "preact/hooks"
+import { signal, useSignal } from "@preact/signals"
+import { useEffect, useState } from "preact/hooks"
 import { useLocation } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
-import { GroupEditorScreen, GroupTab, groupTabOf } from "@ui/group-editor-screen.tsx"
-import { memberLabel } from "@ui/group-members.tsx"
-import { useAppText } from "@ui/i18n.ts"
+import {
+  type GroupDialog,
+  GroupEditorScreen,
+  groupMenuActions,
+  GroupTab,
+  groupTabOf,
+} from "@ui/groups/group-editor-screen.tsx"
+import { memberLabel } from "@ui/groups/group-members.tsx"
+import { useAppText } from "@ui/shell/i18n.ts"
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { PendingInvitations } from "@ui/group-invitations.tsx"
-import { GroupTransferForm } from "@ui/group-transfer.tsx"
-import { canManageInvitations, GroupRole } from "@domain/groups"
-import type { GroupRow } from "@ui/groups-screen.tsx"
-import { moveTargetsOf } from "@ui/notes-screen.tsx"
-import { GROUP_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { PendingInvitations } from "@ui/groups/group-invitations.tsx"
+import { GroupTransferForm } from "@ui/groups/group-transfer.tsx"
+import { providerProofOf } from "@ui/auth/provider-proof.tsx"
+import { canManageInvitations, type GroupExportFormat, GroupRole } from "@domain/groups"
+import type { GroupRow } from "@ui/groups/groups-screen.tsx"
+import { moveTargetsOf } from "@ui/notes/notes-screen.tsx"
+import { GROUP_PATHS, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { UnsavedGuard } from "@spy4x/preact-ui/unsaved-guard"
 import { groupsStore } from "../state/groups.ts"
+import { leaveGuard } from "../state/leave.ts"
 import { membersStore } from "../state/members.ts"
 import { selectionStore } from "../state/selection.ts"
 import { billingStore } from "../state/billing.ts"
 import { invitationsStore } from "../state/invitations.ts"
+import { createSignInMethodsStore } from "../state/sign-in-methods.ts"
+import { isProviderProofFresh, withPasskeyProof } from "./provider-proof-fresh.ts"
 import { groupExportStore } from "../state/group-files.ts"
 import { GroupBillingView } from "./BillingViews.tsx"
 import { GroupActivityView } from "./GroupActivityView.tsx"
 import { toasts } from "../state/toasts.ts"
 import { isSpaPath } from "./spa-paths.ts"
-import { currentLayer } from "../modules.ts"
+import { sellingOn } from "../native-app.ts"
+import { currentLayer, notesOn } from "../modules.ts"
+import { languages } from "../i18n.ts"
 import { isolate } from "@spy4x/preact-ui/bdi"
+import { afterPalette } from "./palette-attach.ts"
+import { type GroupPageActions, readyActions } from "./shortcuts.ts"
 
 const network = createOnlineStatus()
+
+/**
+ * What the open group page lets the command palette do: the menu's Export, Transfer ownership,
+ * Leave and Delete that the person can pick now; `null` while no group's page is open.
+ */
+export const groupEditorPageActions = signal<GroupPageActions | null>(null)
 
 /** Whether the app has no network while a device copy is on: the editor says writing waits. */
 function offlineNow(): boolean {
@@ -92,29 +113,51 @@ export async function saveAndAnnounce(
   return true
 }
 
-/** The open group's plan, once the billing tab has read it; `null` until then. */
+/** The open group's plan, or `null` while billing is missing or belongs to another group. */
 function billingOf(groupId: string) {
   const current = billingStore.current.value
   return current?.groupId === groupId ? current.billing : null
 }
 
-/** The "Transfer ownership" dialog's body, wired to the members store. */
+/**
+ * The transfer dialog reads members and billing for this group. An account with no password
+ * confirms with a sign-in a moment ago, read from its sign-in methods; until they are read the
+ * password field shows, and the API decides.
+ */
 export function GroupTransfer(
   { groupId, group, onClose }: { groupId: string; group: GroupRow; onClose: () => void },
 ) {
   const team = membersStore
   const ours = team.groupId.value === groupId
+  const [methods] = useState(() => createSignInMethodsStore())
+  useEffect(() => void methods.load(), [])
+  useEffect(() => void billingStore.load(groupId), [groupId])
+  const providerProof = withPasskeyProof(
+    providerProofOf(
+      methods.methods.value,
+      isProviderProofFresh(methods.providerProofUntil.value),
+      methods.emailLink.value,
+    ),
+    methods,
+  )
+  const transfer = async () => {
+    // A refusal may mean the sign-in is no longer recent: the notice then says so.
+    if (!await transferAndRefresh(team, groupsStore) && providerProof) void methods.load()
+  }
   return (
     <GroupTransferForm
       groupName={group.name}
+      hasSubscription={billingOf(groupId)?.subscribed}
       role={group.role}
       members={ours ? team.members.value : null}
       draft={team.transferDraft.value}
       onDraftChange={(next) => (team.transferDraft.value = next)}
       transferring={team.transferring.value}
       error={ours ? team.transferError.value : null}
-      onTransfer={() => void transferAndRefresh(team, groupsStore)}
+      onTransfer={() => void transfer()}
       onCancel={onClose}
+      providerProof={providerProof}
+      proofNext={GROUP_PATHS.settings(groupId)}
     />
   )
 }
@@ -122,16 +165,20 @@ export function GroupTransfer(
 /**
  * `/groups/:groupId/:tab?`: the group's page on the tab its address names. The old plans page
  * (`/pricing`) opens the Billing tab, and an address with any other last part opens the
- * General tab, both in place of the address they came with.
+ * General tab, both in place of the address they came with. Inside the iOS and Android apps, which sell
+ * nothing, the Billing tab and `/pricing` open the General tab too.
  */
 export function GroupPage({ groupId, tab }: { groupId: string; tab?: string }) {
   const [, navigate] = useLocation()
-  const open = groupTabOf(tab)
+  const selling = sellingOn()
+  const known = groupTabOf(tab)
+  const open = known === GroupTab.BILLING && !selling ? null : known
   useEffect(() => {
     if (open !== null) return
-    navigate(tab === "pricing" ? GROUP_PATHS.billing(groupId) : GROUP_PATHS.settings(groupId), {
-      replace: true,
-    })
+    navigate(
+      tab === "pricing" && selling ? GROUP_PATHS.billing(groupId) : GROUP_PATHS.settings(groupId),
+      { replace: true },
+    )
   }, [open, tab, groupId])
   return open === null ? null : <GroupEditorView key={groupId} groupId={groupId} tab={open} />
 }
@@ -158,6 +205,7 @@ export function GroupEditorView(
         when={store.unsaved(groupId)}
         owns={(url) => isSpaPath(url.pathname)}
         navigate={navigate}
+        leaveGuard={leaveGuard}
         labels={{
           title: t.t(`GroupEditor.discardTitle`),
           message: discardMessage(t, groupId),
@@ -236,6 +284,41 @@ function ExistingGroup({ groupId, tab }: { groupId: string; tab: GroupTab }) {
   const movedTo = movedAll && store.groups.value.find((other) => other.id === movedAll.toGroupId)
   const memberRows = ours ? team.members.value : null
   const owner = memberRows?.find((member) => member.role === GroupRole.OWNER)
+  const isLastGroup = store.groups.value.length <= 1
+  const hasSubscription = billingOurs?.subscribed ?? false
+  const offline = offlineNow()
+  const exportJob = groupExportStore.exporting.value
+  const exporting = exportJob?.groupId === groupId ? exportJob.format : null
+  const failedExport = groupExportStore.failed.value
+  // The language is read at the click: the palette keeps this function across a language switch.
+  const exportGroup = (format: GroupExportFormat) =>
+    void groupExportStore.download(groupId, format, languages.translator.peek().language)
+  // The palette offers what the menu lets the person pick now. Both exports run at once, as the
+  // menu's do; the others open the menu's dialog through the screen, once the palette has closed.
+  const requestDialog = useSignal<GroupDialog | null>(null)
+  const ready = group
+    ? readyActions(groupMenuActions({
+      role: group.role,
+      members: memberRows,
+      hasTransfer: true,
+      hasExport: true,
+      isLastGroup,
+      hasSubscription,
+      offline,
+      exporting: exporting !== null,
+    }))
+    : []
+  useEffect(() => {
+    groupEditorPageActions.value = Object.fromEntries(ready.map((action) => [
+      action,
+      action === `export`
+        ? () => exportGroup(`json`)
+        : action === `exportSpreadsheets`
+        ? () => exportGroup(`csv`)
+        : () => afterPalette(document, () => requestDialog.value = action),
+    ]))
+    return () => groupEditorPageActions.value = null
+  }, [groupId, ready.join()])
   return (
     <GroupEditorScreen
       tab={tab}
@@ -252,14 +335,14 @@ function ExistingGroup({ groupId, tab }: { groupId: string; tab: GroupTab }) {
       errors={store.editorErrors.value}
       dirty={store.unsaved(groupId)}
       saving={working?.groupId === groupId && working.action === "save"}
-      offline={offlineNow()}
+      offline={offline}
       onSave={() => void saveAndAnnounce(store, groupId, toasts, t)}
-      onExport={() => void groupExportStore.download(groupId)}
-      exporting={groupExportStore.exporting.value === groupId}
-      exportFailed={groupExportStore.failed.value === groupId}
+      onExport={exportGroup}
+      exporting={exporting}
+      exportFailed={failedExport?.groupId === groupId ? failedExport.format : null}
       onDiscard={() => store.discard()}
-      isLastGroup={store.groups.value.length <= 1}
-      hasSubscription={billingOurs?.subscribed ?? false}
+      isLastGroup={isLastGroup}
+      hasSubscription={hasSubscription}
       members={ours ? team.members.value : null}
       memberCount={ours ? team.memberCount.value ?? undefined : undefined}
       membersError={ours ? team.loadError.value : null}
@@ -288,14 +371,14 @@ function ExistingGroup({ groupId, tab }: { groupId: string; tab: GroupTab }) {
           navigate(SCREEN_PATHS.groups)
         })}
       moveTargets={moveTargetsOf(store.groups.value, groupId)}
-      onMoveAll={(toGroupId) => void store.moveAll(groupId, toGroupId)}
+      onMoveAll={notesOn() ? (toGroupId) => void store.moveAll(groupId, toGroupId) : undefined}
       movingAll={working?.groupId === groupId && working.action === "moveAll"}
       moveAllError={failure?.action === "moveAll" ? failure.message : null}
       moveAllResult={movedAll &&
         {
           count: movedAll.count,
           tags: movedAll.tags,
-          toName: movedTo?.name ?? t.t(`GroupMoveAll.otherGroup`),
+          toName: movedTo?.name ?? null,
         }}
       moveAllRefusal={failure?.action === "moveAll" ? failure.plan ?? null : null}
       onMoveAllTargetChange={() => store.forgetMoveAll()}
@@ -314,14 +397,16 @@ function ExistingGroup({ groupId, tab }: { groupId: string; tab: GroupTab }) {
           actorRole={group.role}
           invitations={invitesOurs ? invites.invitations.value : null}
           error={invitesOurs ? invites.loadError.value : null}
-          revokingId={invites.revokingId.value}
-          revokeError={invites.revokeError.value}
+          revokingIds={invites.revokingIds.value}
+          revokeErrors={invites.revokeErrors.value}
           onRevoke={(invitationId) => void invites.revoke(invitationId)}
         />
       )}
       transfer={group
         ? (close) => <GroupTransfer groupId={groupId} group={group} onClose={close} />
         : undefined}
+      requestDialog={requestDialog.value}
+      onDialogRequested={() => requestDialog.value = null}
     />
   )
 }

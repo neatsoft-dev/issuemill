@@ -14,9 +14,10 @@ import { memoryLocation } from "wouter-preact/memory-location"
 import type { EngineRunPage } from "@domain/engine"
 import { UserMFAStatus, UserRole } from "@domain/identity"
 import { engineRunStore } from "../state/engine-run.ts"
+import { runForm } from "../state/run-forms.ts"
 import { MessageFailure } from "../state/run-message.ts"
 import { sessionState } from "../state/session.ts"
-import { messageCalls, messageDraft, messageError, RunView } from "./RunView.tsx"
+import { messageCalls, RunView } from "./RunView.tsx"
 
 const window = new Window({ url: `http://app.localhost/` })
 const NAMES = [
@@ -126,7 +127,7 @@ const settle = () => act(() => new Promise((done) => setTimeout(done, 0)))
 const find = (root: Element, hook: string) => root.querySelector(`[data-e2e="${hook}"]`)
 
 describe(`RunView`, () => {
-  it(`keeps the draft and the ended error with Copy message, then shows the run ended`, async () => {
+  it(`keeps the draft and the ended error with Copy instructions, then shows the run ended`, async () => {
     const sent: string[] = []
     messageCalls.request = (_id, text) => {
       sent.push(text)
@@ -150,6 +151,7 @@ describe(`RunView`, () => {
       await settle()
       expect(engineRunStore.run.value?.status).toBe(`running`)
       await act(() => (find(root, `engine-run-message`) as HTMLButtonElement).click())
+      const { messageDraft, messageError } = runForm(ID)
       await act(() => void (messageDraft.value = `Hold on`))
       const readsBefore = api.reads
       const form = find(root, `engine-run-message-form`) as HTMLFormElement
@@ -159,19 +161,19 @@ describe(`RunView`, () => {
         )
       )
       await settle()
-      // Refused: the draft stays, the ended error shows with Copy message, and the run reads again.
+      // Refused: the draft stays, the ended error shows with Copy instructions, and the run reads again.
       expect(sent).toEqual([`Hold on`])
       expect(api.reads).toBe(readsBefore + 1)
       expect([messageDraft.value, messageError.value]).toEqual([`Hold on`, MessageFailure.Ended])
       expect(find(root, `engine-run-message-error`)?.textContent).toContain(`The run ended`)
-      expect(find(root, `engine-run-message-error-copy`)?.textContent).toBe(`Copy message`)
-      // The read answers: the page shows the run ended, the draft in a notice with Copy message.
+      expect(find(root, `engine-run-message-error-copy`)?.textContent).toBe(`Copy instructions`)
+      // The read answers: the page shows the run ended, the draft in a notice with Copy instructions.
       await act(() => letRead())
       await settle()
       expect(engineRunStore.run.value?.status).toBe(`done`)
       expect(find(root, `engine-run-message-form`)).toBe(null)
       expect(find(root, `engine-run-message-ended`)?.textContent).toContain(`Hold on`)
-      expect(find(root, `engine-run-message-copy`)?.textContent).toBe(`Copy message`)
+      expect(find(root, `engine-run-message-copy`)?.textContent).toBe(`Copy instructions`)
     } finally {
       await act(() => render(null, root))
       root.remove()

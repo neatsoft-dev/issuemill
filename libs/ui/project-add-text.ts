@@ -11,7 +11,7 @@ export const PROJECT_ADD_TEXT = {
   label: `Repository name`,
   placeholder: `shop`,
   hint:
-    `A GitHub repository with a checkout on this machine. It starts with lead limit 0, so the lead does nothing there until you raise it.`,
+    `A GitHub repository with a checkout on this machine. Automation is off by default. Turn it on to allow new runs and automatic merges.`,
   account: `Account`,
   accountHint: `Its runs sign in as this account, and count against its limits.`,
   groupHint: `The project joins the account's group, and is offered only that group's accounts.`,
@@ -33,6 +33,7 @@ export const PROJECT_ADD_TEXT = {
     `Use the repository name only: letters, digits, dots, dashes and underscores, up to 100 characters.`,
   failed: `The project was not added. Try again.`,
   pickAccount: `Choose the account its runs sign in as.`,
+  openProjects: `Open Projects`,
 } as const
 
 /** Why a name was refused, or why the add did not go through. */
@@ -42,6 +43,8 @@ export type ProjectAddErrorKind =
   | `no_checkout`
   | `offline`
   | `failed`
+  | `added`
+  | `unknown`
   | `no_account`
   | `not_signed_in`
   | `no_group`
@@ -75,6 +78,10 @@ export function projectAddMessage({ kind, name }: ProjectAddError): string {
       return PROJECT_ADD_TEXT.offline
     case `failed`:
       return PROJECT_ADD_TEXT.failed
+    case `added`:
+      return `The server's answer didn't arrive, but ${name} is a project now.`
+    case `unknown`:
+      return `The server's answer didn't arrive, so ${name} may have been added. Check Projects before you try again.`
     case `no_account`:
       return PROJECT_ADD_TEXT.pickAccount
     case `not_signed_in`:
@@ -96,6 +103,6 @@ export function accountsFailedMessage(
   return offline ? PROJECT_ADD_TEXT.accountsOffline : PROJECT_ADD_TEXT.accountsUnreachable
 }
 
-/** The toast after an add, before the person lands on the project's page. */
+/** The toast after an add, wherever the person is by then. */
 export const projectAddedMessage = (name: string): string =>
-  `Added ${name}. The lead starts no runs here until you raise its lead limit.`
+  `Added ${name}. Turn on Automation to allow new runs and automatic merges.`

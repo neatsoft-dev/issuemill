@@ -1,33 +1,38 @@
 import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
-import { type DryRunDeps, dryRunEnv, PERMISSIONS, reviewEnv } from "./engine-review.ts"
-import { pushCommand } from "../../libs/server/engine-review/review.ts"
-import type { RunAccount } from "../../libs/server/engine-settings/groups.ts"
-import type { SignInReading } from "../../libs/server/engine-runs/account-token.ts"
+import { type DryRunDeps, dryRunEnv, PERMISSIONS, reviewEnv, siteHost } from "./engine-review.ts"
+import { pushCommand } from "../../libs/server/engine-review/+lib.ts"
+import type { RunAccount } from "../../libs/server/engine-settings/+lib.ts"
+import type { SignInReading } from "../../libs/server/engine-runs/+lib.ts"
 import { Provider } from "../../libs/domain/engine/provider.ts"
 
-Deno.test(`the engine:review task reaches only the database, writes only the runs folder and runs only systemctl, systemd-run, deno and the two Claude launchers`, async () => {
+/** The substitution that appends the ntfy server's host, as `engine:tick` has it. */
+const NET_HOSTS =
+  `$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts)`
+
+Deno.test(`the engine:review task reaches only the database and the hosts engine-net-hosts.ts names, writes only the runs folder and runs only systemctl, systemd-run, deno, the two Claude launchers and gitleaks`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
-  const words = config.tasks[`engine:review`].command.replace(/--env-file=\$\(.*?\) /, ``)
-    .split(` `)
+  // The substitution holds spaces, so it is shortened before the command is split on them.
+  const words = config.tasks[`engine:review`].command
+    .replace(NET_HOSTS, `<net-hosts>`).replace(/--env-file=\$\(.*?\) /, ``).split(` `)
   const flags = words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`))
-  expect(flags).toEqual([...PERMISSIONS])
+  expect(flags).toEqual(PERMISSIONS.map((flag) => flag.replace(NET_HOSTS, `<net-hosts>`)))
   expect(flags).toEqual([
     `--no-prompt`,
     `-E`,
-    `-N=$DB_HOST:$DB_PORT`,
+    `-N=$DB_HOST:$DB_PORT<net-hosts>`,
     `-R`,
     `-W=$HOME/.local/state/issuemill/runs`,
-    `--allow-run=systemctl,systemd-run,deno,claude,claude-as`,
+    `--allow-run=systemctl,systemd-run,deno,claude,claude-as,gitleaks`,
   ])
 })
 
 Deno.test(`the review unit only starts the runs, with claude and deno on its PATH`, async () => {
   const unit = await Deno.readTextFile(`infra/systemd/issuemill-engine-review.service`)
-  expect(unit).toMatch(/^TimeoutStartSec=30min$/m)
+  expect(unit).toMatch(/^TimeoutStartSec=165min$/m)
   expect(unit).toMatch(/^Environment=PATH=%h\/\.local\/bin:%h\/\.deno\/bin:/m)
   expect(unit).toMatch(
     /^ExecStart=\/bin\/sh %Y\/\.\.\/scripts\/engine-db-env\.sh %h\/\.deno\/bin\/deno task --config=%Y\/\.\.\/\.\.\/deno\.jsonc engine:review$/m,
@@ -55,6 +60,38 @@ Deno.test(`a review's commands get HOME and PATH only, never another setting`, (
     [`GH_TOKEN`, `token`],
   ])
   expect(reviewEnv((name) => env.get(name))).toEqual({ HOME: `/home/owner`, PATH: `/usr/bin` })
+})
+
+Deno.test(`the site host is read from the checkout's signals env file, that key only, or null`, async () => {
+  const paths: string[] = []
+  const file = `UMAMI_TOKEN=hunter2\nSIGNALS_SITE_HOST="example.com" # the site\n`
+  const read = (text: string | null) => (path: string) => {
+    paths.push(path)
+    return Promise.resolve(text)
+  }
+  expect(await siteHost(`/c/seed`, read(file))).toBe(`example.com`)
+  expect(paths).toEqual([`/c/seed/infra/envs/.env.signals`])
+  expect(await siteHost(`/c/seed`, read(null))).toBe(null)
+  expect(await siteHost(`/c/seed`, read(`UMAMI_TOKEN=hunter2\n`))).toBe(null)
+})
+
+Deno.test(`a signals env file that does not parse fails naming the file, never a value from it`, async () => {
+  for (
+    const text of [
+      `UMAMI_TOKEN="hunter2\n`,
+      `hunter2\n`,
+      `hunter2 x=1\n`,
+      `A=hunter2\r\n`,
+      `A=hunter2\rB=1\n`,
+    ]
+  ) {
+    const error = await siteHost(`/c/seed`, () => Promise.resolve(text)).then(
+      () => null,
+      (error: Error) => error,
+    )
+    expect(error?.message).toContain(`/c/seed/infra/envs/.env.signals`)
+    expect(error?.message).not.toContain(`hunter2`)
+  }
 })
 
 const CWD = `/home/owner/code/widgets`
@@ -180,13 +217,23 @@ Deno.test(`a dry run's claude receives no credentials`, async () => {
   }
 })
 
-Deno.test(`a group pool dry run uses the same Claude fallback as a real read`, async () => {
+Deno.test(`a group's dry run signs in as the Claude account a read would start on`, async () => {
+  const entry = { weight: 1, starts: 0 }
+  const codex = { account: `openai`, provider: Provider.Codex, ...entry }
+  const claude = { account: `work`, provider: Provider.Claude, ...entry }
   const run = {
     account: `openai`,
     problem: null,
-    pool: { claude: `work`, available: [{ account: `work`, provider: Provider.Claude }] },
+    pool: { group: `g`, available: [codex, claude] },
   }
   const { deps, calls } = dryDeps(run, { signIn: SETUP_TOKEN }, Provider.Codex)
   await dryRunEnv(deps, CWD)
   expect(calls.signIn).toEqual([`work`])
+
+  const none = { ...run, pool: { group: `g`, available: [codex] } }
+  const refused = dryDeps(none, { signIn: SETUP_TOKEN }, Provider.Codex)
+  expect(await dryRunEnv(refused.deps, CWD)).toEqual({
+    refused: `the dry run cannot sign in as openai: no eligible Claude account in its group`,
+  })
+  expect(refused.calls.signIn).toEqual([])
 })

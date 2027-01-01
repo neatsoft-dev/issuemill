@@ -1,4 +1,5 @@
 import {
+  GuestReminderKind,
   PictureCancelCommand,
   PictureConfirmCommand,
   PictureRemoveCommand,
@@ -19,7 +20,7 @@ import {
   AttachmentListQuery,
   AttachmentRemoveCommand,
   AttachmentSignCommand,
-} from "@domain/notes"
+} from "@domain/attachments"
 import {
   createAttachmentCancelHandler,
   createAttachmentConfirmHandler,
@@ -27,18 +28,20 @@ import {
   createAttachmentListHandler,
   createAttachmentRemoveHandler,
   createAttachmentSignHandler,
-} from "../features/notes/attachments.ts"
+} from "../features/attachments/attachments.ts"
 import { attachmentDependencies } from "./attachment-dependencies.ts"
 import { queryBus } from "@api/services/queryBus.ts"
 import { eventBus, subscribe } from "@api/services/eventBus.ts"
 import { db, sql } from "@api/services/db.ts"
-import { log } from "@api/services/log.ts"
+import { createGuestGate } from "@api/cqrs/guest-gate.ts"
+import { log, logger } from "@api/services/log.ts"
 import { config } from "@api/services/config.ts"
 import { createIdempotencyMiddleware, PostgresIdempotencyStore } from "@spy4x/server/idempotency"
 import { entitlementGate } from "@api/cqrs/entitlements.ts"
 import { useCommandMiddleware } from "@api/cqrs/command-middleware.ts"
 import {
   EngineAccountGroupCommand,
+  EngineAccountPauseSetCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineCeilingSetCommand,
@@ -59,18 +62,22 @@ import {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWorkstationCpuSetCommand,
+  FeedbackSendCommand,
   OnboardingMarkCommand,
   PreferencesDeviceCommand,
   PreferencesSaveCommand,
   PushRegisterCommand,
   PushRemoveCommand,
   UserProfileUpdateCommand,
+  WeeklyDigestSaveCommand,
 } from "@api/cqrs/commands.ts"
 import {
   OnboardingGetQuery,
   PreferencesGetQuery,
   PushListQuery,
   UserProfileGetQuery,
+  WeeklyDigestGetQuery,
 } from "@api/cqrs/queries.ts"
 import {
   GroupActivityQuery,
@@ -112,7 +119,7 @@ import {
   createMyInvitationsHandler,
 } from "../features/groups/invitations.ts"
 import { invitationDependencies } from "./invitation-dependencies.ts"
-import { userProfileGetHandler } from "@api/cqrs/query-handlers/user-profile-get.ts"
+import { createUserProfileGetHandler } from "@api/cqrs/query-handlers/user-profile-get.ts"
 import { createUserProfileUpdateHandler } from "../features/profile/handlers.ts"
 import {
   createPushListHandler,
@@ -128,6 +135,12 @@ import {
   createPreferencesGetHandler,
   createPreferencesSaveHandler,
 } from "../features/preferences/handlers.ts"
+import {
+  createWeeklyDigestGetHandler,
+  createWeeklyDigestSaveHandler,
+} from "../features/weekly-digest/handlers.ts"
+import { createFeedbackSendHandler } from "../features/feedback/handlers.ts"
+import { feedbackDependencies } from "./feedback-dependencies.ts"
 import {
   createGroupChangesHandler,
   createGroupCreateHandler,
@@ -163,13 +176,16 @@ import {
   createNotificationUnreadCountHandler,
 } from "../features/notifications/handlers.ts"
 import {
+  createImportCancelHandler,
   createImportCheckHandler,
   createImportCommitHandler,
   createImportCreateHandler,
   createImportGetHandler,
   createImportListHandler,
+  createImportOptionsHandler,
   createImportUndoHandler,
 } from "../features/imports/handlers.ts"
+import { freeGroupCap, groupPlanOf } from "./free-group-cap.ts"
 import { importDependencies } from "./import-dependencies.ts"
 import {
   createTagCreateHandler,
@@ -203,30 +219,40 @@ import {
   createBillingCheckoutHandler,
   createBillingGetHandler,
   createBillingPortalHandler,
+  createBillingPurchaseHandler,
   createBillingTrialHandler,
 } from "../features/billing/handlers.ts"
-import { billingDependencies } from "./billing-dependencies.ts"
-import { engineAnswerHandler } from "@api/cqrs/command-handlers/engine-answer.ts"
-import { engineAnswerUndoHandler } from "@api/cqrs/command-handlers/engine-answer-undo.ts"
-import { engineChatRetryHandler } from "@api/cqrs/command-handlers/engine-chat-retry.ts"
-import { engineChatSendHandler } from "@api/cqrs/command-handlers/engine-chat-send.ts"
-import { engineRunMessageHandler } from "@api/cqrs/command-handlers/engine-run-message.ts"
-import { engineRunStopHandler } from "@api/cqrs/command-handlers/engine-run-stop.ts"
-import { engineProjectAddHandler } from "@api/cqrs/command-handlers/engine-project-add.ts"
-import { engineProjectLeadLimitHandler } from "@api/cqrs/command-handlers/engine-project-lead-limit.ts"
-import { engineGroupLimitHandler } from "@api/cqrs/command-handlers/engine-group-limit.ts"
-import { enginePauseSetHandler } from "@api/cqrs/command-handlers/engine-pause-set.ts"
-import { engineProjectLiveHandler } from "@api/cqrs/command-handlers/engine-project-live.ts"
-import { engineProjectChecksHandler } from "@api/cqrs/command-handlers/engine-project-checks.ts"
-import { engineProjectStopHandler } from "@api/cqrs/command-handlers/engine-project-stop.ts"
-import { engineProjectReviewHandler } from "@api/cqrs/command-handlers/engine-project-review.ts"
-import { engineProjectAccountHandler } from "@api/cqrs/command-handlers/engine-project-account.ts"
-import { engineAccountGroupHandler } from "@api/cqrs/command-handlers/engine-account-group.ts"
-import { engineProjectGroupHandler } from "@api/cqrs/command-handlers/engine-project-group.ts"
-import { engineCeilingSetHandler } from "@api/cqrs/command-handlers/engine-ceiling-set.ts"
-import { engineLoadLimitsSetHandler } from "@api/cqrs/command-handlers/engine-load-limits-set.ts"
-import { enginePrioritiesSetHandler } from "@api/cqrs/command-handlers/engine-priorities-set.ts"
-import { enginePushTestHandler } from "@api/cqrs/command-handlers/engine-push-test.ts"
+import {
+  createPersonalBillingCheckoutHandler,
+  createPersonalBillingPortalHandler,
+} from "../features/billing/personal-handlers.ts"
+import { billingDependencies, personalBillingDependencies } from "./billing-dependencies.ts"
+import {
+  createEngineAccountGroupHandler,
+  createEngineAccountPauseSetHandler,
+  createEngineAnswerHandler,
+  createEngineAnswerUndoHandler,
+  createEngineCeilingSetHandler,
+  createEngineChatRetryHandler,
+  createEngineChatSendHandler,
+  createEngineGroupLimitHandler,
+  createEngineLoadLimitsSetHandler,
+  createEnginePauseSetHandler,
+  createEnginePrioritiesSetHandler,
+  createEngineProjectAccountHandler,
+  createEngineProjectAddHandler,
+  createEngineProjectChecksHandler,
+  createEngineProjectGroupHandler,
+  createEngineProjectLeadLimitHandler,
+  createEngineProjectLiveHandler,
+  createEngineProjectReviewHandler,
+  createEngineProjectStopHandler,
+  createEnginePushTestHandler,
+  createEngineRunMessageHandler,
+  createEngineRunStopHandler,
+  createEngineWorkstationCpuSetHandler,
+} from "../features/engine/handlers.ts"
+import { engineDependencies } from "./engine-dependencies.ts"
 import {
   NotificationListQuery,
   NotificationMarkAllReadCommand,
@@ -255,21 +281,25 @@ import {
   TagUpdateCommand,
 } from "@domain/tags"
 import {
+  ImportCancelCommand,
   ImportCheckQuery,
   ImportCommitCommand,
   ImportCreateCommand,
   ImportGetQuery,
   ImportListQuery,
+  ImportOptionsCommand,
   ImportUndoCommand,
 } from "@domain/imports"
 import {
   BillingCheckoutCommand,
   BillingGetQuery,
   BillingPortalCommand,
+  BillingPurchaseCommand,
   BillingTrialQuery,
+  PersonalBillingCheckoutCommand,
+  PersonalBillingPortalCommand,
 } from "@domain/billing"
 import {
-  GroupOwnershipTransferredEvent,
   GroupSelectedEvent,
   OnboardingMarkedEvent,
   PreferencesUpdatedEvent,
@@ -283,7 +313,6 @@ import { realtimeOnPushDevicesUpdatedHandler } from "@api/cqrs/event-handlers/re
 import { realtimeOnOnboardingMarkedHandler } from "@api/cqrs/event-handlers/realtime-on-onboarding-marked.ts"
 import { realtimeOnPreferencesUpdatedHandler } from "@api/cqrs/event-handlers/realtime-on-preferences-updated.ts"
 import { realtimeOnUserSignedOutHandler } from "@api/cqrs/event-handlers/realtime-on-user-signed-out.ts"
-import { pushOnOwnershipTransferredHandler } from "@api/cqrs/event-handlers/push-on-ownership-transferred.ts"
 
 // Audit rows have no listener: sign-up, sign-in, sign-out and the profile change write their
 // `auth_audits` row in the transaction of the change itself, so the change and its row are kept
@@ -298,19 +327,24 @@ import { pushOnOwnershipTransferredHandler } from "@api/cqrs/event-handlers/push
 //   request, so a failure here delays the close by one interval at most.
 // - The hint listeners are best-effort for the same reason. A hint a tab misses is caught up
 //   by the read the page makes whenever its socket opens again.
-// - The push to a group's new owner is a courtesy: the transfer is already committed, and the new
-//   owner sees it in their groups whether the push arrives or not.
 subscribe(UserSignedOutEvent, realtimeOnUserSignedOutHandler)
 subscribe(UserProfileUpdatedEvent, realtimeOnUserProfileUpdatedHandler)
 subscribe(PushDevicesUpdatedEvent, realtimeOnPushDevicesUpdatedHandler)
 subscribe(OnboardingMarkedEvent, realtimeOnOnboardingMarkedHandler)
 subscribe(PreferencesUpdatedEvent, realtimeOnPreferencesUpdatedHandler)
 subscribe(GroupSelectedEvent, realtimeOnGroupSelectedHandler)
-subscribe(GroupOwnershipTransferredEvent, pushOnOwnershipTransferredHandler)
 
 // After the session gate (added where the bus is built), in the order `command-middleware.ts`
 // explains. The idempotency store needs the database, so it is attached here and not there.
 useCommandMiddleware(commandBus, {
+  guests: createGuestGate({
+    isGuest: (userId) => db.guests.isGuest(userId),
+    // A refused invite reminds the guest, once, to keep the account.
+    onRefused: (action, userId) =>
+      action === "invite"
+        ? signIn.guests.remind(userId, GuestReminderKind.Invite)
+        : Promise.resolve(),
+  }),
   idempotency: createIdempotencyMiddleware({
     store: new PostgresIdempotencyStore(sql),
     onStoreFailure: log,
@@ -334,27 +368,53 @@ commandBus.register(
   OnboardingMarkCommand,
   createOnboardingMarkHandler({ onboarding: db.onboarding, emit: (event) => eventBus.emit(event) }),
 )
-commandBus.register(EngineAnswerCommand, engineAnswerHandler)
-commandBus.register(EngineAnswerUndoCommand, engineAnswerUndoHandler)
-commandBus.register(EngineRunStopCommand, engineRunStopHandler)
-commandBus.register(EngineRunMessageCommand, engineRunMessageHandler)
-commandBus.register(EngineChatSendCommand, engineChatSendHandler)
-commandBus.register(EngineChatRetryCommand, engineChatRetryHandler)
-commandBus.register(EngineProjectAddCommand, engineProjectAddHandler)
-commandBus.register(EngineProjectLeadLimitCommand, engineProjectLeadLimitHandler)
-commandBus.register(EngineGroupLimitCommand, engineGroupLimitHandler)
-commandBus.register(EnginePauseSetCommand, enginePauseSetHandler)
-commandBus.register(EngineProjectLiveCommand, engineProjectLiveHandler)
-commandBus.register(EngineProjectChecksCommand, engineProjectChecksHandler)
-commandBus.register(EngineProjectStopCommand, engineProjectStopHandler)
-commandBus.register(EngineProjectReviewCommand, engineProjectReviewHandler)
-commandBus.register(EngineProjectAccountCommand, engineProjectAccountHandler)
-commandBus.register(EngineAccountGroupCommand, engineAccountGroupHandler)
-commandBus.register(EngineProjectGroupCommand, engineProjectGroupHandler)
-commandBus.register(EngineCeilingSetCommand, engineCeilingSetHandler)
-commandBus.register(EngineLoadLimitsSetCommand, engineLoadLimitsSetHandler)
-commandBus.register(EnginePrioritiesSetCommand, enginePrioritiesSetHandler)
-commandBus.register(EnginePushTestCommand, enginePushTestHandler)
+commandBus.register(EngineAnswerCommand, createEngineAnswerHandler(engineDependencies))
+commandBus.register(EngineAnswerUndoCommand, createEngineAnswerUndoHandler(engineDependencies))
+commandBus.register(EngineRunStopCommand, createEngineRunStopHandler(engineDependencies))
+commandBus.register(EngineRunMessageCommand, createEngineRunMessageHandler(engineDependencies))
+commandBus.register(EngineChatSendCommand, createEngineChatSendHandler(engineDependencies))
+commandBus.register(EngineChatRetryCommand, createEngineChatRetryHandler(engineDependencies))
+commandBus.register(EngineProjectAddCommand, createEngineProjectAddHandler(engineDependencies))
+commandBus.register(
+  EngineProjectLeadLimitCommand,
+  createEngineProjectLeadLimitHandler(engineDependencies),
+)
+commandBus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(engineDependencies))
+commandBus.register(EnginePauseSetCommand, createEnginePauseSetHandler(engineDependencies))
+commandBus.register(
+  EngineAccountPauseSetCommand,
+  createEngineAccountPauseSetHandler(engineDependencies),
+)
+commandBus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(engineDependencies))
+commandBus.register(
+  EngineProjectChecksCommand,
+  createEngineProjectChecksHandler(engineDependencies),
+)
+commandBus.register(EngineProjectStopCommand, createEngineProjectStopHandler(engineDependencies))
+commandBus.register(
+  EngineProjectReviewCommand,
+  createEngineProjectReviewHandler(engineDependencies),
+)
+commandBus.register(
+  EngineProjectAccountCommand,
+  createEngineProjectAccountHandler(engineDependencies),
+)
+commandBus.register(EngineAccountGroupCommand, createEngineAccountGroupHandler(engineDependencies))
+commandBus.register(EngineProjectGroupCommand, createEngineProjectGroupHandler(engineDependencies))
+commandBus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(engineDependencies))
+commandBus.register(
+  EngineLoadLimitsSetCommand,
+  createEngineLoadLimitsSetHandler(engineDependencies),
+)
+commandBus.register(
+  EngineWorkstationCpuSetCommand,
+  createEngineWorkstationCpuSetHandler(engineDependencies),
+)
+commandBus.register(
+  EnginePrioritiesSetCommand,
+  createEnginePrioritiesSetHandler(engineDependencies),
+)
+commandBus.register(EnginePushTestCommand, createEnginePushTestHandler(engineDependencies))
 commandBus.register(
   PreferencesSaveCommand,
   createPreferencesSaveHandler({
@@ -366,7 +426,12 @@ commandBus.register(
   PreferencesDeviceCommand,
   createPreferencesDeviceHandler({ preferences: db.preferences }),
 )
-commandBus.register(GroupCreateCommand, createGroupCreateHandler(db.group))
+commandBus.register(
+  WeeklyDigestSaveCommand,
+  createWeeklyDigestSaveHandler({ weeklyDigest: db.weeklyDigest }),
+)
+commandBus.register(FeedbackSendCommand, createFeedbackSendHandler(feedbackDependencies))
+commandBus.register(GroupCreateCommand, createGroupCreateHandler(db.group, freeGroupCap))
 commandBus.register(
   GroupSelectCommand,
   createGroupSelectHandler(db.group, { emit: (event) => eventBus.emit(event) }),
@@ -374,11 +439,14 @@ commandBus.register(
 commandBus.register(GroupRenameCommand, createGroupRenameHandler(db.group))
 commandBus.register(GroupUpdateDetailsCommand, createGroupUpdateDetailsHandler(db.group))
 commandBus.register(GroupDeleteCommand, createGroupDeleteHandler(db.group))
-commandBus.register(GroupRestoreCommand, createGroupRestoreHandler(db.group))
+commandBus.register(
+  GroupRestoreCommand,
+  createGroupRestoreHandler(db.group, { freeGroupCap, planOf: groupPlanOf }),
+)
 commandBus.register(GroupMemberRoleCommand, createGroupMemberRoleHandler(db.group))
 commandBus.register(GroupMemberRemoveCommand, createGroupMemberRemoveHandler(db.group))
 commandBus.register(GroupLeaveCommand, createGroupLeaveHandler(db.group))
-commandBus.register(GroupTransferCommand, wireGroupTransferHandler({ db, signIn, eventBus }))
+commandBus.register(GroupTransferCommand, wireGroupTransferHandler({ db, signIn }))
 commandBus.register(GroupMoveAllCommand, createGroupMoveAllHandler(db.group, db.groupData))
 commandBus.register(GroupExportCommand, createGroupExportHandler(groupFileDependencies))
 commandBus.register(GroupImportCommand, createGroupImportHandler(groupFileDependencies))
@@ -404,16 +472,31 @@ commandBus.register(PictureCancelCommand, createPictureCancelHandler(pictureDepe
 commandBus.register(PictureRemoveCommand, createPictureRemoveHandler(pictureDependencies))
 commandBus.register(ImportCreateCommand, createImportCreateHandler(importDependencies))
 commandBus.register(ImportCommitCommand, createImportCommitHandler(importDependencies))
+commandBus.register(ImportOptionsCommand, createImportOptionsHandler(importDependencies))
 commandBus.register(ImportUndoCommand, createImportUndoHandler(importDependencies))
+commandBus.register(ImportCancelCommand, createImportCancelHandler(importDependencies))
 queryBus.register(ImportGetQuery, createImportGetHandler(importDependencies))
 queryBus.register(ImportListQuery, createImportListHandler(importDependencies))
 queryBus.register(ImportCheckQuery, createImportCheckHandler(importDependencies))
 commandBus.register(BillingCheckoutCommand, createBillingCheckoutHandler(billingDependencies))
 commandBus.register(BillingPortalCommand, createBillingPortalHandler(billingDependencies))
-queryBus.register(UserProfileGetQuery, userProfileGetHandler)
+commandBus.register(BillingPurchaseCommand, createBillingPurchaseHandler(billingDependencies))
+commandBus.register(
+  PersonalBillingCheckoutCommand,
+  createPersonalBillingCheckoutHandler(personalBillingDependencies),
+)
+commandBus.register(
+  PersonalBillingPortalCommand,
+  createPersonalBillingPortalHandler(personalBillingDependencies),
+)
+queryBus.register(UserProfileGetQuery, createUserProfileGetHandler(db))
 queryBus.register(PushListQuery, createPushListHandler({ webPush: getWebPush }))
 queryBus.register(OnboardingGetQuery, createOnboardingGetHandler({ onboarding: db.onboarding }))
 queryBus.register(PreferencesGetQuery, createPreferencesGetHandler({ preferences: db.preferences }))
+queryBus.register(
+  WeeklyDigestGetQuery,
+  createWeeklyDigestGetHandler({ weeklyDigest: db.weeklyDigest }),
+)
 queryBus.register(GroupListQuery, createGroupListHandler(db.group))
 queryBus.register(GroupGetQuery, createGroupGetHandler(db.group))
 queryBus.register(GroupImportCheckQuery, createGroupImportCheckHandler(groupFileDependencies))
@@ -438,30 +521,21 @@ commandBus.register(
   createNotificationMarkAllReadHandler(db.notification),
 )
 
-// The notes example: off with NOTES=false, and then the buses refuse every note, tag, attachment
-// and note-widget command and query as one with no handler.
+// Tags stay on with NOTES=false: a product tags its own records without the notes.
+commandBus.register(TagCreateCommand, createTagCreateHandler(tagDependencies))
+commandBus.register(TagUpdateCommand, createTagUpdateHandler(tagDependencies))
+commandBus.register(TagDeleteCommand, createTagDeleteHandler(tagDependencies))
+queryBus.register(TagListQuery, createTagListHandler(tagDependencies))
+queryBus.register(TagGetQuery, createTagGetHandler(tagDependencies))
+
+// The notes example: off with NOTES=false, and then the buses refuse every note and note-widget
+// command and query as one with no handler.
 if (config.notes.on) {
   commandBus.register(NoteCreateCommand, createNoteCreateHandler(noteDependencies))
   commandBus.register(NoteUpdateCommand, createNoteUpdateHandler(noteDependencies))
   commandBus.register(NoteDeleteCommand, createNoteDeleteHandler(noteDependencies))
   commandBus.register(NoteRestoreCommand, createNoteRestoreHandler(noteDependencies))
   commandBus.register(NoteMoveCommand, createNoteMoveHandler(noteDependencies))
-  commandBus.register(TagCreateCommand, createTagCreateHandler(tagDependencies))
-  commandBus.register(AttachmentSignCommand, createAttachmentSignHandler(attachmentDependencies))
-  commandBus.register(
-    AttachmentConfirmCommand,
-    createAttachmentConfirmHandler(attachmentDependencies),
-  )
-  commandBus.register(
-    AttachmentRemoveCommand,
-    createAttachmentRemoveHandler(attachmentDependencies),
-  )
-  commandBus.register(
-    AttachmentCancelCommand,
-    createAttachmentCancelHandler(attachmentDependencies),
-  )
-  commandBus.register(TagUpdateCommand, createTagUpdateHandler(tagDependencies))
-  commandBus.register(TagDeleteCommand, createTagDeleteHandler(tagDependencies))
   queryBus.register(NoteListQuery, createNoteListHandler(noteDependencies))
   queryBus.register(NoteGetQuery, createNoteGetHandler(noteDependencies))
   queryBus.register(NoteLocateQuery, createNoteLocateHandler(noteDependencies))
@@ -477,13 +551,29 @@ if (config.notes.on) {
   queryBus.register(NoteTotalWidgetQuery, createNoteTotalWidgetHandler(noteWidgetDependencies))
   queryBus.register(NoteAddedWidgetQuery, createNoteAddedWidgetHandler(noteWidgetDependencies))
   queryBus.register(NoteSeriesWidgetQuery, createNoteSeriesWidgetHandler(noteWidgetDependencies))
-  queryBus.register(TagListQuery, createTagListHandler(tagDependencies))
+}
+
+// Attachments, on every kind the product serves (`attachmentKinds`): the notes' kind only while
+// the notes are on. With no kind, the buses refuse every attachment command and query.
+if (attachmentDependencies.kinds.length > 0) {
+  commandBus.register(AttachmentSignCommand, createAttachmentSignHandler(attachmentDependencies))
+  commandBus.register(
+    AttachmentConfirmCommand,
+    createAttachmentConfirmHandler(attachmentDependencies),
+  )
+  commandBus.register(
+    AttachmentRemoveCommand,
+    createAttachmentRemoveHandler(attachmentDependencies),
+  )
+  commandBus.register(
+    AttachmentCancelCommand,
+    createAttachmentCancelHandler(attachmentDependencies),
+  )
   queryBus.register(AttachmentListQuery, createAttachmentListHandler(attachmentDependencies))
   queryBus.register(
     AttachmentDownloadQuery,
     createAttachmentDownloadHandler(attachmentDependencies),
   )
-  queryBus.register(TagGetQuery, createTagGetHandler(tagDependencies))
 }
 
-console.log("✅ CQRS handlers initialized")
+logger.info("✅ CQRS handlers initialized")

@@ -99,8 +99,8 @@ test.describe("the admin app's API tokens", () => {
       await ops.getByRole("navigation", { name: "Admin sections" })
         .getByRole("link", { name: "API tokens" }).click()
       await expect(ops.locator("[data-e2e=admin-api-tokens-title]")).toBeVisible()
-      await ops.locator("[data-e2e=admin-api-tokens-state]").getByRole("button", { name: /^Live/ })
-        .click()
+      await ops.locator("[data-e2e=admin-api-tokens-filters] [data-e2e=filter-state]").click()
+      await ops.getByRole("menuitemradio", { name: /^Live/ }).click()
       await expect(ops).toHaveURL(`${adminBase}/api-tokens?state=live`)
       const row = ops.locator("[data-e2e=admin-api-tokens-list] tr", { hasText: tokenName })
       await expect(row).toContainText(personEmail)
@@ -118,21 +118,21 @@ test.describe("the admin app's API tokens", () => {
       expect(refused.status()).toBe(401)
 
       // The owner's name opens their tokens tab, where the token now shows revoked.
-      await ops.locator("[data-e2e=admin-api-tokens-state]").getByRole("button", {
-        name: /^Revoked/,
-      }).click()
+      await ops.locator("[data-e2e=admin-api-tokens-filters] [data-e2e=filter-state]").click()
+      await ops.getByRole("menuitemradio", { name: /^Revoked/ }).click()
       await ops.locator("[data-e2e=admin-api-tokens-list] tr", { hasText: tokenName })
         .getByRole("link").click()
       await expect(ops).toHaveURL(/\/users\/\d+\?tab=api-tokens$/)
       await expect(ops.locator("[data-e2e=admin-person-api-tokens]")).toContainText(tokenName)
       await expect(ops.locator("[data-e2e=admin-api-token-state-revoked]")).toBeVisible()
 
-      // The device shows by its label only, and goes after a confirm.
+      // The device shows by its browser's name only, never its id, and goes after a confirm.
       await ops.getByRole("tab", { name: "Devices" }).click()
       const devices = ops.locator("[data-e2e=admin-person-devices]")
-      await expect(devices).toContainText(`Device ${deviceId.slice(-8)}`)
+      await expect(devices.getByRole("listitem")).toHaveCount(1)
+      await expect(devices).not.toContainText(deviceId.slice(-8))
       await expect(devices).not.toContainText("push.example.com")
-      await devices.getByRole("button", { name: `Remove device ${deviceId.slice(-8)}` }).click()
+      await devices.getByRole("button", { name: /^Remove / }).click()
       await ops.locator("[data-e2e=admin-api-tokens-confirm]").click()
       await expect(ops.locator("[data-e2e=toasts]")).toContainText(" removed.")
       await expect(devices).toHaveText("No devices get push notifications.")

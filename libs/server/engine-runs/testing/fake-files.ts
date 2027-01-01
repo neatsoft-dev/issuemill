@@ -43,7 +43,7 @@ export function fakeFiles(): FakeFiles {
       return Promise.resolve()
     },
     writePrivate(path, text) {
-      files.set(path, encode(text))
+      files.set(path, typeof text === `string` ? encode(text) : text)
       modes.set(path, 0o600)
       return Promise.resolve()
     },
@@ -62,5 +62,15 @@ export function fakeFiles(): FakeFiles {
       files.delete(path)
       return Promise.resolve()
     },
+    removeDir(path) {
+      for (const name of files.keys()) if (name.startsWith(`${path}/`)) files.delete(name)
+      modes.delete(path)
+      return Promise.resolve()
+    },
+    list: (dir) =>
+      Promise.resolve(
+        [...files.keys()].filter((path) => path.startsWith(`${dir}/`))
+          .map((path) => path.slice(dir.length + 1)).filter((name) => !name.includes(`/`)),
+      ),
   }
 }

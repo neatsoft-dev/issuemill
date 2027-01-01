@@ -15,11 +15,12 @@ import { ariaKeyShortcutList, useApplePlatform } from "@spy4x/preact-ui/hotkeys"
 import { Kbd, keyFaces } from "@spy4x/preact-ui/kbd"
 import { Link } from "@spy4x/preact-ui/link"
 import { Notice } from "@spy4x/preact-ui/notice"
+import { TOUCH_HEIGHT, TOUCH_TARGET } from "@spy4x/preact-ui/touch-target"
 import { githubHref, issueUrl, waitingKey, type WaitingRow } from "@domain/engine"
 import { issueNumber, waitingBadge } from "./engine-overview-text.ts"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
 import { age } from "./now-text.ts"
-import type { Navigate } from "./progressive.tsx"
+import type { Navigate } from "./shell/progressive.tsx"
 
 /** What answering a row sends: a decision's option index (from 0), a note, or both. */
 export interface NowAnswer {
@@ -27,19 +28,30 @@ export interface NowAnswer {
   note?: string
 }
 
+/** The unfinished notes shared by the dock and run pages, by waitingKey. */
+export interface AnswerNotes {
+  get(key: string): string | undefined
+  set(key: string, text: string): void
+}
+
 /** The dock's line about the last answer: its confirmation with Undo, or an Undo's outcome. */
 export interface AnswerStatus {
-  /** "Answer saved.", "Marked done." or "Undone. It needs you again.". */
+  /** "Answer saved.", "Marked done.", "Undone. It needs you again." or why an Undo failed. */
   text: string
   /** The undo key's hint, such as "Ctrl+Z undoes it.", shown only with a fine pointer. */
   hint?: string
   /** Whether the line offers Undo. */
   undo: boolean
+  /** Whether `text` says why the last Undo failed, which the dock keeps after its last row. */
+  failed?: boolean
+  /** Whether an Undo is in flight, so its button cannot be pressed. */
+  busy?: boolean
 }
 
 /** One row's answer form ({@link AnswerBody}): the dock's body, and a run page's "Needs you". */
 export interface AnswerBodyProps {
   row: WaitingRow
+  notes?: AnswerNotes
   /** The row's place among the unanswered rows, from 1; left out with `total`, none is shown. */
   position?: number
   /** How many rows wait unanswered. */
@@ -116,7 +128,7 @@ export function MoveButton(
       aria-label={label}
       title={title}
       aria-keyshortcuts={ariaKeyShortcutList(shown, apple)}
-      class="min-h-11 min-w-11 gap-2 px-2 sm:min-h-9 sm:min-w-9"
+      class={`gap-2 px-2 ${TOUCH_TARGET}`}
       disabled={disabled}
       onClick={onClick}
       data-e2e={e2e}
@@ -159,7 +171,7 @@ export function AnswerStatusLine(
   const line = useRef<HTMLParagraphElement>(null)
   return (
     // Out of the layout while empty, yet still in the page, so the live region is never remounted.
-    <div class={status === null ? `sr-only` : `flex min-h-11 items-center gap-2 sm:min-h-9`}>
+    <div class={status === null ? `sr-only` : `flex items-center gap-2 ${TOUCH_HEIGHT}`}>
       <p
         ref={line}
         role="status"
@@ -174,7 +186,8 @@ export function AnswerStatusLine(
         ? (
           <Button
             variant="ghost"
-            class="min-h-11 sm:min-h-9"
+            class={TOUCH_HEIGHT}
+            disabled={status.busy}
             onClick={() => {
               line.current?.focus()
               onUndo()
@@ -191,7 +204,7 @@ export function AnswerStatusLine(
 
 /**
  * The line that says, before the owner answers `row` with `note` (trimmed), what the answer does,
- * as the engine decides it (docs/engine-queue.md, "Answers posted on GitHub" and "Notes filed as
+ * as the engine decides it (docs/queue-answers.md, "Answers posted on GitHub" and "Notes filed as
  * issues"). The engine neither posts nor files the answer to an outsider's item or an injection
  * report, whatever its issue or note.
  */
@@ -210,6 +223,7 @@ function AnswerCard(
 ): JSX.Element {
   const t = useAppText()
   const send = (note: string) => onAnswer(note === `` ? {} : { note })
+  const key = waitingKey(row)
   // A GitHub question offers the options its issue body names, as a decision does.
   const decision = (row.kind === `decision` || row.kind === `question`) && row.options.length > 0
   const options: DecisionCardOption[] = decision
@@ -233,6 +247,8 @@ function AnswerCard(
     : { onDone: send }
   return (
     <DecisionCard
+      defaultNote={rest.notes?.get(key)}
+      onNote={(text) => rest.notes?.set(key, text)}
       title={row.title}
       kind={waitingBadge(row.kind, t).text}
       position={position !== undefined && total !== undefined
@@ -285,8 +301,13 @@ function AnswerMeta(
   // The duration stays English until spy4x/ringmaster#539; only its "… ago" is translated.
   parts.push(t.t(`AnswerPanel.ago`, { time: age(now - Date.parse(row.since)) }))
   if (github !== null) {
+    // `brief`, it is the line's only link, so a stretched `::after` makes it easier to hit. A full
+    // line can wrap, and the taller area would cover the run link on the line above.
+    const area = brief
+      ? ` relative inline-block after:absolute after:inset-x-0 after:-inset-y-3 sm:after:-inset-y-2`
+      : ``
     parts.push(
-      <a href={github} target="_blank" rel="noopener noreferrer" class="pc-link">
+      <a href={github} target="_blank" rel="noopener noreferrer" class={`pc-link${area}`}>
         {t.t(`AnswerPanel.openOnGitHub`)}
       </a>,
     )

@@ -1,5 +1,5 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { readInstall, setInstall } from "@server/engine-settings/install.ts"
+import { readInstall, setInstall } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { CommandBus } from "@spy4x/platform/cqrs"
@@ -19,13 +19,14 @@ import {
   type ProjectCheck,
   type RunStop,
   type WaitingAnswer,
+  type WorkstationCpu,
 } from "@domain/engine"
 import { canSteerEngine, UserMFAStatus, UserRole } from "@domain/identity"
 import { ApiTokenError } from "@domain/api-tokens"
-import type { ChatQuestion } from "@server/engine-runs/chat-request.ts"
+import type { ChatQuestion } from "@server/engine-runs/+lib.ts"
 import { buildAuthData } from "../../_testing/fake-auth.ts"
 import { apiError } from "../../_testing/api-error.ts"
-import { fakeEngineDependencies } from "../../_testing/fake-engine-dependencies.ts"
+import { fakeEngineDependencies, noKeptPages } from "../../_testing/fake-engine-dependencies.ts"
 import {
   API_URL,
   crossSiteHeaders,
@@ -36,6 +37,7 @@ import {
 } from "../../_testing/mutation-requests.ts"
 import {
   EngineAccountGroupCommand,
+  EngineAccountPauseSetCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineCeilingSetCommand,
@@ -56,12 +58,14 @@ import {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWorkstationCpuSetCommand,
 } from "../../cqrs/commands.ts"
 import { createSessionGate } from "../../cqrs/session-gate.ts"
 import { createCallRoute } from "../../routes/call.ts"
 import { toRequestError } from "../../services/realtime.ts"
 import {
   createEngineAccountGroupHandler,
+  createEngineAccountPauseSetHandler,
   createEngineAnswerHandler,
   createEngineAnswerUndoHandler,
   createEngineCeilingSetHandler,
@@ -82,8 +86,9 @@ import {
   createEnginePushTestHandler,
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
+  createEngineWorkstationCpuSetHandler,
 } from "./handlers.ts"
-import { createEngineOperations } from "./operations.ts"
+import { createEngineOperations, engineOperationsOnBuses } from "./operations.ts"
 
 const NOW = new Date(`2026-11-12T10:00:00.000Z`)
 const USER = 7
@@ -141,14 +146,14 @@ const STATES: Record<string, Exclude<ProjectCheck, `free`>> = {
 }
 /** Today's spend of a group the fake store answers, in micro-dollars. */
 const TODAY_MICROS = 12_500_000
-/** The load limits the fake store starts with: the old engine's defaults. */
-const LIMITS: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
+/** The CPU limit the fake store starts with. */
+const CPU = { selection: `automatic`, focus: 100, normal: 100, away: 100 } as const
+const FOCUS = { ...CPU, selection: `focus`, focus: 12.25 } as const
+const LIMITS: LoadLimits = { pressure: 40 }
 /** The priorities the fake store starts with: two projects, the old engine's defaults. */
 const PRIORITIES: Priorities = {
   order: [`seed`, `shop`],
   weights: { seed: 1, shop: 1 },
-  focus: [],
-  mode: `share`,
   waitHours: 6,
 }
 
@@ -157,7 +162,7 @@ const PRIORITIES: Priorities = {
  * the session gate and the idempotency middleware, the real handlers, and stores in memory that
  * behave as Postgres's do: a row answered once is answered already, an answer undone once is
  * undone already, a run asked to stop answers the pending stop again, a name added once exists,
- * and a lead limit (`seed` at 2) or the load limits ({@link LIMITS}) set to the
+ * and a lead limit (`seed` at 2) or the CPU limit ({@link LIMITS}) set to the
  * value now writes nothing.
  */
 function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signedIn = true) {
@@ -186,7 +191,11 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const sets: [string, number, number, Audit][] = []
   const groupLimitSets: [string, number, number, Audit, Date][] = []
   const groupLimits = new Map([[OWN_GROUP, 300], [SPARE_GROUP, 0], [OTHER_GROUP, 50]])
-  const pauseSets: [string | null, string | null, Audit, Date | null, Date][] = []
+  type Seen = { reason: string; until: Date | null } | null
+  const differs = (active: Seen, seen: Seen) =>
+    active?.reason !== seen?.reason || active?.until?.getTime() !== seen?.until?.getTime()
+  const pauseSets: [string | null, Seen, Audit, Date | null, Date][] = []
+  const accountPauses = new Map<string, { reason: string; until: Date | null }>()
   const liveSets: [string, boolean, Audit][] = []
   const checkSets: [string, { required: string[]; withoutCi: boolean }, Audit][] = []
   const stopSets: [string, string | null, string | null, Audit][] = []
@@ -195,12 +204,13 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const reviewed = new Set<string>()
   const ceilingSets: [number, number, Audit][] = []
   const testPushes: [Audit, Date][] = []
+  const cpuSets: [WorkstationCpu, WorkstationCpu, Audit][] = []
   const loadLimitSets: [LoadLimits, LoadLimits, Audit][] = []
   const prioritySets: [Priorities, Priorities, Audit, GroupScope, Date][] = []
   const registered = new Set(Object.keys(STATES))
   const limits = new Map([[`seed`, 2], [`theirs`, 1]])
   const live = new Set<string>()
-  let pause: string | null = null
+  let pause: Seen = null
   let ceiling = 0
   let loadLimits: LoadLimits = LIMITS
   let priorities: Priorities = PRIORITIES
@@ -401,17 +411,48 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     },
     setPause: (
       value: string | null,
-      expected: string | null,
+      expected: Seen,
       actor: Audit,
       until: Date | null,
       at: Date,
     ) => {
       pauseSets.push([value, expected, actor, until, at])
-      const current = pause
-      if (current !== expected) return Promise.resolve({ outcome: `changed` as const, current })
-      pause = value
+      const current = pause?.reason ?? null
+      if (differs(pause, expected)) {
+        return Promise.resolve({ outcome: `changed` as const, current })
+      }
+      pause = value === null ? null : { reason: value, until }
       const change = { reason: value, previous: current, until: until?.toISOString() ?? null }
       const outcome = value === current ? `unchanged` as const : `set` as const
+      return Promise.resolve({ outcome, change })
+    },
+    setAccountPause: (
+      account: string,
+      value: string | null,
+      expected: Seen,
+      _actor: Audit,
+      until: Date | null,
+      _at: Date,
+      scope: GroupScope,
+    ) => {
+      const group = accountGroups.get(account) ?? null
+      if (!inScope(scope, group)) return Promise.resolve({ outcome: `not_found` as const })
+      const active = accountPauses.get(account)
+      if (!group && !active && !offered.has(account)) {
+        return Promise.resolve({ outcome: `not_found` as const })
+      }
+      const current = active?.reason ?? null
+      if (differs(active ?? null, expected)) {
+        return Promise.resolve({ outcome: `changed` as const, current })
+      }
+      const nextUntil = value === null ? null : until
+      if (value === null) accountPauses.delete(account)
+      else accountPauses.set(account, { reason: value, until: nextUntil })
+      const change = { reason: value, previous: current, until: nextUntil?.toISOString() ?? null }
+      const outcome =
+        value === current && (active?.until?.getTime() ?? null) === (nextUntil?.getTime() ?? null)
+          ? `unchanged` as const
+          : `set` as const
       return Promise.resolve({ outcome, change })
     },
     setProjectLive: (name: string, value: boolean, actor: Audit) => {
@@ -492,6 +533,10 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       ceiling = value
       return Promise.resolve({ outcome: `set` as const, change })
     },
+    setWorkstationCpu: (settings: WorkstationCpu, previous: WorkstationCpu, actor: Audit) => {
+      cpuSets.push([settings, previous, actor])
+      return Promise.resolve({ outcome: `set` as const, change: { settings, previous } })
+    },
     setLoadLimits: (value: LoadLimits, expected: LoadLimits, actor: Audit) => {
       loadLimitSets.push([value, expected, actor])
       const current = loadLimits
@@ -536,6 +581,10 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
   bus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(dependencies))
   bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
+  bus.register(
+    EngineAccountPauseSetCommand,
+    createEngineAccountPauseSetHandler(dependencies),
+  )
   bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
   bus.register(EngineProjectChecksCommand, createEngineProjectChecksHandler(dependencies))
   bus.register(EngineProjectStopCommand, createEngineProjectStopHandler(dependencies))
@@ -545,33 +594,12 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineProjectGroupCommand, createEngineProjectGroupHandler(dependencies))
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
+  bus.register(EngineWorkstationCpuSetCommand, createEngineWorkstationCpuSetHandler(dependencies))
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
   bus.register(EnginePushTestCommand, createEnginePushTestHandler(dependencies))
   const logged: unknown[][] = []
   const route = createCallRoute({
-    operations: createEngineOperations({
-      answer: (command) => bus.execute(command),
-      undoAnswer: (command) => bus.execute(command),
-      stopRun: (command) => bus.execute(command),
-      messageRun: (command) => bus.execute(command),
-      retryChat: (command) => bus.execute(command),
-      sendChat: (command) => bus.execute(command),
-      addProject: (command) => bus.execute(command),
-      setLeadLimit: (command) => bus.execute(command),
-      setGroupLimit: (command) => bus.execute(command),
-      setPause: (command) => bus.execute(command),
-      setProjectLive: (command) => bus.execute(command),
-      setProjectChecks: (command) => bus.execute(command),
-      setProjectStop: (command) => bus.execute(command),
-      setProjectReview: (command) => bus.execute(command),
-      setProjectAccount: (command) => bus.execute(command),
-      setAccountGroup: (command) => bus.execute(command),
-      setProjectGroup: (command) => bus.execute(command),
-      setCeiling: (command) => bus.execute(command),
-      setLoadLimits: (command) => bus.execute(command),
-      setPriorities: (command) => bus.execute(command),
-      requestTestPush: (command) => bus.execute(command),
-    }),
+    operations: engineOperationsOnBuses({ commandBus: bus, keptPages: noKeptPages }),
     mapError: toRequestError,
     log: (...data) => logged.push(data),
     expectedOrigin: WEB_APP_URL,
@@ -633,6 +661,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       accountSets,
       ceilingSets,
       loadLimitSets,
+      cpuSets,
       prioritySets,
       groupSets,
       groupLimitSets,
@@ -674,6 +703,7 @@ describe(`engine operations`, () => {
       setLeadLimit: () => Promise.reject(new Error(`not sent`)),
       setGroupLimit: () => Promise.reject(new Error(`not sent`)),
       setPause: () => Promise.reject(new Error(`not sent`)),
+      setAccountPause: () => Promise.reject(new Error(`not sent`)),
       setProjectLive: () => Promise.reject(new Error(`not sent`)),
       setProjectChecks: () => Promise.reject(new Error(`not sent`)),
       setProjectStop: () => Promise.reject(new Error(`not sent`)),
@@ -683,6 +713,7 @@ describe(`engine operations`, () => {
       setProjectGroup: () => Promise.reject(new Error(`not sent`)),
       setCeiling: () => Promise.reject(new Error(`not sent`)),
       setLoadLimits: () => Promise.reject(new Error(`not sent`)),
+      setWorkstationCpu: () => Promise.reject(new Error(`not sent`)),
       setPriorities: () => Promise.reject(new Error(`not sent`)),
       requestTestPush: () => Promise.reject(new Error(`not sent`)),
     })
@@ -696,6 +727,7 @@ describe(`engine operations`, () => {
       [`engine.project.add`, `command`],
       [`engine.project.lead-limit`, `command`],
       [`engine.pause.set`, `command`],
+      [`engine.account_pause.set`, `command`],
       [`engine.project.live`, `command`],
       [`engine.project.checks`, `command`],
       [`engine.project.stop`, `command`],
@@ -706,6 +738,7 @@ describe(`engine operations`, () => {
       [`engine.group.limit`, `command`],
       [`engine.ceiling.set`, `command`],
       [`engine.load_limits.set`, `command`],
+      [`engine.workstation_cpu.set`, `command`],
       [`engine.priorities.set`, `command`],
       [`engine.push.test`, `command`],
     ])
@@ -843,6 +876,7 @@ const WRITES = [
   ],
   [`engine.group.limit`, json({ group: OWN_GROUP, value: 120, expected: 300 })],
   [`engine.ceiling.set`, json({ value: 2, expected: 0 })],
+  [`engine.workstation_cpu.set`, json({ value: FOCUS, expected: CPU })],
   [`engine.load_limits.set`, json({ value: { ...LIMITS, pressure: 60 }, expected: LIMITS })],
   [`engine.priorities.set`, json({ value: { ...PRIORITIES, waitHours: 0 }, expected: PRIORITIES })],
   [`engine.push.test`, json({})],
@@ -1825,7 +1859,7 @@ describe(`engine.pause.set over POST /api/call`, () => {
 
     expect(pauseSets.map(([value, expected]) => [value, expected])).toEqual([
       [`away`, null],
-      [null, `away`],
+      [null, { reason: `away`, until: null }],
     ])
     expect(pauseSets[0][2].userId).toBe(USER)
     expect(pauseSets[0][2].requestId).toMatch(/^[0-9a-f-]{36}$/)
@@ -1929,6 +1963,39 @@ describe(`engine.pause.set over POST /api/call`, () => {
     expect(pauseSets).toEqual([])
   })
 
+  // spy4x/issuemill#2222
+  it(`passes the reason and the end the caller saw as one pause, a passed end included`, async () => {
+    const { call, pauseSets } = harness()
+    const seen = `2026-11-01T17:00:00+07:00`
+
+    await call(`engine.pause.set`, json({ value: `b`, expected: `a`, expectedUntil: seen }))
+    await call(`engine.pause.set`, json({ value: `b`, expected: `a` }))
+
+    expect(pauseSets.map(([, expected]) => expected)).toEqual([
+      { reason: `a`, until: new Date(seen) },
+      { reason: `a`, until: null },
+    ])
+  })
+
+  it(`answers 400 PAUSE_INVALID for an expected end without an expected reason or with no zone`, async () => {
+    const { call, pauseSets } = harness()
+    const end = `2026-11-13T10:00:00Z`
+    for (
+      const body of [
+        json({ value: `away`, expected: null, expectedUntil: end }),
+        json({ value: null, expected: null, expectedUntil: end }),
+        json({ value: `away`, expected: `a`, expectedUntil: `2026-11-13T10:00:00` }),
+      ]
+    ) {
+      expect(await refusal(await call(`engine.pause.set`, body)), body)
+        .toMatchObject(refused(400, `PAUSE_INVALID`))
+      const account = JSON.stringify({ account: `personal`, ...JSON.parse(body) })
+      expect(await refusal(await call(`engine.account_pause.set`, account)), account)
+        .toMatchObject(refused(400, `PAUSE_INVALID`))
+    }
+    expect(pauseSets).toEqual([])
+  })
+
   it(`passes an end with an offset as its instant, up to 366 days ahead, with the server's clock`, async () => {
     const { call, pauseSets } = harness()
     const last = new Date(NOW.getTime() + 366 * 86_400_000).toISOString()
@@ -1940,8 +2007,19 @@ describe(`engine.pause.set over POST /api/call`, () => {
     expect(await paused.json()).toEqual({
       result: { reason: `away`, previous: null, until: `2026-11-12T10:00:00.001Z` },
     })
-    await call(`engine.pause.set`, json({ value: `away`, expected: `away`, until: last }))
-    await call(`engine.pause.set`, json({ value: `away`, expected: `away`, until: null }))
+    await call(
+      `engine.pause.set`,
+      json({
+        value: `away`,
+        expected: `away`,
+        expectedUntil: `2026-11-12T10:00:00.001Z`,
+        until: last,
+      }),
+    )
+    await call(
+      `engine.pause.set`,
+      json({ value: `away`, expected: `away`, expectedUntil: last, until: null }),
+    )
     expect(pauseSets.map(([, , , until, at]) => [until?.toISOString() ?? null, at])).toEqual([
       [`2026-11-12T10:00:00.001Z`, NOW],
       [last, NOW],
@@ -2295,10 +2373,35 @@ describe(`engine.ceiling.set over POST /api/call`, () => {
 })
 
 const limitsBody = (value: unknown, expected: unknown = LIMITS) => json({ value, expected })
-const BUSIER: LoadLimits = { pressure: 60, ci: 8, pressureOther: 30, ciOther: 4, finishCap: 3 }
+const BUSIER: LoadLimits = { pressure: 60 }
+
+describe(`engine.workstation_cpu.set over POST /api/call`, () => {
+  it(`rejects missing, invalid and extra settings before writing`, async () => {
+    const { call, writes } = harness()
+    const valid = { value: FOCUS, expected: CPU }
+    for (
+      const body of [
+        { value: FOCUS },
+        { expected: CPU },
+        { ...valid, groupId: 1 },
+        { ...valid, command: `stop` },
+        { ...valid, value: { ...FOCUS, unit: `host` } },
+        { ...valid, expected: { ...CPU, groupId: 1 } },
+        { ...valid, value: { ...FOCUS, focus: 0 } },
+        { ...valid, expected: { ...CPU, normal: 101 } },
+        { ...valid, value: { ...FOCUS, selection: `pause` } },
+        { ...valid, expected: { ...CPU, pressure: 40 } },
+      ]
+    ) {
+      expect(await refusal(await call(`engine.workstation_cpu.set`, json(body))), json(body))
+        .toMatchObject(refused(400, `WORKSTATION_CPU_INVALID`))
+    }
+    expect(writes().flat()).toEqual([])
+  })
+})
 
 describe(`engine.load_limits.set over POST /api/call`, () => {
-  it(`sets the load limits and answers them with the ones before`, async () => {
+  it(`sets the CPU limit and answers it with the one before`, async () => {
     const { call, loadLimitSets } = harness()
     const response = await call(`engine.load_limits.set`, limitsBody(BUSIER))
     expect(await response.json()).toEqual({ result: { limits: BUSIER, previous: LIMITS } })
@@ -2306,36 +2409,32 @@ describe(`engine.load_limits.set over POST /api/call`, () => {
     expect(loadLimitSets[0][2].userId).toBe(USER)
   })
 
-  it(`answers 409 LOAD_LIMITS_CHANGED with the limits now in its details`, async () => {
+  it(`answers 409 LOAD_LIMITS_CHANGED with the limit now in its details`, async () => {
     const { call } = harness()
     await call(`engine.load_limits.set`, limitsBody(BUSIER))
 
-    const stale = limitsBody({ ...LIMITS, finishCap: 5 })
+    const stale = limitsBody({ pressure: 5 })
     expect(await refusal(await call(`engine.load_limits.set`, stale))).toMatchObject({
       status: 409,
       reason: `LOAD_LIMITS_CHANGED`,
-      message: `The load limits changed since you opened this page. Nothing was saved.`,
+      message: `The CPU limit changed since you opened this page. It's now 60. Nothing was saved.`,
       details: { code: `LOAD_LIMITS_CHANGED`, current: BUSIER },
     })
   })
 
   it(`answers 400 LOAD_LIMITS_INVALID for any payload that is no LoadLimitsBody, setting nothing`, async () => {
     const { call, loadLimitSets } = harness()
-    const { finishCap: _, ...missing } = LIMITS
     const bodies = [
-      limitsBody({ ...LIMITS, pressure: 101 }),
-      limitsBody({ ...LIMITS, pressureOther: 101 }),
-      limitsBody({ ...LIMITS, ci: 100 }),
-      limitsBody({ ...LIMITS, ciOther: 100 }),
-      limitsBody({ ...LIMITS, finishCap: 100 }),
-      limitsBody({ ...LIMITS, pressure: -1 }),
-      limitsBody({ ...LIMITS, ci: 1.5 }),
-      limitsBody({ ...LIMITS, ci: `4` }),
-      limitsBody(missing),
+      limitsBody({ pressure: 101 }),
+      limitsBody({ pressure: -1 }),
+      limitsBody({ pressure: 1.5 }),
+      limitsBody({ pressure: `40` }),
+      limitsBody({}),
       limitsBody({ ...LIMITS, project: `seed` }),
-      limitsBody(BUSIER, { ...LIMITS, pressure: -1 }),
-      limitsBody(BUSIER, { ...LIMITS, ci: 0.5 }),
-      limitsBody(BUSIER, missing),
+      limitsBody({ ...LIMITS, ci: 4 }),
+      limitsBody(BUSIER, { pressure: -1 }),
+      limitsBody(BUSIER, { pressure: 0.5 }),
+      limitsBody(BUSIER, {}),
       limitsBody(BUSIER, { ...LIMITS, extra: 1 }),
       limitsBody(BUSIER, null),
       json({ value: BUSIER }),
@@ -2347,44 +2446,44 @@ describe(`engine.load_limits.set over POST /api/call`, () => {
         .toMatchObject(refused(400, `LOAD_LIMITS_INVALID`))
     }
     expect(ENGINE_ERROR_MESSAGES.LOAD_LIMITS_INVALID).toBe(
-      `Choose whole numbers: CPU pressure from 0 to 100, the rest from 0 to 99, where 0 is off. Nothing was saved.`,
+      `Choose a whole CPU pressure from 0 to 100, where 0 is off. Nothing was saved.`,
     )
     expect(loadLimitSets).toEqual([])
   })
 
-  it(`accepts the bounds: 0 for every limit, 100 for both pressures and 99 for the rest`, async () => {
+  it(`accepts the bounds 0 and 100`, async () => {
     const { call } = harness()
-    const top = { pressure: 100, ci: 99, pressureOther: 100, ciOther: 99, finishCap: 99 }
-    const off = { pressure: 0, ci: 0, pressureOther: 0, ciOther: 0, finishCap: 0 }
+    const top = { pressure: 100 }
+    const off = { pressure: 0 }
     expect((await call(`engine.load_limits.set`, limitsBody(top))).status).toBe(200)
     expect((await call(`engine.load_limits.set`, limitsBody(off, top))).status).toBe(200)
   })
 })
 
 const prioritiesBody = (value: unknown, expected: unknown = PRIORITIES) => json({ value, expected })
-const FOCUSED: Priorities = {
+const REORDERED: Priorities = {
   order: [`shop`, `seed`],
   weights: { seed: 0, shop: 10 },
-  focus: [`shop`],
-  mode: `strict`,
   waitHours: 48,
 }
 
 describe(`engine.priorities.set over POST /api/call`, () => {
   it(`sets the priorities at the clock's time and answers them with the ones before`, async () => {
     const { call, prioritySets } = harness()
-    const response = await call(`engine.priorities.set`, prioritiesBody(FOCUSED))
-    expect(await response.json()).toEqual({ result: { priorities: FOCUSED, previous: PRIORITIES } })
+    const response = await call(`engine.priorities.set`, prioritiesBody(REORDERED))
+    expect(await response.json()).toEqual({
+      result: { priorities: REORDERED, previous: PRIORITIES },
+    })
     expect(
       prioritySets.map((
         [value, expected, actor, _scope, at],
       ) => [value, expected, actor.userId, at]),
-    ).toEqual([[FOCUSED, PRIORITIES, USER, NOW]])
+    ).toEqual([[REORDERED, PRIORITIES, USER, NOW]])
   })
 
   it(`sets the priorities within the writer's group scope`, async () => {
     const { call, prioritySets } = harness()
-    expect((await call(`engine.priorities.set`, prioritiesBody(FOCUSED))).status).toBe(200)
+    expect((await call(`engine.priorities.set`, prioritiesBody(REORDERED))).status).toBe(200)
     expect(prioritySets.map(([, , , scope]) => scope)).toEqual([
       { groups: new Set([OWN_GROUP, SPARE_GROUP]), unassigned: true },
     ])
@@ -2392,14 +2491,14 @@ describe(`engine.priorities.set over POST /api/call`, () => {
 
   it(`answers 409 PRIORITIES_CHANGED with the priorities now in its details`, async () => {
     const { call } = harness()
-    await call(`engine.priorities.set`, prioritiesBody(FOCUSED))
+    await call(`engine.priorities.set`, prioritiesBody(REORDERED))
 
     const stale = prioritiesBody({ ...PRIORITIES, waitHours: 0 })
     expect(await refusal(await call(`engine.priorities.set`, stale))).toMatchObject({
       status: 409,
       reason: `PRIORITIES_CHANGED`,
       message: `The priorities changed since you opened this page. Nothing was saved.`,
-      details: { code: `PRIORITIES_CHANGED`, current: FOCUSED },
+      details: { code: `PRIORITIES_CHANGED`, current: REORDERED },
     })
   })
 
@@ -2414,16 +2513,16 @@ describe(`engine.priorities.set over POST /api/call`, () => {
       prioritiesBody(weights(`1`)),
       prioritiesBody({ ...PRIORITIES, waitHours: 49 }),
       prioritiesBody({ ...PRIORITIES, waitHours: -1 }),
-      prioritiesBody({ ...PRIORITIES, mode: `fair` }),
+      prioritiesBody({ ...PRIORITIES, mode: `share` }),
       prioritiesBody({ ...PRIORITIES, order: [`seed`, `../etc`] }),
-      prioritiesBody({ ...PRIORITIES, focus: `seed` }),
+      prioritiesBody({ ...PRIORITIES, focus: [`seed`] }),
       prioritiesBody(missing),
       prioritiesBody({ ...PRIORITIES, extra: 1 }),
-      prioritiesBody(FOCUSED, { ...PRIORITIES, waitHours: -1 }),
-      prioritiesBody(FOCUSED, missing),
-      prioritiesBody(FOCUSED, null),
-      json({ value: FOCUSED }),
-      json({ value: FOCUSED, expected: PRIORITIES, project: `seed` }),
+      prioritiesBody(REORDERED, { ...PRIORITIES, waitHours: -1 }),
+      prioritiesBody(REORDERED, missing),
+      prioritiesBody(REORDERED, null),
+      json({ value: REORDERED }),
+      json({ value: REORDERED, expected: PRIORITIES, project: `seed` }),
       `null`,
     ]
     for (const body of bodies) {
@@ -2431,7 +2530,7 @@ describe(`engine.priorities.set over POST /api/call`, () => {
         .toMatchObject(refused(400, `PRIORITIES_INVALID`))
     }
     expect(ENGINE_ERROR_MESSAGES.PRIORITIES_INVALID).toBe(
-      `List every project once, each with a whole weight from 0 to 10, turn focus on for listed projects only, choose share or strict, and a longest wait from 0 to 48 hours. Nothing was saved.`,
+      `List every project once, each with a whole weight from 0 to 10, and choose a longest wait from 0 to 48 hours. Nothing was saved.`,
     )
     expect(prioritySets).toEqual([])
   })
@@ -2475,5 +2574,90 @@ describe(`engine.push.test over POST /api/call`, () => {
         .toMatchObject(refused(400, `PUSH_TEST_INVALID`))
     }
     expect(testPushes).toEqual([])
+  })
+})
+
+describe(`engine.account_pause.set over POST /api/call`, () => {
+  // spy4x/issuemill#2222
+  it(`resumes a timed pause only for the caller that saw its end`, async () => {
+    const { call } = harness()
+    const until = `2026-11-12T12:00:00.000Z`
+    const account = `personal`
+    await call(`engine.account_pause.set`, json({ account, value: `a`, expected: null, until }))
+    const resume = { account, value: null, expected: `a` }
+
+    expect(await refusal(await call(`engine.account_pause.set`, json(resume))))
+      .toMatchObject({ status: 409, reason: `PAUSE_CHANGED` })
+    const seen = json({ ...resume, expectedUntil: until })
+    expect((await call(`engine.account_pause.set`, seen)).status).toBe(200)
+  })
+
+  it(`pauses and resumes an in-scope account, trims the reason, and replays idempotent retries`, async () => {
+    const { call } = harness()
+    const until = `2026-11-12T12:00:00.000Z`
+    const body = json({ account: `personal`, value: `  Manual work  `, expected: null, until })
+    const first = await call(`engine.account_pause.set`, body, `acct-pause-1`)
+    expect(first.status).toBe(200)
+    const firstJson = await first.json()
+    expect(firstJson).toEqual({
+      result: { reason: `Manual work`, previous: null, until },
+    })
+    const replay = await (await call(`engine.account_pause.set`, body, `acct-pause-1`)).json()
+    expect(replay).toEqual(firstJson)
+
+    const resumed = await call(
+      `engine.account_pause.set`,
+      json({ account: `personal`, value: null, expected: `Manual work`, expectedUntil: until }),
+    )
+    expect(await resumed.json()).toEqual({
+      result: { reason: null, previous: `Manual work`, until: null },
+    })
+  })
+
+  it(`answers 409 PAUSE_CHANGED on mismatch, 404 GROUP_NOT_FOUND out of scope, 400 PAUSE_INVALID on bad input, and 403 ENGINE_ADMIN_ONLY for non-admins`, async () => {
+    const { call } = harness()
+    await call(
+      `engine.account_pause.set`,
+      json({ account: `personal`, value: `away`, expected: null }),
+    )
+    expect(
+      await refusal(
+        await call(
+          `engine.account_pause.set`,
+          json({ account: `personal`, value: `other`, expected: null }),
+        ),
+      ),
+    ).toMatchObject({ status: 409, code: `conflict`, reason: `PAUSE_CHANGED` })
+
+    expect(
+      await refusal(
+        await call(
+          `engine.account_pause.set`,
+          json({ account: `outsider`, value: `x`, expected: null }),
+        ),
+      ),
+    ).toMatchObject(refused(404, `GROUP_NOT_FOUND`))
+
+    for (
+      const bad of [
+        json({ account: `BAD!`, value: `x`, expected: null }),
+        json({ account: `personal`, value: `   `, expected: null }),
+        json({ account: `personal`, value: null, expected: null, until: NOW.toISOString() }),
+        json({ account: `personal`, value: `x`, expected: null, until: NOW.toISOString() }),
+      ]
+    ) {
+      expect(await refusal(await call(`engine.account_pause.set`, bad)), bad)
+        .toMatchObject(refused(400, `PAUSE_INVALID`))
+    }
+
+    const op = harness(UserRole.OPERATOR)
+    expect(
+      await refusal(
+        await op.call(
+          `engine.account_pause.set`,
+          json({ account: `personal`, value: `x`, expected: null }),
+        ),
+      ),
+    ).toMatchObject(refused(403, `ENGINE_ADMIN_ONLY`))
   })
 })

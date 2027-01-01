@@ -1,19 +1,27 @@
 /**
  * The new engine's own settings, which a pass with a live project decides on instead of the
- * mirror's copies, because those stop changing once the old engine is off (docs/engine-queue.md,
+ * mirror's copies, because those stop changing once the old engine is off (docs/queue-inputs.md,
  * "What it reads"). Read only.
  *
  * @module
  */
 import type postgres from "postgres"
-import { accountOf, DEFAULT_ACCOUNT, type LoadLimits, noAccount } from "@domain/engine"
+import {
+  accountOf,
+  DEFAULT_ACCOUNT,
+  type LoadLimits,
+  noAccount,
+  type OfferedAccount,
+  Provider,
+  RunMode,
+  runPlacement,
+} from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
-import { readRunPools } from "@server/engine-settings/group-pools.ts"
-import { install } from "@server/engine-settings/install.ts"
-import { readGroupHolds } from "@server/engine-settings/groups.ts"
+import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
+import { readGroupPools } from "@server/engine-settings/project-pool.ts"
+import { readDeletedGroupStops, readGroupHolds } from "@server/engine-settings/groups.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
-import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
-import { readOwnIdleHolds } from "./idle-hold.ts"
+import { ENDED_RUNS, type EndedRun } from "./holds.ts"
 import {
   type Inputs,
   loadLimitsOf,
@@ -123,23 +131,35 @@ export async function readOwnCeiling(
 }
 
 /**
- * The own load-hold limits (`engine_load_limits`, docs/engine-queue.md, "Set the load limits"), or
- * the default limits without a row.
+ * The own CPU limit (`engine_load_limits`, docs/queue-limits.md, "Set the CPU limit"), or
+ * the default without a row.
  */
 export async function readOwnLoadLimits(
   sql: postgres.Sql | postgres.TransactionSql,
 ): Promise<LoadLimits> {
   const [row] = await sql<LoadLimits[]>`
-    SELECT pressure, ci, pressure_other AS "pressureOther", ci_other AS "ciOther",
-           finish_cap AS "finishCap"
-      FROM engine_load_limits`
+    SELECT pressure FROM engine_load_limits`
   return row === undefined ? loadLimitsOf(new Map()) : { ...row }
 }
 
-/** The lead limits in force, including those imported from the old engine. */
-export function readOwnLimits(sql: postgres.Sql | postgres.TransactionSql) {
-  return sql<{ project: string; max_leads: number }[]>`
-    SELECT project, max_leads FROM v_lead_limits`
+/**
+ * Only Live turns zero into unlimited. Registered projects default to zero. A tooling repository
+ * without a registration still needs its own explicit row. Unknown projects stay out of the map,
+ * so the room check continues to refuse them. The mirror keeps its old interpretation of zero.
+ */
+export async function readOwnLimits(
+  sql: postgres.Sql | postgres.TransactionSql,
+  live: ReadonlySet<string>,
+) {
+  const rows = await sql<{ project: string; leads: number; registered: boolean }[]>`
+    SELECT COALESCE(p.name, l.project) AS project, COALESCE(l.max_leads, 0) AS leads,
+      p.name IS NOT NULL AS registered
+    FROM projects_added p FULL JOIN v_lead_limits l ON l.project = p.name`
+  return rows.map(({ project, leads, registered }) => ({
+    project,
+    max_leads: leads === 0 && live.has(project) ? Infinity : leads,
+    registered: registered || live.has(project),
+  }))
 }
 
 /**
@@ -153,39 +173,24 @@ export function readOwnProjects(sql: postgres.Sql | postgres.TransactionSql) {
     ORDER BY p.position NULLS LAST, p.name`
 }
 
-/** What the new engine's own runs give a pass with live projects ({@link withOwnRuns}). */
-export interface OwnRuns {
-  /** Each project's own idle hold (`project_idle_holds`), an ISO time, ended or not. */
-  idleHolds: Map<string, string>
-  /** The live projects' issues' last ended own runs, newest first. */
-  endedRuns: Map<string, EndedRun[]>
-  /** The own running runs marked finishing (`runs.finishing`). */
-  finishing: number
-}
-
 /**
- * `inputs` with the `live` projects' idle holds and issues' ended runs taken from `own` only, never
- * from the mirror, and the own finishing runs added to the old engine's, which may still run.
+ * `inputs` with the `live` projects' issues' ended runs taken from `own` only (their last ended own
+ * runs, newest first), never from the mirror.
  */
-export function withOwnRuns(inputs: Inputs, live: ReadonlySet<string>, own: OwnRuns): Inputs {
-  const mirrored = <T>(map: Map<string, T>, key: (k: string) => string) =>
-    [...map].filter(([k]) => !live.has(key(k)))
-  return {
-    ...inputs,
-    idleHolds: new Map([
-      ...mirrored(inputs.idleHolds, (project) => project),
-      ...[...own.idleHolds].filter(([project]) => live.has(project)),
-    ]),
-    endedRuns: new Map([...mirrored(inputs.endedRuns, projectOf), ...own.endedRuns]),
-    finishing: inputs.finishing + own.finishing,
-  }
+export function withOwnRuns(
+  inputs: Inputs,
+  live: ReadonlySet<string>,
+  own: ReadonlyMap<string, EndedRun[]>,
+): Inputs {
+  const mirrored = [...inputs.endedRuns].filter(([issue]) => !live.has(projectOf(issue)))
+  return { ...inputs, endedRuns: new Map([...mirrored, ...own]) }
 }
 
-/** The new engine's own runs for the `live` projects, read inside the tick's transaction. */
+/** The `live` projects' issues' last ended own runs, newest first, read in the tick's start reads. */
 export async function readOwnRuns(
   tx: postgres.Sql | postgres.TransactionSql,
   live: ReadonlySet<string>,
-): Promise<OwnRuns> {
+): Promise<Map<string, EndedRun[]>> {
   const ended = await tx<
     { issue: string; status: RunStatus; startedAt: Date; endedAt: Date | null; result: unknown }[]
   >`
@@ -193,71 +198,100 @@ export async function readOwnRuns(
       SELECT *, row_number() OVER (PARTITION BY issue ORDER BY started_at DESC, id DESC) AS n
         FROM runs WHERE issue IS NOT NULL AND status <> ${RunStatus.Running}
          AND split_part(split_part(issue, '#', 1), '/', 2) = ANY(${[...live]}::text[])) r
-     WHERE n <= ${EMPTY_PARK_RUNS} ORDER BY issue, n`
+     WHERE n <= ${ENDED_RUNS} ORDER BY issue, n`
   const endedRuns = new Map<string, EndedRun[]>()
   for (const { issue, status, ...run } of ended) {
     endedRuns.set(issue, [...endedRuns.get(issue) ?? [], { ...run, status: STATUS_NAMES[status] }])
   }
-  const [{ finishing }] = await tx<{ finishing: number }[]>`
-    SELECT COUNT(*)::int AS finishing FROM runs
-     WHERE status = ${RunStatus.Running} AND finishing`
-  return { idleHolds: await readOwnIdleHolds(tx), endedRuns, finishing }
+  return endedRuns
 }
 
 /**
- * `mirrored` with the pause, lead limits, project stops, focus (in the priorities' order),
- * "Focus today" replaced by the new engine's own, the projects' accounts, each held account's reason (`accountStop`) and each project held by its
- * group's daily limit or its group's deletion (`readGroupHolds`) added, read
- * inside the tick's transaction along with the ceiling and load limits. A newer planning
- * input supersedes the imported one and replaces the order once a planning run's answer gave
- * one (`apply-plan.ts`). The ranking (`standings.ts`) reads the same priorities.
- * The `live` projects' idle holds, empty-park
- * rests and the finishing count read the own runs too ({@link withOwnRuns}).
+ * The settings that can refuse a start, read in the caller's transaction. An account's hold, pause
+ * or missing sign-in holds its projects only while no account of its group may start runs. Only the
+ * tick needs the data for ranking.
  */
+export async function readStartInputs(
+  tx: postgres.Sql | postgres.TransactionSql,
+  now: Date,
+  projects: readonly string[],
+  live: ReadonlySet<string>,
+) {
+  const accountRows = await tx<{ project: string; account: string }[]>`
+    SELECT project, account FROM project_accounts`
+  const offered = new Map(
+    (await tx<OfferedAccount[]>`SELECT account, provider FROM engine_accounts`)
+      .map((row) => [row.account, row.provider]),
+  )
+  const accounts = new Map(accountRows.map((row) => [row.project, row.account]))
+  const held = await readAccountHolds(tx)
+  const pauses = await readAccountPauses(tx, now)
+  const pools = await readGroupPools(tx, now)
+  const accountHolds = new Map<string, string>()
+  for (const account of new Set([DEFAULT_ACCOUNT, ...accounts.values()])) {
+    const hold = accountStop(
+      account,
+      offered.has(account),
+      held.get(account),
+      now,
+      pauses.get(account),
+    )
+    if (hold !== null && !pools.get(account)?.available.length) accountHolds.set(account, hold)
+  }
+  const stops = new Map(projects.filter((p) => !accounts.has(p)).map((p) => [p, noAccount(p)]))
+  for (const [project, reason] of await readDeletedGroupStops(tx)) stops.set(project, reason)
+  // An explicit stop takes precedence over a missing account or deleted group.
+  const manual = await tx<{ project: string; reason: string }[]>`
+    SELECT project, reason FROM project_stops`
+  for (const { project, reason } of manual) stops.set(project, reason)
+  const inputs = {
+    paused: await readOwnPause(tx, now),
+    ceiling: await readOwnCeiling(tx) ?? null,
+    limits: new Map((await readOwnLimits(tx, live)).map((row) => [row.project, row.max_leads])),
+    stops,
+    accounts,
+    accountHolds,
+    groupHolds: await readGroupHolds(tx, now),
+  }
+  return { inputs, pools, offered }
+}
+
+/** The tick adds focus, ranking, newer plans and live projects' own history to the start settings. */
 export async function ownInputs(
   tx: postgres.Sql | postgres.TransactionSql,
   mirrored: Inputs,
   now: Date,
   live: ReadonlySet<string>,
 ): Promise<Inputs> {
-  const accountRows = await tx<{ project: string; account: string }[]>`
-    SELECT project, account FROM project_accounts`
-  const offered = new Set(
-    (await tx<{ account: string }[]>`SELECT account FROM engine_accounts`).map((row) =>
-      row.account
-    ),
-  )
-  const accounts = new Map(accountRows.map((row) => [row.project, row.account]))
-  const held = await readAccountHolds(tx)
-  const pools = await readRunPools(tx, install().groupPools, now)
-  const accountHolds = new Map<string, string>()
-  for (const account of new Set([DEFAULT_ACCOUNT, ...accounts.values()])) {
-    const hold = accountStop(account, offered.has(account), held.get(account), now)
-    const pool = pools.get(account)
-    if (pool?.available.length) continue
-    if (hold !== null) accountHolds.set(account, hold)
-    else if (pool) accountHolds.set(account, `no eligible account in its group pool`)
-  }
-  const ceiling = await readOwnCeiling(tx)
-  const loadLimits = await readOwnLoadLimits(tx)
-  const limits = await readOwnLimits(tx)
-  const stops = await tx<{ project: string; reason: string }[]>`
-    SELECT project, reason FROM project_stops`
   const projects = await readOwnProjects(tx)
+  const { inputs, pools, offered } = await readStartInputs(
+    tx,
+    now,
+    projects.map((p) => p.name),
+    live,
+  )
+  const { accounts, limits } = inputs
+  const paceAccounts = new Map(accounts)
+  for (const [project, account] of accounts) {
+    const pool = pools.get(account)
+    if (!pool) continue
+    const provider = offered.get(account) ?? Provider.Claude
+    const target = runPlacement(RunMode.Write, account, provider, pool)
+    if (target) paceAccounts.set(project, target.account)
+    else paceAccounts.delete(project)
+  }
   const repoAccounts = new Map(
     projects.flatMap((p) => {
       const account = accountOf(accounts, p.name)
       return account === null ? [] : [[p.repo, account] as const]
     }),
   )
-  const priorities = await readPriorities(tx, now)
+  const priorities = await readPriorities(tx)
   const byName = new Map(projects.map((p) => [p.name, p]))
   // The priorities list projects known only from runs, the queue or a lead limit too; without a
   // registration they have no repository, so they cannot be queued.
-  const queued = (names: readonly string[]) => names.filter((name) => byName.has(name))
-  const focus = queued(priorities.order).filter((name) => byName.get(name)!.leads > 0)
-    .map((name) => byName.get(name)!.repo)
-  const focusToday = queued(priorities.focus).map((name) => byName.get(name)!.repo)
+  const focus = priorities.order.flatMap((name) => byName.get(name) ?? [])
+    .filter((project) => (limits.get(project.name) ?? 0) > 0).map((project) => project.repo)
   const planning = await tx<{ key: string; value: string }[]>`
     SELECT key, value FROM initial_planning`
   const { orders, planInputs } = planningOf(new Map(planning.map((r) => [r.key, r.value])), focus)
@@ -271,25 +305,13 @@ export async function ownInputs(
   return withOwnRuns(
     {
       ...mirrored,
+      ...inputs,
       orders,
       planInputs,
-      paused: await readOwnPause(tx, now),
-      ceiling: ceiling ?? null,
-      loadLimits,
-      limits: new Map(limits.map((row) => [row.project, row.max_leads])),
-      // A project with no account belongs to no group: nothing of it starts (docs/engine-projects.md,
-      // "Groups"), so it is held like a stopped one, with that reason.
-      stops: new Map([
-        ...projects.filter((p) => !accounts.has(p.name)).map((p) => [p.name, noAccount(p.name)]),
-        ...stops.map((row) => [row.project, row.reason]),
-      ] as [string, string][]),
-      accounts,
+      loadLimits: await readOwnLoadLimits(tx),
       repoAccounts,
-      accountHolds,
-      groupHolds: await readGroupHolds(tx, now),
       focus,
-      focusToday,
-      ranking: await readRanking(tx, priorities, now, accounts),
+      ranking: await readRanking(tx, priorities, now, paceAccounts),
     },
     live,
     await readOwnRuns(tx, live),

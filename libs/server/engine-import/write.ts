@@ -8,12 +8,12 @@
  * @module
  */
 import type postgres from "postgres"
-import type { MappedRow } from "@server/engine-mirror/read-snapshot.ts"
-import { recordShape } from "@server/engine-mirror/write-table.ts"
+import { type MappedRow, recordShape } from "./row.ts"
 import { callCost, callTokens } from "@server/engine-runs/cost.ts"
 import type { Transcript } from "./list.ts"
 import type { AgentMeta } from "./meta.ts"
 import type { Batch } from "./parse.ts"
+import { sqliteText } from "./columns.ts"
 import { mapColumns, tableSpec } from "./rows.ts"
 
 const SESSIONS = tableSpec(`sessions`)
@@ -204,10 +204,31 @@ export async function writeChunk(
     changed += result.count
   }
 
+  // A copy may lack its source id. Check the stored UUID too, before either ownership path.
+  let messages = batch.messages
+  if (messages.length) {
+    const sources = new Set([file.transcriptSession])
+    for (const { sessionId } of messages) {
+      if (sessionId !== undefined) sources.add(sqliteText(sessionId))
+    }
+    const [{ ids, uuids }] = await tx<{ ids: string[]; uuids: string[] }[]>`
+      SELECT ARRAY(SELECT id FROM engine_expired_transcripts
+        WHERE id = ANY(${[...sources]}::text[])) AS ids,
+        ARRAY(SELECT uuid FROM engine_expired_messages
+        WHERE uuid = ANY(${messages.map((m) => sqliteText(m.uuid))}::text[])) AS uuids`
+    const expired = new Set(ids)
+    const removed = new Set(uuids)
+    messages = expired.has(file.transcriptSession)
+      ? []
+      : messages.filter((m) =>
+        !removed.has(sqliteText(m.uuid)) &&
+        (m.sessionId === undefined || !expired.has(sqliteText(m.sessionId)))
+      )
+  }
   changed += await writeOwned(
     tx,
     MESSAGES,
-    batch.messages.map((message) => ({
+    messages.map((message) => ({
       copy: isCopy(file, message.sessionId),
       row: mapColumns(MESSAGES, {
         uuid: message.uuid,

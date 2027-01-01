@@ -2,6 +2,7 @@ import { type } from "arktype"
 import {
   AccountBody,
   AccountGroupBody,
+  AccountPauseBody,
   AddProjectBody,
   AnswerBody,
   type AnswerInput,
@@ -19,6 +20,7 @@ import {
   LoadLimitsBody,
   PAUSE_UNTIL_MAX_DAYS,
   PauseBody,
+  pauseSeen,
   type Priorities,
   PrioritiesBody,
   ProjectChecksBody,
@@ -31,36 +33,42 @@ import {
   RunMessageBody,
   StopRunBody,
   type TestPushRequest,
+  type WorkstationCpu,
+  WorkstationCpuBody,
 } from "@domain/engine"
 import { canSteerEngine, type UserRole } from "@domain/identity"
 import type { CommandHandler } from "@spy4x/platform/cqrs"
 import type { AnswerActor, AnswerOutcome, UndoOutcome } from "@server/engine-asks/+lib.ts"
 import type {
+  AskStopOutcome,
   ChatQuestion,
   RetryChatOutcome,
   SendChatOutcome,
-} from "@server/engine-runs/chat-request.ts"
-import type { SendMessageOutcome } from "@server/engine-runs/message-request.ts"
-import type { AskStopOutcome } from "@server/engine-runs/stop-request.ts"
-import type { SetAccountOutcome } from "@server/engine-settings/account.ts"
-import type { AddProjectOutcome } from "@server/engine-settings/add-project.ts"
-import { ownerRepo } from "@server/engine-settings/install.ts"
-import type {
-  SetAccountGroupOutcome,
-  SetGroupLimitOutcome,
-  SetProjectGroupOutcome,
-} from "@server/engine-settings/groups.ts"
-import type { SetLeadLimitOutcome } from "@server/engine-settings/lead-limit.ts"
-import type { SetPauseOutcome } from "@server/engine-settings/pause.ts"
-import type { SetProjectLiveOutcome } from "@server/engine-settings/live.ts"
-import type { SetProjectChecksOutcome } from "@server/engine-settings/checks.ts"
-import type { SetProjectReviewOutcome } from "@server/engine-settings/review.ts"
-import type { SetProjectStopOutcome } from "@server/engine-settings/stop.ts"
-import type { SetCeilingOutcome } from "@server/engine-settings/ceiling.ts"
-import type { SetLoadLimitsOutcome } from "@server/engine-settings/load-limits.ts"
-import type { SetPrioritiesOutcome } from "@server/engine-settings/priorities.ts"
+  SendMessageOutcome,
+} from "@server/engine-runs/+lib.ts"
+import {
+  type AccountPause,
+  type AddProjectOutcome,
+  ownerRepo,
+  type SetAccountGroupOutcome,
+  type SetAccountOutcome,
+  type SetAccountPauseOutcome,
+  type SetCeilingOutcome,
+  type SetGroupLimitOutcome,
+  type SetLeadLimitOutcome,
+  type SetLoadLimitsOutcome,
+  type SetPauseOutcome,
+  type SetPrioritiesOutcome,
+  type SetProjectChecksOutcome,
+  type SetProjectGroupOutcome,
+  type SetProjectLiveOutcome,
+  type SetProjectReviewOutcome,
+  type SetProjectStopOutcome,
+  type SetWorkstationCpuOutcome,
+} from "@server/engine-settings/+lib.ts"
 import type {
   EngineAccountGroupCommand,
+  EngineAccountPauseSetCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineCeilingSetCommand,
@@ -81,6 +89,7 @@ import type {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWorkstationCpuSetCommand,
   EngineWritePayload,
 } from "../../cqrs/commands.ts"
 
@@ -151,6 +160,19 @@ export interface EngineHandlerDependencies {
     actor: AnswerActor,
     scope: GroupScope,
   ): Promise<SetAccountGroupOutcome>
+  /**
+   * Pauses `account` for `value` until `until` (`null`: no end), or resumes it on `null`, when the
+   * pause in force at `at` is `expected`; an account outside `scope` is `not_found`.
+   */
+  setAccountPause(
+    account: string,
+    value: string | null,
+    expected: AccountPause | null,
+    actor: AnswerActor,
+    until: Date | null,
+    at: Date,
+    scope: GroupScope,
+  ): Promise<SetAccountPauseOutcome>
   /** Sets the own lead ceiling to `value` (0 for none) when it is `expected` now. */
   setCeiling(value: number, expected: number, actor: AnswerActor): Promise<SetCeilingOutcome>
   /**
@@ -172,7 +194,7 @@ export interface EngineHandlerDependencies {
     expected: number,
     actor: AnswerActor,
   ): Promise<SetLeadLimitOutcome>
-  /** Sets the own load-hold limits to `value` when they are `expected` now. */
+  /** Sets the own load-hold limit to `value` when it is `expected` now. */
   setLoadLimits(
     value: LoadLimits,
     expected: LoadLimits,
@@ -180,11 +202,11 @@ export interface EngineHandlerDependencies {
   ): Promise<SetLoadLimitsOutcome>
   /**
    * Pauses for the reason `value` until `until` (`null`: no end), or resumes on `null`, when the
-   * reason in force at `at` is `expected`.
+   * pause in force at `at` is `expected`.
    */
   setPause(
     value: string | null,
-    expected: string | null,
+    expected: AccountPause | null,
     actor: AnswerActor,
     until: Date | null,
     at: Date,
@@ -240,6 +262,11 @@ export interface EngineHandlerDependencies {
     expected: string | null,
     actor: AnswerActor,
   ): Promise<SetProjectStopOutcome>
+  setWorkstationCpu(
+    value: WorkstationCpu,
+    expected: WorkstationCpu,
+    actor: AnswerActor,
+  ): Promise<SetWorkstationCpuOutcome>
   /**
    * Asks run `id` to stop at `at`, gracefully or now, with its audit row; a run of a group outside
    * `scope` is `not_found`.
@@ -613,6 +640,7 @@ export function createEngineProjectAccountHandler(
  * a group that is not live, or a group (target or current) the writer is not a member of, is
  * `GROUP_NOT_FOUND`; a group now that is not `expected` is `GROUP_CHANGED`; an account a project
  * still runs on is `ACCOUNT_IN_USE`, since that project would be left on another group's account.
+ * An account of a deleted group counts as one of no group, and its projects move with it.
  * Each refusal writes nothing.
  */
 export function createEngineAccountGroupHandler(
@@ -765,9 +793,10 @@ export function createEngineGroupLimitHandler(
 
 /**
  * `engine.pause.set`: pauses the new engine or resumes it with a `PauseBody`
- * `{ value, expected, until? }` and answers the `PauseChange`. A payload that is no `PauseBody`, or
- * an `until` at or before the clock or more than {@link PAUSE_UNTIL_MAX_DAYS} days after it, is
- * `PAUSE_INVALID`; a reason that is not `expected` now is `PAUSE_CHANGED` with the reason now. A
+ * `{ value, expected, expectedUntil?, until? }` and answers the `PauseChange`. A payload that is no
+ * `PauseBody`, or an `until` at or before the clock or more than {@link PAUSE_UNTIL_MAX_DAYS} days
+ * after it, is `PAUSE_INVALID`; a reason or end that is not the expected one now is `PAUSE_CHANGED`
+ * with the reason now. A
  * `value` and `until` equal to the pause now write nothing.
  */
 export function createEnginePauseSetHandler(
@@ -784,7 +813,45 @@ export function createEnginePauseSetHandler(
     if (ahead <= 0 || ahead > PAUSE_UNTIL_MAX_DAYS * 86_400_000) {
       throw new EngineError(`PAUSE_INVALID`)
     }
-    const result = await dependencies.setPause(body.value, body.expected, actor, until, at)
+    const result = await dependencies.setPause(body.value, pauseSeen(body), actor, until, at)
+    if (result.outcome === `changed`) throw new EngineError(`PAUSE_CHANGED`, result.current)
+    return result.change
+  }
+}
+
+/**
+ * `engine.account_pause.set`: pauses one account or resumes it with an `AccountPauseBody`
+ * `{ account, value, expected, expectedUntil?, until? }` and answers the `PauseChange`. An account
+ * outside the writer's scope, or unknown, is `GROUP_NOT_FOUND` before checking `expected`; a payload that is
+ * no `AccountPauseBody`, or an `until` not ahead within {@link PAUSE_UNTIL_MAX_DAYS} days, is
+ * `PAUSE_INVALID`; a reason or end that is not the expected one now is `PAUSE_CHANGED` with the
+ * reason now.
+ */
+export function createEngineAccountPauseSetHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineAccountPauseSetCommand> {
+  const now = dependencies.now ?? (() => new Date())
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = AccountPauseBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`PAUSE_INVALID`)
+    const at = now()
+    const until = body.until ?? null
+    const ahead = until === null ? 1 : until.getTime() - at.getTime()
+    if (ahead <= 0 || ahead > PAUSE_UNTIL_MAX_DAYS * 86_400_000) {
+      throw new EngineError(`PAUSE_INVALID`)
+    }
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    const result = await dependencies.setAccountPause(
+      body.account,
+      body.value,
+      pauseSeen(body),
+      actor,
+      until,
+      at,
+      scope,
+    )
+    if (result.outcome === `not_found`) throw new EngineError(`GROUP_NOT_FOUND`)
     if (result.outcome === `changed`) throw new EngineError(`PAUSE_CHANGED`, result.current)
     return result.change
   }
@@ -924,10 +991,10 @@ export function createEngineCeilingSetHandler(
 }
 
 /**
- * `engine.load_limits.set`: sets the new engine's own load-hold limits with a `LoadLimitsBody`
+ * `engine.load_limits.set`: sets the new engine's own load-hold limit with a `LoadLimitsBody`
  * `{ value, expected }` and answers the `LoadLimitsChange`. A payload that is no `LoadLimitsBody`
- * is `LOAD_LIMITS_INVALID`; limits that are neither `expected` nor `value` now are
- * `LOAD_LIMITS_CHANGED` with the limits now. A `value` equal to the limits now writes nothing
+ * is `LOAD_LIMITS_INVALID`; a limit now that is neither `expected` nor `value` is
+ * `LOAD_LIMITS_CHANGED` with the limit now. A `value` equal to the limit now writes nothing
  * whatever `expected` says.
  */
 export function createEngineLoadLimitsSetHandler(
@@ -939,6 +1006,22 @@ export function createEngineLoadLimitsSetHandler(
     if (body instanceof type.errors) throw new EngineError(`LOAD_LIMITS_INVALID`)
     const result = await dependencies.setLoadLimits(body.value, body.expected, actor)
     if (result.outcome === `changed`) throw new EngineError(`LOAD_LIMITS_CHANGED`, result.current)
+    return result.change
+  }
+}
+
+/** Save one workstation policy for all groups after checking the live role. */
+export function createEngineWorkstationCpuSetHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineWorkstationCpuSetCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = WorkstationCpuBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`WORKSTATION_CPU_INVALID`)
+    const result = await dependencies.setWorkstationCpu(body.value, body.expected, actor)
+    if (result.outcome === `changed`) {
+      throw new EngineError(`WORKSTATION_CPU_CHANGED`, result.current)
+    }
     return result.change
   }
 }

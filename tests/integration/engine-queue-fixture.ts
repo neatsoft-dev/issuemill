@@ -1,12 +1,16 @@
 import "@server/engine-settings/testing.ts"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { ghCli } from "@server/engine-queue/github.ts"
-import { readInputs } from "@server/engine-queue/mirror.ts"
-import { DecisionKind, QueueStatus, RELEASE_KINDS } from "@server/engine-queue/queue.ts"
-import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
-import { ownInputs } from "@server/engine-queue/own-settings.ts"
-import { type ConditionReads } from "@server/engine-queue/wakes.ts"
+import {
+  type ConditionReads,
+  DecisionKind,
+  ghCli,
+  type LoadSignals,
+  ownInputs,
+  QueueStatus,
+  readInputs,
+  RELEASE_KINDS,
+} from "@server/engine-queue/+lib.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
@@ -22,7 +26,7 @@ import { onAccount } from "./engine-groups.ts"
 export const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 export const SHOP = `acme/shop`
 
-export const { withSchema, withFreshSchema } = migratedSchema({
+const schemas = migratedSchema({
   max: 4,
   seed: async (sql) => {
     // A gate sweep that just ran, so a test not about the sweep sees no `gh search prs`.
@@ -31,6 +35,22 @@ export const { withSchema, withFreshSchema } = migratedSchema({
     await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${SHOP}, ${NOW})`
   },
 })
+
+/** The outside reads this test made inside a transaction ({@link deps}). */
+const insideTransaction: string[] = []
+
+/** `run` with a check that no tick of the test read GitHub, CI or the load inside a transaction. */
+const guarded = <A extends unknown[]>(run: (...args: A) => Promise<void>) => async (...args: A) => {
+  insideTransaction.length = 0
+  await run(...args)
+  // Checked here too, as the tick catches a failed read and goes on.
+  if (insideTransaction.length > 0) {
+    throw new Error(`read inside a transaction: ${[...new Set(insideTransaction)].join(`, `)}`)
+  }
+}
+
+export const withSchema = guarded(schemas.withSchema)
+export const withFreshSchema = guarded(schemas.withFreshSchema)
 
 /** Registers `repo` on `personal` with a lead limit of `leads`, as the mirror copies it. */
 export async function project(sql: postgres.Sql, repo: string, leads: number, position = 0) {
@@ -135,19 +155,60 @@ export function github(...issues: ReturnType<typeof issue>[]): FakeGh {
   return fake
 }
 
+/** `port` with `check` called with each method's name before the method runs. */
+const checked = <T extends object>(port: T, check: (read: string) => void): T =>
+  new Proxy(port, {
+    get(target, key) {
+      const value = Reflect.get(target, key)
+      if (typeof value !== `function`) return value
+      return (...args: unknown[]) => {
+        check(String(key))
+        return value.apply(target, args)
+      }
+    },
+  })
+
+/**
+ * The tick's ports on `sql` and `fake`. A `gh` call, a load read or a condition read made while a
+ * transaction of `sql` is open throws, and fails the test at its end even when the tick caught it.
+ * `fake.exec` itself is guarded, so a test's own `github` built on `fake` is too.
+ */
 export const deps = (
   sql: postgres.Sql,
   fake: FakeGh,
   load: LoadSignals = signals(),
   reads: ConditionReads = conditions(),
-) => ({
-  sql,
-  github: ghCli(fake.exec),
-  now: () => NOW,
-  signals: load,
-  conditions: reads,
-  scan: () => Promise.resolve(true),
-})
+) => {
+  let open = 0
+  const check = (read: string) => {
+    if (open === 0) return
+    insideTransaction.push(read)
+    throw new Error(`${read} ran inside a transaction`)
+  }
+  const begin = async (...args: Parameters<typeof sql.begin>) => {
+    open++
+    try {
+      return await sql.begin(...args)
+    } finally {
+      open--
+    }
+  }
+  const exec = fake.exec
+  fake.exec = (argv, options) => {
+    check(`gh ${argv.slice(0, 2).join(` `)}`)
+    return exec(argv, options)
+  }
+  return {
+    sql: new Proxy(sql, {
+      get: (target, key) => key === `begin` ? begin : Reflect.get(target, key),
+    }),
+    github: ghCli(fake.exec),
+    now: () => NOW,
+    signals: checked(load, check),
+    conditions: checked(reads, check),
+    scan: () => Promise.resolve(true),
+  }
+}
 
 export async function decisions(sql: postgres.Sql) {
   return await sql`SELECT kind, issue, project, reason, rank, waits_on FROM tick_decisions
@@ -159,17 +220,9 @@ export async function items(sql: postgres.Sql) {
     ORDER BY issue`
 }
 
-/** The owner's open pull request `acme/shop#20`, updated a day before `NOW`, closing `#99`. */
-export const OPEN_PULL = {
-  state: `OPEN`,
-  author: { login: `acme` },
-  updatedAt: `2026-11-11T05:00:00Z`,
-  closingIssuesReferences: { nodes: [{ number: 99, repository: { nameWithOwner: SHOP } }] },
-}
-
-/** Whether `argv` is the start check's read of the pull requests an item names. */
-export const readsNamedPulls = (argv: string[]) =>
-  argv.some((arg) => arg.includes(`p0: repository(`))
+/** The skip reason of a row waiting since `NOW` on `held`, each with why it holds. */
+export const waitsOn = (...held: string[]) =>
+  `it has waited since 2026-11-12 for ${held.join(`, `)}`
 
 /** acme/shop with milestone `Now` (#1, and #3 at `p1-tooling`) and #2 at `p1-tooling`. */
 export function withMilestone(): FakeGh {
@@ -240,7 +293,7 @@ export const livePassInputs = (sql: postgres.Sql) =>
   sql.begin(async (tx) =>
     await ownInputs(
       tx as unknown as postgres.Sql,
-      await readInputs(tx, NOW),
+      await readInputs(tx),
       NOW,
       new Set([`shop`]),
     )
@@ -249,8 +302,6 @@ export const livePassInputs = (sql: postgres.Sql) =>
 /** CPU pressure above the default limit of 40. */
 export const BUSY = signals(50, 0)
 export const WHY = `host CPU pressure 50% over 40%`
-export const capped = (active: number, cap: number) =>
-  `held: ${WHY}; ${active} finishing run(s) active, the cap while held is ${cap}`
 export const P1 = (n: number) => issue(n, [`p1-critical`])
 export const held = async (sql: postgres.Sql) =>
   (await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])
@@ -314,10 +365,6 @@ export const release = (
       ${over.joinedTo ?? null}, ${over.createdAt ?? NOW}, ${NOW})`
 
 export const OKO = `acme/oko`
-/** CPU pressure between the default lower limit of 20 and the upper limit of 40. */
-export const BETWEEN = signals(30, 0)
-export const LOWER = `host CPU pressure 30% over 20%`
-export const FOR_FOCUS = `held for the focus: ${LOWER}`
 export const START = `next in the queue: p1`
 
 /** Opens `issues` in `repo` on the fake `gh`. */
@@ -327,18 +374,13 @@ export function open(fake: FakeGh, repo: string, ...issues: ReturnType<typeof is
   return fake
 }
 
-/** Registers acme/shop, the focus, and acme/seed behind it, each with room and planned. */
+/** Registers acme/shop first and acme/seed behind it, each with room and planned. */
 export async function focusAndSeed(sql: postgres.Sql) {
   await project(sql, SHOP, 5, 0)
   await project(sql, SEED, 5, 1)
   await planned(sql)
   await planned(sql, SEED)
 }
-
-/** Sets the old engine's "Focus today" date of the project `name`. */
-export const focusUntil = (sql: postgres.Sql, name: string, until: string | null) =>
-  sql`INSERT INTO engine_project_priorities (project, weight, focus_until, updated_at)
-    VALUES (${name}, 5, ${until}, ${NOW})`
 
 /** Registers shop with `leads` leads and nothing left to plan. */
 export async function ready(sql: postgres.Sql, leads = 5) {

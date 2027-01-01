@@ -10,9 +10,10 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { Progress } from "@spy4x/preact-ui/progress"
 import { WidgetCard } from "@spy4x/preact-ui/widget-card"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import {
+  type AdminOverview,
   type BannerItem,
-  type EngineOverview,
   heldGroups,
   MICROS_PER_USD,
   needsYou,
@@ -20,7 +21,7 @@ import {
   usdToMicros,
 } from "@domain/engine"
 import { EngineAcrossCards } from "./engine-overview-across.tsx"
-import { ReadFailure, spendTone } from "./engine-parts.tsx"
+import { LINK, ReadFailure, spendTone } from "./engine-parts.tsx"
 import {
   EngineQueueTable,
   EngineRunsTable,
@@ -30,19 +31,12 @@ import {
   type RunLinks,
 } from "./engine-overview-cards.tsx"
 import { kindName, queueCounts, runNameAt, usd, usdMicros } from "./engine-overview-text.ts"
-import { useAppText } from "./i18n.ts"
-import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
-
-/** The house focus ring for a link in running text. */
-const LINK =
-  `rounded-xs underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`
-
-/** A link on its own line, not in running text: the house touch target (ui-layout rule 8). */
-const TAP = `inline-flex min-h-11 items-center sm:min-h-9`
+import { useAppText } from "./shell/i18n.ts"
+import { type Navigate, RINGMASTER_PATHS } from "./shell/progressive.tsx"
 
 export interface EngineOverviewScreenProps {
   /** The overview, or `null` while it loads or when it could not be read. */
-  overview: EngineOverview | null
+  overview: AdminOverview | null
   /** Why the overview could not be read, or `null`. */
   error: string | null
   /** Reads the overview again. */
@@ -62,7 +56,7 @@ export interface EngineOverviewScreenProps {
   navigate?: Navigate
   /**
    * The page header's primary action. On a project's page this is where its lead limit stepper
-   * goes, the control that lets the lead start runs in a project added at lead limit 0
+   * goes, the control that caps simultaneous runs in the project
    * (docs/engine-projects.md). Left out, the header has none.
    */
   action?: JSX.Element
@@ -102,7 +96,11 @@ export function EngineOverviewScreen(
         />
         <div class="flex max-w-prose flex-col gap-4" data-e2e="engine-project-missing">
           <p class="wrap-anywhere">{t.t(`EngineOverview.notFoundBody`, { name: project })}</p>
-          <Link class={`${LINK} ${TAP} self-start`} href={RINGMASTER_PATHS.now} navigate={navigate}>
+          <Link
+            class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center self-start`}
+            href={RINGMASTER_PATHS.now}
+            navigate={navigate}
+          >
             {t.t(`EngineOverview.allProjects`)}
           </Link>
         </div>
@@ -143,7 +141,7 @@ export function EngineOverviewScreen(
 
 function OverviewBody(
   { overview, links, navigate }: {
-    overview: EngineOverview
+    overview: AdminOverview
     links: RunLinks
     navigate?: Navigate
   },
@@ -219,7 +217,11 @@ function ProjectLinks({ pages }: { pages: ProjectPages }): JSX.Element {
       <ul class="flex flex-wrap gap-x-4 gap-y-2">
         {pages.pages.map((name) => (
           <li key={name} class="wrap-anywhere">
-            <ProjectName name={name} pages={pages} class={`${LINK} ${TAP}`} />
+            <ProjectName
+              name={name}
+              pages={pages}
+              class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
+            />
           </li>
         ))}
       </ul>
@@ -232,7 +234,7 @@ function ProjectLinks({ pages }: { pages: ProjectPages }): JSX.Element {
  * group limit the sum is 0, so it shows only the amount: "of $0" and a bar would read as a blown
  * budget.
  */
-function TodayCard({ overview }: { overview: EngineOverview }): JSX.Element {
+function TodayCard({ overview }: { overview: AdminOverview }): JSX.Element {
   const t = useAppText()
   const spent = usdMicros(overview.todayMicros)
   const limitsUsd = overview.banner.limitsUsd
@@ -263,7 +265,7 @@ function TodayCard({ overview }: { overview: EngineOverview }): JSX.Element {
   )
 }
 
-function NeedsYou({ overview }: { overview: EngineOverview }): JSX.Element {
+function NeedsYou({ overview }: { overview: AdminOverview }): JSX.Element {
   const t = useAppText()
   const banner = needsYou(overview.banner)
   if (!banner) {
@@ -337,7 +339,7 @@ export function perHundred(
   }
 }
 
-function Kpis({ overview }: { overview: EngineOverview }): JSX.Element {
+function Kpis({ overview }: { overview: AdminOverview }): JSX.Element {
   const t = useAppText()
   const k = overview.kpis
   const week = perHundred(k.merged7, k.cost7Micros, t)
@@ -371,7 +373,7 @@ function Kpis({ overview }: { overview: EngineOverview }): JSX.Element {
   )
 }
 
-function DailyCard({ overview }: { overview: EngineOverview }): JSX.Element {
+function DailyCard({ overview }: { overview: AdminOverview }): JSX.Element {
   // The days are the engine's calendar days, so each label is that day as it is written.
   const day = useFormat().utc()
   const t = useAppText()

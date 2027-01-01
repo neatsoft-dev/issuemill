@@ -7,7 +7,8 @@
  */
 import { type Context, Hono, type MiddlewareHandler } from "hono"
 import { validate } from "@spy4x/validation"
-import { requestInfoFromContext } from "@spy4x/platform/request-info"
+import { SecondFactorStatus } from "@spy4x/server/sign-in"
+import { visitorRequestInfo } from "../services/client-ip.ts"
 import type { SignIn } from "@api/services/sign-in.ts"
 import { UserSignedOutEvent } from "@api/cqrs/events.ts"
 import { APIContext } from "../_types.ts"
@@ -19,6 +20,9 @@ import { passwordFailureSubject } from "@api/services/password-failures.ts"
 import { deviceFailureSubject, type SignInDevice } from "@api/services/sign-in-device.ts"
 import { PasswordLockedError, passwordLockedMessage } from "@api/services/password-locked.ts"
 import { errorResponse, validationResponse } from "../services/error-response.ts"
+import type { TurnstileCheck } from "@spy4x/server/http/turnstile"
+import { DEMO_ADMIN_ELSEWHERE, isAdminHost } from "../middlewares/admin-host.ts"
+import { isPublicDemoAdminLogin, PUBLIC_DEMO_ADMIN } from "@server/auth/demo-accounts.ts"
 import { authSignInSchema } from "@domain/identity"
 import { signInAnswer, signUpClosed, tooMany } from "./auth-answers.ts"
 import { SignUpClosedError } from "@api/services/sign-up-gate.ts"
@@ -47,23 +51,41 @@ export interface AuthRouteDependencies {
    */
   passwordFailures: Lockout
   /**
-   * The device cookie a password sign-in sets, and whose budget and lock replace the per-address
-   * budget and the per-name lock for its login (`services/sign-in-device.ts`). The device's lock
-   * counts in `passwordFailures`.
+   * The device cookie a password sign-in sets. With it, the login's device budget and the device's
+   * lock replace the per-address budget and the per-name lock (`services/sign-in-device.ts`). The
+   * device's lock counts in `passwordFailures`.
    */
   signInDevice: SignInDevice
   /** Persistent count of wrong e-mail codes per user, with a growing lock. */
   emailCodeFailures: Lockout
   /** Queues a mail with a new code for `email`, the address the user's account must prove. */
   requestEmailCode(userId: number, email: string): Promise<void>
+  /**
+   * The public demo (docs/demo.md), or `null` when it is off: the admin app's host, where the
+   * public admin account ({@link PUBLIC_DEMO_ADMIN}) signs in. Elsewhere, and
+   * everywhere while the demo is off, its sign-in is refused, and the admin host gate
+   * (`createAdminHostGate`) answers its session 401 on any other host.
+   */
+  demo?: { adminHost: string | null } | null
+  /**
+   * Cloudflare Turnstile, asked before sign-up, a sign-in code or a reset code is mailed
+   * (docs/bot-check.md).
+   */
+  botCheck: TurnstileCheck
 }
+
+/** The answer to a wrong password. */
+const INVALID_CREDENTIALS = {
+  message: "Invalid e-mail, username or password",
+  reason: `INVALID_CREDENTIALS`,
+} as const
 
 /** The answer when a device has spent its sign-in budget (`rateLimits.deviceSignIn`). */
 export const DEVICE_BUDGET_SPENT = "Too many sign-in attempts. Try again later."
 
 /** The answer to a wrong password, or a name no account uses: one answer for both. */
 function wrongPassword(c: Context<APIContext>): Response {
-  return errorResponse(c, `unauthorized`, { message: "Invalid e-mail, username or password" })
+  return errorResponse(c, `unauthorized`, INVALID_CREDENTIALS)
 }
 
 /**
@@ -84,9 +106,16 @@ async function behind(
   return answer
 }
 
+/** What `GET /auth/demo` publishes on the demo: the public admin account's address and password. */
+const DEMO_ADMIN_CREDENTIALS = {
+  email: PUBLIC_DEMO_ADMIN.email,
+  password: PUBLIC_DEMO_ADMIN.password,
+}
+
 /** The `/auth` routes of the password sign-in, each flow mounted in the order its gate needs. */
 export function createAuthRoute(deps: AuthRouteDependencies): Hono<APIContext> {
-  const { signIn, emit, mutationGuards, rateLimits, passwordFailures, signInDevice } = deps
+  const { signIn, emit, mutationGuards, rateLimits, passwordFailures, signInDevice, demo = null } =
+    deps
   const { isAuthenticated1FA, isAuthenticated2FA } = signIn.auth
   return new Hono<APIContext>()
     // A password check of a signed-in step while the account is locked, and a step that would
@@ -96,6 +125,8 @@ export function createAuthRoute(deps: AuthRouteDependencies): Hono<APIContext> {
       if (!(error instanceof PasswordLockedError)) throw error
       return tooMany(c, error.retryAfterMs, passwordLockedMessage(error.retryAfterMs))
     })
+    // The public demo's admin account, for the admin app's sign-in page: published, no secret.
+    .get(`/demo`, rateLimits.normal, (c) => c.json({ admin: demo ? DEMO_ADMIN_CREDENTIALS : null }))
     .post(`/sign-out`, mutationGuards.anonymous, rateLimits.normal, async (c) => {
       const authData = c.get("auth")
       await signIn.signOut(c)
@@ -103,8 +134,7 @@ export function createAuthRoute(deps: AuthRouteDependencies): Hono<APIContext> {
         emit(
           new UserSignedOutEvent({
             userId: authData.user.id,
-            // trustedProxy: true trusts X-Forwarded-For / X-Real-IP: Traefik overwrites them.
-            request: requestInfoFromContext(c, { trustedProxy: true }),
+            request: visitorRequestInfo(c),
           }),
         )
       }
@@ -117,7 +147,12 @@ export function createAuthRoute(deps: AuthRouteDependencies): Hono<APIContext> {
       }
       // 202, like `password/check`: the session still owes its second factor. A reloaded page
       // learns that here, since it has no memory of the sign-in response.
-      return signInAnswer(c, authData)
+      if (!authData.viewAs || authData.session.secondFactor === SecondFactorStatus.Pending) {
+        return signInAnswer(c, authData)
+      }
+      const { operatorId } = authData.viewAs
+      const operatorName = await signIn.viewAsOperatorName(operatorId)
+      return c.json({ ...authData.user, viewAs: { operatorId, operatorName } }, 200)
     })
     .post(`password/check`, mutationGuards.anonymous, async (c) => {
       // The body comes before any budget: which one an attempt spends depends on the login it
@@ -129,9 +164,28 @@ export function createAuthRoute(deps: AuthRouteDependencies): Hono<APIContext> {
         (error: unknown) => ({ parsed: null, error }),
       )
       const credentials = read.parsed?.data
+      if (credentials && isPublicDemoAdminLogin(credentials.login)) {
+        // Its password is published, so it gets no lock and no device cookie: a visitor's wrong
+        // guesses must not lock the others out, and knowing it proves nothing about a device. Only
+        // the strict budget of the network address holds. With the demo off nobody signs in to it.
+        return await behind(c, rateLimits.strictByIp, async () => {
+          if (!demo) return wrongPassword(c)
+          if (!isAdminHost(c.req.url, demo.adminHost)) {
+            return errorResponse(c, `forbidden`, {
+              message: DEMO_ADMIN_ELSEWHERE,
+              reason: `DEMO_ADMIN_ELSEWHERE`,
+            })
+          }
+          const signedIn = await signIn.signIn(c, credentials.login, credentials.password)
+          return signedIn ? signInAnswer(c, signedIn) : wrongPassword(c)
+        })
+      }
       const deviceId = credentials ? await signInDevice.recognise(c, credentials.login) : null
       if (credentials && deviceId !== null) {
-        const decision = await rateLimits.deviceSignIn(deviceId)
+        // One budget for all the login's devices: a new cookie per right password buys no more.
+        const decision = await rateLimits.deviceSignIn(
+          await passwordFailureSubject(credentials.login),
+        )
         if (!decision.allowed) return tooMany(c, decision.retryAfterMs, DEVICE_BUDGET_SPENT)
         // The device's own lock, on the lock per name's policy: a stolen cookie gets no more
         // guesses than a name does. Counted before the password is looked at, as for the name.

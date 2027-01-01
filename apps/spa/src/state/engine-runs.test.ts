@@ -495,6 +495,92 @@ describe(`engine runs store on the device`, () => {
   const COPIED = Date.parse(`2026-11-12T09:00:00.000Z`)
   const BAD_GATEWAY: EngineRunsRead = { ok: false, status: 502, error: `Bad gateway` }
 
+  const search: RunsQuery = { ...QUERY, filters: { ...NO_FILTERS, q: `run` } }
+
+  it(`clears rows and cursors on a group switch and drops late pages`, async () => {
+    const { data, pending, asks, copies } = onDevice()
+    await data.setQuery(QUERY)
+    data.open()
+    await tick()
+    pending[0](page([RUN], `next`))
+    await tick()
+    const more = data.loadMore()
+    const selected = { ...QUERY, group: RUN.id }
+    const first = data.setQuery(selected)
+    expect(data.runs.value).toBeNull()
+    expect(data.meta.value).toBeNull()
+    expect(data.more.value).toBe(`idle`)
+    await tick()
+    expect(data.runs.value).toBeNull()
+    expect(asks[2].cursor).toBeNull()
+    expect(runsReadPath(asks[2], 0)).toContain(`group=${RUN.id}`)
+    pending[2](page([row(2)]))
+    await first
+    pending[1](page([row(3)]))
+    await more
+    expect(data.runs.value).toEqual([row(2)])
+    expect(copies.size).toBe(2)
+    const all = data.setQuery({ ...QUERY, group: null })
+    expect(data.runs.value).toBeNull()
+    await tick()
+    expect(data.runs.value).toEqual([RUN])
+    pending[3](BAD_GATEWAY)
+    await all
+  })
+
+  it(`keeps typed searches off the device on open, Show more and refresh`, async () => {
+    const { data, pending, copies } = onDevice()
+    await data.setQuery(search)
+    data.open()
+    pending[0](page([RUN], `next`))
+    await tick()
+    expect(copies.size).toBe(0)
+    const more = data.loadMore()
+    pending[1](page([row(2)]))
+    await more
+    expect(data.runs.value).toEqual([RUN, row(2)])
+    expect(copies.size).toBe(0)
+    const refresh = data.refresh()
+    pending[2](page([row(3)]))
+    await refresh
+    expect(data.runs.value).toEqual([row(3)])
+    expect(copies.size).toBe(0)
+  })
+
+  it(`keeps search rows on a failed refresh but clears them when leaving search offline`, async () => {
+    const { data, pending } = onDevice()
+    await data.setQuery(search)
+    data.open()
+    pending[0](page([RUN]))
+    await tick()
+    const refresh = data.refresh()
+    pending[1](BAD_GATEWAY)
+    await refresh
+    expect(data.runs.value).toEqual([RUN])
+    expect(data.failure.value).toBe(`unreachable`)
+    const changed = data.setQuery(BLOCKED)
+    pending[2](BAD_GATEWAY)
+    await changed
+    expect(data.failure.value).toBe(`unreachable`)
+    expect(data.runs.value).toBeNull()
+  })
+
+  it(`ignores a saved search and clears another query's rows when offline`, async () => {
+    const { data, pending, save } = onDevice()
+    save(keyOf(search), list([row(2)]))
+    data.open()
+    pending[0](page([RUN]))
+    await tick()
+    const reading = data.setQuery(search)
+    await tick()
+    expect(data.readAt.value).toBeNull()
+    pending[1](BAD_GATEWAY)
+    await reading
+    expect(data.failure.value).toBe(`unreachable`)
+    expect(data.runs.value).toBeNull()
+    expect(data.meta.value).toBeNull()
+  })
+
   const rows = (start: number, length: number) => Array.from({ length }, (_, i) => row(start + i))
 
   /** Page through 600 runs, recording every write to the device. */

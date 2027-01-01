@@ -23,7 +23,7 @@ export default {
   "TeamHandoff.cta": "Parlons de votre équipe",
   "Blog.allPosts": "Tous les articles",
   "Blog.allTopics": "Tous les thèmes",
-  "Blog.alsoIn": "Aussi disponible en : <links></links>",
+  "Blog.alsoIn": "Aussi disponible en : <links></links>",
   "Blog.breadcrumb": "Fil d’Ariane",
   "Blog.empty": "Aucun article pour l’instant",
   "Blog.emptyLead": "Le premier arrive bientôt.",
@@ -35,6 +35,9 @@ export default {
     "other": "· {count} min de lecture",
   },
   "Blog.morePosts": "Plus d’articles",
+  "Blog.comments": "Commentaires",
+  "Blog.commentByNobody": "Un lecteur",
+  "Blog.writeComment": "Écrire un commentaire",
   "Blog.name": "Blog de {site}",
   "Blog.newsLead":
     "Un e-mail court quand un nouvel article sort ou qu’une nouveauté est livrée. Une confirmation par e-mail, un désabonnement en un clic.",
@@ -55,6 +58,7 @@ export default {
   "NewsletterForm.email": "Adresse e-mail",
   "NewsletterForm.placeholder": "vous@exemple.fr",
   "NewsletterForm.submit": "S’abonner",
+  "NewsletterForm.honeypot": "Laissez ce champ vide",
   "NewsletterOff.lead": "Pour savoir quand {site} évolue, suivez ses versions sur GitHub.",
   "NewsletterOff.leadClosed": "Pour savoir quand {site} évolue, écrivez-moi.",
   "NewsletterOff.notice":
@@ -62,6 +66,8 @@ export default {
   "NewsletterOff.noticeTitle": "La newsletter est désactivée",
   "NewsletterOff.releases": "Versions sur GitHub",
   "NewsletterOff.title": "La newsletter de {site}",
+  "NewsletterOff.signupUnavailable":
+    "L’inscription est temporairement indisponible. Veuillez réessayer dans une minute.",
   "NewsletterPage.about": "À propos de la newsletter",
   "NewsletterPage.description":
     "Confirmez ou mettez fin à votre abonnement à la newsletter de {site}.",
@@ -80,7 +86,7 @@ export default {
   "NewsletterPage.title": "Newsletter",
   "PostFigure.CostCalculator.caption": "Prix des offres de la démo, hors taxes.",
   "PostFigure.CostCalculator.fallback":
-    "Membres de l’équipe : {members}. Avec l’offre Pro de la démo, ils paient {total} par mois, soit {price} par membre.",
+    "Membres de l’équipe : {members}. Avec l’offre Pro de la démo, ils paient {total} par mois, soit {price} par membre.",
   "PostFigure.CostCalculator.lead":
     "Pro est facturé par membre. Indiquez la taille de votre équipe.",
   "PostFigure.CostCalculator.members": "Membres de l’équipe",
@@ -88,10 +94,10 @@ export default {
   "PostFigure.CostCalculator.title": "Ce que coûte à votre équipe l’offre Pro de la démo",
   "PostFigure.CostCalculator.total": "Votre équipe, par mois",
   "PostFigure.HostingCost.caption":
-    "Prix catalogue hors taxes, relevés le 3 novembre 2026. Seed : le serveur, son adresse IPv4 et Object Storage pour les sauvegardes. Managé : les offres de base, hors usage. Dollars convertis en euros au taux de la BCE du 2 novembre 2026.",
+    "Prix catalogue hors taxes, relevés le 3 novembre 2026. Seed : le serveur, son adresse IPv4 et Object Storage pour les sauvegardes. Managé : les offres de base, hors usage. Dollars convertis en euros au taux de la BCE du 2 novembre 2026.",
   "PostFigure.HostingCost.developers": "Développeurs avec un siège Vercel",
   "PostFigure.HostingCost.fallback":
-    "Sur un serveur Hetzner {server}, Seed coûte {seed} par mois avec son adresse IPv4 et le stockage des sauvegardes. Vercel Pro et Supabase Pro coûtent {managed} par mois, environ {managedEuro}. Développeurs avec un siège Vercel : {developers}.",
+    "Sur un serveur Hetzner {server}, Seed coûte {seed} par mois avec son adresse IPv4 et le stockage des sauvegardes. Vercel Pro et Supabase Pro coûtent {managed} par mois, environ {managedEuro}. Développeurs avec un siège Vercel : {developers}.",
   "PostFigure.HostingCost.inEuro": "environ {amount}",
   "PostFigure.HostingCost.lead":
     "Choisissez un serveur Hetzner et le nombre de développeurs qui ont besoin d’un siège Vercel.",
@@ -105,12 +111,12 @@ export default {
   "PostFigure.HostingCost.seedSaves": "Seed vous fait économiser",
   "PostFigure.HostingCost.seedVerdict": "Seed fait économiser {month} par mois, {year} par an.",
   "PostFigure.HostingCost.server": "Serveur Hetzner",
-  "PostFigure.HostingCost.serverOption": "{name} : {cores} vCPU, {memory} Go",
+  "PostFigure.HostingCost.serverOption": "{name} : {cores} vCPU, {memory} Go",
   "PostFigure.HostingCost.title": "Seed sur un serveur face à une stack managée",
   "PostFigure.MergedPrCost.above": "{amount} ou plus",
   "PostFigure.MergedPrCost.below": "Moins de {amount}",
   "PostFigure.MergedPrCost.caption":
-    "859 PR fusionnées, du 6 novembre au 1er décembre 2026. Claude Code avec Opus 5.5, aux prix publics de l’API. Tours de revue : les verdicts needs-fix du relecteur de code sur l’issue de la PR.",
+    "859 PR fusionnées, du 6 novembre au 1er décembre 2026. Claude Code avec Opus 5.5, aux prix publics de l’API. Tours de revue : les verdicts needs-fix du relecteur de code sur l’issue de la PR.",
   "PostFigure.MergedPrCost.chart": "PR fusionnées par coût",
   "PostFigure.MergedPrCost.lead": "Choisissez les tours de revue, puis déplacez le seuil.",
   "PostFigure.MergedPrCost.range": "De {from} à {to}",
@@ -126,6 +132,8 @@ export default {
   "PostFigure.OfflineSyncDemo.device": "Cet appareil",
   "PostFigure.OfflineSyncDemo.fallback":
     "Hors ligne, une nouvelle note est enregistrée sur l’appareil et marquée « En attente de synchro ». Quand le réseau revient, la file part vers le serveur dans l’ordre où elle a été écrite.",
+  "PostFigure.OfflineSyncDemo.noScript":
+    "Affiché hors ligne, avec une note en attente de synchro. Activez JavaScript pour l’essayer vous-même.",
   "PostFigure.OfflineSyncDemo.full": "Assez de notes pour la démo.",
   "PostFigure.OfflineSyncDemo.lead": "Écrivez une note hors ligne, puis rallumez le réseau.",
   "PostFigure.OfflineSyncDemo.network": "Réseau",
@@ -143,32 +151,37 @@ export default {
   "PostFigure.QueueOrder.caption":
     "La règle de la file elle-même, réduite à un dépôt où toutes les issues sont ouvertes. Rien de ce que vous réglez ne quitte cette page.",
   "PostFigure.QueueOrder.fallback":
-    "Dans le cas de l’article, #105 (p1-critical) démarre ensuite, #102 (p1-tooling) attend le jalon, #103 attend #104, #104 est dans la file, et #101 reste hors du plan tant que le jalon a du travail.",
-  "PostFigure.QueueOrder.held": "Attend le jalon",
+    "Dans le cas de l’article, #105 (p1-critical) démarre ensuite, #103 attend #104, #104 est dans la file, #102 (p1-tooling) est dans la file après le milestone, et #101 reste hors du plan tant que le milestone a du travail.",
   "PostFigure.QueueOrder.issue101": "Exporter les notes en CSV",
   "PostFigure.QueueOrder.issue102": "Accélérer le script de tests",
   "PostFigure.QueueOrder.issue103": "Page d’inscription",
   "PostFigure.QueueOrder.issue104": "Vérification de l’e-mail",
   "PostFigure.QueueOrder.issue105": "Le paiement plante sur Safari",
   "PostFigure.QueueOrder.label": "Label",
-  "PostFigure.QueueOrder.lead": "Changez un label, le jalon ou un blocage, et regardez l’ordre.",
-  "PostFigure.QueueOrder.milestone": "Dans le jalon",
+  "PostFigure.QueueOrder.lead":
+    "Changez un label, le milestone ou un blocage, et regardez l’ordre.",
+  "PostFigure.QueueOrder.milestone": "Dans le milestone",
   "PostFigure.QueueOrder.next": "Démarre ensuite",
   "PostFigure.QueueOrder.noLabel": "Sans priorité",
-  "PostFigure.QueueOrder.none": "Rien ne peut démarrer : chaque issue du plan attend.",
+  "PostFigure.QueueOrder.none":
+    "Rien ne peut démarrer : chaque issue du plan attend. Ordre : {order}.",
   "PostFigure.QueueOrder.nothing": "Rien",
   "PostFigure.QueueOrder.order": "La file, dans l’ordre",
   "PostFigure.QueueOrder.out": "Hors du plan",
   "PostFigure.QueueOrder.queued": "Dans la file",
-  "PostFigure.QueueOrder.status": "Prochaine à démarrer : #{issue}.",
+  "PostFigure.QueueOrder.status": "Prochaine à démarrer : #{issue}. Ordre : {order}.",
   "PostFigure.QueueOrder.title": "Essayez la règle de la file sur cinq issues",
   "PostFigure.QueueOrder.waits": "Attend #{issue}",
   "PostFigure.QueueOrder.why.backlog": "Backlog, la plus ancienne d’abord.",
   "PostFigure.QueueOrder.why.critical": "p1-critical passe en premier.",
-  "PostFigure.QueueOrder.why.later": "Backlog : planifiée quand le jalon n’a plus rien à démarrer.",
-  "PostFigure.QueueOrder.why.low": "p4-low reste dehors, sauf dans le jalon.",
-  "PostFigure.QueueOrder.why.milestone": "Dans le jalon, la plus ancienne d’abord.",
-  "PostFigure.QueueOrder.why.tooling": "p1-tooling passe en deuxième.",
+  "PostFigure.QueueOrder.why.later":
+    "Backlog : planifiée quand le milestone n’a plus rien à démarrer.",
+  "PostFigure.QueueOrder.why.low":
+    "p4-low : après le reste du backlog, quand le milestone n’a plus rien à démarrer.",
+  "PostFigure.QueueOrder.why.milestone":
+    "Dans le milestone : p1-tooling d’abord, puis la plus ancienne.",
+  "PostFigure.QueueOrder.why.tooling":
+    "p1-tooling : après le milestone, sauf si tout le milestone attend ou s’il a d’abord besoin de ce correctif.",
   "PostFigure.WeeklyPace.ahead": {
     "one": "Soit {points} point d’avance sur un rythme régulier.",
     "many": "Soit {points} points d’avance sur un rythme régulier.",
@@ -182,7 +195,7 @@ export default {
   "PostFigure.WeeklyPace.caption":
     "La règle selon laquelle mon moteur classe le travail depuis le 30 novembre 2026. Elle décrit seulement ma file d’attente, pas les limites de votre forfait.",
   "PostFigure.WeeklyPace.daysLeft": "Jours avant la remise à zéro",
-  "PostFigure.WeeklyPace.daysLine": "Jours avant la remise à zéro : {days}.",
+  "PostFigure.WeeklyPace.daysLine": "Jours avant la remise à zéro : {days}.",
   "PostFigure.WeeklyPace.evenTick": "Rythme régulier",
   "PostFigure.WeeklyPace.lead":
     "Indiquez la part du quota hebdomadaire déjà utilisée et le nombre de jours avant sa remise à zéro.",
@@ -190,14 +203,14 @@ export default {
   "PostFigure.WeeklyPace.ruleAhead":
     "Ma règle ne fait pas passer les projets de ce compte devant, et aucune exécution ne s’arrête.",
   "PostFigure.WeeklyPace.ruleBehind":
-    "Pour utiliser le reste avant la remise à zéro, ce compte doit consommer {rate} de son quota par heure : quand la file est presque à égalité, ma règle lance donc ses projets en premier.",
+    "Pour utiliser le reste avant la remise à zéro, ce compte doit consommer {rate} de son quota par heure : quand la file est presque à égalité, ma règle lance donc ses projets en premier.",
   "PostFigure.WeeklyPace.state":
     "{used} du quota hebdomadaire utilisé. À rythme régulier, vous en seriez à {even}.",
-  "PostFigure.WeeklyPace.title": "En avance sur la semaine, ou en retard ?",
+  "PostFigure.WeeklyPace.title": "En avance sur la semaine, ou en retard ?",
   "PostFigure.WeeklyPace.used": "Quota hebdomadaire utilisé",
   "PostFigure.noScript":
     "Affiché avec les chiffres de l’article. Activez JavaScript pour essayer les vôtres.",
-  "PostFigure.rssLink": "Essayez-le sur le site : {link}",
+  "PostFigure.rssLink": "Essayez-le sur le site : {link}",
   "SiteNav.blog": "Blog",
   "SubscribeFailure.confirm":
     "Impossible de confirmer votre abonnement. Réessayez dans une minute.",
@@ -211,6 +224,11 @@ export default {
     "Nous vous avons envoyé un lien pour confirmer votre abonnement. Il reste valable trois jours.",
   "SubscribeForm.sentTitle": "Consultez votre boîte de réception",
   "SubscribeForm.submit": "S’abonner",
+  "SubscribeForm.botCheckHandoff":
+    "Encore une étape. Une fois la vérification ci-dessous réussie, cette page envoie votre inscription automatiquement. Si rien ne se passe, appuyez sur le bouton S’abonner.",
+  "SubscribeForm.botCheckRefused": "Confirmez que vous êtes une personne, puis réessayez.",
+  "SubscribeForm.botCheckNoScript":
+    "La vérification anti-robot a besoin de JavaScript. Activez-le dans votre navigateur pour vous abonner.",
   "SubscribeForm.title": "Recevez les nouvelles par e-mail",
   "SubscriptionConfirm.askAgain": "Demander un nouveau lien",
   "SubscriptionConfirm.confirming": "Confirmation…",
@@ -369,11 +387,11 @@ export default {
     "Le code est libre d’utilisation et de modification. Si vous le modifiez et le proposez à d’autres sur internet, vous devez partager vos changements sous la même licence. Le code source n’est pas encore public.",
   "About.title": "À propos de {site} et d’Anton Shubin, qui le construit",
   "About.description":
-    "Anton Shubin a créé {site} pour ses propres projets et le fait tourner dessus chaque jour. Il est libre sous AGPL-3.0 ; ses services d’installation et de gestion le financent.",
+    "Anton Shubin a créé {site} pour ses propres projets et le fait tourner dessus chaque jour. Il est libre sous AGPL-3.0 ; ses services d’installation et de gestion le financent.",
   "About.crumb": "À propos",
   "About.heading": "Qui construit {site}, et pourquoi",
   "About.lead":
-    "Je suis Anton Shubin, un développeur qui construit des logiciels avec des agents IA qui suivent des règles écrites. J’ai créé {site} pour mes propres projets, et il y travaille chaque jour. Le logiciel est libre ; mes services d’installation et de gestion le financent.",
+    "Je suis Anton Shubin, un développeur qui construit des logiciels avec des agents IA qui suivent des règles écrites. J’ai créé {site} pour mes propres projets, et il y travaille chaque jour. Le logiciel est libre ; mes services d’installation et de gestion le financent.",
   "About.short1": "Je construis des logiciels pour des clients depuis 2013.",
   "About.short2":
     "Sur Upwork, je suis Expert-Vetted, un badge réservé au 1 % des meilleurs indépendants.",
@@ -384,7 +402,7 @@ export default {
   "About.who1":
     "Je suis développeur indépendant depuis 2013. Je conçois, construis et fais tourner des logiciels pour des fondateurs, et je dirige l’équipe quand un projet en a besoin.",
   "About.who2":
-    "Sur Upwork, je suis Expert-Vetted, un badge réservé au 1 % des meilleurs indépendants. Un projet dont je suis fier : SmartLite, la commande de l’éclairage d’environ 200 lampadaires à Gardens by the Bay, à Singapour. Je l’ai construit seul, et il y tourne toujours.",
+    "Sur Upwork, je suis Expert-Vetted, un badge réservé au 1 % des meilleurs indépendants. Un projet dont je suis fier : SmartLite, la commande de l’éclairage d’environ 200 lampadaires à Gardens by the Bay, à Singapour. Je l’ai construit seul, et il y tourne toujours.",
   "About.who3":
     "Mon entreprise, NeatSoft, est immatriculée à Singapour. Elle signe les contrats et envoie les factures.",
   "About.whyTitle": "Pourquoi je l’ai créé",
@@ -399,7 +417,7 @@ export default {
   "About.paid1":
     "{site} est libre sous la <agpl>licence AGPL-3.0</agpl>. Vous le faites tourner sur votre propre <server>serveur</server>, avec votre propre <subscription>abonnement Claude</subscription>. Je ne vends pas de version hébergée.",
   "About.paid2":
-    "Je gagne ma vie en l’installant pour des équipes et en le faisant tourner pour elles. Chacun a sa page avec son prix : l’<setup>installation</setup> et la <managed>gestion</managed>.",
+    "Je gagne ma vie en l’installant pour des équipes et en le faisant tourner pour elles. Chacun a sa page avec son prix : l’<setup>installation</setup> et la <managed>gestion</managed>.",
   "About.stopTitle": "Ce qui se passe si j’arrête",
   "About.stop1":
     "Votre copie continue de fonctionner. Elle tourne sur votre serveur, et rien de ce dont elle a besoin ne tourne sur le mien.",
@@ -411,16 +429,16 @@ export default {
     "Mon propre site, <home>antonshubin.com</home>, présente le reste de mon travail.",
   "About.readHow": "Comment fonctionne {site}, étape par étape",
   "About.readSecurity": "Ce qu’une exécution d’agent peut toucher, et ce qu’elle ne peut pas",
-  "Security.title": "Sécurité de {site} : ce qu’une exécution d’agent peut toucher",
+  "Security.title": "Sécurité de {site} : ce qu’une exécution d’agent peut toucher",
   "Security.description":
     "Les exécutions restent sur votre serveur, sous votre propre connexion Claude. Délais, plafonds de mémoire et de processus, plafonds quotidiens, un relecteur et une CI verte encadrent chacune d’elles.",
   "Security.crumb": "Sécurité",
   "Security.heading": "Ce qu’une exécution d’agent peut toucher, et ce qu’elle ne peut pas",
   "Security.lead":
-    "Chaque <run>exécution</run> a lieu sur votre propre <server>serveur</server>, sous votre propre connexion Claude. Une exécution peut faire tout ce que l’utilisateur de ce serveur peut faire. {site} la limite donc de l’extérieur : un délai, des plafonds de mémoire et de processus, des plafonds quotidiens, et un relecteur distinct avant que quoi que ce soit n’entre.",
+    "Chaque <run>exécution</run> a lieu sur votre propre <server>serveur</server>, sous votre propre connexion Claude. Une exécution peut faire tout ce que l’utilisateur de ce serveur peut faire. {site} la limite donc de l’extérieur : un délai, des plafonds de mémoire et de processus, des plafonds quotidiens, et un relecteur distinct avant que quoi que ce soit n’entre.",
   "Security.short1": "Les exécutions ont lieu sur votre serveur. Rien ne tourne sur le mien.",
   "Security.short2":
-    "Une exécution n’est pas isolée dans un bac à sable : elle peut lire et modifier vos fichiers sur ce serveur, accéder à Internet et utiliser la connexion GitHub du serveur.",
+    "Une exécution n’est pas isolée dans un bac à sable : elle peut lire et modifier vos fichiers sur ce serveur, accéder à Internet et utiliser la connexion GitHub du serveur.",
   "Security.short3": "Chaque exécution s’arrête à son délai.",
   "Security.short4":
     "Un plafond quotidien en dollars arrête les nouvelles exécutions, et vous pouvez mettre les nouvelles exécutions en pause depuis le tableau de bord.",
@@ -438,7 +456,7 @@ export default {
     "Lire et modifier tout fichier que l’utilisateur du serveur peut lire et modifier, y compris hors de son propre dossier. Claude Code tourne avec ses demandes d’autorisation désactivées, car personne n’est là pour y répondre.",
   "Security.can2": "Lancer n’importe quelle commande et accéder à Internet.",
   "Security.can3":
-    "Utiliser la connexion GitHub du serveur : pousser du code, ouvrir et commenter des pull requests, et merger.",
+    "Utiliser la connexion GitHub du serveur : pousser du code, ouvrir et commenter des pull requests, et merger.",
   "Security.can4":
     "Lire son propre identifiant Claude, et tout secret enregistré dans un fichier qu’elle peut lire.",
   "Security.can5":
@@ -452,27 +470,27 @@ export default {
     "Installez donc {site} sur un serveur, et sous un utilisateur, qui ne contient que ce que vous acceptez de laisser à la portée des agents.",
   "Security.loginsTitle": "À qui appartiennent l’abonnement et les connexions qu’il utilise",
   "Security.loginsText1":
-    "À vous. Chaque exécution se connecte avec l’<subscription>abonnement Claude</subscription> que vous avez choisi pour ce projet, et son coût est décompté de cet abonnement. {site} n’accepte pas de clés d’API, et une exécution ne bascule jamais sur un autre compte.",
+    "À vous. Chaque exécution de Claude Code se connecte avec le compte que vous avez choisi pour son projet : un <subscription>abonnement Claude</subscription> ou une clé d’API Anthropic. Son coût est décompté de ce compte. Une exécution ne peut démarrer sur un autre compte que si vous placez les deux dans un même groupe.",
   "Security.loginsText2":
     "La connexion Claude est un fichier sur votre serveur, remis uniquement à Claude Code au démarrage d’une exécution. Aucune ligne de commande, aucun journal, aucune page ni aucune ligne de base de données de {site} ne la contient. Le travail sur GitHub se fait sous la connexion GitHub que vous donnez au serveur.",
   "Security.termsTitle": "Ce que disent les conditions d’Anthropic",
   "Security.termsText1":
-    "La page juridique de Claude Code chez Anthropic dit que ses règles n’empêchent pas ceci : <quote>signing in to the unmodified Claude Code binary with their own Claude subscription</quote>. {site} fait exactement cela : il lance le Claude Code que vous avez installé, avec votre propre connexion.",
+    "La page juridique de Claude Code chez Anthropic dit que ses règles n’empêchent pas ceci : <quote>signing in to the unmodified Claude Code binary with their own Claude subscription</quote>. {site} fait exactement cela : il lance le Claude Code que vous avez installé, avec votre propre connexion.",
   "Security.termsText2":
     "La même page dit que les limites d’utilisation des offres Pro, Max et Ultra supposent un usage ordinaire et individuel. Les conditions grand public d’Anthropic interdisent l’accès par des bots ou des scripts, sauf si vous utilisez une clé d’API ou si Anthropic l’autorise. Les usages Team, Enterprise et API relèvent des conditions commerciales.",
   "Security.termsText3":
     "Des agents qui tournent sans surveillance sur une offre personnelle ne sont pas clairement couverts par ces termes. Pour une entreprise, une offre Team ou Enterprise est le choix le plus sûr. Lisez les conditions vous-même, et interrogez Anthropic en cas de doute.",
   "Security.termsSource":
-    "Lu le {date} : <legal>Claude Code : mentions juridiques et conformité</legal>, <consumer>Conditions grand public</consumer>, <commercial>Conditions commerciales</commercial>.",
+    "Lu le {date} : <legal>Claude Code : mentions juridiques et conformité</legal>, <consumer>Conditions grand public</consumer>, <commercial>Conditions commerciales</commercial>.",
   "Security.stopTitle": "Comment une exécution est arrêtée",
   "Security.stopDeadline":
     "<b>Le délai.</b> Le gestionnaire de processus du serveur lui-même arrête une exécution quand son temps est écoulé, et tous les processus lancés par l’exécution s’arrêtent avec elle.",
   "Security.stopSpend":
     "<b>Un plafond de dépense par exécution.</b> Claude Code arrête une exécution lead dès qu’elle a dépensé 100 $.",
   "Security.stopLimit":
-    "<b>Plafonds quotidiens.</b> Chaque compte a un <limit>plafond quotidien</limit> en dollars. Une fois qu’il est atteint, aucune nouvelle exécution ne démarre sur ce compte avant le lendemain ; une exécution déjà en cours va jusqu’au bout. Un nouveau compte démarre à 0 $, donc rien ne tourne tant que vous ne fixez pas de plafond.",
+    "<b>Plafonds quotidiens.</b> Chaque compte a un <limit>plafond quotidien</limit> en dollars. Une fois qu’il est atteint, aucune nouvelle exécution ne démarre sur ce compte avant le lendemain ; une exécution déjà en cours va jusqu’au bout. Un nouveau compte démarre à 0 $, donc rien ne tourne tant que vous ne fixez pas de plafond.",
   "Security.stopPause":
-    "<b>Pause.</b> La page Limites met les nouvelles exécutions en pause, jusqu’à une heure que vous choisissez ou jusqu’à ce que vous repreniez. {site} se met aussi en pause tout seul un moment quand deux exécutions lead échouent d’affilée, puis réessaie, et vous prévient si elles continuent d’échouer.",
+    "<b>Pause.</b> La page Limites met les nouvelles exécutions en pause, jusqu’à une heure que vous choisissez ou jusqu’à ce que vous repreniez. Quand deux exécutions lead échouent d’affilée sur un même compte, {site} n’en lance plus de nouvelle sur ce compte pendant un moment, puis réessaie, et vous prévient si les échecs continuent.",
   "Security.stopNow":
     "<b>Arrêt.</b> La page d’une exécution permet de l’arrêter tout de suite, ou de lui demander de conclure dans les 10 minutes.",
   "Security.reviewTitle": "Le relecteur, la CI, et ce qu’ils peuvent manquer",
@@ -481,7 +499,7 @@ export default {
   "Security.reviewText2":
     "Les deux peuvent laisser passer des choses. Le relecteur est un modèle d’IA, et il manque ce qu’une personne attentive pourrait repérer. La CI ne détecte que ce que vos tests vérifient. L’exécution qui a écrit le changement a aussi votre connexion GitHub. Ce sont donc des règles qu’on lui demande de suivre, plus une vérification dans le code de {site} lui-même, pas un verrou.",
   "Security.reviewText3":
-    "Le verrou est sur GitHub : activez la protection de branche, pour que rien ne soit mergé sans les vérifications que vous exigez.",
+    "Le verrou est sur GitHub : activez la protection de branche, pour que rien ne soit mergé sans les vérifications que vous exigez.",
   "Security.reportTitle": "Comment signaler une faille de sécurité",
   "Security.reportText1":
     "Signalez-la en privé, s’il vous plaît, jamais dans une issue ou une publication publique. Dites ce qu’un attaquant peut faire, ce dont il a besoin au préalable, et comment reproduire le problème.",
@@ -497,17 +515,17 @@ export default {
   "Security.contactAction": "Poser une question de sécurité",
   "Security.videoTitle":
     "Une exécution arrêtée depuis sa page, le moteur en pause, et un merge retenu",
-  "Security.video1": "Un carton de titre : « {site}. Sécurité : chaque exécution a des freins. »",
+  "Security.video1": "Un carton de titre : « {site}. Sécurité : chaque exécution a des freins. »",
   "Security.video2":
-    "La page d’une exécution pendant qu’elle travaille. « Arrêter l’exécution » est dans son menu, et la boîte de dialogue demande : terminer puis s’arrêter, ou s’arrêter tout de suite ?",
+    "La page d’une exécution pendant qu’elle travaille. « Arrêter l’exécution » est dans son menu, et la boîte de dialogue demande : terminer puis s’arrêter, ou s’arrêter tout de suite ?",
   "Security.video3":
-    "Terminer puis s’arrêter : la page dit quand on l’a demandé et quand elle s’arrête d’elle-même, et décompte le temps restant. « Arrêter maintenant » met fin à l’exécution sur-le-champ, et son statut indique qu’elle a été arrêtée à la main.",
+    "Terminer puis s’arrêter : la page dit quand on l’a demandé et quand elle s’arrête d’elle-même, et décompte le temps restant. « Arrêter maintenant » met fin à l’exécution sur-le-champ, et son statut indique qu’elle a été arrêtée à la main.",
   "Security.video4":
     "La page des limites met le moteur en pause pour deux heures, avec un motif. Aucune nouvelle exécution ne démarre pendant la pause.",
   "Security.video5":
-    "Les notes d’une autre exécution : l’agent relecteur approuve le changement, puis une vérification automatique échoue, et le merge attend qu’elle soit corrigée.",
-  "Security.video6": "Un carton de fin : « antonshubin.com ».",
-  "Dev.title": "Faire tourner Claude Code sans surveillance sur des issues GitHub : {site}",
+    "Les notes d’une autre exécution : l’agent relecteur approuve le changement, puis une vérification automatique échoue, et le merge attend qu’elle soit corrigée.",
+  "Security.video6": "Un carton de fin : « antonshubin.com ».",
+  "Dev.title": "Faire tourner Claude Code sans surveillance sur des issues GitHub : {site}",
   "Dev.description":
     "Une file choisie par du code, un git worktree par issue, des unités systemd avec délais et plafonds, un agent relecteur, un merge quand la CI est verte. AGPL-3.0.",
   "Dev.crumb": "Développeurs",
@@ -527,16 +545,16 @@ export default {
     "Chaque compte a un plafond quotidien en dollars. Le rythme hebdomadaire classe le travail et n’arrête rien.",
   "Dev.queueTitle": "Comment la file choisit l’issue suivante",
   "Dev.queueOrder":
-    "La file lit les issues GitHub ouvertes que vous avez ouvertes vous-même, jamais une issue écrite par quelqu’un d’autre. Les issues avec le label <code>p1-critical</code> passent d’abord. Vient ensuite la milestone dont l’échéance arrive en premier, et les correctifs d’outillage avec le label <code>p1-tooling</code> attendent que son travail soit fini. Sans milestone, elle prend le backlog.",
+    "La file lit les issues GitHub ouvertes que vous avez ouvertes vous-même, jamais une issue écrite par quelqu’un d’autre. Les issues avec le label <code>p1-critical</code> passent d’abord. Vient ensuite le milestone dont l’échéance arrive en premier. Les correctifs d’outillage avec le label <code>p1-tooling</code> prennent les places d’exécution qu’il laisse libres, et passent avant lui quand il en a besoin d’abord. Sans milestone, la file prend le backlog.",
   "Dev.queuePlan":
     "Une exécution de planification, elle aussi Claude Code, ordonne le backlog de chaque dépôt. Du code choisit ensuite dans cet ordre. Jusqu’à l’exécution de planification suivante, le code classe lui-même toute nouvelle issue.",
   "Dev.queueBlocked":
     "Une issue que GitHub montre comme bloquée par une issue ouverte attend. Elle revient dans la file dès que ses bloqueurs sont fermés.",
   "Dev.queueProjects":
-    "Entre les projets, c’est le code qui décide quelle issue passe ensuite, d’après vos réglages dans Priorités. Un projet resté sans exécution plus longtemps que votre attente maximale passe en premier. Viennent ensuite les projets sur lesquels vous vous concentrez aujourd’hui. Après cela, le mode partage donne à chaque projet des exécutions selon son poids sur les dernières 24 heures, et le mode strict suit votre ordre.",
+    "Entre les projets, c’est le code qui décide quelle issue passe ensuite, d’après vos réglages dans Priorités. Un projet resté sans exécution plus longtemps que votre attente maximale passe en premier. Ensuite, chaque projet reçoit des exécutions selon son poids sur les dernières 24 heures, et votre ordre départage les égalités.",
   "Dev.runsTitle": "Une exécution lead par issue, dans son propre worktree",
   "Dev.runsLead":
-    "Chaque issue reçoit une exécution lead : Claude Code en mode headless avec un brief écrit, dans son propre git worktree et sur sa propre branche. Le lead ouvre la pull request et corrige ce qui échoue.",
+    "Chaque issue reçoit une exécution lead : Claude Code en mode headless avec un brief écrit, dans son propre git worktree et sur sa propre branche. Le lead ouvre la pull request et corrige ce qui échoue.",
   "Dev.runsOne":
     "Un index unique dans Postgres ne laisse qu’un seul lead en cours détenir une issue. Un second lancement sur la même issue échoue avant de créer une unité.",
   "Dev.runsPark":
@@ -545,8 +563,9 @@ export default {
     "Une fois par jour, les worktrees du travail mergé ou fermé sont supprimés avec <code>git worktree remove</code>, jamais avec <code>--force</code>. Ainsi, git refuse de supprimer des changements non commités.",
   "Dev.unitTitle": "Chaque exécution est une unité systemd avec un délai et des plafonds",
   "Dev.unitLead":
-    "Chaque exécution démarre comme une unité utilisateur systemd transitoire, via <code>systemd-run --user</code>. L’unité survit à ce qui l’a lancée, et systemd fait respecter ses limites :",
-  "Dev.unitDeadline": "Le délai. Une exécution lead dispose de 3 heures, puis systemd l’arrête.",
+    "Chaque exécution démarre comme une unité utilisateur systemd transitoire, via <code>systemd-run --user</code>. L’unité survit à ce qui l’a lancée, et systemd fait respecter ses limites :",
+  "Dev.unitDeadline":
+    "Le dernier recours. Le moteur arrête lui-même une exécution lead après 3 heures de travail. Cette limite met fin à celle qu’il n’a pas pu arrêter.",
   "Dev.unitKill":
     "Quand l’unité s’arrête, tous les processus lancés par l’exécution s’arrêtent avec elle.",
   "Dev.unitMemory": "8 Go de mémoire au maximum.",
@@ -568,13 +587,13 @@ export default {
   "Dev.limitsSpend":
     "La dépense compte le coût de chaque exécution au prix de l’API, ou son estimation pendant qu’elle tourne. Un nouveau compte démarre avec un plafond de 0, donc rien n’y tourne tant que vous n’en fixez pas un.",
   "Dev.limitsPace":
-    "Le rythme hebdomadaire indique à quelle vitesse un compte doit utiliser son quota de la semaine pour l’épuiser avant la remise à zéro. Quand des projets ont une part similaire, ceux d’un compte en retard sur le rythme passent d’abord. Le rythme n’arrête jamais une exécution à lui seul. Parmi les limites d’argent et de quota, deux seulement arrêtent les nouvelles exécutions : la limite quotidienne d’un compte, et Anthropic qui refuse une exécution à sa limite d’utilisation.",
+    "Le rythme hebdomadaire indique à quelle vitesse un compte doit utiliser son quota de la semaine pour l’épuiser avant la remise à zéro. Quand des projets ont une part similaire, ceux d’un compte en retard sur le rythme passent d’abord. Le rythme n’arrête jamais une exécution à lui seul. Parmi les limites d’argent et de quota, deux seulement arrêtent les nouvelles exécutions : la limite quotidienne d’un compte, et Anthropic qui refuse une exécution à sa limite d’utilisation.",
   "Dev.numbersTitle": "En usage réel",
   "Dev.numbersText":
     "Du {from} au {to}, {site} a lancé {runs} exécutions sur {projects} de mes projets, sur ma propre machine. {merged} pull requests ont été mergées sur cette période.",
-  "Dev.mcpTitle": "Interrogez vos propres outils : le serveur MCP",
+  "Dev.mcpTitle": "Interrogez vos propres outils : le serveur MCP",
   "Dev.mcpLead":
-    "L’API fait tourner un serveur MCP en lecture seule. Un client MCP comme Claude Desktop peut donc l’interroger sur vos exécutions, la file, ce qui vous attend et les dépenses. Il demande un jeton d’API personnel d’un compte ayant le rôle opérateur ou supérieur. Ses outils :",
+    "L’API fait tourner un serveur MCP en lecture seule. Un client MCP comme Claude Desktop peut donc l’interroger sur vos exécutions, la file, ce qui vous attend et les dépenses. Il demande un jeton d’API personnel d’un compte ayant le rôle opérateur ou supérieur. Ses outils :",
   "Dev.mcpListRuns": "Les exécutions, les plus récentes d’abord, chacune avec son coût.",
   "Dev.mcpGetRun": "Une exécution, avec sa chronologie et son résultat.",
   "Dev.mcpQueue": "Les éléments de la file, et leur nombre par statut.",
@@ -582,7 +601,7 @@ export default {
   "Dev.mcpSpend": "Le coût par jour et par projet, et le total du jour.",
   "Dev.stackTitle": "La stack et la licence",
   "Dev.stackText":
-    "{site} est construit sur Seed, mon starter SaaS gratuit : Hono pour l’API, Preact pour le tableau de bord et Postgres pour les données. Le tableau de bord se met à jour en direct pendant que les exécutions travaillent.",
+    "{site} est construit sur Seed, mon starter SaaS gratuit : Hono pour l’API, Preact pour le tableau de bord et Postgres pour les données. Le tableau de bord se met à jour en direct pendant que les exécutions travaillent.",
   "Dev.stackLicence":
     "C’est un logiciel libre sous AGPL-3.0. Vous l’hébergez vous-même, sur votre propre machine et avec votre propre abonnement Claude.",
   "Dev.stackNeeds":
@@ -711,7 +730,7 @@ export default {
   "CmpHosted.short2":
     "D’après les pages que j’ai lues, chacun part d’une tâche qu’une personne lui donne.",
   "CmpHosted.short3":
-    "{site} fait tourner Claude Code uniquement. Si votre équipe vit dans ChatGPT, GitHub ou les outils de Google, l’agent de cet éditeur est le meilleur choix.",
+    "{site} est conçu pour Claude Code. Il peut aussi faire tourner OpenAI Codex et Google Antigravity, mais cette prise en charge est expérimentale. Si votre équipe vit dans ChatGPT, GitHub ou les outils de Google, l’agent de cet éditeur est le meilleur choix.",
   "CmpHosted.factsTitle": "Les agents hébergés, un par un",
   "CmpHosted.factsText":
     "Chaque ligne renvoie à la page de l’éditeur où je l’ai lue, avec le jour. Les prix sont en dollars américains, hors taxes.",
@@ -757,7 +776,7 @@ export default {
   "CmpHire.crumb": "Embaucher un développeur",
   "CmpHire.heading": "Des agents de code IA ou embaucher un développeur",
   "CmpHire.lead":
-    "Les agents d’IA terminent désormais beaucoup de code de routine, mais ils ne décident pas quoi construire. Sur mes propres projets, la plupart des exécutions de {site} ont terminé leur tâche ou l’ont passée proprement à l’exécution suivante ; les autres m’ont posé une question, ont été bloquées ou ont échoué. Embauchez un développeur quand le travail demande du jugement sur le produit ; ajoutez des agents quand vous avez plus de tâches écrites que de bras.",
+    "Les agents d’IA terminent désormais beaucoup de code de routine, mais ils ne décident pas quoi construire. Sur mes propres projets, la plupart des exécutions de {site} ont terminé leur tâche ou l’ont passée proprement à l’exécution suivante ; les autres m’ont posé une question, ont été bloquées ou ont échoué. Embauchez un développeur quand le travail demande du jugement sur le produit ; ajoutez des agents quand vous avez plus de tâches écrites que de bras.",
   "CmpHire.card":
     "Ce que les agents ont fait sur mes projets, ce qui demande encore une personne et ce que coûte chaque voie.",
   "CmpHire.short1":
@@ -772,10 +791,10 @@ export default {
     "La plupart des petites entreprises ont besoin des deux : des agents pour le backlog, et une personne pour les décisions et la relecture.",
   "CmpHire.numbersTitle": "Ce que les agents ont fait sur mes projets",
   "CmpHire.numbersText":
-    "Voici les propres relevés de {site} sur mes projets, du {from} au {to} : {runs} <run>exécutions</run> sur {projects} projets.",
+    "Voici les propres relevés de {site} sur mes projets, du {from} au {to} : {runs} <run>exécutions</run> sur {projects} projets.",
   "CmpHire.numbersDone": "{done} ont terminé leur tâche.",
   "CmpHire.numbersParked":
-    "{parked} ont été <parked>mises en attente</parked> : elles ont passé la tâche à l’exécution suivante avec une note, le plus souvent une pull request qui attendait ses vérifications.",
+    "{parked} ont été <parked>mises en attente</parked> : elles ont passé la tâche à l’exécution suivante avec une note, le plus souvent une pull request qui attendait ses vérifications.",
   "CmpHire.numbersBlocked":
     "{blocked} se sont arrêtées pour me poser une question, {waiting} ont été bloquées par quelque chose d’extérieur à l’exécution, et {failed} ont échoué.",
   "CmpHire.numbersCost":
@@ -828,7 +847,7 @@ export default {
     "Une tâche qui demande votre choix vous attend, et chaque matin un court rapport dit ce qui s’est passé.",
   "Hiw.queueTitle": "La file d’attente : ce qui vient ensuite",
   "Hiw.queueText":
-    "Les issues GitHub ouvertes dans vos projets deviennent des tâches, sauf celles de faible priorité hors milestone et celles marquées comme en attente de vous. C’est du code, pas un modèle d’IA, qui les met en ordre : d’abord le travail critique, puis la milestone la plus proche de son échéance, puis le reste du backlog. Une tâche bloquée par une autre tâche ouverte attend que celle-ci soit fermée.",
+    "Les issues GitHub ouvertes dans vos projets deviennent des tâches, sauf celles marquées comme en attente de vous. C’est du code, pas un modèle d’IA, qui les met en ordre : d’abord le travail critique, puis le milestone le plus proche de son échéance, puis le reste du backlog, les issues de faible priorité en dernier. Une tâche bloquée par une autre tâche ouverte attend que celle-ci soit fermée.",
   "Hiw.queueLink": "Comment marche la file d’attente",
   "Hiw.runTitle": "L’exécution : un agent fait le travail",
   "Hiw.runText":
@@ -853,22 +872,22 @@ export default {
   "Hiw.compare": "Le comparer à d’autres façons de faire écrire du code",
   "Hiw.allSteps": "Toutes les étapes du fonctionnement de {site}",
   "Hiw.videoTitle": "La boucle en quatre étapes, dans le vrai panneau",
-  "Hiw.video1": "Un carton de titre : « {site}. Comment ça marche : la boucle en quatre étapes. »",
+  "Hiw.video1": "Un carton de titre : « {site}. Comment ça marche : la boucle en quatre étapes. »",
   "Hiw.video2":
-    "Étape 1, choisie : une issue est une tâche écrite sur GitHub. « Priorities » liste vos projets dans l’ordre où vous voulez les voir terminés. Le projet shop est premier et c’est l’objectif du jour, donc son issue « Alert when a category nears its budget » passe ensuite.",
+    "Étape 1, choisie : une issue est une tâche écrite sur GitHub. « Priorities » liste vos projets dans l’ordre où vous voulez les voir terminés. Le projet shop est premier et c’est l’objectif du jour, donc son issue « Alert when a category nears its budget » passe ensuite.",
   "Hiw.video3":
-    "Étape 2, traitée : « Now » montre l’exécution, un agent IA sur une issue. Sa page dit ce que fait l’agent, et la ligne change pendant qu’il travaille.",
+    "Étape 2, traitée : « Now » montre l’exécution, un agent IA sur une issue. Sa page dit ce que fait l’agent, et la ligne change pendant qu’il travaille.",
   "Hiw.video4":
-    "Une question : l’exécution s’arrête et attend sous « Vous attend », dans « Now » : alerter à 80 % ou à 90 % du budget d’une catégorie ? C’est le seul moment où vous intervenez.",
+    "Une question : l’exécution s’arrête et attend sous « Vous attend », dans « Now » : alerter à 80 % ou à 90 % du budget d’une catégorie ? C’est le seul moment où vous intervenez.",
   "Hiw.video5":
     "La page de l’exécution montre la question avec chaque option. Vous choisissez « At 80% », et votre réponse relance l’exécution.",
   "Hiw.video6":
-    "Étape 3, relue : l’exécution ouvre la modification pour relecture, et un second agent la valide sans rien à corriger.",
+    "Étape 3, relue : l’exécution ouvre la modification pour relecture, et un second agent la valide sans rien à corriger.",
   "Hiw.video7":
-    "Étape 4, fusionnée : les vérifications automatiques passent, et la modification est fusionnée toute seule.",
+    "Étape 4, fusionnée : les vérifications automatiques passent, et la modification est fusionnée toute seule.",
   "Hiw.video8":
-    "Le lendemain matin, le résumé liste ce qui a été fusionné pendant la nuit. Les quatre étapes se sont déroulées seules ; vous avez répondu à une question.",
-  "Hiw.video9": "Un carton de fin : « antonshubin.com ».",
+    "Le lendemain matin, le résumé liste ce qui a été fusionné pendant la nuit. Les quatre étapes se sont déroulées seules ; vous avez répondu à une question.",
+  "Hiw.video9": "Un carton de fin : « antonshubin.com ».",
   "HiwMissing.title": "Cette étape n’existe pas",
   "HiwMissing.description": "Il n’y a pas de page sur cette étape à cette adresse.",
   "HiwMissing.action": "Voir toutes les étapes",
@@ -878,40 +897,40 @@ export default {
   "HiwQueue.crumb": "La file d’attente",
   "HiwQueue.h1": "Comment {site} choisit la tâche suivante",
   "HiwQueue.lead":
-    "C’est du code, pas un modèle d’IA, qui décide quelle <issue>issue GitHub</issue> vient ensuite : d’après ses labels, la milestone dont elle fait partie et les issues qui la bloquent. Une seule <run>exécution</run> à la fois travaille sur une issue.",
+    "C’est du code, pas un modèle d’IA, qui décide quelle <issue>issue GitHub</issue> vient ensuite : d’après ses labels, le milestone dont elle fait partie et les issues qui la bloquent. Une seule <run>exécution</run> à la fois travaille sur une issue.",
   "HiwQueue.seeTitle": "Ce que vous voyez",
   "HiwQueue.see1":
-    "La page Priorités du tableau de bord règle la façon dont vos projets se partagent le travail. Chaque projet reçoit un poids de 0 à 10, et vous pouvez en marquer un « Focus du jour » pour le faire passer en premier. Vous choisissez aussi l’attente maximale d’un projet avant son tour : six heures si vous ne changez rien.",
+    "La page Priorités du tableau de bord règle la façon dont vos projets se partagent le travail. Chaque projet reçoit un poids de 0 à 10. Vous choisissez aussi l’attente maximale d’un projet avant son tour : six heures si vous ne changez rien.",
   "HiwQueue.see2":
-    "Dans la section Partage de la même page, vous choisissez entre deux modes. Le mode partage répartit les exécutions disponibles selon le poids de chaque projet, sur les dernières 24 heures. Le mode strict les attribue dans l’ordre que vous avez fixé.",
+    "Les exécutions disponibles sont réparties selon le poids de chaque projet, sur les dernières 24 heures : un projet au poids double reçoit environ deux fois plus de temps. L’ordre fixé sur la même page départage les égalités.",
   "HiwQueue.decidesTitle": "Comment il décide",
   "HiwQueue.decides1":
-    "Dans un projet, le travail critique passe d’abord. Viennent ensuite les issues de la milestone la plus proche de son échéance, puis le reste du backlog, dans l’ordre fixé par la dernière exécution de planification. Les correctifs des outils qu’utilisent les agents attendent tant que la milestone a du travail, sauf si elle en a besoin.",
+    "Dans un projet, le travail critique passe d’abord. Viennent ensuite les issues du milestone le plus proche de son échéance, puis le reste du backlog, dans l’ordre fixé par la dernière exécution de planification. Les correctifs des outils qu’utilisent les agents prennent les places d’exécution que le milestone laisse libres, et passent avant lui quand il en a besoin d’abord.",
   "HiwQueue.decides2":
-    "Entre projets, celui qui a attendu plus longtemps que l’attente maximale fixée passe d’abord, puis celui marqué Focus du jour. Ensuite, en mode partage, vient le projet qui a eu le moins d’heures d’exécution pour son poids ; quand deux sont proches, le <pace>rythme hebdomadaire</pace> de leurs comptes les départage. En mode strict, c’est l’ordre que vous avez fixé qui décide.",
+    "Entre projets, celui qui a attendu plus longtemps que l’attente maximale fixée passe d’abord. Vient ensuite le projet qui a eu le moins d’heures d’exécution pour son poids. Quand deux sont proches, le <pace>rythme hebdomadaire</pace> de leurs comptes les départage, puis l’ordre que vous avez fixé.",
   "HiwQueue.decides3":
     "Une issue que GitHub affiche comme bloquée par une autre issue ouverte attend. Dès que tous ses bloqueurs sont fermés, elle revient seule dans la file.",
   "HiwQueue.notTitle": "Ce qu’il ne fait pas",
   "HiwQueue.not1":
-    "Il ne lance jamais une seconde exécution sur une issue qui en a déjà une. Il ne lance rien de nouveau tant que votre <server>serveur</server> est chargé : au-dessus de 40 % de pression CPU, ou avec plus de quatre pipelines de tests en attente.",
+    "Il ne lance jamais une seconde exécution sur une issue qui en a déjà une. Il ne lance rien de nouveau tant que votre <server>serveur</server> est chargé, au-dessus de 40 % de pression CPU. Les réparations et le travail déjà commencé continuent.",
   "HiwQueue.not2":
     "Il ne prend pas de travail venant d’inconnus. Une issue écrite par quelqu’un d’autre vous attend sous « Vous attend » au lieu d’entrer dans la file.",
   "HiwQueue.exampleTitle": "En usage réel",
   "HiwQueue.example1":
     "Du {from} au {to}, la file a lancé {runs} exécutions dans {projects} de mes projets, et {merged} pull requests ont été fusionnées.",
   "HiwQueue.videoTitle":
-    "Comment la file choisit la tâche suivante, et comment vous changez l’ordre",
+    "Comment la file choisit la tâche suivante et comment les projets se partagent le temps d’exécution",
   "HiwQueue.video1":
-    "Un carton de titre : « {site}. Comment ça marche : le code choisit la tâche suivante. »",
+    "Un carton de titre : « {site}. Comment ça marche : le code choisit la tâche suivante. »",
   "HiwQueue.video2":
-    "La page Priorités liste les projets dans l’ordre où vous voulez les voir faits : shop, ringmaster, seed, ts-libs et preact-components. Un interrupteur « Focus du jour » à côté de chacun le place en tête jusqu’à minuit.",
+    "La page Priorités affiche le poids de chaque projet : 3 pour issuemill et 2 pour seed.",
   "HiwQueue.video3":
-    "La page du projet seed liste sa file, et chaque tâche dit pourquoi elle s’y trouve. Un bug marqué critique, « Password reset link expires at once », passe en premier. Puis « Invite teammates by link », du jalon Teams. Puis « Export notes as Markdown », du backlog.",
+    "La page du projet seed liste sa file, et chaque tâche dit pourquoi elle s’y trouve. Un bug marqué critique, « Password reset link expires at once », passe en premier. Puis « Invite teammates by link », du milestone Teams. Puis « Export notes as Markdown », du backlog.",
   "HiwQueue.video4":
-    "De retour sur Priorités, seed monte en tête de la liste et l’ordre est enregistré. La page indique que seed obtient la prochaine exécution libre.",
+    "De retour sur la page Priorités, deux clics sur le bouton « + » font passer le poids de seed de 2 à 4. Un clic sur « Enregistrer » accorde à seed une plus grande part du temps d’exécution.",
   "HiwQueue.video5":
-    "Sur Maintenant, la prochaine exécution démarre sur le bug critique de seed. L’ordre est une règle que vous pouvez lire et changer, jamais une supposition.",
-  "HiwQueue.video6": "Un carton de fin : « antonshubin.com ».",
+    "La page Maintenant montre que l’exécution suivante démarre sur le bug critique de seed.",
+  "HiwQueue.video6": "Un carton de fin : « antonshubin.com ».",
   "HiwReviewer.title": "Revue de code par IA avant le merge : comment {site} la contrôle",
   "HiwReviewer.description":
     "Un agent relecteur distinct doit valider chaque changement, et rien n’est mergé tant que votre CI est au rouge. Ce qu’il vérifie et ce qu’il peut manquer.",
@@ -959,7 +978,7 @@ export default {
   "HiwLimits.see1":
     "La page Limites montre, pour chaque compte, la dépense du jour face à son plafond quotidien, et une ligne pour son <pace>rythme hebdomadaire</pace>, par exemple « En retard sur le rythme : 62 % de la semaine restante · remise à zéro dans 30 heures ».",
   "HiwLimits.see2":
-    "Chaque compte couvre les projets qui se connectent avec lui. Une exécution utilise toujours le compte de son propre projet et n’emprunte jamais celui d’un autre.",
+    "Chaque compte couvre les projets qui se connectent avec lui. Une exécution utilise le compte de son propre projet, et ne peut démarrer sur un autre que si vous placez les deux dans un même groupe.",
   "HiwLimits.decidesTitle": "Comment il décide",
   "HiwLimits.decides1":
     "La journée commence quand votre propre journée commence. Un plafond peut être n’importe quel nombre entier de dollars, à partir de 0 $, et un plafond de 0 $ ne lance rien pour ce compte.",
@@ -975,17 +994,17 @@ export default {
     "Du {from} au {to}, la moitié des pull requests fusionnées a coûté moins de {median} chacune aux prix de l’API, et une sur dix plus de {p90}. Je paie un abonnement, pas ces prix.",
   "HiwLimits.videoTitle":
     "Fixez un plafond quotidien une fois, et suivez le rythme hebdomadaire de chaque compte",
-  "HiwLimits.video1": "Un carton de titre : « {site}. Comment ça marche : plafonds et rythme. »",
+  "HiwLimits.video1": "Un carton de titre : « {site}. Comment ça marche : plafonds et rythme. »",
   "HiwLimits.video2":
-    "« Limits » : le plafond quotidien du groupe, 50 $, et la dépense du jour face à lui. Une fois le plafond atteint, aucune nouvelle exécution ne démarre ce jour-là ; une exécution déjà lancée va jusqu’au bout.",
+    "« Limits » : le plafond quotidien du groupe, 50 $, et la dépense du jour face à lui. Une fois le plafond atteint, aucune nouvelle exécution ne démarre ce jour-là ; une exécution déjà lancée va jusqu’au bout.",
   "HiwLimits.video3":
     "Vous cliquez sur le montant, tapez 60 et appuyez sur Enter. À partir de là, la file reste d’elle-même sous 60 $ par jour.",
   "HiwLimits.video4":
-    "Chaque compte affiche son rythme hebdomadaire. Un compte en retard sur le rythme a du quota en réserve, donc à priorité égale, son travail passe en premier. L’usage d’un compte rattrape la semaine, et sa ligne passe à « On pace ». Le rythme ne fait que classer le travail ; il n’arrête jamais une exécution.",
+    "Chaque compte affiche son rythme hebdomadaire. Un compte en retard sur le rythme a du quota en réserve, donc à priorité égale, son travail passe en premier. L’usage d’un compte rattrape la semaine, et sa ligne passe à « On pace ». Le rythme ne fait que classer le travail ; il n’arrête jamais une exécution.",
   "HiwLimits.video5":
-    "« Spend » : combien de changements ont été fusionnés pour chaque tranche de 100 $, et ce qu’a coûté chaque jour, sous la ligne du plafond de 60 $. Vous fixez le plafond une fois, et la file reste d’elle-même en dessous.",
-  "HiwLimits.video6": "Un carton de fin : « antonshubin.com ».",
-  "HiwNeedsYou.title": "Quand l’agent a besoin de vous : décisions et passations dans {site}",
+    "« Spend » : combien de changements ont été fusionnés pour chaque tranche de 100 $, et ce qu’a coûté chaque jour, sous la ligne du plafond de 60 $. Vous fixez le plafond une fois, et la file reste d’elle-même en dessous.",
+  "HiwLimits.video6": "Un carton de fin : « antonshubin.com ».",
+  "HiwNeedsYou.title": "Quand l’agent a besoin de vous : décisions et passations dans {site}",
   "HiwNeedsYou.description":
     "Une exécution qui demande un choix que vous seul pouvez faire s’arrête et arrive dans « Vous attend ». Vous répondez, et l’exécution suivante reprend.",
   "HiwNeedsYou.crumb": "Vous attend",
@@ -1009,21 +1028,21 @@ export default {
   "HiwNeedsYou.example1":
     "Du {from} au {to}, {blocked} exécutions sur {runs} se sont arrêtées pour me poser une question.",
   "HiwNeedsYou.videoTitle": "Une exécution pose une question, vous répondez depuis votre téléphone",
-  "HiwNeedsYou.video1": "Un carton de titre : « {site}. Comment ça marche : vous attend. »",
+  "HiwNeedsYou.video1": "Un carton de titre : « {site}. Comment ça marche : vous attend. »",
   "HiwNeedsYou.video2":
-    "« Now » : une exécution sur l’issue « Let a user close their account » arrive à un choix qu’elle ne doit pas faire seule. Elle s’arrête et demande sous « Needs you » : supprimer les données du compte tout de suite, ou les garder 30 jours ?",
+    "« Now » : une exécution sur l’issue « Let a user close their account » arrive à un choix qu’elle ne doit pas faire seule. Elle s’arrête et demande sous « Needs you » : supprimer les données du compte tout de suite, ou les garder 30 jours ?",
   "HiwNeedsYou.video3":
-    "La même page « Now » sur un téléphone : un appui ouvre la question avec ses deux options et ce que chacune veut dire. Vous ajoutez une courte note, « Email them a day before deleting », et un appui sur « Keep 30 days » envoie les deux.",
+    "La même page « Now » sur un téléphone : un appui ouvre la question avec ses deux options et ce que chacune veut dire. Vous ajoutez une courte note, « Email them a day before deleting », et un appui sur « Keep 30 days » envoie les deux.",
   "HiwNeedsYou.video4":
-    "De retour sur la page de l’exécution, elle continue avec votre réponse : sa ligne dit maintenant qu’elle écrit la tâche de nettoyage, et la question apparaît comme répondue par « Keep 30 days ».",
-  "HiwNeedsYou.video5": "Un carton de fin : « antonshubin.com ».",
+    "De retour sur la page de l’exécution, elle continue avec votre réponse : sa ligne dit maintenant qu’elle écrit la tâche de nettoyage, et la question apparaît comme répondue par « Keep 30 days ».",
+  "HiwNeedsYou.video5": "Un carton de fin : « antonshubin.com ».",
   "HiwDigest.title": "La rétro de la nuit et le résumé du matin dans {site}",
   "HiwDigest.description":
-    "Chaque nuit, une rétro passe en revue les exécutions du jour ; chaque matin, un résumé dit en mots simples ce qui a été mergé, ce qui vous attend et ce que cela a coûté.",
+    "Chaque nuit, une rétro passe en revue les exécutions du jour ; chaque matin, un résumé dit en mots simples ce qui a été mergé, ce qui vous attend et ce que cela a coûté.",
   "HiwDigest.crumb": "Rétro et résumé",
   "HiwDigest.h1": "Comment vous voyez ce qu’ont fait les agents",
   "HiwDigest.lead":
-    "Chaque nuit, une rétro passe en revue les <run>exécutions</run> du jour ; chaque matin, un résumé dit en mots simples ce qui a été mergé, ce qui vous attend et ce que cela a coûté.",
+    "Chaque nuit, une rétro passe en revue les <run>exécutions</run> du jour ; chaque matin, un résumé dit en mots simples ce qui a été mergé, ce qui vous attend et ce que cela a coûté.",
   "HiwDigest.seeTitle": "Ce que vous voyez",
   "HiwDigest.see1":
     "La page des résumés liste tous les résumés jusqu’ici, et le bandeau « Aujourd’hui » de la page Maintenant renvoie à cette liste.",
@@ -1039,14 +1058,14 @@ export default {
   "HiwDigest.not1":
     "Il ne reformule pas ce qu’ont écrit les agents : leurs propres mots sont cités tels quels, avec l’exécution qui les a écrits.",
   "HiwDigest.videoTitle": "Le résumé du matin, et la rétro qui empêche une erreur de revenir",
-  "HiwDigest.video1": "Un carton de titre : « {site}. Comment ça marche : rétro et résumé. »",
+  "HiwDigest.video1": "Un carton de titre : « {site}. Comment ça marche : rétro et résumé. »",
   "HiwDigest.video2":
-    "La page des résumés en montre un par matin, le plus récent en premier. Celui de ce matin dit ce qui a été fusionné pendant la nuit, chaque issue avec sa pull request, ce qui vous attend et ce que cela a coûté : aujourd’hui 12,10 $ sur une limite quotidienne de 40 $, et 38 % de la limite hebdomadaire, dans le rythme.",
+    "La page des résumés en montre un par matin, le plus récent en premier. Celui de ce matin dit ce qui a été fusionné pendant la nuit, chaque issue avec sa pull request, ce qui vous attend et ce que cela a coûté : aujourd’hui 12,10 $ sur une limite quotidienne de 40 $, et 38 % de la limite hebdomadaire, dans le rythme.",
   "HiwDigest.video3":
-    "Sa dernière section, « What the retro changed », contient la leçon écrite par la rétro de la nuit : shop#86 a été fusionné avec un graphique cassé dans le tableau de bord, car aucun test navigateur de sa page n’avait tourné. Puis la règle que la rétro a changée : le relecteur lance désormais les tests navigateur d’une page modifiée avant d’approuver.",
+    "Sa dernière section, « What the retro changed », contient la leçon écrite par la rétro de la nuit : shop#86 a été fusionné avec un graphique cassé dans le tableau de bord, car aucun test navigateur de sa page n’avait tourné. Puis la règle que la rétro a changée : le relecteur lance désormais les tests navigateur d’une page modifiée avant d’approuver.",
   "HiwDigest.video4":
-    "La page de l’exécution suivante : ses notes disent que ses consignes portent cette leçon, et son relecteur lance les 14 tests navigateur de la page du tableau de bord, les voit passer, et n’approuve qu’ensuite.",
-  "HiwDigest.video5": "Un carton de fin : « antonshubin.com ».",
+    "La page de l’exécution suivante : ses notes disent que ses consignes portent cette leçon, et son relecteur lance les 14 tests navigateur de la page du tableau de bord, les voit passer, et n’approuve qu’ensuite.",
+  "HiwDigest.video5": "Un carton de fin : « antonshubin.com ».",
   "Service.feeMeLabel": "Vous me payez",
   "Service.feeClaudeLabel": "Vous payez Anthropic",
   "Service.feeHostLabel": "Vous payez votre hébergeur",
@@ -1084,7 +1103,7 @@ export default {
   "Service.trust1":
     "Personne d’autre ne fait encore tourner ce système ; vous seriez parmi les premiers. Ce que je peux vous montrer, c’est comment il tourne sur mon propre travail.",
   "Service.trust2":
-    "Du {from} au {to}, {site} a fait {runs} <run>exécutions</run> sur {projects} de mes projets. {done} ont terminé leur tâche, {parked} l’ont <parked-run>passée à une exécution suivante</parked-run>, {blocked} se sont arrêtées pour me poser une question, {waiting} ont été bloquées par quelque chose d’extérieur à l’exécution et {failed} ont échoué. La moitié des pull requests fusionnées a coûté moins de {median} chacune au prix de l’API ; je paie un abonnement à la place.",
+    "Du {from} au {to}, {site} a fait {runs} <run>exécutions</run> sur {projects} de mes projets. {done} ont terminé leur tâche, {parked} l’ont <parked-run>passée à une exécution suivante</parked-run>, {blocked} se sont arrêtées pour me poser une question, {waiting} ont été bloquées par quelque chose d’extérieur à l’exécution et {failed} ont échoué. La moitié des pull requests fusionnées a coûté moins de {median} chacune au prix de l’API ; je paie un abonnement à la place.",
   "Service.trust3":
     "Mon autre travail, avant {site} et à côté : je suis Expert-Vetted sur Upwork, le top 1 %, avec plus de 80 projets. L’un d’eux est SmartLite, la commande de l’éclairage d’environ 200 lampadaires à Gardens by the Bay, à Singapour.",
   "Service.yoursTitle": "Et si j’arrête, ou si vous arrêtez",
@@ -1098,11 +1117,11 @@ export default {
   "Service.resultMonth": "Ce que vous recevez chaque mois",
   "Service.limitsTitle": "Ce que je ne promets pas",
   "Service.limitRuns":
-    "Du code fini à chaque exécution. Du {from} au {to}, sur mes projets, {done} exécutions sur {runs} ont terminé leur tâche et {parked} l’ont passée à l’exécution suivante ; les autres m’ont posé une question, ont été bloquées ou ont échoué.",
+    "Du code fini à chaque exécution. Du {from} au {to}, sur mes projets, {done} exécutions sur {runs} ont terminé leur tâche et {parked} l’ont passée à l’exécution suivante ; les autres m’ont posé une question, ont été bloquées ou ont échoué.",
   "Service.limitTerms":
     "Qu’Anthropic garde ses conditions et ses limites telles qu’elles sont aujourd’hui. Si elles changent, ce que permet votre abonnement peut changer aussi.",
   "Service.limitAgents":
-    "D’autres agents que Claude Code. Aujourd’hui, {site} fait tourner Claude Code uniquement.",
+    "D’autres agents que Claude Code. {site} peut aussi en faire tourner quelques autres, mais cette prise en charge est expérimentale.",
   "Service.questionsTitle": "Questions",
   "Service.otherTitle": "Ce n’est pas ce qu’il vous faut ?",
   "Service.cardSetup": "Installation, {setup} au forfait",
@@ -1134,7 +1153,7 @@ export default {
   "Service.setupLead":
     "J’installe {site} sur votre propre <server>serveur</server> et je le connecte à votre <claude-subscription>abonnement Claude</claude-subscription> et à cinq de vos <repository>dépôts</repository> de code au plus. Ensuite, des <agent>agents</agent> IA traitent votre liste de tâches seuls, et chaque changement est vérifié avant d’entrer. Le prix est de {setup}, au forfait. Après cela, vous ne payez qu’Anthropic pour Claude et votre hébergeur pour le serveur, et le logiciel reste à vous, gratuit.",
   "Service.setupProof":
-    "J’utilise {site} sur mon propre travail : du {from} au {to}, il a fait {runs} exécutions sur {projects} de mes projets.",
+    "J’utilise {site} sur mon propre travail : du {from} au {to}, il a fait {runs} exécutions sur {projects} de mes projets.",
   "Service.setupFeeMe": "{setup} une fois",
   "Service.setupAction": "Demander une installation",
   "Service.setupBandTitle": "Vous voulez {site} installé sur votre serveur ?",
@@ -1370,7 +1389,7 @@ export default {
     "Chaque semaine, vous recevez un résumé simple de ce qui a changé. Tout ce qui demande une décision humaine s’arrête et l’attend.",
   "Home.shotCaption": "Le tableau de bord où chaque tâche se suit en direct.",
   "Home.shotAlt":
-    "La page « Now » du tableau de bord {site} : deux tâches en cours, chacune avec ce qu’elle fait, deux questions qui attendent votre réponse, et les dépenses du jour face à la limite quotidienne.",
+    "La page « Now » du tableau de bord {site} : deux tâches en cours, chacune avec ce qu’elle fait, deux questions qui attendent votre réponse, et les dépenses du jour face à la limite quotidienne.",
   "Home.safeTitle": "Ce qui le rend sûr",
   "Home.safe1Title": "Il s’arrête et demande.",
   "Home.safe1Text":

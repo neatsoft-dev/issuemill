@@ -2,8 +2,9 @@ import { signal } from "@preact/signals"
 import { useEffect, useMemo } from "preact/hooks"
 import { Redirect, useLocation } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
-import { canOpenAdmin } from "@domain/identity"
-import { runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { projectLabel } from "@domain/engine"
+import { canOpenAdmin, canSteerEngine } from "@domain/identity"
+import { runPath, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { LEAD_LIMIT_ID, ProjectScreen } from "@ui/project-screen.tsx"
 import { leadLimitNote, stopAllMessage } from "@ui/project-text.ts"
 import { singleKeys } from "@platform/shortcuts.ts"
@@ -33,9 +34,9 @@ export const projectPageActions = signal<
   { focusLeadLimit(): void; openStopAll(): void; stopAll: boolean } | null
 >(null)
 
-/** Whether "Stop all runs" asks for confirmation now, and whether its stops are on their way. */
-const stopConfirm = signal(false)
-const stopping = signal(false)
+/** The project whose "Stop all runs" asks for confirmation now, and those with stops on the way. */
+const stopConfirm = signal<string | null>(null)
+const stopping = signal<ReadonlySet<string>>(new Set())
 
 /**
  * The project name in a page's address. The router decodes only what `decodeURI` does, so a name
@@ -67,10 +68,11 @@ function focusLeadLimit(): void {
 async function changeLeadLimit(limit: LeadLimit, next: number, known: number): Promise<void> {
   const outcome = await limit.set(next, known)
   if (!outcome) return
+  const shown = outcome.to || appText(`Project.unlimited`)
   if (outcome.already) {
     toasts.success({
       id: LEAD_LIMIT_TOAST,
-      title: appText(`Project.leadLimitIs`, { limit: outcome.to }),
+      title: appText(`Project.leadLimitIs`, { limit: shown }),
       body: appText(`Project.leadLimitAlready`),
       dataE2E: `lead-limit-toast`,
     })
@@ -78,7 +80,7 @@ async function changeLeadLimit(limit: LeadLimit, next: number, known: number): P
   }
   toasts.success({
     id: LEAD_LIMIT_TOAST,
-    title: appText(`Project.leadLimitSet`, { limit: outcome.to }),
+    title: appText(`Project.leadLimitSet`, { limit: shown }),
     body: leadLimitNote(outcome, languages.translator.peek()),
     dataE2E: `lead-limit-toast`,
     action: {
@@ -127,26 +129,35 @@ async function assignGroup(account: ProjectAccount, group: string, name: string,
   })
 }
 
+/** What "Stop all runs" calls, swapped in tests. */
+export const stopAllCalls: { request: typeof stopProjectRuns } = {
+  request: (project, runs) => stopProjectRuns(project, runs),
+}
+
 /** Asks each of the project's runs going now to wrap up and stop, then says how that went. */
 async function stopAll(project: string): Promise<void> {
-  stopping.value = true
+  if (stopping.peek().has(project)) return
+  stopping.value = new Set(stopping.peek()).add(project)
   try {
-    const result = await stopProjectRuns(project, store.overview.peek()?.running ?? [])
+    const result = await stopAllCalls.request(project, store.overview.peek()?.running ?? [])
     const message = stopAllMessage(result, languages.translator.peek())
+    // The toast may show on another project's page, so it names its project.
     toasts[message.tone]({
-      title: appText(`Project.stopAll`),
+      title: projectLabel(project),
       body: message.text,
       dataE2E: `project-stop-toast`,
     })
     void store.refresh()
   } finally {
-    stopping.value = false
-    stopConfirm.value = false
+    const others = new Set(stopping.peek())
+    others.delete(project)
+    stopping.value = others
+    if (stopConfirm.peek() === project) stopConfirm.value = null
   }
 }
 
 /**
- * Wires `/projects/:name`, one project's page, to the engine overview store, which Now shares: it
+ * Wires `/projects/:name`, one project's page, to the engine overview store: it
  * reads while the page is open and again on every hint that the mirror changed the old engine's
  * tables. The lead limit applies as it changes ({@link createLeadLimit}); "Stop all runs" asks first. A
  * person below operator has no engine pages and goes to the app's home.
@@ -154,18 +165,20 @@ async function stopAll(project: string): Promise<void> {
 export function ProjectView({ name }: { name: string }) {
   const [, navigate] = useLocation()
   const project = projectParam(name)
-  const operator = canOpenAdmin(sessionState.value.user?.role)
+  const role = sessionState.value.user?.role
+  const operator = canOpenAdmin(role)
+  const canEdit = canSteerEngine(role)
   useEffect(() => operator ? store.open(project) : undefined, [operator, project])
   useEffect(() => network.watch(), [])
-  // One lead limit per open page: a save started here never reports on another project's page.
-  const leadLimit = useMemo(() => createLeadLimit(project), [project])
-  const account = useMemo(() => createProjectAccount(project), [project])
-  const review = useMemo(() => createProjectReview(project), [project])
+  // A late save must not offer Undo after a project or permission change.
+  const leadLimit = useMemo(() => createLeadLimit(project), [project, canEdit])
+  const account = useMemo(() => createProjectAccount(project), [project, canEdit])
+  const review = useMemo(() => createProjectReview(project), [project, canEdit])
   useEffect(() => () => {
     leadLimit.dispose()
     account.dispose()
     review.dispose()
-    stopConfirm.value = false
+    stopConfirm.value = null
     toasts.remove(LEAD_LIMIT_TOAST)
     toasts.remove(ACCOUNT_TOAST)
     toasts.remove(REVIEW_TOAST)
@@ -176,16 +189,18 @@ export function ProjectView({ name }: { name: string }) {
   const online = network.online.value
   const canStop = online && (overview?.running.length ?? 0) > 0
   useEffect(() => {
+    if (!canEdit) return
     projectPageActions.value = {
       focusLeadLimit,
-      openStopAll: () => stopConfirm.value = canStop,
+      openStopAll: () => stopConfirm.value = canStop ? project : null,
       stopAll: canStop,
     }
-  }, [canStop])
-  useEffect(() => () => projectPageActions.value = null, [])
+    return () => projectPageActions.value = null
+  }, [canEdit, canStop, project])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   return (
     <ProjectScreen
+      canEdit={canEdit}
       project={project}
       overview={overview}
       failure={mine ? store.failure.value : null}
@@ -206,9 +221,9 @@ export function ProjectView({ name }: { name: string }) {
         )}
       review={{ pending: review.pending.value, message: review.message.value }}
       onReview={(on) => void changeReview(review, on)}
-      stopConfirm={stopConfirm.value}
-      onStopConfirm={(open) => stopConfirm.value = open}
-      stopping={stopping.value}
+      stopConfirm={stopConfirm.value === project}
+      onStopConfirm={(open) => stopConfirm.value = open ? project : null}
+      stopping={stopping.value.has(project)}
       onStopAll={() => void stopAll(project)}
       runHref={runPath}
       onOpenUrl={openUrl}

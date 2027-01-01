@@ -96,8 +96,27 @@ Deno.test(`the tools image copies only from pinned stages and smoke tests the in
       `curl --version`,
       `rsync --version`,
       `ssh -V`,
+      `vips --version`,
+      `vips black /tmp/smoke.avif`,
+      `ffmpeg -version`,
+      `ffprobe -version`,
+      `test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf`,
     ]
   ) expect(dockerfile).toContain(command)
+})
+
+Deno.test(`only video and workflow PRs run the video task after check and propagate failures`, async () => {
+  const workflow = `.woodpecker/ci.yml`
+  const ci = parse(await Deno.readTextFile(workflow)) as { steps: typeof steps }
+  expect(ci.steps.video, `Run video:test on relevant PRs in ${workflow} after check`).toEqual({
+    image: ci.steps.check.image,
+    depends_on: [`check`],
+    when: [{
+      event: [`pull_request`, `pull_request_metadata`],
+      path: [`media/demo/recipe/encode.ts`, `infra/scripts/video-cut*.ts`, workflow],
+    }],
+    commands: [`deno task video:test`],
+  })
 })
 
 Deno.test(`only a single empty claim skips WIP install and check`, async () => {

@@ -56,6 +56,23 @@ Deno.test(`a sign-in hold stops the account and says it needs a sign-in`, () => 
   )
 })
 
+// spy4x/issuemill#2125: the owner keeps an account's quota for manual work.
+Deno.test(`a paused account waits with its reason, before any hold, until the pause ends`, () => {
+  const until = new Date(NOW.getTime() + 3_600_000)
+  const open = { reason: `saving the quota`, until: null }
+  const ending = { reason: `saving the quota`, until }
+  const hold = { until: new Date(NOW.getTime() + 7_200_000), failures: false, signIn: false }
+  const limit = `A run of work hit its usage limit; it waits until ${hold.until.toISOString()}`
+  const paused = `work is paused: saving the quota; it waits until`
+
+  expect(accountStop(`work`, false, null, NOW, open)).toBe(`No sign-in for account work`)
+  expect(accountStop(`work`, true, null, NOW, open)).toBe(`${paused} it is resumed`)
+  expect(accountStop(`work`, true, null, NOW, ending)).toBe(`${paused} ${until.toISOString()}`)
+  expect(accountStop(`work`, true, hold, NOW, open)).toBe(`${paused} it is resumed`)
+  expect(accountStop(`work`, true, null, until, ending)).toBe(null)
+  expect(accountStop(`work`, true, hold, until, ending)).toBe(limit)
+})
+
 Deno.test(`a project is held by its own account only, never personal's, and its stop comes first`, () => {
   const held = inputs({
     accounts: new Map([[`shop`, `neatsoft`]]),

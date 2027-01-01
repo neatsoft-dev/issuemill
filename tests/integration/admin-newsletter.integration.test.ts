@@ -16,7 +16,7 @@ import {
   SUBSCRIBER_WELCOME_MAIL_JOB,
 } from "@server/jobs/subscriber-mail.ts"
 import { createListCrypto, type SubscribersSetup } from "@server/subscribers/subscribers.ts"
-import { listAdminSubscribers } from "@server/subscribers/admin-newsletter.ts"
+import { allAdminSubscribers, listAdminSubscribers } from "@server/subscribers/admin-newsletter.ts"
 import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import type { APIContext } from "../../apps/api/_types.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
@@ -32,14 +32,14 @@ import {
   createAdminNewsletter,
   createAdminNewsletterRoutes,
 } from "../../apps/api/routes/admin/newsletter.ts"
-import { applyMigrations } from "./migrations.ts"
+import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
 
 /**
- * The operator area's newsletter module (#428) against a real Postgres with every migration
+ * The operator area's newsletter module against a real Postgres with every migration
  * applied: the list joins confirmed rows and queued confirm mails, its search, filter and paging,
  * the numbers, the sent issues, and the two actions with their audit rows.
  *
- * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md). It fails when
+ * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (`test:integration:throwaway`). It fails when
  * they are missing rather than skipping.
  */
 
@@ -59,16 +59,15 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
     ...settings,
     max: 5,
     transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
+    database: schema,
     onnotice: () => {},
   })
   try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql)
+    await createTestDatabase(admin, schema)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await dropTestDatabase(admin, schema)
     await admin.end({ timeout: 5 })
   }
 }
@@ -224,10 +223,23 @@ Deno.test(`operator area: the newsletter module on a real database`, async (t) =
       await log.start({
         issue: `2026-10-first`,
         subject: `First issue`,
-        audience: [`mark-a`, `mark-b`],
+        audience: [`mark-a`, `mark-b`, `mark-c`],
         at: new Date(NOW.getTime() - DAY_MS),
       })
+      // The first delivery predates the upgrade. A retry records the next mark twice.
+      await sql`
+        UPDATE subscriber_sends SET recipients = ARRAY['mark-a']
+        WHERE list_id = 'news' AND issue = '2026-10-first'
+      `
+      await log.record(`2026-10-first`, `mark-b`)
+      await log.record(`2026-10-first`, `mark-b`)
+      expect((await log.find(`2026-10-first`))?.recipients?.slice().sort()).toEqual([
+        `mark-a`,
+        `mark-b`,
+      ])
+      expect((await (await get(`sends`)).json()).sends[0].sent).toBe(2)
       await log.record(`2026-10-first`, `mark-a`)
+      expect((await (await get(`sends`)).json()).sends[0].sent).toBe(2)
       await log.finish({ issue: `2026-10-first`, failed: 1, at: NOW })
 
       expect(await (await get(`sends`)).json()).toEqual({
@@ -236,8 +248,8 @@ Deno.test(`operator area: the newsletter module on a real database`, async (t) =
           subject: `First issue`,
           startedAt: new Date(NOW.getTime() - DAY_MS).toISOString(),
           completedAt: null,
-          recipients: 2,
-          sent: 1,
+          recipients: 3,
+          sent: 2,
           failed: 1,
         }],
       })
@@ -258,7 +270,7 @@ Deno.test(`operator area: the newsletter module on a real database`, async (t) =
         WHERE r.email = 'cat@example.com'
       `
         expect(after.length).toBe(before.length + 1)
-        // The new mail keeps the language Cat asked in (#527).
+        // The new mail keeps the language Cat asked in.
         expect(
           await sql`SELECT DISTINCT language FROM subscription_requests WHERE email = 'cat@example.com'`,
         ).toEqual([{ language: `es` }])
@@ -325,5 +337,32 @@ Deno.test(`operator area: the newsletter module on a real database`, async (t) =
       // No audit row keeps a whole address.
       for (const row of await audits()) expect(row.identifier).not.toMatch(/^news:[a-z]{2,}@/)
     })
+
+    await t.step(
+      `shows the public demo's admin only the addresses on example domains`,
+      async () => {
+        const at = new Date(NOW.getTime() - DAY_MS)
+        // Real-looking addresses, and ones that only end like an example domain.
+        for (
+          const email of [
+            `zoe@mail.example.net`,
+            `yan@shop.example`,
+            `real@gmail.com`,
+            `fake@example.com.evil.io`,
+            `sly@notexample.com`,
+          ]
+        ) await subscribe(email, at)
+        const emails = (rows: { email: string }[]) => rows.map((row) => row.email).sort()
+        const page = (examplesOnly: boolean) =>
+          listAdminSubscribers(sql, `news`, ADMIN_SUBSCRIBERS_NO_FILTER, 25, examplesOnly)
+        const shown = [`ann@example.com`, `yan@shop.example`, `zoe@mail.example.net`]
+
+        expect(emails((await page(true)).subscribers)).toEqual(shown)
+        expect((await page(true)).total).toBe(3)
+        expect((await page(false)).total).toBe(6)
+        expect(emails(await allAdminSubscribers(sql, `news`, true))).toEqual(shown)
+        expect(await allAdminSubscribers(sql, `news`)).toHaveLength(6)
+      },
+    )
   })
 })

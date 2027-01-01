@@ -182,6 +182,79 @@ Deno.test(`toStreamState keeps the pending thinking and refuses a negative count
   expect(toStreamState({ thinking: 0.5 })).toBeNull()
 })
 
+/** One line of a Haiku 5.5 call, whose rates rise over a 100,000-token prompt. */
+const haikuLine = (usage: object | undefined, chars: number, parent: string | null = null) =>
+  JSON.stringify({
+    type: `assistant`,
+    parent_tool_use_id: parent,
+    message: { id: `msg_1`, model: `claude-haiku-5-5`, usage, content: [text(chars)] },
+  })
+
+/** What `lines` add to a run's cost estimate, in micro-dollars. */
+const micros = (lines: string[]) =>
+  readEvents(lines).calls.reduce(addCall, { micros: 0, recent: [] }).micros
+
+Deno.test(`output is priced at the long rate only over a 100,000-token prompt`, () => {
+  // 10,000 output tokens: $0.50 a million up to the limit, $2.50 over it.
+  const read = (tokens: number) => haikuLine({ cache_read_input_tokens: tokens }, 20_000)
+  expect(micros([read(150_000)])).toBe(7_500 + 25_000)
+  expect(micros([read(100_001)])).toBe(5_000 + 25_000)
+  expect(micros([read(100_000)])).toBe(1_000 + 5_000)
+})
+
+Deno.test(`cache reads and writes count toward the prompt that sets the output rate`, () => {
+  const usage = {
+    input_tokens: 2,
+    cache_read_input_tokens: 40_000,
+    cache_creation: { ephemeral_5m_input_tokens: 30_000, ephemeral_1h_input_tokens: 30_000 },
+  }
+  // Long rates: input $0.50, cache read $0.05, writes $0.625 and $1, output $2.50 a million.
+  expect(micros([haikuLine(usage, 20_000)])).toBe(50_751 + 25_000)
+})
+
+Deno.test(`a subagent's output over a long prompt is priced at the long rate`, () => {
+  const line = haikuLine({ cache_read_input_tokens: 150_000 }, 10_000, `toolu_1`)
+  expect(micros([line])).toBe(7_500 + 25_000)
+})
+
+Deno.test(`thinking folded into a long-prompt message's output is priced at the long rate`, () => {
+  const line = haikuLine({ cache_read_input_tokens: 150_000 }, 10_000)
+  expect(micros([thinkingLine(5_000), line])).toBe(7_500 + 25_000)
+})
+
+Deno.test(`two lines of one long-prompt message count its usage once and both outputs long`, () => {
+  const line = haikuLine({ cache_read_input_tokens: 150_000 }, 10_000)
+  expect(micros([line, line])).toBe(7_500 + 2 * 12_500)
+})
+
+Deno.test(`output of a line with no usage, or of a model with one rate, keeps its price`, () => {
+  expect(micros([haikuLine(undefined, 20_000)])).toBe(5_000)
+  // Opus 5.5 has no long rate: 200,000 cache-read tokens and 50 output tokens.
+  const usage = { cache_read_input_tokens: 200_000 }
+  const message = { id: `msg_1`, model: `claude-opus-5-5`, usage, content: [text(100)] }
+  expect(micros([JSON.stringify({ type: `assistant`, message })])).toBe(40_000 + 1_000)
+})
+
+/** The stream's first line, which names the run's model. */
+const initLine = (model: unknown) => JSON.stringify({ type: `system`, subtype: `init`, model })
+
+Deno.test(`the init line's model is carried with the pending thinking across batches`, () => {
+  const saved = (facts: StreamFacts) => toStreamState(JSON.parse(JSON.stringify(facts.state)))
+  const first = readEvents([initLine(`claude-opus-5-6`)])
+  expect(first.state).toEqual({ model: `claude-opus-5-6` })
+  const second = readEvents([thinkingLine(50)], saved(first))
+  expect(second.state).toEqual({ model: `claude-opus-5-6`, thinking: 50 })
+  const third = readEvents([callLine([text(100)])], saved(second))
+  expect(estimated(third)).toEqual([100])
+  expect(third.state).toEqual({ model: `claude-opus-5-6` })
+})
+
+Deno.test(`an init line with a bad or missing model is skipped`, () => {
+  for (const model of [undefined, null, 7, ``, `x`.repeat(201)]) {
+    expect(readEvents([initLine(model)]).state).toBeUndefined()
+  }
+})
+
 const bytes = (text: string) => new TextEncoder().encode(text)
 
 Deno.test(`splitChunk leaves a line still being written for the next read`, () => {

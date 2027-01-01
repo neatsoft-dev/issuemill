@@ -1,103 +1,30 @@
+import {
+  attachment,
+  deferred,
+  fakeCalls,
+  file,
+  GROUP,
+  MB,
+  NOTE,
+  settle,
+  usage,
+} from "./attachment-fixtures.ts"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { RealtimeRequestError } from "@spy4x/realtime"
-import type { Attachment, AttachmentListResult } from "@domain/notes"
+import type { Attachment, AttachmentListResult } from "@domain/attachments"
 import { createTranslator } from "@spy4x/platform/universal/i18n"
 import app from "@i18n/app/en.ts"
-import { messageText } from "@ui/message.ts"
-import { type AttachmentDependencies, createAttachmentsStore } from "./attachments.ts"
+import { messageText } from "@ui/shell/message.ts"
+import {
+  type AttachmentDependencies,
+  createAttachmentsStore,
+  putWithProgress,
+} from "./attachments.ts"
 
 /** The store's message as an English screen shows it. */
 const EN = createTranslator({ language: `en`, catalogs: [{ source: app }] })
 const english = (message: Parameters<typeof messageText>[1]) => messageText(EN, message)
-
-const GROUP = `0199c3a0-0000-7000-8000-000000000001`
-const NOTE = `0199c3a0-0000-7000-8000-000000000002`
-const MB = 1024 * 1024
-
-const usage = {
-  files: 3,
-  bytes: 5 * MB,
-  maxFiles: 100,
-  maxBytes: 200 * MB,
-  maxFileBytes: 2 * MB,
-  maxPerNote: 10,
-}
-
-function attachment(id: string, name: string, type = `application/pdf`, size = 1000): Attachment {
-  return {
-    id,
-    noteId: NOTE,
-    name,
-    contentType: type,
-    size,
-    createdByUserId: 1,
-    createdAt: new Date(0),
-  }
-}
-
-const file = (name: string, type = `application/pdf`, size = 1000) =>
-  new File([new Uint8Array(size)], name, { type })
-
-function deferred<T = void>() {
-  let resolve!: (value: T) => void
-  let reject!: (error: unknown) => void
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes
-    reject = no
-  })
-  return { promise, resolve, reject }
-}
-
-/** Fake calls that record what was sent; each one can be overridden. */
-function fakeCalls(overrides: Partial<AttachmentDependencies> = {}) {
-  const calls: string[] = []
-  let signed = 0
-  let online = true
-  const dependencies: AttachmentDependencies = {
-    list: ({ noteId }) => {
-      calls.push(`list ${noteId}`)
-      return Promise.resolve<AttachmentListResult>({ attachments: [], usage })
-    },
-    sign: ({ name }) => {
-      calls.push(`sign ${name}`)
-      const id = `0199c3a0-0000-7000-8000-00000000010${++signed}`
-      return Promise.resolve({
-        id,
-        url: `https://files.test/${id}`,
-        headers: { "content-type": `x` },
-      })
-    },
-    put: (upload, _file, onProgress) => {
-      calls.push(`put ${upload.id}`)
-      onProgress(50)
-      onProgress(100)
-      return Promise.resolve()
-    },
-    confirm: ({ id }) => {
-      calls.push(`confirm ${id}`)
-      return Promise.resolve({ attachment: attachment(id, `scan.pdf`) })
-    },
-    cancel: ({ id }) => {
-      calls.push(`cancel ${id}`)
-      return Promise.resolve({ id })
-    },
-    remove: ({ id }) => {
-      calls.push(`remove ${id}`)
-      return Promise.resolve({ id })
-    },
-    download: ({ id }) => {
-      calls.push(`download ${id}`)
-      return Promise.resolve({ url: `https://files.test/get/${id}` })
-    },
-    canCall: () => online,
-    ...overrides,
-  }
-  return { dependencies, calls, setOnline: (value: boolean) => (online = value) }
-}
-
-/** Lets every queued promise settle. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe(`note attachments store`, () => {
   it(`shows the note's files and the group's room, with a link for each image's thumbnail`, async () => {
@@ -119,7 +46,7 @@ describe(`note attachments store`, () => {
     expect(calls).toEqual([`download ${image.id}`])
   })
 
-  it(`signs, uploads with progress, confirms, then counts the file and announces it`, async () => {
+  it(`signs, uploads with progress, confirms, then counts the file`, async () => {
     const progress: (number | undefined)[] = []
     const put = deferred()
     const { dependencies, calls } = fakeCalls({
@@ -146,7 +73,6 @@ describe(`note attachments store`, () => {
       `confirm 0199c3a0-0000-7000-8000-000000000101`,
     ])
     expect(store.usage.value).toMatchObject({ files: 4, bytes: 5 * MB + 1000 })
-    expect(english(store.announcement.value)).toBe(`scan.pdf uploaded`)
   })
 
   it(`keeps an uploaded file's row id after its confirm, and links and removes it by the stored id`, async () => {
@@ -168,6 +94,17 @@ describe(`note attachments store`, () => {
     expect(calls).toContain(`download ${row.fileId}`)
     expect(calls).toContain(`remove ${row.fileId}`)
     expect(store.rows.value).toEqual([])
+  })
+
+  it(`writes the sizes of a refusal in the person's locale`, async () => {
+    const { dependencies } = fakeCalls({ locale: () => `de-DE` })
+    const store = createAttachmentsStore(dependencies)
+    await store.open(GROUP, NOTE)
+
+    store.add([file(`big.pdf`, `application/pdf`, 2.5 * MB)])
+    await settle()
+
+    expect(store.refusals.value).toMatchObject([{ values: { size: `2,5 MB`, max: `2 MB` } }])
   })
 
   it(`refuses a type, a size and a full note before anything is sent, naming each file`, async () => {
@@ -199,7 +136,10 @@ describe(`note attachments store`, () => {
   })
 
   it(`keeps files chosen for a new note waiting, and uploads them once the note is created`, async () => {
+    const signedFor: string[] = []
     const { dependencies, calls } = fakeCalls()
+    const sign = dependencies.sign
+    dependencies.sign = (input) => (signedFor.push(input.recordId), sign(input))
     const store = createAttachmentsStore(dependencies)
     await store.open(GROUP, null)
 
@@ -212,6 +152,7 @@ describe(`note attachments store`, () => {
     await settle()
     expect(store.rows.value.map((row) => row.status)).toEqual([`ready`])
     expect(calls).toContain(`sign scan.pdf`)
+    expect(signedFor).toEqual([NOTE])
     expect(store.usage.value).toMatchObject({ maxFiles: 100 })
   })
 
@@ -271,6 +212,41 @@ describe(`note attachments store`, () => {
 
     expect(store.plan.value).toEqual(refusal)
     expect(store.rows.value).toEqual([])
+  })
+
+  it(`marks a file failed with its message when too many uploads wait or the hourly budget is spent`, async () => {
+    for (
+      const [code, message] of [
+        [
+          `UPLOADS_PENDING`,
+          `scan.pdf wasn't attached: wait for the current uploads to finish, then try again.`,
+        ],
+        [
+          `UPLOAD_BUDGET`,
+          `scan.pdf wasn't attached: you've reached the hourly upload limit. Try again later.`,
+        ],
+      ] as const
+    ) {
+      const { dependencies } = fakeCalls({
+        sign: () =>
+          Promise.reject(
+            new RealtimeRequestError(
+              code === `UPLOADS_PENDING` ? `conflict` : `rate_limited`,
+              `refused`,
+              { code, limit: null },
+            ),
+          ),
+      })
+      const store = createAttachmentsStore(dependencies)
+      await store.open(GROUP, NOTE)
+
+      store.add([file(`scan.pdf`)])
+      await settle()
+
+      expect(store.rows.value).toHaveLength(1)
+      expect(store.rows.value[0].status).toBe(`failed`)
+      expect(english(store.rows.value[0].error)).toBe(message)
+    }
   })
 
   it(`names a file whose bytes are not its type and keeps no row for it`, async () => {
@@ -376,8 +352,34 @@ describe(`note attachments store`, () => {
 
     expect(store.rows.value).toEqual([])
     expect(store.usage.value).toEqual(usage)
-    expect(store.announcement.value).toBe(``)
     expect(calls.at(-1)).toBe(`remove ${id}`)
+  })
+
+  it(`does not call remove when a file cancelled during its check is refused by the server (#1632)`, async () => {
+    const confirming = deferred<{ attachment: Attachment }>()
+    const id = `0199c3a0-0000-7000-8000-000000000101`
+    const { dependencies, calls } = fakeCalls({
+      confirm: ({ id }) => {
+        calls.push(`confirm ${id}`)
+        return confirming.promise
+      },
+    })
+    const store = createAttachmentsStore(dependencies)
+    await store.open(GROUP, NOTE)
+    store.add([file(`scan.pdf`)])
+    await settle()
+    expect(store.rows.value[0].status).toBe(`checking`)
+
+    store.cancel(store.rows.value[0].id)
+    confirming.reject(
+      new RealtimeRequestError(`not_found`, `Upload not found`, { code: `UPLOAD_NOT_FOUND` }),
+    )
+    await settle()
+
+    expect(store.rows.value).toEqual([])
+    expect(store.usage.value).toEqual(usage)
+    expect(calls).toContain(`cancel ${id}`)
+    expect(calls.some((call) => call.startsWith(`remove `))).toBe(false)
   })
 
   it(`lets the server go of a signed upload before a retry and on a cancel`, async () => {
@@ -453,8 +455,8 @@ describe(`note attachments store`, () => {
     const late = deferred<AttachmentListResult>()
     const other = `0199c3a0-0000-7000-8000-000000000009`
     const { dependencies } = fakeCalls({
-      list: ({ noteId }) =>
-        noteId === NOTE ? late.promise : Promise.resolve({ attachments: [], usage }),
+      list: ({ recordId }) =>
+        recordId === NOTE ? late.promise : Promise.resolve({ attachments: [], usage }),
     })
     const store = createAttachmentsStore(dependencies)
     const first = store.open(GROUP, NOTE)
@@ -464,7 +466,7 @@ describe(`note attachments store`, () => {
       usage,
     })
     await first
-    expect(store.noteId.value).toBe(other)
+    expect(store.recordId.value).toBe(other)
     expect(store.rows.value).toEqual([])
   })
 
@@ -482,5 +484,184 @@ describe(`note attachments store`, () => {
     fail = true
     const expired = await store.link(`abc`).then(() => null, (cause: Error) => cause.message)
     expect(english(expired)).toBe(`This link expired. Try again.`)
+  })
+
+  it(`says a full record is a full note when the server refuses a file for that reason`, async () => {
+    const full = new RealtimeRequestError(`bad_request`, `full`, { code: `RECORD_FULL`, limit: 10 })
+    const { dependencies } = fakeCalls({ sign: () => Promise.reject(full) })
+    const store = createAttachmentsStore(dependencies)
+    await store.open(GROUP, NOTE)
+    store.add([file(`scan.pdf`)])
+    await settle()
+    expect(english(store.rows.value[0].error!)).toBe(
+      `A note can hold up to 10 files. scan.pdf wasn't attached.`,
+    )
+  })
+
+  it(`words a full record with the kind's own sentence when one is given`, async () => {
+    const full = new RealtimeRequestError(`bad_request`, `full`, { code: `RECORD_FULL`, limit: 3 })
+    const { dependencies } = fakeCalls({ sign: () => Promise.reject(full) })
+    const store = createAttachmentsStore(dependencies, { recordFull: `TaskFiles.full` })
+    await store.open(GROUP, NOTE)
+    store.add([file(`scan.pdf`)])
+    await settle()
+    expect(store.rows.value[0].error).toEqual({
+      key: `TaskFiles.full`,
+      values: { count: 3, name: `scan.pdf` },
+    })
+  })
+})
+
+describe(`note attachments of a note whose create is still queued (#1687)`, () => {
+  /** A new note with two files chosen, created while its create waits in the notes queue. */
+  async function queuedNote() {
+    const fake = fakeCalls()
+    const store = createAttachmentsStore(fake.dependencies)
+    await store.open(GROUP, null)
+    store.add([file(`scan.pdf`), file(`map.pdf`)])
+    fake.setQueued(NOTE, true)
+    await store.created(NOTE)
+    await settle()
+    return { ...fake, store, signs: () => fake.calls.filter((call) => call.startsWith(`sign`)) }
+  }
+
+  it(`signs nothing when the note is created, and keeps its files waiting`, async () => {
+    const { store, signs } = await queuedNote()
+
+    expect(signs()).toEqual([])
+    expect(store.rows.value.map((row) => row.status)).toEqual([`waiting`, `waiting`])
+  })
+
+  it(`signs nothing when the network comes back while the create is queued`, async () => {
+    const { store, signs } = await queuedNote()
+
+    await store.flush()
+
+    expect(signs()).toEqual([])
+    expect(store.rows.value.map((row) => row.status)).toEqual([`waiting`, `waiting`])
+  })
+
+  it(`uploads each waiting file once the create has left the queue`, async () => {
+    const { store, signs, setQueued } = await queuedNote()
+
+    setQueued(NOTE, false)
+    await store.flush()
+
+    expect(signs()).toEqual([`sign scan.pdf`, `sign map.pdf`])
+    expect(store.rows.value.map((row) => row.status)).toEqual([`ready`, `ready`])
+  })
+
+  it(`puts a failed file back to waiting on retry while the create is queued, without signing`, async () => {
+    let signs = 0
+    const { dependencies, setQueued } = fakeCalls({
+      sign: () => {
+        signs++
+        return Promise.reject(new Error(`offline`))
+      },
+    })
+    const store = createAttachmentsStore(dependencies)
+    await store.open(GROUP, NOTE)
+    store.add([file(`scan.pdf`)])
+    await settle()
+    expect([store.rows.value[0].status, signs]).toEqual([`failed`, 1])
+
+    setQueued(NOTE, true)
+    await store.retry(store.rows.value[0].id)
+
+    expect([store.rows.value[0].status, signs]).toEqual([`waiting`, 1])
+  })
+
+  it(`signs each file once when two flushes run at the same time`, async () => {
+    const { dependencies, calls, setOnline } = fakeCalls()
+    const store = createAttachmentsStore(dependencies)
+    await store.open(GROUP, NOTE)
+    setOnline(false)
+    store.add([file(`scan.pdf`), file(`map.pdf`)])
+    setOnline(true)
+
+    await Promise.all([store.flush(), store.flush()])
+
+    expect(calls.filter((call) => call.startsWith(`sign`))).toEqual([
+      `sign scan.pdf`,
+      `sign map.pdf`,
+    ])
+  })
+})
+
+describe(`note attachments unsent`, () => {
+  it(`is false with no files and with only uploaded ones`, async () => {
+    const pdf = attachment(`0199c3a0-0000-7000-8000-000000000004`, `scan.pdf`)
+    const { dependencies } = fakeCalls({
+      list: () => Promise.resolve({ attachments: [pdf], usage }),
+    })
+    const store = createAttachmentsStore(dependencies)
+    expect(store.unsent.value).toBe(false)
+
+    await store.open(GROUP, NOTE)
+
+    expect(store.rows.value.map((row) => row.status)).toEqual([`ready`])
+    expect(store.unsent.value).toBe(false)
+  })
+
+  it(`is true while a file is waiting, uploading, checking or failed`, async () => {
+    const never = () => new Promise<never>(() => {})
+    const cases: [string, Partial<AttachmentDependencies>][] = [
+      [`waiting`, { canCall: () => false }],
+      [`uploading`, { put: never }],
+      [`checking`, { confirm: never }],
+      [`failed`, { sign: () => Promise.reject(new Error(`offline`)) }],
+    ]
+    for (const [status, overrides] of cases) {
+      const store = createAttachmentsStore(fakeCalls(overrides).dependencies)
+      await store.open(GROUP, NOTE)
+      store.add([file(`scan.pdf`)])
+      await settle()
+
+      expect([store.rows.value[0].status, store.unsent.value]).toEqual([status, true])
+    }
+  })
+})
+
+describe(`putWithProgress`, () => {
+  it(`rejects at once without starting a request when its signal is already aborted (#1632)`, async () => {
+    const original = globalThis.XMLHttpRequest
+    let constructed = 0
+    class FakeXHR {
+      upload: { onprogress: ((event: ProgressEvent) => void) | null } = { onprogress: null }
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onabort: (() => void) | null = null
+      status = 200
+      constructor() {
+        constructed++
+      }
+      open() {}
+      setRequestHeader() {}
+      send() {
+        this.onload?.()
+      }
+      abort() {
+        this.onabort?.()
+      }
+    }
+    globalThis.XMLHttpRequest = FakeXHR as unknown as typeof XMLHttpRequest
+    try {
+      const error = await putWithProgress(
+        {
+          id: `0199c3a0-0000-7000-8000-000000000101`,
+          url: `https://files.test/put`,
+          headers: { "content-type": `application/pdf` },
+        },
+        file(`scan.pdf`),
+        () => {},
+        AbortSignal.abort(),
+      ).then(() => null, (cause: unknown) => cause)
+
+      expect(error).toBeInstanceOf(DOMException)
+      expect((error as DOMException).name).toBe(`AbortError`)
+      expect(constructed).toBe(0)
+    } finally {
+      globalThis.XMLHttpRequest = original
+    }
   })
 })

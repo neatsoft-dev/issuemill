@@ -2,24 +2,49 @@ import { type Signal, signal } from "@preact/signals"
 import { createDataCache } from "@spy4x/platform/browser/data-cache"
 import { requestPersistentStorage } from "@spy4x/platform/browser/persistent-storage"
 import type { CallPort } from "@spy4x/realtime/calls"
-import { type Collections, createCollections } from "@spy4x/realtime/collections"
+import {
+  type Collections,
+  type CollectionsOptions,
+  createCollections,
+} from "@spy4x/realtime/collections"
+import { createIndexedDbOutboxStore } from "@spy4x/realtime/outbox-indexeddb"
 import {
   createPromiseLock,
   createWebLock,
+  type OutboxChannel,
   type OutboxLock,
   type OutboxStore,
 } from "@spy4x/realtime/outbox"
 import { createReadCache, type ReadCache } from "@spy4x/realtime/read-cache"
 import { createSyncRunner, type SyncRunner } from "@spy4x/realtime/sync-runner"
 import type { NoteItem } from "../state/notes.ts"
+import { countsTowardEngineLimit } from "../state/read-keys.ts"
 import type { ChangesCopy } from "@spy4x/realtime/changes"
 import { type ChangesRows, type DeviceCopy, deviceCopy, openChangesCopy } from "./device-copy.ts"
-import { databasePrefix, type NoteEntry, type NotePayload, type NotesCache } from "./notes-cache.ts"
+import {
+  createMemoryNotesCache,
+  databasePrefix,
+  type NoteEntry,
+  type NotePayload,
+  type NotesCache,
+} from "./notes-cache.ts"
 import { type NotesCollection, notesCollection } from "./notes-collection.ts"
-import type { TagEntry, TagPayload, TagsCache } from "./tags-cache.ts"
+import {
+  createMemoryTagsCache,
+  type TagEntry,
+  type TagPayload,
+  type TagsCache,
+} from "./tags-cache.ts"
 import { type TagsCollection, tagsCollection } from "./tags-collection.ts"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { TagItem } from "../state/tags.ts"
-import type { Message } from "@ui/message.ts"
+import type { Message } from "@ui/shell/message.ts"
+
+/** One notice the offline layer added, with a stable id so dismissing one leaves the others' DOM nodes untouched. */
+export interface OfflineNotice {
+  id: string
+  message: Message
+}
 
 /**
  * The local-data module's entry point (ADR 003). Only `apps/spa/src/modules.ts` imports this
@@ -55,6 +80,18 @@ export interface OfflineStorage {
   openTagsQueue?(userId: number): OutboxStore<TagPayload, TagItem>
   /** The notes queue of one user, when it is not the IndexedDB one the collection opens itself. */
   openQueue?(userId: number): OutboxStore<NotePayload, NoteItem>
+  /**
+   * The channel that tells the user's other tabs about every change to one queue (`collection` is
+   * `notes` or `tags`), so a conflict settled in one tab leaves the others. Without it, a tab hears
+   * only its own writes. The layer closes it when it stops.
+   */
+  openChannel?(userId: number, collection: string): TabChannel
+}
+
+/** A channel to the other tabs of the browser, as a `BroadcastChannel` is one. */
+export interface TabChannel extends OutboxChannel {
+  /** Stops it: nothing more reaches this tab, and a post afterwards may throw. */
+  close(): void
 }
 
 /** The device copy and the queue of one signed-in user. */
@@ -80,10 +117,10 @@ export interface OfflineLayer {
   tagEntries: Signal<readonly TagEntry[]>
   /**
    * What the layer did without asking: a tag that will never exist was taken off queued notes.
-   * Each is a key of the `app` catalog with its values; the screen shows it in the person's
-   * language until they dismiss it.
+   * Each has a stable id and a key of the `app` catalog with its values; the screen shows it in
+   * the person's language until they dismiss it.
    */
-  notices: Signal<readonly Message[]>
+  notices: Signal<readonly OfflineNotice[]>
   /** Sends the queue on start, reconnect, visibility and focus, retrying with backoff. */
   runner: SyncRunner
   /**
@@ -91,6 +128,8 @@ export interface OfflineLayer {
    * it. Until then they are empty. It never rejects: a queue that could not be read stays empty.
    */
   loaded: Promise<void>
+  /** The channels to the other tabs the layer opened, one per queue; closed when it stops. */
+  channels: readonly TabChannel[]
 }
 
 /** The name of a user's read-copy database. */
@@ -148,17 +187,76 @@ function retireCopyDatabases(userId: number): void {
   }
 }
 
-/** The browser's storage: IndexedDB databases named for the user. */
-export const browserStorage: OfflineStorage = {
-  openReads(userId) {
-    const reads = createReadCache({ name: readsDatabase(userId) })
-    return after(retireGroupsDatabase(userId, reads), reads)
-  },
-  openCopy(userId) {
-    retireCopyDatabases(userId)
-    return openChangesCopy(userId)
-  },
+/**
+ * Opens a `BroadcastChannel` per user and queue, or `undefined` where the browser has none: each
+ * tab then hears only its own writes.
+ */
+export function browserChannels(
+  browser: { BroadcastChannel?: typeof BroadcastChannel } = globalThis,
+): OfflineStorage[`openChannel`] {
+  const Channel = browser.BroadcastChannel
+  if (Channel === undefined) return undefined
+  return (userId, collection) => new Channel(`offline-outbox:${userId}:${collection}`)
 }
+
+/**
+ * The channel the outbox posts to, dropping a post that fails only because the layer already
+ * closed `channel`: a write still in flight at sign-out posts after `stopOffline`, and a closed
+ * `BroadcastChannel` throws `InvalidStateError` there (spy4x/ts-libs#1098).
+ */
+function closedPostsDropped(channel: OutboxChannel): OutboxChannel {
+  return {
+    postMessage(message) {
+      try {
+        channel.postMessage(message)
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === `InvalidStateError`)) throw error
+      }
+    },
+    addEventListener: (type, listener) => channel.addEventListener(type, listener),
+  }
+}
+
+/**
+ * Register writable collections here, parents first (ADR 003, section 5). Without a layer the
+ * definitions use memory caches, so reading their database names never opens IndexedDB.
+ */
+function writableCollections(
+  userId: number,
+  storage: Pick<OfflineStorage, `openQueue` | `openTagsQueue`> = {},
+  copy?: Pick<DeviceCopy, `notes` | `tags`>,
+) {
+  return {
+    tags: tagsCollection({
+      userId,
+      cache: copy?.tags ?? createMemoryTagsCache(),
+      store: storage.openTagsQueue?.(userId),
+    }),
+    notes: notesCollection({
+      userId,
+      cache: copy?.notes ?? createMemoryNotesCache(),
+      store: storage.openQueue?.(userId),
+    }),
+  }
+}
+
+/** The browser's storage: IndexedDB databases named for the user. */
+export const browserStorage: OfflineStorage & { writableCollections: typeof writableCollections } =
+  {
+    writableCollections,
+    openReads(userId) {
+      const reads = createReadCache({
+        name: readsDatabase(userId),
+        limit: { copies: 100, counts: countsTowardEngineLimit },
+      })
+      return after(retireGroupsDatabase(userId, reads), reads)
+    },
+    openCopy(userId) {
+      retireCopyDatabases(userId)
+      return openChangesCopy(userId)
+    },
+    openChannel: browserChannels(),
+  }
 
 let layer: OfflineLayer | null = null
 
@@ -179,6 +277,29 @@ export function changesLock(userId: number): OutboxLock {
     : createPromiseLock()
 }
 
+let deviceVersion = 0
+
+/**
+ * A number that changes whenever the notes on this device, or the notes queue, may have changed: a
+ * write to the copy that has settled (done or failed), another tab's such write, a queue change
+ * (also another tab's), and a layer starting or stopping. The palette's device search keeps its
+ * index while it stays the same.
+ */
+export function notesOnDeviceVersion(): number {
+  return deviceVersion
+}
+
+/** `write` that runs `settled` when it settles, so a later read sees it. */
+function bumping<A extends unknown[]>(write: (...args: A) => Promise<void>, settled: () => void) {
+  return async (...args: A): Promise<void> => {
+    try {
+      await write(...args)
+    } finally {
+      settled()
+    }
+  }
+}
+
 /** The running layer as a signal, so a screen that shows the queue redraws when it starts. */
 export const activeLayer = signal<OfflineLayer | null>(null)
 
@@ -193,51 +314,129 @@ export function currentLayer(): OfflineLayer | null {
  * the device must not keep one person's data for the next. The queue is deleted with every other
  * database by `wipeDevice` in `modules.ts`, which a change of user runs. A device that refuses the
  * deletion is left to the debt `modules.ts` keeps for the person it remembered.
+ *
+ * `window` above 0 keeps the newest `window` notes of a group instead of all of them: a full read
+ * asks for it (`readGroupChanges`), a pull after the cursor never does.
  */
 export function startOffline(
   userId: number,
   transport: OfflineTransport,
   storage: OfflineStorage = browserStorage,
+  window = 0,
 ): OfflineLayer {
   if (layer?.userId === userId) return layer
   if (layer) void stopOffline({ forget: true }).catch(() => {})
-  const copy = deviceCopy({
+  const device = deviceCopy({
     copy: storage.openCopy(userId),
-    fetch: (groupId, after) => transport.calls.query("group.changes", { groupId, after }),
+    fetch: (groupId, after, { full }) =>
+      transport.calls.query(
+        "group.changes",
+        full && window > 0 ? { groupId, after, window } : { groupId, after },
+      ),
     lock: changesLock(userId),
   })
+  deviceVersion++
+  const channels: TabChannel[] = []
+  // The other tabs share this copy but not the counter, so a settled write tells them.
+  const copyChannel = storage.openChannel?.(userId, `notes-copy`)
+  if (copyChannel) channels.push(copyChannel)
+  const tabs = copyChannel && closedPostsDropped(copyChannel)
+  tabs?.addEventListener(`message`, () => deviceVersion++)
+  const settled = () => {
+    deviceVersion++
+    tabs?.postMessage(`changed`)
+  }
+  // A send can finish after sign-out. Even reading its result would reopen the deleted database.
+  const active = () => layer === started
+  // Every write bumps the version once it settles, so a search that reads after it sees the write.
+  const copy: DeviceCopy = {
+    ...device,
+    pull: bumping(device.pull, settled),
+    drop: bumping(device.drop, settled),
+    clear: bumping(device.clear, settled),
+    notes: {
+      ...device.notes,
+      read: (groupId) => active() ? device.notes.read(groupId) : Promise.resolve([]),
+      put: bumping(device.notes.put, settled),
+      remove: bumping(device.notes.remove, settled),
+      clear: bumping(device.notes.clear, settled),
+    },
+    tags: {
+      ...device.tags,
+      read: (groupId) => active() ? device.tags.read(groupId) : Promise.resolve([]),
+    },
+  }
   const cache = copy.notes
   const tagsCache = copy.tags
-  const notices = signal<readonly Message[]>([])
-  const tagsDefinition = tagsCollection({
-    userId,
-    cache: tagsCache,
-    store: storage.openTagsQueue?.(userId),
-  })
-  const definition = notesCollection({ userId, cache, store: storage.openQueue?.(userId) })
+  const notices = signal<readonly OfflineNotice[]>([])
+  // Detach the queue and cache before the wipe, without waiting for the server.
+  function forLayer(definition: CollectionsOptions[`collections`][number]) {
+    const cache = definition.cache
+    if (cache) {
+      definition.cache = {
+        put: async (item) => {
+          if (active()) await cache.put(item)
+        },
+        remove: async (id, payload) => {
+          if (active()) await cache.remove(id, payload)
+        },
+      }
+    }
+    if (!definition.store) {
+      const store = createIndexedDbOutboxStore({ name: definition.database })
+      definition.store = {
+        readOutbox: () => active() ? store.readOutbox() : Promise.resolve([]),
+        getEntry: (seq) => active() ? store.getEntry!(seq) : Promise.resolve(undefined),
+        hasEntity: (id) => active() ? store.hasEntity!(id) : Promise.resolve(false),
+        putEntry: async (entry) => {
+          if (!active()) throw new Error("The offline queue is closed")
+          return await store.putEntry(entry)
+        },
+        removeEntry: async (seq) => {
+          if (active()) await store.removeEntry(seq)
+        },
+      }
+    }
+  }
+  const definitions = browserStorage.writableCollections(userId, storage, copy)
+  // Every registered collection, a product's included, goes with the layer.
+  Object.values(definitions).forEach(forLayer)
+  const openChannel = storage.openChannel
   const collections = createCollections({
-    // Parents first (ADR 003, section 5): a note names tags, so tags go out before notes.
-    collections: [tagsDefinition, definition],
+    collections: Object.values(definitions),
     calls: transport.calls,
-    canSend: () => transport.canSend(),
+    canSend: () => active() && transport.canSend(),
     lock: withBrowserLock(userId),
+    ...(openChannel && {
+      channel(collection: string) {
+        const opened = openChannel(userId, collection)
+        channels.push(opened)
+        return closedPostsDropped(opened)
+      },
+    }),
     onReferenceRemoved({ children }) {
       const count = children.length
-      notices.value = [...notices.value, { key: `OfflineStatus.tagTakenOff`, values: { count } }]
+      notices.value = [
+        ...notices.value,
+        { id: uuidV7(), message: { key: `OfflineStatus.tagTakenOff`, values: { count } } },
+      ]
     },
   })
-  const tags = collections.get(tagsDefinition)
-  const notes = collections.get(definition)
+  const tags = collections.get(definitions.tags)
+  const notes = collections.get(definitions.notes)
   const entries = signal<readonly NoteEntry[]>([])
   const tagEntries = signal<readonly TagEntry[]>([])
-  notes.outbox.subscribe((all) => entries.value = all)
+  notes.outbox.subscribe((all) => {
+    deviceVersion++
+    entries.value = all
+  })
   tags.outbox.subscribe((all) => tagEntries.value = all)
   const runner = createSyncRunner({ flush: collections.syncFlush })
   // The queue is read first, so the runner's first flush sends what an earlier visit left. A
   // layer that was stopped meanwhile (the person signed out) does not start its runner: nothing
   // would stop it again.
-  const loaded = collections.reload().then(() => {
-    if (layer === started) runner.start()
+  const loaded = Promise.resolve().then(() => collections.reload()).then(() => {
+    if (active()) runner.start()
   }, () => {})
   const started: OfflineLayer = {
     userId,
@@ -253,6 +452,7 @@ export function startOffline(
     notices,
     runner,
     loaded,
+    channels,
   }
   layer = started
   activeLayer.value = started
@@ -271,8 +471,11 @@ export async function stopOffline({ forget = false } = {}): Promise<void> {
   const closing = layer
   layer = null
   activeLayer.value = null
+  deviceVersion++
   if (!closing) return
   closing.runner.stop()
+  // A stopped layer must not reload its queue on another tab's message.
+  for (const channel of closing.channels) channel.close()
   closing.entries.value = []
   closing.tagEntries.value = []
   closing.notices.value = []

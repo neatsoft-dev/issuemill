@@ -4,9 +4,13 @@ import { type } from "arktype"
 import { PayloadTooLargeError, readBoundedBody, readContentLength } from "@spy4x/net/bounded-body"
 import { matchesContentType, SNIFF_BYTES } from "@spy4x/server/storage"
 import {
+  CHAT_DICTATION_MAX_BYTES,
+  CHAT_DICTATION_MESSAGES,
+  CHAT_DICTATION_TYPES,
   CHAT_IMAGE_MAX_BYTES,
   CHAT_IMAGE_MESSAGES,
   CHAT_IMAGE_TYPES,
+  type ChatDictationErrorCode,
   type ChatImage,
   type ChatImageErrorCode,
   ChatsQuery,
@@ -36,11 +40,12 @@ import {
 } from "@domain/engine"
 import { canOpenAdmin, canSteerEngine, type Language, type UserRole } from "@domain/identity"
 import type { RunListCursor } from "@server/engine-overview/run-list-cursor.ts"
-import type { ChatImageRefusal } from "@server/engine-runs/chat-images.ts"
+import type { ChatImageRefusal } from "@server/engine-runs/+lib.ts"
 import type { DateRange } from "@spy4x/time/date"
 import type { FormatSettings } from "@spy4x/time/format"
 import type { SignIn } from "@api/services/sign-in.ts"
 import type { APIContext } from "../_types.ts"
+import type { DictationOutcome } from "../features/engine/dictation.ts"
 import type { MutationGuards } from "../middlewares/mutation-guards.ts"
 import { errorResponse } from "../services/error-response.ts"
 
@@ -90,7 +95,7 @@ export const CHATS_QUERY_INVALID = `Ask for chats with a run's id as run, or wit
 
 const RunId = type(`string.uuid`)
 
-/** The Now, Projects and Limits pages' query: the selected group, a UUID of any version. */
+/** The dashboards accept a selected group UUID of any version. */
 const ProjectsQuery = type({ "group?": `string.uuid` })
 
 /** The answer to a `group` that is no UUID. */
@@ -138,6 +143,11 @@ export interface EngineRouteDependencies {
    * later. The bytes are an image of one of the accepted types already.
    */
   stripChatImage(bytes: Uint8Array): Promise<ChatImage | ChatImageRefusal>
+  /**
+   * Dictates one clip for person `userId` (budget, speech-to-text, cleanup); `null` when no
+   * provider key is set. Never stores the audio and never makes a chat turn.
+   */
+  dictate: ((userId: number, audio: Blob) => Promise<DictationOutcome>) | null
   /** Keeps `image` as person `userId`'s as of `now` and answers its id; `null` at the cap. */
   keepChatImage(userId: number, image: ChatImage, now: Date): Promise<string | null>
   /** Reads person `userId`'s chat image `id`; `null` when it is not theirs or not there. */
@@ -176,14 +186,20 @@ export interface EngineRouteDependencies {
     format: FormatSettings,
     language: Language,
     viewer: EngineViewer,
-  ): Promise<RunListPage>
+    group: string | null,
+  ): Promise<RunListPage | null>
   /** Signs and verifies the Runs list's cursors. */
   runCursor: RunListCursor
   /**
    * Reads the Spend page as of `now`, its range sections over `range` (`null`: this month), cut to
    * the groups `viewer` sees (docs/spend-page.md, "Who sees what").
    */
-  spend(now: Date, range: DateRange | null, viewer: EngineViewer): Promise<EngineSpend>
+  spend(
+    now: Date,
+    range: DateRange | null,
+    viewer: EngineViewer,
+    group: string | null,
+  ): Promise<EngineSpend | null>
   /**
    * Reads one run's page as of `now`, its previous and next run among those `viewer` sees; `null`
    * when there is no such run, or `viewer` does not see its group (docs/engine-projects.md,
@@ -212,8 +228,8 @@ export interface EngineRouteDependencies {
  * operator area does. Its reads take a project's name or a run's, chat's or digest's id in the path,
  * and the Spend page's range, the Runs page's filters, the digest list's `before` and the chats
  * list's run in their query; any other query string is ignored, except by the chats list, which refuses it. It
- * holds reads only, besides the chat images' upload and delete: the engine's writes are operations
- * (`features/engine/operations.ts`).
+ * holds reads only, besides the chat images' upload and delete and the chat dictation: the engine's
+ * writes are operations (`features/engine/operations.ts`).
  *
  * - `GET /overview` answers the {@link EngineOverview} of all projects the viewer's groups see.
  *   `?group=<uuid>` keeps that group's projects, plus those of no group for an administrator, and
@@ -232,6 +248,8 @@ export interface EngineRouteDependencies {
  *   {@link ProjectName} answers 404 and reads nothing; a valid name that no project with a page has
  *   answers 404 too, as the old dashboard's missing project page did. The name reaches SQL only as
  *   a value compared in code, never as SQL text.
+ * - Both `/runs` and `/spend` accept `group` as above, with the same 400 and 404 responses.
+ *   Selecting one group excludes unassigned work even for administrators.
  * - `GET /runs?q=&status=&project=&kind=&since=&tz=&locale=&hour=&cursor=&limit=` answers the
  *   {@link EngineRunList}: one page of the runs of the viewer's groups the search and filters keep (running ones first,
  *   then the newest), how many there are in all, and each menu's counts and choices
@@ -249,8 +267,8 @@ export interface EngineRouteDependencies {
  *   `SPEND_RANGE_INVALID` without a read. Other keys are ignored.
  * - `GET /runs/:id` answers the {@link EngineRunPage}. An id that is no UUID answers 404 without a
  *   read, and so does a run the mirror does not hold or the viewer's groups do not see.
- * - `GET /chats?run=<uuid>` answers the {@link EngineChatList}: the 50 chats asked in last, those
- *   about run `run` only when it is given. A `run` that is no UUID, or any other key, is 400
+ * - `GET /chats?run=<uuid>` returns the {@link EngineChatList} with up to 50 visible chats and
+ *   a flag indicating whether more match the optional run filter. An invalid query returns 400
  *   `CHATS_QUERY_INVALID` without a read.
  * - `GET /chats/:id` answers the {@link EngineChat}: its run, its turns and their answers. An id
  *   that is no UUID answers 404 `CHAT_NOT_FOUND` without a read, and so does a chat that does not
@@ -262,6 +280,9 @@ export interface EngineRouteDependencies {
  *   no question has attached it, both to the uploader only. Refusals are 415, 413, 422 and 429
  *   with a `CHAT_IMAGE_*` reason, a failed conversion 503, and any other person's, unknown or
  *   non-UUID id the same 404 `CHAT_IMAGE_NOT_FOUND` (docs/engine-runs.md, "Chat questions").
+ * - `POST /chat-dictation` requires a live administrator role too. It takes a raw audio clip and
+ *   answers `{ text, raw }`, the cleaned and the raw transcript; it makes no chat turn and keeps no
+ *   audio (docs/engine-runs.md, "Dictation").
  * - `GET /projects/:name/check` answers `{ name, state }`, the {@link ProjectCheck} of a
  *   {@link RepositoryName}, for the "Add project" page's check as you type; any other name is 400
  *   `PROJECT_NAME_INVALID` without a read. Only an administrator, their role read live as for
@@ -328,7 +349,12 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       return page ? c.json(page) : projectNotFound(c)
     })
     .get(`/runs`, async (c) => {
-      const query = RunListQuery(c.req.query())
+      const params = c.req.query()
+      const scope = ProjectsQuery(params)
+      if (scope instanceof type.errors) {
+        return errorResponse(c, `bad_request`, { message: PROJECTS_QUERY_INVALID })
+      }
+      const query = RunListQuery(params)
       if (query instanceof type.errors) {
         return errorResponse(c, `bad_request`, {
           message: RUNS_QUERY_INVALID,
@@ -343,24 +369,45 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
           message: RUNS_CURSOR_INVALID,
         })
       }
-      const { nextKey, ...page } = await dependencies.runs(
+      const result = await dependencies.runs(
         { ...runPageRequest(query), after },
         { timeZone: query.tz, locale: query.locale, hourCycle: query.hour },
         query.lang ?? `en`,
         viewerOf(c),
+        scope.group ?? null,
       )
+      if (!result) {
+        return errorResponse(c, `not_found`, {
+          message: GROUP_NOT_FOUND,
+          reason: `GROUP_NOT_FOUND`,
+        })
+      }
+      const { nextKey, ...page } = result
       const next = nextKey === null ? null : await dependencies.runCursor.encode(userId, nextKey)
       return c.json({ ...page, next } satisfies EngineRunList)
     })
     .get(`/spend`, async (c) => {
-      const query = SpendQuery(c.req.query())
+      const params = c.req.query()
+      const scope = ProjectsQuery(params)
+      if (scope instanceof type.errors) {
+        return errorResponse(c, `bad_request`, { message: PROJECTS_QUERY_INVALID })
+      }
+      const query = SpendQuery(params)
       if (query instanceof type.errors) {
         return errorResponse(c, `bad_request`, {
           message: SPEND_RANGE_INVALID,
           reason: `SPEND_RANGE_INVALID`,
         })
       }
-      return c.json(await dependencies.spend(now(), spendRange(query), viewerOf(c)))
+      const spend = await dependencies.spend(
+        now(),
+        spendRange(query),
+        viewerOf(c),
+        scope.group ?? null,
+      )
+      return spend
+        ? c.json(spend)
+        : errorResponse(c, `not_found`, { message: GROUP_NOT_FOUND, reason: `GROUP_NOT_FOUND` })
     })
     .get(`/runs/:id`, async (c) => {
       const id = runId(c.req.param(`id`))
@@ -397,12 +444,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
     })
     .post(`/chat-images`, async (c) => {
       const userId = c.get(`auth`)!.user.id
-      if (!canSteerEngine(await dependencies.roleOf(userId))) {
-        return errorResponse(c, `forbidden`, {
-          message: ENGINE_ERROR_MESSAGES.ENGINE_ADMIN_ONLY,
-          reason: `ENGINE_ADMIN_ONLY`,
-        })
-      }
+      if (!canSteerEngine(await dependencies.roleOf(userId))) return chatAdminOnly(c)
       const type = (c.req.header(`content-type`) ?? ``).split(`;`)[0].trim().toLowerCase()
       if (!CHAT_IMAGE_TYPES.includes(type)) return chatImageError(c, `CHAT_IMAGE_TYPE`)
       if ((readContentLength(c.req.raw.headers) ?? 0) > CHAT_IMAGE_MAX_BYTES) {
@@ -436,6 +478,36 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       const id = await dependencies.keepChatImage(userId, image, now())
       if (id === null) return chatImageError(c, `CHAT_IMAGE_PENDING`)
       return c.json({ id, width: image.width, height: image.height }, 201)
+    })
+    .post(`/chat-dictation`, async (c) => {
+      const userId = c.get(`auth`)!.user.id
+      if (!canSteerEngine(await dependencies.roleOf(userId))) return chatAdminOnly(c)
+      const dictate = dependencies.dictate
+      if (!dictate) return chatDictationError(c, `CHAT_DICTATION_OFF`)
+      const header = c.req.header(`content-type`) ?? ``
+      if (!CHAT_DICTATION_TYPES.includes(header.split(`;`)[0].trim().toLowerCase())) {
+        return chatDictationError(c, `CHAT_DICTATION_TYPE`)
+      }
+      if ((readContentLength(c.req.raw.headers) ?? 0) > CHAT_DICTATION_MAX_BYTES) {
+        return chatDictationError(c, `CHAT_DICTATION_TOO_LARGE`)
+      }
+      let bytes: Uint8Array
+      try {
+        bytes = await readBoundedBody(c.req.raw, { maxBytes: CHAT_DICTATION_MAX_BYTES })
+      } catch (error) {
+        if (error instanceof PayloadTooLargeError) {
+          return chatDictationError(c, `CHAT_DICTATION_TOO_LARGE`)
+        }
+        return errorResponse(c, `bad_request`, {
+          message: `The recording did not arrive whole. Try again.`,
+        })
+      }
+      if (bytes.length === 0) return chatDictationError(c, `CHAT_DICTATION_EMPTY`)
+      const outcome = await dictate(
+        userId,
+        new Blob([bytes as Uint8Array<ArrayBuffer>], { type: header }),
+      )
+      return outcome.success ? c.json(outcome.output) : chatDictationError(c, outcome.reason)
     })
     .get(`/chat-images/:id`, async (c) => {
       const id = runId(c.req.param(`id`))
@@ -494,9 +566,34 @@ const CHAT_IMAGE_ANSWERS: Record<
   CHAT_IMAGE_NOT_FOUND: [`not_found`, 404],
 }
 
+/** The refusal of a chat image or dictation below administrator: only they may ask a question. */
+const chatAdminOnly = (c: Context) =>
+  errorResponse(c, `forbidden`, {
+    message: ENGINE_ERROR_MESSAGES.ENGINE_ADMIN_ONLY,
+    reason: `ENGINE_ADMIN_ONLY`,
+  })
+
 const chatImageError = (c: Context, reason: ChatImageErrorCode) => {
   const [code, status] = CHAT_IMAGE_ANSWERS[reason]
   return errorResponse(c, code, { message: CHAT_IMAGE_MESSAGES[reason], reason, status })
+}
+
+/** The protocol code and HTTP status of each chat dictation refusal. */
+const CHAT_DICTATION_ANSWERS: Record<
+  ChatDictationErrorCode,
+  [`bad_request` | `rate_limited` | `internal`, 400 | 413 | 415 | 429 | 502 | 503]
+> = {
+  CHAT_DICTATION_OFF: [`internal`, 503],
+  CHAT_DICTATION_TYPE: [`bad_request`, 415],
+  CHAT_DICTATION_TOO_LARGE: [`bad_request`, 413],
+  CHAT_DICTATION_EMPTY: [`bad_request`, 400],
+  CHAT_DICTATION_BUDGET: [`rate_limited`, 429],
+  CHAT_DICTATION_FAILED: [`internal`, 502],
+}
+
+const chatDictationError = (c: Context, reason: ChatDictationErrorCode) => {
+  const [code, status] = CHAT_DICTATION_ANSWERS[reason]
+  return errorResponse(c, code, { message: CHAT_DICTATION_MESSAGES[reason], reason, status })
 }
 
 const invalidName = (c: Context) =>

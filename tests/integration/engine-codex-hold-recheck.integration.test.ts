@@ -1,0 +1,452 @@
+import { expect } from "@std/expect"
+import type postgres from "postgres"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { Provider } from "@domain/engine"
+import { holdRecheck, holdStore } from "@server/engine-queue/+lib.ts"
+import type { RateLimitsRead } from "@server/engine-runs/+lib.ts"
+import {
+  QUOTA_POOL_ALL,
+  QuotaSource,
+  readQuotaHistory,
+  recordQuota,
+} from "@server/engine-runs/quota-history.ts"
+import { accountInGroup, onAccount, otherGroup } from "./engine-groups.ts"
+import { migratedSchema } from "./migrated-schema.ts"
+
+/**
+ * The recheck of held Codex accounts (spy4x/ringmaster#2461) on a real Postgres with every
+ * migration applied: which holds it reads, and which it may lift. Needs `DB_HOST`, `DB_USER`,
+ * `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than
+ * skipping.
+ */
+
+const NOW = new Date(`2026-12-26T05:00:00.000Z`)
+const minutes = (n: number) => new Date(NOW.getTime() + n * 60_000)
+const UNTIL = minutes(4 * 24 * 60)
+const NEW_RESET = minutes(6 * 24 * 60)
+const CREATED = new Date(`2026-12-25T05:00:00.123Z`)
+const RUN = uuidV7()
+
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4 })
+
+const refilled: RateLimitsRead = {
+  success: true,
+  output: {
+    limits: {
+      ordinaryUsageAllowed: true,
+      main: {
+        windows: [{ percent: 2, durationMins: 10080, resetsAt: NEW_RESET }],
+        limitReached: false,
+        spendControlReached: false,
+      },
+      others: [],
+    },
+    reading: { session: null, weekly: { percent: 2, resetsAt: NEW_RESET } },
+  },
+}
+
+interface Hold {
+  provider?: Provider
+  until?: Date
+  createdAt?: Date
+  waitMs?: number
+  signIn?: boolean
+}
+
+async function hold(sql: postgres.Sql, account: string, row: Hold = {}) {
+  const { provider = Provider.Codex, until = UNTIL, createdAt = CREATED } = row
+  await sql`INSERT INTO engine_accounts (account, provider) VALUES (${account}, ${provider})`
+  await sql`
+    INSERT INTO engine_account_holds
+      (account, until, run_id, created_at, failures_wait_ms, sign_in)
+    VALUES (${account}, ${until}, ${RUN}, ${createdAt}, ${row.waitMs ?? null},
+      ${row.signIn ?? false})`
+}
+
+const pause = (sql: postgres.Sql, account: string) =>
+  sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
+    VALUES (${account}, 'owner', 1)`
+
+const full = { session: 100, session_resets_at: minutes(90), weekly: 100, weekly_resets_at: UNTIL }
+
+async function heldAtLimit(sql: postgres.Sql) {
+  await hold(sql, `codex`)
+  await sql`INSERT INTO engine_usage ${sql({ account: `codex`, ...full, read_at: CREATED })}`
+}
+
+const usage = (sql: postgres.Sql) =>
+  sql`SELECT session, session_resets_at, weekly, weekly_resets_at
+    FROM engine_usage WHERE account = 'codex'`
+
+/** One recheck of `sql` whose read runs `during` before it answers a refill. */
+async function recheck(
+  sql: postgres.Sql,
+  during: () => Promise<unknown> = async () => {},
+  answer = refilled,
+) {
+  const logged: string[] = []
+  let now = NOW
+  const lifted = await holdRecheck({
+    read: async () => {
+      await during()
+      now = minutes(1)
+      return answer
+    },
+    store: holdStore(sql),
+    now: () => now,
+    log: (line) => logged.push(line),
+  })()
+  const holds = await sql`SELECT account FROM engine_account_holds WHERE account = 'codex'`
+  return { lifted, logged, held: holds.length === 1, usage: (await usage(sql))[0] }
+}
+
+async function live(sql: postgres.Sql, account: string) {
+  await onAccount(sql, account, account)
+  await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+    VALUES (${account}, FALSE, ${NOW})`
+}
+
+/** Count plan commands and control what changes while a reply is pending. */
+function polling(sql: postgres.Sql) {
+  const state = {
+    now: NOW,
+    calls: [] as string[],
+    answer: structuredClone(refilled) as RateLimitsRead,
+    during: async () => {},
+  }
+  const poll = holdRecheck({
+    store: holdStore(sql),
+    now: () => state.now,
+    log: () => {},
+    read: async (account) => {
+      state.calls.push(account)
+      await state.during()
+      return state.answer
+    },
+  })
+  return { state, poll }
+}
+
+Deno.test(`#3200 live Codex polls skip idle, paused and fresh accounts and date weekly data at start`, () =>
+  withSchema(async (sql) => {
+    await sql`INSERT INTO engine_accounts (account, provider)
+      VALUES ('codex', ${Provider.Codex}), ('paused', ${Provider.Codex})`
+    await live(sql, `paused`)
+    await pause(sql, `paused`)
+    await live(sql, `codex`)
+    await sql`UPDATE queue_projects SET shadow = TRUE WHERE project = 'codex'`
+    const { state, poll } = polling(sql)
+    await poll()
+    expect(state.calls).toEqual([])
+    await sql`UPDATE queue_projects SET shadow = FALSE`
+    await sql`INSERT INTO engine_usage (account, session, session_resets_at, weekly, read_at)
+      VALUES ('codex', 33, ${UNTIL}, 0, ${minutes(-1)})`
+    state.during = async () => {
+      state.now = minutes(1)
+    }
+    await Promise.all([poll(), poll()])
+    expect(state.calls).toEqual([`codex`])
+    expect(await sql`SELECT session, weekly, weekly_read_at FROM engine_usage`).toEqual([
+      { session: 33, weekly: 2, weekly_read_at: NOW },
+    ])
+    expect(await sql`SELECT source, last_at, refill FROM engine_quota_history`).toEqual([
+      { source: QuotaSource.PlanRead, last_at: NOW, refill: false },
+    ])
+    state.during = async () => {}
+    for (const [n, count] of [[5, 1], [6, 2], [-1, 3]]) {
+      state.now = minutes(n)
+      await poll()
+      expect(state.calls).toHaveLength(count)
+    }
+  }))
+
+Deno.test(`#3200 a hold and live alias share one refill without leaking account names`, () =>
+  withSchema(async (sql) => {
+    await heldAtLimit(sql)
+    await sql`INSERT INTO engine_accounts (account, provider, quota_primary)
+      VALUES ('alias', ${Provider.Codex}, 'codex')`
+    await live(sql, `alias`)
+    await accountInGroup(sql, `codex`, await otherGroup(sql))
+    const { state, poll } = polling(sql)
+    expect(await poll()).toBe(true)
+    expect(state.calls).toEqual([`codex`])
+    expect(await sql`SELECT account FROM engine_account_holds`).toEqual([])
+    expect(await sql`SELECT refill FROM engine_quota_history`).toEqual([{ refill: true }])
+    await poll()
+    expect(state.calls).toHaveLength(1)
+    const [group] = await sql`SELECT group_id FROM account_groups WHERE account = 'alias'`
+    const scope = { groups: new Set<string>([group.group_id]), unassigned: false }
+    expect((await readQuotaHistory(sql, scope, NOW)).map((row) => row.account)).toEqual([`alias`])
+  }))
+
+for (const change of [`hold`, `subscription`, `provider`, `account`]) {
+  Deno.test(`#3200 a shared refill rejects a changed ${change}`, () =>
+    withSchema(async (sql) => {
+      await heldAtLimit(sql)
+      await live(sql, `codex`)
+      const { state, poll } = polling(sql)
+      state.during = async () => {
+        if (change === `hold`) await sql`UPDATE engine_account_holds SET run_id = ${uuidV7()}`
+        if (change === `subscription`) await sql`UPDATE engine_accounts SET quota_primary = 'other'`
+        if (change === `provider`) {
+          await sql`UPDATE engine_accounts SET provider = ${Provider.Claude}`
+        }
+        if (change === `account`) await sql`DELETE FROM engine_accounts`
+      }
+      expect(await poll()).toBe(false)
+      expect(state.calls).toEqual([`codex`])
+      expect(await usage(sql)).toEqual([full])
+      expect(await sql`SELECT account FROM engine_account_holds`).toHaveLength(1)
+      expect(await sql`SELECT * FROM engine_quota_history`).toEqual([])
+    }))
+}
+
+Deno.test(`#3200 a failed shared command backs off and retries separate logins serially`, () =>
+  withSchema(async (sql) => {
+    await heldAtLimit(sql)
+    await live(sql, `codex`)
+    await sql`INSERT INTO engine_accounts (account, provider) VALUES ('other', ${Provider.Codex})`
+    await live(sql, `other`)
+    const { state, poll } = polling(sql)
+    let busy = false
+    let raced = false
+    state.during = async () => {
+      if (busy) raced = true
+      busy = true
+      await Promise.resolve()
+      busy = false
+    }
+    state.answer = { success: false, error: `deadline` }
+    await Promise.allSettled([poll(), poll()])
+    expect(state.calls).toEqual([`codex`, `other`])
+    await poll()
+    expect(state.calls).toHaveLength(2)
+    expect(await sql`SELECT * FROM engine_quota_history`).toEqual([])
+    for (const n of [1, 2, 3, 8, 9]) {
+      state.now = minutes(n)
+      if (n === 9) state.answer = refilled
+      await poll()
+    }
+    expect(state.calls).toHaveLength(10)
+    expect(raced).toBe(false)
+    expect(await sql`SELECT account FROM engine_account_holds`).toHaveLength(1)
+    expect(await sql`SELECT subscription FROM engine_quota_history`).toHaveLength(2)
+  }))
+
+for (const scenario of [`removed`, `reassigned`, `newer session`, `expired`, `missing`]) {
+  Deno.test(`#3200 no weekly save after ${scenario}`, () =>
+    withSchema(async (sql) => {
+      await sql`INSERT INTO engine_accounts (account, provider) VALUES ('codex', ${Provider.Codex})`
+      await live(sql, `codex`)
+      const { state, poll } = polling(sql)
+      state.during = async () => {
+        if (scenario === `removed`) await sql`DELETE FROM engine_accounts`
+        if (scenario === `reassigned`) await sql`UPDATE engine_accounts SET quota_primary = 'other'`
+        if (scenario === `newer session`) {
+          await sql`INSERT INTO engine_usage (account, session, weekly, read_at)
+            VALUES ('codex', 90, 0, ${minutes(1)})`
+        }
+        if (scenario === `expired`) state.now = NEW_RESET
+        if (scenario === `missing` && state.answer.success) {
+          state.answer.output.reading.weekly = null
+        }
+      }
+      await poll()
+      expect(state.calls).toEqual([`codex`])
+      expect(await sql`SELECT * FROM engine_quota_history`).toEqual([])
+      expect(await sql`SELECT session FROM engine_usage`).toEqual(
+        scenario === `newer session` ? [{ session: 90 }] : [],
+      )
+    }))
+}
+
+// https://github.com/spy4x/issuemill/issues/2719
+Deno.test(`a weekly-only refill lowers usage at the same reset and clears the held session`, () =>
+  withSchema(async (sql) => {
+    const until = minutes(180)
+    const resetsAt = minutes(5 * 24 * 60)
+    await hold(sql, `codex`, { until })
+    await sql`INSERT INTO engine_usage
+      (account, session, session_resets_at, weekly, weekly_resets_at, read_at, weekly_read_at)
+      VALUES ('codex', 100, ${until}, 72, ${resetsAt}, ${CREATED}, ${CREATED})`
+    const answer = structuredClone(refilled)
+    const weekly = { percent: 50, resetsAt }
+    answer.output.limits.main.windows = [{ ...weekly, durationMins: 10080 }]
+    answer.output.reading.weekly = weekly
+    const after = await recheck(sql, undefined, answer)
+    expect(after.usage).toEqual({
+      session: 0,
+      session_resets_at: null,
+      weekly: 50,
+      weekly_resets_at: resetsAt,
+    })
+    expect(await sql`SELECT read_at, weekly_read_at FROM engine_usage`).toEqual([
+      { read_at: NOW, weekly_read_at: NOW },
+    ])
+    expect(await sql`SELECT first_at, last_at, percent FROM engine_quota_history`).toEqual([
+      { first_at: NOW, last_at: NOW, percent: 50 },
+    ])
+    expect(after.lifted).toBe(true)
+    expect(after.held).toBe(false)
+    expect(after.logged).toHaveLength(1)
+  }))
+
+for (
+  const [name, update] of [
+    [`an earlier weekly reset`, { weekly_resets_at: minutes(7 * 24 * 60) }],
+    [`usage saved during the read`, { read_at: new Date(NOW.getTime() + 1000) }],
+  ] as const
+) {
+  Deno.test(`a refill leaves the hold and usage intact with ${name}`, () =>
+    withSchema(async (sql) => {
+      await heldAtLimit(sql)
+      const after = await recheck(sql, () => sql`UPDATE engine_usage SET ${sql(update)}`)
+      expect(after.lifted).toBe(false)
+      expect(after.held).toBe(true)
+      expect(after.logged).toEqual([])
+      expect(
+        await sql`SELECT session, session_resets_at, weekly, weekly_resets_at, read_at
+        FROM engine_usage`,
+      ).toEqual([{ ...full, read_at: CREATED, ...update }])
+    }))
+}
+
+Deno.test(`a slow plan read preserves a newer alias observation and the hold (#3164)`, () =>
+  withSchema(async (sql) => {
+    await heldAtLimit(sql)
+    await sql`INSERT INTO engine_accounts (account, provider, quota_primary)
+      VALUES ('alias', ${Provider.Codex}, 'codex')`
+    const at = new Date(NOW.getTime() + 1000)
+    const after = await recheck(sql, () =>
+      sql.begin((tx) =>
+        recordQuota(tx, {
+          account: `alias`,
+          pool: QUOTA_POOL_ALL,
+          percent: 100,
+          resetsAt: UNTIL,
+          at,
+          source: QuotaSource.RunStream,
+          refill: false,
+        })
+      ))
+    expect(after).toEqual({ lifted: false, logged: [], held: true, usage: full })
+    expect(await sql`SELECT percent, last_at FROM engine_quota_history`).toEqual([
+      { percent: 100, last_at: at },
+    ])
+  }))
+
+Deno.test(`a refill tied with a newer quota observation leaves the hold and usage intact`, () =>
+  withSchema(async (sql) => {
+    await heldAtLimit(sql)
+    const after = await recheck(sql, () =>
+      sql.begin((tx) =>
+        recordQuota(tx, {
+          account: `codex`,
+          pool: QUOTA_POOL_ALL,
+          percent: 100,
+          resetsAt: UNTIL,
+          at: NOW,
+          source: QuotaSource.RunStream,
+          refill: false,
+        })
+      ))
+    expect(after).toEqual({ lifted: false, logged: [], held: true, usage: full })
+    expect(await sql`SELECT percent FROM engine_quota_history`).toEqual([{ percent: 100 }])
+  }))
+
+Deno.test(`a weekly-only refill lifts the Codex hold and clears the full session`, () =>
+  withSchema(async (sql) => {
+    await heldAtLimit(sql)
+    const after = await recheck(sql)
+    expect(after.held).toBe(false)
+    expect(after.usage).toEqual({
+      session: 0,
+      session_resets_at: null,
+      weekly: 2,
+      weekly_resets_at: NEW_RESET,
+    })
+    expect(after.logged).toEqual([
+      `dispatcher: codex: Codex refilled its allowance; its hold until ${UNTIL.toISOString()} ` +
+      `is lifted`,
+    ])
+  }))
+
+Deno.test(`a refill with both windows stores both new limits`, () =>
+  withSchema(async (sql) => {
+    await heldAtLimit(sql)
+    const store = holdStore(sql)
+    const [candidate] = await store.candidates(NOW)
+    const reading = {
+      session: { percent: 7, resetsAt: minutes(200) },
+      weekly: { percent: 2, resetsAt: NEW_RESET },
+    }
+    expect(await store.lift(candidate, reading, NOW)).toBe(true)
+    expect(await usage(sql)).toEqual([{
+      session: 7,
+      session_resets_at: minutes(200),
+      weekly: 2,
+      weekly_resets_at: NEW_RESET,
+    }])
+  }))
+
+Deno.test(`a failed refill write leaves the hold and usage intact`, () =>
+  withFreshSchema(async (sql) => {
+    await heldAtLimit(sql)
+    await sql`ALTER TABLE engine_usage ADD CONSTRAINT reject_refill CHECK (weekly <> 2)`
+    await expect(recheck(sql)).rejects.toThrow(`codex: database error`)
+    expect(await sql`SELECT account FROM engine_account_holds`).toHaveLength(1)
+    expect(await usage(sql)).toEqual([full])
+  }))
+
+Deno.test(`only an unpaused Codex limit hold of over an hour is read again`, () =>
+  withSchema(async (sql) => {
+    await hold(sql, `codex`)
+    await hold(sql, `failures`, { waitMs: 60_000 })
+    await hold(sql, `sign-in`, { signIn: true })
+    await hold(sql, `ended`, { until: NOW })
+    await hold(sql, `an-hour`, { createdAt: minutes(-30), until: minutes(30) })
+    await hold(sql, `paused`)
+    await pause(sql, `paused`)
+    await hold(sql, `claude`, { provider: Provider.Claude })
+    const found = await holdStore(sql).candidates(NOW)
+    expect(found).toEqual([{
+      account: `codex`,
+      subscription: `codex`,
+      until: UNTIL,
+      runId: RUN,
+      createdAt: CREATED,
+    }])
+  }))
+
+const REPLACED: [string, (sql: postgres.Sql) => Promise<unknown>][] = [
+  [`got a later end`, (sql) => sql`UPDATE engine_account_holds SET until = ${minutes(9000)}`],
+  [`got another run`, (sql) => sql`UPDATE engine_account_holds SET run_id = ${uuidV7()}`],
+  [`was set again`, (sql) => sql`UPDATE engine_account_holds SET created_at = ${NOW}`],
+  [`became a failure hold`, (sql) => sql`UPDATE engine_account_holds SET failures_wait_ms = 60000`],
+  [`became a sign-in hold`, (sql) => sql`UPDATE engine_account_holds SET sign_in = TRUE`],
+]
+
+for (const [name, change] of REPLACED) {
+  Deno.test(`a hold that ${name} during the read stays, and no reading is stored`, () =>
+    withSchema(async (sql) => {
+      await heldAtLimit(sql)
+      const after = await recheck(sql, () => change(sql))
+      expect(after).toEqual({ lifted: false, logged: [], held: true, usage: full })
+    }))
+}
+
+Deno.test(`a hold removed during the read stays gone and no reading is stored`, () =>
+  withSchema(async (sql) => {
+    await heldAtLimit(sql)
+    const after = await recheck(sql, () => sql`DELETE FROM engine_account_holds`)
+    expect(after).toEqual({ lifted: false, logged: [], held: false, usage: full })
+  }))
+
+Deno.test(`a pause made during the read survives the lift`, () =>
+  withSchema(async (sql) => {
+    await hold(sql, `codex`)
+    const after = await recheck(sql, () => pause(sql, `codex`))
+    expect(after.held).toBe(false)
+    expect(after.usage.weekly).toBe(2)
+    expect(await sql`SELECT account FROM engine_account_pauses`).toHaveLength(1)
+  }))

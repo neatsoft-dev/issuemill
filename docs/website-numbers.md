@@ -8,19 +8,33 @@ page shows one.
 
 - a worktree of this repository on the owner's workstation, where Postgres answers on
   `127.0.0.1:5442`;
-- the decrypted `infra/envs/.env.prod`, which holds the database credentials.
+- the age key in the main checkout, which decrypts `infra/envs/.env.prod` and its database
+  credentials.
 
 ## Refresh the numbers
 
-1. Run the task. It opens one read-only connection and rewrites `apps/mpa/numbers.json`:
+1. In a fresh worktree, copy the age key from the main checkout. It prints no value. `<dotfiles>`
+   is the folder of the dotfiles checkout:
+
+   ```sh
+   deno run --allow-read --allow-write --allow-run=git <dotfiles>/tools/env-key-copy.ts
+   ```
+
+2. Decrypt the env files:
+
+   ```sh
+   deno task env:decrypt
+   ```
+
+3. Run the task. It opens one read-only connection and rewrites `apps/mpa/numbers.json`:
 
    ```sh
    DB_HOST=127.0.0.1 DB_PORT=5442 deno task website:numbers
    ```
 
-2. Read the result line: `changed` says whether the file moved.
-3. Check the diff: the dates moved forward, no number fell without a reason, no name appears.
-4. Open a pull request with the diff.
+4. Read the result line: `changed` says whether the file moved.
+5. Check the diff: the dates moved forward, no number fell without a reason, no name appears.
+6. Open a pull request with the diff.
 
 The connection sets `default_transaction_read_only`, and every read runs in one read-only
 transaction, so Postgres refuses any write. The same records give the same file, byte for byte:
@@ -69,7 +83,7 @@ visitors, so a change to them changes that section too.
 ## The weekly issue
 
 A timer runs `deno task website:numbers-issue` every Monday at 09:00. It opens one issue in
-spy4x/ringmaster titled "Refresh the website's numbers, week of" and that Monday's date. The issue
+spy4x/issuemill titled "Refresh the website's numbers, week of" and that Monday's date. The issue
 asks a lead to run the steps in [Refresh the numbers](#refresh-the-numbers).
 
 - It finds the open issue by the hidden line `<!-- website-numbers-refresh -->` in its body, from

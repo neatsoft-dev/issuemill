@@ -55,6 +55,18 @@ describe(`The daily review switch`, () => {
     expect(applied).toEqual([])
   })
 
+  it(`words a server fault as every setting does`, async () => {
+    for (const code of [`internal`, `timeout`] as const) {
+      const { review } = fake(() =>
+        Promise.reject(new RealtimeRequestError(code, `internal error`))
+      )
+      expect(await review.set(true)).toBeNull()
+      expect(review.message.value).toBe(
+        `The server couldn't save this change. Try again in a minute.`,
+      )
+    }
+  })
+
   it(`says the change failed when the refusal has no words`, async () => {
     for (const cause of [new Error(`socket closed`), refusal(``)]) {
       const { review } = fake(() => Promise.reject(cause))

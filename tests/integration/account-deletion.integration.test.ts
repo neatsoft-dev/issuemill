@@ -1,3 +1,4 @@
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { Hono } from "hono"
 import postgres from "postgres"
@@ -6,6 +7,7 @@ import type { EmailMessage } from "@spy4x/email/message"
 import type { EmailSender } from "@spy4x/email/sender"
 import type { OutboxEvent } from "@spy4x/server/outbox"
 import { BillingStatus } from "@domain/billing"
+import { CHAT_QUESTION_RETRIED_EVENT } from "@domain/engine"
 import { GroupRole } from "@domain/groups"
 import { AccountDeletionBlockReason, AuthAuditEventType, UserMFAStatus } from "@domain/identity"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
@@ -18,9 +20,11 @@ import {
   HardDeleteOutcome,
 } from "../../libs/server/auth/account-deletion.ts"
 import { issuePasswordReset } from "../../libs/server/auth/password-reset.ts"
-import { createOutboxProcessor, startRepeatingJobs } from "../../libs/server/jobs/wiring.ts"
+import { startRepeatingJobs } from "../../libs/server/jobs/wiring.ts"
+import { capturingLogger, loggingProcessor } from "./job-logs.ts"
 import { JOBS } from "../../libs/server/jobs/registry.ts"
 import { OUTBOX_CLEANUP_JOB } from "../../libs/server/jobs/jobs.ts"
+import { HANDOVER_CANCEL_JOB } from "../../libs/server/billing/handover-cancel.ts"
 import {
   ACCOUNT_DELETION_MAIL_JOB,
   ACCOUNT_HARD_DELETE_JOB,
@@ -32,19 +36,24 @@ import { createPostgresAuthStore } from "@spy4x/server/auth/postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { type Digest, digestText, type RunAnswer } from "@server/engine-report/digest.ts"
+import { storeDigest } from "@server/engine-report/store.ts"
+import { FULL } from "@server/engine-report/testing/facts.ts"
 import { expectVersion7Ids } from "./ids.ts"
+import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
+import { insertAccount } from "./accounts.ts"
+import { waitUntilBlockedBy } from "./wait-until-blocked.ts"
 
 /**
- * Deleting one's own account (#144) against a real Postgres: the request, the refusal while a group
+ * Deleting one's own account against a real Postgres: the request, the refusal while a group
  * stops it, the restore by signing in, and the delete for good that must leave no row pointing at
  * the person. That last check reads the catalog for every foreign key to `users` and `auth_users`,
  * so a table added later is covered without touching this file.
  *
- * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md). It fails when
+ * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (`test:integration:throwaway`). It fails when
  * they are missing rather than skipping.
  */
 
-const MIGRATIONS_DIR = "libs/server/db/migrations"
 // Test-only secrets, long enough for the package's 32-character minimum.
 const PEPPER = "integration-test-only-pepper-0123456789"
 const COOKIE_SECRET = "integration-test-only-cookie-secret-0123456789"
@@ -62,29 +71,26 @@ function totpCode(timestamp: number): string {
   }).generate({ timestamp })
 }
 
-/** Runs `body` against a fresh schema with every migration applied, and drops the schema after. */
+/** Runs `body` against a copy of the migrated database, and drops the copy after. */
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
   const settings = buildPostgresOptions(requireDbConnection())
   const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `account_deletion_test_${uuidV7().replaceAll("-", "")}`
+  const database = `account_deletion_test_${uuidV7().replaceAll("-", "")}`
   const sql = postgres({
     ...settings,
     max: 10,
     transform: postgres.camel,
-    // Named after the schema, so `waitUntilBlockedBy` sees this file's connections only.
-    connection: { options: `-c search_path=${schema}`, application_name: schema },
+    // Named after the database, so `waitUntilBlockedBy` sees this file's connections only.
+    database,
+    connection: { application_name: database },
     onnotice: () => {},
   })
   try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = [...Deno.readDirSync(MIGRATIONS_DIR)].map((entry) => entry.name).sort()
-    for (const name of names) {
-      await sql.unsafe(await Deno.readTextFile(`${MIGRATIONS_DIR}/${name}`))
-    }
+    await createTestDatabase(admin, database)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await dropTestDatabase(admin, database)
     await admin.end({ timeout: 5 })
   }
 }
@@ -246,40 +252,6 @@ async function rowsPointingAt(sql: postgres.Sql, userId: number): Promise<Record
   return counts
 }
 
-/**
- * Waits until another connection of this file's pool is stuck behind a lock that backend `pid`
- * holds, and answers that connection's backend. Only this pool's connections count: on CI the test
- * files run in parallel against one database, and another file's `CREATE INDEX CONCURRENTLY` waits
- * for every open transaction, `pid`'s included, so it would pass for the request (#655). When `request` is the call expected to queue and it finishes first,
- * this fails with its result rather than a bare timeout. The 30 s deadline is a margin for a
- * stalled CI host: locally the wait takes under 200 ms even with every CPU busy.
- */
-async function waitUntilBlockedBy(
-  sql: postgres.Sql,
-  pid: number,
-  request?: Promise<unknown>,
-): Promise<number> {
-  let settled: { value: unknown } | null = null
-  request?.then((value) => settled = { value }, (value) => settled = { value })
-  const deadline = Date.now() + 30_000
-  while (Date.now() < deadline) {
-    if (settled) {
-      const { value } = settled as { value: unknown }
-      const result = value instanceof Response ? `status ${value.status}` : String(value)
-      throw new Error(`the request finished before it waited for backend ${pid}: ${result}`)
-    }
-    const [row] = await sql<{ pid: number }[]>`
-      SELECT pid FROM pg_stat_activity
-      WHERE application_name = current_setting('application_name')
-        AND ${pid} = ANY(pg_blocking_pids(pid))
-      LIMIT 1
-    `
-    if (row) return row.pid
-    await new Promise((resolve) => setTimeout(resolve, 50))
-  }
-  throw new Error(`nothing waited for backend ${pid} within 30 s`)
-}
-
 /** The app's database, which can also name the server process of its connection. */
 class PidDb extends AppDbBase {
   async backendPid(): Promise<number> {
@@ -317,6 +289,74 @@ async function restoreBesideDelete(
   return { restore, delete: deleted }
 }
 
+/** A finished run named `name` whose answer, last words, stream state and event all say `text`. */
+async function engineRun(
+  sql: postgres.Sql,
+  name: string,
+  text: string,
+  id = uuidV7(),
+): Promise<string> {
+  await sql`
+    INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
+      started_at, ended_at, status, activity, cost_micros, turns, result, stream_state)
+    VALUES (${id}, ${name}, 1, 'opus', 'medium', '/work', 900, 2000000, 40, now(), now(), 2,
+      ${text}, 1234, 3, ${sql.json({ summary: text })}, ${sql.json({ text })})
+  `
+  await sql`
+    INSERT INTO run_events (id, run_id, at, kind, detail) VALUES (${uuidV7()}, ${id}, now(), 3, ${text})
+  `
+  return id
+}
+
+/** What a run holds: its cost and status, and every place {@link engineRun} wrote its text to. */
+async function runWords(sql: postgres.Sql, id: string): Promise<postgres.Row> {
+  const [row] = await sql`
+    SELECT status, cost_micros::int, turns, activity, result, stream_state,
+      ARRAY(SELECT detail FROM run_events WHERE run_id = runs.id) AS events
+    FROM runs WHERE id = ${id}
+  `
+  return row
+}
+
+/** {@link runWords} of a run left as {@link engineRun} wrote it with `text`. */
+const wordsOf = (text: string) => ({
+  status: 2,
+  costMicros: 1234,
+  turns: 3,
+  activity: text,
+  result: { summary: text },
+  streamState: { text },
+  events: [text],
+})
+
+/** {@link runWords} of a run whose text is cleared: the run itself, its cost and status stay. */
+const CLEARED = { ...wordsOf(""), activity: null, result: null, streamState: null, events: [] }
+
+/** A chat `userId` started, about run `runId` or about none; answers its id. */
+async function chatOf(sql: postgres.Sql, userId: number, runId: string | null): Promise<string> {
+  const id = uuidV7()
+  await sql`
+    INSERT INTO chats (id, run_id, user_id, created_at, context)
+    VALUES (${id}, ${runId}, ${userId}, now(), ${runId === null ? 1 : 3})
+  `
+  return id
+}
+
+/** A question `userId` asked in chat `chatId`, answered by run `runId` if given; answers its id. */
+async function turnOf(
+  sql: postgres.Sql,
+  chatId: string,
+  userId: number,
+  runId: string | null = null,
+): Promise<string> {
+  const id = uuidV7()
+  await sql`
+    INSERT INTO chat_turns (id, chat_id, text, user_id, asked_at, run_id)
+    VALUES (${id}, ${chatId}, ${`asked by ${userId}`}, ${userId}, now(), ${runId})
+  `
+  return id
+}
+
 Deno.test("deleting one's own account", async (t) => {
   await withSchema(async (sql) => {
     const app = buildApp(sql)
@@ -325,11 +365,11 @@ Deno.test("deleting one's own account", async (t) => {
       "the delete for good leaves no row in any table that references the user",
       async () => {
         const ann = await signUp(app, "ann")
-        const bob = await signUp(app, "bob")
+        const bob = await insertAccount(sql, "bob@example.com")
         // Ann works in Bob's group: a note, an audit row, a member she added, an invitation.
         const shared = uuidV7()
         await app.db.group.create({ id: shared, name: "Bob's team" }, bob.id)
-        const carl = await signUp(app, "carl")
+        const carl = await insertAccount(sql, "carl@example.com")
         await sql`
           INSERT INTO group_members (group_id, user_id, role, added_by_user_id)
           VALUES (${shared}, ${ann.id}, 3, ${bob.id}), (${shared}, ${carl.id}, 1, ${ann.id})
@@ -379,6 +419,357 @@ Deno.test("deleting one's own account", async (t) => {
           { userId: bob.id, addedByUserId: bob.id },
           { userId: carl.id, addedByUserId: null },
         ])
+      },
+    )
+
+    await t.step(
+      "the delete for good removes the person's chat questions and images and the answers to them",
+      async () => {
+        const nia = await signUp(app, "nia")
+        const about = await engineRun(sql, "worker", "the run asked about")
+        const chat = await chatOf(sql, nia.id, about)
+        const answered = await turnOf(sql, chat, nia.id)
+        const answer = await engineRun(sql, "chat", "the answer", answered)
+        await sql`UPDATE chat_turns SET run_id = ${answer} WHERE id = ${answered}`
+        // No run is linked to it yet: one that already started has the turn's own id.
+        const unlinked = await engineRun(
+          sql,
+          "chat",
+          "a run not linked yet",
+          await turnOf(sql, chat, nia.id),
+        )
+        const unanswered = await chatOf(sql, nia.id, null)
+        await turnOf(sql, unanswered, nia.id)
+        // A retry that already started its run, not linked in `run_id` yet.
+        const retried = await turnOf(sql, chat, nia.id)
+        const retry = await engineRun(sql, "chat", "a retry not linked yet")
+        await sql`UPDATE chat_turns SET retry_id = ${retry} WHERE id = ${retried}`
+        await sql`
+          INSERT INTO chat_images (id, user_id, turn_id, content_type, width, height, bytes,
+            created_at)
+          VALUES (${uuidV7()}, ${nia.id}, ${answered}, 'image/webp', 1, 1, 'x', now())
+        `
+        const bob = await signUp(app, "bobby")
+        const bobs = await chatOf(sql, bob.id, about)
+        const bobsAnswer = await engineRun(sql, "chat", "bob's answer")
+        const bobsTurn = await turnOf(sql, bobs, bob.id, bobsAnswer)
+
+        await requestDeletion(app, sql, nia)
+        expect(await hardDeleteAccount(sql, await makeDue(sql, nia.id))).toBe(
+          HardDeleteOutcome.Deleted,
+        )
+
+        expect(await sql`SELECT id FROM chats WHERE id IN (${chat}, ${unanswered})`).toEqual([])
+        expect(await sql`SELECT id FROM chat_turns`).toEqual([{ id: bobsTurn }])
+        expect(await sql`SELECT id FROM chat_images`).toEqual([])
+        // The runs stay for what they cost, without a word of the answers.
+        expect(await runWords(sql, answer)).toEqual(CLEARED)
+        expect(await runWords(sql, unlinked)).toEqual(CLEARED)
+        expect(await runWords(sql, retry)).toEqual(CLEARED)
+        expect(await runWords(sql, about)).toEqual(wordsOf("the run asked about"))
+        expect(await sql`SELECT id FROM chats WHERE id = ${bobs}`).toHaveLength(1)
+        expect(await runWords(sql, bobsAnswer)).toEqual(wordsOf("bob's answer"))
+      },
+    )
+
+    await t.step(
+      "the delete for good removes the person's words from stored digests, asks and transcripts",
+      async () => {
+        const rae = await signUp(app, "raedigest")
+        const chat = await chatOf(sql, rae.id, null)
+        const sam = await signUp(app, "samdigest")
+        const sams = await chatOf(sql, sam.id, null)
+        const mine = await engineRun(sql, "chat", "zedd answer")
+        await turnOf(sql, chat, rae.id, mine)
+        const theirs = await engineRun(sql, "chat", "sam answer")
+        await turnOf(sql, sams, sam.id, theirs)
+        const other = await engineRun(sql, "worker", "worker words")
+        const words: [string, string][] = [[mine, "zedd"], [theirs, "sam"], [other, "worker"]]
+
+        // Digests as rows stored before new ones left a chat run's words out.
+        const since = new Date(Date.now() - 3_600_000)
+        const at = new Date(Date.now() + 60_000)
+        const facts = (ofMine: Partial<RunAnswer>): Digest => ({
+          ...FULL,
+          since,
+          runs: words.map(([id, who]) => {
+            const answer = {
+              summary: `${who} summary`,
+              prs: [],
+              goodNews: `${who} good`,
+              needsOwner: null,
+              injection: null,
+            }
+            return {
+              ...FULL.runs[0],
+              id,
+              activity: `${who} activity`,
+              answer: id === mine ? { ...answer, ...ofMine } : answer,
+            }
+          }),
+          notes: new Map(words.map(([id, who]) => [id, [`${who} note`]])),
+          lessons: words.map(([id, who], index) => ({
+            kind: `denied ${index}`,
+            open: 1,
+            minutes: 0,
+            tokens: 0,
+            detail: `Bash: ${who} command`,
+            runId: id,
+          })),
+        })
+        const store = async (digest: Digest, summary: string) =>
+          await storeDigest(sql, { at, since, text: digestText(digest), facts: digest, summary })
+        const asked = await store(
+          facts({ needsOwner: "zedd needs", injection: "zedd quote" }),
+          "it says zedd quote",
+        )
+        // No lesson and nothing waiting of hers: the summary's model never read her run's words.
+        const plain = await store({ ...facts({}), lessons: [] }, "a summary of counts")
+        const needs = await store(
+          { ...facts({ needsOwner: "zedd needs" }), lessons: [] },
+          "it says zedd needs",
+        )
+        const injected = await store(
+          { ...facts({ injection: "zedd quote" }), lessons: [] },
+          "it says zedd quote",
+        )
+        const lesson = await store(facts({}), "it says zedd command")
+        const unrelated = await store(
+          { ...facts({}), runs: [], notes: new Map(), lessons: [] },
+          "nobody's",
+        )
+        // A row without notes gets an empty object, never a null the next delete would trip on.
+        await sql`UPDATE digests SET facts = facts - 'notes' WHERE id = ${plain}`
+        const stored = () =>
+          sql<{ id: string; text: string; facts: Digest; summary: string | null }[]>`
+            SELECT id, text, facts, summary FROM digests ORDER BY id
+          `
+        const before = await stored()
+        expect(before[0].text).toContain(`run ${mine} wrote "zedd summary"`)
+
+        for (const [id, who] of words) {
+          await sql`
+            INSERT INTO asks (id, project, run_id, source, kind, question, context, created_at)
+            VALUES (${uuidV7()}, 'o/r', ${id}, ${`run:${id}`}, 'injection', ${`${who} quote`},
+              ${`${who} context`}, now())
+          `
+          await sql`
+            INSERT INTO lessons (id, run_id, at, kind, detail)
+            VALUES (${uuidV7()}, ${id}, now(), 'denied', ${`Bash: ${who} command`})
+          `
+          // The transcript import's copy of the run's session and of a subagent of it.
+          for (const session of [id, `${id}:sub`]) {
+            await sql`
+              INSERT INTO engine_sessions (id, transcript_session, is_subagent, project,
+                description, title)
+              VALUES (${session}, ${id}, ${session !== id}, 'p', ${`${who} description`},
+                ${`${who} title`})
+            `
+            await sql`
+              INSERT INTO engine_messages (uuid, session_id, at, role, text)
+              VALUES (${`m:${session}`}, ${session}, now(), 'assistant', ${`${who} message`})
+            `
+            await sql`
+              INSERT INTO engine_tool_calls (id, session_id, name, input, started_at, output)
+              VALUES (${`t:${session}`}, ${session}, 'Bash', ${`{"command":"${who}"}`}, now(),
+                ${`${who} output`})
+            `
+          }
+        }
+        const copies = async () =>
+          (await sql<{ words: string }[]>`
+            SELECT concat_ws(' | ', question, context) AS words FROM asks
+              WHERE run_id = ANY(${words.map(([id]) => id)}::uuid[])
+            UNION ALL SELECT detail FROM lessons
+            UNION ALL SELECT concat_ws(' | ', title, description) FROM engine_sessions
+            UNION ALL SELECT text FROM engine_messages
+            UNION ALL SELECT concat_ws(' | ', input, output) FROM engine_tool_calls
+          `).map((row) => row.words ?? "").sort()
+        const openAsks = () =>
+          sql`SELECT run_id FROM asks WHERE closed_at IS NULL
+            AND run_id = ANY(${words.map(([id]) => id)}::uuid[]) ORDER BY run_id`
+        expect(await openAsks()).toHaveLength(3)
+        const othersCopies = (await copies()).filter((text) => !text.includes("zedd"))
+
+        await requestDeletion(app, sql, rae)
+        await hardDeleteAccount(sql, await makeDue(sql, rae.id))
+
+        const after = await stored()
+        expect(JSON.stringify(after)).not.toContain("zedd")
+        const expected = before.map((row) => ({
+          id: row.id,
+          text: row.text.split("\n").map((line) =>
+            line.replace(
+              new RegExp(`(run ${mine}) wrote .*`),
+              "$1",
+            )
+          ).join("\n"),
+          facts: {
+            ...row.facts,
+            runs: row.facts.runs.map((run) =>
+              run.id === mine ? { ...run, activity: null, answer: null } : run
+            ),
+            notes: Object.fromEntries(
+              Object.entries(row.facts.notes ?? {}).filter(([id]) => id !== mine),
+            ),
+            lessons: row.facts.lessons.map((l) => l.runId === mine ? { ...l, detail: "" } : l),
+          },
+          summary: [asked, needs, injected, lesson].includes(row.id) ? null : row.summary,
+        }))
+        expect(after).toEqual(expected)
+        expect(after.filter((row) => row.summary !== null).map((row) => row.id)).toEqual(
+          [plain, unrelated].sort(),
+        )
+        // Nobody is asked about a question that is gone.
+        expect((await openAsks()).map((ask) => ask.runId)).toEqual([theirs, other].sort())
+        // The other copies: her run's rows hold no words, the others' are as they were.
+        const left = await copies()
+        expect(left.filter((text) => text.includes("zedd"))).toEqual([])
+        expect(left.filter((text) => text.includes("sam") || text.includes("worker"))).toEqual(
+          othersCopies.filter((text) => text.includes("sam") || text.includes("worker")),
+        )
+      },
+    )
+
+    await t.step(
+      "the delete for good clears every attempt at a question that was retried twice",
+      async () => {
+        const oda = await signUp(app, "oda")
+        const chat = await chatOf(sql, oda.id, null)
+        const turn = await turnOf(sql, chat, oda.id)
+        const attempts = [
+          await engineRun(sql, "chat", "the first attempt", turn),
+          await engineRun(sql, "chat", "the second attempt"),
+          await engineRun(sql, "chat", "the last attempt"),
+        ]
+        await sql`
+          UPDATE chat_turns SET run_id = ${attempts[2]}, retry_id = ${attempts[2]}
+          WHERE id = ${turn}
+        `
+        for (const replacedRunId of attempts.slice(0, 2)) {
+          await sql`
+            INSERT INTO audit_events (event_kind, actor_user_id, entity_type, entity_id, details)
+            VALUES (${CHAT_QUESTION_RETRIED_EVENT}, ${oda.id}, 'chat', ${chat},
+              ${sql.json({ chatId: chat, turnId: turn, replacedRunId })})
+          `
+        }
+
+        await requestDeletion(app, sql, oda)
+        await hardDeleteAccount(sql, await makeDue(sql, oda.id))
+
+        for (const attempt of attempts) expect(await runWords(sql, attempt)).toEqual(CLEARED)
+      },
+    )
+
+    await t.step(
+      "the delete for good keeps other people's questions and answers in a shared chat",
+      async () => {
+        const pia = await signUp(app, "pia")
+        const quin = await signUp(app, "quin")
+        const words: Record<string, string> = {}
+        const kept: string[] = []
+        const chats = [await chatOf(sql, pia.id, null), await chatOf(sql, quin.id, null)]
+        // One chat Pia started and one Quin did, each with a question of both.
+        for (const chat of chats) {
+          for (const user of [pia, quin]) {
+            const run = await engineRun(sql, "chat", `an answer to ${user.id}`)
+            const turn = await turnOf(sql, chat, user.id, run)
+            words[run] = user === quin ? `an answer to ${user.id}` : ""
+            if (user === quin) kept.push(turn)
+          }
+        }
+        // Quin's own chat, where only Pia asked, holds nothing once her question is gone.
+        const emptied = await chatOf(sql, quin.id, null)
+        await turnOf(sql, emptied, pia.id)
+
+        await requestDeletion(app, sql, pia)
+        await hardDeleteAccount(sql, await makeDue(sql, pia.id))
+
+        const inChats = await sql<{ id: string; text: string }[]>`
+          SELECT id, text FROM chat_turns WHERE chat_id = ANY(${[...chats, emptied]}::uuid[])
+          ORDER BY id
+        `
+        expect(inChats).toEqual(kept.sort().map((id) => ({ id, text: `asked by ${quin.id}` })))
+        const left = await sql<{ id: string; userId: number | null }[]>`
+          SELECT id, user_id FROM chats WHERE id = ANY(${[...chats, emptied]}::uuid[])
+          ORDER BY id
+        `
+        expect(left).toEqual([
+          { id: chats[0], userId: null },
+          { id: chats[1], userId: quin.id },
+        ])
+        for (const [run, text] of Object.entries(words)) {
+          expect(await runWords(sql, run)).toEqual(text ? wordsOf(text) : CLEARED)
+        }
+      },
+    )
+
+    await t.step(
+      "the delete for good clears the notes the person wrote on Needs you answers, not the answers",
+      async () => {
+        const rex = await signUp(app, "rex")
+        const sia = await signUp(app, "sia")
+        for (const user of [rex, sia]) {
+          await sql`
+            INSERT INTO ask_answers (id, ask_id, kind, option_index, option_label, note, answered_by)
+            VALUES (${uuidV7()}, ${uuidV7()}, 'answer', 0, 'Yes', 'a private note', ${user.id})
+          `
+        }
+
+        await requestDeletion(app, sql, rex)
+        await hardDeleteAccount(sql, await makeDue(sql, rex.id))
+
+        const answers = await sql`
+          SELECT answered_by, option_label, note FROM ask_answers ORDER BY answered_by
+        `
+        expect(answers).toEqual([
+          { answeredBy: rex.id, optionLabel: "Yes", note: null },
+          { answeredBy: sia.id, optionLabel: "Yes", note: "a private note" },
+        ])
+      },
+    )
+
+    await t.step(
+      "a delete for good that is not due, is stopped or throws keeps the chat questions",
+      async () => {
+        const tess = await signUp(app, "tess")
+        const run = await engineRun(sql, "chat", "kept")
+        const turn = await turnOf(sql, await chatOf(sql, tess.id, null), tess.id, run)
+        const expectKept = async () => {
+          expect(await sql`SELECT text FROM chat_turns WHERE id = ${turn}`).toEqual([
+            { text: `asked by ${tess.id}` },
+          ])
+          expect(await runWords(sql, run)).toEqual(wordsOf("kept"))
+        }
+
+        const request = await requestDeletion(app, sql, tess)
+        expect(await hardDeleteAccount(sql, request.id)).toBe(HardDeleteOutcome.NothingDue)
+        await expectKept()
+
+        await makeDue(sql, tess.id)
+        await sql`
+          INSERT INTO subscriptions (group_id, provider_subscription_id, plan_id, status,
+            provider_event_at, provider_event_rank)
+          SELECT id, 'sub_tess', 'pro', ${BillingStatus.Active}, now(), 1
+          FROM groups WHERE owner_user_id = ${tess.id}
+        `
+        expect(await hardDeleteAccount(sql, request.id)).toBe(HardDeleteOutcome.Blocked)
+        await expectKept()
+
+        await sql`DELETE FROM subscriptions WHERE provider_subscription_id = 'sub_tess'`
+        // A row nothing cascades to makes the last statement of the delete throw.
+        await sql`CREATE TABLE delete_stopper (user_id INT4 REFERENCES auth_users (id))`
+        try {
+          await sql`INSERT INTO delete_stopper (user_id) VALUES (${tess.id})`
+          await expect(hardDeleteAccount(sql, request.id)).rejects.toThrow("foreign key")
+          await expectKept()
+        } finally {
+          await sql`DROP TABLE delete_stopper`
+        }
+
+        expect(await hardDeleteAccount(sql, request.id)).toBe(HardDeleteOutcome.Deleted)
+        expect(await sql`SELECT id FROM chat_turns WHERE id = ${turn}`).toEqual([])
+        expect(await hardDeleteAccount(sql, request.id)).toBe(HardDeleteOutcome.NothingDue)
       },
     )
 
@@ -515,7 +906,7 @@ Deno.test("deleting one's own account", async (t) => {
         expect(response.status).toBe(200)
         const cookie = cookieOf(response)
 
-        // The block lands after the password was checked and before the code (#146).
+        // The block lands after the password was checked and before the code.
         await sql`UPDATE users SET blocked_at = now() WHERE id = ${bo.id}`
         const right = await app.request("/totp/check", {
           body: { otp: totpCode(Date.now()) },
@@ -531,7 +922,7 @@ Deno.test("deleting one's own account", async (t) => {
       },
     )
     await t.step(
-      "a password reset while waiting drops an unproven second factor, so the password restores",
+      "a password reset while waiting drops an unproven second factor and restores the account",
       async () => {
         const uma = await signUp(app, "uma")
         await sql`UPDATE users SET mfa = ${UserMFAStatus.CONFIGURED} WHERE id = ${uma.id}`
@@ -546,6 +937,9 @@ Deno.test("deleting one's own account", async (t) => {
           body: { email: issued.email, code: issued.code, password: PASSWORD },
         })
         expect(reset.status).toBe(200)
+        // Live before any sign-in: the reset itself restores it.
+        expect(await sql`SELECT 1 FROM users WHERE id = ${uma.id} AND deleted_at IS NULL`)
+          .toHaveLength(1)
         const response = await signIn(app, "uma")
 
         expect(response.status).toBe(200)
@@ -583,6 +977,88 @@ Deno.test("deleting one's own account", async (t) => {
       },
     )
 
+    await t.step(
+      "a password reset while waiting with two-factor on leaves the deletion to the code",
+      async () => {
+        const wade = await signUp(app, "wade")
+        await proveAddress(sql, wade.id, "wade")
+        await sql`UPDATE users SET mfa = ${UserMFAStatus.CONFIGURED} WHERE id = ${wade.id}`
+        await sql`
+          INSERT INTO user_totp (user_id, secret, confirmed_at)
+          VALUES (${wade.id}, ${TOTP_SECRET}, now())
+        `
+        const { id } = await requestDeletion(app, sql, wade)
+        const issued = (await issuePasswordReset(app.db.authStore, "wade@example.com"))!
+        const password = "N3w-Passw0rd"
+
+        const reset = await app.request("/reset", {
+          body: { email: issued.email, code: issued.code, password },
+        })
+
+        expect(reset.status).toBe(200)
+        const state = async () => {
+          const [row] = await sql<{ request: string | null; live: boolean; restores: number }[]>`
+            SELECT
+              (SELECT id FROM account_deletions WHERE user_id = ${wade.id}) AS request,
+              (SELECT deleted_at IS NULL FROM users WHERE id = ${wade.id}) AS live,
+              (SELECT count(*)::int FROM auth_audits WHERE user_id = ${wade.id}
+                AND event_type = ${AuthAuditEventType.ACCOUNT_RESTORED}) AS restores
+          `
+          return row
+        }
+        expect(await state()).toEqual({ request: id, live: false, restores: 0 })
+
+        // The new password signs in, owes the code and restores nothing on its own.
+        const response = await app.request("/sign-in", {
+          body: { login: "wade@example.com", password },
+        })
+        expect(response.status).toBe(200)
+        const cookie = cookieOf(response)
+        expect((await app.request("/strong", { body: {}, cookie })).status).toBe(401)
+        expect(await state()).toEqual({ request: id, live: false, restores: 0 })
+
+        const right = await app.request("/totp/check", {
+          body: { otp: totpCode(Date.now()) },
+          cookie,
+        })
+        expect(right.status).toBe(200)
+        expect(await state()).toEqual({ request: null, live: true, restores: 1 })
+        expect((await app.request("/strong", { body: {}, cookie })).status).toBe(200)
+      },
+    )
+
+    await t.step(
+      "a password reset while waiting restores an account whose two-factor set-up is unfinished",
+      async () => {
+        const xena = await signUp(app, "xena")
+        await proveAddress(sql, xena.id, "xena")
+        await sql`
+          UPDATE users SET mfa = ${UserMFAStatus.CONFIGURATION_NOT_FINISHED} WHERE id = ${xena.id}
+        `
+        await sql`INSERT INTO user_totp (user_id, secret) VALUES (${xena.id}, ${TOTP_SECRET})`
+        await requestDeletion(app, sql, xena)
+        const issued = (await issuePasswordReset(app.db.authStore, "xena@example.com"))!
+
+        const reset = await app.request("/reset", {
+          body: { email: issued.email, code: issued.code, password: PASSWORD },
+        })
+
+        expect(reset.status).toBe(200)
+        const [state] = await sql<{ waiting: number; live: boolean; mfa: number; rows: number }[]>`
+          SELECT deleted_at IS NULL AS live, mfa,
+            (SELECT count(*)::int FROM account_deletions WHERE user_id = ${xena.id}) AS waiting,
+            (SELECT count(*)::int FROM user_totp WHERE user_id = ${xena.id}) AS rows
+          FROM users WHERE id = ${xena.id}
+        `
+        expect(state).toEqual({
+          waiting: 0,
+          live: true,
+          mfa: UserMFAStatus.NOT_CONFIGURED,
+          rows: 0,
+        })
+      },
+    )
+
     await t.step("a deleted account with no request waiting stays refused at sign-in", async () => {
       const gus = await signUp(app, "gus")
       await sql`UPDATE users SET deleted_at = now() WHERE id = ${gus.id}`
@@ -598,7 +1074,7 @@ Deno.test("deleting one's own account", async (t) => {
       "refuses while the person owns a group others use, naming it, and changes nothing",
       async () => {
         const hal = await signUp(app, "hal")
-        const ivy = await signUp(app, "ivy")
+        const ivy = await insertAccount(sql, "ivy@example.com")
         const groupId = uuidV7()
         await app.db.group.create({ id: groupId, name: "Hal's club" }, hal.id)
         await sql`
@@ -643,6 +1119,10 @@ Deno.test("deleting one's own account", async (t) => {
           endsAt: null,
         }],
       })
+
+      // The owner removes the waiting member, and their own deletion goes through.
+      expect(await app.db.group.removeMember(groupId, kim.id, jay.id)).toBe(true)
+      await requestDeletion(app, sql, jay)
     })
 
     await t.step("refuses while a group of theirs has a subscription not cancelled", async () => {
@@ -722,10 +1202,10 @@ Deno.test("deleting one's own account", async (t) => {
       "the delete for good hands a shared group in the bin to its longest-standing live admin",
       async () => {
         const ada = await signUp(app, "ada")
-        const tom = await signUp(app, "tom")
-        const pam = await signUp(app, "pam")
-        const rex = await signUp(app, "rex")
-        const ed = await signUp(app, "ed")
+        const tom = await insertAccount(sql, "tom@example.com")
+        const pam = await insertAccount(sql, "pam@example.com")
+        const rex = await insertAccount(sql, "rex@example.com")
+        const ed = await insertAccount(sql, "ed@example.com")
         const shared = uuidV7()
         const alone = uuidV7()
         await app.db.group.create({ id: shared, name: "Ada's team" }, ada.id)
@@ -742,6 +1222,13 @@ Deno.test("deleting one's own account", async (t) => {
         `
         await sql`UPDATE users SET deleted_at = now() WHERE id = ${tom.id}`
         await sql`UPDATE groups SET deleted_at = now() WHERE id IN (${shared}, ${alone})`
+        // Its subscription has ended, as every one must before the delete: the handover queues no
+        // cancel.
+        await sql`
+          INSERT INTO subscriptions (group_id, provider_subscription_id, plan_id, status,
+            provider_event_at, provider_event_rank)
+          VALUES (${shared}, 'sub_ada', 'pro', ${BillingStatus.Canceled}, now(), 1)
+        `
         await requestDeletion(app, sql, ada)
 
         expect(await hardDeleteAccount(sql, await makeDue(sql, ada.id))).toBe(
@@ -766,6 +1253,8 @@ Deno.test("deleting one's own account", async (t) => {
           WHERE group_id = ${shared} AND event_kind = 'group.ownership_transferred'
         `
         expect(audit).toEqual({ actorUserId: null, targetUserId: pam.id })
+        expect(await sql`SELECT 1 FROM outbox_events WHERE event_kind = ${HANDOVER_CANCEL_JOB}`)
+          .toEqual([])
         // A group in the bin with no other admin goes with the account, as before.
         expect(await sql`SELECT 1 FROM groups WHERE id = ${alone}`).toEqual([])
         expect(Object.entries(await rowsPointingAt(sql, ada.id)).filter(([, n]) => n > 0))
@@ -801,7 +1290,7 @@ Deno.test("deleting one's own account", async (t) => {
         let deleting: Promise<HardDeleteOutcome | Error> | null = null
 
         await sql.begin(async (tx) => {
-          // Holding the reset code stops the real reset right after its first lock, the key.
+          // Holding the reset code stops the real reset after it locks the auth user.
           await tx`SELECT 1 FROM auth_challenges WHERE subject = ${issued.email} FOR UPDATE`
           const [{ pid }] = await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`
           resetting = Promise.resolve(app.request("/reset", {
@@ -831,7 +1320,7 @@ Deno.test("deleting one's own account", async (t) => {
         let deleting: Promise<HardDeleteOutcome | Error> | null = null
 
         await sql.begin(async (tx) => {
-          // Holding the user's row stops the delete after the key and the request, its first two.
+          // Holding the profile stops the delete after the auth user, key and request.
           await tx`SELECT 1 FROM users WHERE id = ${joy.id} FOR UPDATE`
           const [{ pid }] = await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`
           deleting = hardDeleteAccount(sql, id).catch((error: Error) => error)
@@ -902,13 +1391,13 @@ Deno.test("deleting one's own account", async (t) => {
 
           // The nightly cleanup runs the same delete as one of its steps: it names the account in
           // its own log and fails, so the processor retries it.
-          const nightly: string[] = []
-          const processor = createOutboxProcessor(sql, {
+          const { lines: nightly, log } = capturingLogger()
+          const processor = loggingProcessor(sql, {
             store: createPostgresAuthStore(sql),
             sender: null,
             brand: { webAppUrl: "http://app.localhost" },
-            log: (line) => void nightly.push(line),
-          })
+            log: () => {},
+          }, log)
           await sql`DELETE FROM outbox_events`
           // Started two days ago: its first 03:00 UTC run is due, and the next one it writes differs.
           await startRepeatingJobs(
@@ -919,13 +1408,15 @@ Deno.test("deleting one's own account", async (t) => {
           await sql`UPDATE outbox_events SET available_at = now()`
 
           expect(await processor.drainOnce()).toEqual({ claimed: 1, published: 0, failed: 1 })
-          expect(nightly[0]).toContain(
-            `error: the account of deletion request ${vicRequest} was not deleted: `,
+          expect(nightly[0]).toMatchObject({ level: `error`, kind: OUTBOX_CLEANUP_JOB })
+          expect(String(nightly[0].msg)).toContain(
+            `the account of deletion request ${vicRequest} was not deleted: `,
           )
-          expect(nightly[1]).toBe(
-            `error: nightly cleanup step "delete accounts whose wait is over" failed: ` +
+          expect(nightly[1]).toMatchObject({
+            level: `error`,
+            msg: `nightly cleanup step "delete accounts whose wait is over" failed: ` +
               `1 account(s) due for deletion were not deleted`,
-          )
+          })
           await sql`DELETE FROM outbox_events`
         } finally {
           await sql`DROP TABLE delete_stopper`
@@ -940,7 +1431,7 @@ Deno.test("deleting one's own account", async (t) => {
       "revokes the invitations into the person's groups and the ones they made elsewhere",
       async () => {
         const ned = await signUp(app, "ned")
-        const oli = await signUp(app, "oli")
+        const oli = await insertAccount(sql, "oli@example.com")
         const nedsGroup = uuidV7()
         await app.db.group.create({ id: nedsGroup, name: "Ned's club" }, ned.id)
         const olisGroup = uuidV7()

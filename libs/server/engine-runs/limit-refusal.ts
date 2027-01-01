@@ -8,16 +8,17 @@
  *
  * Claude Code says so twice in its `stream-json` output: a `rate_limit_event` whose
  * `rate_limit_info.status` is `rejected`, with the window's `resetsAt` in Unix seconds, and a
- * `result` event with `is_error` whose text reads "You've hit your … limit". No real refusal was
- * recorded on the engine's host yet; `testing/limit-refusal.ts` is a reconstruction
- * (its module says from what).
+ * `result` event with `is_error` whose text reads "You've hit your … limit". Real refusals recorded
+ * on the engine's host read this way; `testing/limit-refusal.ts` is a reconstruction made before
+ * any was recorded (its module says from what).
  *
  * @module
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import { LIMIT_HOLD_MS, limitHoldUntil } from "@domain/engine"
+import { LIMIT_HOLD_MS, limitHoldUntil, type Provider } from "@domain/engine"
 import type { RunFilesPort } from "./files.ts"
+import { parse } from "./lines.ts"
 
 /** What a refusal at the usage limit names. */
 export interface LimitRefusal {
@@ -59,28 +60,17 @@ const ErrorResult = type({ type: `'result'`, is_error: `true`, result: `string` 
 /** The words Claude Code uses when the limit refused a request, in its current and older forms. */
 const LIMIT_TEXT = /hit your (?:[\w-]+ )?limit|usage limit reached/i
 
-/** The Unix time an older "Claude AI usage limit reached|<seconds>" result ends with. */
-const LEGACY_RESET = /limit reached\|(\d{9,11})\s*$/i
-
 const fromSeconds = (value: number | undefined): Date | null =>
   value === undefined ? null : new Date(value * 1000)
 
-function parse(line: string): unknown {
-  try {
-    return JSON.parse(line)
-  } catch {
-    return undefined
-  }
-}
-
 /**
  * The refusal `lines` show, or `null`: the last `rejected` `rate_limit_event` or the last error
- * result in the limit's words decides that there was one. Its reset is the rejected event's, else
- * the one an older result's text ends with; the weekly reset is the newest any `rate_limit_event`
- * of the lines named. A rejected event followed by a later allowed one is no refusal: the run went
- * on. A line that is an API error with status 401 or 403 is a sign-in refusal (`signIn`, no reset),
- * which a later `rate_limit_event` or error result in the limit's words replaces and a later normal
- * assistant message ends.
+ * result in the limit's words decides that there was one. Its reset is the rejected event's, or
+ * `null` without one; the weekly reset is the newest any `rate_limit_event` of the lines named. A
+ * rejected event followed by a later allowed one is no refusal: the run went on. A line that is an
+ * API error with status 401 or 403 is a sign-in refusal (`signIn`, no reset), which a later
+ * `rate_limit_event` or error result in the limit's words replaces and a later normal assistant
+ * message ends.
  */
 export function readRefusal(lines: readonly string[]): LimitRefusal | null {
   let refused = false
@@ -114,8 +104,6 @@ export function readRefusal(lines: readonly string[]): LimitRefusal | null {
     if (result instanceof type.errors || !LIMIT_TEXT.test(result.result)) continue
     refused = true
     signIn = false
-    const legacy = LEGACY_RESET.exec(result.result)
-    if (legacy) resetsAt = fromSeconds(Number(legacy[1]))
   }
   return refused ? { resetsAt, weeklyReset, signIn } : null
 }
@@ -154,6 +142,40 @@ export const STDERR_MAX_BYTES = 1024 * 1024
 /** How many of the stderr file's last lines a refusal reader gets. */
 export const STDERR_TAIL_LINES = 200
 
+/** An account a usage limit holds until `until`, and its agent, `null` when it has no sign-in. */
+export interface SpentAccount {
+  account: string
+  provider: Provider | null
+  until: Date
+}
+
+/**
+ * The usage-limit holds in force at `now`, by account: of the account `named`, in whatever group,
+ * or without one of the accounts in `own`'s group, where the accounts of no group count as one
+ * group. Holds after failed leads or a refused sign-in are left out. So is `own`, the account of
+ * the asking run: the engine's own start of a run goes through the same check, and a run on a held
+ * account has to meet the provider's answer and end `limited`, not `failed`.
+ */
+export async function readSpentAccounts(
+  sql: postgres.Sql,
+  own: string,
+  now: Date,
+  named: string | null = null,
+): Promise<SpentAccount[]> {
+  const asked = named === null
+    ? sql`a.group_id IS NOT DISTINCT FROM
+        (SELECT group_id FROM account_groups WHERE account = ${own})`
+    : sql`h.account = ${named}`
+  const rows = await sql<SpentAccount[]>`
+    SELECT h.account, e.provider, h.until FROM engine_account_holds h
+      LEFT JOIN engine_accounts e ON e.account = h.account
+      LEFT JOIN account_groups a ON a.account = h.account
+     WHERE h.failures_wait_ms IS NULL AND NOT h.sign_in AND h.until > ${now}
+       AND h.account <> ${own} AND ${asked}
+     ORDER BY h.account`
+  return [...rows]
+}
+
 /**
  * Holds `account` after its provider refused run `runId` at its usage limit at `now`, until the time
  * `limitHoldUntil` gives: the reset the refusal names; else the session reset of the account's
@@ -167,7 +189,7 @@ export const STDERR_TAIL_LINES = 200
  * refused again. Answers the hold's end.
  */
 export async function holdAccount(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   account: string,
   refusal: LimitRefusal,
   runId: string,

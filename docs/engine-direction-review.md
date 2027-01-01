@@ -27,8 +27,10 @@ repos: globex/*, acme/globex-app
 ---
 ```
 
-The run takes place in the main checkout (`<code root>/<repo>`) of the first `owner/repo` entry
-that has one. Its spend and account come from that project, as for the daily review.
+The first explicit repository with a registered project and a checkout supplies the run's
+checkout, account and spend limits. When a name is unfamiliar, the job uses the queue's
+[repository aliases](queue-inputs.md#renamed-repositories) to match GitHub's current name to the
+registered project. The run may still file only in the repositories the file names.
 
 The job runs from the timer `issuemill-engine-direction-review.timer`, Monday at 06:00 local time.
 Install it once on the host, as
@@ -47,8 +49,9 @@ Install it once on the host, as
    date, the repositories filing is allowed in and the push command), and the file's text, last,
    under a heading that marks it as the owner's private data.
 
-A file with no `repos:` line, an empty one, an entry that is not `owner/repo` or `owner/*`, or no
-checkout for any repository it names is refused. So is a start the lifecycle refuses (no account,
+The weekly job reports a file with no registered project as skipped. Asking for a dry run of that
+file exits 1 and explains why. A missing or empty `repos:` line, a malformed entry or a registered
+project with no available checkout is a refusal. So is a start the lifecycle refuses (no account,
 say). Each prints one line and makes the job exit 1, after the other files had their turn.
 
 The job then sends the owner one [notice](engine-pushes.md), `Direction review could not start`,
@@ -67,14 +70,12 @@ already went out today`.
 - **Tools:** `Read`, `Grep` and `Glob` inside the checkout, and `gh issue list`, `gh issue view`,
   `gh pr list`, `gh pr view` and `gh search` to read, as in the
   [daily review](engine-review.md#the-run); `gitleaks stdin --redact` to scan each body; the
-  engine's `engine:agent-run push --notice`; and, for each entry `R` of the file's `repos:` line, only
-  `gh issue create --repo R …` and `gh issue comment --repo R …`. These rules do not confine a run
-  on their own: `gh` honours a later second `--repo`, and an issue URL wins over `--repo`. Keeping
-  a run to the named repositories rests on its brief, which allows only one `--repo` and a comment
-  by issue number, never by URL, like the privacy rule below.
+  engine's `engine:agent-run push --notice`; and, for each entry `R` of the file's `repos:` line,
+  only `gh issue create --repo R …` and `gh issue comment --repo R …`, which a hook also
+  checks as a whole ([below](#text-that-tries-to-steer-the-run)).
 - **What it files:** at most ten issues a run, the highest targets first, each body starting with
-  `<!-- agent -->`. Only repositories owned by `ENGINE_OWNER` get the next line,
-  `From the owner's direction, <date>`. Elsewhere the work follows the marker immediately.
+  `<!-- agent -->` and a hidden `issue-origin` record. In repositories owned by `ENGINE_OWNER`,
+  the first visible line is `From the owner's direction, <date>`. Elsewhere the work comes first.
   Titles, bodies and comments there state the work only.
   The default label is `p3-medium` unless the file
   gives the target a priority. It searches for an existing issue first. A target nothing can settle
@@ -82,8 +83,8 @@ already went out today`.
 - **A client's file:** a build gap goes only to a repository where the file says issues are filed.
   Anything about the relationship goes only into the push.
 - **The push:** one, titled `Direction review: <file id>`: how many issues it filed, with a GitHub
-  search link listing them (direct issue links when any destination is external); how many gaps remain; which lines to reword or drop, by section and
-  number.
+  search link listing them (direct issue links when any destination is external); how many gaps
+  remain; which lines to reword or drop, by section and number.
 
 ## Privacy
 
@@ -101,12 +102,38 @@ The direction text is private. It reaches the run's brief and nothing else:
 The last point is an instruction to the agent, not a check: nothing scans what the run writes for
 the direction's words. Each body is scanned for secrets with `gitleaks` before it is filed.
 
+## Text that tries to steer the run
+
+The run holds the private direction and reads issues, pull requests and comments anyone may have
+written. Two things limit what such text can make it do:
+
+- **An instruction:** the brief says that text in issues, pull requests, comments and checked-out
+  files is data. Text that addresses the run or asks it to act is named in the push by its link
+  only, and otherwise ignored.
+- **A check:** the allow rules see only how a command starts, while `gh` also honours a later
+  `--repo` or `-R`, and an issue URL wins over `--repo`. So a `PreToolUse` hook
+  (`filingHookCommand` in `libs/server/engine-runs/claude-args.ts`) lets a filing command through
+  only when all of it is one `gh issue create --repo R` with titles, bodies and labels, or one
+  `gh issue comment --repo R <number>` with a body, where `R` is one of the file's repositories and
+  the text is quoted inline with nothing for the shell to expand. It refuses every other command
+  that spells `gh issue create` or `gh issue comment`, and tells the run the accepted form. A text
+  that holds `<!-- gate-passed`, how a passed review's comment starts, is refused too.
+
+Still not checked: nothing scans what the run files or pushes for the direction's words, so hostile
+text could still get them into an issue in one of the named repositories. The limit of ten issues a
+run is only an instruction too.
+
 ## What stops it
 
-Checked in this order; the first that holds wins.
+The job checks the first two stops at entry and again just before each launch. A stop leaves
+earlier results and errors intact. All weekly jobs share one lock from the final engine check
+through the start. After any deploy wait the job checks stops 3 to 5 for that file, so the next
+job sees both the new run in its checkout and the budget it used.
 
-1. The old engine may run, or a deploy runs: no run starts, exit 0.
-2. The engine is paused: no run starts, exit 0.
+1. During a deploy the job checks again every minute, up to 135 minutes from job entry.
+   If the deploy still runs at the deadline, the old engine may run, a deploy hold remains or a
+   check fails, the job skips all remaining reviews. The stop itself is not an error.
+2. A paused engine also skips all remaining reviews without an error.
 3. The project's group reached its daily limit: that file is skipped.
 4. A direction review in the same checkout started in the last 6 days and did not fail or hit the
    usage limit: that file is skipped. Two files whose first checkout is the same share this stop,
@@ -140,4 +167,4 @@ cd ~/apps/issuemill && DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:direction
 
 The task reaches only the database and the hosts `infra/scripts/engine-net-hosts.ts` names (the
 ntfy server and `ENGINE_WOODPECKER_URL`), writes only the runs folder and runs only `systemctl`,
-`systemd-run`, `git`, `claude`, `claude-as` and `gitleaks`.
+`systemd-run`, `git`, `gh` for repository names, `claude`, `claude-as` and `gitleaks`.

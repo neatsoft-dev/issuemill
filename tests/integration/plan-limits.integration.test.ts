@@ -2,8 +2,13 @@ import { expect } from "@std/expect"
 import postgres from "postgres"
 import { CommandBus } from "@spy4x/platform/cqrs"
 import { BillingEventType, type SubscriptionEvent, SubscriptionStatus } from "@spy4x/billing"
-import { DEFAULT_GRACE_DAYS, effectivePlanId, PlanError, PRO_PLAN_ID } from "@domain/billing"
-import { UserMFAStatus } from "@domain/identity"
+import { DEFAULT_GRACE_DAYS, groupPlanId, PlanError, PRO_PLAN_ID } from "@domain/billing"
+import {
+  BillingGiftOutcome,
+  endBillingGift,
+  giveBillingGift,
+} from "@server/billing/billing-gifts.ts"
+import { UserMFAStatus, UserRole } from "@domain/identity"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import {
   NoteCreateCommand,
@@ -24,14 +29,14 @@ import {
   createNoteRestoreHandler,
   createNoteUpdateHandler,
 } from "../../apps/api/features/notes/handlers.ts"
-import { team, withSchema } from "./group-team.ts"
+import { operatorUser, team, withSchema } from "./group-team.ts"
 import { TEST_FREE_PLAN, TEST_PLANS, testUsage } from "../../libs/domain/billing/test-plans.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 
 /**
  * The test catalog's free cap on notes, enforced by the command bus's entitlement gate and the note
- * handlers on a real Postgres. Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME" (recipe in
- * docs/handoff.md); it fails when they are missing.
+ * handlers on a real Postgres. Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME"
+ * (`test:integration:throwaway`); it fails when they are missing.
  */
 
 const FREE_NOTES = TEST_FREE_PLAN.entitlements.limits.maxNotes!
@@ -49,8 +54,7 @@ function noteBus(sql: postgres.Sql, usage?: EntitlementGateDependencies["usage"]
   const bus = new CommandBus()
   bus.use(createEntitlementGate({
     billingEnabled: true,
-    planOf: async (groupId) =>
-      effectivePlanId(await billing.get(groupId), new Date(), DEFAULT_GRACE_DAYS, TEST_PLANS),
+    planOf: (groupId) => groupPlanId(billing, groupId, new Date(), DEFAULT_GRACE_DAYS, TEST_PLANS),
     plans: TEST_PLANS,
     roleOf: groups.roleOf,
     usage: usage ?? testUsage({ maxNotes: (groupId) => notes.count(groupId) }),
@@ -277,6 +281,62 @@ Deno.test("the free plan's note cap on Postgres", async (t) => {
         expect(await notes.count(groupId)).toBe(FREE_NOTES)
         const deleted = await notes.list(groupId, { limit: 10 }, true)
         expect(deleted.notes.map((note) => note.id)).toEqual([gone.id])
+      },
+    )
+
+    await t.step(
+      "a gift of Pro lets a full free group past the cap, and the cap comes back when it ends or expires",
+      async () => {
+        const { groupId, owner } = await team(sql)
+        const operator = await operatorUser(sql, UserRole.SUPERVISOR)
+        const { bus, notes } = noteBus(sql)
+        for (let index = 0; index < FREE_NOTES; index++) {
+          await bus.execute(createNote(groupId, owner, `Free ${index}`))
+        }
+        await expect(bus.execute(createNote(groupId, owner, "Over"))).rejects.toBeInstanceOf(
+          PlanError,
+        )
+        const give = (now: Date, endsAt: Date | null) =>
+          giveBillingGift(sql, {
+            idempotencyKey: uuidV7(),
+            groupId,
+            operatorId: operator,
+            minRole: UserRole.SUPERVISOR,
+            now,
+            ip: null,
+            userAgent: null,
+            planId: PRO_PLAN_ID,
+            reason: "a partner",
+            endsAt,
+          })
+
+        expect(await give(new Date(), null)).toBe(BillingGiftOutcome.Done)
+        await bus.execute(createNote(groupId, owner, "Gifted"))
+        expect(await notes.count(groupId)).toBe(FREE_NOTES + 1)
+
+        const ended = await endBillingGift(sql, {
+          idempotencyKey: uuidV7(),
+          groupId,
+          operatorId: operator,
+          minRole: UserRole.OPERATOR,
+          now: new Date(),
+          ip: null,
+          userAgent: null,
+          note: "",
+        })
+        expect(ended).toBe(BillingGiftOutcome.Done)
+        await expect(bus.execute(createNote(groupId, owner, "Ended"))).rejects.toBeInstanceOf(
+          PlanError,
+        )
+
+        // A gift whose end date passed, with no job and nobody ending it, gives nothing.
+        const DAY = 24 * 60 * 60 * 1000
+        expect(await give(new Date(Date.now() - 2 * DAY), new Date(Date.now() - DAY)))
+          .toBe(BillingGiftOutcome.Done)
+        await expect(bus.execute(createNote(groupId, owner, "Expired"))).rejects.toBeInstanceOf(
+          PlanError,
+        )
+        expect(await notes.count(groupId)).toBe(FREE_NOTES + 1)
       },
     )
   })

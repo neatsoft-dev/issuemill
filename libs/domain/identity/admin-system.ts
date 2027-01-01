@@ -13,6 +13,8 @@
  * @module
  */
 
+import type { SignUpMode } from "./+lib.ts"
+
 /** How a part of the stack is doing. Ordered, so the worst of several is their maximum. */
 export enum AdminHealth {
   OK = 1,
@@ -105,18 +107,48 @@ export interface AdminSystemBuild {
   startedAt: string
 }
 
+/**
+ * The only settings the operator area may name. A product adds a row here, supplies its
+ * reason at startup and translates the row and reason in the admin catalog. No provider text.
+ */
+export const ADMIN_INTEGRATIONS = {
+  billing: { stripe: `on`, fakeBilling: `off`, noBilling: `off` },
+  mail: { smtp: `on`, noMail: `off`, consoleMail: `off`, partialMail: `incomplete` },
+  turnstile: { turnstile: `on`, noTurnstile: `off` },
+  webStats: { umami: `on`, noStats: `off`, partialStats: `incomplete` },
+  appStats: { umami: `on`, noStats: `off`, partialStats: `incomplete` },
+  catalogAi: { ai: `on`, noAiKey: `off`, catalogOff: `off` },
+  telegram: { telegram: `on`, noTelegram: `off` },
+  google: { oauth: `on`, noOauth: `off`, partialOauth: `incomplete` },
+  github: { oauth: `on`, noOauth: `off`, partialOauth: `incomplete` },
+} as const
+
+/** A missing reading is unknown. It never counts as off or affects stack health. */
+export type AdminIntegrationSettings = {
+  [K in keyof typeof ADMIN_INTEGRATIONS]?: keyof typeof ADMIN_INTEGRATIONS[K]
+}
+
 /** The System page: each part of the stack, and the worst of them. */
 export interface AdminSystemSnapshot {
+  integrations: AdminIntegrationSettings
   health: AdminHealth
   /** When the snapshot was taken. ISO 8601. */
   checkedAt: string
   database: AdminSystemDatabase
   cache: AdminSystemCache
-  fileStore: AdminSystemFileStore
+  /** `null` while files are off (`FILES=false`, docs/files.md): there is no store to reach. */
+  fileStore: AdminSystemFileStore | null
   queue: AdminSystemQueue
   backup: AdminSystemBackup
   migrations: AdminSystemMigrations
   build: AdminSystemBuild
+  /** Who may make an account on this server (`SIGN_UP`): anyone, or only an invited person. */
+  signUp: SignUpMode
+  /**
+   * Whether the bot check (Cloudflare Turnstile, both `TURNSTILE_*` keys set) guards the forms that
+   * mail an address: sign-up, sign-in code, forgot password and the newsletter.
+   */
+  botCheck: boolean
 }
 
 /** The queue's status from how long its oldest due row has waited, at `now`. */

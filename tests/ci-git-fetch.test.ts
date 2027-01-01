@@ -2,9 +2,9 @@
  * Holds that no Woodpecker step fetches from GitHub. The repository is private, and Woodpecker
  * hands its GitHub login only to the trusted clone image (`docker.io/woodpeckerci/plugin-git`) in
  * a plugin step, so a `git fetch` in any other step stops with "could not read Username". That
- * hid test selection (#125), broke the secret scan (#124) and would have stopped the first release
- * (#152). What a step needs from the remote, the top-level `clone:` block fetches instead: the
- * whole history, and on a release also `main` for `guard`.
+ * hid test selection, broke the secret scan and would have stopped the first release. What a step
+ * needs from the remote, the top-level `clone:` block fetches instead: the whole history, and on a
+ * release also `main` for `guard`.
  */
 
 import { expect } from "@std/expect"

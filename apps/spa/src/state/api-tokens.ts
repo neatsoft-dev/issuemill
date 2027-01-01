@@ -9,12 +9,14 @@ import {
   type ApiTokenListResponse,
   parseApiTokenCreateRequest,
 } from "@domain/api-tokens"
-import type { ApiTokenFormValues } from "@ui/api-token-new-screen.tsx"
-import { API_TOKEN_MESSAGES } from "@ui/api-tokens.tsx"
+import type { ApiTokenFormValues } from "@ui/tokens/api-token-new-screen.tsx"
+import { API_TOKEN_MESSAGES, rowName } from "@ui/tokens/api-tokens.tsx"
+import type { ErrorAnswer, Message } from "@ui/shell/message.ts"
 import { apiFetch } from "./api.ts"
-import { apiErrorText, refusedField } from "../i18n.ts"
+import { failureMessage, refusedField } from "../i18n.ts"
 import { type LocalReads, noLocalReads } from "../modules.ts"
 import { READ_KEYS } from "./read-keys.ts"
+import { createRowRemovals, refusedMessage } from "./row-removals.ts"
 import { ReadRefused } from "@spy4x/realtime/read-cache"
 
 /** The message shown when reading or revoking failed without a message of its own, by its key. */
@@ -38,6 +40,8 @@ export type ApiTokensResult<T> = { ok: true; data: T } | {
   code?: string
   /** The API's finer name for the refusal, such as `PASSWORD_INVALID`. */
   reason?: string
+  /** The API's structured refusal, kept so the screen can re-translate on a language switch. */
+  refusal?: ErrorAnswer
 }
 
 /** What the store calls. Injected so tests need no network. */
@@ -61,7 +65,7 @@ export const apiTokensHttp: ApiTokensDependencies = {
     call(apiFetch(`/api/tokens/${encodeURIComponent(tokenId)}`, { method: "DELETE" })),
 }
 
-async function call<T>(
+export async function call<T>(
   request: ReturnType<typeof apiFetch<T>>,
 ): Promise<ApiTokensResult<T>> {
   const result = await request
@@ -71,6 +75,7 @@ async function call<T>(
     status: result.status,
     code: result.error.code,
     reason: result.error.reason,
+    refusal: result.error,
   }
 }
 
@@ -98,14 +103,31 @@ export function createApiTokensStore(
   const tokens = signal<readonly ApiToken[] | null>(null)
   const values = signal<ApiTokenFormValues>(emptyApiTokenForm(""))
   const errors = signal<
-    { list: string | null; name: string | null; password: string | null; form: string | null }
+    { list: Message | null; name: Message | null; password: Message | null; form: Message | null }
   >({
     list: null,
     name: null,
     password: null,
     form: null,
   })
-  const pending = signal({ create: false, revoke: false })
+  const pending = signal({ create: false })
+  const revokes = createRowRemovals({
+    rows: tokens,
+    nameOf: (token) => rowName(token, tokens.value ?? []),
+    fallback: API_TOKENS_FAILURE,
+    send: dependencies.revoke,
+    reload: load,
+    // An app approved again replaces its earlier approval, which a page left open still shows. A
+    // copy an older version saved on the device has no Client ID, so nothing tells whether that
+    // app still has access.
+    leftover: ({ app }, list, message) => {
+      if (!app) return null
+      if (!app.clientId) return message
+      return list.some((one) => one.app?.clientId === app.clientId)
+        ? API_TOKEN_MESSAGES.stillApproved
+        : null
+    },
+  })
   const created = signal<ApiTokenCreateResponse | null>(null)
   /**
    * When the list shown was taken from the server, in epoch milliseconds, while it is the device's
@@ -122,8 +144,10 @@ export function createApiTokensStore(
   async function load(): Promise<void> {
     const read = ++reads
     const show = (list: readonly ApiToken[], copyTakenAt: number | null) => {
-      tokens.value = list
+      const live = revokes.live(list)
+      tokens.value = live
       savedAt.value = copyTakenAt
+      if (copyTakenAt === null) revokes.settle(live)
     }
     try {
       const answer = await device.through(
@@ -145,9 +169,10 @@ export function createApiTokensStore(
       show(answer.value, answer.fresh ? null : answer.savedAt)
       errors.value = { ...errors.value, list: null }
     } catch (cause) {
-      if (!(cause instanceof ReadRefused)) throw cause
       if (read !== reads) return
-      errors.value = { ...errors.value, list: String(cause.failure) || API_TOKENS_FAILURE }
+      // An unreachable server with no copy on the device lands here too, so the list says so
+      // instead of loading for ever.
+      errors.value = { ...errors.value, list: failureMessage(cause, API_TOKENS_FAILURE) }
     }
   }
 
@@ -156,6 +181,10 @@ export function createApiTokensStore(
     values,
     errors,
     pending,
+    /** The tokens and apps being revoked, in the order they were asked for. */
+    revokingIds: revokes.pendingIds,
+    /** The revokes that failed, each until its own row is tried again. */
+    revokeFailures: revokes.failures,
     created,
     savedAt,
     load,
@@ -174,13 +203,14 @@ export function createApiTokensStore(
      * Checks the form, then creates the token. A bad name or a missing password stays on the page
      * with its message and sends nothing. The API's refusal of the password shows on that field;
      * any other refusal shows under the form. The password leaves the form once the token exists.
+     * When the server cannot be reached it resolves, the form says so and keeps the password.
      */
     async create(): Promise<void> {
       if (pending.value.create) return
       // Both fields are checked before anything shows, so an empty form names both at once.
-      const password = values.value.password === "" ? PASSWORD_MISSING : null
+      const password: Message | null = values.value.password === "" ? PASSWORD_MISSING : null
       let request: ApiTokenCreateRequest | null = null
-      let name: string | null = values.value.name.trim() === "" ? NAME_MISSING : null
+      let name: Message | null = values.value.name.trim() === "" ? NAME_MISSING : null
       if (name === null) {
         try {
           // The parser wants a password; a stand-in lets it judge the name of a form without one.
@@ -191,7 +221,7 @@ export function createApiTokensStore(
           if (!(error instanceof ApiTokenError)) throw error
           // The parser names the field that failed and why, by code: the screen's language says it.
           name = refusedField(error, "name") ??
-            apiErrorText({ message: error.message, reason: error.code, fields: error.fields })
+            { error: { message: error.message, reason: error.code, fields: error.fields } }
         }
       }
       if (request === null || password !== null) {
@@ -200,12 +230,20 @@ export function createApiTokensStore(
       }
       errors.value = { ...errors.value, name: null, password: null, form: null }
       pending.value = { ...pending.value, create: true }
-      const result = await dependencies.create(request)
-      pending.value = { ...pending.value, create: false }
+      let result
+      try {
+        result = await dependencies.create(request)
+      } catch (cause) {
+        errors.value = { ...errors.value, form: failureMessage(cause, CREATE_FAILURE) }
+        return
+      } finally {
+        pending.value = { ...pending.value, create: false }
+      }
       if (!result.ok) {
+        const message = refusedMessage(result, CREATE_FAILURE)
         errors.value = result.reason === "PASSWORD_INVALID"
-          ? { ...errors.value, password: result.error || CREATE_FAILURE }
-          : { ...errors.value, form: result.error || CREATE_FAILURE }
+          ? { ...errors.value, password: message }
+          : { ...errors.value, form: message }
         return
       }
       values.value = { ...values.value, password: "" }
@@ -220,18 +258,12 @@ export function createApiTokensStore(
       created.value = null
     },
 
-    /** Revokes one token, then reads the list again. `true` when the token was revoked. */
-    async revoke(tokenId: string): Promise<boolean> {
-      errors.value = { ...errors.value, list: null }
-      pending.value = { ...pending.value, revoke: true }
-      const result = await dependencies.revoke(tokenId)
-      await load()
-      pending.value = { ...pending.value, revoke: false }
-      if (!result.ok) {
-        errors.value = { ...errors.value, list: result.error || API_TOKENS_FAILURE }
-      }
-      return result.ok
-    },
+    /**
+     * Revokes one token, then reads the list again. `true` when the token was revoked. Revokes of
+     * different rows run side by side, and a failure is kept under the row's name
+     * ({@link createRowRemovals}).
+     */
+    revoke: revokes.remove,
   }
 }
 

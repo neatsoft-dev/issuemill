@@ -5,7 +5,6 @@ import type postgres from "postgres"
 import {
   afterChain,
   type AfterPass,
-  batchSessions,
   chainRoom,
   decide,
   dispatch,
@@ -25,6 +24,7 @@ import {
 } from "./dispatcher.ts"
 import type { RoomState } from "./merge-green.ts"
 import type { StarterDeps } from "./starter.ts"
+import type { TickOutage } from "./tick-outage.ts"
 import { anotherRunWorks } from "./queue.ts"
 import { ceilingReached } from "./room.ts"
 import { inputs, running as runningRun } from "./testing/inputs.ts"
@@ -47,58 +47,6 @@ const secret = (code = PRIVATE) =>
     name: PRIVATE,
     code,
   })
-
-Deno.test(`#1566 a closed batch connection is discarded before the next sweep`, async () => {
-  const released: number[] = []
-  let count = 0
-  const reserve = batchSessions({
-    async reserve() {
-      const id = ++count
-      return {
-        release: () => released.push(id),
-        pending() {
-          if (id === 1) throw Error(`CONNECTION_CLOSED`)
-          return [`acme/shop`]
-        },
-      }
-    },
-  }, new Map())
-  const read = async () => {
-    using session = await reserve()
-    return session.sql.pending()
-  }
-  await expect(read()).rejects.toThrow(`CONNECTION_CLOSED`)
-  expect(await read()).toEqual([`acme/shop`])
-  expect(released).toEqual([1, 2])
-})
-
-Deno.test(`#1566 the lock session stays reserved until both publication and the next sweep drain`, async () => {
-  let reserved = 0
-  let released = 0
-  const publications = new Map<string, Promise<void>>()
-  const reserve = batchSessions({
-    async reserve() {
-      reserved++
-      return { release: () => released++ }
-    },
-  }, publications)
-  const push = Promise.withResolvers<void>()
-  {
-    using first = await reserve()
-    publications.set(`acme/shop`, push.promise.finally(() => publications.clear()))
-    expect(first.sql).toBeDefined()
-  }
-  expect(released).toBe(0)
-  {
-    using next = await reserve()
-    expect(next.sql).toBeDefined()
-    expect(reserved).toBe(1)
-    push.resolve()
-    await Promise.allSettled(publications.values())
-    expect(released).toBe(0)
-  }
-  expect(released).toBe(1)
-})
 
 /** Feed `polls` (time in ms, signals) to `decide` from the start; returns when passes started. */
 function passes(polls: [number, Signals][]): number[] {
@@ -209,7 +157,6 @@ Deno.test(`a changed group daily limit starts a pass at once, and an unchanged o
 
 const run = (id: string, mode: RunMode, project: string | null, issue: string | null = null) => ({
   id,
-  redFix: false,
   project,
   issue,
   cwd: `/home/u/sync/code`,
@@ -311,6 +258,84 @@ Deno.test(`the settings change with the registered projects and ignore the rows'
   const renamed = { ...r, projects: [r.projects[0], { name: `oko`, leads: 1 }] }
   expect(signalsOf(renamed).settings).not.toBe(signalsOf(r).settings)
 })
+
+for (
+  const [scenario, expected] of [
+    [`a reset already past and a later reset`, [1, 2, 4]],
+    [`a failed signal read`, [1, 3]],
+    [`a full queue`, [1, 3]],
+    [`a lead ending`, [1, 3]],
+    [`a stop during the read`, [1]],
+  ] as const
+) {
+  Deno.test(`GraphQL reset with ${scenario}`, async () => {
+    const controller = new AbortController()
+    let poll = 1
+    const starts: number[] = []
+    await dispatch({
+      graphqlReset: () =>
+        scenario === `a reset already past and a later reset`
+          ? (poll >= 3 ? 4 * POLL_MS : 2 * POLL_MS - 1)
+          : 2 * POLL_MS,
+      refreshUsage: async () => {},
+      read: async () => {
+        if (poll === 2 && scenario === `a failed signal read`) throw secret()
+        if (poll === 2 && scenario === `a stop during the read`) controller.abort()
+        const leads = scenario === `a lead ending` && poll === 1 ? [`a`] : []
+        return signals(leads, poll !== 2 || scenario !== `a full queue`)
+      },
+      pass: async () => {
+        starts.push(poll)
+      },
+      now: () => poll * POLL_MS,
+      sleep: async () => {
+        if (++poll > 5) controller.abort()
+      },
+      log: () => {},
+    }, controller.signal)
+    expect(starts).toEqual(expected)
+  })
+}
+
+for (
+  const [scenario, expected] of [
+    [`room`, [0, 80_000]],
+    [`an intervening pass`, [0, 79_999]],
+    [`no room until later`, [0, 90_000]],
+    [`a lead ending`, [0, 90_000]],
+  ] as const
+) {
+  Deno.test(`#3011 a capped batch waits a minute after launches with ${scenario}`, async () => {
+    const controller = new AbortController()
+    const polls = [79_999, 80_000, 90_000, 150_000]
+    let now = 0
+    const starts: number[] = []
+    const launched = Promise.withResolvers<void>()
+    await dispatch({
+      refreshUsage: async () => {},
+      graphqlReset: () => scenario === `an intervening pass` ? 79_999 : 0,
+      read: async () =>
+        signals(
+          scenario === `a lead ending` && now < 80_000 ? [`a`] : [],
+          scenario !== `no room until later` || now !== 80_000,
+        ),
+      pass: async () => {
+        starts.push(now)
+        if (starts.length > 1) return
+        now = 20_000
+        return Object.assign(async () => launched.resolve(), { recheck: true })
+      },
+      now: () => now,
+      sleep: async () => {
+        await launched.promise
+        if (!polls.length) controller.abort()
+        else now = polls.shift()!
+      },
+      log: () => {},
+    }, controller.signal)
+    expect(starts).toEqual(expected)
+  })
+}
 
 Deno.test(`the loop runs one pass at a time and goes on after a failure`, async () => {
   const controller = new AbortController()
@@ -529,8 +554,13 @@ Deno.test(`each poll does its push work, even one with no pass, and a failure is
 /**
  * Runs one poll per entry of `reads`: a code makes that read fail with a {@link secret} of that
  * code, `null` reads free signals. Returns the log; a pass that throws `passError` logs it too.
+ * `outage` is told of the failures.
  */
-async function readLog(reads: (string | null)[], passError?: string): Promise<string[]> {
+async function readLog(
+  reads: (string | null)[],
+  passError?: string,
+  outage?: TickOutage,
+): Promise<string[]> {
   const controller = new AbortController()
   const log: string[] = []
   let now = 0
@@ -549,6 +579,7 @@ async function readLog(reads: (string | null)[], passError?: string): Promise<st
       return Promise.resolve()
     },
     log: (text) => log.push(text),
+    outage,
   }, controller.signal)
   return log
 }
@@ -594,26 +625,53 @@ Deno.test(`a failed pass is logged and does not hide a read failure of its categ
   ])
 })
 
-Deno.test(`a standby start that throws is logged by category, and the loop goes on`, async () => {
-  const controller = new AbortController()
-  const seen: string[] = []
-  let polls = 0
-  await dispatch({
-    refreshUsage: () => Promise.resolve(),
-    read: () => Promise.resolve(signals(++polls === 1 ? [`lead`] : [], true, `a`)),
-    pass: (replace) => {
-      seen.push(`pass`)
-      replace([() => Promise.reject(secret())])
+/** An outage that notes the causes it is told; a good tick is no part of the loop. */
+function outageLog() {
+  const causes: string[] = []
+  const outage: TickOutage = {
+    good: () => {
+      throw new Error(`the loop reports no good tick`)
+    },
+    failed: (cause) => {
+      causes.push(cause)
       return Promise.resolve()
     },
-    now: () => (polls - 1) * REST_MS,
-    sleep: async () => {
-      await settle()
-      if (polls >= 3) controller.abort()
+  }
+  return { causes, outage }
+}
+
+Deno.test(`every failed read counts towards an outage, also one the log leaves out`, async () => {
+  const { causes, outage } = outageLog()
+  const log = await readLog([`ENOENT`, `ENOENT`, `ECONNRESET`, null], undefined, outage)
+  expect(log).toEqual([NOT_FOUND, NO_CONNECTION, `dispatcher: signals readable again`])
+  expect(causes).toEqual([`not found`, `not found`, `connection failed`])
+})
+
+Deno.test(`a pass that throws counts towards an outage`, async () => {
+  const { causes, outage } = outageLog()
+  await readLog([null, null, null], `ENOENT`, outage)
+  expect(causes).toEqual([`not found`])
+})
+
+Deno.test(`a read and a pass that fail once the loop is stopped count towards no outage`, async () => {
+  const { causes, outage } = outageLog()
+  expect(await readLog([`ENOENT`], undefined, outage)).toEqual([NOT_FOUND])
+  const controller = new AbortController()
+  const log: string[] = []
+  await dispatch({
+    refreshUsage: () => Promise.resolve(),
+    read: () => Promise.resolve(signals([])),
+    pass: () => {
+      controller.abort()
+      return Promise.reject(secret(`ENOENT`))
     },
-    log: (line) => seen.push(line),
+    now: () => 0,
+    sleep: () => Promise.resolve(),
+    log: (text) => log.push(text),
+    outage,
   }, controller.signal)
-  expect(seen).toEqual([`pass`, `dispatcher: standby start failed: unexpected error`, `pass`])
+  expect(log).toEqual([`dispatcher: pass failed: not found`])
+  expect(causes).toEqual([])
 })
 
 const MINUTE = 60_000
@@ -888,6 +946,84 @@ Deno.test(`a newer after part replaces the waiting one, which never runs, with o
   ])
 })
 
+/** An after part like {@link ran} whose `dropped` logs, then answers `drop`. */
+const droppable = (name: string, seen: string[], drop = () => Promise.resolve()): AfterPass =>
+  Object.assign(ran(name, seen), {
+    dropped: () => {
+      seen.push(`${name} dropped`)
+      return drop()
+    },
+  })
+
+const DROP_LINE = `dispatcher: a waiting merge chain is dropped for a newer pass's`
+
+Deno.test(`each replaced after part's dropped runs once, and none of a part that runs`, async () => {
+  const { seen, chain } = steppedChain()
+  const merges = blocked(`merges 1`, seen)
+  const dropped = () => Promise.resolve(void seen.push(`merges 1 dropped`))
+  chain.due(Object.assign(merges.after, { dropped }))
+  chain.due(droppable(`merges 2`, seen))
+  chain.due(droppable(`merges 3`, seen))
+  chain.due(droppable(`merges 4`, seen))
+  merges.release()
+  await chain.settled()
+  expect(seen).toEqual([
+    `merges 1 starts`,
+    DROP_LINE,
+    `merges 2 dropped`,
+    DROP_LINE,
+    `merges 3 dropped`,
+    `merges 1 ends`,
+    `merges 4 runs`,
+  ])
+})
+
+Deno.test(`a replaced part whose dropped rejects is one line, and the newer part still runs`, async () => {
+  const { seen, chain } = steppedChain()
+  const merges = blocked(`merges 1`, seen)
+  chain.due(merges.after)
+  chain.due(droppable(`merges 2`, seen, () => Promise.reject(secret())))
+  chain.due(ran(`merges 3`, seen))
+  await settle()
+  merges.release()
+  await chain.settled()
+  expect(seen).toEqual([
+    `merges 1 starts`,
+    DROP_LINE,
+    `merges 2 dropped`,
+    `dispatcher: a dropped merge chain was not cleaned up: unexpected error`,
+    `merges 1 ends`,
+    `merges 3 runs`,
+  ])
+})
+
+Deno.test(`settled waits for a replaced part's dropped`, async () => {
+  const { seen, chain } = steppedChain()
+  const drop = Promise.withResolvers<void>()
+  chain.due(ran(`merges 1`, seen))
+  chain.due(droppable(`merges 2`, seen, () => drop.promise))
+  chain.due(ran(`merges 3`, seen))
+  let settled = false
+  const done = chain.settled().then(() => settled = true)
+  await settle()
+  expect(seen).toContain(`merges 3 runs`)
+  expect(settled).toBe(false)
+  drop.resolve()
+  await done
+})
+
+Deno.test(`a repository's step drops no after part`, async () => {
+  const { seen, chain } = steppedChain()
+  const merges = blocked(`merges`, seen)
+  chain.due(merges.after)
+  chain.due(droppable(`pass`, seen))
+  chain.step(`acme/a`, droppable(`old step`, seen))
+  chain.step(`acme/a`, droppable(`new step`, seen))
+  merges.release()
+  await chain.settled()
+  expect(seen).toEqual([`merges starts`, `merges ends`, `new step runs`, `pass runs`])
+})
+
 /**
  * Runs the loop over `passes`, one per poll, every poll with new settings so each starts a pass;
  * a pass gets the loop's abort. The loop aborts once every pass ran.
@@ -1093,15 +1229,12 @@ Deno.test(`without a beat dep a long merge chain logs nothing`, async () => {
   ).toEqual([])
 })
 
-/** A tick's room with acme/shop in focus, a ceiling of 2, a shop limit of 9 and no running run. */
+/** A tick's room with a ceiling of 2, a shop limit of 9 and no running run. */
 const tickRoom = (over: Partial<RoomState> = {}): RoomState => ({
   stop: null,
-  headroom: null,
-  focus: new Set([`acme/shop`]),
   items: [],
   inputs: inputs({ ceiling: 2, limits: new Map([[`shop`, 9]]) }),
   started: [],
-  now: new Date(0),
   overlap: () => Promise.resolve(null),
   ...over,
 })
@@ -1148,64 +1281,6 @@ Deno.test(`a merge chain's room counts a run the pass started or took once, not 
   expect(await room.why(`acme/shop#6`)).toBe(ceilingReached(2, 2))
 })
 
-Deno.test(`a freed slot starts the latest standby during a slow pass and queues one pass`, async () => {
-  const controller = new AbortController()
-  const seen: string[] = []
-  let polls = 0
-  let passes = 0
-  const slow = Promise.withResolvers<void>()
-  await dispatch({
-    refreshUsage: () => Promise.resolve(),
-    read: () =>
-      Promise.resolve(signals(++polls < 3 ? [`lead`] : [], true, polls === 1 ? `a` : `b`)),
-    pass: async (replace) => {
-      const n = ++passes
-      seen.push(`pass ${n}`)
-      replace([() => Promise.resolve(void seen.push(`standby ${n}`))])
-      if (n === 2) {
-        await slow.promise
-        seen.push(`pass 2 ends`)
-      }
-      if (n === 3) controller.abort()
-    },
-    now: () => polls * POLL_MS,
-    sleep: async () => {
-      if (polls === 5) slow.resolve()
-      if (polls >= 10) controller.abort()
-      await Promise.resolve()
-    },
-    log: (line) => seen.push(line),
-  }, controller.signal)
-  expect(seen).toEqual([`pass 1`, `pass 2`, `standby 2`, `pass 2 ends`, `pass 3`])
-})
-
-Deno.test(`a paused engine starts no standby item once a lead's rest ends`, async () => {
-  const controller = new AbortController()
-  const seen: string[] = []
-  const at = [
-    WAITING_EVERY_MS,
-    WAITING_EVERY_MS + POLL_MS,
-    2 * WAITING_EVERY_MS + REST_MS + POLL_MS,
-  ]
-  let polls = 0
-  await dispatch({
-    refreshUsage: () => Promise.resolve(),
-    read: () => Promise.resolve(signals(++polls === 1 ? [`lead`] : [], false, `a`)),
-    pass: (replace) => {
-      seen.push(`pass`)
-      replace([() => Promise.resolve(void seen.push(`standby`))])
-      return Promise.resolve()
-    },
-    now: () => at[polls - 1],
-    sleep: () => {
-      if (polls >= at.length) controller.abort()
-      return Promise.resolve()
-    },
-    log: (line) => seen.push(line),
-  }, controller.signal)
-  expect(seen).toEqual([`pass`, `pass`])
-})
-
 /** A room that is always free, so only the launch chain is under test. */
 const freeRoom = (log: string[]) =>
   startRoom(
@@ -1249,4 +1324,152 @@ Deno.test(`a launch that hangs past its deadline lets the next start run, with o
   await first
   await time.tickAsync(LAUNCH_DEADLINE_MS * 2)
   expect(log.length).toBe(1)
+})
+
+/** A chain whose log goes to `seen`, with its abort. */
+function steppedChain() {
+  const seen: string[] = []
+  const controller = new AbortController()
+  let now = 0
+  const chain = afterChain((text) => seen.push(text), controller.signal, () => ++now)
+  return { seen, controller, chain }
+}
+
+Deno.test(`an idle merge chain runs a repository's step at once, and counts it as busy`, async () => {
+  const { seen, chain } = steppedChain()
+  const step = blocked(`step a`, seen)
+  chain.step(`acme/a`, step.after)
+  seen.push(`step returned`)
+  expect(chain.busySince()).toBe(1)
+  step.release()
+  await chain.settled()
+  expect(seen).toEqual([`step a starts`, `step returned`, `step a ends`])
+  expect(chain.busySince()).toBe(null)
+})
+
+Deno.test(`a waiting step and a waiting full pass never replace each other, and steps run first`, async () => {
+  for (const passFirst of [true, false]) {
+    const { seen, chain } = steppedChain()
+    const merges = blocked(`merges`, seen)
+    chain.due(merges.after)
+    if (passFirst) chain.due(ran(`pass`, seen))
+    chain.step(`acme/a`, ran(`step a`, seen))
+    if (!passFirst) chain.due(ran(`pass`, seen))
+    chain.step(`acme/b`, ran(`step b`, seen))
+    await settle()
+    expect(seen).toEqual([`merges starts`])
+    merges.release()
+    await chain.settled()
+    expect(seen).toEqual([
+      `merges starts`,
+      `merges ends`,
+      `step a runs`,
+      `step b runs`,
+      `pass runs`,
+    ])
+  }
+})
+
+Deno.test(`a repository's second waiting step takes the first one's place`, async () => {
+  const { seen, chain } = steppedChain()
+  const merges = blocked(`merges`, seen)
+  chain.due(merges.after)
+  chain.step(`acme/a`, ran(`old step`, seen))
+  chain.step(`acme/a`, ran(`new step`, seen))
+  merges.release()
+  await chain.settled()
+  expect(seen).toEqual([`merges starts`, `merges ends`, `new step runs`])
+})
+
+Deno.test(`a step that fails is logged and the next part runs`, async () => {
+  const { seen, chain } = steppedChain()
+  chain.step(`acme/a`, () => Promise.reject(secret()))
+  chain.due(ran(`pass`, seen))
+  await chain.settled()
+  expect(seen).toEqual([`dispatcher: merge chain failed: unexpected error`, `pass runs`])
+})
+
+Deno.test(`after an abort no step starts, and waiting ones are dropped with one line`, async () => {
+  const { seen, controller, chain } = steppedChain()
+  const merges = blocked(`merges`, seen)
+  chain.due(merges.after)
+  chain.step(`acme/a`, ran(`step a`, seen))
+  chain.step(`acme/b`, ran(`step b`, seen))
+  controller.abort()
+  chain.step(`acme/c`, ran(`step c`, seen))
+  merges.release()
+  await chain.settled()
+  expect(seen).toEqual([
+    `merges starts`,
+    `dispatcher: stopping, no merge chain starts`,
+    `merges ends`,
+    `dispatcher: stopping, the waiting merge chain never runs`,
+  ])
+})
+
+Deno.test(`the loop watches main each poll, steps a passed repository, and waits for the read at the end`, async () => {
+  const seen: string[] = []
+  const controller = new AbortController()
+  const last = Promise.withResolvers<null>()
+  let reads = 0
+  let returned = false
+  let now = 0
+  const loop = dispatch({
+    refreshUsage: () => Promise.resolve(),
+    read: () => Promise.resolve(signals([], false)),
+    pass: () => Promise.resolve(),
+    mains: {
+      repos: () => Promise.resolve([`acme/a`]),
+      read: () => ++reads < 3 ? Promise.resolve({ number: 4, status: `success` }) : last.promise,
+      step: (repo) => {
+        seen.push(`step ${repo}`)
+        return Promise.resolve()
+      },
+    },
+    now: () => now,
+    sleep: async () => {
+      await settle()
+      now += POLL_MS
+      if (now >= 4 * POLL_MS) controller.abort()
+    },
+    log: (text) => seen.push(text),
+  }, controller.signal).then(() => returned = true)
+  await settle()
+  await settle()
+  await settle()
+  await settle()
+  await settle()
+  expect(seen).toEqual([`step acme/a`])
+  expect(reads).toBe(3)
+  expect(returned).toBe(false)
+  last.resolve(null)
+  await loop
+})
+
+Deno.test(`a merge step that rejects is logged by the chain and stepped again`, async () => {
+  const seen: string[] = []
+  const controller = new AbortController()
+  let now = 0
+  let steps = 0
+  await dispatch({
+    refreshUsage: () => Promise.resolve(),
+    read: () => Promise.resolve(signals([], false)),
+    pass: () => Promise.resolve(),
+    mains: {
+      repos: () => Promise.resolve([`acme/a`]),
+      read: () => Promise.resolve({ number: 4, status: `success` }),
+      step: () => {
+        seen.push(`step`)
+        return ++steps === 1 ? Promise.reject(secret()) : Promise.resolve()
+      },
+    },
+    now: () => now,
+    sleep: async () => {
+      await settle()
+      now += POLL_MS
+      if (now >= 6 * POLL_MS) controller.abort()
+    },
+    log: (text) => seen.push(text),
+  }, controller.signal)
+  expect(seen).toEqual([`step`, `dispatcher: merge chain failed: unexpected error`, `step`])
 })

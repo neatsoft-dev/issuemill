@@ -12,10 +12,10 @@ import {
   type FakeMember,
   fakePeople,
   fakeWorkspace,
-  IMPORTED_NOTES,
   VIDEO_PERSON_INDEX,
   withStandIns,
 } from "./fake-data.ts"
+import { SMALL_THEMES } from "./fake-content.ts"
 
 /** A Tuesday noon: the weekdays below count back from it. */
 const NOW = new Date("2026-10-20T12:00:00Z")
@@ -46,18 +46,16 @@ Deno.test("no fake time lies after now, on any day of the week", () => {
   }
 })
 
-Deno.test("the first group's owner imported notes from a file on every day of the week", () => {
-  // Seed 7 on a Monday drew a first group whose owner wrote no note (spy4x/ringmaster-next#99).
-  const monday = new Date(`2026-11-16T12:00:00Z`)
-  for (let day = 0; day < 7; day++) {
-    const now = new Date(monday.getTime() + day * DAY * 60_000)
+Deno.test("the fake data has one writer's imported notes on every day", () => {
+  // 2026-11-16 drew the first group's owner no notes, which left the demo without an import.
+  for (let day = 0; day < 60; day++) {
+    const now = new Date(NOW.getTime() + day * DAY * 60_000)
     for (const seed of [7, 42]) {
-      const [first] = fakeDemoData(seed, now).groups
-      const fromFile = first.notes.filter((note) => note.fromFile)
-      expect(fromFile.length).toBeGreaterThan(0)
-      expect(fromFile.length).toBeLessThanOrEqual(IMPORTED_NOTES)
-      expect(fromFile.every((note) => note.author === first.owner)).toBe(true)
-      expect(new Set(fromFile.map((note) => note.createdAgo)).size).toBe(1)
+      const imported = fakeDemoData(seed, now).groups.flatMap((group) =>
+        group.notes.filter((note) => note.fromFile)
+      )
+      expect(imported.length).toBeGreaterThan(0)
+      expect(new Set(imported.map((note) => note.author)).size).toBe(1)
     }
   }
 })
@@ -209,7 +207,8 @@ Deno.test("about half the people keep notes of their own, written after they joi
 
 Deno.test("recent sign-ups share small groups, and the video's person edits in one", () => {
   const { users, groups } = fakeDemoData(1, NOW)
-  const small = groups.filter((group) => group.createdAgo < 12 * DAY)
+  const names = new Set(SMALL_THEMES.map((theme) => theme.name))
+  const small = groups.filter((group) => names.has(group.name))
   expect(small.length).toBeGreaterThanOrEqual(16)
   for (const group of small) {
     expect(group.members.length).toBeGreaterThan(0)
@@ -262,6 +261,17 @@ Deno.test("subscriptions include paying, past-due, cancelled, ending and trial g
   expect(active.paymentsAgo.length).toBeGreaterThan(1)
 })
 
+Deno.test("one group started paying this week and the cancelled one ended this week", () => {
+  for (const seed of [1, 42, 7_001]) {
+    const { subscriptions } = fakeDemoData(seed, NOW)
+    const thisWeek = (ago: number) => ago > 0 && ago < 7 * DAY
+    const started = subscriptions.filter((s) => s.everActive && thisWeek(s.customerSinceAgo))
+    expect(started.map((s) => s.status)).toEqual([BillingStatus.Active])
+    const canceled = subscriptions.find((s) => s.status === BillingStatus.Canceled)!
+    expect(thisWeek(-canceled.periodEndIn)).toBe(true)
+  }
+})
+
 Deno.test("the operator refunds a paid subscription and gives a trial more time", () => {
   const { operator, subscriptions } = fakeDemoData(1, NOW)
   const refund = operator.actions.find((action) => action.kind === `refund`)
@@ -271,6 +281,17 @@ Deno.test("the operator refunds a paid subscription and gives a trial more time"
   if (refund?.kind !== `refund` || time?.kind !== `time-given`) return
   expect(subscriptions[refund.subscription].paymentsAgo.length).toBeGreaterThan(0)
   expect(subscriptions[time.subscription].status).toBe(BillingStatus.Trialing)
+})
+
+Deno.test("the operator gives Pro free to a group after its subscription ended, until a later date", () => {
+  const { operator, subscriptions } = fakeDemoData(1, NOW)
+  const gift = operator.actions.find((action) => action.kind === `plan-given`)
+  if (gift?.kind !== `plan-given`) throw new Error(`the demo data has no gift`)
+  const ended = subscriptions[gift.subscription]
+  expect(ended.status).toBe(BillingStatus.Canceled)
+  expect(gift.ago).toBeGreaterThan(0)
+  expect(gift.ago).toBeLessThan(-ended.periodEndIn)
+  expect(gift.endsIn).toBeGreaterThan(0)
 })
 
 Deno.test("the newsletter grows over months and has three sent issues", () => {

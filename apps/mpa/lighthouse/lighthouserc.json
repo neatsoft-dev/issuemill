@@ -19,6 +19,7 @@
         "http://lighthouse.invalid/subscribe",
         "http://lighthouse.invalid/blog",
         "http://lighthouse.invalid/blog/how-the-website-speed-check-works",
+        "http://lighthouse.invalid/blog/how-the-speed-check-measures-a-live-figure",
         "http://lighthouse.invalid/es/pricing"
       ],
       "numberOfRuns": 3,

@@ -1,12 +1,19 @@
 import { expect } from "@std/expect"
+import type postgres from "postgres"
+import { listenForInboxNews } from "./inbox-news.ts"
+import { listenForPictureStates } from "@server/auth/picture-state.ts"
 import { describe, it } from "@std/testing/bdd"
 import { drainMicrotasks, FakeClock, FakeSocket } from "@spy4x/realtime/testing"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import { GroupError } from "@domain/groups"
-import { AttachmentError, NoteError, NoteVersionConflictError } from "@domain/notes"
+import { AttachmentError } from "@domain/attachments"
+import { NoteError, NoteVersionConflictError } from "@domain/notes"
+import { TagError, TagVersionConflictError } from "@domain/tags"
 import {
   AccessError,
   type Actor,
+  guestRefusal,
+  GuestRefusalError,
   parsePictureRequest,
   PictureError,
   pictureSignPayloadSchema,
@@ -14,6 +21,7 @@ import {
 } from "@domain/identity"
 import type { OperationCall } from "@spy4x/realtime/operations"
 import { IdempotencyError } from "@spy4x/server/idempotency"
+import { FILES_OFF_MESSAGE, FilesOffError } from "@server/files/files.ts"
 import { buildAuthData } from "../_testing/fake-auth.ts"
 import { POLICY_CLOSE_CODE, Realtime, type RealtimeOptions, toRequestError } from "./realtime.ts"
 import type { AppAuthState } from "./sign-in.ts"
@@ -97,6 +105,21 @@ describe("realtime socket service", () => {
     expect(socket.frames()).toEqual([
       { kind: "server.result", requestId: "r1", payload: { created: true } },
     ])
+    h.realtime.shutdown()
+  })
+
+  it("marks every call of a view-as socket as a view, so the command bus refuses its commands", async () => {
+    const h = harness()
+    const auth = { ...buildAuthData({ session: { id: 10 } }), viewAs: { operatorId: 7 } }
+    // The session as the hub reads it on each frame carries no view: the socket remembers it.
+    h.sessions.set(10, buildAuthData({ session: { id: 10 } }))
+    const socket = new FakeSocket("wss://app.example.com/api/ws")
+    socket.openFromPeer()
+    h.realtime.attach(socket, auth)
+
+    await send(socket, create("r1"))
+
+    expect(h.calls.map((call) => call.actor.viewAs)).toEqual([{ operatorId: 7 }])
     h.realtime.shutdown()
   })
 
@@ -460,6 +483,133 @@ describe("realtime access loss", () => {
   })
 })
 
+/** Simulates Postgres dropping notifications during an outage and resubscribing without replay. */
+async function listen(h: Harness, expectedChannel = "user_notification") {
+  let online = true
+  let change!: (payload: string) => void
+  let subscribed!: () => void
+  const sql = {
+    listen(channel: string, message: typeof change, onListen: () => void) {
+      expect(channel).toBe(expectedChannel)
+      change = message
+      subscribed = () => onListen?.()
+      subscribed()
+      // Like a reconnected client, retain both callbacks even after unlisten.
+      return Promise.resolve({ unlisten: () => Promise.resolve() })
+    },
+  } as postgres.Sql
+  const stop = expectedChannel === "user_picture"
+    ? await listenForPictureStates(
+      sql,
+      (id) => h.realtime.notifyUserChange(id),
+      () => h.realtime.refreshInboxes(),
+    )
+    : await listenForInboxNews(sql, h.realtime)
+  return {
+    stop,
+    notify(userId: number) {
+      if (online) change(JSON.stringify({ userId }))
+    },
+    disconnect() {
+      online = false
+    },
+    reconnect() {
+      online = true
+      subscribed()
+    },
+  }
+}
+
+for (const channel of ["user_picture", "user_notification"]) {
+  it(`recovers a missed ${channel} change with staggered hints to each user's own tabs`, async () => {
+    const h = harness()
+    const first = connect(h, 1)
+    const second = connect(h, 1, 11)
+    const other = connect(h, 2)
+    const db = await listen(h, channel)
+    await h.clock.advance(3_000)
+    expect(first.frames()).toEqual([])
+    expect(other.frames()).toEqual([])
+
+    db.notify(1)
+    const hint = { kind: "change.hint", groupId: "user:1", aggregate: "user", sequence: 3_000 }
+    expect(first.frames()).toEqual([hint])
+    expect(second.frames()).toEqual([hint])
+    expect(other.frames()).toEqual([])
+    db.disconnect()
+    db.notify(2)
+    expect(other.frames()).toEqual([])
+    db.reconnect()
+    const newcomer = connect(h, 3)
+    await h.clock.advance(3_000)
+    expect(other.frames()).toEqual([{ ...hint, groupId: "user:2", sequence: 3_200 }])
+    expect(first.frames()).toEqual([hint, { ...hint, sequence: 3_100 }])
+    expect(second.frames()).toEqual(first.frames())
+    expect(newcomer.frames()).toEqual([])
+    await db.stop()
+    db.reconnect()
+    db.notify(3)
+    await h.clock.advance(3_000)
+    expect(newcomer.frames()).toEqual([])
+    h.realtime.shutdown()
+  })
+}
+
+describe("inbox listener", () => {
+  it("refreshes 31 connected users within three seconds", async () => {
+    const h = harness()
+    const tabs = Array.from({ length: 31 }, (_, i) => connect(h, i + 1))
+    const db = await listen(h)
+    db.reconnect()
+    await h.clock.advance(3_000)
+    for (const tab of tabs) expect(tab.frames()).toHaveLength(1)
+    await db.stop()
+    h.realtime.shutdown()
+  })
+
+  it("coalesces pending users and refreshes already served users after another gap", async () => {
+    const h = harness()
+    const first = connect(h, 1)
+    const other = connect(h, 2)
+    const db = await listen(h)
+    const timers = h.clock.pendingTimers
+    db.reconnect()
+    await h.clock.advance(100)
+    expect(first.frames()).toHaveLength(1)
+    expect(other.frames()).toHaveLength(0)
+    db.reconnect()
+    db.reconnect()
+    expect(h.clock.pendingTimers).toBe(timers + 1)
+    await h.clock.advance(3_000)
+    expect(first.frames()).toHaveLength(2)
+    expect(other.frames()).toHaveLength(1)
+    expect(h.clock.pendingTimers).toBe(timers)
+    await db.stop()
+    h.realtime.shutdown()
+  })
+
+  it("skips empty and closed sockets and cancels pending hints on shutdown", async () => {
+    const h = harness()
+    const db = await listen(h)
+    const timers = h.clock.pendingTimers
+    db.reconnect()
+    expect(h.clock.pendingTimers).toBe(timers)
+    const closed = connect(h, 1)
+    const live = connect(h, 2)
+    db.reconnect()
+    closed.close()
+    await h.clock.advance(3_000)
+    expect(closed.frames()).toEqual([])
+    expect(live.frames()).toHaveLength(1)
+    db.reconnect()
+    h.realtime.shutdown()
+    expect(h.clock.pendingTimers).toBe(0)
+    await h.clock.advance(3_000)
+    expect(live.frames()).toHaveLength(1)
+    await db.stop()
+  })
+})
+
 describe("realtime user hints", () => {
   it("hints every socket of the user who changed, and nobody else", async () => {
     const h = harness()
@@ -543,6 +693,7 @@ describe("toRequestError", () => {
     expect(code(new GroupError("ROLE_INSUFFICIENT", "x"))).toBe("forbidden")
     expect(code(new GroupError("USER_NOT_ACTIVE", "x"))).toBe("unauthorized")
     expect(code(new AccessError("MFA_REQUIRED", "x"))).toBe("unauthorized")
+    expect(code(new AccessError("VIEW_ONLY", "x"))).toBe("forbidden")
     expect(code(new IdempotencyError("KEY_REUSED", "x"))).toBe("conflict")
     expect(code(new IdempotencyError("IN_PROGRESS", "x"))).toBe("conflict")
     expect(code(new IdempotencyError("INVALID_KEY", "x"))).toBe("bad_request")
@@ -570,6 +721,10 @@ describe("toRequestError", () => {
   it("names each domain failure's own code as the reason, and a field failure's fields", () => {
     const reason = (error: unknown) => toRequestError(error)?.reason
     expect(reason(new GroupError("GROUP_NOT_FOUND", "x"))).toBe("GROUP_NOT_FOUND")
+    expect(reason(new NoteError("NOTE_NOT_FOUND", "x"))).toBe("NOTE_NOT_FOUND")
+    expect(reason(new NoteVersionConflictError(5))).toBe("VERSION_CONFLICT")
+    expect(reason(new TagError("TAG_NAME_TAKEN", "x"))).toBe("TAG_NAME_TAKEN")
+    expect(reason(new TagVersionConflictError(5))).toBe("VERSION_CONFLICT")
     expect(reason(new AttachmentError("FILE_TOO_LARGE", "x", 10))).toBe("FILE_TOO_LARGE")
     expect(reason(new IdempotencyError("KEY_REUSED", "x"))).toBe("IDEMPOTENCY_KEY_REUSED")
     expect(reason(new PictureError("UPLOAD_BUDGET", "x"))).toBe("UPLOAD_BUDGET")
@@ -586,6 +741,36 @@ describe("toRequestError", () => {
     expect((picture as RealtimeRequestError).fields).toEqual({
       size: { code: "min", values: { rule: 1 } },
     })
+  })
+
+  it("answers a call that needs the file store while files are off as a conflict naming FILES_OFF", () => {
+    const error = toRequestError(new FilesOffError())
+    expect(error).toMatchObject({
+      code: "conflict",
+      reason: "FILES_OFF",
+      message: FILES_OFF_MESSAGE,
+    })
+    expect(error?.details).toEqual({ code: "FILES_OFF" })
+  })
+
+  it("maps attachment upload limit refusals to conflict and rate_limited with their codes", () => {
+    expect(toRequestError(new AttachmentError("UPLOADS_PENDING", "wait"))).toMatchObject({
+      code: "conflict",
+      reason: "UPLOADS_PENDING",
+      details: { code: "UPLOADS_PENDING", limit: null },
+    })
+    expect(toRequestError(new AttachmentError("UPLOAD_BUDGET", "later"))).toMatchObject({
+      code: "rate_limited",
+      reason: "UPLOAD_BUDGET",
+      details: { code: "UPLOAD_BUDGET", limit: null },
+    })
+  })
+
+  it("answers a guest's refused command with the guest refusal REST sends", () => {
+    const { error } = guestRefusal("push")
+    expect(toRequestError(new GuestRefusalError("push"))).toEqual(
+      new RealtimeRequestError(error.code, error.message, error.details, error),
+    )
   })
 
   it("does not describe an unexpected failure", () => {

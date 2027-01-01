@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import type { IssueView } from "./github.ts"
+import { type IssueView, Redelivered, type Redelivery } from "./github.ts"
 import {
   confirmPublish,
   type PublishingRelease,
@@ -12,10 +12,11 @@ import { PUBLISH_MS, QUEUE_MS, WATCH_MS } from "./release-stop.ts"
 
 /**
  * The build and publish of a release (`release-publish.ts`) against faked Woodpecker, JSR and
- * GitHub reads and faked saves: one test per row of the state table in docs/engine-queue.md, "The
+ * GitHub reads and faked saves: one test per row of the state table in docs/queue-releases.md, "The
  * release's build and publish".
  */
 
+const COMMIT = `a`.repeat(40)
 const REPO = `spy4x/preact-components`
 const ISSUE = `acme/ringmaster-next#9`
 const PIPELINE = `https://ci.example.com/repos/15/pipeline/51`
@@ -40,16 +41,20 @@ const release = (over: Partial<PublishingRelease> = {}): PublishingRelease => ({
   version: `1.4.3`,
   pr: `${REPO}#7`,
   tag: `v1.4.3`,
+  mergeCommit: COMMIT,
   pipeline: null,
   error: null,
   attempts: 0,
   since: NOW,
+  resendTriedAt: null,
   ...over,
 })
 
 interface Setup {
-  /** What the tag lookup finds. */
-  found?: string | null
+  /** What the tag lookup finds; `false`: Woodpecker answers it has none. */
+  found?: string | null | false
+  /** What GitHub answers a redelivery. */
+  redeliver?: () => Promise<Redelivery>
   /** The pipeline's status. */
   status?: string | null
   /** The JSR refs that are published. */
@@ -74,13 +79,11 @@ function portsOf(setup: Setup = {}) {
   }
   const ports: PublishPorts = {
     reads: {
-      tagPipeline: (repo, tag) => {
-        reads.push(`lookup ${repo} ${tag}`)
-        return Promise.resolve(setup.found === undefined ? PIPELINE : setup.found)
-      },
-      pipelineStatus: (url) => {
-        reads.push(`status ${url}`)
-        return Promise.resolve(setup.status === undefined ? `success` : setup.status)
+      tagPipeline: (repo, tag, commit, saved) => {
+        reads.push(`verify ${repo} ${tag} ${commit} ${saved}`)
+        const url = saved ?? (setup.found === undefined ? PIPELINE : setup.found)
+        const status = setup.status === undefined ? `success` : setup.status
+        return Promise.resolve(url ? { url, status } : url === false ? false : null)
       },
       jsrPublished: (ref) => {
         reads.push(ref)
@@ -88,6 +91,11 @@ function portsOf(setup: Setup = {}) {
       },
     },
     github: {
+      redeliverTag: (repo, tag, commit) => {
+        saves.push([`send`, repo, tag, commit])
+        return setup.redeliver?.() ??
+          Promise.resolve({ kind: Redelivered.Sent, delivery: `7` })
+      },
       viewIssue: () =>
         setup.comments === null ? Promise.reject(new Error(`gh: not found`)) : Promise.resolve(
           {
@@ -108,6 +116,7 @@ function portsOf(setup: Setup = {}) {
       retry: (id, stage, error, attempts) => save(`retry`, id, stage, error, attempts),
       fail: (id, stage, error) => save(`fail`, id, stage, error),
       clock: (id, stage) => save(`clock`, id, stage),
+      resendTried: (id) => save(`resendTried`, id),
     },
     now: () => NOW,
   }
@@ -117,10 +126,22 @@ function portsOf(setup: Setup = {}) {
 const ID = release().id
 const BOTH = [`jsr:@spy4x/preact-ui@1.4.3`, `jsr:@spy4x/preact-system@1.4.3`]
 
+for (const pipeline of [null, PIPELINE]) {
+  Deno.test(`a ${pipeline ? "saved" : "new"} pipeline waits for a valid release identity`, async () => {
+    for (const over of [{ mergeCommit: null }, { mergeCommit: `abc` }, { tag: null }]) {
+      const { ports, saves, reads } = portsOf()
+      const lines = await watchTagBuild(ports, release({ ...over, pipeline }))
+      expect(saves).toEqual([])
+      expect(reads).toEqual([])
+      expect(lines[0]).toContain(`tag or merge commit`)
+    }
+  })
+}
+
 Deno.test(`a tag-build release with no pipeline saves the listed one and judges it in the same pass`, async () => {
   const { ports, saves, reads } = portsOf()
   const lines = await watchTagBuild(ports, release())
-  expect(reads).toEqual([`lookup ${REPO} v1.4.3`, `status ${PIPELINE}`])
+  expect(reads).toEqual([`verify ${REPO} v1.4.3 ${COMMIT} null`])
   expect(saves).toEqual([[`pipeline`, ID, PIPELINE], [`built`, ID]])
   expect(lines).toEqual([`release of ${REPO} 1.4.3: the tag build ${PIPELINE} passed`])
 })
@@ -129,14 +150,110 @@ Deno.test(`a tag Woodpecker does not list, or cannot read, is a line and leaves 
   const { ports, saves, reads } = portsOf({ found: null })
   const lines = await watchTagBuild(ports, release())
   expect(saves).toEqual([])
-  expect(reads).toEqual([`lookup ${REPO} v1.4.3`])
-  expect(lines).toEqual([`release of ${REPO} 1.4.3: Woodpecker lists no pipeline of v1.4.3 yet`])
+  expect(reads).toEqual([`verify ${REPO} v1.4.3 ${COMMIT} null`])
+  expect(lines).toEqual([
+    `release of ${REPO} 1.4.3: could not verify a Woodpecker pipeline for v1.4.3 at ${COMMIT}`,
+  ])
+})
+
+const TEN_MINUTES = 10 * 60_000
+const UNVERIFIED =
+  `release of ${REPO} 1.4.3: could not verify a Woodpecker pipeline for v1.4.3 at ${COMMIT}`
+const TRIED = [`resendTried`, ID]
+const SENT = [`send`, REPO, `v1.4.3`, COMMIT]
+
+Deno.test(`a tag with no pipeline 10 minutes into tag-build has its push sent again, the try saved first`, async () => {
+  const { ports, saves } = portsOf({ found: false })
+  const lines = await watchTagBuild(ports, release({ since: before(TEN_MINUTES) }))
+  expect(saves).toEqual([TRIED, SENT])
+  expect(lines).toEqual([
+    UNVERIFIED,
+    `release of ${REPO} 1.4.3: its tag push was sent again (delivery 7)`,
+  ])
+})
+
+Deno.test(`a tag push is sent again only 10 minutes after the last try`, async () => {
+  const since = before(3 * TEN_MINUTES)
+  const early = portsOf({ found: false })
+  await watchTagBuild(early.ports, release({ since, resendTriedAt: before(TEN_MINUTES - 1) }))
+  expect(early.saves).toEqual([])
+  const due = portsOf({ found: false })
+  await watchTagBuild(due.ports, release({ since, resendTriedAt: before(TEN_MINUTES) }))
+  expect(due.saves).toEqual([TRIED, SENT])
+})
+
+Deno.test(`no tag push is sent under 10 minutes, for a listed or saved pipeline, or when Woodpecker does not answer`, async () => {
+  const old = before(TEN_MINUTES)
+  const cases: [Setup, Partial<PublishingRelease>][] = [
+    [{ found: false }, { since: before(TEN_MINUTES - 1) }],
+    [{ status: null }, { since: old }],
+    [{ status: null }, { since: old, pipeline: PIPELINE }],
+    [{ found: null }, { since: old }],
+  ]
+  for (const [setup, over] of cases) {
+    const { ports, saves } = portsOf(setup)
+    await watchTagBuild(ports, release(over))
+    expect(saves.filter(([name]) => name !== `pipeline`)).toEqual([])
+  }
+})
+
+Deno.test(`a tag push is sent once Woodpecker answers again, with no time kept from the silence`, async () => {
+  const setup: Setup = { found: null }
+  const { ports, saves } = portsOf(setup)
+  const row = release({ since: before(TEN_MINUTES) })
+  await watchTagBuild(ports, row)
+  expect(saves).toEqual([])
+  setup.found = false
+  await watchTagBuild(ports, row)
+  expect(saves).toEqual([TRIED, SENT])
+})
+
+Deno.test(`a tag-build release at its 3 hours fails with no push sent`, async () => {
+  const { ports, saves } = portsOf({ found: false })
+  await watchTagBuild(ports, release({ since: before(WATCH_MS) }))
+  expect(saves.map(([name]) => name)).toEqual([`fail`])
+})
+
+Deno.test(`a release that left tag-build before the try is saved sends nothing`, async () => {
+  const { ports, saves } = portsOf({ found: false, stays: false })
+  expect(await watchTagBuild(ports, release({ since: before(TEN_MINUTES) })))
+    .toEqual([UNVERIFIED])
+  expect(saves).toEqual([TRIED])
+})
+
+Deno.test(`a release with no clock starts it and sends no tag push`, async () => {
+  const { ports, saves } = portsOf({ found: false })
+  await watchTagBuild(ports, release({ since: null }))
+  expect(saves).toEqual([[`clock`, ID, `tag-build`]])
+})
+
+Deno.test(`a tag push GitHub refuses, throws on or cannot find is a line, and the release waits`, async () => {
+  const cases: [() => Promise<Redelivery>, string][] = [
+    [
+      () => Promise.resolve({ kind: Redelivered.Refused, why: `GitHub refused to redeliver 7` }),
+      `its tag push was not sent again: GitHub refused to redeliver 7`,
+    ],
+    [
+      () => Promise.resolve({ kind: Redelivered.Nothing, why: `no delivery names it` }),
+      `its tag push was not sent again: no delivery names it`,
+    ],
+    [
+      () => Promise.reject(new Error(`gh api repos/x/y/hooks failed`)),
+      `its tag push was not sent again: gh api repos/x/y/hooks failed`,
+    ],
+  ]
+  for (const [redeliver, line] of cases) {
+    const { ports, saves } = portsOf({ found: false, redeliver })
+    expect(await watchTagBuild(ports, release({ since: before(TEN_MINUTES) })))
+      .toEqual([UNVERIFIED, `release of ${REPO} 1.4.3: ${line}`])
+    expect(saves).toEqual([TRIED, SENT])
+  }
 })
 
 Deno.test(`a saved pipeline that passed moves the release to publish, with no second lookup`, async () => {
   const { ports, saves, reads } = portsOf()
   await watchTagBuild(ports, release({ pipeline: PIPELINE, error: `an earlier stop` }))
-  expect(reads).toEqual([`status ${PIPELINE}`])
+  expect(reads).toEqual([`verify ${REPO} v1.4.3 ${COMMIT} ${PIPELINE}`])
   expect(saves).toEqual([[`built`, ID]])
 })
 
@@ -151,7 +268,7 @@ Deno.test(`a created, pending or running pipeline leaves the release untouched w
 Deno.test(`an unreadable pipeline is a line and leaves the release untouched`, async () => {
   const { ports, saves } = portsOf({ status: null })
   expect(await watchTagBuild(ports, release({ pipeline: PIPELINE })))
-    .toEqual([`release of ${REPO} 1.4.3: could not read ${PIPELINE}`])
+    .toEqual([`release of ${REPO} 1.4.3: could not verify ${PIPELINE} for v1.4.3 at ${COMMIT}`])
   expect(saves).toEqual([])
 })
 
@@ -200,7 +317,7 @@ async function failsAt(cases: WaitCase[], limit: number, words: string) {
 Deno.test(`a tag build not listed or blocked fails the release 3 hours after it entered tag-build`, async () => {
   await failsAt(
     [
-      [{ found: null }, {}, `Woodpecker lists no pipeline of v1.4.3 yet`],
+      [{ found: null }, {}, `could not verify a Woodpecker pipeline for v1.4.3 at ${COMMIT}`],
       [
         { status: `blocked` },
         { pipeline: PIPELINE },
@@ -218,7 +335,11 @@ Deno.test(`a found tag build created, pending, running or unreadable fails the r
       [{ status: `created` }, { pipeline: PIPELINE }, `${PIPELINE} is created`],
       [{ status: `pending` }, { pipeline: PIPELINE }, `${PIPELINE} is pending`],
       [{ status: `running` }, { pipeline: PIPELINE }, `${PIPELINE} is running`],
-      [{ status: null }, { pipeline: PIPELINE }, `could not read ${PIPELINE}`],
+      [
+        { status: null },
+        { pipeline: PIPELINE },
+        `could not verify ${PIPELINE} for v1.4.3 at ${COMMIT}`,
+      ],
     ],
     QUEUE_MS,
     `24 hours`,
@@ -228,7 +349,7 @@ Deno.test(`a found tag build created, pending, running or unreadable fails the r
 Deno.test(`a tag build found in the same pass but unreadable waits past 3 hours`, async () => {
   const { ports, saves } = portsOf({ status: null })
   expect(await watchTagBuild(ports, release({ since: before(WATCH_MS) })))
-    .toEqual([`release of ${REPO} 1.4.3: could not read ${PIPELINE}`])
+    .toEqual([`release of ${REPO} 1.4.3: could not verify ${PIPELINE} for v1.4.3 at ${COMMIT}`])
   expect(saves).toEqual([[`pipeline`, ID, PIPELINE]])
 })
 

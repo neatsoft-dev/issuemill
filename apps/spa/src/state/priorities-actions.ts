@@ -1,7 +1,6 @@
 /**
- * What the Priorities page changes (spy4x/ringmaster#338 and #407): the order of projects, each
- * one's "Focus today" and weight, the share mode and the longest wait, edited as a draft and saved
- * once through `engine.priorities.set`, with Undo.
+ * What the Priorities page changes (spy4x/ringmaster#338 and #407): project weights
+ * and the longest wait, edited as a draft and saved once through `engine.priorities.set`, with Undo.
  *
  * `expected` is always the priorities the page holds as saved: the ones it opened with, the ones a
  * 409 named (`details.current`), or the ones the last save answered. Never the live read at submit
@@ -12,18 +11,11 @@
  */
 import { computed, signal } from "@preact/signals"
 import { type } from "arktype"
-import {
-  type Priorities,
-  type PrioritiesChange,
-  projectLabel,
-  type ShareMode,
-} from "@domain/engine"
+import type { Priorities, PrioritiesChange } from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import {
   draftOf,
   draftValue,
-  focusDraft,
-  moveDraft,
   type PrioritiesDraft,
   rebaseDraft,
   samePriorities,
@@ -45,6 +37,7 @@ export interface PrioritiesDependencies {
 
 /** Puts `priorities` into the projects read, if it holds one. */
 function applyPriorities(priorities: Priorities): void {
+  engineProjectsStore.saved()
   const engine = engineProjectsStore.engine.peek()
   if (engine) engineProjectsStore.engine.value = { ...engine, priorities }
 }
@@ -62,8 +55,6 @@ export const PRIORITIES_TOAST = `priorities`
 const PrioritiesNow = type({
   order: `string[]`,
   weights: `Record<string, number>`,
-  focus: `string[]`,
-  mode: `'share' | 'strict'`,
   waitHours: `number`,
 })
 
@@ -112,28 +103,10 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
     draft.value = draftOf(next)
   }
 
-  /** Moves the project at `from` to `to` in the draft. */
-  function move(from: number, to: number): void {
-    const now = draft.peek()
-    if (now && !pending.peek()) draft.value = moveDraft(now, from, to)
-  }
-
-  /** Turns `name`'s "Focus today" on or off in the draft. */
-  function setFocus(name: string, on: boolean): void {
-    const now = draft.peek()
-    if (now && !pending.peek()) draft.value = focusDraft(now, name, on)
-  }
-
   /** Sets `name`'s weight in the draft. */
   function setWeight(name: string, weight: number): void {
     const now = draft.peek()
     if (now && !pending.peek()) draft.value = weightDraft(now, name, weight)
-  }
-
-  /** Sets the share mode in the draft. */
-  function setMode(mode: ShareMode): void {
-    const now = draft.peek()
-    if (now && !pending.peek()) draft.value = { ...now, mode }
   }
 
   /** Sets the longest wait in the draft, in hours, 0 for off. */
@@ -152,9 +125,10 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
   }
 
   /**
-   * Sends `value` over `expected`. Landed: put into the read and taken as saved, the draft too when
-   * `follow` (a save, or an Undo over a clean draft). A 409: the priorities now taken as saved and
-   * the draft carried onto them, with the notice. Any other refusal: its words, the draft kept.
+   * Sends `value` over `expected`. Landed: put into the read and taken as saved; the draft becomes
+   * them when `follow` (a save), else its edits are carried onto them (an Undo). A 409: the
+   * priorities now taken as saved and the draft carried onto them, with the notice. Any other
+   * refusal: its words, the draft kept.
    * Resolves with the change, or `null` when refused or disposed.
    */
   async function send(
@@ -168,8 +142,11 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
       const change = await engine.setPriorities({ value, expected })
       engine.applied(change.priorities)
       if (disposed) return null
+      const old = saved.peek()!
       saved.value = change.priorities
-      if (follow) draft.value = draftOf(change.priorities)
+      draft.value = follow
+        ? draftOf(change.priorities)
+        : rebaseDraft(draft.peek()!, old, change.priorities)
       conflict.value = false
       return change
     } catch (cause) {
@@ -207,9 +184,7 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
     ports.toast({
       id: PRIORITIES_TOAST,
       title: appText(`Priorities.saved`),
-      body: priorities.order.length > 0
-        ? appText(`Priorities.savedBody`, { name: projectLabel(priorities.order[0]) })
-        : ``,
+      body: ``,
       dataE2E: `priorities-toast`,
       action: {
         label: appText(`UndoToast.undo`),
@@ -220,7 +195,7 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
   }
 
   /**
-   * Saves the draft once: its order, focus, weights, mode and wait, over the saved priorities as
+   * Saves the draft once: its order, weights and wait, over the saved priorities as
    * `expected`. A clean draft or a save on its way sends nothing.
    */
   async function save(): Promise<void> {
@@ -234,8 +209,8 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
   /** Puts `previous` back over `landed`, the priorities the save answered, from the toast's Undo. */
   async function undo(previous: Priorities, landed: Priorities): Promise<void> {
     if (pending.peek() || disposed) return
-    ports.focusList?.()
-    const change = await send(previous, landed, unsaved.peek() === 0)
+    const change = await send(previous, landed, false)
+    if (!disposed) ports.focusList?.()
     if (change) announce(change)
   }
 
@@ -252,10 +227,7 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
     message,
     unsaved,
     read,
-    move,
-    setFocus,
     setWeight,
-    setMode,
     setWait,
     discard,
     save,

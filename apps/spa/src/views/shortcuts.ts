@@ -1,9 +1,10 @@
-import { CHAT_PATH, RINGMASTER_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
-import { GO_TO_KEYS } from "@ui/frame.tsx"
+import { CHAT_PATH, RINGMASTER_PATHS, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
+import { GO_TO_KEYS } from "@ui/shell/frame.tsx"
 import { PROFILE_KEYS } from "@ui/app-palette.tsx"
-import { generalRows, SHORTCUT_GROUPS, type ShortcutRow } from "@ui/shortcuts.tsx"
-import type { PageCommand } from "@ui/search-palette.tsx"
-import { englishText } from "@ui/message.ts"
+import { generalRows, SHORTCUT_GROUPS, type ShortcutRow } from "@ui/shell/shortcuts.tsx"
+import type { PageCommand } from "@ui/shell/search-palette.tsx"
+import type { GroupAction } from "@ui/groups/group-editor-screen.tsx"
+import { englishText } from "@ui/shell/message.ts"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { clip, waitingKey, type WaitingRow } from "@domain/engine"
 import { UNDO_KEYS } from "./use-undo-toast.ts"
@@ -14,8 +15,11 @@ export interface SpaShortcutPorts {
   openShortcuts: () => void
   /** The overview's own keys while it is open; `null` or left out on every other page. */
   overviewPage?: { openRange(): void; openCustomise(): void } | null
-  /** The benchmark page's keys while it is open; `null` or left out on every other page. */
-  benchmarkPage?: { run(): void; copy(): void } | null
+  /**
+   * Whether the benchmark page is open; left out, it is not. Its Run and Copy buttons bind `r` and
+   * `c` themselves (`BenchmarkScreen`), so these rows are listed only.
+   */
+  benchmarkPage?: boolean
   /**
    * The projects page's key while it is open; `null` or left out on every other page.
    * `addProject` is `null` while the server refuses the projects, so `c` is neither bound nor listed.
@@ -120,6 +124,7 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
     description,
     group: goTo,
     run: () => ports.navigate(href),
+    href,
   })
   const [show, close] = generalRows(ports.openShortcuts)
   return [
@@ -167,18 +172,8 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
       : []),
     ...(ports.benchmarkPage
       ? [
-        {
-          keys: "r",
-          description: `Shortcuts.runBenchmark`,
-          group: page,
-          run: ports.benchmarkPage.run,
-        },
-        {
-          keys: "c",
-          description: `Shortcuts.copyResults`,
-          group: page,
-          run: ports.benchmarkPage.copy,
-        },
+        { keys: "r", description: `Shortcuts.runBenchmark`, group: page },
+        { keys: "c", description: `Shortcuts.copyResults`, group: page },
       ]
       : []),
     ...(ports.nowPage ? NOW_ROWS.map((row) => ({ ...row, group: page })) : []),
@@ -203,8 +198,156 @@ const OVERVIEW_COMMANDS = [
   { id: "overview-customise", label: `Shortcuts.customise` },
 ] as const
 
-/** The note page's command in the palette, while a note an editor can change is open. */
-const NOTE_COMMANDS = [{ id: "note-attach", label: `AppShell.attachFiles` }] as const
+/** The benchmark page's commands in the palette, while it is open. */
+const BENCHMARK_COMMANDS = [
+  { id: "benchmark-run", label: `Shortcuts.runBenchmark` },
+  { id: "benchmark-copy", label: `Shortcuts.copyResults` },
+] as const
+
+/** What the open note page lets the palette do; see {@link NotePageActions}. */
+export type NoteAction = "attach" | "duplicate" | "move" | "copyLink" | "delete"
+
+/**
+ * The open note page's commands that the palette may run: only those the page offers now are
+ * present (a reader gets `copyLink` alone). `delete` opens the page's confirmation, never deletes.
+ */
+export type NotePageActions = Partial<Record<NoteAction, () => void>>
+
+/**
+ * The open tag page's commands: `delete` while its menu's "Delete tag" can be picked. It opens the
+ * page's confirmation, never deletes.
+ */
+export type TagPageActions = Partial<Record<"delete", () => void>>
+
+/**
+ * The open group page's commands, as its "More actions" menu offers them to the person now. Both
+ * exports download at once, as the menu's do; Transfer, Leave and Delete only open their dialogs.
+ */
+export type GroupPageActions = Partial<Record<GroupAction, () => void>>
+
+/**
+ * The actions of a page's menu (`groupMenuActions`, `tagMenuActions`) that the palette offers: those
+ * the menu shows and lets the person pick now, mapped to `null`. A hidden or disabled item is left
+ * out, since the palette cannot show the menu's reason line.
+ */
+export function readyActions<A extends string>(menu: Partial<Record<A, string | null>>): A[] {
+  return (Object.keys(menu) as A[]).filter((action) => menu[action] === null)
+}
+
+/** One action command of a page: its id, the action it runs, its label key and extra words. */
+interface ActionCommand<A extends string> {
+  id: string
+  action: A
+  label: string
+  aliases: readonly string[]
+}
+
+/**
+ * The note page's commands in the palette, in the order listed, each shown only while the page
+ * offers its action. Besides its English label, each is found by the words in `aliases`.
+ */
+const NOTE_COMMANDS: readonly ActionCommand<NoteAction>[] = [
+  { id: "note-attach", action: "attach", label: `AppShell.attachFiles`, aliases: [] },
+  {
+    id: "note-duplicate",
+    action: "duplicate",
+    label: `AppShell.duplicateNote`,
+    aliases: [`copy note`, `clone`, `дублировать`, `копия заметки`],
+  },
+  {
+    id: "note-move",
+    action: "move",
+    label: `AppShell.moveNote`,
+    aliases: [`move to group`, `перенести заметку`, `переместить`],
+  },
+  {
+    id: "note-copy-link",
+    action: "copyLink",
+    label: `AppShell.copyNoteLink`,
+    aliases: [`share link`, `url`, `ссылка`],
+  },
+  {
+    id: "note-delete",
+    action: "delete",
+    label: `AppShell.deleteNote`,
+    aliases: [`remove note`, `trash`, `удалить заметку`],
+  },
+]
+
+/** The tag page's command in the palette, as {@link NOTE_COMMANDS}. */
+const TAG_COMMANDS: readonly ActionCommand<"delete">[] = [
+  {
+    id: "tag-delete",
+    action: "delete",
+    label: `AppShell.deleteTag`,
+    aliases: [`remove tag`, `trash`, `удалить метку`, `удалить тег`],
+  },
+]
+
+/** The group page's commands in the palette, in its menu's order, as {@link NOTE_COMMANDS}. */
+const GROUP_COMMANDS: readonly ActionCommand<GroupAction>[] = [
+  {
+    id: "group-transfer",
+    action: "transfer",
+    label: `AppShell.transferGroup`,
+    aliases: [`hand over`, `new owner`, `передать группу`, `передать владение`],
+  },
+  {
+    id: "group-export",
+    action: "export",
+    label: `AppShell.exportGroup`,
+    aliases: [`download`, `backup`, `экспорт`, `скачать группу`],
+  },
+  {
+    id: "group-export-spreadsheets",
+    action: "exportSpreadsheets",
+    label: `AppShell.exportGroupSpreadsheets`,
+    aliases: [`csv`, `excel`, `zip`, `spreadsheet`, `accountant`, `таблицы`],
+  },
+  {
+    id: "group-leave",
+    action: "leave",
+    label: `AppShell.leaveGroup`,
+    aliases: [`quit group`, `exit group`, `покинуть группу`, `уйти из группы`],
+  },
+  {
+    id: "group-delete",
+    action: "delete",
+    label: `AppShell.deleteGroup`,
+    aliases: [`remove group`, `trash`, `удалить группу`],
+  },
+]
+
+/** The pages whose palette commands each run one of the page's actions; `null` while not open. */
+export interface ActionPages {
+  noteEditor: NotePageActions | null
+  tagEditor?: TagPageActions | null
+  groupEditor?: GroupPageActions | null
+}
+
+/** Each open action page's commands that it offers now, with the action each runs. */
+function offeredCommands(
+  open: ActionPages,
+): { id: string; label: string; aliases: readonly string[]; run: () => void }[] {
+  const offered = <A extends string>(
+    commands: readonly ActionCommand<A>[],
+    actions: Partial<Record<A, () => void>> | null | undefined,
+  ) =>
+    commands.flatMap((command) => {
+      const run = actions?.[command.action]
+      return run ? [{ ...command, run }] : []
+    })
+  return [
+    ...offered(NOTE_COMMANDS, open.noteEditor),
+    ...offered(TAG_COMMANDS, open.tagEditor),
+    ...offered(GROUP_COMMANDS, open.groupEditor),
+  ]
+}
+
+/** Runs the open page's action command `id`, if that page offers it now. */
+export function runActionCommand(id: string, open: ActionPages): void {
+  offeredCommands(open).find((command) => command.id === id)?.run()
+}
 
 /** How many characters of an ask's title a palette label shows before "…". */
 export const ASK_LABEL_CHARS = 60
@@ -388,29 +531,50 @@ function runCommands(t: Translator<string>, run: RunCommandState): PageCommand[]
 
 /**
  * The open page's commands in the palette, if it has any: labelled in the translator's language,
- * and found by their English label too. `now` is Now's "Needs you" rows while Now is open, `runs`
- * whether Runs is open and any of its filters set, `project` whether a project's page is open
- * and can stop its runs, and `run` what a run's open page can do.
+ * found by their English label and their aliases too, and showing the keys of the shortcut row
+ * with the same label. On a note, tag or group page, only the commands that page offers now. `now`
+ * is Now's "Needs you" rows while Now is open, `runs` whether Runs is open and any of its filters
+ * set, `project` whether a project's page is open and can stop its runs, and `run` what a run's
+ * open page can do.
  */
 export function pageCommands(
   t: Translator<string>,
   open: {
     overview: boolean
-    noteEditor: boolean
+    benchmark: boolean
     now?: readonly WaitingRow[] | null
     runs?: { filtered: boolean } | null
     project?: { stopAll: boolean } | null
     run?: RunCommandState | null
-  },
+  } & ActionPages,
+  rows: readonly ShortcutRow[],
 ): PageCommand[] | undefined {
-  const commands = open.overview ? OVERVIEW_COMMANDS : open.noteEditor ? NOTE_COMMANDS : undefined
-  if (!commands && open.now) return nowCommands(t, open.now)
-  if (!commands && open.runs) return runsCommands(t, open.runs.filtered)
-  if (!commands && open.project) return projectCommands(t, open.project.stopAll)
-  if (!commands && open.run) return runCommands(t, open.run)
-  return commands?.map((command) => ({
-    id: command.id,
-    label: t.t(command.label),
-    aliases: [englishText(command.label)],
-  }))
+  const actions = offeredCommands(open)
+  const own:
+    | readonly { id: string; label: string; aliases?: readonly string[] }[]
+    | undefined = open.overview
+      ? OVERVIEW_COMMANDS
+      : open.benchmark
+      ? BENCHMARK_COMMANDS
+      : open.noteEditor || open.tagEditor || open.groupEditor
+      ? actions
+      : undefined
+  const commands: PageCommand[] | undefined = own
+    ? own.map((command) => ({
+      id: command.id,
+      label: t.t(command.label),
+      aliases: command.aliases,
+      englishWords: [englishText(command.label)],
+    }))
+    : open.now
+    ? nowCommands(t, open.now)
+    : open.runs
+    ? runsCommands(t, open.runs.filtered)
+    : open.project
+    ? projectCommands(t, open.project.stopAll)
+    : open.run
+    ? runCommands(t, open.run)
+    : undefined
+  const keys = new Map(rows.map((row) => [t.t(row.description), row.keys]))
+  return commands?.map((command) => ({ ...command, kbd: keys.get(command.label) }))
 }

@@ -14,7 +14,11 @@ import {
   CONTACT_MESSAGES_PER_IP,
   createContactRateLimit,
 } from "../middlewares/contact-rate-limit.ts"
-import { CONTACT_NOT_STORED, createContactMessagesRoute } from "./contact-messages.ts"
+import {
+  CONTACT_MAX_BYTES,
+  CONTACT_NOT_STORED,
+  createContactMessagesRoute,
+} from "./contact-messages.ts"
 
 /** A new in-process store each call, standing in for the limiter's share of Valkey. */
 function memoryStore(): RateLimitStore {
@@ -51,9 +55,10 @@ interface Built {
 }
 
 function buildApp(
-  { failStore = false, limitStore = memoryStore }: {
+  { failStore = false, limitStore = memoryStore, limit }: {
     failStore?: boolean
     limitStore?: () => RateLimitStore
+    limit?: number
   } = {},
 ): Built {
   const stored: NewContactMessage[] = []
@@ -62,6 +67,7 @@ function buildApp(
     webAppUrl: WEB_APP_URL,
     rateLimit: createContactRateLimit({
       store: limitStore,
+      limit,
       onStoreError: () => logged.push(`rate limit store failed`),
     }),
     store: (message) => {
@@ -80,11 +86,39 @@ function send(
   body: unknown,
   headers: Record<string, string> = sameOriginWithoutCookieHeaders,
 ) {
+  return sendRaw(app, JSON.stringify(body), headers)
+}
+
+function sendRaw(
+  app: Built["app"],
+  body: string,
+  headers: Record<string, string> = sameOriginWithoutCookieHeaders,
+) {
   return app.request(`${API_URL}/contact-messages`, {
     method: `POST`,
     headers: { "x-real-ip": `203.0.113.7`, ...headers },
-    body: JSON.stringify(body),
+    body,
   })
+}
+
+const HONEYPOT = { ...MESSAGE, website: `https://spam.example` }
+const INVALID = { ...MESSAGE, email: `ann` }
+const MALFORMED = `{`
+const OVERSIZED = JSON.stringify({ ...MESSAGE, message: `a`.repeat(CONTACT_MAX_BYTES) })
+
+/** One more post than the default limit of the same kind, each answered with `status`. */
+async function sendPastLimit(app: Built["app"], body: string, status: number) {
+  for (let i = 0; i <= CONTACT_MESSAGES_PER_IP; i++) {
+    expect((await sendRaw(app, body)).status).toBe(status)
+  }
+}
+
+/** Sends `count` valid messages, each with its own id, all accepted. */
+async function sendAccepted(app: Built["app"], count: number) {
+  for (let i = 0; i < count; i++) {
+    const id = `0193a5e0-0000-7000-8000-00000000001${i}`
+    expect((await send(app, { ...MESSAGE, id })).status).toBe(202)
+  }
 }
 
 describe(`POST /api/contact-messages`, () => {
@@ -135,10 +169,7 @@ describe(`POST /api/contact-messages`, () => {
 
   it(`refuses the post after ${CONTACT_MESSAGES_PER_IP} in an hour from one IP, with Retry-After`, async () => {
     const { app, stored } = buildApp()
-    for (let i = 0; i < CONTACT_MESSAGES_PER_IP; i++) {
-      const id = `0193a5e0-0000-7000-8000-00000000001${i}`
-      expect((await send(app, { ...MESSAGE, id })).status).toBe(202)
-    }
+    await sendAccepted(app, CONTACT_MESSAGES_PER_IP)
     const refused = await send(app, { ...MESSAGE, id: `0193a5e0-0000-7000-8000-000000000099` })
     expect(refused.status).toBe(429)
     expect(Number(refused.headers.get(`retry-after`))).toBeGreaterThan(0)
@@ -148,6 +179,59 @@ describe(`POST /api/contact-messages`, () => {
       "x-real-ip": `203.0.113.8`,
     })
     expect(other.status).toBe(202)
+  })
+
+  it(`does not count honeypot posts against the limit`, async () => {
+    const { app, stored } = buildApp()
+    await sendPastLimit(app, JSON.stringify(HONEYPOT), 202)
+    await sendPastLimit(app, JSON.stringify({ ...INVALID, website: HONEYPOT.website }), 202)
+    expect((await send(app, MESSAGE)).status).toBe(202)
+    expect(stored).toEqual([MESSAGE])
+  })
+
+  it(`does not count posts that fail validation against the limit`, async () => {
+    const { app, stored } = buildApp()
+    await sendPastLimit(app, JSON.stringify(INVALID), 400)
+    expect((await send(app, MESSAGE)).status).toBe(202)
+    expect(stored).toEqual([MESSAGE])
+  })
+
+  it(`does not count malformed or oversized posts against the limit`, async () => {
+    const { app, stored } = buildApp()
+    await sendPastLimit(app, MALFORMED, 400)
+    await sendPastLimit(app, OVERSIZED, 413)
+    expect((await send(app, MESSAGE)).status).toBe(202)
+    expect(stored).toEqual([MESSAGE])
+  })
+
+  it(`refuses a deeply nested post as invalid, under the limit and over it`, async () => {
+    const { app, stored } = buildApp()
+    const deep = `[`.repeat(10_000) + `]`.repeat(10_000)
+    const nested = [`{"email":${deep}}`, `{"name":${deep}}`, `{"other":${deep}}`, deep]
+    for (const body of nested) await sendPastLimit(app, body, 400)
+    await sendAccepted(app, CONTACT_MESSAGES_PER_IP)
+    for (const body of nested) expect((await sendRaw(app, body)).status).toBe(400)
+    expect(stored).toHaveLength(CONTACT_MESSAGES_PER_IP)
+  })
+
+  it(`answers posts it would not store as before once the limit is used up`, async () => {
+    const { app } = buildApp()
+    await sendAccepted(app, CONTACT_MESSAGES_PER_IP)
+    expect((await send(app, MESSAGE, crossSiteHeaders)).status).toBe(403)
+    expect((await sendRaw(app, MALFORMED)).status).toBe(400)
+    expect((await sendRaw(app, OVERSIZED)).status).toBe(413)
+    expect((await send(app, HONEYPOT)).status).toBe(202)
+    expect((await send(app, INVALID)).status).toBe(400)
+  })
+
+  it(`accepts as many messages an hour as the limit it is given`, async () => {
+    const { app, stored } = buildApp({ limit: 60 })
+    await sendAccepted(app, 6)
+    expect(stored).toHaveLength(6)
+  })
+
+  it(`refuses to start with a limit of 0`, () => {
+    expect(() => buildApp({ limit: 0 })).toThrow(`limit must be >= 1`)
   })
 
   it(`lets a message through when the rate limit's store is down`, async () => {

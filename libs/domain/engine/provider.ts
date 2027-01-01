@@ -26,39 +26,50 @@ export interface OfferedAccount {
   provider: Provider
 }
 
-/** Accounts in configuration order after checking membership, sign-in and holds. */
+/** A group's accounts that may start runs, each with its share and its recent starts. */
 export interface ProviderPool {
-  claude: string
-  available: OfferedAccount[]
-  /** The configured Claude reviewer is out of quota, with no login or failure hold. */
-  claudeQuota?: boolean
+  available: readonly WeightedAccount[]
+}
+
+interface WeightedAccount extends OfferedAccount {
+  weight: number
+  starts: number
+}
+
+/** Prefer fewer starts per unit of weight. Zero-weight accounts are reserves. */
+function compareAccounts(a: WeightedAccount, b: WeightedAccount): number {
+  if (!a.weight || !b.weight) return b.weight - a.weight || a.starts - b.starts
+  return a.starts / a.weight - b.starts / b.weight || b.weight - a.weight
 }
 
 /**
- * Prefer the assigned account. A configured group restricts writes to its available accounts
- * and Read/Plan to its chosen Claude login, except a pinned batch read without tools.
+ * Whether `provider`'s agent may run `mode`: a read run is Claude Code's only, a planning run
+ * Claude Code's or Antigravity's, and any other run every agent's.
+ */
+function supportsMode(provider: Provider, mode: RunMode): boolean {
+  if (mode === RunMode.Read) return provider === Provider.Claude
+  if (mode === RunMode.Plan) return [Provider.Claude, Provider.Antigravity].includes(provider)
+  return true
+}
+
+/**
+ * The account and agent a run in `mode` starts on, `null` for none: the next one of `pool` by
+ * weight, else, without a pool, `account`. An account whose agent cannot run `mode`
+ * ({@link supportsMode}) is never one.
  */
 export function runPlacement(
   mode: RunMode,
   account: string,
   provider: Provider,
   pool?: ProviderPool,
-  batchReview = false,
 ): OfferedAccount | null {
-  const readOnly = mode === RunMode.Read || mode === RunMode.Plan
   if (pool) {
-    const primary = pool.available.find((entry) => entry.account === account)
-    if (!readOnly) return primary ?? pool.available[0] ?? null
-    if (primary?.provider === Provider.Claude) return primary
-    const claude = pool.available.find((entry) =>
-      entry.account === pool.claude && entry.provider === Provider.Claude
-    )
-    if (claude) return claude
-    if (batchReview && mode === RunMode.Read && pool.claudeQuota) {
-      return pool.available.find((entry) => entry.provider === Provider.Codex) ?? null
+    let best: WeightedAccount | undefined
+    for (const entry of pool.available) {
+      if (!supportsMode(entry.provider, mode)) continue
+      if (!best || compareAccounts(entry, best) < 0) best = entry
     }
-    return null
+    return best ? { account: best.account, provider: best.provider } : null
   }
-  if (readOnly && provider !== Provider.Claude) return null
-  return { account, provider }
+  return supportsMode(provider, mode) ? { account, provider } : null
 }

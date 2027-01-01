@@ -8,7 +8,7 @@
  */
 import { type } from "arktype"
 import type postgres from "postgres"
-import type { MappedRow } from "@server/engine-mirror/read-snapshot.ts"
+import type { MappedRow } from "./row.ts"
 import { mapColumns, tableSpec } from "./rows.ts"
 
 /** Runs `gh` with `args` and no shell until `signal` aborts; injected so tests fake GitHub. */
@@ -26,6 +26,9 @@ export const GH_TIMEOUT_MS = 30_000
  */
 export const RECHECK_MS = 60 * 60_000
 
+/** How long after a run ended the PRs it names, and never stored, are still read. */
+const RUN_PR_MS = 14 * 24 * 60 * 60_000
+
 /** The fields `gh pr view --json state,mergedAt,additions,deletions,title,mergeCommit` prints. */
 const PrView = type({
   state: `string`,
@@ -37,7 +40,7 @@ const PrView = type({
 })
 
 /** A repository as `gh --repo` takes it, so no value from a transcript can pass as a flag. */
-export const REPO = /^\w[\w.-]*\/\w[\w.-]*$/
+export const REPO = /^\w[\w.-]*\/(?!\.{1,2}$)[\w.-]+$/
 
 const PR_STATS = tableSpec(`pr_stats`)
 
@@ -68,32 +71,53 @@ export interface PrStatsResult {
 }
 
 /**
- * Reads state, merge time, size, title and merge commit from GitHub for up to `limit` PRs of
- * `engine_session_prs` that are not yet final in `engine_pr_stats`: never-read ones first, then the least recently read, then
- * the earliest linked, then by URL. MERGED and CLOSED rows are final and never read again; any
+ * Reads state, merge time, size, title and merge commit from GitHub for up to `limit` PRs that are
+ * not yet final in `engine_pr_stats`: those of `engine_session_prs`, and those of `v_run_prs` that a
+ * run ended in the last 14 days names, or that have a stored row. Never-read ones go first,
+ * then the least recently read, then the earliest linked (a session link's `at`, else the run's
+ * end), then by URL. MERGED and CLOSED rows are final and never read again; any
  * other row is read again only once `recheckMs` (an hour) has passed since its `checked_at`. A
  * `gh` error, bad output, a value the column refuses, or an odd repository or number only moves
  * the PR's `checked_at`, so it waits that long, then behind the others.
  *
- * The order is the old engine's SQLite query, `GROUP BY sp.url ORDER BY p.checked_at IS NOT NULL,
- * p.checked_at, MIN(sp.at), sp.url`: SQLite takes the repository and number from the row holding
- * `MIN(sp.at)`, as `DISTINCT ON` does here, and compares text by bytes, as `COLLATE "C"` does.
+ * For session links the order is the old engine's SQLite query, `GROUP BY sp.url ORDER BY
+ * p.checked_at IS NOT NULL, p.checked_at, MIN(sp.at), sp.url`: SQLite takes the repository and
+ * number from the row holding `MIN(sp.at)`, as `DISTINCT ON` does here, and compares text by bytes,
+ * as `COLLATE "C"` does.
  */
 export async function refreshPrStats(options: PrStatsOptions): Promise<PrStatsResult> {
   const { sql, gh, limit = 50, ghTimeoutMs = GH_TIMEOUT_MS, recheckMs = RECHECK_MS } = options
   const output = { stored: 0, changed: 0 }
   const readBefore = new Date(options.now.getTime() - recheckMs).toISOString()
+  const runsSince = new Date(options.now.getTime() - RUN_PR_MS).toISOString()
   try {
+    // One row per PR, whatever letter case or source names it: the stored row's URL, else the
+    // first session link's, else one built from the first run's text.
     const due = await sql<{ url: string; repo: string; number: number }[]>`
-      SELECT url, repo, number FROM (
-        SELECT DISTINCT ON (sp.url) sp.url, sp.repo, sp.number, sp.at, p.checked_at
-        FROM engine_session_prs sp LEFT JOIN engine_pr_stats p ON p.url = sp.url
-        WHERE sp.repo IS NOT NULL AND sp.number IS NOT NULL
-          AND COALESCE(p.state, '') NOT IN ('MERGED', 'CLOSED')
-          AND (p.checked_at IS NULL OR p.checked_at <= ${readBefore})
-        ORDER BY sp.url, sp.at, sp.session_id COLLATE "C"
-      ) due
-      ORDER BY checked_at IS NOT NULL, checked_at, at, url COLLATE "C"
+      WITH named AS (
+        SELECT url, repo, number, at, session_id AS tie, FALSE AS from_run
+        FROM engine_session_prs WHERE repo IS NOT NULL AND number IS NOT NULL
+        UNION ALL
+        SELECT 'https://github.com/' || repo || '/pull/' || number, repo, number, ended_at,
+          run_id::text, TRUE
+        FROM v_run_prs
+      ), linked AS (
+        SELECT DISTINCT ON (lower(repo), number) url, repo, number, at, from_run,
+          max(at) OVER (PARTITION BY lower(repo), number) AS latest
+        FROM named ORDER BY lower(repo), number, from_run, at, tie COLLATE "C", url COLLATE "C"
+      ), stored AS (
+        SELECT DISTINCT ON (lower(repo), number) lower(repo) AS repo, number, url, state,
+          checked_at
+        FROM engine_pr_stats
+        ORDER BY lower(repo), number, state IN ('MERGED', 'CLOSED') DESC NULLS LAST,
+          url COLLATE "C"
+      )
+      SELECT COALESCE(p.url, l.url) AS url, l.repo, l.number
+      FROM linked l LEFT JOIN stored p ON p.repo = lower(l.repo) AND p.number = l.number
+      WHERE (NOT l.from_run OR l.latest >= ${runsSince} OR p.url IS NOT NULL)
+        AND COALESCE(p.state, '') NOT IN ('MERGED', 'CLOSED')
+        AND (p.checked_at IS NULL OR p.checked_at <= ${readBefore})
+      ORDER BY p.checked_at IS NOT NULL, p.checked_at, l.at, COALESCE(p.url, l.url) COLLATE "C"
       LIMIT ${limit}`
     const checkedAt = options.now.toISOString()
     for (const pr of due) {

@@ -63,10 +63,10 @@ describe(`engine projects store`, () => {
     expect(data.engine.value).toBeNull()
   })
 
-  it(`keeps the load limits from a read, none from an older server, and forgets them on reset`, async () => {
+  it(`keeps the CPU limit from a read, none from an older server, and forgets them on reset`, async () => {
     const { data, pending } = store()
     data.open()
-    const loadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
+    const loadLimits = { pressure: 40 }
     pending[0]({ ok: true, projects: [ROW], pause: null, ceiling: 0, loadLimits })
     await tick()
     expect(data.engine.value?.loadLimits).toEqual(loadLimits)
@@ -106,7 +106,7 @@ describe(`engine projects store`, () => {
       leadLimit: {},
       live: {},
     }
-    pending[0]({ ok: true, projects: [ROW], pause: `two runs failed`, ceiling: 0, changes })
+    pending[0]({ ok: true, projects: [ROW], pause: `moving to a new server`, ceiling: 0, changes })
     await tick()
     expect(data.changes.value).toEqual(changes)
     void data.refresh()
@@ -216,6 +216,7 @@ describe(`engine projects store`, () => {
     expect(data.groupLimits.value).toEqual([limitA])
     selected.value = GROUP_B
     expect(data.groupLimits.value).toEqual([])
+    expect(data.engine.value).toBeNull()
   })
 
   it(`reads nothing when the group changes while the page is closed`, () => {
@@ -392,5 +393,128 @@ describe(`engine projects store, a timed pause`, () => {
     close()
     await time.tickAsync(2 * 60 * 60_000)
     expect(pending).toHaveLength(1)
+  })
+
+  it(`drops only the ended account pause when it passes, leaving future engine and account pauses`, async () => {
+    using time = new FakeTime(NOW)
+    const { data, pending } = store()
+    data.open()
+    const later = new Date(NOW + 2 * 60 * 60_000).toISOString()
+    pending[0]({
+      ok: true,
+      projects: [ROW],
+      pause: `engine`,
+      pauseUntil: later,
+      ceiling: 0,
+      accounts: [
+        {
+          name: `alpha`,
+          signedIn: true,
+          group: null,
+          projects: [],
+          usage: null,
+          hold: null,
+          pause: { reason: `ending`, until: END },
+        },
+        {
+          name: `beta`,
+          signedIn: true,
+          group: null,
+          projects: [],
+          usage: null,
+          hold: null,
+          pause: { reason: `staying`, until: later },
+        },
+      ],
+    })
+    await time.tickAsync(0)
+    await time.tickAsync(Date.parse(END) - NOW + PAUSE_END_SLACK_MS)
+    expect(data.engine.value).toMatchObject({ pause: `engine`, pauseUntil: later })
+    expect(data.accounts.value.map((a) => [a.name, a.pause])).toEqual([
+      [`alpha`, null],
+      [`beta`, { reason: `staying`, until: later }],
+    ])
+    expect(pending).toHaveLength(2)
+  })
+})
+
+describe(`engine projects store, a save shown while a read is on its way`, () => {
+  const rows = (leadLimit: number) => [{ ...ROW, leadLimit }]
+  const answer = (leadLimit: number): EngineProjectsRead => ({
+    ok: true,
+    projects: rows(leadLimit),
+    pause: null,
+    ceiling: 0,
+  })
+
+  /** Shows a save of `leadLimit`, as a writer does. */
+  function save(data: ReturnType<typeof createEngineProjectsStore>, leadLimit: number): void {
+    data.saved()
+    data.projects.value = rows(leadLimit)
+  }
+
+  /** A page showing lead limit 0, with a second read on its way. */
+  async function reading() {
+    const built = store(signal<string | null>(GROUP_A))
+    const close = built.data.open()
+    built.pending[0](answer(0))
+    await tick()
+    void built.data.refresh()
+    return { ...built, close }
+  }
+
+  it(`reads once more after two saves, and again after a save during that read`, async () => {
+    const { data, pending } = await reading()
+    save(data, 1)
+    save(data, 2)
+    pending[1](answer(0))
+    await tick()
+    expect(pending).toHaveLength(3)
+    save(data, 3)
+    pending[2](answer(2))
+    await tick()
+    expect(data.projects.value).toEqual(rows(3))
+    expect(pending).toHaveLength(4)
+    pending[3](answer(4))
+    await tick()
+    expect(data.projects.value).toEqual(rows(4))
+    expect(pending).toHaveLength(4)
+  })
+
+  it(`shows nothing and reads nothing for a page closed, regrouped or signed out since`, async () => {
+    type Reading = Awaited<ReturnType<typeof reading>>
+    for (
+      const [leave, shown, sent] of [
+        [({ close }: Reading) => close(), rows(1), 2],
+        [({ selected }: Reading) => void (selected.value = GROUP_B), null, 3],
+        [({ data }: Reading) => data.reset(), null, 2],
+      ] as const
+    ) {
+      const built = await reading()
+      save(built.data, 1)
+      leave(built)
+      built.pending[1](answer(0))
+      await tick()
+      expect(built.data.projects.value).toEqual(shown)
+      expect(built.pending).toHaveLength(sent)
+      built.close()
+    }
+  })
+
+  it(`handles an older read that fails as before: saved value kept, or rows refused`, async () => {
+    const { data, pending } = await reading()
+    save(data, 1)
+    pending[1]({ ok: false, error: `Offline` })
+    await tick()
+    expect(data.projects.value).toEqual(rows(1))
+    expect(data.error.value).toBe(`Offline`)
+    expect(pending).toHaveLength(2)
+    void data.refresh()
+    save(data, 2)
+    pending[2]({ ok: false, error: `Sign in again`, status: 401, code: `unauthorized` })
+    await tick()
+    expect(data.projects.value).toBeNull()
+    expect(data.error.value).toBe(`Sign in again`)
+    expect(pending).toHaveLength(3)
   })
 })

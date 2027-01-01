@@ -25,8 +25,11 @@ describe("refusedAction", () => {
   it("names the limited action from the refused request's path", () => {
     expect(refusedAction("/api/groups/0190/invitations")).toBe("invite")
     expect(refusedAction("/api/groups/0190/billing/checkout")).toBe("billing")
+    expect(refusedAction("/api/groups/0190/billing/purchase")).toBe("billing")
     expect(refusedAction("/api/groups/import/check")).toBe("upload")
+    expect(refusedAction("/api/groups/0190/imports?kind=notes&name=a.csv")).toBe("upload")
     expect(refusedAction("/api/tokens")).toBe("api-token")
+    expect(refusedAction("/api/app-credentials")).toBe("api-token")
     expect(refusedAction("/api/push?device=1")).toBe("push")
     expect(refusedAction("/api/notes")).toBeNull()
   })
@@ -62,10 +65,15 @@ describe("deleting a guest account", () => {
     const realFetch = globalThis.fetch
     const signedIn = sessionState.value
     globalThis.fetch = () => Promise.resolve(Response.json({ success: true }))
-    sessionState.value = { ...signedIn, user: { id: 3 } as typeof signedIn.user }
+    sessionState.value = {
+      ...signedIn,
+      viewAs: { operatorId: 7, operatorName: "Ada" },
+      user: { id: 3 } as typeof signedIn.user,
+    }
     try {
       expect(await deleteGuestAccount("DELETE")).toEqual({ ok: true })
       expect(sessionState.value.user).toBeNull()
+      expect(sessionState.value.viewAs).toBeUndefined()
       expect(signOutChosen.value).toBe(true)
     } finally {
       globalThis.fetch = realFetch

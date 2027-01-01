@@ -28,8 +28,8 @@ import {
   usdMicros,
 } from "./engine-overview-text.ts"
 import { EngineStatus, InlineLinks, IssueLink, LINK, PrLink, WaitingKind } from "./engine-parts.tsx"
-import { useAppText } from "./i18n.ts"
-import { type Navigate, projectPath } from "./progressive.tsx"
+import { useAppText } from "./shell/i18n.ts"
+import { type Navigate, projectPath } from "./shell/progressive.tsx"
 
 /** Where a run's page is, and how to go there without a page load. */
 export interface RunLinks {

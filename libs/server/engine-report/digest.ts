@@ -14,8 +14,12 @@ import {
   outcomesLine,
 } from "./outcomes.ts"
 import { OBSTACLES_MAX } from "./obstacles.ts"
+import { lessonCost } from "./lesson-cost.ts"
+import type { MergeWait } from "./merge-waits.ts"
+import type { DocsTrouble } from "./docs-troubles.ts"
+import type { DigestStretch } from "./standstills.ts"
 import { install } from "@server/engine-settings/install.ts"
-import type { Rename } from "@server/engine-queue/aliases.ts"
+import type { Rename, SeedLag } from "@server/engine-queue/+lib.ts"
 
 /** Run statuses that count as a failed attempt, as in the old engine. */
 export const FAILED = [`failed`, `timeout`, `budget`, `turns`]
@@ -53,7 +57,7 @@ export interface ReportRun {
   answer: RunAnswer | null
 }
 
-/** A done queue issue, with its relations from `engine_issue_links`. */
+/** A merged issue, as the dashboard counts them (`v_goal_merged_issues`). */
 export interface DoneItem {
   issue: string
   title: string
@@ -61,10 +65,6 @@ export interface DoneItem {
   prs: string[]
   /** The summary its last run wrote, or `null`. */
   summary: string | null
-  /** The split issue this one is a later step of (its `step_of` link), or `null`. */
-  stepOf: string | null
-  /** The later steps whose `step_of` link names this issue, the split's first step. */
-  steps: string[]
   /** The queue issues, except dropped ones, that are blocked by this one. */
   dependents: string[]
 }
@@ -80,6 +80,16 @@ export interface BlockedItem {
 export interface WaitingItem extends BlockedItem {
   waitsOn: string[]
   prs: string[]
+}
+
+/** One row of the Now page's "Needs you" list: a question, a blocked issue or another ask. */
+export interface NeedsYouItem {
+  /** An ask's kind (`decision`, `question`, `manual`, …), or `blocked` for a queue item. */
+  kind: string
+  issue: string | null
+  title: string
+  /** An ask's context or why the issue is blocked; empty for a decision. */
+  reason: string
 }
 
 /** One kind of open lesson: how many, their total cost, and the newest one's text and run. */
@@ -114,10 +124,25 @@ export interface Digest {
   done: DoneItem[]
   blocked: BlockedItem[]
   waiting: WaitingItem[]
+  /** What waits unanswered on the owner when the report is made, oldest first, whatever the window. */
+  needsYou: NeedsYouItem[]
   lessons: LessonKind[]
   slow: SlowStep[]
   /** Open `p1-tooling` issues in every repository of the owner's; `null` when gh could not list them. */
   obstacles: Obstacle[] | null
+  /**
+   * Per repository, the PRs merged in the window and their wait from passed gate to merge
+   * (`readMergeWaits`); `null` when they could not be read, missing when not read or none.
+   */
+  mergeWaits?: MergeWait[] | null
+  /** Latest scan in the window. Null means its status could not be read. */
+  scan?: `none` | null | {
+    week: string
+    failed: boolean
+    projects: { repo: string; scanned: boolean; failed: boolean; filed: number | null }[]
+  }
+  /** Elapsed hours by reason over seven days. A null repository marks a start delay. */
+  weeklyIdle?: { repo: string | null; reason: string; hours: number }[]
   todayMicros: number
   /** The sum of the group limits in dollars (`readLimitsSum`). */
   limitsUsd: number
@@ -134,15 +159,27 @@ export interface Digest {
   parkedAtDeadline: string[]
   /** The memory checkout's state; `null` when git could not read it, missing when not read. */
   memory?: MemoryState | null
-  /** Since when and why the engine update deploys nothing; `null` or missing while it deploys. */
-  deploys?: { since: Date; why: string } | null
+  /** A manual hold (empty reason or null if unreadable) takes priority over a timed stop. */
+  deploys?: { manual: string | null } | { since: Date; why: string } | null
   /**
-   * The red mains that have held merges for over 3 hours, oldest first, each with since when and
+   * The red mains older than 3 hours, oldest first, each with since when and
    * how its fix stands (`readRedMains`); missing when not read or none.
    */
   redMains?: { since: Date; line: string }[]
+  /**
+   * The stretches of 3 hours or more in which a group started nothing, oldest first
+   * (`readStretches`); missing when not read or none.
+   */
+  standstills?: DigestStretch[]
   /** The engine days with no retro, oldest first (`readMissedRetros`); missing when none. */
   missedRetros?: string[]
+  /** The projects whose nightly docs check failed or is late (`readDocsTroubles`); missing when none. */
+  docsTroubles?: DocsTrouble[]
+  /**
+   * Each app built on Seed with how many of Seed's commits it lacks, `null` when unread
+   * (`readSeedLags`); missing when not read or none.
+   */
+  seedLags?: SeedLag[]
   /** The worktrees with no PR and no commit for 14 days, one line each; missing when not read. */
   worktrees?: string[]
   /**
@@ -178,17 +215,22 @@ export interface MemoryState {
 
 /**
  * The obstacle line for the memory checkout, naming only the counts above zero; `null` when it is
- * clean and current, or was not read.
+ * clean and current, or was not read. Names `ENGINE_MEMORY_DIR` when it points outside the default
+ * `<codeRoot>/memory` folder.
  */
 export function memoryLine(memory: MemoryState | null | undefined): string | null {
   if (memory === undefined) return null
-  if (memory === null) return `the memory checkout could not be read`
+  const { codeRoot, memoryDir } = install()
+  const subject = memoryDir === `${codeRoot}/memory`
+    ? `the memory checkout`
+    : `the memory checkout ${memoryDir}`
+  if (memory === null) return `${subject} could not be read`
   const { dirty, behind } = memory
   const parts = [
     dirty > 0 ? `has ${dirty} uncommitted ${dirty === 1 ? `change` : `changes`}` : null,
     behind > 0 ? `is ${behind} ${behind === 1 ? `commit` : `commits`} behind origin/main` : null,
   ].filter(Boolean)
-  return parts.length > 0 ? `the memory checkout ${parts.join(` and `)}` : null
+  return parts.length > 0 ? `${subject} ${parts.join(` and `)}` : null
 }
 
 /** `$12.34` from millionths of a dollar; `$?` for an unknown cost. */
@@ -217,29 +259,6 @@ function prRef(url: string): string {
 export function goalText(span: string, merged: number, micros: number): string {
   const value = merged === 0 || micros <= 0 ? `–` : (merged / (micros / 1e6) * 100).toFixed(1)
   return `Merged issues per $100, ${span}: ${value} (${merged} merged for ${dollars(micros)})`
-}
-
-/**
- * How a done issue counts: a feature when no queue issue waits on it (so a split's last step is a
- * feature and a step), a split step when it has a `step_of` link either way, and a dependency
- * when something waits on it and it is no split step.
- */
-export function doneKind(item: DoneItem): { feature: boolean; step: boolean; dependency: boolean } {
-  const step = item.stepOf !== null || item.steps.length > 0
-  return {
-    feature: item.dependents.length === 0,
-    step,
-    dependency: !step && !!item.dependents.length,
-  }
-}
-
-/** A lesson kind's count and cost, as `3 open, 40 min, 5000 tokens`. */
-function lessonCost(kind: LessonKind): string {
-  return [
-    `${kind.open} open`,
-    kind.minutes ? `${kind.minutes} min` : null,
-    kind.tokens ? `${kind.tokens} tokens` : null,
-  ].filter(Boolean).join(`, `)
 }
 
 /** Done items grouped by repository, the repository with the most first, each in done order. */
@@ -323,11 +342,11 @@ function spend(d: Digest): string[] {
     goalText(`this window`, d.done.length, windowMicros),
   ]
   if (d.done.length > 0) {
-    const kinds = d.done.map(doneKind)
-    const count = (key: keyof ReturnType<typeof doneKind>) => kinds.filter((k) => k[key]).length
+    // A done issue that a queue issue waited on is a dependency, any other a feature.
+    const features = d.done.filter((item) => item.dependents.length === 0).length
     out.push(
-      `Done: ${d.done.length} issues: ${count(`feature`)} features, ${count(`step`)} split steps, ${
-        count(`dependency`)
+      `Done: ${d.done.length} issues: ${features} features, ${
+        d.done.length - features
       } dependencies`,
     )
   }
@@ -392,6 +411,14 @@ function obstacles(d: Digest): string[] {
   return lines.length > 0 ? [``, `Obstacles`, ...lines] : []
 }
 
+/** One line per app built on Seed with how far it is behind, or nothing when none was read. */
+function seedLags(d: Digest): string[] {
+  const behind = (n: number | null) =>
+    n === null ? `could not be read` : n === 0 ? `up to date` : `${n} commit${n === 1 ? `` : `s`}`
+  const lines = (d.seedLags ?? []).map((lag) => `- ${lag.repo}: ${behind(lag.behind)}`)
+  return lines.length > 0 ? [``, `Behind Seed`, ...lines] : []
+}
+
 /** How the window's last load hold reads in the digest, as the old engine words it. */
 export function lastHoldText(last: Digest[`loadHolds`][number]): string {
   if (last.signal === `cpu-pressure`) {
@@ -411,8 +438,8 @@ function bottlenecks(d: Digest): string[] {
   if (last) {
     const through = d.loadHolds.reduce((sum, hold) => sum + hold.letThrough, 0)
     out.push(
-      `- load hold: ${d.loadHolds.length} tick(s) held new work and let ${through} finishing ` +
-        `run(s) through, ${lastHoldText(last)}`,
+      `- load hold: ${d.loadHolds.length} tick(s) held new work and let ${through} repair or ` +
+        `finishing run(s) through, ${lastHoldText(last)}`,
     )
   }
   for (const lesson of d.lessons) {
@@ -424,6 +451,86 @@ function bottlenecks(d: Digest): string[] {
     )
   }
   return out
+}
+
+/** A retry marker can mean either a failed stage or one still running. */
+function scanLines(scan: Digest[`scan`]): string[] {
+  if (scan === undefined) return []
+  if (scan === null) return [``, `Weekly scan: unavailable`]
+  if (scan === `none`) return [``, `Weekly scan: no scan in this period`]
+  const failure = `failed or incomplete`
+  const title = scan.failed ? `Weekly scan: ${failure}` : `Weekly scan`
+  return [
+    ``,
+    `${title} · issues filed in week ${scan.week}`,
+    ...scan.projects.map(({ repo, failed, scanned, filed }) => {
+      const result = failed ? failure : scanned ? `succeeded` : `no changes`
+      return `- ${repo}: ${result} · ${filed === null ? `count unknown` : `${filed} filed`}`
+    }),
+  ]
+}
+
+/** Start delays and merge waits can occupy the same time, so never add them together. */
+function weeklyIdle(d: Digest): string[] {
+  if (!d.weeklyIdle?.length) return []
+  const starts: string[] = []
+  const merges: string[] = []
+  for (const { repo, reason, hours } of d.weeklyIdle) {
+    const line = `${reason}: ${hours < 0.01 ? `<0.01` : hours.toFixed(2)} h`
+    if (repo === null) starts.push(`- ${line}`)
+    else merges.push(`- ${repo} · ${line}`)
+  }
+  return [
+    ``,
+    `Idle hours over the past 7 days (waits can overlap)`,
+    ...starts.length ? [`Start delays`, ...starts] : [],
+    ...merges.length ? [`Merge waits by repository`, ...merges] : [],
+  ]
+}
+
+/** A wait as the report prints it: whole minutes under an hour, from there hours. */
+function waited(ms: number): string {
+  const minutes = Math.round(ms / 60_000)
+  return minutes < 60 ? `${minutes} min` : `${(minutes / 60).toFixed(1)} h`
+}
+
+/** Each repository's merged PRs and their wait from passed gate to merge, when any merged. */
+function mergeWaits(d: Digest): string[] {
+  const lines = d.mergeWaits === null
+    ? [`- the merged pull requests could not be read`]
+    : (d.mergeWaits ?? []).map(({ repo, merged, gated, medianMs, p90Ms }) => {
+      if (medianMs === null || p90Ms === null) {
+        return `- ${repo}: ${merged} merged, none with a passed gate`
+      }
+      const some = gated < merged ? `${gated} with a passed gate, ` : ``
+      return `- ${repo}: ${merged} merged, ${some}median ${waited(medianMs)}, ` +
+        `90th percentile ${waited(p90Ms)}`
+    })
+  return lines.length > 0 ? [``, `Wait from passed gate to merge`, ...lines] : []
+}
+
+/** A time as the report prints it, such as `2026-12-21 13:04 UTC`. */
+function minute(at: Date): string {
+  return `${at.toISOString().slice(0, 16).replace(`T`, ` `)} UTC`
+}
+
+/**
+ * Each long stretch in which a group started nothing, with its times and causes in order; empty
+ * when there are none. A cause can quote an agent, so it is quoted.
+ */
+function standstills(d: Digest): string[] {
+  if (!d.standstills?.length) return []
+  return [
+    ``,
+    `Stood still`,
+    ...d.standstills.map(({ group, startedAt, endedAt, causes }) =>
+      `- Group ${group.replace(/\s+/g, ` `).trim()}, ${
+        endedAt
+          ? `${minute(startedAt)} to ${minute(endedAt)}`
+          : `since ${minute(startedAt)}, still going`
+      }: ${causes.map((cause) => quoted(null, cause)).join(`, then `)}`
+    ),
+  ]
 }
 
 /**
@@ -476,8 +583,8 @@ function runs(d: Digest): string[] {
 
 /**
  * `d` with renamed repositories under their current names in every field the engine wrote. What an
- * agent or a person wrote stays word for word, and `obstacles` come from GitHub under current
- * names already.
+ * agent or a person wrote stays word for word, and `obstacles` and `mergeWaits` come from GitHub
+ * under current names already.
  */
 export function renameDigest(d: Digest, rename: Rename): Digest {
   const all = (texts: string[]) => texts.map(rename)
@@ -494,8 +601,6 @@ export function renameDigest(d: Digest, rename: Rename): Digest {
       ...item,
       issue: rename(item.issue),
       prs: all(item.prs),
-      stepOf: maybe(item.stepOf),
-      steps: all(item.steps),
       dependents: all(item.dependents),
     })),
     blocked: d.blocked.map((item) => ({ ...item, issue: rename(item.issue) })),
@@ -505,6 +610,7 @@ export function renameDigest(d: Digest, rename: Rename): Digest {
       waitsOn: all(item.waitsOn),
       prs: all(item.prs),
     })),
+    needsYou: d.needsYou.map((item) => ({ ...item, issue: maybe(item.issue) })),
     ...d.redMains
       ? {
         // After ` is held: ` comes the queue's reason, which can quote an agent (`fixLine`).
@@ -515,25 +621,60 @@ export function renameDigest(d: Digest, rename: Rename): Digest {
       }
       : {},
     ...d.worktrees ? { worktrees: all(d.worktrees) } : {},
+    ...d.scan && d.scan !== `none`
+      ? {
+        scan: {
+          ...d.scan,
+          projects: d.scan.projects.map((row) => ({ ...row, repo: rename(row.repo) })),
+        },
+      }
+      : {},
+    ...d.weeklyIdle
+      ? { weeklyIdle: d.weeklyIdle.map((row) => ({ ...row, repo: maybe(row.repo) })) }
+      : {},
+    ...d.seedLags
+      ? { seedLags: d.seedLags.map((lag) => ({ ...lag, repo: rename(lag.repo) })) }
+      : {},
+    ...d.docsTroubles
+      ? { docsTroubles: d.docsTroubles.map((row) => ({ ...row, repo: rename(row.repo) })) }
+      : {},
   }
 }
 
+/** What the nightly docs check of one project left undone. */
+function docsTroubleLine({ repo, failed, detail, behindSince }: DocsTrouble): string {
+  const parts = [
+    ...failed > 0 ? [`${failed} failed, the last with ${quoted(null, detail)}`] : [],
+    ...behindSince ? [`checked only up to ${minute(behindSince)}`] : [],
+  ]
+  return `Nightly docs check of ${repo}: ${parts.join(`; `)}.`
+}
+
+function deployNotice(stop: NonNullable<Digest[`deploys`]>): string {
+  if (!(`manual` in stop)) return `Deploys stopped since ${minute(stop.since)}: ${stop.why}`
+  if (stop.manual === null) {
+    return `Could not read the manual update hold. Check whether updates are paused.`
+  }
+  return stop.manual
+    ? `Updates paused manually: ${quoted(null, stop.manual)}`
+    : `Updates paused manually. No reason was given.`
+}
+
 /**
- * The report: since when deploys stopped, each red main that holds merges for long and each day
- * with no retro, when read, then how the lead runs ended, then achievements, spend against the
- * group limits' sum and the goal metric, failures, waiting items with what they wait on, open
- * `p1-tooling` obstacles, bottlenecks, whether the loop is paused, one section per group when they
- * were read, and each run of the window with its notes. What a run wrote is quoted with its id (see
- * {@link quoted}).
+ * The report: why deploys stopped, each main red for long, each day with no retro and each
+ * project whose nightly docs check failed or is late, when read, then how the lead runs ended, then
+ * achievements, spend against the group limits' sum and the goal metric, failures, waiting items
+ * with what they wait on, open `p1-tooling` obstacles, how far each app is behind Seed,
+ * bottlenecks, each repository's wait from passed gate to merge, the stretches in which a group
+ * stood still, whether the loop is paused, one section per group when they were read, and each run
+ * of the window with its notes. What a run wrote is quoted with its id (see {@link quoted}).
  */
 export function digestText(d: Digest): string {
-  const minute = (at: Date) => `${at.toISOString().slice(0, 16).replace(`T`, ` `)} UTC`
   return [
-    ...d.deploys ? [`Deploys stopped since ${minute(d.deploys.since)}: ${d.deploys.why}`] : [],
-    ...(d.redMains ?? []).map((red) =>
-      `Red main holds merges since ${minute(red.since)}: ${red.line}`
-    ),
+    ...d.deploys ? [deployNotice(d.deploys)] : [],
+    ...(d.redMains ?? []).map((red) => `Main red since ${minute(red.since)}: ${red.line}`),
     ...(d.missedRetros ?? []).map((day) => `No retro ran on ${day}.`),
+    ...(d.docsTroubles ?? []).map(docsTroubleLine),
     `Since ${minute(d.since)}`,
     ...outcomes(d),
     ``,
@@ -543,7 +684,12 @@ export function digestText(d: Digest): string {
     ...failures(d),
     ...waiting(d),
     ...obstacles(d),
+    ...seedLags(d),
     ...bottlenecks(d),
+    ...scanLines(d.scan),
+    ...weeklyIdle(d),
+    ...mergeWaits(d),
+    ...standstills(d),
     ``,
     d.paused ? `The loop is paused: ${quoted(null, d.paused)}` : `The loop is running.`,
     ...groupSections(d.groups),

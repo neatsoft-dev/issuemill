@@ -7,8 +7,8 @@ import {
   systemdRunner,
   unitCommand,
 } from "./systemd-runner.ts"
-import { GH_TIMEOUT_MS } from "@server/engine-queue/github.ts"
-import { DOCKER_TIMEOUT_MS, RESCUE_PUSH_MS } from "./run.ts"
+import { GH_TIMEOUT_MS } from "@server/engine-queue/+lib.ts"
+import { DOCKER_TIMEOUT_MS, LEFTOVERS_MS, RESCUE_PUSH_MS } from "./run.ts"
 import type { UnitSpec } from "./runner.ts"
 import { fakeSpawner } from "./testing/fake-spawner.ts"
 import { RUN } from "./testing/sample.ts"
@@ -40,8 +40,8 @@ Deno.test(`the unit has the deadline and the stop timeout, kills its whole tree 
   expect(argv).toContain(`--collect`)
   expect(argv).toContain(`--expand-environment=no`)
   expect(props(argv)).toEqual([
-    `RuntimeMaxSec=5`,
-    `TimeoutStopSec=780`,
+    `RuntimeMaxSec=86405`,
+    `TimeoutStopSec=870`,
     `KillMode=control-group`,
     `TasksMax=4000`,
     `MemoryMax=8G`,
@@ -49,9 +49,10 @@ Deno.test(`the unit has the deadline and the stop timeout, kills its whole tree 
   ])
 })
 
-Deno.test(`the stop limit outlasts the pushes of a run with no answer, one gh read and the container removal`, () => {
+Deno.test(`the stop limit outlasts the pushes of a run with no answer, one gh read and the docker cleanup`, () => {
+  // Two docker calls for the containers, then LEFTOVERS_MS and one call begun just before it ends.
   expect(STOP_TIMEOUT_SEC * 1000).toBeGreaterThan(
-    RESCUE_PUSH_MS + GH_TIMEOUT_MS + 2 * DOCKER_TIMEOUT_MS,
+    RESCUE_PUSH_MS + GH_TIMEOUT_MS + 3 * DOCKER_TIMEOUT_MS + LEFTOVERS_MS,
   )
 })
 

@@ -1,6 +1,8 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import { stub } from "@std/testing/mock"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import { sha256Hex } from "@spy4x/platform/tokens"
 import {
   BEGIN,
   checkClaims,
@@ -36,6 +38,9 @@ interface World {
 
 /** A fake machine: a PR by `author` at `head` with `body`, and the fact commands' answers. */
 function world(options: {
+  repo?: string
+  pr?: string
+  tree?: string
   facts?: string
   author?: string
   head?: string
@@ -45,6 +50,7 @@ function world(options: {
   /** The head the second `gh pr view` reports, as after a push while the facts ran. */
   headLater?: string
   dirty?: string
+  diff?: RunCommandResult
   tracked?: boolean
   /** A fact's answer, or a function given its abort signal that answers later. */
   facts_out?: Record<
@@ -56,6 +62,8 @@ function world(options: {
   const calls: World[`calls`] = []
   const written: string[] = []
   const files = new Map<string, string>()
+  const { repo = `acme/ringmaster`, pr = `7`, tree = TREE } = options
+  let saved: string | null = null
   let views = 0
   const pull = (body: string) =>
     ran(JSON.stringify({
@@ -64,6 +72,17 @@ function world(options: {
       body,
     }))
   const deps: FactsDeps = {
+    retry: () => ({
+      take: () => {
+        const text = saved
+        saved = null
+        return Promise.resolve(text)
+      },
+      write: (text: string) => {
+        saved = text
+        return Promise.resolve()
+      },
+    }),
     cwd: TREE,
     readText: (path) => {
       expect(path).toBe(FILE)
@@ -84,20 +103,23 @@ function world(options: {
     exec: (argv, { cwd, signal, clean }) => {
       calls.push({ argv, cwd, clean })
       const line = argv.join(` `)
-      if (line.startsWith(`git -C ${TREE} ls-files`)) {
+      if (line.startsWith(`git -C ${tree} ls-files`)) {
         return Promise.resolve(ran(``, options.tracked ? 0 : 1))
       }
-      if (line.startsWith(`gh repo view`)) return Promise.resolve(ran(`acme/ringmaster\n`))
-      if (line.startsWith(`gh pr view 7 --repo acme/ringmaster`)) {
+      if (line.startsWith(`gh repo view`)) return Promise.resolve(ran(`${repo}\n`))
+      if (line.startsWith(`gh pr view ${pr} --repo ${repo}`)) {
         views++
         const body = options.body ?? `<!-- agent -->\n\nIntro.\n`
         return Promise.resolve(pull(views > 1 ? options.bodyLater ?? body : body))
       }
-      if (line === `git -C ${TREE} rev-parse HEAD`) {
+      if (line === `git -C ${tree} rev-parse HEAD`) {
         return Promise.resolve(ran(`${options.worktreeHead ?? HEAD}\n`))
       }
-      if (line.startsWith(`git -C ${TREE} status`)) return Promise.resolve(ran(options.dirty ?? ``))
-      if (line.startsWith(`gh pr edit 7 --repo acme/ringmaster --body-file `)) {
+      if (line.startsWith(`git -C ${tree} status`)) return Promise.resolve(ran(options.dirty ?? ``))
+      if (line.startsWith(`git -C ${tree} diff --no-renames --name-only -z `)) {
+        return Promise.resolve(options.diff ?? ran(`docs/guide.md\0`))
+      }
+      if (line.startsWith(`gh pr edit ${pr} --repo ${repo} --body-file `)) {
         written.push(files.get(argv.at(-1)!)!)
         return Promise.resolve(ran(``))
       }
@@ -115,12 +137,63 @@ Deno.test(`a facts file is one name and command per line, skipping blanks and co
     `# the lead's facts\n\ncount: grep -c "a b" x.ts\nhead: git log -1 --format=%H\n`,
   )
   expect(facts).toEqual([
-    { name: `count`, command: `grep -c "a b" x.ts`, argv: [`grep`, `-c`, `a b`, `x.ts`] },
-    { name: `head`, command: `git log -1 --format=%H`, argv: [`git`, `log`, `-1`, `--format=%H`] },
+    {
+      name: `count`,
+      command: `grep -c "a b" x.ts`,
+      argv: [`grep`, `-c`, `a b`, `x.ts`],
+      expectsNothing: false,
+    },
+    {
+      name: `head`,
+      command: `git log -1 --format=%H`,
+      argv: [`git`, `log`, `-1`, `--format=%H`],
+      expectsNothing: false,
+    },
   ])
   expect(() => parseFacts(`no colon here`)).toThrow(`line 1: expected "name: command"`)
   expect(() => parseFacts(`# only a comment\n`)).toThrow(`the facts file holds no facts`)
   expect(() => parseFacts(`a: x\nb: grep 'open`)).toThrow(`line 2: unclosed ' quote`)
+})
+
+Deno.test(`every malformed facts line is reported in order before any command runs`, async () => {
+  const w = world({
+    facts: `ok: git status\n# skip\n\nbad\nwrong: !\nquote: grep 'x\nglob: ls *\npipe: a | b`,
+  })
+  expect(await main([`7`, FILE], w.deps)).toEqual({
+    code: 1,
+    text: `facts not written: line 4: expected "name: command"
+line 5: no command after "!"
+line 6: unclosed ' quote
+line 7: unquoted *: no shell expands it; write bash -c '…' for a glob
+line 8: unquoted |: no shell runs it; write bash -c '…' for a pipe`,
+  })
+  expect(w.calls).toEqual([])
+})
+
+Deno.test(`missing names and commands keep their diagnostics when no line is valid`, async () => {
+  const w = world({ facts: `: git status\nmissing:  ` })
+  expect(await main([`7`, FILE], w.deps)).toEqual({
+    code: 1,
+    text: `facts not written: line 1: expected "name: command"\nline 2: expected "name: command"`,
+  })
+  expect(w.calls).toEqual([])
+})
+
+Deno.test(`an unreadable facts file is refused before any command runs`, async () => {
+  const w = world()
+  w.deps.readText = () => Promise.reject(new Error(`permission denied`))
+  expect(await main([`7`, FILE], w.deps)).toEqual({
+    code: 1,
+    text: `facts not written: permission denied`,
+  })
+  expect(w.calls).toEqual([])
+})
+
+Deno.test(`duplicate fact names keep their commands in file order`, () => {
+  expect(parseFacts(`a:  first\na:\t! second`).map((fact) => fact.command)).toEqual([
+    `first`,
+    `! second`,
+  ])
 })
 
 Deno.test(`a name may hold a colon: the command starts after the first colon and space`, () => {
@@ -128,6 +201,7 @@ Deno.test(`a name may hold a colon: the command starts after the first colon and
     name: `no hooks:install task`,
     command: `grep -c hooks:install deno.jsonc`,
     argv: [`grep`, `-c`, `hooks:install`, `deno.jsonc`],
+    expectsNothing: false,
   }])
   expect(parseFacts(`tab:\tgrep -c a x.ts`)[0].command).toBe(`grep -c a x.ts`)
   expect(() => parseFacts(`a: x\nhooks:install`)).toThrow(`line 2: expected "name: command"`)
@@ -144,6 +218,31 @@ Deno.test(`a command is split without a shell, and shell syntax outside quotes i
   expect(() => splitCommand(`grep x a.ts | head`)).toThrow(`unquoted |`)
   expect(() => splitCommand(`echo $HOME`)).toThrow(`unquoted $`)
   expect(() => splitCommand(`ls; rm x`)).toThrow(`unquoted ;`)
+})
+
+Deno.test(`double quotes drop a backslash before a backtick or $, and keep it elsewhere`, () => {
+  expect(splitCommand(`grep "say \\\`END\\\` \\$x" f`)).toEqual([`grep`, `say \`END\` $x`, `f`])
+  expect(splitCommand(`grep "a\\nb\\.c\\|d" f`)).toEqual([`grep`, `a\\nb\\.c\\|d`, `f`])
+  expect(splitCommand(`grep 'say \\\`END\\\` \\$x' f`)).toEqual([
+    `grep`,
+    `say \\\`END\\\` \\$x`,
+    `f`,
+  ])
+  expect(splitCommand(`echo "$x \`y\`"`)).toEqual([`echo`, `$x \`y\``])
+})
+
+Deno.test(`a command starting with ! and whitespace is marked as expecting nothing`, () => {
+  expect(parseFacts(`gone: ! git grep -n oldName\ntab: !\tls x`)).toEqual([
+    {
+      name: `gone`,
+      command: `! git grep -n oldName`,
+      argv: [`git`, `grep`, `-n`, `oldName`],
+      expectsNothing: true,
+    },
+    { name: `tab`, command: `!\tls x`, argv: [`ls`, `x`], expectsNothing: true },
+  ])
+  expect(parseFacts(`a: !x y`)[0]).toMatchObject({ argv: [`!x`, `y`], expectsNothing: false })
+  expect(() => parseFacts(`a: x\nb: !  `)).toThrow(`line 2: no command after "!"`)
 })
 
 Deno.test(`a glob outside quotes is refused with the bash -c hint, a quoted one passes`, () => {
@@ -182,9 +281,10 @@ Deno.test(`terminal colours are stripped from the output`, async () => {
   const esc = String.fromCharCode(27)
   const bell = String.fromCharCode(7)
   const colored = `${esc}[32mok${esc}[0m | 1 passed${esc}]0;title${bell}\n`
-  const w = world({ facts_out: { [`grep -c x a.ts`]: ran(colored) } })
+  const warning = `${esc}[33mwarning${esc}[0m\n`
+  const w = world({ facts_out: { [`grep -c x a.ts`]: ran(colored, 0, warning) } })
   expect((await main([`7`, FILE], w.deps)).code).toBe(0)
-  expect(w.written[0]).toContain(`\`\`\`text\nok | 1 passed\n\`\`\``)
+  expect(w.written[0]).toContain(`\`\`\`text\nok | 1 passed\nstderr:\nwarning\n\`\`\``)
   expect(w.written[0]).not.toContain(esc)
 })
 
@@ -195,7 +295,56 @@ Deno.test(`broken markers are refused instead of guessed`, () => {
   expect(() => replaceBlock(twice, `x`)).toThrow(`markers are broken`)
 })
 
+Deno.test(`#641 a line beyond the scrub limit leaves every whole summary line`, () => {
+  const summary = `checking\nok | 120 passed`
+  const notice = `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters`
+  expect(tailOutput(`${"x".repeat(5000)}\n${summary}`)).toBe(`${notice}\n${summary}`)
+})
+
+for (
+  const [name, secret] of [
+    [`Bearer`, [`Bearer`, `dummy`]],
+    [`private key`, privateKeyLines([`dummy`])],
+  ] as const
+) {
+  Deno.test(`#641 masking a multiline ${name} never brings back discarded context`, () => {
+    const context = [`password:`, `discarded`, `before`, `earlier`]
+    const rest = Array(MAX_LINES - secret.length).fill(`ok`)
+    const result = tailOutput([...context, ...secret, ...rest].join(`\n`))
+    expect(result.split(`\n`).slice(1)).toEqual([
+      name === `Bearer` ? `Bearer <REDACTED>` : `<REDACTED>`,
+      ...rest,
+    ])
+  })
+}
+
+Deno.test(`#641 a collapsed key cannot bring back a password outside the kept lines`, () => {
+  const before = [`password:`, `discarded`, `a`, `b`, `c`]
+  const key = privateKeyLines([`one`, `two`, `three`])
+  const rest = Array(MAX_LINES - key.length).fill(`ok`)
+  expect(tailOutput([...before, ...key, ...rest].join(`\n`))).not.toContain(`discarded`)
+})
+
+Deno.test(`#641 a split password across a long blank gap stays masked before the summary`, () => {
+  const result = tailOutput(`password:\n${"\n".repeat(5000)}dummy\nsummary`)
+  expect(result).not.toContain(`dummy`)
+  expect(result.endsWith(`summary`)).toBe(true)
+})
+
+Deno.test(`#641 an oversized final line beyond the scrub limit is withheld`, () => {
+  expect(tailOutput(`discarded\n${"x".repeat(5000)}`)).toBe(
+    `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters\n<REDACTED>`,
+  )
+})
+
+Deno.test(`#641 expanding a mask still reports a dropped line`, () => {
+  const result = tailOutput(`first line\n${"x".repeat(MAX_CHARS - 22)} password=x`)
+  expect(result.startsWith(`… cut to the last`)).toBe(true)
+})
+
 Deno.test(`long output keeps its last lines and says it was cut`, () => {
+  expect(tailOutput(``)).toBe(``)
+  expect(tailOutput(`\n${"a".repeat(MAX_CHARS)}`)).toContain(`… cut to the last`)
   const long = Array.from({ length: MAX_LINES + 5 }, (_, i) => `line ${i}`).join(`\n`)
   const cut = tailOutput(long)
   expect(cut.split(`\n`)).toEqual([
@@ -213,9 +362,120 @@ Deno.test(`a fact printing 10,000 characters keeps its last line in the written 
   expect(w.written[0]).toContain(`… cut to the last`)
 })
 
+Deno.test(`a regex holding a $ sequence is written byte for byte`, async () => {
+  const line = `\`/\\\\/\${name.replace(/[.*+?^\${}()|[\\]\\\\/]/g, \`\\\\$&\`)}$/\``
+  const w = world({ facts_out: { [`grep -c x a.ts`]: ran(`${line}\n`) } })
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(w.written[0]).toContain(`\`\`\`text\n${line}\n\`\`\``)
+})
+
+for (
+  const [name, line] of [
+    [`glob regex`, `85:const GLOB = /[*?[]/`],
+    [`password field regex`, String.raw`/\b(?:email|url|current-password|new-password)\b/`],
+    [`JSON URL without a trailing slash`, `6:    "url": "https://app.example.com",`],
+  ]
+) {
+  Deno.test(`#1355 writes the ${name} byte for byte`, async () => {
+    const w = world({ facts_out: { [`grep -c x a.ts`]: ran(`${line}\n`) } })
+    expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+    expect(w.written[0]).toContain(`\`\`\`text\n${line}\n\`\`\``)
+  })
+}
+
+Deno.test(`#1355 masks the query in a reset URL in the written block`, async () => {
+  const w = world({
+    facts_out: { [`grep -c x a.ts`]: ran(`https://example.com/reset?token=abc\n`) },
+  })
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(w.written[0]).toContain(`\`\`\`text\nhttps://example.com/reset?<REDACTED>\n\`\`\``)
+  expect(w.written[0]).not.toContain(`abc`)
+})
+
+async function published(stdout: string, stderr: string) {
+  const w = world({ facts: `check: a`, facts_out: { a: ran(stdout, 0, stderr) } })
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  return w.written[0].split(`\`\`\`text\n`)[1].split(`\n\`\`\``)[0]
+}
+
+const warnings = Array.from({ length: 40 }, (_, i) => `warning ${i + 1}`).join(`\n`)
+const summary = `42 passed | 0 failed`
+const notice = `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters`
+
+Deno.test(`40 stderr warnings leave the stdout test count visible`, async () => {
+  const quoted = warnings.replaceAll(`warning`, `"warning"`)
+  expect(await published(`"tests" ${summary}`, quoted)).toBe(
+    `${notice}\n"tests" ${summary}\nstderr:\n${quoted.slice(quoted.indexOf(`"warning" 3`))}`,
+  )
+})
+
+Deno.test(`short streams retain the separator and trimmed output`, async () => {
+  expect(await published(`ok\n`, `warn\n`)).toBe(`ok\nstderr:\nwarn`)
+})
+
+for (
+  const [name, stdout, stderr] of [
+    [`long stdout`, warnings, summary],
+    [`two line floods`, warnings, warnings.replaceAll(`warning`, `diagnostic`)],
+    [`two oversized lines`, `x`.repeat(3200), `y`.repeat(3200)],
+  ]
+) {
+  Deno.test(`one limit keeps both ends with ${name}`, async () => {
+    const output = await published(stdout, stderr)
+    expect(output.split(notice)).toHaveLength(2)
+    const body = output.slice(notice.length + 1)
+    expect(body.length).toBeLessThanOrEqual(MAX_CHARS)
+    expect(body.split(`\n`).length).toBeLessThanOrEqual(MAX_LINES)
+    const [out, err] = body.split(`\nstderr:\n`)
+    expect(out.endsWith(stdout.slice(-10))).toBe(true)
+    expect(err?.endsWith(stderr.slice(-10))).toBe(true)
+  })
+}
+
+Deno.test(`stderr alone keeps its heading and masks a value across the line cut`, async () => {
+  const output = await published(``, `password:\nhiddenValue\n${warnings.slice(10)}`)
+  expect(output.startsWith(`${notice}\nstderr:\n`)).toBe(true)
+  expect(output).not.toContain(`hiddenValue`)
+  expect(output.endsWith(`warning 40`)).toBe(true)
+})
+
+Deno.test(`a password label on stdout masks its value on stderr`, async () => {
+  const output = await published(`password:`, `hiddenValue\ndone`)
+  expect(output).not.toContain(`hiddenValue`)
+  expect(output).toContain(`done`)
+})
+
+Deno.test(`a quoted password spanning both streams stays masked across a line cut`, async () => {
+  for (const prefix of [``, `noise\n`.repeat(MAX_LINES), `x`.repeat(5000) + `\n`]) {
+    const stdout = `${prefix}summary\npassword: "aa\nb1\nb2\nb3\nb4\nb5`
+    const output = await published(stdout, `hiddenA"\ndone`)
+    expect(output).not.toMatch(/aa|b[1-5]|hiddenA/)
+    expect(output).toContain(`summary`)
+    expect(output).toContain(`done`)
+  }
+  const flooded = await published(
+    `password: "aa\nb1\nb2\nb3\nb4\nb5`,
+    `hiddenA"\n${`x`.repeat(5000)}\ndone`,
+  )
+  expect(flooded).not.toMatch(/aa|b[1-5]|hiddenA/)
+  expect(flooded).toContain(`done`)
+})
+
+Deno.test(`a private key spanning streams and the cut stays masked`, async () => {
+  const [begin, ...rest] = privateKeyLines(Array(60).fill(`hiddenValue`))
+  const output = await published(`ok\n${begin}`, [...rest, `done`].join(`\n`))
+  expect(output).not.toContain(`hiddenValue`)
+  expect(output).toContain(`ok`)
+  expect(output).toContain(`done`)
+})
+
+function privateKeyLines(body: string[]) {
+  return [`-----BEGIN PRIVATE KEY-----`, ...body, `-----END PRIVATE KEY-----`]
+}
+
 Deno.test(`a private key cut through its middle is still masked`, () => {
   const body = Array.from({ length: MAX_LINES * 2 }, () => `MIIEvQIBADANBgkqhkiG9w0BAQEFAASC`)
-  const key = [`-----BEGIN PRIVATE KEY-----`, ...body, `-----END PRIVATE KEY-----`]
+  const key = privateKeyLines(body)
   const cut = tailOutput([...key, `done`].join(`\n`))
   expect(cut).not.toContain(`MIIEvQ`)
   expect(cut).toContain(`<REDACTED`)
@@ -227,6 +487,9 @@ Deno.test(`a secret whose name is cut away from its value on the next line is st
   const split = (...pair: string[]) =>
     tailOutput([...filler(5), ...pair, ...filler(MAX_LINES - 1)].join(`\n`))
   expect(split(`password:`, `hunter2supersecret`)).not.toContain(`hunter2`)
+  const longFlag = split(`sshpass ${"x".repeat(5000)} -p`, `dummy`)
+  expect(longFlag).not.toContain(`dummy`)
+  expect(longFlag.endsWith(`line 38`)).toBe(true)
   expect(split(`Authorization Bearer`, `abcdefghij0123456789`)).not.toContain(`abcdefghij`)
   const aws = split(
     `aws`,
@@ -250,25 +513,497 @@ Deno.test(`one line longer than the limit is masked before it is cut`, () => {
   expect(cut).toContain(`<REDACTED`)
 })
 
+for (
+  const [command, seconds, slot] of [
+    [`git grep guards`, 180, false],
+    [`deno task check:other`, 180, false],
+    [`deno task guards`, 600, true],
+    [`deno task test:integration file.ts`, 3000, false],
+    [`bash infra/scripts/heavy.sh grep x`, 180, true],
+    [`./infra/scripts/heavy.sh grep x`, 180, true],
+    [`infra/scripts/heavy.sh deno task guards`, 600, true],
+    [`bash ./infra/scripts/heavy.sh grep x`, 180, true],
+    [`bash infra/scripts/heavy.sh deno task test:integration file.ts`, 3000, true],
+    ...[`check`, `e2e`, `e2e:local`, `screens`, `lighthouse`].map((task) =>
+      [`deno task ${task} file.ts`, 3000, true] as const
+    ),
+  ] as const
+) {
+  Deno.test(`fact budget for ${command} gives ${seconds}s${slot ? " after admission" : ""}`, async () => {
+    const w = world({ facts: `proof: ${command}` })
+    delete w.deps.factTimeoutMs
+    const deadlines = new Map<AbortSignal, number>()
+    using _ = stub(AbortSignal, `timeout`, (ms: number) => {
+      const { signal } = new AbortController()
+      deadlines.set(signal, ms)
+      return signal
+    })
+    const exec = w.deps.exec
+    const budgets: unknown[] = []
+    w.deps.exec = (argv, options) => {
+      if (options.clean) {
+        budgets.push([argv, deadlines.get(options.signal), options.slot, options.slow])
+      }
+      return exec(argv, options)
+    }
+    expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+    const words = command.split(` `)
+    const end = words.findIndex((word) => word.endsWith(`heavy.sh`)) + 1
+    expect(budgets).toEqual([[
+      words.slice(end),
+      (seconds + (slot ? 1805 : 0)) * 1000,
+      slot ? { seconds, prefix: end ? words.slice(0, end) : undefined } : undefined,
+      slot || seconds !== 180,
+    ]])
+    expect(w.written[0]).toContain(command)
+  })
+}
+
+for (const code of [125, 126, 127]) {
+  Deno.test(`slot launch failure ${code} cannot prove !`, async () => {
+    const w = world({
+      facts: `missing: ! bash infra/scripts/heavy.sh tool\ndirect: ! deno task guards`,
+      facts_out: { tool: ran(``, code), [`deno task guards`]: ran(``, code) },
+    })
+    const result = await main([`7`, FILE], w.deps)
+    expect(result.text).toContain(`missing: exit ${code}`)
+    expect(result.text).toContain(`direct: exit ${code}`)
+  })
+}
+
+for (const task of [`check`, `guards`, `test:integration`]) {
+  for (const code of task === `check` ? [75, 124, 137] : [124, 137]) {
+    Deno.test(`${task} exit ${code} cannot prove ! and retry reuses only completed facts`, async () => {
+      const command = `deno task ${task}`
+      const facts = `fast: a\nslow: ! ${command}`
+      const w = world({ facts, facts_out: { [command]: ran(``, code) } })
+      const result = await main([`7`, FILE], w.deps)
+      expect(result.text).toContain(`slow: timed out`)
+      if (code !== 75) expect(result.text).not.toContain(`timed out after`)
+      expect(w.written).toEqual([])
+      const next = world({ facts, facts_out: { [command]: ran(``, 1) } })
+      next.deps.retry = w.deps.retry
+      expect((await main([`7`, FILE], next.deps)).code).toBe(0)
+      expect(next.calls.filter((c) => c.clean).map((c) => c.argv)).toEqual([[
+        `deno`,
+        `task`,
+        task,
+      ]])
+    })
+  }
+}
+
+Deno.test(`a slow command killed by a signal cannot prove ! through its shell status`, async () => {
+  const w = world({
+    facts: `slow: ! deno task guards`,
+    facts_out: { [`deno task guards`]: ran(``, 143) },
+  })
+  expect((await main([`7`, FILE], w.deps)).text).toContain(`slow: exit 143`)
+})
+
+/** A fact that answers `result` only once the timeout aborts it. */
+function afterAbort(result: RunCommandResult) {
+  return (signal: AbortSignal) =>
+    new Promise<RunCommandResult>((done) => signal.addEventListener(`abort`, () => done(result)))
+}
+
+const retryFacts = `fast: a\nslow: b\nmissing: ! c`
+
+const unit = `deno task test libs/server/engine-queue/facts.test.ts`
+const checks = `unit: ${unit}\ndb: deno task test:integration\ntypes: deno task ts:check`
+const nextHead = `b`.repeat(40)
+const docsRepo = `acme/issuemill`
+
+Deno.test(`another repository reruns its type check after a README edit`, async () => {
+  const repo = `acme/other`
+  const facts = `types: deno task ts:check`
+  const first = world({ repo, facts })
+  expect((await main([`7`, FILE], first.deps)).code).toBe(0)
+  const next = push(first, {
+    repo,
+    facts,
+    diff: ran(`README.md\0`),
+    facts_out: { "deno task ts:check": ran(`invalid README`, 1) },
+  })
+  expect((await main([`7`, FILE], next.deps)).text).toContain(`types: exit 1`)
+  expect(next.written).toHaveLength(0)
+})
+
+/** A clean push with the same operator's local storage. */
+function push(first: World, options: Parameters<typeof world>[0] = {}) {
+  const next = world({
+    repo: docsRepo,
+    head: nextHead,
+    worktreeHead: nextHead,
+    facts: checks,
+    ...options,
+  })
+  next.deps.retry = first.deps.retry
+  return next
+}
+
+Deno.test(`a saved log cannot validate new code after a docs-only push`, async () => {
+  const facts = `unit: ${unit}`
+  const body = (head: string) => `## Checks\n- passed (at ${head.slice(0, 7)}) (fact: unit)`
+  const first = world({ repo: docsRepo, facts, body: body(HEAD) })
+  expect((await main([`7`, FILE], first.deps)).code).toBe(0)
+  const docs = push(first, { facts, body: body(nextHead) })
+  expect((await main([`7`, FILE], docs.deps)).code).toBe(0)
+  expect(docs.written[0]).toContain(`tested at ${HEAD} (reused)`)
+
+  const head = `c`.repeat(40)
+  const code = { head, worktreeHead: head, body: body(head), diff: ran(`docs/a.md\0code.ts\0`) }
+  const timeout = push(docs, { ...code, facts, facts_out: { [unit]: afterAbort(ran(`late`)) } })
+  expect((await main([`7`, FILE], timeout.deps)).text).toContain(`unit: timed out`)
+  const replay = push(timeout, { ...code, facts: `unit: tail -40 saved.log` })
+  expect((await main([`7`, FILE], replay.deps)).text).toContain(`unit must run a check directly`)
+  expect(replay.written).toEqual([])
+  const failed = push(docs, { ...code, facts, facts_out: { [unit]: ran(`failed`, 1) } })
+  expect((await main([`7`, FILE], failed.deps)).text).toContain(`unit: exit 1`)
+  expect(failed.written).toEqual([])
+  const fresh = push(docs, { ...code, facts, facts_out: { [unit]: ran(`fresh pass`) } })
+  expect((await main([`7`, FILE], fresh.deps)).code).toBe(0)
+  expect(fresh.written[0]).toContain(`fresh pass`)
+})
+
+for (
+  const command of [
+    `cat saved.log`,
+    `deno task test:print-log`,
+    `deno test --help`,
+    `deno fmt a.ts`,
+    `go build`,
+    `cargo build`,
+    `npm install`,
+    `bash -c 'cat saved.log'`,
+    `bash infra/scripts/heavy.sh tail saved.log`,
+    `! deno task test`,
+  ]
+) {
+  Deno.test(`Checks reject a duplicate name backed by ${command} in either order`, async () => {
+    const lines = [`unit: ${unit}`, `unit: ${command}`]
+    for (const facts of [lines.join(`\n`), lines.reverse().join(`\n`)]) {
+      const w = world({ facts, body: `## Checks\n- passed (at ${SHORT}) (fact: unit)` })
+      expect((await main([`7`, FILE], w.deps)).text).toContain(`unit must run a check directly`)
+      expect(w.calls.some((c) => c.clean)).toBe(false)
+    }
+  })
+}
+
+/** A run of `command` as the one fact a Checks bullet cites, answering `out`. */
+async function cite(command: string, out: RunCommandResult = ran(`passed\n`)) {
+  // The runner strips the slot wrapper before it executes.
+  const line = splitCommand(command.replace(/^(! |bash infra\/scripts\/heavy\.sh )/, ``)).join(` `)
+  const w = world({
+    facts: `unit: ${command}`,
+    body: `## Checks\n- passed (at ${SHORT}) (fact: unit)`,
+    facts_out: { [line]: out },
+  })
+  return { ...await main([`7`, FILE], w.deps), w }
+}
+
+/** What a refused Checks citation says, with every program that is accepted. */
+const REFUSED = `unit must run a check directly: deno, go, cargo, npm test, pytest, ` +
+  `ruff check, ruff format --check, tsc --noEmit, vitest run`
+
+for (
+  const command of [
+    `pytest`,
+    `.venv/bin/pytest -v tests`,
+    `/abs/.venv/bin/pytest -k one`,
+    `ruff check .`,
+    `.venv/bin/ruff check .`,
+    `/abs/.venv/bin/ruff check`,
+    `ruff format --check .`,
+    `ruff format . --check --diff`,
+    `ruff format --check --diff .`,
+    `ruff check -v .`,
+    `tsc -b --noEmit`,
+    `tsc --noEmit`,
+    `node_modules/.bin/tsc --noEmit`,
+    `/abs/node_modules/.bin/tsc --noEmit -p x`,
+    `tsc -p x --noemit`,
+    `vitest run`,
+    `node_modules/.bin/vitest run a.test.ts`,
+    `/abs/node_modules/.bin/vitest run`,
+  ]
+) {
+  Deno.test(`Checks accept ${command}`, async () => {
+    const { code, w } = await cite(command)
+    expect(code).toBe(0)
+    expect(w.written[0]).toContain(`passed`)
+  })
+}
+
+for (
+  const command of [
+    `ruff format .`,
+    `ruff`,
+    `ruff clean`,
+    `tsc`,
+    `tsc --noEmit false`,
+    `tsc --noEmit --noEmit null`,
+    `vitest`,
+    `vitest list`,
+    ...[`--version`, `-V`, `--collect-only`, `--collectonly`, `--co`, `--fixtures`, `--funcargs`]
+      .map((arg) => `pytest ${arg}`),
+    ...[`--fixtures-per-test`, `--markers`, `--setup-plan`, `--setupplan`, `--cache-show`]
+      .map((arg) => `.venv/bin/pytest ${arg}`),
+    ...[`--setup-only`, `--setuponly`].map((arg) => `pytest ${arg}`),
+    ...[`--version`, `-V`, `--show-files`, `--show-settings`, `--exit-zero`, `-e`]
+      .map((arg) => `ruff check ${arg} .`),
+    ...[`--fix-only`, `--add-noqa`].map((arg) => `ruff check ${arg} .`),
+    `tsc --noEmit --noCheck`,
+    ...[`--version`, `-v`, `--init`, `--showConfig`, `--listFilesOnly`, `--all`, `--SHOWCONFIG`]
+      .map((arg) => `tsc --noEmit ${arg}`),
+    ...[`-version`, `-showConfig`, `'-?'`, `-help`, `-H`].map((arg) => `tsc --noEmit ${arg}`),
+    ...[`--version`, `-v`, `--passWithNoTests`, `--passWithNoTests=true`, `--pass-with-no-tests`]
+      .map((arg) => `vitest run ${arg}`),
+    `grep passed pytest.log`,
+    `ruff check --diff .`,
+    `ruff check --add-ignore .`,
+    `ruff check -ve .`,
+    `ruff check -qe .`,
+    `ruff check -vh .`,
+    `ruff format -qV --check .`,
+    `bash infra/scripts/heavy.sh ruff check -ve .`,
+    `vitest run --changed`,
+    `vitest run --changed=HEAD`,
+    `vitest run --changed HEAD`,
+    `tsc -b --noEmit --clean`,
+    `tsc -b --noEmit --dry`,
+    `tsc -b --noEmit -d`,
+    `/usr/bin/deno test`,
+    `cat vitest`,
+    `/x/pytest/run`,
+    `! pytest`,
+  ]
+) {
+  Deno.test(`Checks refuse ${command} and name what is accepted`, async () => {
+    const { text, w } = await cite(command)
+    expect(text).toBe(
+      `facts not written: the body's claims need fixing:\n` +
+        `- Checks: "- passed (at ${SHORT}) (fact: unit)": ${REFUSED}`,
+    )
+    expect(w.calls.some((c) => c.clean)).toBe(false)
+  })
+}
+
+for (
+  const command of [
+    `tsc --noEmit`,
+    `node_modules/.bin/tsc --noEmit`,
+    `bash infra/scripts/heavy.sh node_modules/.bin/tsc --noEmit`,
+    `tsc -b --noEmit`,
+  ]
+) {
+  Deno.test(`a silent passing ${command} is proof`, async () => {
+    const { code, w } = await cite(command, ran(``))
+    expect(code).toBe(0)
+    expect(w.written[0]).toContain(`(no output)`)
+  })
+}
+
+for (const command of [`pytest`, `ruff check .`, `vitest run`, `tsc`]) {
+  Deno.test(`a silent passing ${command} proves nothing`, async () => {
+    const w = world({ facts: `unit: ${command}`, facts_out: { [command]: ran(``) } })
+    expect((await main([`7`, FILE], w.deps)).text).toContain(`unit: exit 0, no output`)
+    expect(w.written).toEqual([])
+  })
+}
+
+Deno.test(`a silent tsc that fails or times out is not proof`, async () => {
+  const failed = await cite(`tsc --noEmit`, ran(``, 1))
+  expect(failed.text).toContain(`unit: exit 1`)
+  expect(failed.w.written).toEqual([])
+  const slow = world({
+    facts: `unit: tsc --noEmit`,
+    facts_out: { [`tsc --noEmit`]: afterAbort(ran(``)) },
+  })
+  expect((await main([`7`, FILE], slow.deps)).text).toContain(`unit: timed out`)
+  expect(slow.written).toEqual([])
+})
+
+Deno.test(`docs-only pushes show the actual tested head through a timeout and another push`, async () => {
+  const first = world({ repo: docsRepo, facts: checks })
+  expect((await main([`7`, FILE], first.deps)).code).toBe(0)
+  const second = push(first, {
+    facts: checks + `\nslow: b`,
+    facts_out: { b: afterAbort(ran(`late`)) },
+  })
+  expect((await main([`7`, FILE], second.deps)).text).toContain(`slow: timed out`)
+  expect(second.calls.filter((c) => c.clean).map((c) => c.argv)).toEqual([[`b`]])
+  const head = `c`.repeat(40)
+  const third = push(second, {
+    head,
+    worktreeHead: head,
+    body: `## Checks\n- passed (at ccccccc) (fact: unit)`,
+  })
+  expect((await main([`7`, FILE], third.deps)).code).toBe(0)
+  expect(third.calls.filter((c) => c.clean)).toHaveLength(0)
+  expect(third.written[0].split(`tested at ${HEAD}`)).toHaveLength(4)
+  expect(third.written[0]).not.toContain(`Each command ran`)
+})
+
+for (
+  const diff of [ran(`docs/a.md\0code.ts\0`), ran(`docs/a.md\0`, 1), ran(``), ran(`post.md\0`)]
+) {
+  Deno.test(`mixed or unproven diff ${JSON.stringify(diff.stdout)} reruns every check`, async () => {
+    const first = world({ repo: docsRepo, facts: checks })
+    expect((await main([`7`, FILE], first.deps)).code).toBe(0)
+    const next = push(first, { diff })
+    expect((await main([`7`, FILE], next.deps)).code).toBe(0)
+    expect(next.calls.filter((c) => c.clean)).toHaveLength(3)
+  })
+}
+
+Deno.test(`docs-only reuse matches name, arguments and occurrence and skips doc readers`, async () => {
+  const other =
+    `\nall: deno task test\nguards: deno task guards\ndoc: deno task test tests/licence.test.ts`
+  const first = world({ repo: docsRepo, facts: checks + other })
+  expect((await main([`7`, FILE], first.deps)).code).toBe(0)
+  const next = push(first, {
+    facts:
+      `unit: ${unit}\nunit: ${unit}\ndb: deno task test:integration tests/integration/db.integration.test.ts\nnew: deno task ts:check` +
+      other,
+  })
+  expect((await main([`7`, FILE], next.deps)).code).toBe(0)
+  expect(next.calls.filter((c) => c.clean)).toHaveLength(6)
+})
+
+Deno.test(`docs-only reuse rescans saved output and never reuses a flagged result`, async () => {
+  const first = world({ repo: docsRepo, facts: checks })
+  expect((await main([`7`, FILE], first.deps)).code).toBe(0)
+  const next = push(first, { flagged: [`unit`] })
+  expect((await main([`7`, FILE], next.deps)).text).toContain(`secret scan flagged: unit`)
+  expect(next.calls.filter((c) => c.clean)).toHaveLength(0)
+  expect(await next.deps.retry(7).take()).toBeNull()
+})
+
+/** Start a second invocation with only the first one's persistent storage. */
+async function retry(options: Parameters<typeof world>[0] = {}) {
+  const first = world({
+    facts: retryFacts,
+    facts_out: { a: ran(`original`), b: afterAbort(ran(`late`)), c: ran(``, 1) },
+  })
+  expect((await main([`7`, FILE], first.deps)).text).toContain(`slow: timed out`)
+  expect(first.written).toEqual([])
+  const next = world({ facts: retryFacts, facts_out: { c: ran(``, 1) }, ...options })
+  next.deps.retry = first.deps.retry
+  return next
+}
+
+Deno.test(`after a timeout only the unfinished fact runs again before one ordered write`, async () => {
+  const w = await retry()
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(w.calls.filter((c) => c.clean).map((c) => c.argv)).toEqual([[`b`]])
+  expect(w.written).toHaveLength(1)
+  expect(w.written[0]).toMatch(/\*\*fast\*\*.*original.*\*\*slow\*\*.*\*\*missing\*\*.*exit 1/s)
+  expect(await w.deps.retry(7).take()).toBeNull()
+})
+
+Deno.test(`retry reruns proofs saved with the combined output tail`, async () => {
+  const w = await retry()
+  const store = w.deps.retry(7)
+  const payload = (await store.take())!.slice(64)
+  const oldScope = JSON.stringify([4, `acme/ringmaster`, 7, TREE, `acme`])
+  await store.write(await sha256Hex(oldScope + payload) + payload)
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(w.calls.filter((c) => c.clean).map((c) => c.argv)).toEqual([[`a`], [`b`], [`c`]])
+})
+
+Deno.test(`retry reruns a renamed fact, a changed command and a removed !`, async () => {
+  for (const line of [`other: a`, `fast: d`, `missing: c`]) {
+    const w = await retry({ facts: line, facts_out: {} })
+    expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+    expect(w.calls.filter((c) => c.clean)).toHaveLength(1)
+  }
+})
+
+Deno.test(`retry runs fresh at a new clean head or with edited proof`, async () => {
+  const head = `d`.repeat(40)
+  for (const edit of [false, true]) {
+    const w = await retry(edit ? {} : { head, worktreeHead: head })
+    const saved = await w.deps.retry(7).take()
+    expect(saved).toContain(`original`)
+    expect(saved).not.toContain(`late`)
+    await w.deps.retry(7).write(edit ? saved!.replace(`original`, `edited`) : saved!)
+    expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+    expect(w.calls.filter((c) => c.clean)).toHaveLength(3)
+  }
+})
+
+Deno.test(`retry does not cross repositories, PRs, worktrees or body edits`, async () => {
+  for (
+    const options of [{ repo: `acme/other` }, { pr: `23` }, { tree: `/other` }, { body: `edited` }]
+  ) {
+    const w = await retry(options)
+    const args = [options.pr ?? `7`, FILE, `--worktree`, options.tree ?? TREE]
+    expect((await main(args, w.deps)).code).toBe(0)
+    expect(w.calls.filter((c) => c.clean)).toHaveLength(3)
+  }
+})
+
+Deno.test(`retry uses each duplicate once in the new file order`, async () => {
+  const w = await retry({ facts: `missing: ! c\nfast: a\nfast: a` })
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(w.calls.filter((c) => c.clean).map((c) => c.argv)).toEqual([[`a`]])
+  expect(w.written[0]).toMatch(/\*\*missing\*\*.*\*\*fast\*\*.*original.*\*\*fast\*\*.*3/s)
+})
+
+Deno.test(`unavailable retry storage preserves a timeout refusal and a fresh run`, async () => {
+  const w = world({ facts: `pass: a\nslow: b`, facts_out: { b: afterAbort(ran(`late`)) } })
+  const unavailable = () => Promise.reject(new Error(`unavailable`))
+  w.deps.retry = () => ({ take: unavailable, write: unavailable })
+  expect((await main([`7`, FILE], w.deps)).text).toContain(`slow: timed out`)
+  expect(w.written).toEqual([])
+  const next = world()
+  next.deps.retry = w.deps.retry
+  expect((await main([`7`, FILE], next.deps)).code).toBe(0)
+  expect(next.written).toHaveLength(1)
+})
+
+Deno.test(`a failure without a timeout leaves no retry`, async () => {
+  const w = world({ facts: `pass: a\nfail: b`, facts_out: { b: ran(``, 1) } })
+  expect((await main([`7`, FILE], w.deps)).code).toBe(1)
+  expect(await w.deps.retry(7).take()).toBeNull()
+})
+
+Deno.test(`retry scans saved sections again and discards flagged proof`, async () => {
+  const w = await retry({ flagged: [`fast`], facts_out: { b: afterAbort(ran(`late`)) } })
+  expect((await main([`7`, FILE], w.deps)).text).toContain(`secret scan flagged: fast`)
+  expect(w.written).toEqual([])
+  expect(w.calls.filter((c) => c.clean).map((c) => c.argv)).toEqual([[`b`]])
+  const saved = await w.deps.retry(7).take()
+  expect(saved).toContain(`missing`)
+  expect(saved).not.toContain(`original`)
+  expect(saved).not.toContain(`late`)
+})
+
+for (const change of [`dirty`, `moved`, `author`]) {
+  Deno.test(`a late ${change} change stops publication`, async () => {
+    const options: Parameters<typeof world>[0] = { facts: `check: a` }
+    options.facts_out = {
+      a: () => {
+        if (change === `dirty`) options.dirty = ` M a.ts`
+        if (change === `moved`) options.worktreeHead = `b`.repeat(40)
+        if (change === `author`) options.author = `other`
+        return Promise.resolve(ran(`ok`))
+      },
+    }
+    const w = world(options)
+    expect((await main([`7`, FILE], w.deps)).code).toBe(1)
+    expect(w.written).toEqual([])
+  })
+}
+
 Deno.test(`it runs each fact in the worktree and writes its command, exit code and output`, async () => {
   const w = world({
-    facts: `count: grep -c x a.ts\nmissing: grep -q nope a.ts\nslow: sleep 99\n` +
-      `killed: oom-victim\n`,
-    facts_out: {
-      [`grep -q nope a.ts`]: ran(``, 1, `grep: no match`),
-      // Answers once the timeout aborts, as a killed process does.
-      [`sleep 99`]: (signal) =>
-        new Promise((done) =>
-          signal.addEventListener(
-            `abort`,
-            () => done({ success: false, code: 143, stdout: ``, stderr: ``, signal: `SIGTERM` }),
-          )
-        ),
-      [`oom-victim`]: { success: false, code: 137, stdout: ``, stderr: ``, signal: `SIGKILL` },
-    },
+    facts: `count: grep -c x a.ts\nmissing: ! grep -q nope a.ts\n`,
+    facts_out: { [`grep -q nope a.ts`]: ran(``, 1, `grep: no match`) },
   })
   const outcome = await main([`7`, FILE], w.deps)
-  expect(outcome).toEqual({ code: 0, text: `facts written: 4 at ${HEAD} to acme/ringmaster#7` })
+  expect(outcome).toEqual({ code: 0, text: `facts written: 2 at ${HEAD} to acme/ringmaster#7` })
   const fact = w.calls.find((c) => c.argv[0] === `grep`)!
   expect(fact).toEqual({ argv: [`grep`, `-c`, `x`, `a.ts`], cwd: TREE, clean: true })
   // The git and gh steps keep the engine's environment.
@@ -278,11 +1013,102 @@ Deno.test(`it runs each fact in the worktree and writes its command, exit code a
   const [body] = w.written
   expect(body.startsWith(`<!-- agent -->\n\nIntro.\n\n${BEGIN}\n`)).toBe(true)
   expect(body).toContain(`**count** · \` grep -c x a.ts \` · exit 0\n\n\`\`\`text\n3\n\`\`\``)
-  expect(body).toContain(`· exit 1\n\n\`\`\`text\nstderr:\ngrep: no match\n\`\`\``)
-  expect(body).toContain(`**slow** · \` sleep 99 \` · timed out after 0.02 s`)
-  expect(body).toContain(`**killed** · \` oom-victim \` · killed by SIGKILL\n`)
+  expect(body).toContain(
+    `**missing** · \` ! grep -q nope a.ts \` · exit 1\n\n\`\`\`text\nstderr:\ngrep: no match\n\`\`\``,
+  )
   expect(body).toContain(`at \`${HEAD}\``)
   expect(body.endsWith(`${END}\n`)).toBe(true)
+})
+
+Deno.test(`facts that prove nothing are all named with their status, and nothing is written`, async () => {
+  const esc = String.fromCharCode(27)
+  const killed = { success: false, code: 137, stdout: ``, stderr: ``, signal: `SIGKILL` } as const
+  const unstarted = { success: false, code: -1, stdout: ``, stderr: `no such file` }
+  const w = world({
+    facts: [
+      `silent: a`,
+      `blank: b`,
+      `failed: c`,
+      `loud failure: d`,
+      `found: ! e`,
+      `warned: ! f`,
+      `slow: g`,
+      `slow marked: ! h`,
+      `trapped: ! i`,
+      `killed: j`,
+      `killed marked: ! k`,
+      `unstarted: l`,
+      `unstarted marked: ! m`,
+    ].join(`\n`),
+    facts_out: {
+      a: ran(``),
+      b: ran(` \n\t\n`, 0, `${esc}[0m\n`),
+      c: ran(``, 1),
+      d: ran(`LEAK-d\n`, 2, `LEAK-d2`),
+      e: ran(`LEAK-e\n`),
+      f: ran(``, 0, `LEAK-f`),
+      g: afterAbort({ ...killed, code: 143, signal: `SIGTERM` }),
+      h: afterAbort({ ...killed, code: 143, signal: `SIGTERM` }),
+      // Traps SIGTERM and exits by itself, so only the timeout says it never finished.
+      i: afterAbort(ran(``, 1)),
+      j: killed,
+      k: killed,
+      l: { ...unstarted, error: `no such file` },
+      m: { ...unstarted, error: `no such file` },
+    },
+  })
+  expect(await main([`7`, FILE], w.deps)).toEqual({
+    code: 1,
+    text: [
+      `facts not written: these facts prove nothing (start the command with "! " when a failure ` +
+      `or no output is expected):`,
+      `- silent: exit 0, no output`,
+      `- blank: exit 0, no output`,
+      `- failed: exit 1`,
+      `- loud failure: exit 2`,
+      `- found: exit 0 with output, though marked "!"`,
+      `- warned: exit 0 with output, though marked "!"`,
+      `- slow: timed out after 0.02 s`,
+      `- slow marked: timed out after 0.02 s`,
+      `- trapped: timed out after 0.02 s`,
+      `- killed: killed by SIGKILL`,
+      `- killed marked: killed by SIGKILL`,
+      `- unstarted: did not start: no such file`,
+      `- unstarted marked: did not start: no such file`,
+    ].join(`\n`),
+  })
+  expect(w.calls.some((c) => c.argv[1] === `pr` && c.argv[2] === `edit`)).toBe(false)
+  expect(w.written).toEqual([])
+})
+
+Deno.test(`output, and an expected failure or silence marked with !, are written`, async () => {
+  const w = world({
+    facts: `out: a\nerr: b\nfailed: ! c\nloud failure: ! d\nsilent: ! e\nblank: ! f\n`,
+    facts_out: {
+      a: ran(`yes\n`),
+      b: ran(``, 0, `warning`),
+      c: ran(``, 1),
+      d: ran(`no\n`, 2),
+      e: ran(``),
+      f: ran(` \n`),
+    },
+  })
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(w.written[0]).toContain(`**silent** · \` ! e \` · exit 0\n\n\`\`\`text\n(no output)`)
+  expect(w.written[0]).toContain(`**loud failure** · \` ! d \` · exit 2`)
+})
+
+Deno.test(`a flagged fact that also failed gives the secret-scan refusal, not its output`, async () => {
+  const w = world({
+    facts: `env: cat .env\n`,
+    flagged: [`env`],
+    facts_out: { [`cat .env`]: ran(`LEAK\n`, 1) },
+  })
+  expect(await main([`7`, FILE], w.deps)).toEqual({
+    code: 1,
+    text: `facts not written: the secret scan flagged: env`,
+  })
+  expect(w.written).toEqual([])
 })
 
 Deno.test(`a second run replaces the block it wrote, leaving the rest alone`, async () => {
@@ -394,12 +1220,12 @@ Deno.test(`--worktree names the tree the facts run in and whose HEAD is checked`
   expect(w.calls.find((c) => c.argv[0] === `grep`)!.cwd).toBe(TREE)
 })
 
-const NAMES = new Set([`known`, `other`])
+const CLAIM_FACTS = parseFacts(`known: deno task test\nother: deno task guards`)
 const SHORT = HEAD.slice(0, 7)
 
 /** The problems `checkClaims` finds in `body`, for the facts `known` and `other` at {@link HEAD}. */
 function problems(body: string): string[] {
-  return checkClaims(body, NAMES, HEAD)
+  return checkClaims(body, CLAIM_FACTS, HEAD)
 }
 
 Deno.test(`a body with no What changed or Checks heading has no claim problems`, () => {
@@ -412,6 +1238,19 @@ Deno.test(`a What changed bullet naming a known fact is fine`, () => {
 
 Deno.test(`a bullet saying (fact: none) is fine`, () => {
   expect(problems(`## What changed\n\n- Renames a heading (fact: none)\n`)).toEqual([])
+})
+
+Deno.test(`(fact: none) under Checks is one problem per bullet, even beside a real marker`, () => {
+  const said = `says (fact: none): name a fact that runs the check directly`
+  const body = `## Checks\n- e2e (fact: none) (at ${SHORT})\n` +
+    `- tests (fact: known) (fact: none) (fact: none) (at ${SHORT})\n`
+  const expected = [
+    `Checks: "- e2e (fact: none) (at ${SHORT})" ${said}`,
+    `Checks: "- tests (fact: known) (fact: none) (fact: none) (at ${SHORT})" ${said}`,
+  ]
+  expect(problems(body)).toEqual(expected)
+  // A facts file with a fact named `none` changes nothing.
+  expect(checkClaims(body, parseFacts(`known: deno test\nnone: deno test`), HEAD)).toEqual(expected)
 })
 
 Deno.test(`a bullet with no marker is a problem naming its section and first line`, () => {
@@ -565,10 +1404,26 @@ Deno.test(`a body with bad claims is refused, listing each problem, before any f
   expect(w.written).toEqual([])
 })
 
-Deno.test(`a body with good claims is written as before`, async () => {
-  const w = world({
-    body: `## What changed\n- One (fact: count)\n\n## Checks\n- Ok (fact: count) (at ${SHORT})\n`,
+for (
+  const command of [
+    `deno task ts:check`,
+    `deno lint a.ts`,
+    `deno fmt --check a.ts`,
+    `bash infra/scripts/heavy.sh deno test a.test.ts`,
+    `go test`,
+    `go vet`,
+    `cargo test`,
+    `cargo check`,
+    `cargo clippy`,
+    `npm test`,
+  ]
+) {
+  Deno.test(`a saved log can support What changed alongside direct Checks: ${command}`, async () => {
+    const w = world({
+      facts: `log: cat saved.log\nunit: ${command}`,
+      body: `## What changed\n- One (fact: log)\n\n## Checks\n- Ok (fact: unit) (at ${SHORT})\n`,
+    })
+    expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+    expect(w.written).toHaveLength(1)
   })
-  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
-  expect(w.written).toHaveLength(1)
-})
+}

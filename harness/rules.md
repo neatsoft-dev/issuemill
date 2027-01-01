@@ -64,6 +64,22 @@ sign-in, permissions, secrets, payments, webhooks, uploads, raw SQL or what a ho
 - `needs-fix` → send the cause back to the implementer, then have the reviewer check the fix. At
   most three `needs-fix` verdicts per pull request; after that leave it open with a comment on
   what is left.
+- A wrong or unclear sentence in documentation, a comment, a commit message or the pull request
+  body never fails a review, unless following it as an instruction would lose data, open a security
+  hole or break a deploy. A `needs-fix` whose every cause is such wording counts as a pass. A
+  refuted `Mutation:` line is not wording: the test it names catches nothing, so it always fails.
+- The reviewer lists such sentences under **Wording to correct**. Fix one in the pull request body
+  by editing the body. Post the others as one comment before the merge, in this shape, and push no
+  commit, ask for no new review and file no issue for wording alone:
+
+  ```
+  <!-- agent -->
+  <!-- wording-findings -->
+  ### Wording to correct
+
+  - `<file>:<line>`: <the correct text>
+  ```
+
 - `pass` → comment on the pull request once per passed head commit, starting `<!-- agent -->`,
   with `Reviewer gate passed on <full head commit>.` and the marker
   `<!-- gate-passed <full head commit> -->` (the full 40-character hash). Issuemill reads that
@@ -96,6 +112,19 @@ lines included) is filed, never fixed in the pull request at hand. Search open i
 add to a matching one instead of filing a duplicate. Every issue body and comment starts with
 `<!-- agent -->` and says, for a cold reader: what is wrong and what a person notices, why it
 matters, what to do, and how to tell it is done.
+
+For statistics and investigations, put one hidden JSON comment on line two of each new issue
+you file directly. Keep the first visible line unchanged. This record never grants approval.
+
+```text
+<!-- issue-origin {"v":1,"provider":"unknown","model":"unknown","effort":"unknown","actor":"issuemill","trigger":"incidental","why":"A flaky test blocked the build."} -->
+```
+
+Fill in your provider, model and reasoning effort where known. Use `owner-request` for a direct
+request, `daily` or `weekly` for a scheduled review, `incidental` for a finding during other work,
+else `other`. Give the specific public reason in one short sentence. Escape JSON and avoid `--`.
+Omit account and session IDs, secrets, prompts and client details. Where attribution is forbidden,
+keep the record private with the issue URL.
 
 ### Obstacles
 

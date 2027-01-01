@@ -1,5 +1,5 @@
 /**
- * `deno task website:numbers-issue`: opens this week's issue in spy4x/ringmaster asking a lead to
+ * `deno task website:numbers-issue`: opens this week's issue in spy4x/issuemill asking a lead to
  * refresh the website's numbers (docs/website-numbers.md), or, when one is open, updates its title
  * and body; never a second one. The issue is found by {@link MARKER} in its body, not by its title.
  * It carries `p2-high` and `documentation` and goes in the open milestone due first, so the engine's
@@ -13,9 +13,9 @@ import { type } from "arktype"
 import { exitProcess, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
-import { type Exec, GH_TIMEOUT_MS, Milestone } from "../../libs/server/engine-queue/github.ts"
-import { byDue } from "../../libs/server/engine-queue/plan.ts"
-import { install } from "../../libs/server/engine-settings/install.ts"
+import { byDue, type Exec, GH_TIMEOUT_MS, Milestone } from "../../libs/server/engine-queue/+lib.ts"
+import { issueHeader } from "../../libs/server/engine-queue/issue-origin.ts"
+import { install } from "../../libs/server/engine-settings/+lib.ts"
 import { tmpParent } from "./engine-experiment.ts"
 import { REPO } from "../../libs/domain/engine/machine-names.ts"
 
@@ -59,9 +59,13 @@ export function issueTitle(monday: string): string {
 }
 
 /** The issue's body for the week of `monday`, in the "Issues and reports" shape. */
-export function issueBody(monday: string): string {
+export function issueBody(monday: string, previous?: string): string {
+  const header = previous === undefined
+    ? issueHeader(`website`)
+    : previous.match(/^<!-- agent -->\r?\n<!-- issue-origin [^\r\n]+ -->(?=\r?\n|$)/)?.[0] ??
+      `<!-- agent -->`
   return [
-    `<!-- agent -->`,
+    header,
     MARKER,
     `Asked for by the owner, 2026-12-01:`,
     ``,
@@ -83,12 +87,16 @@ export function issueBody(monday: string): string {
     ``,
     `## What I suggest`,
     ``,
-    `1. In a fresh worktree of \`main\`, run ` +
-    `\`DB_HOST=127.0.0.1 DB_PORT=5442 deno task website:numbers\`. It reads the owner's Postgres ` +
-    `over a read-only connection and rewrites \`apps/mpa/numbers.json\`.`,
-    `2. Check the diff: the dates moved forward, no number dropped or fell without a reason you ` +
+    `1. In a fresh worktree of \`main\`, copy the age key from the main checkout: ` +
+    `\`deno run --allow-read --allow-write --allow-run=git ` +
+    `<dotfiles>/tools/env-key-copy.ts\`, where \`<dotfiles>\` is the folder of the dotfiles ` +
+    `checkout.`,
+    `2. Decrypt the env files: \`deno task env:decrypt\`.`,
+    `3. Run \`DB_HOST=127.0.0.1 DB_PORT=5442 deno task website:numbers\`. It reads the owner's ` +
+    `Postgres over a read-only connection and rewrites \`apps/mpa/numbers.json\`.`,
+    `4. Check the diff: the dates moved forward, no number dropped or fell without a reason you ` +
     `can name, and the file holds counts and dates only, no project, repository or issue name.`,
-    `3. Run \`deno task check\`, then open a pull request with the diff of \`numbers.json\` that ` +
+    `5. Run \`deno task check\`, then open a pull request with the diff of \`numbers.json\` that ` +
     `closes this issue.`,
     ``,
     `How each number is defined: ` +
@@ -164,7 +172,7 @@ export async function main(deps: IssueDeps): Promise<Result> {
       openRefreshIssues(deps.exec),
       dueMilestone(deps.exec),
     ])
-    const path = await deps.writeTemp(issueBody(monday))
+    const path = await deps.writeTemp(issueBody(monday, open[0]?.body))
     try {
       const title = issueTitle(monday)
       const inMilestone = milestone === undefined ? [] : [`--milestone`, milestone]

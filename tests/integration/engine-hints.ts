@@ -1,7 +1,7 @@
 import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
-import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
+import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 
 const MARKER = 999_999
 
@@ -17,6 +17,7 @@ export async function hintsDuring(
 ): Promise<number[]> {
   const listener = postgres({
     ...buildPostgresOptions(requireDbConnection()),
+    database: schema,
     max: 1,
     onnotice: () => {},
   })

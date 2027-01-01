@@ -2,8 +2,9 @@
 
 A run's page shows an operator one run of either engine: its report, its facts and its progress
 notes. A run of the old engine is read from the [engine mirror](engine-mirror.md), and a run of
-the new engine ([engine runs](engine-runs.md)), which the mirror does not hold, from `runs` and
-`run_events`. Previous and next step through the runs of both engines together, by start time.
+the new engine ([engine runs](engine-runs.md)), which the mirror does not hold, from `runs`,
+`run_events` and `lessons`. Previous and next step through the runs of both engines together, by
+start time.
 It updates itself when a mirror pass changes rows, so the status, the activity line and the cost
 follow a running run.
 
@@ -16,16 +17,36 @@ follow a running run.
 | SPA, `/runs/:id`                   | The live page. A row on Now, Runs or a project's page opens it. |
 | Admin app, `/engine/runs/:id`      | The same page, read-only, read once when it opens.             |
 | `GET /api/engine/runs/:id`         | The SPA's read. Anyone below operator gets 404, and no read.   |
-| `GET /api/admin/engine/runs/:id`   | The admin app's read.                                          |
+| `GET /api/admin/engine/runs/:id`   | The admin app's read: the same page of the same runs.          |
 
 Both reads hold `messages` too: the owner's messages to a run of the new engine, each with when it
 was delivered ([engine-runs.md](engine-runs.md#messages)). The page shows them in the timeline
 ([Messaging a run](#messaging-a-run)).
 
-An id that is no UUID, a run neither the mirror nor the new engine holds, or a run of a group the
-reader does not see ([Groups](engine-projects.md#groups)), answers 404, and the page says "Run not
-found". The run a run picks up from links to its own page. The project shows as text, since there
-are no project pages.
+An id that is no UUID, a run neither the mirror nor the new engine holds, or a run the reader may
+not open ([Who may open a run](#who-may-open-a-run)), answers 404, and the page says "Run not
+found". Both reads are cut to the person's groups ([Issues of other
+groups](#issues-of-other-groups)). The run a run picks up from links to its own page. The project shows as text,
+not as a link.
+
+## Who may open a run
+
+A run opens for the people who see its group ([Groups](engine-projects.md#groups)). Two kinds of
+run hold text the group may not read, so they open for fewer of them
+(`libs/server/engine-runs/run-text.ts`):
+
+- **A chat's run**, every attempt of it, opens for those who may open the chat. For a chat about no
+  run that is its starter; once the starter is deleted, nobody. For a chat about a run it is whoever
+  may open that run. A chat run no question names any more (after two retries, the attempt in the
+  middle) opens for nobody.
+- **The digest's summary run** (`digest-summary`) opens for those who may read the digest
+  ([Who may read them](digest-pages.md#who-may-read-them)).
+
+The same rule decides the previous and next run, the MCP server's `get_run` (a personal token opens
+no chat's run there), which run a chat may ask about, and which runs a chat about recent runs is
+told of. The Runs list, the counts and Spend go by the group alone, so they still show these runs
+and their cost. The previous and next run are
+read from the nearest one outwards, until one the reader may open is found.
 
 ## What it shows
 
@@ -92,12 +113,15 @@ them.
 
 - The text is 1 to 2,000 characters; the count shows from 1,800. Send, or Ctrl+Enter, sends it
   through `engine.run.message`, which checks the text, the role and the run again.
-- Each message is an entry "You" in the timeline, by the time it was sent, with "Not queued
-  yet", "Queued for the agent 14:03" (the engine wrote the file), or, once the run ended first, "Not
-  queued: the run ended first". Its text is untrusted text, never markup.
+- Each message is an entry "You" in the timeline, by the time it was sent, with "Waiting for the
+  agent to read them", "Read by the agent 14:03" (the lead was shown it), or, once the run ended
+  first, "Not read: the run ended first". Its text is untrusted text, never markup.
 - A failed send, going offline or the run ending keeps the draft. A send refused because the run
   ended reads the run again. Once the run ends, the form goes and the draft stays in a notice with
-  **Copy message**.
+  **Copy instructions**.
+- Each run keeps its own draft, open form and send error while the app stays open, until sign-out:
+  a send that answers after you moved on shows its result on the run it was sent to. A form with
+  nothing written in it is closed when you come back.
 - An ended run, a mirror run and the admin app's page show the messages only: no action and no
   form.
 
@@ -107,7 +131,7 @@ In the SPA, the rows Now's "Needs you" lists for this run ([engine-asks.md](engi
 sit after the header, before the report. Each is the decision dock's answer body, inline: a decision with
 its options and a note, any other ask with **Mark done**. No option is preselected. The answer,
 Undo (in the toast, or Ctrl+Z), the messages and a refusal are Now's. An answered row reads
-"Answered: Ship today · 14:32" and moves below the waiting ones; the page reads the run again. The
+"Answered: Ship today · 14:32" (with the date when not today) and moves below the waiting ones; the page reads the run again. The
 answer keys (`1`–`9`, `e`, `n`) work only while focus is in that row, so they never answer a row
 the person is not looking at. **Answer** in the header moves focus to the first waiting question.
 The decision dock on this page leaves out this run's rows, and an answer here offers its Undo in the
@@ -129,7 +153,8 @@ the header's "More actions" menu, behind the message action, still on `s`. It op
 The page shows a confirmed stop at once, without waiting for the next read. A run that had already
 ended says "This run had already ended. Nothing was stopped."; any other failure stays under the
 dialog's text. A stop goes through the project page's `stopRun` call
-([engine runs, "From the API"](engine-runs.md#from-the-api)).
+([engine runs, "From the API"](engine-runs.md#from-the-api)). A stop that answers after you left its
+run's page changes no other run's dialog: its toast names the run, and a failure shows there.
 
 The data: `stop` is the stop asked of a run of the new engine (`askedAt`, the graceful stop's
 `deadline`, or `now: true`), `null` when none was, and `stoppable` is true only for a run of the
@@ -139,12 +164,15 @@ format and time zone.
 
 A run's relations are those recorded from its issue in both engines' tables (`issue_links` and
 the mirror's `engine_issue_links`), each pair and kind once whatever its letter case, the new
-engine's row winning. A run of the new engine has no parent, review rounds, CI wait or lessons;
-its timeline holds its stop asks (its wrap-up request before the deadline among them), its handoff
+engine's row winning. A run of the new engine has no parent, review rounds or CI wait; its
+timeline holds its stop asks (its wrap-up request before the deadline among them), its handoff
 advice, its notes, its stop, its cost alert, its end, and each push it asked for ("Push
 requested": the push's title and body) with what came of it ("Push result": sent, held by the
 daily cap, or failed). A push request the page cannot read, such as one cut at 20,000 characters,
 shows its stored text.
+
+A run's lessons, open and closed, are read from `lessons` for a run of the new engine and from the
+mirror's `engine_lessons` for the old one's.
 
 ## How it reads
 
@@ -153,15 +181,39 @@ transaction. The code is in `libs/server/engine-run/`.
 
 Everything the run wrote is untrusted. Its answer (`runs.result`) is checked field by field with
 arktype, and a malformed field is left out. Each text keeps at most 20,000 characters, a list at
-most 50 entries, the timeline the newest 500 events, and the lessons and relations 100 each. A
-pull request links only when it is a GitHub one (`https://github.com/<owner>/<repo>/pull/<n>`),
-and the run's text renders as plain text, never as markup or a link.
+most 50 entries, the timeline the newest 500 events, and the lessons and relations 100 each. The
+timeline's details are at most 200,000 characters together, counted before other groups' issues are
+replaced. Every reader sees only the newest events that fit.
+
+The run's text never renders as HTML. Reports, lessons, notes and reasons show bold text, lists
+and code. Only GitHub pull request addresses (`https://github.com/<owner>/<repo>/pull/<n>`)
+become links, shown as `repo#n` in a sentence. Commands, names, the owner's own words and a quoted
+injection appear exactly as written. Chat answers and questions follow the same split
+(`AgentText`, `libs/ui/engine-parts.tsx`).
+
+## Issues of other groups
+
+A run may name issues of groups its reader is not in. The API takes them out of the page, by the
+rule Now follows ("Links cut too" in
+[engine-overview.md](engine-overview.md#who-sees-what)); the run's own project always
+shows.
+
+- **Left out:** the relations, the pull requests, "Waits on" entries, planned issues and proposed
+  relations that name such an issue, the parent run's issue, the "Needs you" rows of a project the
+  reader does not see, and the issue and address of a row that point to such an issue.
+- **Replaced:** in every text of the page, such an issue or its GitHub address reads "another
+  group's issue". An option shortened this way is answered by the label shown and stored in full
+  ([engine-asks.md](engine-asks.md#answers-to-needs-you)).
+
+Someone who sees every group and the projects of no group reads the page whole. The cut is
+`scopedRun` (`libs/server/engine-run/scoped-run.ts`).
 
 ## Live updates
 
 The page uses the dashboard's path ([engine-overview.md](engine-overview.md#live-updates)): a pass
 that changed rows sends `engine_change`. The API sends one `engine` hint per batch to every
-operator's sockets, and the SPA reads the open run again. There is no polling.
+operator's sockets, and the SPA reads the open run again. While no socket is open, a visible page
+checks on a timer instead.
 
 The mirror passes every 5 minutes, so the activity line is at most about 5 minutes behind the
 run. A pass rewrites only the rows that changed.

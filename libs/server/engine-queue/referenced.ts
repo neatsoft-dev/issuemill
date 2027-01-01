@@ -1,5 +1,5 @@
 /**
- * The check before a live project's issue starts as new work (docs/engine-queue.md, step 7): a
+ * The check before a live project's issue starts as new work (docs/queue-pass.md, step 7): a
  * merged pull request that references the issue may have done the work without a `Closes #n`
  * line, so the start's reason names it and the lead brief tells the run to verify and close the
  * issue before it implements anything (spy4x/ringmaster#606).

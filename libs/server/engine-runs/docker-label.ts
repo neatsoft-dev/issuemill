@@ -1,6 +1,7 @@
 /**
  * The logic of `infra/bin/docker`, the `docker` every run finds first on its `PATH`: it labels the
- * containers a run starts with `agent-run=<id>`, so `finish` can remove them when the run ends. The
+ * containers a run starts with `agent-run=<id>`, so `finish` can remove them when the run ends; a
+ * Compose project's override also records what `finish` must keep (`leftovers.ts`). The
  * shim finds the real docker and execs it with the arguments `infra/scripts/docker-label.ts`
  * prints through {@link shellQuote}; any failure here leaves the original arguments. Ported from
  * the old engine's `src/docker-label.ts` (docs/engine-runs.md, "Inside a run").
@@ -38,6 +39,8 @@ const COMPOSE_VALUE = [
   `--parallel`,
 ]
 const COMPOSE_FLAGS = [`--all-resources`, `--compatibility`, `--dry-run`]
+/** A plain Compose project name, safe as a file name; `leftovers.ts` reads the files by it. */
+export const PROJECT_NAME = /^[a-z0-9][a-z0-9_-]*$/
 /** What default discovery looks for, in order, and each one's override file. */
 const COMPOSE_NAMES: [string, string[]][] = [
   [`compose.yaml`, [`compose.override.yaml`, `compose.override.yml`]],
@@ -128,7 +131,7 @@ export interface LabelDeps {
   /** The real docker binary. */
   docker: string
   run(command: string[]): Promise<RunCommandResult>
-  fs: Pick<FileSystemPort, `exists` | `writeText` | `mkdirp`>
+  fs: Pick<FileSystemPort, `exists` | `readText` | `writeText` | `mkdirp`>
   env(name: string): string | undefined
   cwd: string
   /** The run's own folder (`<runs folder>/<id>`); the override files go under it. */
@@ -179,6 +182,37 @@ export async function inMainCheckout(dir: string, deps: Pick<LabelDeps, `fs`>): 
 }
 
 /**
+ * The volumes and networks of the project that are somebody else's: those that carried its label
+ * before the run's first labelled command, as the override at `path` records them for `finish` to
+ * keep. A later command copies the first record. `undefined`, which keeps everything, when that is
+ * not known: the command talks to a daemon other than the default one, a list fails, or the old
+ * override cannot be read or has no record.
+ */
+async function keptBefore(
+  docker: string[],
+  filter: string,
+  path: string,
+  deps: LabelDeps,
+): Promise<unknown> {
+  // A `DOCKER_CONFIG` can name another current context.
+  const elsewhere = [`DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`].some((v) => deps.env(v))
+  if (docker.length || elsewhere) return undefined
+  try {
+    const old = await deps.fs.readText(path)
+    if (old !== null) return JSON.parse(old)[`x-kept`]
+    const names = async (kind: `volume` | `network`) => {
+      const format = [`--filter`, filter, `--format`, `{{.Name}}`]
+      const list = await deps.run([deps.docker, kind, `ls`, ...format])
+      if (!list.success) throw new Error(`${kind} ls failed`)
+      return list.stdout.split(`\n`).filter(Boolean)
+    }
+    return { volumes: await names(`volume`), networks: await names(`network`) }
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * The full argument list for a `compose` plan, or `null` to pass the command through: the Compose
  * project must parse, sit outside a main git checkout ({@link inMainCheckout}), and every container
  * it already has must carry this run's label, so a live project a run redeploys is never labelled
@@ -203,7 +237,7 @@ export async function labelled(
     name: string
     services?: Record<string, unknown>
   }
-  if (!/^[a-z0-9][a-z0-9_-]*$/.test(name)) return null
+  if (!PROJECT_NAME.test(name)) return null
   const filter = `label=com.docker.compose.project=${name}`
   const ps = await deps.run([deps.docker, ...p.docker, `ps`, `-a`, `-q`, `--filter`, filter])
   if (!ps.success) return null
@@ -217,12 +251,14 @@ export async function labelled(
     if (labels.length < ids.length || labels.some((label) => label.trim() !== id)) return null
   }
   const labels = { labels: { "agent-run": id } }
-  const override = {
-    services: Object.fromEntries(Object.keys(services ?? {}).map((s) => [s, labels])),
-  }
   const dir = join(deps.runDir, `compose`)
   await deps.fs.mkdirp(dir)
   const path = join(dir, `${name}.json`)
+  const override = {
+    services: Object.fromEntries(Object.keys(services ?? {}).map((s) => [s, labels])),
+    // Left out of the JSON when undefined: `finish` then removes none of the project's.
+    "x-kept": await keptBefore(p.docker, filter, path, deps),
+  }
   await deps.fs.writeText(path, JSON.stringify(override, null, 2) + `\n`)
   return [...p.docker, `compose`, ...others, ...fileArgs, `-f`, path, ...p.rest]
 }

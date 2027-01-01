@@ -124,7 +124,26 @@ test("on a 390 px phone Write to me is in the first screen, before any scrolling
   await expect(page.locator("[data-e2e=home-contact]")).toBeInViewport()
 })
 
+test("a direct link to the Arabic home FAQ lands on its heading (#2978)", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 844 })
+  await page.goto("/ar#faq")
+  await expect(page.locator("#faq-title")).toBeInViewport()
+})
+
 for (const path of ["/", "/ar"]) {
+  test(`a phone defers offscreen content on ${path} until the visitor scrolls near it (#2978)`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(path)
+
+    const closing = page.locator("#close-title")
+    const rendered = () =>
+      closing.evaluate((heading) => heading.checkVisibility({ contentVisibilityAuto: true }))
+    await expect.poll(rendered).toBe(false)
+    await page.locator("#close").scrollIntoViewIfNeeded()
+    await expect(closing).toBeInViewport()
+    expect(await rendered()).toBe(true)
+  })
+
   for (const width of [390, 360]) {
     test(`on a ${width} px phone ${path} shows the header's menu button, and every control in the header is at least 44 px and inside the screen`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 })

@@ -4,10 +4,7 @@ import {
   engineUnit,
   isRepo,
   isRepoOrigin,
-  OLD_APP_DIR,
-  OLD_CHECKOUT_DIR,
   OLD_REPO,
-  OLD_UNIT_PREFIX,
   REPO,
   RUNS_DIR,
   runUnit,
@@ -15,7 +12,7 @@ import {
   STATE_DIR,
 } from "./machine-names.ts"
 
-Deno.test(`the machine names are Issuemill's, with the checkout and the old names kept`, () => {
+Deno.test(`the machine names are Issuemill's, with the checkout and the old slug kept`, () => {
   expect([REPO, OLD_REPO]).toEqual([`spy4x/issuemill`, `spy4x/ringmaster`])
   expect([STATE_DIR, SHARE_DIR, RUNS_DIR, CHECKOUT_DIR]).toEqual([
     `.local/state/issuemill`,
@@ -23,10 +20,8 @@ Deno.test(`the machine names are Issuemill's, with the checkout and the old name
     `.local/state/issuemill/runs`,
     `issuemill`,
   ])
-  expect(OLD_CHECKOUT_DIR).toBe(`ringmaster`)
   expect(runUnit(`r1`)).toBe(`issuemill-run-r1.service`)
   expect(engineUnit(`dispatcher`)).toBe(`issuemill-engine-dispatcher.service`)
-  expect([OLD_APP_DIR, OLD_UNIT_PREFIX]).toEqual([`ringmaster-next`, `ringmaster-next`])
 })
 
 Deno.test(`isRepo accepts this repository under its old and new name, in any case`, () => {

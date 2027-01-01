@@ -439,6 +439,12 @@ describe(`answerChoice`, () => {
       optionLabel: `Wait a week`,
       note: null,
     })
+    expect(answerChoice(`decision`, options, 1, `Later`)).toEqual({
+      kind: `answer`,
+      optionIndex: 1,
+      optionLabel: `Wait a week`,
+      note: `Later`,
+    })
     expect(answerChoice(`decision`, options, undefined, `Neither`)).toEqual({
       kind: `answer`,
       optionIndex: null,
@@ -452,32 +458,48 @@ describe(`answerChoice`, () => {
     expect(answerChoice(`decision`, options, 2, `note`)).toBe(`option_invalid`)
   })
 
-  it(`stores a GitHub question's option like a decision's, and its typed answer as before`, () => {
+  it(`stores a GitHub question's option and note together`, () => {
     expect(answerChoice(`question`, options, 0, `Today`)).toEqual({
       kind: `answer`,
       optionIndex: 0,
       optionLabel: `Ship today`,
       note: `Today`,
     })
-    expect(answerChoice(`question`, options, 2, null)).toBe(`option_invalid`)
+    expect(answerChoice(`question`, options, 2, `Today`)).toBe(`option_invalid`)
     expect(answerChoice(`question`, [], 0, null)).toBe(`option_invalid`)
-    expect(answerChoice(`question`, options, undefined, `Use Postgres`)).toEqual({
-      kind: `done`,
-      optionIndex: null,
-      optionLabel: null,
-      note: `Use Postgres`,
-    })
   })
 
-  it(`marks every other row done, note optional, and refuses any option there`, () => {
-    for (const kind of [`action`, `injection`, `outside`, `info`, `blocked`]) {
-      expect(answerChoice(kind, [], undefined, null)).toEqual({
+  for (const choices of [[], options]) {
+    it(`stores a typed reply to a question with ${choices.length} options as an answer`, () => {
+      expect(answerChoice(`question`, choices, undefined, `Use Postgres`)).toEqual({
+        kind: `answer`,
+        optionIndex: null,
+        optionLabel: null,
+        note: `Use Postgres`,
+      })
+    })
+
+    it(`marks a question with ${choices.length} options done without a choice or note`, () => {
+      expect(answerChoice(`question`, choices, undefined, null)).toEqual({
         kind: `done`,
         optionIndex: null,
         optionLabel: null,
         note: null,
       })
-      expect(answerChoice(kind, options, 0, null)).toBe(`option_invalid`)
+    })
+  }
+
+  it(`marks every other row done, note optional, and refuses any option there`, () => {
+    for (const kind of [`action`, `injection`, `outside`, `info`, `blocked`]) {
+      for (const note of [null, `Done`]) {
+        expect(answerChoice(kind, [], undefined, note)).toEqual({
+          kind: `done`,
+          optionIndex: null,
+          optionLabel: null,
+          note,
+        })
+        expect(answerChoice(kind, options, 0, note)).toBe(`option_invalid`)
+      }
     }
   })
 
@@ -491,7 +513,7 @@ describe(`answerChoice`, () => {
   })
 
   it(`refuses a question's option when the options were reordered since the page loaded`, () => {
-    expect(answerChoice(`question`, [`Wait a week`, `Ship today`], 1, null, `Wait a week`))
+    expect(answerChoice(`question`, [`Wait a week`, `Ship today`], 1, `Go`, `Wait a week`))
       .toBe(`option_invalid`)
   })
 

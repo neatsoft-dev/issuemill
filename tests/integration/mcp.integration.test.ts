@@ -4,14 +4,12 @@ import type postgres from "postgres"
 import { AuthAuditEventType, UserRole } from "@domain/identity"
 import { mintApiToken } from "@server/api-tokens/api-tokens.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
-import { engineReader } from "@server/engine-mirror/tools.ts"
-import { readGroupScope } from "@server/engine-settings/groups.ts"
-import { RUN_EVENTS_MAX } from "@server/engine-mirror/read.ts"
+import { tokenReader } from "@server/engine-overview/tools.ts"
+import { RUN_EVENTS_MAX } from "@server/engine-overview/read.ts"
 import { answerRow, undoAnswer } from "@server/engine-asks/+lib.ts"
 import { QUEUE_SHOWN, readQueue } from "@server/engine-overview/queue.ts"
-import { QueueStatus } from "@server/engine-queue/queue.ts"
-import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
-import { addEvent, insertRun } from "@server/engine-runs/store.ts"
+import { QueueStatus } from "@server/engine-queue/+lib.ts"
+import { addEvent, insertRun, RunEventKind, RunStatus } from "@server/engine-runs/+lib.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { RunMode } from "@domain/engine"
 import { AppDbBase } from "../../apps/api/services/db-base.ts"
@@ -20,13 +18,14 @@ import { createMcpRoute } from "../../apps/api/routes/mcp.ts"
 import type { APIContext } from "../../apps/api/_types.ts"
 import "@server/engine-settings/testing.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { accountInGroup, joinEngineGroup, onAccount } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The MCP server (docs/mcp.md) against a real Postgres with every migration applied, through the
  * real token lookup and the real engine queries: who gets in, and that each tool answers what the
- * old dashboard shows for the same rows. The tools are called with an administrator's token, which
- * sees these projects of no group; `mcp-scope.integration.test.ts` covers the groups. Needs
+ * old dashboard shows for the same rows. The projects are in the group the token was made for;
+ * `mcp-scope.integration.test.ts` covers the other groups. Needs
  * `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when they are
  * missing rather than skipping.
  */
@@ -39,7 +38,7 @@ const MCP = "http://app.example.com/api/mcp"
 
 const { withSchema } = migratedSchema({ max: 10, camel: true })
 
-/** A person with a group of their own and a token in it; answers the token's secret. */
+/** A person with a group of their own, which holds every project here, and a token in it. */
 async function personWithToken(
   sql: postgres.Sql,
   role: UserRole,
@@ -50,6 +49,9 @@ async function personWithToken(
     VALUES (${user.id}, 'Op', '', ${role})`
   const groupId = uuidV7()
   await sql`INSERT INTO groups (id, name, owner_user_id) VALUES (${groupId}, 'Home', ${user.id})`
+  await joinEngineGroup(sql, user.id, groupId)
+  await accountInGroup(sql, "own", groupId)
+  for (const project of ["shop", "seed", "mig"]) await onAccount(sql, project, "own")
   const { secret, hash } = await mintApiToken(TOKEN_KEY)
   const tokenId = uuidV7()
   await sql`INSERT INTO api_tokens
@@ -82,12 +84,12 @@ function buildApp(sql: postgres.Sql) {
     "/mcp",
     createMcpRoute({
       authenticate: (c, presented) => tokens.authenticate(c, presented),
+      resourceMetadataUrl: "https://app.example.com/.well-known/oauth-protected-resource/api/mcp",
       roleOf: (userId) => liveUserRole(sql, userId),
       auditRefusal: (c, tokenId, reason) => tokens.auditRefusal(c, tokenId, reason),
       limitByIp: passThrough,
       limitByToken: passThrough,
-      reader: async (userId, role) =>
-        engineReader(sql, await readGroupScope(sql, userId, role), () => NOW),
+      reader: (token, role) => tokenReader(sql, token, role, () => NOW),
     }),
   )
   let id = 1
@@ -391,7 +393,10 @@ Deno.test("an operator's token initializes and lists the tools", async () => {
       clientInfo: { name: "test", version: "1" },
     })
     expect(init.status).toBe(200)
-    expect((await init.json()).result.serverInfo.name).toBe("ringmaster")
+    expect((await init.json()).result.serverInfo).toMatchObject({
+      name: "issuemill",
+      title: "Issuemill",
+    })
     const list = await (await rpc(secret, "tools/list")).json()
     expect(list.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
       "list_runs",
@@ -412,11 +417,15 @@ Deno.test("needs_me answers Now's waiting rows, oldest first, without the old en
       rows: [ACTION_ROW, DECISION_ROW, BLOCKED_ROW, QUESTION_ROW],
       checkedAt: "2026-11-12T09:30:00.000Z",
       failures: [{ repo: "acme/shop", at: "2026-11-12T09:00:00.000Z", error: "HTTP 502" }],
+      signIns: [],
+      heldGroups: [],
     })
     expect(await tool(secret, "needs_me", { project: "seed" })).toEqual({
       rows: [ACTION_ROW, BLOCKED_ROW, QUESTION_ROW],
       checkedAt: "2026-11-12T09:30:00.000Z",
       failures: [],
+      signIns: [],
+      heldGroups: [],
     })
   })
 })

@@ -5,15 +5,9 @@
  * @module
  */
 import { type Type, type } from "arktype"
-import {
-  type Column,
-  columnValidator,
-  type MappedValue,
-  mapValue,
-  sqliteText,
-} from "@server/engine-mirror/columns.ts"
-import { EngineRowError, type MappedRow } from "@server/engine-mirror/read-snapshot.ts"
-import { IMPORTED_TABLES, type TableSpec } from "@server/engine-mirror/tables.ts"
+import { type Column, columnValidator, type MappedValue, mapValue, sqliteText } from "./columns.ts"
+import { EngineRowError, type MappedRow } from "./row.ts"
+import { IMPORTED_TABLES, type TableSpec } from "./tables.ts"
 
 /** A table the import writes, by its old name. */
 export function tableSpec(source: string): TableSpec {

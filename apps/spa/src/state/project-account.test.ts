@@ -7,6 +7,8 @@ import { createProjectAccount, type ProjectAccountDependencies } from "./project
 
 type Put = { value: string; expected: string }
 
+const SERVER_FAILED = `The server couldn't save this change. Try again in a minute.`
+
 /** A fake API that keeps every call and answers each from `answer`, and records what was applied. */
 function fake(answer: (put: Put) => Promise<ProjectAccountChange>) {
   const puts: Put[] = []
@@ -87,6 +89,28 @@ describe(`The project's account`, () => {
     expect(await account.set(`neatsoft`, `personal`)).toBeNull()
     expect(applied).toEqual([])
     expect(account.message.value).toBe(`failed`)
+  })
+
+  it(`words a server fault on a pick as every setting does`, async () => {
+    for (const code of [`internal`, `timeout`] as const) {
+      const { account } = fake(() =>
+        Promise.reject(new RealtimeRequestError(code, `internal error`))
+      )
+      expect(await account.set(`neatsoft`, `personal`)).toBeNull()
+      expect(account.message.value).toBe(SERVER_FAILED)
+    }
+  })
+
+  it(`words a server fault on joining a group as every setting does`, async () => {
+    for (const code of [`internal`, `timeout`] as const) {
+      const account = createProjectAccount(`shop`, {
+        setAccount: () => Promise.reject(new Error(`not called here`)),
+        setGroup: () => Promise.reject(new RealtimeRequestError(code, `internal error`)),
+        applied: () => {},
+      }, `failed`)
+      expect(await account.assign(`01a1cc62-8ac8-75b4-ba95-0229c4530fa1`, `work`)).toBeNull()
+      expect(account.message.value).toBe(SERVER_FAILED)
+    }
   })
 
   it(`reports nothing once the page closed`, async () => {

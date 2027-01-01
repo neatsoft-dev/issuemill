@@ -1,7 +1,9 @@
 import { type } from "arktype"
 import { parseSort, serializeSort, type SortRule } from "@spy4x/platform/universal/sort"
+import type { AdminReferrals, GroupPurchase } from "@domain/billing"
 import { UserRole } from "@domain/identity"
-import type { GroupColor, GroupRole } from "./+lib.ts"
+import type { GroupColor, GroupRole } from "./group.ts"
+import type { GroupExportFormat } from "./export-import.ts"
 
 // ---------------------------------------------------------------------------------------------
 // The operator area's groups module: `/api/admin/groups/...`. Counts and account facts
@@ -46,8 +48,16 @@ export interface AdminGroupRow {
   memberCount: number
   /** Notes that are not deleted. A count, never their text. */
   noteCount: number
-  /** The plan the subscription names while it is trialing, active or past due; else `free`. */
+  /**
+   * The plan in force: the highest of a bought plan and what a gift or the subscription gives;
+   * without a bought plan, the gift, then the subscription; else `free`.
+   */
   planId: string
+  /**
+   * The group bought a plan with one payment. {@link planId} is that plan, or a higher one a gift
+   * or a subscription gives.
+   */
+  planOwned: boolean
   createdAt: string
   /** The newest entry in the group's activity log, or `null` when it has none. */
   lastActivityAt: string | null
@@ -72,7 +82,11 @@ export interface AdminGroupMember extends AdminGroupPerson {
   role: GroupRole
   /** The person's role in the product, which decides whether an operator may act on them. */
   userRole: UserRole
+  /** A guest account: no sign-in method yet (docs/guests.md). */
+  guest: boolean
   blocked: boolean
+  /** They asked to delete their account and wait out the delay. */
+  waiting: boolean
   joinedAt: string
 }
 
@@ -100,8 +114,9 @@ export interface AdminActivityPerson {
 }
 
 /**
- * One entry of the group's activity log. Only its numeric facts are kept (roles, counts): a note's
- * title or a tag's name never leaves the API, so a sentence names the act alone.
+ * One entry of the group's activity log. Only the numbers its kind lists are kept (roles, counts):
+ * any other number, a note's title or a tag's name never leaves the API, so a sentence names the
+ * act alone.
  */
 export interface AdminGroupActivityEvent {
   id: string
@@ -112,6 +127,18 @@ export interface AdminGroupActivityEvent {
   details: Record<string, number>
   /** An operator did this from the admin app. */
   byOperator: boolean
+}
+
+/** How many of a group's exports its page lists. */
+export const ADMIN_GROUP_EXPORTS_LIMIT = 10
+
+/** One time a group's file was downloaded. */
+export interface AdminGroupExport {
+  id: string
+  at: string
+  actor: AdminActivityPerson
+  /** The file's format; `null` when the log holds no format this version knows. */
+  format: GroupExportFormat | null
 }
 
 /** The group's subscription as stored, or `null` when it never had one. */
@@ -141,9 +168,10 @@ export const ADMIN_GROUP_FILES_PAGE_SIZE = 25
 export const ADMIN_GROUP_FILE_SEARCH_MAX_LENGTH = 100
 
 /**
- * One file on a note of the group, as the operator sees it: its name, type, size, uploader, date
- * and its note's title. The name and the title are the exception to "counts only": an operator
- * needs them to find an abusive file among many.
+ * One file on a record of the group (a note, or a record of any other attachment kind), as the
+ * operator sees it: its name, type, size, uploader, date and its record's title. The name and the
+ * title are the exception to "counts only": an operator needs them to find an abusive file among
+ * many.
  */
 export interface AdminGroupFile {
   id: string
@@ -153,10 +181,12 @@ export interface AdminGroupFile {
   /** `null` once the account is gone. */
   uploader: AdminGroupPerson | null
   createdAt: string
-  /** The title of the note the file sits in, at most 100 characters; empty for an untitled note. */
-  noteTitle: string
-  /** The file's note is in the trash; the file goes when the note is purged. */
-  noteDeleted: boolean
+  /** The attachment kind of the record the file sits on: `note`. */
+  kind: string
+  /** The title of the record the file sits on, at most 100 characters; empty for an untitled one. */
+  recordTitle: string
+  /** The file's record is in the trash; the file goes when the record is purged. */
+  recordDeleted: boolean
 }
 
 /** The search and page of the Files tab, as the page's address and the API's query carry them. */
@@ -194,6 +224,13 @@ export function adminGroupFileFilterQuery(filter: AdminGroupFileFilter): string 
  */
 export type AdminGroupFileAccess = "thumbnail" | "open" | "download"
 
+/**
+ * The query parameter that names one Open or Download: a UUID the admin app makes per action. The
+ * audit row keeps it, and a second request with the same one writes no second row, so a browser
+ * that fetches the address again (Chromium's download machinery does) is counted once.
+ */
+export const ADMIN_GROUP_FILE_REQUEST_PARAM = "requestId"
+
 /** The admin API's path of one file's bytes: `/api/admin/groups/:id/files/:fileId/open`. */
 export function adminGroupFilePath(
   groupId: string,
@@ -223,11 +260,19 @@ export interface AdminGroupDetail {
   group: AdminGroupRow
   counts: AdminGroupCounts
   billing: AdminGroupBilling | null
+  /** Groups with a subscription show their referrals on the billing page instead. */
+  referrals: AdminReferrals | null
+  /** The newest one-time purchases, newest first; `null` whenever `referrals` is. */
+  purchases: GroupPurchase[] | null
   members: AdminGroupMember[]
   /** The newest {@link ADMIN_GROUP_INVITATION_LIMIT} invitations, newest first. */
   invitations: AdminGroupInvitation[]
   /** The newest {@link ADMIN_GROUP_ACTIVITY_LIMIT} entries of the activity log, newest first. */
   activity: AdminGroupActivityEvent[]
+  /** The newest {@link ADMIN_GROUP_EXPORTS_LIMIT} downloads of the group's file, newest first. */
+  exports: AdminGroupExport[]
+  /** The group has older exports than {@link exports} lists. */
+  exportsMore: boolean
   /**
    * When the group was made from an export file, and by whom (`null` once that account is gone);
    * `null` for a group created empty.

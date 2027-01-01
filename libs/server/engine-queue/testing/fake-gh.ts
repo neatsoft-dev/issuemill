@@ -11,7 +11,9 @@ import {
   type ClosingPull,
   CLOSURE_JQ,
   type CommitStatus,
+  DELIVERY_MAIN_JQ,
   DELIVERY_PULL_JQ,
+  DELIVERY_TAG_JQ,
   type Exec,
   GATE_PR_FIELDS,
   type GateView,
@@ -23,11 +25,13 @@ import {
   REPO_IDENTITY_JQ,
   REPO_NAME_JQ,
   TITLED_FIELDS,
+  TITLED_PR_FIELDS,
+  TRAIN_PR_FIELDS,
   WAITING_ISSUE_FIELDS,
   WAITING_PR_FIELDS,
   woodpeckerHooksJq,
 } from "../github.ts"
-import { install } from "@server/engine-settings/install.ts"
+import { install } from "@server/engine-settings/+lib.ts"
 
 /**
  * The id the fake answers for the repository GitHub names `current` now: the same for every name
@@ -58,7 +62,7 @@ export interface RestIssue {
   labels?: (string | { name?: string | null })[]
 }
 
-/** A webhook delivery as the fake keeps it, with the pull request its payload names. */
+/** A webhook delivery as the fake keeps it, with the pull request or push its payload names. */
 export interface FakeDelivery {
   /** Past 2^53, as GitHub's are: the list prints it as a bare number. */
   id: string
@@ -66,7 +70,12 @@ export interface FakeDelivery {
   action: string
   status_code: number
   number: number
+  /** The pull request's head, or the commit a push left on its branch. */
   sha: string
+  /** The branch of a `push`; the default branch is `main`. */
+  branch?: string
+  /** The tag of a `push` of a tag, which then has no `branch`. */
+  tag?: string
 }
 
 /** A repository's webhook; its URL decides whether it posts to Woodpecker. */
@@ -96,8 +105,6 @@ export interface FakeGh {
   restIssues: Map<string, RestIssue>
   /** Parents by `owner/repo#n`; a missing one fails with a 404. */
   parents: Map<string, RestIssue>
-  /** Sub-issues by `owner/repo#n`; none when missing. */
-  subIssues: Map<string, RestIssue[]>
   /** Open pull requests by repository; none when missing. */
   pulls: Map<string, unknown[]>
   /**
@@ -125,11 +132,26 @@ export interface FakeGh {
    * repository not here answers `main`, and `default-branch <repo>` in `failing` fails the read.
    */
   defaultBranches: Map<string, string>
+  /** Whether `owner/repo` allows merge commits; missing ones answer `true`. */
+  allowMergeCommit: Map<string, boolean>
+  /** Remote branches deleted via `DELETE repos/<repo>/git/refs/heads/<branch>`, as `repo:branch`. */
+  deletedBranches: string[]
+  /**
+   * When each `owner/repo#n` last changed base, as `pullBase` reads it; never when not here.
+   * `pull-base <ref>` in `failing` fails the read.
+   */
+  baseChanges: Map<string, string>
   /** `gh pr view` answers for the gate sweep by `owner/repo#n`; a missing one fails. */
   gateViews: Map<string, unknown>
   /** `gh pr view` answers for merge on green by `owner/repo#n`; a missing one fails. */
   mergeViews: Map<string, unknown>
-  /** `gh pr view --json state` answers by `owner/repo#n`, such as `{ state: "MERGED" }`. */
+  /** The merge snapshot nodes by `owner/repo#n`; one not here answers its `gateViews` entry. */
+  snapshots: Map<string, unknown>
+  /**
+   * `gh pr view --json state` answers by `owner/repo#n`, such as `{ state: "MERGED" }`. The head
+   * read takes `headRefOid` and `committedDate` from the same entry: without them, its `gateViews`
+   * head or one of zeros, committed in 9999, so a PR no test dates is never past a grace period.
+   */
   prStates: Map<string, unknown>
   /**
    * The cross-reference events' sources by issue `owner/repo#n`, as the references query reads
@@ -143,6 +165,16 @@ export interface FakeGh {
    * missing, and a ref in `failing` makes the read fail.
    */
   history: Map<string, unknown[]>
+  /**
+   * What the owner-changes query reads of an issue, by `owner/repo#n`; no change when missing, and
+   * a ref in `failing` makes the read fail.
+   */
+  changes: Map<string, {
+    lastEditedAt?: string
+    editor?: { login: string } | null
+    comments?: unknown[]
+    events?: unknown[]
+  }>
   /**
    * The claim-activity nodes by issue `owner/repo#n`, as the claim activity query reads them, such
    * as `{ __typename: "IssueComment", createdAt: "…", body: "…", author: { login: "acme" } }`;
@@ -185,20 +217,34 @@ export interface FakeGh {
    */
   mainFiles: Map<string, string>
   /**
-   * The status `gh api repos/<repo>/compare/<base>...<head> --jq .status` prints, by
-   * `owner/repo:base...head`, such as `behind`; a missing one fails with a 404, one whose key is
-   * in `failing` with a 502.
+   * What `gh api repos/<repo>/compare/<base>...<head>` prints with `--jq .status` or `.ahead_by`,
+   * by `owner/repo:base...head`, such as `behind`, `3` or the base and merge base shas on two
+   * lines; a missing one fails with a 404, one whose
+   * key is in `failing` with a 502. An unset compare of the two shas answers that the base has not
+   * moved past the merge base.
    */
   compares: Map<string, string>
+  /**
+   * What `gh api repos/<repo>/git/trees/<sha>?recursive=1` prints with `--jq` (the `truncated`
+   * flag, then paths, one a line), by `owner/repo:sha`; a missing one fails with a 404, one whose
+   * key or repository is in `failing` with a 502.
+   */
+  trees: Map<string, string>
   /**
    * What `gh issue list --search` finds by repository, as `STEP_HIT_FIELDS` asks for it; a
    * repository not here makes the search fail.
    */
   stepHits: Map<string, unknown[]>
   /**
-   * The writes GitHub refuses, as `edit`, `merge`, `comment`, `label`, `link`, `close` or `reopen`, then a
-   * space and `owner/repo#n`; a GitHub Actions re-run as `rerun owner/repo#<run id>`. A close that goes through sets the issue's view to `CLOSED`. A refused merge
-   * prints what `gh` prints for a PR GitHub will not merge.
+   * What `gh issue list --limit` without `--search` answers by repository, with the same fields; a
+   * repository not here lists nothing, and `list <repo>` in `refused` makes it fail.
+   */
+  recent: Map<string, unknown[]>
+  /**
+   * The writes GitHub refuses, as `title`, `edit`, `merge`, `comment`, `label`, `link` or `close`,
+   * then a space and `owner/repo#n`. A GitHub Actions re-run uses `rerun owner/repo#<run id>`.
+   * A close that goes through sets the issue's view to `CLOSED`. A refused merge prints what
+   * `gh` prints for a PR GitHub will not merge.
    */
   refused: Set<string>
   /** What `gh pr merge` prints on failure, by `owner/repo#n`, such as a sign-in or network fault. */
@@ -216,13 +262,11 @@ export interface FakeGh {
    * `refused` makes it fail.
    */
   missingLabels: Set<string>
-  /**
-   * Pull request nodes by `owner/repo#n` as the named pulls query reads them, such as `{ state:
-   * "OPEN", author: { login: "acme" }, updatedAt, closingIssuesReferences: { nodes: [] } }`; a ref
-   * not here answers as an issue when `views` has it, else as one GitHub cannot find.
-   */
-  namedPulls: Map<string, unknown>
-  /** Refs and repositories whose every command fails. */
+  /** When a ref of `views` that is a pull request was last updated; an issue has no entry. */
+  pullUpdates: Map<string, string>
+  /** When a closed blocker closed, by ref, as the blocker states query answers it. */
+  closedAt: Map<string, string>
+  /** Refs and repositories whose every command fails; `blocked_by <ref>` fails that list alone. */
   failing: Set<string>
   /** Raw output by the first four arguments after `gh`, such as `issue list -R x/y`. */
   raw: Map<string, string>
@@ -233,6 +277,11 @@ export interface FakeGh {
    * none when missing, and a repository in `failing` makes the read fail.
    */
   branchPulls: Map<string, unknown[]>
+  /**
+   * The open pull requests into main by repository, as `TITLED_PR_FIELDS` asks for them; none when
+   * missing, and a repository in `failing` makes the read fail.
+   */
+  titledPulls: Map<string, unknown[]>
   /**
    * The pull requests `gh pr create` opened, in order, numbered after the highest number of the
    * repository in `branchPulls` and here. `create-pull <repo>` in `refused` makes it fail there,
@@ -307,6 +356,17 @@ const contextPage = <T>(contexts: readonly T[], offset: number) => ({
   pageInfo: { hasNextPage: contexts.length > offset + 100, endCursor: `${offset + 100}` },
 })
 
+/** A `prStates` entry as the head read answers it (`FakeGh.prStates`); none stays none. */
+function headNode(entry: unknown, gate: GateView | undefined) {
+  const pr = entry as { state: unknown; headRefOid?: string; committedDate?: string } | undefined
+  const committedDate = pr?.committedDate ?? `9999-01-01T00:00:00Z`
+  return pr && {
+    state: pr.state,
+    headRefOid: pr.headRefOid ?? gate?.headRefOid ?? `0`.repeat(40),
+    headCommit: { nodes: [{ commit: { committedDate } }] },
+  }
+}
+
 /** A fake `gh` with nothing in it. */
 export function fakeGh(): FakeGh {
   const fake: FakeGh = {
@@ -317,7 +377,6 @@ export function fakeGh(): FakeGh {
     blockedBy: new Map(),
     restIssues: new Map(),
     parents: new Map(),
-    subIssues: new Map(),
     pulls: new Map(),
     labeled: new Map(),
     waitingIssues: new Map(),
@@ -325,11 +384,16 @@ export function fakeGh(): FakeGh {
     search: [],
     renames: new Map(),
     defaultBranches: new Map(),
+    allowMergeCommit: new Map(),
+    deletedBranches: [],
+    baseChanges: new Map(),
     gateViews: new Map(),
     mergeViews: new Map(),
+    snapshots: new Map(),
     prStates: new Map(),
     references: new Map(),
     history: new Map(),
+    changes: new Map(),
     activity: new Map(),
     closedBy: new Map(),
     closing: new Map(),
@@ -339,16 +403,20 @@ export function fakeGh(): FakeGh {
     branchHeads: new Map(),
     mainFiles: new Map(),
     compares: new Map(),
+    trees: new Map(),
     stepHits: new Map(),
+    recent: new Map(),
     refused: new Set(),
     mergeErrors: new Map(),
     checks: new Map(),
     missingLabels: new Set(),
-    namedPulls: new Map(),
+    pullUpdates: new Map(),
+    closedAt: new Map(),
     failing: new Set(),
     raw: new Map(),
     closingPulls: new Map(),
     branchPulls: new Map(),
+    titledPulls: new Map(),
     createdPulls: [],
     bumpViews: new Map(),
     pullFiles: new Map(),
@@ -380,7 +448,8 @@ export function fakeGh(): FakeGh {
 
 /**
  * The answer to a webhook call `redeliverPull` sends, or `null` for any other call. The hook list
- * applies {@link woodpeckerHooksJq} of the installation's Woodpecker and a delivery read {@link DELIVERY_PULL_JQ}, as `gh` would;
+ * applies {@link woodpeckerHooksJq} of the installation's Woodpecker and a delivery read one of the
+ * `DELIVERY_*_JQ` filters, as `gh` would;
  * any other filter fails. A repository in `failing` fails every hook call.
  */
 function hookAnswer(fake: FakeGh, args: string[]): RunCommandResult | null {
@@ -404,7 +473,9 @@ function hookAnswer(fake: FakeGh, args: string[]): RunCommandResult | null {
   const hook = hooks.find((hook) => String(hook.id) === hookId)
   if (!hook) return failed(`HTTP 404: Not Found`)
   if (!deliveryId) {
-    const list = hook.deliveries.map(({ id, event, action, status_code }) => ({
+    const only = path.includes(`status=failure`)
+    const kept = hook.deliveries.filter((d) => !only || d.status_code < 200 || d.status_code > 299)
+    const list = kept.map(({ id, event, action, status_code }) => ({
       id,
       event,
       action,
@@ -420,7 +491,13 @@ function hookAnswer(fake: FakeGh, args: string[]): RunCommandResult | null {
     fake.redelivered.push(deliveryId)
     return done(`{}`)
   }
-  if (args[2] !== `--jq` || args[3] !== DELIVERY_PULL_JQ) return failed(`unknown filter`)
+  if (args[2] !== `--jq`) return failed(`unknown filter`)
+  if (args[3] === DELIVERY_MAIN_JQ) return done(`${delivery.branch === `main`} ${delivery.sha}\n`)
+  if (args[3] === DELIVERY_TAG_JQ) {
+    const ref = delivery.tag ? `refs/tags/${delivery.tag}` : `refs/heads/${delivery.branch}`
+    return done(`${ref} ${delivery.sha}\n`)
+  }
+  if (args[3] !== DELIVERY_PULL_JQ) return failed(`unknown filter`)
   return done(`${delivery.number} ${delivery.sha}\n`)
 }
 
@@ -429,9 +506,10 @@ const BLOCKER_ALIAS =
   /b(\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ issueOrPullRequest\(number: (\d+)\)/g
 
 /**
- * The blocker states query answered from `views`, with the `updatedAt` of a ref in `namedPulls`
- * (a pull request) and the labels of any other (an issue), as GitHub does, ignoring letter case: a ref with no view is a `null`
- * node and makes `gh` exit non-zero, with the others still printed. A ref in `failing` fails it all.
+ * The blocker states query answered from `views`, with the `updatedAt` of a ref in `pullUpdates`
+ * (a pull request) and the labels of any other (an issue), as GitHub does, ignoring letter case: a
+ * ref with no view is a `null` node and makes `gh` exit non-zero, with the others still printed. A
+ * ref in `failing` fails it all.
  */
 function blockerAnswer(fake: FakeGh, aliases: RegExpMatchArray[]): RunCommandResult {
   const data: Record<string, unknown> = {}
@@ -442,39 +520,20 @@ function blockerAnswer(fake: FakeGh, aliases: RegExpMatchArray[]): RunCommandRes
     // GitHub ignores letter case in a repository's name.
     const view = [...fake.views].find(([key]) => key.toLowerCase() === ref.toLowerCase())?.[1]
     if (!view) missing = true
-    const pull = fake.namedPulls.get(ref) as { updatedAt?: string } | undefined
+    const updatedAt = fake.pullUpdates.get(ref)
     // Only an issue answers its labels: the query asks them `... on Issue`.
-    const labels = pull ? undefined : { nodes: view?.labels.map(({ name }) => ({ name })) }
+    const labels = updatedAt ? undefined : { nodes: view?.labels.map(({ name }) => ({ name })) }
     data[`b${index}`] = {
       issueOrPullRequest: view
-        ? { state: view.state, title: view.title, updatedAt: pull?.updatedAt, labels }
+        ? {
+          state: view.state,
+          title: view.title,
+          closedAt: fake.closedAt.get(ref) ?? null,
+          updatedAt,
+          labels,
+        }
         : null,
     }
-  }
-  const stdout = JSON.stringify({ data })
-  return missing
-    ? { success: false, code: 1, stdout, stderr: `gh: Could not resolve` }
-    : done(stdout)
-}
-
-/** One alias of the named pulls query: its index, owner, name and number. */
-const PULL_ALIAS =
-  /p(\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ issueOrPullRequest\(number: (\d+)\)/g
-
-/**
- * The named pulls query answered from `namedPulls` and `views`, as {@link blockerAnswer} does: a
- * ref in neither is a `null` node and makes `gh` exit non-zero; one in `failing` fails it all.
- */
-function pullAnswer(fake: FakeGh, aliases: RegExpMatchArray[]): RunCommandResult {
-  const data: Record<string, unknown> = {}
-  let missing = false
-  for (const [, index, owner, name, n] of aliases) {
-    const ref = `${owner}/${name}#${n}`
-    if (fake.failing.has(ref)) return failed(`HTTP 502`)
-    const pull = fake.namedPulls.get(ref)
-    const node = pull ?? (fake.views.has(ref) ? {} : null)
-    if (!node) missing = true
-    data[`p${index}`] = { issueOrPullRequest: node }
   }
   const stdout = JSON.stringify({ data })
   return missing
@@ -536,7 +595,9 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (args[0] === `issue` && args[1] === `list` && args.includes(WAITING_ISSUE_FIELDS)) {
     const repo = args[3]
     const list = fake.waitingIssues.get(repo)
-    return list && !fake.failing.has(repo) ? json(list) : failed(`could not list ${repo}`)
+    return list && !fake.failing.has(repo)
+      ? json(list.slice(0, Number(args[args.indexOf(`--limit`) + 1])))
+      : failed(`could not list ${repo}`)
   }
   if (args[0] === `pr` && args[1] === `list` && args.includes(WAITING_PR_FIELDS)) {
     const repo = args[3]
@@ -555,6 +616,13 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     return fake.failing.has(repo) ? failed(`HTTP 502`) : json(
       fake.branchPulls.get(`${repo}:${branch}`) ?? [],
     )
+  }
+  if (
+    args[0] === `pr` && args[1] === `list` &&
+    (args.includes(TITLED_PR_FIELDS) || args.includes(TRAIN_PR_FIELDS))
+  ) {
+    const repo = args[3]
+    return fake.failing.has(repo) ? failed(`HTTP 502`) : json(fake.titledPulls.get(repo) ?? [])
   }
   if (args[0] === `pr` && args[1] === `create`) {
     const repo = args[3]
@@ -579,7 +647,10 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     }
     const view = fake.views.get(ref)
     const body = args[args.indexOf(`--body`) + 1]
-    if (view) fake.views.set(ref, { ...view, comments: [...view.comments, { author: null, body }] })
+    if (view) {
+      const author = { login: install().owner }
+      fake.views.set(ref, { ...view, comments: [...view.comments, { author, body }] })
+    }
     return done(``)
   }
   if (args[0] === `search` && args[1] === `prs`) {
@@ -689,6 +760,12 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const hits = fake.stepHits.get(repo)
     return hits && !fake.failing.has(repo) ? json(hits) : failed(`could not search ${repo}`)
   }
+  if (args[0] === `issue` && args[1] === `list` && args.at(-1) === `number,body,author`) {
+    const repo = args[3]
+    return fake.refused.has(`list ${repo}`)
+      ? failed(`could not list ${repo}`)
+      : json(fake.recent.get(repo) ?? [])
+  }
   if (args[0] === `issue` && args[1] === `close`) {
     const ref = `${args[4]}#${args[2]}`
     if (fake.refused.has(`close ${ref}`) || fake.failing.has(ref)) {
@@ -700,15 +777,20 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     if (rest) fake.restIssues.set(ref, { ...rest, state: `closed` })
     return done(``)
   }
-  if (args[0] === `issue` && args[1] === `reopen`) {
-    const ref = `${args[4]}#${args[2]}`
-    if (fake.refused.has(`reopen ${ref}`) || fake.failing.has(ref)) {
-      return failed(`GitHub refused the reopen`)
+  if (args[0] === `issue` && args[1] === `edit` && args[5] === `--title`) {
+    const [n, repo, title] = [args[2], args[4], args[6]]
+    const ref = `${repo}#${n}`
+    if (fake.refused.has(`title ${ref}`) || fake.failing.has(ref)) {
+      return failed(`GitHub refused the title`)
     }
+    const retitled = <T extends Issue>(issue: T): T =>
+      issue.number === Number(n) ? { ...issue, title } : issue
     const view = fake.views.get(ref)
-    if (view) fake.views.set(ref, { ...view, state: `OPEN` })
+    if (view) fake.views.set(ref, retitled(view))
+    const list = fake.issues.get(repo)
+    if (list) fake.issues.set(repo, list.map(retitled))
     const rest = fake.restIssues.get(ref)
-    if (rest) fake.restIssues.set(ref, { ...rest, state: `open` })
+    if (rest) fake.restIssues.set(ref, { ...rest, title })
     return done(``)
   }
   if (args[0] === `issue` && args[1] === `edit`) {
@@ -730,9 +812,6 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   const blockers = args[0] === `api` && args[1] === `graphql` &&
     [...(args[3] ?? ``).matchAll(BLOCKER_ALIAS)]
   if (blockers && blockers.length > 0) return blockerAnswer(fake, blockers)
-  const pulls = args[0] === `api` && args[1] === `graphql` &&
-    [...(args[3] ?? ``).matchAll(PULL_ALIAS)]
-  if (pulls && pulls.length > 0) return pullAnswer(fake, pulls)
   if (args[0] === `api` && args[1] === `graphql`) {
     const page = [
       ...args[3].matchAll(
@@ -746,7 +825,11 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
       for (const [, alias, owner, repo, n] of page) {
         const ref = `${owner}/${repo}#${n}`
         const gate = fake.gateViews.get(ref) as GateView | undefined
-        const pull = args[3].includes(`headRefOid`)
+        const pull = args[3].includes(`headCommit:`)
+          ? headNode(fake.prStates.get(ref), gate)
+          : args[3].includes(`committedDate`) && fake.snapshots.has(ref)
+          ? fake.snapshots.get(ref)
+          : args[3].includes(`headRefOid`)
           ? gate && {
             ...gate,
             author: actor(gate.author),
@@ -763,9 +846,30 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
             },
           }
           : fake.prStates.get(ref)
-        if (!pull || fake.failing.has(ref)) errors.push({ path: [alias, `pullRequest`] })
+        if (!pull || fake.failing.has(ref) || fake.failing.has(`graphql ${ref}`)) {
+          errors.push({ path: [alias, `pullRequest`] })
+        }
         data[alias] = { pullRequest: pull ?? null }
       }
+      return { ...json({ data, errors }), success: errors.length === 0 }
+    }
+    const defaultRef = (repo: string) => ({
+      name: fake.defaultBranches.get(repo) ?? `main`,
+      target: { oid: fake.branchHeads.get(repo) ?? fake.mainCommits.get(repo)?.[0]?.oid },
+    })
+    const tips = [
+      ...args[3].matchAll(
+        /(r\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ defaultBranchRef/g,
+      ),
+    ]
+    if (tips.length) {
+      const lost = (repo: string) => fake.failing.has(`default-tip ${repo}`)
+      const data = Object.fromEntries(tips.map(([, alias, owner, repo]) => {
+        const ref = `${owner}/${repo}`
+        return [alias, lost(ref) ? null : { defaultBranchRef: defaultRef(ref) }]
+      }))
+      const errors = tips.filter(([, , owner, repo]) => lost(`${owner}/${repo}`))
+        .map(([, alias]) => ({ path: [alias] }))
       return { ...json({ data, errors }), success: errors.length === 0 }
     }
     const owner = args.find((arg) => arg.startsWith(`owner=`))?.slice(`owner=`.length)
@@ -791,10 +895,31 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
       const pullRequests = { nodes, pageInfo, totalCount: list.length }
       return json({ data: { repository: { pullRequests } } })
     }
+    if (args[3]?.includes(`BASE_REF_CHANGED_EVENT`)) {
+      const repo = `${owner}/${name}`
+      const ref = `${repo}#${args.find((arg) => arg.startsWith(`number=`))?.slice(7)}`
+      if (fake.failing.has(`pull-base ${ref}`)) return failed(`HTTP 502`)
+      const at = fake.baseChanges.get(ref)
+      const nodes = at ? [{ __typename: `BaseRefChangedEvent`, createdAt: at }] : []
+      const defaultBranchRef = { name: fake.defaultBranches.get(repo) ?? `main` }
+      const pullRequest = { timelineItems: { nodes } }
+      return json({ data: { repository: { defaultBranchRef, pullRequest } } })
+    }
     if (args[3]?.includes(`timelineItems`)) {
       const number = args.find((arg) => arg.startsWith(`number=`))?.slice(`number=`.length)
       const ref = `${owner}/${name}#${number}`
       if (fake.failing.has(ref)) return failed(`HTTP 502`)
+      // Before the label history: this query names `UNLABELED_EVENT` too.
+      if (args[3].includes(`BLOCKED_BY_REMOVED_EVENT`)) {
+        const found = fake.changes.get(ref)
+        const issue = {
+          lastEditedAt: found?.lastEditedAt ?? null,
+          editor: found?.editor ?? null,
+          comments: { nodes: found?.comments ?? [] },
+          events: { nodes: found?.events ?? [] },
+        }
+        return json({ data: { repository: { issue } } })
+      }
       const nodes = args[3].includes(`UNLABELED_EVENT`)
         ? fake.history.get(ref) ?? []
         : args[3].includes(`ISSUE_COMMENT`)
@@ -809,9 +934,7 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     if (args[3]?.includes(`defaultBranchRef { name`)) {
       const repo = `${owner}/${name}`
       if (fake.failing.has(`default-tip ${repo}`)) return failed(`HTTP 502: Bad Gateway`)
-      const branch = fake.defaultBranches.get(repo) ?? `main`
-      const oid = fake.branchHeads.get(repo) ?? fake.mainCommits.get(repo)?.[0]?.oid
-      return json({ data: { repository: { defaultBranchRef: { name: branch, target: { oid } } } } })
+      return json({ data: { repository: { defaultBranchRef: defaultRef(repo) } } })
     }
     const commits = fake.mainCommits.get(`${owner}/${name}`)
     if (!commits) return failed(`HTTP 502`)
@@ -832,8 +955,9 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
       const statusCheckRollup = { contexts: checkPage(found.contexts, after) }
       return json({ data: { repository: { object: { statusCheckRollup } } } })
     }
-    const nodes = commits.map(({ oid, state, contexts }, i) => ({
+    const nodes = commits.map(({ oid, committedAt, state, contexts }, i) => ({
       oid,
+      ...(committedAt ? { committedDate: committedAt } : {}),
       parents: {
         nodes: (fake.mainParents.get(oid) ?? commits.slice(i + 1, i + 2).map((c) => c.oid))
           .map((parent) => ({ oid: parent })),
@@ -855,7 +979,13 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (args[0] === `issue` && args[1] === `list`) {
     const repo = args[3]
     const list = fake.issues.get(repo)
-    return list && !fake.failing.has(repo) ? json(list) : failed(`could not list ${repo}`)
+    if (!list || fake.failing.has(repo)) return failed(`could not list ${repo}`)
+    const flag = (name: string) => args.includes(name) ? args[args.indexOf(name) + 1] : undefined
+    const author = flag(`--author`)
+    const mine = author
+      ? list.filter(({ author: by }) => !by || by.login.toLowerCase() === author.toLowerCase())
+      : list
+    return json(mine.slice(0, Number(flag(`--limit`) ?? mine.length)))
   }
   if (args[0] === `issue` && args[1] === `view`) {
     const ref = `${args[4]}#${args[2]}`
@@ -877,6 +1007,18 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (statusCall) return statusCall
   const bodyCall = pullBodyAnswer(fake, args)
   if (bodyCall) return bodyCall
+  if (args[0] === `api` && args[1] === `--method` && args[2] === `DELETE`) {
+    const del = /^repos\/([^/]+\/[^/]+)\/git\/refs\/heads\/(.+)$/.exec(args[3] ?? ``)
+    if (del) {
+      const branch = del[2].split(`/`).map(decodeURIComponent).join(`/`)
+      const key = `${del[1]}:${branch}`
+      if (fake.refused.has(`delete-branch ${key}`) || fake.failing.has(del[1])) {
+        return failed(`HTTP 403: forbidden`)
+      }
+      fake.deletedBranches.push(key)
+      return done(``)
+    }
+  }
   if (args[0] === `api` && args[1] === `--method` && args[2] === `POST`) {
     const link = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/dependencies\/blocked_by$/.exec(args[3])
     const id = Number(args[5]?.slice(`issue_id=`.length))
@@ -897,23 +1039,45 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     if (fake.failing.has(`default-branch ${named[1]}`)) return failed(`HTTP 502: Bad Gateway`)
     return done(`${fake.defaultBranches.get(named[1]) ?? `main`}\n`)
   }
+  if (named && args[2] === `--jq` && args[3] === `.allow_merge_commit`) {
+    if (fake.failing.has(named[1]) || fake.failing.has(`allow-merge-commit ${named[1]}`)) {
+      return failed(`HTTP 502: Bad Gateway`)
+    }
+    return done(`${fake.allowMergeCommit.get(named[1]) ?? true}\n`)
+  }
   if (named && args[2] === `--jq` && args[3] === REPO_IDENTITY_JQ) {
     if (fake.failing.has(named[1])) return failed(`HTTP 502: Bad Gateway`)
     const current = fake.renames.get(named[1]) ?? named[1]
     return done(`${fakeRepoId(current)} ${current}\n`)
   }
   const contents = /^repos\/([^/]+\/[^/]+)\/contents\/(.+)$/.exec(path)
-  if (contents && args[2] === `-H` && args[3] === RAW_FILE) {
+  const listing = args[2] === `--jq` && args[3] === `.[].path`
+  if (contents && (listing || (args[2] === `-H` && args[3] === RAW_FILE))) {
     if (fake.failing.has(contents[1])) return failed(`HTTP 502: Bad Gateway`)
     const file = fake.mainFiles.get(`${contents[1]}:${contents[2]}`)
     return file === undefined ? failed(`gh: Not Found (HTTP 404)`) : done(file)
   }
   const compare = /^repos\/([^/]+\/[^/]+)\/compare\/(.+)$/.exec(path)
-  if (compare && args[2] === `--jq` && args[3] === `.status`) {
+  const answers = [`.status`, `.ahead_by`, `.base_commit.sha, .merge_base_commit.sha`]
+  // Neither side changed a file, unless a test answers this itself.
+  if (compare && args[2] === `--jq` && args[3] === `.files`) return json([])
+  if (compare && args[2] === `--jq` && answers.includes(args[3])) {
     const key = `${compare[1]}:${compare[2]}`
     if (fake.failing.has(key)) return failed(`HTTP 502: Bad Gateway`)
+    const tip = fake.branchHeads.get(compare[1]) ?? fake.mainCommits.get(compare[1])?.[0]?.oid
+    const unmoved = args[3].startsWith(`.base_commit`)
+      ? `${tip ?? `0`.repeat(40)}\n`.repeat(2)
+      : null
     const status = fake.compares.get(key)
-    return status === undefined ? failed(`gh: Not Found (HTTP 404)`) : done(`${status}\n`)
+    if (status !== undefined) return done(`${status}\n`)
+    return unmoved === null ? failed(`gh: Not Found (HTTP 404)`) : done(unmoved)
+  }
+  const tree = /^repos\/([^/]+\/[^/]+)\/git\/trees\/([0-9a-f]{40})\?recursive=1$/.exec(path)
+  if (tree && args[2] === `--jq`) {
+    const key = `${tree[1]}:${tree[2]}`
+    if (fake.failing.has(tree[1]) || fake.failing.has(key)) return failed(`HTTP 502: Bad Gateway`)
+    const listed = fake.trees.get(key)
+    return listed === undefined ? failed(`gh: Not Found (HTTP 404)`) : done(listed)
   }
   const rest = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(path)
   if (rest) {
@@ -923,7 +1087,9 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     if (!issue) return failed(`HTTP 404: Not Found`)
     // `--jq` prints the filter's bare answer, as `gh` does.
     if (args[2] === `--jq` && args[3] === CLOSURE_JQ) {
-      return done(`${issue.state} ${issue.state_reason ?? ``}\n`)
+      const labels = (issue.labels ?? []).map((l) => typeof l === `string` ? l : l.name)
+      const closure = { state: issue.state, reason: issue.state_reason ?? null, labels }
+      return done(`${JSON.stringify(closure)}\n`)
     }
     return args[2] === `--jq` && args[3] === `.state` ? done(`${issue.state}\n`) : json(issue)
   }
@@ -946,11 +1112,12 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (relation) {
     const ref = `${relation[1]}#${relation[2]}`
     if (fake.failing.has(ref)) return failed(`HTTP 502`)
+    const blockers = relation[3] === `dependencies/blocked_by`
+    if (blockers && fake.failing.has(`blocked_by ${ref}`)) return failed(`HTTP 502`)
     if (relation[3] === `parent`) {
       const parent = fake.parents.get(ref)
       return parent ? json(parent) : failed(`HTTP 404: Not Found`)
     }
-    if (relation[3] === `sub_issues`) return json(fake.subIssues.get(ref) ?? [])
     return json(fake.blockedBy.get(ref) ?? [])
   }
   return failed(`fake gh does not know: ${args.join(` `)}`)

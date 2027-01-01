@@ -42,7 +42,7 @@ export interface BudgetFieldProps {
    * Saves `next` as the daily limit over the one shown. Resolves with the words of a refusal, which
    * keep the field open, or `null` once it landed.
    */
-  onBudget: (next: number) => Promise<string | null>
+  onBudget: (next: number, opened: number) => Promise<string | null>
   /** `data-e2e` of the inline field, around its edit button and its text field. */
   dataE2E: string
   /** The edit button's name for the amount shown. */
@@ -72,32 +72,37 @@ export function BudgetField(
   /** The budget of the latest render, which a refusal compares with the one it saved over. */
   const latest = useRef(budgetUsd)
   latest.current = budgetUsd
-  /** Set by a refusal until the open field shows the budget that arrived after it. */
-  const refused = useRef(false)
+  // InlineEdit keeps its opening text after rejection. A replacement belongs to this input only.
+  const refused = useRef<{ field: HTMLInputElement; expected: number; waiting: boolean }>()
 
   /** Puts `budget` into the open field, as if typed, so the field's own state takes it. */
   function show(budget: number): void {
-    const field = box.current?.querySelector(`input`)
-    if (!field) return
+    const edit = refused.current
+    if (!edit?.waiting || !box.current?.contains(edit.field)) return
+    const { field } = edit
+    edit.expected = budget
+    edit.waiting = false
     field.value = usd(budget)
     field.dispatchEvent(new Event(`input`, { bubbles: true }))
-    refused.current = false
   }
 
   // A refusal whose new budget renders only after the save settled.
   useEffect(() => {
-    if (refused.current) show(budgetUsd)
+    show(budgetUsd)
   }, [budgetUsd])
 
-  async function save(text: string): Promise<void> {
+  async function save(text: string, opened: string): Promise<void> {
     const next = parseBudget(text)
-    if (next === null) throw new Error(BUDGET_TEXT.budgetInvalid)
-    if (next === budgetUsd) return
-    refused.current = false
-    const refusal = await onBudget(next)
+    const field = box.current!.querySelector(`input`)!
+    const edit = refused.current
+    const expected = edit?.field === field ? edit.expected : parseBudget(opened)
+    if (next === null || expected === null) throw new Error(BUDGET_TEXT.budgetInvalid)
+    if (next === expected) return
+    refused.current = undefined
+    const refusal = await onBudget(next, expected)
     if (refusal === null) return
-    if (latest.current !== budgetUsd) show(latest.current)
-    else refused.current = true
+    refused.current = { field, expected, waiting: true }
+    if (latest.current !== expected) show(latest.current)
     throw new Error(refusal)
   }
 
@@ -114,6 +119,7 @@ export function BudgetField(
         // The button's own padding lines its amount up with the label; 44 px on a phone. The open
         // field is as wide as a four-digit budget needs, never the row's width (ui-layout rule 6),
         // and its error wraps under it instead of crushing the label beside it.
+        // `TOUCH_HEIGHT` cannot reach the child: Tailwind reads only literal class names.
         class={`min-w-0 font-medium has-[input]:w-32 [&>button]:min-h-11 sm:[&>button]:min-h-9`}
       />
     </span>

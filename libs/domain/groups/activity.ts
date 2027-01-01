@@ -1,8 +1,8 @@
 import type { Query } from "@spy4x/platform/cqrs"
 import { pluralize } from "@spy4x/platform/universal/text"
 import type { Actor } from "@domain/identity"
-import { GroupError, GroupRole } from "./+lib.ts"
-import { PRODUCT_ACTIVITY_KINDS } from "./product-activity.ts"
+import { GroupError, GroupRole } from "./group.ts"
+import { PRODUCT_ACTIVITY_KINDS, type ProductEntityType } from "./product-activity.ts"
 
 /**
  * How long the worker keeps a group's activity: events older than this many days are deleted. A
@@ -14,8 +14,11 @@ export const AUDIT_RETENTION_DAYS = 365
 export const ACTIVITY_PAGE_MAX = 100
 export const ACTIVITY_PAGE_DEFAULT = 50
 
-/** What an audit event can point at besides a member: the thing the event is about. */
-export type AuditEntityType = "note" | "invitation" | "tag"
+/**
+ * What an audit event can point at besides a member: the thing the event is about. A product adds
+ * its own things through `ProductEntityType` (`product-activity.ts`).
+ */
+export type AuditEntityType = "note" | "invitation" | "tag" | ProductEntityType
 
 /** Short facts an event keeps for its sentence: names, roles, a count. Never a body or an address. */
 export type AuditDetails = Record<string, string | number>
@@ -55,10 +58,22 @@ export const ACTIVITY_KINDS = [
   "tag.deleted",
 ] as const
 
+/**
+ * An amount a sentence shows as money, in the person's region format: `amount` is an integer in
+ * the currency's smallest unit (cents for `EUR`, yen for `JPY`), `currency` an ISO 4217 code.
+ */
+export interface ActivityMoney {
+  /** `decimals` is for a currency outside ISO 4217, such as a coin: its own, at most 8. */
+  money: { amount: number; currency: string; decimals?: number }
+}
+
+/** A value a sentence fills in: text, a number, or money. */
+export type ActivityValue = string | number | ActivityMoney
+
 /** The `app` catalog key of an event's sentence, and the values it fills in. */
 export interface ProductActivityMessage {
   key: string
-  values: Record<string, string | number>
+  values: Record<string, ActivityValue>
 }
 
 /**
@@ -77,9 +92,17 @@ export interface ProductActivityKind {
   label: string
   /**
    * The sentence of the activity panel, from the event's details. The panel fills in `{who}` and
-   * `{target}`; a message marks what members typed with `<value>…</value>`, as Seed's do.
+   * `{target}`; a message marks what members typed with `<value>…</value>`, as Seed's do. A value
+   * `{ money: { amount, currency } }` reads as that amount in the currency and the person's region
+   * format, such as `€6,000.00`.
    */
   message(details: AuditDetails): ProductActivityMessage
+  /**
+   * The numeric details an operator's admin app receives for this kind; its sentence's `message`
+   * reads only these there. Any other number never leaves the admin API, so a private amount is
+   * left out. A Seed kind of the same name keeps Seed's list.
+   */
+  adminNumbers?: readonly string[]
   /** The English sentence `describeActivity` returns, with `who` already worded. */
   describe(who: string, details: AuditDetails): string
 }

@@ -1,26 +1,17 @@
-# Continuous integration: runs on every pull request, every push to main, every tag (release.yml
+# Continuous integration: runs on pull requests, pushes and manual runs on main, every tag (release.yml
 # waits for it) and the nightly cron run on main (docs/woodpecker-ci-setup.md, "The nightly run").
-# A push to main runs only `check`, `secrets` and the deployed images: its pull request already ran the
-# rest. The browser steps (`browser`, `lighthouse`, `e2e-smoke`, `e2e-full`) are in
-# ci-browser.yml, a workflow of its own that runs at the same time as this one, in its own checkout
-# with its own services, on every event here but a push to main
-# (https://github.com/spy4x/ringmaster-prototype/issues/311).
+# Main pushes run check, secrets and the deployed images. Browser checks run on the
+# hourly candidate, tags and the nightly cron (ci-browser.yml).
+# The nightly run's whole browser suite is e2e-nightly.yml.
+# The hourly run may name the steps it needs (AFFECTED_SCOPES); the others do not start.
 #
-# A pull request whose title starts with `[WIP]` runs wip.yml instead (`check` and `secrets` only,
-# #81), and neither this workflow nor ci-browser.yml. Woodpecker sets `CI_COMMIT_MESSAGE` to the
-# pull request's title on `pull_request` and `pull_request_metadata`. Removing `[WIP]` from the
-# title is a `pull_request_metadata` event with the reason `edited`, so it starts this workflow and
-# ci-browser.yml without a push; every step that runs on `pull_request` therefore has a twin
-# condition for `pull_request_metadata`, or a title edit would report `ci/woodpecker/pr/ci` or
-# `ci/woodpecker/pr/ci-browser` green after a short run. Skip edits already covered by the preceding
-# live or green full pipeline for this head and target. A commit pushed while the title
-# starts with `[WIP]` gets neither status. The repository is private, so GitHub offers no branch
-# protection on it: only the merge rule in AGENTS.md ("Merging"), which requires both statuses
-# green on the head, keeps such a head from merging. Putting `[WIP]` back without a push runs
-# nothing and keeps the head's earlier statuses.
+# A [WIP] push runs wip.yml. Once the title loses [WIP], ready.yml asks the dispatcher
+# to run that push again in full. CI_PIPELINE_PARENT is zero on a webhook and identifies
+# the original run on a restart. Edits alone never replace the full checks of a running
+# or green push. A manual retry also runs ci, including on a failed edit.
 #
-# Woodpecker reads every `*.yml` in this folder as its own workflow. Deploys are not wired up: see
-# `deploy.yml.example` and docs/woodpecker-ci-setup.md.
+# Woodpecker reads every `*.yml` in this folder as its own workflow. A product turns on deploys on
+# every push to main by copying `deploy.yml.example` (docs/woodpecker-ci-setup.md).
 #
 # Deno 2.9.7 is the version the repository uses (`DENO_VERSION` in infra/envs/.env.example and
 # Dockerfile.base).
@@ -31,64 +22,50 @@
 
 when:
   - event: pull_request
-    evaluate: 'not (CI_COMMIT_MESSAGE startsWith "[WIP]")'
-  # `CI_PIPELINE_EVENT_REASON` joins the reasons with commas; GitHub sends one per event.
+    evaluate: 'not (CI_COMMIT_MESSAGE startsWith "[WIP]" && CI_PIPELINE_PARENT in ["0"])'
+  # A manual retry of a ready request also runs ci.
   - event: pull_request_metadata
     evaluate: >-
       CI_PIPELINE_EVENT_REASON contains "edited" && not (CI_COMMIT_MESSAGE startsWith "[WIP]") &&
-      not (CI_PREV_COMMIT_SHA == CI_COMMIT_SHA && CI_PREV_COMMIT_REF == CI_COMMIT_REF &&
-      CI_PREV_COMMIT_REFSPEC == CI_COMMIT_REFSPEC &&
-      CI_PREV_PIPELINE_EVENT in ["pull_request", "pull_request_metadata"] &&
-      CI_PREV_PIPELINE_STATUS in ["pending", "running", "success"] &&
-      not (CI_PREV_COMMIT_MESSAGE startsWith "[WIP]"))
+      not (CI_PIPELINE_PARENT in ["0"])
   - event: push
+    branch: main
+  - event: manual
     branch: main
   - event: tag
   - event: cron
 
+# One row keeps the check name unchanged. Substitution turns the selector below into
+# a YAML merge (e.g. <<: *route_push) before Woodpecker reads the workflow. Even
+# events filtered out by when have to parse.
+matrix:
+  include:
+    - { SELECT: "<<", ROUTE: "*route_" }
+
 variables:
-  # Markdown that only `check`, Lighthouse and the browser tests read. A pull request that
-  # changes only these skips the steps that start the stack (integration, backup-restore,
-  # alert-rules, runtimes, and e2e-smoke in ci-browser.yml): they cannot fail over them, and they
-  # took about 20 minutes on the owner's host. `check` still runs, and so do Lighthouse and the images
-  # when their own lists name a changed file. Woodpecker skips a step with an `exclude` list only
-  # when every changed file matches it. A push to main runs none of the steps that start the
-  # stack. ci-browser.yml holds a copy of this list; this file is the source. .githooks/pre-push
-  # holds the Markdown part of it.
-  - &markdown_only
-    - "*.md"
-    - "**/README.md"
-    - docs/**/*.md
-    - i18n/*.md
-    - .github/**
-    - .claude/**
-  # Every `pull_request` condition here and in the steps has a `pull_request_metadata` twin with
-  # the same `path` (see the top). Woodpecker applies `path` to both events, and GitHub lists the
-  # pull request's changed files on both; were none listed, the step would run, which is safe.
-  - &stack_when
-    - event: pull_request
-      path:
-        exclude: *markdown_only
-    - event: pull_request_metadata
-      path:
-        exclude: *markdown_only
-    - event: cron
-    - event: tag
-  # Source-only changes wait for main (deployed images) or the nightly run (Node and Bun).
-  # Each pull request builds only images whose Dockerfile or shared inputs changed.
-  - &image_inputs
-    event: &pr_events [pull_request, pull_request_metadata]
-    path: [.dockerignore, deno.jsonc, deno.lock, .woodpecker/ci.yml]
-  - &base_input
-    event: *pr_events
-    path: [Dockerfile.base]
-  - &main_push
+  - &integration_when
+    - event: &pr_events [pull_request, pull_request_metadata]
+      path: [libs/server/db/migrations/**, libs/server/db/schema.sql, tests/integration/**]
+    - event: [manual, cron, tag]
+  - &pushed_main
     event: push
     branch: main
   - &portable_events
     event: [cron, tag]
   - &release_tag
     event: tag
+  - &route_push { lane: "now/", main: fast }
+  - &route_pull_request { lane: "${CI_COMMIT_SOURCE_BRANCH:0:4}" }
+  - &route_pull_request_metadata { lane: "${CI_COMMIT_SOURCE_BRANCH:0:4}" }
+  - &route_pull_request_closed { lane: "${CI_COMMIT_SOURCE_BRANCH:0:4}" }
+  - &route_cron { speed: fast }
+  - &route_tag {}
+  - &route_release {}
+  - &route_deployment {}
+  - &route_manual {}
+
+labels:
+  ${SELECT}: ${ROUTE}${CI_PIPELINE_EVENT}
 
 # The clone takes the whole history, for `secrets`, and on a `pull_request` event also fetches the
 # target branch into `refs/remotes/origin/<target>`, for `relatedFlags` in infra/scripts/test.ts
@@ -109,15 +86,24 @@ clone:
 
 steps:
   check:
+    depends_on: []
     # The deploy tests (infra/scripts/deploy.test.ts) run the real `git status` in a repository of
     # their own, and the tools image has git. On a pull request, `deno task test` also diffs the
     # head against the target branch the clone fetched and runs only the test files whose imports reach
     # a change (`relatedFlags` in infra/scripts/test.ts), and fails when git cannot. A title
     # edit uses CI_PIPELINE_FILES instead. Other events run them all.
-    image: &tools antonshubin/template-ci-tools:81f16f7f1b3ba8d3c035c99e7261b997a7cfb755c45bac2bac04d9745c83c4ae@sha256:905507a26f9ccc07bdadf5b9ddc87e71a4561073c891371a1ccbc0ff7b75e67b
+    image: &tools antonshubin/template-ci-tools:89994a0594cfa1ebce910a5aa211a5ffe8de6f2803fc65ba0c4ff89902fca8f7@sha256:78339011cee53de9b8efbeb7697fe1a9c680931f3d930353a6aa346c1feb4ccd
     commands:
-      # There is no shared Deno cache: this repository is untrusted, so Woodpecker disables volumes.
-      - timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+      - |
+          if [ -f linked.txt ]; then
+            sh infra/scripts/linked.sh install
+          else
+            # There is no shared Deno cache because Woodpecker disables volumes here.
+            timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+          fi
+      - sh infra/scripts/linked.sh gate
+      # An hourly run may name the steps to run (AFFECTED_SCOPES): refuse a list that misses one.
+      - deno task affected --check-scopes
       # An empty WIP claim can be green without running check. Reuse only a changed commit.
       - |
           if [ "$${CI_PIPELINE_EVENT}" = pull_request_metadata ] &&
@@ -132,6 +118,15 @@ steps:
           else
             deno task check
           fi
+
+  video:
+    image: *tools
+    depends_on: [check]
+    when:
+      - event: *pr_events
+        path: [media/demo/recipe/encode.ts, infra/scripts/video-cut*.ts, .woodpecker/ci.yml]
+    commands:
+      - deno task video:test
 
   secrets:
     # Scans the commits for secrets with gitleaks (#123), beside `check`, on every event `check`
@@ -149,7 +144,7 @@ steps:
 
   integration:
     image: *tools
-    when: *stack_when
+    when: *integration_when
     environment:
       DB_HOST: postgres
       DB_PORT: "5432"
@@ -162,8 +157,13 @@ steps:
     commands:
       # On a pull request, the task runs only the test files whose imports reach a change, which it
       # finds with git, as `check` does.
-      # There is no shared Deno cache: this repository is untrusted, so Woodpecker disables volumes.
-      - timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+      - |
+          if [ -f linked.txt ]; then
+            sh infra/scripts/linked.sh install
+          else
+            # There is no shared Deno cache because Woodpecker disables volumes here.
+            timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+          fi
       # Wait over TCP. Postgres first runs a temporary server that listens on a unix socket only,
       # so a successful TCP connection means the real server is up (docs/handoff.md, trap 3).
       # Valkey has no such phase.
@@ -184,30 +184,32 @@ steps:
             }
           }
           '
-      # The test files run four at a time. Each works in a schema, database or key prefix of its
-      # own, so they never meet; one after another they took 15 to 18 minutes. `--no-check`: the
+      # Each file works in a schema, database or key prefix of its own. `--no-check`: the
       # `check` step this one depends on already type-checked `tests` (about 45 seconds here).
       # Woodpecker's log stamps each command's line with its start time, so install, the wait
       # for services and the tests each show their own time.
-      - DENO_JOBS=4 deno task test:integration --parallel --no-check
+      # The longest setting is "16" plus a newline. Keep a fourth byte to reject longer files.
+      # Preserve NULs and extra line breaks as invalid characters through shell substitution.
+      - |
+          file=/etc/issuemill-integration-workers
+          workers=4
+          if [ -f "$$file" ] && [ -r "$$file" ]; then
+            value=$(head -c 4 "$$file" | tr '\000' x | paste -sd, -) || value=
+            case "$$value" in
+              [1-9]|1[0-6]) workers=$$value ;;
+            esac
+          fi
+          DENO_JOBS=$$workers deno task test:integration --parallel --no-check
     depends_on: [check]
 
   backup-restore:
     # Backs a database up and restores it (infra/backup/restore.test.sh) with the database image's
-    # own pg_dump, in databases it creates and drops. The tools image has pg_dump 18.6 and restic
+    # own pg_dump, in databases it creates and drops. The tools image has pg_dump 19.0 and restic
     # from Debian's package, of the same 0.18 line as the one in the backup image
     # (infra/backup/Dockerfile).
     image: *tools
     when:
-      - event: pull_request
-        path: &backup_paths
-          - infra/backup/**
-          - libs/server/db/schema.sql
-          - .woodpecker/ci.yml
-      - event: pull_request_metadata
-        path: *backup_paths
-      - event: cron
-      - event: tag
+      - event: [cron, tag]
     environment:
       PGHOST: postgres
       PGUSER: tester
@@ -221,15 +223,7 @@ steps:
     # vmalert version in infra/compose/compose.shared.yml.
     image: victoriametrics/vmalert-tool:v1.146.0@sha256:4360dc66ac7e758d15a9704a3ab2348f8f3f47bbc0798642985d7945973a34ff
     when:
-      - event: pull_request
-        path: &alert_paths
-          - infra/configs/alerts.yml
-          - infra/configs/alerts.test.yml
-          - .woodpecker/ci.yml
-      - event: pull_request_metadata
-        path: *alert_paths
-      - event: cron
-      - event: tag
+      - event: [cron, tag]
     commands:
       - /vmalert-tool-prod unittest --files=infra/configs/alerts.test.yml
     depends_on: [check]
@@ -238,12 +232,13 @@ steps:
     # Starts the API, the worker and the website on Deno, Node and Bun, and checks each answers
     # (tests/runtimes/smoke.sh, #623). The tools image has Deno and Node; Bun comes from its release
     # zip, checked against its SHA-256. The script works in its own copy of the checkout, so it runs
-    # beside the other steps of its stage without sharing a build or vapid.json. It runs when
-    # the stack's steps do (`stack_when`), except for client-only source edits. Skip only
-    # known inputs still present in the checkout. Missing or invalid lists keep the full run. The
-    # path pattern lives in ci-files.ts, because Woodpecker drops the backslash of `\/` here.
+    # beside the other steps of its stage without sharing a build or vapid.json.
+    # It runs on manual, nightly and tag events.
     image: *tools
-    when: *stack_when
+    when:
+      - event: [cron, tag]
+      - event: manual
+        evaluate: 'AFFECTED_SCOPES in ["", nil] || "runtimes" in split(AFFECTED_SCOPES, ",")'
     environment:
       DB_HOST: postgres
       DB_PORT: "5432"
@@ -255,18 +250,6 @@ steps:
       KV_PASSWORD: ci-throwaway
     commands:
       - |
-          if deno eval --no-config '
-            import { onlyClientSources } from "./infra/scripts/ci-files.ts"
-            const skip = onlyClientSources(
-              Deno.env.get("CI_PIPELINE_EVENT"),
-              Deno.env.get("CI_PIPELINE_FILES"),
-              path => Deno.lstatSync(path).isFile,
-            )
-            Deno.exit(skip ? 0 : 1)
-          '; then
-            echo "Skipping runtime smoke for client-only sources"
-            exit 0
-          fi
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o /tmp/bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip
           echo "bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c  /tmp/bun.zip" | sha256sum -c -
           unzip -q -o -j /tmp/bun.zip bun-linux-x64/bun -d /usr/local/bin
@@ -307,9 +290,6 @@ steps:
     image: &kaniko woodpeckerci/plugin-kaniko:2.3.3@sha256:d6ecc0f37561503eeacd8f2189068c5a13c531f5629cf2ce2de0ac144824c9f4
     when:
       - *portable_events
-      - *image_inputs
-      - event: *pr_events
-        path: [apps/api/dockerfile.node]
     commands:
       - executor --context "$$PWD" --dockerfile apps/api/dockerfile.node --no-push
         --registry-mirror mirror.gcr.io
@@ -320,9 +300,6 @@ steps:
     image: *kaniko
     when:
       - *portable_events
-      - *image_inputs
-      - event: *pr_events
-        path: [apps/api/dockerfile.bun]
     commands:
       - executor --context "$$PWD" --dockerfile apps/api/dockerfile.bun --no-push
         --registry-mirror mirror.gcr.io
@@ -333,9 +310,6 @@ steps:
     image: *kaniko
     when:
       - *portable_events
-      - *image_inputs
-      - event: *pr_events
-        path: [apps/mpa/dockerfile.node]
     commands:
       - executor --context "$$PWD" --dockerfile apps/mpa/dockerfile.node --no-push
         --registry-mirror mirror.gcr.io
@@ -346,9 +320,6 @@ steps:
     image: *kaniko
     when:
       - *portable_events
-      - *image_inputs
-      - event: *pr_events
-        path: [apps/mpa/dockerfile.bun]
     commands:
       - executor --context "$$PWD" --dockerfile apps/mpa/dockerfile.bun --no-push
         --registry-mirror mirror.gcr.io
@@ -360,12 +331,11 @@ steps:
   image-api:
     image: *kaniko
     when:
-      - *main_push
+      - *pushed_main
+      - event: manual
+        branch: main
+        evaluate: 'AFFECTED_SCOPES in ["", nil] || "image-api" in split(AFFECTED_SCOPES, ",")'
       - *release_tag
-      - *image_inputs
-      - *base_input
-      - event: *pr_events
-        path: [apps/api/dockerfile]
     commands:
       - &deno_base sed "s/^FROM .*/& AS deno-base/" Dockerfile.base > /kaniko/app.dockerfile
       - sed '/^FROM /,$$!{/^ARG /d}; s/^FROM [$$]{BASE_IMAGE}/FROM deno-base/' apps/api/dockerfile
@@ -377,12 +347,11 @@ steps:
   image-spa-prod:
     image: *kaniko
     when:
-      - *main_push
+      - *pushed_main
+      - event: manual
+        branch: main
+        evaluate: 'AFFECTED_SCOPES in ["", nil] || "image-spa-prod" in split(AFFECTED_SCOPES, ",")'
       - *release_tag
-      - *image_inputs
-      - *base_input
-      - event: *pr_events
-        path: [apps/spa/dockerfile.prod]
     commands:
       - *deno_base
       - sed '/^FROM /,$$!{/^ARG /d}; s/^FROM [$$]{BASE_IMAGE}/FROM deno-base/' apps/spa/dockerfile.prod
@@ -393,12 +362,11 @@ steps:
   image-admin-prod:
     image: *kaniko
     when:
-      - *main_push
+      - *pushed_main
+      - event: manual
+        branch: main
+        evaluate: 'AFFECTED_SCOPES in ["", nil] || "image-admin-prod" in split(AFFECTED_SCOPES, ",")'
       - *release_tag
-      - *image_inputs
-      - *base_input
-      - event: *pr_events
-        path: [apps/admin/dockerfile.prod]
     commands:
       - *deno_base
       - sed '/^FROM /,$$!{/^ARG /d}; s/^FROM [$$]{BASE_IMAGE}/FROM deno-base/' apps/admin/dockerfile.prod
@@ -409,12 +377,11 @@ steps:
   image-mpa-prod:
     image: *kaniko
     when:
-      - *main_push
+      - *pushed_main
+      - event: manual
+        branch: main
+        evaluate: 'AFFECTED_SCOPES in ["", nil] || "image-mpa-prod" in split(AFFECTED_SCOPES, ",")'
       - *release_tag
-      - *image_inputs
-      - *base_input
-      - event: *pr_events
-        path: [apps/mpa/dockerfile.prod]
     commands:
       - *deno_base
       - sed '/^FROM /,$$!{/^ARG /d}; s/^FROM [$$]{BASE_IMAGE}/FROM deno-base/' apps/mpa/dockerfile.prod
@@ -424,7 +391,7 @@ steps:
 
 services:
   postgres:
-    image: postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
+    image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     environment:
       POSTGRES_USER: tester
       POSTGRES_PASSWORD: ci-throwaway
@@ -433,9 +400,20 @@ services:
     # with every repository's pipelines, was saturated by this service's flushes. No step relies
     # on crash safety or the WAL: backup-restore uses pg_dump and pg_restore. The entrypoint
     # still creates the user and database from the variables above, and drops to the postgres
-    # user itself.
-    commands:
-      - docker-entrypoint.sh postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+    # user itself. Each service sets an `entrypoint` list, never `commands`: a `commands` list runs
+    # under a shell that ignores the stop signal, so the run killed the service after 20 s and
+    # showed it failed. The shell below ends in `exec`, so Postgres gets the signal itself.
+    # The data goes to memory when /dev/shm has 1 GiB free (262144 pages of 4 KiB), else to the
+    # disk: Docker gives 64 MB unless the agent sets WOODPECKER_BACKEND_DOCKER_LIMIT_SHM_SIZE
+    # (docs/woodpecker-ci-setup.md). `tmpfs:` would need a trusted repository. The WAL limit keeps
+    # the log from filling that memory.
+    entrypoint:
+      - sh
+      - -c
+      - |
+          if [ "$(stat -f -c %a /dev/shm)" -ge 262144 ]; then export PGDATA=/dev/shm/postgres; fi
+          exec docker-entrypoint.sh postgres -c fsync=off -c synchronous_commit=off \
+            -c full_page_writes=off -c max_wal_size=256MB -c max_locks_per_transaction=512
   valkey:
     image: valkey/valkey:8.1@sha256:d7fbb828d41b0d6859be1f33d53f65b5f7c3f07a4052e6b83b3b3664d2f147cd
     entrypoint: [valkey-server, --requirepass, ci-throwaway, --save, "", --appendonly, "no"]

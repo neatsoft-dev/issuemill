@@ -4,7 +4,7 @@
  * with `fetch` recording each address.
  */
 import { expect } from "@std/expect"
-import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, it } from "@std/testing/bdd"
 import { FakeTime } from "@std/testing/time"
 import { Window } from "happy-dom"
 import { render } from "preact"
@@ -14,6 +14,7 @@ import { memoryLocation } from "wouter-preact/memory-location"
 import { type RunListRow, RunMode } from "@domain/engine"
 import { type User, UserRole } from "@domain/identity"
 import { engineRunsStore as store } from "../state/engine-runs.ts"
+import { selectionStore } from "../state/selection.ts"
 import { sessionState } from "../state/session.ts"
 import { RunsView } from "./RunsView.tsx"
 
@@ -56,6 +57,10 @@ const RUN: RunListRow = {
   endedAt: NOW.toISOString(),
   costMicros: 0,
 }
+
+beforeEach(() => {
+  selectionStore.known.value = true
+})
 
 beforeAll(() => {
   Object.assign(globalThis, {
@@ -101,6 +106,7 @@ afterEach(async () => {
   time?.restore()
   time = null
   store.reset()
+  selectionStore.reset()
   reads = []
   sessionState.value = { ...sessionState.value, user: null }
 })
@@ -133,6 +139,18 @@ async function open(path: string) {
 }
 
 describe(`Runs' first read`, () => {
+  it(`waits for the saved group and sends the address's search with it`, async () => {
+    selectionStore.known.value = false
+    await open(`/runs?q=word`)
+    await store.refresh()
+    expect(reads).toEqual([])
+    await act(() => {
+      selectionStore.groupId.value = RUN.id
+      selectionStore.known.value = true
+    })
+    expect(reads.map((read) => [read.get(`group`), read.get(`q`)])).toEqual([[RUN.id, `word`]])
+  })
+
   const filters = [
     [`q=word`, `q`, `word`],
     [`status=failed,done`, `status`, `failed,done`],

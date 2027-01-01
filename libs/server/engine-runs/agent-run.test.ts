@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { type } from "arktype"
 import type postgres from "postgres"
-import { PushKind } from "@server/engine-pushes/push.ts"
+import { HELD_BACK, PushKind, type SecretScan } from "@server/engine-pushes/+lib.ts"
 import { type AgentRunDeps, main, USAGE } from "./agent-run.ts"
 import { StoredPush } from "./push-request.ts"
 import { RunStatus } from "./run.ts"
@@ -10,8 +10,8 @@ import { RunStatus } from "./run.ts"
 const RUN_ID = `0193a5c0-0000-7000-8000-000000000001`
 
 /**
- * Deps whose database and `gh` throw when touched, with `ENGINE_RUN_ID` set to `runId`, or unset
- * for null.
+ * Deps whose database, `gh` and scan throw when touched, with `ENGINE_RUN_ID` set to `runId`, or
+ * unset for null.
  */
 function untouched(runId: string | null = RUN_ID): AgentRunDeps {
   const sql = new Proxy({}, {
@@ -24,15 +24,23 @@ function untouched(runId: string | null = RUN_ID): AgentRunDeps {
     env: { get: (name) => name === `ENGINE_RUN_ID` ? runId ?? undefined : undefined },
     github: { linkBlockedBy: () => Promise.reject(new Error(`touched gh`)) },
     now: () => new Date(`2026-11-30T00:00:00.000Z`),
+    scan() {
+      throw new Error(`touched the scan`)
+    },
   }
 }
 
 /**
  * Deps whose `sql` records `PushRequest` writes for a running run without touching a real
- * database.
+ * database. `scan` answers the secret scan; `steps` lists each scanned text and each transaction,
+ * in order.
  */
-function recordingDeps(runId: string | null = RUN_ID) {
+function recordingDeps(
+  runId: string | null = RUN_ID,
+  scan: SecretScan = () => Promise.resolve(true),
+) {
   const details: string[] = []
+  const steps: string[] = []
   const tx = ((strings: TemplateStringsArray, ...values: unknown[]) => {
     const query = strings.join(``)
     if (query.includes(`SELECT status FROM runs`)) {
@@ -45,16 +53,52 @@ function recordingDeps(runId: string | null = RUN_ID) {
     throw new Error(`unexpected query: ${query}`)
   }) as unknown as postgres.Sql
   const sql = {
-    begin: <T>(fn: (tx: postgres.Sql) => Promise<T>) => fn(tx),
+    begin<T>(fn: (tx: postgres.Sql) => Promise<T>) {
+      steps.push(`begin`)
+      return fn(tx)
+    },
   } as unknown as postgres.Sql
   const deps: AgentRunDeps = {
     sql,
     env: { get: (name) => name === `ENGINE_RUN_ID` ? runId ?? undefined : undefined },
     github: { linkBlockedBy: () => Promise.reject(new Error(`touched gh`)) },
     now: () => new Date(`2026-11-30T00:00:00.000Z`),
+    scan(text) {
+      steps.push(`scan ${text}`)
+      return scan(text)
+    },
   }
-  return { deps, details }
+  return { deps, details, steps }
 }
+
+Deno.test(`push scans its title and body together before the transaction, and saves a clean one as asked`, async () => {
+  const { deps, details, steps } = recordingDeps()
+  expect(await main([`push`, `--good`, `Title`, `Body`], deps)).toEqual({
+    code: 0,
+    body: { success: true, output: `asked: the run's supervisor sends it` },
+  })
+  expect(steps).toEqual([`scan Title\nBody`, `begin`])
+  expect(details).toEqual([JSON.stringify({ kind: PushKind.Good, title: `Title`, body: `Body` })])
+})
+
+Deno.test(`a push the scan flags or cannot scan is saved with its kind and the held-back text, and says so`, async () => {
+  const secret = `AKIAABCDEFGHIJKLMNOP`
+  const flags: SecretScan = (text) => Promise.resolve(!text.includes(secret))
+  const throws: SecretScan = () => Promise.reject(new Error(`no folder for ${secret}`))
+  const cases: [string, PushKind, string, string, SecretScan][] = [
+    [`--urgent`, PushKind.Urgent, `Rotate ${secret}`, `Now.`, flags],
+    [`--notice`, PushKind.Notice, `Rotate the key`, `It is ${secret}.`, flags],
+    [`--good`, PushKind.Good, `Deployed`, `All green.`, throws],
+  ]
+  for (const [flag, kind, title, body, scan] of cases) {
+    const { deps, details } = recordingDeps(RUN_ID, scan)
+    const outcome = await main([`push`, flag, title, body], deps)
+    expect(details).toEqual([JSON.stringify({ kind, ...HELD_BACK })])
+    expect(outcome.code).toBe(0)
+    expect(JSON.stringify(outcome)).toContain(`the text was held back`)
+    expect(JSON.stringify(outcome)).not.toContain(secret)
+  }
+})
 
 Deno.test(`push without a kind flag, with an unknown, repeated or conflicting flag, or wrong arity is refused with the usage, touching nothing`, async () => {
   const bad = [

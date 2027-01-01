@@ -6,6 +6,7 @@
 -- =============================================================================
 
 CREATE EXTENSION IF NOT EXISTS plpgsql;
+CREATE EXTENSION IF NOT EXISTS btree_gin SCHEMA public;
 
 -- In a migrated database the runner of @spy4x/server/db creates its own history table, with
 -- checksums; the snapshot test leaves this table out of the comparison.
@@ -68,6 +69,8 @@ CREATE TABLE auth_passkeys (
     backed_up BOOLEAN DEFAULT false NOT NULL,
     name TEXT NOT NULL,
     last_used_at TIMESTAMPTZ,
+    -- See migration t_2026_12_27_033200_passkey_backup_eligible.sql. NULL: unknown, not checked.
+    backup_eligible BOOLEAN,
     CONSTRAINT auth_passkeys_key_fkey FOREIGN KEY (key_id, user_id)
         REFERENCES auth_keys (id, user_id) ON DELETE CASCADE,
     CONSTRAINT auth_passkeys_public_key_check CHECK (octet_length(public_key) BETWEEN 1 AND 2048),
@@ -139,7 +142,8 @@ CREATE TABLE users (
     onboarding_tour_seen_at TIMESTAMPTZ,
     -- #146: when an operator blocked the person. `NULL` while they are not blocked.
     blocked_at TIMESTAMPTZ,
-    -- #205: the group the person's one billing trial went to, and when. `NULL` while unused.
+    -- #205: when the person's one billing trial was used, and the group it went to. Both `NULL`
+    -- while unused; a trial of a personal plan leaves the group `NULL`.
     trial_group_id UUID,
     trial_used_at TIMESTAMPTZ,
     -- #224: when the guest account was made; NULL for an account with a sign-in method, and again
@@ -248,6 +252,9 @@ CREATE TABLE user_push_tokens (
     -- #181: the session that stored the row, so ending that session removes it. No foreign key:
     -- some steps delete the session before they remove its rows.
     session_id INT4,
+    -- #1097: "Firefox on Linux", copied from the session that stored the row; '' when unknown.
+    device_name text NOT NULL DEFAULT '',
+    CONSTRAINT user_push_tokens_device_name_check CHECK (length(device_name) <= 100),
     -- The limits of `PUSH_SUBSCRIPTION_LIMITS` (`@spy4x/platform/model`). `endpoint` has no index,
     -- and must never get a btree one: 2048 characters can be 8192 bytes, past what an index row
     -- holds.
@@ -260,6 +267,22 @@ CREATE INDEX idx_user_push_tokens_by_device_user ON user_push_tokens (device_id,
 CREATE UNIQUE INDEX idx_user_push_tokens_live_by_user_device
     ON user_push_tokens (user_id, device_id)
     WHERE deleted_at IS NULL;
+
+-- Every removal sets deleted_at. Keep the history row without its push address or keys.
+CREATE OR REPLACE FUNCTION erase_deleted_push_credentials() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.endpoint := '';
+    NEW.auth := '';
+    NEW.p256dh := '';
+    RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER erase_deleted_push_credentials
+    BEFORE UPDATE OF deleted_at ON user_push_tokens
+    FOR EACH ROW WHEN (NEW.deleted_at IS NOT NULL)
+    EXECUTE FUNCTION erase_deleted_push_credentials();
 
 CREATE TABLE audit_events (
     id BIGSERIAL PRIMARY KEY,
@@ -283,6 +306,36 @@ CREATE INDEX idx_audit_events_actor_created
     ON audit_events (actor_user_id, created_at DESC, id DESC);
 CREATE INDEX idx_audit_events_group_id_desc ON audit_events (group_id, id DESC);
 CREATE INDEX idx_audit_events_created ON audit_events (created_at);
+-- An operator's read of one file under one request id is one row, however often it arrives.
+CREATE UNIQUE INDEX idx_audit_events_file_access_once
+    ON audit_events (event_kind, actor_user_id, group_id, entity_id, (details->>'fileId'), request_id)
+    WHERE event_kind IN ('operator.file_opened', 'operator.file_downloaded')
+        AND request_id IS NOT NULL;
+
+-- Group file reads and removals can quote content even when an operator acted.
+-- Keep the operator marker and administrative facts such as the role changed.
+CREATE OR REPLACE FUNCTION erased_group_details(kind TEXT, facts JSONB) RETURNS JSONB
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE
+        WHEN facts ? 'operator' OR kind IN ('operator.file_opened', 'operator.file_downloaded')
+            THEN facts - 'name' - 'title'
+        ELSE '{}'::jsonb
+    END
+$$;
+
+-- The foreign key clears group_id in the deleting transaction. Scrub that same row version.
+CREATE OR REPLACE FUNCTION erase_group_audit_details() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.details := erased_group_details(NEW.event_kind, NEW.details);
+    RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER erase_group_audit_details
+    BEFORE UPDATE OF group_id ON audit_events
+    FOR EACH ROW WHEN (OLD.group_id IS NOT NULL AND NEW.group_id IS NULL)
+    EXECUTE FUNCTION erase_group_audit_details();
 
 CREATE TABLE outbox_events (
     id UUID PRIMARY KEY,
@@ -299,6 +352,8 @@ CREATE TABLE outbox_events (
     last_error_code VARCHAR(64),
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
     cancelled_at TIMESTAMPTZ,
+    request_id TEXT,
+    client_ip TEXT,
     CONSTRAINT outbox_events_kind_check CHECK (length(btrim(event_kind)) BETWEEN 1 AND 64),
     CONSTRAINT outbox_events_aggregate_type_check CHECK (
         length(btrim(aggregate_type)) BETWEEN 1 AND 64
@@ -375,13 +430,17 @@ CREATE TABLE notes (
 CREATE INDEX idx_notes_group_updated_id_active
     ON notes (group_id, updated_at DESC, id)
     WHERE deleted_at IS NULL;
+-- The weekly digest counts new notes by creation time, independent of later edits.
+CREATE INDEX idx_notes_group_created_active
+    ON notes (group_id, created_at)
+    WHERE deleted_at IS NULL;
 -- The "Show deleted" list and the nightly purge. See migration 2026_10_23_0001.
 CREATE INDEX idx_notes_group_updated_id_deleted
     ON notes (group_id, updated_at DESC, id)
     WHERE deleted_at IS NOT NULL;
 CREATE INDEX idx_notes_deleted_at ON notes (deleted_at) WHERE deleted_at IS NOT NULL;
--- Search over live notes. See migration 2026_11_22_0001.
-CREATE INDEX idx_notes_search_vector_active ON notes USING GIN (search_vector)
+-- Search over one group's live notes. See migrations 2026_11_22_0001 and 2027_01_22_0001.
+CREATE INDEX idx_notes_group_search_vector_active ON notes USING GIN (group_id, search_vector)
     WHERE deleted_at IS NULL;
 
 -- A future pull by cursor: a group's notes changed after a sequence, deleted ones included.
@@ -488,7 +547,10 @@ CREATE TABLE billing_handed_over_customers (
     group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
     -- The owner who paid with this customer; `NULL` once their account is deleted.
     previous_owner_user_id INT4 REFERENCES users(id) ON DELETE SET NULL,
-    handed_over_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
+    handed_over_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    -- #2639: this customer's subscription that the group held at the transfer: it runs out and is
+    -- never refunded. `NULL` when the group held none of this customer's.
+    provider_subscription_id VARCHAR(255)
 );
 
 -- A group's subscription as the newest applied event left it. `provider_event_at` and
@@ -521,6 +583,11 @@ CREATE TABLE subscriptions (
     -- How often the price the provider last reported bills; `NULL` when that price is in no
     -- plan.
     billing_period INT2,
+    -- When this subscription first became active (the provider's event time), written when
+    -- `ever_active` turns true; `NULL` for one that paid before this was recorded.
+    active_since TIMESTAMPTZ,
+    -- When the provider first reported this subscription canceled; any other status clears it.
+    canceled_at TIMESTAMPTZ,
     CONSTRAINT subscriptions_status_check CHECK (status BETWEEN 1 AND 6),
     CONSTRAINT subscriptions_provider_event_rank_check CHECK (provider_event_rank BETWEEN 1 AND 3),
     CONSTRAINT subscriptions_past_due_since_check
@@ -536,13 +603,57 @@ COMMENT ON COLUMN subscriptions.billing_period IS '1=month, 2=year';
 CREATE INDEX idx_subscriptions_provider_subscription_id
     ON subscriptions (provider_subscription_id);
 
+-- #2244: a plan a person pays for, apart from any group's. See migration
+-- t_2026_12_27_033230_user_subscriptions.sql.
+CREATE TABLE user_billing_customers (
+    user_id INT4 PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    provider_customer_id VARCHAR(255) NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+CREATE UNIQUE INDEX idx_user_billing_customers_provider_customer_id
+    ON user_billing_customers (provider_customer_id);
+
+-- A person's subscription as the newest applied event left it. The columns mean what they mean in
+-- `subscriptions`, and the same code writes both.
+CREATE TABLE user_subscriptions (
+    user_id INT4 PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    provider_subscription_id VARCHAR(255) NOT NULL,
+    plan_id VARCHAR(64),
+    status INT2 NOT NULL,
+    current_period_end TIMESTAMPTZ,
+    cancel_at_period_end BOOLEAN DEFAULT FALSE NOT NULL,
+    provider_event_at TIMESTAMPTZ NOT NULL,
+    provider_event_rank INT2 NOT NULL,
+    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    past_due_since TIMESTAMPTZ,
+    trial_end TIMESTAMPTZ,
+    quantity INTEGER,
+    ever_active BOOLEAN DEFAULT FALSE NOT NULL,
+    provider_customer_id VARCHAR(255),
+    billing_period INT2,
+    active_since TIMESTAMPTZ,
+    canceled_at TIMESTAMPTZ,
+    CONSTRAINT user_subscriptions_status_check CHECK (status BETWEEN 1 AND 6),
+    CONSTRAINT user_subscriptions_provider_event_rank_check
+        CHECK (provider_event_rank BETWEEN 1 AND 3),
+    CONSTRAINT user_subscriptions_past_due_since_check
+        CHECK ((status = 3) = (past_due_since IS NOT NULL)),
+    CONSTRAINT user_subscriptions_billing_period_check CHECK (billing_period IN (1, 2))
+);
+
+COMMENT ON COLUMN user_subscriptions.status IS
+    '1=trialing, 2=active, 3=past_due, 4=canceled, 5=incomplete, 6=paused';
+
+COMMENT ON COLUMN user_subscriptions.billing_period IS '1=month, 2=year';
+
 -- Every webhook event already handled, by the provider's event id. It is written in the transaction
 -- that applies the event, so a second delivery finds it and changes nothing.
 CREATE TABLE billing_events (
     id VARCHAR(255) PRIMARY KEY,
     event_type INT2 NOT NULL,
     received_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT billing_events_event_type_check CHECK (event_type BETWEEN 1 AND 5)
+    CONSTRAINT billing_events_event_type_check CHECK (event_type BETWEEN 1 AND 7)
 );
 
 -- Invitations to a group. See the migration for the why.
@@ -622,6 +733,32 @@ CREATE TABLE subscriber_sends (
   sent integer,
   failed integer,
   completed_at timestamptz,
+  PRIMARY KEY (list_id, issue)
+);
+
+CREATE TABLE subscriber_send_recipients (
+  list_id text NOT NULL,
+  issue text NOT NULL,
+  mark text NOT NULL,
+  PRIMARY KEY (list_id, issue, mark),
+  FOREIGN KEY (list_id, issue) REFERENCES subscriber_sends (list_id, issue) ON DELETE CASCADE
+);
+
+CREATE TABLE subscriber_send_failures (
+  list_id text NOT NULL,
+  issue text NOT NULL,
+  mark text NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('permanent', 'temporary')),
+  attempt bigint GENERATED ALWAYS AS IDENTITY,
+  PRIMARY KEY (list_id, issue, mark),
+  FOREIGN KEY (list_id, issue) REFERENCES subscriber_sends (list_id, issue) ON DELETE CASCADE
+);
+
+CREATE TABLE subscriber_send_locks (
+  list_id text NOT NULL,
+  issue text NOT NULL,
+  owner text NOT NULL,
+  expires_at timestamptz NOT NULL,
   PRIMARY KEY (list_id, issue)
 );
 
@@ -731,21 +868,43 @@ CREATE INDEX idx_notifications_unread_created_at ON notifications (created_at) W
 -- (migration 2026_10_30_0001_api_token_hardening.sql), so the next request with the token is refused
 -- and can still be audited; the worker deletes the row 30 days later. The row goes with its owner
 -- and with its group.
+-- spy4x/issuemill#2183: a row can also be a person's approval of an OAuth client (migration
+-- t_2026_12_25_013900_connect_apps.sql). It names the client in `oauth_client_id` instead of holding
+-- a hash, only reads, always expires, and names no group, since it covers all of its person's. The
+-- client's own tokens are in `mcp_oauth`, and each names this row as its subject. `oauth_loopback`
+-- says that the client receives its code on the person's own device; such an approval replaces no
+-- other one, since two devices then share one client id. `oauth_client_name` is the unchecked name
+-- the client gives itself (migration t_2026_12_25_094434_approved_app_names.sql).
 CREATE TABLE api_tokens (
     id UUID PRIMARY KEY,
     user_id INT4 NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    group_id UUID REFERENCES groups(id) ON DELETE CASCADE,
     name VARCHAR(60) NOT NULL,
-    token_hash CHAR(64) NOT NULL,
+    token_hash CHAR(64),
     access INT2 NOT NULL,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
     expires_at TIMESTAMPTZ,
     last_used_at TIMESTAMPTZ,
     revoked_at TIMESTAMPTZ,
+    oauth_client_id TEXT,
+    oauth_loopback BOOLEAN,
+    oauth_client_name VARCHAR(100),
     CONSTRAINT api_tokens_token_hash_key UNIQUE (token_hash),
     CONSTRAINT api_tokens_name_check CHECK (length(btrim(name)) BETWEEN 1 AND 60),
     CONSTRAINT api_tokens_access_check CHECK (access IN (1, 2)),
-    CONSTRAINT api_tokens_token_hash_check CHECK (token_hash ~ '^[0-9a-f]{64}$')
+    CONSTRAINT api_tokens_token_hash_check CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT api_tokens_oauth_client_id_check
+        CHECK (length(oauth_client_id) BETWEEN 1 AND 2048),
+    CONSTRAINT api_tokens_credential_check CHECK (num_nonnulls(token_hash, oauth_client_id) = 1),
+    CONSTRAINT api_tokens_oauth_expiry_check
+        CHECK (oauth_client_id IS NULL OR expires_at IS NOT NULL),
+    CONSTRAINT api_tokens_oauth_loopback_check
+        CHECK ((oauth_client_id IS NULL) = (oauth_loopback IS NULL)),
+    CONSTRAINT api_tokens_oauth_read_only_check CHECK (oauth_client_id IS NULL OR access = 1),
+    CONSTRAINT api_tokens_oauth_group_check
+        CHECK ((oauth_client_id IS NULL) = (group_id IS NOT NULL)),
+    CONSTRAINT api_tokens_oauth_client_name_check
+        CHECK (oauth_client_name IS NULL OR oauth_client_id IS NOT NULL)
 );
 
 -- A person's list of tokens, newest first.
@@ -753,9 +912,52 @@ CREATE INDEX idx_api_tokens_user_id ON api_tokens (user_id, created_at DESC);
 -- The cascade from a deleted group.
 CREATE INDEX idx_api_tokens_group_id ON api_tokens (group_id);
 
+-- How many requests each group's API tokens sent to the token API, per UTC day. Counts only: no
+-- path, body or token. The token API adds one per request with an upsert on the key; the worker's
+-- nightly cleanup deletes the days past the overview's longest range and the period before it.
+-- See migration t_2026_12_30_032319_api_calls_daily.sql.
+CREATE TABLE api_calls_daily (
+    group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    day DATE NOT NULL,
+    calls INT4 NOT NULL,
+    PRIMARY KEY (group_id, day)
+);
+
+-- spy4x/issuemill#2183: the records of the authorization server in `@spy4x/server/mcp-oauth`
+-- (consents, codes, access and refresh tokens). Every secret in a key is hashed by the library;
+-- `expires_at` is in milliseconds.
+CREATE TABLE mcp_oauth (
+    kind text NOT NULL,
+    key text NOT NULL,
+    payload text NOT NULL,
+    expires_at bigint NOT NULL,
+    grant_id text,
+    PRIMARY KEY (kind, key)
+);
+CREATE INDEX mcp_oauth_expiry ON mcp_oauth (expires_at);
+CREATE INDEX mcp_oauth_grant ON mcp_oauth (grant_id) WHERE grant_id IS NOT NULL;
+
+-- spy4x/issuemill#2183: credentials a person makes for an app that asks for a Client ID and a Client
+-- secret. `id` is the Client ID. Only the SHA-256 of the secret is kept: the secret is random, and is
+-- shown once. An approval names the client in `api_tokens.oauth_client_id`, without a foreign key,
+-- since an app that publishes its own client address has no row here.
+CREATE TABLE app_credentials (
+    id UUID PRIMARY KEY,
+    user_id INT4 NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name VARCHAR(60) NOT NULL,
+    redirect_uri VARCHAR(2000) NOT NULL,
+    secret_hash CHAR(64) NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT app_credentials_name_check CHECK (length(btrim(name)) BETWEEN 1 AND 60),
+    CONSTRAINT app_credentials_redirect_uri_check CHECK (redirect_uri ~* '^https:'),
+    CONSTRAINT app_credentials_secret_hash_check CHECK (secret_hash ~ '^[0-9a-f]{64}$')
+);
+
+CREATE INDEX idx_app_credentials_user_id ON app_credentials (user_id, created_at DESC);
+
 -- The audit rows of an account: sign-in, sign-out, profile, sessions and personal API tokens. See
 -- migration 2026_01_26_0002_auth_profiles_audit.sql and, for the event types, the migrations that
--- widen the check (the last is 2026_12_04_0001_telegram.sql). `identifier` is plain
+-- widen the check (the last is t_2026_12_27_033231_referral_actions.sql). `identifier` is plain
 -- text with no foreign key, so a row outlives what it names.
 CREATE TABLE auth_audits (
     id SERIAL PRIMARY KEY,
@@ -768,7 +970,7 @@ CREATE TABLE auth_audits (
     updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
     deleted_at TIMESTAMPTZ,
     CONSTRAINT auth_audits_event_type_check
-        CHECK (event_type = ANY (ARRAY[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36]))
+        CHECK (event_type = ANY (ARRAY[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56]))
 );
 
 CREATE INDEX idx_auth_audits_user_created_at ON auth_audits (user_id, created_at DESC);
@@ -790,7 +992,8 @@ CREATE TABLE starter_data_requests (
     id UUID PRIMARY KEY,
     user_id INT4 NOT NULL UNIQUE REFERENCES auth_users(id) ON DELETE CASCADE,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    done_at TIMESTAMPTZ
+    done_at TIMESTAMPTZ,
+    language TEXT
 );
 
 -- Tags: the second offline-writable aggregate and the parent of notes (docs/aggregates.md,
@@ -841,6 +1044,13 @@ CREATE TABLE backup_status (
     succeeded_at TIMESTAMPTZ NOT NULL
 );
 
+-- #254: the public demo's reset writes one row, for the day's data seed, as its last step; the
+-- worker seeds again unless it exists. See migration t_2026_12_27_033224_demo_seeds.sql.
+CREATE TABLE demo_seeds (
+    data_seed INTEGER PRIMARY KEY,
+    seeded_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
 -- #196: one row per billing action an operator asked for, by the idempotency key the page made.
 -- The key is claimed before the provider is called; the audit row is written once (`audited_at`).
 -- See migration 2026_11_16_0001_admin_billing.sql.
@@ -853,7 +1063,13 @@ CREATE TABLE admin_billing_actions (
     -- the same request; `NULL` for the other actions.
     until TIMESTAMPTZ,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    audited_at TIMESTAMPTZ
+    audited_at TIMESTAMPTZ,
+    -- The request that holds the claim: only it gives the key back, and a duplicate while it runs
+    -- is refused. A claim older than the lease, or one its request ended without an audit
+    -- (`claimed_at = '-infinity'`), is taken over with a new token.
+    -- See migration t_2026_12_27_033205_admin_billing_claim_token.sql.
+    claim_token UUID,
+    claimed_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
 -- #142: a sign-up waits here for the code mailed to its address; the account is created only
@@ -945,6 +1161,38 @@ CREATE TABLE sign_in_code_requests (
 
 CREATE INDEX idx_sign_in_code_requests_email ON sign_in_code_requests (email);
 
+-- #806: a post body's reading minutes, for `blog_posts.reading_minutes`. See migration
+-- t_2026_12_27_015702_blog_reading_minutes_cjk.sql.
+CREATE FUNCTION blog_reading_minutes(body TEXT) RETURNS INT4
+LANGUAGE sql IMMUTABLE PARALLEL SAFE
+RETURN (
+    WITH cjk(pattern) AS (VALUES (
+        '[·̣̅⺀-⺙⺛-⻳⼀-⿕⿰-⿿、-〃'
+        '々-】〓-〟〡-〭〰-〵〷-〿ぁ-ゖ'
+        '゙-ヿ㆐-㆟㇀-㇥㇯-ㇿ㈠-㉇㊀-㊰'
+        '㋀-㋋㋐-㍰㍻-㍿㏠-㏾㐀-䶿一-鿿'
+        '꜀-꜇豈-舘並-龎﹅-﹆｡-ﾟ'
+        '\U00016fe2-\U00016fe3\U00016ff0-\U00016ff1\U0001aff0-\U0001aff3\U0001aff5-\U0001affb'
+        '\U0001affd-\U0001affe\U0001b000-\U0001b122\U0001b132\U0001b150-\U0001b152\U0001b155'
+        '\U0001b164-\U0001b167\U0001d360-\U0001d371\U0001f200\U0001f250-\U0001f251'
+        '\U00020000-\U0002a6df\U0002a700-\U0002b739\U0002b740-\U0002b81d\U0002b820-\U0002cea1'
+        '\U0002ceb0-\U0002ebe0\U0002ebf0-\U0002ee5d\U0002f800-\U0002fa1d\U00030000-\U0003134a\U00031350-\U000323af]'
+    ))
+    SELECT GREATEST(1, round((
+        regexp_count(
+            regexp_replace(body, pattern, ' ', 'g'),
+            '[^\t\n\v\f\r    -     　﻿]+'
+        )
+        + regexp_count(body, pattern) * 230.0 / CASE
+            WHEN body ~ ('[ぁ-ゖゝ-ゟァ-ヺヽ-ヿㇰ-ㇿ'
+                '㋐-㋾㌀-㍗ｦ-ｯｱ-ﾝ\U0001aff0-\U0001aff3'
+                '\U0001aff5-\U0001affb\U0001affd-\U0001affe\U0001b000-\U0001b122\U0001b132'
+                '\U0001b150-\U0001b152\U0001b155\U0001b164-\U0001b167\U0001f200]')
+            THEN 650 ELSE 450 END
+    ) / 230.0))::int4
+    FROM cjk
+);
+
 -- #395: the blog's posts. See migration 2026_11_30_0001_blog_posts.sql.
 CREATE TABLE blog_posts (
     id UUID PRIMARY KEY,
@@ -973,11 +1221,8 @@ CREATE TABLE blog_posts (
     language TEXT NOT NULL,
     translation_of UUID REFERENCES blog_posts(id) ON DELETE SET NULL,
     -- #416: the reading minutes of `body_md`. See 2026_12_12_0001_blog_reading_minutes.sql.
-    reading_minutes INT4 GENERATED ALWAYS AS (
-        GREATEST(1, round(regexp_count(
-            body_md, '[^\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+'
-        ) / 230.0))::int4
-    ) STORED,
+    -- #806: Chinese and Japanese counted by characters. See t_2026_12_27_015702_blog_reading_minutes_cjk.sql.
+    reading_minutes INT4 GENERATED ALWAYS AS (blog_reading_minutes(body_md)) STORED,
     -- #730: the page the author's name links to. See 2026_12_13_0001_blog_author_url.sql.
     author_url VARCHAR(2000),
     -- #733: intro, related feature, a cover file, the Dev.to cross-post. See
@@ -1109,6 +1354,41 @@ CREATE TABLE telegram_messages (
 CREATE INDEX idx_telegram_messages_user_id ON telegram_messages (user_id);
 CREATE INDEX idx_telegram_messages_notification_id ON telegram_messages (notification_id);
 
+-- #290: the Slack app installed in a workspace (docs/slack.md). One row per workspace: a second
+-- install of the same team replaces the row, its token and the person who installed it. The bot
+-- token is sealed with SLACK_TOKEN_KEY and the row's team id as context, so a ciphertext copied to
+-- another row does not open. The row goes when Slack says the app was uninstalled or its token
+-- revoked, when the person disconnects, and with its person.
+CREATE TABLE slack_installs (
+    id UUID PRIMARY KEY,
+    user_id INT4 NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    team_id TEXT NOT NULL UNIQUE,
+    team_name TEXT,
+    app_id TEXT NOT NULL,
+    bot_user_id TEXT NOT NULL,
+    scopes TEXT NOT NULL,
+    channel_id TEXT,
+    bot_token_encrypted TEXT NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    installer_slack_id TEXT
+);
+
+CREATE INDEX idx_slack_installs_user_id ON slack_installs (user_id);
+
+-- #1807: a notification on its way to the person's devices as a web push. See migration
+-- t_2026_12_27_033209_push_messages.sql. The worker's job names this row, reads the notification when
+-- it runs, and deletes the row once it is done.
+CREATE TABLE push_messages (
+    id UUID PRIMARY KEY,
+    user_id INT4 NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    notification_id BIGINT NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+CREATE INDEX idx_push_messages_user_id ON push_messages (user_id);
+CREATE INDEX idx_push_messages_notification_id ON push_messages (notification_id);
+
 -- Note attachments (docs/files.md). A file is kept in the file store under `object_key`;
 -- this table says which note it belongs to. A note's group is the file's group, so a file moves
 -- with its note and needs no group column of its own. Deleting the note (its purge, its group's,
@@ -1131,14 +1411,17 @@ CREATE TABLE note_attachments (
 CREATE INDEX idx_note_attachments_note ON note_attachments (note_id, created_at, id);
 CREATE INDEX idx_note_attachments_created_by ON note_attachments (created_by_user_id);
 
--- An upload that was signed, by any feature: a note attachment's names its note, a profile
--- picture's has none. The browser PUTs to `staging_key`; the confirm settles this row
--- first (`settled_at`), so one upload is confirmed at most once, and only by `user_id`. The id is
--- the file's id once confirmed. The worker deletes rows older than a day.
+-- An upload that was signed, by any feature: an attachment's names its record by kind and id
+-- (`note`), a profile picture's has neither. No foreign key, since the kinds' records live in
+-- tables of their own: the confirm checks the record is still live under the group's lock. The
+-- browser PUTs to `staging_key`; the confirm settles this row first (`settled_at`), so one upload
+-- is confirmed at most once, only by `user_id` and only through its own kind. The id is the
+-- file's id once confirmed. The worker deletes rows a day after they were signed or settled, and
+-- queues the file of a settled one that no row uses. A deleted account's rows stay until then, with
+-- `user_id` emptied: they are the only record of a file that never got its own row.
 CREATE TABLE file_uploads (
     id UUID PRIMARY KEY,
-    note_id UUID REFERENCES notes(id) ON DELETE CASCADE,
-    user_id INT4 NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id INT4 REFERENCES users(id) ON DELETE SET NULL,
     staging_key VARCHAR(200) NOT NULL,
     name VARCHAR(255) NOT NULL,
     content_type VARCHAR(100) NOT NULL,
@@ -1147,11 +1430,15 @@ CREATE TABLE file_uploads (
     -- When the upload was confirmed or cancelled; NULL while it waits. A settled row stays until
     -- the clean-up, so the hourly upload budget still counts it.
     settled_at TIMESTAMPTZ(3),
+    record_kind VARCHAR(40),
+    record_id UUID,
+    cancelled_at TIMESTAMPTZ(3),
     CONSTRAINT file_uploads_staging_key_unique UNIQUE (staging_key),
-    CONSTRAINT file_uploads_size_check CHECK (size_bytes >= 1)
+    CONSTRAINT file_uploads_size_check CHECK (size_bytes >= 1),
+    CONSTRAINT file_uploads_record_check CHECK ((record_kind IS NULL) = (record_id IS NULL))
 );
 
-CREATE INDEX idx_file_uploads_note ON file_uploads (note_id);
+CREATE INDEX idx_file_uploads_record ON file_uploads (record_kind, record_id);
 CREATE INDEX idx_file_uploads_user ON file_uploads (user_id);
 CREATE INDEX idx_file_uploads_created ON file_uploads (created_at);
 
@@ -1162,7 +1449,8 @@ CREATE TABLE file_deletions (
     queued_at TIMESTAMPTZ(3) DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
-CREATE FUNCTION queue_note_attachment_deletion() RETURNS trigger
+-- Every kind's attachment table queues its deleted rows' objects through this one function.
+CREATE FUNCTION queue_attachment_deletion() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO file_deletions (object_key) VALUES (OLD.object_key) ON CONFLICT DO NOTHING;
@@ -1172,7 +1460,7 @@ $$;
 
 CREATE TRIGGER note_attachments_queue_deletion
     AFTER DELETE ON note_attachments
-    FOR EACH ROW EXECUTE FUNCTION queue_note_attachment_deletion();
+    FOR EACH ROW EXECUTE FUNCTION queue_attachment_deletion();
 
 -- #464: an uploaded photo, keyed by its original's object, and the AVIF and WebP widths the
 -- worker made of it. `refused` is the processor's reason when it made none. A deleted row queues
@@ -1387,6 +1675,9 @@ CREATE TABLE catalog_link_sources (
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
     version INT4 DEFAULT 1 NOT NULL,
+    -- #484: how a written post for this source sounds; '' for no note.
+    tone TEXT DEFAULT '' NOT NULL,
+    CONSTRAINT catalog_link_sources_tone_check CHECK (char_length(tone) <= 1000),
     CONSTRAINT catalog_link_sources_slug_unique UNIQUE (slug),
     CONSTRAINT catalog_link_sources_slug_check CHECK (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
     CONSTRAINT catalog_link_sources_position_check CHECK (position >= 0),
@@ -1445,8 +1736,8 @@ CREATE TABLE blog_channels (
     auto_post BOOLEAN DEFAULT false NOT NULL,
     CONSTRAINT blog_channels_utm_source_unique UNIQUE (utm_source),
     CONSTRAINT blog_channels_kind_check CHECK (kind IN (
-        'devto', 'telegram', 'mastodon', 'bluesky', 'hashnode', 'linkedin', 'x', 'reddit',
-        'hackernews', 'newsletter', 'other'
+        'devto', 'telegram', 'mastodon', 'bluesky', 'hashnode', 'linkedin', 'youtube', 'x',
+        'reddit', 'hackernews', 'newsletter', 'other'
     )),
     CONSTRAINT blog_channels_name_check CHECK (length(btrim(name)) >= 1),
     CONSTRAINT blog_channels_address_check CHECK (length(btrim(address)) >= 1),
@@ -1530,9 +1821,16 @@ CREATE TABLE imports (
     commit_requested_at TIMESTAMPTZ(3),
     committed_at TIMESTAMPTZ(3),
     undone_at TIMESTAMPTZ(3),
-    CONSTRAINT imports_status_check CHECK (status BETWEEN 1 AND 6),
+    options JSONB,
+    choices JSONB,
+    skipped_count INT4,
+    keep JSONB,
+    input_reason VARCHAR(64),
+    input_payload JSONB,
+    CONSTRAINT imports_status_check CHECK (status BETWEEN 1 AND 7),
     CONSTRAINT imports_file_size_check CHECK (file_size >= 0),
-    CONSTRAINT imports_failure_check CHECK ((failure IS NULL) = (failed_at IS NULL))
+    CONSTRAINT imports_failure_check CHECK ((failure IS NULL) = (failed_at IS NULL)),
+    CONSTRAINT imports_input_check CHECK ((input_reason IS NOT NULL) = (status = 7))
 );
 
 -- A person's imports in a group, newest first; the cleanup's scan by age.
@@ -1814,6 +2112,24 @@ CREATE TABLE engine_messages (
 
 CREATE INDEX engine_messages_by_session ON engine_messages (session_id, at);
 
+-- Runs can expire before their first import. A UUID can reappear without a source session.
+CREATE TABLE engine_expired_transcripts (
+    id TEXT PRIMARY KEY
+);
+
+CREATE TABLE engine_expired_messages (
+    uuid TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    at TIMESTAMPTZ(3) NOT NULL
+);
+
+CREATE INDEX engine_expired_messages_by_session ON engine_expired_messages (session_id, at);
+
+CREATE VIEW engine_message_times AS
+SELECT session_id, at FROM engine_messages
+UNION ALL
+SELECT session_id, at FROM engine_expired_messages;
+
 CREATE TABLE engine_api_calls (
     message_id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL,
@@ -1851,9 +2167,9 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE
 RETURN date_bin('15 minutes', at, TIMESTAMPTZ '2000-01-01 00:00Z');
 
 -- Keeps engine_api_call_bins equal to engine_api_calls for every writer, one grouped write per
--- trigger firing. Two upserts at once that both insert and update can deadlock on shared bins; the
--- importer's advisory lock keeps its passes apart. See migration
--- t_2026_12_22_074650_engine_api_call_bins.sql.
+-- trigger firing. Writers queue on engine_api_call_bins_lock, so no two hold bins at once. See
+-- migrations t_2026_12_22_074650_engine_api_call_bins.sql and
+-- t_2026_12_23_130219_engine_api_call_bins_lock.sql.
 CREATE FUNCTION engine_api_call_bins_keep() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -1912,6 +2228,32 @@ CREATE TRIGGER engine_api_calls_bins_truncate
     AFTER TRUNCATE ON engine_api_calls
     FOR EACH STATEMENT EXECUTE FUNCTION engine_api_call_bins_keep();
 
+-- Queues the writers of engine_api_calls on one lock, taken before the statement holds any row.
+CREATE FUNCTION engine_api_call_bins_lock() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(
+        hashtextextended('engine_api_call_bins:' || TG_TABLE_SCHEMA, 0));
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER engine_api_calls_bins_lock
+    BEFORE INSERT OR UPDATE OR DELETE ON engine_api_calls
+    FOR EACH STATEMENT EXECUTE FUNCTION engine_api_call_bins_lock();
+
+-- Recounts the rollup from the calls, holding off writers but not readers.
+CREATE FUNCTION engine_api_call_bins_rebuild() RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+    LOCK TABLE engine_api_calls IN SHARE ROW EXCLUSIVE MODE;
+    DELETE FROM engine_api_call_bins;
+    INSERT INTO engine_api_call_bins (session_id, bin, calls, micros)
+    SELECT session_id, engine_api_call_bin(at), COUNT(*), SUM(COALESCE(cost_micros, 0))
+    FROM engine_api_calls GROUP BY 1, 2;
+END;
+$$;
+
 CREATE TABLE engine_tool_calls (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL,
@@ -1961,6 +2303,8 @@ CREATE TABLE engine_session_prs (
     PRIMARY KEY (session_id, url)
 );
 
+CREATE INDEX engine_session_prs_root_idx ON engine_session_prs (split_part(session_id, ':', 1));
+
 -- The dashboard's views, with the old names and columns, giving the same values as SQLite does on
 -- the same rows (`deno task engine:compare` checks it). Where the two engines differ:
 --   - SQLite's date(x, 'localtime') uses the machine's zone. `engine_local_day` uses the engine's,
@@ -1994,6 +2338,12 @@ BEGIN
   RETURN sign(x) * (div(mantissa * 10::NUMERIC ^ digits * 2 + 2::NUMERIC ^ shift,
     2::NUMERIC ^ (shift + 1)) / 10::NUMERIC ^ digits)::FLOAT8;
 END $$;
+
+-- The last completed transcript pass, independent of the mirrored tables.
+CREATE TABLE engine_import_completion (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    completed_at TIMESTAMPTZ(3) NOT NULL
+);
 
 -- ENGINE_TIME_ZONE, which the API stores at its start (`recordTimeZone`); one row at most. Its own
 -- table, since the mirror replaces every row of engine_meta with the old engine's.
@@ -2138,7 +2488,7 @@ CREATE VIEW v_stalls AS
 SELECT g.session_id, g.from_at, g.to_at, g.gap_sec, k.kind FROM (
   SELECT session_id, LAG(at) OVER w AS from_at, at AS to_at,
     engine_round((engine_julianday(at) - engine_julianday(LAG(at) OVER w)) * 86400) AS gap_sec
-  FROM engine_messages WINDOW w AS (PARTITION BY session_id ORDER BY at)) g
+  FROM engine_message_times WINDOW w AS (PARTITION BY session_id ORDER BY at)) g
 JOIN v_session_kind k ON k.id = g.session_id
 WHERE g.gap_sec >= 600 ORDER BY g.gap_sec DESC;
 
@@ -2358,7 +2708,7 @@ CREATE TABLE runs (
     -- Why the starter started a follow-up run (docs/engine-report.md); NULL for a fresh one.
     cause TEXT,
     -- A lead run that finishes work: it continues a parked run, or works a queue item that
-    -- continues from a handoff or finishes a merge. The load hold counts the running ones.
+    -- continues from a handoff or finishes a merge. A record only: nothing decides by it.
     finishing BOOLEAN NOT NULL DEFAULT false,
     -- The Claude account it signed in as (docs/engine-projects.md, "Set the account").
     account TEXT NOT NULL DEFAULT 'personal',
@@ -2372,9 +2722,10 @@ CREATE TABLE runs (
     -- What the stream's reader carries from one batch to the next (docs/engine-runs.md); NULL
     -- before the first read and for Claude Code.
     stream_state JSONB,
-    -- A red-main fix that took the one emergency slot past the CI backlog hold; it keeps the slot
-    -- until the run ends, even if main has gone green (docs/engine-queue.md).
-    red_fix BOOLEAN NOT NULL DEFAULT false,
+    -- An ended run's closing steps still to be carried out (`ClosingStep`, docs/engine-runs.md).
+    closing_steps INT2[] NOT NULL DEFAULT '{}',
+    -- The machine a run belongs to; NULL is the engine's own host.
+    worker_node UUID,
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
     CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3, 4)),
     CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 11),
@@ -2385,9 +2736,8 @@ CREATE TABLE runs (
 );
 
 CREATE INDEX runs_running ON runs (started_at) WHERE status = 1;
+CREATE INDEX runs_closing_due ON runs (ended_at) WHERE closing_steps <> '{}';
 CREATE INDEX runs_by_start ON runs (started_at DESC);
--- Two dispatchers may both have seen a free slot before either started its run.
-CREATE UNIQUE INDEX runs_one_red_fix ON runs (red_fix) WHERE red_fix AND status = 1;
 CREATE UNIQUE INDEX runs_one_lead_per_issue ON runs (issue)
     WHERE status = 1 AND mode = 3 AND issue IS NOT NULL;
 CREATE INDEX runs_lead_by_issue ON runs (lower(issue), started_at DESC) WHERE mode = 3;
@@ -2451,6 +2801,17 @@ CREATE TABLE queue_items (
     -- The reason of the item's `skipped` decision in the last pass, or of that pass's stop when it
     -- ended before reaching the item. NULL when the pass did not skip it.
     skip_reason TEXT,
+    -- When the block began, which "Needs you" dates the row by (spy4x/issuemill#2272): NULL while
+    -- the item is not blocked. Only the trigger below writes it.
+    blocked_at TIMESTAMPTZ(3),
+    -- The releases this item waits on: a JSON list of `{ source, level, after }`. The merged PR
+    -- names the queue_releases row. Each item keeps its requested level (absent on older entries)
+    -- and its own step after the release. Read only while
+    -- `reason` says the tick cuts its release; NULL once that landing is written.
+    releases JSONB,
+    -- When the item began to wait on what `waits_on` holds (spy4x/issuemill#2584): NULL while it does
+    -- not wait. Only the trigger below writes it.
+    waiting_since TIMESTAMPTZ(3),
     CONSTRAINT queue_items_issue_check CHECK (issue ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$'),
     CONSTRAINT queue_items_status_check CHECK (status BETWEEN 1 AND 6),
     CONSTRAINT queue_items_claim_check CHECK (status <> 4 OR (run_id IS NOT NULL AND lease_until IS NOT NULL)),
@@ -2458,6 +2819,49 @@ CREATE TABLE queue_items (
 );
 
 CREATE INDEX queue_items_by_rank ON queue_items (status, rank, issue);
+
+-- Sets blocked_at for every writer, whatever the statement passed for it. A new block is an item
+-- that becomes blocked, or a later write that gives a blocked one another reason. A reason changed
+-- at the same updated_at (a refused approval asked again) stays the same block.
+CREATE FUNCTION queue_items_blocked_at_keep() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.status <> 5 THEN
+        NEW.blocked_at := NULL;
+    ELSIF TG_OP = 'INSERT' OR OLD.status <> 5 THEN
+        NEW.blocked_at := NEW.updated_at;
+    ELSIF NEW.reason IS DISTINCT FROM OLD.reason AND NEW.updated_at <> OLD.updated_at THEN
+        NEW.blocked_at := NEW.updated_at;
+    ELSE
+        NEW.blocked_at := OLD.blocked_at;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER queue_items_blocked_at
+    BEFORE INSERT OR UPDATE ON queue_items
+    FOR EACH ROW EXECUTE FUNCTION queue_items_blocked_at_keep();
+
+-- Sets waiting_since for every writer, whatever the statement passed for it. A new wait is an item
+-- that starts to wait, or a waiting one that waits on something else.
+CREATE FUNCTION queue_items_waiting_since_keep() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.status <> 2 THEN
+        NEW.waiting_since := NULL;
+    ELSIF TG_OP = 'INSERT' OR OLD.status <> 2 OR NEW.waits_on IS DISTINCT FROM OLD.waits_on THEN
+        NEW.waiting_since := NEW.updated_at;
+    ELSE
+        NEW.waiting_since := OLD.waiting_since;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER queue_items_waiting_since
+    BEFORE INSERT OR UPDATE ON queue_items
+    FOR EACH ROW EXECUTE FUNCTION queue_items_waiting_since_keep();
 
 -- One row per merged PR that asked for a release (spy4x/ringmaster-next#273). `source` is that PR
 -- (`owner/repo#n`), so recording it twice keeps one row. `issue` is the queue item, `recipe` the
@@ -2488,7 +2892,10 @@ CREATE TABLE queue_releases (
     updated_at TIMESTAMPTZ(3) NOT NULL,
     -- The retryable stops of its current stage; at three it fails (docs/engine-queue.md, "A
     -- stopped release").
-    attempts INTEGER NOT NULL DEFAULT 0
+    attempts INTEGER NOT NULL DEFAULT 0,
+    -- When the tag's lost push webhook was last asked for again (docs/queue-checks.md, "A release
+    -- tag with no build").
+    resend_tried_at TIMESTAMPTZ(3)
 );
 
 -- One row per decision of a tick: what it would start, skipped, found waiting or dropped, or why
@@ -2533,12 +2940,56 @@ CREATE TABLE queue_projects (
     -- Whether merge on green merges the project's green PRs at all; off on a new project.
     merge_on_green BOOLEAN NOT NULL DEFAULT FALSE,
     -- The repository's GitHub id, which a rename keeps; NULL until the tick reads it.
-    repo_id BIGINT
+    repo_id BIGINT,
+    -- Merge every ready PR while the last completed main build is green.
+    merge_all BOOLEAN NOT NULL DEFAULT FALSE,
+    -- Workers may open PRs but only a person can merge them.
+    manual_only BOOLEAN NOT NULL DEFAULT FALSE,
+    -- The repository's current `owner/name` as GitHub last answered it for `repo_id`; NULL until read.
+    repo_name TEXT,
+    -- Restart a failed main push build once on a known passing fault before filing a fix.
+    restart_main BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- The mirror views that read the new engine's tables too (migrations
 -- 2026_12_16_0048_goal_own_tables.sql and t_2026_11_28_012156_goal_new_engine_prs.sql), here
 -- because they need `runs`, `queue_items` and `queue_projects`.
+
+-- A completed run's reporting facts, without its name, activity, result or transcript.
+CREATE TABLE retained_runs (
+    id UUID PRIMARY KEY,
+    issue TEXT,
+    cwd TEXT NOT NULL,
+    account TEXT NOT NULL,
+    mode INT2 NOT NULL,
+    status INT2 NOT NULL,
+    provider INT2 NOT NULL,
+    started_at TIMESTAMPTZ(3) NOT NULL,
+    ended_at TIMESTAMPTZ(3) NOT NULL,
+    cost_micros INT8,
+    estimate_micros INT8 NOT NULL,
+    cause TEXT,
+    is_chat BOOLEAN NOT NULL,
+    has_merge BOOLEAN NOT NULL
+);
+
+CREATE TABLE retained_run_prs (
+    run_id UUID NOT NULL REFERENCES retained_runs (id) ON DELETE CASCADE,
+    repo TEXT NOT NULL,
+    number INT4 NOT NULL,
+    PRIMARY KEY (run_id, repo, number)
+);
+
+-- Live data wins during the handover. A parked run with any nonempty merge array was handed
+-- off even when the array names no valid PR.
+CREATE VIEW v_run_reports AS
+SELECT id, issue, cwd, account, mode, status, provider, started_at, ended_at, cost_micros,
+  estimate_micros, cause, name = 'chat' AS is_chat,
+  CASE WHEN jsonb_typeof(result->'merge') = 'array'
+    THEN jsonb_array_length(result->'merge') > 0 ELSE false END AS has_merge
+FROM runs
+UNION ALL
+SELECT h.* FROM retained_runs h WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = h.id);
 
 -- A session is a headless run of either engine: the mirror's `engine_runs` or the new engine's
 -- `runs`, which has no parent column.
@@ -2547,98 +2998,56 @@ SELECT s.id, COALESCE(s.parent_id, r.parent::TEXT) AS parent_id, COALESCE(o.id, 
   CASE WHEN s.is_subagent THEN 'subagent' WHEN COALESCE(o.id, r.id) IS NOT NULL THEN 'headless'
     ELSE 'interactive' END AS kind
 FROM engine_sessions s LEFT JOIN engine_runs r ON r.id::TEXT = s.id
-LEFT JOIN runs o ON o.id::TEXT = s.id;
+LEFT JOIN v_run_reports o ON o.id::TEXT = s.id;
 
--- Every pull request the new engine names, lower case, with the issue its run or queue item works
--- on (lower case too): a run's `result.prs` (URLs) and `result.merge`, and a queue item's
--- `merges` (`owner/repo#n` entries, turned into the URL GitHub gives `engine_pr_stats`).
-CREATE VIEW v_own_prs AS
-SELECT DISTINCT lower(issue) AS issue,
-  lower(regexp_replace(trim(pr), '^([^/#[:space:]]+/[^/#[:space:]]+)#([0-9]+)$',
-    'https://github.com/\1/pull/\2')) AS url
+-- One row per new-engine run and pull request it names, in `result.prs` (strings) or
+-- `result.merge` (objects with `pr`), whatever the run's status, so Limits counts the merged PRs
+-- of parked runs too (spy4x/issuemill#2382). Only `https://github.com/owner/repo/pull/n` and
+-- `owner/repo#n` count. The text is a run's, so it is untrusted: at most 250 characters, so a
+-- repository fits an index key, and a number of at most 9 digits, so it fits INT4.
+CREATE OR REPLACE VIEW v_run_prs AS
+SELECT run_id, account, ended_at, COALESCE(part[1], part[2]) AS repo, part[3]::INT4 AS number
 FROM (
-  SELECT o.issue, e #>> '{}' AS pr FROM runs o
+  SELECT o.id AS run_id, o.account, o.ended_at, e #>> '{}' AS pr FROM runs o
   CROSS JOIN jsonb_array_elements(CASE WHEN jsonb_typeof(o.result->'prs') = 'array'
     THEN o.result->'prs' ELSE '[]' END) e
   WHERE jsonb_typeof(e) = 'string'
   UNION ALL
-  SELECT o.issue, m->>'pr' FROM runs o
+  SELECT o.id, o.account, o.ended_at, m->>'pr' FROM runs o
   CROSS JOIN jsonb_array_elements(CASE WHEN jsonb_typeof(o.result->'merge') = 'array'
-    THEN o.result->'merge' ELSE '[]' END) m
-  UNION ALL
-  SELECT q.issue, m->>'pr' FROM queue_items q
-  CROSS JOIN jsonb_array_elements(CASE WHEN jsonb_typeof(q.merges) = 'array'
-    THEN q.merges ELSE '[]' END) m) named
-WHERE pr IS NOT NULL;
+    THEN o.result->'merge' ELSE '[]' END) m) named
+CROSS JOIN LATERAL regexp_match(trim(pr), '^(?:https://github\.com/([^/#[:space:]]+/[^/#[:space:]]+)/pull/|([^/#[:space:]]+/[^/#[:space:]]+)#)([0-9]{1,9})$', 'i') AS found(part)
+WHERE length(pr) <= 250 AND part IS NOT NULL
+UNION ALL
+SELECT p.run_id, h.account, h.ended_at, p.repo, p.number
+FROM retained_run_prs p JOIN retained_runs h ON h.id = p.run_id
+WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = h.id);
 
--- A merged PR is headless when the session that opened it is a run of either engine (a run in
--- both tables once), or when the new engine names it; interactive when only an interactive
--- session opened it. A PR neither opened by a session nor named by the new engine is not counted.
-CREATE OR REPLACE VIEW v_output AS
-WITH
-calls AS (
-  SELECT engine_local_day(a.at) AS day,
-    CASE WHEN r.id IS NULL THEN 'interactive' ELSE 'headless' END AS kind,
-    a.session_id, a.at, a.message_id, a.cost_micros
-  FROM engine_api_calls a
-  LEFT JOIN engine_runs r ON r.id::TEXT = split_part(a.session_id, ':', 1)),
-spend AS (SELECT day, kind, SUM(cost_micros)::FLOAT8 / 1e6 AS cost_usd FROM calls GROUP BY 1, 2),
-starts AS (
-  SELECT day, kind, SUM(cost_micros)::FLOAT8 / 1e6 AS start_cost_usd FROM (
-    SELECT day, kind, cost_micros,
-      ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY at, message_id COLLATE "C") AS n
-    FROM calls WHERE strpos(session_id, ':') = 0) first_calls
-  WHERE n = 1 GROUP BY 1, 2),
-creator AS (
-  SELECT url, split_part(session_id, ':', 1) AS root,
-    ROW_NUMBER() OVER (PARTITION BY url ORDER BY at, session_id COLLATE "C") AS n
-  FROM engine_session_prs),
-merged AS (
-  SELECT engine_local_day(p.merged_at) AS day,
-    CASE WHEN r.id IS NULL AND x.url IS NULL THEN 'interactive' ELSE 'headless' END AS kind,
-    COUNT(*) AS merged_prs, SUM(p.additions + p.deletions) AS changed_lines
-  FROM engine_pr_stats p LEFT JOIN creator c ON c.url = p.url AND c.n = 1
-  LEFT JOIN (SELECT id FROM engine_runs UNION SELECT id FROM runs) r ON r.id::TEXT = c.root
-  LEFT JOIN (SELECT DISTINCT url FROM v_own_prs) x ON x.url = lower(p.url)
-  WHERE p.state = 'MERGED' AND (c.url IS NOT NULL OR x.url IS NOT NULL) GROUP BY 1, 2),
-features AS (
-  SELECT engine_local_day(q.updated_at) AS day, 'headless' AS kind, COUNT(*) AS features_done
-  FROM engine_queue q
-  WHERE q.status = 'done'
-    AND NOT EXISTS (
-      SELECT 1 FROM engine_issue_links l JOIN engine_queue d ON d.issue = l.from_issue
-      WHERE l.to_issue = q.issue AND l.kind = 'blocked_by' AND d.status != 'dropped')
-  GROUP BY 1),
-parts AS (
-  SELECT day, 'headless' AS kind, SUM(step::INT4) AS steps_done,
-    SUM((held AND NOT step)::INT4) AS dependencies_done
-  FROM (
-    SELECT engine_local_day(q.updated_at) AS day,
-      EXISTS (SELECT 1 FROM engine_issue_links l
-        WHERE l.kind = 'step_of' AND q.issue IN (l.from_issue, l.to_issue)) AS step,
-      EXISTS (SELECT 1 FROM engine_issue_links l JOIN engine_queue d ON d.issue = l.from_issue
-        WHERE l.to_issue = q.issue AND l.kind = 'blocked_by' AND d.status != 'dropped') AS held
-    FROM engine_queue q WHERE q.status = 'done') done_items
-  GROUP BY 1),
-keys AS (
-  SELECT day, kind FROM spend UNION SELECT day, kind FROM merged
-  UNION SELECT day, kind FROM features UNION SELECT day, kind FROM parts)
-SELECT k.day, k.kind, COALESCE(s.cost_usd, 0) AS cost_usd,
-  COALESCE(m.merged_prs, 0) AS merged_prs, COALESCE(m.changed_lines, 0) AS changed_lines,
-  CASE WHEN m.merged_prs > 0 THEN engine_round(COALESCE(s.cost_usd, 0) / m.merged_prs, 2)
-    END AS cost_per_pr,
-  CASE WHEN k.kind = 'headless' THEN COALESCE(f.features_done, 0) END AS features_done,
-  COALESCE(st.start_cost_usd, 0) AS start_cost_usd,
-  CASE WHEN k.kind = 'headless' THEN COALESCE(p.steps_done, 0) END AS steps_done,
-  CASE WHEN k.kind = 'headless' THEN COALESCE(p.dependencies_done, 0) END AS dependencies_done
-FROM keys k
-LEFT JOIN spend s ON s.day = k.day AND s.kind = k.kind
-LEFT JOIN merged m ON m.day = k.day AND m.kind = k.kind
-LEFT JOIN features f ON f.day = k.day AND f.kind = k.kind
-LEFT JOIN starts st ON st.day = k.day AND st.kind = k.kind
-LEFT JOIN parts p ON p.day = k.day AND p.kind = k.kind
-WHERE k.day IS NOT NULL
-ORDER BY k.day DESC, k.kind;
+-- The caller locks the completed run and deletes it in the same transaction. No expiry job
+-- runs here. Repeating the copy, even after the run is gone, adds nothing.
+CREATE FUNCTION retain_run_report(target UUID) RETURNS void LANGUAGE SQL AS $$
+  INSERT INTO retained_runs
+  SELECT * FROM v_run_reports WHERE id = target AND ended_at IS NOT NULL
+  ON CONFLICT DO NOTHING;
+
+  INSERT INTO retained_run_prs
+  SELECT DISTINCT ON (lower(repo), number) run_id, repo, number FROM v_run_prs
+  WHERE run_id = target AND ended_at IS NOT NULL
+    AND repo COLLATE "C" ~ '^\w[\w.-]*/[\w.-]+$' AND number > 0
+  ORDER BY lower(repo), number, repo COLLATE "C"
+  ON CONFLICT DO NOTHING;
+$$;
+
+CREATE OR REPLACE VIEW v_own_prs AS
+SELECT lower(r.issue) AS issue, 'https://github.com/' || lower(p.repo) || '/pull/' || p.number AS url
+FROM v_run_prs p JOIN v_run_reports r ON r.id = p.run_id
+UNION
+SELECT lower(q.issue), lower(regexp_replace(trim(m->>'pr'), '^([^/#[:space:]]+/[^/#[:space:]]+)#([0-9]+)$',
+  'https://github.com/\1/pull/\2'))
+FROM queue_items q
+CROSS JOIN jsonb_array_elements(CASE WHEN jsonb_typeof(q.merges) = 'array'
+  THEN q.merges ELSE '[]' END) m
+WHERE m->>'pr' IS NOT NULL;
 
 -- An issue or a run in both engines counts once, as the mirror's. A new-engine issue is merged
 -- when a run of its own ended on it (`last_run_status`, NULL on a carried-over row) in a live
@@ -2648,7 +3057,7 @@ ORDER BY k.day DESC, k.kind;
 -- was last updated when it names none. A PR it names matches `v_pr_stats` by repository and
 -- number, `spy4x/ringmaster-next` read as `spy4x/ringmaster`. Its own PRs are joined once, not
 -- looked up per queue item (spy4x/ringmaster#875).
-CREATE VIEW v_goal_merged AS
+CREATE VIEW v_goal_merged_issues AS
 WITH
 own AS (
   SELECT x.issue, max(p.merged_at) AS merged_at
@@ -2665,12 +3074,126 @@ own_done AS MATERIALIZED (
     AND q.project IN (SELECT project FROM queue_projects WHERE NOT shadow)
     AND (q.status = 6 OR (q.status = 3 AND q.reason = 'closed'
       AND (q.merges IS NOT NULL OR q.last_run_status = 2))))
-SELECT engine_local_day(at) AS day, COUNT(*) AS merged_issues FROM (
-  SELECT q.updated_at AS at FROM engine_queue q WHERE q.status = 'done'
+SELECT d.issue, engine_local_day(d.at) AS day, d.at FROM (
+  SELECT q.issue, q.updated_at AS at FROM engine_queue q WHERE q.status = 'done'
     AND NOT EXISTS (SELECT 1 FROM own_done o WHERE lower(o.issue) = lower(q.issue))
   UNION ALL
-  SELECT at FROM own_done) d
-GROUP BY 1;
+  SELECT issue, at FROM own_done) d;
+
+CREATE VIEW v_goal_merged AS
+SELECT day, COUNT(*) AS merged_issues FROM v_goal_merged_issues GROUP BY 1;
+
+-- The links between issues the new engine made on GitHub, apart from the mirror's
+-- engine_issue_links, and the `related` relations a planning run recorded here only. GitHub
+-- ignores letter case in a repository's name, so the index does too.
+CREATE TABLE issue_links (
+    from_issue TEXT NOT NULL,
+    to_issue TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    open BOOLEAN NOT NULL,
+    title TEXT,
+    at TIMESTAMPTZ(3) NOT NULL,
+    CONSTRAINT issue_links_kind_check CHECK (kind IN ('blocked_by', 'related'))
+);
+
+CREATE UNIQUE INDEX issue_links_one_per_pair ON issue_links (lower(from_issue), lower(to_issue), kind);
+
+-- A run is one of either engine (`engine_runs` or `runs`, a run in both once): a call whose
+-- session root is one is headless. A merged PR counts once by its merge commit (without one, its
+-- repository in any letter case) and its number, as `readAccountMerged` does, so one stored under
+-- a repository's old and new name adds its lines once, and two PRs merged in one commit count
+-- twice. It is headless when any of its rows is: a run opened it, or the new engine names it;
+-- interactive when only an interactive session opened it. A PR neither opened by a session nor
+-- named by the new engine is not counted. Features, steps and dependencies are counted over
+-- `v_goal_merged_issues`: an issue is held when an issue of either queue that is not dropped is
+-- blocked by it, and a step when a `step_of` link of `engine_issue_links` names it. Issue names
+-- are compared in any letter case.
+-- The engine prices Codex and Antigravity runs from token use. Ignore calls under those runs,
+-- so each run contributes once and only call-level providers contribute to start costs.
+CREATE OR REPLACE VIEW v_output AS
+WITH
+either_runs AS (SELECT id::TEXT AS id FROM engine_runs UNION SELECT id::TEXT FROM v_run_reports),
+run_costs AS (
+  SELECT id::TEXT AS id, engine_local_day(started_at) AS day,
+    COALESCE(cost_micros, estimate_micros) AS cost_micros
+  FROM v_run_reports WHERE provider IN (2, 3)),
+calls AS (
+  SELECT engine_local_day(a.at) AS day,
+    CASE WHEN r.id IS NULL THEN 'interactive' ELSE 'headless' END AS kind,
+    a.session_id, a.at, a.message_id, a.cost_micros
+  FROM engine_api_calls a
+  LEFT JOIN either_runs r ON r.id = split_part(a.session_id, ':', 1)
+  WHERE NOT EXISTS (SELECT 1 FROM run_costs c WHERE c.id = r.id)),
+spend AS (
+  SELECT day, kind, SUM(cost_micros)::FLOAT8 / 1e6 AS cost_usd FROM (
+    SELECT day, kind, cost_micros FROM calls
+    UNION ALL
+    SELECT day, 'headless', cost_micros FROM run_costs) costs
+  GROUP BY 1, 2),
+starts AS (
+  SELECT day, kind, SUM(cost_micros)::FLOAT8 / 1e6 AS start_cost_usd FROM (
+    SELECT day, kind, cost_micros,
+      ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY at, message_id COLLATE "C") AS n
+    FROM calls WHERE strpos(session_id, ':') = 0) first_calls
+  WHERE n = 1 GROUP BY 1, 2),
+creator AS (
+  SELECT url, split_part(session_id, ':', 1) AS root,
+    ROW_NUMBER() OVER (PARTITION BY url ORDER BY at, session_id COLLATE "C") AS n
+  FROM engine_session_prs),
+prs AS (
+  SELECT min(p.merged_at) AS merged_at, max(p.additions + p.deletions) AS changed_lines,
+    bool_or(r.id IS NOT NULL OR x.url IS NOT NULL) AS headless
+  FROM engine_pr_stats p LEFT JOIN creator c ON c.url = p.url AND c.n = 1
+  LEFT JOIN either_runs r ON r.id = c.root
+  LEFT JOIN (SELECT DISTINCT url FROM v_own_prs) x ON x.url = lower(p.url)
+  WHERE p.state = 'MERGED' AND (c.url IS NOT NULL OR x.url IS NOT NULL)
+  GROUP BY COALESCE(p.merge_commit, lower(p.repo)), p.number),
+merged AS (
+  SELECT engine_local_day(merged_at) AS day,
+    CASE WHEN headless THEN 'headless' ELSE 'interactive' END AS kind,
+    COUNT(*) AS merged_prs, SUM(changed_lines) AS changed_lines
+  FROM prs GROUP BY 1, 2),
+held AS MATERIALIZED (
+  SELECT lower(l.to_issue) AS issue
+  FROM engine_issue_links l JOIN engine_queue d ON lower(d.issue) = lower(l.from_issue)
+  WHERE l.kind = 'blocked_by' AND d.status <> 'dropped'
+  UNION
+  SELECT lower(l.to_issue)
+  FROM issue_links l JOIN queue_items d ON lower(d.issue) = lower(l.from_issue)
+  WHERE l.kind = 'blocked_by' AND d.status <> 3),
+steps AS MATERIALIZED (
+  SELECT lower(from_issue) AS issue FROM engine_issue_links WHERE kind = 'step_of'
+  UNION SELECT lower(to_issue) FROM engine_issue_links WHERE kind = 'step_of'),
+done AS (
+  SELECT m.day, h.issue IS NOT NULL AS held, s.issue IS NOT NULL AS step
+  FROM v_goal_merged_issues m
+  LEFT JOIN held h ON h.issue = lower(m.issue)
+  LEFT JOIN steps s ON s.issue = lower(m.issue)),
+parts AS (
+  SELECT day, 'headless' AS kind, COUNT(*) FILTER (WHERE NOT held) AS features_done,
+    SUM(step::INT4) AS steps_done, SUM((held AND NOT step)::INT4) AS dependencies_done
+  FROM done GROUP BY 1),
+keys AS (
+  SELECT day, kind FROM spend UNION SELECT day, kind FROM merged
+  UNION SELECT day, kind FROM parts)
+SELECT k.day, k.kind, COALESCE(s.cost_usd, 0) AS cost_usd,
+  COALESCE(m.merged_prs, 0) AS merged_prs, COALESCE(m.changed_lines, 0) AS changed_lines,
+  CASE WHEN m.merged_prs > 0 THEN engine_round(COALESCE(s.cost_usd, 0) / m.merged_prs, 2)
+    END AS cost_per_pr,
+  CASE WHEN k.kind = 'headless' THEN COALESCE(p.features_done, 0) END AS features_done,
+  COALESCE(st.start_cost_usd, 0) AS start_cost_usd,
+  CASE WHEN k.kind = 'headless' THEN COALESCE(p.steps_done, 0) END AS steps_done,
+  CASE WHEN k.kind = 'headless' THEN COALESCE(p.dependencies_done, 0) END AS dependencies_done
+FROM keys k
+LEFT JOIN spend s ON s.day = k.day AND s.kind = k.kind
+LEFT JOIN merged m ON m.day = k.day AND m.kind = k.kind
+LEFT JOIN starts st ON st.day = k.day AND st.kind = k.kind
+LEFT JOIN parts p ON p.day = k.day AND p.kind = k.kind
+WHERE k.day IS NOT NULL
+ORDER BY k.day DESC, k.kind;
+
+COMMENT ON COLUMN v_output.start_cost_usd IS
+  'First call of each top-level session. Codex and Antigravity have no per-call cost and are excluded.';
 
 -- `merged_issues` comes from `v_goal_merged`. A new-engine run costs its `estimate_micros` until
 -- its `cost_micros` is known. `red_main` counts red periods per repository of `v_pr_stats`: a
@@ -2680,7 +3203,7 @@ CREATE OR REPLACE VIEW v_goal AS
 WITH
 done AS (SELECT day, merged_issues FROM v_goal_merged),
 own_runs AS (
-  SELECT o.* FROM runs o WHERE NOT EXISTS (SELECT 1 FROM engine_runs r WHERE r.id = o.id)),
+  SELECT o.* FROM v_run_reports o WHERE NOT EXISTS (SELECT 1 FROM engine_runs r WHERE r.id = o.id)),
 spend AS (
   SELECT engine_local_day(started_at) AS day, SUM(cost_micros)::FLOAT8 / 1e6 AS cost_usd FROM (
     SELECT started_at, cost_micros FROM engine_runs
@@ -2704,15 +3227,16 @@ red AS (
   GROUP BY 1),
 lead_runs AS (
   SELECT engine_local_day(started_at) AS day,
-    CASE WHEN status = 'parked' AND CASE WHEN jsonb_typeof(result->'merge') = 'array'
-        THEN jsonb_array_length(result->'merge') ELSE 0 END > 0
+    CASE WHEN status = 'parked' AND has_merge
       THEN 'handed' ELSE status END AS outcome
   FROM (
-    SELECT started_at, status, result FROM engine_runs WHERE parent IS NULL AND mode = 3
+    SELECT started_at, status, CASE WHEN jsonb_typeof(result->'merge') = 'array'
+      THEN jsonb_array_length(result->'merge') > 0 ELSE false END AS has_merge
+    FROM engine_runs WHERE parent IS NULL AND mode = 3
     UNION ALL
     -- `runs.status` by its code, as `STATUS_NAMES` in libs/server/engine-runs/run.ts names it.
     SELECT started_at, (ARRAY['running', 'done', 'parked', 'blocked', 'waiting', 'failed',
-      'timeout', 'budget', 'turns', 'stopped'])[status], result
+      'timeout', 'budget', 'turns', 'stopped'])[status], has_merge
     FROM own_runs WHERE mode = 3) u),
 outcomes AS (
   SELECT day, COUNT(*) FILTER (WHERE outcome = 'done') AS runs_done,
@@ -2753,12 +3277,6 @@ LEFT JOIN outcomes ON outcomes.day = days.day
 LEFT JOIN v_output o ON o.day = days.day AND o.kind = 'headless'
 WHERE days.day IS NOT NULL
 ORDER BY days.day DESC;
-
--- One pinned batch per repository, retained across dispatcher restarts.
-CREATE TABLE queue_batches (
-    repo TEXT PRIMARY KEY,
-    state JSONB NOT NULL
-);
 
 -- The last plan of the queue: what it was made from, as the old engine's hashes, and when. The tick
 -- plans again only when one of them changed, the queue has no queued item or the plan is 7 days
@@ -2829,6 +3347,8 @@ CREATE TABLE asks (
     answered_at TIMESTAMPTZ(3),
     closed_at TIMESTAMPTZ(3),
     commented_at TIMESTAMPTZ(3),
+    -- When a decision's push is next tried; NULL means no push is owed.
+    push_due_at TIMESTAMPTZ(3),
     CONSTRAINT asks_source_kind_question_key UNIQUE (source, kind, question)
 );
 
@@ -2921,6 +3441,7 @@ CREATE TABLE ask_answers (
     -- The raw `reason` of the blocked item the owner saw, not the screen's fallback text; NULL for
     -- an ask's answer and for an item that had no reason.
     blocked_reason TEXT,
+    pending_decision_issue TEXT,
     CONSTRAINT ask_answers_row_check CHECK (
         (ask_id IS NOT NULL AND issue IS NULL AND blocked_since IS NULL)
         OR (ask_id IS NULL AND issue IS NOT NULL AND blocked_since IS NOT NULL)
@@ -2965,7 +3486,8 @@ CREATE TABLE engine_usage (
     read_at TIMESTAMPTZ(3) NOT NULL,
     account TEXT PRIMARY KEY,
     session_resets_at TIMESTAMPTZ(3),
-    weekly_resets_at TIMESTAMPTZ(3)
+    weekly_resets_at TIMESTAMPTZ(3),
+    weekly_read_at TIMESTAMPTZ(3)
 );
 
 -- The new engine's own lead ceiling (docs/engine-projects.md): 0 is no ceiling. One row at most;
@@ -3025,6 +3547,39 @@ CREATE TABLE project_reviews (
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
+-- The nightly docs job (docs/engine-docs.md): one row for each run it started and for each night it
+-- found nothing to check, per project. Its newest finished check says where the next one starts.
+CREATE TABLE docs_runs (
+    -- The run's id (`runs.id`); a night without a run has an id of its own.
+    id UUID PRIMARY KEY,
+    project TEXT NOT NULL,
+    -- 1 checks merged pull requests, 2 corrects what a review found, 3 reviews.
+    kind INT2 NOT NULL CONSTRAINT docs_runs_kind_check CHECK (kind BETWEEN 1 AND 3),
+    -- 1 running, 2 done, 3 failed.
+    state INT2 NOT NULL CONSTRAINT docs_runs_state_check CHECK (state BETWEEN 1 AND 3),
+    -- The commit the run's folder was copied from: `main`, or the head of the open pull request.
+    tree TEXT,
+    -- Pull requests merged up to this moment are covered once the row is done.
+    merged_until TIMESTAMPTZ(3) NOT NULL,
+    -- How many merged pull requests were left for the next run.
+    rest INT4 NOT NULL DEFAULT 0,
+    -- The project's open documentation pull request, when it has one.
+    pull INT4,
+    -- A review's verdict; NULL for the other kinds and until the review ends.
+    passed BOOLEAN,
+    -- What was done, or why it failed: the next run reads it.
+    detail TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ(3) NOT NULL,
+    ended_at TIMESTAMPTZ(3),
+    -- Lines checked at the millisecond immediately after merged_until, in pull request number order.
+    line_offset INT4 NOT NULL DEFAULT 0 CHECK (line_offset >= 0),
+    CONSTRAINT docs_runs_ended_check CHECK ((state = 1) = (ended_at IS NULL))
+);
+
+-- At most one unfinished run per project.
+CREATE UNIQUE INDEX docs_runs_one_running ON docs_runs (project) WHERE state = 1;
+CREATE INDEX docs_runs_by_project ON docs_runs (project, created_at DESC);
+
 -- The group each Claude account belongs to (docs/engine-projects.md, "Groups"); an account with no
 -- row belongs to no group and is offered to no project.
 CREATE TABLE account_groups (
@@ -3032,6 +3587,7 @@ CREATE TABLE account_groups (
     group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
     updated_by INT4 NOT NULL,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    weight SMALLINT NOT NULL DEFAULT 1 CHECK (weight BETWEEN 0 AND 10),
     UNIQUE (account, group_id)
 );
 CREATE INDEX idx_account_groups_group ON account_groups (group_id);
@@ -3065,7 +3621,28 @@ CREATE TABLE engine_accounts (
     -- The coding agent its sign-in is for: 1 Claude Code, 2 Codex, 3 Antigravity
     -- (docs/engine-providers.md).
     provider INT2 NOT NULL DEFAULT 1
-        CONSTRAINT engine_accounts_provider_check CHECK (provider BETWEEN 1 AND 3)
+        CONSTRAINT engine_accounts_provider_check CHECK (provider BETWEEN 1 AND 3),
+    -- The name whose quota this account shares, such as the login an alias points at; NULL is
+    -- its own.
+    quota_primary TEXT CHECK (quota_primary ~ '^[a-z0-9][a-z0-9-]{0,39}$')
+);
+
+-- Seven days of weekly quota readings per subscription (the primary's name) and model pool
+-- (docs/queue-dispatch.md, "Quota history"). A row is one stretch of equal readings: first seen at
+-- first_at, fresh as of last_at.
+CREATE TABLE engine_quota_history (
+    provider INT2 NOT NULL CHECK (provider BETWEEN 1 AND 3),
+    subscription TEXT NOT NULL,
+    pool TEXT NOT NULL,
+    first_at TIMESTAMPTZ(3) NOT NULL,
+    last_at TIMESTAMPTZ(3) NOT NULL,
+    percent FLOAT8 NOT NULL CHECK (percent >= 0 AND percent < 'Infinity'::FLOAT8),
+    resets_at TIMESTAMPTZ(3),
+    source INT2 NOT NULL,
+    refill BOOLEAN NOT NULL DEFAULT FALSE,
+    tie_order INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (provider, subscription, pool, first_at, tie_order),
+    CHECK (last_at >= first_at)
 );
 
 -- The command the usage ping runs as a Claude Code account, such as `claude-as personal`; runs do
@@ -3092,34 +3669,84 @@ CREATE TABLE engine_account_holds (
     sign_in BOOLEAN NOT NULL DEFAULT false
 );
 
--- The new engine's own load-hold limits (docs/engine-queue.md, "Set the load limits"): 0 turns a
--- limit off. One row at most; without one the default limits hold.
+-- The owner's pause of one account (docs/engine-pause.md, "Pause one account"): no run of it starts
+-- before `until`, or before it is resumed when `until` is NULL. The engine's own holds never write
+-- here.
+CREATE TABLE engine_account_pauses (
+    account TEXT PRIMARY KEY CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
+    reason TEXT NOT NULL CHECK (reason <> ''),
+    until TIMESTAMPTZ(3),
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
+-- The CPU limit that holds new work (docs/engine-queue.md, "Set the CPU limit"): 0 turns it off.
+-- One row at most; without one the default limit holds.
 CREATE TABLE engine_load_limits (
     id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
     pressure INT4 NOT NULL CHECK (pressure BETWEEN 0 AND 100),
-    ci INT4 NOT NULL CHECK (ci BETWEEN 0 AND 99),
-    pressure_other INT4 NOT NULL CHECK (pressure_other BETWEEN 0 AND 100),
-    ci_other INT4 NOT NULL CHECK (ci_other BETWEEN 0 AND 99),
-    finish_cap INT4 NOT NULL CHECK (finish_cap BETWEEN 0 AND 99),
     updated_by INT4,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
+-- One policy for all groups. The engine may record an applied budget before the first edit.
+CREATE TABLE engine_workstation_cpu (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    selection TEXT NOT NULL DEFAULT 'automatic' CHECK (selection IN ('automatic', 'focus', 'normal', 'away')),
+    focus FLOAT8 NOT NULL DEFAULT 100 CHECK (focus > 0 AND focus <= 100),
+    normal FLOAT8 NOT NULL DEFAULT 100 CHECK (normal > 0 AND normal <= 100),
+    away FLOAT8 NOT NULL DEFAULT 100 CHECK (away > 0 AND away <= 100),
+    last_percent FLOAT8 CHECK (last_percent > 0 AND last_percent <= 100),
+    updated_by INT4,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
+-- What the dispatcher's last check of the shared CPU budget found (docs/engine-runs.md, "Shared CPU
+-- budget"). One row at most.
+CREATE TABLE engine_workstation_cpu_status (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    mode TEXT CHECK (mode IN ('focus', 'normal', 'away')),
+    reason TEXT NOT NULL CHECK (reason IN
+      ('unconfigured', 'manual', 'unlocked', 'locked', 'logged-out', 'unreadable', 'paused')),
+    online_cpus INT4 CHECK (online_cpus > 0),
+    target_percent FLOAT8 CHECK (target_percent > 0 AND target_percent <= 100),
+    actual_cpus FLOAT8 CHECK (actual_cpus >= 0),
+    error TEXT,
+    checked_at TIMESTAMPTZ(3) NOT NULL
+);
+
 -- The new engine's own project priorities (docs/engine-queue.md, "Set the priorities"): each
--- project's place, weight and "Focus today" end (NULL: off), and the share mode and longest wait.
+-- project's place and weight, and the longest wait.
 -- The policy row exists once they are set here; without it projects keep their registration order.
 CREATE TABLE project_priorities (
     project TEXT PRIMARY KEY,
     position INT4 NOT NULL CHECK (position >= 0),
     weight INT4 NOT NULL CHECK (weight BETWEEN 0 AND 10),
-    focus_until TIMESTAMPTZ(3),
     updated_by INT4,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
+-- The retro reads current settings without stop reasons, actors or audit details.
+CREATE VIEW v_retro_projects WITH (security_barrier) AS
+SELECT project, p.project IS NOT NULL AS registered, q.shadow IS FALSE AS live,
+    l.max_leads, l.updated_at AS limit_updated_at,
+    w.weight, w.updated_at AS weight_updated_at,
+    s.project IS NOT NULL AS paused, COALESCE(s.updated_at, r.resumed_at) AS pause_updated_at
+FROM (SELECT name AS project FROM projects_added) p
+FULL JOIN queue_projects q USING (project)
+FULL JOIN project_lead_limits l USING (project)
+FULL JOIN project_priorities w USING (project)
+FULL JOIN project_stops s USING (project)
+LEFT JOIN (
+    -- Resuming removes the stop row. Only a recorded resume supplies a time in its absence.
+    SELECT details->>'project' AS project, max(created_at) AS resumed_at
+    FROM audit_events
+    WHERE event_kind = 'project.stop_set' AND details->'new' = 'null'::jsonb
+    GROUP BY details->>'project'
+) r USING (project);
+
 CREATE TABLE engine_priority_policy (
     id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
-    mode TEXT NOT NULL CHECK (mode IN ('share', 'strict')),
     wait_hours INT4 NOT NULL CHECK (wait_hours BETWEEN 0 AND 48),
     updated_by INT4 NOT NULL,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
@@ -3128,8 +3755,11 @@ CREATE TABLE engine_priority_policy (
 -- One dispatcher sweep per three hours and one diagnosis per failed run or PR head.
 CREATE TABLE recovery_claims (
     key TEXT PRIMARY KEY,
-    at TIMESTAMPTZ(3) NOT NULL
+    at TIMESTAMPTZ(3) NOT NULL,
+    pending_run_id UUID
 );
+
+CREATE INDEX recovery_pending ON recovery_claims (pending_run_id) WHERE pending_run_id IS NOT NULL;
 
 -- The tick's gate sweep (docs/engine-queue.md): when the last sweep started, one row at most, and
 -- each PR head it adopted.
@@ -3146,7 +3776,7 @@ CREATE TABLE gate_adoptions (
 );
 
 -- One row per tick pass the load hold held (docs/engine-queue.md). `let_through` is a JSON array of
--- the finishing runs it let through, NULL for none.
+-- the finishing runs and red-main fixes it let through, NULL for none.
 CREATE TABLE tick_load_holds (
     tick_id UUID PRIMARY KEY,
     at TIMESTAMPTZ(3) NOT NULL,
@@ -3169,7 +3799,10 @@ CREATE TABLE tick_passes (
     counts JSONB NOT NULL,
     stop TEXT,
     ci_pending INTEGER,
-    ci_pending_by_repo JSONB
+    ci_pending_by_repo JSONB,
+    skip_counts JSONB,
+    idle_reason TEXT,
+    merge_waits JSONB
 );
 
 -- The red streaks the shadow tick has decided (docs/engine-queue.md). `issue` is the streak's fix
@@ -3178,7 +3811,9 @@ CREATE TABLE tick_red_mains (
     repo TEXT PRIMARY KEY,
     pipeline INT4 NOT NULL,
     issue TEXT,
-    since TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+    since TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    failed JSONB NOT NULL DEFAULT '[]',
+    live BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- What the dispatcher's trouble pushes sent (docs/engine-queue.md, "Trouble pushes"): one key per
@@ -3196,21 +3831,6 @@ CREATE TABLE tick_release_steps (
     PRIMARY KEY (release_id, stage)
 );
 
--- The links between issues the new engine made on GitHub, apart from the mirror's
--- engine_issue_links, and the `related` relations a planning run recorded here only. GitHub
--- ignores letter case in a repository's name, so the index does too.
-CREATE TABLE issue_links (
-    from_issue TEXT NOT NULL,
-    to_issue TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    open BOOLEAN NOT NULL,
-    title TEXT,
-    at TIMESTAMPTZ(3) NOT NULL,
-    CONSTRAINT issue_links_kind_check CHECK (kind IN ('blocked_by', 'related'))
-);
-
-CREATE UNIQUE INDEX issue_links_one_per_pair ON issue_links (lower(from_issue), lower(to_issue), kind);
-
 -- What the new engine did with a parked lead run of the old engine on a live project. Not
 -- `engine_events`: the mirror deletes every row the old engine's file lacks.
 CREATE TABLE tick_parked_events (
@@ -3223,8 +3843,11 @@ CREATE TABLE tick_parked_events (
     kind INT2 NOT NULL,
     detail TEXT NOT NULL,
     at TIMESTAMPTZ(3) NOT NULL,
+    pending_run_id UUID,
     CONSTRAINT tick_parked_events_kind_check CHECK (kind BETWEEN 1 AND 4)
 );
+
+CREATE INDEX tick_parked_pending ON tick_parked_events (pending_run_id) WHERE pending_run_id IS NOT NULL;
 
 CREATE UNIQUE INDEX tick_parked_events_one_end ON tick_parked_events (parked_id)
     WHERE kind IN (1, 3);
@@ -3258,8 +3881,23 @@ CREATE TABLE ci_red_heads (
     -- The queue item the act was claimed for, so a red-CI run's action without a queue row closes
     -- once that item's PRs left the open list (docs/engine-waiting.md). Null on older rows.
     item TEXT,
+    -- On an act 1 row: when the restarted head's checks were first seen finished, and whether they
+    -- were green. Null while the engine has seen no end.
+    ended_at TIMESTAMPTZ(3),
+    green BOOLEAN,
+    -- CI restart progress by repository id/pipeline number or Actions run. Null is spent on act 1.
+    restarts JSONB,
     PRIMARY KEY (pr, head, act),
-    CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 12)
+    CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 16)
+);
+
+-- How each restarted head ended, for the retro (docs/engine-lessons.md), without refused restarts.
+-- The retro's role reads this view, not the table, so it shows no other column or act.
+CREATE VIEW v_restarted_heads WITH (security_barrier) AS
+SELECT pr, head, at AS restarted_at, ended_at, green FROM ci_red_heads h
+WHERE act = 1 AND NOT EXISTS (
+    SELECT 1 FROM ci_red_heads refused
+    WHERE refused.pr = h.pr AND refused.head = h.head AND refused.act = 3
 );
 
 -- spy4x/issuemill#1806: merge on green's "awaits diagnosis" answers, so a restart of the dispatcher
@@ -3271,14 +3909,29 @@ CREATE TABLE red_diagnoses (
     at TIMESTAMPTZ(3) NOT NULL
 );
 
--- The new engine's idle hold on a project (libs/server/engine-queue/idle-hold.ts): no new lead
--- run of it starts before `until`. The row stays after the hold ends: the next idle streak counts
--- only runs started after it. Resuming the engine sets every later `until` to the resume time.
-CREATE TABLE project_idle_holds (
-    -- The repository's name, as `queue_items.project`.
-    project TEXT PRIMARY KEY,
-    until TIMESTAMPTZ(3) NOT NULL
+-- spy4x/issuemill#2586: what a merge pass knew of each pull request, what merge on green did and what
+-- the one decision function answers (docs/engine-queue.md, "One decision per pull request"). Equal
+-- passes in a row are one row, `at` to `last_at`. Rows no pass repeated for 21 days are deleted.
+CREATE TABLE pull_steps (
+    id UUID PRIMARY KEY,
+    -- `owner/repo#n`.
+    pr TEXT NOT NULL,
+    -- The commit its gate passed on.
+    head TEXT NOT NULL,
+    -- `PullFacts` of next-step.ts: states and counts only.
+    facts JSONB NOT NULL,
+    -- What `nextStep` answered: `Step`, and for a wait `WaitFor`.
+    next_step INT2 NOT NULL,
+    next_wait INT2,
+    -- What merge on green did, in the same terms; NULL when its line names no known step.
+    did_step INT2,
+    did_wait INT2,
+    at TIMESTAMPTZ(3) NOT NULL,
+    last_at TIMESTAMPTZ(3) NOT NULL,
+    passes INT4 NOT NULL DEFAULT 1
 );
+
+CREATE INDEX pull_steps_newest ON pull_steps (pr, last_at DESC, id DESC);
 
 -- The owner's chat questions (docs/engine-runs.md, "Chat questions"); a read run answers each turn.
 CREATE TABLE chats (
@@ -3323,6 +3976,7 @@ CREATE TABLE chat_images (
 );
 
 CREATE INDEX chat_images_unattached ON chat_images (user_id, created_at) WHERE turn_id IS NULL;
+CREATE INDEX chat_images_by_turn ON chat_images (turn_id) WHERE turn_id IS NOT NULL;
 
 -- The messages visitors send through the website's contact page (docs/contact.md); deleted after
 -- 12 months.
@@ -3413,3 +4067,531 @@ CREATE TABLE red_main_streaks (
 
 -- At most one open streak per repository.
 CREATE UNIQUE INDEX red_main_streaks_one_open ON red_main_streaks (repo) WHERE ended_at IS NULL;
+
+-- #1130: a blog post's video and Short, their uploads in progress, and the upload tokens. See
+-- migration t_2026_12_27_015701_post_videos.sql.
+CREATE TABLE post_videos (
+    id UUID PRIMARY KEY,
+    post_id UUID NOT NULL REFERENCES blog_posts(id) ON DELETE CASCADE,
+    kind INT2 NOT NULL,
+    file_key VARCHAR(200) NOT NULL,
+    content_type VARCHAR(20) NOT NULL,
+    size INT8 NOT NULL,
+    status INT2 DEFAULT 1 NOT NULL,
+    title VARCHAR(100),
+    description VARCHAR(5000),
+    chapters JSONB,
+    captions_key VARCHAR(200),
+    thumbnail_key VARCHAR(200),
+    approved_at TIMESTAMPTZ,
+    approved_by_id INT4,
+    approved_by_name VARCHAR(101),
+    cut_version INT4 DEFAULT 1 NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    publish_at TIMESTAMPTZ,
+    -- #1195: what `video:cut` knows about the long video's cut; see migration
+    -- t_2026_12_27_033207_post_video_review.sql.
+    review JSONB,
+    -- #1809: the long video's thumbnail candidates, name to object key; see migration
+    -- t_2026_12_27_033217_post_video_thumbnail_candidates.sql.
+    thumbnail_candidates JSONB,
+    -- #1811: the edit list an operator asked for instead of the long video's cut; see migration
+    -- t_2026_12_27_033226_post_video_changes.sql.
+    changes_requested JSONB,
+    CONSTRAINT post_videos_post_kind_key UNIQUE (post_id, kind),
+    CONSTRAINT post_videos_kind_check CHECK (kind IN (1, 2)),
+    CONSTRAINT post_videos_status_check CHECK (status IN (1, 2, 3)),
+    CONSTRAINT post_videos_content_type_check CHECK (content_type IN ('video/mp4', 'video/webm')),
+    CONSTRAINT post_videos_size_check CHECK (size > 0),
+    CONSTRAINT post_videos_cut_version_check CHECK (cut_version >= 1),
+    CONSTRAINT post_videos_review_check CHECK (review IS NULL OR kind = 1),
+    CONSTRAINT post_videos_thumbnail_candidates_check
+        CHECK (thumbnail_candidates IS NULL OR kind = 1),
+    CONSTRAINT post_videos_changes_requested_check
+        CHECK (changes_requested IS NULL OR (kind = 1 AND status = 1)),
+    -- A draft has no approval; an approved or published cut has one.
+    CONSTRAINT post_videos_approval_check CHECK ((status = 1) = (approved_at IS NULL))
+);
+
+-- A deleted row's objects, and an object no column of its row holds any more, are queued for the
+-- worker's clean-up in the same transaction (`file_deletions`), so no stored file outlives its row.
+-- A chosen thumbnail candidate is held by two columns; see migration
+-- t_2026_12_27_033228_post_video_chosen_thumbnail.sql.
+CREATE FUNCTION queue_post_video_deletion() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    kept TEXT[] := '{}';
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        kept := ARRAY(
+            SELECT key FROM unnest(ARRAY[NEW.file_key, NEW.captions_key, NEW.thumbnail_key]) AS key
+            WHERE key IS NOT NULL
+            UNION ALL
+            SELECT value FROM jsonb_each_text(NEW.thumbnail_candidates)
+        );
+    END IF;
+    INSERT INTO file_deletions (object_key)
+    SELECT held.key FROM (
+        SELECT unnest(ARRAY[OLD.file_key, OLD.captions_key, OLD.thumbnail_key]) AS key
+        UNION
+        SELECT value FROM jsonb_each_text(OLD.thumbnail_candidates)
+    ) AS held
+    WHERE held.key IS NOT NULL AND held.key <> ALL (kept)
+    ON CONFLICT DO NOTHING;
+    -- An AFTER trigger's return value is ignored.
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER post_videos_queue_deletion
+    AFTER DELETE OR UPDATE OF file_key, captions_key, thumbnail_key, thumbnail_candidates
+    ON post_videos
+    FOR EACH ROW EXECUTE FUNCTION queue_post_video_deletion();
+
+-- The multipart upload in progress for a post's video or Short, at most one per post and kind: a
+-- new start replaces it and aborts the old one in the store. Its own table, so `post_videos` holds
+-- only finished cuts. The server made `object_key`; `size`, `content_type` and `part_size` are
+-- what the start declared and chose, and the finished object is checked against them. `token_id`
+-- names the upload token that started it, without a foreign key, so the demo's wipe, which
+-- empties `blog_upload_tokens`, keeps this table with the posts (KEPT_TABLES).
+CREATE TABLE post_video_uploads (
+    post_id UUID NOT NULL REFERENCES blog_posts(id) ON DELETE CASCADE,
+    kind INT2 NOT NULL,
+    upload_id VARCHAR(1024) NOT NULL,
+    object_key VARCHAR(200) NOT NULL,
+    content_type VARCHAR(20) NOT NULL,
+    size INT8 NOT NULL,
+    part_size INT4 NOT NULL,
+    token_id UUID NOT NULL,
+    started_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    PRIMARY KEY (post_id, kind),
+    CONSTRAINT post_video_uploads_kind_check CHECK (kind IN (1, 2)),
+    CONSTRAINT post_video_uploads_content_type_check
+        CHECK (content_type IN ('video/mp4', 'video/webm')),
+    CONSTRAINT post_video_uploads_size_check CHECK (size > 0),
+    CONSTRAINT post_video_uploads_part_size_check CHECK (part_size >= 5242880)
+);
+
+-- Upload tokens: an operator lets a script upload a post's video and Short, and nothing else.
+-- Like `api_tokens`, only a keyed SHA-256 of the token is kept (`token_hash`); the token itself is
+-- shown once. Every token expires. A revoked token keeps its row, so a later request with it is
+-- still tied to its maker and audited. The row goes with the operator who made it.
+CREATE TABLE blog_upload_tokens (
+    id UUID PRIMARY KEY,
+    name VARCHAR(60) NOT NULL,
+    token_hash CHAR(64) NOT NULL,
+    created_by INT4 NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    last_used_at TIMESTAMPTZ,
+    revoked_at TIMESTAMPTZ,
+    CONSTRAINT blog_upload_tokens_token_hash_key UNIQUE (token_hash),
+    CONSTRAINT blog_upload_tokens_name_check CHECK (length(btrim(name)) BETWEEN 1 AND 60),
+    CONSTRAINT blog_upload_tokens_token_hash_check CHECK (token_hash ~ '^[0-9a-f]{64}$')
+);
+
+-- The cascade from a deleted operator, and a password change revoking that operator's tokens.
+CREATE INDEX idx_blog_upload_tokens_created_by ON blog_upload_tokens (created_by, created_at DESC);
+
+-- #1299: operator tokens, an agent's way into the operator area. See migration
+-- t_2026_12_27_033203_operator_tokens.sql.
+CREATE TABLE operator_tokens (
+    id UUID PRIMARY KEY,
+    name VARCHAR(60) NOT NULL,
+    token_hash CHAR(64) NOT NULL,
+    created_by INT4 NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role INT2 NOT NULL,
+    access INT2 NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    last_used_at TIMESTAMPTZ,
+    revoked_at TIMESTAMPTZ,
+    CONSTRAINT operator_tokens_token_hash_key UNIQUE (token_hash),
+    CONSTRAINT operator_tokens_name_check CHECK (length(btrim(name)) BETWEEN 1 AND 60),
+    CONSTRAINT operator_tokens_token_hash_check CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT operator_tokens_role_check CHECK (role IN (2, 3, 4)),
+    CONSTRAINT operator_tokens_access_check CHECK (access IN (1, 2))
+);
+
+-- The cascade from a deleted operator, and a password change revoking that operator's tokens.
+CREATE INDEX idx_operator_tokens_created_by ON operator_tokens (created_by, created_at DESC);
+
+-- #1194: where an approved video goes, one row per channel and cut. See migration
+-- t_2026_12_27_033204_post_video_sends.sql.
+CREATE TABLE post_video_sends (
+    id UUID PRIMARY KEY,
+    video_id UUID NOT NULL REFERENCES post_videos(id) ON DELETE CASCADE,
+    channel_id UUID NOT NULL REFERENCES blog_channels(id) ON DELETE CASCADE,
+    cut_version INT4 NOT NULL,
+    status INT2 DEFAULT 1 NOT NULL,
+    url VARCHAR(2000),
+    error VARCHAR(500),
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    attempted_at TIMESTAMPTZ,
+    CONSTRAINT post_video_sends_video_channel_cut_key UNIQUE (video_id, channel_id, cut_version),
+    CONSTRAINT post_video_sends_cut_version_check CHECK (cut_version >= 1),
+    CONSTRAINT post_video_sends_status_check CHECK (status IN (1, 2, 3, 4))
+);
+
+-- The cascade from a deleted channel.
+CREATE INDEX idx_post_video_sends_channel ON post_video_sends (channel_id);
+
+-- #210: the opt-in weekly digest e-mail. See migration t_2026_12_27_015703_weekly_digests.sql.
+CREATE TABLE weekly_digests (
+    user_id INT4 PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    id UUID NOT NULL UNIQUE,
+    weekday INT2 NOT NULL,
+    hour INT2 NOT NULL,
+    time_zone VARCHAR(64) NOT NULL,
+    next_at TIMESTAMPTZ(3) NOT NULL,
+    window_from TIMESTAMPTZ(3) NOT NULL,
+    last_sent_at TIMESTAMPTZ(3),
+    created_at TIMESTAMPTZ(3) DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at TIMESTAMPTZ(3) DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT weekly_digests_weekday_check CHECK (weekday BETWEEN 1 AND 7),
+    CONSTRAINT weekly_digests_hour_check CHECK (hour BETWEEN 0 AND 23)
+);
+
+CREATE INDEX idx_weekly_digests_next_at ON weekly_digests (next_at);
+
+CREATE FUNCTION weekly_digest_next_at(after TIMESTAMPTZ, weekday INT2, hour INT2, zone TEXT)
+RETURNS TIMESTAMPTZ
+LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN slot AT TIME ZONE zone > after THEN slot AT TIME ZONE zone
+        ELSE (slot + INTERVAL '7 days') AT TIME ZONE zone END
+    FROM (
+        SELECT date_trunc('day', after AT TIME ZONE zone) + make_interval(
+            days => (weekday - extract(isodow FROM after AT TIME ZONE zone)::int + 7) % 7,
+            hours => hour
+        ) AS slot
+    ) AS local
+$$;
+
+-- A gift of a paid plan: an operator gives a group the plan free, with no provider and no card. It
+-- gives its plan while `ended_at` is unset and `ends_at`, if any, has not come: the plan check
+-- compares the end date with the clock. The daily `billing.gift-endings` job mails the owner
+-- within seven days of the end (`end_warned_at`) and, once the end date passes, sets `ended_at` to
+-- it with one audit row. The operator columns have no foreign key, so the row outlives the
+-- operator. See migrations t_2026_12_27_015705_billing_gifts.sql and
+-- t_2026_12_27_015707_billing_gift_endings.sql.
+CREATE TABLE billing_gifts (
+    id UUID PRIMARY KEY,
+    group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    plan_id VARCHAR(64) NOT NULL,
+    reason TEXT NOT NULL,
+    given_by INT4 NOT NULL,
+    given_at TIMESTAMPTZ NOT NULL,
+    ends_at TIMESTAMPTZ,
+    ended_at TIMESTAMPTZ,
+    ended_by INT4,
+    end_note TEXT,
+    end_warned_at TIMESTAMPTZ,
+    CONSTRAINT billing_gifts_reason_check CHECK (length(btrim(reason)) BETWEEN 1 AND 200),
+    CONSTRAINT billing_gifts_end_note_check CHECK (end_note IS NULL OR length(end_note) <= 200),
+    CONSTRAINT billing_gifts_ends_at_check CHECK (ends_at IS NULL OR ends_at > given_at)
+);
+
+-- At most one gift per group that is not ended.
+CREATE UNIQUE INDEX idx_billing_gifts_open ON billing_gifts (group_id) WHERE ended_at IS NULL;
+
+-- A group's referral link, `/r/<code>` on the web app, made the first time someone who manages the
+-- group's billing opens its Billing tab. The code only says which group a sign-up came through.
+-- See migration t_2026_12_27_033222_referrals.sql.
+CREATE TABLE referral_links (
+    group_id UUID PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+    code UUID NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL
+);
+
+-- A sign-up through a referral link: the new account's first group (`referred_group_id`) was
+-- referred by the link's group, at most once. `status` is `ReferralStatus` in libs/domain/billing:
+-- 1 = pending, 2 = rewarded, 3 = refused, 4 = revoked. `first_paid_at` and `paid_customer_id` are
+-- the referred group's first payment and the provider's customer that made it, written once. See
+-- migrations t_2026_12_27_033222_referrals.sql and t_2026_12_27_033229_referral_credits.sql.
+CREATE TABLE referrals (
+    id UUID PRIMARY KEY,
+    referrer_group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    referred_group_id UUID NOT NULL UNIQUE REFERENCES groups(id) ON DELETE CASCADE,
+    status SMALLINT NOT NULL,
+    status_reason TEXT,
+    created_at TIMESTAMPTZ NOT NULL,
+    first_paid_at TIMESTAMPTZ,
+    paid_customer_id VARCHAR(255),
+    CONSTRAINT referrals_not_self_check CHECK (referrer_group_id <> referred_group_id),
+    CONSTRAINT referrals_status_check CHECK (status IN (1, 2, 3, 4))
+);
+
+-- The admin app lists a group's referrals by date.
+CREATE INDEX idx_referrals_referrer ON referrals (referrer_group_id, created_at);
+
+-- A referral's reward for one side: a credit on that customer's balance at the payment provider.
+-- `side` is `ReferralSide` in libs/domain/billing: 1 = friend, 2 = referrer. Written before the
+-- provider is called, with exactly what is sent. `credited_at` says the provider confirmed it,
+-- `failed_at` that it never did in time, so an operator settles it. See migration
+-- t_2026_12_27_033229_referral_credits.sql.
+CREATE TABLE referral_credits (
+    referral_id UUID NOT NULL REFERENCES referrals(id) ON DELETE CASCADE,
+    side SMALLINT NOT NULL,
+    customer_id VARCHAR(255) NOT NULL,
+    amount BIGINT NOT NULL,
+    currency TEXT NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL,
+    credited_at TIMESTAMPTZ,
+    failed_at TIMESTAMPTZ,
+    provider_credit_id VARCHAR(255),
+    PRIMARY KEY (referral_id, side),
+    CONSTRAINT referral_credits_side_check CHECK (side IN (1, 2)),
+    CONSTRAINT referral_credits_amount_check CHECK (amount > 0)
+);
+
+-- #625: comments under blog posts; a comment waits for an operator before the public sees it. See
+-- migration t_2026_12_27_033208_blog_comments.sql.
+CREATE TABLE blog_comments (
+    id UUID PRIMARY KEY,
+    post_id UUID NOT NULL REFERENCES blog_posts(id) ON DELETE CASCADE,
+    user_id INT4 NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    body TEXT NOT NULL,
+    status VARCHAR(16) DEFAULT 'pending' NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    moderated_at TIMESTAMPTZ,
+    moderated_by INT4,
+    CONSTRAINT blog_comments_body_check CHECK (length(btrim(body)) >= 1 AND length(body) <= 2000),
+    CONSTRAINT blog_comments_status_check CHECK (status IN ('pending', 'approved', 'removed'))
+);
+
+CREATE INDEX idx_blog_comments_post_status_created ON blog_comments (post_id, status, created_at);
+CREATE INDEX idx_blog_comments_status_created ON blog_comments (status, created_at);
+
+-- #484: the catalog's AI token cap, in the shape `@spy4x/server/quota/postgres` reads. See
+-- migration t_2026_12_27_033212_catalog_ai.sql.
+CREATE TABLE catalog_ai_quota (
+    principal TEXT NOT NULL,
+    period TEXT NOT NULL,
+    used BIGINT DEFAULT 0 NOT NULL,
+    PRIMARY KEY (principal, period)
+);
+
+-- #1793: a second paying subscription of one group or person, which the worker cancels and refunds. See
+-- migration t_2026_12_27_033213_billing_duplicate_subscriptions.sql.
+CREATE TABLE billing_duplicate_subscriptions (
+    id UUID PRIMARY KEY,
+    group_id UUID REFERENCES groups(id) ON DELETE SET NULL,
+    provider_subscription_id VARCHAR(255) NOT NULL UNIQUE,
+    provider_customer_id VARCHAR(255) NOT NULL,
+    detected_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    canceled_at TIMESTAMPTZ,
+    refund_id VARCHAR(255),
+    refunded_at TIMESTAMPTZ,
+    -- #2244: the person whose personal subscription it duplicates; `NULL` for a group's.
+    user_id INT4 REFERENCES users(id) ON DELETE SET NULL
+);
+
+-- Canceled subscriptions replaced by another. A late payment for one must never queue a refund.
+CREATE TABLE billing_replaced_subscriptions (
+    group_id UUID REFERENCES groups(id) ON DELETE CASCADE,
+    user_id INT4 REFERENCES users(id) ON DELETE CASCADE,
+    provider_subscription_id VARCHAR(255) NOT NULL,
+    CHECK (num_nonnulls(group_id, user_id) = 1),
+    UNIQUE (group_id, provider_subscription_id),
+    UNIQUE (user_id, provider_subscription_id)
+);
+
+-- #343: daily counts of what people search for in the palette, with no person in them. Rows older
+-- than 90 days are deleted by the nightly cleanup. See migration t_2026_12_27_033214_search_counts.sql.
+CREATE TABLE search_counts (
+    day DATE NOT NULL,
+    query TEXT NOT NULL CHECK (char_length(query) BETWEEN 1 AND 64),
+    sessions INT NOT NULL DEFAULT 0,
+    empty INT NOT NULL DEFAULT 0,
+    picked INT NOT NULL DEFAULT 0,
+    picked_1 INT NOT NULL DEFAULT 0,
+    picked_2 INT NOT NULL DEFAULT 0,
+    picked_3 INT NOT NULL DEFAULT 0,
+    picked_4_plus INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, query)
+);
+
+-- An operator's read-only "view as" session of a person: an ordinary session of the person,
+-- marked here. It never slides past its start's expiry, and every way it ends deletes this row
+-- once, which writes the end row. See migration t_2026_12_27_033215_view_as_sessions.sql.
+CREATE TABLE view_as_sessions (
+    session_id INT4 PRIMARY KEY REFERENCES auth_sessions (id) ON DELETE CASCADE,
+    user_id INT4 NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    operator_id INT4 NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ DEFAULT now() NOT NULL
+);
+
+CREATE FUNCTION keep_view_as_expiry() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM view_as_sessions WHERE session_id = NEW.id) THEN
+        NEW.expires_at := OLD.expires_at;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER auth_sessions_view_as_expiry
+    BEFORE UPDATE OF expires_at ON auth_sessions
+    FOR EACH ROW WHEN (NEW.expires_at > OLD.expires_at)
+    EXECUTE FUNCTION keep_view_as_expiry();
+
+CREATE FUNCTION end_view_as_of_session() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM view_as_sessions WHERE session_id = NEW.id;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER auth_sessions_view_as_end
+    AFTER UPDATE OF status ON auth_sessions
+    FOR EACH ROW WHEN (OLD.status = 1 AND NEW.status <> 1)
+    EXECUTE FUNCTION end_view_as_of_session();
+
+CREATE FUNCTION write_view_as_ended() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE auth_sessions SET status = 3 WHERE id = OLD.session_id AND status = 1;
+    INSERT INTO auth_audits (user_id, event_type, identifier)
+    SELECT id, 50, 'operator:' || OLD.operator_id FROM users WHERE id = OLD.user_id;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER view_as_sessions_ended
+    AFTER DELETE ON view_as_sessions
+    FOR EACH ROW EXECUTE FUNCTION write_view_as_ended();
+
+-- #584: one row per paid one-time checkout, unique by its checkout id. See migration
+-- t_2026_12_27_033218_billing_purchases.sql.
+CREATE TABLE billing_purchases (
+    id UUID PRIMARY KEY,
+    group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    checkout_id TEXT NOT NULL UNIQUE,
+    product_id TEXT NOT NULL,
+    quantity INT NOT NULL CHECK (quantity > 0),
+    customer_id TEXT,
+    payment_id TEXT,
+    amount BIGINT NOT NULL,
+    currency TEXT NOT NULL,
+    decimals SMALLINT NOT NULL,
+    purchased_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+CREATE INDEX idx_billing_purchases_group_id ON billing_purchases (group_id);
+
+-- One-time payments the provider refunded in full. A purchase whose payment is here gives nothing
+-- and stays listed as refunded. No foreign key: the refund can be delivered before the checkout it
+-- refunds. See migration t_2026_12_27_153640_billing_refunds.sql.
+CREATE TABLE billing_refunds (
+    payment_id TEXT PRIMARY KEY,
+    refunded_at TIMESTAMPTZ NOT NULL
+);
+
+-- Feedback a signed-in person sends from the app ("Send feedback", the `f` key). `message`
+-- is stored trimmed; `rating` (1 to 5) and the consent to quote it on the website are optional.
+-- `page` is the app's path it was sent from, with no query or hash. An operator marks it done
+-- (`done_at`, `done_by`) or new again in the admin app. Nothing here is shown publicly. The row
+-- goes with the account; the operator column outlives the operator. See migration
+-- t_2026_12_27_033221_feedback.sql. `quote_name` and `quote_picture_id` are what a person who may be
+-- quoted agreed to have shown, NULL for nothing; see t_2026_12_27_033233_feedback_quote_consent.sql.
+CREATE TABLE feedback (
+    id UUID PRIMARY KEY,
+    user_id INT4 NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message TEXT NOT NULL,
+    rating INT2,
+    may_quote BOOLEAN NOT NULL DEFAULT false,
+    page TEXT NOT NULL,
+    created_at TIMESTAMPTZ(3) DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    done_at TIMESTAMPTZ(3),
+    done_by INT4 REFERENCES users(id) ON DELETE SET NULL,
+    seeded BOOLEAN NOT NULL DEFAULT false,
+    quote_name TEXT,
+    quote_picture_id UUID,
+    testimonial_approved BOOLEAN NOT NULL DEFAULT false,
+    CONSTRAINT feedback_testimonial_consent_check CHECK (NOT testimonial_approved OR may_quote),
+    CONSTRAINT feedback_message_check CHECK (
+        message = btrim(message) AND char_length(message) BETWEEN 1 AND 2000
+    ),
+    CONSTRAINT feedback_rating_check CHECK (rating IS NULL OR rating BETWEEN 1 AND 5),
+    CONSTRAINT feedback_page_check CHECK (page ~ '^/[^?#]*$' AND char_length(page) <= 300),
+    CONSTRAINT feedback_quote_name_check CHECK (
+        quote_name IS NULL
+        OR (quote_name = btrim(quote_name) AND char_length(quote_name) BETWEEN 1 AND 101)
+    ),
+    CONSTRAINT feedback_quote_consent_check CHECK (
+        may_quote OR (quote_name IS NULL AND quote_picture_id IS NULL)
+    )
+);
+
+-- The admin list: new or done, newest first.
+CREATE INDEX idx_feedback_status_created ON feedback ((done_at IS NULL), created_at DESC, id DESC);
+
+-- A person's own feedback: the data export, and the cascade when the account goes.
+CREATE INDEX idx_feedback_user ON feedback (user_id);
+
+-- Clear the operator reference when an account is deleted.
+CREATE INDEX idx_feedback_done_by ON feedback (done_by) WHERE done_by IS NOT NULL;
+
+-- Replies an operator sends by e-mail to feedback. `id` comes from the operator's browser, so a
+-- request sent twice stores one reply. `message` is stored trimmed. `sent_at` is set by the mail job
+-- once the mail went out; NULL while it has not. The row goes with the feedback, and so with the
+-- account of the person who sent it; the operator column outlives the operator. See migration
+-- t_2026_12_27_033227_feedback_replies.sql.
+CREATE TABLE feedback_replies (
+    id UUID PRIMARY KEY,
+    feedback_id UUID NOT NULL REFERENCES feedback(id) ON DELETE CASCADE,
+    message TEXT NOT NULL,
+    sent_by INT4 REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ(3) DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    sent_at TIMESTAMPTZ(3),
+    CONSTRAINT feedback_replies_message_check CHECK (
+        message = btrim(message) AND char_length(message) BETWEEN 1 AND 2000
+    )
+);
+
+-- An item's replies, oldest first, and the cascade when the item goes.
+CREATE INDEX idx_feedback_replies_feedback ON feedback_replies (feedback_id, created_at, id);
+
+-- Clear the operator reference when an account is deleted.
+CREATE INDEX idx_feedback_replies_sent_by ON feedback_replies (sent_by) WHERE sent_by IS NOT NULL;
+
+-- MCP_OAUTH_POSTGRES_SCHEMA from @spy4x/server/mcp-oauth/postgres-store.
+CREATE TABLE IF NOT EXISTS mcp_oauth (
+    kind text NOT NULL,
+    key text NOT NULL,
+    payload text NOT NULL,
+    expires_at bigint NOT NULL,
+    grant_id text,
+    PRIMARY KEY (kind, key)
+);
+CREATE INDEX IF NOT EXISTS mcp_oauth_expiry ON mcp_oauth (expires_at);
+CREATE INDEX IF NOT EXISTS mcp_oauth_grant ON mcp_oauth (grant_id) WHERE grant_id IS NOT NULL;
+
+-- #418: an image an operator uploads from the blog editor, tied to no post: a body names it by
+-- address (`/blog/images/<id>/<file>`). Its id is its `images` row's. `created_by` has no foreign
+-- key, so the image outlives the operator and the demo's nightly wipe. See migration
+-- t_2026_12_27_033225_blog_images.sql.
+CREATE TABLE blog_images (
+    id UUID PRIMARY KEY REFERENCES images (id) ON DELETE CASCADE,
+    created_by INT4 NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+-- Groups removed for good, counted by the UTC week they signed up in (`week_of`, its Monday), so the
+-- dashboard's sign-up weeks keep them. `week` 0 counts all of them; week n those active in the seven
+-- days that start 7 * n days after `week_of`. Counts only, no group or user id: the rows outlive an
+-- account's deletion. See migration
+-- t_2026_12_27_033232_departed_group_cohorts.sql.
+CREATE TABLE departed_group_cohorts (
+    week_of DATE NOT NULL,
+    week SMALLINT NOT NULL,
+    groups INTEGER NOT NULL,
+    PRIMARY KEY (week_of, week),
+    CONSTRAINT departed_group_cohorts_week_check CHECK (week >= 0),
+    CONSTRAINT departed_group_cohorts_groups_check CHECK (groups > 0)
+);

@@ -21,6 +21,7 @@ import {
   parseGroupFile,
   portable,
   type PortableAggregate,
+  type PortableEntry,
   writeGroupFile,
   writeGroupSpreadsheets,
 } from "./portable.ts"
@@ -116,6 +117,38 @@ describe("parseGroupFile", () => {
         group: { name: "Family", description: "", color: "lime", emoji: null },
       })).problems.length,
     ).toBe(2)
+  })
+
+  it("skips a part whose kind the app switched off unread, even a broken one, and counts it", () => {
+    const parsed = parseGroupFile(
+      file({ tags: [tag("Work")], notes: [{ title: "" }, "not a note", note("Three")] }),
+      [tagPortable],
+      [notePortable],
+    )
+    expect([...parsed.entries.keys()]).toEqual(["tags"])
+    expect(parsed.entries.get("tags")).toHaveLength(1)
+    expect(parsed.skipped).toEqual([{ kind: "notes", count: 3, one: "note", other: "notes" }])
+  })
+
+  it("lists nothing skipped when the app reads every kind", () => {
+    const parsed = parseGroupFile(
+      file({ tags: [tag("Work")], notes: [note("One"), note("Two"), note("Three")] }),
+      AGGREGATES,
+    )
+    expect(parsed.entries.get("notes")).toHaveLength(3)
+    expect(parsed.skipped).toEqual([])
+  })
+
+  it("lists nothing skipped when a switched-off part is empty, absent or not a list", () => {
+    for (const notes of [[], undefined, {}]) {
+      const parsed = parseGroupFile(
+        file({ tags: [tag("Work")], ...(notes !== undefined && { notes }) }),
+        [tagPortable],
+        [notePortable],
+      )
+      expect(parsed.entries.get("tags")).toHaveLength(1)
+      expect(parsed.skipped).toEqual([])
+    }
   })
 
   it("treats a kind the file leaves out as empty", () => {
@@ -419,6 +452,35 @@ describe("writeGroupSpreadsheets", () => {
     )
     await expect(pieces.next()).rejects.toThrow("the database is down")
   })
+
+  it("writes the rows of a spreadsheet's own reader, which gets the person's translator", async () => {
+    const notes = portable<PortableEntry, { tagNames: string; kind: string }>({
+      ...notePortable,
+      // deno-lint-ignore require-yield
+      async *read() {
+        throw new Error("the spreadsheet must not read the export entries")
+      },
+      csv: {
+        columns: [
+          { key: "tagNames", header: "NoteSpreadsheet.tagIds" },
+          { key: "kind", header: "NoteSpreadsheet.title" },
+        ],
+        async *read(_sql, _groupId, { t }) {
+          yield [{ tagNames: "Blue, Green", kind: t("NoteSpreadsheet.created") }]
+        },
+      },
+    })
+    const files = await spreadsheets([notes], "de")
+    expect(cells(files["notes.csv"])).toEqual([["Tag-IDs", "Titel"], ["Blue, Green", "Erstellt"]])
+  })
+
+  it("refuses at type check a spreadsheet of another row type without its own reader", () => {
+    portable<PortableEntry, { tagNames: string }>({
+      ...notePortable,
+      // @ts-expect-error: rows of another type than the entry need the spreadsheet's own `read`
+      csv: { columns: [{ key: "tagNames", header: "NoteSpreadsheet.tagIds" }] },
+    })
+  })
 })
 
 describe("PostgresGroupPorter.check", () => {
@@ -431,6 +493,7 @@ describe("PostgresGroupPorter.check", () => {
         { kind: "notes", count: 1, one: "note", other: "notes" },
         { kind: "tags", count: 0, one: "tag", other: "tags" },
       ],
+      skipped: [],
     })
   })
 
@@ -438,5 +501,15 @@ describe("PostgresGroupPorter.check", () => {
     const notes = [note("A"), note("B"), note("C")]
     expect(() => porter.check(file({ notes }), { maxNotes: 2 })).toThrow(PlanError)
     expect(porter.check(file({ notes }), { maxNotes: 3 }).parts[0].count).toBe(3)
+  })
+
+  it("counts aggregates under one cap together", () => {
+    const shared = new PostgresGroupPorter(null as unknown as postgres.Sql, [
+      { ...tagPortable, limit: `maxNotes` },
+      notePortable,
+    ])
+    const content = file({ tags: [tag(`Blue`), tag(`Red`)], notes: [note(`A`), note(`B`)] })
+    expect(() => shared.check(content, { maxNotes: 3 })).toThrow(PlanError)
+    expect(shared.check(content, { maxNotes: 4 }).parts.map((part) => part.count)).toEqual([2, 2])
   })
 })

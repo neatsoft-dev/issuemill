@@ -2,9 +2,16 @@ import { signal } from "@preact/signals"
 import { apiFetch } from "@spy4x/platform/api"
 import { canOpenAdmin, type EmailStatus, type User } from "@domain/identity"
 import type { AuthCredentials } from "@spy4x/preact-system/auth-form"
-import type { AdminOperator } from "@ui/admin-user-screen.tsx"
-import { type ErrorAnswer, errorText, translatedError } from "@ui/message.ts"
+import type { AdminOperator } from "@ui/admin/user-screen.tsx"
+import { type ErrorAnswer, errorText, translatedError } from "@ui/shell/message.ts"
 import { adminText } from "./i18n.ts"
+import { type PaletteRecent, paletteRecent } from "@platform/palette-recent.ts"
+import { browserStorage } from "@spy4x/platform/browser/storage"
+import type { KeyValueStore } from "@spy4x/platform/universal/key-value-store"
+import { REALTIME_USER_HEADER } from "@spy4x/realtime/operations"
+
+/** Where a sign-out the server has not accepted yet is kept; the SPA keeps its own. */
+const SIGN_OUT_OWED = `admin:sign-out-owed`
 
 /** One answer of the API: the data, or its status and message. */
 export type AdminApiResult<T> = Awaited<ReturnType<typeof apiFetch<T>>>
@@ -23,7 +30,11 @@ export interface AdminApi {
   me(): Promise<AdminApiResult<User | PendingSecondFactor>>
   signIn(credentials: AuthCredentials): Promise<AdminApiResult<User | PendingSecondFactor>>
   oneTimeCode(otp: string): Promise<AdminApiResult<User>>
-  signOut(): Promise<AdminApiResult<unknown>>
+  /**
+   * Ends the session. Naming `userId` makes the server refuse it with 401 when the cookie holds
+   * another user's session.
+   */
+  signOut(userId?: number): Promise<AdminApiResult<unknown>>
   fetch: AdminFetch
 }
 
@@ -50,7 +61,11 @@ export const adminHttp: AdminApi = {
   me: () => adminFetch("/api/auth/me"),
   signIn: (credentials) => adminFetch("/api/auth/password/check", post(credentials)),
   oneTimeCode: (otp) => adminFetch("/api/auth/totp/check", post({ otp })),
-  signOut: () => adminFetch("/api/auth/sign-out", post()),
+  signOut: (userId) =>
+    adminFetch("/api/auth/sign-out", {
+      ...post(),
+      headers: userId === undefined ? undefined : { [REALTIME_USER_HEADER]: String(userId) },
+    }),
   fetch: adminFetch,
 }
 
@@ -102,6 +117,32 @@ export async function readOperatorEmail(request: AdminFetch): Promise<string | n
   return answer.ok ? answer.data.email : null
 }
 
+/** The public demo's admin account (docs/demo.md): published on the sign-in page. */
+export interface DemoAdminCredentials {
+  email: string
+  password: string
+}
+
+/** A private installation answers null. A failed read leaves the demo status unknown. */
+export async function readDemoAdmin(
+  request: AdminFetch,
+): Promise<DemoAdminCredentials | null | undefined> {
+  const answer = await attempt(() =>
+    request<{ admin: DemoAdminCredentials | null }>(`/api/auth/demo`)
+  )
+  return answer.ok ? answer.data.admin : undefined
+}
+
+/** Only a demo installation needs the operator's email to identify its public account. */
+export function isDemoAdmin(
+  admin: DemoAdminCredentials | null | undefined,
+  email: string | null,
+): boolean | undefined {
+  if (admin === null) return false
+  if (!admin || !email) return undefined
+  return email.toLowerCase() === admin.email.toLowerCase()
+}
+
 /** Runs `call`, turning a thrown error (the network is down) into a failed answer. */
 export async function attempt<T>(
   call: () => Promise<AdminApiResult<T>>,
@@ -117,8 +158,18 @@ export async function attempt<T>(
  * The admin app's session: being read, signed out, owing its code, or signed in. Every module
  * calls the API through {@link request}: a 401 from any call means the session is gone (it ended
  * or the operator was blocked), and the app goes back to the sign-in.
+ *
+ * @param api The session calls and every module's own.
+ * @param recent The palette's recent picks and opened records on this device, forgotten whenever
+ *   the page signs out, by choice or after a 401.
+ * @param flags Where a sign-out the server has not accepted is kept until the next start sends
+ *   it. The browser's storage, which never throws; tests pass their own.
  */
-export function createAdminStore(api: AdminApi) {
+export function createAdminStore(
+  api: AdminApi,
+  recent: Pick<PaletteRecent, "forget"> = paletteRecent,
+  flags: KeyValueStore = browserStorage(),
+) {
   const session = signal<AdminSessionState>({
     step: "loading",
     user: null,
@@ -127,7 +178,40 @@ export function createAdminStore(api: AdminApi) {
   })
 
   function signedOut(error: string | null = null): void {
+    recent.forget()
     session.value = { step: "credentials", user: null, busy: false, error }
+  }
+
+  /**
+   * The owed sign-out: `undefined` when none is, `userId: undefined` when it names nobody (the
+   * code step). A stored value of any other shape is still owed, unnamed, as in the SPA.
+   */
+  function owedSignOut(): { userId: number | undefined } | undefined {
+    const stored = flags.getItem(SIGN_OUT_OWED)
+    if (stored === null) return undefined
+    try {
+      const value: unknown = JSON.parse(stored)
+      const userId = typeof value === `object` && value !== null && `userId` in value
+        ? value.userId
+        : undefined
+      return { userId: Number.isSafeInteger(userId) ? userId as number : undefined }
+    } catch (_notJson) {
+      return { userId: undefined }
+    }
+  }
+
+  /**
+   * Sends the owed sign-out, if any, naming its user. Answers whether the page must stay signed
+   * out: yes when the server ended the session or could not be reached (the flag stays then); no
+   * when nothing was owed or the server refused it with 401 because the cookie is now another's.
+   */
+  async function settleOwedSignOut(): Promise<boolean> {
+    const owed = owedSignOut()
+    if (!owed) return false
+    const result = await attempt(() => api.signOut(owed.userId))
+    if (!result.ok && result.status !== 401) return true
+    flags.removeItem(SIGN_OUT_OWED)
+    return result.ok
   }
 
   /** Applies a sign-in answer: a user signs in, a 202 asks for the code. */
@@ -136,6 +220,7 @@ export function createAdminStore(api: AdminApi) {
       session.value = { ...session.value, busy: false, error: result.error.message }
       return
     }
+    flags.removeItem(SIGN_OUT_OWED)
     if (result.status === 202) {
       session.value = { step: "one-time-code", user: null, busy: false, error: null }
       return
@@ -156,8 +241,9 @@ export function createAdminStore(api: AdminApi) {
     /** Signs the app out after a 401 to a call that did not go through `request`. */
     signedOut: () => signedOut(),
 
-    /** Reads the session the cookie holds, if any. */
+    /** Sends an owed sign-out first, then reads the session the cookie holds, if any. */
     async start(): Promise<void> {
+      if (await settleOwedSignOut()) return signedOut()
       const result = await attempt(() => api.me())
       if (result.ok) return applySignIn(result)
       if (result.status === 401) return signedOut()
@@ -175,6 +261,7 @@ export function createAdminStore(api: AdminApi) {
       session.value = { ...session.value, busy: true, error: null }
       const result = await attempt(() => api.oneTimeCode(otp))
       if (result.ok) {
+        flags.removeItem(SIGN_OUT_OWED)
         session.value = { step: "signed-in", user: result.data, busy: false, error: null }
       } else if (result.status === 401) {
         signedOut(adminText().t(`AdminApp.signInExpired`))
@@ -183,9 +270,21 @@ export function createAdminStore(api: AdminApi) {
       }
     },
 
-    /** Ends the session. The page signs out even when the server cannot be reached. */
+    /**
+     * Ends the session. The page signs out even when the server cannot be reached or fails; the
+     * sign-out is then owed, naming the operator, and the next start sends it before reading the
+     * session, so a reload does not sign them back in. A 401 owes nothing: the cookie has no
+     * session of theirs left to end. The palette forgets its recent picks and the users and
+     * groups opened, so the next operator on the device sees none.
+     */
     async signOut(): Promise<void> {
-      await attempt(() => api.signOut())
+      // Forgotten before the call too, so a page closed while it runs keeps no picks.
+      recent.forget()
+      const userId = session.value.user?.id
+      // Owed before the call, so a page closed while it runs still owes it.
+      flags.setItem(SIGN_OUT_OWED, userId === undefined ? `1` : JSON.stringify({ userId }))
+      const result = await attempt(() => api.signOut(userId))
+      if (result.ok || result.status === 401) flags.removeItem(SIGN_OUT_OWED)
       signedOut()
     },
   }

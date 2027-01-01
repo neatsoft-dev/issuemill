@@ -1,0 +1,2 @@
+ALTER TABLE account_groups
+    ADD COLUMN weight SMALLINT NOT NULL DEFAULT 1 CHECK (weight BETWEEN 0 AND 10);

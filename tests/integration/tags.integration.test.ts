@@ -48,14 +48,13 @@ import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { runBlockedOnLock } from "./group-team.ts"
 import { expectVersion7Ids } from "./ids.ts"
+import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
 
 /**
  * Tags and the notes that carry them against a real Postgres built from the migrations, through
  * the same handlers and gates the API puts on its buses. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and
- * `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
+ * `DB_NAME` (`test:integration:throwaway`); it fails when they are missing rather than skipping.
  */
-
-const MIGRATIONS_DIR = "libs/server/db/migrations"
 
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
   const settings = buildPostgresOptions(requireDbConnection())
@@ -66,19 +65,16 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
     max: 10,
     transform: postgres.camel,
     // Names the connections so a lock count sees only this test's, not a parallel file's.
-    connection: { options: `-c search_path=${schema}`, application_name: schema },
+    database: schema,
+    connection: { application_name: schema },
     onnotice: () => {},
   })
   try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = [...Deno.readDirSync(MIGRATIONS_DIR)].map((entry) => entry.name).sort()
-    for (const name of names) {
-      await sql.unsafe(await Deno.readTextFile(`${MIGRATIONS_DIR}/${name}`))
-    }
+    await createTestDatabase(admin, schema)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await dropTestDatabase(admin, schema)
     await admin.end({ timeout: 5 })
   }
 }
@@ -601,6 +597,41 @@ Deno.test("tags against Postgres", async (t) => {
         expect(await tagCount(sql, groupId)).toBe(TAG_MAX_PER_GROUP)
         expect(await nextSequence(sql, groupId)).toBe(before)
         expect(await tagAudit(sql, groupId)).toHaveLength(auditBefore)
+      },
+    )
+
+    await t.step(
+      "a retried create returns the first tag, and the id with other content or group is refused",
+      async () => {
+        const { owner, groupId, otherGroupId } = await seed()
+        const id = uuidV7()
+        const first = await createTag(owner, groupId, "Once", id)
+        const retried = await createTag(owner, groupId, "Once", id)
+        const before = await nextSequence(sql, groupId)
+
+        const refused = [
+          await refusal(createTag(owner, groupId, "Other name", id)),
+          await refusal(
+            commands.execute(
+              new TagCreateCommand({
+                actor: actor(owner),
+                groupId,
+                id,
+                name: "Once",
+                color: "#b91c1c",
+              }),
+            ),
+          ),
+          await refusal(createTag(owner, otherGroupId, "Once", id)),
+        ]
+
+        expect([first.created, retried.created]).toEqual([true, false])
+        expect(retried.tag).toEqual(first.tag)
+        expect(refused.map((error) => (error as { code?: string } | null)?.code)).toEqual(
+          Array(3).fill("ID_ALREADY_EXISTS"),
+        )
+        expect(await nextSequence(sql, groupId)).toBe(before)
+        expect(await tagCount(sql, otherGroupId)).toBe(0)
       },
     )
 

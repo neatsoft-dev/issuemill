@@ -1,6 +1,6 @@
 import type { Language } from "@domain/identity"
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { siteEnglishText } from "@ui/site-text.ts"
+import { siteEnglishText } from "@ui/newsletter/site-text.ts"
 import { InnerPage, innerPageJsonLd } from "../../components/inner-page.tsx"
 import { GLOSSARY, GLOSSARY_PATH, GLOSSARY_TERMS, GLOSSARY_UPDATED } from "../../glossary.ts"
 import { SITE_NAME, SiteFrame } from "../../site.tsx"

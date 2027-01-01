@@ -3,7 +3,7 @@ import type postgres from "postgres"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { BLOCKED_REASON } from "@domain/engine"
-import { fromOldQueue } from "@server/engine-queue/carry-over.ts"
+import { fromOldQueue } from "@server/engine-queue/+lib.ts"
 import {
   type AnswerRecord,
   type AskRecord,
@@ -29,6 +29,7 @@ const ask = (over: Partial<AskRecord> = {}): AskRecord => ({
   options: [{ label: `A`, detail: `` }],
   context: `Some context`,
   url: null,
+  source: `run:${RUN}`,
   createdAt: at(2),
   ...over,
 })
@@ -38,7 +39,7 @@ const blocked = (over: Partial<BlockedRecord> = {}): BlockedRecord => ({
   title: `Fix sync`,
   reason: null,
   runId: OTHER_RUN,
-  updatedAt: at(1),
+  blockedAt: at(1),
   ...over,
 })
 
@@ -52,11 +53,6 @@ describe(`waitingRows`, () => {
       ask({ kind: `no-green-check`, question: required }),
       ask({ kind: `gate-failed` }),
       ask({ kind: `gate-failed`, question: repeated }),
-      ask({
-        kind: `action`,
-        question:
-          `acme/shop#7 is still red at abc1234 after two lead runs: push a fix or merge it by hand`,
-      }),
       ask({ kind: `action`, question: approval }),
     ], [blocked({ reason: `failed: no answer` }), blocked({ reason: `timeout: no answer` })])
     expect(rows.map((row) => row.title)).toEqual([required, repeated, approval])
@@ -146,6 +142,64 @@ describe(`waitingRows`, () => {
     ).toEqual([`blocked`, `question`])
   })
 
+  it(`keeps a blocked item listed beside its run's engine:ask decision or action`, () => {
+    for (const kind of [`decision`, `action`]) {
+      const rows = waitingRows(
+        [ask({ kind, source: `ask:${RUN}` })],
+        [blocked({ runId: RUN })],
+      )
+      expect(rows.map((row) => row.kind)).toEqual([`blocked`, kind])
+    }
+  })
+
+  it(`hides a blocked item whose run has an own and an engine:ask action, listing both`, () => {
+    const rows = waitingRows([
+      ask({ kind: `action`, question: `Rotate the key`, source: `ask:${RUN}` }),
+      ask({ kind: `action`, question: `Sign in`, createdAt: at(3) }),
+    ], [blocked({ runId: RUN })])
+    expect(rows.map((row) => row.title)).toEqual([`Rotate the key`, `Sign in`])
+  })
+
+  /** An open action of `runId`, raised at `hour` by `source`; its id ends in `id`. */
+  const action = (id: string, hour: number, source: string, runId: string | null = RUN) =>
+    ask({ id, kind: `action`, runId, source, createdAt: at(hour) })
+  /** The asks listed when `copies` of one action wait and `held` names the blocked item's run. */
+  const kept = (copies: AskRecord[], held: string | null = null) =>
+    waitingRows(copies, held === null ? [] : [blocked({ runId: held })])
+      .flatMap((row) => row.askId ?? [])
+
+  it(`keeps a run's own action over an older engine:ask copy of the same run`, () => {
+    expect(kept([action(`ask`, 2, `ask:${RUN}`), action(`own`, 3, `run:${RUN}`)]))
+      .toEqual([`own`])
+  })
+
+  it(`keeps a run's own action over a newer engine:ask copy`, () => {
+    expect(kept([action(`own`, 2, `run:${RUN}`), action(`ask`, 3, `ask:${RUN}`)]))
+      .toEqual([`own`])
+  })
+
+  it(`keeps a run's own action over an older session copy`, () => {
+    expect(kept([action(`session`, 2, `ask:session`, null), action(`own`, 3, `run:${RUN}`)]))
+      .toEqual([`own`])
+  })
+
+  it(`keeps the older of two engine:ask copies`, () => {
+    expect(kept([action(`old`, 2, `ask:session`, null), action(`new`, 3, `ask:${RUN}`)]))
+      .toEqual([`old`])
+  })
+
+  it(`keeps the own action of the run that holds the blocked item`, () => {
+    expect(kept([
+      action(`a`, 2, `run:${RUN}`),
+      action(`b`, 3, `run:${OTHER_RUN}`, OTHER_RUN),
+    ], OTHER_RUN)).toEqual([`b`])
+  })
+
+  it(`keeps the older of two own actions when neither run holds a blocked item`, () => {
+    expect(kept([action(`a`, 2, `run:${RUN}`), action(`b`, 3, `run:${OTHER_RUN}`, OTHER_RUN)]))
+      .toEqual([`a`])
+  })
+
   it(`does not let an invalid decision hide its blocked item`, () => {
     expect(waitingRows([ask({ options: [] })], [blocked({ runId: RUN })]).map((row) => row.kind))
       .toEqual([`blocked`])
@@ -160,7 +214,7 @@ describe(`waitingRows`, () => {
     const options = [{ label: `A`, detail: `the quick way` }, { label: `B`, detail: `` }]
     const rows = waitingRows(
       [ask({ options }), ask({ kind: `action`, createdAt: at(3) })],
-      [blocked({ updatedAt: at(4) })],
+      [blocked({ blockedAt: at(4) })],
     )
     expect(rows.map((row) => [row.kind, row.options, row.context])).toEqual([
       [`decision`, options, `Some context`],
@@ -190,8 +244,16 @@ describe(`waitingRows`, () => {
     expect(row.options).toEqual([{ label: `A`, detail: `` }])
   })
 
+  it(`dates a blocked row and its push from the time its block began`, () => {
+    const pushes = [{ runId: RUN, at: at(2) }, { runId: RUN, at: at(5) }]
+    // The queue row was written again after the block began.
+    const item = { ...blocked({ blockedAt: at(4), runId: RUN }), updatedAt: at(9) }
+    const [row] = waitingRows([], [item], pushes)
+    expect([row.since, row.pushedAt]).toEqual([at(4).toISOString(), at(5).toISOString()])
+  })
+
   it(`keeps asks before blocked items of the same moment`, () => {
-    const rows = waitingRows([ask({ createdAt: at(1) })], [blocked({ updatedAt: at(1) })])
+    const rows = waitingRows([ask({ createdAt: at(1) })], [blocked({ blockedAt: at(1) })])
     expect(rows.map((row) => row.ask)).toEqual([true, false])
   })
 })
@@ -240,22 +302,22 @@ describe(`waitingRows answers`, () => {
   it(`gives a blocked item the answer of the block it is in, not of an earlier one`, () => {
     const done = answer({ issue: `acme/shop#7`, blockedSince: at(1) })
     expect(waitingRows([], [blocked()], [], [done])[0].answer?.kind).toBe(`done`)
-    expect(waitingRows([], [blocked({ updatedAt: at(3) })], [], [done])[0].answer).toBeNull()
+    expect(waitingRows([], [blocked({ blockedAt: at(3) })], [], [done])[0].answer).toBeNull()
     expect(
       waitingRows([], [blocked({ issue: `acme/shop#8` })], [], [done])[0].answer,
     ).toBeNull()
   })
 
-  it(`gives a blocked item re-stamped later with the reason the owner saw its answer`, () => {
+  it(`gives a blocked item dated later, with the reason the owner saw, its answer`, () => {
     const done = answer({ issue: `acme/shop#7`, blockedSince: at(1), blockedReason: `Needs a key` })
-    const later = blocked({ updatedAt: at(3), reason: `Needs a key` })
+    const later = blocked({ blockedAt: at(3), reason: `Needs a key` })
     expect(waitingRows([], [later], [], [done])[0].answer?.kind).toBe(`done`)
   })
 
   it(`gives a blocked item the carry-over re-stamped its answer`, () => {
     const done = answer({ issue: `acme/shop#7`, blockedSince: at(1), blockedReason: `Needs a key` })
     const carried = blocked({
-      updatedAt: at(3),
+      blockedAt: at(3),
       reason: fromOldQueue({ status: `blocked`, reason: `Needs a key` }),
     })
     expect(waitingRows([], [carried], [], [done])[0].answer?.kind).toBe(`done`)
@@ -263,11 +325,11 @@ describe(`waitingRows answers`, () => {
 
   it(`leaves a blocked item blocked again for another reason unanswered`, () => {
     const done = answer({ issue: `acme/shop#7`, blockedSince: at(1), blockedReason: `Needs a key` })
-    const again = blocked({ updatedAt: at(3), reason: `Needs a review` })
+    const again = blocked({ blockedAt: at(3), reason: `Needs a review` })
     expect(waitingRows([], [again], [], [done])[0].answer).toBeNull()
-    expect(waitingRows([], [blocked({ updatedAt: at(3) })], [], [done])[0].answer).toBeNull()
+    expect(waitingRows([], [blocked({ blockedAt: at(3) })], [], [done])[0].answer).toBeNull()
     const unsaid = answer({ issue: `acme/shop#7`, blockedSince: at(1) })
-    expect(waitingRows([], [blocked({ updatedAt: at(3), reason: `x` })], [], [unsaid])[0].answer)
+    expect(waitingRows([], [blocked({ blockedAt: at(3), reason: `x` })], [], [unsaid])[0].answer)
       .toBeNull()
   })
 })

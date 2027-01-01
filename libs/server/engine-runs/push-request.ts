@@ -1,7 +1,7 @@
 /**
  * A run's own push (docs/engine-runs.md, `agent-run push`): the command records it as a
- * `run_events` row, and the run's supervisor on the host sends it through `sendPush`
- * (`@server/engine-pushes/send.ts`), the engine's one way to push. The command reaches only
+ * `run_events` row, and the run's supervisor on the host, or `finish` once the run ended,
+ * sends it through `sendPush` (`@server/engine-pushes/send.ts`), the engine's one way to push. The command reaches only
  * Postgres, so the run never reads the account tokens file, and the push keeps the engine's daily
  * cap, guard and secret scan.
  *
@@ -10,8 +10,7 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { type Push, PushKind } from "@server/engine-pushes/push.ts"
-import type { Pusher } from "@server/engine-pushes/send.ts"
+import { type Push, type Pusher, PushKind } from "@server/engine-pushes/+lib.ts"
 import { RunEventKind, RunStatus } from "./run.ts"
 import { addEvent } from "./store.ts"
 

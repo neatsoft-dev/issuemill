@@ -1,7 +1,5 @@
 # Add file uploads to a feature
 
-> Also on the website: [seedsaas.com/docs/file-uploads](https://seedsaas.com/docs/file-uploads).
-
 This page shows how a feature lets people upload and download files through the file store, and
 how it has photos made safe and small.
 
@@ -62,8 +60,23 @@ because both can carry script.
 - The feature's handler checks who may upload to or read a key, as for any other command.
 
 Confirmed bytes cannot be replaced. No browser ever had a URL for the final key, and a `PUT` to an
-old upload URL lands on the staging key again. A file never runs as a page of the app because of
-how it is served: the forced type, `nosniff`, the sandbox policy and the attachment download.
+old upload URL before its five minutes expire lands on the staging key again, never on the confirmed
+file. The nightly clean-up deletes staging objects older than a day
+(`libs/server/attachments/cleanup.ts`). Waiting up to a day for a late staging `PUT` is accepted:
+the upload URL expires after five minutes, a confirmed upload cannot be confirmed again, and the
+hourly upload budget already bounds how many bytes one person can write to staging. A file never
+runs as a page of the app because of how it is served: the forced type, `nosniff`, the sandbox
+policy and the attachment download.
+
+A file too large for one `PUT`, such as a blog video, goes up in parts instead:
+
+1. `startMultipart`.
+2. `signPart` for each part.
+3. `listParts` to resume.
+4. `completeMultipart`.
+5. `checkStored` on the joined file.
+
+The blog's video upload is the example ([blog.md](blog.md#videos)).
 
 ## Store a file the server makes
 
@@ -94,7 +107,7 @@ carries where it was taken. A feature that keeps a photo for others to see has i
    (`libs/server/files/images.ts`).
 
 2. Show it with `responsiveImage` of `@spy4x/platform/universal/srcset`. It turns a row's variants
-   into `srcset`, `sizes`, `width` and `height` for a `<picture>`.
+   into `srcset` and `sizes` for a `<picture>`. It gives the `width` and `height` too.
 
 The jobs make AVIF and WebP copies at 480, 960 and 1600 pixels wide, never wider than the photo.
 Each copy is turned upright, with no EXIF, XMP, GPS or colour profile left. They are stored at
@@ -103,7 +116,9 @@ Each copy is turned upright, with no EXIF, XMP, GPS or colour profile left. They
 The first job makes only the 480 width, then queues `files.image-widths` for the others. The second
 job marks the image processed and only then deletes the original, so no copy that says where it was
 taken stays. On the worker's half a CPU, the 480 width of a phone photo takes about a second and the
-rest about nine. So the admin app shows every photo of a batch before any wide copy is made.
+rest about nine. So the admin app shows every photo of a batch before any wide copy is made. Both
+jobs run in a lane of their own ([jobs.md](jobs.md#lanes)), so a batch of photos never delays a
+sign-in code.
 
 - **When it shows.** The admin app shows a photo once one copy exists; the website once it is
   processed.
@@ -111,18 +126,41 @@ rest about nine. So the admin app shows every photo of a batch before any wide c
 - **Running twice** changes nothing. A retried job writes the same copies under the same keys. An
   image whose row is gone, because its picture was replaced meanwhile, leaves nothing behind.
 - **A refused image** gets `images.refused`, no copy, and loses its original too. That is a file
-  libvips cannot read, one that is not JPEG, PNG, WebP or HEIC, or one over 100 million pixels.
+  libvips cannot read, one that is not JPEG, PNG, WebP or HEIC, or one over 51 million pixels,
+  which is refused before it is decoded. One that ended two runs in a row while it was being
+  decoded is refused as too large as well, so it never holds up the pictures behind it.
 - **Deleting** an `images` row deletes its variants' rows. Both queue their files in
   `file_deletions`, which the worker empties.
 
-The worker needs `vips-tools`, `vips-heif` and `libheif-aom`, which `Dockerfile.base` installs.
-Compose gives it `--allow-run=vips,vipsheader`, and read and write access to `/tmp/images` only.
+The worker needs three packages, `vips-tools`, `vips-heif` and `libheif-aom`. `Dockerfile.base`
+installs them. On Deno, compose lets it:
 
-The catalog's photos are processed this way too ([catalog.md](catalog.md)). Note attachments are
-not: they are kept and downloaded as uploaded.
+- run only `vips` and `vipsheader`;
+- write only to `/tmp/images`;
+- read only `/tmp/images` and `libs/server/blog/seed-posts`.
+
+On Node or Bun it has no such limits
+([apps.md](apps.md#runtime)).
+
+The catalog's photos are processed this way too ([catalog.md](catalog.md)), and so are the images
+a blog post's body shows ([blog.md](blog.md#images-in-a-post)). Attachments are not:
+they are kept and downloaded as uploaded.
+
+### Memory
+
+The worker decodes one picture at a time. `WORKER_MEM_LIMIT` must cover the worker itself, about
+280 MB, and that picture. The default, `1G`, fits a 50-megapixel photo in every format the worker
+reads, except a transparent 10-bit HEIC, which fits up to about 27 megapixels. `512M` fits a
+12-megapixel phone photo.
+
+The worker starts with a lower limit too, but refuses a picture that needs more after two runs. At
+`256M` a 12-megapixel photo may not fit. To accept larger pictures, raise `IMAGE_PIXEL_LIMIT`
+(`libs/server/files/images.ts`) and `WORKER_MEM_LIMIT` together.
 
 ## Next
 
-- [Note attachments and profile pictures](attachments-and-pictures.md): two features built this
-  way.
+- [Attachments and profile pictures](attachments-and-pictures.md): two features built this way.
+  To keep files on a record of your own, register an attachment kind
+  ([Add attachments to a record kind](attachments-and-pictures.md#add-attachments-to-a-record-kind))
+  instead of writing the flow again.
 - [Background jobs](jobs.md): how the photo jobs run and retry.

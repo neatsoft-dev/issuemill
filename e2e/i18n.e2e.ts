@@ -8,8 +8,9 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  * The interface language: a browser's languages pick the first frame's language, a choice
  * kept on the device before sign-up becomes the account's, the account's language follows the
  * person to a new device and into the admin app, and an operator sees it on the person's screen.
- * The preferences' Language row and the operator's menu switch the page at once.
- * The screens' own switching at once is covered by `libs/ui/i18n.test.tsx`.
+ * The preferences' Language row and the operator's menu switch the page at once. An empty
+ * required field's message comes in the app's language, not the browser's.
+ * The screens' own switching at once is covered by `libs/ui/shell/i18n.test.tsx`.
  */
 
 const appBase = "http://app.localhost"
@@ -39,6 +40,24 @@ test.describe("the interface language", () => {
     }
   })
 
+  test("an empty required field says so in the app's language, not the browser's", async ({ browser }) => {
+    const english = await browser.newContext({ locale: "en-GB" })
+    try {
+      await english.addInitScript(() => localStorage.setItem("language", "es"))
+      const page = await english.newPage()
+      await page.goto(`${appBase}/forgot-password`)
+      await expect(page.locator("html")).toHaveAttribute("lang", "es")
+      const email = page.locator("[data-e2e=forgot-password-email]")
+      await page.locator("[data-e2e=forgot-password-submit]").click()
+      // preact-ui's Spanish `EnhancedForm.requiredField`, where the browser would say "Please fill
+      // out this field."
+      await expect.poll(() => email.evaluate((input: HTMLInputElement) => input.validationMessage))
+        .toBe("Completa este campo.")
+    } finally {
+      await english.close()
+    }
+  })
+
   test("a language chosen on the device before sign-in is the account's, on every device and in the admin app", async ({ browser, request }) => {
     test.setTimeout(90_000)
     const email = `e2e-language-${uuidV7().slice(-8)}@example.com`
@@ -54,13 +73,22 @@ test.describe("the interface language", () => {
       })
       expect(promoted.ok(), await promoted.text()).toBe(true)
 
-      // An English browser whose person picked German on this device before signing in.
+      // An English browser whose person picked German and a dark theme on this device before
+      // signing in. Set once: every signed-out start wipes the device but the choices it keeps,
+      // and sign-in loads the page again right after the record's first save.
       const laptop = await browser.newContext({ locale: "en-GB" })
       devices.push(laptop)
-      await laptop.addInitScript(() => localStorage.setItem("language", "de"))
       const page = await laptop.newPage()
+      await page.goto(`${appBase}/sign-in`)
+      await page.evaluate(() => {
+        localStorage.setItem("language", "de")
+        localStorage.setItem("theme", "dark")
+      })
       await signIn(page, email, password)
       await expect(page.locator("html")).toHaveAttribute("lang", "de")
+      await expect(page.getByRole("link", { name: "Jetzt" }).first()).toBeVisible()
+      // The device still keeps German after its saves: a reload opens in it too.
+      await page.reload()
       await expect(page.getByRole("link", { name: "Jetzt" }).first()).toBeVisible()
 
       // A new English device follows the account's language once it signs in.

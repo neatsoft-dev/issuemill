@@ -15,25 +15,23 @@ import {
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
-import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
-import { readCeiling } from "@server/engine-settings/ceiling.ts"
-import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
-import { nextEngineMidnight, readPriorities } from "@server/engine-settings/priorities.ts"
-import { checkRules, liveProjects } from "@server/engine-queue/store.ts"
+import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
+import { readCeiling, readLoadLimits, readPriorities } from "@server/engine-settings/+lib.ts"
+import { checkRules, liveProjects } from "@server/engine-queue/+lib.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
   crossSiteHeaders,
   sameOriginWithoutCookieHeaders,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
-import { applyMigrations, MIGRATIONS_DIR } from "./migrations.ts"
+import { engineGroup, joinEngineGroup, onAccount } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Setting a project live or back to shadow mode (`engine.project.live`), stopping a project or
  * clearing its stop (`engine.project.stop`), setting the engine's own
- * lead ceiling (`engine.ceiling.set`), docs/engine-projects.md, and its own load-hold limits
- * (`engine.load_limits.set`) and project priorities (`engine.priorities.set`), docs/engine-queue.md,
+ * lead ceiling (`engine.ceiling.set`), docs/engine-projects.md, and its own load-hold limit
+ * (`engine.load_limits.set`) and project priorities (`engine.priorities.set`), docs/queue-limits.md,
  * on a real Postgres with every
  * migration applied: what each set writes, what each refusal leaves untouched and who may set.
  * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when
@@ -54,7 +52,6 @@ interface World {
 }
 
 const fixture = migratedSchema({ max: 4, appMax: 4 })
-const SETTINGS = [`t_2026_12_21_152900_own_settings.sql`]
 
 Deno.test(`live settings ignore later mirror writes even before the first edit`, async () => {
   await withWorld(async ({ sql }) => {
@@ -64,117 +61,7 @@ Deno.test(`live settings ignore later mirror writes even before the first edit`,
       VALUES ('dotfiles', 7, now())`
     expect(await readCeiling(sql)).toBe(0)
     expect(await readLoadLimits(sql)).toEqual(DEFAULTS)
-    expect((await readPriorities(sql, NOW)).weights.dotfiles).toBe(1)
-  })
-})
-
-Deno.test(`the settings migration preserves legacy limits and defaults and never replaces edits`, async () => {
-  await withWorld(async ({ sql }) => {
-    await sql`INSERT INTO engine_meta (key, value) VALUES
-      ('max_leads', '12'), ('cpu_pressure_percent', '71'), ('ci_pending_limit', '05'),
-      ('ci_pending_other_limit', '0'), ('load_finish_cap', '01')`
-    await applyMigrations(sql, SETTINGS)
-    expect(await readCeiling(sql)).toBe(12)
-    expect(await readLoadLimits(sql)).toEqual({
-      ...DEFAULTS,
-      pressure: 71,
-      pressureOther: 36,
-      ciOther: 0,
-    })
-    await sql`UPDATE engine_ceiling SET max_leads = 0, updated_by = 1`
-    await sql`UPDATE engine_load_limits SET pressure = 50, updated_by = 1`
-    await applyMigrations(sql, SETTINGS)
-    expect(await readCeiling(sql)).toBe(0)
-    expect((await readLoadLimits(sql)).pressure).toBe(50)
-  })
-})
-
-Deno.test(`unrepresentable settings stop migration before a limit or focus can be lost`, async () => {
-  await withWorld(async ({ sql }) => {
-    for (const key of [`max_leads`, `load_finish_cap`]) {
-      await sql`INSERT INTO engine_meta (key, value) VALUES (${key}, '100')`
-      await expect(applyMigrations(sql, SETTINGS)).rejects.toThrow(`check constraint`)
-      await sql`DELETE FROM engine_meta WHERE key = ${key}`
-    }
-    await sql`INSERT INTO engine_project_priorities (project, weight, focus_until, updated_at)
-      VALUES ('dotfiles', 3, 'broken', now())`
-    await expect(applyMigrations(sql, SETTINGS)).rejects.toThrow(`invalid input syntax`)
-  })
-})
-
-Deno.test(`a settings replay keeps the saved priorities and policy and imports no later mirror project`, async () => {
-  await withSeed(async (world) => {
-    const { sql } = world
-    await sql`INSERT INTO engine_project_priorities (project, weight, focus_until, updated_at)
-      VALUES ('dotfiles', 7, '2099-01-01T00:00:00Z', now())`
-    await applyMigrations(sql, SETTINGS)
-    const imported = await readPriorities(sql, NOW)
-    expect(imported.weights.dotfiles).toBe(7)
-    const value: Priorities = {
-      ...imported,
-      weights: { dotfiles: 3, seed: 10 },
-      mode: `strict`,
-    }
-    expect((await world.call(`engine.priorities.set`, priorities(value, imported))).status).toBe(
-      200,
-    )
-    const saved = await ownPriorities(sql)
-    await sql`UPDATE engine_project_priorities SET weight = 9, focus_until = NULL`
-    await sql`INSERT INTO engine_project_priorities (project, weight, updated_at)
-      VALUES ('servers', 5, now())`
-    await applyMigrations(sql, SETTINGS)
-    expect(await ownPriorities(sql)).toEqual(saved)
-    expect(await readPriorities(sql, NOW)).toEqual(value)
-  })
-})
-
-Deno.test(`a settings replay keeps weights edited before any policy row`, async () => {
-  await withWorld(async ({ sql }) => {
-    await sql`INSERT INTO engine_project_priorities (project, weight, updated_at)
-      VALUES ('dotfiles', 7, now())`
-    await applyMigrations(sql, SETTINGS)
-    await sql`UPDATE project_priorities SET weight = 4, updated_by = 1`
-    await sql`UPDATE engine_project_priorities SET weight = 9`
-    await applyMigrations(sql, SETTINGS)
-    expect((await readPriorities(sql, NOW)).weights.dotfiles).toBe(4)
-    expect(await sql`SELECT count(*)::int AS n FROM engine_priority_policy`).toEqual([{ n: 0 }])
-  })
-})
-
-Deno.test(`an imported focus date without an offset is read in the session time zone, one with an offset is not`, async () => {
-  await withSeed(async ({ sql }) => {
-    await sql`INSERT INTO engine_project_priorities (project, weight, focus_until, updated_at)
-      VALUES ('dotfiles', 1, '2026-11-20 08:00', now()),
-        ('seed', 1, '2026-11-20 08:00+00', now())`
-    // SET TimeZone covers one connection, so the migration runs on a reserved one.
-    const reserved = await sql.reserve()
-    try {
-      await reserved`SET TimeZone = 'Asia/Ho_Chi_Minh'`
-      await reserved.unsafe(await Deno.readTextFile(`${MIGRATIONS_DIR}/${SETTINGS[0]}`))
-    } finally {
-      reserved.release()
-    }
-    expect(await sql`SELECT project, focus_until FROM project_priorities ORDER BY project`)
-      .toEqual([
-        { project: `dotfiles`, focus_until: new Date(`2026-11-20T01:00:00.000Z`) },
-        { project: `seed`, focus_until: new Date(`2026-11-20T08:00:00.000Z`) },
-      ])
-  })
-})
-
-Deno.test(`a settings migration rejected for a bad focus date writes nothing and succeeds once the row is fixed`, async () => {
-  await withWorld(async ({ sql }) => {
-    await sql`INSERT INTO engine_meta (key, value) VALUES ('max_leads', '5')`
-    await sql`INSERT INTO engine_project_priorities (project, weight, focus_until, updated_at)
-      VALUES ('dotfiles', 3, 'broken', now())`
-    await expect(applyMigrations(sql, SETTINGS)).rejects.toThrow(`invalid input syntax`)
-    expect(await sql`SELECT count(*)::int AS n FROM engine_ceiling`).toEqual([{ n: 0 }])
-    await sql`DELETE FROM engine_project_priorities`
-    await sql`INSERT INTO engine_project_priorities (project, weight, updated_at)
-      VALUES ('dotfiles', 3, now())`
-    await applyMigrations(sql, SETTINGS)
-    expect(await readCeiling(sql)).toBe(5)
-    expect((await readPriorities(sql, NOW)).weights.dotfiles).toBe(3)
+    expect((await readPriorities(sql)).weights.dotfiles).toBe(1)
   })
 })
 
@@ -182,7 +69,7 @@ Deno.test(`a settings migration rejected for a bad focus date writes nothing and
 async function withWorld(body: (world: World) => Promise<void>): Promise<void> {
   await fixture.withSchema(async (sql, app, schema) => {
     const settings = buildPostgresOptions(requireDbConnection())
-    const listener = postgres({ ...settings, max: 1, onnotice: () => {} })
+    const listener = postgres({ ...settings, database: schema, max: 1, onnotice: () => {} })
     try {
       await sql`INSERT INTO projects_added (name, repo) VALUES ('dotfiles', 'acme/dotfiles')`
       const seen: { changed: number; schema: string }[] = []
@@ -248,9 +135,9 @@ const ceiling = (value: unknown, expected: unknown) => ({ value, expected })
 const limits = (value: unknown, expected: unknown) => ({ value, expected })
 const stop = (value: unknown, expected: unknown) => ({ name: `dotfiles`, value, expected })
 
-/** The old engine's default load limits: what a schema with no limits set anywhere reads. */
-const DEFAULTS: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
-const BUSIER: LoadLimits = { pressure: 60, ci: 8, pressureOther: 30, ciOther: 4, finishCap: 3 }
+/** The default CPU limit: what a schema with no limits set anywhere reads. */
+const DEFAULTS: LoadLimits = { pressure: 40 }
+const BUSIER: LoadLimits = { pressure: 60 }
 
 Deno.test(`an administrator sets dotfiles live and back to shadow, with an audit row and a notice each time`, async () => {
   await withWorld(async (world) => {
@@ -399,11 +286,9 @@ Deno.test(`an administrator sets the lead ceiling with its audit row, and 0 take
   })
 })
 
-Deno.test(`the imported ceiling is read, and a stale expected is 409 CEILING_CHANGED writing nothing`, async () => {
+Deno.test(`a stale expected is 409 CEILING_CHANGED writing nothing`, async () => {
   await withWorld(async (world) => {
-    await world.sql`INSERT INTO engine_meta (key, value) VALUES ('max_leads', '3')`
-    await applyMigrations(world.sql, SETTINGS)
-    expect(await readCeiling(world.sql)).toBe(3)
+    await world.sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (3, ${world.admin})`
     const before = await written(world.sql)
 
     const stale = await world.call(`engine.ceiling.set`, ceiling(2, 0))
@@ -428,21 +313,6 @@ Deno.test(`with no ceiling anywhere a set of 0 stores an own 0, with no audit ro
   })
 })
 
-Deno.test(`a set over the imported ceiling stores the own one, with its audit row and notice`, async () => {
-  await withWorld(async (world) => {
-    await world.sql`INSERT INTO engine_meta (key, value) VALUES ('max_leads', '3')`
-    await applyMigrations(world.sql, SETTINGS)
-    const set = await world.call(`engine.ceiling.set`, ceiling(2, 3))
-    expect(await set.json()).toEqual({ ceiling: 2, previous: 3 })
-    expect(await world.sql`SELECT max_leads, updated_by FROM engine_ceiling`)
-      .toEqual([{ max_leads: 2, updated_by: world.admin }])
-    expect(await audits(world.sql, CEILING_SET_EVENT)).toEqual([
-      expect.objectContaining({ actor_user_id: world.admin, details: { old: 3, new: 2 } }),
-    ])
-    expect(await world.notices()).toHaveLength(1)
-  })
-})
-
 Deno.test(`a set equal to the own ceiling writes nothing, whatever expected says`, async () => {
   await withWorld(async (world) => {
     await world.sql`INSERT INTO engine_meta (key, value) VALUES ('max_leads', '5')`
@@ -458,25 +328,16 @@ Deno.test(`a set equal to the own ceiling writes nothing, whatever expected says
   })
 })
 
-Deno.test(`an administrator sets the load limits over the defaults, with who set them, one audit row and one notice`, async () => {
+Deno.test(`an administrator sets the CPU limit over the default, with who set them, one audit row and one notice`, async () => {
   await withWorld(async (world) => {
-    // No own row yet: `expected` holds the defaults.
+    // No own row yet: `expected` holds the default.
     const set = await world.call(`engine.load_limits.set`, limits(BUSIER, DEFAULTS))
     expect(set.status).toBe(200)
     expect(await set.json()).toEqual({ limits: BUSIER, previous: DEFAULTS })
     expect(await readLoadLimits(world.sql)).toEqual(BUSIER)
     expect(
-      await world.sql`
-        SELECT pressure, ci, pressure_other, ci_other, finish_cap, updated_by
-          FROM engine_load_limits`,
-    ).toEqual([{
-      pressure: 60,
-      ci: 8,
-      pressure_other: 30,
-      ci_other: 4,
-      finish_cap: 3,
-      updated_by: world.admin,
-    }])
+      await world.sql`SELECT pressure, updated_by FROM engine_load_limits`,
+    ).toEqual([{ pressure: 60, updated_by: world.admin }])
     expect(await audits(world.sql, LOAD_LIMITS_SET_EVENT)).toEqual([{
       actor_user_id: world.admin,
       request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
@@ -492,27 +353,26 @@ Deno.test(`an administrator sets the load limits over the defaults, with who set
   })
 })
 
-Deno.test(`the imported load limits are read, and a set to them writes nothing`, async () => {
+Deno.test(`a set to the CPU limit in force writes nothing`, async () => {
   await withWorld(async (world) => {
-    await world.sql`INSERT INTO engine_meta (key, value) VALUES
-      ('cpu_pressure_percent', '70'), ('ci_pending_limit', '9'), ('load_finish_cap', '5')`
-    await applyMigrations(world.sql, SETTINGS)
-    const mirrored = { pressure: 70, ci: 9, pressureOther: 35, ciOther: 5, finishCap: 5 }
-    expect(await readLoadLimits(world.sql)).toEqual(mirrored)
+    await world.sql`INSERT INTO engine_load_limits (pressure, updated_by)
+      VALUES (70, ${world.admin})`
+    const own = { pressure: 70 }
+    expect(await readLoadLimits(world.sql)).toEqual(own)
     const before = await written(world.sql)
 
-    const same = await world.call(`engine.load_limits.set`, limits(mirrored, BUSIER))
+    const same = await world.call(`engine.load_limits.set`, limits(own, BUSIER))
     expect(same.status).toBe(200)
-    expect(await same.json()).toEqual({ limits: mirrored, previous: mirrored })
+    expect(await same.json()).toEqual({ limits: own, previous: own })
     expect(await written(world.sql)).toEqual(before)
     expect(await world.notices()).toEqual([])
   })
 })
 
-Deno.test(`a stale expected is 409 LOAD_LIMITS_CHANGED with the limits now, writing nothing`, async () => {
+Deno.test(`a stale expected is 409 LOAD_LIMITS_CHANGED with the limit now, writing nothing`, async () => {
   await withWorld(async (world) => {
-    await world.sql`INSERT INTO engine_meta (key, value) VALUES ('cpu_pressure_percent', '70')`
-    await applyMigrations(world.sql, SETTINGS)
+    await world.sql`INSERT INTO engine_load_limits (pressure, updated_by)
+      VALUES (70, ${world.admin})`
     const before = await written(world.sql)
     const stale = await world.call(`engine.load_limits.set`, limits(BUSIER, DEFAULTS))
     expect(stale.status).toBe(409)
@@ -520,7 +380,7 @@ Deno.test(`a stale expected is 409 LOAD_LIMITS_CHANGED with the limits now, writ
       reason: `LOAD_LIMITS_CHANGED`,
       details: {
         code: `LOAD_LIMITS_CHANGED`,
-        current: { ...DEFAULTS, pressure: 70, pressureOther: 35 },
+        current: { pressure: 70 },
       },
     })
     expect(await written(world.sql)).toEqual(before)
@@ -528,18 +388,16 @@ Deno.test(`a stale expected is 409 LOAD_LIMITS_CHANGED with the limits now, writ
   })
 })
 
-Deno.test(`load limits out of range, not whole, missing a key or with an extra key are 400 LOAD_LIMITS_INVALID, writing nothing`, async () => {
+Deno.test(`a CPU limit out of range, not whole, missing or with an extra key is 400 LOAD_LIMITS_INVALID, writing nothing`, async () => {
   await withWorld(async (world) => {
     const before = await written(world.sql)
-    const { finishCap: _, ...missing } = BUSIER
     for (
       const payload of [
-        limits({ ...BUSIER, pressure: 101 }, DEFAULTS),
-        limits({ ...BUSIER, ci: 100 }, DEFAULTS),
-        limits({ ...BUSIER, finishCap: 2.5 }, DEFAULTS),
-        limits(missing, DEFAULTS),
-        limits({ ...BUSIER, extra: 1 }, DEFAULTS),
-        limits(BUSIER, { ...DEFAULTS, ci: -1 }),
+        limits({ pressure: 101 }, DEFAULTS),
+        limits({ pressure: 2.5 }, DEFAULTS),
+        limits({}, DEFAULTS),
+        limits({ ...BUSIER, ci: 8 }, DEFAULTS),
+        limits(BUSIER, { pressure: -1 }),
         { value: BUSIER, expected: DEFAULTS, more: true },
       ]
     ) {
@@ -556,19 +414,102 @@ Deno.test(`load limits out of range, not whole, missing a key or with an extra k
 const PRIORITY_DEFAULTS: Priorities = {
   order: [`dotfiles`, `seed`],
   weights: { dotfiles: 1, seed: 1 },
-  focus: [],
-  mode: `share`,
   waitHours: 6,
 }
-/** Seed first, dotfiles focused, both weights and the policy changed. */
+/** Seed first, both weights and the longest wait changed. */
 const SEED_FIRST: Priorities = {
   order: [`seed`, `dotfiles`],
   weights: { dotfiles: 3, seed: 10 },
-  focus: [`dotfiles`],
-  mode: `strict`,
   waitHours: 0,
 }
 const priorities = (value: unknown, expected: unknown) => ({ value, expected })
+
+/** An old name with the same verified id as seed, beside independent dotfiles. */
+async function renamed(sql: postgres.Sql) {
+  await sql`INSERT INTO projects_added (name, repo) VALUES ('old', 'acme/old')`
+  await sql`INSERT INTO queue_projects (project, shadow, repo_id, updated_at)
+    VALUES ('seed', false, 11, now()), ('old', true, 11, now()), ('dotfiles', true, 12, now())`
+}
+
+Deno.test(`a renamed project refuses every setting on the stale page without side effects`, async () => {
+  await withSeed(async ({ sql, call, notices, admin }) => {
+    await joinEngineGroup(sql, admin)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('main')`
+    await renamed(sql)
+    const before = await written(sql)
+    const statuses = []
+    for (
+      const [setting, payload] of Object.entries({
+        review: { on: true },
+        checks: checks(`old`, [`ci`], false),
+        stop: { value: `paused`, expected: null },
+        "lead-limit": { value: 3, expected: 0 },
+        account: { value: `other`, expected: `main` },
+        group: { group: await engineGroup(sql), account: `main`, expected: null },
+        live: { live: true },
+      })
+    ) {
+      statuses.push((await call(`engine.project.${setting}`, { name: `old`, ...payload })).status)
+    }
+    expect(statuses).toEqual([404, 404, 404, 404, 404, 404, 404])
+    expect(await written(sql)).toEqual(before)
+    expect(await notices()).toEqual([])
+  })
+})
+
+Deno.test(`a renamed project keeps the live account, order and weights across retries`, async () => {
+  await withSeed(async ({ sql, call, notices, admin }) => {
+    await joinEngineGroup(sql, admin)
+    await onAccount(sql, `seed`, `main`)
+    const set = (value: Priorities, expected: Priorities) =>
+      call(`engine.priorities.set`, priorities(value, expected))
+    expect((await set(SEED_FIRST, PRIORITY_DEFAULTS)).status).toBe(200)
+    await renamed(sql)
+    await notices()
+    const before = await written(sql)
+    const stale = {
+      ...SEED_FIRST,
+      order: [`old`, `seed`, `dotfiles`],
+      weights: { ...SEED_FIRST.weights, old: 8 },
+    }
+    expect((await set(stale, await readPriorities(sql))).status).toBe(400)
+    expect((await set(SEED_FIRST, PRIORITY_DEFAULTS)).status).toBe(200)
+    expect((await call(`engine.project.live`, live(`seed`, true))).status).toBe(200)
+    expect(await readPriorities(sql)).toEqual(SEED_FIRST)
+    expect(await sql`SELECT project, account FROM project_accounts`).toEqual([{
+      project: `seed`,
+      account: `main`,
+    }])
+    expect(await written(sql)).toEqual(before)
+    expect(await notices()).toEqual([])
+  })
+})
+
+Deno.test(`a renamed project can resume under its own name alone after going to shadow`, async () => {
+  await withSeed(async ({ sql, call, admin }) => {
+    await joinEngineGroup(sql, admin)
+    await renamed(sql)
+    await onAccount(sql, `seed`, `main`)
+    expect((await call(`engine.project.live`, live(`seed`, false))).status).toBe(200)
+    const results = await Promise.all(
+      [`old`, `seed`].map((name) => call(`engine.project.live`, live(name, true))),
+    )
+    expect(results.map((r) => r.status)).toEqual([404, 200])
+    expect([...await liveProjects(sql)]).toEqual([`seed`])
+  })
+})
+
+Deno.test(`a renamed project with ambiguous registrations refuses unsafe writes but can stop`, async () => {
+  await withSeed(async ({ sql, call }) => {
+    await renamed(sql)
+    await sql`UPDATE queue_projects SET shadow = true WHERE project = 'seed'`
+    const start = await call(`engine.project.live`, live(`seed`, true))
+    await sql`UPDATE queue_projects SET shadow = false WHERE repo_id = 11`
+    const edit = await call(`engine.project.review`, { name: `old`, on: true })
+    expect((await call(`engine.project.live`, live(`old`, false))).status).toBe(200)
+    expect([edit.status, start.status]).toEqual([404, 404])
+  })
+})
 
 /** A world with `seed` registered beside `dotfiles`. */
 const withSeed = (body: (world: World) => Promise<void>) =>
@@ -580,9 +521,9 @@ const withSeed = (body: (world: World) => Promise<void>) =>
 /** The own priority rows, first first, and the policy row. */
 const ownPriorities = async (sql: postgres.Sql) => ({
   rows: await sql`
-    SELECT project, position, weight, focus_until, updated_by
+    SELECT project, position, weight, updated_by
       FROM project_priorities ORDER BY position`,
-  policy: await sql`SELECT mode, wait_hours, updated_by FROM engine_priority_policy`,
+  policy: await sql`SELECT wait_hours, updated_by FROM engine_priority_policy`,
 })
 
 Deno.test(`an administrator sets the priorities over the mirrored ones, with every row, who set them, one audit row and one notice`, async () => {
@@ -590,20 +531,13 @@ Deno.test(`an administrator sets the priorities over the mirrored ones, with eve
     const set = await world.call(`engine.priorities.set`, priorities(SEED_FIRST, PRIORITY_DEFAULTS))
     expect(set.status).toBe(200)
     expect(await set.json()).toEqual({ priorities: SEED_FIRST, previous: PRIORITY_DEFAULTS })
-    expect(await readPriorities(world.sql, NOW)).toEqual(SEED_FIRST)
-    // NOW is 17:00 engine-local; the focus ends at the engine-local midnight after it.
+    expect(await readPriorities(world.sql)).toEqual(SEED_FIRST)
     expect(await ownPriorities(world.sql)).toEqual({
       rows: [
-        { project: `seed`, position: 0, weight: 10, focus_until: null, updated_by: world.admin },
-        {
-          project: `dotfiles`,
-          position: 1,
-          weight: 3,
-          focus_until: new Date(`2026-11-15T17:00:00.000Z`),
-          updated_by: world.admin,
-        },
+        { project: `seed`, position: 0, weight: 10, updated_by: world.admin },
+        { project: `dotfiles`, position: 1, weight: 3, updated_by: world.admin },
       ],
-      policy: [{ mode: `strict`, wait_hours: 0, updated_by: world.admin }],
+      policy: [{ wait_hours: 0, updated_by: world.admin }],
     })
     expect(await audits(world.sql, PRIORITIES_SET_EVENT)).toEqual([{
       actor_user_id: world.admin,
@@ -615,7 +549,7 @@ Deno.test(`an administrator sets the priorities over the mirrored ones, with eve
   })
 })
 
-Deno.test(`a set gives a project known only from a lead limit its weight and focus, saved in its own row`, async () => {
+Deno.test(`a set gives a project known only from a lead limit its weight, saved in its own row`, async () => {
   await withSeed(async (world) => {
     await world.sql`
       INSERT INTO project_lead_limits (project, max_leads, updated_by) VALUES ('servers', 1, 1)`
@@ -624,21 +558,19 @@ Deno.test(`a set gives a project known only from a lead limit its weight and foc
       order: [`dotfiles`, `seed`, `servers`],
       weights: { dotfiles: 1, seed: 1, servers: 1 },
     }
-    expect(await readPriorities(world.sql, NOW)).toEqual(current)
+    expect(await readPriorities(world.sql)).toEqual(current)
     const value: Priorities = {
       ...current,
       order: [`servers`, `dotfiles`, `seed`],
       weights: { dotfiles: 1, seed: 1, servers: 3 },
-      focus: [`servers`],
     }
     const set = await world.call(`engine.priorities.set`, priorities(value, current))
     expect(set.status).toBe(200)
-    expect(await readPriorities(world.sql, NOW)).toEqual(value)
+    expect(await readPriorities(world.sql)).toEqual(value)
     expect((await ownPriorities(world.sql)).rows[0]).toEqual({
       project: `servers`,
       position: 0,
       weight: 3,
-      focus_until: new Date(`2026-11-15T17:00:00.000Z`),
       updated_by: world.admin,
     })
   })
@@ -680,52 +612,12 @@ Deno.test(`a stale expected is 409 PRIORITIES_CHANGED with the priorities now, w
   })
 })
 
-Deno.test(`a priorities set keeps the end of a focus already on, here the imported one`, async () => {
-  await withSeed(async (world) => {
-    await world.sql`INSERT INTO engine_project_priorities (project, weight, focus_until, updated_at)
-      VALUES ('dotfiles', 2, '2026-11-15T13:00:00.000Z', now())`
-    await applyMigrations(world.sql, SETTINGS)
-    const current = { ...PRIORITY_DEFAULTS, weights: { dotfiles: 2, seed: 1 }, focus: [`dotfiles`] }
-    expect(await readPriorities(world.sql, NOW)).toEqual(current)
-    const set = await world.call(
-      `engine.priorities.set`,
-      priorities({ ...current, focus: [`dotfiles`, `seed`] }, current),
-    )
-    expect(set.status).toBe(200)
-    expect((await ownPriorities(world.sql)).rows.map((row) => [row.project, row.focus_until]))
-      .toEqual([
-        [`dotfiles`, new Date(`2026-11-15T13:00:00.000Z`)],
-        [`seed`, new Date(`2026-11-15T17:00:00.000Z`)],
-      ])
-  })
-})
-
-for (
-  const [local, at, until] of [
-    [`23:30`, `2026-11-15T16:30:00.000Z`, `2026-11-15T17:00:00.000Z`],
-    [`00:30`, `2026-11-15T17:30:00.000Z`, `2026-11-16T17:00:00.000Z`],
-  ]
-) {
-  Deno.test(`a priorities set turning a focus on at ${local} engine-local ends it at the next engine-local midnight`, async () => {
-    await withSeed(async (world) => {
-      const call = engineCalls(world.app, world.admin, () => new Date(at))
-      const value = { ...PRIORITY_DEFAULTS, focus: [`seed`] }
-      expect((await call(`engine.priorities.set`, priorities(value, PRIORITY_DEFAULTS))).status)
-        .toBe(200)
-      expect((await ownPriorities(world.sql)).rows.map((row) => [row.project, row.focus_until]))
-        .toEqual([[`dotfiles`, null], [`seed`, new Date(until)]])
-      expect(nextEngineMidnight(new Date(at))).toEqual(new Date(until))
-    })
-  })
-}
-
 Deno.test(`priorities that miss, repeat or add a project, or break a bound, are 400 PRIORITIES_INVALID, writing nothing`, async () => {
   await withSeed(async (world) => {
     const before = await written(world.sql)
     const { waitHours: _, ...missing } = SEED_FIRST
     const weighted = (weights: unknown) => priorities({ ...SEED_FIRST, weights }, PRIORITY_DEFAULTS)
     const ordered = (order: unknown) => priorities({ ...SEED_FIRST, order }, PRIORITY_DEFAULTS)
-    const focused = (focus: unknown) => priorities({ ...SEED_FIRST, focus }, PRIORITY_DEFAULTS)
     for (
       const payload of [
         ordered([`seed`]),
@@ -737,10 +629,8 @@ Deno.test(`priorities that miss, repeat or add a project, or break a bound, are 
         weighted({ dotfiles: 3, seed: 1.5 }),
         weighted({ dotfiles: 3 }),
         weighted({ dotfiles: 3, seed: 1, shop: 1 }),
-        focused([`shop`]),
-        focused([`dotfiles`, `dotfiles`]),
         priorities({ ...SEED_FIRST, waitHours: 49 }, PRIORITY_DEFAULTS),
-        priorities({ ...SEED_FIRST, mode: `fair` }, PRIORITY_DEFAULTS),
+        priorities({ ...SEED_FIRST, focus: [], mode: `share` }, PRIORITY_DEFAULTS),
         priorities(missing, PRIORITY_DEFAULTS),
         priorities({ ...SEED_FIRST, extra: 1 }, PRIORITY_DEFAULTS),
         { value: SEED_FIRST, expected: PRIORITY_DEFAULTS, more: true },

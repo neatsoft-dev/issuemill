@@ -192,7 +192,9 @@ test.describe("a run's page", () => {
         status: "done",
         startedMinutesAgo: 30,
         minutes: 20,
-        summary: "Fixed the sync and opened a pull request.",
+        summary: "**Fixed** the sync and opened a pull request.\n\n" +
+          "- the `sync` job\n- its test\n\n" +
+          `Log: https://example.com/${"a".repeat(150)}`,
         prs: [pr],
       })
       await signIn(page, email, password)
@@ -204,6 +206,9 @@ test.describe("a run's page", () => {
         .toHaveText("Finished. Its pull request merged.")
       const sections = await page.locator("main h2").allTextContents()
       expect(sections.slice(0, 2)).toEqual(["What happened", "Pull requests"])
+      for (const formatted of ["strong", "li", "code"]) {
+        await expect(page.locator(`main section ${formatted}`).first()).toBeVisible()
+      }
       const empties = [
         "Needs you",
         "What the run asked for",

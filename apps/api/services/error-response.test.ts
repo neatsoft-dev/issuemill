@@ -3,6 +3,8 @@ import { describe, it } from "@std/testing/bdd"
 import { type } from "arktype"
 import { type Context, Hono } from "hono"
 import { HTTPException } from "hono/http-exception"
+import { FILES_OFF_MESSAGE, FILES_OFF_STORE } from "@server/files/files.ts"
+import { guestRefusal, GuestRefusalError } from "@domain/identity"
 import { apiError } from "../_testing/api-error.ts"
 import {
   codeForStatus,
@@ -10,7 +12,9 @@ import {
   libraryRefusals,
   unhandledErrorResponse,
   validationResponse,
+  VIEW_ONLY_MESSAGE,
 } from "./error-response.ts"
+import { AccessError } from "@domain/identity"
 
 /** An app whose `/` runs `handle`, with the request log's id set as the API's app sets it. */
 function appWith(handle: (c: Context) => Response | Promise<Response>, requestId?: string) {
@@ -114,6 +118,17 @@ describe(`an error no route handled`, () => {
     expect(text).not.toContain(`/srv`)
   })
 
+  it(`answers a guest's refused command with 403 and the guest refusal`, async () => {
+    const app = appWith(() => {
+      throw new GuestRefusalError(`push`)
+    })
+
+    const response = await app.request(`/`)
+
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual(guestRefusal(`push`))
+  })
+
   it(`keeps an HTTPException's status, message and connection header`, async () => {
     const app = appWith(() => {
       throw new HTTPException(413, {
@@ -127,6 +142,37 @@ describe(`an error no route handled`, () => {
     expect(response.status).toBe(413)
     expect(response.headers.get(`connection`)).toBe(`close`)
     expect(await apiError(response)).toEqual({ code: `bad_request`, message: `Payload Too Large` })
+  })
+
+  it(`answers a call to the file store while files are off as 409 conflict naming FILES_OFF`, async () => {
+    const app = appWith(async () => {
+      await FILES_OFF_STORE.signDownload(`a`, { contentType: `image/png`, filename: `a` })
+      return new Response(`unreachable`)
+    })
+
+    const response = await app.request(`/`)
+
+    expect(response.status).toBe(409)
+    expect(await apiError(response)).toEqual({
+      code: `conflict`,
+      message: FILES_OFF_MESSAGE,
+      reason: `FILES_OFF`,
+    })
+  })
+
+  it(`answers a write refused to a view-as session as 403 forbidden naming VIEW_ONLY`, async () => {
+    const app = appWith(() => {
+      throw new AccessError(`VIEW_ONLY`, `refused`)
+    })
+
+    const response = await app.request(`/`)
+
+    expect(response.status).toBe(403)
+    expect(await apiError(response)).toEqual({
+      code: `forbidden`,
+      message: VIEW_ONLY_MESSAGE,
+      reason: `VIEW_ONLY`,
+    })
   })
 })
 
@@ -146,6 +192,14 @@ describe(`libraryRefusals`, () => {
       message: `Too many requests`,
       requestId: `req-2`,
     })
+  })
+
+  it(`leaves an OAuth error in the shape the client reads`, async () => {
+    const refusal = { error: `invalid_grant`, error_description: `the code expired` }
+
+    const response = await appWith((c) => c.json(refusal, 400)).request(`/`)
+
+    expect(await response.json()).toEqual(refusal)
   })
 
   it(`leaves a success, a body that is not JSON and the one error body alone`, async () => {

@@ -23,9 +23,10 @@ import { isExampleAddress } from "@spy4x/email/address"
 import { BACKUP_TARGET_DATABASE } from "@server/jobs/admin-system.ts"
 import { WELCOME_NOTE_BODY, WELCOME_NOTE_TITLE } from "@server/jobs/starter-data.ts"
 import { PostgresNoteRepository } from "@server/notes/postgres-note-repository.ts"
+import type { NotesSetup } from "@server/notes/setup.ts"
 import { createListCrypto, type SubscribersSetup } from "@server/subscribers/subscribers.ts"
 import { operatorIdentifier } from "../../api/services/admin.ts"
-import { DAY, type FakeDemoData, type FakeUser, HOUR } from "./fake-data.ts"
+import { DAY, type FakeDemoData, type FakeUser, HOUR, VIDEO_PERSON_INDEX } from "./fake-data.ts"
 
 /**
  * The history the demo's seed writes after its accounts and groups exist (docs/demo.md): when each
@@ -55,13 +56,13 @@ interface AuditRow {
   updatedAt: Date
 }
 
-async function insertAudits(sql: postgres.Sql, rows: AuditRow[]): Promise<void> {
+export async function insertAudits(sql: postgres.Sql, rows: AuditRow[]): Promise<void> {
   for (let i = 0; i < rows.length; i += CHUNK) {
     await sql`INSERT INTO auth_audits ${sql(rows.slice(i, i + CHUNK))}`
   }
 }
 
-function audit(
+export function audit(
   userId: number,
   eventType: number,
   createdAt: Date,
@@ -89,23 +90,24 @@ export interface Joined {
 /**
  * Moves new accounts' sign-ups to when they joined: each account, its keys, its sign-up row, its
  * first group with that group's audit rows, and its starter data. The welcome note the starter-data
- * job would write is written here first, under the job's own id, then dated with the rest; the
- * request is closed, so the job adds nothing later. One statement per table for all of them. Run
- * before the accounts are in any other group.
+ * job would write is written here first, under the job's own id, then dated with the rest; with
+ * `notes` off it is left out. Either way the request is closed, so the job adds nothing later. One
+ * statement per table for all of them. Run before the accounts are in any other group.
  */
 export async function backdateAccounts(
   sql: postgres.Sql,
   accounts: readonly Joined[],
+  notes: NotesSetup,
 ): Promise<void> {
   const requests = await sql<{ id: string; userId: number; groupId: string }[]>`
     SELECT r.id, r.user_id, m.group_id FROM starter_data_requests r
     JOIN group_members m ON m.user_id = r.user_id
     WHERE r.done_at IS NULL AND r.user_id IN ${sql(accounts.map((a) => a.userId))}
   `
-  const notes = new PostgresNoteRepository(sql)
-  for (const request of requests) {
+  const repository = new PostgresNoteRepository(sql)
+  for (const request of notes.on ? requests : []) {
     const welcome = { id: request.id, groupId: request.groupId }
-    await notes.create(
+    await repository.create(
       { ...welcome, title: WELCOME_NOTE_TITLE, body: WELCOME_NOTE_BODY },
       request.userId,
       null,
@@ -159,8 +161,8 @@ export async function backdateAccounts(
 
 /**
  * Each person's past: sign-up time, sign-ins with their browsers and addresses, open sessions, a
- * Google or GitHub key, a second factor, a block, a changed name, and when they were last seen.
- * `ids` are the people's user ids, in the order of `users`.
+ * Google or GitHub key, a second factor, a block, a changed name, when they were last seen, and,
+ * with `notes` on, the notes they keep. `ids` are the people's user ids, in the order of `users`.
  */
 export async function writePeople(
   sql: postgres.Sql,
@@ -168,6 +170,7 @@ export async function writePeople(
   ids: readonly number[],
   at: At,
   now: Date,
+  notes: NotesSetup,
 ): Promise<void> {
   await backdateAccounts(
     sql,
@@ -176,6 +179,7 @@ export async function writePeople(
       joined: at(user.joinedAgo),
       device: user.devices[0],
     })),
+    notes,
   )
   const keys = await sql<{ userId: number; id: number }[]>`
     SELECT user_id, id FROM auth_keys WHERE method = ${PASSWORD_METHOD} AND user_id IN ${sql(ids)}
@@ -331,12 +335,41 @@ export async function writePeople(
     JOIN group_members m ON m.user_id = v.id
     WHERE g.id = m.group_id AND v.first_group_name IS NOT NULL
   `
-  await writeOwnNotes(sql, users, ids, at)
+  if (notes.on) await writeOwnNotes(sql, users, ids, at)
   if (providerKeys.length > 0) await sql`INSERT INTO auth_keys ${sql(providerKeys)}`
   await writePasskeys(sql, passkeys)
   if (factors.length > 0) await sql`INSERT INTO user_totp ${sql(factors)}`
   if (sessions.length > 0) await sql`INSERT INTO auth_sessions ${sql(sessions)}`
   await insertAudits(sql, audits)
+  await writeVideoPersonPush(sql, ids[VIDEO_PERSON_INDEX])
+}
+
+/**
+ * The video person gets push notifications on each browser she is signed in on, named after it as
+ * her profile shows it. The addresses are under `.invalid`, which no push service holds, so a push
+ * to her fails to send and is logged; nobody is reached.
+ */
+async function writeVideoPersonPush(sql: postgres.Sql, userId: number): Promise<void> {
+  const sessions = await sql<{ id: number; deviceName: string; createdAt: Date }[]>`
+    SELECT id, device_name, created_at FROM auth_sessions
+    WHERE user_id = ${userId} AND status = ${SessionStatus.Active}
+  `
+  const devices = sessions.map((session) => {
+    const deviceId = uuidV7()
+    return {
+      userId,
+      deviceId,
+      deviceName: session.deviceName,
+      endpoint: `https://push.example.invalid/${deviceId}`,
+      // Not keys at all: nobody can encrypt a message to them.
+      auth: `demo-auth`,
+      p256dh: `demo-p256dh`,
+      sessionId: session.id,
+      createdAt: session.createdAt,
+      updatedAt: session.createdAt,
+    }
+  })
+  if (devices.length > 0) await sql`INSERT INTO user_push_tokens ${sql(devices)}`
 }
 
 /**
@@ -371,6 +404,8 @@ async function writePasskeys(
       keyId: keyOf.get(passkey.userId)!,
       userId: passkey.userId,
       publicKey: crypto.getRandomValues(new Uint8Array(77)),
+      // A device-bound key, as `backed_up` keeps its default false.
+      backupEligible: false,
       name: passkey.name,
       lastUsedAt: passkey.lastUsed,
     })))
@@ -378,9 +413,10 @@ async function writePasskeys(
   `
 }
 
-/** The provider ids of one seeded subscription, for the operator's audit rows. */
+/** The provider ids of one seeded subscription, for the referrals and the operator's audit rows. */
 export interface SeededSubscription {
   groupId: string
+  customerId: string
   subscriptionId: string
 }
 
@@ -441,14 +477,17 @@ export async function writeBilling(
       INSERT INTO subscriptions (
         group_id, provider_subscription_id, plan_id, status, current_period_end,
         cancel_at_period_end, provider_event_at, provider_event_rank, updated_at, past_due_since,
-        trial_end, quantity, ever_active, provider_customer_id, billing_period
+        trial_end, quantity, ever_active, provider_customer_id, billing_period, active_since,
+        canceled_at
       ) VALUES (
         ${groupId}, ${subscriptionId}, ${PRO_PLAN_ID}, ${subscription.status},
         ${ahead(subscription.periodEndIn)}, ${subscription.cancelAtPeriodEnd}, ${at(lastAgo)},
         ${rank}, ${at(lastAgo)},
         ${subscription.pastDueSinceAgo === null ? null : at(subscription.pastDueSinceAgo)},
         ${subscription.trialEndIn === null ? null : ahead(subscription.trialEndIn)},
-        ${subscription.seats}, ${subscription.everActive}, ${customerId}, ${BillingPeriod.Monthly}
+        ${subscription.seats}, ${subscription.everActive}, ${customerId}, ${BillingPeriod.Monthly},
+        ${subscription.everActive ? since : null},
+        ${subscription.status === BillingStatus.Canceled ? at(lastAgo) : null}
       )
     `
     if (subscription.status === BillingStatus.Trialing) {
@@ -457,7 +496,7 @@ export async function writeBilling(
         WHERE id = (SELECT owner_user_id FROM groups WHERE id = ${groupId})
       `
     }
-    seeded.push({ groupId, subscriptionId })
+    seeded.push({ groupId, customerId, subscriptionId })
   }
   if (events.length > 0) await sql`INSERT INTO billing_events ${sql(events)}`
   return seeded
@@ -498,34 +537,40 @@ export async function writeNewsletter(
       ON CONFLICT DO NOTHING
     `
   }
-  const marks = new Map<string, string>()
-  for (const { email } of [...data.subscribers, ...data.unsubscribed]) {
-    marks.set(email, await crypto.unsubscribeMark(email))
-  }
   for (const issue of data.issues) {
     // Everyone on the list that day, those who left later included.
-    const audience = [
+    const audience = await Promise.all([
       ...data.subscribers.filter((s) => s.ago > issue.sentAgo),
       ...data.unsubscribed.filter((s) => s.ago < issue.sentAgo),
-    ].map((s) => marks.get(s.email)!)
+    ].map((s) => crypto.sentMark(s.email, issue.issue)))
     const recipients = audience.slice(issue.failed)
+    const deferred = audience.slice(0, issue.failed)
     await sql`
-      INSERT INTO subscriber_sends (
-        list_id, issue, subject, started_at, audience, recipients, sent, failed, completed_at
-      ) VALUES (
-        ${list}, ${issue.issue}, ${issue.subject}, ${at(issue.sentAgo)}, ${audience},
-        ${recipients}, ${recipients.length}, ${issue.failed}, ${at(issue.sentAgo - 4)}
+      WITH seeded AS (
+        INSERT INTO subscriber_sends (
+          list_id, issue, subject, started_at, audience, recipients, sent, failed, completed_at
+        ) VALUES (
+          ${list}, ${issue.issue}, ${issue.subject}, ${at(issue.sentAgo)}, ${audience},
+          '{}', ${recipients.length}, ${issue.failed}, ${at(issue.sentAgo - 4)}
+        )
+        ON CONFLICT DO NOTHING RETURNING list_id, issue
+      ),
+      failures AS (
+        INSERT INTO subscriber_send_failures (list_id, issue, mark, kind)
+        SELECT list_id, issue, unnest(${deferred}::text[]), 'temporary' FROM seeded
       )
-      ON CONFLICT DO NOTHING
+      INSERT INTO subscriber_send_recipients (list_id, issue, mark)
+      SELECT list_id, issue, unnest(${recipients}::text[]) FROM seeded
     `
   }
 }
 
 /**
  * What the development administrator did: their own sign-ins, the people they blocked, a reset
- * mail, ended sessions, a refund, time given, and two exports, each on the trail the admin app
+ * mail, ended sessions, a refund, time given, Pro given free with its gift row, and two exports,
+ * each on the trail the admin app
  * writes it to. Their account moves to `data.operator.joinedAgo` when `created` says the seed just
- * made it.
+ * made it, with the welcome note only when `notes` are on.
  */
 export async function writeOperator(
   sql: postgres.Sql,
@@ -535,14 +580,15 @@ export async function writeOperator(
   userIds: readonly number[],
   subscriptions: readonly (SeededSubscription | null)[],
   at: At,
+  notes: NotesSetup,
 ): Promise<void> {
-  const desk = { userAgent: DESK_BROWSER, ip: `198.51.100.24` }
+  const desk = OPERATOR_DESK
   if (created) {
     await backdateAccounts(sql, [{
       userId: operatorId,
       joined: at(data.operator.joinedAgo),
       device: desk,
-    }])
+    }], notes)
     // The seed made them the administrator a minute after they signed up.
     await sql`
       UPDATE auth_audits SET created_at = ${at(data.operator.joinedAgo - 1)},
@@ -596,6 +642,25 @@ export async function writeOperator(
           ? BILLING_AUDIT_EVENTS.paymentRefunded
           : BILLING_AUDIT_EVENTS.timeGiven
         audits.push(audit(operatorId, eventType, when, identifier, desk))
+        break
+      }
+      case `plan-given`: {
+        const seeded = subscriptions[action.subscription]
+        if (!seeded) break
+        const id = uuidV7()
+        const endsAt = at(-action.endsIn)
+        await sql`
+          INSERT INTO billing_gifts (id, group_id, plan_id, reason, given_by, given_at, ends_at)
+          VALUES (${id}, ${seeded.groupId}, ${PRO_PLAN_ID}, ${action.note}, ${operatorId}, ${when},
+            ${endsAt})
+        `
+        const identifier = billingAuditIdentifier({
+          groupId: seeded.groupId,
+          objectId: id,
+          until: endsAt.toISOString(),
+          note: action.note,
+        })
+        audits.push(audit(operatorId, BILLING_AUDIT_EVENTS.planGiven, when, identifier, desk))
         break
       }
       case `users-exported`:
@@ -693,9 +758,12 @@ export async function lastId(
   return Number(id ?? 0)
 }
 
-/** The operator's desk browser. */
-const DESK_BROWSER =
-  `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36`
+/** The operator's browser at the desk, as the audit rows name it. */
+export const OPERATOR_DESK = {
+  userAgent:
+    `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36`,
+  ip: `198.51.100.24`,
+}
 
 /**
  * A finished backup for the development database, which has no backup service, so the admin's

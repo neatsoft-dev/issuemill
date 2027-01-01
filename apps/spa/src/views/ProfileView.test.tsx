@@ -15,14 +15,23 @@ import { memoryLocation } from "wouter-preact/memory-location"
 import { act } from "preact/test-utils"
 import {
   type OnboardingStatus,
+  PictureState,
   type SignInMethodsResponse,
   UserMFAStatus,
   UserRole,
 } from "@domain/identity"
+import { createTranslator } from "@spy4x/platform/universal/i18n"
+import { I18nContext } from "@spy4x/preact-ui/i18n"
+import appDe from "@i18n/app/de.ts"
 import { emailStore } from "../state/email.ts"
+import { profileStore } from "../state/profile.ts"
 import { onboardingStore } from "../state/onboarding.ts"
 import { sessionState } from "../state/session.ts"
+import { toasts } from "../state/toasts.ts"
 import { ProfileView } from "./ProfileView.tsx"
+import { configureModules } from "../modules.ts"
+import { weeklyDigestCalls } from "../state/weekly-digest.ts"
+import type { WeeklyDigestSetting, WeeklyDigestState } from "@domain/notifications"
 
 const window = new Window({ url: "http://app.localhost/" })
 const NAMES = [
@@ -58,7 +67,7 @@ const fresh: OnboardingStatus = {
 
 beforeAll(() => {
   // Preact draws into `document`, the router reads `location` and `history`, the library's tour
-  // needs the rest (see `libs/ui/onboarding.test.tsx`), and every read the page starts is refused.
+  // needs the rest (see `libs/ui/overview/onboarding.test.tsx`), and every read the page starts is refused.
   const refuse = () =>
     Promise.resolve(Response.json({ error: { code: "NO", message: "No" } }, { status: 503 }))
   Object.assign(
@@ -110,6 +119,7 @@ afterEach(async () => {
   root?.remove()
   root = null
   emailStore.reset()
+  toasts.clear()
 })
 
 /** The view at `path`, with a router that records where the app went and can move it. */
@@ -118,7 +128,7 @@ async function open(path: string, view: VNode) {
   root = window.document.createElement("div") as unknown as HTMLElement
   window.document.body.appendChild(root as never)
   await act(() => render(<Router hook={hook}>{view}</Router>, root!))
-  return { history, go: (to: string) => act(() => navigate(to)) }
+  return { history, navigate, go: (to: string) => act(() => navigate(to)) }
 }
 
 /** The page as the app routes it, so a move between its addresses keeps it mounted. */
@@ -129,10 +139,69 @@ const ROUTED = (
 )
 
 /** The API's refusal of a first password on an account with no address. */
-const PASSWORD_NEEDS_ADDRESS = `Add an e-mail address first: you sign in with it.`
+const PASSWORD_NEEDS_ADDRESS = `Add an email address first: you sign in with it.`
 
 /** Lets the page's refused reads settle. */
 const settle = () => act(() => new Promise((done) => setTimeout(done, 0)))
+
+/** Types `value` into the field with this `data-e2e` hook, as a person would. */
+const typeInto = (hook: string, value: string) =>
+  act(() => {
+    const input = root!.querySelector<HTMLInputElement>(`[data-e2e=${hook}]`)!
+    input.value = value
+    input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event)
+  })
+
+/** Submits the form holding this hook; happy-dom sends no submit for a button's click. */
+const submitAt = (hook: string) =>
+  act(() => {
+    root!.querySelector(`[data-e2e=${hook}]`)!.closest("form")!.dispatchEvent(
+      new window.SubmitEvent("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+    )
+  })
+
+/** The sign-in methods of an account kept with a passkey, signed in with it a moment ago. */
+const PASSKEY_ONLY: SignInMethodsResponse = {
+  methods: [{ id: 7, kind: "passkey", email: null, current: true, canUnlink: false }],
+  available: [],
+  providerProofUntil: new Date(Date.now() + 4 * 60_000).toISOString(),
+  emailLink: false,
+}
+
+/**
+ * Answers the reads and calls this test names, by the end of their path, and refuses the rest as
+ * the suite does. Returns the old `fetch`, for the test to put back.
+ */
+function answer(routes: Record<string, () => Response>): typeof fetch {
+  const refuse = globalThis.fetch
+  globalThis.fetch = (input, init) => {
+    const url = String(input)
+    const route = Object.keys(routes).find((path) => url.endsWith(path))
+    return route ? Promise.resolve(routes[route]()) : refuse(input, init)
+  }
+  return refuse
+}
+
+/** Opens `/profile/account?verify` and confirms the mailed code, with `routes` answering. */
+async function confirmCode(routes: Record<string, () => Response>) {
+  emailStore.status.value = { email: "ada@example.com", proven: false, pending: null }
+  const refuse = answer({
+    "/api/auth/email/verify": () => Response.json({ message: "ok" }),
+    "/api/auth/email": () =>
+      Response.json({ email: "ada@example.com", proven: true, pending: null }),
+    ...routes,
+  })
+  try {
+    const opened = await open("/profile/account?verify", ROUTED)
+    await settle()
+    await typeInto("email-code", "Ab3_x-9Q")
+    await submitAt("email-code")
+    await settle()
+    return opened
+  } finally {
+    globalThis.fetch = refuse
+  }
+}
 
 describe("ProfileView", () => {
   it("opens the section its address names, alone, and shows no first-steps card", async () => {
@@ -168,6 +237,97 @@ describe("ProfileView", () => {
     expect(root!.querySelector("[data-e2e=email-code]")).not.toBe(null)
   })
 
+  it("drops ?verify from the address, replacing it, once the code dialog has opened", async () => {
+    emailStore.status.value = { email: "ada@example.com", proven: false, pending: null }
+    const { history } = await open("/profile/account?verify", ROUTED)
+
+    expect(root!.querySelector<HTMLDialogElement>("dialog[data-e2e=email-change-dialog]")?.open)
+      .toBe(true)
+    expect(history).toEqual(["/profile/account"])
+  })
+
+  it("keeps ?verify while the address is unread, and drops it once the dialog opens", async () => {
+    const { history } = await open("/profile/account?verify", ROUTED)
+    expect(history).toEqual(["/profile/account?verify"])
+
+    await act(() => {
+      emailStore.status.value = { email: "ada@example.com", proven: false, pending: null }
+    })
+
+    expect(root!.querySelector<HTMLDialogElement>("dialog[data-e2e=email-change-dialog]")?.open)
+      .toBe(true)
+    expect(history).toEqual(["/profile/account"])
+  })
+
+  it("leaves the address alone and the dialog shut when no link asks for it", async () => {
+    const unproven = { email: "ada@example.com", proven: false, pending: null }
+    emailStore.status.value = unproven
+    const refuse = answer({ "/api/auth/email": () => Response.json(unproven) })
+    try {
+      const { history } = await open("/profile/account", ROUTED)
+      await settle()
+
+      // The row is drawn, so the dialog could open; it is not there while it is shut.
+      expect(root!.querySelector("[data-e2e=email-code-open]")).not.toBe(null)
+      const dialog = root!.querySelector<HTMLDialogElement>("dialog[data-e2e=email-change-dialog]")
+      expect(dialog?.open ?? false).toBe(false)
+      expect(history).toEqual(["/profile/account"])
+    } finally {
+      globalThis.fetch = refuse
+    }
+  })
+
+  it("forgets the password typed in the e-mail dialog when the section changes and comes back", async () => {
+    emailStore.status.value = { email: "ada@example.com", proven: true, pending: null }
+    const { go } = await open("/profile/account", ROUTED)
+    const click = (hook: string) =>
+      act(() => root!.querySelector<HTMLElement>(`[data-e2e=${hook}]`)!.click())
+
+    await click("email-change-open")
+    await typeInto("email-password", "hunter2")
+    expect(root!.querySelector<HTMLInputElement>("[data-e2e=email-password]")?.value)
+      .toBe("hunter2")
+
+    await go("/profile/security")
+    await go("/profile/account")
+    await click("email-change-open")
+
+    expect(root!.querySelector<HTMLInputElement>("[data-e2e=email-password]")?.value).toBe("")
+  })
+
+  it("changes section with the e-mail dialog shut without breaking the page", async () => {
+    emailStore.status.value = { email: "ada@example.com", proven: true, pending: null }
+    const { go } = await open("/profile/account", ROUTED)
+
+    await go("/profile/security")
+    await go("/profile/account")
+
+    expect(root!.querySelector("[data-e2e=email-change-open]")).not.toBe(null)
+    expect(
+      root!.querySelector<HTMLDialogElement>("dialog[data-e2e=email-change-dialog]")?.open ?? false,
+    )
+      .toBe(false)
+  })
+
+  it("offers Set password on the confirmed-email toast of an account with no password, back on Sign-in and security", async () => {
+    const { history } = await confirmCode({
+      "/api/auth/methods": () => Response.json(PASSKEY_ONLY),
+    })
+
+    const toast = toasts.list.value.find((entry) => entry.dataE2E === "email-verified")
+    expect(toast?.action?.label).toBe("Set password")
+    await act(() => toast!.action!.onAction())
+    expect(history.at(-1)).toBe("/profile/security")
+  })
+
+  it("offers nothing more on the confirmed-email toast of an account with a password", async () => {
+    await confirmCode({})
+
+    const toast = toasts.list.value.find((entry) => entry.dataE2E === "email-verified")
+    expect(toast).not.toBe(undefined)
+    expect(toast?.action).toBe(undefined)
+  })
+
   it("shows why the address is missing, with a retry, when it could not be read", async () => {
     const reads: string[] = []
     const refuse = globalThis.fetch
@@ -180,7 +340,7 @@ describe("ProfileView", () => {
       await settle()
 
       expect(root!.querySelector("[data-e2e=email-unavailable] [role=alert]")?.textContent)
-        .toBe("Couldn't load your email.")
+        .toBe("Could not load your email")
       const before = reads.filter((url) => url.endsWith("/api/auth/email")).length
       await act(() => root!.querySelector<HTMLElement>("[data-e2e=email-retry]")!.click())
       expect(reads.filter((url) => url.endsWith("/api/auth/email")).length).toBe(before + 1)
@@ -219,6 +379,78 @@ describe("ProfileView", () => {
       await act(() => answerRetry())
       await settle()
       expect(retry()?.textContent).not.toContain("Loading sign-in methods")
+    } finally {
+      globalThis.fetch = refuse
+    }
+  })
+
+  it("names the unlinked provider and explains what happened to its devices", async () => {
+    const linked: SignInMethodsResponse = {
+      ...PASSKEY_ONLY,
+      methods: [
+        ...PASSKEY_ONLY.methods,
+        { id: 8, kind: "google", email: "ada@example.com", current: false, canUnlink: true },
+      ],
+    }
+    let methods = linked
+    const refuse = answer({
+      "/api/auth/methods": () => Response.json(methods),
+      "/api/auth/methods/8": () => {
+        methods = PASSKEY_ONLY
+        return Response.json({ signedOut: false })
+      },
+    })
+    try {
+      await open("/profile/security", ROUTED)
+      await settle()
+      await act(() =>
+        root!.querySelector<HTMLElement>("[data-e2e=sign-in-method-unlink-google]")!.click()
+      )
+      await submitAt("sign-in-method-unlink-submit")
+      await settle()
+      const toast = toasts.list.value.find((entry) => entry.dataE2E === "sign-in-method-unlinked")
+      expect(toast?.title).toBe("Google unlinked")
+      expect(toast?.body).toBe("The devices that signed in with it were signed out.")
+    } finally {
+      globalThis.fetch = refuse
+    }
+  })
+
+  it("ends the wait and says the server is out of reach when the password change cannot be sent", async () => {
+    const methods: SignInMethodsResponse = {
+      methods: [{
+        id: 3,
+        kind: "password",
+        email: "ada@example.com",
+        current: true,
+        canUnlink: false,
+      }],
+      available: [],
+      providerProofUntil: null,
+      emailLink: false,
+    }
+    const refuse = answer({ "/api/auth/methods": () => Response.json(methods) })
+    const answered = globalThis.fetch
+    globalThis.fetch = (input, init) =>
+      String(input).endsWith("/api/auth/password/change")
+        ? Promise.reject(new TypeError("Failed to fetch"))
+        : answered(input, init)
+    try {
+      await open("/profile/security", <ProfileView section="security" />)
+      await settle()
+      await act(() => root!.querySelector<HTMLElement>("[data-e2e=password-open]")!.click())
+      await typeInto("password-current", "the old password")
+      await typeInto("password-new", "a long new password")
+      await submitAt("password-new")
+      await settle()
+
+      const dialog = root!.querySelector<HTMLDialogElement>("dialog[data-e2e=password-dialog]")
+      expect(dialog?.open).toBe(true)
+      expect(dialog?.querySelector("[role=alert]")?.textContent)
+        .toBe("Can't reach the server. Try again.")
+      // The shared button marks a wait with `aria-busy`, never with `disabled`.
+      expect(dialog?.querySelector("[data-e2e=password-save]")?.hasAttribute("aria-busy"))
+        .toBe(false)
     } finally {
       globalThis.fetch = refuse
     }
@@ -314,7 +546,8 @@ describe("ProfileView", () => {
       await act(() => root!.querySelector<HTMLElement>("[data-e2e=password-add-email]")!.click())
       await settle()
 
-      expect(history.at(-1)).toBe("/profile/account?email")
+      // The ask is dropped once the dialog is open, so a reload does not open it again.
+      expect(history).toEqual(["/profile/security", "/profile/account"])
       expect(root!.querySelector<HTMLDialogElement>("dialog[data-e2e=email-change-dialog]")?.open)
         .toBe(true)
     } finally {
@@ -322,9 +555,955 @@ describe("ProfileView", () => {
     }
   })
 
+  it("shows why the other devices could not be signed out, above the list it keeps", async () => {
+    const device = {
+      id: 7,
+      deviceName: "Firefox on Linux",
+      ipHint: "203.0.113.*",
+      createdAt: "2026-10-01T08:00:00.000Z",
+      lastUsedAt: "2026-10-04T08:00:00.000Z",
+      current: true,
+    }
+    const phone = { ...device, id: 9, deviceName: "Safari on iPhone", current: false }
+    const refuse = answer({
+      "/api/auth/sessions": () => Response.json({ sessions: [device, phone] }),
+      "/api/auth/sessions/others": () =>
+        Response.json({ error: { code: "NO", message: "Try again later" } }, { status: 503 }),
+    })
+    try {
+      await open("/profile/security", <ProfileView section="security" />)
+      await settle()
+      await act(() => root!.querySelector<HTMLElement>("[data-e2e=sessions-end-others]")!.click())
+      const confirm = [
+        ...root!.querySelectorAll<HTMLElement>("[data-e2e=sessions-end-others-confirm] button"),
+      ].find((button) => button.textContent === "Sign out")!
+      await act(() => confirm.click())
+      await settle()
+
+      const section = root!.querySelector("[data-e2e=sessions]")!
+      expect(section.querySelector("[role=alert]")?.textContent).toBe("Try again later")
+      expect(section.textContent).toContain("Safari on iPhone")
+      expect(toasts.list.value.some((toast) => toast.dataE2E === "sessions-ended")).toBe(false)
+    } finally {
+      globalThis.fetch = refuse
+    }
+  })
+
+  describe("a palette address that names a risky button", () => {
+    const device = {
+      id: 7,
+      deviceName: "Firefox on Linux",
+      ipHint: "203.0.113.*",
+      createdAt: "2026-10-01T08:00:00.000Z",
+      lastUsedAt: "2026-10-04T08:00:00.000Z",
+      current: true,
+    }
+    const phone = { ...device, id: 9, deviceName: "Safari on iPhone", current: false }
+    // `land` sets two-factor, the API's answers and the address for its test only: the suite's
+    // account, its refusing `fetch` and the address are put back after each.
+    let user = sessionState.value.user
+    let refuse = globalThis.fetch
+    beforeAll(() => {
+      user = sessionState.value.user
+      refuse = globalThis.fetch
+    })
+    afterEach(() => {
+      sessionState.value = { ...sessionState.value, user }
+      globalThis.fetch = refuse
+      history.replaceState(null, "", "/")
+    })
+
+    /**
+     * Opens `/profile/<section>#<id>` with the signed-in devices `sessions` and two-factor `mfa`.
+     * Returns every request the page makes, as `METHOD path`, while the test runs, and `move`,
+     * which goes to another `/profile/<section>#<id>` the way the palette does: the router's
+     * `pushState`, outside `act`, so the page's effects run on the browser's own timing.
+     */
+    async function land(
+      section: string,
+      id: string,
+      { sessions = [device, phone], mfa = UserMFAStatus.NOT_CONFIGURED } = {},
+    ) {
+      const calls: string[] = []
+      globalThis.fetch = (input, init) => {
+        const url = new URL(String(input), "http://app.localhost/")
+        calls.push(`${init?.method ?? "GET"} ${url.pathname}`)
+        return url.pathname === "/api/auth/sessions"
+          ? Promise.resolve(Response.json({ sessions }))
+          : refuse(input, init)
+      }
+      sessionState.value = { ...sessionState.value, user: { ...sessionState.value.user!, mfa } }
+      history.replaceState(null, "", `/profile/${section}#${id}`)
+      const { navigate } = await open(`/profile/${section}`, ROUTED)
+      await settle()
+      await settle()
+      /**
+       * Navigates as the palette does. With `opens`, waits up to 3 s for a dialog to open, since a
+       * loaded CI machine needs more turns than one frame; without, waits a fixed 300 ms.
+       */
+      const move = async (to: string, hash: string, opens = true) => {
+        history.pushState(null, "", `/profile/${to}#${hash}`)
+        navigate(`/profile/${to}`)
+        dispatchEvent(new Event("pushState"))
+        // Longer than Preact's wait for a frame (35 ms) before it runs effects.
+        const deadline = Date.now() + (opens ? 3_000 : 300)
+        do {
+          await new Promise((done) => setTimeout(done, 50))
+          await settle()
+        } while (Date.now() < deadline && !(opens && root!.querySelector("dialog[open]")))
+      }
+      return { calls, move }
+    }
+
+    /** Presses Cancel in the open dialog. */
+    const cancel = () =>
+      act(() =>
+        [...root!.querySelectorAll<HTMLElement>("dialog[open] button")]
+          .find((button) => button.textContent === "Cancel")!.click()
+      )
+
+    /** The `data-e2e` hooks of the dialogs open now. */
+    const openDialogs = () =>
+      [...root!.querySelectorAll("dialog[open]")].map((open) => open.getAttribute("data-e2e"))
+
+    /**
+     * Asserts the page only read, a while after landing: nothing deleted, turned off or signed
+     * out, not even by a press that came after the dialog opened.
+     */
+    const onlyReads = async (calls: string[]) => {
+      await settle()
+      await settle()
+      expect(calls.filter((call) => !call.startsWith("GET "))).toEqual([])
+    }
+
+    it("#account-delete-open opens the deletion confirmation, focused, and deletes nothing", async () => {
+      const { calls } = await land("danger-zone", "account-delete-open")
+
+      expect(openDialogs()).toEqual(["account-delete-dialog"])
+      expect(document.activeElement?.id).toBe("account-delete-open")
+      await onlyReads(calls)
+    })
+
+    it("#totp-disable opens the turn-off confirmation, focused, while two-factor is on", async () => {
+      const { calls } = await land("security", "totp-disable", { mfa: UserMFAStatus.CONFIGURED })
+
+      expect(openDialogs()).toEqual(["totp-disable-confirm"])
+      expect(document.activeElement?.id).toBe("totp-disable")
+      await onlyReads(calls)
+    })
+
+    it("#sessions-end-others opens its confirmation, focused, and signs nothing out", async () => {
+      const { calls } = await land("security", "sessions-end-others")
+
+      expect(openDialogs()).toEqual(["sessions-end-others-confirm"])
+      expect(document.activeElement?.id).toBe("sessions-end-others")
+      await onlyReads(calls)
+    })
+
+    it("#sessions-end-others with no other device opens no dialog", async () => {
+      const { calls } = await land("security", "sessions-end-others", { sessions: [device] })
+
+      expect(openDialogs()).toEqual([])
+      await onlyReads(calls)
+    })
+
+    it("presses the next section's button only after that section's heading took the focus, so Cancel gives the focus back to the button", async () => {
+      const { calls, move } = await land("danger-zone", "account-delete-open")
+      await cancel()
+      expect(document.activeElement?.id).toBe("account-delete-open")
+
+      await move("security", "sessions-end-others")
+      expect(openDialogs()).toEqual(["sessions-end-others-confirm"])
+      await cancel()
+
+      expect(openDialogs()).toEqual([])
+      expect(document.activeElement?.id).toBe("sessions-end-others")
+      await onlyReads(calls)
+    })
+
+    it("opens the dialog again when the same command is picked a second time", async () => {
+      const { move } = await land("security", "sessions-end-others")
+      await cancel()
+
+      await move("security", "sessions-end-others")
+
+      expect(openDialogs()).toEqual(["sessions-end-others-confirm"])
+    })
+
+    it("drops the hash once acted on, so coming back to the page does not open the dialog again", async () => {
+      const { calls } = await land("security", "sessions-end-others")
+      await cancel()
+      await act(() => render(null, root!))
+      root!.remove()
+
+      // Back to this history entry: the page mounts again on the address it left.
+      await open(location.pathname, ROUTED)
+      await settle()
+      await settle()
+
+      expect(openDialogs()).toEqual([])
+      expect(location.pathname + location.hash).toBe("/profile/security")
+      await onlyReads(calls)
+    })
+
+    it("lands on nothing for an id the section does not draw, one it draws that no command names, or a hash like #__proto__", async () => {
+      for (const id of ["account-delete-open", "__proto__", "constructor"]) {
+        await land("security", id, { mfa: UserMFAStatus.CONFIGURED })
+        expect(openDialogs(), id).toEqual([])
+        expect(document.activeElement?.id, id).not.toBe(id)
+        await act(() => render(null, root!))
+        root!.remove()
+        root = null
+      }
+      // The section's heading has an id on the page, but no command lands on it.
+      const { move } = await land("danger-zone", "")
+      const heading = root!.querySelector("h2[id]")!.id
+      expect(heading).not.toBe("")
+      await move("danger-zone", heading, false)
+      expect(document.activeElement?.id).not.toBe(heading)
+      expect(openDialogs()).toEqual([])
+    })
+  })
+
   it("sends an address with no such section back to /profile", async () => {
     const { history } = await open("/profile/billing", <ProfileView section="billing" />)
 
     expect(history.at(-1)).toBe("/profile")
+  })
+
+  describe("a name with a line break or a tab", () => {
+    /** Opens the name dialog in `view`, types the names, saves, and returns what was sent. */
+    async function saveName(view: VNode, firstName: string, lastName: string) {
+      const sent: string[][] = []
+      const realSave = profileStore.saveProfile
+      profileStore.saveProfile = (first, last) => {
+        sent.push([first, last])
+        return Promise.resolve({ ok: true })
+      }
+      try {
+        await open("/profile/account", view)
+        await settle()
+        await act(() => root!.querySelector<HTMLElement>("[data-e2e=profile-edit]")!.click())
+        await typeInto("profile-first-name", firstName)
+        await typeInto("profile-last-name", lastName)
+        await submitAt("profile-first-name")
+        await settle()
+      } finally {
+        profileStore.saveProfile = realSave
+      }
+      return sent
+    }
+
+    /** The message tied to the field with this hook through `aria-describedby`. */
+    const messageOf = (hook: string) => {
+      const input = root!.querySelector<HTMLInputElement>(`[data-e2e=${hook}]`)!
+      const ids = (input.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean)
+      return ids.map((id) => window.document.getElementById(id)?.textContent ?? "").join(" ")
+    }
+
+    it("shows the translated refusal under the first name, focuses it and sends nothing", async () => {
+      const sent = await saveName(<ProfileView section="account" />, "Ada King", "Lovelace")
+
+      expect(sent).toEqual([])
+      expect(messageOf("profile-first-name")).toContain(
+        "Use 1 to 50 characters on one line, with no hidden characters.",
+      )
+      expect(messageOf("profile-last-name")).not.toContain("hidden characters")
+      expect(window.document.activeElement?.getAttribute("data-e2e")).toBe("profile-first-name")
+    })
+
+    it("shows the refusal in the person's language, never arktype's English", async () => {
+      const german = createTranslator({ language: `de`, catalogs: [{ source: appDe }] })
+      const sent = await saveName(
+        <I18nContext.Provider value={german}>
+          <ProfileView section="account" />
+        </I18nContext.Provider>,
+        "Ada",
+        "Love\tlace",
+      )
+
+      expect(sent).toEqual([])
+      expect(messageOf("profile-last-name")).toContain(
+        "1 bis 50 Zeichen in einer Zeile, ohne unsichtbare Zeichen.",
+      )
+      expect(messageOf("profile-last-name")).not.toContain("must be")
+    })
+  })
+
+  describe("push key", () => {
+    const UNAVAILABLE = "Can't add this device right now. Try again later."
+    let refuse: typeof fetch | null = null
+    afterEach(() => {
+      if (refuse) globalThis.fetch = refuse
+      refuse = null
+    })
+    /**
+     * The push section once the page's reads settled, with `key` answering every read of the key
+     * until the test ends.
+     */
+    async function pushSection(key: () => Promise<Response>) {
+      const others = refuse = globalThis.fetch
+      globalThis.fetch = (input, init) =>
+        String(input).endsWith("/api/push/public-key") ? key() : others(input, init)
+      await open("/profile/notifications", <ProfileView section="notifications" />)
+      await settle()
+      return () => root!.querySelector("[data-e2e=push-devices]")!.textContent
+    }
+    const press = () =>
+      act(() => root!.querySelector<HTMLElement>("[data-e2e=push-register]")!.click())
+
+    it("lets Add this device ask the browser when the key was read", async () => {
+      const text = await pushSection(() => Promise.resolve(Response.json({ publicKey: "AQAB" })))
+      expect(text()).not.toContain(UNAVAILABLE)
+
+      // Past the key, the browser is asked; this DOM has no service worker, so that step fails.
+      await press()
+      await settle()
+      expect(text()).toContain("Could not add this device.")
+    })
+
+    it("says no device can be added when the server refuses the key, and still says it once Add this device is pressed", async () => {
+      const text = await pushSection(() =>
+        Promise.resolve(Response.json({ error: { message: "No" } }, { status: 503 }))
+      )
+      expect(text()).toContain(UNAVAILABLE)
+
+      await press()
+      await settle()
+      expect(text()).toContain(UNAVAILABLE)
+    })
+
+    it("reads the key again when Add this device is pressed after a failed read", async () => {
+      let reads = 0
+      const text = await pushSection(() => {
+        reads++
+        return reads === 1
+          ? Promise.reject(new TypeError("Failed to fetch"))
+          : Promise.resolve(Response.json({ publicKey: "AQAB" }))
+      })
+      expect(text()).toContain(UNAVAILABLE)
+
+      // The second read answers, so the browser is asked; this DOM has no service worker.
+      await press()
+      await settle()
+      expect(reads).toBe(2)
+      expect(text()).not.toContain(UNAVAILABLE)
+      expect(text()).toContain("Could not add this device.")
+    })
+
+    it("registers this browser under the device id it stored before, not a new one", async () => {
+      const subscription = {
+        toJSON: () => ({
+          endpoint: `https://push.example.invalid/kept`,
+          keys: { auth: `auth`, p256dh: `p256dh` },
+        }),
+      }
+      const registration = { pushManager: { subscribe: () => Promise.resolve(subscription) } }
+      Object.defineProperty(navigator, `serviceWorker`, {
+        configurable: true,
+        value: {
+          ready: Promise.resolve(registration),
+          getRegistration: () => Promise.resolve(undefined),
+        },
+      })
+      localStorage.setItem(`push:device-id`, `device-kept`)
+      const real = profileStore.registerPush
+      const ids: string[] = []
+      profileStore.registerPush = (deviceId) => {
+        ids.push(deviceId)
+        return Promise.resolve({ ok: true })
+      }
+      try {
+        await pushSection(() => Promise.resolve(Response.json({ publicKey: `AQAB` })))
+        await press()
+        await settle()
+        expect(ids).toEqual([`device-kept`])
+      } finally {
+        profileStore.registerPush = real
+        localStorage.removeItem(`push:device-id`)
+        delete (navigator as { serviceWorker?: unknown }).serviceWorker
+      }
+    })
+
+    it("says no device can be added when the server cannot be reached for the key", async () => {
+      const text = await pushSection(() => Promise.reject(new TypeError("Failed to fetch")))
+      expect(text()).toContain(UNAVAILABLE)
+    })
+  })
+
+  it("shows the API tokens section, its link and its read with the notes on or off", async () => {
+    const reads: string[] = []
+    const refuse = globalThis.fetch
+    globalThis.fetch = (input, init) => {
+      reads.push(String(input))
+      return refuse(input, init)
+    }
+    const visit = async () => {
+      reads.length = 0
+      const { history } = await open("/profile/api-tokens", ROUTED)
+      await settle()
+      const seen = {
+        at: history.at(-1),
+        link: root!.querySelector(`[data-e2e=settings-nav] a[href="/profile/api-tokens"]`) !== null,
+        section: root!.querySelector("[data-e2e=api-tokens]") !== null,
+        read: reads.some((url) => url.endsWith("/api/tokens")),
+      }
+      await act(() => render(null, root!))
+      root!.remove()
+      root = null
+      return seen
+    }
+
+    try {
+      const on = await visit()
+      configureModules({ notes: false })
+      const off = await visit()
+
+      expect(on).toEqual({ at: "/profile/api-tokens", link: true, section: true, read: true })
+      expect(off).toEqual(on)
+    } finally {
+      globalThis.fetch = refuse
+      configureModules({})
+    }
+  })
+
+  describe("revoking two apps and a token at once", () => {
+    const apps = ["one.example.org", "two.example.org", "Backup script"].map((name, index) => ({
+      id: `7b6d8d6c-1af5-4f04-8ae4-b1ee5d11100${index}`,
+      name,
+      groupId: "7b6d8d6c-1af5-4f04-8ae4-b1ee5d111009",
+      groupName: "Personal",
+      access: 1,
+      createdAt: "2026-10-01T10:00:00.000Z",
+      expiresAt: null,
+      lastUsedAt: null,
+      app: name === "Backup script" ? undefined : { host: name, selfName: null },
+    }))
+    const [one, two, script] = apps
+    const revokeOf = (id: string) =>
+      root!.querySelector<HTMLElement>(`[data-e2e=api-token-revoke-${id}]`)
+    const press = (button: Element | null | undefined) =>
+      act(() => {
+        button!.dispatchEvent(
+          new window.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event,
+        )
+      })
+    /** Presses Revoke on a row and confirms, each drawn before the next. */
+    const revoke = async (id: string) => {
+      revokeOf(id)!.focus()
+      await press(revokeOf(id))
+      await press(
+        Array.from(
+          globalThis.document.querySelectorAll("[data-e2e=api-token-revoke-confirm] button"),
+        ).find((button) => button.textContent?.startsWith("Revoke")),
+      )
+    }
+
+    /** Confirms every revoke before the server answers either, then lets it answer in turn. */
+    async function revokeAll(firstAnswer: () => Response) {
+      const refuse = globalThis.fetch
+      const sent: string[] = []
+      const live = new Set(apps)
+      const answers = new Map<string, () => void>()
+      globalThis.fetch = (input, init) => {
+        const url = String(input)
+        if (url.endsWith("/api/tokens")) {
+          return Promise.resolve(Response.json({ tokens: [...live] }))
+        }
+        const app = apps.find((each) => url.endsWith(`/api/tokens/${each.id}`))
+        if (!app || init?.method !== "DELETE") return refuse(input, init)
+        sent.push(app.name)
+        return new Promise((done) =>
+          answers.set(app.id, () => {
+            const answer = app === one ? firstAnswer() : Response.json({ ok: true })
+            if (answer.ok) live.delete(app)
+            done(answer)
+          })
+        )
+      }
+      try {
+        await open("/profile/api-tokens", ROUTED)
+        await settle()
+        for (const app of apps) await revoke(app.id)
+        const busy = apps.map((app) => revokeOf(app.id)?.getAttribute("aria-busy"))
+        for (const app of apps) {
+          answers.get(app.id)?.()
+          await settle()
+          await settle()
+        }
+        return {
+          sent,
+          busy,
+          rows: apps.filter((app) => revokeOf(app.id)).map((app) => app.name),
+          said: toasts.list.value.map(({ title, body }) => [title, body]),
+          alerts: Array.from(
+            root!.querySelectorAll("[data-e2e=api-tokens] [role=alert]"),
+            (alert) => alert.textContent,
+          ).filter((text) => text?.includes("example.org")),
+        }
+      } finally {
+        globalThis.fetch = refuse
+      }
+    }
+
+    it("sends all, ends all and names each in a message of its own", async () => {
+      expect(await revokeAll(() => Response.json({ ok: true }))).toEqual({
+        sent: [one.name, two.name, script.name],
+        busy: ["true", "true", "true"],
+        rows: [],
+        said: [
+          ["Access revoked", `${one.name} can no longer read your runs, queue and spend.`],
+          ["Access revoked", `${two.name} can no longer read your runs, queue and spend.`],
+          ["Token revoked", `“${script.name}” no longer works.`],
+        ],
+        alerts: [],
+      })
+    })
+
+    it("keeps the first app with its failure when the server refuses it and ends the others", async () => {
+      const refusal = () =>
+        Response.json({ error: { code: "NO", message: "Not now." } }, { status: 409 })
+      expect(await revokeAll(refusal)).toEqual({
+        sent: [one.name, two.name, script.name],
+        busy: ["true", "true", "true"],
+        rows: [one.name],
+        said: [
+          ["Access revoked", `${two.name} can no longer read your runs, queue and spend.`],
+          ["Token revoked", `“${script.name}” no longer works.`],
+        ],
+        alerts: [`Could not revoke “${one.name}”. Not now.`],
+      })
+    })
+  })
+
+  describe("with an app or credentials that ended elsewhere", () => {
+    const clientId = "0197a3c2-5b1e-7f04-8ae4-b1ee5d111009"
+    const approval = (id: string, name: string, groupName = "Personal") => ({
+      id: `7b6d8d6c-1af5-4f04-8ae4-b1ee5d1110${id}`,
+      name,
+      groupId: `group of ${groupName}`,
+      groupName,
+      access: 1,
+      createdAt: "2026-10-01T10:00:00.000Z",
+      expiresAt: null,
+      lastUsedAt: null,
+      app: { host: "oauth.example.com", selfName: null, clientId },
+    })
+    const pair = (id: string, name: string) => ({
+      id,
+      name,
+      redirectUri: "https://oauth.example.com/callback",
+      createdAt: "2026-10-04T10:00:00.000Z",
+    })
+    const gemini = pair(clientId, "Gemini")
+    const helper = pair("0197b4d3-6c2f-7f04-8ae4-b1ee5d111009", "Helper")
+    const press = (selector: string, label?: string) =>
+      act(() => {
+        const button = Array.from(globalThis.document.querySelectorAll(selector))
+          .find((one) => label === undefined || one.textContent?.trim() === label)
+        button!.dispatchEvent(
+          new window.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event,
+        )
+      })
+    const confirmDelete = () =>
+      press("[data-e2e=app-credentials-delete-confirm] button", "Delete credentials")
+    const text = (hook: string) => root!.querySelector(`[data-e2e=${hook}]`)?.textContent
+
+    interface Held {
+      tokens: ReturnType<typeof approval>[]
+      credentials: ReturnType<typeof pair>[]
+    }
+
+    /**
+     * The page over a server holding `held`, which the test changes in place. Each delete waits
+     * until the test lets it `answer`; a row not held is a 404.
+     */
+    async function visit(
+      held: Held,
+      run: (
+        answer: (id: string) => Promise<void>,
+        sent: ReadonlyMap<string, unknown>,
+      ) => Promise<void>,
+    ) {
+      const refuse = globalThis.fetch
+      const answers = new Map<string, () => void>()
+      globalThis.fetch = (input, init) => {
+        const url = String(input)
+        if (init?.method === "DELETE") {
+          const id = url.split("/").at(-1)!
+          return new Promise((done) =>
+            answers.set(id, () => {
+              const known = [...held.tokens, ...held.credentials].some((one) => one.id === id)
+              held.tokens = held.tokens.filter((one) => one.id !== id)
+              held.credentials = held.credentials.filter((one) => one.id !== id)
+              done(
+                known
+                  ? Response.json({ ok: true })
+                  : Response.json({ error: { code: "NO", message: "Not found" } }, { status: 404 }),
+              )
+            })
+          )
+        }
+        if (url.endsWith("/api/tokens")) return Promise.resolve(Response.json(held))
+        if (url.endsWith("/api/app-credentials")) return Promise.resolve(Response.json(held))
+        return refuse(input, init)
+      }
+      try {
+        await open("/profile/api-tokens", ROUTED)
+        await settle()
+        await run(async (id) => {
+          answers.get(id)!()
+          await settle()
+          await settle()
+        }, answers)
+      } finally {
+        globalThis.fetch = refuse
+      }
+    }
+
+    it("names an app whose row left the list while its dialog was open, and says it still has access", async () => {
+      const [backup, old, elsewhere] = [
+        approval("01", "Backup"),
+        approval("02", "Gemini"),
+        approval("03", "Gemini", "Work"),
+      ]
+      const held: Held = { tokens: [backup, old, elsewhere], credentials: [] }
+      await visit(held, async (answer) => {
+        await press(`[data-e2e=api-token-revoke-${backup.id}]`)
+        await press("[data-e2e=api-token-revoke-confirm] button", "Revoke access")
+        await press(`[data-e2e=api-token-revoke-${old.id}]`)
+        held.tokens = [backup, elsewhere]
+        await answer(backup.id)
+        expect(text(`api-token-${old.id}`)).toBeUndefined()
+
+        await press("[data-e2e=api-token-revoke-confirm] button", "Revoke access")
+        await answer(old.id)
+        expect(text(`api-token-revoke-failed-${old.id}`)).toBe(
+          "Could not revoke “Gemini”. The app was approved more than once and still has access. Revoke it in the list.",
+        )
+      })
+    })
+
+    // https://github.com/spy4x/seed/issues/2611
+    it("sends both deletes confirmed one after the other, before the first is answered", async () => {
+      await visit({ tokens: [], credentials: [helper, gemini] }, async (_answer, sent) => {
+        for (const one of [helper, gemini]) {
+          await press(`[data-e2e=app-credentials-delete-${one.id}]`)
+          await confirmDelete()
+        }
+        expect([...sent.keys()]).toEqual([helper.id, gemini.id])
+      })
+    })
+
+    it("names credentials that left the list while their dialog was open", async () => {
+      const held: Held = { tokens: [], credentials: [helper, gemini] }
+      await visit(held, async (answer) => {
+        await press(`[data-e2e=app-credentials-delete-${helper.id}]`)
+        await confirmDelete()
+        await press(`[data-e2e=app-credentials-delete-${gemini.id}]`)
+        held.credentials = [helper]
+        await answer(helper.id)
+        expect(text(`app-credentials-${gemini.id}`)).toBeUndefined()
+
+        await confirmDelete()
+        await answer(gemini.id)
+        expect(text(`app-credentials-delete-failed-${gemini.id}`))
+          .toBe("The credentials “Gemini” are already deleted.")
+      })
+    })
+
+    it("takes an app off the page when its credentials turn out to be deleted already", async () => {
+      const app = approval("02", "Gemini")
+      const held: Held = { tokens: [app], credentials: [gemini] }
+      await visit(held, async (answer) => {
+        expect(text(`api-token-${app.id}`)).toContain("Gemini")
+        await press(`[data-e2e=app-credentials-delete-${gemini.id}]`)
+        await confirmDelete()
+        Object.assign(held, { tokens: [], credentials: [] })
+        await answer(gemini.id)
+        expect(text(`app-credentials-delete-failed-${gemini.id}`)).toContain("already deleted")
+        expect(text(`api-token-${app.id}`)).toBeUndefined()
+      })
+    })
+  })
+
+  it("draws no picture row, data export, its read or the delete card's export link with files off, and draws them on", async () => {
+    const reads: string[] = []
+    const refuse = globalThis.fetch
+    globalThis.fetch = (input, init) => {
+      reads.push(String(input))
+      return refuse(input, init)
+    }
+    const has = (hook: string) => root!.querySelector(`[data-e2e=${hook}]`) !== null
+    const visit = async () => {
+      reads.length = 0
+      await open("/profile/account", ROUTED)
+      await settle()
+      const account = {
+        picture: has("profile-picture-row"),
+        dataExport: has("data-export-row"),
+        read: reads.some((url) => url.endsWith("/api/account/data-export")),
+      }
+      await act(() => render(null, root!))
+      root!.remove()
+      await open("/profile/danger-zone", ROUTED)
+      await settle()
+      const seen = { ...account, exportLink: has("account-delete-export-link") }
+      await act(() => render(null, root!))
+      root!.remove()
+      root = null
+      return seen
+    }
+
+    try {
+      const on = await visit()
+      configureModules({ files: false })
+      const off = await visit()
+
+      expect(on).toEqual({ picture: true, dataExport: true, read: true, exportLink: true })
+      expect(off).toEqual({ picture: false, dataExport: false, read: false, exportLink: false })
+    } finally {
+      globalThis.fetch = refuse
+      configureModules({})
+    }
+  })
+
+  describe("revoking two apps and a token at once", () => {
+    const apps = ["one.example.org", "two.example.org", "Backup script"].map((name, index) => ({
+      id: `7b6d8d6c-1af5-4f04-8ae4-b1ee5d11100${index}`,
+      name,
+      ...(name === "Backup script"
+        ? { groupId: "7b6d8d6c-1af5-4f04-8ae4-b1ee5d111009", groupName: "Personal" }
+        : {
+          groupId: null,
+          groupName: null,
+          app: { clientId: `https://${name}/client.json`, host: name, selfName: null },
+        }),
+      access: 1,
+      createdAt: "2026-10-01T10:00:00.000Z",
+      expiresAt: null,
+      lastUsedAt: null,
+    }))
+    const [one, two, script] = apps
+    const revokeOf = (id: string) =>
+      root!.querySelector<HTMLElement>(`[data-e2e=api-token-revoke-${id}]`)
+    const press = (button: Element | null | undefined) =>
+      act(() => {
+        button!.dispatchEvent(
+          new window.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event,
+        )
+      })
+    /** Presses Revoke on a row and confirms, each drawn before the next. */
+    const revoke = async (id: string) => {
+      revokeOf(id)!.focus()
+      await press(revokeOf(id))
+      await press(
+        Array.from(
+          globalThis.document.querySelectorAll("[data-e2e=api-token-revoke-confirm] button"),
+        ).find((button) => button.textContent?.startsWith("Revoke")),
+      )
+    }
+
+    /** Confirms every revoke before the server answers either, then lets it answer in turn. */
+    async function revokeAll(firstAnswer: () => Response) {
+      const refuse = globalThis.fetch
+      const sent: string[] = []
+      const live = new Set(apps)
+      const answers = new Map<string, () => void>()
+      globalThis.fetch = (input, init) => {
+        const url = String(input)
+        if (url.endsWith("/api/tokens")) {
+          return Promise.resolve(Response.json({ tokens: [...live] }))
+        }
+        const app = apps.find((each) => url.endsWith(`/api/tokens/${each.id}`))
+        if (!app || init?.method !== "DELETE") return refuse(input, init)
+        sent.push(app.name)
+        return new Promise((done) =>
+          answers.set(app.id, () => {
+            const answer = app === one ? firstAnswer() : Response.json({ ok: true })
+            if (answer.ok) live.delete(app)
+            done(answer)
+          })
+        )
+      }
+      try {
+        await open("/profile/api-tokens", ROUTED)
+        await settle()
+        for (const app of apps) await revoke(app.id)
+        const busy = apps.map((app) => revokeOf(app.id)?.getAttribute("aria-busy"))
+        for (const app of apps) {
+          answers.get(app.id)?.()
+          await settle()
+          await settle()
+        }
+        return {
+          sent,
+          busy,
+          rows: apps.filter((app) => revokeOf(app.id)).map((app) => app.name),
+          said: toasts.list.value.map((toast) => toast.body),
+          alerts: Array.from(
+            root!.querySelectorAll("[data-e2e=api-tokens] [role=alert]"),
+            (alert) => alert.textContent,
+          ).filter((text) => text?.includes("example.org")),
+        }
+      } finally {
+        globalThis.fetch = refuse
+      }
+    }
+
+    it("sends all, ends all and names each in a message of its own", async () => {
+      expect(await revokeAll(() => Response.json({ ok: true }))).toEqual({
+        sent: [one.name, two.name, script.name],
+        busy: ["true", "true", "true"],
+        rows: [],
+        said: [
+          `${one.name} can no longer read your runs, queue and spend.`,
+          `${two.name} can no longer read your runs, queue and spend.`,
+          `“${script.name}” no longer works.`,
+        ],
+        alerts: [],
+      })
+    })
+
+    it("keeps the first app with its failure when the server refuses it and ends the others", async () => {
+      const refusal = () =>
+        Response.json({ error: { code: "NO", message: "Not now." } }, { status: 409 })
+      expect(await revokeAll(refusal)).toEqual({
+        sent: [one.name, two.name, script.name],
+        busy: ["true", "true", "true"],
+        rows: [one.name],
+        said: [
+          `${two.name} can no longer read your runs, queue and spend.`,
+          `“${script.name}” no longer works.`,
+        ],
+        alerts: [`Could not revoke “${one.name}”. Not now.`],
+      })
+    })
+  })
+
+  it("opens Notifications on a person back from Slack, says how it ended once, and ignores the unknown", async () => {
+    const refuse = answer({
+      "/api/slack": () => Response.json({ enabled: true, installs: [] }),
+    })
+    const outcome = () => root!.querySelector("[data-e2e=slack-outcome]")
+    try {
+      const { history, go } = await open("/profile?slack=cancelled", ROUTED)
+      await settle()
+      expect(history).toEqual(["/profile/notifications"])
+      expect(outcome()?.textContent).toContain("Slack was not connected")
+
+      await go("/profile/account")
+      await go("/profile/notifications")
+      await settle()
+      expect(root!.querySelector("[data-e2e=slack-add]")).not.toBe(null)
+      expect(outcome()?.textContent).toBe(undefined)
+
+      await go("/profile?slack=nonsense")
+      expect(history.at(-1)).toBe("/profile?slack=nonsense")
+    } finally {
+      globalThis.fetch = refuse
+    }
+  })
+
+  it("says in the picture row that a preparing picture is prepared and a refused one could not be used, and says neither for a ready one or none", async () => {
+    const signedIn = sessionState.value
+    const shown = async (pictureState: PictureState | null) => {
+      sessionState.value = {
+        ...signedIn,
+        user: { ...signedIn.user!, pictureId: pictureState ? `p1` : null, pictureState },
+      }
+      await open("/profile/account", ROUTED)
+      await settle()
+      const status = root!.querySelector(`[data-e2e=profile-picture-status]`)!
+      const seen = { text: status.textContent, hidden: status.classList.contains("sr-only") }
+      await act(() => render(null, root!))
+      root!.remove()
+      root = null
+      return seen
+    }
+
+    try {
+      expect(await shown(PictureState.Preparing)).toEqual({
+        text: "Preparing your picture…",
+        hidden: false,
+      })
+      expect(await shown(PictureState.Refused)).toEqual({
+        text: "We could not use that picture. Choose another one.",
+        hidden: false,
+      })
+      expect(await shown(PictureState.Ready)).toEqual({ text: "", hidden: true })
+      expect(await shown(null)).toEqual({ text: "", hidden: true })
+    } finally {
+      sessionState.value = signedIn
+    }
+  })
+
+  it("lists notes in the data export only when notes are on", async () => {
+    const state = () => root!.querySelector("[data-e2e=data-export-state]")?.textContent ?? ""
+    await open("/profile/account", <ProfileView section="account" />)
+    await settle()
+    const on = state()
+    await act(() => render(null, root!))
+    root!.remove()
+    configureModules({ notes: false })
+
+    try {
+      await open("/profile/account", <ProfileView section="account" />)
+      await settle()
+
+      expect(on).toContain("group memberships, notes, chat questions")
+      expect(state()).toContain("group memberships, chat questions")
+    } finally {
+      configureModules({})
+    }
+  })
+
+  describe("weekly digest", () => {
+    const on: WeeklyDigestState = {
+      on: true,
+      weekday: 2,
+      hour: 8,
+      timeZone: "Europe/Berlin",
+      nextAt: "2026-12-22T07:00:00.000Z",
+    }
+    const real = { ...weeklyDigestCalls }
+    afterEach(() => {
+      Object.assign(weeklyDigestCalls, real)
+    })
+
+    it("shows the saved setting under Notifications and saves a change through the save operation", async () => {
+      const saved: WeeklyDigestSetting[] = []
+      Object.assign(weeklyDigestCalls, {
+        get: () => Promise.resolve(on),
+        save: (setting: WeeklyDigestSetting) => {
+          saved.push(setting)
+          return Promise.resolve({ on: false })
+        },
+      })
+      await open("/profile/notifications", ROUTED)
+      await settle()
+      expect(root!.querySelector("[data-e2e=digest-hour]")).not.toBeNull()
+
+      await act(() => {
+        const hour = root!.querySelector<HTMLSelectElement>("[data-e2e=digest-hour]")!
+        hour.value = "21"
+        hour.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event)
+      })
+      await submitAt("digest-save")
+      await settle()
+
+      expect(saved).toEqual([{ on: true, weekday: 2, hour: 21, timeZone: "Europe/Berlin" }])
+    })
+
+    it("shows the error alone, with no control, when the setting cannot be read", async () => {
+      Object.assign(weeklyDigestCalls, { get: () => Promise.reject(new Error("down")) })
+      await open("/profile/notifications", ROUTED)
+      await settle()
+
+      expect(root!.querySelector("[data-e2e=digest-on]")).toBeNull()
+      expect(root!.querySelector("[data-e2e=digest-section]")!.textContent).toContain(
+        "Can't read your digest setting",
+      )
+    })
   })
 })

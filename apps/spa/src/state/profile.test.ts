@@ -1,7 +1,8 @@
 import { expect } from "@std/expect"
 import { afterEach, describe, it } from "@std/testing/bdd"
 import { RealtimeRequestError } from "@spy4x/realtime"
-import { type User, type UserPushTokenPublic, UserRole } from "@domain/identity"
+import { PictureState, type User, type UserPushTokenPublic, UserRole } from "@domain/identity"
+import { memoryReads } from "./memory-reads.ts"
 import { createProfileStore } from "./profile.ts"
 import { sessionState } from "./session.ts"
 
@@ -17,15 +18,18 @@ const subscription = {
 function harness(
   answers: { user?: User; devices?: UserPushTokenPublic[] } = {},
 ) {
+  const queries: string[] = []
   const commands: { name: string; payload: unknown }[] = []
   let failWith: unknown = null
   const store = createProfileStore({
-    query: (name) =>
-      Promise.resolve(
+    query: (name) => {
+      queries.push(name)
+      return Promise.resolve(
         name === "profile.get"
           ? { user: answers.user ?? user("Ada") }
           : { devices: answers.devices ?? [] },
-      ) as Promise<never>,
+      ) as Promise<never>
+    },
     command: (name, payload) => {
       commands.push({ name, payload })
       if (failWith) return Promise.reject(failWith)
@@ -34,12 +38,12 @@ function harness(
       >
     },
   })
-  return { store, commands, failNextWith: (error: unknown) => (failWith = error) }
+  return { store, queries, commands, failNextWith: (error: unknown) => (failWith = error) }
 }
 
 describe("profile store", () => {
   afterEach(() => {
-    sessionState.value = { ...sessionState.value, user: null }
+    sessionState.value = { ...sessionState.value, user: null, viewAs: undefined }
   })
 
   it("reads the profile and the push devices again, as a hint from another tab asks", async () => {
@@ -64,9 +68,24 @@ describe("profile store", () => {
     expect(sessionState.value.user?.role).toBe(UserRole.OPERATOR)
   })
 
+  for (const pictureState of [PictureState.Ready, PictureState.Refused]) {
+    it(`refreshes a preparing picture to ${PictureState[pictureState]} without reloading`, async () => {
+      const owner = { ...user("Ada"), pictureId: "p1" }
+      sessionState.value = {
+        ...sessionState.value,
+        user: { ...owner, pictureState: PictureState.Preparing },
+      }
+      const { store } = harness({ user: { ...owner, pictureState } })
+      await store.refresh()
+      expect(sessionState.value.user?.pictureState).toBe(pictureState)
+    })
+  }
+
   it("saves the profile as a profile.update command and shows the saved name", async () => {
     const { store, commands } = harness()
 
+    const viewAs = { operatorId: 7, operatorName: "Ada" }
+    sessionState.value = { ...sessionState.value, user: user("Ada"), viewAs }
     const result = await store.saveProfile("Grace", "Lovelace")
 
     expect(result).toEqual({ ok: true })
@@ -74,6 +93,7 @@ describe("profile store", () => {
       { name: "profile.update", payload: { firstName: "Grace", lastName: "Lovelace" } },
     ])
     expect(sessionState.value.user?.firstName).toBe("Grace")
+    expect(sessionState.value.viewAs).toEqual(viewAs)
   })
 
   it("passes on the server's message when saving is refused, and leaves the name alone", async () => {
@@ -147,6 +167,65 @@ describe("profile store", () => {
 
     expect(sessionState.value.user?.firstName).toBe("Missed while down")
     expect(store.pushDevices.value.map((d) => d.deviceId)).toEqual(["phone"])
+  })
+
+  // https://github.com/spy4x/seed/issues/2841
+  for (const next of [null, user("Signed in again")]) {
+    it(`ignores a late refresh after ${next ? "the same user signs back in" : "sign-out"}`, async () => {
+      const { store } = harness({ devices: [device("phone")] })
+      sessionState.value = { ...sessionState.value, user: user("Ada") }
+      const pending = store.refresh()
+      store.reset()
+      sessionState.value = { ...sessionState.value, user: next }
+      await pending
+
+      expect([sessionState.value.user, store.pushDevices.value]).toEqual([next, []])
+    })
+  }
+
+  it("ignores offline devices returned after reset", async () => {
+    const cache = memoryReads()
+    const answer = { user: user("Ada"), devices: [device("phone")] }
+    const query = () => Promise.resolve(answer) as Promise<never>
+    const offline = () => Promise.reject(new TypeError("Failed to fetch"))
+    await createProfileStore({ query, command: offline }, cache).refresh()
+    const store = createProfileStore({ query: offline, command: offline }, cache)
+    const pending = store.refresh()
+    store.reset()
+    await pending
+
+    expect(store.pushDevices.value).toEqual([])
+  })
+
+  it("ignores a saved name returned after reset", async () => {
+    const { store } = harness()
+    const pending = store.saveProfile("Grace", "Lovelace")
+    store.reset()
+    expect(await pending).toEqual({ ok: true })
+    expect(sessionState.value.user).toBe(null)
+  })
+
+  for (const action of ["registerPush", "removePush"] as const) {
+    it(`skips the read when ${action} finishes after reset`, async () => {
+      const { store, queries } = harness()
+      const pending = store[action]("phone", subscription)
+      store.reset()
+      expect(await pending).toEqual({ ok: true })
+      expect(queries).toEqual([])
+    })
+  }
+
+  it("keeps commands active when another read starts in the same session", async () => {
+    const { store, queries } = harness()
+    const saved = store.saveProfile("Grace", "Lovelace")
+    const registered = store.registerPush("phone", subscription)
+    const removed = store.removePush("tablet")
+    const read = store.refresh()
+
+    await saved
+    expect(sessionState.value.user?.firstName).toBe("Grace")
+    await Promise.all([registered, removed, read])
+    expect(queries.filter((name) => name === "push.list")).toHaveLength(3)
   })
 
   it("forgets the devices on reset", async () => {

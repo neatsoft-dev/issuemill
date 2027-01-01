@@ -9,7 +9,7 @@
  */
 import { RunMode } from "@domain/engine"
 import { ownerRepo } from "@server/engine-settings/install.ts"
-import { idleHold, projectHold } from "./holds.ts"
+import { projectHold } from "./holds.ts"
 import type { Inputs } from "./mirror.ts"
 import { type Candidate, PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "./plan.ts"
 import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
@@ -21,8 +21,7 @@ import { planRefusal } from "./starter.ts"
  * more, one of them not in its last planning input once that input is {@link PLAN_MIN_GAP_MS}
  * old, or whose last input is missing or {@link PLAN_MAX_AGE_MS} old. A repository with a
  * running planning run of its project, or whose project is stopped or its account held
- * (`projectHold`) or held by an idle hold (`idleHold`), is passed over without a row, as the old
- * tick does an idle hold. Then: a live project's plan the starter would
+ * (`projectHold`), is passed over without a row. Then: a live project's plan the starter would
  * refuse (`planRefusal`) is `skipped`, marked as a refusal, and takes no slot; no lead slot is
  * `skipped`; else a project
  * in `live` (off shadow mode) gets `plan`, carrying the repository and its candidates, and any
@@ -51,7 +50,7 @@ export function planners(
     )
     if (planning) continue
     const project = repo.slice(repo.indexOf(`/`) + 1)
-    if (projectHold(inputs, project) !== null || idleHold(inputs.idleHolds, project, now)) continue
+    if (projectHold(inputs, project) !== null) continue
     const slot: Slot = { project, issue: null, exclusive: false, source: `` }
     const at = { project, issue: null }
     // Refused here, before the slot: the starter would refuse it before its claim, so the same

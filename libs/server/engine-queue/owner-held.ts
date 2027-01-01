@@ -1,5 +1,5 @@
 /**
- * The check before a live project's issue starts as new work (docs/engine-queue.md, step 7): an
+ * The check before a live project's issue starts as new work (docs/queue-pass.md, step 7): an
  * agent that removed `manual` or `needs-decision` did not free the issue, only the owner can, so
  * the queue skips it until the owner comments (spy4x/ringmaster#606). The owner and agents share
  * the account `ENGINE_OWNER`, so the label event alone cannot tell them apart: an agent comments
@@ -7,11 +7,34 @@
  *
  * @module
  */
-import type { GitHub, HistoryEntry } from "./github.ts"
+import type postgres from "postgres"
+import type { GitHub, HistoryEntry, MergeView } from "./github.ts"
 import { install } from "@server/engine-settings/install.ts"
 
+/** The label only the owner works. */
+export const MANUAL = `manual`
+
 /** The labels only the owner may lift. */
-export const OWNER_LABELS = [`manual`, `needs-decision`]
+export const OWNER_LABELS = [MANUAL, `needs-decision`]
+
+/** Whether recovery may work on an issue or a PR: the owner's, open, with no owner label. */
+export const mayWorkOn = (
+  { author, state, labels }: Pick<MergeView, `author` | `state` | `labels`>,
+) =>
+  author?.login === install().owner && state === `OPEN` &&
+  // A PR view may come without labels, and then it is skipped too.
+  labels?.some(({ name }) => OWNER_LABELS.includes(name)) === false
+
+/** Whether an open ask on one of `refs`, in any case, waits on the owner. */
+export const hasOpenAsk = async (
+  sql: postgres.Sql | postgres.TransactionSql,
+  refs: readonly string[],
+) =>
+  (await sql`SELECT 1 FROM asks WHERE lower(issue) = ANY(${
+    refs.map((ref) => ref.toLowerCase())
+  }::text[])
+    AND closed_at IS NULL AND answered_at IS NULL AND kind IN ('action','decision','manual','question')
+    LIMIT 1`).length > 0
 
 /** How close to the label's removal an agent's comment must be to count as its relabel. */
 export const AGENT_WINDOW_MS = 10 * 60_000

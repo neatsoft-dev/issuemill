@@ -55,6 +55,8 @@ export default {
     "other": "يعمل الرمز مرة واحدة فقط، وخلال {count} دقيقة.",
   },
   "EmailCodeMail.ignore": "إذا لم تطلب ذلك، فتجاهل هذه الرسالة، ولن يتغير شيء.",
+  "EmailCodeMail.label":
+    "هذا الرمز لعملية التسجيل التي تحمل العلامة {label}. لا تستخدمه إلا إذا أظهرت صفحة التسجيل العلامة نفسها.",
   "InvitationMail.subject": "دعوة للانضمام إلى «{group}»",
   "InvitationMail.invited":
     "دعاك <strong>{who}</strong> للانضمام إلى «{group}» على {host} بدور {role}.",
@@ -111,7 +113,34 @@ export default {
   "ApiTokenMail.writeUntil": "يمكنه قراءة المجموعة «{group}» وتعديلها، وتنتهي صلاحيته في {date}.",
   "ApiTokenMail.writeForever": "يمكنه قراءة المجموعة «{group}» وتعديلها، ولا تنتهي صلاحيته.",
   "ApiTokenMail.notYou":
-    "إذا لم تكن أنت، فألغِ الرمز من ملفك الشخصي وغيّر كلمة المرور. تغيير كلمة المرور يُلغي كل رموز API المميزة.",
+    "إذا لم تكن أنت، فألغِ الرمز من ملفك الشخصي وغيّر كلمة المرور. تغيير كلمة المرور يُلغي كل رموز API المميزة ووصول كل التطبيقات.",
+  "AppApprovedMail.subject": "تمت الموافقة على تطبيق لاستخدام حسابك",
+  "AppApprovedMail.approved": "تمت الموافقة على {app} لحسابك على {host} في {when}.",
+  "AppApprovedMail.read":
+    "يمكنه قراءة التشغيلات وقائمة الانتظار والإنفاق في كل مجموعاتك حتى {date}. لا يمكنه تغيير أي شيء.",
+  "AppApprovedMail.data": "يُرسَل ما يقرؤه إلى الشركة المسؤولة عن التطبيق.",
+  "AppApprovedMail.notYou":
+    "إذا لم تكن أنت، فألغِ وصوله من ملفك الشخصي وغيّر كلمة المرور. تغيير كلمة المرور يُلغي كل رموز API المميزة ووصول كل التطبيقات.",
+  "AppCredentialsMail.subject": "بيانات اعتماد تطبيق جديدة في حسابك على {host}",
+  "AppCredentialsMail.created":
+    "تم إنشاء بيانات اعتماد باسم «{name}» في {date}. يمكن لتطبيق استخدامها لطلب الوصول إلى حسابك. لا يمكن لأي شيء قراءة بياناتك حتى توافق عليه.",
+  "AppCredentialsMail.sendsBackTo": "سيعيدك التطبيق إلى {host}.",
+  "AppCredentialsMail.notYou":
+    "إذا لم تكن أنت، فغيّر كلمة المرور واحذف بيانات الاعتماد من ملفك الشخصي.",
+  "PersonalBillingMail.trialWhat": "تنتهي الفترة التجريبية لخطة {plan} في <strong>{date}</strong>.",
+  "PersonalBillingMail.trialWithCard":
+    "بعدها يبدأ الاشتراك وتُخصم الرسوم من بطاقتك. لإيقافه، ألغِه من ملفك الشخصي قبل ذلك التاريخ.",
+  "PersonalBillingMail.trialWithoutCard":
+    "للاحتفاظ بالخطة، أضف بطاقة من ملفك الشخصي قبل ذلك التاريخ. عند انتهاء الفترة التجريبية، يبدأ الاشتراك وتُخصم الرسوم من بطاقتك. ومن دون بطاقة، تنتقل إلى الخطة المجانية.",
+  "PersonalBillingMail.paymentWhat": "تعذّر الدفع لخطة {plan}.",
+  "PersonalBillingMail.paymentKept":
+    "تبقى الخطة متاحة لك حتى <strong>{date}</strong> بينما نعيد محاولة الدفع. وللاحتفاظ بها بعد ذلك، حدّث البطاقة من ملفك الشخصي.",
+  "PersonalBillingMail.paymentFree":
+    "أنت الآن على الخطة المجانية. لاستعادة خطتك، حدّث البطاقة من ملفك الشخصي.",
+  "PersonalBillingMail.planWhat":
+    "أُلغيت خطة {plan}، وتنتهي في <strong>{date}</strong>، ثم تنتقل إلى الخطة المجانية.",
+  "PersonalBillingMail.planNext": "غيّرت رأيك؟ جدّد الخطة من ملفك الشخصي قبل ذلك التاريخ.",
+
   "BillingNoticeMail.paidPlan": "مدفوعة",
   "BillingNoticeMail.trialSubject": "تنتهي الفترة التجريبية لخطة {plan} في {date}",
   "BillingNoticeMail.trialWhat":
@@ -130,6 +159,14 @@ export default {
   "BillingNoticeMail.planWhat":
     "أُلغيت خطة {plan} في المجموعة «{group}»، وتنتهي في <strong>{date}</strong>، ثم تنتقل المجموعة إلى الخطة المجانية.",
   "BillingNoticeMail.planNext": "غيّرت رأيك؟ جدّد الخطة من صفحة المجموعة قبل ذلك التاريخ.",
+  "GiftEndingMail.subject": "تنتهي خطة {plan} المُهداة إليك في {date}",
+  "GiftEndingMail.what":
+    "خطة {plan} في المجموعة «{group}» هدية مجانية، وتنتهي في <strong>{date}</strong>.",
+  "GiftEndingMail.next":
+    "بعد ذلك تعود المجموعة إلى خطتها الخاصة، أي الخطة المجانية، ما لم تشترك من صفحة المجموعة.",
+  "FeedbackReplyMail.subject": "ردّنا على ملاحظاتك حول {host}",
+  "FeedbackReplyMail.intro": "هذا ردّنا على الملاحظات التي أرسلتها من {host}:",
+  "FeedbackReplyMail.yours": "رسالتك:",
   "SubscriberConfirmMail.subject": "أكّد اشتراكك في أخبار {host}",
   "SubscriberConfirmMail.asked": "سُجّل هذا البريد الإلكتروني لتلقّي أخبار {host}.",
   "SubscriberConfirmMail.within": "أكّد الاشتراك خلال ثلاثة أيام لتبدأ في تلقّيها.",
@@ -141,4 +178,43 @@ export default {
   "SubscriberWelcomeMail.unsubscribe": "إلغاء الاشتراك",
   "SubscriberIssue.reason": "وصلتك هذه الرسالة لأنك اشتركت في أخبار {host}.",
   "SubscriberIssue.readPost": "اقرأ المقال",
+  "SubscriberIssue.inShort": "باختصار",
+  "WeeklyDigestMail.subject": "أسبوعك في مجموعاتك",
+  "WeeklyDigestMail.intro": "إليك ما فعله الآخرون في مجموعاتك على {host} منذ ملخّصك الأخير.",
+  "WeeklyDigestMail.group": "<strong>{group}</strong>: {changes}.",
+  "WeeklyDigestMail.created": {
+    "zero": "لا ملاحظات جديدة",
+    "one": "ملاحظة جديدة واحدة",
+    "two": "ملاحظتان جديدتان",
+    "few": "{count} ملاحظات جديدة",
+    "many": "{count} ملاحظة جديدة",
+    "other": "{count} ملاحظة جديدة",
+  },
+  "WeeklyDigestMail.edited": {
+    "zero": "لم تُعدَّل أي ملاحظة",
+    "one": "عُدّلت ملاحظة واحدة",
+    "two": "عُدّلت ملاحظتان",
+    "few": "عُدّلت {count} ملاحظات",
+    "many": "عُدّلت {count} ملاحظة",
+    "other": "عُدّلت {count} ملاحظة",
+  },
+  "WeeklyDigestMail.joined": {
+    "zero": "لم ينضم أحد",
+    "one": "انضم شخص واحد",
+    "two": "انضم شخصان",
+    "few": "انضم {count} أشخاص",
+    "many": "انضم {count} شخصًا",
+    "other": "انضم {count} شخص",
+  },
+  "WeeklyDigestMail.more": {
+    "zero": "ولا تغييرات في مجموعات أخرى.",
+    "one": "وهناك تغييرات في مجموعة أخرى.",
+    "two": "وهناك تغييرات في مجموعتين أخريين.",
+    "few": "وهناك تغييرات في {count} مجموعات أخرى.",
+    "many": "وهناك تغييرات في {count} مجموعة أخرى.",
+    "other": "وهناك تغييرات في {count} مجموعة أخرى.",
+  },
+  "WeeklyDigestMail.allGroups": "اعرض كل مجموعاتك",
+  "WeeklyDigestMail.why": "تصلك هذه الرسالة لأنك فعّلت الملخّص الأسبوعي. يمكنك إيقافه بنقرة واحدة:",
+  "WeeklyDigestMail.unsubscribe": "أوقف الملخّص الأسبوعي",
 } satisfies Catalog

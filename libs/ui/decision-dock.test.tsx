@@ -99,9 +99,9 @@ function Host({ props, calls }: { props: Props; calls: Calls }) {
         rows={[ask()]}
         now={NOW}
         online
-        answering={null}
+        answering={new Map()}
         status={null}
-        answeredKey={null}
+        answeredHere={new Set()}
         onAnswer={(row, answer) => calls.answers.push({ title: row.title, answer })}
         onUndo={() => calls.undos++}
         onAnsweredElsewhere={() => calls.elsewhere++}
@@ -138,6 +138,12 @@ async function mount(props: Props = {}) {
 const one = (e2e: string) => document.querySelector<HTMLElement>(`[data-e2e="${e2e}"]`)
 const question = () => document.querySelector<HTMLElement>(`[data-e2e=dock-body] h2`)
 const toggle = () => one(`dock-toggle`)!
+/** A new failed answer, as the answers state holds one. */
+const failure = (row: WaitingRow) => ({
+  row,
+  pending: false,
+  error: `Couldn't save the answer.`,
+})
 const announced = () => one(`decision-dock-announce`)?.textContent ?? ``
 
 async function press(key: string, target: Element = document.body) {
@@ -362,7 +368,10 @@ describe(`a new item`, () => {
 describe(`answering in the dock`, () => {
   it(`disables the card while the answer saves`, async () => {
     const row = ask()
-    await mount({ rows: [row], answering: { key: waitingKey(row), pending: true, error: null } })
+    await mount({
+      rows: [row],
+      answering: new Map([[waitingKey(row), { row, pending: true, error: null }]]),
+    })
     const buttons = [...document.querySelectorAll<HTMLButtonElement>(`[data-e2e=dock-body] button`)]
       .filter((button) => button.textContent?.includes(`Ship today`))
     expect(buttons.length).toBe(1)
@@ -373,10 +382,85 @@ describe(`answering in the dock`, () => {
     const row = ask()
     await mount({
       rows: [row],
-      answering: { key: waitingKey(row), pending: false, error: `Couldn't save the answer.` },
+      answering: new Map([[waitingKey(row), failure(row)]]),
     })
     expect(one(`now-answer-error`)!.textContent).toContain(`Couldn't save the answer.`)
     expect(question()!.textContent).toBe(`Ship v2?`)
+  })
+
+  it(`reports a failed answer once when its card is not the one read, and keeps the row read`, async () => {
+    const first = ask({ title: `First` })
+    const second = ask({ title: `Second` })
+    const failed: string[] = []
+    const dock = await mount({
+      rows: [first, second],
+      onAnswerFailed: (row, error) => failed.push(`${row.title}: ${error}`),
+    })
+    await act(() => one(`decision-dock-next`)!.click())
+    const answering = new Map([[waitingKey(first), failure(first)]])
+    await dock.set({ answering })
+    await dock.set({ now: NOW + 1 })
+    expect(failed).toEqual([`First: Couldn't save the answer.`])
+    expect(question()!.textContent).toBe(`Second`)
+    expect(one(`now-answer-error`)).toBeNull()
+    await act(() => one(`decision-dock-previous`)!.click())
+    expect(one(`now-answer-error`)!.textContent).toContain(`Couldn't save the answer.`)
+    // Answered again and failed again while the other row is read: said again.
+    await act(() => one(`decision-dock-next`)!.click())
+    await dock.set({ answering: new Map([[waitingKey(first), failure(first)]]) })
+    expect(failed.length).toBe(2)
+  })
+
+  it(`reports a failed answer of a collapsed dock, and none for a card that shows it`, async () => {
+    const row = ask()
+    const failed: string[] = []
+    const onAnswerFailed = (row: WaitingRow) => failed.push(row.title)
+    const open = await mount({ rows: [row], onAnswerFailed })
+    await open.set({ answering: new Map([[waitingKey(row), failure(row)]]) })
+    expect(failed).toEqual([])
+    await act(() => toggle().click())
+    expect(failed).toEqual([])
+    await open.set({ answering: new Map([[waitingKey(row), failure(row)]]) })
+    expect(failed).toEqual([`Ship v2?`])
+  })
+
+  it(`reports no failure of a row the run's page shows, also once that page is left`, async () => {
+    const other = `01900000-0000-7000-8000-0000000000f4`
+    const mine = ask({ title: `This run` })
+    const rows = [mine, ask({ title: `Other run`, runId: other })]
+    const failed: string[] = []
+    const answering = new Map([[waitingKey(mine), failure(mine)]])
+    const dock = await mount({
+      rows,
+      skipRun: RUN,
+      answering,
+      onAnswerFailed: (row) => failed.push(row.title),
+    })
+    await dock.set({ skipRun: null })
+    await dock.set({ now: NOW + 1 })
+    expect(failed).toEqual([])
+  })
+
+  it(`shows why an Undo failed after the last answer, not "All answered.", and holds its button while in flight`, async () => {
+    const row = ask()
+    const dock = await mount({ rows: [row] })
+    const status = { text: `Couldn't undo the answer.`, undo: true, failed: true }
+    await dock.set({ rows: [], status, answeredHere: new Set([waitingKey(row)]) })
+    expect(one(`now-answer-status`)!.textContent).toBe(`Couldn't undo the answer.`)
+    await dock.set({ status: { ...status, busy: true } })
+    expect(one(`now-answer-status`)!.textContent).toBe(`Couldn't undo the answer.`)
+    expect((one(`now-answer-status-undo`) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it(`says nothing elsewhere about two rows answered here that leave in one render`, async () => {
+    const rows = [ask({ title: `First` }), ask({ title: `Second` }), ask({ title: `Third` })]
+    const dock = await mount({ rows })
+    await dock.set({
+      rows: [rows[2]],
+      answeredHere: new Set([waitingKey(rows[0]), waitingKey(rows[1])]),
+    })
+    expect(dock.calls.elsewhere).toBe(0)
+    expect(question()!.textContent).toBe(`Third`)
   })
 
   it(`lets a row answered elsewhere leave with "Answered elsewhere."`, async () => {
@@ -428,7 +512,7 @@ describe(`answering in the dock`, () => {
     await focus(one(`outside`)!)
     await focus(question()!)
     const offer = { text: `Answer saved.`, undo: true }
-    await dock.set({ rows: [], status: offer, answeredKey: waitingKey(row) })
+    await dock.set({ rows: [], status: offer, answeredHere: new Set([waitingKey(row)]) })
     const line = one(`now-answer-status`)!
     expect(line.textContent).toBe(`All answered.`)
     expect(document.activeElement).toBe(line)
@@ -448,7 +532,7 @@ describe(`answering in the dock`, () => {
     expect(toggle().getAttribute(`aria-label`)).toBe(`Needs your answer: 2`)
     await focus(question()!)
     const offer = { text: `Answer saved.`, undo: true }
-    await dock.set({ rows: [], status: offer, answeredKey: waitingKey(rows[1]) })
+    await dock.set({ rows: [], status: offer, answeredHere: new Set([waitingKey(rows[1])]) })
     expect(one(`now-answer-status`)!.textContent).toBe(`All answered.`)
     // No badge: the toggle reads, and is named, just "Needs your answer".
     expect(toggle().textContent).toBe(`Needs your answer`)
@@ -459,7 +543,7 @@ describe(`answering in the dock`, () => {
     const row = ask()
     const dock = await mount({ rows: [row] })
     await focus(question()!)
-    await dock.set({ rows: [], saving: true, answeredKey: waitingKey(row) })
+    await dock.set({ rows: [], saving: true, answeredHere: new Set([waitingKey(row)]) })
     expect(one(`decision-dock`)).not.toBeNull()
     await dock.set({ saving: false, status: { text: `Answer saved.`, undo: true } })
     expect(one(`now-answer-status`)!.textContent).toBe(`All answered.`)
@@ -473,7 +557,7 @@ describe(`answering in the dock`, () => {
     await dock.set({
       rows: [],
       status: { text: `Answer saved.`, undo: true },
-      answeredKey: waitingKey(row),
+      answeredHere: new Set([waitingKey(row)]),
     })
     await dock.set({ status: null })
     expect(document.activeElement?.tagName).toBe(`H1`)
@@ -489,11 +573,45 @@ describe(`answering in the dock`, () => {
     await dock.set({
       rows: [second],
       status: { text: `Answer saved.`, undo: true },
-      answeredKey: waitingKey(first),
+      answeredHere: new Set([waitingKey(first)]),
     })
     expect(question()!.textContent).toBe(`Second`)
     expect(document.activeElement).toBe(question())
     expect(one(`now-answer-status`)!.textContent).toBe(`Answer saved.`)
+  })
+
+  it(`answers only the selected manual step on e as focus enters after a refresh`, async () => {
+    const first = ask({ title: `First`, kind: `manual`, options: [] })
+    const step = ask({ title: `Step`, kind: `manual`, options: [] })
+    const dock = await mount({ rows: [first, step] })
+    await act(() => one(`decision-dock-next`)!.click())
+    await focus(one(`outside`)!)
+    await dock.set({ rows: [ask({ since: ago(1) }), first, { ...step }] })
+    expect(question()!.textContent).toBe(`Step`)
+    await press(`e`, document.activeElement!)
+    expect(dock.calls.answers).toEqual([])
+
+    // Press before the focus change has rendered.
+    question()!.focus()
+    await press(`e`, document.activeElement!)
+    expect(dock.calls.answers).toEqual([{ title: `Step`, answer: {} }])
+  })
+
+  it(`ignores e in a manual note, with shortcuts off or while saving`, async () => {
+    const row = ask({ kind: `manual`, options: [] })
+    const dock = await mount({ rows: [row] })
+    await type(`Wait`)
+    await focus(document.querySelector<HTMLTextAreaElement>(`[data-e2e=dock-body] textarea`)!)
+    await press(`e`, document.activeElement!)
+    await dock.set({ singleKeys: false })
+    await focus(question()!)
+    await press(`e`, document.activeElement!)
+    await dock.set({
+      singleKeys: true,
+      answering: new Map([[waitingKey(row), { row, pending: true, error: null }]]),
+    })
+    await press(`e`, document.activeElement!)
+    expect(dock.calls.answers).toEqual([])
   })
 
   it(`marks a manual step done with e, and answers a question with its typed text, trimmed`, async () => {
@@ -533,6 +651,17 @@ describe(`answering in the dock`, () => {
       field.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
     })
   }
+
+  it(`keeps the question and the typed note when the same blocked row is read again`, async () => {
+    const row = ask({ title: `Blocked`, kind: `blocked`, ask: false, askId: null, options: [] })
+    const dock = await mount({ rows: [row] })
+    await type(`Half a note`)
+    await dock.set({ rows: [{ ...row, title: `Renamed` }] })
+    expect(question()!.textContent).toBe(`Renamed`)
+    expect(document.querySelector<HTMLTextAreaElement>(`[data-e2e=dock-body] textarea`)?.value)
+      .toBe(`Half a note`)
+    expect(dock.calls.elsewhere).toBe(0)
+  })
 
   const body = () => one(`dock-body`)!.textContent!
   const COMMENT = `Posts it as a comment on ${isolate(`acme/ringmaster#191`)}.`

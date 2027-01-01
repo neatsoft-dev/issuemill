@@ -1,9 +1,8 @@
 # Backups
 
-> Also on the website: [seedsaas.com/docs/backups](https://seedsaas.com/docs/backups).
-
 How to turn on the daily backup of the database, the web push keys and the file store, and what to
-do when it fails.
+do when it fails. If you back up with a tool of your own instead, read
+[Using your own backup tool](#using-your-own-backup-tool) for what it must save.
 
 **You need:**
 
@@ -17,7 +16,8 @@ With `backup` in `COMPOSE_PROFILES`, a `backup` container saves into a
 
 - the database, as a full `pg_dump`;
 - the web push keys, `infra/configs/vapid.json`, which exist on the server only;
-- the bundled file store ([Files](files.md)): Garage's data blocks and its two newest hourly copies
+- with `files` in `COMPOSE_PROFILES`, the bundled file store ([Files](files.md)), including
+  Garage's data blocks and its two newest hourly copies
   of its metadata.
 
 restic encrypts each snapshot and stores only what changed since the last one. It keeps every
@@ -69,7 +69,8 @@ that project's snapshots only.
 ## When the backup is unhealthy
 
 `docker ps` shows the container as unhealthy when the last complete backup is more than two days
-old. The `BackupMissing` alert ([stack.md](stack.md#alerts)) sends the same news to ntfy.
+old. The `BackupMissing` alert ([stack.md](stack.md#alerts)) sends the same news to ntfy, and
+`BackupNeverSucceeded` does for a backup that has never completed.
 
 1. Read why the run failed:
 
@@ -85,7 +86,12 @@ old. The `BackupMissing` alert ([stack.md](stack.md#alerts)) sends the same news
 | "No repository answers at the address yet; creating one." | Expected on the first run only. Later, check `BACKUP_RESTIC_REPOSITORY`.                                                         |
 | "The repository could not be read"                        | A wrong password, a wrong key or a network failure. restic's own message is above it.                                            |
 
-A failed run is tried again 24 hours later, or after an hour when the repository was locked. A lock
+With the `files` profile, a run counts as complete only when Garage's `data` directory exists and
+the newest folder under `meta/snapshots` holds a nonempty `db.sqlite`. Allow an hour for Garage's
+first snapshot. If it is missing, check Garage's logs and permissions on `.volumes/garage`.
+
+The service retries after an hour if the store is incomplete, snapshots rotate during the copy
+or the repository was locked. Other failures are retried after 24 hours. A lock
 is stale at once when its process is gone from the same container, and 30 minutes after its last
 refresh when it comes from another container, such as the one before a deploy.
 
@@ -99,6 +105,47 @@ deno task compose run --rm backup restic unlock
 The alert resolves by itself 14 days after the last complete backup, because the bundled
 VictoriaMetrics keeps 14 days of data. A "resolved" with no new `Backup done.` line in the log
 means the backup is still broken. A project that never turned the profile on gets no alert.
+
+## Using your own backup tool
+
+You can leave the `backup` profile off and save the server with a tool you already run, such as
+borg, your host's snapshots or a restic job of your own. Run every command below on the server, in
+the app's directory. `<db>` is `DB_NAME` from the env file. Your tool must save:
+
+1. **The database**, as a `pg_dump` in Postgres's custom format, which `pg_restore` can load. Write
+   it inside the `db` container, then copy it out, since `deno task compose` prints its own lines
+   on the terminal and would corrupt a dump sent there:
+
+   ```sh
+   deno task compose exec -T db pg_dump --format=custom -d <db> -f /tmp/db.dump
+   deno task compose cp db:/tmp/db.dump ./db.dump
+   deno task compose exec -T db rm /tmp/db.dump
+   chmod 600 db.dump
+   ```
+
+   Let your tool save `db.dump`. It holds every user's data, so only its owner may read it.
+   Do not copy `.volumes/postgres19` while the database runs: the files change under the copy, and
+   it may not start again.
+2. **The web push keys**, `infra/configs/vapid.json`. They exist on the server only. Without them,
+   every push subscription stops working.
+3. **The bundled file store** ([Files](files.md)): `.volumes/garage/data`, which holds the files,
+   and `.volumes/garage/meta/snapshots`, where Garage writes a copy of its metadata every hour.
+   Leave out the rest of `.volumes/garage/meta`: that database changes under a copy. The folders
+   belong to root, so your tool must read as root. A product on another S3 store relies on that
+   store's own backups instead.
+4. **The env file**. It holds the file store's key, and no backup on the server saves it. It stays
+   on your machine as `infra/envs/.env.prod`, and every deploy copies it to `infra/envs/.env` on
+   the server ([Deploy to a server](deploy.md#the-env-file)). Keep a copy of it away from the
+   server.
+
+Valkey (`kv`) is a cache: it need not be saved.
+
+Rehearse a restore once, as
+[Restore from a backup](restore.md#from-a-copy-made-by-another-tool) says, so you know your copy
+can be read before you need it.
+
+The `BackupMissing` and `BackupNeverSucceeded` alerts watch the bundled container only. Give your
+own tool an alert of its own, or a failed backup goes unnoticed.
 
 ## Next
 

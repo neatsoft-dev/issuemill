@@ -4,8 +4,9 @@
  * - `note <text...>` records the run's progress;
  * - `link <owner/repo#n> --blocked-by <owner/repo#n>` makes one issue wait for another on GitHub;
  * - `done <owner/repo#n> <evidence...>` records that a blocked item's prerequisite or action is
- *   done, so the tick queues the item again;
- * - `push <--urgent|--notice|--good> <title> <body>` asks for one push about the run, which its supervisor sends;
+ *   done, so the tick queues the item again; refused while the item waits on the owner's answer;
+ * - `push <--urgent|--notice|--good> <title> <body>` asks for one push about the run, which its
+ *   supervisor or `finish` sends;
  * - `lesson ...` is `engine:lesson` (docs/engine-lessons.md).
  *
  * Prints nothing itself; the entry script prints the outcome as one JSON line.
@@ -15,12 +16,20 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import type { EnvReader } from "@spy4x/platform/server/process"
+import { isRepo, OLD_REPO } from "@domain/engine"
 import { type LessonCliOutcome, main as lessonCli } from "@server/engine-lessons/cli.ts"
-import type { GitHub } from "@server/engine-queue/github.ts"
-import { PUSH_KINDS, pushArgs } from "@server/engine-pushes/cli.ts"
-import { NTFY_MAX_BYTES } from "@server/engine-pushes/push.ts"
+import type { GitHub } from "@server/engine-queue/+lib.ts"
+import {
+  HELD_BACK,
+  NTFY_MAX_BYTES,
+  PUSH_KINDS,
+  pushArgs,
+  type SecretScan,
+} from "@server/engine-pushes/+lib.ts"
 import { askPush } from "./push-request.ts"
-import { saveEvidence, saveIssueLink, saveNote } from "./store.ts"
+import { runProject } from "./harness.ts"
+import { RunStatus } from "./run.ts"
+import { getRun, saveEvidence, saveIssueLink, saveNote } from "./store.ts"
 
 /** What the commands need. */
 export interface AgentRunDeps {
@@ -28,6 +37,8 @@ export interface AgentRunDeps {
   env: EnvReader
   github: Pick<GitHub, `linkBlockedBy`>
   now(): Date
+  /** Whether a push's title and body are safe to save; a scan that cannot run answers false. */
+  scan: SecretScan
 }
 
 /** The commands, as a refusal lists them. */
@@ -50,6 +61,28 @@ const LINK_REF = /^[a-z\d][a-z\d-]{0,38}\/(?!\.+#)[\w.-]{1,100}#[1-9]\d{0,9}$/i
 
 const refuse = (error: string): LessonCliOutcome => ({ code: 1, body: { success: false, error } })
 const usage = (error: string) => refuse(`${error}\n${USAGE}`)
+
+/** The worker gh shim passes only an optional explicit target. Never trust the worker's cwd. */
+async function checkMerge(args: readonly string[], deps: AgentRunDeps): Promise<LessonCliOutcome> {
+  const denied = refuse(`merge permission not confirmed`)
+  const id = RunId(deps.env.get(`ENGINE_RUN_ID`) ?? deps.env.get(`AGENT_RUN_ID`) ?? ``)
+  if (id instanceof type.errors || args.length > 1) return denied
+  try {
+    const run = await getRun(deps.sql, id)
+    if (run?.status !== RunStatus.Running) return denied
+    const name = (slug: string) => (isRepo(slug) ? OLD_REPO : slug).split(`/`).at(-1)!.toLowerCase()
+    const project = name(run.issue?.split(`#`)[0] ?? runProject(null, run.cwd))
+    const target = args.length ? name(args[0]) : project
+    const rows = await deps.sql`
+      SELECT bool_or(manual_only) AS manual_only FROM queue_projects
+      WHERE lower(project) IN (${project}, ${target}) GROUP BY lower(project)`
+    if (rows.length !== (project === target ? 1 : 2)) return refuse(`no such project`)
+    if (rows.some((row) => row.manual_only !== false)) return refuse(`manual merge required`)
+    return { code: 0, body: { success: true, output: `merge permitted` } }
+  } catch {
+    return denied
+  }
+}
 
 /** Records a note on the run in `ENGINE_RUN_ID`; a process outside a run has none to add it to. */
 async function note(words: readonly string[], deps: AgentRunDeps): Promise<LessonCliOutcome> {
@@ -82,7 +115,7 @@ const EVIDENCE_MAX = 2000
 
 /**
  * Records that the run in `ENGINE_RUN_ID` found a blocked item's prerequisite or action done; the
- * tick queues the item again with the evidence in its handoff (docs/engine-queue.md, "Recorded
+ * tick queues the item again with the evidence in its handoff (docs/queue-review.md, "Recorded
  * evidence"). Every argument is checked before anything is written.
  */
 async function done(args: readonly string[], deps: AgentRunDeps): Promise<LessonCliOutcome> {
@@ -97,6 +130,7 @@ async function done(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
   const saved = await saveEvidence(deps.sql, id.toLowerCase(), issue, evidence, deps.now())
   if (saved === `no run`) return refuse(`no run ${id}`)
   if (saved === `not blocked`) return refuse(`${issue} is not blocked`)
+  if (saved === `waits on owner`) return refuse(`${issue} waits on the owner's answer`)
   return {
     code: 0,
     body: { success: true, output: `recorded: ${issue} is released at the next tick` },
@@ -106,7 +140,8 @@ async function done(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
 /**
  * Asks for one push about the run in `ENGINE_RUN_ID`: `--urgent`, `--notice` or `--good` is
  * required. The title and body are checked as `engine:push` checks them; the run's supervisor
- * sends it.
+ * sends it. The run's page shows a saved push, also one never sent, so the secret scan reads the
+ * text first and {@link HELD_BACK} is saved for one it flags or cannot scan.
  */
 async function push(args: readonly string[], deps: AgentRunDeps): Promise<LessonCliOutcome> {
   let flag: string | undefined
@@ -145,10 +180,16 @@ async function push(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
   }
   const id = RunId(deps.env.get(`ENGINE_RUN_ID`) ?? ``)
   if (id instanceof type.errors) return refuse(`push works only inside a run (no ENGINE_RUN_ID)`)
-  if (!await askPush(deps.sql, id.toLowerCase(), parsed, deps.now())) {
+  const clean = await deps.scan(`${parsed.title}\n${parsed.body}`).catch(() => false)
+  const saved = clean ? parsed : { kind: parsed.kind, ...HELD_BACK }
+  if (!await askPush(deps.sql, id.toLowerCase(), saved, deps.now())) {
     return refuse(`no running run ${id}`)
   }
-  return { code: 0, body: { success: true, output: `asked: the run's supervisor sends it` } }
+  const output = clean
+    ? `asked: the run's supervisor sends it`
+    : `asked, but the text was held back: gitleaks found a secret in the title or body, or could ` +
+      `not run; redact it and ask again`
+  return { code: 0, body: { success: true, output } }
 }
 
 /** Runs the command `args` names and answers its outcome. */
@@ -157,6 +198,7 @@ export async function main(
   deps: AgentRunDeps,
 ): Promise<LessonCliOutcome> {
   const [command, ...rest] = args
+  if (command === `check-merge`) return await checkMerge(rest, deps)
   if (command === `note`) return await note(rest, deps)
   if (command === `link`) return await link(rest, deps)
   if (command === `done`) return await done(rest, deps)

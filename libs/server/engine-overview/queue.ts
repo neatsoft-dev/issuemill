@@ -1,6 +1,6 @@
 import type postgres from "postgres"
 import { type EngineQueue, projectOf, type QueueBlocker } from "@domain/engine"
-import { QueueStatus } from "@server/engine-queue/queue.ts"
+import { QueueStatus } from "@server/engine-queue/+lib.ts"
 import { stringList } from "./json.ts"
 
 /** How many open items the queue card lists at most. */

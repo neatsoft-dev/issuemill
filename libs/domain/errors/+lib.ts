@@ -16,9 +16,15 @@ import { REALTIME_ERROR_CODES, type RealtimeErrorCode } from "@spy4x/realtime"
 import { fieldErrorsSchema } from "@spy4x/validation"
 import type { ApiTokenErrorCode } from "@domain/api-tokens"
 import type { BillingErrorCode, PlanErrorCode } from "@domain/billing"
-import type { BlogErrorCode, BlogSharingErrorCode } from "@domain/blog"
+import type {
+  BlogErrorCode,
+  BlogImageErrorCode,
+  BlogSharingErrorCode,
+  BlogVideoErrorCode,
+} from "@domain/blog"
 import type { CatalogErrorCode } from "@domain/catalog"
 import type { ContactLinkErrorCode } from "@domain/contact-links"
+import type { FeedbackErrorCode } from "@domain/feedback"
 import type { GroupErrorCode, InvitationErrorCode } from "@domain/groups"
 import type {
   AccessErrorCode,
@@ -26,9 +32,12 @@ import type {
   GUEST_REFUSAL_CODE,
   PictureErrorCode,
   SIGN_UP_CLOSED,
+  SLACK_REFUSED,
 } from "@domain/identity"
 import type { ImportErrorCode } from "@domain/imports"
-import type { AttachmentErrorCode, NoteErrorCode } from "@domain/notes"
+import type { NoteErrorCode } from "@domain/notes"
+import type { OperatorTokenErrorCode } from "@domain/operator-tokens"
+import type { AttachmentErrorCode } from "@domain/attachments"
 import type { NotificationErrorCode } from "@domain/notifications"
 import type { SubscriberTokenRefusal } from "@domain/subscribers"
 import type { TagErrorCode } from "@domain/tags"
@@ -36,6 +45,7 @@ import type {
   AccountErrorCode,
   AskAnswerErrorCode,
   CeilingErrorCode,
+  ChatDictationErrorCode,
   ChatErrorCode,
   ChatImageErrorCode,
   GroupLimitErrorCode,
@@ -68,6 +78,13 @@ export const API_ERROR_REASONS = [
   `validation`,
   /** Too many wrong passwords: the account's password check is locked for a while. */
   `PASSWORD_LOCKED`,
+  /** Unknown login and wrong password deliberately share the same refusal. */
+  `INVALID_CREDENTIALS`,
+  `CODE_INCORRECT`,
+  `EMAIL_TAKEN`,
+  `METHOD_IS_LAST`,
+  `PASSWORD_ALREADY_SET`,
+  `SIGN_IN_CODE_UNCONFIRMED`,
   /** The billing provider may have acted although its answer was lost. */
   `result_unknown`,
   /** The billing provider refused the call, so nothing changed. */
@@ -86,6 +103,14 @@ export const API_ERROR_REASONS = [
   `REQUEST_ORIGIN_INVALID`,
   /** A data export was asked for again before a day passed; `details.export` is the last one. */
   `TOO_SOON`,
+  /** The public demo's admin account asked for an action that reaches past the demo's data. */
+  `DEMO_REFUSED`,
+  /** The public demo's admin account tried to sign in anywhere but the admin app. */
+  `DEMO_ADMIN_ELSEWHERE`,
+  /** The call needs the file store, and this server runs with files off (`FILES=false`). */
+  `FILES_OFF`,
+  /** The bot check is on and Cloudflare did not answer in time: nothing was mailed. */
+  `BOT_CHECK_UNAVAILABLE`,
 ] as const
 
 /** Every `reason` an error may carry. Closed: the compiler refuses one that is not listed. */
@@ -95,18 +120,23 @@ export type ErrorReason =
   | EngineWriteRefusal
   | typeof GUEST_REFUSAL_CODE
   | typeof SIGN_UP_CLOSED
+  | typeof SLACK_REFUSED
   | ApiTokenErrorCode
   | BillingErrorCode
   | BlogErrorCode
+  | BlogImageErrorCode
   | BlogSharingErrorCode
+  | BlogVideoErrorCode
   | CatalogErrorCode
   | ContactLinkErrorCode
+  | FeedbackErrorCode
   | GroupErrorCode
   | InvitationErrorCode
   | ImportErrorCode
   | AttachmentErrorCode
   | NoteErrorCode
   | NotificationErrorCode
+  | OperatorTokenErrorCode
   | PictureErrorCode
   | PlanErrorCode
   | SubscriberTokenRefusal
@@ -127,6 +157,7 @@ export type ErrorReason =
   | RunMessageErrorCode
   | ChatErrorCode
   | ChatImageErrorCode
+  | ChatDictationErrorCode
   | AskAnswerErrorCode
   | SpendErrorCode
 

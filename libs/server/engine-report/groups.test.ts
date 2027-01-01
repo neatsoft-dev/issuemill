@@ -26,8 +26,6 @@ function facts(runs: WindowRun[], done: string[] = []): GroupFacts {
       title: `t`,
       prs: [],
       summary: null,
-      stepOf: null,
-      steps: [],
       dependents: [],
     })),
   }

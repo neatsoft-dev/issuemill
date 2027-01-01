@@ -1,3 +1,6 @@
+import { HONEYPOT_FIELD_NAME } from "@spy4x/platform/universal/honeypot"
+import { BOT_CHECK_FIELD } from "@domain/identity"
+
 /** The largest form any page accepts, far above the newsletter forms' address and token. */
 export const MAX_FORM_BYTES = 256 * 1024
 
@@ -10,10 +13,25 @@ function field(form: FormData, name: string): string {
   return typeof value === "string" ? value : ""
 }
 
+/** A text field the form may leave out, such as the page's language: dropped when empty. */
+function optional<Name extends string>(form: FormData, name: Name): { [key in Name]?: string } {
+  const value = field(form, name)
+  return value === "" ? {} : { [name]: value } as { [key in Name]?: string }
+}
+
 /** The page's language a form posts, left out when it posts none. */
 function language(form: FormData): { language?: string } {
-  const value = field(form, "language")
-  return value === "" ? {} : { language: value }
+  return optional(form, "language")
+}
+
+/**
+ * The honeypot field as the form posted it, left out when it posted none: a missing field and an
+ * empty one stay apart, so the API refuses a post that skipped the field. A file counts as filled.
+ */
+function honeypot(form: FormData): Record<string, string> {
+  if (!form.has(HONEYPOT_FIELD_NAME)) return {}
+  const value = form.get(HONEYPOT_FIELD_NAME)
+  return { [HONEYPOT_FIELD_NAME]: typeof value === `string` ? value : `file` }
 }
 
 /**
@@ -21,10 +39,17 @@ function language(form: FormData): { language?: string } {
  * posts the API's field names, and the API's schemas validate every value, so no rule lives here.
  */
 export const API_BODIES = {
+  /**
+   * The address, its list, the page's language, and the honeypot field, the form's ticket and the
+   * bot check's token, which the API checks.
+   */
   subscribe: (form: FormData) => ({
     email: field(form, "email"),
     list: field(form, "list"),
     ...language(form),
+    ...honeypot(form),
+    ...optional(form, "ticket"),
+    ...(form.has(BOT_CHECK_FIELD) ? { [BOT_CHECK_FIELD]: field(form, BOT_CHECK_FIELD) } : {}),
   }),
   /** The list and token a subscription link carries, for its confirm or its unsubscribe. */
   subscriptionToken: (form: FormData) => ({

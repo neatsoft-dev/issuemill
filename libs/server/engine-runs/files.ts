@@ -10,7 +10,7 @@ export interface RunFilesPort {
   /** Creates `path` and its parents; `path` itself gets mode 700 even when it existed. */
   makePrivateDir(path: string): Promise<void>
   /** Writes `text` to a file only its owner may read (mode 600), replacing any content. */
-  writePrivate(path: string, text: string): Promise<void>
+  writePrivate(path: string, text: string | Uint8Array): Promise<void>
   /**
    * Writes `text` to `<path>.tmp` (mode 600), then renames it to `path`, so a reader sees the
    * whole file or none. A second write to `path` replaces it the same way.
@@ -25,6 +25,10 @@ export interface RunFilesPort {
   size(path: string): Promise<number | null>
   /** Removes a file; a missing one is not an error. */
   remove(path: string): Promise<void>
+  /** Removes a folder with all it holds; a missing one is not an error. */
+  removeDir(path: string): Promise<void>
+  /** The names in folder `dir`; empty when it is absent. */
+  list(dir: string): Promise<string[]>
 }
 
 /** Reads at most `max` bytes with `read`; throws when there are more. */

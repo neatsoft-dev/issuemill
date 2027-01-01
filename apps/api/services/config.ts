@@ -1,9 +1,12 @@
-import { ATTACHMENT_UPLOAD_BUDGET } from "@domain/notes"
+import { ATTACHMENT_UPLOAD_BUDGET } from "@domain/attachments"
+import { CONTACT_MESSAGES_PER_IP } from "../middlewares/contact-rate-limit.ts"
 import { OPERATION_BUDGET, type OperationBudget } from "../middlewares/operation-rate-limits.ts"
 import { processEnv } from "@spy4x/platform/server/process"
-import { isSpaOn, readApiEnv } from "./config-env.ts"
+import { isSpaOn, readApiEnv, vapidKeysPath, wholeNumber } from "./config-env.ts"
+import { isDemoMode } from "@server/auth/demo-accounts.ts"
 import type { SignUpMode } from "./sign-up-gate.ts"
 import { readNotesSetup } from "@server/notes/setup.ts"
+import { isSearchInsightsOn } from "@server/search-insights/settings.ts"
 
 const env = readApiEnv(processEnv)
 // loadConfig names a failing variable but not the rule it broke, so this one says it outright.
@@ -11,29 +14,18 @@ if (env.AUTH_COOKIE_SECRET.length < 32) {
   throw new Error("AUTH_COOKIE_SECRET must be at least 32 characters (openssl rand -hex 32)")
 }
 
-/** A setting that is a whole number, or `fallback` when it is unset or empty. */
-function wholeNumber(name: string, value: string | undefined, fallback: number): number {
-  if (value === undefined || value.trim() === "") return fallback
-  const number = Number(value)
-  if (!Number.isSafeInteger(number) || number < 0) {
-    throw new Error(`${name} must be a whole number, 0 or more`)
-  }
-  return number
-}
-
 export class Config {
   env = env.ENV
   authCookieSecret = env.AUTH_COOKIE_SECRET
   authPepper = env.AUTH_PEPPER
   devEmail = env.DEV_EMAIL
-  vapidKeysPath = "./vapid.json"
+  vapidKeysPath = vapidKeysPath(env)
   errorReportDsn = env.ERROR_REPORT_DSN
   /** The client id and secret of each sign-in provider; one without both is off. */
   oauth = {
     google: { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET },
     github: { clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET },
   }
-  timeZone = env.TIMEZONE
   authSessionDurationMin = 60 * 24 * 30 * 2 // 2 months
   /** Who may make an account: anyone, or only people a member invited (`SIGN_UP`). */
   signUp: SignUpMode = env.SIGN_UP ?? `open`
@@ -46,7 +38,9 @@ export class Config {
   spa = isSpaOn(env)
   /** The notes example: on unless `NOTES=false` (`readNotesSetup`); off, nothing serves notes. */
   notes = readNotesSetup(processEnv)
-  /** What one person may upload to note attachments per hour (docs/files.md, "Upload budget"). */
+  /** Whether the palette's searches are counted: on unless `SEARCH_INSIGHTS=false`. */
+  searchInsights = isSearchInsightsOn(processEnv)
+  /** What one person may upload to attachments and pictures per hour (docs/files.md, "Upload budget"). */
   attachmentUploadBudget = {
     files: wholeNumber(
       "ATTACHMENT_UPLOAD_FILES_PER_HOUR",
@@ -82,6 +76,12 @@ export class Config {
       OPERATION_BUDGET.guestQueries,
     ),
   }
+  /** Contact page messages one client address may send an hour (docs/contact.md). */
+  contactMessagesPerHour = wholeNumber(
+    "CONTACT_MESSAGES_PER_HOUR",
+    env.CONTACT_MESSAGES_PER_HOUR,
+    CONTACT_MESSAGES_PER_IP,
+  )
   rateLimiter = {
     windowMs: env.RATE_LIMITER_WINDOW_MS,
     strictLimit: env.RATE_LIMITER_STRICT_LIMIT,
@@ -95,21 +95,29 @@ export class Config {
   webAppUrl = `http${this.isDev ? "" : "s"}://${this.domain}`
   /** The admin app's host, or `null` when it is not deployed and the operator area is off. */
   adminDomain = env.ADMIN_DOMAIN || null
+  /** Whether the public demo is on (docs/demo.md): its public admin account then works. */
+  demo = isDemoMode({ DEMO_MODE: env.DEMO_MODE })
   adminAppUrl = this.adminDomain ? `http${this.isDev ? "" : "s"}://${this.adminDomain}` : null
   /** The proxies allowed to name the client in `X-Real-IP` (`@spy4x/server/http/trusted-proxy`). */
   proxyHosts = (env.PROXY_HOSTS ?? "").split(",").map((host) => host.trim()).filter(Boolean)
   /** The release this process was built from, for the operator area's System page. */
   build = { version: env.APP_VERSION || null, commit: env.APP_COMMIT || null }
 
-  /** The file store's address, bucket and key (docs/files.md). */
-  files = {
-    endpoint: env.S3_ENDPOINT,
-    publicEndpoint: env.S3_PUBLIC_ENDPOINT,
-    region: env.S3_REGION,
-    bucket: env.S3_BUCKET,
-    accessKeyId: env.S3_ACCESS_KEY_ID,
-    secretAccessKey: env.S3_SECRET_ACCESS_KEY,
-  }
+  /** The Android app that may use this site's passkeys (docs/android.md, "Passkeys"), or `null`. */
+  androidApp = env.android
+
+  /** The file store's address, bucket and key (docs/files.md); `null` with `FILES=false`. */
+  files = env.files
+
+  /** The speech-to-text provider of Chat dictation, or `null` when no key is set (it is off). */
+  dictation = env.DICTATION_API_KEY
+    ? {
+      apiKey: env.DICTATION_API_KEY,
+      baseUrl: env.DICTATION_BASE_URL || `https://api.groq.com/openai/v1`,
+      model: env.DICTATION_MODEL || `whisper-large-v3-turbo`,
+      cleanupModel: env.DICTATION_CLEANUP_MODEL || `openai/gpt-oss-20b`,
+    }
+    : null
 
   kv = {
     hostname: env.KV_HOSTNAME,

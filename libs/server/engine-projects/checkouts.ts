@@ -1,0 +1,92 @@
+/**
+ * The checkouts on the host, recorded by the mirror for "Add project" (docs/engine-mirror.md,
+ * "Checkouts"): the API runs in a container that cannot see the host's code folder, so the host's
+ * mirror pass lists it and the API reads the list. The rules are the old engine's `isCheckout`
+ * and `hasRemote` (spy4x/ringmaster-prototype `src/projects.ts`), kept one by one.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import type { FileSystemPort } from "@spy4x/platform/server"
+import { RepositoryName } from "@domain/engine"
+import { install, ownerRepo } from "@server/engine-settings/+lib.ts"
+
+/** What the scan reads: one folder level, and a file's text (`null` when it is absent). */
+export type CheckoutFiles = Pick<FileSystemPort, `exists` | `readDir` | `readText`>
+
+/** Whether a remote section names the project's exact GitHub repository over SSH or HTTPS. */
+export function hasRemote(config: string, name: string): boolean {
+  const repo = ownerRepo(name)
+  let inRemote = false
+  for (const raw of config.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (line.startsWith(`[`)) {
+      inRemote = /^\[remote\s+"[^"]*"\]$/.test(line)
+      continue
+    }
+    const url = inRemote ? /^url\s*=\s*(\S+)$/.exec(line)?.[1] : undefined
+    if (
+      url &&
+      /^(?:git@github\.com:|https:\/\/github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(url)
+          ?.[1] === repo
+    ) return true
+  }
+  return false
+}
+
+/**
+ * The names of the main checkouts of `<owner>/<name>` directly under `root`, sorted. An entry counts
+ * only when it is a folder (a symbolic link or a file is refused), its name is a
+ * {@link RepositoryName} (never `.`, `..` or a leading dash), and its `.git/config` names the
+ * remote ({@link hasRemote}). Only that file is read, so the scan starts no process and asks
+ * GitHub nothing. A worktree, whose `.git` is a file, has no such config; a missing or unreadable
+ * config is a refusal too. A `root` that does not exist throws, so a wrong path never empties the
+ * recorded list.
+ */
+export async function scanCheckouts(files: CheckoutFiles, root: string): Promise<string[]> {
+  const base = root.replace(/\/+$/, ``)
+  if (!(await files.exists(base))) throw new Error(`ENGINE_CODE_ROOT ${base} does not exist`)
+  const names: string[] = []
+  for (const entry of await files.readDir(base)) {
+    if (!entry.isDirectory || typeof RepositoryName(entry.name) !== `string`) continue
+    const name = install().projects.get(entry.name) ?? entry.name
+    const mapping = install().checkouts.get(name)
+    if (mapping && mapping.folder !== entry.name) continue
+    const config = await files.readText(`${base}/${entry.name}/.git/config`).catch(() => null)
+    if (config !== null && hasRemote(config, name)) names.push(name)
+  }
+  return names.sort()
+}
+
+/** What one recording pass changed. */
+export interface CheckoutCounts {
+  /** Checkouts recorded after the pass. */
+  checkouts: number
+  inserted: number
+  deleted: number
+}
+
+/**
+ * Replaces the recorded checkouts with `names`, in one transaction: names gone are deleted, new
+ * ones inserted with `now`, and a name seen again keeps its row as it is, so `seen_at` is when the
+ * name was first recorded. A second pass with the same names writes nothing.
+ */
+export async function recordCheckouts(
+  sql: postgres.Sql,
+  names: readonly string[],
+  now: Date,
+): Promise<CheckoutCounts> {
+  return await sql.begin(async (tx) => {
+    const deleted = await tx`
+      DELETE FROM engine_checkouts WHERE NOT (name = ANY(${[...names]}::text[]))`
+    const inserted = await tx`
+      INSERT INTO engine_checkouts (name, seen_at)
+      SELECT unnest(${[...names]}::text[]), ${now}
+      ON CONFLICT (name) DO NOTHING`
+    return {
+      checkouts: names.length,
+      inserted: inserted.count,
+      deleted: deleted.count,
+    }
+  }) as CheckoutCounts
+}

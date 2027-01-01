@@ -24,7 +24,7 @@ export const ACCOUNT_COMMAND_MAX = 200
 
 /**
  * The command the usage ping runs as a Claude Code account, such as `claude-as personal`
- * (docs/engine-queue.md, "Accounts"); runs do not use it: 1 to {@link ACCOUNT_COMMAND_MAX} characters with something
+ * (docs/queue-dispatch.md, "Accounts"); runs do not use it: 1 to {@link ACCOUNT_COMMAND_MAX} characters with something
  * besides spaces, and no control character. It is split on spaces into the program and its
  * arguments ({@link commandArgv}), never run by a shell.
  */
@@ -137,6 +137,12 @@ export const ACCOUNT_GROUP_SET_EVENT = `account.group_set`
 export const ACCOUNT_COMMAND_SET_EVENT = `account.command_set`
 
 /**
+ * The audit kind of one account paused or resumed; details `{ account, old, new, oldUntil, until }`,
+ * the reasons and the ends.
+ */
+export const ACCOUNT_PAUSE_SET_EVENT = `account.pause_set`
+
+/**
  * The audit kind of a project moved to a group; details `{ project, old, new, oldAccount,
  * newAccount }`, the groups by id.
  */
@@ -214,13 +220,24 @@ export interface AccountUsage {
   group: GroupRef | null
   /** The projects on it, in the projects' order. */
   projects: string[]
-  /** Its last usage reading in percent and when, ISO 8601; `null` before the first one. */
-  usage: { session: number; weekly: number; readAt: string } | null
+  /** Its fresh usage in percent and when it was read, ISO 8601. */
+  usage: {
+    session: number
+    weekly: number
+    readAt: string
+    /** When weekly usage was read, ISO 8601. Null if unknown, absent from older servers. */
+    weeklyReadAt?: string | null
+  } | null
   /**
    * The hold on it now, with its end, ISO 8601; `null` for none. `failures`: a hold after two
    * failed lead runs, else a limit refusal's; `signIn`: its provider refused the sign-in.
    */
   hold: { until: string; reason: string; failures: boolean; signIn: boolean } | null
+  /**
+   * The owner's pause on it now, with its end, ISO 8601 (`null`: until resumed); `null` when not
+   * paused, absent from an older server.
+   */
+  pause?: { reason: string; until: string | null } | null
   /** Its runs, merged PRs and spend today and in 7 days; absent from an older server: no line. */
   stats?: AccountStats
   /**
@@ -242,8 +259,8 @@ export interface AccountWeek {
 
 /**
  * One account's activity on the engine day of the read (`…Today`) and in the 7 × 24 hours before
- * it (`…7`): both engines' runs started, the distinct PRs of its runs that ended done, by when they
- * ended, and what its runs cost in micros, each at its cost or, without one, at its estimate.
+ * it (`…7`): both engines' runs started, the distinct merged PRs its new-engine runs name, by when
+ * they merged, and what its runs cost in micros, each at its cost or, without one, at its estimate.
  */
 export interface AccountStats {
   runsToday: number

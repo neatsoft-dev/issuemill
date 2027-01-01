@@ -10,21 +10,23 @@ export const READ_KEYS = {
   members: (groupId: string) => `members:${groupId}`,
   groupInvitations: (groupId: string) => `invitations:${groupId}`,
   myInvitations: "invitations:mine",
-  notifications: (cursor: string | null) => `notifications:${cursor ?? ""}`,
+  /** The first page only: a later page is read live, so its copies cannot pile up. */
+  notifications: "notifications:",
   unreadCount: "notifications:unread",
-  activity: (groupId: string, cursor: string | null) => `activity:${groupId}:${cursor ?? ""}`,
-  /** One overview widget's answer for one range of days, cut in one zone. */
-  overviewWidget: (groupId: string, widgetId: string, request: string) =>
-    `overview:${groupId}:${widgetId}:${request}`,
+  /** The first page only, as for the notifications. */
+  activity: (groupId: string) => `activity:${groupId}:`,
+  /** One overview widget's last answer, whatever its range: the value names the range it was for. */
+  overviewWidget: (groupId: string, widgetId: string) => `overview:${groupId}:${widgetId}`,
   billing: (groupId: string) => `billing:${groupId}`,
   apiTokens: "api-tokens",
+  appCredentials: "app-credentials",
   devices: "devices",
   /** Now's overview of `group` (`null`: every group), or one project's page. */
   engineOverview: (project: string | null, group: string | null = null) =>
     `engine-overview:${project ?? ""}${group === null ? "" : `:${group}`}`,
   /** Projects, Limits and Priorities for the selected group; All groups for every group (`null`). */
   engineProjects: (groupId: string | null) => `engine-projects:${groupId ?? ""}`,
-  /** The first page of Runs for one query: its filters and the reader's format, as JSON. */
+  /** Runs saved for one query without search text. The key includes the query as JSON. */
   engineRuns: (query: string) => `engine-runs:${query}`,
   engineDigests: "engine-digests",
   engineDigest: (id: string) => `engine-digest:${id}`,
@@ -41,3 +43,8 @@ export const READ_KEYS = {
   /** The chats asked in last: about run `runId`, or every chat (`null`). */
   engineChats: (runId: string | null) => `engine-chats:${runId ?? ""}`,
 } as const
+
+/** These pages share one limit on the number of copies saved per user. */
+export function countsTowardEngineLimit(key: string): boolean {
+  return /^engine-(runs?|chats?|digest|spend):/.test(key)
+}

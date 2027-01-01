@@ -1,5 +1,10 @@
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { generalRows, SHORTCUT_GROUPS, type ShortcutRow } from "@ui/shortcuts.tsx"
+import { generalRows, SHORTCUT_GROUPS, type ShortcutRow } from "@ui/shell/shortcuts.tsx"
+import {
+  type AdminGoTo,
+  type AdminPageCommand,
+  adminPageCommand,
+} from "@ui/admin/palette-commands.ts"
 import type { AdminModule } from "./modules/types.ts"
 
 /** The second key of each module's "Go to" sequence, by module id: `g u` opens Users. */
@@ -12,22 +17,57 @@ export const ADMIN_GO_KEYS: Readonly<Record<string, string>> = {
   newsletter: "m",
   blog: "p",
   "contact-links": "l",
+  feedback: "f",
   catalog: "c",
   audit: "a",
   jobs: "j",
+  imports: "i",
   system: "s",
   "api-tokens": "k",
   engine: "e",
 }
 
 /**
- * The blog's own pages that a `g` sequence opens too, while the blog module is shown: `g h` the
- * sharing channels, `g n` the live posts that still need sharing.
+ * A module's own pages that a `g` sequence opens too, while the module is shown: `g h` the blog's
+ * sharing channels, `g n` the live posts that still need sharing, `g r` the app credentials.
  */
-const BLOG_GO_PAGES: readonly { keys: string; description: string; href: string }[] = [
-  { keys: "g h", description: `AdminShortcuts.sharingChannels`, href: "/blog/channels" },
-  { keys: "g n", description: `AdminShortcuts.needsSharing`, href: "/blog?sharing=todo" },
+const MODULE_GO_PAGES: readonly (AdminGoTo & { module: string })[] = [
+  {
+    module: "blog",
+    id: "blog-channels",
+    keys: "g h",
+    key: `AdminShortcuts.sharingChannels`,
+    href: "/blog/channels",
+  },
+  {
+    module: "blog",
+    id: "blog-needs-sharing",
+    keys: "g n",
+    key: `AdminShortcuts.needsSharing`,
+    href: "/blog?sharing=todo",
+  },
+  {
+    module: `api-tokens`,
+    id: `app-credentials`,
+    keys: `g r`,
+    key: `AdminShortcuts.appCredentials`,
+    href: `/api-tokens/apps`,
+  },
 ]
+
+/**
+ * Every `g` destination of the modules shown, in the rail's order, then the pages in
+ * {@link MODULE_GO_PAGES}: the shortcuts bind them and the palette lists them.
+ */
+export function adminGoTo(modules: readonly AdminModule[]): AdminGoTo[] {
+  const goTo = modules.flatMap((module): AdminGoTo[] => {
+    const key = ADMIN_GO_KEYS[module.id]
+    if (key === undefined) return []
+    return [{ id: module.id, keys: `g ${key}`, key: module.nav.name, href: module.nav.href }]
+  })
+  const shown = new Set(modules.map((module) => module.id))
+  return [...goTo, ...MODULE_GO_PAGES.filter((page) => shown.has(page.module))]
+}
 
 /** The modules whose first page is a list with a search field, which `/` focuses. */
 export const LIST_FILTER_MODULES: ReadonlySet<string> = new Set([
@@ -60,16 +100,59 @@ export const ADMIN_PAGE_ACTIONS: Readonly<
     href: "/contact-links/new",
   }],
   "/catalog": [{ keys: "c", description: `AdminShortcuts.addItem`, href: "/catalog/new" }],
+  "/api-tokens/upload": [{
+    keys: "c",
+    description: `AdminShortcuts.newUploadToken`,
+    href: "/api-tokens/upload/new",
+  }],
+  "/api-tokens/operator": [{
+    keys: "c",
+    description: `AdminShortcuts.newOperatorToken`,
+    href: "/api-tokens/operator/new",
+  }],
   "/catalog/categories": [
     { keys: "c", description: `AdminShortcuts.addCategory`, href: "/catalog/categories/new" },
   ],
 }
 
+/** Extra words for each page action's command, by its catalog key, in English and Russian. */
+const PAGE_ACTION_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  "AdminShortcuts.newPost": [`write`, `create post`, `new article`, `новый пост`, `написать`],
+  "AdminShortcuts.addChannel": [`new channel`, `create channel`, `новый канал`],
+  "AdminShortcuts.addLink": [`new link`, `create link`, `новая ссылка`],
+  "AdminShortcuts.addItem": [`new item`, `new product`, `create item`, `новый товар`],
+  "AdminShortcuts.addCategory": [`new category`, `create category`, `новая категория`],
+  "AdminShortcuts.newUploadToken": [`upload token`, `video token`, `токен загрузки`],
+  "AdminShortcuts.newOperatorToken": [`operator token`, `agent token`, `токен оператора`],
+}
+
+/**
+ * The open page's `c` actions as palette commands: each opens the page its key opens, and shows
+ * that key.
+ */
+export function adminPageActionCommands(
+  t: Translator<string>,
+  path: string,
+  navigate: (href: string) => void,
+): AdminPageCommand[] {
+  return (ADMIN_PAGE_ACTIONS[path] ?? []).map((action) => ({
+    ...adminPageCommand(
+      t,
+      `page-action-${action.href}`,
+      action.description,
+      () => navigate(action.href),
+      PAGE_ACTION_ALIASES[action.description],
+    ),
+    kbd: action.keys,
+  }))
+}
+
 /**
  * The pages whose save button takes Ctrl S (Command S on a Mac): the blog's editor and the
- * catalog's item editor. The blog's channels page is no post.
+ * catalog's item editor. The blog's channels page is no post, and the catalog's categories and
+ * sources pages are no item: their editors' save buttons take no key.
  */
-const SAVE_PAGES = /^\/(blog|catalog)\/(?!(categories|channels)(\/|$))[^/]+$/
+const SAVE_PAGES = /^\/(blog|catalog)\/(?!(categories|channels|sources)(\/|$))[^/]+$/
 
 /** A post's editor, new or saved, whose body takes F8 to its figure problems. */
 const BLOG_POST_PAGE = /^\/blog\/(?!channels$)[^/]+$/
@@ -104,31 +187,19 @@ export interface AdminShortcutPorts {
 
 /**
  * The admin app's keyboard shortcuts, the one list its "Keyboard shortcuts" dialog shows and its
- * shell binds: `?` and Escape, a `g` sequence per module shown, named as the rail names it, `/`
- * while a list with a search field is open, and the open page's own actions (`c` on the blog's
- * list; Ctrl S, listed, in its editor). There is no New note: operators write no notes.
+ * shell binds: `?`, Ctrl K (⌘K, listed: the palette binds it) and Escape, a `g` sequence per
+ * module shown, named as the rail names it and shown in its tooltip (`href`), `/` while a list with a search field is open, and the
+ * open page's own actions (`c` on the blog's list; Ctrl S, listed, in its editor). There is no New note: operators write no notes.
  */
 export function adminShortcutRows(ports: AdminShortcutPorts): ShortcutRow[] {
-  const goTo = ports.modules.flatMap((module): ShortcutRow[] => {
-    const key = ADMIN_GO_KEYS[module.id]
-    if (key === undefined) return []
-    return [{
-      keys: `g ${key}`,
-      description: ports.t.t(module.nav.name),
-      group: SHORTCUT_GROUPS.goTo,
-      run: () => ports.navigate(module.nav.href),
-    }]
-  })
-  const blogPages = ports.modules.some((module) => module.id === `blog`)
-    ? BLOG_GO_PAGES.map((page): ShortcutRow => ({
-      keys: page.keys,
-      description: ports.t.t(page.description),
-      group: SHORTCUT_GROUPS.goTo,
-      run: () => ports.navigate(page.href),
-    }))
-    : []
-  const list = ports.modules.find((module) => module.nav.href === ports.path)
-  const filter: ShortcutRow[] = list && LIST_FILTER_MODULES.has(list.id)
+  const goTo = adminGoTo(ports.modules).map((entry): ShortcutRow => ({
+    keys: entry.keys,
+    description: ports.t.t(entry.key),
+    group: SHORTCUT_GROUPS.goTo,
+    run: () => ports.navigate(entry.href),
+    href: entry.href,
+  }))
+  const filter: ShortcutRow[] = onListPage(ports.modules, ports.path)
     ? [{
       keys: "/",
       description: ports.t.t(`AdminShortcuts.searchList`),
@@ -167,16 +238,25 @@ export function adminShortcutRows(ports: AdminShortcutPorts): ShortcutRow[] {
       group: SHORTCUT_GROUPS.page,
     }))
     : []
+  const [show, close] = generalRows(ports.openShortcuts)
   return [
-    ...generalRows(ports.openShortcuts),
+    show,
+    // Listed only: the palette binds it itself.
+    { keys: "mod+k", description: `Shortcuts.search`, group: SHORTCUT_GROUPS.general },
+    close,
     ...goTo,
-    ...blogPages,
     ...filter,
     ...actions,
     ...save,
     ...problems,
     ...rows,
   ]
+}
+
+/** Whether `path` is a shown module's first page with a search field, which `/` focuses. */
+export function onListPage(modules: readonly AdminModule[], path: string): boolean {
+  const list = modules.find((module) => module.nav.href === path)
+  return list !== undefined && LIST_FILTER_MODULES.has(list.id)
 }
 
 /** Focuses the first search field of the page, the list's own. */

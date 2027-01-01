@@ -9,7 +9,8 @@
 /** Every fixed string of the All groups page. */
 export const ALL_GROUPS_TEXT = {
   title: `All groups`,
-  /** The verdict under the title: nothing held, or how many of the accounts are. */
+  enginePausedUntil: `Engine paused until`,
+  /** The account verdict when the engine is running. */
   held: (held: number, total: number) =>
     held === 0
       ? `Nothing is held`
@@ -22,6 +23,17 @@ export const ALL_GROUPS_TEXT = {
   noGroupLine: `Offered to no project until you assign it to a group.`,
   emptyGroup: `No account in this group yet.`,
   emptyGroupLink: `Assign one on Limits`,
+  used: (used: number) => `${used}% used`,
+  elapsed: (elapsed: number) => `${elapsed}% of week elapsed`,
+  difference: (points: number) =>
+    `${Math.abs(points)} percentage ${Math.abs(points) === 1 ? `point` : `points`} ${
+      points > 0 ? `ahead of` : `behind`
+    } pace`,
+  resets: (date: string, when: string) => `Resets ${date} · ${when}`,
+  updated: (age: string) => `Updated ${age}`,
+  missing: `No recent usage reported`,
+  noReset: `Reset time unavailable`,
+  expired: `Waiting for this week’s first reading`,
   /** A row's name: what it is and where it leads. */
   rowLabel: (account: string, group: string) => `${account}, ${group}: open ${group}'s limits`,
   rowLabelNoGroup: (account: string) => `${account}, no group: open limits`,

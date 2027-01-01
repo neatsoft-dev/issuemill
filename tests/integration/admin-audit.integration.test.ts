@@ -16,17 +16,18 @@ import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import { exportIdentifier, operatorIdentifier } from "../../apps/api/services/admin.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { migratedSchema } from "./migrated-schema.ts"
+import { applyMigrations, migrationNames } from "./migrations.ts"
 
 /**
- * The operator area's audit log (#429) against a real Postgres with every migration applied: both
+ * The operator area's audit log against a real Postgres with every migration applied: both
  * tables as one list, its keyset pages across entries written in the same microsecond, each
  * filter, and that a group entry's details never leave the database.
  *
- * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md). It fails when
+ * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (`test:integration:throwaway`). It fails when
  * they are missing rather than skipping.
  */
 
-const { withSchema } = migratedSchema({ max: 4, camel: true })
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4, camel: true })
 
 async function person(
   sql: postgres.Sql,
@@ -259,6 +260,36 @@ Deno.test("audit log: finds an operator's billing actions by them, about the gro
   })
 })
 
+Deno.test("audit log: an expired gift is the owner's row about the group, and no operator's action", async () => {
+  await withSchema(async (sql) => {
+    const { ada, groupId } = await seed(sql)
+    const expired = billingAuditIdentifier({
+      groupId,
+      objectId: uuidV7(),
+      until: "2026-10-15T00:00:00.000Z",
+      note: "",
+    })
+    // After every seeded entry, so it comes first. The owner is `user_id`: nobody acted.
+    await sql`
+      INSERT INTO auth_audits (user_id, event_type, identifier, created_at)
+      VALUES (${ada}, ${BILLING_AUDIT_EVENTS.giftExpired}, ${expired}, '2026-10-15T10:00:00Z')
+    `
+    const [entry] = (await listAdminAudit(sql, filter({ person: "ada" }), 50, null)).entries
+
+    expect(entry.event).toBe(`account:${BILLING_AUDIT_EVENTS.giftExpired}`)
+    expect([entry.person?.id, entry.actor?.id, entry.byOperator, entry.group]).toEqual([
+      ada,
+      ada,
+      false,
+      { id: groupId, name: "Family" },
+    ])
+    const asOperator = await listAdminAudit(sql, filter({ operator: ada }), 50, null)
+    expect(asOperator.entries.map((row) => row.event)).not.toContain(
+      `account:${BILLING_AUDIT_EVENTS.giftExpired}`,
+    )
+  })
+})
+
 Deno.test("audit log: names the operator of a row whose note goes on after their mark, and finds it by them", async () => {
   await withSchema(async (sql) => {
     const { ada, op } = await seed(sql)
@@ -348,4 +379,63 @@ Deno.test("audit log: lists the operators for the filter, and records an export"
     `
     expect(row).toEqual({ actorUserId: op, requestId: "req-1", details: { rows: 5 } })
   })
+})
+
+const FILE_ACCESS_ONCE = "t_2026_12_23_191645_audit_file_access_once.sql"
+const FILE_ACCESS_BY_ID = "t_2026_12_27_033236_audit_file_access_by_id.sql"
+
+Deno.test("the file-read index builds over older repeated rows, twice, and refuses a repeat", async () => {
+  await withFreshSchema(async (sql) => {
+    const op = await person(sql, "Grace", "grace@example.com", UserRole.OPERATOR)
+    // What one Download wrote before: two identical rows without a request id.
+    const note = uuidV7()
+    const group = uuidV7()
+    await sql`INSERT INTO groups (id, name, owner_user_id) VALUES (${group}, 'Family', ${op})`
+    for (let i = 0; i < 2; i++) {
+      await sql`
+        INSERT INTO audit_events (
+          event_kind, actor_user_id, group_id, entity_type, entity_id, details
+        ) VALUES (
+          'operator.file_downloaded', ${op}, ${group}, 'note', ${note}, ${
+        sql.json({ name: "a.png" })
+      }
+        )
+      `
+    }
+    await applyMigrations(sql, [FILE_ACCESS_ONCE])
+    await applyMigrations(sql, [FILE_ACCESS_ONCE])
+
+    const insert = (kind: string, requestId: string, fileId?: string) =>
+      sql`
+        INSERT INTO audit_events (
+          event_kind, actor_user_id, group_id, request_id, entity_type, entity_id, details
+        ) VALUES (
+          ${kind}, ${op}, ${group}, ${requestId}, 'note', ${note}, ${
+        sql.json({ name: "a.png", fileId })
+      }
+        )
+      `
+    await insert("operator.file_downloaded", "req-1")
+    await expect(insert("operator.file_downloaded", "req-1")).rejects.toThrow(/unique/)
+    await applyMigrations(sql, [FILE_ACCESS_BY_ID])
+    const file = uuidV7()
+    await insert("operator.file_downloaded", "req-1", file)
+    await insert("operator.file_downloaded", "req-1", uuidV7())
+    await applyMigrations(sql, [FILE_ACCESS_BY_ID])
+    await expect(insert("operator.file_downloaded", "req-1", file)).rejects.toThrow(/unique/)
+    await insert("note.attachment.removed", "req-1", file)
+    await insert("note.attachment.removed", "req-1", file)
+    const kinds = await sql<
+      { eventKind: string }[]
+    >`SELECT event_kind FROM audit_events ORDER BY id`
+    expect(kinds.map((k) => k.eventKind)).toEqual([
+      "operator.file_downloaded",
+      "operator.file_downloaded",
+      "operator.file_downloaded",
+      "operator.file_downloaded",
+      "operator.file_downloaded",
+      "note.attachment.removed",
+      "note.attachment.removed",
+    ])
+  }, migrationNames().filter((name) => name < FILE_ACCESS_ONCE))
 })

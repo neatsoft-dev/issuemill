@@ -1,6 +1,69 @@
 import { expect } from "@std/expect"
 import type { CommandSpawner, SpawnOptions } from "@spy4x/platform/server/run-command"
-import { scratchEnv, scrubbedRun, stepsOf } from "./scratch-tree.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/+lib.ts"
+import { join } from "@std/path"
+import { clearScratchTrees } from "./scratch-leftovers.ts"
+import {
+  inScratchTree,
+  runtimeScratchFiles,
+  scratchEnv,
+  type ScratchPorts,
+  scratchRoot,
+  scrubbedRun,
+  stepsOf,
+  type TreeSpec,
+} from "./scratch-tree.ts"
+
+/** Ports over real files in a temporary home, with every command answering success unrun. */
+async function withPorts(test: (ports: ScratchPorts, temps: () => Promise<string[]>) => unknown) {
+  const home = await Deno.makeTempDir()
+  setInstall({ ...TEST_INSTALL, codeRoot: join(home, `code`) })
+  const ports: ScratchPorts = {
+    run: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
+    files: runtimeScratchFiles,
+    home,
+  }
+  try {
+    await test(
+      ports,
+      async () => (await runtimeScratchFiles.readDir(scratchRoot(home))).map((entry) => entry.name),
+    )
+  } finally {
+    await Deno.remove(home, { recursive: true })
+  }
+}
+
+const SPEC: TreeSpec = { repo: `o/shop`, fetch: [], refs: [], at: `HEAD`, fetchStep: `fetching` }
+
+Deno.test(`the folder of running work is kept from the clearing, and removed after the work`, async () => {
+  await withPorts(async (ports, temps) => {
+    const lines = await inScratchTree(
+      ports,
+      stepsOf(ports.run),
+      SPEC,
+      () => clearScratchTrees(ports),
+    )
+    expect(lines).toEqual([expect.stringMatching(/^kept the scratch folder .*: a live process/)])
+    expect(await temps()).toEqual([])
+  })
+})
+
+Deno.test(`a lock that fails stops the work and still removes the folder`, async () => {
+  await withPorts(async (ports, temps) => {
+    const held = () => Promise.resolve(null)
+    const thrown = () => Promise.reject(new Error(`no locks here`))
+    for (const [lock, reason] of [[held, /another process/], [thrown, /no locks here/]] as const) {
+      let worked = false
+      const work = () => Promise.resolve(worked = true)
+      const files = { ...ports.files, lock }
+      await expect(inScratchTree({ ...ports, files }, stepsOf(ports.run), SPEC, work))
+        .rejects.toThrow(reason)
+      expect(worked).toBe(false)
+      expect(await temps()).toEqual([])
+    }
+  })
+})
 
 /** The dispatcher's environment as the unit and its env file give it, values made up. */
 const DISPATCHER: Record<string, string> = {
@@ -20,12 +83,14 @@ const DISPATCHER: Record<string, string> = {
 }
 const env = { get: (name: string) => DISPATCHER[name] }
 
-/** The env each spawned child was handed, as a `clearEnv` spawner hands it whole. */
-function recording(): { spawn: CommandSpawner; seen: Record<string, string>[] } {
+/** The env each spawned child was handed, and `clearEnv`: without it the child inherits more. */
+function recording() {
   const seen: Record<string, string>[] = []
+  const cleared: unknown[] = []
   const spawn: CommandSpawner = (_command, options: SpawnOptions) => ({
     output() {
       seen.push(options.env ?? {})
+      cleared.push(options.clearEnv)
       return Promise.resolve({
         success: true,
         code: 0,
@@ -34,7 +99,7 @@ function recording(): { spawn: CommandSpawner; seen: Record<string, string>[] } 
       })
     },
   })
-  return { spawn, seen }
+  return { spawn, seen, cleared }
 }
 
 const KEPT = {
@@ -48,7 +113,7 @@ const KEPT = {
 }
 
 Deno.test(`a push, its hook and deno install see a lead run's variables and no DB_* or token`, async () => {
-  const { spawn, seen } = recording()
+  const { spawn, seen, cleared } = recording()
   const run = scrubbedRun(env, spawn)
   const signal = AbortSignal.timeout(1000)
   await run([`timeout`, `5s`, `git`, `-C`, `/tmp/tree`, `push`, `origin`, `HEAD:refs/heads/x`], {
@@ -57,6 +122,7 @@ Deno.test(`a push, its hook and deno install see a lead run's variables and no D
   await run([`deno`, `install`], { signal, cwd: `/tmp/tree` })
   await run([`git`, `fetch`, `origin`], { signal })
   expect(seen).toEqual([KEPT, KEPT, KEPT])
+  expect(cleared).toEqual([true, true, true])
 })
 
 Deno.test(`a gh read gets GH_TOKEN as well, and still no DB_* variable`, async () => {

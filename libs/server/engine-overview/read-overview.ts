@@ -6,6 +6,7 @@
  */
 import type postgres from "postgres"
 import {
+  type AdminOverview,
   type EngineAcrossProjects,
   type EngineOverview,
   type EngineRun,
@@ -13,47 +14,51 @@ import {
   projectOf,
 } from "@domain/engine"
 import type { UserRole } from "@domain/identity"
-import { RunStatus } from "@server/engine-runs/run.ts"
-import { readProjectReview } from "@server/engine-review/settings.ts"
-import { readOfferedAccounts } from "@server/engine-settings/account.ts"
-import { ownerRepo } from "@server/engine-settings/install.ts"
+import { readProjectReview } from "@server/engine-review/+lib.ts"
 import {
   type GroupScope,
   inScope,
+  ownerRepo,
   type ProjectGroup,
-  readAccountGroups,
   readGroupChoices,
+  readOfferedAccounts,
   readProjectBinding,
   readProjectGroups,
   readRunAccount,
   readSelectedScope,
-  runGroup,
-} from "@server/engine-settings/groups.ts"
-import { readBanner } from "./banner.ts"
+} from "@server/engine-settings/+lib.ts"
+import { readBanner, readBannerDetail } from "./banner.ts"
 import { readDaily } from "./daily.ts"
 import { readKpis, readTodayMicros } from "./kpis.ts"
 import { readOutcomes } from "./outcomes.ts"
 import { readProjectNames } from "./projects.ts"
-import type { OverviewCache } from "./overview-cache.ts"
-import { type ProjectGroupIds, projectScope } from "./project-scope.ts"
+import {
+  cutQueueItem,
+  cutRow,
+  type IssueScope,
+  issueScope,
+  type ProjectGroupIds,
+  projectScope,
+} from "./project-scope.ts"
 import { QUEUE_SHOWN, readQueue } from "./queue.ts"
 import { readRunning, readRuns } from "./runs.ts"
 import { readSlowSteps } from "./slow-steps.ts"
 import { readSlugSpend, readSpend, spendByProject } from "./spend.ts"
+import { readSignIns } from "./sign-ins.ts"
+import { readStandstills } from "./standstills.ts"
 import { readTimeLost } from "./time-lost.ts"
 import { readWaiting } from "./waiting.ts"
 
 /**
- * Reads every card in one read-only snapshot, so the cards agree with each other even while a
+ * Reads the cards of Now in one read-only snapshot, so the cards agree with each other even while a
  * mirror pass commits. Any failed read fails the whole overview.
  * Every column with an underscore is read under a camelCase alias, so the rows look the same
  * through the API's `postgres.camel` client and through a plain one.
- * With `scope`, the runs, the running runs and the open queue items are of the projects it sees
- * before their caps, so other groups' rows never push a viewer's own out, and so are the totals:
- * today's spend, the key figures, the daily spend and the queue's counts, by a project page's
- * rules, and the sum of the limits is of its groups. The rest is read whole: cut it with
- * {@link scopedOverview}. Time lost and the outcomes are not read at all with `scope`: both are
- * empty. `groups` is the mapping to count by, read in the snapshot when not given.
+ * With `scope`, the running runs are of the projects it sees before their cap, so other groups'
+ * rows never push a viewer's own out, and so are the totals: today's spend and the key figures
+ * ({@link readKpis}), and the sum of the limits is of its groups. The rest is read whole: cut it
+ * with {@link scopedOverview}. `groups` is the mapping to count by, read in the snapshot when not
+ * given.
  */
 export async function readEngineOverview(
   sql: postgres.Sql,
@@ -66,7 +71,55 @@ export async function readEngineOverview(
     const sees = scope === null
       ? undefined
       : projectScope(scope, groups ?? await readProjectGroups(db)).sees
-    return await readCards(db, now, null, await readProjectNames(db), scope, sees)
+    const projects = await readProjectNames(db)
+    const banner = await readBanner(db, now, await readTodayMicros(db, now, sees), scope)
+    const { cards } = await readCards(db, now, null, projects, scope, sees)
+    const standstills = await readStandstills(db, now)
+    return {
+      ...cards,
+      projects,
+      banner,
+      standstills,
+      kpis: await readKpis(db, now, sees),
+      runs: null,
+      queue: null,
+    }
+  })
+}
+
+/**
+ * The admin app's overview of all projects: {@link readEngineOverview}'s cards, and the runs, the
+ * queue, the daily spend, the cards across projects and what its banner decides from. `scope` cuts
+ * the runs and the open queue items before their caps and counts the queue and the daily spend, too.
+ * Time lost and the outcomes are not read at all with `scope`: both are empty.
+ */
+export async function readAdminOverview(
+  sql: postgres.Sql,
+  now: Date,
+  scope: GroupScope | null = null,
+  groups?: ProjectGroupIds,
+): Promise<AdminOverview> {
+  return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
+    const db = tx as unknown as postgres.Sql
+    const sees = scope === null
+      ? undefined
+      : projectScope(scope, groups ?? await readProjectGroups(db)).sees
+    const projects = await readProjectNames(db)
+    const banner = await readBanner(db, now, await readTodayMicros(db, now, sees), scope)
+    const { anyRun, cards } = await readCards(db, now, null, projects, scope, sees)
+    const detail = await readBannerDetail(db, now)
+    return {
+      ...cards,
+      projects,
+      empty: !anyRun && detail.lastImport === null,
+      banner: { ...banner, ...detail },
+      todayMicros: banner.todayMicros,
+      kpis: await readKpis(db, now, sees),
+      daily: await readDaily(db, now, sees, projects),
+      runs: await readRuns(db, null, sees),
+      queue: await readQueue(db, null, QUEUE_SHOWN, sees),
+      acrossProjects: await readAcrossProjects(db, now, projects, scope !== null),
+    }
   })
 }
 
@@ -87,14 +140,22 @@ export async function readEngineProject(
     if (!projects.includes(project)) return null
     const group = (await readProjectGroups(db)).get(project)?.group ?? null
     if (!inScope(scope, group?.id ?? null)) return null
-    return await readCards(db, now, project, projects, scope)
+    const { cards } = await readCards(db, now, project, projects, scope)
+    return {
+      ...cards,
+      kpis: null,
+      runs: await readRuns(db, project),
+      queue: await readQueue(db, project, QUEUE_SHOWN),
+    }
   })
 }
 
 /**
- * The cards, of `project` when given. A session's project is read from its folder slug, which
- * cannot tell a dash in a name from a folder break, so the names of the projects with a page
- * settle it.
+ * What every answer holds, of `project` when given, and whether the mirror or the new engine holds
+ * any run. The list of projects and the banner are `null` here: only the overviews of all projects
+ * answer them, since on a project's page they would name other groups. A session's project is read
+ * from its folder slug, which cannot tell a dash in a name from a folder break, so the names of the
+ * projects with a page settle it.
  */
 async function readCards(
   db: postgres.Sql,
@@ -103,33 +164,26 @@ async function readCards(
   projects: string[],
   scope: GroupScope | null = null,
   sees?: (project: string) => boolean,
-): Promise<EngineOverview> {
-  const counts = project === null ? sees : (name: string) => name === project
-  const todayMicros = await readTodayMicros(db, now, sees)
-  const banner = await readBanner(db, now, todayMicros, project, sees === undefined ? null : scope)
+): Promise<{ anyRun: boolean; cards: Omit<EngineOverview, `kpis` | `runs` | `queue`> }> {
+  const visible = project === null ? (sees ? projects.filter(sees) : projects) : [project]
   const [{ anyRun, anyLeadLimit, leadLimit }] = await db<
     { anyRun: boolean; anyLeadLimit: boolean; leadLimit: number | null }[]
   >`
     SELECT EXISTS (SELECT 1 FROM engine_runs) OR EXISTS (SELECT 1 FROM runs) AS "anyRun",
-      EXISTS (SELECT 1 FROM v_lead_limits
-        WHERE max_leads > 0 AND ${project === null ? db`TRUE` : db`project = ${project}`}
+      EXISTS (SELECT 1 FROM queue_projects
+        WHERE NOT shadow AND project = ANY(${visible}::text[])
       ) AS "anyLeadLimit",
       ${
     project === null
       ? db`NULL::int4`
       : db`COALESCE((SELECT max_leads FROM v_lead_limits WHERE project = ${project}), 0)`
   } AS "leadLimit"`
-  return {
+  const cards = {
     now: now.toISOString(),
     project,
     repo: project === null ? null : ownerRepo(project),
-    projects,
-    empty: !anyRun && banner.lastImport === null,
-    banner,
-    todayMicros,
-    kpis: await readKpis(db, now, counts),
-    daily: await readDaily(db, now, counts, projects),
-    runs: await readRuns(db, project, sees),
+    projects: null,
+    banner: null,
     running: await readRunning(db, project, sees),
     anyLeadLimit,
     leadLimit,
@@ -139,11 +193,8 @@ async function readCards(
       ? null
       : spendByProject(await readSlugSpend(db, now), projects).get(project)?.micros ?? 0,
     waiting: await readWaiting(db, project),
-    queue: await readQueue(db, project, QUEUE_SHOWN, sees),
-    acrossProjects: project === null
-      ? await readAcrossProjects(db, now, projects, scope !== null)
-      : null,
   }
+  return { anyRun, cards }
 }
 
 /**
@@ -174,14 +225,16 @@ async function readAccount(
 
 /**
  * `page`, a project's page read for the host (scope `null`), as `scope` may see it: `null` when it
- * does not see the project's group, else with only the groups it sees to move to and its rows'
- * links to issues of projects it does not see dropped, by `groups` ({@link withoutUnseenLinks}).
- * So one cached read serves every viewer. A `null` scope, the host's, gets `page` itself.
+ * does not see the project's group, else with only the groups it sees to move to and the issues of
+ * projects it does not see cut from its rows' links and texts, by `groups` and `names`, every
+ * project with a page ({@link withoutUnseenLinks}). So one cached read serves every viewer. A
+ * `null` scope, the host's, gets `page` itself.
  */
 export function scopedPage(
   page: EngineOverview | null,
   scope: GroupScope | null,
   groups: ReadonlyMap<string, ProjectGroup>,
+  names: readonly string[],
 ): EngineOverview | null {
   if (page === null || page.account === null || scope === null) return page
   if (!inScope(scope, page.account.group?.id ?? null)) return null
@@ -190,95 +243,134 @@ export function scopedPage(
     { ...page, account: { ...page.account, groups: choices } },
     scope,
     groups,
+    names,
   )
 }
 
-/** What a reason's text says in place of an issue the viewer does not see. */
-const HIDDEN_ISSUE = `another group's issue`
-
 /**
- * `overview` with every link its runs and open queue items make to an issue whose project `scope`
- * does not see, by `groups`, dropped: a run's parent issue becomes `null`, a blocker or an issue
- * waited on leaves its list, and a source that frees such an issue (`unblock:<issue>`) becomes
- * empty, and such an issue in a queue item's or a waiting row's reason reads {@link HIDDEN_ISSUE},
- * so the row names neither its number nor its title. A linked issue's project is its
- * repository, matched to `groups` without regard to letter case, as GitHub matches repositories.
+ * `overview` with every link its rows make to an issue `scope` does not see dropped, by
+ * {@link issueScope} with the row's own project as the one always seen: a run's parent issue
+ * becomes `null`, a blocker or an issue waited on leaves its list, and a source that frees such an
+ * issue (`unblock:<issue>`) becomes empty. Such an issue is replaced in a run's name, title and
+ * note, in every text of a waiting row ({@link cutRow}) and in a standstill's cause. The unseen fix
+ * of a red main a standstill lists becomes `null`. Queue items are cut by {@link cutQueueItem}. The
+ * waiting rows are cut by `reader` instead: an answer to one is checked by the label its writer's
+ * whole scope shows (`answerRow`), whatever group they selected.
  */
-function withoutUnseenLinks(
-  overview: EngineOverview,
+function withoutUnseenLinks<T extends EngineOverview>(
+  overview: T,
   scope: GroupScope,
-  groups: ReadonlyMap<string, ProjectGroup>,
-): EngineOverview {
-  const { sees } = projectScope(scope, groups)
-  const names = new Map([...groups.keys()].map((name) => [name.toLowerCase(), name]))
-  const seesIssue = (issue: string) => {
-    const repo = projectOf(issue, ``, ``)
-    return sees(names.get(repo.toLowerCase()) ?? repo)
+  groups: ProjectGroupIds,
+  names: readonly string[],
+  reader: GroupScope = scope,
+): T {
+  const { seesIssue, cutText } = issueScope(scope, groups, names)
+  const scopeOf = (project: string) => issueScope(scope, groups, names, project)
+  const cutOrNull = (text: string | null, { cutText }: IssueScope) =>
+    text === null ? null : cutText(text)
+  const cutRun = <T extends EngineRun>(run: T): T => {
+    const own = scopeOf(run.project)
+    return {
+      ...run,
+      name: own.cutText(run.name),
+      title: cutOrNull(run.title, own),
+      parentIssue: run.parentIssue !== null && own.seesIssue(run.parentIssue)
+        ? run.parentIssue
+        : null,
+    }
   }
-  const cutParent = <T extends EngineRun>(run: T): T =>
-    run.parentIssue === null || seesIssue(run.parentIssue) ? run : { ...run, parentIssue: null }
-  const cutText = (text: string) =>
-    text.replace(/[\w.-]+\/[\w.-]+#\d+/g, (issue) => seesIssue(issue) ? issue : HIDDEN_ISSUE)
-  const { queue, waiting } = overview
+  const { queue, waiting, standstills } = overview
   return {
     ...overview,
-    runs: overview.runs.map(cutParent),
+    ...(standstills && {
+      standstills: standstills.map((stretch) => ({
+        ...stretch,
+        cause: cutText(stretch.cause),
+        redMains: stretch.redMains.map(({ repo, issue }) => ({
+          repo,
+          issue: issue !== null && seesIssue(issue) ? issue : null,
+        })),
+      })),
+    }),
+    runs: overview.runs && overview.runs.map(cutRun),
     waiting: {
       ...waiting,
-      rows: waiting.rows.map((row) => ({ ...row, reason: cutText(row.reason) })),
+      rows: waiting.rows.map((row) => cutRow(row, issueScope(reader, groups, names, row.project))),
     },
-    running: overview.running.map(cutParent),
-    queue: {
+    running: overview.running.map((run) => ({
+      ...cutRun(run),
+      note: cutOrNull(run.note, scopeOf(run.project)),
+    })),
+    queue: queue && {
       ...queue,
-      open: queue.open.map((item) => ({
-        ...item,
-        source: item.source.startsWith(`unblock:`) && !seesIssue(item.source.slice(8))
-          ? ``
-          : item.source,
-        reason: item.reason === null ? null : cutText(item.reason),
-        waitsOn: item.waitsOn.filter(seesIssue),
-        blockers: item.blockers.filter((blocker) => seesIssue(blocker.issue)),
-      })),
+      open: queue.open.map((item) => cutQueueItem(item, scopeOf(projectOf(item.issue, ``, ``)))),
     },
   }
 }
 
 /**
- * `overview`, the overview of all projects read for the host or with `scope`'s projects
- * ({@link readEngineOverview}), as `scope` may see it (docs/engine-overview.md, "Who sees what").
- * Every row that names a project, an issue or a group keeps only the projects of groups `scope`
- * sees, by `groups` (a project absent from it belongs to no group); a failed check's repository
- * counts as the project of its name, a queue item's issue as the project of its repository. The
- * rows kept link to no issue of a project `scope` does not see ({@link withoutUnseenLinks}). "Time
- * lost" carries agents' text from any project, and the outcomes count every project's issues, so
- * both are kept only for a scope that sees every group and no group. The other numbers are left as
- * `overview` has them: read with `scope`, they are already its own. A `null` scope, the host's,
- * gets `overview` itself.
+ * `overview`, Now's or the admin app's overview of all projects read for the host or with `scope`'s
+ * projects ({@link readEngineOverview}, {@link readAdminOverview}), as `scope` may see it
+ * (docs/engine-overview.md, "Who sees what"). Every row that names a project, an issue or a group
+ * keeps only the projects of groups `scope` sees, by `groups` (a project absent from it belongs to
+ * no group); a failed check's repository counts as the project of its name, a queue item's issue
+ * as the project of its repository. The rows kept name no issue of a project `scope` does not
+ * see ({@link withoutUnseenLinks}). "Time lost" carries agents' text from any project, and the
+ * outcomes count every project's issues, so both are kept only for a scope that sees every group
+ * and no group. The other numbers are left as `overview` has them: read with `scope`, they are
+ * already its own. A `null` scope, the host's, gets `overview` itself. `reader` is the viewer's
+ * whole scope when `scope` is one group they selected: a waiting row names every issue it sees.
  */
-export function scopedOverview(
-  overview: EngineOverview,
+export function scopedOverview<T extends EngineOverview>(
+  overview: T,
   scope: GroupScope | null,
   groups: ReadonlyMap<string, ProjectGroup>,
-): EngineOverview {
+  reader: GroupScope | null = scope,
+): T {
   if (scope === null) return overview
   const { sees, seesAll } = projectScope(scope, groups)
-  const { banner, waiting, queue, acrossProjects: across } = overview
-  const cut: EngineOverview = {
+  const { banner, waiting, queue, standstills } = overview
+  const cut: T = {
     ...overview,
-    projects: overview.projects.filter(sees),
-    banner: {
-      ...banner,
-      held: banner.held.filter((group) => inScope(scope, group.id)),
-      runs: banner.runs.filter((run) => sees(run.project)),
-    },
-    runs: overview.runs.filter((run) => sees(run.project)),
+    ...(standstills && {
+      standstills: standstills.filter((stretch) => inScope(scope, stretch.group.id)),
+    }),
+    projects: overview.projects && overview.projects.filter(sees),
+    banner: banner &&
+      { ...banner, held: banner.held.filter((group) => inScope(scope, group.id)) },
+    runs: overview.runs && overview.runs.filter((run) => sees(run.project)),
     running: overview.running.filter((run) => sees(run.project)),
     waiting: {
       ...waiting,
       rows: waiting.rows.filter((row) => sees(row.project)),
       failures: waiting.failures.filter((failure) => sees(failure.repo.split(`/`)[1] ?? ``)),
     },
-    queue: { ...queue, open: queue.open.filter((item) => sees(projectOf(item.issue, ``, ``))) },
+    queue: queue &&
+      { ...queue, open: queue.open.filter((item) => sees(projectOf(item.issue, ``, ``))) },
+  }
+  return withoutUnseenLinks(
+    isAdmin(cut) ? withoutUnseenAdminRows(cut, sees, seesAll) : cut,
+    scope,
+    groups,
+    overview.projects ?? [],
+    reader ?? scope,
+  )
+}
+
+/** True for the admin app's overview, the one with the cards across projects. */
+const isAdmin = <T extends EngineOverview>(overview: T): overview is T & AdminOverview =>
+  `acrossProjects` in overview
+
+/** The rows only the admin app's overview has, cut as {@link scopedOverview} says. */
+function withoutUnseenAdminRows<T extends AdminOverview>(
+  overview: T,
+  sees: (project: string) => boolean,
+  seesAll: boolean,
+): T {
+  const { banner, acrossProjects: across } = overview
+  return {
+    ...overview,
+    banner: { ...banner, runs: banner.runs.filter((run) => sees(run.project)) },
     acrossProjects: across && {
       ...across,
       spend: across.spend.filter((row) => sees(row.project)),
@@ -287,68 +379,50 @@ export function scopedOverview(
       outcomes: seesAll ? across.outcomes : [],
     },
   }
-  return withoutUnseenLinks(cut, scope, groups)
 }
 
 /**
  * Now for `viewer`, cut to the groups it sees now, or to `group`'s rows (plus those of no group
- * for an administrator) when given ({@link readSelectedScope}); `null` when `viewer` is no member
- * of `group`, read before anything else. The overview comes from the cache the SPA and the admin
- * app share (`kept`): a scope that sees every group gets the host's, with the engine's totals; any
+ * for an administrator) when given ({@link readSelectedScope}), whose waiting rows still name the
+ * issues of every group it sees; `null` when `viewer` is no member of `group`, read before
+ * anything else. The overview comes from `kept`, the SPA's cache or the
+ * admin app's read: a scope that sees every group gets the host's, with the engine's totals; any
  * other one of its own projects and their totals, read before the caps, so other groups' rows never
  * push its own out. The scope and each project's group are read per request and never cached, and a
- * timed pause that ended since the kept read is dropped ({@link withoutEndedPause}).
+ * timed pause that ended since a kept read is dropped ({@link withoutEndedPause}).
  */
-export async function viewerOverview(
+export async function viewerOverview<T extends EngineOverview>(
   sql: postgres.Sql,
-  kept: OverviewCache["get"],
+  kept: (scope: GroupScope | null, groups: ProjectGroupIds) => Promise<T>,
   viewer: { id: number; role: UserRole | null },
   now: Date,
   group: string | null = null,
-): Promise<EngineOverview | null> {
-  const scope = (await readSelectedScope(sql, viewer.id, viewer.role, group))?.rows
-  if (scope === undefined) return null
+): Promise<T | null> {
+  const selected = await readSelectedScope(sql, viewer.id, viewer.role, group)
+  if (selected === null) return null
+  const scope = selected.rows
   const groups = await readProjectGroups(sql)
   const overview = withoutEndedPause(
     scopedOverview(
       await kept(projectScope(scope, groups).seesAll ? null : scope, groups),
       scope,
       groups,
+      selected.choices,
     ),
     now,
   )
-  // The account is the hold's primary key. Recheck it outside the shared overview cache so an
-  // expired hold, a successful new run or a change of account group removes the request.
-  const holds = await sql<{
-    id: string
-    name: string
-    cwd: string
-    account: string
-  }[]>`
-    SELECT r.id, r.name, r.cwd, r.account
-    FROM engine_account_holds h JOIN runs r ON r.id = h.run_id AND r.account = h.account
-    WHERE h.sign_in AND h.until > ${now} AND r.issue IS NULL AND r.status = ${RunStatus.Limited}
-      AND NOT EXISTS (SELECT 1 FROM runs newer WHERE newer.account = r.account
-        AND newer.started_at > r.started_at AND newer.status = ${RunStatus.Done})
-    ORDER BY r.account`
-  if (!holds.length) return overview
-  const accounts = await readAccountGroups(sql)
-  const signIns = holds.filter((row) =>
-    inScope(scope, accounts.get(row.account)?.id ?? null) &&
-    inScope(scope, runGroup({ ...row, issue: null }, groups, accounts))
-  )
-    .map(({ id, name, account }) => ({ id, name, account }))
-  return { ...overview, signIns }
+  const signIns = await readSignIns(sql, now, scope, groups)
+  return signIns.length ? { ...overview, signIns } : overview
 }
 
 /**
  * `overview` without a timed pause whose end has come by `now`. A kept overview can be older than
  * the end, and the page reads only once when it passes (docs/engine-pause.md).
  */
-export function withoutEndedPause(overview: EngineOverview, now: Date): EngineOverview {
-  const { pausedUntil } = overview.banner
-  if (!pausedUntil || Date.parse(pausedUntil) > now.getTime()) return overview
-  return { ...overview, banner: { ...overview.banner, paused: null, pausedUntil: null } }
+export function withoutEndedPause<T extends EngineOverview>(overview: T, now: Date): T {
+  const { banner } = overview
+  if (!banner?.pausedUntil || Date.parse(banner.pausedUntil) > now.getTime()) return overview
+  return { ...overview, banner: { ...banner, paused: null, pausedUntil: null } }
 }
 
 /**

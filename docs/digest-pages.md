@@ -39,3 +39,5 @@ The text renders as escaped text on its own lines. Only an address
 `https://github.com/<owner>/<repo>/issues/<n>`, or of a pull request
 (`https://github.com/<owner>/<repo>/pull/<n>`), becomes a link, with the address as its text
 (`libs/ui/digests-screen.tsx`, `digestSegments`).
+The summary above it, a few sentences, shows bold and inline code formatted, never as HTML, and links
+only a pull request address, as `repo#n` (`AgentText`, `libs/ui/engine-parts.tsx`).

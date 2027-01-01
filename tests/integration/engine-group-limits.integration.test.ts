@@ -1,13 +1,12 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { GROUP_LIMIT_SET_EVENT } from "@domain/engine"
 import { UserMFAStatus, UserRole } from "@domain/identity"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
+import { readEngineProject } from "@server/engine-overview/read-overview.ts"
 import {
   readAccountGroupHold,
   readAccountGroups,
@@ -16,7 +15,7 @@ import {
   readHeldGroups,
   readLimitsSum,
   readProjectGroups,
-} from "@server/engine-settings/groups.ts"
+} from "@server/engine-settings/+lib.ts"
 import { readBanner } from "@server/engine-overview/banner.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import { engineCalls } from "./engine-calls.ts"
@@ -30,6 +29,7 @@ import {
   otherGroup,
 } from "./engine-groups.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Each group's daily limit (docs/engine-budget.md, "A group's daily limit"), on a real Postgres:
@@ -43,32 +43,9 @@ import { applyMigrations, migrationNames } from "./migrations.ts"
 const NOW = new Date(`2026-11-28T10:00:00.000Z`)
 const MIGRATION = `t_2026_11_28_005316_group_daily_limits.sql`
 
-/**
- * Runs `body` on a fresh schema with the migrations before {@link MIGRATION} applied, or every
- * migration when `all`: `sql` as the scripts connect, `app` as the API does (camel).
- */
-async function withSchema(
-  body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
-  all = true,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_group_limits_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = migrationNames()
-    await applyMigrations(sql, all ? names : names.slice(0, names.indexOf(MIGRATION)))
-    await body(sql, app)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4, appMax: 4 })
+/** The migrations before {@link MIGRATION}. */
+const BEFORE = migrationNames().slice(0, migrationNames().indexOf(MIGRATION))
 
 /** A person of `role`, as the users table holds them. */
 async function person(sql: postgres.Sql, role: UserRole): Promise<number> {
@@ -121,7 +98,7 @@ Deno.test(`the migration gives every existing group the engine-wide budget in fo
     [`$300 with nothing set`, () => Promise.resolve(), 300],
   ]
   for (const [name, before, usd] of cases) {
-    await withSchema(async (sql) => {
+    await withFreshSchema(async (sql) => {
       const owner = await person(sql, UserRole.ADMIN)
       const member = await person(sql, UserRole.VIEWER)
       await group(sql, `Personal`, owner)
@@ -132,7 +109,7 @@ Deno.test(`the migration gives every existing group the engine-wide budget in fo
         { name: `Client`, usd, updated_by: member },
         { name: `Personal`, usd, updated_by: owner },
       ])
-    }, false)
+    }, BEFORE)
   }
 })
 
@@ -215,6 +192,22 @@ Deno.test(`a run on another group's account counts against its project's group, 
       [`shop`, `group ${ENGINE_GROUP} spent $5.00 today, its $5 daily limit`],
     ])
     expect(await readAccountGroupHold(app, `client`, NOW)).toBeNull()
+  })
+})
+
+Deno.test(`a run started before the engine's midnight does not count toward today's limit`, async () => {
+  await withSchema(async (sql, app) => {
+    const { mine } = await twoGroups(sql)
+    await sql`UPDATE group_daily_limits SET usd = 5 WHERE group_id = ${mine}`
+    await runToday(sql, `acme/shop#1`, 5)
+    const held = `group ${ENGINE_GROUP} spent $5.00 today, its $5 daily limit`
+    expect((await readGroupHolds(app, NOW)).get(`shop`)).toBe(held)
+    expect(await readAccountGroupHold(app, `neatsoft`, NOW)).toBe(held)
+
+    // 23:59 the day before in the tests' zone, UTC+7: only 17 hours before NOW.
+    await sql`UPDATE runs SET started_at = '2026-11-27T16:59:00Z'`
+    expect((await readGroupHolds(app, NOW)).has(`shop`)).toBe(false)
+    expect(await readAccountGroupHold(app, `neatsoft`, NOW)).toBeNull()
   })
 })
 
@@ -321,9 +314,13 @@ Deno.test(`a group is held once its spend today reaches its limit above 0, by na
     await sql`UPDATE group_daily_limits SET usd = 5 WHERE group_id = ${other}`
     const client = { id: other, name: OTHER_GROUP, limitUsd: 5, todayMicros: 5_000_000 }
     expect(await readHeldGroups(app, NOW)).toEqual([client, past])
-    // The banner carries them, on a project's page as on Now.
+    // Now's banner carries them; a project's page has no banner.
     expect((await readBanner(app, NOW, 0)).held).toEqual([client, past])
-    expect((await readBanner(app, NOW, 0, `shop`)).held).toEqual([client, past])
+    // A lead limit is what gives `shop` a page here.
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
+      VALUES ('shop', 0, ${NOW})`
+    const page = await readEngineProject(app, NOW, `shop`)
+    expect([page?.project, page?.banner]).toEqual([`shop`, null])
   })
 })
 

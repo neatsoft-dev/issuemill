@@ -1,5 +1,5 @@
 /**
- * A red pipeline on a gate-passed PR (docs/engine-queue.md, "A red pipeline"), ported from the old
+ * A red pipeline on a gate-passed PR (docs/queue-red.md, "A red pipeline"), ported from the old
  * engine's `src/ci-flake.ts` and `readFailedLogs` (`src/merge-ready.ts`): which failed steps a
  * restart can cure. A deterministic step (lint, format, type check, secrets scan) or a log that
  * proves a real failure goes to a lead run; only a log that ends on a passing fault (a dropped
@@ -11,13 +11,14 @@
  * every failing test lies in a test file the PR does not change.
  *
  * Log text and step names come from a build, so they are untrusted: every pattern here is linear,
- * every line, count and name is cut to a fixed size, and whatever a reason quotes is JSON-quoted
+ * every line and name is cut to a fixed size, and whatever a reason quotes is JSON-quoted
  * with `<!--` broken up, so it cannot pose as a gate marker in a comment. Woodpecker is read and
  * restarted only through {@link CiPipelines}; the token never leaves its `Authorization` header.
  *
  * @module
  */
 import { type } from "arktype"
+import { isRepo } from "../../domain/engine/machine-names.ts"
 import {
   type ConditionHost,
   PIPELINE_PAGES,
@@ -71,7 +72,10 @@ export interface LogReading {
   hung?: string[]
 }
 
-/** The newest log lines read, and the characters kept of each. */
+/**
+ * The newest log lines judged (only the search for a failed test in a run the runner cut off reads
+ * older ones), and the characters kept of each.
+ */
 const MAX_LINES = 2000
 const MAX_LINE = 2000
 /** A UTF-16 unit takes at most 3 bytes of UTF-8, so 4 base64 characters always cover it. */
@@ -146,12 +150,21 @@ const HARNESS_FAIL = `FAIL `
 /** A location with a scheme (`ext:`, `node:`, `https:`, `file:`): no file of the repository. */
 const SCHEME = /^[a-z][a-z\d+.-]*:/i
 
+const NETWORK_ERROR =
+  /ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|connection reset by peer|error reading a body from connection|error sending request|TLS handshake timeout|i\/o timeout|unexpected EOF/
+/** A Deno package fetch that failed on a dropped connection inside a test. */
+const PACKAGE_DOWNLOAD = /error: Failed loading https:\/\/(?:registry\.npmjs\.org|jsr\.io)\//
+/** Connection refused by the build's own local registry service (`registry:5000`). */
+const LOCAL_REGISTRY_REFUSED = /\bregistry:5000\b.*[Cc]onnection refused/
+/** A line matching a refused connection on any host. */
+const CONNECTION_REFUSED = /[Cc]onnection refused/
+
 /** The signatures of each passing fault; the first that matches names it. */
 const FAULTS: [CiFault, RegExp][] = [
   [
     `network`,
     // A refused connection is no passing fault: it usually means the app under test never started.
-    /ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|connection reset by peer|error reading a body from connection|error sending request|TLS handshake timeout|i\/o timeout|unexpected EOF/,
+    NETWORK_ERROR,
   ],
   // A dropped download: a JVM dying on a reset (a failed JUnit test prints no "Exception in thread")
   // and Deno failing to fetch a JSR manifest (a missing package or an offline run says otherwise).
@@ -170,8 +183,22 @@ const FAULTS: [CiFault, RegExp][] = [
     `registry`,
     /Failed caching npm package|TOOMANYREQUESTS|502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out/,
   ],
+  [`registry`, LOCAL_REGISTRY_REFUSED],
+  [`load`, /error building image:.*copying dir: readdirent .+: no such file or directory/],
   [`lighthouse`, LIGHTHOUSE_PERFORMANCE],
 ]
+
+/** The test runner's own line (`infra/scripts/test.ts`) when it stops `deno` at its time limit. */
+const RUNNER_TIMEOUT =
+  /(?:^|[\s\]])(?:Timed out after \d{1,6}s: deno |Stopped: .+: hit the \d{1,4} min deadline$)/
+/** A test runner summary line that reports one or more failed tests. */
+const RUNNER_SUMMARY_FAILED = /\btest: FAILED \|.*\| [1-9]\d* failed\b/
+/**
+ * A failed test, step or test file as `deno test` prints it while it runs, which is all a run cut
+ * off before its summaries shows of a failure.
+ */
+const FAILED_TEST =
+  / \.\.\. FAILED(?: \(due to \d{1,6} failed steps?\))? \([^()]{1,20}\)$|^Uncaught error from .+ FAILED$/
 
 /** Deno's last words on an uncaught error, and on one that is a fired `AbortSignal.timeout`. */
 const UNCAUGHT = /(?:^|[\s\]])error: Uncaught\b/
@@ -179,9 +206,9 @@ const UNCAUGHT_TIMEOUT = /(?:^|[\s\]])error: Uncaught (?:\(in promise\) )?Timeou
 /** A stack frame inside Deno itself (`ext:`, `node:`), with or without a function name. */
 const DENO_FRAME = /^at (?:.* \()?(?:ext|node):[^\s()]+\)?$/
 
-/** Text a rerun would print again: a failed test, a type error, a closed port, a wrong package sum. */
+/** Text a rerun would print again: a failed test, a type error, a wrong package sum. */
 const REAL_FAILURE_TEXT =
-  /error: Test failed|Type checking failed|[Cc]onnection refused|while looking for matching|Tarball checksum did not match|Integrity check failed/
+  /error: Test failed|Type checking failed|while looking for matching|Tarball checksum did not match|Integrity check failed/
 
 /**
  * Step names (matched case-insensitively as substrings) that fail the same way on a rerun, so a red
@@ -193,6 +220,7 @@ export const DETERMINISTIC = /secrets|gitleaks|lint|fmt|format|type/i
 function isRealFailure(line: string): boolean {
   return DENO_FAILURES.test(line) || PLAYWRIGHT_FAILED.test(line) ||
     REAL_FAILURE_TEXT.test(line) ||
+    (CONNECTION_REFUSED.test(line) && !LOCAL_REGISTRY_REFUSED.test(line)) ||
     (LIGHTHOUSE_ASSERTION.test(line) && !LIGHTHOUSE_PERFORMANCE.test(line))
 }
 
@@ -208,13 +236,17 @@ function decodeLine(data: unknown): string {
 }
 
 /**
- * The newest lines of Woodpecker's answer for a step log, an array of `{ data: <base64 line> }`.
- * Any other answer has no lines, which {@link classifyLog} reads as no proof of a passing fault.
+ * Every line of Woodpecker's answer for a step log, an array of `{ data: <base64 line> }`, each cut
+ * in length. Any other answer has no lines, which {@link classifyLog} reads as no proof of a passing
+ * fault.
  */
 export function logLines(answer: unknown): string[] {
   if (!Array.isArray(answer)) return []
-  return answer.slice(-MAX_LINES).map((entry) => decodeLine(entry?.data))
+  return answer.map((entry) => decodeLine(entry?.data))
 }
+
+/** A log line cut to size, without its colour codes and trailing space. */
+const cleanLine = (line: string) => line.slice(0, MAX_LINE).replace(ANSI, ``).trimEnd()
 
 /**
  * `text` as a JSON string with its control characters dropped, cut to `max` characters and with
@@ -383,6 +415,45 @@ function playwrightFailed(lines: readonly string[]): { spec: string; title: stri
   return [...tests.values()]
 }
 
+/** A summary line's count of tests that failed and then passed a retry. */
+const FLAKY_COUNT = /^(\d{1,6}) flaky$/
+/** The rule Playwright fills a header line with; the lookbehind keeps the search linear. */
+const TRAILING_RULE = /(?<!─)─+$/
+
+/**
+ * The tests under every Playwright `N flaky` summary of the whole log, each once as
+ * `<spec file> › <title>`. `complete` is false when a summary lists fewer readable tests than its N.
+ */
+export function recoveredTests(
+  lines: readonly string[],
+): { tests: string[]; complete: boolean } {
+  const tests = new Set<string>()
+  let unread = 0
+  let complete = true
+  for (const raw of lines) {
+    const line = cleanLine(raw)
+    const text = line.replace(LINE_PREFIX, ``)
+    const count = FLAKY_COUNT.exec(text)?.[1]
+    if (count) {
+      if (unread) complete = false
+      unread = Number(count)
+    } else if (unread && text) {
+      const test = PLAYWRIGHT_TEST.exec(line)?.[1] ?? ``
+      const title = test.search(TEST_LOCATION) <= 0
+        ? ``
+        : playwrightTitle(line)?.replace(TRAILING_RULE, ``).trim()
+      if (title) {
+        tests.add(`${playwrightSpec(test)} › ${title}`)
+        unread--
+      } else {
+        complete = false
+        unread = 0
+      }
+    }
+  }
+  return { tests: [...tests], complete: complete && !unread }
+}
+
 /**
  * The sections of Playwright's list of failures, each up to the next header or an `N failed`
  * summary ({@link playwrightSpec} names each one's spec file).
@@ -511,12 +582,21 @@ function denoTimeout(tail: readonly string[]): boolean {
  * {@link MAX_LINES} lines wins, and a passing fault counts only in the last {@link TAIL} non-empty
  * lines, since the fatal error comes last and retried noise before it proves nothing. An uncaught
  * `TimeoutError` with only Deno's own frames there ({@link denoTimeout}) is a `timeout` fault.
+ *
+ * The test runner's time-limit line ({@link RUNNER_TIMEOUT}) in that tail is judged before all of
+ * these: it is a `timeout` fault, unless any line of the whole log, however old, shows a failed test
+ * ({@link FAILED_TEST}) or a real failure: then the log has no fault, whatever else it shows.
  */
 export function classifyLog(lines: readonly string[]): LogReading {
-  const clean = lines.slice(-MAX_LINES).map((line) =>
-    line.slice(0, MAX_LINE).replace(ANSI, ``).trimEnd()
-  )
+  const clean = lines.slice(-MAX_LINES).map(cleanLine)
   const tests = failingTests(clean)
+  const tail = clean.filter(Boolean).slice(-TAIL)
+  if (tail.some((line) => RUNNER_TIMEOUT.test(line))) {
+    const failed = lines.map(cleanLine).some((line) =>
+      FAILED_TEST.test(line) || isRealFailure(line) || RUNNER_SUMMARY_FAILED.test(line)
+    )
+    return { fault: failed ? null : `timeout`, tests }
+  }
   const files = clockMissFiles(clean, tests)
   if (files) return { fault: `timing`, tests, files }
   const specs = axeTimeoutSpecs(clean, tests)
@@ -532,6 +612,15 @@ export function classifyLog(lines: readonly string[]): LogReading {
     const hung = checks.flatMap((check) => hungTitle(check) ?? [])
     return { fault: `load`, tests, ...hung.length > 0 && { hung } }
   }
+  if (
+    checks?.every(({ body }) =>
+      body.some((line) => /Failed caching npm package/.test(line)) ||
+      (body.some((line) => PACKAGE_DOWNLOAD.test(line)) &&
+        body.some((line) => NETWORK_ERROR.test(line)))
+    )
+  ) {
+    return { fault: `network`, tests }
+  }
   if (checks?.every((check) => check.file !== null)) {
     return {
       fault: `untouched`,
@@ -540,13 +629,12 @@ export function classifyLog(lines: readonly string[]): LogReading {
     }
   }
   if (clean.some(isRealFailure)) return { fault: null, tests }
-  const tail = clean.filter(Boolean).slice(-TAIL)
   const fault = FAULTS.find(([, signature]) => tail.some((line) => signature.test(line)))
   return { fault: fault?.[0] ?? (denoTimeout(tail) ? `timeout` : null), tests }
 }
 
 /** Whether Woodpecker killed `step` for running out of memory; `error` is only regex-tested. */
-const oomKilled = (step: Step) =>
+export const oomKilled = (step: Step) =>
   step.exit_code === 137 && /received oom kill/.test(step.error ?? ``)
 
 /** Woodpecker step states that count as failed. */
@@ -557,6 +645,7 @@ const RED = [`failure`, `error`, `killed`]
  * repository's time limit, which {@link CiPipelines.pipeline} adds from a second read.
  */
 export const Pipeline = type({
+  "created?": `number.integer > 0`,
   "commit?": `string`,
   status: `string`,
   /** When it started and finished, in Unix seconds; 0 or absent when it did not. */
@@ -567,6 +656,7 @@ export const Pipeline = type({
   "workflows?": type({
     name: `string`,
     state: `string`,
+    "error?": `string | null`,
     "children?": type({
       "id?": `number.integer`,
       name: `string`,
@@ -619,7 +709,7 @@ const PullPipeline = type({
 export interface CiPipelines {
   /**
    * A running full workflow wins over queued ones on this PR head. Fall back to pipeline
-   * status when neither is visible. Every workflow but `wip` counts as full here, whatever a
+   * status when neither is visible. Every workflow but `wip` and `ready` counts as full here, whatever a
    * repository calls it. Return false when none is active, null on a failed read.
    */
   activeFull(repo: string, pr: number, head: string): Promise<`running` | `pending` | false | null>
@@ -637,12 +727,14 @@ export interface CiPipelines {
    * counted), or null when the queue is unreadable. An entry without a repo label is skipped.
    */
   pendingRepos?(): Promise<string[] | null>
+  /** Whether a push started a pipeline on `commit` of `repo`; `null` when that cannot be read. */
+  hasPush(repo: string, commit: string): Promise<boolean | null>
   /**
    * The pipeline with its repository's `timeout`, or `null` when it cannot be read. A repository
    * that cannot be read leaves `timeout` out.
    */
   pipeline(ref: PipelineRef): Promise<Pipeline | null>
-  /** The newest lines of one step's log ({@link logLines}), or `null` when it cannot be read. */
+  /** The lines of one step's log ({@link logLines}), or `null` when it cannot be read. */
   stepLog(ref: PipelineRef, step: number): Promise<string[] | null>
   /** Restarts the pipeline; false when Woodpecker did not take it. */
   restart(ref: PipelineRef): Promise<boolean>
@@ -662,12 +754,16 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
       return null
     }
   }
-  /** Collect cleanup candidates and the active full runs that can supersede a canceled check. */
-  const scan = async (repo: string, pr: number, head: string, cleanup = false) => {
+  /** The API path of `repo`'s pipelines; throws when Woodpecker does not answer with it. */
+  const pipelinesOf = async (repo: string) => {
     const path = repo.split(`/`).map(encodeURIComponent).join(`/`)
     const found = PipelineRepo(await call(`repos/lookup/${path}`))
     if (found instanceof type.errors) throw new Error(`Woodpecker repository lookup failed`)
-    const base = `repos/${found.id}/pipelines`
+    return `repos/${found.id}/pipelines`
+  }
+  /** Collect cleanup candidates and the active full runs that can supersede a canceled check. */
+  const scan = async (repo: string, pr: number, head: string, cleanup = false) => {
+    const base = await pipelinesOf(repo)
     const prefix = `refs/pull/${pr}/`
     const matches = (row: { ref?: string; commit?: string; event?: string }) => {
       if (row.ref !== prefix + `head` && row.ref !== prefix + `merge`) return false
@@ -702,7 +798,11 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
         const flows = run.workflows ?? []
         // Cleanup cancels pipelines, so it takes only the workflow names it knows as full.
         const workflows = flows.filter(({ name }) =>
-          cleanup ? name === `ci` || name === `ci-browser` : name !== `wip`
+          isRepo(repo)
+            ? name === `ci`
+            : cleanup
+            ? name === `ci` || name === `ci-browser`
+            : name !== `wip` && name !== `ready`
         )
         if (workflows.length) {
           if (active(run.status)) {
@@ -765,6 +865,19 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
         return labelled instanceof type.errors ? [] : [labelled.labels.repo]
       })
     },
+    async hasPush(repo, commit) {
+      try {
+        const rows = PipelinePage(await call(`${await pipelinesOf(repo)}?event=push&perPage=50`))
+        if (rows instanceof type.errors) return null
+        if (rows.some((row) => row.event === `push` && row.commit === commit)) return true
+        // A pipeline that does not say what it built may be this commit's.
+        return rows.some((row) => !row.event || (row.event === `push` && !row.commit))
+          ? null
+          : false
+      } catch {
+        return null
+      }
+    },
     async pipeline({ id, number }) {
       const read = Pipeline(await call(`repos/${id}/pipelines/${number}`))
       if (read instanceof type.errors) return null
@@ -776,7 +889,10 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
       return Array.isArray(answer) ? logLines(answer) : null
     },
     async restart({ id, number }) {
-      return await call(`repos/${id}/pipelines/${number}`, `POST`) !== null
+      // A transport error after sending is not a refusal. Let the queue hold the request.
+      const token = await tokenOf(host)
+      return !!token &&
+        await woodpecker(host, token, `repos/${id}/pipelines/${number}`, `POST`) !== null
     },
   }
 }
@@ -798,7 +914,7 @@ const STOPPED = [`killed`, `canceled`]
  * exactly like a cancel (`killed`, its running step `killed` with error `Canceled`), so only its
  * run time against the limit tells them apart. An unknown limit or run time is no timeout.
  */
-function timedOut(pipeline: Pipeline): boolean {
+export function timedOut(pipeline: Pipeline): boolean {
   const { status, started = 0, finished = 0, timeout = 0 } = pipeline
   return STOPPED.includes(status) && started > 0 && finished > 0 && timeout > 0 &&
     finished - started >= timeout * 60
@@ -848,19 +964,28 @@ export enum RedKind {
    * lockfile: main's fix can turn it green, so `merge-green.ts` may merge the base branch in.
    */
   Audit,
+  /**
+   * Woodpecker could not answer for a red pipeline: `merge-green.ts` holds and reads again on
+   * later passes before starting a lead run.
+   */
+  Unread,
+  /** The check still says red but the pipeline has moved on. */
+  Changed,
 }
 
 /** The call on one PR's red checks. */
 export type RedCall =
+  | { kind: RedKind.Changed; reason: string }
   | { kind: RedKind.Restart; pipelines: PipelineRef[]; faults: CiFault[] }
   | { kind: RedKind.Rerun; runs: string[] }
   | { kind: RedKind.Lead; reason: string }
   | { kind: RedKind.Canceled; pipelines: PipelineRef[] }
   /** `reason` is for the lead run, when the base branch cannot be merged in. */
   | { kind: RedKind.Audit; reason: string }
+  | { kind: RedKind.Unread; reason: string }
 
 /** A dependency lockfile's path, by its whole name, in any folder. */
-const LOCKFILE =
+export const LOCKFILE =
   /(^|\/)(deno\.lock|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/
 
 const lead = (reason: string): RedCall => ({ kind: RedKind.Lead, reason })
@@ -995,9 +1120,12 @@ function untouchedInPr(files: readonly string[], changed: readonly string[] | nu
  * GitHub Actions job of `repo`, their runs' failed jobs are re-run, without a log read: a second red
  * on the same head goes to a lead run (`merge-green.ts`). A mix of GitHub Actions and another CI
  * goes to a lead run. Otherwise each must be a pipeline on the installation's Woodpecker
- * (`ENGINE_WOODPECKER_URL`): a check that is
- * none, a pipeline that cannot be read or lists no failed step, a step with no id and an unreadable
- * log all go to a lead run. A step Woodpecker killed out of memory ({@link oomKilled}) is an `oom`
+ * (`ENGINE_WOODPECKER_URL`): a check that is none, a pipeline that lists no failed step, a step
+ * with no id and an unreadable log all go to a lead run, except a killed step with no log
+ * after a Docker network collision in its workflow. A pipeline that Woodpecker cannot answer
+ * for returns {@link RedKind.Unread} so `merge-green.ts` holds and reads again before starting a
+ * lead run. A non-Woodpecker check goes to a lead run even beside an unreadable Woodpecker
+ * pipeline. A step Woodpecker killed out of memory ({@link oomKilled}) is an `oom`
  * fault without a log read, and is left out of the next check. A pipeline whose other failed steps
  * are all {@link DETERMINISTIC} goes to a lead run without a log read, as does any log that shows
  * no passing fault, whose failing tests the reason quotes. Only when every other step's log ends
@@ -1026,6 +1154,7 @@ export async function judgeRed(
   urls: readonly string[],
   prFiles: () => Promise<readonly string[] | null> = () => Promise.resolve(null),
   headFile: (path: string) => Promise<string | null> = () => Promise.resolve(null),
+  head?: string,
 ): Promise<RedCall> {
   const runs = urls.map((url) => actionsRun(url, repo))
   if (runs.length > 0 && runs.every((run) => run !== null)) {
@@ -1034,15 +1163,24 @@ export async function judgeRed(
   if (runs.some((run) => run !== null)) {
     return lead(`its red checks run on GitHub Actions and another CI, so none was restarted`)
   }
+  if (urls.some((url) => !pipelineRef(url))) {
+    return lead(`a red check runs on a CI the engine cannot restart`)
+  }
   const reads: { ref: PipelineRef; steps: Step[] }[] = []
+  const collisions = new Set<Step>()
   // By `id/number`: two red workflows of one pipeline name it once.
   const canceled = new Map<string, PipelineRef>()
   for (const url of urls) {
-    const ref = pipelineRef(url)
-    if (!ref) return lead(`a red check runs on a CI the engine cannot restart`)
+    const ref = pipelineRef(url)!
     const pipeline = await ci.pipeline(ref)
     const where = pipelineAddress(url)
-    if (!pipeline) return lead(`Woodpecker could not read ${where}`)
+    if (!pipeline) return { kind: RedKind.Unread, reason: `Woodpecker could not read ${where}` }
+    if (head && pipeline.commit && pipeline.commit !== head) {
+      return { kind: RedKind.Changed, reason: `${where} belongs to a different head` }
+    }
+    if (head && [`pending`, `running`, `success`].includes(pipeline.status)) {
+      return { kind: RedKind.Changed, reason: `${where} is now ${pipeline.status}` }
+    }
     if (timedOut(pipeline)) {
       return lead(
         `${where} ran past its ${pipeline.timeout}-minute time limit, so it was not restarted`,
@@ -1054,6 +1192,17 @@ export async function judgeRed(
     }
     const steps = redSteps(pipeline)
     if (steps.length === 0) return lead(`${where} lists no failed step`)
+    for (const flow of pipeline.workflows ?? []) {
+      if (
+        flow.state === `failure` &&
+        /^Error response from daemon: network with name wp_[a-z0-9]+_\d+_default already exists$/
+          .test(flow.error ?? ``)
+      ) {
+        for (const step of flow.children ?? []) {
+          if (step.state === `killed` && step.exit_code === 0 && !step.error) collisions.add(step)
+        }
+      }
+    }
     reads.push({ ref, steps })
   }
   if (reads.length === 0) return { kind: RedKind.Canceled, pipelines: [...canceled.values()] }
@@ -1080,6 +1229,10 @@ export async function judgeRed(
       }
       const lines = step.id === undefined ? null : await ci.stepLog(ref, step.id)
       if (!lines) allRead = false
+      if (step.id !== undefined && !lines?.length && collisions.has(step)) {
+        faults.push(`network`)
+        continue
+      }
       const reading: LogReading = lines ? classifyLog(lines) : { fault: null, tests: [] }
       if (reading.fault) faults.push(reading.fault)
       else passing = false
@@ -1101,7 +1254,7 @@ export async function judgeRed(
   if (passing) {
     return {
       kind: RedKind.Restart,
-      pipelines: reads.map(({ ref }) => ref),
+      pipelines: [...new Map(reads.map(({ ref }) => [`${ref.id}/${ref.number}`, ref])).values()],
       faults: [...new Set(faults)],
     }
   }

@@ -1,4 +1,5 @@
 import { type } from "arktype"
+import { AccountName } from "./account.ts"
 
 /** The audit kind of a pause set from the API; its details are `{ old, new, oldUntil, until }`. */
 export const PAUSE_SET_EVENT = `engine.pause_set`
@@ -35,16 +36,41 @@ export const HoldReason = type(`string.trim`)
 /**
  * The payload of `engine.pause.set` (docs/engine-pause.md): `value` is the reason to pause for,
  * trimmed to 1 to {@link PAUSE_REASON_MAX} characters, or `null` to resume. `expected` is the reason
- * the caller last saw, `null` for none, compared exactly. `until` is when the pause ends, a zoned
- * ISO date-time read as a `Date`; absent or `null` is no end, and a resume carries none. Whether it
- * lies ahead is the handler's check, since it needs the clock. Any other key is refused.
+ * the caller last saw, `null` for none, compared exactly, and `expectedUntil` the end it saw, absent
+ * or `null` for none; it may have passed, and none goes with `expected: null`. `until` is when the
+ * pause ends, a zoned ISO date-time read as a `Date`; absent or `null` is no end, and a resume
+ * carries none. Whether it lies ahead is the handler's check, since it needs the clock. Any other
+ * key is refused.
  */
 export const PauseBody = type({
   "+": `reject`,
   value: HoldReason.or(`null`),
   expected: `string | null`,
+  "expectedUntil?": type(`string`).narrow(zoned).pipe((text) => new Date(text)).or(`null`),
   "until?": type(`string`).narrow(zoned).pipe((text) => new Date(text)).or(`null`),
-}).narrow((body) => body.value !== null || body.until == null)
+}).narrow((body) =>
+  (body.value !== null || body.until == null) &&
+  (body.expected !== null || body.expectedUntil == null)
+)
+
+/**
+ * The payload of `engine.account_pause.set`: {@link PauseBody} plus the account name.
+ */
+export const AccountPauseBody = type({
+  "+": `reject`,
+  account: AccountName,
+  value: HoldReason.or(`null`),
+  expected: `string | null`,
+  "expectedUntil?": type(`string`).narrow(zoned).pipe((text) => new Date(text)).or(`null`),
+  "until?": type(`string`).narrow(zoned).pipe((text) => new Date(text)).or(`null`),
+}).narrow((body) =>
+  (body.value !== null || body.until == null) &&
+  (body.expected !== null || body.expectedUntil == null)
+)
+
+/** The pause a body's caller saw, `null` for none: its `expected` reason and `expectedUntil` end. */
+export const pauseSeen = (body: { expected: string | null; expectedUntil?: Date | null }) =>
+  body.expected === null ? null : { reason: body.expected, until: body.expectedUntil ?? null }
 
 /** What a pause set answers: the reason now and the one before, `null` when not paused. */
 export interface PauseChange {
@@ -58,7 +84,7 @@ export interface PauseChange {
 
 /**
  * Why a pause set was refused: a body that is no {@link PauseBody} or an end not ahead within
- * {@link PAUSE_UNTIL_MAX_DAYS} days, or a reason that is not the `expected` one any more
+ * {@link PAUSE_UNTIL_MAX_DAYS} days, or a reason or end that is not the expected one any more
  * (`details.current` holds it, `null` when the engine is not paused).
  */
 export type PauseErrorCode = `PAUSE_INVALID` | `PAUSE_CHANGED`

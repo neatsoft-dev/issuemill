@@ -4,21 +4,53 @@ ARG DENO_VERSION=2.9.7
 ARG BASE_IMAGE=localhost/app/deno-base:${DENO_VERSION}
 FROM ${BASE_IMAGE} AS build
 
-# Switch to root to copy files with proper permissions
+# The base supplies the workspace manifests and lock. A new input needs a COPY line here
+# (tests/affected-graph.test.ts).
 USER root
-COPY --chown=1000:1000 . .
+COPY --chown=1000:1000 libs/domain libs/domain
+COPY --chown=1000:1000 libs/platform libs/platform
+COPY --chown=1000:1000 libs/ui libs/ui
+COPY --chown=1000:1000 i18n i18n
+COPY --chown=1000:1000 apps/spa apps/spa
 USER 1000:1000
 
 ARG VITE_ENV=prod
 ENV VITE_ENV=${VITE_ENV}
+# The commit this image is built from, which the bundle reports as its release (docs/stack.md,
+# "Source maps"). `deno task deploy` passes it; empty, the bundle reports no release.
+ARG APP_COMMIT=
+ENV VITE_RELEASE=${APP_COMMIT}
+# The source maps go to the `sourcemaps` stage only: a copy of the built files keeps them, and the
+# files nginx serves lose them in the same step, so no layer of the served image holds one.
 # A checkout made under umask 077 has files only their owner reads, and `COPY` keeps those modes,
-# so nginx's user could read neither its configuration nor the page. Everything the next stage
-# takes is made readable here, whatever the checkout's modes.
-RUN deno task spa:build && chmod -R a+rX apps/spa
+# so nginx's user could read neither its configuration nor the page. Everything the next stages
+# take is made readable last, whatever the checkout's modes.
+RUN deno task spa:build \
+  && chmod -R a+rX apps/spa/dist apps/spa/nginx.conf apps/spa/security-headers.conf \
+    apps/spa/public-env.allow \
+  && cp -R apps/spa/dist apps/spa/sourcemaps \
+  && find apps/spa/dist -name '*.map' -delete \
+  && chmod -R a+rX apps/spa
 
-# Production stage with nginx
-# The registry is named: podman refuses a short name when it has no terminal to ask on.
-FROM docker.io/nginxinc/nginx-unprivileged:stable-alpine
+# Source map upload stage: the `sourcemaps` service (infra/compose/compose.prod.yml) runs it once
+# per deploy, with the tracker's address and token from the env file at run time, never at build.
+# The release pipeline skips it (--skip-unused-stages): a published image uploads nothing.
+FROM docker.io/getsentry/sentry-cli:3.8.2@sha256:633122f5fbd774716a0ebbcd7ece9c0584aa781cc61a84e7ce57964c635d6559 AS sourcemaps
+ARG APP_COMMIT=
+ENV APP_COMMIT=${APP_COMMIT}
+COPY --from=build /app/apps/spa/sourcemaps /sourcemaps
+COPY --from=build --chmod=755 /app/apps/spa/upload-sourcemaps.sh /usr/local/bin/upload-sourcemaps.sh
+ENTRYPOINT ["/usr/local/bin/upload-sourcemaps.sh"]
+
+# Keep this stage identical in both web apps.
+FROM ghcr.io/nginx/nginx-unprivileged:1.30.9-alpine@sha256:b21a4fb0c5ab736b3f6f6f268d1b99880a1e5b3d45bab58791280ec317aaa25d AS nginx-runtime
+USER root
+RUN timeout 300 apk upgrade --no-cache \
+  || { sleep 10; timeout 300 apk upgrade --no-cache; } \
+  || { sleep 30; timeout 300 apk upgrade --no-cache; }
+USER 101
+
+FROM nginx-runtime
 WORKDIR /app
 COPY --from=build /app/apps/spa/dist /usr/share/nginx/html
 COPY --from=build /app/apps/spa/nginx.conf /etc/nginx/conf.d/default.conf

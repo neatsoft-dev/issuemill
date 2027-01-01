@@ -1,6 +1,7 @@
 /**
- * `deno task test`: the unit tests, in groups that each run `deno test --parallel` with only the
- * permissions their files need, two groups at a time. A serial group runs alone at the end.
+ * `deno task test`: the unit tests, in groups that each run `deno test` with only the permissions
+ * their files need, two groups at a time by default. Most groups run files in parallel. The large DOM
+ * group runs files one at a time beside other groups. A serial group runs alone at the end.
  *
  * - No arguments: a passing run prints one summary line. A failing group prints its failures,
  *   with the output of the failed tests, and the command that runs it again.
@@ -23,7 +24,23 @@ export interface TestGroup {
   ignore?: string[]
   /** Runs without `--parallel`, alone, once every other group is done. */
   serial?: boolean
+  /**
+   * Takes more than half a GiB, so CI's `deno task check` starts it once the type check ends. The
+   * app group takes the most, but it runs the longest, so it starts at once.
+   */
+  heavy?: boolean
+  /** Runs files one at a time while other groups can still run. */
+  oneFileAtATime?: boolean
 }
+
+// These files share a group without --parallel so their DOM heaps never peak together.
+// Other groups can overlap them. Only TIMING_SENSITIVE needs the whole runner.
+const LARGE_DOM_FILES = [
+  `libs/ui/groups/groups.test.tsx`,
+  `apps/spa/src/views/GroupEditorView.test.tsx`,
+  `libs/ui/profile/preferences.test.tsx`,
+  `libs/ui/limits-screen.test.tsx`,
+]
 
 /**
  * Tests that count timer turns or measure wall time, and fail when other test workers take the CPU.
@@ -56,14 +73,16 @@ export const GROUPS: TestGroup[] = [
       `apps/healthcheck.test.ts`,
       `libs`,
       `e2e/fixtures`,
+      `docs/screenshots`,
     ],
     ignore: [
       ...TIMING_SENSITIVE,
-      `libs/server/engine-mirror/checkouts.test.ts`,
+      ...LARGE_DOM_FILES,
+      `libs/server/engine-projects/checkouts.test.ts`,
       `libs/server/engine-runs/docker-label.test.ts`,
       `libs/server/engine-queue/rescue.test.ts`,
-      `libs/server/engine-queue/batch.test.ts`,
       `libs/server/engine-queue/close-out.test.ts`,
+      `libs/server/engine-queue/git-local.test.ts`,
       `libs/server/engine-queue/starter.test.ts`,
       `libs/server/engine-runs/chat-starter.test.ts`,
       `libs/server/engine-runs/chat-images-strip.test.ts`,
@@ -74,21 +93,44 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-runs/message-hook.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
+      `libs/server/engine-queue/merge-train.test.ts`,
+      `libs/server/engine-docs/publish.test.ts`,
+      `libs/server/engine-queue/release-batch.test.ts`,
       `libs/server/engine-queue/release-bump.test.ts`,
       `libs/server/engine-queue/release-tag.test.ts`,
-      `apps/api/services/db-direct.test.ts`,
+      `libs/server/engine-queue/scratch-tree.test.ts`,
+      `libs/server/engine-queue/scratch-leftovers.test.ts`,
+      `libs/server/db/host-sql.test.ts`,
       `apps/api/services/cache.test.ts`,
+      `apps/api/services/config.test.ts`,
     ],
   },
+  // Starts processes and stops them with `Deno.kill`.
+  {
+    flags: [...APP_FLAGS, `--allow-write`, `--allow-run`],
+    paths: [`bench`],
+  },
+  { flags: APP_FLAGS, paths: LARGE_DOM_FILES, oneFileAtATime: true, heavy: true },
   { flags: APP_FLAGS, paths: TIMING_SENSITIVE, serial: true },
-  // The cache's test starts the API's cache module in a child `deno` against a fake local Valkey.
+  // The cache's test starts the API's cache module in a child `deno` against a fake local Valkey,
+  // and the config's test loads the config in one.
   {
     flags: [`--allow-net=127.0.0.1`, `--allow-run`, `--allow-read`],
-    paths: [`apps/api/services/cache.test.ts`],
+    paths: [`apps/api/services/cache.test.ts`, `apps/api/services/config.test.ts`],
   },
   // postgres.js reads a PG* variable for each of its options when it builds a client, which the
   // host pool's test does without connecting.
-  { flags: [`--allow-env=PG*`], paths: [`apps/api/services/db-direct.test.ts`] },
+  { flags: [`--allow-env=PG*`], paths: [`libs/server/db/host-sql.test.ts`] },
+  // The chat starter's test runs one pass of the real `main` against a held engine, which reads the
+  // brief templates and builds a client, which reads PG* variables, without connecting.
+  {
+    flags: [
+      `--allow-env=PG*`,
+      `--allow-read=deno.jsonc,infra/systemd,libs/server/engine-runs,tests`,
+      `--allow-write=tests`,
+    ],
+    paths: [`infra/scripts/engine-chat.test.ts`],
+  },
   // The starter's test renders the planning brief from its file.
   {
     flags: [`--allow-read=libs/server/engine-queue/plan-brief.md`],
@@ -134,21 +176,26 @@ export const GROUPS: TestGroup[] = [
       `--allow-read=.`,
     ],
     paths: [`apps/mpa`],
+    heavy: true,
     ignore: [`apps/mpa/changelog-start.test.ts`],
   },
   {
-    flags: [`--allow-read`, `--allow-write`, `--allow-run=git`],
+    flags: [`--allow-env=GIT_DIR`, `--allow-read`, `--allow-write`, `--allow-run=git`],
     paths: [`apps/mpa/changelog-start.test.ts`],
   },
-  // The rescue of a run with no answer pushes with real git in a temporary home, and the close-out
-  // after a merge removes worktrees and branches there.
+  // The rescue of a run's unpushed work pushes with real git in a temporary home, the close-out
+  // after a merge removes worktrees and branches there, and the scratch code locks and clears its
+  // folders there.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git`],
     paths: [
       `libs/server/engine-queue/rescue.test.ts`,
-      `libs/server/engine-queue/batch.test.ts`,
       `libs/server/engine-queue/close-out.test.ts`,
+      `libs/server/engine-queue/scratch-tree.test.ts`,
+      `libs/server/engine-queue/scratch-leftovers.test.ts`,
+      `libs/server/engine-queue/git-local.test.ts`,
     ],
+    heavy: true,
   },
   // The pin bump, the merge of main, a release's bump and its tag push with real git in a
   // temporary home.
@@ -157,16 +204,20 @@ export const GROUPS: TestGroup[] = [
     paths: [
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
+      `libs/server/engine-queue/merge-train.test.ts`,
+      `libs/server/engine-docs/publish.test.ts`,
+      `libs/server/engine-queue/release-batch.test.ts`,
       `libs/server/engine-queue/release-bump.test.ts`,
       `libs/server/engine-queue/release-tag.test.ts`,
     ],
+    heavy: true,
   },
-  // The chat image's strip works in a temporary folder and, where it is installed, runs real vips.
+  // Chat image tests use a temporary folder and require real vips in CI.
   {
-    flags: [`--allow-read`, `--allow-write`, `--allow-run=vips,vipsheader`],
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=vips,vipsheader`, `--allow-env=CI`],
     paths: [`libs/server/engine-runs/chat-images-strip.test.ts`],
   },
-  // The message hook runs in a real `sh` against files in a temporary folder.
+  // The message and fetch hooks run in a real `sh`, the message one against temporary files.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=sh`],
     paths: [`libs/server/engine-runs/message-hook.test.ts`],
@@ -190,14 +241,23 @@ export const GROUPS: TestGroup[] = [
       `tests/api-error-shape.test.ts`,
       `tests/api-spa-switch.test.ts`,
       `tests/api-notes-switch.test.ts`,
+      `tests/api-demo-admin-switch.test.ts`,
       `tests/api-handler-registration.test.ts`,
     ],
+  },
+  {
+    flags: [`--allow-read=apps/api,apps/worker`],
+    paths: [`tests/api-files-switch.test.ts`],
   },
   {
     flags: [
       `--allow-read=deno.jsonc,Dockerfile.base,apps/api/dockerfile.node,apps/api/dockerfile.bun,apps/mpa/dockerfile.node,apps/mpa/dockerfile.bun`,
     ],
     paths: [`tests/dockerfile-base.test.ts`],
+  },
+  {
+    flags: [`--allow-read=deno.jsonc,deno.lock`],
+    paths: [`tests/dependency-age.test.ts`],
   },
   {
     flags: [`--allow-read=.dockerignore,.gitignore,infra/deploy/include.txt`],
@@ -211,23 +271,87 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read=.`, `--allow-run=git`],
     paths: [`tests/private-names.test.ts`],
   },
+  // The repository rules below read the code, the pipelines, the compose files and the docs.
   {
-    flags: [`--allow-read=infra/compose,apps/worker/+main.ts`],
+    flags: [
+      `--allow-read=apps,libs,e2e,docs,deno.jsonc,Dockerfile.base,.dockerignore,.gitignore,infra/backup/end-access.sql,infra/deploy/include.txt,infra/compose,infra/configs/garage.toml,infra/postgres,infra/envs/.env.example,infra/scripts/e2e-local.sh,infra/configs/glitchtip-db.sql,infra/agents,.woodpecker,tests,playwright.config.ts`,
+    ],
+    paths: [
+      `tests/api-operation-budget.test.ts`,
+      `tests/brand-fonts.test.ts`,
+      `tests/compose-assetlinks.test.ts`,
+      `tests/console-calls.test.ts`,
+      `tests/layer-boundary.test.ts`,
+      `tests/native-apps.test.ts`,
+      `tests/nginx-cache.test.ts`,
+      `tests/realtime-listeners.test.ts`,
+      `tests/restore-access.test.ts`,
+      `tests/tasks-doc.test.ts`,
+      `tests/ui-arrows.test.ts`,
+    ],
+  },
+  {
+    flags: [`--allow-read=infra/compose,infra/configs,tests`, `--allow-write=tests`],
+    paths: [`tests/compose-settings.test.ts`],
+  },
+  // Runs the key commands of docs/deploy.md in a real `sh`.
+  {
+    flags: [`--allow-read=docs/deploy.md,tests`, `--allow-write=tests`, `--allow-run=sh`],
+    paths: [`tests/deploy-keys.test.ts`],
+  },
+  { flags: [`--allow-read=.`], paths: [`tests/deploy-list.test.ts`] },
+  {
+    flags: [`--allow-read=.`, `--allow-run=git`],
+    paths: [`tests/no-lib-back-imports.test.ts`, `tests/deno-version.test.ts`],
+  },
+  // Each starts child `deno` processes.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-env`, `--allow-run=deno`],
+    paths: [
+      `tests/test-locks.test.ts`,
+      `tests/root-tasks.test.ts`,
+      `tests/worker-demo-admins.test.ts`,
+    ],
+  },
+  // Also lists the tracked files with git.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-env`, `--allow-run=deno,git`],
+    paths: [`tests/affected-graph.test.ts`],
+  },
+  {
+    flags: [
+      `--allow-read=.woodpecker,infra/backup,infra/compose/compose.shared.yml,infra/scripts/e2e-local.sh,tests`,
+      `--allow-write=tests`,
+      `--allow-run=bash`,
+    ],
+    paths: [`tests/backup-files.test.ts`, `tests/runtimes-smoke.test.ts`],
+  },
+  { flags: [], paths: [`tests/stack-database.test.ts`] },
+  {
+    flags: [`--allow-read=infra/compose,infra/configs/garage.toml,apps/worker/+main.ts`],
     paths: [
       `tests/compose-migrate.test.ts`,
       `tests/compose-mpa.test.ts`,
+      `tests/compose-oauth.test.ts`,
       `tests/compose-api-env.test.ts`,
       `tests/compose-exposure.test.ts`,
       `tests/compose-admin.test.ts`,
       `tests/compose-host-redirects.test.ts`,
       `tests/compose-runtime.test.ts`,
+      `tests/compose-deno-dir.test.ts`,
+      `tests/compose-profiles.test.ts`,
+      `tests/compose-images.test.ts`,
     ],
   },
   {
     flags: [
-      `--allow-read=infra/compose,infra/postgres,infra/envs/.env.example,infra/scripts/e2e-local.sh,.woodpecker/ci.yml,.woodpecker/ci-browser.yml,docs/handoff.md,docs/woodpecker-ci-setup.md`,
+      `--allow-read=infra/compose,infra/postgres,infra/ci/tools.dockerfile,infra/envs/.env.example,infra/scripts/e2e-local.sh,tests/engine-systemd/proof.sh,.woodpecker/ci.yml,.woodpecker/ci-browser.yml,.woodpecker/e2e-nightly.yml,docs/handoff.md,docs/woodpecker-ci-setup.md`,
     ],
     paths: [`tests/compose-postgres.test.ts`],
+  },
+  {
+    flags: [`--allow-read=infra/compose,infra/configs/glitchtip-db.sql,infra/envs/.env.example`],
+    paths: [`tests/compose-errors.test.ts`],
   },
   {
     flags: [
@@ -238,6 +362,11 @@ export const GROUPS: TestGroup[] = [
       `tests/compose-monitoring.test.ts`,
       `tests/monitoring-alerts.test.ts`,
     ],
+  },
+  // Starts the browser tests' proxy between two servers of its own.
+  {
+    flags: [`--allow-net=127.0.0.1`, `--allow-read`, `--allow-run=deno`],
+    paths: [`tests/e2e-proxy.test.ts`],
   },
   // Compares the migrations with the ones git holds on the base branch.
   {
@@ -252,29 +381,72 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read=docs`],
     paths: [`tests/docs-map.test.ts`],
   },
+  {
+    flags: [`--allow-read=infra/agents`],
+    paths: [`tests/self-improve-brief.test.ts`],
+  },
   // infra/scripts' tests, with the reads its host scripts need and the docs their tasks name.
   {
     flags: [
-      `--allow-read=infra/envs,infra/compose/compose.shared.yml,deno.jsonc,tests,libs/server/engine-queue/lead-brief.md,libs/server/engine-lessons/retro-brief.md,infra/systemd,docs`,
+      `--allow-read=infra/envs,infra/compose/compose.shared.yml,deno.jsonc,tests,libs/server/engine-queue/lead-brief.md,libs/server/engine-lessons/retro-brief.md,infra/systemd,docs,infra/scripts/init.ts`,
       `--allow-write=tests`,
       `--allow-run=git`,
+      // vapid-keys-create.test.ts sets umask 022 so a file mode the code forgot shows up.
+      `--allow-sys=umask`,
     ],
     paths: [`infra/scripts`],
+    heavy: true,
     ignore: [
+      `infra/scripts/video-cut-flow.test.ts`,
       `infra/scripts/engine-mirror.test.ts`,
       `infra/scripts/engine-import.test.ts`,
-      `infra/scripts/engine-update-failed.test.ts`,
+      `infra/scripts/engine-unit-failed.test.ts`,
+      `infra/scripts/engine-alert.test.ts`,
+      `infra/scripts/engine-dispatcher-failed.test.ts`,
       `infra/scripts/engine-db-env.test.ts`,
-      `infra/scripts/process-group.test.ts`,
+      `infra/scripts/engine-facts-exec.test.ts`,
       `infra/scripts/heavy.test.ts`,
       `infra/scripts/deploy-units.test.ts`,
+      `infra/scripts/deploy-hold.test.ts`,
+      `infra/scripts/engine-chat.test.ts`,
+      `infra/scripts/deploy-lock.test.ts`,
+      `infra/scripts/deploy-migrate.test.ts`,
+      `infra/scripts/deploy-plan.test.ts`,
       `infra/scripts/engine-run-host.test.ts`,
       `infra/scripts/only-check.test.ts`,
+      `infra/scripts/affected.test.ts`,
       `infra/scripts/clock-check.test.ts`,
       `infra/scripts/test.test.ts`,
       `infra/scripts/engine-issue.test.ts`,
       `infra/scripts/engine-read-paths.test.ts`,
+      `infra/scripts/engine-gh-shim.test.ts`,
+      `infra/scripts/engine-account-shim.test.ts`,
+      `infra/scripts/blog-social.test.ts`,
+      `infra/scripts/check.test.ts`,
+      `infra/scripts/compose-ask.test.ts`,
+      `infra/scripts/oauth-callback.test.ts`,
+      `infra/scripts/youtube-sign-in.test.ts`,
+      `infra/scripts/linked.test.ts`,
     ],
+  },
+  // Open the sign-in scripts' callback on a loopback port and come back to it as the browser does.
+  {
+    flags: [`--allow-net=127.0.0.1`],
+    paths: [`infra/scripts/oauth-callback.test.ts`, `infra/scripts/youtube-sign-in.test.ts`],
+  },
+  // Runs `sleep` as a command that misses its deadline, `printenv` to read what a command got.
+  {
+    flags: [`--allow-run=sleep,printenv`],
+    paths: [`infra/scripts/compose-ask.test.ts`],
+  },
+  // Runs `deno task blog:social`, which grants its own permissions.
+  {
+    flags: [`--allow-run=deno`],
+    paths: [`infra/scripts/blog-social.test.ts`],
+  },
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-env`, `--allow-run=deno`],
+    paths: [`infra/scripts/check.test.ts`],
   },
   // The issue task's test reads deno.jsonc's tasks and runs the task's main, which writes the
   // body's scan to a temporary folder of /tmp.
@@ -298,6 +470,11 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno`],
     paths: [`infra/scripts/only-check.test.ts`],
   },
+  // Maps changes in temporary git repositories, and runs the `affected` task itself.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno`],
+    paths: [`infra/scripts/affected.test.ts`],
+  },
   // Run the clock check and the test runners as Deno subprocesses in temporary git repositories.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno`],
@@ -308,10 +485,25 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-run=deno`],
     paths: [`infra/scripts/engine-read-paths.test.ts`],
   },
-  // The deploy's units step runs under sh with a fake systemctl, in a temporary home.
+  // The deploy's units and hold scripts run under sh, in a temporary home.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=sh`],
-    paths: [`infra/scripts/deploy-units.test.ts`],
+    paths: [`infra/scripts/deploy-units.test.ts`, `infra/scripts/deploy-hold.test.ts`],
+  },
+  // Run the deploy's scripts as Deno subprocesses in scratch folders under tests/, with fake ssh and
+  // docker first on PATH.
+  {
+    flags: [
+      `--allow-read`,
+      `--allow-write=tests`,
+      `--allow-run=git,deno,sh,timeout`,
+      `--allow-env=PATH`,
+    ],
+    paths: [
+      `infra/scripts/deploy-lock.test.ts`,
+      `infra/scripts/deploy-migrate.test.ts`,
+      `infra/scripts/deploy-plan.test.ts`,
+    ],
   },
   // Runs infra/scripts/heavy.sh against fake limiters in a temp dir, and reads deno.jsonc's tasks.
   {
@@ -323,17 +515,22 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-write`, `--allow-run=bash`, `--allow-env=PATH`],
     paths: [`tests/e2e-local-slot.test.ts`],
   },
-  // The process-group spawner starts real detached children and signals their groups, which Deno
-  // allows only with the whole `--allow-run`.
+  // A fact command's real children: signalling their process group takes the whole `--allow-run`.
+  // The script writes its pid to a file in /tmp.
   {
-    flags: [`--allow-run`],
-    paths: [`infra/scripts/process-group.test.ts`],
+    flags: [`--allow-run`, `--allow-env`, `--allow-read=/tmp`, `--allow-write=/tmp`],
+    paths: [`infra/scripts/engine-facts-exec.test.ts`],
   },
-  // The update's failed handler runs under sh with a fake deno, in a temporary home, and the units'
-  // database wrapper under sh, in a temporary installation.
+  // The units' failure handlers, alarm and database wrapper run under sh with fake tools, in a
+  // temporary home, folder or installation.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=sh`],
-    paths: [`infra/scripts/engine-update-failed.test.ts`, `infra/scripts/engine-db-env.test.ts`],
+    paths: [
+      `infra/scripts/engine-unit-failed.test.ts`,
+      `infra/scripts/engine-alert.test.ts`,
+      `infra/scripts/engine-dispatcher-failed.test.ts`,
+      `infra/scripts/engine-db-env.test.ts`,
+    ],
   },
   // Build SQLite files like the old engine's, transcripts, and checkouts, in a temporary directory.
   {
@@ -341,13 +538,19 @@ export const GROUPS: TestGroup[] = [
     paths: [
       `infra/scripts/engine-mirror.test.ts`,
       `infra/scripts/engine-import.test.ts`,
-      `libs/server/engine-mirror/checkouts.test.ts`,
+      `libs/server/engine-projects/checkouts.test.ts`,
     ],
   },
   // The docker shim's tests run `sh`, the shim, fake binaries and Deno in a temporary directory.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run`],
     paths: [`libs/server/engine-runs/docker-label.test.ts`],
+  },
+  // The gh and account shims' tests run them under `sh` with fake binaries in a temporary
+  // directory.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=/bin/sh`],
+    paths: [`infra/scripts/engine-gh-shim.test.ts`, `infra/scripts/engine-account-shim.test.ts`],
   },
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-env`, `--allow-run=deno`],
@@ -371,7 +574,15 @@ export const GROUPS: TestGroup[] = [
   },
   {
     flags: [
-      `--allow-read=.woodpecker,e2e,docs/browser-tests.md,docs/woodpecker-ci-setup.md,Dockerfile.base,apps/api/dockerfile,apps/admin/dockerfile.prod,apps/spa/dockerfile.prod,apps/mpa/dockerfile.prod`,
+      `--allow-read=apps/spa,tests,.woodpecker/release.yml`,
+      `--allow-write=tests`,
+      `--allow-run=sh`,
+    ],
+    paths: [`tests/spa-sourcemaps.test.ts`],
+  },
+  {
+    flags: [
+      `--allow-read=.woodpecker,e2e,docs/browser-tests.md,docs/woodpecker-ci-setup.md,Dockerfile.base,apps/api/dockerfile,apps/admin/dockerfile.prod,apps/spa/dockerfile.prod,apps/mpa/dockerfile.prod,deno.jsonc`,
     ],
     paths: [`tests/ci-browser-tests.test.ts`],
   },
@@ -379,9 +590,14 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read=.woodpecker`],
     paths: [`tests/ci-git-fetch.test.ts`],
   },
+  // Runs the Postgres service's entrypoint with fake tools in a scratch folder under tests/.
+  {
+    flags: [`--allow-read=.woodpecker,tests`, `--allow-write=tests`, `--allow-run=bash`],
+    paths: [`tests/ci-postgres.test.ts`],
+  },
   {
     flags: [`--allow-read=.woodpecker,infra/ci`, `--allow-run=sh`],
-    paths: [`tests/ci-tools.test.ts`, `tests/ci-runtimes.test.ts`],
+    paths: [`tests/ci-tools.test.ts`, `tests/ci-runtimes.test.ts`, `tests/release-private.test.ts`],
   },
   // Reads every file git tracks (docs/ids.md), which `git ls-files` lists.
   {
@@ -390,8 +606,17 @@ export const GROUPS: TestGroup[] = [
   },
   // Reads every file git tracks, for the product's old name.
   { flags: [`--allow-read=.`, `--allow-run=git`], paths: [`tests/no-old-name.test.ts`] },
-  { flags: [`--allow-read=apps,libs,e2e`], paths: [`tests/no-issue-numbers-in-comments.test.ts`] },
+  // Reads every TypeScript file git tracks, which `git ls-files` lists.
+  {
+    flags: [`--allow-read=apps,libs,e2e,tests,playwright.config.ts`],
+    paths: [`tests/no-issue-numbers-in-comments.test.ts`],
+  },
   // Reads the list of files git tracks, for a Playwright configuration nobody listed.
+  {
+    flags: [`--allow-read=e2e,infra/scripts/e2e-local.sh,tests/runtimes/smoke.sh`],
+    paths: [`tests/e2e-run-scripts.test.ts`],
+  },
+  { flags: [`--allow-read=e2e`], paths: [`tests/e2e-spec-location.test.ts`] },
   {
     flags: [`--allow-read=.`, `--allow-env`, `--allow-sys`, `--allow-run=git`],
     paths: [`tests/playwright-retries.test.ts`],
@@ -403,13 +628,27 @@ export const GROUPS: TestGroup[] = [
   { flags: [], paths: [`tests/load/group-plan.test.ts`] },
   // Pushes from a git repository of its own in a temp folder, with a fake deno first on PATH.
   {
-    flags: [`--allow-read`, `--allow-write`, `--allow-run=git`, `--allow-env=PATH`],
+    flags: [
+      `--allow-read`,
+      `--allow-write`,
+      `--allow-run=git`,
+      `--allow-env=PATH,HOME,DENO_DIR,XDG_CACHE_HOME`,
+    ],
     paths: [`tests/pre-push-hook.test.ts`],
   },
   // Runs a copy of e2e-local.sh in a temp folder, with fake commands first on PATH.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=bash`, `--allow-env=PATH`],
-    paths: [`tests/e2e-local-install.test.ts`],
+    paths: [`tests/e2e-local-install.test.ts`, `tests/linked-packages.test.ts`],
+  },
+  {
+    flags: [
+      `--allow-read`,
+      `--allow-write`,
+      `--allow-run=git,deno`,
+      `--allow-env=PATH,HOME,DENO_DIR,XDG_CACHE_HOME`,
+    ],
+    paths: [`infra/scripts/linked.test.ts`],
   },
   // The Lighthouse step's rounds run run.sh itself, with fake servers and a fake Lighthouse CI.
   {
@@ -434,7 +673,7 @@ export function testArgs(
   return [
     `test`,
     `--no-prompt`,
-    ...group.serial ? [] : [`--parallel`],
+    ...group.serial || group.oneFileAtATime ? [] : [`--parallel`],
     ...group.flags,
     ...ignore,
     ...extra,
@@ -447,17 +686,28 @@ function covers(root: string, path: string): boolean {
   return path === root || path.startsWith(`${root}/`)
 }
 
+function cleanPath(path: string): string {
+  return path.replace(/^\.\//, ``).replace(/\/$/, ``)
+}
+
 /** The group whose paths hold `path` and do not ignore it. Undefined when no group tests it. */
 export function groupOf(path: string): TestGroup | undefined {
-  const clean = path.replace(/^\.\//, ``).replace(/\/$/, ``)
+  const clean = cleanPath(path)
   return GROUPS.find((group) =>
     group.paths.some((root) => covers(root, clean)) &&
     !group.ignore?.some((ignored) => covers(ignored, clean))
   )
 }
 
-/** Test files that tasks of their own run: `test:integration` and `test:files`. */
-export const ELSEWHERE = [`tests/integration`, `tests/files`]
+/**
+ * Test files that tasks of their own run: `test:integration`, `test:files`, and `video:test`, which
+ * needs ffmpeg (CI step `video`).
+ */
+export const ELSEWHERE = [
+  `tests/integration`,
+  `tests/files`,
+  `infra/scripts/video-cut-flow.test.ts`,
+]
 
 /** The files among `files` that no group tests and no other task runs. */
 export function ungrouped(files: string[]): string[] {
@@ -483,6 +733,10 @@ export const RUN_ALL = [
   `infra/scripts/test.ts`,
   `infra/scripts/test-integration.ts`,
   `infra/scripts/test-locks.ts`,
+  `infra/bin`,
+  `infra/scripts/account-shim.sh`,
+  `infra/scripts/engine-db-env.sh`,
+  `tests/engine-systemd/checkout.sh`,
 ]
 
 /** Whether a change to `path` runs every test. */
@@ -680,6 +934,14 @@ export function failuresOf(output: string): string {
 }
 
 /**
+ * The locale every test run gets, whatever the machine's, so a test that formats through the
+ * default locale sees the same result everywhere. CI's image sets no locale: `Intl` formats as
+ * `en-US` there already, and this only turns its `navigator.language` from `en-US-u-va-posix`
+ * into `en-US`. The image lacks this locale, so a shell a test starts may warn about it on stderr.
+ */
+export const LOCALE_ENV = { LANG: `en_US.UTF-8`, LC_ALL: `en_US.UTF-8` }
+
+/**
  * The names of the tests `deno test` output reports as running for long and never as finished.
  * Deno's warning names no file, so a name stays listed until it has as many results as warnings of
  * one age, the last of them after its last warning. A result in milliseconds is a quick namesake's.
@@ -722,37 +984,96 @@ export function unfinishedTests(output: string): string[] {
   ).map(([name]) => name)
 }
 
-/** The environment a test run adds: fewer jobs in CI. `env` stands in for the process's in tests. */
+function inCI(env = (name: string) => Deno.env.get(name)): boolean {
+  const ci = env(`CI`)
+  return ci === `true` || ci === `woodpecker`
+}
+
+/** In CI's `deno task check`, this runner starts the type check, so it knows when that ends. */
+export function runsTypeCheck(env = (name: string) => Deno.env.get(name)): boolean {
+  return inCI(env) && env(`CHECK_WORKSPACE_TYPES`) === `true`
+}
+
+/** The worker limit for a CI unit group. Local runs inherit Deno's settings. */
 export function runEnv(
   env = (name: string) => Deno.env.get(name),
 ): Record<string, string> | undefined {
-  // Two groups share memory with the type checker in CI.
-  return env(`CI`) === `true` ? { DENO_JOBS: `4` } : undefined
+  if (!inCI(env)) return
+  const workers = env(`TEST_WORKERS`) ?? ``
+  return { DENO_JOBS: /^(?:[1-9]|1[0-2])$/.test(workers) ? workers : `4` }
 }
 
 /** The flags `CHECK_WORKSPACE_TYPES=true` adds. `env` stands in for the process's in tests. */
 export function checkFlags(env = (name: string) => Deno.env.get(name)): string[] {
-  // During `deno task check`, ts:check already checks every test file.
+  // During `deno task check`, infra/scripts/type-check.ts already checks every test file.
   return env(`CHECK_WORKSPACE_TYPES`) === `true` ? [`--no-check`] : []
 }
 
-const GROUP_SECONDS = 1800
+// Only a hung group should meet it: every integration file took 29 minutes on the busy CI host.
+const GROUP_SECONDS = 2700
+// A group that may only read files finishes in under 25 s on a loaded host.
+const SMALL_GROUP_SECONDS = 120
 
-/** Bound the whole process group, including children that keep output pipes open. */
+/** How long `group` may run: the small limit when its flags grant nothing but reading files. */
+export function groupSeconds(group: TestGroup): number {
+  return group.flags.every((flag) => flag.startsWith(`--allow-read`))
+    ? SMALL_GROUP_SECONDS
+    : GROUP_SECONDS
+}
+
+/**
+ * The sentence for a timed-out group when over a minute more than its limit of `seconds` passed:
+ * the clock of `timeout` runs on while the processes are frozen, so it kills them on thaw.
+ */
+export function pausedNote(seconds: number, elapsedMs: number): string | undefined {
+  if (elapsedMs <= (seconds + 60) * 1000) return
+  const minutes = Math.round(elapsedMs / 60_000)
+  return `The run was probably paused rather than hung: ${minutes} minutes passed. Run it again.`
+}
+
+/** Bound the process group and mark descendants that may start their own session. */
 export async function runGroup(
   args: string[],
   mode: `capture` | `scoped` | `integration` | `related` = `scoped`,
+  seconds = GROUP_SECONDS,
 ) {
   const capture = mode === `capture`
   const integration = mode === `integration` || mode === `related`
   const started = performance.now()
+  const mark = `SEED_TEST_GROUP_${crypto.getRandomValues(new Uint8Array(16)).toHex()}`
   const child = new Deno.Command(`timeout`, {
-    args: [`-s`, `KILL`, String(GROUP_SECONDS), `deno`, ...args],
-    env: integration ? { ENV: `test` } : capture ? runEnv() : undefined,
+    args: [`-s`, `KILL`, String(seconds), `deno`, ...args],
+    env: {
+      ...LOCALE_ENV,
+      [mark]: `1`,
+      ...(integration ? { ENV: `test` } : capture ? runEnv() : {}),
+    },
     stdin: `inherit`,
     stdout: mode === `integration` ? `inherit` : `piped`,
     stderr: capture ? `piped` : `inherit`,
   }).spawn()
+  // The parent may have exited while a detached worker still holds a pipe. Never wait for EOF
+  // to start cleanup. Conversely, a timeout can close all pipes before this timer fires.
+  let cleanup: Promise<void> | undefined
+  const pipes = new AbortController()
+  const stop = () => {
+    cleanup ??= new Deno.Command(`timeout`, {
+      args: [
+        `-s`,
+        `KILL`,
+        `12`,
+        `deno`,
+        `run`,
+        `--no-config`,
+        `-A`,
+        import.meta.resolve(`./test-capture.ts`),
+        mark,
+      ],
+    }).output().then(({ success }) => {
+      if (!success) console.error(`Could not stop every test group process`)
+    }).finally(() => pipes.abort())
+  }
+  const deadline = setTimeout(stop, seconds * 1000)
   const slow = capture && setTimeout(
     () => console.log(`Still running after 2 min: deno ${args.join(` `)}`),
     120_000,
@@ -760,23 +1081,46 @@ export async function runGroup(
   try {
     let output = ``
     let errors = ``
-    if (capture) {
-      const { stdout, stderr } = await child.output()
-      const decoder = new TextDecoder()
-      output = decoder.decode(stdout)
-      errors = decoder.decode(stderr)
-    } else if (mode !== `integration`) {
-      const [shown, kept] = child.stdout.tee()
-      const [text] = await Promise.all([
-        new Response(kept).text(),
-        shown.pipeTo(Deno.stdout.writable, { preventClose: true }),
-      ])
-      output = text
+    // Stop reading even if a worker discarded the marker and kept a pipe open.
+    if (mode !== `integration`) {
+      const { signal } = pipes
+      const [kept, shown] = capture ? [child.stdout] : child.stdout.tee()
+      try {
+        await Promise.all([
+          kept.pipeThrough(new TextDecoderStream()).pipeTo(
+            new WritableStream({
+              write: (chunk) => {
+                output += chunk
+              },
+            }),
+            { signal },
+          ),
+          capture
+            ? child.stderr.pipeThrough(new TextDecoderStream()).pipeTo(
+              new WritableStream({
+                write: (chunk) => {
+                  errors += chunk
+                },
+              }),
+              { signal },
+            )
+            : shown!.pipeTo(Deno.stdout.writable, {
+              signal,
+              preventClose: true,
+              preventAbort: true,
+            }),
+        ])
+      } catch (error) {
+        if (error !== signal.reason) throw error
+      }
     }
     const { success, code } = await child.status
-    const timedOut = (code === 124 || code === 137) &&
-      performance.now() - started >= GROUP_SECONDS * 1000
-    if (timedOut) console.error(`Timed out after ${GROUP_SECONDS}s: deno ${args.join(` `)}`)
+    const elapsed = performance.now() - started
+    const timedOut = (code === 124 || code === 137) && elapsed >= seconds * 1000
+    if (timedOut) stop()
+    if (timedOut) console.error(`Timed out after ${seconds}s: deno ${args.join(` `)}`)
+    const paused = timedOut && pausedNote(seconds, elapsed)
+    if (paused) console.error(paused)
     // Integration mode prints straight to the terminal, so there is no output to read names from.
     if (timedOut && mode !== `integration`) {
       const names = unfinishedTests(output)
@@ -789,49 +1133,105 @@ export async function runGroup(
     const timeoutOutput = timedOut ? output.slice(-4096) + errors.slice(-4096) : undefined
     return { success, code, output: output + errors, timeoutOutput }
   } finally {
+    clearTimeout(deadline)
     if (slow) clearTimeout(slow)
+    await cleanup
   }
+}
+
+/** The type check as this runner starts it; the argument tells it from a `ts:check` beside it. */
+const TYPE_CHECK = [
+  `run`,
+  `--allow-read`,
+  `--allow-run=deno`,
+  `infra/scripts/type-check.ts`,
+  `--from-tests`,
+]
+
+/** Concurrent groups, independent of the number of parallel workers inside each. */
+export function groupJobs(env = (name: string) => Deno.env.get(name)): number {
+  const groups = inCI(env) ? env(`TEST_GROUPS`) : undefined
+  return groups && /^[1-6]$/.test(groups) ? Number(groups) : 2
 }
 
 /**
- * Groups run at once. Each already runs its files in parallel (`--parallel`); two at a time
- * hides the small groups' start-up behind the large one without starving it.
+ * Run the parallel groups up to the host limit, then each serial group alone. `typeCheck` runs
+ * beside them; no heavy or serial group starts before it ends.
  */
-const JOBS = 2
-
-/** Runs `tasks` with at most `limit` at a time and returns their results in order. */
-async function pool<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T[]> {
+export async function runGroups<T>(
+  run: (group: TestGroup) => Promise<T>,
+  env = (name: string) => Deno.env.get(name),
+  typeCheck?: () => Promise<void>,
+) {
+  const parallel = GROUPS.filter((group) => !group.serial)
+  const serial = GROUPS.filter((group) => group.serial)
   const results: T[] = []
-  let next = 0
+  let checking = typeCheck?.().finally(() => checking = undefined)
+  const waiting = [...parallel]
   const worker = async () => {
-    while (next < tasks.length) {
-      const index = next++
-      results[index] = await tasks[index]()
+    while (waiting.length) {
+      const next = checking ? waiting.findIndex((group) => !group.heavy) : 0
+      if (next < 0) {
+        await checking
+        continue
+      }
+      const [group] = waiting.splice(next, 1)
+      results[parallel.indexOf(group)] = await run(group)
     }
   }
-  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker))
-  return results
+  await Promise.all(Array.from({ length: Math.min(groupJobs(env), parallel.length) }, worker))
+  await checking
+  for (const group of serial) results.push(await run(group))
+  return { results, order: [...parallel, ...serial] }
 }
 
-/** The `deno test` flags that take their value as the next argument (`--filter held`). */
-const VALUE_FLAGS = [`--filter`, `--reporter`, `--junit-path`, `--seed`]
+/**
+ * `deno test` flags whose value may come as the next argument (`--filter held`). Flags whose value
+ * Deno takes only joined (`--ignore=…`, `--coverage=…`) are left out: Deno reads the next argument
+ * after them as a path.
+ */
+const VALUE_FLAGS = new Set([
+  `--filter`,
+  `--reporter`,
+  `--junit-path`,
+  `--seed`,
+  `--config`,
+  `-c`,
+  `--import-map`,
+  `--lock`,
+  `--location`,
+  `--cert`,
+  `--ext`,
+  `--shard`,
+  `--retry`,
+  `--repeats`,
+  `--related`,
+  `--coverage-threshold`,
+  `--preload`,
+  `--require`,
+  `--conditions`,
+])
 
 /**
  * Splits a task's arguments into the flags for `deno test` and the paths to run. An argument that
  * starts with `-` is a flag, and so is the value after a flag in `VALUE_FLAGS`, so
- * `--filter "held"` never counts as a path.
+ * `--filter "held"` never counts as a path and `--filter --no-run` is a real run.
  */
-export function splitArgs(args: string[]): { flags: string[]; paths: string[] } {
+export function splitArgs(args: string[]): { flags: string[]; paths: string[]; dryRun: boolean } {
   const flags: string[] = []
   const paths: string[] = []
+  let dryRun = false
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]
     if (!arg.startsWith(`-`)) paths.push(arg)
-    else if (VALUE_FLAGS.includes(arg) && index + 1 < args.length) {
+    else if (VALUE_FLAGS.has(arg) && index + 1 < args.length) {
       flags.push(arg, args[++index])
-    } else flags.push(arg)
+    } else {
+      if (arg === `--no-run`) dryRun = true
+      flags.push(arg)
+    }
   }
-  return { flags, paths }
+  return { flags, paths, dryRun }
 }
 
 /**
@@ -857,10 +1257,23 @@ export function filterMissed(output: string): boolean {
 export async function runPaths(
   paths: string[],
   extra: string[],
-  run: (args: string[]) => Promise<{ success: boolean; output: string }> = runGroup,
+  run: (
+    args: string[],
+    mode: `scoped`,
+    seconds: number,
+  ) => Promise<{ success: boolean; output: string; timeoutOutput?: string }> = runGroup,
 ): Promise<number> {
   const runs = new Map<TestGroup, string[]>()
+  // Folder runs exclude the large DOM files from the app group. Schedule those files separately.
+  const requested = new Set<string>()
   for (const path of paths) {
+    const clean = cleanPath(path)
+    if (!LARGE_DOM_FILES.includes(clean)) requested.add(path)
+    for (const file of LARGE_DOM_FILES) {
+      if (covers(clean, file)) requested.add(file)
+    }
+  }
+  for (const path of requested) {
     const group = groupOf(path)
     if (!group) {
       console.error(`No test group covers ${path}; the groups are in infra/scripts/test.ts.`)
@@ -871,7 +1284,33 @@ export async function runPaths(
   let code = 0
   let output = ``
   for (const [group, groupPaths] of runs) {
-    const result = await run(testArgs(group, groupPaths, extra))
+    // A cold harness type check can exhaust the read-only group's entire execution budget.
+    let flags = extra
+    if (group.paths[0] === `libs/server/engine-runs/harness.test.ts`) {
+      const execution = [`--no-check`]
+      let split = true
+      for (let i = 0; i < extra.length; i++) {
+        const flag = extra[i]
+        if (flag === `--no-run` || flag === `--no-check`) split = false
+        if (/^--(?:no-)?check(?:=|$)/.test(flag)) continue
+        execution.push(flag)
+        if (VALUE_FLAGS.has(flag) && i + 1 < extra.length) execution.push(extra[++i])
+      }
+      if (split) {
+        const args = testArgs(group, groupPaths, [`--no-run`, ...extra])
+        const check = await run(args, `scoped`, GROUP_SECONDS)
+        if (check.timeoutOutput !== undefined) console.error(`Harness type check timed out.`)
+        if (!check.success) {
+          code = 1
+          continue
+        }
+        flags = execution
+      }
+    }
+    const result = await run(testArgs(group, groupPaths, flags), `scoped`, groupSeconds(group))
+    if (flags !== extra && result.timeoutOutput !== undefined) {
+      console.error(`Harness test execution timed out.`)
+    }
     if (!result.success) code = 1
     output += result.output
   }
@@ -886,7 +1325,12 @@ export async function runPaths(
  * Runs every group, a few at a time, and prints failures and one summary line, or everything. The
  * `related` flags limit the groups that `selectable` allows.
  */
-async function runAll(extra: string[], verbose: boolean, related: string[]): Promise<number> {
+async function runAll(
+  extra: string[],
+  verbose: boolean,
+  related: string[],
+  preview = false,
+): Promise<number> {
   const files = await testFiles()
   const missing = ungrouped(files)
   if (missing.length) {
@@ -895,13 +1339,21 @@ async function runAll(extra: string[], verbose: boolean, related: string[]): Pro
     return 2
   }
   const started = performance.now()
-  const args = (group: TestGroup) => testArgs(group, group.paths, extra, related)
-  const run = (group: TestGroup) => () => runGroup(args(group), `capture`)
-  const parallel = GROUPS.filter((group) => !group.serial)
-  const serial = GROUPS.filter((group) => group.serial)
-  const results = await pool(parallel.map(run), JOBS)
-  for (const group of serial) results.push(await run(group)())
-  const order = [...parallel, ...serial]
+  const args = (group: TestGroup) =>
+    preview
+      ? testArgs(group, group.paths, [...extra, ...related])
+      : testArgs(group, group.paths, extra, related)
+  let typesFailed = false
+  const checkTypes = async () => {
+    const { success, output } = await runGroup(TYPE_CHECK, `capture`)
+    typesFailed = !success
+    if (typesFailed) console.log(output)
+  }
+  const { results, order } = await runGroups(
+    (group) => runGroup(args(group), `capture`, groupSeconds(group)),
+    undefined,
+    runsTypeCheck() ? checkTypes : undefined,
+  )
   let failed = 0
   results.forEach(({ success, output, timeoutOutput }, index) => {
     if (verbose) console.log(output)
@@ -912,22 +1364,63 @@ async function runAll(extra: string[], verbose: boolean, related: string[]): Pro
   })
   const output = results.map((result) => result.output).join(`\n`)
   if (related.length) {
-    console.log(filesLine(`test`, filesRun(output), files.filter((file) => groupOf(file)).length))
+    const count = filesRun(output)
+    console.log(
+      filesLine(
+        preview ? `test:affected` : `test`,
+        count,
+        files.filter((file) => groupOf(file)).length,
+      ),
+    )
+    if (preview && !failed && !count) {
+      console.error(`No unit tests matched. Run deno task test to cover runtime dependencies.`)
+      return 1
+    }
   }
   const totals = totalsOf(output)
   const seconds = Math.round((performance.now() - started) / 1000)
   const counts = `${totals.passed} passed (${totals.steps} steps) | ${totals.failed} failed` +
     (totals.ignored ? ` | ${totals.ignored} ignored` : ``)
+  const failures = [
+    ...typesFailed ? [`type check failed`] : [],
+    ...failed ? [`${failed} of ${GROUPS.length} groups failed`] : [],
+  ]
   console.log(
-    failed
-      ? `test: FAILED | ${counts} | ${failed} of ${GROUPS.length} groups failed | ${seconds}s`
+    failures.length
+      ? `test: FAILED | ${counts} | ${failures.join(` | `)} | ${seconds}s`
       : `test: ok | ${counts} | ${GROUPS.length} groups | ${seconds}s`,
   )
   if (failed) console.log(`One file with all its output: deno task test <file>`)
-  return failed ? 1 : 0
+  return failures.length ? 1 : 0
+}
+
+/** Local feedback only. Unlike CI, trace even the groups that also read files or run programs. */
+async function preview(paths: string[]): Promise<number> {
+  if (inCI() || Deno.env.get(`CI_PIPELINE_EVENT`) || !paths.length) {
+    console.error(`Use deno task test:affected <changed file> ... locally only.`)
+    return 2
+  }
+  const files = new Set((await git([`ls-files`, `-z`, `-co`, `--exclude-standard`])).split(`\0`))
+  for (const deleted of (await git([`ls-files`, `-z`, `-d`])).split(`\0`)) files.delete(deleted)
+  const changed = paths.map((path) => path.replace(/^\.\//, ``))
+  const unsafe = changed.find((path) =>
+    !files.has(path) || !/^(apps|libs)\/[\w./-]+\.tsx?$/.test(path) ||
+    /[./-]config\.tsx?$/.test(path) || path === `apps/api/services/cache.ts` ||
+    runsAll(path) || !groupOf(path)
+  )
+  if (unsafe !== undefined) {
+    console.warn(`Cannot trace ${unsafe}. Running every unit test.`)
+    return await runAll([], false, [])
+  }
+  console.warn(
+    `Preview only. Static imports can miss runtime dependencies. Run deno task check before review.`,
+  )
+  const flags = changed.map((path) => `--related=${path}`)
+  return await runAll([`--no-check`], false, flags, true)
 }
 
 if (import.meta.main) {
+  if (Deno.args[0] === `--affected`) Deno.exit(await preview(Deno.args.slice(1)))
   const verbose = Deno.args.includes(`--verbose`) || Deno.env.get(`CI`) === `true`
   const { flags: given, paths } = splitArgs(Deno.args)
   const extra = given.filter((arg) => arg !== `--verbose`)

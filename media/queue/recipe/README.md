@@ -7,12 +7,10 @@ guess.
 
 What it shows, in order, about 45 seconds in all:
 
-1. **Priorities**: the projects in the order you want them done, and "Focus today", which puts one
-   project first until midnight.
+1. **Priorities**: how projects share run time by weight.
 2. **A project's queue** (seed): each issue with the line that says why it sits there. A bug
    labelled critical first, then an issue of the milestone "Teams", then one from the backlog.
-3. **Priorities again**: seed moved up to the top and saved. The page says seed gets the next free
-   run.
+3. **Priorities again**: seed’s weight rises from 2 to 4. Save applies the new weights.
 4. **Now**: the next run starts on seed's critical bug.
 
 The story (`QUEUE` and `NEXT_RUN` in `record.ts`, three seed issues the planner would have queued)
@@ -47,13 +45,9 @@ it needs".
    the end, failed or not.
 2. Off camera, the development route `/api/test/engine-queue` queues the three seed issues with
    the source and rank the planner would give them, so seed's page shows each one's reason line.
-   Before the Priorities shot, the recipe clears the showcase's "Focus today" (shop), so the
-   project at the top of the list is the one whose work goes first.
-3. On camera, the screens above. seed moves up with its arrow button, twice, and the list is
-   saved, as a person would. The engine ranks projects, not the rows inside one: seed's own order
-   (critical, milestone, backlog) stays as it is, and moving seed up only puts its first item ahead
-   of the other projects'. The development route `/api/test/engine-run` then starts the run on
-   that item, as the engine's next tick would.
+3. On camera, the recorder clicks the plus button for seed twice and saves. A higher weight gives
+   seed a larger share of run time. Its issue order (critical, milestone, backlog) stays the same.
+   The development route `/api/test/engine-run` stages a run on the first issue.
 4. `encode.ts` adds the title card ("How it works: code picks the next issue") and the end card
    (`antonshubin.com`), burns in the captions, lays the music under it at about -28 LUFS, and
    writes `queue.webm`, `queue.mp4`, `queue-poster.webp` and `queue-poster-640.webp`.

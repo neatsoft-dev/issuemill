@@ -31,12 +31,10 @@ export function leadLimitNote(
   { from, to, running }: { from: number; to: number; running: number },
   t: Translator<string>,
 ): string {
-  if (to < from && to < running) {
-    return to === 0
-      ? t.t(`Project.loweredToZero`, { limit: to })
-      : t.t(`Project.lowered`, { count: to })
-  }
-  if (to > from) return t.t(`Project.raised`)
+  if (from === to) return ``
+  if (to === 0) return t.t(`Project.sharedLimits`)
+  if (from > 0 && to > from) return t.t(`Project.raised`)
+  if (to < running) return t.t(`Project.lowered`, { count: to })
   return ``
 }
 

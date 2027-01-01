@@ -16,10 +16,13 @@
 /* The open decision dock (preact-ui's Dock: 24rem wide, 1rem from the edges) floats over the page,
    which pads only its bottom, so on a wide screen it covers the right side of the centred column
    and its buttons (spy4x/ringmaster#611). From 80rem up, while the dock is open, the page keeps
-   that 26rem free at its inline end, so the column moves aside; Arabic pads the left. Below
-   80rem there is no room to spare, and the dock floats over the page as before. */
+   that 26rem free at its inline end, so the column moves aside; Arabic pads the left. Nothing sits
+   under the dock then, so the page drops the bottom padding (`pb-dock`) that would let it scroll
+   by the dock's height into empty space. Below 80rem there is no room to spare, and the dock
+   floats over the page as before. */
 @media (width >= 80rem) {
   :root:has([data-e2e="dock-body"]) [data-e2e="rail-shell-content"] {
     padding-inline-end: 26rem;
+    padding-bottom: 0;
   }
 }

@@ -8,7 +8,18 @@
  *
  * @module
  */
-import { chmod, mkdir, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
+import { statSync } from "node:fs"
+import {
+  chmod,
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises"
 import { fromFileUrl } from "@std/path"
 import { delay } from "@std/async"
 import {
@@ -21,24 +32,48 @@ import {
 import { type CommandSpawner, runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import type postgres from "postgres"
-import { gitleaksScan, type SecretScan } from "../../libs/server/engine-pushes/scan.ts"
-import { type Pusher, pusher } from "../../libs/server/engine-pushes/send.ts"
-import { ghCli } from "../../libs/server/engine-queue/github.ts"
+import { CryptoService, isHexKey } from "@spy4x/server/crypto"
+import { UserRole } from "@domain/identity"
+import { issueScope } from "../../libs/server/engine-overview/project-scope.ts"
+import { readProjectNames } from "../../libs/server/engine-overview/projects.ts"
+import {
+  gitleaksScan,
+  type Pusher,
+  pusher,
+  type SecretScan,
+} from "../../libs/server/engine-pushes/+lib.ts"
+import {
+  ghCli,
+  type RescueDeps,
+  rescueRun,
+  scrubbedRun,
+  type SettleDeps,
+  settleRun,
+} from "../../libs/server/engine-queue/+lib.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
-import { rescueRun } from "../../libs/server/engine-queue/rescue.ts"
-import { designGate } from "../../libs/server/engine-queue/design-approval.ts"
-import { settleRun } from "../../libs/server/engine-queue/settle.ts"
-import { type CliDeps, main as runCli } from "../../libs/server/engine-runs/cli.ts"
-import type { AccountFilesPort } from "../../libs/server/engine-runs/account-token.ts"
-import { agyPath } from "../../libs/server/engine-runs/agy.ts"
-import { agentFor } from "../../libs/server/engine-runs/agent.ts"
-import { readBounded, type RunFilesPort } from "../../libs/server/engine-runs/files.ts"
-import { harnessDir, readHarness } from "../../libs/server/engine-runs/harness.ts"
-import { install } from "../../libs/server/engine-settings/install.ts"
-import type { EngineDeps } from "../../libs/server/engine-runs/lifecycle.ts"
-import { DOCKER_TIMEOUT_MS, runFiles } from "../../libs/server/engine-runs/run.ts"
-import { systemdRunner } from "../../libs/server/engine-runs/systemd-runner.ts"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import {
+  type AccountFilesPort,
+  agentFor,
+  agyPath,
+  type CliDeps,
+  DOCKER_TIMEOUT_MS,
+  type EngineDeps,
+  harnessDir,
+  readBounded,
+  readHarness,
+  runCli,
+  runFiles,
+  type RunFilesPort,
+  systemdRunner,
+} from "../../libs/server/engine-runs/+lib.ts"
+import {
+  inScope,
+  install,
+  projectDirections,
+  readGroupScope,
+  readProjectGroups,
+} from "../../libs/server/engine-settings/+lib.ts"
+import { createHostSql } from "../../libs/server/db/host-sql.ts"
 
 /** The checkout this script runs from. */
 const ROOT = fromFileUrl(new URL(`../..`, import.meta.url)).replace(/\/$/, ``)
@@ -50,6 +85,18 @@ const SELF = fromFileUrl(import.meta.url)
  * runs `sh`, which runs `claude`.
  */
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-N`, `-R`, `-W`, `--allow-run`] as const
+
+/** The retro may remove real folders only under the canonical root it can write. */
+export async function listRunFolders(root: string): Promise<string[]> {
+  try {
+    if (await realpath(root) !== root) throw new Error(`redirected runs folder`)
+    const entries = await readdir(root, { withFileTypes: true })
+    return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+  } catch (error) {
+    if ((error as { code?: string }).code === `ENOENT`) return []
+    throw error
+  }
+}
 
 /** The old instance's state; the runs folder may never be inside it. */
 const OLD_STATE = `/.local/state/agent-run`
@@ -66,8 +113,16 @@ export function runsDir(env: EnvReader): string {
 }
 
 /** The env file the units' commands read the database login from. */
-export function envFile(env: EnvReader): string {
-  return env.get(`ENGINE_ENV_FILE`) ?? `${ROOT}/infra/envs/.env`
+export function envFile(env: EnvReader, root = ROOT): string {
+  const override = env.get(`ENGINE_ENV_FILE`)
+  if (override !== undefined) return override
+  // The dispatcher cannot stat the env file with its restricted read permission.
+  const selected = env.get(`ENGINE_TASK_ENV_FILE`)
+  if (selected === `infra/envs/.env` || selected === `infra/envs/.env.prod`) {
+    return `${root}/${selected}`
+  }
+  const file = `${root}/infra/envs/.env`
+  return statSync(file, { throwIfNoEntry: false })?.isFile() ? file : `${file}.prod`
 }
 
 /** What the engine's own commands in a unit need from this one's environment. */
@@ -122,6 +177,10 @@ export const hostFiles: RunFilesPort & {
   async remove(path) {
     await rm(path, { force: true })
   },
+  async removeDir(path) {
+    await rm(path, { recursive: true, force: true })
+  },
+  list: (dir) => hostAccountFiles.list(dir),
   async readText(path, max) {
     const bytes = await this.readFrom(path, 0, max + 1)
     if (bytes === null) throw new Error(`no file ${path}`)
@@ -130,13 +189,18 @@ export const hostFiles: RunFilesPort & {
   },
 }
 
-/** Look for an executable without starting agy or resolving a relative path in a project's cwd. */
+/**
+ * Look for an executable without starting agy or resolving a relative path in a project's cwd.
+ * This checkout's `infra/bin` is left out: its `agy` only guards a real one.
+ */
 export async function agyOnPath(path: string): Promise<boolean> {
-  const absolute = agyPath(path)
+  const absolute = agyPath(path).split(`:`)
+    .filter((dir) => dir.replace(/\/+$/, ``) !== `${ROOT}/infra/bin`)
+    .join(`:`)
   if (!absolute) return false
   const result = await runCommand([`/usr/bin/which`, `agy`], {
     env: { PATH: absolute },
-    spawn: clearEnvSpawner,
+    clearEnv: true,
     signal: AbortSignal.timeout(5000),
   })
   return result.success
@@ -168,13 +232,6 @@ export const hostAccountFiles: AccountFilesPort = {
   },
 }
 
-/**
- * A spawner whose child gets exactly the `env` it is given and nothing inherited, so a token set
- * there reaches that child alone and never a command line.
- */
-export const clearEnvSpawner: CommandSpawner = (command, options) =>
-  new Deno.Command(command, { ...options, clearEnv: true })
-
 /** The longest account tokens file read. */
 const ACCOUNTS_MAX_BYTES = 64 * 1024
 
@@ -204,14 +261,92 @@ export function hostScan(env: EnvReader): SecretScan {
  * The engine's {@link Pusher} on this host: the account tokens file, {@link hostScan}, and the
  * platform `fetch` (docs/engine-pushes.md).
  */
-export function hostPusher(sql: postgres.Sql, env: EnvReader): Pusher {
+export function hostPusher(
+  sql: postgres.Sql,
+  env: EnvReader,
+  io = { fetch: globalThis.fetch, readAccounts: hostReadAccounts(env), scan: hostScan(env) },
+): Pusher {
   return pusher({
     sql,
     env,
     now: () => new Date(),
-    fetch: globalThis.fetch,
-    readAccounts: hostReadAccounts(env),
-    scan: hostScan(env),
+    ...io,
+    slack: (connection) => ({
+      recordFailure(reason) {
+        console.error(reason)
+        return Promise.resolve()
+      },
+      async destinations(message, askId) {
+        const key = env.get(`SLACK_TOKEN_KEY`)?.trim()
+        if (!key) return []
+        if (!isHexKey(key)) throw new Error(`Slack lookup failed`)
+        const cipher = CryptoService.fromHexKey(key)
+        // Inside a notice this is a savepoint. A failed lookup must not abort its push record.
+        async function lookup(tx: postgres.TransactionSql) {
+          await tx`SET LOCAL statement_timeout = '2s'`
+          const rows = await tx<
+            { team: string; channel: string; sealed: string; installer: number; linked: boolean }[]
+          >`
+            SELECT team_id AS team, channel_id AS channel, bot_token_encrypted AS sealed,
+              user_id AS installer, installer_slack_id IS NOT NULL AS linked
+            FROM slack_installs JOIN users ON users.id = slack_installs.user_id
+            WHERE channel_id IS NOT NULL AND role = ${UserRole.ADMIN}
+              AND deleted_at IS NULL AND blocked_at IS NULL AND guest_since IS NULL`
+          const visible = new Map<
+            number,
+            { message: string; choices: { labels: string[]; original: string[] } }
+          >()
+          if (askId && rows.length) {
+            const [ask] = await tx<{ project: string; labels: string[] }[]>`
+              SELECT project, CASE WHEN closed_at IS NULL AND answered_at IS NULL
+                AND NOT EXISTS (SELECT FROM ask_answers WHERE ask_id = asks.id AND undone_at IS NULL)
+                THEN jsonb_path_query_array(options, '$[*].label') ELSE '[]' END AS labels
+              FROM asks WHERE id = ${askId} AND kind = 'decision'`
+            if (ask) {
+              const groups = await readProjectGroups(tx)
+              const names = await readProjectNames(tx)
+              const group = groups.get(ask.project)?.group.id ?? null
+              for (const installer of new Set(rows.map((row) => row.installer))) {
+                const scope = await readGroupScope(
+                  tx as unknown as postgres.Sql,
+                  installer,
+                  UserRole.ADMIN,
+                )
+                if (!inScope(scope, group)) continue
+                const view = issueScope(scope, groups, names, ask.project)
+                visible.set(installer, {
+                  message: view.cutText(message),
+                  choices: { labels: view.cutLabels(ask.labels), original: ask.labels },
+                })
+              }
+            }
+          }
+          // Restore the caller's statement timeout before recording ntfy.
+          await tx.rollback()
+          return { rows, visible }
+        }
+        const { rows, visible } = `savepoint` in connection
+          ? await connection.savepoint(lookup)
+          : await connection.begin(lookup)
+        const destinations = []
+        for (const { team, channel, sealed, installer, linked } of rows) {
+          const destination = askId ? visible.get(installer) : { message, choices: undefined }
+          if (!destination) continue
+          try {
+            const token = await cipher.decrypt(sealed, `slack_installs:${team}`)
+            destinations.push({
+              channel,
+              token,
+              message: destination.message,
+              ...linked && destination.choices,
+            })
+          } catch {
+            await this.recordFailure(`Slack lookup failed`)
+          }
+        }
+        return destinations
+      },
+    }),
   })
 }
 
@@ -221,7 +356,7 @@ export function hostReadAccounts(env: EnvReader): () => Promise<string> {
     new TextDecoder().decode(await hostFiles.readText(accountsFile(env), ACCOUNTS_MAX_BYTES))
 }
 
-/** The longest event log the rescue of a run with no answer reads. */
+/** The longest event log the rescue of a run's unpushed work reads. */
 export const EVENTS_MAX_BYTES = 64 * 1024 * 1024
 
 /**
@@ -279,18 +414,40 @@ export async function hostBootTime(run: typeof runCommand = runCommand): Promise
   }
 }
 
+/**
+ * {@link rescueRun} as settling calls it. Nothing is pushed while systemd stops, so a push never
+ * holds up a reboot. Its commands run through {@link scrubbedRun}: the push runs the branch's
+ * unreviewed pre-push hook, which never sees the database login or a token of `env`. Only a test
+ * hands a `spawn`.
+ */
+export function hostRescue(
+  deps: Omit<RescueDeps, `exec`>,
+  env: EnvReader,
+  shuttingDown: () => Promise<boolean>,
+  spawn?: CommandSpawner,
+): NonNullable<SettleDeps[`rescue`]> {
+  const exec = scrubbedRun(env, spawn)
+  return async (ended, issue, mergeHeads, leftBefore) => {
+    const pushMs = await shuttingDown() ? 0 : undefined
+    return rescueRun({ ...deps, exec }, ended, issue, mergeHeads, leftBefore, pushMs)
+  }
+}
+
 /** The run lifecycle's ports on this host, for this script and the dispatcher. */
 export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
   const dir = runsDir(env)
   const home = env.get(`HOME`)
   const exec = (argv: string[], { signal }: { signal: AbortSignal }) => runCommand(argv, { signal })
   const now = () => new Date()
-  const rescue = { sql, exec, now, readEvents: (id: string) => readEvents(hostFiles, dir, id) }
+  const rescue = { sql, now, readEvents: (id: string) => readEvents(hostFiles, dir, id) }
   const push = hostPusher(sql, env)
   // Read now, so a wrong ENGINE_HARNESS or installation setting stops every engine command at its
   // start.
   const harness = harnessDir(env)
   install()
+  const unitEnv = engineEnv(env)
+  // `is-system-running` exits non-zero while stopping, so its output is read whatever the code.
+  const shuttingDown = () => systemdStopping((argv) => runCommand(argv))
   return {
     sql,
     runner: systemdRunner(),
@@ -298,7 +455,7 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     harness: () =>
       harness === null ? Promise.resolve(null) : readHarness(harness, runtimeFileSystem),
     accountFiles: hostAccountFiles,
-    exec: (argv, childEnv) => runCommand(argv, { env: childEnv, spawn: clearEnvSpawner }),
+    exec: (argv, childEnv, signal) => runCommand(argv, { env: childEnv, clearEnv: true, signal }),
     // Without a home there is no sign-in, so no run starts.
     signIn: (provider, account) =>
       home
@@ -308,29 +465,33 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     sleep: (ms, signal) => delay(ms, { signal }).catch(() => {}),
     env,
     runsDir: dir,
-    self: [Deno.execPath(), `run`, `--env-file=${envFile(env)}`, ...PERMISSIONS, SELF],
-    engineEnv: engineEnv(env),
+    self: [Deno.execPath(), `run`, `--env-file=${unitEnv.ENGINE_ENV_FILE}`, ...PERMISSIONS, SELF],
+    engineEnv: unitEnv,
+    projectDirections: (repo) => {
+      const { memoryDir } = install()
+      if (!env.get(`ENGINE_MEMORY_DIR`) && !statSync(memoryDir, { throwIfNoEntry: false })) {
+        return Promise.resolve(``)
+      }
+      return projectDirections(
+        repo,
+        (args) => exec([`git`, `-C`, memoryDir, ...args], { signal: AbortSignal.timeout(20_000) }),
+      )
+    },
     push,
     // Standard error, so the one JSON line on standard output stays the outcome.
     log: (line) => console.error(line),
-    settle: (run, refusal) =>
+    settle: (run) =>
       settleRun(
         {
           sql,
           github: ghCli(exec),
           now: () => new Date(),
-          push,
           // Without a home there is no main checkout to find the worktrees from.
-          ...(home
-            ? { rescue: (ended, issue) => rescueRun({ ...rescue, home }, ended, issue) }
-            : {}),
+          ...(home ? { rescue: hostRescue({ ...rescue, home }, env, shuttingDown) } : {}),
         },
         run,
-        refusal,
       ),
-    designGate: designGate({ sql, github: ghCli(exec) }),
-    // `is-system-running` exits non-zero while stopping, so its output is read whatever the code.
-    shuttingDown: () => systemdStopping((argv) => runCommand(argv)),
+    shuttingDown,
     bootedAt: () => hostBootTime(),
     binDir: `${ROOT}/infra/bin`,
     docker: (args) =>

@@ -50,14 +50,13 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { expectVersion7Ids } from "./ids.ts"
+import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
 
 /**
  * Notes against a real Postgres built from the migrations, through the same handlers, session gate
  * and idempotency middleware the API puts on its buses. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and
- * `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
+ * `DB_NAME` (`test:integration:throwaway`); it fails when they are missing rather than skipping.
  */
-
-const MIGRATIONS_DIR = "libs/server/db/migrations"
 
 interface IdRow extends postgres.Row {
   id: number
@@ -79,19 +78,16 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
     max: 10,
     transform: postgres.camel,
     // Names the connections so a lock count sees only this test's, not a parallel file's.
-    connection: { options: `-c search_path=${schema}`, application_name: schema },
+    database: schema,
+    connection: { application_name: schema },
     onnotice: () => {},
   })
   try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = [...Deno.readDirSync(MIGRATIONS_DIR)].map((entry) => entry.name).sort()
-    for (const name of names) {
-      await sql.unsafe(await Deno.readTextFile(`${MIGRATIONS_DIR}/${name}`))
-    }
+    await createTestDatabase(admin, schema)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await dropTestDatabase(admin, schema)
     await admin.end({ timeout: 5 })
   }
 }
@@ -575,8 +571,42 @@ Deno.test("notes against Postgres", async (t) => {
         const retry = await commands.execute(command())
 
         expect([first.created, retry.created]).toEqual([true, false])
-        expect(retry.note.id).toBe(first.note.id)
+        expect(retry.note).toEqual(first.note)
         expect((await outbox(sql, groupId)).length).toBe(1)
+      },
+    )
+
+    await t.step(
+      "a create that reuses an id with other content, in another group or of a deleted note is refused",
+      async () => {
+        const { groupId, owner, editor } = await seedGroup(sql)
+        const other = await seedGroup(sql)
+        await sql`
+          INSERT INTO group_members (group_id, user_id, role, added_by_user_id)
+          VALUES (${other.groupId}, ${editor}, ${GroupRole.EDITOR}, ${other.owner})
+        `
+        const id = uuidV7()
+        const create = (userId: number, inGroup: string, title: string) =>
+          commands.execute(
+            new NoteCreateCommand({ actor: actor(userId), groupId: inGroup, id, title, body: "" }),
+          )
+        await create(editor, groupId, "Once")
+
+        const refused = [
+          await refusal(create(editor, groupId, "Other title")),
+          await refusal(create(owner, groupId, "Once")),
+          await refusal(create(editor, other.groupId, "Once")),
+        ]
+        await commands.execute(
+          new NoteDeleteCommand({ actor: actor(editor), groupId, id, version: 1 }),
+        )
+        refused.push(await refusal(create(editor, groupId, "Once")))
+
+        expect(refused.map((error) => (error as { code?: string } | null)?.code)).toEqual(
+          Array(4).fill("ID_ALREADY_EXISTS"),
+        )
+        expect((await outbox(sql, groupId)).length).toBe(2)
+        expect((await outbox(sql, other.groupId)).length).toBe(0)
       },
     )
 

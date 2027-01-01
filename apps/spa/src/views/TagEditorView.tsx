@@ -1,23 +1,34 @@
-import { useEffect } from "preact/hooks"
+import { signal, useSignal } from "@preact/signals"
+import { useEffect, useLayoutEffect } from "preact/hooks"
 import { useLocation } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { UnsavedGuard } from "@spy4x/preact-ui/unsaved-guard"
-import { canMutateNotes } from "@domain/groups"
+import { canWrite } from "@domain/groups"
 import { DEFAULT_TAG_COLOR } from "@domain/tags"
-import { TagEditorScreen } from "@ui/tag-editor-screen.tsx"
-import { TAG_PATHS } from "@ui/progressive.tsx"
+import { TagEditorScreen, tagMenuActions } from "@ui/notes/tag-editor-screen.tsx"
+import { TAG_PATHS } from "@ui/shell/progressive.tsx"
 import { groupsStore } from "../state/groups.ts"
+import { leaveGuard } from "../state/leave.ts"
+import { reviewChanges } from "./review-changes.ts"
 import { notesStore } from "../state/notes.ts"
 import { selectionStore } from "../state/selection.ts"
 import { tagsStore } from "../state/tags.ts"
 import { toasts } from "../state/toasts.ts"
-import { currentLayer, OfflineStatus } from "../modules.ts"
+import { currentLayer, notesOn, OfflineStatus } from "../modules.ts"
 import { isSpaPath } from "./spa-paths.ts"
 import { deleteAndAnnounce } from "./tag-delete.ts"
-import { useAppText } from "@ui/i18n.ts"
+import { useAppText } from "@ui/shell/i18n.ts"
 import { isolate } from "@spy4x/preact-ui/bdi"
+import { afterPalette } from "./palette-attach.ts"
+import { readyActions, type TagPageActions } from "./shortcuts.ts"
 
 const network = createOnlineStatus()
+
+/**
+ * What the open tag page lets the command palette do: Delete while the page's menu offers it and it
+ * can be picked; `null` while no tag page is open.
+ */
+export const tagEditorPageActions = signal<TagPageActions | null>(null)
 
 /**
  * Wires the tag editor to the tags store: `/tags/new` (no `tagId`) creates a tag in the person's
@@ -38,13 +49,14 @@ export function TagEditorView({ tagId = null }: { tagId?: string | null }) {
   const membership = groupId
     ? groupsStore.groups.value.find((group) => group.id === groupId)
     : undefined
-  const canWrite = membership ? canMutateNotes(membership.role) : false
+  const writable = membership ? canWrite(membership.role) : false
   const tag = tagId === null ? undefined : store.byId.value.get(tagId)
   const form = store.form.value
   // The editor follows the tag as the list holds it until the person changes a field, and is
   // built again whenever the store has none (after a group change or a discard), so the page
-  // never shows fields that ignore typing.
-  useEffect(() => {
+  // never shows fields that ignore typing. A layout effect runs before the browser delivers input,
+  // so a name typed as the page opens is not replaced by the new form.
+  useLayoutEffect(() => {
     if (tagId === null) store.startCreate()
     else if (tag) store.startEdit(tag.id)
   }, [tagId, tag, form === null])
@@ -59,16 +71,35 @@ export function TagEditorView({ tagId = null }: { tagId?: string | null }) {
   const saved = tag
     ? { id: tag.id, name: tag.name, color: tag.color, noteCount: tag.noteCount }
     : null
+  const deleting = store.deleting.value !== null
+  // The palette's Delete opens the menu's confirmation through the screen, once the palette has
+  // closed, and only while the menu could open it too.
+  const requestDialog = useSignal<"delete" | null>(null)
+  const ready = readyActions(tagMenuActions({
+    canWrite: writable,
+    tagShown: saved !== null,
+    hasDelete: writable && saved !== null,
+    deleting,
+  }))
+  useEffect(() => {
+    tagEditorPageActions.value = Object.fromEntries(ready.map((action) => [
+      action,
+      () => afterPalette(document, () => requestDialog.value = action),
+    ]))
+    return () => tagEditorPageActions.value = null
+  }, [ready.join()])
   return (
     <>
-      {groupId && (
-        <OfflineStatus
-          groupId={groupId}
-          onResolved={() => void store.refresh().catch(() => {})}
-        />
-      )}
       <TagEditorScreen
-        group={membership ? { id: membership.id, name: membership.name, canWrite } : null}
+        intro={groupId && (
+          <OfflineStatus
+            groupId={groupId}
+            groups={groupsStore.groups.value}
+            onResolved={() => void store.refresh().catch(() => {})}
+            onReview={(id) => reviewChanges(id, navigate)}
+          />
+        )}
+        group={membership ? { id: membership.id, name: membership.name, canWrite: writable } : null}
         loading={groupLoading || (tagId !== null && !tag && listLoading)}
         notFound={tagId !== null && !tag && !listLoading && !groupLoading}
         tag={saved}
@@ -97,21 +128,26 @@ export function TagEditorView({ tagId = null }: { tagId?: string | null }) {
           if (created) navigate(TAG_PATHS.tag(result.id), { replace: true })
         }}
         onRevert={() => store.revert()}
-        deleting={store.deleting.value !== null}
-        onDelete={canWrite && tag
+        deleting={deleting}
+        onDelete={writable && tag
           ? async () => {
-            if (await deleteAndAnnounce(t, store, tag.id, notesStore, toasts)) {
+            const notes = notesOn() ? notesStore : null
+            if (await deleteAndAnnounce(t, store, tag.id, notes, toasts)) {
               navigate(TAG_PATHS.list)
             }
           }
           : undefined}
         offline={!network.online.value && currentLayer() !== null}
         navigate={navigate}
+        requestDialog={requestDialog.value}
+        onDialogRequested={() => requestDialog.value = null}
+        notes={notesOn()}
       />
       <UnsavedGuard
-        when={canWrite && store.unsaved.value}
+        when={writable && store.unsaved.value}
         owns={(url) => isSpaPath(url.pathname)}
         navigate={navigate}
+        leaveGuard={leaveGuard}
         labels={{
           title: t.t(`TagEditorView.discardTitle`),
           message: tag

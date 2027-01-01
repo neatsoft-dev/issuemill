@@ -3,8 +3,8 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { CEILING_SET_EVENT } from "@domain/engine"
-import { main, NO_BUDGET, sqlSettingsStore } from "@server/engine-settings/cli.ts"
-import { usageStore } from "@server/engine-queue/usage-reader.ts"
+import { main, NO_BUDGET, sqlSettingsStore } from "@server/engine-settings/+lib.ts"
+import { checkRules, usageStore } from "@server/engine-queue/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -29,8 +29,13 @@ async function account(sql: postgres.Sql, role: UserRole): Promise<number> {
   return Number(id)
 }
 
+/** GitHub knowing every repository by one id, as it does two names of a renamed one. */
+const github = {
+  repoIdentity: () => Promise.resolve({ id: 965065702, name: `acme/new-name` }),
+}
+
 const run = (sql: postgres.Sql, line: string) =>
-  main(line ? line.split(` `) : [], { store: sqlSettingsStore(sql), now: () => NOW })
+  main(line ? line.split(` `) : [], { store: sqlSettingsStore(sql), github, now: () => NOW })
 
 Deno.test(`engine:settings reads every setting and sets the ceiling as the oldest live administrator`, async () => {
   await withSchema(async (sql) => {
@@ -241,6 +246,28 @@ Deno.test(`engine:settings set command stores an account's command once, the rea
   })
 })
 
+Deno.test(`engine:settings set account-pause pauses one account, the read lists only pauses in force, and off resumes it`, async () => {
+  await withSchema(async (sql) => {
+    const owner = await account(sql, UserRole.ADMIN)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('work'), ('personal')`
+    await sql`
+      INSERT INTO engine_account_pauses (account, reason, until, updated_by)
+      VALUES ('personal', 'ended', ${NOW}, ${owner})`
+    const line = `set account-pause saving quota --account work --until 2026-11-28T08:00:00Z`
+    const change = output(await run(sql, line))
+    output(await run(sql, line))
+    const until = `2026-11-28T08:00:00.000Z`
+    expect(change).toEqual({ reason: `saving quota`, previous: null, until })
+    expect(await count(sql, `account.pause_set`)).toBe(1)
+    const pauses = async () => output<{ accountPauses: unknown }>(await run(sql, ``)).accountPauses
+    expect(await pauses()).toEqual([{ account: `work`, reason: `saving quota`, until }])
+
+    output(await run(sql, `set account-pause off --account work`))
+    expect(await pauses()).toEqual([])
+    expect(await count(sql, `account.pause_set`)).toBe(2)
+  })
+})
+
 Deno.test(`engine:settings set review writes one row and one audit row, the read shows it, and off deletes it`, async () => {
   await withSchema(async (sql) => {
     const owner = await account(sql, UserRole.ADMIN)
@@ -263,5 +290,91 @@ Deno.test(`engine:settings set review writes one row and one audit row, the read
     output(await run(sql, `set review off --project seed`))
     expect(await sql`SELECT project FROM project_reviews`).toEqual([])
     expect(await reviewed()).toEqual([{ name: `seed`, review: false }])
+  })
+})
+
+Deno.test(`a renamed project refuses a stale CLI write even without a live twin online`, async () => {
+  await withSchema(async (sql) => {
+    await account(sql, UserRole.ADMIN)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('old', 'acme/old'), ('new', 'acme/new')`
+    await sql`INSERT INTO queue_projects (project, shadow, repo_id, updated_at)
+      VALUES ('new', false, 11, now()), ('old', true, 11, now())`
+    expect((await run(sql, `set live on --project old`)).code).toBe(1)
+    expect(await sql`SELECT project FROM queue_projects WHERE NOT shadow`).toEqual([{
+      project: `new`,
+    }])
+    expect(await sql`SELECT event_kind FROM audit_events`).toEqual([])
+  })
+})
+
+Deno.test(`engine:settings refuses a setting on another name of a live project until that project is shadow`, async () => {
+  await withSchema(async (sql) => {
+    await account(sql, UserRole.ADMIN)
+    await sql`
+      INSERT INTO projects_added (name, repo)
+      VALUES ('old-name', 'acme/old-name'), ('new-name', 'acme/new-name'), ('third', 'acme/third')`
+    await sql`
+      INSERT INTO queue_projects (project, shadow, repo_id, updated_at)
+      VALUES ('old-name', false, 965065702, now()), ('third', false, 1, now())`
+    const rows = () => sql`SELECT project FROM queue_projects ORDER BY project`
+
+    expect(await run(sql, `set checks test --project new-name`)).toEqual({
+      code: 1,
+      body: {
+        success: false,
+        error: `acme/new-name runs as "old-name"; use --project old-name; nothing was saved`,
+      },
+    })
+    expect(await rows()).toEqual([{ project: `old-name` }, { project: `third` }])
+    expect(await sql`SELECT event_kind FROM audit_events`).toEqual([])
+
+    output(await run(sql, `set checks test --project old-name`))
+    output(await run(sql, `set live off --project old-name`))
+    output(await run(sql, `set checks test --project new-name`))
+    expect(await rows()).toEqual(
+      [{ project: `new-name` }, { project: `old-name` }, { project: `third` }],
+    )
+  })
+})
+
+Deno.test(`manual-only survives edits and leaves other projects and merge settings alone`, async () => {
+  await withSchema(async (sql) => {
+    await account(sql, UserRole.ADMIN)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('one', 'acme/one'), ('two', 'acme/two')`
+    output(await run(sql, `set merge-on-green on --project two`))
+    output(await run(sql, `set manual-only on --project one`))
+    output(await run(sql, `set merge-all on --project one`))
+    output(await run(sql, `set merge-on-green on --project one`))
+    const rules = await checkRules(sql)
+    expect(rules.get(`one`)).toMatchObject({ manualOnly: true, merging: true, mergeAll: true })
+    expect(rules.get(`two`)?.manualOnly).toBeUndefined()
+    const read = output<{ projects: { name: string; checks: unknown }[] }>(await run(sql, ``))
+    expect(read.projects.find((p) => p.name === `one`)?.checks).toMatchObject({ manualOnly: true })
+    output(await run(sql, `set manual-only off --project one`))
+    expect((await checkRules(sql)).get(`one`)).toEqual({
+      required: [],
+      withoutCi: false,
+      merging: true,
+      mergeAll: true,
+    })
+  })
+})
+
+Deno.test(`#2571 merge-all is off by default and survives other settings until switched off`, async () => {
+  await withSchema(async (sql) => {
+    await account(sql, UserRole.ADMIN)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('one', 'acme/one'), ('two', 'acme/two')`
+    output(await run(sql, `set merge-on-green on --project one`))
+    output(await run(sql, `set merge-on-green on --project two`))
+    const enabled = async (project: string) =>
+      (await checkRules(sql)).get(project)?.mergeAll ?? false
+    expect(await enabled(`one`)).toBe(false)
+    output(await run(sql, `set merge-all on --project one`))
+    output(await run(sql, `set checks test --project one`))
+    expect(await enabled(`one`)).toBe(true)
+    expect(await enabled(`two`)).toBe(false)
+    output(await run(sql, `set merge-all off --project one`))
+    expect(await enabled(`one`)).toBe(false)
+    expect((await checkRules(sql)).get(`one`)).toMatchObject({ required: [`test`], merging: true })
   })
 })

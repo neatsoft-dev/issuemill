@@ -1,27 +1,27 @@
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { answerRow, undoAnswer } from "@server/engine-asks/+lib.ts"
-import { requestTestPush } from "@server/engine-pushes/state.ts"
-import { retryChat, sendChat } from "@server/engine-runs/chat-request.ts"
-import { sendMessage } from "@server/engine-runs/message-request.ts"
-import { askStop } from "@server/engine-runs/stop-request.ts"
-import { setProjectAccount } from "@server/engine-settings/account.ts"
-import { addProject } from "@server/engine-settings/add-project.ts"
+import { requestTestPush } from "@server/engine-pushes/+lib.ts"
+import { askStop, retryChat, sendChat, sendMessage } from "@server/engine-runs/+lib.ts"
 import {
+  addProject,
   readGroupScope,
   readProjectGroups,
   setAccountGroup,
+  setAccountPause,
+  setCeiling,
   setGroupLimit,
+  setLeadLimit,
+  setLoadLimits,
+  setPause,
+  setPriorities,
+  setProjectAccount,
+  setProjectChecks,
   setProjectGroup,
-} from "@server/engine-settings/groups.ts"
-import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
-import { setPause } from "@server/engine-settings/pause.ts"
-import { setProjectLive } from "@server/engine-settings/live.ts"
-import { setProjectChecks } from "@server/engine-settings/checks.ts"
-import { setProjectStop } from "@server/engine-settings/stop.ts"
-import { setProjectReview } from "@server/engine-settings/review.ts"
-import { setCeiling } from "@server/engine-settings/ceiling.ts"
-import { setLoadLimits } from "@server/engine-settings/load-limits.ts"
-import { setPriorities } from "@server/engine-settings/priorities.ts"
+  setProjectLive,
+  setProjectReview,
+  setProjectStop,
+  setWorkstationCpu,
+} from "@server/engine-settings/+lib.ts"
 import type { EngineHandlerDependencies } from "../features/engine/handlers.ts"
 import { sql } from "../services/db.ts"
 
@@ -42,14 +42,16 @@ export const engineDependencies: EngineHandlerDependencies = {
   sendChat: (question, actor, scope, at) => sendChat(sql, question, actor, scope, at),
   setAccountGroup: (account, group, expected, actor, scope) =>
     setAccountGroup(sql, account, group, expected, actor, scope),
+  setAccountPause: (account, value, expected, actor, until, at, scope) =>
+    setAccountPause(sql, account, value, expected, actor, until, at, scope),
   setCeiling: (value, expected, actor) => setCeiling(sql, value, expected, actor),
   setGroupLimit: (group, value, expected, actor, scope, at) =>
     setGroupLimit(sql, group, value, expected, actor, scope, at),
   setLeadLimit: (name, value, expected, actor) => setLeadLimit(sql, name, value, expected, actor),
   setLoadLimits: (value, expected, actor) => setLoadLimits(sql, value, expected, actor),
   setPause: (value, expected, actor, until, at) => setPause(sql, value, expected, actor, until, at),
-  setPriorities: (value, expected, actor, scope, now) =>
-    setPriorities(sql, value, expected, actor, scope, now),
+  setPriorities: (value, expected, actor, scope) =>
+    setPriorities(sql, value, expected, actor, scope),
   setProjectAccount: (name, value, expected, actor, scope) =>
     setProjectAccount(sql, name, value, expected, actor, scope),
   setProjectChecks: (name, rule, actor) => setProjectChecks(sql, name, rule, actor),
@@ -59,6 +61,7 @@ export const engineDependencies: EngineHandlerDependencies = {
   setProjectReview: (name, on, actor) => setProjectReview(sql, { name, on }, actor),
   setProjectStop: (name, value, expected, actor) =>
     setProjectStop(sql, name, value, expected, actor),
+  setWorkstationCpu: (value, expected, actor) => setWorkstationCpu(sql, value, expected, actor),
   stopRun: (id, now, actor, scope, at) => askStop(sql, id, now, actor, scope, at),
   undoAnswer: (id, actor, scope) => undoAnswer(sql, id, actor, scope),
 }

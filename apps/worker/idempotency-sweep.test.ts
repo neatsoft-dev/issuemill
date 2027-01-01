@@ -10,8 +10,8 @@ function fakeTimers() {
   const timers: TimerPort = {
     set(fn) {
       calls.set++
-      // A real handle, cleared at once, so it is unique and of the type the port returns.
-      const handle = setTimeout(() => {})
+      // A real, unique handle of the host's type, cancelled at once so it never fires.
+      const handle = setTimeout(() => {}, 0)
       clearTimeout(handle)
       pending.set(handle, () => {
         pending.delete(handle)

@@ -2,10 +2,7 @@ import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { DAILY_DAYS } from "@domain/engine"
-import { setInstall } from "@server/engine-settings/install.ts"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
-import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { setInstall } from "@server/engine-settings/+lib.ts"
 import { addDays, zonedDateTime } from "@spy4x/time/tz"
 import { readKpis } from "@server/engine-overview/kpis.ts"
 import { readDaily, readDailyIn, readSessionSpend } from "@server/engine-overview/daily.ts"
@@ -18,6 +15,7 @@ import { acrossSpan } from "@server/engine-overview/since.ts"
 import { readSlugSpendIn } from "@server/engine-overview/spend.ts"
 import { viewDaily } from "./daily-spend.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * The overview's key figures stay cheap on an instance's real number of rows
@@ -40,37 +38,7 @@ const ANCIENT = daysAgo(40)
 /** The migration that moves `v_goal`'s merged issues into `v_goal_merged`. */
 const GOAL_MERGED = `t_2026_12_04_221358_goal_merged_view.sql`
 
-/**
- * A schema of its own with `names` applied (every migration by default), dropped afterwards. A
- * statement that runs past `statementTimeoutMs` (0: no limit) fails, so a slow read fails the test
- * in seconds instead of minutes.
- */
-async function withSchema(
-  body: (sql: postgres.Sql) => Promise<void>,
-  names?: readonly string[],
-  statementTimeoutMs = 0,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_overview_cost_test_${uuidV7().replaceAll(`-`, ``)}`
-  const sql = postgres({
-    ...settings,
-    max: 2,
-    connection: {
-      options: `-c search_path=${schema} -c statement_timeout=${statementTimeoutMs}`,
-    },
-    onnotice: () => {},
-  })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, names)
-    await body(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 2 })
 
 /**
  * Gathers planner statistics for this test's schema only. A bare `ANALYZE` also takes the system
@@ -96,7 +64,7 @@ async function analyze(sql: postgres.Sql) {
  * count once.
  */
 async function seed(sql: postgres.Sql, others: number) {
-  // Registered, as on the live installation, so a later migration keeps its queue row (#873).
+  // Registered, as on the live installation, so a later migration keeps its queue row.
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
     VALUES ('ringmaster', 'spy4x/ringmaster', now(), 1) ON CONFLICT (name) DO NOTHING`
   await sql`INSERT INTO queue_projects (project, shadow, updated_at)
@@ -158,33 +126,36 @@ async function rowsRead<T>(
 }
 
 Deno.test(`the key figures read each seeded row a few times at most`, async () => {
-  await withSchema(
-    async (sql) => {
-      await seed(sql, 2100)
-      const { result: kpis, rows } = await rowsRead(sql, (tx) => readKpis(tx, NOW))
-      // 1,500 queue items, 500 runs, 2,400 PRs and 1,000 mirrored rows: 5,400 in all. A read
-      // that matches each queue item against every PR, as `v_goal` did before #875, reads millions.
-      expect(rows).toBeLessThan(3 * 5_400)
-      // RECENT: 50 queue items whose PR merged then (i ≤ 100, i % 4 of 0 or 1) and 250 mirrored done
-      // rows of no counted queue item (j % 4 = 2). OLD adds 50 (101 ≤ i ≤ 200) and the 600 counted
-      // items that name no PR with a row (i > 300), on the day they were updated.
-      expect({ merged7: kpis.merged7, merged30: kpis.merged30 }).toEqual({
-        merged7: 300,
-        merged30: 950,
-      })
-    },
-    undefined,
-    10_000,
-  )
+  await withSchema(async (sql) => {
+    await seed(sql, 2100)
+    const { result: kpis, rows } = await rowsRead(sql, async (tx) => {
+      // A slow read fails the test in seconds instead of minutes.
+      await tx`SET LOCAL statement_timeout = 10000`
+      return await readKpis(tx, NOW)
+    })
+    // 1,500 queue items, 500 runs, 2,400 PRs and 1,000 mirrored rows: 5,400 in all. A read
+    // that matches each queue item against every PR, as `v_goal` did before #875, reads millions.
+    expect(rows).toBeLessThan(3 * 5_400)
+    // RECENT: 50 queue items whose PR merged then (i ≤ 100, i % 4 of 0 or 1) and 250 mirrored done
+    // rows of no counted queue item (j % 4 = 2). OLD adds 50 (101 ≤ i ≤ 200) and the 600 counted
+    // items that name no PR with a row (i > 300), on the day they were updated.
+    expect({ merged7: kpis.merged7, merged30: kpis.merged30 }).toEqual({
+      merged7: 300,
+      merged30: 950,
+    })
+  })
 })
 
 Deno.test(`v_goal_merged and the new v_goal count the merged issues per day the old v_goal did`, async () => {
   const names = migrationNames()
   expect(names).toContain(GOAL_MERGED)
   const before = names.slice(0, names.indexOf(GOAL_MERGED))
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     // The old v_goal reads 2,400 PRs in minutes, so this compares on the named 300 alone.
     await seed(sql, 0)
+    // A live project needs a positive legacy cap to stay live through the upgrade.
+    await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+      VALUES ('ringmaster', 1, now())`
     const days = (view: string) =>
       sql`SELECT day, merged_issues::int FROM ${sql(view)} WHERE merged_issues > 0 ORDER BY day`
         .then((rows) => rows.map((row) => ({ ...row })))
@@ -372,7 +343,16 @@ Deno.test(`the stall and run stats reads touch only the sessions they answer for
   })
 })
 
-Deno.test(`the spend read touches only the API calls of its span's sessions`, async () => {
+/** The rows of engine_api_calls read so far in `tx`, once its statistics are flushed. */
+async function apiCallsRead(tx: postgres.Sql): Promise<number> {
+  const [{ calls }] = await tx<{ calls: number }[]>`
+    SELECT COALESCE(SUM(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0)::float8 AS calls
+    FROM pg_stat_xact_user_tables
+    WHERE schemaname = current_schema() AND relname = 'engine_api_calls'`
+  return calls
+}
+
+Deno.test(`the spend read reads no API call, only sessions and their bins`, async () => {
   await withSchema(async (sql) => {
     // 3,000 sessions with 20 API calls each, 50 of them started in the span.
     await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project,
@@ -386,15 +366,17 @@ Deno.test(`the spend read touches only the API calls of its span's sessions`, as
       SELECT 'm' || n || '-' || i, 's' || n, ${ANCIENT}, 'opus', 1, 1, 0, 0, 0, 10
       FROM generate_series(0, 2999) n, generate_series(1, 20) i`
     await analyze(sql)
-    const spend = await rowsRead(sql, async (tx) => {
+    const { result, rows } = await rowsRead(sql, async (tx) => {
       await tx`SET LOCAL max_parallel_workers_per_gather = 0`
-      const result = await readSlugSpendIn(tx, { since: daysAgo(7), until: null })
+      const spend = await readSlugSpendIn(tx, { since: daysAgo(7), until: null })
       await tx`SELECT pg_stat_force_next_flush()`
-      return result
+      return { spend, calls: await apiCallsRead(tx) }
     })
-    expect(spend.result).toEqual([{ project: `p`, micros: 10_000, sessions: 50 }])
-    // The 3,000 sessions once and the 50 recent ones' 1,000 calls. `v_sessions` sums all 60,000.
-    expect(spend.rows).toBeLessThan(6_000)
+    expect(result.spend).toEqual([{ project: `p`, micros: 10_000, sessions: 50 }])
+    expect(result.calls).toBe(0)
+    // The 3,000 sessions once and the 50 recent ones' bins: 3,050 measured. All 3,000 bins would
+    // make 6,000. `v_sessions` sums all 60,000 calls.
+    expect(rows).toBeLessThan(4_000)
   })
 })
 
@@ -417,11 +399,7 @@ Deno.test(`the session spend read reads no API call, only sessions and bins`, as
       await tx`SET LOCAL max_parallel_workers_per_gather = 0`
       const sessions = await readSessionSpend(tx, { since: daysAgo(7), until: null })
       await tx`SELECT pg_stat_force_next_flush()`
-      const [{ calls }] = await tx<{ calls: number }[]>`
-        SELECT COALESCE(SUM(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0)::float8 AS calls
-        FROM pg_stat_xact_user_tables
-        WHERE schemaname = current_schema() AND relname = 'engine_api_calls'`
-      return { sessions, calls }
+      return { sessions, calls: await apiCallsRead(tx) }
     })
     expect(result.sessions.map((session) => session.micros)).toEqual(Array(50).fill(200))
     // The 3,000 sessions twice (once for their kind) and the 6,000 bins once: 12,008 measured.

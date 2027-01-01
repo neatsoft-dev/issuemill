@@ -7,8 +7,8 @@
  */
 import type postgres from "postgres"
 import { PROJECT_STOP_SET_EVENT, type ProjectStopChange } from "@domain/engine"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
-import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
+import { writableProjects } from "./writable-projects.ts"
 import { PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
 
 /** What a set came to: the change (or no change), or why nothing was written. */
@@ -47,7 +47,7 @@ export async function setProjectStop(
     const db = tx as unknown as postgres.Sql
     // Read committed: every read after the lock sees what the set before it committed.
     await db`SELECT pg_advisory_xact_lock(${STOP_LOCK}, hashtext(${project}))`
-    if (!(await readProjectNames(db)).includes(project)) return { outcome: `not_found` }
+    if (!(await writableProjects(db)).has(project)) return { outcome: `not_found` }
     const current = await readProjectStop(db, project)
     if (current !== expected) return { outcome: `changed`, current }
     const change = { name: project, reason: value, previous: current }

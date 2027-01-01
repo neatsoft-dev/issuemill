@@ -1,4 +1,4 @@
-import { isInvitationPath, NEXT_PARAM, SCREEN_PATHS, withNext } from "@ui/progressive.tsx"
+import { isInvitationPath, NEXT_PARAM, SCREEN_PATHS, withNext } from "@ui/shell/progressive.tsx"
 import type { SessionState } from "../state/session.ts"
 import { isMembersOnlyPath } from "./spa-paths.ts"
 
@@ -6,16 +6,17 @@ import { isMembersOnlyPath } from "./spa-paths.ts"
  * Where a visit to `path` goes when the session is not fully signed in: to sign-in, or to the code
  * page while the code is owed, with the page as `next` (its `search` too, given without the `?`)
  * so sign-in returns there. An invitation goes to sign-up instead: most invited people have no
- * account yet, and sign-up links to sign-in for those who do. `null` when the page stays: the session is signed in, or the page is
- * open to anyone, which the route table says (`spa-paths.ts`). The MPA's pages answer the same way
- * on the server (`signInPath`).
+ * account yet, and sign-up links to sign-in for those who do. `null` when the page stays: the
+ * session is signed in, or the page is open to anyone, which the route table says
+ * (`spa-paths.ts`). With `notes` off, a notes address stays: it is not routed.
  */
 export function signInRedirect(
   path: string,
   search: string,
   session: Pick<SessionState, "user" | "isMfaRequired">,
+  notes = true,
 ): string | null {
-  if ((session.user && !session.isMfaRequired) || !isMembersOnlyPath(path)) return null
+  if ((session.user && !session.isMfaRequired) || !isMembersOnlyPath(path, notes)) return null
   const page = search ? `${path}?${search}` : path
   const target = session.isMfaRequired
     ? SCREEN_PATHS.oneTimeCode

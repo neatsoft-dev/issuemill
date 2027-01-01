@@ -5,12 +5,13 @@ import { ConflictChooser, type ConflictItem } from "@spy4x/preact-system/conflic
 import { SyncStatus } from "@spy4x/preact-system/sync-status"
 import { Button } from "@spy4x/preact-ui/button"
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { colorName } from "@ui/tag-parts.tsx"
-import { useAppText } from "@ui/i18n.ts"
-import { type Message, messageText } from "@ui/message.ts"
+import { colorName } from "@ui/notes/tag-parts.tsx"
+import { useAppText } from "@ui/shell/i18n.ts"
+import { type Message, messageText } from "@ui/shell/message.ts"
 import { activeLayer } from "./index.ts"
 import type { NoteEntry } from "./notes-cache.ts"
 import type { TagEntry } from "./tags-cache.ts"
+import { TAGS_COLLECTION } from "./tags-collection.ts"
 import { isolate } from "@spy4x/preact-ui/bdi"
 
 const network = createOnlineStatus()
@@ -35,6 +36,8 @@ interface ConflictView {
   message: Message | null
   mine: string
   theirs: string
+  /** The server's copy is not known (an edit it refused, or one saved by an older version). */
+  theirsUnknown: boolean
   canKeepMine: boolean
 }
 
@@ -61,13 +64,18 @@ function noteView(t: Translator<string>, entry: NoteEntry): ConflictView {
       ? t.t(`OfflineStatus.deletedNote`)
       : entry.payload.title || t.t(`OfflineStatus.untitledNote`),
     reason: entry.conflict?.reason ?? "version",
-    message: entry.conflict?.message ?? null,
+    message: entry.conflict?.message
+      ? entry.conflict.reason === "rejected"
+        ? { text: entry.conflict.message }
+        : entry.conflict.message
+      : null,
     mine: entry.kind === "delete"
       ? t.t(`OfflineStatus.youDeletedNote`)
       : `${entry.payload.title}\n${entry.payload.body}`.trim(),
     theirs: server
       ? `${server.title}\n${server.body}`.trim()
       : theirsUnknown(t, entry.conflict?.reason, `OfflineStatus.noteGone`),
+    theirsUnknown: !server && entry.conflict?.reason !== "gone",
     // A server that no longer has the note has nothing to keep mine against.
     canKeepMine: Boolean(server),
   }
@@ -84,13 +92,18 @@ function tagView(t: Translator<string>, entry: TagEntry): ConflictView {
       ? t.t(`OfflineStatus.tag`, { name: isolate(entry.payload.name) })
       : t.t(`OfflineStatus.tagNoName`),
     reason: entry.conflict?.reason ?? "version",
-    message: entry.conflict?.message ?? null,
+    message: entry.conflict?.message
+      ? entry.conflict.reason === "rejected"
+        ? { text: entry.conflict.message }
+        : entry.conflict.message
+      : null,
     mine: entry.kind === "delete"
       ? t.t(`OfflineStatus.youDeletedTag`)
       : `${entry.payload.name} (${colorName(entry.payload.color)})`,
     theirs: server
       ? `${server.name} (${colorName(server.color)})`
       : theirsUnknown(t, entry.conflict?.reason, `OfflineStatus.tagGone`),
+    theirsUnknown: !server && entry.conflict?.reason !== "gone",
     canKeepMine: Boolean(server),
   }
 }
@@ -115,15 +128,20 @@ function Sides({ view }: { view: ConflictView }) {
       </div>
       <div>
         <h3 class="text-sm font-semibold">{t.t(`OfflineStatus.theirs`)}</h3>
-        <p class="whitespace-pre-wrap text-sm" data-e2e="conflict-theirs" translate={false}>
+        <p
+          class={`whitespace-pre-wrap text-sm${view.theirsUnknown ? " text-muted" : ""}`}
+          data-e2e="conflict-theirs"
+          translate={false}
+        >
           {view.theirs}
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-3 sm:col-span-2">
         <Button
           type="button"
-          size="sm"
-          variant="ghost"
+          variant="outline"
+          // The chooser's own button look and size, and 44 px tall on a phone: the touch target.
+          class="max-sm:min-h-11"
           data-e2e="conflict-copy"
           onClick={async () => {
             try {
@@ -148,21 +166,45 @@ function Sides({ view }: { view: ConflictView }) {
 }
 
 /**
+ * The groups other than `groupId` whose queued notes or tags wait for the person's choice, with
+ * how many each holds, sorted by name. Only groups in `groups` count: a write still waiting to be
+ * sent is no conflict, and a group the person no longer has cannot be opened.
+ */
+function otherGroups(
+  groupId: string,
+  groups: readonly { id: string; name: string }[],
+  entries: readonly { status: string; payload: { groupId: string } }[],
+): { id: string; name: string; count: number }[] {
+  const counts = new Map<string, number>()
+  for (const entry of entries) {
+    const id = entry.payload.groupId
+    if (entry.status === "conflict" && id !== groupId) counts.set(id, (counts.get(id) ?? 0) + 1)
+  }
+  return groups
+    .filter((group) => counts.has(group.id))
+    .map(({ id, name }) => ({ id, name, count: counts.get(id)! }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/**
  * Whether this group's notes and tags writes have reached the server, and the ones the server did
  * not take, each with both sides and a choice. Notes held back by a tag in conflict, and tags the
  * layer took off queued notes, are named too. Nothing here changes a note until the person picks: a conflict
  * never overwrites the other side on its own. `onResolved` runs after a choice so the list can
  * reread. The words and the keyboard behaviour come from `SyncStatus` and `ConflictChooser`.
+ *
+ * Conflicts in the person's other groups get one line per group, by name, with "Review changes",
+ * which calls `onReview` with that group: a change made there that never reached the server is
+ * never silent here. A group missing from `groups` (the person's groups) gets no line. The app
+ * passes both in, since this module may not import the stores: they import `modules.ts`, which
+ * imports this one.
  */
 export function OfflineStatus(
-  { groupId, onResolved, underHeader = false }: {
+  { groupId, groups, onResolved, onReview }: {
     groupId: string
+    groups: readonly { id: string; name: string }[]
     onResolved: () => void
-    /**
-     * Drawn under the page header, inside a page whose own gap spaces it (Notes). Left out, it sits
-     * above the header and brings its own gap.
-     */
-    underHeader?: boolean
+    onReview: (groupId: string) => void
   },
 ) {
   const t = useAppText()
@@ -199,18 +241,27 @@ export function OfflineStatus(
     ...tagEntries.filter((entry) => entry.status === "conflict").map((entry) => tagView(t, entry)),
     ...entries.filter((entry) => entry.status === "conflict").map((entry) => noteView(t, entry)),
   ]
-  // Notes that wait for the person's choice about a tag they name.
-  const held = layer.collections.waiting().filter((w) => w.onPerson).length
+  // Notes of this group that wait for the person's choice about a tag they name. A held write is
+  // still `pending` in its own queue, which is how its group is found.
+  const held = layer.collections.waiting().filter((waiting) =>
+    waiting.onPerson &&
+    (waiting.collection === TAGS_COLLECTION ? tagEntries : entries).some((entry) =>
+      entry.entityId === waiting.entityId && entry.status === "pending"
+    )
+  ).length
   const notices = layer.notices.value
+  const others = otherGroups(groupId, groups, [...layer.entries.value, ...layer.tagEntries.value])
   if (
     pending === 0 && conflicts.length === 0 && held === 0 && notices.length === 0 &&
-    network.online.value
+    others.length === 0 && network.online.value
   ) return null
 
   const items: ConflictItem[] = conflicts.map((view) => ({
     id: `${view.kind}:${view.seq}`,
     label: view.label,
-    reason: view.reason,
+    // A version conflict with no server copy has nothing to "use": the chooser's `rejected` reason
+    // labels that button "Discard mine", which is what it does. `Sides` replaces the explanation.
+    reason: view.reason === "version" && view.theirsUnknown ? "rejected" : view.reason,
     message: <Sides view={view} />,
     canKeepMine: view.canKeepMine,
   }))
@@ -225,11 +276,10 @@ export function OfflineStatus(
   }
 
   return (
-    // Above the page's header, as the shell's banner does, a section gap (`Page`'s gap-8) keeps a
-    // conflict card off the header. Under it, the page's own gap does.
+    // Under the page header, in the screen's `intro` slot: the page's own gap spaces it.
     <section
       ref={strip}
-      class={underHeader ? "w-full" : "mb-8 w-full"}
+      class="w-full"
       aria-label={t.t(`OfflineStatus.sync`)}
       data-e2e="offline-status"
     >
@@ -242,22 +292,44 @@ export function OfflineStatus(
         labels={{ synced: "" }}
         class="data-[sync-state=waiting]:text-muted"
       />
+      {/* One region for all lines, kept while the strip shows: a new line is announced once. */}
+      <div role="status" data-e2e="sync-other-groups">
+        {others.map(({ id, name, count }) => (
+          <div
+            key={id}
+            class="mt-2 flex flex-wrap items-center justify-between gap-2"
+            data-e2e="sync-other-group"
+          >
+            <p class="min-w-0 break-words text-sm">
+              {t.t(`OfflineStatus.otherGroup`, { count, group: isolate(name) })}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              aria-label={t.t(`OfflineStatus.reviewIn`, { group: isolate(name) })}
+              onClick={() => onReview(id)}
+            >
+              {t.t(`OfflineStatus.review`)}
+            </Button>
+          </div>
+        ))}
+      </div>
       {held > 0 && (
         <p class="mt-2 text-sm" role="status" data-e2e="sync-waiting">
           {t.t(`OfflineStatus.held`, { count: held })}
         </p>
       )}
-      {notices.map((message, index) => (
-        <p key={index} class="mt-2 text-sm" role="status" data-e2e="sync-notice">
-          {messageText(t, message)}{" "}
+      {notices.map((notice) => (
+        <p key={notice.id} class="mt-2 text-sm" role="status" data-e2e="sync-notice">
+          {messageText(t, notice.message)}{" "}
           <Button
             type="button"
             size="sm"
             variant="ghost"
             data-e2e="sync-notice-dismiss"
             onClick={() =>
-              layer.notices.value = layer.notices.value.filter((m) =>
-                m !== message
+              layer.notices.value = layer.notices.value.filter((candidate) =>
+                candidate.id !== notice.id
               )}
           >
             {t.t(`OfflineStatus.dismiss`)}

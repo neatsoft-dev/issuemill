@@ -6,7 +6,8 @@ import Layout from "./routes/_layout.tsx"
 import Home, { HOME_HEAD } from "./routes/index.tsx"
 import siteDe from "@i18n/site/de.ts"
 import { languageMiddleware, pageMiddleware } from "./middleware.ts"
-import { localePath, pathLanguage, segmentLanguage, SITE_LANGUAGES } from "./languages.ts"
+import { listSeparator, localePath, pathLanguage, segmentLanguage } from "./languages.ts"
+import { LANGUAGES, SITE_LANGUAGES } from "@domain/identity"
 import { SITE_NAME } from "./site.tsx"
 import type { MpaConfig } from "./config.ts"
 import type { State } from "./utils.ts"
@@ -63,6 +64,13 @@ describe("the language segment of an address (#276)", () => {
     expect(segmentLanguage(undefined)).toEqual({ kind: `serve`, language: `en` })
     for (const language of SITE_LANGUAGES.filter((language) => language !== `en`)) {
       expect(segmentLanguage(language)).toEqual({ kind: `serve`, language })
+    }
+  })
+
+  it("answers 200 for each language the website serves and 404 for every other one (#2757)", async () => {
+    for (const language of LANGUAGES) {
+      const { status } = await get(routed, localePath(language, `/page`))
+      expect([language, status]).toEqual([language, SITE_LANGUAGES.includes(language) ? 200 : 404])
     }
   })
 
@@ -218,5 +226,13 @@ describe("a page's head in each language", () => {
 
     expect(html).toContain(`<title>${GERMAN_TITLE}</title>`)
     expect(html).not.toContain(`<title>${HOME_HEAD.title}</title>`)
+  })
+
+  it("joins two phrases with the language's own comma", () => {
+    expect(listSeparator(`ar`)).toBe(`، `)
+    expect(listSeparator(`ja`)).toBe(`、`)
+    expect(listSeparator(`zh-CN`)).toBe(`，`)
+    expect(listSeparator(`en`)).toBe(`, `)
+    expect(listSeparator(`de`)).toBe(`, `)
   })
 })

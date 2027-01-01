@@ -33,6 +33,9 @@ export default {
   "Blog.intro": "今作っているもの、そしてその過程で学んだこと。",
   "Blog.minutes": { "other": "· {count}分で読めます" },
   "Blog.morePosts": "ほかの記事",
+  "Blog.comments": "コメント",
+  "Blog.commentByNobody": "読者",
+  "Blog.writeComment": "コメントを書く",
   "Blog.name": "{site}ブログ",
   "Blog.newsLead":
     "新しい記事が出たときや何かをリリースしたときに、短いメールをお届けします。メールで一度確認するだけで登録でき、購読解除もワンクリックです。",
@@ -53,6 +56,7 @@ export default {
   "NewsletterForm.email": "メールアドレス",
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "購読する",
+  "NewsletterForm.honeypot": "この欄は空欄のままにしてください",
   "NewsletterOff.lead": "{site}の変更を知りたい場合は、GitHubでリリースをウォッチしてください。",
   "NewsletterOff.leadClosed": "{site}の変更を知りたい場合は、お気軽にご連絡ください。",
   "NewsletterOff.notice":
@@ -60,6 +64,8 @@ export default {
   "NewsletterOff.noticeTitle": "ニュースレターは停止中です",
   "NewsletterOff.releases": "GitHubのリリース",
   "NewsletterOff.title": "{site}ニュースレター",
+  "NewsletterOff.signupUnavailable":
+    "現在、一時的に登録できません。1分後にもう一度お試しください。",
   "NewsletterPage.about": "ニュースレターについて",
   "NewsletterPage.description": "{site}ニュースレターの購読を確認、または解除します。",
   "NewsletterPage.heading": "{site}の最新情報を短いメールで受け取る",
@@ -122,6 +128,8 @@ export default {
   "PostFigure.OfflineSyncDemo.device": "この端末",
   "PostFigure.OfflineSyncDemo.fallback":
     "オフラインでは、新しいメモは端末に保存され「同期待ち」と表示されます。ネットワークが戻ると、キューは書いた順にサーバーへ送られます。",
+  "PostFigure.OfflineSyncDemo.noScript":
+    "オフラインで、同期待ちのメモが1件ある状態を表示しています。自分で試すにはJavaScriptを有効にしてください。",
   "PostFigure.OfflineSyncDemo.full": "デモのメモはここまでです。",
   "PostFigure.OfflineSyncDemo.lead":
     "オフラインでメモを書いてから、ネットワークを元に戻してください。",
@@ -140,8 +148,7 @@ export default {
   "PostFigure.QueueOrder.caption":
     "キュー本来のルールを、すべてのIssueが開いている1つのリポジトリに絞ったものです。選んだ内容はこのページの外に出ません。",
   "PostFigure.QueueOrder.fallback":
-    "記事の例では、#105（p1-critical）が次に開始し、#102（p1-tooling）はマイルストーンを待ち、#103は#104を待ち、#104はキューに入り、#101はマイルストーンに作業がある間は計画に入りません。",
-  "PostFigure.QueueOrder.held": "マイルストーン待ち",
+    "記事の例では、#105（p1-critical）が次に開始し、#103は#104を待ち、#104はキューに入り、#102（p1-tooling）はマイルストーンの後ろに並び、#101はマイルストーンに作業がある間は計画に入りません。",
   "PostFigure.QueueOrder.issue101": "メモをCSVで書き出す",
   "PostFigure.QueueOrder.issue102": "テストスクリプトを速くする",
   "PostFigure.QueueOrder.issue103": "登録ページ",
@@ -153,21 +160,24 @@ export default {
   "PostFigure.QueueOrder.milestone": "マイルストーン内",
   "PostFigure.QueueOrder.next": "次に開始",
   "PostFigure.QueueOrder.noLabel": "優先度なし",
-  "PostFigure.QueueOrder.none": "開始できるものはありません。計画中のIssueはすべて待機中です。",
+  "PostFigure.QueueOrder.none":
+    "開始できるものはありません。計画中のIssueはすべて待機中です。順番：{order}",
   "PostFigure.QueueOrder.nothing": "なし",
   "PostFigure.QueueOrder.order": "キューの順番",
   "PostFigure.QueueOrder.out": "計画外",
   "PostFigure.QueueOrder.queued": "キュー内",
-  "PostFigure.QueueOrder.status": "次に開始：#{issue}",
+  "PostFigure.QueueOrder.status": "次に開始：#{issue}。順番：{order}",
   "PostFigure.QueueOrder.title": "5つのIssueでキューのルールを試す",
   "PostFigure.QueueOrder.waits": "#{issue}を待機",
   "PostFigure.QueueOrder.why.backlog": "バックログ、古い順。",
   "PostFigure.QueueOrder.why.critical": "p1-criticalが最初。",
   "PostFigure.QueueOrder.why.later":
     "バックログ：マイルストーンに開始できる作業がなくなったら計画に入ります。",
-  "PostFigure.QueueOrder.why.low": "p4-lowはマイルストーン内でなければキューに入りません。",
-  "PostFigure.QueueOrder.why.milestone": "マイルストーン内、古い順。",
-  "PostFigure.QueueOrder.why.tooling": "p1-toolingが2番目。",
+  "PostFigure.QueueOrder.why.low":
+    "p4-low：マイルストーンに開始できるものがなくなったら、残りのバックログの後。",
+  "PostFigure.QueueOrder.why.milestone": "マイルストーン内：p1-toolingが先、次に古い順。",
+  "PostFigure.QueueOrder.why.tooling":
+    "p1-toolingはマイルストーンの後。マイルストーン全体が待機中か、先に必要とする場合は前。",
   "PostFigure.WeeklyPace.ahead": { "other": "均等なペースより {points} ポイント先行しています。" },
   "PostFigure.WeeklyPace.behind": { "other": "均等なペースより {points} ポイント遅れています。" },
   "PostFigure.WeeklyPace.caption":
@@ -203,6 +213,11 @@ export default {
     "購読を確認するためのリンクをお送りしました。リンクの有効期限は3日間です。",
   "SubscribeForm.sentTitle": "受信トレイを確認してください",
   "SubscribeForm.submit": "購読する",
+  "SubscribeForm.botCheckHandoff":
+    "あと一歩です。下の確認が完了すると、このページが自動的に登録を送信します。何も起こらない場合は「購読する」を押してください。",
+  "SubscribeForm.botCheckRefused": "人間であることを確認してから、もう一度お試しください。",
+  "SubscribeForm.botCheckNoScript":
+    "ボット対策の確認にはJavaScriptが必要です。購読するには、ブラウザでJavaScriptを有効にしてください。",
   "SubscribeForm.title": "最新情報をメールで受け取る",
   "SubscriptionConfirm.askAgain": "新しいリンクをリクエスト",
   "SubscriptionConfirm.confirming": "確認中…",
@@ -439,7 +454,7 @@ export default {
     "ですから、{site} は、エージェントに触れられても構わないものだけを置いたサーバーとユーザーで動かしてください。",
   "Security.loginsTitle": "誰のサブスクリプションとログインを使うか",
   "Security.loginsText1":
-    "お客様のものです。各実行は、そのプロジェクトにお客様が選んだ <subscription>Claude のサブスクリプション</subscription>でサインインし、そのコストはそのサブスクリプションに計上されます。{site} は API キーを受け付けず、実行が別のアカウントに切り替わることもありません。",
+    "お客様のものです。Claude Code の各実行は、そのプロジェクトにお客様が選んだアカウント（<subscription>Claude のサブスクリプション</subscription>または Anthropic の API キー）でサインインします。コストはそのアカウントに計上されます。実行を別のアカウントで開始できるのは、お客様が両方のアカウントを同じグループに入れた場合だけです。",
   "Security.loginsText2":
     "Claude のログインはお客様のサーバー上のファイルで、実行の開始時に Claude Code にだけ渡されます。{site} のコマンドライン、ログ、ページ、データベースの行のどれにも含まれません。GitHub での作業は、お客様がサーバーに与えた GitHub ログインで行われます。",
   "Security.termsTitle": "Anthropic の規約に書かれていること",
@@ -459,7 +474,7 @@ export default {
   "Security.stopLimit":
     "<b>1日の上限額。</b>各アカウントには、ドル建ての<limit>1日の上限額</limit>があります。上限額に達すると、翌日までそのアカウントで新しい実行は始まりません。すでに動いている実行は最後まで続きます。新しいアカウントは $0 から始まるので、上限額を設定するまで何も実行されません。",
   "Security.stopPause":
-    "<b>一時停止。</b>「上限」ページで、新しい実行を、選んだ時刻まで、または再開するまで一時停止できます。{site} は、リードの実行が2回続けて失敗するとしばらく自ら一時停止してから再び試し、失敗が続く場合はお客様に知らせます。",
+    "<b>一時停止。</b>「上限」ページで、新しい実行を、選んだ時刻まで、または再開するまで一時停止できます。同じアカウントでリードの実行が2回続けて失敗すると、{site} はしばらくそのアカウントで新しいリードの実行を始めません。その後もう一度試し、失敗が続く場合はお客様に知らせます。",
   "Security.stopNow":
     "<b>停止。</b>実行のページから、その実行をすぐに止めるか、10分以内に作業をまとめるよう指示できます。",
   "Security.reviewTitle": "レビュー担当、CI、そして見逃しうるもの",
@@ -512,13 +527,13 @@ export default {
     "各アカウントには、ドル建ての1日の上限額があります。週のペースは作業の順位付けに使うだけで、何も止めません。",
   "Dev.queueTitle": "キューが次の Issue を選ぶしくみ",
   "Dev.queueOrder":
-    "キューが読み込むのは、ご自身が作成したオープンな GitHub の Issue だけで、ほかの人が書いた Issue は読み込みません。最初は <code>p1-critical</code> ラベルの Issue です。次に期日が最も早いマイルストーンが来て、<code>p1-tooling</code> ラベルの付いたツールの修正は、その作業が終わるまで待ちます。マイルストーンがなければ、バックログから取ります。",
+    "キューが読み込むのは、ご自身が作成したオープンな GitHub の Issue だけで、ほかの人が書いた Issue は読み込みません。最初は <code>p1-critical</code> ラベルの Issue です。次に期日が最も早いマイルストーンが来ます。<code>p1-tooling</code> ラベルの付いたツールの修正は、マイルストーンが使わない実行枠に入り、マイルストーンが先に必要とする場合はその前に来ます。マイルストーンがなければ、バックログから取ります。",
   "Dev.queuePlan":
     "計画用の実行（これも Claude Code です）が、各リポジトリのバックログの順番を決めます。コードはその順番に沿って選びます。次の計画用の実行までは、新しい Issue の順位はコードが自分で決めます。",
   "Dev.queueBlocked":
     "オープンな Issue にブロックされていると GitHub に表示される Issue は待機します。ブロックしている Issue がクローズされると、キューに戻ります。",
   "Dev.queueProjects":
-    "プロジェクトをまたいで、次にどの Issue を進めるかは、優先度ページの設定に基づいてコードが決めます。最長待ち時間を超えて実行のないプロジェクトが最初です。次に、今日フォーカスするプロジェクトが続きます。その後は、シェアモードでは直近 24 時間の重みに応じて各プロジェクトに実行を割り当て、厳格モードではお客様が決めた順番に従います。",
+    "プロジェクトをまたいで、次にどの Issue を進めるかは、優先度ページの設定に基づいてコードが決めます。最長待ち時間を超えて実行のないプロジェクトが最初です。その後は、直近 24 時間で見て、重みに応じて各プロジェクトに実行を割り当てます。同じになったときは、お客様が決めた順番で決まります。",
   "Dev.runsTitle": "Issue ごとにリードの実行が1つ、専用の worktree で",
   "Dev.runsLead":
     "各 Issue にはリードの実行が1つ割り当てられます。書面の指示を受けたヘッドレスの Claude Code が、専用の git worktree と専用のブランチで作業します。リードはプルリクエストを作成し、失敗したものを直します。",
@@ -531,7 +546,8 @@ export default {
   "Dev.unitTitle": "どの実行も、期限と上限を持つ systemd ユニット",
   "Dev.unitLead":
     "各実行は、<code>systemd-run --user</code> による一時的な systemd ユーザーユニットとして始まります。ユニットは起動元が終わっても動き続け、systemd がその制限を強制します：",
-  "Dev.unitDeadline": "期限。リードの実行には3時間が与えられ、その後 systemd が停止します。",
+  "Dev.unitDeadline":
+    "最後の手段。リードの実行は、作業が3時間に達するとエンジン自身が止めます。エンジンが止められなかった実行は、この上限によって終了します。",
   "Dev.unitKill": "ユニットが止まると、その実行が起動したすべてのプロセスも一緒に止まります。",
   "Dev.unitMemory": "メモリは最大 8 GB。",
   "Dev.unitTasks": "プロセスとスレッドは最大 4,000。",
@@ -693,7 +709,7 @@ export default {
     "OpenAI Codex、GitHub Copilot、Google Jules、Devin は、タスクをそれぞれのベンダーのクラウドで動かします。",
   "CmpHosted.short2": "私が読んだページによると、どれも人が渡したタスクから作業を始めます。",
   "CmpHosted.short3":
-    "{site} が動かせるのは Claude Code だけです。チームが主に ChatGPT、GitHub、Google のツールを使っているなら、そのベンダーのエージェントのほうが合っています。",
+    "{site} は Claude Code 向けに作られています。OpenAI Codex と Google Antigravity も動かせますが、その対応は実験的なものです。チームが主に ChatGPT、GitHub、Google のツールを使っているなら、そのベンダーのエージェントのほうが合っています。",
   "CmpHosted.factsTitle": "ホスト型エージェントを一つずつ",
   "CmpHosted.factsText":
     "各行には、私が読んだベンダー自身のページへのリンクと日付を付けています。価格は米ドル、税抜きです。",
@@ -806,7 +822,7 @@ export default {
     "お客様の選択が必要なタスクはお客様を待ちます。毎朝、何があったかを短いレポートでお伝えします。",
   "Hiw.queueTitle": "キュー：次に何をするか",
   "Hiw.queueText":
-    "プロジェクトにある未解決の GitHub の Issue はタスクになります。ただし、マイルストーン外の優先度が低いものと、お客様の対応待ちの印が付いたものは除きます。順番を決めるのは AI モデルではなくコードです。重大な作業が最初、次に期日が最も近いマイルストーン、その後に残りのバックログです。別の未解決のタスクにブロックされたタスクは、そのタスクが閉じるまで待ちます。",
+    "プロジェクトにある未解決の GitHub の Issue はタスクになります。ただし、お客様の対応待ちの印が付いたものは除きます。順番を決めるのは AI モデルではなくコードです。重大な作業が最初、次に期日が最も近いマイルストーン、その後に残りのバックログで、優先度が低いものは最後です。別の未解決のタスクにブロックされたタスクは、そのタスクが閉じるまで待ちます。",
   "Hiw.queueLink": "キューの仕組み",
   "Hiw.runTitle": "実行：エージェントが作業する",
   "Hiw.runText":
@@ -858,34 +874,33 @@ export default {
     "次にどの <issue>GitHub の Issue</issue> を進めるかは、AI モデルではなくコードが決めます。決め手は、その Issue のラベル、属するマイルストーン、そしてそれをブロックしている Issue です。1つの Issue に同時に取り組む<run>実行</run>は1つだけです。",
   "HiwQueue.seeTitle": "画面で見えるもの",
   "HiwQueue.see1":
-    "パネルの「優先度」ページで、プロジェクト間の作業の分け方を決めます。各プロジェクトに0から10の重みを付け、1つに「今日の重点」の印を付けると、それが最初になります。どのプロジェクトについても、順番を待てる最長時間を選べます。変えなければ6時間です。",
+    "パネルの「優先度」ページで、プロジェクト間の作業の分け方を決めます。各プロジェクトに0から10の重みを付けます。どのプロジェクトについても、順番を待てる最長時間を選べます。変えなければ6時間です。",
   "HiwQueue.see2":
-    "同じページの「配分」で、2つのモードから1つを選びます。配分モードでは、直近24時間で見て、空いた実行枠を重みに応じて分けます。厳密モードでは、設定した順番で割り当てます。",
+    "空いた実行枠は、直近24時間で見て、重みに応じて分けます。重みが2倍のプロジェクトは、およそ2倍の実行時間を得ます。同じになったときは、同じページで設定した順番で決まります。",
   "HiwQueue.decidesTitle": "決め方",
   "HiwQueue.decides1":
-    "プロジェクトの中では、重大な作業が最初です。その後に期日が最も近いマイルストーンの Issue、さらに残りのバックログが、計画用の実行が最後に決めた順番で続きます。エージェントが使うツールの修正は、マイルストーンに作業が残っている間は待ちます。ただし、マイルストーンがその修正を必要とする場合は別です。",
+    "プロジェクトの中では、重大な作業が最初です。その後に期日が最も近いマイルストーンの Issue、さらに残りのバックログが、計画用の実行が最後に決めた順番で続きます。エージェントが使うツールの修正は、マイルストーンが使わない実行枠に入り、マイルストーンが先に必要とする場合はその前に来ます。",
   "HiwQueue.decides2":
-    "プロジェクトの間では、設定した最長の待ち時間を過ぎたプロジェクトが最初、次に「今日の重点」の印が付いたプロジェクトです。その後、配分モードでは、重みに対する実行時間が最も少ないプロジェクトが続きます。2 つが近いときは、それぞれのアカウントの<pace>週のペース</pace>で決まります。厳密モードでは、設定した順番で決まります。",
+    "プロジェクトの間では、設定した最長の待ち時間を過ぎたプロジェクトが最初です。その後、重みに対する実行時間が最も少ないプロジェクトが続きます。2 つが近いときは、それぞれのアカウントの<pace>週のペース</pace>、次に設定した順番で決まります。",
   "HiwQueue.decides3":
     "GitHub で別の未解決の Issue にブロックされていると表示される Issue は待ちます。ブロックしている Issue がすべて閉じると、自動でまたキューに入ります。",
   "HiwQueue.notTitle": "しないこと",
   "HiwQueue.not1":
-    "すでに実行がある Issue で、2つ目の実行を始めることはありません。<server>サーバー</server>が忙しい間は、新しいものを何も始めません。CPU の負荷が40%を超えたとき、または待っているテストのパイプラインが4つを超えたときです。",
+    "すでに実行がある Issue で、2つ目の実行を始めることはありません。<server>サーバー</server>が忙しい間は、新しいものを何も始めません。CPU の負荷が40%を超えたときです。修復と、すでに始まった作業は続きます。",
   "HiwQueue.not2":
     "知らない人から作業を受け取りません。ほかの人が書いた Issue はキューに入らず、「回答待ち」でお客様を待ちます。",
   "HiwQueue.exampleTitle": "実際の利用から",
   "HiwQueue.example1":
     "{from} から {to} までに、キューは私の {projects} 個のプロジェクトで {runs} 回の実行を動かし、{merged} 件のプルリクエストがマージされました。",
-  "HiwQueue.videoTitle": "キューが次のタスクを選ぶ仕組みと、その順番の変え方",
+  "HiwQueue.videoTitle": "キューが次のタスクを選ぶ仕組みと、プロジェクトごとの実行時間の配分",
   "HiwQueue.video1": "タイトルカード：「{site}。仕組み：次のタスクはコードが選ぶ」",
   "HiwQueue.video2":
-    "「優先度」ページは、片づけたい順にプロジェクトを並べています：shop、ringmaster、seed、ts-libs、preact-components。それぞれの横にある「今日の重点」スイッチで、そのプロジェクトを深夜0時まで先頭にできます。",
+    "「優先順位」ページには、各プロジェクトの重みが表示されます。issuemillの重みは3、seedの重みは2です。",
   "HiwQueue.video3":
     "seed プロジェクトのページにはキューが並び、各タスクにそこにいる理由が書かれています。緊急のラベルが付いたバグ「Password reset link expires at once」が最初。次にマイルストーン Teams の「Invite teammates by link」。最後にバックログの「Export notes as Markdown」。",
   "HiwQueue.video4":
-    "「優先度」ページに戻り、seed をリストの先頭に上げて順番を保存します。ページには、seed が次の空いた実行枠を得ると表示されます。",
-  "HiwQueue.video5":
-    "「現在」ページで、次の実行が seed の緊急バグから始まります。順番は読めて変えられるルールで、推測ではありません。",
+    "「優先順位」ページに戻り、「＋」ボタンを2回クリックしてseedの重みを2から4に上げます。「保存」をクリックすると、seedに割り当てられる実行時間の割合が増えます。",
+  "HiwQueue.video5": "「現在」ページで、次の実行がseedの緊急バグの修正から始まります。",
   "HiwQueue.video6": "エンドカード：「antonshubin.com」",
   "HiwReviewer.title": "マージ前の AI コードレビュー：{site} の関門の仕組み",
   "HiwReviewer.description":
@@ -934,7 +949,7 @@ export default {
   "HiwLimits.see1":
     "「上限」ページには、各アカウントの今日の支出と1日の上限額が並び、<pace>週のペース</pace>の行も表示されます。たとえば「ペースより遅れています：週の残り62% · 30時間後にリセット」のような行です。",
   "HiwLimits.see2":
-    "各アカウントは、そのアカウントでサインインするプロジェクトを受け持ちます。実行は必ず自分のプロジェクトのアカウントを使い、ほかのアカウントを借りることはありません。",
+    "各アカウントは、そのアカウントでサインインするプロジェクトを受け持ちます。実行は自分のプロジェクトのアカウントを使います。別のアカウントで開始できるのは、お客様が両方のアカウントを同じグループに入れた場合だけです。",
   "HiwLimits.decidesTitle": "決め方",
   "HiwLimits.decides1":
     "1日は、お客様の1日が始まる時刻に始まります。上限は $0 以上の任意の整数のドル額に設定でき、$0 にするとそのアカウントでは何も始まりません。",
@@ -1077,7 +1092,7 @@ export default {
   "Service.limitTerms":
     "Anthropic が今の規約と上限を変えないこと。変われば、お客様のサブスクリプションでできることも変わる可能性があります。",
   "Service.limitAgents":
-    "Claude Code 以外のエージェント。今の {site} が動かせるのは Claude Code だけです。",
+    "Claude Code 以外のエージェント。{site} はほかのエージェントもいくつか動かせますが、その対応は実験的なものです。",
   "Service.questionsTitle": "よくある質問",
   "Service.otherTitle": "合わないと感じたら",
   "Service.cardSetup": "導入：{setup}（定額）",

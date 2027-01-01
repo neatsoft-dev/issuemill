@@ -1,6 +1,6 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import type { Exec } from "@server/engine-queue/github.ts"
+import type { Exec } from "@server/engine-queue/+lib.ts"
 import { memoryDir, readMemory } from "./memory.ts"
 
 const DIR = `/home/u/sync/code/memory`

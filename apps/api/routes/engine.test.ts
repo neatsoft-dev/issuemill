@@ -2,6 +2,8 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { MiddlewareHandler } from "hono"
 import {
+  CHAT_DICTATION_MAX_BYTES,
+  CHAT_DICTATION_MESSAGES,
   CHAT_IMAGE_MAX_BYTES,
   CHAT_IMAGE_MESSAGES,
   type ChatImage,
@@ -50,7 +52,8 @@ import {
   RUNS_QUERY_INVALID,
   SPEND_RANGE_INVALID,
 } from "./engine.ts"
-import type { ChatImageRefusal } from "@server/engine-runs/chat-images.ts"
+import type { ChatImageRefusal } from "@server/engine-runs/+lib.ts"
+import type { DictationOutcome } from "../features/engine/dictation.ts"
 import { apiError } from "../_testing/api-error.ts"
 import { createRunListCursor } from "@server/engine-overview/run-list-cursor.ts"
 import { runListPage } from "@domain/engine"
@@ -86,7 +89,7 @@ const chat: EngineChat = {
   about: null,
   turns: [],
 }
-const chatList: EngineChatList = { now: NOW.toISOString(), chats: [] }
+const chatList: EngineChatList = { now: NOW.toISOString(), chats: [], hasMore: false }
 
 /** A run row as long as the mirror's usually are: a queue title of 70 characters. */
 const listRow = (i: number): RunListRow => ({
@@ -142,6 +145,7 @@ function buildApp(
   failing = false,
   list: RunListRow[] = [listRow(1)],
   projectList: EngineProjectList = PROJECT_LIST,
+  dictationOn = true,
 ) {
   const calls: unknown[] = []
   const projects: [Date, string][] = []
@@ -153,10 +157,17 @@ function buildApp(
   const checks: string[] = []
   const live = { role: auth?.user.role ?? null }
   const images: FakeImages = { strip: STRIPPED, full: false, stored: new Map() }
+  const dictation: { outcome: DictationOutcome } = { outcome: DICTATED }
   const route = createEngineRoute({
     auth: testSessionGuards(),
     mutationGuards: testMutationGuards,
     limit,
+    dictate: dictationOn
+      ? (userId, audio) => {
+        calls.push([`dictate`, userId, audio.size, audio.type])
+        return Promise.resolve(dictation.outcome)
+      }
+      : null,
     chatImagesFull: (userId, at) => {
       calls.push([`full`, userId, at])
       if (failing) return Promise.reject(new Error(`database unavailable`))
@@ -217,14 +228,16 @@ function buildApp(
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(group === OTHER_GROUP ? null : projectList)
     },
-    runs: (request, format, language, viewer) => {
-      calls.push([`runs`, request, format, language, viewer])
+    runs: (request, format, language, viewer, group) => {
+      calls.push([`runs`, request, format, language, viewer, group])
+      if (group === OTHER_GROUP) return Promise.resolve(null)
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(runListPage(list, request, (one) => one.title ?? one.name))
     },
     runCursor,
-    spend: (now, range, viewer) => {
-      calls.push([`spend`, now, range, viewer])
+    spend: (now, range, viewer, group) => {
+      calls.push([`spend`, now, range, viewer, group])
+      if (group === OTHER_GROUP) return Promise.resolve(null)
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(spendPage)
     },
@@ -260,9 +273,12 @@ function buildApp(
     limited,
     checks,
     images,
+    dictation,
     live,
   }
 }
+
+const DICTATED: DictationOutcome = { success: true, output: { text: `Hello.`, raw: `hello` } }
 
 const IMAGE_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530d11`
 const STRIPPED: ChatImage = {
@@ -524,6 +540,7 @@ describe(`engine routes`, () => {
       { timeZone: `Asia/Ho_Chi_Minh`, locale: `ar`, hourCycle: `h12` },
       `ar`,
       { id: 7, role: UserRole.OPERATOR },
+      null,
     ]])
   })
 
@@ -777,6 +794,25 @@ describe(`spend route`, () => {
     headers = sameOriginHeaders,
   ) => app.request(`${API_URL}/engine/spend${query}`, { headers })
 
+  for (const [name, get] of [[`Runs`, getRuns], [`Spend`, getSpend]] as const) {
+    it(`passes the selected group to ${name} and refuses a missing membership`, async () => {
+      const { app, calls } = buildApp(operator)
+      expect((await get(app, `?group=${RUN_ID}`)).status).toBe(200)
+      expect((calls[0] as unknown[]).at(-1)).toBe(RUN_ID)
+      const response = await get(app, `?group=${OTHER_GROUP}`)
+      expect(response.status).toBe(404)
+      expect((await apiError(response)).reason).toBe(`GROUP_NOT_FOUND`)
+    })
+
+    it(`rejects an invalid group before reading ${name}`, async () => {
+      const { app, calls } = buildApp(operator)
+      for (const group of [``, `bad`]) {
+        expect((await get(app, `?group=${group}`)).status).toBe(400)
+      }
+      expect(calls).toEqual([])
+    })
+  }
+
   it(`answers the Spend page to an operator over the asked days, read as of now for that operator`, async () => {
     const { app, calls, limited } = buildApp(operator)
     const response = await getSpend(app, `?from=2026-10-01&to=2026-10-31&limit=9`)
@@ -784,7 +820,13 @@ describe(`spend route`, () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual(spendPage)
     expect(calls).toEqual([
-      [`spend`, NOW, { from: `2026-10-01`, to: `2026-10-31` }, { id: 7, role: UserRole.OPERATOR }],
+      [
+        `spend`,
+        NOW,
+        { from: `2026-10-01`, to: `2026-10-31` },
+        { id: 7, role: UserRole.OPERATOR },
+        null,
+      ],
     ])
     expect(limited).toHaveLength(1)
   })
@@ -792,7 +834,7 @@ describe(`spend route`, () => {
   it(`reads the current month when the query names no day`, async () => {
     const { app, calls } = buildApp(operator)
     expect((await getSpend(app)).status).toBe(200)
-    expect(calls).toEqual([[`spend`, NOW, null, { id: 7, role: UserRole.OPERATOR }]])
+    expect(calls).toEqual([[`spend`, NOW, null, { id: 7, role: UserRole.OPERATOR }, null]])
   })
 
   it(`accepts a range of exactly 62 days and one of a single day`, async () => {
@@ -1424,5 +1466,155 @@ describe(`chat image routes`, () => {
     })
     expect(bad.status).toBe(404)
     expect(calls).toEqual([])
+  })
+})
+
+describe(`chat dictation route`, () => {
+  const admin = buildAuthData({ user: { id: 7, role: UserRole.ADMIN } })
+  type TestApp = ReturnType<typeof buildApp>[`app`]
+  const clip = (
+    app: TestApp,
+    body: BodyInit | null = new Uint8Array([1, 2, 3]),
+    headers: Record<string, string> = { "content-type": `audio/webm` },
+  ) =>
+    app.request(`${API_URL}/engine/chat-dictation`, {
+      method: `POST`,
+      headers: { ...sameOriginHeaders, ...headers },
+      body,
+    })
+
+  it(`answers 200 with the cleaned and the raw text for audio/webm;codecs=opus, one call, no turn`, async () => {
+    const { app, calls, limited } = buildApp(admin)
+    const response = await clip(app, new Uint8Array([1, 2, 3]), {
+      "content-type": `audio/webm;codecs=opus`,
+    })
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ text: `Hello.`, raw: `hello` })
+    expect(calls).toEqual([[`roleOf`, 7], [`dictate`, 7, 3, `audio/webm;codecs=opus`]])
+    expect(limited).toHaveLength(1)
+  })
+
+  it(`answers 503 CHAT_DICTATION_OFF without a call when no provider key is set`, async () => {
+    const { app, calls } = buildApp(admin, false, undefined, undefined, false)
+    const response = await clip(app)
+
+    expect(response.status).toBe(503)
+    expect(await apiError(response)).toMatchObject({
+      reason: `CHAT_DICTATION_OFF`,
+      message: CHAT_DICTATION_MESSAGES.CHAT_DICTATION_OFF,
+    })
+    expect(calls).toEqual([[`roleOf`, 7]])
+  })
+
+  it(`answers 415 CHAT_DICTATION_TYPE for a missing or other type and makes no call`, async () => {
+    for (const type of [`image/png`, `text/plain`, `application/json`, ``]) {
+      const { app, calls } = buildApp(admin)
+      const response = await clip(app, new Uint8Array([1]), { "content-type": type })
+
+      expect(response.status, type).toBe(415)
+      expect((await apiError(response)).reason, type).toBe(`CHAT_DICTATION_TYPE`)
+      expect(calls, type).toEqual([[`roleOf`, 7]])
+    }
+  })
+
+  it(`answers 413 CHAT_DICTATION_TOO_LARGE for a content-length over the cap, without a call`, async () => {
+    const { app, calls } = buildApp(admin)
+    const response = await clip(app, new Uint8Array(CHAT_DICTATION_MAX_BYTES + 1))
+
+    expect(response.status).toBe(413)
+    expect((await apiError(response)).reason).toBe(`CHAT_DICTATION_TOO_LARGE`)
+    expect(calls).toEqual([[`roleOf`, 7]])
+  })
+
+  it(`answers 413 CHAT_DICTATION_TOO_LARGE for a streamed body over the cap with no length`, async () => {
+    const { app, calls } = buildApp(admin)
+    const chunk = new Uint8Array(65_536)
+    let sent = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent++ > CHAT_DICTATION_MAX_BYTES / chunk.length + 1) return controller.close()
+        controller.enqueue(chunk)
+      },
+    })
+    const response = await app.request(`${API_URL}/engine/chat-dictation`, {
+      method: `POST`,
+      headers: { ...sameOriginHeaders, "content-type": `audio/webm` },
+      body,
+      // @ts-expect-error Deno's `RequestInit` has no `duplex`, a streamed body needs it.
+      duplex: `half`,
+    })
+
+    expect(response.status).toBe(413)
+    expect((await apiError(response)).reason).toBe(`CHAT_DICTATION_TOO_LARGE`)
+    expect(calls).toEqual([[`roleOf`, 7]])
+  })
+
+  it(`accepts a clip of exactly the cap`, async () => {
+    const { app, calls } = buildApp(admin)
+    const response = await clip(app, new Uint8Array(CHAT_DICTATION_MAX_BYTES))
+
+    expect(response.status).toBe(200)
+    expect(calls).toEqual([[`roleOf`, 7], [`dictate`, 7, CHAT_DICTATION_MAX_BYTES, `audio/webm`]])
+  })
+
+  it(`answers 400 CHAT_DICTATION_EMPTY for an empty body and makes no call`, async () => {
+    const { app, calls } = buildApp(admin)
+    const response = await clip(app, new Uint8Array())
+
+    expect(response.status).toBe(400)
+    expect((await apiError(response)).reason).toBe(`CHAT_DICTATION_EMPTY`)
+    expect(calls).toEqual([[`roleOf`, 7]])
+  })
+
+  it(`answers 429 CHAT_DICTATION_BUDGET when the budget refuses`, async () => {
+    const { app, dictation } = buildApp(admin)
+    dictation.outcome = { success: false, reason: `CHAT_DICTATION_BUDGET` }
+    const response = await clip(app)
+
+    expect(response.status).toBe(429)
+    expect((await apiError(response)).reason).toBe(`CHAT_DICTATION_BUDGET`)
+  })
+
+  it(`answers 502 CHAT_DICTATION_FAILED when the transcription fails`, async () => {
+    const { app, dictation } = buildApp(admin)
+    dictation.outcome = { success: false, reason: `CHAT_DICTATION_FAILED` }
+    const response = await clip(app)
+
+    expect(response.status).toBe(502)
+    expect(await apiError(response)).toMatchObject({
+      reason: `CHAT_DICTATION_FAILED`,
+      message: CHAT_DICTATION_MESSAGES.CHAT_DICTATION_FAILED,
+    })
+  })
+
+  it(`refuses a cross-site clip with 403, a viewer with 404 and no session with 401, with no call`, async () => {
+    const viewer = buildApp(buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }))
+    const signedOut = buildApp(null)
+    const cross = buildApp(admin)
+    const send = (app: TestApp, headers: Readonly<Record<string, string>>) =>
+      app.request(`${API_URL}/engine/chat-dictation`, {
+        method: `POST`,
+        headers: { ...headers, "content-type": `audio/webm` },
+        body: new Uint8Array([1]),
+      })
+
+    expect((await send(cross.app, crossSiteHeaders)).status).toBe(403)
+    expect((await send(viewer.app, sameOriginHeaders)).status).toBe(404)
+    expect((await send(signedOut.app, sameOriginWithoutCookieHeaders)).status).toBe(401)
+    expect([cross.calls, viewer.calls, signedOut.calls]).toEqual([[], [], []])
+  })
+
+  it(`answers 403 ENGINE_ADMIN_ONLY below administrator, whatever the body, and makes no call`, async () => {
+    for (const role of [UserRole.OPERATOR, UserRole.SUPERVISOR]) {
+      const { app, calls } = buildApp(buildAuthData({ user: { id: 7, role } }))
+      for (const type of [`audio/webm`, `image/png`]) {
+        const response = await clip(app, new Uint8Array([1]), { "content-type": type })
+
+        expect(response.status, `${role} ${type}`).toBe(403)
+        expect((await apiError(response)).reason).toBe(`ENGINE_ADMIN_ONLY`)
+      }
+      expect(calls).toEqual([[`roleOf`, 7], [`roleOf`, 7]])
+    }
   })
 })

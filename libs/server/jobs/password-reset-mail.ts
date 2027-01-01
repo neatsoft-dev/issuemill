@@ -1,11 +1,11 @@
 import type postgres from "postgres"
 import type { AuthStore } from "@spy4x/server/auth"
 import type { EmailSender } from "@spy4x/email/sender"
+import type { EmailTrace } from "@spy4x/email/message"
 import {
   PASSWORD_FORGOT_PATH,
   PASSWORD_RESET_CODES,
   PASSWORD_RESET_TTL_MINUTES,
-  passwordResetExpiry,
   passwordResetRequests,
   resettableAccount,
 } from "../auth/password-reset.ts"
@@ -24,25 +24,34 @@ export const PASSWORD_RESET_REQUEST_RETENTION_HOURS = 24
  * Queues the mail of the reset request `id`, written before. `sql` is a pool or a transaction;
  * given a transaction, the request and its job commit together.
  */
-export async function enqueuePasswordResetCodeMail(sql: postgres.Sql, id: string): Promise<void> {
-  await enqueueJob(sql, PASSWORD_RESET_MAIL_JOB, id, { inMs: 0 })
+export async function enqueuePasswordResetCodeMail(
+  sql: postgres.Sql,
+  id: string,
+  trace?: EmailTrace,
+): Promise<void> {
+  await enqueueJob(sql, PASSWORD_RESET_MAIL_JOB, id, { inMs: 0 }, trace)
 }
 
 /**
  * Queues an operator's reset mail for `email`, already normalised: a request no browser
- * waits on, whose mail tells the person to ask for a code. The request row is written before its
+ * waits on, whose mail tells the person to ask for a code. With no code to expire, the notice
+ * can be retried until cleanup. The request row is written before its
  * job. Given a transaction, as the operator area's reset does, both writes commit or roll back
  * together.
  */
-export async function enqueuePasswordResetMail(sql: postgres.Sql, email: string): Promise<void> {
+export async function enqueuePasswordResetMail(
+  sql: postgres.Sql,
+  email: string,
+  trace?: EmailTrace,
+): Promise<void> {
   const id = uuidV7()
   await passwordResetRequests(sql).create({
     id,
     email,
-    expiresAt: passwordResetExpiry(new Date()),
+    expiresAt: new Date(Date.now() + PASSWORD_RESET_REQUEST_RETENTION_HOURS * 3_600_000),
     byOperator: true,
   })
-  await enqueuePasswordResetCodeMail(sql, id)
+  await enqueuePasswordResetCodeMail(sql, id, trace)
 }
 
 /** What the reset mail job needs. */

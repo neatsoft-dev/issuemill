@@ -68,7 +68,7 @@ export const ADMIN_JOBS_PAGE_SIZE = 50
 /** The longest search the list takes; the rest is cut off. */
 export const ADMIN_JOB_SEARCH_MAX = 64
 
-/** How many failed jobs "Run again all failed" starts in one press, oldest first. */
+/** The most matching failures a single batch retries, oldest first. */
 export const ADMIN_JOBS_RETRY_ALL_MAX = 500
 
 /** The search and state filter of the Runs list, as the address and the API's query carry them. */
@@ -116,6 +116,8 @@ export interface AdminJobPhoto {
   itemId: string
   /** The item's name in the catalog's default language. */
   itemName: string
+  /** The photo's place among its item's photos, 0 first (the cover); the screens show it + 1. */
+  position: number
 }
 
 /** One run of a job, as the list and the detail page show it. Times are ISO 8601. */
@@ -209,7 +211,7 @@ export interface AdminJobActionResponse {
   job: AdminJobDetail | null
 }
 
-/** The answer of "Run again all failed": how many runs started again. */
+/** How many failed runs the batch actually restarted. */
 export interface AdminJobRetryAllResponse {
   retried: number
 }

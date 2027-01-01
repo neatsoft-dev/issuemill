@@ -3,7 +3,13 @@ import type { EngineSpend } from "@domain/engine"
 import type { DateRange } from "@spy4x/time/date"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
-import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
+import {
+  copyTime,
+  type EngineReadFailure,
+  failedRead,
+  readFailure,
+  refusedRead,
+} from "./engine-read.ts"
 import { READ_KEYS } from "./read-keys.ts"
 
 /** The API path of the Spend page's read. */
@@ -15,22 +21,23 @@ export type EngineSpendRead = { ok: true; spend: EngineSpend } | EngineReadFailu
 /** What the store calls. Injected so tests need no network. */
 export interface EngineSpendDependencies {
   /** Reads `range`, or the current month in the engine's zone for `null`. */
-  read(range: DateRange | null): Promise<EngineSpendRead>
+  read(range: DateRange | null, group: string | null): Promise<EngineSpendRead>
 }
 
 /**
- * The address of the read of `range`: `?from=…&to=…`, or no query for the current month (`null`),
+ * The read names the selected group and omits both dates for the current month (`null`),
  * which the engine picks in its own zone.
  */
-export function engineSpendPath(range: DateRange | null): string {
-  if (range === null) return ENGINE_SPEND_PATH
-  return `${ENGINE_SPEND_PATH}?${new URLSearchParams({ from: range.from, to: range.to })}`
+export function engineSpendPath(range: DateRange | null, group: string | null = null): string {
+  const params = new URLSearchParams(range ? { from: range.from, to: range.to } : {})
+  if (group !== null) params.set(`group`, group)
+  return params.size ? `${ENGINE_SPEND_PATH}?${params}` : ENGINE_SPEND_PATH
 }
 
 /** The read of `GET /api/engine/spend`, with the range's days or none. */
 export const engineSpendHttp: EngineSpendDependencies = {
-  read: async (range) => {
-    const result = await apiFetch<EngineSpend>(engineSpendPath(range), {})
+  read: async (range, group) => {
+    const result = await apiFetch<EngineSpend>(engineSpendPath(range, group), {})
     return result.ok ? { ok: true, spend: result.data } : readFailure(result)
   },
 }
@@ -53,8 +60,10 @@ export function createEngineSpendStore(
   device: LocalReads = noLocalReads,
 ) {
   const spend = signal<EngineSpend | null>(null)
+  const readAt = signal<string | null>(null)
   const error = signal<string | null>(null)
   let range: DateRange | null = null
+  let group: string | null = null
   /** The key of the open ask; `null` before the page opens. */
   let key: string | null = null
   /** The key of the ask whose spend, or copy, is shown. */
@@ -68,22 +77,26 @@ export function createEngineSpendStore(
     const read = ++reads
     const current = () => read === reads && opened > 0
     const asked = range
+    const askedGroup = group
     const askedKey = key
     try {
       const answer = await device.through(
         askedKey,
         async () => {
-          const result = await dependencies.read(asked)
+          const result = await dependencies.read(asked, askedGroup)
+          if (!current()) throw new Error(`Spend refresh cancelled`)
           return result.ok ? result.spend : refusedRead(result)
         },
         (copy) => {
           if (!current() || (copy && shown === askedKey)) return false
           spend.value = copy?.value ?? null
+          readAt.value = copy ? copyTime(copy) : null
           shown = copy ? askedKey : null
         },
       )
       if (!current()) return
       spend.value = answer.value
+      readAt.value = copyTime(answer)
       shown = askedKey
       error.value = null
     } catch (cause) {
@@ -91,6 +104,7 @@ export function createEngineSpendStore(
       const failed = failedRead(cause)
       if (failed.refused) {
         spend.value = null
+        readAt.value = null
         shown = null
       }
       error.value = failed.error
@@ -102,9 +116,11 @@ export function createEngineSpendStore(
    * and on every refresh until the returned close runs. A failure of another ask's read no longer
    * applies.
    */
-  function open(asked: DateRange | null): () => void {
+  function open(asked: DateRange | null, selected: string | null = null): () => void {
     opened++
-    const next = keyOf(asked)
+    if (group !== selected) reset()
+    group = selected
+    const next = group === null ? keyOf(asked) : `${keyOf(asked)}:${group}`
     if (key !== next) error.value = null
     key = next
     range = asked
@@ -120,13 +136,15 @@ export function createEngineSpendStore(
   function reset(): void {
     reads++
     range = null
+    group = null
     key = null
     shown = null
     spend.value = null
+    readAt.value = null
     error.value = null
   }
 
-  return { spend, error, isOpen, refresh, open, reset }
+  return { spend, readAt, error, isOpen, refresh, open, reset }
 }
 
 export type EngineSpendStore = ReturnType<typeof createEngineSpendStore>

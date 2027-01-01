@@ -3,6 +3,7 @@ import { describe, it } from "@std/testing/bdd"
 import { ConnectionLostError, RealtimeRequestError } from "@spy4x/realtime"
 import type { NoteItem } from "./notes.ts"
 import { ReadRefused } from "@spy4x/realtime/read-cache"
+import { NOTE_SEARCH_LIMIT, NOTE_SEARCH_MAX_LENGTH } from "@domain/notes"
 import { createNoteSearch, type NoteSearchSources } from "./search.ts"
 
 const HOME = "group-home"
@@ -56,6 +57,7 @@ function sources(overrides: Partial<NoteSearchSources> = {}): NoteSearchSources 
     selectedGroupId: () => HOME,
     loadedNotes: () => null,
     deviceNotes: (groupId) => Promise.resolve(DEVICE[groupId] ?? []),
+    deviceVersion: () => 0,
     ...overrides,
   }
 }
@@ -97,6 +99,121 @@ describe("the palette's note search", () => {
     expect(from.asked).toEqual([])
   })
 
+  it("finds saved notes offline despite a typo or the other keyboard layout", async () => {
+    const search = createNoteSearch(sources({
+      canCall: () => false,
+      deviceNotes: () => Promise.resolve([note("n-1", HOME, "Shopping note", "milk")]),
+    }))
+
+    expect(ids(await search("notse", signal))).toEqual(["n-1"])
+    expect(ids(await search("тщеу", signal))).toEqual(["n-1"])
+  })
+
+  it("finds the blog post's Palette demo note offline by pallette and зфдуееу", async () => {
+    const search = createNoteSearch(sources({
+      canCall: () => false,
+      deviceNotes: () => Promise.resolve([note("n-1", HOME, "Palette demo", "")]),
+    }))
+
+    expect(ids(await search("pallette", signal))).toEqual(["n-1"])
+    expect(ids(await search("зфдуееу", signal))).toEqual(["n-1"])
+    // Two letters swapped count as one typo; two typos in one word find nothing.
+    expect(ids(await search("paltete", signal))).toEqual(["n-1"])
+    expect(ids(await search("pallete", signal))).toEqual([])
+  })
+
+  it("ranks the best match first offline, the newest first among equal matches", async () => {
+    const search = createNoteSearch(sources({
+      canCall: () => false,
+      deviceNotes: () =>
+        Promise.resolve([
+          note("n-body", HOME, "Errands", "buy a lamp", "2026-10-09"),
+          note("n-title-old", HOME, "Lamp", "", "2026-10-01"),
+          note("n-title-new", HOME, "Lamp", "", "2026-10-05"),
+        ]),
+    }))
+
+    expect(ids(await search("lamp", signal))).toEqual(["n-title-new", "n-title-old", "n-body"])
+  })
+
+  it("shows the text around a match in the body offline, else the body's start", async () => {
+    const long = `${"filler ".repeat(30)}the receipt is here ${"tail ".repeat(30)}`
+    const search = createNoteSearch(sources({
+      canCall: () => false,
+      deviceNotes: () =>
+        Promise.resolve([
+          note("n-body", HOME, "Taxes", long),
+          note("n-title", HOME, "Receipt box", "on the shelf"),
+        ]),
+    }))
+
+    const { notes } = await search("receipt", signal)
+
+    expect(notes.find((n) => n.id === "n-title")?.snippet).toBe("on the shelf")
+    const around = notes.find((n) => n.id === "n-body")?.snippet ?? ""
+    expect(around).toContain("the receipt is here")
+    expect(around.startsWith("…")).toBe(true)
+  })
+
+  it(`answers at most ${NOTE_SEARCH_LIMIT} notes offline`, async () => {
+    const many = Array.from(
+      { length: NOTE_SEARCH_LIMIT + 5 },
+      (_, i) => note(`n-${i}`, HOME, "Plan"),
+    )
+    const search = createNoteSearch(sources({
+      canCall: () => false,
+      deviceNotes: () => Promise.resolve(many),
+    }))
+
+    expect((await search("plan", signal)).notes).toHaveLength(NOTE_SEARCH_LIMIT)
+  })
+
+  it(`searches the device for the first ${NOTE_SEARCH_MAX_LENGTH} characters of a longer query only`, async () => {
+    const search = createNoteSearch(sources({
+      canCall: () => false,
+      deviceNotes: () => Promise.resolve([note("n-1", HOME, "Plan")]),
+    }))
+
+    expect(ids(await search(`plan${" ".repeat(NOTE_SEARCH_MAX_LENGTH)}unmatched`, signal)))
+      .toEqual(["n-1"])
+  })
+
+  it("finds a saved note by the text it was changed to since the last search offline", async () => {
+    let version = 0
+    let saved = [note("n-1", HOME, "Plan", "", "2026-10-01")]
+    const search = createNoteSearch(sources({
+      canCall: () => false,
+      deviceNotes: () => Promise.resolve(saved),
+      deviceVersion: () => version,
+    }))
+    expect(ids(await search("plan", signal))).toEqual(["n-1"])
+
+    saved = [note("n-1", HOME, "Budget", "", "2026-10-02")]
+    version++
+
+    expect(ids(await search("plan", signal))).toEqual([])
+    expect(ids(await search("budget", signal))).toEqual(["n-1"])
+  })
+
+  it("answers a saved note in the group it was moved to, though its date did not change, offline", async () => {
+    const WORK = "group-work"
+    let version = 0
+    let device: Record<string, NoteItem[]> = { [HOME]: [note("n-1", HOME, "Plan")], [WORK]: [] }
+    const search = createNoteSearch(sources({
+      canCall: () => false,
+      groupIds: () => [HOME, WORK],
+      deviceVersion: () => version,
+      deviceNotes: (groupId) => Promise.resolve(device[groupId] ?? []),
+    }))
+    const groups = async () => (await search("plan", signal)).notes.map((n) => n.groupId)
+    expect(await groups()).toEqual([HOME])
+
+    device = { [HOME]: [], [WORK]: [note("n-1", WORK, "Plan")] }
+    version++
+
+    expect(await groups()).toEqual([WORK])
+  })
+
   it("searches the device when a proxy answers for the server", async () => {
     const answer = await createNoteSearch(sources({
       server: () => Promise.reject(new ReadRefused("Bad gateway", 502)),
@@ -130,5 +247,90 @@ describe("the palette's note search", () => {
     const answer = await createNoteSearch(sources({ selectedGroupId: () => LEFT }))("", signal)
 
     expect(answer.notes).toEqual([])
+  })
+})
+
+describe("the index of the notes on the device", () => {
+  /** A device whose reads are counted per group, and whose version and groups a test changes. */
+  function device() {
+    const state = {
+      version: 0,
+      groups: [HOME] as string[],
+      reads: [] as string[],
+      notes: { ...DEVICE } as Record<string, NoteItem[]>,
+      fail: new Set<string>(),
+    }
+    const from = sources({
+      canCall: () => false,
+      deviceVersion: () => state.version,
+      groupIds: () => state.groups,
+      deviceNotes: (groupId) => {
+        state.reads.push(groupId)
+        if (state.fail.has(groupId)) return Promise.reject(new Error("IndexedDB failed"))
+        return Promise.resolve(state.notes[groupId] ?? [])
+      },
+    })
+    return { state, search: createNoteSearch(from) }
+  }
+
+  it("reads the device once for three queries while nothing on it changes", async () => {
+    const { state, search } = device()
+
+    for (const q of ["p", "pl", "pla"]) await search(q, signal)
+
+    expect(state.reads).toEqual([HOME])
+  })
+
+  it("reads again and finds a note added to the device after its version changed", async () => {
+    const { state, search } = device()
+    expect(ids(await search("lamp", signal))).toEqual([])
+
+    state.notes[HOME] = [...state.notes[HOME], note("n-lamp", HOME, "Lamp")]
+    state.version++
+
+    expect(ids(await search("lamp", signal))).toEqual(["n-lamp"])
+    expect(state.reads).toEqual([HOME, HOME])
+  })
+
+  it("reads again when the groups change, and no longer finds a left group's notes", async () => {
+    const { state, search } = device()
+    state.groups = [HOME, LEFT]
+    expect(ids(await search("secrets", signal))).toEqual(["n-left"])
+
+    state.groups = [HOME]
+
+    expect(ids(await search("secrets", signal))).toEqual([])
+    expect(state.reads).toEqual([HOME, LEFT, HOME])
+  })
+
+  it("answers from the groups that read, and reads again next query when one rejects", async () => {
+    const { state, search } = device()
+    state.groups = [HOME, LEFT]
+    state.fail.add(LEFT)
+
+    expect(ids(await search("weekly", signal))).toEqual(["n-old"])
+    state.fail.clear()
+
+    expect(ids(await search("weekly", signal))).toEqual(["n-left", "n-old"])
+    expect(state.reads).toEqual([HOME, LEFT, HOME, LEFT])
+  })
+
+  it("shares one read between queries that start before the first read ends", async () => {
+    const { state, search } = device()
+
+    await Promise.all([search("p", signal), search("pl", signal)])
+
+    expect(state.reads).toEqual([HOME])
+  })
+
+  it("does not reuse an index read while the device version changed", async () => {
+    const { state, search } = device()
+    const first = search("plan", signal)
+    state.version++
+    await first
+
+    await search("plan", signal)
+
+    expect(state.reads).toEqual([HOME, HOME])
   })
 })

@@ -1,8 +1,8 @@
-import { signal } from "@preact/signals"
+import { effect, untracked } from "@preact/signals"
+import { isGuest } from "@domain/identity"
 import { ConnectionLostError, type GapReport } from "@spy4x/realtime"
 import { type CallPort, type RetryOptions, sendCommand, sendQuery } from "@spy4x/realtime/calls"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
-import { createSignedInHint } from "@spy4x/platform/browser/signed-in-hint"
 import { createLocalReads, type LocalReads } from "@spy4x/realtime/read-cache"
 import { createSyncRunner, type SyncRunner } from "@spy4x/realtime/sync-runner"
 import {
@@ -12,39 +12,32 @@ import {
   disconnectRealtime,
   socketCalls,
   socketFirstOpen,
+  waitForFirstSync,
 } from "./realtime/index.ts"
 import {
+  activeLayer,
   currentLayer as offlineLayer,
   flushOutbox as flushOfflineOutbox,
-  forgetDeviceCopy,
+  notesOnDeviceVersion,
   type OfflineLayer,
   type OfflineStorage,
   type OfflineTransport,
-  readsDatabase,
   startOffline as startOfflineLayer,
   stopOffline as stopOfflineLayer,
 } from "./offline/index.ts"
+import { pullOrKeep } from "./offline/device-copy.ts"
+import { createDeviceMemory } from "./offline/device-memory.ts"
 import { offlineNotes as notesOverLayer } from "./offline/notes-collection.ts"
 import { offlineTags as tagsOverLayer } from "./offline/tags-collection.ts"
 import { conflictsToReview, OfflineStatus as OfflineStatusLine } from "./offline/OfflineStatus.tsx"
 import { benchmarkLocalData as benchmarkOverLayer } from "./offline/benchmark.ts"
-import {
-  browserDatabases,
-  countQueueOnce,
-  type QueueDatabases,
-  refusedMessage,
-  sendQueueOnce,
-} from "./offline/send-once.ts"
-import {
-  countUnsent,
-  type UnsentView,
-  type UnsentWait,
-  watchQueue,
-  watchUnsent as watchLayerUnsent,
-} from "./offline/unsent.ts"
+import { type QueueDatabases, refusedMessage, sendQueueOnce } from "./offline/send-once.ts"
+import type { UnsentView, UnsentWait } from "./offline/unsent.ts"
+import { checkGuestWrites, watchUnsentSession } from "./offline/watch-unsent.ts"
+import { clearBrowserStorage } from "./browser-storage.ts"
 import type { RuntimeConfig } from "./runtime-config.ts"
 import { canCallAs, createAppCallPort } from "./state/realtime-call.ts"
-import type { SessionState, SessionUser } from "./state/session.ts"
+import { type SessionState, sessionState, type SessionUser } from "./state/session.ts"
 import type { NoteItem } from "./state/notes.ts"
 import type { TagItem } from "./state/tags.ts"
 import { toasts } from "./state/toasts.ts"
@@ -71,18 +64,58 @@ export interface ModuleSwitches {
 const switches: ModuleSwitches = { realtime: true, offline: true }
 
 /**
+ * Whether the product keeps the notes example (`SPA_NOTES`, with the API's `NOTES`). Off, the app
+ * shows no notes anywhere and the notes store keeps nothing on the device. Tags stay: a product
+ * tags its own records, so their screens, device copy and queue work either way.
+ */
+let notes = true
+
+/** Referral routes are opt-in, unlike notes and files. */
+export let referralsOn = false
+
+/**
+ * Whether the server keeps files (`SPA_FILES`, which compose sets from the API's `FILES`). Off, the
+ * app draws no control that uploads a file or asks for a data export, since each would only fail.
+ */
+let files = true
+
+/** How many of a group's newest notes the device keeps (`SPA_OFFLINE_WINDOW`); `0` is all. */
+let offlineWindow = 0
+
+/**
  * Reads the switches from the runtime configuration. Called once, before the first render. A
  * switch is off only when the configuration says so (`runtime-config.ts` reads the file's text).
  */
-export function configureModules(config: Pick<RuntimeConfig, "realtime" | "offline">): void {
+export function configureModules(
+  config: Pick<
+    RuntimeConfig,
+    "realtime" | "offline" | "notes" | "files" | "offlineWindow" | "referrals"
+  >,
+): void {
   switches.realtime = config.realtime !== false
   switches.offline = config.offline !== false
+  notes = config.notes !== false
+  referralsOn = config.referrals === true
+  files = config.files !== false
+  offlineWindow = config.offlineWindow ?? 0
+}
+
+/** Whether the notes example is on: the one read of `SPA_NOTES` for the views. */
+export function notesOn(): boolean {
+  return notes
+}
+
+/** Whether files are on: the one read of `SPA_FILES` for the views. */
+export function filesOn(): boolean {
+  return files
 }
 
 /** The switches as they are now. */
 export function moduleSwitches(): Readonly<ModuleSwitches> {
   return switches
 }
+
+const deviceMemory = createDeviceMemory(() => switches.offline)
 
 // --- Calls -------------------------------------------------------------------------------------
 
@@ -108,10 +141,12 @@ interface Session {
 }
 
 let session: Session | null = null
+// App stops the session before wiping. With local data off there is no stored sign-in hint.
+let queueOwner: number | undefined
 
 /** The signed-in session. Before sign-in every call fails as a dropped connection. */
 function sessionOrThrow(): Session {
-  if (!session) throw new ConnectionLostError("nobody is signed in")
+  if (!session) throw new ConnectionLostError(`nobody is signed in`)
   return session
 }
 
@@ -133,6 +168,9 @@ export async function callCommand<T>(
   void started.runner.kick()
   return result
 }
+
+/** Whether a read can use the socket now without waiting for its first open. */
+export const socketAvailable = socketCalls.isAvailable
 
 /** A query, sent again when the server could not be reached, always as the user who asked. */
 export async function callQuery<T>(
@@ -156,6 +194,11 @@ export interface ChangeReads {
   pull(gap?: GapReport): void | Promise<void>
   /** `full` runs the pull; otherwise the cheap check (`createChangeCheck` in `state/pull.ts`). */
   check(full: boolean): Promise<void>
+  /**
+   * The open engine pages (`state/engine-reads.ts`): `refresh` reads them, which a hidden tab only
+   * notes, and `shown` reads them if such a note is left.
+   */
+  engine?: { refresh(): Promise<void>; shown(): Promise<void> }
 }
 
 /**
@@ -183,6 +226,11 @@ export interface StartOptions {
    * Defaults to {@link QUEUE_READ_DEADLINE_MS}; a test passes a short one.
    */
   queueReadDeadlineMs?: number
+  /**
+   * How long the start-up pull waits for the socket's first handshake outcome. Defaults to
+   * `FIRST_SYNC_DEADLINE_MS` (`realtime/index.ts`); a test passes its own.
+   */
+  firstSyncDeadlineMs?: number
 }
 
 /** How long a sign-out waits for the device to read the queue. */
@@ -199,18 +247,29 @@ export const QUEUE_READ_DEADLINE_MS = 3_000
 export function startModules(userId: number, reads: ChangeReads, options: StartOptions = {}): void {
   if (session?.userId === userId) return
   // A sign-in ends what a chosen sign-out decided: a later session end keeps the queue again.
-  chosenSignOut.forget()
+  deviceMemory.clearChosenSignOut()
   stopChanges()
   const port = createAppCallPort(
     switches.realtime ? { userId, socket: socketCalls, socketFirstOpen } : { userId },
   )
+  // The start-up pull waits for the socket's first handshake outcome, so it reads after the server
+  // adopted the socket and the transport's pulls of held cursors are skipped. It reports whether
+  // it read, so a failed read runs those pulls instead: the runner stops once the socket opens.
+  let startUp = switches.realtime
   const runner = createSyncRunner({
     flush: async () => {
+      let startUpRead = (_ok: boolean) => {}
+      if (startUp) {
+        startUp = false
+        startUpRead = await waitForFirstSync(options.firstSyncDeadlineMs)
+      }
       const full = opened.full
       opened.full = false
       try {
         await reads.check(full)
+        startUpRead(true)
       } catch (error) {
+        startUpRead(false)
         // The retry must read what this run did not.
         opened.full ||= full
         throw error
@@ -228,49 +287,58 @@ export function startModules(userId: number, reads: ChangeReads, options: StartO
     options,
   }
   session = opened
+  queueOwner = userId
   let stopQueue = () => {}
   if (switches.offline) {
     const start = () => {
       // A queue kept when this person's session ended is theirs again: the layer opens and sends it.
-      if (keptQueue.recall() === userId) keptQueue.forget()
-      startOfflineLayer(userId, offlineTransportFor(userId, port), options.storage)
+      deviceMemory.claimKeptQueue(userId)
+      startOfflineLayer(
+        userId,
+        offlineTransportFor(userId, port),
+        options.storage,
+        offlineWindow,
+      )
     }
     // Copies an earlier page still owes a deletion are deleted before the layer opens, so none of
     // them can be shown. Until then, and for this visit when the device could not delete this
     // person's own, the stores talk to the server alone.
-    const owed = owedIds()
-    if (owed.length === 0) start()
+    const owed = deviceMemory.owedIds()
+    const settled = deviceMemory.retryDeletions(options.storage, options.databases)
+    if (owed.length === 0 && !deviceMemory.discarding(userId)) start()
     else {
-      void settleOwed(options.storage)
-      // A sign-out cut short (the page closed) leaves its databases too, the queue among them. The
-      // queue kept for this person when their session ended stays: it is their unsent work.
-      deleteDatabases(options.databases, owed, keptQueue.recall() === userId ? userId : undefined)
-      void forgetting.then(() => {
-        if (session === opened && !owedIds().includes(userId)) start()
+      void settled.then(() => {
+        if (
+          session === opened && !deviceMemory.owedIds().includes(userId) &&
+          !deviceMemory.discarding(userId)
+        ) start()
       })
     }
   } else {
     // What the module kept before it was switched off is deleted; nothing is opened on a device
     // that holds no trace of it. A queue of unsent writes is the person's work: it is sent once,
     // then deleted.
+    void deviceMemory.retryDeletions(options.storage, options.databases)
     void forgetUser(options.storage)
     stopQueue = sendLeftQueue(opened, options)
   }
-  // The runner runs on these events too; marking the run first makes it the pull, not the check.
-  // A hidden tab reads nothing, and an open socket brings the page up to date itself.
+  // The runner starts its own run on these events, after this listener: marking that run makes it
+  // the pull, not the check. Starting one here too would read everything twice.
+  // A hidden tab reads nothing. An open socket brings the page up to date itself, but for the
+  // engine read a hidden tab owes; while polling, the full check reads the engine.
   const wake = () => {
-    if (!opened.polling || document.visibilityState === "hidden") return
+    if (document.visibilityState === `hidden`) return
+    if (!opened.polling) return void reads.engine?.shown().catch(() => {})
     opened.full = true
-    void runner.kick()
   }
   const stopNetwork = network.watch(globalThis)
-  addEventListener("online", wake)
-  document.addEventListener("visibilitychange", wake)
+  addEventListener(`online`, wake)
+  document.addEventListener(`visibilitychange`, wake)
   opened.stopEvents = () => {
     stopQueue()
-    removeEventListener("online", wake)
+    removeEventListener(`online`, wake)
     stopNetwork()
-    document.removeEventListener("visibilitychange", wake)
+    document.removeEventListener(`visibilitychange`, wake)
   }
   /** Starts the runner (it runs once at once, then on its timer), or stops it. */
   const poll = (on: boolean) => {
@@ -282,7 +350,11 @@ export function startModules(userId: number, reads: ChangeReads, options: StartO
   // The socket's hints replace the timer while it is open, and only then. It starts opening before
   // the first call is made: the calls port decides once, at its first call, whether to wait for
   // the first open, and must find it pending.
-  if (switches.realtime) connectRealtime(userId, reads.pull, (open) => poll(!open))
+  if (switches.realtime) {
+    // A change made before the server adopted the new socket reaches this page by no hint.
+    const reconnected = () => void reads.engine?.refresh().catch(() => {})
+    connectRealtime(userId, reads.pull, (open) => poll(!open), reconnected)
+  }
   // The first run is the start-up pull.
   poll(true)
 }
@@ -297,7 +369,7 @@ function sendLeftQueue(opened: Session, options: StartOptions): () => void {
   let done = false
   let running = false
   const run = async () => {
-    if (done || running || session !== opened) return
+    if (done || running || session !== opened || deviceMemory.discarding(opened.userId)) return
     running = true
     try {
       const result = await sendQueueOnce({
@@ -311,19 +383,19 @@ function sendLeftQueue(opened: Session, options: StartOptions): () => void {
         toasts.warning({
           body: refusedMessage(result.refused),
           duration: 0,
-          dataE2E: "offline-queue-refused",
+          dataE2E: `offline-queue-refused`,
         })
       }
     } catch (error) {
       // The queue stays on the device; the next start or reconnect tries again.
-      console.warn("The offline queue could not be sent. The next start tries again.", error)
+      console.warn(`The offline queue could not be sent. The next start tries again.`, error)
     } finally {
       running = false
     }
   }
-  addEventListener("online", run)
+  addEventListener(`online`, run)
   void run()
-  return () => removeEventListener("online", run)
+  return () => removeEventListener(`online`, run)
 }
 
 /**
@@ -344,68 +416,10 @@ export function forgetModules(): void {
   disconnectRealtime({ forget: true })
   const running = offlineLayer()
   if (!running) return void stopOfflineLayer()
-  // `forgetUser` got here first and owes this person's deletion. The layer still clears its own
-  // copy, so an answer that arrives after the sign-out is not saved; `forgetUser` reports a refusal.
-  if (settling.has(running.userId)) return void stopOfflineLayer({ forget: true }).catch(() => {})
-  const { userId } = running
-  // Owed until the device has deleted them: a page closed before that leaves the next start to it.
-  owe(userId)
-  settling.add(userId)
-  const deleting = stopOfflineLayer({ forget: true }).finally(() => settling.delete(userId))
-  // A refusal is reported by `settle`, which may only get to it after an earlier deletion.
-  deleting.catch(() => {})
-  settle(userId, () => deleting)
+  deviceMemory.trackLayerDeletion(running.userId, () => stopOfflineLayer({ forget: true }))
 }
 
-/**
- * What a sign-out leaves in `localStorage`. None of it is a person's data: the debts that finish
- * the sign-out (the server's sign-out, a deletion the device could not do yet) and the device's own
- * answers (the theme, the dismissed install offer), plus the masked hint of how someone last signed
- * in here, which the sign-in page shows and "Not you? Forget" drops.
- */
-const KEPT_KEYS: ReadonlySet<string> = new Set([
-  "auth:sign-out-owed", // `state/auth.ts`
-  "offline:owed-deletion", // below
-  "offline:kept-queue", // below: an id, whose queue only that person's next sign-in opens
-  "offline:signed-out", // below: a chosen sign-out, which a session end in another tab respects
-  "theme", // `state/theme.ts`, the library's default key
-  "install-prompt-dismissed", // `install.ts`
-  "last-sign-in", // `state/last-sign-in.ts`
-])
-
-/**
- * What a sign-out leaves in this tab's `sessionStorage`: the sign-in and sign-up codes the tab just
- * asked for, so the code step keeps its wait after the reload of a signed-out page, which wipes the
- * device.
- */
-const KEPT_SESSION_KEYS: ReadonlySet<string> = new Set([
-  "sign-in-code:sent", // `state/sign-in-code.ts`
-  "sign-up-code:sent", // `state/sign-in-code.ts`
-])
-
-/**
- * Deletes every `localStorage` key of the app but {@link KEPT_KEYS}, and every `sessionStorage` key
- * but {@link KEPT_SESSION_KEYS}: the selected group, the socket's cursors, the kept time zone, the
- * remembered user. Blocked storage holds nothing to delete.
- */
-export function clearBrowserStorage(): void {
-  try {
-    const keys: string[] = []
-    for (let index = 0; index < localStorage.length; index++) keys.push(localStorage.key(index)!)
-    for (const key of keys) if (!KEPT_KEYS.has(key)) localStorage.removeItem(key)
-  } catch (_blocked) {
-    // Nothing is stored where the browser refuses storage.
-  }
-  try {
-    const keys: string[] = []
-    for (let index = 0; index < sessionStorage.length; index++) {
-      keys.push(sessionStorage.key(index)!)
-    }
-    for (const key of keys) if (!KEPT_SESSION_KEYS.has(key)) sessionStorage.removeItem(key)
-  } catch (_blocked) {
-    // As above.
-  }
-}
+export { clearBrowserStorage }
 
 /** Records that the page now holds a group up to `sequence`, so a later hint for it is a repeat. */
 export function advanceGroupCursor(groupId: string, sequence: number): void {
@@ -413,7 +427,7 @@ export function advanceGroupCursor(groupId: string, sequence: number): void {
 }
 
 /** Whether the browser has a network: what a page with no socket shows as its connection. */
-const network = createOnlineStatus()
+export const network = createOnlineStatus()
 
 /**
  * What the connection indicator shows. A page with no socket shows the browser's network: its
@@ -423,7 +437,7 @@ export function connectionDisplay(
   state: Pick<SessionState, "wsStatus" | "wsResume">,
 ): ReturnType<typeof socketDisplay> {
   if (switches.realtime) return socketDisplay(state)
-  return network.online.value ? "open" : "closed"
+  return network.online.value ? `open` : `closed`
 }
 
 /**
@@ -450,9 +464,28 @@ export interface BenchmarkLocalData {
 
 // --- Local data --------------------------------------------------------------------------------
 
+export { notesOnDeviceVersion }
+
 /** The running layer, or `null` when the module is off or nobody is signed in. */
 export function currentLayer(): OfflineLayer | null {
   return offlineLayer()
+}
+
+/** Brings the device copy of a group up to date; does nothing when no layer runs. */
+export async function pullCopy(groupId: string): Promise<void> {
+  const layer = offlineLayer()
+  if (layer) await pullOrKeep(layer, groupId, false)
+}
+
+/**
+ * Calls `listener` now, after every change to the notes queue (a sent write leaves it) and when
+ * the layer starts or stops. Returns the function that stops the calls.
+ */
+export function watchNotesQueue(listener: () => void): () => void {
+  return effect(() => {
+    void activeLayer.value?.entries.value
+    untracked(listener)
+  })
 }
 
 /**
@@ -466,119 +499,48 @@ export function currentLayer(): OfflineLayer | null {
  * it ask with the count the device gives, and with none in time either, the sign-out goes on. The
  * caller disposes it when the dialog closes.
  */
-export async function watchUnsentChanges(): Promise<UnsentWait | null> {
+export function watchUnsentChanges(): Promise<UnsentWait | null> {
   const opened = session
-  if (!opened) return null
-  const ms = opened.options.queueReadDeadlineMs ?? QUEUE_READ_DEADLINE_MS
-  if (offlineLayer()?.userId !== opened.userId) {
-    await within(forgetting, ms, undefined)
-    if (session !== opened) return null
-  }
-  // The deletion's end may have opened the layer.
-  const running = offlineLayer()
-  if (running?.userId !== opened.userId) return await watchLeftQueue(opened, ms)
-  const read = await within(running.loaded.then(() => true), ms, false)
-  if (session !== opened || offlineLayer() !== running) return null
-  if (!read) return await watchUnreadLayer(opened, running, ms)
-  if (running.entries.value.length + running.tagEntries.value.length === 0) return null
-  const { userId } = running
-  return watchLayerUnsent({
-    layer: running,
+  if (!opened) return Promise.resolve(null)
+  return watchUnsentSession({
+    userId: opened.userId,
+    transport: offlineTransportFor(opened.userId, opened.port),
+    storage: opened.options.storage,
+    databases: opened.options.databases,
+    deadlineMs: opened.options.queueReadDeadlineMs ?? QUEUE_READ_DEADLINE_MS,
     online: network.online,
-    canSend: () => canCallAs(userId),
-  })
-}
-
-/** What `work` resolves to, or `late` when `ms` pass first. Rejects as `work` does. */
-function within<T, L>(work: Promise<T>, ms: number, late: L): Promise<T | L> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<L>((resolve) => timer = setTimeout(() => resolve(late), ms))
-  return Promise.race([work, timeout]).finally(() => clearTimeout(timer))
-}
-
-/**
- * How many writes the queue of `opened`'s user holds on the device, read without a layer: `0` when
- * the device cannot read it within `ms`. A queue the device cannot read cannot be sent either.
- */
-async function countDeviceQueue(opened: Session, ms: number): Promise<number> {
-  const { userId, options: { storage, databases } } = opened
-  try {
-    const count = await within(countQueueOnce({ userId, storage, databases }), ms, null)
-    if (count !== null) return count
-    console.warn("The offline queue could not be read in time.")
-  } catch (error) {
-    console.warn("The offline queue could not be read.", error)
-  }
-  return 0
-}
-
-/**
- * The layer's queue, watched for a sign-out, when the layer has not read it within `ms`: the count
- * comes from the device until the layer has read it, and the layer's own counts from then on, so
- * the dialog follows its sends and closes once the queue is empty. "Send" asks the layer's runner.
- */
-async function watchUnreadLayer(
-  opened: Session,
-  layer: OfflineLayer,
-  ms: number,
-): Promise<UnsentWait | null> {
-  const known = await countDeviceQueue(opened, ms)
-  if (known === 0 || session !== opened || offlineLayer() !== layer) return null
-  const read = signal(false)
-  void layer.loaded.then(() => read.value = true)
-  const { userId } = layer
-  return watchQueue({
-    counts: () =>
-      read.value ? countUnsent(layer) : { unsent: known, conflicts: 0, reviewGroupId: null },
-    runner: layer.runner,
-    online: network.online,
-    canSend: () => canCallAs(userId),
+    canSend: () => canCallAs(opened.userId),
+    isCurrent: () => session === opened && !deviceMemory.discarding(opened.userId),
+    forgetting: deviceMemory.whenForgettingSettled(),
   })
 }
 
 /**
- * The queue of `opened`'s user that lies on the device with no layer open, watched for a sign-out,
- * or `null` when it holds nothing. "Send" sends it as a start with the module off does, retrying
- * with backoff. With no layer there is no chooser: a write the server refuses is dropped, as
- * {@link sendQueueOnce} does, so it counts as sendable here.
+ * Only `empty` permits moving a guest's groups. Inspecting starts no send and holds no
+ * subscription, so cancelling needs no cleanup. Pass the original guest id again on confirmation.
  */
-async function watchLeftQueue(opened: Session, ms: number): Promise<UnsentWait | null> {
-  const { userId, options: { storage, databases } } = opened
-  const count = await countDeviceQueue(opened, ms)
-  if (count === 0 || session !== opened) return null
-  const unsent = signal(count)
-  const transport = offlineTransportFor(userId, opened.port)
-  const runner = createSyncRunner({
-    async flush() {
-      const result = await sendQueueOnce({ userId, transport, storage, databases })
-      if (!result.done) return "unreachable"
-      unsent.value = 0
-    },
-  })
-  const wait = watchQueue({
-    counts: () => ({ unsent: unsent.value, conflicts: 0, reviewGroupId: null }),
-    runner,
+export async function checkGuestQueue(guestId: number, action: `inspect` | `send`) {
+  const opened = session
+  if (opened?.userId !== guestId) return `blocked` as const
+  const { storage, databases, queueReadDeadlineMs } = opened.options
+  return await checkGuestWrites({
+    userId: guestId,
+    storage,
+    databases,
+    deadlineMs: queueReadDeadlineMs ?? QUEUE_READ_DEADLINE_MS,
+    forgetting: deviceMemory.whenForgettingSettled(),
     online: network.online,
-    canSend: () => canCallAs(userId),
-  })
-  return {
-    view: wait.view,
-    send() {
-      wait.send()
-      // Starting runs it once at once, then on reconnect and with backoff.
-      runner.start()
-    },
-    dispose() {
-      wait.dispose()
-      runner.stop()
-    },
-  }
+    canSend: () => canCallAs(guestId),
+    isCurrent: () =>
+      session === opened && sessionState.value.user?.id === guestId &&
+      isGuest(sessionState.value.user) && !sessionState.value.isMfaRequired,
+  }, action)
 }
 
 /**
  * "Review changes" in the sign-out dialog: the conflict chooser of `groupId` takes focus the next
- * time its notes page shows it, so a keyboard or screen-reader user lands on what they came to
- * resolve.
+ * time its notes page, or its tags page with the notes off, shows it, so a keyboard or
+ * screen-reader user lands on what they came to resolve.
  */
 export function reviewConflicts(groupId: string): void {
   conflictsToReview.value = groupId
@@ -607,11 +569,18 @@ export const noLocalReads: LocalReads = createLocalReads(() => undefined)
  */
 export const localReads: LocalReads = createLocalReads(() => offlineLayer()?.reads)
 
-/** The notes store's server dependencies with the device copy and the queue in front of them. */
-export const offlineNotes = notesOverLayer
+/**
+ * The notes store's server dependencies with the device copy and the queue in front of them. With
+ * the notes off, the store gets no layer: nothing of the notes is read from or kept on the device.
+ */
+export const offlineNotes: typeof notesOverLayer = (online, current) =>
+  notesOverLayer(online, () => notes ? current() : null)
 
-/** The tags store's server dependencies with the device copy and the queue in front of them. */
-export const offlineTags = tagsOverLayer
+/**
+ * The tags store's dependencies, as {@link offlineNotes}, but whatever the notes switch says: tags
+ * outlive the notes, so their device copy and queue stay with the notes off.
+ */
+export const offlineTags: typeof tagsOverLayer = tagsOverLayer
 
 /** The offline status line and the conflict screen. */
 export const OfflineStatus = OfflineStatusLine
@@ -620,226 +589,49 @@ export const OfflineStatus = OfflineStatusLine
 export const benchmarkLocalData: BenchmarkLocalData | null = benchmarkOverLayer
 
 /**
- * Who was signed in on this device, kept in `localStorage` under the key it has always had, so the
- * app can open with no network: the cookie says nothing until the server is reached. It is a hint
- * for what to show, never a credential.
- */
-const signedInHint = createSignedInHint<SessionUser>("offline:session", {
-  validate: (value): value is SessionUser =>
-    typeof value === "object" && value !== null &&
-    typeof (value as { id?: unknown }).id === "number",
-})
-
-/**
  * Remembers who is signed in for a start with no network; nothing while the module is off. When
- * the device remembers someone else (a provider sign-in's redirect brings a new person's cookie to
- * a page that never signed the last one out), everything the app kept in the browser is deleted at
- * once, as on sign-out ({@link wipeDevice}), their queue of unsent writes included: the next person
- * must not find them. The same goes for the person whose queue the device kept when their session
- * ended ({@link wipeDeviceKeepingQueue}). The new person's layer opens only once the device holds
- * none of it.
+ * the device remembers someone else, everything the app kept in the browser is deleted at once, as
+ * on sign-out ({@link wipeDevice}), their queue of unsent writes included.
  */
 export function rememberUser(
   user: SessionUser,
   storage?: OfflineStorage,
   databases?: QueueDatabases,
 ): void {
-  if (!switches.offline) return
-  const others = [...new Set([signedInHint.recall()?.id, keptQueue.recall() ?? undefined])]
-    .filter((id): id is number => id !== undefined && id !== user.id)
-  if (others.length === 0) {
-    signedInHint.remember(user)
-    return
-  }
-  // Owed before the hint names the new person, so a page closed in between still deletes them.
-  for (const id of others) owe(id)
-  keptQueue.forget()
-  clearBrowserStorage()
-  signedInHint.remember(user)
-  for (const id of others) void settleOwed(storage, id)
-  deleteDatabases(databases, others)
-}
-
-/**
- * The person whose queue of unsent writes the device kept when their session ended on the server.
- * Only their own next sign-in opens it ({@link startModules}); anyone else's sign-in, or a
- * chosen sign-out, deletes it.
- */
-const keptQueue = createSignedInHint<number>("offline:kept-queue", {
-  validate: (value): value is number => typeof value === "number",
-})
-
-/**
- * Set by a chosen sign-out ({@link wipeDevice}) until the next sign-in ({@link startModules}). Every
- * tab of the browser shares it, so a session end that another tab of the same person sees a moment
- * later ({@link wipeDeviceKeepingQueue}) does not keep the queue the person chose to delete.
- */
-const chosenSignOut = createSignedInHint("offline:signed-out")
-
-/**
- * The users whose copies on this device are owed a deletion, kept in `localStorage` beside the
- * remembered user (the library's holder is a safe JSON value under one key, which is all this
- * needs). An id is written before its deletion starts and removed only after the device has
- * deleted the copies, so a page that closes in between, or a device that refuses, leaves the next
- * start knowing whose copies to delete.
- */
-const owedDeletions = createSignedInHint<number[]>("offline:owed-deletion", {
-  validate: (value): value is number[] =>
-    Array.isArray(value) && value.every((id) => typeof id === "number"),
-})
-
-function owedIds(): number[] {
-  return owedDeletions.recall() ?? []
-}
-
-function owe(userId: number): void {
-  const ids = owedIds()
-  if (!ids.includes(userId)) owedDeletions.remember([...ids, userId])
-}
-
-function disown(userId: number): void {
-  const rest = owedIds().filter((id) => id !== userId)
-  if (rest.length > 0) owedDeletions.remember(rest)
-  else owedDeletions.forget()
-}
-
-/** The deletions started on this page, in order; resolved when all of them have been tried. */
-let forgetting: Promise<void> = Promise.resolve()
-
-/** The users {@link settleOwed} is deleting for right now, so a second caller starts no second. */
-const settling = new Set<number>()
-
-/**
- * Queues one deletion. Only a deletion that succeeded ends the debt; a failed one is reported and
- * stays owed for the next start.
- */
-function settle(userId: number, deletion: () => Promise<void>): void {
-  forgetting = forgetting.then(deletion).then(
-    () => disown(userId),
-    (error) => {
-      console.warn(
-        `The copies of user ${userId} kept on this device could not be deleted. ` +
-          `The next start tries again.`,
-        error,
-      )
-    },
-  )
-}
-
-/**
- * Deletes the copies of every user who is owed it, `also` included even on a device that could not
- * write the marker. Resolves once every deletion was tried; it never rejects.
- */
-function settleOwed(storage?: OfflineStorage, also?: number): Promise<void> {
-  const ids = new Set(owedIds())
-  if (also !== undefined) ids.add(also)
-  for (const id of ids) {
-    if (settling.has(id)) continue
-    settling.add(id)
-    settle(id, () => forgetDeviceCopy(id, storage).finally(() => settling.delete(id)))
-  }
-  return forgetting
+  deviceMemory.rememberUser(user, storage, databases)
 }
 
 /**
  * Drops the remembered user at once, and deletes what the device kept of the server's answers for
- * them and for anyone an earlier page still owes it. The queue of unsent writes stays: a signed-in
- * start with the module off calls it, and sends that queue once. A sign-out deletes the queue too,
- * through {@link wipeDevice}. Resolves once the deletions were tried. It runs with the module off,
- * so switching the module off deletes what it kept; a device with nobody remembered and nothing owed
- * is not opened.
+ * them and for anyone an earlier page still owes it. The queue of unsent writes stays.
  */
 export function forgetUser(storage?: OfflineStorage): Promise<void> {
-  const remembered = signedInHint.recall()
-  signedInHint.forget()
-  if (remembered) owe(remembered.id)
-  return settleOwed(storage, remembered?.id)
-}
-
-/** Whether the IndexedDB database `name` holds something of one of `userIds`. */
-function belongsTo(name: string, userIds: readonly number[]): boolean {
-  return userIds.some((id) =>
-    name === readsDatabase(id) || name === `offline:user:${id}` ||
-    name.startsWith(`offline:user:${id}:`)
-  )
-}
-
-/** Whether the IndexedDB database `name` is one of the queues of unsent writes of `userId`. */
-function isQueueOf(name: string, userId: number): boolean {
-  return name === `offline:user:${userId}:outbox` || name === `offline:user:${userId}:tags-outbox`
-}
-
-/**
- * Queues the deletion of the app's IndexedDB databases after the deletions already queued, so a
- * copy those finish is not opened again afterwards: every database, or only those of `userIds`,
- * but the queues of `keepQueueOf`. The next person's layer waits for it: a start that owes a
- * deletion opens the layer only once {@link forgetting} has settled.
- */
-function deleteDatabases(
-  databases: QueueDatabases = browserDatabases,
-  userIds?: readonly number[],
-  keepQueueOf?: number,
-): void {
-  forgetting = forgetting.then(async () => {
-    try {
-      const listed = (await databases.list() ?? []).filter((name) =>
-        keepQueueOf === undefined || !isQueueOf(name, keepQueueOf)
-      )
-      const names = userIds ? listed.filter((name) => belongsTo(name, userIds)) : listed
-      const results = await Promise.allSettled(names.map((name) => databases.delete(name)))
-      const failed = results.find((result) => result.status === "rejected")
-      if (failed) throw failed.reason
-    } catch (error) {
-      console.warn("The data this app kept on the device could not all be deleted.", error)
-    }
-  })
+  return deviceMemory.forgetUser(storage)
 }
 
 /**
  * Signing out on this device: deletes everything the app keeps in the browser, so the next
- * person on a shared device finds nothing of the last one. Every IndexedDB database goes, the
- * queue of unsent writes included, and so does every `localStorage` key but the few
- * {@link KEPT_KEYS}, and `sessionStorage` but {@link KEPT_SESSION_KEYS}. What the server owns comes back at the next sign-in.
- * The app calls it when the person chose to end the session: the account menu's sign-out, the
- * two-factor step's sign-out, an account deletion. A session the server ended goes through
- * {@link wipeDeviceKeepingQueue} instead. Resolves once every deletion was tried; it never rejects.
+ * person on a shared device finds nothing of the last one.
  */
 export function wipeDevice(storage?: OfflineStorage, databases?: QueueDatabases): Promise<void> {
-  // Before the kept queue goes, so another tab that keeps it after this sees the choice.
-  chosenSignOut.remember(true)
-  keptQueue.forget()
-  void forgetUser(storage)
-  clearBrowserStorage()
-  deleteDatabases(databases)
-  return forgetting
+  const owner = queueOwner
+  queueOwner = undefined
+  return deviceMemory.wipeDevice(storage, databases, owner)
 }
 
 /**
- * The page settled with nobody signed in although nobody chose to sign out: the session expired or
- * was ended on the server. Deletes everything {@link wipeDevice} does but the queue of unsent
- * writes of the person whose session it was (the one the device remembers, or already kept a queue
- * for): that is their work, not yet on the server. The device keeps their id, so only their own next
- * sign-in opens the queue and sends it; anyone else's sign-in deletes it first
- * ({@link rememberUser}). With nobody to keep it for, the module off, or a sign-out the person
- * chose since the last sign-in (in another tab, say), it is {@link wipeDevice}.
+ * The page settled with nobody signed in although nobody chose to sign out: deletes everything
+ * {@link wipeDevice} does but the queue of unsent writes of the person whose session it was.
  */
 export function wipeDeviceKeepingQueue(
   storage?: OfflineStorage,
   databases?: QueueDatabases,
 ): Promise<void> {
-  const owner = switches.offline ? keptQueue.recall() ?? signedInHint.recall()?.id : undefined
-  if (owner === undefined) return wipeDevice(storage, databases)
-  // Kept before the hint is forgotten, so a page closed in between still knows whose queue it is.
-  keptQueue.remember(owner)
-  // Read after the write: a chosen sign-out in another tab, before or meanwhile, wins.
-  if (chosenSignOut.recall()) return wipeDevice(storage, databases)
-  void forgetUser(storage)
-  clearBrowserStorage()
-  deleteDatabases(databases, undefined, owner)
-  return forgetting
+  queueOwner = undefined
+  return deviceMemory.wipeDeviceKeepingQueue(storage, databases)
 }
 
 /** The remembered user, or `null`: always `null` while the module is off. */
 export function recallUser(): SessionUser | null {
-  return switches.offline ? signedInHint.recall() : null
+  return deviceMemory.recallUser()
 }

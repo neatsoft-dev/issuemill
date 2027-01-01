@@ -14,7 +14,7 @@ import { APP_RUNTIMES } from "../infra/scripts/compose-plan.ts"
 const DIR = fromFileUrl(new URL("../infra/compose/", import.meta.url))
 
 interface Service {
-  build?: { dockerfile?: string }
+  build?: { dockerfile?: string; args?: string[] }
   command?: string[]
   healthcheck?: { test?: string[] }
 }
@@ -30,13 +30,27 @@ async function servicesOf(runtime: string): Promise<Record<string, Service>> {
 /** Every runtime but Deno, the default, which needs no file. */
 const OTHER_RUNTIMES = APP_RUNTIMES.filter((runtime) => runtime !== "deno")
 
+Deno.test("production API and worker builds report the deployed commit and default to a source label only with a commit", async () => {
+  const { services } = parse(await Deno.readTextFile(`${DIR}compose.prod.yml`)) as {
+    services: Record<string, Service>
+  }
+  for (const name of [`api`, `worker`]) {
+    const args = services[name]?.build?.args
+    expect(args, name).toContain("APP_COMMIT=${APP_COMMIT:-}")
+    expect(args, name).toContain("APP_VERSION=${APP_VERSION:-${APP_COMMIT:+source}}")
+  }
+})
+
 Deno.test("APP_RUNTIME knows Node and Bun besides Deno, the default", () => {
   expect(OTHER_RUNTIMES).toEqual(["node", "bun"])
 })
 
 Deno.test("a runtime's Compose file changes migrate, api, worker and mpa, and nothing else", async () => {
   for (const runtime of OTHER_RUNTIMES) {
-    expect(Object.keys(await servicesOf(runtime)).sort()).toEqual([
+    expect(
+      Object.keys(await servicesOf(runtime)).sort(),
+      `A runtime's Compose file changes migrate, api, worker and mpa, and nothing else (tests/compose-runtime.test.ts); move any other service of the ${runtime} file below into the shared Compose file.`,
+    ).toEqual([
       "api",
       "migrate",
       "mpa",

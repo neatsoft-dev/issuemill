@@ -1,18 +1,31 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
-import { ChatContext } from "@domain/engine"
+import { ChatContext, DEFAULT_ACCOUNT, Provider } from "@domain/engine"
+import {
+  addEvent,
+  type ChatDeps,
+  chatPass,
+  chatReads,
+  closeRun,
+  getRun,
+  insertRun,
+  INSTALL_DIR,
+  type Outcome,
+  RunEventKind,
+  runEvents,
+  runProject,
+  RunStatus,
+  type StartInput,
+} from "@server/engine-runs/+lib.ts"
+import "@server/engine-settings/testing.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
-import { type ChatDeps, chatPass, chatReads } from "@server/engine-runs/chat-starter.ts"
-import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
-import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
-import { addEvent, closeRun, getRun, insertRun, runEvents } from "@server/engine-runs/store.ts"
+import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { UserRole } from "@domain/identity"
-import { accountInGroup, joinEngineGroup, otherGroup } from "./engine-groups.ts"
+import { accountInGroup, joinEngineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -39,6 +52,7 @@ function ports(sql: postgres.Sql) {
   const failing = { error: null as string | null }
   const deps: ChatDeps = {
     ...chatReads(sql, () => NOW),
+    target: () => Promise.resolve({ account: DEFAULT_ACCOUNT, provider: Provider.Claude }),
     start: async (input): Promise<Outcome> => {
       started.push(input)
       if (failing.error) return { code: 1, body: { success: false, error: failing.error } }
@@ -54,6 +68,7 @@ function ports(sql: postgres.Sql) {
     },
     templates: TEMPLATES,
     cwd: `/home/owner/apps/issuemill`,
+    runsDir: `/state/runs`,
   }
   return { deps, started, failing }
 }
@@ -120,6 +135,40 @@ async function turn(
   return id
 }
 
+/** Attaches an image of `bytes` to turn `turnId`, uploaded by a new person. */
+async function attach(sql: postgres.Sql, turnId: string, bytes: number[]) {
+  await sql`INSERT INTO chat_images
+    (id, user_id, turn_id, content_type, width, height, bytes, created_at)
+    VALUES (${uuidV7()}, ${await person(sql, UserRole.ADMIN)}, ${turnId}, 'image/webp', 1, 1,
+      ${new Uint8Array(bytes)}, ${NOW})`
+}
+
+Deno.test(`each run gets its own turn's image and none when its turn has none`, async () => {
+  await withSchema(async (sql) => {
+    const first = await turn(sql, await chat(sql, null), 1)
+    const second = await turn(sql, await chat(sql, null), 2)
+    await attach(sql, first, [1, 2, 3])
+    const { deps, started } = ports(sql)
+    await chatPass(deps)
+    expect(started.map((input) => input.id)).toEqual([first, second])
+    expect([...started[0].image ?? []]).toEqual([1, 2, 3])
+    expect(started[0].brief).toContain(`comes with an image`)
+    expect(started[1].image).toBeUndefined()
+    expect(started[1].brief).not.toContain(`image.webp`)
+  })
+})
+
+Deno.test(`a retried turn's image goes to its retry's run folder`, async () => {
+  await withSchema(async (sql) => {
+    const { turnId, retryId } = await retriedTurn(sql)
+    await attach(sql, turnId, [4, 5])
+    const { deps, started } = ports(sql)
+    await chatPass(deps)
+    expect([...started[0].image ?? []]).toEqual([4, 5])
+    expect(started[0].brief).toContain(`/state/runs/${retryId}/image.webp`)
+  })
+})
+
 const runOf = async (sql: postgres.Sql, turnId: string) =>
   (await sql<{ run_id: string | null }[]>`SELECT run_id FROM chat_turns WHERE id = ${turnId}`)[0]
     .run_id
@@ -132,6 +181,7 @@ Deno.test(`a first turn about a run starts a read run on its data, links it and 
     const { deps, started } = ports(sql)
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       max: 1,
       onnotice: () => {},
     })
@@ -171,6 +221,7 @@ Deno.test(`a run's end announces one change, so the answer shows live, and a sec
     await insertRun(sql, { ...RUN, startedAt: NOW })
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       max: 1,
       onnotice: () => {},
     })
@@ -233,6 +284,25 @@ Deno.test(`a chat about no run briefs the runs of its asker's groups only, not a
     const brief = await generalBrief(sql, admin)
     expect(brief).toContain(mine)
     expect(brief).not.toContain(theirs)
+  })
+})
+
+Deno.test(`a chat about no run briefs its asker's own chat runs, never another person's nor the digest's summary (#2235)`, async () => {
+  await withSchema(async (sql) => {
+    const [admin, other] = [await person(sql, UserRole.ADMIN), await person(sql, UserRole.ADMIN)]
+    // A group the asker is not in, so the digest is not theirs to read.
+    await otherGroup(sql)
+    for (const [starter, summary] of [[admin, `my answer`], [other, `their answer`]] as const) {
+      const run = await endedRun(sql, 2, summary)
+      await sql`UPDATE runs SET name = 'chat' WHERE id = ${run}`
+      await turn(sql, await chat(sql, null, starter), 0, `Why?`, run)
+    }
+    const digest = await endedRun(sql, 2, `every group's work`)
+    await sql`UPDATE runs SET name = 'digest-summary' WHERE id = ${digest}`
+    const brief = await generalBrief(sql, admin)
+    expect(brief).toContain(`my answer`)
+    expect(brief).not.toContain(`their answer`)
+    expect(brief).not.toContain(`every group's work`)
   })
 })
 
@@ -455,5 +525,143 @@ Deno.test(`a retried turn whose start fails records the failed run under its ret
     ])
     expect(await runOf(sql, turnId)).toBe(retryId)
     expect((await runEvents(sql, failed)).length).toBe(0)
+  })
+})
+
+/** The project every chat run is of: they all start in the install folder. */
+const CHAT_PROJECT = runProject(null, INSTALL_DIR)
+
+/** {@link ports} whose target is the engine's own choice, as `engine:chat` wires it. */
+function realPorts(sql: postgres.Sql) {
+  const made = ports(sql)
+  made.deps.target = chatReads(sql, () => NOW).target
+  return made
+}
+
+/** A run that ran claude on `account` and answered `summary`; answers its id. */
+async function answeredOn(sql: postgres.Sql, account: string, summary: string): Promise<string> {
+  const id = await endedRun(sql, 2, summary)
+  await sql`UPDATE runs SET account = ${account} WHERE id = ${id}`
+  return id
+}
+
+Deno.test(`a follow-up resumes on the same account and starts fresh with the history once the project moves to another`, async () => {
+  await withSchema(async (sql) => {
+    await onAccount(sql, CHAT_PROJECT, `one`)
+    const chatId = await chat(sql, null)
+    const first = await answeredOn(sql, `one`, `the first answer`)
+    await turn(sql, chatId, 1, `First?`, first)
+    await turn(sql, chatId, 2, `Second?`)
+    const { deps, started } = realPorts(sql)
+    await chatPass(deps)
+    expect(started[0].resume).toBe(first)
+    expect(started[0].brief).toMatch(/^FOLLOW /)
+    await onAccount(sql, CHAT_PROJECT, `two`)
+    await turn(sql, chatId, 3, `Third?`)
+    await chatPass(deps)
+    expect(started[1].resume).toBeUndefined()
+    expect(started[1].brief).toMatch(/^FIRST /)
+    expect(started[1].brief).toContain(`Question: First?\nAnswer: the first answer`)
+    expect(started[1].brief).toContain(`Question: Second?\nAnswer: (not answered)`)
+    expect(started[1].brief).not.toContain(`Question: Third?`)
+  })
+})
+
+Deno.test(`a follow-up after the account went to another and back starts fresh, never resuming the older session`, async () => {
+  await withSchema(async (sql) => {
+    await onAccount(sql, CHAT_PROJECT, `one`)
+    const chatId = await chat(sql, null)
+    await turn(sql, chatId, 1, `First?`, await answeredOn(sql, `one`, `from one`))
+    await turn(sql, chatId, 2, `Second?`, await answeredOn(sql, `two`, `from two`))
+    await turn(sql, chatId, 3, `Third?`)
+    const { deps, started } = realPorts(sql)
+    await chatPass(deps)
+    expect(started[0].resume).toBeUndefined()
+    expect(started[0].brief).toContain(`Answer: from one`)
+    expect(started[0].brief).toContain(`Answer: from two`)
+  })
+})
+
+Deno.test(`a refused turn retried on the new account starts without resume and without listing itself`, async () => {
+  await withSchema(async (sql) => {
+    await onAccount(sql, CHAT_PROJECT, `two`)
+    const chatId = await chat(sql, null)
+    await turn(sql, chatId, 1, `First?`, await answeredOn(sql, `one`, `from one`))
+    const refused = await runOn(sql, `two`, 2)
+    const turnId = await turn(sql, chatId, 2, `Again?`, refused)
+    const retryId = uuidV7()
+    await sql`UPDATE chat_turns SET run_id = NULL, retry_id = ${retryId} WHERE id = ${turnId}`
+    const { deps, started } = realPorts(sql)
+    await chatPass(deps)
+    expect(started.map((input) => [input.id, input.resume])).toEqual([[retryId, undefined]])
+    expect(started[0].brief).toContain(`Answer: from one`)
+    expect(started[0].brief).not.toContain(`Question: Again?`)
+  })
+})
+
+/** Offers `one`, the chat project's account, and `two` of the same group on the host. */
+async function offerPair(sql: postgres.Sql) {
+  await sql`INSERT INTO engine_accounts (account) VALUES ('one'), ('two')`
+  await onAccount(sql, CHAT_PROJECT, `one`)
+  await accountInGroup(sql, `two`)
+}
+
+/** Holds `account` at its usage limit for an hour from NOW. */
+const holdUntilLater = (sql: postgres.Sql, account: string) =>
+  sql`INSERT INTO engine_account_holds (account, until, run_id)
+    VALUES (${account}, ${new Date(NOW.getTime() + 3_600_000)}, ${uuidV7()})`
+
+Deno.test(`a follow-up resumes on its account though weight prefers a peer, and starts fresh on the peer while it is held`, async () => {
+  await withSchema(async (sql) => {
+    await offerPair(sql)
+    await sql`UPDATE account_groups SET weight = 10 WHERE account = 'one'`
+    const chatId = await chat(sql, null)
+    const first = await answeredOn(sql, `two`, `from two`)
+    await turn(sql, chatId, 1, `First?`, first)
+    await turn(sql, chatId, 2, `Second?`)
+    const { deps, started } = realPorts(sql)
+    await chatPass(deps)
+    expect(started[0].resume).toBe(first)
+    await holdUntilLater(sql, `two`)
+    await turn(sql, chatId, 3, `Third?`)
+    await chatPass(deps)
+    expect(started[1].resume).toBeUndefined()
+    expect(started[1].brief).toContain(`Answer: from two`)
+  })
+})
+
+/** The account and provider of the run a failed start records for one new chat turn. */
+async function failedStartOn(sql: postgres.Sql) {
+  const turnId = await turn(sql, await chat(sql, null), 1)
+  const { deps, failing } = realPorts(sql)
+  failing.error = `no eligible account in the group pool for read`
+  await chatPass(deps)
+  const run = (await getRun(sql, turnId))!
+  return [run.account, run.provider]
+}
+
+for (const provider of [Provider.Claude, Provider.Codex]) {
+  Deno.test(`a failed start with no account placeable records the project's own: ${Provider[provider]}`, async () => {
+    await withSchema(async (sql) => {
+      await offerPair(sql)
+      await sql`UPDATE engine_accounts SET provider = ${provider} WHERE account = 'one'`
+      await holdUntilLater(sql, `one`)
+      await holdUntilLater(sql, `two`)
+      expect(await failedStartOn(sql)).toEqual([`one`, provider])
+    })
+  })
+}
+
+Deno.test(`a failed start of a Codex project with no Claude peer records its own account and agent`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO engine_accounts (account, provider) VALUES ('codex', ${Provider.Codex})`
+    await onAccount(sql, CHAT_PROJECT, `codex`)
+    expect(await failedStartOn(sql)).toEqual([`codex`, Provider.Codex])
+  })
+})
+
+Deno.test(`a failed start of a project with no account records the default one`, async () => {
+  await withSchema(async (sql) => {
+    expect(await failedStartOn(sql)).toEqual([DEFAULT_ACCOUNT, Provider.Claude])
   })
 })

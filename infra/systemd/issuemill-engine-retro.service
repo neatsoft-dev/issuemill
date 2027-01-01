@@ -6,6 +6,7 @@
 [Unit]
 Description=Issuemill (next): the new engine's daily retro
 After=network-online.target
+OnFailure=issuemill-engine-failed@%N.service
 
 [Service]
 Type=oneshot
@@ -16,6 +17,7 @@ Type=oneshot
 Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 Environment=ENGINE_BRIEFS_DIR=%Y/../../libs/server/engine-lessons
 ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh %h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:retro
+ExecStartPost=-/bin/sh %Y/../scripts/engine-unit-failed.sh ok %N
 # Long enough for the expiry, the stops and the start of the run's unit, not for the run.
 TimeoutStartSec=2min
 Nice=10

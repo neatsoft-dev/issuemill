@@ -1,9 +1,10 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { renamer } from "@server/engine-queue/aliases.ts"
+import { renamer } from "@server/engine-queue/+lib.ts"
 import { main, notStored, type ReportCliDeps } from "./cli.ts"
 import type { Digest } from "./digest.ts"
 import type { StoredDigest } from "./store.ts"
+import { summaryInput } from "./summary.ts"
 import { FULL, NOW, QUIET, RUNS } from "./testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "./testing/golden.ts"
 
@@ -13,6 +14,7 @@ interface World {
   stored: StoredDigest[]
 }
 
+/** The command's ports over `facts`, with no digest stored before. */
 function world(facts = FULL): World {
   const reads: World[`reads`] = []
   const stored: StoredDigest[] = []
@@ -31,9 +33,127 @@ function world(facts = FULL): World {
         stored.push(digest)
         return Promise.resolve(`digest-${stored.length}`)
       },
+      lastStored: () => Promise.resolve(null),
     },
   }
 }
+
+const scan = {
+  week: `2026-46`,
+  updated: `2026-11-11T03:00:00.000000+00:00`,
+  retry: [],
+  projects: {},
+}
+const row = { scanned: 1, filed: 2, findings: 9, proposals: 5, retry: [] }
+const snapshot = { ...scan, projects: { "acme/app": row } }
+
+for (
+  const [scenario, status, result] of [
+    [`missing`, null, `no scan`],
+    [`empty`, scan, `no scan`],
+    [`stale`, { ...snapshot, updated: `2026-11-11T02:59:59Z` }, `no scan`],
+    [`at the window end`, { ...snapshot, updated: NOW }, `no scan`],
+    [`invalid JSON`, `{`, `unavailable`],
+    [`invalid slug`, { ...scan, projects: { "acme/app\nprivate": row } }, `unavailable`],
+    [`missing count`, {
+      ...scan,
+      projects: { "acme/app": { scanned: 1, retry: [] } },
+    }, `unavailable`],
+    [`zero filings`, {
+      ...scan,
+      projects: { "acme/app": { ...row, filed: 0 } },
+    }, `acme/app: succeeded · 0 filed`],
+    [`invalid count`, { ...scan, projects: { "acme/app": { ...row, filed: -1 } } }, `unavailable`],
+    [`unreadable`, new Error(`private`), `unavailable`],
+    [`settings retry`, { ...scan, retry: [`settings`] }, `failed or incomplete`],
+    [`partial checkout`, { ...snapshot, retry: [`checkout`] }, `failed or incomplete`],
+    [
+      `partial filing`,
+      { ...scan, projects: { "acme/app": { ...row, retry: [`file`] } } },
+      `acme/app: failed or incomplete · 2 filed`,
+    ],
+    [`ledger failure`, {
+      ...scan,
+      projects: { "acme/app": { scanned: 0, retry: [`settings-or-ledger`] } },
+    }, `acme/app: failed or incomplete · count unknown`],
+  ] as const
+) {
+  Deno.test(`weekly scan ${scenario} reports ${result}`, async () => {
+    const w = world(QUIET)
+    w.deps.scanStatus = () => {
+      if (status instanceof Error) throw status
+      return Promise.resolve(
+        typeof status === `string` || status === null ? status : JSON.stringify(status),
+      )
+    }
+    const { text } = await main([`--store`], w.deps)
+    expect(text).toContain(result.startsWith(`acme/`) ? result : `Weekly scan: ${result}`)
+    expect(JSON.stringify(w.stored)).not.toContain(`private`)
+  })
+}
+
+Deno.test(`weekly scan retries keep the same confirmed count even without new changes`, async () => {
+  const w = world(QUIET)
+  for (const scanned of [1, 0, 0]) {
+    w.deps.scanStatus = () =>
+      Promise.resolve(JSON.stringify({ ...scan, projects: { "acme/app": { ...row, scanned } } }))
+    const { text } = await main([`--store`], w.deps)
+    expect(text).toContain(`acme/app: ${scanned ? `succeeded` : `no changes`} · 2 filed`)
+  }
+  expect(w.stored.map(({ facts }) => facts.scan)).toEqual([true, false, false].map((scanned) => ({
+    week: scan.week,
+    failed: false,
+    projects: [{ repo: `acme/app`, scanned, failed: false, filed: 2 }],
+  })))
+})
+
+const HOUR_MS = 3_600_000
+/** `hours` before {@link NOW}. */
+const before = (hours: number) => new Date(NOW.getTime() - hours * HOUR_MS)
+
+Deno.test(`a stored report without --since starts where the last stored one ended`, async () => {
+  const w = world()
+  const asked: Date[] = []
+  w.deps.lastStored = (now) => {
+    asked.push(now)
+    return Promise.resolve(before(50))
+  }
+  expect((await main([`--store`], w.deps)).code).toBe(0)
+  expect(asked).toEqual([NOW])
+  expect(w.reads).toEqual([{ since: before(50), now: NOW }])
+  expect(w.stored.map(({ since, at }) => [since, at])).toEqual([[before(50), NOW]])
+})
+
+Deno.test(`the first stored report covers the last 24 hours`, async () => {
+  const w = world()
+  await main([`--store`], w.deps)
+  expect(w.reads).toEqual([{ since: before(24), now: NOW }])
+})
+
+Deno.test(`--since, or a report that is not stored, does not ask for the last stored one`, async () => {
+  const w = world()
+  w.deps.lastStored = () => Promise.reject(new Error(`asked`))
+  expect((await main([`--store`, `--since`, `6h`], w.deps)).code).toBe(0)
+  expect((await main([], w.deps)).code).toBe(0)
+  expect(w.reads.map(({ since }) => since)).toEqual([before(6), before(24)])
+})
+
+Deno.test(`a last stored report that cannot be read exits with 1 and stores nothing`, async () => {
+  for (
+    const fail of [() => Promise.reject(new Error(`no digests`)), () => {
+      throw new Error(`no digests`)
+    }]
+  ) {
+    const w = world()
+    w.deps.lastStored = fail
+    expect(await main([`--store`], w.deps)).toEqual({
+      code: 1,
+      text: `the report could not be read: no digests`,
+    })
+    expect(w.reads).toEqual([])
+    expect(w.stored).toEqual([])
+  }
+})
 
 Deno.test(`the report of the last 24 hours is printed by default`, async () => {
   const w = world(QUIET)
@@ -213,6 +333,17 @@ Deno.test(`a group reader that fails leaves the report whole, without group sect
   }
 })
 
+Deno.test(`the stored report includes the manual hold but the summary input omits it`, async () => {
+  const w = world(QUIET)
+  const deploys = { manual: `investigating rollback` }
+  w.deps.deploys = () => Promise.resolve(deploys)
+  const result = await main([`--store`], w.deps)
+  expect(result.text.split(`\n`)[0]).toBe(`Updates paused manually: "investigating rollback"`)
+  expect(w.stored[0].text).toBe(result.text)
+  expect(w.stored[0].facts.deploys).toEqual(deploys)
+  expect(JSON.stringify(summaryInput(w.stored[0].facts))).not.toContain(deploys.manual)
+})
+
 Deno.test(`stopped deploys open the report, and a reader that fails leaves them out`, async () => {
   const w = world(QUIET)
   const since = new Date(Date.UTC(2026, 10, 30, 13, 37))
@@ -243,6 +374,20 @@ Deno.test(`missed retro days open the report, and a reader that fails leaves the
   expect((await main([`--since`, `6h`], w.deps)).text).toBe(QUIET_TEXT)
 })
 
+Deno.test(`failed docs nights open the report, and a reader that fails leaves them out`, async () => {
+  const w = world(QUIET)
+  const trouble = { repo: `acme/a`, failed: 1, detail: `no space`, behindSince: null }
+  w.deps.docsTroubles = () => Promise.resolve([trouble])
+  expect((await main([], w.deps)).text.split(`\n`)[0]).toBe(
+    `Nightly docs check of acme/a: 1 failed, the last with "no space".`,
+  )
+  w.deps.docsTroubles = () => Promise.resolve([])
+  await main([`--store`], w.deps)
+  expect(`docsTroubles` in w.stored[0].facts).toBe(false)
+  w.deps.docsTroubles = () => Promise.reject(new Error(`unreadable`))
+  expect((await main([`--since`, `6h`], w.deps)).text).toBe(QUIET_TEXT)
+})
+
 Deno.test(`long red mains open the report, and a reader that fails leaves them out`, async () => {
   const w = world(QUIET)
   const since = new Date(Date.UTC(2026, 10, 30, 2, 5))
@@ -254,7 +399,7 @@ Deno.test(`long red mains open the report, and a reader that fails leaves them o
   const outcome = await main([], w.deps)
   expect(seen).toEqual([NOW])
   expect(outcome.text.split(`\n`)[0]).toBe(
-    `Red main holds merges since 2026-11-30 02:05 UTC: main of acme/a is red.`,
+    `Main red since 2026-11-30 02:05 UTC: main of acme/a is red.`,
   )
   w.deps.redMains = () => Promise.resolve([])
   const none = await main([`--store`], w.deps)
@@ -266,6 +411,33 @@ Deno.test(`long red mains open the report, and a reader that fails leaves them o
     }]
   ) {
     w.deps.redMains = fail
+    expect((await main([`--since`, `6h`], w.deps)).text).toBe(QUIET_TEXT)
+  }
+})
+
+Deno.test(`the window's stretches reach the report, and a reader that fails leaves them out`, async () => {
+  const w = world(QUIET)
+  const startedAt = new Date(Date.UTC(2026, 10, 11, 1, 0))
+  const seen: Date[][] = []
+  w.deps.standstills = (since, now) => {
+    seen.push([since, now])
+    return Promise.resolve([{ group: `Acme`, startedAt, endedAt: null, causes: [`paused`] }])
+  }
+  const outcome = await main([`--since`, `6h`], w.deps)
+  expect(seen).toEqual([[new Date(NOW.getTime() - 6 * 3_600_000), NOW]])
+  expect(outcome.text).toContain(
+    `\nStood still\n- Group Acme, since 2026-11-11 01:00 UTC, still going: "paused"\n`,
+  )
+  w.deps.standstills = () => Promise.resolve([])
+  const none = await main([`--store`], w.deps)
+  expect(none.text).not.toContain(`Stood still`)
+  expect(`standstills` in w.stored[0].facts).toBe(false)
+  for (
+    const fail of [() => Promise.reject(new Error(`unreadable`)), () => {
+      throw new Error(`no`)
+    }]
+  ) {
+    w.deps.standstills = fail
     expect((await main([`--since`, `6h`], w.deps)).text).toBe(QUIET_TEXT)
   }
 })
@@ -318,4 +490,50 @@ Deno.test(`the memory checkout's state reaches the report's obstacles`, async ()
   expect(outcome.text).toContain(
     `- the memory checkout has 2 uncommitted changes`,
   )
+})
+
+Deno.test(`each app's Seed lag is stored, and a reader that fails or finds none leaves it out`, async () => {
+  const w = world(QUIET)
+  w.deps.seedLags = () => Promise.resolve([{ repo: `acme/shop`, behind: 299 }])
+  expect((await main([`--store`], w.deps)).text).toContain(`Behind Seed\n- acme/shop: 299 commits`)
+  expect(w.stored[0].facts.seedLags).toEqual([{ repo: `acme/shop`, behind: 299 }])
+  w.deps.seedLags = () => Promise.resolve([])
+  await main([`--store`], w.deps)
+  expect(`seedLags` in w.stored[1].facts).toBe(false)
+  w.deps.seedLags = () => Promise.reject(new Error(`unreadable`))
+  expect((await main([`--since`, `6h`], w.deps)).text).toBe(QUIET_TEXT)
+})
+
+Deno.test(`the window's merge waits are printed and stored, and none leaves them out`, async () => {
+  const w = world(QUIET)
+  const asked: Date[][] = []
+  const waits = [{ repo: `acme/shop`, merged: 2, gated: 0, medianMs: null, p90Ms: null }]
+  w.deps.mergeWaits = (since, now) => {
+    asked.push([since, now])
+    return Promise.resolve(waits)
+  }
+  expect((await main([`--store`], w.deps)).text)
+    .toContain(`- acme/shop: 2 merged, none with a passed gate`)
+  expect(asked).toEqual([[new Date(NOW.getTime() - 86_400_000), NOW]])
+  expect(w.stored[0].facts.mergeWaits).toEqual(waits)
+  expect((await main([`--since`, `6h`], w.deps)).text)
+    .toContain(`- acme/shop: 2 merged, none with a passed gate`)
+  expect(asked[1]).toEqual([new Date(NOW.getTime() - 6 * 3_600_000), NOW])
+  w.deps.mergeWaits = () => Promise.resolve([])
+  await main([`--store`], w.deps)
+  expect(`mergeWaits` in w.stored[1].facts).toBe(false)
+})
+
+Deno.test(`merge waits that fail to read print and store that they could not be read`, async () => {
+  for (
+    const fail of [() => Promise.resolve(null), () => Promise.reject(new Error(`gone`)), () => {
+      throw new Error(`no`)
+    }]
+  ) {
+    const w = world(QUIET)
+    w.deps.mergeWaits = fail
+    const outcome = await main([`--store`], w.deps)
+    expect(outcome.text).toContain(`- the merged pull requests could not be read`)
+    expect(w.stored[0].facts.mergeWaits).toBeNull()
+  }
 })

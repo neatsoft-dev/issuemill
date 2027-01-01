@@ -4,17 +4,23 @@ import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type AnswerActor, undoAnswer } from "@server/engine-asks/+lib.ts"
-import { answerMarker, postAnswers, sqlCommentStore } from "@server/engine-queue/answer-comments.ts"
-import { ghCli } from "@server/engine-queue/github.ts"
-import { fileNotes, noteMarker, sqlNoteStore } from "@server/engine-queue/owner-notes.ts"
+import {
+  answerMarker,
+  fileNotes,
+  ghCli,
+  noteMarker,
+  postAnswers,
+  sqlCommentStore,
+  sqlNoteStore,
+  tick,
+} from "@server/engine-queue/+lib.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
-import { tick } from "@server/engine-queue/tick.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
- * Answers posted on GitHub (docs/engine-queue.md, "Answers posted on GitHub") on a real Postgres
+ * Answers posted on GitHub (docs/queue-answers.md, "Answers posted on GitHub") on a real Postgres
  * with every migration applied: which answers the pass reads, from `asks` and the mirrored
  * `engine_asks`, which other asks keep `needs-decision`, the row lock against Undo, and Undo of a
  * posted answer; and the notes on asks with no issue filed as issues ("Notes filed as issues"). Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md);
@@ -261,6 +267,72 @@ Deno.test(`an answer to an outside ask is marked without a gh call`, async () =>
   })
 })
 
+Deno.test(`Undo of a sibling after the decision lookup keeps needs-decision`, async () => {
+  await withSchema(async (sql, app) => {
+    const actor = await operator(sql)
+    const first = await addAnswer(sql, { askId: await addAsk(sql) })
+    const second = await addAnswer(sql, { askId: await addAsk(sql) })
+    await sql`UPDATE ask_answers SET answered_at = ${NOW} WHERE id = ${second}`
+    const fake = githubWith([`${SHOP}#7`])
+    const store = sqlCommentStore(sql)
+    const { cleanup } = store
+    store.pending = async () => (await sqlCommentStore(sql).pending()).filter((a) => a.id === first)
+    store.cleanup = (issue, remove) =>
+      cleanup(issue, async (open) => {
+        expect(await undoAnswer(app, second, actor, null)).toBe(`undone`)
+        return await remove(open)
+      })
+    expect(await postAnswers(store, ghCli(fake.exec), clean)).toEqual([])
+    expect(comments(fake)).toHaveLength(1)
+    expect(await commentedAt(sql, first)).toBeInstanceOf(Date)
+    expect(await commentedAt(sql, second)).toBeNull()
+    expect(removals(fake)).toEqual([])
+  })
+})
+
+Deno.test(`an applied sibling needs no comment to count as answered`, async () => {
+  await withSchema(async (sql) => {
+    const first = await addAnswer(sql, { askId: await addAsk(sql) })
+    const second = await addAnswer(sql, { askId: await addAsk(sql) })
+    await sql`UPDATE ask_answers SET applied_at = ${NOW} WHERE id = ${second}`
+    const store = sqlCommentStore(sql)
+    const fake = githubWith([`${SHOP}#7`])
+    store.pending = async () => (await sqlCommentStore(sql).pending()).filter((a) => a.id === first)
+    expect(await postAnswers(store, ghCli(fake.exec), clean)).toEqual([])
+    expect(await commentedAt(sql, second)).toBeNull()
+    expect(removals(fake)).toHaveLength(1)
+  })
+})
+
+Deno.test(`two live answers in one pass post both comments and clear needs-decision once`, async () => {
+  await withSchema(async (sql) => {
+    const ref = `${SHOP}#7`
+    const first = await addAnswer(sql, { askId: await addAsk(sql) })
+    const second = await addAnswer(sql, {
+      askId: await addAsk(sql, { table: `engine_asks`, kind: `question` }),
+    })
+    const fake = githubWith([ref])
+    expect(await pass(sql, fake)).toEqual([])
+    expect(comments(fake)).toHaveLength(2)
+    expect(await commentedAt(sql, first)).toBeInstanceOf(Date)
+    expect(await commentedAt(sql, second)).toBeInstanceOf(Date)
+    expect(removals(fake)).toHaveLength(1)
+    const secondPost = fake.calls.indexOf(comments(fake)[1])
+    expect(fake.calls.indexOf(removals(fake)[0])).toBeGreaterThan(secondPost)
+  })
+})
+
+Deno.test(`a decision whose answer was undone keeps needs-decision`, async () => {
+  await withSchema(async (sql) => {
+    await addAnswer(sql, { askId: await addAsk(sql) }, { undoneAt: NOW })
+    await addAnswer(sql, { askId: await addAsk(sql) })
+    const fake = githubWith([`${SHOP}#7`])
+    expect(await pass(sql, fake)).toEqual([])
+    expect(comments(fake)).toHaveLength(1)
+    expect(removals(fake)).toEqual([])
+  })
+})
+
 Deno.test(`another open decision on the issue, in asks or engine_asks, keeps needs-decision`, async () => {
   await withSchema(async (sql) => {
     for (const table of [`asks`, `engine_asks`] as const) {
@@ -278,6 +350,7 @@ Deno.test(`another open decision on the issue, in asks or engine_asks, keeps nee
 Deno.test(`a closed decision, an open action and a GitHub question's mirror do not keep needs-decision`, async () => {
   await withSchema(async (sql) => {
     const ref = `${SHOP}#13`
+    await addAsk(sql, { issue: `${SHOP}#14` })
     await addAsk(sql, { issue: ref, closedAt: EARLIER })
     await addAsk(sql, { issue: ref, kind: `action` })
     await addAsk(sql, {
@@ -289,6 +362,55 @@ Deno.test(`a closed decision, an open action and a GitHub question's mirror do n
     await addAnswer(sql, { askId: await addAsk(sql, { issue: ref }) })
     const fake = githubWith([ref])
     expect(await pass(sql, fake)).toEqual([])
+    expect(removals(fake)).toHaveLength(1)
+  })
+})
+
+Deno.test(`publication survives failed removal and concurrent retries clear once without reposting`, async () => {
+  await withSchema(async (sql, app) => {
+    const actor = await operator(sql)
+    const id = await addAnswer(sql, { askId: await addAsk(sql) })
+    const ref = `${SHOP}#7`
+    const fake = githubWith([ref])
+    fake.refused.add(`label ${ref}`)
+    expect(await pass(sql, fake)).toHaveLength(1)
+    expect(await undoAnswer(app, id, actor, null)).toBe(`undone_already`)
+    expect(await commentedAt(sql, id)).toBeInstanceOf(Date)
+    fake.refused.clear()
+    fake.calls.length = 0
+    fake.views.get(ref)!.comments = []
+    const source = `github:question:https://github.com/${SHOP}/issues/7`
+    const mirror = { kind: `question`, source: `${source}@${NOW.toISOString()}` }
+    await addAsk(sql, { ...mirror, closedAt: NOW })
+    await addAsk(sql, { ...mirror, issue: `${SHOP}#8` })
+    await addAsk(sql, { kind: `question`, source: `${source}@${EARLIER.toISOString()}` })
+    const store = sqlCommentStore(sql)
+    const pending = await store.pendingLabels()
+    store.pendingLabels = () => Promise.resolve(pending)
+    const retry = () => postAnswers(store, ghCli(fake.exec), clean)
+    expect(await Promise.all([retry(), retry()])).toEqual([[], []])
+    expect(fake.calls.filter((call) => call[2] === `view`)).toHaveLength(1)
+    expect(comments(fake)).toEqual([])
+    expect(removals(fake)).toHaveLength(1)
+    const calls = fake.calls.length
+    expect(await pass(sql, fake)).toEqual([])
+    expect(fake.calls).toHaveLength(calls)
+  })
+})
+
+Deno.test(`publication of Mark done last on a mirrored question releases a deferred decision`, async () => {
+  await withSchema(async (sql) => {
+    await addAnswer(sql, { askId: await addAsk(sql) })
+    const askId = await addAsk(sql, { table: `engine_asks`, kind: `question` })
+    const fake = githubWith([`${SHOP}#7`])
+    expect(await pass(sql, fake)).toEqual([])
+    expect(removals(fake)).toEqual([])
+    const done = await addAnswer(sql, { askId })
+    await sql`UPDATE ask_answers SET kind = 'done', option_index = NULL, option_label = NULL
+      WHERE id = ${done}`
+    expect(await pass(sql, fake)).toEqual([])
+    expect(await pass(sql, fake)).toEqual([])
+    expect(comments(fake)).toHaveLength(2)
     expect(removals(fake)).toHaveLength(1)
   })
 })
@@ -316,6 +438,7 @@ Deno.test(`Undo while a pass holds the answer's row lock waits, then answers und
       while (true) {
         const waiting = await sql`SELECT 1 FROM pg_stat_activity
           WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND application_name = current_setting('application_name')
             AND query LIKE '%ask_answers%'`
         if (waiting.length > 0) break
         if (Date.now() > deadline) throw new Error(`Undo never waited for the pass`)

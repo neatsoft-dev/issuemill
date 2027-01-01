@@ -19,8 +19,9 @@ there until the owner says how it should work. Until then this overrides "The ad
 sync" below.
 
 It is a product built on Seed. `.seed/commit` records the last Seed commit it took, and
-`.seed/skip` the Seed paths it never takes. Seed's later changes arrive as a patch, as
-[docs/products.md](docs/products.md) says.
+`.seed/skip` the Seed paths it never takes. Seed's later changes arrive as a patch, by
+hand: [docs/products.md](docs/products.md#manual-sync) says how. The nightly sync it describes is
+off here, because its workflow needs a token only the owner can create.
 
 The rebuild plan, its steps and its safety rules:
 [the "Rebuild plan" comment on spy4x/ringmaster-prototype#21](https://github.com/spy4x/ringmaster-prototype/issues/21#issuecomment-6712891615).
@@ -36,23 +37,24 @@ deno task fix                         # lint and fmt fixes
 deno task dev                         # the development stack in compose
 deno task e2e:local e2e/notes.e2e.ts  # one browser spec, on a stack of its own
 deno task e2e:local e2e/mpa/site.mpa.ts # one website spec, on a stack of its own
-deno task test libs/ui/notes.test.tsx # one test file, with its group's grants
+deno task test libs/ui/notes/notes.test.tsx # one test file, with its group's grants
+deno task test:affected libs/server/engine-queue/rank.ts # local preview by changed source file
 deno task test infra/scripts/test.test.ts --filter "filter" # its top-level tests named so; an it() inside a describe() never matches, so use it.only
 deno task test:integration tests/integration/db.integration.test.ts  # one, needs Postgres
 ```
+
+Between edits, start with `deno task test:affected <changed app or library files>` when available.
+Static imports can miss runtime reads. Run `deno task check` before review.
 
 [docs/development.md](docs/development.md) lists every task.
 
 ## Merging
 
-Merge a pull request only when its title has no `[WIP]` and both `ci/woodpecker/pr/ci` and
-`ci/woodpecker/pr/ci-browser` (the browser steps, `.woodpecker/ci-browser.yml`) are green on its
-head commit, because this private repository has no branch protection: GitHub does not block a
-merge, whatever the checks say. A `[WIP]` title runs only `check` (`ci/woodpecker/pr/wip`), so
-look for both statuses by name: right after the title loses `[WIP]`, `gh pr checks --watch` sees
-only the green `wip` status and exits at once. The tick's merge in code reads the checks it needs
-from each project's `queue_projects.required_checks`, set with `engine:settings set checks`; this
-repository's row lists the same two ([Required checks](docs/engine-queue.md#required-checks)).
+Merge only a pull request without `[WIP]` and with `ci/woodpecker/pr/ci` green on its head.
+Check the name explicitly. A green `wip` or `ready` alone never qualifies. Keep the project's
+[required checks](docs/queue-checks.md#required-checks) in sync.
+For the [hourly trial](docs/woodpecker-ci-setup.md#how-a-merge-reaches-the-live-instance),
+review the results seven days after activation (4 January 2027 for a 28 December start).
 
 ## Three layers of UI
 
@@ -73,12 +75,12 @@ person does happens there. The admin app (`apps/admin`) is the operator area, on
 The MPA (`apps/mpa`, Preact on a small Fresh-compatible layer built with Vite) is the product's
 public website: the home page, pricing, the docs and the API reference, the changelog, the legal
 pages, the blog and the newsletter. It has no session, links to the SPA for sign-in, and renders
-no `libs/ui` screen except the newsletter's (`subscribe-screen.tsx`).
+no `libs/ui` screen except the newsletter's (`newsletter/subscribe-screen.tsx`).
 
 **The MPA's pages work without JavaScript.** Every page is rendered on the server, and every action
 is a real `<form method="post" action="…">` or `<a href="…">`. The newsletter screens keep that
 rule because the MPA renders them; their form actions are listed in `FORM_ACTIONS`
-(`libs/ui/progressive.tsx`).
+(`libs/ui/shell/progressive.tsx`).
 
 Every `libs/ui` component follows this contract. A part marked **open** is not met yet; its issue
 says what is missing. Do not copy the gap into a new screen.
@@ -89,7 +91,7 @@ says what is missing. Do not copy the gap into a new screen.
   `location` at render, no import from an app. Links take an optional `navigate` port instead of a
   router. `tests/ui-boundary.test.ts` walks `libs/ui` and runs preact-components' rule
   (`@spy4x/preact-system/boundary`) over every module, with this repository's app aliases.
-- **Built on preact-components' forms.** A form here is `ScreenForm` (`libs/ui/progressive.tsx`):
+- **Built on preact-components' forms.** A form here is `ScreenForm` (`libs/ui/shell/progressive.tsx`):
   `EnhancedForm` with its status taken from the screen's `pending` prop, so a pending form is
   disabled and refuses a second submit. A form takes its submit over with `onSubmit`; only the
   newsletter's pass `action` too. A screen whose whole form the library already has draws that
@@ -108,10 +110,10 @@ says what is missing. Do not copy the gap into a new screen.
   A message the API ties to no field stays under its form.
 - **`data-e2e` hooks stay**, so the e2e page objects keep working.
 - **Tested.** Each screen has an interaction test that types, submits through its callback and
-  checks where focus goes, in a happy-dom page (`libs/ui/*.test.tsx`, such as
-  `interactions.test.tsx` and `notes.test.tsx`). The auth screens also have a server-render test
+  checks where focus goes, in a happy-dom page (`libs/ui/*/*.test.tsx`, such as
+  `auth/interactions.test.tsx` and `notes/notes.test.tsx`). The auth screens also have a server-render test
   that finds a plain link for every step between them, and the newsletter screens one that finds a
-  working form or link for every action (`libs/ui/screens.test.tsx`).
+  working form or link for every action (`libs/ui/shell/screens.test.tsx`).
 
 ## Adding a feature
 
@@ -133,12 +135,12 @@ app ([#203](https://github.com/spy4x/seed/issues/203)) are not built yet.
 
 `deno task lighthouse` (CI step `lighthouse`) measures the website against the Lighthouse budget
 in the global `design` skill. The pages it measures are listed in
-`apps/mpa/lighthouse/lighthouserc.json`; a pull request measures only those in
+`apps/mpa/lighthouse/lighthouserc.json`; the hourly deployment check measures only those in
 `apps/mpa/lighthouse/quick.ts`.
 
 ## The public demo
 
-The template's server runs a public demo of the product (not the admin panel) with fake data,
+The template's server runs a public demo of the product (the admin panel included) with fake data,
 sample data for every new account and a nightly wipe, turned on by `DEMO_MODE=true`:
 [docs/demo.md](docs/demo.md).
 A change that adds, edits or removes a table, a column or anything else in the database structure
@@ -147,8 +149,9 @@ so the demo keeps working and shows the new feature.
 
 ## Blog
 
-The owner writes posts in the admin app: [docs/blog.md](docs/blog.md). How to write a post: the
-shared `blog-post` skill.
+A product writes its posts in the admin app, or keeps them as Markdown files in its repository
+([docs/blog.md](docs/blog.md#posts-kept-as-files)). How to write a post: the shared `blog-post`
+skill.
 
 ## Handoff
 

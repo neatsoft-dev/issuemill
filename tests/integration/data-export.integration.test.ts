@@ -1,7 +1,9 @@
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { unzipSync } from "fflate"
+import { sha256Hex } from "@spy4x/platform/tokens"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { createPostgresAuthStore } from "@spy4x/server/auth/postgres"
 import { DataExportStatus, TELEGRAM_METHOD } from "@domain/identity"
 import { NotificationKind } from "@domain/notifications"
 import {
@@ -11,6 +13,12 @@ import {
   readyDataExportFile,
   requestDataExport,
 } from "@server/auth/data-export.ts"
+import {
+  hardDeleteAccount,
+  HardDeleteOutcome,
+  recordAccountDeletion,
+} from "@server/auth/account-deletion.ts"
+import { createGuestIdentity, deleteGuest } from "@server/auth/guests.ts"
 import type { ServerFiles } from "@server/files/files.ts"
 import {
   buildDataExport,
@@ -18,14 +26,20 @@ import {
   DATA_EXPORT_MAIL_JOB,
   dataExportBuildJob,
   dataExportExpireJob,
+  writeDataExport,
 } from "@server/jobs/data-export.ts"
 import { DATA_EXPORT_SECTIONS } from "@server/jobs/data-export-sections.ts"
+import { JOBS } from "@server/jobs/registry.ts"
+import { createOutboxProcessor } from "@server/jobs/wiring.ts"
+import { NOTES_OFF, NOTES_ON, type NotesSetup } from "@server/notes/setup.ts"
+import { unzip } from "./data-export-zip.ts"
 import { team, withSchema } from "./group-team.ts"
+import { approveOAuthClient, OAUTH_CLIENT_ID } from "./oauth-approval.ts"
 
 /**
  * A person's data export against a real Postgres built from schema.sql: what the ZIP holds and
  * leaves out, one request a day, the build job and the file's expiry. Needs "DB_HOST", "DB_USER",
- * "DB_PASS" and "DB_NAME" (recipe in docs/handoff.md); it fails when they are missing.
+ * "DB_PASS" and "DB_NAME" (`test:integration:throwaway`); it fails when they are missing.
  */
 
 /** Values that must never leave the database in an export. */
@@ -34,11 +48,13 @@ const SECRETS = {
   session: `a1`.repeat(32),
   totp: `JBSWY3DPEHPK3PXPSECRET`,
   apiToken: `b2`.repeat(32),
+  appSecret: `d4`.repeat(32),
   invitation: `c3`.repeat(32),
   pushAuth: `push-auth-secret`,
   pushKey: `push-p256dh-secret`,
   pushEndpoint: `https://push.example.com/send/endpoint-secret`,
   subscriberKey: `subscriber-unsubscribe-key`,
+  slackToken: `sealed-slack-bot-token`,
 }
 
 /** A fake store that keeps what it was given. */
@@ -48,6 +64,7 @@ function memoryFiles() {
     put: (key, body) => (stored.set(key, body), Promise.resolve()),
     read: (key) => Promise.resolve(stored.get(key) ?? null),
     delete: (key) => (stored.delete(key), Promise.resolve()),
+    readRange: () => Promise.resolve(null),
     deleteOlderThan: () => Promise.resolve(0),
   }
   return { files, stored }
@@ -84,6 +101,11 @@ async function signInRows(sql: postgres.Sql, userId: number, groupId: string) {
     VALUES (${uuidV7()}, ${userId}, ${groupId}, 'Zapier', ${SECRETS.apiToken}, 1)
   `
   await sql`
+    INSERT INTO app_credentials (id, user_id, name, redirect_uri, secret_hash)
+    VALUES (${uuidV7()}, ${userId}, 'My assistant', 'https://assistant.example.org/callback',
+      ${SECRETS.appSecret})
+  `
+  await sql`
     INSERT INTO group_invitations (id, group_id, token_hash, role, email, created_by_user_id,
       expires_at)
     VALUES (${uuidV7()}, ${groupId}, ${SECRETS.invitation}, 1, 'invitee@example.com', ${userId},
@@ -97,14 +119,20 @@ async function signInRows(sql: postgres.Sql, userId: number, groupId: string) {
     INSERT INTO subscribers (list_id, email, key, subscribed_at)
     VALUES ('news', ${email}, ${SECRETS.subscriberKey}, now())
   `
+  await slackInstall(sql, userId, `T-mine`)
 }
 
-/** The ZIP's files as text, a byte-order mark kept. */
-function unzip(bytes: Uint8Array): Record<string, string> {
-  const decoder = new TextDecoder(`utf-8`, { ignoreBOM: true })
-  return Object.fromEntries(
-    Object.entries(unzipSync(bytes)).map(([name, file]) => [name, decoder.decode(file)]),
-  )
+/** An install of the Slack app on workspace `teamId`, its sealed token from {@link SECRETS}. */
+async function slackInstall(sql: postgres.Sql, userId: number, teamId: string) {
+  const id = uuidV7()
+  await sql`
+    INSERT INTO slack_installs (id, user_id, team_id, team_name, app_id, bot_user_id, scopes,
+      channel_id, bot_token_encrypted, created_at, updated_at)
+    VALUES (${id}, ${userId}, ${teamId}, ${`Workspace ${teamId}`}, 'A1', 'B1',
+      'chat:write,channels:read', 'C1', ${SECRETS.slackToken}, '2026-10-20T08:00:00Z',
+      '2026-10-21T08:00:00Z')
+  `
+  return id
 }
 
 Deno.test("data export: holds the person's own rows, as JSON and one CSV per section", async () => {
@@ -184,11 +212,12 @@ Deno.test("data export: lists the files the person attached, never another perso
     `
 
     const files = unzip(await buildDataExport(sql, editor, new Date()))
-    const rows = JSON.parse(files[`data.json`]).sections.note_attachments
+    const rows = JSON.parse(files[`data.json`]).sections.attachments
 
     expect(rows).toEqual([expect.objectContaining({
       id: mine,
-      noteId: shared,
+      kind: `note`,
+      recordId: shared,
       groupId,
       name: `scan.pdf`,
       contentType: `application/pdf`,
@@ -197,8 +226,9 @@ Deno.test("data export: lists the files the person attached, never another perso
     const text = Object.values(files).join(`\n`)
     expect(text).not.toContain(`owner.png`)
     expect(text).not.toContain(`attachments/${mine}`)
-    expect(files[`note_attachments.csv`].split(`\r\n`)[0]).toBe(
-      `\uFEFFid,noteId,groupId,name,contentType,sizeBytes,createdAt`,
+    expect(text).not.toContain(`Owner's note`)
+    expect(files[`attachments.csv`].split(`\r\n`)[0]).toBe(
+      `\uFEFFid,kind,recordId,groupId,name,contentType,sizeBytes,createdAt`,
     )
   })
 })
@@ -233,16 +263,141 @@ Deno.test("data export: lists the imports the person started, never the file or 
   })
 })
 
+Deno.test("data export: lists the questions the person asked in chats, never an answer or another person's question", async () => {
+  await withSchema(async (sql) => {
+    const { editor, owner } = await team(sql)
+    const [about, chat, first, second, theirs] = Array.from({ length: 5 }, () => uuidV7())
+    await sql`
+      INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
+        started_at, result)
+      VALUES (${about}, 'chat', 1, 'opus', 'medium', '/work', 900, 2000000, 40, now(),
+        ${sql.json({ summary: `the-answer-text` })})
+    `
+    await sql`
+      INSERT INTO chats (id, run_id, user_id, created_at, context)
+      VALUES (${chat}, ${about}, ${editor}, now(), 3)
+    `
+    await sql`
+      INSERT INTO chat_turns (id, chat_id, text, user_id, asked_at, run_id) VALUES
+        (${second}, ${chat}, 'And then?', ${editor}, '2026-12-02T10:00:00Z', NULL),
+        (${first}, ${chat}, 'Why did it fail?', ${editor}, '2026-12-01T10:00:00Z', ${about}),
+        (${theirs}, ${chat}, 'the-owners-question', ${owner}, '2026-12-01T11:00:00Z', NULL)
+    `
+
+    const files = unzip(await buildDataExport(sql, editor, new Date()))
+
+    expect(JSON.parse(files[`data.json`]).sections.chat_questions).toEqual([
+      {
+        id: first,
+        chatId: chat,
+        text: `Why did it fail?`,
+        askedAt: `2026-12-01T10:00:00.000Z`,
+        runId: about,
+      },
+      {
+        id: second,
+        chatId: chat,
+        text: `And then?`,
+        askedAt: `2026-12-02T10:00:00.000Z`,
+        runId: about,
+      },
+    ])
+    const text = Object.values(files).join(`\n`)
+    expect(text).not.toContain(`the-owners-question`)
+    expect(text).not.toContain(`the-answer-text`)
+  })
+})
+
+Deno.test("data export: lists the person's Needs you answers with their notes, never another person's", async () => {
+  await withSchema(async (sql) => {
+    const { editor, owner } = await team(sql)
+    const [mine, blocked, theirs, ask] = Array.from({ length: 4 }, () => uuidV7())
+    await sql`
+      INSERT INTO ask_answers (id, ask_id, issue, blocked_since, kind, option_index, option_label,
+        note, answered_by, answered_at, undone_at)
+      VALUES
+        (${mine}, ${ask}, NULL, NULL, 'answer', 0, 'Ship it', 'after lunch', ${editor},
+          '2026-12-01T10:00:00Z', '2026-12-01T10:05:00Z'),
+        (${blocked}, NULL, 'acme/shop#7', now(), 'done', NULL, NULL, NULL, ${editor},
+          '2026-12-02T10:00:00Z', NULL),
+        (${theirs}, ${ask}, NULL, NULL, 'answer', 1, 'Wait', 'the-owners-note', ${owner},
+          '2026-12-01T11:00:00Z', NULL)
+    `
+
+    const files = unzip(await buildDataExport(sql, editor, new Date()))
+
+    expect(JSON.parse(files[`data.json`]).sections.needs_you_answers).toEqual([
+      {
+        id: mine,
+        issue: null,
+        askId: ask,
+        kind: `answer`,
+        optionLabel: `Ship it`,
+        note: `after lunch`,
+        answeredAt: `2026-12-01T10:00:00.000Z`,
+        undoneAt: `2026-12-01T10:05:00.000Z`,
+      },
+      {
+        id: blocked,
+        issue: `acme/shop#7`,
+        askId: null,
+        kind: `done`,
+        optionLabel: null,
+        note: null,
+        answeredAt: `2026-12-02T10:00:00.000Z`,
+        undoneAt: null,
+      },
+    ])
+    expect(Object.values(files).join(`\n`)).not.toContain(`the-owners-note`)
+  })
+})
+
+Deno.test("data export: holds the feedback the person sent and the replies, never another person's or the operator", async () => {
+  await withSchema(async (sql) => {
+    const { editor, owner } = await team(sql)
+    const [mine, theirs] = [uuidV7(), uuidV7()]
+    await sql`
+      INSERT INTO feedback (id, user_id, message, rating, may_quote, page, done_at, done_by)
+      VALUES
+        (${mine}, ${editor}, 'Mine', 4, true, '/notes', now(), ${owner}),
+        (${theirs}, ${owner}, 'Owners feedback', NULL, false, '/', NULL, NULL)
+    `
+    await sql`
+      INSERT INTO feedback_replies (id, feedback_id, message, sent_by)
+      VALUES (${uuidV7()}, ${mine}, 'Fixed.', ${owner}),
+        (${uuidV7()}, ${theirs}, 'Owners reply', ${owner})
+    `
+
+    const files = unzip(await buildDataExport(sql, editor, new Date()))
+
+    const { feedback, feedback_replies: replies } = JSON.parse(files[`data.json`]).sections
+    expect(feedback).toEqual([expect.objectContaining({
+      id: mine,
+      message: `Mine`,
+      rating: 4,
+      mayQuote: true,
+      page: `/notes`,
+    })])
+    expect(feedback[0]).not.toHaveProperty(`doneBy`)
+    expect(feedback[0].doneAt).not.toBeNull()
+    expect(replies).toEqual([expect.objectContaining({ feedbackId: mine, message: `Fixed.` })])
+    expect(replies[0]).not.toHaveProperty(`sentBy`)
+    expect(Object.values(files).join(`\n`)).not.toMatch(/Owners (feedback|reply)/)
+  })
+})
+
 Deno.test("data export: holds no secret, token, hash or key, nor another person's address", async () => {
   await withSchema(async (sql) => {
     const { groupId, editor } = await team(sql)
     await signInRows(sql, editor, groupId)
+    const { secret, refreshSecret } = await approveOAuthClient(sql, { userId: editor })
+    const hashes = { access: await sha256Hex(secret), refresh: await sha256Hex(refreshSecret) }
 
     const files = unzip(await buildDataExport(sql, editor, new Date()))
     const text = Object.values(files).join(`\n`)
 
-    for (const [name, secret] of Object.entries(SECRETS)) {
-      expect({ name, found: text.includes(secret) }).toEqual({ name, found: false })
+    for (const [name, value] of Object.entries({ ...SECRETS, secret, refreshSecret, ...hashes })) {
+      expect({ name, found: text.includes(value) }).toEqual({ name, found: false })
     }
     expect(text).not.toContain(`invitee@example.com`)
     const fields = DATA_EXPORT_SECTIONS.flatMap((section) => section.columns)
@@ -251,10 +406,37 @@ Deno.test("data export: holds no secret, token, hash or key, nor another person'
     // Each section still held the person's row, so the check above read real data.
     const data = JSON.parse(files[`data.json`]).sections
     for (
-      const name of [`sign_in_methods`, `sessions`, `api_tokens`, `push_devices`, `newsletters`]
+      const name of [
+        `sign_in_methods`,
+        `sessions`,
+        `push_devices`,
+        `newsletters`,
+        `slack_installs`,
+      ]
     ) {
-      expect({ name, rows: data[name].length }).toEqual({ name, rows: 1 })
+      expect({ name, rows: data[name]?.length }).toEqual({ name, rows: 1 })
     }
+    // The personal token, then the approval of an OAuth client.
+    expect(data.api_tokens.map((row: { oauthClientId: string | null }) => row.oauthClientId))
+      .toEqual([null, OAUTH_CLIENT_ID])
+  })
+})
+
+Deno.test("data export: names each push device as the profile does", async () => {
+  await withSchema(async (sql) => {
+    const { editor } = await team(sql)
+    await sql`
+      INSERT INTO user_push_tokens (user_id, device_id, device_name, endpoint, auth, p256dh)
+      VALUES (${editor}, 'device-1', 'Safari on iPhone', 'https://push.example.invalid/1', 'a', 'k')
+    `
+
+    const files = unzip(await buildDataExport(sql, editor, new Date()))
+    const data = JSON.parse(files[`data.json`]).sections
+
+    expect(data.push_devices.map((row: { deviceName: string }) => row.deviceName))
+      .toEqual([`Safari on iPhone`])
+    expect(files[`push_devices.csv`].split(`\r\n`)[0])
+      .toBe(`﻿deviceId,deviceName,createdAt,removedAt`)
   })
 })
 
@@ -280,26 +462,96 @@ Deno.test("data export: lists the person's linked Telegram account and when it w
   })
 })
 
-Deno.test("data export: keeps an operator's action on the person but not the operator's address or browser", async () => {
+Deno.test("data export: lists the Slack installs the person made, never the token or another person's install", async () => {
+  await withSchema(async (sql) => {
+    const { editor, owner, stranger } = await team(sql)
+    const mine = await slackInstall(sql, editor, `T-mine`)
+    const other = await slackInstall(sql, owner, `T-owner`)
+    const [legacy] = await sql`SELECT installer_slack_id FROM slack_installs WHERE id = ${mine}`
+    expect(legacy.installerSlackId).toBeNull()
+    await sql`UPDATE slack_installs SET installer_slack_id = 'U123' WHERE id = ${mine}`
+    await sql`UPDATE slack_installs SET installer_slack_id = 'U456' WHERE id = ${other}`
+
+    const files = unzip(await buildDataExport(sql, editor, new Date()))
+
+    expect(JSON.parse(files[`data.json`]).sections.slack_installs).toEqual([{
+      id: mine,
+      teamId: `T-mine`,
+      teamName: `Workspace T-mine`,
+      appId: `A1`,
+      botUserId: `B1`,
+      installerSlackId: `U123`,
+      scopes: `chat:write,channels:read`,
+      channelId: `C1`,
+      createdAt: `2026-10-20T08:00:00.000Z`,
+      updatedAt: `2026-10-21T08:00:00.000Z`,
+    }])
+    const text = Object.values(files).join(`\n`)
+    expect(text).not.toContain(`T-owner`)
+    expect(text).not.toContain(`U456`)
+    expect(text).not.toContain(SECRETS.slackToken)
+    // A person who installed it nowhere still gets the section, empty.
+    const none = unzip(await buildDataExport(sql, stranger, new Date()))
+    expect(JSON.parse(none[`data.json`]).sections.slack_installs).toEqual([])
+  })
+})
+
+Deno.test("data export: holds the person's weekly digest setting, and no one else's", async () => {
+  await withSchema(async (sql) => {
+    const { editor, owner } = await team(sql)
+    await sql`
+      INSERT INTO weekly_digests (user_id, id, weekday, hour, time_zone, next_at, window_from,
+        created_at, updated_at)
+      VALUES
+        (${editor}, ${uuidV7()}, 1, 9, 'Europe/Berlin', '2027-03-22T08:00:00Z',
+          '2027-03-17T10:00:00Z', '2027-03-17T10:00:00Z', '2027-03-17T10:00:00Z'),
+        (${owner}, ${uuidV7()}, 5, 18, 'Asia/Tokyo', '2027-03-19T09:00:00Z', now(), now(), now())
+    `
+
+    const data = JSON.parse(unzip(await buildDataExport(sql, editor, new Date()))[`data.json`])
+
+    expect(data.sections.weekly_digest).toEqual([{
+      weekday: 1,
+      hour: 9,
+      timeZone: `Europe/Berlin`,
+      nextAt: `2027-03-22T08:00:00.000Z`,
+      lastSentAt: null,
+      createdAt: `2027-03-17T10:00:00.000Z`,
+      updatedAt: `2027-03-17T10:00:00.000Z`,
+    }])
+  })
+})
+
+Deno.test("data export: keeps an operator's or CLI action on the person but not its address or browser", async () => {
   await withSchema(async (sql) => {
     const { editor } = await team(sql)
     await sql`
       INSERT INTO auth_audits (user_id, event_type, identifier, ip, user_agent) VALUES
         (${editor}, 1, 'operator:1', '198.51.100.77', 'OperatorBrowser/1.0'),
-        (${editor}, 1, ${`own@example.com`}, '192.0.2.10', 'MyBrowser/2.0')
+        (${editor}, 2, 'cli:user-role', '203.0.113.88', 'CliTool/1.0'),
+        (${editor}, 3, ${`own@example.com`}, '192.0.2.10', 'MyBrowser/2.0')
     `
 
     const files = unzip(await buildDataExport(sql, editor, new Date()))
     const text = Object.values(files).join(`\n`)
 
-    expect(text).not.toContain(`198.51.100.77`)
-    expect(text).not.toContain(`OperatorBrowser/1.0`)
-    // The person's own sign-in keeps its address and browser, and the operator's row stays.
+    for (
+      const redacted of [`198.51.100.77`, `OperatorBrowser/1.0`, `203.0.113.88`, `CliTool/1.0`]
+    ) {
+      expect(text).not.toContain(redacted)
+    }
+    // The person's own sign-in keeps its address and browser, while operator and CLI rows stay
+    // with both fields blanked.
     const activity = JSON.parse(files[`data.json`]).sections.account_activity
     expect(activity).toContainEqual(
-      expect.objectContaining({ ip: `192.0.2.10`, userAgent: `MyBrowser/2.0` }),
+      expect.objectContaining({ eventType: 1, ip: null, userAgent: null }),
     )
-    expect(activity).toContainEqual(expect.objectContaining({ ip: null, userAgent: null }))
+    expect(activity).toContainEqual(
+      expect.objectContaining({ eventType: 2, ip: null, userAgent: null }),
+    )
+    expect(activity).toContainEqual(
+      expect.objectContaining({ eventType: 3, ip: `192.0.2.10`, userAgent: `MyBrowser/2.0` }),
+    )
   })
 })
 
@@ -397,5 +649,319 @@ Deno.test("data export: a person downloads only their own file", async () => {
     expect(await readyDataExportFile(sql, viewer)).toBeNull()
     expect(await latestDataExport(sql, viewer)).toBeNull()
     expect((await readyDataExportFile(sql, editor))!.key).toBe(dataExportKey(output.id))
+  })
+})
+
+/** The export the worker's processor builds when it is given the notes switch `notes`. */
+async function exportThroughProcessor(sql: postgres.Sql, userId: number, notes: NotesSetup) {
+  const { output } = await requestDataExport(sql, userId)
+  const { files, stored } = memoryFiles()
+  const processor = createOutboxProcessor(
+    sql,
+    {
+      store: createPostgresAuthStore(sql),
+      sender: null,
+      brand: { webAppUrl: `http://app.localhost` },
+      log: () => {},
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    files,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    notes,
+  )
+  await processor.drainOnce()
+  return unzip(stored.get(dataExportKey(output.id))!)
+}
+
+/** A note, a tag on it and a file attached to it, all the person's own. */
+async function notesOf(sql: postgres.Sql, groupId: string, userId: number) {
+  const noted = await note(sql, groupId, userId, `My own note`)
+  const tag = uuidV7()
+  await sql`
+    INSERT INTO tags (id, group_id, name, change_sequence, created_by_user_id)
+    VALUES (${tag}, ${groupId}, 'My own tag', 1, ${userId})
+  `
+  await sql`INSERT INTO note_tags (note_id, tag_id) VALUES (${noted}, ${tag})`
+  const attachment = uuidV7()
+  await sql`
+    INSERT INTO note_attachments (
+      id, note_id, object_key, name, content_type, size_bytes, created_by_user_id
+    ) VALUES (${attachment}, ${noted}, ${`attachments/${attachment}`}, 'my-scan.pdf',
+      'application/pdf', 700, ${userId})
+  `
+}
+
+Deno.test("data export: with the notes off, the build job writes the person's tags and no note or attachment", async () => {
+  await withSchema(async (sql) => {
+    const { groupId, editor } = await team(sql)
+    await notesOf(sql, groupId, editor)
+
+    const files = await exportThroughProcessor(sql, editor, NOTES_OFF)
+
+    const left = [`notes`, `attachments`]
+    const kept = DATA_EXPORT_SECTIONS.filter((section) => !left.includes(section.name))
+    expect(Object.keys(files).sort()).toEqual(
+      [`README.txt`, `data.json`, ...kept.map((section) => `${section.name}.csv`)].sort(),
+    )
+    expect(Object.keys(JSON.parse(files[`data.json`]).sections)).toEqual(
+      kept.map((section) => section.name),
+    )
+    expect(files[`tags.csv`]).toContain(`My own tag`)
+    expect(files[`README.txt`]).toContain(`Tags are the ones you created`)
+    const text = Object.values(files).join(`\n`)
+    for (const word of [`My own note`, `my-scan.pdf`, `Notes and tags`]) {
+      expect(text, word).not.toContain(word)
+    }
+  })
+})
+
+Deno.test("data export: with the notes on, the build job writes the person's notes, tags and attachments", async () => {
+  await withSchema(async (sql) => {
+    const { groupId, editor } = await team(sql)
+    await notesOf(sql, groupId, editor)
+
+    const files = await exportThroughProcessor(sql, editor, NOTES_ON)
+
+    const text = Object.values(files).join(`\n`)
+    for (const word of [`My own note`, `My own tag`, `my-scan.pdf`, `Notes and tags`]) {
+      expect(text, word).toContain(word)
+    }
+  })
+})
+
+Deno.test("data export: a retried build after a re-ask stores only the newer file (#1604)", async () => {
+  await withSchema(async (sql) => {
+    const { editor } = await team(sql)
+    const first = await requestDataExport(sql, editor)
+    expect(first.success).toBe(true)
+    // Simulate the first build failing for more than 24 hours so the person may ask again.
+    await sql`
+      UPDATE data_exports SET requested_at = now() - interval '25 hours'
+      WHERE id = ${first.output.id}
+    `
+    const second = await requestDataExport(sql, editor)
+    expect(second.success).toBe(true)
+
+    const { files, stored } = memoryFiles()
+    const job = dataExportBuildJob({ sql, files })
+    // The older job retries before the newer one runs.
+    await job({ aggregateId: first.output.id } as Parameters<typeof job>[0])
+    await job({ aggregateId: second.output.id } as Parameters<typeof job>[0])
+    // And retrying the older one again after the newer one finished still stores nothing.
+    await job({ aggregateId: first.output.id } as Parameters<typeof job>[0])
+
+    expect([...stored.keys()]).toEqual([dataExportKey(second.output.id)])
+    const [firstRow] = await sql<{ readyAt: Date | null }[]>`
+      SELECT ready_at FROM data_exports WHERE id = ${first.output.id}
+    `
+    expect(firstRow.readyAt).toBeNull()
+    const inbox = await sql`SELECT kind FROM notifications WHERE user_id = ${editor}`
+    expect(inbox.length).toBe(1)
+    const mailJobs = await sql<{ aggregateId: string }[]>`
+      SELECT aggregate_id FROM outbox_events WHERE event_kind = ${DATA_EXPORT_MAIL_JOB}
+    `
+    expect(mailJobs.map((row) => row.aggregateId)).toEqual([second.output.id])
+  })
+})
+
+Deno.test("data export: a build superseded while uploading drops its file and marks nothing ready (#1604)", async () => {
+  await withSchema(async (sql) => {
+    const { editor } = await team(sql)
+    const first = await requestDataExport(sql, editor)
+    await sql`
+      UPDATE data_exports SET requested_at = now() - interval '25 hours'
+      WHERE id = ${first.output.id}
+    `
+    const { files, stored } = memoryFiles()
+    let secondId = ``
+    const racingFiles: ServerFiles = {
+      ...files,
+      async put(key, body) {
+        await files.put(key, body)
+        if (!secondId) {
+          const second = await requestDataExport(sql, editor)
+          expect(second.success).toBe(true)
+          secondId = second.output.id
+        }
+      },
+    }
+    const job = dataExportBuildJob({ sql, files: racingFiles })
+    await job({ aggregateId: first.output.id } as Parameters<typeof job>[0])
+
+    expect([...stored.keys()]).toEqual([])
+    const [firstRow] = await sql<{ readyAt: Date | null }[]>`
+      SELECT ready_at FROM data_exports WHERE id = ${first.output.id}
+    `
+    expect(firstRow.readyAt).toBeNull()
+
+    await job({ aggregateId: secondId } as Parameters<typeof job>[0])
+    expect([...stored.keys()]).toEqual([dataExportKey(secondId)])
+  })
+})
+
+Deno.test("data export: deleting an account for good deletes its export ZIP right away (#1604)", async () => {
+  await withSchema(async (sql) => {
+    const { viewer } = await team(sql)
+    const { output } = await requestDataExport(sql, viewer)
+    const { files, stored } = memoryFiles()
+    await dataExportBuildJob({ sql, files })(
+      { aggregateId: output.id } as Parameters<ReturnType<typeof dataExportBuildJob>>[0],
+    )
+    expect(stored.has(dataExportKey(output.id))).toBe(true)
+
+    const deletion = await sql.begin(async (tx) => {
+      await tx`UPDATE users SET deleted_at = now() WHERE id = ${viewer}`
+      return await recordAccountDeletion(tx, viewer)
+    })
+    await sql`
+      UPDATE account_deletions SET delete_after = now() - interval '1 second'
+      WHERE id = ${deletion.id}
+    `
+    expect(await hardDeleteAccount(sql, deletion.id)).toBe(HardDeleteOutcome.Deleted)
+
+    const expireJobs = await sql<{ id: string }[]>`
+      SELECT id FROM outbox_events
+      WHERE event_kind = ${DATA_EXPORT_EXPIRE_JOB} AND aggregate_id = ${output.id}
+        AND processed_at IS NULL
+    `
+    expect(expireJobs.length).toBe(1)
+
+    const processor = createOutboxProcessor(
+      sql,
+      {
+        store: createPostgresAuthStore(sql),
+        sender: null,
+        brand: { webAppUrl: `https://example.test` },
+        log: () => {},
+      },
+      null,
+      null,
+      0,
+      true,
+      null,
+      JOBS,
+      files,
+    )
+    while ((await processor.drainOnce()).claimed > 0) continue
+    expect(stored.has(dataExportKey(output.id))).toBe(false)
+  })
+})
+
+Deno.test("data export: deleting a guest account deletes its export ZIP right away (#1604)", async () => {
+  await withSchema(async (sql) => {
+    const guestId = await sql.begin(async (tx) => {
+      const { userId } = await createGuestIdentity(tx)
+      await tx`
+        INSERT INTO users (id, guest_since) VALUES (${userId}, now())
+      `
+      return userId
+    })
+    const { output } = await requestDataExport(sql, guestId)
+    const { files, stored } = memoryFiles()
+    await dataExportBuildJob({ sql, files })(
+      { aggregateId: output.id } as Parameters<ReturnType<typeof dataExportBuildJob>>[0],
+    )
+    expect(stored.has(dataExportKey(output.id))).toBe(true)
+
+    expect(await sql.begin((tx) => deleteGuest(tx, guestId))).toBe(true)
+
+    const processor = createOutboxProcessor(
+      sql,
+      {
+        store: createPostgresAuthStore(sql),
+        sender: null,
+        brand: { webAppUrl: `https://example.test` },
+        log: () => {},
+      },
+      null,
+      null,
+      0,
+      true,
+      null,
+      JOBS,
+      files,
+    )
+    while ((await processor.drainOnce()).claimed > 0) continue
+    expect(stored.has(dataExportKey(output.id))).toBe(false)
+  })
+})
+
+Deno.test("data export: streams ZIP chunks incrementally and uses putStream when the store supports it (#1604)", async () => {
+  await withSchema(async (sql) => {
+    const { editor } = await team(sql)
+    const { output } = await requestDataExport(sql, editor)
+    let chunkCount = 0
+    const streamedParts: Uint8Array[] = []
+    const streamedBytes = await writeDataExport(
+      sql,
+      editor,
+      new Date(`2026-10-23T10:00:00Z`),
+      (chunk) => {
+        chunkCount++
+        streamedParts.push(chunk.slice())
+      },
+    )
+    expect(chunkCount).toBeGreaterThan(1)
+    const joined = new Uint8Array(streamedBytes)
+    let offset = 0
+    for (const part of streamedParts) {
+      joined.set(part, offset)
+      offset += part.length
+    }
+    expect(Object.keys(unzip(joined))).toContain(`data.json`)
+
+    let putCalled = false
+    let putStreamCalled = false
+    const stored = new Map<string, Uint8Array>()
+    const streamingFiles: ServerFiles = {
+      put: () => {
+        putCalled = true
+        return Promise.resolve()
+      },
+      async putStream(key, write) {
+        putStreamCalled = true
+        const chunks: Uint8Array[] = []
+        let total = 0
+        await write((chunk) => {
+          chunks.push(chunk.slice())
+          total += chunk.length
+          return Promise.resolve()
+        })
+        const out = new Uint8Array(total)
+        let pos = 0
+        for (const chunk of chunks) {
+          out.set(chunk, pos)
+          pos += chunk.length
+        }
+        stored.set(key, out)
+        return total
+      },
+      read: (key) => Promise.resolve(stored.get(key) ?? null),
+      delete: (key) => (stored.delete(key), Promise.resolve()),
+      readRange: () => Promise.resolve(null),
+      deleteOlderThan: () => Promise.resolve(0),
+    }
+    await dataExportBuildJob({ sql, files: streamingFiles })(
+      { aggregateId: output.id } as Parameters<ReturnType<typeof dataExportBuildJob>>[0],
+    )
+
+    expect(putStreamCalled).toBe(true)
+    expect(putCalled).toBe(false)
+    const latest = await latestDataExport(sql, editor)
+    expect(latest).toMatchObject({ status: DataExportStatus.Ready })
+    expect(latest!.sizeBytes).toBe(stored.get(dataExportKey(output.id))!.length)
+    expect(Object.keys(unzip(stored.get(dataExportKey(output.id))!))).toContain(`data.json`)
   })
 })

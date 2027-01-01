@@ -11,17 +11,18 @@ import {
   parseAdminGroupFileFilter,
   parseAdminGroupFilter,
 } from "@domain/groups"
-import { ADMIN_GROUP_PATHS, AdminGroupsListScreen } from "@ui/admin-groups-list.tsx"
-import { AdminGroupScreen } from "@ui/admin-groups-detail.tsx"
-import { AdminGroupOverview } from "@ui/admin-group-overview.tsx"
-import { OVERVIEW_DEFAULT_PRESET } from "@ui/overview-screen.tsx"
-import { OVERVIEW_VIEWS, OVERVIEW_WIDGETS } from "@ui/overview-widgets.ts"
+import { ADMIN_GROUP_PATHS, AdminGroupsListScreen } from "@ui/admin/groups-list.tsx"
+import { adminGroupPageCommands, AdminGroupScreen } from "@ui/admin/groups-detail.tsx"
+import { AdminGroupOverview } from "@ui/admin/group-overview.tsx"
+import { OVERVIEW_DEFAULT_PRESET } from "@ui/overview/overview-screen.tsx"
+import { OVERVIEW_VIEWS, overviewWidgets } from "@ui/overview/overview-widgets.ts"
 import type { DateRangeChoice } from "@spy4x/preact-ui/date-range-search"
 import { rangeForPreset } from "@spy4x/preact-ui/date-range"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { createAdminOverviewState } from "./overview.ts"
 import { operatorOf } from "../../state.ts"
-import { useAdminText } from "@ui/i18n.ts"
+import { usePageCommands } from "../../page-commands.ts"
+import { useAdminText } from "@ui/shell/i18n.ts"
 import type { AdminContext, AdminModule } from "../types.ts"
 import { createGroupsState, type GroupsState } from "./state.ts"
 
@@ -58,9 +59,14 @@ function GroupsView({ context }: { context: AdminContext }): JSX.Element {
     state.loadList(filter)
   }, [filter])
   const list = state.list.value
-  const go = (next: AdminGroupFilter) => {
+  // `null` until `GET /api/admin/modules` is read: drawn as with the notes on, like the group page.
+  const moduleIds = context.moduleIds.value
+  const notes = moduleIds === null || moduleIds.has(`notes`)
+  const go = (next: AdminGroupFilter, replace?: boolean) => {
     const query = adminGroupFilterQuery(next)
-    context.navigate(query ? `${ADMIN_GROUP_PATHS.list}?${query}` : ADMIN_GROUP_PATHS.list)
+    context.navigate(query ? `${ADMIN_GROUP_PATHS.list}?${query}` : ADMIN_GROUP_PATHS.list, {
+      replace,
+    })
   }
   return (
     <AdminGroupsListScreen
@@ -70,6 +76,7 @@ function GroupsView({ context }: { context: AdminContext }): JSX.Element {
       error={list.error}
       onSearch={go}
       onPage={(page) => go({ ...filter, page })}
+      notes={notes}
       navigate={context.navigate}
     />
   )
@@ -86,7 +93,7 @@ function GroupView(
   const id = params.id ?? ``
   const groupId = UUID.test(id) ? id.toLowerCase() : null
   useEffect(() => {
-    state.closeDialog()
+    state.leaveDialog()
     if (groupId !== null) state.loadGroup(groupId)
   }, [groupId])
   const query = new URLSearchParams(search)
@@ -99,9 +106,29 @@ function GroupView(
     () => parseAdminGroupFileFilter(new URLSearchParams(fileQuery)),
     [fileQuery],
   )
+  // Whether the notes are on (`GET /api/admin/modules` lists `notes`), `null` until that list is
+  // read. Off, the API mounts no widget route, so none is asked for. Until it is read the page
+  // draws as with the notes on but asks for nothing, so neither setting sees a failed request and
+  // the notes-on page does not change shape when the list arrives.
+  // Attachments (a kind is served) and files (a store) the same way: off, there is no file route
+  // or no store, so no Files tab.
+  const moduleIds = context.moduleIds.value
+  const notes = moduleIds === null ? null : moduleIds.has(`notes`)
+  const attachments = moduleIds === null ? null : moduleIds.has(`attachments`)
+  const filesOn = moduleIds === null ? null : moduleIds.has(`files`)
+  const widgets = overviewWidgets(notes !== false)
   useEffect(() => {
-    if (groupId !== null) state.loadFiles(groupId, fileFilter)
-  }, [groupId, fileFilter])
+    if (groupId !== null && attachments === true && filesOn === true) {
+      state.loadFiles(groupId, fileFilter)
+    }
+  }, [groupId, fileFilter, attachments, filesOn])
+  // The gift lives in billing's routes: asked for once the module list names billing. Billing off,
+  // the read answers 404 and the page shows no gift and no gift action.
+  const billingOn = moduleIds?.has(`billing`) === true
+  useEffect(() => {
+    if (groupId !== null && billingOn) state.loadGift(groupId)
+  }, [groupId, billingOn])
+  const gift = state.gift.value
   const group = state.group.value
   const dialog = state.dialog.value
   const files = state.files.value
@@ -122,6 +149,10 @@ function GroupView(
   const viewerTimeZone = useFormat().timeZone
   const shownGroup = current ? group.detail?.group : undefined
   const timeZone = shownGroup ? groupTimeZone(shownGroup, viewerTimeZone) : viewerTimeZone
+  // Once the group's name is known, the palette lists it under Recent.
+  useEffect(() => {
+    if (shownGroup) context.opened?.({ kind: `group`, id: shownGroup.id, name: shownGroup.name })
+  }, [shownGroup?.id])
   const now = useMemo(() => new Date(), [groupId])
   const [range, setRange] = useState<DateRangeChoice>(() => ({
     preset: OVERVIEW_DEFAULT_PRESET,
@@ -137,9 +168,27 @@ function GroupView(
     )
   }, [timeZone])
   useEffect(() => {
-    if (groupId !== null) overview.open({ groupId, range: range.range, timeZone })
-  }, [groupId, range.range.from, range.range.to, timeZone])
+    if (groupId !== null && notes !== null) {
+      overview.open({ groupId, range: range.range, timeZone }, widgets)
+    }
+  }, [groupId, range.range.from, range.range.to, timeZone, notes])
   const loads = overview.loads.value
+  const onTab = (next: string) =>
+    context.navigate(next === `members` ? path : `${path}?tab=${encodeURIComponent(next)}`, {
+      replace: true,
+    })
+  // The palette's "This page": one command per tab the page shows.
+  usePageCommands(
+    adminGroupPageCommands(
+      t,
+      {
+        shown: current && group.detail !== null,
+        attachments: attachments !== false,
+        files: filesOn !== false,
+      },
+      onTab,
+    ),
+  )
   return (
     <AdminGroupScreen
       detail={current ? group.detail : null}
@@ -157,10 +206,7 @@ function GroupView(
       }}
       fileNotice={shownFiles?.notice ?? null}
       tab={tab}
-      onTab={(next) =>
-        context.navigate(next === `members` ? path : `${path}?tab=${encodeURIComponent(next)}`, {
-          replace: true,
-        })}
+      onTab={onTab}
       dialog={dialog.dialog}
       onOpenDialog={state.openDialog}
       onCloseDialog={state.closeDialog}
@@ -175,7 +221,7 @@ function GroupView(
           viewerTimeZone={viewerTimeZone}
           now={now}
           onRangeChange={setRange}
-          widgets={OVERVIEW_WIDGETS.map((widget) => ({
+          widgets={widgets.map((widget) => ({
             id: widget.id,
             titleKey: widget.titleKey,
             size: widget.size,
@@ -186,6 +232,12 @@ function GroupView(
           onRetry={overview.retry}
         />
       )}
+      notes={notes !== false}
+      attachments={attachments !== false}
+      filesOn={filesOn !== false}
+      gift={billingOn && gift.groupId === groupId ? gift.gift : undefined}
+      billingOn={billingOn}
+      demoAdmin={context.demoAdmin?.value}
       navigate={context.navigate}
     />
   )

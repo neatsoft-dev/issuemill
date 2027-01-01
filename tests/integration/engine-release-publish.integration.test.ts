@@ -2,13 +2,13 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { ghCli } from "@server/engine-queue/github.ts"
 import {
+  ghCli,
   publishingAt,
   type PublishReads,
   releasePublisher,
   sqlPublishSaves,
-} from "@server/engine-queue/release-publish.ts"
+} from "@server/engine-queue/+lib.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { hintsDuring } from "./engine-hints.ts"
 import { migratedSchema } from "./migrated-schema.ts"
@@ -85,16 +85,15 @@ function issueOf(gh: FakeGh): void {
 }
 
 /** Woodpecker and JSR as a test scripts them: the tag's pipeline, its status and JSR's versions. */
-function readsOf(state: { found: string | null; status: string | null; published: boolean }) {
+function readsOf(
+  state: { found: string | false | null; status: string | null; published: boolean },
+) {
   const calls: string[] = []
   const reads: PublishReads = {
-    tagPipeline: (repo, tag) => {
-      calls.push(`lookup ${repo} ${tag}`)
-      return Promise.resolve(state.found)
-    },
-    pipelineStatus: (url) => {
-      calls.push(`status ${url}`)
-      return Promise.resolve(state.status)
+    tagPipeline: (repo, tag, commit, saved) => {
+      calls.push(`verify ${repo} ${tag} ${commit} ${saved}`)
+      const url = saved ?? state.found
+      return Promise.resolve(url ? { url, status: state.status } : url === false ? false : null)
     },
     jsrPublished: (ref) => {
       calls.push(ref)
@@ -129,6 +128,7 @@ Deno.test(`a save to a release that left the stage it read changes nothing`, asy
     expect(await saves.pipeline(checks, PIPELINE)).toBe(false)
     expect(await saves.built(checks)).toBe(false)
     expect(await saves.published(checks)).toBe(false)
+    expect(await saves.resendTried(checks)).toBe(false)
     expect(await saves.error(checks, `tag-build`, `x`)).toBe(false)
     expect(await saves.error(checks, `publish`, `x`)).toBe(false)
     expect(await row(sql, checks)).toEqual({
@@ -198,8 +198,10 @@ Deno.test(`passes follow a tag build to publish and then to done, with one comme
       `release of ${UI} 1.5.0: JSR does not show @spy4x/preact-ui at 1.5.0 yet`,
     ])
     expect(await row(sql, id)).toMatchObject({ stage: `publish`, since: LATER })
-    // The saved pipeline is read again, never looked up twice.
-    expect(calls.filter((call) => call.startsWith(`lookup`))).toHaveLength(1)
+    expect(calls.filter((call) => call.startsWith(`verify`))).toEqual([
+      `verify ${UI} v1.5.0 ${"e".repeat(40)} null`,
+      `verify ${UI} v1.5.0 ${"e".repeat(40)} ${PIPELINE}`,
+    ])
     state.published = true
     expect(await pass()).toEqual([
       `released ${UI} 1.5.0 in code`,
@@ -209,6 +211,49 @@ Deno.test(`passes follow a tag build to publish and then to done, with one comme
     expect(gh.views.get(ISSUE)!.comments.map((comment) => comment.body)).toEqual([BODY])
     expect(await pass()).toEqual([])
     expect(comments(gh)).toBe(1)
+  })
+})
+
+Deno.test(`a lost tag push is sent again once, also across a restart, and its build reaches publish`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, `tag-build`)
+    const gh = fakeGh()
+    const hook = `https://ci.example.com/api/hook?access_token=x`
+    const lost = { id: `41`, event: `push`, action: ``, status_code: 502, number: 0 }
+    gh.hooks.set(UI, [{
+      id: 9,
+      url: hook,
+      deliveries: [{ ...lost, sha: `e`.repeat(40), tag: `v1.5.0` }],
+    }])
+    const state = { found: false as string | false, status: `success`, published: false }
+    const { reads } = readsOf(state)
+    /** A pass of a newly started engine: only the database remembers the last try. */
+    const pass = () => releasePublisher(sql, { reads, github: ghCli(gh.exec) }, () => LATER)()
+    const why = `release of ${UI} 1.5.0: could not verify a Woodpecker pipeline for v1.5.0 at ` +
+      `e`.repeat(40)
+    expect(await pass()).toEqual([
+      why,
+      `release of ${UI} 1.5.0: its tag push was sent again (delivery 41)`,
+    ])
+    expect(await pass()).toEqual([why])
+    expect(gh.redelivered).toEqual([`41`])
+    expect((await publishingAt(sql, `tag-build`))[0].resendTriedAt).toEqual(LATER)
+    state.found = PIPELINE
+    await pass()
+    expect(await row(sql, id)).toMatchObject({ stage: `publish`, pipeline: PIPELINE })
+  })
+})
+
+Deno.test(`a stopped project's pushed tag is followed to its end`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, `tag-build`)
+    await sql`INSERT INTO project_stops (project, reason, updated_by)
+      VALUES ('ringmaster-next', 'broken CI', 1), ('preact-components', 'broken CI', 1)`
+    const gh = fakeGh()
+    issueOf(gh)
+    const { reads } = readsOf({ found: PIPELINE, status: `success`, published: true })
+    await releasePublisher(sql, { reads, github: ghCli(gh.exec) }, () => LATER)()
+    expect(await row(sql, id)).toMatchObject({ stage: `done` })
   })
 })
 

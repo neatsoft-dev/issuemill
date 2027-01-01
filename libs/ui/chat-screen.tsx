@@ -3,27 +3,39 @@
  * read-only run answers. {@link NewChatScreen} asks the first question in the context the owner
  * picks; {@link ChatScreen} shows one chat, each answer with its cost and its run, and asks
  * follow-ups. Both open the chats asked in last on demand. Every text a run wrote, and every
- * question, is untrusted and renders through `AgentText`.
+ * question, is untrusted and renders through `AgentText`: an answer formatted, a question and a
+ * tool call verbatim.
  *
  * @module
  */
 import type { JSX } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
-import { IconChevronDown, IconClock, IconPlus } from "@spy4x/preact-icons"
+import {
+  IconChevronDown,
+  IconClock,
+  IconImage,
+  IconPlus,
+  IconSpinner,
+  IconXMark,
+} from "@spy4x/preact-icons"
 import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
+import { FileInput } from "@spy4x/preact-ui/file-input"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { Rich } from "@spy4x/preact-ui/i18n"
 import { Kbd } from "@spy4x/preact-ui/kbd"
 import { Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
+import { Lightbox } from "@spy4x/preact-ui/lightbox"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { Modal } from "@spy4x/preact-ui/modal"
 import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
 import { SegmentedControl } from "@spy4x/preact-ui/segmented-control"
 import { StatusMark } from "@spy4x/preact-ui/status-mark"
+import { TOUCH_HEIGHT, TOUCH_TARGET } from "@spy4x/preact-ui/touch-target"
 import {
+  CHAT_IMAGE_TYPES,
   CHAT_TEXT_MAX,
   type ChatAnswer,
   type ChatContextName,
@@ -31,18 +43,36 @@ import {
   type ChatTurn,
   type EngineChat,
 } from "@domain/engine"
-import { AgentText, LINK, ReadFailure } from "./engine-parts.tsx"
+import {
+  AgentText,
+  LINK,
+  OfflineCopy,
+  OfflinePage,
+  ReadFailure,
+  ROW_LINK,
+} from "./engine-parts.tsx"
 import { duration, runStatus, usdMicros } from "./engine-overview-text.ts"
-import { useAppText } from "./i18n.ts"
-import type { Navigate } from "./progressive.tsx"
+import { useAppText } from "./shell/i18n.ts"
+import { type Message, messageText } from "./shell/message.ts"
+import type { Navigate } from "./shell/progressive.tsx"
 import { TextComposer } from "./text-composer.tsx"
+import { type DictationProps, useChatDictation } from "./chat-dictation.tsx"
+
+/** The question's image: the stored one's id, if any, and whether another is on its way. */
+export interface ChatImageDraft {
+  id: string | null
+  uploading: boolean
+}
 
 /** The ask form's state and callbacks, the same on both screens. */
-export interface ChatAskProps {
+export interface ChatAskProps extends DictationProps {
   /** Whether this person may ask: an administrator. Left false, the form is not drawn. */
   canAsk: boolean
-  /** The question typed so far. */
-  draft: string
+  /**
+   * The question typed so far. The app passes a signal, and only the form reads `.value`, so a key
+   * draws the form alone, not the turns.
+   */
+  draft: { readonly value: string }
   onDraft: (text: string) => void
   /** Asks the trimmed `text`; never called with an empty one. */
   onAsk: (text: string) => void
@@ -50,6 +80,15 @@ export interface ChatAskProps {
   pending: boolean
   /** Why the last question was not recorded: the API's words, or `null` words for none. */
   sendError: { message: string | null } | null
+  /** The image to send with the question, or `null`. */
+  image: ChatImageDraft | null
+  /** Why an image was not attached or sent: a catalog key, the API's words, or `null`. */
+  imageError: Message | null
+  /** The address of an uploaded image's bytes. */
+  imageSrc: (id: string) => string
+  /** A file picked or pasted; the app checks and uploads it. */
+  onImage: (file: File) => void
+  onRemoveImage: () => void
   /** The owner picked another context; the app opens a new chat in it, never edits this one. */
   onContext: (context: ChatContextName) => void
   /** Follows a link without a page load: the app's router. Left out, links load the page. */
@@ -60,6 +99,8 @@ export interface ChatAskProps {
 export interface ChatHistoryProps {
   /** The chats, newest first; `null` until they load. */
   chats: ChatListRow[] | null
+  hasMore?: boolean
+  listReadAt: string | null
   /** Why the chats (or the open chat) could not be read, or `null`. */
   error: string | null
   onRetry: () => void
@@ -71,8 +112,8 @@ export interface ChatHistoryProps {
 export interface NewChatScreenProps extends ChatAskProps, ChatHistoryProps {
   /** What the answer may read, as the page's address chose it. */
   context: ChatContextName
-  /** Whether "This run" is offered: the page's address names a run. */
-  offerRun: boolean
+  /** The run named in the address, even while another context is selected. */
+  run: string | null
   /**
    * The run the new chat asks about: its page's address and, once read, its title; `null` unless
    * the context is `run`. The history narrows to that run's chats then.
@@ -83,6 +124,7 @@ export interface NewChatScreenProps extends ChatAskProps, ChatHistoryProps {
 export interface ChatScreenProps extends ChatAskProps, ChatHistoryProps {
   /** The chat, or `null` while it loads, when it could not be read, or when there is none. */
   chat: EngineChat | null
+  chatReadAt: string | null
   error: string | null
   /** The id asked for when there is no such chat, else `null`. */
   missing: string | null
@@ -99,10 +141,6 @@ export interface ChatScreenProps extends ChatAskProps, ChatHistoryProps {
   /** Why the last retry was refused: the API's words, or `null` words for none. */
   retryError: { message: string | null } | null
 }
-
-/** A row's whole area is its link, through a stretched `::after`, as on Runs. */
-const ROW_LINK =
-  `font-medium line-clamp-2 wrap-anywhere after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus`
 
 /** Whether `chat` waits on an answer: its last question has no run yet, or its run still runs. */
 export const chatBusy = (chat: EngineChat): boolean => {
@@ -128,8 +166,13 @@ export function NewChatScreen(props: NewChatScreenProps): JSX.Element {
       {props.canAsk
         ? (
           <>
-            <ContextChoice {...props} />
-            <AskForm {...props} label={t.t(`Chat.question`)} autofocus />
+            <ContextChoice {...props} offerRun={props.run !== null} />
+            <AskForm
+              {...props}
+              dictationTarget={`${props.run}:${props.context}`}
+              label={t.t(`Chat.question`)}
+              autofocus
+            />
           </>
         )
         : <p class="text-sm text-muted" data-e2e="chat-read-only">{t.t(`Chat.readOnly`)}</p>}
@@ -228,6 +271,9 @@ function History(
       cancelLabel={t.t(`Chat.close`)}
       dataE2E="chat-history"
     >
+      {props.open && chats !== null && props.listReadAt && (
+        <OfflineCopy page={OfflinePage.Page} at={props.listReadAt} dataE2E="chat-list-copy" />
+      )}
       {!props.open ? null : chats === null && props.error
         ? (
           <ReadFailure
@@ -256,14 +302,21 @@ function History(
           </Card>
         )
         : (
-          <ul
-            class="divide-y divide-subtle rounded-lg border border-subtle bg-surface"
-            data-e2e="chat-list"
-          >
-            {chats.map((row) => (
-              <ChatRow key={row.id} row={row} href={props.chatHref(row.id)} navigate={navigate} />
-            ))}
-          </ul>
+          <>
+            <ul
+              class="divide-y divide-subtle rounded-lg border border-subtle bg-surface"
+              data-e2e="chat-list"
+            >
+              {chats.map((row) => (
+                <ChatRow key={row.id} row={row} href={props.chatHref(row.id)} navigate={navigate} />
+              ))}
+            </ul>
+            {props.hasMore && (
+              <p class="mt-2 text-sm text-muted">
+                {t.t(`Chat.historyLimit`, { count: chats.length })}
+              </p>
+            )}
+          </>
         )}
     </Modal>
   )
@@ -402,10 +455,14 @@ export function ChatScreen(props: ChatScreenProps): JSX.Element {
   return (
     <Stack gap="lg">
       {header(chat.turns[0]?.text ?? t.t(`Chat.title`))}
+      {props.chatReadAt && (
+        <OfflineCopy page={OfflinePage.Page} at={props.chatReadAt} dataE2E="chat-copy" />
+      )}
       <Turns
         chat={chat}
         runHref={props.runHref}
         navigate={navigate}
+        imageSrc={props.imageSrc}
         asked={props.asked}
         retry={props.canAsk ? props : null}
       />
@@ -430,9 +487,10 @@ export function ChatScreen(props: ChatScreenProps): JSX.Element {
 }
 
 function Turns(
-  { chat, runHref, navigate, asked, retry }: {
+  { chat, runHref, imageSrc, navigate, asked, retry }: {
     chat: EngineChat
     runHref: (id: string) => string
+    imageSrc: (id: string) => string
     navigate?: Navigate
     asked: string | null
     /** The retry's state, `null` where this person may not ask. */
@@ -460,6 +518,7 @@ function Turns(
             key={turn.id}
             turn={turn}
             runHref={runHref}
+            imageSrc={imageSrc}
             navigate={navigate}
             retry={retry && index === chat.turns.length - 1 && retryable(turn) ? retry : null}
             onRetry={() => {
@@ -478,9 +537,10 @@ const retryable = (turn: ChatTurn): boolean =>
   turn.answer !== null && turn.answer.status !== `running` && turn.answer.status !== `done`
 
 function Turn(
-  { turn, runHref, navigate, retry, onRetry }: {
+  { turn, runHref, imageSrc, navigate, retry, onRetry }: {
     turn: ChatTurn
     runHref: (id: string) => string
+    imageSrc: (id: string) => string
     navigate?: Navigate
     /** Set on the last turn when it may be retried. */
     retry: Pick<ChatScreenProps, `retrying` | `retryError`> | null
@@ -494,7 +554,8 @@ function Turn(
       <div class="flex flex-col items-end gap-1">
         <div class="max-w-[85%] rounded-lg bg-selected-soft px-4 py-3" data-e2e="chat-question">
           <span class="sr-only">{t.t(`Chat.youAsked`)}</span>
-          <AgentText text={turn.text} />
+          {turn.image ? <TurnImage src={imageSrc(turn.image.id)} /> : null}
+          <AgentText verbatim text={turn.text} />
         </div>
         <time dir="auto" class="text-xs text-muted" dateTime={turn.askedAt}>
           {format.time(turn.askedAt)}
@@ -517,7 +578,7 @@ function Turn(
                 variant="secondary"
                 onClick={onRetry}
                 disabled={retry.retrying}
-                class="min-h-11 w-fit sm:min-h-9"
+                class={`w-fit ${TOUCH_HEIGHT}`}
                 data-e2e="chat-retry"
               >
                 {retry.retrying ? t.t(`Chat.retryingTurn`) : t.t(`Chat.retryTurn`)}
@@ -538,6 +599,40 @@ function Turn(
           : null}
       </div>
     </li>
+  )
+}
+
+/** A question's picture, which opens in the viewer. */
+function TurnImage({ src }: { src: string }): JSX.Element {
+  const t = useAppText()
+  const [broken, setBroken] = useState(false)
+  const [open, setOpen] = useState(false)
+  if (broken) return <p class="mb-2 text-sm text-muted">{t.t(`Chat.imageBroken`)}</p>
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={t.t(`Chat.viewImage`)}
+        onClick={() => setOpen(true)}
+        class="mb-2 block max-w-full cursor-pointer overflow-hidden rounded-md border border-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus"
+      >
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          class="h-40 min-w-24 max-w-full object-cover"
+          onError={() => setBroken(true)}
+        />
+      </button>
+      <Lightbox
+        images={[{ src, alt: t.t(`Chat.turnImage`) }]}
+        index={0}
+        open={open}
+        onClose={() => setOpen(false)}
+        onIndexChange={() => {}}
+        caption={false}
+      />
+    </>
   )
 }
 
@@ -581,27 +676,7 @@ function Answer(
           </p>
         )
         : <p class="text-muted">{t.t(`Chat.noAnswer`)}</p>}
-      {answer.tools.length > 0
-        ? (
-          <details class="group/tools text-sm" data-e2e="chat-tools">
-            {/* The chevron stands in for the marker a flex summary loses, and turns when it opens. */}
-            <summary class="flex min-h-11 w-fit cursor-pointer items-center gap-1 sm:min-h-9 rounded-xs text-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus">
-              {t.t(`Chat.tools`, { count: answer.tools.length })}
-              <IconChevronDown
-                aria-hidden="true"
-                class="size-4 shrink-0 transition-transform group-open/tools:rotate-180"
-              />
-            </summary>
-            <ol class="mt-2 flex flex-col gap-1 border-s border-subtle ps-3">
-              {answer.tools.map((tool, index) => (
-                <li key={`${tool.at}-${index}`} class="text-muted">
-                  <AgentText as="span" text={tool.detail} />
-                </li>
-              ))}
-            </ol>
-          </details>
-        )
-        : null}
+      {answer.tools.length > 0 ? <ToolCalls tools={answer.tools} /> : null}
       <p class="flex flex-wrap items-center gap-x-2 text-sm text-muted" data-e2e="chat-answer-meta">
         {answer.costMicros === null
           ? null
@@ -620,7 +695,7 @@ function Answer(
         <Link
           href={runHref(answer.runId)}
           navigate={navigate}
-          class={`${LINK} inline-flex min-h-11 items-center text-accent sm:min-h-9`}
+          class={`${LINK} inline-flex items-center text-accent ${TOUCH_HEIGHT}`}
           data-e2e="chat-answer-run"
         >
           {t.t(`Chat.openRun`)}
@@ -630,35 +705,206 @@ function Answer(
   )
 }
 
+/** An answer's tool calls, folded. The list is drawn only once it has been opened. */
+function ToolCalls({ tools }: { tools: ChatAnswer[`tools`] }): JSX.Element {
+  const t = useAppText()
+  const [opened, setOpened] = useState(false)
+  return (
+    <details
+      class="group/tools text-sm"
+      data-e2e="chat-tools"
+      onToggle={() => setOpened(true)}
+    >
+      {/* The chevron stands in for the marker a flex summary loses, and turns when it opens. */}
+      <summary
+        class={`flex w-fit cursor-pointer items-center gap-1 ${TOUCH_HEIGHT} rounded-xs text-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus`}
+      >
+        {t.t(`Chat.tools`, { count: tools.length })}
+        <IconChevronDown
+          aria-hidden="true"
+          class="size-4 shrink-0 transition-transform group-open/tools:rotate-180"
+        />
+      </summary>
+      {opened
+        ? (
+          <ol class="mt-2 flex flex-col gap-1 border-s border-subtle ps-3">
+            {tools.map((tool, index) => (
+              <li key={`${tool.at}-${index}`} class="text-muted">
+                <AgentText as="span" verbatim text={tool.detail} />
+              </li>
+            ))}
+          </ol>
+        )
+        : null}
+    </details>
+  )
+}
+
+const ATTACH_ID = `chat-image`
+const ERROR_ID = `chat-image-error`
+
+/** The draft's image: a thumbnail of the stored copy or a spinner, what it is, and Remove. */
+function ImageRow(
+  { image, imageSrc, onRemove }: {
+    image: ChatImageDraft
+    imageSrc: (id: string) => string
+    onRemove: (from: Element) => void
+  },
+): JSX.Element {
+  const t = useAppText()
+  // The thumbnail's address that failed to load, so the next image gets a try of its own.
+  const [broken, setBroken] = useState<string | null>(null)
+  const src = !image.uploading && image.id !== null ? imageSrc(image.id) : null
+  return (
+    <div class="flex min-w-0 items-center gap-3" data-e2e="chat-image-row">
+      <span class="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-subtle text-muted">
+        {src === null
+          ? <IconSpinner aria-hidden="true" class="size-6" />
+          : src === broken
+          ? <IconImage aria-hidden="true" class="size-6" />
+          : <img src={src} alt="" class="size-full object-cover" onError={() => setBroken(src)} />}
+      </span>
+      <span class="min-w-0 text-sm">
+        {t.t(image.uploading ? `Chat.imageUploading` : `Chat.imageAttached`)}
+      </span>
+      <Button
+        type="button"
+        variant="ghost"
+        class={`shrink-0 ${TOUCH_TARGET}`}
+        aria-label={t.t(`Chat.removeImage`)}
+        onClick={(event) => onRemove(event.currentTarget)}
+      >
+        <IconXMark aria-hidden="true" class="size-5" />
+      </Button>
+    </div>
+  )
+}
+
 /**
  * The question's form: a labelled text area, its hint, and Ask. An empty question focuses the
  * field with its error; Ctrl+Enter (⌘+Enter on a Mac) asks from inside the field. The API's
  * refusal shows under the form and takes focus.
  */
-function AskForm(props: ChatAskProps & { label: string; autofocus?: boolean }): JSX.Element {
+function AskForm(
+  props: ChatAskProps & { label: string; autofocus?: boolean; dictationTarget?: string },
+): JSX.Element {
   const t = useAppText()
+  const { image } = props
+  const dictation = useChatDictation(props)
+  const [removed, setRemoved] = useState(false)
+  const [cancelled, setCancelled] = useState(false)
+  // A question waits for this upload, so the disabled form cannot offer its own Remove.
+  const waiting = props.pending && image?.uploading === true
+  const error = messageText(t, props.imageError)
+  const attach = (file: File) => {
+    setRemoved(false)
+    setCancelled(false)
+    props.onImage(file)
+  }
+  const remove = (row: Element) => {
+    // Focus leaves the row before it goes; the attach button is in the same form.
+    row.closest(`form`)?.querySelector<HTMLElement>(`#${ATTACH_ID}`)?.focus()
+    setRemoved(true)
+    setCancelled(false)
+    props.onRemoveImage()
+  }
+  const cancelUpload = () => {
+    setCancelled(true)
+    props.onRemoveImage()
+  }
+  // A clipboard with text pastes as text: documents and spreadsheets copy a picture beside it.
+  const paste = (event: JSX.TargetedClipboardEvent<HTMLTextAreaElement>) => {
+    const data = event.clipboardData
+    if (!data || data.getData(`text/plain`) !== ``) return
+    const files = [...data.files]
+    const file = files.find((f) => f.type.startsWith(`image/`)) ?? files[0]
+    if (!file) return
+    event.preventDefault()
+    attach(file)
+  }
+  const announce = waiting
+    ? t.t(`Chat.askWaits`)
+    : cancelled
+    ? t.t(`Chat.uploadCancelled`)
+    : image
+    ? t.t(image.uploading ? `Chat.imageUploading` : `Chat.imageAttached`)
+    : removed
+    ? t.t(`Chat.imageRemoved`)
+    : undefined
   return (
-    <TextComposer
-      id="chat-question"
-      label={props.label}
-      hint={t.t(`Chat.hint`)}
-      keys={<Rich parts={t.parts(`Chat.keys`)} tags={{ send: () => <Kbd keys="mod+enter" /> }} />}
-      submit={t.t(`Chat.ask`)}
-      submitting={t.t(`Chat.asking`)}
-      empty={t.t(`Chat.empty`)}
-      max={CHAT_TEXT_MAX}
-      draft={props.draft}
-      onDraft={props.onDraft}
-      onSend={props.onAsk}
-      pending={props.pending}
-      error={props.sendError ? props.sendError.message ?? t.t(`Chat.sendFailed`) : null}
-      autofocus={props.autofocus}
-      dataE2E={{
-        form: `chat-form`,
-        input: `chat-input`,
-        submit: `chat-ask`,
-        error: `chat-send-error`,
-      }}
-    />
+    <div class="flex flex-col gap-3">
+      <TextComposer
+        id="chat-question"
+        label={props.label}
+        hint={t.t(`Chat.hint`)}
+        keys={<Rich parts={t.parts(`Chat.keys`)} tags={{ send: () => <Kbd keys="mod+enter" /> }} />}
+        submit={t.t(`Chat.ask`)}
+        submitting={t.t(`Chat.asking`)}
+        empty={t.t(`Chat.empty`)}
+        max={CHAT_TEXT_MAX}
+        draft={props.draft.value}
+        fieldRef={dictation.field}
+        sendDisabled={dictation.busy}
+        onDraft={dictation.edit}
+        onSend={(question) => {
+          setCancelled(false)
+          props.onAsk(question)
+        }}
+        pending={props.pending}
+        error={props.sendError ? props.sendError.message ?? t.t(`Chat.sendFailed`) : null}
+        autofocus={props.autofocus}
+        announce={announce}
+        onPaste={paste}
+        attachment={image || error
+          ? (
+            <div class="flex flex-col gap-2">
+              {image
+                ? <ImageRow image={image} imageSrc={props.imageSrc} onRemove={remove} />
+                : null}
+              {error
+                ? (
+                  <p id={ERROR_ID} role="alert" class="text-sm text-danger wrap-anywhere">
+                    {error}
+                  </p>
+                )
+                : null}
+            </div>
+          )
+          : null}
+        footerStart={
+          <>
+            <FileInput
+              id={ATTACH_ID}
+              appearance="button"
+              accept={CHAT_IMAGE_TYPES.join(`,`)}
+              label={t.t(image ? `Chat.replaceImage` : `Chat.attachImage`)}
+              aria-describedby={error ? ERROR_ID : undefined}
+              onFiles={([file]) => attach(file)}
+              onReject={([refused]) => attach(refused.file)}
+            />
+            {dictation.controls}
+          </>
+        }
+        dataE2E={{
+          form: `chat-form`,
+          input: `chat-input`,
+          submit: `chat-ask`,
+          error: `chat-send-error`,
+        }}
+      />
+      {waiting
+        ? (
+          <Button
+            type="button"
+            variant="secondary"
+            class={`w-full sm:w-auto sm:self-end ${TOUCH_HEIGHT}`}
+            data-e2e="chat-upload-cancel"
+            onClick={cancelUpload}
+          >
+            {t.t(`Chat.cancelUpload`)}
+          </Button>
+        )
+        : null}
+    </div>
   )
 }

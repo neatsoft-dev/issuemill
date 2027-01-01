@@ -36,6 +36,9 @@ export default {
     "other": "· {count} min de leitura",
   },
   "Blog.morePosts": "Mais posts",
+  "Blog.comments": "Comentários",
+  "Blog.commentByNobody": "Um leitor",
+  "Blog.writeComment": "Escrever um comentário",
   "Blog.name": "Blog do {site}",
   "Blog.newsLead":
     "Um e-mail curto quando sai um post novo ou alguma coisa é lançada. Você confirma uma vez por e-mail e sai com um clique.",
@@ -56,6 +59,7 @@ export default {
   "NewsletterForm.email": "E-mail",
   "NewsletterForm.placeholder": "voce@exemplo.com",
   "NewsletterForm.submit": "Inscrever-se",
+  "NewsletterForm.honeypot": "Deixe este campo em branco",
   "NewsletterOff.lead": "Para saber quando o {site} mudar, acompanhe as releases no GitHub.",
   "NewsletterOff.leadClosed": "Para saber quando o {site} mudar, fale comigo.",
   "NewsletterOff.notice":
@@ -63,6 +67,8 @@ export default {
   "NewsletterOff.noticeTitle": "A newsletter está pausada",
   "NewsletterOff.releases": "Releases no GitHub",
   "NewsletterOff.title": "A newsletter do {site}",
+  "NewsletterOff.signupUnavailable":
+    "A inscrição está temporariamente indisponível. Tente novamente em um minuto.",
   "NewsletterPage.about": "Sobre a newsletter",
   "NewsletterPage.description": "Confirme ou cancele sua inscrição na newsletter do {site}.",
   "NewsletterPage.heading": "Receba um e-mail curto quando {site} tiver novidades",
@@ -124,6 +130,8 @@ export default {
   "PostFigure.OfflineSyncDemo.device": "Este aparelho",
   "PostFigure.OfflineSyncDemo.fallback":
     "Offline, uma nota nova é salva no aparelho e marcada como “Aguardando sincronização”. Quando a rede volta, a fila vai para o servidor na ordem em que foi escrita.",
+  "PostFigure.OfflineSyncDemo.noScript":
+    "Mostrado offline, com uma nota aguardando sincronização. Ative o JavaScript para testar você mesmo.",
   "PostFigure.OfflineSyncDemo.full": "Já tem notas suficientes para a demo.",
   "PostFigure.OfflineSyncDemo.lead": "Escreva uma nota offline e depois ligue a rede de novo.",
   "PostFigure.OfflineSyncDemo.network": "Rede",
@@ -141,8 +149,7 @@ export default {
   "PostFigure.QueueOrder.caption":
     "A regra da própria fila, reduzida a um repositório em que toda issue está aberta. Nada do que você escolhe sai desta página.",
   "PostFigure.QueueOrder.fallback":
-    "No caso do post, #105 (p1-critical) começa em seguida, #102 (p1-tooling) espera o milestone, #103 espera #104, #104 está na fila e #101 fica fora do plano enquanto o milestone tiver trabalho.",
-  "PostFigure.QueueOrder.held": "Espera o milestone",
+    "No caso do post, #105 (p1-critical) começa em seguida, #103 espera #104, #104 está na fila, #102 (p1-tooling) está na fila depois do milestone e #101 fica fora do plano enquanto o milestone tiver trabalho.",
   "PostFigure.QueueOrder.issue101": "Exportar notas em CSV",
   "PostFigure.QueueOrder.issue102": "Acelerar o script de testes",
   "PostFigure.QueueOrder.issue103": "Página de cadastro",
@@ -153,21 +160,23 @@ export default {
   "PostFigure.QueueOrder.milestone": "No milestone",
   "PostFigure.QueueOrder.next": "Começa em seguida",
   "PostFigure.QueueOrder.noLabel": "Sem prioridade",
-  "PostFigure.QueueOrder.none": "Nada pode começar: toda issue do plano espera.",
+  "PostFigure.QueueOrder.none": "Nada pode começar: toda issue do plano espera. Ordem: {order}.",
   "PostFigure.QueueOrder.nothing": "Nada",
   "PostFigure.QueueOrder.order": "A fila, em ordem",
   "PostFigure.QueueOrder.out": "Fora do plano",
   "PostFigure.QueueOrder.queued": "Na fila",
-  "PostFigure.QueueOrder.status": "Próxima a começar: #{issue}.",
+  "PostFigure.QueueOrder.status": "Próxima a começar: #{issue}. Ordem: {order}.",
   "PostFigure.QueueOrder.title": "Teste a regra da fila em cinco issues",
   "PostFigure.QueueOrder.waits": "Espera #{issue}",
   "PostFigure.QueueOrder.why.backlog": "Backlog, a mais antiga primeiro.",
   "PostFigure.QueueOrder.why.critical": "p1-critical vem primeiro.",
   "PostFigure.QueueOrder.why.later":
     "Backlog: entra no plano quando o milestone não tem nada para começar.",
-  "PostFigure.QueueOrder.why.low": "p4-low fica de fora, a não ser que esteja no milestone.",
-  "PostFigure.QueueOrder.why.milestone": "No milestone, a mais antiga primeiro.",
-  "PostFigure.QueueOrder.why.tooling": "p1-tooling vem em segundo.",
+  "PostFigure.QueueOrder.why.low":
+    "p4-low: depois do resto do backlog, quando o milestone não tem mais nada para começar.",
+  "PostFigure.QueueOrder.why.milestone": "No milestone: p1-tooling primeiro, depois a mais antiga.",
+  "PostFigure.QueueOrder.why.tooling":
+    "p1-tooling: depois do milestone, a não ser que o milestone inteiro espere ou precise dela antes.",
   "PostFigure.WeeklyPace.ahead": {
     "one": "É {points} ponto percentual à frente do ritmo constante.",
     "many": "São {points} pontos percentuais à frente do ritmo constante.",
@@ -210,6 +219,11 @@ export default {
     "Enviamos um link para você confirmar a inscrição. Ele vale por três dias.",
   "SubscribeForm.sentTitle": "Confira sua caixa de entrada",
   "SubscribeForm.submit": "Inscrever-se",
+  "SubscribeForm.botCheckHandoff":
+    "Só mais um passo: quando a verificação abaixo for concluída, esta página enviará sua inscrição automaticamente. Se nada acontecer, pressione “Inscrever-se”.",
+  "SubscribeForm.botCheckRefused": "Confirme que você é uma pessoa e tente de novo.",
+  "SubscribeForm.botCheckNoScript":
+    "A verificação anti-robô precisa de JavaScript. Ative-o no navegador para se inscrever.",
   "SubscribeForm.title": "Receba as novidades por e-mail",
   "SubscriptionConfirm.askAgain": "Pedir um link novo",
   "SubscriptionConfirm.confirming": "Confirmando…",
@@ -443,7 +457,7 @@ export default {
     "Então coloque o {site} em um servidor, e sob um usuário, que guarde só o que você aceita deixar ao alcance dos agentes.",
   "Security.loginsTitle": "De quem são a assinatura e os logins que ele usa",
   "Security.loginsText1":
-    "Seus. Cada execução entra com a <subscription>assinatura do Claude</subscription> que você escolheu para aquele projeto, e o custo dela conta nessa assinatura. O {site} não aceita chaves de API, e uma execução nunca recorre a outra conta.",
+    "Seus. Cada execução do Claude Code entra com a conta que você escolheu para o projeto dela: uma <subscription>assinatura do Claude</subscription> ou uma chave de API da Anthropic. O custo da execução é contabilizado nessa conta. Uma execução só pode começar em outra conta se você colocar as duas no mesmo grupo.",
   "Security.loginsText2":
     "O login do Claude é um arquivo no seu servidor, entregue só ao Claude Code quando uma execução começa. Nenhuma linha de comando, log, página ou linha de banco de dados do {site} guarda esse login. O trabalho no GitHub acontece com o login do GitHub que você dá ao servidor.",
   "Security.termsTitle": "O que dizem os termos da Anthropic",
@@ -463,7 +477,7 @@ export default {
   "Security.stopLimit":
     "<b>Limites diários.</b> Cada conta tem um <limit>limite diário</limit> em dólares. Quando ele é atingido, nenhuma execução nova começa nessa conta até o dia seguinte; uma execução que já está rodando termina. Uma conta nova começa em US$ 0, então nada roda até você definir um limite.",
   "Security.stopPause":
-    "<b>Pausa.</b> A página Limites pausa novas execuções, até um horário que você escolhe ou até você retomar. O {site} também se pausa sozinho por um tempo quando duas execuções lead seguidas falham, depois tenta de novo e avisa você se elas continuarem falhando.",
+    "<b>Pausa.</b> A página Limites pausa novas execuções, até um horário que você escolhe ou até você retomar. Quando duas execuções lead seguidas falham em uma mesma conta, o {site} passa um tempo sem iniciar novas execuções lead nessa conta, depois tenta de novo e avisa você se as falhas continuarem.",
   "Security.stopNow":
     "<b>Parar.</b> A página de uma execução permite pará-la agora ou pedir que ela conclua o trabalho em até 10 minutos.",
   "Security.reviewTitle": "O revisor, a CI e o que eles podem deixar passar",
@@ -517,13 +531,13 @@ export default {
     "Cada conta tem um limite diário em dólares. O ritmo semanal ordena o trabalho e não interrompe nada.",
   "Dev.queueTitle": "Como a fila escolhe a próxima issue",
   "Dev.queueOrder":
-    "A fila lê as issues abertas no GitHub que você mesmo abriu, nunca uma issue que outra pessoa escreveu. Issues com o label <code>p1-critical</code> vêm primeiro. Depois vem a milestone com o prazo mais próximo, e as correções de ferramentas com o label <code>p1-tooling</code> esperam até o trabalho dela terminar. Sem milestone, ela pega o backlog.",
+    "A fila lê as issues abertas no GitHub que você mesmo abriu, nunca uma issue que outra pessoa escreveu. Issues com o label <code>p1-critical</code> vêm primeiro. Depois vem o milestone com o prazo mais próximo. As correções de ferramentas com o label <code>p1-tooling</code> ocupam as vagas de execução que o milestone deixa livres e passam na frente quando ele precisa delas primeiro. Sem milestone, a fila pega o backlog.",
   "Dev.queuePlan":
     "Uma execução de planejamento, que também é o Claude Code, coloca o backlog de cada repositório em ordem. Depois, o código escolhe seguindo essa ordem. Até a próxima execução de planejamento, o próprio código classifica cada issue nova.",
   "Dev.queueBlocked":
     "Uma issue que o GitHub mostra como bloqueada por uma issue aberta fica esperando. Ela volta para a fila assim que as issues que a bloqueiam são fechadas.",
   "Dev.queueProjects":
-    "Entre projetos, o código decide de quem é a próxima issue, a partir do que você define em Prioridades. Um projeto que ficou sem execução por mais tempo que a sua espera máxima vem primeiro. Depois vêm os projetos em que você foca hoje. Em seguida, o modo divisão dá execuções a cada projeto pelo peso dele nas últimas 24 horas, e o modo estrito segue a sua ordem.",
+    "Entre projetos, o código decide de quem é a próxima issue, a partir do que você define em Prioridades. Um projeto que ficou sem execução por mais tempo que a sua espera máxima vem primeiro. Em seguida, cada projeto recebe execuções pelo peso dele nas últimas 24 horas, e a sua ordem decide os empates.",
   "Dev.runsTitle": "Uma execução lead por issue, no próprio worktree",
   "Dev.runsLead":
     "Cada issue recebe uma execução lead: o Claude Code em modo headless com um briefing por escrito, no próprio git worktree e na própria branch. O lead abre o pull request e corrige o que falha.",
@@ -537,7 +551,7 @@ export default {
   "Dev.unitLead":
     "Cada execução começa como uma unidade de usuário transitória do systemd, via <code>systemd-run --user</code>. A unidade continua viva depois do que a iniciou, e o systemd aplica os limites dela:",
   "Dev.unitDeadline":
-    "O prazo. Uma execução lead tem 3 horas; depois disso, o systemd a interrompe.",
+    "O último recurso. O próprio motor interrompe uma execução lead após 3 horas de trabalho; este limite encerra a que ele não conseguiu interromper.",
   "Dev.unitKill": "Quando a unidade para, todo processo que a execução iniciou para junto.",
   "Dev.unitMemory": "No máximo 8 GB de memória.",
   "Dev.unitTasks": "No máximo 4.000 processos e threads.",
@@ -701,7 +715,7 @@ export default {
   "CmpHosted.short2":
     "Nas páginas que li, cada um começa a partir de uma tarefa que uma pessoa passa para ele.",
   "CmpHosted.short3":
-    "O {site} roda apenas o Claude Code. Se o seu time vive no ChatGPT, no GitHub ou nas ferramentas do Google, o agente desse fornecedor é a melhor escolha.",
+    "O {site} foi feito para o Claude Code. Ele também consegue rodar o OpenAI Codex e o Google Antigravity, mas esse suporte é experimental. Se o seu time vive no ChatGPT, no GitHub ou nas ferramentas do Google, o agente desse fornecedor é a melhor escolha.",
   "CmpHosted.factsTitle": "Os agentes hospedados, um por um",
   "CmpHosted.factsText":
     "Cada linha tem link para a página do fornecedor onde li a informação, com o dia. Os preços estão em dólares americanos, sem impostos.",
@@ -816,7 +830,7 @@ export default {
     "Uma tarefa que precisa da sua escolha espera por você, e toda manhã um relatório curto conta o que aconteceu.",
   "Hiw.queueTitle": "A fila: o que vem a seguir",
   "Hiw.queueText":
-    "As issues do GitHub abertas nos seus projetos viram tarefas, exceto as de baixa prioridade fora de uma milestone e as marcadas como aguardando você. Um código, não um modelo de IA, coloca as tarefas em ordem: primeiro o trabalho crítico, depois a milestone com o prazo mais próximo, depois o resto do backlog. Uma tarefa bloqueada por outra tarefa aberta espera até que essa seja fechada.",
+    "As issues do GitHub abertas nos seus projetos viram tarefas, exceto as marcadas como aguardando você. Um código, não um modelo de IA, coloca as tarefas em ordem: primeiro o trabalho crítico, depois o milestone com o prazo mais próximo, depois o resto do backlog, com as de baixa prioridade por último. Uma tarefa bloqueada por outra tarefa aberta espera até que essa seja fechada.",
   "Hiw.queueLink": "Como a fila funciona",
   "Hiw.runTitle": "A execução: um agente faz o trabalho",
   "Hiw.runText":
@@ -866,38 +880,38 @@ export default {
   "HiwQueue.crumb": "A fila",
   "HiwQueue.h1": "Como o {site} escolhe a próxima tarefa",
   "HiwQueue.lead":
-    "Um código, não um modelo de IA, decide qual <issue>issue do GitHub</issue> vem a seguir: pelos labels, pela milestone a que ela pertence e pelas issues que a bloqueiam. Só uma <run>execução</run> trabalha em uma issue de cada vez.",
+    "Um código, não um modelo de IA, decide qual <issue>issue do GitHub</issue> vem a seguir: pelos labels, pelo milestone a que ela pertence e pelas issues que a bloqueiam. Só uma <run>execução</run> trabalha em uma issue de cada vez.",
   "HiwQueue.seeTitle": "O que você vê",
   "HiwQueue.see1":
-    "A página Prioridades do painel define como seus projetos dividem o trabalho. Cada projeto recebe um peso de 0 a 10, e você pode marcar um como “Foco de hoje” para colocá-lo em primeiro. Você também escolhe o tempo máximo que um projeto pode esperar a vez dele: seis horas, a menos que você mude.",
+    "A página Prioridades do painel define como seus projetos dividem o trabalho. Cada projeto recebe um peso de 0 a 10. Você também escolhe o tempo máximo que um projeto pode esperar a vez dele: seis horas, a menos que você mude.",
   "HiwQueue.see2":
-    "Na seção Divisão, na mesma página, você escolhe um de dois modos. O modo de divisão reparte as vagas de execução livres conforme o peso de cada projeto nas últimas 24 horas. O modo estrito distribui essas vagas na ordem que você definiu.",
+    "As vagas de execução livres são repartidas conforme o peso de cada projeto nas últimas 24 horas: um projeto com o dobro do peso recebe cerca do dobro do tempo. A ordem que você define na mesma página decide os empates.",
   "HiwQueue.decidesTitle": "Como ele decide",
   "HiwQueue.decides1":
-    "Dentro de um projeto, o trabalho crítico vem primeiro. Depois vêm as issues da milestone com o prazo mais próximo, e então o resto do backlog, na ordem definida pela última execução de planejamento. Correções nas ferramentas que os agentes usam esperam enquanto a milestone ainda tem trabalho, a não ser que ela precise delas.",
+    "Dentro de um projeto, o trabalho crítico vem primeiro. Depois vêm as issues do milestone com o prazo mais próximo, e então o resto do backlog, na ordem definida pela última execução de planejamento. Correções nas ferramentas que os agentes usam ocupam as vagas de execução que o milestone deixa livres e passam na frente quando ele precisa delas primeiro.",
   "HiwQueue.decides2":
-    "Entre projetos, vai primeiro o que esperou mais do que o tempo máximo que você definiu, depois o marcado como Foco de hoje. Em seguida, no modo de divisão, vem o projeto com menos horas de execução para o seu peso; quando dois estão próximos, o <pace>ritmo semanal</pace> das contas deles decide. No modo estrito, decide a ordem que você definiu.",
+    "Entre projetos, vai primeiro o que esperou mais do que o tempo máximo que você definiu. Em seguida vem o projeto com menos horas de execução para o seu peso. Quando dois estão próximos, decide o <pace>ritmo semanal</pace> das contas deles e, depois, a ordem que você definiu.",
   "HiwQueue.decides3":
     "Uma issue que o GitHub mostra como bloqueada por outra issue aberta espera. Quando todas as que a bloqueiam são fechadas, ela volta sozinha para a fila.",
   "HiwQueue.notTitle": "O que ele não faz",
   "HiwQueue.not1":
-    "Ele nunca inicia uma segunda execução em uma issue que já tem uma. Ele não inicia nada novo enquanto seu <server>servidor</server> está ocupado: acima de 40% de pressão de CPU, ou com mais de quatro pipelines de teste esperando.",
+    "Ele nunca inicia uma segunda execução em uma issue que já tem uma. Ele não inicia nada novo enquanto seu <server>servidor</server> está ocupado, acima de 40% de pressão de CPU. Os reparos e o trabalho já iniciado continuam.",
   "HiwQueue.not2":
     "Ele não aceita trabalho de estranhos. Uma issue escrita por outra pessoa espera por você em “Precisa de você” em vez de entrar na fila.",
   "HiwQueue.exampleTitle": "No uso real",
   "HiwQueue.example1":
     "De {from} a {to}, a fila iniciou {runs} execuções em {projects} dos meus projetos, e {merged} pull requests foram mesclados.",
-  "HiwQueue.videoTitle": "Como a fila escolhe a próxima tarefa, e como você muda a ordem",
+  "HiwQueue.videoTitle":
+    "Como a fila escolhe a próxima tarefa e como os projetos dividem o tempo de execução",
   "HiwQueue.video1":
     "Um cartão de título: “{site}. Como funciona: o código escolhe a próxima tarefa.”",
   "HiwQueue.video2":
-    "A página Prioridades lista os projetos na ordem em que você quer vê-los feitos: shop, ringmaster, seed, ts-libs e preact-components. Um botão “Foco de hoje” ao lado de cada um coloca esse projeto em primeiro até a meia-noite.",
+    "A página Prioridades mostra o peso de cada projeto. O issuemill tem peso 3 e o seed tem peso 2.",
   "HiwQueue.video3":
-    "A página do projeto seed lista a fila dele, e cada tarefa diz por que está ali. Um bug marcado como crítico, “Password reset link expires at once”, vem primeiro. Depois “Invite teammates by link”, do marco Teams. Depois “Export notes as Markdown”, do backlog.",
+    "A página do projeto seed lista a fila dele, e cada tarefa diz por que está ali. Um bug marcado como crítico, “Password reset link expires at once”, vem primeiro. Depois “Invite teammates by link”, do milestone Teams. Depois “Export notes as Markdown”, do backlog.",
   "HiwQueue.video4":
-    "De volta a Prioridades, seed sobe para o topo da lista e a ordem é salva. A página diz que seed recebe a próxima execução livre.",
-  "HiwQueue.video5":
-    "Em Agora, a próxima execução começa no bug crítico de seed. A ordem é uma regra que você pode ler e mudar, nunca um palpite.",
+    "De volta à página Prioridades, dois cliques no botão “+” aumentam o peso do seed de 2 para 4. Quando você clica em “Salvar”, o seed ganha uma parcela maior do tempo de execução.",
+  "HiwQueue.video5": "Na página Agora, a próxima execução começa pelo bug crítico do seed.",
   "HiwQueue.video6": "Um cartão final: “antonshubin.com”.",
   "HiwReviewer.title": "Revisão de código com IA antes do merge: como o {site} controla",
   "HiwReviewer.description":
@@ -946,7 +960,7 @@ export default {
   "HiwLimits.see1":
     "A página Limites mostra o gasto de hoje de cada conta em relação ao limite diário dela, e uma linha com o <pace>ritmo semanal</pace>, como “Atrás do ritmo: 62% da semana restante · reinicia em 30 horas”.",
   "HiwLimits.see2":
-    "Cada conta cobre os projetos que fazem login com ela. Uma execução sempre usa a conta do próprio projeto e nunca pega emprestada a de outro.",
+    "Cada conta cobre os projetos que fazem login com ela. Uma execução usa a conta do próprio projeto e só pode começar em outra se você colocar as duas no mesmo grupo.",
   "HiwLimits.decidesTitle": "Como ele decide",
   "HiwLimits.decides1":
     "O dia começa quando o seu próprio dia começa. Um limite pode ser qualquer valor inteiro em dólares, a partir de US$ 0, e um limite de US$ 0 não inicia nada para aquela conta.",
@@ -1088,7 +1102,8 @@ export default {
     "Código pronto em cada execução. De {from} a {to}, nos meus projetos, {done} de {runs} execuções terminaram a tarefa e {parked} a passaram para a próxima execução; as outras me fizeram uma pergunta, foram bloqueadas ou falharam.",
   "Service.limitTerms":
     "Que a Anthropic mantenha seus termos e limites como estão hoje. Se eles mudarem, o que sua assinatura permite também pode mudar.",
-  "Service.limitAgents": "Agentes além do Claude Code. Hoje o {site} roda apenas o Claude Code.",
+  "Service.limitAgents":
+    "Agentes além do Claude Code. O {site} também consegue rodar alguns outros, mas esse suporte é experimental.",
   "Service.questionsTitle": "Perguntas",
   "Service.otherTitle": "Não é o que você procura?",
   "Service.cardSetup": "Instalação, {setup} preço fechado",

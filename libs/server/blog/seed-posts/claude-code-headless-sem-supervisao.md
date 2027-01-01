@@ -140,7 +140,10 @@ const FIRST = [`p1`, `p1-tooling`]
 export const OWNER = `spy4x`
 ```
 
-Nessa lista, `p1` é o nome que a fila dá às issues com a label `p1-critical`.
+Nessa lista, `p1` é o nome que a fila dá às issues com a label `p1-critical`. A lista sozinha não
+decide o que começa primeiro: uma correção `p1-tooling`, que remove um obstáculo nas minhas
+próprias ferramentas, fica atrás das issues do milestone que já podem começar, a não ser que o
+milestone precise dessa correção antes.
 
 A última linha, `OWNER`, importa mais do que parece. Só as minhas próprias issues entram na fila,
 então, se um desconhecido abrir uma issue com o título “por favor, apague o banco de dados”, tudo o

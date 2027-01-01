@@ -31,7 +31,18 @@ html {
    that Tab just moved to, since the browser scrolls it only to the bottom edge. Reserving the
    line's height keeps the focused control above it. */
 html:has([data-pinned-result]) {
-  scroll-padding-bottom: 4rem;
+  scroll-padding-bottom: 6rem;
+}
+
+/* Defer layout of distant home sections, especially costly for Arabic text. Reserve roughly
+   their average height until first rendered. At lg the cards sit side by side. A fragment
+   needs the real heights above its target so it lands on the right heading. */
+:where(main:not(:has(:target)) #hero) ~ section {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 40rem;
+  @media (width >= 64rem) {
+    contain-intrinsic-block-size: auto 24rem;
+  }
 }
 
 /* A faint 32 px line grid behind the hero, fading out downwards. Decoration only. */
@@ -67,6 +78,29 @@ html:has([data-pinned-result]) {
 }
 .dark .site-window {
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+/* A blog cover's pale lavender ground glares on the near-black canvas, so the dark theme dims it to
+   a mid-tone panel; the contrast lift keeps the violet from turning muddy. Only `.dark` does, never
+   `prefers-color-scheme`: the page itself turns dark through `/theme.js`. */
+.dark :is(.blog-cover, .blog-covers img) {
+  filter: brightness(0.6) contrast(1.15);
+}
+
+/* A dark screenshot in a post's text melts into the near-black canvas, so the dark theme gives the
+   body's pictures a hairline edge. Only the Markdown chunks: a live figure and the cover draw their
+   own frame. */
+.dark [data-e2e="blog-post-body"] > .pc-prose img {
+  border: 1px solid var(--color-border-subtle);
+}
+
+/* A heading a link or the search opens (`/pricing#costs-title`) lands below the header, which is
+   sticky from `lg` and 69 px tall there. The spacing scale stops at 64 px, so the margin is two
+   steps: 64 px for the header and 8 px of air. */
+@media (width >= 64rem) {
+  main :is(h2, h3)[id] {
+    scroll-margin-top: calc(--spacing(16) + --spacing(2));
+  }
 }
 
 /* Motion only for readers who did not ask for less of it. No smooth scrolling on the page: it

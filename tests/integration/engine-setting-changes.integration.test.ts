@@ -5,11 +5,14 @@ import { UserRole } from "@domain/identity"
 import { CEILING_SET_EVENT, type SettingChanges } from "@domain/engine"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
-import { setCeiling } from "@server/engine-settings/ceiling.ts"
-import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
-import { readLoadLimits, setLoadLimits } from "@server/engine-settings/load-limits.ts"
-import { setProjectLive } from "@server/engine-settings/live.ts"
-import { setPause } from "@server/engine-settings/pause.ts"
+import {
+  readLoadLimits,
+  setCeiling,
+  setLeadLimit,
+  setLoadLimits,
+  setPause,
+  setProjectLive,
+} from "@server/engine-settings/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -96,14 +99,17 @@ Deno.test(`a change by a person with no name reads their sign-in address`, async
 
 Deno.test(`a pause with neither actor nor request reads as the engine`, async () => {
   await withSchema(async (sql, app) => {
-    // As the old failure pause set it, before failed leads held only their account.
-    const set = await setPause(sql, `two runs failed`, null, { userId: null, requestId: null })
+    // As a script sets it, with no signed-in person.
+    const set = await setPause(sql, `moving to a new server`, null, {
+      userId: null,
+      requestId: null,
+    })
     expect(set.outcome).toBe(`set`)
     expect((await changes(app)).pause).toMatchObject({ by: null, engine: true })
   })
 })
 
-Deno.test(`a change by an account deleted since reads as a deleted account, not the engine`, async () => {
+Deno.test(`deleting an account leaves its setting change unattributed`, async () => {
   await withSchema(async (sql, app) => {
     const gone = await account(sql, `Gone`, `Person`, `gone@example.com`)
     expect((await setCeiling(sql, 2, 0, by(gone))).outcome).toBe(`set`)
@@ -169,7 +175,7 @@ Deno.test(`a load-limits set names who set them and when, and no other setting`,
   await withSchema(async (sql, app) => {
     const owner = await account(sql, `Ada`, `Lovelace`)
     const known = await readLoadLimits(sql)
-    const value = { ...known, pressure: 60, finishCap: 3 }
+    const value = { pressure: 60 }
     expect((await setLoadLimits(sql, value, known, by(owner))).outcome).toBe(`set`)
     const [{ at }] = await sql<{ at: Date }[]>`SELECT created_at AS at FROM audit_events`
     const read = await changes(app)

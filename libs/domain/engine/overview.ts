@@ -6,17 +6,24 @@ import type { Priorities } from "./priorities.ts"
 import type { Provider } from "./provider.ts"
 import type { RunMode } from "./run-mode.ts"
 
+/** An account whose sign-in expired: the run that raised its hold, by the run's id and name. */
+export interface SignInHold {
+  id: string
+  account: string
+  name: string
+}
+
 /**
- * The overview of all projects, as `GET /api/engine/overview` answers it, or of one project, as
- * `GET /api/engine/projects/:name` does. Times are ISO strings.
+ * What Now shows, as `GET /api/engine/overview` answers it, or one project's page, as
+ * `GET /api/engine/projects/:name` does. Times are ISO strings. The admin app reads more
+ * ({@link AdminOverview}).
  */
 export interface EngineOverview {
   /** The moment the overview was read. */
   now: string
   /**
-   * The project the cards are scoped to; `null` for all projects. A project's page has its own key
-   * figures, runs, spend, queue and waiting rows; the banner's runs are its own too, while the
-   * pause, the group limits' sum, today's spend, the stalls and the last import stay the engine's.
+   * The project the cards are scoped to; `null` for all projects. A project's page has its own
+   * runs, spend, queue and waiting rows.
    */
   project: string | null
   /**
@@ -24,23 +31,27 @@ export interface EngineOverview {
    * links it; `null` on the overview of all projects.
    */
   repo: string | null
-  /** The projects that have a page, most runs first ({@link projectNames}). */
-  projects: string[]
-  /** True when the mirror holds no run of any project and no imported session yet. */
-  empty: boolean
-  banner: BannerFacts
+  /**
+   * The projects that have a page, most runs first ({@link projectNames}); `null` on a project's
+   * page.
+   */
+  projects: string[] | null
+  /** The engine's state; `null` on a project's page. */
+  banner: OverviewBanner | null
   /** One live sign-in hold per visible account, linked to the job that raised it. */
-  signIns?: { id: string; account: string; name: string }[]
-  /** What the lead's runs that started on the engine's local day cost, in micros (millionths of a dollar). */
-  todayMicros: number
-  kpis: EngineKpis
-  /** Spend per day by kind of session, for the last {@link DAILY_DAYS} local days. */
-  daily: EngineDaily
-  /** The last {@link RUNS_SHOWN} lead runs, newest first. */
-  runs: EngineRun[]
+  signIns?: SignInHold[]
+  /**
+   * The groups that stand still now, oldest first; absent on a project's page, in the admin app's
+   * overview and from an older server.
+   */
+  standstills?: Standstill[]
+  /** Now's key figures; `null` on a project's page. */
+  kpis: EngineKpis | null
+  /** The last {@link RUNS_SHOWN} lead runs, newest first; `null` on Now. */
+  runs: EngineRun[] | null
   /** Every run with status `running`, newest first, each with its newest progress note. */
   running: RunningRun[]
-  /** True when some project's lead limit is above 0, so the lead may start runs. */
+  /** True when a visible project is live, including those without a project cap. */
   anyLeadLimit: boolean
   /**
    * The project's lead limit on its page, as {@link ProjectListRow.leadLimit} reads it; `null` on
@@ -60,8 +71,44 @@ export interface EngineOverview {
    */
   spend7Micros: number | null
   waiting: EngineWaiting
+  /** `null` on Now. */
+  queue: EngineQueue | null
+}
+
+/**
+ * An open stretch in which a group with queued work and room under its daily limit started no lead
+ * run, old enough for its push (docs/queue-pushes.md, "Standstill pushes").
+ */
+export interface Standstill {
+  id: string
+  group: GroupRef
+  /** When the group last could have started work and did not. */
+  startedAt: string
+  /** The newest cause, in the engine's words. */
+  cause: string
+  /** Whether {@link cause} is the overall ceiling of lead runs, so a running run must end first. */
+  ceiling: boolean
+  /** The red mains of the group's live projects, each with the issue that fixes it, if any. */
+  redMains: { repo: string; issue: string | null }[]
+}
+
+/**
+ * The admin app's overview of all projects, as `GET /api/admin/engine/overview` answers it: Now's,
+ * and the cards only its Engine page shows.
+ */
+export interface AdminOverview extends EngineOverview {
+  /** True when the mirror holds no run of any project and no imported session yet. */
+  empty: boolean
+  projects: string[]
+  banner: BannerFacts
+  /** What the lead's runs that started on the engine's local day cost, in micros (millionths of a dollar). */
+  todayMicros: number
+  kpis: EngineKpis
+  /** Spend per day by kind of session, for the last {@link DAILY_DAYS} local days. */
+  daily: EngineDaily
+  runs: EngineRun[]
   queue: EngineQueue
-  /** The cards across projects; `null` on a project's page, which never shows them. */
+  /** The cards across projects. The server always reads them; the screen shows none for `null`. */
   acrossProjects: EngineAcrossProjects | null
 }
 
@@ -124,7 +171,7 @@ export interface ProjectSpend {
   sessions: number
 }
 
-/** One kind of lost time: open lessons of one category, or the measured CI waits. */
+/** One kind of lost time: the recorded lessons of one category, or the measured CI waits. */
 export interface TimeLost {
   /** The category's name ({@link categoryName}), such as "CI wait". */
   label: string
@@ -273,10 +320,7 @@ export interface ProjectListRow {
   name: string
   /** Its runs going now. */
   running: number
-  /**
-   * Its lead limit: the one set in this instance, else the old engine's (mirrored), else 0, which
-   * the page reads as "Off".
-   */
+  /** The project cap. Zero, including a missing row, means unlimited. */
   leadLimit: number
   /** Its queue items with status `queued`: those waiting for a free lead slot. */
   queued: number
@@ -309,7 +353,7 @@ export interface EngineProjectList {
   /** The lead ceiling in force, as `engine.ceiling.set` compares it: 0 is none. */
   ceiling: number
   /**
-   * The load-hold limits in force on a live pass, as `engine.load_limits.set` compares them.
+   * The load-hold limit in force on a live pass, as `engine.load_limits.set` compares it.
    * Absent from an older server: Limits shows no load hold.
    */
   loadLimits?: LoadLimits
@@ -359,9 +403,9 @@ export interface PlanOrder {
 export interface SettingChange {
   /** When, ISO 8601. */
   at: string
-  /** The person's name (else their sign-in address); `null` for the engine or a deleted account. */
+  /** The person's name or sign-in address, or `null` for the engine or an unknown source. */
   by: string | null
-  /** True when no person made it: its audit row has neither actor nor request. */
+  /** True when the audit row has neither actor nor request. */
   engine: boolean
 }
 
@@ -411,8 +455,8 @@ export interface EngineQueueItem {
   status: string
   /**
    * Why the planner queued the item where it is (`engine_queue.source`): `p1`, `p1-tooling`,
-   * `tooling`, `milestone:<title>`, `backlog`, `backlog:p4-low`, `backlog:p5-someday` or
-   * `unblock:<issue>`; empty when nothing set one.
+   * `tooling`, `milestone:<title>`, `backlog`, `backlog:p4-low`, `backlog:p5-someday`,
+   * `unblock:<issue>` or `unfinished`; empty when nothing set one.
    */
   source: string
   reason: string | null
@@ -484,7 +528,7 @@ export interface DecisionChoice {
   detail: string
 }
 
-/** One repository the engine could not read on its last try. */
+/** One repository the engine could not read, or read only in part, on its last try. */
 export interface WaitingFailure {
   repo: string
   at: string
@@ -494,8 +538,8 @@ export interface WaitingFailure {
 /** The reason of a blocked queue item that has none. */
 export const BLOCKED_REASON = `Failed twice and needs a look.`
 
-/** Everything the "Needs you" banner decides from. */
-export interface BannerFacts {
+/** The engine's state as Now shows it. */
+export interface OverviewBanner {
   now: string
   /** Why a pass is paused (`readPassPause`); `null` while the lead runs. */
   paused: string | null
@@ -505,7 +549,7 @@ export interface BannerFacts {
    * older copy: Now shows no end.
    */
   pausedUntil?: string | null
-  /** Today's spend in micros, millionths of a dollar ({@link EngineOverview.todayMicros}). */
+  /** Today's spend in micros, millionths of a dollar ({@link AdminOverview.todayMicros}). */
   todayMicros: number
   /**
    * The sum of the daily limits of the groups that own an account (on Now, of those the reader
@@ -515,9 +559,13 @@ export interface BannerFacts {
   limitsUsd: number
   /**
    * The groups held for the rest of the engine's day: each owns an account and has spent its
-   * daily limit, above 0, by name. Engine-wide, even on a project's page.
+   * daily limit, above 0, by name; on Now and the admin app, of those the reader sees.
    */
   held: GroupLimit[]
+}
+
+/** Everything the admin app's "Needs you" banner decides from. */
+export interface BannerFacts extends OverviewBanner {
   /** The runs that started in the last 24 hours. */
   runs: BannerRun[]
   /** End times of the headless stalls of the last 24 hours. */

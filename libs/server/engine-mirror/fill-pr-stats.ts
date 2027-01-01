@@ -6,9 +6,8 @@
  * @module
  */
 import type postgres from "postgres"
-import type { MappedRow } from "./read-snapshot.ts"
-import { PR_STATS_TABLE } from "./tables.ts"
-import { recordShape, type WriteCounts } from "./write-table.ts"
+import { type MappedRow, PR_STATS_TABLE, recordShape } from "@server/engine-import/+lib.ts"
+import type { WriteCounts } from "./write-table.ts"
 
 /** The columns the fill reads from the old file: the key and the three it may fill. */
 const FILLED = [`url`, `title`, `merge_commit`, `main_ci`] as const

@@ -1,7 +1,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { MEMORY_MAX, TASKS_MAX } from "@server/engine-runs/systemd-runner.ts"
-import { LEAD_DEADLINE_SEC } from "@server/engine-queue/starter.ts"
+import { MEMORY_MAX, runtimeMaxSec, TASKS_MAX } from "@server/engine-runs/+lib.ts"
+import { LEAD_DEADLINE_SEC } from "@server/engine-queue/+lib.ts"
 import Developers, { DEVELOPERS_PATH } from "./routes/[[lang]]/developers.tsx"
 import { contactPath } from "./contact-path.ts"
 import { stageActions } from "./config.ts"
@@ -34,7 +34,7 @@ describe(`the developers page`, () => {
     const body = main((await get(DEVELOPERS_PATH)).html)
     for (
       const property of [
-        `RuntimeMaxSec=${LEAD_DEADLINE_SEC}`,
+        `RuntimeMaxSec=${runtimeMaxSec(LEAD_DEADLINE_SEC)}`,
         `KillMode=control-group`,
         `MemoryMax=${MEMORY_MAX}`,
         `TasksMax=${TASKS_MAX}`,

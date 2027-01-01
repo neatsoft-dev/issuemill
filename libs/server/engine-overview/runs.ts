@@ -499,18 +499,12 @@ export async function readRunning(
 }
 
 /**
- * Both engines' runs that started in the last 24 hours, of `project` when given, newest first, for
- * the banner.
+ * Both engines' runs that started in the last 24 hours, newest first, for the admin app's banner.
  */
-export async function readRecentRuns(
-  sql: postgres.Sql,
-  now: Date,
-  project: string | null = null,
-): Promise<BannerRun[]> {
+export async function readRecentRuns(sql: postgres.Sql, now: Date): Promise<BannerRun[]> {
   const since = new Date(now.getTime() - 24 * 60 * 60 * 1000)
   return [...await readRunFacts(sql, since), ...await readNewRunFacts(sql, since)]
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
-    .filter((run) => project === null || run.project === project)
     .map(({ id, issue, project, status, startedAt, costMicros }) => ({
       id,
       issue,

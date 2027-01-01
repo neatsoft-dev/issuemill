@@ -1,22 +1,34 @@
 import { expect } from "@std/expect"
-import { describe, it } from "@std/testing/bdd"
-import { signInEntries, siteOriginOf } from "./demo.ts"
+import { afterEach, describe, it } from "@std/testing/bdd"
+import { benchmarkOpen, demoMode, devBuild, guestsOffered, siteOriginOf } from "./demo.ts"
 
-describe("signInEntries", () => {
-  it("offers no guest entry on an invitation-only instance, even when guest is unset", () => {
-    expect(signInEntries({ signUp: false })).toEqual({ guestMode: false, signUpOpen: false })
-    expect(signInEntries({ signUp: false, guest: true }).guestMode).toBe(false)
+describe("benchmarkOpen", () => {
+  afterEach(() => {
+    devBuild.value = false
+    demoMode.value = false
   })
-
-  it("keeps guests off when sign-up is open but guest accounts are off", () => {
-    expect(signInEntries({ signUp: true, guest: false })).toEqual({
-      guestMode: false,
-      signUpOpen: true,
+  const rows: [boolean, boolean, boolean, string][] = [
+    [false, false, false, `a production build outside the demo`],
+    [true, false, true, `a development build`],
+    [false, true, true, `the public demo`],
+    [true, true, true, `a development build on the demo`],
+  ]
+  for (const [dev, demo, open, what] of rows) {
+    it(`is ${open ? `open` : `closed`} for ${what}`, () => {
+      devBuild.value = dev
+      demoMode.value = demo
+      expect(benchmarkOpen()).toBe(open)
     })
-  })
+  }
+})
 
-  it("offers both entries when the file says nothing", () => {
-    expect(signInEntries({})).toEqual({ guestMode: true, signUpOpen: true })
+describe("guestsOffered", () => {
+  it("offers guests unless the switch is off, and never on an invite-only server", () => {
+    expect(guestsOffered({})).toBe(true)
+    expect(guestsOffered({ guest: true, signUp: `open` })).toBe(true)
+    expect(guestsOffered({ guest: false, signUp: `open` })).toBe(false)
+    expect(guestsOffered({ guest: true, signUp: `invite` })).toBe(false)
+    expect(guestsOffered({ signUp: `invite` })).toBe(false)
   })
 })
 

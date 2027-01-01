@@ -1,24 +1,31 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
-import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
-import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
-import { createOldEngine, OTHER_RUN_ID, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
+import { OTHER_RUN_ID, RUN_ID } from "@server/engine-overview/testing/sample.ts"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
-import { getRun as getMirroredRun } from "@server/engine-mirror/read.ts"
-import { PushKind } from "@server/engine-pushes/push.ts"
-import { askPush } from "@server/engine-runs/push-request.ts"
-import { RunEventKind } from "@server/engine-runs/run.ts"
-import { addEvent, insertRun, saveIssueLink } from "@server/engine-runs/store.ts"
+import { getRun as getMirroredRun } from "@server/engine-overview/read.ts"
+import { HELD_BACK, PushKind } from "@server/engine-pushes/+lib.ts"
+import {
+  addEvent,
+  agentRunCli as agentRun,
+  askPush,
+  DEADLINE_STOP,
+  insertRun,
+  RunEventKind,
+  RunStatus,
+  saveIssueLink,
+  STATUS_NAMES,
+} from "@server/engine-runs/+lib.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
-import { readEngineRun } from "@server/engine-run/read-run.ts"
-import { MAX_TEXT } from "@server/engine-run/report.ts"
+import { MAX_TEXT, readEngineRun } from "@server/engine-run/+lib.ts"
 import {
   DONE_RUN_ID,
-  insertRunPageFixture,
   ORPHAN_RUN_ID,
   PLAN_RUN_ID,
+  RUN_PAGE_FIXTURE,
 } from "@server/engine-run/testing/fixture.ts"
+import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -40,10 +47,7 @@ async function withMirror(
   body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
 ): Promise<void> {
   await fixture.withSchema(async (sql, app) => {
-    const db = createOldEngine()
-    insertRunPageFixture(db)
-    const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
-    if (!result.success) throw new Error(`the pass failed: ${result.error}`)
+    await seedEngine(sql, ...RUN_PAGE_FIXTURE)
     await body(sql, app)
   })
 }
@@ -320,6 +324,20 @@ Deno.test(`a run of the new engine shows its handoff nudge on the timeline`, asy
   })
 })
 
+Deno.test(`a run stopped at its deadline shows no stop on the timeline, one stopped by a person does`, async () => {
+  await withMirror(async (sql, app) => {
+    await insertRun(sql, RUN)
+    const at = new Date(`2026-11-11T21:30:00.000Z`)
+    await addEvent(sql, RUN.id, RunEventKind.Stop, `${DEADLINE_STOP} (10800 s of work)`, at)
+    await addEvent(sql, RUN.id, RunEventKind.End, `timeout (timeout)`, at)
+    const kinds = async () =>
+      (await readEngineRun(app, RUN.id, NOW, null))?.events.map((event) => event.kind)
+    expect(await kinds()).toEqual([`end`])
+    await addEvent(sql, RUN.id, RunEventKind.Stop, `stop now asked (cli)`, at)
+    expect(await kinds()).toEqual([`end`, `stop`])
+  })
+})
+
 Deno.test(`a run of the new engine shows its wrap-up request as an ask to wrap up`, async () => {
   await withMirror(async (sql, app) => {
     await insertRun(sql, RUN)
@@ -404,6 +422,26 @@ Deno.test(`a run of the new engine lists the owner's messages oldest first, each
   })
 })
 
+Deno.test(`a secret in a push a run asks for is nowhere on its page, which shows the push held back`, async () => {
+  const secret = `AKIAABCDEFGHIJKLMNOP`
+  await withMirror(async (sql, app) => {
+    await insertRun(sql, RUN)
+    for (const [title, body] of [[`Key ${secret}`, `Now.`], [`Rotate it`, `The key: ${secret}`]]) {
+      const outcome = await agentRun([`push`, `--urgent`, title, body], {
+        sql,
+        env: { get: (name) => name === `ENGINE_RUN_ID` ? RUN.id : undefined },
+        github: { linkBlockedBy: () => Promise.reject(new Error(`touched gh`)) },
+        now: () => NOW,
+        scan: (text) => Promise.resolve(!text.includes(secret)),
+      })
+      expect(outcome.code).toBe(0)
+    }
+    const page = JSON.stringify(await readEngineRun(app, RUN.id, NOW, null))
+    expect(page).not.toContain(secret)
+    expect(page.split(HELD_BACK.title).length - 1).toBe(2)
+  })
+})
+
 Deno.test(`a run of the old engine lists no messages`, async () => {
   await withMirror(async (_sql, app) => {
     expect((await readEngineRun(app, RUN_ID, NOW, null))?.messages).toEqual([])
@@ -422,3 +460,84 @@ Deno.test(`a run of the old engine shows its handoff nudge on the page and to th
     expect(mirrored?.events.at(-1)).toMatchObject(nudge)
   })
 })
+
+/** Twelve notes of {@link MAX_TEXT} characters and more, each beginning with its number. */
+const LONG_NOTES = Array.from(
+  { length: 12 },
+  (_, i) => `${i + 10}`.padEnd(MAX_TEXT + 1, `x`),
+)
+
+/** The numbers the first and last of `events` begin with, their count and their longest length. */
+const span = (events: { detail: string }[] = []) => ({
+  count: events.length,
+  first: events[0]?.detail.slice(0, 2),
+  last: events.at(-1)?.detail.slice(0, 2),
+  longest: Math.max(...events.map((event) => event.detail.length)),
+})
+
+/** What the page keeps of {@link LONG_NOTES}: the newest ten. MCP keeps the oldest ten. */
+const NEWEST = { count: 10, first: `12`, last: `21`, longest: MAX_TEXT }
+const OLDEST = { count: 10, first: `10`, last: `19`, longest: MAX_TEXT }
+
+Deno.test(`a long timeline of the old engine keeps its newest events on the page and its oldest for MCP`, async () => {
+  await withMirror(async (sql, app) => {
+    await sql`DELETE FROM engine_events WHERE run_id = ${RUN_ID}`
+    for (const [i, detail] of LONG_NOTES.entries()) {
+      await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
+        VALUES (${9100 + i}, ${RUN_ID}, ${new Date(NOW.getTime() + i)}, 'note', ${detail})`
+    }
+    expect(span((await readEngineRun(app, RUN_ID, NOW, null))?.events)).toEqual(NEWEST)
+    expect(span((await getMirroredRun(app, RUN_ID))?.events)).toEqual(OLDEST)
+  })
+})
+
+Deno.test(`a long timeline of the new engine keeps its newest events on the page and its oldest for MCP`, async () => {
+  await withMirror(async (sql, app) => {
+    await insertRun(sql, RUN)
+    for (const [i, detail] of LONG_NOTES.entries()) {
+      await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+        VALUES (${uuidV7()}, ${RUN.id}, ${new Date(NOW.getTime() + i)}, ${RunEventKind.Note},
+          ${detail})`
+    }
+    expect(span((await readEngineRun(app, RUN.id, NOW, null))?.events)).toEqual(NEWEST)
+    expect(span((await getMirroredRun(app, RUN.id))?.events)).toEqual(OLDEST)
+  })
+})
+
+// #2469: a failed job's end event can contain raw provider diagnostics.
+for (const engine of [`old`, `new`]) {
+  for (
+    const [status, issue, hideEnd] of [
+      [RunStatus.Failed, null, true],
+      [RunStatus.Limited, null, true],
+      [RunStatus.Done, null, false],
+      [RunStatus.Failed, `acme/ringmaster#49`, false],
+    ] as const
+  ) {
+    const run = `${engine} engine, ${STATUS_NAMES[status]}, ${issue ?? `no issue`}`
+    Deno.test(`MCP and the run page ${hideEnd ? `hide` : `keep`} the end event for ${run}`, async () => {
+      await withMirror(async (sql, app) => {
+        const id = engine === `old` ? RUN_ID : RUN.id
+        const note = { at: NOW.toISOString(), kind: `note`, detail: `progress` }
+        const endedAt = new Date(NOW.getTime() + 1)
+        const end = { at: endedAt.toISOString(), kind: `end`, detail: `provider diagnostic` }
+        if (engine === `old`) {
+          await sql`UPDATE engine_runs SET issue = ${issue}, status = ${STATUS_NAMES[status]},
+            ended_at = ${endedAt} WHERE id = ${id}`
+          await sql`DELETE FROM engine_events WHERE run_id = ${id}`
+          await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail) VALUES
+            (9100, ${id}, ${NOW}, 'note', ${note.detail}),
+            (9101, ${id}, ${endedAt}, 'end', ${end.detail})`
+        } else {
+          await insertRun(sql, { ...RUN, issue, startedAt: NOW })
+          await sql`UPDATE runs SET status = ${status}, ended_at = ${endedAt} WHERE id = ${id}`
+          await addEvent(sql, id, RunEventKind.Note, note.detail, NOW)
+          await addEvent(sql, id, RunEventKind.End, end.detail, endedAt)
+        }
+        const expected = hideEnd ? [note] : [note, end]
+        expect((await readEngineRun(app, id, endedAt, null))?.events).toEqual(expected)
+        expect((await getMirroredRun(app, id))?.events).toEqual(expected)
+      })
+    })
+  }
+}

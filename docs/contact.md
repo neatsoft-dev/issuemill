@@ -14,22 +14,28 @@ missing or unknown `service` preselects "Not sure yet, or a question", stored as
 
 1. The page renders a hidden UUID v7 `id` into the form. The form posts to the MPA's `/contact`,
    which forwards it to `POST /api/contact-messages` (`apps/api/routes/contact-messages.ts`).
-2. The API refuses a cross-site post, then counts the post against the limit: 5 per IP address
-   per hour (`apps/api/middlewares/contact-rate-limit.ts`). Over it, it answers 429 with
-   `Retry-After`. A broken limit store lets the post through and logs the error.
+2. The API refuses a cross-site post.
+3. A filled honeypot field (`website`, hidden from people) answers success and keeps nothing.
+4. The body is validated with the schema in `libs/domain/contact-messages`. A refused field is
+   shown under its control, with focus on the first one.
+5. A message that passed those checks is counted against the limit: 5 per IP address per hour,
+   or `CONTACT_MESSAGES_PER_HOUR` (`apps/api/middlewares/contact-rate-limit.ts`). Over it, the API
+   answers 429 with `Retry-After`. A broken limit store lets the message through and logs the
+   error.
 
    The address is the `X-Real-IP` the MPA passes on (`apps/mpa/api.ts`). The MPA forwards the
    header it received and fills it from the connection only when it is missing, and the API trusts
    the MPA as a proxy (`PROXY_HOSTS` in `infra/compose/compose.shared.yml`). So the MPA must sit
    behind Traefik, as the compose stack puts it, or another proxy that overwrites `X-Real-IP` on
    every request. Reached directly, it lets a visitor choose their own address and skip the limit.
-3. A filled honeypot field (`website`, hidden from people) answers success and keeps nothing.
-4. The body is validated with the schema in `libs/domain/contact-messages`. A refused field is
-   shown under its control, with focus on the first one.
-5. In one transaction, the API inserts the row into `contact_messages` and queues two jobs. A
+
+   On the owner's own install every request arrives from one address
+   ([its setup](homelab.md)), so the limit is one budget for the whole site. It is set to 60 an hour
+   there.
+6. In one transaction, the API inserts the row into `contact_messages` and queues two jobs. A
    repeated `id` (a double click, a reload of the post) inserts nothing and queues nothing, and
    still answers success.
-6. The MPA redirects (303) to `/contact/sent`, which thanks the visitor by name. A cookie scoped
+7. The MPA redirects (303) to `/contact/sent`, which thanks the visitor by name. A cookie scoped
    to that page carries the name and address for ten minutes, and the page deletes it. The page
    is `noindex` and never cached.
 
@@ -62,5 +68,6 @@ privacy page says so. The demo wipe empties the table and the seed writes none
 | `CONTACT_NTFY_URL`   | The ntfy server for the push. Empty takes `ALERT_NTFY_URL`; both empty, no push. |
 | `CONTACT_NTFY_TOPIC` | Its topic. Empty takes `ALERT_NTFY_TOPIC` (`alerts` by default).                 |
 | `CONTACT_NTFY_TOKEN` | Its access token. Empty takes `ALERT_NTFY_TOKEN`.                                |
+| `CONTACT_MESSAGES_PER_HOUR` | Messages accepted an hour from one address, 1 or more. Empty: 5.          |
 
 Every variable: [settings.md](settings.md).

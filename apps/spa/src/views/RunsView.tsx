@@ -7,10 +7,11 @@ import { hasFilters, type RunFilters, type RunPeriod } from "@domain/engine"
 import { canOpenAdmin } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { PERIODS, RunsScreen } from "@ui/runs-screen.tsx"
-import { runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { runPath, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { languages } from "../i18n.ts"
 import { engineRunsStore as store, type RunsQuery } from "../state/engine-runs.ts"
 import { preferencesState } from "../state/preferences.ts"
+import { dashboardReadGroup, dashboardScope } from "../state/now-scope.ts"
 import { sessionState } from "../state/session.ts"
 
 /**
@@ -74,6 +75,7 @@ export function RunsView() {
   }
   const format = preferencesState.format.value
   const query: RunsQuery = {
+    group: dashboardReadGroup.value,
     filters,
     format: { locale: format.locale, timeZone: format.timeZone, hourCycle: format.hourCycle },
     language: languages.translator.value.language,
@@ -86,13 +88,15 @@ export function RunsView() {
   // for a pause, so a word is one read, not one per letter; a menu's choice reads at once.
   const lastQ = useRef<string | null>(null)
   useLayoutEffect(() => {
+    if (query.group === undefined) return
     const typed = lastQ.current !== null && lastQ.current !== filters.q
     lastQ.current = filters.q
     if (!typed) return void store.setQuery(query)
     const timer = setTimeout(() => void store.setQuery(query), SEARCH_PAUSE_MS)
     return () => clearTimeout(timer)
   }, [key])
-  useEffect(() => operator ? store.open() : undefined, [operator])
+  const ready = operator && query.group !== undefined
+  useEffect(() => ready ? store.open() : undefined, [ready])
   useEffect(() => network.watch(), [])
   // Gone offline: read again, so the device's copy answers and the page says what it shows is one.
   const online = network.online.value
@@ -105,6 +109,7 @@ export function RunsView() {
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   return (
     <RunsScreen
+      scope={dashboardScope.value}
       runs={store.runs.value}
       answered={store.answered.value}
       meta={store.meta.value}

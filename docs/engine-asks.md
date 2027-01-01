@@ -1,17 +1,21 @@
 # Engine asks
 
 How the new engine records what waits on the owner: a decision, an action, a reported injection,
-as the old engine's asks do ([spy4x/ringmaster-prototype#181](https://github.com/spy4x/ringmaster-prototype/issues/181)).
+as the old engine's asks do
+([spy4x/ringmaster-prototype#181](https://github.com/spy4x/ringmaster-prototype/issues/181)).
 An ended run's answer and `engine:ask` add them to the `asks` table.
-The tick mirrors what waits on the owner on GitHub into it ([engine-waiting.md](engine-waiting.md)). A new decision sends one
-push.
+The tick mirrors what waits on the owner on GitHub into it ([engine-waiting.md](engine-waiting.md)).
+A new decision sends one
+push, tried again until ntfy takes it.
 
 The "Needs you" card on Now reads the mirrored `engine_asks`, except their GitHub asks, and of the
 `asks` table every open GitHub ask (source `github:`), every open ask raised by `engine:ask` (source
-`ask:session` or `ask:<run id>`) and every run's open injection report (the next tick after its
+`ask:…`) and every run's open injection report (the next tick after its
 answer is settled closes these two,
-[Answered session asks](engine-queue.md#answered-session-asks)), a run's own open action, which stands for
-the item blocked on that run, and a run's own decision while its item is blocked on that run. The
+[Answered session asks](queue-review.md#answered-session-asks)), a run's own open action, which
+stands for
+the item blocked on that run, and a run's own decision while its item is blocked on that run. An ask
+raised by `engine:ask` stands for no blocked item: the item stays listed beside it. The
 old engine is switched off, so its GitHub asks are frozen and the new engine's stand for them. Its
 blocked queue items are a live project's `queue_items` (status blocked) and any other project's
 `engine_queue` rows, never both: a live project is one whose `queue_projects` row is out of shadow
@@ -40,12 +44,15 @@ deno task engine:ask --kind decision --option "Ship today" --option "Wait a week
 | `--context <text>`       | What the owner needs to decide, at most 4000 characters                 |
 | the words after          | The question, at most 500 characters                                    |
 
-A decision needs at least one `--option`; no other kind takes one. Without `--issue`, the project
+A decision needs at least one `--option`; no other kind takes one. A flag's value that starts with
+`--` is a bad argument, so a forgotten value never takes the next flag. Without `--issue`, the
+project
 is the folder the command runs in (`/srv/code/<project>`, or `worktrees/<project>/` inside it).
 
 Inside a run (`ENGINE_RUN_ID` is set) the ask records its run and is sourced `ask:<run id>`;
-outside one it is sourced `ask:session`. The same source, kind and question again adds nothing,
-whether the first ask is open or closed.
+outside one it is sourced `ask:session:<ask id>` (older rows: `ask:session`). Outside a run an ask
+adds nothing only while an open session ask has the same project, issue, kind and question. Inside
+one, the same source, kind and question adds nothing, whether the first ask is open or closed.
 
 It prints one JSON line: `{ "success": true, "output": { "id": "…" } }` for a new ask (a
 decision adds `push`, what came of its push), or `"output": "already asked"`. A bad argument exits
@@ -53,8 +60,7 @@ with 2 and records nothing.
 
 ## What finish records
 
-When `finish` closes a run (only that call: a second `finish` adds nothing), its answer becomes
-asks:
+The transaction that closes a run turns its answer into asks:
 
 | Answer field  | Ask                                                      |
 | ------------- | -------------------------------------------------------- |
@@ -65,16 +71,16 @@ asks:
 A blank field records nothing. A decision is valid with a non-blank question, 1 to 10 options,
 each with a non-blank label of at most 200 characters and a detail of at most 1,000, and a context
 of at most 4,000 (`Decision` in `libs/domain/engine/result.ts`, which the Run page, Now and the
-MCP tools read too); a run's other decision is ignored, so its `needs_owner` is recorded instead. A question longer than 500 characters is cut with `…`, never dropped.
+MCP tools read too); a run's other decision is ignored, so its `needs_owner` is recorded instead. A
+question longer than 500 characters is cut with `…`, never dropped.
 
-Each ask names the run's issue, or none for a run without one. Its project is the issue's repository,
-because a lead starts in `/srv/code`; a run without an issue takes the project from its folder.
+Each ask names the run's issue, or none for a run without one. Its project is the issue's
+repository. A run without an issue takes the project from its folder.
 Each is sourced `run:<run id>`. Answering a decision whose item is blocked on that run
-queues the item again ([engine-queue.md](engine-queue.md#answered-decisions)). `finish`'s output
+queues the item again ([queue-answers.md](queue-answers.md#answered-decisions)). `finish`'s output
 lists the new asks' ids under `asks`. When they cannot be stored, the run still closes: `askError`
-and an error event say why. A run of a `design` issue whose decision was asked ends `done` only
-after an Approve, the decision's first option; else `finish` stores it failed
-([engine-queue.md](engine-queue.md#design-approval)).
+and an error event say why, and a later dispatcher pass stores them
+([closing steps](engine-runs.md#closing-steps)).
 
 ## The push
 
@@ -90,6 +96,16 @@ Answer: https://<DOMAIN>/
 The link is the panel's Now page on `DOMAIN`, over `http` when `ENV=dev`. Without a usable
 `DOMAIN`, the line names Now's "Needs you" card instead.
 
+A push that does not go out is not lost. A new decision is due 10 minutes after it is recorded
+(`asks.push_due_at`), and a push that ntfy takes clears the time. On every poll the
+[dispatcher](queue-dispatch.md#when-a-pass-runs) sends the due ones, oldest first, while the ask is
+open and has no answer; an answer that is undone makes it due again. The first push that fails ends
+that poll with one `dispatcher:` log line, and its ask is tried again 10 minutes later. While pushes
+are off or the [guard](engine-pushes.md#settings) refuses the target, the dispatcher tries and logs
+nothing, and the decision goes out once pushes work. A decision is pushed once, except when the
+process dies, or the database fails, between ntfy taking the push and the time being cleared: then
+it is pushed a second time.
+
 ## The table
 
 `asks` (`2026_12_16_0010_engine_asks.sql`) has the columns of the mirrored `engine_asks`: the
@@ -97,6 +113,8 @@ project, the issue, the run, the source, the kind, the question, the options (JS
 `detail` each), the context, and when it was made, answered, closed and commented on. One row per
 source, kind and question: the unique key is why a question is at most 500 characters, which keeps
 its index entry under Postgres's limit in any script. Ids are UUID version 7.
+`push_due_at` (`t_2026_12_25_060802_ask_push_due.sql`) is when a decision's push is next tried; it
+is empty when none is owed, as on every other kind and every ask older than the column.
 
 ## Inbox triage
 
@@ -105,12 +123,15 @@ It leaves missing checks, single review failures, the automatic red-head action 
 without an answer to the agents. A specific repeated review question or CI approval stays visible.
 A stopped project defers dispatcher routing and background lead build requests until it resumes.
 A manual issue takes precedence over copies with the same project, issue and title unless they
-give a different reason. Identical actions on that issue with the same context appear once.
+give a different reason. Identical unanswered actions on that issue with the same context appear
+once. The copy shown is the one whose Mark done releases the issue: a run's own action over one
+raised by `engine:ask`, and among own actions the one of a run that holds a blocked item. Otherwise
+the oldest copy shows.
 Live answers stay available for Undo.
 
 ### The sweep's recheck
 
-The dispatcher's [three-hour sweep](engine-queue.md#a-red-pipeline) rereads the visible,
+The dispatcher's [three-hour sweep](queue-red.md#a-red-pipeline) rereads the visible,
 unanswered rows (`libs/server/engine-queue/action-recheck.ts`) and records a disposition with its
 reason for the three shapes below. Text over 2,000 characters and any other wording stays visible.
 The rules run in this order:
@@ -161,20 +182,22 @@ a queue hold.
 
 Now's "Needs you" rows, the mirrored asks, the new engine's own GitHub asks and `engine:ask` asks,
 runs' actions and injection reports, decisions whose item is blocked on the run that asked, and
-blocked queue items, can be answered: a decision with one of its options, a note, or both; a GitHub
-question with one of its parsed options, or else as any other ask; any other ask and a blocked item
-with **Mark done** and an optional note. Undo takes an answer back until the tick has posted or
+blocked queue items, can be answered. A decision or GitHub question takes an option, a typed reply,
+or both. With neither, a question is **Mark done** and a decision is refused. Other asks and blocked
+items take
+**Mark done** with an optional note. Undo takes an answer back until the tick has posted or
 applied it. A run's page answers the same rows of that run, with the same commands, Undo and
 messages. The answer is stored in this instance: nothing is written to the mirrored `engine_asks` or
 `engine_queue`, and nothing reaches the old engine's file. The next tick posts every answer once as
 a comment on its issue, when that issue is the owner's and the ask is neither `outside` nor
 `injection`, and takes `needs-decision` off it
-([engine-queue.md](engine-queue.md#answers-posted-on-github)); the old engine commented on a run's
+([queue-answers.md](queue-answers.md#answers-posted-on-github)); the old engine commented on a run's
 pull request instead. It also applies the answer to one of the new engine's own decisions: it closes
-the ask and queues the item again ([engine-queue.md](engine-queue.md#answered-decisions); a design
-issue's run still needs an Approve to end `done`, see [Design
-approval](engine-queue.md#design-approval)), and a Mark done of a blocked item or of a run's own
-action queues that item again ([engine-queue.md](engine-queue.md#marked-done)).
+the ask and queues the item again ([queue-answers.md](queue-answers.md#answered-decisions); a
+repeated
+review finding queues its pull request's item, [there](queue-review.md#answered-review-questions)).
+Mark done on a blocked item or a run's own action queues that item again
+([queue-review.md](queue-review.md#marked-done)).
 
 **You need:** an account with the administrator role, and its second factor. Anyone else
 signed in gets 403 `ENGINE_ADMIN_ONLY`, and nothing is stored.
@@ -189,17 +212,24 @@ idempotency key acts once:
 | `engine.answer.undo` | `{ id }`, the answer's id                     | `{ id }`                         |
 
 A row's address is in Now's data: `askId` for an ask, and `issue` and `since` (the moment the item
-was blocked) for a blocked item. The answer also stores the item's own `reason` (`blocked_reason`;
-none when the item had none), so a write that moves the item's time, or the carry-over that
-prefixes its reason, leaves the answer on its row; an item blocked again for another reason is a
-new row that waits again ([Marked done](engine-queue.md#marked-done)).
+was blocked) for a blocked item, which stays the same while the item stays blocked for the same
+reason. The answer also stores the item's own `reason` (`blocked_reason`; none when the item had
+none), so the carry-over that prefixes it leaves the answer on its row; an item blocked again for
+another reason is a new row that waits again ([Marked done](queue-review.md#marked-done)).
 `option` is the option's index, from 0, and `optionLabel` (up to 200 characters) the label the page
 showed for it. A re-read of the issue may rewrite an ask's options in place under the same id, so
 an answer whose `optionLabel` is no longer that option's label is refused; one without it is
-checked by index alone. `note` is trimmed and may be up to 2,000 characters. Each
-row in Now's data carries `answer`: `null`, or its live answer as `engine.answer` returns it. An answered
+checked by index alone. Only the label as Now, a project's page or the run's page show it for the
+writer's groups ([Issues of other groups](engine-run-page.md#issues-of-other-groups)) is accepted,
+so a guess of a hidden full label is refused like any wrong one. Different labels cut to one text
+are each numbered, as in ` (2)`, by their place among all the row's full labels in order. The full
+label is stored, and the answer returned has the shown one. `note` is trimmed and may be up to 2,000
+characters. Each
+row in Now's data carries `answer`: `null`, or its live answer as `engine.answer` returns it. An
+answered
 row stays listed, but the rail's count, Now's first line and the "Needs you" counts count only the
-unanswered ones (the rail's count and the first line also add each group held by its daily limit). Now reads only the live answers of the rows it lists, never one of a closed ask or
+unanswered ones (the rail's count and the first line also add each group held by its daily limit).
+Now reads only the live answers of the rows it lists, never one of a closed ask or
 an earlier block. A decision's row also carries its `options` (`label` and `detail` each, nothing
 else the run wrote) and its `context`. A GitHub question's row carries its parsed options the same
 way, when they are valid; every other row has no options. Every row but a decision's has an empty
@@ -222,15 +252,21 @@ Both take the same-origin check every signed-in write takes. Each refusal writes
 
 One transaction writes the row in `ask_answers` (`2026_12_16_0015_ask_answers.sql`: the row's
 address, `answer` or `done`, the option's index and label, the note, who and when, `undone_at`
-for Undo, and `commented_at`, set by the tick once the answer is posted on GitHub, or its note filed as an issue
-([engine-queue.md](engine-queue.md#notes-filed-as-issues)), or will never be,
+for Undo, and `commented_at`, set by the tick once the answer is posted on GitHub, or its note filed
+as an issue
+([queue-answers.md](queue-answers.md#notes-filed-as-issues)), or will never be,
 from `2026_12_16_0052_ask_answers_commented.sql`, and `applied_at`, set once the tick has applied a
 Mark done, from `2026_12_16_0056_ask_answers_applied.sql`, and `blocked_reason`, the reason of the
-blocked item the owner saw, from `t_2026_12_21_090700_ask_answers_blocked_reason.sql`), an `audit_events` row of kind `ask.answered`, `ask.done` or `ask.undone` with the row's
+blocked item the owner saw, from `t_2026_12_21_090700_ask_answers_blocked_reason.sql`), an
+`audit_events` row of kind `ask.answered`, `ask.done` or `ask.undone` with the row's
 address, the option's label and the note's length (never its text), and an engine change
 notification, so open dashboards read their data again. A partial unique index keeps one live
 answer per row. The table has no foreign key to the mirrored tables, which the mirror deletes and
-rewrites, and the mirror never writes it.
+rewrites, and the mirror never writes it. An answer to an ask of this instance's `asks` locks the
+ask first, so it waits for a sync that is changing the ask and is judged against the new options
+([engine-waiting.md](engine-waiting.md)). Deleting an account for good clears the notes on that
+person's answers and keeps the rows; a note the tick already copied to the ask's `answer`, to a
+queue item's handoff or to GitHub, as a comment or an issue, stays there.
 
 ## Next
 

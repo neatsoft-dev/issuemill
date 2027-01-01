@@ -1,8 +1,9 @@
 /**
  * One run's page (docs/engine-run-page.md): its status and figures, its report, its timeline and
  * its facts, read from the old engine's mirror. A section or a fact with nothing to show is left
- * out. Every text the run wrote is untrusted and renders through `AgentText`; only issue
- * references and GitHub PR addresses become links.
+ * out. Every text the run wrote is untrusted and renders through `AgentText`, formatted when it is
+ * prose and verbatim when it is a name, a command or quoted hostile text; only issue references and
+ * GitHub PR addresses become links.
  *
  * @module
  */
@@ -32,6 +33,7 @@ import { StatusMark } from "@spy4x/preact-ui/status-mark"
 import { Timeline, type TimelineItem } from "@spy4x/preact-ui/timeline"
 import { Rich } from "@spy4x/preact-ui/i18n"
 import { Kbd } from "@spy4x/preact-ui/kbd"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import {
   type EngineRunPage,
@@ -67,11 +69,11 @@ import {
   stopTitle,
   wrappingUp,
 } from "./engine-run-text.ts"
-import { useAppText } from "./i18n.ts"
-import type { Navigate } from "./progressive.tsx"
-import { AnswerBody, type NowAnswer } from "./now-answer-panel.tsx"
+import { useAppText } from "./shell/i18n.ts"
+import type { Navigate } from "./shell/progressive.tsx"
+import { AnswerBody, type AnswerNotes, type NowAnswer } from "./now-answer-panel.tsx"
 import type { AnswerState } from "./now-screen.tsx"
-import { answeredLine } from "./now-text.ts"
+import { answeredLine, dayAwareTime } from "./now-text.ts"
 import { TextComposer } from "./text-composer.tsx"
 
 export interface EngineRunScreenProps {
@@ -127,8 +129,9 @@ export interface EngineRunScreenProps {
    * as in the admin panel.
    */
   onAnswer?: (row: WaitingRow, answer: NowAnswer) => void
-  /** The answer being saved, or the last one that failed, or `null`. */
-  answering?: AnswerState | null
+  /** Each answer being saved and each one that failed, by its row's {@link waitingKey}. */
+  answering?: ReadonlyMap<string, AnswerState>
+  notes?: AnswerNotes
   /**
    * The address of a new chat about this run: "Ask about this run", the last of the page's
    * actions. Left out, the page offers no chat, as for a person who may not ask.
@@ -256,7 +259,7 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
   const offerStop = run !== null && props.onStop !== undefined && stopOffered(run)
   const offerAnswer = run !== null && props.onAnswer !== undefined && waitsOnDecision(run)
   // The first that applies is the primary action; the others go to "More actions", keys and all.
-  // Steering is the everyday action, so Message comes first and the red Stop run sits in the menu.
+  // Steering is the everyday action, so Give instructions comes first and the red Stop run sits in the menu.
   const [primary, ...more] = [
     offerMessage && {
       label: t.t(`RunMessage.action`),
@@ -506,7 +509,7 @@ function WrappingUp(
           busy={props.pending}
           busyLabel={t.t(`RunStop.stopping`)}
           onClick={props.onStopNow}
-          class="min-h-11 sm:min-h-9"
+          class={TOUCH_HEIGHT}
           data-e2e="engine-run-stop-now"
         >
           {t.t(`RunStop.now`)}
@@ -583,7 +586,8 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
         ? (
           <NeedsYou
             run={run}
-            answering={props.answering ?? null}
+            answering={props.answering}
+            notes={props.notes}
             singleKeys={singleKeys}
             navigate={navigate}
             onAnswer={onAnswer}
@@ -648,9 +652,10 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
  * the next waiting row's question, else to the section's heading.
  */
 function NeedsYou(
-  { run, answering, singleKeys, navigate, onAnswer }: {
+  { run, answering, notes, singleKeys, navigate, onAnswer }: {
     run: EngineRunPage
-    answering: AnswerState | null
+    answering?: ReadonlyMap<string, AnswerState>
+    notes?: AnswerNotes
     singleKeys: boolean
     navigate?: Navigate
     onAnswer: (row: WaitingRow, answer: NowAnswer) => void
@@ -696,12 +701,17 @@ function NeedsYou(
                   <Badge text={badge.text} color={badge.color} type="outline" />
                   <span class="min-w-0 wrap-anywhere" dir="auto">{row.title}</span>
                   <span class="text-sm text-muted wrap-anywhere" dir="auto">
-                    {answeredLine(row.kind, row.answer, format.time(row.answer.at), t)}
+                    {answeredLine(
+                      row.kind,
+                      row.answer,
+                      dayAwareTime(format, row.answer.at, new Date()),
+                      t,
+                    )}
                   </span>
                 </p>
               )
             }
-            const mine = answering?.key === key ? answering : null
+            const mine = answering?.get(key)
             return (
               <div
                 key={key}
@@ -710,6 +720,7 @@ function NeedsYou(
                 onFocusIn={() => last.current = key}
               >
                 <AnswerBody
+                  notes={notes}
                   row={row}
                   now={now}
                   pending={mine?.pending ?? false}
@@ -745,7 +756,7 @@ function Status(
   const showCost = run.costMicros !== null && !(running && run.costMicros === 0)
   const figures: ComponentChildren[] = [
     projectLabel(run.project),
-    run.model ? <AgentText key="model" as="span" text={run.model} /> : null,
+    run.model ? <AgentText key="model" as="span" verbatim text={run.model} /> : null,
     <span key="started">
       <Rich
         parts={t.parts(`RunPage.started`, { when: when(run.startedAt) })}
@@ -783,7 +794,7 @@ function Status(
           <p data-e2e="engine-run-activity">
             <span class="font-medium">{t.t(`RunPage.now`)}</span>
             {` `}
-            <AgentText as="span" text={run.activity} />
+            <AgentText as="span" verbatim text={run.activity} />
           </p>
         )
         : null}
@@ -806,7 +817,7 @@ function Part(
   return <Section title={title} description={lead}>{children}</Section>
 }
 
-/** A list of the run's own lines, each escaped. */
+/** A list of the run's own lines, each formatted inline. */
 function TextList({ items }: { items: string[] }): JSX.Element {
   return (
     <ul class="flex list-disc flex-col gap-1 ps-6">
@@ -833,7 +844,7 @@ function Report({ run }: { run: EngineRunPage }): JSX.Element {
         ? (
           <Notice tone="danger" title={t.t(`RunPage.injectionTitle`)}>
             <p class="mb-1 text-sm">{t.t(`RunPage.injectionLead`)}</p>
-            <AgentText text={r.injection} />
+            <AgentText verbatim text={r.injection} />
           </Notice>
         )
         : null}
@@ -922,11 +933,12 @@ function Report({ run }: { run: EngineRunPage }): JSX.Element {
       {run.lessons.length
         ? (
           <Part title={t.t(`RunPage.lessons`)}>
-            <ul class="flex flex-col gap-3">
+            <ul class="flex flex-col gap-6">
               {run.lessons.map((lesson, i) => (
                 <li key={i} class="flex flex-col gap-1">
                   <AgentText
                     as="span"
+                    verbatim
                     class="text-xs text-muted"
                     text={[
                       lesson.kind,
@@ -1050,7 +1062,7 @@ function facts(
           <span class="wrap-anywhere" data-e2e="engine-run-issue">
             <IssueLink issue={run.issue} />
             {run.title ? ` ` : null}
-            {run.title ? <AgentText as="span" text={run.title} /> : null}
+            {run.title ? <AgentText as="span" verbatim text={run.title} /> : null}
           </span>
         ),
       }
@@ -1087,8 +1099,8 @@ function facts(
 
 /**
  * The message form under the timeline (spy4x/ringmaster#512): it takes focus when it opens, and
- * its live region says "Instructions sent." once a send lands and "Queued for the agent." once a
- * message sent while this page was open is written for the run.
+ * its live region says "Instructions sent." once a send lands and "The agent read them." once a
+ * message sent while this page was open has been shown to the agent.
  */
 function MessageComposer(
   props: {
@@ -1129,7 +1141,7 @@ function MessageComposer(
         ? (
           <Button
             variant="secondary"
-            class="min-h-11 sm:min-h-9"
+            class={TOUCH_HEIGHT}
             onClick={() => onCopy(props.draft.trim())}
             data-e2e="engine-run-message-error-copy"
           >
@@ -1150,8 +1162,8 @@ function MessageComposer(
 
 /**
  * What the message form's live region says: "Instructions sent." once a send on its way ends
- * without an error, then "Queued for the agent." once a message that was not on the page when it
- * opened gets its delivery time. A new send clears it, so the same words are said again.
+ * without an error, then "The agent read them." once a message that was not on the page when it
+ * opened gets the time it was read. A new send clears it, so the same words are said again.
  */
 function useMessageAnnouncement(
   messages: RunMessage[],
@@ -1192,7 +1204,7 @@ function EndedDraft(props: { draft: string; onCopy?: (text: string) => void }): 
         ? (
           <Button
             variant="secondary"
-            class="min-h-11 sm:min-h-9"
+            class={TOUCH_HEIGHT}
             onClick={() => props.onCopy?.(props.draft.trim())}
             data-e2e="engine-run-message-copy"
           >
@@ -1202,7 +1214,7 @@ function EndedDraft(props: { draft: string; onCopy?: (text: string) => void }): 
         : undefined}
       data-e2e="engine-run-message-ended"
     >
-      <AgentText text={props.draft.trim()} />
+      <AgentText verbatim text={props.draft.trim()} />
     </Notice>
   )
 }
@@ -1235,8 +1247,9 @@ function timelineItems(
 }
 
 /**
- * A message's entry: "You", the text as untrusted text, and whether it reached the run. One not
- * delivered while the run goes waits for its next tool call; once the run ended, it never will.
+ * A message's entry: "You", the text as untrusted text, and whether the agent read it. One not
+ * read while the run goes waits for the lead's next tool call; once the run ended, it never will
+ * be.
  */
 function messageItem(
   message: RunMessage,
@@ -1256,7 +1269,7 @@ function messageItem(
     when: when(message.sentAt),
     description: (
       <>
-        <AgentText as="span" class="block" text={message.text} />
+        <AgentText as="span" verbatim class="block" text={message.text} />
         <span class="block text-muted" data-e2e="engine-run-message-status">{status}</span>
       </>
     ),
@@ -1283,6 +1296,7 @@ function timelineItem(
     description: note || event.kind === `stop` ? null : (
       <AgentText
         as="span"
+        verbatim
         text={event.kind === `end` ? endedLine(event.detail, t) : event.detail}
       />
     ),

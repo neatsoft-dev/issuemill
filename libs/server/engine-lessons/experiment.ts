@@ -14,9 +14,9 @@
  * @module
  */
 import { basename } from "@std/path"
-import type { SecretScan } from "@server/engine-pushes/scan.ts"
-import type { Exec } from "@server/engine-queue/github.ts"
-import { ownerRepo } from "@server/engine-settings/install.ts"
+import type { SecretScan } from "@server/engine-pushes/+lib.ts"
+import type { Exec } from "@server/engine-queue/+lib.ts"
+import { ownerRepo } from "@server/engine-settings/+lib.ts"
 
 /** The memory repository the row lands in: the owner's repository named as the checkout `memory`. */
 export const memoryRepo = (memory: string): string => ownerRepo(basename(memory))
@@ -103,12 +103,17 @@ async function step(deps: ExperimentDeps, argv: string[]): Promise<string> {
   return out.stdout.trim()
 }
 
+/** A guard refusal or a merge that may already have landed. */
+class StopRetrying extends Error {}
+
 /**
  * One attempt: fetch `origin/main`, cut a worktree from it on a new `experiment/<id>` branch in a
  * new temporary folder, append the row, commit only the log, push the branch, open its pull
  * request, prove it ours with `pr-is-mine.sh` and merge it. A pull request that is refused or does
- * not merge is closed with its branch. The worktree, the local branch and the folder are removed
- * whatever happens. Answers the merged pull request's URL; a failed step throws.
+ * not merge is closed with its branch, and its state is then read: `MERGED` answers like a merge,
+ * `CLOSED` throws the step's error, anything else throws {@link StopRetrying}. The worktree and
+ * the folder are then removed, stale worktree entries pruned and the local branch deleted; a
+ * clean-up step that fails is ignored. Answers the merged pull request's URL; a failed step throws.
  */
 async function land(deps: ExperimentDeps, row: string): Promise<string> {
   const git = (dir: string, ...args: string[]) => step(deps, [`git`, `-C`, dir, ...args])
@@ -150,14 +155,29 @@ async function land(deps: ExperimentDeps, row: string): Promise<string> {
       await gh(`pr`, `merge`, url, `--squash`, `--delete-branch`)
     } catch (error) {
       await gh(`pr`, `close`, url, `--delete-branch`).catch(() => null)
-      throw error
+      // Read after the close: a pull request closed by now can no longer merge.
+      const state = await gh(`pr`, `view`, url, `--json`, `state`, `--jq`, `.state`)
+        .catch(() => ``)
+      if (state !== `MERGED`) {
+        const reason = (error as Error).message
+        if (state === `CLOSED`) {
+          if (reason.startsWith(`gh pr merge failed: gh: Issuemill `)) {
+            throw new StopRetrying(reason)
+          }
+          throw error
+        }
+        throw new StopRetrying(`${reason}; ${url} may have merged, so it was not tried again`)
+      }
     }
     return url
   } finally {
     if (added) await quietly([`git`, `-C`, deps.memory, `worktree`, `remove`, `--force`, tree])
+    await deps.files.removeTree(folder).catch(() => null)
+    // After the folder: prune drops an entry whose folder or `.git` link is gone, and `branch -D`
+    // refuses while the entry is there.
+    await quietly([`git`, `-C`, deps.memory, `worktree`, `prune`])
     // Also after a failed `worktree add -b`, which can leave the new branch behind.
     await quietly([`git`, `-C`, deps.memory, `branch`, `-D`, branch])
-    await deps.files.removeTree(folder).catch(() => null)
   }
 }
 
@@ -165,7 +185,8 @@ async function land(deps: ExperimentDeps, row: string): Promise<string> {
  * Lands the row of `args`, joined by spaces, in at most {@link ATTEMPTS} attempts. Exit 0 prints
  * `logged: <pull request URL>`; a row that did not land exits 1 with `not logged: <reason>`, the
  * last attempt's; an empty row exits 2 and runs nothing. A row the secret scan refuses exits 1
- * before any attempt, without naming the row, and is not tried again.
+ * before any attempt, without naming the row, and is not tried again. Nor is a row whose pull
+ * request may have merged or whose merge the engine guard refused.
  */
 export async function main(
   args: readonly string[],
@@ -184,6 +205,7 @@ export async function main(
       return { code: 0, text: `logged: ${await land(deps, row)}` }
     } catch (error) {
       reason = (error as Error).message
+      if (error instanceof StopRetrying) break
     }
   }
   return { code: 1, text: `not logged: ${reason}` }

@@ -20,99 +20,79 @@
 import type postgres from "postgres"
 import type { SortRule } from "@spy4x/platform/universal/sort"
 import { isUuid } from "@spy4x/platform/universal/uuid"
-import { BillingStatus, FREE_PLAN_ID } from "@domain/billing"
+import {
+  BillingStatus,
+  FREE_PLAN_ID,
+  isGroupPlan,
+  type Plan,
+  planRank,
+  PLANS,
+  type Product,
+  PRODUCTS,
+} from "@domain/billing"
 import {
   ADMIN_GROUP_ACTIVITY_LIMIT,
   ADMIN_GROUP_DEFAULT_SORT,
+  ADMIN_GROUP_EXPORTS_LIMIT,
   ADMIN_GROUP_INVITATION_LIMIT,
-  ADMIN_GROUP_TRANSFER_ROLE,
   type AdminGroupActivityEvent,
   type AdminGroupDetail,
+  type AdminGroupExport,
   type AdminGroupFileFilter,
-  type AdminGroupFiles,
   type AdminGroupFilter,
   type AdminGroupInvitation,
   type AdminGroupMember,
-  type AdminGroupPerson,
   type AdminGroupRow,
   type AdminGroupSortKey,
   type AdminInvitationState,
   type AuditDetails,
+  GROUP_FILE_EVENTS,
   type GroupColor,
-  GroupError,
   GroupRole,
   OPERATOR_DETAIL,
+  PRODUCT_ACTIVITY_KINDS,
+  type ProductActivityKind,
 } from "@domain/groups"
-import {
-  ADMIN_FILE_AUDIT_KINDS,
-  ADMIN_FILE_DOWNLOADED_KIND,
-  ADMIN_FILE_OPENED_KIND,
-  type UserRole,
-} from "@domain/identity"
-import { handOverBilling } from "@server/billing/handover.ts"
-import { apiTokenRows } from "@server/api-tokens/api-tokens.ts"
-import { removeAttachmentRow } from "@server/notes/postgres-attachment-repository.ts"
-import { writeAuditEvent } from "./audit.ts"
-import { recordAccessChange } from "./group-change-log.ts"
-import { notifyOwnershipReceived, notifyRemoved } from "./group-notifications.ts"
-import { INVITATION_EVENTS, revokeInvitationsOf } from "./invitation-revocation.ts"
+import { ADMIN_FILE_AUDIT_KINDS, type UserRole } from "@domain/identity"
+import { attachmentFiles, type AttachmentKind } from "@server/attachments/kind.ts"
+import { attachmentKinds } from "@server/attachments/registry.ts"
+import { readPurchasesOf } from "@server/billing/purchases.ts"
+import { readAdminReferrals } from "@server/billing/referrals.ts"
+import { NOTES_ON } from "@server/notes/setup.ts"
 import { likeContains } from "@spy4x/server/db"
+import {
+  removeMemberAsOperator,
+  revokeInvitationAsOperator,
+  transferOwnershipAsOperator,
+} from "./admin-group-actions.ts"
+import {
+  type AdminGroupStoredFile,
+  findAdminGroupFile,
+  readAdminGroupFiles,
+  recordFileAccessAsOperator,
+  removeFileAsOperator,
+} from "./admin-group-files.ts"
+import {
+  AdminGroupActOutcome,
+  type AdminGroupOperator,
+  invitationState,
+  PASSWORD_METHOD,
+  personColumns,
+  toPerson,
+} from "./admin-group-shared.ts"
 
-/** The kinds the group's own actions write; the same strings the members' actions write. */
-const MEMBER_REMOVED_EVENT = "group.member_removed"
-const OWNERSHIP_TRANSFERRED_EVENT = "group.ownership_transferred"
-
-// The operator's mark on an audit row lives with the log that reads it; the writers here use it.
-export { OPERATOR_DETAIL }
-
-/** The password method's name in `auth_keys`, as `@spy4x/server/auth/password` stores it. */
-const PASSWORD_METHOD = "password"
-
-/** The operator taking an action: their id and their product role. */
-export interface AdminGroupOperator {
-  id: number
-  role: UserRole
-}
-
-/** How an operator's action on a group ended. */
-export enum AdminGroupActOutcome {
-  Done = 1,
-  /** The group, the member or the invitation is not there. */
-  NotFound = 2,
-  /** The group is in the trash: nothing in it changes until it is restored. */
-  GroupDeleted = 3,
-  /** The operator named their own account. */
-  Self = 4,
-  /** A person the action touches has a product role at or above the operator's. */
-  Outranked = 5,
-  /** The operator's role is below what the action takes. */
-  RoleTooLow = 6,
-  /** The invitation is no longer pending, or the member already owns the group. */
-  Unchanged = 7,
-  /** The member to remove owns the group: the group is handed over first. */
-  IsOwner = 8,
-  /** The member to remove has no other group, and a person always keeps one. */
-  LastGroup = 9,
-  /** The group's subscription still renews, so its owner cancels it before a transfer. */
-  SubscriptionRenews = 10,
-  /** The member to hand the group to is blocked: they could not sign in to run it. */
-  RecipientBlocked = 11,
-}
-
-/** The columns of a person, read from the `users` row aliased `alias`. */
-function personColumns(sql: postgres.Sql, alias: string, prefix: string) {
-  const user = sql(alias)
-  return sql`
-    ${user}.id AS ${sql(`${prefix}_id`)},
-    btrim(concat_ws(' ', ${user}.first_name, ${user}.last_name)) AS ${sql(`${prefix}_name`)},
-    (
-      SELECT COALESCE(k.email, CASE WHEN k.method = ${PASSWORD_METHOD} THEN k.subject END)
-      FROM auth_keys k
-      WHERE k.user_id = ${user}.id
-      ORDER BY (k.method = ${PASSWORD_METHOD}) DESC, k.email IS NULL, k.id
-      LIMIT 1
-    ) AS ${sql(`${prefix}_email`)}
-  `
+export {
+  AdminGroupActOutcome,
+  type AdminGroupOperator,
+  type AdminGroupStoredFile,
+  findAdminGroupFile,
+  OPERATOR_DETAIL,
+  readAdminGroupFiles,
+  recordFileAccessAsOperator,
+  removeFileAsOperator,
+  removeMemberAsOperator,
+  revokeInvitationAsOperator,
+  transferOwnershipAsOperator,
 }
 
 interface GroupRowRaw {
@@ -127,6 +107,7 @@ interface GroupRowRaw {
   memberCount: number
   noteCount: number
   planId: string
+  planOwned: boolean
   createdAt: Date
   lastActivityAt: Date | null
   deletedAt: Date | null
@@ -149,8 +130,40 @@ function lastActivityAt(sql: postgres.Sql) {
   )`
 }
 
-/** The columns of {@link AdminGroupRow} over `groups g` joined to its owner `o`. */
-function groupColumns(sql: postgres.Sql) {
+/** The products that grant a plan of the catalog, the highest plan first. */
+function grantingProducts(products: readonly Product[], plans: readonly Plan[]): Product[] {
+  return products.filter((product) => planRank(product.grantsPlan ?? null, plans) >= 0)
+    .sort((a, b) => planRank(b.grantsPlan!, plans) - planRank(a.grantsPlan!, plans))
+}
+
+/** Whether the group `g` has a purchase of one of `productIds` that was not refunded in full. */
+function boughtOf(sql: postgres.Sql, productIds: string[]) {
+  return sql`EXISTS (
+    SELECT 1 FROM billing_purchases p
+    WHERE p.group_id = g.id AND p.product_id IN ${sql(productIds)}
+      AND NOT EXISTS (SELECT 1 FROM billing_refunds r WHERE r.payment_id = p.payment_id)
+  )`
+}
+
+/**
+ * The columns of {@link AdminGroupRow} over `groups g` joined to its owner `o`. A past-due
+ * subscription keeps its plan for `graceDays`.
+ */
+function groupColumns(
+  sql: postgres.Sql,
+  graceDays: number,
+  products: readonly Product[],
+  plans: readonly Plan[],
+) {
+  const ids = plans.filter(isGroupPlan).map((plan) => plan.id)
+  const granting = grantingProducts(products, plans)
+  const owned = granting.length === 0
+    ? sql`NULL::text`
+    : sql`CASE ${
+      granting.map((product) =>
+        sql` WHEN ${boughtOf(sql, [product.id])} THEN ${product.grantsPlan!}::text`
+      )
+    } END`
   return sql`
     g.id, g.name, g.emoji, g.color, g.time_zone, g.created_at, g.deleted_at,
     ${personColumns(sql, `o`, `owner`)},
@@ -158,21 +171,53 @@ function groupColumns(sql: postgres.Sql) {
     (
       SELECT COUNT(*)::int FROM notes n WHERE n.group_id = g.id AND n.deleted_at IS NULL
     ) AS note_count,
+    -- As in effectivePlanId: with a bought plan the highest of the three wins, the purchase on a
+    -- tie; without one an active gift comes before the subscription.
     COALESCE(
       (
-        SELECT s.plan_id FROM subscriptions s
-        WHERE s.group_id = g.id AND s.status IN ${
-    sql([BillingStatus.Trialing, BillingStatus.Active, BillingStatus.PastDue])
-  }
+        SELECT c.plan_id FROM (VALUES
+          (1, ${owned}),
+          -- An active gift of a group plan still in the catalog.
+          (2, (
+            SELECT b.plan_id FROM billing_gifts b
+            WHERE b.group_id = g.id AND b.ended_at IS NULL
+              AND (b.ends_at IS NULL OR b.ends_at > now())
+              AND b.plan_id IN ${sql(ids)}
+          )),
+          -- A subscription to a group plan in the catalog, trialing or active, or past due within
+          -- its grace (none when it never was active), and only until its access end (the trial's
+          -- end, or the period's end when cancelled at it).
+          (3, (
+            SELECT s.plan_id FROM subscriptions s
+            WHERE s.group_id = g.id
+              AND s.plan_id IN ${sql(ids)}
+              AND (
+                s.status IN ${sql([BillingStatus.Trialing, BillingStatus.Active])}
+                OR (s.status = ${BillingStatus.PastDue} AND now() < CASE
+                  WHEN s.ever_active THEN s.past_due_since + ${graceDays} * interval '24 hours'
+                  ELSE s.past_due_since
+                END)
+              )
+              AND now() < COALESCE(LEAST(
+                CASE WHEN s.status = ${BillingStatus.Trialing} THEN s.trial_end END,
+                CASE WHEN s.cancel_at_period_end THEN s.current_period_end END
+              ), 'infinity')
+          ))
+        ) AS c (source, plan_id)
+        WHERE c.plan_id IS NOT NULL
+        ORDER BY
+          CASE WHEN ${owned} IS NULL THEN c.source END,
+          array_position(${ids}::text[], c.plan_id) DESC,
+          c.source
+        LIMIT 1
       ),
       ${FREE_PLAN_ID}
     ) AS plan_id,
+    ${
+    granting.length === 0 ? sql`FALSE` : boughtOf(sql, granting.map((product) => product.id))
+  } AS plan_owned,
     ${lastActivityAt(sql)} AS last_activity_at
   `
-}
-
-function toPerson(id: number, name: string | null, email: string | null): AdminGroupPerson {
-  return { id, name: name ?? ``, email }
 }
 
 function toGroupRow(row: GroupRowRaw): AdminGroupRow {
@@ -186,6 +231,7 @@ function toGroupRow(row: GroupRowRaw): AdminGroupRow {
     memberCount: row.memberCount,
     noteCount: row.noteCount,
     planId: row.planId,
+    planOwned: row.planOwned,
     createdAt: row.createdAt.toISOString(),
     lastActivityAt: row.lastActivityAt?.toISOString() ?? null,
     deletedAt: row.deletedAt?.toISOString() ?? null,
@@ -232,6 +278,9 @@ export async function listAdminGroups(
   sql: postgres.Sql,
   filter: AdminGroupFilter,
   pageSize: number,
+  graceDays: number,
+  products: readonly Product[] = PRODUCTS,
+  plans: readonly Plan[] = PLANS,
 ): Promise<{ groups: AdminGroupRow[]; total: number }> {
   const words = filter.query.split(/\s+/).filter(Boolean)
   let where = sql`TRUE`
@@ -276,7 +325,7 @@ export async function listAdminGroups(
       LIMIT ${pageSize} OFFSET ${(filter.page - 1) * pageSize}
     )
     SELECT * FROM (
-      SELECT ${groupColumns(sql)}
+      SELECT ${groupColumns(sql, graceDays, products, plans)}
       FROM page p JOIN groups g ON g.id = p.id JOIN users o ON o.id = g.owner_user_id
     ) r
     ORDER BY ${orderBy(sql, filter.sort)}
@@ -291,7 +340,9 @@ interface MemberRowRaw {
   pictureId: string | null
   role: GroupRole
   userRole: UserRole
+  guest: boolean
   blocked: boolean
+  waiting: boolean
   joinedAt: Date
 }
 
@@ -322,46 +373,67 @@ interface ActivityRowRaw {
   details: AuditDetails
 }
 
-/**
- * The invitation's state, in the order its own refusal checks it: revoked, declined, used up,
- * expired, else pending.
- */
-function invitationState(sql: postgres.Sql | postgres.TransactionSql) {
-  return sql`
-    CASE
-      WHEN i.revoked_at IS NOT NULL THEN 'revoked'
-      WHEN i.declined_at IS NOT NULL THEN 'declined'
-      WHEN i.uses >= i.max_uses THEN 'used'
-      WHEN i.expires_at <= CURRENT_TIMESTAMP THEN 'expired'
-      ELSE 'pending'
-    END
-  `
+type ExportRowRaw = Pick<
+  ActivityRowRaw,
+  "id" | "at" | "actorId" | "actorName" | "actorEmail" | "details"
+>
+
+/** The numeric details the admin app receives for each Seed kind: what its sentence reads. */
+const ADMIN_NUMBERS: Record<string, readonly string[]> = {
+  "group.member_role_changed": [`from`, `to`],
+  "group.invitation_created": [`role`],
+  "group.invitation_revoked": [`role`],
+  "group.member_removed": [`role`],
+  "group.data_moved_out": [`count`],
+  "group.data_moved_in": [`count`],
+  "group.imported": [`count`],
+  "note.moved_out": [`count`],
+  "note.moved_in": [`count`],
+  "tag.deleted": [`notes`],
 }
 
 /**
- * Only the numeric facts of an audit row's details: roles and counts. A note's title, a tag's name
- * or a group's old name are strings, and never leave the API. The operator marker becomes
- * {@link AdminGroupActivityEvent.byOperator} instead.
+ * Only the numeric facts an event's kind lists: Seed's roles and counts in `ADMIN_NUMBERS`, or a
+ * product kind's `adminNumbers`. Any other number (an amount a product wrote, an owner's id) and
+ * every string, such as a note's title, a tag's name or a group's old name, never leave the API.
+ * The operator marker becomes {@link AdminGroupActivityEvent.byOperator} instead.
  */
-export function numericDetails(details: AuditDetails): Record<string, number> {
+export function numericDetails(
+  kind: string,
+  details: AuditDetails,
+  productKinds: readonly ProductActivityKind[] = PRODUCT_ACTIVITY_KINDS,
+): Record<string, number> {
+  const listed = ADMIN_NUMBERS[kind] ??
+    productKinds.find((product) => product.kind === kind)?.adminNumbers ?? []
   const kept: Record<string, number> = {}
-  for (const [key, value] of Object.entries(details ?? {})) {
-    if (key !== OPERATOR_DETAIL && typeof value === `number`) kept[key] = value
+  for (const key of listed) {
+    const value = details?.[key]
+    if (typeof value === `number`) kept[key] = value
   }
   return kept
 }
 
+/** The format an export's audit row names. Only the two known words leave the API. */
+function exportFormatOf(details: AuditDetails): AdminGroupExport["format"] {
+  const format = details?.format
+  return format === `json` || format === `csv` ? format : null
+}
+
 /**
  * One group's page: the group as the list shows it, its counts, its subscription, every member,
- * its newest invitations and the newest entries of its activity log. A group in the trash is shown
- * too. `null` when there is no such group.
+ * its newest invitations, its newest exports and the newest entries of its activity log. A group
+ * in the trash is shown too. `null` when there is no such group.
  */
 export async function readAdminGroup(
   sql: postgres.Sql,
   groupId: string,
+  graceDays: number,
+  kinds: readonly AttachmentKind[] = attachmentKinds(NOTES_ON),
+  products: readonly Product[] = PRODUCTS,
+  plans: readonly Plan[] = PLANS,
 ): Promise<AdminGroupDetail | null> {
   const [group] = await sql<GroupRowRaw[]>`
-    SELECT ${groupColumns(sql)}
+    SELECT ${groupColumns(sql, graceDays, products, plans)}
     FROM groups g JOIN users o ON o.id = g.owner_user_id
     WHERE g.id = ${groupId}
   `
@@ -377,12 +449,11 @@ export async function readAdminGroup(
   >`
     SELECT
       (
-        SELECT COUNT(*)::int FROM note_attachments a JOIN notes n ON n.id = a.note_id
-        WHERE n.group_id = ${groupId}
+        SELECT COUNT(*)::int FROM (${attachmentFiles(sql, kinds)}) a WHERE a.group_id = ${groupId}
       ) AS files,
       (
-        SELECT COALESCE(SUM(a.size_bytes), 0)::text FROM note_attachments a
-        JOIN notes n ON n.id = a.note_id WHERE n.group_id = ${groupId}
+        SELECT COALESCE(SUM(a.size_bytes), 0)::text FROM (${attachmentFiles(sql, kinds)}) a
+        WHERE a.group_id = ${groupId}
       ) AS file_bytes,
       (
         SELECT COUNT(*)::int FROM notes WHERE group_id = ${groupId} AND deleted_at IS NOT NULL
@@ -407,7 +478,14 @@ export async function readAdminGroup(
   const members = await sql<MemberRowRaw[]>`
     SELECT
       ${personColumns(sql, `u`, `member`)},
-      u.picture_id, m.role, u.role AS user_role, (u.blocked_at IS NOT NULL) AS blocked,
+      -- A picture still prepared or refused (#464) is not shown: the initials are.
+      CASE WHEN coalesce(u.picture_state, 2) = 2 THEN u.picture_id END AS picture_id,
+      m.role, u.role AS user_role, (u.guest_since IS NOT NULL) AS guest,
+      (u.blocked_at IS NOT NULL) AS blocked,
+      (
+        u.deleted_at IS NOT NULL
+        AND EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = u.id)
+      ) AS waiting,
       m.created_at AS joined_at
     FROM group_members m
     JOIN users u ON u.id = m.user_id
@@ -451,6 +529,18 @@ export async function readAdminGroup(
     ORDER BY a.id DESC
     LIMIT ${ADMIN_GROUP_ACTIVITY_LIMIT}
   `
+  // One row past the limit says whether older exports exist.
+  const exportRows = await sql<ExportRowRaw[]>`
+    SELECT
+      a.id::text AS id, a.created_at AS at,
+      ${personColumns(sql, `actor`, `actor`)},
+      a.details
+    FROM audit_events a
+    LEFT JOIN users actor ON actor.id = a.actor_user_id
+    WHERE a.group_id = ${groupId} AND a.event_kind = ${GROUP_FILE_EVENTS.exported}
+    ORDER BY a.id DESC
+    LIMIT ${ADMIN_GROUP_EXPORTS_LIMIT + 1}
+  `
   return {
     group: toGroupRow(group),
     counts: {
@@ -461,6 +551,8 @@ export async function readAdminGroup(
       files: counts.files,
       fileBytes: Number(counts.fileBytes),
     },
+    referrals: billing ? null : await readAdminReferrals(sql, groupId),
+    purchases: billing ? null : await readPurchasesOf(sql, groupId),
     billing: billing
       ? {
         planId: billing.planId,
@@ -482,7 +574,9 @@ export async function readAdminGroup(
       pictureId: row.pictureId,
       role: row.role,
       userRole: row.userRole,
+      guest: row.guest,
       blocked: row.blocked,
+      waiting: row.waiting,
       joinedAt: row.joinedAt.toISOString(),
     })),
     invitations: invitations.map((row): AdminGroupInvitation => ({
@@ -506,360 +600,31 @@ export async function readAdminGroup(
       target: row.targetId === null
         ? null
         : { userId: row.targetId, name: row.targetName || row.targetEmail || `` },
-      details: numericDetails(row.details),
+      details: numericDetails(row.kind, row.details),
       byOperator: row.details?.[OPERATOR_DETAIL] === 1,
     })),
-  }
-}
-
-/** Locks the group's row; its state, or `null` when there is no such group. */
-async function lockGroup(
-  tx: postgres.TransactionSql,
-  groupId: string,
-): Promise<{ deleted: boolean } | null> {
-  const [row] = await tx<{ deleted: boolean }[]>`
-    SELECT (deleted_at IS NOT NULL) AS deleted FROM groups WHERE id = ${groupId} FOR NO KEY UPDATE
-  `
-  return row ?? null
-}
-
-/**
- * Locks the active accounts of `userIds` in id order, the order the members' own actions lock
- * them in, so the two wait for each other instead of deadlocking. Their product roles by id.
- */
-async function lockUsers(
-  tx: postgres.TransactionSql,
-  userIds: number[],
-): Promise<Map<number, UserRole>> {
-  const rows = await tx<{ id: number; role: UserRole }[]>`
-    SELECT id, role FROM users
-    WHERE deleted_at IS NULL AND id IN ${tx(userIds)}
-    ORDER BY id
-    FOR NO KEY UPDATE
-  `
-  return new Map(rows.map((row) => [row.id, row.role]))
-}
-
-/** Locks the memberships of `userIds` in the group, in id order; the group role of each. */
-async function lockMemberRoles(
-  tx: postgres.TransactionSql,
-  groupId: string,
-  userIds: number[],
-): Promise<Map<number, GroupRole>> {
-  const rows = await tx<{ userId: number; role: GroupRole }[]>`
-    SELECT user_id, role FROM group_members
-    WHERE group_id = ${groupId} AND user_id IN ${tx(userIds)}
-    ORDER BY user_id
-    FOR UPDATE
-  `
-  return new Map(rows.map((row) => [row.userId, row.role]))
-}
-
-/**
- * Revokes one pending invitation of the group, as its admins can, and writes the group's audit row
- * naming the operator. A group in the trash and an invitation that is no longer pending are left
- * as they are.
- */
-export async function revokeInvitationAsOperator(
-  sql: postgres.Sql,
-  operator: AdminGroupOperator,
-  groupId: string,
-  invitationId: string,
-): Promise<AdminGroupActOutcome> {
-  return await sql.begin(async (tx) => {
-    const group = await lockGroup(tx, groupId)
-    if (!group) return AdminGroupActOutcome.NotFound
-    const [invitation] = await tx<{ role: GroupRole; state: AdminInvitationState }[]>`
-      SELECT i.role, ${invitationState(tx)} AS state
-      FROM group_invitations i
-      WHERE i.id = ${invitationId} AND i.group_id = ${groupId}
-      FOR UPDATE
-    `
-    if (!invitation) return AdminGroupActOutcome.NotFound
-    if (group.deleted) return AdminGroupActOutcome.GroupDeleted
-    if (invitation.state !== `pending`) return AdminGroupActOutcome.Unchanged
-    await tx`
-      UPDATE group_invitations SET revoked_at = CURRENT_TIMESTAMP WHERE id = ${invitationId}
-    `
-    await writeAuditEvent(tx, {
-      eventKind: INVITATION_EVENTS.revoked,
-      actorId: operator.id,
-      groupId,
-      entityType: `invitation`,
-      entityId: invitationId,
-      details: { role: invitation.role, [OPERATOR_DETAIL]: 1 },
-    })
-    return AdminGroupActOutcome.Done
-  }) as AdminGroupActOutcome
-}
-
-/**
- * Removes `userId` from the group the way an admin of the group does: the membership goes, their
- * API tokens for the group and their own pending invitations are revoked, they get a notice, and
- * their open pages lose the group. The owner is never removed (the group is transferred first),
- * nor a person this group is the only one of: the product always leaves a person one group.
- */
-export async function removeMemberAsOperator(
-  sql: postgres.Sql,
-  operator: AdminGroupOperator,
-  groupId: string,
-  userId: number,
-): Promise<AdminGroupActOutcome> {
-  if (userId === operator.id) return AdminGroupActOutcome.Self
-  return await sql.begin(async (tx) => {
-    const roles = await lockUsers(tx, [userId])
-    const group = await lockGroup(tx, groupId)
-    if (!group) return AdminGroupActOutcome.NotFound
-    const memberRoles = await lockMemberRoles(tx, groupId, [userId])
-    const userRole = roles.get(userId)
-    const groupRole = memberRoles.get(userId)
-    if (userRole === undefined || groupRole === undefined) return AdminGroupActOutcome.NotFound
-    if (group.deleted) return AdminGroupActOutcome.GroupDeleted
-    if (userRole >= operator.role) return AdminGroupActOutcome.Outranked
-    if (groupRole === GroupRole.OWNER) return AdminGroupActOutcome.IsOwner
-    const [other] = await tx`
-      SELECT 1 FROM group_members m
-      JOIN groups g ON g.id = m.group_id AND g.deleted_at IS NULL
-      WHERE m.user_id = ${userId} AND m.group_id <> ${groupId}
-      LIMIT 1
-    `
-    if (!other) return AdminGroupActOutcome.LastGroup
-    await tx`DELETE FROM group_members WHERE group_id = ${groupId} AND user_id = ${userId}`
-    await apiTokenRows(tx).revoke({ userId, groupId }, `membership-ended`)
-    await writeAuditEvent(tx, {
-      eventKind: MEMBER_REMOVED_EVENT,
-      actorId: operator.id,
-      groupId,
-      targetUserId: userId,
-      details: { role: groupRole, [OPERATOR_DETAIL]: 1 },
-    })
-    await notifyRemoved(tx, groupId, userId)
-    // Their own links would let them back in.
-    await revokeInvitationsOf(tx, groupId, userId, null, operator.id, undefined, {
-      [OPERATOR_DETAIL]: 1,
-    })
-    await recordAccessChange(tx, groupId, operator.id, MEMBER_REMOVED_EVENT, [userId])
-    return AdminGroupActOutcome.Done
-  }) as AdminGroupActOutcome
-}
-
-/**
- * Hands the group to the member `userId` the way its owner does: the old owner becomes an admin,
- * the subscription's customer is handed over (a subscription that still renews refuses it), the
- * new owner gets a notice, and the old owner's admin invitations are revoked. Only a supervisor or
- * an admin of the product does this, and never when either owner is the operator or outranks them,
- * nor to a blocked member.
- */
-export async function transferOwnershipAsOperator(
-  sql: postgres.Sql,
-  operator: AdminGroupOperator,
-  groupId: string,
-  userId: number,
-): Promise<AdminGroupActOutcome> {
-  if (operator.role < ADMIN_GROUP_TRANSFER_ROLE) return AdminGroupActOutcome.RoleTooLow
-  if (userId === operator.id) return AdminGroupActOutcome.Self
-  try {
-    return await sql.begin(async (tx) => {
-      const [owner] = await tx<{ ownerUserId: number }[]>`
-        SELECT owner_user_id FROM groups WHERE id = ${groupId}
-      `
-      if (!owner) return AdminGroupActOutcome.NotFound
-      const ownerId = owner.ownerUserId
-      if (ownerId === operator.id) return AdminGroupActOutcome.Self
-      const roles = await lockUsers(tx, [ownerId, userId])
-      const group = await lockGroup(tx, groupId)
-      if (!group) return AdminGroupActOutcome.NotFound
-      // The owner read before the lock may have changed since: read it again under the lock.
-      const [locked] = await tx<{ ownerUserId: number }[]>`
-        SELECT owner_user_id FROM groups WHERE id = ${groupId}
-      `
-      if (locked.ownerUserId !== ownerId) return AdminGroupActOutcome.Unchanged
-      const memberRoles = await lockMemberRoles(tx, groupId, [ownerId, userId])
-      const userRole = roles.get(userId)
-      const groupRole = memberRoles.get(userId)
-      if (userRole === undefined || groupRole === undefined) return AdminGroupActOutcome.NotFound
-      if (group.deleted) return AdminGroupActOutcome.GroupDeleted
-      if (groupRole === GroupRole.OWNER) return AdminGroupActOutcome.Unchanged
-      const ownerRole = roles.get(ownerId)
-      if (userRole >= operator.role || (ownerRole ?? 0) >= operator.role) {
-        return AdminGroupActOutcome.Outranked
-      }
-      const [blocked] = await tx`
-        SELECT 1 FROM users WHERE id = ${userId} AND blocked_at IS NOT NULL
-      `
-      if (blocked) return AdminGroupActOutcome.RecipientBlocked
-      await handOverBilling(tx, groupId)
-      await tx`
-        UPDATE group_members SET role = ${GroupRole.ADMIN}, updated_at = CURRENT_TIMESTAMP
-        WHERE group_id = ${groupId} AND user_id = ${ownerId}
-      `
-      await tx`
-        UPDATE group_members SET role = ${GroupRole.OWNER}, updated_at = CURRENT_TIMESTAMP
-        WHERE group_id = ${groupId} AND user_id = ${userId}
-      `
-      await tx`UPDATE groups SET owner_user_id = ${userId} WHERE id = ${groupId}`
-      await writeAuditEvent(tx, {
-        eventKind: OWNERSHIP_TRANSFERRED_EVENT,
-        actorId: operator.id,
-        groupId,
-        targetUserId: userId,
-        details: { previousOwnerId: ownerId, [OPERATOR_DETAIL]: 1 },
-      })
-      await notifyOwnershipReceived(tx, groupId, userId)
-      // The old owner is now an admin: their admin links go, their viewer and editor links stay.
-      await revokeInvitationsOf(tx, groupId, ownerId, GroupRole.ADMIN, operator.id, undefined, {
-        [OPERATOR_DETAIL]: 1,
-      })
-      await recordAccessChange(tx, groupId, operator.id, OWNERSHIP_TRANSFERRED_EVENT, [])
-      return AdminGroupActOutcome.Done
-    }) as AdminGroupActOutcome
-  } catch (error) {
-    if (error instanceof GroupError && error.code === `SUBSCRIPTION_RENEWS`) {
-      return AdminGroupActOutcome.SubscriptionRenews
-    }
-    throw error
-  }
-}
-
-/**
- * One page of the group's files whose name holds `filter.query` (any case), newest first, those of
- * notes in the trash included, with how many match and the group's totals. Each with its name and
- * its note's title. `null` when there is no such group.
- */
-export async function readAdminGroupFiles(
-  sql: postgres.Sql,
-  groupId: string,
-  filter: AdminGroupFileFilter,
-  pageSize: number,
-): Promise<
-  Pick<AdminGroupFiles, "files" | "total"> & { all: number; bytes: number } | null
-> {
-  const [group] = await sql`SELECT 1 FROM groups WHERE id = ${groupId}`
-  if (!group) return null
-  const matches = filter.query ? sql`AND a.name ILIKE ${likeContains(filter.query)}` : sql``
-  const rows = await sql<
-    {
-      id: string
-      name: string
-      contentType: string
-      size: number
-      createdAt: Date
-      noteTitle: string
-      noteDeleted: boolean
-      uploaderId: number | null
-      uploaderName: string | null
-      uploaderEmail: string | null
-    }[]
-  >`
-    SELECT
-      a.id, a.name, a.content_type, a.size_bytes AS size, a.created_at,
-      left(n.title, 100) AS note_title, (n.deleted_at IS NOT NULL) AS note_deleted,
-      ${personColumns(sql, `u`, `uploader`)}
-    FROM note_attachments a
-    JOIN notes n ON n.id = a.note_id
-    LEFT JOIN users u ON u.id = a.created_by_user_id
-    WHERE n.group_id = ${groupId} ${matches}
-    ORDER BY a.created_at DESC, a.id DESC
-    LIMIT ${pageSize} OFFSET ${(filter.page - 1) * pageSize}
-  `
-  const [totals] = await sql<{ files: number; bytes: string; matching: number }[]>`
-    SELECT COUNT(*)::int AS files, COALESCE(SUM(a.size_bytes), 0)::text AS bytes,
-      (COUNT(*) FILTER (WHERE TRUE ${matches}))::int AS matching
-    FROM note_attachments a JOIN notes n ON n.id = a.note_id
-    WHERE n.group_id = ${groupId}
-  `
-  return {
-    files: rows.map((row) => ({
+    exports: exportRows.slice(0, ADMIN_GROUP_EXPORTS_LIMIT).map((row): AdminGroupExport => ({
       id: row.id,
-      name: row.name,
-      contentType: row.contentType,
-      size: row.size,
-      uploader: row.uploaderId === null
-        ? null
-        : toPerson(row.uploaderId, row.uploaderName, row.uploaderEmail),
-      createdAt: row.createdAt.toISOString(),
-      noteTitle: row.noteTitle,
-      noteDeleted: row.noteDeleted,
+      at: row.at.toISOString(),
+      actor: { userId: row.actorId, name: row.actorName || row.actorEmail || `` },
+      format: exportFormatOf(row.details),
     })),
-    total: totals.matching,
-    all: totals.files,
-    bytes: Number(totals.bytes),
+    exportsMore: exportRows.length > ADMIN_GROUP_EXPORTS_LIMIT,
   }
 }
 
-/** One file of a group, as its bytes are served: where it is kept and what it was confirmed as. */
-export interface AdminGroupStoredFile {
-  id: string
-  name: string
-  contentType: string
-  objectKey: string
-  noteId: string
-}
-
 /**
- * The file `fileId` when it sits on a note of the group `groupId`, in the trash or not, else
- * `null`: a file of another group is never found through this one's path.
+ * Every read and action of this module over one `sql` client: the shape `db.adminGroups` gives.
+ * `kinds` are the attachment kinds the product serves; their files are the group's files.
  */
-export async function findAdminGroupFile(
+export function adminGroupRows(
   sql: postgres.Sql,
-  groupId: string,
-  fileId: string,
-): Promise<AdminGroupStoredFile | null> {
-  const [row] = await sql<AdminGroupStoredFile[]>`
-    SELECT a.id, a.name, a.content_type, a.object_key, a.note_id
-    FROM note_attachments a JOIN notes n ON n.id = a.note_id
-    WHERE a.id = ${fileId} AND n.group_id = ${groupId}
-  `
-  return row ?? null
-}
-
-/**
- * Writes the audit row of an operator opening (`open`) or downloading (`download`) one of the
- * group's files: the group's, marked as the operator's, naming the file. The group's own activity
- * log and its last activity leave these rows out.
- */
-export async function recordFileAccessAsOperator(
-  sql: postgres.Sql,
-  operator: AdminGroupOperator,
-  groupId: string,
-  file: Pick<AdminGroupStoredFile, "name" | "noteId">,
-  access: "open" | "download",
-): Promise<void> {
-  await writeAuditEvent(sql, {
-    eventKind: access === `open` ? ADMIN_FILE_OPENED_KIND : ADMIN_FILE_DOWNLOADED_KIND,
-    actorId: operator.id,
-    groupId,
-    entityType: `note`,
-    entityId: file.noteId,
-    details: { name: file.name.slice(0, 100), [OPERATOR_DETAIL]: 1 },
-  })
-}
-
-/**
- * Removes one file of the group, from a live note or one in the trash, and writes the group's
- * audit row marked as the operator's. Its object is queued for deletion, and the worker's nightly
- * clean-up deletes it. A group in the trash is left as it is.
- */
-export async function removeFileAsOperator(
-  sql: postgres.Sql,
-  operator: AdminGroupOperator,
-  groupId: string,
-  fileId: string,
-): Promise<AdminGroupActOutcome> {
-  return await sql.begin(async (tx) => {
-    const group = await lockGroup(tx, groupId)
-    if (!group) return AdminGroupActOutcome.NotFound
-    if (group.deleted) return AdminGroupActOutcome.GroupDeleted
-    const key = await removeAttachmentRow(tx, groupId, fileId, operator.id, { operator: true })
-    return key === null ? AdminGroupActOutcome.NotFound : AdminGroupActOutcome.Done
-  }) as AdminGroupActOutcome
-}
-
-/** Every read and action of this module over one `sql` client: the shape `db.adminGroups` gives. */
-export function adminGroupRows(sql: postgres.Sql) {
+  kinds: readonly AttachmentKind[] = attachmentKinds(NOTES_ON),
+) {
   return {
-    list: (filter: AdminGroupFilter, pageSize: number) => listAdminGroups(sql, filter, pageSize),
-    find: (groupId: string) => readAdminGroup(sql, groupId),
+    list: (filter: AdminGroupFilter, pageSize: number, graceDays: number) =>
+      listAdminGroups(sql, filter, pageSize, graceDays),
+    find: (groupId: string, graceDays: number) => readAdminGroup(sql, groupId, graceDays, kinds),
     revokeInvitation: (operator: AdminGroupOperator, groupId: string, invitationId: string) =>
       revokeInvitationAsOperator(sql, operator, groupId, invitationId),
     removeMember: (operator: AdminGroupOperator, groupId: string, userId: number) =>
@@ -867,15 +632,16 @@ export function adminGroupRows(sql: postgres.Sql) {
     transferOwnership: (operator: AdminGroupOperator, groupId: string, userId: number) =>
       transferOwnershipAsOperator(sql, operator, groupId, userId),
     files: (groupId: string, filter: AdminGroupFileFilter, pageSize: number) =>
-      readAdminGroupFiles(sql, groupId, filter, pageSize),
-    file: (groupId: string, fileId: string) => findAdminGroupFile(sql, groupId, fileId),
+      readAdminGroupFiles(sql, groupId, filter, pageSize, kinds),
+    file: (groupId: string, fileId: string) => findAdminGroupFile(sql, groupId, fileId, kinds),
     recordFileAccess: (
       operator: AdminGroupOperator,
       groupId: string,
-      file: Pick<AdminGroupStoredFile, "name" | "noteId">,
+      file: Pick<AdminGroupStoredFile, "id" | "name" | "kind" | "recordId">,
       access: "open" | "download",
-    ) => recordFileAccessAsOperator(sql, operator, groupId, file, access),
+      requestId: string | null,
+    ) => recordFileAccessAsOperator(sql, operator, groupId, file, access, requestId),
     removeFile: (operator: AdminGroupOperator, groupId: string, fileId: string) =>
-      removeFileAsOperator(sql, operator, groupId, fileId),
+      removeFileAsOperator(sql, operator, groupId, fileId, kinds),
   }
 }

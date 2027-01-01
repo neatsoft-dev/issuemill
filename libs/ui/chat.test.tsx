@@ -3,6 +3,7 @@
  * one focuses the field with its error, a refusal takes focus, the answer just asked takes focus,
  * and each answer shows its cost, its run and its tool calls collapsed.
  */
+import { useSignal } from "@preact/signals"
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
 import { Window } from "happy-dom"
@@ -23,7 +24,7 @@ import {
   NewChatScreen,
   type NewChatScreenProps,
 } from "./chat-screen.tsx"
-import { newChatPath } from "./progressive.tsx"
+import { newChatPath } from "./shell/progressive.tsx"
 
 const window = new Window({ url: `http://app.localhost/` })
 const own = {
@@ -59,7 +60,13 @@ afterEach(async () => {
   document.body.innerHTML = ``
   root = null
   picked.length = 0
+  attached.length = 0
 })
+
+const IMAGE = `01a1cd00-0000-7000-8000-0000000000f1`
+
+/** Every file the screen under test handed to `onImage`. */
+const attached: File[] = []
 
 /** Every context the owner picked on the screen under test. */
 const picked: ChatContextName[] = []
@@ -96,6 +103,11 @@ const chat = (answers: (ChatAnswer | null)[]): EngineChat => ({
   })),
 })
 
+const noMic: Pick<ChatAskProps, `record` | `transcribe`> = {
+  record: () => Promise.resolve({ ok: false, error: `unsupported` }),
+  transcribe: () => Promise.resolve(`failed`),
+}
+
 /** A screen with its draft held as the view holds it, and every question it asked. */
 function Harness(
   { children, asked }: {
@@ -103,16 +115,26 @@ function Harness(
     asked: string[]
   },
 ) {
-  const [draft, setDraft] = useState(``)
+  const draft = useSignal(``)
+  const [image, setImage] = useState<ChatAskProps[`image`]>(null)
   return (
     <FormatContext.Provider value={formats}>
       {children({
         canAsk: true,
+        ...noMic,
         draft,
-        onDraft: setDraft,
+        onDraft: (text) => draft.value = text,
         onAsk: (text) => asked.push(text),
         pending: false,
         sendError: null,
+        image,
+        imageError: null,
+        imageSrc: (id) => `/images/${id}`,
+        onImage: (file) => {
+          attached.push(file)
+          setImage({ id: IMAGE, uploading: false })
+        },
+        onRemoveImage: () => setImage(null),
         onContext: (context) => picked.push(context),
       })}
     </FormatContext.Provider>
@@ -134,8 +156,9 @@ const newChat = (over: Partial<NewChatScreenProps> = {}) => (ask: ChatAskProps) 
   <NewChatScreen
     about={null}
     context="none"
-    offerRun={false}
+    run={null}
     chats={[]}
+    listReadAt={null}
     error={null}
     onRetry={() => {}}
     chatHref={(id) => `/chat/${id}`}
@@ -147,6 +170,8 @@ const newChat = (over: Partial<NewChatScreenProps> = {}) => (ask: ChatAskProps) 
 const oneChat = (over: Partial<ChatScreenProps> = {}) => (ask: ChatAskProps) => (
   <ChatScreen
     chat={chat([answer()])}
+    chatReadAt={null}
+    listReadAt={null}
     chats={[]}
     chatHref={(id) => `/chat/${id}`}
     error={null}
@@ -195,6 +220,237 @@ async function submit() {
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
 }
+
+describe(`dictating a question`, () => {
+  const mic = () => one(`chat-mic`)!
+  const click = async (name: string) => {
+    await act(() => one(name)!.click())
+    await act(() => Promise.resolve())
+  }
+  const clip = new Blob([`hello`])
+  function recording() {
+    const audio = Promise.withResolvers<{ ok: true; value: Blob }>()
+    let stops = 0
+    let uploads = 0
+    let options: { maxMs: number; signal?: AbortSignal }
+    const record: ChatAskProps[`record`] = (start) => {
+      options = start
+      return Promise.resolve({
+        ok: true,
+        value: {
+          stop: () => {
+            stops++
+            audio.resolve({ ok: true, value: clip })
+          },
+          done: audio.promise,
+        },
+      })
+    }
+    const result = Promise.withResolvers<Awaited<ReturnType<ChatAskProps[`transcribe`]>>>()
+    const transcribe: ChatAskProps[`transcribe`] = () => {
+      uploads++
+      return result.promise
+    }
+    return {
+      record,
+      transcribe,
+      result,
+      options: () => options,
+      finish: () => audio.resolve({ ok: true, value: clip }),
+      counts: () => [stops, uploads],
+    }
+  }
+
+  it(`returns focus to the microphone when permission is denied`, async () => {
+    const grant = Promise.withResolvers<Awaited<ReturnType<ChatAskProps[`record`]>>>()
+    await mount(newChat({ record: () => grant.promise }))
+    await click(`chat-mic`)
+    expect(document.activeElement === one(`chat-cancel-recording`)).toBe(true)
+    await act(async () => grant.resolve({ ok: false, error: `denied` }))
+    expect(one(`chat-dictation-error`)).not.toBeNull()
+    expect(document.activeElement === mic()).toBe(true)
+  })
+
+  for (const [form, screen] of [[`new question`, newChat], [`follow-up`, oneChat]] as const) {
+    it(`offers typing and keeps the ${form} draft when dictation is off`, async () => {
+      const take = recording()
+      await mount(screen(take))
+      await type(`First`)
+      await click(`chat-mic`)
+      one(`chat-stop`)!.focus()
+      await click(`chat-stop`)
+      await act(async () => take.result.resolve(`off`))
+      expect(one(`chat-dictation-error`)?.textContent).toBe(
+        `Dictation is off. Type your message instead.`,
+      )
+      expect(input().value).toBe(`First`)
+      expect(document.activeElement === mic()).toBe(true)
+      expect(one(`chat-ask`)!.hasAttribute(`disabled`)).toBe(false)
+    })
+  }
+
+  it(`returns focus to the microphone after Stop exhausts the budget`, async () => {
+    const take = recording()
+    await mount(newChat(take))
+    await click(`chat-mic`)
+    one(`chat-stop`)!.focus()
+    await click(`chat-stop`)
+    await act(async () => take.result.resolve(`budget`))
+    expect(one(`chat-dictation-error`)?.textContent).toContain(`Try again later`)
+    expect(document.activeElement === mic()).toBe(true)
+  })
+
+  it(`aborts recording without uploading when the context changes`, async () => {
+    const take = recording()
+    await mount(newChat(take))
+    await click(`chat-mic`)
+    await mount(newChat({ ...take, context: `recent` }))
+    expect(take.options().signal?.aborted).toBe(true)
+    await act(async () => take.finish())
+    expect(take.counts()).toEqual([0, 0])
+    expect(mic().hasAttribute(`disabled`)).toBe(false)
+  })
+
+  it(`aborts a pending transcript when the run changes`, async () => {
+    const take = recording()
+    const screen = (run: string) =>
+      newChat({ ...take, context: `run`, run, about: { href: `/runs/${run}`, title: null } })
+    await mount(screen(RUN))
+    await type(`Keep this`)
+    await click(`chat-mic`)
+    await click(`chat-stop`)
+    await mount(screen(TURN))
+    expect(take.options().signal?.aborted).toBe(true)
+    await act(async () => take.result.resolve({ text: `Late`, raw: `late` }))
+    expect(input().value).toBe(`Keep this`)
+  })
+
+  it(`cancels pending permission without touching typed work or its image`, async () => {
+    const grant = Promise.withResolvers<Awaited<ReturnType<ChatAskProps[`record`]>>>()
+    let permission: AbortSignal | undefined
+    const asked = await mount(newChat({
+      image: { id: IMAGE, uploading: false },
+      record: ({ signal }) => {
+        permission = signal
+        return grant.promise
+      },
+    }))
+    await click(`chat-mic`)
+    expect(one(`chat-stop`)).toBeNull()
+    await type(`Edited while waiting`)
+    await submit()
+    await click(`chat-cancel-recording`)
+    expect(permission?.aborted).toBe(true)
+    await act(async () => grant.resolve({ ok: false, error: `cancelled` }))
+    expect(one(`chat-dictation-error`)).toBeNull()
+    expect(input().value).toBe(`Edited while waiting`)
+    expect(one(`chat-image-row`)).not.toBeNull()
+    expect(asked).toEqual([])
+  })
+
+  it(`announces recording without the clock and cancels without an upload`, async () => {
+    const take = recording()
+    await mount(newChat(take))
+    expect(mic()?.getAttribute(`aria-label`)).toBe(`Dictate question`)
+    await type(`Typed`)
+    await click(`chat-mic`)
+    expect(take.options().maxMs).toBe(120000)
+    expect(one(`chat-dictation-status`)?.getAttribute(`role`)).toBe(`status`)
+    expect(one(`chat-dictation-status`)?.textContent).toBe(`Recording`)
+    expect(one(`chat-timer`)?.textContent).toBe(`00:00`)
+    await click(`chat-cancel-recording`)
+    expect(take.options().signal?.aborted).toBe(true)
+    take.finish()
+    await act(() => Promise.resolve())
+    expect(take.counts()).toEqual([0, 0])
+    expect(input().value).toBe(`Typed`)
+    expect(document.activeElement === mic()).toBe(true)
+  })
+
+  it(`stops once, blocks submission and restores only the dictated part of a follow-up`, async () => {
+    const take = recording()
+    const asked = await mount(oneChat(take))
+    await type(`First`)
+    await click(`chat-mic`)
+    expect(one(`chat-ask`)?.hasAttribute(`disabled`)).toBe(true)
+    await submit()
+    await act(() => {
+      const stop = one(`chat-stop`)!
+      stop.click()
+      stop.click()
+    })
+    await act(() => Promise.resolve())
+    expect(take.counts()).toEqual([1, 1])
+    expect(one(`chat-dictation-status`)?.textContent).toBe(`Transcribing…`)
+    await type(`First edit`)
+    await submit()
+    await act(() => take.result.resolve({ text: `Hello.`, raw: `hello` }))
+    await act(() => Promise.resolve())
+    expect(input().value).toBe(`First edit Hello.`)
+    expect(document.activeElement === input()).toBe(true)
+    expect(asked).toEqual([])
+    await type(`Before First edit Hello.`)
+    await type(`Before First edit Hello. After`)
+    await click(`chat-restore`)
+    expect(input().value).toBe(`Before First edit hello After`)
+    expect(one(`chat-restore`)).toBeNull()
+    await submit()
+    expect(asked).toEqual([`Before First edit hello After`])
+  })
+
+  it(`uploads once at the time limit and keeps typed edits on failure`, async () => {
+    const take = recording()
+    await mount(newChat(take))
+    await click(`chat-mic`)
+    input().focus()
+    await type(`Keep this`)
+    await act(take.finish)
+    await act(() => take.result.resolve(`failed`))
+    await act(() => Promise.resolve())
+    expect(take.counts()).toEqual([0, 1])
+    expect(document.activeElement === input()).toBe(true)
+    expect(input().value).toBe(`Keep this`)
+    expect(one(`chat-dictation-error`)?.textContent).toBe(
+      `Couldn’t transcribe the recording. Try again.`,
+    )
+  })
+
+  it(`refuses an insertion beyond the question limit without truncating the draft`, async () => {
+    const take = recording()
+    await mount(newChat(take))
+    const full = `a`.repeat(4000)
+    await type(full)
+    await click(`chat-mic`)
+    await click(`chat-stop`)
+    await act(async () => take.result.resolve({ text: `Hello`, raw: `Hello` }))
+    expect(input().value).toBe(full)
+    expect(one(`chat-dictation-error`)?.textContent).toContain(`Shorten`)
+    expect(one(`chat-restore`)).toBeNull()
+  })
+
+  it(`retires Restore when the person rewrites the transcript`, async () => {
+    const take = recording()
+    await mount(newChat(take))
+    await click(`chat-mic`)
+    await click(`chat-stop`)
+    await act(async () => take.result.resolve({ text: `Hello.`, raw: `hello` }))
+    expect(one(`chat-restore`)).not.toBeNull()
+    await type(`Hello?`)
+    expect(one(`chat-restore`)).toBeNull()
+  })
+
+  it(`ignores a late transcription after leaving the chat`, async () => {
+    const take = recording()
+    let draft = `Already typed`
+    await mount(newChat({ ...take, draft: { value: draft }, onDraft: (text) => draft = text }))
+    await click(`chat-mic`)
+    await click(`chat-stop`)
+    await act(() => render(null, root!))
+    expect(take.options().signal?.aborted).toBe(true)
+    await act(() => take.result.resolve({ text: `Late`, raw: `late` }))
+    expect(draft).toBe(`Already typed`)
+  })
+})
 
 describe(`new chat`, () => {
   it(`asks the typed question, trimmed, through its callback`, async () => {
@@ -305,11 +561,75 @@ describe(`one chat`, () => {
 
   it(`shows markup and a javascript: address in an answer as plain text, with no link`, async () => {
     const text =
-      `<a href="javascript:alert(1)">click</a> <img src=x onerror=alert(1)> javascript:alert(2)`
+      `<a href="javascript:alert(1)">click</a> <img src=x onerror=alert(1)> javascript:alert(2) ` +
+      `[x](javascript:alert(1))`
     await mount(oneChat({ chat: chat([answer({ text })]) }))
     const shown = one(`chat-answer-text`)!
     expect(shown.textContent).toBe(text)
     expect(shown.querySelector(`a, img`)).toBeNull()
+  })
+
+  it(`formats bold, a list and inline code in an answer`, async () => {
+    const text = `**Two** causes:\n\n- slow \`deno task check\`\n- a flaky test`
+    await mount(oneChat({ chat: chat([answer({ text })]) }))
+    const shown = one(`chat-answer-text`)!
+    expect(shown.querySelector(`strong`)?.textContent).toBe(`Two`)
+    expect([...shown.querySelectorAll(`li`)].map((li) => li.textContent)).toEqual([
+      `slow deno task check`,
+      `a flaky test`,
+    ])
+    expect(shown.querySelector(`code`)?.textContent).toBe(`deno task check`)
+  })
+
+  it(`links a pull request address inside a sentence, its full stop or bracket outside`, async () => {
+    const text = `Opened https://github.com/a/b/pull/3. See (https://github.com/a/c/pull/4).`
+    await mount(oneChat({ chat: chat([answer({ text })]) }))
+    const shown = one(`chat-answer-text`)!
+    const links = [...shown.querySelectorAll(`a`)]
+    expect(links.map((a) => [a.textContent, a.getAttribute(`href`)])).toEqual([
+      [`b#3`, `https://github.com/a/b/pull/3`],
+      [`c#4`, `https://github.com/a/c/pull/4`],
+    ])
+    expect(shown.textContent).toBe(`Opened b#3. See (c#4).`)
+  })
+
+  it(`leaves every other address, and one inside inline code, as text with no link`, async () => {
+    for (
+      const text of [
+        `https://evil.test/?u=https://github.com/a/b/pull/3`,
+        `https://github.com/a/b/pull/3/files`,
+        `https://github.com/a/b/pull/3.diff`,
+        `https://github.com/a/b/pull/3#discussion_r1`,
+        `https://github.com/a/b/issues/3`,
+        `https://github.com.evil.test/a/b/pull/3`,
+        `\`https://github.com/a/b/pull/3\``,
+      ]
+    ) {
+      await mount(oneChat({ chat: chat([answer({ text })]) }))
+      const shown = one(`chat-answer-text`)!
+      expect(shown.textContent).toBe(text.replaceAll(`\``, ``))
+      expect(shown.querySelector(`a`)).toBeNull()
+    }
+  })
+
+  it(`keeps every *, _ and backtick of the question and of a tool call`, async () => {
+    const detail = `ls **/*.ts __tests__ \`x\``
+    const asked = chat([answer({ tools: [{ at: `2026-11-29T10:00:30.000Z`, detail }] })])
+    asked.turns[0].text = `Why **now**, _really_ \`x\`?`
+    await mount(oneChat({ chat: asked }))
+    expect(one(`chat-question`)!.textContent).toContain(asked.turns[0].text)
+    await act(() => one(`chat-tools`)!.querySelector(`summary`)!.click())
+    expect(one(`chat-tools`)!.querySelector(`li`)!.textContent).toBe(detail)
+  })
+
+  it(`draws a blank answer, and the API's longest one of addresses or stars, without a link`, async () => {
+    const address = `https://github.com/a/b/pull/`
+    for (const text of [` \n `, address.repeat(715).slice(0, 20_000), `*`.repeat(20_000)]) {
+      await mount(oneChat({ chat: chat([answer({ text })]) }))
+      const shown = one(`chat-answer-text`)!
+      expect(shown.textContent).toBe(text.trim())
+      expect(shown.querySelector(`a`)).toBeNull()
+    }
   })
 
   it(`shows each answer with its cost, a link to its run and its tool calls collapsed`, async () => {
@@ -320,6 +640,28 @@ describe(`one chat`, () => {
     const tools = one(`chat-tools`) as unknown as HTMLDetailsElement
     expect(tools.open).toBe(false)
     expect(tools.querySelector(`summary`)?.textContent).toBe(`1 tool call`)
+  })
+
+  it(`draws the tool calls only once their list is opened, and keeps them drawn`, async () => {
+    await mount(oneChat())
+    const tools = one(`chat-tools`) as unknown as HTMLDetailsElement
+    expect(document.body.textContent).not.toContain(`Read runs table`)
+    await act(() => tools.querySelector(`summary`)!.click())
+    expect(tools.open).toBe(true)
+    expect(tools.textContent).toContain(`Read runs table`)
+    // A refreshed chat draws the screen again: the list stays open, with its calls.
+    await mount(oneChat({ chat: chat([answer({ text: `Read again.` })]) }))
+    expect(one(`chat-answer-text`)?.textContent).toBe(`Read again.`)
+    expect(one(`chat-tools`)).toBe(tools)
+    expect(tools.open).toBe(true)
+    expect(tools.textContent).toContain(`Read runs table`)
+  })
+
+  it(`draws no tool list for an answer without tools, then one when a tool arrives`, async () => {
+    await mount(oneChat({ chat: chat([answer({ tools: [] })]) }))
+    expect(one(`chat-tools`)).toBeNull()
+    await mount(oneChat())
+    expect(one(`chat-tools`)).not.toBeNull()
   })
 
   it(`writes how long an answer took in the interface language`, async () => {
@@ -421,11 +763,17 @@ describe(`retry a turn`, () => {
         },
       })({
         canAsk: true,
-        draft: ``,
+        ...noMic,
+        draft: { value: `` },
         onDraft: () => {},
         onAsk: () => {},
         pending: false,
         sendError: null,
+        image: null,
+        imageError: null,
+        imageSrc: (id) => id,
+        onImage: () => {},
+        onRemoveImage: () => {},
         onContext: () => {},
       })
     }
@@ -454,11 +802,17 @@ describe(`retry a turn`, () => {
         onRetryTurn: () => setAgain(true),
       })({
         canAsk: true,
-        draft: ``,
+        ...noMic,
+        draft: { value: `` },
         onDraft: () => {},
         onAsk: () => {},
         pending: false,
         sendError: null,
+        image: null,
+        imageError: null,
+        imageSrc: (id) => id,
+        onImage: () => {},
+        onRemoveImage: () => {},
         onContext: () => {},
       })
     }
@@ -520,7 +874,7 @@ describe(`context choice`, () => {
   })
 
   it(`chooses This run on a page that names a run, and asks for Recent runs through its callback`, async () => {
-    await mount(newChat({ context: `run`, offerRun: true }))
+    await mount(newChat({ context: `run`, run: RUN }))
     expect(segments()).toEqual([`None`, `Recent runs`, `This run (chosen)`])
     await pick(`Recent runs`)
     expect(picked).toEqual([`recent`])
@@ -588,6 +942,25 @@ describe(`context choice`, () => {
 })
 
 describe(`history`, () => {
+  const saved = `2026-11-28T08:15:00.000Z`
+
+  it(`dates saved empty history inside the open dialog only`, async () => {
+    await mount(newChat({ listReadAt: saved }))
+    expect(one(`chat-list-copy`)).toBeNull()
+    await openHistory()
+    const notice = one(`chat-list-copy`)
+    expect(notice?.textContent).toContain(formats.time(saved))
+    expect(one(`chat-history`)?.contains(notice)).toBe(true)
+    expect(notice?.nextElementSibling).toBe(one(`chat-list-empty`))
+  })
+
+  it(`dates a saved conversation without marking its live history`, async () => {
+    await mount(oneChat({ chatReadAt: saved }))
+    expect(one(`chat-copy`)?.textContent).toContain(formats.time(saved))
+    await openHistory()
+    expect(one(`chat-list-copy`)).toBeNull()
+  })
+
   const rows = (): ChatListRow[] => [{
     id: CHAT,
     runId: null,
@@ -598,6 +971,27 @@ describe(`history`, () => {
     turns: 1,
     costMicros: null,
   }]
+
+  it(`counts the saved chats about a run only when the open history is truncated`, async () => {
+    const history = {
+      about: { href: `/runs/${RUN}`, title: `Fix CI` },
+      chats: [CHAT, TURN].map((id) => ({ ...rows()[0], id, runId: RUN, context: `run` as const })),
+      listReadAt: saved,
+      hasMore: true,
+    }
+    await mount(newChat(history))
+    const note = `Only the 2 most recent chats are shown.`
+    expect(document.body.textContent).not.toContain(note)
+    await openHistory()
+    expect(one(`chat-list`)?.nextElementSibling?.textContent).toBe(note)
+    await mount(newChat({ chats: history.chats }))
+    expect(one(`chat-list`)?.children.length).toBe(2)
+    expect(document.body.textContent).not.toContain(note)
+    for (const state of [{ chats: [] }, { chats: null }, { chats: null, error: `down` }]) {
+      await mount(newChat({ ...history, ...state }))
+      expect(one(`chat-history`)?.textContent).not.toContain(`most recent chats`)
+    }
+  })
 
   it(`lists no chat until it opens, then tells the app so, on a new chat's page and on a chat's`, async () => {
     let opened = 0
@@ -693,5 +1087,237 @@ describe(`read failures`, () => {
     await expectLinedUp(`chat-error`)
     await act(() => (one(`chat-error`)!.nextElementSibling as HTMLElement).click())
     expect(retried).toBe(1)
+  })
+})
+
+describe(`attach an image`, () => {
+  const file = (name: string, type: string) => new File([`x`], name, { type })
+  const attachButton = () => document.getElementById(`chat-image`) as unknown as HTMLButtonElement
+  const said = () => one(`chat-form`)!.querySelector(`p.sr-only[aria-live=polite]`)!.textContent
+  const remove = () =>
+    document.querySelector<HTMLButtonElement>(`[aria-label="Remove image"]`) as HTMLButtonElement
+
+  /** Pastes into the question's field; answers whether the screen took the paste over. */
+  async function paste(text: string, files: File[]): Promise<boolean> {
+    const event = new window.Event(`paste`, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, `clipboardData`, {
+      value: { files, getData: (type: string) => type === `text/plain` ? text : `` },
+    })
+    await act(() => {
+      input().dispatchEvent(event as unknown as Event)
+    })
+    return event.defaultPrevented
+  }
+
+  it(`hands a picked file to the app and shows it as attached, to replace`, async () => {
+    await mount(newChat())
+    expect(attachButton().textContent).toBe(`Attach image`)
+    const native = one(`chat-form`)!.querySelector<HTMLInputElement>(`input[type=file]`)!
+    Object.defineProperty(native, `files`, {
+      value: [file(`a.png`, `image/png`)],
+      configurable: true,
+    })
+    await act(() => {
+      native.dispatchEvent(new window.Event(`change`, { bubbles: true }) as unknown as Event)
+    })
+    expect(attached.map((f) => f.name)).toEqual([`a.png`])
+    expect(attachButton().textContent).toBe(`Replace image`)
+    expect(document.querySelector(`img`)?.getAttribute(`src`)).toBe(`/images/${IMAGE}`)
+    expect(said()).toBe(`Image attached`)
+  })
+
+  it(`hands a file the picker's filter refused to the app too, which says why`, async () => {
+    await mount(newChat())
+    const native = one(`chat-form`)!.querySelector<HTMLInputElement>(`input[type=file]`)!
+    Object.defineProperty(native, `files`, {
+      value: [file(`a.pdf`, `application/pdf`)],
+      configurable: true,
+    })
+    await act(() => {
+      native.dispatchEvent(new window.Event(`change`, { bubbles: true }) as unknown as Event)
+    })
+    expect(attached.map((f) => f.name)).toEqual([`a.pdf`])
+  })
+
+  it(`attaches the first image of a pasted clipboard that holds no text`, async () => {
+    await mount(newChat())
+    expect(await paste(``, [file(`a.txt`, `text/plain`), file(`b.png`, `image/png`)])).toBe(true)
+    expect(attached.map((f) => f.name)).toEqual([`b.png`])
+  })
+
+  it(`pastes the text, not the file, when the clipboard holds both`, async () => {
+    await mount(newChat())
+    expect(await paste(`cells`, [file(`b.png`, `image/png`)])).toBe(false)
+    expect(attached).toEqual([])
+  })
+
+  it(`hands over a pasted file that is no image, so its type is refused`, async () => {
+    await mount(newChat())
+    expect(await paste(``, [file(`a.pdf`, `application/pdf`)])).toBe(true)
+    expect(attached.map((f) => f.name)).toEqual([`a.pdf`])
+  })
+
+  it(`leaves a paste with neither text nor files alone`, async () => {
+    await mount(newChat())
+    expect(await paste(``, [])).toBe(false)
+    expect(attached).toEqual([])
+  })
+
+  it(`shows an upload on its way, which Remove cancels`, async () => {
+    let removed = 0
+    await mount(
+      newChat({ image: { id: null, uploading: true }, onRemoveImage: () => removed++ }),
+    )
+    expect(one(`chat-image-row`)?.textContent).toContain(`Uploading image…`)
+    expect(said()).toBe(`Uploading image…`)
+    expect(attachButton().textContent).toBe(`Replace image`)
+    expect(document.querySelector(`img`)).toBeNull()
+    await act(() => remove().click())
+    expect(removed).toBe(1)
+  })
+
+  const cancelUpload = () => one(`chat-upload-cancel`) as unknown as HTMLButtonElement | null
+  const uploading = { id: null, uploading: true }
+
+  async function cancel() {
+    expect(cancelUpload()).not.toBeNull()
+    await act(() => cancelUpload()!.click())
+  }
+
+  for (const [pending, upload] of [[true, false], [false, true], [false, false]]) {
+    it(`draws no Cancel upload with pending ${pending} and uploading ${upload}`, async () => {
+      await mount(newChat({ pending, image: { id: IMAGE, uploading: upload } }))
+      expect(cancelUpload()).toBeNull()
+    })
+  }
+
+  it(`offers Cancel upload, outside the disabled form, while a question waits for it`, async () => {
+    let removed = 0
+    await mount(newChat({ pending: true, image: uploading, onRemoveImage: () => removed++ }))
+    expect(cancelUpload()?.textContent).toBe(`Cancel upload`)
+    expect(cancelUpload()?.closest(`fieldset[disabled]`)).toBeNull()
+    expect(said()).toBe(
+      `Your question will be sent once the image uploads. To stop, use Cancel upload.`,
+    )
+    await cancel()
+    expect(removed).toBe(1)
+  })
+
+  for (
+    const [name, left] of [
+      [`no earlier image`, null],
+      [`the earlier image back`, { id: IMAGE, uploading: false }],
+    ] as const
+  ) {
+    it(`says the upload was cancelled, with ${name}, and focuses the question`, async () => {
+      await mount(newChat({ pending: true, image: uploading }))
+      await cancel()
+      await mount(newChat({ pending: false, image: left }))
+      expect(document.activeElement).toBe(input())
+      expect(said()).toBe(`Upload cancelled. Nothing was sent.`)
+    })
+  }
+
+  /** A new chat whose upload, waited for by a question, was just cancelled. */
+  async function cancelled(): Promise<string[]> {
+    await mount(newChat({ pending: true, image: uploading }))
+    await cancel()
+    return await mount(newChat())
+  }
+
+  it(`stops saying the upload was cancelled once an image is attached again`, async () => {
+    await cancelled()
+    await paste(``, [file(`b.png`, `image/png`)])
+    expect(said()).toBe(`Image attached`)
+  })
+
+  it(`stops saying the upload was cancelled once the question is asked again`, async () => {
+    const asked = await cancelled()
+    await type(`Why?`)
+    await submit()
+    expect(asked).toEqual([`Why?`])
+    expect(said()).toBe(``)
+  })
+
+  it(`says the image was removed by the row's button after an earlier cancel`, async () => {
+    await mount(newChat({ pending: true, image: uploading }))
+    await cancel()
+    await mount(newChat({ image: { id: IMAGE, uploading: false } }))
+    await act(() => remove().click())
+    await mount(newChat())
+    expect(said()).toBe(`Image removed`)
+  })
+
+  it(`says in the question's hint that an image can be pasted`, async () => {
+    await mount(newChat())
+    const [first] = input().getAttribute(`aria-describedby`)!.split(` `)
+    expect(document.getElementById(first)?.textContent).toBe(
+      `The answer is read-only. It changes nothing. You can also paste an image here.`,
+    )
+  })
+
+  it(`moves focus to the attach button when the image is removed, and says so`, async () => {
+    await mount(newChat())
+    await paste(``, [file(`b.png`, `image/png`)])
+    await act(() => remove().click())
+    expect(one(`chat-image-row`)).toBeNull()
+    expect(document.activeElement?.id).toBe(`chat-image`)
+    expect(said()).toBe(`Image removed`)
+  })
+
+  it(`shows why an image was not attached, tied to the button, with the question kept`, async () => {
+    await mount(newChat({ imageError: `Attach a PNG, JPEG or WebP image.` }))
+    await type(`Why?`)
+    const error = document.getElementById(attachButton().getAttribute(`aria-describedby`)!)
+    expect(error?.textContent).toBe(`Attach a PNG, JPEG or WebP image.`)
+    expect(error?.getAttribute(`role`)).toBe(`alert`)
+    expect(input().value).toBe(`Why?`)
+  })
+
+  it(`shows an icon in place of a thumbnail that fails to load`, async () => {
+    await mount(newChat({ image: { id: IMAGE, uploading: false } }))
+    await act(() => {
+      document.querySelector(`img`)!.dispatchEvent(
+        new window.Event(`error`) as unknown as Event,
+      )
+    })
+    expect(document.querySelector(`img`)).toBeNull()
+    expect(one(`chat-image-row`)?.querySelector(`svg`)).not.toBeNull()
+  })
+
+  it(`disables the attach and remove buttons while the question is on its way`, async () => {
+    await mount(newChat({ pending: true, image: { id: IMAGE, uploading: false } }))
+    expect(attachButton().closest(`fieldset[disabled]`)).not.toBeNull()
+    expect(remove().closest(`fieldset[disabled]`)).not.toBeNull()
+  })
+
+  it(`opens a turn's image in the viewer`, async () => {
+    const shown = chat([answer()])
+    shown.turns[0].image = { id: IMAGE }
+    await mount(oneChat({ chat: shown }))
+    const view = document.querySelector<HTMLButtonElement>(`[aria-label="View image"]`)!
+    expect(view.querySelector(`img`)?.getAttribute(`src`)).toBe(`/images/${IMAGE}`)
+    expect(document.querySelector(`dialog img[alt="Image attached to the question"]`)).toBeNull()
+    await act(() => view.click())
+    expect(document.querySelector(`dialog img[alt="Image attached to the question"]`))
+      .not.toBeNull()
+  })
+
+  it(`says so when a turn's image fails to load`, async () => {
+    const shown = chat([answer()])
+    shown.turns[0].image = { id: IMAGE }
+    await mount(oneChat({ chat: shown }))
+    await act(() => {
+      document.querySelector(`[aria-label="View image"] img`)!.dispatchEvent(
+        new window.Event(`error`) as unknown as Event,
+      )
+    })
+    expect(one(`chat-question`)?.textContent).toContain(`Couldn't load the image.`)
+    expect(document.querySelector(`[aria-label="View image"]`)).toBeNull()
+  })
+
+  it(`draws no picture for a turn with none`, async () => {
+    await mount(oneChat())
+    expect(document.querySelector(`[aria-label="View image"]`)).toBeNull()
   })
 })

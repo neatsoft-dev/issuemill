@@ -2,8 +2,9 @@ import { expect } from "@std/expect"
 import { beforeEach, describe, it } from "@std/testing/bdd"
 import type { EngineRunPage } from "@domain/engine"
 import { UserRole } from "@domain/identity"
+import { runForm } from "../state/run-forms.ts"
 import { MessageFailure } from "../state/run-message.ts"
-import { messageDraft, messageError, messageFor, sendMessage, stopFor } from "./RunView.tsx"
+import { messageFor, sendMessage, stopFor } from "./RunView.tsx"
 
 const RUN = { stoppable: true, stop: null, status: `running` } as EngineRunPage
 
@@ -41,7 +42,9 @@ describe(`stopFor`, () => {
 describe(`sendMessage`, () => {
   const ID = `01a1cd00-0000-7000-8000-00000000000a`
 
-  // The draft and the error are the module's signals, so each test starts from their first values.
+  const { messageDraft, messageError } = runForm(ID)
+
+  // The run keeps its form, so each test starts from its first values.
   beforeEach(() => {
     messageDraft.value = ``
     messageError.value = null
@@ -74,6 +77,27 @@ describe(`sendMessage`, () => {
     })
     expect([messageDraft.value, messageError.value, reads.length])
       .toEqual([`Hold on`, `offline`, 0])
+  })
+
+  it(`sends once per run, two runs at once, and keeps "offline" on its own run`, async () => {
+    const other = `01a1cd00-0000-7000-8000-00000000000b`
+    const sent: string[] = []
+    let answer = () => {}
+    const held = new Promise<void>((done) => answer = done)
+    const dependencies = {
+      request: async (id: string) => {
+        sent.push(id)
+        await held
+        return { kind: `sent` as const }
+      },
+      refresh: () => {},
+    }
+    const all = [ID, ID, other].map((id) => sendMessage(id, `Hi`, true, dependencies))
+    expect(sent).toEqual([ID, other])
+    answer()
+    await Promise.all(all)
+    await sendMessage(other, `Hi`, false, dependencies)
+    expect([runForm(other).messageError.value, messageError.value]).toEqual([`offline`, null])
   })
 
   it(`keeps the draft and reads the run again when the send is refused because it ended`, async () => {

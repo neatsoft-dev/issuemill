@@ -1,8 +1,18 @@
 import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
-import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
+import { runCommand } from "@spy4x/platform/server/run-command"
+import { parseFacts } from "../../libs/server/engine-queue/+lib.ts"
+import { fillInstall } from "../../libs/server/engine-runs/+lib.ts"
 import { FACT_ENV_NAMES, factEnv, PERMISSIONS } from "./engine-facts.ts"
+
+Deno.test(`a double-quoted search for a word in escaped backticks finds its line`, async () => {
+  const [fact] = parseFacts(
+    `found: git grep -h "as \\\`engine-facts\\\`" -- docs/engine-runs.md`,
+  )
+  const out = await runCommand(fact.argv)
+  expect(out.stdout).toContain(`as \`engine-facts\``)
+})
 
 Deno.test(`the engine:facts task holds exactly the permissions its script names`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
@@ -42,7 +52,7 @@ Deno.test(`an allowlisted name unset in the parent is absent, not an empty strin
   expect(factEnv((name) => (name === `PATH` ? `` : undefined))).toEqual({ PATH: `` })
 })
 
-Deno.test(`the allowlist names PATH, HOME, LANG, LC_ALL, USER, TMPDIR, XDG_RUNTIME_DIR and DENO_DIR`, () => {
+Deno.test(`the allowlist names PATH, HOME, LANG, LC_ALL, USER, TMPDIR, XDG_RUNTIME_DIR, DENO_DIR and AGENT_RUN_NOTES`, () => {
   expect([...FACT_ENV_NAMES]).toEqual([
     `HOME`,
     `PATH`,
@@ -52,5 +62,6 @@ Deno.test(`the allowlist names PATH, HOME, LANG, LC_ALL, USER, TMPDIR, XDG_RUNTI
     `TMPDIR`,
     `XDG_RUNTIME_DIR`,
     `DENO_DIR`,
+    `AGENT_RUN_NOTES`,
   ])
 })

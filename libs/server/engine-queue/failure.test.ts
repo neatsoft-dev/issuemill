@@ -1,5 +1,5 @@
 import { expect } from "@std/expect"
-import { DiagnosticError, failureCategory } from "./failure.ts"
+import { DiagnosticError, failureCategory, GhError } from "./failure.ts"
 
 const PRIVATE = `private-value-1801`
 const thrown = (fields: { name?: string; code?: unknown }) =>
@@ -7,6 +7,7 @@ const thrown = (fields: { name?: string; code?: unknown }) =>
 
 const ROWS: [string, unknown, string][] = [
   [`a DiagnosticError`, new DiagnosticError(`claude timed out`), `claude timed out`],
+  [`a GhError`, new GhError(PRIVATE, `GitHub: rate limited`), `GitHub: rate limited`],
   [`name TimeoutError`, new DOMException(PRIVATE, `TimeoutError`), `timed out`],
   [`name AbortError`, new DOMException(PRIVATE, `AbortError`), `aborted`],
   ...[

@@ -10,6 +10,7 @@ import {
 } from "@domain/engine"
 import { CARRIED_PREFIX, fromOldQueue } from "@server/engine-queue/carry-over.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
+import { readDeletedGroupStops } from "@server/engine-settings/groups.ts"
 import { isoTime } from "./days.ts"
 import { choicesOf, decisionOf } from "./json.ts"
 
@@ -43,6 +44,8 @@ export interface AskRecord {
   options: unknown
   context: string
   url: string | null
+  /** Who recorded it (`run:<id>`, `ask:…`, `github:…`, a bare run id in the old mirror). */
+  source: string
   createdAt: Date
 }
 
@@ -52,7 +55,8 @@ export interface BlockedRecord {
   title: string
   reason: string | null
   runId: string | null
-  updatedAt: Date
+  /** When its block began: `queue_items.blocked_at`, or `engine_queue.updated_at`. */
+  blockedAt: Date
 }
 
 /** An ask push the old engine sent, as read from `engine_pushes`. */
@@ -80,11 +84,11 @@ export const rowKey = (askId: string | null, issue: string | null, since: Date |
 
 /**
  * Whether `answer`, a blocked item's, was given to the block `item` is in: the same issue, and the
- * reason the owner saw is the item's reason now or the carry-over's form of it, so a write that
- * moved `updatedAt` leaves the answer in place. {@link readAnswers} reads by reason only answers
- * the tick has not applied, so a block after an applied Mark done waits unanswered. The tick's
- * Mark done (`SAME_BLOCK` in `engine-queue/answered.ts`) matches by the same rule; change them
- * together.
+ * reason the owner saw is the item's reason now or the carry-over's form of it, so an answer that
+ * holds another time of the same block (stored before `blocked_at`, or given on the old queue's row)
+ * stays in place. {@link readAnswers} reads by reason only answers the tick has not applied, so a
+ * block after an applied Mark done waits unanswered. The tick's Mark done (`SAME_BLOCK` in
+ * `engine-queue/answered.ts`) matches by the same rule; change them together.
  */
 const sameReason = (answer: AnswerRecord, item: BlockedRecord): boolean =>
   answer.askId === null && answer.issue === item.issue && answer.blockedReason !== null &&
@@ -93,19 +97,19 @@ const sameReason = (answer: AnswerRecord, item: BlockedRecord): boolean =>
 
 /**
  * The live answers (not undone) of `asks`, by their ids, and of `blocked`, by each item's issue
- * and the `updatedAt` it was blocked at, or the reason it has ({@link sameReason}); no query when
+ * and the `blockedAt` it was blocked at, or the reason it has ({@link sameReason}); no query when
  * both are empty. Only this instance's `ask_answers`, never the mirrored tables: the old engine
  * must not see an answer.
  */
 export async function readAnswers(
   sql: postgres.Sql,
   asks: readonly { id: string }[],
-  blocked: readonly { issue: string; updatedAt: Date; reason: string | null }[],
+  blocked: readonly { issue: string; blockedAt: Date; reason: string | null }[],
 ): Promise<AnswerRecord[]> {
   if (asks.length === 0 && blocked.length === 0) return []
   const askIds = asks.map((ask) => ask.id)
   const issues = blocked.map((item) => item.issue)
-  const sinces = blocked.map((item) => item.updatedAt.toISOString())
+  const sinces = blocked.map((item) => item.blockedAt.toISOString())
   const reasons = blocked.map((item) => item.reason)
   return await sql<AnswerRecord[]>`
     SELECT id, ask_id AS "askId", issue, blocked_since AS "blockedSince",
@@ -142,7 +146,10 @@ export function firstPushAt(
 /**
  * Owner requests without agent failures, triaged requests or copies of the same step,
  * oldest first; asks come before blocked items of the same moment. A decision whose options are
- * not valid is left out. Each row carries its first ask push ({@link firstPushAt}) and its live
+ * not valid is left out. A blocked item is left out when its run has an own decision or action
+ * listed; an `engine:ask` one (source `ask:`) does not stand for it. Of the same unanswered action
+ * twice, the kept copy is an own action of a run holding a blocked item, else any own action, else
+ * the oldest. Each row carries its first ask push ({@link firstPushAt}) and its live
  * answer from `answers`: an ask's by its id, a blocked item's by its issue and the `since` it was
  * blocked at or the reason it was blocked with ({@link sameReason}), so an item blocked again later
  * for another reason waits unanswered.
@@ -171,6 +178,8 @@ export function waitingRows(
   ]))
   const rows: WaitingRow[] = []
   const asked = new Set<string>()
+  // Asks raised with `engine:ask`: they stand for no blocked item and lose to an own copy.
+  const raised = new Set<string>()
   for (const ask of asks) {
     const decision = ask.kind === `decision`
       ? decisionOf(ask.question, ask.options, ask.context)
@@ -178,7 +187,8 @@ export function waitingRows(
     if (ask.kind === `decision` && decision === null) continue
     // A GitHub question's options, parsed from its issue body, are offered as a decision's are.
     const choices = decision?.options ?? (ask.kind === `question` ? choicesOf(ask.options) : [])
-    if (ask.runId && (ask.kind === `decision` || ask.kind === `action`)) asked.add(ask.runId)
+    if (ask.source.startsWith(`ask:`)) raised.add(ask.id)
+    else if (ask.runId && (ask.kind === `decision` || ask.kind === `action`)) asked.add(ask.runId)
     rows.push({
       project: ask.project,
       kind: ask.kind,
@@ -208,12 +218,12 @@ export function waitingRows(
       reason: item.reason ?? BLOCKED_REASON,
       options: [],
       context: ``,
-      since: item.updatedAt.toISOString(),
+      since: item.blockedAt.toISOString(),
       ask: false,
-      pushedAt: firstPushAt(pushes, item.runId, item.updatedAt),
+      pushedAt: firstPushAt(pushes, item.runId, item.blockedAt),
       askId: null,
       answer: shown(
-        live.get(rowKey(null, item.issue, item.updatedAt)) ??
+        live.get(rowKey(null, item.issue, item.blockedAt)) ??
           answers.find((answer) => sameReason(answer, item)),
       ),
     })
@@ -236,11 +246,6 @@ export function waitingRows(
       if (kind === `action` && /^The dispatcher (queued|resumed)\b/.test(title)) return false
       if (kind === `decision` && title.startsWith(`Should the background lead build `)) return false
     }
-    if (
-      kind === `action` &&
-      /^[^/\s]+\/[^#\s]+#\d+ is still red at [a-f0-9]+ after two lead runs: push a fix or merge it by hand$/
-        .test(title)
-    ) return false
     if (kind === `blocked` && /^(failed|timeout|budget|turns): no answer$/.test(reason)) {
       return false
     }
@@ -261,7 +266,18 @@ export function waitingRows(
   const manual = new Map(
     candidates.filter((row) => row.kind === `manual`).map((row) => [step(row), row.reason]),
   )
-  const actions = new Set<string>()
+  // Of the same action twice, the copy whose Mark done releases the issue: an own action of a run
+  // that holds a blocked item, then any own action, then an `engine:ask` one.
+  const holding = new Set(blocked.map((item) => item.runId))
+  const rank = (row: WaitingRow) =>
+    raised.has(row.askId!) ? 0 : row.runId && holding.has(row.runId) ? 2 : 1
+  const actionKey = (row: WaitingRow) => JSON.stringify([step(row), row.reason])
+  const actions = new Map<string, WaitingRow>()
+  for (const row of candidates) {
+    if (row.answer || !row.issue || row.kind !== `action`) continue
+    const kept = actions.get(actionKey(row))
+    if (!kept || rank(row) > rank(kept)) actions.set(actionKey(row), row)
+  }
   return candidates.filter((row) => {
     if (row.answer || !row.issue || (row.kind !== `action` && row.kind !== `blocked`)) return true
     const reason = manual.get(step(row))
@@ -271,11 +287,7 @@ export function waitingRows(
     ) {
       return false
     }
-    if (row.kind === `blocked`) return true
-    const key = JSON.stringify([step(row), row.reason])
-    if (actions.has(key)) return false
-    actions.add(key)
-    return true
+    return row.kind === `blocked` || actions.get(actionKey(row)) === row
   }).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
 }
 
@@ -289,7 +301,7 @@ export function waitingRows(
  * how fresh they are. Of its other asks, a run's open action or injection report is listed, so the
  * owner can mark it done, and a run's open decision only while its item is blocked on that run. An
  * open ask raised by `engine:ask`, inside a run (sourced `ask:<run id>`) or outside one
- * (`ask:session`), is listed too. A mirrored ask whose id is also in
+ * (`ask:session:<ask id>`, older rows `ask:session`), is listed too. A mirrored ask whose id is also in
  * `asks` is read from `asks` only, which holds the answer the tick applies: it shows once, and not
  * at all while its `asks` row is closed or filtered out. Blocked items of a
  * live project (a `queue_projects` row not in shadow) come from the new engine's `queue_items`
@@ -307,7 +319,7 @@ export async function readWaiting(
     (project === null || name === project) && (sees === undefined || sees(name))
   const mirrored = await sql<AskRecord[]>`
     SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
-      a.created_at AS "createdAt"
+      a.source, a.created_at AS "createdAt"
     FROM engine_asks a
     WHERE a.closed_at IS NULL AND a.source NOT LIKE 'github:%'
       AND NOT EXISTS (SELECT 1 FROM asks o WHERE o.id = a.id)
@@ -317,7 +329,7 @@ export async function readWaiting(
     ORDER BY a.created_at, a.id`
   const own = await sql<AskRecord[]>`
     SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
-      a.created_at AS "createdAt"
+      a.source, a.created_at AS "createdAt"
     FROM asks a
     WHERE a.closed_at IS NULL AND (a.source LIKE 'github:%' OR a.source LIKE 'ask:%'
       OR (a.kind IN ('action', 'injection') AND a.source = 'run:' || a.run_id::text)
@@ -331,15 +343,16 @@ export async function readWaiting(
     FROM queue_projects FULL JOIN project_stops s USING (project)`
   const live = new Set(projects.filter((p) => p.live).map((p) => p.project))
   const stopped = new Set(projects.filter((p) => p.stopped).map((p) => p.project))
+  for (const project of (await readDeletedGroupStops(sql)).keys()) stopped.add(project)
   // A live project's blocked items come from the new engine's queue only, any other project's
   // from the old engine's frozen one only.
   const blocked = await sql<(BlockedRecord & { project: string; own: boolean })[]>`
-    SELECT issue, title, reason, run_id AS "runId", updated_at AS "updatedAt", project, TRUE AS own
+    SELECT issue, title, reason, run_id AS "runId", blocked_at AS "blockedAt", project, TRUE AS own
     FROM queue_items WHERE status = ${QueueStatus.Blocked}
     UNION ALL
     SELECT issue, title, reason, run_id, updated_at, '', FALSE
     FROM engine_queue WHERE status = 'blocked'
-    ORDER BY "updatedAt", issue`
+    ORDER BY "blockedAt", issue`
     .then((rows) =>
       rows.flatMap(({ project: column, own, ...row }) => {
         const name = own ? column : projectOf(row.issue, ``, ``)

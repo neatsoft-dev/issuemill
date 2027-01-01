@@ -14,11 +14,13 @@ import type {
   ProjectStopChange,
   TestPushRequest,
   WaitingAnswer,
+  WorkstationCpuChange,
 } from "@domain/engine"
 import type { Actor } from "@domain/identity"
 import type { Operations } from "@spy4x/realtime/operations"
 import {
   EngineAccountGroupCommand,
+  EngineAccountPauseSetCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineCeilingSetCommand,
@@ -43,7 +45,10 @@ import {
   type EngineRunMessageResult,
   EngineRunStopCommand,
   type EngineRunStopResult,
+  EngineWorkstationCpuSetCommand,
 } from "../../cqrs/commands.ts"
+import { discardingPages, type KeptPages } from "../../services/engine-news.ts"
+import type { OperationBuses } from "../operation-buses.ts"
 
 /** What the engine operations need from the app: the command bus, one port per command. */
 export interface EngineOperationDependencies {
@@ -54,6 +59,7 @@ export interface EngineOperationDependencies {
   retryChat(command: EngineChatRetryCommand): Promise<EngineChatSendResult>
   sendChat(command: EngineChatSendCommand): Promise<EngineChatSendResult>
   setAccountGroup(command: EngineAccountGroupCommand): Promise<AccountGroupChange>
+  setAccountPause(command: EngineAccountPauseSetCommand): Promise<PauseChange>
   setCeiling(command: EngineCeilingSetCommand): Promise<CeilingChange>
   setGroupLimit(command: EngineGroupLimitCommand): Promise<GroupLimitChange>
   setLeadLimit(command: EngineProjectLeadLimitCommand): Promise<LeadLimitChange>
@@ -66,8 +72,44 @@ export interface EngineOperationDependencies {
   setProjectLive(command: EngineProjectLiveCommand): Promise<ProjectLiveChange>
   setProjectReview(command: EngineProjectReviewCommand): Promise<ProjectReviewChange>
   setProjectStop(command: EngineProjectStopCommand): Promise<ProjectStopChange>
+  setWorkstationCpu(command: EngineWorkstationCpuSetCommand): Promise<WorkstationCpuChange>
   stopRun(command: EngineRunStopCommand): Promise<EngineRunStopResult>
   undoAnswer(command: EngineAnswerUndoCommand): Promise<{ id: string }>
+}
+
+/**
+ * {@link createEngineOperations} with each request dispatched on the command bus. A command that
+ * succeeds discards `keptPages` before its answer.
+ */
+export function engineOperationsOnBuses(
+  buses: Pick<OperationBuses, "commandBus"> & { keptPages: KeptPages },
+): Operations<Actor> {
+  const commandBus = discardingPages(buses.commandBus, buses.keptPages)
+  return createEngineOperations({
+    addProject: (command) => commandBus.execute(command),
+    answer: (command) => commandBus.execute(command),
+    messageRun: (command) => commandBus.execute(command),
+    requestTestPush: (command) => commandBus.execute(command),
+    retryChat: (command) => commandBus.execute(command),
+    sendChat: (command) => commandBus.execute(command),
+    setAccountGroup: (command) => commandBus.execute(command),
+    setAccountPause: (command) => commandBus.execute(command),
+    setCeiling: (command) => commandBus.execute(command),
+    setGroupLimit: (command) => commandBus.execute(command),
+    setLeadLimit: (command) => commandBus.execute(command),
+    setLoadLimits: (command) => commandBus.execute(command),
+    setPause: (command) => commandBus.execute(command),
+    setPriorities: (command) => commandBus.execute(command),
+    setProjectAccount: (command) => commandBus.execute(command),
+    setProjectChecks: (command) => commandBus.execute(command),
+    setProjectGroup: (command) => commandBus.execute(command),
+    setProjectLive: (command) => commandBus.execute(command),
+    setProjectReview: (command) => commandBus.execute(command),
+    setProjectStop: (command) => commandBus.execute(command),
+    setWorkstationCpu: (command) => commandBus.execute(command),
+    stopRun: (command) => commandBus.execute(command),
+    undoAnswer: (command) => commandBus.execute(command),
+  })
 }
 
 /**
@@ -143,6 +185,13 @@ export function createEngineOperations(
           new EnginePauseSetCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
+    "engine.account_pause.set": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setAccountPause(
+          new EngineAccountPauseSetCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
     "engine.project.live": {
       kind: "command",
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
@@ -211,6 +260,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setLoadLimits(
           new EngineLoadLimitsSetCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.workstation_cpu.set": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setWorkstationCpu(
+          new EngineWorkstationCpuSetCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.priorities.set": {

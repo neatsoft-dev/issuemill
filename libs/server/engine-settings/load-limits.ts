@@ -1,15 +1,14 @@
 /**
- * The new engine's own load-hold limits set from the API (docs/engine-queue.md, "Set the load
- * limits"): the CPU pressure and CI backlog limits, their lower "only the focus starts" limits and
- * the finishing-run cap, stored in this instance's one-row `engine_load_limits`, never in the
- * mirrored `engine_meta`, which the mirror overwrites. A pass with a live project obeys them
+ * The new engine's own load-hold limit set from the API (docs/queue-limits.md, "Set the CPU
+ * limit"): the CPU pressure above which no new work starts, stored in this instance's one-row `engine_load_limits`, never in the
+ * mirrored `engine_meta`, which the mirror overwrites. A pass with a live project obeys it
  * through `ownInputs` (`@server/engine-queue/own-settings.ts`).
  *
  * @module
  */
 import type postgres from "postgres"
 import { LOAD_LIMITS_SET_EVENT, type LoadLimits, type LoadLimitsChange } from "@domain/engine"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { readOwnLoadLimits as readLoadLimits } from "@server/engine-queue/own-settings.ts"
 import type { ProjectActor } from "./add-project.ts"
 
@@ -26,18 +25,13 @@ export const LOAD_LIMITS_ENTITY = `engine`
 /** Any number, so two sets run one after the other. */
 const LOAD_LIMITS_LOCK = 4_900_271
 
-/** Whether `a` and `b` hold the same five limits. */
-const same = (a: LoadLimits, b: LoadLimits) =>
-  a.pressure === b.pressure && a.ci === b.ci && a.pressureOther === b.pressureOther &&
-  a.ciOther === b.ciOther && a.finishCap === b.finishCap
-
 /**
- * Sets the load limits to `value` when the limits now are `expected`, in one transaction with
- * their `engine.load_limits_set` audit row (`{ old, new }`) and a change notice that refreshes open
- * dashboards. A `value` equal to the limits now is `unchanged`, whatever `expected` says, so a
- * retried set that landed already answers as it did; any other limits that are not `expected` are
- * `changed` with the limits now. Neither writes anything, so a retried set logs once. Two sets take
- * one lock, so the second reads the first's limits. `value` must be valid limits already.
+ * Sets the CPU limit to `value` when the limit now is `expected`, in one transaction with
+ * its `engine.load_limits_set` audit row (`{ old, new }`) and a change notice that refreshes open
+ * dashboards. A `value` equal to the limit now is `unchanged`, whatever `expected` says, so a
+ * retried set that landed already answers as it did; any other limit that is not `expected` is
+ * `changed` with the limit now. Neither writes anything, so a retried set logs once. Two sets take
+ * one lock, so the second reads the first's limit. `value` must be valid already.
  */
 export async function setLoadLimits(
   sql: postgres.Sql,
@@ -53,18 +47,13 @@ export async function setLoadLimits(
     const limits = { ...value }
     const change = { limits, previous: current }
     // Checked before `expected`: a retried set that already landed is unchanged, not a conflict.
-    if (same(value, current)) return { outcome: `unchanged`, change }
-    if (!same(current, expected)) return { outcome: `changed`, current }
+    if (value.pressure === current.pressure) return { outcome: `unchanged`, change }
+    if (current.pressure !== expected.pressure) return { outcome: `changed`, current }
     await db`
-      INSERT INTO engine_load_limits (pressure, ci, pressure_other, ci_other, finish_cap, updated_by)
-      VALUES (
-        ${limits.pressure}, ${limits.ci}, ${limits.pressureOther}, ${limits.ciOther},
-        ${limits.finishCap}, ${actor.userId}
-      )
+      INSERT INTO engine_load_limits (pressure, updated_by)
+      VALUES (${limits.pressure}, ${actor.userId})
       ON CONFLICT (id) DO UPDATE
-        SET pressure = EXCLUDED.pressure, ci = EXCLUDED.ci,
-            pressure_other = EXCLUDED.pressure_other, ci_other = EXCLUDED.ci_other,
-            finish_cap = EXCLUDED.finish_cap, updated_by = EXCLUDED.updated_by, updated_at = now()`
+        SET pressure = EXCLUDED.pressure, updated_by = EXCLUDED.updated_by, updated_at = now()`
     await db`
       INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
       VALUES (

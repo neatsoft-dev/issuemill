@@ -36,7 +36,7 @@ import {
   stopTitle,
 } from "./engine-run-text.ts"
 import { modeName, queueStatus, runNameAt, runStatus } from "./engine-overview-text.ts"
-import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
+import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./shell/i18n-testing.ts"
 
 /** The `app` catalog's English, which the screens fall back to without a provider. */
 const EN = createTranslator({ language: `en`, catalogs: [{ source: app }] })
@@ -172,6 +172,7 @@ describe(`EngineRunScreen`, () => {
   })
 
   it(`says offline that a running run is a copy: no "Working now", no live timeline, a stopped clock`, () => {
+    using _time = new FakeTime(NOW)
     const events = [{ at: NOW, kind: `note`, detail: `Read the issue.` }]
     const offline = html({ run: page({ events }), online: false })
     expect(text(offline)).toContain(
@@ -187,6 +188,7 @@ describe(`EngineRunScreen`, () => {
   })
 
   it(`says online too that the run is a copy when it shows one: no "Now:" line, no live meaning`, () => {
+    using _time = new FakeTime(NOW)
     const copy = html({ run: page(), readAt: `2026-11-11T21:30:00.000Z` })
     expect(text(copy)).toContain(`showing this run as of 21:30.`)
     expect(copy).toContain(`data-e2e="engine-run-offline"`)
@@ -532,6 +534,77 @@ describe(`run page text`, () => {
   })
 })
 
+describe(`a run's formatted texts`, () => {
+  const window = new Window()
+  afterAll(() => window.happyDOM.close())
+
+  /** The page's markup as elements, so a test reads tags and their text. */
+  const dom = (run: Partial<EngineRunPage>) => {
+    const element = window.document.createElement(`div`)
+    element.innerHTML = html({ run: page(run) })
+    return element
+  }
+  const texts = (element: ReturnType<typeof dom>, selector: string) =>
+    [...element.querySelectorAll(selector)].map((found) => found.textContent)
+
+  /** `name` in bold, the mark each text below is looked up by. */
+  const bold = (name: string) => `**${name}**`
+  const BLOCKS = [`summary`, `handoff`, `needsOwner`, `alert`, `goodNews`] as const
+
+  it(`formats bold, a list and inline code in a run's summary`, () => {
+    const summary = `**Fixed** it:\n\n- the \`sync\`\n- the test`
+    const shown = dom({ report: { ...REPORT, summary } })
+    expect(texts(shown, `strong`)).toContain(`Fixed`)
+    expect(texts(shown, `li`)).toEqual(expect.arrayContaining([`the sync`, `the test`]))
+    expect(texts(shown, `code`)).toEqual([`sync`])
+  })
+
+  it(`formats each report text in paragraphs, and each one-line text inline`, () => {
+    const shown = dom({
+      mode: RunMode.Plan,
+      report: {
+        ...REPORT,
+        ...Object.fromEntries(BLOCKS.map((field) => [field, bold(field)])),
+        noticed: [bold(`noticed`)],
+        relations: [
+          { from: `a/b#1`, to: `a/b#2`, kind: `blocked_by`, reason: bold(`reason`) },
+        ],
+      },
+      lessons: [{ at: NOW, kind: `ci`, detail: bold(`lesson`), minutes: null }],
+      events: [{ at: NOW, kind: `note`, detail: bold(`note`) }],
+    })
+    expect(texts(shown, `p > strong`).sort()).toEqual([...BLOCKS, `lesson`].sort())
+    expect(texts(shown, `span > strong`).sort()).toEqual([`note`, `noticed`, `reason`])
+  })
+
+  it(`keeps every mark of the injection, the run's names and the owner's own words`, () => {
+    const marked = (name: string) => `**${name}** _x_ \`y\``
+    const words = [`injection`, `model`, `title`, `activity`, `kind`, `message`, `event`]
+    const shown = dom({
+      model: marked(`model`),
+      title: marked(`title`),
+      activity: marked(`activity`),
+      report: { ...REPORT, injection: marked(`injection`) },
+      lessons: [{ at: NOW, kind: marked(`kind`), detail: `Slow.`, minutes: null }],
+      events: [{ at: NOW, kind: `odd`, detail: marked(`event`) }],
+      messages: [{ ...MESSAGE, text: marked(`message`) }],
+    })
+    for (const word of words) expect(shown.textContent).toContain(marked(word))
+    expect(shown.querySelectorAll(`strong`).length).toBe(0)
+  })
+
+  it(`shows markup and a javascript: address in a report as plain text, with no link`, () => {
+    const hostile =
+      `<a href="javascript:alert(1)">click</a> <img src=x onerror=alert(1)> javascript:alert(2) ` +
+      `[x](javascript:alert(1))`
+    const shown = dom({ report: { ...REPORT, summary: hostile, noticed: [hostile] } })
+    expect(texts(shown, `p`)).toContain(hostile)
+    expect(texts(shown, `li`)).toContain(hostile)
+    expect(shown.querySelector(`img, a[href^="javascript"]`)).toBeNull()
+    expect(texts(shown, `a`).filter((label) => label === `click` || label === `x`)).toEqual([])
+  })
+})
+
 describe(`EngineRunScreen in a browser`, () => {
   const window = new Window({ url: `http://app.localhost/` })
   const own = {
@@ -850,19 +923,37 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(answers).toEqual([[`Ship v2?`, { option: 1 }]])
   })
 
+  it(`shows two rows' answers pending at once, each in its own card`, async () => {
+    const pending = (row: WaitingRow) => ({ row, pending: true, error: null })
+    const root = await mount({
+      run: page({ needsYou: [DECISION, SECOND] }),
+      onAnswer: () => {},
+      answering: new Map([[DECISION.askId!, pending(DECISION)], [SECOND.askId!, pending(SECOND)]]),
+    })
+    const cards = [...root.querySelectorAll(`[data-e2e="engine-run-ask"]`)]
+    expect(cards.length).toBe(2)
+    for (const card of cards) {
+      expect(card.querySelector(`[aria-busy="true"], button[disabled]`)).not.toBeNull()
+    }
+  })
+
   it(`shows the failed answer's reason in its row`, async () => {
     const key = DECISION.askId!
     const root = await mount({
       run: page({ needsYou: [DECISION] }),
       onAnswer: () => {},
-      answering: { key, pending: false, error: `Couldn't save the answer.` },
+      answering: new Map([[key, {
+        row: DECISION,
+        pending: false,
+        error: `Couldn't save the answer.`,
+      }]]),
     })
     expect(root.querySelector(`[data-e2e="now-answer-error"]`)?.textContent)
       .toBe(`Couldn't save the answer.`)
     await rerender(root, {
       run: page({ needsYou: [DECISION] }),
       onAnswer: () => {},
-      answering: { key, pending: true, error: null },
+      answering: new Map([[key, { row: DECISION, pending: true, error: null }]]),
     })
     expect(root.querySelector(`[data-e2e="now-answer-error"]`)).toBeNull()
     expect(
@@ -1078,7 +1169,7 @@ describe(`EngineRunScreen in a browser`, () => {
       })
     await submit()
     expect(calls.sent).toEqual([])
-    expect(root.textContent).toContain(`Write a message first.`)
+    expect(root.textContent).toContain(`Write your instructions first.`)
     expect(document.activeElement === field()).toBe(true)
     await rerender(root, { run: STOPPABLE, ...props, messageDraft: `  Skip the docs step  ` })
     await submit()
@@ -1148,7 +1239,7 @@ describe(`EngineRunScreen in a browser`, () => {
     const copy = button(`engine-run-message-error-copy`)
     // The error and its Copy sit together under the form, and the draft stays in the field.
     expect(copy.parentElement?.contains(button(`engine-run-message-error`))).toBe(true)
-    expect(copy.textContent).toBe(`Copy message`)
+    expect(copy.textContent).toBe(`Copy instructions`)
     expect(field()!.value).toBe(` Hold on `)
     await act(() => void click(copy))
     expect(copied).toEqual([`Hold on`])
@@ -1176,7 +1267,7 @@ describe(`EngineRunScreen in a browser`, () => {
 
   it(`gives the draft back to copy once the run ends under the form, with focus on it`, async () => {
     const copied: string[] = []
-    const { props } = messageCalls({ messageOpen: true, messageDraft: ` Hold on ` })
+    const { props } = messageCalls({ messageOpen: true, messageDraft: ` Hold **on** ` })
     const root = await mount({ run: STOPPABLE, ...props, onCopyDraft: (t) => copied.push(t) })
     field()!.blur()
     await rerender(root, {
@@ -1188,8 +1279,9 @@ describe(`EngineRunScreen in a browser`, () => {
     const notice = button(`engine-run-message-ended`)
     expect(document.activeElement === notice).toBe(true)
     expect(notice.textContent).toContain(`The run ended before you sent this.`)
+    expect(notice.textContent).toContain(`Hold **on**`)
     await act(() => void click(button(`engine-run-message-copy`)))
-    expect(copied).toEqual([`Hold on`])
+    expect(copied).toEqual([`Hold **on**`])
   })
 
   it(`says the message was sent, then delivered, in the form's live region`, async () => {
@@ -1203,10 +1295,10 @@ describe(`EngineRunScreen in a browser`, () => {
     await rerender(root, { run: { ...STOPPABLE, messages: [sent] }, ...props })
     expect(live()?.textContent).toBe(`Instructions sent.`)
     await rerender(root, { run: { ...STOPPABLE, messages: [MESSAGE] }, ...props })
-    expect(live()?.textContent).toBe(`Queued for the agent.`)
+    expect(live()?.textContent).toBe(`The agent read them.`)
   })
 
-  it(`never says "Message sent." in the form's live region after a failed send`, async () => {
+  it(`never says "Instructions sent." in the form's live region after a failed send`, async () => {
     const { props } = messageCalls({ messageOpen: true, messageDraft: `Hold on` })
     const live = () =>
       document.querySelector(`[data-e2e="engine-run-message-form"] p.sr-only[aria-live]`)
@@ -1294,16 +1386,16 @@ describe(`messaging a run`, () => {
     ]
     const run = page({ stoppable: true, events, messages: [MESSAGE, waiting] })
     const markup = html({ run, ...message })
-    expect(markup).toContain(`aria-label="Progress notes and your messages, oldest first"`)
+    expect(markup).toContain(`aria-label="Progress notes and your instructions, oldest first"`)
     const notes = text(markup)
     const order = [`Claimed #2.`, `Skip the docs step`, `Opened the PR.`].map((s) =>
       notes.indexOf(s)
     )
     expect(order).toEqual([...order].sort((a, b) => a - b))
-    expect(notes).toContain(`Queued for the agent 21:31`)
-    expect(notes).toContain(`Not queued yet`)
+    expect(notes).toContain(`Read by the agent 21:31`)
+    expect(notes).toContain(`Waiting for the agent to read them`)
     const ended = page({ status: `done`, endedAt: NOW, messages: [waiting] })
-    expect(text(html({ run: ended }))).toContain(`Not queued: the run ended first`)
+    expect(text(html({ run: ended }))).toContain(`Not read: the run ended first`)
   })
 
   it(`renders a message's text as text, never as markup`, () => {
@@ -1391,7 +1483,17 @@ describe(`a run's "Needs you"`, () => {
     expect(markup).not.toContain(`aria-checked="true"`)
   })
 
+  it(`names the date of an answer given on another day`, () => {
+    using _time = new FakeTime(`2026-11-12T08:00:00.000Z`)
+    const markup = html({
+      run: page({ needsYou: [{ ...DECISION, answer: ANSWER }] }),
+      ...answer,
+    })
+    expect(text(markup)).toContain(`Answered: Ship today · 11 Nov 2026, 21:45`)
+  })
+
   it(`reads an answered row as "Answered: {option} · time"`, () => {
+    using _time = new FakeTime(NOW)
     const markup = html({
       run: page({ needsYou: [{ ...DECISION, answer: ANSWER }, ACTION] }),
       ...answer,
@@ -1474,6 +1576,7 @@ describe(`run status and mode words in the person's language`, () => {
   const events = [{ at: NOW, kind: `note`, detail: `Claimed #2.` }]
 
   it(`says offline in Arabic that the run shown is a copy, with the time in the sentence`, () => {
+    using _time = new FakeTime(NOW)
     const markup = arabic(page({ events }), false)
     // The translator isolates the time in a right-to-left sentence, so build the sentence with it.
     expect(markup).toContain(ARABIC.t(`OfflineCopy.run`, { time: `22:00` }))
@@ -1569,6 +1672,7 @@ describe(`run status and mode words in the person's language`, () => {
   })
 
   it(`reads an answered row and an ask's badge in Arabic`, () => {
+    using _time = new FakeTime(NOW)
     const card = needsYou(ARABIC, [{ ...DECISION, answer: ANSWER }, ACTION])
     const answered = card.querySelector(`[data-e2e="engine-run-answered"]`)?.textContent ?? ``
     expect(answered).toContain(

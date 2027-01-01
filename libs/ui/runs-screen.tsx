@@ -9,7 +9,7 @@
  * @module
  */
 import type { JSX } from "preact"
-import { useEffect, useRef, useState } from "preact/hooks"
+import { useEffect, useRef } from "preact/hooks"
 import { createInViewObserver } from "@spy4x/preact-charts/use-in-view"
 import { Button } from "@spy4x/preact-ui/button"
 import { DataTable, type DataTableColumn } from "@spy4x/preact-ui/data-table"
@@ -21,7 +21,9 @@ import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import { Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
+import { DashboardGroups, type DashboardScope } from "./dashboard-groups.tsx"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import {
   type EngineRunList,
   failedJob,
@@ -35,9 +37,9 @@ import {
 import { EngineStatus, OfflineCopy, OfflinePage, ReadFailure, ROW_LINK } from "./engine-parts.tsx"
 import { duration, modeName, runLabel, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { runTitle } from "./engine-run-text.ts"
-import { useAppText } from "./i18n.ts"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
-import type { Navigate } from "./progressive.tsx"
+import { useAppText } from "./shell/i18n.ts"
+import { useWaited } from "./notes/notes-screen.tsx"
+import type { Navigate } from "./shell/progressive.tsx"
 
 /** The period menu's choices, in order; `all` is the default. */
 export const PERIODS: readonly { value: RunPeriod; label: string }[] = [
@@ -67,7 +69,7 @@ export const RUNS_TEXT = {
   noMatch: `No runs match these filters.`,
   clear: `Clear filters`,
   emptyTitle: `No runs yet`,
-  emptyBody: `The lead starts a run at its next check, once a project's lead limit is above 0.`,
+  emptyBody: `Turn on Automation in Projects to allow new runs and automatic merges.`,
   loading: `Loading runs`,
   error: `Couldn't load runs. Check your connection, then try again.`,
   refused: `The server refused to show these runs. Sign in again, or try again later.`,
@@ -81,9 +83,6 @@ export const RUNS_TEXT = {
 /** Where "Show more" stands: nothing asked, reading, or the last one failed. */
 export type RunsMoreState = `idle` | `loading` | `failed`
 
-/** A link alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
-
 /**
  * On a phone only the Run column shows, its second line carrying the rest, so nothing scrolls
  * sideways; every row is positioned, so its title link's `::after` covers the whole row.
@@ -92,6 +91,7 @@ const TABLE =
   `[&_tbody_tr]:relative max-sm:[&_th:not(:first-child)]:hidden max-sm:[&_td:not(:first-child)]:hidden max-sm:[&_td]:px-4 max-sm:[&_th]:px-4`
 
 export interface RunsScreenProps {
+  scope?: DashboardScope
   /** The runs read so far, in the list's order; `null` until the first page arrives. */
   runs: RunListRow[] | null
   /**
@@ -138,13 +138,9 @@ function Header({ navigate }: { navigate?: Navigate }): JSX.Element {
   )
 }
 
-/** Nothing for {@link SKELETON_DELAY_MS}, then skeletons shaped like the rows. */
+/** Nothing for a fast read, then skeletons shaped like the rows. */
 function Loading(): JSX.Element {
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const shown = useWaited(true)
   return (
     <div role="status" aria-label={RUNS_TEXT.loading} data-e2e="runs-loading">
       {shown ? <LoadingSkeleton rows={8} /> : null}
@@ -202,6 +198,7 @@ export function RunsScreen(props: RunsScreenProps): JSX.Element {
   return (
     <Stack gap="lg">
       <Header navigate={navigate} />
+      <DashboardGroups {...props.scope} />
       {body}
     </Stack>
   )
@@ -305,7 +302,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
       id: `run`,
       header: RUNS_TEXT.run,
       render: (run) => (
-        <div class="flex min-w-48 max-w-md flex-col gap-1 max-sm:min-w-0">
+        <div class="flex min-w-40 max-w-md flex-col gap-1 max-sm:min-w-0">
           <Link
             href={runHref(run.id)}
             navigate={navigate}
@@ -337,14 +334,22 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
     {
       id: `project`,
       header: RUNS_TEXT.project,
-      render: (run) => <bdi class="whitespace-nowrap">{projectLabel(run.project)}</bdi>,
+      // Above the row's link, so a cut name's tooltip shows on hover.
+      render: (run) => (
+        <bdi
+          class="relative inline-block max-w-36 truncate align-bottom"
+          title={projectLabel(run.project)}
+        >
+          {projectLabel(run.project)}
+        </bdi>
+      ),
     },
     {
       id: `status`,
       header: RUNS_TEXT.status,
       // Above the row's link, so the meaning's tooltip shows on hover.
       render: (run) => (
-        <span class="relative inline-block min-w-30 whitespace-nowrap">
+        <span class="relative whitespace-nowrap">
           <EngineStatus label={runLabel(run, t)} />
         </span>
       ),
@@ -352,9 +357,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
     {
       id: `started`,
       header: RUNS_TEXT.started,
-      render: (run) => (
-        <span class="inline-block min-w-24 whitespace-nowrap">{when(run.startedAt)}</span>
-      ),
+      render: (run) => <span class="whitespace-nowrap">{when(run.startedAt)}</span>,
     },
     {
       id: `duration`,
@@ -375,6 +378,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
     <>
       <Problem {...props} />
       <div ref={bar} data-e2e="runs-filters">
+        {/* The library makes search, filters and clear all 32 px from `sm`, so they match. */}
         <FilterBar
           search={{
             value: filters.q,
@@ -416,7 +420,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
               headingLevel={2}
               inset
               action={
-                <Button variant="secondary" onClick={onClear} class={TAP}>
+                <Button variant="secondary" onClick={onClear} class={TOUCH_HEIGHT}>
                   {RUNS_TEXT.clear}
                 </Button>
               }
@@ -472,7 +476,7 @@ function ShowMore(
         : null}
       <Button
         variant="secondary"
-        class={`${TAP} min-w-48`}
+        class={`${TOUCH_HEIGHT} min-w-48`}
         busy={more === `loading`}
         busyLabel={RUNS_TEXT.loadingMore}
         onClick={() => {

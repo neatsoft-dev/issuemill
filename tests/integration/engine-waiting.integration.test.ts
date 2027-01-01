@@ -2,14 +2,24 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { main } from "@server/engine-queue/cli.ts"
-import { ghCli } from "@server/engine-queue/github.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
-import { DecisionKind, QueueStatus } from "@server/engine-queue/queue.ts"
+import { UserRole } from "@domain/identity"
+import { answerRow } from "@server/engine-asks/+lib.ts"
+import {
+  DecisionKind,
+  ghCli,
+  postAnswers,
+  QueueStatus,
+  sqlCommentStore,
+  tick,
+  tickCli as main,
+} from "@server/engine-queue/+lib.ts"
+import { RunStatus } from "@server/engine-runs/+lib.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
-import { tick } from "@server/engine-queue/tick.ts"
+import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
 import { checkWaiting, REASONS, WAITING_EVERY_MS } from "@server/engine-waiting/+lib.ts"
+import type { WaitingItem } from "@server/engine-waiting/classify.ts"
+import { syncGithubAsks } from "@server/engine-waiting/waiting.ts"
 import { hintsDuring } from "./engine-hints.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
@@ -349,6 +359,42 @@ Deno.test(`a failed repository read is recorded, keeps its rows and the others a
   })
 })
 
+for (const recovered of [true, false]) {
+  const result = recovered ? `saves the new rows` : `keeps the rows and records the last error`
+  Deno.test(`waiting pull retry ${result}`, async () => {
+    await withSchema(async (sql) => {
+      await project(sql, SHOP)
+      const fake = github()
+      if (!recovered) {
+        await checkWaiting(deps(sql, fake), NOW)
+        fake.waitingPulls.set(SHOP, [])
+      }
+      let calls = 0
+      const client = ghCli((args, options) => {
+        if (args[1] === `pr` && args[2] === `list` && args[4] === SHOP) {
+          calls++
+          if (calls === 1 || !recovered) {
+            const stderr = calls === 1 ? `HTTP 502` : `HTTP 504`
+            return Promise.resolve({ success: false, code: 1, stdout: ``, stderr })
+          }
+        }
+        return fake.exec(args, options)
+      }, () => Promise.resolve())
+      const at = later(WAITING_EVERY_MS)
+      const outcome = await checkWaiting({ sql, github: client }, at)
+      const error = recovered ? null : `gh pr list failed: HTTP 504`
+      expect(outcome.errors).toEqual(error ? [`waiting: could not read ${SHOP}: ${error}`] : [])
+      expect(calls).toBe(2)
+      expect((await checks(sql)).find((row) => row.repo === SHOP)).toEqual({
+        repo: SHOP,
+        checked_at: at,
+        error,
+      })
+      expect(await waitingRows(sql)).toEqual(EXPECTED_ROWS)
+    })
+  })
+}
+
 Deno.test(`an answer of the wrong shape fails only its repository's read`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP)
@@ -363,6 +409,45 @@ Deno.test(`an answer of the wrong shape fails only its repository's read`, async
   })
 })
 
+/** Every `waiting` row with the marks any write or row lock leaves on it. */
+const waitingVersions = (sql: postgres.Sql) =>
+  sql`SELECT *, ctid::text, xmin::text, xmax::text FROM waiting ORDER BY project, url COLLATE "C"`
+
+Deno.test(`a read writes only the waiting rows that came, went or changed`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP)
+    const fake = github()
+    await checkWaiting(deps(sql, fake), NOW)
+    const before = await waitingVersions(sql)
+    fake.waitingIssues.set(SHOP, [
+      ghIssue(SHOP, 1, [`manual`], { body: MANUAL_BODY }),
+      ghIssue(SHOP, 2, [`needs-decision`], { body: DECISION_BODY, title: `Renamed` }),
+      ghIssue(SHOP, 6, [`manual`]),
+    ])
+    const outcome = await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))
+    expect(outcome.errors).toEqual([])
+    const row = (n: number, title: string, kind: string, reason: string) => [
+      `shop`,
+      kind,
+      title,
+      url(SHOP, `issues`, n),
+      reason,
+      `acme`,
+      UPDATED,
+    ]
+    const kept = EXPECTED_ROWS.filter(([, , title]) => !/^Issue [234]$/.test(title))
+    expect(await waitingRows(sql)).toEqual([
+      ...kept.slice(0, 2),
+      row(2, `Renamed`, `question`, REASONS.pick),
+      row(6, `Issue 6`, `manual`, REASONS.manual),
+      ...kept.slice(2),
+    ])
+    const written = (await waitingVersions(sql))
+      .filter((now) => !before.some((old) => old.url === now.url && old.xmin === now.xmin))
+    expect(written.map((now) => now.title)).toEqual([`Renamed`, `Issue 6`])
+  })
+})
+
 Deno.test(`an empty mirror keeps live and shadow queue asks open across reads (#1551)`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP)
@@ -370,7 +455,7 @@ Deno.test(`an empty mirror keeps live and shadow queue asks open across reads (#
     const fake = github()
     await checkWaiting(deps(sql, fake), NOW)
     const snapshot = async () => ({
-      waiting: await sql`SELECT * FROM waiting ORDER BY project, url`,
+      waiting: await waitingVersions(sql),
       asks: await sql`SELECT *, xmin::text AS version FROM asks ORDER BY id`,
     })
     const before = await snapshot()
@@ -385,15 +470,61 @@ Deno.test(`an empty mirror keeps live and shadow queue asks open across reads (#
   })
 })
 
+/** `count` open issues of `SHOP`, newest first as `gh` lists them; `of` gives one's labels. */
+const openIssues = (count: number, of: (n: number) => [string[], object?]) =>
+  Array.from({ length: count }, (_, i) => ghIssue(SHOP, count - i, ...of(count - i)))
+
+Deno.test(`the oldest of 250 open issues still ask the owner (#2221)`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP)
+    const fake = fakeGh()
+    fake.waitingIssues.set(RINGMASTER, [])
+    fake.waitingIssues.set(DOTFILES, [])
+    fake.waitingIssues.set(
+      SHOP,
+      openIssues(250, (n) => {
+        if (n === 1) return [[`manual`]]
+        if (n === 2) return [[`needs-decision`]]
+        return n === 3 ? [[`manual`], { author: { login: `stranger` } }] : [[]]
+      }),
+    )
+    const outcome = await checkWaiting(deps(sql, fake), NOW)
+    expect((await asks(sql)).map((ask) => [ask.kind, ask.url])).toEqual([
+      [`manual`, url(SHOP, `issues`, 1)],
+      [`question`, url(SHOP, `issues`, 2)],
+      [`outside`, url(SHOP, `issues`, 3)],
+    ])
+    expect(outcome.errors).toEqual([])
+  })
+})
+
+Deno.test(`an issue closed while more than 200 are open closes its ask (#2221)`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP)
+    const fake = fakeGh()
+    fake.waitingIssues.set(RINGMASTER, [])
+    fake.waitingIssues.set(DOTFILES, [])
+    const open = openIssues(250, (n) => n === 250 ? [[`manual`]] : [[]])
+    fake.waitingIssues.set(SHOP, open)
+    await checkWaiting(deps(sql, fake), NOW)
+    expect((await asks(sql)).map((ask) => ask.url)).toEqual([url(SHOP, `issues`, 250)])
+    fake.waitingIssues.set(SHOP, open.slice(1))
+    const outcome = await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))
+    expect(outcome.closed).toBe(1)
+    expect(await asks(sql)).toEqual([])
+  })
+})
+
 for (
   const [issues, pulls, cut] of [
-    [201, 100, `issues`],
-    [200, 101, `pull requests`],
-    [201, 101, `issues and pull requests`],
-    [200, 100, ``],
+    [1001, 100, `issues`],
+    [1000, 101, `pull requests`],
+    [1001, 101, `issues and pull requests`],
+    [1000, 100, ``],
   ] as const
 ) {
-  Deno.test(`#1594: ${issues} issues and ${pulls} PRs open visible asks and ${cut ? `keep` : `close`} missing ones`, async () => {
+  const issuesCut = issues > 1000
+  Deno.test(`#1594: ${issues} issues and ${pulls} PRs open visible asks and ${issuesCut ? `keep` : `close`} a missing issue's`, async () => {
     await withSchema(async (sql) => {
       await project(sql, SHOP)
       const fake = fakeGh()
@@ -404,7 +535,7 @@ for (
       fake.waitingIssues.set(DOTFILES, [])
       fake.waitingIssues.set(
         SHOP,
-        Array.from({ length: issues }, (_, i) => ghIssue(SHOP, i + 3, i >= 199 ? [`manual`] : [])),
+        Array.from({ length: issues }, (_, i) => ghIssue(SHOP, i + 3, i >= 999 ? [`manual`] : [])),
       )
       fake.waitingPulls.set(
         SHOP,
@@ -416,20 +547,25 @@ for (
           )),
       )
       const outcome = await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))
-      const visible = [url(SHOP, `issues`, 202), url(SHOP, `pull`, 399)]
+      const visible = [url(SHOP, `issues`, 1002), url(SHOP, `pull`, 399)]
       expect((await asks(sql)).map((ask) => ask.url)).toEqual(
-        cut ? [url(SHOP, `issues`, 1), ...visible] : visible,
+        issuesCut ? [url(SHOP, `issues`, 1), ...visible] : visible,
       )
-      expect(outcome.closed).toBe(cut ? 1 : 2)
+      expect(outcome.closed).toBe(issuesCut ? 1 : 2)
       expect(outcome.errors).toEqual(cut ? [`waiting: ${SHOP}: cut ${cut}`] : [])
-      expect((await checks(sql)).find((row) => row.repo === SHOP)?.error)
-        .toBeNull()
+      const error = async () => (await checks(sql)).find((row) => row.repo === SHOP)?.error
+      expect(await error()).toBe(cut ? `cut ${cut}` : null)
       expect(
         fake.calls.filter((args) => args[4] === SHOP).map((args) =>
           args[args.indexOf(`--limit`) + 1]
         ),
       )
-        .toEqual([`201`, `101`, `201`, `101`])
+        .toEqual([`1001`, `101`, `1001`, `101`])
+      // A cut that ends clears the error.
+      fake.waitingIssues.set(SHOP, [])
+      fake.waitingPulls.set(SHOP, [])
+      await checkWaiting(deps(sql, fake), later(2 * WAITING_EVERY_MS))
+      expect(await error()).toBeNull()
     })
   })
 }
@@ -515,7 +651,11 @@ Deno.test(`an item that left closes its ask, and one that comes back unanswered 
 })
 
 /** Stores a Done on Now for ask `id`, undone at `undoneAt` when given, as answers and Undo do. */
-const doneOnNow = (sql: postgres.Sql, id: string, undoneAt: Date | null = null) =>
+const doneOnNow = (
+  sql: postgres.Sql | postgres.TransactionSql,
+  id: string,
+  undoneAt: Date | null = null,
+) =>
   sql`INSERT INTO ask_answers (id, ask_id, kind, answered_by, undone_at)
     VALUES (${uuidV7()}, ${id}, 'done', 1, ${undoneAt})`
 
@@ -879,6 +1019,245 @@ Deno.test(`a paused tick still reads GitHub for the list and prints what it did`
   })
 })
 
+/** A question as a read hands it to {@link syncGithubAsks}, with `text` as its body's question. */
+const question = (text: string): WaitingItem => ({
+  project: `shop`,
+  kind: `question`,
+  title: `Issue 2`,
+  url: url(SHOP, `issues`, 2),
+  reason: REASONS.question,
+  author: `acme`,
+  since: UPDATED,
+  options: [],
+  text,
+})
+
+for (
+  const [name, answer, readAgain] of [
+    [`an open unchanged ask`, null, `Which?`],
+    [
+      `an ask answered on GitHub`,
+      (sql: postgres.Sql) =>
+        sql`UPDATE asks SET answer = 'done', answered_at = ${NOW}, closed_at = ${NOW}`,
+      `Which, now?`,
+    ],
+    [
+      `an ask answered on Now`,
+      async (sql: postgres.Sql) => {
+        const [ask] = await sql`SELECT id FROM asks`
+        await doneOnNow(sql, ask.id)
+      },
+      `Which, now?`,
+    ],
+  ] as const
+) {
+  Deno.test(`a second sync of ${name} writes and locks nothing`, async () => {
+    await withSchema(async (sql) => {
+      await sql.begin((tx) => syncGithubAsks(tx, `shop`, [question(`Which?`)], NOW, true))
+      await answer?.(sql)
+
+      const xid = await sql.begin(async (tx) => {
+        await syncGithubAsks(tx, `shop`, [question(readAgain)], later(1), true)
+        const [row] = await tx`SELECT pg_current_xact_id_if_assigned()::text AS xid`
+        return row.xid
+      })
+
+      // A transaction gets an id with its first write or row lock.
+      expect(xid).toBeNull()
+    })
+  })
+}
+
+/** Waits until `count` sessions of this schema wait on a lock, for at most 10 seconds. */
+async function untilBlocked(admin: postgres.Sql, schema: string, count: number) {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const [{ blocked }] = await admin`SELECT COUNT(*)::int AS blocked FROM pg_stat_activity
+      WHERE application_name = ${schema} AND wait_event_type = 'Lock'`
+    if (blocked >= count) return
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  throw new Error(`${count} sessions never waited on a lock`)
+}
+
+const AB = [{ label: `A`, detail: `` }, { label: `B`, detail: `` }]
+const CD = [{ label: `C`, detail: `` }, { label: `D`, detail: `` }]
+
+/** The one ask's parts a sync may write. */
+const askState = async (sql: postgres.Sql) =>
+  (await sql`SELECT options, context, closed_at FROM asks`)[0]
+
+for (
+  const [name, closedAt, next] of [
+    [`options alone changed`, null, { ...question(`Which?`), options: CD }],
+    [`context alone changed`, null, { ...question(`Which, now?`), options: AB }],
+    [`closed ask came back`, NOW, { ...question(`Which?`), options: AB }],
+  ] as const
+) {
+  Deno.test(`an answer on Now wins over a waiting sync: ${name}`, async () => {
+    await withSchema(async (sql, app, schema) => {
+      const first = { ...question(`Which?`), options: AB }
+      await sql.begin((tx) => syncGithubAsks(tx, `shop`, [first], NOW, true))
+      await sql`UPDATE asks SET closed_at = ${closedAt}`
+      const before = await askState(sql)
+      const [{ id }] = await sql`SELECT id FROM asks`
+
+      let release!: () => void
+      const released = new Promise<void>((resolve) => release = resolve)
+      let locked!: () => void
+      const isLocked = new Promise<void>((resolve) => locked = resolve)
+      // Holds the ask's row and answers it only once the sync waits for that row.
+      const holder = app.begin(async (tx) => {
+        await tx`SELECT 1 FROM asks WHERE id = ${id} FOR UPDATE`
+        locked()
+        await released
+        await doneOnNow(tx, id)
+      })
+      await isLocked
+      const sync = sql.begin((tx) => syncGithubAsks(tx, `shop`, [next], later(1), true))
+      try {
+        await untilBlocked(app, schema, 1)
+      } finally {
+        release()
+        await holder
+      }
+
+      expect((await sync).opened).toBe(0)
+      expect(await askState(sql)).toEqual(before)
+    })
+  })
+}
+
+Deno.test(`a sync whose row differs in options alone updates them`, async () => {
+  await withSchema(async (sql) => {
+    const first = { ...question(`Which?`), options: AB }
+    await sql.begin((tx) => syncGithubAsks(tx, `shop`, [first], NOW, true))
+
+    const synced = await sql.begin((tx) =>
+      syncGithubAsks(tx, `shop`, [{ ...question(`Which?`), options: CD }], later(1), true)
+    )
+
+    expect(synced.opened).toBe(1)
+    expect((await askState(sql)).options).toEqual(CD)
+  })
+})
+
+Deno.test(`a sync that did not lock an ask leaves it alone when Undo lands meanwhile`, async () => {
+  await withSchema(async (sql, app) => {
+    const first = { ...question(`Which?`), options: AB }
+    await sql.begin((tx) => syncGithubAsks(tx, `shop`, [first], NOW, true))
+    const [{ id }] = await sql`SELECT id FROM asks`
+    await doneOnNow(sql, id)
+    const before = await askState(sql)
+    const next = { ...question(`Which?`), options: CD }
+
+    const synced = await sql.begin((tx) => {
+      let queries = 0
+      // Commits the Undo on another connection just before the sync's write, its third query.
+      const undoing = new Proxy(tx, {
+        apply(target, self, args) {
+          const run = () => Reflect.apply(target, self, args)
+          // Only tagged templates are queries.
+          if (!args[0]?.raw || ++queries !== 3) return run()
+          return app`UPDATE ask_answers SET undone_at = ${later(1)}`.then(run)
+        },
+      })
+      return syncGithubAsks(undoing, `shop`, [next], later(1), true)
+    })
+
+    expect(synced.opened).toBe(0)
+    expect(await askState(sql)).toEqual(before)
+    const again = await sql.begin((tx) => syncGithubAsks(tx, `shop`, [next], later(2), true))
+    expect(again.opened).toBe(1)
+    expect((await askState(sql)).options).toEqual(CD)
+  })
+})
+
+Deno.test(`an answer that waits for a sync is judged against the new options`, async () => {
+  await withSchema(async (sql, app, schema) => {
+    await project(sql, SHOP)
+    const first = { ...question(`Which?`), options: AB }
+    await sql.begin((tx) => syncGithubAsks(tx, `shop`, [first], NOW, true))
+    const [{ id }] = await sql`SELECT id FROM asks`
+    const [{ userId }] = await sql`
+      WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+      INSERT INTO users (id, first_name, last_name, role)
+      SELECT id, 'Test', 'Operator', ${UserRole.ADMIN} FROM auth_user RETURNING id AS "userId"`
+
+    let release!: () => void
+    const released = new Promise<void>((resolve) => release = resolve)
+    let written!: () => void
+    const isWritten = new Promise<void>((resolve) => written = resolve)
+    // A sync that has written the new options and not committed yet.
+    const sync = sql.begin(async (tx) => {
+      await syncGithubAsks(tx, `shop`, [{ ...question(`Which?`), options: CD }], later(1), true)
+      written()
+      await released
+    })
+    await isWritten
+    const answer = answerRow(
+      app,
+      { askId: id, option: 0, optionLabel: `A` },
+      { userId, requestId: null },
+      null,
+    )
+    try {
+      // An answer that does not wait ends this at once; the outcome tells.
+      await Promise.race([untilBlocked(app, schema, 1), answer])
+    } finally {
+      release()
+      await sync
+    }
+
+    expect(await answer).toEqual({ outcome: `option_invalid` })
+    expect(await sql`SELECT id FROM ask_answers`).toHaveLength(0)
+  })
+})
+
+Deno.test(`two overlapping saves of one project both succeed`, async () => {
+  await withSchema(async (sql, app, schema) => {
+    await project(sql, SHOP)
+    const fake = github()
+    await checkWaiting(deps(sql, fake), NOW)
+    fake.waitingIssues.get(SHOP)!.push(ghIssue(SHOP, 6, [`manual`]))
+    const due = later(WAITING_EVERY_MS)
+
+    let release!: () => void
+    const released = new Promise<void>((resolve) => release = resolve)
+    let locked!: () => void
+    const isLocked = new Promise<void>((resolve) => locked = resolve)
+    // Holds SHOP's check row, so the first save stops after it wrote its `waiting` rows.
+    const holder = app.begin(async (tx) => {
+      await tx`SELECT 1 FROM waiting_checks WHERE repo = ${SHOP} FOR UPDATE`
+      locked()
+      await released
+    })
+    await isLocked
+    const saves = [checkWaiting(deps(sql, fake), due)]
+    try {
+      await untilBlocked(app, schema, 1)
+      // The first read's lock connection drops, so a second read starts while it still saves.
+      const dropped = await app`SELECT pg_terminate_backend(pid, 10000) AS ok FROM pg_locks
+        WHERE locktype = 'advisory' AND granted
+          AND objid = (hashtext('engine-waiting:' || current_schema())::bigint & 4294967295)::oid`
+      expect(dropped.map((row) => row.ok)).toEqual([true])
+      saves.push(checkWaiting(deps(sql, fake), due))
+      await untilBlocked(app, schema, 2)
+    } finally {
+      release()
+      await holder
+    }
+    const outcomes = await Promise.all(saves)
+
+    expect(
+      outcomes.flatMap((outcome) => outcome.errors).filter((e) => e.includes(`could not read`)),
+    ).toEqual([])
+    const urls = (await waitingRows(sql)).map((row) => row[3])
+    expect(urls.filter((u) => u === url(SHOP, `issues`, 6))).toEqual([url(SHOP, `issues`, 6)])
+    expect(new Set(urls).size).toBe(urls.length)
+  })
+})
+
 /** The `engine_change` hints `act` sends in the test's schema (see `hintsDuring`). */
 const hints = (sql: postgres.Sql, schema: string, fake: FakeGh, at: Date) =>
   hintsDuring(sql, schema, () => checkWaiting(deps(sql, fake), at))
@@ -951,5 +1330,187 @@ Deno.test(`a stale run decision closing sends one engine_change hint`, async () 
     await queued(sql, `${SHOP}#2`, QueueStatus.Done)
     await ask(sql, `run:${uuidV7()}`, `${SHOP}#2`)
     expect(await hints(sql, schema, fake, later(1))).toEqual([1])
+  })
+})
+
+const RELABELLED = `2026-11-12T05:05:00Z`
+const ASKED_BODY = `## In short\n\nShip the new one?\n`
+
+/** SHOP with one `label`led issue 2, read once; its ask then answered on GitHub at {@link NOW}. */
+async function answeredQuestion(sql: postgres.Sql, label = `needs-decision`) {
+  await project(sql, SHOP)
+  const fake = github()
+  const open = ghIssue(SHOP, 2, [label], { body: DECISION_BODY })
+  fake.waitingIssues.set(SHOP, [open])
+  fake.waitingPulls.set(SHOP, [])
+  fake.waitingIssues.set(DOTFILES, [])
+  await checkWaiting(deps(sql, fake), NOW)
+  return { fake, open }
+}
+
+const answerNow = (sql: postgres.Sql) =>
+  sql`UPDATE asks SET answer = 'B', answered_at = ${NOW}, closed_at = ${NOW}`
+
+/** Every ask of SHOP, oldest first, as the episode tests compare them. */
+const episodes = (sql: postgres.Sql) =>
+  sql`SELECT source, context, closed_at IS NULL AS open FROM asks ORDER BY id`.then((rows) =>
+    rows.map(({ source, context, open }) => ({
+      source,
+      asksNew: context.includes(`Ship the new one?`),
+      open,
+    }))
+  )
+
+const BASE = `github:question:${url(SHOP, `issues`, 2)}`
+const FIRST = { source: BASE, asksNew: false, open: false }
+const SECOND = { source: `${BASE}@2026-11-12T05:05:00.000Z`, asksNew: true, open: true }
+
+/** Reads SHOP again, `step` reads after {@link NOW}. */
+const readAt = (sql: postgres.Sql, fake: FakeGh, step: number) =>
+  checkWaiting(deps(sql, fake), later(step * WAITING_EVERY_MS))
+
+/** Labels issue 2 again at {@link RELABELLED} with a new question in its body. */
+function relabel(fake: FakeGh, open: object) {
+  fake.waitingIssues.set(SHOP, [{ ...open, body: ASKED_BODY }])
+  fake.labeled.set(`${SHOP}#2`, [[RELABELLED]])
+}
+
+Deno.test(`an answered question labelled again opens a new ask with the new context`, async () => {
+  await withSchema(async (sql) => {
+    const { fake, open } = await answeredQuestion(sql)
+    await answerNow(sql)
+    fake.waitingIssues.set(SHOP, [])
+    await readAt(sql, fake, 1)
+    relabel(fake, open)
+    expect((await readAt(sql, fake, 2)).opened).toBe(1)
+    expect(await episodes(sql)).toEqual([FIRST, SECOND])
+    const xmin = () => sql`SELECT xmin FROM asks ORDER BY id`
+    const before = await xmin()
+    expect((await readAt(sql, fake, 3)).opened).toBe(0)
+    expect(await xmin()).toEqual(before)
+  })
+})
+
+Deno.test(`retrying a failed label removal leaves a renewed question open until its own answer`, async () => {
+  await withSchema(async (sql) => {
+    const { fake, open } = await answeredQuestion(sql)
+    const ref = `${SHOP}#2`
+    const labelled = fake.view(sampleIssue(2, [`needs-decision`]), SHOP)
+    fake.views.set(ref, labelled)
+    const answer = (at: Date) =>
+      sql`INSERT INTO ask_answers (id, ask_id, kind, option_index, option_label, answered_by, answered_at)
+        SELECT ${uuidV7()}, id, 'answer', 0, 'Keep it', 1, ${at} FROM asks WHERE closed_at IS NULL`
+    const store = sqlCommentStore(sql)
+    const pass = () => postAnswers(store, ghCli(fake.exec), () => Promise.resolve(true))
+    await answer(NOW)
+    fake.refused.add(`label ${ref}`)
+    expect(await pass()).toEqual([expect.stringContaining(`could not remove needs-decision`)])
+    fake.refused.clear()
+    fake.waitingIssues.set(SHOP, [])
+    await readAt(sql, fake, 1)
+    relabel(fake, open)
+    await readAt(sql, fake, 2)
+    expect(await episodes(sql)).toEqual([FIRST, SECOND])
+    expect(await pass()).toEqual([])
+    const view = fake.views.get(ref)!
+    expect(view.labels).toEqual(labelled.labels)
+    expect(view.comments).toHaveLength(1)
+    expect(await store.pendingLabels()).toEqual([])
+    await readAt(sql, fake, 3)
+    expect(await episodes(sql)).toEqual([FIRST, SECOND])
+    await answer(new Date(RELABELLED))
+    expect(await pass()).toEqual([])
+    expect(fake.views.get(ref)!.labels).toEqual([])
+    expect(fake.views.get(ref)!.comments).toHaveLength(2)
+  })
+})
+
+Deno.test(`a label taken off and put back between two reads asks again`, async () => {
+  await withSchema(async (sql) => {
+    const { fake, open } = await answeredQuestion(sql)
+    await answerNow(sql)
+    relabel(fake, open)
+    await readAt(sql, fake, 1)
+    expect(await episodes(sql)).toEqual([FIRST, SECOND])
+  })
+})
+
+Deno.test(`an answered question whose label stayed on is not asked twice`, async () => {
+  await withSchema(async (sql) => {
+    const { fake } = await answeredQuestion(sql)
+    await answerNow(sql)
+    fake.labeled.set(`${SHOP}#2`, [[OPENED]])
+    await readAt(sql, fake, 1)
+    expect((await episodes(sql)).map((ask) => ask.source)).toEqual([BASE])
+  })
+})
+
+for (const undoneAt of [null, NOW]) {
+  Deno.test(`${undoneAt ? `an undone` : `a`} Mark done and a new label ask ${undoneAt ? `no` : `a`} new question`, async () => {
+    await withSchema(async (sql) => {
+      const { fake, open } = await answeredQuestion(sql)
+      const [ask] = await sql`SELECT id FROM asks`
+      await sql`INSERT INTO ask_answers (id, ask_id, kind, answered_by, answered_at, undone_at)
+        VALUES (${uuidV7()}, ${ask.id}, 'done', 1, ${NOW}, ${undoneAt})`
+      relabel(fake, open)
+      await readAt(sql, fake, 1)
+      expect((await episodes(sql)).map((row) => row.source)).toEqual(
+        undoneAt ? [BASE] : [BASE, SECOND.source],
+      )
+    })
+  })
+}
+
+Deno.test(`an answered manual step labelled again is asked again`, async () => {
+  await withSchema(async (sql) => {
+    const { fake, open } = await answeredQuestion(sql, `manual`)
+    await answerNow(sql)
+    relabel(fake, open)
+    await readAt(sql, fake, 1)
+    expect((await episodes(sql)).map((row) => row.open)).toEqual([false, true])
+    expect(fake.calls.at(-1)?.at(-1)).toContain(`.label.name == "manual"`)
+  })
+})
+
+Deno.test(`a failed label time read keeps the repository's old state`, async () => {
+  await withSchema(async (sql) => {
+    const { fake, open } = await answeredQuestion(sql)
+    await answerNow(sql)
+    relabel(fake, open)
+    fake.failing.add(`${SHOP}#2`)
+    const outcome = await readAt(sql, fake, 1)
+    expect(outcome.errors).toEqual([expect.stringContaining(`could not read ${SHOP}`)])
+    expect(await episodes(sql)).toEqual([FIRST])
+  })
+})
+
+Deno.test(`a third refusal with the same finding after the answer asks again`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP)
+    const fake = github()
+    const refusal = (createdAt: string) => ({
+      author: { login: `acme` },
+      body: `<!-- agent -->\nReviewer gate failed: Lost edits`,
+      createdAt,
+    })
+    const two = [refusal(UPDATED), refusal(GATE_AT)]
+    fake.waitingPulls.set(SHOP, [ghPull(SHOP, 10, { comments: two })])
+    fake.waitingIssues.set(SHOP, [])
+    await checkWaiting(deps(sql, fake), NOW)
+    await sql`UPDATE asks SET answer = 'Rebase', answered_at = ${NOW}, closed_at = ${NOW}
+      WHERE kind = 'gate-failed'`
+    const three = [...two, refusal(RELABELLED)]
+    fake.waitingPulls.set(SHOP, [ghPull(SHOP, 10, { comments: three })])
+    await readAt(sql, fake, 1)
+    expect(
+      await sql`SELECT source, closed_at IS NULL AS open FROM asks WHERE kind = 'gate-failed'
+        ORDER BY id`,
+    ).toEqual([
+      { source: `github:gate-failed:${url(SHOP, `pull`, 10)}`, open: false },
+      {
+        source: `github:gate-failed:${url(SHOP, `pull`, 10)}@${RELABELLED}`,
+        open: true,
+      },
+    ])
   })
 })

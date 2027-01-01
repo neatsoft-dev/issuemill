@@ -1,14 +1,10 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { EngineRowError, readSnapshot } from "./read-snapshot.ts"
+import { EngineRowError } from "@server/engine-import/+lib.ts"
+import { readSnapshot } from "./read-snapshot.ts"
 import { ENGINE_TABLES, OLD_ENGINE_TABLES } from "./tables.ts"
-import {
-  createOldEngine,
-  insertRow,
-  insertSample,
-  RUN_ID,
-  SAMPLE_ROWS,
-} from "./testing/old-engine.ts"
+import { createOldEngine, insertRow, insertSample } from "./testing/old-engine.ts"
+import { RUN_ID, SAMPLE_ROWS } from "@server/engine-overview/testing/sample.ts"
 
 const byTable = (name: string) => ENGINE_TABLES.filter((spec) => spec.source === name)
 

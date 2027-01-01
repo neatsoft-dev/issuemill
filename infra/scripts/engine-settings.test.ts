@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { PERMISSIONS } from "./engine-settings.ts"
 
-Deno.test(`the engine:settings task reaches only Postgres, runs no program and touches no file`, async () => {
+Deno.test(`the engine:settings task reaches Postgres, runs only gh and touches no file`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
@@ -11,5 +11,5 @@ Deno.test(`the engine:settings task reaches only Postgres, runs no program and t
     .split(` `)
   const flags = words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`))
   expect(flags).toEqual([...PERMISSIONS])
-  expect(flags).toEqual([`--no-prompt`, `-E`, `-N=$DB_HOST:$DB_PORT`])
+  expect(flags).toEqual([`--no-prompt`, `-E`, `-N=$DB_HOST:$DB_PORT`, `--allow-run=gh`])
 })

@@ -9,9 +9,10 @@ import { authEmailSchema, authLoginSchema, UserRole } from "@domain/identity"
 import { GroupRole } from "@domain/groups"
 import { AccountName, ProjectName, RepositoryName, RunMode } from "@domain/engine"
 import { recordAccessChange } from "@server/groups/group-change-log.ts"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
-import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
-import { install } from "@server/engine-settings/install.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
+import { causeKey } from "@server/engine-queue/+lib.ts"
+import { RunEventKind, RunStatus } from "@server/engine-runs/+lib.ts"
+import { install } from "@server/engine-settings/+lib.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type } from "arktype"
 import type { Sql, Transaction } from "@spy4x/server/db"
@@ -37,10 +38,9 @@ export interface DevRouteDeps {
    * fixed address up again and again is not refused with 429 on a dev stack that outlives one run.
    */
   forgetCodeBudget(email: string, client: string): Promise<void>
-  /**
-   * Billing is on and the catalog's free plan allows nothing (`freePlanAllowsNothing`), so a new
-   * owner must pay before the group holds anything.
-   */
+  /** A billing provider is configured. */
+  billingOn: boolean
+  /** The catalog's answer alone (`freePlanAllowsNothing`), whether or not billing is on. */
   freePlanAllowsNothing: boolean
 }
 
@@ -79,9 +79,9 @@ export interface DevRouteDeps {
  * sign-in, sign-up and password-reset codes this way.
  *
  * `POST /starter-data` with `{ login }` answers `{ done }`: whether the worker has handled every
- * starter data request of that user (the welcome note), or 404 when the user does not exist. The
- * e2e sign-up fixture waits for it before it pays for a new group, so the welcome note never
- * depends on which of the two came first.
+ * starter data request of that user, with the notes on or off, or 404 when the user does not
+ * exist. The e2e sign-up fixture waits for it before it pays for a new group, so the welcome note
+ * never depends on which of the two came first.
  *
  * `POST /engine-run` with `{ name }` adds a finished lead run of that name, started now and costing
  * $1.25, to the mirrored engine tables, and announces the change in the same transaction the way a
@@ -99,20 +99,25 @@ export interface DevRouteDeps {
  * the change, so Now shows a run leave "Running" live (the website's loops,
  * `apps/mpa/screenshots/loops.ts`); it answers 404 for a run that is not running.
  * `POST /engine-new-run` with `{ name }` adds a run of the new engine
- * (the `runs` table) that is still going, so a run's page offers Stop; it answers `{ id }`.
+ * (the `runs` table) that is still going, so a run's page offers Stop; it runs in `project`'s
+ * folder of the code root, `seed` by default; it answers `{ id }`.
  * `POST /engine-new-run/end` with `{ id }` ends that run as done and announces the change, so an
  * open page learns it ended, and a send or a stop is refused with `RUN_ENDED`; it answers 404 for
  * a run that is not running. With `stopped: true` it ends the run as stopped by hand, as the
  * engine does once it carries out a Stop (the `/security` video, `media/security/recipe/`).
  * `POST /engine-new-run/deliver` with `{ id }` delivers every message to that run not delivered
- * yet, as the run's supervisor does every 5 seconds, minus the message file it writes for the run's
- * hook, and announces the change, so an open page shows "Delivered" live; it answers
+ * yet, as the run's supervisor records it once the run's hook has shown it, with no message file,
+ * and announces the change, so an open page shows it read live; it answers
  * `{ delivered }`, how many it delivered, 0 for a second call or a run with no message waiting.
  *
  * `POST /engine-ask` with `{ kind, question }` opens an ask on Now's "Needs you", as a mirror pass
  * records one, and announces the change. A decision needs `options` (`{ label, detail }`); `context`,
  * `project` (`seed` by default), `issue`, `runId` and `minutesAgo` are optional. It answers `{ id }`.
  * `POST /engine-ask/close` with `{ id }` closes it again, so a spec leaves no row behind.
+ * `POST /engine-standstill` with `{ group, hoursAgo, cause }` opens a stretch in which that group
+ * has started nothing for `hoursAgo` hours, as the dispatcher's standstill step records one, ending
+ * the one it had open, and announces the change. It answers `{ id }`, or 404 for no such group.
+ * `POST /engine-standstill/end` with `{ id }` ends it and announces the change.
  * `POST /engine-chat/answer` with `{ turnId, summary, costMicros }` answers a chat question that
  * no run answers yet, as the chat starter and a finished read-only run would: a done run with the
  * turn's id, that `summary` as its answer and one `tool` call when given, linked to the turn, and
@@ -298,8 +303,8 @@ export function createDevRoute(deps: DevRouteDeps) {
           INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
             max_turns, allow, started_at, status)
           VALUES (${id}, ${validation.data.name}, ${RunMode.Write}, 'opus', 'medium',
-            ${`${install().codeRoot}/seed`}, 3600, 5000000, 50, ARRAY[]::text[], NOW(),
-            ${RunStatus.Running})`
+            ${`${install().codeRoot}/${validation.data.project ?? `seed`}`}, 3600, 5000000, 50,
+            ARRAY[]::text[], NOW(), ${RunStatus.Running})`
       })
       return c.json({ id })
     })
@@ -319,7 +324,7 @@ export function createDevRoute(deps: DevRouteDeps) {
       if (changed === 0) return errorResponse(c, `not_found`, { message: "No such running run" })
       return c.json({ success: true })
     })
-    // What the run's supervisor does (`deliverMessages`), minus the file: every message to the run
+    // What the run's supervisor records (`deliverMessages`), with no file: every message to the run
     // not delivered yet is delivered now, and a hint.
     .post("/engine-new-run/deliver", async (c) => {
       if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
@@ -445,6 +450,45 @@ export function createDevRoute(deps: DevRouteDeps) {
       })
       return c.json({ success: true })
     })
+    // What the dispatcher's standstill step records (docs/queue-pushes.md, "Standstill pushes").
+    .post("/engine-standstill", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const validation = validate(engineStandstillSchema, await readApiJson(c).catch(() => null))
+      if (validation.error) return validationResponse(c, validation.error.details)
+      const { group, hoursAgo, cause } = validation.data
+      const id = uuidV7()
+      const opened = await deps.sql.begin(async (tx) => {
+        // A group has at most one open stretch, so one a stopped spec left behind makes room.
+        await tx`
+          UPDATE engine_standstills SET ended_at = NOW()
+          WHERE group_id = ${group} AND ended_at IS NULL`
+        const rows = await tx`
+          INSERT INTO engine_standstills (id, group_id, started_at)
+          SELECT ${id}, id, NOW() - make_interval(hours => ${hoursAgo})
+          FROM groups WHERE id = ${group} AND deleted_at IS NULL RETURNING id`
+        if (rows.length === 0) return false
+        await tx`
+          INSERT INTO engine_standstill_causes (id, standstill_id, key, text, began_at)
+          VALUES (${uuidV7()}, ${id}, ${causeKey(cause)}, ${cause},
+            NOW() - make_interval(hours => ${hoursAgo}))`
+        await announceEngineChange(tx, 1)
+        return true
+      })
+      if (!opened) return errorResponse(c, `not_found`, { message: "No such group" })
+      return c.json({ id })
+    })
+    .post("/engine-standstill/end", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const validation = validate(engineStandstillEndSchema, await readApiJson(c).catch(() => null))
+      if (validation.error) return validationResponse(c, validation.error.details)
+      await deps.sql.begin(async (tx) => {
+        const rows = await tx`
+          UPDATE engine_standstills SET ended_at = NOW()
+          WHERE id = ${validation.data.id} AND ended_at IS NULL RETURNING id`
+        await announceEngineChange(tx, rows.length)
+      })
+      return c.json({ success: true })
+    })
     // What the chat starter and a finished read-only run leave behind (docs/engine-runs.md). With
     // `failed` the run ended `failed` with that error and no answer; `launched` adds the start event
     // a run that began has, which a run no provider could take lacks (the chat read's `unavailable`).
@@ -559,12 +603,13 @@ export function createDevRoute(deps: DevRouteDeps) {
       await deps.sql.begin(async (tx) => {
         await tx`
           INSERT INTO engine_usage
-            (account, session, weekly, session_resets_at, weekly_resets_at, read_at)
+            (account, session, weekly, session_resets_at, weekly_resets_at, read_at, weekly_read_at)
           VALUES (${account}, ${session}, ${weekly}, NOW() + interval '2 hours',
-            NOW() + make_interval(hours => ${weeklyResetsInHours}), NOW())
+            NOW() + make_interval(hours => ${weeklyResetsInHours}), NOW(), NOW())
           ON CONFLICT (account) DO UPDATE SET session = EXCLUDED.session,
             weekly = EXCLUDED.weekly, session_resets_at = EXCLUDED.session_resets_at,
-            weekly_resets_at = EXCLUDED.weekly_resets_at, read_at = EXCLUDED.read_at`
+            weekly_resets_at = EXCLUDED.weekly_resets_at, read_at = EXCLUDED.read_at,
+            weekly_read_at = EXCLUDED.weekly_read_at`
         await announceEngineChange(tx, 1)
       })
       return c.json({ success: true })
@@ -626,7 +671,7 @@ export function createDevRoute(deps: DevRouteDeps) {
     })
     .get("/free-plan", (c) => {
       if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
-      return c.json({ allowsNothing: deps.freePlanAllowsNothing })
+      return c.json({ allowsNothing: deps.billingOn && deps.freePlanAllowsNothing })
     })
     .post("/last-mail", async (c) => {
       if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
@@ -707,7 +752,7 @@ const engineRunSchema = type({
   )
 
 /** The body of `POST /engine-new-run`. */
-const engineNewRunSchema = type({ name: "0 < string <= 100" })
+const engineNewRunSchema = type({ name: "0 < string <= 100", "project?": ProjectName })
 
 /** The body of `POST /engine-new-run/end`. */
 const engineNewRunEndSchema = type({ id: "string.uuid", "stopped?": "boolean" })
@@ -743,6 +788,16 @@ const engineAskSchema = type({
 
 /** The body of `POST /engine-ask/close`. */
 const engineAskCloseSchema = type({ id: "string.uuid" })
+
+/** The body of `POST /engine-standstill`: at most 30 days back, a cause as long as the step's. */
+const engineStandstillSchema = type({
+  group: "string.uuid",
+  hoursAgo: "0 <= number.integer <= 720",
+  cause: "0 < string <= 500",
+})
+
+/** The body of `POST /engine-standstill/end`. */
+const engineStandstillEndSchema = type({ id: "string.uuid" })
 
 /**
  * The body of `POST /engine-chat/answer`: the turn, its answer (required unless `failed`), its cost
@@ -847,8 +902,11 @@ async function readLogin(
   return { userId, email }
 }
 
-/** Deletes the user `userId` and every row that references them or a group they own. */
-async function deleteUser(sql: Sql, userId: number): Promise<void> {
+/**
+ * Deletes the user `userId` and every row that references them or a group they own. A deadlock
+ * reruns the transaction, at most `reruns` times.
+ */
+async function deleteUser(sql: Sql, userId: number, reruns = 3): Promise<void> {
   await sql.begin(async (tx: Transaction) => {
     // A fresh fragment per statement: postgres.js runs a query object once.
     const owned = () =>
@@ -870,5 +928,10 @@ async function deleteUser(sql: Sql, userId: number): Promise<void> {
     await tx`DELETE FROM user_push_tokens WHERE user_id = ${userId}`
     // Deleting the auth user also deletes its keys, sessions, profile row and TOTP enrolment.
     await tx`DELETE FROM auth_users WHERE id = ${userId}`
+  }).catch((error: unknown) => {
+    // A write still running for the same user can meet the delete. Postgres has rolled the whole
+    // transaction back, and the delete is safe to repeat.
+    if ((error as { code?: string }).code !== `40P01` || reruns === 0) throw error
+    return deleteUser(sql, userId, reruns - 1)
   })
 }

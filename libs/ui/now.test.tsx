@@ -5,23 +5,28 @@
  */
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { spy } from "@std/testing/mock"
 import { FakeTime } from "@std/testing/time"
 import { Window } from "happy-dom"
 import { render } from "preact"
 import { act } from "preact/test-utils"
 import {
+  type BannerFacts,
   type EngineOverview,
   needsYouCount,
+  type OverviewBanner,
   type RunningRun,
+  type Standstill,
   type WaitingRow,
 } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
-import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
+import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./shell/i18n-testing.ts"
+import { duration } from "./engine-overview-text.ts"
 import { NO_BREAK_SPACE } from "./engine-parts.tsx"
 import { NowScreen, type NowScreenProps } from "./now-screen.tsx"
-import { age, firstLine, SKELETON_DELAY_MS } from "./now-text.ts"
+import { age, dayAwareTime, firstLine } from "./now-text.ts"
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
@@ -65,24 +70,22 @@ const waitingRow = (over: Partial<WaitingRow> = {}): WaitingRow => ({
   ...over,
 })
 
-function overview(over: Partial<EngineOverview> = {}): EngineOverview {
+/** Now's answer, which holds the banner a project's page does not. */
+type NowOverview = EngineOverview & { banner: OverviewBanner }
+
+function overview(over: Partial<NowOverview> = {}): NowOverview {
   return {
     now: NOW,
     project: null,
     repo: null,
     projects: [`shop`, `ringmaster`],
-    empty: false,
     banner: {
       now: NOW,
       paused: null,
       todayMicros: 42_000_000,
       limitsUsd: 200,
       held: [],
-      runs: [],
-      stalls: [],
-      lastImport: ago(5),
     },
-    todayMicros: 42_000_000,
     kpis: {
       merged7: 8,
       cost7Micros: 250_000_000,
@@ -92,8 +95,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
       runningNow: 1,
       failed7: 0,
     },
-    daily: { days: [], kinds: {} },
-    runs: [],
+    runs: null,
     running: [running()],
     anyLeadLimit: true,
     leadLimit: null,
@@ -101,8 +103,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     account: null,
     review: null,
     waiting: { rows: [], checkedAt: ago(3), failures: [] },
-    queue: { counts: {}, open: [] },
-    acrossProjects: null,
+    queue: null,
     ...over,
   }
 }
@@ -148,13 +149,14 @@ async function mount(
   props: Partial<NowScreenProps> = {},
   translator = ENGLISH,
   format = formats,
+  beforePaint?: () => void,
 ): Promise<Calls> {
   const calls: Calls = { navigated: [], opened: [], retried: 0 }
   if (!root) {
     root = document.createElement(`div`)
     document.body.append(root)
   }
-  await act(() =>
+  await act(() => {
     render(
       <I18nContext.Provider value={translator}>
         <FormatContext.Provider value={format}>
@@ -175,7 +177,8 @@ async function mount(
       </I18nContext.Provider>,
       root!,
     )
-  )
+    beforePaint?.()
+  })
   return calls
 }
 
@@ -197,6 +200,23 @@ const PERSONAL = {
   name: `Personal`,
   limitUsd: 400,
   todayMicros: 410_000_000,
+}
+
+/** NeatSoft, standing still for three hours, as the server lists it. */
+const standstill = (over: Partial<Standstill> = {}): Standstill => ({
+  id: over.group?.id ?? NEATSOFT.id,
+  group: { id: NEATSOFT.id, name: NEATSOFT.name },
+  startedAt: ago(3 * 60),
+  cause: `waits for acme/shop#5 to merge`,
+  ceiling: false,
+  redMains: [],
+  ...over,
+})
+
+/** The page's one line of a group that stands still. */
+const standstillLine = () => {
+  expect(all(`now-standstill`)).toHaveLength(1)
+  return one(`now-standstill`)!
 }
 
 /** Presses a key on `target`, as a keyboard with `code` under it would. */
@@ -237,7 +257,7 @@ describe(`Now's first line`, () => {
     expect(one(`now-nothing-running`)?.textContent).toBe(ENGLISH.t(`Now.nothingRunning`))
     await mount({ overview: overview({ running: [], anyLeadLimit: false }) })
     expect(pageText().split(`Nothing is running.`).length - 1).toBe(1)
-    expect(pageText()).toContain(ENGLISH.t(`Now.allLimitsZero`))
+    expect(pageText()).toContain(ENGLISH.t(`Now.noLiveProjects`))
   })
 
   it(`counts the things that need you, the same number the list and the rail show`, async () => {
@@ -313,14 +333,132 @@ describe(`Now's alarms`, () => {
     expect(held[1].compareDocumentPosition(one(`now-alarm`)!) & 4).toBe(4)
   })
 
+  it(`says how long each group has started nothing and why, as a warning that is no task (#919)`, async () => {
+    await mount({
+      overview: overview({
+        banner: { ...overview().banner, held: [PERSONAL], paused: `deploy` },
+        standstills: [
+          standstill({ startedAt: ago(69 * 60 + 50) }),
+          standstill({ group: { id: PERSONAL.id, name: `Personal` }, cause: `held: CPU` }),
+        ],
+      }),
+    })
+    expect(all(`now-standstill`)).toHaveLength(2)
+    const [first, second] = all(`now-standstill`)
+    expect(first.textContent).toBe(
+      `⁨NeatSoft⁩ has started nothing for 69\u00a0hwaits for acme/shop#5 to merge`,
+    )
+    expect(second.textContent).toBe(`⁨Personal⁩ has started nothing for 3\u00a0hheld: CPU`)
+    expect(all(`now-standstill`).flatMap((line) => [...line.querySelectorAll(`a`)])).toEqual([])
+    // After the alarms, before the banners.
+    expect([...one(`now-alarms`)!.children].map((child) => child.getAttribute(`data-e2e`)))
+      .toEqual([`now-held`, `now-standstill`, `now-standstill`, `now-paused`])
+  })
+
+  it(`leaves the first line and "Needs you" as they are while a group stands still`, async () => {
+    const still = overview({ standstills: [standstill()] })
+    expect(needsYouCount(still)).toBe(needsYouCount(overview()))
+    await mount()
+    const before = one(`now-first-line`)!.textContent
+    await mount({ overview: still })
+    expect(all(`now-standstill`)).toHaveLength(1)
+    expect(one(`now-first-line`)!.textContent).toBe(before)
+  })
+
+  it(`shows no line when no group stands still or the server is older`, async () => {
+    for (const standstills of [[], undefined]) {
+      await mount({ overview: overview({ standstills }) })
+      expect(all(`now-standstill`)).toHaveLength(0)
+      expect(one(`now-alarms`)).toBeNull()
+    }
+  })
+
+  it(`links the overall ceiling to Runs, where the runs that must end are`, async () => {
+    const calls = await mount({
+      overview: overview({
+        standstills: [
+          standstill({ cause: `3 of 3 lead runs are active overall`, ceiling: true }),
+        ],
+      }),
+    })
+    const [link, ...others] = standstillLine().querySelectorAll(`a`)
+    expect(others).toHaveLength(0)
+    expect([link.textContent, link.getAttribute(`href`)]).toEqual([`Open Runs`, `/runs`])
+    expect(link.className.split(` `)).toContain(`min-h-11`)
+    await act(() => link.click())
+    expect(calls.navigated).toEqual([`/runs`])
+  })
+
+  it(`links failed checks to the fix or default branch commits (#2521)`, async () => {
+    await mount({
+      overview: overview({
+        standstills: [
+          standstill({
+            redMains: [{ repo: `acme/shop`, issue: `acme/shop#9` }, {
+              repo: `acme/site`,
+              issue: null,
+            }],
+          }),
+        ],
+      }),
+    })
+    const line = standstillLine()
+    expect(line.textContent).toContain(`Checks failed on the default branch in ⁨acme/shop⁩.`)
+    expect(line.textContent).toContain(`Checks failed on the default branch in ⁨acme/site⁩.`)
+    expect([...line.querySelectorAll(`a`)].map((link) => link.getAttribute(`href`)))
+      .toEqual([
+        `https://github.com/acme/shop/issues/9`,
+        `https://github.com/acme/site/commits`,
+      ])
+    const [link, commits] = line.querySelectorAll(`a`)
+    expect(link.textContent).toBe(`Open the fix, ⁨shop#9⁩`)
+    expect(link.className).toContain(`min-h-11`)
+    expect(commits.textContent).toBe(`View default branch commits`)
+    expect(commits.getAttribute(`aria-label`)).toBe(`View default branch commits, ⁨acme/site⁩`)
+  })
+
+  it(`keeps unsafe repository paths as text and ignores malformed fixes`, async () => {
+    const unsafe = [
+      `../site`,
+      `acme/.`,
+      `acme/..`,
+      `acme/%2e%2e`,
+      `acme/site/x`,
+      `acme/site?x`,
+      `https://example.com`,
+    ]
+    const redMains = [
+      ...unsafe.map((repo) => ({ repo, issue: null })),
+      { repo: `acme/web.v2`, issue: `acme/..#1` },
+    ]
+    await mount({ overview: overview({ standstills: [standstill({ redMains })] }) }, ARABIC)
+    const line = standstillLine()
+    for (const repo of unsafe) expect(line.textContent).toContain(repo)
+    const links = line.querySelectorAll(`a`)
+    expect(links).toHaveLength(1)
+    expect(links[0].getAttribute(`href`)).toBe(`https://github.com/acme/web.v2/commits`)
+    expect(line.textContent).toContain(`فشلت فحوصات الفرع الافتراضي في ⁨acme/web.v2⁩.`)
+    expect(links[0].textContent).toBe(`عرض التزامات الفرع الافتراضي`)
+    expect(links[0].getAttribute(`aria-label`)).toBe(`عرض التزامات الفرع الافتراضي, ⁨acme/web.v2⁩`)
+  })
+
+  it(`words the length in the reader's language and keeps the English cause in its own direction`, async () => {
+    await mount({ overview: overview({ standstills: [standstill()] }) }, ARABIC)
+    const line = standstillLine()
+    expect(line.textContent).toContain(duration(3 * 3600, `ar`).replace(/\s/g, `\u00a0`))
+    expect(line.textContent).not.toContain(`3\u00a0h`)
+    expect(line.querySelector(`[dir="auto"]`)!.textContent).toBe(`waits for acme/shop#5 to merge`)
+  })
+
   it(`keeps technical failures in Runs, even when a job has no issue (#1779)`, async () => {
     const run = { id: RUN_ID, project: `shop`, costMicros: 0, status: `failed`, startedAt: ago(60) }
     await mount({
       overview: overview({
+        // A device's copy saved by an older server still has the banner's runs.
         banner: {
           ...overview().banner,
           runs: [{ ...run, issue: null }, { ...run, id: ASK_RUN, issue: `acme/shop#95` }],
-        },
+        } as BannerFacts,
       }),
     })
     expect(all(`now-alarm`)).toHaveLength(0)
@@ -344,12 +482,12 @@ describe(`Now's alarms`, () => {
 
   it(`shows the lead's pause as a warning, not a red alarm, since this page cannot resume it`, async () => {
     await mount({
-      overview: overview({ banner: { ...overview().banner, paused: `two failed runs in a row` } }),
+      overview: overview({ banner: { ...overview().banner, paused: `moving to a new server` } }),
     })
     expect(all(`now-alarm`).length).toBe(0)
     const [alarm] = all(`now-paused`)
     expect(alarm.textContent).toContain(`The lead is paused`)
-    expect(alarm.textContent).toContain(`two failed runs in a row`)
+    expect(alarm.textContent).toContain(`moving to a new server`)
     expect(alarm.querySelectorAll(`a, button`).length).toBe(0)
     expect(alarm.className).toContain(`warning`)
     expect(alarm.className).not.toContain(`danger`)
@@ -383,7 +521,7 @@ describe(`Now's alarms`, () => {
       overview: overview({
         banner: {
           ...overview().banner,
-          paused: `two failed runs in a row`,
+          paused: `moving to a new server`,
         },
         signIns: [{ id: RUN_ID, account: `Work`, name: `Weekly recording kit` }],
         waiting: { ...overview().waiting, checkedAt: ago(16) },
@@ -408,7 +546,7 @@ describe(`Now's alarms`, () => {
           }],
           stalls: [ago(10)],
           lastImport: ago(3 * 24 * 60),
-        },
+        } as BannerFacts,
       }),
     })
     expect(one(`now-alarms`)?.outerHTML ?? null).toBeNull()
@@ -417,11 +555,12 @@ describe(`Now's alarms`, () => {
 
 describe(`Now's banners`, () => {
   it(`warns once the GitHub check is older than 15 minutes, not at 15`, async () => {
+    using _time = new FakeTime(NOW)
     await mount({ overview: overview({ waiting: { rows: [], checkedAt: ago(15), failures: [] } }) })
     expect(all(`now-banner`).length).toBe(0)
     await mount({ overview: overview({ waiting: { rows: [], checkedAt: ago(16), failures: [] } }) })
     expect(all(`now-banner`).map((n) => n.textContent)).toEqual([
-      `Last checked GitHub at 09:44. The lead may have stopped, so this list may be out of date.`,
+      `Last GitHub check: 09:44. The lead may have stopped, so this list may be out of date.`,
     ])
   })
 
@@ -558,11 +697,18 @@ describe(`Now's rows`, () => {
     expect(link().parentElement?.className.split(` `)).toEqual(
       expect.arrayContaining([`sm:col-start-3`, `sm:row-start-1`]),
     )
-    await mount({ overview: overview({ kpis: { ...overview().kpis, merged7: 0 } }) })
+    await mount({ overview: overview({ kpis: { ...overview().kpis!, merged7: 0 } }) })
     expect(one(`now-merged`)).toBeNull()
     expect(link().parentElement?.className.split(` `)).toEqual(
       expect.arrayContaining([`sm:col-start-3`, `sm:row-start-1`]),
     )
+  })
+
+  it(`draws the first line, then Today's spend, ratio and digests link, in that order`, async () => {
+    await mount()
+    const blocks = [`now-first-line`, `now-group-limits`, `now-merged`, `now-digests`]
+    const drawn = document.querySelectorAll(blocks.map((name) => `[data-e2e="${name}"]`).join())
+    expect([...drawn].map((block) => block.getAttribute(`data-e2e`))).toEqual(blocks)
   })
 
   it(`turns the bar red while a group is held, below the limits' sum too`, async () => {
@@ -589,6 +735,7 @@ describe(`Now's rows`, () => {
   })
 
   it(`shows a row's kind, project, age and when it was pushed`, async () => {
+    using _time = new FakeTime(NOW)
     const rows = [
       waitingRow({ kind: `manual`, project: `ts-libs`, since: ago(11 * 24 * 60) }),
       waitingRow({ pushedAt: ago(118) }),
@@ -721,7 +868,7 @@ describe(`Now's empty states`, () => {
   it(`shows merged per $100 only when something merged for some spend`, async () => {
     await mount()
     expect(one(`now-merged`)?.textContent).toBe(`Merged per $100, 7 days3.2 · 8 issues for $250.00`)
-    const kpis = overview().kpis
+    const kpis = overview().kpis!
     await mount({ overview: overview({ kpis: { ...kpis, merged7: 0 } }) })
     expect(one(`now-merged`)?.outerHTML ?? null).toBeNull()
     await mount({ overview: overview({ kpis: { ...kpis, cost7Micros: 0 } }) })
@@ -737,15 +884,15 @@ describe(`Now's empty states`, () => {
     expect(one(`now-running`)?.outerHTML ?? null).toBeNull()
   })
 
-  it(`says the lead checks the queue when nothing runs and some lead limit is above 0`, async () => {
+  it(`says the lead checks the queue when nothing runs and a project is live`, async () => {
     await mount({ overview: overview({ running: [] }) })
     expect(one(`now-nothing-running`)?.textContent).toBe(ENGLISH.t(`Now.nothingRunning`))
     expect(pageText()).not.toContain(`Open projects`)
   })
 
-  it(`says every lead limit is 0, with Open projects, when nothing can run`, async () => {
+  it(`offers Open projects when no project is live`, async () => {
     await mount({ overview: overview({ running: [], anyLeadLimit: false }) })
-    expect(pageText()).toContain(ENGLISH.t(`Now.allLimitsZero`))
+    expect(pageText()).toContain(ENGLISH.t(`Now.noLiveProjects`))
     const open = [...document.querySelectorAll(`a`)].find((a) => a.textContent === `Open projects`)
     expect(open?.getAttribute(`href`)).toBe(`/projects`)
   })
@@ -762,7 +909,7 @@ describe(`Now while loading, failing and offline`, () => {
     using time = new FakeTime()
     await mount({ overview: null })
     expect(one(`now-loading`)?.children.length).toBe(0)
-    await act(() => time.tick(SKELETON_DELAY_MS - 1))
+    await act(() => time.tick(299))
     expect(one(`now-loading`)?.children.length).toBe(0)
     await act(() => time.tick(1))
     expect(one(`now-loading`)?.children.length).toBe(1)
@@ -770,6 +917,32 @@ describe(`Now while loading, failing and offline`, () => {
     expect(all(`now-skeleton-row`).length).toBe(5)
     // A row's skeleton is as tall as a real row: 44 px and up on a phone.
     expect(one(`now-skeleton-row`)?.className).toContain(`min-h-14`)
+  })
+
+  it(`cancels the skeleton timer when the read finishes early`, async () => {
+    using time = new FakeTime()
+    using scheduled = spy(globalThis, `setTimeout`)
+    using cleared = spy(globalThis, `clearTimeout`)
+    await mount({ overview: null })
+    const timer = scheduled.calls.find(({ args }) => args[1] === 300)?.returned
+    expect(timer).toBeDefined()
+    await act(() => time.tick(299))
+    await mount()
+    expect(one(`now-loading`)).toBeNull()
+    expect(cleared.calls.map(({ args }) => args[0])).toContain(timer)
+  })
+
+  it(`cancels the timer on leaving and waits a full 300 ms on return`, async () => {
+    using time = new FakeTime()
+    await mount({ overview: null })
+    await act(() => time.tick(299))
+    await act(() => render(null, root!))
+    expect(time.next()).toBe(false)
+    await mount({ overview: null })
+    await act(() => time.tick(299))
+    expect(one(`now-loading`)?.children.length).toBe(0)
+    await act(() => time.tick(1))
+    expect(one(`now-loading`)?.children.length).toBe(1)
   })
 
   it(`gives each section its own error with Try again when the server could not be reached`, async () => {
@@ -810,10 +983,11 @@ describe(`Now while loading, failing and offline`, () => {
   })
 
   it(`keeps a 12-hour time and its AM whole in the offline and stale notices`, async () => {
+    using _time = new FakeTime(NOW)
     const us = createFormatters({ locale: `en-US`, timeZone: `UTC` })
     const at = `2026-11-12T01:37:00.000Z`
     await mount({ readAt: at }, ENGLISH, us)
-    expect(one(`now-offline`)?.textContent).toContain(`at 1:37${NO_BREAK_SPACE}AM.`)
+    expect(one(`now-offline`)?.textContent).toContain(`as of 1:37${NO_BREAK_SPACE}AM.`)
     await act(() => render(null, root!))
     await mount(
       {
@@ -822,7 +996,7 @@ describe(`Now while loading, failing and offline`, () => {
       ENGLISH,
       us,
     )
-    expect(one(`now-banner`)?.textContent).toContain(`at 9:44${NO_BREAK_SPACE}AM.`)
+    expect(one(`now-banner`)?.textContent).toContain(`: 9:44${NO_BREAK_SPACE}AM.`)
   })
 
   it(`keeps the last overview with one error over it when a later read failed`, async () => {
@@ -833,18 +1007,20 @@ describe(`Now while loading, failing and offline`, () => {
   })
 
   it(`shows what was running when the device went offline`, async () => {
+    using _time = new FakeTime(NOW)
     await mount({ online: false, connection: `closed`, failure: `unreachable` })
     expect(one(`now-offline`)?.textContent).toBe(
-      `Not live: showing what was running at 10:00. Live updates resume once the server answers.`,
+      `Not live: showing what was running as of 10:00. Live updates resume once the server answers.`,
     )
     expect(all(`now-error`).length).toBe(0)
     expect(all(`now-running-row`).length).toBe(1)
   })
 
   it(`says what it shows is a copy, with the time it was taken, even while online`, async () => {
+    using _time = new FakeTime(NOW)
     await mount({ readAt: ago(30) })
     expect(one(`now-offline`)?.textContent).toBe(
-      `Not live: showing what was running at 09:30. Live updates resume once the server answers.`,
+      `Not live: showing what was running as of 09:30. Live updates resume once the server answers.`,
     )
     expect(all(`now-error`).length).toBe(0)
     await mount({ readAt: null })
@@ -884,6 +1060,72 @@ describe(`Now while loading, failing and offline`, () => {
   })
 })
 
+describe(`dayAwareTime`, () => {
+  it(`gives the time alone for a moment of the same day`, () => {
+    expect(dayAwareTime(formats, `2026-11-12T09:30:00.000Z`, new Date(NOW))).toBe(`09:30`)
+  })
+
+  it(`names the date of a moment 2 minutes ago, before midnight`, () => {
+    const now = new Date(`2026-11-12T00:01:00.000Z`)
+    expect(dayAwareTime(formats, `2026-11-11T23:59:00.000Z`, now)).toBe(`11 Nov 2026, 23:59`)
+  })
+
+  it(`counts the day in the person's time zone, not in UTC`, () => {
+    const vietnam = createFormatters({ locale: `en-GB`, timeZone: `Asia/Ho_Chi_Minh` })
+    const now = new Date(`2026-11-12T17:30:00.000Z`)
+    expect(dayAwareTime(vietnam, `2026-11-12T16:30:00.000Z`, now)).toBe(`12 Nov 2026, 23:30`)
+  })
+})
+
+describe(`Now's times from another day`, () => {
+  /** The device's clock a day after the overview's, as over a saved copy read the next morning. */
+  const NEXT_DAY = `2026-11-13T08:00:00.000Z`
+  const dated = (time: string) => time.replace(/ /g, NO_BREAK_SPACE)
+
+  it(`names the date a copy from another day was taken`, async () => {
+    using _time = new FakeTime(NEXT_DAY)
+    await mount({ readAt: ago(30) })
+    expect(one(`now-offline`)?.textContent).toBe(
+      `Not live: showing what was running as of ${
+        dated(`12 Nov 2026, 09:30`)
+      }. Live updates resume once the server answers.`,
+    )
+  })
+
+  it(`names the date in the Arabic copy notice`, async () => {
+    using _time = new FakeTime(NEXT_DAY)
+    await mount({ readAt: ago(30) }, ARABIC)
+    expect(one(`now-offline`)?.textContent).toBe(
+      ARABIC.t(`Now.offline`, { time: dated(`12 Nov 2026, 09:30`) }),
+    )
+  })
+
+  it(`names the date of a saved copy's last GitHub check`, async () => {
+    using _time = new FakeTime(NEXT_DAY)
+    await mount({ overview: overview({ waiting: { rows: [], checkedAt: ago(16), failures: [] } }) })
+    expect(one(`now-banner`)?.textContent).toBe(
+      `Last GitHub check: ${
+        dated(`12 Nov 2026, 09:44`)
+      }. The lead may have stopped, so this list may be out of date.`,
+    )
+  })
+
+  it(`names the date a row was pushed or answered on another day`, async () => {
+    using _time = new FakeTime(NEXT_DAY)
+    const rows = [
+      waitingRow({ pushedAt: ago(118) }),
+      waitingRow({
+        runId: ASK_RUN,
+        answer: { id: ASK_RUN, kind: `done`, option: `Ship today`, note: null, at: ago(28) },
+      }),
+    ]
+    await mount({ overview: overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }) })
+    const [pushed, answered] = all(`now-needs-row`).map((row) => row.textContent)
+    expect(pushed).toContain(`Pushed 12 Nov 2026, 08:02`)
+    expect(answered).toContain(`Answered: Ship today · 12 Nov 2026, 09:32`)
+  })
+})
+
 describe(`Now's keys`, () => {
   const rows = [
     waitingRow({ url: `https://github.com/acme/ringmaster/issues/191#issuecomment-1` }),
@@ -897,6 +1139,50 @@ describe(`Now's keys`, () => {
     }),
   ]
   const data = () => overview({ waiting: { rows, checkedAt: ago(3), failures: [] } })
+
+  it(`keeps Enter and o on the selected question when a run starts`, async () => {
+    await mount({ overview: { ...data(), running: [] } })
+    await press(`j`, `KeyJ`)
+    const handed: WaitingRow[] = []
+    const calls = await mount({ overview: data(), onOpenRow: (row) => handed.push(row) })
+    await press(`Enter`, `Enter`)
+    await press(`o`, `KeyO`)
+    expect(highlighted()).toBe(1)
+    expect(handed).toEqual([rows[0]])
+    expect(calls.opened).toEqual([rows[0].url])
+  })
+
+  it(`clears Enter and o when the selected question disappears until another pick`, async () => {
+    await mount({ overview: data() })
+    await press(`j`, `KeyJ`)
+    await press(`j`, `KeyJ`)
+    const handed: WaitingRow[] = []
+    const calls = await mount({
+      overview: overview({ waiting: { ...data().waiting, rows: rows.slice(1) } }),
+      onOpenRow: (row) => handed.push(row),
+    })
+    await press(`Enter`, `Enter`)
+    await press(`o`, `KeyO`)
+    expect(highlighted()).toBe(-1)
+    expect(handed).toEqual([])
+    expect(calls.opened).toEqual([])
+    await press(`j`, `KeyJ`)
+    await press(`Enter`, `Enter`)
+    expect(calls.navigated).toEqual([`/runs/${RUN_ID}`])
+  })
+
+  it(`highlights the third row when j j j arrives as soon as the rows appear`, async () => {
+    await mount({ overview: null })
+    await mount({ overview: data() }, ENGLISH, formats, () => {
+      expect(all(`now-needs-row`).length).toBeGreaterThan(0)
+      for (const _ of [1, 2, 3]) {
+        window.document.body.dispatchEvent(
+          new window.KeyboardEvent(`keydown`, { key: `j`, code: `KeyJ`, bubbles: true }),
+        )
+      }
+    })
+    expect(highlighted()).toBe(2)
+  })
 
   it(`moves with j and k over the running and Needs you rows as one list`, async () => {
     await mount({ overview: data() })
@@ -1060,7 +1346,7 @@ describe(`Now in another language`, () => {
     }],
     [`a failed read over the page`, { failure: `unreachable` }],
     [`nothing running`, { overview: overview({ running: [] }) }],
-    [`every lead limit 0`, { overview: overview({ running: [], anyLeadLimit: false }) }],
+    [`no live projects`, { overview: overview({ running: [], anyLeadLimit: false }) }],
     [`no projects`, { overview: overview({ projects: [], running: [] }) }],
     [`offline with a copy`, { online: false, connection: `closed` }],
     [`offline with nothing`, { overview: null, online: false, connection: `closed` }],
@@ -1090,6 +1376,7 @@ describe(`Now in another language`, () => {
 
   for (const [name, translator] of [[`en-XA`, PSEUDO], [`Arabic`, ARABIC]] as const) {
     it(`leaves no English word in ${name} in any state, data and durations aside`, async () => {
+      using _time = new FakeTime(NOW)
       const left: Record<string, string[]> = {}
       for (const [state, props] of STATES) {
         await mount(props, translator)

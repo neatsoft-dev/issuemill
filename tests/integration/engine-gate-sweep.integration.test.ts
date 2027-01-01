@@ -1,15 +1,12 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
-import { sweepGates } from "@server/engine-queue/gate-sweep.ts"
-import { ghCli } from "@server/engine-queue/github.ts"
+import { ghCli, sweepGates } from "@server/engine-queue/+lib.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
-import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
- * `sweepGates` called directly on a real Postgres, with each kind of pause: the owner's stops it,
- * and the one the engine sets itself after failed lead runs does not.
+ * `sweepGates` called directly on a real Postgres, paused by the own pause and by the mirrored one.
  * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when
  * they are missing rather than skipping.
  */
@@ -18,7 +15,6 @@ const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const HEAD = `c`.repeat(40)
 const GATE_PR = `acme/rostok#5`
 const OWNER_PAUSE = `owner away`
-const FAILURE_PAUSE = failurePauseReason(`019a0000-0000-7000-8000-000000000001`)
 
 /** Runs `body` on a reset schema with every migration applied and no gate sweep recorded. */
 const { withSchema } = migratedSchema({ max: 4 })
@@ -87,22 +83,6 @@ for (const [live, which] of [[true, `the own pause`], [false, `the mirrored paus
       expect(result).toEqual({ found: [], lines: [] })
       expect(fake.calls).toEqual([])
       expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([])
-    })
-  })
-
-  Deno.test(`${which}, set by the engine after failed leads, lets the gate sweep run`, async () => {
-    await withSchema(async (sql) => {
-      await pause(sql, live, FAILURE_PAUSE)
-      const fake = gatePassed()
-      const result = await sweepGates({ sql, github: ghCli(fake.exec) }, NOW)
-      expect(result.found).toEqual([{
-        pr: GATE_PR,
-        head: HEAD,
-        item: `acme/rostok#3`,
-        title: `feat: thing`,
-        passedAt: `2026-12-01T00:00:00Z`,
-      }])
-      expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
     })
   })
 }

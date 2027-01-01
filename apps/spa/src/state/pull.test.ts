@@ -28,40 +28,221 @@ function harness(
     groupsAfterRead: string[]
     settings?: string | null
     engine?: typeof engineReads
+    importing?: string | null
+    tags?: string | null
+    /** The selected group the server answers; left out, "home". */
+    selected?: string
+    /** The copy pull of a group that is not open; omitted, the pull has no `copies`. */
+    copy?: (groupId: string) => Promise<void>
   },
 ) {
   const calls: string[] = []
   const inbox: string[] = []
   const onboarding: string[] = []
   const engine: string[] = []
-  const groups = signal<readonly { id: string }[]>([{ id: "home" }, { id: "team" }])
+  const groups = signal<readonly { id: string; changeSequence?: string }[]>([{ id: "home" }, {
+    id: "team",
+  }])
+  const advanced: [string, number][] = []
+  const open = signal(options.open)
+  const selected = signal<string | null>("home")
   const pull = createPull({
+    advance: (id, sequence) => advanced.push([id, sequence]),
     userId: USER,
     flushOutbox: () => Promise.resolve(void calls.push("flush")),
     profile: { refresh: () => Promise.resolve(void calls.push("profile")) },
-    selection: { refresh: () => Promise.resolve(void calls.push("selection")) },
+    selection: {
+      groupId: selected,
+      refresh: () => {
+        calls.push("selection")
+        selected.value = options.selected ?? "home"
+        return Promise.resolve()
+      },
+    },
     groups: {
       groups,
       refresh: () => {
         calls.push("groups")
-        groups.value = options.groupsAfterRead.map((id) => ({ id }))
+        groups.value = options.groupsAfterRead.map((id) => ({ id, changeSequence: "7" }))
         return Promise.resolve()
       },
     },
     notes: {
-      groupId: signal(options.open),
+      groupId: open,
       refresh: () => Promise.resolve(void calls.push("notes")),
     },
     members: {
       groupId: signal(options.settings ?? null),
       refresh: () => Promise.resolve(void calls.push("members")),
     },
+    imports: {
+      groupId: signal(options.importing ?? null),
+      refresh: () => Promise.resolve(void calls.push("imports")),
+    },
     notifications: { refresh: () => Promise.resolve(void inbox.push("notifications")) },
     onboarding: { hint: () => Promise.resolve(void onboarding.push("onboarding")) },
     engine: options.engine ?? { refresh: () => Promise.resolve(void engine.push("engine")) },
+    ...(options.tags === undefined ? {} : {
+      tags: {
+        groupId: signal(options.tags),
+        refresh: () => Promise.resolve(void calls.push("tags")),
+      },
+    }),
+    ...(options.copy ? { copies: { pull: options.copy } } : {}),
   })
-  return { pull, calls, inbox, onboarding, engine }
+  return { pull, calls, inbox, onboarding, advanced, open, engine }
 }
+
+/** Lets every queued microtask and the copy queue's chain run, with no fixed sleep. */
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+/** A copy pull that records its groups and the most that ran at once; `fail` groups reject. */
+function copyRecorder(fail: string[] = []) {
+  const pulled: string[] = []
+  let running = 0
+  let most = 0
+  const gates: (() => void)[] = []
+  const copy = async (groupId: string) => {
+    pulled.push(groupId)
+    running++
+    most = Math.max(most, running)
+    await new Promise<void>((resolve) => gates.push(resolve))
+    running--
+    if (fail.includes(groupId)) throw new Error(`down`)
+  }
+  /** Finishes the pull that runs now and lets the next one start. */
+  const finish = async () => {
+    await settle()
+    gates.shift()?.()
+    await settle()
+  }
+  return { copy, pulled, finish, most: () => most }
+}
+
+describe("the device copies of the groups that are not open", () => {
+  it("pulls the copy of a hinted group that is not open, once, and leaves the open notes alone", async () => {
+    const { copy, pulled, finish } = copyRecorder()
+    const { pull, calls } = harness({ open: "home", groupsAfterRead: ["home", "team"], copy })
+
+    await pull({ groupId: "team" })
+    await finish()
+
+    expect(pulled).toEqual(["team"])
+    expect(calls).not.toContain("notes")
+  })
+
+  it("refreshes the notes of the open group's hint and pulls no copy for it", async () => {
+    const { copy, pulled } = copyRecorder()
+    const { pull, calls } = harness({ open: "team", groupsAfterRead: ["home", "team"], copy })
+
+    await pull({ groupId: "team" })
+    await settle()
+
+    expect(calls).toContain("notes")
+    expect(pulled).toEqual([])
+  })
+
+  it("never pulls the copy of the group the tags hold", async () => {
+    const { copy, pulled, finish } = copyRecorder()
+    const { pull } = harness({ open: null, tags: "team", groupsAfterRead: ["home", "team"], copy })
+
+    await pull()
+    await finish()
+
+    expect(pulled).toEqual(["home"])
+  })
+
+  it("pulls the copies of every other group one at a time, without waiting for them", async () => {
+    const { copy, pulled, finish, most } = copyRecorder()
+    const { pull } = harness({ open: "home", groupsAfterRead: ["home", "team", "work"], copy })
+
+    await pull()
+    await settle()
+    expect(pulled).toEqual(["team"])
+    await finish()
+    expect(pulled).toEqual(["team", "work"])
+    await finish()
+
+    expect(most()).toBe(1)
+  })
+
+  it("pulls no copy for a hint of a group gone from the list", async () => {
+    const { copy, pulled } = copyRecorder()
+    const { pull } = harness({ open: "home", groupsAfterRead: ["home"], copy })
+
+    await pull({ groupId: "team" })
+    await settle()
+
+    expect(pulled).toEqual([])
+  })
+
+  it("pulls no copy for this person's own hint", async () => {
+    const { copy, pulled } = copyRecorder()
+    const { pull } = harness({ open: "home", groupsAfterRead: ["home", "team"], copy })
+
+    await pull({ groupId: userChangeGroupId(USER) })
+    await settle()
+
+    expect(pulled).toEqual([])
+  })
+
+  it("resolves and goes on to the next group when a copy pull fails", async () => {
+    const warn = console.warn
+    const warned: unknown[][] = []
+    console.warn = (...args: unknown[]) => void warned.push(args)
+    try {
+      const { copy, pulled, finish } = copyRecorder(["team"])
+      const { pull, advanced } = harness({
+        open: "home",
+        groupsAfterRead: ["home", "team", "work"],
+        copy,
+      })
+
+      await pull()
+      expect(advanced).toEqual([["home", 7]])
+      await finish()
+      await finish()
+
+      expect(advanced.filter(([, sequence]) => sequence > 0)).toEqual([["home", 7], ["work", 7]])
+      expect(pulled).toEqual(["team", "work"])
+      expect(String(warned[0]?.[0])).toContain("team")
+    } finally {
+      console.warn = warn
+    }
+  })
+
+  it("does not mark newly opened notes as read when a background copy finishes", async () => {
+    const { copy, finish } = copyRecorder()
+    const { pull, open, advanced } = harness({ open: null, groupsAfterRead: ["team"], copy })
+    await pull({ groupId: "team" })
+    open.value = "team"
+    await finish()
+    expect(advanced).toEqual([])
+  })
+
+  it("queues a group once while it waits, and never runs two pulls at once", async () => {
+    const { copy, pulled, finish, most } = copyRecorder()
+    const { pull } = harness({ open: "home", groupsAfterRead: ["home", "team", "work"], copy })
+
+    await pull()
+    await settle()
+    await pull()
+    await finish()
+    await finish()
+    await finish()
+
+    expect(pulled).toEqual(["team", "work", "team"])
+    expect(most()).toBe(1)
+  })
+
+  it("works as before with no copies dependency", async () => {
+    const { pull, calls } = harness({ open: "team", groupsAfterRead: ["home", "team"] })
+
+    await pull()
+
+    expect(calls).toEqual(["flush", "selection", "groups", "notes"])
+  })
+})
 
 describe("the pull after a hint", () => {
   it("never reads the notes of the open group once that group is deleted", async () => {
@@ -107,6 +288,19 @@ describe("the pull after a hint", () => {
     expect([...calls].sort()).toEqual(["profile", "selection"])
   })
 
+  it("reads the groups for this person's own hint when the selected group is not in the list", async () => {
+    const { pull, calls } = harness({
+      open: null,
+      selected: "sample",
+      groupsAfterRead: ["home", "team", "sample"],
+    })
+
+    await pull({ groupId: userChangeGroupId(USER) })
+
+    expect(calls.filter((call) => call === "groups")).toHaveLength(1)
+    expect(calls.indexOf("groups")).toBeGreaterThan(calls.indexOf("selection"))
+  })
+
   it("reads the first-steps checklist again for the person's own hint, and not for a group's", async () => {
     const own = harness({ open: null, groupsAfterRead: ["home"] })
     await own.pull({ groupId: userChangeGroupId(USER) })
@@ -129,6 +323,16 @@ describe("the pull after a hint", () => {
     const removed = harness({ open: null, settings: "team", groupsAfterRead: ["home"] })
     await removed.pull({ groupId: "team" })
     expect(removed.calls).not.toContain("members")
+  })
+
+  it("reads the open import again for its group's hint only", async () => {
+    const own = harness({ open: null, importing: "team", groupsAfterRead: ["home", "team"] })
+    await own.pull({ groupId: "team" })
+    expect(own.calls).toEqual(["flush", "selection", "groups", "imports"])
+
+    const other = harness({ open: null, importing: "team", groupsAfterRead: ["home", "team"] })
+    await other.pull({ groupId: "home" })
+    expect(other.calls).not.toContain("imports")
   })
   it("reads the unread count again for this person's own hint, for a start-up and a reconnect", async () => {
     const own = harness({ open: null, groupsAfterRead: ["home"] })
@@ -260,6 +464,35 @@ describe("the pull after a hint", () => {
     }
   })
 
+  it("reads once more for several engine hints that arrive during a slow read", async () => {
+    using _offline = stub(localReads, "through", () => Promise.reject(new Error("offline")))
+    const reads: PromiseWithResolvers<void>[] = []
+    using _slow = stub(needsYouStore, "refresh", () => {
+      reads.push(Promise.withResolvers<void>())
+      return reads.at(-1)!.promise
+    })
+    const close = needsYouStore.open()
+    const { pull } = harness({ open: null, groupsAfterRead: [], engine: engineReads })
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+    // As the transport does it: each hint's pull starts when the one before has ended.
+    let transport = Promise.resolve()
+    for (let hint = 0; hint < 3; hint++) {
+      transport = transport.then(() => pull({ groupId: ENGINE_CHANGE_GROUP_ID }))
+    }
+    try {
+      await settle()
+      expect(reads).toHaveLength(1)
+      for (let index = 0; index < reads.length; index++) {
+        reads[index].resolve()
+        await settle()
+      }
+      expect(reads).toHaveLength(2)
+    } finally {
+      close()
+      engineReads.reset()
+    }
+  })
+
   it("refreshes only engine reads for the engine's hint, and includes them at start-up", async () => {
     const hint = harness({ open: "home", groupsAfterRead: ["home"] })
     await hint.pull({ groupId: ENGINE_CHANGE_GROUP_ID })
@@ -282,15 +515,23 @@ function checkHarness(
   open: string | null,
   settings: string | null = null,
   engine?: { refresh(): Promise<void> },
+  importing: string | null = null,
+  copy?: (groupId: string) => Promise<void>,
 ) {
   const calls: string[] = []
+  /** The inbox checks, apart from the reads the tests list in order. */
+  const inbox = { checks: 0 }
   const sequences: Record<string, string> = { home: "1", team: "5" }
   const groups = signal<readonly { id: string; changeSequence: string }[]>([])
   const check = createChangeCheck({
+    advance: () => {},
     userId: USER,
     flushOutbox: () => Promise.resolve(void calls.push("flush")),
     profile: { refresh: () => Promise.resolve(void calls.push("profile")) },
-    selection: { refresh: () => Promise.resolve(void calls.push("selection")) },
+    selection: {
+      groupId: signal<string | null>(null),
+      refresh: () => Promise.resolve(void calls.push("selection")),
+    },
     groups: {
       groups,
       refresh: () => {
@@ -307,7 +548,15 @@ function checkHarness(
       groupId: signal(settings),
       refresh: () => Promise.resolve(void calls.push("members")),
     },
-    notifications: { refresh: () => Promise.resolve(void calls.push("notifications")) },
+    imports: {
+      groupId: signal(importing),
+      refresh: () => Promise.resolve(void calls.push("imports")),
+    },
+    notifications: {
+      refresh: () => Promise.resolve(void calls.push("notifications")),
+      check: () => Promise.resolve(void inbox.checks++),
+    },
+    ...(copy ? { copies: { pull: copy } } : {}),
     engine,
   })
   /** Runs one check and returns only what that check read. */
@@ -316,7 +565,7 @@ function checkHarness(
     await check(full)
     return [...calls]
   }
-  return { run, sequences }
+  return { run, sequences, inbox }
 }
 
 describe("the change check of a page with no socket", () => {
@@ -337,6 +586,16 @@ describe("the change check of a page with no socket", () => {
     expect(read).toEqual(["flush", "groups"])
   })
 
+  it("asks about the inbox on every check, though no group's sequence moved", async () => {
+    const { run, inbox } = checkHarness("team")
+    await run(true)
+
+    await run(false)
+    await run(false)
+
+    expect(inbox.checks).toBe(2)
+  })
+
   it("reads the open group's notes and members again once its sequence moved, and once only", async () => {
     const { run, sequences } = checkHarness("team", "team")
     await run(true)
@@ -347,6 +606,15 @@ describe("the change check of a page with no socket", () => {
 
     expect(moved).toEqual(["flush", "groups", "notes", "members"])
     expect(settled).toEqual(["flush", "groups"])
+  })
+
+  it("reads the open import again once its group's sequence moved, without a socket", async () => {
+    const { run, sequences } = checkHarness(null, null, undefined, "team")
+    await run(true)
+    expect(await run(false)).toEqual(["flush", "groups"])
+    sequences.team = "6"
+
+    expect(await run(false)).toEqual(["flush", "groups", "imports"])
   })
 
   it("leaves the notes alone when another group's sequence moved", async () => {
@@ -401,5 +669,65 @@ describe("the change check of a page with no socket", () => {
     })
 
     expect(await run(false)).toEqual(["flush", "groups", "notes"])
+  })
+
+  it("pulls no copy for a group whose sequence has not moved since its copy was pulled", async () => {
+    const { copy, pulled, finish } = copyRecorder()
+    const { run } = checkHarness("team", null, undefined, null, copy)
+    await run(true)
+    await finish()
+
+    await run(false)
+    await settle()
+
+    expect(pulled).toEqual(["home"])
+  })
+
+  it("pulls the copy of a group whose sequence moved, once", async () => {
+    const { copy, pulled, finish } = copyRecorder()
+    const { run, sequences } = checkHarness("team", null, undefined, null, copy)
+    await run(true)
+    await finish()
+    sequences.home = "2"
+
+    await run(false)
+    await finish()
+    await run(false)
+    await settle()
+
+    expect(pulled).toEqual(["home", "home"])
+  })
+
+  it("pulls the copy again on the next check when its pull failed", async () => {
+    const warn = console.warn
+    console.warn = () => {}
+    try {
+      const { copy, pulled, finish } = copyRecorder(["home"])
+      const { run } = checkHarness("team", null, undefined, null, copy)
+      await run(true)
+      await finish()
+
+      await run(false)
+      await finish()
+
+      expect(pulled).toEqual(["home", "home"])
+    } finally {
+      console.warn = warn
+    }
+  })
+
+  it("forgets the sequence of a group gone from the list, so a return pulls its copy", async () => {
+    const { copy, pulled, finish } = copyRecorder()
+    const { run, sequences } = checkHarness("team", null, undefined, null, copy)
+    await run(true)
+    await finish()
+    delete sequences.home
+    await run(false)
+    sequences.home = "1"
+
+    await run(false)
+    await finish()
+
+    expect(pulled).toEqual(["home", "home"])
   })
 })

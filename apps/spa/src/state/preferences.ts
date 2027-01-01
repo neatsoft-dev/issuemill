@@ -1,5 +1,9 @@
 import { computed, effect, signal } from "@preact/signals"
-import { createSettingsStore, type SettingsSaveOutcome } from "@spy4x/preact-signals/settings"
+import {
+  createSettingsStore,
+  type SettingsSaveOutcome,
+  type SettingsSignals,
+} from "@spy4x/preact-signals/settings"
 import { syncThemeWithSettings, type ThemeStore } from "@spy4x/preact-signals/theme"
 import type {
   SettingsSaveResult,
@@ -7,15 +11,17 @@ import type {
   VersionedSettings,
 } from "@spy4x/platform/universal/settings"
 import { createFormatters, type DeviceFormat, deviceFormat } from "@spy4x/time/format"
-import { type Preferences, preferencesDefinition } from "@domain/identity"
-import { callCommand, callQuery } from "../modules.ts"
+import { isLanguage, LANGUAGES, type Preferences, preferencesDefinition } from "@domain/identity"
+import { type KeptLanguage, pickLanguage, seedAutomaticLocale } from "@platform/i18n.ts"
+import { kept as keptLanguage } from "../i18n.ts"
+import { callCommand, callQuery, network } from "../modules.ts"
 import { themeStore } from "./theme.ts"
 
 /** What a screen reader hears when another device changed the preferences on screen. */
 export const PREFERENCES_UPDATED_ELSEWHERE = `Preferences updated from another device.`
 
 /** The fields the "Language and region" dialog saves together. */
-export type RegionDraft = Pick<Preferences, `locale` | `timeZone` | `hourCycle`>
+export type RegionDraft = Pick<Preferences, `locale` | `timeZone` | `hourCycle` | `firstDay`>
 
 /**
  * What a save from the dialog came to. `offline`: the device has no connection, so nothing was
@@ -33,8 +39,12 @@ export interface PreferencesDependencies {
   command<T>(name: string, payload: unknown): Promise<T>
   /** The page's theme store; the stored theme follows the person to every device through it. */
   theme: ThemeStore
+  /** The language this device kept from before sign-in; a record never saved takes it. */
+  language: Pick<KeptLanguage, `read`>
   /** This device's region format and zone, read again on every refresh (a traveller's moves). */
   device(): DeviceFormat
+  /** The browser's languages, most preferred first (`navigator.languages`). */
+  requested(): readonly string[]
   /**
    * The device zone the person chose to ignore ("Keep Berlin time"), so the row stops offering it
    * until the device moves to yet another zone. Kept on this device only, and cleared on sign-out.
@@ -45,21 +55,60 @@ export interface PreferencesDependencies {
 }
 
 /**
- * The person's display preferences: theme, region format, time zone and clock, kept on the
- * server and followed by every device. preact-components' settings store holds the record and
- * saves optimistically; the theme store keeps its own copy for the paint before sign-in and syncs
- * through it. {@link format} is the one formatter every screen reads.
+ * The person's display preferences: theme, region format, time zone, clock and first day of the
+ * week, kept on the server and followed by every device. preact-components' settings store holds
+ * the record and saves optimistically; the theme store keeps its own copy for the paint before
+ * sign-in and syncs through it. {@link format} is the one formatter every screen reads.
  *
  * A hint that the person changed something in another tab reads the record again; when that brings
  * a newer version this device did not save, {@link announcement} says so for a screen reader.
  */
 export function createPreferencesState(dependencies: PreferencesDependencies) {
-  const store = createSettingsStore<Preferences>(preferencesDefinition, {
-    load: () => dependencies.query<StoredSettings | null>(`preferences.get`),
-    save: (request) =>
-      dependencies.command<SettingsSaveResult<unknown>>(`preferences.save`, request),
-  })
-  syncThemeWithSettings(dependencies.theme, store, `theme`)
+  const store: SettingsSignals<Preferences> = createSettingsStore<Preferences>(
+    preferencesDefinition,
+    {
+      load: () => dependencies.query<StoredSettings | null>(`preferences.get`),
+      save: (request) => {
+        const signedIn = person
+        // The store built `request` on the record it holds now; what it changed is the difference.
+        const base = store.record.peek().value
+        const patch = Object.fromEntries(
+          Object.entries(request.value as Preferences).filter(([key, value]) =>
+            value !== base[key as keyof Preferences]
+          ),
+        )
+        const turn = queue.then(async () => {
+          if (signedIn !== person) throw new Error(`The preferences were reset.`)
+          // Sent on the record after the dialog saves ahead of it, with only this save's change.
+          const now = store.record.peek()
+          const answer = await dependencies.command<SettingsSaveResult<unknown>>(
+            `preferences.save`,
+            { version: now.version, value: { ...now.value, ...patch } },
+          )
+          if (answer.ok && signedIn === person) {
+            const record = preferencesDefinition.resolve(answer.settings)
+            own.add(record.version)
+            saved.set(now.version, record.version)
+          }
+          return answer
+        })
+        queue = turn.catch(() => {})
+        return turn
+      },
+    },
+  )
+  /** The device's language as a patch while the record was never saved; else `{}`. */
+  const firstLanguage = (): Partial<Preferences> => {
+    const language = dependencies.language.read()
+    return store.record.peek().version === 0 && isLanguage(language) ? { language } : {}
+  }
+  // The theme's save to a record never saved carries this device's language too, in one request.
+  // Sign-in loads the page again right after the first save leaves: a language save queued behind
+  // the theme's would be lost, and the next page would find a saved record without a language.
+  syncThemeWithSettings(dependencies.theme, {
+    ...store,
+    save: (patch) => store.save({ ...firstLanguage(), ...patch }),
+  }, `theme`)
 
   const device = signal<DeviceFormat>(dependencies.device())
   const kept = signal<string | null>(dependencies.keptZone.read())
@@ -75,12 +124,17 @@ export function createPreferencesState(dependencies: PreferencesDependencies) {
   let drafting = 0
   /** The last dialog draft not yet answered: shown at once, as the store shows its own saves. */
   const draft = signal<RegionDraft | null>(null)
-  /** Dialog saves go out one at a time, each after the answer to the one before. */
+  /**
+   * Every save of this device goes out one at a time, each after the answer to the one before: the
+   * dialog's and the store's (the theme, "Use Tokyo time"), so none is sent on a version another of
+   * them is about to change.
+   */
   let queue: Promise<unknown> = Promise.resolve()
   /**
-   * The version each of this device's dialog saves was made on, mapped to the version its answer
-   * made. A draft made while an earlier one was on its way was built on what that one saved, so it
-   * is sent on the version that one made, not refused as if another device had saved meanwhile.
+   * The version each of this device's saves was sent on, mapped to the version its answer made. A
+   * draft made while an earlier save was on its way was built on what that one saved, so it is sent
+   * on the version that one made, not refused as if another device had saved meanwhile. The store's
+   * saves add to it; it is emptied when the last dialog save is answered.
    */
   const saved = new Map<number, number>()
   let wasSaving = false
@@ -96,8 +150,28 @@ export function createPreferencesState(dependencies: PreferencesDependencies) {
     draft.value ? { ...store.value.value, ...draft.value } : store.value.value
   )
 
+  /**
+   * The region format "Automatic" means now: the device's own locale or one of the browser's in
+   * the interface language, else that language's own region, so a German page on an English
+   * device still writes German dates. The language is the one the language sync shows.
+   */
+  const automatic = computed(() => {
+    const requested = dependencies.requested()
+    const language = pickLanguage(
+      LANGUAGES,
+      shown.value.language,
+      dependencies.language.read(),
+      requested,
+    )
+    return seedAutomaticLocale(language, [device.value.locale, ...requested])
+  })
+
   /** Every date and time on screen, in the person's settings. */
-  const format = computed(() => createFormatters(shown.value, { device: device.value }))
+  const format = computed(() =>
+    createFormatters({ ...shown.value, locale: shown.value.locale ?? automatic.value }, {
+      device: device.value,
+    })
+  )
 
   /**
    * This device's zone when the person pinned another one and has not chosen to keep it: the Time
@@ -150,7 +224,8 @@ export function createPreferencesState(dependencies: PreferencesDependencies) {
    * Saves the dialog's draft on the version it was made on, so a change another device saved
    * meanwhile is never overwritten: the server refuses it, and {@link conflict} holds the record
    * that won. Without a connection nothing is sent. The draft shows at once; a second one made
-   * before the first is answered waits for that answer and is sent on the version it made.
+   * before the first is answered waits for that answer and is sent on the version it made. A save
+   * of the store (the theme) made meanwhile waits in the same line.
    */
   function saveDraft(baseVersion: number, next: RegionDraft): Promise<DraftSaveOutcome> {
     announcement.value = ``
@@ -243,6 +318,8 @@ export function createPreferencesState(dependencies: PreferencesDependencies) {
       store.dismissConflict()
     },
     device,
+    /** The region format "Automatic" stands for in the person's language. */
+    automatic,
     otherZone,
     format,
     announcement,
@@ -284,7 +361,9 @@ export const preferencesState = createPreferencesState({
   query: (name) => callQuery(name),
   command: (name, payload) => callCommand(name, payload),
   theme: themeStore,
+  language: keptLanguage,
   device: deviceFormat,
+  requested: () => globalThis.navigator?.languages ?? [],
   keptZone: browserKeptZone,
-  online: () => globalThis.navigator?.onLine !== false,
+  online: () => network.online.peek(),
 })

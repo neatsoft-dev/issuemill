@@ -3,7 +3,9 @@
  * The `engine:tick` and `engine:dispatch` tasks append it to their read permission, which a
  * `deno task` command cannot read from `infra/envs/.env` itself. A value already in the shell wins,
  * since `--env-file` never overrides a set variable. With the argument `key` it prints the main
- * checkout's age key under `ENGINE_CODE_ROOT` instead ({@link keyPaths}), for `engine:update`.
+ * checkout's age key under `ENGINE_CODE_ROOT` instead ({@link keyPaths}), for `engine:update`, and
+ * with `worktrees` the folder of the worktrees there ({@link worktreePaths}), for the write
+ * permission of `engine:docs`.
  *
  * @module
  */
@@ -46,8 +48,17 @@ export function keyPaths(env: EnvReader): { paths: string; error: string | null 
   return permission(`ENGINE_CODE_ROOT`, `${root}/${CHECKOUT_DIR}/${AGE_KEY}`)
 }
 
+/** `,<folder>` for the worktrees folder in `ENGINE_CODE_ROOT`, with {@link keyPaths}' refusals. */
+export function worktreePaths(env: EnvReader): { paths: string; error: string | null } {
+  const root = env.get(`ENGINE_CODE_ROOT`) ?? ``
+  if (root.trim() === ``) return { paths: ``, error: null }
+  return permission(`ENGINE_CODE_ROOT`, `${root}/worktrees`)
+}
+
 if (import.meta.main) {
-  const { paths, error } = (processArgs()[0] === `key` ? keyPaths : readPaths)(processEnv)
+  const [kind] = processArgs()
+  const read = kind === `key` ? keyPaths : kind === `worktrees` ? worktreePaths : readPaths
+  const { paths, error } = read(processEnv)
   if (error) console.error(error)
   if (paths) console.log(paths)
 }

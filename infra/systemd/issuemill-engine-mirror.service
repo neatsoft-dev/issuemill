@@ -5,9 +5,12 @@
 [Unit]
 Description=Issuemill (next): mirror the old engine's tables into Postgres
 After=network-online.target
+OnFailure=issuemill-engine-failed@%N.service
 
 [Service]
 Type=oneshot
+# No pass while a deploy holds the engine, or after one left code and database apart.
+ExecCondition=/usr/bin/test ! -e %h/.local/state/issuemill/deploy-held
 # The database credentials come from infra/envs/.env, which `deno task engine:mirror` loads;
 # engine-db-env.sh sets DB_HOST and DB_PORT from its DB_HOST_PORT, where this host reaches
 # Postgres, over the file's own, which name the Compose network.
@@ -16,5 +19,6 @@ Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 # own command ENGINE_SQLITE_PATH, the old engine's file, and ENGINE_CODE_ROOT, the folder of the
 # checkouts "Add project" accepts, for its read permission.
 ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh %h/.deno/bin/deno task --env-file=%Y/../envs/.env --config=%Y/../../deno.jsonc engine:mirror
+ExecStartPost=-/bin/sh %Y/../scripts/engine-unit-failed.sh ok %N
 TimeoutStartSec=3min
 Nice=10

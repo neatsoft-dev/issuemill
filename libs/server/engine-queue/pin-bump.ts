@@ -1,5 +1,5 @@
 /**
- * The pin bump before a release wake (docs/engine-queue.md, "Pin bump"), ported from the old
+ * The pin bump before a release wake (docs/queue-waits.md, "Pin bump"), ported from the old
  * engine's `src/pin-bump.ts`: when an item wakes because the `jsr:` version it waits for is
  * published, the tick moves the exact pins of that package on the issue's open pull request branch
  * and pushes one commit, so the woken lead finds the app on the new version. The result, pushed,
@@ -20,12 +20,12 @@ import { ISSUE_REF, JSR_REF } from "./refs.ts"
 import {
   inScratchTree,
   LOCK,
-  pushHead,
+  type PrPushPorts,
+  pushPrHead,
   REGULAR_MODES,
   runtimeScratchFiles,
   safeBranch,
   type ScratchFiles,
-  type ScratchPorts,
   type ScratchRun,
   settleLock,
   stepsOf,
@@ -63,7 +63,7 @@ export type PinFiles = ScratchFiles
 export const runtimePinFiles: PinFiles = runtimeScratchFiles
 
 /** What a bump needs from the host. */
-export type PinBumpPorts = ScratchPorts
+export type PinBumpPorts = PrPushPorts
 
 /**
  * Bumps the pins of the item `issue` to the published versions `refs` and answers what happened, in
@@ -377,7 +377,7 @@ async function bump(ports: PinBumpPorts, issue: string, refs: readonly string[])
     await step(`staging the bump`, git(`add`, `-u`))
     await step(`committing the bump`, git(`commit`, `-m`, subjectOf(moving)))
     const commit = (await step(`reading the commit`, git(`rev-parse`, `HEAD`))).trim()
-    await pushHead(ports, steps, tree, branch, `pushing the bump`)
+    await pushPrHead(ports, steps, tree, repo, branch, `pushing the bump`)
     return `The tick bumped ${specs(moving)} on the branch of ${numbers} and pushed commit ` +
       `${commit}.${stays}`
   })
@@ -401,13 +401,14 @@ function manifestsIn(listing: string): string[] {
 }
 
 /**
- * This host's pin bump, through `ports`. Only exact pins below the awaited version move, so a range
- * stays as written, and a package the branch pins above that version anywhere is left out, so no
- * pin is ever lowered. {@link refuseEscapes} first stops a bump whose `deno install` could write
- * outside the worktree. The lock is refreshed with `deno install` until it settles, at most
- * {@link LOCK_ROUNDS} times, then `deno install --frozen` must pass, as the apps' images install.
- * Nothing is committed while an older pin of a moved package survives. The push is never forced
- * and keeps the repository's hooks. A stop at any step answers that step and what is left.
+ * This host's pin bump, through `ports`. Only exact pins below the version that met the wait move,
+ * so a range stays as written, and a package the branch pins above that version anywhere is left
+ * out, so no pin is ever lowered. {@link refuseEscapes} first stops a bump whose `deno install`
+ * could write outside the worktree. The lock is refreshed with `deno install` until it settles, at
+ * most {@link LOCK_ROUNDS} times, then `deno install --frozen` must pass, as the apps' images
+ * install. Nothing is committed while an older pin of a moved package survives. The push is never
+ * forced, and runs the pre-push hook only where {@link pushPrHead} keeps it. A stop at any step
+ * answers that step and what is left.
  */
 export function pinBumper(ports: PinBumpPorts): PinBump {
   return async (issue, refs) => {

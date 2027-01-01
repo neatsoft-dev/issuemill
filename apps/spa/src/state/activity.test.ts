@@ -1,7 +1,13 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import type { ActivityRow } from "@ui/group-activity-panel.tsx"
+import type { ActivityRow } from "@ui/groups/group-activity-panel.tsx"
 import { type ActivityPageResult, createActivityStore } from "./activity.ts"
+import { memoryReads } from "./memory-reads.ts"
+import { ReadRefused } from "@spy4x/realtime/read-cache"
+import { ENGLISH } from "@ui/shell/i18n-testing.ts"
+import { messageText } from "@ui/shell/message.ts"
+
+const english = (message: Parameters<typeof messageText>[1]) => messageText(ENGLISH, message)
 
 function row(id: number): ActivityRow {
   return {
@@ -70,19 +76,66 @@ describe("activity store", () => {
     expect(store.loading.value).toBe(false)
   })
 
-  it("keeps the events and shows the message when the next page fails", async () => {
+  it("keeps the events and says the server cannot be reached when the next page fails offline", async () => {
     const store = createActivityStore({
       list: ({ cursor }) =>
         cursor === null
           ? Promise.resolve({ events: [row(2)], nextCursor: "c1" })
-          : Promise.reject(new Error("The server is out of reach.")),
-    })
+          : Promise.reject(new TypeError("Failed to fetch")),
+    }, memoryReads())
     await store.open("g")
     await store.loadMore()
     expect(store.events.value.length).toBe(1)
-    expect(store.error.value).toBe("The server is out of reach.")
+    expect(english(store.error.value)).toBe("Can't reach the server. Try again.")
     expect(store.nextCursor.value).toBe("c1")
     expect(store.loadingMore.value).toBe(false)
+  })
+
+  it("keeps the events and says why when the server refuses the next page", async () => {
+    const store = createActivityStore({
+      list: ({ cursor }) =>
+        cursor === null
+          ? Promise.resolve({ events: [row(2)], nextCursor: "c1" })
+          : Promise.reject(new ReadRefused("Group role is insufficient", 403, "FORBIDDEN")),
+    }, memoryReads())
+    await store.open("g")
+    await store.loadMore()
+    expect(store.events.value.length).toBe(1)
+    expect(english(store.error.value)).toBe("Group role is insufficient")
+    expect(store.nextCursor.value).toBe("c1")
+    expect(store.loadingMore.value).toBe(false)
+  })
+
+  it("says the server cannot be reached, not the proxy's words, when a proxy answers the next page", async () => {
+    const store = createActivityStore({
+      list: ({ cursor }) =>
+        cursor === null
+          ? Promise.resolve({ events: [row(2)], nextCursor: "c1" })
+          : Promise.reject(new ReadRefused("Bad gateway", 502)),
+    }, memoryReads())
+    await store.open("g")
+    await store.loadMore()
+    expect(store.events.value.length).toBe(1)
+    expect(english(store.error.value)).toBe("Can't reach the server. Try again.")
+  })
+
+  it("saves the first page on the device and reads a later page without saving it", async () => {
+    const entries = new Map<string, { value: unknown; savedAt: number }>()
+    const store = createActivityStore({
+      list: ({ cursor }) =>
+        Promise.resolve(
+          cursor === null
+            ? { events: [row(2)], nextCursor: "c1" }
+            : { events: [row(1)], nextCursor: null },
+        ),
+    }, memoryReads(() => 0, entries))
+    await store.open("g")
+    expect([...entries.keys()]).toEqual([`activity:g:`])
+
+    await store.loadMore()
+
+    expect(store.events.value.map((event) => event.id)).toEqual(["2", "1"])
+    expect([...entries.keys()]).toEqual([`activity:g:`])
   })
 
   it("drops a page answered after the person opened another group", async () => {
@@ -102,10 +155,26 @@ describe("activity store", () => {
 
   it("says why a refused read failed and shows no events", async () => {
     const store = createActivityStore({
-      list: () => Promise.reject(new Error("Group role is insufficient")),
+      list: () => Promise.reject(new ReadRefused("Group role is insufficient", 403, "FORBIDDEN")),
     })
     await store.open("g")
-    expect(store.error.value).toBe("Group role is insufficient")
+    expect(english(store.error.value)).toBe("Group role is insufficient")
     expect(store.events.value).toEqual([])
+  })
+
+  it("says the server cannot be reached, not the browser's words, offline with nothing saved", async () => {
+    const store = createActivityStore({
+      list: () => Promise.reject(new TypeError("Failed to fetch")),
+    }, memoryReads())
+    await store.open("g")
+    expect(english(store.error.value)).toBe("Can't reach the server. Try again.")
+    expect(store.events.value).toEqual([])
+    expect(store.loading.value).toBe(false)
+  })
+
+  it("says the activity could not be loaded when the read fails for another reason", async () => {
+    const store = createActivityStore({ list: () => Promise.reject(new Error("bug")) })
+    await store.open("g")
+    expect(english(store.error.value)).toBe("Could not load the activity")
   })
 })

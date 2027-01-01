@@ -4,13 +4,19 @@ import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { debounce } from "@spy4x/platform/universal/async"
 import { type ProjectCheck, RepositoryName } from "@domain/engine"
 import { canOpenAdmin } from "@domain/identity"
-import { projectPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { projectPath, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { ProjectAddScreen } from "@ui/project-add-screen.tsx"
-import { projectAddedMessage, type ProjectAddError } from "@ui/project-add-text.ts"
+import {
+  projectAddedMessage,
+  type ProjectAddError,
+  projectAddMessage,
+} from "@ui/project-add-text.ts"
 import { RealtimeRequestError } from "@spy4x/realtime"
+import { isUnknownOutcome } from "@spy4x/realtime/calls"
 import { callCommand } from "../modules.ts"
 import { apiFetch } from "../state/api.ts"
 import { ENGINE_PROJECTS_PATH, engineProjectsStore } from "../state/engine-projects.ts"
+import { selectionStore } from "../state/selection.ts"
 import { sessionState } from "../state/session.ts"
 import { toasts } from "../state/toasts.ts"
 
@@ -29,12 +35,19 @@ const REFUSALS: Record<string, ProjectAddError[`kind`]> = {
   ACCOUNT_NO_GROUP: `no_group`,
 }
 
+/** What "Add project" calls, swapped in tests. */
+export const addProjectCalls = {
+  request: (name: string, account: string) => callCommand(`engine.project.add`, { name, account }),
+}
+
 /**
  * Wires `/projects/new`, operator only like every engine page. A name that is not a repository
  * name is refused at once as it is typed; a valid one is checked with the API once typing pauses,
  * which says when it is a project already. A missing checkout is said only on submit. After an add
- * the person lands on the project's page, whose heading the route announcer focuses, and a toast
- * says the lead starts nothing there yet. The accounts on offer are the signed-in ones of the
+ * a toast says the lead starts nothing there yet, and a person still on this page lands on the
+ * project's page, whose heading the route announcer focuses. When the add's answer doesn't arrive,
+ * the check says whether the name is a project now. A person who left before an add failed reads why
+ * in a toast. The accounts on offer are the signed-in ones of the
  * person's groups, from the Projects read; the owner picks one, unless there is only one. Open dashboards refresh through the engine change hint
  * the add sends.
  */
@@ -46,7 +59,9 @@ export function ProjectAddView() {
   const [pending, setPending] = useState(false)
   const [picked, setPicked] = useState(``)
   useEffect(() => network.watch(), [])
-  useEffect(() => engineProjectsStore.open(), [])
+  // A first read for all groups would drop the focused radio when the selected group arrives.
+  const selectionKnown = selectionStore.known.value
+  useEffect(() => selectionKnown ? engineProjectsStore.open() : undefined, [selectionKnown])
   // The name typed now: an answer to the check of an older one is dropped.
   const current = useRef(``)
   const [check] = useState(() =>
@@ -56,7 +71,12 @@ export function ProjectAddView() {
       if (result.ok && result.data.state === `exists`) setError({ kind: `exists`, name })
     })
   )
-  useEffect(() => () => check.cancel(), [])
+  // Whether this view is still shown when an add's answer arrives.
+  const mounted = useRef(true)
+  useEffect(() => () => {
+    mounted.current = false
+    check.cancel()
+  }, [])
 
   if (!canOpenAdmin(sessionState.value.user?.role)) {
     return <Redirect to={SCREEN_PATHS.home} replace />
@@ -94,17 +114,32 @@ export function ProjectAddView() {
     if (typeof RepositoryName(name) !== `string`) return refuse({ kind: `invalid`, name })
     if (offline) return refuse({ kind: `offline`, name })
     if (account === ``) return refuse({ kind: `no_account`, name })
+    // A check of the typed name still on its way is older than the add's answer: drop it.
+    current.current = ``
     setPending(true)
+    let failure: ProjectAddError[`kind`] | null = null
     try {
-      await callCommand(`engine.project.add`, { name, account })
+      await addProjectCalls.request(name, account)
     } catch (cause) {
-      const reason = cause instanceof RealtimeRequestError ? cause.reason : undefined
-      return refuse({ kind: REFUSALS[reason ?? ``] ?? `failed`, name })
-    } finally {
-      setPending(false)
+      if (isUnknownOutcome(cause)) {
+        // `free` proves nothing, as the add may still be running. The read has its own timeout.
+        const result = await apiFetch<{ state: ProjectCheck }>(checkPath(name)).catch(() => null)
+        failure = result?.ok && result.data?.state === `exists` ? `added` : `unknown`
+      } else {
+        const reason = cause instanceof RealtimeRequestError ? cause.reason : undefined
+        failure = REFUSALS[reason ?? ``] ?? `failed`
+      }
     }
-    toasts.success({ body: projectAddedMessage(name), dataE2E: `project-added` })
-    navigate(projectPath(name))
+    setPending(false)
+    if (failure === null) {
+      toasts.success({ body: projectAddedMessage(name), dataE2E: `project-added` })
+      if (mounted.current) navigate(projectPath(name))
+    } else if (mounted.current) {
+      refuse({ kind: failure, name })
+    } else {
+      const body = projectAddMessage({ kind: failure, name })
+      toasts[failure === `added` ? `success` : `error`]({ body, dataE2E: `project-add-toast` })
+    }
   }
 
   return (

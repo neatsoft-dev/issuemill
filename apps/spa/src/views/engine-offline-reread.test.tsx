@@ -12,7 +12,7 @@ import { Router } from "wouter-preact"
 import { memoryLocation } from "wouter-preact/memory-location"
 import { type User, UserRole } from "@domain/identity"
 import { allGroupsStore, engineProjectsStore } from "../state/engine-projects.ts"
-import { engineOverviewStore } from "../state/engine-overview.ts"
+import { needsYouStore } from "../state/engine-overview.ts"
 import { sessionState } from "../state/session.ts"
 import { AllGroupsView } from "./AllGroupsView.tsx"
 import { NowView } from "./NowView.tsx"
@@ -100,6 +100,26 @@ async function readsOnOffline(
 }
 
 describe(`An engine page going offline`, () => {
+  it(`clears the All groups pause when the store expires it with no accounts`, async () => {
+    const { projects, engine } = allGroupsStore
+    const previous = { projects: projects.value, engine: engine.value }
+    try {
+      projects.value = []
+      engine.value = { pause: `Maintenance`, pauseUntil: `2030-01-01T14:30:00Z`, ceiling: 0 }
+      await readsOnOffline(AllGroupsView, `/limits/groups`, allGroupsStore)
+      const verdict = () =>
+        root!.querySelector(`[data-e2e="all-groups-verdict"]`)?.textContent ?? null
+      expect(verdict()).toContain(`Maintenance`)
+      await act(() => {
+        engine.value = { pause: null, pauseUntil: null, ceiling: 0 }
+      })
+      expect(verdict()).toBeNull()
+    } finally {
+      projects.value = previous.projects
+      engine.value = previous.engine
+    }
+  })
+
   it(`reads All groups again, so its copy shows with the time it was taken`, async () => {
     const reads = await readsOnOffline(AllGroupsView, `/limits/groups`, allGroupsStore)
     expect(reads).toEqual({ before: 0, after: 1 })
@@ -111,7 +131,7 @@ describe(`An engine page going offline`, () => {
   })
 
   it(`reads Now again, so its copy shows with the time it was taken`, async () => {
-    const reads = await readsOnOffline(NowView, `/`, engineOverviewStore)
+    const reads = await readsOnOffline(NowView, `/`, needsYouStore)
     expect(reads).toEqual({ before: 0, after: 1 })
   })
 })

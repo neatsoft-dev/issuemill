@@ -75,11 +75,12 @@ for memory. A fence that nobody touches still earns its place on the one night i
 A GitHub issue is a note that says what should change. The agents take issues, so the issues decide
 what they work on.
 
-Labels are tags on an issue, and {product} reads them. `p1-critical` goes first, then `p1-tooling`.
-`manual` keeps an issue away from the agents until a person removes it, and `needs-decision` until
-you answer. Today the engine takes only issues opened by my own GitHub account, so a stranger who
-writes "please delete the database" on a public repository gets nothing. For your install, I set
-that to your account before the first run.
+Labels are tags on an issue, and {product} reads them. `p1-critical` goes first, then the milestone
+due soonest (a milestone is a group of issues with a date), then `p1-tooling`. `manual` keeps an
+issue away from the agents until a person removes it, and `needs-decision` until you answer. Today
+the engine takes only issues opened by my own GitHub account, so a stranger who writes "please
+delete the database" on a public repository gets nothing. For your install, I set that to your
+account before the first run.
 
 On this day we connect your repositories, add the labels, and pick where to start. I start where a
 bad change costs least: internal tools, the admin pages, tests. Payments and customer data wait.

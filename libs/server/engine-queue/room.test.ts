@@ -7,6 +7,24 @@ import { item, running } from "./testing/inputs.ts"
 const limits = new Map([[`seed`, 2]])
 const run = (issue: string | null, lead = true) => running({ issue, project: `seed`, lead })
 
+Deno.test(`a missing lead limit skips only ordinary work and differs from zero (#3257)`, () => {
+  const plain = item(`spy4x/seed#1`)
+  const inputs = { ceiling: null, limits: new Map<string, number>(), running: [] }
+  const why = `no lead limit found for seed`
+  expect(noLeadRoom(plain, [plain], inputs, [])).toEqual({ why, total: false })
+  expect(noSlotIn(why, `seed`)).toBe(NoSlot.Project)
+  for (const project of [null, `other`]) expect(noSlotIn(why, project)).toBe(null)
+  expect(noSlotIn(why + `!`, `seed`)).toBe(null)
+  expect(noLeadRoom(plain, [plain], inputs, [], true)).toBe(null)
+  const unblock = item(`spy4x/seed#2`, { source: `unblock:acme/shop#1` })
+  expect(noLeadRoom(unblock, [unblock], inputs, [])).toBe(null)
+  inputs.limits.set(`seed`, 0)
+  expect(noLeadRoom(plain, [plain], inputs, [])).toEqual({
+    why: `seed has 0 of 0 lead runs`,
+    total: false,
+  })
+})
+
 Deno.test(`the ceiling stops the pass, the project limit skips, an unblock item passes the limit`, () => {
   const a = item(`spy4x/seed#1`)
   const inputs = { ceiling: 3, limits, running: [run(null), run(null)] }
@@ -119,6 +137,89 @@ Deno.test(`two queued exclusive items with an old run id do not hold each other 
   const second = item(`spy4x/seed#2`, { exclusive: true, rank: 2, runId: `run-2` })
   expect(noLeadRoom(first, [first, second], inputs, [])).toBe(null)
   expect(noLeadRoom(second, [first, second], inputs, [])).toBe(null)
+})
+
+const idle = { ceiling: null, limits, running: [] }
+const alone = (...refs: string[]) => ({
+  why: `seed runs alone: ${refs.join(`, `)}`,
+  total: false,
+})
+/** `spy4x/seed#1`: exclusive, and waiting after a run on `waitsOn`. */
+const waiter = (...waitsOn: string[]) =>
+  item(`spy4x/seed#1`, {
+    exclusive: true,
+    status: QueueStatus.Waiting,
+    runId: `run-1`,
+    waitsOn,
+  })
+const blocker = item(`spy4x/seed#2`)
+const unrelated = item(`spy4x/seed#3`)
+/** A row of another project that waits on `waitsOn`. */
+const middle = (waitsOn: string[], status = QueueStatus.Waiting) =>
+  item(`Acme/Oko#5`, { status, waitsOn })
+
+Deno.test(`the issue an exclusive item waits on starts, and nothing else of the project does`, () => {
+  const items = [waiter(`Spy4x/Seed#2`), blocker, unrelated]
+  expect(noLeadRoom(blocker, items, idle, [])).toBe(null)
+  expect(noLeadRoom(unrelated, items, idle, [])).toEqual(alone(`spy4x/seed#1`))
+  const planning = { project: `seed`, issue: null, exclusive: false, source: `` }
+  expect(noLeadRoom(planning, items, idle, [])).toEqual(alone(`spy4x/seed#1`))
+})
+
+Deno.test(`a chain of waits through another project frees the blocker, in any letter case`, () => {
+  const slot = { ...blocker, issue: `Spy4x/seed#2` }
+  for (const status of [QueueStatus.Waiting, QueueStatus.Queued]) {
+    const items = [waiter(`acme/oko#5`), middle([`SPY4X/Seed#2`], status)]
+    // The rows arrive as an iterator, as the tick passes them.
+    expect(noLeadRoom(slot, items.values(), idle, [])).toBe(null)
+  }
+})
+
+Deno.test(`an exclusive blocker of a waiting exclusive item starts too`, () => {
+  const own = { ...blocker, exclusive: true }
+  expect(noLeadRoom(own, [waiter(own.issue), own], idle, [])).toBe(null)
+})
+
+Deno.test(`a queued exclusive item beside a waiting one holds all but what that one waits on`, () => {
+  const queued = item(`spy4x/seed#4`, { exclusive: true })
+  const items = [waiter(blocker.issue), queued, blocker, unrelated]
+  expect(noLeadRoom(blocker, items, idle, [])).toBe(null)
+  expect(noLeadRoom(unrelated, items, idle, [])).toEqual(alone(`spy4x/seed#1`, `spy4x/seed#4`))
+})
+
+Deno.test(`a wait cycle ends, and frees only the items in it`, () => {
+  const items = [waiter(blocker.issue), middle([`spy4x/seed#1`])]
+  items.push({ ...blocker, status: QueueStatus.Waiting, waitsOn: [`acme/oko#5`] })
+  items[1].waitsOn.push(blocker.issue)
+  expect(noLeadRoom(unrelated, items, idle, [])).toEqual(alone(`spy4x/seed#1`))
+  expect(noLeadRoom(blocker, items, idle, [])).toBe(null)
+})
+
+Deno.test(`a waiting exclusive item that runs now holds what it waits on`, () => {
+  const items = [waiter(blocker.issue), blocker]
+  const running = [run(`spy4x/seed#1`, false)]
+  expect(noLeadRoom(blocker, items, { ...idle, running }, [])).toEqual(alone(`spy4x/seed#1`))
+  expect(noLeadRoom(blocker, items, idle, [items[0]])).toEqual(alone(`spy4x/seed#1`))
+})
+
+Deno.test(`a blocked or done row's old waits carry no chain`, () => {
+  for (const status of [QueueStatus.Blocked, QueueStatus.Done]) {
+    const items = [waiter(`acme/oko#5`), middle([blocker.issue], status), blocker]
+    expect(noLeadRoom(blocker, items, idle, [])).toEqual(alone(`spy4x/seed#1`))
+  }
+})
+
+Deno.test(`another started exclusive item that does not wait on the blocker still holds it`, () => {
+  const others: Partial<typeof blocker>[] = [
+    { status: QueueStatus.Claimed, waitsOn: [blocker.issue] },
+    { status: QueueStatus.Blocked, runId: `run-4`, waitsOn: [blocker.issue] },
+    { status: QueueStatus.Waiting, runId: `run-4`, waitsOn: [`spy4x/seed#9`] },
+  ]
+  for (const over of others) {
+    const other = item(`spy4x/seed#4`, { exclusive: true, ...over })
+    const items = [waiter(blocker.issue), other, blocker]
+    expect(noLeadRoom(blocker, items, idle, [])).toEqual(alone(`spy4x/seed#4`))
+  }
 })
 
 Deno.test(`the ceiling counts the running leads and what the pass would start, and none is unset`, () => {

@@ -1,63 +1,65 @@
 import { createApiApp } from "./app.ts"
 import { db, listenSql, sql } from "@api/services/db.ts"
 import { config } from "@api/services/config.ts"
-import { log } from "@api/services/log.ts"
+import { consoleLog, log, logger } from "@api/services/log.ts"
 import { parseAuth, signIn } from "@api/services/auth.ts"
 import { eventBus } from "@api/services/eventBus.ts"
+import { requestTrace } from "@api/services/request-trace.ts"
 import { getWebPush } from "@api/services/webPush.ts"
 import { ONE_HOUR_IN_MILLISECONDS } from "@spy4x/platform/universal/time-constants"
 import { startIntervalRunner } from "@spy4x/platform/server/interval-runner"
 import { createAuthRoute } from "./routes/auth.ts"
 import { createOAuthRoute } from "./routes/auth-oauth.ts"
+import { createAssetLinksRoute } from "./routes/assetlinks.ts"
 import { createGuestRoute } from "./routes/auth-guest.ts"
 import { GUEST_LIMITED_PATHS, refuseGuests } from "./middlewares/guest-limits.ts"
-import { type GuestLimitedAction, GuestReminderKind } from "@domain/identity"
+import { refuseViewWrites } from "./middlewares/view-only.ts"
+import { APP_STATS_SETTINGS, type GuestLimitedAction } from "@domain/identity"
 import { createPasskeyRoute } from "./routes/auth-passkeys.ts"
 import { createPushNotificationRoute } from "./routes/pushNotification.ts"
 import { createUsersRoute } from "./routes/users.ts"
 import { wsRoute } from "./routes/ws.ts"
 import { createNotificationsRoute } from "./routes/notifications.ts"
-import { notificationCursor } from "./services/notification-cursor.ts"
+import { activityCursor, groupListCursor, notificationCursor } from "./services/list-cursors.ts"
+import { createSearchEventsRoute } from "./routes/search-events.ts"
+import { createSearchEventLimit } from "./features/search-insights/rate-limit.ts"
+import { recordSearch } from "@server/search-insights/search-counts.ts"
 import { runListCursor } from "./services/run-list-cursor.ts"
 import { createGroupActivityRoute } from "./routes/group-activity.ts"
 import { createGroupsRoute } from "./routes/groups.ts"
 import { createGroupFilesRoute } from "./routes/group-files.ts"
-import { createGroupFileRateLimits } from "./features/groups/file-rate-limits.ts"
+import { groupFileRateLimits } from "./services/group-file-rate-limits.ts"
 import { createImportsRoute } from "./routes/imports.ts"
-import { createApiTokensRoute } from "./routes/api-tokens.ts"
+import { mountApiTokens } from "./routes/mount-api-tokens.ts"
 import { createEngineRoute } from "./routes/engine.ts"
+import { dashboardReads } from "./features/engine/dashboard.ts"
 import {
-  readEngineOverview,
-  readEngineProject,
-  scopedPage,
-  viewerOverview,
-} from "@server/engine-overview/read-overview.ts"
-import {
-  readGroupScope,
-  readProjectGroups,
-  readSelectedScope,
-} from "@server/engine-settings/groups.ts"
-import { createFreshCache } from "@server/engine-overview/fresh-cache.ts"
-import { createOverviewCache } from "@server/engine-overview/overview-cache.ts"
-import { readEngineRun } from "@server/engine-run/read-run.ts"
-import { readDigestListFor, readDigestPageFor } from "@server/engine-report/history.ts"
-import { readChat, readChats } from "@server/engine-runs/chat-read.ts"
+  createDictation,
+  createDictationLimit,
+  createProviderPorts,
+} from "./features/engine/dictation.ts"
+import { scopedPage, viewerOverview } from "@server/engine-overview/read-overview.ts"
+import { readGroupScope, readProjectGroups } from "@server/engine-settings/+lib.ts"
+import { readEngineRun } from "@server/engine-run/+lib.ts"
+import { readDigestListFor, readDigestPageFor } from "@server/engine-report/+lib.ts"
 import {
   chatImagesFull,
   deleteChatImage,
   keepChatImage,
+  readChat,
   readChatImage,
+  readChats,
   stripChatImage,
-} from "@server/engine-runs/chat-images.ts"
-import { readPushStatus } from "@server/engine-pushes/state.ts"
-import { readRunPage } from "@server/engine-overview/runs.ts"
-import { readProjectList } from "@server/engine-overview/project-list.ts"
-import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
+} from "@server/engine-runs/+lib.ts"
+import { readPushStatus } from "@server/engine-pushes/+lib.ts"
+import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { checkProject } from "@server/engine-overview/check-project.ts"
 import { createMcpRoute } from "./routes/mcp.ts"
-import { engineReader } from "@server/engine-mirror/tools.ts"
+import { tokenReader } from "@server/engine-overview/tools.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
-import { mountNotesRoutes } from "./features/notes/switch.ts"
+import { mountFeatureRoutes } from "./features/feature-routes.ts"
+import { mountTokenApi } from "./routes/mount-token-api.ts"
+import { createMcpOptions, tokenApiResources } from "./services/token-api.ts"
 import { createDataExportRoute } from "./routes/data-export.ts"
 import { createPictureRoute } from "./routes/pictures.ts"
 import {
@@ -65,11 +67,14 @@ import {
   readyDataExportFile,
   requestDataExport,
 } from "@server/auth/data-export.ts"
-import { createAdminRoute } from "./routes/admin/+routes.ts"
-import { adminModuleRoutes } from "./routes/admin/registry.ts"
-import { createAdminOwnPreferencesRoute } from "./routes/admin/own-preferences.ts"
-import { preferencesDefinition } from "@domain/identity"
-import { createApiTokens } from "./services/api-tokens.ts"
+import { mountAdminArea } from "./routes/admin/mount.ts"
+import { isRestrictedInDemo, retirePublicDemoAdmin } from "./services/demo-admin.ts"
+import {
+  type BlogUploadTokensOptions,
+  createBlogUploadTokens,
+} from "./services/blog-upload-tokens.ts"
+import { createOperatorTokens } from "./services/operator-tokens.ts"
+import { createBlogVideos } from "./services/blog-videos.ts"
 import { createTokenRateLimits } from "./middlewares/token-rate-limits.ts"
 import { deriveSecret } from "@spy4x/platform/tokens"
 import {
@@ -78,7 +83,11 @@ import {
   type InvitationsRouteDependencies,
 } from "./routes/invitations.ts"
 import { invitationRateLimits } from "./cqrs/invitation-dependencies.ts"
-import { createBillingRoute, createBillingTrialRoute } from "./routes/billing.ts"
+import {
+  createBillingRoute,
+  createBillingTrialRoute,
+  createPersonalBillingRoute,
+} from "./routes/billing.ts"
 import { createBillingWebhookRoute } from "./routes/billing-webhook.ts"
 import { billingSetup } from "./services/billing.ts"
 import { freePlanAllowsNothing } from "@domain/billing"
@@ -102,29 +111,37 @@ import { listenForInboxNews } from "./services/inbox-news.ts"
 import { listenForPictureStates } from "@server/auth/picture-state.ts"
 import { listenForGroupNews } from "./services/group-news.ts"
 import { engineReaders, listenForEngineNews } from "./services/engine-news.ts"
-import { groupListCursor } from "./services/group-list-cursor.ts"
-import { noteListCursor } from "./services/note-list-cursor.ts"
-import { activityCursor } from "./services/activity-cursor.ts"
+import { keptPages, overviews, projectOverviews } from "./services/engine-pages.ts"
 import { operationRateLimits, operations, realtime } from "./services/realtimeHub.ts"
 import { toRequestError } from "./services/realtime.ts"
 import { createCallRoute } from "./routes/call.ts"
 import { createHealthRoute } from "./routes/health.ts"
 import { isCacheConnected, kv } from "./services/cache.ts"
+import { createAppHandOffStore } from "./services/oauth-app-hand-off.ts"
+import { createViewAsRoutes } from "./routes/view-as.ts"
 import { files } from "./services/files.ts"
-import { s3ServerFiles } from "@server/files/files.ts"
+import { FILES_OFF_STORE, s3ServerFiles } from "@server/files/files.ts"
 import { readLinkedinExpiry } from "@server/blog/blog-post-linkedin-job.ts"
-import { readCatalogSetup } from "@server/catalog/setup.ts"
+import { missingAutoPostKeys } from "@domain/blog"
+import { readCatalogAiSetup, readCatalogSetup } from "@server/catalog/setup.ts"
 import { createUmamiLinks, DEFAULT_ITEM_PATH, readTrackingSetup } from "@server/catalog/tracking.ts"
 import { readWebsiteStatsSetup } from "./services/website-stats.ts"
-import { createPublicCatalogReads, createPublicCatalogRoute } from "./routes/catalog.ts"
+import { createPublicCatalogReads, mountPublicCatalogRoute } from "./routes/catalog.ts"
 import { createRedisRateLimitStore } from "@spy4x/server/kv"
 import { enqueueEmailCodeMail } from "@server/jobs/email-code-mail.ts"
+import { traceJobsFrom } from "@server/jobs/jobs.ts"
 import { mailOffWarning, readMailSetup } from "@server/mail/mail.ts"
+import { integrationSettings } from "./routes/admin/integrations.ts"
 import { createSubscribersRoute } from "./routes/subscribers.ts"
 import { createContactMessagesRoute } from "./routes/contact-messages.ts"
 import { createContactRateLimit } from "./middlewares/contact-rate-limit.ts"
 import { storeContactMessage } from "@server/jobs/contact-message.ts"
+import { createWeeklyDigestRoute } from "./routes/weekly-digest.ts"
+import { createWeeklyDigestTokens } from "@server/notifications/weekly-digest.ts"
 import { createPublicBlogReads, createPublicBlogRoute } from "./routes/blog.ts"
+import { createBlogCommentsRoute } from "./routes/blog-comments.ts"
+import { createBlogCommentRateLimit } from "./middlewares/blog-comment-rate-limit.ts"
+import { PostgresBlogComments } from "@server/blog/postgres-comments.ts"
 import {
   createPublicContactLinksRead,
   createPublicContactLinksRoute,
@@ -146,19 +163,28 @@ import {
   subscribersOffWarning,
 } from "@server/subscribers/subscribers.ts"
 import { createPostgresSubscriberStore } from "@spy4x/server/subscribers/postgres"
+import { createTurnstileCheck } from "@spy4x/server/http/turnstile"
+import { readBotCheckSetup } from "./services/bot-check.ts"
 import { createErrorReporter } from "@spy4x/platform"
 import { processEnv } from "@spy4x/platform/server/process"
 import { readTelegramSetup, telegramOffNote } from "@server/telegram/setup.ts"
 import { createTelegramRoute, createTelegramWebhookRoute } from "./routes/telegram.ts"
 import { createTelegramAccounts, createTelegramRuntime } from "./services/telegram.ts"
 import { createTelegramProduct } from "./telegram/commands.ts"
+import { readSlackSetup, slackOffNote } from "@server/slack/setup.ts"
+import { createSlackRoute, createSlackWebhookRoute } from "./routes/slack.ts"
+import { createSlackInstalls } from "./services/slack.ts"
 import "./cqrs/+init.ts"
 
 const REALTIME_REVALIDATE_INTERVAL_MS = 15_000
 
 // The worker sends the mail; the API only says once, at start-up, when production has no SMTP.
-const mailWarning = mailOffWarning(readMailSetup(processEnv))
+const mailSetup = readMailSetup(processEnv)
+const mailWarning = mailOffWarning(mailSetup)
 if (mailWarning) log(mailWarning)
+
+// Every job a request queues records that request's id, so the worker's lines for it lead back.
+traceJobsFrom(() => requestTrace()?.requestId)
 
 // Without ERROR_REPORT_DSN the reporter is off and sends nothing.
 const errorReporter = createErrorReporter({
@@ -168,8 +194,14 @@ const errorReporter = createErrorReporter({
   maxPerSession: 100,
   windowMs: 60 * 60 * 1000,
 })
-// Every route stands behind the security headers, the base middleware and the page-user check
-// (`./app.ts`).
+// The public demo's admin account (docs/demo.md) is looked up on each request: the nightly reset
+// gives it a new id. Off the demo no request looks it up: it is retired here, before the API
+// answers anything, and a failure stops the start.
+if (!config.demo) await retirePublicDemoAdmin(db)
+const isPublicDemoAdmin = config.demo
+  ? (userId: number) => isRestrictedInDemo(sql, userId)
+  : undefined
+// All routes use the security headers, base middleware and page-user check in `./app.ts`.
 const app = await createApiApp({
   write: log,
   skipLogPaths: ["/api/health"],
@@ -177,19 +209,19 @@ const app = await createApiApp({
   reportError: (error, context) => void errorReporter.report(error, context),
   adminHost: config.adminDomain,
   spa: config.spa,
+  isPublicDemoAdmin,
   isProxyPeer: createProxyPeers({
     hosts: config.proxyHosts.length > 0 ? config.proxyHosts : DEFAULT_PROXY_HOSTS,
     onError: (host, error) => log(`error: could not look up the proxy ${host}`, error),
   }),
 })
 
-// Before every route: a guest needs a sign-in method before inviting, push, API tokens,
-// uploads or checkout. The socket's `push.register` checks the same in `realtimeHub.ts`.
+// Before every route: a "view as" session reads and never writes.
+app.use("*", refuseViewWrites)
+// Before every route: a guest needs a sign-in method before API tokens, Telegram, comments or an
+// import check. Inviting, push, imports and checkout are refused by the command bus's guest gate.
 for (const [action, paths] of Object.entries(GUEST_LIMITED_PATHS)) {
-  const remind = action === "invite"
-    ? (userId: number) => signIn.guests.remind(userId, GuestReminderKind.Invite)
-    : undefined
-  app.on("POST", [...paths], refuseGuests(action as GuestLimitedAction, remind))
+  app.on("POST", [...paths], refuseGuests(action as GuestLimitedAction))
 }
 // Before every route too: a REST write spends the same budget as an operation.
 app.use("*", operationRateLimits.restWrites)
@@ -199,9 +231,11 @@ app.route(
   createHealthRoute({
     isDbConnected: () => db.isConnected(),
     isCacheConnected,
-    isFileStoreReachable: files.isReachable,
+    isFileStoreReachable: config.files ? files.isReachable : null,
   }),
 )
+// Public, before any route with a session gate: phones fetch it to let the Android app use passkeys.
+app.route("/.well-known", createAssetLinksRoute(config.androidApp))
 // The browser sends the web app's origin; behind the TLS-terminating proxy the API sees `http://`.
 const expectedOrigin = new URL(config.webAppUrl).origin
 const mutationGuards = createMutationGuards(config.webAppUrl, config.adminAppUrl)
@@ -213,6 +247,15 @@ const rateLimits = createAuthRateLimits({
   onStoreError: (error) => log("error: auth rate limit store failed and was let pass", error),
 })
 // Before the auth routes: their session middleware would answer for the public paths here too.
+const viewAs = createViewAsRoutes({
+  signIn,
+  kv,
+  limit: rateLimits.normal,
+  webAppUrl: config.webAppUrl,
+  adminAppUrl: config.adminAppUrl,
+  spa: config.spa,
+})
+app.route("/auth", viewAs.auth)
 app.route(
   "/auth",
   createOAuthRoute({
@@ -222,10 +265,20 @@ app.route(
     rateLimits,
     origin: config.webAppUrl,
     logError: (message, error) => log(message, error),
+    appHandOff: createAppHandOffStore(kv),
   }),
 )
 app.route("/auth", createPasskeyRoute({ signIn, mutationGuards, rateLimits }))
 app.route("/auth", createGuestRoute({ signIn, mutationGuards, rateLimits }))
+// The website's address: its forms carry the bot check, and the catalog's links point at it.
+const siteUrl = readSiteUrl(processEnv, config.isDev ? "dev" : "prod")
+// The bot check on the forms that mail an address (docs/bot-check.md): off until both Turnstile
+// keys are set. A token counts only when solved on the web app or the website.
+const botCheck = createTurnstileCheck({
+  setup: readBotCheckSetup(processEnv, config.isProd, log),
+  hostnames: [config.webAppUrl, siteUrl].flatMap((url) => url ? [new URL(url).hostname] : []),
+})
+const totpFailures = createTotpFailures({ sql })
 app.route(
   "/auth",
   createAuthRoute({
@@ -233,7 +286,7 @@ app.route(
     emit,
     mutationGuards,
     rateLimits,
-    totpFailures: createTotpFailures({ sql }),
+    totpFailures,
     passwordFailures: createPasswordFailures({ sql }),
     // The same secret and `Secure` rule as the session cookie (`services/auth.ts`).
     signInDevice: createSignInDevice({
@@ -242,7 +295,9 @@ app.route(
       passwordFingerprint: createPasswordFingerprint(sql),
     }),
     emailCodeFailures: createEmailCodeFailures({ sql }),
-    requestEmailCode: (userId, email) => enqueueEmailCodeMail(sql, userId, email),
+    requestEmailCode: (userId, email) => enqueueEmailCodeMail(sql, userId, email, requestTrace()),
+    demo: config.demo ? { adminHost: config.adminDomain } : null,
+    botCheck,
   }),
 )
 app.route(
@@ -259,45 +314,25 @@ const tokenRateLimits = createTokenRateLimits({
   store: (keyPrefix) => createRedisRateLimitStore(kv, { keyPrefix }),
   onStoreError: (error) => log("error: API token rate limit store failed and was let pass", error),
 })
-// Personal API tokens. The hash key comes from the pepper, so it needs no secret of its own;
-// changing the pepper makes every token stop working, as it ends every password.
-const apiTokens = createApiTokens({
+// Personal tokens derive their hash key from the pepper. Rotating it voids tokens and passwords.
+const apiTokens = mountApiTokens(app, {
   db,
+  signIn,
+  mutationGuards,
+  rateLimits,
   key: await deriveSecret(config.authPepper, "api-tokens"),
-  checkPassword: async (tx, userId, password) =>
-    (await signIn.hasPassword(userId, tx))
-      ? await signIn.verifyPassword(userId, password, tx)
-      : null,
-  countPasswordCheck: signIn.countPasswordCheck,
   mayAuditRefusal: tokenRateLimits.refusalAudit,
   logError: (message, error) => log(message, error),
 })
-app.route(
-  "/tokens",
-  createApiTokensRoute({
-    auth: signIn.auth,
-    mutationGuards,
-    limit: rateLimits.normal,
-    passwordLimit: rateLimits.strictByUser,
-    tokens: apiTokens,
-  }),
-)
-// Now and the project pages take seconds to read, so their last answers wait in memory
-// (docs/engine-overview.md, "Live updates").
-const overviewCacheOptions = {
-  maxAgeMs: 15_000,
-  maxServedAgeMs: 5 * 60_000,
-  maxEntries: 200,
-  onError: (error: unknown) => log(`error: cannot refresh the engine overview`, error),
-}
-const overviews = createOverviewCache(
-  (scope, groups) => readEngineOverview(sql, new Date(), scope, groups),
-  overviewCacheOptions,
-)
-const projectOverviews = createFreshCache(
-  (name) => readEngineProject(sql, new Date(), name),
-  overviewCacheOptions,
-)
+const dictate = config.dictation
+  ? createDictation({
+    ...createProviderPorts(config.dictation),
+    allowed: createDictationLimit({
+      store: (keyPrefix) => createRedisRateLimitStore(kv, { keyPrefix }),
+    }),
+    log: (line) => log(line),
+  })
+  : null
 // The old engine's overview, project, run and Spend pages and the "Add project" check, for the SPA,
 // operators only (docs/engine-overview.md, docs/engine-run-page.md). The engine's writes are
 // operations (features/engine/operations.ts).
@@ -307,7 +342,8 @@ app.route(
     auth: signIn.auth,
     mutationGuards,
     limit: rateLimits.normal,
-    // A chat about a run shows to those who see the run, one about no run to its starter only.
+    dictate,
+    // A chat about a run shows to those who may open the run, one about no run to its starter only.
     chat: async (id, now, viewer) =>
       readChat(sql, id, now, viewer.id, await readGroupScope(sql, viewer.id, viewer.role)),
     chats: async (now, run, viewer) =>
@@ -329,27 +365,12 @@ app.route(
         await projectOverviews.get(name),
         await readGroupScope(sql, viewer.id, viewer.role),
         await readProjectGroups(sql),
+        await readProjectNames(sql),
       ),
-    // Limits and Projects show the selected group's rows, and every group as the choices.
-    projects: async (now, viewer, group) => {
-      const scope = await readSelectedScope(sql, viewer.id, viewer.role, group)
-      return scope && readProjectList(sql, now, scope.rows, scope.choices)
-    },
-    // Runs and a run's page show the runs of the viewer's groups (`readRunScope`).
-    runs: async (request, format, language, viewer) =>
-      readRunPage(
-        sql,
-        await readGroupScope(sql, viewer.id, viewer.role),
-        request,
-        format,
-        language,
-      ),
+    ...dashboardReads(sql),
     runCursor: runListCursor,
     run: async (id, now, viewer) =>
-      readEngineRun(sql, id, now, await readGroupScope(sql, viewer.id, viewer.role)),
-    // Spend shows the spend of the viewer's groups only (`readEngineSpend`).
-    spend: async (now, range, viewer) =>
-      readEngineSpend(sql, now, range, await readGroupScope(sql, viewer.id, viewer.role)),
+      readEngineRun(sql, id, now, await readGroupScope(sql, viewer.id, viewer.role), viewer.id),
     checkProject: (name) => checkProject(sql, name),
     // The stored digests hold agent text no secret scan saw: read here only, never cached.
     // Only a viewer who sees every group reads them: the text holds every group's work.
@@ -357,19 +378,6 @@ app.route(
       readDigestListFor(sql, before, await readGroupScope(sql, viewer.id, viewer.role)),
     digest: async (id, viewer) =>
       readDigestPageFor(sql, id, await readGroupScope(sql, viewer.id, viewer.role)),
-  }),
-)
-// The read-only MCP server over the engine mirror, for an operator's token (docs/mcp.md).
-app.route(
-  "/mcp",
-  createMcpRoute({
-    authenticate: (c, presented) => apiTokens.authenticate(c, presented),
-    roleOf: (userId) => liveUserRole(sql, userId),
-    auditRefusal: (c, tokenId, reason) => apiTokens.auditRefusal(c, tokenId, reason),
-    limitByIp: tokenRateLimits.failuresByIp,
-    limitByToken: tokenRateLimits.byToken,
-    // The tools read what the token owner's groups see, never the token's group alone.
-    reader: async (userId, role) => engineReader(sql, await readGroupScope(sql, userId, role)),
   }),
 )
 // A person's copy of their data: asked for here, built by the worker, kept in the file store.
@@ -383,6 +391,7 @@ app.route(
     request: (userId) => requestDataExport(sql, userId),
     readyFile: (userId) => readyDataExportFile(sql, userId),
     signDownload: files.signDownload,
+    filesOn: config.files !== null,
   }),
 )
 app.route(
@@ -400,53 +409,91 @@ const subscribersWarning = subscribersOffWarning(subscribersSetup)
 if (subscribersWarning) log(subscribersWarning)
 // The catalog: off unless CATALOG=true. Its photos pass through the API to the file store.
 // Its tracking links need the website's address, and count visits in Umami when it is set.
-const siteUrl = readSiteUrl(processEnv, config.isDev ? "dev" : "prod")
 const catalogSwitch = readCatalogSetup(processEnv)
 const trackingSetup = catalogSwitch.on ? readTrackingSetup(processEnv, siteUrl) : null
-const catalogSetup = { ...catalogSwitch, tracking: trackingSetup }
-// Stats: the website's numbers from Umami, off until its three settings are set.
+// Its post texts need a language model's key; off without one.
+const catalogSetup = {
+  ...catalogSwitch,
+  tracking: trackingSetup,
+  ai: catalogSwitch.on ? readCatalogAiSetup(processEnv) : null,
+}
+// Stats: the website's numbers from Umami and the app's steps, each off until its three
+// settings are set.
 const websiteStats = {
   ...readWebsiteStatsSetup(processEnv),
+  app: readWebsiteStatsSetup(processEnv, APP_STATS_SETTINGS),
   itemPath: trackingSetup?.itemPath ??
     (processEnv.get("CATALOG_ITEM_PATH")?.trim() || DEFAULT_ITEM_PATH),
 }
-const serverFiles = s3ServerFiles(config.files)
-// The operator area and its modules. The gate answers 404 to anyone below operator.
-app.route(
-  "/admin",
-  createAdminRoute({
-    auth: signIn.auth,
-    mutationGuards,
-    modules: adminModuleRoutes({
-      db,
-      sql,
-      subscribers: subscribersSetup,
-      siteUrl,
-      linkedinExpiresAt: readLinkedinExpiry(processEnv),
-      limit: rateLimits.normal,
-      resetByAddress: rateLimits.resetByAddress,
-      emit,
-      now: () => new Date(),
-      engineOverview: overviews.get,
-      cursorSecret: config.authCookieSecret,
-      cacheConnected: isCacheConnected,
-      fileStoreReachable: files.isReachable,
-      readFile: files.read,
-      build: config.build,
-      billing: billingSetup,
+const serverFiles = config.files ? s3ServerFiles(config.files) : FILES_OFF_STORE
+// Blog tokens only upload a post's video and Short. They have their own prefix and table but share
+// the personal token hash key. Operator tokens use the same options (docs/operator-access.md).
+const scopedTokenOptions = {
+  db,
+  key: await deriveSecret(config.authPepper, "api-tokens"),
+  checkPassword: async (tx, userId, password) =>
+    (await signIn.hasPassword(userId, tx))
+      ? await signIn.verifyPassword(userId, password, tx)
+      : null,
+  countPasswordCheck: signIn.countPasswordCheck,
+  mayAuditRefusal: tokenRateLimits.refusalAudit,
+  logError: (message: string, error: unknown) => log(message, error),
+} satisfies BlogUploadTokensOptions
+const mcpOptions = createMcpOptions(tokenRateLimits, errorReporter)
+const telegramSetup = readTelegramSetup(processEnv, config.isDev ? "dev" : "prod")
+// Mounts every `/admin` route. A new one goes there, where a test finds routes that hide others.
+mountAdminArea(app, {
+  context: {
+    db,
+    demo: config.demo,
+    sql,
+    billing: billingSetup,
+    resetByAddress: rateLimits.resetByAddress,
+    limit: rateLimits.normal,
+    now: () => new Date(),
+    cacheConnected: isCacheConnected,
+    fileStoreReachable: config.files ? files.isReachable : null,
+    build: config.build,
+    signUp: config.signUp,
+    botCheck: botCheck.enabled,
+    integrations: integrationSettings({
+      billing: billingSetup.mode,
+      mail: mailSetup,
+      botCheck: botCheck.enabled,
       catalog: catalogSetup,
-      notes: config.notes,
-      files: serverFiles,
       websiteStats,
-    }).concat(
-      createAdminOwnPreferencesRoute({
-        limit: rateLimits.normal,
-        read: async (userId) =>
-          preferencesDefinition.resolve(await db.preferences.store.read(String(userId))),
-      }),
-    ),
+      telegram: telegramSetup !== null,
+      oauth: config.oauth,
+    }),
+    subscribers: subscribersSetup,
+    siteUrl,
+    linkedinExpiresAt: readLinkedinExpiry(processEnv),
+    autoPostMissingKeys: missingAutoPostKeys(processEnv),
+    thumbnailLimit: rateLimits.thumbnail,
+    emit,
+    cursorSecret: config.authCookieSecret,
+    readFile: files.read,
+    catalog: catalogSetup,
+    notes: config.notes,
+    files: serverFiles,
+    websiteStats,
+  },
+  auth: signIn.auth,
+  mutationGuards,
+  isPublicDemoAdmin,
+  tokenOptions: mcpOptions,
+  passwordLimit: rateLimits.strictByUser,
+  blogUploadTokens: createBlogUploadTokens(scopedTokenOptions),
+  blogVideos: createBlogVideos({
+    db,
+    files,
+    assets: serverFiles,
+    sql,
+    logError: (message, error) => log(message, error),
   }),
-)
+  operatorTokens: createOperatorTokens(scopedTokenOptions),
+  viewAs: viewAs.admin,
+})
 // Awaited here so a missing VAPID keys file stops the API at start-up, not at the first push call.
 const webPush = await getWebPush()
 app.route(
@@ -473,20 +520,43 @@ app.route(
   }),
 )
 // Before "/groups": its authentication middleware would otherwise answer for these paths too.
-// Off with NOTES=false: no note, tag or token-API route is mounted, so their paths answer 404.
-mountNotesRoutes(app, config.notes, {
+// Every aggregate registers its routes from its own folder (`features/feature-routes.ts`), so
+// adding a new aggregate edits nothing here (`docs/aggregates.md`).
+mountFeatureRoutes(app, {
   commandBus,
   queryBus,
-  cursor: noteListCursor,
-  noteCreated: (userId) => signIn.guests.remind(userId, GuestReminderKind.FirstNote),
+  cursorSecret: config.authCookieSecret,
   expectedOrigin,
-  tokenApi: {
-    authenticate: (c, presented) => apiTokens.authenticate(c, presented),
-    auditRefusal: (c, tokenId, reason) => apiTokens.auditRefusal(c, tokenId, reason),
-    limitByIp: tokenRateLimits.failuresByIp,
-    limitByToken: tokenRateLimits.byToken,
-  },
+  notes: config.notes,
+  remindGuest: (userId, kind) => signIn.guests.remind(userId, kind),
 })
+const { resourceMetadataUrl, authenticateGrant } = mountTokenApi(app, {
+  sql,
+  webAppUrl: config.webAppUrl,
+  commandBus,
+  queryBus,
+  signIn,
+  tokens: apiTokens,
+  totpFailures,
+  rateLimits,
+  resources: tokenApiResources,
+  ...mcpOptions,
+})
+// The read-only MCP server over the engine mirror, for an operator's token or an app an operator
+// approved (docs/mcp.md).
+app.route(
+  "/mcp",
+  createMcpRoute({
+    ...mcpOptions,
+    authenticate: async (c, presented) =>
+      await apiTokens.authenticate(c, presented) ?? await authenticateGrant(c, presented),
+    resourceMetadataUrl,
+    roleOf: (userId) => liveUserRole(sql, userId),
+    auditRefusal: (c, tokenId, reason) => apiTokens.auditRefusal(c, tokenId, reason),
+    // A personal token reads its own group, an approved app all its person's.
+    reader: (token, role) => tokenReader(sql, token, role),
+  }),
+)
 app.route(
   "/groups/:groupId/imports",
   createImportsRoute({
@@ -495,7 +565,9 @@ app.route(
     get: (query) => queryBus.execute(query),
     check: (query) => queryBus.execute(query),
     commit: (command) => commandBus.execute(command),
+    options: (command) => commandBus.execute(command),
     undo: (command) => commandBus.execute(command),
+    cancel: (command) => commandBus.execute(command),
     expectedOrigin,
   }),
 )
@@ -518,6 +590,17 @@ app.route(
     expectedOrigin,
   }),
 )
+app.route(
+  "/search-events",
+  createSearchEventsRoute({
+    on: config.searchInsights,
+    record: (query, event) => recordSearch(sql, query, event),
+    allow: createSearchEventLimit({
+      store: (keyPrefix) => createRedisRateLimitStore(kv, { keyPrefix }),
+    }),
+    expectedOrigin,
+  }),
+)
 const invitationRoutes: InvitationsRouteDependencies = {
   create: (command) => commandBus.execute(command),
   list: (query) => queryBus.execute(query),
@@ -537,10 +620,19 @@ app.route(
     get: (query) => queryBus.execute(query),
     checkout: (command) => commandBus.execute(command),
     portal: (command) => commandBus.execute(command),
+    purchase: (command) => commandBus.execute(command),
     expectedOrigin,
   }),
 )
 app.route("/billing/trial", createBillingTrialRoute({ trial: (query) => queryBus.execute(query) }))
+app.route(
+  "/billing/personal",
+  createPersonalBillingRoute({
+    checkout: (command) => commandBus.execute(command),
+    portal: (command) => commandBus.execute(command),
+    expectedOrigin,
+  }),
+)
 // No session and no origin check: the provider calls it, and its signature is the only proof.
 app.route(
   "/webhooks/billing",
@@ -552,7 +644,6 @@ app.route(
 )
 // The Telegram bot (docs/telegram.md): off without TELEGRAM_BOT_TOKEN, and then nothing here
 // calls Telegram. A setting that cannot work stops the API now, not at the first message.
-const telegramSetup = readTelegramSetup(processEnv, config.isDev ? "dev" : "prod")
 const telegramNote = telegramOffNote(telegramSetup)
 if (telegramNote) log(telegramNote)
 const telegram = telegramSetup
@@ -577,6 +668,26 @@ app.route(
 )
 // No session and no origin check: Telegram calls it, and its secret header is the only proof.
 app.route("/webhooks/telegram", createTelegramWebhookRoute(telegram?.webhook ?? null))
+// The Slack app (docs/slack.md): off without its four SLACK_* variables, and then nothing here
+// calls Slack. A setting that cannot work stops the API now, not at the first install.
+const slackSetup = readSlackSetup(processEnv, config.webAppUrl)
+const slackNote = slackOffNote(slackSetup)
+if (slackNote) log(slackNote)
+const slack = slackSetup
+  ? {
+    setup: slackSetup,
+    installs: createSlackInstalls({ sql, cipher: slackSetup.cipher }),
+    kv,
+    webAppUrl: config.webAppUrl,
+    log,
+  }
+  : null
+app.route(
+  "/slack",
+  createSlackRoute({ auth: signIn.auth, mutationGuards, limit: rateLimits.normal, slack }),
+)
+// No session and no origin check: Slack calls it, and its signature is the only proof.
+app.route("/webhooks/slack", createSlackWebhookRoute(slack))
 // Fail-open: a Telegram that is down never holds the API back. Polling runs until the process ends.
 if (telegram) {
   telegram.start(new AbortController().signal).catch((error) =>
@@ -590,9 +701,7 @@ app.route(
     exportGroup: (command) => commandBus.execute(command),
     check: (query) => queryBus.execute(query),
     importGroup: (command) => commandBus.execute(command),
-    rateLimits: createGroupFileRateLimits({
-      store: (keyPrefix) => createRedisRateLimitStore(kv, { keyPrefix }),
-    }),
+    rateLimits: groupFileRateLimits,
     expectedOrigin,
   }),
 )
@@ -617,41 +726,65 @@ app.route(
     transfer: (command) => commandBus.execute(command),
     moveAll: (command) => commandBus.execute(command),
     passwordLimit: rateLimits.strictByUser,
+    confirmedByProvider: (state) => signIn.confirmedByProvider(state),
     cursor: groupListCursor,
     expectedOrigin,
   }),
 )
+// One budget per client IP for the blog, the contact links and the catalog.
+const publicReadLimit = createPublicReadRateLimit({
+  store: (keyPrefix) => createRedisRateLimitStore(kv, { keyPrefix }),
+  onStoreError: (error) =>
+    log("error: public read rate limit store failed and was let pass", error),
+  onStoreRecovered: (outageMs, letThrough) =>
+    log("public read rate limit store recovered", { outageMs, letThrough }),
+})
 // The public website reads the blog's live posts; drafts and scheduled posts are never answered.
 app.route(
   "/blog",
-  createPublicBlogRoute(
-    createPublicBlogReads(sql),
-    createPublicReadRateLimit({
+  createPublicBlogRoute(createPublicBlogReads(sql, serverFiles.read, logger), publicReadLimit),
+)
+// A signed-in person writes a comment; it waits for an operator before anyone reads it.
+app.route(
+  "/blog/posts/:slug/comments",
+  createBlogCommentsRoute({
+    auth: signIn.auth,
+    mutationGuards,
+    limit: createBlogCommentRateLimit({
       store: (keyPrefix) => createRedisRateLimitStore(kv, { keyPrefix }),
-      onStoreError: (error) =>
-        log("error: public read rate limit store failed and was let pass", error),
     }),
-  ),
+    create: (slug, userId, body) => new PostgresBlogComments(sql).create(slug, userId, body),
+  }),
 )
 // The public website names the contact links in its footer and its structured data.
-app.route("/contact-links", createPublicContactLinksRoute(createPublicContactLinksRead(sql)))
+app.route(
+  "/contact-links",
+  createPublicContactLinksRoute(createPublicContactLinksRead(sql), publicReadLimit),
+)
 // The public website shows the catalog's published items, while the catalog is on.
-if (catalogSetup.on) {
-  app.route(
-    "/catalog",
-    createPublicCatalogRoute(
-      createPublicCatalogReads(
-        sql,
-        catalogSetup.settings,
-        serverFiles.read,
-        trackingSetup && {
-          setup: trackingSetup,
-          umami: trackingSetup.umami && createUmamiLinks(trackingSetup.umami),
-        },
-      ),
+mountPublicCatalogRoute(
+  app,
+  catalogSetup,
+  () =>
+    createPublicCatalogReads(
+      sql,
+      catalogSetup.settings,
+      serverFiles.read,
+      trackingSetup && {
+        setup: trackingSetup,
+        umami: trackingSetup.umami && createUmamiLinks(trackingSetup.umami, { log: logger }),
+      },
     ),
-  )
-}
+  publicReadLimit,
+)
+const subscriberRateLimits = createSubscriberRateLimits({
+  ...config.rateLimiter,
+  store: (keyPrefix) => createRedisRateLimitStore(kv, { keyPrefix }),
+  // Without a setup every subscriber route answers 503 before it spends a budget.
+  recipientKey: subscribersSetup
+    ? await createRecipientLimitKey(subscribersSetup)
+    : () => Promise.reject(new Error("subscriptions are off")),
+})
 // Visitors subscribe to mail. The worker signs and sends every mail; this checks the links.
 app.route(
   "/subscribers",
@@ -659,21 +792,29 @@ app.route(
     setup: subscribersSetup,
     store: (list) => createPostgresSubscriberStore(sql, { listId: list }),
     webAppUrl: config.webAppUrl,
-    rateLimits: createSubscriberRateLimits({
-      ...config.rateLimiter,
-      store: (keyPrefix) => createRedisRateLimitStore(kv, { keyPrefix }),
-      // Without a setup every subscriber route answers 503 before it spends a budget.
-      recipientKey: subscribersSetup
-        ? await createRecipientLimitKey(subscribersSetup)
-        : () => Promise.reject(new Error("subscriptions are off")),
-    }),
+    rateLimits: subscriberRateLimits,
     requestConfirmMail: (list, email, language) =>
-      enqueueSubscriberMail(sql, SUBSCRIBER_CONFIRM_MAIL_JOB, list, email, language),
+      enqueueSubscriberMail(
+        sql,
+        SUBSCRIBER_CONFIRM_MAIL_JOB,
+        list,
+        email,
+        language,
+        requestTrace(),
+      ),
     requestWelcomeMail: (list, email, language) =>
-      enqueueSubscriberMail(sql, SUBSCRIBER_WELCOME_MAIL_JOB, list, email, language),
+      enqueueSubscriberMail(
+        sql,
+        SUBSCRIBER_WELCOME_MAIL_JOB,
+        list,
+        email,
+        language,
+        requestTrace(),
+      ),
     rememberLanguage: (list, email, language) =>
       rememberSubscriberLanguage(sql, list, email, language),
-    log: console,
+    log: consoleLog,
+    botCheck,
   }),
 )
 // Visitors write to the owner from the website's contact page (docs/contact.md). The worker mails
@@ -686,9 +827,20 @@ app.route(
       store: (keyPrefix) => createRedisRateLimitStore(kv, { keyPrefix }),
       onStoreError: (error) =>
         log(`contact rate limit store failed, letting the message through: ${error}`),
+      limit: config.contactMessagesPerHour,
     }),
     store: (message) => storeContactMessage(sql, message),
     log,
+  }),
+)
+// The weekly digest's one-click unsubscribe: the worker signs the link, this checks it.
+app.route(
+  "/weekly-digest",
+  createWeeklyDigestRoute({
+    tokens: subscribersSetup ? createWeeklyDigestTokens(subscribersSetup) : null,
+    webAppUrl: config.webAppUrl,
+    tokenByIp: subscriberRateLimits.tokenByIp,
+    turnOff: async (userId) => void await db.weeklyDigest.save(userId, { on: false }),
   }),
 )
 if (config.isDev) {
@@ -699,7 +851,8 @@ if (config.isDev) {
       isDev: config.isDev,
       db,
       sql,
-      freePlanAllowsNothing: billingSetup.provider !== null && freePlanAllowsNothing(),
+      billingOn: billingSetup.provider !== null,
+      freePlanAllowsNothing: freePlanAllowsNothing(),
       closeSockets: (userId) => realtime.closeUser(userId, "closed by a development script", 1012),
       forgetCodeBudget: async (email, client) => {
         await createRedisRateLimitStore(kv, { keyPrefix: EMAIL_CODE_STORE })
@@ -717,31 +870,28 @@ if (config.isDev) {
   )
 }
 
-// Group changes and access losses announced by Postgres become hints on the open sockets.
-await listenForGroupNews(listenSql, realtime, log)
-// A batch of engine changes discards the kept pages and becomes a hint.
-await listenForEngineNews(listenSql, () => engineReaders(sql), realtime, log, {
-  overview: overviews,
-  projects: projectOverviews,
-})
+// Group changes and access losses announced by Postgres become hints on the open sockets; a change
+// discards the kept pages first.
+await listenForGroupNews(listenSql, realtime, log, keptPages)
+// An engine change discards the kept pages at once; a batch of them becomes a hint.
+await listenForEngineNews(listenSql, () => engineReaders(sql), realtime, log, keptPages)
 // A change to a person's inbox becomes a hint on their sockets; the page reads the count.
 await listenForInboxNews(listenSql, realtime)
 // A picture the worker made ready or refused becomes a hint; the page reads the profile.
-await listenForPictureStates(listenSql, (userId) => realtime.notifyUserChange(userId))
+const notifyUser = (userId: number) => realtime.notifyUserChange(userId)
+await listenForPictureStates(listenSql, notifyUser, () => realtime.refreshInboxes())
 // Sockets whose session was signed out, expired or lost its second factor while open are closed
 // within this interval; the per-request check already refuses their frames.
 realtime.startRevalidation(REALTIME_REVALIDATE_INTERVAL_MS)
 
-// Expired sessions are swept every hour by each API process. A repeating worker job would run it
-// once for every instance instead.
+// Each API process sweeps expired sessions hourly. A worker job would sweep once for all instances.
 const SESSION_EXPIRE_INTERVAL = ONE_HOUR_IN_MILLISECONDS
 startIntervalRunner({
   task: () => signIn.expireSessions(),
   intervalMs: SESSION_EXPIRE_INTERVAL,
   onError: (error) => log(`error: session expiry failed, retrying next tick`, error),
 })
-// Every sign-in name a stranger types adds a row to the wrong-password counter; the ones that
-// decide nothing any more go each hour.
+// Any sign-in name can add a wrong-password counter. Prune stale counters hourly.
 startIntervalRunner({
   task: async () => void await prunePasswordFailures(sql),
   intervalMs: ONE_HOUR_IN_MILLISECONDS,

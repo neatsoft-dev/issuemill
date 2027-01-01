@@ -1,12 +1,13 @@
 /**
  * Holds `.dockerignore` to one rule: nothing under `infra/envs` or `infra/configs` enters a build
- * context. On the server those folders hold the env file and the Web Push private key, and every
- * image copies its whole context (`COPY . .`), so a gap here bakes secrets into an image layer.
+ * context. On the server those folders hold the env file and the Web Push private key, and images
+ * copy whole folders of the context (the Node and Bun ones all of it, `COPY . .`), so a gap here
+ * bakes secrets into an image layer.
  */
 
 import { expect } from "@std/expect"
 import { fromFileUrl } from "@std/path"
-import { PUBLISHED_GUIDES } from "../apps/mpa/docs-site.ts"
+import { PUBLISHED_GUIDES, PUBLISHED_IMAGES } from "../apps/mpa/docs-site.ts"
 
 const ROOT = fromFileUrl(new URL("../", import.meta.url))
 
@@ -76,7 +77,27 @@ Deno.test("keeps the server's env files and key files out of every build context
       "libs/server/.env",
     ]
   ) {
-    expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored: true })
+    expect(
+      { path, ignored: isIgnored(rules, path) },
+      `No env or key file enters a build context, or the image bakes in its secrets (tests/dockerignore.test.ts); add a .dockerignore rule that ignores the path below.`,
+    ).toEqual({ path, ignored: true })
+  }
+})
+
+Deno.test("keeps a Web Push key file out of every build context, in any folder", async () => {
+  const rules = await Deno.readTextFile(`${ROOT}.dockerignore`)
+  for (
+    const path of [
+      "vapid.json",
+      "apps/api/vapid.json",
+      "libs/server/push/vapid.json",
+      "infra/scripts/vapid.json.tmp",
+    ]
+  ) {
+    expect(
+      { path, ignored: isIgnored(rules, path) },
+      `No Web Push key file enters a build context, in any folder (tests/dockerignore.test.ts); add a .dockerignore rule that ignores the path below.`,
+    ).toEqual({ path, ignored: true })
   }
 })
 
@@ -150,13 +171,31 @@ Deno.test("lets in each screen demo's videos and posters the video route serves,
       ["media/queue/recipe/record.ts", true],
     ] as const
   ) {
-    expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored })
+    expect(
+      { path, ignored: isIgnored(rules, path) },
+      `The build context takes the demo video's WebM and MP4 and nothing else of media/demo/ (tests/dockerignore.test.ts); fix the media/demo rules in .dockerignore for the path below.`,
+    ).toEqual({ path, ignored })
+  }
+})
+
+Deno.test("lets in the admin panel video of apps/mpa/media/video", async () => {
+  const rules = await Deno.readTextFile(`${ROOT}.dockerignore`)
+  for (const name of [`admin-panel.webm`, `admin-panel.mp4`]) {
+    const path = `apps/mpa/media/video/${name}`
+    expect(
+      { path, ignored: isIgnored(rules, path) },
+      `The MPA image copies apps/mpa (apps/mpa/dockerfile.prod), so the admin panel video must stay in it or it answers 404; remove the .dockerignore rule that ignores the path below.`,
+    ).toEqual({ path, ignored: false })
   }
 })
 
 Deno.test("deploys each screen demo's video and poster files the build context lets in, the small posters the How it works pages ask for too", async () => {
   // The server builds the MPA image from what rsync copied; a file missing there is a 500 on `/`.
   const include = (await Deno.readTextFile(`${ROOT}infra/deploy/include.txt`)).split("\n")
+  expect(
+    include.includes("apps/***"),
+    `The deploy copies apps/ whole, which holds apps/mpa/media/video; put the line apps/*** back in infra/deploy/include.txt.`,
+  ).toBe(true)
   for (
     const path of [
       "media/",
@@ -201,7 +240,10 @@ Deno.test("deploys each screen demo's video and poster files the build context l
       "media/queue/queue-poster-640.webp",
     ]
   ) {
-    expect({ path, deployed: include.includes(path) }).toEqual({ path, deployed: true })
+    expect(
+      { path, deployed: include.includes(path) },
+      `The deploy copies the demo video files the home page plays, or / answers 500 (tests/dockerignore.test.ts); add the line below to infra/deploy/include.txt.`,
+    ).toEqual({ path, deployed: true })
   }
 })
 
@@ -215,7 +257,10 @@ Deno.test("keeps the browser tests out of every build context", async () => {
       "e2e/spa/page.ts",
     ]
   ) {
-    expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored: true })
+    expect(
+      { path, ignored: isIgnored(rules, path) },
+      `The browser tests' folders stay out of every build context (tests/dockerignore.test.ts); add a .dockerignore rule that ignores the path below.`,
+    ).toEqual({ path, ignored: true })
   }
 })
 
@@ -226,7 +271,10 @@ Deno.test("writes every exception as a path or a path/**, so BuildKit reads only
   const exceptions = rules.split("\n").map((line) => line.trim()).filter((line) =>
     line.startsWith("!")
   )
-  expect(exceptions.filter((line) => !/^![^*?[\\]+(\/\*\*)?$/.test(line))).toEqual([])
+  expect(
+    exceptions.filter((line) => !/^![^*?[\\]+(\/\*\*)?$/.test(line)),
+    `A .dockerignore exception is a plain path or a path/**, so BuildKit opens no other folder (tests/dockerignore.test.ts); rewrite each line below without another wildcard.`,
+  ).toEqual([])
 })
 
 Deno.test("still sends what the images need", async () => {
@@ -234,12 +282,17 @@ Deno.test("still sends what the images need", async () => {
   for (
     const path of [
       "apps/api/index.ts",
-      "libs/ui/frame.tsx",
+      "libs/ui/shell/frame.tsx",
       "infra/scripts/db-migrate.ts",
       "deno.lock",
+      // deno install --frozen compares deno.lock with the npm overrides in package.json.
+      "package.json",
     ]
   ) {
-    expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored: false })
+    expect(
+      { path, ignored: isIgnored(rules, path) },
+      `The build context keeps what the images need (tests/dockerignore.test.ts); let the path below into .dockerignore with a ! exception.`,
+    ).toEqual({ path, ignored: false })
   }
 })
 
@@ -278,7 +331,10 @@ Deno.test("deploys every folder the image builds from", async () => {
     const deployed = topOnly
       ? include.includes(`${folder}/`) && include.some((line) => line.startsWith(`${folder}/*`))
       : include.includes(`${folder}/***`)
-    expect({ folder, deployed }).toEqual({ folder, deployed: true })
+    expect(
+      { folder, deployed },
+      `The deploy copies every folder the build context lets in, or the build fails on the server only (tests/dockerignore.test.ts); add the folder below to infra/deploy/include.txt as <folder>/***, or as <folder>/ plus its files when only its top level is let in.`,
+    ).toEqual({ folder, deployed: true })
   }
 })
 
@@ -288,24 +344,41 @@ Deno.test("sends exactly the published guides of docs/, and deploys each one", a
   const rules = await Deno.readTextFile(`${ROOT}.dockerignore`)
   const include = (await Deno.readTextFile(`${ROOT}infra/deploy/include.txt`)).split("\n")
   const sent = [...rules.matchAll(/^!(docs\/.+)$/gm)].map((match) => match[1]).sort()
-  const files = PUBLISHED_GUIDES.map(({ file }) => file)
-  expect(sent).toEqual([...files].sort())
+  const files = [
+    ...PUBLISHED_GUIDES.map(({ file }) => file),
+    ...[...PUBLISHED_IMAGES.keys()].map((name) => `docs/${name}`),
+  ]
+  const guide =
+    `The build context and the deploy take exactly the published guides of PUBLISHED_DOCS (docs/writing-docs.md); fix the !docs/ lines in .dockerignore and the docs/ lines in infra/deploy/include.txt for the path below.`
+  expect(sent, guide).toEqual([...files].sort())
   for (const path of files) {
-    expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored: false })
+    expect({ path, ignored: isIgnored(rules, path) }, guide).toEqual({ path, ignored: false })
     // rsync copies a file only when the include list names each folder above it too.
     const folders = path.split("/").slice(0, -1).map((_, i, parts) =>
       `${parts.slice(0, i + 1).join("/")}/`
     )
     const deployed = [...folders, path].every((line) => include.includes(line))
-    expect({ path, deployed }).toEqual({ path, deployed: true })
+    expect({ path, deployed }, guide).toEqual({ path, deployed: true })
   }
   for (const path of ["docs/handoff.md", "docs/design/ui-layout.md", "docs/README.md"]) {
-    expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored: true })
+    expect({ path, ignored: isIgnored(rules, path) }, guide).toEqual({ path, ignored: true })
   }
 })
 
 Deno.test("lets the changelog the build reads into the build context", async () => {
   // `deno task changelog` writes it before the build; it is gitignored, not dockerignored.
   const rules = await Deno.readTextFile(`${ROOT}.dockerignore`)
-  expect(isIgnored(rules, "apps/mpa/changelog.json")).toBe(false)
+  expect(
+    isIgnored(rules, "apps/mpa/changelog.json"),
+    `The MPA's build reads apps/mpa/changelog.json from its context (tests/dockerignore.test.ts); let it in with a ! exception in .dockerignore.`,
+  ).toBe(false)
+})
+
+Deno.test("the image context includes a linked library and the empty vendor placeholder", async () => {
+  const rules = await Deno.readTextFile(`${ROOT}.dockerignore`)
+  for (const file of [`infra/vendor/.gitkeep`, `infra/vendor/ts-libs/platform/mod.ts`]) {
+    expect(isIgnored(rules, file), `Include ${file} in .dockerignore for the base image.`).toBe(
+      false,
+    )
+  }
 })

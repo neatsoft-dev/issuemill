@@ -2,7 +2,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { EngineQueueItem } from "@domain/engine"
-import { ENGLISH, PSEUDO } from "./i18n-testing.ts"
+import { ENGLISH, PSEUDO } from "./shell/i18n-testing.ts"
 import { leadLimitNote, queueOrder, stopAllMessage } from "./project-text.ts"
 
 const item = (issue: string, status: string): EngineQueueItem => ({
@@ -50,9 +50,15 @@ describe(`leadLimitNote`, () => {
     )
   })
 
-  it(`says no new run starts while the limit is 0 when it drops to 0`, () => {
+  it(`reminds that shared limits still apply when the project cap is removed`, () => {
     expect(leadLimitNote({ from: 3, to: 0, running: 1 }, ENGLISH)).toBe(
-      `Runs already going finish. No new one starts while the limit is 0.`,
+      `Shared limits still apply.`,
+    )
+  })
+
+  it(`treats a cap set from unlimited as a reduction`, () => {
+    expect(leadLimitNote({ from: 0, to: 1, running: 2 }, ENGLISH)).toBe(
+      `Runs already going finish. No new one starts until fewer than 1 run.`,
     )
   })
 

@@ -49,7 +49,6 @@ function judge(head: RecordedHead, checks: CheckRule = NO_RULE) {
     redFix: null,
     builtFor: null,
     checks,
-    failurePause: null,
     stopped: null,
   }
   const view = {

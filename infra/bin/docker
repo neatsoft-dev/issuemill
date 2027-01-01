@@ -9,10 +9,21 @@ self=$(readlink -f "$0")
 real=
 IFS=:
 for dir in $PATH; do
-  if [ -x "$dir/docker" ] && ! head -c 100 "$dir/docker" | grep -q agent-run-docker-shim; then
-    real=$dir/docker
-    break
-  fi
+  [ -x "$dir/docker" ] || continue
+  # Keep binary bytes in the pipe. Report a failed read separately from grep's status.
+  status=$(
+    exec 3>&1
+    { head -c 100 "$dir/docker" || echo failed >&3; } | grep -q agent-run-docker-shim
+    echo $?
+  )
+  case $status in
+    0) continue ;;
+    1) real=$dir/docker; break ;;
+    *)
+      echo "docker: cannot inspect $dir/docker" >&2
+      exit 1
+      ;;
+  esac
 done
 unset IFS
 if [ -z "$real" ]; then

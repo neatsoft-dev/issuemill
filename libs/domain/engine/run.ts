@@ -121,7 +121,7 @@ export interface RunMessage {
   id: string
   text: string
   sentAt: string
-  /** When the supervisor first wrote it to the run's messages folder; `null` until then. */
+  /** When the engine recorded that a hook had shown it to the agent; `null` until then. */
   deliveredAt: string | null
 }
 
@@ -165,7 +165,7 @@ export const RUN_MESSAGE_SENT_EVENT = `run.message_sent`
 
 /**
  * The old engine's event kinds the timeline shows. `start` holds the prompt and `tool` every call.
- * A new-engine run adds its pushes (`push-request`, `push-sent`; `@server/engine-run/read-run.ts`).
+ * A new-engine run adds its pushes (`push-request`, `push-sent`; `@server/engine-run/+lib.ts`).
  */
 export const TIMELINE_KINDS = [
   `note`,

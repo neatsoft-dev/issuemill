@@ -29,6 +29,9 @@ export default {
   "Blog.intro": "我们在做什么，以及一路上学到了什么。",
   "Blog.minutes": { "other": "· 阅读约 {count} 分钟" },
   "Blog.morePosts": "更多文章",
+  "Blog.comments": "评论",
+  "Blog.commentByNobody": "一位读者",
+  "Blog.writeComment": "写评论",
   "Blog.name": "{site} 博客",
   "Blog.newsLead":
     "有新文章发布或新功能上线时，给你发一封简短的邮件。通过邮件确认一次即可订阅，一键退订。",
@@ -49,6 +52,7 @@ export default {
   "NewsletterForm.email": "邮箱",
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "订阅",
+  "NewsletterForm.honeypot": "请将此栏留空",
   "NewsletterOff.lead": "想了解 {site} 的更新，可以在 GitHub 上关注它的版本发布。",
   "NewsletterOff.leadClosed": "想了解 {site} 的更新，可以给我留言。",
   "NewsletterOff.notice":
@@ -56,6 +60,7 @@ export default {
   "NewsletterOff.noticeTitle": "邮件简报已关闭",
   "NewsletterOff.releases": "GitHub 上的版本发布",
   "NewsletterOff.title": "{site} 邮件简报",
+  "NewsletterOff.signupUnavailable": "暂时无法订阅。请一分钟后重试。",
   "NewsletterPage.about": "关于邮件简报",
   "NewsletterPage.description": "确认或取消订阅 {site} 邮件简报。",
   "NewsletterPage.heading": "{site} 有新动态时，收到一封简短的邮件",
@@ -113,6 +118,8 @@ export default {
   "PostFigure.OfflineSyncDemo.device": "本设备",
   "PostFigure.OfflineSyncDemo.fallback":
     "离线时，新笔记会保存在设备上，并标为“等待同步”。网络恢复后，队列会按写入顺序发送到服务器。",
+  "PostFigure.OfflineSyncDemo.noScript":
+    "显示的是离线状态，有一条笔记在等待同步。开启 JavaScript 即可亲自试试。",
   "PostFigure.OfflineSyncDemo.full": "演示用的笔记已经够了。",
   "PostFigure.OfflineSyncDemo.lead": "先在离线状态下写一条笔记，再把网络打开。",
   "PostFigure.OfflineSyncDemo.network": "网络",
@@ -130,8 +137,7 @@ export default {
   "PostFigure.QueueOrder.caption":
     "队列自己的规则，缩小到一个所有 issue 都未关闭的仓库。你的设置不会离开这个页面。",
   "PostFigure.QueueOrder.fallback":
-    "在文章的例子里，#105（p1-critical）下一个开始，#102（p1-tooling）等里程碑，#103 等 #104，#104 在队列中，而只要里程碑还有工作，#101 就不进计划。",
-  "PostFigure.QueueOrder.held": "等里程碑",
+    "在文章的例子里，#105（p1-critical）下一个开始，#103 等 #104，#104 在队列中，#102（p1-tooling）排在里程碑之后，而只要里程碑还有工作，#101 就不进计划。",
   "PostFigure.QueueOrder.issue101": "把笔记导出为 CSV",
   "PostFigure.QueueOrder.issue102": "加快测试脚本",
   "PostFigure.QueueOrder.issue103": "注册页面",
@@ -142,20 +148,21 @@ export default {
   "PostFigure.QueueOrder.milestone": "在里程碑中",
   "PostFigure.QueueOrder.next": "下一个开始",
   "PostFigure.QueueOrder.noLabel": "无优先级",
-  "PostFigure.QueueOrder.none": "没有可以开始的：计划中的 issue 都在等待。",
+  "PostFigure.QueueOrder.none": "没有可以开始的：计划中的 issue 都在等待。顺序：{order}。",
   "PostFigure.QueueOrder.nothing": "无",
   "PostFigure.QueueOrder.order": "队列顺序",
   "PostFigure.QueueOrder.out": "不在计划中",
   "PostFigure.QueueOrder.queued": "排队中",
-  "PostFigure.QueueOrder.status": "下一个开始：#{issue}。",
+  "PostFigure.QueueOrder.status": "下一个开始：#{issue}。顺序：{order}。",
   "PostFigure.QueueOrder.title": "用五个 issue 试试队列的规则",
   "PostFigure.QueueOrder.waits": "等 #{issue}",
   "PostFigure.QueueOrder.why.backlog": "待办，最早的在前。",
   "PostFigure.QueueOrder.why.critical": "p1-critical 排第一。",
   "PostFigure.QueueOrder.why.later": "待办：等里程碑没有可开始的工作时才进计划。",
-  "PostFigure.QueueOrder.why.low": "p4-low 不在里程碑中就不进队列。",
-  "PostFigure.QueueOrder.why.milestone": "在里程碑中，最早的在前。",
-  "PostFigure.QueueOrder.why.tooling": "p1-tooling 排第二。",
+  "PostFigure.QueueOrder.why.low": "p4-low：里程碑没有可开始的任务后，排在其余待办事项之后。",
+  "PostFigure.QueueOrder.why.milestone": "在里程碑中：p1-tooling 优先，然后最早的在前。",
+  "PostFigure.QueueOrder.why.tooling":
+    "p1-tooling 排在里程碑之后，除非整个里程碑都在等待，或里程碑需要先完成它。",
   "PostFigure.WeeklyPace.ahead": { "other": "比匀速快 {points} 个百分点。" },
   "PostFigure.WeeklyPace.behind": { "other": "比匀速慢 {points} 个百分点。" },
   "PostFigure.WeeklyPace.caption":
@@ -183,6 +190,10 @@ export default {
   "SubscribeForm.sentText": "我们已向你发送了一个确认订阅的链接，三天内有效。",
   "SubscribeForm.sentTitle": "请查收邮件",
   "SubscribeForm.submit": "订阅",
+  "SubscribeForm.botCheckHandoff":
+    "还差一步：下方的验证通过后，本页会自动提交订阅。如果没有反应，请点击“订阅”。",
+  "SubscribeForm.botCheckRefused": "请先完成人机验证，然后重试。",
+  "SubscribeForm.botCheckNoScript": "人机验证需要 JavaScript。请在浏览器中启用它后再订阅。",
   "SubscribeForm.title": "通过邮件获取最新动态",
   "SubscriptionConfirm.askAgain": "重新获取链接",
   "SubscriptionConfirm.confirming": "正在确认…",
@@ -400,7 +411,7 @@ export default {
     "所以，请把 {site} 放在这样的服务器和用户下：上面只有你愿意让智能体接触到的东西。",
   "Security.loginsTitle": "它用的是谁的订阅和登录",
   "Security.loginsText1":
-    "你的。每次运行都用你为该项目选择的 <subscription>Claude 订阅</subscription>登录，费用计入该订阅。{site} 不接受 API 密钥，运行也绝不会退而改用其他账号。",
+    "你的。每次 Claude Code 运行都用你为所属项目选择的账号登录：<subscription>Claude 订阅</subscription>或 Anthropic API 密钥。费用计在这个账号上。只有当你把两个账号放进同一个群组时，运行才可能改用另一个账号启动。",
   "Security.loginsText2":
     "Claude 登录是你服务器上的一个文件，只在运行启动时交给 Claude Code。{site} 的命令行、日志、页面和数据库行中都不包含它。GitHub 上的工作使用你提供给这台服务器的 GitHub 登录。",
   "Security.termsTitle": "Anthropic 的条款怎么说",
@@ -420,7 +431,7 @@ export default {
   "Security.stopLimit":
     "<b>每日预算。</b>每个账号都有以美元计的<limit>每日预算</limit>。达到后，这个账号在第二天之前不会启动新的运行；已经在进行的运行会做完。新账号从 $0 开始，所以在你设置预算之前什么都不会运行。",
   "Security.stopPause":
-    "<b>暂停。</b>“限额”页面可以暂停新的运行，直到你选定的时间，或直到你恢复。连续两次主管运行失败时，{site} 也会自行暂停一段时间，然后重试；如果仍然失败，就会通知你。",
+    "<b>暂停。</b>“限额”页面可以暂停新的运行，直到你选定的时间，或直到你恢复。如果某个账号上的主管运行连续两次失败，{site} 会暂时不在这个账号上启动新的主管运行，过一段时间再重试；要是一直失败，就会通知你。",
   "Security.stopNow": "<b>停止。</b>在运行的页面上，可以立即停止它，或要求它在 10 分钟内收尾。",
   "Security.reviewTitle": "评审、CI，以及它们可能漏掉的东西",
   "Security.reviewText1":
@@ -468,13 +479,13 @@ export default {
   "Dev.short5": "每个账号都有以美元计的每日预算。每周用量节奏只用来给工作排序，不会叫停任何东西。",
   "Dev.queueTitle": "队列如何挑选下一个 Issue",
   "Dev.queueOrder":
-    "队列只读取你自己创建的、未关闭的 GitHub Issue，从不读取别人写的 Issue。带 <code>p1-critical</code> 标签的 Issue 最先。然后是最早到期的里程碑，带 <code>p1-tooling</code> 标签的工具修复要等它的工作完成。没有里程碑时，就从待办列表中取。",
+    "队列只读取你自己创建的、未关闭的 GitHub Issue，从不读取别人写的 Issue。带 <code>p1-critical</code> 标签的 Issue 最先。然后是最早到期的里程碑。带 <code>p1-tooling</code> 标签的工具修复使用里程碑空出的运行名额；如果里程碑需要先完成这些修复，它们就排在里程碑前面。没有里程碑时，就从待办列表中取。",
   "Dev.queuePlan":
     "规划运行同样是 Claude Code，它为每个仓库的待办列表排好顺序。代码再按这个顺序挑选。在下一次规划运行之前，新 Issue 的位置由代码自己决定。",
   "Dev.queueBlocked":
     "GitHub 显示被某个未关闭 Issue 阻塞的 Issue 会等待。阻塞它的 Issue 一关闭，它就回到队列中。",
   "Dev.queueProjects":
-    "在多个项目之间，由代码根据你在“优先级”页面的设置决定下一个处理谁的 Issue。超过你设定的最长等待时间仍未运行的项目排在最前。然后是你今天聚焦的项目。之后，共享模式按各项目在过去 24 小时的权重分配运行，严格模式则按你设定的顺序。",
+    "在多个项目之间，由代码根据你在“优先级”页面的设置决定下一个处理谁的 Issue。超过你设定的最长等待时间仍未运行的项目排在最前。之后，按各项目的权重分配过去 24 小时内的运行，不相上下时按你设定的顺序。",
   "Dev.runsTitle": "每个 Issue 一次主管运行，各有独立的 worktree",
   "Dev.runsLead":
     "每个 Issue 有一次主管运行：带着书面任务说明、以无头模式运行的 Claude Code，在独立的 git worktree 和独立的分支上工作。主管运行负责发起拉取请求，并修复失败的地方。",
@@ -487,7 +498,8 @@ export default {
   "Dev.unitTitle": "每次运行都是一个带时限和上限的 systemd 单元",
   "Dev.unitLead":
     "每次运行通过 <code>systemd-run --user</code>，以临时的 systemd 用户单元启动。启动它的进程结束后，单元仍会继续存在，并由 systemd 强制执行它的限制：",
-  "Dev.unitDeadline": "时限。主管运行有 3 小时，到时 systemd 会停止它。",
+  "Dev.unitDeadline":
+    "最后一道防线。主管运行工作满 3 小时后，引擎会自行停止它；如果引擎没能停止某次运行，就由这个时限来结束它。",
   "Dev.unitKill": "单元停止时，这次运行启动的所有进程都会随之停止。",
   "Dev.unitMemory": "内存最多 8 GB。",
   "Dev.unitTasks": "进程和线程最多 4,000 个。",
@@ -639,7 +651,7 @@ export default {
     "OpenAI Codex、GitHub Copilot、Google Jules 和 Devin 在各自厂商的云上执行你的任务。",
   "CmpHosted.short2": "从我读过的页面看，它们每一个都要从人交给它的任务开始。",
   "CmpHosted.short3":
-    "{site} 只运行 Claude Code。如果你的团队主要用 ChatGPT、GitHub 或 Google 的工具，那家厂商的智能体更合适。",
+    "{site} 是为 Claude Code 打造的。它也能运行 OpenAI Codex 和 Google Antigravity，但这项支持仍处于实验阶段。如果你的团队主要用 ChatGPT、GitHub 或 Google 的工具，那家厂商的智能体更合适。",
   "CmpHosted.factsTitle": "逐一看托管智能体",
   "CmpHosted.factsText": "每一条都链接到我阅读的厂商页面，并注明日期。价格以美元计，不含税。",
   "CmpHosted.codexWhere": "在云上为每项任务分配独立的工作空间，等你准备好了再开拉取请求。",
@@ -732,7 +744,7 @@ export default {
   "Hiw.short5": "需要你做选择的任务会等你；每天早上，一份简短的报告告诉你发生了什么。",
   "Hiw.queueTitle": "队列：接下来做什么",
   "Hiw.queueText":
-    "你项目中未关闭的 GitHub Issue 会成为任务，但里程碑之外的低优先级 Issue 和标记为等你处理的 Issue 除外。由代码而不是 AI 模型给它们排序：关键工作优先，然后是最近到期的里程碑，最后是其余的待办事项。被另一项未关闭任务阻塞的任务，会等那项任务关闭。",
+    "你项目中未关闭的 GitHub Issue 会成为任务，但标记为等你处理的 Issue 除外。由代码而不是 AI 模型给它们排序：关键工作优先，然后是最近到期的里程碑，最后是其余的待办事项，低优先级的排在末尾。被另一项未关闭任务阻塞的任务，会等那项任务关闭。",
   "Hiw.queueLink": "队列如何工作",
   "Hiw.runTitle": "运行：智能体完成工作",
   "Hiw.runText":
@@ -781,33 +793,31 @@ export default {
     "由代码而不是 AI 模型决定下一个处理哪个 <issue>GitHub Issue</issue>：依据它的标签、它所属的里程碑，以及阻塞它的 Issue。同一时间只有一次<run>运行</run>处理同一个 Issue。",
   "HiwQueue.seeTitle": "你会看到什么",
   "HiwQueue.see1":
-    "面板的“优先级”页面设定各个项目如何分配工作。每个项目有一个 0 到 10 的权重，你还可以把某个项目标为“今天重点”，让它排在最前。你也可以设定任何项目最多等多久就轮到它：默认六小时，可以修改。",
+    "面板的“优先级”页面设定各个项目如何分配工作。每个项目有一个 0 到 10 的权重。你也可以设定任何项目最多等多久就轮到它：默认六小时，可以修改。",
   "HiwQueue.see2":
-    "在同一页面的“分配”设置里，你可以从两种模式中选一种。分配模式以过去 24 小时为统计范围，按权重分配空出的运行名额；严格模式则按你设定的顺序依次分配。",
+    "空出的运行名额以过去 24 小时为统计范围，按权重分配：权重是两倍的项目，大约得到两倍的运行时间。不相上下时，按你在同一页面设定的顺序。",
   "HiwQueue.decidesTitle": "它如何决定",
   "HiwQueue.decides1":
-    "在一个项目内部，关键工作优先。接下来是最近到期的里程碑中的 Issue，最后是其余的待办事项，按上一次规划运行设定的顺序排列。修复智能体所用工具的任务，会在里程碑还有工作时等待，除非里程碑需要它们。",
+    "在一个项目内部，关键工作优先。接下来是最近到期的里程碑中的 Issue，最后是其余的待办事项，按上一次规划运行设定的顺序排列。修复智能体所用工具的任务使用里程碑空出的运行名额；如果里程碑需要先完成这些修复，它们就排在里程碑前面。",
   "HiwQueue.decides2":
-    "在项目之间，等待时间超过你设定上限的项目优先，然后是标为“今天重点”的项目。接着，在分配模式下，按权重计算运行时长最少的项目排在前面；两个项目接近时，由它们各自账号的<pace>每周用量节奏</pace>决定。在严格模式下，由你设定的顺序决定。",
+    "在项目之间，等待时间超过你设定上限的项目优先。接着，按权重计算运行时长最少的项目排在前面。两个项目接近时，先由它们各自账号的<pace>每周用量节奏</pace>决定，再由你设定的顺序决定。",
   "HiwQueue.decides3":
     "GitHub 显示被另一个未关闭 Issue 阻塞的 Issue 会等待。所有阻塞项关闭后，它会自动重新进入队列。",
   "HiwQueue.notTitle": "它不做什么",
   "HiwQueue.not1":
-    "如果一个 Issue 已经有运行在处理，它绝不会再启动第二次。当你的<server>服务器</server>很忙时，它不会启动任何新的运行：CPU 压力超过 40%，或者有四条以上的测试流水线在排队。",
+    "如果一个 Issue 已经有运行在处理，它绝不会再启动第二次。当你的<server>服务器</server>很忙时，它不会启动任何新的运行：CPU 压力超过 40%。修复和已经开始的工作会继续。",
   "HiwQueue.not2": "它不接陌生人的工作。别人写的 Issue 不会进入队列，而是在“等你处理”里等你。",
   "HiwQueue.exampleTitle": "来自实际使用",
   "HiwQueue.example1":
     "从 {from} 到 {to}，队列在我的 {projects} 个项目中启动了 {runs} 次运行，合并了 {merged} 个拉取请求。",
-  "HiwQueue.videoTitle": "队列如何挑选下一项任务，以及你如何改变顺序",
+  "HiwQueue.videoTitle": "队列如何挑选下一项任务，各个项目如何分配运行时间",
   "HiwQueue.video1": "标题卡：“{site}。工作原理：由代码挑选下一项任务。”",
-  "HiwQueue.video2":
-    "优先级页面按你希望完成的顺序列出项目：shop、ringmaster、seed、ts-libs 和 preact-components。每个项目旁的“今天重点”开关会把该项目排到第一，直到午夜。",
+  "HiwQueue.video2": "“优先级”页面显示各个项目的权重。issuemill 的权重是 3，seed 的权重是 2。",
   "HiwQueue.video3":
     "seed 项目的页面列出它的队列，每项任务都写明它为什么在那里。标为紧急的缺陷“Password reset link expires at once”排在最前。接着是里程碑 Teams 中的“Invite teammates by link”。然后是来自待办池的“Export notes as Markdown”。",
   "HiwQueue.video4":
-    "回到优先级页面，把 seed 移到列表顶部并保存顺序。页面提示 seed 将获得下一个空闲的运行。",
-  "HiwQueue.video5":
-    "在“现在”页面，下一次运行从 seed 的紧急缺陷开始。顺序是一条你能读懂、也能修改的规则，绝不是猜测。",
+    "回到“优先级”页面，点两次加号，把 seed 的权重从 2 调到 4。点击“保存”后，seed 就能分到更多运行时间。",
+  "HiwQueue.video5": "“现在”页面显示，下一次运行已开始处理 seed 的紧急缺陷。",
   "HiwQueue.video6": "结尾卡：“antonshubin.com”。",
   "HiwReviewer.title": "合并前的 AI 代码评审：{site} 如何把关",
   "HiwReviewer.description":
@@ -854,7 +864,7 @@ export default {
   "HiwLimits.see1":
     "“限额”页面显示每个账号今天的花费与每日预算的对比，以及一行显示它的<pace>每周用量节奏</pace>，例如“落后于节奏：本周还剩 62% · 30 小时后重置”。",
   "HiwLimits.see2":
-    "每个账号负责用它登录的那些项目。一次运行总是使用自己项目的账号，从不借用别的账号。",
+    "每个账号负责用它登录的那些项目。一次运行使用自己项目的账号，只有当你把两个账号放进同一个群组时，它才可能改用另一个账号启动。",
   "HiwLimits.decidesTitle": "它如何决定",
   "HiwLimits.decides1":
     "这里的“一天”按你所在的时区计算。预算可以设为 $0 起的任意整数美元金额，设为 $0 的账号不会启动任何运行。",
@@ -988,7 +998,8 @@ export default {
     "每次运行都产出完成的代码。从 {from} 到 {to}，在我的项目上，{runs} 次运行中有 {done} 次完成了任务，{parked} 次把任务交给了下一次运行；其余的向我提问、被阻塞或失败了。",
   "Service.limitTerms":
     "Anthropic 会保持现在的条款和用量上限不变。如果它们变了，你的订阅能做的事也可能随之改变。",
-  "Service.limitAgents": "支持 Claude Code 以外的智能体。目前 {site} 只运行 Claude Code。",
+  "Service.limitAgents":
+    "支持 Claude Code 以外的智能体。{site} 也能运行其他一些智能体，但这项支持仍处于实验阶段。",
   "Service.questionsTitle": "常见问题",
   "Service.otherTitle": "不太合适？",
   "Service.cardSetup": "部署，固定价格 {setup}",

@@ -15,16 +15,16 @@ export const DEMO_VIDEO = {
   width: 1280,
   height: 800,
   /** The length, rounded to whole seconds. */
-  seconds: 56,
+  seconds: 53,
   /** The MP4's size, as the download link names it. */
-  mp4Size: `1.5 MB`,
+  mp4Size: `1.4 MB`,
   /** When the recording was published, with its timezone, for the JSON-LD and the sitemap. */
-  uploadDate: `2026-12-04T02:49:00+07:00`,
+  uploadDate: `2026-12-29T12:03:00+07:00`,
   /** What the video shows, one sentence per shot, for a reader who cannot watch it. */
   transcript: [
     `A title card: "Issuemill. Work done, checked and merged while you're away."`,
     `Now: one run is working on an issue, "Monthly spending summary by email", and today's spend is well under the daily limit.`,
-    `Priorities: the issue's project, pursekin, is first on the list and today's focus, which is why its issue went next.`,
+    `Priorities: the issue's project, shop, is first on the list, which is why its issue went next.`,
     `The run's page: its line changes as it works, with no reload, and then it opens the change for review.`,
     `A separate reviewer checks the change and passes it, and the change merges by itself.`,
     `Next morning, the digest lists what merged overnight and the two questions that wait for the owner.`,
@@ -56,7 +56,7 @@ export const HOW_IT_WORKS_VIDEO = {
   /** The MP4's size. */
   mp4Size: `2.2 MB`,
   /** When the recording was published, with its timezone, for the JSON-LD and the sitemap. */
-  uploadDate: `2026-12-04T23:44:00+07:00`,
+  uploadDate: `2026-12-29T12:18:00+07:00`,
   /** What the clip shows, the player's name: a key. */
   title: `Hiw.videoTitle`,
   /** What the video shows, one sentence per shot, for a reader who cannot watch it: keys. */
@@ -192,11 +192,11 @@ export const LIMITS_VIDEO = {
   width: 1280,
   height: 800,
   /** The length, rounded to whole seconds. */
-  seconds: 56,
+  seconds: 57,
   /** The MP4's size. */
-  mp4Size: `1.5 MB`,
+  mp4Size: `1.6 MB`,
   /** When the recording was published, with its timezone, for the JSON-LD and the sitemap. */
-  uploadDate: `2026-12-10T06:48:00+07:00`,
+  uploadDate: `2026-12-29T12:28:00+07:00`,
   /** What the clip shows, the player's name: a key. */
   title: `HiwLimits.videoTitle`,
   /** What the video shows, one sentence per shot, for a reader who cannot watch it: keys. */
@@ -259,11 +259,11 @@ export const QUEUE_VIDEO = {
   width: 1280,
   height: 800,
   /** The length, rounded to whole seconds. */
-  seconds: 49,
+  seconds: 44,
   /** The MP4's size. */
-  mp4Size: `1.3 MB`,
+  mp4Size: `1.1 MB`,
   /** When the recording was published, with its timezone, for the JSON-LD and the sitemap. */
-  uploadDate: `2026-12-10T10:33:00+07:00`,
+  uploadDate: `2026-12-29T13:03:00+07:00`,
   /** What the clip shows, the player's name: a key. */
   title: `HiwQueue.videoTitle`,
   /** What the video shows, one sentence per shot, for a reader who cannot watch it: keys. */

@@ -3,6 +3,8 @@
  * Escape, a refused text, a conflict), each project's stepper, `j` and `k`, and the loading, error, empty
  * and offline states, and the line under each setting that says who changed it last.
  */
+import { ProjectsScreen, type ProjectsScreenProps } from "./projects-screen.tsx"
+import { leadLimitId, LIMITS_COPY_ID, LIMITS_OFFLINE_ID, liveId } from "./limits-parts.tsx"
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
 import { FakeTime } from "@std/testing/time"
@@ -22,18 +24,14 @@ import {
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
-import { ARABIC, ENGLISH } from "./i18n-testing.ts"
+import { ARABIC, ENGLISH } from "./shell/i18n-testing.ts"
 import {
   CEILING_ID,
   groupLimitEdit,
-  leadLimitId,
-  LIMITS_COPY_ID,
-  LIMITS_OFFLINE_ID,
   LimitsScreen,
   type LimitsScreenProps,
-  liveId,
   LOAD_BUTTON,
-  loadFieldId,
+  LOAD_FIELD_ID,
   type LoadLimitsRefusal,
   PAUSE_BUTTON,
   pauseEndAt,
@@ -41,7 +39,7 @@ import {
 import { type LimitsPushes, PUSH_TEST_BUTTON } from "./limits-pushes.tsx"
 import { BUDGET_TEXT } from "./budget-field.tsx"
 import { LIMITS_TEXT } from "./limits-text.ts"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { LOADING_DELAY_MS as SKELETON_DELAY_MS } from "./notes/notes-screen.tsx"
 
 const row = (over: Partial<ProjectListRow> = {}): ProjectListRow => ({
   name: `shop`,
@@ -68,6 +66,7 @@ const own = {
   location: globalThis.location,
   HTMLElement: globalThis.HTMLElement,
   Event: globalThis.Event,
+  FormData: globalThis.FormData,
   getComputedStyle: globalThis.getComputedStyle,
 }
 
@@ -77,6 +76,8 @@ beforeAll(() => {
     location: window.location,
     HTMLElement: window.HTMLElement,
     Event: window.Event,
+    // EnhancedForm reads a form with `new FormData(form)`, which only the DOM's own can do.
+    FormData: window.FormData,
     getComputedStyle: window.getComputedStyle.bind(window),
   })
 })
@@ -121,6 +122,40 @@ const newCalls = (): Calls => ({
   loads: [],
 })
 
+async function mountProjects(props: Partial<ProjectsScreenProps> = {}): Promise<Calls> {
+  const calls = newCalls()
+  if (!root) {
+    root = document.createElement(`div`)
+    document.body.append(root)
+  }
+  await act(() =>
+    render(
+      <I18nContext.Provider value={ENGLISH}>
+        <FormatContext.Provider value={formats}>
+          <ProjectsScreen
+            projects={PROJECTS}
+            failure={null}
+            onRetry={() => {}}
+            online
+            canEdit
+            leadLimitOf={() => ({ value: null, message: null })}
+            onLeadLimit={(name, next) => calls.limits.push([name, next])}
+            liveMessageOf={() => null}
+            onLive={(name, live) => {
+              calls.lives.push([name, live])
+              return Promise.resolve()
+            }}
+            projectHref={(name) => `/projects/${name}`}
+            {...props}
+          />
+        </FormatContext.Provider>
+      </I18nContext.Provider>,
+      root!,
+    )
+  )
+  return calls
+}
+
 /** Renders the page with `props` over the defaults; a second call re-renders the same root. */
 async function mount(
   props: Partial<LimitsScreenProps> = {},
@@ -136,6 +171,7 @@ async function mount(
       <I18nContext.Provider value={translator}>
         <FormatContext.Provider value={formats}>
           <LimitsScreen
+            canEditPriorities
             groupLimits={[PERSONAL]}
             onGroupLimit={(_group, next) => {
               calls.saved.push(next)
@@ -144,8 +180,6 @@ async function mount(
             projects={PROJECTS}
             projectsFailure={null}
             onRetryProjects={() => calls.retried.projects++}
-            leadLimitOf={() => ({ value: null, message: null })}
-            onLeadLimit={(name, next) => calls.limits.push([name, next])}
             engine={{ pause: null, ceiling: 4 }}
             pauseMessage={null}
             onPause={(reason, until) => {
@@ -159,13 +193,7 @@ async function mount(
               calls.loads.push(next)
               return Promise.resolve(null)
             }}
-            liveMessageOf={() => null}
-            onLive={(name, live) => {
-              calls.lives.push([name, live])
-              return Promise.resolve()
-            }}
             online
-            projectHref={(name) => `/projects/${name}`}
             navigate={() => {}}
             {...props}
           />
@@ -223,6 +251,14 @@ async function press(key: string, target?: Element | null) {
   })
 }
 
+/**
+ * Presses Enter in a form's `field`: the browser then clicks the form's submit button, which
+ * happy-dom does not do by itself.
+ */
+async function enterInForm(field: HTMLInputElement | null) {
+  await click(field?.form?.querySelector(`button[type="submit"]`) ?? null)
+}
+
 /** Opens the default group's limit field and types `typed` over the number in it. */
 async function type(typed: string) {
   await click(editButton())
@@ -243,50 +279,53 @@ describe(`The Limits page`, () => {
     expect(one(`limits-group-spent`)?.getAttribute(`dir`)).toBe(`auto`)
   })
 
-  it(`titles the page and shows a group's limit, its spend today and each project in the API's order`, async () => {
+  it(`titles the page and shows a group's limit, its spend today and a link to Projects`, async () => {
     await mount()
     expect(text(`page-title`)).toBe(`Limits`)
     expect(document.body.textContent).toContain(`What the lead may spend and run`)
     expect(text(`limits-group-spent`)).toBe(`$42.00 of $300 spent today`)
     expect(editButton()?.getAttribute(`aria-label`)).toBe(`Change Personal's daily limit, now $300`)
     expect(editButton()?.textContent).toBe(`$300`)
-    const rows = all(`limits-row`)
-    expect(rows.map((row) => row.querySelector(`dt`)?.textContent)).toEqual([`shop`, `seed`])
-    expect(all(`limits-running`).map((e) => e.textContent)).toEqual([`2 running`, `None running`])
-    expect(stepper(`shop`)?.textContent).toBe(`3`)
-    expect(stepper(`shop`)?.getAttribute(`aria-label`)).toBe(`Lead limit of shop`)
-    expect(stepper(`seed`)?.getAttribute(`aria-valuetext`)).toBe(`Off`)
+    expect(one(`limits-projects`)?.querySelector(`a`)?.getAttribute(`href`)).toBe(`/projects`)
+    expect(all(`limits-row`)).toHaveLength(0)
   })
 
-  it(`links each row to its project in an accent, finger-sized target named after it`, async () => {
-    await mount()
-    const links = all(`limits-view-project`) as HTMLAnchorElement[]
-    expect(links.map((link) => link.getAttribute(`href`))).toEqual([
-      `/projects/shop`,
-      `/projects/seed`,
-    ])
-    expect(links.map((link) => link.getAttribute(`aria-label`))).toEqual([
-      `View shop`,
-      `View seed`,
-    ])
-    for (const link of links) {
-      expect(link.className.split(` `)).toEqual(
-        expect.arrayContaining([
-          `min-h-11`,
-          `sm:min-h-9`,
-          `inline-flex`,
-          `items-center`,
-          `text-primary`,
-          `hover:underline`,
-        ]),
+  it(`shows the controls beside each project's activity in the API's order`, async () => {
+    await mountProjects()
+    const rows = all(`projects-row`)
+    expect(all(`projects-row-link`).map((link) => link.textContent)).toEqual([`shop`, `seed`])
+    expect(rows[0].textContent).toContain(`2 of 3 running`)
+    expect(stepper(`shop`)?.textContent).toBe(`3`)
+    expect(stepper(`shop`)?.getAttribute(`aria-label`)).toBe(`Lead limit of shop`)
+    expect(stepper(`seed`)?.getAttribute(`aria-valuetext`)).toBe(`Unlimited`)
+  })
+
+  it(`links to priorities by permission and explains zero beside project controls`, async () => {
+    for (const canEdit of [true, false]) {
+      await mountProjects({ canEdit })
+      const link = root?.querySelector(`a[href="/priorities"]`)
+      expect(link?.textContent).toBe(canEdit ? `Edit priorities` : `View priorities`)
+      expect(root?.textContent).toContain(
+        `Runs that unblock issues and some merge follow-ups can exceed this limit.`,
       )
-      expect(link.className.split(` `)).not.toContain(`underline`)
+      expect(root?.textContent).toContain(`0 means Unlimited. Shared limits still apply.`)
+      expect(root?.querySelector(`a[href="/limits"]`)?.textContent).toBe(`Limits`)
+    }
+  })
+
+  it(`keeps controls read-only on a saved copy, offline, or without permission`, async () => {
+    for (const props of [{ readAt: COPY_AT }, { online: false }, { canEdit: false }]) {
+      const calls = await mountProjects(props)
+      expect(stepper(`shop`)?.getAttribute(`aria-disabled`)).toBe(`true`)
+      expect((liveSwitch(`shop`) as HTMLButtonElement).disabled).toBe(true)
+      await press(`ArrowUp`, stepper(`shop`))
+      expect(calls.limits).toEqual([])
     }
   })
 
   it(`ends with a row that links to Priorities in a finger-sized target`, async () => {
     await mount()
-    expect(text(`limits-priorities`)).toContain(`Which project gets the next free run`)
+    expect(text(`limits-priorities`)).toContain(`How projects share run time`)
     const link = one(`limits-priorities`)?.querySelector(`a`)
     expect(link?.getAttribute(`href`)).toBe(`/priorities`)
     expect(link?.textContent).toBe(`Edit priorities`)
@@ -847,6 +886,19 @@ describe(`A group's daily limit field`, () => {
     expect(calls.saved).toEqual([])
   })
 
+  it(`sends nothing on blur for the opening limit even after a newer read`, async () => {
+    const calls = await mount()
+    for (const typed of [`$300`, `300.00`]) {
+      await mount({}, calls)
+      await type(typed)
+      await mount({ groupLimits: [{ ...PERSONAL, limitUsd: 200 }] }, calls)
+      await act(() => field()!.blur())
+      await settle()
+      expect(field()).toBeNull()
+      expect(calls.saved).toEqual([])
+    }
+  })
+
   for (const typed of [`abc`, `150.5`, `-1`, `1e3`, `2147483648`]) {
     it(`refuses "${typed}" without sending it and keeps the field open with how to fix it`, async () => {
       const calls = await mount()
@@ -919,6 +971,44 @@ describe(`A group's daily limit field`, () => {
     expect(text(GROUP_EDIT)).toContain(message)
   })
 
+  it(`shows a newer read on refusal and ignores it once the field reopens`, async () => {
+    const calls = await mount()
+    await type(`150`)
+    await mount({
+      groupLimits: [{ ...PERSONAL, limitUsd: 200 }],
+      onGroupLimit: () => Promise.resolve(`Changed elsewhere`),
+    }, calls)
+    await press(`Enter`, field())
+    await settle()
+    expect(field()?.value).toBe(`$200`)
+    await press(`Escape`, field())
+    await mount({}, calls)
+    await type(`200`)
+    await press(`Enter`, field())
+    await settle()
+    expect(calls.saved).toEqual([200])
+  })
+
+  it(`uses the limit shown after a refusal for the next edit despite another read`, async () => {
+    const sent: number[][] = []
+    const onGroupLimit: LimitsScreenProps[`onGroupLimit`] = (_group, next, opened) => {
+      sent.push([next, opened])
+      return Promise.resolve(`Changed elsewhere`)
+    }
+    await mount({ onGroupLimit })
+    await type(`150`)
+    await press(`Enter`, field())
+    await settle()
+    await mount({ groupLimits: [{ ...PERSONAL, limitUsd: 200 }], onGroupLimit })
+    expect(field()?.value).toBe(`$200`)
+    await mount({ groupLimits: [{ ...PERSONAL, limitUsd: 100 }], onGroupLimit })
+    field()!.value = `75`
+    await press(`Enter`, field())
+    await settle()
+    expect(sent).toEqual([[150, 300], [75, 200]])
+    expect(field()?.value).toBe(`$100`)
+  })
+
   it(`keeps the typed number after a refusal while the limit stays the same`, async () => {
     await mount({ onGroupLimit: () => Promise.resolve(BUDGET_TEXT.budgetFailed) })
     await type(`150`)
@@ -965,7 +1055,7 @@ describe(`The group limits`, () => {
     expect(groupButton(OWN)?.getAttribute(`aria-label`)).toBe(
       `Change Clients's daily limit, now $50`,
     )
-    // The field gives its button the 44 px phone target (`TAP`).
+    // The field gives its button the 44 px phone target (`TOUCH_HEIGHT`).
     expect(one(groupLimitEdit(OWN))?.className).toContain(`[&>button]:min-h-11`)
   })
 
@@ -1071,7 +1161,7 @@ describe(`The group limits`, () => {
 
 describe(`The lead limits`, () => {
   it(`report each step of one row at once, from the buttons, the arrows, a digit, Home and End`, async () => {
-    const calls = await mount()
+    const calls = await mountProjects()
     await click(stepper(`shop`)!.parentElement!.querySelector(`button[aria-label="Increase"]`))
     await press(`ArrowDown`, stepper(`shop`))
     await press(`0`, stepper(`shop`))
@@ -1087,7 +1177,9 @@ describe(`The lead limits`, () => {
   })
 
   it(`show the value being saved over the one read`, async () => {
-    await mount({ leadLimitOf: (name) => ({ value: name === `seed` ? 5 : null, message: null }) })
+    await mountProjects({
+      leadLimitOf: (name) => ({ value: name === `seed` ? 5 : null, message: null }),
+    })
     expect(stepper(`seed`)?.textContent).toBe(`5`)
     expect(stepper(`shop`)?.textContent).toBe(`3`)
   })
@@ -1095,7 +1187,7 @@ describe(`The lead limits`, () => {
   it(`show why a change was refused under that row only, tied to its stepper`, async () => {
     const message =
       `The lead limit changed since you opened this page. It's now 4. Nothing was saved.`
-    await mount({
+    await mountProjects({
       leadLimitOf: (name) => ({ value: null, message: name === `seed` ? message : null }),
     })
     expect(all(`limits-lead-message`).map((e) => e.textContent)).toEqual([message])
@@ -1119,11 +1211,10 @@ async function typeReason(typed: string) {
 describe(`The engine group`, () => {
   it(`comes first, with the pause running, a quiet Pause… button and the ceiling's stepper`, async () => {
     await mount()
-    const groups = all(`limits-engine`).concat(all(`limits-groups`), all(`limits-leads`))
+    const groups = all(`limits-engine`).concat(all(`limits-groups`))
     expect(groups.map((group) => group.querySelector(`h2, h3`)?.textContent)).toEqual([
       `Engine`,
       `Group limits`,
-      `Lead limits`,
     ])
     expect(text(`limits-engine`)).toContain(
       `Pause stops new runs; runs already going finish. The ceiling caps lead runs across every project.`,
@@ -1138,7 +1229,7 @@ describe(`The engine group`, () => {
     expect(ceiling()?.getAttribute(`aria-label`)).toBe(`Lead ceiling`)
     expect(ceiling()?.textContent).toBe(`4`)
     expect(text(`limits-ceiling-row`)).toContain(
-      `The most lead runs at once across every project. Off: no ceiling.`,
+      `Maximum simultaneous lead runs across all projects. Off removes this ceiling. Project limits still apply.`,
     )
     expect(one(`limits-ceiling-help`)?.getAttribute(`dir`)).toBe(`auto`)
     // On a phone the stepper goes under the help text; from `sm` it sits beside it. The pause
@@ -1182,12 +1273,21 @@ describe(`The engine group`, () => {
 
   it(`keeps the pause dialog open and busy until the API answered`, async () => {
     let answer = () => {}
-    await mount({ onPause: () => new Promise<void>((resolve) => answer = resolve) })
+    let count = 0
+    await mount({
+      onPause: () =>
+        new Promise<void>((resolve) => {
+          count++
+          answer = resolve
+        }),
+    })
     await click(pauseButton())
     await typeReason(`deploy freeze`)
     await click(confirm())
     expect(dialog(`limits-pause-dialog`)?.open).toBe(true)
     expect(confirm()?.getAttribute(`aria-busy`)).toBe(`true`)
+    await click(confirm())
+    expect(count).toBe(1)
     answer()
     await settle()
     expect(dialog(`limits-pause-dialog`)).toBeNull()
@@ -1258,7 +1358,7 @@ describe(`The engine group`, () => {
     })
   }
 
-  it(`offers the seven end choices as one radio group named Resume, In 1 hour checked`, async () => {
+  it(`offers nine end choices as one radio group named Resume, In 1 hour checked`, async () => {
     await mount()
     await click(pauseButton())
     const radios = [
@@ -1271,11 +1371,147 @@ describe(`The engine group`, () => {
       `In 4 hours`,
       `In 8 hours`,
       `Tomorrow 09:00`,
+      `In hours and minutes`,
+      `At a date and time`,
       `Until I resume`,
     ])
     expect(radios.every((radio) => radio.type === `radio`)).toBe(true)
     expect(radios.filter((radio) => radio.checked).map((radio) => radio.value)).toEqual([`60`])
     expect(radios[0].closest(`fieldset`)?.querySelector(`legend`)?.textContent).toBe(`Resume`)
+  })
+
+  const custom = (name: string) => document.querySelector<HTMLInputElement>(`#limits-pause-${name}`)
+  const preview = () => one(`limits-pause-preview`)?.querySelector(`time`)?.getAttribute(`datetime`)
+  async function edit(name: string, value: string) {
+    const input = custom(name)!
+    await act(() => {
+      input.value = value
+      input.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
+    })
+  }
+
+  it(`keeps both drafts through chip changes and discards them on close`, async () => {
+    await mount({ now: () => new Date(2026, 10, 30, 18) })
+    await click(pauseButton())
+    await click(endChip(`duration`))
+    expect(custom(`date`)).toBeNull()
+    expect(custom(`hours`)?.value).toBe(`1`)
+    await edit(`minutes`, `45`)
+    await click(endChip(`date`))
+    expect(custom(`hours`)).toBeNull()
+    expect(custom(`date`)?.value).toBe(`2026-12-01T09:00`)
+    await edit(`date`, `2026-12-02T10:00`)
+    await click(endChip(`duration`))
+    expect(custom(`minutes`)?.value).toBe(`45`)
+    await click(endChip(`date`))
+    expect(custom(`date`)?.value).toBe(`2026-12-02T10:00`)
+    await click(cancel())
+    await click(pauseButton())
+    await click(endChip(`duration`))
+    expect(custom(`minutes`)?.value).toBe(`0`)
+    await click(endChip(`date`))
+    expect(custom(`date`)?.value).toBe(`2026-12-01T09:00`)
+  })
+
+  it(`refreshes the preview for every preset and counts a duration from confirm`, async () => {
+    using clock = new FakeTime(CLOCK)
+    const calls = await mount()
+    await click(pauseButton())
+    await typeReason(`work`)
+    for (const choice of [`30`, `60`, `120`, `240`, `480`, `tomorrow`]) {
+      await click(endChip(choice))
+      expect(preview()).toBe(pauseEndAt(choice, CLOCK))
+    }
+    await click(endChip(`never`))
+    expect(text(`limits-pause-preview`)).toBe(`Stays paused until you resume it.`)
+    await click(endChip(`duration`))
+    await edit(`minutes`, `45`)
+    expect(preview()).toBe(`2026-11-30T11:45:00.000Z`)
+    await act(() => {
+      clock.tick(60_000)
+    })
+    expect(preview()).toBe(`2026-11-30T11:46:00.000Z`)
+    clock.tick(500)
+    await click(confirm())
+    expect(calls.ends).toEqual([`2026-11-30T11:46:00.500Z`])
+  })
+
+  for (
+    const [hours, minutes, total] of [[``, `90`, 90], [`0`, `90`, 90], [
+      `8784`,
+      ``,
+      527040,
+    ]] as const
+  ) {
+    it(`accepts ${hours || "blank"} hours and ${minutes || "blank"} minutes`, async () => {
+      const calls = await mount({ now: () => CLOCK })
+      await click(pauseButton())
+      await typeReason(`work`)
+      await click(endChip(`duration`))
+      await edit(`hours`, hours)
+      await edit(`minutes`, minutes)
+      await click(confirm())
+      expect(calls.ends).toEqual([new Date(+CLOCK + total * 60_000).toISOString()])
+    })
+  }
+
+  it(`checks the reason first then focuses each invalid duration without sending`, async () => {
+    const calls = await mount()
+    await click(pauseButton())
+    await click(endChip(`duration`))
+    await edit(`hours`, `-1`)
+    await click(confirm())
+    expect(document.activeElement).toBe(reason())
+    await typeReason(`work`)
+    for (
+      const [hours, minutes, target, message] of [
+        [`-1`, `0`, `hours`, `Use whole numbers, 0 or more.`],
+        [`1`, `0.5`, `minutes`, `Use whole numbers, 0 or more.`],
+        [``, ``, `hours`, `Enter at least 1 minute.`],
+        [`0`, `0`, `hours`, `Enter at least 1 minute.`],
+        [`8784`, `1`, `hours`, `A pause can last 366 days at most.`],
+      ]
+    ) {
+      await edit(`hours`, hours)
+      await edit(`minutes`, minutes)
+      await click(confirm())
+      expect(text(`limits-pause-dialog`)).toContain(message)
+      expect(document.activeElement).toBe(custom(target))
+      expect(one(`limits-pause-preview`)).toBeNull()
+      expect(calls.ends).toEqual([])
+    }
+  })
+
+  it(`rechecks a device date at confirm and accepts exactly 366 days`, async () => {
+    const chosen = new Date(2027, 0, 2, 12, 34)
+    let now = new Date(+chosen - 366 * 86_400_000 - 1)
+    const calls = await mount({ now: () => now })
+    await click(pauseButton())
+    await typeReason(`work`)
+    await click(endChip(`date`))
+    for (
+      const [value, message] of [
+        [`0002-01-01T12:34`, `Pick a date and time.`],
+        [``, `Pick a date and time.`],
+        [`2027-01-02T12:34`, `Pick a time within 366 days.`],
+        [`2027-01-02T12:33`, `That time has passed. Pick a later one.`],
+      ]
+    ) {
+      await edit(`date`, value)
+      if (value.endsWith(`33`)) {
+        expect(preview()).toBe(new Date(+chosen - 60_000).toISOString())
+        now = chosen
+      }
+      await click(confirm())
+      expect(text(`limits-pause-dialog`)).toContain(message)
+      expect(document.activeElement).toBe(custom(`date`))
+      expect(one(`limits-pause-preview`)).toBeNull()
+      expect(calls.ends).toEqual([])
+    }
+    now = new Date(+chosen - 366 * 86_400_000)
+    await edit(`date`, `2027-01-02T12:34`)
+    await click(confirm())
+    expect(calls.ends).toEqual([chosen.toISOString()])
   })
 
   it(`pauses for 1 hour when no end was chosen`, async () => {
@@ -1345,15 +1581,18 @@ describe(`The engine group`, () => {
 })
 
 describe(`The live switches`, () => {
-  it(`show each project's mode as a switch named after it, beside the word Live`, async () => {
-    await mount({ projects: [row(), row({ name: `seed`, live: true })] })
+  it(`show Automation and its state with a stable name and explain both effects`, async () => {
+    await mountProjects({ projects: [row(), row({ name: `seed`, live: true })] })
     for (const [name, live] of [[`shop`, `false`], [`seed`, `true`]]) {
       expect(liveSwitch(name)?.getAttribute(`role`)).toBe(`switch`)
-      expect(liveSwitch(name)?.getAttribute(`aria-label`)).toBe(`Live: ${name}`)
+      expect(liveSwitch(name)?.getAttribute(`aria-label`)).toBe(`Automation: ${name}`)
       expect(liveSwitch(name)?.getAttribute(`aria-checked`)).toBe(live)
       // The word is part of the same label, a finger-sized target that presses the switch.
       const label = liveSwitch(name)!.closest(`label`)
-      expect(label?.textContent).toBe(`Live`)
+      expect(label?.textContent).toBe(`Automation${live === `true` ? `On` : `Off`}`)
+      const help = document.getElementById(liveSwitch(name)!.getAttribute(`aria-describedby`)!)
+      expect(help?.textContent).toContain(`new runs and automatic merges`)
+      expect(help?.textContent).toContain(`Existing runs can finish`)
       expect(label?.className.split(` `)).toEqual(
         expect.arrayContaining([`min-h-11`, `sm:min-h-9`]),
       )
@@ -1361,9 +1600,9 @@ describe(`The live switches`, () => {
   })
 
   it(`set a project live only after its dialog confirmed, and leave it as it was on Cancel`, async () => {
-    const calls = await mount()
+    const calls = await mountProjects()
     await click(liveSwitch(`shop`))
-    expect(text(`limits-live-dialog`)).toContain(`Set shop live?`)
+    expect(text(`limits-live-dialog`)).toContain(`Turn on Automation for shop?`)
     expect(text(`limits-live-dialog`)).toContain(
       `Issuemill can start runs and merge pull requests as your settings allow.`,
     )
@@ -1372,21 +1611,21 @@ describe(`The live switches`, () => {
     expect(calls.lives).toEqual([])
     expect(liveSwitch(`shop`)?.getAttribute(`aria-checked`)).toBe(`false`)
     await click(liveSwitch(`shop`))
-    expect(confirm()?.textContent).toBe(`Set live`)
+    expect(confirm()?.textContent).toBe(`Turn on Automation`)
     await click(confirm())
     await settle()
     expect(calls.lives).toEqual([[`shop`, true]])
     expect(dialog(`limits-live-dialog`)).toBeNull()
   })
 
-  it(`turn off Live only after confirmation`, async () => {
-    const calls = await mount({ projects: [row({ live: true })] })
+  it(`turn off Automation only after confirmation`, async () => {
+    const calls = await mountProjects({ projects: [row({ live: true })] })
     await click(liveSwitch(`shop`))
-    expect(text(`limits-live-dialog`)).toContain(`Turn off Live for shop?`)
+    expect(text(`limits-live-dialog`)).toContain(`Turn off Automation for shop?`)
     expect(text(`limits-live-dialog`)).toContain(
       `Issuemill won’t start new runs or merge pull requests. Existing runs can finish.`,
     )
-    expect(confirm()?.textContent).toBe(`Turn off Live`)
+    expect(confirm()?.textContent).toBe(`Turn off Automation`)
     await click(confirm())
     await settle()
     expect(calls.lives).toEqual([[`shop`, false]])
@@ -1394,15 +1633,17 @@ describe(`The live switches`, () => {
 
   it(`show why a switch was refused under that row only, tied to its switch`, async () => {
     const message = `Only an admin changes the engine.`
-    await mount({ liveMessageOf: (name) => name === `seed` ? message : null })
+    await mountProjects({ liveMessageOf: (name) => name === `seed` ? message : null })
     expect(all(`limits-live-message`).map((e) => e.textContent)).toEqual([message])
-    expect(liveSwitch(`seed`)?.getAttribute(`aria-describedby`)).toBe(`${liveId(`seed`)}-message`)
-    expect(liveSwitch(`shop`)?.hasAttribute(`aria-describedby`)).toBe(false)
+    expect(liveSwitch(`seed`)?.getAttribute(`aria-describedby`)).toBe(
+      `automation-help ${liveId(`seed`)}-message`,
+    )
+    expect(liveSwitch(`shop`)?.getAttribute(`aria-describedby`)).toBe(`automation-help`)
   })
 })
 
 describe(`j and k`, () => {
-  it(`move focus from the pause button, the ceiling and a group's limit through each stepper and back, stopping at the ends, past the live switches`, async () => {
+  it(`move focus from the pause button, the ceiling and a group's limit and back, stopping at the ends`, async () => {
     await mount()
     await press(`j`)
     expect(focused()).toBe(nameOf(pauseButton()))
@@ -1411,13 +1652,6 @@ describe(`j and k`, () => {
     await press(`j`)
     expect(focused()).toBe(nameOf(editButton()))
     await press(`j`)
-    expect(focused()).toBe(nameOf(stepper(`shop`)))
-    await press(`j`)
-    expect(focused()).toBe(nameOf(stepper(`seed`)))
-    await press(`j`)
-    expect(focused()).toBe(nameOf(stepper(`seed`)))
-    await press(`k`)
-    await press(`k`)
     expect(focused()).toBe(nameOf(editButton()))
     await press(`k`)
     await press(`k`)
@@ -1429,7 +1663,7 @@ describe(`j and k`, () => {
   it(`start from the last limit on k, and do nothing while a limit field is open or single keys are off`, async () => {
     await mount()
     await press(`k`)
-    expect(focused()).toBe(nameOf(stepper(`seed`)))
+    expect(focused()).toBe(nameOf(editButton()))
     await click(editButton())
     await press(`j`, field())
     expect(focused()).toBe(nameOf(field()))
@@ -1448,43 +1682,16 @@ describe(`The Limits page's other states`, () => {
     expect(one(`limits-offline`)?.getAttribute(`dir`)).toBe(`auto`)
     expect(editButton()).toBeNull()
     expect(text(`${GROUP_EDIT}-text`)).toBe(`$300`)
-    for (const name of [`shop`, `seed`]) {
-      expect(stepper(name)?.getAttribute(`aria-disabled`)).toBe(`true`)
-      expect(stepper(name)?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
-    }
-    await press(`ArrowUp`, stepper(`shop`))
-    expect(calls.limits).toEqual([])
-    // The engine's controls too: the pause button, the ceiling and every live switch.
     expect(pauseButton()?.disabled).toBe(true)
     expect(pauseButton()?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
     expect(ceiling()?.getAttribute(`aria-disabled`)).toBe(`true`)
     await press(`ArrowUp`, ceiling())
-    for (const name of [`shop`, `seed`]) {
-      expect((liveSwitch(name) as HTMLButtonElement).disabled).toBe(true)
-      expect(liveSwitch(name)?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
-      await click(liveSwitch(name))
-    }
     expect(calls.ceilings).toEqual([])
     expect(dialog(`limits-live-dialog`)).toBeNull()
     expect(all(`limits-offline`).length).toBe(1)
     await mount({ online: true })
     expect(one(`limits-offline`)).toBeNull()
     expect(editButton()).not.toBeNull()
-  })
-
-  it(`offers Add project when there is no project`, async () => {
-    await mount({ projects: [] })
-    expect(text(`limits-empty`)).toContain(`No projects yet`)
-    expect(text(`limits-empty`)).toContain(
-      `Add a project, then set how many runs the lead starts in it.`,
-    )
-    const add = one(`limits-empty`)?.querySelector(`a`)
-    expect(add?.textContent).toBe(`Add project`)
-    expect(add?.getAttribute(`href`)).toBe(`/projects/new`)
-    expect(all(`limits-row`).length).toBe(0)
-    // In a card like the other groups', not a dashed box of its own beside it.
-    expect(one(`limits-empty`)?.classList.contains(`pc-card`)).toBe(true)
-    expect(one(`limits-empty`)?.querySelector(`.border-dashed`)).toBeNull()
   })
 
   it(`shows nothing for 300 ms, then four skeleton rows in one status named Loading limits`, async () => {
@@ -1510,16 +1717,15 @@ describe(`The Limits page's other states`, () => {
       projectsFailure: `unreachable`,
     })
     // The engine and load hold groups come from the projects read, so they show its error too.
-    for (const group of [`limits-engine`, `limits-load`, `limits-leads`]) {
+    for (const group of [`limits-engine`, `limits-load`]) {
       expect(text(group)).toContain(
         `Couldn't load projects. Check your connection, then try again.`,
       )
     }
-    const [engine, load, projects] = all(`limits-error`).map((e) => e.querySelector(`button`)!)
-    await click(projects)
+    const [engine, load] = all(`limits-error`).map((e) => e.querySelector(`button`)!)
     await click(engine)
     await click(load)
-    expect(calls.retried).toEqual({ projects: 3 })
+    expect(calls.retried).toEqual({ projects: 2 })
     // Each error spans the column, like the cards, rather than a narrower centred box.
     for (const error of all(`limits-error`)) {
       expect(error.querySelector(`[role=alert]`)?.className.split(` `)).toEqual(
@@ -1535,7 +1741,7 @@ describe(`The Limits page's other states`, () => {
       engine: null,
       projectsFailure: `refused`,
     })
-    for (const group of [`limits-engine`, `limits-load`, `limits-leads`]) {
+    for (const group of [`limits-engine`, `limits-load`]) {
       expect(text(group)).toContain(LIMITS_TEXT.projectsRefused)
     }
     expect(document.body.textContent).not.toContain(`Check your connection`)
@@ -1543,14 +1749,14 @@ describe(`The Limits page's other states`, () => {
 
   it(`says the server refused over the limits shown`, async () => {
     await mount({ projectsFailure: `refused` })
-    expect(text(`limits-leads`)).toContain(LIMITS_TEXT.projectsRefused)
+    expect(text(`limits-error`)).toContain(LIMITS_TEXT.projectsRefused)
     expect(document.body.textContent).not.toContain(`Check your connection`)
     expect(one(`limits-copy`)).toBeNull()
   })
 
   it(`says the connection failed over the limits shown`, async () => {
     await mount({ projectsFailure: `unreachable` })
-    expect(text(`limits-leads`)).toContain(LIMITS_TEXT.projectsError)
+    expect(text(`limits-error`)).toContain(LIMITS_TEXT.projectsError)
   })
 
   it(`shows the server's answer with no notice and no error`, async () => {
@@ -1560,13 +1766,14 @@ describe(`The Limits page's other states`, () => {
   })
 
   it(`says online that it shows the device's copy of this page, with the time it was taken`, async () => {
+    using _time = new FakeTime(COPY_AT)
     await mount({ readAt: COPY_AT })
     expect(text(`limits-copy`)).toBe(
       `Not live: showing this page as of ${
         formats.time(COPY_AT)
       }. Live updates resume once the server answers.`,
     )
-    expect(all(`limits-row`).length).toBeGreaterThan(0)
+    expect(ceiling()?.textContent).toBe(`4`)
   })
 
   it(`says offline too that it shows the device's copy`, async () => {
@@ -1581,6 +1788,7 @@ describe(`The Limits page's other states`, () => {
   })
 
   it(`says in Arabic that it shows the device's copy, with the time in the sentence`, async () => {
+    using _time = new FakeTime(COPY_AT)
     await mount({ readAt: COPY_AT }, newCalls(), ARABIC)
     expect(text(`limits-copy`)).toBe(
       ARABIC.t(`OfflineCopy.page`, { time: formats.time(COPY_AT) }),
@@ -1592,7 +1800,7 @@ describe(`The setting controls over a saved copy`, () => {
   const ENGINE = {
     pause: null,
     ceiling: 4,
-    loadLimits: { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 },
+    loadLimits: { pressure: 40 },
   }
   const change = () => document.querySelector<HTMLButtonElement>(`[data-e2e="${LOAD_BUTTON}"]`)
   /** Each setting control on the page, named for a failing assertion. */
@@ -1600,10 +1808,6 @@ describe(`The setting controls over a saved copy`, () => {
     [`pause`, pauseButton()],
     [`ceiling`, ceiling()],
     [`change`, change()],
-    ...[`shop`, `seed`].flatMap((name): [string, Element | null][] => [
-      [`${name} stepper`, stepper(name)],
-      [`${name} live`, liveSwitch(name)],
-    ]),
   ]
   const disabled = (element: Element | null) =>
     element?.getAttribute(`aria-disabled`) === `true` || (element as HTMLButtonElement).disabled ===
@@ -1627,9 +1831,7 @@ describe(`The setting controls over a saved copy`, () => {
     expect(document.getElementById(LIMITS_COPY_ID)?.textContent).toContain(`Not live`)
     expect(editButton()).toBeNull()
     await press(`ArrowUp`, ceiling())
-    await press(`ArrowUp`, stepper(`shop`))
     expect(calls.ceilings).toEqual([])
-    expect(calls.limits).toEqual([])
   })
 
   it(`are disabled offline over a copy and point at the offline line`, async () => {
@@ -1677,14 +1879,17 @@ describe(`The setting controls over a saved copy`, () => {
     expect(assigned).toEqual([])
   })
 
-  it(`let an open load limits dialog save nothing once a copy is shown, and say why`, async () => {
+  it(`let an open CPU limit dialog save nothing once a copy is shown, and say why`, async () => {
     const calls = await mount({ engine: ENGINE })
     await click(change())
     await mount({ engine: ENGINE, readAt: COPY_AT }, calls)
     expect(text(`limits-load-offline`)).toBe(LIMITS_TEXT.loadCopy)
     await click(confirm())
     await settle()
+    await enterInForm(document.querySelector(`[data-e2e="${LOAD_FIELD_ID}"]`))
+    await settle()
     expect(calls.loads).toEqual([])
+    expect(text(`limits-load-offline`)).toBe(LIMITS_TEXT.loadCopy)
   })
 })
 
@@ -1731,44 +1936,54 @@ describe(`Who changed each setting last`, () => {
     expect(text(`limits-pause-changed`)).toMatch(/^Changed by the engine, /)
   })
 
-  it(`reads a change by an account deleted since as a deleted account`, async () => {
-    await mount({ changes: { ...NONE, ceiling: { at: AT, by: null, engine: false } } })
-    expect(text(`limits-ceiling-changed`)).toMatch(/^Changed by a deleted account, /)
+  const unknown = { at: AT, by: null, engine: false }
+
+  it(`shows when a limit changed even if its source is unknown`, async () => {
+    using _time = new FakeTime(NOW)
+    await mount({ changes: { ...NONE, ceiling: unknown } })
+    expect(text(`limits-ceiling-changed`)).toBe(`Changed 3 days ago · Source unknown`)
+  })
+
+  it(`keeps Automation on when the source of a project's changes is unknown`, async () => {
+    using _time = new FakeTime(NOW)
+    await mountProjects({
+      projects: [row({ live: true })],
+      changes: { ...NONE, live: { shop: unknown }, leadLimit: { shop: unknown } },
+    })
+    expect(liveSwitch(`shop`)?.getAttribute(`aria-checked`)).toBe(`true`)
+    expect(liveSwitch(`shop`)?.closest(`label`)?.textContent).toBe(`AutomationOn`)
+    expect(text(`limits-live-changed`)).toBe(`Automation changed 3 days ago · Source unknown`)
+    expect(text(`limits-lead-changed`)).toBe(`Lead limit changed 3 days ago · Source unknown`)
   })
 
   it(`puts a project's line on that project's row only, each setting named`, async () => {
-    await mount({
+    await mountProjects({
       changes: {
         ...NONE,
         leadLimit: { shop: person(`Ada Lovelace`) },
         live: { shop: person(`Grace Hopper`) },
       },
     })
-    const [shop, seed] = all(`limits-row`)
+    const [shop, seed] = all(`projects-row`)
     const line = (row: Element, e2e: string) =>
       (row.querySelector(`[data-e2e="${e2e}"]`)?.textContent ?? ``).replace(/\s+/g, ` `)
     expect(line(shop, `limits-lead-changed`)).toMatch(/^Lead limit changed by Ada Lovelace, /)
-    expect(line(shop, `limits-live-changed`)).toMatch(/^Live changed by Grace Hopper, /)
+    expect(line(shop, `limits-live-changed`)).toMatch(/^Automation changed by Grace Hopper, /)
     // Counted, not compared with null: a failing match would print a whole happy-dom element.
     expect(seed.querySelectorAll(`[data-e2e="limits-lead-changed"]`).length).toBe(0)
     expect(seed.querySelectorAll(`[data-e2e="limits-live-changed"]`).length).toBe(0)
   })
 })
 
-describe(`The load hold`, () => {
-  const LOAD: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
+describe(`The CPU limit`, () => {
+  const LOAD: LoadLimits = { pressure: 40 }
   const ENGINE = { pause: null, ceiling: 4, loadLimits: LOAD }
   const change = () => document.querySelector<HTMLButtonElement>(`[data-e2e="${LOAD_BUTTON}"]`)
-  const input = (key: keyof LoadLimits) =>
-    document.querySelector<HTMLInputElement>(`[data-e2e="${loadFieldId(key)}"]`)
-  const values = () =>
-    ([`pressure`, `ci`, `pressureOther`, `ciOther`, `finishCap`] as const).map((key) =>
-      input(key)?.value
-    )
-  /** Types `typed` into `key`'s field of the open dialog. */
-  async function typeLimit(key: keyof LoadLimits, typed: string) {
-    const field = input(key)
-    if (!field) throw new Error(`the load limits dialog is not open`)
+  const input = () => document.querySelector<HTMLInputElement>(`[data-e2e="${LOAD_FIELD_ID}"]`)
+  /** Types `typed` into the open dialog's field. */
+  async function typeLimit(typed: string) {
+    const field = input()
+    if (!field) throw new Error(`the CPU limit dialog is not open`)
     await act(() => {
       field.value = typed
       field.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
@@ -1778,157 +1993,153 @@ describe(`The load hold`, () => {
     (element?.getAttribute(`aria-describedby`) ?? ``).split(` `)
       .map((id) => document.getElementById(id)?.textContent ?? ``).join(` `)
 
-  it(`comes second, after Engine, with the five limits as text and a quiet Change… button`, async () => {
+  it(`comes second, after Engine, with the limit as text and a quiet Change… button`, async () => {
     await mount({ engine: ENGINE })
     const groups = all(`limits-engine`).concat(all(`limits-load`), all(`limits-groups`))
     expect(groups.map((group) => group.querySelector(`h2, h3`)?.textContent)).toEqual([
       `Engine`,
-      `Load hold`,
+      `CPU limit`,
       `Group limits`,
     ])
     expect(text(`limits-load`)).toContain(
-      `When the machine or CI is busy, the engine holds new runs. Runs already going finish.`,
+      `New work waits while the machine is busy. Repairs and runs that finish earlier work still start.`,
     )
-    expect(text(`limits-load-all`)).toBe(`Hold every new run: CPU above 40% · CI above 4`)
-    expect(text(`limits-load-focus`)).toBe(`Only the focus project: CPU above 20% · CI above 2`)
-    expect(text(`limits-load-finish`)).toBe(`Finishing runs during a hold: 2 at once`)
-    // Each line its own direction, so a right-to-left page reads it whole and in order.
-    for (const line of [`limits-load-all`, `limits-load-focus`, `limits-load-finish`]) {
-      expect(one(line)?.getAttribute(`dir`)).toBe(`auto`)
-    }
+    expect(text(`limits-load-all`)).toBe(`New work waits above 40%`)
+    // Its own direction, so a right-to-left page reads it whole and in order.
+    expect(one(`limits-load-all`)?.getAttribute(`dir`)).toBe(`auto`)
     expect(change()?.textContent).toBe(`Change…`)
-    expect(change()?.getAttribute(`aria-label`)).toBe(`Change load limits`)
+    expect(change()?.getAttribute(`aria-label`)).toBe(`Change the CPU limit`)
     expect(change()?.className.split(` `)).toEqual(
       expect.arrayContaining([`min-h-11`, `sm:min-h-9`]),
     )
     expect(change()?.className).not.toContain(`bg-primary`)
-    await mount({
-      engine: { ...ENGINE, loadLimits: { ...LOAD, ci: 0, pressureOther: 0, finishCap: 0 } },
-    })
-    expect(text(`limits-load-all`)).toBe(`Hold every new run: CPU above 40% · CI off`)
-    expect(text(`limits-load-focus`)).toBe(`Only the focus project: CPU off · CI above 2`)
-    expect(text(`limits-load-finish`)).toBe(`Finishing runs during a hold: none`)
+    await mount({ engine: { ...ENGINE, loadLimits: { pressure: 0 } } })
+    expect(text(`limits-load-all`)).toBe(`Off: new work never waits`)
   })
 
-  it(`draws no load hold for an older server's read, which carries no load limits`, async () => {
+  it(`draws no CPU limit for an older server's read, which carries none`, async () => {
     await mount()
     expect(one(`limits-load`)).toBeNull()
   })
 
-  it(`opens on the first field, in three named fieldsets, and saves all five once on Enter`, async () => {
+  it(`opens on its one field and saves once on Enter`, async () => {
     const calls = await mount({ engine: ENGINE })
     change()!.focus()
     await click(change())
     expect(dialog(`limits-load-dialog`)?.open).toBe(true)
-    expect(text(`limits-load-dialog`)).toContain(`Change load limits`)
-    expect(focused()).toBe(nameOf(input(`pressure`)))
-    expect([...document.querySelectorAll(`legend`)].map((legend) => legend.textContent)).toEqual([
-      `Hold every new run`,
-      `Only the focus project starts`,
-      `Finishing runs during a hold`,
-    ])
-    expect(document.querySelector(`label[for="${input(`pressure`)?.id}"]`)?.textContent).toBe(
+    expect(text(`limits-load-dialog`)).toContain(`Change the CPU limit`)
+    expect(all(LOAD_FIELD_ID).length).toBe(1)
+    expect(focused()).toBe(nameOf(input()))
+    expect(document.querySelector(`label[for="${input()?.id}"]`)?.textContent).toBe(
       `CPU pressure above`,
     )
-    expect(input(`pressureOther`)?.getAttribute(`aria-label`)).toBe(
-      `CPU pressure above, focus only`,
-    )
-    expect(input(`ciOther`)?.getAttribute(`aria-label`)).toBe(
-      `CI workflows waiting above, focus only`,
-    )
-    expect(describedText(input(`pressure`))).toBe(`0 to 100 %. 0: off. Default 40.`)
-    expect(describedText(input(`ci`))).toBe(`0 to 99. 0: off. Default 4.`)
-    expect(describedText(input(`ciOther`))).toBe(`0 to 99. 0: off. Set it below the first limit.`)
-    expect(describedText(input(`finishCap`))).toBe(`0 to 99. 0: none. Default 2.`)
-    expect(describedText(document.querySelectorAll(`fieldset`)[2])).toBe(
-      `A finishing run continues earlier work or finishes a merge. It may start during a hold.`,
-    )
-    expect(values()).toEqual([`40`, `4`, `20`, `2`, `2`])
-    await typeLimit(`pressure`, `100`)
-    await typeLimit(`finishCap`, `0`)
-    await press(`Enter`, input(`finishCap`))
+    expect(describedText(input())).toBe(`0 to 100 %. 0: off. Default 40.`)
+    expect(input()?.value).toBe(`40`)
+    await typeLimit(`100`)
+    await enterInForm(input())
     await settle()
-    expect(calls.loads).toEqual([{ ...LOAD, pressure: 100, finishCap: 0 }])
+    expect(calls.loads).toEqual([{ pressure: 100 }])
+    expect(dialog(`limits-load-dialog`)).toBeNull()
+    expect(focused()).toBe(nameOf(change()))
+  })
+
+  it(`refuses a bad value on Enter as on Save, and saves once it is corrected`, async () => {
+    const calls = await mount({ engine: ENGINE })
+    await click(change())
+    await typeLimit(`101`)
+    await enterInForm(input())
+    await settle()
+    expect(calls.loads).toEqual([])
+    expect(focused()).toBe(nameOf(input()))
+    expect(dialog(`limits-load-dialog`)?.open).toBe(true)
+    await typeLimit(`60`)
+    await enterInForm(input())
+    await settle()
+    expect(calls.loads).toEqual([{ pressure: 60 }])
     expect(dialog(`limits-load-dialog`)).toBeNull()
   })
 
-  for (const typed of [`40.5`, `1e2`, `-1`, ``, `101`]) {
-    it(`refuses "${typed}" before any request, with how to fix it and focus on that field`, async () => {
-      const calls = await mount({ engine: ENGINE })
-      await click(change())
-      await typeLimit(`pressure`, typed)
-      await click(confirm())
-      await settle()
-      expect(calls.loads).toEqual([])
-      expect(focused()).toBe(nameOf(input(`pressure`)))
-      expect(input(`pressure`)?.getAttribute(`aria-invalid`)).toBe(`true`)
-      expect(describedText(input(`pressure`))).toContain(`Enter a whole number from 0 to 100.`)
-      expect(dialog(`limits-load-dialog`)?.open).toBe(true)
-    })
-  }
-
-  it(`refuses 100 CI workflows and focuses the first bad field of several`, async () => {
-    const calls = await mount({ engine: ENGINE })
-    await click(change())
-    await typeLimit(`finishCap`, `x`)
-    await typeLimit(`ci`, `100`)
-    await click(confirm())
-    await settle()
-    expect(calls.loads).toEqual([])
-    expect(focused()).toBe(nameOf(input(`ci`)))
-    expect(describedText(input(`ci`))).toContain(`Enter a whole number from 0 to 99.`)
-    expect(describedText(input(`finishCap`))).toContain(`Enter a whole number from 0 to 99.`)
-  })
-
-  it(`hints that a focus-only limit at or above its first limit never acts, and still saves it`, async () => {
-    const calls = await mount({ engine: ENGINE })
-    await click(change())
-    expect(all(`limits-load-never`).length).toBe(0)
-    await typeLimit(`pressureOther`, `40`)
-    expect(describedText(input(`pressureOther`))).toContain(
-      `At or above the first limit, this never acts.`,
-    )
-    // Neither off: a focus-only limit above an off first limit gets no hint.
-    await typeLimit(`ci`, `0`)
-    await typeLimit(`ciOther`, `9`)
-    expect(all(`limits-load-never`).length).toBe(1)
-    await click(confirm())
-    await settle()
-    expect(calls.loads).toEqual([{ ...LOAD, pressureOther: 40, ci: 0, ciOther: 9 }])
-  })
-
-  it(`keeps the dialog open, busy and its fields disabled until the API answered`, async () => {
+  it(`saves once when submitted again, by the form or by Save, while the save is on its way`, async () => {
+    const sent: LoadLimits[] = []
     let answer = (_: LoadLimitsRefusal | null) => {}
-    await mount({ engine: ENGINE, onLoadLimits: () => new Promise((resolve) => answer = resolve) })
+    const onLoadLimits = (next: LoadLimits) => {
+      sent.push(next)
+      return new Promise<LoadLimitsRefusal | null>((resolve) => answer = resolve)
+    }
+    await mount({ engine: ENGINE, onLoadLimits })
     await click(change())
-    await typeLimit(`ci`, `6`)
+    const form = input()!.form!
+    await enterInForm(input())
+    await settle()
+    // The event itself, past the disabled submit button: the pending form has to refuse it.
+    await act(() => {
+      form.dispatchEvent(
+        new window.Event(`submit`, { bubbles: true, cancelable: true }) as unknown as Event,
+      )
+    })
+    await settle()
     await click(confirm())
-    expect(confirm()?.getAttribute(`aria-busy`)).toBe(`true`)
-    expect(confirm()?.textContent).toContain(`Saving…`)
-    expect([...document.querySelectorAll(`fieldset`)].every((set) => set.disabled)).toBe(true)
+    await settle()
+    expect(sent.length).toBe(1)
+    await click(cancel())
+    expect(dialog(`limits-load-dialog`)?.open).toBe(true)
     answer(null)
     await settle()
     expect(dialog(`limits-load-dialog`)).toBeNull()
   })
 
-  it(`after a 409 stays open with the limits now, the API's words above the buttons, and focus on the first field`, async () => {
-    const message = `The load limits changed since you opened this page. Nothing was saved.`
-    const now = { ...LOAD, ci: 9, finishCap: 5 }
+  for (const typed of [`40.5`, `1e2`, `-1`, ``, `101`]) {
+    it(`refuses "${typed}" before any request, with how to fix it and focus on the field`, async () => {
+      const calls = await mount({ engine: ENGINE })
+      await click(change())
+      await typeLimit(typed)
+      await click(confirm())
+      await settle()
+      expect(calls.loads).toEqual([])
+      expect(focused()).toBe(nameOf(input()))
+      expect(input()?.getAttribute(`aria-invalid`)).toBe(`true`)
+      expect(describedText(input())).toContain(`Enter a whole number from 0 to 100.`)
+      expect(dialog(`limits-load-dialog`)?.open).toBe(true)
+    })
+  }
+
+  it(`keeps the dialog open, busy and its field disabled until the API answered`, async () => {
+    let answer = (_: LoadLimitsRefusal | null) => {}
+    await mount({ engine: ENGINE, onLoadLimits: () => new Promise((resolve) => answer = resolve) })
+    await click(change())
+    await typeLimit(`60`)
+    await click(confirm())
+    expect(confirm()?.getAttribute(`aria-busy`)).toBe(`true`)
+    expect(confirm()?.textContent).toContain(`Saving…`)
+    // Inside a disabled fieldset, so it takes no input.
+    expect(
+      [...document.querySelectorAll(`[data-e2e="limits-load-dialog"] input`)].map((field) =>
+        field.closest(`fieldset[disabled]`) !== null
+      ),
+    ).toEqual([true])
+    answer(null)
+    await settle()
+    expect(dialog(`limits-load-dialog`)).toBeNull()
+  })
+
+  it(`after a 409 stays open with the limit now, the API's words above the buttons, and focus on the field`, async () => {
+    const message = `The CPU limit changed since you opened this page. Nothing was saved.`
+    const now = { pressure: 50 }
     await mount({ engine: ENGINE, onLoadLimits: () => Promise.resolve({ message, current: now }) })
     await click(change())
-    await typeLimit(`pressure`, `60`)
+    await typeLimit(`60`)
     await click(confirm())
     await settle()
     expect(dialog(`limits-load-dialog`)?.open).toBe(true)
-    expect(values()).toEqual([`40`, `9`, `20`, `2`, `5`])
+    expect(input()?.value).toBe(`50`)
     expect(text(`limits-load-dialog-message`)).toBe(message)
     expect(one(`limits-load-dialog-message`)?.getAttribute(`role`)).toBe(`alert`)
-    expect(focused()).toBe(nameOf(input(`pressure`)))
+    expect(focused()).toBe(nameOf(input()))
   })
 
-  it(`sends the limits it opened with as the base, not a newer read, and after a 409 the limits now`, async () => {
+  it(`sends the limit it opened with as the base, not a newer read, and after a 409 the limit now`, async () => {
     const bases: LoadLimits[] = []
-    const now = { ...LOAD, ci: 9 }
+    const now = { pressure: 50 }
     const answers: (LoadLimitsRefusal | null)[] = [{ message: `changed`, current: now }, null]
     const onLoadLimits = (_: LoadLimits, base: LoadLimits) => {
       bases.push(base)
@@ -1936,10 +2147,10 @@ describe(`The load hold`, () => {
     }
     await mount({ engine: ENGINE, onLoadLimits })
     await click(change())
-    // A change made elsewhere arrives while the dialog is open: its fields and base stay put.
-    await mount({ engine: { ...ENGINE, loadLimits: { ...LOAD, ci: 7 } }, onLoadLimits })
-    expect(values()).toEqual([`40`, `4`, `20`, `2`, `2`])
-    await typeLimit(`pressure`, `60`)
+    // A change made elsewhere arrives while the dialog is open: its field and base stay put.
+    await mount({ engine: { ...ENGINE, loadLimits: { pressure: 70 } }, onLoadLimits })
+    expect(input()?.value).toBe(`40`)
+    await typeLimit(`60`)
     await click(confirm())
     await settle()
     await click(confirm())
@@ -1947,23 +2158,39 @@ describe(`The load hold`, () => {
     expect(bases).toEqual([LOAD, now])
   })
 
-  it(`after any other refusal stays open with the typed limits and the API's words`, async () => {
+  it(`after any other refusal stays open with the typed limit and the API's words`, async () => {
     const message = `Only an admin changes the engine.`
-    await mount({ engine: ENGINE, onLoadLimits: () => Promise.resolve({ message }) })
+    let answer = (_: LoadLimitsRefusal | null) => {}
+    // Answered inside `act`, so the effect that moves focus has run once it resolves.
+    const answerWith = (refusal: LoadLimitsRefusal | null) =>
+      act(() =>
+        new Promise<void>((resolve) => {
+          answer(refusal)
+          setTimeout(resolve, 0)
+        })
+      )
+    await mount({ engine: ENGINE, onLoadLimits: () => new Promise((resolve) => answer = resolve) })
     await click(change())
-    await typeLimit(`pressure`, `60`)
-    await click(confirm())
+    await typeLimit(`60`)
+    await enterInForm(input())
     await settle()
+    await answerWith({ message })
     expect(dialog(`limits-load-dialog`)?.open).toBe(true)
-    expect(values()).toEqual([`60`, `4`, `20`, `2`, `2`])
+    expect(input()?.value).toBe(`60`)
     expect(text(`limits-load-dialog-message`)).toBe(message)
+    expect(focused()).toBe(nameOf(input()))
+    expect(input()?.closest(`fieldset[disabled]`) === null).toBe(true)
+    await enterInForm(input())
+    await settle()
+    await answerWith(null)
+    expect(dialog(`limits-load-dialog`)).toBeNull()
   })
 
   it(`sends nothing on Cancel and gives focus back to Change…`, async () => {
     const calls = await mount({ engine: ENGINE })
     change()!.focus()
     await click(change())
-    await typeLimit(`pressure`, `60`)
+    await typeLimit(`60`)
     await click(cancel())
     expect(dialog(`limits-load-dialog`)).toBeNull()
     expect(calls.loads).toEqual([])
@@ -1984,7 +2211,7 @@ describe(`The load hold`, () => {
     expect(change()?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
   })
 
-  it(`shows who changed the limits last, and why an Undo was refused, tied to Change…`, async () => {
+  it(`shows who changed the limit last, and why an Undo was refused, tied to Change…`, async () => {
     using _time = new FakeTime(Date.parse(`2026-11-15T10:00:00.000Z`))
     const changes: SettingChanges = {
       pause: null,
@@ -2223,5 +2450,222 @@ describe(`The Pushes group`, () => {
     expect(focused()).toBe(nameOf(testButton()))
     await press(`k`)
     expect(focused()).toBe(nameOf(ceiling()))
+  })
+})
+
+describe(`Pausing an account`, () => {
+  const NOW = new Date(`2026-11-29T10:00:00.000Z`)
+  const RESET = `2026-11-30T08:00:00.000Z`
+  const PAST_RESET = `2026-11-29T09:00:00.000Z`
+  const baseAccount = (over: Record<string, unknown> = {}) => ({
+    name: `personal`,
+    signedIn: true,
+    group: { id: `01a1cc62-8ac8-75b4-ba95-0229c4530d01`, name: `Personal` },
+    projects: [],
+    usage: null,
+    hold: null,
+    pause: null,
+    week: null,
+    ...over,
+  })
+
+  const fillReason = async (value: string) => {
+    const input = reason()
+    if (!input) throw new Error(`pause reason input missing`)
+    await act(() => {
+      input.value = value
+      input.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
+    })
+  }
+
+  it(`pauses with the weekly reset chip when in the future, and omits it when absent or past`, async () => {
+    const calls: { account: string; reason: string | null; until?: string | null }[] = []
+    await mount({
+      now: () => NOW,
+      accounts: [baseAccount({ week: { resetsAt: RESET, left: 20, pace: -1 } })],
+      onAccountPause: (account, reasonText, until) => {
+        calls.push({ account, reason: reasonText, until })
+        return Promise.resolve()
+      },
+    })
+    const btn = document.querySelector<HTMLButtonElement>(
+      `[data-e2e="limits-account-pause-personal"]`,
+    )
+    expect(btn?.textContent?.trim()).toBe(`Pause…`)
+    await click(btn)
+    const resetChip = document.querySelector<HTMLInputElement>(
+      `[data-e2e="limits-pause-end-reset"]`,
+    )
+    expect(resetChip).not.toBeNull()
+    expect(
+      [...document.querySelectorAll<HTMLInputElement>(`input[name="limits-pause-end"]`)]
+        .slice(-4).map((radio) => radio.value),
+    ).toEqual([`reset`, `duration`, `date`, `never`])
+    await fillReason(`Manual work`)
+    await click(resetChip)
+    expect(one(`limits-pause-preview`)?.querySelector(`time`)?.getAttribute(`datetime`)).toBe(RESET)
+    await click(document.querySelector<HTMLButtonElement>(`[data-e2e="limits-dialog-confirm"]`))
+    expect(calls).toEqual([{ account: `personal`, reason: `Manual work`, until: RESET }])
+
+    await mount({
+      now: () => NOW,
+      accounts: [baseAccount({ week: { resetsAt: PAST_RESET, left: 0, pace: 0 } })],
+      onAccountPause: () => Promise.resolve(),
+    })
+    await click(
+      document.querySelector<HTMLButtonElement>(`[data-e2e="limits-account-pause-personal"]`),
+    )
+    expect(document.querySelector(`[data-e2e="limits-pause-end-reset"]`)).toBeNull()
+  })
+
+  it(`shows an error and stays open if the chosen weekly reset passed before confirm`, async () => {
+    let clock = NOW
+    const calls: unknown[] = []
+    await mount({
+      now: () => clock,
+      accounts: [baseAccount({ week: { resetsAt: RESET, left: 20, pace: -1 } })],
+      onAccountPause: (account, reasonText, until) => {
+        calls.push({ account, reason: reasonText, until })
+        return Promise.resolve()
+      },
+    })
+    await click(
+      document.querySelector<HTMLButtonElement>(`[data-e2e="limits-account-pause-personal"]`),
+    )
+    await fillReason(`Manual work`)
+    await click(document.querySelector<HTMLInputElement>(`[data-e2e="limits-pause-end-reset"]`))
+    clock = new Date(RESET)
+    await click(document.querySelector<HTMLButtonElement>(`[data-e2e="limits-dialog-confirm"]`))
+    expect(text(`limits-pause-end-error`)).toBe(
+      `That weekly reset already passed. Pick another resume time.`,
+    )
+    expect(calls).toEqual([])
+  })
+
+  it(`shows the pause line replacing any usage hold, keeps no-sign-in warning, and resumes on confirm`, async () => {
+    const calls: { account: string; reason: string | null; until?: string | null }[] = []
+    await mount({
+      now: () => NOW,
+      accounts: [
+        baseAccount({
+          signedIn: false,
+          hold: { until: RESET, reason: `usage limit`, failures: false, signIn: false },
+          pause: { reason: `Manual work`, until: RESET },
+        }),
+      ],
+      onAccountPause: (account, reasonText, until) => {
+        calls.push({ account, reason: reasonText, until })
+        return Promise.resolve()
+      },
+    })
+    expect(text(`limits-account-pause`)).toContain(`Paused until`)
+    expect(text(`limits-account-pause`)).toContain(`Manual work`)
+    expect(document.querySelector(`[data-e2e="limits-account-hold"]`)).toBeNull()
+    expect(document.querySelector(`[data-e2e="limits-account-warning"]`)).not.toBeNull()
+
+    const btn = document.querySelector<HTMLButtonElement>(
+      `[data-e2e="limits-account-pause-personal"]`,
+    )
+    expect(btn?.textContent?.trim()).toBe(`Resume`)
+    await click(btn)
+    expect(document.querySelector(`[data-e2e="limits-account-resume-dialog"]`)).not.toBeNull()
+    await click(document.querySelector<HTMLButtonElement>(`[data-e2e="limits-dialog-confirm"]`))
+    expect(calls).toEqual([{ account: `personal`, reason: null, until: undefined }])
+  })
+
+  it(`wires per-row error with aria-describedby, disables offline/over copy, and steps with j/k`, async () => {
+    await mount({
+      now: () => NOW,
+      accounts: [baseAccount()],
+      onAccountPause: () => Promise.resolve(),
+      accountPauseMessageOf: (name) => name === `personal` ? `Changed elsewhere.` : null,
+    })
+    const btn = document.querySelector<HTMLButtonElement>(
+      `[data-e2e="limits-account-pause-personal"]`,
+    )
+    expect(text(`limits-account-pause-message`)).toBe(`Changed elsewhere.`)
+    expect(btn?.getAttribute(`aria-describedby`)).toBe(`limits-account-pause-personal-message`)
+
+    // Engine pause -> lead ceiling -> account pause button (skipping the per-row error alert).
+    await press(`j`)
+    await press(`j`)
+    await press(`j`)
+    expect(focused()).toBe(nameOf(btn))
+    await press(`k`)
+    expect(focused()).toBe(`Lead ceiling`)
+
+    await mount({
+      now: () => NOW,
+      online: false,
+      accounts: [baseAccount()],
+      onAccountPause: () => Promise.resolve(),
+    })
+    const offBtn = document.querySelector<HTMLButtonElement>(
+      `[data-e2e="limits-account-pause-personal"]`,
+    )
+    expect(offBtn?.disabled).toBe(true)
+    expect(offBtn?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
+  })
+
+  const UNTIL = `2026-11-30T18:30:00.000Z`
+  const LATER = `2026-11-30T19:30:00.000Z`
+
+  /** Opens the dialog of `button` with `opened` live, draws `changed`, confirms; what was seen. */
+  async function seenAfterChange(
+    button: string,
+    opened: Partial<LimitsScreenProps>,
+    changed: Partial<LimitsScreenProps>,
+  ) {
+    const seen: unknown[] = []
+    const ports: Partial<LimitsScreenProps> = {
+      now: () => NOW,
+      onPause: (_reason, _until, pause) => {
+        seen.push(pause)
+        return Promise.resolve()
+      },
+      onAccountPause: (_account, _reason, _until, pause) => {
+        seen.push(pause)
+        return Promise.resolve()
+      },
+    }
+    await mount({ ...ports, ...opened })
+    await click(one(button))
+    await mount({ ...ports, ...changed })
+    if (reason()) await fillReason(`Manual work`)
+    await click(confirm())
+    return seen
+  }
+
+  const engineAt = (pause: string | null, pauseUntil: string | null) => ({
+    engine: { pause, pauseUntil, ceiling: 4 },
+  })
+  const accountAt = (pause: { reason: string; until: string | null } | null) => ({
+    accounts: [baseAccount({ pause })],
+  })
+  const ACCOUNT_BUTTON = `limits-account-pause-personal`
+  const HELD = { reason: `a`, until: UNTIL }
+
+  it(`hands on no pause as seen when the engine was paused elsewhere after Pause… opened`, async () => {
+    const seen = await seenAfterChange(PAUSE_BUTTON, engineAt(null, null), engineAt(`b`, UNTIL))
+    expect(seen).toEqual([null])
+  })
+
+  it(`hands on the engine pause Resume opened on when its reason or only its end changed`, async () => {
+    for (const changed of [engineAt(`b`, UNTIL), engineAt(`a`, LATER)]) {
+      const seen = await seenAfterChange(PAUSE_BUTTON, engineAt(`a`, UNTIL), changed)
+      expect(seen).toEqual([HELD])
+    }
+  })
+
+  it(`hands on no pause as seen when the account was paused elsewhere after Pause… opened`, async () => {
+    const seen = await seenAfterChange(ACCOUNT_BUTTON, accountAt(null), accountAt(HELD))
+    expect(seen).toEqual([null])
+  })
+
+  it(`hands on the account pause Resume opened on when its reason or only its end changed`, async () => {
+    for (const changed of [{ reason: `b`, until: UNTIL }, { reason: `a`, until: LATER }]) {
+      const seen = await seenAfterChange(ACCOUNT_BUTTON, accountAt(HELD), accountAt(changed))
+      expect(seen).toEqual([HELD])
+    }
   })
 })

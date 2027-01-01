@@ -3,7 +3,8 @@
 Runs lists every run of both engines an operator's groups see
 ([Groups](engine-projects.md#groups)): the old engine's from the
 [engine mirror](engine-mirror.md) and the new engine's from its `runs` table
-([engine-runs.md](engine-runs.md)). Running runs come at the top, then the newest first. A search and
+([engine-runs.md](engine-runs.md)). Running runs come at the top, then the newest first. A search
+and
 filters narrow the list, and each row opens [the run's page](engine-run-page.md).
 
 **You need:** an account with the operator role or higher, and a database the mirror has filled.
@@ -21,8 +22,10 @@ The admin app has no Runs page: its counterpart waits for the owner's word (`AGE
 
 Each row has the run's title ("#312 Its title", or "Lead run, 12 Nov 14:32" without an issue), its
 project, its status (the status's meaning is the tooltip), when it started, how long it ran
-(counting up while it runs) and what it cost. For a failed job without an issue, the title uses the job name
+(counting up while it runs) and what it cost. For a failed job without an issue, the title uses
+the job name
 when available. A second line shows the recorded cause and whether a retry is scheduled.
+On a desktop a long project name is cut, with the full name in its tooltip.
 On a phone the title and any failure explanation come first, then
 its status, project, duration and cost on one line (the project shortens to fit). The page loads
 fifty rows at a time: "Show more" under the list, or scrolling to its end, adds the next fifty, and
@@ -35,7 +38,8 @@ after "Show more" still cover every loaded run.
 The search finds a run by its title and project, its issue as `#104`, `104`, `shop#104` or
 `<owner>/shop#104`, its status and its kind. The title line, the status and the kind match in the
 language the page shows, and in English in every language. It forgives one typo and a query typed
-on the other keyboard layout (`згкыулшт` finds shop). The filters are status (several at once), project, kind
+on the other keyboard layout (`згкыулшт` finds shop). The filters are status (several at once),
+project, kind
 (lead, planning, read, write) and period (today, 7 days, 30 days, all). Each choice shows how
 many runs it would leave, counted among the runs the other filters keep. "Today" starts at the
 reader's local midnight.
@@ -44,10 +48,13 @@ The search and the filters live in the address (`q`, `status` as a comma-separat
 `project`, `kind`, `period`), so a reload or a shared link shows the same rows. An old link with
 `page=` still opens, at the first page.
 
-When the server cannot be reached (no network, or a proxy's 502 during a deploy), the page shows
-the device's copy with a notice and the copy's time, online too, and a running run's duration
-stops at that time. A refusal (401, 403) clears the rows and says the server refused; a failure
-with no copy says to check the connection. "Show more" saves the longer list as the copy.
+Without search text, "Show more" extends the [offline copy](offline-data.md) up to 500 runs.
+When the server cannot be reached, the page shows the saved list if available, with a notice
+and the copy's time. A running run's duration stops at that time.
+
+Searches never use or save a copy. If the server is unreachable, switching to or from a
+different search clears the previous results. Refreshing the same search keeps its rows.
+A failure with no copy says to check the connection. A refusal (401, 403) clears the rows.
 
 | Key           | What it does                                  |
 | ------------- | --------------------------------------------- |
@@ -65,6 +72,7 @@ The keys match the physical key, so they work on a Cyrillic layout too. The pale
 
 | Param     | What                                                                   |
 | --------- | ---------------------------------------------------------------------- |
+| `group`   | One live group UUID. Omit it for all work the viewer can see.          |
 | `q`       | The search, at most 200 characters                                     |
 | `status`  | Statuses, comma-separated                                              |
 | `project` | One project                                                            |
@@ -76,6 +84,11 @@ The keys match the physical key, so they work on a Cyrillic layout too. The pale
 | `lang`    | The page's interface language (`en`, `ar`, …), whose words also match |
 | `cursor`  | The `next` of the previous page                                        |
 | `limit`   | Rows per page: 50 by default, cut to 500                               |
+
+Administrators also see unassigned runs when a group is selected. The scope applies before
+search, filters, menu choices, counts and pagination. A group outside the viewer's memberships
+returns 404 `GROUP_NOT_FOUND`. Switching groups clears the rows and cursor immediately. Each group
+has its own offline copy.
 
 A bad value answers 400 and reads nothing; an unknown status, project or kind finds no run, as a
 filter does. `next` is a signed cursor bound to the user, holding only the last row's position

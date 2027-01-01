@@ -4,9 +4,9 @@ import { readingMinutes } from "@spy4x/platform/universal/text"
 import { SITE_NAME } from "./brand.ts"
 import { CHANGELOG } from "./changelog.ts"
 import { stageActions } from "./config.ts"
-import { DOCS_SITE_ORIGIN, PUBLISHED_DOCS } from "./docs-list.ts"
+import { PUBLISHED_DOCS } from "./docs-list.ts"
 
-export { DOCS_SITE_ORIGIN, PUBLISHED_DOCS }
+export { PUBLISHED_DOCS }
 
 /** The docs' index. */
 export const DOCS_PATH = `/docs`
@@ -21,11 +21,8 @@ export interface PublishedDoc {
   summary: string
   /** Its Markdown, imported `with { type: "text" }`. */
   text: string
-  /**
-   * Written for this website alone, so Seed's website has no copy to point at. Such a file has no
-   * pointer line until this website has a public address of its own.
-   */
-  own?: true
+  /** The SVG pictures it draws, by file name in `docs/`, each imported `with { type: "text" }`. */
+  pictures?: Readonly<Record<string, string>>
 }
 
 /** One group of the docs' index and side list, such as `Get started`. */
@@ -55,18 +52,16 @@ export interface SiteDoc {
   updated?: string
 }
 
-/**
- * A guide's pointer to its copy on the website, the line under its heading, or `undefined` for a
- * guide of this website alone (`PublishedDoc.own`), which has none.
- */
-export function pointerLine(slug: string): string | undefined {
-  if (PUBLISHED_GUIDES.some((doc) => doc.slug === slug && doc.own)) return undefined
-  const url = `${DOCS_SITE_ORIGIN}${DOCS_PATH}/${slug}`
-  return `> Also on the website: [${url.replace(`https://`, ``)}](${url}).`
-}
-
 /** Every published guide, in reading order. */
 export const PUBLISHED_GUIDES: readonly PublishedDoc[] = PUBLISHED_DOCS.flatMap(({ docs }) => docs)
+
+/**
+ * The pictures the published guides draw, by file name: the website serves each at
+ * `/docs/<name>` (`routes/[[lang]]/docs/[slug].tsx`), and its file is `docs/<name>`.
+ */
+export const PUBLISHED_IMAGES: ReadonlyMap<string, string> = new Map(
+  PUBLISHED_GUIDES.flatMap(({ pictures }) => Object.entries(pictures ?? {})),
+)
 
 /** Every published slug, in reading order. */
 export const DOC_SLUGS: readonly string[] = PUBLISHED_GUIDES.map(({ slug }) => slug)
@@ -92,7 +87,9 @@ const EXTERNAL_MARK =
  * root-absolute address such as `/blog` goes to that page of the website in the page's language,
  * and any other file of the repository goes to that file in the public `source` at `main`, marked
  * as leaving the site. While the source is private (`source` is `undefined`), such a link becomes
- * its text alone. Links to other sites are left alone.
+ * its text alone. Links to other sites are left alone. A relative picture, or a link to one, goes
+ * to `/docs/<file>`, at that address in every language, where the website serves it (a guide's
+ * `pictures`).
  */
 export function rewriteDocLinks(
   html: string,
@@ -102,9 +99,13 @@ export function rewriteDocLinks(
   source: string | undefined = stageActions().source,
 ): string {
   const guides = groups.flatMap(({ docs }) => docs)
+  const pictures = new Set(guides.flatMap(({ pictures }) => Object.keys(pictures ?? {})))
   const own = guides.find(({ slug }) => slug === self)
   const base = new URL(own?.file ?? `docs/`, `https://repo.invalid/`)
-  return html.replace(
+  return html.replace(/<img src="([^"]*)"/g, (img, src: string) => {
+    if (ELSEWHERE.test(src)) return img
+    return `<img src="${new URL(src.replaceAll(`&amp;`, `&`), base).pathname}"`
+  }).replace(
     /<a href="([^"]*)"([^>]*)>([\s\S]*?)<\/a>/g,
     (link, href: string, rest, text) => {
       if (href.startsWith(`#`)) {
@@ -112,11 +113,15 @@ export function rewriteDocLinks(
       }
       if (ELSEWHERE.test(href)) return link
       const target = new URL(href.replaceAll(`&amp;`, `&`), base)
-      const path = decodeURIComponent(target.pathname).slice(1)
+      const path = decode(target.pathname).slice(1)
       const doc = guides.find(({ file }) => file === path)
       if (doc !== undefined) {
         const hash = siteAnchor(doc, target.hash)
         return `<a href="${localize(`${DOCS_PATH}/${doc.slug}`)}${hash}"${rest}>${text}</a>`
+      }
+      const picture = path.slice(`docs/`.length)
+      if (path.startsWith(`docs/`) && pictures.has(picture)) {
+        return `<a href="${DOCS_PATH}/${picture}"${rest}>${text}</a>`
       }
       if (href.startsWith(`/`)) {
         return `<a href="${
@@ -142,12 +147,24 @@ export function docEditUrl(
   return source === undefined ? undefined : `${source}/edit/main/${file}`
 }
 
+/** `text` with its `%` escapes decoded, or as written when one is malformed (a stray `%`). */
+function decode(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
+  }
+}
+
 /** A heading's anchor as GitHub writes it: lower case, punctuation dropped, spaces as hyphens. */
 function githubAnchor(text: string): string {
   return text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, ``).replace(/\s/g, `-`)
 }
 
-/** A guide's Markdown without its `#` heading and its pointer line, which the page draws itself. */
+/**
+ * A guide's Markdown without its `#` heading, which the page draws itself, and without a
+ * `> Also on the website:` line, which a product's own guide may carry to point at its own site.
+ */
 function docBody(source: string): string {
   return source.replace(/^# .*\n/m, ``).replace(/^> Also on the website: .*\n/m, ``)
 }
@@ -160,7 +177,7 @@ const HEADINGS = new Map<string, MarkdownHeading[]>()
  * anchor that names no id here but matches a heading the GitHub way becomes that heading's id.
  */
 function siteAnchor(doc: PublishedDoc, hash: string): string {
-  const anchor = decodeURIComponent(hash.slice(1))
+  const anchor = decode(hash.slice(1))
   if (anchor === ``) return hash
   let headings = HEADINGS.get(doc.file)
   if (!headings) HEADINGS.set(doc.file, headings = renderMarkdown(docBody(doc.text)).headings)

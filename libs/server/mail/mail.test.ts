@@ -16,6 +16,7 @@ import {
   dataExportReadyMail,
   emailCodeMail,
   invitationMail,
+  LRM,
   mailOffWarning,
   type MailReader,
   MailTransport,
@@ -27,6 +28,9 @@ import {
   signInMethodChangedMail,
   SMTP_KEYS,
 } from "./mail.ts"
+import { weeklyDigestMail } from "./weekly-digest-mail.ts"
+import { appApprovedMail } from "./app-approved-mail.ts"
+import { appCredentialsMail } from "./app-credentials-mail.ts"
 
 /** An English reader in UTC with a 24-hour clock: the dates these tests pin. */
 const EN: MailReader = { language: "en", locale: "en-US", timeZone: "UTC", hourCycle: "h23" }
@@ -394,6 +398,31 @@ describe("emailCodeMail", () => {
     expect(mail.html).not.toContain("a<b-C9_z")
     expect(mail.text).not.toMatch(/https?:\/\//)
   })
+
+  it("names no sign-up when it is given no label", () => {
+    expect(mail.text!.trimEnd().split("\n\n")).toEqual([
+      "Enter this code at app.example.com to confirm your email.",
+      "a<b-C9_z",
+      "It works once, for 10 minutes.",
+      "If you didn't ask for this, ignore this email. Nothing will change.",
+    ])
+  })
+
+  it("names the sign-up's label in a paragraph after the code, with the same subject", () => {
+    const labelled = emailCodeMail(
+      { webAppUrl: "https://app.example.com" },
+      { to: "ann@example.com", reader: EN, code: "a<b-C9_z", validMinutes: 10, label: "🐢🍉🍌" },
+    )
+    const paragraphs = labelled.text!.split("\n\n")
+
+    expect(labelled.subject).toBe(mail.subject)
+    expect(paragraphs[1]).toBe("a<b-C9_z")
+    expect(paragraphs[3]).toBe(
+      `This code answers the sign-up marked ${iso(`${LRM}🐢🍉🍌`)}. ` +
+        "Use it only if the sign-up page shows the same mark.",
+    )
+    expect(labelled.html).toContain(`<bdi>${LRM}🐢🍉🍌</bdi>`)
+  })
 })
 
 describe("invitationMail", () => {
@@ -575,6 +604,13 @@ function everyMail(reader: MailReader) {
       reader,
     }),
     emailCodeMail(brand, { to: "a@example.com", code: "ABCD1234", validMinutes: 10, reader }),
+    emailCodeMail(brand, {
+      to: "a@example.com",
+      code: "ABCD1234",
+      validMinutes: 10,
+      label: "🐢🍉🍌",
+      reader,
+    }),
     invitationMail(brand, {
       to: "a@example.com",
       link,
@@ -612,6 +648,20 @@ function everyMail(reader: MailReader) {
       link,
       planKeptUntil: null,
       trialHasCard: true,
+      reader,
+    }),
+    appApprovedMail(brand, {
+      to: "a@example.com",
+      app: "client.example.org",
+      at: AT,
+      expiresAt: AT,
+      reader,
+    }),
+    appCredentialsMail(brand, {
+      to: "a@example.com",
+      name: "Gemini",
+      redirectHost: "assistant.example.org",
+      at: AT,
       reader,
     }),
   ]
@@ -698,14 +748,14 @@ describe("mail in the reader's language (#277)", () => {
       locale: "de-DE",
       timeZone: "Pacific/Auckland",
       hourCycle: null,
-    }).slice(-1)
+    }).slice(11)
     expect(notice.subject).toBe("Deine Testphase für Pro endet am 15. Oktober 2026")
   })
 
   it("names a role and a plan as the app's screens do, in the reader's language", () => {
     const mails = everyMail({ ...EN, language: "de" })
-    expect(mails[4].text).toContain("als Bearbeiter beizutreten")
-    expect(mails[10].text).toContain("für Pro endet")
+    expect(mails[5].text).toContain("als Bearbeiter beizutreten")
+    expect(mails[11].text).toContain("für Pro endet")
   })
 })
 
@@ -804,7 +854,7 @@ describe("mail and a full stop after a date (#277)", () => {
   const DOUBLED = /\p{L}\.(?:<\/\w+>|\u2069)*\.(?!\.)/u
 
   it("writes one full stop after a Russian date that ends in «г.»", () => {
-    const [deletion] = everyMail({ ...EN, language: "ru", locale: "ru-RU" }).slice(5)
+    const [deletion] = everyMail({ ...EN, language: "ru", locale: "ru-RU" }).slice(6)
     expect(deletion.text).toContain("навсегда 15 октября 2026 г.\n")
     expect(deletion.text).not.toContain("г..")
     expect(deletion.html).toContain("<strong>15 октября 2026 г.</strong></p>")
@@ -824,6 +874,32 @@ describe("mail and a full stop after a date (#277)", () => {
   it("leaves an ellipsis alone", () => {
     const t = createTranslator({ language: "en", catalogs: [{ source: { "T.x": "Wait..." } }] })
     expect(messageHtml(t, "T.x")).toBe("Wait...")
+  })
+
+  it("keeps a name's own trailing periods intact in the subject, text and HTML", () => {
+    const invite = invitationMail(brand, {
+      to: "a@example.com",
+      link: "https://app.example.com/x",
+      groupName: "Acme Inc..",
+      inviterName: "Ann",
+      role: GroupRole.VIEWER,
+      validDays: 7,
+      reader: EN,
+    })
+    expect(invite.subject).toBe(`You're invited to join "Acme Inc.."`)
+    expect(invite.text).toContain(`"${iso("Acme Inc..")}"`)
+    expect(invite.html).toContain(`<bdi>Acme Inc..</bdi>`)
+
+    const ru: MailReader = { ...EN, language: "ru", locale: "ru-RU" }
+    const unlinked = signInMethodChangedMail(brand, {
+      to: "a@example.com",
+      provider: "Acme Inc.",
+      linked: false,
+      at: AT,
+      reader: ru,
+    })
+    expect(unlinked.text).toContain(`снова привяжите ${iso("Acme Inc.")}.`)
+    expect(unlinked.html).toContain(`снова привяжите <bdi>Acme Inc.</bdi>.`)
   })
 })
 
@@ -846,6 +922,20 @@ describe("mail and a value in another direction (#277)", () => {
       groupName: value,
       canWrite: false,
       expiresAt: null,
+      reader: ar,
+    }),
+    appCredentialsMail(brand, {
+      to: "a@example.com",
+      name: value,
+      redirectHost: value,
+      at: AT,
+      reader: ar,
+    }),
+    appApprovedMail(brand, {
+      to: "a@example.com",
+      app: value,
+      at: AT,
+      expiresAt: AT,
       reader: ar,
     }),
     signInMethodChangedMail(brand, {
@@ -897,6 +987,28 @@ describe("mail and a value in another direction (#277)", () => {
     expect(mail.html).toContain("<bdi>Team &lt;i&gt;(EU)&lt;/i&gt;!</bdi>")
     expect(mail.text).toContain("\u2068Team <i>(EU)</i>!\u2069")
   })
+
+  it("removes bidirectional override and embedding controls from values and subjects", () => {
+    const poisoned = "Team\u202a\u202b\u202c\u202d\u202e \u2066\u2067\u2068\u2069(EU)"
+    const mail = invitationMail(brand, {
+      to: "a@example.com",
+      link: "https://app.example.com/x",
+      groupName: poisoned,
+      inviterName: "Ann\u202e",
+      role: GroupRole.VIEWER,
+      validDays: 7,
+      reader: EN,
+    })
+    expect(mail.subject).toBe(`You're invited to join "Team (EU)"`)
+    expect(mail.subject).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/)
+    expect(mail.text).not.toMatch(/[\u202a-\u202e]/)
+    expect(mail.html).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/)
+    expect(mail.html).toContain(`<bdi>Team (EU)</bdi>`)
+
+    const t = createTranslator({ language: "en", catalogs: [{ source: {} }] })
+    const direct = compose(brand, t, "a@example.com", `Hello \u202eWorld`, [])
+    expect(direct.subject).toBe(`Hello World`)
+  })
 })
 
 describe("mail and the catalog's own markup (#277)", () => {
@@ -914,5 +1026,69 @@ describe("mail and the catalog's own markup (#277)", () => {
     const t = createTranslator({ language: "en", catalogs: [{ source: {} }] })
     const mail = compose(brand, t, "a@example.com", "First\r\nBcc: b@example.com\u2028end", [])
     expect(mail.subject).toBe("First Bcc: b@example.com end")
+  })
+})
+
+describe("weeklyDigestMail", () => {
+  const brand = { webAppUrl: "https://app.example.com" }
+  const link = "https://app.example.com/api/weekly-digest/unsubscribe?token=7.sig"
+  const group = (id: string, name: string, created: number, edited: number, joined: number) => ({
+    id,
+    name,
+    created,
+    edited,
+    joined,
+  })
+  const digest = (overrides: Partial<Parameters<typeof weeklyDigestMail>[1]> = {}) =>
+    weeklyDigestMail(brand, {
+      to: "ann@example.com",
+      groups: [group("g-1", "Team", 1, 2, 0)],
+      moreGroups: 0,
+      unsubscribeLink: link,
+      reader: EN,
+      ...overrides,
+    })
+
+  it("counts each group's changes with plurals, leaves out a zero count and links the group", () => {
+    const mail = digest({ groups: [group("g-1", "Team", 1, 2, 0), group("g-2", "Home", 0, 0, 3)] })
+    expect(mail.subject).toBe("Your week in your groups")
+    expect(mail.text).toContain(`${iso("Team")}: 1 new note and 2 notes edited.`)
+    expect(mail.text).toContain(`${iso("Home")}: 3 people joined.`)
+    expect(mail.text).not.toContain("0 ")
+    expect(mail.html).toContain('href="https://app.example.com/groups/g-1"')
+    expect(mail.html).toContain('href="https://app.example.com/groups/g-2"')
+  })
+
+  it("picks each count's plural form with the reader's language rules", () => {
+    const ru: MailReader = { ...EN, language: "ru", locale: "ru-RU" }
+    const mail = digest({ groups: [group("g-1", "Team", 1, 3, 5)], reader: ru })
+    expect(mail.text).toContain("1 новая заметка, 3 заметки изменены и 5 человек присоединились.")
+  })
+
+  it("escapes a group name in the HTML part", () => {
+    const mail = digest({ groups: [group("g-1", "<img src=x>", 1, 0, 0)] })
+    expect(mail.html).not.toContain("<img src=x>")
+    expect(mail.html).toContain("&lt;img src=x&gt;")
+  })
+
+  it("counts the groups past the cap and links the list of groups", () => {
+    const mail = digest({ moreGroups: 4 })
+    expect(mail.text).toContain("And 4 more groups changed.")
+    expect(mail.html).toContain('href="https://app.example.com/groups"')
+    expect(digest().text).not.toContain("more group")
+  })
+
+  it("carries the one-click unsubscribe in the body and as List-Unsubscribe", () => {
+    const mail = digest()
+    expect(mail.html).toContain(`href="${link.replaceAll("&", "&amp;")}"`)
+    expect(mail.text).toContain(link)
+    expect(mail.listUnsubscribe).toEqual({ url: link, oneClick: true })
+  })
+
+  it("keeps a plain-HTTP development link in the body only, since the header takes https", () => {
+    const http = "http://app.localhost/api/weekly-digest/unsubscribe?token=7.sig"
+    const mail = digest({ unsubscribeLink: http })
+    expect(mail.text).toContain(http)
+    expect(mail.listUnsubscribe).toBeUndefined()
   })
 })

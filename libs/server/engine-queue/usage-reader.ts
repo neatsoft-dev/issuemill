@@ -1,32 +1,26 @@
 /**
  * The fallback writer of `engine_usage`, and the writer of `engine_accounts`, the accounts the host
- * has a sign-in for. Every account's reading comes from its runs' `rate_limit_event` (`saveIngest`,
- * docs/engine-queue.md, "Accounts"); while no run of a Claude account in use reported lately, the
+ * has a sign-in for. Claude readings come from each run’s `rate_limit_event` (`saveIngest`,
+ * docs/queue-dispatch.md, "Accounts"); while no run of a Claude account in use reported lately, the
  * dispatcher pings that account through its command ({@link PING_ARGS}) and takes the same event
- * from the ping's stream. The tick never does.
+ * from the ping's stream. Antigravity reports two weekly pools through its zero-turn usage command.
+ * The tick never runs either command.
  *
  * @module
  */
 import type postgres from "postgres"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
-import { liveProjects } from "./store.ts"
+import { readAgyQuota } from "@server/engine-runs/agy-quota.ts"
 import { DiagnosticError, failureCategory } from "./failure.ts"
-import {
-  accountOf,
-  claudeCommand,
-  commandArgv,
-  matchesClaudeAccount,
-  type OfferedAccount,
-  Provider,
-} from "@domain/engine"
-import {
-  readAccountProviders,
-  readProjectAccounts,
-  saveOfferedAccounts,
-} from "@server/engine-settings/account.ts"
+import { claudeCommand, commandArgv, matchesClaudeAccount, Provider } from "@domain/engine"
+import { type HostAccount, saveOfferedAccounts } from "@server/engine-settings/account.ts"
 import { readAccountCommands } from "@server/engine-settings/account-command.ts"
 import { readEvents } from "@server/engine-runs/stream.ts"
 import { saveUsage, type UsageReading } from "@server/engine-runs/usage.ts"
+import { QuotaSource, recordQuota } from "@server/engine-runs/quota-history.ts"
+
+const AGY_POOLS = [`gemini`, `3p`] as const
+type AgyReading = NonNullable<Awaited<ReturnType<typeof readAgyQuota>>>
 
 /** How often usage is read, as the old engine reads it. */
 export const USAGE_READ_EVERY_MS = 6 * 60_000
@@ -62,10 +56,11 @@ export const PING_ARGS = [
   ``,
 ]
 
-/** A Claude account the refresher reads, with its command split into words; `null` is none. */
+/** A live Claude account or one representative of a verified Antigravity login. */
 export interface UsageAccount {
   account: string
   command: string[] | null
+  agyPrimary?: string
 }
 
 /**
@@ -90,16 +85,17 @@ export type UsageRead = { success: true; output: UsageReading } | { success: fal
 export async function readAccountUsage(
   run: AccountExec,
   account: UsageAccount,
+  limitMs = USAGE_READ_TIMEOUT_MS,
 ): Promise<UsageRead> {
   if (!matchesClaudeAccount(account.account, account.command)) {
     return { success: false, error: `invalid Claude account command` }
   }
   const command = claudeCommand(account.account)
   const name = command.join(` `)
-  const signal = AbortSignal.timeout(USAGE_READ_TIMEOUT_MS)
+  const signal = AbortSignal.timeout(limitMs)
   const result = await run(account, [...command, ...PING_ARGS], { signal })
   if (signal.aborted) {
-    return { success: false, error: `${name} timed out after ${USAGE_READ_TIMEOUT_MS / 1000} s` }
+    return { success: false, error: `${name} timed out after ${limitMs / 1000} s` }
   }
   const limits = readEvents(result.stdout.split(`\n`)).limits
   if (limits?.weekly) return { success: true, output: limits }
@@ -111,39 +107,82 @@ export async function readAccountUsage(
 
 /** What the refresher needs from the database. */
 export interface UsageStore {
-  /** The Claude accounts of the live projects, each once with its command, in name order. */
+  agyFresh(primary: string, now: Date): Promise<boolean>
+  saveAgy(account: string, primary: string, reading: AgyReading, at: Date): Promise<void>
+  /** One account per login used by live projects. */
   accounts(): Promise<UsageAccount[]>
   /** When `account`'s stored reading was taken, by a run or here, or `null`. */
   readAt(account: string): Promise<Date | null>
   /** Stores `reading` as `account`'s (`saveUsage`, which keeps a window the reading lacks). */
-  save(account: string, reading: UsageReading, readAt: Date): Promise<void>
+  save(account: string, reading: UsageReading, readAt: Date, previous?: Date | null): Promise<void>
 }
 
 /** The {@link UsageStore} on `sql`. */
 export function usageStore(sql: postgres.Sql): UsageStore {
   return {
     accounts: async () => {
-      const [live, accounts, providers, commands] = await Promise.all([
-        liveProjects(sql),
-        readProjectAccounts(sql),
-        readAccountProviders(sql),
+      const [rows, commands] = await Promise.all([
+        sql<{ account: string; provider: number; login: string }[]>`
+          SELECT DISTINCT ON (a.provider, COALESCE(a.quota_primary, a.account))
+            a.account, a.provider, COALESCE(a.quota_primary, a.account) AS login
+          FROM queue_projects q JOIN project_accounts p USING (project)
+          JOIN engine_accounts a ON a.account = p.account
+          WHERE NOT q.shadow AND a.provider IN (${Provider.Claude}, ${Provider.Antigravity})
+          ORDER BY a.provider, COALESCE(a.quota_primary, a.account), a.account`,
         readAccountCommands(sql),
       ])
-      const used = new Set([...live].map((project) => accountOf(accounts, project)))
-      // Only accounts signed in to Claude Code: another agent's usage comes from its own files.
-      return [...used].filter((account) => account !== null)
-        .filter((account) => providers.get(account) === Provider.Claude).sort()
-        .map((account) => {
-          const command = commands.get(account)
-          return { account, command: command === undefined ? null : commandArgv(command) }
-        })
+      return rows.map(({ account, provider, login }) => {
+        if (provider === Provider.Antigravity) return { account, agyPrimary: login, command: null }
+        const command = commands.get(account)
+        return { account, command: command === undefined ? null : commandArgv(command) }
+      })
+    },
+    agyFresh: async (primary, now) => {
+      const latest = await sql<{ last_at: Date; resets_at: Date | null }[]>`
+        SELECT DISTINCT ON (pool) last_at, resets_at FROM engine_quota_history
+        WHERE provider = ${Provider.Antigravity} AND subscription = ${primary}
+          AND pool IN ('gemini', '3p')
+        ORDER BY pool, first_at DESC`
+      return latest.length === AGY_POOLS.length &&
+        latest.every(({ last_at, resets_at }) =>
+          last_at <= now && now.getTime() - last_at.getTime() < USAGE_READ_EVERY_MS &&
+          (!resets_at || resets_at > now)
+        )
+    },
+    saveAgy: async (account, primary, reading, at) => {
+      let rejected = false
+      await sql.begin(async (tx) => {
+        // A removed or reassigned alias must never write to its replacement's history.
+        const [same] = await tx`SELECT account FROM engine_accounts WHERE account = ${account}
+          AND provider = ${Provider.Antigravity} AND COALESCE(quota_primary, account) = ${primary}
+          FOR SHARE`
+        if (!same) return
+        for (const pool of AGY_POOLS) {
+          const window = reading[pool]
+          if (window) {
+            const accepted = await recordQuota(tx, {
+              account,
+              pool,
+              ...window,
+              at,
+              source: QuotaSource.PlanRead,
+              refill: false,
+            })
+            if (!accepted) rejected = true
+          }
+        }
+      })
+      // Commit the accepted pool before scheduling a retry for its sibling.
+      if (rejected) throw new DiagnosticError(`rejected weekly usage`)
     },
     readAt: async (account) => {
       const [row] = await sql<{ read_at: Date }[]>`
         SELECT read_at FROM engine_usage WHERE account = ${account}`
       return row?.read_at ?? null
     },
-    save: (account, reading, readAt) => saveUsage(sql, account, reading, readAt),
+    save: async (account, reading, readAt, previous) => {
+      await saveUsage(sql, account, reading, readAt, QuotaSource.Ping, undefined, previous)
+    },
   }
 }
 
@@ -155,16 +194,18 @@ export interface UsageRefresherDeps {
 }
 
 /**
- * A function to call on every poll. For each Claude account a live project runs on with no reading
- * younger than {@link USAGE_READ_EVERY_MS} (a run's or this one's), it pings the account
+ * Overlapping calls share one poll and its result. Antigravity reads once per live login whenever
+ * either pool is due. Missing or rejected pools trigger retries after accepted pools are saved.
+ * For each Claude account a live project runs on
+ * with no reading younger than {@link USAGE_READ_EVERY_MS}, it pings the account
  * ({@link readAccountUsage}) and stores the reading; the accounts are pinged at once. Per account,
  * the next attempt waits {@link USAGE_READ_EVERY_MS} after a success, {@link USAGE_RETRY_MS} after a
  * failed read or save, and {@link USAGE_READ_EVERY_MS} once after every {@link USAGE_RETRIES}
  * retries in a row failed, then the retries start again; a success resets that count. A time ahead
  * of the clock counts as old. Rejects when the database fails, or after every ping ended when any
  * failed, naming each failed account and its reason; that account keeps its old reading, which
- * goes stale and holds no project: `accountStop` in stops.ts checks only the sign-in and a
- * refusal hold.
+ * goes stale and holds no project: `accountStop` in stops.ts checks only the sign-in, a pause
+ * and a hold.
  */
 export function usageRefresher(deps: UsageRefresherDeps): () => Promise<void> {
   const attempts = new Map<string, { at: Date; failures: number }>()
@@ -172,50 +213,77 @@ export function usageRefresher(deps: UsageRefresherDeps): () => Promise<void> {
     const age = deps.now().getTime() - at.getTime()
     return age >= 0 && age < ms
   }
-  const due = async ({ account }: UsageAccount) => {
-    const last = attempts.get(account)
+  const key = ({ account, agyPrimary }: UsageAccount) =>
+    agyPrimary === undefined ? account : `agy:${agyPrimary}`
+  const due = async (target: UsageAccount) => {
+    const { account, agyPrimary } = target
+    const last = attempts.get(key(target))
     if (last) {
       const wait = last.failures % (USAGE_RETRIES + 1) === 0 ? USAGE_READ_EVERY_MS : USAGE_RETRY_MS
-      if (recent(last.at, wait)) return false
+      if (recent(last.at, wait)) return
+    }
+    if (agyPrimary !== undefined) {
+      return await deps.store.agyFresh(agyPrimary, deps.now()) ? undefined : null
     }
     const readAt = await deps.store.readAt(account)
-    return !(readAt && recent(readAt, USAGE_READ_EVERY_MS))
+    if (!readAt || !recent(readAt, USAGE_READ_EVERY_MS)) return readAt
   }
-  const refresh = async (account: UsageAccount) => {
+  const refresh = async (account: UsageAccount, previous: Date | null) => {
     // Counted as failed until the save is done, so a throw anywhere below counts.
     const at = deps.now()
-    attempts.set(account.account, {
-      at,
-      failures: (attempts.get(account.account)?.failures ?? 0) + 1,
-    })
+    const login = key(account)
+    attempts.set(login, { at, failures: (attempts.get(login)?.failures ?? 0) + 1 })
     try {
-      const read = await readAccountUsage(deps.run, account)
-      if (!read.success) throw new DiagnosticError(read.error)
-      await deps.store.save(account.account, read.output, deps.now())
-      attempts.set(account.account, { at, failures: 0 })
+      if (account.agyPrimary !== undefined) {
+        const reading = await readAgyQuota(async (argv, signal) => {
+          const result = await deps.run(account, argv, { signal })
+          return { success: result.success, output: result.stdout }
+        })
+        if (!reading || !AGY_POOLS.some((pool) => reading[pool])) {
+          throw new DiagnosticError(`no weekly usage`)
+        }
+        await deps.store.saveAgy(account.account, account.agyPrimary, reading, at)
+        if (!AGY_POOLS.every((pool) => reading[pool])) {
+          throw new DiagnosticError(`partial weekly usage`)
+        }
+        attempts.delete(login)
+      } else {
+        const read = await readAccountUsage(deps.run, account)
+        if (!read.success) throw new DiagnosticError(read.error)
+        await deps.store.save(account.account, read.output, at, previous)
+        attempts.set(login, { at, failures: 0 })
+      }
     } catch (error) {
       throw new DiagnosticError(`${account.account}: ${failureCategory(error)}`)
     }
   }
-  return async () => {
-    const accounts: UsageAccount[] = []
+  const poll = async () => {
+    const accounts: { account: UsageAccount; previous: Date | null }[] = []
     for (const account of await deps.store.accounts()) {
-      if (await due(account)) accounts.push(account)
+      const previous = await due(account)
+      if (previous !== undefined) accounts.push({ account, previous })
     }
-    const results = await Promise.allSettled(accounts.map(refresh))
+    const results = await Promise.allSettled(
+      accounts.map(({ account, previous }) => refresh(account, previous)),
+    )
     const reasons = results.flatMap((result) =>
       result.status === `rejected` ? [(result.reason as Error).message] : []
     )
     if (reasons.length > 0) throw new DiagnosticError(reasons.join(`; `))
   }
+  let pending: Promise<void> | undefined
+  return () =>
+    pending ??= poll().finally(() => {
+      pending = undefined
+    })
 }
 
 /** What {@link accountsRecorder} runs on. */
 export interface AccountsRecorderDeps {
   /** The accounts with a sign-in on the host now, under every agent (`offeredAccounts`). */
-  signedIn(): Promise<OfferedAccount[]>
+  signedIn(): Promise<HostAccount[]>
   /** Replaces `engine_accounts` with `accounts`. */
-  save(accounts: OfferedAccount[], at: Date): Promise<void>
+  save(accounts: HostAccount[], at: Date): Promise<void>
   /** Writes one line to the dispatcher's log. */
   log(line: string): void
   now(): Date
@@ -273,6 +341,6 @@ export function usagePoll(deps: UsagePollDeps): () => Promise<void> {
 }
 
 /** The `save` of {@link accountsRecorder} on `sql`. */
-export const saveAccounts = (sql: postgres.Sql) => async (accounts: OfferedAccount[], at: Date) => {
+export const saveAccounts = (sql: postgres.Sql) => async (accounts: HostAccount[], at: Date) => {
   await saveOfferedAccounts(sql, accounts, at)
 }

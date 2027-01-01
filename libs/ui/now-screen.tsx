@@ -18,7 +18,7 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
 import { IconChatBubble } from "@spy4x/preact-icons"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
-import { ToggleChips } from "@spy4x/preact-ui/toggle-chips"
+import { DashboardGroups } from "./dashboard-groups.tsx"
 import { type CursorRow, RunRow, WaitingLine, waitingTarget } from "./engine-rows.tsx"
 import { Link } from "@spy4x/preact-ui/link"
 import { LINK, ReadFailure, SpentToday, unbroken } from "./engine-parts.tsx"
@@ -26,33 +26,32 @@ import {
   type EngineOverview,
   heldGroups,
   issueUrl,
+  type Standstill,
   unansweredCount,
   waitingKey,
   type WaitingRow,
 } from "@domain/engine"
-import type { ConnectionStatus } from "./frame.tsx"
-import { centsMicros, usd } from "./engine-overview-text.ts"
+import type { ConnectionStatus } from "./shell/frame.tsx"
+import { centsMicros, duration, usd } from "./engine-overview-text.ts"
 import { perHundred } from "./engine-overview-screen.tsx"
 import { isolate } from "@spy4x/preact-ui/bdi"
 import { Rich } from "@spy4x/preact-ui/i18n"
-import { useAppText } from "./i18n.ts"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
+import { useAppText } from "./shell/i18n.ts"
 import {
+  dayAwareTime,
   firstLine,
   LIVE_AGAIN_MS,
   NEEDS_YOU_SHOWN,
   type NowAlarm,
   nowAlarms,
   nowBanners,
-  pauseEndLabel,
-  SKELETON_DELAY_MS,
 } from "./now-text.ts"
-import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
+import { useWaited } from "./notes/notes-screen.tsx"
+import { type Navigate, RINGMASTER_PATHS } from "./shell/progressive.tsx"
 
 /** Where the add-project page will live (ui-layout rule 2: creating is never a dialog). */
 export const ADD_PROJECT_PATH = `${RINGMASTER_PATHS.projects}/new`
-
-/** A link alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
 
 export interface NowScreenProps {
   /** The last overview read, or `null` while none has arrived. Kept while offline. */
@@ -94,8 +93,8 @@ export interface NowScreenProps {
 
 /** Where the answer to one row stands: saving, or failed with what to show in the dock. */
 export interface AnswerState {
-  /** The row's {@link waitingKey}. */
-  key: string
+  /** The row as it was answered, to name it in a failure when no list holds it any more. */
+  row: WaitingRow
   pending: boolean
   error: string | null
 }
@@ -108,7 +107,7 @@ export function NowScreen(props: NowScreenProps): JSX.Element {
   const { overview, failure, online, singleKeys = true } = props
   const t = useAppText()
   const waits = overview?.waiting.rows.some((row) => row.answer === null) ?? false
-  const answerNext = overview !== null && overview.projects.length > 0 && waits
+  const answerNext = overview !== null && (overview.projects?.length ?? 0) > 0 && waits
     ? (
       <PageAction
         label={t.t(`Now.answerNext`)}
@@ -133,16 +132,7 @@ export function NowScreen(props: NowScreenProps): JSX.Element {
         titleDataE2E="now-title"
         action={answerNext}
       />
-      {allGroups && (
-        <div data-e2e="now-all-groups">
-          <ToggleChips
-            ariaLabel={t.t(`Now.allGroups`)}
-            options={[{ value: `all`, label: t.t(`Now.allGroups`) }]}
-            value={allGroups.pressed ? [`all`] : []}
-            onChange={allGroups.onToggle}
-          />
-        </div>
-      )}
+      <DashboardGroups now allGroups={allGroups} />
       <Connection {...props} />
       {overview !== null
         ? <NowBody {...props} overview={overview} />
@@ -188,7 +178,7 @@ function Connection(
   if (copyAt !== null) {
     return (
       <Notice tone="warning" data-e2e="now-offline">
-        {t.t(`Now.offline`, { time: unbroken(format.time(copyAt)) })}
+        {t.t(`Now.offline`, { time: unbroken(dayAwareTime(format, copyAt, new Date())) })}
       </Notice>
     )
   }
@@ -227,16 +217,12 @@ function SkeletonSection({ rows }: { rows: number }): JSX.Element {
 }
 
 /**
- * Nothing for {@link SKELETON_DELAY_MS}, then skeletons shaped like Now: the first line, the
+ * Nothing for a fast read, then skeletons shaped like Now: the first line, the
  * "Today" meter, then Running now and Needs you as rows.
  */
 function Loading(): JSX.Element {
   const t = useAppText()
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const shown = useWaited(true)
   return (
     <div role="status" aria-label={t.t(`Now.loading`)} data-e2e="now-loading">
       {shown
@@ -329,6 +315,10 @@ function NowBody(
   }
   const cursor = useRowCursor({
     count: rows.length,
+    rowKeys: [
+      ...overview.running.map((run) => `run:${run.id}`),
+      ...shown.map((row) => `${row.kind}:${waitingKey(row)}`),
+    ],
     onOpen: (index) => open(rows[index]),
     enabled: singleKeys,
   })
@@ -348,7 +338,7 @@ function NowBody(
     },
   }], { enabled: singleKeys })
 
-  if (overview.projects.length === 0) {
+  if (overview.projects?.length === 0) {
     return (
       <>
         <FirstLine overview={overview} />
@@ -358,7 +348,7 @@ function NowBody(
             title={t.t(`Now.noProjectsTitle`)}
             description={t.t(`Now.noProjectsBody`)}
             action={
-              <Button href={ADD_PROJECT_PATH} navigate={navigate} class={TAP}>
+              <Button href={ADD_PROJECT_PATH} navigate={navigate} class={TOUCH_HEIGHT}>
                 {t.t(`Now.addProject`)}
               </Button>
             }
@@ -369,6 +359,7 @@ function NowBody(
   }
 
   const alarms = nowAlarms(overview)
+  const standstills = overview.standstills ?? []
   const banners = nowBanners(overview)
   const remaining = waiting.length - shown.length
   return (
@@ -387,11 +378,19 @@ function NowBody(
           />
         )
         : null}
-      {alarms.length > 0 || banners.length > 0
+      {alarms.length > 0 || standstills.length > 0 || banners.length > 0
         ? (
           <div class="flex flex-col gap-2" data-e2e="now-alarms">
             {alarms.map((alarm) => (
               <Alarm key={alarmKey(alarm)} alarm={alarm} runHref={runHref} navigate={navigate} />
+            ))}
+            {standstills.map((stretch) => (
+              <StandstillLine
+                key={stretch.id}
+                stretch={stretch}
+                now={overview.now}
+                navigate={navigate}
+              />
             ))}
             {banners.map((banner) =>
               banner.kind === `paused`
@@ -412,7 +411,7 @@ function NowBody(
                           <span data-e2e="now-paused-until">
                             <Rich
                               parts={t.parts(`Now.resumesAt`, {
-                                time: pauseEndLabel(format, banner.until, overview.now),
+                                time: dayAwareTime(format, banner.until, overview.now),
                               })}
                               tags={{
                                 value: (text) => <time dateTime={banner.until!}>{text}</time>,
@@ -430,7 +429,9 @@ function NowBody(
                     data-e2e="now-banner"
                   >
                     {banner.kind === `stale`
-                      ? t.t(`Now.stale`, { time: unbroken(format.time(banner.checkedAt)) })
+                      ? t.t(`Now.stale`, {
+                        time: unbroken(dayAwareTime(format, banner.checkedAt, new Date())),
+                      })
                       : t.t(`Now.unread`, { repo: banner.repo })}
                   </Notice>
                 )
@@ -497,7 +498,7 @@ function NowBody(
               ? (
                 <Button
                   variant="ghost"
-                  class={`self-start ${TAP}`}
+                  class={`self-start ${TOUCH_HEIGHT}`}
                   onClick={() => setExpanded(true)}
                   data-e2e="now-show-more"
                 >
@@ -531,7 +532,7 @@ function Today(
   { overview, navigate }: { overview: EngineOverview; navigate?: Navigate },
 ): JSX.Element {
   const t = useAppText()
-  const { merged7, cost7Micros } = overview.kpis
+  const { merged7, cost7Micros } = overview.kpis ?? { merged7: 0, cost7Micros: 0 }
   // No merged issue or no spend has no ratio, so the fact hides rather than show a dash.
   const merged = merged7 > 0 && cost7Micros > 0
     ? {
@@ -544,12 +545,14 @@ function Today(
       class="grid gap-4 text-muted sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:gap-x-8"
       data-e2e="now-today"
     >
-      <SpentToday
-        usedMicros={overview.banner.todayMicros}
-        limitsUsd={overview.banner.limitsUsd}
-        heldGroups={heldGroups(overview.banner).length}
-        dataE2E="now-group-limits"
-      />
+      {overview.banner && (
+        <SpentToday
+          usedMicros={overview.banner.todayMicros}
+          limitsUsd={overview.banner.limitsUsd}
+          heldGroups={heldGroups(overview.banner).length}
+          dataE2E="now-group-limits"
+        />
+      )}
       {merged
         ? (
           <p class="flex flex-col gap-1 text-sm" data-e2e="now-merged">
@@ -570,7 +573,7 @@ function Today(
         <Link
           href={RINGMASTER_PATHS.digests}
           navigate={navigate}
-          class={`${LINK} ${TAP} inline-flex items-center`}
+          class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
           data-e2e="now-digests"
         >
           {t.t(`Now.digests`)}
@@ -590,7 +593,9 @@ function Alarm(
 ): JSX.Element {
   const t = useAppText()
   const action = (href: string, label: string) => (
-    <Button variant="secondary" href={href} navigate={navigate} class={TAP}>{label}</Button>
+    <Button variant="secondary" href={href} navigate={navigate} class={TOUCH_HEIGHT}>
+      {label}
+    </Button>
   )
   if (alarm.kind === `held`) {
     return (
@@ -619,11 +624,75 @@ function Alarm(
   )
 }
 
+/**
+ * A group that stands still (docs/queue-pushes.md, "Standstill pushes"): for how many whole hours
+ * by the overview's own `now`, why, and a link where the way out is known. It informs, so it is no
+ * task and "Needs you" does not count it.
+ */
+function StandstillLine(
+  { stretch, now, navigate }: { stretch: Standstill; now: string; navigate?: Navigate },
+): JSX.Element {
+  const t = useAppText()
+  const hours = Math.floor((Date.parse(now) - Date.parse(stretch.startedAt)) / 3600_000)
+  return (
+    <Notice
+      tone="warning"
+      class="wrap-anywhere"
+      title={t.t(`Now.standstill`, {
+        group: isolate(stretch.group.name),
+        // The number and its unit stay on one line.
+        length: duration(hours * 3600, t.language).replace(/\s/g, `\u00a0`),
+      })}
+      action={stretch.ceiling
+        ? (
+          <Button
+            variant="secondary"
+            href={RINGMASTER_PATHS.runs}
+            navigate={navigate}
+            class={TOUCH_HEIGHT}
+          >
+            {t.t(`Now.openRuns`)}
+          </Button>
+        )
+        : undefined}
+      data-e2e="now-standstill"
+    >
+      <AlarmBody>
+        <span class="whitespace-pre-wrap wrap-anywhere" dir="auto">{stretch.cause}</span>
+        {stretch.redMains.map(({ repo, issue }) => {
+          // A dot segment would change the destination even on a fixed GitHub origin.
+          const safe = /^[a-zA-Z0-9][\w-]*\/(?!\.{1,2}$)[\w.-]{1,100}$/.test(repo)
+          const fix = issue && issue.startsWith(`${repo}#`) && issueUrl(issue)
+          const commits = t.t(`Now.viewCommits`)
+          return (
+            <span key={repo} class="flex flex-wrap items-center gap-x-2 wrap-anywhere">
+              <span>{t.t(`Now.redMain`, { repo: isolate(repo) })}</span>
+              {safe
+                ? (
+                  <a
+                    class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
+                    href={fix || `https://github.com/${repo}/commits`}
+                    aria-label={fix ? undefined : `${commits}, ${isolate(repo)}`}
+                  >
+                    {fix
+                      ? t.t(`Now.openFix`, { issue: isolate(issue.split(`/`).pop()!) })
+                      : commits}
+                  </a>
+                )
+                : null}
+            </span>
+          )
+        })}
+      </AlarmBody>
+    </Notice>
+  )
+}
+
 function AlarmBody({ children }: { children: ComponentChildren }): JSX.Element {
   return <span class="flex flex-col gap-1">{children}</span>
 }
 
-/** "Nothing is running", with Open projects when every lead limit is 0. */
+/** "Nothing is running", with Open projects when no project is live. */
 function NothingRunning(
   { anyLeadLimit, navigate }: { anyLeadLimit: boolean; navigate?: Navigate },
 ): JSX.Element {
@@ -635,13 +704,13 @@ function NothingRunning(
     <Card>
       <EmptyState
         inset
-        description={t.t(`Now.allLimitsZero`)}
+        description={t.t(`Now.noLiveProjects`)}
         action={
           <Button
             variant="secondary"
             href={RINGMASTER_PATHS.projects}
             navigate={navigate}
-            class={TAP}
+            class={TOUCH_HEIGHT}
           >
             {t.t(`Now.openProjects`)}
           </Button>

@@ -8,15 +8,26 @@ import {
   type ManagedSocket,
   NotifyStatus,
   RealtimeRequestError,
+  type TimerHandle,
 } from "@spy4x/realtime"
 import { createOperationDispatcher, type Operations } from "@spy4x/realtime/operations"
 import { GROUP_AGGREGATE, GroupError } from "@domain/groups"
-import { AccessError, type Actor, PictureError, userChangeGroupId } from "@domain/identity"
-import { AttachmentError, NoteError, NoteVersionConflictError } from "@domain/notes"
+import {
+  AccessError,
+  type Actor,
+  guestRefusal,
+  GuestRefusalError,
+  PictureError,
+  userChangeGroupId,
+} from "@domain/identity"
+import { AttachmentError } from "@domain/attachments"
+import { NoteError, NoteVersionConflictError } from "@domain/notes"
 import { TagError, TagVersionConflictError } from "@domain/tags"
 import { ENGINE_AGGREGATE, ENGINE_CHANGE_GROUP_ID, EngineError } from "@domain/engine"
 import { PlanError, toPlanRefusal } from "@domain/billing"
+import { FeedbackError } from "@domain/feedback"
 import { IdempotencyError } from "@spy4x/server/idempotency"
+import { FilesOffError } from "@server/files/files.ts"
 import { actorFromAuth } from "../cqrs/actor.ts"
 import type { OperationCaller } from "../middlewares/operation-rate-limits.ts"
 import type { AppAuthState } from "./sign-in.ts"
@@ -54,6 +65,8 @@ interface LiveSocket {
   /** The client address the upgrade came from, as `signUpClient` reads it. */
   client?: string
   socket: ManagedSocket
+  /** The operator, when the socket's session is a read-only "view as" session: read at attach. */
+  viewAs?: { operatorId: number }
 }
 
 /**
@@ -115,14 +128,31 @@ export function toRequestError(error: unknown): RealtimeRequestError | null {
       unreasoned ? {} : { reason: error.code },
     )
   }
+  if (error instanceof FeedbackError) {
+    return new RealtimeRequestError(FEEDBACK_ERROR_CODES[error.code], error.message, {
+      code: error.code,
+    }, { reason: error.code, fields: error.fields })
+  }
+  if (error instanceof FilesOffError) {
+    // Not `internal`: a client retries that, and asking again will not turn the files on.
+    return new RealtimeRequestError("conflict", error.message, { code: error.code }, {
+      reason: error.code,
+    })
+  }
   if (error instanceof PlanError) {
     // The socket's codes are closed, so a plan refusal is `forbidden` and names itself in details.
     return new RealtimeRequestError("forbidden", error.message, toPlanRefusal(error), {
       reason: error.code,
     })
   }
+  if (error instanceof GuestRefusalError) {
+    const { error: refusal } = guestRefusal(error.action)
+    return new RealtimeRequestError(refusal.code, refusal.message, refusal.details, refusal)
+  }
   if (error instanceof AccessError) {
-    return new RealtimeRequestError("unauthorized", error.message, { code: error.code }, {
+    // A view-as session stays signed in: only the write is refused.
+    const code = error.code === "VIEW_ONLY" ? "forbidden" : "unauthorized"
+    return new RealtimeRequestError(code, error.message, { code: error.code }, {
       reason: error.code,
     })
   }
@@ -185,6 +215,8 @@ const ENGINE_ERROR_CODES: Record<
   ACCOUNT_IN_USE: "conflict",
   CEILING_INVALID: "bad_request",
   CEILING_CHANGED: "conflict",
+  WORKSTATION_CPU_INVALID: "bad_request",
+  WORKSTATION_CPU_CHANGED: "conflict",
   LOAD_LIMITS_INVALID: "bad_request",
   LOAD_LIMITS_CHANGED: "conflict",
   PRIORITIES_INVALID: "bad_request",
@@ -202,6 +234,8 @@ const GROUP_ERROR_CODES: Record<
   GroupError["code"],
   "bad_request" | "unauthorized" | "forbidden" | "not_found" | "conflict"
 > = {
+  // A plan refusal, so `forbidden` as a `PlanError` is.
+  FREE_GROUP_LIMIT_REACHED: "forbidden",
   GROUP_NOT_FOUND: "not_found",
   GROUP_SUBSCRIBED: "conflict",
   ID_ALREADY_EXISTS: "conflict",
@@ -213,9 +247,9 @@ const GROUP_ERROR_CODES: Record<
   NAME_MISMATCH: "bad_request",
   NOTHING_TO_MOVE: "conflict",
   PASSWORD_INVALID: "bad_request",
+  PROVIDER_PROOF_REQUIRED: "bad_request",
   ROLE_INSUFFICIENT: "forbidden",
   SAME_GROUP: "bad_request",
-  SUBSCRIPTION_RENEWS: "conflict",
   USER_NOT_ACTIVE: "unauthorized",
 }
 
@@ -231,6 +265,7 @@ const NOTE_ERROR_CODES: Record<
   ROLE_INSUFFICIENT: "forbidden",
   SAME_GROUP: "bad_request",
   SEARCH_RATE_LIMITED: "rate_limited",
+  SEARCH_TOO_SLOW: "bad_request",
   VERSION_CONFLICT: "conflict",
 }
 
@@ -244,10 +279,21 @@ const ATTACHMENT_ERROR_CODES: Record<
   FILE_TOO_LARGE: "bad_request",
   FILE_TYPE: "bad_request",
   INVALID_REQUEST: "bad_request",
-  NOTE_FULL: "conflict",
+  RECORD_FULL: "conflict",
   UPLOADS_PENDING: "conflict",
   UPLOAD_BUDGET: "rate_limited",
   UPLOAD_NOT_FOUND: "not_found",
+}
+
+const FEEDBACK_ERROR_CODES: Record<
+  FeedbackError["code"],
+  "bad_request" | "not_found" | "conflict" | "rate_limited"
+> = {
+  INVALID_REQUEST: "bad_request",
+  FEEDBACK_NOT_FOUND: "not_found",
+  FEEDBACK_RATE_LIMITED: "rate_limited",
+  FEEDBACK_NO_ADDRESS: "conflict",
+  FEEDBACK_REPLY_ID_TAKEN: "conflict",
 }
 
 const PICTURE_ERROR_CODES: Record<
@@ -308,6 +354,9 @@ export class Realtime {
   readonly #clock: Clock
   readonly #live = new Map<string, LiveSocket>()
   readonly #notifier: AggregateNotifier
+  readonly #pendingInboxes = new Set<string>()
+  #inboxTimer?: TimerHandle
+  #inboxBatch = 0
 
   constructor(options: RealtimeOptions) {
     this.#options = options
@@ -352,7 +401,13 @@ export class Realtime {
   attach(socket: ManagedSocket, auth: AppAuthState, client?: string): boolean {
     const handle = this.registry.attach(String(auth.user.id), socket)
     if (!handle) return false
-    this.#live.set(handle.id, { sessionId: auth.session.id, userId: auth.user.id, client, socket })
+    this.#live.set(handle.id, {
+      sessionId: auth.session.id,
+      userId: auth.user.id,
+      client,
+      socket,
+      viewAs: auth.viewAs,
+    })
     return true
   }
 
@@ -471,6 +526,33 @@ export class Realtime {
   }
 
   /**
+   * Postgres does not replay missed notifications. Spread the open users' pulls over up to
+   * three seconds. Another gap adds already served users back at the end without delaying
+   * those still waiting. The registry delivers only to sockets still open at send time.
+   */
+  refreshInboxes(): void {
+    const pending = this.#pendingInboxes
+    for (const id of this.registry.userIds()) pending.add(id)
+    this.#inboxBatch = Math.ceil(pending.size / 30)
+    if (!pending.size || this.#inboxTimer) return
+
+    const users = pending.values()
+    const timer = this.#clock.setInterval(() => {
+      for (let i = 0; i < this.#inboxBatch; i++) {
+        const { value: id, done } = users.next()
+        if (done) break
+        pending.delete(id)
+        this.notifyUserChange(Number(id))
+      }
+      if (!pending.size) {
+        this.#clock.clearInterval(timer)
+        this.#inboxTimer = undefined
+      }
+    }, 100)
+    this.#inboxTimer = timer
+  }
+
+  /**
    * A snapshot of one user's live sockets, found through the registry's per-user index instead of
    * a scan of every socket, or of everyone's when `userId` is omitted. A snapshot, because closing
    * a socket removes it from `#live` while the caller still iterates.
@@ -487,6 +569,8 @@ export class Realtime {
 
   /** Closes every socket and stops the registry's timers. */
   shutdown(): void {
+    if (this.#inboxTimer) this.#clock.clearInterval(this.#inboxTimer)
+    this.#pendingInboxes.clear()
     this.registry.shutdown()
   }
 
@@ -503,7 +587,7 @@ export class Realtime {
       this.#clock.setTimeout(() => live.socket.close(POLICY_CLOSE_CODE, REVOKED_REASON), 0)
       return null
     }
-    const actor = actorFromAuth(auth)
+    const actor = actorFromAuth({ ...auth, viewAs: live.viewAs })
     if (live.client === undefined) return actor
     const caller = { guest: Boolean(auth.user.guestSince), client: live.client }
     return this.#options.identify?.(actor, caller) ?? actor

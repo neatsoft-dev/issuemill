@@ -1,12 +1,13 @@
 import { expect } from "@std/expect"
 import postgres from "postgres"
-import { createPushTokenStore } from "../../apps/api/services/push-token-store.ts"
-import { createWebPushService } from "../../apps/api/services/web-push-service.ts"
-import { browserKeys, fakePushService } from "../../apps/api/_testing/web-push.ts"
+import { createPushTokenStore } from "@server/push/push-token-store.ts"
+import { createWebPushService } from "@server/push/web-push-service.ts"
+import { browserKeys, fakePushService } from "@server/push/testing.ts"
 import { generateVapidKeyPair } from "@spy4x/integrations/push"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { deviceName } from "@spy4x/net/user-agent"
 import { PUSH_SUBSCRIPTION_LIMITS } from "@spy4x/platform/model"
 
 interface IdRow extends postgres.Row {
@@ -19,8 +20,6 @@ interface CountRow extends postgres.Row {
 
 const MIGRATIONS = "libs/server/db/migrations"
 const PUSH_MIGRATION = "2026_09_30_0001_push_token_one_per_device.sql"
-const ENDPOINT_MIGRATION = "2026_11_02_0001_push_endpoint_2048.sql"
-const SESSION_MIGRATION = "2026_12_11_0001_push_token_session.sql"
 const SNAPSHOT = "libs/server/db/schema.sql"
 
 type LimitedField = keyof typeof PUSH_SUBSCRIPTION_LIMITS
@@ -61,10 +60,9 @@ const SESSION = 1
 const VAPID_JSON = JSON.stringify((await generateVapidKeyPair()).keys)
 
 /**
- * A service over `sql` whose push service is in memory and answers `failures` per endpoint. The
- * steps run on the schema of an older migration, where the session check of `upsertForSession`
- * cannot read `auth_sessions`, so it stores as `upsert` does; that check is tested in
- * `reset-push-subscriptions.integration.test.ts`.
+ * A service over `sql` whose push service is in memory and answers `failures` per endpoint. Its
+ * users have no sessions, so it skips the session check of `upsertForSession` and stores as
+ * `upsert` does; that check is tested in `reset-push-subscriptions.integration.test.ts`.
  */
 async function serviceOver(sql: postgres.Sql, failures: Record<string, number> = {}) {
   const push = fakePushService(failures)
@@ -129,17 +127,24 @@ Deno.test({
         INSERT INTO user_push_tokens (user_id, device_id, endpoint, auth, p256dh, updated_at)
         VALUES (${userA}, ${"phone"}, ${"https://push.example/old"}, ${KEYS.auth}, ${KEYS.p256dh},
           '2026-09-01T00:00:00Z')`
-      await applyMigration(sql, PUSH_MIGRATION)
-      // Applied to a table that holds rows, as it is on a deployed database.
-      await applyMigration(sql, ENDPOINT_MIGRATION)
-      await applyMigration(sql, SESSION_MIGRATION)
+      // The push migrations and every later one, applied to a table that holds rows, as it is on
+      // a deployed database.
+      for (const name of names.filter((name) => name >= PUSH_MIGRATION)) {
+        await applyMigration(sql, name)
+      }
 
       await t.step(
-        "the migration keeps the most recently refreshed live row of a duplicated device",
+        "migration erases the deleted duplicate and keeps the refreshed subscription intact",
         async () => {
-          const rows = await sql<{ endpoint: string }[]>`
-          SELECT endpoint FROM user_push_tokens WHERE deleted_at IS NULL`
-          expect(rows.map((row) => row.endpoint)).toEqual(["https://push.example/new"])
+          const rows = await sql`
+            SELECT endpoint, deleted_at IS NOT NULL AS deleted,
+              auth = ${KEYS.auth} AND p256dh = ${KEYS.p256dh} AS intact,
+              auth = '' AND p256dh = '' AS erased
+            FROM user_push_tokens ORDER BY deleted`
+          expect([...rows]).toEqual([
+            { endpoint: "https://push.example/new", deleted: false, intact: true, erased: false },
+            { endpoint: "", deleted: true, intact: false, erased: true },
+          ])
         },
       )
 
@@ -158,6 +163,54 @@ Deno.test({
           WHERE user_id = ${userB} AND device_id = ${"tablet"} AND deleted_at IS NULL`
         expect(rows[0].count).toBe(1)
       })
+
+      await t.step(
+        "a device stored again from another session keeps one row, named after that session's browser",
+        async () => {
+          const user = await insertUser(sql)
+          const [key] = await sql<IdRow[]>`
+            INSERT INTO auth_keys (user_id, method, subject)
+            VALUES (${user}, 'password', ${`named-${user}`}) RETURNING id`
+          // `device_name` is what sign-in worked out from the browser's user agent (`deviceOf`).
+          const session = async (deviceName: string) =>
+            (await sql<IdRow[]>`
+              INSERT INTO auth_sessions (user_id, key_id, token_hash, status, second_factor,
+                expires_at, device_name)
+              VALUES (${user}, ${key.id}, ${uuidV7()}, 1, 1, now() + interval '1 day',
+                ${deviceName})
+              RETURNING id`)[0].id
+          const store = createPushTokenStore(sql)
+          const input = {
+            userId: user,
+            deviceId: "named",
+            endpoint: "https://push.example/n",
+            ...KEYS,
+          }
+          const first = await store.upsertForSession({ ...input, sessionId: await session("") })
+          expect(first?.deviceName).toBe("")
+          const again = await store.upsertForSession({
+            ...input,
+            sessionId: await session("Firefox on Linux"),
+          })
+          expect(again?.deviceName).toBe("Firefox on Linux")
+          const rows = await sql<{ deviceName: string }[]>`
+            SELECT device_name FROM user_push_tokens
+            WHERE user_id = ${user} AND device_id = ${"named"} AND deleted_at IS NULL`
+          expect(rows.map((row) => row.deviceName)).toEqual(["Firefox on Linux"])
+          expect((await store.listByUser(user)).map((row) => row.deviceName))
+            .toEqual(["Firefox on Linux"])
+
+          // A 400-character user agent, as a client may send: the name stays short.
+          const agent = `Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) `.padEnd(371, `x`) +
+            ` Gecko/20100101 Firefox/131.0`
+          expect(agent).toHaveLength(400)
+          const long = await store.upsertForSession({
+            ...input,
+            sessionId: await session(deviceName(agent)),
+          })
+          expect(long?.deviceName).toBe("Firefox on Windows")
+        },
+      )
 
       await t.step("subscriptions survive an API restart and send stays per user", async () => {
         const { service: before } = await serviceOver(sql)
@@ -253,6 +306,22 @@ Deno.test({
         { name: "schema.sql", client: snapshotSql, user: snapshotUser },
       ]
       for (const { name, client, user } of databases) {
+        await t.step(`${name} erases the endpoint and keys on unsubscribe`, async () => {
+          const { service } = await serviceOver(client)
+          await service.subscribe(
+            { endpoint: "https://push.example/remove", keys: KEYS, expirationTime: null },
+            "remove",
+            user,
+            SESSION,
+          )
+          await service.unsubscribe("remove", user)
+          await service.unsubscribe("remove", user)
+          const rows = await client`
+            SELECT endpoint = '' AND auth = '' AND p256dh = '' AS erased
+            FROM user_push_tokens
+            WHERE user_id = ${user} AND device_id = 'remove' AND deleted_at IS NOT NULL`
+          expect([...rows]).toEqual([{ erased: true }])
+        })
         for (const field of LIMITED_FIELDS) {
           const limit = PUSH_SUBSCRIPTION_LIMITS[field]
           await t.step(
@@ -263,6 +332,15 @@ Deno.test({
             },
           )
         }
+        await t.step(`${name} holds a 100-character device name and refuses 101`, async () => {
+          const named = (length: number) =>
+            client`
+              INSERT INTO user_push_tokens (user_id, device_id, endpoint, auth, p256dh, device_name)
+              VALUES (${user}, ${`name-${length}`}, ${"https://push.example/name"}, ${KEYS.auth},
+                ${KEYS.p256dh}, ${"n".repeat(length)})`
+          await named(100)
+          await expect(named(101)).rejects.toThrow(/device_name/)
+        })
       }
     } finally {
       try {

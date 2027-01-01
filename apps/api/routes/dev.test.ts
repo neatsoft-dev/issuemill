@@ -2,33 +2,46 @@ import { expect } from "@std/expect"
 import "@server/engine-settings/testing.ts"
 import { createDevRoute, type DevRouteDeps } from "./dev.ts"
 
-/** The development route with the free plan answer and `isDev` given; nothing else is reached. */
-function devRoute(freePlanAllowsNothing: boolean, isDev = true) {
+/** The development route with the billing and free plan answers and `isDev` given. */
+function devRoute(billingOn: boolean, freePlanAllowsNothing: boolean, isDev = true) {
   return createDevRoute({
     isDev,
     db: {} as DevRouteDeps["db"],
     sql: {} as DevRouteDeps["sql"],
     closeSockets: () => 0,
     forgetCodeBudget: () => Promise.resolve(),
+    billingOn,
     freePlanAllowsNothing,
   })
 }
 
-Deno.test("the free plan route tells the e2e specs whether the free plan allows nothing", async () => {
-  for (const allowsNothing of [true, false]) {
-    const response = await devRoute(allowsNothing).request("/free-plan")
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ allowsNothing })
-  }
-})
+const FREE_PLAN_ROWS = [
+  { billingOn: false, catalog: false, allowsNothing: false },
+  { billingOn: false, catalog: true, allowsNothing: false },
+  { billingOn: true, catalog: false, allowsNothing: false },
+  { billingOn: true, catalog: true, allowsNothing: true },
+]
+
+for (const row of FREE_PLAN_ROWS) {
+  Deno.test(
+    `the free plan route answers allowsNothing ${row.allowsNothing} when billing is ${
+      row.billingOn ? "on" : "off"
+    } and the catalog's free plan allows ${row.catalog ? "nothing" : "something"}`,
+    async () => {
+      const response = await devRoute(row.billingOn, row.catalog).request("/free-plan")
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({ allowsNothing: row.allowsNothing })
+    },
+  )
+}
 
 Deno.test("the free plan route refuses outside development", async () => {
-  const response = await devRoute(true, false).request("/free-plan")
+  const response = await devRoute(true, true, false).request("/free-plan")
   expect(response.status).toBe(403)
 })
 
 Deno.test("the engine run route refuses outside development and writes nothing", async () => {
-  const response = await devRoute(true, false).request("/engine-run", {
+  const response = await devRoute(true, true, false).request("/engine-run", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ name: "e2e run" }),
@@ -38,7 +51,7 @@ Deno.test("the engine run route refuses outside development and writes nothing",
 
 Deno.test("the engine run route refuses a body without a usable name", async () => {
   for (const body of [{}, { name: "" }, { name: "x".repeat(101) }, { name: 7 }]) {
-    const response = await devRoute(true).request("/engine-run", {
+    const response = await devRoute(true, true).request("/engine-run", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -49,7 +62,7 @@ Deno.test("the engine run route refuses a body without a usable name", async () 
 
 Deno.test("the engine run route refuses an empty or overlong activity line", async () => {
   for (const activity of ["", "x".repeat(301), 7]) {
-    const response = await devRoute(true).request("/engine-run", {
+    const response = await devRoute(true, true).request("/engine-run", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: "e2e run", activity }),
@@ -109,6 +122,7 @@ async function postEngineRun(
     sql: sql as unknown as DevRouteDeps["sql"],
     closeSockets: () => 0,
     forgetCodeBudget: () => Promise.resolve(),
+    billingOn: false,
     freePlanAllowsNothing: false,
   }).request(path, {
     method: "POST",
@@ -279,7 +293,7 @@ Deno.test("the engine run route refuses fields outside their bounds", async () =
 })
 
 Deno.test("the engine activity route refuses outside development and writes nothing", async () => {
-  const response = await devRoute(true, false).request("/engine-run/activity", {
+  const response = await devRoute(true, true, false).request("/engine-run/activity", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ id: "01a1cd00-0000-7000-8000-000000000001", activity: "Working." }),
@@ -292,7 +306,7 @@ Deno.test("the engine activity route refuses a body without a run id or a usable
   for (
     const body of [{ activity: "x" }, { id: "run-1", activity: "x" }, { id }, { id, activity: "" }]
   ) {
-    const response = await devRoute(true).request("/engine-run/activity", {
+    const response = await devRoute(true, true).request("/engine-run/activity", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -302,7 +316,7 @@ Deno.test("the engine activity route refuses a body without a run id or a usable
 })
 
 Deno.test("the engine notes route refuses outside development and writes nothing", async () => {
-  const response = await devRoute(true, false).request("/engine-run/notes", {
+  const response = await devRoute(true, true, false).request("/engine-run/notes", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ id: "01a1cd00-0000-7000-8000-000000000001", notes: ["Working."] }),
@@ -353,7 +367,7 @@ Deno.test("the engine notes route adds the notes to the run's timeline in order 
 })
 
 Deno.test("the engine finish route refuses outside development and writes nothing", async () => {
-  const response = await devRoute(true, false).request("/engine-run/finish", {
+  const response = await devRoute(true, true, false).request("/engine-run/finish", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ id: "01a1cd00-0000-7000-8000-000000000001", status: "done" }),
@@ -396,7 +410,7 @@ Deno.test("the engine finish route ends only a running run, with its status and 
 })
 
 Deno.test("the engine usage route refuses outside development, a bad account or a percent out of bounds", async () => {
-  const response = await devRoute(true, false).request("/engine-usage", {
+  const response = await devRoute(true, true, false).request("/engine-usage", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ account: "main", session: 10, weekly: 40, weeklyResetsInHours: 50 }),
@@ -427,14 +441,16 @@ Deno.test("the engine usage route stores the account's reading, read now, and hi
   expect(status).toBe(200)
   const [insert] = queries
   expect(insert.text).toMatch(/^INSERT INTO engine_usage /)
-  expect(insert.text).toContain(`make_interval(hours => $4)`)
+  expect(insert.text).toContain(`read_at, weekly_read_at) VALUES`)
+  expect(insert.text).toContain(`make_interval(hours => $4), NOW(), NOW())`)
   expect(insert.text).toContain(`ON CONFLICT (account) DO UPDATE`)
+  expect(insert.text).toContain(`weekly_read_at = EXCLUDED.weekly_read_at`)
   expect(insert.values).toEqual(["main", 12, 46, 70])
   expect(queries.some((query) => query.text.includes(`pg_notify`))).toBe(true)
 })
 
 Deno.test("the new engine's run route refuses outside development", async () => {
-  const response = await devRoute(true, false).request("/engine-new-run", {
+  const response = await devRoute(true, true, false).request("/engine-new-run", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ name: "e2e run" }),
@@ -460,8 +476,26 @@ Deno.test("the new engine's run route adds a run that is still going", async () 
   expect(insert.values.slice(1)).toEqual(["e2e run", 2, "/home/u/sync/code/seed", 1])
 })
 
+Deno.test("the new engine's run route puts the run in the given project's folder", async () => {
+  const { status, queries } = await postEngineRun(
+    { name: "e2e run", project: "e2e-app" },
+    `/engine-new-run`,
+  )
+  expect(status).toBe(200)
+  expect(queries[0].values[3]).toBe("/home/u/sync/code/e2e-app")
+})
+
+Deno.test("the new engine's run route refuses a bad project name", async () => {
+  const { status, queries } = await postEngineRun(
+    { name: "e2e run", project: "../x" },
+    `/engine-new-run`,
+  )
+  expect(status).toBe(400)
+  expect(queries).toEqual([])
+})
+
 Deno.test("the new engine's run end route refuses outside development", async () => {
-  const response = await devRoute(true, false).request("/engine-new-run/end", {
+  const response = await devRoute(true, true, false).request("/engine-new-run/end", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ id: "01a1cd00-0000-7000-8000-000000000001" }),
@@ -496,7 +530,7 @@ Deno.test("the new engine's run end route ends a run as stopped by hand when ask
 })
 
 Deno.test("the new engine's run deliver route refuses outside development", async () => {
-  const response = await devRoute(true, false).request("/engine-new-run/deliver", {
+  const response = await devRoute(true, true, false).request("/engine-new-run/deliver", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ id: "01a1cd00-0000-7000-8000-000000000001" }),
@@ -546,7 +580,7 @@ Deno.test("the new engine's run deliver route delivers nothing and sends no hint
 })
 
 Deno.test("the chat answer route refuses outside development", async () => {
-  const response = await devRoute(true, false).request("/engine-chat/answer", {
+  const response = await devRoute(true, true, false).request("/engine-chat/answer", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -656,6 +690,7 @@ async function postCheckout(body: unknown, isDev = true) {
     sql: sql as unknown as DevRouteDeps["sql"],
     closeSockets: () => 0,
     forgetCodeBudget: () => Promise.resolve(),
+    billingOn: false,
     freePlanAllowsNothing: false,
   }).request("/engine-checkout", {
     method: "POST",
@@ -687,7 +722,7 @@ Deno.test("the engine checkout route refuses outside development or a bad name, 
 })
 
 Deno.test("the engine ask route refuses outside development, and a decision without options", async () => {
-  const outside = await devRoute(true, false).request("/engine-ask", {
+  const outside = await devRoute(true, true, false).request("/engine-ask", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ kind: "manual", question: "Rotate the key" }),
@@ -728,6 +763,81 @@ Deno.test("the engine ask close route closes only an open e2e ask", async () => 
   expect(status).toBe(200)
   expect(queries[0].text).toContain(`WHERE id = $1 AND source LIKE 'e2e:%' AND closed_at IS NULL`)
   expect(queries[0].values).toEqual([id])
+})
+
+const STANDSTILL = {
+  group: `01900000-0000-7000-8000-0000000000b1`,
+  hoursAgo: 5,
+  cause: `3 of 4 lead runs are active overall`,
+}
+
+Deno.test("the standstill routes refuse outside development and a body out of bounds, and write nothing", async () => {
+  for (const path of [`/engine-standstill`, `/engine-standstill/end`]) {
+    const outside = await devRoute(true, true, false).request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(path.endsWith(`end`) ? { id: STANDSTILL.group } : STANDSTILL),
+    })
+    expect(outside.status, path).toBe(403)
+  }
+  for (
+    const body of [
+      { ...STANDSTILL, group: `Personal` },
+      { ...STANDSTILL, hoursAgo: -1 },
+      { ...STANDSTILL, hoursAgo: 1.5 },
+      { ...STANDSTILL, hoursAgo: 721 },
+      { ...STANDSTILL, cause: `` },
+      { ...STANDSTILL, cause: `x`.repeat(501) },
+    ]
+  ) {
+    const { status, queries } = await postEngineRun(body, `/engine-standstill`)
+    expect([status, queries], JSON.stringify(body)).toEqual([400, []])
+  }
+  const { status, queries } = await postEngineRun({ id: `x` }, `/engine-standstill/end`)
+  expect([status, queries]).toEqual([400, []])
+})
+
+Deno.test("the standstill route ends the group's open stretch, opens one with its cause and tells every dashboard", async () => {
+  const { status, queries, answer } = await postEngineRun(
+    STANDSTILL,
+    `/engine-standstill`,
+    [[], [{ id: `new` }]],
+  )
+  expect(status).toBe(200)
+  expect(queries).toHaveLength(4)
+  const [ended, opened, cause, hint] = queries
+  expect(ended.text).toContain(`SET ended_at = NOW() WHERE group_id = $1 AND ended_at IS NULL`)
+  expect(ended.values).toEqual([STANDSTILL.group])
+  const [id, hoursAgo, group] = opened.values
+  expect(answer).toEqual({ id })
+  expect([hoursAgo, group]).toEqual([5, STANDSTILL.group])
+  expect(cause.values.slice(1)).toEqual([
+    id,
+    `# of # lead runs are active overall`,
+    STANDSTILL.cause,
+    5,
+  ])
+  expect(hint.text).toContain(`pg_notify`)
+})
+
+Deno.test("the standstill route answers 404 for a group that is missing or deleted", async () => {
+  const { status, queries } = await postEngineRun(STANDSTILL, `/engine-standstill`)
+  expect([status, queries.length]).toEqual([404, 2])
+  expect(queries[1].text).toContain(`deleted_at IS NULL`)
+})
+
+Deno.test("the standstill end route ends only an open stretch and tells the dashboards only then", async () => {
+  for (const [rows, hints] of [[[{ id: STANDSTILL.group }], 1], [[], 0]] as const) {
+    const { status, queries } = await postEngineRun(
+      { id: STANDSTILL.group },
+      `/engine-standstill/end`,
+      [[...rows]],
+    )
+    expect(status).toBe(200)
+    expect(queries[0].text).toContain(`WHERE id = $1 AND ended_at IS NULL`)
+    expect(queries[0].values).toEqual([STANDSTILL.group])
+    expect(queries.filter((query) => query.text.includes(`pg_notify`))).toHaveLength(hints)
+  }
 })
 
 Deno.test("the unblock route marks only the given blocked queue items done", async () => {
@@ -782,7 +892,7 @@ Deno.test("the engine run route refuses blockers without an issue, or a bad bloc
 })
 
 Deno.test("the unblock route refuses outside development, no issues or a bad one, and writes nothing", async () => {
-  const outside = await devRoute(true, false).request("/engine-queue/unblock", {
+  const outside = await devRoute(true, true, false).request("/engine-queue/unblock", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ issues: ["spy4x/seed#1"] }),
@@ -819,7 +929,7 @@ Deno.test("the queue route writes a queued item with the source and rank it is g
 })
 
 Deno.test("the queue route refuses outside development", async () => {
-  const outside = await devRoute(true, false).request("/engine-queue", {
+  const outside = await devRoute(true, true, false).request("/engine-queue", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ issue: `spy4x/seed#1`, title: `x`, source: `p1`, rank: 0 }),
@@ -862,6 +972,7 @@ async function postDigest(body: unknown) {
     sql: sql as unknown as DevRouteDeps["sql"],
     closeSockets: () => 0,
     forgetCodeBudget: () => Promise.resolve(),
+    billingOn: false,
     freePlanAllowsNothing: false,
   }).request("/engine-digest", {
     method: "POST",

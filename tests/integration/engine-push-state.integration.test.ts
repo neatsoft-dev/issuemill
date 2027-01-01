@@ -4,15 +4,15 @@ import postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
-import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
-import { PushKind } from "@server/engine-pushes/push.ts"
-import { pusher } from "@server/engine-pushes/send.ts"
+import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import {
+  pusher,
+  PushKind,
   pushStatePoll,
   pushStateStore,
   readPushStatus,
   requestTestPush,
-} from "@server/engine-pushes/state.ts"
+} from "@server/engine-pushes/+lib.ts"
 import { ACCOUNTS, envOf, fakeNtfy } from "@server/engine-pushes/testing/fake-ntfy.ts"
 import { sameOriginWithoutCookieHeaders } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
@@ -44,7 +44,7 @@ const fixture = migratedSchema({ max: 4, appMax: 4 })
 async function withWorld(body: (world: World) => Promise<void>): Promise<void> {
   await fixture.withSchema(async (sql, app, schema) => {
     const settings = buildPostgresOptions(requireDbConnection())
-    const listener = postgres({ ...settings, max: 1, onnotice: () => {} })
+    const listener = postgres({ ...settings, database: schema, max: 1, onnotice: () => {} })
     try {
       const seen: { changed: number; schema: string }[] = []
       await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {

@@ -19,7 +19,7 @@ export const PRIVACY_HEAD = {
   title: `Privacy: what the ${SITE_NAME} website keeps`,
   description: `What the ${SITE_NAME} website keeps about visitors and subscribers, and why. ` +
     `No tracking cookies, no ads, no data sold.`,
-  updated: `2026-12-02`,
+  updated: `2026-12-25`,
 } as const
 
 /** What this website and the app keep about a visitor, and why, in plain words. */
@@ -31,7 +31,7 @@ export default define.page(function Privacy({ state }) {
       title="Privacy"
       headTitle={PRIVACY_HEAD.title}
       description={PRIVACY_HEAD.description}
-      updated="2 December 2026"
+      updated={PRIVACY_HEAD.updated}
       sections={PRIVACY_SECTIONS}
     >
       <p>
@@ -89,7 +89,9 @@ export default define.page(function Privacy({ state }) {
         {SITE_NAME}{" "}
         is a private panel: only its owner signs in, and there is no sign-up and no demo. You cannot
         make an account in it, so it keeps nothing about you. For its owner it keeps the account, a
-        record of each sign-in, and a session cookie that keeps the owner signed in.
+        record of each sign-in, and a session cookie that keeps the owner signed in. When the owner
+        approves an app, such as an AI assistant, what it reads of the owner's runs, queue and spend
+        goes to the company behind it, which handles it under its own terms.
       </p>
       <h2 id="does-not">What it does not do</h2>
       <p>

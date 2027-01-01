@@ -6,17 +6,22 @@ import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { Provider } from "@domain/engine"
 import { UserRole } from "@domain/identity"
-import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
+import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readEngineProject } from "@server/engine-overview/read-overview.ts"
-import { setProjectAccount } from "@server/engine-settings/account.ts"
 import {
+  type GroupScope,
+  readAccountGroupWeights,
   readGroupChoices,
   readGroupScope,
   readRunAccount,
   readSelectedScope,
+  setAccountGroup,
+  setAccountGroupWeight,
+  setProjectAccount,
   setProjectGroup,
-} from "@server/engine-settings/groups.ts"
+  sqlSettingsStore,
+} from "@server/engine-settings/+lib.ts"
 import { engineCalls } from "./engine-calls.ts"
 import {
   accountInGroup,
@@ -26,8 +31,11 @@ import {
   onAccount,
   OTHER_GROUP,
   otherGroup,
+  otherGroupRun,
 } from "./engine-groups.ts"
+import { hintsDuring } from "./engine-hints.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * Groups own accounts and projects (docs/engine-projects.md, "Groups"), on a real Postgres:
@@ -40,32 +48,9 @@ import { applyMigrations, migrationNames } from "./migrations.ts"
 const NOW = new Date(`2026-11-28T10:00:00.000Z`)
 const MIGRATION = `t_2026_11_27_221054_group_accounts.sql`
 
-/**
- * Runs `body` on a fresh schema with the migrations before {@link MIGRATION} applied, or every
- * migration when `all`: `sql` as the scripts connect, `app` as the API does (camel).
- */
-async function withSchema(
-  body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
-  all = true,
-): Promise<void> {
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_account_groups_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = migrationNames()
-    await applyMigrations(sql, all ? names : names.slice(0, names.indexOf(MIGRATION)))
-    await body(sql, app)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
-}
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4, appMax: 4 })
+/** The migrations before {@link MIGRATION}. */
+const BEFORE = migrationNames().slice(0, migrationNames().indexOf(MIGRATION))
 
 /** A person of `role`, as the users table holds them. */
 async function person(sql: postgres.Sql, role: UserRole): Promise<number> {
@@ -78,7 +63,7 @@ async function person(sql: postgres.Sql, role: UserRole): Promise<number> {
 
 /** The engine data the servers held before the migration, in its shape. */
 async function liveShaped(sql: postgres.Sql): Promise<void> {
-  await sql`INSERT INTO engine_accounts (account) VALUES ('client'), ('neatsoft'), ('personal')`
+  await sql`INSERT INTO engine_accounts (account) VALUES ('alpha'), ('neatsoft'), ('personal')`
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
     VALUES ('seed', 'spy4x/seed', ${NOW}, 0), ('ringmaster', 'acme/ringmaster', ${NOW}, 1)`
   // The schema of then checked one login written into it, which a later migration made a setting.
@@ -105,7 +90,7 @@ async function groupsNow(sql: postgres.Sql) {
 
 const AFTER = {
   accounts: [
-    { account: `client`, name: `Personal` },
+    { account: `alpha`, name: `Personal` },
     { account: `neatsoft`, name: `Personal` },
     { account: `personal`, name: `Personal` },
   ],
@@ -118,7 +103,7 @@ const AFTER = {
 }
 
 Deno.test(`the migration puts every account and project in the owner's group, each project on the account it had`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const owner = await person(sql, UserRole.ADMIN)
     const member = await person(sql, UserRole.VIEWER)
     // A group of someone else, older than the owner's, must not be picked.
@@ -133,11 +118,11 @@ Deno.test(`the migration puts every account and project in the owner's group, ea
       { name: `Other` },
       { name: `Personal` },
     ])
-  }, false)
+  }, BEFORE)
 })
 
 Deno.test(`the migration makes the owner a Personal group when they own none`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const owner = await person(sql, UserRole.ADMIN)
     await liveShaped(sql)
     await applyMigrations(sql, [MIGRATION])
@@ -149,14 +134,14 @@ Deno.test(`the migration makes the owner a Personal group when they own none`, a
     ).toEqual([
       { name: `Personal`, owner_user_id: owner, user_id: owner, role: 4 },
     ])
-  }, false)
+  }, BEFORE)
 })
 
 Deno.test(`the migration refuses engine data with no administrator to own it`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await liveShaped(sql)
     await expect(applyMigrations(sql, [MIGRATION])).rejects.toThrow(`no administrator`)
-  }, false)
+  }, BEFORE)
 })
 
 Deno.test(`the database refuses a project on an account of another group`, async () => {
@@ -195,6 +180,146 @@ async function twoGroups(sql: postgres.Sql) {
   await joinEngineGroup(sql, admin)
   return { admin, mine: await engineGroup(sql), other }
 }
+
+Deno.test(`membership weight defaults to one before and after migration`, async () => {
+  const migration = `t_2026_12_29_145615_account_weights.sql`
+  await withFreshSchema(async (sql) => {
+    await accountInGroup(sql, `old`)
+    await applyMigrations(sql, [migration])
+    await accountInGroup(sql, `fresh`)
+    expect(await sql`SELECT weight FROM account_groups`).toEqual([{ weight: 1 }, { weight: 1 }])
+    await expect(sql`UPDATE account_groups SET weight = 11`).rejects.toThrow(
+      `account_groups_weight_check`,
+    )
+  }, migrationNames().filter((name) => name < migration))
+})
+
+Deno.test(`weight saves every whole value only in the selected group and skips repeats`, async () => {
+  await withSchema(async (sql, app, schema) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    await accountInGroup(sql, `loose`)
+    const scope = await readGroupScope(app, admin, UserRole.ADMIN)
+    const actor = { userId: admin, requestId: uuidV7() }
+    const save = (value: number) =>
+      setAccountGroupWeight(app, `neatsoft`, mine, value, actor, scope)
+    expect(
+      await hintsDuring(sql, schema, async () => {
+        for (let weight = 0; weight <= 10; weight++) {
+          expect(await save(weight)).toBe(`set`)
+          expect(await readAccountGroupWeights(app, mine, scope)).toEqual([
+            { account: `loose`, weight: 1 },
+            { account: `neatsoft`, weight },
+          ])
+        }
+        const before = await sql`SELECT * FROM account_groups WHERE account = 'neatsoft'`
+        expect(await save(10)).toBe(`unchanged`)
+        expect(await sql`SELECT * FROM account_groups WHERE account = 'neatsoft'`).toEqual(before)
+      }),
+    ).toEqual(Array(11).fill(1))
+    expect(await readAccountGroupWeights(app, other, scope)).toEqual([])
+    const audit = await sql`SELECT details FROM audit_events WHERE event_kind = 'account.weight_set'
+      AND actor_user_id = ${admin} AND request_id = ${actor.requestId} ORDER BY id`
+    expect(audit).toHaveLength(11)
+    expect(audit[0].details).toEqual({ account: `neatsoft`, group: mine, old: 1, new: 0 })
+  })
+})
+
+Deno.test(`invalid weights and stale, missing or unauthorized memberships write nothing`, async () => {
+  await withSchema(async (sql, app, schema) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    const scope = await readGroupScope(app, admin, UserRole.ADMIN)
+    const save = (value: number, account = `neatsoft`, group = mine) =>
+      setAccountGroupWeight(app, account, group, value, { userId: admin, requestId: null }, scope)
+    const before = await sql`SELECT * FROM account_groups ORDER BY account`
+    expect(
+      await hintsDuring(sql, schema, async () => {
+        for (const bad of [-1, 11, 1.5, NaN, Infinity]) expect(await save(bad)).toBe(`invalid`)
+        expect(await save(3, `missing`)).toBe(`not_found`)
+        expect(await save(3, `client`)).toBe(`not_found`)
+        await joinEngineGroup(sql, admin, other)
+        expect(await save(3, `client`, other)).toBe(`not_found`)
+        await sql`DELETE FROM group_members WHERE user_id = ${admin}`
+        expect(await save(3)).toBe(`not_found`)
+        await joinEngineGroup(sql, admin)
+        await sql`UPDATE users SET role = ${UserRole.VIEWER} WHERE id = ${admin}`
+        expect(await save(3)).toBe(`not_found`)
+        await sql`UPDATE users SET role = ${UserRole.ADMIN}, blocked_at = now() WHERE id = ${admin}`
+        expect(await save(3)).toBe(`not_found`)
+        await sql`UPDATE users SET blocked_at = NULL, deleted_at = now() WHERE id = ${admin}`
+        expect(await save(3)).toBe(`not_found`)
+        await sql`UPDATE users SET deleted_at = NULL WHERE id = ${admin}`
+        await sql`UPDATE groups SET deleted_at = now() WHERE id = ${mine}`
+        expect(await save(3)).toBe(`not_found`)
+        expect(await readAccountGroupWeights(app, mine, scope)).toEqual([])
+      }),
+    ).toEqual([])
+    expect(await sql`SELECT * FROM account_groups ORDER BY account`).toEqual(before)
+    expect(await sql`SELECT id FROM audit_events`).toEqual([])
+  })
+})
+
+Deno.test(`a failed weight audit rolls the edit back`, async () => {
+  await withFreshSchema(async (sql, app) => {
+    const { admin, mine } = await twoGroups(sql)
+    const scope = await readGroupScope(app, admin, UserRole.ADMIN)
+    await sql`ALTER TABLE audit_events ADD CONSTRAINT no_weight CHECK (event_kind <> 'account.weight_set')`
+    const actor = { userId: admin, requestId: null }
+    await expect(setAccountGroupWeight(app, `neatsoft`, mine, 0, actor, scope)).rejects.toThrow(
+      `no_weight`,
+    )
+    expect(await sql`SELECT weight FROM account_groups WHERE account = 'neatsoft'`).toEqual([{
+      weight: 1,
+    }])
+  })
+})
+
+Deno.test(`both move paths reset weight only on a move and keep projects and runs`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    await otherGroupRun(sql)
+    const history = await sql`SELECT * FROM runs`
+    await accountInGroup(sql, `loose`)
+    await sql`UPDATE account_groups SET weight = 8`
+    const actor = { userId: admin, requestId: null }
+    const move = sqlSettingsStore(app).moveAccount
+    await move(`client`, other, actor)
+    await setAccountGroup(app, `loose`, mine, mine, actor, null)
+    const weights = () => sql`SELECT account, weight FROM account_groups ORDER BY account`
+    expect((await weights()).map((row) => row.weight)).toEqual([8, 8, 8])
+    await move(`client`, mine, actor)
+    await setAccountGroup(app, `loose`, other, mine, actor, null)
+    expect(await weights()).toEqual([
+      { account: `client`, weight: 1 },
+      { account: `loose`, weight: 1 },
+      { account: `neatsoft`, weight: 8 },
+    ])
+    expect(await sql`SELECT project, group_id FROM project_accounts WHERE account = 'client'`)
+      .toEqual([{ project: `clientapp`, group_id: mine }])
+    expect(await sql`SELECT * FROM runs`).toEqual(history)
+  })
+})
+
+Deno.test(`a weight edit queued behind a move cannot change the new membership`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    await accountInGroup(sql, `loose`)
+    const scope = await readGroupScope(app, admin, UserRole.ADMIN)
+    const actor = { userId: admin, requestId: null }
+    let edit!: Promise<string>
+    await sql.begin(async (tx) => {
+      const [{ pid }] = await tx`SELECT pg_backend_pid() AS pid, pg_advisory_xact_lock(4900375)`
+      edit = setAccountGroupWeight(app, `loose`, mine, 9, actor, scope)
+      await until(async () =>
+        (await sql`SELECT 1 FROM pg_stat_activity
+        WHERE ${pid} = ANY(pg_blocking_pids(pid))`).length > 0, `the edit waiting for the move`)
+      await tx`UPDATE account_groups SET group_id = ${other} WHERE account = 'loose'`
+    })
+    expect(await edit).toBe(`not_found`)
+    expect(await sql`SELECT weight FROM account_groups WHERE account = 'loose'`).toEqual([{
+      weight: 1,
+    }])
+  })
+})
 
 Deno.test(`a group's accounts and a project's offered accounts carry each one's agent`, async () => {
   await withSchema(async (sql, app) => {
@@ -420,6 +545,12 @@ Deno.test(`a run of another group's account never counts in this group's numbers
       VALUES (${uuidV7()}, 'old lead', 3, 'opus', 'medium', '/home/u/sync/code', 'acme/clientapp#2',
         10800, 100000000, 99999, '[]', ${NOW}, ${NOW}, 'done', 7000000,
         ${sql.json({ prs: [`https://github.com/acme/clientapp/pull/2`] })})`
+    // All three PRs merged; the old run's names no account, so it counts for none.
+    for (const [repo, number] of [[`shop`, 1], [`clientapp`, 1], [`clientapp`, 2]] as const) {
+      await sql`INSERT INTO engine_pr_stats (url, repo, number, state, merged_at, checked_at)
+        VALUES (${`https://github.com/acme/${repo}/pull/${number}`}, ${`acme/${repo}`}, ${number},
+          'MERGED', ${NOW}, ${NOW})`
+    }
     const stats = async (group: string) => {
       const scope = await readSelectedScope(app, admin, UserRole.ADMIN, group)
       const read = await readProjectList(app, NOW, scope!.rows, scope!.choices)
@@ -447,8 +578,8 @@ Deno.test(`a run of another group's account never counts in this group's numbers
       client: {
         runsToday: 2,
         runs7: 2,
-        mergedToday: 2,
-        merged7: 2,
+        mergedToday: 1,
+        merged7: 1,
         spendTodayMicros: 16_000_000,
         spend7Micros: 16_000_000,
       },
@@ -583,6 +714,163 @@ Deno.test(`only an administrator moves a project of a deleted group, and only to
   })
 })
 
+/** Every account's and project's row, and every audit row: what a refused move must leave as is. */
+async function groupRows(sql: postgres.Sql) {
+  return {
+    accounts: await sql`SELECT * FROM account_groups ORDER BY account`,
+    projects: await sql`SELECT * FROM project_accounts ORDER BY project`,
+    audit: await sql`SELECT * FROM audit_events ORDER BY id`,
+  }
+}
+
+Deno.test(`an administrator assigns a deleted group's account to a live group, and every project on it moves along and runs again`, async () => {
+  await withSchema(async (sql, app, schema) => {
+    const { admin, mine, other } = await deletedOther(sql)
+    await onAccount(sql, `clientsite`, `client`)
+    const untouched = () => sql`SELECT * FROM project_accounts WHERE account <> 'client'`
+    const before = await untouched()
+    expect(before).toHaveLength(1)
+    let answer: Awaited<ReturnType<ReturnType<typeof engineCalls>>> | undefined
+    const hints = await hintsDuring(sql, schema, async () => {
+      // The payload Limits sends for an account it shows under "No group".
+      answer = await engineCalls(app, admin, () => NOW)(`engine.account.group`, {
+        account: `client`,
+        group: mine,
+        expected: null,
+      })
+    })
+    expect(answer?.status).toBe(200)
+    expect(await answer?.json()).toEqual({ account: `client`, group: mine, previous: other })
+    expect(hints).toEqual([1])
+    expect(await sql`SELECT group_id FROM account_groups WHERE account = 'client'`)
+      .toEqual([{ group_id: mine }])
+    expect(
+      await sql`
+        SELECT project, group_id FROM project_accounts WHERE account = 'client' ORDER BY project`,
+    ).toEqual([
+      { project: `clientapp`, group_id: mine },
+      { project: `clientsite`, group_id: mine },
+    ])
+    expect(await untouched()).toEqual(before)
+    const moved = { old: other, new: mine, oldAccount: `client`, newAccount: `client` }
+    expect(await sql`SELECT event_kind, details FROM audit_events ORDER BY id`).toEqual([
+      { event_kind: `account.group_set`, details: { account: `client`, old: other, new: mine } },
+      { event_kind: `project.group_set`, details: { project: `clientapp`, ...moved } },
+      { event_kind: `project.group_set`, details: { project: `clientsite`, ...moved } },
+    ])
+    for (const project of [`clientapp`, `clientsite`]) {
+      expect(await readRunAccount(app, project)).toEqual({ account: `client`, problem: null })
+    }
+  })
+})
+
+Deno.test(`an administrator assigns a deleted group's account that no project runs on`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await deletedOther(sql)
+    await sql`DELETE FROM project_accounts WHERE account = 'client'`
+    const scope = await readGroupScope(app, admin, UserRole.ADMIN)
+    const actor = { userId: admin, requestId: null }
+    expect(await setAccountGroup(app, `client`, mine, null, actor, scope))
+      .toEqual({ outcome: `set`, change: { account: `client`, group: mine, previous: other } })
+    expect(await sql`SELECT group_id FROM account_groups WHERE account = 'client'`)
+      .toEqual([{ group_id: mine }])
+    expect(await sql`SELECT details FROM audit_events`).toEqual([
+      { details: { account: `client`, old: other, new: mine } },
+    ])
+  })
+})
+
+Deno.test(`a deleted group's account moves only for an administrator who expects no group, and only to a live group of theirs`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await deletedOther(sql)
+    const scope = await readGroupScope(app, admin, UserRole.ADMIN)
+    // The target and even the deleted group are in this scope: only `unassigned` is missing.
+    const member = { groups: new Set([mine, other]), unassigned: false }
+    const [gone, foreign] = [uuidV7(), uuidV7()]
+    await sql`INSERT INTO groups (id, name, owner_user_id, created_by_user_id, deleted_at)
+      VALUES (${gone}, 'Gone', ${admin}, ${admin}, ${NOW}),
+        (${foreign}, 'Foreign', ${admin}, ${admin}, NULL)`
+    const move = (group: string, expected: string | null, by: GroupScope | null = scope) =>
+      setAccountGroup(app, `client`, group, expected, { userId: admin, requestId: null }, by)
+    const before = await groupRows(sql)
+
+    expect(await move(mine, other)).toEqual({ outcome: `changed`, current: null })
+    expect(await move(mine, null, member)).toEqual({ outcome: `not_found` })
+    expect(await move(mine, other, member)).toEqual({ outcome: `not_found` })
+    // A `null` scope sees every group, so only the target's deletion can refuse this one.
+    expect(await move(gone, null, null)).toEqual({ outcome: `not_found` })
+    expect(await move(foreign, null)).toEqual({ outcome: `not_found` })
+    expect(await groupRows(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a person who is no administrator is refused a deleted group's account with 403`, async () => {
+  await withSchema(async (sql, app) => {
+    const { mine, other } = await deletedOther(sql)
+    const member = await person(sql, UserRole.OPERATOR)
+    await joinEngineGroup(sql, member)
+    await joinEngineGroup(sql, member, other)
+    const before = await groupRows(sql)
+    expect(
+      await refusal(
+        await engineCalls(app, member, () => NOW)(`engine.account.group`, {
+          account: `client`,
+          group: mine,
+          expected: null,
+        }),
+      ),
+    ).toEqual({ status: 403, code: `ENGINE_ADMIN_ONLY` })
+    expect(await groupRows(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a deleted group's account and its projects stay where they were when one write of the move fails`, async () => {
+  await withFreshSchema(async (sql, app) => {
+    const { admin, mine } = await deletedOther(sql)
+    // The last write of the move, a project's audit row, is refused.
+    await sql`ALTER TABLE audit_events
+      ADD CONSTRAINT no_project_move CHECK (event_kind <> 'project.group_set')`
+    const before = await groupRows(sql)
+    const actor = { userId: admin, requestId: null }
+    await expect(setAccountGroup(app, `client`, mine, null, actor, null))
+      .rejects.toThrow(`no_project_move`)
+    expect(await groupRows(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a project put on a deleted group's account while the account moves is kept, and the move is refused`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await deletedOther(sql)
+    // Commits another writer's project after the move has read the account's projects.
+    const racing = new Proxy(app, {
+      get: (target, key) =>
+        key !== `begin`
+          ? Reflect.get(target, key)
+          : (body: (tx: postgres.Sql) => unknown) =>
+            target.begin((tx) =>
+              body(
+                new Proxy(tx as unknown as postgres.Sql, {
+                  async apply(query, self, args) {
+                    if (String(args[0]).includes(`DELETE FROM project_accounts`)) {
+                      await onAccount(sql, `late`, `client`)
+                    }
+                    return await Reflect.apply(query, self, args)
+                  },
+                }),
+              )
+            ),
+    })
+    const actor = { userId: admin, requestId: null }
+    await expect(setAccountGroup(racing, `client`, mine, null, actor, null))
+      .rejects.toThrow(`project_accounts_account_group_fkey`)
+    expect(
+      await sql`
+        SELECT project, group_id FROM project_accounts WHERE account = 'client' ORDER BY project`,
+    ).toEqual([{ project: `clientapp`, group_id: other }, { project: `late`, group_id: other }])
+    expect(await sql`SELECT id FROM audit_events`).toEqual([])
+  })
+})
+
 /** Waits until `condition` holds, polling, or fails after five seconds. */
 async function until(condition: () => Promise<boolean>, what: string): Promise<void> {
   const deadline = Date.now() + 5000
@@ -593,12 +881,15 @@ async function until(condition: () => Promise<boolean>, what: string): Promise<v
 }
 
 Deno.test(`a project's account set writes its audit row and notice, and one whose row vanishes before the write answers not_found and writes nothing`, async () => {
-  const listener = postgres({ ...buildPostgresOptions(requireDbConnection()), max: 1 })
-  try {
-    await withSchema(async (sql, app) => {
+  await withSchema(async (sql, app, schema) => {
+    const listener = postgres({
+      ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
+      max: 1,
+    })
+    try {
       const { admin } = await twoGroups(sql)
       await accountInGroup(sql, `loose`)
-      const [{ schema }] = await sql<{ schema: string }[]>`SELECT current_schema() AS schema`
       const seen: number[] = []
       // Only this schema's hints: integration files running in parallel announce on the same channel.
       await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
@@ -641,8 +932,7 @@ Deno.test(`a project's account set writes its audit row and notice, and one whos
       const pid = await held
       const setting = setProjectAccount(app, `shop`, `neatsoft`, `loose`, actor, null)
       try {
-        // Only the set's UPDATE counts: files run in parallel against one database, and another
-        // file's `CREATE INDEX CONCURRENTLY` waits for every open transaction, the holder's too.
+        // Only the set's UPDATE counts, not another session the holder's open transaction blocks.
         await until(
           async () =>
             (await sql`
@@ -660,8 +950,8 @@ Deno.test(`a project's account set writes its audit row and notice, and one whos
       expect(await setting).toEqual({ outcome: `not_found` })
       expect(await audit()).toHaveLength(1)
       expect(await notices()).toEqual([])
-    })
-  } finally {
-    await listener.end({ timeout: 5 })
-  }
+    } finally {
+      await listener.end({ timeout: 5 })
+    }
+  })
 })

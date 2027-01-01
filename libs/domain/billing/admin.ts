@@ -1,16 +1,18 @@
 import { type } from "arktype"
 import { ONE_DAY_IN_MILLISECONDS } from "@spy4x/platform/universal/time-constants"
-import { isUuid } from "@spy4x/platform/universal/uuid"
+import { BillingPeriod, type Plan, PLANS, priceOf } from "./plans.ts"
 import {
   accessEndsAt,
-  BillingPeriod,
   BillingStatus,
   graceEndsAt,
-  type Plan,
-  PLANS,
-  priceOf,
   type StoredSubscription,
-} from "./+lib.ts"
+} from "./subscription.ts"
+import type { AdminBillingGift } from "./gift.ts"
+import type { GroupPurchase } from "./purchases.ts"
+import type { AdminReferrals } from "./referral.ts"
+import { ADMIN_BILLING_NOTE_MAX_LENGTH, adminBillingIdempotencyKey } from "./admin-fields.ts"
+
+export { ADMIN_BILLING_NOTE_MAX_LENGTH, adminBillingIdempotencyKey }
 
 /**
  * The operator area's billing module: who pays, what they pay, and the five things support
@@ -25,12 +27,6 @@ export const ADMIN_BILLING_PAGE_SIZE = 25
 
 /** The longest search the list accepts. */
 export const ADMIN_BILLING_SEARCH_MAX_LENGTH = 100
-
-/**
- * The longest "Note for the audit log". The note travels in the audit row's `identifier`, which
- * holds 320 characters, next to the group id, the provider's object id and an amount.
- */
-export const ADMIN_BILLING_NOTE_MAX_LENGTH = 200
 
 /**
  * The audit rows (`auth_audits.event_type`) of the module's actions, on the operator's own trail.
@@ -48,6 +44,26 @@ export const BILLING_AUDIT_EVENTS = {
   cancelledNow: 28,
   /** An operator took back a cancellation that waited for the period's end. */
   cancellationUndone: 29,
+  /**
+   * A supervisor gave a group a paid plan free, stored here with no provider. The number follows
+   * the blog's upload tokens (40); migration `t_2026_12_27_015705_billing_gifts.sql` lets the table
+   * take it.
+   */
+  planGiven: 41,
+  /** An operator ended a group's gift before its end date. */
+  giftEnded: 42,
+  /**
+   * A gift reached its end date. Nobody acted, so the row is on the group owner's trail, written
+   * by the daily `billing.gift-endings` job or by the next gift, whichever closes it first.
+   * Migration `t_2026_12_27_015707_billing_gift_endings.sql` lets the table take it.
+   */
+  giftExpired: 43,
+  /**
+   * An operator refused a pending referral, or revoked a rewarded one. The numbers follow the app
+   * credentials (54); migration `t_2026_12_27_033231_referral_actions.sql` lets the table take them.
+   */
+  referralRefused: 55,
+  referralRevoked: 56,
 } as const
 
 export type BillingAuditEvent = typeof BILLING_AUDIT_EVENTS[keyof typeof BILLING_AUDIT_EVENTS]
@@ -145,6 +161,16 @@ export interface AdminBillingCustomer {
   trialEnd: string | null
   pastDueSince: string | null
   everActive: boolean
+  /**
+   * The subscription's customer was handed over by a transfer of ownership, so the subscription
+   * belongs to, and is paid by, the group's previous owner.
+   */
+  handedOver: boolean
+  /**
+   * The owner who pays for a handed-over subscription: `null` when it was not handed over, or when
+   * that person's account was deleted.
+   */
+  previousOwner: AdminBillingOwner | null
   /** When the last webhook changed the stored row. */
   updatedAt: string
 }
@@ -211,12 +237,15 @@ export type AdminBillingFiguresResponse =
   | { enabled: false }
   | { enabled: true; figures: AdminBillingFigures }
 
-/** One operator action on a customer's page, from the audit log. */
+/** One operator action, or a gift's end date passing, on a customer's page, from the audit log. */
 export interface AdminBillingHistoryEntry {
   id: number
   event: BillingAuditEvent
   at: string
-  /** The operator's name, or their address before they set one; `null` once their account is gone. */
+  /**
+   * The operator's name, or their address before they set one; `null` once their account is gone,
+   * and for an expired gift, which no operator ended.
+   */
   operator: string | null
   /** The refunded amount, for a refund. */
   amount: (Money & { decimals: number }) | null
@@ -237,6 +266,11 @@ export interface AdminBillingDetail {
   /** The operator who reads the page owns or belongs to the group, so every action is refused. */
   operatorIsMember: boolean
   graceDays: number
+  /** The group's active gift of a paid plan, or `null`. */
+  gift: AdminBillingGift | null
+  /** The newest `PURCHASE_LIST_LIMIT` one-time purchases, newest first. */
+  purchases: GroupPurchase[]
+  referrals: AdminReferrals
 }
 
 /** The last payment as the provider reports it when the page opens. */
@@ -499,7 +533,7 @@ export const ADMIN_BILLING_SUPERVISOR_ACTIONS: ReadonlySet<AdminBillingActionKin
 /** Why an action cannot run on a subscription in its current state, or `null` when it can. */
 export function adminBillingActionRefusal(
   action: AdminBillingActionKind,
-  customer: Pick<AdminBillingCustomer, "status" | "cancelAtPeriodEnd">,
+  customer: Pick<AdminBillingCustomer, "status" | "cancelAtPeriodEnd" | "handedOver">,
 ): string | null {
   const cancelled = customer.status === BillingStatus.Canceled
   switch (action) {
@@ -523,17 +557,17 @@ export function adminBillingActionRefusal(
       return cancelled ? `This subscription is already cancelled.` : null
     case "undo":
       if (cancelled) return `This subscription is already cancelled.`
+      if (customer.handedOver) {
+        return `This subscription belongs to the group's previous owner, so it cannot be restarted. ` +
+          `The new owner checks out with a plan of their own.`
+      }
       return customer.cancelAtPeriodEnd ? null : `No cancellation is waiting to be undone.`
   }
 }
 
 const note = `string <= ${ADMIN_BILLING_NOTE_MAX_LENGTH}`
 
-/**
- * An idempotency key: a UUID, which the page makes (version 7) when the dialog opens. Any version
- * passes, as every id validator here does; a retry sends the same key and acts once.
- */
-const idempotencyKey = type("string").narrow((value, ctx) => isUuid(value) || ctx.mustBe("a UUID"))
+const idempotencyKey = adminBillingIdempotencyKey
 
 /** The body of `POST /api/admin/billing/:groupId/refund`. */
 export const adminBillingRefundSchema = type({
@@ -583,7 +617,10 @@ const IDENTIFIER_MAX_LENGTH = 320
 /** What one billing audit row says, besides who did it and when. */
 export interface BillingAuditFacts {
   groupId: string
-  /** The provider's object the action changed: the payment for a refund, else the subscription. */
+  /**
+   * What the action changed: the provider's payment for a refund, the gift or the referral of
+   * theirs, else the provider's subscription.
+   */
   objectId: string
   amount?: Money & { decimals: number }
   until?: string

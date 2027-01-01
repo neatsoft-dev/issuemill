@@ -1,8 +1,7 @@
 /**
  * The engine's machine names in one place: the repository, the folders under `HOME` and the
  * systemd units. The permission flags and unit names are fixed at launch across separate
- * processes, so they change together, here. The `OLD_` names are the ones before the cutover to
- * Issuemill (`infra/scripts/engine-cutover.ts`), which moves a live engine from them and back.
+ * processes, so they change together, here.
  * It has no imports, so `libs/ui/brand.ts` stays loadable by the Vite config and Playwright.
  *
  * @module
@@ -32,9 +31,6 @@ export function isRepoOrigin(url: string): boolean {
 /** The deployed engine's folder in `~/apps`. */
 export const APP_DIR = `issuemill`
 
-/** The deployed engine's folder before the cutover, and its state, data and config folders' name. */
-export const OLD_APP_DIR = `ringmaster-next`
-
 /** The engine's state folder, relative to `HOME`: runs, pins, the deploy marker. */
 export const STATE_DIR = `.local/state/${APP_DIR}`
 
@@ -51,17 +47,11 @@ export const RUNS_DIR = `${STATE_DIR}/runs`
  */
 export const CHECKOUT_DIR = `issuemill`
 
-/** The main checkout's folder before the move to {@link CHECKOUT_DIR}. */
-export const OLD_CHECKOUT_DIR = `ringmaster`
-
 /** Where `env:decrypt` (`@spy4x/server/env-age64`) reads the age key, inside a checkout. */
 export const AGE_KEY = `.age/key.txt`
 
 /** The prefix of every systemd user unit of the engine. */
 export const UNIT_PREFIX = `issuemill`
-
-/** The prefix of every systemd user unit of the engine before the cutover. */
-export const OLD_UNIT_PREFIX = `ringmaster-next`
 
 /** The transient unit of run `id`. */
 export const runUnit = (id: string) => `${UNIT_PREFIX}-run-${id}.service`

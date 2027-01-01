@@ -3,28 +3,27 @@ import { CommandBus } from "@spy4x/platform/cqrs"
 import { createIdempotencyMiddleware, PostgresIdempotencyStore } from "@spy4x/server/idempotency"
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { answerRow, undoAnswer } from "@server/engine-asks/+lib.ts"
-import { retryChat, sendChat } from "@server/engine-runs/chat-request.ts"
-import { sendMessage } from "@server/engine-runs/message-request.ts"
-import { askStop } from "@server/engine-runs/stop-request.ts"
-import { setProjectAccount } from "@server/engine-settings/account.ts"
-import { addProject } from "@server/engine-settings/add-project.ts"
+import { askStop, retryChat, sendChat, sendMessage } from "@server/engine-runs/+lib.ts"
 import {
+  addProject,
   readGroupScope,
   readProjectGroups,
   setAccountGroup,
+  setCeiling,
   setGroupLimit,
+  setLeadLimit,
+  setLoadLimits,
+  setPause,
+  setPriorities,
+  setProjectAccount,
+  setProjectChecks,
   setProjectGroup,
-} from "@server/engine-settings/groups.ts"
-import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
-import { setPause } from "@server/engine-settings/pause.ts"
-import { setProjectLive } from "@server/engine-settings/live.ts"
-import { setProjectChecks } from "@server/engine-settings/checks.ts"
-import { setProjectStop } from "@server/engine-settings/stop.ts"
-import { setProjectReview } from "@server/engine-settings/review.ts"
-import { setCeiling } from "@server/engine-settings/ceiling.ts"
-import { setLoadLimits } from "@server/engine-settings/load-limits.ts"
-import { setPriorities } from "@server/engine-settings/priorities.ts"
-import { requestTestPush } from "@server/engine-pushes/state.ts"
+  setProjectLive,
+  setProjectReview,
+  setProjectStop,
+  setWorkstationCpu,
+} from "@server/engine-settings/+lib.ts"
+import { requestTestPush } from "@server/engine-pushes/+lib.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import { fakeEngineDependencies } from "../../apps/api/_testing/fake-engine-dependencies.ts"
@@ -56,6 +55,7 @@ import {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWorkstationCpuSetCommand,
 } from "../../apps/api/cqrs/commands.ts"
 import { createSessionGate } from "../../apps/api/cqrs/session-gate.ts"
 import {
@@ -80,8 +80,10 @@ import {
   createEnginePushTestHandler,
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
+  createEngineWorkstationCpuSetHandler,
 } from "../../apps/api/features/engine/handlers.ts"
-import { createEngineOperations } from "../../apps/api/features/engine/operations.ts"
+import { noKeptPages } from "../../apps/api/_testing/fake-engine-dependencies.ts"
+import { engineOperationsOnBuses } from "../../apps/api/features/engine/operations.ts"
 import { createCallRoute } from "../../apps/api/routes/call.ts"
 import { toRequestError } from "../../apps/api/services/realtime.ts"
 
@@ -144,8 +146,9 @@ export function engineCalls(
       setGroupLimit(app, group, value, expected, actor, scope, at),
     setCeiling: (value, expected, actor) => setCeiling(app, value, expected, actor),
     setLoadLimits: (value, expected, actor) => setLoadLimits(app, value, expected, actor),
-    setPriorities: (value, expected, actor, scope, at) =>
-      setPriorities(app, value, expected, actor, scope, at),
+    setWorkstationCpu: (value, expected, actor) => setWorkstationCpu(app, value, expected, actor),
+    setPriorities: (value, expected, actor, scope) =>
+      setPriorities(app, value, expected, actor, scope),
     requestTestPush: (actor, at) => requestTestPush(app, actor, at),
     now,
   })
@@ -168,32 +171,11 @@ export function engineCalls(
   bus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(dependencies))
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
+  bus.register(EngineWorkstationCpuSetCommand, createEngineWorkstationCpuSetHandler(dependencies))
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
   bus.register(EnginePushTestCommand, createEnginePushTestHandler(dependencies))
   const route = createCallRoute({
-    operations: createEngineOperations({
-      answer: (command) => bus.execute(command),
-      undoAnswer: (command) => bus.execute(command),
-      stopRun: (command) => bus.execute(command),
-      messageRun: (command) => bus.execute(command),
-      retryChat: (command) => bus.execute(command),
-      sendChat: (command) => bus.execute(command),
-      addProject: (command) => bus.execute(command),
-      setLeadLimit: (command) => bus.execute(command),
-      setPause: (command) => bus.execute(command),
-      setProjectLive: (command) => bus.execute(command),
-      setProjectChecks: (command) => bus.execute(command),
-      setProjectStop: (command) => bus.execute(command),
-      setProjectReview: (command) => bus.execute(command),
-      setProjectAccount: (command) => bus.execute(command),
-      setAccountGroup: (command) => bus.execute(command),
-      setProjectGroup: (command) => bus.execute(command),
-      setGroupLimit: (command) => bus.execute(command),
-      setCeiling: (command) => bus.execute(command),
-      setLoadLimits: (command) => bus.execute(command),
-      setPriorities: (command) => bus.execute(command),
-      requestTestPush: (command) => bus.execute(command),
-    }),
+    operations: engineOperationsOnBuses({ commandBus: bus, keptPages: noKeptPages }),
     mapError: toRequestError,
     log: () => {},
     expectedOrigin: WEB_APP_URL,

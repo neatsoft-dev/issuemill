@@ -113,12 +113,17 @@ interface ResolveSetup {
   state?: PrState | null
   published?: string[]
   stays?: boolean
+  /** JSR's `latest` of each package name; a name left out is unreadable. */
+  latest?: Record<string, string>
+  deleteFails?: boolean
 }
 
 /** {@link resolveFailed} of `r` against a PR in `state` (`null`: unreadable) and JSR. */
 async function resolve(r: Partial<FailedRelease>, setup: ResolveSetup = {}) {
   const reads: string[] = []
   const saved: string[] = []
+  /** The branch deletes asked, each with how many rows were saved resolved before it. */
+  const deleted: [string, string, string, number][] = []
   const lines = await resolveFailed({
     github: {
       prState: (ref) => {
@@ -130,6 +135,11 @@ async function resolve(r: Partial<FailedRelease>, setup: ResolveSetup = {}) {
     jsrPublished: (ref) => {
       reads.push(ref)
       return Promise.resolve((setup.published ?? []).includes(ref))
+    },
+    jsrLatest: (name) => Promise.resolve(setup.latest?.[name] ?? null),
+    deleteBranch: (repo, version, head) => {
+      deleted.push([repo, version, head, saved.length])
+      return setup.deleteFails ? Promise.reject(new Error(`push refused`)) : Promise.resolve()
     },
     resolved: (id) => {
       saved.push(id)
@@ -147,11 +157,13 @@ async function resolve(r: Partial<FailedRelease>, setup: ResolveSetup = {}) {
     },
     version: `1.4.3`,
     pr: `${REPO}#7`,
+    head: HEAD,
     ...r,
   })
-  return { lines, reads, saved }
+  return { lines, reads, saved, deleted }
 }
 
+const HEAD = `d`.repeat(40)
 const BOTH = [`jsr:@spy4x/preact-ui@1.4.3`, `jsr:@spy4x/preact-system@1.4.3`]
 
 Deno.test(`a failed release with no bump PR is resolved with no read`, async () => {
@@ -194,4 +206,56 @@ Deno.test(`a failed release whose bump PR cannot be read stays failed with one l
 Deno.test(`a failed release the guarded save finds moved says so`, async () => {
   const { lines } = await resolve({ pr: null }, { stays: false })
   expect(lines).toEqual([`the failed release of ${REPO} left failed meanwhile`])
+})
+
+Deno.test(`an abandoned release has its branch deleted at the saved head before it is saved resolved`, async () => {
+  for (const r of [{}, { pr: null }]) {
+    const { saved, deleted } = await resolve(r, { state: `closed` })
+    expect([deleted, saved]).toEqual([[[REPO, `1.4.3`, HEAD, 0]], [ID]])
+  }
+})
+
+Deno.test(`an abandoned release with no saved head or version deletes no branch`, async () => {
+  for (const r of [{ head: null }, { version: null }]) {
+    const { saved, deleted } = await resolve(r, { state: `closed` })
+    expect([deleted, saved]).toEqual([[], [ID]])
+  }
+})
+
+Deno.test(`a branch delete that fails keeps the abandoned release failed with one line`, async () => {
+  const { lines, saved } = await resolve({}, { state: `closed`, deleteFails: true })
+  expect(lines).toEqual([`the failed release of ${REPO} stays: push refused`])
+  expect(saved).toEqual([])
+})
+
+/** JSR's latest of the recipe's two packages. */
+const latestOf = (ui: string, system: string) => ({
+  "@spy4x/preact-ui": ui,
+  "@spy4x/preact-system": system,
+})
+
+Deno.test(`a failed release is resolved once every package has a newer version on JSR, deleting no branch`, async () => {
+  const cases = [[`1.4.3`, `1.4.4`], [`1.9.0`, `1.10.0`], [`1.9.9`, `2.0.0`]]
+  for (const [version, newer] of cases) {
+    for (const state of [`open`, `merged`] as const) {
+      const latest = latestOf(newer, newer)
+      const { lines, saved, deleted } = await resolve({ version }, { state, latest })
+      expect(lines).toEqual([
+        `the failed release of ${REPO} no longer holds it: a newer version than ${version} is on JSR`,
+      ])
+      expect([saved, deleted]).toEqual([[ID], []])
+    }
+  }
+})
+
+Deno.test(`a failed release stays while one package is not newer, is older or cannot be read`, async () => {
+  const cases = [
+    latestOf(`1.10.0`, `1.9.0`),
+    latestOf(`1.10.0`, `1.8.7`),
+    { "@spy4x/preact-ui": `1.10.0` },
+  ]
+  for (const latest of cases) {
+    const { lines, saved } = await resolve({ version: `1.9.0` }, { state: `merged`, latest })
+    expect([lines, saved]).toEqual([[], []])
+  }
 })

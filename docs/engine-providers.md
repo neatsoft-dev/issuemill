@@ -1,9 +1,11 @@
 # Engine providers
 
 A run starts one coding agent: Claude Code, OpenAI's Codex CLI or Google's Antigravity CLI. Each
-account on the host is signed in to one of them, and a run starts its account's agent. Everything the engine knows of
+account on the host is signed in to one of them, and a run starts its account's agent.
+Everything the engine knows of
 one agent's CLI lives in one `Agent` (`libs/server/engine-runs/agent.ts`): its command line, its
-sign-in, what its stream says, and its limits. The supervisor, the ingest and `finish` reach the
+sign-in, what its stream says (the tool calls the run made included), and its limits. The
+supervisor, the ingest and `finish` reach the
 CLI only through it. [engine-runs.md](engine-runs.md) describes a run itself.
 
 | Provider    | `provider` | Sign-in on the host                              | Handed to the child as                           |
@@ -13,10 +15,11 @@ CLI only through it. [engine-runs.md](engine-runs.md) describes a run itself.
 | Antigravity | 3          | `agy` on PATH or one `~/.config/agy-<name>/` folder| nothing: the OS keyring                          |
 
 `engine_accounts.provider` records each account's agent, and `runs.provider` each run's; both
-default to Claude Code.
+default to Claude Code. `engine_accounts.quota_primary` records the login a verified Antigravity
+alias shares its quota with ([Quota history](queue-dispatch.md#quota-history)).
 
 Runs, usage pings and both review dry runs use `claude-as <name>` for subscriptions. Only
-an explicit API key starts `claude` directly. Existing [usage commands](engine-queue.md#accounts)
+an explicit API key starts `claude` directly. Existing [usage commands](queue-dispatch.md#accounts)
 must name that same account.
 
 ## Which accounts are offered
@@ -28,43 +31,53 @@ the set changes. Remove one of the two folders to offer it again.
 
 ## Which agent a run starts
 
-- A write or lead run prefers the project's assigned account. An opted-in group can provide alternatives.
-- Ordinary reads and planning runs (a chat, a planning pass, the retro) start Claude Code on the
-  project's Claude account or the group's fallback. Without a pool, a non-Claude project needs a
-  single available Claude account in its own group. Its brief and its tool
-  limits (`--allowedTools`, `dontAsk`) are Claude Code's. `start` refuses it, with the hold's
-  message and no run, while its account has a hold that has not ended (`engine_account_holds`);
-  a write or lead run is not refused by it.
+- A new run of a project starts on an account of the project's group, chosen by weight
+  ([group pools](#group-pools)).
+- Reads (a chat, the retro) start only on the group's Claude Code accounts. Their brief and their
+  tool limits (`--allowedTools`, `dontAsk`) are Claude Code's.
+- A planning run starts on the group's Claude Code or Antigravity accounts, never on Codex. Claude
+  Code runs it without tools, and Antigravity with its file, command, page and MCP actions denied
+  ([Antigravity](#antigravity)).
+- An account with a hold that has not ended (`engine_account_holds`) or a pause of the owner
+  ([engine-pause.md](engine-pause.md#pause-one-account)) gets no new run of a group's project. A
+  usage-limit hold, unlike the other holds, also refuses the account's command line inside runs of
+  other accounts ([engine-runs.md](engine-runs.md#inside-a-run)).
 - Only a Claude Code run can continue another run's session: `start` refuses a Codex or
   Antigravity run with `--resume`.
 
 ### Group pools
 
-Assign accounts to their group first. Use the group's ID from `engine:settings` and set
-`ENGINE_GROUP_POOLS` in the host's engine environment to a JSON array like this one.
+Every live group shares its projects' new runs over its accounts, in proportion to the weights
+set on Limits. An account can take a run when the host has a sign-in for it and no hold or pause of
+it is in force. The next run goes to the account with the fewest new runs per weight. On a tie the
+higher weight goes first, then the earlier name. Weight 0 is a reserve: it takes runs only while no
+account with a weight can.
 
-```json
-[{"group":"01990000-0000-7000-8000-000000000001","accounts":["agy","codex","work"],"claude":"work"}]
-```
+The count covers the last 24 hours, over the projects the group owns now, without resumed runs. It
+is read again under a lock of the group when a run is recorded, so runs that start together do not
+all land on one account.
 
-Include the project's assigned account and the chosen Claude fallback in the list. On a quota
-hold, new writes and leads take the first available account in list order. A missing sign-in
-or repeated failures on the primary still stop the project. The dispatcher and launcher ignore
-accounts outside the group, offline accounts and held accounts. Ordinary reads and plans need
-the assigned Claude account or the named Claude fallback. No eligible account means no launch. A group budget
-stop still applies. Existing runs keep their account and a resume cannot switch accounts.
+- **A held or paused account** gets no new run. Its projects go on with the group's other accounts,
+  and it takes its share again when the hold or pause ends. A project waits only while no account of
+  its group can take a run, and then says why its own account cannot.
+- **`--account <name>`** starts on any account of the project's group that can take the run. One
+  outside the group is refused.
+- **`--resume <run>`** stays on that run's account, since only it holds the session. While it is
+  held or paused, the resume is refused.
+- **No Claude Code account** that can take a run in the group means its reads are refused. Its
+  planning runs are refused only when no Antigravity account can take one either.
+- **A group none of whose accounts has a sign-in on the host** shares nothing: its projects' runs
+  are refused for their own account's missing sign-in.
 
-Only the dispatcher's independent code and design reviews of a pinned combined patch may use
-Codex for a read. They prefer Claude. When the group's named Claude reviewer has a quota hold,
-the first eligible Codex account in that pool can read the same patch. A missing pool, a
-sign-in problem or a failure hold cannot authorize this switch. Each review still needs its
-own exact verdict for the pinned base and head.
+The group's daily limit and its deletion stop every account's runs. Existing runs keep their
+account. `readGroupPools` in `libs/server/engine-settings/project-pool.ts` reads the pools, and
+`runTarget` in `libs/server/engine-runs/lifecycle.ts` places a run.
 
 ## What each agent takes from the harness
 
 The harness is the agents and rules `ENGINE_HARNESS` picks
-([engine-runs.md](engine-runs.md#the-harness)). A lead, planning or write run gets it; a read run
-and `ENGINE_HARNESS=machine` get none of it, whatever the agent.
+([engine-runs.md](engine-runs.md#the-harness)). A lead or write run gets it; a read or planning
+run and `ENGINE_HARNESS=machine` get none of it, whatever the agent.
 
 - **Claude Code** takes both on its command line: the agents as `--agents`, `rules.md` as
   `--append-system-prompt-file`. Its brief comes alone on standard input.
@@ -85,18 +98,6 @@ folder and never reads the file: Codex reads and refreshes it itself. The run's 
 `CODEX_HOME` and the kept variables only, so a host's `OPENAI_API_KEY`, `CODEX_API_KEY` or
 `CODEX_ACCESS_TOKEN` never reaches it. The file itself may hold an API key.
 
-**Batch reviews.** The supervisor requires `--no-tools` and codex-cli 0.179.0. It prepares a
-private copy of the bundled Astra model catalog without code mode, search, patch or experimental
-tools. It starts an ephemeral, read-only session in an empty private directory, ignoring user
-configuration and rules, with hooks, MCP servers, skills, subagents and built-in tools disabled.
-Only the path, locale and the selected account's `CODEX_HOME` reach Codex. Just before launch,
-the supervisor checks `codex login status` using the same file credential store as `exec`.
-It requires an unambiguous ChatGPT login and discards the output, which can contain key
-fragments. It avoids `forced_login_method` because that can delete a different login.
-The patch comes on standard input. An unknown catalog, a tool call, a malformed stream or an
-unsuccessful exit cannot pass. The completed turn still contributes its token cost. An
-ephemeral run leaves no rollout for the plan usage reader.
-
 **Write and lead command line.**
 
 ```sh
@@ -111,7 +112,8 @@ schema, into the run's folder first. OpenAI checks it in strict mode and refuses
 Codex gets a strict copy of Claude Code's schema (`CODEX_ANSWER_SCHEMA`): every object lists all
 its properties as required with `additionalProperties: false`, an optional field becomes "or null",
 and the engine drops those nulls before it checks the answer. The hooks are Claude Code's own
-stop-flag and message hooks.
+stop-flag and message hooks, so a call whose input names an `agent_id` (a subagent's, in Codex's
+input schema) is not shown the owner's messages.
 
 **Guards.** A Claude write run loads the owner's Claude Code settings and `harness-rules` mod, so
 some guards hold even with permissions bypassed. Codex loads neither. The engine puts the mod's
@@ -158,18 +160,23 @@ before the stop: then the answer stands, with its status. Turns are not enforced
 
 **Limits.** Codex writes its plan's usage to its session file,
 `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-…-<thread id>.jsonl`, not to the stream. Each minute, and
-once more in `finish`, the supervisor finds the run's thread id in `events.jsonl`, searches the three
+once more in `finish`, the supervisor finds the run's thread id in `events.jsonl`, searches
+the three
 newest day folders for that file, reads its last 256 KiB and stores the newest `token_count`'s
 windows as the account's usage: the 300-minute window as the session, the 10,080-minute one as the
 week, each capped at 100 percent. A run refused at the plan's limit (a failure in the words "usage
 limit" or "hit your … limit") ends `limited` and holds its account until the reset that reading
-shows.
+shows. While such a hold lasts, the dispatcher reads the plan limits again through
+`codex app-server`'s `account/rateLimits/read` and lifts the hold when they show a refill
+([engine queue](queue-dispatch.md#a-refusal-at-the-usage-limit)).
 
 ### Unconfirmed
 
 - Whether `-c hooks=…` with an inline table reaches `codex exec`, and whether its hooks run under
   `exec` at all. Without them a Codex run never sees the stop flag or the owner's messages: a
   graceful stop then waits out its grace period and becomes a stop at once.
+- Whether Codex fills the hook input's `agent_id` for a subagent's call, and puts it before
+  `tool_input`. If not, a subagent can take a message meant for the lead.
 - Whether `turn.completed`'s usage is the thread's total or the turn's. The estimate assumes the
   total, as Codex's source has it. Whether it leaves out a subagent's tokens: the engine assumes it
   does, as the agy-vs-claude benchmark found, and adds the children's rollouts in `finish`; a
@@ -177,6 +184,9 @@ shows.
 - Whether `cached_input_tokens` is part of `input_tokens` and reasoning part of `output_tokens`, as
   in OpenAI's API usage; and how `cache_write_input_tokens` is billed (the estimate ignores it).
 - The exact words of the usage-limit error.
+- What `account/rateLimits/read` of `codex app-server` answers on a live account: its shape is taken
+  from Codex's source (rust-v0.179.0) and is unchecked, since runs may not call Codex. If it leaves
+  out `ordinaryUsageAllowed`, no hold is lifted early.
 - Whether `token_count`'s `primary` and `secondary` keep their order; the engine places each by its
   `window_minutes`.
 
@@ -187,8 +197,10 @@ those plans, so it is not an option. Like Codex, this is built from the document
 real run.
 
 **Sign-in.** Antigravity keeps its sign-in in the OS keyring, one per OS user, and no variable
-moves it. Sign in once with `agy`. An executable on an absolute PATH entry (checked with `/usr/bin/which`)
-offers the account `agy`. An existing `~/.config/agy-<name>/` selects that name instead.
+moves it. Sign in once with `agy`. An executable on an absolute PATH entry
+(checked with `/usr/bin/which`,
+leaving out this checkout's `infra/bin`) offers the account `agy`. An
+existing `~/.config/agy-<name>/` selects that name instead.
 With two or more `agy-` folders there, no Antigravity account or alias is offered.
 The engine never reads the keyring: Google's terms forbid using the
 token outside Antigravity. It checks `~/.gemini/antigravity-cli/settings.json`, and refuses the
@@ -205,11 +217,11 @@ mkdir -p ~/.config/issuemill/agy-aliases/agy-personal ~/.config/issuemill/agy-al
 Each entry named `agy-<suffix>` offers that full account name. Use lowercase letters, digits
 and hyphens, starting the suffix with a letter or digit, up to 40 characters including `agy-`.
 After the dispatcher discovers the names, assign each unused alias to its own group in Limits.
-Add it to that group's [pool](#group-pools) and reload the engine environment. Keep the group's
-own Claude account for Read and Plan. A name shared with another provider is unavailable.
+It then shares that group's runs by its [weight](#group-pools). Keep the group's
+own Claude account for reads. A name shared with another provider is unavailable.
 
-To undo this, restore the previous pools and reload the engine environment. Move any projects
-on an alias back to a primary in their group before removing its empty marker with `rmdir`.
+To undo this, move any projects on an alias to another account of their group, then remove its
+empty marker with `rmdir`.
 Launch checks the marker and subscription settings again.
 
 **Command line.**
@@ -218,6 +230,21 @@ Launch checks the marker and subscription settings again.
 agy --input-format stream-json --output-format stream-json --json-schema '<answer schema>' \
   --model <model> [--effort <effort>] --dangerously-skip-permissions
 ```
+
+A planning run replaces `--dangerously-skip-permissions` with:
+
+```sh
+  --mode plan --sandbox --settings '<planning settings>'
+```
+
+The planning settings (`AGY_PLAN_SETTINGS` in `agy.ts`) deny reading and writing files, running
+commands, opening web pages and calling MCP tools. The first two flags alone are not enough: on a
+host whose own settings approve every tool, such a run still wrote files and read a `.env`. Every
+action is denied outright, because one left to ask ends a headless run without an answer. The
+settings cannot deny two things:
+
+- **Web search.** Its queries reach Google, which already receives the brief.
+- **Starting a subagent.** It runs under the same denials.
 
 `--effort` passes the run's effort only when the model's slug names none: `agy` refuses it beside
 a slug such as `gemini-4-carbon-high`, which carries its own.
@@ -257,9 +284,12 @@ may not reach the model. To enable delivery, add this entry to `~/.gemini/config
 }
 ```
 
-Before each model call it runs the run's own `agy-hook.sh`, which the supervisor writes into the run's
+Before each model call it runs the run's own `agy-hook.sh`, which the supervisor writes into
+the run's
 folder. That script hands the model the owner's messages, each once, and the stop flag's text while
-the flag exists. For an `agy` the engine did not start, such as the owner's own, it does nothing.
+the flag exists. A subagent's call, whose input's `rootConversationId` differs from its
+`conversationId`, leaves the messages for the lead and still gets the stop flag's text.
+For an `agy` the engine did not start, such as the owner's own, it does nothing.
 
 **Stream.** An `agent_response` step's text is the activity. A finished `tool` step is a tool line
 with the tool's name only. Each step's token use is one call, priced at Google's Gemini API list
@@ -269,7 +299,8 @@ plan bills none of the estimate.
 
 **Cost.** The stream counts the run's own steps only: a subagent the run invokes appears as a
 `subagent` step, whose `DONE` update names each child's `conversation_id`, and the child's calls
-are written to its own transcript, `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`.
+are written to its own transcript,
+`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`.
 When the run ends, `finish` reads the run's stream for those ids (only a UUID is taken; the step's
 `log_uri` is never read), then reads each child's transcript in 1 MiB chunks, skipping any line
 over 1 MiB, and prices each `PLANNER_RESPONSE` line as one call at the model it names, or the run's
@@ -288,6 +319,9 @@ limit, or `RESOURCE_EXHAUSTED`) ends `limited` and holds its account for the eng
 - Whether `agy` passes its environment to a hook, so the hook finds `ENGINE_AGY_HOOK`. Without it,
   the run never sees the stop flag or the owner's messages.
 - The exact shape of `hooks.json` and of `injectSteps`.
+- Whether a subagent's hook input has `rootConversationId` and `conversationId` as
+  [Antigravity's hook documentation](https://antigravity.google/docs/hooks) says; no live run
+  checked it. With either missing, the messages are shown.
 - The exact words of a refusal at the quota.
 - Whether a headless run in a folder Antigravity has not trusted skips the hooks.
 - Whether `agy` also takes an API key or a provider from another file, such as `~/.gemini/.env`, a

@@ -10,7 +10,8 @@ import { signUpAdmin, signUpWithCode } from "./fixtures/sign-up.ts"
  * "Needs you" lists, it passes axe-core in light and dark at 390 and 1440 px, 36 things that need
  * the owner fit one desktop screen, the keyboard walks its rows, and a run the mirror adds shows up
  * without a reload, carried by the database notification and the socket's hint. A project's page
- * (`/projects/:name`) does the same. An operator below admin (role 2) lands on Now too, which lists
+ * (`/projects/:name`) does the same. A group that stands still shows with its cause until its
+ * stretch ends. An operator below admin (role 2) lands on Now too, which lists
  * no waiting issue outside their groups and offers no answer on one. The old `/dashboard`
  * addresses redirect, and Projects, Runs, Spend and Limits open from the rail.
  */
@@ -220,10 +221,20 @@ test.describe("the operator's Now", () => {
   test("a project's page passes axe-core at 390 and 1440 px, and a new run arrives live", async ({ page, request }) => {
     test.setTimeout(90_000)
     const email = `e2e-project-${uuidV7().slice(-8)}@example.com`
+    const tag = uuidV7().slice(-8)
     try {
       await signUpAdmin(request, email)
-      // A run of `seed`, so the project has a page.
-      await addSeedRun(request)
+      // A full Recent list, four runs going and one issue waiting: a page taller than 2400 px at
+      // 390 px with the dock shown, as the runs other tests leave behind make it.
+      for (let i = 0; i < 10; i++) await addSeedRun(request)
+      for (let i = 0; i < 4; i++) {
+        await addSeedRun(request, {
+          activity: `e2e`,
+          issue: nextIssue(),
+          title: `Going ${tag} ${i}`,
+        })
+      }
+      await addSeedRun(request, { issue: nextIssue(), title: `Waiting ${tag}`, blocked: true })
       await signIn(page, email, password)
       await expect(page).toHaveURL(`/`)
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
@@ -233,20 +244,25 @@ test.describe("the operator's Now", () => {
       await gotoApp(page, `/projects/seed`, kpis)
       await expect(title).toHaveText("seed")
 
+      const runs = page.locator("[data-e2e=project-recent-row]")
       for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 2400 })
         await gotoApp(page, `/projects/seed`, kpis)
+        await expect(runs).toHaveCount(10)
+        await expect(page.locator("[data-e2e=dock]")).toBeVisible()
+        // The dock and the phone's tab bar float over the bottom of the viewport, and axe-core's
+        // target-size fails a row that lies half under one. Runs other tests leave going make the
+        // page as tall as they like, so the viewport takes the page's whole height.
+        const height = await page.evaluate(() => document.documentElement.scrollHeight)
+        await page.setViewportSize({ width, height })
         expect(await violationsInMain(page), `the seed page at ${width} px`).toEqual([])
         expect(await overflow(page), `the seed page scrolls sideways at ${width} px`)
           .toBeLessThanOrEqual(0)
       }
 
       await page.evaluate(() => Object.assign(window, { stayedOpen: true }))
-      const runs = page.locator("[data-e2e=project-recent-row]")
-      await expect(runs.first()).toBeVisible()
-      const rowsBefore = await runs.count()
-      await addSeedRun(request)
-      await expect(runs).toHaveCount(Math.min(rowsBefore + 1, 10))
+      await addSeedRun(request, { issue: nextIssue(), title: `Arrived ${tag}` })
+      await expect(runs.filter({ hasText: `Arrived ${tag}` })).toBeVisible()
       expect(await page.evaluate(() => (window as { stayedOpen?: boolean }).stayedOpen)).toBe(true)
 
       await gotoApp(page, `/projects/no-such-project`, title)
@@ -254,6 +270,44 @@ test.describe("the operator's Now", () => {
       await expect(page.getByText(`No project is called "no-such-project".`)).toBeVisible()
     } finally {
       await unblock(request)
+      await cleanup(request, email)
+    }
+  })
+
+  test("a group that stands still shows with its cause, and leaves without a reload once the stretch ends", async ({ page, request }) => {
+    const email = `e2e-standstill-${uuidV7().slice(-8)}@example.com`
+    let stretch: string | undefined
+    const end = () =>
+      request.post(`${appBase}/api/test/engine-standstill/end`, { data: { id: stretch } })
+    try {
+      await signUpAdmin(request, email)
+      // A run of `seed`, so Now has a project to show.
+      await addSeedRun(request)
+      await signIn(page, email, password)
+      await expect(page).toHaveURL(`/`)
+      await expect(page.locator("[data-e2e=now-first-line]")).toBeVisible()
+      const selected = await page.request.get(`${appBase}/api/groups/selected`)
+      const { groupId } = await selected.json() as { groupId: string }
+      // Another spec's group could stand still too on a shared stack: this one's cause is its own.
+      const cause = `waits for ${nextIssue()} to merge`
+      const line = page.locator("[data-e2e=now-standstill]").filter({ hasText: cause })
+      await expect(line).toHaveCount(0)
+
+      await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
+      await page.evaluate(() => Object.assign(window, { stayedOpen: true }))
+      const opened = await request.post(`${appBase}/api/test/engine-standstill`, {
+        data: { group: groupId, hoursAgo: 4, cause },
+      })
+      expect(opened.ok(), await opened.text()).toBe(true)
+      stretch = ((await opened.json()) as { id: string }).id
+      await expect(line).toContainText("has started nothing for 4 h")
+
+      const ended = await end()
+      expect(ended.ok(), await ended.text()).toBe(true)
+      await expect(line).toHaveCount(0)
+      expect(await page.evaluate(() => (window as { stayedOpen?: boolean }).stayedOpen)).toBe(true)
+    } finally {
+      if (stretch) await end()
       await cleanup(request, email)
     }
   })

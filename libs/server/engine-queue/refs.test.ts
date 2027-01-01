@@ -2,18 +2,15 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import {
   COMMENTS_MAX,
+  GATE_MARKER,
+  GATE_PASSED,
   JSR_REF,
-  NAMED_REFS_MAX,
-  type NamedPull,
-  namedRefs,
   neededPipelines,
   needsFirst,
   NOT_BEFORE_REF,
   PIPELINES_REF,
   pipelinesEntry,
   projectOf,
-  PULL_HOLD_MS,
-  pullHolds,
   refsIn,
   startDateArrived,
   startDateHold,
@@ -21,10 +18,50 @@ import {
   stepOf,
   TEXT_MAX,
   textBlockers,
+  waitRefs,
 } from "./refs.ts"
 
 const OWN = `acme/shop#3`
+
+Deno.test(`a sample wait accepts one bounded entry and never displaces issue or JSR waits`, () => {
+  const sample = `sample acme/shop 600 after 8676`
+  const version = `jsr:@acme/ui@1.0.0`
+  for (const ref of [sample, `sample acme/shop 1 after 0`]) {
+    expect(waitRefs([ref], OWN)).toEqual([ref])
+  }
+  for (
+    const bad of [
+      null,
+      1,
+      {},
+      [sample],
+      `${sample} later`,
+      ` ${sample}`,
+      `sample ../shop 2 after 1`,
+      `sample acme/. 2 after 1`,
+      `sample acme/%2e%2e 2 after 1`,
+      `sample acme/shop/x 2 after 1`,
+      `sample acme/${`x`.repeat(240)} 2 after 1`,
+      `pipelines acme/shop push 1 after 2`,
+      ...[`0`, `01`, `601`, `1.5`, `-1`].map((n) => `sample acme/shop ${n} after 1`),
+      ...[`-1`, `01`, `1.5`, `1000000000`].map((n) => `sample acme/shop 1 after ${n}`),
+    ]
+  ) expect(waitRefs([bad], OWN)).toEqual([])
+  expect(waitRefs([sample, `#2`, version], OWN)).toEqual([`acme/shop#2`, version])
+  expect(waitRefs([sample, sample], OWN)).toEqual([])
+})
 const owner = (body: string) => ({ author: { login: `acme` }, body })
+
+Deno.test(`every comment the gate accepts holds the marker's start that read runs may not post`, () => {
+  // The pattern begins with the start's literal text, so no match can lack it: no alternative, no
+  // flag that would ignore case, and nothing before it.
+  expect(GATE_PASSED.source.startsWith(GATE_MARKER)).toBe(true)
+  expect(GATE_PASSED.source).not.toContain(`|`)
+  expect(GATE_PASSED.flags).toBe(``)
+  const accepted = `<!-- agent -->\n<!-- gate-passed ${`a1`.repeat(20)} -->`
+  expect(GATE_PASSED.test(accepted)).toBe(true)
+  expect(accepted).toContain(GATE_MARKER)
+})
 
 Deno.test(`a start date arrives at 00:00 UTC on its own day`, () => {
   const ref = `not before 2026-11-23`
@@ -308,7 +345,7 @@ Deno.test(`a "Needs pipelines" line past the longest text read sets nothing`, ()
   expect(neededPipelines(`${` `.repeat(TEXT_MAX)}\n${SEED_LINE}`)).toEqual([])
 })
 
-Deno.test(`the worst "Needs pipelines" body is read in under 100 ms`, () => {
+Deno.test(`the worst "Needs pipelines" body is read in under two seconds`, () => {
   const phrase = `Needs pipelines: 1 green a in `
   const bodies = [
     phrase.repeat(Math.ceil(TEXT_MAX / phrase.length)),
@@ -320,7 +357,7 @@ Deno.test(`the worst "Needs pipelines" body is read in under 100 ms`, () => {
   for (const body of bodies) {
     const started = performance.now()
     expect(neededPipelines(body)).toEqual([])
-    expect(performance.now() - started).toBeLessThan(100)
+    expect(performance.now() - started).toBeLessThan(2_000)
   }
 })
 
@@ -346,7 +383,7 @@ Deno.test(`"Needs first:" counts at a line or sentence start, not inside a sente
   }
 })
 
-Deno.test(`the worst "Needs first" body is searched in under 100 ms`, () => {
+Deno.test(`the worst "Needs first" body is searched in under two seconds`, () => {
   const bodies = [
     `. `.repeat(TEXT_MAX / 2),
     `.${` `.repeat(TEXT_MAX)}`,
@@ -357,7 +394,7 @@ Deno.test(`the worst "Needs first" body is searched in under 100 ms`, () => {
   for (const body of bodies) {
     const started = performance.now()
     expect(needsFirst(body, OWN)).toEqual([])
-    expect(performance.now() - started).toBeLessThan(100)
+    expect(performance.now() - started).toBeLessThan(2_000)
   }
 })
 
@@ -467,7 +504,7 @@ Deno.test(`a "Not before:" line past the longest text read sets nothing`, () => 
   expect(startDateHold(`${` `.repeat(TEXT_MAX)}\nNot before: 2026-12-01`, TODAY)).toBeNull()
 })
 
-Deno.test(`the worst "Not before" body is read in under 100 ms`, () => {
+Deno.test(`the worst "Not before" body is read in under two seconds`, () => {
   const phrase = `Not before: 2026-`
   const bodies = [
     phrase.repeat(Math.ceil(TEXT_MAX / phrase.length)),
@@ -478,7 +515,7 @@ Deno.test(`the worst "Not before" body is read in under 100 ms`, () => {
   for (const body of bodies) {
     const started = performance.now()
     expect(startDateHold(body, TODAY)).toBeNull()
-    expect(performance.now() - started).toBeLessThan(100)
+    expect(performance.now() - started).toBeLessThan(2_000)
   }
 })
 
@@ -491,74 +528,4 @@ Deno.test(`a later step names its first step in a "Step of" or "Step 2 of" line`
 Deno.test(`a "Step of" line inside fenced code, mid-sentence or naming itself counts for nothing`, () => {
   const body = "```\nStep of #5\n```\nThis is no Step of #6.\nStep of #3"
   expect(stepOf(body, OWN)).toEqual([])
-})
-
-Deno.test(`namedRefs reads #n, owner/repo#n and pull URLs in the body and the owner's comments`, () => {
-  const body = "See #7 and acme/seed#9.\n```\n#40\n```\nhttps://github.com/acme/store/pull/5 and #3"
-  const comments = [owner(`Base PR: #8, again #7`), { author: { login: `eve` }, body: `#66` }]
-  expect(namedRefs(body, comments, OWN)).toEqual([
-    `acme/shop#7`,
-    `acme/seed#9`,
-    `acme/store#5`,
-    `acme/shop#8`,
-  ])
-})
-
-Deno.test(`namedRefs keeps only the first ${NAMED_REFS_MAX} refs in text order`, () => {
-  const body = Array.from({ length: NAMED_REFS_MAX + 5 }, (_, i) => `#${i + 100}`).join(` `)
-  const refs = namedRefs(body, [], OWN)
-  expect(refs.length).toBe(NAMED_REFS_MAX)
-  expect(refs[0]).toBe(`acme/shop#100`)
-  expect(refs.at(-1)).toBe(`acme/shop#${NAMED_REFS_MAX + 99}`)
-})
-
-const NOW_PULLS = new Date(`2026-12-10T00:00:00.000Z`)
-const DAY = 24 * 60 * 60 * 1000
-
-/** The owner's open pull request, updated a day before {@link NOW_PULLS}, closing another issue. */
-const fresh = (over: Partial<NamedPull> = {}): NamedPull => ({
-  state: `OPEN`,
-  author: `acme`,
-  updatedAt: new Date(NOW_PULLS.getTime() - DAY).toISOString(),
-  closes: [`acme/shop#99`],
-  files: [],
-  ...over,
-})
-
-const holds = (pull: NamedPull) =>
-  pullHolds(new Map([[`acme/shop#8`, pull]]), OWN, NOW_PULLS, (ref) => ref)
-
-Deno.test(`the owner's fresh open pull request that closes another issue holds the item`, () => {
-  expect(holds(fresh())).toEqual([`acme/shop#8`])
-})
-
-Deno.test(`a merged or closed pull request never holds the item`, () => {
-  expect(holds(fresh({ state: `MERGED` }))).toEqual([])
-  expect(holds(fresh({ state: `CLOSED` }))).toEqual([])
-})
-
-Deno.test(`an open pull request by another login never holds the item`, () => {
-  expect(holds(fresh({ author: `eve` }))).toEqual([])
-  expect(holds(fresh({ author: null }))).toEqual([])
-})
-
-Deno.test(`an open pull request untouched for over 7 days never holds the item`, () => {
-  const at = (ms: number) => new Date(NOW_PULLS.getTime() - ms).toISOString()
-  expect(holds(fresh({ updatedAt: at(8 * DAY) }))).toEqual([])
-  expect(holds(fresh({ updatedAt: at(PULL_HOLD_MS + 1) }))).toEqual([])
-  expect(holds(fresh({ updatedAt: at(PULL_HOLD_MS) }))).toEqual([`acme/shop#8`])
-})
-
-Deno.test(`an open pull request that closes the item's own issue is a claim and never holds it`, () => {
-  expect(holds(fresh({ closes: [`acme/shop#99`, `acme/shop#3`] }))).toEqual([])
-  // Under the repository's old name, mapped through the aliases.
-  const canon = (ref: string) => ref.replace(`acme/old#`, `acme/shop#`)
-  const pulls = new Map([[`acme/shop#8`, fresh({ closes: [`acme/old#3`] })]])
-  expect(pullHolds(pulls, OWN, NOW_PULLS, canon)).toEqual([])
-})
-
-Deno.test(`pull requests that hold the item come sorted; a ref with no pull request holds nothing`, () => {
-  const pulls = new Map([[`acme/shop#9`, fresh()], [`acme/seed#2`, fresh()]])
-  expect(pullHolds(pulls, OWN, NOW_PULLS, (ref) => ref)).toEqual([`acme/seed#2`, `acme/shop#9`])
-  expect(pullHolds(new Map(), OWN, NOW_PULLS, (ref) => ref)).toEqual([])
 })

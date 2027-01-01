@@ -2,12 +2,14 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { causeKey, sqlStandstillStore } from "@server/engine-queue/standstill.ts"
+import { listenForEngineChanges } from "@server/engine-events/change-notify.ts"
+import { causeKey, sqlStandstillStore } from "@server/engine-queue/+lib.ts"
+import { addEvent, RunEventKind, RunStatus } from "@server/engine-runs/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 import { engineGroup, onAccount } from "./engine-groups.ts"
 
 /**
- * The standstill step's store (docs/engine-queue.md, "Standstill pushes") on a real Postgres:
+ * The standstill step's store (docs/queue-pushes.md, "Standstill pushes") on a real Postgres:
  * stretches and their causes, the one open stretch per group, and the lead runs of both run tables.
  * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`; it fails when they are missing rather than
  * skipping.
@@ -37,6 +39,43 @@ Deno.test(`a stretch opens with its cause, appends a cause, records its push and
     expect(await store.open()).toEqual([])
     const [row] = await sql`SELECT ended_at FROM engine_standstills WHERE id = ${opened.id}`
     expect(row.ended_at).toEqual(NOW)
+  })
+})
+
+Deno.test(`a new cause, a push and an end each send one hint, and a write that changes nothing none`, async () => {
+  await withSchema(async (sql, _app, schema) => {
+    const store = sqlStandstillStore(sql, () => NOW)
+    const changes: number[] = []
+    const stopListening = await listenForEngineChanges(sql, {
+      onChange: (change) => {
+        if (change.schema === schema) changes.push(change.changed)
+      },
+    })
+    /** What the hints before a marker of our own say; hints arrive in the order of their commits. */
+    const hints = async (): Promise<number[]> => {
+      await sql`SELECT pg_notify('engine_change',
+        json_build_object('changed', 99, 'schema', current_schema())::text)`
+      for (let n = 0; !changes.includes(99) && n < 500; n++) {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      expect(changes.pop()).toBe(99)
+      return changes.splice(0)
+    }
+    try {
+      await store.start(await engineGroup(sql), ago(4 * HOUR), X)
+      expect(await hints()).toEqual([])
+      const [{ id }] = await store.open()
+      const cause = await store.addCause(id, Y, ago(HOUR))
+      expect(await hints()).toEqual([1])
+      await store.markPushed(cause, NOW)
+      expect(await hints()).toEqual([1])
+      await store.end(id, NOW)
+      expect(await hints()).toEqual([1])
+      await store.end(id, NOW)
+      expect(await hints()).toEqual([])
+    } finally {
+      await stopListening()
+    }
   })
 })
 
@@ -81,6 +120,12 @@ Deno.test(`the slot runs read lead runs of both run tables, running or started s
     // The old engine's: one running, one finished too long ago.
     await oldRun(`blog`, 3, `running`, ago(10 * HOUR))
     await oldRun(`blog`, 3, `done`, ago(10 * HOUR))
+    // A start that failed leaves a failed row with no End event: no run. One that ran and then
+    // failed has its End event.
+    await ownRun(`acme/shop#5`, 3, RunStatus.Failed, ago(HOUR))
+    await ownRun(`acme/shop#6`, 3, RunStatus.Failed, ago(HOUR))
+    const [ran] = await sql<{ id: string }[]>`SELECT id FROM runs WHERE issue = 'acme/shop#6'`
+    await addEvent(sql, ran.id, RunEventKind.End, `failed`, ago(HOUR))
     const runs = await store.slotRuns(ago(2 * HOUR))
     const seen = runs.map((r) => [r.project, r.issue, r.running]).sort((a, b) =>
       String(a[1]).localeCompare(String(b[1]))
@@ -88,6 +133,7 @@ Deno.test(`the slot runs read lead runs of both run tables, running or started s
     expect(seen).toEqual([
       [`shop`, `acme/shop#1`, false],
       [`shop`, `acme/shop#2`, true],
+      [`shop`, `acme/shop#6`, false],
       [`blog`, null, true],
     ])
   })

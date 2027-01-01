@@ -1,7 +1,7 @@
 /**
  * The hold on an account after its agent's provider refused one of its runs at the usage limit
  * (spy4x/ringmaster#365): only that account waits, until the reset the refusal names
- * (docs/engine-queue.md, "A refusal at the usage limit"). Pure.
+ * (docs/queue-dispatch.md, "A refusal at the usage limit"). Pure.
  *
  * @module
  */
@@ -76,3 +76,56 @@ export const signInHold = (account: string, until: string): string =>
  */
 export const failureHold = (account: string, until: string): string =>
   `two lead runs of ${account} failed in a row; it waits until ${until}`
+
+/** Why an account's projects wait while the owner pauses it, ISO `until`, `null` for no end. */
+export const pauseHold = (account: string, reason: string, until: string | null): string =>
+  `${account} is paused: ${reason}; it waits until ${until ?? `it is resumed`}`
+
+/** The length of the weekly window in minutes, as providers report it. */
+export const WEEKLY_MINUTES = WEEK_MS / 60_000
+/** How far a window's reset may sit from a hold's end and still be the same reset. */
+const RESET_TOLERANCE_MS = 2 * 60 * 1000
+
+/** One window of a plan limit; `null` is what the provider did not say. */
+export interface LimitWindow {
+  percent: number
+  durationMins: number | null
+  resetsAt: Date | null
+}
+
+/** One limit of a plan: its windows, and whether the provider says it is used up. */
+export interface LimitSnapshot {
+  windows: LimitWindow[]
+  limitReached: boolean
+  spendControlReached: boolean
+}
+
+/** A plan's limits as read now: the main one, and every other the provider lists. */
+export interface PlanLimits {
+  ordinaryUsageAllowed: boolean | null
+  main: LimitSnapshot
+  others: LimitSnapshot[]
+}
+
+/**
+ * Whether `limits`, read at `now`, end the wait of a hold until `until` early. The provider must say
+ * ordinary use is allowed: Codex's source says an unknown answer must not be read as a recovery from
+ * percentages or resets. The main limit must have a weekly window that resets after `until`, and
+ * every window room and a reset ahead that is not the hold's end. A hold that waits for the session
+ * window also ends when the provider allows use and no longer lists that window.
+ */
+export function holdRefilled(limits: PlanLimits, until: Date, now: Date): boolean {
+  if (limits.ordinaryUsageAllowed !== true) return false
+  const open = [limits.main, ...limits.others].every((snapshot) =>
+    !snapshot.limitReached && !snapshot.spendControlReached &&
+    snapshot.windows.every(({ percent, resetsAt }) =>
+      percent < WEEKLY_FULL && resetsAt !== null && resetsAt > now &&
+      // A window ending with the hold is still the one that refused.
+      Math.abs(resetsAt.getTime() - until.getTime()) > RESET_TOLERANCE_MS
+    )
+  )
+  return open &&
+    limits.main.windows.some(({ durationMins, resetsAt }) =>
+      durationMins === WEEKLY_MINUTES && resetsAt !== null && resetsAt > until
+    )
+}

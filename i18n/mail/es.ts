@@ -48,6 +48,8 @@ export default {
     "other": "Solo sirve una vez y caduca en {count} minutos.",
   },
   "EmailCodeMail.ignore": "Si no lo pediste tú, ignora este correo. No cambiará nada.",
+  "EmailCodeMail.label":
+    "Este código es del registro marcado con {label}. Úsalo solo si la página de registro muestra la misma marca.",
   "InvitationMail.subject": "Te invitaron a unirte a «{group}»",
   "InvitationMail.invited":
     "<strong>{who}</strong> te invitó a unirte a «{group}» en {host} con el rol de {role}.",
@@ -105,7 +107,35 @@ export default {
   "ApiTokenMail.writeUntil": "Puede ver y modificar el grupo «{group}» y caduca el {date}.",
   "ApiTokenMail.writeForever": "Puede ver y modificar el grupo «{group}» y no caduca nunca.",
   "ApiTokenMail.notYou":
-    "Si no fuiste tú, revoca el token desde tu perfil y cambia tu contraseña. Al cambiarla, se revocan todos los tokens de API.",
+    "Si no fuiste tú, revoca el token desde tu perfil y cambia tu contraseña. Al cambiarla, se revocan todos los tokens de API y el acceso de todas las apps.",
+  "AppApprovedMail.subject": "Se aprobó una app para usar tu cuenta",
+  "AppApprovedMail.approved": "Se aprobó {app} para tu cuenta de {host} el {when}.",
+  "AppApprovedMail.read":
+    "Puede leer las ejecuciones, la cola y el gasto de todos tus grupos hasta el {date}. No puede cambiar nada.",
+  "AppApprovedMail.data": "Lo que lee se envía a la empresa responsable de la app.",
+  "AppApprovedMail.notYou":
+    "Si no fuiste tú, revoca su acceso desde tu perfil y cambia tu contraseña. Al cambiarla, se revocan todos los tokens de API y el acceso de todas las apps.",
+  "AppCredentialsMail.subject": "Nuevas credenciales de app en tu cuenta de {host}",
+  "AppCredentialsMail.created":
+    "El {date} se crearon unas credenciales llamadas «{name}». Una app puede usarlas para pedir acceso a tu cuenta. Nada puede ver tus datos hasta que lo apruebes.",
+  "AppCredentialsMail.sendsBackTo": "La app te devolverá a {host}.",
+  "AppCredentialsMail.notYou":
+    "Si no fuiste tú, cambia tu contraseña y elimina las credenciales desde tu perfil.",
+  "PersonalBillingMail.trialWhat": "Tu prueba del plan {plan} termina el <strong>{date}</strong>.",
+  "PersonalBillingMail.trialWithCard":
+    "Después empieza la suscripción y se hará el cargo en tu tarjeta. Si no la quieres, cancélala antes en tu perfil.",
+  "PersonalBillingMail.trialWithoutCard":
+    "Para mantener el plan, añade una tarjeta en tu perfil antes de esa fecha. Al terminar la prueba, empezará la suscripción y se hará el cargo en tu tarjeta. Sin tarjeta, pasarás al plan gratuito.",
+  "PersonalBillingMail.paymentWhat": "No se pudo cobrar tu plan {plan}.",
+  "PersonalBillingMail.paymentKept":
+    "Mantienes el plan hasta el <strong>{date}</strong> mientras volvemos a intentar el cobro. Para conservarlo después, actualiza la tarjeta en tu perfil.",
+  "PersonalBillingMail.paymentFree":
+    "Pasaste al plan gratuito. Para recuperar el plan, actualiza la tarjeta en tu perfil.",
+  "PersonalBillingMail.planWhat":
+    "Tu plan {plan} se canceló y termina el <strong>{date}</strong>. Después, pasarás al plan gratuito.",
+  "PersonalBillingMail.planNext":
+    "¿Cambiaste de opinión? Renuévalo en tu perfil antes de esa fecha.",
+
   "BillingNoticeMail.paidPlan": "de pago",
   "BillingNoticeMail.trialSubject": "La prueba del plan {plan} termina el {date}",
   "BillingNoticeMail.trialWhat":
@@ -125,6 +155,14 @@ export default {
     "El plan {plan} de «{group}» se canceló y termina el <strong>{date}</strong>. Después, el grupo pasará al plan gratuito.",
   "BillingNoticeMail.planNext":
     "¿Cambiaste de opinión? Renuévalo en la página del grupo antes de esa fecha.",
+  "GiftEndingMail.subject": "Tu plan {plan} de regalo termina el {date}",
+  "GiftEndingMail.what":
+    "El plan {plan} de «{group}» es un regalo, sin coste, y termina el <strong>{date}</strong>.",
+  "GiftEndingMail.next":
+    "Después, el grupo vuelve a su propio plan: el gratuito, salvo que te suscribas en la página del grupo.",
+  "FeedbackReplyMail.subject": "Respuesta a tu comentario sobre {host}",
+  "FeedbackReplyMail.intro": "Esta es nuestra respuesta al comentario que enviaste desde {host}:",
+  "FeedbackReplyMail.yours": "Escribiste:",
   "SubscriberConfirmMail.subject": "Confirma tu suscripción a {host}",
   "SubscriberConfirmMail.asked":
     "Alguien suscribió este correo electrónico a las novedades de {host}.",
@@ -137,4 +175,33 @@ export default {
   "SubscriberWelcomeMail.unsubscribe": "Darme de baja",
   "SubscriberIssue.reason": "Recibes este correo porque te suscribiste en {host}.",
   "SubscriberIssue.readPost": "Leer la entrada",
+  "SubscriberIssue.inShort": "En resumen",
+  "WeeklyDigestMail.subject": "Tu semana en tus grupos",
+  "WeeklyDigestMail.intro":
+    "Esto es lo que otras personas han hecho en tus grupos de {host} desde tu último resumen.",
+  "WeeklyDigestMail.group": "<strong>{group}</strong>: {changes}.",
+  "WeeklyDigestMail.created": {
+    "one": "{count} nota nueva",
+    "many": "{count} de notas nuevas",
+    "other": "{count} notas nuevas",
+  },
+  "WeeklyDigestMail.edited": {
+    "one": "{count} nota editada",
+    "many": "{count} de notas editadas",
+    "other": "{count} notas editadas",
+  },
+  "WeeklyDigestMail.joined": {
+    "one": "{count} persona se ha unido",
+    "many": "{count} de personas se han unido",
+    "other": "{count} personas se han unido",
+  },
+  "WeeklyDigestMail.more": {
+    "one": "Y hubo cambios en {count} grupo más.",
+    "many": "Y hubo cambios en {count} de grupos más.",
+    "other": "Y hubo cambios en {count} grupos más.",
+  },
+  "WeeklyDigestMail.allGroups": "Ver todos tus grupos",
+  "WeeklyDigestMail.why":
+    "Recibes este correo porque activaste el resumen semanal. Puedes desactivarlo con un clic:",
+  "WeeklyDigestMail.unsubscribe": "Desactivar el resumen semanal",
 } satisfies Catalog

@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import type { SecretScan } from "@server/engine-pushes/scan.ts"
+import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import { ghCli } from "./github.ts"
 import {
   fileNotes,
@@ -71,7 +71,7 @@ Deno.test(`a note on an ask with no issue is filed with its labels, quoted and m
     `--title`,
     `Ship v2?`,
     `--body`,
-    `<!-- agent -->\n\nAsked for by the owner, 2026-11-19, on the run dashboard.\n\n> Add X\n\nThe question it answers:\n\n> Ship v2?\n> Or wait?\n\n${
+    `<!-- agent -->\n<!-- issue-origin {"v":1,"provider":"unknown","model":"unknown","effort":"unknown","actor":"issuemill","trigger":"owner-request","why":"The owner left a note on the dashboard."} -->\n\nAsked for by the owner, 2026-11-19, on the run dashboard.\n\n> Add X\n\nThe question it answers:\n\n> Ship v2?\n> Or wait?\n\n${
       noteMarker(ID)
     }\n`,
     `--label`,
@@ -79,7 +79,7 @@ Deno.test(`a note on an ask with no issue is filed with its labels, quoted and m
     `--label`,
     `enhancement`,
   ]])
-  expect(gh.calls[0]).toContain(`"${ID}" in:body`)
+  expect(gh.calls[2]).toContain(`"${ID}" in:body`)
   expect(filed.has(ID)).toBe(true)
 })
 
@@ -146,6 +146,27 @@ Deno.test(`a failed marker search files nothing and leaves the note for the next
   expect(rest).toEqual([])
   expect(creates(gh)).toEqual([])
   expect(filed.size).toBe(0)
+})
+
+Deno.test(`a note processed again before the search shows its issue creates only one`, async () => {
+  const gh = gitHub()
+  const { store, filed } = memoryStore([pendingNote()])
+  // The first pass files the issue, then its commit fails, so the note stays unmarked.
+  const lost: NoteStore = {
+    pending: store.pending,
+    async locked(_id, file) {
+      await file()
+      throw new Error(`commit failed`)
+    },
+  }
+  await fileNotes(lost, ghCli(gh.exec), clean)
+  gh.recent.set(REPO, [{ number: 1, body: bodyOf(gh), author: { login: `acme` } }])
+
+  expect(await fileNotes(store, ghCli(gh.exec), clean)).toEqual([
+    `found the owner's note ${ID} as ${REPO}#1`,
+  ])
+  expect(creates(gh)).toHaveLength(1)
+  expect(filed.has(ID)).toBe(true)
 })
 
 Deno.test(`a failed create leaves the note unmarked with one line, and the next note still goes`, async () => {

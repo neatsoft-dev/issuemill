@@ -1,7 +1,7 @@
 /**
- * `engine:facts <pr> <facts-file>`: runs a pull request's Facts commands in its worktree at its head
- * commit and rewrites the Facts block of its body with each command's literal output
- * (docs/engine-runs.md, "Facts"), so no one retypes a Facts line by hand.
+ * `engine:facts <pr> <facts-file>` validates evidence for the current PR head and writes each
+ * command's literal output to the Facts block. Reused checks identify the earlier commit that
+ * ran them (docs/engine-runs.md, "Facts").
  *
  * The commands come only from the lead's local facts file, never from the PR body or any GitHub
  * text: running text from GitHub is running someone else's code. So the file must not be tracked in
@@ -10,21 +10,25 @@
  * `|`, `;`, `&`, `<`, `>`, `$` or backtick is refused, and a lead that needs a pipe writes
  * `bash -c '…'` itself. Every output is masked by `scrubCommand` and each fact's section passes the
  * engine's secret scan before anything reaches GitHub; a section the scan flags stops the write and
- * is named.
+ * is named. So does a fact that proves nothing: a failed command or empty output (a passing
+ * `tsc --noEmit` may be empty), or, for a command the facts file starts with `! ` to expect that, a
+ * success with output; and any command that timed out, was killed or did not start.
  *
  * Only the text between {@link BEGIN} and {@link END} changes; the rest of the body stays byte for
  * byte. A body without the markers gets the block appended. Before any fact runs, a body whose
- * "What changed" or "Checks" bullet names no fact of the file (`(fact: <name>)`, or `(fact: none)`),
- * or whose Checks bullet is not labelled with the head (`(at <short head>)`), is refused.
+ * "What changed" or "Checks" bullet names no fact of the file (`(fact: <name>)`, or `(fact: none)`
+ * under "What changed" only), or whose Checks bullet is not labelled with the head
+ * (`(at <short head>)`), is refused.
  *
  * @module
  */
 import { resolve } from "@std/path"
 import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import { sha256Hex } from "@spy4x/platform/tokens"
 import { scrubCommand } from "@spy4x/platform/universal/error-reporter"
-import type { SecretScan } from "@server/engine-pushes/scan.ts"
-import { install } from "@server/engine-settings/install.ts"
+import type { SecretScan } from "@server/engine-pushes/+lib.ts"
+import { install, ownerRepo } from "@server/engine-settings/install.ts"
 
 /** The marker that opens the Facts block this command owns. */
 export const BEGIN = `<!-- facts -->`
@@ -32,8 +36,27 @@ export const BEGIN = `<!-- facts -->`
 /** The marker that closes it. */
 export const END = `<!-- /facts -->`
 
-/** How long one fact's command may run before it is killed. */
+/** Default for a quick fact. */
 export const FACT_TIMEOUT_MS = 180_000
+
+const SLOT_TASKS = new Set([`check`, `guards`, `e2e`, `e2e:local`, `screens`, `lighthouse`])
+const CHECK_TASKS = new Set([
+  ...SLOT_TASKS,
+  `ts:check`,
+  `lint:check`,
+  `fmt:check`,
+  `test`,
+  `test:affected`,
+  `test:runtime`,
+  `test:runtimes`,
+  `test:integration`,
+  `test:integration:throwaway`,
+  `test:engine-systemd`,
+  `test:backup`,
+  `test:files`,
+])
+// The host limiter waits 1800s. Allow its final poll and startup before the outer backstop.
+const SLOT_WAIT_MS = 1_805_000
 
 /** How long one `git` or `gh` call may take. */
 export const STEP_TIMEOUT_MS = 60_000
@@ -51,11 +74,21 @@ export const USAGE = `usage: engine:facts <pr-number> <facts-file> [--worktree <
  */
 export type FactExec = (
   argv: string[],
-  options: { signal: AbortSignal; cwd?: string; clean?: true },
+  options: {
+    signal: AbortSignal
+    cwd?: string
+    clean?: true
+    slow?: boolean
+    slot?: { seconds: number; prefix?: string[] }
+  },
 ) => Promise<RunCommandResult>
 
 /** What the command needs from the machine. */
 export interface FactsDeps {
+  retry(pr: number): {
+    take(): Promise<string | null>
+    write(text: string): Promise<void>
+  }
   exec: FactExec
   readText(path: string): Promise<string>
   /** Writes `text` to a new private file and answers its path. */
@@ -72,13 +105,18 @@ export interface Fact {
   name: string
   command: string
   argv: string[]
+  /** The command starts with `! `: a non-zero exit or empty output is what it should give. */
+  expectsNothing: boolean
 }
 
 /** A fact after its command ran. */
 export interface FactResult extends Fact {
+  timedOut: boolean
   /** `exit <n>`, `timed out after <s> s`, `killed by <signal>` or `did not start: <why>`. */
   status: string
   output: string
+  /** Why the run proves nothing, as the refusal says it; absent when it does. */
+  unproven?: string
 }
 
 /** The fields `gh pr view` reads. */
@@ -88,11 +126,15 @@ const Pull = type({ author: { login: `string` }, headRefOid: `string`, body: `st
 const SHELL_SYNTAX = /[|;&<>$`]/
 /** Glob characters; unquoted, a shell would expand them, and here they would stay literal. */
 const GLOB = /[*?[]/
+/** The characters a backslash escapes inside double quotes, as in a shell. */
+const DOUBLE_QUOTED_ESCAPES = new Set([`"`, `\\`, `$`, `\``])
 
 /**
  * Splits one command into its argument list as a shell would for plain words: whitespace
- * separates, `'…'` is literal, `"…"` keeps `\"` and `\\` escapes, a backslash outside quotes
- * escapes the next character. Throws on an unclosed quote and on unquoted shell syntax or glob.
+ * separates, `'…'` is literal, `"…"` drops the backslash before `"`, `\`, `$` and a backtick and
+ * keeps it before anything else, a backslash outside quotes escapes the next character. An
+ * unescaped `$` or backtick inside quotes stays literal. Throws on an unclosed quote and on
+ * unquoted shell syntax or glob.
  */
 export function splitCommand(command: string): string[] {
   const argv: string[] = []
@@ -109,7 +151,7 @@ export function splitCommand(command: string): string[] {
     } else if (c === `"`) {
       started = true
       for (i++; i < command.length && command[i] !== `"`; i++) {
-        if (command[i] === `\\` && (command[i + 1] === `"` || command[i + 1] === `\\`)) i++
+        if (command[i] === `\\` && DOUBLE_QUOTED_ESCAPES.has(command[i + 1])) i++
         word += command[i]
       }
       if (i >= command.length) throw new Error(`unclosed " quote`)
@@ -136,26 +178,30 @@ export function splitCommand(command: string): string[] {
 /**
  * The facts of a facts file: one `name: command` per line, the name before the first colon followed
  * by a space or tab, so a name may hold a colon (`hooks:install task`). Blank lines and lines
- * starting with `#` are skipped. Throws naming the line of the first bad one.
+ * starting with `#` are skipped. A command starting with `!` and whitespace expects nothing
+ * ({@link Fact.expectsNothing}): `command` keeps the `!`, `argv` does not. Throws one error listing
+ * every malformed line in file order.
  */
 export function parseFacts(text: string): Fact[] {
   const facts: Fact[] = []
+  const errors: string[] = []
   for (const [index, raw] of text.split(`\n`).entries()) {
     const line = raw.trim()
     if (!line || line.startsWith(`#`)) continue
     const colon = line.search(/:\s/)
     const name = line.slice(0, colon).trim()
     const command = line.slice(colon + 2).trim()
-    if (colon < 0 || !name || !command) {
-      throw new Error(`line ${index + 1}: expected "name: command"`)
-    }
     try {
-      const argv = splitCommand(command)
-      facts.push({ name, command, argv })
+      if (colon < 0 || !name || !command) throw new Error(`expected "name: command"`)
+      if (command === `!`) throw new Error(`no command after "!"`)
+      const expectsNothing = /^!\s/.test(command)
+      const argv = splitCommand(expectsNothing ? command.slice(1) : command)
+      facts.push({ name, command, argv, expectsNothing })
     } catch (error) {
-      throw new Error(`line ${index + 1}: ${(error as Error).message}`)
+      errors.push(`line ${index + 1}: ${(error as Error).message}`)
     }
   }
+  if (errors.length) throw new Error(errors.join(`\n`))
   if (!facts.length) throw new Error(`the facts file holds no facts`)
   return facts
 }
@@ -178,7 +224,7 @@ function defuse(text: string): string {
 }
 
 /** A private key block's first or last line, as `scrubCommand` finds the block. */
-const PEM_LINE = /-----(BEGIN|END) [A-Z0-9 ]{0,40}PRIVATE KEY-----/g
+const PEM_LINE = /-----(BEGIN|END) [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g
 
 /** `scrubCommand` masks at most this many characters and drops the rest of a longer text. */
 const SCRUB_CHARS = 4_000
@@ -187,21 +233,38 @@ const SCRUB_CHARS = 4_000
 export const CONTEXT_LINES = 4
 
 /**
- * The text that is masked for a cut before line `cut`: the kept lines, the {@link CONTEXT_LINES}
- * non-blank lines before them with any blank ones between, and, when those start inside a private
- * key, the key's `BEGIN` line in front.
+ * Reserve room for the entire tail by keeping just the ends of nonblank context lines.
+ * If the cut falls inside a private key, restart the key at the cut so it stays masked.
  */
-function maskWindow(lines: string[], cut: number): string {
-  let from = cut
-  for (let seen = 0; from > 0 && seen < CONTEXT_LINES;) if (lines[--from].trim()) seen++
-  const lastKey = [...lines.slice(0, from).join(`\n`).matchAll(PEM_LINE)].at(-1)
-  const open = lastKey?.[1] === `BEGIN` ? `${lastKey[0]}\n` : ``
-  return open + lines.slice(from).join(`\n`)
+function maskWindow(lines: string[], cut: number): string[] {
+  const tail = lines.slice(cut).join(`\n`)
+  if (tail.length > SCRUB_CHARS) return [`<REDACTED>`]
+  if (!cut) return scrubCommand(tail).split(`\n`)
+
+  const lastKey = [...lines.slice(0, cut).join(`\n`).matchAll(PEM_LINE)].at(-1)
+  if (lastKey?.[1] === `BEGIN`) {
+    const key = lastKey[0] + tail
+    return key.length > SCRUB_CHARS ? [`<REDACTED>`] : scrubCommand(key).split(`\n`)
+  }
+  const context: string[] = []
+  const limit = Math.floor((SCRUB_CHARS - MAX_CHARS) / CONTEXT_LINES) - 1
+  for (let i = cut - 1; i >= 0 && context.length < CONTEXT_LINES; i--) {
+    const line = lines[i].trim().replace(/\s+/g, ` `)
+    if (!line) continue
+    // A long command can lose the tool name that makes -p a password flag.
+    context.unshift(line.length > limit && line.endsWith(` -p`) ? `sshpass -p` : line.slice(-limit))
+  }
+  const prefix = context.join(`\n`)
+  const window = `${prefix}\n${tail}`
+  if (window.length > SCRUB_CHARS) return [`<REDACTED>`]
+  // Masks collapse lines. Count the masked prefix from the front so collapsed tail lines
+  // cannot bring discarded context back into the published output.
+  return scrubCommand(window).split(`\n`).slice(scrubCommand(prefix).split(`\n`).length)
 }
 
 /**
- * The end of `text`, masked: its last {@link MAX_LINES} lines, of those the last whole lines within
- * {@link MAX_CHARS} characters, saying so when cut. The end holds a test run's summary.
+ * Keep the end of each stream under one line and character limit. Give either stream the space
+ * the other leaves free so warnings cannot displace a test run's summary.
  *
  * Masking the whole text would lose the end, because `scrubCommand` keeps only its first
  * {@link SCRUB_CHARS} characters. Masking only the kept lines would leak a secret split by the cut:
@@ -210,19 +273,60 @@ function maskWindow(lines: string[], cut: number): string {
  * window also holds the lines just before the cut (see {@link maskWindow}), and only lines of the
  * masked result are kept. Cutting masked text is always safe.
  */
-export function tailOutput(text: string): string {
-  const lines = text.replace(/\s+$/, ``).split(`\n`)
-  const tooLong = (cut: number) =>
-    lines.slice(cut).join(`\n`).length > MAX_CHARS || maskWindow(lines, cut).length > SCRUB_CHARS
-  let cut = Math.max(0, lines.length - MAX_LINES)
-  while (cut < lines.length - 1 && tooLong(cut)) cut++
-  const masked = scrubCommand(maskWindow(lines, cut)).split(`\n`).slice(cut - lines.length)
-  while (masked.length > 1 && masked.join(`\n`).length > MAX_CHARS) masked.shift()
-  const whole = masked.join(`\n`)
-  const out = whole.slice(-MAX_CHARS)
-  return cut > 0 || out.length < whole.length
-    ? `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters\n${out}`
-    : out
+export function tailOutput(stdout: string, stderr = ``): string {
+  let truncated = false
+  function maskedTail(text: string, context: string[]) {
+    if (!text) return []
+    const lines = [...context, ...text.split(`\n`)]
+    let cut = Math.max(context.length, lines.length - MAX_LINES)
+    while (cut < lines.length - 1 && lines.slice(cut).join(`\n`).length > MAX_CHARS) cut++
+    if (cut > context.length || text.length > MAX_CHARS) truncated = true
+    const masked = maskWindow(lines, cut)
+    return masked.length ? masked : [`<REDACTED>`]
+  }
+
+  stdout = stdout.trimEnd()
+  stderr = stderr.trimEnd()
+  const outLines = maskedTail(stdout, [])
+  // Include stdout as masking context before inserting the heading, which could consume a mask.
+  const errLines = maskedTail(stderr, stdout && stderr ? stdout.split(`\n`) : [])
+  // A closing quote on stderr can extend a mask far beyond the four context lines.
+  // Keep only the prefix and suffix that survive masking the streams together.
+  if (/["']/.test(stdout) && /["']/.test(stderr)) {
+    const room = SCRUB_CHARS - 1
+    const left = stdout.slice(-Math.max(room - stderr.length, Math.ceil(room / 2)))
+    const right = stderr.slice(0, room - left.length)
+    const joined = scrubCommand(`${left}\n${right}`).split(`\n`)
+    const before = scrubCommand(left).split(`\n`)
+    const changed = before.findIndex((line, i) => line !== joined[i])
+    if (changed >= 0) {
+      const removed = before.length - changed
+      outLines.splice(Math.max(0, outLines.length - removed), removed, `<REDACTED>`)
+    }
+    const after = scrubCommand(right).split(`\n`)
+    let kept = stderr.slice(right.length).split(`\n`).length - 1
+    for (let i = 1; i <= after.length && after.at(-i) === joined.at(-i); i++) kept++
+    if (kept < errLines.length) errLines.splice(0, errLines.length - kept, `<REDACTED>`)
+  }
+  const separator = stderr ? (stdout ? `\nstderr:\n` : `stderr:\n`) : ``
+  // Drop whole lines from the larger stream first. Only split a line after masking it.
+  const lineLimit = stderr ? MAX_LINES - 1 : MAX_LINES
+  const charLimit = MAX_CHARS - separator.length
+  while (outLines.length + errLines.length > lineLimit) {
+    truncated = true
+    const longer = outLines.length > errLines.length ? outLines : errLines
+    longer.shift()
+  }
+  const outLength = outLines.join(`\n`).length
+  const errLength = errLines.join(`\n`).length
+  if (outLength + errLength > charLimit) truncated = true
+  const share = Math.max(charLimit - errLength, Math.min(outLength, Math.ceil(charLimit / 2)))
+  function fit(lines: string[], limit: number) {
+    while (lines.length > 1 && lines.join(`\n`).length > limit) lines.shift()
+    return lines.join(`\n`).slice(-limit)
+  }
+  const out = fit(outLines, share) + separator + fit(errLines, charLimit - share)
+  return truncated ? `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters\n${out}` : out
 }
 
 /** The longest run of backticks in `text`. */
@@ -247,13 +351,13 @@ export function renderFact(fact: FactResult): string {
 
 /** The whole block, markers included, for the facts run at `head`. */
 export function renderBlock(sections: string[], head: string): string {
-  return `${BEGIN}\n## Facts\n\nEach command ran in the PR's worktree at \`${head}\` ` +
+  return `${BEGIN}\n## Facts\n\nChecks validated at \`${head}\`. Reused checks name the tested commit ` +
     `(\`deno task engine:facts\`); the output is literal.\n\n${sections.join(`\n\n`)}\n${END}`
 }
 
 /** Where `marker` stands as a whole line of `body`, so a sentence that names it does not count. */
 function markerLines(body: string, marker: string): number[] {
-  return [...body.matchAll(new RegExp(`^${marker}\r?$`, `gm`))].map((m) => m.index)
+  return [...body.matchAll(new RegExp(`^${marker}$`, `gm`))].map((m) => m.index)
 }
 
 /**
@@ -307,16 +411,100 @@ function withoutInlineCode(text: string): string {
   return out + text.slice(at)
 }
 
+/** Use the same command for claim validation and execution, including the slot wrapper. */
+function factCommand(fact: Fact) {
+  const script = fact.argv[0] === `bash` ? 1 : 0
+  const command = fact.argv[script + 1]
+  const wrapped = command && command !== `--slots` &&
+    fact.argv[script].replace(/^\.\//, ``) === `infra/scripts/heavy.sh`
+  const prefix = wrapped ? fact.argv.slice(0, script + 1) : undefined
+  const argv = prefix ? fact.argv.slice(prefix.length) : fact.argv
+  const task = argv[0] === `deno` && argv[1] === `task` ? argv[2] : undefined
+  return { argv, prefix, task }
+}
+
+/**
+ * Python and TypeScript check tools, found by the last segment of the program's path: `checks` says
+ * whether the arguments run a check, `info` holds those that only print information or pass without
+ * checking anything, and `flag` spells an argument the way the two compare it.
+ */
+const TOOLS = new Map(
+  Object.entries({
+    pytest: {
+      checks: () => true,
+      info: `--version -V --collect-only --collectonly --co --fixtures --funcargs ` +
+        `--fixtures-per-test --markers --setup-plan --setupplan --setup-only --setuponly --cache-show`,
+    },
+    ruff: {
+      checks: ([action, ...args]: string[]) =>
+        // A bundle such as `-ve` can hide `-e` or `-h`, so short flags must be written separately.
+        !args.some((arg) => /^-[^-]./.test(arg)) &&
+        ((action === `check` && !args.includes(`--diff`)) ||
+          (action === `format` && args.includes(`--check`))),
+      info: `--version -V --show-files --show-settings --exit-zero -e --fix-only --add-noqa ` +
+        `--add-ignore`,
+    },
+    tsc: {
+      checks: (args: string[]) =>
+        args.includes(`--noemit`) &&
+        !args.some((arg, i) => arg === `--noemit` && [`false`, `null`].includes(args[i + 1])),
+      info:
+        `--version --v --init --showconfig --listfilesonly --all --help --h --? --nocheck --clean ` +
+        `--dry --d`,
+      // tsc ignores the case of an option name and takes one dash or two.
+      flag: (arg: string) =>
+        arg.startsWith(`-`) ? `--${arg.replace(/^-+/, ``).toLowerCase()}` : arg,
+    },
+    vitest: {
+      checks: ([action]: string[]) => action === `run`,
+      info: `--version -v --passWithNoTests --pass-with-no-tests --changed`,
+    },
+  }).map(([name, { info, ...tool }]) => [name, {
+    flag: (arg: string) => arg.split(`=`)[0],
+    ...tool,
+    info: new Set(info.split(` `)),
+  }]),
+)
+
+/** The programs {@link directCheck} accepts, as a refusal names them. */
+const ACCEPTED =
+  `deno, go, cargo, npm test, pytest, ruff check, ruff format --check, tsc --noEmit, vitest run`
+
+/** `.venv/bin/pytest` is `pytest`. */
+const toolName = (program: string): string => program.slice(program.lastIndexOf(`/`) + 1)
+
+/** Only a direct check can establish which revision produced a result. */
+function directCheck(fact: Fact): boolean {
+  if (fact.expectsNothing || fact.argv.some((arg) => arg === `--help` || arg === `-h`)) return false
+  const { argv: [program, ...rest], task } = factCommand(fact)
+  if (task) return CHECK_TASKS.has(task)
+  const tool = TOOLS.get(toolName(program))
+  if (tool) {
+    const args = rest.map(tool.flag)
+    return tool.checks(args) && !args.some((arg) => tool.info.has(arg))
+  }
+  const [action, ...args] = rest
+  if (program === `deno`) {
+    return [`test`, `lint`, `check`].includes(action) ||
+      (action === `fmt` && args.includes(`--check`))
+  }
+  return (program === `go` && [`test`, `vet`].includes(action)) ||
+    (program === `cargo` && [`test`, `check`, `clippy`].includes(action)) ||
+    (program === `npm` && action === `test`)
+}
+
 /**
  * What a reviewer would reject in the "What changed" and "Checks" sections of `body`, one text per
- * problem (none: fine). Every list item there must carry `(fact: <name>)` for a name in `names`, or
- * `(fact: none)`; every Checks item must also carry `(at <sha>)`, a prefix of `head`. A section runs
- * to the next heading. The Facts block, fenced code and inline code are skipped; a fence closes
- * only on its own character, as long as its opener. An item goes on past blank lines while the next
- * line is indented under its marker, and a fenced block indented under it does not end it. Cost is
- * linear in the text.
+ * problem (none: fine). Every list item there must carry `(fact: <name>)` for a name in `facts`, or
+ * `(fact: none)` under "What changed"; a Checks item may not say `(fact: none)`, and must also carry
+ * `(at <sha>)`, a prefix of `head`. A section runs to the next heading. The Facts block, fenced
+ * code and inline code are skipped; a fence closes only on its own character, as long as its opener.
+ * An item goes on past blank lines while the next line is indented under its marker, and a fenced
+ * block indented under it does not end it. Cost is linear in the text.
  */
-export function checkClaims(body: string, names: ReadonlySet<string>, head: string): string[] {
+export function checkClaims(body: string, facts: Fact[], head: string): string[] {
+  const names = new Set(facts.map((fact) => fact.name))
+  const indirect = new Set(facts.filter((fact) => !directCheck(fact)).map((fact) => fact.name))
   const bullets: { section: string; lines: string[] }[] = []
   let section = ``
   let bullet: (typeof bullets)[number] | null = null
@@ -360,9 +548,14 @@ export function checkClaims(body: string, names: ReadonlySet<string>, head: stri
     for (const ref of refs) {
       if (ref !== `none` && !names.has(ref)) {
         problems.push(`${said} names ${ref}, not in the facts file`)
+      } else if (section === `Checks` && indirect.has(ref)) {
+        problems.push(`${said}: ${ref} must run a check directly: ${ACCEPTED}`)
       }
     }
     if (section !== `Checks`) continue
+    if (refs.includes(`none`)) {
+      problems.push(`${said} says (fact: none): name a fact that runs the check directly`)
+    }
     const labels = [...text.matchAll(COMMIT_LABEL)].map((m) => m[1].toLowerCase())
     if (!labels.length) problems.push(`${said} has no (at <short head>) label`)
     for (const label of labels) {
@@ -374,21 +567,67 @@ export function checkClaims(body: string, names: ReadonlySet<string>, head: stri
   return problems
 }
 
-/** Runs `fact` in `cwd` and records its status and combined output. */
+/**
+ * Why the run `out` of `fact` proves nothing, or undefined when it does. A command that did not
+ * finish (`timedOut`, killed, not started) never proves anything, marked or not. Empty output
+ * proves nothing either, except from an accepted `tsc --noEmit`, which prints nothing on success.
+ */
+function unproven(
+  fact: Fact,
+  out: RunCommandResult,
+  timedOut: boolean,
+  status: string,
+): string | undefined {
+  if (timedOut || out.signal || out.error) return status
+  const failed = out.code !== 0
+  const printed = stripEscapes(out.stdout + out.stderr).trim() !== ``
+  if (fact.expectsNothing) {
+    return !failed && printed ? `exit 0 with output, though marked "!"` : undefined
+  }
+  if (failed) return status
+  const silentPass = directCheck(fact) && toolName(factCommand(fact).argv[0]) === `tsc`
+  return printed || silentPass ? undefined : `exit 0, no output`
+}
+
+/** Runs `fact` in `cwd` and records its status, combined output and whether it proves anything. */
 async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactResult> {
-  const ms = deps.factTimeoutMs ?? FACT_TIMEOUT_MS
+  const { argv, prefix, task } = factCommand(fact)
+  const heavy = task && SLOT_TASKS.has(task)
+  // Integration groups have a 2700s ceiling of their own.
+  const runMs = deps.factTimeoutMs ??
+    (task === `guards`
+      ? 600_000
+      : heavy || task === `test:integration`
+      ? 3_000_000
+      : FACT_TIMEOUT_MS)
+  const slot = prefix || heavy ? { seconds: runMs / 1000, prefix } : undefined
+  const ms = runMs + (slot ? SLOT_WAIT_MS : 0)
   const timeout = AbortSignal.timeout(ms)
-  const out = await deps.exec(fact.argv, { cwd, signal: timeout, clean: true })
-  const status = out.signal && timeout.aborted
+  const slow = !!slot || task === `test:integration`
+  const out = await deps.exec(argv, { cwd, signal: timeout, clean: true, slot, slow })
+  const timedOut = timeout.aborted || (!!slot && out.code === 75) ||
+    (slow && [124, 137].includes(out.code))
+  // The supervising shell reports signals as 128 + the signal number. Neither such a status
+  // nor a GNU timeout launch failure can prove an expected failure.
+  const reserved = slow &&
+    ([125, 126, 127].includes(out.code) || (out.code > 128 && out.code <= 192))
+  // A command that trapped the timeout's signal exits by itself, so the signal alone does not tell.
+  const status = timeout.aborted
     ? `timed out after ${ms / 1000} s`
+    : timedOut
+    ? out.code === 75 ? `timed out waiting for a slot` : `timed out (exit ${out.code})`
     : out.signal
     ? `killed by ${out.signal}`
     : out.error
     ? `did not start: ${out.error}`
     : `exit ${out.code}`
-  const stderr = out.error ? `` : out.stderr.trimEnd()
-  const output = [out.stdout.trimEnd(), stderr && `stderr:\n${stderr}`].filter(Boolean).join(`\n`)
-  return { ...fact, status, output: tailOutput(stripEscapes(output)) }
+  return {
+    ...fact,
+    timedOut,
+    status,
+    output: tailOutput(stripEscapes(out.stdout), out.error ? `` : stripEscapes(out.stderr)),
+    unproven: reserved ? status : unproven(fact, out, timedOut, status),
+  }
 }
 
 /** The command's outcome: what it prints and its exit code. */
@@ -440,12 +679,72 @@ function parseArgs(args: string[]): { pr: number; file: string; worktree?: strin
   return { pr: Number(pr), file, worktree }
 }
 
+const Revision = type(/^[a-f0-9]{40}$/)
+const Snapshot = type({
+  head: Revision,
+  "retryBody?": `string`,
+  proofs: type({ key: `string`, section: `string`, tested: Revision }).array(),
+})
+
+// Whole unit runs read every guide and the root README. Only scoped queue tests avoid those.
+const CHECK =
+  /^deno task (?:ts:check|test:integration(?: tests\/integration\/[\w-]+\.integration\.test\.ts)*|test(?: libs\/server\/engine-queue\/[\w-]+\.test\.ts)+)$/
+
+/** Bind a single-use snapshot to the checkout and PR, discarding damaged or unrelated data. */
+async function takeProofs(
+  retry: ReturnType<FactsDeps[`retry`]>,
+  scope: string,
+  repo: string,
+  deps: FactsDeps,
+  tree: string,
+  head: string,
+  body: string,
+) {
+  try {
+    const text = await retry.take()
+    if (text) {
+      const payload = text.slice(64)
+      if (await sha256Hex(scope + payload) === text.slice(0, 64)) {
+        const saved = Snapshot(JSON.parse(payload))
+        if (saved instanceof type.errors) return
+        const same = saved.head === head
+        if (same) {
+          if (saved.retryBody !== await sha256Hex(body)) return
+        } else {
+          if (repo !== ownerRepo(`issuemill`) || Revision(head) instanceof type.errors) return
+          const diff = await deps.exec([
+            `git`,
+            `-C`,
+            tree,
+            `diff`,
+            `--no-renames`,
+            `--name-only`,
+            `-z`,
+            saved.head,
+            head,
+            `--`,
+          ], { signal: AbortSignal.timeout(STEP_TIMEOUT_MS) })
+          if (!diff.success || !diff.stdout.endsWith(`\0`)) return
+          const files = diff.stdout.slice(0, -1).split(`\0`)
+          if (!files.every((path) => /^(?:README|docs\/(?:[\w-]+\/)*[\w-]+)\.md$/.test(path))) {
+            return
+          }
+        }
+        return { same, byKey: new Map(saved.proofs.map((p) => [p.key, p])) }
+      }
+    }
+  } catch {
+    // An unavailable cache only costs a fresh run.
+  }
+}
+
 /**
  * Runs the facts of `<facts-file>` for PR `<pr>` and writes them into its body. Refuses, writing
  * nothing, when the file is tracked in the worktree, the PR's author is not the owner (`ENGINE_OWNER`), the
  * worktree's HEAD is not the PR's head or has uncommitted changes, the markers are broken, a
  * "What changed" or "Checks" bullet is unbacked or stale ({@link checkClaims}), the secret scan
- * flags a fact, or the PR changed while the facts ran.
+ * flags a fact, a fact proves nothing (every fact is checked first; each bad one is named with its
+ * status, never its output), or the PR changed while the facts ran.
  */
 export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcome> {
   const parsed = parseArgs(args)
@@ -473,30 +772,72 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
     if (pull.author.login !== install().owner) {
       return refuse(`${repo}#${pr} is by ${pull.author.login}, not ${install().owner}`)
     }
-    const head = await step(deps, [`git`, `-C`, tree, `rev-parse`, `HEAD`])
-    if (head !== pull.headRefOid) {
-      return refuse(`the worktree is at ${head}, the PR's head is ${pull.headRefOid}`)
+    const head = pull.headRefOid
+    const checkTree = async () => {
+      const current = await step(deps, [`git`, `-C`, tree, `rev-parse`, `HEAD`])
+      if (current !== head) {
+        throw new Error(`the worktree is at ${current}, the PR's head is ${head}`)
+      }
+      const dirty = await step(deps, [`git`, `-C`, tree, `status`, `--porcelain`, `-uno`])
+      if (dirty) throw new Error(`the worktree has uncommitted changes`)
     }
-    const dirty = await step(deps, [`git`, `-C`, tree, `status`, `--porcelain`, `-uno`])
-    if (dirty) return refuse(`the worktree has uncommitted changes`)
-    const bad = checkClaims(pull.body, new Set(facts.map((f) => f.name)), head)
+    await checkTree()
+    const bad = checkClaims(pull.body, facts, head)
     if (bad.length) return refuse(`the body's claims need fixing:\n- ${bad.join(`\n- `)}`)
 
+    const scope = JSON.stringify([5, repo, pr, tree, pull.author.login])
+    const retry = deps.retry(pr)
+    const saved = await takeProofs(retry, scope, repo, deps, tree, head, pull.body)
+    const proofs: typeof Snapshot.infer.proofs = []
     const sections: string[] = []
     const flagged: string[] = []
+    const empty: string[] = []
+    const occurrences = new Map<string, number>()
+    let timedOut = false
     for (const fact of facts) {
-      const section = renderFact(await runFact(fact, tree, deps))
-      if (!await deps.scan(section)) flagged.push(fact.name)
-      sections.push(section)
+      const id = await sha256Hex(JSON.stringify([fact.name, fact.command]))
+      const index = occurrences.get(id) ?? 0
+      occurrences.set(id, index + 1)
+      const key = `${id}:${index}`
+      const cached = saved && (saved.same || CHECK.test(fact.command))
+        ? saved.byKey.get(key)
+        : undefined
+      const result = cached ? undefined : await runFact(fact, tree, deps)
+      if (result?.timedOut) timedOut = true
+      const section = result ? renderFact(result) : cached!.section
+      const tested = cached?.tested ?? head
+      const shown = tested === head
+        ? section
+        : section.replace(`\n\n`, ` · tested at ${tested} (reused)\n\n`)
+      sections.push(shown)
+      if (!await deps.scan(shown)) flagged.push(fact.name)
+      else if (result?.unproven) empty.push(`${fact.name}: ${result.unproven}`)
+      else proofs.push({ key, section, tested })
     }
-    if (flagged.length) return refuse(`the secret scan flagged: ${flagged.join(`, `)}`)
-
     const now = await viewPull(deps, pr, repo)
-    if (now.headRefOid !== pull.headRefOid || now.body !== pull.body) {
+    if (
+      now.author.login !== pull.author.login || now.headRefOid !== head || now.body !== pull.body
+    ) {
       return refuse(`${repo}#${pr} changed while the facts ran; run it again`)
     }
+    await checkTree()
+    const save = async (proofs: typeof Snapshot.infer.proofs, retryBody?: string) => {
+      if (!proofs.length) return
+      const payload = JSON.stringify({ head, retryBody, proofs })
+      await retry.write(await sha256Hex(scope + payload) + payload).catch(() => {})
+    }
+    if (timedOut) await save(proofs, await sha256Hex(pull.body))
+    if (flagged.length) return refuse(`the secret scan flagged: ${flagged.join(`, `)}`)
+    if (empty.length) {
+      return refuse(
+        `these facts prove nothing (start the command with "! " when a failure or no output is ` +
+          `expected):\n- ${empty.join(`\n- `)}`,
+      )
+    }
+
     bodyFile = await deps.writeTemp(replaceBlock(pull.body, renderBlock(sections, head)))
     await step(deps, [`gh`, `pr`, `edit`, String(pr), `--repo`, repo, `--body-file`, bodyFile])
+    await save(proofs.filter((_, i) => CHECK.test(facts[i].command)))
     return { code: 0, text: `facts written: ${facts.length} at ${head} to ${repo}#${pr}` }
   } catch (error) {
     return refuse((error as Error).message)

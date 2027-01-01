@@ -6,19 +6,24 @@ import { createSameOriginMutationGuard } from "@spy4x/server/http/same-origin"
 import type { Actor } from "@domain/identity"
 import {
   IMPORT_FILE_MAX_BYTES,
+  ImportCancelCommand,
   ImportCheckQuery,
   type ImportCheckResult,
+  importCommitBodySchema,
   ImportCommitCommand,
   ImportCreateCommand,
   ImportError,
   ImportGetQuery,
   ImportListQuery,
   importMappingBodySchema,
+  ImportOptionsCommand,
   type ImportSummary,
   ImportUndoCommand,
   importUpload,
   importUploadQuerySchema,
   parseImportFileName,
+  parseImportOptions,
+  parseImportOptionsBody,
   parseImportRequest,
 } from "@domain/imports"
 import { readFeatureJson } from "@api/services/json-body.ts"
@@ -32,7 +37,9 @@ export interface ImportsRouteDependencies {
   get(query: ImportGetQuery): Promise<ImportSummary>
   check(query: ImportCheckQuery): Promise<ImportCheckResult>
   commit(command: ImportCommitCommand): Promise<ImportSummary>
+  options(command: ImportOptionsCommand): Promise<ImportSummary>
   undo(command: ImportUndoCommand): Promise<ImportSummary>
+  cancel(command: ImportCancelCommand): Promise<void>
   /** See `NotesRouteDependencies.expectedOrigin`. */
   expectedOrigin?: string
 }
@@ -41,13 +48,19 @@ export interface ImportsRouteDependencies {
  * A group's imports, mounted at `/api/groups/:groupId/imports` (docs/imports.md). HTTP only, never
  * the socket: a file is an upload. Who may see and act is decided by the handlers, never here.
  *
- * - `POST /?kind=<kind>&name=<file name>` takes the file as the body, at most
- *   `IMPORT_FILE_MAX_BYTES`; 201 with the import, which a job then reads.
+ * - `POST /?kind=<kind>&name=<file name>&options=<JSON>` takes the file as the body, at most
+ *   `IMPORT_FILE_MAX_BYTES`; 201 with the import, which a job then reads. `options` is optional,
+ *   for a kind that reads them.
  * - `GET /` lists the person's own imports in the group, newest first.
  * - `GET /:importId` answers one import with its preview.
- * - `POST /:importId/check` takes `{ mapping }` and answers every refused row, capped; saves nothing.
- * - `POST /:importId/commit` takes `{ mapping }` and queues the save; 202 with the import.
+ * - `POST /:importId/check` takes `{ mapping }` and answers every refused row, capped, and the
+ *   kind's review of the valid rows when it has one; saves nothing.
+ * - `POST /:importId/commit` takes `{ mapping, choices?, keep? }` and queues the save; 202 with the import.
+ * - `POST /:importId/options` takes `{ options }`, the same object an upload's `options` query
+ *   takes, answers an import that needs input and queues its read again; 202 with the import.
  * - `POST /:importId/undo` removes the records the save made.
+ * - `DELETE /:importId` cancels an import that is read but not saved: deletes it with its file;
+ *   204 with no body.
  *
  * Writes need the web app's origin and accept an `Idempotency-Key` header.
  */
@@ -70,6 +83,7 @@ export function createImportsRoute(dependencies: ImportsRouteDependencies): Hono
         name: c.req.query("name"),
       })
       const fileName = parseImportFileName(query.name)
+      const options = parseImportOptions(c.req.query("options"))
       const file = await importUpload(await readFile(c))
       const created = await dependencies.create(
         new ImportCreateCommand({
@@ -78,6 +92,7 @@ export function createImportsRoute(dependencies: ImportsRouteDependencies): Hono
           kind: query.kind,
           fileName,
           file,
+          options,
           requestId: c.get("requestId"),
           idempotencyKey: c.req.header("idempotency-key"),
         }),
@@ -99,11 +114,28 @@ export function createImportsRoute(dependencies: ImportsRouteDependencies): Hono
     })
     .post("/:importId/commit", requireSameOrigin, async (c) => {
       const ref = refOf(c)
-      const { mapping } = parseImportRequest(importMappingBodySchema, await readJson(c))
+      const { mapping, choices, keep } = parseImportRequest(
+        importCommitBodySchema,
+        await readJson(c),
+      )
       const result = await dependencies.commit(
         new ImportCommitCommand({
           ...ref,
           mapping,
+          choices,
+          keep,
+          requestId: c.get("requestId"),
+          idempotencyKey: c.req.header("idempotency-key"),
+        }),
+      )
+      return c.json(result, 202)
+    })
+    .post("/:importId/options", requireSameOrigin, async (c) => {
+      const options = parseImportOptionsBody(await readJson(c))
+      const result = await dependencies.options(
+        new ImportOptionsCommand({
+          ...refOf(c),
+          options,
           requestId: c.get("requestId"),
           idempotencyKey: c.req.header("idempotency-key"),
         }),
@@ -119,6 +151,16 @@ export function createImportsRoute(dependencies: ImportsRouteDependencies): Hono
         }),
       )
       return c.json(result)
+    })
+    .delete("/:importId", requireSameOrigin, async (c) => {
+      await dependencies.cancel(
+        new ImportCancelCommand({
+          ...refOf(c),
+          requestId: c.get("requestId"),
+          idempotencyKey: c.req.header("idempotency-key"),
+        }),
+      )
+      return c.body(null, 204)
     })
 }
 

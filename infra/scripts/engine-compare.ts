@@ -4,7 +4,7 @@
  * prints one JSON line per view with the rows only one side has (docs/engine-mirror-views.md). Exits
  * with 1 when any view differs or a query fails.
  *
- * With `--tables`, it compares the transcript tables row by row instead (docs/engine-import.md,
+ * With `--tables`, it compares the transcript tables row by row instead (docs/engine-mirror.md,
  * "Check parity").
  *
  * @module
@@ -17,8 +17,8 @@ import {
   writeStderr,
 } from "@spy4x/platform/server/process"
 import { compareTables, compareViews } from "../../libs/server/engine-mirror/compare.ts"
-import { readTimeZone } from "../../libs/server/engine-settings/install.ts"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import { readTimeZone } from "../../libs/server/engine-settings/+lib.ts"
+import { createHostSql } from "../../libs/server/db/host-sql.ts"
 import { engineSqlitePath, openEngineSqlite } from "./engine-mirror.ts"
 
 /** One comparison; answers the exit code. */

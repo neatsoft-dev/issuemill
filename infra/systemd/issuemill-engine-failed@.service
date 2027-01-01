@@ -1,0 +1,12 @@
+# The push that an engine unit failed (docs/homelab-engine-jobs.md, "When a unit fails"), started by
+# that unit's OnFailure=, with the unit's name as the instance. It has no handler of its own: it is
+# the notice, and its own failure shows only in the journal.
+[Unit]
+Description=Issuemill (next): push that %i failed
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
+# A failed push never fails this unit; its line is in the journal.
+ExecStart=-/bin/sh %Y/../scripts/engine-unit-failed.sh failed %i
+TimeoutStartSec=2min

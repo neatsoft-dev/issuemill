@@ -22,14 +22,14 @@ import { isolate } from "@spy4x/preact-ui/bdi"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
-import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
+import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./shell/i18n-testing.ts"
 import {
   ACCOUNT_ID,
   LEAD_LIMIT_ID,
   ProjectScreen,
   type ProjectScreenProps,
 } from "./project-screen.tsx"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { LOADING_DELAY_MS as SKELETON_DELAY_MS } from "./notes/notes-screen.tsx"
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
@@ -111,29 +111,15 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     project: `shop`,
     repo: `acme/shop`,
     projects: [`shop`, `ringmaster`],
-    empty: false,
     banner: {
       now: NOW,
       paused: null,
       todayMicros: 42_000_000,
       limitsUsd: 200,
       held: [],
-      runs: [],
-      stalls: [],
-      lastImport: ago(5),
     },
-    todayMicros: 42_000_000,
-    kpis: {
-      merged7: 8,
-      cost7Micros: 112_000_000,
-      merged30: 0,
-      cost30Micros: 0,
-      runsToday: 4,
-      runningNow: 2,
-      failed7: 0,
-    },
-    daily: { days: [], kinds: {} },
     runs: [ended()],
+    kpis: null,
     running: [running(), running({ id: `01900000-0000-7000-8000-000000000003` })],
     anyLeadLimit: true,
     leadLimit: 3,
@@ -150,7 +136,6 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     review: false,
     waiting: { rows: [], checkedAt: ago(3), failures: [] },
     queue: { counts: { queued: 7 }, open: [item()] },
-    acrossProjects: null,
     ...over,
   }
 }
@@ -220,6 +205,7 @@ async function mount(
         <FormatContext.Provider value={formats}>
           <ProjectScreen
             project="shop"
+            canEdit
             overview={overview()}
             failure={null}
             notFound={false}
@@ -262,15 +248,11 @@ async function click(element: Element | null) {
 
 /** Presses `key` on `target`, or on the page. */
 async function press(key: string, target?: Element | null) {
+  const event = new window.KeyboardEvent(`keydown`, { key, bubbles: true, cancelable: true })
   await act(() => {
-    ;(target ?? document.body).dispatchEvent(
-      new window.KeyboardEvent(`keydown`, {
-        key,
-        bubbles: true,
-        cancelable: true,
-      }) as unknown as Event,
-    )
+    ;(target ?? document.body).dispatchEvent(event as unknown as Event)
   })
+  return event.defaultPrevented
 }
 
 const openMenu = () => click(document.querySelector(`button[aria-label="More actions"]`))
@@ -279,6 +261,58 @@ const openMenu = () => click(document.querySelector(`button[aria-label="More act
 const GROUP = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Personal` }
 
 describe(`A project's header`, () => {
+  it(`shows readers saved settings and GitHub without controls or a stale confirmation`, async () => {
+    const calls = await mount({
+      canEdit: false,
+      stopConfirm: true,
+      leadLimit: { value: 5, message: `Failed` },
+      account: { value: `neatsoft`, message: `Failed` },
+      review: { pending: false, message: `Failed` },
+    })
+    expect(await press(`l`)).toBe(false)
+    expect(spinbutton()).toBeNull()
+    expect(text(`project-lead-limit`)).toBe(`Lead limit3`)
+    expect(text(`project-account`)).toContain(`personal`)
+    expect(text(`project-account`)).toContain(`Personal`)
+    expect(text(`project-account`)).not.toContain(`neatsoft`)
+    expect(text(`project-review`)).toBe(`Daily reviewOff`)
+    expect(document.querySelector(`input, form`)).toBeNull()
+    expect(document.body.textContent).not.toContain(`Failed`)
+    expect(one(`project-stop-confirm`)).toBeNull()
+    await openMenu()
+    expect(one(`project-stop-all`)).toBeNull()
+    await click(one(`project-github`))
+    expect(calls.opened).toEqual([`https://github.com/acme/shop`])
+  })
+
+  it(`shows readers Unlimited offline and omits unavailable settings`, async () => {
+    await mount({
+      canEdit: false,
+      online: false,
+      readAt: NOW,
+      overview: overview({ leadLimit: 0, account: null, review: null }),
+    })
+    expect(text(`project-lead-limit`)).toBe(`Lead limitUnlimited`)
+    expect(one(`project-copy`)).not.toBeNull()
+    expect(one(`project-account`)).toBeNull()
+    expect(one(`project-review`)).toBeNull()
+  })
+
+  it(`shows readers a missing sign-in or account problem without editing advice`, async () => {
+    const account = overview().account!
+    await mount({
+      canEdit: false,
+      overview: overview({ account: { ...account, signedIn: false }, review: true }),
+    })
+    expect(text(`project-no-sign-in`)).toBe(`No sign-in for account personal`)
+    expect(text(`project-review`)).toBe(`Daily reviewOn`)
+    await mount({
+      canEdit: false,
+      overview: overview({ account: { ...account, problem: `Wrong group` } }),
+    })
+    expect(text(`project-account-problem`)).toContain(`Wrong group`)
+  })
+
   it(`titles the page with the project and says how loaded it is and what its sessions cost, with a link back`, async () => {
     await mount()
     expect(text(`project-title`)).toBe(`shop`)
@@ -304,7 +338,7 @@ describe(`A project's header`, () => {
         spend7Micros: 0,
       }),
     })
-    expect(text(`project-load`)).toBe(`Lead limit Off`)
+    expect(text(`project-load`)).toBe(`Lead limit Unlimited`)
   })
 
   it(`offers Stop all runs and Open on GitHub in More actions`, async () => {
@@ -359,14 +393,14 @@ describe(`Stop all runs`, () => {
 })
 
 describe(`The lead limit`, () => {
-  it(`shows the limit with its help and reads 0 as Off`, async () => {
+  it(`shows the limit with its help and reads 0 as Unlimited`, async () => {
     await mount()
     expect(spinbutton()?.textContent).toBe(`3`)
     expect(text(`project-lead-limit`)).toContain(
-      `Most runs the lead starts at once in shop. 0: none.`,
+      `Maximum regular runs at once in shop. Runs that unblock issues and some merge follow-ups can exceed this limit. 0 means Unlimited. Shared limits still apply.`,
     )
     await mount({ overview: overview({ leadLimit: 0 }) })
-    expect(spinbutton()?.getAttribute(`aria-valuetext`)).toBe(`Off`)
+    expect(spinbutton()?.getAttribute(`aria-valuetext`)).toBe(`Unlimited`)
   })
 
   it(`reports each step at once, from the buttons, the arrows and a digit`, async () => {
@@ -584,6 +618,15 @@ describe(`The account`, () => {
     expect(text(`project-no-group`)).toBe(
       `This project belongs to no groupNo run of it starts until it has an account. Pick one, then confirm: the project joins that account's group.`,
     )
+  })
+  it(`keeps the group warning without offering readers a new account`, async () => {
+    await mount({ canEdit: false, overview: ungrouped() })
+    expect(text(`project-no-group`)).toBe(`This project belongs to no group`)
+    expect(document.querySelector(`input`)).toBeNull()
+    expect(one(`project-group-apply`)).toBeNull()
+    await mount({ canEdit: false, overview: orphaned() })
+    expect(text(`project-no-group`)).toContain(DELETED)
+    expect(text(`project-account`)).toContain(`old`)
   })
   const chip = (name: string) =>
     document.querySelector<HTMLInputElement>(`[data-e2e="project-group-${name}"]`)
@@ -895,6 +938,43 @@ describe(`The daily review`, () => {
 })
 
 describe(`A project's sections`, () => {
+  it(`keeps Enter and o on the project question when a run starts`, async () => {
+    const waiting = { ...overview().waiting, rows: [waitingRow()] }
+    await mount({ overview: overview({ running: [], waiting }) })
+    await press(`j`)
+    const calls = await mount({
+      overview: overview({ running: [running()], waiting }),
+      navigate: undefined,
+    })
+    await press(`Enter`)
+    await press(`o`)
+    expect(one(`now-needs-row`)?.getAttribute(`aria-current`)).toBe(`true`)
+    expect(calls.opened).toEqual([`/runs/${OLD_RUN}`, `https://github.com/acme/shop/issues/120`])
+  })
+
+  it(`clears Enter and o when the project question disappears until another pick`, async () => {
+    const waiting = { ...overview().waiting, rows: [waitingRow()] }
+    await mount({ overview: overview({ running: [], waiting }) })
+    await press(`j`)
+    const calls = await mount({ overview: overview({ running: [] }), navigate: undefined })
+    await press(`Enter`)
+    await press(`o`)
+    expect(one(`project-queue-row`)?.getAttribute(`aria-current`)).toBeNull()
+    expect(calls.opened).toEqual([])
+    await press(`j`)
+    await press(`Enter`)
+    expect(calls.opened).toHaveLength(1)
+  })
+
+  it(`keeps a recent run selected when the same run appears in Running`, async () => {
+    const runs = [running()]
+    const queue = { counts: {}, open: [] }
+    await mount({ overview: overview({ running: [], runs, queue }) })
+    await press(`j`)
+    await mount({ overview: overview({ running: runs, runs, queue }) })
+    expect(one(`project-recent-row`)?.getAttribute(`aria-current`)).toBe(`true`)
+  })
+
   it(`lists blocked items first, each with what its status means`, async () => {
     await mount({
       overview: overview({
@@ -923,6 +1003,19 @@ describe(`A project's sections`, () => {
     ])
     expect(rows[0]).toContain(`CI failed twice`)
     expect(text(`project-queue-waits`)).toBe(`Waits on #99`)
+  })
+
+  it(`counts all open issues and only reports a partial queue when rows are missing`, async () => {
+    const open = Array.from({ length: 200 }, (_, i) => item({ issue: `acme/shop#${i + 1}` }))
+    const counts = { queued: 198, blocked: 1, waiting: 1, claimed: 1, done: 5 }
+    await mount({ overview: overview({ queue: { counts, open } }) })
+    expect(all(`project-queue-row`).length).toBe(200)
+    expect(text(`project-queue`).startsWith(`Queue · 201`)).toBe(true)
+    expect(text(`project-queue`)).toContain(`Showing 200 of 201 open issues.`)
+
+    await mount({ overview: overview({ queue: { counts: { ...counts, queued: 197 }, open } }) })
+    expect(text(`project-queue`).startsWith(`Queue · 200`)).toBe(true)
+    expect(text(`project-queue`)).not.toContain(`Showing`)
   })
 
   it(`says why the tick skipped a queued or waiting item, and says nothing for an item not skipped`, async () => {
@@ -1242,6 +1335,7 @@ describe(`A project's other states`, () => {
   })
 
   it(`says online that it shows the device's copy, with the time it was taken`, async () => {
+    using _time = new FakeTime(COPY_AT)
     await mount({ readAt: COPY_AT })
     expect(text(`project-copy`)).toBe(
       `Not live: showing this page as of ${
@@ -1263,6 +1357,7 @@ describe(`A project's other states`, () => {
   })
 
   it(`says in Arabic that it shows the device's copy, with the time in the sentence`, async () => {
+    using _time = new FakeTime(COPY_AT)
     await mount({ readAt: COPY_AT }, ARABIC)
     expect(text(`project-copy`)).toBe(
       ARABIC.t(`OfflineCopy.page`, { time: formats.time(COPY_AT) }),

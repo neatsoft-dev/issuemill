@@ -12,6 +12,11 @@ services:
       start_period: 40s
   
   api:
+    build:
+      # Source deploys have a commit but no release tag. Keep both fields empty without Git.
+      args: &server-build
+        - APP_COMMIT=${APP_COMMIT:-}
+        - APP_VERSION=${APP_VERSION:-${APP_COMMIT:+source}}
     networks:
       - proxy
       - default
@@ -27,9 +32,14 @@ services:
       - 'traefik.http.routers.api-${PROJECT}.entrypoints=websecure'
       - 'traefik.http.routers.api-${PROJECT}.tls=true'
       - 'traefik.http.routers.api-${PROJECT}.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-myresolver}'
-      # Keep the CF-Connecting-IP strip from compose.shared.yml's api-${PROJECT} router; see the
-      # comment there for why it is required.
-      - 'traefik.http.routers.api-${PROJECT}.middlewares=strip-cf-ip-${PROJECT}'
+      # The Android app's assetlinks.json router, HTTPS only too; plain HTTP redirects below.
+      - 'traefik.http.routers.assetlinks-${PROJECT}.entrypoints=websecure'
+      - 'traefik.http.routers.assetlinks-${PROJECT}.tls=true'
+      - 'traefik.http.routers.assetlinks-${PROJECT}.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-myresolver}'
+      # The OAuth paths' router, HTTPS only too.
+      - 'traefik.http.routers.oauth-${PROJECT}.entrypoints=websecure'
+      - 'traefik.http.routers.oauth-${PROJECT}.tls=true'
+      - 'traefik.http.routers.oauth-${PROJECT}.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-myresolver}'
       # Plain HTTP for DOMAIN answers a permanent redirect to HTTPS. A router of its own on the
       # `web` entry point, because the proxy also serves development hosts over plain HTTP and so
       # cannot redirect the whole entry point. Let's Encrypt's HTTP challenge still gets through:
@@ -58,6 +68,10 @@ services:
       - "traefik.http.routers.redirect-app-http-${PROJECT}.middlewares=to-app-${PROJECT}"
       - "traefik.http.routers.redirect-app-http-${PROJECT}.service=noop@internal"
 
+  worker:
+    build:
+      args: *server-build
+
   # Only with COMPOSE_PROFILES=files. Overrides compose.shared.yml's files router by name; plain
   # HTTP for DOMAIN already redirects through the api service's http router.
   garage:
@@ -73,12 +87,52 @@ services:
       - default
     build:
       dockerfile: apps/spa/dockerfile.prod
+      # Compose merges these with compose.shared.yml's arguments.
+      args:
+        # The same commit as the sourcemaps service below, so the bundle and its maps share it.
+        - APP_COMMIT=${APP_COMMIT:-}
     labels:
       # Overrides compose.shared.yml's spa-${PROJECT} router by name; see the api router above.
       - "traefik.docker.network=proxy"
       - "traefik.http.routers.spa-${PROJECT}.entrypoints=websecure"
       - "traefik.http.routers.spa-${PROJECT}.tls=true"
       - "traefik.http.routers.spa-${PROJECT}.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-myresolver}"
+
+  # Uploads the SPA's source maps to the error tracker once per deploy, then exits 0, also when it
+  # uploads nothing (apps/spa/upload-sourcemaps.sh; docs/stack.md, "Source maps"). Production only:
+  # the served SPA image holds no map, and this stage of its Dockerfile holds them. The tracker's
+  # address and token come at run time, so neither is in an image. Compose names its container
+  # after the project (`name: ${PROJECT}`), as every service defined only here.
+  sourcemaps:
+    build:
+      context: ../..
+      dockerfile: apps/spa/dockerfile.prod
+      target: sourcemaps
+      args:
+        - DENO_VERSION=${DENO_VERSION}
+        - BASE_IMAGE=${PROJECT}/deno-base:${DENO_VERSION}
+        # `deno task deploy` sets it to the deployed commit; the SPA reports it as its release.
+        - APP_COMMIT=${APP_COMMIT:-}
+    restart: "no"
+    environment:
+      - SOURCEMAPS_URL=${SOURCEMAPS_URL:-}
+      - SOURCEMAPS_TOKEN=${SOURCEMAPS_TOKEN:-}
+      - SOURCEMAPS_ORG=${SOURCEMAPS_ORG:-}
+      - SOURCEMAPS_PROJECT=${SOURCEMAPS_PROJECT:-spa}
+    user: "65534:65534"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: '256M'
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
 
   # Only with COMPOSE_PROFILES=mpa. Overrides compose.shared.yml's mpa-${PROJECT} router by name.
   mpa:
@@ -118,7 +172,9 @@ services:
       - "traefik.http.routers.admin-api-${PROJECT}.entrypoints=websecure"
       - "traefik.http.routers.admin-api-${PROJECT}.tls=true"
       - "traefik.http.routers.admin-api-${PROJECT}.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-myresolver}"
-      - "traefik.http.routers.admin-api-${PROJECT}.middlewares=strip-cf-ip-${PROJECT}"
+      - "traefik.http.routers.admin-oauth-${PROJECT}.entrypoints=websecure"
+      - "traefik.http.routers.admin-oauth-${PROJECT}.tls=true"
+      - "traefik.http.routers.admin-oauth-${PROJECT}.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-myresolver}"
       # Plain HTTP for the admin host redirects to HTTPS; the middleware is the API's.
       - "traefik.http.routers.http-admin-${PROJECT}.rule=Host(`${ADMIN_DOMAIN:-}`)"
       - "traefik.http.routers.http-admin-${PROJECT}.entrypoints=web"
@@ -140,3 +196,19 @@ services:
       - "traefik.http.routers.redirect-admin-http-${PROJECT}.entrypoints=web"
       - "traefik.http.routers.redirect-admin-http-${PROJECT}.middlewares=to-admin-${PROJECT}"
       - "traefik.http.routers.redirect-admin-http-${PROJECT}.service=noop@internal"
+
+  # Only with COMPOSE_PROFILES=errors. Overrides compose.shared.yml's errors router by name, and
+  # the DSNs GlitchTip shows name the https address.
+  errors:
+    environment:
+      - GLITCHTIP_DOMAIN=https://${ERRORS_DOMAIN:-}
+    labels:
+      - "traefik.docker.network=proxy"
+      - "traefik.http.routers.errors-${PROJECT}.entrypoints=websecure"
+      - "traefik.http.routers.errors-${PROJECT}.tls=true"
+      - "traefik.http.routers.errors-${PROJECT}.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-myresolver}"
+      # Plain HTTP for the errors host redirects to HTTPS; the middleware is the API's.
+      - "traefik.http.routers.http-errors-${PROJECT}.rule=Host(`${ERRORS_DOMAIN:-}`)"
+      - "traefik.http.routers.http-errors-${PROJECT}.entrypoints=web"
+      - "traefik.http.routers.http-errors-${PROJECT}.middlewares=https-redirect-${PROJECT}"
+      - "traefik.http.routers.http-errors-${PROJECT}.service=noop@internal"

@@ -1,5 +1,11 @@
 import { expect } from "@std/expect"
-import { forwardedHead, parseHead, upstreamFor } from "./e2e-local-proxy.ts"
+import {
+  configResponse,
+  forwardedHead,
+  isConfigPath,
+  parseHead,
+  upstreamFor,
+} from "./e2e-local-proxy.ts"
 
 const head = (...lines: string[]): string => [...lines, "", ""].join("\r\n")
 
@@ -76,4 +82,38 @@ Deno.test("upstreamFor sends /api to the API, the bucket to the file store and t
   expect(upstreamFor("/e2e-filesystem", upstreams)).toBe(2)
   expect(upstreamFor("/profile/account", upstreams)).toBe(2)
   expect(upstreamFor("/e2e-files/a", { api: 1, spa: 2 })).toBe(2)
+})
+
+Deno.test("isConfigPath takes /config.json with or without a query and nothing else", () => {
+  expect(["/config.json", "/config.json?v=1"].map(isConfigPath)).toEqual([true, true])
+  expect(["/config.jsonx", "/a/config.json", "/"].map(isConfigPath)).toEqual([false, false, false])
+})
+
+Deno.test("configResponse sends the body as JSON a browser never reuses unchecked, with its byte length", () => {
+  const body = `{"env":"dev","notes":"false","site":"é"}\n`
+  const [headers, sent] = configResponse(body).split("\r\n\r\n")
+  expect(headers.split("\r\n")).toEqual([
+    "HTTP/1.1 200 OK",
+    "Content-Type: application/json",
+    "Cache-Control: no-cache",
+    `Content-Length: ${body.length + 1}`,
+    "Connection: close",
+  ])
+  expect(sent).toBe(body)
+})
+
+Deno.test("an OAuth path goes to the API with /api in front, and a path that only begins like one to the SPA", () => {
+  const upstreams = { api: 1, spa: 2, files: { port: 3, bucket: "e2e-files" } }
+  const sent = (path: string) => [
+    upstreamFor(path, upstreams),
+    forwardedHead(head(`GET ${path} HTTP/1.1`), "127.0.0.1")?.split("\r\n")[0],
+  ]
+  // `$&` in a query is text, not a replacement pattern.
+  expect(sent("/authorize?state=$&a")).toEqual([1, "GET /api/authorize?state=$&a HTTP/1.1"])
+  expect(sent("/.well-known/oauth-protected-resource/api/mcp"))
+    .toEqual([1, "GET /api/.well-known/oauth-protected-resource/api/mcp HTTP/1.1"])
+  expect(sent("/api/token")).toEqual([1, "GET /api/token HTTP/1.1"])
+  expect(sent("/tokens/new")).toEqual([2, "GET /tokens/new HTTP/1.1"])
+  expect(sent("/apps/new")).toEqual([2, "GET /apps/new HTTP/1.1"])
+  expect(sent("/e2e-files/token")).toEqual([3, "GET /e2e-files/token HTTP/1.1"])
 })

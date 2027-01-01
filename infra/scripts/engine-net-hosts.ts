@@ -3,16 +3,18 @@
  * docs/engine-pushes.md): `ENGINE_NTFY_URL`, or without it the `NTFY_URL` of the account tokens
  * file (`ENGINE_ACCOUNTS_FILE`, or `infra/envs/.env.accounts`); and of `ENGINE_WOODPECKER_URL`
  * (docs/engine-runs.md, "The installation"); each only when it is set and valid, or nothing.
- * The `engine:tick`, `engine:dispatch` and `engine:direction-review` tasks append it to their
- * network permission, which a `deno task` command cannot read from `infra/envs/.env` itself. With
- * `--woodpecker` it prints only `--allow-net=<host>` for a valid `ENGINE_WOODPECKER_URL`, or
- * nothing: the `engine:update` task's network permission ({@link woodpeckerNet}).
+ * The `engine:tick`, `engine:dispatch`, `engine:docs`, `engine:review` and
+ * `engine:direction-review` tasks append it to their network permission, which a `deno task`
+ * command cannot read from `infra/envs/.env` itself. With `--woodpecker` it prints only
+ * `--allow-net=<host>` for a valid `ENGINE_WOODPECKER_URL`, or nothing: the `engine:update` task's
+ * network permission ({@link woodpeckerNet}).
  *
  * @module
  */
 import { type EnvReader, processArgs, processEnv } from "@spy4x/platform/server/process"
-import { ntfyHost } from "../../libs/server/engine-pushes/settings.ts"
-import { readWoodpeckerUrl } from "../../libs/server/engine-settings/install.ts"
+import { isHexKey } from "@spy4x/server/crypto"
+import { ntfyHost } from "../../libs/server/engine-pushes/+lib.ts"
+import { readWoodpeckerUrl } from "../../libs/server/engine-settings/+lib.ts"
 import { hostReadAccounts } from "./engine-run.ts"
 
 /** The host of a valid `ENGINE_WOODPECKER_URL`, with its port when it names one; else `null`. */
@@ -38,11 +40,19 @@ export function netHosts(env: EnvReader, accounts: string | null): string {
 
 /**
  * {@link netHosts}, reading the account tokens file through `read` only when `ENGINE_NTFY_URL` is
- * unset; a file that is missing or cannot be read adds no host.
+ * unset; a file that is missing or cannot be read adds no host. Only `--dispatch` can read
+ * the Slack key and add the HTTPS endpoint.
  */
-export async function readNetHosts(env: EnvReader, read: () => Promise<string>): Promise<string> {
+export async function readNetHosts(
+  env: EnvReader,
+  read: () => Promise<string>,
+  args: readonly string[] = [],
+): Promise<string> {
   const accounts = env.get(`ENGINE_NTFY_URL`)?.trim() ? null : await read().catch(() => null)
-  return netHosts(env, accounts)
+  const hosts = netHosts(env, accounts)
+  return args.includes(`--dispatch`) && isHexKey(env.get(`SLACK_TOKEN_KEY`)?.trim() ?? ``)
+    ? `${hosts},slack.com:443`
+    : hosts
 }
 
 /** `--allow-net=<host>` for {@link woodpeckerHost} in `env`, or `` when it is `null`. */
@@ -55,6 +65,6 @@ if (import.meta.main && processArgs().includes(`--woodpecker`)) {
   const net = woodpeckerNet(processEnv)
   if (net) console.log(net)
 } else if (import.meta.main) {
-  const hosts = await readNetHosts(processEnv, hostReadAccounts(processEnv))
+  const hosts = await readNetHosts(processEnv, hostReadAccounts(processEnv), processArgs())
   if (hosts) console.log(hosts)
 }

@@ -45,14 +45,14 @@ export async function readSlugSpend(sql: postgres.Sql, now: Date): Promise<SlugS
 
 /**
  * The sessions that started in `span`, summed by folder slug: the figures `v_sessions` gives, from
- * the tables. The view sums every API call ever stored; this read sums, by index, the API
- * calls of the span's sessions.
+ * the tables. The view sums every API call ever stored; this read sums the bins
+ * (`engine_api_call_bins`) of the span's sessions.
  */
 export async function readSlugSpendIn(sql: postgres.Sql, span: Span): Promise<SlugSpend[]> {
   const rows = await sql<{ project: string; micros: string; sessions: number }[]>`
     SELECT s.project, COALESCE(SUM(c.micros), 0)::int8 AS micros, COUNT(*)::int4 AS sessions
     FROM engine_sessions s LEFT JOIN LATERAL (
-      SELECT SUM(cost_micros) AS micros FROM engine_api_calls WHERE session_id = s.id) c ON TRUE
+      SELECT SUM(micros) AS micros FROM engine_api_call_bins WHERE session_id = s.id) c ON TRUE
     WHERE s.started_at >= ${span.since} AND ${before(sql, `s.started_at`, span.until)}
     GROUP BY s.project ORDER BY s.project`
   return rows.map((row) => ({ ...row, micros: Number(row.micros) }))

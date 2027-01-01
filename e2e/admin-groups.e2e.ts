@@ -8,7 +8,7 @@ import { payForGroup, signUpWithCode } from "./fixtures/sign-up.ts"
  * its invitations and its activity, removes a member and revokes an invitation, and the group's
  * activity says an operator did both. The person page links to the group. In the Files tab
  * the operator finds a file by its name among many, sees its thumbnail, opens and downloads it,
- * both written to the audit log, and removes it.
+ * each written to the audit log once, and removes it.
  */
 
 // In double quotes: `deno task e2e:local` adds its ports to these two strings only in that form.
@@ -17,6 +17,7 @@ const adminBase = "http://admin.localhost"
 const headers = { origin: appBase, "sec-fetch-site": `same-origin` }
 const password = `Passw0rd!`
 const OPERATOR = 2
+const SUPERVISOR = 3
 const EDITOR = 2
 
 async function cleanup(request: APIRequestContext, email: string) {
@@ -106,6 +107,11 @@ test.describe(`the admin app's groups`, () => {
         },
       })
       expect(invited.status(), await invited.text()).toBe(201)
+      const exported = await request.get(
+        `${appBase}/api/groups/${groupId}/export?format=csv&language=en`,
+        { headers },
+      )
+      expect(exported.status(), await exported.text()).toBe(200)
       await signOut(request)
       await signUp(request, memberEmail)
       await signOut(request)
@@ -128,13 +134,12 @@ test.describe(`the admin app's groups`, () => {
       await ops.locator(`[data-e2e=auth-form-submit]`).click()
       await expect(ops.locator(`[data-e2e=admin-dashboard-title]`)).toBeVisible()
 
-      // The sidebar opens the groups; the search finds the group by its name.
+      // The sidebar opens the groups; the search finds the group by its name as it is typed.
       await ops.getByRole(`navigation`, { name: `Admin sections` })
         .getByRole(`link`, { name: `Groups` }).click()
       await expect(ops).toHaveURL(`${adminBase}/groups`)
       await expect(ops.locator(`[data-e2e=admin-groups-title]`)).toBeVisible()
-      await ops.locator(`[data-e2e=admin-groups-search]`).fill(groupName)
-      await ops.locator(`[data-e2e=admin-groups-submit]`).click()
+      await ops.locator(`[data-e2e=admin-groups-filters] [data-e2e=filter-search]`).fill(groupName)
       await expect(ops.locator(`[data-e2e=admin-groups-count]`)).toHaveText(`1 group`)
       const row = ops.locator(`[data-e2e=admin-groups-list] tbody tr`)
       await expect(row).toHaveCount(1)
@@ -202,6 +207,10 @@ test.describe(`the admin app's groups`, () => {
 
       // The activity names both, as done from the admin area.
       await ops.getByRole(`tab`, { name: `Activity` }).click()
+      const exportRow = ops.locator(`[data-e2e=admin-group-export-row]`)
+      await expect(exportRow).toHaveCount(1)
+      await expect(exportRow).toContainText(`Spreadsheets`)
+      await expect(exportRow).toContainText(ownerEmail)
       const activity = ops.locator(`[data-e2e=admin-group-activity]`)
       await expect(activity.locator(`[data-e2e=admin-group-event-group\\.member_removed]`))
         .toContainText(`By an operator`)
@@ -219,7 +228,7 @@ test.describe(`the admin app's groups`, () => {
     }
   })
 
-  test(`an operator finds a file by its name among many, opens and downloads it, both audited, and removes it`, async ({ browser, request }) => {
+  test(`an operator finds a file by its name among many, opens and downloads it, each audited once, and removes it`, async ({ browser, request }) => {
     // 27 uploads over the API take longer than the default 30 seconds.
     test.setTimeout(120_000)
     const id = uuidV7().slice(-8)
@@ -315,6 +324,93 @@ test.describe(`the admin app's groups`, () => {
       await expect(log).toContainText(`File opened by an operator`)
       await expect(log).toContainText(`File downloaded by an operator`)
       await expect(log).toContainText(`abusive-${id}.png`)
+      // One Download is one row: Chromium fetches the download's address a second time, and the
+      // request id in that address keeps the repeat out of the log. The request goes from the
+      // admin page: the browser resolves `admin.localhost`, but the CI container's Node resolver
+      // does not.
+      const downloads = await ops.evaluate(async () => {
+        const response = await fetch(`/api/admin/audit?event=activity%3Aoperator.file_downloaded`)
+        return { status: response.status, body: await response.json() }
+      })
+      expect(downloads.status).toBe(200)
+      const { entries } = downloads.body as { entries: { fileName: string | null }[] }
+      expect(entries.filter((entry) => entry.fileName === `abusive-${id}.png`)).toHaveLength(1)
+    } finally {
+      await admin?.close()
+      for (const email of [operatorEmail, ownerEmail]) await cleanup(request, email)
+    }
+  })
+
+  test(`a supervisor gives a group the paid plan free with a reason and an end date, then ends the gift after confirming`, async ({ browser, request }) => {
+    const id = uuidV7().slice(-8)
+    const ownerEmail = `e2e-admin-gift-owner-${id}@example.com`
+    const operatorEmail = `e2e-admin-gift-ops-${id}@example.com`
+    const groupName = `Gifted team ${id}`
+    const reason = `Partner school ${id}`
+    let admin: BrowserContext | null = null
+    try {
+      // The owner makes a group and pays for nothing: only a group with no live subscription
+      // may get a gift.
+      await signUp(request, ownerEmail)
+      const groupId = uuidV7()
+      const created = await request.post(`${appBase}/api/groups`, {
+        headers,
+        data: { id: groupId, name: groupName },
+      })
+      expect(created.status(), await created.text()).toBe(201)
+      await signOut(request)
+      await signUp(request, operatorEmail)
+      await signOut(request)
+      const promoted = await request.post(`${appBase}/api/test/set-role`, {
+        data: { login: operatorEmail, role: SUPERVISOR },
+      })
+      expect(promoted.ok(), await promoted.text()).toBe(true)
+
+      admin = await browser.newContext({ baseURL: adminBase })
+      const ops = await admin.newPage()
+      await ops.goto(`${adminBase}/sign-in`)
+      await ops.locator(`[data-e2e=auth-form-login]`).fill(operatorEmail)
+      await ops.locator(`[data-e2e=auth-form-password]`).fill(password)
+      await ops.locator(`[data-e2e=auth-form-submit]`).click()
+      await expect(ops.locator(`[data-e2e=admin-dashboard-title]`)).toBeVisible()
+      await ops.goto(`${adminBase}/groups/${groupId}`)
+      await expect(ops.locator(`[data-e2e=admin-group-title]`)).toHaveText(groupName)
+      const gift = ops.locator(`[data-e2e=admin-group-gift]`)
+      await expect(gift).toHaveCount(0)
+
+      // Gives the plan with a reason and an end date a month away.
+      const menu = ops.locator(`[data-e2e=admin-group-menu]`)
+      await menu.click()
+      await ops.locator(`[data-e2e=admin-group-gift-open]`).click()
+      const dialog = ops.locator(`[data-e2e=admin-group-dialog]`)
+      await expect(dialog).toBeVisible()
+      await dialog.locator(`[data-e2e=admin-group-gift-reason]`).fill(reason)
+      const ends = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+      await dialog.locator(`[data-e2e=admin-group-gift-ends]`).fill(ends)
+      await dialog.locator(`[data-e2e=admin-group-action-submit]`).click()
+      await expect(ops.locator(`[data-e2e=toasts]`)).toContainText(`plan free now`)
+      await expect(dialog).toHaveCount(0)
+      await expect(menu).toBeFocused()
+      await expect(gift).toContainText(reason)
+      await expect(gift).toContainText(`given free`)
+
+      // The gift survives a reload: the page reads it from the API.
+      await ops.reload()
+      await expect(gift).toContainText(reason)
+
+      // Ends it: the menu offers no second gift, and the end waits for the confirmation.
+      await menu.click()
+      await expect(ops.locator(`[data-e2e=admin-group-gift-open]`)).toHaveCount(0)
+      await ops.locator(`[data-e2e=admin-group-end-gift-open]`).click()
+      await expect(dialog).toBeVisible()
+      await expect(gift).toContainText(reason)
+      await dialog.locator(`[data-e2e=admin-group-action-submit]`).click()
+      await expect(ops.locator(`[data-e2e=toasts]`)).toContainText(`has ended`)
+      await expect(gift).toHaveCount(0)
+      await expect(ops.locator(`[data-e2e=admin-group-card]`)).toContainText(`Free plan`)
+      await ops.reload()
+      await expect(ops.locator(`[data-e2e=admin-group-title]`)).toHaveText(groupName)
+      await expect(gift).toHaveCount(0)
     } finally {
       await admin?.close()
       for (const email of [operatorEmail, ownerEmail]) await cleanup(request, email)

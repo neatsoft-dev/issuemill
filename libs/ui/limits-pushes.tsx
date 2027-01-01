@@ -10,11 +10,9 @@ import { Button } from "@spy4x/preact-ui/button"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { When } from "@spy4x/preact-ui/format"
 import { SettingList, SettingRow } from "@spy4x/preact-ui/setting-row"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import type { EnginePushStatus, TestPushRequest } from "@domain/engine"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
-
-/** A button alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
 
 /** `data-e2e` of the "Send a test push" button, which `j` and `k` reach. */
 export const PUSH_TEST_BUTTON = `limits-push-test`
@@ -101,7 +99,7 @@ export function PushesList(
           ? (
             <Button
               variant="secondary"
-              class={TAP}
+              class={TOUCH_HEIGHT}
               disabled={lock !== null}
               busy={testPending}
               busyLabel={T.pushesSending}

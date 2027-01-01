@@ -1,7 +1,8 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { setInstall } from "@server/engine-settings/install.ts"
+import { setInstall } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
 import type { Rows } from "./build.ts"
+import { judgeMain, mainWatch } from "./main-watch.ts"
 const ACCOUNTS = `/opt/ringmaster/infra/envs/.env.accounts`
 import { type QueueItem, QueueStatus } from "./queue.ts"
 import { item } from "./testing/inputs.ts"
@@ -9,10 +10,12 @@ import {
   ANSWER_MAX_BYTES,
   applyWakes,
   bumpWakes,
+  checkRequests,
   type ConditionHost,
   hostConditions,
   JSR_TIMEOUT_MS,
   keepPushPipelines,
+  mainPipeline,
   MAX_WATCH_MS,
   mergeRunOf,
   PIPELINE_PAGES,
@@ -142,6 +145,64 @@ Deno.test(`a JSR answer of exactly the size limit is read`, async () => {
   const body = JSON.stringify({ versions: { "1.2.3": {} } })
   const padded = body.padEnd(ANSWER_MAX_BYTES, ` `)
   expect(await hostOf(() => new Response(padded)).reads.jsrPublished(REF)).toBe(true)
+})
+
+/** The ref of version `version` of {@link REF}'s package. */
+const at = (version: string) => `jsr:@spy4x/platform@${version}`
+
+/** What {@link REF} (or `ref`) is met by, on a JSR whose meta lists `versions`. */
+const metBy = (versions: Record<string, { yanked?: boolean }>, ref = REF) =>
+  hostOf(() => json({ versions })).reads.jsrMet(ref)
+
+Deno.test(`a wait is met by the awaited JSR version itself, even with newer ones`, async () => {
+  const { calls, reads } = hostOf(() => json({ versions: { "1.2.3": {}, "1.2.4": {} } }))
+  expect(await reads.jsrMet(REF)).toBe(REF)
+  expect(calls.map((call) => call.url)).toEqual([META])
+})
+
+Deno.test(`a wait on a JSR version that is missing or yanked is met by a newer one`, async () => {
+  expect(await metBy({ "1.2.4": {} })).toBe(at(`1.2.4`))
+  expect(await metBy({ "1.2.3": { yanked: true }, "1.3.0": {} })).toBe(at(`1.3.0`))
+})
+
+Deno.test(`a wait is met by the lowest newer JSR version, compared number by number`, async () => {
+  const versions = { "2.0.0": {}, "1.10.0": {}, "1.9.0": {}, "1.9.1": {}, "10.0.0": {} }
+  expect(await metBy(versions)).toBe(at(`1.9.0`))
+})
+
+Deno.test(`a wait is not met by a pre-release, a yanked or a lower JSR version`, async () => {
+  expect(await metBy({ "1.2.4-rc.1": {} })).toBeNull()
+  expect(await metBy({ "1.2.4": { yanked: true } })).toBeNull()
+  expect(await metBy({ "1.2.2": {}, "0.9.9": {}, "1.1.30": {} })).toBeNull()
+})
+
+Deno.test(`a wait on a pre-release is met by its stable version, not by a lower one`, async () => {
+  const awaited = at(`1.3.0-rc.1`)
+  expect(await metBy({ "1.2.9": {}, "1.3.0": {} }, awaited)).toBe(at(`1.3.0`))
+  expect(await metBy({ "1.2.9": {} }, awaited)).toBeNull()
+})
+
+Deno.test(`a JSR version key that is no x.y.z meets no wait`, async () => {
+  const versions = {
+    "v2.0.0": {},
+    "2.0": {},
+    "2.0.0.1": {},
+    " 2.0.0": {},
+    "2.0.0\njsr:@evil/x@1.0.0": {},
+    "2.0.0+build": {},
+    "1234567890.0.0": {},
+  }
+  expect(await metBy(versions)).toBeNull()
+})
+
+Deno.test(`a malformed ref or a failed JSR read meets no wait`, async () => {
+  const malformed = hostOf(() => json({ versions: { "1.2.3": {} } }))
+  expect(await malformed.reads.jsrMet(at(`^1.2.3`))).toBeNull()
+  expect(malformed.calls).toEqual([])
+  const refused = hostOf(() => Promise.reject(new TypeError(`refused`)))
+  expect(await refused.reads.jsrMet(REF)).toBeNull()
+  const missing = hostOf(() => json({ versions: { "1.2.3": {} } }, 404))
+  expect(await missing.reads.jsrMet(REF)).toBeNull()
 })
 
 Deno.test(`a pipeline's status is read with the token, from Woodpecker only`, async () => {
@@ -317,6 +378,65 @@ const woodpeckerOf = (pages: Listed[][]) => (url: string) => {
   return json(pages[Number(at) - 1] ?? [])
 }
 
+const SAMPLE = `sample acme/seed 600 after 8676`
+
+Deno.test(`a sample counts distinct pipeline numbers above its baseline across events and statuses`, async () => {
+  for (const count of [411, 599, 600, 601]) {
+    const rows = Array.from(
+      { length: count },
+      (_, i) => green(8676 + 2 * (count - i), i % 2 ? { event: `push`, status: `failure` } : {}),
+    )
+    rows.splice(50, 0, rows[49])
+    rows.push(green(8676))
+    const pages = Array.from(
+      { length: Math.ceil(rows.length / 50) },
+      (_, i) => rows.slice(50 * i, 50 * (i + 1)),
+    )
+    expect(await hostOf(woodpeckerOf(pages)).reads.pipelinesMet(SAMPLE)).toBe(count >= 600)
+  }
+})
+
+Deno.test(`a sample never wakes on an empty list or exhausted pages of duplicates`, async () => {
+  const pages = Array.from({ length: 15 }, () => fullPage(10000))
+  const { calls, reads } = hostOf(woodpeckerOf(pages))
+  expect(await reads.pipelinesMet(SAMPLE)).toBe(false)
+  expect(calls.at(-1)?.url).toBe(page(14))
+  expect(await hostOf(woodpeckerOf([])).reads.pipelinesMet(SAMPLE)).toBe(false)
+})
+
+Deno.test(`a sample rejects invalid repository and pipeline numbers`, async () => {
+  const entry = `sample acme/seed 1 after 0`
+  for (const n of [0, -1, 2 ** 54]) {
+    const badRepo = hostOf((url) => url === LOOKUP ? json({ id: n }) : json([green(1)]))
+    expect(await badRepo.reads.pipelinesMet(entry)).toBe(null)
+    expect(badRepo.calls).toHaveLength(1)
+    const badPage = hostOf(woodpeckerOf([[green(1), green(n)]]))
+    expect(await badPage.reads.pipelinesMet(entry)).toBe(null)
+  }
+})
+
+Deno.test(`a sample retries missing credentials and unreadable or malformed pages`, async () => {
+  const entry = `sample acme/seed 1 after 0`
+  const ok = woodpeckerOf([[green(1)]])
+  const missing = hostOf(ok, { readText: () => Promise.resolve(null) })
+  expect(await missing.reads.pipelinesMet(entry)).toBe(null)
+  expect(missing.calls).toEqual([])
+  for (
+    const fail of [
+      () => Promise.reject(new Error(`offline`)),
+      () => new Response(null, { status: 503 }),
+      () => json([{ number: `1` }]),
+      () => json([green(1.5)]),
+    ]
+  ) {
+    let down = true
+    const { reads } = hostOf((url) => down && url !== LOOKUP ? fail() : ok(url))
+    expect(await reads.pipelinesMet(entry)).toBe(null)
+    down = false
+    expect(await reads.pipelinesMet(entry)).toBe(true)
+  }
+})
+
 Deno.test(`exactly the count of green pipelines above the baseline meets a pipelines hold`, async () => {
   const { calls, reads } = hostOf(woodpeckerOf([[green(103), green(102), green(101)]]))
   expect(await reads.pipelinesMet(HOLD)).toBe(true)
@@ -445,16 +565,75 @@ const TAGS = `https://ci.example.com/api/repos/15/pipelines?perPage=50&event=tag
 const tagsOf = (tags: unknown) => (url: string) =>
   url === LOOKUP ? json({ id: 15 }) : url === TAGS ? json(tags) : json([], 404)
 
-Deno.test(`a tag's pipeline is the listed tag pipeline whose ref names that tag`, async () => {
-  const listed = [
-    { number: 52, ref: `refs/tags/v1.5.10` },
-    { number: 51, ref: `refs/tags/v1.5.1` },
-    { number: 50 },
-  ]
-  const { calls, host } = hostOf(tagsOf(listed))
-  expect(await tagPipeline(host, `acme/seed`, `v1.5.1`))
-    .toBe(`https://ci.example.com/repos/15/pipeline/51`)
-  expect(calls.map((call) => call.url)).toEqual([LOOKUP, TAGS])
+const COMMIT = `a`.repeat(40)
+const TAG_URL = `https://ci.example.com/repos/15/pipeline/51`
+const DETAIL = `https://ci.example.com/api/repos/15/pipelines/51`
+const BUILD = {
+  number: 51,
+  event: `tag`,
+  ref: `refs/tags/v1.5.1`,
+  commit: COMMIT,
+  status: `success`,
+}
+
+for (
+  const [name, changed] of Object.entries({
+    revision: { commit: `b`.repeat(40) },
+    event: { event: `push` },
+    ref: { ref: `refs/tags/v1.5.10` },
+    repository: { repo_id: 16 },
+    missingCommit: { commit: undefined },
+    missingEvent: { event: undefined },
+    missingRef: { ref: undefined },
+    missingNumber: { number: undefined },
+  })
+) {
+  Deno.test(`a listed tag build with a different or absent ${name} cannot qualify`, async () => {
+    const { host } = hostOf(tagsOf([{ ...BUILD, ...changed }]))
+    // A row of another tag means this one has no pipeline; a row of this tag says nothing sure.
+    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, null))
+      .toBe(name === `ref` ? false : null)
+  })
+  for (const saved of [null, TAG_URL]) {
+    Deno.test(`${saved ? "saved" : "new"} tag build ignores success with inconsistent ${name}`, async () => {
+      const { host } = hostOf((url) =>
+        url === DETAIL ? json({ ...BUILD, ...changed }) : tagsOf([BUILD])(url)
+      )
+      expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, saved))
+        .toEqual({ url: TAG_URL, status: null })
+    })
+  }
+}
+
+Deno.test(`a saved pipeline in another repository cannot qualify`, async () => {
+  const { host, calls } = hostOf((url) => url === LOOKUP ? json({ id: 15 }) : json(BUILD))
+  expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, PIPELINE)).toBe(null)
+  expect(calls.map((call) => call.url)).toEqual([LOOKUP])
+})
+
+for (const saved of [null, TAG_URL]) {
+  Deno.test(`a ${saved ? "saved" : "new"} tag build requires the requested pipeline number`, async () => {
+    const { host } = hostOf((url) =>
+      url === DETAIL ? json({ ...BUILD, number: 52 }) : tagsOf([BUILD])(url)
+    )
+    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, saved))
+      .toEqual({ url: TAG_URL, status: null })
+  })
+}
+
+Deno.test(`a saved tag build reads its verified status without listing tags again`, async () => {
+  const { host, calls } = hostOf((url) => url === DETAIL ? json(BUILD) : tagsOf([])(url))
+  expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, TAG_URL))
+    .toEqual({ url: TAG_URL, status: `success` })
+  expect(calls.map((call) => call.url)).toEqual([LOOKUP, DETAIL])
+})
+
+Deno.test(`a newer build of the same tag on another revision is skipped`, async () => {
+  const listed = [{ ...BUILD, number: 52, commit: `b`.repeat(40) }, BUILD, { number: 50 }]
+  const { calls, host } = hostOf((url) => url === DETAIL ? json(BUILD) : tagsOf(listed)(url))
+  expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, null))
+    .toEqual({ url: TAG_URL, status: `success` })
+  expect(calls.map((call) => call.url)).toEqual([LOOKUP, TAGS, DETAIL])
   for (const call of calls) {
     expect(call.init?.headers).toEqual({ Authorization: `Bearer ${TOKEN}` })
     expect(call.init?.redirect).toBe(`error`)
@@ -463,14 +642,22 @@ Deno.test(`a tag's pipeline is the listed tag pipeline whose ref names that tag`
 
 Deno.test(`a repository name is URL-encoded segment by segment in the tag pipeline lookup`, async () => {
   const { calls, host } = hostOf(() => json([], 404))
-  expect(await tagPipeline(host, `acme/a b?`, `v1.0.0`)).toBe(null)
+  expect(await tagPipeline(host, `acme/a b?`, `v1.0.0`, COMMIT, null)).toBe(null)
   expect(calls[0].url).toBe(`https://ci.example.com/api/repos/lookup/acme/a%20b%3F`)
 })
 
-Deno.test(`a tag Woodpecker does not list, or an odd or failed answer, finds no pipeline`, async () => {
+Deno.test(`a tag list with no row of the tag answers that Woodpecker has no pipeline`, async () => {
+  for (const tags of [[], [{ number: 51, ref: `refs/tags/v1.5.0` }]]) {
+    const { host } = hostOf(tagsOf(tags))
+    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, null)).toBe(false)
+  }
+})
+
+Deno.test(`a tag row on another commit, an odd list or a failed answer is no answer`, async () => {
   const answers = [
-    tagsOf([{ number: 51, ref: `refs/tags/v1.5.0` }]),
-    tagsOf([]),
+    tagsOf([{ ...BUILD, commit: `b`.repeat(40) }]),
+    tagsOf([{ number: 51, ref: `refs/tags/v1.5.0` }, { number: 52 }]),
+    tagsOf([null]),
     tagsOf([{ number: `51`, ref: `refs/tags/v1.5.1` }]),
     tagsOf({ number: 51 }),
     (url: string) => url === LOOKUP ? json({ id: 15 }, 404) : tagsOf([])(url),
@@ -478,7 +665,7 @@ Deno.test(`a tag Woodpecker does not list, or an odd or failed answer, finds no 
     () => Promise.reject(new TypeError(`refused`)),
   ]
   for (const answer of answers) {
-    expect(await tagPipeline(hostOf(answer).host, `acme/seed`, `v1.5.1`)).toBe(null)
+    expect(await tagPipeline(hostOf(answer).host, `acme/seed`, `v1.5.1`, COMMIT, null)).toBe(null)
   }
 })
 
@@ -490,7 +677,7 @@ Deno.test(`without a Woodpecker no pipeline address is recognised and nothing is
     expect(pipelineAddress(PIPELINE)).toBe(null)
     expect(await reads.pipelineStatus(PIPELINE)).toBe(null)
     expect(await reads.pipelinesMet(HOLD)).toBe(null)
-    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`)).toBe(null)
+    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, null)).toBe(null)
     expect(calls).toEqual([])
   } finally {
     setInstall(TEST_INSTALL)
@@ -545,7 +732,7 @@ Deno.test(`without a token a tag's pipeline is not looked up`, async () => {
   const { calls, host } = hostOf(tagsOf([{ number: 51, ref: `refs/tags/v1.5.1` }]), {
     accountsFile: undefined,
   })
-  expect(await tagPipeline(host, `acme/seed`, `v1.5.1`)).toBe(null)
+  expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, null)).toBe(null)
   expect(calls).toEqual([])
 })
 
@@ -649,7 +836,7 @@ const wake = (over: Partial<Wake> = {}): Wake => ({
   ...over,
 })
 const wakesOf = (...woken: Wake[]): Wakes => ({
-  published: new Set(),
+  published: new Map(),
   woken: new Map(woken.map((each) => [each.issue, each])),
   unsettled: new Set(),
   lines: [],
@@ -853,4 +1040,339 @@ Deno.test(`an item the queue's own requeue queued first takes the bump's note`, 
   applyWakes(rows, wakesOf(wake({ note: `bumped` })))
   expect(rows.items.get(ISSUE)?.reason).toBe(`bumped`)
   expect([...rows.changed]).toEqual([ISSUE])
+})
+
+const MAIN_LIST = `https://ci.example.com/api/repos/15/pipelines?event=push&branch=main&perPage=10`
+const mainOf = (rows: unknown) => (url: string) =>
+  url === LOOKUP ? json({ id: 15 }) : url === MAIN_LIST ? json(rows) : json([], 404)
+const onMain = (number: number, over = {}) => ({
+  number,
+  event: `push`,
+  status: `success`,
+  ref: `refs/heads/main`,
+  ...over,
+})
+
+const tip = `a`.repeat(40)
+const old = `b`.repeat(40)
+
+/** Poll mixed pushes through the watch so the read count includes its retry decisions. */
+function mixedWatch(
+  rows: ReturnType<typeof onMain>[],
+  lookup: Parameters<typeof mainPipeline>[2],
+) {
+  const { host, calls } = hostOf((url) => mainOf(rows)(url))
+  const steps: (() => void)[] = []
+  let reads = 0
+  const readMain = (repo: string) => {
+    reads++
+    return lookup(repo)
+  }
+  const watch = mainWatch({
+    repos: () => Promise.resolve([`acme/seed`]),
+    read: (repo, donePage) => mainPipeline(host, repo, readMain, undefined, donePage),
+    step: (_, failed) => steps.push(failed),
+    log: () => {},
+  })
+  return {
+    calls,
+    steps,
+    async poll() {
+      watch.poll()
+      await watch.settled()
+      return [reads, steps.length]
+    },
+  }
+}
+
+Deno.test(`#2611 handled mixed pushes skip tip reads until a result changes`, async () => {
+  const rows = [onMain(54, { commit: tip }), onMain(55, { commit: old })]
+  const { poll } = mixedWatch(rows, () => Promise.resolve({ tip, cancel: false }))
+  expect(await poll()).toEqual([1, 0])
+  expect(await poll()).toEqual([2, 1])
+  expect(await poll()).toEqual([2, 1])
+  expect(await poll()).toEqual([2, 1])
+  rows[1] = onMain(55, { commit: old, status: `failure` })
+  expect(await poll()).toEqual([3, 1])
+  rows[1] = onMain(55, { commit: `c`.repeat(40), status: `failure` })
+  expect(await poll()).toEqual([4, 1])
+  rows[0] = onMain(56, { commit: tip })
+  expect(await poll()).toEqual([5, 1])
+  expect(await poll()).toEqual([6, 2])
+})
+
+Deno.test(`#2611 a step failing during the read retries only after another tip check`, async () => {
+  const rows = [onMain(54, { commit: tip }), onMain(55, { commit: old })]
+  let live: string | undefined = tip
+  const { poll, steps } = mixedWatch(
+    rows,
+    () => Promise.resolve(live ? { tip: live, cancel: false } : undefined),
+  )
+  await poll()
+  expect(await poll()).toEqual([2, 1])
+  const reading = poll()
+  await Promise.resolve() // Let the repository list resolve and the pipeline read start.
+  steps[0]()
+  expect(await reading).toEqual([2, 1])
+  live = undefined
+  expect(await poll()).toEqual([3, 1])
+  live = tip
+  expect(await poll()).toEqual([4, 2])
+  steps[1]()
+  expect(await poll()).toEqual([5, 3])
+  steps[2]()
+  expect(await poll()).toEqual([5, 3])
+})
+
+Deno.test(`#2611 a possible cancellation needs a fresh tip even after the merge step`, async () => {
+  const rows = [onMain(55, { commit: tip }), onMain(54, { commit: old, status: `running` })]
+  let live: string | undefined = tip
+  const { poll, calls } = mixedWatch(
+    rows,
+    () => Promise.resolve(live ? { tip: live, cancel: true } : undefined),
+  )
+  await poll()
+  expect(await poll()).toEqual([2, 1])
+  live = old
+  expect(await poll()).toEqual([3, 1])
+  live = undefined
+  expect(await poll()).toEqual([4, 1])
+  expect(calls.filter(({ url }) => url.endsWith(`/54`))).toHaveLength(2)
+})
+
+for (
+  const [current, rerun, cancel] of [
+    [`success`, `failure`, false],
+    [`success`, `running`, true],
+    [`failure`, `success`, true],
+  ] as const
+) {
+  Deno.test(`#2608 two polls judge main's ${current} despite an old rerun's ${rerun}`, async () => {
+    const { host, calls } = hostOf(mainOf([
+      onMain(53, { commit: tip }),
+      onMain(55, { commit: old, status: rerun }),
+      onMain(54, { commit: tip, status: current }),
+      onMain(52, { commit: old, status: `running` }),
+    ]))
+    const read = () => mainPipeline(host, `acme/seed`, () => Promise.resolve({ tip, cancel }))
+    const first = judgeMain({ seen: null, done: null, tries: 0 }, await read())
+    expect(first.step).toBe(false)
+    const second = judgeMain(first.memory, await read())
+    expect(second.step).toBe(current === `success`)
+    expect(second.memory.done).toBe(current === `success` ? 54 : null)
+    expect(calls.map((call) => call.url)).toEqual([LOOKUP, MAIN_LIST, LOOKUP, MAIN_LIST])
+  })
+}
+
+for (
+  const [reason, lookup] of [
+    [`unknown`, () => Promise.resolve(undefined)],
+    [`unreadable`, () => Promise.reject(new Error(`offline`))],
+    [`absent from the page`, () => Promise.resolve({ tip: `c`.repeat(40), cancel: true })],
+  ] as const
+) {
+  Deno.test(`mixed pushes give no result or cancellation when main is ${reason}`, async () => {
+    const { host, calls } = hostOf(mainOf([
+      onMain(55, { commit: old }),
+      onMain(54, { commit: tip, status: `running` }),
+    ]))
+    expect(await mainPipeline(host, `acme/seed`, lookup)).toBe(null)
+    expect(calls.map((call) => call.url)).toEqual([LOOKUP, MAIN_LIST])
+  })
+}
+
+Deno.test(`same commit uses the highest numbered push to main without a tip lookup`, async () => {
+  const { calls, host } = hostOf(mainOf([
+    onMain(50, { commit: tip }),
+    onMain(52, { status: `running`, commit: tip }),
+    onMain(54, { event: `tag`, commit: old }),
+    onMain(53, { ref: `refs/heads/other`, commit: old }),
+  ]))
+  let reads = 0
+  const result = await mainPipeline(host, `acme/seed`, () => {
+    reads++
+    return Promise.resolve({ tip, cancel: true })
+  })
+  expect(reads).toBe(0)
+  expect(result).toEqual({ number: 52, status: `running` })
+  expect(calls.map((call) => call.url)).toEqual([LOOKUP, MAIN_LIST])
+})
+
+Deno.test(`main's pipeline is null when none is listed or the read fails`, async () => {
+  const answers = [
+    mainOf([]),
+    mainOf({ number: 51 }),
+    mainOf([onMain(51, { status: undefined, commit: tip })]),
+    (url: string) => url === LOOKUP ? json({ id: 15 }, 404) : json([]),
+    () => Promise.reject(new TypeError(`refused`)),
+  ]
+  for (const answer of answers) {
+    expect(await mainPipeline(hostOf(answer).host, `acme/seed`, () => Promise.resolve(undefined)))
+      .toBe(null)
+  }
+})
+
+Deno.test(`#2571 the trial cancels superseded main CI but never a deploy or the current tip`, async () => {
+  const root = MAIN_LIST.split(`?`)[0]
+  const rows = [
+    onMain(55, { status: `pending`, commit: tip }),
+    onMain(54, { status: `running`, commit: tip }),
+    onMain(53, { status: `running`, commit: old }),
+    onMain(52, { status: `running`, commit: old }),
+    onMain(51, { status: `pending`, commit: old }),
+    onMain(50, { status: `running`, commit: old, event: `deployment` }),
+    onMain(49, { status: `running`, commit: old }),
+  ]
+  const start = (live?: string, cancel = true) => {
+    const { host, calls } = hostOf((url) => {
+      const row = rows.find(({ number }) => url === `${root}/${number}`)
+      if (!row) return url.endsWith(`/cancel`) ? json(true) : mainOf(rows)(url)
+      const ci = { name: `ci`, children: [{ name: row.number === 52 ? `deploy` : `check` }] }
+      return json({ ...row, workflows: row.number === 53 ? [ci, { name: `deploy` }] : [ci] })
+    })
+    return mainPipeline(
+      host,
+      `acme/seed`,
+      () => Promise.resolve(live ? { tip: live, cancel } : undefined),
+    ).then(() => calls.filter((c) => c.init?.method === `POST`).map((c) => c.url))
+  }
+  expect(await start()).toEqual([])
+  expect(await start(old)).toEqual([])
+  expect(await start(tip, false)).toEqual([])
+  expect(await start(tip)).toEqual([`${root}/51/cancel`, `${root}/49/cancel`])
+})
+
+Deno.test(`#2798 a tip read before the pipelines never cancels the current main pipeline`, async () => {
+  const root = MAIN_LIST.split(`?`)[0]
+  // Main moved to `tip` after the shared read, and someone ran the older commit again as 55.
+  const rows = [
+    onMain(55, { status: `running`, commit: old }),
+    onMain(54, { status: `running`, commit: tip }),
+  ]
+  const cancelled = async (live: string | undefined) => {
+    const { host, calls } = hostOf((url) => {
+      const row = rows.find(({ number }) => url === `${root}/${number}`)
+      if (!row) return url.endsWith(`/cancel`) ? json(true) : mainOf(rows)(url)
+      return json({ ...row, workflows: [{ name: `ci`, children: [{ name: `check` }] }] })
+    })
+    const asked: boolean[] = []
+    await mainPipeline(host, `acme/seed`, (_, fresh = false) => {
+      asked.push(fresh)
+      const oid = fresh ? live : old
+      return Promise.resolve(oid ? { tip: oid, cancel: true } : undefined)
+    })
+    expect(asked).toEqual([false, true])
+    return calls.filter((c) => c.init?.method === `POST`).map((c) => c.url)
+  }
+  expect(await cancelled(tip)).toEqual([])
+  expect(await cancelled(undefined)).toEqual([])
+  expect(await cancelled(old)).toEqual([`${root}/54/cancel`])
+})
+
+Deno.test(`#2572 a ready edit starts full CI from the WIP push only once, even across unrelated runs`, async () => {
+  const ref = `refs/pull/17/merge`
+  const commit = `a`.repeat(40)
+  const root = MAIN_LIST.split(`?`)[0]
+  const base = { ref, commit, refspec: `now/change:main`, author: `acme`, status: `success` }
+  const push = { ...base, event: `pull_request`, number: 30, workflows: [{ name: `wip` }] }
+  const request = {
+    ...base,
+    event: `pull_request_metadata`,
+    number: 40,
+    workflows: [{ name: `ready` }],
+  }
+  const run = async (
+    over = {},
+    changes = {},
+    missing = false,
+    broken = false,
+    first?: { number: number; status: string },
+  ) => {
+    const source = { ...push, ...over }
+    let pollIndex = 0
+    const { calls, host } = hostOf((url) => {
+      if (url === LOOKUP) return json({ id: 15, full_name: `acme/issuemill` })
+      if (url === MAIN_LIST) return json([onMain(5)])
+      if (url.startsWith(`${root}?event=pull_request_metadata`)) {
+        return json(broken ? [{ ...request, number: 41 }, request] : [request])
+      }
+      if (url === `${root}/41`) return Promise.reject(new Error(`unreachable`))
+      if (url.startsWith(`${root}?ref=`)) {
+        return json([
+          request,
+          { ...push, number: 39, commit: `b`.repeat(40) },
+          ...missing ? [] : [source],
+        ])
+      }
+      if (first && pollIndex === 0 && url === `${root}/${first.number}`) {
+        if (first.status === `unreadable`) return json(null, 503)
+        return json({ ...(first.number === 30 ? source : request), status: first.status })
+      }
+      if (url === `${root}/40`) return json(request)
+      if (url === `${root}/30`) return json(source)
+      return json(null, 404)
+    })
+    const poll = checkRequests(host, {
+      mergeView(pr) {
+        expect(pr).toBe(`acme/seed#17`)
+        return Promise.resolve({
+          title: `Ready`,
+          author: { login: `acme` },
+          state: `OPEN`,
+          isDraft: false,
+          headRefOid: commit,
+          headRefName: `now/change`,
+          baseRefName: `main`,
+          isCrossRepository: false,
+          statusCheckRollup: [],
+          mergeable: `MERGEABLE`,
+          mergeStateStatus: `CLEAN`,
+          comments: [],
+          closingIssuesReferences: [],
+          ...changes,
+        })
+      },
+    })
+    let posts: string[] = []
+    for (; pollIndex < (first ? 3 : 2); pollIndex++) {
+      const result = await mainPipeline(host, `acme/seed`, () => Promise.resolve(undefined), poll)
+      expect(result).toEqual({
+        number: 5,
+        status: `success`,
+      })
+      posts = calls.filter(({ init }) => init?.method === `POST`).map(({ url }) => url)
+      if (first && pollIndex === 0) expect(posts, first.status).toEqual([])
+      if (first && pollIndex === 1) expect(posts, first.status).toEqual([`${root}/30`])
+    }
+    return posts
+  }
+  expect(await run()).toEqual([`${root}/30`])
+  expect(await run({}, {}, true)).toEqual([`${root}/40`])
+  expect(await run({}, {}, false, true)).toEqual([`${root}/30`])
+  expect(await run({}, {}, false, false, { number: 40, status: `created` })).toEqual([`${root}/30`])
+  for (const status of [`created`, `pending`, `running`, `unreadable`]) {
+    expect(await run({}, {}, false, false, { number: 30, status })).toEqual([`${root}/30`])
+  }
+  for (const status of [`failure`, `canceled`]) {
+    expect(await run({ status })).toEqual([`${root}/30`])
+  }
+  for (const status of [`success`, `pending`, `running`]) {
+    expect(await run({ workflows: [{ name: `ci` }, { name: `ci-browser` }], status })).toEqual([])
+  }
+  expect(await run({}, { statusCheckRollup: [{ context: `ci/woodpecker/pr/ci-browser` }] }))
+    .toEqual([`${root}/30`])
+  expect(await run({ author: `other` })).toEqual([])
+  expect(await run({ refspec: `now/change:other` })).toEqual([])
+  for (
+    const changes of [
+      { author: { login: `other` } },
+      { isDraft: true },
+      { isCrossRepository: true },
+      { headRefOid: `b`.repeat(40) },
+      { title: `[WIP] Again` },
+      { state: `CLOSED` },
+      { baseRefName: `next` },
+      { statusCheckRollup: [{ context: `ci/woodpecker/pr/ci` }] },
+    ]
+  ) expect(await run({}, changes)).toEqual([])
 })

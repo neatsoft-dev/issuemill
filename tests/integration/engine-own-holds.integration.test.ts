@@ -1,34 +1,37 @@
-import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { readInstall, setInstall } from "@server/engine-settings/install.ts"
+import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import type { Push } from "@server/engine-pushes/push.ts"
-import { ghCli } from "@server/engine-queue/github.ts"
-import { emptyParkHeld, emptyParkHold, projectHeld } from "@server/engine-queue/holds.ts"
-import { holdOnIdleStreak, IDLE_HOLD_MS } from "@server/engine-queue/idle-hold.ts"
-import { readInputs } from "@server/engine-queue/mirror.ts"
-import { ownInputs } from "@server/engine-queue/own-settings.ts"
-import { type Decision, DecisionKind, QueueStatus } from "@server/engine-queue/queue.ts"
-import { settleRun } from "@server/engine-queue/settle.ts"
-import { startDecided, type StarterDeps } from "@server/engine-queue/starter.ts"
-import { claimItem, giveBackItem, readBriefItem } from "@server/engine-queue/store.ts"
-import { tick } from "@server/engine-queue/tick.ts"
+import {
+  claimItem,
+  type Decision,
+  DecisionKind,
+  ghCli,
+  giveBackItem,
+  ownInputs,
+  QueueStatus,
+  readBriefItem,
+  readInputs,
+  settleRun,
+  startDecided,
+  type StarterDeps,
+  tick,
+} from "@server/engine-queue/+lib.ts"
+import { rankProjects } from "@server/engine-queue/rank.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
-import { start } from "@server/engine-runs/lifecycle.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
-import { getRun } from "@server/engine-runs/store.ts"
+import { readNewRun } from "@server/engine-run/+lib.ts"
+import { getRun, RunStatus, start } from "@server/engine-runs/+lib.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { migratedSchema } from "./migrated-schema.ts"
-import { accountInGroup, engineGroup, onAccount } from "./engine-groups.ts"
+import { failureHold, limitHold, signInHold } from "@domain/engine"
+import { accountInGroup, onAccount, otherGroup } from "./engine-groups.ts"
 
 /**
  * The holds and counts a pass with a live project reads from the new engine's own runs, never from
- * the mirrored `engine_runs` and `engine_events`: the rest after an empty park, the idle hold with
- * its one push, and the load hold's finishing count, and the earlier lead run a done run's settle
- * reads to count a second done on an open issue. On a real Postgres with every migration
+ * the mirrored `engine_runs` and `engine_events`: the earlier runs of an issue, and the earlier lead
+ * run a done run's settle reads to count a second done on an open issue. On a real Postgres with every migration
  * applied. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails
  * when they are missing rather than skipping.
  */
@@ -37,7 +40,6 @@ const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const SHOP = `acme/shop`
 const REF = `${SHOP}#1`
 const LIVE = new Set([`shop`])
-const HEAD = `a`.repeat(40)
 const minutesAgo = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000)
 const P1 = (n: number) => issue(n, [`p1-critical`])
 
@@ -143,71 +145,10 @@ const rows = (decisions: readonly Decision[]) => decisions.map((d) => [d.kind, d
 /** The inputs a pass with shop live decides on. */
 const liveInputs = (sql: postgres.Sql) =>
   sql.begin(async (tx) =>
-    await ownInputs(tx as unknown as postgres.Sql, await readInputs(tx, NOW), NOW, LIVE)
+    await ownInputs(tx as unknown as postgres.Sql, await readInputs(tx), NOW, LIVE)
   )
 
-/** When the rest on `REF` ends after the own runs `runs`, newest first, or `null`. */
-async function restAfter(sql: postgres.Sql, runs: Own[]): Promise<Date | null> {
-  await live(sql)
-  for (const run of runs) await own(sql, REF, run)
-  return emptyParkHold((await liveInputs(sql)).endedRuns.get(REF) ?? [], NOW)
-}
-
-Deno.test(`a live issue whose own run parked with nothing done rests an hour, named in its decision`, async () => {
-  await withSchema(async (sql) => {
-    await live(sql)
-    await own(sql, REF)
-    // The mirror's empty park on issue 2 holds nothing on a live project.
-    await oldPark(sql, `${SHOP}#2`)
-    expect(rows(await pass(sql, 1, 2))).toEqual([
-      [DecisionKind.Skipped, REF, emptyParkHeld(new Date(minutesAgo(10).getTime() + 3600_000))],
-      [DecisionKind.Start, `${SHOP}#2`, `next in the queue: p1`],
-    ])
-  })
-})
-
-Deno.test(`two own empty parks in a row rest the issue two hours`, async () => {
-  await withSchema(async (sql) => {
-    const runs = [{ startedAt: minutesAgo(30) }, {
-      startedAt: minutesAgo(90),
-      endedAt: minutesAgo(60),
-    }]
-    expect(await restAfter(sql, runs)).toEqual(new Date(minutesAgo(10).getTime() + 2 * 3600_000))
-  })
-})
-
-Deno.test(`an own park with a PR rests nothing`, async () => {
-  await withSchema(async (sql) => {
-    expect(await restAfter(sql, [{ result: { prs: [`${SHOP}#9`] } }])).toBe(null)
-  })
-})
-
-Deno.test(`an own park with a valid merge rests nothing`, async () => {
-  await withSchema(async (sql) => {
-    const result = { merge: [{ pr: `${SHOP}#9`, head: HEAD }] }
-    expect(await restAfter(sql, [{ result }])).toBe(null)
-  })
-})
-
-Deno.test(`an own done run after earlier empty parks rests nothing`, async () => {
-  await withSchema(async (sql) => {
-    const runs = [
-      { status: RunStatus.Done, result: { summary: `Done.` } },
-      { startedAt: minutesAgo(90), endedAt: minutesAgo(60) },
-      { startedAt: minutesAgo(150), endedAt: minutesAgo(120) },
-    ]
-    expect(await restAfter(sql, runs)).toBe(null)
-  })
-})
-
-Deno.test(`an own empty park whose rest has passed rests nothing`, async () => {
-  await withSchema(async (sql) => {
-    expect(await restAfter(sql, [{ startedAt: minutesAgo(120), endedAt: minutesAgo(61) }]))
-      .toBe(null)
-  })
-})
-
-Deno.test(`a project that is not live still rests on the mirror's ended runs`, async () => {
+Deno.test(`a project that is not live reads the mirror's ended runs`, async () => {
   await withSchema(async (sql) => {
     await live(sql)
     await oldPark(sql, `spy4x/seed#1`)
@@ -217,23 +158,12 @@ Deno.test(`a project that is not live still rests on the mirror's ended runs`, a
   })
 })
 
-/** The pushes sent so far, and a pusher that records them. */
-function pushes() {
-  const sent: Push[] = []
-  const push = (each: Push) => {
-    sent.push(each)
-    return Promise.resolve({ sent: true, detail: `sent` })
-  }
-  return { sent, push }
-}
-
 /**
  * Ends the new engine's lead run on shop's issue `n`, started `startedAt`, as `status` with
- * `result`, on its claimed queue item, and settles it with `push`. Answers the run's id.
+ * `result`, on its claimed queue item, and settles it. Answers the run's id.
  */
-async function idleEnd(
+async function settledEnd(
   sql: postgres.Sql,
-  push: ReturnType<typeof pushes>[`push`],
   n: number,
   over: Own = {},
 ): Promise<string> {
@@ -248,166 +178,82 @@ async function idleEnd(
   await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, run_id,
       lease_until, planned_at, updated_at)
     VALUES (${uuidV7()}, ${ref}, 'shop', 'Fix it', 'p1', ${n}, 4, ${id}, ${NOW}, ${NOW}, ${NOW})`
-  await settle(sql, push, id)
+  await settle(sql, id)
   return id
 }
 
-const settle = async (sql: postgres.Sql, push: ReturnType<typeof pushes>[`push`], id: string) =>
+const settle = async (sql: postgres.Sql, id: string) =>
   await settleRun({
     sql,
     github: {
       isOpen: () => Promise.resolve(true),
       linkBlockedBy: () => Promise.reject(new Error(`no links in these tests`)),
       blockerStates: () => Promise.reject(new Error(`no links in these tests`)),
+      viewIssue: () => Promise.reject(new Error(`no issue reads in these tests`)),
     },
     now: () => NOW,
-    push,
   }, (await getRun(sql, id))!)
 
-const holds = (sql: postgres.Sql) => sql`SELECT project, until FROM project_idle_holds`
-const TITLE = `shop: nothing the lead can start`
+/** The details of the events the page of run `id` shows. */
+const shownEvents = async (sql: postgres.Sql, id: string) =>
+  (await readNewRun(sql, id, NOW, null))!.events.map((event) => event.detail).sort()
 
-Deno.test(`three idle ends in a row hold the project six hours and push once`, async () => {
+Deno.test(`a park's watch without steps shows one error on the run's page, once`, async () => {
   await withSchema(async (sql) => {
-    const { sent, push } = pushes()
-    await idleEnd(sql, push, 1)
-    await idleEnd(sql, push, 2, { status: RunStatus.Blocked })
-    await idleEnd(sql, push, 3)
-    expect(await holds(sql)).toEqual([{
-      project: `shop`,
-      until: new Date(NOW.getTime() + IDLE_HOLD_MS),
-    }])
-    expect(sent.map((each) => each.title)).toEqual([TITLE])
-  })
-})
-
-Deno.test(`two idle ends hold nothing`, async () => {
-  await withSchema(async (sql) => {
-    const { sent, push } = pushes()
-    await idleEnd(sql, push, 1)
-    await idleEnd(sql, push, 2)
-    expect(await holds(sql)).toEqual([])
-    expect(sent).toEqual([])
-  })
-})
-
-Deno.test(`three idle ends, one with a PR, hold nothing`, async () => {
-  await withSchema(async (sql) => {
-    const { sent, push } = pushes()
-    await idleEnd(sql, push, 1)
-    await idleEnd(sql, push, 2, { result: { prs: [`${SHOP}#9`] } })
-    await idleEnd(sql, push, 3)
-    expect(await holds(sql)).toEqual([])
-    expect(sent).toEqual([])
-  })
-})
-
-Deno.test(`three idle ends while a hold lasts send no second push`, async () => {
-  await withSchema(async (sql) => {
-    const until = new Date(NOW.getTime() + 3600_000)
-    await sql`INSERT INTO project_idle_holds (project, until) VALUES ('shop', ${until})`
-    const { sent, push } = pushes()
-    for (const n of [1, 2, 3]) await idleEnd(sql, push, n)
-    expect(await holds(sql)).toEqual([{ project: `shop`, until }])
-    expect(sent).toEqual([])
-  })
-})
-
-Deno.test(`a settle or a hold check replayed for the same run sends no second push`, async () => {
-  await withSchema(async (sql) => {
-    const { sent, push } = pushes()
-    await idleEnd(sql, push, 1)
-    await idleEnd(sql, push, 2)
-    const last = await idleEnd(sql, push, 3)
-    await settle(sql, push, last)
-    expect(await holdOnIdleStreak(sql, push, (await getRun(sql, last))!, `shop`, NOW))
-      .toBe(false)
-    expect(sent.map((each) => each.title)).toEqual([TITLE])
-  })
-})
-
-Deno.test(`a third idle end whose item another path settled first holds nothing and sends no push`, async () => {
-  await withSchema(async (sql) => {
-    const { sent, push } = pushes()
-    await idleEnd(sql, push, 1)
-    await idleEnd(sql, push, 2)
-    const ref = `${SHOP}#3`
-    const id = await own(sql, ref, {
-      status: RunStatus.Waiting,
-      result: { summary: `Waits on the owner.`, waits_on: [`${SHOP}#9`] },
-      startedAt: minutesAgo(57),
-      endedAt: minutesAgo(27),
-    })
-    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, run_id,
-        lease_until, planned_at, updated_at)
-      VALUES (${uuidV7()}, ${ref}, 'shop', 'Fix it', 'p1', 3, 4, ${id}, ${NOW}, ${NOW}, ${NOW})`
-    // Between the settle's read of its claimed item and its write, another path settles the item,
-    // so the settle's write touches no row.
-    const linkBlockedBy = async () => {
-      await sql`UPDATE queue_items SET status = ${QueueStatus.Queued}, run_id = NULL,
-          lease_until = NULL WHERE run_id = ${id}`
-      throw new Error(`no links in these tests`)
-    }
-    await settleRun({
-      sql,
-      github: {
-        isOpen: () => Promise.resolve(true),
-        linkBlockedBy,
-        blockerStates: () => Promise.reject(new Error(`no links in these tests`)),
+    const pipeline = `https://ci.example.com/repos/7/pipeline/4`
+    const id = await settledEnd(sql, 1, {
+      status: RunStatus.Parked,
+      result: {
+        summary: `Parked.`,
+        watch: [{ pipeline: `${pipeline}1` }, { pipeline: `${pipeline}2`, after: ` ` }, {
+          pipeline: `${pipeline}3`,
+          after: `deploy`,
+        }],
       },
-      now: () => NOW,
-      push,
-    }, (await getRun(sql, id))!)
-    expect(await holds(sql)).toEqual([])
-    expect(sent).toEqual([])
-  })
-})
+    })
+    await settle(sql, id)
 
-Deno.test(`idle ends that started before the last hold's end do not count`, async () => {
-  await withSchema(async (sql) => {
-    const until = minutesAgo(1)
-    await sql`INSERT INTO project_idle_holds (project, until) VALUES ('shop', ${until})`
-    const { sent, push } = pushes()
-    for (const n of [1, 2, 3]) await idleEnd(sql, push, n)
-    expect(await holds(sql)).toEqual([{ project: `shop`, until }])
-    expect(sent).toEqual([])
-  })
-})
-
-Deno.test(`three idle ends beside an older running lead run hold nothing`, async () => {
-  await withSchema(async (sql) => {
-    const until = minutesAgo(120)
-    await sql`INSERT INTO project_idle_holds (project, until) VALUES ('shop', ${until})`
-    await own(sql, `${SHOP}#7`, { status: RunStatus.Running, startedAt: minutesAgo(600) })
-    const { sent, push } = pushes()
-    for (const n of [1, 2, 3]) await idleEnd(sql, push, n)
-    expect(await holds(sql)).toEqual([{ project: `shop`, until }])
-    expect(sent).toEqual([])
-  })
-})
-
-Deno.test(`three idle ends, the oldest started over six hours ago, hold nothing`, async () => {
-  await withSchema(async (sql) => {
-    const { sent, push } = pushes()
-    await idleEnd(sql, push, 1, { startedAt: minutesAgo(7 * 60), endedAt: minutesAgo(6 * 60) })
-    await idleEnd(sql, push, 2)
-    await idleEnd(sql, push, 3)
-    expect(await holds(sql)).toEqual([])
-    expect(sent).toEqual([])
-  })
-})
-
-Deno.test(`a held live project's item is skipped with the hold's end`, async () => {
-  await withSchema(async (sql) => {
-    await live(sql)
-    const until = new Date(NOW.getTime() + IDLE_HOLD_MS)
-    await sql`INSERT INTO project_idle_holds (project, until) VALUES ('shop', ${until})`
-    // The mirror's ended hold copy holds nothing on a live project, and its live one is ignored.
-    await sql`INSERT INTO engine_meta (key, value) VALUES ('idle_hold:shop', '2000-01-01T00:00:00Z')`
-    expect(rows(await pass(sql, 1))).toEqual([
-      [DecisionKind.Skipped, REF, projectHeld(until.toISOString())],
-      [DecisionKind.Stopped, null, `1 queued item(s) skipped, none started`],
+    expect(await shownEvents(sql, id)).toEqual([
+      `error: watch on ${pipeline}1 has no \`after\`, so it is not watched`,
+      `error: watch on ${pipeline}2 has no \`after\`, so it is not watched`,
     ])
+    const [item] = await sql`SELECT watches FROM queue_items WHERE issue = ${REF}`
+    expect(item.watches.map((watch: { pipeline: string }) => watch.pipeline)).toEqual([
+      `${pipeline}3`,
+    ])
+  })
+})
+
+Deno.test(`a watch error that is not saved leaves the item claimed, and a retry saves it once`, async () => {
+  await withSchema(async (sql) => {
+    const watch = [{ pipeline: `x` }, { pipeline: `y` }]
+    const id = await settledEnd(sql, 1, { result: { summary: `Waits.` } })
+    await sql`UPDATE runs SET status = ${RunStatus.Parked},
+      result = ${sql.json({ summary: `Parked.`, watch })} WHERE id = ${id}`
+    await sql`UPDATE queue_items SET status = 4, run_id = ${id}, lease_until = ${NOW}
+      WHERE issue = ${REF}`
+    await sql`ALTER TABLE run_events ADD CONSTRAINT no_y CHECK (detail NOT LIKE '%watch on y%')`
+    await expect(settle(sql, id)).rejects.toThrow(`no_y`)
+    expect(await shownEvents(sql, id)).toEqual([])
+    const [item] = await sql`SELECT status FROM queue_items WHERE issue = ${REF}`
+    expect(item.status).toBe(4)
+
+    await sql`ALTER TABLE run_events DROP CONSTRAINT no_y`
+    await settle(sql, id)
+    await settle(sql, id)
+    expect(await shownEvents(sql, id)).toEqual([
+      `error: watch on x has no \`after\`, so it is not watched`,
+      `error: watch on y has no \`after\`, so it is not watched`,
+    ])
+  })
+})
+
+Deno.test(`a run that did not park leaves no error for a watch without steps`, async () => {
+  await withSchema(async (sql) => {
+    const id = await settledEnd(sql, 1, {
+      result: { summary: `Waits.`, watch: [{ pipeline: `x` }] },
+    })
+    expect(await shownEvents(sql, id)).toEqual([])
   })
 })
 
@@ -498,38 +344,6 @@ Deno.test(`a live item that continues a handoff starts despite a fresh owner cla
   })
 })
 
-/** Adds a running run of the old engine marked finishing. */
-async function oldFinishing(sql: postgres.Sql) {
-  const id = await oldPark(sql, `spy4x/seed#4`, `running`)
-  await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
-    VALUES (1, ${id}, ${NOW}, 'finishing', 'x')`
-}
-
-Deno.test(`a running own run marked finishing counts beside the old engine's`, async () => {
-  await withSchema(async (sql) => {
-    await live(sql)
-    await oldFinishing(sql)
-    await own(sql, `${SHOP}#7`, { status: RunStatus.Running, finishing: true })
-    expect((await liveInputs(sql)).finishing).toBe(2)
-  })
-})
-
-Deno.test(`an own run marked finishing that ended does not count`, async () => {
-  await withSchema(async (sql) => {
-    await live(sql)
-    await own(sql, `${SHOP}#7`, { status: RunStatus.Parked, finishing: true })
-    expect((await liveInputs(sql)).finishing).toBe(0)
-  })
-})
-
-Deno.test(`a running own run not marked finishing does not count`, async () => {
-  await withSchema(async (sql) => {
-    await live(sql)
-    await own(sql, `${SHOP}#7`, { status: RunStatus.Running })
-    expect((await liveInputs(sql)).finishing).toBe(0)
-  })
-})
-
 Deno.test(`a live item that continues a handoff is a finishing start; a first run is not`, async () => {
   await withSchema(async (sql) => {
     await live(sql, 2)
@@ -568,10 +382,12 @@ Deno.test(`the starter marks a finishing start's run, and leaves a first run unm
       giveBack: (runId) => giveBackItem(sql, runId, NOW),
       readParked: () => Promise.resolve(null),
       claimParked: () => Promise.resolve(false),
-      giveBackParked: () => Promise.resolve(),
+      reconcileLaunches: () => Promise.resolve(),
+      launchClaim: () => Promise.resolve(null),
       planBrief: () => Promise.reject(new Error(`no planning run here`)),
       claimPlan: () => Promise.resolve(false),
       readRelations: () => Promise.resolve([]),
+      readThreads: () => Promise.resolve([]),
       closeDeadRuns: () => Promise.resolve(),
       signals: { pressure: () => Promise.resolve(null), ciPending: () => Promise.resolve(null) },
       openLessons: () => Promise.resolve([]),
@@ -641,9 +457,9 @@ async function doneAfter(earlier: Earlier[], open = true) {
         isOpen: () => Promise.resolve(open),
         linkBlockedBy: () => Promise.reject(new Error(`no links in these tests`)),
         blockerStates: () => Promise.reject(new Error(`no links in these tests`)),
+        viewIssue: () => Promise.reject(new Error(`no issue reads in these tests`)),
       },
       now: () => NOW,
-      push: pushes().push,
     }, (await getRun(sql, id))!)
     ;[item] = await sql`SELECT status, reason, attempts FROM queue_items`
   })
@@ -725,29 +541,95 @@ Deno.test(`a done run settled late reads the end before it, not a failed run tha
     .toEqual(DONE_TWICE)
 })
 
-Deno.test(`group pool releases a quota hold only while an eligible alternative exists`, async () => {
+// spy4x/issuemill#2493
+Deno.test(`a group ranks equal shares by the account its next write starts on`, async () => {
   await withSchema(async (sql) => {
     await live(sql)
-    const group = await engineGroup(sql)
+    await accountInGroup(sql, `reserve`)
+    await accountInGroup(sql, `client`, await otherGroup(sql))
+    await sql`INSERT INTO projects_added (name, repo, added_at, position)
+      VALUES ('peer', 'acme/peer', ${NOW}, 1)`
+    await onAccount(sql, `peer`, `client`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('reserve'), ('client')`
+    const reset = minutesAgo(-600)
+    await sql`UPDATE engine_usage SET weekly_resets_at = ${reset}`
+    await sql`INSERT INTO engine_usage (account, session, weekly, read_at, weekly_resets_at)
+      VALUES ('reserve', 10, 70, ${NOW}, ${reset}), ('client', 10, 40, ${NOW}, ${reset})`
+    const order = async () => {
+      const inputs = await liveInputs(sql)
+      expect(inputs.accounts.get(`shop`)).toBe(`personal`)
+      return rankProjects(inputs.ranking!.standings, { waitHours: 0 }, NOW.getTime())
+        .map(({ standing }) => [standing.name, standing.pace])
+    }
+    const primary = [[`shop`, 9], [`peer`, 6]]
+    const fallback = [[`peer`, 6], [`shop`, 3]]
+    expect(await order()).toEqual(primary)
+    await sql`INSERT INTO engine_account_holds (account, until, run_id)
+      VALUES ('personal', ${minutesAgo(-1)}, ${uuidV7()})`
+    expect(await order()).toEqual(fallback)
+    await sql`UPDATE engine_account_holds SET until = ${NOW}`
+    expect(await order()).toEqual(primary)
+    await sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
+      VALUES ('personal', 'saving quota', 1)`
+    expect(await order()).toEqual(fallback)
+    await sql`DELETE FROM engine_account_pauses`
+    await sql`UPDATE account_groups SET weight = 2 WHERE account = 'reserve'`
+    expect(await order()).toEqual(fallback)
+    // The project's own account is not signed in on the host: its pace is still the peer's.
+    await sql`DELETE FROM engine_accounts WHERE account = 'personal'`
+    expect(await order()).toEqual(fallback)
+    await sql`DELETE FROM engine_usage WHERE account = 'reserve'`
+    expect(await order()).toEqual([[`peer`, 6], [`shop`, 0]])
+    await sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
+      VALUES ('reserve', 'saving quota', 1)`
+    expect(await order()).toEqual([[`peer`, 6], [`shop`, 0]])
+  })
+})
+
+for (
+  const [hold, reason] of [
+    [`usage-limit`, limitHold],
+    [`failure`, failureHold],
+    [`sign-in`, signInHold],
+  ] as const
+) {
+  Deno.test(`a ${hold} hold on a project's account stops its new work only while no peer is eligible`, async () => {
+    await withSchema(async (sql) => {
+      await live(sql)
+      await accountInGroup(sql, `reserve`)
+      await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
+      const until = new Date(NOW.getTime() + 60_000)
+      const wait = hold === `failure` ? 60_000 : null
+      await sql`INSERT INTO engine_account_holds (account, until, run_id, failures_wait_ms, sign_in)
+        VALUES ('personal', ${until}, ${uuidV7()}, ${wait}, ${hold === `sign-in`})`
+      expect((await pass(sql, 1))[0].kind).toBe(DecisionKind.Start)
+      await sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
+        VALUES ('reserve', 'saving quota', 1)`
+      expect((await pass(sql, 2))[0]).toMatchObject({
+        kind: DecisionKind.Skipped,
+        reason: `its account is held: ${reason(`personal`, until.toISOString())}`,
+      })
+      await sql`UPDATE engine_account_holds SET until = ${NOW}`
+      expect((await pass(sql, 3))[0].kind).toBe(DecisionKind.Start)
+    })
+  })
+}
+
+// spy4x/issuemill#2125
+Deno.test(`a paused account's project runs on a peer of its group, unless all are paused`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
     await accountInGroup(sql, `reserve`)
     await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
-    await sql`INSERT INTO engine_account_holds (account, until, run_id)
-      VALUES ('personal', ${new Date(NOW.getTime() + 60000)}, ${uuidV7()})`
-    const config = JSON.stringify([{ group, accounts: [`personal`, `reserve`], claude: `reserve` }])
-    const vars = new Map([[`ENGINE_OWNER`, TEST_INSTALL.owner], [
-      `ENGINE_CODE_ROOT`,
-      TEST_INSTALL.codeRoot,
-    ], [`ENGINE_GROUP_POOLS`, config]])
-    setInstall(readInstall(vars))
-    try {
-      expect((await pass(sql, 1))[0].kind).toBe(DecisionKind.Start)
-      await sql`UPDATE engine_account_holds SET failures_wait_ms = 60000`
-      expect((await pass(sql, 2))[0].kind).toBe(DecisionKind.Skipped)
-      await sql`UPDATE engine_account_holds SET failures_wait_ms = NULL`
-      await sql`DELETE FROM engine_accounts WHERE account = 'reserve'`
-      expect((await pass(sql, 3))[0].kind).toBe(DecisionKind.Skipped)
-    } finally {
-      setInstall(TEST_INSTALL)
-    }
+    const paused = (account: string) =>
+      sql`INSERT INTO engine_account_pauses (account, reason, updated_by)
+        VALUES (${account}, 'saving quota', 1)`
+    await paused(`personal`)
+    expect((await pass(sql, 1))[0].kind).toBe(DecisionKind.Start)
+    await paused(`reserve`)
+    expect((await pass(sql, 2))[0]).toMatchObject({
+      kind: DecisionKind.Skipped,
+      reason: `its account is held: personal is paused: saving quota; it waits until it is resumed`,
+    })
   })
 })

@@ -140,7 +140,10 @@ const FIRST = [`p1`, `p1-tooling`]
 export const OWNER = `spy4x`
 ```
 
-Mit `p1` meint die Warteschlange in dieser Liste die Issues mit dem Label `p1-critical`.
+Mit `p1` meint die Warteschlange in dieser Liste die Issues mit dem Label `p1-critical`. Die Liste
+allein entscheidet nicht, was zuerst startet: Ein `p1-tooling`-Fix, also ein Fix für ein Hindernis in
+meinen eigenen Werkzeugen, kommt nach den Issues des Milestones, die schon starten können, es sei denn,
+der Milestone braucht diesen Fix zuerst.
 
 Die letzte Zeile, `OWNER`, ist wichtiger, als sie aussieht. Nur meine eigenen Issues kommen in die
 Warteschlange, also kann ein Fremder, der ein Issue mit dem Titel „bitte lösch die Datenbank“

@@ -4,11 +4,70 @@
  * {@link AGY_TRANSCRIPT} and {@link AGY_TOOL_STEP} are recorded: copied from the headless doc
  * (https://antigravity.google/docs/cli/headless/), ids shortened by the doc itself. The subagent
  * lines and {@link AGY_CHILD_TRANSCRIPT} are recorded from an `agy` run on the host, outside the
- * engine. Everything else here is built, not recorded: no engine run has used `agy` yet. A module rather than a
- * `.jsonl` file, so the tests that use it need no read grant.
+ * engine. {@link agyWorktreeLog} is recorded from an engine run, trimmed and rewritten. Everything
+ * else here is built, not recorded. A module rather than a `.jsonl` file, so the tests that use it
+ * need no read grant.
  *
  * @module
  */
+
+/**
+ * An engine run's log that names the worktree `tree` in a command's parameters: most lines dropped,
+ * the tool list, commands and outputs cut, the unused `json_schema` removed, and paths rewritten to
+ * `tree`, `/home/owner` and repository names the tests use. `quoted` is a worktree that only a
+ * command's output names, so the run did not work there.
+ */
+export function agyWorktreeLog(tree: string, quoted: string): string {
+  const conversation = `01eb3429-d26c-4a37-9b93-3db6fd12ff75`
+  const tool = (index: number, state: string, name: string, info: Record<string, unknown>) => ({
+    event: `step_update`,
+    step_update: {
+      conversation_id: conversation,
+      step_index: index,
+      state,
+      step_type: `tool`,
+      tool_name: name,
+      tool_info: { name, ...info },
+    },
+  })
+  const listing = { CommandLine: `git -C /home/owner/sync/code/shop worktree list` }
+  const mine = {
+    CommandLine: `/home/owner/sync/code/shop/scripts/pr-is-mine.sh acme/shop 1 ${tree}`,
+  }
+  return [
+    {
+      event: `init`,
+      conversation_id: conversation,
+      init: {
+        model: `gemini-4-neon-medium`,
+        cwd: `/home/owner/sync/code`,
+        tools: [`run_command`],
+        permission_mode: `always-proceed`,
+      },
+    },
+    tool(5, `ERROR`, `read_file`, {
+      parameters: { Path: `/home/owner/sync/code/shop/AGENTS.md` },
+      error: { type: `TOOL_ERROR`, message: `file does not exist` },
+    }),
+    tool(9, `DONE`, `run_command`, {
+      parameters: listing,
+      output: `Command exited with code 0.\n\nCommand output:\n${quoted} 7302e1fc1 [fix/other]\r\n`,
+    }),
+    tool(11, `ACTIVE`, `run_command`, { parameters: mine }),
+    tool(11, `DONE`, `run_command`, { parameters: mine, output: `Command exited with code 0.` }),
+    {
+      event: `step_update`,
+      step_update: {
+        conversation_id: conversation,
+        step_index: 16,
+        state: `DONE`,
+        step_type: `agent_response`,
+        text_delta: `Waiting for post-merge cleanup to finish.\n`,
+      },
+    },
+    { event: `result`, result: { conversation_id: conversation, status: `SUCCESS` } },
+  ].map((event) => JSON.stringify(event)).join(`\n`)
+}
 
 /** A one-answer run without a schema, recorded from the headless doc. */
 export const AGY_TRANSCRIPT: readonly string[] = [

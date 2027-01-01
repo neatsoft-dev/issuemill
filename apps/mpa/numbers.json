@@ -1,25 +1,25 @@
 {
   "costPerMergedPr": {
-    "medianCents": 501,
-    "p90Cents": 1475
+    "medianCents": 406,
+    "p90Cents": 1151
   },
   "mergedPrs": {
-    "firstRoundPasses": 417,
-    "reviewed": 907,
-    "total": 910
+    "firstRoundPasses": 1409,
+    "reviewed": 3068,
+    "total": 3246
   },
   "period": {
-    "days": 26,
+    "days": 53,
     "from": "2026-11-06",
-    "to": "2026-12-01"
+    "to": "2026-12-28"
   },
-  "projects": 12,
+  "projects": 18,
   "runs": {
-    "blocked": 21,
-    "done": 279,
-    "failed": 7,
-    "parked": 1046,
-    "total": 1461,
-    "waiting": 108
+    "blocked": 110,
+    "done": 1039,
+    "failed": 131,
+    "parked": 6517,
+    "total": 8436,
+    "waiting": 639
   }
 }

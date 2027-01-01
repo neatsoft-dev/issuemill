@@ -14,8 +14,8 @@ import { processArgs, processEnv, runCommand, runtimeFileSystem } from "@spy4x/p
 /** What every cover looks like, so the set reads as one. The scene is added after it. */
 export const HOUSE_STYLE = [
   `An editorial illustration for the blog of a tool that runs AI coding agents unattended.`,
-  `Style: flat vector shapes in a gentle isometric perspective, clean geometric forms, soft`,
-  `paper grain, subtle soft shadows, generous empty space, modern and calm with a light visual`,
+  `Style: flat vector shapes in a gentle isometric perspective, clean geometric forms, subtle`,
+  `soft shadows, no feTurbulence grain, generous empty space, modern and calm with a light visual`,
   `joke, like the cover art of a premium technology magazine. One clear subject, slightly right`,
   `of centre, in a wide 16:9 framing, with nothing important near the top or bottom edge.`,
   `The agents, when the scene has them, are small friendly faceless robots of simple shapes.`,

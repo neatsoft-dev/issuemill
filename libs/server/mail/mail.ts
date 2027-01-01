@@ -21,29 +21,14 @@ import { DEFAULT_HTML_SHELL_THEME, emailButton, escapeHtml, htmlWrap } from "@sp
 import type { EmailMessage } from "@spy4x/email/message"
 import { parseBareAddress } from "@spy4x/email/address"
 import type { Sql } from "@spy4x/server/db"
-import { type Catalog, createTranslator, type Translator } from "@spy4x/platform/universal/i18n"
+import type { Translator } from "@spy4x/platform/universal/i18n"
 import { createFormatters, type Formatters, type HourCycle } from "@spy4x/time/format"
 import { BillingNoticeKind, findPlan, FREE_PLAN_ID, type Plan, PLANS } from "@domain/billing"
 import { GroupRole } from "@domain/groups"
 import type { Language } from "@domain/identity"
-import appEn from "@i18n/app/en.ts"
-import appRu from "@i18n/app/ru.ts"
-import appEs from "@i18n/app/es.ts"
-import appDe from "@i18n/app/de.ts"
-import appPtBR from "@i18n/app/pt-BR.ts"
-import appAr from "@i18n/app/ar.ts"
-import appFr from "@i18n/app/fr.ts"
-import appJa from "@i18n/app/ja.ts"
-import appZhCN from "@i18n/app/zh-CN.ts"
-import mailEn from "@i18n/mail/en.ts"
-import mailRu from "@i18n/mail/ru.ts"
-import mailEs from "@i18n/mail/es.ts"
-import mailDe from "@i18n/mail/de.ts"
-import mailPtBR from "@i18n/mail/pt-BR.ts"
-import mailAr from "@i18n/mail/ar.ts"
-import mailFr from "@i18n/mail/fr.ts"
-import mailJa from "@i18n/mail/ja.ts"
-import mailZhCN from "@i18n/mail/zh-CN.ts"
+import { translatorFor } from "./translators.ts"
+
+export { translatorFor }
 
 /** The variables SMTP needs. All five must be set for production to send mail. */
 export const SMTP_KEYS = ["SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASS", "SMTP_FROM"] as const
@@ -147,39 +132,8 @@ export const ENGLISH_READER: MailReader = Object.freeze({
   hourCycle: null,
 })
 
-/**
- * Both catalogs a mail reads, per language: its own words (`mail`) and the names the app already
- * translates (`app`: roles and plans), so a role reads the same in the mail and on the screen.
- */
-const CATALOGS: Record<Language, { app?: Catalog; mail?: Catalog }> = {
-  en: {},
-  ru: { app: appRu, mail: mailRu },
-  es: { app: appEs, mail: mailEs },
-  de: { app: appDe, mail: mailDe },
-  "pt-BR": { app: appPtBR, mail: mailPtBR },
-  ar: { app: appAr, mail: mailAr },
-  fr: { app: appFr, mail: mailFr },
-  ja: { app: appJa, mail: mailJa },
-  "zh-CN": { app: appZhCN, mail: mailZhCN },
-}
-const translators = new Map<Language, Translator<string>>()
-
-/** The mail's words in `language`, made on first use. */
-export function translatorFor(language: Language): Translator<string> {
-  let translator = translators.get(language)
-  if (!translator) {
-    const { app, mail } = CATALOGS[language] ?? CATALOGS.en
-    translator = createTranslator({
-      language: CATALOGS[language] ? language : `en`,
-      catalogs: [{ source: appEn, translation: app }, { source: mailEn, translation: mail }],
-    })
-    translators.set(language, translator)
-  }
-  return translator
-}
-
 /** What a builder writes with: the reader's words and the reader's date formats. */
-interface Writer {
+export interface Writer {
   t: Translator<string>
   format: Formatters
   /** A moment with its time of day, in the reader's zone; in UTC, said so, when it is unknown. */
@@ -188,7 +142,8 @@ interface Writer {
   day(at: Date): string
 }
 
-function writerFor(reader: MailReader): Writer {
+/** The words and formats of `reader`, for a mail built in a module of its own. */
+export function writerFor(reader: MailReader): Writer {
   const t = translatorFor(reader.language)
   // `device` keeps the host's own locale and zone out of the mail: the reader's or UTC, never ours.
   const format = createFormatters(
@@ -213,18 +168,24 @@ export function oneLine(value: string): string {
   return value.replace(/[\p{Cc}\u2028\u2029]+/gu, ` `).trim()
 }
 
-/** The four bidirectional isolate marks, LRI, RLI, FSI and PDI. */
-const ISOLATE_MARKS = /[\u2066-\u2069]/g
+/** The left-to-right mark, U+200E: invisible, it gives a run of neutral characters a direction. */
+export const LRM = String.fromCodePoint(0x200e)
+
+/**
+ * Bidirectional formatting controls: embeddings and overrides (LRE, RLE, PDF, LRO, RLO) and
+ * isolates (LRI, RLI, FSI, PDI). Stripped so an override cannot flip the rest of a subject and a
+ * value cannot close its isolation early.
+ */
+const BIDI_CONTROLS = /[\u202a-\u202e\u2066-\u2069]/g
 
 /**
  * A value a person typed (a name, a group), on one line and isolated between FSI and PDI, so its
  * own direction cannot reorder the sentence around it: "Team (EU)!" inside Arabic keeps its
  * bracket and "!" where they were typed. The text part keeps the marks; the HTML part draws them
- * as `<bdi>`; the subject drops them. Isolate marks inside the value are removed, so it cannot
- * close its isolation early.
+ * as `<bdi>`; the subject drops them. Bidirectional controls inside the value are removed.
  */
 export function isolate(value: string): string {
-  return `\u2068${oneLine(value).replace(ISOLATE_MARKS, ``)}\u2069`
+  return `\u2068${oneLine(value).replace(BIDI_CONTROLS, ``)}\u2069`
 }
 
 /** An isolated value in escaped HTML, drawn as `<bdi>`. A stray mark stays an invisible mark. */
@@ -233,12 +194,16 @@ function isolatesAsBdi(html: string): string {
 }
 
 /**
- * A full stop the sentence puts right after a value that already ends in one, such as the Russian
- * long date's «г.», is dropped, so the reader sees one stop. A closing tag or an isolation's end
- * between the two is kept; an ellipsis is left alone.
+ * A full stop the sentence puts right after a generated value that already ends in one, such as
+ * the Russian long date's «г.», is dropped, so the reader sees one stop. A closing `<strong>` tag
+ * between the two is kept; isolated user values (`\u2068…\u2069`, `<bdi>…</bdi>`) and ellipses are
+ * left alone, so a name's own periods (such as `"Inc.."`) are never altered.
  */
 function oneStop(text: string): string {
-  return text.replace(/(?<=\p{L}\.)((?:<\/\w+>|\u2069)*)\.(?!\.)/gu, `$1`)
+  return text.replace(
+    /\u2068[^\u2068\u2069]*\u2069|<bdi>[^<]*<\/bdi>|(?<=\p{L}\.)((?:<\/strong>)*)\.(?!\.)/gu,
+    (match, closing?: string) => (closing === undefined ? match : closing),
+  )
 }
 
 /** One block of a mail's body, drawn the same way in the text part and the HTML part. */
@@ -251,6 +216,32 @@ export type Block =
   | { button: string; label: string }
   /** A code to type: alone on its line, large in the HTML. */
   | { code: string }
+  /** Text a person wrote, over several lines; `quote` draws it as a quotation. */
+  | { userText: string; quote?: boolean }
+
+/**
+ * A person's text over several lines, in the two parts of a mail. It stays plain text: the HTML is
+ * escaped, nothing in it becomes a link or an element, and each line break is a `<br>`. `dir="auto"`
+ * gives it its own direction, and its embeddings, overrides and isolates ({@link BIDI_CONTROLS}) are
+ * removed, so it cannot reorder the mail around it. The direction marks (LRM, RLM, ALM) stay: right
+ * to left text uses them, and they reach no further than their neighbours.
+ */
+function userTextParts(
+  { userText, quote = false }: { userText: string; quote?: boolean },
+): { text: string; html: string } {
+  const lines = userText.replace(BIDI_CONTROLS, ``).split(/\r\n|[\n\r\u2028\u2029]/)
+  const html = lines.map(escapeHtml).join(`<br>`)
+  return {
+    text: (quote ? lines.map((line) => `> ${line}`) : lines).join(`\n`),
+    html: quote
+      ? `<blockquote dir="auto" style="${QUOTE_STYLE}">${html}</blockquote>`
+      : `<p dir="auto">${html}</p>`,
+  }
+}
+
+/** A quotation's bar and indent, on the side its own text starts. */
+const QUOTE_STYLE =
+  `margin:16px 0;padding-inline-start:12px;border-inline-start:3px solid #d4d4d8;color:#52525b`
 
 /** How a code is drawn in the HTML part: a monospace box that selects whole. */
 const CODE_STYLE = [
@@ -309,6 +300,8 @@ export function compose(
       ? oneStop(t.t(block.key, block.values))
       : `code` in block
       ? block.code
+      : `userText` in block
+      ? userTextParts(block).text
       : `link` in block
       ? block.link
       : block.button
@@ -320,6 +313,7 @@ export function compose(
       // monospace box tells `l` from `I` and `0` from `O`, and one click or tap selects it whole.
       return `<p><span dir="ltr" style="${CODE_STYLE}">${escapeHtml(block.code)}</span></p>`
     }
+    if (`userText` in block) return userTextParts(block).html
     if (`link` in block) {
       return `<p><a href="${escapeHtml(block.link)}">${escapeHtml(block.label)}</a></p>`
     }
@@ -332,7 +326,7 @@ export function compose(
   })
   return {
     to,
-    subject: oneStop(oneLine(subject).replace(ISOLATE_MARKS, ``)),
+    subject: oneStop(oneLine(subject)).replace(BIDI_CONTROLS, ``),
     text: `${text.join(`\n\n`)}\n`,
     html: mailHtml(brand, html.join(`\n`), t),
   }
@@ -354,7 +348,7 @@ export function mailHtml(brand: MailBrand, body: string, t = translatorFor(`en`)
 }
 
 /** The app's host name, as every mail names the app. */
-function hostOf(brand: MailBrand): string {
+export function hostOf(brand: MailBrand): string {
   return new URL(brand.webAppUrl).host
 }
 
@@ -427,13 +421,19 @@ export function signInCodeMail(
 /**
  * The mail that carries a code proving the address it is sent to. The code is what the person
  * types; the mail holds no link, so nothing in it signs anybody in.
+ *
+ * A sign-up's mail also names the sign-up's `label`, after the code: strangers can sign up the
+ * same address, and the label tells its owner which mail answers their own page. The code stays
+ * the second paragraph and the subject stays the same.
  */
 export function emailCodeMail(
   brand: MailBrand,
-  { to, code, validMinutes, reader }: {
+  { to, code, validMinutes, label, reader }: {
     to: string
     code: string
     validMinutes: number
+    /** The waiting sign-up's label, as its page shows it; left out for any other code. */
+    label?: string
     reader: MailReader
   },
 ): EmailMessage {
@@ -442,6 +442,9 @@ export function emailCodeMail(
     { key: `EmailCodeMail.asked`, values: { host: hostOf(brand) } },
     { code },
     { key: `EmailCodeMail.valid`, values: { count: validMinutes } },
+    // A left-to-right mark first: emoji have no direction of their own, so inside Arabic the
+    // isolation would take the sentence's and draw the three in reverse order.
+    ...(label ? [{ key: `EmailCodeMail.label`, values: { label: isolate(LRM + label) } }] : []),
     { key: `EmailCodeMail.ignore` },
   ])
 }
@@ -609,7 +612,7 @@ export interface ApiTokenCreatedMailInput {
 /**
  * The mail sent when a personal API token is created, so a token made by someone else in a stolen
  * session does not go unnoticed. It says which token and what it can do, and how to end it:
- * revoke it on the profile page, and change the password, which revokes every token.
+ * revoke it on the profile page, and change the password, which revokes every token and app.
  */
 export function apiTokenCreatedMail(
   brand: MailBrand,
@@ -637,16 +640,17 @@ export function apiTokenCreatedMail(
 export interface BillingNoticeMailInput {
   to: string
   kind: BillingNoticeKind
-  groupName: string
+  /** null for a personal plan. */
+  groupName: string | null
   /** The plan's id; its name is the one the app's billing screen shows. */
   planId: string | null
   /** When the trial or the cancelled plan ends; unused for a failed payment. */
   at: Date
-  /** The group's Billing tab, where the owner opens the provider's portal. */
+  /** The group's Billing tab or the person's profile. */
   link: string
   /**
    * For a failed payment: until when the plan is kept while the payment is retried. `null` when it
-   * is not kept and the group is already on the free plan: a trial whose first charge failed, or a
+   * is not kept and the free plan already applies: a trial whose first charge failed, or a
    * grace period of zero days. Unused for the other notices.
    */
   planKeptUntil: Date | null
@@ -662,10 +666,8 @@ export interface BillingNoticeMailInput {
 }
 
 /**
- * The mail that tells a group's owner its trial ends soon, a payment failed, or its cancelled plan
- * ends. Each one says what happens next and where to change it: the provider's portal, reached from
- * the group's page. Its days are UTC days in the reader's region format, as the billing screen
- * writes them, so the mail and the screen name the same day.
+ * Tell the payer what happens next and where to manage the plan. Use UTC dates in the reader's
+ * region format so the mail and the billing screen name the same day.
  */
 export function billingNoticeMail(
   brand: MailBrand,
@@ -678,29 +680,36 @@ export function billingNoticeMail(
   const plan = planId === FREE_PLAN_ID
     ? w.t.t(`GroupBillingPanel.planFree`)
     : findPlan(planId ?? ``, plans)?.name ?? w.t.t(`BillingNoticeMail.paidPlan`)
-  const values = { plan, group: isolate(groupName), date: utc.date(at, `long`) }
+  const personal = groupName === null
+  const values = { plan, group: personal ? `` : isolate(groupName), date: utc.date(at, `long`) }
+  const [withCard, withoutCard] = personal
+    ? [`PersonalBillingMail.trialWithCard`, `PersonalBillingMail.trialWithoutCard`]
+    : [`BillingNoticeMail.trialWithCard`, `BillingNoticeMail.trialWithoutCard`]
+  const [paymentKept, paymentFree] = personal
+    ? [`PersonalBillingMail.paymentKept`, `PersonalBillingMail.paymentFree`]
+    : [`BillingNoticeMail.paymentKept`, `BillingNoticeMail.paymentFree`]
   const [subject, what, next] = {
     [BillingNoticeKind.TrialEnding]: [
       `BillingNoticeMail.trialSubject`,
-      `BillingNoticeMail.trialWhat`,
-      trialHasCard ? `BillingNoticeMail.trialWithCard` : `BillingNoticeMail.trialWithoutCard`,
+      personal ? `PersonalBillingMail.trialWhat` : `BillingNoticeMail.trialWhat`,
+      trialHasCard ? withCard : withoutCard,
     ],
     [BillingNoticeKind.PaymentFailed]: [
       `BillingNoticeMail.paymentSubject`,
-      `BillingNoticeMail.paymentWhat`,
-      planKeptUntil ? `BillingNoticeMail.paymentKept` : `BillingNoticeMail.paymentFree`,
+      personal ? `PersonalBillingMail.paymentWhat` : `BillingNoticeMail.paymentWhat`,
+      planKeptUntil ? paymentKept : paymentFree,
     ],
     [BillingNoticeKind.PlanEnding]: [
       `BillingNoticeMail.planSubject`,
-      `BillingNoticeMail.planWhat`,
-      `BillingNoticeMail.planNext`,
+      personal ? `PersonalBillingMail.planWhat` : `BillingNoticeMail.planWhat`,
+      personal ? `PersonalBillingMail.planNext` : `BillingNoticeMail.planNext`,
     ],
   }[kind]
   const kept = planKeptUntil ? utc.date(planKeptUntil, `long`) : ``
   return compose(brand, w.t, to, w.t.t(subject, values), [
     { key: what, values },
     { key: next, values: { ...values, date: kept || values.date } },
-    { link, label: w.t.t(`Mail.openGroup`) },
+    { link, label: w.t.t(personal ? `Mail.openProfile` : `Mail.openGroup`) },
   ])
 }
 
@@ -754,7 +763,7 @@ export function contactMessageMail(
   return {
     to: input.to,
     ...(replyTo ? { replyTo } : {}),
-    subject: oneLine(`Website: ${input.service} from ${input.name}`).replace(ISOLATE_MARKS, ``),
+    subject: oneLine(`Website: ${input.service} from ${input.name}`).replace(BIDI_CONTROLS, ``),
     text: `${text}\n`,
     html: mailHtml(brand, html),
   }

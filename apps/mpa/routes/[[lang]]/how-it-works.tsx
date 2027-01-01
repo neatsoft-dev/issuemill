@@ -1,6 +1,6 @@
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { IconArrowRight } from "@spy4x/preact-icons"
-import { siteEnglishText } from "@ui/site-text.ts"
+import { siteEnglishText } from "@ui/newsletter/site-text.ts"
 import { InnerPage, innerPageJsonLd } from "../../components/inner-page.tsx"
 import { termLinks } from "../../components/term-links.tsx"
 import { HOW_IT_WORKS_VIDEO } from "../../demo-video.ts"

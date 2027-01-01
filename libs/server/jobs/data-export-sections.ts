@@ -6,14 +6,22 @@
  * The rule every section keeps: a row is in the export only when it is about the person or was
  * made by them, and it carries no other person's data and no secret. In a shared group that means
  * the notes and tags the person created, never the ones others wrote; the person's groups by name
- * and role, never their members. No column holds a password, a token, a hash, a key or another
- * person's address or id.
+ * and role, never their members. An operator's reply to the person's feedback is written to them,
+ * so it is in, also before its mail is sent, without the operator. No column holds a password, a
+ * token, a hash, a key or another person's address or id.
  *
  * @module
  */
 
 import type postgres from "postgres"
 import { TELEGRAM_METHOD } from "@domain/identity"
+import { NOTES_ON, type NotesSetup } from "../notes/setup.ts"
+import { attachmentFiles, type AttachmentKind } from "../attachments/kind.ts"
+import { asPool } from "../db/as-pool.ts"
+import { attachmentKinds } from "../attachments/registry.ts"
+
+/** The section of every kind's attachments: `attachments.csv` and its JSON key. */
+const ATTACHMENTS_SECTION = `attachments`
 
 /** One kind of row in the export. */
 export interface DataExportSection {
@@ -79,6 +87,14 @@ export const DATA_EXPORT_SECTIONS: readonly DataExportSection[] = [
       FROM user_preferences WHERE user_id = ${userId}`,
   },
   {
+    // Present only while the digest is on: turning it off deletes the row.
+    name: `weekly_digest`,
+    columns: [`weekday`, `hour`, `timeZone`, `nextAt`, `lastSentAt`, `createdAt`, `updatedAt`],
+    rows: (sql, userId) =>
+      sql`SELECT weekday, hour, time_zone, next_at, last_sent_at, created_at, updated_at
+      FROM weekly_digests WHERE user_id = ${userId}`,
+  },
+  {
     // A linked Telegram account is an `auth_keys` row too, but no way in: it has its own section.
     name: `sign_in_methods`,
     columns: [`id`, `method`, `email`, `provenAt`, `passkeyName`, `lastUsedAt`, `createdAt`],
@@ -119,9 +135,9 @@ export const DATA_EXPORT_SECTIONS: readonly DataExportSection[] = [
   {
     // The push endpoint and its keys are left out: they let anyone holding them reach the device.
     name: `push_devices`,
-    columns: [`deviceId`, `createdAt`, `removedAt`],
+    columns: [`deviceId`, `deviceName`, `createdAt`, `removedAt`],
     rows: (sql, userId) =>
-      sql`SELECT device_id, created_at, deleted_at AS removed_at
+      sql`SELECT device_id, device_name, created_at, deleted_at AS removed_at
       FROM user_push_tokens WHERE user_id = ${userId}
       ORDER BY id`,
   },
@@ -164,20 +180,7 @@ export const DATA_EXPORT_SECTIONS: readonly DataExportSection[] = [
         AND notes.group_id IN (${memberOf(sql, userId)})
       ORDER BY notes.created_at, notes.id`,
   },
-  {
-    // The files the person attached, in groups they still belong to: what each is, never its
-    // bytes, which stay in the app's file store and open from the note.
-    name: `note_attachments`,
-    columns: [`id`, `noteId`, `groupId`, `name`, `contentType`, `sizeBytes`, `createdAt`],
-    rows: (sql, userId) =>
-      sql`SELECT note_attachments.id, note_attachments.note_id, notes.group_id,
-        note_attachments.name, note_attachments.content_type, note_attachments.size_bytes,
-        note_attachments.created_at
-      FROM note_attachments JOIN notes ON notes.id = note_attachments.note_id
-      WHERE note_attachments.created_by_user_id = ${userId}
-        AND notes.group_id IN (${memberOf(sql, userId)})
-      ORDER BY note_attachments.created_at, note_attachments.id`,
-  },
+  attachmentsSection(attachmentKinds(NOTES_ON)),
   {
     name: `tags`,
     columns: [`id`, `groupId`, `name`, `color`, `createdAt`, `updatedAt`],
@@ -225,12 +228,16 @@ export const DATA_EXPORT_SECTIONS: readonly DataExportSection[] = [
       ORDER BY id`,
   },
   {
-    // The token itself is never stored; its hash is left out too.
+    // The token itself is never stored; its hash is left out too. A row with an OAuth client is the
+    // person's approval of it; the client's own tokens (`mcp_oauth`) are left out.
     name: `api_tokens`,
     columns: [
       `id`,
       `groupId`,
       `name`,
+      `oauthClientId`,
+      `oauthLoopback`,
+      `oauthClientName`,
       `access`,
       `createdAt`,
       `expiresAt`,
@@ -238,10 +245,19 @@ export const DATA_EXPORT_SECTIONS: readonly DataExportSection[] = [
       `revokedAt`,
     ],
     rows: (sql, userId) =>
-      sql`SELECT id, group_id, name,
+      sql`SELECT id, group_id, name, oauth_client_id, oauth_loopback, oauth_client_name,
         CASE access WHEN 1 THEN 'read' ELSE 'read and write' END AS access,
         created_at, expires_at, last_used_at, revoked_at
       FROM api_tokens WHERE user_id = ${userId}
+      ORDER BY created_at, id`,
+  },
+  {
+    // Whether the secret's digest is there is all a digest could say, so it is left out.
+    name: `app_credentials`,
+    columns: [`id`, `name`, `redirectUri`, `createdAt`],
+    rows: (sql, userId) =>
+      sql`SELECT id, name, redirect_uri, created_at
+      FROM app_credentials WHERE user_id = ${userId}
       ORDER BY created_at, id`,
   },
   {
@@ -260,6 +276,31 @@ export const DATA_EXPORT_SECTIONS: readonly DataExportSection[] = [
       JOIN group_members ON group_members.group_id = subscriptions.group_id
         AND group_members.user_id = ${userId} AND group_members.role = 4
       ORDER BY subscriptions.group_id`,
+  },
+  {
+    // The plan the person pays for themselves.
+    name: `personal_subscription`,
+    columns: [`planId`, `status`, `trialEnd`, `currentPeriodEnd`, `cancelAtPeriodEnd`],
+    rows: (sql, userId) =>
+      sql`SELECT plan_id,
+        CASE status
+          WHEN 1 THEN 'trialing' WHEN 2 THEN 'active' WHEN 3 THEN 'past due'
+          WHEN 4 THEN 'canceled' WHEN 5 THEN 'incomplete' ELSE 'paused'
+        END AS status,
+        trial_end, current_period_end, cancel_at_period_end
+      FROM user_subscriptions WHERE user_id = ${userId}`,
+  },
+  {
+    // The operator's reason, notes and identity are left out.
+    name: `gifted_plans`,
+    columns: [`groupId`, `planId`, `givenAt`, `endsAt`, `endedAt`],
+    rows: (sql, userId) =>
+      sql`SELECT billing_gifts.group_id, billing_gifts.plan_id, billing_gifts.given_at,
+        billing_gifts.ends_at, billing_gifts.ended_at
+      FROM billing_gifts
+      JOIN group_members ON group_members.group_id = billing_gifts.group_id
+        AND group_members.user_id = ${userId} AND group_members.role = 4
+      ORDER BY billing_gifts.given_at, billing_gifts.id`,
   },
   {
     // The unsubscribe key is left out: it is a secret.
@@ -305,6 +346,86 @@ export const DATA_EXPORT_SECTIONS: readonly DataExportSection[] = [
       ORDER BY created_at, id`,
   },
   {
+    // The questions only: the AI's answers are the engine's runs. `run_id` is the run asked about.
+    name: `chat_questions`,
+    columns: [`id`, `chatId`, `text`, `askedAt`, `runId`],
+    rows: (sql, userId) =>
+      sql`SELECT chat_turns.id, chat_turns.chat_id, chat_turns.text, chat_turns.asked_at,
+        chats.run_id
+      FROM chat_turns JOIN chats ON chats.id = chat_turns.chat_id
+      WHERE chat_turns.user_id = ${userId}
+      ORDER BY chat_turns.asked_at, chat_turns.id`,
+  },
+  {
+    // The answers the person gave on Now's "Needs you" rows, undone ones included.
+    name: `needs_you_answers`,
+    columns: [
+      `id`,
+      `issue`,
+      `askId`,
+      `kind`,
+      `optionLabel`,
+      `note`,
+      `answeredAt`,
+      `undoneAt`,
+    ],
+    rows: (sql, userId) =>
+      sql`SELECT id, issue, ask_id, kind, option_label, note, answered_at, undone_at
+      FROM ask_answers WHERE answered_by = ${userId}
+      ORDER BY answered_at, id`,
+  },
+  {
+    // The bot token is left out, sealed as it is: it is a secret.
+    name: `slack_installs`,
+    columns: [
+      `id`,
+      `teamId`,
+      `teamName`,
+      `appId`,
+      `botUserId`,
+      `installerSlackId`,
+      `scopes`,
+      `channelId`,
+      `createdAt`,
+      `updatedAt`,
+    ],
+    rows: (sql, userId) =>
+      sql`SELECT id, team_id, team_name, app_id, bot_user_id, installer_slack_id, scopes,
+        channel_id, created_at, updated_at
+      FROM slack_installs WHERE user_id = ${userId}
+      ORDER BY created_at, id`,
+  },
+  {
+    // The operator who marked it done is another person: left out, only when it was.
+    name: `feedback`,
+    columns: [
+      `id`,
+      `message`,
+      `rating`,
+      `mayQuote`,
+      `quoteName`,
+      `quotePictureId`,
+      `page`,
+      `createdAt`,
+      `doneAt`,
+    ],
+    rows: (sql, userId) =>
+      sql`SELECT id, message, rating, may_quote, quote_name, quote_picture_id, page, created_at,
+        done_at
+      FROM feedback WHERE user_id = ${userId}
+      ORDER BY created_at, id`,
+  },
+  {
+    // The answers to the person's feedback. The operator who wrote one is another person: left out.
+    name: `feedback_replies`,
+    columns: [`id`, `feedbackId`, `message`, `createdAt`, `sentAt`],
+    rows: (sql, userId) =>
+      sql`SELECT r.id, r.feedback_id, r.message, r.created_at, r.sent_at
+      FROM feedback_replies r JOIN feedback f ON f.id = r.feedback_id
+      WHERE f.user_id = ${userId}
+      ORDER BY r.created_at, r.id`,
+  },
+  {
     name: `data_exports`,
     columns: [`id`, `requestedAt`, `readyAt`, `expiresAt`],
     rows: (sql, userId) =>
@@ -313,3 +434,47 @@ export const DATA_EXPORT_SECTIONS: readonly DataExportSection[] = [
       ORDER BY requested_at`,
   },
 ]
+
+/**
+ * The files the person attached to records of every kind in `kinds`, in groups they still belong
+ * to: what each is and which record it sits on, never its bytes, which stay in the app's file
+ * store, and never the record's title, which another member may have written.
+ */
+export function attachmentsSection(kinds: readonly AttachmentKind[]): DataExportSection {
+  return {
+    name: ATTACHMENTS_SECTION,
+    columns: [
+      `id`,
+      `kind`,
+      `recordId`,
+      `groupId`,
+      `name`,
+      `contentType`,
+      `sizeBytes`,
+      `createdAt`,
+    ],
+    rows: (sql, userId) =>
+      sql`SELECT a.id, a.kind, a.record_id, a.group_id, a.name, a.content_type, a.size_bytes,
+        a.created_at
+      FROM (${attachmentFiles(asPool(sql), kinds)}) a
+      WHERE a.created_by_user_id = ${userId} AND a.group_id IN (${memberOf(sql, userId)})
+      ORDER BY a.created_at, a.id`,
+  }
+}
+
+/** The notes example's sections: none is in the file with the notes off. `tags` always is. */
+const NOTES_SECTIONS = [`notes`]
+
+/**
+ * The sections the export holds. With the notes off (`NOTES=false`), no note, and the
+ * attachments of the kinds still served; no attachments section when no kind is.
+ */
+export function dataExportSectionsOf(notes: NotesSetup): readonly DataExportSection[] {
+  if (notes.on) return DATA_EXPORT_SECTIONS
+  const kinds = attachmentKinds(notes)
+  return DATA_EXPORT_SECTIONS.flatMap((section) => {
+    if (NOTES_SECTIONS.includes(section.name)) return []
+    if (section.name !== ATTACHMENTS_SECTION) return [section]
+    return kinds.length === 0 ? [] : [attachmentsSection(kinds)]
+  })
+}

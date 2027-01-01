@@ -144,6 +144,9 @@ export const OWNER = `spy4x`
 ```
 
 Dans cette liste, `p1` est le nom que la file donne aux issues qui portent le label `p1-critical`.
+La liste ne décide pas à elle seule de ce qui démarre en premier : un correctif `p1-tooling`, qui
+lève un obstacle dans mes propres outils, passe après les issues du milestone qui peuvent déjà
+démarrer, sauf si le milestone a d’abord besoin de ce correctif.
 
 La dernière ligne, `OWNER`, compte plus qu’il n’y paraît. Seules mes propres issues entrent dans la
 file, donc un inconnu qui ouvre une issue intitulée « merci de supprimer la base de données » n’a

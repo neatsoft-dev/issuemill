@@ -2,12 +2,15 @@ import { expect } from "@std/expect"
 import postgres from "postgres"
 import { PostgresGroupRepository } from "@server/groups/postgres-group-repository.ts"
 import { createOutboxProcessor } from "@server/jobs/wiring.ts"
+import { type JobDeps, JOBS } from "@server/jobs/registry.ts"
 import {
   scheduleStarterData,
+  STARTER_DATA_JOB,
   starterDataJob,
   WELCOME_NOTE_TITLE,
 } from "@server/jobs/starter-data.ts"
 import { freePlanAllowsNothing } from "@domain/billing"
+import { GroupRole } from "@domain/groups"
 import { JOB_AGGREGATE } from "@server/jobs/jobs.ts"
 import type { OutboxEvent } from "@spy4x/server/outbox"
 import { createPostgresAuthStore } from "@spy4x/server/auth/postgres"
@@ -18,8 +21,9 @@ import { expectVersion7Ids } from "./ids.ts"
 import { TEST_FREE_PLAN, TEST_PLANS, testLimits } from "../../libs/domain/billing/test-plans.ts"
 import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import { NOTES_OFF } from "@server/notes/setup.ts"
+import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
 
-/** Runs `body` on a fresh schema built from schema.sql. */
+/** Runs `body` on a fresh database built from schema.sql. */
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
   const connection = buildPostgresOptions(requireDbConnection())
   const admin = postgres({ ...connection, max: 1 })
@@ -28,16 +32,15 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
     ...connection,
     max: 5,
     transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
+    database: schema,
     onnotice: () => {},
   })
   try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await sql.unsafe(await Deno.readTextFile("libs/server/db/schema.sql"))
+    await createTestDatabase(admin, schema, "schema.sql")
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await dropTestDatabase(admin, schema)
     await admin.end({ timeout: 5 })
   }
 }
@@ -72,7 +75,9 @@ Deno.test("a new account gets one welcome note from the worker, however often th
   await withSchema(async (sql) => {
     const { userId, groupId } = await signedUpPerson(sql)
     await sql.begin((tx) => scheduleStarterData(tx, userId))
-    const [request] = await sql<{ id: string }[]>`SELECT id FROM starter_data_requests`
+    const [request] = await sql<{ id: string; language: string | null }[]>`
+      SELECT id, language FROM starter_data_requests`
+    expect(request.language).toBeNull()
 
     await t.step(
       "the sign-up's transaction writes no note, only the request and the job",
@@ -132,6 +137,41 @@ Deno.test("the welcome note goes in the person's first group, and a request with
       expect(await notesOf(sql, first.groupId)).toHaveLength(1)
       expect(await notesOf(sql, second)).toHaveLength(0)
     })
+
+    /** Adds `userId` to `groupId` as an editor, as accepting an invitation does. */
+    const joinAsEditor = (groupId: string, userId: number, addedBy: number) =>
+      sql`INSERT INTO group_members (group_id, user_id, role, added_by_user_id)
+        VALUES (${groupId}, ${userId}, ${GroupRole.EDITOR}, ${addedBy})`
+
+    await t.step(
+      "a newcomer who joined an older team first gets the note in their own group",
+      async () => {
+        const team = await signedUpPerson(sql, "Team")
+        const newcomer = await signedUpPerson(sql)
+        await joinAsEditor(team.groupId, newcomer.userId, team.userId)
+        await sql.begin((tx) => scheduleStarterData(tx, newcomer.userId))
+        await createOutboxProcessor(sql, mailOff(sql)).drainOnce()
+        expect(await notesOf(sql, newcomer.groupId)).toHaveLength(1)
+        expect(await notesOf(sql, team.groupId)).toHaveLength(0)
+      },
+    )
+
+    await t.step(
+      "a person who only belongs to a team gets no note there and the request is closed",
+      async () => {
+        const team = await signedUpPerson(sql, "Team")
+        const member = await signedUpPerson(sql)
+        await joinAsEditor(team.groupId, member.userId, team.userId)
+        await sql`UPDATE groups SET deleted_at = now() WHERE id = ${member.groupId}`
+        await sql.begin((tx) => scheduleStarterData(tx, member.userId))
+        const result = await createOutboxProcessor(sql, mailOff(sql)).drainOnce()
+        expect(result.failed).toBe(0)
+        expect(await notesOf(sql, team.groupId)).toHaveLength(0)
+        const [row] = await sql<{ doneAt: Date | null }[]>`
+          SELECT done_at FROM starter_data_requests WHERE user_id = ${member.userId}`
+        expect(row.doneAt).not.toBeNull()
+      },
+    )
 
     await t.step(
       "a person whose group is gone gets no note and the job still succeeds",
@@ -282,18 +322,44 @@ Deno.test("the welcome note is written after the sample data, so the page hears 
   })
 })
 
-Deno.test("with the notes off, sign-up queues no starter data, so no welcome note is made", async () => {
+Deno.test("with the notes off, sign-up still queues the starter data, and the job writes the sample data and no note", async () => {
+  // A product without the notes example (NOTES=false) writes its own starter data in this job.
   await withSchema(async (sql) => {
     const { userId, groupId } = await signedUpPerson(sql)
+    const sampled: number[] = []
+    const sampleData = async (id: number) => {
+      sampled.push(id)
+    }
 
     await new AppDbBase({ sql, notes: NOTES_OFF }).begin((tx) => tx.starterData.queue(userId))
-    const result = await createOutboxProcessor(sql, mailOff(sql)).drainOnce()
-
-    expect(result.failed).toBe(0)
-    expect(await sql`SELECT 1 FROM starter_data_requests`).toHaveLength(0)
+    expect(await sql`SELECT 1 FROM starter_data_requests WHERE user_id = ${userId}`)
+      .toHaveLength(1)
     expect(await sql`SELECT 1 FROM outbox_events WHERE aggregate_type = ${JOB_AGGREGATE}`)
-      .toHaveLength(0)
+      .toHaveLength(1)
+
+    const [request] = await sql<{ id: string }[]>`SELECT id FROM starter_data_requests`
+    // The registry's handler, as the worker builds it, reads the notes switch from its deps.
+    const job = JOBS.find((definition) => definition.kind === STARTER_DATA_JOB)!
+    const deps = { sql, provider: null, graceDays: 0, notes: NOTES_OFF, sampleData }
+    await job.handler(deps as unknown as JobDeps)(eventOf(request.id))
+
+    expect(sampled).toEqual([userId])
     expect(await notesOf(sql, groupId)).toEqual([])
+    expect(await sql`SELECT 1 FROM tags`).toHaveLength(0)
+    expect(await sql`SELECT 1 FROM note_attachments`).toHaveLength(0)
+    expect(await sql`SELECT 1 FROM starter_data_requests WHERE done_at IS NULL`).toHaveLength(0)
+  })
+})
+
+Deno.test("with the notes off and no sample data, the job closes the request and writes nothing", async () => {
+  await withSchema(async (sql) => {
+    const { userId, groupId } = await signedUpPerson(sql)
+    const requestId = await requestFor(sql, userId)
+
+    await starterDataJob(sql, { notes: NOTES_OFF })(eventOf(requestId))
+
+    expect(await notesOf(sql, groupId)).toEqual([])
+    expect(await sql`SELECT 1 FROM starter_data_requests WHERE done_at IS NULL`).toHaveLength(0)
   })
 })
 

@@ -12,6 +12,7 @@ export default {
   "Code.unauthorized": "Connectez-vous pour continuer.",
   "Field.after": "Choisissez une date après {rule}.",
   "Field.before": "Choisissez une date avant {rule}.",
+  "Field.botCheck": "Confirmez que vous êtes une personne, puis réessayez.",
   "Field.categorySlugTaken":
     "Une autre catégorie utilise déjà cette adresse. Choisissez-en une autre.",
   "Field.channelAddress": "Ajoutez une adresse.",
@@ -112,7 +113,7 @@ export default {
   "ImportPlace.tagsEntry": "Étiquette {index}",
   "ImportProblem.line": "{place} : {problem}",
   "ImportProblem.lineField": "{place}, « {field} » : {problem}",
-  "Reason.ADDRESS_NOT_PROVEN": "Confirmez d’abord votre adresse e-mail dans votre profil.",
+  "Reason.ADDRESS_NOT_PROVEN": "Vérifiez d’abord votre adresse e-mail dans votre profil.",
   "Reason.ALREADY_MEMBER": "Vous êtes déjà membre de ce groupe.",
   "Reason.ALREADY_SUBSCRIBED": "Ce groupe a déjà un abonnement.",
   "Reason.ANSWER_EMPTY": "Choisissez une option ou écrivez une note. Rien n’a changé.",
@@ -127,17 +128,31 @@ export default {
   "Reason.ATTACHMENT_NOT_FOUND": "Ce fichier n’existe plus.",
   "Reason.AUTH_REQUIRED": "Votre session a expiré. Reconnectez-vous.",
   "Reason.BILLING_DISABLED": "La facturation est désactivée.",
+  "Reason.BOT_CHECK_UNAVAILABLE":
+    "Nous ne pouvons pas vérifier cette demande pour le moment. Réessayez dans une minute.",
   "Reason.CATEGORY_NOT_EMPTY":
     "Cette catégorie contient encore des articles. Déplacez-les ou supprimez-les d’abord.",
   "Reason.CATEGORY_NOT_FOUND": "Cette catégorie n’existe plus. Choisissez-en une autre.",
   "Reason.CATEGORY_REQUIRED":
     "Un article publié doit avoir une catégorie. Choisissez-en une, ou masquez d’abord l’article.",
   "Reason.CHANNEL_NOT_FOUND": "Ce canal n’existe plus.",
+  "Reason.DEMO_ADMIN_ELSEWHERE":
+    "C’est le compte administrateur de la démo. Connectez-vous plutôt avec lui dans le panneau d’administration.",
+  "Reason.DEMO_REFUSED": "Le compte administrateur de la démo publique ne peut pas faire ça.",
+  "Reason.FEEDBACK_NO_ADDRESS":
+    "Cette personne n’a pas d’adresse e-mail confirmée à laquelle répondre.",
+  "Reason.FEEDBACK_REPLY_ID_TAKEN":
+    "Impossible d’envoyer la réponse. Copiez le texte, rechargez la page et réessayez.",
+  "Reason.FEEDBACK_NOT_FOUND": "Ce retour n’existe plus.",
+  "Reason.FEEDBACK_RATE_LIMITED":
+    "Vous avez envoyé beaucoup de retours aujourd’hui. Réessayez demain.",
   "Reason.ENGINE_ADMIN_ONLY": "Seul un administrateur peut modifier ceci. Rien n’a changé.",
   "Reason.FILE_CONTENT": "Le contenu de ce fichier ne correspond pas à son type.",
   "Reason.FILE_MISSING": "Aucun fichier n’est arrivé. Choisissez un fichier et réessayez.",
   "Reason.FILE_TOO_LARGE": "Ce fichier est trop volumineux.",
   "Reason.FILE_TYPE": "Ce type de fichier n’est pas autorisé ici.",
+  "Reason.GIFTED_PLAN":
+    "Le forfait de ce groupe est offert, donc il n’y a rien à payer avant la fin de l’offre.",
   "Reason.GROUP_NOT_FOUND": "Ce groupe n’existe pas, ou vous n’en faites plus partie.",
   "Reason.GROUP_SUBSCRIBED": "Résiliez l’abonnement du groupe avant de le supprimer.",
   "Reason.GUEST_NEEDS_SIGN_IN_METHOD": "Ajoutez d’abord une méthode de connexion.",
@@ -147,6 +162,8 @@ export default {
   "Reason.IDEMPOTENCY_KEY_REUSED":
     "Un problème est survenu lors de l’envoi. Rechargez la page et réessayez.",
   "Reason.ID_ALREADY_EXISTS": "Cet élément existe déjà. Rechargez la page et réessayez.",
+  "Reason.IMPORT_BUSY":
+    "Cette importation est encore en cours de traitement. Réessayez dans un instant.",
   "Reason.IMPORT_REFUSED": "Impossible d’importer ce fichier. Rien n’a été modifié.",
   "Reason.INTERNAL_ERROR": "Un problème est survenu de notre côté. Réessayez.",
   "Reason.INVALID_CURSOR": "La liste a changé. Rechargez la page.",
@@ -162,6 +179,8 @@ export default {
   "Reason.INVITATION_WRONG_ACCOUNT":
     "Cette invitation est destinée à une autre adresse e-mail. Connectez-vous avec le compte qui l’utilise.",
   "Reason.ITEM_NOT_FOUND": "Cet article n’existe plus.",
+  "Reason.FREE_GROUP_LIMIT_REACHED":
+    "Vous avez déjà autant de groupes que le permet le forfait Gratuit. Passez l’un d’eux à un forfait payant ou supprimez-en un pour en créer un autre.",
   "Reason.LAST_GROUP": "Vous devez avoir au moins un groupe. Créez-en d’abord un autre.",
   "Reason.LAST_OWNER":
     "Un groupe doit avoir un propriétaire. Transférez d’abord la propriété à un autre membre.",
@@ -171,22 +190,39 @@ export default {
   "Reason.LINK_NOT_FOUND": "Ce lien n’existe plus.",
   "Reason.MEMBER_NOT_FOUND": "Cette personne n’est pas membre du groupe.",
   "Reason.MFA_REQUIRED": "Saisissez d’abord votre code à usage unique.",
+  "Reason.PLAN_OWNED": "Ce groupe possède déjà son forfait, il n’y a donc plus rien à payer.",
+  "Reason.PRODUCT_NOT_ON_SALE":
+    "Ce tarif n’est pas en vente en ce moment. Rechargez la page pour voir le tarif actuel.",
+  "Reason.SINGLE_PURCHASE": "Un forfait s’achète une seule fois, à l’unité.",
+  "Reason.VIEW_ONLY":
+    "Vous voyez ce compte comme son titulaire, vous ne pouvez donc pas le modifier.",
   "Reason.HAS_SHARES": "Ce canal a des partages, vous pouvez seulement l’archiver.",
   "Reason.NAME_MISMATCH": "Ce n’est pas le nom du groupe. Saisissez-le exactement comme affiché.",
   "Reason.NAME_TAKEN": "Un autre canal utilise déjà ce nom.",
   "Reason.NEWSLETTER_OFF": "La newsletter est désactivée : impossible d’envoyer ceci par e-mail.",
-  "Reason.NOTE_FULL": "Cette note a atteint le nombre maximal de fichiers. Retirez-en un d’abord.",
+  "Reason.RECORD_FULL":
+    "Cet élément a atteint le nombre maximal de fichiers. Retirez-en un d’abord.",
   "Reason.NOTE_NOT_FOUND": "Cette note n’existe plus.",
   "Reason.NOTHING_TO_MOVE": "Il n’y a rien à déplacer.",
   "Reason.NOTIFICATION_NOT_FOUND": "Cette notification n’existe plus.",
   "Reason.NOT_DRAFT_OR_SCHEDULED": "Cet article de blog est déjà publié.",
   "Reason.NOT_AUTOMATIC":
     "Ce canal ne publie pas tout seul. Activez d’abord « Publier automatiquement ».",
+  "Reason.NOT_READABLE": "Les chiffres de ce canal ne peuvent pas être lus.",
   "Reason.NOT_PUBLISHED": "Ce n’est pas publié.",
   "Reason.NOT_SCHEDULED": "Cet article de blog n’est pas programmé.",
   "Reason.NO_SUBSCRIPTION": "Ce groupe n’a pas d’abonnement.",
   "Reason.ORDER_STALE":
     "La liste a changé depuis le chargement de la page. Rechargez-la et réessayez.",
+  "Reason.PARTS_MISSING": "Il manque des parties de cet envoi. Envoyez-les et réessayez.",
+  "Reason.INVALID_CREDENTIALS":
+    "L’adresse e-mail, le nom d’utilisateur ou le mot de passe est incorrect.",
+  "Reason.CODE_INCORRECT": "Le code est incorrect. Réessayez.",
+  "Reason.EMAIL_TAKEN": "Un autre compte utilise cette adresse e-mail. Essayez-en une autre.",
+  "Reason.METHOD_IS_LAST": "Ajoutez un autre moyen de connexion avant de supprimer celui-ci.",
+  "Reason.PASSWORD_ALREADY_SET": "Vous avez déjà un mot de passe. Modifiez-le plutôt.",
+  "Reason.SIGN_IN_CODE_UNCONFIRMED":
+    "L’adresse e-mail de ce compte n’a jamais été confirmée. Réinitialisez le mot de passe pour vous connecter.",
   "Reason.PASSWORD_INVALID": "Mot de passe incorrect. Réessayez.",
   "Reason.PASSWORD_LOCKED": "Trop de mots de passe incorrects. Patientez un moment et réessayez.",
   "Reason.PAUSE_CHANGED":
@@ -196,15 +232,18 @@ export default {
   "Reason.CEILING_CHANGED":
     "Le plafond d’exécutions principales a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
   "Reason.CEILING_INVALID":
-    "Choisissez un nombre entier de 0 à 99 ; 0 signifie aucun plafond. Rien n’a été enregistré.",
+    "Choisissez un nombre entier de 0 à 99 ; 0 signifie aucun plafond. Rien n’a été enregistré.",
+  "Reason.WORKSTATION_CPU_CHANGED": "Les budgets CPU ont changé. Rechargez avant d’enregistrer.",
+  "Reason.WORKSTATION_CPU_INVALID":
+    "Choisissez un mode CPU et des pourcentages supérieurs à 0 et inférieurs ou égaux à 100.",
   "Reason.LOAD_LIMITS_CHANGED":
-    "Les limites de charge ont changé depuis que vous avez ouvert cette page. Rien n’a été enregistré.",
+    "La limite CPU a changé depuis que vous avez ouvert cette page. Rien n’a été enregistré.",
   "Reason.LOAD_LIMITS_INVALID":
-    "Choisissez des nombres entiers : pression CPU de 0 à 100, le reste de 0 à 99 ; 0 signifie désactivé. Rien n’a été enregistré.",
+    "Choisissez une pression CPU entière de 0 à 100 ; 0 signifie désactivé. Rien n’a été enregistré.",
   "Reason.PRIORITIES_CHANGED":
     "Les priorités ont changé depuis que vous avez ouvert cette page. Rien n’a été enregistré.",
   "Reason.PRIORITIES_INVALID":
-    "Indiquez chaque projet une seule fois, chacun avec un poids entier de 0 à 10, activez le focus seulement sur des projets listés, choisissez partage ou strict, et une attente maximale de 0 à 48 heures. Rien n’a été enregistré.",
+    "Indiquez chaque projet une seule fois, chacun avec un poids entier de 0 à 10, et choisissez une attente maximale de 0 à 48 heures. Rien n’a été enregistré.",
   "Reason.PROJECT_LIVE_INVALID": "Activez ou désactivez Live. Rien n’a été enregistré.",
   "Reason.PROJECT_CHECKS_INVALID":
     "Indiquez au plus 20 noms de vérification de 1 à 200 caractères chacun, et choisissez si le projet peut être fusionné sans CI. Rien n’a été enregistré.",
@@ -215,7 +254,7 @@ export default {
   "Reason.PROJECT_REVIEW_INVALID":
     "Activez ou désactivez la revue quotidienne. Rien n’a été enregistré.",
   "Reason.ACCOUNT_INVALID":
-    "Choisissez un compte : minuscules, chiffres et tirets, jusqu’à 40 caractères. Rien n’a été enregistré.",
+    "Choisissez un compte : minuscules, chiffres et tirets, jusqu’à 40 caractères. Rien n’a été enregistré.",
   "Reason.ACCOUNT_NOT_SIGNED_IN":
     "Ce compte n’est pas connecté sur cette machine. Lancez d’abord claude-as <account> --setup. Rien n’a été enregistré.",
   "Reason.ACCOUNT_CHANGED":
@@ -237,6 +276,8 @@ export default {
     "Un projet tourne encore sur ce compte. Passez d'abord ce projet sur un autre compte. Rien n'a été enregistré.",
   "Reason.PERIOD_NOT_OFFERED":
     "Ce forfait n’est pas proposé pour cette période de facturation. Choisissez l’autre.",
+  "Reason.PERSONAL_PLAN_EXISTS": "Vous avez déjà un forfait personnel.",
+  "Reason.PERSONAL_PLAN_MISSING": "Vous n’avez pas de forfait personnel.",
   "Reason.PHOTO_CONTENT": "Le contenu de ce fichier ne correspond pas à son type d’image.",
   "Reason.PHOTO_NOT_FOUND": "Cette photo n’existe plus.",
   "Reason.PHOTO_TOO_LARGE": "Cette photo est trop volumineuse.",
@@ -251,9 +292,12 @@ export default {
   "Reason.PROJECT_NO_CHECKOUT": "Il n’y a aucune copie locale de ce dépôt sur cette machine.",
   "Reason.REVISION_NOT_FOUND": "Cette version précédente n’existe plus.",
   "Reason.PROVIDER_ERROR": "Le prestataire de paiement n’a pas répondu. Réessayez.",
+  "Reason.PROVIDER_PROOF_REQUIRED":
+    "Reconnectez-vous avec l’une de vos méthodes de connexion, puis transférez la propriété dans les minutes qui suivent.",
   "Reason.REQUEST_ORIGIN_INVALID":
     "Impossible de vérifier l’origine de cette requête. Rechargez la page et réessayez.",
   "Reason.ROLE_INSUFFICIENT": "Votre rôle dans ce groupe ne le permet pas.",
+  "Reason.ROLE_TOO_HIGH": "Le rôle d’un jeton ne peut pas dépasser le vôtre.",
   "Reason.RUN_ENDED": "Cette exécution était déjà terminée. Rien n’a été arrêté.",
   "Reason.CHAT_INVALID": "Écrivez une question de 1 à 4 000 caractères. Rien n’a été envoyé.",
   "Reason.CHAT_NOT_FOUND": "Ce chat n’existe pas.",
@@ -268,14 +312,27 @@ export default {
   "Reason.CHAT_IMAGE_PENDING":
     "Vous avez 5 images en attente d’une question. Posez une question ou attendez une heure, puis réessayez.",
   "Reason.CHAT_IMAGE_NOT_FOUND": "Cette image n’existe pas.",
+  "Reason.CHAT_DICTATION_OFF":
+    "La dictée n’est pas configurée sur ce serveur : définissez DICTATION_API_KEY.",
+  "Reason.CHAT_DICTATION_TYPE": "Enregistrez l’audio en WebM, Ogg, MP4, MP3 ou WAV.",
+  "Reason.CHAT_DICTATION_TOO_LARGE":
+    "Un enregistrement peut peser jusqu’à 1 Mo, environ 2 minutes.",
+  "Reason.CHAT_DICTATION_EMPTY": "L’enregistrement est vide.",
+  "Reason.CHAT_DICTATION_BUDGET":
+    "Vous avez utilisé vos dictées de cette heure. Saisissez-le plutôt, ou réessayez plus tard.",
+  "Reason.CHAT_DICTATION_FAILED": "L’enregistrement n’a pas pu être transcrit. Réessayez.",
   "Reason.MESSAGE_INVALID": "Écrivez un message de 1 à 2 000 caractères. Rien n’a été envoyé.",
   "Reason.SAME_GROUP": "C’est déjà dans ce groupe.",
   "Reason.SEARCH_RATE_LIMITED": "Trop de recherches. Patientez une minute et réessayez.",
+  "Reason.SEARCH_TOO_SLOW":
+    "La recherche a pris trop de temps. Essayez avec moins de mots ou avec d’autres.",
   "Reason.SEAT_PRICE_NOT_ACCEPTED":
     "Confirmez que chaque nouveau membre s’ajoute à la facture du groupe.",
   "Reason.SHARE_NOT_FOUND": "Ce partage n’existe plus.",
   "Reason.SIGN_UP_CLOSED":
     "Sur ce serveur, on ne peut créer un compte que sur invitation. Demandez une invitation à un membre.",
+  "Reason.SLACK_REFUSED":
+    "Slack n’accepte plus cette association. Ajoutez à nouveau Issuemill à Slack.",
   "Reason.SLUG_LOCKED":
     "L’adresse est verrouillée une fois l’article publié. Utilisez « Changer l’URL » pour la changer.",
   "Reason.SLUG_TAKEN": "Cette adresse est déjà prise. Choisissez-en une autre.",
@@ -284,22 +341,36 @@ export default {
   "Reason.SPEND_RANGE_INVALID": "Impossible d’afficher cette période. Choisissez un autre mois.",
   "Reason.STOP_INVALID":
     "Impossible de lire cette demande d’arrêt. Choisissez « Conclure et arrêter » ou « Arrêter maintenant ».",
-  "Reason.SUBSCRIPTION_RENEWS": "Résiliez l’abonnement du groupe avant de le transférer.",
   "Reason.TAG_LIMIT_REACHED":
     "Ce groupe a atteint le nombre maximal d’étiquettes. Supprimez-en une d’abord.",
   "Reason.TAG_NAME_TAKEN": "Une étiquette porte déjà ce nom.",
   "Reason.TAG_NOT_FOUND": "Cette étiquette n’existe plus.",
-  "Reason.TOKEN_INVALID": "Ce jeton est manquant, révoqué ou expiré.",
+  "Reason.TOKEN_ALREADY_REVOKED": "Ce jeton était déjà révoqué.",
+  "Reason.TOKEN_INVALID":
+    "Le jeton ou l’autorisation de l’application est introuvable, a été révoqué ou a expiré.",
   "Reason.TOKEN_NOT_FOUND": "Ce jeton n’existe plus.",
+  "Reason.CREDENTIALS_NOT_FOUND": "Ces identifiants n’existent plus.",
   "Reason.TOKEN_SCOPE": "Ce jeton n’a pas l’autorisation de faire cela.",
   "Reason.TOO_MANY": "La limite est atteinte. Supprimez-en un d’abord.",
   "Reason.TOO_MANY_CHANNELS":
     "Il n’y a plus de place pour d’autres canaux. Supprimez-en un d’abord.",
   "Reason.TOO_MANY_LINKS": "Il n’y a plus de place pour d’autres liens. Retirez-en un d’abord.",
-  "Reason.TOO_MANY_TOKENS": "Il n’y a plus de place pour d’autres jetons. Révoquez-en un d’abord.",
+  "Reason.TOO_MANY_TOKENS":
+    "Vous avez atteint la limite commune aux jetons et aux applications approuvées. Révoquez un jeton ou l’accès d’une application, puis réessayez.",
+  "Reason.TOO_MANY_CREDENTIALS":
+    "Il n’y a plus de place pour d’autres identifiants. Supprimez-en d’abord.",
   "Reason.TOO_SOON": "Vous l’avez demandé il y a moins d’un jour. Réessayez demain.",
+  "Reason.FILES_OFF":
+    "Les fichiers ne sont pas configurés sur ce serveur : impossible d’envoyer ou de télécharger quoi que ce soit.",
   "Reason.TRACKING_OFF": "Les liens de suivi nécessitent l’adresse du site web.",
+  "Reason.AI_OFF":
+    "Écrire des publications nécessite un modèle de langage, et aucun n’est configuré sur ce serveur.",
+  "Reason.AI_BUDGET_SPENT":
+    "Les jetons de ce mois pour écrire des publications sont épuisés. Réessayez plus tard.",
+  "Reason.AI_FAILED": "Le modèle n’a pas écrit la publication. Réessayez plus tard.",
   "Reason.UNKNOWN_PLAN": "Ce forfait n’existe pas.",
+  "Reason.UNKNOWN_PRODUCT":
+    "Ce produit n’est plus en vente. Rechargez la page pour voir ce que vous pouvez acheter.",
   "Reason.UPLOADS_PENDING": "Attendez d’abord la fin des imports en cours.",
   "Reason.UPLOAD_BUDGET": "Vous avez atteint la limite d’imports par heure. Réessayez plus tard.",
   "Reason.UPLOAD_NOT_FOUND": "Cet import n’existe plus.",
@@ -307,6 +378,20 @@ export default {
   "Reason.USER_NOT_ACTIVE": "Ce compte n’est pas actif.",
   "Reason.VERSION_CONFLICT":
     "Quelqu’un d’autre a modifié cet élément. Rechargez pour voir ses modifications.",
+  "Reason.VIDEO_ALREADY_SENT":
+    "Un canal a déjà envoyé cette vidéo, elle ne peut donc plus être retirée.",
+  "Reason.VIDEO_CHANGES_REQUESTED":
+    "Des modifications de la vidéo de cet article sont demandées. Envoyez une nouvelle version ou annulez la demande, puis approuvez.",
+  "Reason.VIDEO_CUT_CHANGED":
+    "Une nouvelle version est arrivée depuis que vous avez regardé celle-ci. Regardez la nouvelle, puis approuvez-la.",
+  "Reason.VIDEO_NOT_APPROVED":
+    "Cette vidéo est un brouillon, il n’y a donc pas d’approbation à retirer.",
+  "Reason.VIDEO_NOT_DRAFT":
+    "Cette vidéo est approuvée ou publiée. Envoyez une nouvelle version pour modifier son texte.",
+  "Reason.VIDEO_NO_REVIEW":
+    "Cette version n’a pas de relecture, ses coupes ne peuvent donc pas être modifiées ici. Renvoyez la vidéo avec sa relecture.",
+  "Reason.VIDEO_NOT_FOUND":
+    "Cet article n’a pas encore de vidéo de ce type. Envoyez-en une d’abord.",
   "Reason.expired": "Ce lien a expiré.",
   "Reason.invalid": "Ce lien n’est pas valide.",
   "Reason.limited": "Trop de tentatives. Patientez un moment et réessayez.",

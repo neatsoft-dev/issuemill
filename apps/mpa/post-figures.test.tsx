@@ -2,7 +2,8 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { type } from "arktype"
 import { renderToString } from "preact-render-to-string"
-import { TEST_PRO_PLAN } from "../../libs/domain/billing/test-plans.ts"
+import { PLANS, PRO_PLAN_ID } from "@domain/billing"
+import { formatMoney } from "@spy4x/platform/universal/money-core"
 import { renderBlogBody } from "@server/blog/render.ts"
 import { readSeedPosts } from "@server/blog/seed-posts.ts"
 import { denoFileSystem } from "@spy4x/platform/server/deno-fs"
@@ -15,7 +16,12 @@ import {
   resolveBody,
 } from "./post-figures.tsx"
 import { figureCatalog, siteTranslator } from "./languages.ts"
-import { PRO_MAX_MEMBERS, PRO_PRICE } from "./islands/post/CostCalculator.tsx"
+import {
+  fallback as costFallback,
+  monthlyCost,
+  PRO_MAX_MEMBERS,
+  PRO_PRICE,
+} from "./islands/post/CostCalculator.tsx"
 import HostingCost, {
   fallback as hostingFallback,
   managedMonthly,
@@ -121,6 +127,16 @@ describe(`feedHtml`, () => {
     )
   })
 
+  it(`makes both addresses of a linked picture absolute`, () => {
+    const html = `<a href="/shots/a.png"><img src="/shots/a.png" alt="A"></a>`
+    const { parts } = resolveBody([{ kind: `html`, html }], [], figures)
+
+    expect(feedHtml(parts, `https://www.example.com/blog/a`, t)).toBe(
+      `<a href="https://www.example.com/shots/a.png">` +
+        `<img src="https://www.example.com/shots/a.png" alt="A"></a>`,
+    )
+  })
+
   it(`makes every relative link and image address absolute, and leaves the rest of the HTML alone (#416)`, () => {
     const html = `<p>See <a href="/docs/x" title="T">docs</a>, <a href="#part">this</a>, ` +
       `<a href="other-post">that</a>, <a href="https://example.org/a?b=1&amp;c=2">out</a> and ` +
@@ -165,11 +181,17 @@ describe(`Seed's own posts`, () => {
 })
 
 describe(`CostCalculator`, () => {
-  it(`uses Seed's own Pro plan, as the test catalog keeps it: its price per member and its most members`, () => {
-    const pro = TEST_PRO_PLAN
+  it(`prices the figure and its feed sentence with Pro as PLANS sells it: per member, up to its most members`, () => {
+    const pro = PLANS.find((plan) => plan.id === PRO_PLAN_ID)
+    if (!pro) throw new Error(`PLANS has no Pro plan`)
+    const money = (amount: number) => formatMoney(amount, pro.currency, `en`)
 
     expect(PRO_PRICE).toEqual({ amount: pro.amount, currency: pro.currency })
     expect(PRO_MAX_MEMBERS).toBe(pro.entitlements.limits.maxMembers)
+    expect(monthlyCost(4)).toBe(4 * pro.amount)
+    const sentence = costFallback({ members: 4 }, siteTranslator(`en`))
+    expect(sentence).toContain(money(4 * pro.amount))
+    expect(sentence).toContain(money(pro.amount))
   })
 })
 
@@ -233,6 +255,19 @@ describe(`HostingCost`, () => {
     expect(hostingFallback({ server: `cpx42`, developers: 1 }, siteTranslator(`en`))).toContain(
       `The managed stack saves €36.36 a month, €436.32 a year.`,
     )
+  })
+
+  it(`puts its three sums side by side from its own width, not the screen's, so a narrow post column stacks them (#1476)`, () => {
+    const html = renderToString(
+      <HostingCost
+        server={`cx23`}
+        developers={1}
+        figure={{ id: `hosting-cost`, language: `en`, messages: figureCatalog(`en`) }}
+      />,
+    )
+
+    expect(html).toMatch(/<div class="@container">\s*<dl class="grid gap-4 @2xl:grid-cols-3">/)
+    expect(html).not.toContain(`sm:grid-cols-3`)
   })
 })
 
@@ -316,6 +351,37 @@ describe(`OfflineSyncDemo`, () => {
     expect(html).toContain(`Changes waiting to sync: 1`)
     expect(html).toMatch(/aria-checked="true"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Offline/)
   })
+
+  it(`tells a reader without JavaScript what it shows, in the post's language, not the shared note about numbers (#759)`, () => {
+    const note = (language: `en` | `ru`) => {
+      const html = renderToString(
+        <OfflineSyncDemo
+          figure={{ id: `offline-sync-demo`, language, messages: figureCatalog(language) }}
+        />,
+      )
+      return html.match(/<noscript>[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/)?.[1]
+    }
+    const t = (language: `en` | `ru`) => siteTranslator(language)
+
+    expect(note(`en`)).toBe(t(`en`).t(`PostFigure.OfflineSyncDemo.noScript`))
+    expect(note(`ru`)).toBe(t(`ru`).t(`PostFigure.OfflineSyncDemo.noScript`))
+    expect(note(`ru`)).not.toBe(note(`en`))
+    expect(note(`en`)).not.toBe(t(`en`).t(`PostFigure.noScript`))
+  })
+})
+
+describe(`PostFigure`, () => {
+  it(`keeps the shared note about the post's numbers for a figure that names no note of its own (#759)`, () => {
+    const html = renderToString(
+      <HostingCost
+        server={`cpx32`}
+        developers={3}
+        figure={{ id: `hosting-cost`, language: `en`, messages: figureCatalog(`en`) }}
+      />,
+    )
+
+    expect(html).toMatch(/<noscript>[\s\S]*?<p[^>]*>Shown with the post's numbers\./)
+  })
 })
 
 describe(`QueueOrder`, () => {
@@ -324,20 +390,20 @@ describe(`QueueOrder`, () => {
   const rows = (issues: readonly ToyIssue[]) =>
     queueOrder(issues).map(({ number, state }) => `${number} ${state}`)
 
-  it(`starts p1-critical first, holds tooling and the backlog behind the milestone, as the post says`, () => {
+  it(`starts p1-critical first, queues tooling after the milestone and leaves the backlog out, as the post says`, () => {
     expect(rows(QUEUE_START)).toEqual([
       `105 next`,
-      `102 held`,
       `103 waits`,
       `104 queued`,
+      `102 queued`,
       `101 out`,
     ])
   })
 
-  it(`plans the backlog, oldest first, once no milestone issue could start`, () => {
+  it(`plans tooling first, then the backlog, oldest first, once no milestone issue could start`, () => {
     expect(rows(set(104, { blockedBy: 101 }))).toEqual([
       `105 next`,
-      `102 held`,
+      `102 queued`,
       `103 waits`,
       `104 waits`,
       `101 queued`,
@@ -355,26 +421,154 @@ describe(`QueueOrder`, () => {
     ])
   })
 
-  it(`never holds a tooling fix the milestone needs first, through a chain of blockers`, () => {
-    expect(rows(set(104, { blockedBy: 102 }))).toContain(`102 queued`)
+  it(`starts a tooling fix next when the whole milestone waits and nothing is critical`, () => {
+    const issues = set(104, { blockedBy: 101 }).map((issue) =>
+      issue.number === 105 ? { ...issue, label: `p4-low` as const } : issue
+    )
+    expect(rows(issues)).toEqual([`102 next`, `103 waits`, `104 waits`, `101 queued`, `105 queued`])
   })
 
-  it(`keeps p4-low out unless it is in the milestone`, () => {
-    expect(rows(set(105, { label: `p4-low` }))).toContain(`105 out`)
-    expect(rows(set(105, { label: `p4-low`, milestone: true }))).toEqual([
-      `102 held`,
+  it(`puts a tooling fix the milestone needs first ahead of it, even when the milestone could start`, () => {
+    expect(rows(set(104, { blockedBy: 102 }))).toEqual([
+      `105 next`,
+      `102 queued`,
       `103 waits`,
-      `104 next`,
-      `105 queued`,
+      `104 waits`,
+      `101 queued`,
+    ])
+    expect(rows(set(103, { blockedBy: 102 }))).toEqual([
+      `105 next`,
+      `102 queued`,
+      `103 waits`,
+      `104 queued`,
       `101 out`,
     ])
   })
 
-  it(`keeps p4-low out of the backlog even when the milestone has nothing to start`, () => {
-    const stuck = set(104, { blockedBy: 101 }).map((issue) =>
-      issue.number === 101 ? { ...issue, label: `p4-low` as const } : issue
+  it(`follows a chain of blockers through planned issues to the tooling fix`, () => {
+    const chain = set(103, { blockedBy: 105 }).map((issue) =>
+      issue.number === 105 ? { ...issue, blockedBy: 102 } : issue
     )
-    expect(rows(stuck).filter((row) => row.startsWith(`101 `))).toEqual([`101 out`])
+    expect(rows(chain)).toEqual([`105 waits`, `102 next`, `103 waits`, `104 queued`, `101 out`])
+  })
+
+  for (const blocked of [103, 104]) {
+    it(`ends #${blocked}'s chain of blockers at an issue outside the plan`, () => {
+      const chain = set(103, { blockedBy: null }).map((issue) => {
+        if (issue.number === blocked) return { ...issue, blockedBy: 101 }
+        return issue.number === 101 ? { ...issue, blockedBy: 102 } : issue
+      })
+      expect(queueOrder(chain).map((place) => place.number)).toEqual([105, 103, 104, 102, 101])
+    })
+  }
+
+  it(`still gives an order when milestone issues block each other`, () => {
+    expect(rows(set(104, { blockedBy: 103 }))).toEqual([
+      `105 next`,
+      `102 queued`,
+      `103 waits`,
+      `104 waits`,
+      `101 queued`,
+    ])
+  })
+
+  it(`keeps a blocked tooling fix after a milestone that could start`, () => {
+    expect(rows(set(102, { blockedBy: 101 }))).toEqual([
+      `105 next`,
+      `103 waits`,
+      `104 queued`,
+      `102 waits`,
+      `101 out`,
+    ])
+  })
+
+  it(`counts a tooling fix in the milestone as milestone work, not behind it`, () => {
+    expect(rows(set(102, { milestone: true }))).toEqual([
+      `105 next`,
+      `102 queued`,
+      `103 waits`,
+      `104 queued`,
+      `101 out`,
+    ])
+  })
+
+  /** The START case with some issues changed. */
+  const patch = (changes: Record<number, Partial<ToyIssue>>) =>
+    QUEUE_START.map((issue) => ({ ...issue, ...changes[issue.number] }))
+
+  it(`plans p4-low in the milestone at its milestone place, by age`, () => {
+    expect(rows(set(105, { label: `p4-low`, milestone: true }))).toEqual([
+      `103 waits`,
+      `104 next`,
+      `105 queued`,
+      `102 queued`,
+      `101 out`,
+    ])
+  })
+
+  it(`leaves p4-low out, after the other backlog, while the milestone has open work`, () => {
+    const issues = patch({ 101: { label: `p4-low` }, 105: { label: `p3-medium` } })
+    expect(rows(issues)).toEqual([`103 waits`, `104 next`, `102 queued`, `105 out`, `101 out`])
+  })
+
+  it(`plans p4-low after the rest of the backlog once the whole milestone waits`, () => {
+    const issues = patch({
+      101: { label: `p4-low` },
+      104: { blockedBy: 101 },
+      105: { label: `p3-medium` },
+    })
+    expect(rows(issues)).toEqual([
+      `102 next`,
+      `103 waits`,
+      `104 waits`,
+      `105 queued`,
+      `101 queued`,
+    ])
+  })
+
+  it(`plans p4-low after the rest of the backlog when there is no milestone`, () => {
+    const issues = patch({ 101: { label: `p4-low` }, 105: { label: `p3-medium` } })
+      .map((issue) => ({ ...issue, milestone: false }))
+    expect(rows(issues)).toEqual([
+      `102 next`,
+      `103 waits`,
+      `104 queued`,
+      `105 queued`,
+      `101 queued`,
+    ])
+  })
+
+  it(`ranks a p1-tooling issue in the milestone ahead of an older sibling, behind p1-critical`, () => {
+    const issues = patch({ 103: { blockedBy: null }, 104: { label: `p1-tooling` } })
+    expect(rows(issues)).toEqual([
+      `105 next`,
+      `104 queued`,
+      `103 queued`,
+      `102 queued`,
+      `101 out`,
+    ])
+  })
+
+  it(`keeps a blocked p1-tooling issue first in a milestone with open work`, () => {
+    const issues = patch({ 103: { blockedBy: null }, 104: { label: `p1-tooling`, blockedBy: 101 } })
+    expect(rows(issues)).toEqual([
+      `105 next`,
+      `104 waits`,
+      `103 queued`,
+      `102 queued`,
+      `101 out`,
+    ])
+  })
+
+  it(`ranks a milestone's p1-tooling issue among all tooling by age once the whole milestone waits`, () => {
+    const issues = patch({ 104: { label: `p1-tooling`, blockedBy: 101 } })
+    expect(rows(issues)).toEqual([
+      `105 next`,
+      `102 queued`,
+      `104 waits`,
+      `103 waits`,
+      `101 queued`,
+    ])
   })
 
   it(`draws the post's order without JavaScript, and its feed sentence names it`, () => {
@@ -388,6 +582,45 @@ describe(`QueueOrder`, () => {
     expect(html).toContain(`Next to start: #105.`)
     expect(html.indexOf(`#105 Checkout`)).toBeLessThan(html.indexOf(`#101 Export`))
     expect(queueFallback({}, siteTranslator(`en`))).toContain(`#105 (p1-critical) starts next`)
+  })
+})
+
+describe(`QueueOrder's pinned line`, () => {
+  /** The pinned line of the figure drawn with `blockers` (issue → its blocker) set in its case. */
+  const line = (blockers: Record<number, number> = {}, language: `en` | `ar` = `en`) => {
+    const before = QUEUE_START.map((issue) => issue.blockedBy)
+    // The figure starts from START's own objects, so a change to them is what a reader's pick is.
+    for (const issue of QUEUE_START) issue.blockedBy = blockers[issue.number] ?? issue.blockedBy
+    try {
+      const html = renderToString(
+        <QueueOrder
+          figure={{ id: `queue-order`, language, messages: figureCatalog(language) }}
+        />,
+      )
+      return html.match(/data-pinned-result[^>]*>([^<]*)</)?.[1]
+    } finally {
+      QUEUE_START.forEach((issue, index) => issue.blockedBy = before[index])
+    }
+  }
+
+  it(`names the next issue and the whole order, and both of the post's suggestions change it`, () => {
+    expect(line()).toBe(`Next to start: #105. Order: #105, #103, #104, #102.`)
+    expect(line({ 104: 101 })).toBe(
+      `Next to start: #105. Order: #105, #102, #103, #104, #101.`,
+    )
+    // The second suggestion: #104 is clear again and #103 waits on #102 instead.
+    expect(line({ 103: 102 })).toBe(`Next to start: #105. Order: #105, #102, #103, #104.`)
+  })
+
+  it(`keeps the order right to left in Arabic, through the translator's isolate`, () => {
+    expect(line({}, `ar`)).toContain(`\u2068\u200f#105, #103, #104, #102\u2069`)
+    expect(line()).not.toContain(`\u200f`)
+  })
+
+  it(`gives the order when nothing can start`, () => {
+    expect(line({ 101: 102, 102: 105, 104: 103, 105: 102 })).toBe(
+      `Nothing can start: every planned issue waits. Order: #105, #102, #103, #104, #101.`,
+    )
   })
 })
 

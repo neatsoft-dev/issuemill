@@ -20,8 +20,8 @@ import app from "@i18n/app/en.ts"
 import { perHundredText, SpendScreen, type SpendScreenProps } from "./spend-screen.tsx"
 import { parseBudget } from "./budget-field.tsx"
 import { usd, usdMicros } from "./engine-overview-text.ts"
-import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./i18n-testing.ts"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./shell/i18n-testing.ts"
+import { LOADING_DELAY_MS as SKELETON_DELAY_MS } from "./notes/notes-screen.tsx"
 
 const NOW = `2026-11-12T05:00:00.000Z`
 const NOVEMBER: Period = { from: `2026-11-01`, to: `2026-11-30`, unit: PeriodUnit.Month }
@@ -119,6 +119,7 @@ async function mount(
             spend={SPEND}
             error={null}
             online
+            readAt={null}
             period={NOVEMBER}
             onPeriodChange={(period) => calls.periods.push(period)}
             now={new Date(NOW)}
@@ -347,6 +348,12 @@ describe(`Spend's month`, () => {
     expect(daily).not.toContain(`Interactive`)
   })
 
+  it(`names the nightly docs runs as a kind of their own`, async () => {
+    const kinds = { ...SPEND.daily.kinds, docs: [0, 4_000_000, 0] }
+    await mount({ spend: { ...SPEND, daily: { days: DAYS, kinds } } })
+    expect(text(`spend-daily`)).toContain(`Nightly docs check`)
+  })
+
   it(`names the chart for the month and keeps its numbers in a closed table`, async () => {
     await mount()
     const chart = one(`spend-daily`)!.querySelector(`[aria-label]`)
@@ -524,7 +531,14 @@ describe(`Spend's states`, () => {
     expect(one(`spend-stale`)).toBeNull()
   })
 
+  it(`shows the saved time while online, even for an empty month (#1963)`, async () => {
+    using _time = new FakeTime(NOW)
+    await mount({ readAt: `2026-11-12T05:07:00.000Z`, spend: { ...SPEND, empty: true } })
+    expect(text(`spend-offline`)).toContain(`showing spend as of 05:07`)
+  })
+
   it(`shows the spend it has while offline, and says so when it has none`, async () => {
+    using _time = new FakeTime(NOW)
     await mount({ online: false })
     expect(text(`spend-offline`)).toContain(`showing spend as of 05:00`)
     expect(text(`spend-figures`)).toContain(`US$42 of US$200`)
@@ -537,6 +551,7 @@ describe(`Spend's states`, () => {
   })
 
   it(`says offline in Arabic that the spend shown is a copy, with the time in the sentence`, async () => {
+    using _time = new FakeTime(NOW)
     await mount({ online: false }, english, ARABIC)
     const notice = text(`spend-offline`)
     expect(notice).toBe(ARABIC.t(`OfflineCopy.spend`, { time: `05:00` }))
@@ -544,6 +559,7 @@ describe(`Spend's states`, () => {
   })
 
   it(`keeps a 12-hour time and its AM whole in the offline and stale notices`, async () => {
+    using _time = new FakeTime(NOW)
     const us = createFormatters({ locale: `en-US`, timeZone: `UTC` })
     await mount({ online: false }, us)
     expect(text(`spend-offline`)).toContain(`as of 5:00${NO_BREAK_SPACE}AM.`)

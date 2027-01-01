@@ -2,16 +2,19 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { RunMode } from "@domain/engine"
-import { QueueStatus } from "@server/engine-queue/queue.ts"
-import { ghCli } from "@server/engine-queue/github.ts"
+import { OLD_REPO, REPO, RunMode } from "@domain/engine"
+import { recordAsk } from "@server/engine-asks/+lib.ts"
+import { ghCli, QueueStatus } from "@server/engine-queue/+lib.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
-import { main as agentRun, USAGE } from "@server/engine-runs/agent-run.ts"
-import { start } from "@server/engine-runs/lifecycle.ts"
-import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/push.ts"
-import type { Pusher } from "@server/engine-pushes/send.ts"
-import { sendRunPushes } from "@server/engine-runs/push-request.ts"
-import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
+import {
+  agentRunCli as agentRun,
+  RunEventKind,
+  RunStatus,
+  sendRunPushes,
+  start,
+  USAGE,
+} from "@server/engine-runs/+lib.ts"
+import { type Push, type Pusher, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
@@ -61,6 +64,7 @@ function run(sql: postgres.Sql, args: string[], runId?: string, fake: FakeGh = f
     env: { get: (name) => name === `ENGINE_RUN_ID` ? runId : undefined },
     github: ghCli(fake.exec),
     now: () => T0,
+    scan: () => Promise.resolve(true),
   })
 }
 
@@ -79,6 +83,44 @@ function github(): FakeGh {
 }
 
 const posts = (fake: FakeGh) => fake.calls.filter((call) => call.includes(`POST`))
+
+Deno.test(`check-merge rechecks the running project and target even after the worker starts`, async () => {
+  await withSchema(async (sql) => {
+    const id = await aRun(sql)
+    await sql`UPDATE runs SET issue = 'acme/shop#42' WHERE id = ${id}`
+    const check = (...target: string[]) => run(sql, [`check-merge`, ...target], id)
+    const missing = { code: 1, body: { success: false, error: `no such project` } }
+    const manual = { code: 1, body: { success: false, error: `manual merge required` } }
+    const denied = { code: 1, body: { success: false, error: `merge permission not confirmed` } }
+    expect(await check()).toEqual(missing)
+    await sql`INSERT INTO queue_projects (project, updated_at, manual_only)
+              VALUES ('shop', ${T0}, false), ('other-app', ${T0}, true)`
+    expect((await check()).code).toBe(0)
+    expect((await check(`acme/SHOP`)).code).toBe(0)
+    expect(await check(`acme/missing`)).toEqual(missing)
+    expect(await check(`acme/Other-App`)).toEqual(manual)
+    expect(await check(`one`, `two`)).toEqual(denied)
+    await sql`UPDATE queue_projects SET manual_only = true WHERE project = 'shop'`
+    expect(await check()).toEqual(manual)
+    await sql`UPDATE queue_projects SET project = ${OLD_REPO.split(`/`)[1]}, manual_only = false
+              WHERE project = 'shop'`
+    await sql`UPDATE runs SET issue = ${REPO + `#42`} WHERE id = ${id}`
+    expect((await check(REPO)).code).toBe(0)
+    await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = ${T0} WHERE id = ${id}`
+    expect(await check()).toEqual(denied)
+  })
+})
+
+Deno.test(`check-merge hides a failed project query`, async () => {
+  await withFreshSchema(async (sql) => {
+    const id = await aRun(sql)
+    await sql`ALTER TABLE queue_projects RENAME TO unavailable`
+    expect(await run(sql, [`check-merge`], id)).toEqual({
+      code: 1,
+      body: { success: false, error: `merge permission not confirmed` },
+    })
+  })
+})
 
 Deno.test(`note outside a run is refused and writes nothing`, async () => {
   await withSchema(async (sql) => {
@@ -516,6 +558,67 @@ Deno.test(`done on a blocked issue stores the evidence with the item's reason an
     expect(await proofs(sql)).toEqual([
       { issue, run_id: id, reason: `Needs 19`, evidence: `PR merged`, applied_at: null },
     ])
+  })
+})
+
+/** A blocked item held by a run that opened an ask of each of `kinds`; answers its issue. */
+async function itemWithAsks(sql: postgres.Sql, kinds: string[], prefix = `run`) {
+  const runId = await aRun(sql)
+  const issue = await item(sql, QueueStatus.Blocked)
+  await sql`UPDATE queue_items SET run_id = ${runId} WHERE issue = ${issue}`
+  for (const kind of kinds) {
+    const id = await recordAsk(sql, T0, {
+      project: `shop`,
+      source: `${prefix}:${runId}`,
+      kind,
+      question: `Which one?`,
+      issue,
+      runId,
+      options: kind === `decision` ? [{ label: `Wait`, detail: `a week` }] : [],
+      context: ``,
+    })
+    if (!id) throw new Error(`the ${kind} was not recorded`)
+  }
+  return issue
+}
+
+Deno.test(`done is refused, storing nothing, while the item's run waits on the owner's answer`, async () => {
+  await withSchema(async (sql) => {
+    const recorder = await aRun(sql)
+    const issues = [
+      await itemWithAsks(sql, [`decision`]),
+      await itemWithAsks(sql, [`injection`]),
+      await itemWithAsks(sql, [`action`, `injection`]),
+      // Asked with `engine:ask` inside the run.
+      await itemWithAsks(sql, [`decision`], `ask`),
+    ]
+    for (const issue of issues) {
+      expect(await run(sql, [`done`, issue, `merged`], recorder)).toEqual({
+        code: 1,
+        body: { success: false, error: `${issue} waits on the owner's answer` },
+      })
+    }
+    expect(await proofs(sql)).toEqual([])
+  })
+})
+
+Deno.test(`done records an item whose run has no ask, an open action or a closed decision`, async () => {
+  await withSchema(async (sql) => {
+    const recorder = await aRun(sql)
+    const answered = await itemWithAsks(sql, [`decision`, `injection`])
+    await sql`UPDATE asks SET closed_at = ${T0}`
+    const issues = [
+      await itemWithAsks(sql, []),
+      await itemWithAsks(sql, [`action`]),
+      answered,
+      // It names no run, whatever other runs ask.
+      await item(sql, QueueStatus.Blocked),
+    ]
+    await itemWithAsks(sql, [`decision`])
+    for (const issue of issues) {
+      expect((await run(sql, [`done`, issue, `merged`], recorder)).code).toBe(0)
+    }
+    expect((await proofs(sql)).map((row) => row.issue)).toEqual(issues)
   })
 })
 

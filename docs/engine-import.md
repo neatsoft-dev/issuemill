@@ -3,14 +3,16 @@
 The transcript import reads Claude Code's session transcripts into this instance's Postgres, so the
 dashboard's spend, sessions and tool calls come from the new engine. It replaces the old engine's
 `agent-import.ts` row for row: it only reads the transcripts, then asks GitHub for the state of the
-PRs they link ([PR stats](#pr-stats)) and for the CI of their merge commits ([Main CI](#main-ci)).
+PRs they link and the engine's runs name ([PR stats](#pr-stats)), and for the CI of their merge
+commits ([Main CI](#main-ci)).
 
 **You need:** this instance's Postgres with its migrations applied, reached directly rather than
 through PgBouncer, read access to `~/.claude/projects`, and `gh` signed in to GitHub.
 
 ## What it does
 
-One pass, every 10 minutes from a systemd timer ([homelab-engine-data.md](homelab-engine-data.md#the-transcript-import)):
+One pass, every 10 minutes from a systemd timer
+([homelab-engine-data.md](homelab-engine-data.md#the-transcript-import)):
 
 1. Takes a session-level advisory lock, so two passes run one after the other.
 2. Reads `import_since` from `engine_meta`, or stores the current time there when it is missing.
@@ -26,8 +28,10 @@ One pass, every 10 minutes from a systemd timer ([homelab-engine-data.md](homela
    is stored only once the file is read to its end, so a pass stopped between two chunks leaves the
    rest for the next one. An unfinished last line waits for the next pass.
 6. Links each subagent to the session whose tool call spawned it, else to its main session.
-7. Reads up to 50 linked PRs from GitHub into `engine_pr_stats`, each open one at most once an
-   hour ([PR stats](#pr-stats)), then the
+   The same transaction records the completion time in `engine_import_completion`, even on an
+   idle pass. This timestamp alone never adds to `changed` or sends a notification.
+7. Reads up to 50 linked or run-named PRs from GitHub into `engine_pr_stats`, each open one at most
+   once an hour ([PR stats](#pr-stats)), then the
    CI state of up to 50 recent merges ([Main CI](#main-ci)), still under the lock.
 8. Announces on `engine_change` when it changed rows, as the mirror does
    ([engine-mirror.md](engine-mirror.md#change-notifications)).
@@ -35,8 +39,10 @@ One pass, every 10 minutes from a systemd timer ([homelab-engine-data.md](homela
    `{"msg":"engine-import","files":…,"lines":…,"changed":…,"prs":…,"mainCi":…}`, where `prs`
    counts the PRs whose fields came from GitHub and `mainCi` the merges whose CI state did.
 
-A failed pass exits with 1. The chunks it wrote stay, and the next pass goes on from them. A pass
-right after another one changes nothing.
+A failed transcript pass exits with 1 and preserves the previous completion time. The chunks it
+wrote stay, and the next pass goes on from them. A later GitHub failure leaves the new time intact.
+On upgrade, the migration starts with the latest session end (or start for an unfinished session).
+Without any session timestamps the table stays empty until the first successful pass.
 
 ## What it stores
 
@@ -48,10 +54,16 @@ right after another one changes nothing.
 | `engine_tool_calls`       | `tool_use` block       | Kept; a `tool_result` sets its end, error, output (cut to 16 KiB) and `duration_ms`                      |
 | `engine_session_prs`      | `pr-link` line         | Kept as it is                                                                                            |
 | `engine_transcript_files` | transcript file        | Offset and modification time take the new value                                                          |
-| `engine_pr_stats`         | linked PR              | `checked_at` takes the new time; the fields read from GitHub take its values, or keep theirs when it failed |
+| `engine_pr_stats`         | linked or run-named PR | `checked_at` takes the new time; the fields read from GitHub take its values, or keep theirs when it failed |
 
 Triggers on `engine_api_calls` keep `engine_api_call_bins`, each session's calls and cost per 15
-minutes, equal to the calls through every write. The overview's daily spend sums those bins.
+minutes, equal to the calls through every write. The overview's daily and project spend sum them.
+Transactions that write calls queue on one lock. The bins drift only when a write fires no
+triggers: with triggers disabled, or with `session_replication_role = replica`. To recount them:
+
+```sh
+docker exec ringmaster-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT engine_api_call_bins_rebuild()"'
+```
 
 A fork or a resume copies earlier lines into its new transcript with their `sessionId` field
 unchanged. A message, API call or tool call from such a copied line belongs to the session the line
@@ -62,12 +74,29 @@ transcript is gone. A subagent's lines carry their main session's id and still b
 subagent. A `pr-link` row is keyed by its session too, so a copied link adds a row for the fork, as
 the old engine did.
 
-Values go through the mirror's column types ([engine-mirror-views.md](engine-mirror-views.md#type-mapping)),
+Values go through the mirror's column types
+([engine-mirror-views.md](engine-mirror-views.md#type-mapping)),
 and text is stored as SQLite would read it back: cut at its first NUL, with half a surrogate pair
 replaced by U+FFFD. So an imported row equals the row the old engine stored. `cost_micros` comes
 from the one price table, `libs/server/engine-runs/cost.ts`; a model it does not list leaves the
 cost empty. `duration_ms` is computed with the migration's `engine_julianday` and `engine_round`,
 which give SQLite's result to the millisecond.
+
+## Message expiry
+
+No job expires messages yet. The future 90-day cleanup chooses eligible run IDs and calls
+`expireMessages` first in its READ COMMITTED transaction. It takes the import lock until commit.
+A pass already running finishes first. A rollback restores the messages and removes the markers.
+
+`engine_expired_transcripts` records each supplied ID once, even before its first import.
+Expiry removes the root and subagent messages whose owning session has that `transcript_session`.
+`engine_expired_messages` keeps only the message UUID, session ID and time. Both stall reports
+read live and expired times through `engine_message_times`.
+
+An import skips messages from an expired transcript, lines naming one as their source and any
+previously removed UUID, even in a copy without a source ID. A fork that already owned a copy
+because the original was missing keeps it until the fork expires. Calls, costs, tools, links,
+session metadata and file offsets still follow the usual import rules.
 
 ## Untrusted input
 
@@ -90,12 +119,20 @@ again on every pass until it ends.
 ## PR stats
 
 After the transcripts, the pass reads the state, merge time, size, title and merge commit of
-linked PRs with
+those PRs with
 `gh pr view <number> --repo <repo> --json state,mergedAt,additions,deletions,title,mergeCommit`,
 as the old engine did (`libs/server/engine-import/pr-stats.ts`):
 
-- It reads up to 50 PRs of `engine_session_prs` that are not MERGED or CLOSED in
-  `engine_pr_stats`. Those two states are final, so a merged PR is never asked about again.
+- It reads up to 50 PRs that are not MERGED or CLOSED in `engine_pr_stats`. Those two states are
+  final, so a merged PR is never asked about again.
+- The PRs are those the transcripts link (`engine_session_prs`) and those the new engine's runs
+  name (`v_run_prs`: `result.prs` and `result.merge`, as `https://github.com/owner/repo/pull/n` or
+  `owner/repo#n`). A PR only a run names is read when such a run ended in the last 14 days, or when
+  it has a stored row that is not final, so an open PR is still followed after that. A PR only
+  running runs name, with no stored row, waits until one ends.
+- A PR is read once a pass, whatever letter case or source names it: its stored row keeps its URL,
+  else the first session link's URL is used, else one built from the run's text. It counts as
+  linked at the session link's time, or without one at the first run's end.
 - A PR read before, open or left without a state by a failed read, is read again only when its
   `checked_at` is an hour old or older. The old engine read every open PR on each pass, so PRs
   left open cost a `gh` call every 10 minutes forever.
@@ -107,8 +144,8 @@ as the old engine did (`libs/server/engine-import/pr-stats.ts`):
 - A `gh` failure, a call that takes over 30 seconds, output that is not the JSON above (a missing
   `title` or `mergeCommit` included), or a value the column refuses (a merge time that is no ISO
   8601 UTC time, a size above 2,147,483,647) only moves the PR's `checked_at`, and it keeps the
-  values it had. So the PR is tried again an hour later. An empty `mergedAt` is stored as no merge time; a `mergeCommit` of `null` keeps
-  the stored one.
+  values it had. So the PR is tried again an hour later. An empty `mergedAt` is stored as no merge
+  time; a `mergeCommit` of `null` keeps the stored one.
 - A row counts as changed, and so wakes the dashboard, only when its state, merge time, size, title
   or merge commit changed. A PR read again with the same answer only moves `checked_at`.
 
@@ -203,6 +240,7 @@ only the other fields of its final rows can match.
 
 ## Next
 
-- [Fill the engine's data on the host](homelab-engine-data.md#the-transcript-import): install and check the timer.
+- [Fill the engine's data on the host](homelab-engine-data.md#the-transcript-import): install and
+  check the timer.
 - [Mirror the old engine's data](engine-mirror.md): the tables the old engine still owns.
 - [The operator's dashboard](engine-overview.md): what the imported data shows.

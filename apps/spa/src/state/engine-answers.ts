@@ -1,4 +1,4 @@
-import { signal } from "@preact/signals"
+import { batch, signal } from "@preact/signals"
 import {
   type EngineOverview,
   type WaitingAnswer,
@@ -76,10 +76,17 @@ export type AnswerOutcome =
   | { kind: `handled` }
   | { kind: `failed` }
 
-/** What an Undo came to: undone, nothing to undo, or failed with the words to show. */
+/** The reasons an Undo is refused for good, so it is not offered again. */
+const FINAL = new Set([`ANSWER_UNDONE`, `ANSWER_NOT_FOUND`])
+
+/**
+ * What an Undo came to: undone, nothing to undo, or failed with the words to show and whether it
+ * can be tried again.
+ */
 export type UndoOutcome = { kind: `undone` } | { kind: `none` } | {
   kind: `failed`
   message: string
+  retry: boolean
 }
 
 /** The answer Undo takes back: its id, its row and whether it was Mark done. */
@@ -90,62 +97,128 @@ export interface UndoOffer {
 }
 
 /**
- * Answers to "Needs you" rows, on Now and on a run's page. `answering` is the answer being saved,
- * or the last one that failed, for the panel; `offer` is the last saved answer, which Undo takes
- * back. A saved answer goes onto the row at once in every overview and run page the SPA keeps, so
- * the panel moves on without waiting for the next read. A row answered or closed elsewhere meanwhile (`ASK_NOT_WAITING` or
- * `ASK_ANSWERED`) reads the overviews again instead of showing an error. An option that moved
- * (`ANSWER_OPTION_INVALID`) shows the error and reads again, so the new options appear.
+ * Answers to "Needs you" rows, on Now and on a run's page. `answering` holds, by row key, each
+ * answer being saved and each one that failed, for its card; rows are answered side by side, and
+ * only a second answer to a row still saving is refused. `offer` is the answer Undo takes back:
+ * the saved one that was given last, whatever order the calls settle in. `answeredHere` holds the
+ * rows answered from this app and not undone. A saved answer goes onto the row at once in every
+ * overview and run page the SPA keeps, so the panel moves on without waiting for the next read. A
+ * row answered or closed elsewhere meanwhile (`ASK_NOT_WAITING` or `ASK_ANSWERED`) reads the
+ * overviews again instead of showing an error. An option that moved (`ANSWER_OPTION_INVALID`)
+ * shows the error and reads again, so the new options appear. `undoing` holds the ids of the
+ * answers whose Undo is in flight.
  */
 export function createEngineAnswers(dependencies: EngineAnswersDependencies = engineAnswersHttp) {
-  const answering = signal<AnswerState | null>(null)
+  const answering = signal<ReadonlyMap<string, AnswerState>>(new Map())
   const offer = signal<UndoOffer | null>(null)
+  const answeredHere = signal<ReadonlySet<string>>(new Set())
+  const undoing = signal<ReadonlySet<string>>(new Set())
+  // The card owns the live text. Only a remount needs to read the draft.
+  const drafts = new Map<string, string>()
+  const notes = {
+    get: (key: string) => drafts.get(key),
+    set(key: string, text: string) {
+      if (text === ``) drafts.delete(key)
+      else drafts.set(key, text)
+    },
+    // A group switch or a limited read can hide an unanswered row. Only a live answer counts.
+    clearAnswered(rows: readonly WaitingRow[]) {
+      if (!drafts.size) return
+      for (const row of rows) {
+        if (row.answer) drafts.delete(waitingKey(row))
+      }
+    },
+  }
+  /** The count of answers given, and the place among them of the one `offer` holds. */
+  let given = 0
+  let offered = 0
+
+  /** Replaces `answering` with one where the row of `key` is in `state`, or in none. */
+  function track(key: string, state: AnswerState | null): void {
+    const next = new Map(answering.peek())
+    if (state) next.set(key, state)
+    else next.delete(key)
+    answering.value = next
+  }
+
+  /** Puts the row of `key` into `answeredHere`, or takes it out. */
+  function mark(key: string, here: boolean): void {
+    const next = new Set(answeredHere.peek())
+    if (here) next.add(key)
+    else next.delete(key)
+    answeredHere.value = next
+  }
 
   async function answer(row: WaitingRow, input: NowAnswer): Promise<AnswerOutcome> {
-    if (answering.peek()?.pending) return { kind: `failed` }
     const key = waitingKey(row)
-    answering.value = { key, pending: true, error: null }
+    if (answering.peek().get(key)?.pending) return { kind: `failed` }
+    const order = ++given
+    const pending = { row, pending: true, error: null }
+    track(key, pending)
     const result = await dependencies.post(answerRequest(row, input)).catch(() => null)
+    // A reply from before sign-out must not touch a new session's draft or answer.
+    if (answering.peek().get(key) !== pending) return { kind: `failed` }
     if (result?.ok) {
-      answering.value = null
-      dependencies.patch(key, result.data)
-      offer.value = { id: result.data.id, key, done: result.data.kind === `done` }
+      drafts.delete(key)
+      batch(() => {
+        track(key, null)
+        mark(key, true)
+        dependencies.patch(key, result.data)
+        if (offer.peek() !== null && order < offered) return
+        offered = order
+        offer.value = { id: result.data.id, key, done: result.data.kind === `done` }
+      })
       return { kind: `saved`, answer: result.data }
     }
     if (result && !result.ok && HANDLED.has(result.code ?? ``)) {
-      answering.value = null
+      drafts.delete(key)
+      track(key, null)
       dependencies.refresh()
       return { kind: `handled` }
     }
-    answering.value = {
-      key,
-      pending: false,
-      error: result?.message ?? appText(`AnswerPanel.answerFailed`),
-    }
+    const error = result?.message ?? appText(`AnswerPanel.answerFailed`)
+    track(key, { row, pending: false, error })
     if (result?.code === MOVED) dependencies.refresh()
     return { kind: `failed` }
   }
 
-  /** Takes the last saved answer back; its row waits again. */
+  /**
+   * Takes the offered answer back; its row waits again. The offer stays during the call and after
+   * a failure that can be tried again. A second call for the same answer meanwhile does nothing.
+   */
   async function undo(): Promise<UndoOutcome> {
     const current = offer.peek()
-    if (current === null) return { kind: `none` }
-    offer.value = null
+    if (current === null || undoing.peek().has(current.id)) return { kind: `none` }
+    undoing.value = new Set([...undoing.peek(), current.id])
     const result = await dependencies.remove(current.id).catch(() => null)
-    if (result?.ok) {
+    if (!undoing.peek().has(current.id)) return { kind: `none` }
+    const retry = !result || (!result.ok && !FINAL.has(result.code ?? ``))
+    batch(() => {
+      undoing.value = new Set([...undoing.peek()].filter((id) => id !== current.id))
+      if (!retry) dismiss(current.id)
+      if (!result?.ok) return
+      mark(current.key, false)
       dependencies.patch(current.key, null)
-      return { kind: `undone` }
-    }
+    })
+    if (result?.ok) return { kind: `undone` }
     if (result) dependencies.refresh()
-    return { kind: `failed`, message: result?.message ?? appText(`AnswerPanel.undoFailed`) }
+    return { kind: `failed`, message: result?.message ?? appText(`AnswerPanel.undoFailed`), retry }
   }
 
-  /** Ends the Undo offer of answer `id`, once its toast is gone. */
+  /** Ends the Undo offer of answer `id`, once its time is up or its toast is gone. */
   function dismiss(id: string): void {
     if (offer.peek()?.id === id) offer.value = null
   }
 
-  return { answering, offer, answer, undo, dismiss }
+  function reset() {
+    drafts.clear()
+    answering.value = new Map()
+    answeredHere.value = new Set()
+    undoing.value = new Set()
+    offer.value = null
+  }
+
+  return { answering, notes, offer, answeredHere, undoing, answer, undo, dismiss, reset }
 }
 
 /**
@@ -157,6 +230,7 @@ export const engineAnswersHttp: EngineAnswersDependencies = {
   remove: (id) => answerCall(callCommand<{ id: string }>(`engine.answer.undo`, { id })),
   patch: (key, answer) => {
     for (const store of [engineOverviewStore, needsYouStore]) {
+      store.saved()
       const overview = store.overview.peek()
       if (overview !== null) store.overview.value = withAnswer(overview, key, answer)
     }

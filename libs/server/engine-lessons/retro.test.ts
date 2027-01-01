@@ -1,8 +1,8 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { RunMode } from "@domain/engine"
-import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
-import { OLD_ENGINE_UNIT } from "@server/engine-queue/starter.ts"
+import type { Outcome, StartInput } from "@server/engine-runs/+lib.ts"
+import { OLD_ENGINE_UNIT } from "@server/engine-queue/+lib.ts"
 import { retroBrief } from "./brief.ts"
 import type { LessonGroup } from "./lessons.ts"
 import {
@@ -281,18 +281,10 @@ Deno.test(`the engine's own pause stops the retro`, async () => {
   await stopsWith({ pause: `paused by hand` }, `paused: paused by hand`)
 })
 
-Deno.test(`a hand pause worded as the old engine's failure pause stops the retro`, async () => {
-  const pause = `two tick runs failed in a row`
-  await stopsWith({ pause }, `paused: ${pause}`)
-})
-
 Deno.test(`every pause stops the retro, whatever its text; no pause or an empty one does not`, () => {
   expect(retroStop(null)).toBeNull()
   expect(retroStop(``)).toBeNull()
-  expect(retroStop(`two tick runs failed in a row`)).toBe(`paused: two tick runs failed in a row`)
-  expect(retroStop(`two lead runs failed in a row, the last x`)).toBe(
-    `paused: two lead runs failed in a row, the last x`,
-  )
+  expect(retroStop(`owner away`)).toBe(`paused: owner away`)
 })
 
 Deno.test(`its account's group at its daily limit stops the retro`, async () => {

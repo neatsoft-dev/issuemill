@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { useFormat } from "@spy4x/preact-ui/format"
-import { siteEnglishText } from "@ui/site-text.ts"
+import { siteEnglishText } from "@ui/newsletter/site-text.ts"
 import { InnerPage, innerPageJsonLd } from "../../components/inner-page.tsx"
 import { contactPath } from "../../contact-path.ts"
 import { SECURITY_VIDEO } from "../../demo-video.ts"

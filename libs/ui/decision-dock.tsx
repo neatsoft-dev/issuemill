@@ -20,11 +20,13 @@ import { Link } from "@spy4x/preact-ui/link"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { RadioChips } from "@spy4x/preact-ui/radio-chips"
 import { IconArrowDown, IconArrowUp } from "@spy4x/preact-icons"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import { waitingKey, type WaitingRow } from "@domain/engine"
 import { issueNumber, WAITING_KIND_ORDER, waitingBadge } from "./engine-overview-text.ts"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
 import {
   AnswerBody,
+  type AnswerNotes,
   type AnswerStatus,
   AnswerStatusLine,
   MOVE_KEYS,
@@ -32,7 +34,7 @@ import {
   type NowAnswer,
 } from "./now-answer-panel.tsx"
 import type { AnswerState } from "./now-screen.tsx"
-import type { Navigate } from "./progressive.tsx"
+import type { Navigate } from "./shell/progressive.tsx"
 
 /**
  * The rows the dock holds, newest first (rows that wait since the same time keep their order): the
@@ -96,8 +98,9 @@ export interface DecisionDockProps {
   now: number
   /** Whether the device is online; offline, the rows stay readable and answering is disabled. */
   online: boolean
-  /** The answer being saved, or the last one that failed. */
-  answering: AnswerState | null
+  /** Each answer being saved and each one that failed, by its row's {@link waitingKey}. */
+  answering: ReadonlyMap<string, AnswerState>
+  notes?: AnswerNotes
   /** The shared answer line: the last answer's confirmation and Undo, or a note. */
   status: AnswerStatus | null
   /**
@@ -105,10 +108,16 @@ export interface DecisionDockProps {
    * already, and the dock stays until the line offers Undo.
    */
   saving?: boolean
-  /** The `waitingKey` of the row the standing Undo offer answered, or `null`. */
-  answeredKey: string | null
+  /** The `waitingKey` of each row answered from this app and not undone. */
+  answeredHere: ReadonlySet<string>
   onAnswer: (row: WaitingRow, answer: NowAnswer) => void
   onUndo: () => void
+  /**
+   * Called once per failed answer whose card is not in view: another row is read, the dock is
+   * collapsed, or `rows` does not hold the row (another group is selected). Never for a row of
+   * `skipRun`, whose page shows the failure.
+   */
+  onAnswerFailed?: (row: WaitingRow, error: string) => void
   /** Called when the row being read left without an answer from here. */
   onAnsweredElsewhere?: () => void
   /** Whether single-key shortcuts are on; they act only while focus is inside the dock. */
@@ -142,7 +151,8 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
   // Every key seen while mounted: only a key never seen is news, so an undone row is not.
   const known = useRef<Set<string> | null>(null)
   const announcement = useRef(``)
-  // Whether focus is inside the dock: its single keys act only then.
+  // The Dock scopes printable keys, so manual steps can bind E before focus enters.
+  // Other cards need the focus check for Mod+Enter, which is not scoped.
   const [inside, setInside] = useState(false)
   const [, rerender] = useState(0)
   // Whether the dock holds focus, and what had it before, to give it back when the dock goes.
@@ -202,7 +212,7 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
     // A row the page now skips still waits: the next one takes its place in silence.
     const skipped = rows?.some((row) => waitingKey(row) === left) ?? false
     if (left !== null && !skipped) {
-      if (left === props.answeredKey) focusNext.current = list.length > 0 ? `question` : `line`
+      if (props.answeredHere.has(left)) focusNext.current = list.length > 0 ? `question` : `line`
       else {
         elsewhere.current = true
         // Collapsed, the line is not drawn, so the dock's own live region says it.
@@ -220,6 +230,18 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
     if (!elsewhere.current) return
     elsewhere.current = false
     props.onAnsweredElsewhere?.()
+  })
+
+  // A failure whose card shows it, here or on its run's page, is seen; any other is reported.
+  const seen = useRef(new WeakSet<AnswerState>())
+  useEffect(() => {
+    for (const [key, state] of props.answering) {
+      if (state.error === null || seen.current.has(state)) continue
+      seen.current.add(state)
+      if (open && row !== null && waitingKey(row) === key) continue
+      if (props.skipRun && state.row.runId === props.skipRun) continue
+      props.onAnswerFailed?.(state.row, state.error)
+    }
   })
 
   // A request: expand, or blink while expanded already, then put focus on the question.
@@ -299,12 +321,11 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
   )
   if (!visible) return <div ref={root}>{live}</div>
 
-  const pending = row !== null && props.answering?.key === waitingKey(row) &&
-    props.answering.pending
-  const error = row !== null && props.answering?.key === waitingKey(row)
-    ? props.answering.error
-    : null
-  const line: AnswerStatus | null = row === null && status?.undo
+  const mine = row === null ? undefined : props.answering.get(waitingKey(row))
+  const pending = mine?.pending ?? false
+  const error = mine?.error ?? null
+  // Why an Undo failed stays on the line, also after the last row.
+  const line: AnswerStatus | null = row === null && status?.undo && !status.failed
     ? { ...status, text: t.t(`DecisionDock.allAnswered`) }
     : status
 
@@ -415,11 +436,12 @@ export function DecisionDock(props: DecisionDockProps): JSX.Element {
             : null}
           {row !== null && (
             <AnswerBody
+              notes={props.notes}
               row={row}
               now={props.now}
               pending={pending || !props.online}
               error={error}
-              singleKeys={singleKeys && inside}
+              singleKeys={singleKeys && (row.kind === `manual` || inside)}
               onAnswer={(input) => props.onAnswer(row, input)}
               briefMeta
             />
@@ -456,7 +478,7 @@ function RunLink(
       href={runHref(row.runId)}
       navigate={navigate}
       title={t.t(`DecisionDock.openRun`)}
-      class="pc-link inline-flex min-h-11 min-w-0 items-center text-sm font-medium wrap-anywhere sm:min-h-9"
+      class={`pc-link inline-flex min-w-0 items-center text-sm font-medium wrap-anywhere ${TOUCH_HEIGHT}`}
       data-e2e="decision-dock-run"
     >
       {text}

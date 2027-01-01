@@ -1,5 +1,5 @@
 /**
- * Notes filed as issues (docs/engine-queue.md, "Notes filed as issues"): a note the owner gives on
+ * Notes filed as issues (docs/queue-answers.md, "Notes filed as issues"): a note the owner gives on
  * Now's "Needs you" to an ask with no issue becomes an issue in the ask's project, once, so the
  * idea is not lost. The wording is the old engine's `ownerNoteTitle` and `ownerNoteBody`
  * (`src/asks.ts`).
@@ -7,8 +7,9 @@
  * @module
  */
 import type postgres from "postgres"
-import type { SecretScan } from "@server/engine-pushes/scan.ts"
-import { type CommentStore, sqlCommentStore, why } from "./answer-comments.ts"
+import { issueHeader } from "./issue-origin.ts"
+import type { SecretScan } from "@server/engine-pushes/+lib.ts"
+import { sqlCommentStore, why } from "./answer-comments.ts"
 import { composeAnswer, quote } from "./answered.ts"
 import type { GitHub } from "./github.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
@@ -32,7 +33,8 @@ export interface PendingNote {
 }
 
 /** What the pass needs from the database. */
-export interface NoteStore extends Pick<CommentStore, `locked`> {
+export interface NoteStore {
+  locked(id: string, file: () => Promise<boolean>): Promise<boolean>
   /** The live answers not filed yet whose ask has no issue and a note, oldest first. */
   pending(): Promise<PendingNote[]>
 }
@@ -50,7 +52,7 @@ export function noteTitle(question: string): string {
 /** The issue body `note` files: `<!-- agent -->` first, the owner's words quoted. */
 export function noteBody(note: PendingNote): string {
   return [
-    `<!-- agent -->`,
+    issueHeader(`note`),
     `Asked for by the owner, ${note.answeredAt.toISOString().slice(0, 10)}, on the run dashboard.`,
     quote(composeAnswer(note.option, note.note)),
     `The question it answers:`,

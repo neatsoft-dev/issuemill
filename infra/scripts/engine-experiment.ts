@@ -17,8 +17,8 @@ import {
   type ExperimentFiles,
   main as experimentCli,
 } from "../../libs/server/engine-lessons/experiment.ts"
-import { gitleaksScan } from "../../libs/server/engine-pushes/scan.ts"
-import { memoryDir } from "../../libs/server/engine-report/memory.ts"
+import { gitleaksScan } from "../../libs/server/engine-pushes/+lib.ts"
+import { memoryDir } from "../../libs/server/engine-report/+lib.ts"
 
 /** Where the owner's dotfiles keep `pr-is-mine.sh`, under `HOME`; `PR_IS_MINE_SH` overrides it. */
 export const PR_IS_MINE_IN_HOME = `sync/code/dotfiles/tools/pr-is-mine.sh`

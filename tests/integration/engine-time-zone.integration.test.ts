@@ -4,8 +4,9 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { publishTimeZone, recordTimeZone, setInstall } from "@server/engine-settings/install.ts"
+import { publishTimeZone, recordTimeZone, setInstall } from "@server/engine-settings/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
+import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
 
 /**
  * `engine_local_day` counts days in the connection's `issuemill.time_zone`, which the API makes the
@@ -90,7 +91,7 @@ Deno.test(`engine_local_day is folded into the query, so it costs no call per ro
 Deno.test(`publishTimeZone makes the engine zone the database's default for new connections`, async () => {
   const settings = buildPostgresOptions(requireDbConnection())
   const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const database = `issuemill_tz_${uuidV7().replaceAll(`-`, ``)}`
+  const database = `issuemill_tz_test_${uuidV7().replaceAll(`-`, ``)}`
   const open = () => postgres({ ...settings, database, max: 1, onnotice: () => {} })
   const settingOf = async () => {
     const fresh = open()
@@ -102,7 +103,7 @@ Deno.test(`publishTimeZone makes the engine zone the database's default for new 
     }
   }
   try {
-    await admin`CREATE DATABASE ${admin(database)}`
+    await createTestDatabase(admin, database)
     const sql = open()
     try {
       setInstall({ ...TEST_INSTALL, timeZone: `Europe/Berlin` })
@@ -122,7 +123,7 @@ Deno.test(`publishTimeZone makes the engine zone the database's default for new 
     }
   } finally {
     setInstall(TEST_INSTALL)
-    await admin`DROP DATABASE IF EXISTS ${admin(database)} WITH (FORCE)`
+    await dropTestDatabase(admin, database)
     await admin.end({ timeout: 5 })
   }
 })
@@ -132,7 +133,7 @@ Deno.test(`publishTimeZone sets the zone of a database whose name holds quotes, 
   const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
   const database = `tz"q'x; DROP ${uuidV7().replaceAll(`-`, ``)}`
   try {
-    await admin`CREATE DATABASE ${admin(database)}`
+    await createTestDatabase(admin, database)
     const sql = postgres({ ...settings, database, max: 1, onnotice: () => {} })
     try {
       setInstall({ ...TEST_INSTALL, timeZone: `Asia/Tokyo` })
@@ -147,7 +148,7 @@ Deno.test(`publishTimeZone sets the zone of a database whose name holds quotes, 
     ).toEqual([{ setconfig: [`issuemill.time_zone=Asia/Tokyo`] }])
   } finally {
     setInstall(TEST_INSTALL)
-    await admin`DROP DATABASE IF EXISTS ${admin(database)} WITH (FORCE)`
+    await dropTestDatabase(admin, database)
     await admin.end({ timeout: 5 })
   }
 })

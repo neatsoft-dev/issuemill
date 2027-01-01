@@ -1,10 +1,12 @@
 /**
  * `engine:report [--since <duration>] [--store]`: the daily report of the window that ends now
- * (docs/engine-report.md). Prints the report's text. `--store` stores it as a `digests` row. It
- * pushes nothing: the owner reads the digest in the panel.
+ * (docs/engine-report.md). Prints the report's text. `--store` stores it as a `digests` row, and
+ * without `--since` its window starts where the last stored one ended, so a night whose report
+ * failed is in the next one. It pushes nothing: the owner reads the digest in the panel.
  *
  * @module
  */
+import { type } from "arktype"
 import { parseDuration } from "@server/engine-runs/duration.ts"
 import {
   type Digest,
@@ -15,7 +17,7 @@ import {
   type Obstacle,
   renameDigest,
 } from "./digest.ts"
-import type { Rename } from "@server/engine-queue/aliases.ts"
+import type { Rename } from "@server/engine-queue/+lib.ts"
 import type { StoredDigest } from "./store.ts"
 
 /** What the command needs. */
@@ -25,20 +27,36 @@ export interface ReportCliDeps {
   read(since: Date, now: Date): Promise<Omit<Digest, `obstacles` | `memory` | `worktrees`>>
   /** The open `p1-tooling` issues, or `null` when they could not be read. */
   obstacles(): Promise<Obstacle[] | null>
+  /**
+   * Each repository's merged PRs and their waits (`readMergeWaits`), or `null` when they could not
+   * be read, as when this fails; left out, the report says nothing of them.
+   */
+  mergeWaits?(since: Date, now: Date): Promise<Digest[`mergeWaits`]>
+  /** The latest Sunday scan status, null if the scanner has never published one. */
+  scanStatus?(): Promise<string | null>
   /** The memory checkout's state, or `null` when git could not read it; left out, it is skipped. */
   memory?(): Promise<MemoryState | null>
   /**
-   * Since when and why the engine update deploys nothing (`stoppedDeploys`), or `null`; left
+   * The manual update hold or a long automatic stop (`stoppedDeploys`), or `null`; left
    * out, or when it fails, the report says nothing of it.
    */
   deploys?(): Promise<Digest[`deploys`]>
   /**
-   * The red mains that have held merges for long, as of `now` (`readRedMains`); left out, or when
+   * The red mains that have lasted long, as of `now` (`readRedMains`); left out, or when
    * it fails, the report says nothing of them.
    */
   redMains?(now: Date): Promise<NonNullable<Digest[`redMains`]>>
+  /**
+   * The window's long stretches in which a group stood still (`readStretches`); left out, or on
+   * failure, none.
+   */
+  standstills?(since: Date, now: Date): Promise<NonNullable<Digest[`standstills`]>>
   /** The window's days with no retro (`readMissedRetros`); left out, or on failure, none. */
   missedRetros?(since: Date, now: Date): Promise<string[]>
+  /** The window's docs check troubles (`readDocsTroubles`); left out, or on failure, none. */
+  docsTroubles?(since: Date, now: Date): Promise<NonNullable<Digest[`docsTroubles`]>>
+  /** Each app's lag behind Seed (`readSeedLags`); left out, or on failure, none. */
+  seedLags?(): Promise<NonNullable<Digest[`seedLags`]>>
   /** The worktrees with no PR and no recent commit (`idleWorktrees`); left out, they are skipped. */
   worktrees?(): Promise<string[]>
   /**
@@ -51,6 +69,8 @@ export interface ReportCliDeps {
    * left out, or when it fails, both keep the registered names. Stored facts always keep them.
    */
   names?(): Promise<Rename>
+  /** When the newest digest stored before `now` was made, `null` for none: see `lastDigestAt`. */
+  lastStored(now: Date): Promise<Date | null>
   /** Stores the digest a `--store` run made and answers its id: see `storeDigest`. */
   store(digest: StoredDigest): Promise<string>
   /**
@@ -58,6 +78,39 @@ export interface ReportCliDeps {
    * digest has none.
    */
   summarise?(facts: Digest): Promise<string | null>
+}
+
+const statusSchema = type({
+  week: /^\d{4}-\d{2}$/,
+  updated: `string.date.iso`,
+  retry: `string[]`,
+  projects: {
+    "[string]": {
+      scanned: `0 | 1`,
+      "filed?": `number.integer >= 0`,
+      retry: `string[]`,
+    },
+  },
+})
+const slug = type(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}$/)
+
+/** Take confirmed weekly totals once, even if a retry found no new head to scan. */
+async function weeklyScan(deps: ReportCliDeps, since: Date, now: Date): Promise<Digest[`scan`]> {
+  if (!deps.scanStatus) return undefined
+  const raw = await deps.scanStatus()
+  if (raw === null) return `none`
+  const status = statusSchema(JSON.parse(raw))
+  if (status instanceof type.errors) return null
+  const updated = new Date(status.updated)
+  if (updated < since || updated >= now) return `none`
+  const projects = []
+  for (const [repo, row] of Object.entries(status.projects)) {
+    const failed = row.retry.length > 0
+    if (!slug.allows(repo) || (!failed && row.filed === undefined)) return null
+    projects.push({ repo, failed, scanned: !!row.scanned, filed: row.filed ?? null })
+  }
+  const failed = status.retry.length > 0
+  return failed || projects.length ? { week: status.week, failed, projects } : `none`
 }
 
 /** The command's exit code and the text it prints. */
@@ -72,9 +125,8 @@ export const USAGE =
 
 /** The checked arguments. */
 export interface ReportArgs {
-  /** The window's length as given, such as `24h`. */
-  since: string
-  seconds: number
+  /** The window's length `--since` gives, in seconds; `null` without it. */
+  seconds: number | null
   store: boolean
 }
 
@@ -91,9 +143,11 @@ export function reportArgs(args: readonly string[]): ReportArgs {
     } else if (arg === `--store` || arg === `--since`) throw new Error(`${arg} is given twice`)
     else throw new Error(`unknown argument ${arg.slice(0, 40)}`)
   }
-  const window = since ?? `24h`
-  return { since: window, seconds: parseDuration(window), store }
+  return { seconds: since === undefined ? null : parseDuration(since), store }
 }
+
+/** The window's length without `--since`, when no stored digest says where it starts. */
+const DAY_SEC = 86_400
 
 /**
  * Makes the report and, with `--store`, asks for its summary and stores both. A summary that fails
@@ -111,11 +165,12 @@ export async function main(
     return { code: 2, text: `${(error as Error).message}\n${USAGE}` }
   }
   const now = deps.now()
-  const since = new Date(now.getTime() - parsed.seconds * 1000)
+  let since = new Date(now.getTime() - (parsed.seconds ?? DAY_SEC) * 1000)
   let facts: Digest
   let shown: Digest
   let text
   try {
+    if (parsed.store && parsed.seconds === null) since = await deps.lastStored(now) ?? since
     const [read, obstacles, memory, worktrees, rename] = await Promise.all([
       deps.read(since, now),
       deps.obstacles(),
@@ -131,8 +186,17 @@ export async function main(
       .catch(() => undefined)
     const missedRetros = await Promise.resolve().then(() => deps.missedRetros?.(since, now))
       .catch(() => undefined)
+    const docsTroubles = await Promise.resolve().then(() => deps.docsTroubles?.(since, now))
+      .catch(() => undefined)
+    const standstills = await Promise.resolve().then(() => deps.standstills?.(since, now))
+      .catch(() => undefined)
+    const seedLags = await Promise.resolve().then(() => deps.seedLags?.()).catch(() => undefined)
+    const mergeWaits = await Promise.resolve().then(() => deps.mergeWaits?.(since, now))
+      .catch(() => null)
+    const scan = await weeklyScan(deps, since, now).catch(() => null)
     facts = {
       ...read,
+      ...scan !== undefined ? { scan } : {},
       obstacles,
       memory,
       worktrees,
@@ -140,6 +204,10 @@ export async function main(
       ...deploys ? { deploys } : {},
       ...redMains?.length ? { redMains } : {},
       ...missedRetros?.length ? { missedRetros } : {},
+      ...docsTroubles?.length ? { docsTroubles } : {},
+      ...standstills?.length ? { standstills } : {},
+      ...seedLags?.length ? { seedLags } : {},
+      ...mergeWaits === null || mergeWaits?.length ? { mergeWaits } : {},
     }
     shown = rename ? renameDigest(facts, rename) : facts
     text = digestText(shown)

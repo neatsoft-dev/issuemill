@@ -2,7 +2,7 @@
  * What the Limits page changes (spy4x/ringmaster-prototype#288): each project's lead limit through the project
  * page's own write path ({@link createLeadLimit}), with what landed shown in the Limits page's
  * reads; and the engine's pause, lead ceiling and each project's live switch
- * (spy4x/ringmaster#274) and the load limits (spy4x/ringmaster#337), through their own
+ * (spy4x/ringmaster#274) and the CPU limit (spy4x/ringmaster#337), through their own
  * commands.
  *
  * @module
@@ -11,6 +11,7 @@ import { type Signal, signal } from "@preact/signals"
 import { type } from "arktype"
 import {
   type AccountGroupChange,
+  type AccountUsage,
   type CeilingChange,
   type LoadLimits,
   type LoadLimitsChange,
@@ -18,6 +19,7 @@ import {
   projectLabel,
   type ProjectLiveChange,
 } from "@domain/engine"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import type { LoadLimitsRefusal } from "@ui/limits-screen.tsx"
 import { LIMITS_TEXT } from "@ui/limits-text.ts"
@@ -40,6 +42,7 @@ import {
 export const limitsLeadLimitHttp: ProjectActionsDependencies = {
   ...projectActionsHttp,
   applied: (project, leadLimit) => {
+    engineProjectsStore.saved()
     const rows = engineProjectsStore.projects.peek()
     if (!rows?.some((row) => row.name === project)) return
     engineProjectsStore.projects.value = rows.map((row) =>
@@ -52,7 +55,22 @@ export const limitsLeadLimitHttp: ProjectActionsDependencies = {
 export interface LimitsEngineDependencies {
   /** The command `engine.pause.set`; a refusal rejects with `RealtimeRequestError`. */
   setPause: (
-    body: { value: string | null; expected: string | null; until?: string | null },
+    body: {
+      value: string | null
+      expected: string | null
+      expectedUntil?: string | null
+      until?: string | null
+    },
+  ) => Promise<PauseChange>
+  /** The command `engine.account_pause.set`; a refusal rejects with `RealtimeRequestError`. */
+  setAccountPause?: (
+    body: {
+      account: string
+      value: string | null
+      expected: string | null
+      expectedUntil?: string | null
+      until?: string | null
+    },
   ) => Promise<PauseChange>
   /** The command `engine.ceiling.set`; a refusal rejects with `RealtimeRequestError`. */
   setCeiling: (body: { value: number; expected: number }) => Promise<CeilingChange>
@@ -61,15 +79,37 @@ export interface LimitsEngineDependencies {
   /** The command `engine.load_limits.set`; a refusal rejects with `RealtimeRequestError`. */
   setLoadLimits: (body: { value: LoadLimits; expected: LoadLimits }) => Promise<LoadLimitsChange>
   /**
-   * A pause, ceiling, load limits or live switch the API confirmed or a 409 named, for the read to
-   * show.
+   * A pause, account pause, ceiling, CPU limit or live switch the API confirmed, or the ceiling
+   * or CPU limit a 409 named, for the read to show.
    */
-  applied: (change: Partial<EngineSettings> | { name: string; live: boolean }) => void
+  applied: (
+    change:
+      | Partial<EngineSettings>
+      | { name: string; live: boolean }
+      | { account: string; pause: { reason: string; until: string | null } | null },
+  ) => void
+  /** Reads the settings again, for a refusal that does not name all of what changed. */
+  refresh: () => void
 }
 
 /** Puts `change` into the projects read, if it holds one. */
-function applyEngine(change: Partial<EngineSettings> | { name: string; live: boolean }): void {
+function applyEngine(
+  change:
+    | Partial<EngineSettings>
+    | { name: string; live: boolean }
+    | { account: string; pause: { reason: string; until: string | null } | null },
+): void {
   const store = engineProjectsStore
+  store.saved()
+  if (`account` in change) {
+    const list = store.accounts.peek()
+    if (list.some((item) => item.name === change.account)) {
+      store.accounts.value = list.map((item) =>
+        item.name === change.account ? { ...item, pause: change.pause } : item
+      )
+    }
+    return
+  }
   if (`name` in change) {
     const rows = store.projects.peek()
     if (rows?.some((row) => row.name === change.name)) {
@@ -86,49 +126,28 @@ function applyEngine(change: Partial<EngineSettings> | { name: string; live: boo
 /** The Limits page's engine-wide writes over the API, with what landed put into its read. */
 export const limitsEngineHttp: LimitsEngineDependencies = {
   setPause: (body) => callCommand(`engine.pause.set`, body),
+  setAccountPause: (body) => callCommand(`engine.account_pause.set`, body),
   setCeiling: (body) => callCommand(`engine.ceiling.set`, body),
   setLive: (body) => callCommand(`engine.project.live`, body),
   setLoadLimits: (body) => callCommand(`engine.load_limits.set`, body),
   applied: applyEngine,
+  refresh: () => void engineProjectsStore.refresh(),
 }
 
-/** The toast after a lead limit change, any project's; a later change replaces it. */
-export const LIMITS_LEAD_TOAST = `limits-lead-limit`
-
-/** The toast after a pause, ceiling or live change; a later change replaces it. */
+/** Informational engine updates share a toast, separate from settings with Undo. */
 export const LIMITS_ENGINE_TOAST = `limits-engine`
 
-/** The words of a refusal: the API's own, or `fallback` when it gave none or never answered. */
-export const refusalWords = (cause: unknown, fallback: string): string =>
-  cause instanceof RealtimeRequestError && cause.message ? cause.message : fallback
-
-/** The pause a `PAUSE_CHANGED` refusal names (`details.current`), or `undefined` for any other. */
-function pauseNow(cause: unknown): string | null | undefined {
-  if (!(cause instanceof RealtimeRequestError) || cause.code !== `conflict`) return undefined
-  const current = (cause.details as { current?: unknown } | undefined)?.current
-  return typeof current === `string` || current === null ? current : undefined
-}
-
-/** Load limits as a 409 names them. */
+/** The CPU limit as a 409 names it. */
 const LoadLimitsNow = type({
   pressure: `number.integer`,
-  ci: `number.integer`,
-  pressureOther: `number.integer`,
-  ciOther: `number.integer`,
-  finishCap: `number.integer`,
 })
 
-/** The load limits a `LOAD_LIMITS_CHANGED` refusal names (`details.current`), else `undefined`. */
+/** The CPU limit a `LOAD_LIMITS_CHANGED` refusal names (`details.current`), else `undefined`. */
 function loadLimitsNow(cause: unknown): LoadLimits | undefined {
   if (!(cause instanceof RealtimeRequestError) || cause.code !== `conflict`) return undefined
   const current = LoadLimitsNow((cause.details as { current?: unknown } | undefined)?.current)
   return current instanceof type.errors ? undefined : current
 }
-
-const LOAD_KEYS = [`pressure`, `ci`, `pressureOther`, `ciOther`, `finishCap`] as const
-
-/** The keys whose limit differs between `a` and `b`, in the form's order. */
-const loadChanges = (a: LoadLimits, b: LoadLimits) => LOAD_KEYS.filter((key) => a[key] !== b[key])
 
 /** A toast the Limits page raises, as the app's toast store takes it. */
 export interface LimitsToast {
@@ -145,12 +164,13 @@ export interface LimitsPagePorts {
   engine?: LimitsEngineDependencies
   /** Focuses the lead ceiling's stepper. */
   focusCeiling?: () => void
-  /** Focuses the load limits' Change button. */
+  /** Focuses the CPU limit's Change button. */
   focusLoadLimits?: () => void
   /** Raises a success toast; a toast with the same `id` replaces the one shown. */
   toast: (toast: LimitsToast) => void
+  removeToast: (id: string) => void
   /** Focuses `name`'s lead limit stepper. */
-  focusLeadLimit: (name: string) => void
+  focusLeadLimit?: (name: string) => void
   /**
    * The command `engine.account.group` (by default over the API, then reading the projects
    * again); a refusal rejects with `RealtimeRequestError`.
@@ -176,11 +196,37 @@ async function setAccountGroupHttp(
  * the same way, with the two numbers swapped. A change that found the number set elsewhere already
  * gets no Undo: undoing would put back a number this page never confirmed. Each group's daily limit
  * has its own saver (`createGroupLimits` in `group-limit-actions.ts`). The lead ceiling saves the same way as a lead
- * limit; the load limits save once from their dialog, with Undo; the pause and each live switch save once, after the screen's dialog confirmed them, with a
+ * limit; the CPU limit saves once from their dialog, with Undo; the pause and each live switch save once, after the screen's dialog confirmed them, with a
  * toast and no Undo.
  */
 export function createLimitsPage(ports: LimitsPagePorts) {
   const limits = new Map<string, LeadLimit>()
+  const confirmations = new Map<LeadLimit | `cpu`, string>()
+  let pendingLoadSaves = 0
+
+  function retire(setting: LeadLimit | `cpu`): void {
+    const previous = confirmations.get(setting)
+    if (!previous) return
+    confirmations.delete(setting)
+    ports.removeToast(previous)
+  }
+
+  /** Replace only this setting's confirmation. A fresh key gives it its own button and timer. */
+  function confirm(setting: LeadLimit | `cpu`, toast: Omit<LimitsToast, `id`>): void {
+    retire(setting)
+    const id = uuidV7()
+    confirmations.set(setting, id)
+    if (toast.action) {
+      const { onAction } = toast.action
+      toast.action.onAction = () => {
+        if (confirmations.get(setting) !== id) return
+        if (setting === `cpu` && pendingLoadSaves > 0) return
+        confirmations.delete(setting)
+        onAction()
+      }
+    }
+    ports.toast({ ...toast, id })
+  }
 
   /** `name`'s lead limit saver, made the first time the page asks for it. */
   function leadLimit(name: string): LeadLimit {
@@ -191,20 +237,21 @@ export function createLimitsPage(ports: LimitsPagePorts) {
 
   /** Saves `name`'s lead limit `next` over `known`, the limit its row shows. */
   async function changeLeadLimit(name: string, next: number, known: number): Promise<void> {
-    const outcome = await leadLimit(name).set(next, known)
+    const limit = leadLimit(name)
+    // Queued steps can land and return to the original value without a new confirmation.
+    if (next !== known) retire(limit)
+    const outcome = await limit.set(next, known)
     if (!outcome) return
     const label = projectLabel(name)
     if (outcome.already) {
-      ports.toast({
-        id: LIMITS_LEAD_TOAST,
+      confirm(limit, {
         title: LIMITS_TEXT.leadLimitIs(label, outcome.to),
         body: LIMITS_TEXT.leadLimitAlready,
         dataE2E: `limits-lead-toast`,
       })
       return
     }
-    ports.toast({
-      id: LIMITS_LEAD_TOAST,
+    confirm(limit, {
       title: LIMITS_TEXT.leadLimitSet(label, outcome.to),
       body: leadLimitNote(outcome, languages.translator.peek()),
       dataE2E: `limits-lead-toast`,
@@ -212,7 +259,7 @@ export function createLimitsPage(ports: LimitsPagePorts) {
         label: LIMITS_TEXT.undo,
         dataE2E: `limits-lead-undo`,
         onAction: () => {
-          ports.focusLeadLimit(name)
+          ports.focusLeadLimit?.(name)
           void changeLeadLimit(name, outcome.from, outcome.to)
         },
       },
@@ -237,19 +284,18 @@ export function createLimitsPage(ports: LimitsPagePorts) {
 
   /** Saves the lead ceiling `next` over `known`, the ceiling the page shows, with Undo. */
   async function changeCeiling(next: number, known: number): Promise<void> {
+    if (next !== known) retire(ceiling)
     const outcome = await ceiling.set(next, known)
     if (!outcome) return
     if (outcome.already) {
-      ports.toast({
-        id: LIMITS_ENGINE_TOAST,
+      confirm(ceiling, {
         title: LIMITS_TEXT.ceilingIs(outcome.to),
         body: LIMITS_TEXT.leadLimitAlready,
         dataE2E: `limits-ceiling-toast`,
       })
       return
     }
-    ports.toast({
-      id: LIMITS_ENGINE_TOAST,
+    confirm(ceiling, {
       title: LIMITS_TEXT.ceilingSet(outcome.to),
       body: LIMITS_TEXT.ceilingHelp,
       dataE2E: `limits-ceiling-toast`,
@@ -269,19 +315,21 @@ export function createLimitsPage(ports: LimitsPagePorts) {
 
   /**
    * Pauses the engine for `value` until `until` (an ISO time, `null` for no end), or resumes it on
-   * `null`, over `expected`, the pause the page last read. A 409 shows the pause now and the API's
-   * words; any other refusal only the words.
+   * `null`, over `seen`, the pause the person saw. A 409 names only the reason now, so the
+   * settings are read again and the API's words shown; any other refusal shows only its words, or
+   * that the server failed (see `refusal`).
    */
   async function changePause(
     value: string | null,
-    expected: string | null,
+    seen: AccountUsage[`pause`],
     until: string | null = null,
   ): Promise<void> {
     pauseMessage.value = null
     try {
       const change = await engine.setPause({
         value,
-        expected,
+        expected: seen?.reason ?? null,
+        expectedUntil: seen?.until ?? null,
         until: value === null ? null : until,
       })
       engine.applied({ pause: change.reason, pauseUntil: change.until })
@@ -293,9 +341,8 @@ export function createLimitsPage(ports: LimitsPagePorts) {
         dataE2E: `limits-pause-toast`,
       })
     } catch (cause) {
-      const current = pauseNow(cause)
-      if (current !== undefined) engine.applied({ pause: current })
-      if (!disposed) pauseMessage.value = refusalWords(cause, LIMITS_TEXT.pauseFailed)
+      if (cause instanceof RealtimeRequestError && cause.code === `conflict`) engine.refresh()
+      if (!disposed) pauseMessage.value = refusal(cause, LIMITS_TEXT.pauseFailed).message
     }
   }
 
@@ -306,6 +353,55 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     let message = liveMessages.get(name)
     if (!message) liveMessages.set(name, message = signal<string | null>(null))
     return message
+  }
+
+  const accountPauseMessages = new Map<string, Signal<string | null>>()
+
+  /** Why `account`'s last pause or resume was not saved, or `null`. */
+  function accountPauseMessage(account: string): Signal<string | null> {
+    let message = accountPauseMessages.get(account)
+    if (!message) accountPauseMessages.set(account, message = signal<string | null>(null))
+    return message
+  }
+
+  /**
+   * Pauses `account` for `value` until `until` (`null`: no end), or resumes it on `null`, over
+   * `seen`, the pause the person saw. A 409 refreshes the read so the new reason and end show
+   * together.
+   */
+  async function changeAccountPause(
+    account: string,
+    value: string | null,
+    seen: AccountUsage[`pause`],
+    until: string | null = null,
+  ): Promise<void> {
+    const message = accountPauseMessage(account)
+    message.value = null
+    try {
+      const change = await (engine.setAccountPause ?? limitsEngineHttp.setAccountPause!)({
+        account,
+        value,
+        expected: seen?.reason ?? null,
+        expectedUntil: seen?.until ?? null,
+        until: value === null ? null : until,
+      })
+      engine.applied({
+        account,
+        pause: change.reason === null ? null : { reason: change.reason, until: change.until },
+      })
+      if (disposed) return
+      ports.toast({
+        id: LIMITS_ENGINE_TOAST,
+        title: change.reason === null
+          ? LIMITS_TEXT.accountResumed(account)
+          : LIMITS_TEXT.accountPaused(account),
+        body: change.reason ?? LIMITS_TEXT.accountResumeBody,
+        dataE2E: `limits-account-pause-toast`,
+      })
+    } catch (cause) {
+      if (cause instanceof RealtimeRequestError && cause.code === `conflict`) engine.refresh()
+      if (!disposed) message.value = refusal(cause, LIMITS_TEXT.accountPauseFailed).message
+    }
   }
 
   /**
@@ -331,42 +427,39 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     }
   }
 
-  /** Why the last Undo of the load limits was not saved, or `null`; the dialog shows its own. */
+  /** Why the last Undo of the CPU limit was not saved, or `null`; the dialog shows its own. */
   const loadLimitsMessage = signal<string | null>(null)
 
   /**
-   * Saves the load limits `next` over `known`, the limits the page last read. Limits equal to
-   * `known` send nothing. A save that landed is put into the read and toasted with what changed and
+   * Saves the CPU limit `next` over `known`, the one the page last read. A limit equal to
+   * `known` sends nothing. A save that landed is put into the read and toasted with the change and
    * Undo, which focuses the Change button and saves `known` back over `next`; one the API found
    * set already gets no Undo. Resolves with `null`, or with the refusal's words and, after a 409,
-   * the limits now (also put into the read), for the dialog to show.
+   * the limit now (also put into the read), for the dialog to show.
    */
   async function changeLoadLimits(
     next: LoadLimits,
     known: LoadLimits,
   ): Promise<LoadLimitsRefusal | null> {
     loadLimitsMessage.value = null
-    if (loadChanges(next, known).length === 0) return null
+    if (next.pressure === known.pressure) return null
+    pendingLoadSaves++
     try {
       const change = await engine.setLoadLimits({ value: next, expected: known })
       engine.applied({ loadLimits: change.limits })
       if (disposed) return null
-      const changed = loadChanges(change.previous, change.limits)
-      if (changed.length === 0) {
-        ports.toast({
-          id: LIMITS_ENGINE_TOAST,
+      const { limits, previous } = change
+      if (limits.pressure === previous.pressure) {
+        confirm(`cpu`, {
           title: LIMITS_TEXT.loadAlready,
           body: LIMITS_TEXT.leadLimitAlready,
           dataE2E: `limits-load-toast`,
         })
         return null
       }
-      const { limits, previous } = change
-      ports.toast({
-        id: LIMITS_ENGINE_TOAST,
+      confirm(`cpu`, {
         title: LIMITS_TEXT.loadSet,
-        body: changed.map((key) => LIMITS_TEXT.loadChanged[key](previous[key], limits[key]))
-          .join(` `),
+        body: LIMITS_TEXT.loadChanged(previous.pressure, limits.pressure),
         dataE2E: `limits-load-toast`,
         action: {
           label: LIMITS_TEXT.undo,
@@ -383,7 +476,9 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     } catch (cause) {
       const current = loadLimitsNow(cause)
       if (current) engine.applied({ loadLimits: current })
-      return { message: refusalWords(cause, LIMITS_TEXT.loadFailed), current }
+      return { message: refusal(cause, LIMITS_TEXT.loadFailed).message, current }
+    } finally {
+      pendingLoadSaves--
     }
   }
 
@@ -403,13 +498,15 @@ export function createLimitsPage(ports: LimitsPagePorts) {
         dataE2E: `limits-account-toast`,
       })
     } catch (cause) {
-      if (!disposed) assignMessage.value = refusalWords(cause, LIMITS_TEXT.assignFailed)
+      if (!disposed) assignMessage.value = refusal(cause, LIMITS_TEXT.assignFailed).message
     }
   }
 
   /** Closes the page: saves still on their way report nothing. */
   function dispose(): void {
     disposed = true
+    for (const id of confirmations.values()) ports.removeToast(id)
+    confirmations.clear()
     for (const limit of limits.values()) limit.dispose()
     ceiling.dispose()
   }
@@ -421,6 +518,8 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     changeCeiling,
     pauseMessage,
     changePause,
+    accountPauseMessage,
+    changeAccountPause,
     liveMessage,
     changeLive,
     loadLimitsMessage,

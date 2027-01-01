@@ -3,7 +3,7 @@ import { expect, test } from "./fixtures/stack.ts"
 import { signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
-import { PRODUCT_NAME } from "../libs/ui/brand.ts"
+import { PRODUCT_NAME } from "../libs/ui/shell/brand.ts"
 
 /**
  * The SPA and the admin draw the same frame, the library's `AppShell`: at 1440 px the same
@@ -34,10 +34,14 @@ interface Layout {
   railX: number
 }
 
-/** Where the page's column and its heading start from the top of the window. */
+/**
+ * Where the page's column and its header start from the top of the window. The header's box, not
+ * its `h1`: `PageHeader` moves the title down to centre it on its buttons, so a page with
+ * buttons in its header has a lower title than one without, in the same frame.
+ */
 interface Tops {
   column: number
-  heading: number
+  header: number
 }
 
 /** The rail's width, its first navigation cell, and where the page's column sits beside it. */
@@ -65,21 +69,21 @@ async function measure(page: Page): Promise<Layout> {
   }
 }
 
-/** The top of the page's column and of its first heading, at the current window size. */
+/** The top of the page's column and of its first page header, at the current window size. */
 async function tops(page: Page): Promise<Tops> {
-  const heading = page.locator("[data-e2e=app-shell-content] h1").first()
-  await expect(heading).toBeVisible()
-  const [columnBox, headingBox] = await Promise.all([
+  const header = page.locator("[data-e2e=app-shell-content] [data-e2e=page-header]").first()
+  await expect(header.locator("h1")).toBeVisible()
+  const [columnBox, headerBox] = await Promise.all([
     page.locator("[data-e2e=app-shell-content]").boundingBox(),
-    heading.boundingBox(),
+    header.boundingBox(),
   ])
-  if (!columnBox || !headingBox) throw new Error("The shell drew no page or no heading.")
-  return { column: columnBox.y, heading: headingBox.y }
+  if (!columnBox || !headerBox) throw new Error("The shell drew no page or no page header.")
+  return { column: columnBox.y, header: headerBox.y }
 }
 
 /**
  * Checks the 1440 px frame, then the 390 px one, on the page as it is, and returns where its column
- * and heading start at each width, so the two apps can be compared.
+ * and header start at each width, so the two apps can be compared.
  */
 async function expectSharedFrame(page: Page): Promise<{ wide: Tops; narrow: Tops }> {
   await page.setViewportSize({ width: 1440, height: 900 })

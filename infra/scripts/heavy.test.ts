@@ -2,15 +2,21 @@ import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 
 const WRAPPER = new URL(`./heavy.sh`, import.meta.url).pathname
+const THROWAWAY = new URL(`../../tests/integration/run-throwaway.sh`, import.meta.url).pathname
 const CONFIG = new URL(`../../deno.jsonc`, import.meta.url)
 
-Deno.test("starts the full check, browser, screenshot and Lighthouse tasks through the wrapper", async () => {
+Deno.test("starts the full check, guards, browser, screenshot and Lighthouse tasks through the wrapper", async () => {
   const { tasks } = parse(await Deno.readTextFile(CONFIG)) as {
     tasks: Record<string, { command: string }>
   }
   const heavy = [`check`, `e2e`, `e2e:local`, `screens`, `lighthouse`]
   expect(heavy.filter((name) => !tasks[name].command.startsWith(`bash infra/scripts/heavy.sh `)))
     .toEqual([])
+  // A typo in a guide or a stale migration should fail before waiting for a heavy slot.
+  const [early, suite, ...extra] = tasks.guards.command.split(` && `)
+  expect(early).toMatch(/^deno run [^;&|]+ infra\/scripts\/early-guards\.ts$/)
+  expect(suite.startsWith(`bash infra/scripts/heavy.sh deno task test `)).toBe(true)
+  expect(extra).toEqual([])
 })
 
 /** Runs the wrapper with HEAVY_SH set to `limiter` and returns its exit code and output. */
@@ -60,5 +66,24 @@ Deno.test("runs the command plainly when the limiter is not executable", async (
     await Deno.writeTextFile(limiter, `#!/usr/bin/env bash\necho limiter\n`)
     await Deno.chmod(limiter, 0o644)
     expect(await wrap(limiter, `echo`, `plain`)).toEqual({ code: 0, stdout: `plain\n` })
+  })
+})
+
+Deno.test("the throwaway integration suite takes one slot, and a run of named files none", async () => {
+  await inTempDir(async (dir) => {
+    const limiter = `${dir}/limiter`
+    await Deno.writeTextFile(limiter, `#!/usr/bin/env bash\necho "limiter: $*"\nexec "$@"\n`)
+    await Deno.chmod(limiter, 0o755)
+    const run = async (...args: string[]) => {
+      const { stdout } = await new Deno.Command(`bash`, {
+        args: [THROWAWAY, ...args],
+        // `false` starts no container, so the script ends right after the slot.
+        env: { HEAVY_SH: limiter, CONTAINER_PROVIDER: `false` },
+        stdout: `piped`,
+      }).output()
+      return new TextDecoder().decode(stdout)
+    }
+    expect(await run()).toBe(`limiter: bash tests/integration/run-throwaway.sh\n`)
+    expect(await run(`tests/integration/db.integration.test.ts`)).toBe(``)
   })
 })

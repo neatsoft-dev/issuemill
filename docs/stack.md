@@ -1,23 +1,19 @@
 # Stack, infrastructure and deployment
 
-Replaces the former `3.architecture`, `4.tech-stack`, `5.deployment`,
-`6.infrastructure` and `7.recommendations-expanded` files, which were thin
-fragments of a numbered series that no longer exists and had drifted from what
-the repository actually contains.
-
 Boundaries and transport rules are decided in
 [ADR 001](decisions/001-deno-platform-template.md) and
-[ADR 002](decisions/002-realtime-transport-and-sync.md). This file only records
+[ADR 002](decisions/002-realtime-transport-and-sync.md) and
+[ADR 003](decisions/003-swappable-transport-and-local-data.md). This file only records
 what is running and how it is deployed.
 
 ## Apps
 
 | App | Stack | Transport |
 | --- | ----- | --------- |
-| `apps/api` | Deno, Hono | REST plus the `/api/ws` socket for group calls (ADR 002) |
-| `apps/spa` | Preact, Vite, PWA | Group, note, profile and push calls over the socket; REST for auth, bootstrap and the pull |
+| `apps/api` | Deno, Node or Bun (`APP_RUNTIME`, [apps.md](apps.md#runtime)), Hono | REST, `POST /api/call/<name>` for group calls, plus the optional `/api/ws` socket (ADR 003) |
+| `apps/spa` | Preact, Vite, PWA | Group, note, profile and push calls over `POST /api/call/<name>` or the socket when open; REST for auth, bootstrap and the pull |
 | `apps/mpa` | Preact, a small Fresh-compatible layer built with Vite ([website-server.md](website-server.md)) | The public website; REST to the API for the contact links only |
-| `apps/worker` | Deno | No inbound transport; drains `outbox_events` |
+| `apps/worker` | Deno, Node or Bun (`APP_RUNTIME`) | No inbound transport; drains `outbox_events` |
 
 ## Services in compose
 
@@ -37,13 +33,15 @@ Defined in `infra/compose/`:
 - **Migrate** - one-shot: runs `deno task db:migrate` in the API's image on every `compose up`,
   then exits. The API and the worker wait for it to exit with 0 (`service_completed_successfully`),
   so a deploy never serves traffic on the old schema, and a failed migration fails the deploy. With
-  nothing pending it changes nothing; the runner in `@spy4x/server/db` locks and checksums.
-  `tests/compose-migrate.test.ts` holds that order.
+  nothing pending it changes nothing; the runner in `@spy4x/server/db` locks and checksums. A deploy
+  runs the same command from the new image before its files go live
+  (`infra/scripts/deploy-migrate.ts`). `tests/compose-migrate.test.ts` holds that order.
 - **Worker** - `apps/worker` in the API's image (same Dockerfile and build context) with its own
   command. It drains `outbox_events`, announces committed group changes with `pg_notify` (the API
   turns each into a live hint for other tabs) and sweeps expired idempotency keys hourly. No
   published port. It queries through PgBouncer ("Database connections" below). `WORKER_CPU_LIMIT`
-  and `WORKER_MEM_LIMIT` default to 0.5 CPU and 256M.
+  and `WORKER_MEM_LIMIT` default to 0.5 CPU and 1G. The memory must cover the worker and one
+  uploaded picture being decoded: [Memory](file-uploads.md#memory).
 - **Traefik** - reverse proxy, in `infra/compose/compose.proxy.yml`, started by
   `deno task proxy:start` in production and by `deno task dev` locally, unless a container named
   `traefik` already runs (another project's, or a shared one).
@@ -55,11 +53,46 @@ Defined in `infra/compose/`:
 - **node-exporter, cAdvisor** - watch the whole host (CPU, disk, network, every container's
   resources). Behind the `host-monitoring` compose profile, off by default so a shared server
   does not get a second copy of its own monitoring. vmagent keeps their scrape jobs and shows
-  them as down while they are off.
+  them as down while they are off, except in the shared-host mode, whose scrape list has no such
+  jobs. In development vmagent is off too, so `host-monitoring` goes
+  with `monitoring` or `telemetry` there; alone it starts exporters nothing reads.
 - Images are pinned to a version tag, and PgBouncer's to a digest too, since every query passes
-  through it; change a pin on purpose, not by a moving `latest`. The one moving tag is the nginx
-  base of the SPA and admin images (`nginx-unprivileged:stable-alpine`).
+  through it, as is GlitchTip's, which runs its own migrations on start; change a pin on purpose,
+  not by a moving `latest`. The SPA and admin app pin the same nginx version and digest.
 - Traefik router, service and middleware names all end in `-${PROJECT}`.
+
+## Optional parts
+
+The app needs only Postgres, PgBouncer, Valkey, the migration, the API, the worker and the SPA, the
+must-haves; production adds the one-shot `sourcemaps` upload, which does nothing until it is set
+up ("Source maps" below). Every other part has up to three modes, picked in the env file:
+**bundled** (this project runs it), **external** (the project uses an instance elsewhere, such as a
+stack shared by several projects on the host) and **off** (nothing of it runs and nothing retries).
+Monitoring has no "off" in production: vmagent, Vector, its socket proxy and the Postgres exporter
+always run there, whatever the profiles say.
+
+| Part | Bundled | External | Off |
+| ---- | ------- | -------- | --- |
+| Monitoring ("Monitoring" below) | `monitoring` in `COMPOSE_PROFILES`; `VM_REMOTE_WRITE_URL=` and `VLOGS_URL=` empty | `telemetry` in `COMPOSE_PROFILES`, not `monitoring`; `VM_REMOTE_WRITE_URL=https://…/api/v1/write`, `VLOGS_URL=https://…` and their user names and passwords; for a stack on the same host, `MONITORING_NETWORK=…` and `VLOGS_SHIP=false` instead ("Shared stack on the same host" below) | development only: neither `monitoring` nor `telemetry` |
+| Host metrics (node-exporter, cAdvisor) | `host-monitoring`, in development next to `monitoring` or `telemetry` | leave `host-monitoring` out; the host's own exporters report it | leave `host-monitoring` out |
+| Error tracking ("Error tracking" below) | `errors` in `COMPOSE_PROFILES` and `ERRORS_DOMAIN=errors.example.com`, then `deno task errors:setup` once, which fills both DSNs; for readable SPA traces, the four `SOURCEMAPS_*` settings ("Source maps" below) | `ERROR_REPORT_DSN=https://…` and `SPA_ERROR_REPORT_DSN=https://…`, and the `SOURCEMAPS_*` settings | both DSNs and `SOURCEMAPS_URL` empty |
+| Files ([files.md](files.md)) | `files` in `COMPOSE_PROFILES`; `S3_ENDPOINT=`, `S3_PUBLIC_ENDPOINT=`, `S3_BUCKET=` empty | leave `files` out; the six `S3_*` settings name the store | leave `files` out; `FILES=false` |
+| Backup ([backups.md](backups.md)) | `backup` in `COMPOSE_PROFILES`; `BACKUP_RESTIC_REPOSITORY=…`, `BACKUP_RESTIC_PASSWORD=…` | none | leave `backup` out |
+| Traefik | `deno task proxy:start` (`compose.proxy.yml`); `deno task dev` starts it too | a Traefik already on the `proxy` network, named `traefik` or with that network alias ([Several projects](several-projects.md#the-proxy-network)) | none: the apps need a proxy |
+| Website ([apps.md](apps.md)) | `mpa` in `COMPOSE_PROFILES`; `MPA_DOMAIN=…` | none | leave `mpa` out |
+| Admin app ([apps.md](apps.md)) | `admin` in `COMPOSE_PROFILES`; `ADMIN_DOMAIN=…` | none | leave `admin` out |
+
+With only the must-haves the env file says `COMPOSE_PROFILES=` and `FILES=false`, and nothing else
+changes; the lines of the parts left out may stay or go, since every one of them has a default.
+`tests/compose-profiles.test.ts` holds each profile to the services it starts.
+
+**Files off needs `FILES=false`, not only the missing profile.** Compose fills an empty
+`S3_ENDPOINT` with the bundled Garage's address, so an empty setting cannot mean off. With
+`FILES=false` the API and the worker read no `S3_*` setting, `/api/health` leaves the store out of
+its checks, and every upload, download and data export answers 409 "Files are not set up on this
+server." ([files.md](files.md#without-files)). Without the profile and without `FILES=false`, the
+API's health check waits on a store nobody runs, the container turns unhealthy and Traefik stops
+routing to it.
 
 ## Database connections
 
@@ -77,34 +110,41 @@ connections to Postgres among them, lending one for each transaction.
 | postgres-exporter, backup         | Postgres    | 1 each                                    | Monitoring and `pg_dump`, outside the apps                     |
 | PgBouncer to Postgres             | Postgres    | `PGBOUNCER_POOL_SIZE` (20)                | Shared by every API process and worker                         |
 | A run's supervisor (`engine:run`) | Postgres    | 1 per running run                         | It runs on the host, where only Postgres' port is published    |
-| Other engine processes            | Postgres    | 1 each; 3 for dispatch; 2 for tick, import, review and retro | They run on the host too                                       |
+| Other engine processes            | Postgres    | 1 each; 4 for dispatch; 2 for tick, import, docs, both reviews and retro | They run on the host too                                       |
 
 The other engine processes are the dispatcher (`engine:dispatch`, which also runs the tick), the
 chat starter (`engine:chat`), the timer jobs in `infra/systemd` (`engine:import`, `engine:mirror`,
-`engine:report`, `engine:retro`, `engine:review`, `engine:direction-review`), the failure notices'
-`engine:push`, and the commands a lead or the owner runs, such as `engine:agent-run` and
-`engine:settings`. Each takes its pool from `createHostSql` (`apps/api/services/db-direct.ts`).
-The dispatcher, `engine:tick`, `engine:import`, `engine:review` and `engine:retro` hold a lock on a
-connection of their own while they query, so they get a second one; the dispatcher
-opens a third for batches.
+`engine:report`, `engine:retro`, `engine:docs`, `engine:review`, `engine:direction-review`), the
+failure notices' `engine:push`, and the commands a lead or the owner runs, such as
+`engine:agent-run` and `engine:settings`. Each takes its pool from `createHostSql`
+(`libs/server/db/host-sql.ts`). The dispatcher, `engine:tick`, `engine:import`, `engine:docs`,
+`engine:review`, `engine:direction-review` and `engine:retro` hold a lock on a connection of their
+own while they query, so they get a second one. The dispatcher opens a third for merge locks and a
+fourth for the locks of pending launches.
+
+An API query or transaction that finds all 10 connections busy waits up to 10 seconds for one
+(`queue_timeout` in `apps/api/services/db-pool.ts`). After that the driver rejects it with
+`QUEUE_TIMEOUT` without sending it: the request answers 500 and the log holds the error.
 
 PgBouncer accepts up to `PGBOUNCER_MAX_CLIENT_CONN` (200) connections from the apps. Postgres'
 connections, at most:
 
-- 39 that do not depend on runs: PgBouncer 20; the API's `LISTEN`, postgres-exporter, the backup,
-  `migrate` and a `psql` session 1 each (5); the dispatcher 3 and the chat starter 1 (4); every
-  timer job at once, as after a reboot, `engine:import`, `engine:retro` and `engine:review` 2
-  each, `engine:mirror`, `engine:report` and `engine:direction-review` 1 each (9); and one failure
-  notice (1).
+- 43 that do not depend on runs: PgBouncer 20; the API's `LISTEN`, postgres-exporter, the backup,
+  `migrate` and a `psql` session 1 each (5); the dispatcher 4 and the chat starter 1 (5); every
+  timer job at once, as after a reboot, `engine:import`, `engine:retro`, `engine:docs`,
+  `engine:review` and `engine:direction-review` 2 each, `engine:mirror` and `engine:report` 1 each
+  (12); and one failure notice (1).
 - 2 for every run that runs: its supervisor, and the one command its agent runs at a time. This
-  counts every kind of run: lead runs, chat runs, the daily retro and one review run per project
-  whose review is on (`engine:review`).
+  counts every kind of run: lead runs, chat runs, the daily retro, at most two docs runs
+  (`engine:docs`) and one review run per project whose review is on (`engine:review`).
 
-With 64, that leaves room for 12 runs at once, 63 connections: a lead ceiling of 12 with no
+With 64, that leaves room for 10 runs at once, 63 connections: a lead ceiling of 10 with no
 other run beside it. The lead ceiling counts only lead runs, and Limits allows up to 99 or none,
 so a higher ceiling, or more reviewed projects, needs `max_connections` raised again, 2 for each
 run more, and the memory settings must still fit `DB_MEM_LIMIT` (`tests/compose-postgres.test.ts`).
-Raise `max_connections` before raising `PGBOUNCER_POOL_SIZE`. The API reads PgBouncer's address
+Raise `max_connections` before raising `PGBOUNCER_POOL_SIZE`. PgBouncer restarts with `db`
+(`depends_on.db.restart: true` in `compose.shared.yml`), so recreating the database container clears
+PgBouncer's DNS cache before the API and worker connect. The API reads PgBouncer's address
 from `DB_HOST` and Postgres' from `DB_DIRECT_HOST` and `DB_DIRECT_PORT`; with those unset, as in
 the local browser run and CI, which have no PgBouncer, the listener uses `DB_HOST`.
 
@@ -119,8 +159,9 @@ again on every call.
 ## Monitoring
 
 The stack is VictoriaMetrics for metrics and VictoriaLogs for logs, the same as the owner's
-servers run, with Grafana on top. The API and the worker know nothing about it: they write
-their log to standard output, and everything else happens around them.
+servers run, with Grafana on top. The API and the worker write their log to standard output, and
+Deno's built-in OpenTelemetry sends their runtime metrics to vmagent over OTLP (below). They know
+no mode, only vmagent's address.
 
 Development skips collection by default. Add `monitoring` or `telemetry` to `COMPOSE_PROFILES`
 to enable it. Production always runs the collectors, so existing external deployments keep
@@ -131,25 +172,47 @@ working without a profile change. The two collectors that send data are:
   every sample on, with a `project` label.
 - **Vector** reads the log of every container of this Compose project, and of no other container
   on the host, and sends each line on with `project`, `container_name` and `stream`
-  (`infra/configs/vector.yml`). It picks them by the label Compose sets
+  (`infra/configs/vector.yml`, and `infra/configs/vector-logs.yml` for the sending, which
+  `VLOGS_SHIP=false` leaves out). It picks them by the label Compose sets
   (`com.docker.compose.project`), which is exact: a project named `app` does not get the logs of
   a project named `app-staging`. It also counts the API's answers from its request log as
-  `api_requests_total`, one series per status class (`status="2xx"` to `"5xx"`), because the API
-  has no metrics endpoint yet. `tests/monitoring-alerts.test.ts` holds the pattern to the lines
-  the API's logger writes.
+  `api_requests_total`, one series per HTTP status class (`status="2xx"` to `"5xx"`) and one
+  for unexpected WebSocket request failures (`status="socket_error"`). Successful socket calls
+  and expected errors such as edit conflicts do not increment the counter.
+  `billing_webhook_failures_total` also counts billing webhook failures by status (400 or 500).
+  `tests/monitoring-alerts.test.ts` holds the patterns to the lines the API's logger writes.
+
+**Deno's metrics.** The API (`service_name="${PROJECT}-api"`) and the worker
+(`service_name="${PROJECT}-worker"`) send Deno's runtime metrics to vmagent's OTLP address,
+`http://${PROJECT}-vmagent:8429/opentelemetry/v1/metrics`, by container name because the API is
+on the shared proxy network, where a plain `vmagent` may answer from another project. It is the
+same in every mode: HTTP server request duration by method and status code
+(`http_server_request_duration_seconds_*`), active requests, request and response body sizes, and
+the JS heap and garbage collection. vmagent's `-opentelemetry.usePrometheusNaming` gives them
+Prometheus names, and its `-remoteWrite.label=project=${PROJECT}` adds the `project` label. A
+client chooses the HTTP method Deno records, so vmagent folds every non-standard method into
+`_OTHER` (`infra/configs/vmagent-relabel.yml`) and a client cannot create series at will; Deno
+itself keeps at most 2,000 label sets per metric per process, and after that new combinations go
+to an `otel_metric_overflow` series until the process restarts. Traces are off
+(`OTEL_TRACES_SAMPLER=always_off`) because Seed ships no trace store, and Deno's OTLP logs are off
+(`OTEL_DENO_CONSOLE=ignore`) because Vector already ships standard output to VictoriaLogs.
+`OTEL_DENO=false` turns all of it off. With `APP_RUNTIME` `node` or `bun` nothing is sent.
 
 **Bundled**: `COMPOSE_PROFILES` contains `monitoring`,
 and `VM_REMOTE_WRITE_URL` and `VLOGS_URL` are empty. Compose then also runs VictoriaMetrics,
 VictoriaLogs, Grafana, vmalert and Alertmanager, and vmagent and Vector send to them. Grafana is on
-`127.0.0.1:3000` of the machine, with no public address (docs/operator-access.md, "Admin consoles"; user
-`admin`, password `GRAFANA_PASS`), with both data sources already there
-(`infra/configs/grafana-datasources.yml`); it downloads the VictoriaLogs data source plugin, at the
-version pinned in the Compose file, at its first start. Both databases keep 14 days, under
-`.volumes/victoriametrics` and `.volumes/victorialogs`.
+`127.0.0.1:3000` of the machine, with no public address (docs/operator-access.md, "Admin consoles";
+user `admin`, password: the value of `GRAFANA_PASS` in the env file), with both data sources already
+there (`infra/configs/grafana-datasources.yml`); it downloads the VictoriaLogs data source plugin,
+at the version pinned in the Compose file, at its first start. Both databases keep 14 days, under
+`.volumes/victoriametrics` and `.volumes/victorialogs`. They write new data to disk once a minute,
+so an unclean kill loses up to about two minutes of it.
 
-**External**: use `telemetry` instead of `monitoring` in `COMPOSE_PROFILES` and name the other server:
+**External**: use `telemetry` instead of `monitoring` in `COMPOSE_PROFILES` and name the other
+server:
 
 ```sh
+COMPOSE_PROFILES=telemetry
 VM_REMOTE_WRITE_URL=https://metrics.example.com/api/v1/write
 VM_REMOTE_WRITE_USERNAME=...
 VM_REMOTE_WRITE_PASSWORD=...
@@ -159,9 +222,9 @@ VLOGS_PASSWORD=...
 ```
 
 The user names and passwords are HTTP basic auth; leave them empty for a server that asks for
-none. A password may hold any character. None of the five bundled containers starts; but Compose
-does not stop one that is already running when its profile is turned off, so a project that ran
-the bundled mode before removes them once, by name:
+none. A password may hold any character. Only the collectors start, none of the five bundled
+containers; but Compose does not stop one that is already running when its profile is turned off,
+so a project that ran the bundled mode before removes them once, by name:
 
 ```sh
 deno task compose rm --stop --force victoriametrics victorialogs vmalert alertmanager grafana
@@ -175,22 +238,87 @@ are then the other server's.
 Without `monitoring` or external addresses, any running collectors retry the missing bundled
 destinations and nothing is stored.
 
+### Shared stack on the same host
+
+A host that already runs a shared monitoring stack, such as rostok's `victoria-metrics` stack,
+keeps its stores on internal Docker networks with no route from outside and no password. A
+project there joins vmagent to that stack's metrics network and sends no logs itself:
+
+```sh
+MONITORING_NETWORK=victoria-metrics_metrics
+VM_REMOTE_WRITE_URL=http://hl-victoria-metrics:8428/api/v1/write
+VLOGS_SHIP=false
+```
+
+`COMPOSE_PROFILES` holds no `monitoring`. Production runs the collectors anyway; development needs
+`telemetry` there.
+
+- **Metrics.** With `MONITORING_NETWORK` set, `deno task compose` adds
+  `infra/compose/compose.monitoring-network.yml`, which puts vmagent on that network next to
+  this project's own, and swaps its scrape list for `infra/configs/vmagent.shared-host.yml`. That
+  list holds only what runs in this mode: vmagent itself, Vector and the Postgres exporter. On the
+  host's network the names `vmagent` and `cadvisor` are the host's own containers too, and the
+  bundled-only targets would stay down and fire the host's `TargetDown` rule. No other service
+  joins the network.
+- **Logs.** The host's own shipper (promtail in rostok's stack) stores the containers' logs,
+  labelled with `project`, the Compose project name. Check that it collects this project: a host
+  may keep only some folders' containers. `VLOGS_SHIP=false` stops Vector from sending the logs a
+  second time; it still reads them and makes `api_requests_total` and the backup's gauge for
+  vmagent. Query them in the host's Grafana as `project:<project>`, with the lower-case
+  `PROJECT`, because Compose lower-cases its project name. Any value of `VLOGS_SHIP` but
+  empty, `true` or `false` stops Vector at its start.
+- **Alerts.** The host's vmalert needs the rules of `infra/configs/alerts.yml` once per host, not
+  once per project, because every rule fires per project ("Alerts" below). A host that already
+  holds them for another Seed project, as the host of this repository's own install does
+  ([homelab.md](homelab.md#monitoring)), needs no second copy, and a rule changed here does nothing
+  live until copied there. Otherwise copy the file into the stack's alert folder (rostok:
+  `configs/victoria-metrics/alerts/` on the server), deploy it, and restart `hl-vmalert`. Keep
+  `host-monitoring` off: the host's own exporters report the host.
+
+Check each part (`app` is `PROJECT`):
+
+```sh
+# Metrics: the counter with "project":"app".
+docker exec app-vmagent wget -qO- \
+  'http://hl-victoria-metrics:8428/api/v1/query?query=api_requests_total'
+# Alerts: the rule groups of alerts.yml are listed.
+docker exec hl-vmalert wget -qO- http://127.0.0.1:8880/api/v1/rules
+# Logs: one line of this project's log, from a throwaway container on the logs network.
+docker run --rm --network victoria-metrics_logs alpine:3 wget -qO- \
+  'http://hl-victoria-logs:9428/select/logsql/query?query=project:app&limit=1'
+```
+
 ### Alerts
 
-Bundled mode only. vmalert evaluates `infra/configs/alerts.yml` every minute:
+In the bundled mode this project's vmalert evaluates `infra/configs/alerts.yml` every minute; on a
+shared host the host's vmalert does ("Shared stack on the same host" above), where the two disk
+rules have no data and the host's own disk rule watches the disk instead:
 
-- **ApiErrors** - the API answered 5 or more requests with a 5xx status within 5 minutes.
+- **ApiErrors** - a project had at least 5 API failures in 5 minutes, counting HTTP 5xx
+  responses and unexpected WebSocket request failures together.
+- **BillingWebhookFailures** - in 5 minutes, a project's `POST /api/webhooks/billing` returned
+  HTTP 500 at least once or HTTP 400 at least twice. Check payment deliveries and the API log.
+- **QueueStalled** - the oldest due job has waited over five minutes. The Postgres exporter
+  reads the queue even when the worker stops. Check the worker logs and the System page.
+- **QueueUnreadable** - vmagent reports the Postgres target but the queue gauge has been
+  missing for two minutes. Check the exporter logs and database access. On a shared host,
+  update each project's exporter before installing these rules.
 - **DataDiskSpaceLow** - the disk holding `.volumes` (Postgres' data too) has under 2 GiB free
-  for 10 minutes. VictoriaMetrics reports this about its own storage and vmagent scrapes it, so no
-  host exporter is needed.
+  for 10 minutes. The bundled VictoriaMetrics reports this about its own storage and vmagent
+  scrapes it, so no host exporter is needed. It has data only in the bundled mode.
 - **HostDiskSpaceLow** - any disk of the host has under 10% free for 10 minutes. It has data only
   with the `host-monitoring` profile.
 - **BackupMissing** - no backup has completed for two days. Vector reads the backup service's
   "Backup done." line; a project without the `backup` profile has no such line and no alert. The
   rule reads the last 14 days, the bundled VictoriaMetrics' retention: 14 days after the last
-  complete backup the alert resolves although backups are still stopped, and so does it for a
-  project that switches the profile off. `infra/configs/alerts.test.yml` tests
-  the rule (CI step `alert-rules`).
+  complete backup the alert resolves although backups are still stopped (BackupNeverSucceeded keeps
+  firing while the runs keep failing), and so does it for a project that switches the profile off.
+  `infra/configs/alerts.test.yml` tests the rule (CI step `alert-rules`).
+- **BackupNeverSucceeded** - the backup service logged a failure ("BACKUP FAILED." or "Not set:")
+  and no backup has completed within the last 14 days, which covers a project whose backup never
+  succeeded. A failing service logs a failure every day, so the alert keeps firing as long as the
+  runs keep failing. A project without the `backup` profile has no such line and no alert. Tested
+  in the same file.
 
 Alertmanager sends what fires, and what resolves, to ntfy: `ALERT_NTFY_URL` (the ntfy server),
 `ALERT_NTFY_TOPIC` (default `alerts`) and `ALERT_NTFY_TOKEN` (an access token, empty for an open
@@ -198,7 +326,9 @@ topic). ntfy formats the message itself (`?template=alertmanager`, ntfy 2.14 or 
 message starts with the project's name, so several projects can share a topic. With
 `ALERT_NTFY_URL` empty the alerts show in vmalert and Alertmanager and are sent nowhere. In the
 external mode, give the same rules file to the other server's vmalert: every series carries the
-`project` label.
+`project` label. Each rule fires per project, and the two disk rules take only series with a
+`project` label, so the file loads as is next to a host's own rules, which watch the host's own
+disks.
 
 There is no alert for failing event listeners yet: the API counts them
 (`event_listener_failures_total`) but exposes no endpoint to scrape.
@@ -254,7 +384,8 @@ It has no Linux capability and cannot gain one (`cap_drop: [ALL]`, `no-new-privi
 its file system is read-only. It runs as root, because the socket belongs to root and the number
 of its group differs from host to host; without capabilities, root opens the socket as its owner
 and can do little else. SELinux labelling is off for it (`label=disable`), as the socket has no
-label a container may use. Vector keeps the same limits, and still runs as root.
+label a container may use. Vector keeps the same limits, and runs as root in production and as the
+checkout's user (`DEV_USER`) in development, so it can read its config files.
 
 Not behind the proxy: Traefik (`infra/compose/compose.proxy.yml`) mounts the socket itself to
 read the containers' labels, and with the `host-monitoring` profile the two host exporters mount
@@ -323,7 +454,8 @@ app only needs a DSN.
 envelope format, about 270 lines and no dependency, instead of the 30 KB `@sentry/browser`.
 
 - The SPA reports `error` and `unhandledrejection` events and the errors its `ErrorBoundary`
-  catches (`apps/spa/src/error-reporting.ts`). The MPA's client script only wakes its islands and reports nothing.
+  catches (`libs/platform/error-reporting.ts`). The MPA's client scripts (`apps/mpa/islands/`)
+  report no errors.
 - The API's base middleware (`applyBaseMiddleware` from `@spy4x/server/request-log/base-middleware`)
   logs and reports every error answered with status 500 or more, with the request id, the method and
   the path. That includes an error a route's own `onError` answered; the answer is unchanged. It
@@ -345,20 +477,68 @@ envelope format, about 270 lines and no dependency, instead of the 30 KB `@sentr
 | Layout | Use when | Cost |
 | ------ | -------- | ---- |
 | External, one instance shared by several projects | You run more than one project on a host. The default. | One more thing to keep up, shared by all |
-| Bundled, an optional Compose profile of this project | One project runs alone on its host | Its own web and worker containers, and a database and cache of its own |
+| Bundled, the `errors` Compose profile of this project | One project runs alone on its host | One more container, about 200 MB of memory, and a database in this project's Postgres |
 
-The bundled profile is not in `infra/compose` yet: this template does not deploy GlitchTip. To
-bring one up, use GlitchTip's own Compose file, point its database at this project's Postgres (a
-separate database and user) and its cache at Valkey, and put it behind Traefik with the same router
-pattern as Grafana. Create two projects (API, SPA) and put their DSNs in the env file.
+**The bundled profile.** Put `errors` in `COMPOSE_PROFILES`, set `ERRORS_DOMAIN` to the host
+GlitchTip answers on, start the stack, and once the `errors` container is healthy run
+`deno task errors:setup`. `deno task init` generates the three passwords it needs
+(`GLITCHTIP_DB_PASS`, `GLITCHTIP_SECRET_KEY`, `GLITCHTIP_ADMIN_PASSWORD`); on a server that already
+has an env file, set them by hand. The profile runs:
 
-**Source maps.** The SPA build does not produce source maps, so a browser stack trace shows the
-minified bundle. To get readable traces: set `build.sourcemap: "hidden"` in
-`apps/spa/vite.config.ts`, upload `apps/spa/dist/**/*.map` for the release with `sentry-cli
-sourcemaps upload` (GlitchTip accepts it) in the deploy step, and delete the `.map` files before
-the image is built, so they are never served. The release name must match the `release` option of
-the reporter, which the SPA does not set yet. This is not wired in: it needs a running GlitchTip to
-verify.
+- `errors-db`, a one-shot that creates the `glitchtip` user and database in this project's Postgres
+  when they are missing and sets the user's password from `GLITCHTIP_DB_PASS` on every start
+  (`infra/configs/glitchtip-db.sql`).
+- `errors`, GlitchTip 7 pinned by digest: one process serves the site, takes the events and runs the
+  background jobs. It runs its own migrations on start, keeps its queue in Valkey database 1 (the
+  app uses 0), and opens at most 4 Postgres connections. Sign-up, new organizations and uptime
+  checks are off: Gatus watches uptime.
+
+`deno task errors:setup` signs nothing in and opens no port: it runs
+`infra/configs/glitchtip-setup.py` inside the `errors` container. That makes the superuser
+(`DEV_EMAIL`, with `GLITCHTIP_ADMIN_PASSWORD` as its first password), an organization named after
+`PROJECT`, and the projects `api` and `spa`, each only when missing. Then it writes
+`ERROR_REPORT_DSN` and `SPA_ERROR_REPORT_DSN` into `infra/envs/.env` while they are empty, and keeps
+a value someone set. A second run changes nothing. The API's DSN names the container
+(`http://…@<PROJECT>-errors:8000/1`), so the API reports over the project's own network; the SPA's
+names `ERRORS_DOMAIN`. Apply the DSNs with `deno task compose up -d`. On a server, run the task in
+the deployed checkout, then copy the two lines into `infra/envs/.env.prod`: the next
+`deno task deploy` replaces the server's env file with it.
+
+Not bundled: email (GlitchTip sends no alert mail until you set its `EMAIL_URL`), and GlitchTip's
+database is not in the backup, which covers the app's database only.
+
+**Source maps.** A browser error shows source file names and lines, not the minified bundle's,
+once the deploy uploads the SPA's source maps. How it works:
+
+- The SPA build writes hidden source maps (`build.sourcemap: "hidden"` in
+  `apps/spa/vite.config.ts`): no bundle names its map.
+- `deno task deploy` passes the checkout's commit to the server as `APP_COMMIT`. The SPA image bakes
+  it in as `VITE_RELEASE`, and the reporter sends it as each report's `release`. Without a commit
+  (no git, no commit yet) the SPA sends no release and nothing is uploaded.
+- `apps/spa/dockerfile.prod` copies the built files with their maps to its `sourcemaps` stage and
+  deletes the maps from the served files in the same step, so no layer of the nginx image holds one.
+- Production's one-shot `sourcemaps` service (`infra/compose/compose.prod.yml`) runs that stage on
+  every deploy: `sentry-cli sourcemaps upload` for the release (`apps/spa/upload-sourcemaps.sh`).
+  It reads the tracker's address and token at run time, so neither is in an image. GlitchTip pairs
+  a frame with its map by the bundle's file name within the release.
+- It never fails a deploy: with `SOURCEMAPS_URL` or `SOURCEMAPS_TOKEN` empty, or when the upload
+  fails, it prints one line and exits 0. `SPA=false` keeps it off with the SPA.
+- The release pipeline (`.woodpecker/release.yml`) skips the stage: a published image uploads
+  nothing and reports no release.
+
+To turn it on, set four variables in `infra/envs/.env.prod`:
+
+| Variable | Bundled profile | External GlitchTip |
+| -------- | --------------- | ------------------ |
+| `SOURCEMAPS_URL` | `https://<ERRORS_DOMAIN>` | its address, such as `https://errors.example.com` |
+| `SOURCEMAPS_TOKEN` | a token made as below | the same, on that instance |
+| `SOURCEMAPS_ORG` | the slug of the organization `errors:setup` named after `PROJECT` | its organization's slug |
+| `SOURCEMAPS_PROJECT` | empty, which means `spa` | the SPA's project slug |
+
+Make the token in GlitchTip: sign in, open your profile's Auth Tokens page, create a token with the
+`project:releases` scope only, and copy it. The slugs are in the address of the organization's and
+the project's pages. Use the public address even for the bundled profile: GlitchTip sends the
+uploader its upload address built from `GLITCHTIP_DOMAIN`, so the container's own name fails.
 
 ## Runtime configuration
 
@@ -366,13 +546,9 @@ One built SPA image serves every environment. Settings that differ between envir
 baked into the build; the container writes them to `/config.json` when it starts.
 
 - **The allow list:** `apps/spa/public-env.allow` names the only container variables that reach the
-  file (`SPA_ENV` as `env`, `SPA_ERROR_REPORT_DSN` as `errorReportDsn`, and the module switches
-  `SPA_REALTIME` as `realtime` and `SPA_OFFLINE` as `offline`; `docs/offline.md`, "Switching a
-  module off"; `SPA_DEMO` as `demo`, set from `DEMO_MODE`; `docs/demo.md`; `SPA_GUEST` as `guest`,
-  set from `GUEST_MODE`; `docs/guests.md`; `SPA_SIGN_UP` as `signUp`, set from `SIGN_UP`;
-  `docs/deploy.md`, "Who may sign up"; and `SPA_SITE` as `site`, set from `MPA_DOMAIN`). Anything
-  else in the container's environment is ignored. The file goes to every visitor's browser, so list
-  a public value only; `tests/spa-runtime-config.test.ts` fails if a name looks like a secret.
+  file, each under the name the file gives it. Anything else in the container's environment is
+  ignored. The file goes to every visitor's browser, so list a public
+  value only; `tests/spa-runtime-config.test.ts` fails if a name looks like a secret.
 - **Start-up:** nginx's entrypoint runs `apps/spa/runtime-config.sh`, which writes
   `/tmp/config.json` (`/config.json` is a link to it, so the container can run as any user). A
   variable that is unset or empty is left out.
@@ -382,7 +558,8 @@ baked into the build; the container writes them to `/config.json` when it starts
 - **Offline:** the service worker stores `/config.json` with the app shell and answers from that
   copy when the network fails (`docs/offline-app-shell.md`).
 - **The content security policy:** the same start-up runs `apps/spa/csp-connect.sh`, which lets the
-  page post to the origin of `SPA_ERROR_REPORT_DSN` and to no other site
+  page post to the origin of `SPA_ERROR_REPORT_DSN` and to no other site, and lets it load
+  Cloudflare's bot check while `SPA_TURNSTILE_SITE_KEY` is set
   ([security-headers.md](security-headers.md)).
 - **Adding a setting:** add a line to the allow list, a key to the schema, and pass the variable to
   the `spa` service in `infra/compose/compose.shared.yml`. Changing a value needs a container
@@ -397,12 +574,13 @@ vertical, through per-service resource limits.
 
 CI is Woodpecker: `.woodpecker/ci.yml` on every pull request (`.woodpecker/wip.yml` runs
 `secrets` and, except on an empty claim, `check` while its title starts with `[WIP]`),
-push to `main`, version tag and nightly cron run on
-`main`, and the browser steps in `.woodpecker/ci-browser.yml`, at the same time, on all of them
-but a push to `main`. In the browser workflow, `browser` and `e2e-smoke` run together.
-Lighthouse measures alone in the next stage, before the nightly `e2e-full` suite. See
+push to `main`, hourly candidate, tag and nightly run. The browser workflow runs hourly,
+on tags and nightly. Tags run smoke alongside `browser`. Lighthouse measures alone in the next
+stage. Hourly and nightly runs include the whole browser suite, `e2e-full`, in
+`.woodpecker/e2e-nightly.yml`, in two shards after that workflow. See
 [woodpecker-ci-setup.md](woodpecker-ci-setup.md). A `v*` tag also publishes the images
-(`.woodpecker/release.yml`). Deploys are not wired up (`.woodpecker/deploy.yml.example`).
+(`.woodpecker/release.yml`). The [updater](homelab-engine-jobs.md#the-engine-update) deploys
+Issuemill.
 
 ## Conventions worth keeping
 
@@ -411,6 +589,6 @@ Lighthouse measures alone in the next stage, before the nightly `e2e-full` suite
   ADR 002.
 - Validate every input server-side; the client is untrusted.
 - HTTPS everywhere.
-- Standard log fields: `request_id`, `user_id`, `group_id`, route, duration.
+- Standard log fields: `requestId`, `userId`, `groupId`, `method`, `route`.
 - Per-feature security checklist: authentication, authorization, input
   validation, rate limiting.

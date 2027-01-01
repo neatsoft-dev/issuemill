@@ -66,6 +66,11 @@ describe("readMpaConfig", () => {
       origin: "https://stats.example.com",
       websiteId: "0199f1a2-0000-7000-8000-000000000001",
     })
+    const address = "http://Stats.example.com:8080/path;with,delimiters"
+    expect(
+      readMpaConfig(env({ ...prod, MPA_UMAMI_ORIGIN: address, MPA_UMAMI_WEBSITE_ID: "id" }))
+        .analytics?.origin,
+    ).toBe("http://stats.example.com:8080")
   })
 
   it("refuses to start with only one Umami value instead of quietly counting nothing", () => {
@@ -74,6 +79,15 @@ describe("readMpaConfig", () => {
     expect(() => readMpaConfig(env({ ...prod, MPA_UMAMI_WEBSITE_ID: "0199f1a2" })))
       .toThrow("set together or not at all")
   })
+
+  for (const separator of [";", ",", "%3B", "%2C"]) {
+    it(`rejects the CSP separator ${separator} in the Umami origin`, () => {
+      const origin = `https://stats${separator}test.example.com`
+      expect(() =>
+        readMpaConfig(env({ ...prod, MPA_UMAMI_ORIGIN: origin, MPA_UMAMI_WEBSITE_ID: "id" }))
+      ).toThrow("MPA_UMAMI_ORIGIN")
+    })
+  }
 
   it("refuses a Umami origin that is not a web address", () => {
     for (const origin of ["stats.example.com", "javascript:alert(1)"]) {
@@ -91,6 +105,14 @@ describe("readMpaConfig", () => {
     expect(() => readMpaConfig(env({ ...prod, INDEXNOW_KEY: "bad/key" }))).toThrow(
       "INDEXNOW_KEY must be",
     )
+  })
+
+  it("reads the bot check's public site key, and leaves the check off without one", () => {
+    expect(readMpaConfig(env(prod)).botCheckSiteKey).toBeUndefined()
+    expect(readMpaConfig(env({ ...prod, TURNSTILE_SITE_KEY: " " })).botCheckSiteKey)
+      .toBeUndefined()
+    expect(readMpaConfig(env({ ...prod, TURNSTILE_SITE_KEY: " 1x00000000000000000000AA " })))
+      .toMatchObject({ botCheckSiteKey: "1x00000000000000000000AA" })
   })
 
   it("keeps the try links on the app when DEMO_ORIGIN is empty, and keeps only the demo's origin", () => {

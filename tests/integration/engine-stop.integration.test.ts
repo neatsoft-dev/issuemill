@@ -5,14 +5,18 @@ import { UserRole } from "@domain/identity"
 import { RUN_STOP_ASKED_EVENT } from "@domain/engine"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
-import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
-import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
-import { createOldEngine, insertSample, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
-import { readEngineRun } from "@server/engine-run/read-run.ts"
-import { stopCheck } from "@server/engine-runs/lifecycle.ts"
-import { GRACEFUL_STOP_SEC, RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
-import { askStop } from "@server/engine-runs/stop-request.ts"
-import { closeRun, insertRun } from "@server/engine-runs/store.ts"
+import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
+import { RUN_ID, SAMPLE_ROWS } from "@server/engine-overview/testing/sample.ts"
+import { readEngineRun } from "@server/engine-run/+lib.ts"
+import {
+  askStop,
+  closeRun,
+  GRACEFUL_STOP_SEC,
+  insertRun,
+  RunEventKind,
+  RunStatus,
+  stopCheck,
+} from "@server/engine-runs/+lib.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
@@ -30,6 +34,7 @@ import {
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
 import { joinEngineGroup, movedProjectRun, otherGroupRun } from "./engine-groups.ts"
+import { seedEngine } from "./engine-sample.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
@@ -81,6 +86,7 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
     digests: () => Promise.reject(new Error(`not read here`)),
     digest: () => Promise.reject(new Error(`not read here`)),
     pushes: () => Promise.reject(new Error(`not read here`)),
+    dictate: null,
     chatImagesFull: () => Promise.reject(new Error(`not read here`)),
     stripChatImage: () => Promise.reject(new Error(`not read here`)),
     keepChatImage: () => Promise.reject(new Error(`not read here`)),
@@ -127,6 +133,7 @@ Deno.test(`a graceful stop is recorded once with its audit row, and the run's pa
     await insertRun(sql, RUN)
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       max: 1,
       onnotice: () => {},
     })
@@ -254,10 +261,7 @@ Deno.test(`a run that already ended answers 409 RUN_ENDED and writes nothing`, a
 Deno.test(`no stop reaches the old instance: a running run of the mirror answers 404 and nothing acts`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    const db = createOldEngine()
-    insertSample(db)
-    const pass = await mirrorEngine(db, sql)
-    if (!pass.success) throw new Error(`the pass failed: ${pass.error}`)
+    await seedEngine(sql, SAMPLE_ROWS)
     const before = await written(sql)
     expect(before.mirror).toMatchObject([{ id: RUN_ID, status: `running` }])
 

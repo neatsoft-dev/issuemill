@@ -1,18 +1,18 @@
 import { expect } from "@std/expect"
 import postgres from "postgres"
-import { buildPostgresOptions } from "@spy4x/server/db/postgres"
-import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { CEILING_SET_EVENT, GROUP_LIMIT_SET_EVENT } from "@domain/engine"
-import { readCeiling } from "@server/engine-settings/ceiling.ts"
-import { readProjectChecks, setProjectChecks } from "@server/engine-settings/checks.ts"
 import {
   FIRST_CEILING,
   FIRST_GROUP_LIMIT_USD,
+  readCeiling,
+  readProjectChecks,
   setAccountGroup,
-} from "@server/engine-settings/groups.ts"
+  setProjectChecks,
+} from "@server/engine-settings/+lib.ts"
 import { engineGroup } from "./engine-groups.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
+import { migratedSchema } from "./migrated-schema.ts"
 
 /**
  * A safe first night (spy4x/ringmaster#645), on a real Postgres: a fresh installation's first
@@ -29,34 +29,13 @@ const ACTOR = { userId: 1, requestId: null }
 /** The migration that gives the owner's live projects their checks (spy4x/issuemill#799). */
 const CHECKS_MIGRATION = `t_2026_12_14_204056_queue_projects_live_required_checks.sql`
 
-/**
- * Runs `body` on a fresh schema with every migration applied, or those before {@link MIGRATION}
- * when `before` is true, or those before the migration `before` names: `sql` as the scripts
- * connect, `app` as the API does (camel).
- */
-async function withSchema(
-  body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
-  before: boolean | string = false,
-): Promise<void> {
-  const stop = before === true ? MIGRATION : before
-  const settings = buildPostgresOptions(requireDbConnection())
-  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
-  const schema = `engine_first_night_test_${uuidV7().replaceAll(`-`, ``)}`
-  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
-  const sql = postgres({ ...settings, max: 4, ...options })
-  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
-  try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    const names = migrationNames()
-    if (stop && !names.includes(stop)) throw new Error(`no migration ${stop}`)
-    await applyMigrations(sql, stop ? names.slice(0, names.indexOf(stop)) : names)
-    await body(sql, app)
-  } finally {
-    await app.end({ timeout: 5 })
-    await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
-    await admin.end({ timeout: 5 })
-  }
+const { withSchema, withFreshSchema } = migratedSchema({ max: 4, appMax: 4 })
+
+/** The migrations before `migration`. */
+function before(migration: string): string[] {
+  const names = migrationNames()
+  if (!names.includes(migration)) throw new Error(`no migration ${migration}`)
+  return names.slice(0, names.indexOf(migration))
 }
 
 /** A live group with no daily limit, as a person makes one. */
@@ -86,7 +65,7 @@ async function limits(sql: postgres.Sql) {
 }
 
 Deno.test(`a fresh installation's first account in a group sets a $10 limit and one run at a time`, async () => {
-  await withSchema(async (sql, app) => {
+  await withFreshSchema(async (sql, app) => {
     await sql`INSERT INTO engine_accounts (account) VALUES ('first'), ('second')`
     const group = await bareGroup(sql, `Mine`)
     const other = await bareGroup(sql, `Client`)
@@ -175,7 +154,7 @@ Deno.test(`two concurrent sets of different check fields both survive, and a fie
 })
 
 Deno.test(`the migration keeps merging on for every project of a running installation, and its limits`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await sql`INSERT INTO engine_projects (name, repo, added_at, position)
       VALUES ('seed', 'acme/seed', now(), 0), ('rostok', 'acme/rostok', now(), 1)`
     // Before t_2026_12_04_015218 the check takes one fixed login, so this row keeps the product's own.
@@ -203,17 +182,17 @@ Deno.test(`the migration keeps merging on for every project of a running install
     expect(rows.find((row) => row.project === `seed`)?.shadow).toBe(true)
     expect(await limits(sql)).toEqual(new Map([[group, 1000]]))
     expect(await readCeiling(sql)).toBe(3)
-  }, true)
+  }, before(MIGRATION))
 })
 
 Deno.test(`the migration leaves merging off on a database with no project yet`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await applyMigrations(sql, [MIGRATION])
     const rows = await sql<{ merging: boolean }[]>`
       SELECT merge_on_green AS merging FROM queue_projects`
     expect(rows.every((row) => !row.merging)).toBe(true)
     expect(await readCeiling(sql)).toBe(0)
-  }, true)
+  }, before(MIGRATION))
 })
 
 const [CI, BROWSER, WOODPECKER] = [
@@ -223,7 +202,7 @@ const [CI, BROWSER, WOODPECKER] = [
 ]
 
 Deno.test(`the checks migration gives the owner's live projects their CI's checks and keeps what the owner set`, async () => {
-  await withSchema(async (sql, app) => {
+  await withFreshSchema(async (sql, app) => {
     // The rows spy4x/ringmaster#644 and #645 left: merging on, no check listed but ringmaster's.
     await sql`UPDATE queue_projects SET merge_on_green = TRUE WHERE project = 'ringmaster'`
     await sql`INSERT INTO queue_projects
@@ -235,7 +214,13 @@ Deno.test(`the checks migration gives the owner's live projects their CI's check
         ('caldav-mcp', now(), TRUE, '{}', FALSE),
         ('ringmaster-prototype', now(), TRUE, '{}', FALSE)`
 
-    await applyMigrations(sql, [CHECKS_MIGRATION])
+    // The current settings reader needs the later merge switches too.
+    await applyMigrations(sql, [
+      CHECKS_MIGRATION,
+      `t_2026_12_26_200437_queue_projects_merge_all.sql`,
+      `t_2026_12_29_172600_queue_projects_manual_only.sql`,
+      `t_2027_01_01_023341_queue_projects_restart_main.sql`,
+    ])
 
     const rule = (required: string[], withoutCi = false) => ({ required, withoutCi, merging: true })
     const after = Object.fromEntries(
@@ -266,23 +251,23 @@ Deno.test(`the checks migration gives the owner's live projects their CI's check
       "caldav-mcp": rule([WOODPECKER]),
       "ringmaster-prototype": rule([WOODPECKER]),
     })
-  }, CHECKS_MIGRATION)
+  }, before(CHECKS_MIGRATION))
 })
 
 Deno.test(`the checks migration adds no project row to a fresh database`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const projects = () => sql`SELECT project, required_checks FROM queue_projects ORDER BY project`
     const before = await projects()
     await applyMigrations(sql, [CHECKS_MIGRATION])
     expect(await projects()).toEqual(before)
-  }, CHECKS_MIGRATION)
+  }, before(CHECKS_MIGRATION))
 })
 
 /** The migration that adds each project's required checks and lists this repository's two. */
 const REQUIRED_CHECKS_MIGRATION = `t_2026_12_03_161224_queue_projects_required_checks.sql`
 
 Deno.test(`the required checks migration gives ringmaster its two checks, keeps its row, and gives another project none`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     const at = `2026-12-01T00:00:00Z`
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
       VALUES ('ringmaster', FALSE, ${at}), ('rostok', TRUE, ${at})`
@@ -303,47 +288,47 @@ Deno.test(`the required checks migration gives ringmaster its two checks, keeps 
       },
       { project: `rostok`, shadow: true, kept: true, checks: [], withoutCi: false },
     ])
-  }, REQUIRED_CHECKS_MIGRATION)
+  }, before(REQUIRED_CHECKS_MIGRATION))
 })
 
-/** The migration that drops the owner's `ringmaster` row unless it is registered (#873). */
+/** The migration that drops the owner's `ringmaster` row unless it is registered. */
 const UNREGISTERED_MIGRATION = `t_2026_12_15_230001_queue_projects_drop_unregistered_ringmaster.sql`
 
 const queueRows = (sql: postgres.Sql) =>
   sql`SELECT project, required_checks FROM queue_projects ORDER BY project`
 
 Deno.test(`a fresh database has no ringmaster queue row and no checks for it`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     expect(await queueRows(sql)).toEqual([])
   })
 })
 
 Deno.test(`the migration keeps ringmaster's row and checks when engine_projects registers it`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await sql`INSERT INTO engine_projects (name, repo, added_at, position)
       VALUES ('ringmaster', 'spy4x/ringmaster', now(), 1)`
     await applyMigrations(sql, [UNREGISTERED_MIGRATION])
     expect(await queueRows(sql)).toEqual([
       { project: `ringmaster`, required_checks: [CI, BROWSER] },
     ])
-  }, UNREGISTERED_MIGRATION)
+  }, before(UNREGISTERED_MIGRATION))
 })
 
 Deno.test(`the migration keeps ringmaster's row and checks when projects_added registers it`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await sql`INSERT INTO projects_added (name, repo) VALUES ('ringmaster', 'spy4x/ringmaster')`
     await applyMigrations(sql, [UNREGISTERED_MIGRATION])
     expect(await queueRows(sql)).toEqual([
       { project: `ringmaster`, required_checks: [CI, BROWSER] },
     ])
-  }, UNREGISTERED_MIGRATION)
+  }, before(UNREGISTERED_MIGRATION))
 })
 
 Deno.test(`the migration drops only the unregistered ringmaster row, leaving another project's`, async () => {
-  await withSchema(async (sql) => {
+  await withFreshSchema(async (sql) => {
     await sql`INSERT INTO queue_projects (project, updated_at, required_checks)
       VALUES ('seed', now(), ${[CI]})`
     await applyMigrations(sql, [UNREGISTERED_MIGRATION])
     expect(await queueRows(sql)).toEqual([{ project: `seed`, required_checks: [CI] }])
-  }, UNREGISTERED_MIGRATION)
+  }, before(UNREGISTERED_MIGRATION))
 })

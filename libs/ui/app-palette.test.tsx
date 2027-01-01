@@ -17,7 +17,7 @@ import {
   PROJECT_NEW_PATH,
   RINGMASTER_PATHS,
   SCREEN_PATHS,
-} from "./progressive.tsx"
+} from "./shell/progressive.tsx"
 
 const EN = createTranslator({ language: `en`, catalogs: [{ source: app }] })
 const RU = createTranslator({ language: `ru`, catalogs: [{ source: app, translation: appRu }] })
@@ -65,7 +65,7 @@ describe("paletteOptions", () => {
         ],
         [
           `Go to priorities`,
-          [`Go to priorities`, `order`, `rank`, `focus`, `focus today`, `queue`, `приоритеты`],
+          [`Go to priorities`, `order`, `rank`, `queue`, `приоритеты`],
           undefined,
         ],
         [
@@ -76,6 +76,8 @@ describe("paletteOptions", () => {
             `overview`,
             `accounts`,
             `claude accounts`,
+            `subscriptions`,
+            `weekly usage`,
             `holds`,
             `held`,
             `группы`,
@@ -135,13 +137,34 @@ describe("paletteOptions", () => {
     expect(now.aliases).toContain(`Go to Now`)
   })
 
+  it("lists Connect an app only for a person who may approve one", () => {
+    const connect = (connectApp: boolean) =>
+      paletteOptions(EN, { connectApp }).filter((option) => option.label === `Connect an app`)
+    expect(connect(false)).toEqual([])
+    expect(connect(true).map((option) => option.choice))
+      .toEqual([{ kind: `page`, href: `/apps/new` }])
+    expect(connect(true)[0].aliases).toContain(`gemini`)
+  })
+
   it("lists the open page's own commands first, and names no single keys while they are off", () => {
     const options = paletteOptions(EN, {
-      pageCommands: [{ id: `overview-range`, label: `Change date range`, aliases: [] }],
+      pageCommands: [{ id: `overview-range`, label: `Change date range`, aliases: [], kbd: `d` }],
       singleKeys: false,
     })
     expect(options[0].choice).toEqual({ kind: `command`, id: `overview-range` })
     expect(options.map((option) => option.kbd).filter(Boolean)).toEqual([])
+  })
+
+  it("names a page command's key, leaving out only a single key while single keys are off", () => {
+    const pageCommands = [
+      { id: `note-duplicate`, label: `Duplicate note`, kbd: `d` },
+      { id: `note-attach`, label: `Attach files`, kbd: `mod+s` },
+      { id: `note-move`, label: `Move note` },
+    ]
+    const keys = (singleKeys: boolean) =>
+      paletteOptions(EN, { pageCommands, singleKeys }).slice(0, 3).map((option) => option.kbd)
+    expect(keys(true)).toEqual([`d`, `mod+s`, undefined])
+    expect(keys(false)).toEqual([undefined, `mod+s`, undefined])
   })
 })
 

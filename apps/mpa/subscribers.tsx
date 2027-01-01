@@ -1,23 +1,17 @@
 import type { ComponentChildren, JSX } from "preact"
 import type { Context } from "@spy4x/preact-server"
-import {
-  DEFAULT_SUBSCRIBER_LIST,
-  type SubscriptionConfirmState,
-  type UnsubscribeState,
-} from "@domain/subscribers"
-import { FORM_ACTIONS } from "@ui/progressive.tsx"
-import {
-  SUBSCRIBE_FAILURES,
-  SubscribeForm,
-  SubscriptionConfirmScreen,
-  UnsubscribeScreen,
-} from "@ui/subscribe-screen.tsx"
-import { isRecord } from "@spy4x/platform/universal/is-record"
+import { DEFAULT_SUBSCRIBER_LIST } from "@domain/subscribers"
+import { FORM_ACTIONS } from "@ui/shell/progressive.tsx"
+import { SUBSCRIBE_FAILURES, SubscribeForm } from "@ui/newsletter/subscribe-screen.tsx"
+import { turnstileField } from "@spy4x/preact-ui/turnstile"
+import { BOT_CHECK_ACTIONS, BOT_CHECK_FIELD } from "@domain/identity"
+import { readApiError } from "@domain/errors"
 import { IconCheck, IconGitHub } from "@spy4x/preact-icons"
 import { BrandMark } from "@spy4x/preact-ui/brand-mark"
 import { Button } from "@spy4x/preact-ui/button"
 import { Notice } from "@spy4x/preact-ui/notice"
-import { type ApiAnswer, errorMessage } from "./api.ts"
+import { errorMessage } from "./api.ts"
+import { formTicket, ticketState } from "./form-ticket.ts"
 import { readFormBody } from "@spy4x/server/http/bounded-body"
 import { API_BODIES, FORM_LIMITS } from "./forms.ts"
 import { SITE_ICON, SITE_NAME, SiteFrame, type SitePageHead } from "./site.tsx"
@@ -25,15 +19,15 @@ import { stageActions } from "./config.ts"
 import { CONTACT_PATH } from "./contact-path.ts"
 import { localePath, siteTranslator } from "./languages.ts"
 import { SiteLanguage } from "./use-site.tsx"
-import { define, type State } from "./utils.ts"
+import {
+  createSubscriptionConfirmHandlers,
+  createUnsubscribeHandlers,
+  NO_REFERRER,
+  type TokenPageFrame,
+} from "./token-pages.tsx"
+import { define, isPageView, type State } from "./utils.ts"
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { siteEnglishText } from "@ui/site-text.ts"
-
-/**
- * The confirm and unsubscribe pages carry a signed token in their address: no `Referer` leaves
- * them. Every newsletter answer already carries `Cache-Control: no-store` (`pageMiddleware`).
- */
-const NO_REFERRER = { "referrer-policy": "no-referrer" }
+import { siteEnglishText } from "@ui/newsletter/site-text.ts"
 
 /** The pages a mailed link opens: no search engine lists them. */
 function tokenPageHead(t: Translator<string>): SitePageHead {
@@ -45,11 +39,17 @@ function tokenPageHead(t: Translator<string>): SitePageHead {
   }
 }
 
-/** The query a finished step redirects to: the page again, with no token in it. */
-const DONE_QUERY = "?state=done"
-
 /** The query a taken subscribe request redirects to, so a reload does not send it again. */
 const SENT_QUERY = "?state=sent"
+
+/** A field only this page's form sends, beside the widget: the footer's form has no widget. */
+const BOT_CHECK_SHOWN = "bot-check-shown"
+
+/** A field only a browser with JavaScript off sends: it sits inside this page's `<noscript>`. */
+const BOT_CHECK_NO_JS = "bot-check-no-js"
+
+/** The function `static/bot-check.js` defines, which the hand-off page's widget calls. */
+const BOT_CHECK_CALLBACK = "sendAfterBotCheck"
 
 /** The subscribe page's title and description in the language of `t`. */
 export function subscribeHead(t: Translator<string>): SitePageHead {
@@ -75,157 +75,86 @@ function speech(ctx: Context<State>) {
 /**
  * `GET` shows the subscribe form; `POST` asks the API for a confirm link, in the page's language,
  * and 303s to this page, which then says the link is sent. A refusal is shown with the API's status and message, and the
- * address stays in the form. While subscriptions are off, neither shows a form.
+ * address stays in the form. While subscriptions are off, neither shows a form. With the bot check
+ * on, a post without its field (the footer's form) shows this page's form, address filled in, which
+ * `static/bot-check.js` sends once the check passes; the same post from this page's form means
+ * Cloudflare's script did not load, and the page says so, unless the browser has JavaScript off:
+ * then the page's no-JavaScript notice is the one message.
  */
 export const subscribeHandlers = define.handlers({
   GET(ctx) {
-    if (!ctx.state.newsletter) return renderOff(ctx, FORM_ACTIONS.subscribe, subscribeHead)
     const sent = ctx.url.searchParams.get("state") === "sent"
-    return renderSubscribe(ctx, { email: "", sent, error: null, status: 200 })
+    const ticket = ctx.state.formTicket
+    if (!ctx.state.newsletter) return renderOff(ctx, FORM_ACTIONS.subscribe, subscribeHead)
+    if (!sent && !ticket) {
+      return isPageView(ctx.req)
+        ? renderOff(ctx, FORM_ACTIONS.subscribe, subscribeHead)
+        : renderWithoutForm(ctx)
+    }
+    return renderSubscribe(ctx, { email: "", sent, error: null, status: 200, ticket })
   },
   async POST(ctx) {
     if (!ctx.state.newsletter) return renderOff(ctx, FORM_ACTIONS.subscribe, subscribeHead)
     const { t, href } = speech(ctx)
-    const body = API_BODIES.subscribe(await readFormBody(ctx.req, FORM_LIMITS))
+    const form = await readFormBody(ctx.req, FORM_LIMITS)
+    const body = API_BODIES.subscribe(form)
+    // No token: Cloudflare's script, which adds the field, never ran on this page's form. The
+    // footer's form has no widget: its address moves into this page's form, which has one, and the
+    // page says it sends the form by itself.
+    if (ctx.state.botCheckSiteKey && !(BOT_CHECK_FIELD in body)) {
+      const widgetFailed = form.has(BOT_CHECK_SHOWN)
+      return renderSubscribe(ctx, {
+        email: body.email,
+        // The footer's ticket, older than this page: `static/bot-check.js` counts on that.
+        ticket: body.ticket,
+        sent: false,
+        error: null,
+        ...(widgetFailed
+          ? form.has(BOT_CHECK_NO_JS)
+            ? { noScript: true, status: 400 }
+            : { botCheckError: t.t(`Turnstile.loadError`), status: 400 }
+          : { handoff: true, status: 200 }),
+      })
+    }
+    // The API would answer 202 and mail nothing: the visitor gets the form again, address filled in.
+    const ticket = ticketState(body.ticket)
+    if (ticket !== "ready") {
+      return renderSubscribe(ctx, {
+        email: body.email,
+        ticket: ticket === "young" ? body.ticket : await formTicket(ctx.state.api),
+        sent: false,
+        error: t.t(SUBSCRIBE_FAILURES.subscribe),
+        status: 400,
+      })
+    }
     const answer = await ctx.state.api.call("POST", "/api/subscribers", body)
     if (answer.status === 202) {
       return ctx.redirect(`${href(FORM_ACTIONS.subscribe)}${SENT_QUERY}`, 303)
     }
+    const message = errorMessage(answer, t.t(SUBSCRIBE_FAILURES.subscribe))
+    // A refused token is the widget's problem, not the address's: it shows under the widget.
+    const tokenRefused = Boolean(readApiError(answer.body)?.fields?.[BOT_CHECK_FIELD])
     return renderSubscribe(ctx, {
       email: body.email,
+      // The posted ticket, already aged: a retry right away still counts as a person's.
+      ticket: body.ticket,
       sent: false,
-      error: errorMessage(answer, t.t(SUBSCRIBE_FAILURES.subscribe)),
+      error: tokenRefused ? null : message,
+      // The catalog's sentence: the API's message is English whatever the page's language.
+      botCheckError: tokenRefused ? t.t(`SubscribeForm.botCheckRefused`) : undefined,
       status: answer.status,
       retryAfter: answer.retryAfter,
     })
   },
 })
-
-/**
- * `GET` shows what the confirm link holds, asking for a click; `POST` confirms it, with the page's
- * language for the subscriber's mails, and 303s to this page without the token, so a reload or the
- * history holds no live link.
- */
-export const subscriptionConfirmHandlers = define.handlers({
-  async GET(ctx) {
-    if (!ctx.state.newsletter) return renderOff(ctx, FORM_ACTIONS.subscribeConfirm, tokenPageHead)
-    const { list, token } = linkOf(ctx.url)
-    if (ctx.url.searchParams.get("state") === "done") {
-      return renderConfirm(ctx, { state: "done", list: "", token: "", status: 200 })
-    }
-    if (!list || !token) {
-      return renderConfirm(ctx, { state: "invalid", list, token, status: 400 })
-    }
-    const answer = await ctx.state.api.call(
-      "GET",
-      `/api/subscribers/confirm?${new URLSearchParams({ list, token })}`,
-    )
-    return renderConfirm(ctx, {
-      ...stepOf(answer, CONFIRM_STATES),
-      list,
-      token,
-      status: answer.status,
-    })
-  },
-  async POST(ctx) {
-    if (!ctx.state.newsletter) return renderOff(ctx, FORM_ACTIONS.subscribeConfirm, tokenPageHead)
-    const body = API_BODIES.subscriptionConfirm(await readFormBody(ctx.req, FORM_LIMITS))
-    const answer = await ctx.state.api.call("POST", "/api/subscribers/confirm", body)
-    const step = stepOf(answer, CONFIRM_STATES)
-    if (step.state === "done") {
-      return ctx.redirect(`${speech(ctx).href(FORM_ACTIONS.subscribeConfirm)}${DONE_QUERY}`, 303)
-    }
-    return renderConfirm(ctx, {
-      ...step,
-      list: body.list,
-      token: body.token,
-      status: answer.status,
-      retryAfter: answer.retryAfter,
-    })
-  },
-})
-
-/**
- * `GET` shows the address an unsubscribe link removes, asking for a click; `POST` removes it and
- * 303s to this page without the token. A mail client's one-click unsubscribe posts to the API
- * directly and never reaches this page.
- */
-export const unsubscribeHandlers = define.handlers({
-  async GET(ctx) {
-    if (!ctx.state.newsletter) return renderOff(ctx, FORM_ACTIONS.unsubscribe, tokenPageHead)
-    const { list, token } = linkOf(ctx.url)
-    if (ctx.url.searchParams.get("state") === "done") {
-      return renderUnsubscribe(ctx, { state: "done", list: "", token: "", status: 200 })
-    }
-    if (!list || !token) {
-      return renderUnsubscribe(ctx, { state: "not-recognised", list, token, status: 404 })
-    }
-    const answer = await ctx.state.api.call(
-      "GET",
-      `/api/subscribers/unsubscribe/preview?${new URLSearchParams({ list, token })}`,
-    )
-    return renderUnsubscribe(ctx, {
-      ...stepOf(answer, UNSUBSCRIBE_STATES),
-      list,
-      token,
-      status: answer.status,
-      retryAfter: answer.retryAfter,
-    })
-  },
-  async POST(ctx) {
-    if (!ctx.state.newsletter) return renderOff(ctx, FORM_ACTIONS.unsubscribe, tokenPageHead)
-    const body = API_BODIES.subscriptionToken(await readFormBody(ctx.req, FORM_LIMITS))
-    // The API's unsubscribe reads the token from the query or a form body, never from JSON: it is
-    // the RFC 8058 one-click target too.
-    const answer = await ctx.state.api.call(
-      "POST",
-      `/api/subscribers/unsubscribe?${new URLSearchParams(body)}`,
-    )
-    const step = stepOf(answer, UNSUBSCRIBE_STATES)
-    if (step.state === "done") {
-      return ctx.redirect(`${speech(ctx).href(FORM_ACTIONS.unsubscribe)}${DONE_QUERY}`, 303)
-    }
-    return renderUnsubscribe(ctx, {
-      ...step,
-      ...body,
-      status: answer.status,
-      retryAfter: answer.retryAfter,
-    })
-  },
-})
-
-const CONFIRM_STATES = ["confirm", "done", "expired", "invalid"] as const
-const UNSUBSCRIBE_STATES = ["confirm", "done", "not-recognised"] as const
-
-function linkOf(url: URL): { list: string; token: string } {
-  return { list: url.searchParams.get("list") ?? "", token: url.searchParams.get("token") ?? "" }
-}
-
-/**
- * The state a token route answered with, and the address while it asks for the click. The API
- * answers a refused token with a 4xx status and its state in the body; anything else, an API that
- * cannot be reached included, reads as `error`.
- */
-function stepOf<S extends string>(
-  answer: ApiAnswer,
-  known: readonly S[],
-): { state: S | "error"; email?: string } {
-  const body = answer.body
-  if (!isRecord(body)) return { state: "error" }
-  // A refused link answers an error whose reason names the state (docs/api-errors.md).
-  const said = isRecord(body.error) ? body.error.reason : body.state
-  const state = known.find((candidate) => candidate === said)
-  if (!state) return { state: "error" }
-  return typeof body.email === "string" ? { state, email: body.email } : { state }
-}
 
 interface PageStatus {
   status: number
   retryAfter?: string
 }
 
-function headersOf(page: PageStatus, extra: Record<string, string> = {}) {
-  return page.retryAfter ? { ...extra, "retry-after": page.retryAfter } : extra
+function headersOf(page: PageStatus): Record<string, string> {
+  return page.retryAfter ? { "retry-after": page.retryAfter } : {}
 }
 
 /**
@@ -250,7 +179,22 @@ function NewsletterBand(
 
 function renderSubscribe(
   ctx: Context<State>,
-  page: PageStatus & { email: string; sent: boolean; error: string | null },
+  page: PageStatus & {
+    email: string
+    sent: boolean
+    error: string | null
+    ticket?: string
+    /**
+     * The footer's post came without the bot check: the page asks for it, takes focus, and sends
+     * the form once the check passes. The first form's press already counted the sign-up, so this
+     * render's form sends no analytics event.
+     */
+    handoff?: boolean
+    /** The bot check's token was refused, or its script did not load: shown under the widget. */
+    botCheckError?: string
+    /** The post came from a browser with JavaScript off: its notice takes focus, the only message. */
+    noScript?: boolean
+  },
 ): Response | Promise<Response> {
   const { t, href } = speech(ctx)
   return ctx.render(
@@ -263,22 +207,8 @@ function renderSubscribe(
       >
         <NewsletterBand wide>
           <div class="grid items-start gap-8 lg:grid-cols-2 lg:gap-16">
-            <section class="flex flex-col gap-4" aria-label={t.t(`NewsletterPage.about`)}>
-              <BrandMark Icon={SITE_ICON} name={SITE_NAME} />
-              <p class="text-2xl font-semibold tracking-tight text-balance">
-                {t.t(`NewsletterPage.heading`, { site: SITE_NAME })}
-              </p>
-              <p class="text-lg text-muted text-pretty">{t.t(`NewsletterPage.lead`)}</p>
-              <ul class="flex flex-col gap-2">
-                {NEWSLETTER_PROMISES.map((promise) => (
-                  <li key={promise} class="flex items-start gap-2">
-                    <IconCheck class="mt-1 size-4 shrink-0 text-primary" />
-                    <span class="text-pretty">{t.t(promise)}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-            <div data-analytics-submit="newsletter-subscribe">
+            <NewsletterAbout t={t} />
+            <div data-analytics-submit={page.handoff ? undefined : "newsletter-subscribe"}>
               <SubscribeForm
                 email={page.email}
                 onEmailChange={() => {}}
@@ -288,6 +218,62 @@ function renderSubscribe(
                 pending={false}
                 localize={href}
                 language={ctx.state.language}
+                ticket={page.ticket}
+                botCheck={ctx.state.botCheckSiteKey && (
+                  <div class="flex flex-col gap-2">
+                    {page.handoff && (
+                      <p
+                        class="text-sm font-medium outline-none"
+                        tabIndex={-1}
+                        autofocus
+                        data-e2e="subscribe-bot-check-handoff"
+                      >
+                        {t.t(`SubscribeForm.botCheckHandoff`)}
+                      </p>
+                    )}
+                    <input type="hidden" name={BOT_CHECK_SHOWN} value="1" />
+                    {/* Neither async nor defer: it runs before Cloudflare's script can call it. */}
+                    {page.handoff && <script src="/bot-check.js"></script>}
+                    {/* Without JavaScript the noscript line below is the only message. */}
+                    <div class="noscript:[&_[role=alert]]:hidden">
+                      {turnstileField(ctx.state.botCheckSiteKey, {
+                        action: BOT_CHECK_ACTIONS.subscribe,
+                        language: ctx.state.language,
+                        label: t.t(`Turnstile.label`),
+                        callback: page.handoff ? BOT_CHECK_CALLBACK : undefined,
+                        // Empty where this page draws its own line, so no message shows twice.
+                        loadError: page.noScript || page.botCheckError
+                          ? ``
+                          : t.t(`Turnstile.loadError`),
+                      })}
+                    </div>
+                    {page.botCheckError && (
+                      // Under the widget, and focused: the page loads again with nothing else
+                      // focused, so a screen reader starts here.
+                      <p
+                        role="alert"
+                        class="text-sm text-danger outline-none"
+                        tabIndex={-1}
+                        autofocus
+                        data-e2e="subscribe-bot-check-error"
+                      >
+                        {page.botCheckError}
+                      </p>
+                    )}
+                    <noscript>
+                      <input type="hidden" name={BOT_CHECK_NO_JS} value="1" />
+                      <p
+                        class={`text-sm text-danger${page.noScript ? " outline-none" : ""}`}
+                        role={page.noScript ? "alert" : undefined}
+                        tabIndex={page.noScript ? -1 : undefined}
+                        autofocus={page.noScript}
+                        data-e2e="subscribe-bot-check-noscript"
+                      >
+                        {t.t(`SubscribeForm.botCheckNoScript`)}
+                      </p>
+                    </noscript>
+                  </div>
+                )}
               />
             </div>
             {page.sent && <AnalyticsView name="newsletter-sent" />}
@@ -327,8 +313,73 @@ const NEWSLETTER_PROMISES = [
   `NewsletterPage.promisePrivate`,
 ] as const
 
+/** The newsletter description shared by the signup form and the page without a form. */
+function NewsletterAbout({ t }: { t: Translator<string> }) {
+  return (
+    <section class="flex flex-col gap-4" aria-label={t.t(`NewsletterPage.about`)}>
+      <BrandMark Icon={SITE_ICON} name={SITE_NAME} />
+      <p class="text-2xl font-semibold tracking-tight text-balance">
+        {t.t(`NewsletterPage.heading`, { site: SITE_NAME })}
+      </p>
+      <p class="text-lg text-muted text-pretty">{t.t(`NewsletterPage.lead`)}</p>
+      <ul class="flex flex-col gap-2">
+        {NEWSLETTER_PROMISES.map((promise) => (
+          <li key={promise} class="flex items-start gap-2">
+            <IconCheck class="mt-1 size-4 shrink-0 text-primary" />
+            <span class="text-pretty">{t.t(promise)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/** The localized contact link or the public project's releases. */
+function FollowElsewhere({ ctx }: { ctx: Context<State> }) {
+  const { t, href } = speech(ctx)
+  const action = newsletterOffAction()
+  return (
+    <>
+      <p class="text-muted text-pretty">
+        {t.t(action.lead, { site: SITE_NAME })}
+      </p>
+      <div class="flex flex-col gap-4 sm:flex-row">
+        <Button
+          href={action.github ? action.href : href(action.href)}
+          class="min-h-11"
+          data-e2e={action.github ? `newsletter-off-releases` : `newsletter-off-contact`}
+        >
+          {action.github && <IconGitHub class="size-5" />}
+          {t.t(action.label)}
+        </Button>
+      </div>
+    </>
+  )
+}
+
+/** Clients that do not request HTML get the page text without a signup form or a ticket. */
+function renderWithoutForm(ctx: Context<State>): Response | Promise<Response> {
+  const { t } = speech(ctx)
+  return ctx.render(
+    <SiteLanguage language={ctx.state.language}>
+      <SiteFrame state={ctx.state} path={FORM_ACTIONS.subscribe} head={subscribeHead(t)}>
+        <NewsletterBand>
+          <div class="flex flex-col gap-6">
+            <h1 class="text-3xl font-semibold tracking-tight">
+              {t.t(`NewsletterOff.title`, { site: SITE_NAME })}
+            </h1>
+            <NewsletterAbout t={t} />
+            <FollowElsewhere ctx={ctx} />
+          </div>
+        </NewsletterBand>
+      </SiteFrame>
+    </SiteLanguage>,
+    { headers: NO_REFERRER },
+  )
+}
+
 /**
- * What every newsletter page answers while the API takes no subscriptions (`State.newsletter`):
+ * Shown when the newsletter is off or the signup form could not get a ticket:
  * status 503 as the API's own, and no form, but the other ways to follow the project, so the page
  * does not end the visit.
  */
@@ -336,9 +387,9 @@ function renderOff(
   ctx: Context<State>,
   path: string,
   head: (t: Translator<string>) => SitePageHead,
+  init: ResponseInit = { status: 503, headers: NO_REFERRER },
 ): Response | Promise<Response> {
-  const { t, href } = speech(ctx)
-  const action = newsletterOffAction()
+  const { t } = speech(ctx)
   return ctx.render(
     <SiteLanguage language={ctx.state.language}>
       <SiteFrame state={ctx.state} path={path} head={{ ...head(t), noindex: true }}>
@@ -347,85 +398,53 @@ function renderOff(
             <h1 class="text-3xl font-semibold tracking-tight">
               {t.t(`NewsletterOff.title`, { site: SITE_NAME })}
             </h1>
-            <Notice title={t.t(`NewsletterOff.noticeTitle`)}>{t.t(`NewsletterOff.notice`)}</Notice>
-            <p class="text-muted text-pretty">
-              {t.t(action.lead, { site: SITE_NAME })}
-            </p>
-            <div class="flex flex-col gap-4 sm:flex-row">
-              <Button
-                href={action.github ? action.href : href(action.href)}
-                class="min-h-11"
-                data-e2e={action.github ? `newsletter-off-releases` : `newsletter-off-contact`}
-              >
-                {action.github && <IconGitHub class="size-5" />}
-                {t.t(action.label)}
-              </Button>
-            </div>
+            {ctx.state.newsletter
+              ? <Notice>{t.t(`NewsletterOff.signupUnavailable`)}</Notice>
+              : (
+                <Notice title={t.t(`NewsletterOff.noticeTitle`)}>
+                  {t.t(`NewsletterOff.notice`)}
+                </Notice>
+              )}
+            <FollowElsewhere ctx={ctx} />
           </div>
         </NewsletterBand>
       </SiteFrame>
     </SiteLanguage>,
-    { status: 503, headers: NO_REFERRER },
+    init,
   )
 }
 
-function renderConfirm(
-  ctx: Context<State>,
-  page: PageStatus & {
-    state: SubscriptionConfirmState
-    email?: string
-    list: string
-    token: string
+/** Seed's own site draws the token pages in its frame, in the request's language. */
+const SITE_TOKEN_FRAME: TokenPageFrame = {
+  screen: (ctx) => ({ localize: speech(ctx).href, language: ctx.state.language }),
+  render(ctx, page, init) {
+    const { t } = speech(ctx)
+    return ctx.render(
+      <SiteLanguage language={ctx.state.language}>
+        <SiteFrame state={ctx.state} path={page.path} head={tokenPageHead(t)}>
+          <NewsletterBand>
+            {page.screen}
+            {page.state === "done" && <AnalyticsView name={DONE_VIEWS[page.kind]} />}
+          </NewsletterBand>
+        </SiteFrame>
+      </SiteLanguage>,
+      init,
+    )
   },
-): Response | Promise<Response> {
-  const { t, href } = speech(ctx)
-  return ctx.render(
-    <SiteLanguage language={ctx.state.language}>
-      <SiteFrame state={ctx.state} path={FORM_ACTIONS.subscribeConfirm} head={tokenPageHead(t)}>
-        <NewsletterBand>
-          <SubscriptionConfirmScreen
-            state={page.state}
-            email={page.email}
-            list={page.list}
-            token={page.token}
-            error={null}
-            pending={false}
-            localize={href}
-            language={ctx.state.language}
-          />
-          {page.state === "done" && <AnalyticsView name="newsletter-confirmed" />}
-        </NewsletterBand>
-      </SiteFrame>
-    </SiteLanguage>,
-    { status: page.status, headers: headersOf(page, NO_REFERRER) },
-  )
+  off: (ctx, page, init) => renderOff(ctx, page.path, tokenPageHead, init),
 }
 
-function renderUnsubscribe(
-  ctx: Context<State>,
-  page: PageStatus & { state: UnsubscribeState; email?: string; list: string; token: string },
-): Response | Promise<Response> {
-  const { t, href } = speech(ctx)
-  return ctx.render(
-    <SiteLanguage language={ctx.state.language}>
-      <SiteFrame state={ctx.state} path={FORM_ACTIONS.unsubscribe} head={tokenPageHead(t)}>
-        <NewsletterBand>
-          <UnsubscribeScreen
-            state={page.state}
-            email={page.email}
-            list={page.list}
-            token={page.token}
-            error={null}
-            pending={false}
-            localize={href}
-          />
-          {page.state === "done" && <AnalyticsView name="newsletter-unsubscribed" />}
-        </NewsletterBand>
-      </SiteFrame>
-    </SiteLanguage>,
-    { status: page.status, headers: headersOf(page, NO_REFERRER) },
-  )
-}
+/** The Umami event a finished token step sends by being shown. */
+const DONE_VIEWS = {
+  confirm: "newsletter-confirmed",
+  unsubscribe: "newsletter-unsubscribed",
+} as const
+
+/** The confirm page of Seed's own site: {@link createSubscriptionConfirmHandlers}. */
+export const subscriptionConfirmHandlers = createSubscriptionConfirmHandlers(SITE_TOKEN_FRAME)
+
+/** The unsubscribe page of Seed's own site: {@link createUnsubscribeHandlers}. */
+export const unsubscribeHandlers = createUnsubscribeHandlers(SITE_TOKEN_FRAME)
 
 /**
  * Marks a page that sends an Umami event by being shown (`/analytics.js`, `docs/analytics.md`):

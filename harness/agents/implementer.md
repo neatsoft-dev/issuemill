@@ -26,9 +26,9 @@ what to change or what done means, say so in your first line and stop.
 - Stuck on an ambiguity → decide, write the decision and its reason in the PR body, and keep
   going. Stuck on something outside your unit → stop and report it.
 - Leave nothing running: no background process, container or temporary folder outlives you.
-- Push with `run_in_background` inside `timeout` (2400 seconds, 4200 when the push runs the full
-  check), and wait for it in the same turn with a bounded loop on its output: a foreground call
-  dies at 10 minutes, and its kill shows only after another wait.
+- Push with `run_in_background`, shell `timeout 2400` and Bash tool `timeout` 2460000 ms.
+  For a full check use `timeout 4200` and 4260000 ms. The default can kill a push after 10 minutes.
+  In the same turn, poll output under a deadline until the push exits or `[killed]` signals failure.
 
 ## Done means
 

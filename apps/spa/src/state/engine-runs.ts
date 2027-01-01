@@ -30,6 +30,7 @@ export const ENGINE_RUNS_PATH = `/api/engine/runs`
  * interface language the page shows, whose words the search matches besides the English ones.
  */
 export interface RunsQuery {
+  group?: string | null
   filters: RunFilters
   format: { locale: string; timeZone: string; hourCycle?: HourCycle }
   language: string
@@ -58,6 +59,7 @@ export interface EngineRunsDependencies {
 export function runsReadPath(ask: RunsAsk, now: number): string {
   const { filters, format } = ask.query
   const params = new URLSearchParams()
+  if (ask.query.group != null) params.set(`group`, ask.query.group)
   if (filters.q.trim() !== ``) params.set(`q`, filters.q.slice(0, RUN_SEARCH_MAX))
   if (filters.status.length > 0) params.set(`status`, filters.status.join(`,`))
   if (filters.project !== null) params.set(`project`, filters.project)
@@ -102,9 +104,9 @@ export type RunsMore = `idle` | `loading` | `failed`
  * "Show more" during a read is kept (`more` stays `loading`) and the next page is read after the
  * newest read ends; a changed query or a new opening forgets it. A changed query while the page is
  * closed drops the runs of the last visit and reads nothing. A failed
- * read keeps the runs already shown, unless the server refused this person. The device keeps
- * up to one page per query from the start; it shows at once while the runs shown are another
- * query's or none, until the server's answer replaces it.
+ * read keeps the runs already shown, except on refusal or a switch to or from a different
+ * search. Without search text the device keeps up to RUN_PAGE_MAX runs per query. It shows that
+ * copy while waiting for the server if the list is empty or belongs to another query.
  */
 export function createEngineRunsStore(
   dependencies: EngineRunsDependencies = engineRunsHttp,
@@ -145,7 +147,8 @@ export function createEngineRunsStore(
     const sameFilters = () => JSON.stringify(answered.value) === JSON.stringify(asked.filters)
     try {
       let full: EngineRunList | undefined
-      const answer = await device.through(
+      const source = asked.filters.q ? noLocalReads : device
+      const answer = await source.through(
         READ_KEYS.engineRuns(JSON.stringify(asked)),
         async () => {
           const result = await dependencies.read({
@@ -201,7 +204,8 @@ export function createEngineRunsStore(
     } catch (cause) {
       if (!current()) return
       failure.value = failureOf(cause)
-      if (failure.value === `refused`) show(null)
+      const changedSearch = (asked.filters.q || answered.value.q) && !sameFilters()
+      if (failure.value === `refused` || changedSearch) show(null)
     } finally {
       if (read === reads) {
         reading = false
@@ -221,7 +225,13 @@ export function createEngineRunsStore(
    * drops the runs of the last visit; the same query reads nothing.
    */
   function setQuery(next: RunsQuery): Promise<void> {
+    // Keep the original device key for all groups, including an explicit null.
+    if (next.group === null) {
+      const { group: _group, ...all } = next
+      next = all
+    }
     const changed = JSON.stringify(next) !== JSON.stringify(query)
+    if (next.group !== query.group) reset()
     query = next
     if (!changed) return Promise.resolve()
     if (!isOpen()) return Promise.resolve(reset())
@@ -267,7 +277,7 @@ export function createEngineRunsStore(
         readAt.value = null
         failure.value = null
         more.value = `idle`
-        if (runs.value.length > RUN_PAGE_MAX) return
+        if (asked.filters.q || runs.value.length > RUN_PAGE_MAX) return
         // `LocalReads` writes a copy only through a read: this one answers with the list shown.
         const longer: EngineRunList = { ...rest, runs: runs.value }
         await device.through(READ_KEYS.engineRuns(JSON.stringify(asked)), async () => longer)

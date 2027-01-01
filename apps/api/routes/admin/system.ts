@@ -2,10 +2,13 @@ import { Hono } from "hono"
 import { deadline } from "@std/async/deadline"
 import type { MiddlewareHandler } from "hono"
 import {
+  ADMIN_INTEGRATIONS,
   AdminHealth,
+  type AdminIntegrationSettings,
   type AdminSystemSnapshot,
   backupHealth,
   queueHealth,
+  type SignUpMode,
   worstHealth,
 } from "@domain/identity"
 import type { DatabaseFacts, QueueCounts } from "@server/jobs/admin-system.ts"
@@ -35,8 +38,14 @@ export interface AdminSystemRouteDependencies {
   limit: MiddlewareHandler<APIContext>
   system: AdminSystemStore
   cacheConnected(): Promise<boolean>
-  fileStoreReachable(): Promise<boolean>
+  /** `null` while files are off (`FILES=false`): the page shows the store as off and never asks it. */
+  fileStoreReachable: (() => Promise<boolean>) | null
   build: { version: string | null; commit: string | null }
+  /** Who may make an account (`SIGN_UP`). */
+  signUp: SignUpMode
+  /** Whether the bot check is on (both `TURNSTILE_*` keys set). */
+  botCheck: boolean
+  integrations?: AdminIntegrationSettings
   now(): Date
   /** The runtime's name and version; `navigator.userAgent` by default, such as `Deno/2.9.7`. */
   runtime?: string
@@ -78,10 +87,11 @@ export async function readSystemSnapshot(
   const { system } = dependencies
   const now = dependencies.now()
   const timeout = dependencies.probeTimeoutMs ?? CACHE_PROBE_TIMEOUT_MS
+  const { fileStoreReachable } = dependencies
   const [db, cache, files] = await Promise.all([
     timed(() => system.databaseConnected(), timeout),
     timed(() => dependencies.cacheConnected(), timeout),
-    timed(() => dependencies.fileStoreReachable(), timeout),
+    fileStoreReachable ? timed(fileStoreReachable, timeout) : null,
   ])
   const [facts, queue, backup, migrations] = db.ok
     ? await Promise.all([
@@ -105,7 +115,7 @@ export async function readSystemSnapshot(
     reachable: cache.ok,
     latencyMs: cache.ms,
   }
-  const fileStoreCard = {
+  const fileStoreCard = files && {
     health: files.ok ? AdminHealth.OK : AdminHealth.ERROR,
     reachable: files.ok,
     latencyMs: files.ms,
@@ -131,10 +141,18 @@ export async function readSystemSnapshot(
     latestAt: migrations?.latestAt?.toISOString() ?? null,
   }
   return {
+    // Select both keys and values from the closed catalog, never copy a configuration object.
+    integrations: Object.fromEntries(
+      Object.entries(ADMIN_INTEGRATIONS).flatMap(([name, reasons]) => {
+        const reading = dependencies.integrations?.[name as keyof AdminIntegrationSettings]
+        const reason = Object.keys(reasons).find((key) => key === reading)
+        return reason ? [[name, reason]] : []
+      }),
+    ),
     health: worstHealth(
       database.health,
       cacheCard.health,
-      fileStoreCard.health,
+      fileStoreCard?.health ?? AdminHealth.OK,
       queueCard.health,
       backupCard.health,
       migrationsCard.health,
@@ -152,6 +170,8 @@ export async function readSystemSnapshot(
       runtime: dependencies.runtime ?? navigator.userAgent,
       startedAt: (dependencies.startedAt ?? PROCESS_STARTED_AT).toISOString(),
     },
+    signUp: dependencies.signUp,
+    botCheck: dependencies.botCheck,
   }
 }
 
@@ -174,13 +194,18 @@ export function createAdminSystemRoutes(
 /** The System module: the health of the stack and the job queue. */
 export const systemAdminModule: AdminApiModule = {
   id: `system`,
-  routes: ({ db, limit, now, cacheConnected, fileStoreReachable, build }) =>
+  routes: (
+    { db, limit, now, cacheConnected, fileStoreReachable, build, signUp, botCheck, integrations },
+  ) =>
     createAdminSystemRoutes({
       limit,
       now,
       cacheConnected,
       fileStoreReachable,
       build,
+      signUp,
+      botCheck,
+      integrations,
       // Read at call time: the routes are built before any request, and with no database in tests.
       system: {
         databaseConnected: () => db.isConnected(),

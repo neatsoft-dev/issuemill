@@ -1,38 +1,19 @@
 import { expect } from "@std/expect"
-import { isWaitInQueue, waitCycle, WAITS_IN_QUEUE, waitsInQueue } from "./queue.ts"
+import { parkHold, waitCycle } from "./queue.ts"
 
-Deno.test(`a waiting item that names nothing waits until its issue changes or for 24 hours`, () => {
-  expect(waitsInQueue([])).toBe(
-    `it waits in the new queue until its issue changes or for 24 hours: ` +
-      `it names nothing it waits on`,
+const retryAt = new Date(`2026-11-12T05:30:00.000Z`)
+
+Deno.test(`a parked handoff shows its retry time and summary until the deadline`, () => {
+  const item = { retryAt, reason: `Pending` }
+  expect(parkHold(item, new Date(retryAt.getTime() - 1))).toBe(
+    `parked again without a wake, retry at 2026-11-12T05:30:00.000Z: Pending`,
   )
 })
 
-Deno.test(`a waiting item names the one thing it waits on`, () => {
-  expect(waitsInQueue([`acme/seed#4`])).toBe(`it waits in the new queue on acme/seed#4`)
-})
-
-Deno.test(`a waiting item names every wait in stored order, JSR versions included`, () => {
-  expect(waitsInQueue([`jsr:@spy4x/ui@1.2.3`, `acme/seed#4`])).toBe(
-    `it waits in the new queue on jsr:@spy4x/ui@1.2.3, acme/seed#4`,
-  )
-})
-
-Deno.test(`a waiting item on a wait cycle names the cycle after its waits`, () => {
-  const reason = waitsInQueue([`acme/seed#2`], [`acme/seed#1`, `acme/seed#2`, `acme/seed#1`])
-  expect(reason).toBe(
-    `it waits in the new queue on acme/seed#2; a wait cycle holds it: ` +
-      `acme/seed#1 → acme/seed#2 → acme/seed#1`,
-  )
-  expect(isWaitInQueue(reason)).toBe(true)
-})
-
-Deno.test(`a wait in the queue is the bare reason or one that names the wait, nothing else`, () => {
-  expect(isWaitInQueue(WAITS_IN_QUEUE)).toBe(true)
-  expect(isWaitInQueue(waitsInQueue([`acme/seed#4`]))).toBe(true)
-  expect(isWaitInQueue(waitsInQueue([]))).toBe(true)
-  expect(isWaitInQueue(`${WAITS_IN_QUEUE}x`)).toBe(false)
-  expect(isWaitInQueue(`no queued item`)).toBe(false)
+Deno.test(`a parked handoff is eligible at and after the deadline`, () => {
+  const item = { retryAt, reason: null }
+  expect(parkHold(item, retryAt)).toBeNull()
+  expect(parkHold(item, new Date(retryAt.getTime() + 1))).toBeNull()
 })
 
 const IM = `spy4x/issuemill`

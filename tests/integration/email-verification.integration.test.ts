@@ -12,11 +12,12 @@ import type { APIContext } from "../../apps/api/_types.ts"
 import { issuePasswordReset } from "../../libs/server/auth/password-reset.ts"
 import { sendEmailCode } from "../../libs/server/auth/email-verification.ts"
 import { migratedSchema } from "./migrated-schema.ts"
+import { notified, subscribeNewest } from "./push-rows.ts"
 
 /**
- * Proving an address with a code (#140), through the exact `createSignIn` and `AppDbBase` the API
+ * Proving an address with a code, through the exact `createSignIn` and `AppDbBase` the API
  * runs, on a schema built from every migration. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`
- * (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
+ * (`test:integration:throwaway`); it fails when they are missing rather than skipping.
  */
 
 // Test-only secrets, long enough for the package's 32-character minimum.
@@ -475,8 +476,8 @@ Deno.test("a password reset and an address move of one account", async (t) => {
     }
 
     /**
-     * Holds the password key of `email` while `first` and then `second` start, so both wait on it
-     * in that order, then lets them go. Returns what each answered.
+     * Holds the password key of `email` so `first` waits on it and `second` queues behind
+     * `first` on the auth user. Returns what each answered.
      */
     async function inFlight<A, B>(
       email: string,
@@ -552,5 +553,51 @@ Deno.test("checking a password accepts only the account's current one", async ()
     // An account with no password key is refused rather than let through.
     await sql`DELETE FROM auth_keys WHERE user_id = ${annId}`
     expect(await signIn.checkPassword(annId, PASSWORD)).toBe(false)
+  })
+})
+
+/**
+ * Ann, her address proven, on this device and on another, each subscribed to notifications.
+ * Answers her client on this device, her id and this device's subscription.
+ */
+async function annOnTwoSubscribedDevices(sql: postgres.Sql, signIn: SignIn) {
+  const ann = await signedUp(signIn, "ann@example.com")
+  await ann("POST", "/email/verify", { code: await mailedCode(sql, "ann@example.com") })
+  const annId = (await ann("GET", "/me")).body.id as number
+  const kept = await subscribeNewest(sql, annId)
+  const otherDevice = client(signIn)
+  expect(
+    (await otherDevice("POST", "/sign-in", { login: "ann@example.com", password: PASSWORD }))
+      .status,
+  ).toBe(200)
+  await subscribeNewest(sql, annId)
+  return { ann, annId, kept }
+}
+
+Deno.test("turning on an authenticator app stops the other devices' notifications and keeps this one's", async () => {
+  await withSchema(async (sql) => {
+    const signIn = buildSignIn(sql)
+    const { ann, annId, kept } = await annOnTwoSubscribedDevices(sql, signIn)
+    const { secret } = (await ann("POST", "/totp/start")).body
+    const otp = new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(secret) }).generate()
+
+    expect((await ann("POST", "/totp/finish", { otp })).body).toEqual({ ok: true })
+
+    expect(await notified(sql, annId)).toEqual([kept.deviceId])
+  })
+})
+
+Deno.test("moving a password account's address stops the other devices' notifications and keeps this one's", async () => {
+  await withSchema(async (sql) => {
+    const signIn = buildSignIn(sql)
+    const { ann, annId, kept } = await annOnTwoSubscribedDevices(sql, signIn)
+    await ann("POST", "/email/change", { email: "ann@new.example", password: PASSWORD })
+    const code = await mailedCode(sql, "ann@new.example", "ann@example.com")
+
+    expect((await ann("POST", "/email/verify", { code })).body.outcome).toBe(
+      EmailVerifyOutcome.Verified,
+    )
+
+    expect(await notified(sql, annId)).toEqual([kept.deviceId])
   })
 })

@@ -1,8 +1,9 @@
 import { Hono } from "hono"
 import type { MiddlewareHandler } from "hono"
-import type { EngineOverview, EngineRunPage } from "@domain/engine"
-import { viewerOverview } from "@server/engine-overview/read-overview.ts"
-import { readEngineRun } from "@server/engine-run/read-run.ts"
+import type { AdminOverview, EngineRunPage } from "@domain/engine"
+import { readAdminOverview, viewerOverview } from "@server/engine-overview/read-overview.ts"
+import { readEngineRun } from "@server/engine-run/+lib.ts"
+import { readGroupScope } from "@server/engine-settings/+lib.ts"
 import { errorResponse } from "../../services/error-response.ts"
 import { type EngineViewer, RUN_NOT_FOUND, runId } from "../engine.ts"
 import type { APIContext } from "../../_types.ts"
@@ -12,15 +13,15 @@ import type { AdminApiModule } from "./module.ts"
 export interface AdminEngineRouteDependencies {
   limit: MiddlewareHandler<APIContext>
   /** Reads the overview now, cut to the projects of the groups `viewer` sees. */
-  overview(viewer: EngineViewer): Promise<EngineOverview>
-  /** Reads one run's page now; `null` when there is no such run. */
-  run(id: string): Promise<EngineRunPage | null>
+  overview(viewer: EngineViewer): Promise<AdminOverview>
+  /** Reads one run's page now; `null` for no such run, or one of a group `viewer` does not see. */
+  run(id: string, viewer: EngineViewer): Promise<EngineRunPage | null>
 }
 
 /**
- * `GET /engine/overview` answers the same {@link EngineOverview} the SPA's dashboard reads, and
+ * `GET /engine/overview` answers an {@link AdminOverview}, read on each request, and
  * `GET /engine/runs/:id` the same {@link EngineRunPage} as its run page: 404 for an id that is no
- * UUID, without a read, and for a run the mirror does not hold.
+ * UUID, without a read, and for a run that does not exist or whose group the person does not see.
  */
 export function createAdminEngineRoutes(
   dependencies: AdminEngineRouteDependencies,
@@ -31,22 +32,30 @@ export function createAdminEngineRoutes(
       return c.json(await dependencies.overview({ id, role }))
     })
     .get(`/engine/runs/:id`, dependencies.limit, async (c) => {
+      const { id: userId, role } = c.get(`auth`)!.user
       const id = runId(c.req.param(`id`))
-      const run = id === null ? null : await dependencies.run(id)
+      const run = id === null ? null : await dependencies.run(id, { id: userId, role })
       return run ? c.json(run) : errorResponse(c, `not_found`, { message: RUN_NOT_FOUND })
     })
 }
 
-/** The engine module: the overview, cut to the viewer's groups, read-only. */
+/** The engine module: the overview and a run, cut to the viewer's groups, read-only. */
 export const engineAdminModule: AdminApiModule = {
   id: `engine`,
-  routes: ({ sql, limit, now, engineOverview }) =>
+  routes: ({ sql, limit, now }) =>
     createAdminEngineRoutes({
       limit,
-      // The panel's cached reads, one per scope. No group is selected, so the answer is never
-      // `null`.
-      overview: async (viewer) => (await viewerOverview(sql, engineOverview, viewer, now()))!,
-      // Every group's run, as the host sees it: the admin run page has no groups yet.
-      run: (id) => readEngineRun(sql, id, now(), null),
+      // Read uncached: the page is read once when opened, and the route is rate limited. No group
+      // is selected, so the answer is never `null`.
+      overview: async (viewer) =>
+        (await viewerOverview(
+          sql,
+          (scope, groups) => readAdminOverview(sql, now(), scope, groups),
+          viewer,
+          now(),
+        ))!,
+      // Only a run whose text the viewer may read, as the main app's run page.
+      run: async (id, viewer) =>
+        readEngineRun(sql, id, now(), await readGroupScope(sql, viewer.id, viewer.role), viewer.id),
     }),
 }

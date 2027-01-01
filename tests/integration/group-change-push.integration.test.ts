@@ -11,21 +11,19 @@ import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
 
 interface IdRow extends postgres.Row {
   id: number
 }
 
 const SETTLE_MS = 5_000
-
-// NOTIFY is database-wide, not schema-wide. Other integration files run in parallel against the
-// same database, so a listener also hears other processes' changes.
-// Every listener here keeps only the groups this test created.
+const NO_KEPT_PAGES = { overview: { invalidate() {} }, projects: { invalidate() {} } }
 
 /**
  * Passes the news of one group on to `realtime`, the way `listenForGroupNews` hands it to the
  * API's socket service, and records each sequence once it was handled. Another group's news is
- * dropped: it may come from another process on the same database, whose user ids can match.
+ * dropped.
  */
 function onlyGroup(realtime: Realtime, groupId: string) {
   const announced: number[] = []
@@ -47,7 +45,7 @@ function onlyGroup(realtime: Realtime, groupId: string) {
   return { target, announced, lost }
 }
 
-/** Runs `body` on a fresh schema built from schema.sql. */
+/** Runs `body` on a fresh database built from schema.sql. */
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
   const connection = buildPostgresOptions(requireDbConnection())
   const admin = postgres({ ...connection, max: 1, onnotice: () => {} })
@@ -56,16 +54,15 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
     ...connection,
     max: 10,
     transform: postgres.camel,
-    connection: { options: `-c search_path=${schema}` },
+    database: schema,
     onnotice: () => {},
   })
   try {
-    await admin`CREATE SCHEMA ${admin(schema)}`
-    await sql.unsafe(await Deno.readTextFile("libs/server/db/schema.sql"))
+    await createTestDatabase(admin, schema, "schema.sql")
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
-    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await dropTestDatabase(admin, schema)
     await admin.end({ timeout: 5 })
   }
 }
@@ -174,7 +171,7 @@ Deno.test("a committed group change reaches its members' sockets as a hint", asy
       }
       const groupId = uuidV7()
       const news = onlyGroup(realtime, groupId)
-      const stop = await listenForGroupNews(sql, news.target, () => {})
+      const stop = await listenForGroupNews(sql, news.target, () => {}, NO_KEPT_PAGES)
       try {
         await repository.create({ id: groupId, name: "Members only" }, owner)
         await processor.drainOnce()
@@ -225,7 +222,7 @@ Deno.test("a member who loses a group keeps the socket and gets no hint for it a
     realtime.attach(memberSocket, buildAuthData({ user: { id: member } }))
     // The API's listeners, as apps/api/index.ts starts them, kept to this test's group.
     const { target, announced, lost } = onlyGroup(realtime, groupId)
-    const stop = await listenForGroupNews(sql, target, () => {})
+    const stop = await listenForGroupNews(sql, target, () => {}, NO_KEPT_PAGES)
     const hint = (sequence: number) => ({
       kind: "change.hint",
       groupId,

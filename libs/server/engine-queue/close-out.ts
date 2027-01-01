@@ -1,20 +1,20 @@
 /**
- * The close-out after merge on green merges a PR (docs/engine-queue.md, "Merge on green"), ported
- * from the old engine's `closeOut` and `removeWorktree` (`src/merge-ready.ts`). Each issue of the
+ * The close-out after merge on green merges a PR (docs/queue-merge.md, "Merge on green"), ported
+ * from the old engine's `closeOut` and `removeWorktree` (`src/merge-ready.ts`). Each owner issue of the
  * PR loses its `in-progress` label and gets one comment naming the merge; the worktree that has the
  * PR's branch checked out, and the local branch, are removed when nothing in them is newer than the
  * merged head. Anything in doubt is kept: a kept worktree costs disk, a removed one can cost work.
  * It does not fast-forward the main checkout or run `after-merge`. Never throws; every outcome is a
  * line.
  *
- * The daily sweep ({@link sweepWorktrees}, docs/engine-queue.md, "Worktree sweep") does the same
+ * The daily sweep ({@link sweepWorktrees}, docs/queue-pulls.md, "Worktree sweep") does the same
  * for every PR that ended some other way: merged by a lead, closed, or left by a run that parked.
  *
  * @module
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import { basename, join } from "@std/path"
+import { basename, dirname, join } from "@std/path"
 import { atomicWriteJson, readJsonFile } from "@spy4x/platform/server/atomic-json"
 import { processId } from "@spy4x/platform/server/process"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
@@ -27,10 +27,11 @@ import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
 import {
   type ActiveRun,
   git,
-  namesPath,
+  namesTree,
   outputTail,
-  ownToolInput,
   parseWorktrees,
+  readToolInput,
+  runsText,
   type Worktree,
 } from "./rescue.ts"
 
@@ -39,6 +40,8 @@ export const IN_PROGRESS = `in-progress`
 
 /** What the close-out needs to clean the checkouts: git, and the home the checkouts are in. */
 export interface CheckoutPorts {
+  /** Read immediately before removing a worktree. Without this read, keep it. */
+  active?(): Promise<ActiveRun[] | null>
   exec: Exec
   home: string
 }
@@ -81,8 +84,8 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : S
 
 /**
  * Removes `in-progress` from `issue` when it carries it, and posts {@link mergedComment} unless a
- * comment already starts with it, so a second pass posts nothing. A failed read is one line and
- * writes nothing; a failed write is one line and the other write still goes.
+ * comment by the owner already starts with it. A failed read or an outside issue gets no writes.
+ * A failed write is one line and the other write still goes.
  */
 async function closeIssue(
   github: Pick<GitHub, `viewIssue` | `removeLabel` | `commentIssue`>,
@@ -91,6 +94,8 @@ async function closeIssue(
 ): Promise<string[]> {
   const read = await github.viewIssue(issue).catch((error) => messageOf(error))
   if (typeof read === `string`) return [`${issue} not closed out: ${read}`]
+  const owner = install().owner
+  if (read.author.login !== owner) return [`${issue} not closed out: outside author`]
   const lines: string[] = []
   if (read.labels.some(({ name }) => name === IN_PROGRESS)) {
     lines.push(
@@ -101,7 +106,10 @@ async function closeIssue(
     )
   }
   const body = mergedComment(pr)
-  if (!read.comments.some((comment) => firstLines(comment.body) === body)) {
+  const posted = read.comments.some((comment) =>
+    comment.author?.login === owner && firstLines(comment.body) === body
+  )
+  if (!posted) {
     lines.push(
       await github.commentIssue(issue, body).then(
         () => `commented the merge on ${issue}`,
@@ -117,9 +125,10 @@ const ODD_BRANCH = /^-|\s|\.\./
 
 /**
  * Removes the worktree that has `branch` checked out in the main checkout of `pr`'s repository
- * (`<code root>/<name>`), then the local branch, then prunes. The worktree goes only when it is
- * not the main checkout, its HEAD is the merged `head` and no file keeps it ({@link dirtyWhy}); the
- * branch only when no worktree is kept and its tip is `head`. Every kept thing says why.
+ * (`<code root>/<name>`), then the local branch, then prunes, also after a failed removal. The
+ * worktree goes only when it is not the main checkout, its HEAD is the merged `head` and no file
+ * keeps it ({@link dirtyWhy}); the branch only when no worktree is kept and its tip is `head`.
+ * Every kept thing says why.
  */
 async function cleanCheckout(
   ports: CheckoutPorts,
@@ -138,6 +147,10 @@ async function cleanCheckout(
   const trees = parseWorktrees(list.stdout)
   const tree = trees.find((found) => found.branch === branch)
   const lines: string[] = []
+  const prune = async () => {
+    const pruned = await git(ports.exec, main, [`worktree`, `prune`])
+    return pruned.success ? [] : [`git worktree prune failed in ${main}: ${outputTail(pruned)}`]
+  }
   if (tree) {
     if (tree === trees[0]) {
       return [`kept the branch ${branch}: the main checkout has it checked out`]
@@ -149,6 +162,8 @@ async function cleanCheckout(
       return [
         `kept the branch ${branch}: the worktree ${tree.path} was not removed: ` +
         outputTail(removed),
+        // A removal can fail with the folder or its `.git` link gone, which leaves a stale entry.
+        ...await prune(),
       ]
     }
     lines.push(`removed the worktree ${tree.path}`)
@@ -169,9 +184,7 @@ async function cleanCheckout(
         : `kept the branch ${branch}: ${outputTail(deleted)}`,
     )
   }
-  const pruned = await git(ports.exec, main, [`worktree`, `prune`])
-  if (!pruned.success) lines.push(`git worktree prune failed in ${main}: ${outputTail(pruned)}`)
-  return lines
+  return [...lines, ...await prune()]
 }
 
 /** Why the worktree at `path`, whose HEAD is `at`, must stay, or `null` when it may go. */
@@ -183,7 +196,11 @@ async function keepWhy(
   head: string,
 ) {
   if (at !== head) return `its HEAD is not the merged head`
-  return await dirtyWhy(ports, main, path)
+  const dirty = await dirtyWhy(ports, main, path)
+  if (dirty) return dirty
+  const active = await ports.active?.().catch(() => null)
+  if (!active) return `the running runs could not be read`
+  return takenWhy(takenText(active), path)
 }
 
 /** What the close-out of one merged PR is about. */
@@ -255,28 +272,49 @@ const REBUILDABLE_PATH = /\.egg-info\/|(^|\/)e2e\/(report|results)\//
 /** How many kept ignored paths a line names. */
 const NAMED_PATHS = 3
 
+/** The most ignored paths of a worktree that are compared with their copies. */
+const MAX_COMPARED = 50
+
 /**
  * The ignored paths in `git status --porcelain -z --ignored=matching` output that no
- * {@link REBUILDABLE} or {@link REBUILDABLE_PATH} folder holds. Pure.
+ * {@link REBUILDABLE} or {@link REBUILDABLE_PATH} folder holds. A file or link with such a name is
+ * not a folder, so it is reported. Pure.
  */
 export function unrebuildable(statusZ: string): string[] {
   return statusZ.split(`\0`).filter((entry) => entry.startsWith(`!! `)).map((entry) =>
     entry.slice(3)
   ).filter((path) =>
     !REBUILDABLE_PATH.test(path) &&
-    !path.split(`/`).some((part) => (REBUILDABLE as readonly string[]).includes(part))
+    // git ends a folder with `/`, so the last part is never a folder's name.
+    !path.split(`/`).slice(0, -1).some((part) => (REBUILDABLE as readonly string[]).includes(part))
   )
 }
 
 /**
+ * Whether the folder `dir`, its links followed, lies outside the worktree at `tree`; `false` when
+ * git cannot say. Both folders of the call are named, so no repository's own settings decide.
+ */
+async function outside(exec: Exec, main: string, tree: string, dir: string): Promise<boolean> {
+  const inside = await git(exec, dir, [
+    `--git-dir=${main}/.git`,
+    `--work-tree=${tree}`,
+    `rev-parse`,
+    `--is-inside-work-tree`,
+  ])
+  return inside.success && inside.stdout.trim() === `false`
+}
+
+/**
  * Whether the ignored `path` of the worktree at `tree` exists elsewhere: the checkout at `main` has
- * the same file or folder there, or the worktree's commit has the encrypted copy the file was
- * decrypted from, `<path>.age`. The two are not compared, so an edit to the decrypted file that
- * nobody encrypted again is lost with the worktree: a known, accepted limit.
+ * the same file or folder there, {@link outside} the worktree, or `path` is a file and the
+ * worktree's commit tracks the encrypted copy it was decrypted from, `<path>.age`, as a file. The
+ * two are not compared, so an edit to the decrypted file that nobody encrypted again is lost with
+ * the worktree: a known, accepted limit.
  */
 async function existsElsewhere(exec: Exec, main: string, tree: string, path: string) {
   // Without the trailing slash: with it, git would follow a link in `main` to this very folder.
   const bare = path.replace(/\/$/, ``)
+  const folder = bare !== path
   // In `/`, outside any repository, whose filters and line-ending rules would hide a difference.
   const same = await git(exec, `/`, [
     `diff`,
@@ -286,15 +324,35 @@ async function existsElsewhere(exec: Exec, main: string, tree: string, path: str
     `${main}/${bare}`,
     `${tree}/${bare}`,
   ])
-  if (same.success) return true
-  return bare === path && (await git(exec, tree, [`cat-file`, `-e`, `HEAD:${path}.age`])).success
+  // The same text is not yet a copy. `diff` pairs a file with a folder's file of its name, so main
+  // must have the same kind; and it follows parent links, so main's must not lead into the worktree.
+  if (
+    same.success &&
+    await outside(exec, main, tree, `${main}/${folder ? bare : dirname(bare)}`) &&
+    // `hash-object` fails on a folder.
+    (folder ||
+      (await git(exec, `/`, [`hash-object`, `--no-filters`, `--`, `${main}/${bare}`])).success)
+  ) return true
+  if (folder) return false
+  // Literal: a path that starts with `:` would otherwise name another file.
+  const age = await git(exec, tree, [`--literal-pathspecs`, `ls-tree`, `HEAD`, `--`, `${path}.age`])
+  // Mode 100…: a file, not a folder or a link.
+  return age.success && age.stdout.startsWith(`100`)
+}
+
+/** The line that keeps a worktree for its ignored `files`, naming the first few. */
+function ignoredWhy(files: string[]): string {
+  const more = files.length > NAMED_PATHS ? ` and ${files.length - NAMED_PATHS} more` : ``
+  return `it has ignored files no build makes again: ` +
+    `${files.slice(0, NAMED_PATHS).join(`, `)}${more}`
 }
 
 /**
  * Why the files in the worktree at `path` of the checkout at `main` keep it, or `null` when none
  * does: a change, an untracked file, or an ignored one that no build makes again
  * ({@link unrebuildable}) and that does not exist elsewhere ({@link existsElsewhere}). Ignored files
- * count because `git worktree remove` deletes them without asking.
+ * count because `git worktree remove` deletes them without asking. More than {@link MAX_COMPARED}
+ * of them keep it uncompared, which bounds the git calls.
  */
 async function dirtyWhy(ports: CheckoutPorts, main: string, path: string): Promise<string | null> {
   const status = await git(ports.exec, path, [`status`, `--porcelain`, `-z`, `--ignored=matching`])
@@ -302,14 +360,14 @@ async function dirtyWhy(ports: CheckoutPorts, main: string, path: string): Promi
   if (status.stdout.split(`\0`).some((entry) => entry && !entry.startsWith(`!! `))) {
     return `it has uncommitted or untracked files`
   }
+  const ignored = unrebuildable(status.stdout)
+  if (!ignored.length) return null
+  if (ignored.length > MAX_COMPARED) return `${ignoredWhy(ignored)}, too many to compare`
   const kept: string[] = []
-  for (const file of unrebuildable(status.stdout)) {
+  for (const file of ignored) {
     if (!await existsElsewhere(ports.exec, main, path, file)) kept.push(file)
   }
-  if (!kept.length) return null
-  const more = kept.length > NAMED_PATHS ? ` and ${kept.length - NAMED_PATHS} more` : ``
-  return `it has ignored files no build makes again: ` +
-    `${kept.slice(0, NAMED_PATHS).join(`, `)}${more}`
+  return kept.length ? ignoredWhy(kept) : null
 }
 
 /** The fields the sweep reads of the PRs of a branch. */
@@ -352,12 +410,17 @@ export interface SurveyPorts extends CheckoutPorts {
 
 /**
  * The text that names the folders the running runs use: each one's working folder and its own tool
- * calls ({@link ownToolInput}); `null` when a run's log could not be read, since that run may be
+ * calls ({@link runsText}); `null` when a run's log could not be read, since that run may be
  * using any worktree.
  */
 function takenText(active: readonly ActiveRun[]): string | null {
-  if (active.some(({ events }) => events === null)) return null
-  return active.map(({ cwd, events }) => `${cwd}\n${ownToolInput(events ?? ``)}`).join(`\n`)
+  if (active.some(({ toolInput }) => toolInput === null)) return null
+  return runsText(active)
+}
+
+function takenWhy(taken: string | null, path: string) {
+  if (taken === null) return `the log of a running run could not be read`
+  return namesTree(taken, path) ? `a running run uses it` : null
 }
 
 /** The PRs of `branch` in `repo` that come from `repo` itself, not from a fork, by the same name. */
@@ -415,8 +478,8 @@ async function surveyTree(
   if (!path.startsWith(root) || path.includes(`/../`)) {
     return keep(`it is not under ${root}`)
   }
-  if (taken === null) return keep(`the log of a running run could not be read`)
-  if (namesPath(taken, path)) return keep(`a running run uses it`)
+  const inUse = takenWhy(taken, path)
+  if (inUse) return keep(inUse)
   if (branch && ODD_BRANCH.test(branch)) return keep(`its branch name is odd`)
   const pulls = branch
     ? await branchPulls(ports.exec, repo, branch).catch((error) => messageOf(error))
@@ -620,12 +683,12 @@ export async function runningRuns(
   sql: postgres.Sql,
   readEvents: (id: string) => Promise<string | null>,
 ): Promise<ActiveRun[]> {
-  const rows = await sql<{ id: string; cwd: string }[]>`
-    SELECT id, cwd FROM runs WHERE status = ${RunStatus.Running}`
-  return Promise.all(rows.map(async ({ id, cwd }) => ({
+  const rows = await sql<{ id: string; cwd: string; provider: number }[]>`
+    SELECT id, cwd, provider FROM runs WHERE status = ${RunStatus.Running}`
+  return Promise.all(rows.map(async ({ id, cwd, provider }) => ({
     id,
     cwd,
-    events: await readEvents(id).catch(() => null),
+    toolInput: await readToolInput(readEvents, id, provider),
   })))
 }
 

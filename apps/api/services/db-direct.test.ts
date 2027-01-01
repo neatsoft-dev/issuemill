@@ -1,12 +1,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import {
-  createHostSql,
-  directDbEnv,
-  HOST_LOCK_POOL_MAX,
-  listenPostgresEnv,
-  postgresEnv,
-} from "./db-direct.ts"
+import { directDbEnv, listenPostgresEnv } from "./db-direct.ts"
+import { postgresEnv } from "../../../libs/server/db/postgres-env.ts"
 
 const POOLED = {
   DB_HOST: "example-pgbouncer",
@@ -46,26 +41,5 @@ describe("the environment the API and worker connections read", () => {
     const env = postgresEnv(reader({ ...POOLED, DB_DIRECT_HOST: "example-db" }))
     expect(env).toMatchObject(POOLED)
     expect(env.DB_DIRECT_HOST).toBeUndefined()
-  })
-})
-
-describe("a host process's Postgres pool", () => {
-  const reader = (values: Record<string, string>) => ({ get: (name: string) => values[name] })
-
-  it("holds one connection, so each host process counts once against max_connections", async () => {
-    // postgres.js connects on the first query, so this opens no connection.
-    const sql = createHostSql(reader(POOLED))!
-    expect(sql.options.max).toBe(1)
-    await sql.end()
-  })
-
-  it("holds two connections for a pass that keeps a session lock on a reserved one", async () => {
-    const sql = createHostSql(reader(POOLED), HOST_LOCK_POOL_MAX)!
-    expect(sql.options.max).toBe(2)
-    await sql.end()
-  })
-
-  it("is undefined without DB_HOST", () => {
-    expect(createHostSql(reader({}))).toBeUndefined()
   })
 })

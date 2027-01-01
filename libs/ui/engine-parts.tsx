@@ -1,7 +1,7 @@
 /**
  * The small pieces the dashboard and a run's page share: links to GitHub, a status mark and the
- * run's own text. Every text a run wrote renders through {@link AgentText}; only an issue
- * reference and GitHub PR addresses become links.
+ * run's own text. Every text a run wrote renders through {@link AgentText}, formatted or verbatim,
+ * never as HTML; only an issue reference and GitHub PR addresses become links.
  *
  * @module
  */
@@ -12,8 +12,10 @@ import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { isolate } from "@spy4x/preact-ui/bdi"
+import { MarkdownText } from "@spy4x/preact-ui/markdown-text"
 import { StatusMark } from "@spy4x/preact-ui/status-mark"
 import { Progress } from "@spy4x/preact-ui/progress"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import { issueUrl, prLink, usdToMicros } from "@domain/engine"
 import {
   issueNumber,
@@ -23,7 +25,8 @@ import {
   usdMicros,
   waitingBadge,
 } from "./engine-overview-text.ts"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
+import { dayAwareTime } from "./now-text.ts"
 
 /** The engine page whose saved copy {@link OfflineCopy} warns about. */
 export enum OfflinePage {
@@ -61,7 +64,7 @@ export function OfflineCopy(
   const t = useAppText()
   return (
     <Notice tone="warning" id={id} data-e2e={dataE2E}>
-      {t.t(OFFLINE_KEYS[page], { time: unbroken(format.time(at)) })}
+      {t.t(OFFLINE_KEYS[page], { time: unbroken(dayAwareTime(format, at, new Date())) })}
     </Notice>
   )
 }
@@ -80,9 +83,6 @@ export function useWhen(): (at: string) => string {
 
 /** U+00A0, named: the character itself is invisible in source. */
 export const NO_BREAK_SPACE = String.fromCodePoint(0xa0)
-
-/** A button alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
 
 /**
  * A page's read that failed: its words in a box as wide as the column, its text at the start edge,
@@ -107,7 +107,7 @@ export function ReadFailure(
         dataE2E={boxDataE2E}
         class="mx-0 max-w-none self-stretch text-start"
       />
-      <Button variant="secondary" onClick={onRetry} class={TAP} data-e2e={retryDataE2E}>
+      <Button variant="secondary" onClick={onRetry} class={TOUCH_HEIGHT} data-e2e={retryDataE2E}>
         {retryLabel}
       </Button>
     </div>
@@ -118,12 +118,26 @@ export function ReadFailure(
 export const LINK =
   `rounded-xs underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`
 
+/** What the two row links below share: the stretched `::after` and its focus ring. */
+const ROW_LINK_BASE =
+  `font-medium after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus`
+
 /**
  * A row's title link that makes the whole row its target, through a stretched `::after`: the row
- * must be positioned (`relative`). Runs' table and the digest list draw their rows with it.
+ * must be positioned (`relative`). Runs' table, the digest list and the chat list draw their rows
+ * with it.
  */
-export const ROW_LINK =
-  `font-medium line-clamp-2 wrap-anywhere after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus`
+export const ROW_LINK = `${ROW_LINK_BASE} line-clamp-2 wrap-anywhere`
+
+/** {@link ROW_LINK} for a name cut to one line, as in the Projects table. */
+export const ROW_LINK_ONE_LINE = `${ROW_LINK_BASE} truncate`
+
+/**
+ * A link inside a row: accent, underlined on hover (ui-layout "Links inside rows"). The accent text
+ * utility is `text-primary`: the theme has no `text-accent`.
+ */
+export const INLINE_ROW_LINK =
+  `rounded-xs text-primary underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`
 
 /**
  * The issue as "#12", or "seed#12" when its repository is not `from`'s, linked to GitHub when it
@@ -240,16 +254,37 @@ export function InlineLinks(
 }
 
 /**
- * Text a run wrote (its report, notes, lessons): escaped like any text, kept on its own lines and
- * broken anywhere, so a long address never widens the page. It never becomes markup or a link.
+ * A GitHub pull request address inside a sentence: it starts the text or follows whitespace, a
+ * bracket or a quote, and ends after its number, so an address that carries one, or goes on past
+ * it, is not taken. The group keeps each address in `split`'s result.
+ */
+const PR_IN_TEXT =
+  /(?<=^|[\s([<"'])(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)(?![\w/?#%&=:@-]|\.\w)/g
+
+/** `text` with each pull request address in it as a {@link PrLink}. */
+const linkPrs = (text: string) =>
+  text.split(PR_IN_TEXT).map((part, i) => i % 2 ? <PrLink key={i} url={part} /> : part)
+
+/**
+ * Text a run wrote, never HTML. By default it is formatted ({@link MarkdownText}: bold, lists,
+ * code), in blocks, or inline with `as="span"`, and a pull request address becomes a link.
+ * `verbatim` is for text that is not markdown (commands, names, the owner's words, quoted hostile
+ * text): every character shows as written, on its own lines, with no link. Both break anywhere, so
+ * a long address never widens the page.
  */
 export function AgentText(
-  { text, as: Tag = `p`, class: className = `` }: {
+  { text, as: Tag = `div`, verbatim = false, class: className = `` }: {
     text: string
-    as?: `p` | `span`
+    as?: `div` | `span`
+    verbatim?: boolean
     class?: string
   },
 ): JSX.Element {
+  if (!verbatim) {
+    return (
+      <MarkdownText text={text} inline={Tag === `span`} renderText={linkPrs} class={className} />
+    )
+  }
   return (
     <Tag class={`whitespace-pre-wrap wrap-anywhere ${className}`.trim()} dir="auto">{text}</Tag>
   )
@@ -260,5 +295,5 @@ export function PrLink({ url }: { url: string }): JSX.Element {
   const link = prLink(url)
   return link
     ? <a class={LINK} href={link.href}>{link.label}</a>
-    : <AgentText as="span" text={url} />
+    : <AgentText as="span" verbatim text={url} />
 }

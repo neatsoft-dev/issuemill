@@ -5,14 +5,16 @@ import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { Field } from "@spy4x/preact-ui/field"
 import { Input } from "@spy4x/preact-ui/input"
 import { Stack } from "@spy4x/preact-ui/layout"
+import { Link } from "@spy4x/preact-ui/link"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { RadioChips } from "@spy4x/preact-ui/radio-chips"
-import { type Navigate, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
+import { type Navigate, projectPath, RINGMASTER_PATHS, ScreenForm } from "./shell/progressive.tsx"
 import type { Provider } from "@domain/engine"
 import { AccountLabel } from "./account-label.tsx"
 import { ReadFailure } from "./engine-parts.tsx"
-import { FORM_WIDTH } from "./tag-editor-screen.tsx"
+import { FORM_WIDTH } from "./notes/tag-editor-screen.tsx"
 import {
   ACCOUNT_ERRORS,
   accountsFailedMessage,
@@ -186,7 +188,22 @@ export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
                   </div>
                 </div>
               )}
-            <ErrorState focusOnAppear message={formError} dataE2E="project-add-error" />
+            <ErrorState
+              focusOnAppear
+              message={formError}
+              dataE2E="project-add-error"
+              class="wrap-anywhere"
+            />
+            {(error?.kind === `added` || error?.kind === `unknown`) && (
+              <Link
+                href={error.kind === `added` ? projectPath(error.name) : RINGMASTER_PATHS.projects}
+                navigate={navigate}
+                class="pc-link inline-flex min-h-11 items-center self-center text-center font-medium wrap-anywhere sm:min-h-9"
+                data-e2e="project-add-error-link"
+              >
+                {error.kind === `added` ? `Open ${error.name}` : TEXT.openProjects}
+              </Link>
+            )}
             {
               // On a phone the primary button is on top at full width, Cancel under it; from `sm`
               // up they are a row at the right, the primary button last.
@@ -196,14 +213,14 @@ export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
                 href={RINGMASTER_PATHS.projects}
                 navigate={navigate}
                 variant="ghost"
-                class="min-h-11 w-full sm:min-h-9 sm:w-auto"
+                class={`w-full sm:w-auto ${TOUCH_HEIGHT}`}
                 data-e2e="project-add-cancel"
               >
                 {TEXT.cancel}
               </Button>
               <Button
                 type="submit"
-                class="min-h-11 w-full sm:min-h-9 sm:w-auto"
+                class={`w-full sm:w-auto ${TOUCH_HEIGHT}`}
                 data-e2e="project-add-submit"
                 busy={pending}
                 busyLabel={TEXT.submitting}

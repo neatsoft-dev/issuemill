@@ -1,11 +1,11 @@
 /**
  * Parked lead runs of the old engine, and the new engine's continuations that parked again,
- * continued from their handoff first in the tick, before the queue (`uncontinued` and the loop
+ * continued from their handoff in the tick (`uncontinued` and the loop
  * after it in the old `src/agent-run.ts`). A project in shadow mode gets a `would_continue`
  * decision, and a refusal is only a `skipped` row: the old engine records its own `refused` event,
  * and the mirror brings it back. A live project gets a `continue` decision, which the starter turns
  * into a run, after its issue's state is read; the refusals that last, a closed issue and a chain at
- * {@link MAX_CONTINUATIONS} are recorded as {@link ParkedEvent}s (docs/engine-queue.md, "Parked
+ * {@link MAX_CONTINUATIONS} are recorded as {@link ParkedEvent}s (docs/queue-tables.md, "Parked
  * runs on a live project").
  *
  * @module
@@ -13,7 +13,7 @@
 import type { GitHub, IssueState } from "./github.ts"
 import { RunMode } from "@domain/engine"
 import { projectHold } from "./holds.ts"
-import { finishCapped, type HeldPass } from "./load-hold.ts"
+import type { HeldPass } from "./load-hold.ts"
 import {
   type Inputs,
   MAX_CONTINUATIONS,
@@ -30,7 +30,7 @@ import {
   type QueueItem,
 } from "./queue.ts"
 import { ISSUE_REF } from "./refs.ts"
-import { noLeadRoom, type Slot } from "./room.ts"
+import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 
 /** The models the old engine starts a run with. */
 export const MODELS = [`opus`, `haiku`]
@@ -94,16 +94,20 @@ const stateOf = (github: GitHub, issue: string): Promise<IssueState | null> =>
 /**
  * Decides each parked run in order: a run whose chain holds {@link MAX_CONTINUATIONS} stays parked
  * (`skipped`, recorded on a live project); a stopped project's run stays parked (`skipped`); the
- * overall ceiling ends the pass (`stopped`, and `true`
- * is returned); in a `held` pass, a reached finishing cap is `skipped`; a full project is `skipped`
- * without a read of GitHub. A project in `live` (off
- * shadow mode) has its issue's state read next: a closed issue ends the run (`skipped`, recorded),
- * a 404 or 410 is a lasting refusal, and a failed read waits (`skipped`). Then a refusal (a slot
- * in `started` on its issue, such as an earlier continuation, refuses as a running run does) is
- * `skipped`, a refusal that lasts recorded on a live project; else `continue` on a live
- * project and `would_continue` on another, which takes a slot in `started` for the rest of the pass
- * and counts as finishing in a `held` pass. A continuation is never exclusive and never an unblock
- * item. `record` gets each event to write.
+ * overall ceiling ends the pass (`stopped`, and `true` is returned), whether or not the pass is
+ * `held`; a full project is `skipped` without a read of GitHub. A project in `live` (off shadow
+ * mode) has its issue's state read next: a closed issue ends the run (`skipped`, recorded), a 404
+ * or 410 is a lasting refusal, and a failed read waits (`skipped`). Then a refusal (a slot in
+ * `started` on its issue, such as an earlier continuation, refuses as a running run does) is
+ * `skipped`, a refusal that lasts recorded on a live project; else `continue` on a live project
+ * and `would_continue` on another, listed in a `held` pass as let through.
+ *
+ * Either takes a slot in `started` for the rest of the pass. While any project is live, a shadow
+ * project's run takes one in `shadow` that only shadow projects see, since it never launches.
+ * With `defer`, collect later runs with room for another walk sharing both slot lists.
+ *
+ * A queued exclusive item holds no continuation back, a claimed one does. A continuation is never
+ * exclusive and never an unblock item. `record` gets each event to write.
  */
 export async function continueParked(
   inputs: Inputs,
@@ -114,6 +118,8 @@ export async function continueParked(
   decide: (decision: Omit<Decision, `waitsOn` | `rank`>) => void,
   held: HeldPass | null = null,
   record: (event: ParkedEvent) => void = () => {},
+  shadow: Slot[] = [],
+  defer?: (project: string, parked: ParkedRun) => boolean,
 ): Promise<boolean> {
   for (const parked of inputs.parked) {
     const slot: Slot = {
@@ -121,11 +127,14 @@ export async function continueParked(
       issue: parked.issue,
       exclusive: false,
       source: ``,
+      continues: true,
     }
     const at = { project: slot.project, issue: slot.issue }
     const skip = (why: string) =>
       decide({ kind: DecisionKind.Skipped, reason: `continue ${parked.id}: ${why}`, ...at })
     const isLive = live.has(slot.project)
+    const apart = !isLive && live.size > 0
+    const taken = apart ? [...started, ...shadow] : started
     // First, as the old `uncontinued` leaves such a run out before any check.
     if (parked.continuations >= MAX_CONTINUATIONS) {
       const why =
@@ -140,23 +149,20 @@ export async function continueParked(
       skip(stop)
       continue
     }
-    // Nothing changes between the checks, so the room is read once: the ceiling, then the
-    // finishing cap, then the project's slots, all before GitHub is read for the refusal.
-    const room = noLeadRoom(slot, items, inputs, started)
-    if (room?.total) {
+    // The ceiling, then the project's slots, both before GitHub is read for the refusal.
+    const room = noLeadRoom(slot, items, inputs, taken)
+    // A ceiling that only shadow slots fill leaves the live projects their room.
+    if (room?.total && (!apart || ceilingFull(inputs, started))) {
       decide({ kind: DecisionKind.Stopped, reason: room.why, project: null, issue: null })
       return true
-    }
-    const capped = held && finishCapped(held)
-    if (capped) {
-      skip(capped)
-      continue
     }
     // A full project could not take the run anyway, so GitHub is not asked about it.
     if (room) {
       skip(room.why)
       continue
     }
+    // Recheck room on return, before any read.
+    if (defer?.(slot.project, parked)) continue
     // A malformed reference is refused below, without a read.
     if (isLive && parked.issue && ISSUE_REF.test(parked.issue)) {
       const state = await stateOf(github, parked.issue)
@@ -176,7 +182,7 @@ export async function continueParked(
         continue
       }
     }
-    const refused = await whyNot(parked, inputs.running, github, started)
+    const refused = await whyNot(parked, inputs.running, github, taken)
     if (refused) {
       if (isLive && refused.lasts) {
         record({ parked: parked.id, kind: ParkedEventKind.Refused, detail: refused.why })
@@ -187,7 +193,8 @@ export async function continueParked(
     const reason = `continue parked run ${parked.id}`
     if (isLive) decide({ kind: DecisionKind.Continue, reason, ...at, parked: parked.id })
     else decide({ kind: DecisionKind.WouldContinue, reason, ...at })
-    started.push(slot)
+    const slots = apart ? shadow : started
+    slots.push(slot)
     held?.letThrough.push(`continue ${parked.id}`)
   }
   return false

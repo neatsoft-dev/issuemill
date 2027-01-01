@@ -5,7 +5,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { readChunks } from "./chunks.ts"
 import type { TranscriptFiles } from "./files.ts"
 import { listTranscripts } from "./list.ts"
@@ -50,8 +50,8 @@ export interface ImportOptions {
   /** Bytes per chunk; tests make it small. */
   chunkBytes?: number
   /**
-   * Runs `gh`. When given, the pass ends by reading linked PRs (`pr-stats.ts`), then the CI state
-   * of recent merges (`main-ci.ts`), from GitHub.
+   * Runs `gh`. When given, the pass ends by reading linked and run-named PRs (`pr-stats.ts`), then
+   * the CI state of recent merges (`main-ci.ts`), from GitHub.
    */
   gh?: Gh
   /** Milliseconds one `gh` call may take; tests make it small. */
@@ -60,6 +60,25 @@ export interface ImportOptions {
 
 /** Any number, so two passes started together run one after the other. */
 export const IMPORT_LOCK = 4_900_057
+
+/**
+ * Expire messages for the caller's eligible runs, including subagents and future imports.
+ * Take the import lock before reading sessions so a pass in progress can commit its last chunk.
+ * The caller holds the lock through commit and must use READ COMMITTED.
+ */
+export async function expireMessages(tx: postgres.TransactionSql, runIds: readonly string[]) {
+  if (!runIds.length) return
+  await tx`SELECT pg_advisory_xact_lock(${IMPORT_LOCK})`
+  await tx`INSERT INTO engine_expired_transcripts (id)
+    SELECT unnest(${runIds}::text[]) ON CONFLICT DO NOTHING`
+  await tx`WITH expired AS (
+    DELETE FROM engine_messages m USING engine_sessions s
+    WHERE m.session_id = s.id AND s.transcript_session = ANY(${runIds}::text[])
+    RETURNING m.uuid, m.session_id, m.at
+  )
+  INSERT INTO engine_expired_messages (uuid, session_id, at)
+  SELECT uuid, session_id, at FROM expired`
+}
 
 /**
  * The moment imports start from: stored by the first pass when no row exists, read by every pass.
@@ -93,10 +112,10 @@ async function fileStates(sql: postgres.Sql) {
  * - the mtime is stored only once the file is read to its end, else 0, so a pass stopped between
  *   two chunks leaves the rest for the next one.
  *
- * Then links each subagent to its parent and, given `gh`, refreshes the PR stats and then the main
+ * Then links subagents and records completion together. Given `gh`, refreshes PR stats and main
  * CI states inside the same lock, so two passes never read the same PRs at once. A failure of
  * either step is returned in `prStatsError` or `mainCiError`, never skips the other step and
- * never fails the pass. A pass that changed rows announces it on
+ * never fails the pass. A pass that changed more than the completion time announces it on
  * `engine_change`, even when it fails after some chunks. A session-level advisory lock, on a
  * connection of its own, makes two passes run one after the other: the database must be
  * Postgres itself, not a pooler in transaction mode.
@@ -139,7 +158,12 @@ export async function importTranscripts(options: ImportOptions): Promise<ImportR
       }
     }
 
-    stats.changed += await sql.begin(linkSubagents)
+    stats.changed += await sql.begin(async (tx) => {
+      const linked = await linkSubagents(tx)
+      await tx`INSERT INTO engine_import_completion (completed_at) VALUES (${options.now()})
+        ON CONFLICT (id) DO UPDATE SET completed_at = EXCLUDED.completed_at`
+      return linked
+    })
     if (!options.gh) return { success: true, output: stats }
     const prs = await refreshPrStats({
       sql,

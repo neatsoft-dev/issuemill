@@ -1,5 +1,5 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { setInstall } from "@server/engine-settings/install.ts"
+import { setInstall } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
@@ -8,14 +8,15 @@ import {
   baseTagOf,
   bumpBody,
   type BumpPorts,
+  deleteReleaseBranch,
   type Floor,
   jsrLatest,
-  type Level,
   nextVersion,
   openBump,
   parseFloors,
   type QueuedRelease,
 } from "./release-bump.ts"
+import type { Level } from "./release-level.ts"
 import { MAX_ATTEMPTS, PENDING_MS } from "./release-stop.ts"
 import { runtimeScratchFiles, type ScratchRun } from "./scratch-tree.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
@@ -40,12 +41,15 @@ const COMPARE = `${REPO}:v1.4.2...${FIX}`
 const SOURCE_VIEW = {
   state: `MERGED`,
   headRefOid: `e`.repeat(40),
+  headRefName: `fix/a-bug`,
+  baseRefName: `main`,
   author: { login: `acme` },
   title: `fix: a bug`,
   isDraft: false,
   mergeable: `UNKNOWN`,
   statusCheckRollup: [],
   mergeCommit: { oid: FIX },
+  comments: [],
 }
 
 /** The options `git` needs for a commit on any machine. */
@@ -84,6 +88,7 @@ const release = (over: Partial<QueuedRelease> = {}): QueuedRelease => ({
   head: null,
   attempts: 0,
   since: null,
+  others: [],
   ...over,
 })
 
@@ -123,6 +128,7 @@ async function rig() {
     log: [] as string[],
     saved: {} as Record<string, string>,
     queued: true,
+    now: NOW,
     /** A command whose text contains this fails, as a broken `git` would. */
     failOn: null as string | null,
     jsr: answer(`{"latest":"1.4.2"}`) as (url: string) => Promise<Response>,
@@ -160,8 +166,10 @@ async function rig() {
         await save(`error`)(id, error) && await save(`attempts`)(id, attempts),
       fail: (id, _stage, error) => save(`failed`)(id, error),
       clock: (id) => save(`clock`)(id),
+      unclock: (id) => save(`unclock`)(id),
     },
-    now: () => NOW,
+    held: () => Promise.resolve(null),
+    now: () => state.now,
   }
   return {
     gh,
@@ -169,6 +177,19 @@ async function rig() {
     bare,
     main,
     open: (over: Partial<QueuedRelease> = {}) => openBump(ports, release(over)),
+    /**
+     * Another queued row of {@link REPO} at `level`, merged by pull request `n` at its own commit,
+     * which the tag of `1.4.2` answers `compare` for.
+     */
+    waiting(level: Level, n: number, compare = `ahead`): QueuedRelease[`others`][number] {
+      const source = `${REPO}#${n}`
+      const commit = String(n).repeat(40)
+      gh.bumpViews.set(source, { ...SOURCE_VIEW, mergeCommit: { oid: commit } })
+      gh.compares.set(`${REPO}:v1.4.2...${commit}`, compare)
+      return { source, level, repo: REPO, recipe: release().recipe }
+    },
+    /** The pull requests whose view `gh` was asked for. */
+    viewed: () => gh.calls.filter((call) => call[2] === `view`).map((call) => call[3]),
     /** The tip of `branch` on origin, or `null` when it does not exist. */
     tip: (branch: string) =>
       git(bare, `rev-parse`, `--verify`, `-q`, `refs/heads/${branch}`).catch(() => null),
@@ -185,11 +206,21 @@ async function rig() {
   }
 }
 
-/** Pushes a commit with `subject` on top of main to `branch` on origin; answers its id. */
-async function pushBranch(main: string, branch: string, subject: string): Promise<string> {
+/**
+ * Pushes a commit with `subject` on top of main to `branch` on origin: what the default bump to
+ * 1.4.3 makes, plus the file `extra` when given. Answers its id.
+ */
+async function pushBranch(
+  main: string,
+  branch: string,
+  subject: string,
+  extra?: string,
+): Promise<string> {
   await git(main, `checkout`, `-q`, `-b`, branch)
   await Deno.writeTextFile(join(main, `version.txt`), `1.4.3\n`)
-  await git(main, `commit`, `-q`, `-am`, subject)
+  if (extra) await Deno.writeTextFile(join(main, extra), `export {}\n`)
+  await git(main, `add`, `.`)
+  await git(main, `commit`, `-q`, `-m`, subject)
   await git(main, `push`, `-q`, `origin`, branch)
   const head = await git(main, `rev-parse`, `HEAD`)
   await git(main, `checkout`, `-q`, `main`)
@@ -232,6 +263,8 @@ Deno.test(`JSR's latest is read from the package's meta.json, and an unreadable 
     }, `@spy4x/preact-ui`)
   expect(await read(answer(`{"latest":"16.7.0","versions":{}}`))).toBe(`16.7.0`)
   expect(urls).toEqual([`https://jsr.io/@spy4x/preact-ui/meta.json`])
+  const yanked = answer(`{"latest":"1.2.5","versions":{"1.2.6":{"yanked":true}}}`)
+  expect(await read(yanked)).toBe(`1.2.5`)
   expect(await read(answer(`Not Found`, 404))).toBeNull()
   expect(await read(answer(`<html>`))).toBeNull()
   expect(await read(answer(`{"versions":{}}`))).toBeNull()
@@ -239,6 +272,47 @@ Deno.test(`JSR's latest is read from the package's meta.json, and an unreadable 
   expect(await read(() => Promise.reject(new DOMException(`timed out`, `TimeoutError`))))
     .toBeNull()
 })
+
+const corrections = [
+  [{ "1.2.6": { yanked: true } }, `1.2.7`],
+  [{ "1.3.0": { yanked: true } }, `1.3.1`],
+  [{ "1.2.10": {}, "2.0.0-rc.1": {}, "9.x": {}, "1.2.9": {} }, `1.2.11`],
+  [{}, `1.2.6`],
+] as const
+for (const [versions, next] of corrections) {
+  Deno.test(`a corrective patch after 1.2.5 reserves used JSR numbers and opens ${next}`, () =>
+    onRig(async (r) => {
+      r.state.jsr = answer(JSON.stringify({ latest: `1.2.5`, versions }))
+      r.gh.compares.set(`${REPO}:v1.2.5...${FIX}`, `ahead`)
+      await r.open()
+      expect(r.state.saved.version).toBe(next)
+      expect(r.gh.createdPulls).toHaveLength(1)
+      expect(r.state.log.filter((line) => line.startsWith(`fetch `))).toHaveLength(1)
+    }))
+}
+
+Deno.test(`a computed patch exceeding nine digits fails before saving the version or pushing`, () =>
+  onRig(async (r) => {
+    r.state.jsr = answer(`{"latest":"1.4.2","versions":{"1.4.999999999":{}}}`)
+    await r.open()
+    expect(r.state.saved).toEqual({
+      failed: `the queued step stopped: the next version is no x.y.z`,
+    })
+    expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
+  }))
+
+Deno.test(`a malformed JSR versions map waits before saving a number or running git`, () =>
+  onRig(async (r) => {
+    for (const versions of [[], null, `bad`]) {
+      r.state.jsr = answer(JSON.stringify({ latest: `1.4.2`, versions }))
+      await r.open()
+      expect(r.state.log).toEqual([
+        `fetch https://jsr.io/@spy4x/preact-ui/meta.json`,
+        `save clock `,
+      ])
+      r.state.log = []
+    }
+  }))
 
 Deno.test(`a queued release pushes its bump, saves the head before the PR, opens it and moves to bump-pr`, async () => {
   const r = await rig()
@@ -309,13 +383,42 @@ Deno.test(`a JSR that gives no latest version for 2 hours fails the release`, as
   }
 })
 
-Deno.test(`a saved version is used without asking JSR`, async () => {
+Deno.test(`a saved version yanked before the push is replaced with the next unused patch`, () =>
+  onRig(async (r) => {
+    r.state.jsr = answer(`{"latest":"1.2.5","versions":{"1.2.6":{"yanked":true}}}`)
+    await r.open({ version: `1.2.6` })
+    expect(r.state.saved.version).toBe(`1.2.7`)
+    expect(await r.tip(`release/v1.2.6`)).toBeNull()
+    expect(await r.tip(`release/v1.2.7`)).toBe(r.state.saved.head)
+    expect(r.gh.createdPulls[0].title).toBe(`chore: release 1.2.7`)
+  }))
+
+Deno.test(`a saved version equal to latest is replaced even without a version map`, () =>
+  onRig(async (r) => {
+    await r.open({ version: `1.4.2` })
+    expect(r.state.saved.version).toBe(`1.4.3`)
+    expect(await r.tip(`release/v1.4.3`)).toBe(r.state.saved.head)
+  }))
+
+Deno.test(`a saved version waits before a fresh push when JSR cannot be read`, async () => {
+  for (const jsr of [answer(`down`, 503), answer(`{"latest":"1.4.2","versions":[]}`)]) {
+    await onRig(async (r) => {
+      r.state.jsr = jsr
+      await r.open({ version: `1.4.3` })
+      expect(r.state.saved).toEqual({ clock: `` })
+      expect(await r.tip(`release/v1.4.3`)).toBeNull()
+      expect(r.gh.createdPulls).toEqual([])
+    })
+  }
+})
+
+Deno.test(`a saved version that is still free is checked and kept even above the next patch`, async () => {
   const r = await rig()
   try {
     expect(await r.open({ version: `3.0.0` })).toEqual([
       `release of ${REPO} 3.0.0: opened ${REPO}#1`,
     ])
-    expect(r.state.log.some((line) => line.startsWith(`fetch`))).toBe(false)
+    expect(r.state.log.filter((line) => line.startsWith(`fetch`))).toHaveLength(1)
     expect(r.state.saved.version).toBeUndefined()
     expect(await r.tip(`release/v3.0.0`)).toMatch(/^[0-9a-f]{40}$/)
     // The published check ran on the pass that saved the version, so this one reads no GitHub.
@@ -328,6 +431,7 @@ Deno.test(`a saved version is used without asking JSR`, async () => {
 Deno.test(`a release whose fix the latest published version holds settles done with no bump, push or PR`, async () => {
   const r = await rig()
   try {
+    r.state.jsr = answer(`{"latest":"1.4.2","versions":{"1.4.3":{"yanked":true}}}`)
     r.gh.compares.set(COMPARE, `behind`)
     expect(await r.open()).toEqual([
       `release of ${REPO}: ${SOURCE} already shipped in 1.4.2, settled done without a bump`,
@@ -425,15 +529,17 @@ Deno.test(`a published release that left queued meanwhile settles nothing`, asyn
   }
 })
 
-Deno.test(`a rerun after a crash between the push and the head's save adopts the branch tip and bumps nothing`, async () => {
+Deno.test(`a rerun after a crash between the push and the head's save adopts the branch tip and pushes nothing`, async () => {
   const r = await rig()
   try {
+    r.state.jsr = answer(`down`, 503)
     const head = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
     expect(await r.open({ version: `1.4.3` })).toEqual([
       `release of ${REPO} 1.4.3: opened ${REPO}#1`,
     ])
     expect(r.state.saved).toEqual({ head, opened: `${REPO}#1 ${head}` })
-    expect(r.state.log.some((line) => line.includes(`release:bump`) || line.includes(` push `)))
+    expect(r.state.log.some((line) => line.startsWith(`fetch`))).toBe(false)
+    expect(r.state.log.some((line) => line.includes(` commit `) || line.includes(` push `)))
       .toBe(false)
     expect(await r.tip(`release/v1.4.3`)).toBe(head)
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
@@ -533,19 +639,261 @@ Deno.test(`a push origin refuses stops the bump with no head saved`, async () =>
   }
 })
 
-Deno.test(`a rerun after the PR opened adopts the PR on the branch at the saved head, closed or open`, async () => {
+Deno.test(`a failing pre-push hook stops the release bump's push`, async () => {
   const r = await rig()
   try {
-    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [
-      { number: 7, headRefOid: `b`.repeat(40), isCrossRepository: false },
-      { number: 8, headRefOid: SHA, isCrossRepository: false },
-    ])
+    const hook = join(r.main, `.git`, `hooks`, `pre-push`)
+    await Deno.writeTextFile(hook, `#!/bin/sh\nexit 1\n`)
+    await Deno.chmod(hook, 0o755)
+    await r.open({ version: `1.4.3` })
+    expect(r.state.saved.error).toMatch(/^the queued step stopped: pushing the bump failed: /)
+    expect(r.state.log.some((line) => line.startsWith(`save head`))).toBe(false)
+    expect(await r.tip(`release/v1.4.3`)).toBeNull()
+  } finally {
+    await r.cleanup()
+  }
+})
+
+/** A pull request on the release branch as `gh pr list` gives it. */
+const pull = (number: number, headRefOid: string, state: `OPEN` | `MERGED` | `CLOSED`) => ({
+  number,
+  headRefOid,
+  isCrossRepository: false,
+  state,
+})
+
+Deno.test(`a rerun after the PR opened adopts an open or merged PR at the saved head, over a closed one`, async () => {
+  for (const state of [`OPEN`, `MERGED`] as const) {
+    const r = await rig()
+    try {
+      r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [
+        pull(7, `b`.repeat(40), `OPEN`),
+        pull(8, SHA, `CLOSED`),
+        pull(9, SHA, state),
+      ])
+      expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual([
+        `release of ${REPO} 1.4.3: opened ${REPO}#9`,
+      ])
+      expect(r.gh.createdPulls).toEqual([])
+      expect(r.state.saved).toEqual({ opened: `${REPO}#9 ${SHA}` })
+      expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
+    } finally {
+      await r.cleanup()
+    }
+  }
+})
+
+Deno.test(`a closed PR at the saved head fails the release instead of being adopted`, async () => {
+  const r = await rig()
+  try {
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [pull(8, SHA, `CLOSED`)])
     expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual([
-      `release of ${REPO} 1.4.3: opened ${REPO}#8`,
+      `release of ${REPO} failed at queued: ${REPO}#8 was closed unmerged`,
     ])
     expect(r.gh.createdPulls).toEqual([])
-    expect(r.state.saved).toEqual({ opened: `${REPO}#8 ${SHA}` })
-    expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
+    expect(Object.keys(r.state.saved)).toEqual([`failed`])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a saved version abandoned by a closed PR is rechecked before a fresh push`, () =>
+  onRig(async (r) => {
+    const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [pull(7, old, `CLOSED`)])
+    r.state.jsr = answer(`{"latest":"1.4.2","versions":{"1.4.3":{}}}`)
+    await r.open({ version: `1.4.3` })
+    expect(r.state.saved.version).toBe(`1.4.4`)
+    expect(await r.tip(`release/v1.4.4`)).toBe(r.state.saved.head)
+  }))
+
+Deno.test(`a release branch left by a closed PR is deleted and the version bumped afresh`, async () => {
+  const r = await rig()
+  try {
+    const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    await git(r.main, `commit`, `-q`, `--allow-empty`, `-m`, `later`)
+    await git(r.main, `push`, `-q`, `origin`, `main`)
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [pull(7, old, `CLOSED`)])
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#8`,
+    ])
+    const fresh = await r.tip(`release/v1.4.3`)
+    expect(fresh).not.toBe(old)
+    expect(await git(r.bare, `rev-parse`, `${fresh}^`)).toBe(await r.tip(`main`))
+    expect(r.state.saved).toEqual({ head: fresh!, opened: `${REPO}#8 ${fresh}` })
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a pushed branch with an open or merged PR at its tip is adopted`, async () => {
+  for (const state of [`OPEN`, `MERGED`] as const) {
+    const r = await rig()
+    try {
+      const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+      r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [
+        pull(6, old, `CLOSED`),
+        pull(7, old, state),
+      ])
+      expect(await r.open({ version: `1.4.3` })).toEqual([
+        `release of ${REPO} 1.4.3: opened ${REPO}#7`,
+      ])
+      expect(await r.tip(`release/v1.4.3`)).toBe(old)
+    } finally {
+      await r.cleanup()
+    }
+  }
+})
+
+Deno.test(`a pushed branch waits, untouched, while its PR list cannot be read`, async () => {
+  const r = await rig()
+  try {
+    const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    // A row of another shape: only the branch's own list fails, not the open PRs read first.
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [{ number: `x` }])
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} 1.4.3: could not list its pull requests`,
+    ])
+    expect(r.state.saved).toEqual({ clock: `` })
+    expect(await r.tip(`release/v1.4.3`)).toBe(old)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+const EXTRA_REFUSED =
+  `the queued step stopped: release/v1.4.3 exists on origin with changes the bump does not make`
+
+Deno.test(`a pushed branch holding a change the bump does not make is refused, with no PR or an open one`, async () => {
+  for (const open of [false, true]) {
+    const r = await rig()
+    try {
+      const old = await pushBranch(
+        r.main,
+        `release/v1.4.3`,
+        `chore: release 1.4.3`,
+        `src.ts`,
+      )
+      if (open) r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [pull(7, old, `OPEN`)])
+      await r.open({ version: `1.4.3` })
+      expect(r.state.saved).toEqual({ failed: EXTRA_REFUSED })
+      expect(r.gh.createdPulls).toEqual([])
+      expect(await r.tip(`release/v1.4.3`)).toBe(old)
+      expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+    } finally {
+      await r.cleanup()
+    }
+  }
+})
+
+Deno.test(`a pushed branch holding an extra change whose PRs are all closed is deleted and bumped afresh`, async () => {
+  const r = await rig()
+  try {
+    const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`, `src.ts`)
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [pull(7, old, `CLOSED`)])
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#8`,
+    ])
+    expect(await r.tip(`release/v1.4.3`)).not.toBe(old)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a pushed branch with a merged PR at its tip is adopted with no comparison`, async () => {
+  const r = await rig()
+  try {
+    const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`, `src.ts`)
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [pull(7, old, `MERGED`)])
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#7`,
+    ])
+    expect(r.state.log.some((line) => line.includes(`release:bump`))).toBe(false)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a pushed branch cut before main moved on is compared with the bump of its merge base and adopted`, async () => {
+  const r = await rig()
+  try {
+    const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    await Deno.writeTextFile(join(r.main, `later.ts`), `export {}\n`)
+    await git(r.main, `add`, `.`)
+    await git(r.main, `commit`, `-q`, `-m`, `later`)
+    await git(r.main, `push`, `-q`, `origin`, `main`)
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#1`,
+    ])
+    expect(r.state.saved.head).toBe(old)
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a pushed branch whose comparison bump fails is one attempt, untouched`, async () => {
+  const r = await rig()
+  try {
+    const old = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    r.state.bump = () => Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `boom` })
+    await r.open({ version: `1.4.3` })
+    expect(r.state.saved).toEqual({
+      error: `the queued step stopped: running the bump failed: boom`,
+      attempts: `1`,
+    })
+    expect(await r.tip(`release/v1.4.3`)).toBe(old)
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+/** The ports {@link deleteReleaseBranch} takes, on real git, with `before` run ahead of each push. */
+const scratchOf = (main: string, before: () => Promise<unknown> = () => Promise.resolve()) => ({
+  home: join(main, `..`, `..`, `..`),
+  files: runtimeScratchFiles,
+  run: (async (argv, options) => {
+    if (argv.includes(`push`)) await before()
+    if (argv[0] !== `git`) return await runCommand(argv, options)
+    return await runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
+  }) as ScratchRun,
+})
+
+Deno.test(`the release branch is deleted at the expected commit, and an absent one is left be`, async () => {
+  const r = await rig()
+  try {
+    const head = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    await deleteReleaseBranch(scratchOf(r.main), REPO, `1.4.3`, head)
+    expect(await r.tip(`release/v1.4.3`)).toBeNull()
+    await deleteReleaseBranch(scratchOf(r.main), REPO, `1.4.3`, head)
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a release branch at another commit is not deleted`, async () => {
+  const r = await rig()
+  try {
+    const head = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    await deleteReleaseBranch(scratchOf(r.main), REPO, `1.4.3`, SHA)
+    expect(await r.tip(`release/v1.4.3`)).toBe(head)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a release branch that moves just before the delete is kept and the delete fails`, async () => {
+  const r = await rig()
+  try {
+    const head = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    const main = await r.tip(`main`)
+    const move = () => git(r.bare, `update-ref`, `refs/heads/release/v1.4.3`, main!)
+    await expect(deleteReleaseBranch(scratchOf(r.main, move), REPO, `1.4.3`, head)).rejects
+      .toThrow(`deleting the release branch failed`)
+    expect(await r.tip(`release/v1.4.3`)).toBe(main)
   } finally {
     await r.cleanup()
   }
@@ -555,8 +903,8 @@ Deno.test(`a saved head with no PR at it on the branch opens one`, async () => {
   const r = await rig()
   try {
     r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [
-      { number: 7, headRefOid: `b`.repeat(40), isCrossRepository: false },
-      { number: 9, headRefOid: SHA, isCrossRepository: true },
+      { number: 7, headRefOid: `b`.repeat(40), isCrossRepository: false, state: `OPEN` },
+      { number: 9, headRefOid: SHA, isCrossRepository: true, state: `OPEN` },
     ])
     expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual([
       `release of ${REPO} 1.4.3: opened ${REPO}#10`,
@@ -896,3 +1244,357 @@ Deno.test(`a saved head that is not the branch tip leaves the floors unread, and
     await r.cleanup()
   }
 })
+
+// --- another open bump PR of the same version ---
+
+/** An open PR into main as `gh pr list` answers it: the owner's bump of 1.4.3 on a branch of its own. */
+const titled = (over: Record<string, unknown> = {}) => ({
+  number: 7,
+  title: `chore: release 1.4.3`,
+  author: { login: `acme` },
+  headRefName: `chore/release-1-4-3`,
+  headRefOid: `b`.repeat(40),
+  isCrossRepository: false,
+  ...over,
+})
+
+/** Runs `body` on a fresh {@link rig} whose repository holds `open`, removed afterwards. */
+async function withOpen(
+  open: unknown[],
+  body: (r: Awaited<ReturnType<typeof rig>>) => Promise<void>,
+): Promise<void> {
+  const r = await rig()
+  try {
+    r.gh.titledPulls.set(REPO, open)
+    await body(r)
+  } finally {
+    await r.cleanup()
+  }
+}
+
+/** The answer of a release that follows the owner's PR `number`. */
+const follows = (number: number) => [`release of ${REPO} 1.4.3: follows ${REPO}#${number}`]
+
+Deno.test(`an open bump PR of the version on another branch is followed, with no bump and no second PR`, () =>
+  withOpen([titled()], async (r) => {
+    expect(await r.open()).toEqual(follows(7))
+    expect(r.state.saved).toEqual({ version: `1.4.3`, opened: `${REPO}#7 ${`b`.repeat(40)}` })
+    expect(r.state.log.some((line) => line.startsWith(`git`) || line.startsWith(`timeout`)))
+      .toBe(false)
+    expect(r.gh.createdPulls).toEqual([])
+  }))
+
+Deno.test(`a saved version follows a matching PR without asking JSR or pushing`, () =>
+  withOpen([titled()], async (r) => {
+    r.state.jsr = answer(`down`, 503)
+    expect(await r.open({ version: `1.4.3` })).toEqual(follows(7))
+    expect(r.state.log).toEqual([`save opened ${REPO}#7 ${`b`.repeat(40)}`])
+    expect(r.gh.createdPulls).toEqual([])
+  }))
+
+Deno.test(`a [WIP] bump PR of the version is followed`, () =>
+  withOpen([titled({ title: `[WIP] chore: release 1.4.3` })], async (r) => {
+    expect(await r.open()).toEqual(follows(7))
+    expect(r.gh.createdPulls).toEqual([])
+  }))
+
+Deno.test(`an outsider's, a fork's or another version's PR is not followed: the engine opens its own`, async () => {
+  const others = [
+    { author: { login: `mallory` } },
+    { isCrossRepository: true, state: `OPEN` },
+    { title: `chore: release 1.4.4` },
+    { title: `chore: release 1.4.30` },
+  ]
+  for (const over of others) {
+    await withOpen([titled(over)], async (r) => {
+      await r.open()
+      expect(r.gh.createdPulls.map((pull) => pull.head)).toEqual([`release/v1.4.3`])
+    })
+  }
+})
+
+Deno.test(`a listed PR on the engine's own branch is left to the saved head's rules`, () =>
+  withOpen([titled({ headRefName: `release/v1.4.3` })], async (r) => {
+    expect(await r.open()).toEqual([`release of ${REPO} 1.4.3: opened ${REPO}#1`])
+  }))
+
+Deno.test(`an unreadable list of open PRs waits on the release's clock and runs no bump`, () =>
+  withOpen([], async (r) => {
+    r.gh.failing.add(REPO)
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} 1.4.3: could not list its pull requests`,
+    ])
+    expect(r.state.saved).toEqual({ clock: `` })
+    expect(r.state.log.some((line) => line.startsWith(`git`) || line.startsWith(`timeout`)))
+      .toBe(false)
+  }))
+
+Deno.test(`of two other bump PRs of the version the oldest is followed`, () =>
+  withOpen([titled({ number: 12 }), titled({ number: 9 })], async (r) => {
+    expect(await r.open()).toEqual(follows(9))
+  }))
+
+Deno.test(`a release that left queued meanwhile follows no PR`, () =>
+  withOpen([titled()], async (r) => {
+    r.state.queued = false
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} left queued meanwhile, so no bump opens`,
+    ])
+  }))
+
+Deno.test(`a saved head with no PR of its own follows the open bump PR on another branch`, () =>
+  withOpen([titled()], async (r) => {
+    expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual(follows(7))
+    expect(r.gh.createdPulls).toEqual([])
+  }))
+
+Deno.test(`a PR on the engine's branch at the saved head is adopted even with another one open`, () =>
+  withOpen([titled()], async (r) => {
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [
+      { number: 8, headRefOid: SHA, isCrossRepository: false, state: `OPEN` },
+    ])
+    expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#8`,
+    ])
+  }))
+
+Deno.test(`a bump PR opened while the bump ran is followed, and the engine opens none`, () =>
+  withOpen([], async (r) => {
+    const bump = r.state.bump
+    r.state.bump = (dir, version) => {
+      r.gh.titledPulls.set(REPO, [titled()])
+      return bump(dir, version)
+    }
+    expect(await r.open()).toEqual(follows(7))
+    expect(r.gh.createdPulls).toEqual([])
+  }))
+
+/** Runs `check` on a {@link rig} of its own. */
+async function onRig(check: (r: Awaited<ReturnType<typeof rig>>) => Promise<void>) {
+  const r = await rig()
+  try {
+    await check(r)
+  } finally {
+    await r.cleanup()
+  }
+}
+
+Deno.test(`a waiting major raises the oldest patch release to a major version`, () =>
+  onRig(async (r) => {
+    expect(await r.open({ others: [r.waiting(`major`, 6)] })).toEqual([
+      `release of ${REPO} 2.0.0: opened ${REPO}#1`,
+    ])
+    expect(r.state.saved.version).toBe(`2.0.0`)
+  }))
+
+Deno.test(`the highest waiting level decides the version`, async () => {
+  await onRig(async (r) => {
+    await r.open({ others: [r.waiting(`minor`, 6), r.waiting(`major`, 7)] })
+    expect(r.state.saved.version).toBe(`2.0.0`)
+  })
+  await onRig(async (r) => {
+    await r.open({ others: [r.waiting(`patch`, 6), r.waiting(`minor`, 7)] })
+    expect(r.state.saved.version).toBe(`1.5.0`)
+  })
+})
+
+Deno.test(`a waiting row of the same or a lower level costs no GitHub read`, () =>
+  onRig(async (r) => {
+    const others = [r.waiting(`patch`, 6), r.waiting(`major`, 7)]
+    await r.open({ level: `major`, others })
+    expect(r.state.saved.version).toBe(`2.0.0`)
+    expect(r.viewed()).toEqual([`5`])
+  }))
+
+Deno.test(`a higher waiting row already in the latest version does not raise the level`, async () => {
+  await onRig(async (r) => {
+    r.state.jsr = answer(`{"latest":"1.4.2","versions":{"1.4.3":{"yanked":true}}}`)
+    await r.open({ others: [r.waiting(`major`, 6, `behind`)] })
+    expect(r.state.saved.version).toBe(`1.4.4`)
+  })
+  await onRig(async (r) => {
+    await r.open({ others: [r.waiting(`minor`, 6), r.waiting(`major`, 7, `identical`)] })
+    expect(r.state.saved.version).toBe(`1.5.0`)
+  })
+})
+
+Deno.test(`a higher waiting row GitHub cannot read waits, saves no version and runs no git`, () =>
+  onRig(async (r) => {
+    const others = [r.waiting(`major`, 6)]
+    const unread = async (failing: string, why: string) => {
+      r.gh.failing.add(failing)
+      r.state.saved = {}
+      expect(await r.open({ others })).toEqual([`release of ${REPO} waits: ${why}`])
+      expect(r.state.saved).toEqual({ clock: `` })
+      r.gh.failing.delete(failing)
+    }
+    await unread(`${REPO}#6`, `could not read the merge commit of ${REPO}#6`)
+    await unread(
+      `${REPO}:v1.4.2...${`6`.repeat(40)}`,
+      `could not compare v1.4.2 with the merge commit of ${REPO}#6`,
+    )
+    expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
+  }))
+
+Deno.test(`a saved version below its own promoted level is recomputed before pushing`, () =>
+  onRig(async (r) => {
+    await r.open({ version: `1.4.3`, level: `major` })
+    expect(r.state.saved.version).toBe(`2.0.0`)
+    expect(await r.tip(`release/v2.0.0`)).toMatch(/^[0-9a-f]{40}$/)
+    expect(await r.tip(`release/v1.4.3`)).toBeNull()
+  }))
+
+Deno.test(`a saved version below a waiting level is computed and saved again before the bump`, () =>
+  onRig(async (r) => {
+    expect(await r.open({ version: `1.4.3`, others: [r.waiting(`major`, 6)] })).toEqual([
+      `release of ${REPO} 2.0.0: opened ${REPO}#1`,
+    ])
+    expect(r.state.saved.version).toBe(`2.0.0`)
+    expect(await r.tip(`release/v2.0.0`)).toMatch(/^[0-9a-f]{40}$/)
+    expect(await r.tip(`release/v1.4.3`)).toBeNull()
+  }))
+
+Deno.test(`a saved version no waiting level exceeds is checked only until its head is saved`, async () => {
+  const cases: [string, string | null, Level][] = [
+    [`1.4.3`, null, `patch`],
+    [`1.5.0`, null, `minor`],
+    [`2.0.0`, null, `major`],
+    [`1.4.3`, SHA, `major`],
+  ]
+  for (const [version, head, level] of cases) {
+    await onRig(async (r) => {
+      await r.open({ version, head, others: [r.waiting(level, 6)] })
+      expect(r.state.saved.version).toBeUndefined()
+      expect(r.state.log.filter((line) => line.startsWith(`fetch`))).toHaveLength(head ? 0 : 1)
+      expect(r.viewed()).toEqual([])
+    })
+  }
+})
+
+Deno.test(`a saved version that a recompute gives again is not saved again, so its wait keeps its clock`, () =>
+  onRig(async (r) => {
+    await r.open({ version: `1.4.3`, others: [r.waiting(`major`, 6, `behind`)] })
+    expect(r.state.saved.version).toBeUndefined()
+    expect(await r.tip(`release/v1.4.3`)).toMatch(/^[0-9a-f]{40}$/)
+  }))
+
+Deno.test(`a malformed saved version fails at once even with a higher level waiting`, () =>
+  onRig(async (r) => {
+    expect(await r.open({ version: `v2`, others: [r.waiting(`major`, 6)] })).toEqual([
+      `release of ${REPO} failed at queued: the saved version is no x.y.z`,
+    ])
+    expect(r.state.log.filter((line) => line.startsWith(`fetch`))).toEqual([])
+  }))
+
+/** The commit time of the tag `v1.4.2` that {@link batched} makes. */
+const TAGGED = new Date()
+/** A recipe that releases at most every three hours. */
+const BATCHED = { ...release().recipe, batch: { everyHours: 3, ignore: [`infra`] } }
+
+/** Tags main `v1.4.2`, then commits `subjects` and pushes; the pass runs `hours` after the tag. */
+async function batched(r: Awaited<ReturnType<typeof rig>>, hours: number, ...subjects: string[]) {
+  await tagReleased(r.main, manifestOf(`8.0.0`))
+  for (const subject of subjects) {
+    await git(r.main, `commit`, `-q`, `--allow-empty`, `-m`, `empty`)
+    await Deno.writeTextFile(join(r.main, `code.txt`), `${subject}\n`, { append: true })
+    await git(r.main, `add`, `.`)
+    await git(r.main, `commit`, `-q`, `-m`, subject)
+  }
+  await git(r.main, `push`, `-q`, `origin`, `main`)
+  r.state.now = new Date(TAGGED.getTime() + hours * 3_600_000)
+}
+
+/** An open release PR of the owner's, on the branch `theirs`. */
+const releasePull = (version: string) => ({
+  number: 8,
+  title: `[WIP] chore: release ${version}`,
+  author: { login: `acme` },
+  headRefName: `theirs`,
+  headRefOid: SHA,
+  isCrossRepository: false,
+})
+
+Deno.test(`a batched release waits for its time with no clock, version or bump`, () =>
+  onRig(async (r) => {
+    await batched(r, 1)
+    const [line] = await r.open({ recipe: BATCHED })
+    expect(line).toMatch(new RegExp(`^release of ${REPO} waits: its batch opens at `))
+    expect(r.state.saved).toEqual({})
+    expect(await r.tip(`release/v1.4.3`)).toBeNull()
+    await r.open({ recipe: BATCHED, since: before(PENDING_MS * 2) })
+    expect(Object.keys(r.state.saved)).toEqual([`unclock`])
+  }))
+
+Deno.test(`a batched release opens after its time at the level of the unreleased commits`, () =>
+  onRig(async (r) => {
+    await batched(r, 4, `feat(ui): a new thing`, `fix: a bug`)
+    expect(await r.open({ recipe: BATCHED })).toEqual([
+      `release of ${REPO} 1.5.0: opened ${REPO}#1`,
+    ])
+  }))
+
+Deno.test(`a batched release waits while another release is open or untagged on main`, () =>
+  onRig(async (r) => {
+    await batched(r, 4)
+    r.gh.titledPulls.set(REPO, [releasePull(`1.6.0`)])
+    expect(await r.open({ recipe: BATCHED })).toEqual([
+      `release of ${REPO} waits: #8 already releases another version`,
+    ])
+    r.gh.titledPulls.set(REPO, [])
+    await git(r.main, `commit`, `-q`, `--allow-empty`, `-m`, `x`)
+    await Deno.writeTextFile(join(r.main, `infra.txt`), `x`)
+    await git(r.main, `add`, `.`)
+    await git(r.main, `commit`, `-q`, `-m`, `chore: release 1.4.3 (#4)`)
+    await git(r.main, `push`, `-q`, `origin`, `main`)
+    expect(await r.open({ recipe: BATCHED })).toEqual([
+      `release of ${REPO} waits: main holds a release commit with no tag`,
+    ])
+    expect(r.state.saved).toEqual({})
+  }))
+
+Deno.test(`an open release PR of the computed version is followed inside the batch's wait`, () =>
+  onRig(async (r) => {
+    await batched(r, 1)
+    r.gh.titledPulls.set(REPO, [releasePull(`1.4.3`)])
+    expect(await r.open({ recipe: BATCHED })).toEqual([
+      `release of ${REPO} 1.4.3: follows ${REPO}#8`,
+    ])
+    expect(r.state.saved.version).toBe(`1.4.3`)
+  }))
+
+Deno.test(`a batch read that fails waits with no clock, version or failure`, () =>
+  onRig(async (r) => {
+    await batched(r, 4)
+    for (const failOn of [`ls-remote --tags`, `unreleased`, `--format=%H`]) {
+      r.state.failOn = failOn === `unreleased` ? `fetch --refmap=` : failOn
+      const [line] = await r.open({ recipe: BATCHED })
+      expect(line).toContain(`waits: could not read its unreleased commits: `)
+    }
+    r.state.failOn = null
+    r.gh.failing.add(REPO)
+    expect(await r.open({ recipe: BATCHED })).toEqual([
+      `release of ${REPO} waits: could not list its pull requests`,
+    ])
+    expect(r.state.saved).toEqual({})
+  }))
+
+Deno.test(`a batched release with a saved version waits for no time and counts the commits`, () =>
+  onRig(async (r) => {
+    await batched(r, 1, `feat: a new thing`)
+    r.state.jsr = answer(`{"latest":"1.4.2","versions":{"1.4.3":{}}}`)
+    await r.open({ recipe: BATCHED, version: `1.4.3` })
+    expect(r.state.saved.version).toBe(`1.5.0`)
+    expect(r.state.saved.opened).toBeDefined()
+  }))
+
+Deno.test(`a batched release with no tag goes on as today, and one without batch reads none`, () =>
+  onRig(async (r) => {
+    expect(await r.open({ recipe: BATCHED })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#1`,
+    ])
+    r.state.log.length = 0
+    await r.open({ version: null })
+    expect(r.state.log.some((line) => line.includes(`ls-remote --tags`) && line.includes(`%H`)))
+      .toBe(false)
+    expect(r.state.log.some((line) => line.includes(` log `) && line.includes(`%H`))).toBe(false)
+  }))

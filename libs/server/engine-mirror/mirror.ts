@@ -6,10 +6,11 @@
  */
 import type postgres from "postgres"
 import type { SqliteDriver } from "@spy4x/server/db/sqlite"
-import { announceEngineChange } from "./change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { fillPrStats } from "./fill-pr-stats.ts"
 import { readSnapshot } from "./read-snapshot.ts"
-import { ENGINE_TABLES, PR_STATS_TABLE, type TableSpec } from "./tables.ts"
+import { PR_STATS_TABLE, type TableSpec } from "@server/engine-import/+lib.ts"
+import { ENGINE_TABLES } from "./tables.ts"
 import { type WriteCounts, writeTable } from "./write-table.ts"
 
 /** One table's line of the report. */

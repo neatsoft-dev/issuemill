@@ -78,6 +78,15 @@ test.describe("first steps", () => {
 
       await expect(card(page).getByRole("heading", { name: "Get started" })).toBeVisible()
       await expect(card(page).getByRole("listitem")).toHaveCount(5)
+      // The card sits the page's gap under the page header, on a phone and on a wide screen.
+      for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 900 })
+        const header = (await page.locator("[data-e2e=page-header]").boundingBox())!
+        const top = (await card(page).boundingBox())!.y
+        expect(top - (header.y + header.height), `the gap at ${width} px`).toBeGreaterThanOrEqual(
+          24,
+        )
+      }
       await expect(step(page, "Write your first note")).toContainText("To do:")
 
       // The worker gives the new account a welcome note. It is not the person's own. A free plan
@@ -204,6 +213,53 @@ test.describe("first steps", () => {
       await gotoApp(page, "/notes", card(page))
       await expect.poll(() => answers.count).toBeGreaterThan(0)
       await expect(offer).toHaveCount(0)
+    } finally {
+      await cleanup(request, email)
+    }
+  })
+
+  // The rail here has no Notes, Groups or Notifications link, so only the account step offers
+  // "Go to".
+  test("the tour's Go to Account opens it and ends the tour", async ({ page, request }) => {
+    const email = "e2e_onboarding_goto_account@example.com"
+    await cleanup(request, email)
+    try {
+      await signUpInBrowser(page, email)
+      const tour = page.getByRole("dialog").filter({ hasText: "Step" })
+      await card(page).getByRole("button", { name: "Take the tour" }).click()
+      for (let next = 2; next <= 4; next++) {
+        await tour.getByRole("button", { name: "Next" }).click()
+        await expect(tour).toContainText(`Step ${next} of 4`)
+      }
+
+      await tour.getByRole("button", { name: "Go to Account" }).click()
+
+      await expect(tour).toBeHidden()
+      await expect(page.locator("[data-e2e=onboarding-tour-offer]")).toHaveCount(0)
+      // The menu's first item: open, with focus in it.
+      const first = page.locator("[data-e2e=account-menu-header]")
+      await expect(first).toBeVisible()
+      await expect(first).toBeFocused()
+    } finally {
+      await cleanup(request, email)
+    }
+  })
+
+  test("on a phone, no tour step offers Go to, since its target is hidden", async ({ page, request }) => {
+    const email = "e2e_onboarding_phone_goto@example.com"
+    await cleanup(request, email)
+    try {
+      await signUpInBrowser(page, email)
+      await page.setViewportSize({ width: 390, height: 844 })
+      await expect(page.locator("[data-e2e=rail-shell-rail]")).toBeHidden()
+      const tour = page.getByRole("dialog").filter({ hasText: "Step" })
+      await card(page).getByRole("button", { name: "Take the tour" }).click()
+
+      for (const place of [1, 2, 3, 4]) {
+        if (place > 1) await tour.getByRole("button", { name: "Next" }).click()
+        await expect(tour).toContainText(`Step ${place} of 4`)
+        await expect(tour.getByRole("button", { name: /^Go to/ })).toHaveCount(0)
+      }
     } finally {
       await cleanup(request, email)
     }

@@ -5,7 +5,7 @@
  * set by hand.
  */
 import { expect } from "@std/expect"
-import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, it } from "@std/testing/bdd"
 import { FakeTime } from "@std/testing/time"
 import type { DateRange } from "@spy4x/time/date"
 import { Window } from "happy-dom"
@@ -17,6 +17,7 @@ import type { EngineSpend } from "@domain/engine"
 import { type User, UserRole } from "@domain/identity"
 import { engineSpendStore as store } from "../state/engine-spend.ts"
 import { preferencesState } from "../state/preferences.ts"
+import { selectionStore } from "../state/selection.ts"
 import { sessionState } from "../state/session.ts"
 import { SpendView } from "./SpendView.tsx"
 
@@ -61,6 +62,10 @@ beforeAll(() => {
   })
 })
 
+beforeEach(() => {
+  selectionStore.known.value = true
+})
+
 afterEach(async () => {
   if (root) await act(() => render(null, root!))
   root?.remove()
@@ -70,6 +75,7 @@ afterEach(async () => {
   store.open = open
   store.refresh = refresh
   store.spend.value = null
+  selectionStore.reset()
   preferencesState.device.value = device
   sessionState.value = { ...sessionState.value, user: null }
 })
@@ -95,9 +101,11 @@ const decemberIn = (timeZone: string) =>
 async function drawSpend(path: string, viewerZone: string) {
   time = new FakeTime(FIRST_HOUR)
   const asks: (DateRange | null)[] = []
+  const groups: (string | null)[] = []
   let refreshes = 0
-  store.open = (asked) => {
+  store.open = (asked, group = null) => {
     asks.push(asked)
+    groups.push(group)
     return () => {}
   }
   store.refresh = () => {
@@ -120,6 +128,7 @@ async function drawSpend(path: string, viewerZone: string) {
   )
   return {
     asks,
+    groups,
     refreshes: () => refreshes,
     text: () => root!.textContent ?? ``,
     answer: (spend: EngineSpend) => act(() => void (store.spend.value = spend)),
@@ -134,10 +143,23 @@ async function drawSpend(path: string, viewerZone: string) {
 }
 
 describe(`Spend's reads`, () => {
+  it(`waits for the selection before reading the picked group once`, async () => {
+    selectionStore.known.value = false
+    const page = await drawSpend(`/spend`, `UTC`)
+    expect(page.groups).toEqual([])
+    const group = `01900000-0000-7000-8000-0000000000a1`
+    await act(() => {
+      selectionStore.groupId.value = group
+      selectionStore.known.value = true
+    })
+    expect(page.groups).toEqual([group])
+  })
+
   it(`opens on the engine's current month with one read that names no day, at 01:00 on the 1st east of UTC`, async () => {
     const page = await drawSpend(`/spend`, `Asia/Ho_Chi_Minh`)
     await page.answer(decemberIn(`Asia/Ho_Chi_Minh`))
     expect(page.asks).toEqual([null])
+    expect(page.groups).toEqual([null])
     expect(page.text()).toContain(`December 2026`)
   })
 

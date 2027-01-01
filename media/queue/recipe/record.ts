@@ -8,8 +8,6 @@
  * stack, the showcase, the recording page, the take and the encode are the home video's
  * (`media/demo/recipe/stage.ts`); this file holds the story and its shots.
  */
-import { expectOk, SHOWCASE_PRIORITIES } from "../../../e2e/fixtures/showcase.ts"
-import { callOperation } from "../../../e2e/fixtures/app.ts"
 import { clickLike, parkLike } from "../../demo/recipe/human-mouse.ts"
 import {
   ANSWER_S,
@@ -19,7 +17,6 @@ import {
   makeVideo,
   open,
   pause,
-  pointAt,
   pointBeside,
   type Post,
   quietShowcase,
@@ -42,7 +39,7 @@ const VIDEO = {
   posterName: `queue-poster`,
 }
 
-/** The project the story moves up: third in the showcase's priorities. */
+/** The showcase starts this project at weight 2. */
 const PROJECT = `seed`
 
 /**
@@ -60,7 +57,7 @@ const QUEUE = [
   { issue: `spy4x/seed#432`, title: `Export notes as Markdown`, source: `backlog`, rank: 3 },
 ] as const
 
-/** The run that starts once seed is first: on its first item, the critical bug. */
+/** The run staged on seed: on its first item, the critical bug. */
 const NEXT_RUN = {
   name: `lead-queue`,
   project: PROJECT,
@@ -96,28 +93,10 @@ const NOW_RUNNING = `[data-e2e=now-running]`
 const NOW_ROW = `[data-e2e=now-running-row]`
 
 /**
- * Off camera: the showcase's priorities without "Focus today", so the project on top is the one
- * whose items go first ("The focus", `docs/engine-queue.md`) and moving seed up is all it takes.
- */
-async function clearFocus(page: Shoot<Stage>[`page`], app: string): Promise<void> {
-  const read = await page.request.get(`${app}/api/engine/projects`)
-  await expectOk(`projects`, read)
-  const { priorities } = await read.json() as { priorities: typeof SHOWCASE_PRIORITIES }
-  await expectOk(
-    `engine.priorities.set`,
-    await callOperation(page, app, `engine.priorities.set`, {
-      value: { ...SHOWCASE_PRIORITIES, focus: [] },
-      expected: priorities,
-    }),
-  )
-}
-
-/**
- * The flow on camera: Priorities, seed's queue with each item's reason, seed moved to the top,
+ * The flow on camera: Priorities, seed's queue with each item's reason, a higher weight for seed,
  * and Now as the next run starts on seed's first item.
  */
 async function recordFlow({ take, page, start, stage, poster }: Shoot<Stage>): Promise<void> {
-  await clearFocus(page, stage.app)
   // Off camera: open every screen once, so a cold dev server compiles nothing on camera.
   await open(page, `/`, NOW_RUNNING)
   await open(page, `/projects/${PROJECT}`, QUEUE_SOURCE)
@@ -126,19 +105,16 @@ async function recordFlow({ take, page, start, stage, poster }: Shoot<Stage>): P
   const p = { ...start }
   const screen = await take.watch(page, FRAME)
   try {
-    // 1. Priorities: the projects in order, and Focus today.
+    // 1. Priorities: the saved weights.
     await pause(400)
     await take.begin(screen)
-    await say(take, `Priorities: your projects, in the order you want them done`)
+    await say(take, `Project weights set how you share run time`)
     await pointBeside(
       page,
       p,
       page.locator(`${PRIORITY_ROW} [data-e2e=priorities-name]`).first(),
       `right`,
     )
-    await pause(1800)
-    await say(take, `Focus today puts one project first, until midnight`)
-    await pointAt(page, p, page.locator(`#priorities-focus-${PROJECT}`), 20)
     await pause(1800)
     await parkLike(page, p)
     await take.readPrevious(LINGER_S)
@@ -169,21 +145,27 @@ async function recordFlow({ take, page, start, stage, poster }: Shoot<Stage>): P
     await page.screenshot({ path: poster })
     await page.evaluate(`__demoPointerVisible(true)`)
 
-    // 3. seed moved to the top of Priorities and saved; the order follows.
+    // 3. Raise seed’s weight from 2 to 4 and save.
     await open(page, `/priorities`, PRIORITY_ROW)
+    // Leave the bottom 64 CSS pixels for captions so the confirmation stays readable.
+    await page.locator(`[data-e2e=toasts]`).evaluate((el) =>
+      (el as HTMLElement).style.setProperty(`translate`, `0 -64px`)
+    )
     await take.begin(screen)
-    await say(take, `Want ${PROJECT} sooner? Move it up the list`)
-    const up = page.locator(`#priorities-up-${PROJECT}`)
-    await clickLike(page, p, up, { scroll: false })
-    await pause(700)
-    await clickLike(page, p, up, { scroll: false })
-    await pause(900)
-    await say(take, `Save, and ${PROJECT} gets the next free run`)
+    await say(take, `Give ${PROJECT} a larger share by raising its weight`)
+    const projectRow = page.locator(PRIORITY_ROW).filter({
+      has: page.getByRole(`spinbutton`, { name: `Weight: ${PROJECT}`, exact: true }),
+    })
+    const increase = projectRow.getByRole(`button`, { name: `Increase` })
+    for (let step = 0; step < 2; step++) {
+      await clickLike(page, p, increase, { scroll: false })
+      await pause(800)
+    }
+    await say(take, `Save to apply the new weights`)
     // Save sits under the sharing settings, below the fold: the page scrolls to it, as a person's.
     await clickLike(page, p, page.locator(SAVE))
-    await shows(take, page, TOAST, `${PROJECT} gets the next free run`)
+    await shows(take, page, TOAST, `Priorities saved.`)
     await pause(1800)
-    // The toast reaches into the caption band: read, then closed by its ×.
     const toast = page.locator(TOAST)
     await clickLike(page, p, toast.getByRole(`button`, { name: `Dismiss` }), { scroll: false })
     await take.within(ANSWER_S, () => toast.waitFor({ state: `hidden` }))
@@ -201,7 +183,7 @@ async function recordFlow({ take, page, start, stage, poster }: Shoot<Stage>): P
     await take.within(ANSWER_S, () => row.waitFor({ timeout: 30_000 }))
     await pointBeside(page, p, row.getByText(NEXT_RUN.title).first(), `right`)
     await pause(1800)
-    await say(take, `The order is a rule you can read and change, never a guess`)
+    await say(take, `Weights shape each project’s share of run time`)
     await parkLike(page, p)
     await pause(1800)
     await take.readPrevious(LINGER_S)

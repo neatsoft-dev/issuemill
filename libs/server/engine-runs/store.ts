@@ -7,13 +7,16 @@
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { waitsOnOwner } from "@server/engine-asks/ask.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
+import { readable } from "@server/engine-import/+lib.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import type { RunOutcome } from "./answer.ts"
 import type { Estimate } from "./cost.ts"
 import { DEFAULT_ACCOUNT, Provider, type RunMode } from "@domain/engine"
 import { type Run, RunEventKind, RunStatus } from "./run.ts"
 import { ACTIVITY_MAX, type StreamState, toStreamState } from "./stream.ts"
+import { QuotaSource } from "./quota-history.ts"
 import { saveUsage, type UsageReading } from "./usage.ts"
 
 /** The longest event detail kept: a brief's start or an error, never a whole file. */
@@ -47,29 +50,55 @@ function toRun(row: postgres.Row): Run {
     account: row.account,
     resumeId: row.resume_id ?? null,
     provider: (row.provider ?? Provider.Claude) as Provider,
+    workerNode: row.worker_node ?? null,
   }
+}
+
+/** A competing launch took the room this lead expected. */
+export class NoLeadRoom extends Error {}
+
+/** The run's account is no longer the one its group's pool gives it. */
+export class PlacedElsewhere extends Error {}
+
+export interface RunAdmission {
+  /** It finishes work already begun (`runs.finishing`). */
+  finishing?: boolean
+  /** Trusted callers only. Read only through the supplied tx. The launch lock covers the check
+   * and the insert through commit. */
+  hasRoom?: (tx: postgres.TransactionSql, account: string) => Promise<boolean>
 }
 
 /**
  * Adds a run, `running` from `run.startedAt`. Answers false, adding nothing, when it is a lead run
  * on an issue another running lead holds (`runs_one_lead_per_issue`); any other error throws.
  * The load hold counts finishing and red-main slots separately until the run ends. An added
- * run announces the change (`announceEngineChange`) at its commit.
+ * run announces the change (`announceEngineChange`) at its commit. `stillPlaced` checks the
+ * run's account in the same transaction, after the lead room: false adds nothing and throws
+ * {@link PlacedElsewhere}.
  */
 export async function insertRun(
   sql: postgres.Sql,
   run: Run,
-  { finishing = false, redFix = false }: { finishing?: boolean; redFix?: boolean } = {},
+  { finishing = false, hasRoom }: RunAdmission = {},
+  stillPlaced?: (tx: postgres.TransactionSql) => Promise<boolean>,
 ): Promise<boolean> {
-  return await sql.begin(async (tx) => {
+  return await sql.begin(`isolation level read committed`, async (tx) => {
+    const account = run.account ?? DEFAULT_ACCOUNT
+    if (hasRoom) {
+      // A separate statement after the wait sees the previous launch's committed insert.
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended('engine-lead-room', 0))`
+      if (!await hasRoom(tx, account)) throw new NoLeadRoom()
+    }
+    if (stillPlaced && !await stillPlaced(tx)) throw new PlacedElsewhere()
     const added = await tx`
     INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
-      allow, issue, started_at, status, cause, account, finishing, red_fix, resume_id, provider)
+      allow, issue, started_at, status, cause, account, finishing, resume_id, provider,
+      worker_node)
     VALUES (${run.id}, ${run.name}, ${run.mode}, ${run.model}, ${run.effort}, ${run.cwd},
       ${run.deadlineSec}, ${run.budgetMicros}, ${run.maxTurns}, ${run.allow}::text[],
       ${run.issue}, ${run.startedAt}, ${RunStatus.Running}, ${run.cause ?? null},
-      ${run.account ?? DEFAULT_ACCOUNT}, ${finishing}, ${redFix}, ${run.resumeId},
-      ${run.provider ?? Provider.Claude})
+      ${account}, ${finishing}, ${run.resumeId},
+      ${run.provider ?? Provider.Claude}, ${run.workerNode ?? null})
     ON CONFLICT (issue) WHERE status = 1 AND mode = 3 AND issue IS NOT NULL DO NOTHING`
     await announceEngineChange(tx, added.count)
     return added.count === 1
@@ -77,7 +106,10 @@ export async function insertRun(
 }
 
 /** One run, or null. */
-export async function getRun(sql: postgres.Sql, id: string): Promise<Run | null> {
+export async function getRun(
+  sql: postgres.Sql | postgres.TransactionSql,
+  id: string,
+): Promise<Run | null> {
   const [row] = await sql`SELECT * FROM runs WHERE id = ${id}`
   return row ? toRun(row) : null
 }
@@ -90,7 +122,7 @@ export async function runningRuns(sql: postgres.Sql): Promise<Run[]> {
 
 /** Records one event of run `id`; `detail` is cut to {@link DETAIL_MAX}. */
 export async function addEvent(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   id: string,
   kind: RunEventKind,
   detail: string,
@@ -121,10 +153,11 @@ export async function saveIssueLink(
 }
 
 /**
- * Records that run `runId` found the blocked item `issue` done (docs/engine-queue.md, "Recorded
+ * Records that run `runId` found the blocked item `issue` done (docs/queue-review.md, "Recorded
  * evidence"), against the item's current `reason`, in the item's own spelling. A second record of
  * the same block before the tick applies the first keeps the first. Answers `no run` or
- * `not blocked`, and stores nothing, when no run has that id or the issue has no blocked item.
+ * `not blocked`, and stores nothing, when no run has that id or the issue has no blocked item, and
+ * `waits on owner` while the item's run owes an ask write or has an open decision or injection.
  */
 export async function saveEvidence(
   sql: postgres.Sql,
@@ -132,14 +165,15 @@ export async function saveEvidence(
   issue: string,
   evidence: string,
   at: Date,
-): Promise<`recorded` | `no run` | `not blocked`> {
+): Promise<`recorded` | `no run` | `not blocked` | `waits on owner`> {
   return await sql.begin(async (tx) => {
     const [run] = await tx`SELECT 1 FROM runs WHERE id = ${runId}`
     if (!run) return `no run`
-    const [item] = await tx<{ issue: string; reason: string | null }[]>`
-      SELECT issue, reason FROM queue_items
-      WHERE lower(issue) = lower(${issue}) AND status = ${QueueStatus.Blocked}`
+    const [item] = await tx<{ issue: string; reason: string | null; waits: boolean }[]>`
+      SELECT q.issue, q.reason, ${waitsOnOwner(tx)} AS waits FROM queue_items q
+      WHERE lower(q.issue) = lower(${issue}) AND q.status = ${QueueStatus.Blocked}`
     if (!item) return `not blocked`
+    if (item.waits) return `waits on owner`
     await tx`INSERT INTO queue_evidence (id, issue, run_id, reason, evidence, created_at)
       VALUES (${uuidV7()}, ${item.issue}, ${runId}, ${item.reason}, ${evidence}, ${at})
       ON CONFLICT (lower(issue), COALESCE(reason, '')) WHERE applied_at IS NULL DO NOTHING`
@@ -229,8 +263,10 @@ export interface IngestStep {
 /**
  * Saves one read in one transaction: its tool events, the activity, the result event, the new
  * offset, estimate and reader state, and its usage reading as the run's account's (`saveUsage`).
- * A saved read announces the change (`announceEngineChange`) at its commit. Answers false, and
- * saves and announces nothing, when the offset is no longer `step.from`.
+ * The activity, tool details, result, call ids and reader state come from the run's own output, so
+ * they are saved through `readable`: Postgres refuses the whole save over one NUL or, in JSON, half
+ * a surrogate pair. A saved read announces the change (`announceEngineChange`) at its commit.
+ * Answers false, and saves and announces nothing, when the offset is no longer `step.from`.
  */
 export async function saveIngest(
   sql: postgres.Sql,
@@ -240,18 +276,20 @@ export async function saveIngest(
   return await sql.begin(async (tx) => {
     const moved = await tx`
       UPDATE runs SET events_offset = ${step.to}, estimate_micros = ${step.estimate.micros},
-        estimate_recent = ${tx.json(step.estimate.recent)},
-        activity = COALESCE(${step.activity}, activity),
-        stream_state = ${step.stream ? tx.json({ ...step.stream }) : null}
+        estimate_recent = ${tx.json(readable(step.estimate.recent))},
+        activity = COALESCE(${readable(step.activity)}, activity),
+        stream_state = ${step.stream ? tx.json(readable({ ...step.stream })) : null}
       WHERE id = ${id} AND events_offset = ${step.from}
       RETURNING account`
     if (moved.count !== 1) return false
     await announceEngineChange(tx, moved.count)
-    if (step.limits) await saveUsage(tx, moved[0].account, step.limits, step.at)
+    if (step.limits) {
+      await saveUsage(tx, moved[0].account, step.limits, step.at, QuotaSource.RunStream)
+    }
     if (step.outcome) {
       await tx`UPDATE runs SET cost_micros = ${step.outcome.costMicros},
         turns = ${step.outcome.turns}, result = ${
-        tx.json(step.outcome.result as postgres.JSONValue)
+        tx.json(readable(step.outcome.result) as postgres.JSONValue)
       }
         WHERE id = ${id}`
     }
@@ -261,7 +299,7 @@ export async function saveIngest(
         run_id: id,
         at: step.at,
         kind: RunEventKind.Tool,
-        detail: detail.slice(0, DETAIL_MAX),
+        detail: readable(detail.slice(0, DETAIL_MAX)),
       }))
       await tx`INSERT INTO run_events ${tx(rows)}`
     }
@@ -270,10 +308,12 @@ export async function saveIngest(
 }
 
 /**
- * Ends run `id` with `status` and, when given, its cost. Only a running run changes, so a second
- * call leaves the first one's answer; answers whether this call ended it. The call that ends it
- * announces the change (`announceEngineChange`), so an open page shows the run's end and its
- * answer, which the final ingest saved just before, without a reload.
+ * Ends run `id` with `status` and, when given, its cost (`null` included); without one, the cost
+ * stored already stays, else the stored estimate becomes it. Only a running run changes, so a
+ * second call leaves the first one's answer; answers whether this call ended it. The call that ends
+ * it announces the change (`announceEngineChange`), so an open page shows the run's end and its
+ * answer, which the final ingest saved just before, without a reload. `more` adds the call's own
+ * writes to the same transaction, only when this call ended the run.
  */
 export async function closeRun(
   sql: postgres.Sql,
@@ -281,11 +321,15 @@ export async function closeRun(
   status: RunStatus,
   at: Date,
   costMicros?: number | null,
+  more?: (tx: postgres.TransactionSql) => Promise<void>,
 ): Promise<boolean> {
-  const cost = costMicros === undefined ? sql`cost_micros` : sql`${costMicros}`
+  const cost = costMicros === undefined
+    ? sql`COALESCE(cost_micros, NULLIF(estimate_micros, 0))`
+    : sql`${costMicros}`
   return await sql.begin(async (tx) => {
     const done = await tx`UPDATE runs SET status = ${status}, ended_at = ${at},
       cost_micros = ${cost} WHERE id = ${id} AND status = ${RunStatus.Running}`
+    if (done.count === 1) await more?.(tx)
     await announceEngineChange(tx, done.count)
     return done.count === 1
   })

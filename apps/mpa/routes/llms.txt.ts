@@ -1,4 +1,4 @@
-import { FORM_ACTIONS } from "@ui/progressive.tsx"
+import { FORM_ACTIONS } from "@ui/shell/progressive.tsx"
 import { llmsTxt } from "@spy4x/platform/universal/seo"
 import { SITE_NAME } from "../brand.ts"
 import { stageActions } from "../config.ts"

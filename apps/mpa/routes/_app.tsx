@@ -1,7 +1,8 @@
+import { asset } from "@spy4x/preact-server"
 import type { JSX } from "preact"
 import { DARK_MEDIA } from "../components/shot.tsx"
 import { REPOSITORY_URL, SITE_NAME } from "../brand.ts"
-import { DEFAULT_LANGUAGE, siteTranslator } from "../languages.ts"
+import { DEFAULT_LANGUAGE, pathLanguage, siteTranslator } from "../languages.ts"
 import type { State } from "../utils.ts"
 import { define } from "../utils.ts"
 
@@ -10,6 +11,9 @@ import { define } from "../utils.ts"
  * applies only once `/theme.js` adds `dark` for a device that asks for it; without JavaScript the
  * page stays light, and so does the browser's frame (`DARK_MEDIA`). The script is a
  * file, not inline, because the content security policy allows scripts from this origin only.
+ *
+ * The home page and docs preload the code font too. A late font can wrap the docs intro onto
+ * another line on a phone or move the rows of a guide's table.
  *
  * The page's language (`State.language`, from its address) sets `lang` and `dir`. The words come
  * from `SiteLanguage` (`use-site.tsx`), which `routes/_layout.tsx` puts around every page: a
@@ -31,18 +35,20 @@ export default define.page(function App({ Component, state, url }) {
         <script src="/theme.js"></script>
         <link
           rel="preload"
-          href="/fonts/geist-sans-latin-cyrillic.var.woff2"
+          href={asset("/fonts/geist-sans-latin-cyrillic.var.woff2")}
           as="font"
           type="font/woff2"
           crossorigin="anonymous"
         />
-        <link
-          rel="preload"
-          href="/fonts/geist-mono-latin-cyrillic.var.woff2"
-          as="font"
-          type="font/woff2"
-          crossorigin="anonymous"
-        />
+        {/^\/(docs(\/.+)?)?$/.test(pathLanguage(url.pathname).path) && (
+          <link
+            rel="preload"
+            href={asset("/fonts/geist-mono-latin-cyrillic.var.woff2")}
+            as="font"
+            type="font/woff2"
+            crossorigin="anonymous"
+          />
+        )}
         <AnalyticsScripts state={state} url={url} />
       </head>
       <body class="theme-base min-h-full bg-canvas font-sans antialiased">
@@ -70,6 +76,7 @@ function AnalyticsScripts({ state, url }: { state: State; url: URL }): JSX.Eleme
         data-website-id={analytics.websiteId}
         data-domains={new URL(state.webAppOrigin).hostname}
         data-do-not-track="true"
+        data-exclude-hash="true"
         data-performance="true"
       >
       </script>

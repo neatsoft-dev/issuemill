@@ -1,25 +1,28 @@
-import { useEffect, useMemo } from "preact/hooks"
+import { useEffect, useLayoutEffect, useMemo } from "preact/hooks"
 import { Redirect, useLocation } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { UnsavedGuard } from "@spy4x/preact-ui/unsaved-guard"
-import { canOpenAdmin } from "@domain/identity"
+import { projectOf } from "@domain/engine"
+import { savedWeight } from "@ui/priorities-draft.ts"
+import { canOpenAdmin, canSteerEngine } from "@domain/identity"
 import { PrioritiesScreen } from "@ui/priorities-screen.tsx"
-import { useAppText } from "@ui/i18n.ts"
-import { SCREEN_PATHS } from "@ui/progressive.tsx"
+import { useAppText } from "@ui/shell/i18n.ts"
+import { SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { engineProjectsStore as projectsStore } from "../state/engine-projects.ts"
 import { createPrioritiesPage, PRIORITIES_TOAST } from "../state/priorities-actions.ts"
+import { dashboardScope } from "../state/now-scope.ts"
 import { sessionState } from "../state/session.ts"
 import { toasts } from "../state/toasts.ts"
 import { isSpaPath } from "./spa-paths.ts"
 
 const network = createOnlineStatus()
 
-/** A new Priorities page, wired to the app's toasts; Undo focuses the first row's handle. */
+/** A new Priorities page, wired to the app's toasts; Undo focuses the first weight. */
 const openPrioritiesPage = () =>
   createPrioritiesPage({
     toast: (toast) => toasts.success(toast),
     focusList: () =>
-      document.querySelector<HTMLElement>(`[data-e2e="priorities-list"] [data-sortable-handle]`)
+      document.querySelector<HTMLElement>(`[data-e2e="priorities-list"] [role="spinbutton"]`)
         ?.focus(),
   })
 
@@ -33,8 +36,9 @@ const openPrioritiesPage = () =>
 export function PrioritiesView() {
   const [, navigate] = useLocation()
   const t = useAppText()
-  const operator = canOpenAdmin(sessionState.value.user?.role)
-  useEffect(() => operator ? projectsStore.open() : undefined, [operator])
+  const role = sessionState.value.user?.role
+  const operator = canOpenAdmin(role)
+  useLayoutEffect(() => operator ? projectsStore.open() : undefined, [operator])
   useEffect(() => network.watch(), [])
   const page = useMemo(openPrioritiesPage, [])
   useEffect(() => () => {
@@ -45,11 +49,30 @@ export function PrioritiesView() {
   const read = engine?.priorities
   useEffect(() => page.read(read), [page, read])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
+  // The server compares the complete membership-wide draft. Narrow only what is displayed.
+  const visible = new Set(projectsStore.projects.value?.map((row) => row.name))
+  const included = (name: string) => visible.has(name)
+  const draft = page.draft.value
+  const saved = page.saved.value
+  const order = draft?.order.filter(included)
+  const hiddenChanges = !!(saved && draft &&
+    draft.order.some((name) => !included(name) && savedWeight(saved, draft, name) !== null))
+  // As in issueScope, accept a different spelling only if every possible project is visible.
+  const unambiguous = new Set([...visible].map((name) => name.toLowerCase()))
+  for (const name of read?.order ?? []) {
+    if (!included(name)) unambiguous.delete(name.toLowerCase())
+  }
+  const seesIssue = (ref: string) => {
+    const name = projectOf(ref, ``, ``)
+    return included(name) || unambiguous.has(name.toLowerCase())
+  }
   return (
     <>
       <PrioritiesScreen
-        saved={page.saved.value}
-        draft={page.draft.value}
+        scope={dashboardScope.value}
+        saved={read && saved ? { ...saved, order: saved.order.filter(included) } : null}
+        draft={read && draft && order ? { ...draft, order } : null}
+        hiddenChanges={hiddenChanges}
         unsaved={page.unsaved.value}
         pending={page.pending.value}
         conflict={page.conflict.value}
@@ -60,14 +83,15 @@ export function PrioritiesView() {
         readAt={projectsStore.readAt.value}
         onRetry={() => void projectsStore.refresh()}
         online={network.online.value}
-        onMove={page.move}
-        onFocus={page.setFocus}
+        canEdit={canSteerEngine(role)}
         onWeight={page.setWeight}
-        onMode={page.setMode}
         onWait={page.setWait}
         onDiscard={page.discard}
         onSave={() => void page.save()}
-        plans={engine?.plans}
+        plans={engine?.plans?.filter((plan) => seesIssue(`${plan.repo}#0`)).map((plan) => ({
+          ...plan,
+          order: plan.order.filter(seesIssue),
+        }))}
         navigate={navigate}
       />
       <UnsavedGuard

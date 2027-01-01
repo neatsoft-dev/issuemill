@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import type { WaitingIssue, WaitingPull } from "@server/engine-queue/github.ts"
+import type { WaitingIssue, WaitingPull } from "@server/engine-queue/+lib.ts"
 import {
   ASK_TEXT_MAX,
   askText,
@@ -62,7 +62,7 @@ Deno.test(`an outsider's issue or PR is listed as outside whatever its labels, w
   expect(rows[0].reason).toBe(`Opened by stranger. Agents leave it alone until you ask.`)
 })
 
-Deno.test(`an owner PR whose newest comment is an agent's failed-gate comment is gate failed`, () => {
+Deno.test(`an owner PR whose newest verdict is an agent's failed-gate comment is gate failed`, () => {
   const comment = (body: string, login = `acme`) => ({
     author: { login },
     body,
@@ -72,7 +72,7 @@ Deno.test(`an owner PR whose newest comment is an agent's failed-gate comment is
   expect(
     kinds([], [
       pr(6, { comments: [comment(failed)], statusCheckRollup: [{ conclusion: `SUCCESS` }] }),
-      // The owner's own words, an outsider's copy, or an older failure then a newer note: not it.
+      // The owner's own words or an outsider's copy: not it. A newer note is no verdict.
       pr(7, {
         comments: [comment(failed.replace(`<!-- agent -->\n`, ``))],
         statusCheckRollup: [{ conclusion: `SUCCESS` }],
@@ -90,7 +90,7 @@ Deno.test(`an owner PR whose newest comment is an agent's failed-gate comment is
         statusCheckRollup: [{ conclusion: `SUCCESS` }],
       }),
     ]),
-  ).toEqual([[`6`, `gate-failed`]])
+  ).toEqual([[`6`, `gate-failed`], [`10`, `gate-failed`], [`9`, `gate-failed`]])
 })
 
 Deno.test(`only an explicit negative verdict fails the review`, () => {
@@ -283,4 +283,56 @@ Deno.test(`an issue or PR address gives its reference, any other address none`, 
   expect(refOfUrl(`https://github.com/spy4x/seed/issues/3`)).toBe(`spy4x/seed#3`)
   expect(refOfUrl(`https://github.com/spy4x/seed/pull/4`)).toBe(`spy4x/seed#4`)
   expect(refOfUrl(`https://example.com/spy4x/seed/pull/4`)).toBeNull()
+})
+
+/** An owner comment `body` behind the agent mark, written `minutes` ago. */
+const said = (body: string, minutes: number) => ({
+  author: { login: `acme` },
+  body: `<!-- agent -->\n${body}`,
+  createdAt: minutesAgo(minutes),
+})
+
+/** The reason and time of the one row of a PR with `comments`, or `[]` when it has none. */
+const verdictRow = (comments: NonNullable<WaitingPull[`comments`]>) =>
+  classify(`shop`, [], [
+    pr(1, { comments, statusCheckRollup: [{ state: `SUCCESS` }] }),
+  ], NOW).flatMap((row) => [row.reason, row.since, row.asked])
+
+const REPEATED = `Which change should resolve the repeated review finding “Lost edits”?`
+const refused = (minutes: number) => said(`Reviewer gate failed: Lost edits`, minutes)
+
+for (
+  const [name, comment] of [
+    [`a stranger's comment`, { ...said(`Reviewer gate passed.`, 70), author: { login: `eve` } }],
+    [
+      `the owner's unmarked comment`,
+      { author: { login: `acme` }, body: `Reviewer gate passed.`, createdAt: minutesAgo(70) },
+    ],
+    [`a posted owner answer`, said(`<!-- owner-answer x -->\n> ${REPEATED}\n\nRebase.`, 70)],
+    [`a progress note`, said(`I rebased after the review passed last week.`, 70)],
+  ] as const
+) {
+  Deno.test(`${name} after two refusals keeps the review question and its time`, () => {
+    expect(verdictRow([refused(90), refused(80), comment])).toEqual(
+      [REPEATED, minutesAgo(80), minutesAgo(80)],
+    )
+  })
+}
+
+for (
+  const [name, body] of [
+    [`a passed verdict line`, `Reviewer gate passed on abc1234.`],
+    [`a bare gate marker`, `<!-- gate-passed ${`a`.repeat(40)} -->`],
+  ]
+) {
+  Deno.test(`${name} after two refusals clears the review question`, () => {
+    expect(verdictRow([refused(90), refused(80), said(body, 70)])).toEqual([])
+  })
+}
+
+Deno.test(`a pass between two refusals is no repeat, a note between them is`, () => {
+  const rows = [`Reviewer gate passed.`, `Rebased on main.`].map((body) =>
+    verdictRow([refused(90), said(body, 85), refused(80)])[0]
+  )
+  expect(rows).toEqual([REASONS[`gate-failed`], REPEATED])
 })

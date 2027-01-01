@@ -8,10 +8,9 @@ import {
   RETRO_COMMANDS,
   RETRO_TEMPLATE,
 } from "../../libs/server/engine-lessons/retro.ts"
-import { SECRET_READS } from "../../libs/server/engine-runs/claude-args.ts"
+import { fillInstall, SECRET_READS } from "../../libs/server/engine-runs/+lib.ts"
 import { retroBrief } from "../../libs/server/engine-lessons/brief.ts"
 import { type IssueCliDeps, main as issueCli } from "../../libs/server/engine-lessons/issue.ts"
-import { fillInstall } from "../../libs/server/engine-runs/harness.ts"
 import { LESSON_KINDS } from "../../libs/server/engine-lessons/lessons.ts"
 import { KINDS } from "../../libs/server/engine-lessons/testing/facts.ts"
 
@@ -59,6 +58,14 @@ Deno.test(`the retro unit reads this repository's brief, which names only tasks 
   for (const old of [/(^|[^:])agent-run (gh-post|experiment|report|lesson)/m, /sqlite3/]) {
     expect(brief).not.toMatch(old)
   }
+})
+
+Deno.test(`the retro may run exactly the agent-run commands its brief names, so never link or done`, () => {
+  const named = RETRO_COMMANDS.match(/engine:agent-run`, with the commands (.+?);/)?.[1]
+    .split(/, | and /)
+  expect(named).toEqual([`note`, `push`, `lesson`])
+  expect(RETRO_ALLOW.filter((rule) => rule.includes(`engine:agent-run`)))
+    .toEqual(named!.map((command) => `Bash(deno task engine:agent-run ${command}:*)`))
 })
 
 Deno.test(`the retro's brief names the new engine's tables as today's source, every lesson kind and both repositories`, async () => {
@@ -149,7 +156,7 @@ Deno.test(`every post command the retro's brief names is allowed and, with a mul
   }
 })
 
-Deno.test(`engine:issue accepts the repository of every post command in the retro's brief under a renamed registry`, async () => {
+Deno.test(`engine:issue accepts the repository of every post command in the retro's brief`, async () => {
   const template = await Deno.readTextFile(`libs/server/engine-lessons/${RETRO_TEMPLATE}`)
   const brief = retroBrief(
     fillInstall(template, `/opt/ringmaster`),
@@ -160,9 +167,6 @@ Deno.test(`engine:issue accepts the repository of every post command in the retr
   expect(new Set(posts.map(([, action]) => action)))
     .toEqual(new Set([`create`, `comment`, `close`]))
   const deps: IssueCliDeps = {
-    repos: () => Promise.resolve([`acme/ringmaster`]),
-    currentNames: (repos) =>
-      Promise.resolve(repos.map((repo) => repo === `acme/ringmaster` ? `acme/issuemill` : repo)),
     readStdin: () => Promise.resolve(new TextEncoder().encode(`<!-- agent -->\nThe tick waits.\n`)),
     scan: () => Promise.resolve(true),
     exec: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),

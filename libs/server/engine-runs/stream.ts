@@ -11,7 +11,8 @@
  */
 import { type } from "arktype"
 import { type RunOutcome, toOutcome } from "./answer.ts"
-import type { Call } from "./cost.ts"
+import { type Call, callTokens } from "./cost.ts"
+import { collectToolInput, parse, strings, tokens } from "./lines.ts"
 import type { UsageReading, UsageWindow } from "./usage.ts"
 
 /** The longest activity text kept, and the longest tool description. */
@@ -36,8 +37,6 @@ const OWN_CHARS_PER_TOKEN = 2
  */
 const SUBAGENT_CHARS_PER_TOKEN = 1
 
-const tokens = `0 <= number.integer <= 1000000000000`
-
 const Usage = type({
   "input_tokens?": tokens,
   "output_tokens?": tokens,
@@ -59,6 +58,13 @@ const Assistant = type({
     "usage?": Usage,
     "content?": `unknown[]`,
   },
+})
+
+/** The stream's first line; it names the run's model by its full id. */
+const Init = type({
+  type: `'system'`,
+  subtype: `'init'`,
+  model: `0 < string <= 200`,
 })
 
 /** Thinking the run's own model did; it names no model and comes before its message. */
@@ -103,6 +109,28 @@ const window = (value: typeof Window.infer | undefined): UsageWindow | null =>
     ? { percent: Math.round(value.utilization * 100), resetsAt: new Date(value.resetsAt * 1000) }
     : null
 
+/** The lines of the stream the tool-input reader knows. */
+const Envelope = type({ type: `'assistant' | 'user' | 'system' | 'result'` })
+const OwnMessage = type({ type: `'assistant'`, message: { content: `unknown[]` } })
+const OwnCall = type({ type: `'tool_use'`, input: `unknown` })
+
+/**
+ * `Agent.ownToolInput` (agent.ts) for Claude Code: the `input` of its `tool_use` items. Text, user
+ * messages, tool results and system lines are left out: they can quote any path on the machine,
+ * such as the output of `git worktree list`, without the run having worked there.
+ */
+export function claudeToolInput(events: string): string | null {
+  return collectToolInput(events, (value) => {
+    if (Envelope(value) instanceof type.errors) return null
+    const own = OwnMessage(value)
+    if (own instanceof type.errors) return []
+    return own.message.content.flatMap((item) => {
+      const call = OwnCall(item)
+      return call instanceof type.errors ? [] : strings(call.input)
+    })
+  })
+}
+
 /** What a batch of lines shows. */
 export interface StreamFacts {
   /** One line per tool call: the tool's name and its own description, never its command. */
@@ -129,21 +157,16 @@ export interface StreamFacts {
 export interface StreamState {
   /** Claude Code's thinking tokens whose message has not come yet. */
   thinking?: number
-  /** The model Antigravity's `init` line named. */
+  /** The model the `init` line named, Claude Code's or Antigravity's. */
   model?: string
   /** Whether Codex's last message so far was prose or the answer. */
   lastMessage?: `prose` | `answer`
-  /** A tool-free Codex review, including any answer still awaiting turn.completed. */
-  review?: typeof ReviewPhase.infer
 }
-
-const ReviewPhase = type(`'thread' | 'turn' | 'complete' | 'failed'`).or({ answer: `string` })
 
 const StreamStateJson = type({
   "thinking?": `number.integer >= 0`,
   "model?": `0 < string <= 200`,
   "lastMessage?": `'prose' | 'answer'`,
-  "review?": ReviewPhase,
 })
 
 /** A saved state read back from the database; anything not of its shape is no state. */
@@ -153,14 +176,6 @@ export function toStreamState(value: unknown): StreamState | null {
   return state instanceof type.errors || Array.isArray(state) ? null : state
 }
 
-function parse(line: string): unknown {
-  try {
-    return JSON.parse(line)
-  } catch {
-    return undefined
-  }
-}
-
 /** The facts of `lines`, in order. `state` is what the run's earlier batches left. */
 export function readEvents(
   lines: readonly string[],
@@ -168,6 +183,7 @@ export function readEvents(
 ): StreamFacts {
   const facts: StreamFacts = { tools: [], activity: null, calls: [], outcome: null, limits: null }
   let thinking = state?.thinking ?? 0
+  let runModel = state?.model
   for (const line of lines) {
     if (!line.trim()) continue
     const value = parse(line)
@@ -182,6 +198,11 @@ export function readEvents(
       const windows = limits.rate_limit_info.unifiedWindows ?? {}
       const reading = { session: window(windows.five_hour), weekly: window(windows.seven_day) }
       if (reading.session || reading.weekly) facts.limits = reading
+      continue
+    }
+    const init = Init(value)
+    if (!(init instanceof type.errors)) {
+      runModel = init.model
       continue
     }
     const thought = ThinkingTokens(value)
@@ -220,9 +241,16 @@ export function readEvents(
       output = Math.round(chars / OWN_CHARS_PER_TOKEN) + thinking
       thinking = 0
     }
-    if (output) facts.calls.push({ model, usage: { output_tokens: output } })
+    if (!output) continue
+    const call: Call = { model, usage: { output_tokens: output } }
+    // The message's prompt sets the output's rate too.
+    if (usage) call.prompt = callTokens(usage).prompt
+    facts.calls.push(call)
   }
-  if (thinking) facts.state = { thinking }
+  const carried: StreamState = {}
+  if (thinking) carried.thinking = thinking
+  if (runModel) carried.model = runModel
+  if (thinking || runModel) facts.state = carried
   return facts
 }
 

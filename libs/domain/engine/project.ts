@@ -95,7 +95,7 @@ export const LEAD_LIMIT_SET_EVENT = `project.lead_limit_set`
 
 /**
  * The most lead runs one project may have going at once: the old engine's
- * `AGENT_RUN_MAX_PROJECT_LEADS`, 10 by default. 0 is "Off".
+ * `AGENT_RUN_MAX_PROJECT_LEADS`, 10 by default. 0 removes the project cap.
  */
 export const MAX_PROJECT_LEADS = 10
 
@@ -176,12 +176,18 @@ export const ProjectChecksBody = type({
   "merging?": `boolean`,
 })
 
-/** A project's check rule (docs/engine-queue.md, "Merge on green"). */
+/** A project's check rule (docs/queue-merge.md, "Merge on green"). */
 export interface ProjectChecks {
   required: string[]
   withoutCi: boolean
   /** Whether merge on green merges its green, gate-passed PRs; off on a new project. */
   merging: boolean
+  /** CLI trial. Only present on projects merging all ready PRs per green main. */
+  mergeAll?: boolean
+  /** Only a person may merge a PR, including release bumps. */
+  manualOnly?: boolean
+  /** Restart a failed push build on the default branch once on a known passing fault. */
+  restartMain?: boolean
 }
 
 /** What a checks set answers: the project's rule now, and the one before. */

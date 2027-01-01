@@ -11,7 +11,6 @@
 import type { JSX } from "preact"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { IconChevronDown } from "@spy4x/preact-icons"
-import { useEffect, useState } from "preact/hooks"
 import { DEFAULT_CHART_PALETTE } from "@spy4x/preact-charts/colors"
 import { Kpi } from "@spy4x/preact-charts/kpi"
 import { LineChart } from "@spy4x/preact-charts/line-chart"
@@ -22,9 +21,11 @@ import { Section, Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { Notice } from "@spy4x/preact-ui/notice"
+import { DashboardGroups, type DashboardScope } from "./dashboard-groups.tsx"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { PeriodStepper } from "@spy4x/preact-ui/period-stepper"
 import { Table } from "@spy4x/preact-ui/table"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import type { Formatters } from "@spy4x/time/format"
 import { type Period, periodLabel } from "@spy4x/time/period"
 import { isoDateInTz } from "@spy4x/time/tz"
@@ -36,7 +37,7 @@ import {
   type TimeLost,
 } from "@domain/engine"
 import { duration, KIND_ORDER, kindName, usd, usdMicros } from "./engine-overview-text.ts"
-import { useAppText } from "./i18n.ts"
+import { useAppText } from "./shell/i18n.ts"
 import {
   LINK,
   OfflineCopy,
@@ -45,18 +46,19 @@ import {
   SpentToday,
   unbroken,
 } from "./engine-parts.tsx"
-import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
-import { SKELETON_DELAY_MS, STALE_CHECK_MS } from "./now-text.ts"
-
-/** A link or button alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
+import { type Navigate, RINGMASTER_PATHS } from "./shell/progressive.tsx"
+import { STALE_CHECK_MS } from "./now-text.ts"
+import { useWaited } from "./notes/notes-screen.tsx"
 
 /** One hue for every bar: each list ranks one measure, so a colour per rank would say nothing. */
 const ONE_HUE = [DEFAULT_CHART_PALETTE[0]]
 
 export interface SpendScreenProps {
+  scope?: DashboardScope
   /** The last read, or `null` while none has arrived. Kept while offline. */
   spend: EngineSpend | null
+  /** When the device saved the displayed copy, or null for a fresh answer or no data. */
+  readAt: string | null
   /** Why the last read failed, or `null`. */
   error: string | null
   /** Whether the device is online. */
@@ -111,7 +113,7 @@ const covers = (spend: EngineSpend, period: Period) =>
 
 /** The Spend page; see the module's comment. */
 export function SpendScreen(props: SpendScreenProps): JSX.Element {
-  const { spend, error, online, period, onRetry } = props
+  const { spend, readAt, error, online, period, onRetry } = props
   const format = useFormat()
   const t = useAppText()
   let body: JSX.Element
@@ -122,10 +124,11 @@ export function SpendScreen(props: SpendScreenProps): JSX.Element {
       ? <ReadError onRetry={onRetry} />
       : <Loading />
   } else {
+    const copiedAt = readAt ?? (online ? null : spend.now)
     body = (
       <>
-        {!online
-          ? <OfflineCopy page={OfflinePage.Spend} at={spend.now} dataE2E="spend-offline" />
+        {copiedAt !== null
+          ? <OfflineCopy page={OfflinePage.Spend} at={copiedAt} dataE2E="spend-offline" />
           : error !== null
           ? <ReadError onRetry={onRetry} />
           : null}
@@ -146,6 +149,7 @@ export function SpendScreen(props: SpendScreenProps): JSX.Element {
         subtitle={t.t(`Spend.subtitle`)}
         titleDataE2E="page-title"
       />
+      <DashboardGroups {...props.scope} />
       <PeriodStepper
         period={period}
         onChange={props.onPeriodChange}
@@ -160,14 +164,10 @@ export function SpendScreen(props: SpendScreenProps): JSX.Element {
   )
 }
 
-/** Nothing for {@link SKELETON_DELAY_MS}, then skeletons. */
+/** Nothing for a fast read, then skeletons. */
 function Loading({ rows = 6 }: { rows?: number }): JSX.Element {
   const t = useAppText()
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const shown = useWaited(true)
   return (
     <div role="status" aria-label={t.t(`Spend.loading`)} data-e2e="spend-loading">
       {shown ? <LoadingSkeleton rows={rows} /> : null}
@@ -247,7 +247,7 @@ function KeyFigures(
           locale={format.locale}
         />
         <Link
-          class={`${LINK} ${TAP} inline-flex items-center self-start text-sm`}
+          class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center self-start text-sm`}
           href={RINGMASTER_PATHS.limits}
           navigate={navigate}
           data-e2e="spend-limits-link"
@@ -420,7 +420,7 @@ function Daily(
       />
       <details class="group/numbers mt-4" data-e2e="spend-daily-numbers">
         {/* The chevron stands in for the marker a flex summary loses, and turns when it opens. */}
-        <summary class={`${TAP} flex cursor-pointer items-center text-sm font-medium`}>
+        <summary class={`${TOUCH_HEIGHT} flex cursor-pointer items-center text-sm font-medium`}>
           {t.t(`Spend.dailyNumbers`)}
           <IconChevronDown
             aria-hidden="true"
@@ -463,7 +463,7 @@ function TimeLostTable({ spend, month }: { spend: EngineSpend; month: string }):
     ].filter(Boolean).join(` · `)
   return (
     <details class="group/lost" data-e2e="spend-time-lost">
-      <summary class={`${TAP} flex cursor-pointer items-center gap-2`}>
+      <summary class={`${TOUCH_HEIGHT} flex cursor-pointer items-center gap-2`}>
         <h2 class="pc-h2">{t.t(`Spend.timeLostTitle`)}</h2>
         <IconChevronDown
           aria-hidden="true"

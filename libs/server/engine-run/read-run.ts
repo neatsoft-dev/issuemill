@@ -1,6 +1,6 @@
 /**
  * One run's page, read from the mirrored `engine_*` tables and `v_sessions`, or for a run of the
- * new engine from `runs` and `run_events` (docs/engine-run-page.md).
+ * new engine from `runs`, `run_events` and `lessons` (docs/engine-run-page.md).
  *
  * @module
  */
@@ -17,18 +17,39 @@ import {
   TIMELINE_KINDS,
 } from "@domain/engine"
 import { codeProject, ownerRepo } from "@server/engine-settings/install.ts"
-import { type GroupScope, readRunScope, type RunOwner } from "@server/engine-settings/groups.ts"
+import { type GroupScope, readProjectGroups } from "@server/engine-settings/groups.ts"
 import { isoTime } from "@server/engine-overview/days.ts"
 import { allRuns, readRunStats, signInAccount } from "@server/engine-overview/runs.ts"
+import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
-import { readRelations } from "@server/engine-queue/mirror.ts"
+import { readRelations } from "@server/engine-queue/+lib.ts"
 import { parseJson, StoredPush } from "@server/engine-runs/push-request.ts"
-import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { DEADLINE_STOP, RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { readRunTextScope, type RunTextOwner } from "@server/engine-runs/run-text.ts"
 import { readRunStop } from "@server/engine-runs/stop-request.ts"
 import { MAX_TEXT, parseReport } from "./report.ts"
+import { scopedRun } from "./scoped-run.ts"
 
-/** The timeline keeps the newest this many events. */
+/** The timeline keeps at most the newest this many events, and {@link MAX_EVENTS_TEXT} of text. */
 export const MAX_EVENTS = 500
+
+/** The events' details are at most this long together. */
+export const MAX_EVENTS_TEXT = 200_000
+
+/**
+ * The leading `events` whose details are together at most {@link MAX_EVENTS_TEXT} long: the first
+ * that does not fit and all after it are dropped. The first is always kept.
+ */
+export function leadingEvents<T extends { detail: string }>(events: readonly T[]): T[] {
+  let total = 0
+  const over = events.findIndex((event, i) =>
+    (total += event.detail.length) > MAX_EVENTS_TEXT && i > 0
+  )
+  return over === -1 ? [...events] : events.slice(0, over)
+}
+
+/** The page's timeline: the newest of `events` (oldest first) that {@link leadingEvents} keeps. */
+const newestEvents = (events: RunEvent[]) => leadingEvents(events.toReversed()).reverse()
 
 /** At most this many lessons and this many relations are read. */
 export const MAX_LESSONS = 100
@@ -121,61 +142,84 @@ export function toRunPage(
 /**
  * The run `id` as of `now`: the mirror's run, else the new engine's ({@link readNewRun}), else
  * `null`, with its "Needs you" rows and its neighbours ({@link readAround}). `null` too when
- * `scope` does not see the run's group ({@link readRunScope}); `scope` `null` is the host, who sees
- * every run. Every part, the group check included, is read in one read-only snapshot, so the facts,
- * the timeline and the asks agree while a mirror pass commits; a failed read fails the whole page.
- * `id` must be a UUID: the route checks it before it calls this. Texts the run wrote are cut to
- * {@link MAX_TEXT} characters in the query.
+ * person `viewerId`, who sees `scope`, may not read the run's text ({@link readRunTextScope});
+ * `scope` `null` is the host, who sees every run, whole. For any other reader the page is cut to
+ * what `scope` sees ({@link scopedRun}): it names no issue of a group outside it. Every part, that
+ * check included, is read in one read-only snapshot, so the facts, the timeline and the asks agree
+ * while a mirror pass commits; a failed read fails the whole page. `id` must be a UUID: the route
+ * checks it before it calls this.
+ * Texts the run wrote are cut to {@link MAX_TEXT} characters in the query.
  */
 export async function readEngineRun(
   sql: postgres.Sql,
   id: string,
   now: Date,
   scope: GroupScope | null,
+  viewerId?: number,
 ): Promise<EngineRunPage | null> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
-    const sees = scope && await readRunScope(db, scope)
+    const sees = scope && await readRunTextScope(db, scope, viewerId)
     if (sees !== null) {
-      const [run] = await db<RunOwner[]>`
-        SELECT r.issue, r.cwd, r.account FROM ${allRuns(db)} WHERE r.id = ${id}`
+      const [run] = await db<RunTextOwner[]>`
+        SELECT r.id, r.name, r.issue, r.cwd, r.account FROM ${allRuns(db)} WHERE r.id = ${id}`
       if (!run || !sees(run)) return null
     }
     const page = await readMirrorRun(db, id, now) ?? await readNewRun(db, id, now, scope)
-    return page && { ...page, ...await readAround(db, page, sees) }
+    if (page === null) return null
+    const full = { ...page, ...await readAround(db, page, sees) }
+    if (scope === null) return full
+    return scopedRun(full, scope, await readProjectGroups(db), await readProjectNames(db))
   })
+}
+
+/** How many runs a further read takes once the nearest run is one the reader may not open. */
+const NEIGHBOUR_BATCH = 200
+
+/**
+ * The id of the nearest run on `side` of run `from` that `sees` keeps (any run for `null`), or
+ * `null` when there is none. Reads the two run tables and not `allRuns`, whose joins and casts keep
+ * Postgres from using the index on `runs.started_at`.
+ */
+async function nearestRun(
+  sql: postgres.Sql,
+  from: { id: string; startedAt: string },
+  side: `previous` | `next`,
+  sees: ((run: RunTextOwner) => boolean) | null,
+): Promise<string | null> {
+  const [beyond, direction] = side === `previous` ? [sql`<`, sql`DESC`] : [sql`>`, sql`ASC`]
+  let after = from
+  for (let limit = 1;; limit = NEIGHBOUR_BATCH) {
+    const runs = await sql<(RunTextOwner & { startedAt: string })[]>`
+      SELECT r.id, r.name, r.issue, r.cwd, r.account, r.started_at::text AS "startedAt" FROM (
+        SELECT id, name, issue, cwd, NULL::text AS account, started_at FROM engine_runs
+        UNION ALL
+        SELECT id, name, issue, cwd, account, started_at FROM runs) AS r
+      WHERE (r.started_at, r.id) ${beyond} (${after.startedAt}::timestamptz, ${after.id}::uuid)
+      ORDER BY r.started_at ${direction}, r.id ${direction} LIMIT ${limit}`
+    const found = sees === null ? runs[0] : runs.find(sees)
+    if (found) return found.id
+    if (runs.length < limit) return null
+    after = runs[runs.length - 1]
+  }
 }
 
 /**
  * What the page shows around run `page`: its rows of Now's "Needs you", the very rows Now lists
  * (so an answer the page offers is one the API takes), and the runs that started just before and
  * just after it among both engines' runs `sees` keeps (every run for `null`), in the Runs page's
- * order (`started_at`, then `id`). A run's group is worked out in code, so with `sees` every run
- * before and after it is read, slim, and the nearest one kept is taken.
+ * order (`started_at`, then `id`). A run's group is worked out in code, so each side is read from
+ * the nearest run outwards until `sees` keeps one ({@link nearestRun}).
  */
 export async function readAround(
   sql: postgres.Sql,
   page: Pick<EngineRunPage, `id` | `startedAt`>,
-  sees: ((run: RunOwner) => boolean) | null,
+  sees: ((run: RunTextOwner) => boolean) | null,
 ): Promise<Pick<EngineRunPage, `needsYou` | `previousId` | `nextId`>> {
   const { rows } = await readWaiting(sql)
-  const at = page.startedAt
-  const limit = sees === null ? sql`LIMIT 1` : sql``
-  const nearest = (runs: (RunOwner & { id: string })[]) =>
-    (sees === null ? runs[0] : runs.find(sees))?.id ?? null
-  const previous = await sql<(RunOwner & { id: string })[]>`
-    SELECT r.id, r.issue, r.cwd, r.account FROM ${allRuns(sql)}
-    WHERE (r.started_at, r.id) < (${at}::timestamptz, ${page.id}::uuid)
-    ORDER BY r.started_at DESC, r.id DESC ${limit}`
-  const next = await sql<(RunOwner & { id: string })[]>`
-    SELECT r.id, r.issue, r.cwd, r.account FROM ${allRuns(sql)}
-    WHERE (r.started_at, r.id) > (${at}::timestamptz, ${page.id}::uuid)
-    ORDER BY r.started_at, r.id ${limit}`
-  return {
-    needsYou: rows.filter((row) => row.runId === page.id),
-    previousId: nearest(previous),
-    nextId: nearest(next),
-  }
+  const previousId = await nearestRun(sql, page, `previous`, sees)
+  const nextId = await nearestRun(sql, page, `next`, sees)
+  return { needsYou: rows.filter((row) => row.runId === page.id), previousId, nextId }
 }
 
 /** The mirror's run `id` as of `now`, or `null`; `sql` is the caller's read-only transaction. */
@@ -202,19 +246,33 @@ async function readMirrorRun(
         WHERE run_id = ${id} AND kind = ANY(${[...TIMELINE_KINDS]}::text[])
         ORDER BY at DESC, source_rowid DESC LIMIT ${MAX_EVENTS}
       ) newest ORDER BY at, source_rowid`
-  const lessons = await db<{ at: Date; kind: string; detail: string; minutes: number | null }[]>`
-      SELECT at, left(kind, ${MAX_TEXT}) AS kind, left(detail, ${MAX_TEXT}) AS detail, minutes
-      FROM engine_lessons WHERE run_id = ${id} ORDER BY at, id LIMIT ${MAX_LESSONS}`
   return toRunPage(row, stats, {
-    events: events.map((e) => ({ at: e.at.toISOString(), kind: e.kind, detail: e.detail })),
-    lessons: lessons.map((l) => ({
-      at: l.at.toISOString(),
-      kind: l.kind,
-      detail: l.detail,
-      minutes: l.minutes,
-    })),
+    events: newestEvents(
+      events.map((e) => ({ at: e.at.toISOString(), kind: e.kind, detail: e.detail })),
+    ),
+    lessons: await readLessons(db, `engine_lessons`, id),
     links: await readLinks(db, row.issue),
   }, now)
+}
+
+/**
+ * The lessons of run `id` from `table`, the mirror's or the new engine's, open and closed: the
+ * oldest {@link MAX_LESSONS}, each text cut to {@link MAX_TEXT} characters in the query.
+ */
+async function readLessons(
+  sql: postgres.Sql,
+  table: `engine_lessons` | `lessons`,
+  id: string,
+): Promise<RunLesson[]> {
+  const rows = await sql<{ at: Date; kind: string; detail: string; minutes: number | null }[]>`
+    SELECT at, left(kind, ${MAX_TEXT}) AS kind, left(detail, ${MAX_TEXT}) AS detail, minutes
+    FROM ${sql(table)} WHERE run_id = ${id} ORDER BY at, id LIMIT ${MAX_LESSONS}`
+  return rows.map((row) => ({
+    at: row.at.toISOString(),
+    kind: row.kind,
+    detail: row.detail,
+    minutes: row.minutes,
+  }))
 }
 
 /**
@@ -283,18 +341,21 @@ export async function readNewRun(
     FROM runs r LEFT JOIN queue_items q ON q.issue = r.issue WHERE r.id = ${id}`
   if (!row) return null
   const kinds = Object.keys(TIMELINE).map(Number)
+  // A stop at the deadline is left out: nobody asked for it, and the end names the time limit.
   const events = await sql<{ at: Date; kind: RunEventKind; detail: string }[]>`
     SELECT at, kind, detail FROM (
       SELECT id, at, kind, left(detail, ${MAX_TEXT}) AS detail FROM run_events
-      WHERE run_id = ${id} AND kind = ANY(${kinds}::int2[]) ORDER BY id DESC LIMIT ${MAX_EVENTS}
+      WHERE run_id = ${id} AND kind = ANY(${kinds}::int2[])
+        AND NOT (kind = ${RunEventKind.Stop} AND starts_with(detail, ${DEADLINE_STOP}))
+      ORDER BY id DESC LIMIT ${MAX_EVENTS}
     ) newest ORDER BY id`
   const page = toRunPage({ ...row, status: STATUS_NAMES[row.status] }, undefined, {
-    events: events.map((e) => ({
+    events: newestEvents(events.map((e) => ({
       at: e.at.toISOString(),
       kind: TIMELINE[e.kind]!,
       detail: timelineDetail(e.kind, e.detail),
-    })),
-    lessons: [],
+    }))),
+    lessons: await readLessons(sql, `lessons`, id),
     links: await readLinks(sql, row.issue),
   }, now)
   return {
@@ -310,7 +371,7 @@ export async function readNewRun(
 
 /**
  * Every message the owner sent run `id`, oldest first, each delivered at its earliest
- * `MessageDelivered` event naming it (a failed record can deliver one twice), else `null`.
+ * `MessageDelivered` event naming it (the supervisor and `finish` can both record one), else `null`.
  */
 async function readMessages(sql: postgres.Sql, id: string): Promise<RunMessage[]> {
   const rows = await sql<{ id: string; at: Date; detail: string; deliveredAt: Date | null }[]>`

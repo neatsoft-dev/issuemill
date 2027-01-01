@@ -8,10 +8,11 @@ import {
   limitHold,
   signInHold,
 } from "@domain/engine"
-import { ownUsage, readAccountHolds } from "@server/engine-queue/own-settings.ts"
+import { ownUsage, readAccountHolds } from "@server/engine-queue/+lib.ts"
 import { readAccountProviders, readProjectAccounts } from "@server/engine-settings/account.ts"
+import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
 import { type GroupScope, inScope, readAccountGroups } from "@server/engine-settings/groups.ts"
-import { accountStats, readAccountRuns } from "./account-stats.ts"
+import { accountStats, readAccountMerged, readAccountRuns } from "./account-stats.ts"
 
 /**
  * Every account that a project of `names` runs on, that the host has a sign-in for or that
@@ -21,8 +22,9 @@ import { accountStats, readAccountRuns } from "./account-stats.ts"
  * current. `personal` is always listed,
  * since a run of no project signs in as it. Each comes with the hold in force at
  * `now`, if any, and its runs, merged PRs and spend today and in 7 days ({@link accountStats}),
- * read for every account at once in one query, and its weekly window from the stored reading of
- * any age ({@link accountWeek}), as the ranking reads it. Names only: no token is read here.
+ * read for every account at once in two queries (runs, merged PRs), and its weekly window from the
+ * stored reading of any age ({@link accountWeek}), as the ranking reads it. Names only: no token is
+ * read here.
  */
 export async function readAccountUsage(
   db: postgres.Sql,
@@ -42,20 +44,24 @@ export async function readAccountUsage(
         session: number
         weekly: number
         readAt: Date
+        weeklyReadAt: Date | null
         sessionResetsAt: Date | null
         weeklyResetsAt: Date | null
       }[]
     >`
       SELECT account, session, weekly, read_at AS "readAt",
+        weekly_read_at AS "weeklyReadAt",
         session_resets_at AS "sessionResetsAt", weekly_resets_at AS "weeklyResetsAt"
         FROM engine_usage`)
       .map((row) => [row.account, row]),
   )
   const holds = await readAccountHolds(db)
+  const pauses = await readAccountPauses(db, now)
   const used = names.flatMap((project) => accountOf(accounts, project) ?? [])
-  const all = new Set([DEFAULT_ACCOUNT, ...offered, ...used, ...groups.keys()])
+  const all = new Set([DEFAULT_ACCOUNT, ...offered, ...used, ...groups.keys(), ...pauses.keys()])
   const seen = [...all].filter((name) => inScope(scope, groups.get(name)?.id ?? null))
-  const stats = accountStats(seen, await readAccountRuns(db, now), accounts)
+  const runs = await readAccountRuns(db, now)
+  const stats = accountStats(seen, runs, accounts, await readAccountMerged(db, now))
   return seen.sort().map((name) => {
     const row = usage.get(name)
     const fresh = row && ownUsage({
@@ -69,13 +75,20 @@ export async function readAccountUsage(
     const hold = held && held.until > now
       ? { until: held.until.toISOString(), failures: held.failures, signIn: held.signIn }
       : null
+    const paused = pauses.get(name)
     return {
       name,
       signedIn: offered.has(name),
       ...(providers.has(name) ? { provider: providers.get(name)! } : {}),
       group: groups.get(name) ?? null,
       projects: names.filter((project) => accountOf(accounts, project) === name),
-      usage: row && fresh ? { ...fresh, readAt: row.readAt.toISOString() } : null,
+      usage: row && fresh
+        ? {
+          ...fresh,
+          readAt: row.readAt.toISOString(),
+          weeklyReadAt: row.weeklyReadAt?.toISOString() ?? null,
+        }
+        : null,
       hold: hold && {
         ...hold,
         reason: (hold.signIn ? signInHold : hold.failures ? failureHold : limitHold)(
@@ -83,6 +96,7 @@ export async function readAccountUsage(
           hold.until,
         ),
       },
+      pause: paused ? { reason: paused.reason, until: paused.until?.toISOString() ?? null } : null,
       stats: stats.get(name)!,
       week: row ? accountWeek(row.weekly, row.weeklyResetsAt, now) : null,
     }

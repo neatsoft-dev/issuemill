@@ -14,7 +14,7 @@ export enum RunStatus {
   Blocked = 4,
   Waiting = 5,
   Failed = 6,
-  /** systemd stopped the unit at its `RuntimeMaxSec` deadline. */
+  /** The run was stopped at its deadline: by its supervisor, or by systemd's backstop. */
   Timeout = 7,
   /** The CLI stopped at `--max-budget-usd`. */
   Budget = 8,
@@ -24,6 +24,20 @@ export enum RunStatus {
   Stopped = 10,
   /** Its provider refused it at its account's usage limit; its account waits for the reset. */
   Limited = 11,
+}
+
+/** One closing step, in the order `finish` does them; stored in `runs.closing_steps`. */
+export enum ClosingStep {
+  RunPushes = 1,
+  SignInNotice,
+  OverAlert,
+  AlertPush,
+  InjectionPush,
+  GoodPush,
+  /** Due only when the closing transaction could not store the asks. */
+  Asks,
+  Lessons,
+  FailureHold,
 }
 
 /** What a `run_events` row records. The numbers are stored in `run_events.kind`. */
@@ -49,7 +63,7 @@ export enum RunEventKind {
   DeadlineWrap = 11,
   /** The owner sent the run a message from the API; the detail is its text. */
   MessageRequest = 12,
-  /** The supervisor wrote a message to the message file; the detail is its request's event id. */
+  /** The hook showed a message to the agent; the detail is its request's event id. */
   MessageDelivered = 13,
   /** The run asked for a push with `engine:agent-run push`; the detail is the push as JSON. */
   PushRequest = 14,
@@ -106,11 +120,17 @@ export interface Run {
    */
   cause?: FollowUpCause | null
   /**
-   * The run gets no built-in tools at all, not even the read tools (`--tools ""`); only read runs
-   * use it. Nothing stores it: `start` adds `--no-tools` to the unit's `supervise` command when
+   * The run gets no built-in tools at all, not even the read tools (`--tools ""`), except `Read`
+   * when it has `imageDir`; only read runs use it. Nothing stores it: `start` adds `--no-tools` to the unit's `supervise` command when
    * its input asks for it, and `supervise` sets it from that flag, so a run read back leaves it out.
    */
   noTools?: boolean
+  /**
+   * The run's own folder, when it holds a chat question's image: a read run may then read that
+   * folder (`--add-dir`), and with `noTools` it gets `Read` alone and no checkout. Nothing stores
+   * it: `supervise` sets it when the image file exists.
+   */
+  imageDir?: string
   /**
    * The account it signs in as (`runs.account`): its project's, `personal` for a run of no
    * project. `start` sets it; a run read back always has it.
@@ -122,6 +142,11 @@ export interface Run {
    * without it is Claude Code's.
    */
   provider?: Provider
+  /**
+   * The machine it runs on (`runs.worker_node`): `null` or unset is the engine's own host. Another
+   * machine's run has no unit here, so this host never closes or stops it.
+   */
+  workerNode?: string | null
 }
 
 /** How long a graceful stop waits for the run to wrap up before the supervisor stops it at once. */
@@ -140,14 +165,17 @@ export const DEADLINE_WRAP_SEC = 15 * 60
 export const DEADLINE_WRAP_MIN_DEADLINE_SEC = 2 * DEADLINE_WRAP_SEC
 
 /**
- * How long all the pushes of one run with no answer may take together (`engine-queue/rescue.ts`):
+ * How long all the pushes of one run's unpushed work may take together (`engine-queue/rescue.ts`):
  * a pre-push hook can run a full check. Here, so the unit's stop limit can outlast it without
  * engine-runs importing the queue.
  */
 export const RESCUE_PUSH_MS = 10 * 60_000
 
-/** How long each of the two docker calls that remove a run's containers in `finish` may take. */
+/** How long each docker call of `finish`'s cleanup of what a run started may take. */
 export const DOCKER_TIMEOUT_MS = 30_000
+
+/** How long `finish` may go on starting docker calls that remove networks and volumes. */
+export const LEFTOVERS_MS = 60_000
 
 /** How often the supervisor reads new events into the database. */
 export const INGEST_POLL_MS = 60_000
@@ -155,8 +183,23 @@ export const INGEST_POLL_MS = 60_000
 /** How often the supervisor looks for a stop asked from the API (docs/engine-runs.md). */
 export const STOP_POLL_MS = 5_000
 
+/**
+ * A gap between two of the supervisor's looks at the clock longer than this was a freeze of the
+ * machine's units, and no time of the run's (`freeze-meter.ts`).
+ */
+export const FREEZE_GAP_MS = 60_000
+
+/**
+ * The start of the Stop event's detail when the supervisor stops a run at its deadline: `finish` ends
+ * such a run `timeout`, not `stopped`, and its page shows no stop, since nobody asked for one.
+ */
+export const DEADLINE_STOP = `deadline passed`
+
 /** How old a stop must be before a supervisor still running asks systemd for it again. */
 export const STOP_RESEND_SEC = 30
+
+/** How often a supervisor logs a resent stop that systemd keeps refusing. */
+export const STOP_LOG_SEC = 600
 
 /**
  * Variables a run's process keeps; everything else the user manager holds is dropped. `HOME`
@@ -186,6 +229,14 @@ export function runDir(runsDir: string, id: string): string {
   return `${runsDir}/${id}`
 }
 
+/**
+ * The folder in a run's folder `dir` for what its agent writes for itself (the facts file, drafts,
+ * logs). The agent reads the path from `AGENT_RUN_NOTES`, and `finish` deletes the folder.
+ */
+export function notesDir(dir: string): string {
+  return `${dir}/notes`
+}
+
 /** The files of one run, inside {@link runDir}. */
 export function runFiles(runsDir: string, id: string) {
   const dir = runDir(runsDir, id)
@@ -199,12 +250,15 @@ export function runFiles(runsDir: string, id: string) {
     rulesPrompt: `${dir}/rules-prompt.md`,
     events: `${dir}/events.jsonl`,
     stderr: `${dir}/stderr.log`,
+    /** The picture of a chat question; a run without one has no such file. */
+    image: `${dir}/image.webp`,
     /** While it exists, a hook shows its text to the model after every tool call. */
     stopFlag: `${dir}/stop`,
     /**
-     * The owner's messages not shown yet, one `<event id>.msg` file each; a hook shows each once
-     * and removes it.
+     * The owner's messages, one file each: `<event id>.msg` until a hook has shown it to the
+     * agent, then `<event id>.read`.
      */
     messages: `${dir}/messages`,
+    notes: notesDir(dir),
   }
 }

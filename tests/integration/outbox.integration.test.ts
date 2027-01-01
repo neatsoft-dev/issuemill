@@ -4,7 +4,7 @@ import { type OutboxEvent, OutboxProcessor, PostgresOutboxRepository } from "@sp
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { applyMigrations } from "./migrations.ts"
+import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
 
 interface CountRow extends postgres.Row {
   count: number
@@ -29,12 +29,11 @@ Deno.test({
       ...connection,
       max: 5,
       transform: postgres.camel,
-      connection: { options: `-c search_path=${schema}` },
+      database: schema,
     })
 
     try {
-      await admin`CREATE SCHEMA ${admin(schema)}`
-      await applyMigrations(sql)
+      await createTestDatabase(admin, schema)
 
       const userId = await seedUser(sql)
       const groupId = await seedGroup(sql, userId)
@@ -150,7 +149,7 @@ Deno.test({
       })
     } finally {
       await sql.end({ timeout: 5 })
-      await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+      await dropTestDatabase(admin, schema)
       await admin.end({ timeout: 5 })
     }
   },

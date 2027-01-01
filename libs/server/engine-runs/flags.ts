@@ -18,6 +18,9 @@ const REPEATED = new Set([`allow`])
 /** The longest brief: 1 MiB. */
 export const BRIEF_MAX_BYTES = 1024 * 1024
 
+/** The longest stored prompt: a brief of {@link BRIEF_MAX_BYTES} and the sections `start` adds. */
+export const PROMPT_MAX_BYTES = BRIEF_MAX_BYTES + 64 * 1024
+
 /** The words after the command, and its `--flag value` pairs. */
 export interface Parsed {
   rest: string[]
@@ -64,6 +67,7 @@ export const StartFlags = type({
     .to(type(`0 < number <= 1000`).describe(`over 0 and at most 1000`)),
   "max-turns?": type(/^[1-9]\d{0,4}$/).pipe(Number),
   "allow?": type(/^[^\p{Cc}]{1,200}$/u).array().atMostLength(100),
+  "no-tools?": `'true'`,
   brief: `0 < string <= 1000`,
 }).onUndeclaredKey(`reject`)
 
@@ -76,6 +80,12 @@ export function startFlags(parsed: Parsed): StartFlags {
   if ((parsed.flags.get(`account`)?.length ?? 0) > 1) throw new Error(`give --account once`)
   const flags = StartFlags(flagObject(parsed.flags))
   if (flags instanceof type.errors) throw new Error(flags.summary)
+  if (flags[`no-tools`] && flags.mode !== `read`) {
+    throw new Error(`--no-tools needs --mode read`)
+  }
+  if (flags[`no-tools`] && (flags.allow?.length ?? 0) > 0) {
+    throw new Error(`--no-tools takes no --allow`)
+  }
   return flags
 }
 
@@ -85,6 +95,7 @@ export function startInput(flags: StartFlags, brief: string): StartInput {
   const budget = flags[`budget-usd`] ?? 20
   return {
     ...(flags.account ? { account: flags.account } : {}),
+    ...(flags[`no-tools`] ? { noTools: true } : {}),
     name: flags.name ?? `run`,
     mode: flags.mode === `read` ? RunMode.Read : RunMode.Write,
     model: flags.model,

@@ -13,7 +13,7 @@ export enum PushKind {
   Good = 2,
   /** A new decision waits for the owner: priority default. */
   Ask = 3,
-  /** The daily report (docs/engine-report.md): priority default. */
+  /** A supplied digest, priority default. The daily report stays in the panel. */
   Digest = 4,
   /** A test push the owner asked for (docs/engine-pushes.md, "Test pushes"): priority default. */
   Test = 5,
@@ -44,5 +44,5 @@ export const NTFY_MAX_BYTES = 4096
 export const HELD_BACK = {
   title: `Push held back`,
   body: `The text was held back: the secret scan flagged it or could not run. ` +
-    `Read it on the machine with deno task engine:run status.`,
+    `A run's final answer is on the machine: deno task engine:run status <run id>.`,
 } as const

@@ -1,6 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import type { Exec } from "@server/engine-queue/github.ts"
+import type { Exec } from "@server/engine-queue/+lib.ts"
 import { OBSTACLES_MAX, readObstacles } from "./obstacles.ts"
 
 /** An `Exec` that prints `stdout` and exits with 0, or fails when `success` is false. */

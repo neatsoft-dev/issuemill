@@ -156,10 +156,10 @@ export function rulesThenBrief(rules: string, brief: string): string {
 
 /**
  * The `claude` arguments that hand `harness` to a run of `mode`: none for `machine` (`null`) and
- * for a read run, which starts no agent and follows its brief alone.
+ * for a read or planning run, which starts no agent and follows its brief alone.
  */
 export function harnessArgs(mode: RunMode, harness: Harness | null): string[] {
-  if (harness === null || mode === RunMode.Read) return []
+  if (harness === null || mode === RunMode.Read || mode === RunMode.Plan) return []
   return [
     `--agents`,
     JSON.stringify(harness.agents),

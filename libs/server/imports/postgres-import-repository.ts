@@ -5,6 +5,9 @@ import {
   assertCanSeeImport,
   IMPORT_EVENTS,
   IMPORT_LIST_MAX,
+  IMPORT_PENDING_BYTES_MAX,
+  IMPORT_PENDING_MAX,
+  type ImportChoices,
   ImportError,
   type ImportMapping,
   ImportStatus,
@@ -16,7 +19,16 @@ import {
   recordGroupChange,
 } from "@server/groups/group-change-log.ts"
 import { enqueueJob } from "@server/jobs/jobs.ts"
-import { type ImportKind, kindOf } from "./import-kind.ts"
+import type { Result } from "@spy4x/platform/universal/result"
+import {
+  type ImportKind,
+  type ImportRead,
+  type ImportReview,
+  type ImportReviewContext,
+  kindOf,
+  readRows,
+  reviewValues,
+} from "./import-kind.ts"
 
 /** The job that reads an uploaded file. Its row's `aggregateId` is the import's id. */
 export const IMPORT_READ_JOB = "imports.read"
@@ -39,6 +51,10 @@ interface ImportRow extends postgres.Row {
   rowCount: number | null
   savedCount: number | null
   errorCount: number | null
+  skippedCount: number | null
+  optionsJson: string | null
+  inputReason: string | null
+  inputPayloadJson: string | null
   failure: string | null
   createdAt: Date
   readAt: Date | null
@@ -55,6 +71,8 @@ export interface ImportCreateInput {
   kind: string
   fileName: string
   file: Uint8Array
+  /** The upload's options, for the kind's `readOptions`; `undefined` when there are none. */
+  options?: Record<string, string>
 }
 
 /**
@@ -67,7 +85,10 @@ function columns(sql: postgres.Sql | postgres.TransactionSql) {
     imports.user_id AS "userId", imports.file_name AS "fileName", imports.file_size AS "fileSize",
     imports.columns::text AS "columnsJson", imports.sample::text AS "sampleJson",
     imports.mapping::text AS "mappingJson", imports.row_count AS "rowCount",
-    imports.saved_count AS "savedCount", imports.error_count AS "errorCount", imports.failure,
+    imports.saved_count AS "savedCount", imports.error_count AS "errorCount",
+    imports.skipped_count AS "skippedCount", imports.options::text AS "optionsJson",
+    imports.input_reason AS "inputReason", imports.input_payload::text AS "inputPayloadJson",
+    imports.failure,
     imports.created_at AS "createdAt", imports.read_at AS "readAt", imports.failed_at AS "failedAt",
     imports.commit_requested_at AS "commitRequestedAt", imports.committed_at AS "committedAt",
     imports.undone_at AS "undoneAt"
@@ -100,6 +121,11 @@ export function toSummary(
     rowCount: row.rowCount,
     savedCount: row.savedCount,
     errorCount: row.errorCount,
+    skippedCount: row.skippedCount,
+    options: JSON.parse(row.optionsJson ?? `null`),
+    input: row.inputReason === null
+      ? null
+      : { reason: row.inputReason, payload: JSON.parse(row.inputPayloadJson ?? `null`) },
     failure: row.failure,
     createdAt: row.createdAt,
     readAt: row.readAt,
@@ -185,19 +211,48 @@ export class PostgresImportRepository {
     private readonly kinds: readonly ImportKind[],
   ) {}
 
-  /** Stores an upload with its file and queues its read. */
+  /**
+   * Stores an upload with its file and queues its read. A kind with `readOptions` reads the
+   * options here, after the role check, and its answer is stored; it may refuse them.
+   */
   async create(
     input: ImportCreateInput,
     actorId: number,
     kind: ImportKind,
   ): Promise<ImportSummary> {
     return await this.sql.begin(async (tx) => {
-      assertMayAct(await lockRole(tx, input.groupId, actorId), kind, actorId, actorId)
+      const role = assertMayAct(await lockRole(tx, input.groupId, actorId), kind, actorId, actorId)
+      // The group row is locked, so uploads to one group count one after the other.
+      const [waiting] = await tx<{ count: number; bytes: number }[]>`
+        SELECT count(*)::int AS count, coalesce(sum(file_size), 0)::int AS bytes
+        FROM imports WHERE group_id = ${input.groupId} AND file IS NOT NULL
+      `
+      if (waiting.count >= IMPORT_PENDING_MAX) {
+        throw new ImportError(
+          "UPLOADS_PENDING",
+          `This group already has ${IMPORT_PENDING_MAX} imports waiting. Finish or cancel one first.`,
+        )
+      }
+      if (waiting.bytes + input.file.byteLength > IMPORT_PENDING_BYTES_MAX) {
+        throw new ImportError(
+          "UPLOADS_PENDING",
+          `The group's waiting imports would pass ${
+            IMPORT_PENDING_BYTES_MAX / 1024 / 1024
+          } MiB. Finish or cancel one first.`,
+        )
+      }
+      if (input.options !== undefined && !kind.readOptions) throw noOptions(kind)
+      const options = kind.readOptions
+        ? await kind.readOptions(tx, input.options ?? {}, { groupId: input.groupId, actorId, role })
+        : null
       const [row] = await tx<ImportRow[]>`
-        INSERT INTO imports (id, group_id, user_id, kind, status, file_name, file_size, file)
+        INSERT INTO imports (
+          id, group_id, user_id, kind, status, file_name, file_size, file, options
+        )
         VALUES (
           ${input.id}, ${input.groupId}, ${actorId}, ${input.kind}, ${ImportStatus.READING},
-          ${input.fileName}, ${input.file.byteLength}, ${input.file}
+          ${input.fileName}, ${input.file.byteLength}, ${input.file},
+          ${options == null ? null : tx.json(options as postgres.JSONValue)}
         )
         RETURNING ${columns(tx)}
       `
@@ -226,23 +281,81 @@ export class PostgresImportRepository {
     return rows.map((row) => toSummary(row, this.kinds, false))
   }
 
-  /** The stored file of import `id`, or `null` once it is gone. */
-  async file(id: string): Promise<Uint8Array | null> {
-    const [row] = await this.sql<{ file: Uint8Array | null }[]>`
-      SELECT file FROM imports WHERE id = ${id}
-    `
-    return row?.file ?? null
+  /**
+   * Reads the stored file of `found` with its kind, for a check or a save's request, in a
+   * read-only transaction and with the import's own group and options. A file already gone, or a
+   * read that asks for input, is a refusal in words.
+   */
+  async read(kind: ImportKind, found: ImportSummary): Promise<Result<ImportRead, string>> {
+    return await this.sql.begin(`read only`, async (tx) => {
+      const [row] = await tx<{ file: Uint8Array | null }[]>`
+        SELECT file FROM imports WHERE id = ${found.id} AND group_id = ${found.groupId}
+      `
+      if (!row?.file) return { ok: false as const, error: `The file is gone` }
+      return await readRows(kind, row.file, {
+        tx,
+        importId: found.id,
+        groupId: found.groupId,
+        actorId: found.userId,
+        options: found.options,
+      })
+    })
   }
 
   /**
-   * Saves a read import under `mapping`: stores the mapping and queues the commit job. Asking again
-   * while it saves, or once it is saved, changes nothing and answers the import as it is.
+   * Answers what an import's read asked for: the kind's `readOptions` reads `raw` after the role
+   * check, as at the upload, its answer replaces the stored options, and the file is read again.
+   * Asking again while it is read answers the import as it is.
+   */
+  async requestRead(
+    groupId: string,
+    id: string,
+    actorId: number,
+    raw: Readonly<Record<string, string>>,
+  ): Promise<ImportSummary> {
+    return await this.sql.begin(async (tx) => {
+      const { row, role, kind } = await this.lockVisible(tx, groupId, id, actorId)
+      if (row.status === ImportStatus.READING) return toSummary(row, this.kinds)
+      if (row.status !== ImportStatus.NEEDS_INPUT) throw notReady(row.status)
+      if (!kind.readOptions) throw noOptions(kind)
+      const options = await kind.readOptions(tx, raw, { groupId, actorId, role })
+      const [updated] = await tx<ImportRow[]>`
+        UPDATE imports SET status = ${ImportStatus.READING},
+          options = ${options == null ? null : tx.json(options as postgres.JSONValue)},
+          input_reason = NULL, input_payload = NULL, read_at = NULL
+        WHERE id = ${id}
+        RETURNING ${columns(tx)}
+      `
+      await enqueueJob(tx, IMPORT_READ_JOB, id, { inMs: 0 })
+      await announceImport(tx, groupId, actorId, IMPORT_EVENTS.rereading)
+      return toSummary(updated, this.kinds)
+    })
+  }
+
+  /**
+   * Runs the kind's `review` over checked values in a read-only transaction: a check's look at the
+   * database, which writes nothing.
+   */
+  async review(
+    kind: ImportKind,
+    values: readonly unknown[],
+    context: ImportReviewContext,
+  ): Promise<ImportReview[]> {
+    return await this.sql.begin(`read only`, (tx) => reviewValues(kind, tx, values, context))
+  }
+
+  /**
+   * Saves a read import under `mapping`, the person's `choices` and the rows they `keep`: stores
+   * them and queues the commit job. Asking again while it saves, or once it is saved, changes
+   * nothing and answers the import as it is.
    */
   async requestCommit(
     groupId: string,
     id: string,
     actorId: number,
     mapping: ImportMapping,
+    choices?: ImportChoices,
+    keep?: readonly number[],
   ): Promise<ImportSummary> {
     return await this.sql.begin(async (tx) => {
       const { row } = await this.lockVisible(tx, groupId, id, actorId)
@@ -252,6 +365,8 @@ export class PostgresImportRepository {
       if (row.status !== ImportStatus.READY) throw notReady(row.status)
       const [updated] = await tx<ImportRow[]>`
         UPDATE imports SET status = ${ImportStatus.COMMITTING}, mapping = ${tx.json(mapping)},
+          choices = ${choices === undefined ? null : tx.json(choices)},
+          keep = ${keep === undefined ? null : tx.json([...keep])},
           commit_requested_at = CURRENT_TIMESTAMP
         WHERE id = ${id}
         RETURNING ${columns(tx)}
@@ -285,6 +400,8 @@ export class PostgresImportRepository {
         groupId,
         actorId,
         role,
+        options: JSON.parse(row.optionsJson ?? `null`),
+        choices: [],
         changeSequence: sequence,
         // An undo adds nothing, so no cap applies.
         allowances: UNLIMITED.limits,
@@ -295,6 +412,22 @@ export class PostgresImportRepository {
         RETURNING ${columns(tx)}
       `
       return toSummary(updated, this.kinds)
+    })
+  }
+
+  /**
+   * Deletes a read but unsaved import (`READY` or `NEEDS_INPUT`) with its file, in one transaction,
+   * for those who may save it; its `import_records` go by cascade (there are none before a save).
+   * Cancelling again finds no import.
+   */
+  async cancel(groupId: string, id: string, actorId: number): Promise<void> {
+    await this.sql.begin(async (tx) => {
+      const { row } = await this.lockVisible(tx, groupId, id, actorId)
+      if (row.status !== ImportStatus.READY && row.status !== ImportStatus.NEEDS_INPUT) {
+        throw notReady(row.status)
+      }
+      await announceImport(tx, groupId, actorId, IMPORT_EVENTS.cancelled)
+      await tx`DELETE FROM imports WHERE id = ${id} AND group_id = ${groupId}`
     })
   }
 
@@ -320,6 +453,11 @@ export class PostgresImportRepository {
   }
 }
 
+/** The refusal of options for a kind that reads none. */
+export function noOptions(kind: ImportKind): ImportError {
+  return new ImportError("INVALID_REQUEST", `${kind.label} import takes no options`)
+}
+
 /** The refusal of a step the import's status does not allow. */
 function notReady(status: ImportStatus): ImportError {
   const words: Record<ImportStatus, string> = {
@@ -329,6 +467,7 @@ function notReady(status: ImportStatus): ImportError {
     [ImportStatus.COMMITTING]: `The import is being saved`,
     [ImportStatus.COMMITTED]: `The import is saved already`,
     [ImportStatus.UNDONE]: `The import was undone`,
+    [ImportStatus.NEEDS_INPUT]: `The file needs an answer from you first`,
   }
   return new ImportError("VERSION_CONFLICT", words[status])
 }

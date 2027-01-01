@@ -1,14 +1,14 @@
 /**
- * Answers posted on GitHub (docs/engine-queue.md, "Answers posted on GitHub"): each live answer to
+ * Answers posted on GitHub (docs/queue-answers.md, "Answers posted on GitHub"): each live answer to
  * Now's "Needs you" goes once, as a comment, on the issue it is about, so the issue keeps the
  * owner's choice. The wording is the old engine's `answerComment` (`src/asks.ts`).
  *
  * @module
  */
 import type postgres from "postgres"
-import type { SecretScan } from "@server/engine-pushes/scan.ts"
-import { composeAnswer, ERROR_MAX, NEEDS_DECISION, quote } from "./answered.ts"
-import type { GitHub, IssueView } from "./github.ts"
+import type { SecretScan } from "@server/engine-pushes/+lib.ts"
+import { composeAnswer, ERROR_MAX, NEEDS_DECISION, pendingDecisions, quote } from "./answered.ts"
+import type { GitHub } from "./github.ts"
 import { hasLabel } from "./plan.ts"
 import { install } from "@server/engine-settings/install.ts"
 
@@ -38,15 +38,14 @@ export interface CommentStore {
   pending(): Promise<PendingAnswer[]>
   /**
    * Runs `post` while answer `id` is locked and still live and not commented, and marks it
-   * commented when `post` answers true. Answers false, without calling `post`, when the answer is
+   * commented for true or an issue needing cleanup. Returns false without posting when the answer is
    * gone. A throw from `post` leaves it unmarked and is thrown again.
    */
-  locked(id: string, post: () => Promise<boolean>): Promise<boolean>
-  /**
-   * Whether an open `decision` or `question` ask other than `askId` names `issue`, leaving out a
-   * GitHub question's mirror (source `github:question:…`), which only mirrors the label.
-   */
-  otherOpenDecision(issue: string, askId: string): Promise<boolean>
+  locked(id: string, post: () => Promise<boolean | string>): Promise<boolean>
+  /** One issue per outstanding label, including posts from earlier passes. */
+  pendingLabels(): Promise<string[]>
+  /** Recheck under lock. Returning false defers cleanup until another pass. */
+  cleanup(issue: string, remove: (open: boolean) => Promise<boolean>): Promise<void>
 }
 
 /** The marker that tells a posted answer's comment apart, so a crash after a post never repeats it. */
@@ -75,8 +74,9 @@ export const why = (error: unknown) =>
  * one line per answer that went wrong or stays unposted. Never throws: an answer GitHub or the
  * scan fails on stays unmarked and is tried again on the next pass. An `outside` or `injection`
  * ask's answer and one on an issue someone else opened are marked without a comment. After a post,
- * an answer to a decision or a question takes `needs-decision` off the issue unless another open
- * decision names it; a failed removal is a line and is not tried again.
+ * an answer to a decision or a question takes `needs-decision` off the issue unless an open decision
+ * or question has no answer or its answer can still be undone. Only label cleanup retries after
+ * publication commits.
  */
 export async function postAnswers(
   store: CommentStore,
@@ -91,8 +91,7 @@ export async function postAnswers(
     return [`could not read the owner's answers: ${why(error)}`]
   }
   for (const answer of pending) {
-    // The view a post or a found marker read, for the label; none when nothing went out.
-    const seen: { view?: IssueView } = {}
+    const failure = `could not post the owner's answer on ${answer.issue}`
     try {
       await store.locked(answer.id, async () => {
         if (answer.ask && UNPOSTED_KINDS.includes(answer.ask.kind)) return true
@@ -105,33 +104,44 @@ export async function postAnswers(
         const posted = view.comments.some((comment) =>
           comment.author?.login === install().owner && comment.body.includes(marker)
         )
-        if (posted) {
-          seen.view = view
-          return true
+        if (!posted) {
+          const body = answerComment(answer)
+          if (!await scan(body)) {
+            lines.push(`${failure}: the secret scan refused it`)
+            return false
+          }
+          await github.commentIssue(answer.issue, body)
         }
-        const body = answerComment(answer)
-        if (!await scan(body)) {
-          lines.push(
-            `could not post the owner's answer on ${answer.issue}: the secret scan refused it`,
-          )
-          return false
+        if (
+          answer.kind === `answer` && answer.ask && DECIDED_KINDS.includes(answer.ask.kind) &&
+          hasLabel(view, NEEDS_DECISION)
+        ) {
+          return answer.issue
         }
-        await github.commentIssue(answer.issue, body)
-        seen.view = view
         return true
       })
     } catch (error) {
-      lines.push(`could not post the owner's answer on ${answer.issue}: ${why(error)}`)
-      continue
+      lines.push(`${failure}: ${why(error)}`)
     }
-    const decided = answer.kind === `answer` && answer.ask &&
-      DECIDED_KINDS.includes(answer.ask.kind)
-    if (!seen.view || !decided || !hasLabel(seen.view, NEEDS_DECISION)) continue
+  }
+  let issues: string[]
+  try {
+    issues = await store.pendingLabels()
+  } catch (error) {
+    return [...lines, `could not read pending labels: ${why(error)}`]
+  }
+  for (const issue of issues) {
     try {
-      if (await store.otherOpenDecision(answer.issue, answer.ask!.id)) continue
-      await github.removeLabel(answer.issue, NEEDS_DECISION)
+      await store.cleanup(issue, async (open) => {
+        if (open) return false
+        const view = await github.viewIssue(issue)
+        if (view.author.login === install().owner && hasLabel(view, NEEDS_DECISION)) {
+          await github.removeLabel(issue, NEEDS_DECISION)
+        }
+        return true
+      })
     } catch (error) {
-      lines.push(`could not remove ${NEEDS_DECISION} from ${answer.issue}: ${why(error)}`)
+      lines.push(`could not remove ${NEEDS_DECISION} from ${issue}: ${why(error)}`)
     }
   }
   return lines
@@ -177,19 +187,39 @@ export const sqlCommentStore = (sql: postgres.Sql): CommentStore => ({
         WHERE id = ${id} AND undone_at IS NULL AND commented_at IS NULL
         FOR UPDATE`
       if (!row) return false
-      if (await post()) await tx`UPDATE ask_answers SET commented_at = now() WHERE id = ${id}`
+      const mark = await post()
+      if (mark) {
+        await tx`UPDATE ask_answers SET commented_at = now(),
+          pending_decision_issue = ${typeof mark === `string` ? mark : null} WHERE id = ${id}`
+      }
       return true
     }) as boolean
   },
-  async otherOpenDecision(issue, askId) {
-    const [row] = await sql`
-      SELECT 1 FROM (
-        SELECT id, issue, kind, source, closed_at FROM asks
-        UNION ALL SELECT id, issue, kind, source, closed_at FROM engine_asks
-      ) o
-      WHERE o.issue = ${issue} AND o.id <> ${askId} AND o.closed_at IS NULL
-        AND o.kind IN ('decision', 'question') AND o.source NOT LIKE 'github:question:%'
-      LIMIT 1`
-    return Boolean(row)
+  async pendingLabels() {
+    const rows = await sql<{ issue: string }[]>`
+      SELECT min(pending_decision_issue) AS issue FROM ask_answers
+      WHERE pending_decision_issue IS NOT NULL GROUP BY lower(pending_decision_issue)`
+    return rows.map(({ issue }) => issue)
+  },
+  async cleanup(issue, remove) {
+    await sql.begin(async (tx) => {
+      const rows = await tx<{ id: string; answered_at: Date }[]>`
+        SELECT id, answered_at FROM ask_answers WHERE lower(pending_decision_issue) = lower(${issue})
+        ORDER BY answered_at DESC, id FOR UPDATE`
+      if (!rows.length) return
+      // syncGithubAsks appends the UTC label time only when a question is asked again.
+      // Retire obsolete cleanup so even a later Mark done cannot remove the new label.
+      const [renewed] = await tx`
+        SELECT 1 FROM asks WHERE lower(issue) = lower(${issue}) AND closed_at IS NULL
+          AND kind = 'question' AND source LIKE 'github:question:%@%'
+          AND split_part(source, '@', -1) > ${rows[0].answered_at.toISOString()}
+        LIMIT 1`
+      if (!renewed) {
+        const [open] = await tx`${pendingDecisions(tx, issue, rows[0].id)} LIMIT 1`
+        if (!await remove(Boolean(open))) return
+      }
+      await tx`UPDATE ask_answers SET pending_decision_issue = NULL
+        WHERE id IN ${tx(rows.map(({ id }) => id))}`
+    })
   },
 })

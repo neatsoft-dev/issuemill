@@ -18,8 +18,8 @@ import {
   SHIPPED_HARNESS_DIR,
   WOODPECKER_PLACE,
 } from "./harness.ts"
-import { LEAD_BRIEF_FILE } from "@server/engine-queue/starter.ts"
-import { setInstall } from "@server/engine-settings/install.ts"
+import { LEAD_BRIEF_FILE } from "@server/engine-queue/+lib.ts"
+import { setInstall } from "@server/engine-settings/+lib.ts"
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { RUN as SAMPLE } from "./testing/sample.ts"
 
@@ -85,9 +85,9 @@ const LEAD_BRIEF_KINDS = [
   `A screen`,
   `A change a person sees`,
   `Focus, keyboard, form validation, overflow or layout`,
-  `A parity rule`,
   `Code moved into another process`,
   `A demo video`,
+  `A change that uses a shared library`,
   `A library bump`,
   `A generated file, a size budget or a renamed test`,
   `A library child`,
@@ -169,15 +169,31 @@ Deno.test(`the shipped rules define every skill and agent the lead brief names`,
   expect(rules).toContain(`<!-- gate-passed <full head commit> -->`)
 })
 
-Deno.test(`a planning run gets the harness too, and a read run never does`, () => {
+Deno.test(`the shipped rules give one parseable Issuemill origin for incidental issues`, async () => {
+  const rules = await Deno.readTextFile(`${SHIPPED_HARNESS_DIR}/rules.md`)
+  const examples = [...rules.matchAll(/<!-- issue-origin (.+?) -->/g)]
+  const fix = `Give one hidden JSON issue-origin example for incidental issues in harness/rules.md.`
+  expect(examples, fix).toHaveLength(1)
+  expect(JSON.parse(examples[0][1]), fix).toEqual({
+    v: 1,
+    provider: `unknown`,
+    model: `unknown`,
+    effort: `unknown`,
+    actor: `issuemill`,
+    trigger: `incidental`,
+    why: expect.stringMatching(/\S/),
+  })
+})
+
+Deno.test(`a write run gets the harness, and a read or planning run never does`, () => {
   const harness: Harness = { agents: {}, rulesFile: `/h/rules.md`, rules: `# Rules\n` }
-  expect(claudeArgs({ ...LEAD, mode: RunMode.Plan }, FLAG, MESSAGES, harness))
-    .toContain(`--append-system-prompt-file`)
   expect(claudeArgs({ ...LEAD, mode: RunMode.Write }, FLAG, MESSAGES, harness))
     .toContain(`--agents`)
-  const read = claudeArgs(RUN, FLAG, MESSAGES, harness)
-  expect(read).not.toContain(`--agents`)
-  expect(read).not.toContain(`--append-system-prompt-file`)
+  for (const mode of [RunMode.Read, RunMode.Plan]) {
+    const args = claudeArgs({ ...RUN, mode }, FLAG, MESSAGES, harness)
+    expect(args).not.toContain(`--agents`)
+    expect(args).not.toContain(`--append-system-prompt-file`)
+  }
 })
 
 Deno.test(`a folder of the installation's own passes its own agents and rules`, async () => {
@@ -259,6 +275,18 @@ Deno.test(`the lead brief's watch address names the installation's Woodpecker, o
   } finally {
     setInstall(TEST_INSTALL)
   }
+})
+
+Deno.test(`the lead brief shows a split step with two independent blockers`, async () => {
+  const brief = fillInstall(await Deno.readTextFile(LEAD_BRIEF_FILE))
+  const steps = [...brief.matchAll(/`agent-run link ([^<\s`]+) --blocked-by ([^<\s`]+)`/g)]
+  expect(steps).toHaveLength(2)
+  const [[, first, a], [, second, b]] = steps
+  expect(first).toBe(second)
+  expect(new Set([first, a, b]).size).toBe(3)
+  expect(brief).not.toContain(`agent-run link <later> --blocked-by <earlier>`)
+  expect(brief).toContain(`agent-run link <new> --blocked-by <open>`)
+  expect(brief).toContain(`Step of <owner/repo#n>`)
 })
 
 Deno.test(`the lead brief stays within 18,000 characters, because every turn of every run re-reads it`, async () => {

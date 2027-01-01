@@ -9,17 +9,20 @@ import type postgres from "postgres"
 import { sha256Hex } from "@spy4x/platform/tokens"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { deliver, type DeliverDeps } from "./deliver.ts"
+import type { SlackPushes } from "./slack.ts"
 import { GOOD_PER_DAY, type Push, PushKind, type PushOutcome } from "./push.ts"
 import { goodSent, noticeSent, recordPush } from "./store.ts"
 
 /** What sending and recording need. */
-export interface PushDeps extends DeliverDeps {
+export interface PushDeps extends Omit<DeliverDeps, `slack`> {
+  /** Notices already hold the host's one connection. Look up channels on it. */
+  slack?: (sql: postgres.Sql | postgres.TransactionSql) => SlackPushes
   sql: postgres.Sql
   now(): Date
 }
 
 /** Sends a push to the engine's topic; the port the run lifecycle and `engine:push` take. */
-export type Pusher = (push: Push, runId: string | null) => Promise<PushOutcome>
+export type Pusher = (push: Push, runId: string | null, askId?: string) => Promise<PushOutcome>
 
 /** Sends `push`, about run `runId` when given, and answers what came of it. */
 export async function sendPush(
@@ -56,7 +59,7 @@ export async function sendPush(
     sql: postgres.Sql | postgres.TransactionSql,
     noticeTitleHash: string | null,
   ): Promise<PushOutcome> {
-    const delivery = await deliver(deps, push)
+    const delivery = await deliver({ ...deps, slack: deps.slack?.(sql) }, push)
     if (!delivery.sent) return { sent: false, detail: delivery.reason }
     // Not live is the test topic on the owner's instances, and the person's own on a fresh install.
     const topic = delivery.live ? `the live topic` : `ENGINE_NTFY_TOPIC`
@@ -75,5 +78,5 @@ export async function sendPush(
 
 /** {@link sendPush} bound to its deps. */
 export function pusher(deps: PushDeps): Pusher {
-  return (push, runId) => sendPush(deps, push, runId)
+  return (push, runId, askId) => sendPush({ ...deps, askId }, push, runId)
 }

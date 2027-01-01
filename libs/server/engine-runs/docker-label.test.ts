@@ -38,7 +38,12 @@ async function fake(env: Record<string, string> = {}) {
   const dir = await Deno.makeTempDir()
   const commands: string[][] = []
   const containers: Record<string, string> = {}
-  const state = { config: ok(JSON.stringify({ name: `p`, services: { a: {}, b: {} } })) }
+  const state = {
+    config: ok(JSON.stringify({ name: `p`, services: { a: {}, b: {} } })),
+    /** What `docker volume ls` and `docker network ls` print. */
+    volumes: ``,
+    networks: ``,
+  }
   const runDir = join(dir, `runs`, ID)
   const deps: LabelDeps = {
     docker: `/usr/bin/docker`,
@@ -50,6 +55,8 @@ async function fake(env: Record<string, string> = {}) {
         const ids = command.slice(command.indexOf(`inspect`) + 3)
         return Promise.resolve(ok(ids.map((id) => containers[id]).join(`\n`) + `\n`))
       }
+      if (command.includes(`volume`)) return Promise.resolve(ok(state.volumes))
+      if (command.includes(`network`)) return Promise.resolve(ok(state.networks))
       return Promise.resolve(ok())
     },
     fs: runtimeFileSystem,
@@ -393,7 +400,7 @@ Deno.test(`shellQuote makes every argument one literal word through sh eval`, as
 async function shim(
   args: string[],
   env: Record<string, string>,
-  options: { fakeDeno?: boolean; copies?: number } = {},
+  options: { fakeDeno?: boolean; copies?: number; fail?: `head` | `grep`; binary?: boolean } = {},
 ) {
   const dir = await Deno.makeTempDir()
   try {
@@ -402,6 +409,15 @@ async function shim(
     const work = join(dir, `work`)
     for (const d of [fakeBin, link, work]) await Deno.mkdir(d)
     await Deno.symlink(SHIM, join(link, `docker`))
+    if (options.fail) {
+      // Fail only once so a shim that execs itself reaches the recording docker on retry.
+      const fail = options.fail === `head` ? `echo partial; exit 1` : `cat >/dev/null; exit 2`
+      await Deno.writeTextFile(
+        join(fakeBin, options.fail),
+        `#!/bin/sh\nmv "$0" "$0.used"\n${fail}\n`,
+        { mode: 0o755 },
+      )
+    }
     const copies = []
     for (let i = 0; i < (options.copies ?? 0); i++) {
       const copy = join(dir, `checkout${i}`, `infra`, `bin`)
@@ -424,6 +440,10 @@ async function shim(
     })
     const deno = [...(options.fakeDeno ? [denoBin] : []), dirname(Deno.execPath())]
     const PATH = [dirname(SHIM), ...copies, link, fakeBin, ...deno, `/usr/bin`, `/bin`]
+    if (options.binary) {
+      await Deno.symlink(`/usr/bin/true`, join(work, `docker`))
+      PATH.unshift(work)
+    }
     const output = await new Deno.Command(SHIM, {
       args,
       cwd: work,
@@ -434,6 +454,7 @@ async function shim(
     const got = await Deno.readTextFile(record).catch(() => null)
     return {
       code: output.code,
+      stderr: new TextDecoder().decode(output.stderr),
       got: got?.split(`\0`).slice(0, -1),
       denoRan: await Deno.stat(denoRan).then(() => true, () => false),
       left: [...Deno.readDirSync(work)].map((e) => e.name),
@@ -486,6 +507,21 @@ Deno.test(`the shim never starts deno for a run id or runs folder that would wid
   }
 })
 
+// https://github.com/spy4x/issuemill/issues/2618
+for (const fail of [`head`, `grep`] as const) {
+  Deno.test(`the shim stops lookup without forwarding when ${fail} fails`, async () => {
+    const result = await shim([`ps`], { AGENT_RUN_ID: `` }, { fail })
+    expect(result.got).toBeUndefined()
+    expect(result.code).not.toBe(0)
+    expect(result.stderr).toContain(SHIM)
+  })
+}
+
+Deno.test(`the shim forwards to the first executable even when it is binary`, async () => {
+  const result = await shim([`ps`], { AGENT_RUN_ID: `` }, { binary: true })
+  expect(result.code).toBe(0)
+})
+
 Deno.test(`the shim skips another checkout's copy of itself on PATH`, async () => {
   const result = await shim([`ps`], { AGENT_RUN_ID: `` }, { copies: 2 })
   expect([result.code, result.got]).toEqual([3, [`ps`]])
@@ -514,5 +550,117 @@ Deno.test(`the shim exits 127 when no other docker is on PATH`, async () => {
     expect(new TextDecoder().decode(output.stderr)).toMatch(/no docker on PATH besides/)
   } finally {
     await Deno.remove(tools, { recursive: true })
+  }
+})
+
+/** The override file's `x-kept` after `rewrite(args)`; `undefined` when it has none. */
+async function keptBy(
+  m: Awaited<ReturnType<typeof fake>>,
+  args = [`compose`, `-f`, `x.yml`, `up`],
+) {
+  expect((await rewrite(args, m.deps)).at(-2)).toBe(m.override)
+  return JSON.parse(await Deno.readTextFile(m.override))[`x-kept`]
+}
+
+Deno.test(`the override records the project's volumes and networks that were there before`, async () => {
+  const m = await fake()
+  try {
+    m.state.volumes = `p_data\np_cache\n`
+    m.state.networks = `p_default\n`
+    expect(await keptBy(m)).toEqual({ volumes: [`p_data`, `p_cache`], networks: [`p_default`] })
+    const filter = [`--filter`, `label=com.docker.compose.project=p`, `--format`, `{{.Name}}`]
+    expect(m.commands).toContainEqual([`/usr/bin/docker`, `volume`, `ls`, ...filter])
+    expect(m.commands).toContainEqual([`/usr/bin/docker`, `network`, `ls`, ...filter])
+  } finally {
+    await m.cleanup()
+  }
+})
+
+Deno.test(`a second command keeps the run's first record, not what the run made since`, async () => {
+  const m = await fake()
+  try {
+    m.state.volumes = `p_data\n`
+    await keptBy(m)
+    m.state.volumes = `p_data\np_made_by_the_run\n`
+    expect(await keptBy(m)).toEqual({ volumes: [`p_data`], networks: [] })
+  } finally {
+    await m.cleanup()
+  }
+})
+
+Deno.test(`a failing volume or network list leaves x-kept out and still labels`, async () => {
+  for (const failing of [`volume`, `network`]) {
+    const m = await fake()
+    try {
+      const run = m.deps.run
+      m.deps.run = (command) =>
+        command[1] === failing
+          ? Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `no daemon` })
+          : run(command)
+      expect(await keptBy(m), failing).toBeUndefined()
+      // Later lists work, but the run may have made volumes by now: still no record.
+      m.deps.run = run
+      expect(await keptBy(m), failing).toBeUndefined()
+    } finally {
+      await m.cleanup()
+    }
+  }
+})
+
+Deno.test(`a command for another daemon leaves x-kept out and still labels`, async () => {
+  const up = [`compose`, `-f`, `x.yml`, `up`]
+  const cases: [Record<string, string>, string[]][] = [
+    [{ DOCKER_HOST: `tcp://192.0.2.1:2375` }, up],
+    [{ DOCKER_CONTEXT: `ci` }, up],
+    [{ DOCKER_CONFIG: `/other` }, up],
+    [{}, [`--context`, `ci`, ...up]],
+    [{}, [`-H`, `tcp://192.0.2.1:2375`, ...up]],
+  ]
+  for (const [env, args] of cases) {
+    const m = await fake(env)
+    try {
+      expect(await keptBy(m, args), JSON.stringify([env, args])).toBeUndefined()
+      expect(m.commands.filter((c) => c.includes(`ls`))).toEqual([])
+    } finally {
+      await m.cleanup()
+    }
+  }
+})
+
+Deno.test(`a command for another daemon drops the record an earlier command made`, async () => {
+  const m = await fake()
+  try {
+    await keptBy(m)
+    expect(await keptBy(m, [`--context`, `ci`, `compose`, `-f`, `x.yml`, `up`])).toBeUndefined()
+  } finally {
+    await m.cleanup()
+  }
+})
+
+Deno.test(`an old override that cannot be read or parsed leaves x-kept out`, async () => {
+  const m = await fake()
+  try {
+    await keptBy(m)
+    const readText = () => Promise.reject(new Error(`permission denied`))
+    m.deps.fs = { ...runtimeFileSystem, readText }
+    expect(await keptBy(m)).toBeUndefined()
+    m.deps.fs = runtimeFileSystem
+    for (const text of [`not json`, `null`]) {
+      await Deno.writeTextFile(m.override, text)
+      expect(await keptBy(m), text).toBeUndefined()
+    }
+  } finally {
+    await m.cleanup()
+  }
+})
+
+Deno.test(`an old override without x-kept stays without it`, async () => {
+  const m = await fake()
+  try {
+    await Deno.mkdir(dirname(m.override), { recursive: true })
+    await Deno.writeTextFile(m.override, `{"services":{}}`)
+    expect(await keptBy(m)).toBeUndefined()
+  } finally {
+    await m.cleanup()
   }
 })

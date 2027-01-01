@@ -4,16 +4,19 @@ import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import {
   type Canon,
+  ghCli,
+  type GitHub,
   mergeAliases,
+  QueueStatus,
   readCurrentNames,
+  readItems,
+  REPO_IDENTITY_JQ,
   repoAliases,
+  type Rows,
   saveAliasMoves,
   saveRepoIds,
-} from "@server/engine-queue/aliases.ts"
-import type { Rows } from "@server/engine-queue/build.ts"
-import { ghCli, type GitHub, REPO_IDENTITY_JQ } from "@server/engine-queue/github.ts"
-import { QueueStatus } from "@server/engine-queue/queue.ts"
-import { readItems, saveUnlessChanged } from "@server/engine-queue/store.ts"
+  saveUnlessChanged,
+} from "@server/engine-queue/+lib.ts"
 import { type FakeGh, fakeGh, fakeRepoId } from "@server/engine-queue/testing/fake-gh.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
@@ -26,6 +29,7 @@ import { migratedSchema } from "./migrated-schema.ts"
  */
 
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
+type RepoIdentity = Awaited<ReturnType<GitHub[`repoIdentity`]>>
 
 /** Runs `body` on a reset schema with every migration applied. */
 const { withSchema } = migratedSchema({ max: 4 })
@@ -55,7 +59,7 @@ const row = (
 
 /** The `queue_projects` row of `old`, which the test registers; the migrations add others. */
 const oldRow = (sql: postgres.Sql | postgres.TransactionSql) =>
-  sql`SELECT project, repo_id FROM queue_projects WHERE project = 'old'`
+  sql`SELECT project, repo_id, repo_name FROM queue_projects WHERE project = 'old'`
 
 /** The queue rows as the tick reads them. */
 const readRows = async (tx: postgres.TransactionSql): Promise<Rows> => ({
@@ -196,6 +200,76 @@ Deno.test(`a shadow project sharing a live project's repository id maps to the l
   })
 })
 
+Deno.test(`a registered alias stays under the live project when GitHub later fails`, async () => {
+  await withSchema(async (sql) => {
+    await register(sql, `old`)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('next', 'acme/next')`
+    await aliasPass(sql, ghCli(renamed(`acme/next`).exec))
+    const saved = () => sql`SELECT * FROM queue_projects WHERE project = 'next'`
+    const first = await saved()
+    expect(first.map(({ repo_id, repo_name, shadow }) => [repo_id, repo_name, shadow])).toEqual([
+      [String(fakeRepoId(`acme/new`)), `acme/new`, true],
+    ])
+    const fake = fakeGh()
+    fake.failing.add(`acme/next`)
+    fake.failing.add(`acme/old`)
+    const { canon } = await aliasPass(sql, ghCli(fake.exec))
+    expect(canon(`acme/next#5`)).toBe(`acme/old#5`)
+    expect(await saved()).toEqual(first)
+  })
+})
+
+Deno.test(`a registered alias needs a matching queue id, even if an old name was reused`, async () => {
+  await withSchema(async (sql) => {
+    await register(sql, `old`)
+    await sql`UPDATE queue_projects SET repo_id = 7 WHERE project = 'old'`
+    await sql`INSERT INTO projects_added (name, repo) VALUES
+      ('next', 'acme/next'), ('other', 'acme/other'), ('unknown', 'acme/unknown')`
+    const fake = renamed(`acme/next`)
+    fake.failing.add(`acme/unknown`)
+    await aliasPass(sql, ghCli(fake.exec))
+    expect(
+      await sql`SELECT project FROM queue_projects
+      WHERE project IN ('next', 'other', 'unknown')`,
+    ).toEqual([])
+    expect(await oldRow(sql)).toEqual([{ project: `old`, repo_id: `7`, repo_name: null }])
+  })
+})
+
+Deno.test(`a registered alias matching the current name stays out of the gate sweep`, async () => {
+  await withSchema(async (sql) => {
+    await register(sql, `old`)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('New', 'acme/New')`
+    await aliasPass(sql, ghCli(renamed(`acme/New`).exec))
+    expect(await sql`SELECT project FROM queue_projects WHERE project = 'New'`).toEqual([])
+  })
+})
+
+Deno.test(`a registered alias removed before the save stays removed`, async () => {
+  await withSchema(async (sql) => {
+    await register(sql, `old`)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('next', 'acme/next')`
+    const { ids } = await repoAliases(sql, ghCli(renamed(`acme/next`).exec), [])
+    await sql`DELETE FROM projects_added WHERE name = 'next'`
+    await sql.begin((tx) => saveRepoIds(tx, ids))
+    expect(await sql`SELECT project FROM queue_projects WHERE project = 'next'`).toEqual([])
+  })
+})
+
+Deno.test(`a registered alias keeps the id and settings written before the save`, async () => {
+  await withSchema(async (sql) => {
+    await register(sql, `old`)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('next', 'acme/next')`
+    const { ids } = await repoAliases(sql, ghCli(renamed(`acme/next`).exec), [])
+    await register(sql, `next`)
+    await sql`UPDATE queue_projects SET repo_id = 7, merge_on_green = TRUE WHERE project = 'next'`
+    const saved = () => sql`SELECT * FROM queue_projects WHERE project = 'next'`
+    const before = await saved()
+    await sql.begin((tx) => saveRepoIds(tx, ids))
+    expect(await saved()).toEqual(before)
+  })
+})
+
 Deno.test(`the repository id is stored once and read once per instance`, async () => {
   await withSchema(async (sql) => {
     await register(sql, `old`)
@@ -209,7 +283,7 @@ Deno.test(`the repository id is stored once and read once per instance`, async (
     ])
     expect(new Set(fake.calls.map(String)).size).toBe(fake.calls.length)
     expect(await oldRow(sql)).toEqual([
-      { project: `old`, repo_id: String(fakeRepoId(`acme/new`)) },
+      { project: `old`, repo_id: String(fakeRepoId(`acme/new`)), repo_name: `acme/new` },
     ])
   })
 })
@@ -226,7 +300,7 @@ Deno.test(`a project whose repository cannot be read is not aliased, and is read
       `could not read the repository of acme/old: gh api failed: HTTP 502: Bad Gateway`,
     ])
     expect(first.canon(`acme/new#5`)).toBe(`acme/new#5`)
-    expect(await oldRow(sql)).toEqual([{ project: `old`, repo_id: null }])
+    expect(await oldRow(sql)).toEqual([{ project: `old`, repo_id: null, repo_name: null }])
     fake.failing.delete(`acme/old`)
     expect((await aliasPass(sql, github)).lines).toEqual([`renamed acme/new#5 to acme/old#5`])
   })
@@ -247,9 +321,11 @@ Deno.test(`reading the aliases and merging the rows write nothing until the save
         [`acme/new#5`, false],
         [`acme/new#6`, true],
       ])
-      expect(ids).toContainEqual({ project: `old`, id: fakeRepoId(`acme/new`) })
+      expect(ids).toContainEqual(
+        { project: `old`, id: fakeRepoId(`acme/new`), name: `acme/new`, own: true },
+      )
       expect(await rows()).toEqual(before)
-      expect(await oldRow(tx)).toEqual([{ project: `old`, repo_id: null }])
+      expect(await oldRow(tx)).toEqual([{ project: `old`, repo_id: null, repo_name: null }])
     })
   })
 })
@@ -294,31 +370,140 @@ Deno.test(`a refused rename leaves the next alias of that issue renamed, not del
   })
 })
 
-// READ COMMITTED shows the version guard alone; REPEATABLE READ, as the tick runs, refuses with a
-// serialization failure first.
-for (const isolation of [`READ COMMITTED`, `REPEATABLE READ`]) {
-  for (const move of [`rename`, `delete`]) {
-    for (const change of [`changed`, `deleted`]) {
-      Deno.test(`a row ${change} by another writer after the read survives its ${move}, ${isolation}`, async () => {
-        await withSchema(async (sql) => {
-          await register(sql, `old`)
-          await row(sql, `acme/new#5`)
-          if (move === `delete`) await row(sql, `acme/old#5`)
-          const github = ghCli(renamed().exec)
-          const lines = await sql.begin(`ISOLATION LEVEL ${isolation}`, async (tx) => {
-            const { canon } = await repoAliases(tx, github, [])
-            const { moves } = await mergeAliases(tx, await readRows(tx), canon)
-            await (change === `changed`
-              ? sql`UPDATE queue_items SET title = 'theirs', updated_at = ${new Date(0)}
-                  WHERE issue = 'acme/new#5'`
-              : sql`DELETE FROM queue_items WHERE issue = 'acme/new#5'`)
-            return (await saveAliasMoves(tx, moves, NOW)).lines
-          })
-          expect(lines).toEqual([`kept acme/new#5 as it changed during the pass`])
-          const theirs = await sql`SELECT title FROM queue_items WHERE issue = 'acme/new#5'`
-          expect(theirs.map((r) => r.title)).toEqual(change === `changed` ? [`theirs`] : [])
+for (const move of [`rename`, `delete`]) {
+  for (const change of [`changed`, `deleted`]) {
+    Deno.test(`a row ${change} by another writer after the read survives its ${move}`, async () => {
+      await withSchema(async (sql) => {
+        await register(sql, `old`)
+        await row(sql, `acme/new#5`)
+        if (move === `delete`) await row(sql, `acme/old#5`)
+        const github = ghCli(renamed().exec)
+        const lines = await sql.begin(async (tx) => {
+          const { canon } = await repoAliases(tx, github, [])
+          const { moves } = await mergeAliases(tx, await readRows(tx), canon)
+          await (change === `changed`
+            ? sql`UPDATE queue_items SET title = 'theirs', updated_at = ${new Date(0)}
+                WHERE issue = 'acme/new#5'`
+            : sql`DELETE FROM queue_items WHERE issue = 'acme/new#5'`)
+          return (await saveAliasMoves(tx, moves, NOW)).lines
         })
+        expect(lines).toEqual([`kept acme/new#5 as it changed during the pass`])
+        const theirs = await sql`SELECT title FROM queue_items WHERE issue = 'acme/new#5'`
+        expect(theirs.map((r) => r.title)).toEqual(change === `changed` ? [`theirs`] : [])
       })
-    }
+    })
   }
 }
+
+/** A `gh` answering each repository in `answers` with its value, `null` failing the read. */
+function answering(answers: Record<string, RepoIdentity | null>): GitHub {
+  const github = ghCli(fakeGh().exec)
+  const read = github.repoIdentity
+  github.repoIdentity = (repo) => {
+    if (!(repo in answers)) return read(repo)
+    const answer = answers[repo]
+    return answer ? Promise.resolve(answer) : Promise.reject(new Error(`HTTP 502`))
+  }
+  return github
+}
+
+/** Registers `project` with a stored identity. */
+const known = async (sql: postgres.Sql, project: string, id: number, name: string | null) => {
+  await register(sql, project)
+  await sql`UPDATE queue_projects SET repo_id = ${id}, repo_name = ${name}
+    WHERE project = ${project}`
+}
+
+/** `project`'s stored identity, with the row version that any write of the row changes. */
+const identity = async (sql: postgres.Sql, project = `old`) => {
+  const [row] = await sql`SELECT repo_id, repo_name, xmin::TEXT AS version
+    FROM queue_projects WHERE project = ${project}`
+  return { id: row.repo_id, name: row.repo_name, version: row.version }
+}
+
+Deno.test(`a pass stores each project's current name, renamed or not`, async () => {
+  await withSchema(async (sql) => {
+    await register(sql, `old`)
+    await register(sql, `seed`)
+    await aliasPass(sql, ghCli(renamed().exec))
+    expect([(await identity(sql)).name, (await identity(sql, `seed`)).name])
+      .toEqual([`acme/new`, `acme/seed`])
+  })
+})
+
+Deno.test(`a row with an id and no name gets its name, and the same answer writes nothing`, async () => {
+  await withSchema(async (sql) => {
+    await known(sql, `old`, 7, null)
+    const github = answering({ "acme/old": { id: 7, name: `acme/new` } })
+    await aliasPass(sql, github)
+    const first = await identity(sql)
+    expect([first.id, first.name]).toEqual([`7`, `acme/new`])
+    const { ids } = await repoAliases(sql, github, [])
+    expect(ids.filter(({ project }) => project === `old`)).toEqual([])
+    await aliasPass(sql, github)
+    expect(await identity(sql)).toEqual(first)
+  })
+})
+
+Deno.test(`a second rename replaces the stored name`, async () => {
+  await withSchema(async (sql) => {
+    await known(sql, `old`, 7, `acme/new`)
+    await aliasPass(sql, answering({ "acme/old": { id: 7, name: `acme/newer` } }))
+    expect((await identity(sql)).name).toBe(`acme/newer`)
+  })
+})
+
+Deno.test(`a failed read keeps the name until another name with the stored id answers`, async () => {
+  await withSchema(async (sql) => {
+    await known(sql, `old`, 7, `acme/new`)
+    const before = await identity(sql)
+    await aliasPass(sql, answering({ "acme/old": null }))
+    expect(await identity(sql)).toEqual(before)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('next', 'acme/next')`
+    const sibling = { id: 7, name: `acme/newer` }
+    await aliasPass(sql, answering({ "acme/old": null, "acme/next": sibling }))
+    expect((await identity(sql)).name).toBe(`acme/newer`)
+  })
+})
+
+Deno.test(`an answer with another id than the stored one writes nothing`, async () => {
+  await withSchema(async (sql) => {
+    await known(sql, `old`, 7, `acme/new`)
+    await known(sql, `seed`, 8, null)
+    const before = [await identity(sql), await identity(sql, `seed`)]
+    await aliasPass(
+      sql,
+      answering({
+        "acme/old": { id: 9, name: `acme/other` },
+        "acme/seed": { id: 9, name: `acme/other` },
+      }),
+    )
+    expect([await identity(sql), await identity(sql, `seed`)]).toEqual(before)
+  })
+})
+
+Deno.test(`an id another writer stored before the save keeps that row as it is`, async () => {
+  await withSchema(async (sql) => {
+    await register(sql, `old`)
+    const { ids } = await repoAliases(sql, ghCli(renamed().exec), [])
+    await sql`UPDATE queue_projects SET repo_id = 7 WHERE project = 'old'`
+    const before = await identity(sql)
+    await sql.begin((tx) => saveRepoIds(tx, ids))
+    expect(await identity(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a current name another project is registered under is still stored`, async () => {
+  await withSchema(async (sql) => {
+    await register(sql, `old`)
+    await register(sql, `new`)
+    await aliasPass(
+      sql,
+      answering({
+        "acme/old": { id: 7, name: `acme/new` },
+        "acme/new": { id: 9, name: `acme/new` },
+      }),
+    )
+    expect((await identity(sql)).name).toBe(`acme/new`)
+  })
+})

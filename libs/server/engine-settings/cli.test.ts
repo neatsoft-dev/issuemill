@@ -1,7 +1,14 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { Provider } from "@domain/engine"
-import { type EngineSettings, main, NO_BUDGET, type SettingsStore } from "./cli.ts"
+import {
+  type EngineSettings,
+  main,
+  NO_BUDGET,
+  SETTINGS,
+  settingsAction,
+  type SettingsStore,
+} from "./cli.ts"
 
 const NOW = new Date(`2026-11-27T20:00:00Z`)
 const PERSONAL = `019ac9a0-0000-7000-8000-000000000001`
@@ -12,17 +19,16 @@ const TWIN_TOO = `019ac9a0-0000-7000-8000-000000000004`
 const settings = (): EngineSettings => ({
   pause: { reason: null, until: null },
   ceiling: 3,
-  loadLimits: { pressure: 80, ci: 6, pressureOther: 60, ciOther: 4, finishCap: 2 },
+  loadLimits: { pressure: 80 },
   priorities: {
     order: [`ringmaster-next`, `seed`],
     weights: { "ringmaster-next": 3, seed: 1 },
-    focus: [],
-    mode: `share`,
     waitHours: 6,
   },
   signedIn: [`personal`, `work`],
   providers: { personal: Provider.Claude, work: Provider.Claude },
   commands: [{ account: `personal`, command: `claude-as personal` }],
+  accountPauses: [],
   usage: [{
     account: `personal`,
     session: 40,
@@ -66,13 +72,24 @@ const settings = (): EngineSettings => ({
     { id: TWIN, name: `Twin`, accounts: [], projects: [], limitUsd: 0, todayUsd: 0 },
     { id: TWIN_TOO, name: `Twin`, accounts: [], projects: [], limitUsd: 0, todayUsd: 0 },
   ],
+  workstationCpu: {
+    settings: { selection: `automatic`, focus: 100, normal: 100, away: 100 },
+    configured: false,
+    status: null,
+  },
 })
 
 /**
- * A store over {@link settings} that records every set; `limitNow` is the group limit a set finds.
+ * A store over {@link settings} that records every set; `limitNow` is the group limit a set finds,
+ * `liveByRepoId` the live project stored under each GitHub repository id.
  */
 function fakeStore(
-  options: { owner?: number | null; limitNow?: number; state?: EngineSettings } = {},
+  options: {
+    owner?: number | null
+    limitNow?: number
+    state?: EngineSettings
+    liveByRepoId?: Record<number, string>
+  } = {},
 ) {
   const calls: { name: string; args: unknown[] }[] = []
   const record = (name: string) => (...args: unknown[]) => {
@@ -82,6 +99,7 @@ function fakeStore(
   const store = {
     owner: () => Promise.resolve(options.owner === undefined ? 1 : options.owner),
     read: () => Promise.resolve(options.state ?? settings()),
+    liveProjectOfRepo: (id: number) => Promise.resolve(options.liveByRepoId?.[id] ?? null),
     setPause: record(`setPause`),
     setCeiling: record(`setCeiling`),
     setLoadLimits: record(`setLoadLimits`),
@@ -96,6 +114,7 @@ function fakeStore(
       calls.push({ name: `setAccountCommand`, args })
       return Promise.resolve({ set: `setAccountCommand` })
     },
+    setAccountPause: record(`setAccountPause`),
     setGroupLimit: (group: string, value: number, expected: number, ...rest: unknown[]) => {
       calls.push({ name: `setGroupLimit`, args: [group, value, expected, ...rest] })
       const current = options.limitNow ?? expected
@@ -115,8 +134,21 @@ function fakeStore(
   return { store, calls }
 }
 
-const run = (line: string, store: SettingsStore) =>
-  main(line ? line.split(` `) : [], { store, now: () => NOW })
+/** GitHub answering every repository with `id`, or rejecting with `failure`; records each read. */
+function fakeGithub(id = 1, failure?: string) {
+  const reads: string[] = []
+  const github = {
+    repoIdentity: (repo: string) => {
+      reads.push(repo)
+      if (failure) return Promise.reject(new Error(failure))
+      return Promise.resolve({ id, name: repo })
+    },
+  }
+  return { github, reads }
+}
+
+const run = (line: string, store: SettingsStore, github = fakeGithub().github) =>
+  main(line ? line.split(` `) : [], { store, github, now: () => NOW })
 
 Deno.test(`no arguments prints every setting the store reads and exits 0`, async () => {
   const { store, calls } = fakeStore()
@@ -188,6 +220,10 @@ Deno.test(`an unknown setting, a missing or unknown project and a stray flag exi
     [`set lead-limit 2 --project nope`, `unknown project "nope"; one of: ringmaster-next, seed`],
     [`set ceiling 2 --until 2026-11-28T08:00:00Z`, `only pause takes --until`],
     [`set ceiling 2 --force`, `unknown flag --force`],
+    [`set lead-limit 2 --project --group x`, `--project takes a value`],
+    [`set pause busy --until --project`, `--until takes a value`],
+    [`set group-limit 2 --group --force`, `--group takes a value`],
+    [`set account-pause busy --account --force`, `--account takes a value`],
     [`set ceiling`, `usage: engine:settings`],
     [`ceiling 2`, `usage: engine:settings`],
   ]
@@ -198,6 +234,58 @@ Deno.test(`an unknown setting, a missing or unknown project and a stray flag exi
     expect((outcome.body as { error: string }).error).toContain(error)
     expect(calls).toEqual([])
   }
+})
+
+Deno.test(`on and off are read in any letter case by every setting that takes them`, async () => {
+  for (const off of [`off`, `Off`, `OFF`]) {
+    const { store, calls } = fakeStore()
+    const lines = [
+      `set pause ${off}`,
+      `set stop ${off} --project seed`,
+      `set account-pause ${off} --account work`,
+      `set command ${off} --account work`,
+      `set checks ${off} --project seed`,
+      `set live ${off} --project seed`,
+      `set review ${off} --project seed`,
+      `set merge-on-green ${off} --project seed`,
+      `set merge-without-ci ${off} --project seed`,
+    ]
+    for (const line of lines) {
+      expect({ line, code: (await run(line, store)).code }).toEqual({ line, code: 0 })
+    }
+    expect(calls.map(({ name, args }) => [name, args[name === `setPause` ? 0 : 1]])).toEqual([
+      [`setPause`, null],
+      [`setProjectStop`, null],
+      [`setAccountPause`, null],
+      [`setAccountCommand`, null],
+      [`setProjectChecks`, { required: [] }],
+      [`setProjectLive`, false],
+      [`setProjectReview`, false],
+      [`setProjectChecks`, { merging: false }],
+      [`setProjectChecks`, { withoutCi: false }],
+    ])
+  }
+  const { store, calls } = fakeStore()
+  await run(`set review On --project seed`, store)
+  await run(`set live ON --project seed`, store)
+  expect(calls.map(({ args }) => args[1])).toEqual([true, true])
+})
+
+Deno.test(`a reason that only holds the word off, or starts with one dash, is still a reason`, async () => {
+  for (const reason of [`Off for lunch`, `cut off`, `-off`]) {
+    const { store, calls } = fakeStore()
+    expect((await run(`set pause ${reason}`, store)).code).toBe(0)
+    expect((await run(`set stop ${reason} --project seed`, store)).code).toBe(0)
+    expect((await run(`set account-pause ${reason} --account work`, store)).code).toBe(0)
+    expect(calls.map(({ name, args }) => args[name === `setPause` ? 0 : 1]))
+      .toEqual([reason, reason, reason])
+  }
+})
+
+Deno.test(`a flag's value and a group's name may start with one dash`, () => {
+  expect(settingsAction([`set`, `lead-limit`, `2`, `--project`, `-x`]))
+    .toMatchObject({ set: { project: `-x` } })
+  expect(settingsAction([`group`, `create`, `-x`])).toEqual({ create: `-x` })
 })
 
 Deno.test(`a set with no live administrator to act as exits 1 unwritten`, async () => {
@@ -295,16 +383,14 @@ Deno.test(`a check rule the API's body refuses exits 1 without calling a setter`
   }
 })
 
-Deno.test(`a load limit or a weight changes only its own key of the values in force`, async () => {
+Deno.test(`the CPU limit is set over the one in force, and a weight changes only its own key`, async () => {
   const { store, calls } = fakeStore()
-  expect((await run(`set finish-cap 3`, store)).code).toBe(0)
+  expect((await run(`set load-pressure 70`, store)).code).toBe(0)
   expect((await run(`set weight 5 --project seed`, store)).code).toBe(0)
-  expect((await run(`set focus on --project seed`, store)).code).toBe(0)
   const now = settings()
   expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
-    [{ ...now.loadLimits, finishCap: 3 }, now.loadLimits],
+    [{ pressure: 70 }, now.loadLimits],
     [{ ...now.priorities, weights: { "ringmaster-next": 3, seed: 5 } }, now.priorities],
-    [{ ...now.priorities, focus: [`seed`] }, now.priorities],
   ])
 })
 
@@ -379,6 +465,10 @@ Deno.test(`a group command with a missing word, no owner, or an unknown account 
     [`group create`, `usage: engine:settings`, {}],
     [`group move-account work`, `usage: engine:settings`, {}],
     [`group rename Personal Home`, `usage: engine:settings`, {}],
+    [`group create --help`, `unknown flag --help`, {}],
+    [`group create Client --force`, `unknown flag --force`, {}],
+    [`group move-account --force Personal`, `unknown flag --force`, {}],
+    [`group move-account work --group Personal`, `unknown flag --group`, {}],
     [`group create Home`, `no live administrator`, { owner: null }],
     [`group move-account work Personal`, `no live administrator`, { owner: null }],
     [`group move-account work Nope`, `unknown group "Nope"`, {}],
@@ -400,6 +490,7 @@ Deno.test(`command sets a signed-in account's command, its words joined by singl
   const { store, calls } = fakeStore({ owner: 7 })
   const outcome = await main([`set`, `command`, `claude-as`, `work`, `--account`, `work`], {
     store,
+    github: fakeGithub().github,
     now: () => NOW,
   })
   expect(outcome).toEqual({
@@ -421,6 +512,7 @@ Deno.test(`command of a non-Claude account exits 1 with nothing saved, whether i
     })
     const outcome = await main([`set`, `command`, ...value.split(` `), `--account`, `codex`], {
       store,
+      github: fakeGithub().github,
       now: () => NOW,
     })
     expect(outcome.code).toBe(1)
@@ -457,9 +549,217 @@ Deno.test(`a command with a control character, of an account not signed in, or w
   ]
   for (const [args, error] of cases) {
     const { store, calls } = fakeStore()
-    const outcome = await main(args, { store, now: () => NOW })
+    const outcome = await main(args, { store, github: fakeGithub().github, now: () => NOW })
     expect(outcome.code).toBe(1)
     expect((outcome.body as { error: string }).error).toContain(error)
     expect(calls).toEqual([])
   }
+})
+
+/** The settings with `personal` paused, which has also lost its sign-in. */
+const pausedSettings = (): EngineSettings => ({
+  ...settings(),
+  signedIn: [`work`],
+  accountPauses: [{ account: `personal`, reason: `saving quota`, until: null }],
+})
+
+// spy4x/issuemill#2125: the owner keeps an account's quota for manual work.
+Deno.test(`account-pause pauses a signed-in account as the owner, with or without an end, and off resumes`, async () => {
+  const { store, calls } = fakeStore({ owner: 7 })
+  const until = `2026-11-28T08:00:00Z`
+  expect((await run(`set account-pause saving quota --account work`, store)).code).toBe(0)
+  expect(
+    (await run(`set account-pause saving quota --account work --until ${until}`, store)).code,
+  ).toBe(0)
+  expect((await run(`set account-pause off --account work`, store)).code).toBe(0)
+  const actor = { userId: 7, requestId: expect.any(String) }
+  expect(calls).toEqual([
+    { name: `setAccountPause`, args: [`work`, `saving quota`, null, actor, null, NOW] },
+    { name: `setAccountPause`, args: [`work`, `saving quota`, null, actor, new Date(until), NOW] },
+    { name: `setAccountPause`, args: [`work`, null, null, actor, null, NOW] },
+  ])
+})
+
+Deno.test(`account-pause resumes a paused account that lost its sign-in, with its reason as expected`, async () => {
+  const { store, calls } = fakeStore({ state: pausedSettings() })
+  expect((await run(`set account-pause off --account personal`, store)).code).toBe(0)
+  expect(calls.map(({ args }) => args.slice(0, 3))).toEqual([
+    [`personal`, null, { reason: `saving quota`, until: null }],
+  ])
+})
+
+// spy4x/issuemill#2222: the server compares the end too, so the CLI sends the one it read.
+Deno.test(`pause off over a timed pause expects the reason and the end it read`, async () => {
+  const until = `2026-11-28T08:00:00.000Z`
+  const state = { ...settings(), pause: { reason: `busy`, until } }
+  const { store, calls } = fakeStore({ state })
+  expect((await run(`set pause off`, store)).code).toBe(0)
+  expect(calls.map(({ args }) => args[1])).toEqual([{ reason: `busy`, until: new Date(until) }])
+})
+
+Deno.test(`account-pause off over a timed pause expects the reason and the end it read`, async () => {
+  const until = `2026-11-28T08:00:00.000Z`
+  const state = { ...settings(), accountPauses: [{ account: `work`, reason: `busy`, until }] }
+  const { store, calls } = fakeStore({ state })
+  expect((await run(`set account-pause off --account work`, store)).code).toBe(0)
+  expect(calls.map(({ args }) => args[2])).toEqual([{ reason: `busy`, until: new Date(until) }])
+})
+
+Deno.test(`account-pause with a bad reason or end, off with an end, or an unknown or missing account exits 1 unwritten`, async () => {
+  const set = (value: string, ...flags: string[]) => [`set`, `account-pause`, value, ...flags]
+  const work = [`--account`, `work`]
+  const cases: [string[], string][] = [
+    [set(`x`, ...work, `--until`, `2026-11-27T20:00:00Z`), `nothing was saved`],
+    [set(`x`, ...work, `--until`, `2027-11-28T20:00:01Z`), `nothing was saved`],
+    [set(`x`, ...work, `--until`, `2026-11-28`), `nothing was saved`],
+    [set(`off`, ...work, `--until`, `2026-11-28T08:00:00Z`), `nothing was saved`],
+    [set(`  `, ...work), `1 to 300 characters`],
+    [set(`x`.repeat(301), ...work), `1 to 300 characters`],
+    [set(`x`, `--account`, `nobody`), `no sign-in on this machine`],
+    [set(`x`), `account-pause needs --account`],
+  ]
+  for (const [args, error] of cases) {
+    const { store, calls } = fakeStore()
+    const outcome = await main(args, { store, github: fakeGithub().github, now: () => NOW })
+    expect(outcome.code).toBe(1)
+    expect((outcome.body as { error: string }).error).toContain(error)
+    expect(calls).toEqual([])
+  }
+  const { store, calls } = fakeStore()
+  const longest = set(`x`, ...work, `--until`, `2027-11-28T20:00:00Z`)
+  expect((await main(longest, { store, github: fakeGithub().github, now: () => NOW })).code).toBe(0)
+  expect(calls.length).toBe(1)
+})
+
+Deno.test(`account-pause that changed since the read exits 1 with the account's state now`, async () => {
+  const outcomeNow = async (current: string | null) => {
+    const { store } = fakeStore()
+    store.setAccountPause = () => Promise.resolve({ outcome: `changed`, current })
+    const outcome = await run(`set account-pause x --account work`, store)
+    expect(outcome.code).toBe(1)
+    return (outcome.body as { error: string }).error
+  }
+  expect(await outcomeNow(`saving quota`)).toContain(`now paused: saving quota`)
+  expect(await outcomeNow(null)).toContain(`now not paused`)
+})
+
+Deno.test(`account-pause that returns not_found exits 1 with a refusal`, async () => {
+  const { store } = fakeStore()
+  store.setAccountPause = () => Promise.resolve({ outcome: `not_found` })
+  const outcome = await run(`set account-pause x --account work`, store)
+  expect(outcome.code).toBe(1)
+  expect((outcome.body as { error: string }).error).toContain(`work was not found`)
+})
+
+/** A value each per-project setting takes. */
+const PROJECT_VALUES: Record<string, string> = {
+  live: `on`,
+  review: `on`,
+  checks: `test`,
+  "merge-without-ci": `on`,
+  "merge-on-green": `on`,
+  "merge-all": `on`,
+  "manual-only": `on`,
+  "restart-main": `on`,
+  stop: `broken`,
+  "lead-limit": `1`,
+  account: `personal`,
+  weight: `2`,
+}
+
+/** `seed` is shadow, and GitHub knows its repository by the id `ringmaster-next` is live under. */
+const TWINS = { liveByRepoId: { 7: `ringmaster-next` } }
+
+const ALIAS_REFUSAL = `spy4x/seed runs as "ringmaster-next"; use --project ringmaster-next; ` +
+  `nothing was saved`
+
+Deno.test(`every per-project setting through an alias of a live project is refused and writes nothing`, async () => {
+  expect(Object.keys(PROJECT_VALUES).sort()).toEqual(
+    Object.keys(SETTINGS).filter((name) => SETTINGS[name].perProject).sort(),
+  )
+  for (const [name, value] of Object.entries(PROJECT_VALUES)) {
+    for (const project of [`seed`, `spy4x/seed`]) {
+      const { store, calls } = fakeStore(TWINS)
+      const { github, reads } = fakeGithub(7)
+      const outcome = await run(`set ${name} ${value} --project ${project}`, store, github)
+      expect(outcome).toEqual({ code: 1, body: { success: false, error: ALIAS_REFUSAL } })
+      expect(reads).toEqual([`spy4x/seed`])
+      expect(calls).toEqual([])
+    }
+  }
+})
+
+Deno.test(`a set on a shadow project is refused and writes nothing when GitHub cannot be asked`, async () => {
+  const { store, calls } = fakeStore(TWINS)
+  const { github } = fakeGithub(7, `gh: HTTP 502`)
+  expect(await run(`set checks test --project seed`, store, github)).toEqual({
+    code: 1,
+    body: {
+      success: false,
+      error: `GitHub could not be asked whether spy4x/seed is another name of a live project: ` +
+        `gh: HTTP 502; nothing was saved`,
+    },
+  })
+  expect(calls).toEqual([])
+})
+
+Deno.test(`a shadow project with a repository of its own is set`, async () => {
+  const { store, calls } = fakeStore(TWINS)
+  const { github, reads } = fakeGithub(8)
+  expect((await run(`set checks test --project seed`, store, github)).code).toBe(0)
+  expect(reads).toEqual([`spy4x/seed`])
+  expect(calls.map(({ name }) => name)).toEqual([`setProjectChecks`])
+})
+
+Deno.test(`GitHub is not asked for a live project, a project with no repository, or with no live twin possible`, async () => {
+  const noRepo = settings()
+  noRepo.projects[1].repo = null
+  const allShadow = settings()
+  allShadow.projects[0].live = false
+  const cases: [string, EngineSettings][] = [
+    [`set checks test --project ringmaster-next`, settings()],
+    [`set checks test --project seed`, noRepo],
+    [`set checks test --project seed`, allShadow],
+    [`set ceiling 2`, settings()],
+    [``, settings()],
+  ]
+  for (const [line, state] of cases) {
+    const { store } = fakeStore({ ...TWINS, state })
+    const { github, reads } = fakeGithub(7, `must not be asked`)
+    expect((await run(line, store, github)).code).toBe(0)
+    expect(reads).toEqual([])
+  }
+})
+
+Deno.test(`manual-only accepts only on and off for the named project`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set manual-only on --project seed`, store)).code).toBe(0)
+  expect((await run(`set manual-only off --project seed`, store)).code).toBe(0)
+  expect((await run(`set manual-only maybe --project seed`, store)).code).toBe(1)
+  expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
+    [`seed`, { manualOnly: true }],
+    [`seed`, { manualOnly: false }],
+  ])
+})
+
+Deno.test(`merge-all only changes the named project's merge pace`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set merge-all on --project seed`, store)).code).toBe(0)
+  expect((await run(`set merge-all off --project seed`, store)).code).toBe(0)
+  expect((await run(`set merge-all maybe --project seed`, store)).code).toBe(1)
+  expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
+    [`seed`, { mergeAll: true }],
+    [`seed`, { mergeAll: false }],
+  ])
+})
+
+Deno.test(`restart-main accepts only on and off for the named project`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set restart-main on --project seed`, store)).code).toBe(0)
+  expect((await run(`set restart-main off --project seed`, store)).code).toBe(0)
+  expect((await run(`set restart-main maybe --project seed`, store)).code).toBe(1)
+  expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
+    [`seed`, { restartMain: true }],
+    [`seed`, { restartMain: false }],
+  ])
 })

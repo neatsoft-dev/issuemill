@@ -54,6 +54,8 @@ export default {
   },
   "EmailCodeMail.ignore":
     "Если это были не вы, просто не обращайте внимания на письмо. Ничего не изменится.",
+  "EmailCodeMail.label":
+    "Этот код относится к регистрации с меткой {label}. Используйте его, только если на странице регистрации та же метка.",
   "InvitationMail.subject": "Вас приглашают в группу «{group}»",
   "InvitationMail.invited":
     "<strong>{who}</strong> приглашает вас в группу «{group}» на {host} с ролью «{role}».",
@@ -110,7 +112,36 @@ export default {
   "ApiTokenMail.writeUntil": "Он может читать и изменять группу «{group}» и действует до {date}.",
   "ApiTokenMail.writeForever": "Он может читать и изменять группу «{group}» и действует бессрочно.",
   "ApiTokenMail.notYou":
-    "Если это были не вы, отзовите токен в профиле и смените пароль. При смене пароля отзываются все API-токены.",
+    "Если это были не вы, отзовите токен в профиле и смените пароль. При смене пароля отзываются все API-токены и доступ всех приложений.",
+  "AppApprovedMail.subject": "Приложению разрешён доступ к вашему аккаунту",
+  "AppApprovedMail.approved":
+    "{when} приложению {app} разрешён доступ к вашему аккаунту на {host}.",
+  "AppApprovedMail.read":
+    "Оно может читать запуски, очередь и расходы всех ваших групп до {date}. Изменить оно ничего не может.",
+  "AppApprovedMail.data": "Всё, что оно читает, отправляется компании, которой оно принадлежит.",
+  "AppApprovedMail.notYou":
+    "Если это были не вы, отзовите его доступ в профиле и смените пароль. При смене пароля отзываются все API-токены и доступ всех приложений.",
+  "AppCredentialsMail.subject": "Новые учётные данные приложения в вашем аккаунте на {host}",
+  "AppCredentialsMail.created":
+    "Учётные данные «{name}» созданы {date}. С ними приложение может запросить доступ к вашему аккаунту. Пока вы его не разрешите, никто не прочитает ваши данные.",
+  "AppCredentialsMail.sendsBackTo": "Приложение вернёт вас на {host}.",
+  "AppCredentialsMail.notYou":
+    "Если это были не вы, смените пароль и удалите эти учётные данные в профиле.",
+  "PersonalBillingMail.trialWhat":
+    "Пробный период тарифа {plan} закончится <strong>{date}</strong>.",
+  "PersonalBillingMail.trialWithCard":
+    "После этого начнётся подписка и с карты спишется оплата. Чтобы этого не случилось, отмените подписку в профиле до этой даты.",
+  "PersonalBillingMail.trialWithoutCard":
+    "Чтобы остаться на тарифе, добавьте карту в профиле до этой даты. Когда пробный период закончится, начнётся подписка и с карты спишется оплата. Без карты вы перейдёте на бесплатный тариф.",
+  "PersonalBillingMail.paymentWhat": "Не прошла оплата тарифа {plan}.",
+  "PersonalBillingMail.paymentKept":
+    "Тариф сохранится до <strong>{date}</strong>, пока мы пробуем списать оплату снова. Чтобы он остался и дальше, обновите карту в профиле.",
+  "PersonalBillingMail.paymentFree":
+    "Вы перешли на бесплатный тариф. Чтобы вернуть прежний, обновите карту в профиле.",
+  "PersonalBillingMail.planWhat":
+    "Ваш тариф {plan} отменён и закончится <strong>{date}</strong>. После этого вы перейдёте на бесплатный тариф.",
+  "PersonalBillingMail.planNext": "Передумали? Продлите его в профиле до этой даты.",
+
   "BillingNoticeMail.paidPlan": "платный",
   "BillingNoticeMail.trialSubject": "Пробный период тарифа {plan} закончится {date}",
   "BillingNoticeMail.trialWhat":
@@ -129,6 +160,14 @@ export default {
   "BillingNoticeMail.planWhat":
     "Тариф {plan} для группы «{group}» отменён и закончится <strong>{date}</strong>. После этого группа перейдёт на бесплатный тариф.",
   "BillingNoticeMail.planNext": "Передумали? Продлите его на странице группы до этой даты.",
+  "GiftEndingMail.subject": "Подарочный тариф {plan} закончится {date}",
+  "GiftEndingMail.what":
+    "Тариф {plan} для группы «{group}» достался вам в подарок, бесплатно, и подарок закончится <strong>{date}</strong>.",
+  "GiftEndingMail.next":
+    "После этого группа вернётся на свой тариф — бесплатный, если вы не оформите подписку на странице группы.",
+  "FeedbackReplyMail.subject": "Ответ на ваш отзыв о {host}",
+  "FeedbackReplyMail.intro": "Вот наш ответ на отзыв, который вы отправили с {host}:",
+  "FeedbackReplyMail.yours": "Вы писали:",
   "SubscriberConfirmMail.subject": "Подтвердите подписку на {host}",
   "SubscriberConfirmMail.asked": "Кто-то подписал эту почту на новости {host}.",
   "SubscriberConfirmMail.within": "Подтвердите подписку в течение трёх дней, чтобы получать их.",
@@ -141,4 +180,37 @@ export default {
   "SubscriberWelcomeMail.unsubscribe": "Отписаться",
   "SubscriberIssue.reason": "Вы получили это письмо, потому что подписались на {host}.",
   "SubscriberIssue.readPost": "Читать пост",
+  "SubscriberIssue.inShort": "Коротко",
+  "WeeklyDigestMail.subject": "Ваша неделя в группах",
+  "WeeklyDigestMail.intro":
+    "Вот что сделали другие участники в ваших группах на {host} с прошлой сводки.",
+  "WeeklyDigestMail.group": "<strong>{group}</strong>: {changes}.",
+  "WeeklyDigestMail.created": {
+    "one": "{count} новая заметка",
+    "few": "{count} новые заметки",
+    "many": "{count} новых заметок",
+    "other": "{count} новой заметки",
+  },
+  "WeeklyDigestMail.edited": {
+    "one": "{count} заметка изменена",
+    "few": "{count} заметки изменены",
+    "many": "{count} заметок изменено",
+    "other": "{count} заметки изменено",
+  },
+  "WeeklyDigestMail.joined": {
+    "one": "{count} человек присоединился",
+    "few": "{count} человека присоединились",
+    "many": "{count} человек присоединились",
+    "other": "{count} человека присоединились",
+  },
+  "WeeklyDigestMail.more": {
+    "one": "Есть изменения ещё в {count} группе.",
+    "few": "Есть изменения ещё в {count} группах.",
+    "many": "Есть изменения ещё в {count} группах.",
+    "other": "Есть изменения ещё в {count} группы.",
+  },
+  "WeeklyDigestMail.allGroups": "Открыть все группы",
+  "WeeklyDigestMail.why":
+    "Вы получаете это письмо, потому что включили недельную сводку. Выключить её можно в один клик:",
+  "WeeklyDigestMail.unsubscribe": "Выключить недельную сводку",
 } satisfies Catalog

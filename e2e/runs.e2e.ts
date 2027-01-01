@@ -91,17 +91,19 @@ test.describe("Runs", () => {
     // One word no other run's title holds, so the search finds this test's runs only.
     const word = `Runsprobe${uuidV7().slice(-8).replace(/\d/g, (d) => "abcdefghij"[Number(d)])}`
     const number = () => 1 + Math.floor(Math.random() * 999_999)
-    const long = `long-project-name-${uuidV7().slice(-8)}`
+    const long = `a-project-with-a-long-name-${uuidV7().slice(-8)}`
     const short = `seed-${uuidV7().slice(-8)}`
     try {
       await signInOperator(page, request, email, [long, short])
-      const failed = await addRun(request, {
+      // A long status and cost beside the long name: the widest row the table has to fit.
+      const limited = await addRun(request, {
         project: long,
         issue: `acme/${long}#${number()}`,
-        title: `${word} failed run with a long title that wraps on a phone`,
-        status: "failed",
+        title: `${word} limited run with a long title that wraps on a phone`,
+        status: "limited",
         startedMinutesAgo: 90,
-        minutes: 12,
+        minutes: 72,
+        costMicros: 12_500_000,
       })
       await addRun(request, {
         project: short,
@@ -124,20 +126,25 @@ test.describe("Runs", () => {
       const search = page.locator("[data-e2e=runs-filters] [data-e2e=filter-search]")
 
       // The address carries the search and the status filter; a reload keeps both.
-      await gotoApp(page, `/runs?q=${word}&status=failed`, rows.first())
+      await gotoApp(page, `/runs?q=${word}&status=limited`, rows.first())
       await expect(page.locator("[data-e2e=page-title]")).toHaveText("Runs")
       await expect(rows).toHaveCount(1)
-      await expect(rows.first().locator(`a[href="/runs/${failed}"]`)).toBeVisible()
+      await expect(rows.first().locator(`a[href="/runs/${limited}"]`)).toBeVisible()
       await page.reload()
       await expect(rows).toHaveCount(1)
       await expect(search).toHaveValue(word)
-      await expect(page).toHaveURL(new RegExp(`[?&]status=failed`))
+      await expect(page).toHaveURL(new RegExp(`[?&]status=limited`))
 
       // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size).
       for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 2400 })
+        // The desktop pass is in French, whose status is the longest of all the app's languages.
+        if (width === 1440) await page.evaluate(() => localStorage.setItem("language", "fr"))
         await gotoApp(page, `/runs?q=${word}`, rows.first())
         await expect(rows).toHaveCount(3)
+        await expect(rows.filter({ hasText: long })).toContainText(
+          width === 1440 ? "Limite d’utilisation atteinte" : "At usage limit",
+        )
         expect(await violationsInMain(page), `/runs at ${width} px`).toEqual([])
         // Neither the page nor a box inside it, such as the table's own scroller, scrolls sideways.
         const fits = await page.evaluate(() =>
@@ -155,6 +162,15 @@ test.describe("Runs", () => {
             els.map((el) => Math.round(el.getBoundingClientRect().height / 24))
           )
           expect(metaLines, `rows' second lines at 390 px`).toEqual([1, 1, 1])
+        } else {
+          // A cut name is still readable: the pointer reaches its tooltip above the row's link.
+          const name = await rows.filter({ has: page.locator(`a[href="/runs/${limited}"]`) })
+            .locator("td").nth(1).locator("bdi").evaluate((el) => {
+              const box = el.getBoundingClientRect()
+              const at = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+              return { title: el.getAttribute("title"), reached: at === el }
+            })
+          expect(name, `the long project name's tooltip`).toEqual({ title: long, reached: true })
         }
       }
 

@@ -8,8 +8,7 @@ change while nobody watches, for a founder or an operations lead: the captions u
 What it shows, in order, about a minute in all:
 
 1. **Now**: one run working on an issue, and today's spend under the group's daily limit.
-2. **Priorities**: the issue's project is first on the list and today's focus, which is why it
-   went next.
+2. **Priorities**: the issue's project is first on the list, which is why it went next.
 3. **The run's page**: its "Now" line changes as it works, then it opens the change for review.
 4. **The reviewer's verdict**: passed. The change merges.
 5. **The morning digest**: what merged overnight and what waits for you.
@@ -35,7 +34,7 @@ MP4's size the encoder prints, the upload date, and the transcript when the flow
 ## What it needs
 
 1. What `deno task e2e:local` needs: Docker or Podman, Deno, and free ports.
-2. Chromium of the pinned Playwright (`deno run -A npm:playwright@1.57.0 install chromium`).
+2. Chromium of the pinned Playwright (`deno task e2e:browser`).
 3. `ffmpeg` with libvpx-vp9, libx264, libopus, libwebp and drawtext.
 
 ## What a run does

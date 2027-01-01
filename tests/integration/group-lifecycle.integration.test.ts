@@ -25,7 +25,7 @@ import { expectVersion7Ids } from "./ids.ts"
 /**
  * Rename, delete and restore of a group against a real Postgres built from schema.sql: who may do
  * what, the rule that a person keeps one group, what members see, the 30 days and the purge. Needs
- * "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME" (recipe in docs/handoff.md); it fails when they
+ * "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME" (`test:integration:throwaway`); it fails when they
  * are missing.
  */
 
@@ -49,6 +49,31 @@ Deno.test("rename: only an admin or the owner changes the name", async () => {
     const byOwner = await repository.rename(groupId, "By owner", owner)
     expect(byOwner?.name).toBe("By owner")
     expect(byOwner!.changeSequence > byAdmin!.changeSequence).toBe(true)
+  })
+})
+
+Deno.test("details: separate saves preserve the latest values of omitted fields", async () => {
+  await withSchema(async (sql) => {
+    const { repository, groupId, owner, admin } = await team(sql)
+    const details = { description: "New", color: "#1d4ed8", emoji: "🏕️", timeZone: "Asia/Tokyo" }
+    await repository.updateDetails(groupId, { description: "New" }, admin)
+    await repository.updateDetails(groupId, { color: details.color }, owner)
+    await repository.updateDetails(groupId, { emoji: details.emoji }, owner)
+    expect(await repository.updateDetails(groupId, { timeZone: "Asia/Tokyo" }, owner))
+      .toMatchObject(
+        details,
+      )
+
+    await Promise.all([
+      repository.updateDetails(groupId, { description: "Later" }, admin),
+      repository.updateDetails(groupId, { color: null, emoji: null }, owner),
+    ])
+    expect(await repository.getSummaryForMember(groupId, owner)).toMatchObject({
+      description: "Later",
+      color: null,
+      emoji: null,
+      timeZone: "Asia/Tokyo",
+    })
   })
 })
 
@@ -178,6 +203,21 @@ Deno.test("delete: a member whose only group it was gets a new one, others keep 
   })
 })
 
+Deno.test("delete: the new group of a member who saved German is named in German", async () => {
+  await withSchema(async (sql) => {
+    const { repository, groupId, owner, onlyHere } = await team(sql)
+    await sql`
+      INSERT INTO user_preferences (user_id, value, version)
+      VALUES (${onlyHere}, ${sql.json({ language: "de" })}, 1)
+    `
+
+    await repository.softDelete(groupId, owner)
+
+    const stranded = (await repository.listForUser(onlyHere, { limit: 10 })).groups
+    expect(stranded.map((group) => group.name)).toEqual(["Persönlich"])
+  })
+})
+
 Deno.test("delete: nobody keeps the deleted group selected", async () => {
   await withSchema(async (sql) => {
     const { repository, groupId, owner, editor, onlyHere } = await team(sql)
@@ -291,6 +331,25 @@ Deno.test("an access change that rolls back raises no revision and names nobody"
   })
 })
 
+Deno.test("owned ids: a person's live owned groups, not deleted ones or ones they only belong to", async () => {
+  await withSchema(async (sql) => {
+    const { repository, groupId, owner, admin } = await team(sql)
+    // The owner owns "Home" and "Team"; the admin owns "Own" and is only a member of "Team".
+    const owned = await repository.listOwnedIds(owner)
+    const adminOwn = await repository.listOwnedIds(admin)
+
+    expect(owned).toHaveLength(2)
+    expect(owned).toContain(groupId)
+    expect(adminOwn).toHaveLength(1)
+    expect(adminOwn).not.toContain(groupId)
+
+    await repository.softDelete(groupId, owner)
+    const afterDelete = await repository.listOwnedIds(owner)
+    expect(afterDelete).toHaveLength(1)
+    expect(afterDelete).not.toContain(groupId)
+  })
+})
+
 Deno.test("restore: only the owner restores, and only inside 30 days", async () => {
   await withSchema(async (sql) => {
     const { repository, groupId, owner, admin, editor, stranger } = await team(sql)
@@ -354,14 +413,14 @@ Deno.test("purge: removes groups deleted over 30 days ago with everything in the
   })
 })
 
-Deno.test("purge: keeps a deleted group that a webhook subscribed after the delete", async () => {
+Deno.test("purge: keeps a deleted group with a live subscription", async () => {
   await withSchema(async (sql) => {
     const { repository, groupId, owner } = await team(sql)
     const cancelled = (await repository.create({ id: uuidV7(), name: "Old" }, owner))
       .group
     await repository.softDelete(groupId, owner)
     await repository.softDelete(cancelled.id, owner)
-    // The webhooks arrive after the deletes: one live subscription, one already cancelled.
+    // Simulate legacy records from before the webhook refused new plans on deleted groups.
     for (
       const [id, status] of [
         [groupId, BillingStatus.Active],

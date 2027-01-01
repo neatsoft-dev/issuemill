@@ -3,10 +3,11 @@ import { Redirect, useLocation } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { canOpenAdmin } from "@domain/identity"
 import { AllGroupsScreen } from "@ui/all-groups-screen.tsx"
-import { RINGMASTER_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { RINGMASTER_PATHS, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { allGroupsStore as store } from "../state/engine-projects.ts"
 import { selectionStore } from "../state/selection.ts"
+import { allMyGroups } from "../state/now-scope.ts"
 import { sessionState } from "../state/session.ts"
 
 const network = createOnlineStatus()
@@ -27,9 +28,12 @@ export function AllGroupsView() {
   const online = network.online.value
   useEffect(() => void (online || store.refresh()), [online])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
+  const engine = store.engine.value
   return (
     <AllGroupsScreen
-      read={store.projects.value === null ? null : {
+      read={store.projects.value === null || engine === null ? null : {
+        pause: engine.pause,
+        pauseUntil: engine.pauseUntil,
         groups: store.groups.value,
         groupLimits: store.groupLimits.value,
         accounts: store.accounts.value,
@@ -39,7 +43,10 @@ export function AllGroupsView() {
       online={online}
       readAt={store.readAt.value}
       onOpen={(group) => {
-        if (group !== null) void selectionStore.select(group)
+        if (group !== null) {
+          void selectionStore.select(group)
+          allMyGroups.value = false
+        }
         navigate(RINGMASTER_PATHS.limits)
       }}
       singleKeys={singleKeys.on.value}

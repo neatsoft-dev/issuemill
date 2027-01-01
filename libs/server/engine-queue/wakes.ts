@@ -1,6 +1,7 @@
 /**
  * The conditions the old tick wakes a parked item on that need no GitHub read
- * (docs/engine-queue.md, "The queue"): a JSR version it waits for is published, its start date
+ * (docs/queue-waits.md, "Condition wakes"): a JSR version it waits for, or a newer one, is published,
+ * its start date
  * arrived or Woodpecker lists the green pipelines its pipelines hold asks for (`requeueMet` in
  * `src/agent-queue.ts`), or the Woodpecker pipelines it watches settled (`watchPipelines` in
  * `src/merge-ready.ts`). The tick reads them from the mirror's `engine_queue` and
@@ -17,22 +18,27 @@ import { pooledMap } from "@std/async"
 import { type } from "arktype"
 import { stringList } from "@server/engine-overview/json.ts"
 import { escape, install } from "@server/engine-settings/install.ts"
-import type { AliasMove } from "./aliases.ts"
 import { handoffWith } from "./answered.ts"
 import { newItem, READ_POOL, type Rows } from "./build.ts"
+import type { GitHub } from "./github.ts"
+import { LandingKind, type LandingWrite, landOnItem } from "./landed.ts"
 import { CI_TIMEOUT_MS, ciTokenOf, type SignalHost } from "./load-hold.ts"
 import { finishesMerge, type MergeRuns, QueueStatus } from "./queue.ts"
 import {
+  isPipelineHold,
   JSR_REF,
+  jsrReason,
   PIPELINES_REF,
   pipelinesReason,
   projectOf,
+  SAMPLE_REF,
   startDateArrived,
   startDateReason,
   TEXT_MAX,
 } from "./refs.ts"
+import type { MainPipeline } from "./main-watch.ts"
 import type { PinBump } from "./pin-bump.ts"
-import { keptLine, liveProjects, unlessChanged } from "./store.ts"
+import { liveProjects } from "./store.ts"
 
 /** How long one JSR read may take before it counts as not published. */
 export const JSR_TIMEOUT_MS = 10_000
@@ -80,10 +86,13 @@ const Status = type(/^[a-z_-]{1,32}$/)
 const Pipeline = type({ status: Status, "event?": `string`, "ref?": `string` })
 /** Final states Woodpecker gives a push pipeline when a newer push replaces it. */
 const REPLACED = [`killed`, `skipped`]
-/** The most pages {@link pipelinesMet} reads for one entry: 500 pipelines. */
+/** The most pages read for a green pipeline hold: 500 pipelines. */
 export const PIPELINE_PAGES = 10
+/** Twelve pages for 600 records plus two for overlap between reads. */
+const SAMPLE_PAGES = 14
+const SampleNumber = type(`0 < number.integer <= 9007199254740991`)
 /** The part of Woodpecker's repository lookup read. */
-export const PipelineRepo = type({ id: `number.integer` })
+export const PipelineRepo = type({ id: `number.integer`, "full_name?": `string` })
 /** The part of a page of Woodpecker's pipeline list read. */
 export const PipelinePage = type({
   "commit?": `string`,
@@ -108,10 +117,15 @@ export type PipelineWatch = typeof Watches.infer[number]
 export interface ConditionReads {
   /** Whether the JSR version `ref` is published and not yanked. */
   jsrPublished(ref: string): Promise<boolean>
+  /**
+   * The ref that meets a wait on the JSR version `ref`: `ref` itself, else the lowest newer stable
+   * version of its package that is published and not yanked; `null` when there is none.
+   */
+  jsrMet(ref: string): Promise<string | null>
   /** The Woodpecker status of the pipeline at `url`, `null` when it cannot be read. */
   pipelineStatus(url: string): Promise<string | null>
   /**
-   * Whether Woodpecker lists the green pipelines the {@link PIPELINES_REF} entry `entry` asks for,
+   * Whether Woodpecker lists the pipelines a green hold or sample asks for,
    * `null` when it cannot tell.
    */
   pipelinesMet(entry: string): Promise<boolean | null>
@@ -121,11 +135,11 @@ export interface ConditionReads {
 export enum WakeKind {
   /** The pipelines it watches settled. */
   Watch = 1,
-  /** A JSR version it waits for is published. */
+  /** A JSR version it waits for, or a newer one, is published. */
   Jsr = 2,
   /** The start date it waits for arrived. */
   StartDate = 3,
-  /** Woodpecker lists the green pipelines a pipelines hold asks for. */
+  /** Woodpecker lists the pipelines a green hold or sample asks for. */
   Pipelines = 4,
 }
 
@@ -145,7 +159,10 @@ export interface Wake {
    * such a wake: {@link landWatches} moves the wake onto that row.
    */
   steps?: string[]
-  /** On a {@link WakeKind.Jsr} wake: the published JSR versions it waited for, to bump. */
+  /**
+   * On a {@link WakeKind.Jsr} wake: the published JSR versions to bump to, those that met its
+   * waits, each once.
+   */
   bump?: string[]
   /** On a {@link WakeKind.Jsr} wake: the JSR versions it still waits for, unpublished or held. */
   left?: string[]
@@ -155,8 +172,8 @@ export interface Wake {
 
 /** What {@link readWakes} found. */
 export interface Wakes {
-  /** The JSR versions that count as published now. */
-  published: ReadonlySet<string>
+  /** The awaited JSR versions that count as published now, each with the version that met it. */
+  published: ReadonlyMap<string, string>
   /** The woken items, by issue. */
   woken: ReadonlyMap<string, Wake>
   /** The old queued or waiting items with a watch that has not settled. */
@@ -165,27 +182,69 @@ export interface Wakes {
 }
 
 /**
- * Whether the JSR version `ref` is published and not yanked, from the package's `meta.json`. A
- * malformed ref, a fetch error, a timeout, an answer other than 200, one over
- * {@link ANSWER_MAX_BYTES} or one of another shape counts as not published.
+ * The versions the `meta.json` of `ref`'s package lists, with `ref`'s own scope, name and version.
+ * `null` for a malformed ref, which asks nothing, a fetch error, a timeout, an answer other than
+ * 200, one over {@link ANSWER_MAX_BYTES} or one of another shape.
  */
-async function jsrPublished(host: Pick<SignalHost, `fetch`>, ref: string): Promise<boolean> {
+async function jsrVersions(host: Pick<SignalHost, `fetch`>, ref: string) {
   const match = JSR_REF.exec(ref)
-  if (!match) return false
+  if (!match) return null
+  const [, scope, name, version] = match
   try {
-    const response = await host.fetch(`https://jsr.io/@${match[1]}/${match[2]}/meta.json`, {
+    const response = await host.fetch(`https://jsr.io/@${scope}/${name}/meta.json`, {
       signal: AbortSignal.timeout(JSR_TIMEOUT_MS),
     })
     if (response.status !== 200) {
       await response.body?.cancel()
-      return false
+      return null
     }
     const meta = JsrMeta(await readBoundedJson(response, { maxBytes: ANSWER_MAX_BYTES }))
-    if (meta instanceof type.errors || !Object.hasOwn(meta.versions, match[3])) return false
-    return meta.versions[match[3]].yanked !== true
+    return meta instanceof type.errors ? null : { scope, name, version, versions: meta.versions }
   } catch {
-    return false
+    return null
   }
+}
+
+/** Whether `versions` lists `version` and it is not yanked. */
+const isOut = (versions: typeof JsrMeta.infer[`versions`], version: string) =>
+  Object.hasOwn(versions, version) && versions[version].yanked !== true
+
+/**
+ * Whether the JSR version `ref` itself is published and not yanked; a read that fails
+ * ({@link jsrVersions}) counts as not published. A release is only out at its own version, so no
+ * newer one counts here.
+ */
+async function jsrPublished(host: Pick<SignalHost, `fetch`>, ref: string): Promise<boolean> {
+  const read = await jsrVersions(host, ref)
+  return read !== null && isOut(read.versions, read.version)
+}
+
+/** Orders two versions by their three numbers, a pre-release tag aside. */
+function byNumbers(a: string, b: string): number {
+  const [x, y] = [a, b].map((version) => version.split(`-`)[0].split(`.`).map(Number))
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
+}
+
+/**
+ * The ref that meets a wait on the JSR version `ref`: `ref` itself when published and not yanked,
+ * else the lowest stable version of the same package above it that is, so the pins move the least.
+ * A stable version is above its own pre-releases. A key of JSR's answer counts only as a ref
+ * {@link JSR_REF} matches. `null` when none does or the read fails ({@link jsrVersions}).
+ */
+async function jsrMet(host: Pick<SignalHost, `fetch`>, ref: string): Promise<string | null> {
+  const read = await jsrVersions(host, ref)
+  if (!read) return null
+  const { scope, name, version, versions } = read
+  if (isOut(versions, version)) return ref
+  const preRelease = version.includes(`-`)
+  let lowest: string | null = null
+  for (const key of Object.keys(versions)) {
+    if (key.includes(`-`) || !JSR_REF.test(`jsr:@${scope}/${name}@${key}`)) continue
+    const order = byNumbers(key, version)
+    if (order < 0 || (order === 0 && !preRelease) || !isOut(versions, key)) continue
+    if (lowest === null || byNumbers(key, lowest) < 0) lowest = key
+  }
+  return lowest === null ? null : `jsr:@${scope}/${name}@${lowest}`
 }
 
 /**
@@ -201,7 +260,8 @@ export async function tokenOf(host: ConditionHost): Promise<string | null> {
  * What Woodpecker's API answers at `path`, `null` on a non-2xx answer except a late cancel.
  * The token goes nowhere but the `Authorization` header to the installation's Woodpecker.
  * Throws without one
- * ({@link tokenOf} gives no token then), on a network error, a timeout after {@link CI_TIMEOUT_MS},
+ * ({@link tokenOf} gives no token then), on a network error, a timeout after `ms`
+ * ({@link CI_TIMEOUT_MS} by default),
  * a redirect, an answer over {@link ANSWER_MAX_BYTES} or one that is no JSON.
  */
 export async function woodpecker(
@@ -210,6 +270,7 @@ export async function woodpecker(
   path: string,
   method = `GET`,
   body?: string,
+  ms = CI_TIMEOUT_MS,
 ): Promise<unknown> {
   const origin = install().woodpeckerUrl
   if (!origin) throw new Error(`no Woodpecker is set (ENGINE_WOODPECKER_URL)`)
@@ -221,7 +282,7 @@ export async function woodpecker(
       ...(body ? { "Content-Type": `application/json` } : {}),
     },
     redirect: `error`,
-    signal: AbortSignal.timeout(CI_TIMEOUT_MS),
+    signal: AbortSignal.timeout(ms),
   })
   if (!response.ok) {
     await response.body?.cancel()
@@ -324,61 +385,100 @@ async function replacement(
  * true: 500 newer pipelines mean the data exists, and a hold forever would be silent. A pipeline
  * that a new one pushes onto the next page counts once. `null` when the entry is malformed, there
  * is no token, or the lookup or a page cannot be read (see {@link woodpecker}) or has another
- * shape.
+ * shape. A {@link SAMPLE_REF} counts any event and status, and never treats the page limit
+ * as evidence that enough distinct records exist.
  */
 async function pipelinesMet(host: ConditionHost, entry: string): Promise<boolean | null> {
-  const match = PIPELINES_REF.exec(entry)
+  const sample = SAMPLE_REF.exec(entry)
+  const match = sample ?? PIPELINES_REF.exec(entry)
   if (!match) return null
-  const [, repo, event, count, after] = match
+  const [, repo, event] = match
+  const [count, after] = match.slice(-2).map(Number)
   try {
     const token = await tokenOf(host)
     if (!token) return null
     const found = await pipelineRepo(host, token, repo)
     if (found instanceof type.errors) return null
-    const green = new Set<number>()
-    for (let page = 1; page <= PIPELINE_PAGES; page++) {
+    if (sample && !SampleNumber.allows(found.id)) return null
+    const seen = new Set<number>()
+    const pages = sample ? SAMPLE_PAGES : PIPELINE_PAGES
+    for (let page = 1; page <= pages; page++) {
       const list = PipelinePage(
         await woodpecker(host, token, `repos/${found.id}/pipelines?perPage=50&page=${page}`),
       )
       if (list instanceof type.errors) return null
       for (const pipeline of list) {
-        const counts = pipeline.number > Number(after) && pipeline.event === event &&
-          pipeline.status === `success`
-        if (counts) green.add(pipeline.number)
+        if (sample && !SampleNumber.allows(pipeline.number)) return null
+        if (pipeline.number <= after) continue
+        if (sample || (pipeline.event === event && pipeline.status === `success`)) {
+          seen.add(pipeline.number)
+        }
       }
-      if (green.size >= Number(count)) return true
-      if (list.length === 0 || list.some(({ number }) => number <= Number(after))) return false
+      if (seen.size >= count) return true
+      if (list.length === 0 || list.some(({ number }) => number <= after)) return false
     }
-    return true
+    return !sample
   } catch {
     return null
   }
 }
 
+const TagBuild = type({
+  number: `number.integer > 0`,
+  "repo_id?": `number.integer`,
+  event: `'tag'`,
+  ref: `string`,
+  commit: `string`,
+  "status?": Status,
+})
+
+const ListedTag = type({ ref: `string` })
+
 /**
- * The address of the Woodpecker pipeline the tag `tag` of `repo` started, as the old
- * `watchTagBuild` finds it: the repository looked up, then the newest 50 tag pipelines, the one
- * whose ref is `refs/tags/<tag>`. `null` when none is listed, there is no token, or the lookup or
- * the list cannot be read (see {@link woodpecker}) or has another shape.
+ * Find the release's build among the newest 50 tags, or reuse its saved address. Verify the
+ * repository and pipeline detail every pass. A listed build can wait through an unreadable
+ * detail response, but only a matching detail can supply its status. `false` only when the list
+ * was read and every row names another tag: Woodpecker has no pipeline for this one. `null` for
+ * anything uncertain, a row of this tag that does not match included, since `false` has the tag's
+ * push sent again (`release-publish.ts`) and a second build can publish twice.
  */
 export async function tagPipeline(
   host: ConditionHost,
   repo: string,
   tag: string,
-): Promise<string | null> {
+  commit: string,
+  saved: string | null,
+): Promise<{ url: string; status: string | null } | false | null> {
   try {
     const token = await tokenOf(host)
     if (!token) return null
     const found = await pipelineRepo(host, token, repo)
-    if (found instanceof type.errors) return null
-    const list = PipelinePage(
-      await woodpecker(host, token, `repos/${found.id}/pipelines?perPage=50&event=tag`),
-    )
-    if (list instanceof type.errors) return null
-    const pipeline = list.find(({ ref }) => ref === `refs/tags/${tag}`)
-    return pipeline
-      ? `${install().woodpeckerUrl}/repos/${found.id}/pipeline/${pipeline.number}`
+    if (found instanceof type.errors || found.id <= 0) return null
+    const matches = (row: unknown): row is typeof TagBuild.infer =>
+      TagBuild.allows(row) && (row.repo_id === undefined || row.repo_id === found.id) &&
+      row.ref === `refs/tags/${tag}` && row.commit === commit
+    const path = `repos/${found.id}/pipelines`
+    let number: string
+    if (saved === null) {
+      const list = await woodpecker(host, token, `${path}?perPage=50&event=tag`)
+      if (!Array.isArray(list)) return null
+      const build = list.find(matches)
+      if (!build) {
+        const other = (row: unknown) => ListedTag.allows(row) && row.ref !== `refs/tags/${tag}`
+        return list.every(other) ? false : null
+      }
+      number = String(build.number)
+    } else {
+      const [, id, n] = pipelineUrl().exec(saved) ?? []
+      if (id !== String(found.id)) return null
+      number = n
+    }
+    const url = `${install().woodpeckerUrl}/repos/${found.id}/pipeline/${number}`
+    const detail = await woodpecker(host, token, `${path}/${number}`).catch(() => null)
+    const status = matches(detail) && String(detail.number) === number
+      ? detail.status ?? null
       : null
+    return { url, status }
   } catch {
     return null
   }
@@ -390,6 +490,7 @@ export type ConditionHost = Pick<SignalHost, `readText` | `fetch` | `accountsFil
 /** This machine's condition reads, through `host`. */
 export const hostConditions = (host: ConditionHost): ConditionReads => ({
   jsrPublished: (ref) => jsrPublished(host, ref),
+  jsrMet: (ref) => jsrMet(host, ref),
   pipelineStatus: (url) => pipelineStatus(host, url),
   pipelinesMet: (entry) => pipelinesMet(host, entry),
 })
@@ -437,9 +538,12 @@ export function settleWatches(
  * `queue_releases` count, so a version the tick cut wakes nothing until its row is `done`. A recipe
  * that cannot be read counts as naming it, as the old tick fails on one and wakes nothing.
  */
-async function releaseUnfinished(tx: postgres.TransactionSql, ref: string): Promise<boolean> {
+async function releaseUnfinished(
+  sql: postgres.Sql | postgres.TransactionSql,
+  ref: string,
+): Promise<boolean> {
   const [, scope, name, version] = JSR_REF.exec(ref)!
-  const rows = await tx<{ recipe: unknown }[]>`
+  const rows = await sql<{ recipe: unknown }[]>`
     SELECT recipe FROM engine_releases WHERE stage NOT IN ('done', 'failed', 'resolved')
        AND (version = ${version}
          OR joined_to IN (SELECT id FROM engine_releases WHERE version = ${version}))
@@ -457,11 +561,11 @@ async function releaseUnfinished(tx: postgres.TransactionSql, ref: string): Prom
  * Runs `read` over the distinct `keys`, {@link READ_POOL} at a time; a read that throws is
  * `fallback`.
  */
-async function readAll<T>(
-  keys: ReadonlySet<string>,
-  read: (key: string) => Promise<T>,
+async function readAll<K, T>(
+  keys: ReadonlySet<K>,
+  read: (key: K) => Promise<T>,
   fallback: T,
-): Promise<Map<string, T>> {
+): Promise<Map<K, T>> {
   const pairs = pooledMap(READ_POOL, keys, async (key) => {
     const value = await read(key).catch(() => fallback)
     return [key, value] as const
@@ -488,46 +592,49 @@ interface WakeRow {
  * comes from the new queue's waiting rows instead (`carry-over.ts`), and its watches from the new
  * queue's queued rows. A settled watch wakes its row before anything else does, as the old tick
  * settles watches first; then the first entry of `waits_on` that holds names the wake: a
- * published version, a pipelines hold Woodpecker finds met (not met or unreadable keeps it
- * waiting), or a start date arrived at `now`, which needs no read, once every JSR version the row
- * waits on counts as published. A published version whose release is unfinished wakes nothing by
- * itself, and holds back a start date like an unpublished one. A `watches` value of another shape
+ * published version (or a newer one, {@link ConditionReads.jsrMet}), a pipelines hold Woodpecker
+ * finds met (not met or unreadable keeps it waiting), or a start date arrived at `now`, which needs
+ * no read, once every JSR version the row waits on counts as published. A version found whose own
+ * release is unfinished wakes nothing by itself, and holds back a start date like an unpublished
+ * one. A `watches` value of another shape
  * wakes nothing and adds a line. The watches a run stored on a queued row of the new queue are read
  * too, in place of the mirrored row's; their wake carries the watches' `after` steps. A row that
  * still holds merges keeps its watch unsettled and unread: the tick merges first. This differs from
  * the old `watchPipelines`, which settles such a watch while its merges are still pending. The new
- * queue's rows are read as the pass's unsaved alias `moves` leave them: a renamed row under its
- * registered name, a dropped one not at all.
+ * queue's rows are taken as the pass's unsaved `queue` has them: its carried holds, renamed and
+ * dropped aliases and landings. Only a row's watches, which `queue` does not carry, are read from
+ * `queue_items`.
  */
 export async function readWakes(
-  tx: postgres.TransactionSql,
+  sql: postgres.Sql | postgres.TransactionSql,
   conditions: ConditionReads,
   now: Date,
-  moves: readonly AliasMove[] = [],
+  queue: Rows,
 ): Promise<Wakes> {
-  const moved = new Map(moves.map((move) => [move.alias, move]))
-  const underNames = <T extends { issue: string }>(rows: readonly T[]) =>
-    rows.flatMap((row) => {
-      const move = moved.get(row.issue)
-      if (!move) return [row]
-      return move.drop ? [] : [{ ...row, issue: move.issue }]
-    })
-  const old = await tx<WakeRow[]>`
+  const old = await sql<WakeRow[]>`
     SELECT issue, title, source, rank, status, watches, waits_on AS "waitsOn",
       merges IS NOT NULL AS merging FROM engine_queue
      WHERE status IN ('queued', 'waiting')
        AND (watches IS NOT NULL OR (status = 'waiting' AND waits_on IS NOT NULL))
      ORDER BY issue`
   // A live project's waits and watches are the new queue's own: its old rows never change again.
-  const live = await liveProjects(tx)
+  const live = await liveProjects(sql)
   const isLive = (issue: string) => live.has(projectOf(issue))
-  const ownWaiting = underNames(
-    await tx<WakeRow[]>`
-    SELECT issue, title, source, rank, 'waiting' AS status, NULL AS watches, waits_on AS "waitsOn",
-      false AS merging FROM queue_items
-     WHERE status = ${QueueStatus.Waiting} AND cardinality(waits_on) > 0
-     ORDER BY issue`,
-  ).filter((row) => isLive(row.issue))
+  const items = [...queue.items.values()]
+  const ownWaiting: WakeRow[] = items
+    .filter((item) =>
+      item.status === QueueStatus.Waiting && item.waitsOn.length > 0 && isLive(item.issue)
+    )
+    .map(({ issue, title, source, rank, waitsOn }) => ({
+      issue,
+      title,
+      source,
+      rank,
+      status: `waiting`,
+      watches: null,
+      waitsOn,
+      merging: false,
+    }))
   const ownWaits = new Map(ownWaiting.map((row) => [row.issue, stringList(row.waitsOn)]))
   const kept = old.filter((row) => !isLive(row.issue))
   const listed = new Set(kept.map((row) => row.issue))
@@ -535,11 +642,20 @@ export async function readWakes(
     .sort((a, b) => a.issue.localeCompare(b.issue))
   // A run's watch the new queue stored stands in for the mirrored row's, which stops changing once
   // the old engine is off.
-  const own = underNames(
-    await tx<Omit<WakeRow, `status` | `waitsOn`>[]>`
-    SELECT issue, title, source, rank, watches, merges IS NOT NULL AS merging FROM queue_items
-     WHERE status = ${QueueStatus.Queued} AND watches IS NOT NULL ORDER BY issue`,
-  )
+  const stored = await sql<{ id: string; watches: unknown }[]>`
+    SELECT id, watches FROM queue_items WHERE watches IS NOT NULL`
+  const watched = new Map(stored.map((row) => [row.id, row.watches]))
+  const own = items
+    .filter((item) => item.status === QueueStatus.Queued && watched.has(item.id))
+    .map(({ id, issue, title, source, rank, merges }) => ({
+      issue,
+      title,
+      source,
+      rank,
+      watches: watched.get(id),
+      merging: merges !== null,
+    }))
+    .sort((a, b) => a.issue.localeCompare(b.issue))
   const ownIssues = new Set(own.map((row) => row.issue))
   for (const row of own) {
     const mirrored = rows.find((each) => each.issue === row.issue)
@@ -571,16 +687,17 @@ export async function readWakes(
   const urls = new Set([...watchesOf.values()].flat().map((watch) => watch.pipeline))
   const statuses = await readAll(urls, (url) => conditions.pipelineStatus(url), null)
   const refs = new Set(rows.flatMap(refsOf))
-  const found = await readAll(refs, (ref) => conditions.jsrPublished(ref), false)
+  const found = await readAll(refs, (ref) => conditions.jsrMet(ref), null)
   const holds = new Set(
-    rows.flatMap((row) => waitsOf(row).filter((ref) => PIPELINES_REF.test(ref))),
+    rows.flatMap((row) => waitsOf(row).filter(isPipelineHold)),
   )
-  const greens = await readAll(holds, (entry) => conditions.pipelinesMet(entry), null)
-  const greenMet = (ref: string) => greens.get(ref) === true
-  const published = new Set<string>()
-  const deferred = new Set<string>()
+  const metHolds = await readAll(holds, (entry) => conditions.pipelinesMet(entry), null)
+  const holdMet = (ref: string) => metHolds.get(ref) === true
+  const published = new Map<string, string>()
+  const deferred = new Map<string, string>()
   for (const ref of refs) {
-    if (found.get(ref)) (await releaseUnfinished(tx, ref) ? deferred : published).add(ref)
+    const by = found.get(ref)
+    if (by) (await releaseUnfinished(sql, by) ? deferred : published).set(ref, by)
   }
   const woken = new Map<string, Wake>()
   for (const row of rows) {
@@ -599,26 +716,26 @@ export async function readWakes(
     // A start date wakes no run that would wait on a version still out.
     const versionsIn = refsOf(row).every((ref) => published.has(ref))
     const met = waitsOf(row).find((ref) =>
-      published.has(ref) || (versionsIn && startDateArrived(ref, now)) || greenMet(ref)
+      published.has(ref) || (versionsIn && startDateArrived(ref, now)) || holdMet(ref)
     )
     if (met) {
       const [kind, why] = published.has(met)
-        ? [WakeKind.Jsr, `${met} is published`]
-        : greenMet(met)
+        ? [WakeKind.Jsr, jsrReason(met, published.get(met)!)]
+        : holdMet(met)
         ? [WakeKind.Pipelines, pipelinesReason(met)]
         : [WakeKind.StartDate, startDateReason(met)]
       const jsr = kind === WakeKind.Jsr
         ? {
-          bump: refsOf(row).filter((ref) => published.has(ref)),
+          bump: [...new Set(refsOf(row).flatMap((ref) => published.get(ref) ?? []))],
           left: refsOf(row).filter((ref) => !published.has(ref)),
         }
         : {}
       woken.set(issue, { issue, title, source, rank, kind, after: false, why, ...jsr })
       continue
     }
-    const held = refsOf(row).filter((each) => deferred.has(each))
-    if (held.length > 0) {
-      lines.push(`${issue} keeps waiting: the release of ${held.join(`, `)} is unfinished`)
+    const held = new Set(refsOf(row).flatMap((each) => deferred.get(each) ?? []))
+    if (held.size > 0) {
+      lines.push(`${issue} keeps waiting: the release of ${[...held].join(`, `)} is unfinished`)
     }
   }
   return { published, woken, unsettled, lines }
@@ -720,35 +837,23 @@ export function watchLanding(wake: Pick<Wake, `after` | `why` | `steps`>): {
 }
 
 /**
- * Moves each settled watch of the new queue onto its row ({@link watchLanding}): the watches are
- * cleared, the reason set and the section added to the handoff, so the next brief carries them. The
- * update holds only while the row is queued with its watches, so a second call changes nothing; the
- * row in `rows` takes the same reason, so a later save keeps it. A row that changed after `tx` first
- * read keeps that change and its watches ({@link unlessChanged}). Answers one line per such row.
+ * Moves each settled watch of the new queue onto its item in `rows` ({@link watchLanding}): the
+ * reason set, rank 0 and the section added to the handoff, so the next brief carries them. Answers
+ * the writes for `saveLandings`, which also clear the watches.
  */
-export async function landWatches(
-  tx: postgres.TransactionSql,
-  rows: Rows,
-  wakes: Wakes,
-  now: Date,
-): Promise<string[]> {
-  const lines: string[] = []
+export function landWatches(rows: Rows, wakes: Wakes): LandingWrite[] {
+  const writes: LandingWrite[] = []
   for (const wake of wakes.woken.values()) {
     const item = rows.items.get(wake.issue)
     if (!wake.steps || !item) continue
     const landing = watchLanding(wake)
     const reason = landing.reason.slice(0, TEXT_MAX)
     const handoff = handoffWith(item.handoff, landing.section.slice(0, TEXT_MAX))
-    const updated = await unlessChanged(tx, async (inner) =>
-      await inner`
-        UPDATE queue_items SET watches = NULL, reason = ${reason},
-          handoff = ${handoff},
-          rank = 0, updated_at = ${now}
-        WHERE id = ${item.id} AND status = ${QueueStatus.Queued} AND watches IS NOT NULL`)
-    if (!updated) lines.push(keptLine(wake.issue))
-    if (updated?.count === 1) Object.assign(item, { reason, handoff, rank: 0 })
+    writes.push(
+      landOnItem(LandingKind.Watch, item, { status: item.status, reason, handoff, rank: 0 }),
+    )
   }
-  return lines
+  return writes
 }
 
 /** A run that finishes a merge: `after` when its watch passed, so it skips the project's limit. */
@@ -765,3 +870,169 @@ export function mergeRunOf(issue: string, wakes: Wakes, runs: MergeRuns): MergeR
 
 /** The `would_start` reason of a woken item, or `null` when nothing woke it. */
 export const wokenReason = (wake: Wake | undefined) => wake ? `woken: ${wake.why}` : null
+
+// A cancellation stops the whole pipeline. Leave any unfamiliar step or second workflow alone.
+const MainBuild = type({
+  event: "'push'",
+  "deploy_to?": "''",
+  "deploy_task?": "''",
+  ref: "'refs/heads/main'",
+  number: "number.integer",
+  commit: "string",
+  status: "'pending' | 'running'",
+  workflows: [{
+    name: "'ci'",
+    children: type({
+      name:
+        "'git' | 'postgres' | 'valkey' | 'check' | 'secrets' | 'image-api' | 'image-spa-prod' | 'image-admin-prod' | 'image-mpa-prod'",
+    }).array().atLeastLength(1),
+  }],
+})
+
+/**
+ * The newest push for main's tip among Woodpecker's last 10, or null on a missing or failed read.
+ * A rerun can have the highest number, so resolve mixed commits against GitHub. The tip `readMain`
+ * gives can be older than the list, so a pipeline is cancelled only once a `fresh` read agrees.
+ */
+export async function mainPipeline(
+  host: ConditionHost,
+  repo: string,
+  readMain: (repo: string, fresh?: boolean) => Promise<
+    { tip: string; cancel: boolean } | undefined
+  >,
+  requests?: ReturnType<typeof checkRequests>,
+  donePage?: string,
+): Promise<MainPipeline | null> {
+  try {
+    const token = await tokenOf(host)
+    if (!token) return null
+    const found = await pipelineRepo(host, token, repo)
+    if (found instanceof type.errors) return null
+    if (requests && found.full_name === `${install().owner}/issuemill`) {
+      await requests(repo, found.id, token).catch(() => {})
+    }
+    const path = `repos/${found.id}/pipelines?event=push&branch=main&perPage=10`
+    const list = PipelinePage(await woodpecker(host, token, path))
+    if (list instanceof type.errors) return null
+    const pushes = list
+      .filter(({ event, ref }) => event === `push` && ref === `refs/heads/main`)
+      .sort((a, b) => b.number - a.number)
+    const newest = pushes[0]
+    if (!newest) return null
+    const mixed = pushes.some((run) => run.commit !== newest.commit)
+    const stale = pushes.filter((run) =>
+      run.number < newest.number && run.commit && run.commit !== newest.commit &&
+      (run.status === `pending` || run.status === `running`)
+    )
+    // A match can only suppress work. Never reuse a tip for a step or cancellation.
+    const page = mixed && !stale.length
+      ? JSON.stringify(pushes.map(({ number, status, commit }) => [number, status, commit]))
+      : undefined
+    if (page && page === donePage) return null
+    const main = mixed ? await readMain(repo) : undefined
+    if (mixed && !main?.tip) return null
+    const current = main ? pushes.find((run) => run.commit === main.tip) : newest
+    if (!current?.status) return null
+    if (
+      main?.cancel && current === newest &&
+      [`pending`, `running`, `success`].includes(current.status)
+    ) {
+      let fresh: ReturnType<typeof readMain> | undefined
+      for (const run of stale) {
+        const detail = `repos/${found.id}/pipelines/${run.number}`
+        const build = MainBuild(await woodpecker(host, token, detail).catch(() => null))
+        if (
+          build instanceof type.errors || build.number !== run.number ||
+          build.commit !== run.commit
+        ) continue
+        fresh ??= readMain(repo, true)
+        if ((await fresh)?.tip !== main.tip) break
+        await woodpecker(host, token, `${detail}/cancel`, `POST`).catch(() => null)
+      }
+    }
+    return { number: current.number, status: current.status, ...(page && { page }) }
+  } catch {
+    return null
+  }
+}
+
+// Woodpecker lists a pipeline before it has loaded its configuration and saved the workflows.
+const Built = type({ status: `string`, workflows: `unknown[] > 0` })
+const Edit = type({
+  event: "'pull_request_metadata'",
+  ref: /^refs\/pull\/[1-9]\d*\/(head|merge)$/,
+  number: `number.integer > 0`,
+  commit: /^[a-f0-9]{40}$/,
+  refspec: `string`,
+  author: `string`,
+  status: "'success' | 'pending' | 'running'",
+  workflows: [{ name: "'ready'" }],
+})
+const Push = type({
+  event: "'pull_request'",
+  number: `number.integer > 0`,
+  ref: `string`,
+  commit: `string`,
+  refspec: `string`,
+  author: `string`,
+  workflows: [{ name: "'wip'" }],
+})
+
+/**
+ * An edit cannot tell us whether a full run exists. Inspect the latest push to that PR head.
+ * Prefer restarting the WIP push because another edit cannot cancel a push. When Woodpecker
+ * missed the push, restart the request instead. The dispatcher serializes polls and rechecks
+ * history on startup. A failed read or restart leaves that request for the next poll.
+ */
+export function checkRequests(
+  host: ConditionHost,
+  github: Pick<GitHub, `mergeView`>,
+) {
+  let seen = new Set<number>()
+  return async (repo: string, id: number, token: string) => {
+    const base = `repos/${id}/pipelines`
+    const get = (suffix: string) => woodpecker(host, token, base + suffix)
+    const edits = PipelinePage(await get(`?event=pull_request_metadata&branch=main&perPage=50`))
+    if (edits instanceof type.errors) return
+    const recent = new Set(
+      edits.filter((row) => row.event === `pull_request_metadata`).map((row) => row.number),
+    )
+    const done = await readAll(recent, async (number) => {
+      if (seen.has(number)) return true
+      const detail = await get(`/${number}`)
+      if (!Built.allows(detail) || detail.status === `created`) return false
+      const edit = Edit(detail)
+      if (
+        edit instanceof type.errors || edit.number !== number || edit.author !== install().owner
+      ) {
+        return true
+      }
+      const runs = PipelinePage(await get(`?ref=${encodeURIComponent(edit.ref)}&perPage=50`))
+      if (runs instanceof type.errors) return false
+      const match = runs.filter((run) => run.ref === edit.ref && run.commit === edit.commit)
+        .sort((a, b) => b.number - a.number)
+      if (match[0]?.number !== edit.number) return true
+      const source = match.find((run) => run.event === `pull_request`)
+      if (source) {
+        const prior = await get(`/${source.number}`)
+        if (!Built.allows(prior) || RUNNING.includes(prior.status)) return false
+        const push = Push(prior)
+        if (
+          push instanceof type.errors || push.author !== edit.author || push.ref !== edit.ref ||
+          push.commit !== edit.commit || push.number !== source.number ||
+          push.refspec !== edit.refspec
+        ) return true
+      }
+      const view = await github.mergeView(`${repo}#${edit.ref.split(`/`)[2]}`)
+      if (
+        view.author?.login !== install().owner || view.isCrossRepository ||
+        view.state !== `OPEN` || view.isDraft || view.title.startsWith(`[WIP]`) ||
+        view.headRefOid !== edit.commit ||
+        `${view.headRefName}:${view.baseRefName}` !== edit.refspec ||
+        view.statusCheckRollup?.some(({ context }) => context === `ci/woodpecker/pr/ci`)
+      ) return true
+      return !!await woodpecker(host, token, `${base}/${source?.number ?? edit.number}`, `POST`)
+    }, false)
+    seen = new Set([...recent].filter((number) => done.get(number)))
+  }
+}

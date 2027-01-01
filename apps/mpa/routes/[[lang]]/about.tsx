@@ -1,7 +1,7 @@
 import type { ComponentChildren, JSX } from "preact"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { useFormat } from "@spy4x/preact-ui/format"
-import { siteEnglishText } from "@ui/site-text.ts"
+import { siteEnglishText } from "@ui/newsletter/site-text.ts"
 import { ABOUT_PATH, InnerPage, innerPageJsonLd } from "../../components/inner-page.tsx"
 import { AUTHOR_URL } from "../../brand.ts"
 import { contactPath } from "../../contact-path.ts"

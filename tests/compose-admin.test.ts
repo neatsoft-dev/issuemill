@@ -13,6 +13,7 @@ interface ComposeService {
   profiles?: string[]
   labels?: string[]
   environment?: string[]
+  deploy?: { resources?: { limits?: { memory?: string } } }
 }
 
 async function services(file: string): Promise<Record<string, ComposeService>> {
@@ -37,13 +38,13 @@ Deno.test("the admin app is in the admin profile only", async () => {
   expect(admin?.profiles).toEqual(["admin"])
 })
 
-Deno.test("the admin host serves the admin app, and its /api reaches the API with the header strip", async () => {
+Deno.test("the admin host serves the admin app, and its /api reaches the API", async () => {
   const { admin } = await services("compose.shared.yml")
   expect(label(admin, `${PAGE}.rule`)).toBe("Host(`${ADMIN_DOMAIN:-}`) && !PathPrefix(`/api`)")
   expect(label(admin, `${PAGE}.service`)).toBe("admin-${PROJECT}")
   expect(label(admin, `${API}.rule`)).toBe("Host(`${ADMIN_DOMAIN:-}`) && PathPrefix(`/api`)")
   expect(label(admin, `${API}.service`)).toBe("api-${PROJECT}")
-  expect(label(admin, `${API}.middlewares`)).toBe("strip-cf-ip-${PROJECT}")
+  expect(label(admin, `${API}.middlewares`)).toBeUndefined()
 })
 
 Deno.test("the api container learns the admin host, or it would serve the operator area nowhere", async () => {
@@ -58,9 +59,24 @@ Deno.test("in production both admin routers are HTTPS only, and plain HTTP redir
     expect(label(admin, `${router}.tls`), router).toBe("true")
     expect(label(admin, `${router}.tls.certresolver`), router).toContain("TRAEFIK_CERT_RESOLVER")
   }
-  expect(label(admin, `${API}.middlewares`)).toBe("strip-cf-ip-${PROJECT}")
+  expect(label(admin, `${API}.middlewares`)).toBeUndefined()
   const redirect = "traefik.http.routers.http-admin-${PROJECT}"
   expect(label(admin, `${redirect}.rule`)).toBe("Host(`${ADMIN_DOMAIN:-}`)")
   expect(label(admin, `${redirect}.entrypoints`)).toBe("web")
   expect(label(admin, `${redirect}.middlewares`)).toBe("https-redirect-${PROJECT}")
+})
+
+Deno.test("the dev admin's Vite server gets a limit of its own, and production keeps 128M", async () => {
+  const shared = await services("compose.shared.yml")
+  const dev = await services("compose.dev.yml")
+  expect(shared.admin?.deploy?.resources?.limits?.memory).toBe("${ADMIN_MEM_LIMIT:-128M}")
+  expect(dev.admin?.deploy?.resources?.limits?.memory).toBe("${ADMIN_DEV_MEM_LIMIT:-1G}")
+})
+
+Deno.test("the dev admin keeps the base image's dependency cache instead of an empty DENO_DIR", async () => {
+  const { admin } = await services("compose.dev.yml")
+  expect(
+    admin?.environment?.filter((entry) => entry.startsWith("DENO_DIR=")),
+    `The dev admin keeps the base image's dependency cache (tests/compose-admin.test.ts); remove DENO_DIR from the admin service in compose.dev.yml.`,
+  ).toEqual([])
 })

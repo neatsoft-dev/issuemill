@@ -2,11 +2,16 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
-import { listenForEngineChanges } from "@server/engine-mirror/change-notify.ts"
-import { recheckActions } from "@server/engine-queue/action-recheck.ts"
-import type { GitHub, PrState } from "@server/engine-queue/github.ts"
-import { QueueStatus } from "@server/engine-queue/queue.ts"
+import { listenForEngineChanges } from "@server/engine-events/change-notify.ts"
+import {
+  type GitHub,
+  type PrState,
+  QueueStatus,
+  recheckActions,
+  watchedRepos,
+} from "@server/engine-queue/+lib.ts"
 import type postgres from "postgres"
+import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 const { withSchema } = migratedSchema({ max: 1 })
@@ -194,6 +199,61 @@ Deno.test(`an action whose run blocks an item of the old engine's queue stays`, 
     expect(await recheck(sql, { [PR]: `merged` })).toEqual([])
     expect(await shown(sql)).toContain(id)
   }))
+
+for (const path of [`#2502 outside handoff`, `#2502 main watch`, `#2503 Waiting on you`]) {
+  Deno.test(`${path} follows group deletion and manual stops, not daily limits`, () =>
+    withSchema(async (sql) => {
+      const group = await engineGroup(sql)
+      await onAccount(sql, `shop`, `first`)
+      await accountInGroup(sql, `second`, await otherGroup(sql))
+      await sql`INSERT INTO queue_projects (project, shadow, merge_on_green, updated_at)
+        VALUES ('shop', FALSE, TRUE, now())`
+
+      // Keep one deferred handoff across every read, without rechecking it as the group changes.
+      const handoff = path === `#2503 Waiting on you` ? await action(sql, APPROVAL) : null
+      if (handoff) {
+        await stop(sql)
+        await recheck(sql)
+        await sql`DELETE FROM project_stops WHERE project = 'shop'`
+      }
+
+      const check = async (stage: string, stopped: boolean) => {
+        if (handoff) {
+          expect(await shown(sql), stage).toEqual(stopped ? [] : [handoff])
+          return
+        }
+        if (path === `#2502 main watch`) {
+          expect(await watchedRepos(sql, `acme`), stage).toEqual(stopped ? [] : [`acme/shop`])
+          return
+        }
+        const id = await action(sql, APPROVAL)
+        await recheck(sql)
+        const fresh = (await triage(sql)).filter((row) => row.row_key === `ask:${id}`)
+        expect(fresh.map((row) => [row.disposition, row.while_stopped]), stage)
+          .toEqual(stopped ? [[`deferred`, true]] : [])
+        await sql`DELETE FROM asks WHERE id = ${id}`
+      }
+
+      await check(`live`, false)
+      await sql`UPDATE groups SET deleted_at = now() WHERE id = ${group}`
+      await check(`deleted`, true)
+      await sql`UPDATE groups SET deleted_at = NULL WHERE id = ${group}`
+      await check(`restored`, false)
+      await sql`UPDATE groups SET deleted_at = now() WHERE id = ${group}`
+      await onAccount(sql, `shop`, `second`)
+      await check(`moved`, false)
+      await sql`UPDATE group_daily_limits SET usd = 0 WHERE group_id = ${await otherGroup(sql)}`
+      await check(`daily limit reached`, false)
+      await onAccount(sql, `shop`, `first`)
+      await stop(sql)
+      await check(`manual and deleted`, true)
+      await sql`UPDATE groups SET deleted_at = NULL WHERE id = ${group}`
+      await check(`manual after restore`, true)
+      await sql`UPDATE groups SET deleted_at = now() WHERE id = ${group}`
+      await onAccount(sql, `shop`, `second`)
+      await check(`manual after move`, true)
+    }))
+}
 
 Deno.test(`an outside handoff is deferred by a stop, returns on resume and is read again`, () =>
   withSchema(async (sql) => {

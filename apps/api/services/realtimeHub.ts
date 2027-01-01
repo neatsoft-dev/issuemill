@@ -1,25 +1,28 @@
 import { type Actor, GuestReminderKind } from "@domain/identity"
-import { RealtimeRequestError } from "@spy4x/realtime"
-import { guestRefusal } from "../middlewares/guest-limits.ts"
 import { createOperationRateLimits } from "../middlewares/operation-rate-limits.ts"
 import { createRedisRateLimitStore } from "@spy4x/server/kv"
 import type { Operations } from "@spy4x/realtime/operations"
-import { createGroupOperations } from "../features/groups/operations.ts"
-import { createEngineOperations } from "../features/engine/operations.ts"
-import { createOnboardingOperations } from "../features/onboarding/operations.ts"
-import { createPreferencesOperations } from "../features/preferences/operations.ts"
-import { createProfileOperations } from "../features/profile/operations.ts"
-import { createPushOperations } from "../features/push/operations.ts"
-import { createPictureOperations } from "../features/profile/picture.ts"
+import { groupOperationsOnBuses } from "../features/groups/operations.ts"
+import { engineOperationsOnBuses } from "../features/engine/operations.ts"
+import { onboardingOperationsOnBuses } from "../features/onboarding/operations.ts"
+import { preferencesOperationsOnBuses } from "../features/preferences/operations.ts"
+import { weeklyDigestOperationsOnBuses } from "../features/weekly-digest/operations.ts"
+import { profileOperationsOnBuses } from "../features/profile/operations.ts"
+import { feedbackOperationsOnBuses } from "../features/feedback/operations.ts"
+import { pushOperationsOnBuses } from "../features/push/operations.ts"
+import { pictureOperationsOnBuses } from "../features/profile/picture.ts"
 import { createNotesOperations } from "../features/notes/switch.ts"
+import { attachmentOperationsOnBuses } from "../features/attachments/attachments.ts"
+import { attachmentKinds } from "@server/attachments/registry.ts"
+import { tagOperationsOnBuses } from "../features/tags/operations.ts"
 import { signIn } from "./auth.ts"
 import { kv } from "./cache.ts"
 import { commandBus } from "./commandBus.ts"
 import { config } from "./config.ts"
 import { db } from "./db.ts"
-import { groupListCursor } from "./group-list-cursor.ts"
+import { keptPages } from "./engine-pages.ts"
+import { groupListCursor, noteListCursor } from "./list-cursors.ts"
 import { log } from "./log.ts"
-import { noteListCursor } from "./note-list-cursor.ts"
 import { queryBus } from "./queryBus.ts"
 import { Realtime } from "./realtime.ts"
 
@@ -30,93 +33,34 @@ export const operationRateLimits = createOperationRateLimits({
   onStoreError: (error) => log("error: operation rate limit store failed and was let pass", error),
 })
 
+/** What every feature's operations dispatch through. */
+const buses = { commandBus, queryBus }
+
 /**
  * Everything the API can be asked to do by name (`note.create`). Each aggregate lists its own
  * operations once, and two adapters serve this one table: the socket ({@link realtime}) and
  * `POST /api/call/<name>` (`routes/call.ts`). Every call spends the caller's operation budget.
  */
 export const operations: Operations<Actor> = operationRateLimits.limit({
-  ...createGroupOperations({
-    create: (command) => commandBus.execute(command),
-    list: (query) => queryBus.execute(query),
-    get: (query) => queryBus.execute(query),
-    select: (command) => commandBus.execute(command),
-    selected: (query) => queryBus.execute(query),
-    rename: (command) => commandBus.execute(command),
-    updateDetails: (command) => commandBus.execute(command),
-    delete: (command) => commandBus.execute(command),
-    restore: (command) => commandBus.execute(command),
-    deleted: (query) => queryBus.execute(query),
-    members: (query) => queryBus.execute(query),
-    changes: (query) => queryBus.execute(query),
-    setRole: (command) => commandBus.execute(command),
-    removeMember: (command) => commandBus.execute(command),
-    leave: (command) => commandBus.execute(command),
-    moveAll: (command) => commandBus.execute(command),
-    cursor: groupListCursor,
-  }),
-  ...createProfileOperations({
-    get: (query) => queryBus.execute(query),
-    update: (command) => commandBus.execute(command),
-  }),
-  ...createOnboardingOperations({
-    get: (query) => queryBus.execute(query),
-    mark: (command) => commandBus.execute(command),
-  }),
-  ...createEngineOperations({
-    answer: (command) => commandBus.execute(command),
-    undoAnswer: (command) => commandBus.execute(command),
-    stopRun: (command) => commandBus.execute(command),
-    messageRun: (command) => commandBus.execute(command),
-    retryChat: (command) => commandBus.execute(command),
-    sendChat: (command) => commandBus.execute(command),
-    addProject: (command) => commandBus.execute(command),
-    setLeadLimit: (command) => commandBus.execute(command),
-    setPause: (command) => commandBus.execute(command),
-    setProjectLive: (command) => commandBus.execute(command),
-    setProjectChecks: (command) => commandBus.execute(command),
-    setProjectStop: (command) => commandBus.execute(command),
-    setProjectReview: (command) => commandBus.execute(command),
-    setProjectAccount: (command) => commandBus.execute(command),
-    setAccountGroup: (command) => commandBus.execute(command),
-    setGroupLimit: (command) => commandBus.execute(command),
-    setProjectGroup: (command) => commandBus.execute(command),
-    setCeiling: (command) => commandBus.execute(command),
-    setLoadLimits: (command) => commandBus.execute(command),
-    setPriorities: (command) => commandBus.execute(command),
-    requestTestPush: (command) => commandBus.execute(command),
-  }),
-  ...createPreferencesOperations({
-    get: (query) => queryBus.execute(query),
-    save: (command) => commandBus.execute(command),
-    device: (command) => commandBus.execute(command),
-  }),
-  ...createPushOperations({
-    // A guest needs a sign-in method first, on the socket as over REST.
-    register: async (command) => {
-      if (await db.guests.isGuest(command.data.actor.userId)) {
-        const { error } = guestRefusal("push")
-        throw new RealtimeRequestError(error.code, error.message, error.details, error)
-      }
-      return await commandBus.execute(command)
-    },
-    remove: (command) => commandBus.execute(command),
-    list: (query) => queryBus.execute(query),
-  }),
+  ...groupOperationsOnBuses({ ...buses, cursor: groupListCursor }),
+  ...profileOperationsOnBuses(buses),
+  ...onboardingOperationsOnBuses(buses),
+  ...engineOperationsOnBuses({ commandBus, keptPages }),
+  ...preferencesOperationsOnBuses(buses),
+  ...weeklyDigestOperationsOnBuses(buses),
+  ...feedbackOperationsOnBuses(buses),
+  ...pushOperationsOnBuses(buses),
+  // Tags stay on with NOTES=false: a product tags its own records without the notes.
+  ...tagOperationsOnBuses(buses),
   // Off with NOTES=false: none, so their names are refused as unknown operations.
   ...createNotesOperations(config.notes, {
-    commandBus,
-    queryBus,
+    ...buses,
     cursor: noteListCursor,
     // A guest's first note gets the reminder to keep it; sent once, and only to guests.
     noteCreated: (userId) => signIn.guests.remind(userId, GuestReminderKind.FirstNote),
   }),
-  ...createPictureOperations({
-    sign: (command) => commandBus.execute(command),
-    confirm: (command) => commandBus.execute(command),
-    cancel: (command) => commandBus.execute(command),
-    remove: (command) => commandBus.execute(command),
-  }),
+  ...attachmentOperationsOnBuses(attachmentKinds(config.notes), buses),
+  ...pictureOperationsOnBuses(buses),
 })
 
 /** The API's one realtime socket service; see {@link Realtime}. */

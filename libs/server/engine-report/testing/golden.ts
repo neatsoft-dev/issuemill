@@ -1,6 +1,7 @@
 /**
  * The old engine's report text for the facts in `facts.ts`, made once by running its
- * `digestText` (acme/ringmaster `src/agent-run.ts`) on them. Regenerate it only from the old code.
+ * `digestText` (acme/ringmaster `src/agent-run.ts`) on them. Regenerate it only from the old code,
+ * but for the split steps of the `Done:` line, which this engine does not count.
  *
  * @module
  */
@@ -28,7 +29,7 @@ export const FULL_TEXT = [
   "",
   "Spend: $29.75 today of $200, $37.09 in the window, at API prices.",
   "Merged issues per $100, this window: 10.8 (4 merged for $37.09)",
-  "Done: 4 issues: 3 features, 2 split steps, 1 dependencies",
+  "Done: 4 issues: 3 features, 1 dependencies",
   "",
   "Failures",
   '- lead acme/shop#11 failed: run 0199a000-0000-7000-8000-000000000003 wrote "CI stayed red: \\"fmt\\""',
@@ -47,7 +48,7 @@ export const FULL_TEXT = [
   '- acme/ringmaster#9 "Slow CI"',
   "",
   "Bottlenecks",
-  "- load hold: 2 tick(s) held new work and let 3 finishing run(s) through, the last on CPU pressure 42.5% over 30%",
+  "- load hold: 2 tick(s) held new work and let 3 repair or finishing run(s) through, the last on CPU pressure 42.5% over 30%",
   '- ci-wait (3 open, 40 min, 5000 tokens): run 0199a000-0000-7000-8000-000000000003 wrote "Waited on CI for 20 min"',
   '- stall (1 open, 25 min): run 0199a000-0000-7000-8000-000000000005 wrote "Stalled 25 min"',
   '- flaky (1 open, 10 min, 1200 tokens): "e2e flaked"',

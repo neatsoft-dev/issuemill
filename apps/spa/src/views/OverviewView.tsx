@@ -1,17 +1,22 @@
 import { signal } from "@preact/signals"
-import { useEffect, useMemo, useState } from "preact/hooks"
+import { useEffect, useMemo, useRef, useState } from "preact/hooks"
 import { useLocation, useSearch } from "wouter-preact"
 import { LoadingSpinner } from "@spy4x/preact-ui/loading-spinner"
 import { type LayoutEntry, mergeLayout, setLayoutHidden } from "@spy4x/preact-ui/layout-customiser"
 import { rangeForPreset } from "@spy4x/preact-ui/date-range"
 import { rangeFromSearch, rangeToSearch } from "@spy4x/preact-ui/date-range-search"
-import { canMutateNotes, type CountWidgetResult, GroupRole, groupTimeZone } from "@domain/groups"
-import { freePlanAllowsNothing, needsFirstPlan } from "@domain/billing"
+import { canWrite, type CountWidgetResult, groupTimeZone } from "@domain/groups"
+import { needsFirstPlan } from "@domain/billing"
 import { NOTE_WIDGET_IDS } from "@domain/notes"
-import { OVERVIEW_DEFAULT_PRESET, OVERVIEW_PRESETS, OverviewScreen } from "@ui/overview-screen.tsx"
-import { OVERVIEW_VIEWS, OVERVIEW_WIDGETS } from "@ui/overview-widgets.ts"
-import { GROUP_PATHS, OVERVIEW_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
-import { useAppText } from "@ui/i18n.ts"
+import {
+  OVERVIEW_DEFAULT_PRESET,
+  OVERVIEW_PRESETS,
+  OverviewScreen,
+} from "@ui/overview/overview-screen.tsx"
+import { OVERVIEW_VIEWS, overviewWidgets } from "@ui/overview/overview-widgets.ts"
+import { GROUP_PATHS, OVERVIEW_PATHS, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
+import { useAppText } from "@ui/shell/i18n.ts"
+import { singleKeys } from "@platform/shortcuts.ts"
 import { billingStore } from "../state/billing.ts"
 import { groupsStore } from "../state/groups.ts"
 import { isGuestSession } from "../state/guest.ts"
@@ -19,6 +24,11 @@ import { overviewStore } from "../state/overview.ts"
 import { preferencesState } from "../state/preferences.ts"
 import { selectionStore } from "../state/selection.ts"
 import { toasts } from "../state/toasts.ts"
+import { onboardingStore } from "../state/onboarding.ts"
+import { notesOn } from "../modules.ts"
+import { sellingOn } from "../native-app.ts"
+import { asksForFirstPlan } from "./HomeView.tsx"
+import { OnboardingView } from "./OnboardingView.tsx"
 
 /** The page's own keys, `d` and `c`, while the overview is open; `null` on every other page. */
 export const overviewPageActions = signal<{ openRange(): void; openCustomise(): void } | null>(
@@ -31,25 +41,35 @@ const RANGE_E2E = "overview-range"
 /** The message under the Customise list when a change did not reach the server, by its key. */
 const SAVE_FAILED = `OverviewView.saveFailed`
 
-/** `/overview`: the selected group's overview, once the selection is known. */
+/**
+ * `/overview`: the selected group's overview, once the selection is known. The groups often arrive
+ * before the selection does, so only a selection read as none sends the person to the groups page.
+ */
 export function OverviewRedirect() {
   const [, navigate] = useLocation()
   const selected = selectionStore.groupId.value
-  const loading = groupsStore.loading.value
+  const waiting = groupsStore.loading.value || !selectionStore.known.value
   const t = useAppText()
   useEffect(() => {
     if (selected !== null) navigate(OVERVIEW_PATHS.group(selected), { replace: true })
-    else if (!loading) navigate(SCREEN_PATHS.groups, { replace: true })
-  }, [selected, loading])
+    else if (!waiting) navigate(SCREEN_PATHS.groups, { replace: true })
+  }, [selected, waiting])
   return <LoadingSpinner size="lg" label={t.t(`OverviewView.opening`)} class="min-h-[50vh]" />
 }
 
 /**
  * Wires `/overview/:groupId` to the overview store, the person's preferences (where the layout is
  * kept) and the address (where the range is kept). A person who is not a member sees "This group
- * does not exist." without a request, as on the other group pages.
+ * does not exist." without a request, as on the other group pages. With the notes off it is where a
+ * new account lands, so it draws the first steps under its header; `onboarding` is their store,
+ * which tests replace.
  */
-export function OverviewView({ groupId }: { groupId: string }) {
+export function OverviewView(
+  { groupId, onboarding = onboardingStore }: {
+    groupId: string
+    onboarding?: typeof onboardingStore
+  },
+) {
   const [location, navigate] = useLocation()
   const search = useSearch()
   const membership = groupsStore.groups.value.find((group) => group.id === groupId)
@@ -69,9 +89,12 @@ export function OverviewView({ groupId }: { groupId: string }) {
     presets: OVERVIEW_PRESETS.map((option) => option.preset),
   })
 
+  // With the notes off their widgets are not registered (`overviewWidgets`): none is asked for.
   const available = membership
-    ? OVERVIEW_WIDGETS.filter((widget) => widget.canView(membership.role))
+    ? overviewWidgets(notesOn()).filter((widget) => widget.canView(membership.role))
     : []
+  // With no widget at all the page has no range, no Customise and so no keys of its own.
+  const hasWidgets = available.length > 0
   const layout = mergeLayout(
     preferencesState.value.value.overview,
     available.map((widget) => widget.id),
@@ -86,11 +109,31 @@ export function OverviewView({ groupId }: { groupId: string }) {
     overviewStore.open({ groupId, range: choice.range, timeZone }, shown)
   }, [groupId, membership?.role, choice.range.from, choice.range.to, timeZone, shownKey])
 
+  // The page of the selected group follows the selection (the picker, another device, a guest's
+  // sample group); a group opened by its address while another is selected stays open. A group this
+  // page has not read yet would say "This group does not exist.", so the move waits for the list.
+  const selected = selectionStore.groupId.value
+  const unread = selected !== null &&
+    !groupsStore.groups.value.some((group) => group.id === selected)
+  const lastSelected = useRef(selected)
+  useEffect(() => {
+    if (unread) return
+    const wasSelected = lastSelected.current === groupId
+    lastSelected.current = selected
+    if (!wasSelected || selected === null || selected === groupId) return
+    navigate(OVERVIEW_PATHS.group(selected) + (search ? `?${search}` : ""), { replace: true })
+  }, [selected, unread])
+
+  // Leaving forgets the answers, so coming back reads every widget again, never the old numbers.
+  useEffect(() => () => overviewStore.reset(), [])
+
   // The owner of a new group under a free plan that allows nothing is told to choose a plan, as the
   // home page tells them on sign-in, and with the same exceptions (`landingPath`).
-  const asksForPlan = membership?.role === GroupRole.OWNER && freePlanAllowsNothing() &&
-    !isGuestSession() &&
-    groupsStore.groups.value.every((group) => group.role === GroupRole.OWNER)
+  const asksForPlan = asksForFirstPlan({
+    role: membership?.role,
+    groups: groupsStore.groups.value,
+    guest: isGuestSession(),
+  })
   useEffect(() => {
     if (asksForPlan) void billingStore.load(groupId)
   }, [asksForPlan, groupId, membership?.changeSequence])
@@ -98,13 +141,14 @@ export function OverviewView({ groupId }: { groupId: string }) {
   const choosePlan = asksForPlan && billing?.groupId === groupId && needsFirstPlan(billing.billing)
 
   useEffect(() => {
+    if (!hasWidgets) return
     overviewPageActions.value = {
       openRange: () =>
         document.querySelector<HTMLButtonElement>(`[data-e2e="${RANGE_E2E}"]`)?.click(),
       openCustomise: () => setCustomising(true),
     }
     return () => overviewPageActions.value = null
-  }, [])
+  }, [hasWidgets])
 
   /** Saves `next` as the layout; a failure stays under the Customise list until the next save. */
   async function saveLayout(next: LayoutEntry[]): Promise<boolean> {
@@ -178,6 +222,7 @@ export function OverviewView({ groupId }: { groupId: string }) {
         const widget = available.find((candidate) => candidate.id === entry.id)
         return widget ? [{ ...entry, titleKey: widget.titleKey }] : []
       })}
+      layoutLoading={!preferencesState.loaded.value}
       customising={customising}
       onCustomise={() => setCustomising(true)}
       onCloseCustomise={() => setCustomising(false)}
@@ -194,11 +239,14 @@ export function OverviewView({ groupId }: { groupId: string }) {
           () => {},
         )}
       emptyGroup={totalNow === 0 && membership
-        ? { canCreate: isSelected && canMutateNotes(membership.role) && !choosePlan }
+        ? { canCreate: isSelected && canWrite(membership.role) && !choosePlan }
         : null}
-      choosePlanHref={choosePlan ? GROUP_PATHS.billing(groupId) : null}
+      // The native apps sell nothing: no notice that leads to the Billing tab.
+      choosePlanHref={choosePlan && sellingOn() ? GROUP_PATHS.billing(groupId) : null}
       rangeDataE2E={RANGE_E2E}
+      singleKeys={singleKeys.on.value}
       navigate={navigate}
+      intro={notesOn() ? null : <OnboardingView store={onboarding} />}
     />
   )
 }

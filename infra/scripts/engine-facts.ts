@@ -4,22 +4,23 @@
  * to `git`, `gh`, `gitleaks` and the files of this host. The worktree defaults to the folder the
  * task was called from (`INIT_CWD`), and a relative facts file is read from there too. Temporary
  * files go in a private folder in `TMPDIR` or `/tmp`, removed at the end. Prints one line (a claims
- * refusal adds one per problem) and exits with the command's code. A command that times out
- * loses its whole process group (`process-group.ts`), so a pipe inside `bash -c` leaves nothing
+ * or unproven-facts refusal adds one per problem) and exits with the command's code. A command
+ * that times out loses its whole process group, so a pipe inside `bash -c` leaves nothing
  * running.
  *
  * It runs whatever the lead's facts file names, so `--allow-run` is whole.
  *
  * @module
  */
-import { dirname } from "@std/path"
+import { dirname, fromFileUrl } from "@std/path"
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
-import { gitleaksScan } from "../../libs/server/engine-pushes/scan.ts"
-import { main as factsCli } from "../../libs/server/engine-queue/facts.ts"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { gitleaksScan } from "../../libs/server/engine-pushes/+lib.ts"
+import { factsCli } from "../../libs/server/engine-queue/+lib.ts"
+import type { FactExec, FactsDeps } from "../../libs/server/engine-queue/facts.ts"
 import { tmpParent } from "./engine-experiment.ts"
-import { groupSpawner, groupSpawnerWith } from "./process-group.ts"
 
 /** The `engine:facts` task's permissions; its test holds the task to them. */
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-R`, `-W`, `--allow-run`] as const
@@ -36,6 +37,7 @@ export const FACT_ENV_NAMES = [
   `TMPDIR`,
   `XDG_RUNTIME_DIR`,
   `DENO_DIR`,
+  `AGENT_RUN_NOTES`,
 ] as const
 
 /** The {@link FACT_ENV_NAMES} that `get` finds set; an unset one is left out, not empty. */
@@ -48,6 +50,111 @@ export function factEnv(get: (name: string) => string | undefined): Record<strin
   return env
 }
 
+// killGroup makes this shell the session leader. Nested GNU timeouts start their own groups,
+// so on expiry also stop the rest of this session. Field six follows the parenthesized name
+// (which can itself contain spaces or parentheses), state, parent and group in Linux /proc.
+const supervise = `
+cleanup() {
+  trap '' TERM
+  for file in /proc/[0-9]*/stat; do
+    stat=$(<"$file") || continue
+    read -r _ _ _ session _ <<< "\${stat##*) }"
+    pid=\${stat%% *}
+    if [[ $session == "$$" && $pid != "$$" ]]; then kill -KILL "$pid"; fi
+  done
+}
+trap 'cleanup 2>/dev/null; exit 143' TERM
+"$@" &
+wait "$!" 2>/dev/null
+code=$?
+if (( code == 124 || code > 128 )); then cleanup 2>/dev/null; fi
+exit "$code"
+`
+
+/** Runs one command with a private session and, for a clean fact, only {@link factEnv}. */
+export const factExec: FactExec = async (argv, { signal, cwd, clean, slot, slow }) => {
+  const env = clean ? factEnv(processEnv.get) : undefined
+  const isolated = env && argv[0] === `deno` && argv[1] === `task` && argv[2] === `test:integration`
+  if (isolated) {
+    argv = [`deno`, `task`, `test:integration:throwaway`, ...argv.slice(3)]
+    env.FACT_INTEGRATION_ID = uuidV7()
+    if (slot) env.SUITE_IN_SLOT = `1`
+  }
+  // Use our own limiter for named tasks in other checkouts. It execs timeout only after admission.
+  if (slot) {
+    const prefix = slot.prefix ?? [`bash`, fromFileUrl(new URL(`./heavy.sh`, import.meta.url))]
+    argv = [...prefix, `timeout`, `-s`, `KILL`, String(slot.seconds), ...argv]
+  }
+  if (slow || slot) argv = [`bash`, `-c`, supervise, `facts`, ...argv]
+  const out = await runCommand(argv, {
+    signal,
+    cwd,
+    killGroup: true,
+    ...(env ? { clearEnv: true, env } : {}),
+  })
+  if (!isolated) return out
+  const id = env.FACT_INTEGRATION_ID
+  // A forced kill bypasses the throwaway script's EXIT trap. Stop only this fact's pair.
+  if (signal.aborted || out.signal || out.code === 124 || (out.code > 128 && out.code <= 192)) {
+    await runCommand([`docker`, `stop`, `--time`, `2`, `seed-it-${id}-pg`, `seed-it-${id}-kv`], {
+      clearEnv: true,
+      env,
+      signal: AbortSignal.timeout(60_000),
+      killGroup: true,
+    })
+    return out
+  }
+  // Missing tasks and failed setup must never prove an expected failure (`!`).
+  const ready = `ready ${id}\n`
+  if (out.stderr.includes(ready)) return { ...out, stderr: out.stderr.replace(ready, ``) }
+  if (out.error || (slot && out.code === 75)) return out
+  return { ...out, success: false, code: 125 }
+}
+
+/** One of sixteen retry slots in the operator's home. No worktree or shared temp path is trusted. */
+export function retryStore(home: string | undefined, pr: number): ReturnType<FactsDeps[`retry`]> {
+  const path = `${home}/.issuemill-facts-${pr % 16}`
+  const limit = 256 * 1024
+  return {
+    async take() {
+      if (!home?.startsWith(`/`)) return null
+      // Claim by rename before inspecting it. A second reader misses, and the destination
+      // file prevents moving a directory. Never open a link, device or shared file.
+      const dir = await fs.makeTempDir!(home)
+      const temp = `${dir}/retry`
+      try {
+        await fs.writeText(temp, ``, { mode: 0o600 })
+        await fs.rename(path, temp)
+        const check = await runCommand([
+          `bash`,
+          `-c`,
+          `[[ ! -L "$1" && -f "$1" && -O "$1" && $(stat -c %a:%h "$1") == 600:1 ]] && ` +
+          `find "$1" -maxdepth 0 -mmin -60 -size -${limit + 1}c -print`,
+          `facts`,
+          temp,
+        ], { signal: AbortSignal.timeout(5000) })
+        if (!check.success || !check.stdout) return null
+        return await fs.readText(temp)
+      } catch {
+        return null
+      } finally {
+        await fs.removeTree!(dir)
+      }
+    },
+    async write(text) {
+      if (!home?.startsWith(`/`) || new TextEncoder().encode(text).length > limit) return
+      const dir = await fs.makeTempDir!(home)
+      try {
+        const temp = `${dir}/retry`
+        await fs.writeText(temp, text, { mode: 0o600 })
+        await fs.rename(temp, path)
+      } finally {
+        await fs.removeTree!(dir)
+      }
+    },
+  }
+}
+
 /** Runs the facts and answers the exit code. */
 export async function main(args: string[]): Promise<number> {
   const cwd = processEnv.get(`INIT_CWD`) || processEnv.get(`PWD`)
@@ -55,12 +162,11 @@ export async function main(args: string[]): Promise<number> {
     console.log(`facts not written: neither INIT_CWD nor PWD is set`)
     return 1
   }
-  const cleanSpawner = groupSpawnerWith(Deno.kill, factEnv(processEnv.get))
   const scanDir = await fs.makeTempDir!(tmpParent(processEnv))
   try {
     const outcome = await factsCli(args, {
-      exec: (argv, { signal, cwd, clean }) =>
-        runCommand(argv, { signal, cwd, spawn: clean ? cleanSpawner : groupSpawner }),
+      retry: (pr) => retryStore(processEnv.get(`HOME`), pr),
+      exec: factExec,
       async readText(path) {
         const text = await fs.readText(path)
         if (text === null) throw new Error(`cannot read ${path}`)

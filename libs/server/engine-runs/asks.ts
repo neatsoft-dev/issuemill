@@ -7,9 +7,8 @@
 import type postgres from "postgres"
 import { type DecisionOption, readRunResult } from "@domain/engine"
 import { codeProject } from "@server/engine-settings/install.ts"
-import { type AskKind, askPush, clipQuestion, recordAsk } from "@server/engine-asks/+lib.ts"
-import type { PushOutcome } from "@server/engine-pushes/push.ts"
-import type { Pusher } from "@server/engine-pushes/send.ts"
+import { type AskKind, clipQuestion, pushAsk, recordAsk } from "@server/engine-asks/+lib.ts"
+import type { Pusher, PushOutcome } from "@server/engine-pushes/+lib.ts"
 import { type Run, RunStatus } from "./run.ts"
 
 /** One ask of a run, before it is stored. */
@@ -30,7 +29,7 @@ const filled = (text: string | null | undefined) => text?.trim() ? text : null
 /**
  * The asks `run`'s answer holds: a `blocked` run's valid `decision`, a non-blank `needs_owner`
  * unless a decision was found, and a non-blank `injection`. Each names the run's issue, null for a
- * run without one. The project is the issue's repository, since a lead starts in `<code root>`, and
+ * run without one. The project is the issue's repository, and
  * the run's folder only for a run without an issue. Every ask is sourced `run:<run id>`: answering
  * a decision queues the item blocked on that run again (`engine-queue/answered.ts`). A question
  * longer than an ask holds is cut, never dropped.
@@ -56,31 +55,39 @@ export function runAsks(run: Run): RunAsk[] {
   return asks
 }
 
-/** What recording a run's asks came to: the new asks' ids and the pushes they sent. */
-export interface RunAsksOutcome {
-  ids: string[]
-  pushes: PushOutcome[]
+/** A run's ask that {@link storeRunAsks} added. */
+export type StoredAsk = RunAsk & { id: string }
+
+/**
+ * Records `run`'s asks and answers the new ones. A new decision's push is stored as owed; see
+ * {@link pushRunAsks}. An ask that exists already adds nothing, so a second call changes nothing.
+ */
+export async function storeRunAsks(
+  sql: postgres.Sql | postgres.TransactionSql,
+  run: Run,
+  now: Date,
+): Promise<StoredAsk[]> {
+  const stored: StoredAsk[] = []
+  for (const ask of runAsks(run)) {
+    const id = await recordAsk(sql, now, ask)
+    if (id) stored.push({ id, ...ask })
+  }
+  return stored
 }
 
 /**
- * Records `run`'s asks; a new decision sends one push, linking `link`. An ask that exists already
- * adds and sends nothing, so a second call changes nothing.
+ * Sends one push, linking `link`, per new decision of `asks`; one that does not go out stays owed
+ * to the dispatcher.
  */
-export async function recordRunAsks(
+export async function pushRunAsks(
   sql: postgres.Sql,
   push: Pusher,
-  run: Run,
-  now: Date,
+  asks: StoredAsk[],
   link: string,
-): Promise<RunAsksOutcome> {
-  const outcome: RunAsksOutcome = { ids: [], pushes: [] }
-  for (const ask of runAsks(run)) {
-    const id = await recordAsk(sql, now, ask)
-    if (!id) continue
-    outcome.ids.push(id)
-    if (ask.kind === `decision`) {
-      outcome.pushes.push(await push(askPush(ask.project, ask.question, link), run.id))
-    }
+): Promise<PushOutcome[]> {
+  const outcomes: PushOutcome[] = []
+  for (const ask of asks) {
+    if (ask.kind === `decision`) outcomes.push(await pushAsk(sql, push, ask, link, ask.runId))
   }
-  return outcome
+  return outcomes
 }

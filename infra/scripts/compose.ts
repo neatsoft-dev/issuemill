@@ -1,52 +1,80 @@
+/// <reference lib="deno.ns" />
 import {
+  FRONT_SERVICES,
   networksToRecreate,
   parseContainers,
   parseProject,
   portRefusal,
   portsToProbe,
   PRODUCT_SERVICES,
-  type ProjectContainer,
   servicesNotUp,
+  servicesStarting,
   startsWholeProject,
 } from "./compose-checks.ts"
 import { type ComposePlan, planCompose } from "./compose-plan.ts"
+import { settingsHashes } from "./compose-settings.ts"
 import { readEnvFile } from "./env-file.ts"
 import {
+  POSTGRES_UPGRADE_NEEDED,
   type PostgresDataFacts,
+  postgresUpgradeNeedsMove,
   postgresUpgradeRefusal,
   readPostgresDataFacts,
 } from "./postgres-data.ts"
 import { ensureProxyNetwork, runContainerCli } from "./proxy-network.ts"
 
 const envFilePath = `./infra/envs/.env`
-
-/** A product start that fails is run again for this long, counted from its first failure. */
-const RETRY_FOR_MS = 2 * 60_000
-const RETRY_PAUSE_MS = 10_000
-/** How long the product has to be up and healthy after a start, and how often that is asked. */
-const VERIFY_FOR_MS = 3 * 60_000
-const VERIFY_EVERY_MS = 5_000
-/** The product services a visitor or the operator opens in a browser. */
-const SITE_SERVICES = [`spa`, `mpa`, `admin`]
+/**
+ * How long a read-only Compose call may take. They answer in seconds, but the network check's dry
+ * run waits forever on Compose 2.40 when a service another one waits on (`migrate`) has no
+ * container, and an engine that hangs would stall every deploy.
+ */
+export const ASK_TIMEOUT_MS = 60_000
+/**
+ * How long a start waits for the product's health checks. The API's check allows a `start_period`
+ * of 5 minutes, then 3 failed tries 10 seconds apart with a 10-second timeout: under 6 minutes.
+ */
+export const HEALTH_WAIT_MS = 420_000
+/** The pause between two health polls. */
+export const HEALTH_POLL_MS = 5_000
+/**
+ * How long a failed product start is retried, from its first failure. An API that stops once is
+ * restarted by its restart policy, but the services that waited for it stay `Created`.
+ */
+export const START_RETRY_MS = 120_000
+/** The pause before each of those retries. */
+export const START_RETRY_PAUSE_MS = 10_000
+/** The web push keys the API and the backup bind-mount; a start without them cannot succeed. */
+const vapidPath = `./infra/configs/vapid.json`
 
 /** What `deno task compose` touches outside itself, replaceable so the order is tested. */
 export interface ComposeHost {
   readEnv(path: string): Promise<Record<string, string>>
   facts(): Promise<PostgresDataFacts>
+  /** Whether a file exists at that path. */
+  exists(path: string): Promise<boolean>
   /** Creates the shared `proxy` network when it is missing; resolves true when it did. */
   ensureProxyNetwork(plan: ComposePlan): Promise<boolean>
   /** Runs the engine with its output on the terminal and resolves with its exit code. */
   run(engine: string, args: string[]): Promise<number>
-  /** Runs the engine and returns what it printed; a command that changes nothing. */
-  ask(engine: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }>
+  /**
+   * Runs the engine and returns what it printed; a command that changes nothing. The engine is
+   * stopped once `timeoutMs` has passed, and the call throws.
+   */
+  ask(
+    engine: string,
+    args: string[],
+    timeoutMs: number,
+  ): Promise<{ code: number; stdout: string; stderr: string }>
   /**
    * Whether something listens on that TCP port of this machine. `undefined` when it cannot be
    * told (no permission to bind the address, a port below 1024).
    */
   portInUse(hostIp: string, port: number): Promise<boolean | undefined>
-  /** Milliseconds that only go forward, to time the retries and the check after a start. */
-  now(): number
+  /** Resolves after `ms` milliseconds. */
   sleep(ms: number): Promise<void>
+  /** The time in milliseconds. */
+  now(): number
   log(message: string): void
   error(message: string): void
 }
@@ -58,50 +86,83 @@ export interface ComposeHost {
  * A start of the whole project (`up -d`, as a deploy runs it) is checked and staged so that it
  * does not leave the product down (compose-checks.ts):
  *
- * 1. It refuses, before anything changes, when something the start does not replace listens on a
- *    host port the project publishes.
+ * 1. It refuses, before anything changes, when something outside the project listens on a host
+ *    port the project publishes.
  * 2. When Compose would recreate the project's network, it builds first, then removes the
  *    project's containers and that network, so every container is created again with its name.
- * 3. It starts the product, then everything else. A failure in the second step leaves the product
- *    running; the run still exits non-zero and names the services that are not up, leaving out
- *    those still starting.
- * 4. A failed product start is run again every 10 seconds for 2 minutes, when a product service
- *    is not up: Compose gives up at the first failure of a service that another waits for, even
- *    one Docker then restarts. A failed migration is not retried. When the start is given up, the
- *    SPA, website and admin app that are not up are started without waiting for the API, and the
- *    run exits with the product start's code.
- * 5. After every start succeeded, it waits up to 3 minutes until each product service is up and
- *    healthy, and exits 1 naming those that are not.
+ * 3. It starts the product, then everything else. A failed product start is run again every
+ *    START_RETRY_PAUSE_MS for START_RETRY_MS, but not after a failed migration or build. When it
+ *    gives up after a failed migration or at that deadline, it starts the website, SPA and admin
+ *    app without what they wait for, and exits with the first failure's code; the optional services
+ *    are not started. A failure in the second step leaves the product running; the run still exits
+ *    non-zero and names the services that are not up.
+ * 4. It waits until the product's health checks stop reporting `starting` (HEALTH_WAIT_MS), and
+ *    exits 1 naming the product services that are unhealthy or still starting. It also exits 1 when
+ *    their health cannot be read: a start must not report a success it could not check.
  *
- * A check that cannot be made (Compose prints something else, the engine does not answer) is
- * skipped and the start goes on; when the project cannot be read at all, it runs as one command.
+ * A check before the start that cannot be made (Compose prints something else, the engine does not
+ * answer) is skipped and the start goes on; when the project cannot be read at all, it runs as one
+ * command.
  */
 export async function runCompose(args: string[], host: ComposeHost): Promise<number> {
   // What to run, and on which engine, is decided in compose-plan.ts, where it is tested.
   const env = await host.readEnv(envFilePath)
-  const plan = planCompose(env, args, envFilePath)
-  const compose = (...rest: string[]) => planCompose(env, rest, envFilePath).command
-  /** What a read-only command printed, or `undefined` when it failed or could not run. */
-  const ask = async (...rest: string[]) => {
-    try {
-      const result = await host.ask(plan.engine, compose(...rest))
-      return result.code === 0 ? result : undefined
-    } catch {
-      return undefined
+  const allowMissing = args[0] === "--allow-missing-migrations"
+  if (allowMissing) args = args.slice(1)
+  const plan = planCompose(env, args, envFilePath, allowMissing)
+  const compose = (...rest: string[]) => planCompose(env, rest, envFilePath, allowMissing).command
+
+  // Deploy runs this in staging, where the images are new but .volumes is not the live one.
+  // Only a first install has neither a data directory nor a database container.
+  if (args[0] === "check-migrations") {
+    if (!args.includes("--existing-data")) {
+      // Ask the engine directly. The Compose providers differ on filtering ps by service.
+      const db = await host.ask(plan.engine, ["ps", "-a", "--format", "{{.Names}}"], ASK_TIMEOUT_MS)
+      if (db.code !== 0) {
+        host.error("Could not check for the existing database. Deployment stopped.")
+        return db.code
+      }
+      if (!db.stdout.split("\n").includes(`${env.PROJECT}-db`)) return 0
     }
+    return await host.run(plan.engine, plan.command)
+  }
+  /**
+   * What a read-only command printed, or `undefined` when it failed, timed out or could not run;
+   * that is logged once, and the start goes on without it.
+   */
+  const ask = async (rest: string[]) => {
+    let reason: string
+    try {
+      const result = await host.ask(plan.engine, compose(...rest), ASK_TIMEOUT_MS)
+      if (result.code === 0) return result
+      reason = `exited ${result.code}`
+    } catch (error) {
+      reason = error instanceof Error ? error.message : String(error)
+    }
+    host.log(`compose ${rest.join(" ")} ${reason}; going on without it.`)
+    return undefined
   }
 
-  // Postgres 18 has a data directory of its own; never start it empty beside unmoved 16 data.
-  const refusal = postgresUpgradeRefusal(args, await host.facts())
+  // Each Postgres major version has a data directory of its own; never start the current one
+  // empty beside an older version's unmoved data.
+  const facts = await host.facts()
+  const refusal = postgresUpgradeRefusal(args, facts)
   if (refusal) {
     host.error(refusal)
+    return postgresUpgradeNeedsMove(facts) ? POSTGRES_UPGRADE_NEEDED : 1
+  }
+
+  // Without the file, a start of the whole project waited about 20 minutes on a fresh worktree
+  // before it failed (spy4x/seed#184).
+  if (startsWholeProject(args) && !await host.exists(vapidPath)) {
+    host.error(`${vapidPath} is missing. Create it with: deno task vapid-key:create`)
     return 1
   }
 
   const described = startsWholeProject(args)
     ? parseProject(
-      (await ask("config", "--format", "json"))?.stdout,
-      (await ask("config", "--no-interpolate", "--format", "json"))?.stdout,
+      (await ask(["config", "--format", "json"]))?.stdout,
+      (await ask(["config", "--no-interpolate", "--format", "json"]))?.stdout,
     )
     : undefined
   // A service kept off (`SPA=false`) is neither started first nor reported as not up.
@@ -112,7 +173,7 @@ export async function runCompose(args: string[], host: ComposeHost): Promise<num
 
   // A taken port fails the start after Compose has recreated the product's containers.
   const containers = project &&
-    parseContainers((await ask("--profile", "*", "ps", "-a", "--format", "json"))?.stdout)
+    parseContainers((await ask(["--profile", "*", "ps", "-a", "--format", "json"]))?.stdout)
   if (project && containers) {
     const taken = []
     for (const port of portsToProbe(project.ports, containers)) {
@@ -145,10 +206,22 @@ export async function runCompose(args: string[], host: ComposeHost): Promise<num
     return await host.run(plan.engine, command)
   }
 
+  // Development only: before an `up`, Garage's folder goes to DEV_USER, so Garage can read what an
+  // older checkout wrote as root (only that folder: the stack may be running); after a `down`, all
+  // of `.volumes`, so `git worktree remove` can delete it. A failure is reported and changes
+  // nothing else.
+  const ownVolumes = async () => {
+    if (plan.ownVolumes && await run(plan.ownVolumes) !== 0) {
+      host.error("Could not hand .volumes to DEV_USER; `git worktree remove` may fail on it.")
+    }
+  }
+  if (args.includes("up")) await ownVolumes()
+
   if (!project) {
     const code = await run(plan.command)
     if (code === 0) {
       host.log("Compose command executed successfully")
+      if (args.includes("down")) await ownVolumes()
     } else {
       host.error("Error executing compose command")
     }
@@ -157,9 +230,10 @@ export async function runCompose(args: string[], host: ComposeHost): Promise<num
 
   // Compose removes a network whose definition changed and starts the containers it does not
   // recreate without their service names. Nothing is left to restart once they are all removed.
-  // A project with no container yet has no network to recreate, and on a fresh machine its dry
-  // run never returns (seen with Compose 2.40: it waits on services that a dry run never starts).
-  const dryRun = containers?.length === 0 ? undefined : await ask("--dry-run", "up", "-d")
+  // A project with no container yet has no network to recreate. The dry run can hang (Compose
+  // 2.40 waits on services that a dry run never starts); `ask` gives up after its deadline and a
+  // dry run that misses it skips the check like one that fails.
+  const dryRun = containers?.length === 0 ? undefined : await ask(["--dry-run", "up", "-d"])
   const networks = networksToRecreate(`${dryRun?.stdout ?? ""}\n${dryRun?.stderr ?? ""}`)
   if (networks.length > 0) {
     host.log(
@@ -185,140 +259,193 @@ export async function runCompose(args: string[], host: ComposeHost): Promise<num
     }
   }
 
-  const containersNow = async () =>
-    parseContainers((await ask("ps", "-a", "--format", "json"))?.stdout)
   const product = PRODUCT_SERVICES.filter((service) => project.services.includes(service))
   const optional = project.services.filter((service) => !product.includes(service))
-  /** What an error says of the services a given up product start never reached. */
-  const othersNotStarted = optional.length > 0 ? ` The other services were not started.` : ``
+  const staged = product.length > 0 && optional.length > 0
+  const readContainers = async () =>
+    parseContainers((await ask(["ps", "-a", "--format", "json"]))?.stdout)
 
   /**
-   * Starts the site services that are not up, without the API they wait for, and reports the
-   * product start as failed. `--no-recreate` leaves a running container alone.
+   * Runs the command that starts the product, and again while that can help. Resolves with 0, or
+   * with the first failure's exit code once it is reported: by `report` when nothing else was
+   * started.
    */
-  const giveUp = async (containers: ProjectContainer[]) => {
-    const down = SITE_SERVICES.filter((service) =>
-      product.includes(service) && servicesNotUp([service], containers).length > 0
-    )
-    // With no service named, `up` would start the whole project.
-    const started = down.length > 0 && await run(
-          compose("up", "-d", "--no-deps", "--no-build", "--no-recreate", ...down, ...plan.off),
-        ) === 0
-    const site = down.length === 0
-      ? ``
-      : started
-      ? ` Then started without waiting for the API: ${down.join(", ")}.`
-      : ` ${down.join(", ")} could not be started without the API.`
-    host.error(
-      `Error starting the product. Not up: ${
-        servicesNotUp(product, containers).join(", ")
-      }.${site}${othersNotStarted}`,
-    )
-  }
-
-  /** Runs the product start, again while that can help, and resolves with its last exit code. */
-  const startProduct = async (command: string[]) => {
-    let code = await run(command)
+  const startProduct = async (command: string[], report: () => void | Promise<void>) => {
+    const code = await run(command)
+    if (code === 0) return 0
     const failedAt = host.now()
-    while (code !== 0) {
-      const containers = await containersNow()
-      // Nothing to judge by, or nothing changed (a build failed and the old version still runs).
-      if (!containers?.length || servicesNotUp(product, containers).length === 0) {
-        host.error(`Error starting the product.${othersNotStarted}`)
-        break
+    let read = await readContainers()
+    for (let attempt = 1;; attempt++) {
+      const down = read && servicesNotUp(product, read)
+      if (!read || !down?.length) break
+      if (read.some((c) => c.service === "migrate" && c.state === "exited" && c.exitCode !== 0)) {
+        return await giveUp(read, code)
       }
-      // A failed migration needs a fix, not another run.
-      const migrationFailed = containers.some((container) =>
-        container.service === `migrate` && container.state === `exited` && container.exitCode !== 0
+      // A failed build beside an unhealthy old API looks like an API that stopped. Building again
+      // tells them apart, and is quick from the cache when the build had succeeded.
+      const unbuilt = attempt === 1 &&
+        (args.includes("--build") ||
+          product.some((service) => !read?.some((c) => c.service === service)))
+      if (unbuilt && await run(compose("build", ...product)) !== 0) break
+      if (host.now() - failedAt + START_RETRY_PAUSE_MS > START_RETRY_MS) {
+        return await giveUp(read, code)
+      }
+      host.log(
+        `Not up: ${down.join(", ")}. Starting the product again in ` +
+          `${START_RETRY_PAUSE_MS / 1000} s.`,
       )
-      if (migrationFailed || host.now() - failedAt >= RETRY_FOR_MS) {
-        await giveUp(containers)
-        break
-      }
-      host.log(`The product did not start. Trying again in ${RETRY_PAUSE_MS / 1000} s...`)
-      await host.sleep(RETRY_PAUSE_MS)
-      code = await run(command)
+      await host.sleep(START_RETRY_PAUSE_MS)
+      if (await run(command) === 0) return 0
+      read = await readContainers()
     }
+    await report()
     return code
   }
 
-  if (product.length > 0) {
-    if (optional.length > 0) host.log(`Starting the product first: ${product.join(", ")}`)
-    // A service kept off is named too: Compose refuses `--scale <service>=0` for a service the
-    // command leaves out ("no such service"), and naming it at no container stops one that runs.
-    const productCode = await startProduct(
-      optional.length > 0 ? [...plan.command, ...product, ...plan.off] : plan.command,
+  /** Starts the website, SPA and admin app that are not up, then reports the failed start. */
+  const giveUp = async (read: NonNullable<typeof containers>, code: number) => {
+    const front = product.filter((service) =>
+      FRONT_SERVICES.includes(service) && servicesNotUp([service], read).length > 0
     )
-    if (productCode !== 0) return productCode
-  }
-  // With no optional service, the product start above was the whole project.
-  if (product.length === 0 || optional.length > 0) {
-    if (product.length > 0) host.log("The product runs. Starting the other services...")
-    const code = await run(plan.command)
-    if (code !== 0) {
-      const after = await containersNow()
-      // A service still starting has not failed, so it is not named here.
-      const down = after
-        ? servicesNotUp(
-          project.services,
-          after.map((container) =>
-            container.health === `starting` ? { ...container, health: `` } : container
-          ),
-        )
-        : []
-      host.error(
-        [
-          "Error executing compose command.",
-          down.length > 0
-            ? `Not up: ${down.join(", ")}.`
-            : "deno task compose ps -a shows which service is not up.",
-          product.length > 0
-            ? `The product (${product.join(", ")}) was started before this step and is not ` +
-              `stopped by its failure. Fix the cause above and start again.`
-            : "",
-        ].filter(Boolean).join(" "),
-      )
-      return code
+    if (front.length > 0) {
+      // Without their dependencies, so no database or API is started.
+      const flags = ["up", "-d", "--no-deps", "--no-build", "--no-recreate"]
+      if (await run(compose(...flags, ...front)) !== 0) {
+        host.error(`Could not start ${front.join(", ")} without the services they wait for.`)
+      }
     }
+    const after = await readContainers()
+    const down = after ? servicesNotUp(product, after) : []
+    host.error(
+      [
+        "Error starting the product.",
+        staged ? "The other services were not started." : "",
+        down.length > 0
+          ? `Not up: ${down.join(", ")}.`
+          : "deno task compose ps -a shows which service is not up.",
+      ].filter(Boolean).join(" "),
+    )
+    return code
   }
 
-  // Compose reports success once containers are started, not once they are healthy.
-  const startedAt = host.now()
-  while (true) {
-    const containers = await containersNow()
-    const down = containers ? servicesNotUp(product, containers) : []
-    if (down.length === 0) break
-    if (host.now() - startedAt >= VERIFY_FOR_MS) {
+  const reportFailure = async () => {
+    const after = await readContainers()
+    const down = after ? servicesNotUp(project.services, after) : []
+    host.error(
+      [
+        "Error executing compose command.",
+        down.length > 0
+          ? `Not up: ${down.join(", ")}.`
+          : "deno task compose ps -a shows which service is not up.",
+        staged
+          ? `The product (${product.join(", ")}) was started before this step and is not ` +
+            `stopped by its failure. Fix the cause above and start again.`
+          : "",
+      ].filter(Boolean).join(" "),
+    )
+  }
+
+  if (staged) {
+    host.log(`Starting the product first: ${product.join(", ")}`)
+    // A service kept off is not named: podman-compose crashes on a named service at no container.
+    // Docker Compose removes one that still runs at the start of everything below.
+    const productCode = await startProduct(
+      [...plan.command, ...product],
+      () => host.error("Error starting the product. The other services were not started."),
+    )
+    if (productCode !== 0) return productCode
+    host.log("The product runs. Starting the other services...")
+  }
+  // With no optional service, this one command starts the product.
+  const single = !staged && product.length > 0
+  const code = single ? await startProduct(plan.command, reportFailure) : await run(plan.command)
+  if (code === 0) {
+    // A container that runs is not an API that answers: wait until no health check is `starting`.
+    host.log(`Waiting for ${product.join(", ")} to be healthy (up to ${HEALTH_WAIT_MS / 1000} s)`)
+    const polls = Math.ceil(HEALTH_WAIT_MS / HEALTH_POLL_MS)
+    let latest: ReturnType<typeof parseContainers>
+    for (let poll = 1; poll <= polls; poll++) {
+      const read = parseContainers((await ask(["ps", "-a", "--format", "json"]))?.stdout)
+      if (read) {
+        latest = read
+        if (servicesStarting(product, read).length === 0) break
+      }
+      if (poll < polls) await host.sleep(HEALTH_POLL_MS)
+    }
+    if (!latest) {
       host.error(
-        `The services were started, but after ${VERIFY_FOR_MS / 60_000} minutes the product is ` +
-          `not up: ${down.join(", ")}.`,
+        `The health of ${product.join(", ")} could not be read: compose ps -a failed or ` +
+          `printed something else.`,
       )
       return 1
     }
-    await host.sleep(VERIFY_EVERY_MS)
+    const notUp = servicesNotUp(product, latest)
+    if (notUp.length > 0) {
+      host.error(
+        `Not up: ${notUp.join(", ")}. The containers stay running; ` +
+          `deno task compose logs <service> shows why.`,
+      )
+      return 1
+    }
+    host.log("Compose command executed successfully")
+    return 0
   }
-  host.log("Compose command executed successfully")
-  return 0
+  if (!single) await reportFailure()
+  return code
+}
+
+/**
+ * The real host's `ask`. A command that misses its deadline is stopped, and `output()` then
+ * resolves with a signal exit code instead of rejecting, so the abort is checked after it.
+ */
+export async function askEngine(
+  engine: string,
+  args: string[],
+  timeoutMs: number,
+  env?: Record<string, string>,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  const signal = AbortSignal.timeout(timeoutMs)
+  const { code, stdout, stderr } = await new Deno.Command(engine, { args, env, signal }).output()
+  if (signal.aborted) {
+    throw new Error(`${engine} did not answer within ${timeoutMs / 1000} seconds`)
+  }
+  const text = new TextDecoder()
+  return { code, stdout: text.decode(stdout), stderr: text.decode(stderr) }
+}
+
+/**
+ * The real host's `run` and `ask`. Both add `env` to the engine's environment, so the dry run and
+ * `config` see the same definitions as the start.
+ */
+export function engineCalls(env: Record<string, string>): Pick<ComposeHost, "run" | "ask"> {
+  return {
+    // stdin too, so `exec -T worker … < file` and an interactive prompt reach the container.
+    run: async (engine, args) =>
+      (await new Deno.Command(engine, {
+        args,
+        env,
+        stdin: "inherit",
+        stdout: "inherit",
+        stderr: "inherit",
+      }).output()).code,
+    ask: (engine, args, timeoutMs) => askEngine(engine, args, timeoutMs, env),
+  }
 }
 
 if (import.meta.main) {
   const code = await runCompose(Deno.args, {
     readEnv: readEnvFile,
     facts: () => readPostgresDataFacts(),
-    ensureProxyNetwork: (plan) => ensureProxyNetwork(plan.engine, runContainerCli),
-    // stdin too, so `exec -T worker … < file` and an interactive prompt reach the container.
-    run: async (engine, args) =>
-      (await new Deno.Command(engine, {
-        args,
-        stdin: "inherit",
-        stdout: "inherit",
-        stderr: "inherit",
-      }).output()).code,
-    ask: async (engine, args) => {
-      const text = new TextDecoder()
-      const { code, stdout, stderr } = await new Deno.Command(engine, { args }).output()
-      return { code, stdout: text.decode(stdout), stderr: text.decode(stderr) }
+    exists: async (path) => {
+      try {
+        return (await Deno.stat(path)).isFile
+      } catch (error) {
+        if (error instanceof Deno.errors.NotFound) return false
+        throw error
+      }
     },
+    ensureProxyNetwork: (plan) => ensureProxyNetwork(plan.engine, runContainerCli),
+    ...engineCalls(await settingsHashes("./infra/configs")),
     portInUse: async (hostname, port) => {
       try {
         // Asked first, so a host address the task was not allowed never opens a prompt.
@@ -332,8 +459,8 @@ if (import.meta.main) {
         return error instanceof Deno.errors.AddrInUse ? true : undefined
       }
     },
-    now: () => performance.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    now: Date.now,
     log: (message) => console.log(message),
     error: (message) => console.error(message),
   })

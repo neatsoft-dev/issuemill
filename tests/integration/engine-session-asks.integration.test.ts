@@ -3,18 +3,17 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { answerRow } from "@server/engine-asks/+lib.ts"
+import { answerRow, askCli } from "@server/engine-asks/+lib.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
-import { closeSessionAsks, doneAnswer } from "@server/engine-queue/answered.ts"
-import { ghCli } from "@server/engine-queue/github.ts"
+import { closeSessionAsks, doneAnswer, ghCli, tick } from "@server/engine-queue/+lib.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
-import { tick } from "@server/engine-queue/tick.ts"
+import { landsFirst, undo } from "./lands-first.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
 /**
- * Answered session asks (docs/engine-queue.md, "Answered session asks") on a real Postgres with
+ * Answered session asks (docs/queue-review.md, "Answered session asks") on a real Postgres with
  * every migration applied: which session asks, `engine:ask` asks and injection reports the tick
  * closes once the owner answered them, and which stay open on Now. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in
  * docs/handoff.md); it fails when they are missing rather than skipping.
@@ -157,6 +156,18 @@ Deno.test(`a session ask with no issue and a note stays open until the note is f
   })
 })
 
+Deno.test(`a session answer undone while a pass closes its ask leaves the ask open`, async () => {
+  await withSchema(async (sql) => {
+    const id = await addAsk(sql, { issue: null })
+    const answerId = await addAnswer(sql, id)
+    const other = await addAsk(sql, { issue: null })
+    await addAnswer(sql, other)
+    expect(await landsFirst(sql, (tx) => undo(tx, answerId), () => close(sql))).toHaveLength(1)
+    expect((await readAsk(sql, id)).closed_at).toBeNull()
+    expect((await readAsk(sql, other)).closed_at).toEqual(NOW)
+  })
+})
+
 Deno.test(`a session ask whose answer was undone stays open`, async () => {
   await withSchema(async (sql) => {
     const id = await addAsk(sql)
@@ -230,6 +241,29 @@ Deno.test(`an ask raised by engine:ask inside a run is on Now and closes once it
     await sql`UPDATE ask_answers SET commented_at = ${EARLIER} WHERE id = ${answerId}`
     expect(await close(sql)).toEqual([`session ask closed: ${ISSUE}`])
     expect(await onNow(sql, id)).toBe(false)
+  })
+})
+
+Deno.test(`engine:ask's same question about two issues is on Now twice, and one closes`, async () => {
+  await withSchema(async (sql) => {
+    const deps = {
+      sql,
+      push: () => Promise.reject(new Error(`an action sends no push`)),
+      env: { get: () => undefined },
+      now: () => EARLIER,
+      cwd: `/srv/code/shop`,
+    }
+    const ids: string[] = []
+    for (const issue of [ISSUE, `${SHOP}#8`]) {
+      const outcome = await askCli([`--kind`, `action`, `--issue`, issue, `Merge`, `it`], deps)
+      ids.push((outcome.body as { output: { id: string } }).output.id)
+    }
+    const onNow = (await readWaiting(sql)).rows
+    expect(onNow).toHaveLength(2)
+    expect(onNow.map((row) => row.askId)).toEqual(ids)
+    await addAnswer(sql, ids[0], { kind: `done`, commented: true })
+    expect(await close(sql)).toEqual([`session ask closed: ${ISSUE}`])
+    expect((await readWaiting(sql)).rows.map((row) => row.askId)).toEqual([ids[1]])
   })
 })
 

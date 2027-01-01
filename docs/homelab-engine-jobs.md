@@ -1,47 +1,86 @@
 # Run the engine's jobs on the homelab
 
-Install the new engine's seven jobs on the owner's workstation: the dispatcher, the daily report,
-the daily retro, the daily product review, the weekly numbers issue, the chat starter and the
-engine update. The report stores the daily digest and pushes nothing; the retro starts one read-only run a day; the
-review starts one read-only run a day for each product whose review is on; the numbers issue asks
+Install the new engine's eight jobs on the owner's workstation: the dispatcher, the daily report,
+the daily retro, the daily product review, the nightly docs check, the weekly
+numbers issue, the chat starter and the
+engine update. The report stores the daily digest and pushes nothing; the
+retro starts one read-only run a day; the
+review starts one read-only run a day for each product whose review is on; the docs check corrects
+the documentation of the day's merged pull requests each night; the numbers issue asks
 each week for the website's numbers to be refreshed; the chat starter starts a read-only run for
 each question the owner asks; the dispatcher starts runs only for a project off shadow mode.
 
 **You need:**
 
-- a shell on the owner's workstation, where the instance runs ([Issuemill on the homelab](homelab.md));
+- a shell on the owner's workstation, where the instance runs
+  ([Issuemill on the homelab](homelab.md));
 - the engine mirror's timer installed first, for the dispatcher, the daily report, the daily retro
   and the daily product review, which read the mirror's `engine_*` tables
   ([Fill the engine's data](homelab-engine-data.md#the-engine-mirror)). The retro and the review
   read `engine_runs` for a group's spend today. The numbers issue, the chat starter and the engine
   update read none of them;
-- `gh` signed in for this user, for the dispatcher, the daily report and the numbers issue, and
-  its token in a file for the time before login ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot));
+- `gh` signed in for this user, for the dispatcher, the daily report,
+  the nightly docs check and the numbers
+  issue, and
+  its token in a file for the time before login
+  ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot));
 - `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure;
-- `claude-as` and `claude` in `~/.local/bin`, for the lead runs the dispatcher starts, its usage reading, the
+- `claude-as` and `claude` in `~/.local/bin`, for the lead runs the
+  dispatcher starts, its usage reading, the
   retro run and the review runs.
 
 Each job's units sit next to the mirror's in `infra/systemd/`. `deno task deploy` reloads the
-linked units and restarts the dispatcher and the chat starter when each runs, so a changed unit or new engine code needs no
-step by hand. A unit names no folder of its own: `%Y` is the real folder of its linked file, the
-installation's `infra/systemd`, so each runs `deno task --config=%Y/../../deno.jsonc` and works
-from wherever the installation is. An engine unit runs its command through
-`infra/scripts/engine-db-env.sh`, which sets `DB_HOST` and `DB_PORT` from the env file's
+linked units, restarts the dispatcher and the chat starter when each runs, and starts either one
+that had failed, so a changed unit or new engine code needs no step by hand. A unit names no
+folder of its own: `%Y` is the real folder of its linked file, the installation's
+`infra/systemd`, so each runs `deno task --config=%Y/../../deno.jsonc` and works
+from wherever the installation is. An engine unit, the failure handlers aside, runs its command
+through `infra/scripts/engine-db-env.sh`, which sets `DB_HOST` and `DB_PORT` from the env file's
 `DB_HOST_PORT`, where Compose publishes Postgres on this host (`127.0.0.1:<DB_PORT>` when empty),
 since the file's own `DB_HOST` and `DB_PORT` name the Compose network. A value of another shape
-stops the unit with a line that names the variable. Install a job by hand once, or after a deploy that brings a new unit. Each command is
+stops the unit with a line that names the variable. Install a job by hand once, or after a
+deploy that brings a new unit. Each command is
 safe to run again.
+
+## When a unit fails
+
+Every job's unit but the dispatcher's has `OnFailure=issuemill-engine-failed@%N.service`; the
+dispatcher has [a handler of its own](#when-the-dispatcher-stops). The shared handler,
+`infra/scripts/engine-unit-failed.sh`, sends one urgent push, `issuemill: <job> failed`, with the
+unit's result and the command that reads its journal:
+
+- **The chat starter:** each time systemd gives up restarting it, past 5 starts in 10 minutes, a
+  deploy's failed retry included. A stop that timed out, after which it runs again, sends none.
+- **The mirror, import and retro**, whose timers run them again within 15 minutes, and **the
+  update**, which runs again within the hour: at the first failure an hour or more after the first.
+- **The other jobs:** at the first failure.
+
+A timer job pushes once per failing streak: its stamp file in `~/.local/state/issuemill/failed/`
+holds when the streak began, a run that passes deletes it, and deleting it by hand starts a new
+streak. The push goes out through `infra/scripts/engine-alert.sh`: first `deno task engine:push`,
+and when that fails or runs past 60 seconds, a plain `curl` to the same topic, so a merge that
+breaks how tasks start cannot silence it. The `curl` fallback sends only when
+`ENGINE_PUSHES_LIVE` is `true`, so a development copy stays quiet. A push that did not go out
+leaves the stamp unmarked, and the next failure tries again.
+
+The handler and the dispatcher's have no handler of their own: their failures show only in the
+journal (`journalctl --user -u 'issuemill-engine-failed@*'`). A job linked by hand needs
+`issuemill-engine-failed@.service` linked too; the deploy links it.
 
 ## GitHub sign-in after a reboot
 
 `gh` keeps its token in the login keyring, which stays locked after a reboot until the owner logs
 in, so before that every `gh` call of a unit gets `HTTP 401`. The units that run `gh` (the
-dispatcher, the engine update, the transcript import, the daily report and the numbers issue) read
+dispatcher, the engine update, the transcript import, the daily report, the nightly docs check and
+the numbers issue) read
 `GH_TOKEN` from `~/.config/issuemill/github.env` instead. Without the file they fall back to
-the keyring, and each pass logs one line that starts with `github: GH_TOKEN is unset`.
+the keyring, and each pass logs one line that starts with `github: GH_TOKEN is unset`. The
+dispatcher then also starts a `gh` process for each read it would make over HTTP, so passes are
+slower ([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)).
 
 Write the file once, while logged in, and again after each `gh auth login` or `gh auth refresh`,
-which replace the token. `printf` is a shell builtin, so the token never shows in `ps`, and the
+which replace the token. Run it in your own shell, never inside a run, whose `gh` answers with the
+token already in the file. `printf` is a shell builtin, so the token never shows in `ps`, and the
 `umask` keeps the file readable by this user alone:
 
 ```sh
@@ -55,18 +94,94 @@ Check that a unit signs in without the keyring; it prints `spy4x`:
 systemd-run --user --wait --pipe -p EnvironmentFile="$HOME/.config/issuemill/github.env" gh api user --jq .login
 ```
 
-Lead runs start from an empty environment and still use the keyring.
+Runs sign in from the same file: the `gh` first on their `PATH`, `infra/bin/gh`, reads it for each
+call ([engine-runs.md](engine-runs.md#inside-a-run)), so a locked
+keyring does not stop them. Without
+the file they use the keyring too, and the steps below help.
+
+### When the keyring locks during a run
+
+A `gh` command hangs for minutes or answers `HTTP 401`, while `git push` over SSH still works. Two
+read-only commands, each with a deadline, tell the cause:
+
+```sh
+busctl --user --timeout=5 get-property org.freedesktop.secrets /org/freedesktop/secrets/aliases/default org.freedesktop.Secret.Collection Locked
+curl -sS -m 10 -o /dev/null -w '%{http_code}\n' https://api.github.com/
+```
+
+The first prints `b true` when the keyring is locked and `b false` when it is unlocked. The second
+needs no sign-in and prints `200` when the GitHub API is up. A 5xx code means a GitHub outage. An
+error or a timeout (`000`) means a GitHub outage or a fault in this host's own network. To tell them
+apart, ask a site that does not depend on GitHub:
+
+```sh
+curl -sS -m 10 -o /dev/null -w '%{http_code}\n' https://example.com/
+```
+
+When that fails too, the host's network is down; otherwise the
+fault is GitHub's. In both cases wait,
+because the steps below will not help.
+
+When the API is up and `gh` still answers `HTTP 401` with the keyring unlocked, or inside a run that
+has the file, go to [When GitHub refuses the token](#when-github-refuses-the-token).
+
+With the keyring locked and no login from the file, as in a shell outside a run, run `gh` with the
+units' token. First check the account; this prints `spy4x`:
+
+```sh
+(unset GH_TOKEN; . ~/.config/issuemill/github.env && export GH_TOKEN="${GH_TOKEN:?missing from github.env}" && timeout 60 gh api user --jq .login)
+```
+
+Then run the command that was stuck in the same form. For example, to update a pull request:
+
+```sh
+(unset GH_TOKEN; . ~/.config/issuemill/github.env && export GH_TOKEN="${GH_TOKEN:?missing from github.env}" && timeout 60 gh pr edit <n> --repo <owner>/<repo> --body-file <file>)
+```
+
+The parentheses keep the token in the environment of that one command, off its argument list, out of
+the logs and away from the rest of the run. Never print the file, and never export the token for the
+whole run. `gh` is still found on `PATH`, so the harness's `gh` wrapper keeps checking posts and
+merges.
+
+A missing file or an empty token fails at once, before `gh` starts,
+with a line that names the cause.
+A `gh` that hangs is stopped after 60 seconds with exit code 124.
+In either case, end the run and ask
+the owner to unlock the wallet, or to
+[write the file again](#github-sign-in-after-a-reboot).
+
+### When GitHub refuses the token
+
+`HTTP 401` with the API up and the keyring unlocked means that a token was replaced or revoked: the
+one in the file, or the one `gh` keeps itself. A run uses the file's token even when `gh`'s own is
+good. Two commands tell which one is refused, without printing either; each prints `spy4x` when its
+token works:
+
+```sh
+(unset GH_TOKEN; . ~/.config/issuemill/github.env && export GH_TOKEN="${GH_TOKEN:?missing from github.env}" && timeout 60 gh api user --jq .login)
+env -u GH_TOKEN -u GITHUB_TOKEN timeout 60 /usr/bin/gh api user --jq .login
+```
+
+- **Only the first is refused:** the file is out of date. The owner
+  [writes it again](#github-sign-in-after-a-reboot).
+- **The second is refused:** the owner signs in with `gh auth login`, then writes the file again.
+
+A run cannot fix either, so it ends and asks the owner.
 
 ## The engine dispatcher
 
 A systemd user service runs the new engine's tick as soon as a lead slot frees, after a settings
-change, and every few minutes besides ([engine-queue.md](engine-queue.md#when-a-pass-runs)). Each
+change, and every few minutes besides
+([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)). Each
 pass writes its decision rows to `tick_decisions`, but none for a live project's skipped items
 (`queue_items.skip_reason` keeps the last pass's reason), and one summary row to `tick_passes`
-([what a pass writes](engine-queue.md#what-a-pass-writes)). A project in shadow mode, which every project is
+([what a pass writes](queue-waits.md#what-a-pass-writes)). A project in
+shadow mode, which every project is
 until it has a `queue_projects` row with `shadow = false`, starts nothing. For a project off shadow
 mode the pass starts a lead run per `start` row, and only while `runs-dashboard.service` reads
 `inactive` or `failed`. The unit's `PATH` holds `~/.local/bin`, where both Claude launchers live.
+It also keeps the [shared CPU quota](engine-runs.md#shared-cpu-budget) of the runs, reading the
+desktops' locks with `loginctl`.
 
 Install or refresh it; `restart` makes a running dispatcher load the new code:
 
@@ -101,21 +216,30 @@ chain, which runs a pass's merges, release steps and pushes after the pass ends,
 chain, and the dispatcher exits once the chain in hand has finished its phase in hand. The next
 pass does the rest. The old engine is untouched either way. A stop or a restart, such as the
 deploy's, exits 0 and sends no push: the unit's `KillMode=mixed` signals only `deno task`, which
-hands the dispatcher one SIGTERM.
+hands the dispatcher one SIGTERM. systemd waits up to 25 minutes (`TimeoutStopSec`) for it: a push
+may take 15, and the push of a merge of main, which may take 60, gets at most 15 more once asked to
+stop. That covers a push running when the stop comes, or one that starts within about 10 minutes of
+it.
 
 ### When the dispatcher stops
 
-Two cases send one urgent push each through `deno task engine:push`
-([engine-pushes.md](engine-pushes.md)), with the command that shows why:
+Two cases send one urgent push each ([engine-pushes.md](engine-pushes.md)), with the command that
+shows why:
 
 - **It fails.** systemd restarts a crashed dispatcher 30 seconds later. Past 5 starts in 10
   minutes it stops restarting and the unit fails; other failures, such as a stop that timed out,
   fail it too. Its `OnFailure=` starts `issuemill-engine-dispatcher-failed.service`, which sends
-  `issuemill: dispatcher stopped`. The push names the unit's result, which systemd hands the
-  handler as `MONITOR_SERVICE_RESULT`: `start-limit-hit` says it crashed 5 times in 10 minutes,
-  any other result says the dispatcher stopped with that result, such as `timeout`. A stop that
-  timed out during a restart, such as a deploy's, sends no push: the handler waits 5 seconds and,
-  when the dispatcher is active again, writes one journal line instead. Once the cause is fixed, start it again with
+  `issuemill: dispatcher stopped` through `infra/scripts/engine-alert.sh`: `deno task engine:push`,
+  then `curl` when that fails or runs past 60 seconds, only where `ENGINE_PUSHES_LIVE` is `true`
+  ([When a unit fails](#when-a-unit-fails)). The push names the unit's result, which systemd hands
+  the handler as `MONITOR_SERVICE_RESULT`: `start-limit-hit` says it crashed 5 times in 10
+  minutes, any other result says the dispatcher stopped with that result, such as `timeout`. A stop
+  that timed out during a restart, such as a deploy's, sends no push: the handler waits 5 seconds
+  and, when the dispatcher is active again, writes one journal line instead. A push that cannot go
+  out is tried up to 6 times, waiting 1, 2, 4, 8 and 15 minutes
+  between tries, each try cut off after 2
+  minutes and the unit after 45. Before each retry the handler looks again, and sends nothing once
+  the dispatcher is active. Once the cause is fixed, start it again with
   `systemctl --user reset-failed issuemill-engine-dispatcher.service` and
   `systemctl --user start issuemill-engine-dispatcher.service`.
 - **It hangs.** Outside a pass, each poll pings the unit's watchdog with
@@ -124,10 +248,10 @@ Two cases send one urgent push each through `deno task engine:push`
   until that part ends. The journal says
   `dispatcher: merge chain running past 2 hours, the watchdog is no longer told` once per hung
   part. After 30 minutes without a ping, systemd kills and restarts the dispatcher and
-  `ExecStopPost=` sends `issuemill: dispatcher hung`.
+  `ExecStopPost=` sends `issuemill: dispatcher hung` through `deno task engine:push` alone.
 
 A push that cannot go out, such as one [the guard](engine-pushes.md#settings) holds back, fails
-neither unit; its JSON line is in the journal. Check that the failure unit is linked and that the
+neither unit; the journal says why. Check that the failure unit is linked and that the
 dispatcher runs under its watchdog and start limit:
 
 ```sh
@@ -142,7 +266,10 @@ journalctl --user -u issuemill-engine-dispatcher-failed.service -n 5 --no-pager
 ## The daily report
 
 A systemd user timer writes the new engine's daily report at 09:00 every day
-([engine-report.md](engine-report.md)). Each run stores the report as a `digests` row and writes it to the journal; it pushes nothing.
+([engine-report.md](engine-report.md)). Each run stores the report as a `digests` row and
+writes it to the journal; it pushes nothing.
+It covers the time since the last stored report, so the one after a failed run covers that run's
+hours too.
 The unit allows a run 15 minutes.
 
 Install or refresh it:
@@ -151,6 +278,7 @@ Install or refresh it:
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-report.service"
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-report.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-report.timer
 ```
@@ -191,6 +319,7 @@ Install or refresh it:
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-retro.service"
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-retro.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-retro.timer
 ```
@@ -219,10 +348,16 @@ A systemd user timer runs the daily product review at 07:00 every day
 ([engine-review.md](engine-review.md)). For each project whose review is on, unless a stop holds,
 it runs the project checkout's `deno task signals` and starts one read-only run in that checkout on
 the checkout's own brief, in a unit of its own with a 30-minute deadline. Each signals task may
-take 5 minutes, so the job's unit allows 30. What a product's signals read is set in that
-product's checkout, in `infra/envs/.env.signals`, not in the engine's env file.
+take 5 minutes. The job's unit allows 135 minutes for a deploy and 30 for the work.
+What a product's signals read is set in that
+product's checkout, in `infra/envs/.env.signals`, not in the engine's env file. When a review
+cannot start, the job sends you one [notice](engine-pushes.md) naming the project and the reason.
 From a shell, turn it on with `deno task engine:settings set review on --project seed`
 ([settings](#read-and-change-the-settings)).
+Before starting the timer or service, run the read-only preflight
+`deno task engine:review --check-briefs` to check for missing checkouts or
+`infra/agents/self-improve.md` briefs; it verifies brief availability only
+([engine-review.md](engine-review.md#enginereview)).
 
 Install or refresh it:
 
@@ -230,6 +365,7 @@ Install or refresh it:
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-review.service"
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-review.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-review.timer
 ```
@@ -252,6 +388,291 @@ systemctl --user status issuemill-engine-review.service --no-pager
 To stop it, `systemctl --user disable --now issuemill-engine-review.timer`, or turn a
 project's review off on its page.
 
+## The nightly docs check
+
+A systemd user timer runs the nightly docs check every 10 minutes from 02:00 to 08:50
+([engine-docs.md](engine-docs.md)). Each pass publishes what the ended runs corrected and starts at
+most two runs, each in a unit of its own with a 30-minute deadline. With the timer on, it covers
+every live project that is not stopped. When a pass cannot do its work, it sends you one
+[notice](engine-pushes.md) naming the project and the reason.
+
+Install or refresh it:
+
+```sh
+cd /home/spy4x/apps/issuemill
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-docs.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-docs.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
+systemctl --user daemon-reload
+systemctl --user enable --now issuemill-engine-docs.timer
+```
+
+Run one pass now and read what it did (one line per project it settled or started something for):
+
+```sh
+systemctl --user start issuemill-engine-docs.service
+journalctl --user -u issuemill-engine-docs.service -n 40 --no-pager
+```
+
+Check that the timer is scheduled and the last pass succeeded:
+
+```sh
+systemctl --user list-timers issuemill-engine-docs.timer
+systemctl --user status issuemill-engine-docs.service --no-pager
+```
+
+To stop it, `systemctl --user disable --now issuemill-engine-docs.timer`. A run already started
+ends by itself, and its corrections wait for the next pass.
+
+## Preview weekly code findings offline
+
+On Linux with bubblewrap, uv and system Python 3.11+, prepare a dedicated directory once
+with network access. Only install these tools there. The scanner can read the whole directory.
+
+```sh
+tools="$HOME/.local/share/issuemill/scan-preview"
+uv pip install --python /usr/bin/python3 --target "$tools" \
+  https://github.com/unclebob/dryer/archive/ad371d460854b937039410d2c3889a4da94a753a.tar.gz \
+  https://github.com/unclebob/crapper/archive/fdd0c01387e4211c74b23c2cdd11c06d90883838.tar.gz \
+  https://github.com/unclebob/mutator/archive/264dc965fa79b60942018143e7e323b517635a69.tar.gz \
+  tree-sitter-language-pack==1.29.0 tree-sitter==0.27.0
+DENO_DIR="$tools/deno" deno cache --no-config --no-lock jsr:@std/assert@1.0.14 npm:arktype@2.2.3
+PYTHONPATH="$tools" XDG_CACHE_HOME="$tools/cache" /usr/bin/python3 -P -S -B \
+  -c 'from tree_sitter_language_pack import download; download(["typescript", "tsx"])'
+```
+
+From Issuemill, preview a trusted local Seed checkout offline. This reads committed blobs from
+local `origin/main`, prints JSON and neither files issues nor saves a checkpoint.
+
+```sh
+python3 -I infra/scripts/scan-preview.py ../seed
+python3 -I infra/scripts/scan-preview.test.py
+```
+
+The first preview treats every input as changed. Pass `--since FULL_COMMIT_ID` to compare
+against an earlier commit, or add `--seed PATH` on a product to exclude unchanged Seed files.
+Both previews also take `--manifest` instead of those two flags: it reads the whole
+`scan-inputs.py` JSON from stdin, so they scan exactly that commit.
+Bubblewrap isolates the scanners from the network, environment and checkout. They receive
+committed sources through a pipe. Dryer compares the full corpus at similarity 0.82 or higher
+(minimum four lines and 20 syntax nodes). Only pairs touching changed files appear. Complexity
+starts at one and counts Crapper's TypeScript decisions separately for each nested function.
+Only scores above 30 appear when the function's own text changed or is new in that file.
+A failed preview exits nonzero. Check the tools and cache before retrying.
+
+The two packages above cover the scanner's own tests. Before scanning Seed, use a clean, trusted
+checkout at the same commit as its local `origin/main`. With network access, cache its public test
+dependencies using the same Deno version as the preview. Repeat when dependencies change. Keep
+private packages and credentials out of this directory.
+
+```sh
+(
+  cd ../seed || exit 1
+  git ls-files -z '*.test.ts' '*.test.tsx' |
+    grep -ziE '(^|[/_.-])(sign[-_]?in|tokens?|billing|validate[-_]address|address[-_]validation|email/address)([/_.-]|$)' |
+    DENO_DIR="$tools/deno" xargs -0 deno cache --frozen-lockfile --node-modules-dir=none
+)
+```
+
+Back in Issuemill, run the preview offline. Tests can read only a disposable snapshot of committed
+TypeScript files, Deno configuration, package manifests, the root `deno.lock` and fixture JSON.
+The preview freezes that lock when present and skips hidden paths, symlinks and type checking.
+The two `ws` environment probes return `undefined`. Tests have no host environment, write, network
+or subprocess access.
+
+```sh
+python3 -I infra/scripts/scan-mutations.test.py
+python3 -I infra/scripts/scan-mutations.py ../seed
+```
+
+The same `--since` and `--seed` options apply. Mutator changes one site at a time on added or
+edited lines in sign-in, token, billing and address validation paths (including `email/address`).
+Only files with a sibling `.test.ts` or `.test.tsx` qualify. One Deno process at a time runs
+with 10 seconds per invocation and two hours for the sandbox. JSON `survivors` lists each missed
+change by file and line. An uncaught error reported for a test counts as a failure and kills
+the mutation that triggered it. If an original test fails, cannot load, times out or runs no cases,
+stderr names the skipped test and the preview continues. If every baseline is skipped, the
+preview fails. If a mutation times out, stderr names its file and line. The preview skips that
+mutation and continues with the next site. Runner errors and the two-hour sandbox limit still
+fail the preview.
+If the sandbox fails or returns an incomplete report, stdout stays empty and the command exits
+nonzero. The last stderr line is JSON with `incomplete: true`, `survivors` from completed files and
+`remaining` source paths. Never file findings or advance a checkpoint from a failed preview.
+
+### Save offline scan results
+
+The previews still run without saving anything. A local Python caller can load
+`infra/scripts/scan-state.py` with `runpy.run_path`. Use `with ledger(path) as db` with a
+separate SQLite `Path` per project outside the checkout. Pass `dry_run=True` to work in memory
+without creating or updating the file.
+
+`snapshot(db)` returns the last successful commit (initially `None`) and pending findings
+keyed by identity. Use that commit as the base for all previews. Once all succeed on the same
+commit, call `record(db, base, manifest, report)` with the scan inputs and combined preview
+dictionaries, even when the lists are empty. On a stale base, read the latest snapshot and rescan.
+Pending values retain the original commit, kind and row until `decide(db, key, decision)` marks
+them `judged` or `dismissed`. A changed file on either side makes a pair eligible again.
+
+For one offline weekly pass, load `infra/scripts/scan-weekly.py` with `runpy.run_path` and call
+`weekly(path, inputs, scan, enabled=True, shadow=False)`. Only those exact flags allow a scan.
+On Linux, overlapping calls for the same ledger return `None` before reading it. `inputs(base)`
+returns the `scan-inputs.py` manifest. An unchanged commit or empty change list returns `None`.
+Otherwise `scan(manifest)` must return all three lists (`duplicates`, `complexity`, `survivors`).
+The pass saves and returns that report. Errors propagate and leave the last success retryable.
+Pass `dry_run=True` to leave the ledger untouched. The Sunday job below saves its results.
+
+For the real previews, `inputs_for(repo, seed)` returns the `inputs` callback and
+`scan_for(repo)` returns the `scan` callback. `scan` runs both previews one after the other on the
+same manifest, allowing 10 minutes for the first and 130 minutes for mutations. Pass `seconds` to
+override both limits. Skipped tests appear on stderr even on success. A failed preview raises an
+error that names it and carries its stderr. The last line is JSON with `incomplete: true` and the
+lists of any preview that did complete.
+
+For a manual dry run, which saves, reviews and files nothing:
+
+```sh
+python3 -I infra/scripts/scan-weekly.py ../seed LEDGER
+```
+
+`LEDGER` is the project's SQLite file and need not exist. Add `--seed PATH` on a product. The
+command prints the report as JSON, or `null` when nothing changed or another pass holds the ledger.
+On failure stdout stays empty, the error goes to stderr and the exit code is nonzero.
+
+Run `python3 -I infra/scripts/scan-weekly.test.py` for the offline cases. They need bubblewrap and
+Deno, but not the scanner tools.
+
+### Review saved findings
+
+Call `review(path, repo, search, run, seconds=budget)` from `scan-state.py` with the project
+ledger path and trusted Git root, or call `review_project(path, repo, project, ...)` from
+`infra/scripts/scan-review.py`, which wires live read-only callbacks:
+
+- `search_for(project, owner=<login>, seconds=30, gh="gh")` runs `gh issue list` with a scrubbed
+  environment (no database secrets), filters results in Python to issues authored by `owner`,
+  ranks them by token overlap with the batch evidence, and caps output at 16,384 characters.
+- `reviewer_for(repo, model="sonnet", effort="medium", budget_usd=1.0, max_turns=3, ...)` starts
+  a read-only, toolless `engine:run` (`--mode read --no-tools --deadline <seconds>s --budget-usd
+  <budget_usd> --max-turns <max_turns> --brief -`), waits within the remaining wall-clock budget,
+  and calls `stop <id> --now` on timeout or unexpected wait failure. Briefs escape `<` inside
+  `<scan_evidence>` and `<existing_issues>` as `\u003c` and stay within 512 KiB.
+
+For a manual dry run that opens no ledger and starts neither `gh` nor `engine:run`:
+
+```sh
+python3 -I infra/scripts/scan-review.py REPO LEDGER PROJECT --owner OWNER --seconds 300 --budget-usd 1.0
+```
+
+Budget and retry behavior:
+
+- Zero seconds or `dry_run=True` skips opening the ledger and spends nothing. Empty queues cost
+  nothing.
+- The first nonempty attempt reserves the project's UTC ISO week before reading sources. Each
+  project gets at most one review attempt per UTC ISO week (default 300s deadline, `$1` cap,
+  3 turns, no built-in tools).
+- Each attempt takes up to 20 pending findings from the front of the queue. It moves them
+  behind the other findings before reading sources. New arrivals join behind them.
+- Missing objects or lines, unreadable sources and oversized findings stay pending. The job
+  prints each skipped identity and reason to stderr and reviews what fits. If nothing fits,
+  the attempt fails. Failed searches, runner errors, timeouts and invalid replies also spend
+  the week and leave the batch pending.
+
+Evidence maps each identity to its saved commit, kind, row and list of source excerpts.
+Duplicates include both reported ranges, left then right. Survivors include the reported
+line. Complexity findings include up to 40 lines starting at the reported line.
+Each blob is limited to 1 MiB and the whole batch to 256 KiB of JSON.
+Return a dictionary with each real identity exactly once, following this example.
+
+```json
+{"dismissed": ["a"], "groups": [{"members": ["b", "c"], "proposal": "Simplify the loop"}]}
+```
+
+Each group needs members and a nonblank proposal.
+The ledger saves the groups as JSON (64 KiB total) in `reviews.groups` alongside the week
+and marks their members judged in the same transaction as dismissals. It files nothing.
+
+Run `python3 -I infra/scripts/scan-state.test.py` and `python3 -I infra/scripts/scan-review.test.py`
+without installing the preview tools.
+
+### File reviewed groups
+
+Load `infra/scripts/scan-filing.py` with `runpy.run_path`. Call
+`file_project(path, project, owner=login)` with the same ledger and its trusted owner and
+repository (`spy4x/seed` for the Seed ledger). This can create real issues. Never derive the
+target from a proposal. `dry_run=True` returns zero without opening the ledger or running
+commands. Each pass checks the oldest 20 unresolved groups, including older
+reviews. Each project can reserve three new issues per UTC ISO week. Run again next week for
+overflow. Keep completed reviews immutable and retain the ledger across runs.
+
+The callbacks for `scan-state.py`'s `file_issues` read owner-authored issues including closed
+ones through `gh api graphql`. Lookup stops on incomplete history, over 20,000 issues or a
+three-minute deadline. It compares the exact marker and matches proposals locally against
+titles, bodies and previous weekly proposals, ignoring case and whitespace. Only the exact
+marker can confirm an interrupted send. Each new `p4-low` issue carries the weekly origin
+and marker. Gitleaks checks the original proposal and outgoing title and body before submission.
+
+The return value is the project's confirmed total for the current UTC ISO week. Use it as
+a replacement total on retry. Failures raise. Read `filed_count(path, week)` (for example,
+`week="2026-53"`) to recover partial results from the ledger.
+
+A confirmed rejection frees the slot for another pass. An interrupted send keeps its charge
+and marker in `filings`. Groups with the same rendered proposal stay pending while that charge
+is unresolved. Other proposals can still file. Rerun to reconcile the original marker. Once
+confirmed, its saved proposal covers later matches even if the issue was edited or history is
+stale. If it stays unresolved, stop all callers and verify the exact marker against the engine's
+submission history. Only with proof the request never created an issue and cannot still finish,
+delete that marker's row where `resolved = 0` and rerun. Otherwise leave it reserved.
+
+Run `python3 -I infra/scripts/scan-filing.test.py` to exercise the callbacks offline.
+
+## Sunday code scans
+
+The optional user timer starts at 06:00 local time on Sunday and catches up after downtime.
+Install the [preview tools](#preview-weekly-code-findings-offline) and the engine first. Check
+GitHub sign-in, Gitleaks and the engine accounts. This job can run paid reviews and file issues.
+From the installed checkout, verify and install it with:
+
+```sh
+systemd-analyze --user verify infra/systemd/issuemill-engine-scan.service infra/systemd/issuemill-engine-scan.timer
+systemd-analyze calendar 'Sun *-*-* 06:00'
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-scan.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-scan.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now issuemill-engine-scan.timer
+systemctl --user list-timers issuemill-engine-scan.timer
+```
+
+For a manual pass or retry, run `systemctl --user start issuemill-engine-scan.service`.
+Check `systemctl --user status issuemill-engine-scan.service --no-pager` and
+`~/.local/state/issuemill/scans/status.json`. Run
+`systemctl --user disable --now issuemill-engine-scan.timer` to stop future passes.
+An active pass continues. Overlapping passes share one lock.
+
+Only registered live projects under `ENGINE_OWNER` run. Zero or missing lead limits are
+uncapped. Before each stage the job checks for a pause, project stop, account or group hold,
+deployment or active old engine. It checks the mapped main checkout's origin and reads the
+local `origin/main` snapshot without fetching. A snapshot with `.seed/commit` needs the mapped
+Seed checkout to exclude identical files. Refresh the tracking refs before a manual pass.
+
+After a rename, the job accepts a new origin only when GitHub confirms the registered name
+redirects to the same owner's repository matching the checkout folder. The old folder may link
+directly to that sibling. Review, filing and the ledger use the confirmed name. Registrations for
+the same repository share one pass and one status row under the first eligible registered name.
+Seed still needs an exact origin.
+
+Projects run in sequence for up to 18 hours total. Each gets 145 minutes for inputs and both
+previews, ten minutes for review and ten for filing. The ledger limits above still apply,
+including one 300-second, $1 review attempt and three new issue reservations per UTC ISO week.
+
+Keep the per-project SQLite files in the scans directory. A retry checks the cursor and
+processes pending findings or proposals even without new changes. A spent review reservation
+waits for next week. An uncertain send needs marker confirmation. A failed stage leaves other
+projects eligible. The atomic status file records the starting UTC ISO `week`, UTC `updated`
+timestamp and `projects` keyed by repository. Each row has `scanned` (cursor advances this pass),
+`findings` (all saved identities), `pending` (undecided), `reviewed` (completed reviews that week),
+`filed` (confirmed issues charged that week) and `proposals` (unresolved groups). A nonempty
+`retry` array marks an unfinished or failed stage, or a settings or checkout failure at the
+top level. Missing counts are unknown. Check the timestamp after an interrupted run.
+
 ## The weekly direction review
 
 A systemd user timer runs the weekly direction review every Monday at 06:00
@@ -259,7 +680,7 @@ A systemd user timer runs the weekly direction review every Monday at 06:00
 repository's `origin/main`, unless a stop holds, it starts one read-only run in the checkout of the
 first repository the file names, in a unit of its own with a 45-minute deadline. The job itself
 only fetches the memory checkout and starts the runs, and pushes one notice when a review cannot
-start, so its unit allows 15 minutes. It needs the
+start. Its unit allows 135 minutes for a deploy and 15 for the work. It needs the
 memory checkout (`ENGINE_MEMORY_DIR`) and `git` signed in to fetch it.
 
 Install or refresh it:
@@ -268,6 +689,7 @@ Install or refresh it:
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-direction-review.service"
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-direction-review.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-direction-review.timer
 ```
@@ -291,11 +713,12 @@ To stop it, `systemctl --user disable --now issuemill-engine-direction-review.ti
 
 ## The weekly numbers issue
 
-A systemd user timer opens an issue in spy4x/ringmaster every Monday at 09:00
+A systemd user timer opens an issue in spy4x/issuemill every Monday at 09:00
 ([website-numbers.md](website-numbers.md#the-weekly-issue)). The issue asks a lead to rerun
 `deno task website:numbers` and open a pull request with the new `apps/mpa/numbers.json`. When the
 last week's issue is still open, the job updates it instead of opening a second. The job runs only
-`gh`, signed in from the token file ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot)),
+`gh`, signed in from the token file
+([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot)),
 and reads no database.
 
 Install or refresh it:
@@ -304,6 +727,7 @@ Install or refresh it:
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-website-numbers.service"
 systemctl --user link "$PWD/infra/systemd/issuemill-website-numbers.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-website-numbers.timer
 ```
@@ -331,13 +755,16 @@ opened stays open until a pull request closes it.
 A systemd user service answers the owner's chat questions: every 5 seconds it starts a read run
 for each unanswered question, at most two at once, and links it to the question
 ([engine-runs.md](engine-runs.md#chat-questions)). It runs in its own service, not in the
-dispatcher, whose passes take minutes. A deploy restarts it when it runs, so it runs the new code.
+dispatcher, whose passes take minutes. A deploy restarts it when it runs, so it runs the new code,
+and starts it when it had failed. Past 5 starts in 10 minutes systemd stops restarting it and
+[one push goes out](#when-a-unit-fails).
 
 Install or refresh it:
 
 ```sh
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-chat.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-chat.service
 ```
@@ -360,8 +787,39 @@ asked meanwhile wait, and the next start answers them.
 
 ## The engine update
 
-A systemd user timer brings `main` to this instance every 5 minutes, so a pull request the engine
-merges changes how it runs within minutes.
+Every hour the timer tests changed main and releases the newest verified commit.
+Starting the service by hand also releases eligible changes. For an owner-requested hotfix,
+run this one command from the installed checkout on the engine host:
+
+```sh
+flock -n "$XDG_RUNTIME_DIR/issuemill-update.lock" sh infra/scripts/engine-db-env.sh deno task engine:update --release-now
+```
+
+It shares the timer's lock and releases only that exact main tip. It starts a fresh suite
+unless that tip already has a pending run. It waits up to three hours. A retry resumes
+a pending run.
+If another pass holds the lock, wait for it to finish before trying again. A failed hotfix
+never falls back to another commit.
+
+What to expect during a hotfix or retry:
+
+- If the timer fires during a long hotfix, the service fails immediately. Both use
+  `flock -n` so two passes cannot update the same checkout at once.
+- A green push lets the updater retry a failed manual browser check. Both hourly and
+  hotfix releases check the exact SHA if it leaves the 20 newest main commits.
+- If a retest times out, the hourly release cannot use that SHA's earlier success while
+  the new result is pending. The retest could still fail and revoke that success.
+- A missing pipeline stays pending because a temporary outage can look the same. The next
+  pass polls it again. If it is permanently gone, reconcile the saved pipeline number and
+  SHA in `hourly-suite.json` with Woodpecker before expecting new runs.
+
+An `hourly checks only` pass leaves the hold in `engine-update.json` unchanged unless
+the oldest pending commit on `main` has waited more than six hours. Beyond that limit,
+even this pass records an update problem for the usual stuck-update alert. It does
+not count as a failed deploy or change which commits can ship.
+
+Even a manual start of this service respects the [rollback hold](deploy-updates.md#roll-back).
+While `~/.local/state/issuemill/update-held` exists, the pass skips the checkout and deploy.
 
 The update works in a clone of its own, `~/.local/share/issuemill/checkout`
 (`ENGINE_UPDATE_CHECKOUT`, set by the unit), never in the main checkout `~/sync/code/issuemill`,
@@ -369,52 +827,97 @@ where sessions and the owner work. No session or editor should open the clone. A
 main checkout, or a branch switch there, no longer stops a deploy, as it did for four days in
 [#866](https://github.com/spy4x/ringmaster/issues/866). The first pass makes the clone with
 `git clone` over SSH; a clone that fails fails the pass. Each pass copies the age key,
-`.age/key.txt`, from the main checkout (`ringmaster` in `ENGINE_CODE_ROOT`, read from the
+`.age/key.txt`, from the main checkout (`issuemill` in `ENGINE_CODE_ROOT`, read from the
 installation's `infra/envs/.env`) into the clone when the two differ, mode 0600, so a rotated key
 follows, and then runs `deno task env:decrypt` there, so a key that cannot decrypt fails the pass
-before it gathers or deploys; with no key there, the clone keeps the one it has. The `.age/` folder is gitignored, so the
+before it gathers or deploys; with no key there, the clone keeps the one it has.
+The `.age/` folder is gitignored, so the
 copy leaves the clone clean. The state file below does not depend on the checkout, so the first
 pass in a new clone does not redeploy the deployed commit. Every push of a pass runs the
 installation's `engine:push` from the installation, never from the clone, so a clone that cannot
 be made or decrypted still sends `issuemill: update stuck`. The pass holds the whole installation
 `.env`, but each command it starts gets only its own variables (`childEnv` in
 `infra/scripts/engine-update.ts`): `PATH` and `HOME`, plus `SSH_AUTH_SOCK` for `git` and the
-deploy, `GH_TOKEN` and the keyring's session bus for `gh`, and `DB_HOST` and `DB_PORT` for the push.
+deploy, `GH_TOKEN` and the keyring's session bus for `gh`, `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR` and
+`DBUS_SESSION_BUS_ADDRESS` for `db:upgrade`, and `DB_HOST` and `DB_PORT` for the push.
 The task reads and writes only `~/.local/share/issuemill` and `~/.local/state/issuemill`, and
 reads the main checkout's age key, whose path `infra/scripts/engine-read-paths.ts key` appends
 from `ENGINE_CODE_ROOT`; a root with a comma or white space adds none, so the pass cannot copy the
 key. The task also reads `infra/envs/.env.accounts` or `ENGINE_ACCOUNTS_FILE` for the Woodpecker
-token. A pass run by hand with `ENGINE_UPDATE_CHECKOUT`, `ENGINE_UPDATE_STATE` or
-`ENGINE_UPDATE_MARKER` outside those two folders fails on permission; a state file it may not read
-counts as nothing deployed, so such a run may redeploy main before it fails to record that.
+token. A pass run by hand with `ENGINE_UPDATE_CHECKOUT` or `ENGINE_UPDATE_STATE` outside those two
+folders fails on permission; a state file it may not read counts as nothing deployed, so such a run
+may redeploy main before it fails to record that.
 
 The deploy runs under `timeout --kill-after=10s 1800s`, which signals its whole process group at
 the 30-minute deadline, so its `rsync` and `ssh` die with it. Each `ssh` step of `deploy.ts` runs
 with `-tt`, so the remote command gets a hangup and dies when its local `ssh` is killed, and never
-overlaps the next pass's deploy on the server.
+overlaps the next pass's deploy on the server. A hangup during the migration starts the old API and
+worker again. The deploy also takes a lock under `~/.local/state/issuemill/deploy-lock`, which a
+deploy by hand takes too: whichever comes second waits up to 10 minutes of its 30, then fails.
 
 Each pass, `deno task engine:update`:
 
-1. fetches `origin/main` into the clone and picks the
-   commit to deploy: `origin/main`'s, unless its checks are not green. Then it picks the newest
-   green commit between it and the deployed one, even past red ones: main is linear, so a green
-   commit proves the code of every older one. With no green one there, the oldest red one is the
-   pick, so the pass deploys nothing and holds; a pipeline a newer push canceled counts as
-   neither. A commit older than the deployed one is never picked. When
-   the deployed commit is not among main's newest 20 on GitHub, the pick is `origin/main`'s;
-2. deploys nothing when that commit is the one deployed already, or failed to deploy twice;
-3. deploys nothing when the clone is not on `main`, has uncommitted or untracked changes, or
-   cannot fast-forward, or when the commit's checks on GitHub are running, red or missing;
-4. else fast-forwards the clone, runs `deno task env:decrypt` and `deno task deploy`, which
+1. Pins the tip of `origin/main` in the update clone. A dirty or divergent clone stops deployment.
+2. Resumes a pending Woodpecker pipeline or requests a manual run on changed main. The updater
+   saves the hour, pipeline number, SHA and last green SHA in
+   `~/.local/state/issuemill/hourly-suite.json`. Each timer pass polls for up to 45 minutes.
+   A restarted pass resumes that pipeline. A completed red or green tip waits for a new commit.
+
+   The timer's request names the steps that the changes since the last green commit need
+   (`AFFECTED_BASE` and `AFFECTED_SCOPES`, [the table](development.md#commands)). `check`,
+   `secrets` and `integration` always run. The four image steps are added when the last green
+   commit's images are not proven. The whole suite runs for a hotfix, without a green commit, when
+   nothing is deployed, when `infra/scripts/affected.ts` changed since the deployed commit, for a
+   path the table does not know, and whenever git cannot tell. Main can move before the run starts,
+   so the updater works the steps out again for the run's own SHA. If they hold one the request left
+   out, it starts one whole run and cancels the limited one, without an issue. `check` repeats the
+   same test in CI.
+3. Verifies the pipeline number, event, branch and SHA, and that every step the run named passed:
+   for the whole suite, server checks, integration, runtimes, MPA, SPA, Lighthouse and both
+   end-to-end shards. A failed suite opens or updates one
+   `p1-critical` issue with failed tests and a comparison since the last green. It never holds
+   merges. The ordinary push and nightly repair rules still apply.
+
+   The hourly `manual` pipeline retries failed browser tests once (`--retries=1` in `browser` and
+   `e2e-full`). Passed or failed, the updater reads the `browser` and both `e2e-full` logs for
+   tests Playwright lists as `flaky`: they failed, then passed on a retry. It records them on a
+   separate `p1-tooling` issue, `Repair flaky tests in Issuemill's hourly suite`, once per
+   pipeline. A second failure, incomplete suite, missing step id, unreadable or empty Playwright
+   log, or incomplete `N flaky` summary blocks the update.
+4. Selects the newest verified suite even if a newer commit failed, could not start or is still
+   running after the deadline. Rechecks the rollback hold and commit checks before deploying.
+   The push must pass unless GitHub reports exactly one `ci/woodpecker/push/ci` with `ERROR`
+   and `Pipeline was canceled`. That exception requires every other check to pass and the
+   same manual suite to have built the API, SPA, admin and MPA images successfully, or to have
+   left an image out because the changes since a proven commit do not reach it. The
+   updater saves image evidence by SHA in `hourly-suite.json`. Older records without it
+   still need a green push. An incomplete lookup cannot authorize deployment.
+   The commit must advance the recorded live revision and allow a fast-forward from the clone.
+   A commit already deployed or one that failed deployment twice is skipped.
+5. Fast-forwards to that exact commit, runs `deno task env:decrypt` and `deno task deploy`, which
    reloads the units and restarts the dispatcher and the chat starter, and records the commit.
+   When the first deploy exits 42 (`POSTGRES_UPGRADE_NEEDED`: an older Postgres major's data was
+   never moved over, with no newer upgrade and no half-filled new directory), the pass runs
+   `deno task db:upgrade` once from the installation (60-minute limit) and then deploys once more;
+   a rollback, newer-version refusal, or incomplete upgrade exits 1 and never triggers an upgrade.
+   If `db:upgrade` fails, the pass does not retry that commit and sends one urgent push,
+   `issuemill: Postgres upgrade failed`.
    The deploy's last step (`infra/scripts/deploy-units.sh`) also links each unit file in
    `infra/systemd` that is not linked yet and names it; a new timer still needs
-   `systemctl --user enable --now <timer>`. It prints a warning, and never fails the deploy, when
-   the reload or the restart fails or the dispatcher is not running 10 seconds after its restart.
-   It does nothing when the dispatcher is not linked from the deployed folder.
+   `systemctl --user enable --now <timer>`, and one notice push names the newly linked timers that
+   are not enabled. The dispatcher or the chat starter that had failed and
+   is enabled gets `reset-failed` and `start`; one that is neither running nor started, such as one
+   a person stopped, is named and left alone. It prints a warning, and never fails the deploy, when
+   the reload, the restart or the start fails, or either one it restarted or started is not running
+   10 seconds later. It does nothing when the dispatcher is not linked from the deployed folder. It
+   waits at most 5 minutes for the restart: a dispatcher still finishing its work then is said in
+   one line and not checked, and systemd restarts it when it ends.
+   On success the update journals newly linked units and summarizes unit warnings. It sends one
+   notice for the warnings together. Linking a timer alone sends only the timer notice.
+   When the deploy verifies that a newer commit is already live, the update reports and records
+   that commit as deployed. The commit last tried remains the one the update requested.
 
-A commit turns green only when its push pipeline runs, so Woodpecker must not cancel a waiting
-push pipeline when the next merge lands: the repository's **Cancel previous pipelines** setting
+To avoid cancelling a waiting push when the next merge lands, **Cancel previous pipelines**
 leaves `push` off ([Activating a repository](woodpecker-ci-setup.md#activating-a-repository)).
 At the start of every pass the update checks that setting, removes only `push` if present and
 sends a notice after a successful change. If the read or write fails, the pass logs the failure
@@ -432,22 +935,43 @@ Lead runs live in their own units and survive the deploy, so a pass never waits 
 is a oneshot, so a pass that is still deploying when the timer fires again is not started twice.
 
 A run unit loads its code from `~/apps/issuemill`, the folder the deploy rewrites, so no run
-starts during a deploy. Right before step 4 the pass writes the deploy marker,
-`~/.local/state/issuemill/deploying` (the commit and since when, `deploy-marker.ts`), and
-removes it however the deploy ends; a marker it cannot write deploys nothing that pass. The unit's
-`ExecStopPost=` removes it too, after a pass killed at `TimeoutStartSec=45min` or by `systemctl
-stop`. While the marker is fresh the dispatcher starts and merges nothing
-([engine-queue.md](engine-queue.md#when-a-pass-runs)). A marker 45 minutes old, the unit's own time
-limit, is ignored, so one left behind never stops the engine for good. A run that ends during a
-deploy can still fail its `finish`; the dispatcher then runs that `finish` itself
-([engine-runs.md](engine-runs.md)), so the run keeps its answer.
+starts during a deploy. Every deploy, the update's and one by hand, holds the engine itself
+(`infra/scripts/deploy-hold.sh`), on a server whose dispatcher is linked from the app's folder. Two
+files in `~/.local/state/issuemill` say so:
+
+- `deploying`, the deploy marker (the commit and since when, `deploy-marker.ts`), written after the
+  images are built. Only the deploy holding the lock removes it when it ends. If killed before
+  cleanup, it leaves a marker that expires 135 minutes after it was written or is replaced by the
+  next deploy.
+- `deploy-held`, one line saying why. It is written before the migration and stays when the deploy
+  ends with code and database apart: a migration that did not finish, a database that was migrated
+  while the new files were not all copied, a Postgres upgrade still to run, or a database that was
+  not running. A deploy whose migration applied nothing puts back what was there, and one that
+  starts the new app removes it. It never expires.
+
+While the marker is fresh or a hold is present, the dispatcher starts and merges nothing
+([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)), and no
+chat answer, retro or review starts.
+While `deploy-held` is there, the mirror, import and report units also skip their passes; the
+update still runs, since its next deploy is what lifts the hold. A failed deploy's push names the
+hold. Read it with `cat ~/.local/state/issuemill/deploy-held`, and deploy again. Delete the file by
+hand only once the code and the database match.
+
+The update unit's `ExecStopPost=` leaves the marker alone because another deploy may already
+own it. It runs `deno task db:upgrade --release` if
+`.db-upgrade/held-writers.json` was left behind. A run that ends during a deploy can still fail its
+`finish`; the dispatcher then runs that `finish` itself ([engine-runs.md](engine-runs.md)), so the
+run keeps its answer.
 
 The state file is `~/.local/state/issuemill/engine-update.json`: the deployed commit, the
-commit last tried and its failures. A missing or unreadable file means nothing is deployed yet, so
-the next green pass deploys. A deploy that fails counts one failure; the second failure of one
-commit sends one urgent push, `issuemill: deploy failed`, through `engine:push`
-([engine-pushes.md](engine-pushes.md)), and that commit is skipped until `main` moves. To retry it
-sooner, delete the state file.
+commit last tried, its failures, and the failed deploys in a row. A missing or unreadable file
+means nothing is deployed yet, so the next green pass deploys. The second failed deploy in a row,
+whatever the commits, sends one urgent push, `issuemill: deploy failed`, through `engine:push`
+([engine-pushes.md](engine-pushes.md)); later failures send none until a deploy works. A failed
+Postgres upgrade always sends its own, `issuemill: Postgres upgrade failed`. A commit that failed
+twice is skipped until `main` moves. To retry it sooner, delete the state file. If a push does not
+go out, the file keeps it, and each pass that skips the commit sends it again; a newer commit that
+fails sends its own push in its place, and one that deploys drops it.
 
 A clone left off `main` (a detached head after `git checkout origin/main`, or another branch, put
 there by hand since no session should work in it) goes back to `main` by itself when it is clean and
@@ -462,29 +986,30 @@ The file also holds why the update is stuck: the skip reason of the last pass (a
 `main`, dirty or diverged, checks not green, or a pass that failed before it could decide) and since
 when deploys have been held. A new reason takes over the hold and keeps its start and its last
 push, so checks that still run while `main` moves, or alternate with a failing fetch, count as one
-hold. A file whose hold alone is malformed loses only the hold, never the deployed commit. When
-the hold has lasted an hour while `origin/main` is ahead of the deployed commit, the pass sends a
+hold. A file whose hold or unsent push is malformed loses both, never the deployed commit. When
+the hold has lasted an hour while `origin/main` is ahead of the deployed commit, the next pass (so
+one to two hours after the hold began) sends a
 push (a pass that fails cannot tell whether `main` is ahead,
 so failing for an hour pushes either way), `issuemill: update stuck`, naming the reason and
 since when, and sends it again every 24 hours while the hold lasts. The push is urgent, so the
 daily cap on good-news pushes never holds it. The pass records the push before sending it, so a
 state file that cannot be written sends none instead of one every pass. A push that fails is sent
-again the next pass, and its `engine-update push` log line carries the error `engine:push` answered, or what the task said
-when it gave no answer. From that hour on, the daily report opens with `Deploys stopped since <time>:
-<reason>`. A successful deploy clears the hold, so a later skip pushes again. Main deployed
-already, or a commit skipped after two failures, clears the hold and never pushes. A pass that changes nothing in the
-hold does not write the file.
+again the next pass, and its `engine-update push` log line carries the error
+`engine:push` answered, or what the task said
+when it gave no answer. Unless updates are paused manually, the daily report then
+opens with `Deploys stopped since <time>:
+<reason>`. A successful deploy clears the hold, so a later skip pushes again. When the selected
+commit is already live or failed twice, the skip clears the hold unless a pending commit on
+`main` has waited more than six hours. A pass that changes nothing in the hold does not write
+the file.
 
 A pass that ran and failed exits 3, which the unit counts as a success, since the pass pushes for
 itself. A pass that cannot run at all (the script does not load: a syntax or import error, a wrong
 task flag) exits 1 and fails the unit, whose `OnFailure=` starts
-`issuemill-engine-update-failed.service`. Its handler,
-`infra/scripts/engine-update-failed.sh`, is plain `sh` and loads nothing of the update. It
-records when the failing streak began in `~/.local/state/issuemill/engine-update-broken`,
-and an hour in sends one urgent push, `issuemill: update cannot run`, once per streak; a
-push that fails goes out on the next failure. Any pass that runs ends the streak and deletes the
-file; deleting it by hand starts a new streak, which pushes again an hour on. A reported failure
-therefore shows the unit as succeeded; its JSON line still says `"success":false`.
+[the shared failure handler](#when-a-unit-fails). An hour into such a streak it sends
+`issuemill: update failed`, which says main is not deployed. Any pass that runs ends the streak. A
+reported failure therefore shows the unit as succeeded; its JSON line still says
+`"success":false`.
 
 The deploy needs the age key in the main checkout, and SSH with a key and no agent, as the unit has
 none, to GitHub for the clone and to `spy4x@localhost` for the deploy.
@@ -495,15 +1020,20 @@ Install or refresh it:
 cd /home/spy4x/apps/issuemill
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-update.service"
 systemctl --user link "$PWD/infra/systemd/issuemill-engine-update.timer"
-systemctl --user link "$PWD/infra/systemd/issuemill-engine-update-failed.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-update.timer
 ```
 
-Check that the timer is scheduled and read the last passes. Each pass ends in one JSON line: a pass
-that deployed nothing says why, as in
-`{"success":true,"output":"deployed nothing: the checks of 1a2b3c4 still run"}`; a deploy says
-`deployed 1a2b3c4`; a failure has `"success":false` and the step that failed.
+Check that the timer is scheduled and read the last passes. Each pass ends in one JSON line.
+A pass that deployed nothing says why, for example
+`hourly checks only. Oldest pending commit on main has waited 1h 2m 3s` in `output`.
+The wait starts at the commit time of the first merge or direct commit after the live revision
+on the first-parent history of the fetched `main`. A newer merge does not restart it.
+The pass omits the wait when the live revision is current or unknown, or updates are on
+manual hold. If Git cannot read the history, it says `Main wait unavailable`.
+At more than six hours the same report appears in `error` with `"success":false`.
+A deploy says `deployed 1a2b3c4`. A failed step reports its own error.
 
 ```sh
 systemctl --user list-timers issuemill-engine-update.timer
@@ -519,12 +1049,18 @@ progress finishes; stop it too with `systemctl --user stop issuemill-engine-upda
 
 `deno task engine:settings` reads and changes what the Limits and Priorities pages show, from a
 shell in the main checkout, with no session. It loads the database settings from the env file as
-`engine:dispatch` does, reaches only Postgres and prints one JSON line. With no arguments it prints
-the settings: the pause, the ceiling, the load limits, the
-priorities, the accounts signed in, each account's last usage reading with its age in minutes and
-whether the queue trusts it, each project's live and review switches, required checks, stop, lead limit and
-account, and each
-live group with its accounts, its projects, its daily limit and today's spend. It prints no env
+`engine:dispatch` does, reaches Postgres (and GitHub through `gh`,
+only for the alias check below) and
+prints one JSON line. With no arguments it prints
+the settings: the pause, the ceiling, the CPU limit, the
+priorities, the accounts signed in, the accounts paused now, each account's last
+usage reading with its age in minutes and
+whether the queue trusts it, each project's live and review switches,
+required checks, stop, lead limit and
+account, each
+live group with its accounts, its projects, its daily limit and today's spend, and the saved CPU
+budgets with the dispatcher's last check of them (`workstationCpu`, read only:
+[Shared CPU budget](engine-runs.md#shared-cpu-budget)). It prints no env
 value or token.
 
 From a shell on the host, set `DB_HOST=127.0.0.1 DB_PORT=5442` in front, as the other engine tasks
@@ -546,22 +1082,32 @@ deno task engine:settings set group-limit 100 --group NeatSoft
 administrator who is neither blocked nor deleted, the one `operator:create` made
 ([The operator](homelab.md#the-operator)). The row, the audit row and the change notice are the
 ones a set from the page writes, and the value is checked by the same rules with the same
-messages. Every setter but six also gets the value just read as `expected`, so a value that
-changed between the read and the set is refused, as on the page. `live`, `review`, `command`, `checks`,
-`merge-without-ci` and `merge-on-green` take no `expected`: they write the new value whatever the
-setting holds. The last three send only the field they change, so two of them run at once on one
+messages. Every setter but eight also gets the value just read as `expected`, so a value that
+changed between the read and the set is refused, as on the page.
+`live`, `review`, `command`, `checks`,
+`merge-without-ci`, `merge-on-green`, `merge-all` and `manual-only` take no `expected`:
+they write the new value whatever the
+setting holds. The last five send only the field they change, so two of them run at once on one
 project both stay. A refusal, an unknown setting or project and a bad value print `"success":false`
 with the reason and exit 1, writing nothing. `set budget` is refused the same way: there is no
-engine-wide budget, and the message points to `set group-limit`.
+engine-wide budget, and the message points to `set group-limit`. `on` and `off` count in any letter
+case. A flag's value, or a word of a `group` command, that starts with `--` is refused.
+
+One repository can be registered under two names, such as before and after a GitHub rename
+([Renamed repositories](queue-inputs.md#renamed-repositories)). A `--project` set on a shadow
+project is refused when GitHub gives its repository the id a live project is stored under: nothing
+is saved, and the message names the live project to use. When GitHub cannot be asked, the set is
+refused too. A live project or a project with no registered repository skips the GitHub lookup.
+The database also checks [which name controls automation](engine-projects.md#set-a-project-live)
+using stored repository IDs, even when the CLI skips that lookup.
 
 | Setting                                                                     | Value                                                   |
 | --------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `pause`                                                                     | a reason, optionally `--until <zoned ISO time>`; `off` resumes |
 | `ceiling`                                                                   | the most lead runs at once, 0 for none                  |
-| `load-pressure`, `load-ci`, `load-pressure-other`, `load-ci-other`, `finish-cap` | one load limit, a whole number                     |
-| `mode`                                                                      | `share` or `strict`                                     |
+| `load-pressure`                                                             | the CPU limit in percent, 0 for off                     |
 | `wait-hours`                                                                | the longest wait in hours, 0 for off                    |
-| `order`                                                                     | every project Projects lists, comma-separated, first first |
+| `order`                                                                     | every project in Priorities, comma-separated, first first |
 
 These take `--project <name or owner/repo>` too:
 
@@ -572,19 +1118,30 @@ These take `--project <name or owner/repo>` too:
 | `checks`     | the required checks, comma-separated, replacing the list; `off` lists none |
 | `merge-without-ci` | `on` or `off`: whether a head with no checks may merge |
 | `merge-on-green` | `on` or `off`: whether merge on green merges the project's green PRs; off on a new project |
+| `manual-only` | `on` or `off` (CLI only). Leave all PRs for a person to merge, including release bumps. Default off. |
+| `merge-all` | `on` or `off` (CLI only). Merge every ready PR on the last finished green main push. Default off. See [Merge on green](queue-merge.md#merge-on-green). |
 | `stop`       | a reason; `off` clears the stop   |
 | `lead-limit` | a whole number, 0 for off         |
 | `account`    | a signed-in account's name        |
 | `weight`     | the project's priority weight     |
-| `focus`      | `on` or `off`, for "Focus today"  |
 
 `group-limit` takes `--group <name or id>` instead: the group's daily limit in whole dollars, as on
 Limits. There is no `off`: a limit of 0 starts nothing of the group's projects
 ([Daily dollar limits](engine-budget.md)). It is the only dollar limit.
 
+`account-pause` takes `--account <name>` and a reason, optionally with `--until <zoned ISO time>`;
+`off` resumes the account ([engine-pause.md](engine-pause.md#pause-one-account)). The account must
+be signed in on this machine, or paused already. The read lists the pauses in force as
+`accountPauses`.
+
+```sh
+deno task engine:settings set account-pause "Manual work" --account personal --until 2026-12-28T08:00:00Z
+deno task engine:settings set account-pause off --account personal
+```
+
 `command` takes `--account <name>` and accepts only `claude-as <name>` for that same account.
 `off` clears the stored command. The dispatcher still derives the named subscription launcher
-([engine-queue.md](engine-queue.md#accounts)). It is split on spaces, never run by a shell. It
+([queue-dispatch.md](queue-dispatch.md#accounts)). It is split on spaces, never run by a shell. It
 is set only here, never from the app, so no web session can choose what runs on the host. A set
 writes an `account.command_set` audit row; a set to the value it holds writes nothing. The read
 lists the commands as `commands`. An account of another coding agent, such as Codex, is refused
@@ -607,7 +1164,8 @@ second factor: the command runs on the host with database access, like every set
   in one transaction: an `account.group_set` audit row, a `project.group_set` row per project and
   one change notice. Each project keeps its account, so it never runs on an account of another
   group. An account in that group already prints `"outcome":"unchanged"` and writes nothing. This is
-  the only way to move an account that projects run on: the Limits page refuses that move.
+  the only way to move an account of a live group that projects run on: the API refuses that move.
+  An account of a deleted group can also be assigned from Limits, and its projects move with it.
 
 ## The repository rename
 
@@ -630,91 +1188,12 @@ timer stopped, once no run is going:
    unpause and start the timer. Without the new origin the update refuses with an Origin reason.
 
 That rename kept the instance's names: the `ringmaster-next-*` units, its app, state and config
-folders and its image. The next one, below, moved the units and folders. The
+folders and its image. A later cutover moved the units and folders. The
 mirror's `engine_*` tables keep the old engine's names, so in
 `engine_pr_stats` `ringmaster` names the prototype in rows checked before the rename and this
 repository in rows checked after it. The retro views read `engine_pr_stats` through
 `v_pr_stats`, which maps the names by the cutover date
 ([engine-mirror-views.md](engine-mirror-views.md#the-views)).
-
-## Cutover to Issuemill
-
-`deno task engine:cutover` (`infra/scripts/engine-cutover.ts`) moves the live engine from
-`ringmaster-next` to `issuemill`: it stops the old timers, the dispatcher and the chat starter,
-waits up to 4 hours for every run to end, renames `spy4x/ringmaster` to `spy4x/issuemill`, has the
-old update service deploy `main` until the new unit files are there, moves `~/apps`,
-`~/.local/state`, `~/.local/share` and `~/.config` from `ringmaster-next` to `issuemill` with a
-link left at each old path, swaps the unit links, enables the units that were enabled, waits for a
-run to start and comments the outcome on spy4x/issuemill#850. Each step it finds done already is
-skipped, so a rerun after a kill finishes the job. A folder that exists under both names refuses
-the run before anything changes. Runs still going at the deadline, or a deploy that never lands,
-start the old engine again with its update timer stopped and send an urgent push; rerun later.
-
-1. Stop the old update timer before the cutover PR merges, so the old engine never deploys the
-   renamed unit files under its own running units:
-   `systemctl --user stop ringmaster-next-engine-update.timer`.
-2. Merge the PR, then start the script from a clone of `main` outside every folder it moves:
-
-   ```sh
-   git clone --depth 1 git@github.com:spy4x/ringmaster.git /tmp/issuemill-cutover
-   systemd-run --user --unit=issuemill-cutover -p RuntimeMaxSec=6h \
-     -p EnvironmentFile="$HOME/.config/ringmaster-next/github.env" \
-     --setenv=HOME="$HOME" \
-     --setenv=PATH="$HOME/.local/bin:$HOME/.deno/bin:/usr/local/bin:/usr/bin:/bin" \
-     --setenv=DB_HOST=127.0.0.1 --setenv=DB_PORT=5442 \
-     --working-directory=/tmp/issuemill-cutover "$HOME/.deno/bin/deno" task engine:cutover
-   journalctl --user -u issuemill-cutover -f
-   ```
-
-   The calling shell expands `$HOME`, so the unit gets absolute paths; `deno` is not in
-   `/usr/bin` on the host. If the old update timer deployed this `main` anyway, its unit files
-   are gone and systemd lists the old units as `bad`: the script then links the old units it
-   finds and enables the set the host had enabled (dispatcher, chat and the import, mirror,
-   report, retro and update timers), or the set a killed run stored in `cutover.json`.
-
-3. Exit 0 and a comment on #850 mean done. Then run `repair` on the Woodpecker repository
-   (`~/sync/code/dotfiles/tools/woodpecker-api.sh repos/<id>/repair -X POST`), as after the
-   2026-11-28 rename above, so Woodpecker takes the new name and the engine's
-   `repos/lookup/spy4x/issuemill` finds it. `PATH_ON_SERVER` in `infra/envs/.env.prod.age` names
-   `~/apps/issuemill`, and every deploy copies that file over the deployed `.env` and rsyncs to
-   its path, so no deploy needs the links at the old paths.
-
-The `engine:cutover` task on `main` no longer reaches the old folders, so a rerun or a rollback
-runs from a clone of the cutover commit (`8226f431`). The rollback runs the script with
-`--rollback`. Stop `issuemill-engine-update.timer`, merge the revert, then start
-it as above with `--unit=issuemill-rollback`, `-p EnvironmentFile="$HOME/.config/issuemill/github.env"`
-and `"$HOME/.deno/bin/deno" task engine:cutover --rollback`. It records the units enabled under
-`issuemill` in `cutover.json` in the state folder, deploys the reverted `main`, removes the links,
-moves the folders back and enables the same units under `ringmaster-next`. The
-repository keeps its new name, which GitHub redirects from the old one, unless
-`--rename-repo-back` is passed too. On a machine never cut over it changes nothing.
-
-## Move the checkout
-
-`deno task engine:checkout-move` (`infra/scripts/engine-checkout-move.ts`) moves the main checkout
-`~/sync/code/ringmaster` to `~/sync/code/issuemill` and `~/sync/code/worktrees/ringmaster` to
-`~/sync/code/worktrees/issuemill` (in `ENGINE_CODE_ROOT`, which it requires), and leaves a link at each
-old path, so the deployed code that still names `ringmaster` keeps working. It records the active
-dispatcher, chat starter and timers in `~/.local/state/issuemill/checkout-move.json` and stops
-them, waits up to 4 hours until no process works in an old folder and no engine update runs, moves
-both folders, repairs the moved worktrees, points origin at `spy4x/issuemill`, starts the recorded
-units again and sends a push. A pair it cannot judge (both names real, neither there, a link with
-no folder) refuses the run before anything stops. The deadline starts the units again and sends
-an urgent push. A rerun after a kill finishes the job; a rerun after success only checks the
-worktrees and origin. Since spy4x/issuemill#1263 the engine names the `issuemill` folder itself
-(its project stays `ringmaster` in the registry), so the old links can be removed once that
-version is deployed.
-
-Start it detached from the deployed app, so it outlives the session that starts it:
-
-```sh
-systemd-run --user --unit=issuemill-checkout-move -p RuntimeMaxSec=5h \
-  -p EnvironmentFile="$HOME/.config/issuemill/github.env" --setenv=HOME="$HOME" \
-  --setenv=ENGINE_CODE_ROOT="$HOME/sync/code" \
-  --setenv=PATH="$HOME/.local/bin:$HOME/.deno/bin:/usr/local/bin:/usr/bin:/bin" \
-  --working-directory="$HOME/apps/issuemill" "$HOME/.deno/bin/deno" task engine:checkout-move
-journalctl --user -u issuemill-checkout-move -f
-```
 
 ## Next
 

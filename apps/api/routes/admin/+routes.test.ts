@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import type { MiddlewareHandler } from "hono"
+import { Hono, type MiddlewareHandler } from "hono"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import {
   ADMIN_DEFAULT_SORT,
@@ -27,12 +27,13 @@ import { createAdminRoute } from "./+routes.ts"
 import { ADMIN_OUTRANKED, ADMIN_SELF, createAdminUsersRoutes } from "./users.ts"
 import { createAdminStatsRoutes } from "./dashboard.ts"
 import { createAdminEngineRoutes } from "./engine.ts"
-import type { EngineOverview, EngineRunPage } from "@domain/engine"
+import type { AdminOverview, EngineRunPage } from "@domain/engine"
 import { createAdminWebsiteStatsRoutes } from "./stats.ts"
 import { ADMIN_API_MODULES } from "./registry.ts"
 import { CATALOG_DEFAULT_SETTINGS } from "@domain/catalog"
 import type { AdminModuleContext } from "./module.ts"
 import { apiError } from "../../_testing/api-error.ts"
+import { DEMO_REFUSED } from "./demo-guard.ts"
 
 const target: AdminUserRow = {
   id: 42,
@@ -83,6 +84,7 @@ function buildApp(
             groups: [],
             audits: [],
             trialUsedAt: null,
+            twoFactorOn: false,
             preferences: {
               value: DEFAULT_PREFERENCES,
               version: 0,
@@ -110,7 +112,12 @@ function buildApp(
     emit: (event: UserSignedOutEvent) => emitted.push(event),
     now: () => new Date(stats.generatedAt),
     catalog: { on: true, settings: CATALOG_DEFAULT_SETTINGS },
-    websiteStats: { setup: null, missing: [], itemPath: `/{slug}` },
+    websiteStats: {
+      setup: null,
+      missing: [],
+      itemPath: `/{slug}`,
+      app: { setup: null, missing: [] },
+    },
   }
   // The real registry, with the two modules that read data swapped for fakes of their services.
   const modules = ADMIN_API_MODULES.map((module) => {
@@ -129,8 +136,8 @@ function buildApp(
           overview: (viewer) => (
             calls.push(["engine", viewer.id, viewer.role]), Promise.resolve(ENGINE_OVERVIEW)
           ),
-          run: (id) => (
-            calls.push(["engine-run", id]),
+          run: (id, viewer) => (
+            calls.push(["engine-run", id, viewer]),
               Promise.resolve(id === ENGINE_RUN.id ? ENGINE_RUN : null)
           ),
         })
@@ -142,8 +149,14 @@ function buildApp(
       case `stats`:
         return createAdminWebsiteStatsRoutes({
           limit: passThrough,
-          read:
-            () => (calls.push(["website-stats"]), Promise.resolve({ state: `off`, missing: [] })),
+          read: () => (
+            calls.push(["website-stats"]),
+              Promise.resolve({
+                state: `off`,
+                missing: [],
+                activation: { state: `off`, missing: [] },
+              })
+          ),
           readItem:
             () => (calls.push(["website-item-stats"]), Promise.resolve({ state: `failed` })),
         })
@@ -164,7 +177,7 @@ function buildApp(
 const ENGINE_OVERVIEW = {
   now: "2026-11-12T10:00:00.000Z",
   empty: true,
-} as unknown as EngineOverview
+} as unknown as AdminOverview
 
 /** The one run the fake engine read knows. */
 const ENGINE_RUN = { id: "01a1cc62-8ac8-75b4-ba95-0229c4530ff2", status: "done" } as EngineRunPage
@@ -185,9 +198,13 @@ const ROUTES = [
   { method: "DELETE", path: "/admin/users/42" },
   { method: "GET", path: "/admin/billing/figures" },
   { method: "GET", path: "/admin/billing/customers?status=all" },
+  { method: "GET", path: "/admin/billing/never-paid" },
   { method: "GET", path: "/admin/billing/0199f0a0-0000-7000-8000-000000000001" },
   { method: "GET", path: "/admin/billing/0199f0a0-0000-7000-8000-000000000001/payment" },
   { method: "POST", path: "/admin/billing/0199f0a0-0000-7000-8000-000000000001/refund" },
+  { method: "GET", path: "/admin/billing/0199f0a0-0000-7000-8000-000000000001/gift" },
+  { method: "POST", path: "/admin/billing/0199f0a0-0000-7000-8000-000000000001/gift" },
+  { method: "POST", path: "/admin/billing/0199f0a0-0000-7000-8000-000000000001/end-gift" },
   { method: "GET", path: "/admin/jobs?state=failed" },
   { method: "GET", path: "/admin/jobs/repeating" },
   { method: "GET", path: "/admin/jobs/0199f0a0-0000-7000-8000-000000000002" },
@@ -196,6 +213,7 @@ const ROUTES = [
   { method: "POST", path: "/admin/jobs/0199f0a0-0000-7000-8000-000000000002/cancel" },
   { method: "POST", path: "/admin/jobs/repeating/outbox.cleanup/run-now" },
   { method: "POST", path: "/admin/jobs/retry-failed" },
+  { method: "GET", path: "/admin/imports?status=failed&page=2" },
   { method: "GET", path: "/admin/blog/posts" },
   { method: "POST", path: "/admin/blog/posts/0199f0a0-0000-7000-8000-000000000001/publish" },
   { method: "POST", path: "/admin/blog/preview" },
@@ -329,8 +347,10 @@ describe("operator area routes", () => {
       "blog",
       "contact-links",
       "catalog",
+      "feedback",
       "audit",
       "jobs",
+      "imports",
       "system",
       "api-tokens",
       "engine",
@@ -352,7 +372,7 @@ describe("operator area routes", () => {
     expect(calls).toEqual([["engine", 7, UserRole.OPERATOR]])
   })
 
-  it("answers a run to an operator, and 404 for an unknown run or an id that is no UUID", async () => {
+  it("answers a run to an operator, read for their id and role, and 404 for an unknown run or an id that is no UUID", async () => {
     const { app, calls } = buildApp()
     const response = await send(app, ROUTES.at(-2)!)
     expect(response.status).toBe(200)
@@ -362,7 +382,8 @@ describe("operator area routes", () => {
     expect(missing.status).toBe(404)
     const bad = await send(app, { method: "GET", path: "/admin/engine/runs/1%27%20OR%201=1" })
     expect(bad.status).toBe(404)
-    expect(calls).toEqual([["engine-run", ENGINE_RUN.id], ["engine-run", unknown]])
+    const viewer = { id: 7, role: UserRole.OPERATOR }
+    expect(calls).toEqual([["engine-run", ENGINE_RUN.id, viewer], ["engine-run", unknown, viewer]])
   })
 
   it("answers 404 to an operator on a path the area does not have", async () => {
@@ -429,5 +450,64 @@ describe("operator area routes", () => {
     const { app, emitted } = buildApp(operator(), { outcome: AdminActOutcome.Unchanged })
     expect((await send(app, ROUTES[3])).status).toBe(409)
     expect(emitted).toEqual([])
+  })
+})
+
+describe("the public demo's admin account", () => {
+  /** An area whose one module answers whether the request came from the public account. */
+  function demoApp(publicId: number) {
+    const reached: string[] = []
+    const module = new Hono<APIContext>()
+      .get(`/blog/posts`, (c) => c.json({ demo: c.get("publicDemoAdmin") === true }))
+      .post(`/blog/posts`, (c) => (reached.push(`post`), c.json({})))
+      .post(`/blog/comments/:id/approve`, (c) => (reached.push(`approve`), c.json({})))
+      .post(`/users/:id/block`, (c) => (reached.push(`block`), c.json({})))
+    const route = createAdminRoute({
+      auth: testSessionGuards(),
+      mutationGuards: testMutationGuards,
+      modules: [module],
+      isPublicDemoAdmin: (userId) => Promise.resolve(userId === publicId),
+    })
+    return { app: mountRoute("/admin", route, operator()), reached }
+  }
+  const POST = { method: "POST", headers: sameOriginHeaders, body: "{}" }
+
+  it("is refused a website change with 403, and the module never runs", async () => {
+    const { app, reached } = demoApp(7)
+    const response = await app.request(`${API_URL}/admin/blog/posts`, POST)
+
+    expect(response.status).toBe(403)
+    expect(await apiError(response)).toMatchObject({
+      message: DEMO_REFUSED,
+      reason: "DEMO_REFUSED",
+    })
+    expect(reached).toEqual([])
+  })
+
+  it("is refused approving a comment with 403, since that would publish text on the website", async () => {
+    const { app, reached } = demoApp(7)
+    const response = await app.request(
+      `${API_URL}/admin/blog/comments/019a2f6c-0c00-7000-8000-00000000d001/approve`,
+      POST,
+    )
+
+    expect(response.status).toBe(403)
+    expect(reached).toEqual([])
+  })
+
+  it("acts on the demo's own data, marked as the public account", async () => {
+    const { app, reached } = demoApp(7)
+    expect((await app.request(`${API_URL}/admin/users/42/block`, POST)).status).toBe(200)
+    expect(reached).toEqual([`block`])
+    const read = await app.request(`${API_URL}/admin/blog/posts`, { headers: sameOriginHeaders })
+    expect(await read.json()).toEqual({ demo: true })
+  })
+
+  it("leaves every other operator unlimited and unmarked", async () => {
+    const { app, reached } = demoApp(8)
+    expect((await app.request(`${API_URL}/admin/blog/posts`, POST)).status).toBe(200)
+    expect(reached).toEqual([`post`])
+    const read = await app.request(`${API_URL}/admin/blog/posts`, { headers: sameOriginHeaders })
+    expect(await read.json()).toEqual({ demo: false })
   })
 })

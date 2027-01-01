@@ -11,7 +11,7 @@ import type postgres from "postgres"
 import type { EnginePushStatus, TestPushRequest } from "@domain/engine"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { EnvReader } from "@spy4x/platform/server/process"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { type Push, PushKind, type PushOutcome } from "./push.ts"
 import { pushTarget } from "./settings.ts"
 

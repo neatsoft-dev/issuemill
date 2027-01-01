@@ -1,6 +1,6 @@
 /**
  * Projects, `ProjectsScreen`, in a happy-dom page: the rows and their facts, a zero left out, a
- * lead limit of 0 read as Off, the row link and `j`/`k`/Enter, Add project, and the loading, error
+ * lead limit of 0 read as Unlimited, the row link and `j`/`k`/Enter, Add project, and the loading, error
  * and empty states.
  */
 import { expect } from "@std/expect"
@@ -13,10 +13,10 @@ import type { ProjectListRow } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
-import { ARABIC, ENGLISH } from "./i18n-testing.ts"
+import { ARABIC, ENGLISH } from "./shell/i18n-testing.ts"
 import { PROJECTS_TEXT, ProjectsScreen, type ProjectsScreenProps } from "./projects-screen.tsx"
-import { projectPath } from "./progressive.tsx"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { projectPath } from "./shell/progressive.tsx"
+import { LOADING_DELAY_MS as SKELETON_DELAY_MS } from "./notes/notes-screen.tsx"
 
 const row = (name: string, over: Partial<ProjectListRow> = {}): ProjectListRow => ({
   name,
@@ -86,6 +86,12 @@ async function mount(
       <I18nContext.Provider value={translator}>
         <FormatContext.Provider value={formats}>
           <ProjectsScreen
+            online
+            canEdit
+            leadLimitOf={() => ({ value: null, message: null })}
+            onLeadLimit={() => {}}
+            liveMessageOf={() => null}
+            onLive={() => Promise.resolve()}
             projects={PROJECTS}
             failure={null}
             onRetry={() => calls.retried++}
@@ -105,7 +111,7 @@ const one = (e2e: string) => document.querySelector(`[data-e2e="${e2e}"]`)
 const rows = () => [...document.querySelectorAll(`[data-e2e="projects-row"]`)]
 /** Each row's cells' text, the Project cell left out: strings, never nodes. */
 const cells = () =>
-  rows().map((tr) => [...tr.querySelectorAll(`td`)].slice(1).map((td) => td.textContent ?? ``))
+  rows().map((tr) => [...tr.querySelectorAll(`td`)].slice(1, -1).map((td) => td.textContent ?? ``))
 const metas = () =>
   rows().map((tr) =>
     [...tr.querySelector(`[data-e2e="projects-row-meta"]`)!.children].map((part) =>
@@ -137,25 +143,25 @@ describe(`Projects' rows`, () => {
     expect(metas()[0]).toEqual([`2 of 3 running`, `personal`, `7 queued`, `1 needs you`, `$112`])
   })
 
-  it(`reads a lead limit of 0 as Off`, async () => {
+  it(`shows active counts even when there is no project cap`, async () => {
     await mount()
-    expect(cells()[1][1]).toBe(`1 running · lead limit Off`)
-    expect(cells()[2][1]).toBe(`Lead limit Off`)
+    expect(cells()[1][1]).toBe(`1 running`)
+    expect(cells()[2][1]).toBe(`0 running`)
     expect(cells()[3][1]).toBe(`0 of 1 running`)
   })
 
-  it(`decides Off and the plural on the numbers, not on the locale's digits`, async () => {
-    expect(PROJECTS_TEXT.load(0, `٠`, null)).toBe(`Lead limit Off`)
-    expect(PROJECTS_TEXT.load(1, `١`, null)).toBe(`١ running · lead limit Off`)
+  it(`preserves localized running counts and chooses the plural by number`, async () => {
+    expect(PROJECTS_TEXT.load(`٠`, null)).toBe(`٠ running`)
+    expect(PROJECTS_TEXT.load(`١`, null)).toBe(`١ running`)
     expect(PROJECTS_TEXT.needsYouCount(1, `١`)).toBe(`١ needs you`)
     expect(PROJECTS_TEXT.needsYouCount(2, `٢`)).toBe(`٢ need you`)
   })
 
   it(`leaves a zero queue, needs-you or spend out instead of writing 0`, async () => {
     await mount()
-    expect(cells()[2]).toEqual([`personal`, `Lead limit Off`, ``, ``, ``])
-    expect(metas()[2]).toEqual([`Lead limit Off`, `personal`])
-    expect(metas()[1]).toEqual([`1 running · lead limit Off`, `personal`, `$4.50`])
+    expect(cells()[2]).toEqual([`personal`, `0 running`, ``, ``, ``])
+    expect(metas()[2]).toEqual([`0 running`, `personal`])
+    expect(metas()[1]).toEqual([`1 running`, `personal`, `$4.50`])
   })
 
   it(`wraps the name and every fact in bdi, so a right-to-left page keeps their order`, async () => {
@@ -166,33 +172,46 @@ describe(`Projects' rows`, () => {
     expect(rows()[0].querySelectorAll(`td bdi`).length).toBeGreaterThanOrEqual(8)
   })
 
-  it(`shows each project's account, and flags one the host has no sign-in for`, async () => {
-    await mount({
-      projects: [row(`shop`, { account: `neatsoft` }), row(`seed`)],
-      accounts: [
-        {
-          name: `neatsoft`,
-          signedIn: false,
-          group: null,
-          projects: [`shop`],
-          usage: null,
-          hold: null,
-        },
-        {
-          name: `personal`,
-          signedIn: true,
-          group: null,
-          projects: [`seed`],
-          usage: null,
-          hold: null,
-        },
-      ],
+  for (
+    const [role, action] of [
+      [`admin`, `Sign in on the host or open the project to switch accounts.`],
+      [`reader`, `Ask an admin to switch accounts.`],
+    ]
+  ) {
+    it(`shows the ${role} how to resolve a missing sign-in without changing Automation`, async () => {
+      const group = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Team` }
+      await mount({
+        canEdit: role === `admin`,
+        online: false,
+        projects: [row(`shop`, { account: `neatsoft`, group, live: true }), row(`seed`)],
+        accounts: [
+          {
+            name: `neatsoft`,
+            signedIn: false,
+            group,
+            projects: [`shop`],
+            usage: null,
+            hold: null,
+          },
+          {
+            name: `personal`,
+            signedIn: true,
+            group: null,
+            projects: [`seed`],
+            usage: null,
+            hold: null,
+          },
+        ],
+      })
+      const expected = [`neatsoft · Team No sign-in on the host. ${action}`, `personal`]
+      expect(cells().map((cell) => cell[0])).toEqual(expected)
+      expect(metas().map((meta) => meta[1])).toEqual(expected)
+      expect(one(`limits-row`)?.querySelector(`[role="switch"]`)?.getAttribute(`aria-checked`))
+        .toBe(`true`)
     })
-    expect(cells().map((cell) => cell[0])).toEqual([`neatsoft · no sign-in`, `personal`])
-    expect(metas()[0][1]).toBe(`neatsoft · no sign-in`)
-  })
+  }
 
-  it(`names each project's group after its account, and flags a project with no account`, async () => {
+  it(`explains a missing group but leaves an unknown sign-in unflagged`, async () => {
     const group = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Personal` }
     await mount({
       projects: [
@@ -200,16 +219,22 @@ describe(`Projects' rows`, () => {
         row(`orphan`, { account: null, group: null }),
       ],
     })
-    expect(cells().map((cell) => cell[0])).toEqual([`neatsoft · Personal`, `No account`])
+    const expected = [
+      `neatsoft · Personal`,
+      `No active group. New runs can’t start. Open the project to choose a group.`,
+    ]
+    expect(cells().map((cell) => cell[0])).toEqual(expected)
+    expect(metas().map((meta) => meta[1])).toEqual(expected)
     expect(document.querySelector(`[data-e2e="projects-row-group"]`)?.textContent).toBe(
       ` · Personal`,
     )
   })
 
-  it(`links each row to its project's page, the name encoded`, async () => {
+  it(`links the project name alone, leaving the controls outside the link`, async () => {
     const calls = await mount()
     const links = [...document.querySelectorAll(`[data-e2e="projects-row-link"]`)]
     expect(links[3].getAttribute(`href`)).toBe(`/projects/a%20b%23c`)
+    expect(links[0].textContent).toBe(`shop`)
     await act(() => (links[0] as unknown as HTMLElement).click())
     expect(calls.navigated).toEqual([`/projects/shop`])
   })
@@ -250,6 +275,7 @@ describe(`Projects' rows`, () => {
 
 describe(`Projects' states`, () => {
   it(`says the projects shown are a copy, with the time it was taken, even while online`, async () => {
+    using _time = new FakeTime(`2026-11-12T10:00:00.000Z`)
     await mount({ readAt: `2026-11-12T10:00:00.000Z`, failure: `unreachable` })
     expect(one(`projects-offline`)?.textContent).toBe(
       `Not live: showing projects as of 10:00. Live updates resume once the server answers.`,
@@ -262,6 +288,7 @@ describe(`Projects' states`, () => {
   })
 
   it(`says the projects shown are a copy in Arabic, with the time in the sentence`, async () => {
+    using _time = new FakeTime(`2026-11-12T10:00:00.000Z`)
     await mount({ readAt: `2026-11-12T10:00:00.000Z`, failure: `unreachable` }, ARABIC)
     const notice = one(`projects-offline`)?.textContent
     expect(notice).toBe(ARABIC.t(`OfflineCopy.projects`, { time: `10:00` }))

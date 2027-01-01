@@ -11,6 +11,7 @@ import { render } from "preact"
 import { act } from "preact/test-utils"
 import { GroupRole } from "@domain/groups"
 import { groupsStore } from "../state/groups.ts"
+import { leaveGuard } from "../state/leave.ts"
 import { selectionStore } from "../state/selection.ts"
 import { type TagItem, tagsStore } from "../state/tags.ts"
 import { TagEditorView } from "./TagEditorView.tsx"
@@ -73,6 +74,8 @@ afterEach(async () => {
   if (root) await act(() => render(null, root!))
   root?.remove()
   root = null
+  // A group reset deliberately keeps the new tag draft.
+  tagsStore.closeForm()
   tagsStore.reset()
   groupsStore.reset()
   selectionStore.groupId.value = null
@@ -101,6 +104,27 @@ async function typeName(value: string): Promise<void> {
 }
 
 describe("TagEditorView", () => {
+  it(`asks before a shortcut or the palette leaves an unsaved tag`, async () => {
+    await mount(null)
+    await typeName(`Home`)
+    const visits: string[] = []
+    const leave = () => act(() => leaveGuard.navigate(() => visits.push(`/profile`)))
+    await leave()
+    expect(visits).toEqual([])
+
+    await act(() =>
+      document.querySelector<HTMLElement>(`[data-e2e=confirm-dialog-cancel]`)!.click()
+    )
+    expect(visits).toEqual([])
+    expect(nameField().value).toBe(`Home`)
+
+    await leave()
+    await act(() =>
+      document.querySelector<HTMLElement>(`[data-e2e=confirm-dialog-confirm]`)!.click()
+    )
+    expect(visits).toEqual([`/profile`])
+  })
+
   it("builds the create form again after the store dropped it, so typing still reaches it", async () => {
     await mount(null)
     expect(tagsStore.form.value?.id).toBe(null)
@@ -134,5 +158,24 @@ describe("TagEditorView", () => {
 
     expect(nameField().value).toBe("Work")
     expect(tagsStore.form.value?.name).toBe("Work")
+  })
+
+  it("keeps a name typed as the create page opens after an earlier create", async () => {
+    // After a create the store still holds the form of the tag it made.
+    tagsStore.startEdit(home.id)
+    root = window.document.createElement("div") as unknown as HTMLElement
+    window.document.body.appendChild(root as never)
+    // No `act`: it would run the effects before the person's first keystroke.
+    render(<TagEditorView tagId={null} />, root)
+    // The redraw the store asks for is a microtask, which a browser runs before the next input.
+    await Promise.resolve()
+    const field = nameField()
+    field.value = "Work"
+    field.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    expect(tagsStore.form.value?.id).toBe(null)
+    expect(tagsStore.form.value?.name).toBe("Work")
+    expect(nameField().value).toBe("Work")
   })
 })

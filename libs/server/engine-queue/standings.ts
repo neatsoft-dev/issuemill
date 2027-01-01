@@ -25,8 +25,8 @@ interface UsageRow {
 }
 
 /**
- * The ranking at `now` for `priorities`: each project in the order with its position, weight and
- * focus, and from the lead and planning runs ({@link SLOT_MODES}) of both engines, the mirror's
+ * The ranking at `now` for `priorities`: each project in the order with its position and weight,
+ * and from the lead and planning runs ({@link SLOT_MODES}) of both engines, the mirror's
  * `engine_runs` and the own `runs` (a run in both counts once, as the mirror's), its run hours
  * (each run's overlap with the last {@link WINDOW_HOURS} hours, a running run up to `now`), its
  * newest start and its runs running now. A run's project is the old engine's `runProject`. Its
@@ -59,7 +59,7 @@ export async function readRanking(
       FROM slot GROUP BY 1, 2`
   const usage = new Map<
     string,
-    Omit<Standing, `name` | `position` | `weight` | `focused` | `pace`>
+    Omit<Standing, `name` | `position` | `weight` | `pace`>
   >()
   for (const row of rows) {
     const name = runProject(row.key, null, row.cwd ?? ``)
@@ -82,14 +82,12 @@ export async function readRanking(
     const account = accountOf(accounts, name)
     return account === null ? 0 : paces.get(account) ?? 0
   }
-  const focus = new Set(priorities.focus)
   return {
-    policy: { mode: priorities.mode, waitHours: priorities.waitHours },
+    policy: { waitHours: priorities.waitHours },
     standings: priorities.order.map((name, position) => ({
       name,
       position,
       weight: priorities.weights[name],
-      focused: focus.has(name),
       pace: paceOf(name),
       ...usage.get(name) ?? { runHours: 0, lastStart: null, running: 0 },
     })),

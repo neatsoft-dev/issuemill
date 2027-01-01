@@ -1,3 +1,4 @@
+import { logger } from "./log.ts"
 import { RedisKvStore } from "@spy4x/server/kv"
 import type { Type } from "arktype"
 import { User } from "@domain/identity"
@@ -19,7 +20,7 @@ export const kv = await RedisKvStore.connect(config.kv.hostname, config.kv.port,
 }).catch((error) => {
   throw new Error(`KV connect to ${config.kv.hostname}:${config.kv.port} failed`, { cause: error })
 })
-console.log(`✅ Connected to KV`)
+logger.info(`✅ Connected to KV`)
 const cacheService = createCacheService(kv)
 
 function buildMethods<T>(prefix: string, schema?: Type) {

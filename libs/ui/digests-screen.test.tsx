@@ -219,6 +219,20 @@ describe(`the digest list`, () => {
     expect(navigated).toEqual([`/digests/${id(1)}`])
   })
 
+  it(`follows a reordered digest and forgets it when the list empties`, async () => {
+    const navigated: string[] = []
+    const digests = [row(1, 3), row(2, 1)]
+    const props = listProps({ digests }, navigated)
+    await draw(<DigestsScreen {...props} />)
+    await press(`j`, `KeyJ`)
+    await draw(<DigestsScreen {...props} digests={digests.toReversed()} />)
+    await press(`Enter`, `Enter`)
+    await draw(<DigestsScreen {...props} digests={[]} />)
+    await draw(<DigestsScreen {...props} />)
+    await press(`Enter`, `Enter`)
+    expect(navigated).toEqual([`/digests/${id(1)}`])
+  })
+
   it(`ignores j and Enter while the single-key shortcuts are off`, async () => {
     const navigated: string[] = []
     await draw(<DigestsScreen {...listProps({ singleKeys: false }, navigated)} />)
@@ -247,13 +261,15 @@ describe(`a digest's page`, () => {
     expect(phoneCopy?.className.split(/\s+/)).toContain(`min-w-11`)
   })
 
-  it(`shows the summary first, as plain text, and nothing when there is none`, async () => {
+  it(`shows the summary first, its lines and tags as text, and nothing when there is none`, async () => {
     const summary = `Merged 2 issues.\n<b>spy4x/seed#1</b> needs you.`
     await draw(<DigestScreen {...pageProps({ digest: page(2, { summary }) })} />)
     const shown = one(`digest-summary`)
-    expect(shown?.textContent).toBe(summary)
+    expect(shown?.textContent).toBe(`Merged 2 issues.<b>spy4x/seed#1</b> needs you.`)
+    expect(shown?.querySelectorAll(`br`).length).toBe(1)
     expect(shown?.querySelector(`b, a`)).toBeNull()
-    expect(shown?.querySelector(`p`)?.getAttribute(`dir`)).toBe(`auto`)
+    // The line beside the summary follows the text's direction, not the page's.
+    expect(shown?.querySelector(`.border-s-2`)?.getAttribute(`dir`)).toBe(`auto`)
     const first = [
       ...document.querySelectorAll(`[data-e2e=digest-summary], [data-e2e=digest-text]`),
     ]

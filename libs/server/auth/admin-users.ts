@@ -21,8 +21,10 @@ import {
   type AdminUserRow,
   type AdminUserSortKey,
   AuthAuditEventType,
+  type PictureState,
   SIGN_IN_LINK_METHOD,
   USER_ROLE_NAMES,
+  UserMFAStatus,
   type UserRole,
 } from "@domain/identity"
 import { likeContains } from "@spy4x/server/db"
@@ -43,6 +45,7 @@ interface UserRowRaw {
   lastSeenAt: Date | null
   guestSince: Date | null
   pictureId: string | null
+  pictureState: PictureState | null
 }
 
 /**
@@ -53,7 +56,7 @@ interface UserRowRaw {
 function userColumns(sql: postgres.Sql) {
   return sql`
     u.id, u.first_name, u.last_name, u.role, u.blocked_at, u.created_at, u.last_seen_at,
-    u.guest_since, u.picture_id,
+    u.guest_since, u.picture_id, u.picture_state,
     (
       SELECT COALESCE(k.email, CASE WHEN k.method = ${PASSWORD_METHOD} THEN k.subject END)
       FROM auth_keys k
@@ -76,6 +79,7 @@ function toRow(row: UserRowRaw): AdminUserRow {
     lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
     guestSince: row.guestSince?.toISOString() ?? null,
     pictureId: row.pictureId,
+    pictureState: row.pictureState,
   }
 }
 
@@ -195,6 +199,7 @@ export async function readAdminUserParts(sql: postgres.Sql, userId: number): Pro
   audits: AdminAuditRow[]
   preferences: AdminUserPreferences
   trialUsedAt: string | null
+  twoFactorOn: boolean
 }> {
   const methods = await sql<
     {
@@ -238,11 +243,13 @@ export async function readAdminUserParts(sql: postgres.Sql, userId: number): Pro
     LIMIT ${ADMIN_AUDIT_LIMIT}
   `
   const preferences = await readAdminPreferences(sql, userId)
-  const [trial] = await sql<{ trialUsedAt: Date | null }[]>`
-    SELECT trial_used_at FROM users WHERE id = ${userId}
+  const [trial] = await sql<{ trialUsedAt: Date | null; twoFactorOn: boolean }[]>`
+    SELECT trial_used_at, mfa = ${UserMFAStatus.CONFIGURED} AS two_factor_on
+    FROM users WHERE id = ${userId}
   `
   return {
     preferences,
+    twoFactorOn: trial?.twoFactorOn ?? false,
     trialUsedAt: trial?.trialUsedAt?.toISOString() ?? null,
     methods: methods.map((row) => ({
       method: row.method,

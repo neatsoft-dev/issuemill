@@ -1,5 +1,5 @@
 /**
- * Every date and time the apps and `libs/ui` show goes through the one formatter (#163): ts-libs
+ * Every date and time the apps and `libs/ui` show goes through the one formatter: ts-libs
  * `createFormatters` (`@spy4x/time/format`), handed to the screens by preact-components'
  * `FormatContext` (`@spy4x/preact-ui/format`). It follows the person's region format, time zone and
  * clock. A direct `toLocaleString()`, `toLocaleDateString()`, `toLocaleTimeString()` or
@@ -11,14 +11,12 @@
 import { expect } from "@std/expect"
 import { walk } from "@std/fs/walk"
 import { fromFileUrl, relative } from "@std/path"
+import { SKIPPED_PATHS } from "../infra/scripts/skipped-paths.ts"
 
 const ROOT = fromFileUrl(new URL("../", import.meta.url))
 
 /** The calls that format a date or a time on their own (`toLocaleString()` too, on any value). */
 export const FORBIDDEN = /\.toLocale(?:Date|Time)?String\s*\(|\bIntl\.DateTimeFormat\s*\(/
-
-/** Built or installed code, which no person writes. */
-const SKIPPED = [/[\\/]node_modules[\\/]/, /[\\/]dist[\\/]/, /[\\/]\.vite[\\/]/]
 
 /** The lines of a source that format a date on their own, as `line: text`. */
 export function directCalls(source: string): string[] {
@@ -45,7 +43,7 @@ Deno.test(`no screen formats a date or a time on its own`, async () => {
   const found: string[] = []
   for (const directory of [`apps`, `libs/ui`]) {
     for await (
-      const entry of walk(`${ROOT}${directory}`, { exts: [`.ts`, `.tsx`], skip: SKIPPED })
+      const entry of walk(`${ROOT}${directory}`, { exts: [`.ts`, `.tsx`], skip: SKIPPED_PATHS })
     ) {
       if (!entry.isFile) continue
       const path = relative(ROOT, entry.path).replaceAll(`\\`, `/`)
@@ -58,6 +56,9 @@ Deno.test(`no screen formats a date or a time on its own`, async () => {
   }
   // An empty walk would pass silently, so require files the apps cannot lose.
   expect(seen).toContain(`apps/spa/src/app.tsx`)
-  expect(seen).toContain(`libs/ui/notes-screen.tsx`)
-  expect(found).toEqual([])
+  expect(seen).toContain(`libs/ui/notes/notes-screen.tsx`)
+  expect(
+    found,
+    `Every date and time a screen shows goes through the one formatter, which follows the person's settings (tests/no-direct-date-format.test.ts); format each call below with useFormat() from @spy4x/preact-ui/format.`,
+  ).toEqual([])
 })

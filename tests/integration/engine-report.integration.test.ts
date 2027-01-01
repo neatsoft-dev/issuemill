@@ -2,17 +2,25 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { DecisionKind } from "@server/engine-queue/queue.ts"
-import { saveBlockerStates } from "@server/engine-queue/store.ts"
-import { main } from "@server/engine-report/cli.ts"
+import { DecisionKind, readLinkVersions, saveBlockerStates } from "@server/engine-queue/+lib.ts"
 import {
+  cleanSummary,
+  CLOSED_MARK,
   type Digest,
   digestText,
+  factsJson,
+  lastDigestAt,
   type Obstacle,
+  readDigest,
+  readGroupSections,
+  readMissedRetros,
+  readRedMains,
+  reportCli as main,
   type ReportRun,
-} from "@server/engine-report/digest.ts"
-import { CLOSED_MARK, readDigest } from "@server/engine-report/read.ts"
-import { factsJson, storeDigest } from "@server/engine-report/store.ts"
+  storeDigest,
+  SUMMARY_ITEMS_MAX,
+  summaryInput,
+} from "@server/engine-report/+lib.ts"
 import {
   EARLY_MICROS,
   FULL,
@@ -23,10 +31,7 @@ import {
   SINCE,
 } from "@server/engine-report/testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "@server/engine-report/testing/golden.ts"
-import { readGroupSections } from "@server/engine-report/groups.ts"
-import { readRedMains } from "@server/engine-report/red-mains.ts"
-import { readMissedRetros } from "@server/engine-report/missed-retros.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunEventKind, RunStatus } from "@server/engine-runs/+lib.ts"
 import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
@@ -40,6 +45,40 @@ import { migratedSchema } from "./migrated-schema.ts"
 const at = (iso: string) => new Date(`2026-11-${iso}:00.000Z`)
 
 const { withSchema } = migratedSchema({ max: 2 })
+
+Deno.test(`weekly idle hours count only observed intervals and keep concurrent waits separate`, async () => {
+  await withSchema(async (sql) => {
+    const report = async () => digestText({ ...await readDigest(sql, SINCE, NOW), obstacles: [] })
+    expect(await report()).not.toContain(`Idle hours`)
+    const edge = NOW.getTime() - 7 * 86_400_000
+    const both = { "acme/api": `Main`, "acme/web": `Main` }
+    const pass = (minutes: number, reason: string | null, waits: typeof both | null = null) =>
+      sql`INSERT INTO tick_passes (tick_id, started_at, duration_ms, counts, idle_reason, merge_waits)
+          VALUES (${uuidV7()}, ${new Date(edge + minutes * 60_000)}, 1, '{}', ${reason},
+                  ${waits && sql.json(waits)})`
+    await pass(-18, `old`)
+    await pass(-6, `load`, both)
+    await pass(6, `duplicate`)
+    await pass(6, `capacity`, both)
+    await pass(24, null)
+    await pass(42, `load`)
+    await pass(48, `outage`)
+    const end = 7 * 24 * 60
+    await pass(end - 6, `unconfirmed`)
+    await pass(end, `future`)
+    await pass(end + 6, null)
+    const text = await report()
+    expect(text.split(`Idle hours`)[1]?.split(`\n\n`)[0]).toBe(
+      ` over the past 7 days (waits can overlap)
+Start delays
+- capacity: 0.30 h
+- load: 0.20 h
+Merge waits by repository
+- acme/api · Main: 0.40 h
+- acme/web · Main: 0.40 h`,
+    )
+  })
+})
 
 /** A run's `result` column as the old engine writes it, from the fixture's answer. */
 const resultOf = (run: ReportRun) =>
@@ -199,8 +238,6 @@ async function insertFull(sql: postgres.Sql) {
       VALUES (${from}, ${to}, ${kind}, TRUE, ${at(`11T00:00`)})`
   await link(`acme/shop#12`, `acme/shop#10`, `blocked_by`)
   await link(`acme/shop#13`, `acme/shop#10`, `blocked_by`)
-  await link(`acme/shop#22`, `acme/shop#20`, `step_of`)
-  await link(`acme/shop#21`, `acme/shop#20`, `step_of`)
 
   const lesson = (
     kind: string,
@@ -208,9 +245,13 @@ async function insertFull(sql: postgres.Sql) {
     detail: string,
     over: { minutes?: number; tokens?: number; runId?: string; status?: string; id?: string } = {},
   ) =>
-    sql`INSERT INTO engine_lessons (id, run_id, at, kind, minutes, tokens, detail, status)
-      VALUES (${over.id ?? uuidV7()}, ${over.runId ?? null}, ${at(time)}, ${kind},
-        ${over.minutes ?? null}, ${over.tokens ?? null}, ${detail}, ${over.status ?? `open`})`
+    sql.begin(async (tx) => {
+      // The fixture's lessons name runs that only the mirror holds, so this skips the key to `runs`.
+      await tx`SET LOCAL session_replication_role = replica`
+      await tx`INSERT INTO lessons (id, run_id, at, kind, minutes, tokens, detail, status)
+        VALUES (${over.id ?? uuidV7()}, ${over.runId ?? null}, ${at(time)}, ${kind},
+          ${over.minutes ?? null}, ${over.tokens ?? null}, ${detail}, ${over.status ?? `open`})`
+    })
   await lesson(`ci-wait`, `10T01:00`, `older`)
   await lesson(`ci-wait`, `10T02:00`, `older`)
   await lesson(`ci-wait`, `12T00:00`, `Waited on CI\nfor 20 min`, {
@@ -289,6 +330,7 @@ function world(
     now: () => NOW,
     read: (since: Date, until: Date) => readDigest(sql, since, until),
     obstacles: () => Promise.resolve(obstacles),
+    lastStored: (before: Date) => lastDigestAt(sql, before),
     store: (digest: Parameters<typeof storeDigest>[1]) => storeDigest(sql, digest),
     summarise,
   }
@@ -593,6 +635,24 @@ Deno.test(`--store stores the digest's summary in its row`, async () => {
   })
 })
 
+Deno.test(`the next stored digest covers the hours of a day whose digest failed`, async () => {
+  await withSchema(async (sql) => {
+    const before = (hours: number) => new Date(NOW.getTime() - hours * 3_600_000)
+    const row = { since: before(74), text: ``, facts: FULL, summary: null }
+    expect(await lastDigestAt(sql, NOW)).toBeNull()
+    // One at `now` itself, or after it, is not where the window before `now` starts.
+    for (const at of [before(74), before(50), NOW, before(-1)]) {
+      await storeDigest(sql, { ...row, at })
+    }
+    expect(await lastDigestAt(sql, NOW)).toEqual(before(50))
+    await insertRun(sql, plainRun({ id: IDS.merged, start: before(40), end: before(39) }))
+    expect((await world(sql).report([`--store`])).code).toBe(0)
+    const [stored] = await sql`SELECT since, facts FROM digests ORDER BY id DESC LIMIT 1`
+    expect(stored.since).toEqual(before(50))
+    expect(stored.facts.runs.map((run: ReportRun) => run.id)).toEqual([IDS.merged])
+  })
+})
+
 /** A run in the new engine's own `runs` table; status codes as `RunStatus`, 2 done. */
 async function insertOwnRun(
   sql: postgres.Sql,
@@ -610,11 +670,15 @@ async function insertOwnRun(
     cost?: number | null
     /** 0 when left out. */
     estimate?: number
+    /** `lead` when left out. */
+    name?: string
   },
 ) {
   await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
       max_turns, issue, started_at, ended_at, status, cost_micros, estimate_micros, result, cause)
-    VALUES (${run.id}, 'lead', ${run.mode ?? 3}, 'opus', 'medium', '/home/u/sync/code', 600,
+    VALUES (${run.id}, ${run.name ?? `lead`}, ${
+    run.mode ?? 3
+  }, 'opus', 'medium', '/home/u/sync/code', 600,
       1000000, 10, ${run.issue ?? null}, ${run.start}, ${run.end}, ${run.status},
       ${run.cost === undefined ? 2500000 : run.cost}, ${run.estimate ?? 0},
       ${run.result === undefined ? null : sql.json(run.result as postgres.JSONValue)},
@@ -629,6 +693,57 @@ const ownRun = (over: Partial<Parameters<typeof insertOwnRun>[1]> = {}) => ({
   start: at(`12T00:00`),
   end: at(`12T00:10`),
   ...over,
+})
+
+Deno.test(`a chat run is listed with its cost and status, never a word it or its tools wrote`, async () => {
+  await withSchema(async (sql) => {
+    const run = async (name: string, who: string) => {
+      const id = uuidV7()
+      await insertOwnRun(sql, {
+        id,
+        name,
+        status: RunStatus.Done,
+        start: at(`12T00:00`),
+        end: at(`12T00:10`),
+        result: { summary: `${who} answer`, good_news: `${who} news`, injection: `${who} quote` },
+      })
+      await sql`UPDATE runs SET activity = ${`${who} activity`} WHERE id = ${id}`
+      await sql`INSERT INTO asks (id, project, run_id, source, kind, question, context, created_at)
+        VALUES (${uuidV7()}, 'seed', ${id}, ${`run:${id}`}, 'injection', ${`${who} quote`}, '',
+          ${at(`12T00:10`)})`
+      await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+        VALUES (${uuidV7()}, ${id}, ${at(`12T00:05`)}, ${RunEventKind.Note}, ${`${who} note`})`
+      await sql`INSERT INTO lessons (id, run_id, at, kind, detail)
+        VALUES (${uuidV7()}, ${id}, ${at(`12T00:05`)}, 'denied', ${`Bash: ${who} command`})`
+      await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project)
+        VALUES (${`${id}:sub`}, ${id}, true, 'p')`
+      await sql`INSERT INTO engine_tool_calls (id, session_id, name, input, started_at, duration_ms)
+        VALUES (${uuidV7()}, ${`${id}:sub`}, 'Grep', ${
+        JSON.stringify({ pattern: `${who} step` })
+      }, ${at(`12T00:05`)}, 9000)`
+      return id
+    }
+    const lead = await run(`lead`, `working`)
+    const chat = await run(`chat`, `chatty`)
+    const facts = await readDigest(sql, SINCE, NOW)
+    expect(facts.runs.find((r) => r.id === chat)).toMatchObject({
+      name: `chat`,
+      status: `done`,
+      costMicros: 2500000,
+      activity: null,
+      answer: null,
+    })
+    expect([...facts.notes]).toEqual([[lead, [`working note`]]])
+    expect(facts.needsYou.map((ask) => ask.title)).toEqual([`working quote`])
+    expect(facts.runs.find((r) => r.id === lead)).toMatchObject({ activity: `working activity` })
+    // The summary's model reads a lesson's detail; a slow step's text is stored in the digest itself.
+    expect(facts.lessons).toMatchObject([{ open: 1, detail: `Bash: working command`, runId: lead }])
+    expect(facts.slow.map((step) => step.summary)).toEqual([`working step`])
+    const text = digestText({ ...facts, obstacles: null })
+    expect(text).toContain(`- chat (done) $2.50`)
+    expect(text).not.toContain(`chatty`)
+    expect(text).toContain(`run ${lead} wrote "working answer"`)
+  })
 })
 
 Deno.test(`a new-engine follow-up counts with its cost and waits from the issue's previous lead run`, async () => {
@@ -693,20 +808,105 @@ Deno.test(`the runs table refuses a cause the old engine never had`, async () =>
   })
 })
 
-/** A queue item of the new engine; status codes as `QueueStatus`: 2 waiting, 6 done. */
+Deno.test(`a running new-engine follow-up shows its estimate until its cost is known`, async () => {
+  await withSchema(async (sql) => {
+    const running = { status: 1, start: at(`12T00:40`), end: null, estimate: 900_000 }
+    await insertOwnRun(sql, ownRun({ ...running, cause: `merge`, cost: null }))
+    await insertOwnRun(
+      sql,
+      ownRun({ ...running, issue: `acme/a#2`, start: at(`12T00:50`), cause: `conflict` }),
+    )
+    const { followUps } = await readDigest(sql, SINCE, NOW)
+    expect(followUps.map((f) => [f.cause, f.costMicros])).toEqual([
+      [`merge`, 900_000],
+      [`conflict`, 2_500_000],
+    ])
+  })
+})
+
+Deno.test(`a new-engine run that parked after its deadline request before now ended at its deadline`, async () => {
+  await withSchema(async (sql) => {
+    const parked = async (events: [RunEventKind, string][], status = RunStatus.Parked) => {
+      const run = ownRun({ status })
+      await insertOwnRun(sql, run)
+      for (const [kind, time] of events) {
+        await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+          VALUES (${uuidV7()}, ${run.id}, ${at(time)}, ${kind}, '')`
+      }
+      return run.id
+    }
+    const wrapped = await parked([[RunEventKind.DeadlineWrap, `12T00:05`]])
+    await parked([[RunEventKind.StopRequest, `12T00:05`]])
+    await parked([[RunEventKind.DeadlineWrap, `12T03:00`]])
+    await parked([[RunEventKind.DeadlineWrap, `12T00:05`]], RunStatus.Done)
+    // The mirror says this one parked at its deadline; the new engine's row says it did not.
+    const both = await parkedRun(sql, 1, [[`stop-request`, ASK, `12T00:05`]])
+    await insertOwnRun(sql, ownRun({ id: both, status: RunStatus.Parked }))
+    expect((await readDigest(sql, SINCE, NOW)).parkedAtDeadline).toEqual([wrapped])
+  })
+})
+
+/** A queue item of the new engine; status codes as `QueueStatus`: 2 waiting, 3 dropped, 6 done. */
 async function ownItem(
   sql: postgres.Sql,
   issue: string,
   status: number,
-  over: { runId?: string; waitsOn?: string[]; reason?: string } = {},
+  over: {
+    runId?: string
+    waitsOn?: string[]
+    reason?: string
+    /** How a run of its own on it last ended, as `RunStatus`; left out, none did. */
+    lastRun?: number
+    /** 12T01:00 when left out. */
+    updated?: string
+  } = {},
 ) {
   await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, waits_on,
-      run_id, reason, planned_at, updated_at)
+      run_id, reason, last_run_status, planned_at, updated_at)
     VALUES (${uuidV7()}, ${issue}, ${issue.split(`/`)[1].split(`#`)[0]}, 'Own item', 'backlog', 1,
       ${status}, ${over.waitsOn ?? []}::text[], ${over.runId ?? null}, ${over.reason ?? null},
-      ${at(`10T00:00`)},
-      ${at(`12T01:00`)})`
+      ${over.lastRun ?? null}, ${at(`10T00:00`)}, ${at(over.updated ?? `12T01:00`)})`
 }
+
+/** An open ask of the new engine, asked at `time`, on `issue`. Returns its id. */
+async function openAsk(sql: postgres.Sql, issue: string, kind: string, time: string) {
+  const id = uuidV7()
+  const source = kind === `manual` ? `github:${issue}` : `ask:session:${id}`
+  await sql`INSERT INTO asks (id, project, issue, source, kind, question, context, created_at)
+    VALUES (${id}, 'seed', ${issue}, ${source}, ${kind}, ${`Which ${issue}?`}, 'Some context',
+      ${at(time)})`
+  return id
+}
+
+Deno.test(`a question asked before the window waits on the owner until it is answered, however many older chores do`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`)
+    for (let n = 1; n <= SUMMARY_ITEMS_MAX + 2; n++) {
+      await openAsk(sql, `acme/seed#${n}`, `manual`, `01T00:00`)
+    }
+    await openAsk(sql, `acme/seed#60`, `question`, `10T00:00`)
+    const answered = await openAsk(sql, `acme/seed#61`, `question`, `10T00:00`)
+    await sql`INSERT INTO ask_answers (id, ask_id, kind, note, answered_by)
+      VALUES (${uuidV7()}, ${answered}, 'answer', 'Both.', 1)`
+    const facts = { ...await readDigest(sql, SINCE, NOW), obstacles: [] }
+    expect(facts.needsYou).toHaveLength(SUMMARY_ITEMS_MAX + 3)
+    expect(facts.needsYou.filter((item) => item.kind !== `manual`)).toEqual([
+      {
+        kind: `question`,
+        issue: `acme/seed#60`,
+        title: `Which acme/seed#60?`,
+        reason: `Some context`,
+      },
+    ])
+    const input = summaryInput(facts)
+    expect(input.waitingOnYou[0].issue).toBe(`acme/seed#60`)
+    expect(input.waitingOnYouNotListed).toBe(3)
+    const naming = (refs: (string | null)[]) => `Merged 0 issues. ${refs.join(`, `)} need you.`
+    const refs = input.waitingOnYou.map((item) => item.issue)
+    expect(cleanSummary(naming(refs), input)).toBe(naming(refs))
+    expect(cleanSummary(naming(refs.slice(1)), input)).toBeNull()
+  })
+})
 
 const liveProject = (sql: postgres.Sql, project: string, shadow = false) =>
   sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES (${project}, ${shadow}, now())`
@@ -749,7 +949,7 @@ Deno.test(`an item the new engine finished shows as merged once, with its last r
       end: at(`12T01:00`),
       result: { summary: `Shipped the form.`, prs: [`https://github.com/acme/seed/pull/8`] },
     })
-    await ownItem(sql, `acme/seed#7`, 6)
+    await ownItem(sql, `acme/seed#7`, 6, { lastRun: 2 })
     // The mirror has the same issue done too: it counts once.
     await queue(sql, `acme/seed#7`, `done`, `12T00:30`)
     const facts = await readDigest(sql, SINCE, NOW)
@@ -785,8 +985,63 @@ Deno.test(`an old-engine done row in the window counts once when its carried cop
 Deno.test(`an item of a project in shadow mode is left out, as the tick only planned it`, async () => {
   await withSchema(async (sql) => {
     await liveProject(sql, `shop`, true)
-    await ownItem(sql, `acme/shop#8`, 6)
+    await ownItem(sql, `acme/shop#8`, 6, { lastRun: 2 })
     expect((await readDigest(sql, SINCE, NOW)).done).toEqual([])
+  })
+})
+
+Deno.test(`a day's merged issues are the ones the dashboard counts for that day`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`)
+    // The engine's day of 12 November runs from 17:00 to 17:00 UTC.
+    const [since, now] = [at(`11T17:00`), at(`12T17:00`)]
+    const lastRun = RunStatus.Done
+    await ownItem(sql, `acme/seed#40`, 6, { lastRun, updated: `11T16:59` })
+    await ownItem(sql, `acme/seed#41`, 6, { lastRun, updated: `11T17:00` })
+    await ownItem(sql, `acme/seed#42`, 3, { lastRun, updated: `12T01:00`, reason: `closed` })
+    await queue(sql, `acme/seed#43`, `done`, `12T02:00`)
+    await ownItem(sql, `acme/seed#43`, 6, { reason: `carried from the old queue, done` })
+    await ownItem(sql, `acme/seed#44`, 6, { lastRun, updated: `12T16:59` })
+    await ownItem(sql, `acme/seed#45`, 6, { lastRun, updated: `12T17:00` })
+    const { done } = await readDigest(sql, since, now)
+    expect(done.map((d) => d.issue)).toEqual([41, 42, 43, 44].map((n) => `acme/seed#${n}`))
+    const [day] = await sql`SELECT merged_issues::int4 AS merged FROM v_goal_merged
+      WHERE day = '2026-11-12'`
+    expect(done).toHaveLength(day.merged)
+  })
+})
+
+Deno.test(`a merged issue counts when its PR merged, even when its queue row settled later`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`)
+    await insertOwnRun(sql, { id: uuidV7(), ...SETTLING })
+    await sql`INSERT INTO engine_pr_stats (url, repo, number, state, merged_at, checked_at)
+      VALUES (${SETTLING.result.prs[0]}, 'acme/seed', 8, 'MERGED', ${at(`12T02:59`)}, ${NOW})`
+    await ownItem(sql, `acme/seed#7`, 6, { lastRun: 2, updated: `12T03:10` })
+    expect((await readDigest(sql, SINCE, NOW)).done.map((d) => d.issue)).toEqual([`acme/seed#7`])
+    expect((await readDigest(sql, NOW, at(`12T04:00`))).done).toEqual([])
+  })
+})
+
+Deno.test(`a merged issue's title and dependents come from the new engine, else from the mirror`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`)
+    await ownItem(sql, `acme/seed#7`, 6, { lastRun: 2 })
+    await queue(sql, `acme/seed#7`, `done`, `12T00:30`, { title: `Old title` })
+    await queue(sql, `acme/seed#8`, `done`, `12T01:30`, { title: `Only mirrored` })
+    await ownItem(sql, `acme/seed#50`, 1)
+    await queue(sql, `acme/seed#51`, `queued`, `12T00:30`)
+    await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, at)
+      VALUES ('acme/seed#50', 'acme/seed#7', 'blocked_by', FALSE, ${at(`11T00:00`)})`
+    for (const to of [`acme/seed#7`, `acme/seed#8`]) {
+      await sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at)
+        VALUES ('acme/seed#51', ${to}, 'blocked_by', FALSE, ${at(`11T00:00`)})`
+    }
+    const { done } = await readDigest(sql, SINCE, NOW)
+    expect(done.map((d) => [d.issue, d.title, d.dependents])).toEqual([
+      [`acme/seed#7`, `Own item`, [`acme/seed#50`]],
+      [`acme/seed#8`, `Only mirrored`, [`acme/seed#51`]],
+    ])
   })
 })
 
@@ -798,7 +1053,7 @@ const SETTLING = {
   end: at(`12T01:00`),
   result: { summary: `Shipped the form.`, prs: [`https://github.com/acme/seed/pull/8`] },
 }
-const SETTLED = [`acme/seed#7`, [`https://github.com/acme/seed/pull/8`], `Shipped the form.`]
+const SETTLED = [SETTLING.issue, SETTLING.result.prs, SETTLING.result.summary]
 
 Deno.test(`a done item shows its finishing lead run's PRs, not a later read-only run's`, async () => {
   await withSchema(async (sql) => {
@@ -814,7 +1069,7 @@ Deno.test(`a done item shows its finishing lead run's PRs, not a later read-only
       end: at(`12T00:50`),
       result: { summary: `Read the issue.` },
     })
-    await ownItem(sql, `acme/seed#7`, 6)
+    await ownItem(sql, `acme/seed#7`, 6, { lastRun: 2 })
     const facts = await readDigest(sql, SINCE, NOW)
     expect(facts.done.map((d) => [d.issue, d.prs, d.summary])).toEqual([SETTLED])
   })
@@ -832,7 +1087,7 @@ Deno.test(`a done item shows its finishing lead run's PRs, not a lead run that f
       end: at(`12T02:00`),
       result: { summary: `Failed.` },
     })
-    await ownItem(sql, `acme/seed#7`, 6)
+    await ownItem(sql, `acme/seed#7`, 6, { lastRun: 2 })
     const facts = await readDigest(sql, SINCE, NOW)
     expect(facts.done.map((d) => [d.issue, d.prs, d.summary])).toEqual([SETTLED])
   })
@@ -851,7 +1106,7 @@ Deno.test(`a done item whose only lead run ended after it was done shows that ru
       result: { summary: `Read the issue.` },
     })
     await insertOwnRun(sql, { id: uuidV7(), ...SETTLING, end: at(`12T01:30`) })
-    await ownItem(sql, `acme/seed#7`, 6)
+    await ownItem(sql, `acme/seed#7`, 6, { lastRun: 2 })
     const facts = await readDigest(sql, SINCE, NOW)
     expect(facts.done.map((d) => [d.issue, d.prs, d.summary])).toEqual([SETTLED])
   })
@@ -885,30 +1140,30 @@ const decision = (sql: postgres.Sql, project: string, kind: DecisionKind, time: 
   sql`INSERT INTO tick_decisions (id, tick_id, at, project, kind, reason)
     VALUES (${uuidV7()}, ${uuidV7()}, ${at(time)}, ${project}, ${kind}, 'test')`
 
-Deno.test(`a done item of a project set back to shadow mode is kept when the tick started work there in the window`, async () => {
+Deno.test(`a done item of a project set back to shadow mode is left out, as on the dashboard`, async () => {
   await withSchema(async (sql) => {
     await liveProject(sql, `shop`, true)
     await decision(sql, `shop`, DecisionKind.Start, `11T23:00`)
-    await ownItem(sql, `acme/shop#8`, 6)
-    expect((await readDigest(sql, SINCE, NOW)).done.map((d) => d.issue)).toEqual([`acme/shop#8`])
+    await ownItem(sql, `acme/shop#8`, 6, { lastRun: 2 })
+    expect((await readDigest(sql, SINCE, NOW)).done).toEqual([])
   })
 })
 
-Deno.test(`a done item of a shadow project is left out when the tick only would have started work`, async () => {
+Deno.test(`a waiting item of a shadow project is left out when the tick only would have started work`, async () => {
   await withSchema(async (sql) => {
     await liveProject(sql, `shop`, true)
     await decision(sql, `shop`, DecisionKind.WouldStart, `11T23:00`)
-    await ownItem(sql, `acme/shop#8`, 6)
-    expect((await readDigest(sql, SINCE, NOW)).done).toEqual([])
+    await ownItem(sql, `acme/shop#8`, 2)
+    expect((await readDigest(sql, SINCE, NOW)).waiting).toEqual([])
   })
 })
 
-Deno.test(`a done item of a shadow project is left out when the tick started work there only before the window`, async () => {
+Deno.test(`a waiting item of a shadow project is left out when the tick started work there only before the window`, async () => {
   await withSchema(async (sql) => {
     await liveProject(sql, `shop`, true)
     await decision(sql, `shop`, DecisionKind.Start, `11T20:00`)
-    await ownItem(sql, `acme/shop#8`, 6)
-    expect((await readDigest(sql, SINCE, NOW)).done).toEqual([])
+    await ownItem(sql, `acme/shop#8`, 2)
+    expect((await readDigest(sql, SINCE, NOW)).waiting).toEqual([])
   })
 })
 
@@ -979,11 +1234,12 @@ Deno.test(`a blocker a tick found closed on GitHub shows as closed, its old open
     await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, at)
       VALUES (${item.issue}, 'acme/seed#21', 'blocked_by', true, ${at(`11T00:00`)})`
     const closed = { open: false, title: `Done` }
-    await sql.begin((tx) =>
+    await sql.begin(async (tx) =>
       saveBlockerStates(
         tx,
         [item],
         new Map([[`acme/seed#21`, closed], [`acme/seed#22`, closed]]),
+        await readLinkVersions(tx),
         at(`12T02:00`),
       )
     )
@@ -1011,6 +1267,24 @@ Deno.test(`a blocker's newer related link, in either engine's table, never reope
   })
 })
 
+Deno.test(`this engine's blocker link wins over a newer mirrored one, which stands alone`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`)
+    const item = { issue: `acme/seed#20`, waitsOn: [`acme/seed#21`, `acme/seed#22`] }
+    await ownItem(sql, item.issue, 2, { waitsOn: item.waitsOn })
+    // `at` is when the link last changed, so an untouched own link can be older than the frozen copy.
+    await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, at)
+      VALUES (${item.issue}, 'acme/seed#21', 'blocked_by', false, ${at(`11T00:00`)})`
+    for (const [to, open] of [[`acme/seed#21`, true], [`acme/seed#22`, false]] as const) {
+      await sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at)
+        VALUES (${item.issue}, ${to}, 'blocked_by', ${open}, ${at(`12T00:00`)})`
+    }
+    expect((await readDigest(sql, SINCE, NOW)).waiting.map((w) => w.waitsOn)).toEqual([
+      [`acme/seed#21${CLOSED_MARK}`, `acme/seed#22${CLOSED_MARK}`],
+    ])
+  })
+})
+
 Deno.test(`an issue the old engine finished stays merged when the new queue only dropped it`, async () => {
   await withSchema(async (sql) => {
     await liveProject(sql, `seed`)
@@ -1033,10 +1307,10 @@ Deno.test(`a blocker done in the new engine's queue is marked closed`, async () 
   })
 })
 
-Deno.test(`open lessons of both engines group by kind, minutes summed and the newest detail shown`, async () => {
+Deno.test(`only the new engine's open lessons are listed, not the switched off engine's`, async () => {
   await withSchema(async (sql) => {
     await sql`INSERT INTO engine_lessons (id, at, kind, minutes, tokens, detail)
-      VALUES (${uuidV7()}, ${at(`11T10:00`)}, 'ci-wait', 30, 100, 'Old engine waited')`
+      VALUES (${uuidV7()}, ${at(`11T14:00`)}, 'ci-wait', 30, 100, 'Old engine waited')`
     await sql`INSERT INTO lessons (id, at, kind, minutes, tokens, detail)
       VALUES (${uuidV7()}, ${at(`11T12:00`)}, 'ci-wait', 15, 50, 'New engine waited')`
     await sql`INSERT INTO lessons (id, at, kind, minutes, detail, status)
@@ -1044,9 +1318,9 @@ Deno.test(`open lessons of both engines group by kind, minutes summed and the ne
     expect((await readDigest(sql, SINCE, NOW)).lessons).toEqual([
       {
         kind: `ci-wait`,
-        open: 2,
-        minutes: 45,
-        tokens: 150,
+        open: 1,
+        minutes: 15,
+        tokens: 50,
         detail: `New engine waited`,
         runId: null,
       },
@@ -1137,8 +1411,6 @@ Deno.test(`two groups and the projects of no group each get their section of the
       title: `t`,
       prs: [],
       summary: null,
-      stepOf: null,
-      steps: [],
       dependents: [],
     }))
     const groups = await readGroupSections(sql, SINCE, NOW, done)

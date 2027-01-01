@@ -22,12 +22,15 @@ interface ChangeRow {
  * The newest audit row of each Limits setting (`audit_events`, written by each setter in the same
  * transaction), in one query: per event kind, and per project for the lead limit and live switch;
  * of two rows at the same instant the higher id wins. `by` is the person's name, else the first
- * sign-in address of that user, as the group activity log names an actor; `null` when the row has
- * no actor any more. `engine` is a row with neither actor nor request: the engine's own failure
- * pause. A row whose user was deleted keeps its request, so it reads as a deleted account. Lead
- * limit and live rows of a project without a page are kept: the page only looks up its own rows.
+ * sign-in address of that user, as the group activity log names an actor. A request with no
+ * identifiable actor has an unknown source. Only rows with neither actor nor request count as
+ * engine changes. Lead limit and live rows are kept only for the projects `sees` lets through,
+ * also one without a page: the page only looks up its own rows.
  */
-export async function readSettingChanges(db: postgres.Sql): Promise<SettingChanges> {
+export async function readSettingChanges(
+  db: postgres.Sql,
+  sees: (project: string) => boolean,
+): Promise<SettingChanges> {
   const rows = await db<ChangeRow[]>`
     SELECT DISTINCT ON (audit_events.event_kind, audit_events.details->>'project')
       audit_events.event_kind AS kind,
@@ -66,7 +69,7 @@ export async function readSettingChanges(db: postgres.Sql): Promise<SettingChang
     if (row.kind === PAUSE_SET_EVENT) changes.pause = change
     else if (row.kind === CEILING_SET_EVENT) changes.ceiling = change
     else if (row.kind === LOAD_LIMITS_SET_EVENT) changes.loadLimits = change
-    else if (row.project !== null) {
+    else if (row.project !== null && sees(row.project)) {
       const byProject = row.kind === LEAD_LIMIT_SET_EVENT ? changes.leadLimit : changes.live
       byProject[row.project] = change
     }

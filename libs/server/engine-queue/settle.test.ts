@@ -1,17 +1,20 @@
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
-import { setInstall } from "@server/engine-settings/install.ts"
+import { setInstall } from "@server/engine-settings/+lib.ts"
 import { expect } from "@std/expect"
-import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { RunStatus, STATUS_NAMES } from "@server/engine-runs/+lib.ts"
 import { QueueStatus } from "./queue.ts"
 import { RUN_WAITS_MAX, TEXT_MAX } from "./refs.ts"
 import {
   type ClaimedItem,
-  needsRescue,
+  failedWithNoAnswer,
+  LIMITED_REASON,
+  namesNoWait,
   parseMerges,
   parseWatches,
   RUN_MERGES_MAX,
   RUN_WATCHES_MAX,
   settlement,
+  watchesWithoutAfter,
 } from "./settle.ts"
 
 const ISSUE = `acme/seed#7`
@@ -23,6 +26,8 @@ const claimed = (over: Partial<ClaimedItem> = {}): ClaimedItem => ({
   handoff: `stored`,
   attempts: 0,
   previousEnd: null,
+  reason: null,
+  lastRunStatus: null,
   ...over,
 })
 
@@ -43,22 +48,6 @@ Deno.test(`a done run whose issue is closed makes the item done and clears its h
     handoff: null,
     attempts: 0,
   })
-})
-
-const REFUSAL = `design not approved: the decision has no answer`
-
-Deno.test(`a refused done run is a failed attempt with the refusal as its reason and a section`, () => {
-  const row = settlement({ status: RunStatus.Failed, result: ANSWER }, claimed(), true, [], REFUSAL)
-  expect(row).toMatchObject({ status: QueueStatus.Queued, reason: REFUSAL, attempts: 1 })
-  expect(row?.handoff).toMatch(/^H\n\n/)
-  expect(row?.handoff).toContain(`Approve as the first option`)
-  expect(row?.handoff).toContain(`never close`)
-})
-
-Deno.test(`a second refused done run blocks the item`, () => {
-  const item = claimed({ attempts: 1 })
-  const row = settlement({ status: RunStatus.Failed, result: ANSWER }, item, true, [], REFUSAL)
-  expect(row).toMatchObject({ status: QueueStatus.Blocked, reason: REFUSAL, attempts: 2 })
 })
 
 Deno.test(`a first done run on an open issue queues the item with no attempt counted`, () => {
@@ -136,6 +125,27 @@ Deno.test(`a blocked run's reason is its question, else what it needs, else its 
   expect(settle(RunStatus.Blocked, { summary: `S` })?.reason).toBe(`S`)
 })
 
+Deno.test(`a sample wait keeps the checkpoint for the next lead`, () => {
+  const sample = `sample acme/seed 600 after 8676`
+  expect(settle(RunStatus.Waiting, { ...ANSWER, waits_on: [sample] })).toMatchObject({
+    status: QueueStatus.Waiting,
+    handoff: `H`,
+    waitsOn: [sample],
+  })
+})
+
+Deno.test(`sample prose and even a sample entry on a park leave it first in the queue`, () => {
+  const sample = `sample acme/seed 600 after 8676`
+  for (const waits_on of [[], [sample]]) {
+    expect(settle(RunStatus.Parked, { handoff: sample, waits_on })).toMatchObject({
+      status: QueueStatus.Queued,
+      rank: 0,
+      handoff: sample,
+      waitsOn: [],
+    })
+  }
+})
+
 Deno.test(`a waiting run stores its waits, JSR versions included`, () => {
   const result = { ...ANSWER, waits_on: [`#9`, `jsr:@spy4x/ui@1.2.3`, `not before 2026-11-23`] }
   expect(settle(RunStatus.Waiting, result)).toMatchObject({
@@ -150,14 +160,14 @@ Deno.test(`a waiting run stores its waits, JSR versions included`, () => {
 Deno.test(`a waiting run that names nothing it waits on says so first, then its summary`, () => {
   expect(settle(RunStatus.Waiting, { ...ANSWER, waits_on: [] })).toMatchObject({
     status: QueueStatus.Waiting,
-    reason: `waits until its issue changes or for 24 hours, its run named nothing it waits on: S`,
+    reason: `its run ended waiting but named nothing it waits on: S`,
     waitsOn: [],
   })
 })
 
 Deno.test(`a waiting run with no waits and no summary is named by its wait alone`, () => {
   expect(settle(RunStatus.Waiting, { handoff: `H` })?.reason).toBe(
-    `waits until its issue changes or for 24 hours, its run named nothing it waits on`,
+    `its run ended waiting but named nothing it waits on`,
   )
 })
 
@@ -208,27 +218,38 @@ for (
       attempts: 2,
     })
   })
+
+  Deno.test(`a ${name} run with no answer past the retry limit says how many runs failed`, () => {
+    // Attempts so far, the run's answer, the reason. Recovery takes only the second row.
+    for (
+      const [attempts, answer, reason] of [
+        [0, null, `${name}: no answer`],
+        [1, null, `${name}: no answer`],
+        [2, null, `${name}: 3 runs failed, the last with no answer`],
+        [3, null, `${name}: 4 runs failed, the last with no answer`],
+        [2, ANSWER, `${name}: S`],
+      ] as const
+    ) {
+      expect(settle(status, answer, claimed({ attempts }))).toMatchObject({ reason })
+    }
+  })
 }
 
-const RESCUED = [
+const SECTION = [
   `## Unpushed work`,
   `- \`/w/fix/a\` on branch \`fix/a\`: 2 commits pushed to origin.`,
 ]
 
-Deno.test(`only a failed, timeout, budget, turns or limited end with no summary and no handoff is rescued`, () => {
-  for (
-    const status of [
-      RunStatus.Failed,
-      RunStatus.Timeout,
-      RunStatus.Budget,
-      RunStatus.Turns,
-      RunStatus.Limited,
-    ]
-  ) {
-    expect(needsRescue({ status, result: null }), STATUS_NAMES[status]).toBe(true)
-    expect(needsRescue({ status, result: { summary: ` `, handoff: `\n` } })).toBe(true)
-    expect(needsRescue({ status, result: { summary: `S` } })).toBe(false)
-    expect(needsRescue({ status, result: { handoff: `H` } })).toBe(false)
+/** A rescue that pushed everything. */
+const RESCUED = { lines: SECTION, unpushed: [] as string[] }
+
+Deno.test(`only a failed, timeout, budget or turns end with no summary and no handoff is unanswered`, () => {
+  const failed = [RunStatus.Failed, RunStatus.Timeout, RunStatus.Budget, RunStatus.Turns]
+  for (const status of failed) {
+    expect(failedWithNoAnswer({ status, result: null }), STATUS_NAMES[status]).toBe(true)
+    expect(failedWithNoAnswer({ status, result: { summary: ` `, handoff: `\n` } })).toBe(true)
+    expect(failedWithNoAnswer({ status, result: { summary: `S` } })).toBe(false)
+    expect(failedWithNoAnswer({ status, result: { handoff: `H` } })).toBe(false)
   }
   for (
     const status of [
@@ -238,23 +259,24 @@ Deno.test(`only a failed, timeout, budget, turns or limited end with no summary 
       RunStatus.Blocked,
       RunStatus.Waiting,
       RunStatus.Stopped,
+      RunStatus.Limited,
     ]
   ) {
-    expect(needsRescue({ status, result: null }), STATUS_NAMES[status]).toBe(false)
+    expect(failedWithNoAnswer({ status, result: null }), STATUS_NAMES[status]).toBe(false)
   }
 })
 
 Deno.test(`a rescued failed run keeps the stored handoff, a blank line, then the section`, () => {
   const row = settlement({ status: RunStatus.Failed, result: null }, claimed(), true, RESCUED)
   expect(row).toMatchObject({ reason: `failed: no answer`, attempts: 1 })
-  expect(row?.handoff).toBe(`stored\n\n${RESCUED.join(`\n`)}`)
+  expect(row?.handoff).toBe(`stored\n\n${SECTION.join(`\n`)}`)
   const fresh = settlement(
     { status: RunStatus.Timeout, result: null },
     claimed({ handoff: null }),
     true,
     RESCUED,
   )
-  expect(fresh?.handoff).toBe(RESCUED.join(`\n`))
+  expect(fresh?.handoff).toBe(SECTION.join(`\n`))
 })
 
 Deno.test(`a rescued run refused at the usage limit keeps the section and still costs no attempt`, () => {
@@ -263,14 +285,14 @@ Deno.test(`a rescued run refused at the usage limit keeps the section and still 
     reason: `refused by its provider (usage limit or sign-in), no attempt spent`,
     attempts: 0,
   })
-  expect(row?.handoff).toBe(`stored\n\n${RESCUED.join(`\n`)}`)
+  expect(row?.handoff).toBe(`stored\n\n${SECTION.join(`\n`)}`)
 })
 
 Deno.test(`a rescue section is kept whole after a stored handoff at the text limit`, () => {
   const item = claimed({ handoff: `x`.repeat(TEXT_MAX) })
   const row = settlement({ status: RunStatus.Failed, result: null }, item, true, RESCUED)
   expect(row?.handoff?.length).toBe(TEXT_MAX)
-  expect(row?.handoff?.endsWith(`\n\n${RESCUED.join(`\n`)}`)).toBe(true)
+  expect(row?.handoff?.endsWith(`\n\n${SECTION.join(`\n`)}`)).toBe(true)
 })
 
 Deno.test(`a run still running settles nothing`, () => {
@@ -328,6 +350,45 @@ Deno.test(`a merge entry outside acme, or without a full commit, is dropped`, ()
 const PIPELINE = `https://ci.example.com/repos/7/pipeline/41`
 const WATCH = { pipeline: PIPELINE, after: `deploy` }
 
+Deno.test(`a repeated park with a rewritten handoff and no usable wake retries in 30 minutes`, () => {
+  const item = claimed({ lastRunStatus: RunStatus.Parked })
+  const result = { ...ANSWER, waits_on: [`later`], watch: [{ pipeline: PIPELINE }], merge: [{}] }
+  expect(settle(RunStatus.Parked, result, item)).toMatchObject({
+    status: QueueStatus.Queued,
+    handoff: `H`,
+    reason: `S`,
+    attempts: 0,
+    retryMs: 1_800_000,
+  })
+})
+
+for (
+  const [name, lastRunStatus] of [
+    [`first park`, null],
+    [`park after an interruption`, RunStatus.Stopped],
+  ] as const
+) {
+  Deno.test(`a ${name} leaves its handoff ready immediately`, () => {
+    expect(settle(RunStatus.Parked, ANSWER, claimed({ lastRunStatus }))).not.toHaveProperty(
+      `retryMs`,
+    )
+  })
+}
+
+for (
+  const [name, wake] of [
+    [`issue`, { waits_on: [`#9`] }],
+    [`merge`, { merge: [MERGE] }],
+    [`watch`, { watch: [WATCH] }],
+  ] as const
+) {
+  Deno.test(`a repeated park with a valid ${name} keeps its own wake`, () => {
+    const item = claimed({ lastRunStatus: RunStatus.Parked })
+    const result = { ...ANSWER, ...wake }
+    expect(settle(RunStatus.Parked, result, item)).toEqual(settle(RunStatus.Parked, result))
+  })
+}
+
 Deno.test(`a parked run stores its pipeline watches; another end stores none`, () => {
   expect(settle(RunStatus.Parked, { ...ANSWER, watch: [WATCH] })?.watches).toEqual([WATCH])
   expect(settle(RunStatus.Parked, { ...ANSWER, watch: [] })?.watches).toBeNull()
@@ -371,4 +432,293 @@ Deno.test(`the longest list of watches keeps the first entries, each step cut to
   const kept = parseWatches(watches)
   expect(kept.length).toBe(RUN_WATCHES_MAX)
   expect(kept[0].after?.length).toBe(TEXT_MAX)
+})
+
+Deno.test(`each watch without steps is named, and one with steps is not`, () => {
+  expect(watchesWithoutAfter([
+    { pipeline: `${PIPELINE}0` },
+    { pipeline: `${PIPELINE}1`, after: `  ` },
+    { pipeline: `${PIPELINE}2`, after: null },
+    WATCH,
+    { after: null, pipeline: { toString: 1 } },
+    null,
+  ])).toEqual([`${PIPELINE}0`, `${PIPELINE}1`, `${PIPELINE}2`, `(no pipeline)`, `(no pipeline)`])
+  expect(watchesWithoutAfter({ pipeline: PIPELINE })).toEqual([])
+  expect(watchesWithoutAfter(undefined)).toEqual([])
+})
+
+Deno.test(`the longest list of watches without steps is named up to the limit, each name cut`, () => {
+  const named = watchesWithoutAfter(
+    Array.from({ length: 1_000 }, () => ({ pipeline: `a`.repeat(10_000) })),
+  )
+  expect(named.length).toBe(RUN_WATCHES_MAX)
+  expect(named[0].length).toBe(240)
+})
+
+const TREES = [`/w/fix/a`, `/w/fix/b`]
+
+/** A rescue that left two worktrees' commits on this machine. */
+const LEFT = { lines: SECTION, unpushed: TREES }
+
+const PREFIX = `unpushed commits in /w/fix/a, /w/fix/b`
+
+/** The row a run leaves when its rescue left commits unpushed. */
+const left = (
+  status: RunStatus,
+  result: Record<string, unknown> | null,
+  item = claimed(),
+  startHeld = false,
+) => settlement({ status, result }, item, true, LEFT, startHeld)
+
+const after = (handoff: string) => `${handoff}\n\n${SECTION.join(`\n`)}`
+
+Deno.test(`a done run on an open issue with unpushed commits is queued with them in its reason`, () => {
+  expect(left(RunStatus.Done, ANSWER)).toMatchObject({
+    status: QueueStatus.Queued,
+    reason: `${PREFIX}: S`,
+    handoff: after(`H`),
+    attempts: 0,
+  })
+  expect(left(RunStatus.Done, { summary: `S` })?.handoff).toBe(after(`S`))
+  expect(left(RunStatus.Done, {})?.handoff).toBe(after(`stored`))
+  expect(left(RunStatus.Done, {})?.reason).toBe(PREFIX)
+})
+
+Deno.test(`a second done run with unpushed commits blocks the item with its reason unchanged`, () => {
+  const item = claimed({ previousEnd: RunStatus.Done })
+  expect(left(RunStatus.Done, ANSWER, item)).toMatchObject({
+    status: QueueStatus.Queued,
+    reason: `${PREFIX}: done twice, issue still open: S`,
+    handoff: after(`H`),
+    attempts: 1,
+  })
+  expect(left(RunStatus.Done, ANSWER, { ...item, attempts: 1 })).toMatchObject({
+    status: QueueStatus.Blocked,
+    reason: `done twice, issue still open: S`,
+    handoff: after(`H`),
+  })
+})
+
+Deno.test(`a parked run with unpushed commits keeps its merges and watches`, () => {
+  expect(left(RunStatus.Parked, { ...ANSWER, merge: [MERGE], watch: [WATCH] })).toMatchObject({
+    status: QueueStatus.Queued,
+    reason: `${PREFIX}: S`,
+    handoff: after(`H`),
+    rank: 0,
+    merges: [MERGE],
+    watches: [WATCH],
+  })
+})
+
+Deno.test(`a parked run that waits on an issue keeps its reason and gains the lines`, () => {
+  expect(left(RunStatus.Parked, { ...ANSWER, waits_on: [`#9`] })).toMatchObject({
+    reason: `S`,
+    handoff: after(`H`),
+    waitsOn: [`acme/seed#9`],
+  })
+})
+
+Deno.test(`a blocked run with unpushed commits stays blocked and gains the lines`, () => {
+  expect(left(RunStatus.Blocked, { summary: `S`, needs_owner: `A token` })).toMatchObject({
+    status: QueueStatus.Blocked,
+    reason: `A token`,
+    handoff: after(`stored`),
+    attempts: 0,
+  })
+})
+
+for (
+  const [name, result] of [
+    [`an issue`, { waits_on: [`#9`] }],
+    [`a JSR version`, { waits_on: [`jsr:@spy4x/ui@1.2.3`] }],
+    [`a start date`, { waits_on: [`not before 2026-11-23`] }],
+    [`a sentence`, { waits_on: [`the owner's answer`] }],
+    [`waits that are no list`, { waits_on: `the next release` }],
+    [`what it needs`, { needs_owner: `A token` }],
+    [`a decision`, { decision: { question: `Which?` } }],
+  ] as const
+) {
+  Deno.test(`a waiting run naming ${name} keeps waiting and gains the lines`, () => {
+    const answered = { ...ANSWER, ...result }
+    const usual = settle(RunStatus.Waiting, answered)!
+    expect(left(RunStatus.Waiting, answered)).toEqual({ ...usual, handoff: after(`H`) })
+    expect(usual.status).toBe(QueueStatus.Waiting)
+  })
+}
+
+Deno.test(`a waiting run whose issue holds its start keeps waiting and gains the lines`, () => {
+  expect(left(RunStatus.Waiting, ANSWER, claimed(), true)).toMatchObject({
+    status: QueueStatus.Waiting,
+    attempts: 0,
+    handoff: after(`H`),
+  })
+})
+
+Deno.test(`a waiting run that names no wait is a failed attempt with unpushed commits`, () => {
+  const answered = { ...ANSWER, waits_on: [` `], needs_owner: null }
+  expect(left(RunStatus.Waiting, answered)).toMatchObject({
+    status: QueueStatus.Queued,
+    reason: `${PREFIX}: S`,
+    handoff: after(`H`),
+    attempts: 1,
+  })
+  expect(left(RunStatus.Waiting, answered, claimed({ attempts: 1 }))).toMatchObject({
+    status: QueueStatus.Blocked,
+    reason: `${PREFIX}: S`,
+    attempts: 2,
+  })
+})
+
+Deno.test(`only blank fields name no wait`, () => {
+  expect(namesNoWait(null)).toBe(true)
+  expect(namesNoWait({ waits_on: [], needs_owner: ` `, decision: null })).toBe(true)
+  expect(namesNoWait({ needs_owner: false })).toBe(true)
+  expect(namesNoWait({ waits_on: [7] })).toBe(false)
+  expect(namesNoWait({ decision: {} })).toBe(false)
+})
+
+Deno.test(`a stopped run with unpushed commits counts no attempt and names them`, () => {
+  expect(left(RunStatus.Stopped, ANSWER)).toMatchObject({
+    status: QueueStatus.Queued,
+    reason: `${PREFIX}: stopped`,
+    handoff: after(`H`),
+    attempts: 0,
+  })
+})
+
+Deno.test(`a usage-limit refusal keeps its exact reason with unpushed commits`, () => {
+  expect(left(RunStatus.Limited, ANSWER)).toMatchObject({
+    reason: LIMITED_REASON,
+    handoff: after(`H`),
+  })
+})
+
+Deno.test(`a failed run with a report and unpushed commits names them and gains the lines`, () => {
+  for (const status of [RunStatus.Failed, RunStatus.Timeout, RunStatus.Budget, RunStatus.Turns]) {
+    expect(left(status, ANSWER)).toMatchObject({
+      reason: `${PREFIX}: ${STATUS_NAMES[status]}: S`,
+      handoff: after(`H`),
+      attempts: 1,
+    })
+  }
+})
+
+Deno.test(`a done item on a closed issue gains no handoff from a rescue`, () => {
+  const row = settlement({ status: RunStatus.Done, result: ANSWER }, claimed(), false, LEFT)
+  expect(row).toMatchObject({ status: QueueStatus.Done, reason: `S`, handoff: null })
+})
+
+Deno.test(`pushed commits add their lines and change no status or reason`, () => {
+  for (const status of [RunStatus.Parked, RunStatus.Waiting, RunStatus.Stopped]) {
+    const usual = settle(status, ANSWER)!
+    expect(settlement({ status, result: ANSWER }, claimed(), true, RESCUED))
+      .toEqual({ ...usual, handoff: after(`H`) })
+  }
+})
+
+Deno.test(`a reported run's lines stay whole after a handoff at the text limit, the reason capped`, () => {
+  const big = `x`.repeat(TEXT_MAX)
+  const row = left(RunStatus.Done, { summary: big, handoff: big })
+  expect(row?.handoff?.length).toBe(TEXT_MAX)
+  expect(row?.handoff?.endsWith(`\n\n${SECTION.join(`\n`)}`)).toBe(true)
+  expect(row?.reason?.length).toBe(TEXT_MAX)
+  expect(row?.reason?.startsWith(PREFIX)).toBe(true)
+})
+
+/** A claimed row that a park or stop left with `/w/fix/a` unpushed. */
+const heldBack = (over: Partial<ClaimedItem> = {}) =>
+  claimed({
+    reason: `unpushed commits in /w/fix/a: S`,
+    lastRunStatus: RunStatus.Parked,
+    ...over,
+  })
+
+Deno.test(`the first park with a refused push counts no attempt`, () => {
+  expect(left(RunStatus.Parked, ANSWER)).toMatchObject({
+    status: QueueStatus.Queued,
+    reason: `${PREFIX}: S`,
+    attempts: 0,
+    rank: 0,
+  })
+})
+
+Deno.test(`a second park in a row with the same path unpushed counts an attempt`, () => {
+  expect(left(RunStatus.Parked, ANSWER, heldBack())).toMatchObject({
+    status: QueueStatus.Queued,
+    reason: `${PREFIX}: S`,
+    handoff: after(`H`),
+    attempts: 1,
+    rank: 0,
+  })
+})
+
+Deno.test(`a third park with the same path unpushed blocks the item and names it`, () => {
+  expect(left(RunStatus.Parked, ANSWER, heldBack({ attempts: 1 }))).toMatchObject({
+    status: QueueStatus.Blocked,
+    reason: `${PREFIX}: S`,
+    attempts: 2,
+  })
+})
+
+for (const before of [RunStatus.Stopped, RunStatus.Parked]) {
+  Deno.test(`a stop after a ${STATUS_NAMES[before]} run with the same path unpushed counts`, () => {
+    const item = heldBack({ lastRunStatus: before })
+    expect(left(RunStatus.Stopped, ANSWER, item)).toMatchObject({
+      status: QueueStatus.Queued,
+      reason: `${PREFIX}: stopped`,
+      attempts: 1,
+      rank: null,
+    })
+    expect(left(RunStatus.Stopped, ANSWER, { ...item, attempts: 1 })).toMatchObject({
+      status: QueueStatus.Blocked,
+      reason: `${PREFIX}: stopped`,
+      attempts: 2,
+    })
+  })
+}
+
+Deno.test(`one of two stored paths left unpushed again counts`, () => {
+  const item = heldBack({ reason: `unpushed commits in /w/fix/z, /w/fix/b` })
+  expect(left(RunStatus.Parked, ANSWER, item)?.attempts).toBe(1)
+})
+
+for (
+  const [name, over] of [
+    [`a different path`, { reason: `unpushed commits in /w/fix/z: S` }],
+    [`the path only in the rest`, { reason: `unpushed commits in /w/fix/z: see /w/fix/a` }],
+    [`a longer path sharing the prefix`, { reason: `unpushed commits in /w/fix/a-b: S` }],
+    [`no stored reason`, { reason: null }],
+    [`a failed run before`, { lastRunStatus: RunStatus.Failed }],
+    [`a waiting run before`, { lastRunStatus: RunStatus.Waiting }],
+    [`a limited run before`, { lastRunStatus: RunStatus.Limited }],
+    [`no run before`, { lastRunStatus: null }],
+  ] as const
+) {
+  Deno.test(`a park or stop with ${name} counts no attempt`, () => {
+    for (const status of [RunStatus.Parked, RunStatus.Stopped]) {
+      expect(left(status, ANSWER, heldBack(over))).toMatchObject({
+        status: QueueStatus.Queued,
+        attempts: 0,
+      })
+    }
+  })
+}
+
+for (
+  const [name, handed] of [
+    [`merges`, { merge: [MERGE] }],
+    [`watches`, { watch: [WATCH] }],
+    [`an issue to wait on`, { waits_on: [`#9`] }],
+  ] as const
+) {
+  Deno.test(`a second park that hands over ${name} counts no attempt`, () => {
+    expect(left(RunStatus.Parked, { ...ANSWER, ...handed }, heldBack({ attempts: 1 })))
+      .toMatchObject({ status: QueueStatus.Queued, attempts: 1 })
+  })
+}
+
+Deno.test(`a second park with nothing unpushed now counts no attempt`, () => {
+  const row = settlement({ status: RunStatus.Parked, result: ANSWER }, heldBack(), true, RESCUED)
+  expect(row).not.toHaveProperty(`retryMs`)
+  expect(row).toMatchObject({ status: QueueStatus.Queued, reason: `S`, attempts: 0 })
 })

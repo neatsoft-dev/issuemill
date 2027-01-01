@@ -1,20 +1,22 @@
 import { useEffect, useState } from "preact/hooks"
 import { useLocation } from "wouter-preact"
-import { useAppText } from "@ui/i18n.ts"
+import { useAppText } from "@ui/shell/i18n.ts"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { UnsavedGuard } from "@spy4x/preact-ui/unsaved-guard"
 import { entitlementsOf } from "@domain/billing"
 import { canManageInvitations, type InvitationErrorCode } from "@domain/groups"
-import { SeatPriceConfirm } from "@ui/billing-screen.tsx"
-import { EMPTY_INVITATION_DRAFT } from "@ui/group-invitations.tsx"
-import { InvitationNewScreen } from "@ui/invitation-new-screen.tsx"
-import { GuestRefusalDialog } from "@ui/guest-profile.tsx"
-import { GROUP_PATHS } from "@ui/progressive.tsx"
+import { SeatPriceConfirm, SeatPriceNotInApp } from "@ui/billing/billing-screen.tsx"
+import { EMPTY_INVITATION_DRAFT } from "@ui/groups/group-invitations.tsx"
+import { InvitationNewScreen } from "@ui/groups/invitation-new-screen.tsx"
+import { GuestRefusalDialog } from "@ui/profile/guest-profile.tsx"
+import { GROUP_PATHS } from "@ui/shell/progressive.tsx"
 import { billingStore } from "../state/billing.ts"
 import { groupsStore } from "../state/groups.ts"
+import { leaveGuard } from "../state/leave.ts"
 import { invitationsStore } from "../state/invitations.ts"
 import { isGuestSession } from "../state/guest.ts"
 import { isSpaPath } from "./spa-paths.ts"
+import { sellingOn } from "../native-app.ts"
 
 const network = createOnlineStatus()
 
@@ -52,13 +54,22 @@ export function InvitationNewView({ groupId }: { groupId: string }) {
   const createFailure = invites.createError.value
   const current = billingStore.current.value
   const billing = current?.groupId === groupId ? current.billing : null
-  // A create refused for want of the price confirmation shows its message at the confirmation, when
-  // the confirmation is on screen; until the billing is read, it shows under the form.
-  const seatRefused = !!billing?.seatPrice &&
-    createFailure?.code === ("SEAT_PRICE_NOT_ACCEPTED" satisfies InvitationErrorCode)
+  const entitlements = billing && entitlementsOf(billing.planId, billing.enabled)
+  const limit = entitlements?.limits.maxMembers ?? null
+  const selling = sellingOn()
+  const seatPrice = billing?.seatPrice ?? null
+  const seatCode = createFailure?.code === ("SEAT_PRICE_NOT_ACCEPTED" satisfies InvitationErrorCode)
+  // The native apps sell nothing, so they show no per-member price: a per-seat group says up front that
+  // it takes no invitation in the app, and a refusal for the price shows that notice too.
+  const notInApp = !selling && (!!seatPrice || seatCode)
+  // A create refused for want of the price confirmation shows its message at the confirmation, or at
+  // the app's notice; with neither on screen, it shows under the form.
+  const seatRefused = seatCode && (notInApp || !!seatPrice)
   // The creator's own address is not verified: no field of the form can fix that, so the message
   // stands above the buttons, with the way to the profile, rather than at the invitee's address.
   const unproven = createFailure?.code === ("ADDRESS_NOT_PROVEN" satisfies InvitationErrorCode)
+  // Only a refusal the API ties to the address goes to the address; any other stands under the form.
+  const shown = createFailure?.plan || seatRefused || unproven ? null : createFailure?.message
   const created = invites.created.value
   const draft = invites.draft.value
   // The role is left out: the form itself moves it to the first one the plan allows.
@@ -88,13 +99,21 @@ export function InvitationNewView({ groupId }: { groupId: string }) {
         error={groupsStore.loadError.value}
         offline={offline}
         refusedOffline={refusedOffline}
-        memberRoles={billing
-          ? entitlementsOf(billing.planId, billing.enabled).features.memberRoles
-          : true}
+        memberRoles={entitlements?.features.memberRoles}
+        memberLimit={billing && limit !== null && billing.membersUsed !== null &&
+            billing.membersUsed >= limit
+          ? {
+            code: "PLAN_LIMIT_REACHED",
+            entitlement: "maxMembers",
+            limit,
+            canUpgrade: billing.canManage,
+          }
+          : null}
         draft={draft}
         onDraftChange={(next) => (invites.draft.value = next)}
         creating={invites.creating.value}
-        createError={createFailure?.plan || seatRefused || unproven ? null : createFailure?.message}
+        createError={createFailure?.atEmail ? shown : null}
+        formError={createFailure?.atEmail ? null : shown}
         addressRefusal={unproven ? createFailure.message : null}
         createRefusal={createFailure?.plan ?? null}
         onCreate={() => {
@@ -102,14 +121,16 @@ export function InvitationNewView({ groupId }: { groupId: string }) {
           if (offline) return
           void invites.create()
         }}
-        seatPrice={billing?.seatPrice && (
-          <SeatPriceConfirm
-            seatPrice={billing.seatPrice}
-            checked={invites.acceptSeatPrice.value}
-            onChange={(checked) => (invites.acceptSeatPrice.value = checked)}
-            error={seatRefused ? createFailure.message : null}
-          />
-        )}
+        seatPrice={notInApp
+          ? <SeatPriceNotInApp refused={seatRefused} />
+          : seatPrice && (
+            <SeatPriceConfirm
+              seatPrice={seatPrice}
+              checked={invites.acceptSeatPrice.value}
+              onChange={(checked) => (invites.acceptSeatPrice.value = checked)}
+              error={seatRefused ? createFailure!.message : null}
+            />
+          )}
         created={created}
         onDone={() => {
           invites.closeGroup()
@@ -121,6 +142,7 @@ export function InvitationNewView({ groupId }: { groupId: string }) {
         when={created !== null || (allowed && changed)}
         owns={(url) => isSpaPath(url.pathname)}
         navigate={navigate}
+        leaveGuard={leaveGuard}
         labels={created
           ? {
             title: t.t(`InvitationNew.leaveTitle`),

@@ -26,28 +26,81 @@ function narrowedFake(setup: (fake: FakeGh) => void = () => {}): FakeGh {
   return fake
 }
 
-const closes = (fake: FakeGh) => fake.calls.filter((argv) => argv[2] === `close`)
+const writes = (fake: FakeGh) =>
+  fake.calls.filter((argv) => argv[2] === `close` || argv[2] === `comment`)
+const post = [`gh`, `issue`, `comment`, `5`, `--repo`, REPO, `--body`, closingComment(PR)]
+const close = [`gh`, `issue`, `close`, `5`, `-R`, REPO, `--reason`, `completed`]
+const owner = { login: `acme` }
 
-Deno.test(`the narrowed issue a merged PR was built for is closed once, naming the PR`, async () => {
+for (const lost of [`comment`, `close`]) {
+  Deno.test(`a lost ${lost} response never repeats the narrowed comment or close`, async () => {
+    const fake = narrowedFake()
+    const github = ghCli(fake.exec)
+    const first = ghCli(async (...args) => {
+      const result = await fake.exec(...args)
+      if (fake.calls.at(-1)?.[2] === lost) throw new Error(`lost response`)
+      return result
+    })
+    const [line] = await closeNarrowed(first, PR, ISSUE, `Narrows #5.`)
+    expect(line).toContain(`lost response`)
+    expect(writes(fake)).toEqual(lost === `comment` ? [post] : [post, close])
+    const lines = await closeNarrowed(github, PR, ISSUE, `Narrows #5.`)
+    expect(lines).toEqual(
+      lost === `comment` ? [`closed ${ISSUE}: ${PR} finished its narrowed scope`] : [],
+    )
+    expect(writes(fake)).toEqual([post, close])
+  })
+}
+
+Deno.test(`only the owner's exact narrowed comment for this PR counts, including CRLF`, async () => {
+  const fake = narrowedFake()
+  const body = closingComment(PR)
+  expect(body).toContain(`https://github.com/acme/shop/pull/40`)
+  fake.views.get(ISSUE)!.comments.push(
+    { author: null, body },
+    { author: { login: `someone` }, body },
+    { author: owner, body: closingComment(`acme/shop#41`) },
+    { author: owner, body: body + ` extra` },
+  )
+  const github = ghCli(fake.exec)
+  await closeNarrowed(github, PR, ISSUE, `Narrows #5.`)
+  expect(writes(fake)).toEqual([post, close])
+  const view = fake.views.get(ISSUE)!
+  view.state = `OPEN`
+  view.comments.at(-1)!.body = body.replaceAll(`\n`, `\r\n`)
+  await closeNarrowed(github, PR, ISSUE, `Narrows #5.`)
+  expect(writes(fake)).toEqual([post, close, close])
+})
+
+Deno.test(`a refused narrowed comment leaves the issue open`, async () => {
+  const fake = narrowedFake((fake) => fake.refused.add(`comment ${ISSUE}`))
+  const [line] = await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)
+  expect(line).toContain(`gh issue comment failed`)
+  expect(writes(fake)).toEqual([post])
+})
+
+Deno.test(`a pull request or an issue without a verified owner gets neither write`, async () => {
+  for (
+    const change of [
+      { url: `https://github.com/acme/shop/pull/5` },
+      { author: { login: `other` } },
+      { author: null },
+    ]
+  ) {
+    const fake = narrowedFake()
+    Object.assign(fake.views.get(ISSUE)!, change)
+    await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)
+    expect(writes(fake)).toEqual([])
+  }
+})
+
+Deno.test(`the PR itself and a body naming a different issue get neither write`, async () => {
   const fake = narrowedFake()
   const github = ghCli(fake.exec)
-  const lines = await closeNarrowed(github, PR, ISSUE, `Narrows #5 to its first step.`)
-  expect(lines).toEqual([`closed ${ISSUE}: ${PR} finished its narrowed scope`])
-  expect(closes(fake)).toEqual([[
-    `gh`,
-    `issue`,
-    `close`,
-    `5`,
-    `-R`,
-    REPO,
-    `--reason`,
-    `completed`,
-    `--comment`,
-    closingComment(PR),
-  ]])
-  expect(closingComment(PR)).toContain(`https://github.com/acme/shop/pull/40`)
-  expect(await closeNarrowed(github, PR, ISSUE, `Narrows #5 to its first step.`)).toEqual([])
-  expect(closes(fake)).toHaveLength(1)
+  await closeNarrowed(github, ISSUE, ISSUE, `Narrows #5.`)
+  expect(fake.calls).toEqual([])
+  await closeNarrowed(github, PR, ISSUE, `Narrows #9.`)
+  expect(writes(fake)).toEqual([])
 })
 
 Deno.test(`a library PR built for an app's narrowed issue never closes it`, async () => {
@@ -70,7 +123,7 @@ for (
     const fake = narrowedFake()
     const body = `Narrows #5 to its first step.\n${line}`
     expect(await closeNarrowed(ghCli(fake.exec), PR, ISSUE, body)).toEqual([])
-    expect(closes(fake)).toEqual([])
+    expect(writes(fake)).toEqual([])
   })
 }
 
@@ -89,7 +142,7 @@ Deno.test(`an issue with no later step, or a step line by someone else, stays op
   for (const hits of [[], [step(`Mentions #5 in passing.`)], [step(`Step of #5`, `stranger`)]]) {
     const fake = narrowedFake((fake) => fake.stepHits.set(REPO, hits))
     expect(await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)).toEqual([])
-    expect(closes(fake)).toEqual([])
+    expect(writes(fake)).toEqual([])
   }
 })
 
@@ -99,6 +152,7 @@ Deno.test(`a closed issue is not searched for or closed again`, async () => {
   )
   expect(await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)).toEqual([])
   expect(fake.calls.some((argv) => argv.includes(`--search`))).toBe(false)
+  expect(writes(fake)).toEqual([])
 })
 
 Deno.test(`an unreadable issue stays open with a line and is never searched for`, async () => {
@@ -106,20 +160,81 @@ Deno.test(`an unreadable issue stays open with a line and is never searched for`
   const [line] = await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)
   expect(line).toMatch(/^acme\/shop#5 stays open: gh issue view failed/)
   expect(fake.calls.some((argv) => argv.includes(`--search`))).toBe(false)
-  expect(closes(fake)).toEqual([])
+  expect(writes(fake)).toEqual([])
 })
 
 Deno.test(`a failed search keeps the issue open with a line`, async () => {
   const fake = narrowedFake((fake) => fake.stepHits.delete(REPO))
   const [line] = await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)
   expect(line).toMatch(/^acme\/shop#5 stays open: gh issue list failed/)
-  expect(closes(fake).length).toBe(0)
+  expect(writes(fake).length).toBe(0)
 })
 
-Deno.test(`a refused close is a line`, async () => {
+/**
+ * {@link narrowedFake} with the repository renamed to `acme/store` and a later step with `body`.
+ * As on GitHub, a search under the old name finds nothing and gives no error.
+ */
+function renamedFake(body?: string): FakeGh {
+  return narrowedFake((fake) => {
+    fake.renames.set(REPO, `acme/store`)
+    fake.stepHits.set(REPO, [])
+    fake.stepHits.set(`acme/store`, [step(body)])
+  })
+}
+
+for (const line of [`Step of acme/store#5`, `Step of acme/shop#5`, `Step of #5`]) {
+  Deno.test(`a renamed repository's narrowed issue with a "${line}" step is closed`, async () => {
+    const fake = renamedFake(line)
+    expect(await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)).toHaveLength(1)
+    expect(writes(fake)).toEqual([post, close])
+  })
+}
+
+Deno.test(`a step of another repository's issue leaves a renamed repository's issue open`, async () => {
+  const fake = renamedFake(`Step of acme/other#5`)
+  expect(await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)).toEqual([])
+  expect(writes(fake)).toEqual([])
+})
+
+Deno.test(`a PR that names a renamed repository's issue only by its current name closes it`, async () => {
+  const fake = renamedFake()
+  const body = `Narrows acme/store#5 to its first step.`
+  expect(await closeNarrowed(ghCli(fake.exec), PR, ISSUE, body)).toHaveLength(1)
+  expect(writes(fake)).toEqual([post, close])
+})
+
+for (const ref of [`acme/store#5`, `Acme/Store#5`, `Acme/Shop#5`]) {
+  Deno.test(`a "Refs ${ref}" line keeps a renamed repository's issue open`, async () => {
+    const fake = renamedFake()
+    const body = `Narrows #5.\nRefs ${ref}`
+    expect(await closeNarrowed(ghCli(fake.exec), PR, ISSUE, body)).toEqual([])
+    expect(writes(fake)).toEqual([])
+  })
+}
+
+Deno.test(`a renamed repository's issue that names itself as a step stays open`, async () => {
+  const fake = renamedFake()
+  fake.stepHits.set(`acme/store`, [{ ...step(`Step of acme/store#5`), number: 5 }])
+  expect(await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)).toEqual([])
+  expect(writes(fake)).toEqual([])
+})
+
+Deno.test(`an unreadable current name keeps the narrowed issue open with a line`, async () => {
+  const fake = renamedFake()
+  fake.failing.add(REPO)
+  expect(await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)).toEqual([
+    `${ISSUE} stays open: gh api failed: HTTP 502: Bad Gateway`,
+  ])
+  expect(writes(fake)).toEqual([])
+})
+
+Deno.test(`a refused close reports the failure and retries only the close`, async () => {
   const fake = narrowedFake((fake) => fake.refused.add(`close ${ISSUE}`))
   const [line] = await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)
   expect(line).toMatch(/^acme\/shop#5 stays open: gh issue close failed/)
+  fake.refused.clear()
+  await closeNarrowed(ghCli(fake.exec), PR, ISSUE, `Narrows #5.`)
+  expect(writes(fake)).toEqual([post, close, close])
 })
 
 Deno.test(`a PR with no body reads nothing`, async () => {
@@ -138,7 +253,7 @@ for (
   Deno.test(`a merged PR mentioning another narrowed issue leaves it open: ${JSON.stringify(body)}`, async () => {
     const fake = narrowedFake((fake) => fake.views.set(`acme/shop#7`, fake.view(issue(7), REPO)))
     expect(await closeNarrowed(ghCli(fake.exec), PR, `acme/shop#7`, body)).toEqual([])
-    expect(closes(fake)).toEqual([])
+    expect(writes(fake)).toEqual([])
   })
 }
 

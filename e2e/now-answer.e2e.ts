@@ -10,8 +10,10 @@ import { signUpAdmin } from "./fixtures/sign-up.ts"
  * next expands a collapsed dock, and `a` on an open one outlines it (without a fade under
  * reduced motion) with its question focused. A row opens the dock on that row, `1` and `e` answer,
  * and Ctrl+Z (⌘Z on a Mac) takes back one answer, not two. On a phone the dock opens on a tapped
- * row, offers Undo itself, covers neither Answer next nor the page, and has no axe-core violation.
+ * row, offers Undo itself, covers neither Answer next nor the page, opens GitHub on a
+ * tap just above its link's text, and has no axe-core violation.
  * The command palette finds an ask by an alias (spy4x/ringmaster#252) and opens the dock on it.
+ * On every width a row's time from another day stays clear of its title and issue number.
  * After `j j j`, Tab into the rows moves the highlight to the focused row, so only one shows.
  */
 
@@ -26,7 +28,102 @@ async function openAsk(request: APIRequestContext, data: Record<string, unknown>
   return ((await opened.json()) as { id: string }).id
 }
 
+/** The pairs of texts in one row that are drawn over each other, each as "first | second". */
+function overlaps(row: Element): string[] {
+  const texts: { node: Node; box: DOMRect }[] = []
+  const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+  while (walker.nextNode()) {
+    const range = document.createRange()
+    range.selectNodeContents(walker.currentNode)
+    for (const drawn of range.getClientRects()) {
+      let [left, top, right, bottom] = [drawn.left, drawn.top, drawn.right, drawn.bottom]
+      for (let up = walker.currentNode.parentElement; up && up !== row; up = up.parentElement) {
+        if (getComputedStyle(up).overflowX === `visible`) continue
+        const clip = up.getBoundingClientRect()
+        left = Math.max(left, clip.left)
+        top = Math.max(top, clip.top)
+        right = Math.min(right, clip.right)
+        bottom = Math.min(bottom, clip.bottom)
+      }
+      if (right <= left || bottom <= top) continue
+      const box = new DOMRect(left, top, right - left, bottom - top)
+      texts.push({ node: walker.currentNode, box })
+    }
+  }
+  // Chromium can return overlapping rectangles for one truncated text node.
+  return texts.flatMap(({ node, box }, i) =>
+    texts.slice(i + 1)
+      .filter((other) =>
+        node !== other.node &&
+        Math.min(box.right, other.box.right) - Math.max(box.left, other.box.left) > 1 &&
+        Math.min(box.bottom, other.box.bottom) - Math.max(box.top, other.box.top) > 4
+      )
+      .map((other) => `${node.textContent} | ${other.node.textContent}`)
+  )
+}
+
 test.describe("answering on Now", () => {
+  test("a time from another day never covers a row's title or issue number", async ({ page, request }) => {
+    test.setTimeout(120_000)
+    const tag = uuidV7().slice(-8)
+    const email = `e2e-now-dated-${tag}@example.com`
+    const asks: string[] = []
+    try {
+      await signUpAdmin(request, email)
+      const run = await request.post(`${appBase}/api/test/engine-run`, {
+        data: { name: `e2e-${tag}` },
+      })
+      expect(run.ok(), await run.text()).toBe(true)
+      asks.push(
+        await openAsk(request, {
+          kind: `manual`,
+          question: `Rotate the key ${tag}`,
+          context: `The old key expires on Friday.`,
+          minutesAgo: 43_200,
+        }),
+      )
+      // Nothing seeds an old push, so the real row stands in for three: pushed a day ago, and
+      // answered a day ago in a few words and in many.
+      const at = new Date(Date.now() - 86_400_000).toISOString()
+      const answer = (option: string) => ({ id: uuidV7(), kind: `done`, option, note: null, at })
+      await page.route(`**/api/engine/overview*`, async (route) => {
+        const response = await route.fetch()
+        const body = await response.json()
+        const row = body.waiting.rows.find((r: { title: string }) => r.title.includes(tag))
+        const old = {
+          ...row,
+          issue: `spy4x/seed#226200`,
+          title: `Rotate the key ${tag} on Friday before it expires and verify the rollout`,
+        }
+        body.waiting.rows = [
+          { ...old, pushedAt: at },
+          { ...old, askId: uuidV7(), answer: answer(`Ship today`) },
+          { ...old, askId: uuidV7(), answer: answer(`Merge it now and split the follow-up work`) },
+        ]
+        await route.fulfill({ response, json: body })
+      })
+      await signIn(page, email, password)
+      const rows = page.locator("[data-e2e=now-needs-row]").filter({ hasText: tag })
+      await gotoApp(page, `/`, rows.first())
+      await expect(rows).toHaveCount(3)
+      await expect(rows.first()).toContainText(/Pushed .*\d{4}/)
+      for (const width of [390, 640, 768, 1024, 1440]) {
+        await page.setViewportSize({ width, height: 900 })
+        for (const row of await rows.all()) {
+          expect.soft(await row.evaluate(overlaps), `${width} px`).toEqual([])
+        }
+      }
+    } finally {
+      for (const id of asks) {
+        await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })
+      }
+      const cleaned = await request.post(`${appBase}/api/test/cleanup-user`, {
+        data: { login: email },
+      })
+      expect.soft(cleaned.status(), await cleaned.text()).toBe(200)
+    }
+  })
+
   test("Answer next expands the dock, a blinks the open one, a row opens it, and Ctrl+Z takes back one answer", async ({ page, request }) => {
     test.setTimeout(120_000)
     const tag = uuidV7().slice(-8)
@@ -227,6 +324,7 @@ test.describe("answering on Now", () => {
         await openAsk(request, {
           kind: `question`,
           question: `Which database ${tag}?`,
+          issue: `spy4x/seed#1`,
           context: `For the session store.`,
           minutesAgo: 43_200,
         }),
@@ -257,6 +355,18 @@ test.describe("answering on Now", () => {
       await expect(question).toBeVisible()
       await toggle.tap()
       await expect(toggle).toHaveAttribute(`aria-expanded`, `false`)
+
+      // A tap just above the text of "Open on GitHub" still opens the issue.
+      await context.route(`https://github.com/**`, (route) => route.fulfill({ body: `` }))
+      await row.tap()
+      await expect(question).toHaveText(`Which database ${tag}?`)
+      const link = (await dock.getByRole(`link`, { name: `Open on GitHub` }).boundingBox())!
+      const opened = page.waitForEvent(`popup`, { timeout: 10_000 })
+      await page.touchscreen.tap(link.x + link.width / 2, link.y - 8)
+      const issue = await opened
+      expect(issue.url()).toBe(`https://github.com/spy4x/seed/issues/1`)
+      await issue.close()
+      await toggle.tap()
 
       const answerQuestion = async () => {
         await row.tap()

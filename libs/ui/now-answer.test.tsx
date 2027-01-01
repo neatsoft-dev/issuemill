@@ -5,6 +5,7 @@
  */
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
 import { Window } from "happy-dom"
 import { render } from "preact"
 import { act } from "preact/test-utils"
@@ -14,7 +15,7 @@ import { createFormatters } from "@spy4x/time/format"
 import { NowScreen, type NowScreenProps } from "./now-screen.tsx"
 import { savedTitle } from "./now-text.ts"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
-import { ENGLISH } from "./i18n-testing.ts"
+import { ENGLISH } from "./shell/i18n-testing.ts"
 
 /** The English of an `i18n/app` key, as the screens show it without a language set. */
 const en = (key: string) => ENGLISH.t(key)
@@ -59,18 +60,13 @@ function overview(rows: WaitingRow[]): EngineOverview {
     project: null,
     repo: null,
     projects: [`ringmaster`],
-    empty: false,
     banner: {
       now: NOW,
       paused: null,
       todayMicros: 1_000_000,
       limitsUsd: 200,
       held: [],
-      runs: [],
-      stalls: [],
-      lastImport: ago(5),
     },
-    todayMicros: 1_000_000,
     kpis: {
       merged7: 0,
       cost7Micros: 0,
@@ -80,8 +76,7 @@ function overview(rows: WaitingRow[]): EngineOverview {
       runningNow: 0,
       failed7: 0,
     },
-    daily: { days: [], kinds: {} },
-    runs: [],
+    runs: null,
     running: [],
     anyLeadLimit: true,
     leadLimit: null,
@@ -89,8 +84,7 @@ function overview(rows: WaitingRow[]): EngineOverview {
     account: null,
     review: null,
     waiting: { rows, checkedAt: ago(3), failures: [] },
-    queue: { counts: {}, open: [] },
-    acrossProjects: null,
+    queue: null,
   }
 }
 
@@ -238,6 +232,7 @@ describe(`Now's answered rows`, () => {
   })
 
   it(`says an own answer to a decision is the owner's own`, async () => {
+    using _time = new FakeTime(NOW, { advanceRate: 1 })
     await mount([ask(1, { answer: answer({ option: null, note: `Later` }) })])
     expect(one(`now-needs-row`)?.textContent).toContain(`Answered: Own answer · 09:32`)
   })

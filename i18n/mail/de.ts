@@ -44,6 +44,8 @@ export default {
   },
   "EmailCodeMail.ignore":
     "Warst du das nicht? Dann ignoriere diese E-Mail einfach. Es ändert sich nichts.",
+  "EmailCodeMail.label":
+    "Dieser Code gehört zur Registrierung mit der Markierung {label}. Verwende ihn nur, wenn die Registrierungsseite dieselbe Markierung zeigt.",
   "InvitationMail.subject": "Du bist zu „{group}“ eingeladen",
   "InvitationMail.invited":
     "<strong>{who}</strong> hat dich eingeladen, „{group}“ bei {host} als {role} beizutreten.",
@@ -102,7 +104,34 @@ export default {
     "Es kann die Gruppe „{group}“ lesen und ändern und läuft am {date} ab.",
   "ApiTokenMail.writeForever": "Es kann die Gruppe „{group}“ lesen und ändern und läuft nie ab.",
   "ApiTokenMail.notYou":
-    "Warst du das nicht? Dann widerrufe das Token in deinem Profil und ändere dein Passwort. Damit werden alle API-Tokens widerrufen.",
+    "Warst du das nicht? Dann widerrufe das Token in deinem Profil und ändere dein Passwort. Damit werden alle API-Tokens und die Zugriffe aller Apps widerrufen.",
+  "AppApprovedMail.subject": "Eine App wurde für dein Konto freigegeben",
+  "AppApprovedMail.approved": "Am {when} wurde {app} für dein Konto bei {host} freigegeben.",
+  "AppApprovedMail.read":
+    "Die App kann die Läufe, die Warteschlange und die Ausgaben aller deiner Gruppen bis zum {date} lesen. Sie kann nichts ändern.",
+  "AppApprovedMail.data": "Was sie liest, wird an das Unternehmen gesendet, das hinter ihr steht.",
+  "AppApprovedMail.notYou":
+    "Warst du das nicht? Dann widerrufe den Zugriff der App in deinem Profil und ändere dein Passwort. Damit werden alle API-Tokens und die Zugriffe aller Apps widerrufen.",
+  "AppCredentialsMail.subject": "Neue App-Zugangsdaten für dein Konto bei {host}",
+  "AppCredentialsMail.created":
+    "Am {date} wurden Zugangsdaten mit dem Namen „{name}“ erstellt. Eine App kann damit Zugriff auf dein Konto anfragen. Solange du ihn nicht freigibst, kann nichts deine Daten lesen.",
+  "AppCredentialsMail.sendsBackTo": "Die App leitet dich zurück zu {host}.",
+  "AppCredentialsMail.notYou":
+    "Warst du das nicht? Dann ändere dein Passwort und lösche die Zugangsdaten in deinem Profil.",
+  "PersonalBillingMail.trialWhat": "Deine Testphase für {plan} endet am <strong>{date}</strong>.",
+  "PersonalBillingMail.trialWithCard":
+    "Danach beginnt das Abo, und deine Karte wird belastet. Wenn du das nicht möchtest, kündige vorher in deinem Profil.",
+  "PersonalBillingMail.trialWithoutCard":
+    "Wenn du den Tarif behalten möchtest, hinterlege vorher eine Karte in deinem Profil. Wenn die Testphase endet, beginnt das Abo, und deine Karte wird belastet. Ohne Karte wechselst du in den kostenlosen Tarif.",
+  "PersonalBillingMail.paymentWhat": "Deine Zahlung für {plan} ist fehlgeschlagen.",
+  "PersonalBillingMail.paymentKept":
+    "Bis zum <strong>{date}</strong> behältst du den Tarif, während wir die Zahlung erneut versuchen. Um ihn danach zu behalten, aktualisiere deine Karte in deinem Profil.",
+  "PersonalBillingMail.paymentFree":
+    "Du bist jetzt im kostenlosen Tarif. Um den alten Tarif zurückzubekommen, aktualisiere die Karte in deinem Profil.",
+  "PersonalBillingMail.planWhat":
+    "Dein Abo für {plan} wurde gekündigt und endet am <strong>{date}</strong>. Danach wechselst du in den kostenlosen Tarif.",
+  "PersonalBillingMail.planNext": "Doch anders überlegt? Verlängere es bis dahin in deinem Profil.",
+
   "BillingNoticeMail.paidPlan": "den bezahlten Tarif",
   "BillingNoticeMail.trialSubject": "Deine Testphase für {plan} endet am {date}",
   "BillingNoticeMail.trialWhat":
@@ -122,6 +151,15 @@ export default {
     "Das Abo von „{group}“ für {plan} wurde gekündigt und endet am <strong>{date}</strong>. Danach wechselt die Gruppe in den kostenlosen Tarif.",
   "BillingNoticeMail.planNext":
     "Doch anders überlegt? Verlängere es bis dahin auf der Seite der Gruppe.",
+  "GiftEndingMail.subject": "Dein geschenkter Tarif {plan} endet am {date}",
+  "GiftEndingMail.what":
+    "Der Tarif {plan} von „{group}“ ist ein Geschenk und kostet nichts. Das Geschenk endet am <strong>{date}</strong>.",
+  "GiftEndingMail.next":
+    "Danach kehrt die Gruppe zu ihrem eigenen Tarif zurück: dem kostenlosen, es sei denn, du schließt auf der Seite der Gruppe ein Abo ab.",
+  "FeedbackReplyMail.subject": "Antwort auf dein Feedback zu {host}",
+  "FeedbackReplyMail.intro":
+    "Hier ist unsere Antwort auf das Feedback, das du uns von {host} geschickt hast:",
+  "FeedbackReplyMail.yours": "Du hast geschrieben:",
   "SubscriberConfirmMail.subject": "Bestätige dein Abo des Newsletters von {host}",
   "SubscriberConfirmMail.asked":
     "Jemand hat diese E-Mail-Adresse für Neuigkeiten von {host} angemeldet.",
@@ -138,4 +176,29 @@ export default {
   "SubscriberIssue.reason":
     "Du bekommst diese E-Mail, weil du den Newsletter von {host} abonniert hast.",
   "SubscriberIssue.readPost": "Beitrag lesen",
+  "SubscriberIssue.inShort": "Kurz gesagt",
+  "WeeklyDigestMail.subject": "Deine Woche in deinen Gruppen",
+  "WeeklyDigestMail.intro":
+    "Das haben andere in deinen Gruppen bei {host} seit deiner letzten Zusammenfassung gemacht.",
+  "WeeklyDigestMail.group": "<strong>{group}</strong>: {changes}.",
+  "WeeklyDigestMail.created": {
+    "one": "{count} neue Notiz",
+    "other": "{count} neue Notizen",
+  },
+  "WeeklyDigestMail.edited": {
+    "one": "{count} Notiz bearbeitet",
+    "other": "{count} Notizen bearbeitet",
+  },
+  "WeeklyDigestMail.joined": {
+    "one": "{count} Person beigetreten",
+    "other": "{count} Personen beigetreten",
+  },
+  "WeeklyDigestMail.more": {
+    "one": "Und in {count} weiteren Gruppe hat sich etwas getan.",
+    "other": "Und in {count} weiteren Gruppen hat sich etwas getan.",
+  },
+  "WeeklyDigestMail.allGroups": "Alle deine Gruppen ansehen",
+  "WeeklyDigestMail.why":
+    "Du bekommst diese E-Mail, weil du die wöchentliche Zusammenfassung eingeschaltet hast. Mit einem Klick schaltest du sie wieder aus:",
+  "WeeklyDigestMail.unsubscribe": "Wöchentliche Zusammenfassung ausschalten",
 } satisfies Catalog

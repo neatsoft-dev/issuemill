@@ -1,49 +1,49 @@
 WEBVTT
 
-00:02.008 --> 00:07.108
+00:02.006 --> 00:07.107
 Step 1, picked: code chooses the next issue, not a person
 
-00:07.108 --> 00:12.075
+00:07.107 --> 00:12.077
 An issue is a task written down on GitHub, like a to-do
 
-00:12.075 --> 00:17.242
+00:12.077 --> 00:17.244
 Priorities: your projects, in the order you want them done
 
-00:17.242 --> 00:22.211
-shop is first and today's focus, so its issue goes next
+00:17.244 --> 00:21.062
+shop is first, so its issue goes next
 
-00:22.211 --> 00:27.245
+00:21.062 --> 00:26.096
 Step 2, worked: an AI agent works on the issue by itself
 
-00:27.245 --> 00:31.346
+00:26.096 --> 00:30.198
 Now lists each run: one agent on one issue
 
-00:31.346 --> 00:37.120
+00:30.198 --> 00:36.911
 The run's page says what the agent is doing right now
 
-00:37.120 --> 00:42.353
+00:36.911 --> 00:42.145
 A question: the run stops and waits for you under Needs you
 
-00:42.353 --> 00:47.193
+00:42.145 --> 00:46.998
 The only time you step in: the agents ask, you answer
 
-00:47.193 --> 00:51.427
+00:46.998 --> 00:51.232
 Its page shows the question with each option
 
-00:51.427 --> 00:56.043
+00:51.232 --> 00:56.472
 You pick one, and your answer sends the run on
 
-00:56.043 --> 01:00.678
+00:56.472 --> 01:01.108
 Step 3, reviewed: a second agent checks the change
 
-01:00.678 --> 01:04.645
+01:01.108 --> 01:05.075
 Its verdict: passed, nothing left to fix
 
-01:04.645 --> 01:09.621
+01:05.075 --> 01:10.053
 Step 4, merged: the automatic checks pass, so it merges
 
-01:09.621 --> 01:14.388
+01:10.053 --> 01:14.820
 Next morning, the digest lists what merged overnight
 
-01:14.388 --> 01:18.990
+01:14.820 --> 01:19.423
 Four steps on their own. You answered one question

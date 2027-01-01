@@ -1,21 +1,27 @@
 import type postgres from "postgres"
-import {
-  effectivePlanId,
-  entitlementsOf,
-  type LimitKey,
-  type Plan,
-  UNLIMITED,
-} from "@domain/billing"
+import { ONE_DAY_IN_MILLISECONDS } from "@spy4x/platform/universal/time-constants"
+import { entitlementsOf, groupPlanId, type LimitKey, type Plan, UNLIMITED } from "@domain/billing"
 import {
   IMPORT_EVENTS,
   IMPORT_SAMPLE_ROWS,
+  type ImportChoices,
   ImportError,
   type ImportMapping,
   ImportStatus,
 } from "@domain/imports"
 import type { JobHandler } from "@server/jobs/jobs.ts"
 import { PostgresBillingRepository } from "../billing/postgres-billing-repository.ts"
-import { assertMapping, checkRows, columnCount, type ImportKind } from "./import-kind.ts"
+import {
+  assertMapping,
+  checkInputRequest,
+  checkRows,
+  columnCount,
+  type ImportKind,
+  type ImportReadContext,
+  readRows,
+  reviewValues,
+  valuesToSave,
+} from "./import-kind.ts"
 import {
   announceImport,
   assertMayAct,
@@ -24,7 +30,7 @@ import {
 } from "./postgres-import-repository.ts"
 
 /** How long an import may wait unsaved before the nightly cleanup deletes it with its file. */
-export const IMPORT_STALE_MS = 24 * 60 * 60 * 1000
+export const IMPORT_STALE_MS = ONE_DAY_IN_MILLISECONDS
 
 /** The longest failure text kept, as `imports.failure` holds it. */
 const FAILURE_MAX = 500
@@ -38,9 +44,12 @@ export interface ImportJobSetup {
 }
 
 /**
- * Reads the file of the import the job names with its kind's `read`, and stores the columns, a
- * sample, the row count and the guessed mapping (`READY`), or why it cannot be read (`FAILED`, the
- * file dropped). It runs only on a `READING` import, so a rerun finds the work done and stops.
+ * Reads the file of the import the job names with its kind's `read`, given the import's own group
+ * and options, and stores the columns, a sample, the row count and the guessed mapping (`READY`),
+ * what the kind asks the person for (`NEEDS_INPUT`, the file kept), or why it cannot be read
+ * (`FAILED`, the file dropped), which is also the end of a question the kind badly formed (a
+ * reason that is no code, a payload over the cap). It runs only on a `READING` import, so a rerun
+ * finds the work done and stops.
  */
 export function importReadJob(sql: postgres.Sql, kinds: readonly ImportKind[]): JobHandler {
   return async (event) => {
@@ -54,7 +63,26 @@ export function importReadJob(sql: postgres.Sql, kinds: readonly ImportKind[]): 
         ? { ok: false as const, error: `The file is gone.` }
         : row.file.byteLength > kind.maxBytes
         ? { ok: false as const, error: `The file is larger than ${kind.label} allow.` }
-        : await kind.read(row.file)
+        : await kind.read(row.file, readContext(tx, event.aggregateId, row))
+      if (`needsInput` in read) {
+        let asked: ReturnType<typeof checkInputRequest>
+        try {
+          asked = checkInputRequest(kind!, read.needsInput)
+        } catch {
+          // A fault in the kind, the same on every try: fail now instead of retrying.
+          await fail(tx, event.aggregateId, `This file could not be read.`)
+          await announceImport(tx, row.groupId, row.userId, IMPORT_EVENTS.failed)
+          return
+        }
+        const { reason, payload } = asked
+        await tx`
+          UPDATE imports SET status = ${ImportStatus.NEEDS_INPUT}, input_reason = ${reason},
+            input_payload = ${tx.json(payload)}, read_at = CURRENT_TIMESTAMP
+          WHERE id = ${event.aggregateId}
+        `
+        await announceImport(tx, row.groupId, row.userId, IMPORT_EVENTS.needsInput)
+        return
+      }
       if (!read.ok) {
         await fail(tx, event.aggregateId, read.error)
         await announceImport(tx, row.groupId, row.userId, IMPORT_EVENTS.failed)
@@ -76,7 +104,10 @@ export function importReadJob(sql: postgres.Sql, kinds: readonly ImportKind[]): 
 /**
  * Saves a `COMMITTING` import: reads its file again, checks every row under the saved mapping and
  * writes every valid row through the kind's `commit`, its batch in `import_records`, in one
- * transaction, then drops the file. Rows with errors are left out and counted. A refusal (the
+ * transaction, then drops the file and its preview rows (`sample`). Rows with errors are left out and counted. A kind with a
+ * `review` is asked again here, in this transaction, and the rows it skips are left out and
+ * counted too, unless the review marks the skip overridable and the person kept the row; each value
+ * goes to `commit` with its suggestions overlaid with the person's choices. A refusal (the
  * uploader lost the role, the plan is full, the file no longer reads) saves nothing and marks the
  * import `FAILED` with why; any other fault rolls back and the job is tried again. A rerun on a
  * saved import finds it `COMMITTED` and stops, so no row is written twice.
@@ -102,11 +133,30 @@ export function importCommitJob(sql: postgres.Sql, setup: ImportJobSetup): JobHa
           row.userId,
         )
         if (!row.file) throw new ImportError("IMPORT_REFUSED", `The file is gone.`)
-        const read = await kind.read(row.file)
+        const read = await readRows(kind, row.file, readContext(tx, id, row))
         if (!read.ok) throw new ImportError("IMPORT_REFUSED", read.error)
         const mapping = JSON.parse(row.mappingJson ?? `{}`) as ImportMapping
+        const options: unknown = JSON.parse(row.optionsJson ?? `null`)
         assertMapping(kind, mapping, columnCount(read.value))
-        const { values, result } = checkRows(kind, read.value.rows, mapping)
+        const checked = checkRows(kind, read.value.rows, mapping, options)
+        // Reviewed now, under the group's lock: a save of the same file that finished first is
+        // seen, however the two previews raced.
+        const reviews = kind.review && checked.values.length > 0
+          ? await reviewValues(kind, tx, checked.values, {
+            importId: id,
+            groupId: row.groupId,
+            actorId: row.userId,
+            role,
+            options,
+          })
+          : null
+        const { values, choices, skipped } = valuesToSave(
+          checked.values,
+          checked.valueRows,
+          reviews,
+          JSON.parse(row.choicesJson ?? `{}`) as ImportChoices,
+          JSON.parse(row.keepJson ?? `[]`) as number[],
+        )
         const sequence = await announceImport(tx, row.groupId, row.userId, IMPORT_EVENTS.committed)
         if (sequence === null) throw new ImportError("GROUP_NOT_FOUND", `The group was deleted.`)
         const ids = values.length === 0 ? [] : await kind.commit(tx, values, {
@@ -114,6 +164,8 @@ export function importCommitJob(sql: postgres.Sql, setup: ImportJobSetup): JobHa
           groupId: row.groupId,
           actorId: row.userId,
           role,
+          options,
+          choices,
           changeSequence: sequence,
           allowances: await allowancesOf(billing, row.groupId, setup),
         })
@@ -124,8 +176,9 @@ export function importCommitJob(sql: postgres.Sql, setup: ImportJobSetup): JobHa
           `
         }
         await tx`
-          UPDATE imports SET status = ${ImportStatus.COMMITTED}, file = NULL,
-            saved_count = ${ids.length}, error_count = ${result.withErrors},
+          UPDATE imports SET status = ${ImportStatus.COMMITTED}, file = NULL, sample = NULL,
+            saved_count = ${ids.length}, error_count = ${checked.result.withErrors},
+            skipped_count = ${kind.review ? skipped : null},
             committed_at = CURRENT_TIMESTAMP
           WHERE id = ${id}
         `
@@ -150,7 +203,7 @@ export function importCommitJob(sql: postgres.Sql, setup: ImportJobSetup): JobHa
   }
 }
 
-/** An import's row as the jobs read it, with its file and its mapping as text. */
+/** An import's row as the jobs read it, with its file and its JSON columns as text. */
 interface LockedImport {
   status: ImportStatus
   kind: string
@@ -158,6 +211,9 @@ interface LockedImport {
   userId: number
   file: Uint8Array | null
   mappingJson: string | null
+  optionsJson: string | null
+  choicesJson: string | null
+  keepJson: string | null
 }
 
 /**
@@ -173,35 +229,52 @@ async function lockImport(tx: postgres.TransactionSql, id: string): Promise<Lock
   await tx`SELECT 1 FROM groups WHERE id = ${peek.groupId} FOR NO KEY UPDATE`
   const [row] = await tx<LockedImport[]>`
     SELECT status, kind, group_id AS "groupId", user_id AS "userId", file,
-      mapping::text AS "mappingJson"
+      mapping::text AS "mappingJson", options::text AS "optionsJson", choices::text AS "choicesJson",
+      keep::text AS "keepJson"
     FROM imports WHERE id = ${id}
     FOR UPDATE
   `
   return row ?? null
 }
 
+/** What a kind's `read` is given for the locked import `id`: always the import's own group. */
+function readContext(
+  tx: postgres.TransactionSql,
+  id: string,
+  row: LockedImport,
+): ImportReadContext {
+  return {
+    tx,
+    importId: id,
+    groupId: row.groupId,
+    actorId: row.userId,
+    options: JSON.parse(row.optionsJson ?? `null`),
+  }
+}
+
 /** Thrown inside the commit's transaction to roll it back on a refusal. */
 class Refused extends Error {}
 
 /**
- * Deletes every import not saved a day after its upload, with its file: one still being read, one
- * read and never saved, one that failed, and one whose save never finished. Saved and undone
- * imports stay, with their batch, until their group or their uploader goes. Answers how many.
+ * Deletes unsaved imports and their files more than a day after the save request, or the upload
+ * if no save was requested. Saved and undone imports stay with their batch. Answers how many
+ * imports were deleted.
  */
 export async function deleteStaleImports(sql: postgres.Sql, now = new Date()): Promise<number> {
   const before = new Date(now.getTime() - IMPORT_STALE_MS)
   const deleted = await sql`
     DELETE FROM imports
-    WHERE committed_at IS NULL AND undone_at IS NULL AND created_at < ${before}
+    WHERE committed_at IS NULL AND undone_at IS NULL
+      AND COALESCE(commit_requested_at, created_at) < ${before}
     RETURNING id
   `
   return deleted.length
 }
 
-/** Marks an import `FAILED` with `text` and drops its file. */
+/** Marks an import `FAILED` with `text` and drops its file and its preview rows (`sample`). */
 async function fail(tx: postgres.TransactionSql, id: string, text: string): Promise<void> {
   await tx`
-    UPDATE imports SET status = ${ImportStatus.FAILED}, file = NULL,
+    UPDATE imports SET status = ${ImportStatus.FAILED}, file = NULL, sample = NULL,
       failure = ${Array.from(text).slice(0, FAILURE_MAX).join(``)}, failed_at = CURRENT_TIMESTAMP
     WHERE id = ${id}
   `
@@ -214,6 +287,6 @@ async function allowancesOf(
   setup: ImportJobSetup,
 ): Promise<Readonly<Record<LimitKey, number | null>>> {
   if (!setup.billingEnabled) return UNLIMITED.limits
-  const plan = effectivePlanId(await billing.get(groupId), new Date(), setup.graceDays, setup.plans)
+  const plan = await groupPlanId(billing, groupId, new Date(), setup.graceDays, setup.plans)
   return entitlementsOf(plan, true, setup.plans).limits
 }

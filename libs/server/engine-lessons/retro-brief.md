@@ -50,9 +50,18 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    result), `run_events`, `queue_items`, `tick_load_holds` (ticks the load hold held new work in,
    with the signal that held each, its value and limit; `let_through` lists the finishing runs
    each still started), `tick_red_mains` and `red_main_streaks` (the history of ended streaks),
-   `lessons` and `engine_usage`; and the views `v_goal`,
+   `lessons` and `engine_usage`. For lead skips, read `v_retro_projects` by `project`. It shows
+   current `registered` and `live` flags, raw `max_leads` and `weight` (null means absent), `paused`,
+   `limit_updated_at`, `weight_updated_at` and `pause_updated_at` (null when unknown). The engine
+   defaults a registered project's absent limit to zero and treats zero as unlimited when live.
+   “No lead limit found” means the project was missing from the pass's limits map.
+   Read the views `v_goal`,
    `v_output`, `v_slow_steps`, `v_waste`, `v_stalls` and `v_tool_stats`, which the session import
-   feeds. `v_slow_steps` names a `run_id` only for the old engine's runs. The tables `engine_runs`,
+   feeds. `v_slow_steps` names a `run_id` only for the old engine's runs. `v_restarted_heads` has
+   one row per PR head whose red checks the engine restarted, for any cause, not only flaky tests:
+   `green` is true when they then went green, false when red again, and null when the engine saw no
+   end (canceled, a new push, still running, red but only held, or restarted before ends were
+   recorded); it keeps the rows of closed PRs 30 days. The tables `engine_runs`,
    `engine_queue`, `engine_lessons`, `engine_load_holds` and `engine_red_mains` are the old
    engine's, frozen at the switch on 2026-11-19: read them only as history before that day. Then
    read the other open lessons below, grouped by kind. Skip `deno task engine:report`: it prints
@@ -67,9 +76,9 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    tokens, never by impression.
 3. Check each flow fix merged in the last 7 days in both repositories, the new engine's
    {{owner}}/issuemill and the old engine's {{owner}}/ringmaster-prototype (PRs that close a retro issue:
-   `gh pr list -R {{owner}}/issuemill --state merged --search "retro"` and
-   `gh pr list -R {{owner}}/ringmaster-prototype --state merged --search "retro"`), and the open
-   measurement issues in both (`gh issue list -R {{owner}}/issuemill --state open --search "retro"`
+   `gh pr list -R {{owner}}/issuemill --state merged --search "retro" --author {{owner}}` and
+   `gh pr list -R {{owner}}/ringmaster-prototype --state merged --search "retro" --author {{owner}}`), and the open
+   measurement issues in both (`gh issue list -R {{owner}}/issuemill --state open --search "retro" --author {{owner}}`
    and the same with `-R {{owner}}/ringmaster-prototype`), against the numbers before and after it:
    merged issues per $100 spent, reverts, red `main` periods, reviewer rounds per PR. The old
    repository is archived, so it is read only: an issue there whose target was met, or that still
@@ -101,15 +110,18 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    any other flag. When gitleaks finds something, redact it and scan again. Post only when it
    finds nothing, the same way:
    `deno task engine:issue create -R {{owner}}/issuemill --title "<t>" --label <l> <<'EOF'` (one
-   `--label <l>` per label) or `deno task engine:issue comment <n> -R {{owner}}/issuemill <<'EOF'`,
-   then the body, its first line `<!-- agent -->`, then `EOF` on its own line. The task scans the
-   body again and posts nothing when gitleaks finds a secret. Use only these tasks to post.
+   `--label <l>` per label, from `p1-tooling`, `p2-high`, `bug`, `enhancement`, `documentation`,
+   `refactoring`, `ci`, `testing`, `security`, `effort-low`, `effort-medium` and `effort-high`) or `deno task engine:issue comment <n> -R {{owner}}/issuemill <<'EOF'`,
+   then the body, its first line `<!-- agent -->`, then `EOF` on its own line. Leave the
+   `issue-origin` comment to the task when creating an issue. The task scans the
+   title and body itself and posts nothing when gitleaks finds a secret. Use only these tasks to post.
    The run also refuses any command, body included, that contains `-F` or `--body-file`, so keep those out of a body.
 5. Log each decision (kept, reverted, filed, nothing to do) with `deno task engine:experiment
    "<decision and the numbers behind it>"`. It lands the row in {{memory}} by pull request,
    from a temporary worktree of `origin/main`, whatever state its main checkout is in. When
-   it exits non-zero and prints `not logged: <reason>`, the row did not land: finish the other
-   steps, end with `status` `failed`, and quote the reason and the row's text in `summary`.
+   it exits non-zero and prints `not logged: <reason>`, the row did not land, or may have when the reason says so:
+   finish the other steps, end with `status` `failed`, and quote the reason and the row's text in
+   `summary`.
 6. After you file an issue for a kind of lesson, or find its fix merged, close that whole kind:
    `deno task engine:lesson close --kind <kind> --reason "<the issue or PR URL>"`. A measurement
    issue whose target was met is closed with `deno task engine:issue close`, as step 3 says. Kinds with no new

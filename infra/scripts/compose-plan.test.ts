@@ -34,6 +34,19 @@ Deno.test("deno task compose up creates the proxy network and builds the base im
   expect(plan.command).toEqual([...FILES, "up", "-d"])
 })
 
+Deno.test("deno task compose hands .volumes over around up and down in development only", () => {
+  const own = [...FILES, "run", "--rm", "--no-deps", "volumes-owner"]
+  // Before `up` the stack may be running, so only Garage's folder: a running Postgres that loses
+  // its files refuses every new connection.
+  expect(planCompose({ ENV: "dev" }, ["up", "-d"], ENV_FILE).ownVolumes).toEqual([
+    ...own,
+    "/volumes/garage",
+  ])
+  expect(planCompose({ ENV: "dev" }, ["down"], ENV_FILE).ownVolumes).toEqual(own)
+  expect(planCompose({ ENV: "dev" }, ["ps"], ENV_FILE).ownVolumes).toBeUndefined()
+  expect(planCompose({ ENV: "prod" }, ["down"], ENV_FILE).ownVolumes).toBeUndefined()
+})
+
 Deno.test("deno task compose build builds the base image first and leaves the network alone", () => {
   const plan = planCompose({ ENV: "dev" }, ["build"], ENV_FILE)
   expect(plan.ensureProxyNetwork).toBe(false)
@@ -57,23 +70,36 @@ Deno.test("any other compose command builds nothing and reads the files ENV name
   ])
 })
 
-Deno.test("SPA=false scales the SPA to no container on every up, and leaves other commands alone", () => {
+Deno.test("SPA=false adds the spa-off Compose file instead of --scale, so podman-compose keeps it at no container", () => {
   const off = { ENV: "dev", SPA: "false" }
-  expect(planCompose(off, ["up", "-d"], ENV_FILE).command).toEqual([
-    ...FILES,
-    "up",
-    "--scale",
-    "spa=0",
-    "-d",
-  ])
+  const withSpaOff = [
+    ...FILES.slice(0, 5),
+    "-f",
+    "./infra/compose/compose.spa-off.yml",
+    ...FILES.slice(5),
+  ]
+  expect(planCompose(off, ["up", "-d"], ENV_FILE).command).toEqual([...withSpaOff, "up", "-d"])
+  expect(planCompose(off, ["up", "-d"], ENV_FILE).command).not.toContain("--scale")
   expect(planCompose(off, ["up", "-d"], ENV_FILE).off).toEqual(["spa"])
-  expect(planCompose(off, ["logs", "api"], ENV_FILE).command).toEqual([...FILES, "logs", "api"])
+  expect(planCompose(off, ["logs", "api"], ENV_FILE).command).toEqual([
+    ...withSpaOff,
+    "logs",
+    "api",
+  ])
   expect(planCompose(off, ["exec", "worker", "deno"], ENV_FILE).command).toEqual([
-    ...FILES,
+    ...withSpaOff,
     "exec",
     "worker",
     "deno",
   ])
+})
+
+Deno.test("SPA=false in production also adds the prod spa-off file to keep sourcemaps at no container", () => {
+  const plan = planCompose({ ENV: "prod", SPA: "false" }, ["up", "-d"], ENV_FILE)
+  expect(plan.off).toEqual(["spa", "sourcemaps"])
+  expect(plan.command).toContain("./infra/compose/compose.spa-off.yml")
+  expect(plan.command).toContain("./infra/compose/compose.spa-off-prod.yml")
+  expect(plan.command).not.toContain("--scale")
 })
 
 Deno.test("the SPA runs unless SPA is exactly false", () => {
@@ -122,4 +148,31 @@ Deno.test("deno task compose refuses a runtime it does not know", () => {
   expect(() => planCompose({ ENV: "dev", APP_RUNTIME: "Node" }, ["ps"], ENV_FILE)).toThrow(
     `APP_RUNTIME must be one of deno, node, bun, got "Node"`,
   )
+})
+
+Deno.test("MONITORING_NETWORK adds the shared-host monitoring file after the ENV and runtime ones", () => {
+  const network = ["-f", "./infra/compose/compose.monitoring-network.yml"]
+  const dev = planCompose({ ENV: "dev", MONITORING_NETWORK: "vm_metrics" }, ["ps"], ENV_FILE)
+  expect(dev.command).toEqual([...FILES.slice(0, 5), ...network, ...FILES.slice(5), "ps"])
+  const env = { ENV: "prod", APP_RUNTIME: "node", MONITORING_NETWORK: "vm_metrics" }
+  expect(planCompose(env, ["ps"], ENV_FILE).command).toEqual([
+    "compose",
+    "-f",
+    "./infra/compose/compose.shared.yml",
+    "-f",
+    "./infra/compose/compose.prod.yml",
+    "-f",
+    "./infra/compose/compose.runtime-node.yml",
+    ...network,
+    "--env-file",
+    ENV_FILE,
+    "ps",
+  ])
+})
+
+Deno.test("an unset or empty MONITORING_NETWORK adds no monitoring file", () => {
+  const envs: Record<string, string>[] = [{ ENV: "dev" }, { ENV: "dev", MONITORING_NETWORK: "" }]
+  for (const env of envs) {
+    expect(planCompose(env, ["ps"], ENV_FILE).command).toEqual([...FILES, "ps"])
+  }
 })

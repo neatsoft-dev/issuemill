@@ -25,8 +25,8 @@ export interface ProjectActionsDependencies {
 }
 
 /**
- * What a refused change of a number comes to on the page: the API's words, or `fallback` when it
- * gave none or never answered, and the number now when the refusal is a conflict that names it
+ * What a refused change comes to on the page: the API's words, or `fallback` when it gave none or
+ * never answered, and the number now when the refusal is a conflict that names one
  * (`details.current`). A server fault (`internal`, `timeout`) carries only generic words, so it
  * says the server failed instead (`Project.saveServerFailed`).
  */
@@ -47,10 +47,10 @@ export const projectActionsHttp: ProjectActionsDependencies = {
   stopRun: (id, body) => callCommand(`engine.run.stop`, { id, ...body }),
   applied: (project, leadLimit) => {
     const store = engineOverviewStore
+    if (store.scope.peek() !== project) return
+    store.saved()
     const overview = store.overview.peek()
-    if (store.scope.peek() === project && overview) {
-      store.overview.value = { ...overview, leadLimit }
-    }
+    if (overview) store.overview.value = { ...overview, leadLimit }
   },
 }
 

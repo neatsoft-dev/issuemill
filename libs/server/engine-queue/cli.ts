@@ -69,9 +69,10 @@ export function tickLine(
 }
 
 /**
- * Runs one tick and answers its outcome and, once its transaction has committed, its decisions and
+ * Runs one tick and answers its outcome and, once its save step has committed, its decisions and
  * the PRs the dispatcher may merge, the focus, load hold and load signals it read; none when
  * another tick held it back or it failed, so `hold` is then `undefined`: not read this pass.
+ * `committed` and `failure` tell those three ends apart, for the outage push (`tick-outage.ts`).
  */
 export async function runTick(
   deps: TickDeps,
@@ -79,10 +80,12 @@ export async function runTick(
   outcome: Outcome
   /** The pass in one short line for the dispatcher's journal ({@link tickLine}). */
   line: string
+  committed: boolean
+  tickId?: string
+  /** The category of the error a failed tick threw ({@link failureCategory}), else `null`. */
+  failure: string | null
   decisions: readonly Decision[]
-  standby: readonly Decision[]
   toMerge: readonly MergeCandidate[]
-  unread: readonly string[]
   sweptAt: Date | null
   room: RoomState | null
   focus: readonly FocusState[]
@@ -90,10 +93,11 @@ export async function runTick(
   signals: LoadSignals | undefined
 }> {
   const none = {
+    committed: false,
+    failure: null,
     decisions: [],
-    standby: [],
+
     toMerge: [],
-    unread: [],
     sweptAt: null,
     room: null,
     focus: [],
@@ -115,10 +119,12 @@ export async function runTick(
     return {
       outcome: { code: 0, body: { success: true, output } },
       line: tickLine(result),
+      committed: true,
+      tickId: result.tickId,
+      failure: null,
       decisions: result.decisions,
-      standby: result.standby,
+
       toMerge: result.toMerge,
-      unread: result.unread,
       sweptAt: result.sweptAt,
       room: result.room,
       focus: result.focus,
@@ -127,8 +133,8 @@ export async function runTick(
     }
   } catch (error) {
     const body = { success: false as const, error: (error as Error).message }
-    const line = `tick failed: ${failureCategory(error)}`
-    return { outcome: { code: 1, body }, line, ...none }
+    const failure = failureCategory(error)
+    return { outcome: { code: 1, body }, line: `tick failed: ${failure}`, ...none, failure }
   }
 }
 

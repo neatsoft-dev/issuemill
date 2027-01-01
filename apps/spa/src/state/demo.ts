@@ -1,11 +1,15 @@
 import { signal } from "@preact/signals"
 import { benchmarkLocalData } from "../modules.ts"
+import type { RuntimeConfig, SignUpMode } from "../runtime-config.ts"
 
 /**
  * Whether the public demo is on (docs/demo.md), from `/config.json`. `main.tsx` sets it before the
  * first render; the sign-in and sign-up pages then say so.
  */
 export const demoMode = signal(false)
+
+/** The real product's sign-up page, from `/config.json`, which the demo's guest banner links to. */
+export const demoSignUpUrl = signal<string | null>(null)
 
 /** Whether this is a development build (Vite's `import.meta.env.DEV`); `main.tsx` sets it. */
 export const devBuild = signal(false)
@@ -29,20 +33,14 @@ export const benchmarkPageActions = signal<{ run(): void; copy(): void } | null>
 export const guestMode = signal(true)
 
 /**
- * Whether anyone may make an account (docs/deploy.md, "Who may sign up"), from `/config.json`: on
- * unless the container sets `SIGN_UP=invite`. The sign-in page then leaves out "New here?".
+ * Who may make an account on this server (docs/deploy.md, "Who may sign up"), from
+ * `/config.json`'s `signUp`. Under `invite` the sign-up form shows only on an invitation link.
  */
-export const signUpOpen = signal(true)
+export const signUpMode = signal<SignUpMode>(`open`)
 
-/**
- * What the sign-in page offers someone without an account. Invitation-only turns guests off
- * whatever `guest` says, as the API does, so a file without `guest` cannot bring the entry back.
- */
-export function signInEntries(
-  config: { guest?: boolean; signUp?: boolean },
-): { guestMode: boolean; signUpOpen: boolean } {
-  const open = config.signUp !== false
-  return { guestMode: open && config.guest !== false, signUpOpen: open }
+/** Whether guests are offered: the switch is on and sign-up is open, as the API decides. */
+export function guestsOffered(config: Pick<RuntimeConfig, `guest` | `signUp`>): boolean {
+  return config.guest !== false && config.signUp !== `invite`
 }
 
 /**

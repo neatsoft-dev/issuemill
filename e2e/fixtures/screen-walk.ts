@@ -35,7 +35,13 @@ export const WIDTHS = [390, 360, 1440] as const
  * The setups of `--setup <name>` and the role each needs. Their functions are in
  * `screen-walk-setups.ts`, which needs Playwright; this file stays plain data for the Deno task.
  */
-export const SETUPS = { "chat-failed": { role: `admin` } } as const
+export const SETUPS = {
+  "chat-failed": { role: `admin` },
+  "now-standstill": { role: `admin` },
+  "projects-long-name": { role: `admin` },
+  "slack-connected": { role: `user` },
+  "slack-not-connected": { role: `user` },
+} as const
 
 export const WALK_USAGE =
   `Usage: deno task screens <route> [--admin] [--as guest|user|operator|admin]

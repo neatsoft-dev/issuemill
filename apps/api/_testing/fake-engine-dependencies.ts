@@ -5,6 +5,13 @@
  * @module
  */
 import type { EngineHandlerDependencies } from "../features/engine/handlers.ts"
+import type { KeptPages } from "../services/engine-news.ts"
+
+/** Kept pages for a test that reads none. */
+export const noKeptPages: KeptPages = {
+  overview: { invalidate: () => {} },
+  projects: { invalidate: () => {} },
+}
 
 /** A port the test did not give: it fails the call, naming the port. */
 const missing = (name: string) => () => Promise.reject(new Error(`no ${name} in this test`))
@@ -24,6 +31,7 @@ export function fakeEngineDependencies(
     scopeOf: missing(`scopeOf`),
     sendChat: missing(`sendChat`),
     setAccountGroup: missing(`setAccountGroup`),
+    setAccountPause: missing(`setAccountPause`),
     setCeiling: missing(`setCeiling`),
     setGroupLimit: missing(`setGroupLimit`),
     setLeadLimit: missing(`setLeadLimit`),
@@ -36,6 +44,7 @@ export function fakeEngineDependencies(
     setProjectChecks: missing(`setProjectChecks`),
     setProjectReview: missing(`setProjectReview`),
     setProjectStop: missing(`setProjectStop`),
+    setWorkstationCpu: missing(`setWorkstationCpu`),
     stopRun: missing(`stopRun`),
     undoAnswer: missing(`undoAnswer`),
     ...over,

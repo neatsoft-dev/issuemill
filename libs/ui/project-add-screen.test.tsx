@@ -101,7 +101,7 @@ function descriptionOf(selector: string): (string | null | undefined)[] {
 
 const NAME = "[data-e2e=project-add-name]"
 const HINT =
-  "A GitHub repository with a checkout on this machine. It starts with lead limit 0, so the lead does nothing there until you raise it."
+  "A GitHub repository with a checkout on this machine. Automation is off by default. Turn it on to allow new runs and automatic merges."
 
 function pageProps(
   calls: unknown[][],
@@ -526,6 +526,52 @@ describe("ProjectAddScreen", () => {
     expect(find(NAME).getAttribute("aria-invalid")).toBeNull()
   })
 
+  for (
+    const { kind, message, label, href } of [
+      {
+        kind: "added",
+        message: "The server's answer didn't arrive, but shop is a project now.",
+        label: "Open shop",
+        href: "/projects/shop",
+      },
+      {
+        kind: "unknown",
+        message:
+          "The server's answer didn't arrive, so shop may have been added. Check Projects before you try again.",
+        label: "Open Projects",
+        href: "/projects",
+      },
+    ] as const
+  ) {
+    it(`says an add is ${kind} under the form, takes focus there and links on`, async () => {
+      const calls: unknown[][] = []
+      await mount(<ProjectAddScreen {...pageProps(calls, { value: "shop" })} />)
+      await mount(
+        <ProjectAddScreen
+          {...pageProps(calls, {
+            value: "shop",
+            error: { kind, name: "shop" },
+            refusals: 1,
+          })}
+        />,
+      )
+
+      const box = find("[data-e2e=project-add-error]")
+      expect(box.textContent).toBe(message)
+      expect(box.getAttribute("role")).toBe("alert")
+      expect(document.activeElement === box).toBe(true)
+      expect(find(NAME).getAttribute("aria-invalid")).toBeNull()
+      const link = find<HTMLAnchorElement>("[data-e2e=project-add-error-link]")
+      expect(link.textContent).toBe(label)
+      expect(link.getAttribute("href")).toBe(href)
+      expect(link.className.split(" ")).toEqual(
+        expect.arrayContaining(["min-h-11", "sm:min-h-9"]),
+      )
+      await act(() => link.click())
+      expect(calls).toEqual([["navigate", href]])
+    })
+  }
+
   it("disables the form and says it is adding while the add is in flight", async () => {
     await mount(<ProjectAddScreen {...pageProps([], { value: "shop", pending: true })} />)
     expect(find("[data-e2e=project-add-submit]").textContent).toContain("Adding…")
@@ -534,7 +580,7 @@ describe("ProjectAddScreen", () => {
 
   it("words the toast after an add as the spec does", () => {
     expect(projectAddedMessage("shop")).toBe(
-      "Added shop. The lead starts no runs here until you raise its lead limit.",
+      "Added shop. Turn on Automation to allow new runs and automatic merges.",
     )
   })
 })

@@ -1,8 +1,10 @@
 import type postgres from "postgres"
-import { effectivePlanId, entitlementsOf, type Plan, PlanError } from "@domain/billing"
+import { entitlementsOf, groupPlanId, type Plan, PlanError } from "@domain/billing"
+import type { Language } from "@domain/identity"
 import { NoteError } from "@domain/notes"
 import { PostgresBillingRepository } from "../billing/postgres-billing-repository.ts"
 import { PostgresNoteRepository } from "../notes/postgres-note-repository.ts"
+import { NOTES_ON, type NotesSetup } from "../notes/setup.ts"
 import { enqueueJob, type JobHandler } from "./jobs.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 
@@ -29,9 +31,11 @@ export const WELCOME_NOTE_BODY = [
 export async function scheduleStarterData(
   tx: postgres.Sql | postgres.TransactionSql,
   userId: number,
+  language?: Language,
 ): Promise<void> {
   const id = uuidV7()
-  await tx`INSERT INTO starter_data_requests (id, user_id) VALUES (${id}, ${userId})`
+  await tx`INSERT INTO starter_data_requests (id, user_id, language)
+    VALUES (${id}, ${userId}, ${language ?? null})`
   await enqueueJob(tx, STARTER_DATA_JOB, id, { inMs: 0 })
 }
 
@@ -51,16 +55,18 @@ export interface StarterDataPlan {
    * allows no note gives a new group nothing, so it starts empty.
    */
   plans?: readonly Plan[]
+  /** The notes example's switch (`readNotesSetup`), left out on. Off, there is no welcome note. */
+  notes?: NotesSetup
 }
 
 /**
- * Writes `plan.sampleData`, if any, and creates the welcome note in the person's first group, then
- * sets `done_at`. The note's id is the
- * request's id, so a job that runs twice (a forced retry, a crash between the note and the marker)
- * adds one note: the second insert finds the first and does nothing. Once `done_at` is set the job
- * does not look at the notes again, so a note the person deleted stays deleted. A person with no
- * active group left, or whose group is at its plan's note cap, gets nothing, and the request is
- * closed.
+ * Writes `plan.sampleData`, if any, and creates the welcome note in the first group the person
+ * owns, never a team they joined, then sets `done_at`. With the notes off it writes
+ * `plan.sampleData` and sets `done_at`, no note. The note's id is the request's id, so a job that
+ * runs twice (a forced retry, a crash between the note and the marker) adds one note: the second
+ * insert finds the first and does nothing. Once `done_at` is set the job does not look at the notes
+ * again, so a note the person deleted stays deleted. A person who owns no active group, or whose
+ * group is at its plan's note cap, gets nothing, and the request is closed.
  */
 export function starterDataJob(sql: postgres.Sql, plan: StarterDataPlan = {}): JobHandler {
   const billing = new PostgresBillingRepository(sql)
@@ -72,26 +78,25 @@ export function starterDataJob(sql: postgres.Sql, plan: StarterDataPlan = {}): J
     `
     if (!request || request.doneAt) return
     await plan.sampleData?.(request.userId)
-    const [group] = await sql<{ id: string }[]>`
+    // With the notes off there is no welcome note, so no group is looked up.
+    const [group] = (plan.notes ?? NOTES_ON).on
+      ? await sql<{ id: string }[]>`
       SELECT groups.id
       FROM group_members
       INNER JOIN groups ON groups.id = group_members.group_id AND groups.deleted_at IS NULL
       INNER JOIN users ON users.id = group_members.user_id AND users.deleted_at IS NULL
       WHERE group_members.user_id = ${request.userId}
+        AND groups.owner_user_id = ${request.userId}
       ORDER BY groups.created_at, groups.id
       LIMIT 1
     `
+      : []
     if (group) {
       try {
         // The cap the API's gate would apply: none while billing is off.
         const allowance = plan.billingEnabled
           ? entitlementsOf(
-            effectivePlanId(
-              await billing.get(group.id),
-              new Date(),
-              plan.graceDays ?? 0,
-              plan.plans,
-            ),
+            await groupPlanId(billing, group.id, new Date(), plan.graceDays ?? 0, plan.plans),
             true,
             plan.plans,
           ).limits.maxNotes

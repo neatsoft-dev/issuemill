@@ -2,13 +2,14 @@
  * The daily digests (spy4x/ringmaster-next#340): the list of what the lead reported each night,
  * newest first, 30 at a time with "Show more", and one digest's page with its whole text. `j`/`k`
  * and Enter move through the list's rows and open one; on a digest's page `[` opens the older
- * digest and `]` the newer. The text is agent text: it stays escaped text on its own lines, and only
- * an address of a GitHub issue or pull request becomes a link.
+ * digest and `]` the newer. Both are agent text, never HTML. The summary renders formatted
+ * through `AgentText`; the full text stays escaped text on its own lines, and there only an address
+ * of a GitHub issue or pull request becomes a link.
  *
  * @module
  */
 import { Fragment, type JSX } from "preact"
-import { useEffect, useRef, useState } from "preact/hooks"
+import { useEffect, useRef } from "preact/hooks"
 import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
 import { CopyButton } from "@spy4x/preact-ui/copy-button"
@@ -21,6 +22,7 @@ import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { PageHeader, TOUCH_TARGET } from "@spy4x/preact-ui/page-header"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
+import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import { type DigestPage, type DigestRow, issueUrl, prLink } from "@domain/engine"
 import {
   AgentText,
@@ -30,8 +32,8 @@ import {
   ReadFailure,
   ROW_LINK,
 } from "./engine-parts.tsx"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
-import type { Navigate } from "./progressive.tsx"
+import { useWaited } from "./notes/notes-screen.tsx"
+import type { Navigate } from "./shell/progressive.tsx"
 
 /** Every fixed string of the two pages, in the spec's words. */
 export const DIGESTS_TEXT = {
@@ -63,24 +65,17 @@ export const DIGESTS_TEXT = {
 /** Where "Show more" stands: nothing asked, reading, or the last one failed. */
 export type DigestsMoreState = `idle` | `loading` | `failed`
 
-/** A link or button alone on its line: the house touch target (ui-layout rule 8). */
-const TAP = `min-h-11 sm:min-h-9`
-
 /** The widths of a digest's skeleton text lines, so they read as a ragged paragraph. */
 const LINE_WIDTHS = [`w-3/4`, `w-full`, `w-5/6`, `w-2/3`]
 
 /**
- * Nothing for {@link SKELETON_DELAY_MS}, then `rows` skeleton cards, or `lines` text lines for a
+ * Nothing for a fast read, then `rows` skeleton cards, or `lines` text lines for a
  * digest's body.
  */
 function Loading(
   { label, rows, lines }: { label: string; rows?: number; lines?: number },
 ): JSX.Element {
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const shown = useWaited(true)
   return (
     <div role="status" aria-label={label} data-e2e="digests-loading">
       {!shown
@@ -203,6 +198,7 @@ function DigestList(props: DigestsScreenProps & { digests: DigestRow[] }): JSX.E
   const list = useRef<HTMLDivElement>(null)
   const cursor = useRowCursor({
     count: digests.length,
+    rowKeys: digests.map((digest) => digest.id),
     onOpen: (index) => navigate?.(digestHref(digests[index].id)),
     enabled: singleKeys,
   })
@@ -263,7 +259,7 @@ function DigestList(props: DigestsScreenProps & { digests: DigestRow[] }): JSX.E
               : null}
             <Button
               variant="secondary"
-              class={`${TAP} min-w-48`}
+              class={`${TOUCH_HEIGHT} min-w-48`}
               busy={props.more === `loading`}
               busyLabel={DIGESTS_TEXT.loadingMore}
               onClick={() => {
@@ -422,13 +418,18 @@ function DigestBody(
   },
 ): JSX.Element {
   const format = useFormat()
-  const step = `${LINK} ${TAP} inline-flex items-center`
+  const step = `${LINK} ${TOUCH_HEIGHT} inline-flex items-center`
   return (
     <>
       {digest.summary
         ? (
           <div data-e2e="digest-summary">
-            <AgentText text={digest.summary} class="border-s-2 border-strong ps-4 font-medium" />
+            {/* Inline: its root takes the text's direction, so the line stays on the text's side. */}
+            <AgentText
+              as="span"
+              class="block border-s-2 border-strong ps-4 font-medium"
+              text={digest.summary}
+            />
           </div>
         )
         : null}

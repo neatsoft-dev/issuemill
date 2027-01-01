@@ -8,7 +8,7 @@ import { memoryLocation } from "wouter-preact/memory-location"
 import { BillingStatus, type Plan, PRO_PLAN_ID, toGroupBilling } from "@domain/billing"
 import { GroupRole } from "@domain/groups"
 import { type User, UserRole } from "@domain/identity"
-import { GROUP_PATHS, NOTE_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { GROUP_PATHS, NOTE_PATHS, OVERVIEW_PATHS, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { HomeView, type Landing, landingPath } from "./HomeView.tsx"
 import { sessionState } from "../state/session.ts"
 import { TEST_PLANS, testLimits } from "../../../../libs/domain/billing/test-plans.ts"
@@ -73,6 +73,13 @@ describe("landingPath", () => {
   it("opens the notes at once when the free plan allows something", () => {
     expect(landingPath(owner({ plans: TEST_PLANS, groups: null, billing: undefined })))
       .toBe(NOTE_PATHS.list)
+  })
+
+  it("opens the overview instead of the notes with the notes off, the plan still first", () => {
+    const off = { notes: false }
+    expect(landingPath(owner({ ...off, plans: TEST_PLANS }))).toBe(OVERVIEW_PATHS.root)
+    expect(landingPath(owner({ ...off, billing: paying }))).toBe(OVERVIEW_PATHS.root)
+    expect(landingPath(owner(off))).toBe(GROUP_PATHS.billing("g"))
   })
 
   it("never sends a member who joined someone else's group to the plan", () => {

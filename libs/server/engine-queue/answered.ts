@@ -1,16 +1,17 @@
 /**
- * Answered decisions (docs/engine-queue.md, "Answered decisions"): the owner's live answer to the
+ * Answered decisions (docs/queue-answers.md, "Answered decisions"): the owner's live answer to the
  * decision a blocked run asked queues its item again, with the question and the answer in the
  * handoff the next run reads. The wording is the old engine's (`src/asks.ts`).
- * Marked done (docs/engine-queue.md, "Marked done"): the owner's live Mark done of a blocked item
+ * Marked done (docs/queue-review.md, "Marked done"): the owner's live Mark done of a blocked item
  * or of a run's action queues that item again the same way.
- * Answered session asks (docs/engine-queue.md, "Answered session asks"): an `engine:ask` ask or a
+ * Answered session asks (docs/queue-review.md, "Answered session asks"): an `engine:ask` ask or a
  * run's injection report, which no run waits on, closes once its answer is settled on GitHub.
  *
  * @module
  */
 import type postgres from "postgres"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { waitsOnOwner } from "@server/engine-asks/ask.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { CARRIED_PREFIX } from "./carry-over.ts"
 import { IN_PROGRESS } from "./close-out.ts"
 import type { GitHub } from "./github.ts"
@@ -64,7 +65,28 @@ interface AnsweredDecision {
   note: string | null
 }
 
-/** The live answers to open decisions whose item is still blocked on the run that asked. */
+/**
+ * Open decisions or questions still waiting on this issue. The current answer counts while
+ * posting or applying it. Other answers must be past Undo. A GitHub mirror only reflects the label.
+ */
+export const pendingDecisions = (
+  sql: postgres.Sql | postgres.TransactionSql,
+  issue: string | postgres.PendingQuery<postgres.Row[]>,
+  answerId: string | postgres.PendingQuery<postgres.Row[]>,
+) =>
+  sql`
+    SELECT 1 FROM (
+      SELECT id, issue, kind, source, closed_at FROM asks
+      UNION ALL SELECT id, issue, kind, source, closed_at FROM engine_asks
+    ) o
+    WHERE lower(o.issue) = lower(${issue}) AND o.closed_at IS NULL
+      AND o.kind IN ('decision', 'question') AND o.source NOT LIKE 'github:question:%'
+      AND NOT EXISTS (
+        SELECT 1 FROM ask_answers WHERE ask_id = o.id AND undone_at IS NULL
+          AND (id = ${answerId} OR commented_at IS NOT NULL OR applied_at IS NOT NULL)
+      )`
+
+/** A blocked run's live answers, once no other decision on the issue needs an answer. */
 const liveAnswers = (sql: postgres.Sql | postgres.TransactionSql) =>
   sql`
     FROM ask_answers ans
@@ -72,7 +94,8 @@ const liveAnswers = (sql: postgres.Sql | postgres.TransactionSql) =>
     JOIN queue_items q ON q.run_id = a.run_id
     WHERE ans.undone_at IS NULL AND ans.kind = 'answer'
       AND a.closed_at IS NULL AND a.kind = 'decision' AND a.source = 'run:' || a.run_id::text
-      AND q.status = ${QueueStatus.Blocked}`
+      AND q.status = ${QueueStatus.Blocked}
+      AND NOT EXISTS (${pendingDecisions(sql, sql`q.issue`, sql`ans.id`)})`
 
 /** What {@link readyAnswers} found: the issues to apply, and one line per issue that must wait. */
 export interface ReadyAnswers {
@@ -82,14 +105,14 @@ export interface ReadyAnswers {
 
 /**
  * "The same block", for a Mark done of a blocked item (`ans`) and the item (`q`) it is joined to:
- * the item's `updated_at` is still the time the owner saw, or the answer stored a reason and the
- * item has it, as it is or as the carry-over writes it (`fromOldQueue`), because a later
- * write moves `updated_at` while the block stays. An item blocked again for another reason is a
- * new block. Now's `sameReason` (`engine-overview/waiting.ts`) matches by the same rule; change
- * them together.
+ * the item's `blocked_at` is the time the owner saw, or the answer stored a reason and the item has
+ * it, as it is or as the carry-over writes it (`fromOldQueue`), which covers an answer that holds
+ * another time of the same block: one stored before `blocked_at`, or given on the old queue's row
+ * before the carry-over. An item blocked again for another reason is a new block. Now's
+ * `sameReason` (`engine-overview/waiting.ts`) matches by the same rule; change them together.
  */
 const SAME_BLOCK = (sql: postgres.Sql | postgres.TransactionSql) =>
-  sql`(q.updated_at = ans.blocked_since OR (ans.blocked_reason IS NOT NULL
+  sql`(q.blocked_at = ans.blocked_since OR (ans.blocked_reason IS NOT NULL
     AND q.reason IN (ans.blocked_reason, ${CARRIED_PREFIX}::text || 'blocked: ' || ans.blocked_reason)))`
 
 /**
@@ -113,22 +136,24 @@ const doneIssues = (sql: postgres.Sql) =>
 
 /**
  * The blocked items a run's live evidence ({@link applyEvidence}) would queue again: the issue's
- * item is blocked with the reason the run saw. `updated_at` is no key, since the tick moves it.
+ * item is blocked with the reason the run saw, and does not wait on the owner's answer, which no
+ * run's evidence replaces. `updated_at` is no key, since the tick moves it.
  */
 const EVIDENCE_MATCH = (sql: postgres.Sql | postgres.TransactionSql) =>
   sql`
     FROM queue_evidence ev
     JOIN queue_items q ON lower(q.issue) = lower(ev.issue) AND q.status = ${QueueStatus.Blocked}
       AND q.reason IS NOT DISTINCT FROM ev.reason
-    WHERE ev.applied_at IS NULL`
+    WHERE ev.applied_at IS NULL AND NOT ${waitsOnOwner(sql)}`
 
 /**
- * Takes `needs-decision` off each issue with a live answer, or a live Mark done or evidence that
+ * Takes `needs-decision` off each issue with no decision left pending after a live answer,
+ * or a live Mark done or evidence that
  * would queue its item again, because the plan refuses an issue that carries it. A Mark done of an item that names
  * no run also takes `in-progress` off: no run the engine knows of claims that issue, the owner's
  * Mark done releases it, and no later pass then drops the item for that label; so does recorded
  * evidence. Runs outside the
- * tick's transaction, so no row lock is held during a `gh` call. An issue GitHub fails on is left
+ * tick's transactions, so no row lock is held during a `gh` call. An issue GitHub fails on is left
  * out, so its item stays blocked and the next pass tries again.
  */
 export async function readyAnswers(sql: postgres.Sql, github: GitHub): Promise<ReadyAnswers> {
@@ -171,8 +196,9 @@ export async function readyAnswers(sql: postgres.Sql, github: GitHub): Promise<R
  * decision has a live answer, at rank 0 with its `attempts` and `run_id` kept, and closes that ask.
  * An answer that arrived after that read waits for the next pass. The `run_id` tells the tick that
  * the lead's `in-progress` label, still on the issue, is this item's own claim. Answers one line per
- * item. The rows stay locked until the tick commits, so an Undo either lands first, which fails this
- * pass, or waits and finds the ask closed. A second call finds no open ask and changes nothing.
+ * item. The rows stay locked until the start writes commit, so an Undo either lands first, which
+ * leaves the item blocked, or waits and finds the ask closed. A second call finds no open ask and
+ * changes nothing.
  */
 export async function applyAnswers(
   tx: postgres.TransactionSql,
@@ -240,7 +266,7 @@ interface DoneAction {
  * Queues `issue`'s blocked item again as an answered decision's is, at rank 0 with `attempts` and
  * `run_id` kept, and `section` after its `handoff`. Answers whether a row changed.
  */
-async function requeue(
+export async function requeue(
   tx: postgres.TransactionSql,
   now: Date,
   issue: string,
@@ -256,7 +282,7 @@ async function requeue(
 }
 
 /**
- * Applies the owner's live Mark done answers (docs/engine-queue.md, "Marked done"). One to a
+ * Applies the owner's live Mark done answers (docs/queue-review.md, "Marked done"). One to a
  * blocked item queues that item again when it is still the same block ({@link SAME_BLOCK}), at
  * rank 0 with its `attempts` and `run_id` kept and the done section in its handoff, and sets
  * `applied_at` of every live answer to that block, so an item is queued once; one to a run's
@@ -264,9 +290,9 @@ async function requeue(
  * Either sets the answer's `applied_at`. Only an item of a `ready` issue ({@link readyAnswers})
  * is queued: an answer whose item's issue is not ready waits for the next pass. A Mark done whose
  * item is no longer the same block stays live and changes nothing; one to any other ask is
- * not this function's. The answer and ask rows stay locked until the tick commits, so an Undo
- * either lands first, which fails this pass, or waits and finds the answer applied. A second call
- * finds nothing live and changes nothing. Answers one line per applied item or action.
+ * not this function's. The answer and ask rows stay locked until the start writes commit, so
+ * an Undo either lands first, which changes nothing here, or waits and finds the answer applied. A
+ * second call finds nothing live and changes nothing. Answers one line per applied item or action.
  */
 export async function applyDone(
   tx: postgres.TransactionSql,
@@ -346,14 +372,15 @@ interface EvidenceRow {
 }
 
 /**
- * Applies the live evidence runs recorded for blocked items (docs/engine-queue.md, "Recorded
+ * Applies the live evidence runs recorded for blocked items (docs/queue-review.md, "Recorded
  * evidence"): an item of a `ready` issue ({@link readyAnswers}) that is still blocked with the
  * reason the run saw is queued again, at rank 0 with its `attempts` and `run_id` kept and the
- * evidence section in its handoff. The open asks of the run it names close, and the evidence
- * is marked applied. An item blocked again with another reason, or no longer blocked, keeps its
- * evidence unapplied and changes nothing. At most one live row exists for a block (the unique
- * index), so no second row meets an item already queued. The rows stay locked until the tick
- * commits. A second call finds nothing live and changes nothing. Answers one line per applied row.
+ * evidence section in its handoff. The open action asks of the run it names close, and the evidence
+ * is marked applied. An item blocked again with another reason, no longer blocked, or whose run
+ * waits on the owner's answer keeps its evidence unapplied and changes nothing. At most one live
+ * row exists for a block (the unique index), so no second row meets an item already queued. The
+ * rows stay locked until the start writes commit. A second call finds nothing live and changes
+ * nothing. Answers one line per applied row.
  */
 export async function applyEvidence(
   tx: postgres.TransactionSql,
@@ -374,7 +401,8 @@ export async function applyEvidence(
       await tx`
         UPDATE asks SET answer = ${`Done by run ${row.runId}.\n\n${row.evidence}`},
           answered_at = ${now}, closed_at = ${now}
-        WHERE run_id = ${row.itemRun} AND closed_at IS NULL AND source = 'run:' || run_id::text`
+        WHERE run_id = ${row.itemRun} AND closed_at IS NULL AND kind = 'action'
+          AND source = 'run:' || run_id::text`
     }
     await tx`UPDATE queue_evidence SET applied_at = ${now} WHERE id = ${row.id}`
     lines.push(`evidence applied: ${row.issue}`)
@@ -394,14 +422,14 @@ interface SessionAnswer {
 }
 
 /**
- * Closes each open ask raised by `engine:ask` (source `ask:session` or `ask:<run id>`) and each
- * run's open injection report whose live answer is settled on GitHub (docs/engine-queue.md,
+ * Closes each open ask raised by `engine:ask` (source `ask:…`) and each
+ * run's open injection report whose live answer is settled on GitHub (docs/queue-review.md,
  * "Answered session asks"): `commented_at` is set, or nothing will ever post or file the answer,
  * because the ask has no issue and is `outside` or `injection` or has a blank note. The ask keeps
  * the answer's text, as an answered decision does; a Mark done also sets the answer's `applied_at`.
- * No queue item and no GitHub issue is touched. The rows stay locked until the tick commits, so an
- * Undo either lands first, which leaves the ask open, or waits and finds the ask closed. A second
- * call finds no open ask and changes nothing. Answers one line per closed ask.
+ * No queue item and no GitHub issue is touched. The rows stay locked until the start writes commit,
+ * so an Undo either lands first, which leaves the ask open, or waits and finds the ask closed. A
+ * second call finds no open ask and changes nothing. Answers one line per closed ask.
  */
 export async function closeSessionAsks(tx: postgres.TransactionSql, now: Date): Promise<string[]> {
   const rows = await tx<SessionAnswer[]>`

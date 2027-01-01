@@ -10,6 +10,8 @@ You need:
 
 ![Seed's apps, services and libraries](architecture.svg)
 
+[Open the diagram at full size](architecture.svg).
+
 ## The apps
 
 | App           | What it is                                                                         |
@@ -19,13 +21,15 @@ You need:
 | `apps/mpa`    | The public website. It renders on the server and works without JavaScript          |
 | `apps/api`    | Hono: REST, the call route, the WebSocket, auth and CQRS dispatch                  |
 | `apps/worker` | Runs the outbox jobs: mail, Telegram notices, data exports and the nightly cleanup |
+| `apps/android` | The Android app: opens the hosted SPA ([The Android app](android.md))             |
+| `apps/ios`    | The iOS app: opens the hosted SPA ([The iOS app](ios.md))                          |
 
 The MPA has no session. It reads the API for the blog, contact links and the newsletter. [Seed's
 apps](apps.md) says which apps a product keeps.
 
 ## The data
 
-Postgres 18 is the source of truth; the apps reach it through PgBouncer. A browser's data is a
+Postgres 19 is the source of truth; the apps reach it through PgBouncer. A browser's data is a
 local copy in IndexedDB, filled by a pull of what changed since its cursor
 ([offline.md](offline.md)).
 
@@ -39,7 +43,16 @@ write is versioned and idempotent ([ADR 002](decisions/002-realtime-transport-an
 | Valkey   | Rate limits, passkey and sign-in-provider flows, the operation budget, the API cache |
 | Garage   | Uploaded files, an S3 store, with the `files` profile                                |
 
-A migration only adds. One that rewrites rows is idempotent and safe to rerun during a rollout.
+A migration that drops a table or column ships only after the code that stopped reading it.
+Deploy checks staged files against migration history while the old API serves. It names missing
+files and stops before switching. A first install skips this check. After the switch the old API
+and worker stop, then the migration service checks again under lock before applying pending SQL.
+Rewriting rows must be idempotent. Rolling back code never restores dropped data.
+
+To target older code, restore the application and its migration files on a branch that retains
+the current deploy and migration tools. Review compatibility with the live schema before using
+`--allow-missing-migrations` for one deploy. Edited and renamed migrations still fail.
+See `docs/deploy-updates.md`, “Roll back”.
 
 ## The libraries
 
@@ -57,17 +70,17 @@ Every group, including the one made at sign-up, uses one authorization and sync 
 
 ## Mail subscriptions
 
-Visitors join a mailing list through `@spy4x/server/subscribers`. Issuemill ships one list, `news`. A
-product adds more in `SUBSCRIBER_LISTS` (`libs/domain/subscribers`), with no schema change.
+Visitors join a mailing list through `@spy4x/server/subscribers`. Issuemill ships one list, `news`.
+A product adds more in `SUBSCRIBER_LISTS` (`libs/domain/subscribers`), with no schema change.
 
 The API writes a `subscription_requests` row and an outbox job. Only the worker signs links and
 sends mail, as with a password reset.
 
-| Job                        | Queued by                                         | The worker                                          |
-| -------------------------- | ------------------------------------------------- | --------------------------------------------------- |
-| `subscribers.confirm-mail` | `POST /api/subscribers`, alike for any address    | Signs the confirm token, sends, deletes the request |
-| `subscribers.welcome-mail` | A successful confirm                              | Sends the welcome, if the address is still listed   |
-| `subscribers.send-issue`   | `deno task subscribers:send <list> <issue.json>`  | Sends the issue; a retry mails only who missed it   |
+| Job                        | Queued by                                                       | The worker                                          |
+| -------------------------- | --------------------------------------------------------------- | --------------------------------------------------- |
+| `subscribers.confirm-mail` | `POST /api/subscribers`, alike for any address                  | Signs the confirm token, sends, deletes the request |
+| `subscribers.welcome-mail` | A successful confirm                                            | Sends the welcome, if the address is still listed   |
+| `subscribers.send-issue`   | `subscribers:send` ([how](development.md#mailing-list-issues))  | Sends the issue; a retry mails only who missed it   |
 
 | Setting                        | What it does                                                    |
 | ------------------------------ | --------------------------------------------------------------- |
@@ -87,25 +100,54 @@ and the worker drops subscriber jobs.
 - **One-click unsubscribe.** `POST /api/subscribers/unsubscribe` is the RFC 8058 target. A mail
   client's post passes, and a cross-site browser post gets 403. It accepts only the version 2
   tokens the worker signs.
-- **Rate limits.** Per address on subscribing and on every token check, and three confirm mails an
-  hour per e-mail address. Valkey keys the budget by an HMAC, so it holds no address.
+- **Rate limits.** Per address on subscribing and on every token check, three confirm mails an
+  hour per e-mail address, three per form ticket, and 30 an hour for the whole site. Over a mail
+  limit the answer is the same 202, and nothing is sent. Valkey keys the address budget by an
+  HMAC and the ticket budget by a hash, so it holds no address and no ticket. The request that
+  spends the site's last mail of the hour logs a warning, without the address.
+- **Bots.** Every public form that mails an address nobody has confirmed yet (the newsletter,
+  password sign-up, the sign-in code and forgot password) carries a honeypot field. A post with
+  the field missing or filled gets the usual 400 and no mail. **A new form of that kind needs it
+  too**: `honeypotSchema` (`@domain/identity`) in its route's schema, and `honeypotField()`
+  (`@spy4x/preact-ui/honeypot`) in its form, read with `libs/ui/shell/honeypot.tsx` in the SPA.
+- **Form tickets.** The newsletter forms also post a `ticket`: the MPA asks
+  `GET /api/subscribers/ticket` for one on each HTML page view while subscriptions are on.
+  The SPA asks when its form opens. If the MPA gets no ticket within 300 ms, it hides signup
+  and pauses ticket requests for five seconds. A client that does not ask for `text/html` by name,
+  such as a crawler, gets `/subscribe` with its text and no form. The MPA never caches or reuses a
+  ticket response.
+  The ticket is signed with a key derived from `SUBSCRIBERS_SECRET` and lasts a day. The API mails
+  only for a ticket at least two seconds old, so a script that posts without opening the form
+  gets a 202 and no mail. A person who submits faster is never told "sent" for nothing: the SPA
+  holds the request until the ticket is old enough, and the MPA shows the form again, address
+  filled in, with "Couldn't send the link".
 - **Cleanup.** The nightly cleanup removes requests older than a day.
 
 **Issues.** `subscribers:send` runs in the worker container and reads `{ id, subject, preheader?,
-blocks }`. Each block is a `heading`, a `paragraph`, a `list` or a `button`. Rerunning the same
-`id` mails only who has not got it. In development the mail lands in `dev_mail`, without the
+blocks }`. Each block is a `heading`, a `paragraph`, a `list`, a `button` or an `image`
+(`{ src, alt, href }`: a picture linked to `href`; `src` is an `https:` or `http:` address in plain
+ASCII, or the send stops with an error). Rerunning the same
+`id` mails only who has not got it. Apply the `subscriber_send_recipients` and
+`subscriber_send_failures` migrations before starting the upgraded worker or API. The send log reads
+marks from the first table and from `subscriber_sends.recipients` for issues already in progress. An
+address the mail server refuses for good is noted in the second table and skipped for the rest of
+that issue; a temporary refusal is retried.
+In development the mail lands in `dev_mail`, without the
 `List-Unsubscribe` header.
 
 ## Operation budget
 
 Every operation spends one unit of its caller's budget before it runs
 (`apps/api/middlewares/operation-rate-limits.ts`). That covers `POST /api/call/<name>`, the socket
-and every signed-in REST write. Without it, anyone could fill the disk with notes in a loop, since
-plan caps are lifted when billing is off.
+and signed-in REST writes and list reads. Without it, anyone could fill the disk with notes in a
+loop, since plan caps are lifted when billing is off.
 
 The REST writes left out are those under `/api/auth`, `/api/admin` and `/api/call`, which is
-already counted. REST reads are not budgeted. The budget lives in Valkey, so it holds across API
-processes.
+already counted. REST list reads (`GET` and `HEAD`) spend the same query budget as the socket and
+`/api/call`. This covers groups (including deleted groups), group members, changes, notes, tags,
+invitations (including `/api/invitations/mine`), imports, activity, notifications, push devices,
+tokens and app credentials. Other REST reads spend no operation budget. Valkey shares the budget
+across API processes.
 
 | Who                        | Counted by                          | Commands a minute | Queries a minute |
 | -------------------------- | ----------------------------------- | ----------------- | ---------------- |
@@ -120,11 +162,11 @@ processes.
 | `GUEST_OPERATION_QUERIES_PER_MINUTE`  | 300     |
 
 - **Guests by address.** A guest account costs a click, so more guest accounts give no more
-  writes. The address is read as the guest-start limit reads it (`signUpClient`). Behind
-  Cloudflare's proxy, every guest through one Cloudflare edge shares one budget.
+  writes. The address is read as the guest-start limit reads it (`signUpClient`).
 - **The refusal.** A call past the budget gets `rate_limited` (429), "Too many requests. Wait a
-  minute", and its handler does not run. A refused REST write also carries `Retry-After`. The SPA's
-  offline queue keeps the write and sends it again later.
+  minute", and its handler does not run. REST and `/api/call` send `Retry-After` in whole seconds,
+  rounded up from the remaining wait. The SPA's offline queue keeps the write and sends it again
+  later.
 - **Store outage.** When Valkey cannot be reached, calls pass and the failure is logged.
 
 ## Next

@@ -8,9 +8,9 @@ import {
   withUnauthorizedHook,
 } from "@spy4x/realtime/calls"
 import { apiFetch as send } from "@spy4x/platform/api"
-import { errorText, translatedError } from "@ui/message.ts"
+import { errorText, translatedError } from "@ui/shell/message.ts"
 import { languages } from "../i18n.ts"
-import { sessionState } from "./session.ts"
+import { clearSession, sessionState } from "./session.ts"
 
 /**
  * What is this app's about the calls port (ADR 003): where the call route is, which user a call is
@@ -27,7 +27,7 @@ export const CALL_BASE_URL = "/api/call"
  */
 export function signOutPage(): void {
   if (sessionState.value.user === null && !sessionState.value.isMfaRequired) return
-  sessionState.value = { ...sessionState.value, user: null, isMfaRequired: false }
+  clearSession()
 }
 
 /** What {@link createAppCallPort} is built from. */
@@ -116,11 +116,16 @@ export function canCallAs(
  * A page with nobody signed in names nobody and is never signed out by an answer: the start-up
  * read of `/api/auth/me`, the second-factor step and sign-in itself work as they always did.
  *
+ * A request whose caller already names a user (an owed sign-out, made for the user who signed out
+ * offline) is sent as it is, and its 401 does not sign this page out: it says the session is not
+ * that user's, which says nothing about this page's user.
+ *
  * A refusal's `message` comes back in the page's language, translated by its code through the
  * `errors` catalog, so a store shows it as it is.
  */
 export async function apiAsUser<T>(path: string, init?: RequestInit, fetcher: typeof send = send) {
-  const userId = sessionState.value.user?.id
+  const named = new Headers(init?.headers).has(REALTIME_USER_HEADER)
+  const userId = named ? undefined : sessionState.value.user?.id
   const result = userId === undefined
     ? await fetcher<T>(path, init)
     : await fetcher<T>(path, { ...init, headers: asUser(userId, init?.headers) })
@@ -146,7 +151,7 @@ export async function fetchAsUser(
   return response
 }
 
-/** The caller's headers with the page's user named beside them. */
-function asUser(userId: number, given?: HeadersInit): Record<string, string> {
+/** The caller's headers with `userId` named beside them, as the user the request is sent for. */
+export function asUser(userId: number, given?: HeadersInit): Record<string, string> {
   return { ...Object.fromEntries(new Headers(given)), [REALTIME_USER_HEADER]: String(userId) }
 }

@@ -81,9 +81,6 @@ export enum DecisionKind {
   Plan = 16,
 }
 
-/** The kinds that choose an item for a lead run, recorded in shadow mode or off it. */
-export const START_KINDS = [DecisionKind.WouldStart, DecisionKind.Start]
-
 /** The kinds that choose a parked run to continue, recorded in shadow mode or off it. */
 export const CONTINUE_KINDS = [DecisionKind.WouldContinue, DecisionKind.Continue]
 
@@ -97,12 +94,6 @@ export const RED_MAIN_KINDS = [
 
 /** The kinds the release step records. */
 export const RELEASE_KINDS = [DecisionKind.WouldHoldRelease, DecisionKind.WouldReleaseStep]
-
-/**
- * The kinds the shadow report's queue comparison leaves out: they sit beside an item's other rows
- * and say nothing about whether it would start.
- */
-export const UNCOMPARED_KINDS = [...RED_MAIN_KINDS, ...RELEASE_KINDS]
 
 /**
  * Why an item the old tick merges in code is skipped: its queue row has a PR to merge once the
@@ -121,25 +112,6 @@ export const RELEASING = `the tick finishes its release`
  * code, so it takes no lead slot (spy4x/ringmaster-prototype#449).
  */
 export const WATCHING = `the tick watches its pipeline until it settles`
-
-/**
- * How the skip of an item the queue holds as waiting begins, in a pass that never walks it; the
- * tick writes {@link waitsInQueue}, which names the wait. Rows written before
- * spy4x/issuemill#1214 hold the bare text.
- */
-export const WAITS_IN_QUEUE = `it waits in the new queue`
-
-/**
- * Why a waiting item is skipped: {@link WAITS_IN_QUEUE} and what it waits on, as stored, or, when
- * it names nothing, that it waits until its issue changes or for 24 hours, as `requeueWaiting`
- * (`build.ts`) then queues it again. A `cycle` ({@link waitCycle}) is named after the waits.
- */
-export function waitsInQueue(waitsOn: readonly string[], cycle?: readonly string[] | null): string {
-  const reason = waitsOn.length > 0
-    ? `${WAITS_IN_QUEUE} on ${waitsOn.join(`, `)}`
-    : `${WAITS_IN_QUEUE} until its issue changes or for 24 hours: it names nothing it waits on`
-  return cycle ? `${reason}; a wait cycle holds it: ${cycle.join(` → `)}` : reason
-}
 
 /**
  * The shortest wait cycle from `issue` back to itself, each item named as its row stores it, or
@@ -173,10 +145,6 @@ export function waitCycle(
   }
   return null
 }
-
-/** Whether `reason` is a skip for a wait in the queue: bare, as old rows hold it, or named. */
-export const isWaitInQueue = (reason: string) =>
-  reason === WAITS_IN_QUEUE || reason.startsWith(`${WAITS_IN_QUEUE} `)
 
 /**
  * How the skip of a parked item whose pipeline still runs begins. The tick writes it only after
@@ -221,6 +189,12 @@ export const UNBLOCK = `unblock:`
 /** Whether an item with `source` was queued to unblock another one. */
 export const isUnblock = (source: string) => source.startsWith(UNBLOCK)
 
+/** The source of an item queued to continue its idle unfinished pull request (`unfinished.ts`). */
+export const UNFINISHED = `unfinished`
+
+/** Whether the queue keeps an item with `source`, its rank and its source outside the plan. */
+export const keptOutsidePlan = (source: string) => isUnblock(source) || source === UNFINISHED
+
 /** The reason a waiting item records: `blocked by a, b`. */
 export const blockedReason = (refs: readonly string[]) => `blocked by ${refs.join(`, `)}`
 
@@ -233,14 +207,18 @@ export interface QueueItem {
   project: string
   title: string
   source: string
-  /** Lower goes first; 0 is an unblock item. */
+  /** Lower goes first within a project. Rank 0 marks an unblock item. */
   rank: number
   status: QueueStatus
   reason: string | null
   waitsOn: string[]
+  /** When it began to wait on `waitsOn`, as stored: not set on a row this pass made or moved. */
+  waitingSince?: Date | null
   exclusive: boolean
   /** When the row was last written; `null` for a row this tick made. */
   updatedAt: Date | null
+  /** A repeated park keeps its deadline in lease_until while queued. */
+  retryAt?: Date
   /** What the last run left for the next one. Only `settle.ts` writes it. */
   handoff: string | null
   /** Failed runs on this item. Only `settle.ts` and `expireClaims` write it. */
@@ -252,6 +230,13 @@ export interface QueueItem {
    * to that run's decision queues it again, and after a failed start or an expired lease.
    */
   runId: string | null
+}
+
+/** Why a repeated park takes no slot yet, or null once its handoff can resume. */
+export function parkHold(item: Pick<QueueItem, `retryAt` | `reason`>, now: Date): string | null {
+  if (!item.retryAt || item.retryAt <= now) return null
+  const summary = item.reason ? `: ${item.reason}` : ``
+  return `parked again without a wake, retry at ${item.retryAt.toISOString()}${summary}`
 }
 
 /** What the engine did with a parked run of a live project (`tick_parked_events.kind`). */
@@ -288,8 +273,6 @@ export interface Decision {
    * starter marks the run (`runs.finishing`).
    */
   finishing?: true
-  /** The starter reserves the CI backlog's one red-main fix slot for this run. */
-  redFix?: true
   /** What a `plan` decision's planning run plans; not stored, the starter briefs it. */
   plan?: PlanStart
   /**

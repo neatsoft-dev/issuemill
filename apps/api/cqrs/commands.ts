@@ -9,6 +9,8 @@ import {
   User,
   type UserPushTokenPublic,
 } from "@domain/identity"
+import type { WeeklyDigestSetting, WeeklyDigestState } from "@domain/notifications"
+import type { FeedbackFields, FeedbackSendResult } from "@domain/feedback"
 import type { PushSubscribeRequest } from "@spy4x/platform/model"
 import type { SettingsSaveResult } from "@spy4x/platform/universal/settings"
 import type {
@@ -28,6 +30,7 @@ import type {
   RunStop,
   TestPushRequest,
   WaitingAnswer,
+  WorkstationCpuChange,
 } from "@domain/engine"
 export interface UserProfileUpdatePayload {
   actor: Actor
@@ -91,6 +94,35 @@ export interface PreferencesDevicePayload {
 export class PreferencesDeviceCommand implements Command<PreferencesDevicePayload, void> {
   __resultType?: void
   constructor(public data: PreferencesDevicePayload) {}
+}
+
+export interface WeeklyDigestSavePayload {
+  actor: Actor
+  /** Checked against `weeklyDigestSettingSchema` before the command is made. */
+  setting: WeeklyDigestSetting
+  /** Makes a retry of this command safe; see the idempotency middleware on the command bus. */
+  idempotencyKey?: string
+}
+
+/** The actor turns their weekly digest off, or on at a weekday, hour and zone. */
+export class WeeklyDigestSaveCommand
+  implements Command<WeeklyDigestSavePayload, WeeklyDigestState> {
+  __resultType?: WeeklyDigestState
+  constructor(public data: WeeklyDigestSavePayload) {}
+}
+
+export interface FeedbackSendPayload {
+  actor: Actor
+  /** Checked by `parseFeedback` before the command is made. */
+  fields: FeedbackFields
+  /** Makes a retry of this command safe; see the idempotency middleware on the command bus. */
+  idempotencyKey?: string
+}
+
+/** The actor sends feedback from the app. */
+export class FeedbackSendCommand implements Command<FeedbackSendPayload, FeedbackSendResult> {
+  __resultType?: FeedbackSendResult
+  constructor(public data: FeedbackSendPayload) {}
 }
 
 export interface PushRegisterPayload {
@@ -229,6 +261,12 @@ export class EnginePauseSetCommand implements Command<EngineWritePayload, PauseC
   constructor(public data: EngineWritePayload) {}
 }
 
+/** An administrator pauses or resumes one account (docs/engine-pause.md). */
+export class EngineAccountPauseSetCommand implements Command<EngineWritePayload, PauseChange> {
+  __resultType?: PauseChange
+  constructor(public data: EngineWritePayload) {}
+}
+
 /** An administrator turns Live on or off for a project (docs/engine-projects.md). */
 export class EngineProjectLiveCommand implements Command<EngineWritePayload, ProjectLiveChange> {
   __resultType?: ProjectLiveChange
@@ -280,9 +318,16 @@ export class EngineCeilingSetCommand implements Command<EngineWritePayload, Ceil
   constructor(public data: EngineWritePayload) {}
 }
 
-/** An administrator sets the new engine's own load-hold limits (docs/engine-queue.md). */
+/** An administrator sets the new engine's own load-hold limit (docs/queue-limits.md). */
 export class EngineLoadLimitsSetCommand implements Command<EngineWritePayload, LoadLimitsChange> {
   __resultType?: LoadLimitsChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator sets the CPU budgets shared by all groups. */
+export class EngineWorkstationCpuSetCommand
+  implements Command<EngineWritePayload, WorkstationCpuChange> {
+  __resultType?: WorkstationCpuChange
   constructor(public data: EngineWritePayload) {}
 }
 

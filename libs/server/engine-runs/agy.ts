@@ -14,7 +14,7 @@ import { RESULT_JSON_SCHEMA, type RunOutcome, toOutcome } from "./answer.ts"
 import { quoted } from "./claude-args.ts"
 import { type Call, callCost, type Usage } from "./cost.ts"
 import type { LimitRefusal } from "./limit-refusal.ts"
-import { type LineFiles, readLines } from "./lines.ts"
+import { collectToolInput, type LineFiles, parse, readLines, strings, tokens } from "./lines.ts"
 import type { Run } from "./run.ts"
 import { ACTIVITY_MAX, type StreamFacts, type StreamState } from "./stream.ts"
 
@@ -44,6 +44,30 @@ export function agyModel(model: string): string {
 }
 
 /**
+ * The settings a planning run gets as `--settings`. `--mode plan --sandbox` alone is not enough: on
+ * a host whose settings approve every tool, such a run still wrote files, read a `.env` and had
+ * network. Every action is denied by name, because one left to ask ends a headless run without an
+ * answer. No action covers web search or starting a subagent, so both stay
+ * possible; a subagent runs under the same denials.
+ */
+export const AGY_PLAN_SETTINGS = {
+  toolPermission: `strict`,
+  allowNonWorkspaceAccess: false,
+  permissions: {
+    allow: [],
+    ask: [],
+    deny: [
+      `read_file(*)`,
+      `write_file(*)`,
+      `command(*)`,
+      `read_url(*)`,
+      `execute_url(*)`,
+      `mcp(*)`,
+    ],
+  },
+}
+
+/**
  * The `agy` command line of `run`; the brief comes on standard input as one stream-json `user`
  * message ({@link agyStdin}). Since `agy` 1.5.27 `-p` takes the prompt as its value, so a brief
  * there would hit the 128 KiB limit on one argument; `--input-format stream-json` reads it from
@@ -51,7 +75,7 @@ export function agyModel(model: string): string {
  * schema inline, and its root is an object, as `agy` requires. Budget and turns have no flag: the
  * supervisor stops the run on its estimate. The owner's messages and the stop flag reach the model
  * through the `PreInvocation` hook ({@link AGY_HOOKS}), not through a flag, so `paths` is unused
- * here.
+ * here. A planning run is sandboxed under {@link AGY_PLAN_SETTINGS}; any other skips permissions.
  *
  * Throws for a read run, which keeps running on Claude Code because `agy` has no per-command allow
  * list, and for a resumed run, which Antigravity cannot fork under a new id.
@@ -73,7 +97,9 @@ export function agyArgs(run: Run, _paths: AgentPaths): string[] {
     `--model`,
     model,
     ...effort,
-    `--dangerously-skip-permissions`,
+    ...(run.mode === RunMode.Plan
+      ? [`--mode`, `plan`, `--sandbox`, `--settings`, JSON.stringify(AGY_PLAN_SETTINGS)]
+      : [`--dangerously-skip-permissions`]),
   ]
 }
 
@@ -84,8 +110,6 @@ export function agyArgs(run: Run, _paths: AgentPaths): string[] {
 export function agyStdin(text: string): string {
   return `${JSON.stringify({ event: `user`, message: { role: `user`, content: text } })}\n`
 }
-
-const tokens = `0 <= number.integer <= 1000000000000`
 
 /** The token counts `agy` writes on each step and, as a running total, on its result. */
 const AgyUsage = type({
@@ -135,14 +159,6 @@ const Result = type({
     "usage?": AgyUsage,
   },
 })
-
-function parse(line: string): unknown {
-  try {
-    return JSON.parse(line)
-  } catch {
-    return undefined
-  }
-}
 
 /**
  * The outcome of a `result` event: the answer checked by `toOutcome`, the subtype `success` for
@@ -247,6 +263,42 @@ export function readAgyRefusal(
   const refused = failed ||
     stderr.some((line) => line.includes(`AGY_ERROR`) && QUOTA_TEXT.test(line))
   return refused ? { resetsAt: null, weeklyReset: null, signIn: false } : null
+}
+
+/** The lines of the stream the tool-input reader knows. */
+const Envelope = type({ event: `'init' | 'step_update' | 'result'` })
+const OwnParameters = type({
+  event: `'step_update'`,
+  step_update: { tool_info: { parameters: `unknown` } },
+})
+const OwnSubagents = type({
+  event: `'step_update'`,
+  step_update: {
+    subagent_info: {
+      subagents: type({ "initial_prompt?": `unknown`, "workspace_uris?": `unknown` }).array(),
+    },
+  },
+})
+
+/**
+ * `Agent.ownToolInput` (agent.ts) for Antigravity: a tool's parameters and a subagent's prompt and
+ * workspaces, in any state of the step. Tool output, errors, the model's text and `init`'s working
+ * folder are left out.
+ */
+export function agyToolInput(events: string): string | null {
+  return collectToolInput(events, (value) => {
+    if (Envelope(value) instanceof type.errors) return null
+    const own: string[] = []
+    const tool = OwnParameters(value)
+    if (!(tool instanceof type.errors)) own.push(...strings(tool.step_update.tool_info.parameters))
+    const step = OwnSubagents(value)
+    if (!(step instanceof type.errors)) {
+      for (const { initial_prompt, workspace_uris } of step.step_update.subagent_info.subagents) {
+        own.push(...strings([initial_prompt, workspace_uris]))
+      }
+    }
+    return own
+  })
 }
 
 /** The account identifier used to locate child transcripts. Plain agy needs no folder. */
@@ -433,6 +485,9 @@ export const agyHookFile = (runDir: string): string => `${runDir}/agy-hook.sh`
 /**
  * The run's `PreInvocation` hook, plain `sh`. Before each model call it hands the model the owner's
  * messages, each once, then the stop flag's text while the flag exists, as one system message.
+ * A shown message's file is renamed to `.read`, as {@link messageHookCommand} does. A subagent's
+ * call, whose `rootConversationId` differs from its `conversationId`, leaves the messages for the
+ * lead; with either id missing they are shown.
  * Its output is JSON, so each text is put on one line with `\` and `"` escaped and other control
  * characters dropped. With nothing to say it prints `{}`.
  */
@@ -440,7 +495,15 @@ export function agyHookScript(paths: AgentPaths): string {
   return [
     `f=${quoted(paths.stopFlag)}; d=${quoted(paths.messages)}; t=""`,
     String.raw`esc() { tr '\n\t\r' '   ' | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }`,
-    `for m in "$d"/*.msg; do [ -e "$m" ] || continue; t="$t$(esc < "$m") "; rm -f "$m"; done`,
+    `id() { printf %s "$in" |`,
+    String.raw`  sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p"; }`,
+    `set -- "$d"/*.msg`,
+    `if [ -e "$1" ]; then in=$(cat); r=$(id rootConversationId); c=$(id conversationId)`,
+    `  if [ -z "$r" ] || [ -z "$c" ] || [ "$r" = "$c" ]; then`,
+    `    for m; do [ -e "$m" ] || continue; t="$t$(esc < "$m") "`,
+    `      mv -f "$m" "\${m%.msg}.read" 2>/dev/null; done`,
+    `  fi`,
+    `fi`,
     `[ -e "$f" ] && t="$t$(esc < "$f")"`,
     `[ -n "$t" ] || { echo '{}'; exit 0; }`,
     String.raw`printf '{"injectSteps":[{"systemMessage":{"systemMessage":"%s"}}]}\n' "$t"`,

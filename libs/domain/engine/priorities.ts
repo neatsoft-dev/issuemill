@@ -13,21 +13,12 @@ export const DEFAULT_WAIT_HOURS = 6
 /** The highest longest wait in hours, as the old engine's Priorities page takes it. */
 export const MAX_WAIT_HOURS = 48
 
-/** How free runs are shared: by weight over the last 24 hours, or strictly by the order. */
-export type ShareMode = `share` | `strict`
-
-/** The share mode when nothing sets one, as in the old engine. */
-export const DEFAULT_SHARE_MODE: ShareMode = `share`
-
 /** The project priorities in force, as the old engine's Priorities page sets them. */
 export interface Priorities {
   /** Every registered project's name, first first. */
   order: string[]
   /** Each registered project's weight, 0 to {@link MAX_WEIGHT}. */
   weights: Record<string, number>
-  /** The projects with "Focus today" on, in the order's order. */
-  focus: string[]
-  mode: ShareMode
   /** The longest wait in hours, 0 for off. */
   waitHours: number
 }
@@ -35,15 +26,14 @@ export interface Priorities {
 const weight = type(`number.integer`).atLeast(0).atMost(MAX_WEIGHT)
 const wait = type(`number.integer`).atLeast(0).atMost(MAX_WAIT_HOURS)
 const seen = type(`number.integer`).atLeast(0)
-const mode = type(`'share' | 'strict'`)
 
 /**
- * The payload of `engine.priorities.set` (docs/engine-queue.md, "Set the priorities"): the new
+ * The payload of `engine.priorities.set` (docs/queue-limits.md, "Set the priorities"): the new
  * priorities as `value`, with weights from 0 to {@link MAX_WEIGHT} and a longest wait from 0 to
  * {@link MAX_WAIT_HOURS}, and the priorities the caller last saw as `expected`. Every key is
  * required; any other key, at either level, is refused. That `value.order` lists every project the
- * writer sees once, `weights` has exactly those keys and `focus` names each of them at most once is
- * checked by the set, against the projects in the writer's groups then.
+ * writer sees once and `weights` has exactly those keys is checked by the set, against the projects
+ * in the writer's groups then.
  */
 export const PrioritiesBody = type({
   "+": `reject`,
@@ -51,16 +41,12 @@ export const PrioritiesBody = type({
     "+": `reject`,
     order: ProjectName.array(),
     weights: type.Record(`string`, weight),
-    focus: ProjectName.array(),
-    mode,
     waitHours: wait,
   },
   expected: {
     "+": `reject`,
     order: type(`string`).array(),
     weights: type.Record(`string`, seen),
-    focus: type(`string`).array(),
-    mode,
     waitHours: seen,
   },
 })

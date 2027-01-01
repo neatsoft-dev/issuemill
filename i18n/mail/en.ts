@@ -40,6 +40,8 @@ export default {
     "other": "It works once, for {count} minutes.",
   },
   "EmailCodeMail.ignore": "If you didn't ask for this, ignore this email. Nothing will change.",
+  "EmailCodeMail.label":
+    "This code answers the sign-up marked {label}. Use it only if the sign-up page shows the same mark.",
   "InvitationMail.subject": 'You\'re invited to join "{group}"',
   "InvitationMail.invited":
     '<strong>{who}</strong> invited you to join "{group}" at {host} as {role}.',
@@ -94,7 +96,34 @@ export default {
   "ApiTokenMail.writeUntil": 'It can read and change the group "{group}" and expires on {date}.',
   "ApiTokenMail.writeForever": 'It can read and change the group "{group}" and never expires.',
   "ApiTokenMail.notYou":
-    "If this wasn't you, revoke the token in your profile and change your password. Changing it revokes every API token.",
+    "If this wasn't you, revoke the token in your profile and change your password. Changing it revokes every API token and app.",
+  "AppApprovedMail.subject": "An app was approved to use your account",
+  "AppApprovedMail.approved": "{app} was approved for your account at {host} on {when}.",
+  "AppApprovedMail.read":
+    "It can read the runs, queue and spend of all your groups until {date}. It can't change anything.",
+  "AppApprovedMail.data": "What it reads is sent to the company behind it.",
+  "AppApprovedMail.notYou":
+    "If this wasn't you, revoke its access in your profile and change your password. Changing it revokes every API token and app.",
+  "AppCredentialsMail.subject": "New app credentials on your {host} account",
+  "AppCredentialsMail.created":
+    'Credentials named "{name}" were created on {date}. An app can use them to ask for access to your account. Nothing can read your data until you approve it.',
+  "AppCredentialsMail.sendsBackTo": "It will send you back to {host}.",
+  "AppCredentialsMail.notYou":
+    "If this wasn't you, change your password and delete the credentials in your profile.",
+  "PersonalBillingMail.trialWhat": "Your {plan} trial ends on <strong>{date}</strong>.",
+  "PersonalBillingMail.trialWithCard":
+    "Your subscription then starts and your card is charged automatically. To avoid the charge, cancel in your profile before then.",
+  "PersonalBillingMail.trialWithoutCard":
+    "To keep your plan, add a card in your profile before then. When the trial ends, your subscription starts and your card is charged. Without a card, you switch to the free plan.",
+  "PersonalBillingMail.paymentWhat": "A payment for your {plan} plan failed.",
+  "PersonalBillingMail.paymentKept":
+    "You keep your plan until <strong>{date}</strong> while we retry the payment. To keep it after that, update your card in your profile.",
+  "PersonalBillingMail.paymentFree":
+    "You are now on the free plan. To get your plan back, update your card in your profile.",
+  "PersonalBillingMail.planWhat":
+    "Your {plan} plan was cancelled and ends on <strong>{date}</strong>. You then switch to the free plan.",
+  "PersonalBillingMail.planNext": "Changed your mind? Renew it in your profile before then.",
+
   "BillingNoticeMail.paidPlan": "paid",
   "BillingNoticeMail.trialSubject": "Your {plan} trial ends on {date}",
   "BillingNoticeMail.trialWhat": 'The {plan} trial for "{group}" ends on <strong>{date}</strong>.',
@@ -112,6 +141,14 @@ export default {
   "BillingNoticeMail.planWhat":
     'The {plan} plan of "{group}" was cancelled and ends on <strong>{date}</strong>. Then the group moves to the free plan.',
   "BillingNoticeMail.planNext": "Changed your mind? Renew it on the group's page before then.",
+  "GiftEndingMail.subject": "Your free {plan} plan ends on {date}",
+  "GiftEndingMail.what":
+    'The {plan} plan of "{group}" is a gift, free of charge, and it ends on <strong>{date}</strong>.',
+  "GiftEndingMail.next":
+    "Then the group goes back to its own plan: the free plan, unless you subscribe on the group's page.",
+  "FeedbackReplyMail.subject": "Reply to your feedback about {host}",
+  "FeedbackReplyMail.intro": "Here is our reply to the feedback you sent from {host}:",
+  "FeedbackReplyMail.yours": "You wrote:",
   "SubscriberConfirmMail.subject": "Confirm your subscription to {host}",
   "SubscriberConfirmMail.asked": "Someone signed this email up for news from {host}.",
   "SubscriberConfirmMail.within": "Confirm within three days to start getting it.",
@@ -124,4 +161,29 @@ export default {
   "SubscriberWelcomeMail.unsubscribe": "Unsubscribe",
   "SubscriberIssue.reason": "You're getting this email because you subscribed at {host}.",
   "SubscriberIssue.readPost": "Read the post",
+  "SubscriberIssue.inShort": "In short",
+  "WeeklyDigestMail.subject": "Your week in your groups",
+  "WeeklyDigestMail.intro":
+    "Here's what others did in your groups at {host} since your last digest.",
+  "WeeklyDigestMail.group": "<strong>{group}</strong>: {changes}.",
+  "WeeklyDigestMail.created": {
+    "one": "{count} new note",
+    "other": "{count} new notes",
+  },
+  "WeeklyDigestMail.edited": {
+    "one": "{count} note edited",
+    "other": "{count} notes edited",
+  },
+  "WeeklyDigestMail.joined": {
+    "one": "{count} person joined",
+    "other": "{count} people joined",
+  },
+  "WeeklyDigestMail.more": {
+    "one": "And {count} more group changed.",
+    "other": "And {count} more groups changed.",
+  },
+  "WeeklyDigestMail.allGroups": "See all your groups",
+  "WeeklyDigestMail.why":
+    "You're getting this email because you turned on the weekly digest. You can turn it off with one click:",
+  "WeeklyDigestMail.unsubscribe": "Turn off the weekly digest",
 } satisfies Catalog

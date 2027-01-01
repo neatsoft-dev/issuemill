@@ -7,14 +7,14 @@ export const MAX_NOTE_CHARS = 2000
 /** The highest option index an answer may name, as the old engine's form read it (0 to 99). */
 export const MAX_OPTION_INDEX = 99
 
-/** What an answer did: `answer` for a decision's answer, `done` for Mark done. */
+/** What an answer did: `answer` for a decision or question, `done` for Mark done. */
 export type AnswerKind = `answer` | `done`
 
 /** The live answer of a "Needs you" row, as Now's data carries it. */
 export interface WaitingAnswer {
   id: string
   kind: AnswerKind
-  /** The chosen option's label; `null` for Mark done or a decision answered by a note alone. */
+  /** The chosen option's label; `null` for Mark done or a note alone. */
   option: string | null
   /** The owner's note; `null` when none. */
   note: string | null
@@ -102,14 +102,12 @@ export interface AnswerChoice {
 }
 
 /**
- * What answering a row of `kind` (an ask's kind, or `blocked`) with `option` and `note` stores,
- * the old engine's rules: a `decision` takes an option among `options` (the labels), a note, or
- * both, and is `empty` with neither; a GitHub `question` takes one of its parsed options the same
- * way, else it is Mark done like every other row, its note optional. Any other option is
- * `option_invalid`, as is an index past the row's options. `optionLabel`, the label the page
- * showed for `option`, must still be that option's label: a re-read may reorder an ask's options
- * under the same id. A label without an option is `option_invalid`; no label checks nothing, as
- * a page opened before the label was sent asks.
+ * A `decision` or GitHub `question` takes an option, a note, or both. With neither, a decision
+ * is `empty` and a question is Mark done. Other rows take Mark done with an optional note.
+ * An option on any other row is `option_invalid`, as is an index past the row's options.
+ * The page's `optionLabel` must still match the chosen option, since a re-read may reorder
+ * options under the same ask id. A label without an option is `option_invalid`. Older pages
+ * send only the index.
  */
 export function answerChoice(
   kind: string,
@@ -119,7 +117,8 @@ export function answerChoice(
   optionLabel?: string,
 ): AnswerChoice | `empty` | `option_invalid` {
   if (optionLabel !== undefined && option === undefined) return `option_invalid`
-  if (kind !== `decision` && !(kind === `question` && option !== undefined)) {
+  const answeredQuestion = kind === `question` && (option !== undefined || note !== null)
+  if (kind !== `decision` && !answeredQuestion) {
     return option === undefined
       ? { kind: `done`, optionIndex: null, optionLabel: null, note }
       : `option_invalid`

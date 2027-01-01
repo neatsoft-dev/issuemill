@@ -8,9 +8,12 @@ import {
   parseDeployArgs,
   planDeploy,
   planFromEnvFile,
+  prepareDeploy,
+  readHeadCommit,
   refuseDirtyTree,
   refuseExampleSecrets,
   refuseUncommittedChanges,
+  runSteps,
   unsafeSecretsIn,
   VAPID_PATH,
 } from "./deploy.ts"
@@ -19,13 +22,13 @@ import { MissingEnvError } from "@spy4x/server/config"
 
 const ENV_FILE = "infra/envs/.env.home"
 
-Deno.test("planDeploy sends files and the env file to the host and path from the env file", () => {
+Deno.test("planDeploy sends files and the env file to the host and a staging sibling of the path", () => {
   const [files, envFile] = planDeploy(
     { SSH_TO_SERVER: "deploy@home.example.net", PATH_ON_SERVER: "/srv/app" },
     ENV_FILE,
   )
   expect(files.command).toBe("rsync")
-  expect(files.args.at(-1)).toBe("deploy@home.example.net:/srv/app")
+  expect(files.args.at(-1)).toBe("deploy@home.example.net:/srv/app.next")
   expect(files.args).toContain("--delete")
   expect(files.args).not.toContain("--delete-excluded")
   expect(envFile.command).toBe("rsync")
@@ -33,10 +36,27 @@ Deno.test("planDeploy sends files and the env file to the host and path from the
     "-e",
     "ssh",
     "-p",
+    "--checksum",
     "--chmod=F600",
     ENV_FILE,
-    "deploy@home.example.net:/srv/app/infra/envs/.env",
+    "deploy@home.example.net:/srv/app.next/infra/envs/.env",
   ])
+})
+
+Deno.test("planDeploy resets copied file modes but keeps the env file private", () => {
+  const [files, envFile] = planDeploy(
+    { SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app" },
+    ENV_FILE,
+  )
+  // Without the reset, a checkout updated under umask 077 sends every tracked file as mode 600.
+  // `-a` keeps modes, so the reset alone decides them: `X` keeps a script executable, and
+  // `--executability` would do nothing.
+  expect(files.args).toContain("-avhz")
+  expect(files.args.filter((arg) => arg.startsWith(`--chmod=`))).toEqual([
+    "--chmod=Du=rwx,Dgo=rx,Fu=rwX,Fgo=rX",
+  ])
+  expect(files.args).not.toContain("--executability")
+  expect(envFile.args).toContain("--chmod=F600")
 })
 
 Deno.test("planDeploy's file copy does not keep a file because it is newer on the server", () => {
@@ -90,25 +110,51 @@ Deno.test("planDeploy's file copy excludes every env file and the web push keys"
 })
 
 Deno.test("planDeploy starts the app in the quoted path with the configured Deno", () => {
-  const [, , , start] = planDeploy(
+  const start = planDeploy(
     { SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/my app", DENO_ON_SERVER: "/opt/deno/deno" },
     ENV_FILE,
-  )
+  ).find(({ label }) => label === "Starting the app")
   expect(start).toEqual({
     label: "Starting the app",
     command: "ssh",
     args: [
       "-tt",
       "h",
-      `cd '/srv/my app' && PATH="$HOME/.deno/bin:$PATH" /opt/deno/deno task compose up -d --build`,
+      `(cd '/srv/my app' && PATH="$HOME/.deno/bin:$PATH" /opt/deno/deno task compose up -d) && ` +
+      `cd '/srv/my app.next' && sh infra/scripts/deploy-hold.sh started`,
     ],
   })
 })
 
+Deno.test("planDeploy starts the images with the deployed commit as APP_COMMIT", () => {
+  const commit = "0123456789abcdef0123456789abcdef01234567"
+  expect(buildCommand(commit)).toBe(
+    `cd '/srv/app.next' && APP_COMMIT=${commit} PATH="$HOME/.deno/bin:$PATH" deno task compose build`,
+  )
+})
+
+Deno.test("planDeploy builds the images without APP_COMMIT when there is no full commit id", () => {
+  for (const commit of [undefined, "", "0123abc", "0123456789abcdef0123456789abcdef0123456; x"]) {
+    expect({ commit, command: buildCommand(commit) }).toEqual({
+      commit,
+      command: `cd '/srv/app.next' && PATH="$HOME/.deno/bin:$PATH" deno task compose build`,
+    })
+  }
+})
+
+/** The remote command of the build step, for a deploy of `commit`. */
+function buildCommand(commit?: string): string | undefined {
+  return planDeploy({ SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app" }, ENV_FILE, commit)
+    .find(({ label }) => label === "Building the app")?.args.at(-1)
+}
+
 Deno.test("planDeploy reads a leading ~/ in PATH_ON_SERVER as the home directory", () => {
-  const [files, , , start] = planDeploy({ SSH_TO_SERVER: "h", PATH_ON_SERVER: "~/app" }, ENV_FILE)
-  expect(files.args.at(-1)).toBe("h:app")
-  expect(start.args[2]).toMatch(/^cd 'app' && .* deno task compose up -d --build$/)
+  const [files, , , , , , , , start] = planDeploy(
+    { SSH_TO_SERVER: "h", PATH_ON_SERVER: "~/app" },
+    ENV_FILE,
+  )
+  expect(files.args.at(-1)).toBe("h:app.next")
+  expect(start.args[2]).toMatch(/^\(cd 'app' && .* deno task compose up -d\) && /)
 })
 
 Deno.test("planDeploy refuses an env file without SSH_TO_SERVER or PATH_ON_SERVER, or with it blank", () => {
@@ -121,21 +167,30 @@ Deno.test("planDeploy refuses an env file without SSH_TO_SERVER or PATH_ON_SERVE
 })
 
 Deno.test("planDeploy keeps a single quote in PATH_ON_SERVER inside one shell word", () => {
-  const [, , , start] = planDeploy({ SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/it's" }, ENV_FILE)
-  expect(start.args[2]).toMatch(/^cd '\/srv\/it'\\''s' && /)
+  const [, , , , , , , , start] = planDeploy(
+    { SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/it's" },
+    ENV_FILE,
+  )
+  expect(start.args[2]).toMatch(/^\(cd '\/srv\/it'\\''s' && /)
 })
 
-Deno.test("planDeploy creates the web push keys on the server before starting the app", () => {
+Deno.test("planDeploy builds, switches, then creates the web push keys before starting the app", () => {
   const steps = planDeploy({ SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app" }, ENV_FILE)
   expect(steps.map((step) => step.label)).toEqual([
     "Copying files",
     `Copying ${ENV_FILE} to infra/envs/.env`,
+    "Building the app",
+    "Checking migrations",
+    "Holding the engine",
+    "Migrating the database",
+    "Switching to the new files",
     "Creating web push keys if missing",
     "Starting the app",
+    "Removing unused images",
     "Reloading the engine units",
   ])
-  const [, server, command] = steps[2].args
-  expect(steps[2].command).toBe("ssh")
+  const [, server, command] = steps[7].args
+  expect(steps[7].command).toBe("ssh")
   expect(server).toBe("h")
   // In this order: an empty directory left by an earlier start goes first (rmdir cannot delete a
   // file), then only a missing file is generated, so a key on the server is never replaced.
@@ -147,18 +202,82 @@ Deno.test("planDeploy creates the web push keys on the server before starting th
   )
 })
 
+Deno.test("planDeploy removes dangling images after the app starts, with the env file's engine", () => {
+  // Docker counts an image pulled by digest as dangling, so only the ones Compose built go. Its
+  // classic builder sets no project label, only its own.
+  const docker = "docker image prune --force --filter label=com.docker.compose.project && " +
+    "docker image prune --force --filter label=com.docker.compose.image.builder=classic"
+  const cases = [
+    [undefined, docker],
+    ["docker", docker],
+    ["podman", "podman image prune --force"],
+  ]
+  for (const [provider, prune] of cases) {
+    const values: Record<string, string> = { SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app" }
+    if (provider) values.CONTAINER_PROVIDER = provider
+    const steps = planDeploy(values, ENV_FILE)
+    expect(steps.at(-3)?.label).toBe("Starting the app")
+    expect({ provider, prune: steps.at(-2) }).toEqual({
+      provider,
+      prune: {
+        label: "Removing unused images",
+        command: "ssh",
+        args: ["h", prune],
+        optional: true,
+      },
+    })
+  }
+})
+
+Deno.test("planDeploy refuses a CONTAINER_PROVIDER that names neither engine", () => {
+  expect(() =>
+    planDeploy(
+      { SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app", CONTAINER_PROVIDER: "lxc" },
+      ENV_FILE,
+    )
+  ).toThrow(`CONTAINER_PROVIDER must be "docker" or "podman"`)
+})
+
+/** Runs the planned steps with `codes` as each label's exit code (0 when absent). */
+async function runWith(codes: Record<string, number>): Promise<{ code: number; ran: string[] }> {
+  const ran: string[] = []
+  const steps = planDeploy({ SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app" }, ENV_FILE)
+  const code = await runSteps(steps, (step) => {
+    ran.push(step.label)
+    return Promise.resolve(codes[step.label] ?? 0)
+  })
+  return { code, ran }
+}
+
+Deno.test("a failed image prune only warns: the deploy still succeeds", async () => {
+  const { code, ran } = await runWith({ "Removing unused images": 1 })
+  expect(code).toBe(0)
+  expect(ran.slice(-3)).toEqual([
+    "Removing unused images",
+    "Reloading the engine units",
+    "Releasing the engine",
+  ])
+})
+
+Deno.test("a failed start, an unhealthy API included, stops the deploy before the image prune", async () => {
+  const { code, ran } = await runWith({ "Starting the app": 3 })
+  expect(code).toBe(3)
+  expect(ran.slice(-2)).toEqual(["Starting the app", "Releasing the engine"])
+})
+
 Deno.test("planDeploy runs the key step with the configured Deno", () => {
   const steps = planDeploy(
     { SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app", DENO_ON_SERVER: "/opt/deno/deno" },
     ENV_FILE,
   )
-  expect(steps[2].args[2]).toContain(`/opt/deno/deno task vapid-key:create`)
+  expect(steps[7].args[2]).toContain(`/opt/deno/deno task vapid-key:create`)
 })
 
 Deno.test("planDeploy gives every remote command a terminal, so it dies when a killed ssh hangs up", () => {
   const steps = planDeploy({ SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app" }, ENV_FILE)
-  const remote = steps.filter((step) => step.command === "ssh")
-  expect(remote).toHaveLength(3)
+  // The image prune changes nothing the next deploy needs, so it may outlive a killed ssh.
+  const remote = steps.filter((step) => step.command === "ssh" && !step.optional)
+  expect(remote).toHaveLength(8)
   for (const step of remote) expect(step.args.slice(0, 2)).toEqual(["-tt", "h"])
 })
 
@@ -220,6 +339,22 @@ Deno.test("a deploy with one example password left stops and names that variable
   expect(message).toContain("GRAFANA_PASS")
   expect(message).not.toContain("KV_PASSWORD")
   expect(message).not.toContain(example.GRAFANA_PASS)
+})
+
+Deno.test("a deploy with Grafana's built-in password stops and says so, without the value", async () => {
+  const example = await readEnvFile(EXAMPLE_ENV_FILE)
+  expect(unsafeSecretsIn({ ...await safeValues(), GRAFANA_PASS: "admin" }, example)).toEqual([
+    { name: "GRAFANA_PASS", reason: "built-in" },
+  ])
+
+  const message = await refusal({ ...await safeValues(), GRAFANA_PASS: "admin" })
+  expect(message).toContain(`${ENV_FILE} holds its service's built-in password`)
+  expect(message).toContain("GRAFANA_PASS")
+  expect(message).not.toMatch(/\badmin\b/)
+})
+
+Deno.test("Grafana's built-in password is refused for Grafana only", async () => {
+  expect(await refusal({ ...await safeValues(), DB_PASS: "admin" })).toBe("")
 })
 
 Deno.test("a deploy whose secrets all differ from the example goes ahead, example limits and all", async () => {
@@ -288,13 +423,13 @@ Deno.test("no deploy step is planned for an env file that holds an example passw
   const example = await readEnvFile(EXAMPLE_ENV_FILE)
   const safe = await safeValues()
   const files = { [EXAMPLE_ENV_FILE]: example, [ENV_FILE]: safe }
-  expect((await planFromEnvFile(ENV_FILE, reader(files))).length).toBe(5)
+  expect((await planFromEnvFile(ENV_FILE, reader(files))).steps.length).toBe(11)
 
   files[ENV_FILE] = { ...safe, KV_PASSWORD: example.KV_PASSWORD }
   await expect(planFromEnvFile(ENV_FILE, reader(files))).rejects.toThrow("KV_PASSWORD")
 })
 
-Deno.test("a deploy whose env file keeps the example's ENV=dev, or sets none, is refused", async () => {
+Deno.test("a deploy whose env file keeps the example's ENV=dev, sets another value or none, is refused", async () => {
   const example = await readEnvFile(EXAMPLE_ENV_FILE)
   expect(example.ENV).toBe("dev")
   const safe = await safeValues()
@@ -306,12 +441,73 @@ Deno.test("a deploy whose env file keeps the example's ENV=dev, or sets none, is
     `${ENV_FILE} sets ENV=dev, and a server runs ENV=prod only`,
   )
 
+  files[ENV_FILE] = { ...safe, ENV: "preview" }
+  await expect(planFromEnvFile(ENV_FILE, reader(files))).rejects.toThrow(
+    `${ENV_FILE} sets ENV=preview`,
+  )
+
   const { ENV: _, ...withoutEnv } = safe
   files[ENV_FILE] = withoutEnv
   await expect(planFromEnvFile(ENV_FILE, reader(files))).rejects.toThrow("Set ENV=prod")
 
   files[ENV_FILE] = safe
-  expect((await planFromEnvFile(ENV_FILE, reader(files))).length).toBe(5)
+  expect((await planFromEnvFile(ENV_FILE, reader(files))).steps.length).toBe(11)
+})
+
+/** Plans the safe values with `changes` applied; resolves with the step count or the error. */
+async function planWith(changes: Record<string, string | undefined>): Promise<number | string> {
+  const values: Record<string, string> = { ...await safeValues() }
+  for (const [name, value] of Object.entries(changes)) {
+    if (value === undefined) delete values[name]
+    else values[name] = value
+  }
+  const files = { [EXAMPLE_ENV_FILE]: await readEnvFile(EXAMPLE_ENV_FILE), [ENV_FILE]: values }
+  try {
+    return (await planFromEnvFile(ENV_FILE, reader(files))).steps.length
+  } catch (err) {
+    return (err as Error).message
+  }
+}
+
+Deno.test("a deploy goes ahead with the proxy on loopback, as behind a tunnel (docs/homelab.md)", async () => {
+  const loopback = { PROXY_HTTPS_HOST_PORT: `127.0.0.1:443`, PROXY_HTTP_HOST_PORT: `127.0.0.1:80` }
+  expect(await planWith(loopback)).toBe(11)
+})
+
+Deno.test("a deploy without MPA_DOMAIN and without the mpa profile goes ahead", async () => {
+  expect(await planWith({ MPA_DOMAIN: "", COMPOSE_PROFILES: "monitoring,files" })).toBe(11)
+  expect(await planWith({ MPA_DOMAIN: undefined, COMPOSE_PROFILES: undefined })).toBe(11)
+})
+
+Deno.test("a deploy with MPA_DOMAIN and the mpa profile goes ahead, spaces in the list and all", async () => {
+  expect(await planWith({ MPA_DOMAIN: "www.example.com", COMPOSE_PROFILES: "mpa" })).toBe(11)
+  expect(await planWith({ MPA_DOMAIN: "www.example.com", COMPOSE_PROFILES: "monitoring, mpa" }))
+    .toBe(11)
+})
+
+Deno.test("a deploy with MPA_DOMAIN but no mpa profile stops: its mailed links would lead nowhere", async () => {
+  for (const profiles of ["monitoring,files", "mpa-extra", undefined]) {
+    const message = await planWith({ MPA_DOMAIN: "www.example.com", COMPOSE_PROFILES: profiles })
+    expect({ profiles, message }).toEqual({
+      profiles,
+      message: expect.stringContaining(
+        `${ENV_FILE} sets MPA_DOMAIN, but COMPOSE_PROFILES has no mpa, so the links`,
+      ),
+    })
+    expect(message).toContain("would lead nowhere")
+  }
+})
+
+Deno.test("a deploy with the mpa profile but no MPA_DOMAIN stops: the website would not start", async () => {
+  for (const domain of ["", undefined]) {
+    const message = await planWith({ MPA_DOMAIN: domain, COMPOSE_PROFILES: "files,mpa" })
+    expect({ domain, message }).toEqual({
+      domain,
+      message: expect.stringContaining(
+        `${ENV_FILE} has mpa in COMPOSE_PROFILES but no MPA_DOMAIN, and the website refuses`,
+      ),
+    })
+  }
 })
 
 Deno.test("a deploy without the example file stops and says the file is missing", async () => {
@@ -373,7 +569,12 @@ async function filledExample(): Promise<Record<string, string>> {
     Object.entries(example).map(([name, value]) => [name, value === "" ? `filled-${name}` : value]),
   )
   for (const name of EXAMPLE_SECRETS) filled[name] = `real-${name}`
-  return { ...filled, ENV: "prod" }
+  // A filled MPA_DOMAIN goes with the website's profile, or the deploy refuses the pair.
+  return {
+    ...filled,
+    ENV: "prod",
+    COMPOSE_PROFILES: `${filled.COMPOSE_PROFILES},mpa`,
+  }
 }
 
 Deno.test("a copy of the example file with its values filled in deploys: no name is missing", async () => {
@@ -382,9 +583,9 @@ Deno.test("a copy of the example file with its values filled in deploys: no name
     [ENV_FILE]: await filledExample(),
   }
 
-  const steps = await planFromEnvFile(ENV_FILE, reader(files))
+  const { steps } = await planFromEnvFile(ENV_FILE, reader(files))
 
-  expect(steps.at(0)?.args.at(-1)).toBe("filled-SSH_TO_SERVER:filled-PATH_ON_SERVER")
+  expect(steps.at(0)?.args.at(-1)).toBe("filled-SSH_TO_SERVER:filled-PATH_ON_SERVER.next")
 })
 
 Deno.test("the example file holds every name the deploy reads, the optional ones too", async () => {
@@ -452,15 +653,29 @@ Deno.test("a long list of uncommitted changes names the first five and counts th
 })
 
 Deno.test("the deploy command line takes the flag and an env file in either order", () => {
-  expect(parseDeployArgs([])).toEqual({ envFilePath: DEFAULT_ENV_FILE, allowDirty: false })
-  expect(parseDeployArgs([ENV_FILE])).toEqual({ envFilePath: ENV_FILE, allowDirty: false })
+  expect(parseDeployArgs([])).toEqual({
+    force: false,
+    envFilePath: DEFAULT_ENV_FILE,
+    allowDirty: false,
+    allowMissing: false,
+  })
+  expect(parseDeployArgs([ENV_FILE])).toEqual({
+    force: false,
+    envFilePath: ENV_FILE,
+    allowDirty: false,
+    allowMissing: false,
+  })
   expect(parseDeployArgs([ALLOW_DIRTY_FLAG, ENV_FILE])).toEqual({
+    force: false,
     envFilePath: ENV_FILE,
     allowDirty: true,
+    allowMissing: false,
   })
   expect(parseDeployArgs([ENV_FILE, ALLOW_DIRTY_FLAG])).toEqual({
+    force: false,
     envFilePath: ENV_FILE,
     allowDirty: true,
+    allowMissing: false,
   })
 })
 
@@ -510,6 +725,25 @@ Deno.test("a deploy from a checkout with a modified file stops and names it", as
   })
 })
 
+Deno.test("the deploy reads the checkout's commit, and none from a repository without one", async () => {
+  await inGitRepository(async (dir) => {
+    expect(await readHeadCommit(dir)).toMatch(/^[0-9a-f]{40}$/)
+  })
+  const empty = await Deno.makeTempDir({ dir: "tests", prefix: ".scratch-deploy-git-" })
+  try {
+    const init = await new Deno.Command("git", {
+      args: ["init", "--quiet"],
+      cwd: empty,
+      clearEnv: true,
+      env: { HOME: empty, GIT_CONFIG_NOSYSTEM: "1" },
+    }).output()
+    expect(init.success).toBe(true)
+    expect(await readHeadCommit(empty)).toBeUndefined()
+  } finally {
+    await Deno.remove(empty, { recursive: true })
+  }
+})
+
 Deno.test("a deploy from a checkout with an untracked file stops and names it", async () => {
   await inGitRepository(async (dir) => {
     await Deno.writeTextFile(`${dir}/new-module.ts`, "")
@@ -529,5 +763,49 @@ Deno.test("planDeploy runs the units script in the quoted path last, after the a
       `cd '/srv/app' && sh infra/scripts/deploy-units.sh || ` +
       `echo "Warning: infra/scripts/deploy-units.sh did not run, so the engine units were not reloaded." >&2`,
     ],
+  })
+})
+
+Deno.test("the deploy's entry point refuses a dirty checkout before planning any step", async () => {
+  const files = {
+    [EXAMPLE_ENV_FILE]: await readEnvFile(EXAMPLE_ENV_FILE),
+    [ENV_FILE]: await safeValues(),
+  }
+  await inGitRepository(async (dir) => {
+    const { steps } = await prepareDeploy(parseDeployArgs([ENV_FILE]), reader(files), dir)
+    expect(steps.length).toBe(11)
+    expect(steps.find((step) => step.label === "Building the app")?.args.at(-1)).toMatch(
+      /APP_COMMIT=[0-9a-f]{40} /,
+    )
+    const flag = `--allow-missing-migrations`
+    const { steps: approved } = await prepareDeploy(
+      parseDeployArgs([flag, ENV_FILE]),
+      reader(files),
+      dir,
+    )
+    expect(approved.filter((step) => step.args[2]?.includes(flag)).map((step) => step.label))
+      .toEqual([`Checking migrations`, `Migrating the database`, `Starting the app`])
+
+    await Deno.writeTextFile(`${dir}/tracked.txt`, "changed\n")
+    await expect(prepareDeploy(parseDeployArgs([ENV_FILE]), reader(files), dir)).rejects.toThrow(
+      "tracked.txt",
+    )
+    expect(
+      (await prepareDeploy(parseDeployArgs([ALLOW_DIRTY_FLAG, ENV_FILE]), reader(files), dir))
+        .steps.length,
+    ).toBe(11)
+  })
+})
+
+Deno.test("the deploy's entry point names the env file when a required variable is missing", async () => {
+  const { SSH_TO_SERVER: _, ...withoutServer } = await safeValues()
+  const files = {
+    [EXAMPLE_ENV_FILE]: await readEnvFile(EXAMPLE_ENV_FILE),
+    [ENV_FILE]: withoutServer,
+  }
+  await inGitRepository(async (dir) => {
+    await expect(prepareDeploy(parseDeployArgs([ENV_FILE]), reader(files), dir)).rejects.toThrow(
+      new RegExp(`SSH_TO_SERVER.* in ${ENV_FILE.replaceAll(".", "\\.")}$`),
+    )
   })
 })

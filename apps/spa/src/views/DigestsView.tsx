@@ -3,7 +3,7 @@ import { Redirect, useLocation } from "wouter-preact"
 import { canOpenAdmin } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { DigestsScreen } from "@ui/digests-screen.tsx"
-import { digestPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { digestPath, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { digestsStore as store } from "../state/engine-digests.ts"
 import { sessionState } from "../state/session.ts"
 

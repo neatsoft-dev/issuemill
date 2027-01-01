@@ -1,5 +1,5 @@
 # Reviewed gitleaks findings outside test files, in pushed commits (docs/woodpecker-ci-setup.md,
-# "secrets"). Each line is the fingerprint `gitleaks git . --redact` prints; the comment above it
+# the `secrets` step). Each line is the fingerprint `gitleaks git . --redact` prints; the comment above it
 # says why it is no secret. Fake values in test files go in .gitleaks.toml instead.
 
 # .env.example placeholder: a commented-out example key.

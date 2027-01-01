@@ -140,13 +140,15 @@ test.describe("group screens in the shared column", () => {
       })
       expect(note.status(), await note.text()).toBe(201)
 
+      // The pending invitation loads after the members: axe waits for it.
+      const members = {
+        path: `/groups/${groupId}/members`,
+        ready: page.locator("[data-e2e=invitation]").first(),
+      }
       const screens = [
         { path: "/groups", ready: page.locator("[data-e2e=group-list]") },
         { path: `/groups/${groupId}`, ready: page.locator("[data-e2e=group-name]") },
-        {
-          path: `/groups/${groupId}/members`,
-          ready: page.locator("[data-e2e=group-member]").first(),
-        },
+        members,
         {
           path: `/groups/${groupId}/activity`,
           ready: page.locator("[data-e2e=activity-note-link]").first(),
@@ -160,17 +162,25 @@ test.describe("group screens in the shared column", () => {
       for (const width of [375, 1280]) {
         await page.setViewportSize({ width, height: 2400 })
         for (const { path, ready } of screens) {
-          await gotoApp(page, path, ready)
+          // Load the API fixtures once, then keep the signed-in app running between screens.
+          if (width === 375 && path === "/groups") await gotoApp(page, path, ready)
+          else await goInApp(page, path)
           await expect(ready).toBeVisible()
           expect(await violationsInMain(page), `${path} at ${width} px`).toEqual([])
           expect(await overflow(page), `${path} scrolls sideways at ${width} px`)
             .toBeLessThanOrEqual(0)
         }
       }
+      // The members tab with a pending invitation, at the width of a common phone.
+      await page.setViewportSize({ width: 390, height: 2400 })
+      await goInApp(page, members.path)
+      await expect(members.ready).toBeVisible()
+      expect(await violationsInMain(page), `${members.path} at 390 px`).toEqual([])
 
       // "Open the note" is a link that looks like one and opens the note.
       const link = page.locator("[data-e2e=activity-note-link]").first()
-      await gotoApp(page, `/groups/${groupId}/activity`, link)
+      await goInApp(page, `/groups/${groupId}/activity`)
+      await expect(link).toBeVisible()
       expect(await link.evaluate((element) => getComputedStyle(element).textDecorationLine))
         .toBe("underline")
       await expect(page.getByRole("link", { name: "Back to group settings" })).toHaveCount(0)
@@ -178,6 +188,42 @@ test.describe("group screens in the shared column", () => {
       await expect(page).toHaveURL(/\/notes\/[0-9a-f-]{36}$/)
     } finally {
       for (const email of [owner, admin]) await cleanup(request, email, true)
+    }
+  })
+
+  test("on a phone an unstyled group's name lines up with the others and its Save is in view", async ({ page, request }) => {
+    const email = "e2e_groups_layout_marks@example.com"
+    await cleanup(request, email)
+    try {
+      await signUp(request, email)
+      await signIn(page, email, password)
+      await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
+      const unstyled = uuidV7()
+      for (
+        const data of [
+          { id: uuidV7(), name: "Styled", color: "#7e22ce", emoji: "📚" },
+          { id: unstyled, name: "Unstyled" },
+        ]
+      ) {
+        const created = await page.request.post(`${apiBase}/api/groups`, { headers, data })
+        expect(created.status(), await created.text()).toBe(201)
+      }
+
+      await page.setViewportSize({ width: 390, height: 844 })
+      await gotoApp(page, "/groups", page.locator("[data-e2e=group-list]"))
+      // The account's first group and the two above.
+      const names = page.locator("[data-e2e=group-item-name]")
+      await expect(names).toHaveCount(3)
+      const lefts = await names.evaluateAll((all) =>
+        all.map((name) => name.getBoundingClientRect().x)
+      )
+      expect(new Set(lefts).size, `the names start at ${lefts}`).toBe(1)
+
+      await gotoApp(page, `/groups/${unstyled}`, page.locator("[data-e2e=group-name]"))
+      await page.locator("[data-e2e=group-name]").fill("Renamed")
+      await expect(page.locator("[data-e2e=group-save]")).toBeInViewport({ ratio: 1 })
+    } finally {
+      await cleanup(request, email, true)
     }
   })
 })

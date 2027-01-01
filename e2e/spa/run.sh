@@ -19,10 +19,11 @@
 # Needs from the environment: a Postgres and a Valkey that are already running, as `DB_HOST`,
 # `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME`, `KV_HOSTNAME`, `KV_PORT` and `KV_PASSWORD`, and a
 # browser Playwright can start. Run it from the repository root.
-# The tests do not run in `DB_NAME`: the script connects there, drops and creates its own database
-# `template_e2e_spa` and runs the stack against that.
+# The tests do not run in `DB_NAME`: the script connects there, creates its own database
+# `template_e2e_spa_<id>` (one per run), runs the stack against that and drops it at the end.
 # `FRONT_PORT` and `API_PORT` default to 8090 and 8000. `SITE_PORT`, where nginx answers, defaults
 # to 8002 for the container; the installed nginx listens on 8080, as `nginx.conf` says.
+# Arguments go to `playwright test` as they are: `e2e/spa/run.sh --repeat-each 5 preferences`.
 set -euo pipefail
 
 SPA_SERVER=${SPA_SERVER:-container}
@@ -50,9 +51,9 @@ SPA_CONTAINER="template-e2e-spa-$$"
 ERROR_TRACKER_ORIGIN=https://errors.example.com
 export ERROR_TRACKER_ORIGIN
 
-# The API reads vapid.json from its working directory. Reuse existing keys; never replace them, and
-# never leave a file in infra/configs/ that was not there. Checked before the trap below, which
-# deletes the root vapid.json: only one this script made.
+# The API and the worker read vapid.json from their working directory. Reuse existing keys; never
+# replace them, and never leave a file in infra/configs/ that was not there. Checked before the trap
+# below, which deletes the root vapid.json: only one this script made.
 if [ -e vapid.json ]; then
   echo "vapid.json exists in the repository root; move it away first"
   exit 1
@@ -60,8 +61,13 @@ fi
 
 SCRATCH=$(mktemp -d)
 PIDS=()
+# The database made for this run, and the one the script connects to.
+STACK_DB=
+ADMIN_DB_NAME=$DB_NAME
 cleanup() {
   set +e
+  trap - EXIT
+  trap '' INT TERM
   if [ "$SPA_SERVER" = container ]; then
     "$CONTAINER" rm --force "$SPA_CONTAINER" >/dev/null 2>&1
     "$CONTAINER" rmi --force "$SPA_IMAGE" "$BASE_IMAGE" >/dev/null 2>&1
@@ -72,10 +78,18 @@ cleanup() {
     for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
     kill -KILL "$pid" 2>/dev/null
   done
+  if [ -n "$STACK_DB" ]; then
+    DB_NAME=$ADMIN_DB_NAME timeout 60 deno run --allow-net --allow-env tests/stack-database.ts \
+      drop "$STACK_DB" >/dev/null 2>&1
+  fi
   find "$SCRATCH" -delete
   find vapid.json -delete 2>/dev/null
 }
-trap cleanup EXIT INT TERM
+# `deno task` forwards a signal the script also gets from its process group, so it arrives twice:
+# the first one switches both off, and `exit` runs `cleanup` once.
+trap cleanup EXIT
+trap 'trap "" INT TERM; exit 130' INT
+trap 'trap "" INT TERM; exit 143' TERM
 
 wait_for() { # <name> <pid> <url>
   for _ in $(seq 1 120); do
@@ -116,33 +130,17 @@ export GUEST_OPERATION_QUERIES_PER_MINUTE=30000
 export API_URL="http://127.0.0.1:$API_PORT"
 export SPA_BASE_URL="http://$DOMAIN"
 
-# A fresh database of its own. Dropped first, so a rerun starts empty instead of failing on
-# "already exists" or inheriting rows from the last run. `DB_NAME` is only the database to connect
-# to; it must exist.
-E2E_DB_NAME=template_e2e_spa
-deno eval '
-import postgres from "postgres"
-const name = Deno.args[0]
-const sql = postgres({
-  host: Deno.env.get("DB_HOST"),
-  port: Number(Deno.env.get("DB_PORT")),
-  user: Deno.env.get("DB_USER"),
-  password: Deno.env.get("DB_PASS"),
-  database: Deno.env.get("DB_NAME"),
-  max: 1,
-})
-await sql.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)
-await sql.unsafe(`CREATE DATABASE ${name}`)
-await sql.end()
-' "$E2E_DB_NAME"
-export DB_NAME=$E2E_DB_NAME
+# A fresh database of its own, named after this run and dropped by `cleanup`, so two runs on one
+# Postgres never meet. `DB_NAME` is only the database to connect to; it must exist.
+STACK_DB=$(deno run --allow-net --allow-env tests/stack-database.ts create template_e2e_spa)
+export DB_NAME=$STACK_DB
 
 deno task db:migrate
 
 if [ -f infra/configs/vapid.json ]; then
   cp infra/configs/vapid.json vapid.json
 else
-  deno task vapid-key:create >/dev/null && mv infra/configs/vapid.json vapid.json
+  deno run -W=vapid.json infra/scripts/vapid-keys-create.ts vapid.json >/dev/null
 fi
 
 API_HOST=127.0.0.1 API_PORT="$API_PORT" deno run --allow-all apps/api/+main.ts \
@@ -167,12 +165,15 @@ if [ "$SPA_SERVER" = container ]; then
   # Podman keeps every step of a build, the SPA's build stage included, as an untagged image that
   # the cleanup above cannot name. Switched off, nothing untagged stays behind. Docker with
   # BuildKit keeps no such images and does not know the option.
-  LAYERS=()
-  if "$CONTAINER" build --help 2>/dev/null | grep -q -- --layers; then LAYERS=(--layers=false); fi
-  "$CONTAINER" build --quiet "${LAYERS[@]}" --build-arg "DENO_VERSION=$DENO_VERSION" \
+  # Host networking avoids a rootless Podman pasta helper for each build step.
+  BUILD_OPTIONS=(--network=host)
+  if "$CONTAINER" build --help 2>/dev/null | grep -q -- --layers; then
+    BUILD_OPTIONS+=(--layers=false)
+  fi
+  "$CONTAINER" build --quiet "${BUILD_OPTIONS[@]}" --build-arg "DENO_VERSION=$DENO_VERSION" \
     --tag "$BASE_IMAGE" --file Dockerfile.base . >"$SCRATCH/base-image.log" 2>&1 ||
     { echo "the base image did not build"; tail -n 40 "$SCRATCH/base-image.log"; exit 1; }
-  "$CONTAINER" build --quiet "${LAYERS[@]}" --build-arg "BASE_IMAGE=$BASE_IMAGE" \
+  "$CONTAINER" build --quiet "${BUILD_OPTIONS[@]}" --build-arg "BASE_IMAGE=$BASE_IMAGE" \
     --tag "$SPA_IMAGE" --file apps/spa/dockerfile.prod . >"$SCRATCH/spa-image.log" 2>&1 ||
     { echo "the SPA image did not build"; tail -n 40 "$SCRATCH/spa-image.log"; exit 1; }
   bash infra/scripts/without-slot.sh "$CONTAINER" run --detach --name "$SPA_CONTAINER" \
@@ -210,4 +211,4 @@ deno run --allow-net --allow-env e2e/mpa/proxy.ts >"$SCRATCH/proxy.log" 2>&1 &
 PIDS+=($!)
 wait_for proxy "${PIDS[-1]}" "$SPA_BASE_URL/config.json"
 
-deno task e2e --config=e2e/spa/playwright.config.ts
+deno task e2e --config=e2e/spa/playwright.config.ts "$@"

@@ -9,7 +9,9 @@
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { scrubCommand } from "@spy4x/platform/universal/error-reporter"
+import { readable } from "@server/engine-import/+lib.ts"
 import { quoted } from "@server/engine-report/digest.ts"
+import { lessonCost } from "@server/engine-report/lesson-cost.ts"
 
 /** Lesson kinds a lead brief carries, most minutes first; the retro gets them all. */
 export const BRIEF_LESSON_KINDS = 5
@@ -41,7 +43,7 @@ export const LESSON_KINDS: Readonly<Record<string, string>> = {
   "slow-implementer": `an implementer took much longer than the work needed`,
   "slow-review": `a review took much longer than the diff needed`,
   "slow-test": `a test, end-to-end or check run took too long`,
-  "rejected-review": `a reviewer's needs-fix verdict, a false claim in the PR included`,
+  "rejected-review": `a reviewer's needs-fix verdict, one over wording alone included`,
   "design-fix-round": `a design reviewer's needs-fix verdict`,
   "false-finding": `a reviewer flagged something that was not a defect`,
   "wrong-brief": `the issue or brief was wrong, too big or missing a fact`,
@@ -165,15 +167,6 @@ export async function lessonKinds(
   }))
 }
 
-/** A lesson kind's count and cost, as `3 open, 40 min, 5000 tokens`. */
-export function lessonCost(kind: LessonGroup): string {
-  return [
-    `${kind.open} open`,
-    kind.minutes ? `${kind.minutes} min` : null,
-    kind.tokens ? `${kind.tokens} tokens` : null,
-  ].filter(Boolean).join(`, `)
-}
-
 /** The open lessons by kind as brief lines, each detail quoted; `None yet.` when there are none. */
 export function lessonLines(kinds: readonly LessonGroup[]): string {
   if (kinds.length === 0) return `None yet.`
@@ -260,7 +253,8 @@ export function deniedLesson(call: DeniedCall, refusal: Refusal | undefined): st
 
 /**
  * Adds one `denied` lesson of run `runId` per detail it has none of yet, so a second call adds
- * none. Answers how many it added.
+ * none. A detail's NULs and lone surrogates are replaced (`readable`): a refusal's reason comes
+ * raw from the run's events. Answers how many it added.
  */
 export async function recordDenials(
   sql: postgres.Sql,
@@ -269,7 +263,8 @@ export async function recordDenials(
   at: Date,
 ): Promise<number> {
   let added = 0
-  for (const detail of details) {
+  for (const raw of details) {
+    const detail = readable(raw)
     const done = await sql`INSERT INTO lessons (id, run_id, at, kind, detail)
       SELECT ${uuidV7()}::uuid, ${runId}::uuid, ${at}::timestamptz, 'denied', ${detail}::text
        WHERE NOT EXISTS (SELECT 1 FROM lessons

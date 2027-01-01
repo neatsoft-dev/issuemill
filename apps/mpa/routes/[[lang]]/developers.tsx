@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact"
 import type { Language } from "@domain/identity"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { useFormat } from "@spy4x/preact-ui/format"
-import { siteEnglishText } from "@ui/site-text.ts"
+import { siteEnglishText } from "@ui/newsletter/site-text.ts"
 import { InnerPage, innerPageJsonLd } from "../../components/inner-page.tsx"
 import { stageActions } from "../../config.ts"
 import { websiteNumber } from "../../numbers.ts"
@@ -14,15 +14,16 @@ import { define } from "../../utils.ts"
 export const DEVELOPERS_PATH = `/developers`
 
 /** The day the page's content last changed. */
-export const DEVELOPERS_UPDATED = `2026-12-02`
+export const DEVELOPERS_UPDATED = `2026-12-25`
 
 /**
  * The properties every run's systemd unit gets, as `libs/server/engine-runs/systemd-runner.ts`
- * sets them, with a lead run's deadline from `libs/server/engine-queue/starter.ts`.
+ * sets them, with a lead run's deadline from `libs/server/engine-queue/starter.ts`;
+ * `RuntimeMaxSec` is that deadline plus the runner's backstop.
  * `developers.test.tsx` checks each value against those constants.
  */
 export const UNIT_PROPERTIES = [
-  { property: `RuntimeMaxSec=10800`, key: `Dev.unitDeadline` },
+  { property: `RuntimeMaxSec=97200`, key: `Dev.unitDeadline` },
   { property: `KillMode=control-group`, key: `Dev.unitKill` },
   { property: `MemoryMax=8G`, key: `Dev.unitMemory` },
   { property: `TasksMax=4000`, key: `Dev.unitTasks` },
@@ -105,20 +106,20 @@ export default define.page(function Developers({ state }) {
       ),
     }]
     : []
-  const newsletter = state.newsletter === true
+  const ticket = state.formTicket
   return (
     <SiteFrame
       state={state}
       path={DEVELOPERS_PATH}
       head={head}
-      footerNewsletter={!newsletter}
+      footerNewsletter={!ticket}
     >
       <InnerPage
         crumb={t.t(`Dev.crumb`)}
         title={t.t(`Dev.heading`)}
         lead={t.t(`Dev.lead`, site)}
         updated={DEVELOPERS_UPDATED}
-        note={newsletter
+        note={ticket
           ? rich(`Dev.note`, {
             install: (text) => <a href="#install" class="underline underline-offset-4">{text}</a>,
           })
@@ -228,11 +229,15 @@ export default define.page(function Developers({ state }) {
           {
             id: `install`,
             title: t.t(`Dev.installTitle`),
-            children: newsletter
+            children: ticket
               ? (
                 <div class="flex flex-col gap-4" data-e2e="developers-install">
                   <P>{t.t(`Dev.installText`, site)}</P>
-                  <NewsletterForm id="developers" submit={t.t(stageActions().subscribe)} />
+                  <NewsletterForm
+                    id="developers"
+                    ticket={ticket}
+                    submit={t.t(stageActions().subscribe)}
+                  />
                 </div>
               )
               : <P>{t.t(`Dev.installNoForm`)}</P>,

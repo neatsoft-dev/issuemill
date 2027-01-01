@@ -6,7 +6,8 @@ import { payForGroup, signUpWithCode } from "./fixtures/sign-up.ts"
 
 /**
  * The benchmark page on a small group: choose it, run every measure, and read the results
- * line. The dev server serves the SPA here, which is what opens the page.
+ * line. The page exists on the dev server and on the public demo only, so the test turns the
+ * demo on in `/config.json`, which opens it in the built SPA too.
  */
 
 const apiBase = "http://app.localhost"
@@ -39,7 +40,16 @@ async function smallGroup(page: Page, name: string, count: number): Promise<stri
   return id
 }
 
-test("runs every measure on a small group and gives one results line without the person in it", async ({ page, request }) => {
+/** Presses a key on the page itself, with nothing focused, as a person who clicked the page. */
+async function pressOnPage(page: Page, key: string): Promise<void> {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await page.keyboard.press(key)
+}
+
+// Keep the service worker from handling the module request before Playwright can abort it.
+test.use({ serviceWorkers: "block" })
+
+test("retries a failed benchmark load, runs every measure on a small group with r and gives one results line without the person in it, and r runs nothing with the single keys off", async ({ page, request }) => {
   const email = `bench-${uuidV7()}@example.com`
   try {
     const signedUp = await signUpWithCode(request, `${apiBase}/api/auth/password/sign-up`, {
@@ -47,17 +57,34 @@ test("runs every measure on a small group and gives one results line without the
       data: { email, password },
     })
     expect(signedUp.ok(), await signedUp.text()).toBe(true)
+    await page.route("**/config.json", async (route) => {
+      const response = await route.fetch()
+      await route.fulfill({ response, json: { ...await response.json(), demo: true } })
+    })
     await signIn(page, email, password)
     await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
     const groupId = await smallGroup(page, "Bench small", 6)
 
-    await gotoApp(page, "/benchmark", page.locator("[data-e2e=benchmark-run]"))
+    // The module on the dev server, or its chunk in the built SPA.
+    const view = /\/BenchmarkView(\.tsx|-[\w-]+\.js)$/
+    await page.route(view, (route) => route.abort())
+    const error = page.getByRole("alert").filter({ hasText: "Could not open the benchmark" })
+    await gotoApp(page, "/benchmark", error)
+    await page.unroute(view)
+    await gotoApp(
+      page,
+      "/benchmark",
+      page.locator("[data-e2e=benchmark-run]"),
+      () => page.getByRole("button", { name: "Try again" }).click(),
+    )
     // No group here has more than 1,000 notes, so the page offers the generator's command.
     await expect(page.locator("[data-e2e=benchmark-no-large-group]")).toContainText(
       `deno task load:group M --member ${email}`,
     )
     await page.locator("[data-e2e=benchmark-group]").selectOption(groupId)
-    await page.locator("[data-e2e=benchmark-run]").click()
+    // `r` presses Run while the single keys are on, as the button's key hint says.
+    await expect(page.locator("[data-e2e=benchmark-run] [data-hotkey-hint]")).toHaveText("R")
+    await pressOnPage(page, "r")
     await expect(page.locator("[data-e2e=benchmark-stop]")).toBeFocused()
 
     await expect(page.locator("[data-e2e=benchmark-summary]")).toBeFocused({ timeout: 60_000 })
@@ -67,13 +94,28 @@ test("runs every measure on a small group and gives one results line without the
     const states = Object.values(results.measures).map((measure) =>
       (measure as { state: string }).state
     )
-    expect(states).toHaveLength(10)
+    expect(states).toHaveLength(11)
     // Chromium reports memory and storage; a measure it does not report stays "unavailable".
     expect(states.every((state) => state === "done" || state === "unavailable")).toBe(true)
     expect(results.measures.download.ms).toBeGreaterThan(0)
+    expect(results.measures.steadyScroll.droppedPercent).toBeGreaterThanOrEqual(0)
+    expect(results.measures.scroll.droppedPercent).toBeGreaterThanOrEqual(0)
     expect(results.errors).toEqual([])
     expect(line).not.toContain(email)
     expect(line).not.toContain(groupId)
+
+    // With the single keys off, `r` runs nothing and Run again shows no key.
+    await pressOnPage(page, "?")
+    const list = page.getByRole("dialog", { name: "Keyboard shortcuts" })
+    await list.getByRole("switch", { name: "Single-key shortcuts" }).click()
+    await page.keyboard.press("Escape")
+    await expect(list).toBeHidden()
+    await expect(page.locator("[data-e2e=benchmark-run-again] [data-hotkey-hint]")).toHaveCount(0)
+    await pressOnPage(page, "r")
+    // A run would draw Stop in the same task as the key press; give it a frame to show.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)))
+    await expect(page.locator("[data-e2e=benchmark-stop]")).toHaveCount(0)
+    await expect(page.locator("[data-e2e=benchmark-run-again]")).toBeVisible()
   } finally {
     await cleanup(request, email)
   }

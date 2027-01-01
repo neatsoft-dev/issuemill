@@ -6,9 +6,9 @@ import { createKvStore } from "@spy4x/platform/rate-limit"
 import { ApiTokenAccess } from "@domain/api-tokens"
 import { UserMFAStatus, UserRole } from "@domain/identity"
 import type { LiveApiToken } from "@server/api-tokens/api-tokens.ts"
-import type { EngineReader } from "@server/engine-mirror/tools.ts"
+import type { EngineReader } from "@server/engine-overview/tools.ts"
 import "@server/engine-settings/testing.ts"
-import type { RunFilter } from "@server/engine-mirror/read.ts"
+import type { RunFilter } from "@server/engine-overview/read.ts"
 import { apiError } from "../_testing/api-error.ts"
 import { buildAuthData } from "../_testing/fake-auth.ts"
 import type { APIContext } from "../_types.ts"
@@ -25,6 +25,7 @@ import { createMcpRoute } from "./mcp.ts"
 const MCP = "http://app.example.com/api/mcp"
 const OPERATOR = "tpl_operator0000000000000"
 const VIEWER = "tpl_viewer000000000000000"
+const RESOURCE_METADATA = "https://app.example.com/.well-known/oauth-protected-resource/api/mcp"
 const RUN_ID = "019a0000-0000-7000-8000-000000000001"
 
 function live(id: string, userId: number): LiveApiToken {
@@ -63,7 +64,8 @@ function fakeReader() {
       calls.push(`queue ${project} ${limit}`), Promise.resolve({ counts: {}, open: [] })
     ),
     waiting: (project) => (
-      calls.push(`waiting ${project}`), Promise.resolve({ rows: [], checkedAt: null, failures: [] })
+      calls.push(`waiting ${project}`),
+        Promise.resolve({ rows: [], checkedAt: null, failures: [], signIns: [], heldGroups: [] })
     ),
     today: () => (calls.push(`today`), Promise.resolve(`2026-11-12`)),
     spend: (since, until) => {
@@ -99,9 +101,12 @@ function buildApp(limit = 100) {
     auditRefusal: (_c, tokenId, reason) => (
       refusals.push(`${tokenId} ${reason}`), Promise.resolve()
     ),
+    resourceMetadataUrl: RESOURCE_METADATA,
     limitByIp: limits.failuresByIp,
     limitByToken: limits.byToken,
-    reader: (userId, role) => (readers.push(`${userId} ${role}`), Promise.resolve(fake.reader)),
+    reader: ({ userId, groupId }, role) => (
+      readers.push(`${userId} ${groupId} ${role}`), Promise.resolve(fake.reader)
+    ),
   })
   // A signed-in session, as a browser with a cookie would have: the route must not use it.
   const app = new Hono<APIContext>().basePath("/api")
@@ -162,7 +167,8 @@ describe("MCP route", () => {
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
       })
       expect(response.status).toBe(401)
-      expect(response.headers.get("www-authenticate")).toBe(`Bearer realm="mcp"`)
+      expect(response.headers.get("www-authenticate"))
+        .toBe(`Bearer realm="mcp", resource_metadata="${RESOURCE_METADATA}"`)
       expect((await apiError(response)).reason).toBe("TOKEN_INVALID")
       expect(calls).toEqual([])
     })
@@ -232,7 +238,11 @@ describe("MCP route", () => {
       })
       expect(response.status).toBe(200)
       const answer: RpcAnswer = await response.json()
-      expect(answer.result!.serverInfo).toEqual({ name: "ringmaster", version: "1.0.0" })
+      expect(answer.result!.serverInfo).toEqual({
+        name: "issuemill",
+        title: "Issuemill",
+        version: "1.0.0",
+      })
       expect(answer.result!.capabilities).toMatchObject({ tools: {} })
     })
 
@@ -256,7 +266,7 @@ describe("MCP route", () => {
         .toContain("limit 1 to 200 (default 50)")
     })
 
-    it("reads for the token's owner by their live role, read on each request", async () => {
+    it("reads for the token's owner and group by the owner's live role, read on each request", async () => {
       const { app, readers } = buildApp()
       await toolJson(app, "get_run", { id: RUN_ID })
       ROLES.set(1, UserRole.ADMIN)
@@ -265,7 +275,8 @@ describe("MCP route", () => {
       } finally {
         ROLES.set(1, UserRole.OPERATOR)
       }
-      expect(readers).toEqual([`1 ${UserRole.OPERATOR}`, `1 ${UserRole.ADMIN}`])
+      const group = "019a0000-0000-7000-8000-0000000000aa"
+      expect(readers).toEqual([`1 ${group} ${UserRole.OPERATOR}`, `1 ${group} ${UserRole.ADMIN}`])
     })
 
     it("passes list_runs filters to the reader with the default limit", async () => {
@@ -315,6 +326,8 @@ describe("MCP route", () => {
         rows: [],
         checkedAt: null,
         failures: [],
+        signIns: [],
+        heldGroups: [],
       })
       expect(calls).toEqual([`getRun ${RUN_ID}`, `queue null 50`, `waiting seed`])
     })
@@ -394,7 +407,7 @@ describe("MCP route", () => {
       const { app, reader } = buildApp()
       const raw = `relation "engine_queue" does not exist`
       reader.queue = () => Promise.reject(new Error(raw))
-      const logged = stub(console, "log")
+      const logged = stub(console, "error")
       try {
         const answer = await call(app, "queue", {})
         expect(answer.error).toEqual({
@@ -402,7 +415,11 @@ describe("MCP route", () => {
           message: `MCP error -32603: ${UNEXPECTED_ERROR_MESSAGE}`,
         })
         expect(JSON.stringify(answer)).not.toContain(raw)
-        expect(logged.calls.some((entry) => entry.args.some((arg) => String(arg).includes(raw))))
+        expect(
+          logged.calls.some((entry) =>
+            entry.args.some((arg) => String(arg).includes(JSON.stringify(raw).slice(1, -1)))
+          ),
+        )
           .toBe(true)
       } finally {
         logged.restore()

@@ -10,7 +10,7 @@ import {
 } from "@domain/engine"
 import { acrossSpan, before, type Span } from "./since.ts"
 
-/** An open lesson that cost minutes. `kind` and `detail` are agents' text, read clipped. */
+/** A lesson that cost minutes. `kind` and `detail` are agents' text, read clipped. */
 export interface LessonRecord {
   kind: string
   detail: string
@@ -74,20 +74,27 @@ export function timeLostRows(lessons: readonly LessonRecord[], ci: CiWaits): Tim
 }
 
 /**
- * "Time lost, 7 days": the open lessons since {@link acrossSince} that cost minutes, and the CI
- * waits of that time. A lesson's kind and detail are read clipped, so a huge one costs no memory.
+ * "Time lost, 7 days": the lessons recorded since {@link acrossSince} that cost minutes, open or
+ * closed, and the CI waits of that time. A lesson's kind and detail are read clipped, so a huge one
+ * costs no memory.
  */
 export async function readTimeLost(sql: postgres.Sql, now: Date): Promise<TimeLost[]> {
   return await readTimeLostIn(sql, acrossSpan(now))
 }
 
-/** Time lost in `span`: its open lessons that cost minutes and its CI waits, as {@link readTimeLost}. */
+/**
+ * Time lost in `span`: the lessons recorded in it that cost minutes, the old engine's and this
+ * one's, and its CI waits, as {@link readTimeLost}.
+ */
 export async function readTimeLostIn(sql: postgres.Sql, span: Span): Promise<TimeLost[]> {
+  const inSpan = sql`at >= ${span.since} AND ${before(sql, `at`, span.until)} AND minutes > 0`
   const lessons = await sql<LessonRecord[]>`
     SELECT left(kind, 100) AS kind, left(detail, ${MAX_DETAIL + 1}) AS detail, minutes,
       tokens::float8 AS tokens
-    FROM engine_lessons WHERE status = 'open' AND at >= ${span.since}
-      AND ${before(sql, `at`, span.until)} AND minutes > 0
+    FROM (SELECT id, at, kind, detail, minutes, tokens FROM lessons WHERE ${inSpan}
+      UNION ALL
+      SELECT id, at, kind, detail, minutes, tokens FROM engine_lessons WHERE ${inSpan}
+    ) AS recorded
     ORDER BY minutes DESC, at, id`
   return timeLostRows(lessons, await readCiWaitsIn(sql, span))
 }

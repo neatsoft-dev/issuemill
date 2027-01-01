@@ -2,37 +2,41 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { main } from "@server/engine-queue/cli.ts"
-import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
-import { emptyParkHeld, HOLD_UNTIL_UNPAUSED, projectHeld } from "@server/engine-queue/holds.ts"
-import { AGENT_REMOVED } from "@server/engine-queue/owner-held.ts"
-import { readInputs, readParked } from "@server/engine-queue/mirror.ts"
-import { MANUAL_CHILDREN } from "@server/engine-queue/manual-children.ts"
-import { unreadClosing } from "@server/engine-queue/overlap.ts"
 import {
+  AGENT_REMOVED,
   anotherRunWorks,
+  claimParked,
+  claimPlan,
   DecisionKind,
+  dryTick,
+  ghCli,
+  type GitHub,
   MERGING,
+  NO_FOCUS,
   notRegistered,
   oldQueueHolds,
+  PLAN_MAX_AGE_MS,
+  PLAN_MIN_GAP_MS,
+  projectFull,
   QueueStatus,
-  waitsInQueue,
-} from "@server/engine-queue/queue.ts"
-import { projectFull } from "@server/engine-queue/room.ts"
-import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "@server/engine-queue/plan.ts"
-import { NO_FOCUS } from "@server/engine-queue/stops.ts"
-import { claimParked, claimPlan } from "@server/engine-queue/store.ts"
-import {
-  dryTick,
+  readInputs,
+  readLinkVersions,
+  readParked,
+  readRelatedTargets,
+  RELATED_AT_MS,
+  saveBlockerStates,
   STALE_NOTE,
   tick,
+  tickCli as main,
   type TickResult,
-  UNREAD_PULLS,
-} from "@server/engine-queue/tick.ts"
+  unreadClosing,
+} from "@server/engine-queue/+lib.ts"
+import { RunStatus } from "@server/engine-runs/+lib.ts"
+import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
-import { signals } from "@server/engine-queue/testing/inputs.ts"
+import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import {
   decisions,
@@ -46,7 +50,6 @@ import {
   meta,
   NOW,
   oldItem,
-  OPEN_PULL,
   ownCeiling,
   ownUsage,
   P1,
@@ -54,11 +57,11 @@ import {
   planned,
   project,
   published,
-  readsNamedPulls,
   rowsOf,
   run,
   SEED,
   SHOP,
+  waitsOn,
   withMilestone,
   withSchema,
 } from "./engine-queue-fixture.ts"
@@ -71,7 +74,7 @@ Deno.test(`each stop records one stopped row, asks GitHub nothing and builds no 
       await run(sql)
     }],
     [
-      `no registered project has a lead limit above 0; set one on the dashboard`,
+      `no project is available for planning`,
       (sql) => sql`UPDATE engine_project_limits SET max_leads = 0`,
     ],
   ]
@@ -143,7 +146,7 @@ Deno.test(`each queued item is skipped, dropped, waiting or would start, by rank
       waits_on: waitsOn,
     })
     expect(rows).toEqual([
-      row(DecisionKind.Skipped, 1, `it waits in the new queue on acme/seed#4`),
+      row(DecisionKind.Skipped, 1, waitsOn(`acme/seed#4 (GitHub did not answer)`)),
       row(DecisionKind.Dropped, 2, `closed`),
       row(DecisionKind.Skipped, 3, `gh could not read it`),
       row(DecisionKind.Skipped, 4, `gh could not read what blocks it`),
@@ -333,237 +336,115 @@ Deno.test(`an item whose parent gh cannot read is skipped and stays queued, not 
   })
 })
 
-/**
- * A queue of the umbrella `#1`, whose task list names `#60` and whose sub-issue is `#61`, each
- * open with `labels`, or closed when `labels` is `null`.
- */
-async function umbrella(sql: postgres.Sql, labels60: string[] | null, labels61: string[] | null) {
-  await project(sql, SHOP, 1)
+/** #1, whose text says it needs the pull request #20 first, open and last updated at `updated`. */
+function needsPull(updated = `2026-11-12T04:00:00Z`) {
   const fake = github(issue(1, [`p1-critical`]))
-  fake.views.set(`${SHOP}#1`, {
-    ...fake.view(issue(1, [`p1-critical`]), SHOP),
-    body: `## Children\n\n- [ ] #60 Home (screen demo)\n\nDone when #70 is fixed.`,
-  })
-  fake.views.set(`${SHOP}#60`, {
-    ...fake.view(issue(60, labels60 ?? [`manual`]), SHOP),
-    state: labels60 ? `OPEN` : `CLOSED`,
-  })
-  fake.subIssues.set(`${SHOP}#1`, [{
-    number: 61,
-    state: labels61 ? `open` : `closed`,
-    repository_url: `https://api.github.com/repos/${SHOP}`,
-    labels: (labels61 ?? []).map((name) => ({ name })),
-  }])
-  await tick(deps(sql, fake))
-  return (await decisions(sql)).map((d) => [d.kind, d.issue, d.reason, d.waits_on])
-}
-
-Deno.test(`an umbrella whose open children are all manual waits, naming them`, async () => {
-  await withSchema(async (sql) => {
-    expect(await umbrella(sql, [`manual`], [`manual`, `p2`])).toEqual([
-      [
-        DecisionKind.Waiting,
-        `${SHOP}#1`,
-        `${MANUAL_CHILDREN}${SHOP}#60, ${SHOP}#61`,
-        [`${SHOP}#60`, `${SHOP}#61`],
-      ],
-      // Nothing else is queued, so the pass stops after it.
-      [DecisionKind.Stopped, null, `no queued item`, []],
-    ])
-  })
-})
-
-Deno.test(`an umbrella with an open child without manual would start`, async () => {
-  await withSchema(async (sql) => {
-    const rows = await umbrella(sql, [`manual`], [`p2`])
-    expect(rows.map(([kind, issue]) => [kind, issue])).toEqual([
-      [DecisionKind.WouldStart, `${SHOP}#1`],
-    ])
-  })
-})
-
-Deno.test(`an umbrella with no open children would start as before`, async () => {
-  await withSchema(async (sql) => {
-    const rows = await umbrella(sql, null, null)
-    expect(rows.map(([kind, issue]) => [kind, issue])).toEqual([
-      [DecisionKind.WouldStart, `${SHOP}#1`],
-    ])
-  })
-})
-
-Deno.test(`an item naming the owner's fresh open PR waits on it and is queued again once it merges`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 1)
-    const fake = github(issue(1, [`p1-critical`]))
-    fake.views.set(`${SHOP}#1`, {
-      ...fake.view(issue(1, [`p1-critical`]), SHOP),
-      body: `Base PR: #20`,
-    })
-    fake.namedPulls.set(`${SHOP}#20`, OPEN_PULL)
-    // The wake reads the waited-on ref with `issueOrPullRequest`, answered from `views`.
-    fake.views.set(`${SHOP}#20`, fake.view(issue(20), SHOP))
-    await tick(deps(sql, fake))
-    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason, d.waits_on])[0]).toEqual(
-      [DecisionKind.Waiting, `${SHOP}#1`, `blocked by ${SHOP}#20`, [`${SHOP}#20`]],
-    )
-    fake.views.set(`${SHOP}#20`, { ...fake.view(issue(20), SHOP), state: `MERGED` })
-    fake.namedPulls.set(`${SHOP}#20`, { ...OPEN_PULL, state: `MERGED` })
-    await tick(deps(sql, fake))
-    expect((await items(sql)).map((q) => [q.issue, q.status, q.waits_on])).toEqual([
-      [`${SHOP}#1`, QueueStatus.Queued, []],
-    ])
-  })
-})
-
-Deno.test(`an item waiting on the owner's open PR is queued again and starts once the PR is 8 days untouched`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 1)
-    const fake = github(issue(1, [`p1-critical`]))
-    fake.views.set(`${SHOP}#1`, {
-      ...fake.view(issue(1, [`p1-critical`]), SHOP),
-      body: `Base PR: #20`,
-    })
-    fake.namedPulls.set(`${SHOP}#20`, OPEN_PULL)
-    fake.views.set(`${SHOP}#20`, fake.view(issue(20), SHOP))
-    await tick(deps(sql, fake))
-    expect((await items(sql)).map((q) => [q.issue, q.status, q.waits_on])).toEqual([
-      [`${SHOP}#1`, QueueStatus.Waiting, [`${SHOP}#20`]],
-    ])
-    // The PR stays open, last updated a day before `NOW`, and the clock moves 8 days.
-    const later = new Date(NOW.getTime() + 8 * 86_400_000)
-    await tick({ ...deps(sql, fake), now: () => later })
-    expect((await items(sql)).map((q) => [q.issue, q.status, q.waits_on])).toEqual([
-      [`${SHOP}#1`, QueueStatus.Queued, []],
-    ])
-    expect((await decisions(sql)).filter((d) => d.issue === `${SHOP}#1`).map((d) => d.kind).at(-1))
-      .toBe(DecisionKind.WouldStart)
-  })
-})
-
-Deno.test(`an item naming no issue or pull request makes no read of named pull requests`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 1)
-    const fake = github(issue(1, [`p1-critical`]))
-    await tick(deps(sql, fake))
-    expect((await decisions(sql)).map((d) => d.kind)).toEqual([DecisionKind.WouldStart])
-    expect(fake.calls.filter(readsNamedPulls)).toEqual([])
-  })
-})
-
-Deno.test(`an item whose named pull requests gh cannot read is skipped with a reason`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 1)
-    const fake = github(issue(1, [`p1-critical`]))
-    fake.views.set(`${SHOP}#1`, { ...fake.view(issue(1, [`p1-critical`]), SHOP), body: `See #20` })
-    fake.failing.add(`${SHOP}#20`)
-    await tick(deps(sql, fake))
-    expect((await decisions(sql)).map((d) => [d.kind, d.reason])[0]).toEqual([
-      DecisionKind.Skipped,
-      UNREAD_PULLS,
-    ])
-  })
-})
-
-/**
- * #1 repairs the owner's open PR #20, which closes #99. `block` makes GitHub say #99 is blocked by
- * #1, so that each would wait on the other.
- */
-function repair(body = `Repairs #20.`) {
-  const fake = github(issue(1, [`p1-critical`]))
-  const view = { ...fake.view(issue(1, [`p1-critical`]), SHOP), body }
+  const view = { ...fake.view(issue(1, [`p1-critical`]), SHOP), body: `Needs first: #20` }
   fake.views.set(`${SHOP}#1`, view)
   fake.views.set(`${SHOP}#20`, fake.view(issue(20), SHOP))
-  fake.namedPulls.set(`${SHOP}#20`, {
-    ...OPEN_PULL,
-    files: { nodes: [{ path: `cn/join.ts` }], pageInfo: { hasNextPage: false } },
-  })
-  const block = () =>
-    fake.blockedBy.set(`${SHOP}#99`, [
-      { number: 1, state: `open`, repository_url: `https://api.github.com/repos/${SHOP}` },
-    ])
-  return { fake, view, block }
+  fake.pullUpdates.set(`${SHOP}#20`, updated)
+  return { fake, view }
 }
 
-const AGAIN = `queued ${SHOP}#1 again: ${SHOP}#20 closes an issue that waits on it`
 const rowStates = async (sql: postgres.Sql) =>
   (await items(sql)).map((q) => [q.issue, q.status, q.waits_on])
 const WAITS = [[`${SHOP}#1`, QueueStatus.Waiting, [`${SHOP}#20`]]]
 const kinds = (result: TickResult | null) => result?.decisions.map((d) => d.kind)
+const UNMOVED = `queued ${SHOP}#1 again: nothing moves ${SHOP}#20`
 
-Deno.test(`an item naming a pull request whose issue waits on it would start`, async () => {
+Deno.test(`an item that needs a fresh pull request waits, says why and since when, and starts once it merges`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)
-    const { fake, block } = repair()
-    block()
+    const { fake } = needsPull()
+    const first = await tick(deps(sql, fake))
+    expect(first?.decisions[0]).toMatchObject({
+      kind: DecisionKind.Waiting,
+      issue: `${SHOP}#1`,
+      reason: `blocked by ${SHOP}#20`,
+    })
+    expect(await rowStates(sql)).toEqual(WAITS)
+    const second = await tick(deps(sql, fake))
+    expect(second?.decisions[0]).toMatchObject({
+      kind: DecisionKind.Skipped,
+      reason: `it has waited since 2026-11-12 for ${SHOP}#20 (an open pull request)`,
+    })
+    fake.views.set(`${SHOP}#20`, { ...fake.view(issue(20), SHOP), state: `MERGED` })
+    expect(kinds(await tick(deps(sql, fake)))).toEqual([DecisionKind.WouldStart])
+    expect(await rowStates(sql)).toEqual([[`${SHOP}#1`, QueueStatus.Queued, []]])
+  })
+})
+
+Deno.test(`an item starts past a pull request it only mentions`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const { fake, view } = needsPull()
+    fake.views.set(`${SHOP}#1`, { ...view, body: `Repairs #20. Base PR: #20` })
     expect(kinds(await tick(deps(sql, fake)))).toEqual([DecisionKind.WouldStart])
   })
 })
 
-Deno.test(`a row waiting on a pull request whose issue waits on it is queued again once, and would start`, async () => {
+Deno.test(`a pull request untouched for a day holds nothing while no run works on its issue`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, SHOP, 1)
-    const { fake, block } = repair()
+    await project(sql, SHOP, 2)
+    const { fake } = needsPull(`2026-11-10T00:00:00Z`)
+    // A run on #99 opened the pull request, and another works on #99 now.
+    const url = `https://github.com/${SHOP}/pull/20`
+    const working = (status: RunStatus) =>
+      ownRun(sql, { issue: `${SHOP}#99`, status, result: { prs: [url] } })
+    await working(RunStatus.Running)
     await tick(deps(sql, fake))
     expect(await rowStates(sql)).toEqual(WAITS)
-    block()
-    const second = await tick(deps(sql, fake))
-    expect(second?.lines).toContain(AGAIN)
-    expect(kinds(second)).toEqual([DecisionKind.WouldStart])
-    const third = await tick(deps(sql, fake))
-    expect(third?.lines).not.toContain(AGAIN)
-    expect(kinds(third)).toEqual([DecisionKind.WouldStart])
-  })
-})
-
-Deno.test(`an unreadable blocker list of the closed issue keeps the wait until it can be read`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 1)
-    const { fake, block } = repair()
-    block()
-    fake.failing.add(`${SHOP}#99`)
-    await tick(deps(sql, fake))
-    await tick(deps(sql, fake))
-    expect(await rowStates(sql)).toEqual(WAITS)
-    fake.failing.delete(`${SHOP}#99`)
+    await sql`DELETE FROM runs`
+    await working(RunStatus.Done)
     const result = await tick(deps(sql, fake))
-    expect(result?.lines).toContain(AGAIN)
+    expect(result?.lines).toContain(UNMOVED)
     expect(kinds(result)).toEqual([DecisionKind.WouldStart])
   })
 })
 
-Deno.test(`of two pull requests only the one that is no loop holds, and a row on both stays`, async () => {
+Deno.test(`an item whose blocker waits only on it starts`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)
-    const real = {
-      ...OPEN_PULL,
-      closingIssuesReferences: { nodes: [{ number: 98, repository: { nameWithOwner: SHOP } }] },
-    }
-    const { fake, block } = repair(`Repairs #20, after #21.`)
-    fake.views.set(`${SHOP}#21`, fake.view(issue(21), SHOP))
-    fake.namedPulls.set(`${SHOP}#21`, real)
-    await tick(deps(sql, fake))
-    const both = [[`${SHOP}#1`, QueueStatus.Waiting, [`${SHOP}#20`, `${SHOP}#21`]]]
-    expect(await rowStates(sql)).toEqual(both)
-    block()
+    await planned(sql)
+    const fake = github(issue(1, [`p1-critical`]), issue(9))
+    fake.views.set(`${SHOP}#1`, {
+      ...fake.view(issue(1, [`p1-critical`]), SHOP),
+      body: `Needs first: #9`,
+    })
+    fake.views.set(BLOCKER, fake.view(issue(9), SHOP))
+    await ownWaiting(sql, BLOCKER, [`${SHOP}#1`])
     const result = await tick(deps(sql, fake))
-    expect(await rowStates(sql)).toEqual(both)
-    expect(result?.lines.filter((line) => line.includes(`again`))).toEqual([])
-    // Planned afresh, the item waits on the real one only.
-    await sql`DELETE FROM queue_items`
-    await tick(deps(sql, fake))
-    expect(await rowStates(sql)).toEqual([[`${SHOP}#1`, QueueStatus.Waiting, [`${SHOP}#21`]]])
+    expect(rowsOf(result?.decisions)).toContainEqual([
+      DecisionKind.WouldStart,
+      `${SHOP}#1`,
+      `next in the queue: p1`,
+    ])
   })
 })
 
-Deno.test(`an item released from a loop is still not started when claimed or held by the owner`, async () => {
+Deno.test(`an item that needs an issue only the owner does waits on the owner`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const { fake } = needsPull()
+    fake.pullUpdates.clear()
+    fake.views.set(`${SHOP}#20`, fake.view(issue(20, [`manual`]), SHOP))
+    await tick(deps(sql, fake))
+    const second = await tick(deps(sql, fake))
+    expect(second?.decisions[0].reason).toBe(
+      `it has waited since 2026-11-12 for ${SHOP}#20 (on your list)`,
+    )
+  })
+})
+
+Deno.test(`an item released from its wait is still not started when claimed or held by the owner`, async () => {
   await withSchema(async (sql) => {
     // The owner's hold is read for live projects only.
     await liveShop(sql)
     await ownUsage(sql)
-    const { fake, view, block } = repair()
+    const { fake, view } = needsPull()
     await tick(deps(sql, fake))
     expect(await rowStates(sql)).toEqual(WAITS)
-    block()
+    fake.pullUpdates.set(`${SHOP}#20`, `2026-11-10T00:00:00Z`)
     fake.history.set(`${SHOP}#1`, [{
       __typename: `UnlabeledEvent`,
       createdAt: `2026-11-11T05:00:00Z`,
@@ -575,7 +456,7 @@ Deno.test(`an item released from a loop is still not started when claimed or hel
       author: { login: `acme` },
     }])
     const held = await tick(deps(sql, fake))
-    expect(held?.lines).toContain(AGAIN)
+    expect(held?.lines).toContain(UNMOVED)
     expect(kinds(held)).toEqual([DecisionKind.Skipped, DecisionKind.Stopped])
     expect(held?.decisions[0].reason).toContain(AGENT_REMOVED)
     fake.history.delete(`${SHOP}#1`)
@@ -594,7 +475,7 @@ Deno.test(`the queue keeps its order until the old engine would plan again`, asy
     const a = issue(5)
     const fake = github(a, issue(1, [`needs-decision`]))
     const first = await tick(deps(sql, fake))
-    expect(first?.lines).toEqual([`planned 1 item(s): no queued item`])
+    expect(first?.lines).toEqual([`planned 1 item(s): no queued item in ${SHOP}`])
     const raised = issue(1)
     fake.issues.set(SHOP, [a, raised])
     fake.views.set(`${SHOP}#1`, fake.view(raised, SHOP))
@@ -618,6 +499,63 @@ Deno.test(`the queue keeps its order until the old engine would plan again`, asy
   })
 })
 
+/** Live acme/shop with a new issue 1, and acme/seed with none, after their first pass. */
+async function twoProjects(sql: postgres.Sql) {
+  await project(sql, SHOP, 1)
+  await project(sql, SEED, 1, 1)
+  await planned(sql)
+  await planned(sql, SEED)
+  const fake = github(issue(1))
+  fake.issues.set(SEED, [])
+  await tick(deps(sql, fake))
+  return fake
+}
+
+/** The `planned …` lines of the next pass. */
+const planLines = async (sql: postgres.Sql, fake: FakeGh) =>
+  (await tick(deps(sql, fake)))?.lines.filter((line) => line.startsWith(`planned `))
+
+Deno.test(`a drained project is planned while another has a queued item`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoProjects(sql)
+    fake.issues.set(SEED, [issue(2)])
+    fake.views.set(`${SEED}#2`, fake.view(issue(2), SEED))
+    expect(await planLines(sql, fake)).toEqual([`planned 2 item(s): no queued item in ${SEED}`])
+  })
+})
+
+Deno.test(`a project with nothing to add is not planned again, whatever the queue holds`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoProjects(sql)
+    expect(await planLines(sql, fake)).toEqual([])
+    for (const status of [QueueStatus.Waiting, QueueStatus.Blocked]) {
+      await sql`UPDATE queue_items SET status = ${status}, waits_on = ${[`other/lib#4`]},
+        reason = 'held'`
+      expect(await planLines(sql, fake)).toEqual([])
+    }
+  })
+})
+
+Deno.test(`a queued item with a handoff survives a plan from a full issue list without it`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await planned(sql)
+    const ref = `${SHOP}#2000`
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, handoff,
+        planned_at, updated_at)
+      VALUES (${uuidV7()}, ${ref}, 'shop', 't', 'p1', 1, ${QueueStatus.Queued},
+        'Next: open the PR.', ${NOW}, ${NOW})`
+    const fake = github()
+    fake.issues.set(SHOP, Array.from({ length: 1000 }, (_, i) => issue(i + 1, [`manual`])))
+    fake.views.set(ref, fake.view(issue(2000, [`p1-critical`]), SHOP))
+    const result = await tick(deps(sql, fake))
+    expect(result?.lines).toContain(`planned 0 item(s): the project list changed`)
+    expect(await sql`SELECT status, handoff FROM queue_items WHERE issue = ${ref}`).toEqual([
+      { status: QueueStatus.Queued, handoff: `Next: open the PR.` },
+    ])
+  })
+})
+
 Deno.test(`p2-high fixes in acme/dotfiles and acme/ringmaster are queued as tooling`, async () => {
   await withSchema(async (sql) => {
     await project(sql, SHOP, 1)
@@ -636,6 +574,8 @@ Deno.test(`tooling goes behind its project's milestone items, and all start with
   await withSchema(async (sql) => {
     await project(sql, SHOP, 5)
     await planned(sql)
+    // A handoff is no new start, so all three fit under the cap of new starts.
+    await oldItem(sql, `${SHOP}#3`, { handoff: `Next: open the PR.`, source: `milestone:Now` })
     await tick(deps(sql, withMilestone()))
     expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
       [DecisionKind.WouldStart, `${SHOP}#3`, `next in the queue: milestone:Now`],
@@ -739,57 +679,7 @@ Deno.test(`an item the old tick merges in code is skipped before a full ceiling 
   })
 })
 
-Deno.test(`an item whose last run parked with nothing done is skipped and takes no slot`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 1)
-    await planned(sql)
-    // One empty park after a done run: the done run ends the streak, so the hold is 1 hour.
-    // Named `tick`, so no continuation of the park is decided.
-    const before = new Date(NOW.getTime() - 30 * 60_000)
-    await parked(sql, { name: `tick`, issue: `${SHOP}#1`, at: before })
-    await parked(sql, {
-      name: `tick`,
-      issue: `${SHOP}#1`,
-      status: `done`,
-      at: new Date(before.getTime() - 60_000),
-    })
-    // A park with a PR on issue 2 holds nothing.
-    await parked(sql, { issue: `${SHOP}#2`, at: before, result: { prs: [`acme/shop#9`] } })
-    const p1 = (n: number) => issue(n, [`p1-critical`])
-    await tick(deps(sql, github(p1(1), p1(2))))
-    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
-      [
-        DecisionKind.Skipped,
-        `${SHOP}#1`,
-        emptyParkHeld(new Date(before.getTime() + 3600_000)),
-      ],
-      [DecisionKind.WouldStart, `${SHOP}#2`, `next in the queue: p1`],
-    ])
-  })
-})
-
-Deno.test(`an item of an idle-held project is skipped; another project's hold or an ended one is not`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, SHOP, 1)
-    await planned(sql)
-    await meta(sql, `idle_hold:seed`, HOLD_UNTIL_UNPAUSED)
-    await meta(sql, `idle_hold:shop`, new Date(NOW.getTime() - 1).toISOString())
-    const p1 = (n: number) => issue(n, [`p1-critical`])
-    await tick(deps(sql, github(p1(1))))
-    expect((await decisions(sql)).map((d) => [d.kind, d.issue])).toEqual([
-      [DecisionKind.WouldStart, `${SHOP}#1`],
-    ])
-    await sql`UPDATE engine_meta SET value = ${HOLD_UNTIL_UNPAUSED} WHERE key = 'idle_hold:shop'`
-    await sql`DELETE FROM tick_decisions`
-    await tick(deps(sql, github(p1(1))))
-    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, projectHeld(HOLD_UNTIL_UNPAUSED)],
-      [DecisionKind.Stopped, null, `1 queued item(s) skipped, none started`],
-    ])
-  })
-})
-
-Deno.test(`the inputs hold each issue's last six ended runs, newest first, and each idle hold`, async () => {
+Deno.test(`the inputs hold each issue's last six ended runs, newest first`, async () => {
   await withSchema(async (sql) => {
     const ref = `${SHOP}#1`
     for (let n = 0; n < 7; n++) {
@@ -797,8 +687,7 @@ Deno.test(`the inputs hold each issue's last six ended runs, newest first, and e
     }
     await parked(sql, { issue: ref, status: `running`, at: new Date(NOW.getTime() + 60_000) })
     await parked(sql, { issue: `${SHOP}#2`, result: null })
-    await meta(sql, `idle_hold:seed`, HOLD_UNTIL_UNPAUSED)
-    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    const inputs = await sql.begin((tx) => readInputs(tx))
     const runs = inputs.endedRuns.get(ref)!
     expect(runs.map((run) => run.startedAt.getTime())).toEqual(
       [0, 1, 2, 3, 4, 5].map((n) => NOW.getTime() - n * 60_000),
@@ -810,7 +699,6 @@ Deno.test(`the inputs hold each issue's last six ended runs, newest first, and e
       result: { handoff: `Next: open the PR.` },
     })
     expect(inputs.endedRuns.get(`${SHOP}#2`)?.[0].result).toBe(null)
-    expect(inputs.idleHolds).toEqual(new Map([[`seed`, HOLD_UNTIL_UNPAUSED]]))
   })
 })
 
@@ -841,14 +729,16 @@ Deno.test(`an item the old queue holds done, blocked or waiting is skipped and t
 /**
  * The decisions of one tick with shop at one lead, issue 1 planned and the old queue holding it
  * `waiting` on `acme/seed#4`, whose state is `seed4`; `edited` moves issue 1's `updatedAt` past
- * the old row's `updated_at`.
+ * the old row's `updated_at`, with the owner's edit of its body as the cause.
  */
 async function oldWaiting(sql: postgres.Sql, seed4: `OPEN` | `CLOSED`, edited = false) {
   await project(sql, SHOP, 1)
   await planned(sql)
   await oldItem(sql, `${SHOP}#1`, { status: `waiting`, waitsOn: [`acme/seed#4`] })
   const one = issue(1, [`p1-critical`])
-  const fake = github(edited ? { ...one, updatedAt: `2026-11-12T05:01:00Z` } : one)
+  const at = `2026-11-12T05:01:00Z`
+  const fake = github(edited ? { ...one, updatedAt: at } : one)
+  if (edited) fake.changes.set(`${SHOP}#1`, { lastEditedAt: at, editor: { login: `acme` } })
   fake.views.set(`acme/seed#4`, { ...fake.view(issue(4), `acme/seed`), state: seed4 })
   await tick(deps(sql, fake))
   return (await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])
@@ -886,7 +776,7 @@ Deno.test(`the inputs hold each old item done, blocked or waiting with its statu
     await oldItem(sql, `${SHOP}#3`)
     await oldItem(sql, `${SHOP}#4`, { status: `blocked` })
     await oldItem(sql, `${SHOP}#5`, { status: `claimed` })
-    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    const inputs = await sql.begin((tx) => readInputs(tx))
     const held = (n: number, status: string, waitsOn: string[] = []) =>
       [`${SHOP}#${n}`, {
         issue: `${SHOP}#${n}`,
@@ -905,7 +795,7 @@ Deno.test(`the inputs hold each old item done, blocked or waiting with its statu
   })
 })
 
-/** Shop's issue 9, which other items wait on, `OPEN` or `CLOSED`. */
+/** Shop's issue 9, the owner's own, which other items wait on, `OPEN` or `CLOSED`. */
 const BLOCKER = `${SHOP}#9`
 
 /** Shop live at `leads` with own usage; answers a fake `gh` with `issues` open and 9 in `state`. */
@@ -914,10 +804,191 @@ async function liveShopWith(sql: postgres.Sql, leads = 1) {
   await ownUsage(sql)
   return (state: `OPEN` | `CLOSED`, ...issues: ReturnType<typeof issue>[]) => {
     const fake = github(...issues)
-    fake.views.set(BLOCKER, { ...fake.view(issue(9), SHOP), state })
+    fake.views.set(BLOCKER, { ...fake.view(issue(9, [`manual`]), SHOP), state })
     return fake
   }
 }
+
+/** One run of the engine on `issue`, started at `at` (`NOW`), with its `result`. */
+const ownRun = (
+  sql: postgres.Sql,
+  run: { issue: string; status: RunStatus; result: postgres.JSONValue; at?: Date },
+) =>
+  sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status, issue, result)
+    VALUES (${uuidV7()}, 'r', 3, 'opus', 'medium', '/r', 60, 1, 1, ${run.at ?? NOW},
+      ${run.status === RunStatus.Running ? null : run.at ?? NOW}, ${run.status}, ${run.issue},
+      ${sql.json(run.result)})`
+
+Deno.test(`#3267 a reopened milestone issue receives a fresh assignment once despite an unchanged plan`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const ref = `${SHOP}#1`
+    const fake = withMilestone()
+    const pass = deps(sql, fake)
+    await ownRun(sql, { issue: ref, status: RunStatus.Done, result: {}, at: new Date(+NOW - 2000) })
+    await leftRow(sql, ref, { status: QueueStatus.Done, handoff: `merge and close`, merges: [] })
+    await sql`UPDATE queue_items SET attempts = 3, last_run_status = ${RunStatus.Done},
+      watches = '[]', waits_on = ARRAY['acme/shop#9'], lease_until = ${NOW}, reason = 'old'`
+    let event: number | null = null
+    let reads = 0
+    pass.github.latestReopens = () => {
+      reads++
+      return Promise.resolve(new Map([[ref, event]]))
+    }
+    await tick(pass)
+    expect((await items(sql))[0].status).toBe(QueueStatus.Done)
+    event = +NOW - 1000
+    await dryTick(pass)
+    expect((await items(sql))[0].status).toBe(QueueStatus.Done)
+    await tick(pass)
+    const [row] = await sql`SELECT * FROM queue_items WHERE issue = ${ref}`
+    expect(row.status).toBe(QueueStatus.Queued)
+    expect(row).toMatchObject({
+      title: `Issue 1`,
+      source: `milestone:Now`,
+      rank: 3,
+      attempts: 0,
+      run_id: null,
+      last_run_status: null,
+      handoff: null,
+      watches: null,
+      merges: null,
+      waits_on: [],
+      lease_until: null,
+      reason: null,
+    })
+    await sql`UPDATE queue_items SET attempts = 1 WHERE issue = ${ref}`
+    await tick(pass)
+    expect(reads).toBe(3)
+    expect((await sql`SELECT attempts FROM queue_items WHERE issue = ${ref}`)[0].attempts).toBe(1)
+  })
+})
+
+Deno.test(`#3267 only a new reopen after a completed lead can start work`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    const issues = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(P1)
+    issues[5].author.login = `elsewhere`
+    issues[6].labels.push({ name: `manual` })
+    await oldItem(sql, `${SHOP}#8`, { handoff: `Merge and close.` })
+    const fake = github(...issues)
+    fake.closedBy.set(`${SHOP}#8`, [{
+      number: 20,
+      state: `OPEN`,
+      author: { login: `acme` },
+      repository: { nameWithOwner: SHOP },
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    }])
+    const pass = deps(sql, fake)
+    const events = new Map<string, number>()
+    for (const { number } of issues) {
+      const ref = `${SHOP}#${number}`
+      await leftRow(sql, ref, { status: QueueStatus.Done })
+      const status = number === 4 ? RunStatus.Failed : RunStatus.Done
+      if (number !== 5) {
+        await ownRun(sql, { issue: ref, status, result: {}, at: new Date(+NOW - 2000) })
+      }
+      if (number !== 3) events.set(ref, +NOW - (number === 1 ? 3000 : number === 2 ? 2000 : 1000))
+    }
+    await sql`UPDATE queue_items SET planned_at = ${new Date(+NOW - 3000)}`
+    pass.github.latestReopens = () => Promise.resolve(events)
+    const result = await tick(pass)
+    expect(result?.decisions.find((d) => d.issue === `${SHOP}#8`)?.reason)
+      .toBe(`an open PR closes it: ${SHOP}#20`)
+    expect(result?.decisions.filter((d) => d.kind === DecisionKind.Start).map((d) => d.issue))
+      .toEqual([`${SHOP}#9`])
+    expect((await items(sql)).slice(0, 7).every((row) => row.status === QueueStatus.Done)).toBe(
+      true,
+    )
+    expect((await tick(pass))?.decisions.find((d) => d.issue === `${SHOP}#8`)?.reason)
+      .toBe(`an open PR closes it: ${SHOP}#20`)
+  })
+})
+
+Deno.test(`#3267 unfinished work keeps the current handoff or falls back to the mirror`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveShopWith(sql, 4)
+    const pass = deps(sql, gh(`OPEN`, P1(1), P1(2), P1(3), P1(4)))
+    for (const n of [1, 2, 3, 4]) {
+      const ref = `${SHOP}#${n}`
+      await oldItem(sql, ref, { handoff: `Old ${n}` })
+      await leftRow(sql, ref, { handoff: n === 3 ? `Current` : undefined })
+      if (n === 2 || n === 4) {
+        await ownRun(sql, {
+          issue: ref,
+          status: n === 2 ? RunStatus.Failed : RunStatus.Parked,
+          result: {},
+          at: new Date(+NOW - 2000),
+        })
+      }
+    }
+    await sql`UPDATE queue_items SET run_id = runs.id FROM runs
+      WHERE queue_items.issue = runs.issue AND runs.status = ${RunStatus.Parked}`
+    const checked: string[] = []
+    pass.github.pendingChecks = (text) => {
+      checked.push(text)
+      return Promise.resolve([])
+    }
+    await tick(pass)
+    expect(checked.sort()).toEqual([`Current`, `Old 1`, `Old 2`, `Old 4`])
+  })
+})
+
+Deno.test(`#3267 a reopened landing clears its parked lead and respects a new blocker`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveShopWith(sql)
+    const fake = gh(`OPEN`, P1(1))
+    const ref = `${SHOP}#1`
+    fake.blockedBy.set(ref, [{
+      number: 9,
+      state: `open`,
+      repository_url: `https://api.github.com/repos/${SHOP}`,
+    }])
+    fake.renames.set(SHOP, `acme/store`)
+    await oldItem(sql, ref, { handoff: `Merge and close.` })
+    await ownRun(sql, {
+      issue: `acme/store#1`,
+      status: RunStatus.Parked,
+      result: {},
+      at: new Date(+NOW - 2000),
+    })
+    await leftRow(sql, ref, { status: QueueStatus.Done })
+    await sql`UPDATE queue_items SET run_id = (SELECT id FROM runs WHERE issue = 'acme/store#1')`
+    const pass = deps(sql, fake)
+    pass.github.latestReopens = () => Promise.resolve(new Map([[ref, +NOW - 1000]]))
+    expect(kinds(await tick(pass))).not.toContain(DecisionKind.Start)
+    const [row] = await sql`SELECT status, run_id, waits_on FROM queue_items WHERE issue = ${ref}`
+    expect(row).toEqual({ status: QueueStatus.Waiting, run_id: null, waits_on: [BLOCKER] })
+    fake.blockedBy.clear()
+    fake.views.get(BLOCKER)!.state = `CLOSED`
+    const checked: string[] = []
+    pass.github.pendingChecks = (text) => {
+      checked.push(text)
+      return Promise.resolve([])
+    }
+    expect(kinds(await tick(pass))).toContain(DecisionKind.Start)
+    expect(checked).toEqual([])
+  })
+})
+
+Deno.test(`#3267 a shadow pass previews a reopen only after a successful read`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await planned(sql)
+    const ref = `${SHOP}#1`
+    const pass = deps(sql, github(P1(1)))
+    await leftRow(sql, ref, { status: QueueStatus.Done })
+    await ownRun(sql, { issue: ref, status: RunStatus.Done, result: {}, at: new Date(+NOW - 2000) })
+    pass.github.latestReopens = () => Promise.reject(new Error(`unreadable`))
+    await tick(pass)
+    expect((await items(sql))[0].status).toBe(QueueStatus.Done)
+    pass.github.latestReopens = () => Promise.resolve(new Map([[ref, +NOW - 1000]]))
+    expect(kinds(await tick(pass))).toEqual([DecisionKind.WouldStart])
+  })
+})
 
 /** Adds `ref`'s new queue row, waiting on `waitsOn`. */
 const ownWaiting = (sql: postgres.Sql, ref: string, waitsOn: string[]) =>
@@ -926,13 +997,44 @@ const ownWaiting = (sql: postgres.Sql, ref: string, waitsOn: string[]) =>
     VALUES (${uuidV7()}, ${ref}, ${ref.split(`/`)[1].split(`#`)[0]}, 't', 'p1', 1,
       ${QueueStatus.Waiting}, ${waitsOn}::text[], ${NOW}, ${NOW})`
 
+Deno.test(`the next live pass starts the branch an ended run explicitly waited on`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveShopWith(sql)
+    const ref = `${SHOP}#1`
+    const pull = `${SHOP}#20`
+    await ownWaiting(sql, ref, [BLOCKER])
+    expect(kinds(await tick(deps(sql, gh(`CLOSED`, P1(1)))))).toContain(DecisionKind.Start)
+    await ownRun(sql, {
+      issue: ref,
+      status: RunStatus.Waiting,
+      result: { prs: [`https://github.com/${SHOP}/pull/20`], waits_on: [pull] },
+    })
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Waiting}, waits_on = ${[pull]}::text[],
+      run_id = (SELECT id FROM runs WHERE issue = ${ref}) WHERE issue = ${ref}`
+    const fake = gh(`CLOSED`, issue(1, [`p1-critical`, `in-progress`]))
+    fake.views.set(pull, fake.view(issue(20), SHOP))
+    fake.pullUpdates.set(pull, NOW.toISOString())
+    const next = deps(sql, fake)
+    const read = next.github.blockerStates
+    next.github.blockerStates = async (refs) => {
+      const states = await read(refs)
+      const pr = states.get(pull)
+      if (pr) pr.closes = ref
+      return states
+    }
+    expect(kinds(await tick(next))).toContain(DecisionKind.Start)
+    expect(await rowStates(sql)).toEqual([[ref, QueueStatus.Queued, []]])
+    expect((await items(sql))[0].reason).toContain(pull)
+  })
+})
+
 Deno.test(`a live project's old waiting item waits in the new queue and starts when its blocker closes`, async () => {
   await withSchema(async (sql) => {
     const gh = await liveShopWith(sql)
     await oldItem(sql, `${SHOP}#1`, { status: `waiting`, waitsOn: [BLOCKER] })
     const first = await tick(deps(sql, gh(`OPEN`, P1(1))))
     expect(rowsOf(first?.decisions)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, waitsInQueue([BLOCKER])],
+      [DecisionKind.Skipped, `${SHOP}#1`, waitsOn(`${BLOCKER} (on your list)`)],
       [DecisionKind.Stopped, null, `no queued item`],
     ])
     expect((await items(sql)).map((row) => [row.issue, row.status, row.waits_on])).toEqual([
@@ -945,6 +1047,86 @@ Deno.test(`a live project's old waiting item waits in the new queue and starts w
   })
 })
 
+/** Shop's #1 waiting on `blocker`, which is open; answers the fake `gh`. */
+async function waitingOn(sql: postgres.Sql, blocker: string, ...labels: string[]) {
+  await project(sql, SHOP, 1)
+  await planned(sql)
+  await ownWaiting(sql, `${SHOP}#1`, [blocker])
+  const fake = github(P1(1))
+  const [repo, number] = blocker.split(`#`)
+  fake.views.set(blocker, fake.view(issue(Number(number), labels), repo))
+  fake.views.set(BLOCKER, fake.view(issue(9, [`manual`]), SHOP))
+  return fake
+}
+
+Deno.test(`an item waits on a blocker whose repository could not be looked up under its new name`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await waitingOn(sql, `acme/new#4`)
+    // No lead runs there, so the pass does not work on it.
+    await project(sql, SEED, 0, 1)
+    fake.renames.set(SEED, `acme/new`)
+    fake.failing.add(SEED)
+    const result = await tick(deps(sql, fake))
+    expect(rowsOf(result?.decisions)).toContainEqual([
+      DecisionKind.Skipped,
+      `${SHOP}#1`,
+      waitsOn(`acme/new#4 (GitHub did not answer)`),
+    ])
+  })
+})
+
+Deno.test(`a claimed blocker outside the focus holds an item until its claim goes stale`, async () => {
+  for (
+    const [labeled, status] of [[`12`, QueueStatus.Waiting], [`10`, QueueStatus.Queued]] as const
+  ) {
+    await withSchema(async (sql) => {
+      const fake = await waitingOn(sql, `${SEED}#4`, `in-progress`)
+      await project(sql, SEED, 0, 1)
+      // Adding a label updates the issue.
+      const at = `2026-11-${labeled}T00:00:00Z`
+      fake.views.set(`${SEED}#4`, { ...fake.views.get(`${SEED}#4`)!, updatedAt: at })
+      fake.labeled.set(`${SEED}#4`, [[at]])
+      // Its work ended, so the pass does not queue it again.
+      await ownWaiting(sql, `${SEED}#4`, [])
+      await sql`UPDATE queue_items SET status = ${QueueStatus.Done} WHERE issue = ${`${SEED}#4`}`
+      await tick(deps(sql, fake))
+      expect((await items(sql)).find((row) => row.issue === `${SHOP}#1`)?.status).toBe(status)
+    })
+  }
+})
+
+Deno.test(`an item is not queued again or given to the owner while a blocker only GitHub names holds it`, async () => {
+  const OTHER = `acme/other#4`
+  const kept = [[`${SHOP}#1`, QueueStatus.Waiting, [OTHER, BLOCKER]]]
+  // Whether the blocker its row names stopped moving or closed.
+  for (const state of [`OPEN`, `CLOSED`] as const) {
+    await withSchema(async (sql) => {
+      const fake = await waitingOn(sql, OTHER)
+      fake.views.set(OTHER, { ...fake.views.get(OTHER)!, state })
+      fake.blockedBy.set(`${SHOP}#1`, [
+        { number: 9, state: `open`, repository_url: `https://api.github.com/repos/${SHOP}` },
+      ])
+      const result = await tick(deps(sql, fake))
+      expect(result?.lines.filter((line) => line.includes(`again`))).toEqual([])
+      expect(await rowStates(sql)).toEqual(kept)
+    })
+  }
+  await withSchema(async (sql) => {
+    const fake = await waitingOn(sql, OTHER)
+    fake.views.set(`${SHOP}#1`, { ...fake.view(P1(1), SHOP), body: `Needs first: #9` })
+    for (const hours of [2, 1]) {
+      await ownRun(sql, {
+        issue: `${SHOP}#1`,
+        status: RunStatus.Waiting,
+        result: { waits_on: [OTHER] },
+        at: new Date(NOW.getTime() - hours * 3600_000),
+      })
+    }
+    await tick(deps(sql, fake))
+    expect(await rowStates(sql)).toEqual(kept)
+  })
+})
+
 Deno.test(`a live project's old blocked, done and waiting items are carried once, never skipped as old holds`, async () => {
   await withSchema(async (sql) => {
     const gh = await liveShopWith(sql, 2)
@@ -954,7 +1136,7 @@ Deno.test(`a live project's old blocked, done and waiting items are carried once
     const open = () => gh(`OPEN`, P1(1), P1(2), P1(3), P1(4))
     const result = await tick(deps(sql, open()))
     expect(rowsOf(result?.decisions)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#3`, waitsInQueue([BLOCKER])],
+      [DecisionKind.Skipped, `${SHOP}#3`, waitsOn(`${BLOCKER} (on your list)`)],
       [DecisionKind.Start, `${SHOP}#4`, `next in the queue: p1`],
     ])
     expect((await items(sql)).map((row) => [row.issue, row.status, row.reason])).toEqual([
@@ -968,7 +1150,7 @@ Deno.test(`a live project's old blocked, done and waiting items are carried once
       WHERE issue = ${`${SHOP}#1`}`
     const again = await tick(deps(sql, open()))
     expect(rowsOf(again?.decisions)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#3`, waitsInQueue([BLOCKER])],
+      [DecisionKind.Skipped, `${SHOP}#3`, waitsOn(`${BLOCKER} (on your list)`)],
       [DecisionKind.Start, `${SHOP}#1`, `next in the queue: p1`],
       [DecisionKind.Start, `${SHOP}#4`, `next in the queue: p1`],
     ])
@@ -1007,6 +1189,25 @@ Deno.test(`a live project's JSR wake bumps its pins before the requeue, and its 
   })
 })
 
+Deno.test(`a JSR wake of two waits one newer version meets bumps that version once`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveShopWith(sql)
+    const [older, newer] = [`1.2.2`, `1.2.4`].map((v) => `jsr:@spy4x/platform@${v}`)
+    await ownWaiting(sql, `${SHOP}#1`, [JSR, older])
+    const asked: [string, readonly string[]][] = []
+    const pins = (issue: string, refs: readonly string[]) => {
+      asked.push([issue, refs])
+      return Promise.resolve(`The tick bumped it.`)
+    }
+    const reads = conditions({ jsrMet: () => Promise.resolve(newer) })
+    await tick({ ...deps(sql, gh(`OPEN`, P1(1)), signals(), reads), pins })
+    expect(asked).toEqual([[`${SHOP}#1`, [newer]]])
+    expect((await items(sql)).map((row) => row.reason)).toEqual([
+      `${newer} is published, newer than the awaited ${JSR}. The tick bumped it.`,
+    ])
+  })
+})
+
 Deno.test(`a live project's frozen old wait no longer wakes its item`, async () => {
   await withSchema(async (sql) => {
     const gh = await liveShopWith(sql)
@@ -1016,41 +1217,126 @@ Deno.test(`a live project's frozen old wait no longer wakes its item`, async () 
     await ownWaiting(sql, `${SHOP}#1`, [BLOCKER])
     const result = await tick(deps(sql, gh(`OPEN`, P1(1))))
     expect(rowsOf(result?.decisions)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, waitsInQueue([BLOCKER])],
+      [DecisionKind.Skipped, `${SHOP}#1`, waitsOn(`${BLOCKER} (on your list)`)],
       [DecisionKind.Stopped, null, `no queued item`],
     ])
   })
 })
 
-Deno.test(`a waiting item that names nothing it waits on is skipped until its issue changes or for 24 hours`, async () => {
+Deno.test(`a waiting item that names nothing it waits on starts again`, async () => {
   await withSchema(async (sql) => {
     const gh = await liveShopWith(sql)
     await ownWaiting(sql, `${SHOP}#1`, [])
     const result = await tick(deps(sql, gh(`OPEN`, P1(1))))
+    expect(result?.lines).toContain(`queued ${SHOP}#1 again: it names nothing it waits on`)
     expect(rowsOf(result?.decisions)).toEqual([
-      [
-        DecisionKind.Skipped,
-        `${SHOP}#1`,
-        `it waits in the new queue until its issue changes or for 24 hours: ` +
-        `it names nothing it waits on`,
-      ],
-      [DecisionKind.Stopped, null, `no queued item`],
+      [DecisionKind.Start, `${SHOP}#1`, `next in the queue: p1`],
     ])
   })
 })
 
-Deno.test(`waiting items on a wait cycle are skipped with the cycle in their reason`, async () => {
+Deno.test(`an item whose last two runs named nothing they wait on goes to the owner`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveShopWith(sql)
+    await ownWaiting(sql, `${SHOP}#1`, [])
+    for (const hours of [3, 2]) {
+      await ownRun(sql, {
+        issue: `${SHOP}#1`,
+        status: RunStatus.Waiting,
+        result: { waits_on: [] },
+        at: new Date(NOW.getTime() - hours * 3600_000),
+      })
+    }
+    const result = await tick(deps(sql, gh(`OPEN`, P1(1))))
+    expect(rowsOf(result?.decisions)).toEqual([[DecisionKind.Stopped, null, `no queued item`]])
+    expect((await items(sql)).map((row) => [row.status, row.reason])).toEqual([[
+      QueueStatus.Blocked,
+      `its last two runs ended waiting on nothing it could name, and waiting longer will not help. ` +
+      `How should it go on?`,
+    ]])
+  })
+})
+
+Deno.test(`an item whose last two runs waited on an issue closed before them goes to the owner`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveShopWith(sql)
+    const blocked = async (closedAt: string) => {
+      await sql`DELETE FROM queue_items`
+      await ownWaiting(sql, `${SHOP}#1`, [BLOCKER])
+      const fake = gh(`CLOSED`, P1(1))
+      fake.closedAt.set(BLOCKER, closedAt)
+      await tick(deps(sql, fake))
+      return (await items(sql))[0].status === QueueStatus.Blocked
+    }
+    for (const hours of [3, 2]) {
+      await ownRun(sql, {
+        issue: `${SHOP}#1`,
+        status: RunStatus.Waiting,
+        result: { waits_on: [BLOCKER] },
+        at: new Date(NOW.getTime() - hours * 3600_000),
+      })
+    }
+    expect(await blocked(new Date(NOW.getTime() - 4 * 3600_000).toISOString())).toBe(true)
+    expect(await blocked(new Date(NOW.getTime() - 3600_000).toISOString())).toBe(false)
+  })
+})
+
+Deno.test(`a waiting item keeps waiting while gh cannot read the issue it waits on`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveShopWith(sql)
+    const LIB = `acme/lib#4`
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES ('lib', FALSE, ${NOW})`
+    await ownWaiting(sql, `${SHOP}#1`, [LIB])
+    const fake = gh(`OPEN`, P1(1))
+    fake.views.set(LIB, fake.view(issue(4), `acme/lib`))
+    // Only the single read of the issue fails: the query of all blockers answers it is open.
+    const { exec } = fake
+    fake.exec = (argv, options) =>
+      argv[1] === `issue` && argv.includes(`view`) && argv.includes(`acme/lib`)
+        ? Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `HTTP 502` })
+        : exec(argv, options)
+    const result = await tick(deps(sql, fake))
+    expect(rowsOf(result?.decisions)[0]).toEqual([
+      DecisionKind.Skipped,
+      `${SHOP}#1`,
+      waitsOn(`${LIB} (GitHub did not answer)`),
+    ])
+  })
+})
+
+Deno.test(`an item waits on a pull request whose issue starts earlier in the pass`, async () => {
+  await withSchema(async (sql) => {
+    // Three slots: the planning run of the pass takes one.
+    await project(sql, SHOP, 3)
+    await ownRun(sql, {
+      issue: `${SHOP}#99`,
+      status: RunStatus.Done,
+      result: { prs: [`https://github.com/${SHOP}/pull/20`] },
+    })
+    const { fake } = needsPull(`2026-11-10T00:00:00Z`)
+    const both = github(issue(99, [`p1-critical`]), issue(1, [`p1-critical`]))
+    for (const [ref, view] of fake.views) both.views.set(ref, view)
+    both.pullUpdates = fake.pullUpdates
+    // Issue 99 is older, so it goes first.
+    const result = await tick(deps(sql, both))
+    const onIssues = result?.decisions.filter((d) => d.issue !== null)
+    expect(onIssues?.map((d) => [d.issue, d.kind]).slice(0, 2).sort()).toEqual([
+      [`${SHOP}#1`, DecisionKind.Waiting],
+      [`${SHOP}#99`, DecisionKind.WouldStart],
+    ])
+  })
+})
+
+Deno.test(`of two items that wait only on each other the first goes on, and the other waits for it`, async () => {
   await withSchema(async (sql) => {
     const gh = await liveShopWith(sql)
     await ownWaiting(sql, `${SHOP}#1`, [`${SHOP}#2`])
     await ownWaiting(sql, `${SHOP}#2`, [`${SHOP}#1`])
     const result = await tick(deps(sql, gh(`OPEN`, P1(1), P1(2))))
-    const cycle = (a: number, b: number) =>
-      `; a wait cycle holds it: ${SHOP}#${a} → ${SHOP}#${b} → ${SHOP}#${a}`
+    expect(result?.lines).toContain(`queued ${SHOP}#1 again: nothing moves ${SHOP}#2`)
     expect(rowsOf(result?.decisions)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, `${waitsInQueue([`${SHOP}#2`])}${cycle(1, 2)}`],
-      [DecisionKind.Skipped, `${SHOP}#2`, `${waitsInQueue([`${SHOP}#1`])}${cycle(2, 1)}`],
-      [DecisionKind.Stopped, null, `no queued item`],
+      [DecisionKind.Skipped, `${SHOP}#2`, waitsOn(`${SHOP}#1 (queued)`)],
+      [DecisionKind.Start, `${SHOP}#1`, `next in the queue: p1`],
     ])
   })
 })
@@ -1061,7 +1347,11 @@ Deno.test(`a waiting item's skip names every wait in stored order, a JSR version
     await ownWaiting(sql, `${SHOP}#1`, [JSR, BLOCKER])
     const result = await tick(deps(sql, gh(`OPEN`, P1(1))))
     expect(rowsOf(result?.decisions)).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, `it waits in the new queue on ${JSR}, ${BLOCKER}`],
+      [
+        DecisionKind.Skipped,
+        `${SHOP}#1`,
+        waitsOn(`${JSR} (not met yet)`, `${BLOCKER} (on your list)`),
+      ],
       [DecisionKind.Stopped, null, `no queued item`],
     ])
   })
@@ -1097,7 +1387,7 @@ Deno.test(`the inputs name only queued old items with a PR to merge`, async () =
     await oldItem(sql, `${SHOP}#2`, { status: `waiting`, merges: { pr: 2 } })
     await oldItem(sql, `${SHOP}#3`)
     await oldItem(sql, `${SHOP}#4`, { merges: { pr: 4 } })
-    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    const inputs = await sql.begin((tx) => readInputs(tx))
     expect(inputs.merging).toEqual([`${SHOP}#1`, `${SHOP}#4`])
   })
 })
@@ -1110,7 +1400,7 @@ Deno.test(`old items blocked, done or claimed settle their milestone, so the pla
     await oldItem(sql, `${SHOP}#2`, { status: `done` })
     await oldItem(sql, `${SHOP}#3`, { status: `waiting` })
     await oldItem(sql, `${SHOP}#5`, { status: `claimed` })
-    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    const inputs = await sql.begin((tx) => readInputs(tx))
     expect(inputs.blockedOrDone).toEqual([`${SHOP}#1`, `${SHOP}#2`])
     expect(inputs.taken).toEqual([`${SHOP}#5`])
     const fake = github(issue(1, [], `Now`), issue(2, [], `Now`), issue(5, [], `Now`), issue(4))
@@ -1122,7 +1412,7 @@ Deno.test(`old items blocked, done or claimed settle their milestone, so the pla
       closed_issues: 0,
     }])
     const result = await tick(deps(sql, fake))
-    expect(result?.lines[0]).toBe(`planned 1 item(s): no queued item`)
+    expect(result?.lines[0]).toBe(`planned 1 item(s): no queued item in ${SHOP}`)
     expect((await items(sql)).map((row) => [row.issue, row.source])).toEqual([
       [`${SHOP}#4`, `backlog`],
     ])
@@ -1144,12 +1434,12 @@ Deno.test(`in a full project, a blocked item waits from its plan on and its bloc
     fake.views.set(`acme/seed#4`, fake.view(issue(4, [`p4-low`]), `acme/seed`))
     const first = await tick(deps(sql, fake))
     expect(first?.lines).toEqual([
-      `planned 2 item(s): no queued item`,
+      `planned 2 item(s): no queued item in ${SHOP}`,
       `${SHOP}#1 waits: blocked by acme/seed#4`,
       `queued acme/seed#4 first: acme/shop#1 waits on it`,
     ])
     expect(first?.decisions.map((d) => [d.kind, d.issue, d.reason])).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, waitsInQueue([`acme/seed#4`])],
+      [DecisionKind.Skipped, `${SHOP}#1`, waitsOn(`acme/seed#4 (queued)`)],
       [
         DecisionKind.WouldStart,
         `acme/seed#4`,
@@ -1276,9 +1566,8 @@ Deno.test(`an item of a project only projects_added holds would start`, async ()
 Deno.test(`an item of an unregistered project is skipped and takes no slot under the ceiling`, async () => {
   await withSchema(async (sql) => {
     expect(await seedBlocks(sql, () => seedParked(sql))).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`],
       [DecisionKind.Skipped, `${SEED}#4`, notRegistered(`seed`)],
-      [DecisionKind.WouldStart, `${SHOP}#2`],
+      [DecisionKind.WouldStart, `${SHOP}#1`],
     ])
   })
 })
@@ -1315,9 +1604,8 @@ Deno.test(`an item of an unregistered project is skipped even when it finishes a
         await oldItem(sql, `${SEED}#4`, { merges: { pr: 12 } })
       }),
     ).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`],
       [DecisionKind.Skipped, `${SEED}#4`, notRegistered(`seed`)],
-      [DecisionKind.WouldStart, `${SHOP}#2`],
+      [DecisionKind.WouldStart, `${SHOP}#1`],
     ])
   })
 })
@@ -1330,9 +1618,8 @@ Deno.test(`an item of an unregistered project is skipped even when it holds a ha
         await oldItem(sql, `${SEED}#4`, { handoff: `Next: open the PR.` })
       }),
     ).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`],
       [DecisionKind.Skipped, `${SEED}#4`, notRegistered(`seed`)],
-      [DecisionKind.WouldStart, `${SHOP}#2`],
+      [DecisionKind.WouldStart, `${SHOP}#1`],
     ])
   })
 })
@@ -1472,8 +1759,9 @@ function readsOnly(fake: FakeGh): GitHub {
     `parent`,
     `isOpenIssue`,
     `isOpen`,
-    `inProgressSince`,
+    `labelledSince`,
     `claimActivity`,
+    `ownerChanges`,
     `ownOpenPulls`,
     `gateView`,
     `closes`,
@@ -1732,9 +2020,11 @@ Deno.test(`a queued item on the issue of a continuation in the same pass is skip
   })
 })
 
-Deno.test(`a live project's own planning input holds its next plan until it is 12 hours old`, async () => {
+Deno.test(`a live project at zero plans alongside running leads once its planning input expires`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, SHOP, 5)
+    await project(sql, SHOP, 0)
+    await run(sql)
+    await run(sql)
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
       VALUES ('shop', FALSE, ${NOW})`
     await ownUsage(sql)
@@ -2023,12 +2313,35 @@ Deno.test(`an unblock item outside the focus checks its own stale claim`, async 
     await tick(deps(sql, fake))
     const second = await tick(deps(sql, fake))
     expect(second?.decisions.map((d) => [d.kind, d.issue, d.reason])).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, waitsInQueue([`acme/seed#4`])],
+      [DecisionKind.Skipped, `${SHOP}#1`, waitsOn(`acme/seed#4 (queued)`)],
       [
         DecisionKind.WouldStart,
         `acme/seed#4`,
         `acme/shop#1 waits on it; it runs outside its project's lead limit; ${STALE_NOTE}`,
       ],
+    ])
+  })
+})
+
+Deno.test(`#1907 an unfinished item with a stale claim outside the plan starts with its handoff`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await project(sql, SEED, 1, 1)
+    await planned(sql, SEED)
+    const fake = github(issue(1, [`manual`]))
+    fake.issues.set(SEED, [])
+    fake.views.set(`acme/seed#4`, fake.view(issue(4, [`in-progress`]), `acme/seed`))
+    fake.labeled.set(`acme/seed#4`, [[`2026-11-10T00:00:00Z`]])
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, handoff,
+        planned_at, updated_at)
+      VALUES (${uuidV7()}, 'acme/seed#4', 'seed', 't', 'unfinished', 0, ${QueueStatus.Queued},
+        'Continue on fix/x.', ${NOW}, ${NOW})`
+    const result = await tick(deps(sql, fake))
+    expect(result?.decisions.map((d) => [d.kind, d.issue, d.stale])).toEqual([
+      [DecisionKind.WouldStart, `acme/seed#4`, true],
+    ])
+    expect(await sql`SELECT source, rank, status, handoff FROM queue_items`).toEqual([
+      { source: `unfinished`, rank: 0, status: QueueStatus.Queued, handoff: `Continue on fix/x.` },
     ])
   })
 })
@@ -2056,7 +2369,7 @@ Deno.test(`a waiting milestone item holds no tooling, and is dropped once its ow
     const perIssue = async () =>
       (await decisions(sql)).filter((d) => d.issue).map((d) => [d.kind, d.issue, d.reason])
     expect(await perIssue()).toEqual([
-      [DecisionKind.Skipped, `${SHOP}#1`, `it waits in the new queue on acme/seed#4`],
+      [DecisionKind.Skipped, `${SHOP}#1`, waitsOn(`acme/seed#4 (on your list)`)],
       [DecisionKind.WouldStart, `${SHOP}#2`, `next in the queue: p1-tooling`],
     ])
     // The milestone issue closes while what it waited on stays open.
@@ -2116,6 +2429,7 @@ Deno.test(`a waiting item is queued again when what it waits on closes or its is
     await tick(deps(sql, fake))
     const edited = { ...issue(1, [`p1-critical`]), updatedAt: `2026-11-12T05:01:00Z` }
     fake.issues.set(SHOP, [edited])
+    fake.changes.set(`${SHOP}#1`, { lastEditedAt: edited.updatedAt, editor: { login: `acme` } })
     const later = { ...deps(sql, fake), now: () => new Date(`2026-11-12T05:02:00Z`) }
     const changed = await tick(later)
     expect(changed?.lines[0]).toBe(`queued ${SHOP}#1 again: its issue changed`)
@@ -2138,6 +2452,85 @@ Deno.test(`a recorded related link takes the other issue's closed state on the n
     expect(await sql`SELECT kind, open FROM issue_links`).toEqual([
       { kind: `related`, open: false },
     ])
+  })
+})
+
+/** Every issue link with the marks any write or row lock leaves on it, by the issue it names. */
+const linkVersions = (sql: postgres.Sql) =>
+  sql`SELECT to_issue, kind, open, title, at, ctid::text, xmin::text, xmax::text
+    FROM issue_links ORDER BY to_issue, kind`
+
+Deno.test(`a tick that finds every linked issue as recorded writes no issue link, and one changed title is stored`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    const fake = github(issue(1, [`p1-critical`]))
+    const blocker = (n: number) => ({
+      number: n,
+      state: `open`,
+      repository_url: `https://api.github.com/repos/acme/seed`,
+    })
+    fake.blockedBy.set(`${SHOP}#1`, [blocker(4), blocker(5)])
+    for (const n of [4, 5, 6]) {
+      fake.views.set(`acme/seed#${n}`, fake.view(issue(n, [`manual`]), `acme/seed`))
+    }
+    await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
+      VALUES (${`${SHOP}#1`}, 'acme/seed#6', 'related', true, 'Issue 6', ${NOW})`
+    const pass = (ms: number) =>
+      tick({ ...deps(sql, fake), now: () => new Date(NOW.getTime() + ms) })
+    // The first pass finds the blockers, the second records them.
+    await pass(0)
+    await pass(1000)
+    const before = await linkVersions(sql)
+    expect(before.map((link) => [link.to_issue, link.kind])).toEqual([
+      [`acme/seed#4`, `blocked_by`],
+      [`acme/seed#5`, `blocked_by`],
+      [`acme/seed#6`, `related`],
+    ])
+    await pass(RELATED_AT_MS - 1)
+    expect(await linkVersions(sql)).toEqual(before)
+    // However old they get, only a related link's time moves: nothing orders blockers by it.
+    await pass(24 * RELATED_AT_MS)
+    expect((await linkVersions(sql)).slice(0, 2)).toEqual(before.slice(0, 2))
+    fake.views.set(`acme/seed#4`, {
+      ...fake.view(issue(4, [`manual`]), `acme/seed`),
+      title: `Renamed`,
+    })
+    await pass(25 * RELATED_AT_MS)
+    const [renamed, same] = await linkVersions(sql)
+    expect([renamed.title, renamed.at]).toEqual([
+      `Renamed`,
+      new Date(NOW.getTime() + 25 * RELATED_AT_MS),
+    ])
+    expect(same).toEqual(before[1])
+  })
+})
+
+Deno.test(`the refresh of related links still reaches every link in turn when one pass cannot read them all`, async () => {
+  await withSchema(async (sql) => {
+    const refs = [1, 2, 3, 4, 5].map((n) => `acme/seed#${n}`)
+    for (const ref of refs) {
+      await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, at)
+        VALUES (${`${SHOP}#1`}, ${ref}, 'related', true, ${NOW})`
+    }
+    /** One pass `minutes` after the links were recorded, reading two of them, none changed. */
+    const pass = (minutes: number) =>
+      sql.begin(async (tx) => {
+        const read = await readRelatedTargets(tx, 2)
+        const states = new Map(read.map((ref) => [ref, { open: true, title: null }]))
+        const at = new Date(NOW.getTime() + minutes * 60_000)
+        await saveBlockerStates(tx, [], states, await readLinkVersions(tx), at)
+        return read
+      })
+    const round = async (minutes: number[]) => {
+      const read: string[] = []
+      for (const at of minutes) read.push(...await pass(at))
+      return [...new Set(read)].sort()
+    }
+    expect(await round([60, 61, 62])).toEqual(refs)
+    expect(await round([120, 121, 122])).toEqual(refs)
+    // Frequent passes read the first two again until their time moves, 10 minutes after it last did.
+    const close = Array.from({ length: 10 }, (_, minute) => 123 + minute)
+    expect(await round(close)).toEqual(refs)
   })
 })
 
@@ -2184,6 +2577,7 @@ Deno.test(`a tick writes no repository id, alias row, blocker state or plan befo
     const log: string[] = []
     const logged = postgres({
       ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
       connection: { options: `-c search_path=${schema}` },
       onnotice: () => {},
       debug: (_, query) => log.push(query.replace(/\s+/g, ` `).trim()),
@@ -2221,7 +2615,7 @@ Deno.test(`a dry pass keeps no repository id, alias row, blocker state or plan`,
   await withSchema(async (sql) => {
     const fake = await everyWrite(sql)
     const saved = async () => ({
-      projects: await sql`SELECT project, repo_id FROM queue_projects ORDER BY project`,
+      projects: await sql`SELECT project, repo_id, repo_name FROM queue_projects ORDER BY project`,
       items: await sql`SELECT issue, status, updated_at FROM queue_items ORDER BY issue`,
       links: await sql`SELECT from_issue, to_issue, open FROM issue_links`,
       plan: await sql`SELECT * FROM queue_plan`,
@@ -2295,6 +2689,26 @@ Deno.test(`a refused alias delete is kept, and the registered row is still saved
     expect((await decisions(sql)).map((row) => [row.kind, row.issue])).toContainEqual([
       DecisionKind.Dropped,
       `${SHOP}#1`,
+    ])
+  })
+})
+
+Deno.test(`a replan leaves an unchanged blocked issue's row where it was`, async () => {
+  await withSchema(async (sql, app) => {
+    await liveShop(sql)
+    const since = new Date(NOW.getTime() - 3_600_000)
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason,
+        planned_at, updated_at)
+      VALUES (${uuidV7()}, ${`${SHOP}#1`}, 'shop', 't', 'p1', 1, ${QueueStatus.Blocked},
+        'Needs a key', ${since}, ${since})`
+    await tick(deps(sql, github(issue(1, [`p1-critical`]))))
+    // The plan restamped the row, which is what used to turn it into a new one.
+    expect(await sql`SELECT status, reason, updated_at FROM queue_items`).toEqual([
+      { status: QueueStatus.Blocked, reason: `Needs a key`, updated_at: NOW },
+    ])
+    const { rows } = await readWaiting(app)
+    expect(rows.map((row) => [row.kind, row.issue, row.since])).toEqual([
+      [`blocked`, `${SHOP}#1`, since.toISOString()],
     ])
   })
 })

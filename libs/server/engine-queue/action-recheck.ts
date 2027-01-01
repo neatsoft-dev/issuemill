@@ -6,8 +6,9 @@
  */
 import type postgres from "postgres"
 import type { WaitingRow } from "@domain/engine"
-import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { readWaiting, triageRequest } from "@server/engine-overview/waiting.ts"
+import { readDeletedGroupStops } from "@server/engine-settings/groups.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
 import type { GitHub, PrState } from "./github.ts"
 import { QueueStatus } from "./queue.ts"
@@ -201,6 +202,7 @@ export async function recheckActions({ sql, github, log }: RecheckDeps, signal: 
   const repos = new Map(added.map(({ name, repo }) => [name, repo]))
   const repoOf = (project: string) => repos.get(project) ?? ownerRepo(project)
   const stops = await sql<{ project: string }[]>`SELECT project FROM project_stops`
+  const deleted = await readDeletedGroupStops(sql)
   const runIds = rows.flatMap((row) => row.runId ? [row.runId] : [])
   const blocked = await sql<{ runId: string }[]>`
     SELECT run_id AS "runId" FROM queue_items
@@ -220,7 +222,7 @@ export async function recheckActions({ sql, github, log }: RecheckDeps, signal: 
   }
   const context: RecheckContext = {
     repoOf,
-    stopped: new Set(stops.map((stop) => stop.project)),
+    stopped: new Set([...stops.map((stop) => stop.project), ...deleted.keys()]),
     blockedRuns,
     manual: rows.filter((row) => row.kind === `manual` && !row.answer),
     states,

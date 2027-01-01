@@ -5,7 +5,13 @@ import { RunMode } from "@domain/engine"
 import type { HeldPass } from "./load-hold.ts"
 import type { ParkedRun } from "./mirror.ts"
 import { continueParked, whyNot } from "./parked.ts"
-import { type Decision, DecisionKind, type ParkedEvent, ParkedEventKind } from "./queue.ts"
+import {
+  type Decision,
+  DecisionKind,
+  type ParkedEvent,
+  ParkedEventKind,
+  QueueStatus,
+} from "./queue.ts"
 import type { Slot } from "./room.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 import { inputs, item, running } from "./testing/inputs.ts"
@@ -143,7 +149,7 @@ Deno.test(`a parked run would continue and take its project's slot from the next
   ])
   expect(ended).toBe(false)
   expect(started).toEqual([
-    { project: `shop`, issue: `acme/shop#1`, exclusive: false, source: `` },
+    { project: `shop`, issue: `acme/shop#1`, exclusive: false, source: ``, continues: true },
   ])
 })
 
@@ -184,11 +190,34 @@ Deno.test(`a ceiling an earlier continuation filled ends the pass before the nex
   expect(ended).toBe(true)
 })
 
-/** A held pass at `cap` with `finishing` finishing runs already running. */
-const heldPass = (cap: number, finishing = 0): HeldPass => ({
-  hold: { signal: `ci-pending`, value: 9, limit: 4, why: `CI backlog 9 pending over 4` },
-  cap,
-  finishing,
+Deno.test(`beside a live project, shadow continuations count against each other only`, async () => {
+  const live = new Set([`oko`])
+  const second = parked({ id: `second` })
+  const other = parked({ id: `other`, issue: null })
+  const real = parked({ id: `real`, issue: null, cwd: `/home/u/sync/code/oko` })
+  const kinds = async (over: Parameters<typeof inputs>[0]) => {
+    const { rows, started } = await decide(over, live)
+    return [rows.map((row) => [row.kind, row.reason]), started.map((slot) => slot.project)]
+  }
+  expect(await kinds({ parked: [parked(), second], limits: new Map([[`shop`, 5]]) })).toEqual([[
+    [DecisionKind.WouldContinue, `continue parked run ${ID}`],
+    [DecisionKind.Skipped, `continue second: another run works on acme/shop#1`],
+  ], []])
+  expect(await kinds({ parked: [parked(), other], limits: new Map([[`shop`, 1]]) })).toEqual([[
+    [DecisionKind.WouldContinue, `continue parked run ${ID}`],
+    [DecisionKind.Skipped, `continue other: shop has 1 of 1 lead runs`],
+  ], []])
+  // The ceiling one shadow run fills holds the next shadow run, and never the live one.
+  const limits = new Map([[`shop`, 5], [`oko`, 1]])
+  expect(await kinds({ ceiling: 1, parked: [parked(), other, real], limits })).toEqual([[
+    [DecisionKind.WouldContinue, `continue parked run ${ID}`],
+    [DecisionKind.Skipped, `continue other: 1 of 1 lead runs are active overall`],
+    [DecisionKind.Continue, `continue parked run real`],
+  ], [`oko`]])
+})
+
+const heldPass = (): HeldPass => ({
+  hold: { signal: `cpu-pressure`, value: 80, limit: 60, why: `host CPU pressure 80% over 60%` },
   letThrough: [],
 })
 
@@ -209,46 +238,30 @@ async function decideHeld(over: Parameters<typeof inputs>[0], held: HeldPass) {
 
 const roomy = { limits: new Map([[`shop`, 5]]) }
 
-Deno.test(`a held pass continues parked runs up to the cap and names each one`, async () => {
-  const held = heldPass(2, 1)
+Deno.test(`a held pass continues every parked run and names each one`, async () => {
+  const held = heldPass()
   const { rows } = await decideHeld(
     { ...roomy, parked: [parked(), parked({ id: `second`, issue: null })] },
     held,
   )
   expect(rows).toEqual([
     [DecisionKind.WouldContinue, `continue parked run ${ID}`],
-    [
-      DecisionKind.Skipped,
-      `continue second: held: CI backlog 9 pending over 4; 2 finishing run(s) active, the cap while held is 2`,
-    ],
+    [DecisionKind.WouldContinue, `continue parked run second`],
   ])
-  expect(held.letThrough).toEqual([`continue ${ID}`])
+  expect(held.letThrough).toEqual([`continue ${ID}`, `continue second`])
 })
 
-Deno.test(`a held pass at a cap of 0 continues nothing`, async () => {
-  const held = heldPass(0)
-  const { rows } = await decideHeld({ ...roomy, parked: [parked()] }, held)
-  expect(rows).toEqual([[
-    DecisionKind.Skipped,
-    `continue ${ID}: held: CI backlog 9 pending over 4; 0 finishing run(s) active, the cap while held is 0`,
-  ]])
-  expect(held.letThrough).toEqual([])
-})
-
-Deno.test(`the cap comes before a refusal, and a full ceiling before the cap`, async () => {
-  const refused = parked({ issue: `acme/shop#2` })
-  const capped = await decideHeld({ ...roomy, parked: [refused] }, heldPass(0))
-  expect(capped.rows[0][1]).toContain(`the cap while held is 0`)
+Deno.test(`a full ceiling ends a held pass before a continuation`, async () => {
   const full = await decideHeld(
     { ...roomy, ceiling: 1, running: [running()], parked: [parked()] },
-    heldPass(0),
+    heldPass(),
   )
   expect(full.rows).toEqual([[DecisionKind.Stopped, `1 of 1 lead runs are active overall`]])
   expect(full.ended).toBe(true)
 })
 
 Deno.test(`a refused continuation in a held pass counts as nothing let through`, async () => {
-  const held = heldPass(2)
+  const held = heldPass()
   await decideHeld({ ...roomy, parked: [parked({ issue: `acme/shop#2` })] }, held)
   expect(held.letThrough).toEqual([])
 })
@@ -398,7 +411,7 @@ Deno.test(`a shadow project reads no issue state and records nothing`, async () 
   expect(gh.fake.calls.some((argv) => argv[1] === `api`)).toBe(false)
 })
 
-Deno.test(`a continuation is never exclusive and never an unblock item, but an exclusive item holds it`, async () => {
+Deno.test(`a continuation is never exclusive and never an unblock item, and a claimed exclusive item holds it, a queued one not`, async () => {
   const lead = running()
   // Its issue is queued as exclusive and as an unblock item: neither counts for a continuation.
   const own = item(`acme/shop#1`, { exclusive: true, source: `unblock:acme/seed#1` })
@@ -413,9 +426,14 @@ Deno.test(`a continuation is never exclusive and never an unblock item, but an e
   const full = inputs({ parked: [parked()], running: [lead] })
   await continueParked(full, [own], github().github, [], new Set(), at)
   expect(rows.pop()?.reason).toBe(`continue ${ID}: shop has 1 of 1 lead runs`)
-  const other = item(`acme/shop#9`, { exclusive: true })
-  await continueParked(inputs({ parked: [parked()] }), [other], github().github, [], new Set(), at)
-  expect(rows.pop()?.reason).toBe(`continue ${ID}: shop runs alone: acme/shop#9`)
+  const beside = async (status: QueueStatus) => {
+    const other = item(`acme/shop#9`, { exclusive: true, status })
+    const one = inputs({ parked: [parked()] })
+    await continueParked(one, [other], github().github, [], new Set(), at)
+    return rows.pop()?.reason
+  }
+  expect(await beside(QueueStatus.Queued)).toBe(`continue parked run ${ID}`)
+  expect(await beside(QueueStatus.Claimed)).toBe(`continue ${ID}: shop runs alone: acme/shop#9`)
 })
 
 Deno.test(`a continuation that parked again continues, until its chain holds two`, async () => {
