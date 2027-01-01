@@ -35,8 +35,10 @@ behind `BEHIND` or held by a push wait when `merge-all` is off.
 Eligible PRs are ordered oldest first (capped at 10), excluding drafts, `[WIP]`, owner labels,
 active lead runs, outdated gates, `.github/` changes, and heads previously marked
 `RedAct.TrainFailed`. Assembly runs in a scratch worktree with `git merge --no-ff --no-edit` so
-source commits keep their history; any conflicting candidate aborts and is skipped, and fewer than
-two clean merges fall back to single-PR handling. The train PR opens on `train/<base>-<ts>` with
+source commits keep their history; any conflicting candidate aborts and is skipped, any
+candidate that repeats an identical edit to the same base lines alongside separate edits in that
+file is deferred to a single-PR update, and fewer than two clean merges fall back to single-PR
+handling. The train PR opens on `train/<base>-<ts>` with
 the hidden `<!-- issuemill-merge-train -->` marker, the included PR heads, and exact `Closes #n`
 lines for same-repo issues.
 

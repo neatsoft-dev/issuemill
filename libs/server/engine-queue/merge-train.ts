@@ -59,6 +59,7 @@ export const TRAIN_REFRESH_MARKER = `<!-- issuemill-train-refresh -->`
 
 const SOURCE = `merge-green`
 const SHA = /^[0-9a-f]{40}$/
+const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/
 const REAL_FAILURE: readonly string[] = [`FAILURE`, `TIMED_OUT`, `STARTUP_FAILURE`]
 const STOPPED_CHECK: readonly string[] = [`ERROR`, `CANCELLED`]
 const BEHIND_ERROR = /not up to date|out of date/i
@@ -157,6 +158,118 @@ export function touchesGithub(path: string): boolean {
 /** Whether a `pushHold` hold reason is waiting on main's push check (not an error or red push). */
 export function isPushWait(why: string): boolean {
   return why.startsWith(`waiting for `) || why.startsWith(`main checks do not match `)
+}
+
+function parseDiffHunks(diff: string): Set<string> {
+  const hunks = new Set<string>()
+  let key: string | null = null
+  let body: string[] = []
+  const flush = () => {
+    if (key !== null) hunks.add(`${key}\n${body.join(`\n`)}`)
+    key = null
+    body = []
+  }
+  for (const line of diff.split(/\r?\n/)) {
+    if (line.startsWith(`diff --git `)) {
+      flush()
+      continue
+    }
+    const match = HUNK_HEADER.exec(line)
+    if (match) {
+      flush()
+      key = `${match[1]},${match[2] ?? `1`}`
+      continue
+    }
+    if (key !== null && (line.startsWith(`-`) || line.startsWith(`+`) || line.startsWith(`\\`))) {
+      body.push(line)
+    }
+  }
+  flush()
+  return hunks
+}
+
+/**
+ * Whether two `-U0` unified diffs for the same file repeat an identical hunk on the same base
+ * lines while each side also carries at least one separate hunk in that file.
+ */
+export function hasConvergentSameFileEdit(leftDiff: string, rightDiff: string): boolean {
+  const left = parseDiffHunks(leftDiff)
+  if (left.size < 2) return false
+  const right = parseDiffHunks(rightDiff)
+  if (right.size < 2) return false
+  let shared = 0
+  for (const hunk of left) {
+    if (right.has(hunk)) shared++
+  }
+  return shared > 0 && left.size > shared && right.size > shared
+}
+
+async function hasConvergentEdit(
+  git: (...args: string[]) => string[],
+  steps: ReturnType<typeof stepsOf>,
+  prevHead: string,
+  candHead: string,
+): Promise<boolean> {
+  const mergeBaseRes = await steps.attempt(
+    `finding merge base`,
+    git(`merge-base`, prevHead, candHead),
+  )
+  if (!mergeBaseRes.success) return false
+  const mergeBase = mergeBaseRes.stdout.trim()
+  if (!SHA.test(mergeBase) || mergeBase === prevHead) return false
+  const leftFiles = entriesOf(
+    await steps.step(
+      `checking train paths`,
+      git(`diff`, `--name-only`, `--no-renames`, `-z`, mergeBase, prevHead),
+    ),
+  )
+  if (leftFiles.length === 0) return false
+  const leftSet = new Set(leftFiles)
+  const rightFiles = entriesOf(
+    await steps.step(
+      `checking candidate paths`,
+      git(`diff`, `--name-only`, `--no-renames`, `-z`, mergeBase, candHead),
+    ),
+  )
+  const commonFiles = rightFiles.filter((file) => leftSet.has(file))
+  for (const file of commonFiles) {
+    const leftDiff = await steps.step(
+      `diffing train file`,
+      git(
+        `--literal-pathspecs`,
+        `diff`,
+        `--no-renames`,
+        `--no-ext-diff`,
+        `--no-textconv`,
+        `--no-color`,
+        `--inter-hunk-context=0`,
+        `-U0`,
+        mergeBase,
+        prevHead,
+        `--`,
+        file,
+      ),
+    )
+    const rightDiff = await steps.step(
+      `diffing candidate file`,
+      git(
+        `--literal-pathspecs`,
+        `diff`,
+        `--no-renames`,
+        `--no-ext-diff`,
+        `--no-textconv`,
+        `--no-color`,
+        `--inter-hunk-context=0`,
+        `-U0`,
+        mergeBase,
+        candHead,
+        `--`,
+        file,
+      ),
+    )
+    if (hasConvergentSameFileEdit(leftDiff, rightDiff)) return true
+  }
+  return false
 }
 
 /** Formats the generated body of a merge-train pull request. */
@@ -306,6 +419,14 @@ export function mergeTrainer(ports: PrPushPorts): MergeTrainGit {
               if (diffFiles.some(touchesGithub)) {
                 await steps.step(`reverting .github change`, git(`reset`, `--hard`, prevHead))
                 skipped.push({ pr: cand.pr, reason: `touches .github/` })
+                continue
+              }
+              if (await hasConvergentEdit(git, steps, prevHead, cand.head)) {
+                await steps.step(
+                  `reverting convergent same-file edit`,
+                  git(`reset`, `--hard`, prevHead),
+                )
+                skipped.push({ pr: cand.pr, reason: `convergent same-file edits` })
                 continue
               }
               included.push(cand)

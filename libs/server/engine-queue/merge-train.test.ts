@@ -17,6 +17,7 @@ import {
 import { type MainMerge, MainMerged, type MergeMain, type MergeMainPull } from "./merge-main.ts"
 import {
   type AssembledTrain,
+  hasConvergentSameFileEdit,
   MAX_TRAIN_CANCELLED_CLOSES,
   MAX_TRAIN_MERGE_FAILURES,
   MAX_TRAIN_PENDING_MS,
@@ -29,8 +30,16 @@ import {
   trainBody,
 } from "./merge-train.ts"
 import { runtimeScratchFiles, type ScratchRun } from "./scratch-tree.ts"
-import { fakeCi, fakeLeads, fakeRedHeads, ROOM_NOW, roomOf } from "./testing/fake-ci.ts"
+import {
+  fakeCi,
+  fakeLeads,
+  fakeRedHeads,
+  pipelineUrl,
+  ROOM_NOW,
+  roomOf,
+} from "./testing/fake-ci.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
+import { inputs } from "./testing/inputs.ts"
 
 const REPO = `acme/shop`
 const H1 = `1`.repeat(40)
@@ -1573,5 +1582,427 @@ Deno.test(`post-merge keeps source branch if head moved after verification, and 
     await mergeGreen([cand(1, H1)], deps())
     expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `close` && c[3] === `50`)).toBe(true)
     expect(await heads.has(`${REPO}#1`, H1, RedAct.TrainFailed)).toBe(false)
+  }
+})
+
+Deno.test(`hasConvergentSameFileEdit detects identical shared hunk with separate edits on both sides`, () => {
+  const header =
+    `diff --git a/counts.txt b/counts.txt\nindex 1111111..2222222 100644\n--- a/counts.txt\n+++ b/counts.txt\n`
+  // Shared version bump alone (no separate edits) -> false
+  const onlyShared = `${header}@@ -1 +1 @@\n-count=1\n+count=2\n`
+  expect(hasConvergentSameFileEdit(onlyShared, onlyShared)).toBe(false)
+
+  // Shared edit where only one side has a separate edit -> false
+  const sharedPlusOne = `${onlyShared}@@ -3 +3 @@\n-a=no\n+a=yes\n`
+  expect(hasConvergentSameFileEdit(onlyShared, sharedPlusOne)).toBe(false)
+  expect(hasConvergentSameFileEdit(sharedPlusOne, onlyShared)).toBe(false)
+
+  // Shared edit where BOTH sides also have separate edits -> true
+  const sharedPlusTwo = `${onlyShared}@@ -7 +7 @@\n-b=no\n+b=yes\n`
+  expect(hasConvergentSameFileEdit(sharedPlusOne, sharedPlusTwo)).toBe(true)
+
+  // Compatible disjoint edits to the same file -> false
+  const disjointA = `${header}@@ -3 +3 @@\n-a=no\n+a=yes\n`
+  const disjointB = `${header}@@ -7 +7 @@\n-b=no\n+b=yes\n`
+  expect(hasConvergentSameFileEdit(disjointA, disjointB)).toBe(false)
+
+  // Shifted +newStart line number and differing function context after @@ -> still true
+  const shiftedLeft =
+    `${header}@@ -1,0 +1 @@\n+header\n@@ -1 +2 @@ fnA\n-count=1\n+count=2\n@@ -3 +4 @@ fnA\n-a=no\n+a=yes\n`
+  const shiftedRight =
+    `${header}@@ -1 +1 @@ fnB\n-count=1\n+count=2\n@@ -7 +7 @@ fnB\n-b=no\n+b=yes\n`
+  expect(hasConvergentSameFileEdit(shiftedLeft, shiftedRight)).toBe(true)
+
+  // Binary file / mode-only diff / empty diff -> false
+  const binary = `diff --git a/img.png b/img.png\nBinary files a/img.png and b/img.png differ\n`
+  const modeOnly = `diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n`
+  expect(hasConvergentSameFileEdit(binary, binary)).toBe(false)
+  expect(hasConvergentSameFileEdit(modeOnly, modeOnly)).toBe(false)
+  expect(hasConvergentSameFileEdit(``, ``)).toBe(false)
+
+  // Trailing newline difference (\ No newline at end of file) -> false
+  const noEolShared =
+    `${header}@@ -1 +1 @@\n-count=1\n+count=2\n\\ No newline at end of file\n@@ -3 +3 @@\n-a=no\n+a=yes\n`
+  expect(hasConvergentSameFileEdit(noEolShared, sharedPlusTwo)).toBe(false)
+})
+
+Deno.test(`hasConvergentSameFileEdit handles 2000 hunks per side`, () => {
+  const count = 2000
+  const build = (offset: number, withShared: boolean) => {
+    const lines = [`diff --git a/big.txt b/big.txt`, `--- a/big.txt`, `+++ a/big.txt`]
+    if (withShared) lines.push(`@@ -1 +1 @@`, `-total=0`, `+total=1`)
+    for (let i = 1; i < count; i++) {
+      const lineNo = offset + i * 2
+      lines.push(`@@ -${lineNo} +${lineNo} @@`, `-old${lineNo}`, `+new${lineNo}`)
+    }
+    return lines.join(`\n`)
+  }
+  expect(hasConvergentSameFileEdit(build(10, true), build(20000, true))).toBe(true)
+  expect(hasConvergentSameFileEdit(build(10, false), build(20000, false))).toBe(false)
+})
+
+Deno.test(`real git mergeTrainer defers convergent stale-total edits in same train and against main`, async () => {
+  const r = await gitRig()
+  try {
+    const trainer = mergeTrainer(r.ports)
+    const baseCounts = [
+      `count=1`,
+      `first=yes`,
+      `a=no`,
+      `keep1`,
+      `keep2`,
+      `keep3`,
+      `b=no`,
+    ].join(`\n`) + `\n`
+    const base = await r.commit(`main`, { "counts.txt": baseCounts }, r.base0)
+    const leftCounts = [
+      `count=2`,
+      `first=yes`,
+      `a=yes`,
+      `keep1`,
+      `keep2`,
+      `keep3`,
+      `b=no`,
+    ].join(`\n`) + `\n`
+    const rightCounts = [
+      `count=2`,
+      `first=yes`,
+      `a=no`,
+      `keep1`,
+      `keep2`,
+      `keep3`,
+      `b=yes`,
+    ].join(`\n`) + `\n`
+
+    const s1 = await r.commit(`feat/one`, { "counts.txt": leftCounts }, base)
+    const s2 = await r.commit(`feat/two`, { "counts.txt": rightCounts }, base)
+    const s3 = await r.commit(`feat/three`, { "b.txt": `b3\n` }, base)
+    const s4 = await r.commit(`feat/four`, { "c.txt": `c4\n` }, base)
+
+    // 1. Same train: PR 1 + PR 2 convergent, PR 3 unrelated -> PR 2 deferred, [PR 1, PR 3] train
+    const assembled = await trainer.assemble({
+      repo: REPO,
+      base: `main`,
+      branch: `train/stale-1`,
+      candidates: [
+        { pr: `${REPO}#1`, head: s1, branch: `feat/one`, issues: [] },
+        { pr: `${REPO}#2`, head: s2, branch: `feat/two`, issues: [] },
+        { pr: `${REPO}#3`, head: s3, branch: `feat/three`, issues: [] },
+      ],
+    })
+    expect(assembled).not.toBeNull()
+    expect(assembled!.included.map((c) => c.pr)).toEqual([`${REPO}#1`, `${REPO}#3`])
+    expect(assembled!.skipped).toEqual([{ pr: `${REPO}#2`, reason: `convergent same-file edits` }])
+    const trainCounts = await gitCmd(r.bare, `show`, `${assembled!.head}:counts.txt`)
+    expect(trainCounts).toBe(leftCounts.trimEnd())
+
+    // 2. First change already on main: PR 2 deferred, [PR 3, PR 4] train
+    await r.commit(`main`, { "counts.txt": leftCounts }, base)
+    const afterMain = await trainer.assemble({
+      repo: REPO,
+      base: `main`,
+      branch: `train/stale-2`,
+      candidates: [
+        { pr: `${REPO}#2`, head: s2, branch: `feat/two`, issues: [] },
+        { pr: `${REPO}#3`, head: s3, branch: `feat/three`, issues: [] },
+        { pr: `${REPO}#4`, head: s4, branch: `feat/four`, issues: [] },
+      ],
+    })
+    expect(afterMain).not.toBeNull()
+    expect(afterMain!.included.map((c) => c.pr)).toEqual([`${REPO}#3`, `${REPO}#4`])
+    expect(afterMain!.skipped).toEqual([{ pr: `${REPO}#2`, reason: `convergent same-file edits` }])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`real git mergeTrainer detects shifted +newStart and dash-prefixed filenames safely`, async () => {
+  const r = await gitRig()
+  try {
+    const trainer = mergeTrainer(r.ports)
+    const baseText =
+      [`top1`, `top2`, `top3`, `top4`, `count=1`, `k1`, `k2`, `a=no`, `k3`, `k4`, `k5`, `b=no`]
+        .join(`\n`) + `\n`
+    const dashBase = await r.commit(`main`, { "-counts.txt": baseText }, r.base0)
+    // Branch 1 inserts a line well above the shared edit (shifting +newStart) and enables a=yes.
+    const leftText = [
+      `header`,
+      `top1`,
+      `top2`,
+      `top3`,
+      `top4`,
+      `count=2`,
+      `k1`,
+      `k2`,
+      `a=yes`,
+      `k3`,
+      `k4`,
+      `k5`,
+      `b=no`,
+    ].join(`\n`) + `\n`
+    // Branch 2 makes the same count=1->2 edit at the original line and enables b=yes.
+    const rightText =
+      [`top1`, `top2`, `top3`, `top4`, `count=2`, `k1`, `k2`, `a=no`, `k3`, `k4`, `k5`, `b=yes`]
+        .join(`\n`) + `\n`
+
+    const s1 = await r.commit(`feat/dash-1`, { "-counts.txt": leftText }, dashBase)
+    const s2 = await r.commit(`feat/dash-2`, { "-counts.txt": rightText }, dashBase)
+    const s3 = await r.commit(`feat/dash-3`, { "b.txt": `b3\n` }, dashBase)
+
+    const assembled = await trainer.assemble({
+      repo: REPO,
+      base: `main`,
+      branch: `train/dash-1`,
+      candidates: [
+        { pr: `${REPO}#1`, head: s1, branch: `feat/dash-1`, issues: [] },
+        { pr: `${REPO}#2`, head: s2, branch: `feat/dash-2`, issues: [] },
+        { pr: `${REPO}#3`, head: s3, branch: `feat/dash-3`, issues: [] },
+      ],
+    })
+    expect(assembled).not.toBeNull()
+    expect(assembled!.included.map((c) => c.pr)).toEqual([`${REPO}#1`, `${REPO}#3`])
+    expect(assembled!.skipped).toEqual([{ pr: `${REPO}#2`, reason: `convergent same-file edits` }])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`real git mergeTrainer allows compatible disjoint edits and shared edit alone`, async () => {
+  const r = await gitRig()
+  try {
+    const trainer = mergeTrainer(r.ports)
+    const baseText = [`count=1`, `k1`, `k2`, `a=no`, `k3`, `k4`, `k5`, `b=no`].join(`\n`) + `\n`
+    const base = await r.commit(`main`, { "counts.txt": baseText }, r.base0)
+    // Disjoint edits
+    const disjoint1 = [`count=1`, `k1`, `k2`, `a=yes`, `k3`, `k4`, `k5`, `b=no`].join(`\n`) + `\n`
+    const disjoint2 = [`count=1`, `k1`, `k2`, `a=no`, `k3`, `k4`, `k5`, `b=yes`].join(`\n`) + `\n`
+    const sD1 = await r.commit(`feat/d1`, { "counts.txt": disjoint1 }, base)
+    const sD2 = await r.commit(`feat/d2`, { "counts.txt": disjoint2 }, base)
+    const disjointTrain = await trainer.assemble({
+      repo: REPO,
+      base: `main`,
+      branch: `train/disjoint`,
+      candidates: [
+        { pr: `${REPO}#1`, head: sD1, branch: `feat/d1`, issues: [] },
+        { pr: `${REPO}#2`, head: sD2, branch: `feat/d2`, issues: [] },
+      ],
+    })
+    expect(disjointTrain).not.toBeNull()
+    expect(disjointTrain!.included.map((c) => c.pr)).toEqual([`${REPO}#1`, `${REPO}#2`])
+    expect(disjointTrain!.skipped).toEqual([])
+
+    // Shared edit alone (identical edit, no separate edits in that file)
+    const bumpOnly = [`count=2`, `k1`, `k2`, `a=no`, `k3`, `k4`, `k5`, `b=no`].join(`\n`) + `\n`
+    const sB1 = await r.commit(`feat/b1`, { "counts.txt": bumpOnly }, base)
+    const sB2 = await r.commit(`feat/b2`, { "counts.txt": bumpOnly, "a.txt": `a2\n` }, base)
+    const bumpTrain = await trainer.assemble({
+      repo: REPO,
+      base: `main`,
+      branch: `train/bump-only`,
+      candidates: [
+        { pr: `${REPO}#1`, head: sB1, branch: `feat/b1`, issues: [] },
+        { pr: `${REPO}#2`, head: sB2, branch: `feat/b2`, issues: [] },
+      ],
+    })
+    expect(bumpTrain).not.toBeNull()
+    expect(bumpTrain!.included.map((c) => c.pr)).toEqual([`${REPO}#1`, `${REPO}#2`])
+    expect(bumpTrain!.skipped).toEqual([])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`mergeGreen sends deferred convergent PR to individual update and starts repair once when red`, async () => {
+  const r = await gitRig()
+  try {
+    const baseText = [`count=1`, `k1`, `k2`, `a=no`, `k3`, `k4`, `k5`, `b=no`].join(`\n`) + `\n`
+    const base = await r.commit(`main`, { "counts.txt": baseText }, r.base0)
+    const leftText = [`count=2`, `k1`, `k2`, `a=yes`, `k3`, `k4`, `k5`, `b=no`].join(`\n`) + `\n`
+    const rightText = [`count=2`, `k1`, `k2`, `a=no`, `k3`, `k4`, `k5`, `b=yes`].join(`\n`) + `\n`
+    const s1 = await r.commit(`feat/one`, { "counts.txt": leftText }, base)
+    const s2 = await r.commit(`feat/two`, { "counts.txt": rightText }, base)
+    const s3 = await r.commit(`feat/three`, { "b.txt": `b3\n` }, base)
+    const realTrainer = mergeTrainer(r.ports)
+    const { gh, ci, leads, mainCalls, deps } = harness({
+      git: realTrainer,
+      assembled: [],
+      verified: [],
+      refreshed: [],
+    })
+    gh.mergeViews.set(`${REPO}#1`, prView(s1, `feat/one`))
+    gh.mergeViews.set(`${REPO}#2`, prView(s2, `feat/two`))
+    gh.mergeViews.set(`${REPO}#3`, prView(s3, `feat/three`))
+    gh.pullFiles.set(`${REPO}#1`, { files: [{ path: `counts.txt` }] })
+    gh.pullFiles.set(`${REPO}#2`, { files: [{ path: `counts.txt` }] })
+    gh.pullFiles.set(`${REPO}#3`, { files: [{ path: `b.txt` }] })
+
+    await mergeGreen([
+      cand(1, s1, `2026-12-01T00:01:00Z`),
+      cand(2, s2, `2026-12-01T00:02:00Z`),
+      cand(3, s3, `2026-12-01T00:03:00Z`),
+    ], deps())
+
+    // PR 1 + PR 3 form the train; PR 2 is deferred and updated individually via mergeMain.
+    expect(gh.createdPulls).toHaveLength(1)
+    expect(gh.createdPulls[0].body).toContain(`- #1 at ${s1}`)
+    expect(gh.createdPulls[0].body).toContain(`- #3 at ${s3}`)
+    expect(gh.createdPulls[0].body).not.toContain(`- #2 at ${s2}`)
+    expect(mainCalls.map((m) => m.pr)).toEqual([`${REPO}#2`])
+
+    // Refreshed PR 2 comes back red -> starts normal repair once; repeat sweep starts 0 more.
+    const refreshedHead = `7`.repeat(40)
+    ci.pipelines.set(`3/40`, {
+      commit: refreshedHead,
+      status: `failure`,
+      workflows: [{
+        name: `ci`,
+        state: `failure`,
+        children: [{ name: `check`, state: `failure`, id: 7 }],
+      }],
+    })
+    ci.logs.set(`3/40/7`, [`error: AssertionError: stale total`])
+    gh.mergeViews.set(
+      `${REPO}#2`,
+      prView(refreshedHead, `feat/two`, {
+        mergeStateStatus: `CLEAN`,
+        statusCheckRollup: [{
+          ...status(`ci/woodpecker/pr/ci`, `FAILURE`),
+          targetUrl: pipelineUrl(40),
+        }],
+      }),
+    )
+    const repairRoom = roomOf(9, { inputs: inputs({ limits: new Map([[`shop`, 9]]) }) })
+    await mergeGreen(
+      [cand(2, refreshedHead, `2026-12-01T00:04:00Z`)],
+      deps({ room: repairRoom }),
+    )
+    expect(leads.started).toHaveLength(1)
+    expect(leads.started[0].issue).toBe(`${REPO}#2`)
+
+    await mergeGreen(
+      [cand(2, refreshedHead, `2026-12-01T00:04:00Z`)],
+      deps({ room: repairRoom }),
+    )
+    expect(leads.started).toHaveLength(1)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`real git mergeTrainer treats bracket globs and pathspec magic filenames literally`, async () => {
+  const r = await gitRig()
+  try {
+    const trainer = mergeTrainer(r.ports)
+    // 1. Bracket glob: routes/[id].tsx must not match routes/i.tsx.
+    const routeBase = await r.commit(
+      `main`,
+      {
+        "routes/[id].tsx": `export const v = 1\n`,
+        "routes/i.tsx": `k1\nk2\na=no\nk3\nk4\nk5\nb=no\n`,
+      },
+      r.base0,
+    )
+    const g1 = await r.commit(
+      `feat/glob-1`,
+      {
+        "routes/[id].tsx": `export const v = 2\n`,
+        "routes/i.tsx": `k1\nk2\na=yes\nk3\nk4\nk5\nb=no\n`,
+      },
+      routeBase,
+    )
+    const g2 = await r.commit(
+      `feat/glob-2`,
+      {
+        "routes/[id].tsx": `export const v = 2\n`,
+        "routes/i.tsx": `k1\nk2\na=no\nk3\nk4\nk5\nb=yes\n`,
+      },
+      routeBase,
+    )
+    const globTrain = await trainer.assemble({
+      repo: REPO,
+      base: `main`,
+      branch: `train/glob-literal`,
+      candidates: [
+        { pr: `${REPO}#1`, head: g1, branch: `feat/glob-1`, issues: [] },
+        { pr: `${REPO}#2`, head: g2, branch: `feat/glob-2`, issues: [] },
+      ],
+    })
+    expect(globTrain).not.toBeNull()
+    expect(globTrain!.included.map((c) => c.pr)).toEqual([`${REPO}#1`, `${REPO}#2`])
+    expect(globTrain!.skipped).toEqual([])
+
+    // 2. Pathspec magic: :(invalid)foo must not exit 128 and :(glob)* must not expand to other.txt.
+    const magicBase = await r.commit(
+      `main`,
+      {
+        ":(invalid)foo": `k1\nk2\na=no\nk3\nk4\nk5\nb=no\n`,
+        ":(glob)*": `export const v = 1\n`,
+        "other.txt": `k1\nk2\na=no\nk3\nk4\nk5\nb=no\n`,
+      },
+      routeBase,
+    )
+    const m1 = await r.commit(
+      `feat/magic-1`,
+      {
+        ":(invalid)foo": `k1\nk2\na=yes\nk3\nk4\nk5\nb=no\n`,
+        ":(glob)*": `export const v = 2\n`,
+        "other.txt": `k1\nk2\na=yes\nk3\nk4\nk5\nb=no\n`,
+      },
+      magicBase,
+    )
+    const m2 = await r.commit(
+      `feat/magic-2`,
+      {
+        ":(invalid)foo": `k1\nk2\na=no\nk3\nk4\nk5\nb=yes\n`,
+        ":(glob)*": `export const v = 2\n`,
+        "other.txt": `k1\nk2\na=no\nk3\nk4\nk5\nb=yes\n`,
+      },
+      magicBase,
+    )
+    const magicTrain = await trainer.assemble({
+      repo: REPO,
+      base: `main`,
+      branch: `train/magic-literal`,
+      candidates: [
+        { pr: `${REPO}#1`, head: m1, branch: `feat/magic-1`, issues: [] },
+        { pr: `${REPO}#2`, head: m2, branch: `feat/magic-2`, issues: [] },
+      ],
+    })
+    expect(magicTrain).not.toBeNull()
+    expect(magicTrain!.included.map((c) => c.pr)).toEqual([`${REPO}#1`, `${REPO}#2`])
+    expect(magicTrain!.skipped).toEqual([])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`real git mergeTrainer detects convergent edits when diff.interHunkContext is non-zero`, async () => {
+  const r = await gitRig()
+  try {
+    await gitCmd(r.main, `config`, `diff.interHunkContext`, `10`)
+    const trainer = mergeTrainer(r.ports)
+    const baseText = [`count=1`, `k1`, `k2`, `a=no`, `k3`, `k4`, `k5`, `b=no`].join(`\n`) + `\n`
+    const base = await r.commit(`main`, { "counts.txt": baseText }, r.base0)
+    const leftText = [`count=2`, `k1`, `k2`, `a=yes`, `k3`, `k4`, `k5`, `b=no`].join(`\n`) + `\n`
+    const rightText = [`count=2`, `k1`, `k2`, `a=no`, `k3`, `k4`, `k5`, `b=yes`].join(`\n`) + `\n`
+    const s1 = await r.commit(`feat/ihc-1`, { "counts.txt": leftText }, base)
+    const s2 = await r.commit(`feat/ihc-2`, { "counts.txt": rightText }, base)
+    const s3 = await r.commit(`feat/ihc-3`, { "b.txt": `b3\n` }, base)
+
+    const assembled = await trainer.assemble({
+      repo: REPO,
+      base: `main`,
+      branch: `train/ihc-1`,
+      candidates: [
+        { pr: `${REPO}#1`, head: s1, branch: `feat/ihc-1`, issues: [] },
+        { pr: `${REPO}#2`, head: s2, branch: `feat/ihc-2`, issues: [] },
+        { pr: `${REPO}#3`, head: s3, branch: `feat/ihc-3`, issues: [] },
+      ],
+    })
+    expect(assembled).not.toBeNull()
+    expect(assembled!.included.map((c) => c.pr)).toEqual([`${REPO}#1`, `${REPO}#3`])
+    expect(assembled!.skipped).toEqual([{ pr: `${REPO}#2`, reason: `convergent same-file edits` }])
+  } finally {
+    await r.cleanup()
   }
 })
