@@ -54,6 +54,22 @@ table([
   ],
   [`an empty file`, ``, `alter table groups add c int;`],
   [`GRANT on one table`, `grant select, update on table x to r;`, `alter table y add b int;`],
+  [`an E string in data`, `insert into x values (E'a\\nb');`, `alter table y add b int;`],
+  [
+    `differently named constraints`,
+    `create table a (id int, constraint a_uq unique (id));`,
+    `create table b (id int, constraint b_uq unique (id));`,
+  ],
+  [`a plain quoted name`, `create table "a" (id int);`, `alter table b add c int;`],
+  [`CREATE SEQUENCE`, `create sequence s;`, `alter table zzz add b int;`],
+  [`CREATE TYPE`, `create type mood as enum ('a');`, `alter table zzz add b int;`],
+  [`CREATE DOMAIN`, `create domain email as text;`, `alter table zzz add b int;`],
+  [
+    `CREATE PROCEDURE`,
+    `create procedure p() language sql as $$ select 1 $$;`,
+    `alter table zzz add b int;`,
+  ],
+  [`REVOKE`, `revoke select on table x from r;`, `alter table zzz add b int;`],
 ], false)
 
 const APART = `alter table zzz add b int;`
@@ -114,6 +130,81 @@ table([
   ],
   [`a column comment`, `comment on column x.a is 'a';`, `alter table x add c int;`],
   [`an index's table`, `create index i on x (a);`, `alter table x add c int;`],
+  [
+    `one constraint name in two new tables`,
+    `create table a (id int, constraint uq_slug unique (id));`,
+    `create table b (id int, constraint uq_slug unique (id));`,
+  ],
+  [
+    `one constraint name added to two tables`,
+    `alter table a add constraint uq unique (x);`,
+    `alter table b add constraint uq unique (x);`,
+  ],
+  [
+    `two constraints renamed to one name`,
+    `alter table a rename constraint c to uq;`,
+    `alter table b rename constraint d to uq;`,
+  ],
+  [
+    `two partitions of one table`,
+    `create table ev_a partition of events default;`,
+    `create table ev_b partition of events default;`,
+  ],
+  [
+    `ATTACH PARTITION`,
+    `alter table events attach partition ev_a default;`,
+    `alter table other add c int;`,
+  ],
+  [
+    `DETACH PARTITION`,
+    `alter table events detach partition ev_a;`,
+    `alter table other add c int;`,
+  ],
+  [
+    `every table of a tablespace`,
+    `alter table all in tablespace pg_default set tablespace fast;`,
+    `alter table users add c int;`,
+  ],
+  [
+    `a Unicode identifier naming a referenced table`,
+    `create table U&"a" (id int);`,
+    `create table b (a_id int references a);`,
+  ],
+  [
+    `a Unicode identifier in a function body`,
+    `create function f() returns int language sql as $$ select 1 from U&"\\0078" $$;`,
+    `alter table x add b int;`,
+  ],
+  [
+    `a function body given as a Unicode string`,
+    `create function f() returns int language sql as U&'select 1 from \\0078';`,
+    `alter table x add b int;`,
+  ],
+  [
+    `a function body with E string escapes`,
+    `create function f() returns int language sql as E'select count(*) from \\x78';`,
+    `alter table x add b int;`,
+  ],
+  [
+    `a procedure body with E string escapes`,
+    `create or replace procedure p() language sql as E'select count(*) from \\x78';`,
+    `alter table x add b int;`,
+  ],
+  [
+    `a trigger on a column named "on"`,
+    `create trigger t after update of "on" on orders for each row execute function f();`,
+    `create view v as select * from orders;`,
+  ],
+  [`a table named "only"`, `update "only" set a = 1;`, `alter table "only" add c int;`],
+  [`a created sequence`, `create sequence s;`, `create view v as select * from s;`],
+  [`a created type`, `create type mood as enum ('a');`, `create table t (c mood);`],
+  [`a created domain`, `create domain email as text;`, `create table t (c email);`],
+  [
+    `a created procedure`,
+    `create procedure p() language sql as $$ select 1 $$;`,
+    `create function g() returns void language sql as $$ call p() $$;`,
+  ],
+  [`a revoked table`, `revoke select on table x from r;`, `create view v as select * from x;`],
 ], true)
 
 table(
@@ -211,6 +302,10 @@ Deno.test(`200,000 characters of worst input are answered in under a second`, as
       fill(`drop function f`, `(`),
       fill(`drop table `, `a, `),
       fill(`insert into x values (e'`, `\\`),
+      fill(`create table t (`, `constraint a `),
+      fill(`alter table a `, `attach `),
+      fill(`create function f `, `e'\\\\' `),
+      fill(``, `u&`),
     ]
   ) {
     const started = performance.now()

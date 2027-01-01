@@ -266,17 +266,21 @@ since the branch left it, because the PR's checks never applied the two together
 directly in a `migrations` folder count, and the rule goes by the branch point.
 
 Two migrations overlap when one changes a table, view, function or other object that the other names
-anywhere outside a comment. Two new tables that both reference an untouched table do not. These
-always overlap:
+anywhere outside a comment. A constraint's name counts as a changed object. Two new tables that both
+reference an untouched table do not overlap. These always overlap:
 
 - a file not named by its UTC time (`YYYY_MM_DD_HHMMSS_`, with or without `t_`);
 - a statement the reader does not know, such as `DO`, `TRUNCATE`, `DROP INDEX` or `WITH`;
 - `execute` in a string or function body, or `cascade` other than after `on delete` or `on update`;
 - an unclosed or nested comment or quote, a quoted name with other characters than letters, digits
   and `_`, a three-part name, or a file over 200,000 characters;
+- `PARTITION OF`, `ATTACH PARTITION`, `DETACH PARTITION` or `ALTER TABLE ALL IN TABLESPACE`;
+- a name or string written with `U&`, or a function or procedure given an `E'…'` string that holds a
+  backslash;
 - the same path added on both sides, or more than 50 files added by both sides together.
 
-Indirect effects are not followed, such as a trigger that fires on another table's rows. When
+Indirect effects are not followed, such as a trigger that fires on another table's rows. Names that
+PostgreSQL generates, such as `a_pkey` or `a_id_seq`, are not followed either. When
 neither git nor GitHub can read the base branch and its files (GitHub cutting a file tree short
 included), the PR is held.
 The update (the merge, the push and what follows) runs off the pass, so the pass does not wait for

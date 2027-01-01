@@ -37,12 +37,15 @@ const TIMED = /^(t_)?\d{4}_\d{2}_\d{2}_\d{6}_/
 const LEX =
   /[ \t\n\r\f\v]+|--[^\n\r]*|(e'[^'\\]*(?:(?:\\[^]|'')[^'\\]*)*'|'[^']*(?:''[^']*)*')|(\$(?:[a-z_]\w*)?\$)|"([^"]*)"|((?!e')[a-z_\u0080-\uffff][\w$\u0080-\uffff]*)|\d[\w.]*|(?!e')[^'"$]/iy
 const WORDS = /[a-z_\u0080-\uffff][\w$\u0080-\uffff]*/g
+/** The start of a Unicode-escaped name or string, whose escapes can hide a name. */
+const UNICODE = /\bu&["']/i
 const PLAIN = /^[a-z_][a-z0-9_]*$/i
 
 /**
  * The top-level tokens of `sql`, comments left out, and the text of each string and dollar-quoted
- * body. Null on an unterminated or nested comment, an unterminated quote, a quoted identifier that
- * is not plain and any character it cannot read.
+ * body. A string's token is a quote mark, `e'` for an E string with a backslash. Null on an
+ * unterminated or nested comment, an unterminated quote, a quoted identifier that is not plain, a
+ * Unicode-escaped name or string and any character it cannot read.
  */
 function lex(sql: string): { tokens: Token[]; bodies: string[] } | null {
   const tokens: Token[] = []
@@ -55,6 +58,7 @@ function lex(sql: string): { tokens: Token[]; bodies: string[] } | null {
       at = end + 2
       continue
     }
+    if (UNICODE.test(sql.slice(at, at + 3))) return null
     LEX.lastIndex = at
     const hit = LEX.exec(sql)
     if (!hit) return null
@@ -62,7 +66,7 @@ function lex(sql: string): { tokens: Token[]; bodies: string[] } | null {
     const [text, string, tag, quoted, word] = hit
     if (string !== undefined) {
       bodies.push(string)
-      tokens.push({ kind: `mark`, text: `'` })
+      tokens.push({ kind: `mark`, text: /^e.*\\/is.test(string) ? `e'` : `'` })
     } else if (tag !== undefined) {
       const end = sql.indexOf(tag, at)
       if (end < 0) return null
@@ -111,8 +115,18 @@ const FORMS = [
 /** A `drop` of a list of objects, which every one of them changes. */
 const DROP = /^drop (?:table|view|function|sequence|type) (?:if exists )?(.*)$/
 
-/** The objects `statement` changes, or null when its form is unknown. */
+/** Statements a form may match although they change more than it reads, or hide a name. */
+const DOUBTFUL =
+  /^(?:create (?:unlogged )?table .*?partition of |alter table .*?(?:attach|detach) partition |alter table all in |create (?:or replace )?(?:function|procedure) .*? e' )/
+/** A constraint's name in any statement, and the name it is renamed to. */
+const CONSTRAINT = /(?<= constraint )(?:if exists )?([^ (),;.]+)(?: to ([^ (),;.]+))?/g
+
+/**
+ * The objects `statement` changes, the constraints it names among them, or null when its form is
+ * unknown or in doubt. A quoted name comes in with its quotes, so it is never read as a keyword.
+ */
 function changedBy(statement: string): string[] | null {
+  if (DOUBTFUL.test(statement)) return null
   const drop = DROP.exec(statement)
   let names: (string | undefined)[]
   if (drop) {
@@ -124,8 +138,9 @@ function changedBy(statement: string): string[] | null {
     const hit = FORMS.map((form) => form.exec(statement)).find(Boolean)
     if (!hit) return null
     names = hit.slice(1)
+    for (const [, name, renamed] of statement.matchAll(CONSTRAINT)) names.push(name, renamed)
   }
-  return names.flatMap((name) => name ? [name.split(` . `).at(-1)!] : [])
+  return names.flatMap((name) => name ? [name.split(` . `).at(-1)!.replaceAll(`"`, ``)] : [])
 }
 
 /** What `sql` changes and names, or null when it is not understood. */
@@ -142,6 +157,7 @@ function touched(sql: string): Touched | null {
   if (threeParts || cascades(tokens.map(({ text }) => text))) return null
   const names = new Set(tokens.filter(({ kind }) => kind !== `mark`).map(({ text }) => text))
   for (const body of bodies) {
+    if (UNICODE.test(body)) return null
     // `$` may belong to a name or end one before a nested dollar quote, so both readings count.
     const words = (body.toLowerCase().match(WORDS) ?? []).flatMap((word) =>
       word.includes(`$`) ? [word, ...word.split(`$`)] : [word]
@@ -150,9 +166,9 @@ function touched(sql: string): Touched | null {
     for (const word of words) names.add(word)
   }
   const statements: string[] = [``]
-  for (const { text } of tokens) {
+  for (const { kind, text } of tokens) {
     if (text === `;`) statements.push(``)
-    else statements[statements.length - 1] += `${text} `
+    else statements[statements.length - 1] += kind === `quoted` ? `"${text}" ` : `${text} `
   }
   const changes = new Set<string>()
   for (const statement of statements) {
