@@ -32,7 +32,7 @@ function ran(stdout: string, code = 0, stderr = ``): RunCommandResult {
 interface World {
   deps: FactsDeps
   calls: { argv: string[]; cwd?: string; clean?: true }[]
-  /** The body each `gh pr edit` wrote. */
+  /** The body each REST PR update wrote. */
   written: string[]
 }
 
@@ -45,9 +45,9 @@ function world(options: {
   author?: string
   head?: string
   worktreeHead?: string
-  body?: string
-  bodyLater?: string
-  /** The head the second `gh pr view` reports, as after a push while the facts ran. */
+  body?: string | null
+  bodyLater?: string | null
+  /** The head the second REST PR read reports, as after a push while the facts ran. */
   headLater?: string
   dirty?: string
   diff?: RunCommandResult
@@ -65,10 +65,10 @@ function world(options: {
   const { repo = `acme/ringmaster`, pr = `7`, tree = TREE } = options
   let saved: string | null = null
   let views = 0
-  const pull = (body: string) =>
+  const pull = (body: string | null) =>
     ran(JSON.stringify({
-      author: { login: options.author ?? `acme` },
-      headRefOid: views > 1 && options.headLater ? options.headLater : options.head ?? HEAD,
+      user: { login: options.author ?? `acme` },
+      head: { sha: views > 1 && options.headLater ? options.headLater : options.head ?? HEAD },
       body,
     }))
   const deps: FactsDeps = {
@@ -106,11 +106,24 @@ function world(options: {
       if (line.startsWith(`git -C ${tree} ls-files`)) {
         return Promise.resolve(ran(``, options.tracked ? 0 : 1))
       }
-      if (line.startsWith(`gh repo view`)) return Promise.resolve(ran(`${repo}\n`))
-      if (line.startsWith(`gh pr view ${pr} --repo ${repo}`)) {
+      if (
+        line.startsWith(`gh repo view`) ||
+        line.startsWith(`gh pr view`) ||
+        line.startsWith(`gh pr edit`) ||
+        line.startsWith(`gh api graphql`)
+      ) {
+        return Promise.resolve(
+          ran(``, 1, `gh: API rate limit already exceeded for user ID 1 (graphql)`),
+        )
+      }
+      if (line === `gh api repos/{owner}/{repo} --jq .full_name`) {
+        return Promise.resolve(ran(`${repo}\n`))
+      }
+      if (line === `gh api repos/${repo}/pulls/${pr}`) {
         views++
-        const body = options.body ?? `<!-- agent -->\n\nIntro.\n`
-        return Promise.resolve(pull(views > 1 ? options.bodyLater ?? body : body))
+        const body = options.body === undefined ? `<!-- agent -->\n\nIntro.\n` : options.body
+        const current = views > 1 && options.bodyLater !== undefined ? options.bodyLater : body
+        return Promise.resolve(pull(current))
       }
       if (line === `git -C ${tree} rev-parse HEAD`) {
         return Promise.resolve(ran(`${options.worktreeHead ?? HEAD}\n`))
@@ -119,8 +132,10 @@ function world(options: {
       if (line.startsWith(`git -C ${tree} diff --no-renames --name-only -z `)) {
         return Promise.resolve(options.diff ?? ran(`docs/guide.md\0`))
       }
-      if (line.startsWith(`gh pr edit ${pr} --repo ${repo} --body-file `)) {
-        written.push(files.get(argv.at(-1)!)!)
+      if (line.startsWith(`gh api repos/${repo}/pulls/${pr} --method PATCH --input `)) {
+        const payload = JSON.parse(files.get(argv.at(-1)!)!)
+        expect(Object.keys(payload)).toEqual([`body`])
+        written.push(payload.body)
         return Promise.resolve(ran(``))
       }
       const out = options.facts_out?.[line]
@@ -1292,7 +1307,7 @@ Deno.test(`facts that prove nothing are all named with their status, and nothing
       `- unstarted marked: did not start: no such file`,
     ].join(`\n`),
   })
-  expect(w.calls.some((c) => c.argv[1] === `pr` && c.argv[2] === `edit`)).toBe(false)
+  expect(w.calls.some((c) => c.argv[1] === `api` && c.argv.includes(`PATCH`))).toBe(false)
   expect(w.written).toEqual([])
 })
 
@@ -1615,7 +1630,7 @@ Deno.test(`a body with bad claims is refused, listing each problem, before any f
   )
   expect(out.text).toContain(`\n- What changed: "- Two (fact: nope)"`)
   expect(w.calls.some((c) => c.argv[0] === `grep`)).toBe(false)
-  expect(w.calls.some((c) => c.argv[1] === `pr` && c.argv[2] === `edit`)).toBe(false)
+  expect(w.calls.some((c) => c.argv[1] === `api` && c.argv.includes(`PATCH`))).toBe(false)
   expect(w.written).toEqual([])
 })
 
@@ -1642,3 +1657,90 @@ for (
     expect(w.written).toHaveLength(1)
   })
 }
+
+Deno.test(`writes evidence over REST when GraphQL quota is unavailable`, async () => {
+  const w = world()
+  const outcome = await main([`7`, FILE], w.deps)
+  expect(outcome).toEqual({ code: 0, text: `facts written: 1 at ${HEAD} to acme/ringmaster#7` })
+  const ghCalls = w.calls.filter((c) => c.argv[0] === `gh`)
+  expect(ghCalls.length).toBe(4)
+  expect(ghCalls.every((c) => c.argv[1] === `api` && c.argv[2] !== `graphql`)).toBe(true)
+  expect(w.written).toHaveLength(1)
+  expect(w.written[0]).toContain(BEGIN)
+  expect(w.written[0]).toContain(END)
+})
+
+Deno.test(`treats a null REST PR body as empty when writing evidence`, async () => {
+  const w = world({ body: null })
+  const outcome = await main([`7`, FILE], w.deps)
+  expect(outcome.code).toBe(0)
+  expect(w.written).toHaveLength(1)
+  expect(w.written[0]).toContain(BEGIN)
+  expect(w.written[0]).toContain(END)
+  expect(w.written[0]).not.toContain(`null`)
+})
+
+Deno.test(`a PR whose body changes from null to text while facts run is not overwritten`, async () => {
+  const w = world({ body: null, bodyLater: `someone edited it` })
+  expect((await main([`7`, FILE], w.deps)).text).toBe(
+    `facts not written: acme/ringmaster#7 changed while the facts ran; run it again`,
+  )
+  expect(w.written).toEqual([])
+  expect(await w.deps.retry(7).take()).toBeNull()
+})
+
+Deno.test(`refuses a malformed repo name from REST without reading the PR or writing`, async () => {
+  const w = world()
+  const exec = w.deps.exec
+  w.deps.exec = (argv, options) => {
+    if (argv.join(` `) === `gh api repos/{owner}/{repo} --jq .full_name`) {
+      w.calls.push({ argv, cwd: options.cwd, clean: options.clean })
+      return Promise.resolve(ran(`not-a-repo\n`))
+    }
+    return exec(argv, options)
+  }
+  const outcome = await main([`7`, FILE], w.deps)
+  expect(outcome.code).toBe(1)
+  expect(outcome.text).toContain(`expected owner/repo, got not-a-repo`)
+  expect(w.calls.some((c) => c.argv.some((a) => a.includes(`/pulls/`)))).toBe(false)
+  expect(w.written).toEqual([])
+})
+
+Deno.test(`refuses a malformed PR payload from REST without writing`, async () => {
+  const w = world()
+  const exec = w.deps.exec
+  w.deps.exec = (argv, options) => {
+    if (argv.join(` `) === `gh api repos/acme/ringmaster/pulls/7`) {
+      w.calls.push({ argv, cwd: options.cwd, clean: options.clean })
+      return Promise.resolve(ran(JSON.stringify({ author: { login: `acme` } })))
+    }
+    return exec(argv, options)
+  }
+  const outcome = await main([`7`, FILE], w.deps)
+  expect(outcome.code).toBe(1)
+  expect(outcome.text).toContain(`gh api repos/acme/ringmaster/pulls/7:`)
+  expect(w.written).toEqual([])
+})
+
+Deno.test(`a failed REST PATCH refuses and removes the temp payload file`, async () => {
+  const w = world()
+  const removed: string[] = []
+  const remove = w.deps.remove
+  w.deps.remove = (path) => {
+    removed.push(path)
+    return remove(path)
+  }
+  const exec = w.deps.exec
+  w.deps.exec = (argv, options) => {
+    if (argv[0] === `gh` && argv[1] === `api` && argv.includes(`PATCH`)) {
+      w.calls.push({ argv, cwd: options.cwd, clean: options.clean })
+      return Promise.resolve(ran(``, 1, `HTTP 500`))
+    }
+    return exec(argv, options)
+  }
+  const outcome = await main([`7`, FILE], w.deps)
+  expect(outcome.code).toBe(1)
+  expect(outcome.text).toContain(`gh api repos/acme/ringmaster/pulls/7 failed: HTTP 500`)
+  expect(removed).toHaveLength(1)
+  expect(w.written).toEqual([])
+})

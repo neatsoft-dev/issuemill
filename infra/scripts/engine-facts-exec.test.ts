@@ -265,10 +265,10 @@ Deno.test(`SIGTERM to engine-facts stops cleanly, logs saved proofs on stderr, a
     await Deno.writeTextFile(
       `${bin}/gh`,
       `#!/bin/sh
-if [ "$1" = "repo" ]; then
+if [ "$1" = "api" ] && [ "$2" = "repos/{owner}/{repo}" ]; then
   echo "acme/ringmaster"
-elif [ "$1" = "pr" ] && [ "$2" = "view" ]; then
-  printf '%s\\n' '{"author":{"login":"acme"},"headRefOid":"${head}","body":"<!-- agent -->\\n\\nIntro.\\n"}'
+elif [ "$1" = "api" ] && [ "$2" = "repos/acme/ringmaster/pulls/7" ]; then
+  printf '%s\\n' '{"user":{"login":"acme"},"head":{"sha":"${head}"},"body":"<!-- agent -->\\n\\nIntro.\\n"}'
 else
   exit 1
 fi`,

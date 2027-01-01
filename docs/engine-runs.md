@@ -612,7 +612,7 @@ A fact command inherits only `HOME`, `PATH`, `LANG`, `LC_ALL`, `USER`, `TMPDIR`,
 engine's own
 environment (its `.env` secrets). The command writes its name, command, status and output between
 `<!-- facts -->` and
-`<!-- /facts -->` in the PR body with `gh pr edit --body-file`. The status is `exit <n>`, `timed
+`<!-- /facts -->` in the PR body with `gh api --method PATCH`. The status is `exit <n>`, `timed
 out after <n> s`, `timed out waiting for a slot`, `timed out (exit <n>)`, `killed by <signal>`
 or `did not start: <why>`. The output is stripped of terminal
 colours and keeps the ends of stdout and stderr within 40 lines and 3,000 characters in total.

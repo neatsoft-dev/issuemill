@@ -124,8 +124,8 @@ export interface FactResult extends Fact {
   unproven?: string
 }
 
-/** The fields `gh pr view` reads. */
-const Pull = type({ author: { login: `string` }, headRefOid: `string`, body: `string` })
+/** The fields `gh api repos/<owner>/<repo>/pulls/<pr>` reads. */
+const Pull = type({ user: { login: `string` }, head: { sha: `string` }, body: `string | null` })
 
 /** Characters a shell would treat as syntax; unquoted, they mean the lead wanted a shell. */
 const SHELL_SYNTAX = /[|;&<>$`]/
@@ -670,21 +670,14 @@ async function step(deps: FactsDeps, argv: string[], cwd?: string): Promise<stri
   return out.stdout.trim()
 }
 
-/** The PR's author, head and body, read with `gh pr view`. */
+/** The PR's author, head and body, read with the GitHub REST API. */
 async function viewPull(deps: FactsDeps, pr: number, repo: string) {
-  const json = await step(deps, [
-    `gh`,
-    `pr`,
-    `view`,
-    String(pr),
-    `--repo`,
-    repo,
-    `--json`,
-    `author,headRefOid,body`,
-  ])
+  const json = await step(deps, [`gh`, `api`, `repos/${repo}/pulls/${pr}`])
   const pull = Pull(JSON.parse(json))
-  if (pull instanceof type.errors) throw new Error(`gh pr view: ${pull.summary}`)
-  return pull
+  if (pull instanceof type.errors) {
+    throw new Error(`gh api repos/${repo}/pulls/${pr}: ${pull.summary}`)
+  }
+  return { author: pull.user.login, head: pull.head.sha, body: pull.body ?? `` }
 }
 
 /** Parses the arguments; answers null when they are not {@link USAGE}. */
@@ -788,14 +781,17 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
     if (tracked.success) return refuse(`${file} is tracked in the worktree; keep it local`)
     const repo = await step(
       deps,
-      [`gh`, `repo`, `view`, `--json`, `nameWithOwner`, `--jq`, `.nameWithOwner`],
+      [`gh`, `api`, `repos/{owner}/{repo}`, `--jq`, `.full_name`],
       tree,
     )
-    const pull = await viewPull(deps, pr, repo)
-    if (pull.author.login !== install().owner) {
-      return refuse(`${repo}#${pr} is by ${pull.author.login}, not ${install().owner}`)
+    if (!/^[^/\s]+\/[^/\s]+$/.test(repo)) {
+      throw new Error(`gh api repos/{owner}/{repo}: expected owner/repo, got ${repo}`)
     }
-    const head = pull.headRefOid
+    const pull = await viewPull(deps, pr, repo)
+    if (pull.author !== install().owner) {
+      return refuse(`${repo}#${pr} is by ${pull.author}, not ${install().owner}`)
+    }
+    const head = pull.head
     const checkTree = async () => {
       const current = await step(deps, [`git`, `-C`, tree, `rev-parse`, `HEAD`])
       if (current !== head) {
@@ -808,7 +804,7 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
     const bad = checkClaims(pull.body, facts, head)
     if (bad.length) return refuse(`the body's claims need fixing:\n- ${bad.join(`\n- `)}`)
 
-    const scope = JSON.stringify([6, repo, pr, tree, pull.author.login])
+    const scope = JSON.stringify([6, repo, pr, tree, pull.author])
     const retry = deps.retry(pr)
     const saved = await takeProofs(retry, scope, repo, deps, tree, head, pull.body)
     const retryBody = await sha256Hex(pull.body)
@@ -876,9 +872,7 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
       return { code: 143, text: `facts not written: ${msg}` }
     }
     const now = await viewPull(deps, pr, repo)
-    if (
-      now.author.login !== pull.author.login || now.headRefOid !== head || now.body !== pull.body
-    ) {
+    if (now.author !== pull.author || now.head !== head || now.body !== pull.body) {
       await clearRetry()
       return refuse(`${repo}#${pr} changed while the facts ran; run it again`)
     }
@@ -901,8 +895,18 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
       )
     }
 
-    bodyFile = await deps.writeTemp(replaceBlock(pull.body, renderBlock(sections, head)))
-    await step(deps, [`gh`, `pr`, `edit`, String(pr), `--repo`, repo, `--body-file`, bodyFile])
+    bodyFile = await deps.writeTemp(
+      JSON.stringify({ body: replaceBlock(pull.body, renderBlock(sections, head)) }),
+    )
+    await step(deps, [
+      `gh`,
+      `api`,
+      `repos/${repo}/pulls/${pr}`,
+      `--method`,
+      `PATCH`,
+      `--input`,
+      bodyFile,
+    ])
     const checkProofs = proofs.filter((_, i) => CHECK.test(facts[i].command))
     if (checkProofs.length) await save(checkProofs)
     else await clearRetry()
