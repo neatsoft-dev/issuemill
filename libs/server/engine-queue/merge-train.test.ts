@@ -23,6 +23,7 @@ import {
   MAX_TRAIN_PENDING_MS,
   MAX_TRAIN_PRS,
   MAX_TRAIN_REFRESHES,
+  MAX_TRAIN_RESERVE_MS,
   mergeTrainer,
   type MergeTrainGit,
   parseTrainBody,
@@ -1582,6 +1583,371 @@ Deno.test(`post-merge keeps source branch if head moved after verification, and 
     await mergeGreen([cand(1, H1)], deps())
     expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `close` && c[3] === `50`)).toBe(true)
     expect(await heads.has(`${REPO}#1`, H1, RedAct.TrainFailed)).toBe(false)
+  }
+})
+
+const REFRESH_COMMENT = {
+  author: { login: `acme` },
+  body: `<!-- agent -->\n${TRAIN_REFRESH_MARKER}\nRefreshed.`,
+  createdAt: `2026-12-01T00:10:00Z`,
+}
+
+const RESERVE_MS = MAX_TRAIN_RESERVE_MS
+
+function setupOpenTrain(
+  gh: ReturnType<typeof fakeGh>,
+  over: Record<string, unknown> = {},
+  repo = REPO,
+  trainOver: Record<string, unknown> = {},
+) {
+  const body = trainBody(`main`, BASE_SHA, [
+    { pr: `${repo}#1`, head: H1, branch: `feat/one`, issues: [] },
+    { pr: `${repo}#2`, head: H2, branch: `feat/two`, issues: [] },
+  ])
+  gh.titledPulls.set(repo, [{
+    number: 50,
+    title: `[Train] Merge 2 reviewed PRs`,
+    headRefName: `train/ccccccc-1`,
+    headRefOid: TRAIN_HEAD,
+    author: { login: `acme` },
+    isCrossRepository: false,
+    body,
+    ...trainOver,
+  }])
+  gh.mergeViews.set(
+    `${repo}#50`,
+    prView(TRAIN_HEAD, `train/ccccccc-1`, {
+      title: `[Train] Merge 2 reviewed PRs`,
+      mergeStateStatus: `BLOCKED`,
+      statusCheckRollup: [status(`ci/woodpecker/pr/ci`, `PENDING`)],
+      body,
+      comments: [],
+      ...over,
+    }),
+  )
+  gh.mergeViews.set(`${repo}#1`, prView(H1, `feat/one`))
+  gh.mergeViews.set(`${repo}#2`, prView(H2, `feat/two`))
+  gh.pullFiles.set(`${repo}#50`, { files: [{ path: `src/a.ts` }] })
+  gh.pullFiles.set(`${repo}#1`, { files: [{ path: `src/a.ts` }] })
+  gh.pullFiles.set(`${repo}#2`, { files: [{ path: `src/b.ts` }] })
+}
+
+Deno.test(`fresh unrefreshed train does not hold a ready single PR`, async () => {
+  const train = fakeTrainGit()
+  const { gh, deps } = harness(train)
+  setupOpenTrain(gh)
+  gh.mergeViews.set(`${REPO}#3`, prView(H3, `feat/three`, { mergeStateStatus: `CLEAN` }))
+  gh.pullFiles.set(`${REPO}#3`, { files: [{ path: `src/c.ts` }] })
+
+  await mergeGreen([cand(1, H1), cand(2, H2), cand(3, H3)], deps())
+
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `merge` && c[3] === `3`)).toBe(true)
+})
+
+Deno.test(`train refresh reserves base for the rest of the same sweep and merges before waiting PR`, async () => {
+  const train = fakeTrainGit()
+  const { gh, logs, deps } = harness(train)
+  const refreshedHead = `8`.repeat(40)
+  setupOpenTrain(gh, {
+    mergeStateStatus: `BEHIND`,
+    statusCheckRollup: [status(`ci/woodpecker/pr/ci`, `SUCCESS`)],
+  })
+  gh.mergeViews.set(`${REPO}#3`, prView(H3, `feat/three`, { mergeStateStatus: `CLEAN` }))
+  gh.pullFiles.set(`${REPO}#3`, { files: [{ path: `src/c.ts` }] })
+
+  // Sweep 1: train refreshes and immediately holds PR #3 for the rest of the sweep.
+  await mergeGreen([cand(1, H1), cand(2, H2), cand(3, H3)], deps())
+  expect(train.refreshed.length).toBe(1)
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `merge` && c[3] === `3`)).toBe(false)
+  expect(logs.some((line) => line.includes(`${REPO}#3 held: waiting for refreshed merge train`)))
+    .toBe(true)
+
+  // Sweep 2: refreshed train is green and merges before PR #3 moves main.
+  gh.calls.length = 0
+  gh.mergeViews.set(
+    `${REPO}#50`,
+    prView(refreshedHead, `train/ccccccc-1`, {
+      title: `[Train] Merge 2 reviewed PRs`,
+      mergeStateStatus: `CLEAN`,
+      statusCheckRollup: [status(`ci/woodpecker/pr/ci`, `SUCCESS`)],
+      body: trainBody(`main`, BASE_SHA, [
+        { pr: `${REPO}#1`, head: H1, branch: `feat/one`, issues: [] },
+        { pr: `${REPO}#2`, head: H2, branch: `feat/two`, issues: [] },
+      ]),
+      comments: [REFRESH_COMMENT],
+    }),
+  )
+  await mergeGreen([cand(1, H1), cand(2, H2), cand(3, H3)], deps())
+  const sweep2Merges = gh.calls.filter((c) => c[1] === `pr` && c[2] === `merge`).map((c) => c[3])
+  expect(sweep2Merges[0]).toBe(`50`)
+})
+
+Deno.test(`refreshed train pending across sweeps holds ready single PR then waiting PR resumes with fresh checks`, async () => {
+  const train = fakeTrainGit()
+  const { gh, logs, deps } = harness(train)
+  setupOpenTrain(gh, { comments: [REFRESH_COMMENT] })
+  gh.mergeViews.set(`${REPO}#3`, prView(H3, `feat/three`, { mergeStateStatus: `CLEAN` }))
+  gh.pullFiles.set(`${REPO}#3`, { files: [{ path: `src/c.ts` }] })
+
+  await mergeGreen([cand(1, H1), cand(2, H2), cand(3, H3)], deps())
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `merge` && c[3] === `3`)).toBe(false)
+  expect(logs.some((line) => line.includes(`${REPO}#3 held: waiting for refreshed merge train`)))
+    .toBe(true)
+
+  // Train merges and is gone; PR #3 turned BEHIND while waiting, so fresh checks prevent a stale merge.
+  gh.calls.length = 0
+  gh.titledPulls.set(REPO, [])
+  gh.mergeViews.set(`${REPO}#3`, prView(H3, `feat/three`, { mergeStateStatus: `BEHIND` }))
+  await mergeGreen([cand(3, H3)], deps())
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `merge` && c[3] === `3`)).toBe(false)
+})
+
+Deno.test(`ready single PR entering via unknown retry path is held while refreshed train reserves base`, async () => {
+  const train = fakeTrainGit()
+  const { gh, logs, deps } = harness(train)
+  setupOpenTrain(gh, { comments: [REFRESH_COMMENT] })
+  const baseExec = gh.exec
+  let pr3Reads = 0
+  gh.exec = (argv, options) => {
+    if (
+      argv[0] === `gh` && argv[1] === `pr` && argv[2] === `view` && argv[3] === `3`
+    ) {
+      pr3Reads += 1
+      const view = prView(H3, `feat/three`, {
+        mergeable: pr3Reads === 1 ? `UNKNOWN` : `MERGEABLE`,
+        mergeStateStatus: pr3Reads === 1 ? `UNKNOWN` : `CLEAN`,
+      })
+      return Promise.resolve({ success: true, code: 0, stdout: JSON.stringify(view), stderr: `` })
+    }
+    return baseExec(argv, options)
+  }
+  gh.pullFiles.set(`${REPO}#3`, { files: [{ path: `src/c.ts` }] })
+
+  await mergeGreen([cand(1, H1), cand(2, H2), cand(3, H3)], deps())
+  expect(pr3Reads).toBeGreaterThanOrEqual(2)
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `merge` && c[3] === `3`)).toBe(false)
+  expect(logs.some((line) => line.includes(`${REPO}#3 held: waiting for refreshed merge train`)))
+    .toBe(true)
+})
+
+Deno.test(`red-main repair merges while refreshed train reserves base and cap closes train`, async () => {
+  const train = fakeTrainGit()
+  const { gh, heads, deps } = harness(train)
+  // Sweep 1: train is refreshed and reserves `main`, yet a red-main repair merges immediately.
+  setupOpenTrain(gh, {
+    comments: [REFRESH_COMMENT],
+  })
+  gh.mergeViews.set(`${REPO}#3`, prView(H3, `fix/main`, { mergeStateStatus: `CLEAN` }))
+  gh.pullFiles.set(`${REPO}#3`, { files: [{ path: `src/c.ts` }] })
+
+  await mergeGreen([
+    cand(1, H1),
+    cand(2, H2),
+    cand(3, H3, `2026-12-01T00:03:00Z`, {
+      fixesRedMain: true,
+      redFix: `${REPO}#99`,
+    }),
+  ], deps())
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `merge` && c[3] === `3`)).toBe(true)
+
+  // Sweep 2: after another external/repair base move reaches MAX_TRAIN_REFRESHES, train closes with TrainFailed.
+  gh.calls.length = 0
+  setupOpenTrain(gh, {
+    mergeStateStatus: `BEHIND`,
+    statusCheckRollup: [status(`ci/woodpecker/pr/ci`, `SUCCESS`)],
+    comments: [REFRESH_COMMENT, REFRESH_COMMENT],
+  })
+  await mergeGreen([cand(1, H1), cand(2, H2)], deps())
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `close` && c[3] === `50`)).toBe(true)
+  expect(await heads.has(`${REPO}#1`, H1, RedAct.TrainFailed)).toBe(true)
+  expect(await heads.has(`${REPO}#2`, H2, RedAct.TrainFailed)).toBe(true)
+})
+
+Deno.test(`refreshed train only reserves its own repo and base branch`, async () => {
+  const OTHER = `acme/other`
+  const train = fakeTrainGit()
+  const { gh, logs, deps } = harness(train)
+  gh.mainCommits.set(OTHER, GREEN_MAIN)
+  gh.closingPulls.set(OTHER, [])
+  setupOpenTrain(
+    gh,
+    { baseRefName: `release`, comments: [REFRESH_COMMENT] },
+    REPO,
+    {
+      body: trainBody(`release`, BASE_SHA, [
+        { pr: `${REPO}#1`, head: H1, branch: `feat/one`, issues: [] },
+        { pr: `${REPO}#2`, head: H2, branch: `feat/two`, issues: [] },
+      ]),
+    },
+  )
+  // Other repo ready PR merges unblocked.
+  gh.mergeViews.set(`${OTHER}#10`, prView(H3, `feat/other`, { mergeStateStatus: `CLEAN` }))
+  gh.pullFiles.set(`${OTHER}#10`, { files: [{ path: `src/other.ts` }] })
+  // Same repo PR targeting `main` is not held by the train's reservation on `release`.
+  gh.mergeViews.set(
+    `${REPO}#4`,
+    prView(H3, `feat/main-branch`, { baseRefName: `main`, mergeStateStatus: `CLEAN` }),
+  )
+  gh.pullFiles.set(`${REPO}#4`, { files: [{ path: `src/d.ts` }] })
+
+  const otherCand: MergeCandidate = {
+    ...cand(10, H3),
+    pr: `${OTHER}#10`,
+    item: `${OTHER}#10`,
+  }
+  await mergeGreen(
+    [cand(1, H1), cand(2, H2), cand(4, H3), otherCand],
+    deps(),
+  )
+
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `merge` && c[3] === `10`)).toBe(true)
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `merge` && c[3] === `4`)).toBe(true)
+  expect(logs.some((line) => line.includes(`${REPO}#4 held: waiting for refreshed merge train`)))
+    .toBe(false)
+})
+
+Deno.test(`draft, owner-labeled, unmanaged, ACTION_REQUIRED, failed, and stale refreshed trains cannot reserve base`, async () => {
+  const cases: {
+    name: string
+    trainOver?: Record<string, unknown>
+    viewOver: Record<string, unknown>
+    dropSecond?: boolean
+  }[] = [
+    { name: `draft`, viewOver: { isDraft: true, comments: [REFRESH_COMMENT] } },
+    {
+      name: `owner-labeled`,
+      viewOver: { labels: [{ name: `manual` }], comments: [REFRESH_COMMENT] },
+    },
+    { name: `unmanaged`, viewOver: { body: `hand-made train`, comments: [REFRESH_COMMENT] } },
+    {
+      name: `ACTION_REQUIRED`,
+      viewOver: {
+        statusCheckRollup: [status(`ci/woodpecker/pr/ci`, `ACTION_REQUIRED`)],
+        comments: [REFRESH_COMMENT],
+      },
+    },
+    {
+      name: `failed`,
+      viewOver: {
+        statusCheckRollup: [status(`ci/woodpecker/pr/ci`, `FAILURE`)],
+        comments: [REFRESH_COMMENT],
+      },
+    },
+    { name: `stale source`, viewOver: { comments: [REFRESH_COMMENT] }, dropSecond: true },
+  ]
+
+  for (const tc of cases) {
+    const train = fakeTrainGit()
+    const { gh, deps } = harness(train)
+    setupOpenTrain(gh, tc.viewOver, REPO, tc.trainOver)
+    gh.mergeViews.set(`${REPO}#3`, prView(H3, `feat/three`, { mergeStateStatus: `CLEAN` }))
+    gh.pullFiles.set(`${REPO}#3`, { files: [{ path: `src/c.ts` }] })
+    const cands = tc.dropSecond
+      ? [cand(1, H1), cand(3, H3)]
+      : [cand(1, H1), cand(2, H2), cand(3, H3)]
+    await mergeGreen(cands, deps())
+    expect(
+      gh.calls.some((c) => c[1] === `pr` && c[2] === `merge` && c[3] === `3`),
+      tc.name,
+    ).toBe(true)
+  }
+})
+
+Deno.test(`stalled refreshed train releases waiting PR after MAX_TRAIN_RESERVE_MS without extending deadline`, async () => {
+  const train = fakeTrainGit()
+  const { gh, logs, deps } = harness(train)
+  setupOpenTrain(gh, { comments: [REFRESH_COMMENT] })
+  gh.mergeViews.set(`${REPO}#3`, prView(H3, `feat/three`, { mergeStateStatus: `CLEAN` }))
+  gh.pullFiles.set(`${REPO}#3`, { files: [{ path: `src/c.ts` }] })
+
+  let clock = ROOM_NOW.getTime()
+  const now = () => new Date(clock)
+
+  // First sweep at t=0 starts the pending tally and holds PR #3.
+  await mergeGreen([cand(1, H1), cand(2, H2), cand(3, H3)], deps({ now }))
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `merge` && c[3] === `3`)).toBe(false)
+
+  // Repeated sweep at t=20m must not extend the deadline; still held.
+  clock = ROOM_NOW.getTime() + 20 * 60 * 1000
+  await mergeGreen([cand(1, H1), cand(2, H2), cand(3, H3)], deps({ now }))
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `merge` && c[3] === `3`)).toBe(false)
+  expect(
+    logs.filter((line) => line.includes(`${REPO}#3 held: waiting for refreshed merge train`))
+      .length,
+  )
+    .toBe(2)
+
+  // At t=30m (MAX_TRAIN_RESERVE_MS), PR #3 is released even though the train stays open (< 2h).
+  clock = ROOM_NOW.getTime() + RESERVE_MS
+  await mergeGreen([cand(1, H1), cand(2, H2), cand(3, H3)], deps({ now }))
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `merge` && c[3] === `3`)).toBe(true)
+  expect(gh.calls.some((c) => c[1] === `pr` && c[2] === `close` && c[3] === `50`)).toBe(false)
+})
+
+Deno.test(`refreshed train does not reserve base when prefetched snapshot or candidate title marks a source stale`, async () => {
+  const baseSnap = (over: Record<string, unknown> = {}) => ({
+    state: `OPEN`,
+    number: 2,
+    title: `feat: pr 2`,
+    author: { login: `acme` },
+    isDraft: false,
+    headRefOid: H2,
+    mergeable: `MERGEABLE`,
+    mergeStateStatus: `CLEAN`,
+    comments: { nodes: [], pageInfo: { hasNextPage: false } },
+    labels: { nodes: [] },
+    commits: {
+      nodes: [{
+        commit: {
+          oid: H2,
+          committedDate: `2026-12-01T00:00:00Z`,
+          statusCheckRollup: null,
+        },
+      }],
+    },
+    ...over,
+  })
+  const cases: {
+    name: string
+    snapOver?: Record<string, unknown>
+    viewOver?: Record<string, unknown>
+    candOver?: Partial<MergeCandidate>
+  }[] = [
+    { name: `snapshot draft`, snapOver: { isDraft: true }, viewOver: { isDraft: true } },
+    {
+      name: `snapshot [WIP]`,
+      snapOver: { title: `[WIP] feat: pr 2` },
+      viewOver: { title: `[WIP] feat: pr 2` },
+    },
+    {
+      name: `snapshot owner-labeled`,
+      snapOver: { labels: { nodes: [{ name: `manual` }] } },
+      viewOver: { labels: [{ name: `manual` }] },
+    },
+    {
+      name: `snapshot moved head`,
+      snapOver: { headRefOid: H3 },
+      viewOver: { headRefOid: H3 },
+    },
+    { name: `candidate [WIP] title`, candOver: { title: `[WIP] feat: pr 2` } },
+  ]
+
+  for (const tc of cases) {
+    const train = fakeTrainGit()
+    const { gh, deps } = harness(train)
+    setupOpenTrain(gh, { comments: [REFRESH_COMMENT] })
+    if (tc.snapOver) gh.snapshots.set(`${REPO}#2`, baseSnap(tc.snapOver))
+    if (tc.viewOver) gh.mergeViews.set(`${REPO}#2`, prView(H2, `feat/two`, tc.viewOver))
+    gh.mergeViews.set(`${REPO}#3`, prView(H3, `feat/three`, { mergeStateStatus: `CLEAN` }))
+    gh.pullFiles.set(`${REPO}#3`, { files: [{ path: `src/c.ts` }] })
+    await mergeGreen(
+      [cand(1, H1), cand(2, H2, `2026-12-01T00:02:00Z`, tc.candOver), cand(3, H3)],
+      deps(),
+    )
+    expect(
+      gh.calls.some((c) => c[1] === `pr` && c[2] === `merge` && c[3] === `3`),
+      tc.name,
+    ).toBe(true)
   }
 })
 

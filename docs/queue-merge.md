@@ -51,6 +51,9 @@ PRs carrying `<!-- issuemill-merge-train -->` are managed by the engine; hand-ma
 train PRs are never closed or deleted. On a real CI failure, repeated cancelled CI, refresh cap,
 merge-failure cap, or two-hour pending timeout, `RedAct.TrainFailed` is recorded per source head
 before closing the train so unaffected PRs return to the single-PR queue without looping. After a
+forced base refresh, an engine-managed train reserves its base branch for up to 30 minutes
+(`MAX_TRAIN_RESERVE_MS`) so ordinary ready PRs wait while the refreshed head runs CI; red-main
+repairs, other repositories or base branches, and PR inspection keep moving. After a
 `--merge` landing, each unchanged source remote branch is deleted and runs `closeOut` and
 `closeNarrowed`.
 

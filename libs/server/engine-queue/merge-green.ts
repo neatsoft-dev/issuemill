@@ -67,6 +67,7 @@ import {
   type MergeTrainGit,
   settleActiveTrain,
   type TrainHelpers,
+  type TrainReservation,
 } from "./merge-train.ts"
 import { NO_VERIFY_PUSH_MS, PUSH_MS } from "./scratch-tree.ts"
 import type { Inputs } from "./mirror.ts"
@@ -1001,6 +1002,8 @@ interface MergeSweep extends MergeDeps {
   unread: Set<string>
   /** Whether an issue of an updated PR holds its merge ({@link ownerHolds}), read once. */
   ownerHolds: Map<string, Promise<boolean>>
+  /** Base branch reserved by an active refreshed merge train in this lane. */
+  trainReserve?: TrainReservation | null
 }
 
 /**
@@ -2605,6 +2608,11 @@ async function settlePull(
   const why = await issuesHold(deps, pr, issues)
   if (why) return [`${pr.pr} held: ${why}`]
   if (!pr.checks.merging) return [`${pr.pr} held: ${MERGING_OFF}`]
+  if (!pr.fixesRedMain && deps.trainReserve && view.baseRefName === deps.trainReserve.base) {
+    return [
+      `${pr.pr} held: waiting for refreshed merge train ${deps.trainReserve.pr} on ${deps.trainReserve.base}`,
+    ]
+  }
   const push = await pushHold(pr, view, main, deps)
   if (push.why !== null) return [`${pr.pr} held: ${push.why}`]
   const tip = push.tip ?? (await deps.github.defaultTip(repo)).oid
@@ -2963,6 +2971,19 @@ export async function mergeGreen(
       return await deps.redHeads.lead(pr, head, item) === LeadState.Live
     },
     cachedView: (pr) => deps.views.get(pr),
+    sourceState(pr) {
+      const view = deps.views.get(pr)
+      if (view) return view
+      const snap = deps.snapshots.get(pr)
+      if (!snap) return undefined
+      return {
+        state: snap.state,
+        isDraft: snap.isDraft,
+        title: snap.title,
+        headRefOid: snap.headRefOid,
+        labels: snap.labels?.nodes,
+      }
+    },
     recordTrainMerged(repo, rule, tip) {
       if (tip) {
         const bases = deps.previousBases?.get(repo) ?? []
@@ -2986,6 +3007,9 @@ export async function mergeGreen(
     open: MergeCandidate[],
   ) => {
     const train = await settleActiveTrain(repo, open, deps, trainHelpers)
+    const laneDeps: MergeSweep = train.reservedBase
+      ? { ...deps, trainReserve: train.reservedBase }
+      : deps
     if (train.riding.size > 0) {
       open = open.filter((pr) => pr.fixesRedMain || !train.riding.has(pr.pr))
     }
@@ -3035,7 +3059,7 @@ export async function mergeGreen(
     const fresh: MergeCandidate[] = []
     for (const pr of open) {
       if (stopped()) return
-      const answer = await settleOrLog(pr, deps, [...first, Defer.Fresh])
+      const answer = await settleOrLog(pr, laneDeps, [...first, Defer.Fresh])
       if (!queued.has(pr.pr)) waiting.delete(pr.pr)
       if (answer === Defer.Fresh) fresh.push(pr)
       else {
@@ -3060,7 +3084,7 @@ export async function mergeGreen(
       const early = views.get(pr.pr)
       if (early) readAhead.set(pr.pr, early)
       deferred.delete(pr.pr)
-      record(pr, await settleOrLog(pr, deps, first))
+      record(pr, await settleOrLog(pr, laneDeps, first))
       // A turn that did not read it leaves it to no later step.
       readAhead.delete(pr.pr)
       views.delete(pr.pr)
@@ -3095,7 +3119,7 @@ export async function mergeGreen(
         }
       }
       const pushBefore = deps.pushes.get(repo)
-      const answer = await settleOrLog(pr, deps, [Defer.Unknown, Defer.Behind, Defer.Conflict])
+      const answer = await settleOrLog(pr, laneDeps, [Defer.Unknown, Defer.Behind, Defer.Conflict])
       const pushAfter = deps.pushes.get(repo)
       if (
         answer === null && !pr.checks.mergeAll && pushAfter && pushAfter !== pushBefore &&
@@ -3113,7 +3137,7 @@ export async function mergeGreen(
       await deps.wait(UNKNOWN_WAIT_MS)
       for (const [i, pr] of unknown.entries()) {
         if (stopped()) return
-        const answer = await settleOrLog(pr, deps, [Defer.Behind, Defer.Conflict])
+        const answer = await settleOrLog(pr, laneDeps, [Defer.Behind, Defer.Conflict])
         record(pr, answer)
         const late = answer !== null &&
           [Defer.Behind, Defer.NeedsBase, Defer.OutOfDate].includes(answer)
@@ -3179,10 +3203,10 @@ export async function mergeGreen(
       }
       // After a merge of this pass GitHub calls the others UNKNOWN for a moment.
       const defer = waited || !deps.merged.has(repo) ? [] : [Defer.Unknown]
-      if (await settleOrLog(pr, deps, defer, outOfDate) !== Defer.Unknown) continue
+      if (await settleOrLog(pr, laneDeps, defer, outOfDate) !== Defer.Unknown) continue
       waited = true
       await deps.wait(UNKNOWN_WAIT_MS)
-      await settleOrLog(pr, deps, [], outOfDate)
+      await settleOrLog(pr, laneDeps, [], outOfDate)
     }
     yieldLane()
   }

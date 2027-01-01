@@ -51,6 +51,9 @@ export const MAX_TRAIN_CANCELLED_CLOSES = 2
 /** How long a train PR may remain pending or unmergeable before releasing its sources. */
 export const MAX_TRAIN_PENDING_MS = 2 * 60 * 60 * 1000
 
+/** How long a refreshed train PR may reserve its base branch against ordinary ready PRs. */
+export const MAX_TRAIN_RESERVE_MS = 30 * 60 * 1000
+
 /** Maximum number of failed merge attempts on a train head before releasing its sources. */
 export const MAX_TRAIN_MERGE_FAILURES = 3
 
@@ -112,6 +115,15 @@ export interface MergeTrainGit {
   }): Promise<{ ok: true; head: string } | { ok: false; reason: string }>
 }
 
+/** Narrow cached state of a train source PR from a full view or prefetch snapshot. */
+export interface CachedSourceState {
+  state: string
+  isDraft: boolean
+  title: string
+  headRefOid: string
+  labels?: readonly { name: string }[]
+}
+
 /** Narrow callbacks supplied by `merge-green.ts` so `merge-train.ts` avoids circular imports. */
 export interface TrainHelpers {
   readMain(repo: string): Promise<MainRead>
@@ -134,9 +146,16 @@ export interface TrainHelpers {
   tallyMergeFailed(pr: string, head: string): Promise<Tally>
   leadLive(pr: string, head: string, item: string): Promise<boolean>
   cachedView(pr: string): MergeView | undefined
+  sourceState(pr: string): CachedSourceState | undefined
   recordTrainMerged(repo: string, rule: CheckRule, tip?: string): void
   markSourceMerged(pr: string, view: MergeView): void
   mainTip(repo: string): Promise<string | undefined>
+}
+
+/** Base branch reserved by an active refreshed merge train for the rest of a lane sweep. */
+export interface TrainReservation {
+  base: string
+  pr: string
 }
 
 /** Result of settling an active train PR for one repository lane. */
@@ -147,6 +166,8 @@ export interface TrainSettle {
   closed: boolean
   /** Source PR refs currently riding an open train or just merged by one. */
   riding: Set<string>
+  /** Base branch held for a refreshed train so ordinary ready PRs do not invalidate it. */
+  reservedBase?: TrainReservation | null
 }
 
 /** Whether `path` touches `.github` or anything beneath `.github/`. */
@@ -662,26 +683,77 @@ function countRefreshes(view: MergeView): number {
 const noneResult = (): TrainSettle => ({ active: false, closed: false, riding: new Set() })
 const closedResult = (): TrainSettle => ({ active: false, closed: true, riding: new Set() })
 
+/** Checks cached candidate state for every source PR without making GitHub API calls. */
+async function trainSourcesFresh(
+  manifest: readonly { pr: string; head: string }[],
+  open: readonly MergeCandidate[],
+  helpers: TrainHelpers,
+): Promise<boolean> {
+  const byPr = new Map(open.map((cand) => [cand.pr, cand]))
+  for (const { pr, head } of manifest) {
+    const cand = byPr.get(pr)
+    if (
+      !cand || cand.head !== head || cand.title.startsWith(WIP) || !cand.checks.merging ||
+      cand.checks.manualOnly
+    ) {
+      return false
+    }
+    if (await helpers.leadLive(pr, head, cand.item)) return false
+    const cached = helpers.sourceState(pr)
+    if (
+      cached && (
+        cached.state !== `OPEN` || cached.isDraft || cached.title.startsWith(WIP) ||
+        cached.labels?.some(({ name }) => OWNER_LABELS.includes(name)) ||
+        cached.headRefOid !== head
+      )
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+async function reserveBaseIfEligible(
+  trainPr: string,
+  view: MergeView,
+  manifest: readonly { pr: string; head: string }[],
+  open: readonly MergeCandidate[],
+  waited: number,
+  deps: MergeDeps,
+  helpers: TrainHelpers,
+): Promise<TrainReservation | null> {
+  if (waited >= MAX_TRAIN_RESERVE_MS) return null
+  if (await deps.manualOnly(projectOf(trainPr))) return null
+  if (!await trainSourcesFresh(manifest, open, helpers)) return null
+  return { base: view.baseRefName, pr: trainPr }
+}
+
 async function holdOrTimeoutTrain(
   repo: string,
   trainPr: string,
   view: MergeView,
   manifest: readonly { pr: string; head: string }[],
   riding: Set<string>,
+  open: readonly MergeCandidate[],
+  allowReserve: boolean,
   why: string,
   deps: MergeDeps,
   helpers: TrainHelpers,
 ): Promise<TrainSettle> {
   const { since } = await helpers.tallyPending(trainPr, view.headRefOid)
-  if (deps.now().getTime() - since.getTime() >= MAX_TRAIN_PENDING_MS) {
+  const waited = deps.now().getTime() - since.getTime()
+  if (waited >= MAX_TRAIN_PENDING_MS) {
     const reason = `timed out waiting (${why}); returning PRs to single-PR queue`
     deps.log(oneLine(`${SOURCE}: ${trainPr} closed: ${reason}`))
     await markAllFailed(manifest, helpers)
     await closeTrain(deps, repo, trainPr, view.headRefName, reason)
     return closedResult()
   }
+  const reservedBase = allowReserve && countRefreshes(view) > 0
+    ? await reserveBaseIfEligible(trainPr, view, manifest, open, waited, deps, helpers)
+    : null
   deps.log(oneLine(`${SOURCE}: ${trainPr} held: ${why}`))
-  return { active: true, closed: false, riding }
+  return { active: true, closed: false, riding, reservedBase }
 }
 
 /**
@@ -762,6 +834,8 @@ export async function settleActiveTrain(
       view,
       manifest,
       riding,
+      open,
+      false,
       `CI needs approval`,
       deps,
       helpers,
@@ -802,7 +876,7 @@ export async function settleActiveTrain(
     return closedResult()
   }
   if (view.mergeStateStatus === `BEHIND`) {
-    return await refreshTrain(repo, trainPr, view, manifest, riding, deps, helpers)
+    return await refreshTrain(repo, trainPr, view, manifest, riding, open, deps, helpers)
   }
   if (checkHold || view.mergeable !== `MERGEABLE`) {
     return await holdOrTimeoutTrain(
@@ -811,6 +885,8 @@ export async function settleActiveTrain(
       view,
       manifest,
       riding,
+      open,
+      true,
       checkHold ?? `GitHub says it is ${view.mergeable}`,
       deps,
       helpers,
@@ -837,7 +913,7 @@ export async function settleActiveTrain(
     return { active: true, closed: false, riding }
   }
   if (overlapped) {
-    return await refreshTrain(repo, trainPr, view, manifest, riding, deps, helpers)
+    return await refreshTrain(repo, trainPr, view, manifest, riding, open, deps, helpers)
   }
   const migrations = await deps.github.migrationsGained(
     repo,
@@ -850,7 +926,7 @@ export async function settleActiveTrain(
     return { active: true, closed: false, riding }
   }
   if (migrations.length > 0) {
-    return await refreshTrain(repo, trainPr, view, manifest, riding, deps, helpers)
+    return await refreshTrain(repo, trainPr, view, manifest, riding, open, deps, helpers)
   }
   // Fresh re-verification of every included source PR and git diff before merging.
   const byPr = new Map(open.map((cand) => [cand.pr, cand]))
@@ -931,7 +1007,7 @@ export async function settleActiveTrain(
   }
   if (mergeErr !== null) {
     if (BEHIND_ERROR.test(mergeErr)) {
-      return await refreshTrain(repo, trainPr, view, manifest, riding, deps, helpers)
+      return await refreshTrain(repo, trainPr, view, manifest, riding, open, deps, helpers)
     }
     const { count } = await helpers.tallyMergeFailed(trainPr, view.headRefOid)
     if (count >= MAX_TRAIN_MERGE_FAILURES) {
@@ -1005,6 +1081,7 @@ async function refreshTrain(
   view: MergeView,
   manifest: readonly { pr: string; head: string }[],
   riding: Set<string>,
+  open: readonly MergeCandidate[],
   deps: MergeDeps,
   helpers: TrainHelpers,
 ): Promise<TrainSettle> {
@@ -1038,6 +1115,17 @@ async function refreshTrain(
     await closeTrain(deps, repo, trainPr, view.headRefName, why)
     return closedResult()
   }
+  const { since } = await helpers.tallyPending(trainPr, result.head)
+  const waited = deps.now().getTime() - since.getTime()
+  const reservedBase = await reserveBaseIfEligible(
+    trainPr,
+    view,
+    manifest,
+    open,
+    waited,
+    deps,
+    helpers,
+  )
   deps.log(
     oneLine(
       `${SOURCE}: ${trainPr} refreshed with origin/${view.baseRefName} at ${
@@ -1045,7 +1133,7 @@ async function refreshTrain(
       }`,
     ),
   )
-  return { active: true, closed: false, riding }
+  return { active: true, closed: false, riding, reservedBase }
 }
 
 /**
