@@ -2946,7 +2946,9 @@ CREATE TABLE queue_projects (
     -- Workers may open PRs but only a person can merge them.
     manual_only BOOLEAN NOT NULL DEFAULT FALSE,
     -- The repository's current `owner/name` as GitHub last answered it for `repo_id`; NULL until read.
-    repo_name TEXT
+    repo_name TEXT,
+    -- Restart a failed main push build once on a known passing fault before filing a fix.
+    restart_main BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- The mirror views that read the new engine's tables too (migrations

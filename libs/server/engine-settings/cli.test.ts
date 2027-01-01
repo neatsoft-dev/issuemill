@@ -660,6 +660,7 @@ const PROJECT_VALUES: Record<string, string> = {
   "merge-on-green": `on`,
   "merge-all": `on`,
   "manual-only": `on`,
+  "restart-main": `on`,
   stop: `broken`,
   "lead-limit": `1`,
   account: `personal`,
@@ -749,5 +750,16 @@ Deno.test(`merge-all only changes the named project's merge pace`, async () => {
   expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
     [`seed`, { mergeAll: true }],
     [`seed`, { mergeAll: false }],
+  ])
+})
+
+Deno.test(`restart-main accepts only on and off for the named project`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set restart-main on --project seed`, store)).code).toBe(0)
+  expect((await run(`set restart-main off --project seed`, store)).code).toBe(0)
+  expect((await run(`set restart-main maybe --project seed`, store)).code).toBe(1)
+  expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
+    [`seed`, { restartMain: true }],
+    [`seed`, { restartMain: false }],
   ])
 })

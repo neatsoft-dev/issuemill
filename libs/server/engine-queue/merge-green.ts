@@ -222,6 +222,8 @@ export interface CheckRule {
   mergeAll?: boolean
   /** Leave even green, gate-passed PRs for a person to merge. */
   manualOnly?: boolean
+  /** Restart a failed push build on the default branch once on a known passing fault. */
+  restartMain?: boolean
 }
 
 /**
@@ -792,6 +794,11 @@ export interface RedHeads {
   claim(pr: string, head: string, act: RedAct, item: string, batch?: Restarts): Promise<boolean>
   /** CI progress, {} after checks end, null for a live legacy claim, undefined for a fresh head. */
   restarts(pr: string, head: string): Promise<Restarts | null | undefined>
+  /** The restart row for `pr` at `head`, or `null` when none was recorded. */
+  restartRecord(
+    pr: string,
+    head: string,
+  ): Promise<{ restarts: Restarts | null; at: Date; ended: boolean } | null>
   /** Only pending pipelines may start sending. Only a sender may record the answer. */
   advance(
     pr: string,

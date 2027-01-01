@@ -87,9 +87,30 @@ is closed; another one the step adopted for naming the failing tests stays open.
 no merge: merge on green reads main itself, so a row kept for a nightly check lets every PR through
 while main's checks of pushed code are green. Every outcome is logged as a `red-main:` line.
 
+A project opted in with `deno task engine:settings set restart-main on --project <name>` (off by
+default) restarts a failed Woodpecker push build on the default branch once per commit before filing
+a fix issue. Only push checks (`ci/woodpecker/push/*`) with a Woodpecker pipeline link are eligible;
+GitHub Actions, cron, tag and checks without a Woodpecker link are never restarted. Every workflow
+in the pipeline must be listed in the project's `required_checks` (with `ci/woodpecker/pr/` or
+`ci/woodpecker/push/` stripped), and `required_checks` must contain at least one `ci/woodpecker/pr/`
+or `ci/woodpecker/push/` entry, so deploy or publish
+workflows are never restarted. Every failed step must be an OOM kill or a main-safe passing fault
+(`network`, `registry`, `lighthouse`, `timeout` without axe-core `specs`, or `load` without `hung`
+checks); `untouched`, `timing`, axe-core `timeout`, `hung` checks, deterministic steps, timed-out
+pipelines, unreadable pipelines and unreadable logs file immediately without restarting. The restart
+is recorded in `ci_red_heads` (`pr = <owner/repo>#main`, `head = <commit>`,
+`act = RedAct.Restarted`) before calling Woodpecker. While the rerun is pending or its restart reply
+was lost, subsequent passes wait up to `MAIN_RESTART_DEADLINE_MS` (60 minutes) without restarting
+again or filing. When the default branch turns green on that commit, `recordEnd(..., true)` closes
+the record (a newer green commit leaves the earlier commit's record without an end). If
+the rerun fails with a new pipeline number on the same commit, Woodpecker refuses the restart, or
+the deadline expires, `recordEnd(..., false)` closes the record and the fix issue is filed without a
+second restart.
+
 One kind of red main has nothing for a lead run to fix, so it files no issue: a spec already being
-fixed. The logs are read only to file a fix issue, when no open fix issue and no covering
-closed one was found, at most once a pass. Each distinct Woodpecker pipeline of the failed checks is
+fixed. The logs are read only when no open fix issue and no covering closed one was found, either
+to judge a `restart-main` push-build restart or to file a fix issue, at most once a pass. Each
+distinct Woodpecker pipeline of the failed checks is
 read: each failed step but the service containers, and each step's log, judged as merge on green
 judges a red PR (`classifyLog` in `ci-flake.ts`). Without the dispatcher's Woodpecker, for a failed
 check with no Woodpecker pipeline link, or when a pipeline or any failed step's log cannot be read,

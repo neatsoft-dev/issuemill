@@ -329,6 +329,11 @@ To leave all merges to a person while keeping work and review running, use
 `deno task engine:settings` and look for `checks.manualOnly` on the project. It appears only
 when enabled. Use `off` to resume the existing merge settings. Other edits preserve this choice.
 
+To restart a failed push build on the default branch once on a known passing fault before filing a
+fix issue, use `deno task engine:settings set restart-main on --project <name>`. It is off by
+default and appears as `checks.restartMain` in `deno task engine:settings` only when enabled. Use
+`off` to disable it. Other edits preserve this choice.
+
 Merge on green merges a PR only when its head's checks pass the project's rule
 ([queue-checks.md](queue-checks.md#required-checks)): the checks that must be green by name, and
 whether a head with no checks at all may merge because the project has no CI. It also holds the

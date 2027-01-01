@@ -150,12 +150,21 @@ const HARNESS_FAIL = `FAIL `
 /** A location with a scheme (`ext:`, `node:`, `https:`, `file:`): no file of the repository. */
 const SCHEME = /^[a-z][a-z\d+.-]*:/i
 
+const NETWORK_ERROR =
+  /ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|connection reset by peer|error reading a body from connection|error sending request|TLS handshake timeout|i\/o timeout|unexpected EOF/
+/** A Deno package fetch that failed on a dropped connection inside a test. */
+const PACKAGE_DOWNLOAD = /error: Failed loading https:\/\/(?:registry\.npmjs\.org|jsr\.io)\//
+/** Connection refused by the build's own local registry service (`registry:5000`). */
+const LOCAL_REGISTRY_REFUSED = /\bregistry:5000\b.*[Cc]onnection refused/
+/** A line matching a refused connection on any host. */
+const CONNECTION_REFUSED = /[Cc]onnection refused/
+
 /** The signatures of each passing fault; the first that matches names it. */
 const FAULTS: [CiFault, RegExp][] = [
   [
     `network`,
     // A refused connection is no passing fault: it usually means the app under test never started.
-    /ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|connection reset by peer|error reading a body from connection|error sending request|TLS handshake timeout|i\/o timeout|unexpected EOF/,
+    NETWORK_ERROR,
   ],
   // A dropped download: a JVM dying on a reset (a failed JUnit test prints no "Exception in thread")
   // and Deno failing to fetch a JSR manifest (a missing package or an offline run says otherwise).
@@ -174,11 +183,16 @@ const FAULTS: [CiFault, RegExp][] = [
     `registry`,
     /Failed caching npm package|TOOMANYREQUESTS|502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out/,
   ],
+  [`registry`, LOCAL_REGISTRY_REFUSED],
+  [`load`, /error building image:.*copying dir: readdirent .+: no such file or directory/],
   [`lighthouse`, LIGHTHOUSE_PERFORMANCE],
 ]
 
 /** The test runner's own line (`infra/scripts/test.ts`) when it stops `deno` at its time limit. */
-const RUNNER_TIMEOUT = /(?:^|[\s\]])Timed out after \d{1,6}s: deno /
+const RUNNER_TIMEOUT =
+  /(?:^|[\s\]])(?:Timed out after \d{1,6}s: deno |Stopped: .+: hit the \d{1,4} min deadline$)/
+/** A test runner summary line that reports one or more failed tests. */
+const RUNNER_SUMMARY_FAILED = /\btest: FAILED \|.*\| [1-9]\d* failed\b/
 /**
  * A failed test, step or test file as `deno test` prints it while it runs, which is all a run cut
  * off before its summaries shows of a failure.
@@ -192,9 +206,9 @@ const UNCAUGHT_TIMEOUT = /(?:^|[\s\]])error: Uncaught (?:\(in promise\) )?Timeou
 /** A stack frame inside Deno itself (`ext:`, `node:`), with or without a function name. */
 const DENO_FRAME = /^at (?:.* \()?(?:ext|node):[^\s()]+\)?$/
 
-/** Text a rerun would print again: a failed test, a type error, a closed port, a wrong package sum. */
+/** Text a rerun would print again: a failed test, a type error, a wrong package sum. */
 const REAL_FAILURE_TEXT =
-  /error: Test failed|Type checking failed|[Cc]onnection refused|while looking for matching|Tarball checksum did not match|Integrity check failed/
+  /error: Test failed|Type checking failed|while looking for matching|Tarball checksum did not match|Integrity check failed/
 
 /**
  * Step names (matched case-insensitively as substrings) that fail the same way on a rerun, so a red
@@ -206,6 +220,7 @@ export const DETERMINISTIC = /secrets|gitleaks|lint|fmt|format|type/i
 function isRealFailure(line: string): boolean {
   return DENO_FAILURES.test(line) || PLAYWRIGHT_FAILED.test(line) ||
     REAL_FAILURE_TEXT.test(line) ||
+    (CONNECTION_REFUSED.test(line) && !LOCAL_REGISTRY_REFUSED.test(line)) ||
     (LIGHTHOUSE_ASSERTION.test(line) && !LIGHTHOUSE_PERFORMANCE.test(line))
 }
 
@@ -578,7 +593,7 @@ export function classifyLog(lines: readonly string[]): LogReading {
   const tail = clean.filter(Boolean).slice(-TAIL)
   if (tail.some((line) => RUNNER_TIMEOUT.test(line))) {
     const failed = lines.map(cleanLine).some((line) =>
-      FAILED_TEST.test(line) || isRealFailure(line)
+      FAILED_TEST.test(line) || isRealFailure(line) || RUNNER_SUMMARY_FAILED.test(line)
     )
     return { fault: failed ? null : `timeout`, tests }
   }
@@ -597,6 +612,15 @@ export function classifyLog(lines: readonly string[]): LogReading {
     const hung = checks.flatMap((check) => hungTitle(check) ?? [])
     return { fault: `load`, tests, ...hung.length > 0 && { hung } }
   }
+  if (
+    checks?.every(({ body }) =>
+      body.some((line) => /Failed caching npm package/.test(line)) ||
+      (body.some((line) => PACKAGE_DOWNLOAD.test(line)) &&
+        body.some((line) => NETWORK_ERROR.test(line)))
+    )
+  ) {
+    return { fault: `network`, tests }
+  }
   if (checks?.every((check) => check.file !== null)) {
     return {
       fault: `untouched`,
@@ -610,7 +634,7 @@ export function classifyLog(lines: readonly string[]): LogReading {
 }
 
 /** Whether Woodpecker killed `step` for running out of memory; `error` is only regex-tested. */
-const oomKilled = (step: Step) =>
+export const oomKilled = (step: Step) =>
   step.exit_code === 137 && /received oom kill/.test(step.error ?? ``)
 
 /** Woodpecker step states that count as failed. */
@@ -890,7 +914,7 @@ const STOPPED = [`killed`, `canceled`]
  * exactly like a cancel (`killed`, its running step `killed` with error `Canceled`), so only its
  * run time against the limit tells them apart. An unknown limit or run time is no timeout.
  */
-function timedOut(pipeline: Pipeline): boolean {
+export function timedOut(pipeline: Pipeline): boolean {
   const { status, started = 0, finished = 0, timeout = 0 } = pipeline
   return STOPPED.includes(status) && started > 0 && finished > 0 && timeout > 0 &&
     finished - started >= timeout * 60

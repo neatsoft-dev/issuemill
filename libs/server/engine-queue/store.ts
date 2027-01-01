@@ -676,6 +676,13 @@ export const redHeads = (sql: postgres.Sql, now: () => Date): RedHeads => ({
       WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Restarted}`
     return row?.restarts
   },
+  async restartRecord(pr, head) {
+    const [row] = await sql<{ restarts: Restarts | null; at: Date; ended: boolean }[]>`
+      SELECT restarts, at, ended_at IS NOT NULL AS ended
+      FROM ci_red_heads
+      WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Restarted}`
+    return row ?? null
+  },
   advance: (pr, head, key, state) =>
     sql.begin(async (tx) => {
       const before = state === `sending` ? `pending` : `sending`
@@ -767,7 +774,8 @@ export async function checkRules(
 ): Promise<Map<string, CheckRule>> {
   const rows = await sql<({ project: string } & CheckRule)[]>`
     SELECT project, required_checks AS required, merge_without_ci AS "withoutCi",
-           merge_on_green AS merging, merge_all AS "mergeAll", manual_only AS "manualOnly"
+           merge_on_green AS merging, merge_all AS "mergeAll", manual_only AS "manualOnly",
+           restart_main AS "restartMain"
       FROM queue_projects`
   return new Map(rows.map((row) => [row.project, {
     required: row.required,
@@ -775,6 +783,7 @@ export async function checkRules(
     merging: row.merging,
     ...(row.mergeAll && { mergeAll: true }),
     ...(row.manualOnly && { manualOnly: true }),
+    ...(row.restartMain && { restartMain: true }),
   }]))
 }
 

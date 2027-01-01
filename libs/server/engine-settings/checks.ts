@@ -34,7 +34,7 @@ export async function readProjectChecks(
 ): Promise<ProjectChecks> {
   const [row] = await sql<ProjectChecks[]>`
     SELECT required_checks AS required, merge_without_ci AS "withoutCi", merge_on_green AS merging,
-           merge_all AS "mergeAll", manual_only AS "manualOnly"
+           merge_all AS "mergeAll", manual_only AS "manualOnly", restart_main AS "restartMain"
       FROM queue_projects WHERE project = ${project}`
   return row
     ? {
@@ -43,13 +43,14 @@ export async function readProjectChecks(
       merging: row.merging,
       ...(row.mergeAll && { mergeAll: true }),
       ...(row.manualOnly && { manualOnly: true }),
+      ...(row.restartMain && { restartMain: true }),
     }
     : { required: [], withoutCi: false, merging: false }
 }
 
 const same = (a: ProjectChecks, b: ProjectChecks) =>
   a.withoutCi === b.withoutCi && a.merging === b.merging && a.mergeAll === b.mergeAll &&
-  a.manualOnly === b.manualOnly &&
+  a.manualOnly === b.manualOnly && a.restartMain === b.restartMain &&
   a.required.length === b.required.length && a.required.every((name, i) => name === b.required[i])
 
 /** The fields of a check rule a set changes; a missing field keeps the project's value. */
@@ -59,6 +60,7 @@ export interface CheckRuleChange {
   merging?: boolean
   mergeAll?: boolean
   manualOnly?: boolean
+  restartMain?: boolean
 }
 
 /**
@@ -86,18 +88,22 @@ export async function setProjectChecks(
       merging: rule.merging ?? previous.merging,
       ...((rule.mergeAll ?? previous.mergeAll) && { mergeAll: true }),
       ...((rule.manualOnly ?? previous.manualOnly) && { manualOnly: true }),
+      ...((rule.restartMain ?? previous.restartMain) && { restartMain: true }),
     }
     const change = { name: project, ...next, previous }
     if (same(previous, next)) return { outcome: `unchanged`, change }
     await db`
       INSERT INTO queue_projects
-        (project, updated_at, required_checks, merge_without_ci, merge_on_green, merge_all, manual_only)
+        (project, updated_at, required_checks, merge_without_ci, merge_on_green, merge_all,
+         manual_only, restart_main)
       VALUES (${project}, now(), ${next.required}::text[], ${next.withoutCi}, ${next.merging},
-                ${next.mergeAll ?? false}, ${next.manualOnly ?? false})
+                ${next.mergeAll ?? false}, ${next.manualOnly ?? false}, ${
+      next.restartMain ?? false
+    })
       ON CONFLICT (project) DO UPDATE SET required_checks = EXCLUDED.required_checks,
         merge_without_ci = EXCLUDED.merge_without_ci, merge_on_green = EXCLUDED.merge_on_green,
         merge_all = EXCLUDED.merge_all, manual_only = EXCLUDED.manual_only,
-        updated_at = EXCLUDED.updated_at`
+        restart_main = EXCLUDED.restart_main, updated_at = EXCLUDED.updated_at`
     await db`
       INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
       VALUES (

@@ -11,13 +11,22 @@ import {
   FIX_LABELS,
   type LiveRedDeps,
   liveRedMains,
+  MAIN_RESTART_DEADLINE_MS,
   namingIssue,
   namingPull,
   readMain,
   type RedStore,
   stillFailing,
 } from "./live-red-main.ts"
-import { canceled, deciding, MergeAct, type MergeCandidate, verdict } from "./merge-green.ts"
+import {
+  canceled,
+  type CheckRule,
+  deciding,
+  MergeAct,
+  type MergeCandidate,
+  RedAct,
+  verdict,
+} from "./merge-green.ts"
 import type { RedMain } from "./red-main.ts"
 import { fakeCi as emptyCi, fakeRedHeads } from "./testing/fake-ci.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
@@ -92,9 +101,10 @@ function memoryStore(
 interface Setup {
   fake: FakeGh
   store: ReturnType<typeof memoryStore>
+  heads: ReturnType<typeof fakeRedHeads>
   pushes: Push[]
   log: string[]
-  pass(): Promise<void>
+  pass(at?: number): Promise<void>
 }
 
 /** A pass over {@link REPO} with `main`'s commits and the store's `rows`. */
@@ -108,6 +118,8 @@ function setup(
     github?: Partial<LiveRedDeps[`github`]>
     ended?: string[]
     failed?: FailedCheck[]
+    checkRules?: Map<string, CheckRule>
+    heads?: ReturnType<typeof fakeRedHeads>
   } = {},
 ): Setup {
   const fake = fakeGh()
@@ -117,19 +129,21 @@ function setup(
   if (over.failed) store.failed.set(REPO, over.failed)
   const pushes: Push[] = []
   const log: string[] = []
-  const heads = fakeRedHeads()
+  const heads = over.heads ?? fakeRedHeads(() => new Date(over.now ?? NOW))
   return {
     fake,
     store,
+    heads,
     pushes,
     log,
-    pass: () => {
+    pass: (at?: number) => {
       const deps: LiveRedDeps & { push(push: Push): Promise<unknown> } = {
         github: { ...ghCli(fake.exec), ...over.github },
         store,
         ci: over.ci ?? null,
         redHeads: heads,
-        now: () => over.now ?? NOW,
+        checkRules: () => Promise.resolve(over.checkRules ?? new Map()),
+        now: () => at ?? over.now ?? NOW,
         // A dependency the step no longer has: a pass that still reached for it would record it.
         push(push: Push) {
           pushes.push(push)
@@ -840,6 +854,7 @@ function fakeCi(logs: (string[] | null)[], readable = true) {
       reads.push(`log ${step}`)
       return Promise.resolve(logs[step - 1] ?? null)
     },
+    restart: () => Promise.resolve(false),
   }
   return { ci, reads }
 }
@@ -1779,4 +1794,337 @@ Deno.test(`#2646 a failed look for main's lost push still settles its red main`,
   await s.pass()
   expect(s.log[0]).toBe(`red-main: the build on the default branch of ${REPO} not checked: offline`)
   expect(s.store.rows.has(REPO)).toBe(true)
+})
+
+const RESTART_RULE = (over: Partial<CheckRule> = {}): Map<string, CheckRule> =>
+  new Map([[`seed`, {
+    required: [`ci/woodpecker/pr/ci`],
+    withoutCi: false,
+    merging: true,
+    restartMain: true,
+    ...over,
+  }]])
+
+const NETWORK_LOG = [`error sending request for url (https://example.com)`]
+const REAL_LOG = [`error: Test failed`, `FAILURES`, `real.test.ts => ./real.test.ts:1:1`]
+
+function restartCi(lines: string[] = NETWORK_LOG, workflowName = `ci`, stepId = 7) {
+  const ci = emptyCi()
+  ci.pipelines.set(`19/1203`, {
+    status: `failure`,
+    workflows: [{
+      name: workflowName,
+      state: `failure`,
+      children: [{ id: stepId, name: `check`, state: `failure` }],
+    }],
+  })
+  ci.logs.set(`19/1203/${stepId}`, lines)
+  return ci
+}
+
+for (
+  const [name, lines, step] of [
+    [`network`, NETWORK_LOG, undefined],
+    [`timeout`, [`did not finish within 60 s`], undefined],
+    [`registry`, [`503 Service Unavailable`], undefined],
+    [
+      `load`,
+      [
+        `error building image: error building stage: failed to execute command: copying dir: copying dir: readdirent /w/tests/.scratch-1/x: no such file or directory`,
+      ],
+      undefined,
+    ],
+    [`oom`, [], { name: `check`, state: `killed`, exit_code: 137, error: `received oom kill` }],
+  ] as const
+) {
+  Deno.test(`#3407 main push ${name} fault restarts once after claiming in ci_red_heads`, async () => {
+    const ci = restartCi([...lines])
+    if (step) {
+      ci.pipelines.set(`19/1203`, {
+        status: `failure`,
+        workflows: [{ name: `ci`, state: `failure`, children: [{ ...step }] }],
+      })
+    }
+    let claimedBeforeRestart = false
+    const heads = fakeRedHeads(() => new Date(NOW))
+    const origRestart = ci.restart.bind(ci)
+    ci.restart = (ref) => {
+      claimedBeforeRestart = heads.rows.has(`${REPO}#main@${RED_SHA}:${RedAct.Restarted}`)
+      return origRestart(ref)
+    }
+    const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE(), heads })
+    await s.pass()
+    expect(claimedBeforeRestart).toBe(true)
+    expect(ci.restarts).toEqual([`19/1203`])
+    expect(writes(s.fake)).toEqual([])
+    expect(s.store.rows.get(REPO)?.issue).toBeNull()
+    expect(s.log.some((l) => l.includes(`restarted 19/1203`))).toBe(true)
+  })
+}
+
+Deno.test(`#3407 pending rerun waits without restarting again or filing, then clears green`, async () => {
+  const ci = restartCi()
+  const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+  await s.pass(NOW)
+  await s.pass(NOW + 5 * 60_000)
+  expect(ci.restarts).toEqual([`19/1203`])
+  expect(writes(s.fake)).toEqual([])
+  s.fake.mainCommits.set(REPO, [
+    {
+      oid: RED_SHA,
+      state: `SUCCESS`,
+      contexts: [{ context: `ci/woodpecker/push/ci`, state: `SUCCESS`, targetUrl: GREEN_PIPELINE }],
+    },
+    redCommit(OLDER_RED),
+  ])
+  await s.pass(NOW + 10 * 60_000)
+  expect(s.store.rows.has(REPO)).toBe(false)
+  expect(s.heads.ends.get(`${REPO}#main@${RED_SHA}`)).toBe(true)
+  expect(writes(s.fake)).toEqual([])
+})
+
+Deno.test(`#3407 rerun failing with a new pipeline number on same commit files without a second restart`, async () => {
+  const ci = restartCi()
+  const heads = fakeRedHeads(() => new Date(NOW))
+  const first = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE(), heads })
+  await first.pass(NOW)
+  expect(ci.restarts).toEqual([`19/1203`])
+
+  // Simulate a fresh engine pass with persisted redHeads and a new failed pipeline number 1205.
+  const NEW_PIPELINE = `https://ci.example.com/repos/19/pipeline/1205/1`
+  ci.pipelines.set(`19/1205`, ci.pipelines.get(`19/1203`)!)
+  ci.logs.set(`19/1205/7`, NETWORK_LOG)
+  const second = setup([redCommit(RED_SHA, NEW_PIPELINE), greenCommit()], [], {
+    ci,
+    checkRules: RESTART_RULE(),
+    heads,
+  })
+  await second.pass(NOW + 5 * 60_000)
+  expect(ci.restarts).toEqual([`19/1203`])
+  expect(heads.ends.get(`${REPO}#main@${RED_SHA}`)).toBe(false)
+  expect(writes(second.fake)).toHaveLength(1)
+})
+
+Deno.test(`#3407 real failure on main files in same pass without restarting`, async () => {
+  const ci = restartCi(REAL_LOG)
+  const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+  await s.pass()
+  expect(ci.restarts).toEqual([])
+  expect(writes(s.fake)).toHaveLength(1)
+})
+
+for (
+  const [name, lines] of [
+    [
+      `untouched`,
+      [
+        `ERRORS`,
+        `a.test.ts => ./tests/a.test.ts:1:1`,
+        `AssertionError: boom`,
+        `FAILURES`,
+        `a.test.ts => ./tests/a.test.ts:1:1`,
+        `FAILED | 1 passed | 1 failed (2s)`,
+        `error: Test failed`,
+      ],
+    ],
+    [
+      `timing`,
+      [
+        `ERRORS`,
+        `t.test.ts => ./tests/t.test.ts:1:1`,
+        `AssertionError: Expected 500 to be lower than 400`,
+        `FAILURES`,
+        `t.test.ts => ./tests/t.test.ts:1:1`,
+        `FAILED | 1 passed | 1 failed (2s)`,
+        `error: Test failed`,
+      ],
+    ],
+    [
+      `axeTimeout`,
+      [
+        `  1) [chromium] › e2e/a.e2e.ts:10:5 › checks a11y`,
+        `    Test timeout of 30000ms exceeded.`,
+        `    at AxeBuilder.analyze (node_modules/@axe-core/playwright/dist/index.js:1:1)`,
+        `  1 failed`,
+        `    [chromium] › e2e/a.e2e.ts:10:5 › checks a11y`,
+      ],
+    ],
+    [
+      `hung`,
+      [`  FAIL Dialog — no result after 30000ms`],
+    ],
+  ] as const
+) {
+  Deno.test(`#3407 ${name} fault is not main-safe and files without restarting`, async () => {
+    const ci = restartCi([...lines])
+    const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+    await s.pass()
+    expect(ci.restarts).toEqual([])
+    expect(writes(s.fake)).toHaveLength(1)
+  })
+}
+
+for (const kind of [`pipeline`, `log`] as const) {
+  Deno.test(`#3407 unread ${kind} files without restarting`, async () => {
+    const ci = emptyCi()
+    if (kind === `log`) {
+      ci.pipelines.set(`19/1203`, {
+        status: `failure`,
+        workflows: [{
+          name: `ci`,
+          state: `failure`,
+          children: [{ id: 7, name: `check`, state: `failure` }],
+        }],
+      })
+    }
+    const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+    await s.pass()
+    expect(ci.restarts).toEqual([])
+    expect(writes(s.fake)).toHaveLength(1)
+  })
+}
+
+Deno.test(`#3407 Woodpecker refusing restart records refusal and files in same pass`, async () => {
+  const ci = restartCi()
+  ci.refused.add(`19/1203`)
+  const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+  await s.pass()
+  expect(ci.restarts).toEqual([`19/1203`])
+  expect(s.heads.rows.has(`${REPO}#main@${RED_SHA}:${RedAct.Refused}`)).toBe(true)
+  expect(s.heads.ends.get(`${REPO}#main@${RED_SHA}`)).toBe(false)
+  expect(writes(s.fake)).toHaveLength(1)
+})
+
+Deno.test(`#3407 lost restart reply waits until deadline without second restart, then files`, async () => {
+  const ci = restartCi()
+  ci.restart = (ref) => {
+    ci.restarts.push(`${ref.id}/${ref.number}`)
+    return Promise.reject(new Error(`connection reset`))
+  }
+  const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+  await s.pass(NOW)
+  expect(ci.restarts).toEqual([`19/1203`])
+  expect(writes(s.fake)).toEqual([])
+  await s.pass(NOW + MAIN_RESTART_DEADLINE_MS - 1)
+  expect(ci.restarts).toEqual([`19/1203`])
+  expect(writes(s.fake)).toEqual([])
+  await s.pass(NOW + MAIN_RESTART_DEADLINE_MS)
+  expect(ci.restarts).toEqual([`19/1203`])
+  expect(writes(s.fake)).toHaveLength(1)
+})
+
+Deno.test(`#3407 rerun passing MAIN_RESTART_DEADLINE_MS files without a second restart`, async () => {
+  const ci = restartCi()
+  const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+  await s.pass(NOW)
+  await s.pass(NOW + MAIN_RESTART_DEADLINE_MS)
+  expect(ci.restarts).toEqual([`19/1203`])
+  expect(s.heads.ends.get(`${REPO}#main@${RED_SHA}`)).toBe(false)
+  expect(writes(s.fake)).toHaveLength(1)
+})
+
+Deno.test(`#3407 restartMain off (default) files without restarting`, async () => {
+  const ci = restartCi()
+  const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE({ restartMain: false }) })
+  await s.pass()
+  expect(ci.restarts).toEqual([])
+  expect(writes(s.fake)).toHaveLength(1)
+})
+
+Deno.test(`#3407 workflow outside required_checks or empty required_checks does not restart`, async () => {
+  const ciDeploy = restartCi(NETWORK_LOG, `deploy`)
+  const s1 = setup(RED_MAIN, [], { ci: ciDeploy, checkRules: RESTART_RULE() })
+  await s1.pass()
+  expect(ciDeploy.restarts).toEqual([])
+  expect(writes(s1.fake)).toHaveLength(1)
+
+  const ciEmpty = restartCi()
+  const s2 = setup(RED_MAIN, [], {
+    ci: ciEmpty,
+    checkRules: RESTART_RULE({ required: [] }),
+  })
+  await s2.pass()
+  expect(ciEmpty.restarts).toEqual([])
+  expect(writes(s2.fake)).toHaveLength(1)
+})
+
+Deno.test(`#3407 non-Woodpecker or non-push check on main does not restart`, async () => {
+  const ci = restartCi()
+  const ghaCommit: MainCommit = {
+    oid: RED_SHA,
+    state: `FAILURE`,
+    contexts: [{
+      context: `ci / test`,
+      state: `FAILURE`,
+      targetUrl: `https://github.com/${REPO}/actions/runs/123/job/456`,
+    }],
+  }
+  const s1 = setup([ghaCommit, greenCommit()], [], { ci, checkRules: RESTART_RULE() })
+  await s1.pass()
+  expect(ci.restarts).toEqual([])
+  expect(writes(s1.fake)).toHaveLength(1)
+
+  const cronCommit: MainCommit = {
+    oid: RED_SHA,
+    state: `FAILURE`,
+    contexts: [{
+      context: `ci/woodpecker/cron/nightly`,
+      state: `FAILURE`,
+      targetUrl: PIPELINE,
+    }],
+  }
+  const s2 = setup([cronCommit, greenCommit()], [], { ci, checkRules: RESTART_RULE() })
+  await s2.pass()
+  expect(ci.restarts).toEqual([])
+  expect(writes(s2.fake)).toHaveLength(1)
+})
+
+Deno.test(`#3407 open fix issue skips restarting main, and filing checks existingFix once`, async () => {
+  const ci = restartCi()
+  const sOpen = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+  openIssue(sOpen.fake, 42, `Red default branch: old failure`)
+  await sOpen.pass()
+  expect(ci.restarts).toEqual([])
+  expect(writes(sOpen.fake)).toEqual([])
+  expect(sOpen.store.rows.get(REPO)?.issue).toBe(`${REPO}#42`)
+
+  const ciFile = restartCi(REAL_LOG)
+  let openChecks = 0
+  const sFile = setup(RED_MAIN, [], {
+    ci: ciFile,
+    checkRules: RESTART_RULE(),
+    github: {
+      openIssueByTitle: () => {
+        openChecks++
+        return Promise.resolve(null)
+      },
+    },
+  })
+  await sFile.pass()
+  expect(writes(sFile.fake)).toHaveLength(1)
+  expect(openChecks).toBe(2) // once per FIX_PREFIX, not repeated in fileFix
+})
+
+Deno.test(`#3407 mixed [ci, deploy] workflow pipeline is not restarted`, async () => {
+  const ci = emptyCi()
+  ci.pipelines.set(`19/1203`, {
+    status: `failure`,
+    workflows: [
+      {
+        name: `ci`,
+        state: `failure`,
+        children: [{ id: 7, name: `check`, state: `failure` }],
+      },
+      {
+        name: `deploy`,
+        state: `success`,
+        children: [{ id: 8, name: `publish`, state: `success` }],
+      },
+    ],
+  })
+  ci.logs.set(`19/1203/7`, NETWORK_LOG)
+  const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+  await s.pass()
+  expect(ci.restarts).toEqual([])
+  expect(writes(s.fake)).toHaveLength(1)
 })
