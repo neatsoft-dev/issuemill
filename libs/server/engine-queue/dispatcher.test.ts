@@ -1690,6 +1690,48 @@ Deno.test(`a queued merge step runs before a waiting pass job for the same repos
   expect(seen.indexOf(`acme/a pass runs`)).toBeGreaterThan(seen.indexOf(`acme/a step runs`))
 })
 
+Deno.test(`#3355 a job that answers its continuation runs it after the waiting step and a newer pass's job`, async () => {
+  const { seen, chain } = steppedChain()
+  const first = blocked(`first`, seen)
+  const next = async () => {
+    seen.push(`continuation runs`)
+    return await Promise.resolve(ran(`last`, seen))
+  }
+  chain.due(repoAfter([{ repo: `acme/a`, run: () => first.after().then(() => next) }]))
+  await settle()
+  chain.due(repoAfter([{ repo: `acme/a`, run: ran(`newer pass`, seen) }]))
+  chain.step(`acme/a`, ran(`step`, seen))
+  first.release()
+  await chain.settled()
+  expect(withoutTiming(seen)).toEqual([
+    `first starts`,
+    `first ends`,
+    `step runs`,
+    `newer pass runs`,
+    `continuation runs`,
+    `last runs`,
+  ])
+})
+
+Deno.test(`#3355 a continuation waits behind the other ready repositories and never starts after an abort`, async () => {
+  const seen: string[] = []
+  const controller = new AbortController()
+  const chain = afterChain((text) => seen.push(text), controller.signal, () => 0, 1)
+  const stopping = () => {
+    controller.abort()
+    return Promise.resolve(ran(`never`, seen))
+  }
+  chain.due(repoAfter([
+    { repo: `acme/a`, run: () => Promise.resolve(stopping) },
+    { repo: `acme/b`, run: ran(`other repository`, seen) },
+  ]))
+  await chain.settled()
+  expect(withoutTiming(seen)).toEqual([
+    `other repository runs`,
+    `dispatcher: stopping, the waiting merge chain never runs`,
+  ])
+})
+
 Deno.test(`an abort clears waiting repository and shared jobs and settled waits for all running ones`, async () => {
   const seen: string[] = []
   const controller = new AbortController()

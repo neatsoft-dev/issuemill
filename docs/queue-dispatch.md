@@ -58,7 +58,8 @@ A pass ends once its starts are done. What it leaves,
 repository, so a slow repository delays only itself (spy4x/issuemill#3435). At most 8 repository
 jobs run at once across all repositories (`MERGE_LANES` in
 `libs/server/engine-queue/merge-green.ts`).
-Each repository has at most one running job and one waiting pass job. A newer pass's job for a
+Each repository has at most one running job, one waiting pass job, one waiting merge step and one
+waiting job that continues another. A newer pass's job for a
 repository replaces its waiting pass job, which never runs
 (`dispatcher: a waiting merge chain for <repo> is dropped for a newer pass's`), since the newer
 tick read fresher candidates. A replaced swept job releases its sweep time for that repository
@@ -67,6 +68,19 @@ the same chain, scoped to that repository, so a release merge and an ordinary me
 repository never overlap. A repository with pending releases or eligible batches gets a job even
 when no pull request is ready, and runs only its release steps unless it has merge candidates, is
 covered by a clean partial search, or has remembered pull requests on a full sweep.
+
+A job that ends on its [time limit](queue-merge.md#merge-on-green) with pull requests it never
+inspected queues one more job for its repository
+(`dispatcher: merge chain <repo> continues, <n> PR(s) still to inspect`). That job is a merge step,
+described below: it reads the repository's pull requests again, looks first at those left over, and
+starts no lead run. It runs after the repository's waiting step and pass job, and after the other
+repositories that are ready. Nothing is queued when every pull request left over was inspected and
+only waits for a turn, when the job inspected nothing that the jobs before it had not, or when it
+counted a failed try, such as a merge GitHub refused, since those limits expect the time of a pass
+between two tries. A job already waiting from before such a try still runs. A merge step in which a
+GitHub call failed queues nothing either. A pause, a deploy or a stop ends it as it ends any merge
+step.
+
 Recovery and the pushes run on a small single-flight chain of their own right after the starts,
 not gated by the 8 repository slots and not waiting for any merge. `busySince` reports the start
 of the oldest running job across all chains, so one job running past 2 hours still stops watchdog

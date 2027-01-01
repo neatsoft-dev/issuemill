@@ -7301,7 +7301,7 @@ Deno.test(`main passing merges its own repository's PR before the next sweep, an
     fake.mainCommits.set(`acme/ringmaster`, fake.mainCommits.get(`acme/shop`)!)
     const { deps } = starter(sql, () => Promise.resolve())
     const log: string[] = []
-    const stepped: Promise<void>[] = []
+    const stepped: Promise<unknown>[] = []
     const watch = mainWatch({
       repos: () => watchedRepos(sql, `acme`, NOW),
       read: (repo) =>
@@ -7385,7 +7385,7 @@ async function watchedShop(sql: postgres.Sql, github: GitHub, signal: AbortSigna
       checkouts: null,
       signal,
     })
-  const stepped: Promise<void>[] = []
+  const stepped: Promise<unknown>[] = []
   const watch = mainWatch({
     repos: () => watchedRepos(sql, `acme`, NOW),
     read: () => Promise.resolve({ number: 3, status: `success` }),
@@ -7915,6 +7915,129 @@ for (
     })
   })
 }
+
+/**
+ * One pass over `count` ready PRs of acme/shop on a chain, to the end of every job it queued. Each
+ * read of a PR takes `readMs`; `lockMs` is how long the repository lock takes from the second job.
+ */
+async function chainedJobs(
+  sql: postgres.Sql,
+  { count, readMs, lockMs = 0, refuse = false }: {
+    count: number
+    readMs: number
+    lockMs?: number
+    refuse?: boolean
+  },
+) {
+  await liveShop(sql)
+  const fake = gatePassedGh()
+  const numbers = Array.from({ length: count }, (_, i) => 9 + i)
+  fake.search = numbers.map((number) => ({
+    number,
+    repository: { nameWithOwner: SHOP_REPO },
+    url: `x`,
+  }))
+  for (const n of numbers) {
+    fake.gateViews.set(`${SHOP_REPO}#${n}`, fake.gateViews.get(GATE_PR)!)
+    fake.mergeViews.set(`${SHOP_REPO}#${n}`, fake.mergeViews.get(GATE_PR)!)
+  }
+  let now = NOW.getTime()
+  const inner = ghCli(fake.exec)
+  const viewed = new Set<string>()
+  const github: GitHub = {
+    ...inner,
+    mergeView(ref) {
+      now += readMs
+      viewed.add(ref)
+      return inner.mergeView(ref)
+    },
+    mergePull: (...args) =>
+      refuse
+        ? Promise.reject(new Error(`GraphQL: Pull Request is not mergeable (mergePullRequest)`))
+        : inner.mergePull(...args),
+  }
+  const stop = new AbortController()
+  const log: string[] = []
+  let jobs = 0
+  const mergeLocks = {
+    reserve: async () => {
+      // A chain that never ends would hang the test.
+      if (++jobs > 20) stop.abort()
+      const reserved = await sql.reserve()
+      return new Proxy(reserved, {
+        apply(target, self, args) {
+          if (jobs > 1) now += lockMs
+          return Reflect.apply(target, self, args)
+        },
+      })
+    },
+  } as Pick<postgres.Sql, `reserve`>
+  const { deps } = starter(sql, () => Promise.resolve())
+  const after = await passUntilStarts(
+    {
+      ...tickDeps(sql, NOW),
+      now: () => new Date(now),
+      github,
+      mergeLocks,
+      deferred: new Map<string, string>(),
+    },
+    deps,
+    (line) => log.push(line),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    stop.signal,
+  )
+  const chain = afterChain((line) => log.push(line), stop.signal, () => now)
+  chain.due(after!)
+  await chain.settled()
+  const continued = log.filter((line) => line.includes(`still to inspect`))
+  return { jobs, viewed: [...viewed], continued, log }
+}
+
+Deno.test(`#3355 more ready PRs than one job can read are all inspected after one tick`, async () => {
+  await withSchema(async (sql) => {
+    const { jobs, viewed, continued } = await chainedJobs(sql, { count: 9, readMs: 11_000 })
+    expect(viewed).toHaveLength(9)
+    // One job inspects one PR here, so a chain that forgets what it inspected runs more of them.
+    expect(jobs).toBe(9)
+    expect(continued).toEqual(
+      [8, 7, 6, 5, 4, 3, 2, 1].map((left) =>
+        `dispatcher: merge chain acme/shop continues, ${left} PR(s) still to inspect`
+      ),
+    )
+  })
+})
+
+Deno.test(`#3355 a job whose leftovers were all inspected queues nothing`, async () => {
+  await withSchema(async (sql) => {
+    const { jobs, log } = await chainedJobs(sql, { count: 1, readMs: 41_000 })
+    expect(log.join(`\n`)).toContain(`0 not inspected, 1 inspected and waiting for a turn`)
+    expect(jobs).toBe(1)
+  })
+})
+
+Deno.test(`#3355 a job that inspects nothing new does not queue itself again`, async () => {
+  await withSchema(async (sql) => {
+    const { jobs, continued } = await chainedJobs(sql, {
+      count: 9,
+      readMs: 11_000,
+      lockMs: 41_000,
+    })
+    expect(continued).toHaveLength(1)
+    expect(jobs).toBe(2)
+  })
+})
+
+Deno.test(`#3355 a job in which GitHub refused a merge leaves the next try to the next pass`, async () => {
+  await withSchema(async (sql) => {
+    const { jobs, log } = await chainedJobs(sql, { count: 9, readMs: 11_000, refuse: true })
+    expect(log.join(`\n`)).toContain(`(1 of 12 tries at`)
+    expect(jobs).toBe(1)
+  })
+})
 
 const sweepRow = (sql: postgres.Sql) => sql`SELECT swept_at, owed FROM gate_sweep`
 

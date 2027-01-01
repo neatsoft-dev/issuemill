@@ -30,6 +30,7 @@ import {
   type MergeCandidate,
   mergeCandidates,
   mergeGreen,
+  type MergeLook,
   NO_ROOM,
   type RoomState,
 } from "./merge-green.ts"
@@ -254,7 +255,7 @@ export interface DispatcherDeps {
    * The watch on main's push pipelines (`main-watch.ts`), polled on every poll, and the merge step
    * it queues on the merge chain; without it, only passes merge.
    */
-  mains?: Pick<MainWatchPorts, `repos` | `read`> & { step(repo: string): Promise<void> }
+  mains?: Pick<MainWatchPorts, `repos` | `read`> & { step(repo: string): ReturnType<JobRun> }
   now(): number
   /** Waits `ms`, or less when the loop's signal aborts. */
   sleep(ms: number): Promise<void>
@@ -305,10 +306,13 @@ async function beatingPass(deps: DispatcherDeps): Promise<AfterPass | null | voi
   }
 }
 
+/** One job on a repository's chain, which may answer the job that continues it. */
+export type JobRun = () => Promise<JobRun | void>
+
 /** One repository's work in a pass's after part. */
 export interface RepoJob {
   repo: string
-  run(): Promise<void>
+  run: JobRun
   dropped?(): Promise<void>
 }
 
@@ -332,7 +336,7 @@ export interface AfterChain {
    */
   due(after: AfterPass): void
   /** Queues `run`, one repository's merge step, without replacing a waiting pass job. */
-  step(repo: string, run: AfterPass): void
+  step(repo: string, run: JobRun): void
   /** Resolves once no after part or step runs or waits and every `dropped` has ended. */
   settled(): Promise<void>
   /** When the oldest running job started, by the chain's clock; `null` while idle. */
@@ -342,7 +346,7 @@ export interface AfterChain {
 type WaitReason = `none` | `same-repo` | `limit`
 
 interface QueuedJob {
-  run(): Promise<void>
+  run: JobRun
   dropped?(): Promise<void>
   queuedAt: number
   waitReason: WaitReason
@@ -352,6 +356,8 @@ interface RepoChainState {
   running: boolean
   step: QueuedJob | null
   pass: QueuedJob | null
+  /** What continues the last job that answered one. */
+  next: QueuedJob | null
 }
 
 const SHARED_KEY = Symbol(`shared`)
@@ -359,13 +365,15 @@ const GLOBAL_KEY = Symbol(`global`)
 
 /**
  * Runs each repository's merge jobs and steps on its own chain (at most one running, one waiting
- * pass job, and one waiting step), capped at `limit` concurrent repository jobs across all
- * repositories. Waiting steps run before waiting pass jobs and never replace them. A newer pass's
- * job replaces a waiting pass job for the same repository, logging one line and running its
- * `dropped`. Recovery and pushes (`shared`) run on their own single-flight chain, not gated by the
- * repository limit. A plain `due(fn)` (without `repos` or `shared`) runs on a global lane that
- * keeps repository jobs and steps waiting. Once `signal` aborts, no new job starts, waiting jobs
- * are cleared with one logged line, and `settled()` waits for every running job and `dropped`.
+ * pass job, one waiting step and one waiting continuation), capped at `limit` concurrent repository
+ * jobs across all repositories. Waiting steps run before waiting pass jobs and never replace them.
+ * A newer pass's job replaces a waiting pass job for the same repository, logging one line and
+ * running its `dropped`. The job that continues another ({@link JobRun}) runs after that
+ * repository's waiting step and pass job, and after every other repository that is ready. Recovery
+ * and pushes (`shared`) run on their own single-flight chain, not gated by the repository limit. A
+ * plain `due(fn)` (without `repos` or `shared`) runs on a global lane that keeps repository jobs
+ * and steps waiting. Once `signal` aborts, no new job starts, waiting jobs are cleared with one
+ * logged line, and `settled()` waits for every running job and `dropped`.
  */
 export function afterChain(
   log: (text: string) => void,
@@ -388,7 +396,7 @@ export function afterChain(
   const getRepo = (repo: string): RepoChainState => {
     let state = repos.get(repo)
     if (!state) {
-      state = { running: false, step: null, pass: null }
+      state = { running: false, step: null, pass: null, next: null }
       repos.set(repo, state)
     }
     return state
@@ -406,9 +414,10 @@ export function afterChain(
   const clearWaiting = () => {
     let hadWaiting = globalWaiting !== null || sharedWaiting !== null || readyRepos.length > 0
     for (const [repo, state] of repos) {
-      if (state.step || state.pass) hadWaiting = true
+      if (state.step || state.pass || state.next) hadWaiting = true
       state.step = null
       state.pass = null
+      state.next = null
       if (!state.running) repos.delete(repo)
     }
     readyRepos.length = 0
@@ -440,8 +449,10 @@ export function afterChain(
         `waited ${waitedMs}ms, wait ${job.waitReason})`,
     )
     track((async () => {
+      let next: QueuedJob | null = null
       try {
-        await job.run()
+        const run = await job.run()
+        if (run) state.next = next = { run, queuedAt: now(), waitReason: `none` }
       } catch (error) {
         log(`dispatcher: merge chain failed: ${failureCategory(error)}`)
       } finally {
@@ -455,9 +466,12 @@ export function afterChain(
         )
         if (signal.aborted) {
           clearWaiting()
-        } else if (state.step || state.pass) {
+        } else if (state.step || state.pass || state.next) {
           enqueueReady(repo)
           pump()
+          if (next && state.next === next) {
+            next.waitReason = state.running ? `same-repo` : `limit`
+          }
         } else {
           repos.delete(repo)
           pump()
@@ -506,10 +520,11 @@ export function afterChain(
       const repo = readyRepos.shift()!
       const state = repos.get(repo)
       if (!state || state.running) continue
-      const job = state.step ?? state.pass
+      const job = state.step ?? state.pass ?? state.next
       if (!job) continue
       if (state.step) state.step = null
-      else state.pass = null
+      else if (state.pass) state.pass = null
+      else state.next = null
       runRepoJob(repo, state, job)
     }
     if (!globalRunning && !sharedRunning && sharedWaiting) {
@@ -1042,10 +1057,11 @@ async function buildAfterParts(
     const job: RepoJob = {
       repo,
       async run() {
+        let look: MergeLook | undefined
         if (shouldMerge) {
           if (stopped(`the merges`)) return
           try {
-            const deploying = await mergePass(candidates, {
+            const { deploying, look: looked } = await mergePass(candidates, {
               deps,
               starter,
               starts,
@@ -1061,6 +1077,7 @@ async function buildAfterParts(
               tickId: tick.tickId,
               only: [repo],
             })
+            look = looked
             if (deploying && tick.sweptAt) await oweSweeps(deps.sql, [repo], tick.sweptAt)
           } catch (error) {
             log(`dispatcher: merge step failed: ${failureCategory(error)}`)
@@ -1077,6 +1094,8 @@ async function buildAfterParts(
           ])
           for (const line of bumped) log(`dispatcher: ${line}`)
         }
+        const step = { deps, starter, log, ci, mergeMain, mergeTrain, checkouts, signal }
+        return look && continuation(repo, look, step)
       },
     }
     if (tick.sweptAt && shouldMerge) {
@@ -1119,8 +1138,8 @@ type MergeParts = Pick<
 >
 
 /**
- * Merge on green over `toMerge`. Answers whether the start guard refused for a deploy. Exported
- * for the test that runs two at once.
+ * Merge on green over `toMerge`. Answers whether the start guard refused for a deploy, and what it
+ * looked at. Exported for the test that runs two at once.
  */
 export async function mergePass(
   toMerge: readonly MergeCandidate[],
@@ -1131,7 +1150,7 @@ export async function mergePass(
     only?: readonly string[]
     tickId?: string
   },
-): Promise<boolean> {
+): Promise<{ deploying: boolean; look?: MergeLook }> {
   // A read failure keeps the normal cooldown, as does an active old engine.
   let deploying = false
   // Kept in the database, so a restart does not diagnose every red head again. Saved only after a
@@ -1174,12 +1193,15 @@ export async function mergePass(
     only,
   })
   const { ports } = recorded
+  let look: MergeLook | undefined
   if (deps.mergeLocks && swept) {
     await withMergeLocks(
       deps.mergeLocks,
-      (locked) => mergeGreen(toMerge, { ...ports, deferred: deps.deferred, locked }),
+      async (locked) => {
+        look = await mergeGreen(toMerge, { ...ports, deferred: deps.deferred, locked })
+      },
     )
-  } else await mergeGreen(toMerge, ports)
+  } else look = await mergeGreen(toMerge, ports)
   if (diagnosed) {
     await saveDiagnoses(deps.sql, read, diagnosed).catch((error) =>
       log(`dispatcher: diagnoses not saved: ${error instanceof Error ? error.message : error}`)
@@ -1188,23 +1210,49 @@ export async function mergePass(
   // Not awaited: the rows only feed a comparison.
   void storePullSteps(deps.sql, recorded.rows(), deps.now, log)
   await storeMergeWaits(deps.sql, tickId, recorded.waits(), log)
-  return deploying
+  return { deploying, look }
 }
 
 /** What {@link mergeStep} takes: {@link startingPass}'s arguments of the same names. */
 export type StepDeps = Omit<MergeParts, `starts`>
 
 /**
+ * The merge step that continues a job of `repo` whose time limit left PRs that no job since `seen`
+ * began has inspected, or nothing. It adds what this job inspected to `seen`. A job that inspected
+ * nothing new is not continued, so a slow GitHub cannot keep a repository running in circles, nor
+ * is one that counted a failed try ({@link MergeLook.counted}).
+ */
+function continuation(
+  repo: string,
+  look: MergeLook,
+  at: StepDeps,
+  seen: Set<string> = new Set(),
+): JobRun | undefined {
+  const before = seen.size
+  for (const pr of look.inspected) seen.add(pr)
+  const left = look.uninspected.filter((pr) => !seen.has(pr)).length
+  if (left === 0 || seen.size === before || look.counted || at.signal.aborted) return
+  at.log(`dispatcher: merge chain ${repo} continues, ${left} PR(s) still to inspect`)
+  return () => mergeStep(repo, at, seen)
+}
+
+/**
  * One repository's merge step (docs/queue-merge.md, "Merge on green"), run when its main's push
  * pipeline passed: reads that repository's gate-passed PRs, judges them on the queue as it is now,
  * and merges on green as a pass does, starting no lead run. It leaves the gate sweep's clock alone,
  * adopts nothing and runs no release step or push. After merging what it could, it throws when a
- * GitHub call failed, so the watch on main tries it again. A stopped one does not, nor one in which
- * GitHub refused a merge, since another try would count that refusal again.
+ * GitHub call failed, so the watch on main tries it again; a step that continues another job is
+ * only logged, and the next pass takes over. A stopped one does not, nor one in which GitHub
+ * refused a merge, since another try would count that refusal again. It answers the step that
+ * continues it ({@link continuation}), if any; `seen` is set in such a step.
  */
-export async function mergeStep(repo: string, at: StepDeps): Promise<void> {
+export async function mergeStep(
+  repo: string,
+  at: StepDeps,
+  seen?: Set<string>,
+): Promise<JobRun | void> {
   const { deps, log, signal } = at
-  log(`dispatcher: main's check passed in ${repo}, merge step for it`)
+  if (!seen) log(`dispatcher: main's check passed in ${repo}, merge step for it`)
   let failed = false
   let refused = false
   const github = notingGitHub(deps.github, (refusal) => refusal ? refused = true : failed = true)
@@ -1235,16 +1283,22 @@ export async function mergeStep(repo: string, at: StepDeps): Promise<void> {
   })
   // With no candidate the pass only clears what it remembers of the repository, so only after a
   // search that read everything, and never while a pause hides its PRs.
+  let look: MergeLook | undefined
   if ((toMerge.length || (!sweep.lines.length && !paused)) && !signal.aborted) {
-    await mergePass(toMerge, { ...at, deps: { ...deps, github }, starts: at.starter }, {
-      room: NO_ROOM,
-      swept: true,
-      only: [repo],
-    })
+    ;({ look } = await mergePass(
+      toMerge,
+      { ...at, deps: { ...deps, github }, starts: at.starter },
+      {
+        room: NO_ROOM,
+        swept: true,
+        only: [repo],
+      },
+    ))
   }
   if ((failed || sweep.lines.length) && !refused && !signal.aborted) {
     throw new DiagnosticError(`a GitHub call failed in the merge step for ${repo}`)
   }
+  if (look) return continuation(repo, look, at, seen)
 }
 
 /**
