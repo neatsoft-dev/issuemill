@@ -1802,6 +1802,22 @@ Deno.test(`a refused label removal throws with GitHub's error`, async () => {
   )
 })
 
+Deno.test(`adding a label edits the issue on the named repository`, async () => {
+  const { fake, github } = setup()
+  await github.addLabel(REF, `p3-medium`)
+  expect(fake.calls).toEqual([
+    [`gh`, `issue`, `edit`, `3`, `-R`, `acme/shop`, `--add-label`, `p3-medium`],
+  ])
+})
+
+Deno.test(`a refused label addition throws with GitHub's error`, async () => {
+  const { fake, github } = setup()
+  fake.refused.add(`label ${REF}`)
+  await expect(github.addLabel(REF, `p3-medium`)).rejects.toThrow(
+    `gh issue edit failed: GitHub refused`,
+  )
+})
+
 Deno.test(`the step search looks for the issue in every body of its repository, open or closed`, async () => {
   const { fake, github } = setup()
   const hits = [{ number: 4, body: `Step of #3`, author: { login: `acme` } }]

@@ -94,9 +94,11 @@ import {
   saveAccounts,
   scrubbedRun,
   settleEndedRuns,
+  sqlWeeklyIdeaSyncStore,
   type StarterDeps,
   startingPass,
   sweptRepos,
+  syncWeeklyIdeaLabels,
   usagePoll,
   usageRefresher,
   usageStore,
@@ -436,6 +438,11 @@ export async function main(signal: AbortSignal): Promise<number> {
         now: () => new Date(),
         log: console.error,
       })
+      try {
+        await syncWeeklyIdeaLabels(sqlWeeklyIdeaSyncStore(sql), tick.github)
+      } catch (error) {
+        console.error(`engine-dispatch: weekly idea label sync failed:`, error)
+      }
     }
     const recordAccounts = accountsRecorder({
       signedIn: () => offeredAccounts(hostAccountFiles, home),

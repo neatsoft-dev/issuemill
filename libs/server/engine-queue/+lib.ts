@@ -258,3 +258,11 @@ export {
   tokenOf,
   woodpecker,
 } from "./wakes.ts"
+export {
+  APPROVED_PRIORITY,
+  type PendingWeeklyIdea,
+  sqlWeeklyIdeaSyncStore,
+  syncWeeklyIdeaLabels,
+  type WeeklyIdeaSyncResult,
+  type WeeklyIdeaSyncStore,
+} from "./weekly-ideas.ts"

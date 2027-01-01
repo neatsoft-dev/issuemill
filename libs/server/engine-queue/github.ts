@@ -21,8 +21,10 @@
  *   (`library-upgrade.ts`), and the faults the nightly docs job noticed;
  * - {@link GitHub.renameIssue}: the commit count in the title of a Seed sync (`seed-sync.ts`) and
  *   the version in a library upgrade's (`library-upgrade.ts`);
+ * - {@link GitHub.addLabel}: approving or undoing a weekly idea (`weekly-ideas.ts`);
  * - {@link GitHub.removeLabel}: the close-out after a merge (`close-out.ts`), an answered decision
- *   or Mark done (`answered.ts`), and an answer posted on GitHub (`answer-comments.ts`);
+ *   or Mark done (`answered.ts`), an answer posted on GitHub (`answer-comments.ts`), and approving
+ *   or undoing a weekly idea (`weekly-ideas.ts`);
  * - {@link GitHub.commentIssue}: the close-out after a merge, an answer posted on GitHub, the
  *   publish step of a release (`release-publish.ts`), and more faults the nightly docs job noticed;
  * - {@link GitHub.linkBlockedBy}: a run through `engine:agent-run link` (`agent-run.ts`), settling
@@ -1517,6 +1519,8 @@ export interface GitHub {
   createIssue(repo: string, title: string, body: string, labels: readonly string[]): Promise<string>
   /** Best-effort: ensures each label exists in `repo` using known colour and description flags. */
   ensureLabels(repo: string, labels: readonly string[]): Promise<void>
+  /** Adds `label` to the issue `ref`; throws when `gh` fails. */
+  addLabel(ref: string, label: string): Promise<void>
   /** Removes `label` from the issue `ref`; throws when `gh` fails. */
   removeLabel(ref: string, label: string): Promise<void>
   /**
@@ -2656,6 +2660,10 @@ export function ghCli(
           // Best-effort: existing labels or refused label creation never blocks a caller.
         }
       }
+    },
+    async addLabel(ref, label) {
+      const [repo, n] = parts(ref)
+      await write([`issue`, `edit`, n, `-R`, repo, `--add-label`, label])
     },
     async removeLabel(ref, label) {
       const [repo, n] = parts(ref)
