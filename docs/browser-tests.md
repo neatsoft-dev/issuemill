@@ -110,7 +110,9 @@ A run that needs both makes two passes: the dev server first, then the built SPA
 
 ## What CI runs
 
-The hourly release check requests a manual run on the pinned main commit.
+The hourly release check requests a manual run on the pinned main commit. It starts the browser
+steps only when the changes since the last green commit can reach them, and every step in any doubt
+([the CI guide](woodpecker-ci-setup.md)).
 A PR never starts a browser workflow. Run the affected specs locally before pushing.
 See [the CI guide](woodpecker-ci-setup.md) for the workflows.
 

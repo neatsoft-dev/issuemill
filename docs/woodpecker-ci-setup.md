@@ -10,6 +10,13 @@ A main push runs `check`, `secrets` and the four deployed images. Other pushes r
 nightly. Hourly and nightly runs add the whole suite in `e2e-nightly.yml`. Each workflow has
 its own checkout and services. Workflows run together unless ordered by `depends_on`.
 
+A manual run may set `AFFECTED_SCOPES`, a comma list of step names, and `AFFECTED_BASE`, the
+commit the changes start at; the hourly check does
+([the engine update](homelab-engine-jobs.md#the-engine-update)). Only the named steps start,
+besides `check`, `secrets` and `integration`, which always do. `check` fails a list that misses
+a step the changes need. `ready` is named whenever a browser step is. Without `AFFECTED_SCOPES`,
+as for a manual run you start yourself, every step runs. Cron and tag runs ignore it.
+
 A pull request whose title starts with `[WIP]` runs `.woodpecker/wip.yml` instead: `check` and
 `secrets` only, reported as `ci/woodpecker/pr/wip`. It shares `ci.yml`'s setup and secrets scan
 and skips dependency installation and `deno task check` only when Git proves the PR head is a
@@ -122,8 +129,10 @@ the host with it.
   `run.sh` measures just those pages again, the same way, up to three rounds in all; a page that
   misses in every round fails the step. Each round logs the host's load and every run's metrics.
   Lighthouse waits for the first stage (`ready`, `browser` and `e2e-smoke`, skipping any that do not
-  run). It measures alone before the nightly `e2e-full` shards start. There are no path skips.
-- Pushes and manual runs on `main` build the four deployed images. `image-api`, `image-spa-prod`,
+  run). It measures alone before the nightly `e2e-full` shards start. No page is skipped by path;
+  only a manual run's `AFFECTED_SCOPES` can leave the whole step out.
+- Pushes and manual runs on `main` build the four deployed images (a manual run with
+  `AFFECTED_SCOPES` builds the named ones). `image-api`, `image-spa-prod`,
   `image-admin-prod` and `image-mpa-prod` each join `Dockerfile.base` to the app's Dockerfile
   so the build needs no published base. The nightly run builds the Node and Bun versions of the
   API and website (`image-node`, `image-bun`, `image-mpa-node` and `image-mpa-bun`). A tag
@@ -207,12 +216,14 @@ as `@daily`, with no seconds field, in the cron's time zone, UTC unless set.
 [The engine update](homelab-engine-jobs.md#the-engine-update) tests changed main hourly,
 then deploys the newest verified commit. Its Woodpecker account needs
 permission to request manual pipelines. A hotfix uses the same checks immediately.
-The manual pipeline includes integration, runtime checks, all four deployed image builds,
-MPA, SPA, quick Lighthouse and both end-to-end shards. The updater reports failures, and tests
-that passed only on a retry, separately from merge checks, and blocks deployment if any retry log
-is missing, unreadable, empty or incomplete. If the push ends in `ERROR` with
+The manual pipeline includes integration and, as far as the changes need them, runtime checks,
+the four deployed image builds, MPA, SPA, quick Lighthouse and both end-to-end shards. The updater
+reports failures, and tests that passed only on a retry, separately from merge checks, and blocks
+deployment if any retry log is missing, unreadable, empty or incomplete. If the push ends in
+`ERROR` with
 `Pipeline was canceled`, the updater can still deploy that SHA when the suite proves all four
-image builds passed and every other check succeeded. It checks the exact SHA again before
+image builds passed, or were proven at an earlier commit and unchanged, and every other check
+succeeded. It checks the exact SHA again before
 deployment, even after the commit leaves the 20 most recent main commits.
 
 ### Seven-day switch and undo

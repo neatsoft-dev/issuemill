@@ -4,10 +4,13 @@
  * one per line. A path {@link TABLE} does not know affects every part, and so does any doubt about
  * the base, because a part wrongly skipped keeps running stale code.
  *
+ * With `--check-scopes` it is CI's check on the hourly run's limited step list ({@link CI_STEPS}):
+ * it fails when `AFFECTED_SCOPES` misses a step that the changes since `AFFECTED_BASE` need.
+ *
  * @module
  */
 import { fromFileUrl } from "@std/path"
-import { exitProcess, processArgs } from "@spy4x/platform/server/process"
+import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { type Git, gitAt } from "./git-at.ts"
 
 /**
@@ -93,6 +96,49 @@ function targetsOf(path: string): readonly Target[] {
   return best ? TABLE[best] : TARGETS
 }
 
+/** What makes a CI step needed: a change to one of `targets` or under one of `paths`. */
+interface StepNeeds {
+  targets: readonly Target[] | `always`
+  paths?: readonly string[]
+}
+
+const BROWSER_FILES = [`e2e`, `tests/stack-database.ts`]
+
+/**
+ * The CI steps of a manual run on main, by name. `.woodpecker/` filters each step that is not
+ * `always` by these names; `tests/affected-graph.test.ts` holds `paths` to what the steps load.
+ * `ready` is not listed by a part: the browser steps need it ({@link stepsFor}).
+ */
+export const CI_STEPS: Readonly<Record<string, StepNeeds>> = {
+  "check": { targets: `always` },
+  "secrets": { targets: `always` },
+  "integration": { targets: `always` },
+  "runtimes": { targets: [`api`, `mpa`], paths: [`tests/runtimes`, `tests/stack-database.ts`] },
+  "image-api": { targets: [`api`] },
+  "image-spa-prod": { targets: [`spa`] },
+  "image-admin-prod": { targets: [`admin`] },
+  "image-mpa-prod": { targets: [`mpa`] },
+  "browser": { targets: [`api`, `spa`, `mpa`], paths: BROWSER_FILES },
+  "lighthouse": { targets: [`mpa`] },
+  "e2e-full": { targets: [`api`, `spa`, `admin`], paths: BROWSER_FILES },
+  "ready": { targets: [] },
+}
+
+/** The CI steps that changes to `paths`, relative to the repository's root, need. */
+export function stepsFor(paths: string[]): Set<string> {
+  const targets = affectedBy(paths)
+  const under = (prefix: string) =>
+    paths.some((path) => path === prefix || path.startsWith(`${prefix}/`))
+  const steps = new Set(
+    Object.entries(CI_STEPS).filter(([, needs]) =>
+      needs.targets === `always` || needs.targets.some((target) => targets.has(target)) ||
+      needs.paths?.some(under)
+    ).map(([name]) => name),
+  )
+  if ([`browser`, `lighthouse`, `e2e-full`].some((name) => steps.has(name))) steps.add(`ready`)
+  return steps
+}
+
 /** The parts that changes to `paths`, relative to the repository's root, touch. */
 export function affectedBy(paths: string[]): Set<Target> {
   return new Set(paths.flatMap(targetsOf))
@@ -104,31 +150,71 @@ export interface Affected {
   reason?: string
 }
 
-/** The parts the commits from `base` to HEAD touch, or every part when that cannot be told. */
-export async function affectedSince(base: string | undefined, git: Git): Promise<Affected> {
-  const everything = (reason: string): Affected => ({ targets: new Set(TARGETS), reason })
-  if (!base) return everything(`no base commit: pass --base <commit>`)
+/** The paths the commits from `base` to `head` change, or why that cannot be told. */
+async function changedSince(
+  base: string | undefined,
+  git: Git,
+  head: string,
+): Promise<{ paths: string[] } | { reason: string }> {
+  if (!base) return { reason: `no base commit: pass --base <commit>` }
   let step = `cannot find the base commit`
   try {
     // After --end-of-options a base that starts with `-` is read as a revision, not an option.
     const commit = (await git([`rev-parse`, `--verify`, `--end-of-options`, `${base}^{commit}`]))
       .trim()
-    step = `cannot show that the base is an ancestor of HEAD`
-    await git([`merge-base`, `--is-ancestor`, commit, `HEAD`])
+    step = `cannot show that the base is an ancestor of ${head}`
+    await git([`merge-base`, `--is-ancestor`, commit, head])
     step = `cannot list the changes since the base`
     // Without --no-renames a move would name only the new path, not the part it left.
-    const output = await git([`diff`, `--name-only`, `--no-renames`, `-z`, commit, `HEAD`])
-    return { targets: affectedBy(output.split(`\0`).filter(Boolean)) }
+    const output = await git([`diff`, `--name-only`, `--no-renames`, `-z`, commit, head])
+    return { paths: output.split(`\0`).filter(Boolean) }
   } catch (error) {
-    return everything(`${step}: ${(error as Error).message}`)
+    return { reason: `${step}: ${(error as Error).message}` }
   }
+}
+
+/** The parts the commits from `base` to `head` touch, or every part when that cannot be told. */
+export async function affectedSince(
+  base: string | undefined,
+  git: Git,
+  head = `HEAD`,
+): Promise<Affected> {
+  const changed = await changedSince(base, git, head)
+  if (`reason` in changed) return { targets: new Set(TARGETS), reason: changed.reason }
+  return { targets: affectedBy(changed.paths) }
+}
+
+/** The CI steps the commits from `base` to `head` need, or every step when that cannot be told. */
+export async function neededSteps(
+  base: string | undefined,
+  git: Git,
+  head = `HEAD`,
+): Promise<{ steps: Set<string>; reason?: string }> {
+  const changed = await changedSince(base, git, head)
+  if (`reason` in changed) return { steps: new Set(Object.keys(CI_STEPS)), reason: changed.reason }
+  return { steps: stepsFor(changed.paths) }
+}
+
+/** Fails when the run's `AFFECTED_SCOPES` leaves out a step its changes need; no scopes is all. */
+async function checkScopes(git: Git): Promise<number> {
+  const env = processEnv
+  const scopes = env.get(`AFFECTED_SCOPES`)
+  if (!scopes) return 0
+  const { steps, reason } = await neededSteps(env.get(`AFFECTED_BASE`), git)
+  const listed = new Set(scopes.split(`,`))
+  const missing = [...steps].filter((step) => !listed.has(step))
+  if (!missing.length) return 0
+  if (reason) console.error(`every step is needed: ${reason}`)
+  console.error(`AFFECTED_SCOPES misses needed steps: ${missing.join(`, `)}`)
+  return 1
 }
 
 if (import.meta.main) {
   const args = processArgs()
   const base = args.length === 2 && args[0] === `--base` ? args[1] : undefined
-  const root = fromFileUrl(new URL(`../../`, import.meta.url))
-  const { targets, reason } = await affectedSince(base, gitAt(root))
+  const git = gitAt(fromFileUrl(new URL(`../../`, import.meta.url)))
+  if (args.length === 1 && args[0] === `--check-scopes`) exitProcess(await checkScopes(git))
+  const { targets, reason } = await affectedSince(base, git)
   if (reason) console.error(`every part is affected: ${reason}`)
   for (const target of TARGETS) if (targets.has(target)) console.log(target)
   exitProcess(0)

@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { dirname, fromFileUrl, join } from "@std/path"
-import { affectedBy, affectedSince, type Target } from "./affected.ts"
+import { affectedBy, affectedSince, neededSteps, stepsFor, type Target } from "./affected.ts"
 import { type Git, gitAt } from "./git-at.ts"
 
 const ALL: Target[] = [`api`, `spa`, `admin`, `mpa`, `engine`]
@@ -238,3 +238,73 @@ Deno.test(`the task prints every target in order and why, without a base`, async
 Deno.test(`the task prints nothing when the base is HEAD`, async () => {
   expect(await task(`--base`, `HEAD`)).toEqual({ code: 0, stdout: ``, stderr: `` })
 })
+
+const ALWAYS = [`check`, `secrets`, `integration`]
+const EVERY_STEP = [
+  ...ALWAYS,
+  `runtimes`,
+  `image-api`,
+  `image-spa-prod`,
+  `image-admin-prod`,
+  `image-mpa-prod`,
+  `browser`,
+  `lighthouse`,
+  `e2e-full`,
+  `ready`,
+]
+
+/** A changed path and the steps it needs beside the ones that always run. */
+const STEP_ROWS: [string, string[]][] = [
+  [`infra/scripts/engine-update.ts`, []],
+  [`docs/handoff.md`, []],
+  [`tests/x.test.ts`, []],
+  [`tests/runtimes/check.ts`, [`runtimes`]],
+  [`tests/stack-database.ts`, [`runtimes`, `browser`, `e2e-full`, `ready`]],
+  [`apps/api/x.ts`, [`runtimes`, `image-api`, `browser`, `e2e-full`, `ready`]],
+  [`apps/spa/x.ts`, [`image-spa-prod`, `browser`, `e2e-full`, `ready`]],
+  [`apps/admin/x.ts`, [`image-admin-prod`, `e2e-full`, `ready`]],
+  [`apps/mpa/x.ts`, [`runtimes`, `image-mpa-prod`, `browser`, `lighthouse`, `ready`]],
+  [`e2e/x.e2e.ts`, [`browser`, `e2e-full`, `ready`]],
+]
+
+for (const [path, extra] of STEP_ROWS) {
+  Deno.test(`a change to ${path} needs ${extra.join(`, `) || `only the steps that always run`}`, () => {
+    expect(stepsFor([path])).toEqual(new Set([...ALWAYS, ...extra]))
+  })
+}
+
+for (
+  const path of [
+    `.woodpecker/ci.yml`,
+    `infra/scripts/affected.ts`,
+    `deno.lock`,
+    `deno.jsonc`,
+    `new-folder/x.ts`,
+  ]
+) {
+  Deno.test(`a change to ${path} needs every step`, () => {
+    expect(stepsFor([path])).toEqual(new Set(EVERY_STEP))
+  })
+}
+
+Deno.test(`the needed steps are those of the changes from the base to the named head`, () =>
+  inRepository(async ({ git, write, commit }) => {
+    const base = await commit()
+    await write(`infra/scripts/engine-x.ts`)
+    const head = await commit()
+    await write(`apps/spa/x.ts`)
+    await commit()
+    expect(await neededSteps(base, git, head)).toEqual({ steps: new Set(ALWAYS) })
+    expect((await affectedSince(base, git, head)).targets).toEqual(new Set([`engine`]))
+    expect((await neededSteps(base, git)).steps.has(`browser`)).toBe(true)
+  }))
+
+Deno.test(`a base that cannot be used needs every step and says why`, () =>
+  inRepository(async ({ git, commit }) => {
+    await commit()
+    for (const base of [undefined, ``, `--all`]) {
+      const needed = await neededSteps(base, git)
+      expect(needed.steps).toEqual(new Set(EVERY_STEP))
+      expect(needed.reason).toContain(`base`)
+    }
+  }))

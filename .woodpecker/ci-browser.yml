@@ -14,10 +14,12 @@
 # because the browser build inside the image is tied to its Playwright version
 # (docs/woodpecker-ci-setup.md, "The CI image").
 
+# A manual run may name the steps it needs (AFFECTED_SCOPES); without the name it runs them all.
+# `ready` is named whenever any browser step is, e2e-nightly.yml's included.
 when:
   - event: manual
-  - event: cron
-  - event: tag
+    evaluate: 'AFFECTED_SCOPES in ["", nil] || "ready" in split(AFFECTED_SCOPES, ",")'
+  - event: [cron, tag]
 
 # `speed: fast` keeps the browser steps off machines too busy for their time and score limits
 # (#3326).
@@ -27,6 +29,10 @@ labels:
 
 steps:
   ready:
+    when:
+      - event: [cron, tag]
+      - event: manual
+        evaluate: 'AFFECTED_SCOPES in ["", nil] || "ready" in split(AFFECTED_SCOPES, ",")'
     # Also detect local links on tags and nightly runs.
     image: denoland/deno:2.9.7@sha256:fa335acdf6b72106eda2cb6a8cb5f4187e7630e357467489db4b2e7352d5e432
     commands:
@@ -34,6 +40,10 @@ steps:
     depends_on: []
 
   browser:
+    when:
+      - event: [cron, tag]
+      - event: manual
+        evaluate: 'AFFECTED_SCOPES in ["", nil] || "browser" in split(AFFECTED_SCOPES, ",")'
     # - e2e-mpa: the MPA's browser tests. With JavaScript turned off, a visitor subscribes to the
     #   newsletter, confirms and unsubscribes through the mailed links. e2e/mpa/run.sh migrates,
     #   starts the API, the worker and the MPA, on a host apart from the app's, in a database of
@@ -91,6 +101,10 @@ steps:
     depends_on: []
 
   lighthouse:
+    when:
+      - event: [cron, tag]
+      - event: manual
+        evaluate: 'AFFECTED_SCOPES in ["", nil] || "lighthouse" in split(AFFECTED_SCOPES, ",")'
     # The public website's Lighthouse budget ("Design gate" in the global agent rules). In
     # Lighthouse mobile, every page apps/mpa/lighthouse/lighthouserc.json lists scores at least 95
     # for performance and 100 for accessibility, best practices and SEO, the median of three runs.
@@ -123,7 +137,8 @@ steps:
       - deno task lighthouse
     depends_on:
       - ready
-      - browser
+      - name: browser
+        optional: true
       - name: e2e-smoke
         optional: true
 
@@ -134,7 +149,7 @@ steps:
     # the Postgres and Valkey services below instead of starting containers, in a database of its
     # own (`template_e2e_app`); it waits for both itself. It starts the API, the worker, the Vite
     # dev server and a proxy that serves them at http://app.localhost:<port>. A tag runs the set
-    # too, because release.yml waits for this workflow. Hourly and nightly runs cover the whole suite.
+    # too, because release.yml waits for this workflow. Hourly runs that need it and nightly runs cover the whole suite.
     image: antonshubin/template-ci:3@sha256:c4d20a24d925f57ef3c28a407722321310e63ce98c64a116014375ab66016250
     when:
       - event: tag

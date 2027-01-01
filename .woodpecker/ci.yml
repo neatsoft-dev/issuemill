@@ -3,6 +3,7 @@
 # Main pushes run check, secrets and the deployed images. Browser checks run on the
 # hourly candidate, tags and the nightly cron (ci-browser.yml).
 # The nightly run's whole browser suite is e2e-nightly.yml.
+# The hourly run may name the steps it needs (AFFECTED_SCOPES); the others do not start.
 #
 # A [WIP] push runs wip.yml. Once the title loses [WIP], ready.yml asks the dispatcher
 # to run that push again in full. CI_PIPELINE_PARENT is zero on a webhook and identifies
@@ -42,14 +43,12 @@ matrix:
     - { SELECT: "<<", ROUTE: "*route_" }
 
 variables:
-  - &stack_when
-    - event: [manual, cron, tag]
   - &integration_when
     - event: &pr_events [pull_request, pull_request_metadata]
       path: [libs/server/db/migrations/**, libs/server/db/schema.sql, tests/integration/**]
     - event: [manual, cron, tag]
-  - &deployed_main
-    event: [push, manual]
+  - &pushed_main
+    event: push
     branch: main
   - &portable_events
     event: [cron, tag]
@@ -103,6 +102,8 @@ steps:
             timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
           fi
       - sh infra/scripts/linked.sh gate
+      # An hourly run may name the steps to run (AFFECTED_SCOPES): refuse a list that misses one.
+      - deno task affected --check-scopes
       # An empty WIP claim can be green without running check. Reuse only a changed commit.
       - |
           if [ "$${CI_PIPELINE_EVENT}" = pull_request_metadata ] &&
@@ -234,7 +235,10 @@ steps:
     # beside the other steps of its stage without sharing a build or vapid.json.
     # It runs on manual, nightly and tag events.
     image: *tools
-    when: *stack_when
+    when:
+      - event: [cron, tag]
+      - event: manual
+        evaluate: 'AFFECTED_SCOPES in ["", nil] || "runtimes" in split(AFFECTED_SCOPES, ",")'
     environment:
       DB_HOST: postgres
       DB_PORT: "5432"
@@ -327,7 +331,10 @@ steps:
   image-api:
     image: *kaniko
     when:
-      - *deployed_main
+      - *pushed_main
+      - event: manual
+        branch: main
+        evaluate: 'AFFECTED_SCOPES in ["", nil] || "image-api" in split(AFFECTED_SCOPES, ",")'
       - *release_tag
     commands:
       - &deno_base sed "s/^FROM .*/& AS deno-base/" Dockerfile.base > /kaniko/app.dockerfile
@@ -340,7 +347,10 @@ steps:
   image-spa-prod:
     image: *kaniko
     when:
-      - *deployed_main
+      - *pushed_main
+      - event: manual
+        branch: main
+        evaluate: 'AFFECTED_SCOPES in ["", nil] || "image-spa-prod" in split(AFFECTED_SCOPES, ",")'
       - *release_tag
     commands:
       - *deno_base
@@ -352,7 +362,10 @@ steps:
   image-admin-prod:
     image: *kaniko
     when:
-      - *deployed_main
+      - *pushed_main
+      - event: manual
+        branch: main
+        evaluate: 'AFFECTED_SCOPES in ["", nil] || "image-admin-prod" in split(AFFECTED_SCOPES, ",")'
       - *release_tag
     commands:
       - *deno_base
@@ -364,7 +377,10 @@ steps:
   image-mpa-prod:
     image: *kaniko
     when:
-      - *deployed_main
+      - *pushed_main
+      - event: manual
+        branch: main
+        evaluate: 'AFFECTED_SCOPES in ["", nil] || "image-mpa-prod" in split(AFFECTED_SCOPES, ",")'
       - *release_tag
     commands:
       - *deno_base

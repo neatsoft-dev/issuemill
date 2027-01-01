@@ -6,7 +6,7 @@
  */
 import { expect } from "@std/expect"
 import { dirname, fromFileUrl, relative, toFileUrl } from "@std/path"
-import { affectedBy, TABLE, type Target, TARGETS } from "../infra/scripts/affected.ts"
+import { affectedBy, stepsFor, TABLE, type Target, TARGETS } from "../infra/scripts/affected.ts"
 import { VIDEO_FILES } from "../apps/mpa/routes/video/[file].ts"
 import { instructions } from "./dockerfiles.test.ts"
 import { isIgnored } from "./dockerignore.test.ts"
@@ -359,3 +359,57 @@ Deno.test(`an excepted folder that is gone or no longer copied is reported`, () 
   expect(deadExceptions([`a/kept`, `a/gone`, `b`], `COPY a a`, [`a/kept/x`, `b/x`]))
     .toEqual([`a/gone`, `b`])
 })
+
+/** What the specs and scripts of a CI step load; a change to any of it must make the step needed. */
+const SPECS = [...sources(`e2e`), `tests/stack-database.ts`]
+const STEP_ENTRIES: Record<string, string[]> = {
+  browser: SPECS,
+  "e2e-full": SPECS,
+  runtimes: [`tests/stack-database.ts`, `tests/runtimes/check.ts`],
+}
+
+for (const [step, entries] of Object.entries(STEP_ENTRIES)) {
+  Deno.test(`every file the ${step} step loads makes it needed`, async () => {
+    const files = await localFiles(entries)
+    const missed = files.filter((path) => !stepsFor([path]).has(step))
+    expect(missed, `add these files' folders to ${step} in CI_STEPS of infra/scripts/affected.ts`)
+      .toEqual([])
+  })
+}
+
+/** Runs `deno task affected --check-scopes` with exactly these `AFFECTED_*` variables. */
+async function checkScopes(env: Record<string, string>) {
+  const { AFFECTED_BASE: _base, AFFECTED_SCOPES: _scopes, ...rest } = Deno.env.toObject()
+  const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), {
+    args: [`task`, `-q`, `affected`, `--check-scopes`],
+    cwd: fromFileUrl(new URL(`../`, import.meta.url)),
+    clearEnv: true,
+    env: { ...rest, ...env },
+  }).output()
+  const decoder = new TextDecoder()
+  return { code, stdout: decoder.decode(stdout), stderr: decoder.decode(stderr) }
+}
+
+const HEAD_SCOPES = `check,secrets,integration`
+
+for (
+  const [name, env, code, says] of [
+    [`no scopes`, {}, 0, ``],
+    [`empty scopes`, { AFFECTED_SCOPES: `` }, 0, ``],
+    [`every needed step listed`, { AFFECTED_BASE: `HEAD`, AFFECTED_SCOPES: HEAD_SCOPES }, 0, ``],
+    [
+      `a needed step missing`,
+      { AFFECTED_BASE: `HEAD`, AFFECTED_SCOPES: `check,secrets` },
+      1,
+      `integration`,
+    ],
+    [`a bad base`, { AFFECTED_BASE: `--all`, AFFECTED_SCOPES: HEAD_SCOPES }, 1, `browser`],
+    [`no base`, { AFFECTED_SCOPES: HEAD_SCOPES }, 1, `browser`],
+  ] as const
+) {
+  Deno.test(`the scope check with ${name} exits ${code}`, async () => {
+    const result = await checkScopes(env)
+    expect(result.stderr).toContain(says)
+    expect(result.code).toBe(code)
+  })
+}

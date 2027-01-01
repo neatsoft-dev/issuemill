@@ -1,4 +1,4 @@
-# The whole browser suite (`e2e-full`), on hourly candidates and nightly, split into shards
+# The whole browser suite (`e2e-full`), on hourly candidates that need it and nightly, split into shards
 # that run at the same time. It is a workflow of its own because one workflow cannot hold the suite:
 # it passed the deadline of one Playwright pass, and the CI server ends a workflow after 90 minutes.
 # A red run here is the sign that a merge broke a screen the smoke set does not open. It is no
@@ -7,9 +7,13 @@
 # It waits for ci-browser, so Lighthouse there measures with no suite beside it, and runs when
 # ci-browser is red too (`status`).
 when:
-  - event: [cron, manual]
+  - event: cron
     branch: main
     status: [success, failure]
+  - event: manual
+    branch: main
+    status: [success, failure]
+    evaluate: 'AFFECTED_SCOPES in ["", nil] || "e2e-full" in split(AFFECTED_SCOPES, ",")'
 
 depends_on:
   - ci-browser
@@ -25,6 +29,10 @@ labels:
 
 steps:
   e2e-full:
+    when:
+      - event: cron
+      - event: manual
+        evaluate: 'AFFECTED_SCOPES in ["", nil] || "e2e-full" in split(AFFECTED_SCOPES, ",")'
     # Every browser test of the product (`e2e/*.e2e.ts`), in ci-browser.yml's CI image (the top of
     # that file). `E2E_SPA=built` runs them all in one pass on the built SPA, as deployed: on a busy
     # host the dev server, which sends every module on its own, pushed tests past their limits

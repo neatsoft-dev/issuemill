@@ -5,8 +5,10 @@
  * ({@link prepareCheckout}): when main is ahead of the commit the state file records as deployed,
  * its checks are green and the clone is clean, it fast-forwards the clone, decrypts the env files
  * and runs `deno task deploy`, which reloads the units itself. The hourly suite and the
- * push must pass on the same pinned main commit. A clean checkout left off main, whose
- * head main contains, goes back to main first, but only when that commit is not deployed and has not failed twice. Every decision is
+ * push must pass on the same pinned main commit. The suite runs only the steps that the changes
+ * since the last green commit need, and every step in any doubt ({@link releaseTarget}).
+ * A clean checkout left off main, whose head main contains, goes back to main first, but only when
+ * that commit is not deployed and has not failed twice. Every decision is
  * {@link decide}'s, from facts the pass gathers; the rest only runs commands, each with a
  * deadline. A pass that deploys nothing, or fails, records why in the state file; when one reason
  * holds for an hour while main is ahead, or a failing pass, which cannot tell, fails for an hour,
@@ -65,7 +67,9 @@ import {
   SHARE_DIR,
   STATE_DIR,
 } from "../../libs/domain/engine/machine-names.ts"
+import { CI_STEPS, neededSteps } from "./affected.ts"
 import { accountsFile } from "./engine-run.ts"
+import type { Git } from "./git-at.ts"
 import { POSTGRES_UPGRADE_NEEDED } from "./postgres-data.ts"
 
 /**
@@ -185,7 +189,7 @@ function mainChecks(target: string, commits: MainCommit[], beforeRun = false): C
   if (
     beforeRun && push.length === 1 && (UNFINISHED.includes(push[0].state) ||
       (push[0].state === MAIN_GREEN &&
-        commit.contexts.some(({ context }) => context === `ci/woodpecker/manual/ci-browser`)))
+        commit.contexts.some(({ context }) => context === `ci/woodpecker/manual/ci`)))
   ) return { state: MAIN_GREEN }
   if (commit.state === MAIN_GREEN && (push.length !== 1 || push[0].state !== MAIN_GREEN)) {
     return { error: `no green main push` }
@@ -845,12 +849,14 @@ const Suite = Manual.and({
     ),
   }).array().or(`null`),
 })
+/** The run being waited on; `scopes` are the steps it was limited to, absent for the whole suite. */
+const Pending = Manual.and({ "base?": type(COMMIT), "scopes?": `string[]` })
 const Gate = type({
   hour: `number.integer`,
   last: type(COMMIT).or(`null`),
   green: type(COMMIT).or(`null`),
   "greenImages?": type(COMMIT).or(`null`),
-  pending: Manual.or(`null`),
+  pending: Pending.or(`null`),
   waiting: type(COMMIT).or(`null`),
   "waitingImages?": type(COMMIT).or(`null`),
 })
@@ -1035,6 +1041,54 @@ async function suiteRequest(step: string, ...args: Parameters<typeof woodpecker>
   }
 }
 
+/** Git in the update's clone, for {@link neededSteps}. */
+const gitIn = (deps: UpdateDeps): Git => async (args) => {
+  const result = await deps.run([`git`, ...args], DEADLINE_MS.git)
+  if (!result.success) throw new Error(`git ${args[0]} failed: ${said(result)}`)
+  return result.stdout
+}
+
+/**
+ * The CI steps that the changes from `base` to `commit` need, or `null` when only the whole suite
+ * is safe: git cannot tell, or the table of steps changed since the deployed commit, whose copy
+ * this pass runs and CI's `check` would not agree with.
+ */
+async function neededFor(
+  deps: UpdateDeps,
+  base: string | undefined,
+  commit: string,
+): Promise<Set<string> | null> {
+  const { deployed } = await deps.readState()
+  if (!deployed) return null
+  const argv = [`git`, `diff`, `--quiet`, deployed, commit, `--`, `infra/scripts/affected.ts`]
+  if (!(await deps.run(argv, DEADLINE_MS.git)).success) return null
+  const { steps, reason } = await neededSteps(base, gitIn(deps), commit)
+  return reason ? null : steps
+}
+
+/** What an hourly run of `commit` may be limited to, or `undefined` for the whole suite. */
+async function scopeFor(deps: UpdateDeps, gate: typeof Gate.infer, commit: string) {
+  const base = gate.green
+  if (!base) return
+  const steps = await neededFor(deps, base, commit)
+  if (!steps) return
+  // Skipping an image step is safe only when the base's images are proven.
+  if (gate.greenImages !== base) { for (const image of IMAGES) steps.add(image) }
+  const all = Object.keys(CI_STEPS)
+  const scopes = all.filter((step) => steps.has(step))
+  return scopes.length < all.length ? { base, scopes } : undefined
+}
+
+/** Whether the run's scopes hold every step its commit needs: main can move before a start. */
+async function covers(deps: UpdateDeps, run: typeof Pending.infer & { scopes: string[] }) {
+  const argv = [`git`, `cat-file`, `-e`, `${run.commit}^{commit}`]
+  if (!(await deps.run(argv, DEADLINE_MS.git)).success) {
+    await deps.run([`git`, `fetch`, `--quiet`, `origin`, `main`], DEADLINE_MS.fetch)
+  }
+  const steps = await neededFor(deps, run.base, run.commit)
+  return steps !== null && [...steps].every((step) => run.scopes.includes(step))
+}
+
 /** Resume a queued run after a timeout. Only a complete, matching pipeline can advance green. */
 async function finishSuite(
   deps: UpdateDeps,
@@ -1058,8 +1112,19 @@ async function finishSuite(
       await new Promise((resolve) => setTimeout(resolve, 30_000))
       continue
     }
+    const { scopes } = run
+    // A limited run must pass each step it named, images included; any other run all of REQUIRED.
+    const required = scopes
+      ? {
+        ...REQUIRED,
+        ci: [...REQUIRED.ci, ...IMAGES],
+        "ci-browser": [`ready`, ...REQUIRED[`ci-browser`]],
+      }
+      : REQUIRED
     const suitePassed = read.status === `success` &&
-      Object.entries(REQUIRED).every(([flow, steps]) => {
+      Object.entries(required).every(([flow, every]) => {
+        const steps = scopes ? every.filter((step) => scopes.includes(step)) : every
+        if (!steps.length) return true
         const matches = read.workflows?.filter(({ name }) => name === flow)
         return matches?.length === (flow === `e2e-nightly` ? 2 : 1) &&
           matches.every((found) =>
@@ -1073,10 +1138,11 @@ async function finishSuite(
     const passed = suitePassed && problems.length === 0
     gate.waiting = passed ? run.commit : null
     const children = read.workflows?.find(({ name }) => name === `ci`)?.children
-    gate.waitingImages = passed && IMAGES.every((name) => {
+    // An image step a limited run left out was proven at its base ({@link scopeFor}).
+    gate.waitingImages = passed && (scopes !== undefined || IMAGES.every((name) => {
         const matches = children?.filter((step) => step.name === name)
         return matches?.length === 1 && matches[0].state === `success`
-      })
+      }))
       ? run.commit
       : null
     if (!passed) {
@@ -1097,7 +1163,9 @@ async function finishSuite(
 
 /**
  * The timer and hotfix command hold the same lock. Remember both the last run and
- * last success so a red tip neither runs repeatedly nor erases a release candidate.
+ * last success so a red tip neither runs repeatedly nor erases a release candidate. A timer's run
+ * is limited to the steps the changes need ({@link scopeFor}); a hotfix's never is. A limited run
+ * whose commit needs more is cancelled for one whole run.
  */
 export async function releaseTarget(
   deps: UpdateDeps,
@@ -1141,16 +1209,13 @@ export async function releaseTarget(
       if (!token) throw new Error(`browser checks need Woodpecker`)
       const repo = PipelineRepo(await suiteRequest(`lookup`, ci, token, `repos/lookup/${REPO}`))
       if (repo instanceof type.errors) throw new Error(`browser repository lookup failed`)
-      const finish = async () => {
-        await finishSuite(deps, gate, repo.id, token, start + (hotfix ? 180 : 45) * 60_000)
-        await save()
-        await confirm()
-      }
-      if (gate.pending) await finish()
-      if (due()) {
-        gate.hour = hour
-        await save()
-        const body = JSON.stringify({ branch: `main` })
+      const launch = async (scope?: { base: string; scopes: string[] }) => {
+        const body = JSON.stringify({
+          branch: `main`,
+          ...(scope && {
+            variables: { AFFECTED_BASE: scope.base, AFFECTED_SCOPES: scope.scopes.join(`,`) },
+          }),
+        })
         const run = Manual(
           await suiteRequest(
             `launch`,
@@ -1165,8 +1230,31 @@ export async function releaseTarget(
         if (run instanceof type.errors || (hotfix && run.commit !== commit)) {
           throw new Error(`browser run missing or main moved before launch`)
         }
-        gate.pending = { number: run.number, event: run.event, ref: run.ref, commit: run.commit }
+        const { number, event, ref } = run
+        gate.pending = { number, event, ref, commit: run.commit, ...scope }
         await save()
+      }
+      const finish = async () => {
+        const old = gate.pending!
+        // A hotfix trusts only the whole suite, never the timer's limited run of its commit.
+        const whole = hotfix && old.commit === commit
+        if (old.scopes && (whole || !(await covers(deps, { ...old, scopes: old.scopes })))) {
+          deps.log(`pipeline ${old.number} is limited to too few steps: starting the whole suite`)
+          await launch()
+          // Best effort: left alone, its `check` fails and nothing waits on it.
+          const path = `repos/${repo.id}/pipelines/${old.number}/cancel`
+          const cancelled = await woodpecker(ci, token, path, `POST`).catch(() => null)
+          if (!cancelled) deps.log(`could not confirm that pipeline ${old.number} was cancelled`)
+        }
+        await finishSuite(deps, gate, repo.id, token, start + (hotfix ? 180 : 45) * 60_000)
+        await save()
+        await confirm()
+      }
+      if (gate.pending) await finish()
+      if (due()) {
+        gate.hour = hour
+        await save()
+        await launch(hotfix ? undefined : await scopeFor(deps, gate, commit))
         await finish()
       }
     } catch (error) {

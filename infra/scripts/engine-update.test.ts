@@ -2528,7 +2528,7 @@ Deno.test(`#2580 retry a red browser on a green push and require both green at t
   const { deps, commits, ran, starts } = candidate(passed)
   commits[0].state = `FAILURE`
   commits[0].contexts.push({
-    context: `ci/woodpecker/manual/ci-browser`,
+    context: `ci/woodpecker/manual/ci`,
     state: `FAILURE`,
     targetUrl: null,
   })
@@ -3020,4 +3020,314 @@ Deno.test(`#2580 a hotfix rechecks a push that first appeared during the suite`,
   }
   await updatePass(deps, true)
   expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
+
+const ENGINE_FILE = `infra/scripts/engine-update.ts`
+const SMALL_SCOPES = `check,secrets,integration`
+/** A passing run of the three steps that are never filtered out. */
+const small = {
+  ...passed,
+  workflows: [{ ...server, children: server.children.slice(0, 3) }],
+}
+
+interface ScopedRun {
+  /** The files changed since the base, by the head asked about. */
+  files?: (head: string) => string[]
+  /** What the first and the replacement pipeline read as. */
+  result?: typeof passed
+  second?: typeof passed
+  /** The commit a start answers, when main moved after the gate was read. */
+  launched?: string
+  green?: string | null
+  greenImages?: string | null
+  pending?: Record<string, unknown>
+  /** The hour of the last start, as the state file holds it. */
+  hour?: number
+  deployed?: string | null
+  /** Git commands that answer differently. */
+  git?: (argv: string[]) => RunCommandResult | undefined
+  cancel?: () => Promise<Response>
+}
+
+/** The real update pass over a host whose last green commit is `MID`, recording each start. */
+async function scoped(options: ScopedRun = {}) {
+  const launched = options.launched ?? NEW
+  const commits: MainCommit[] = [NEW, NEWER, MID].map((oid) => ({
+    oid,
+    state: `SUCCESS`,
+    contexts: [pushCheck],
+  }))
+  const deployed = options.deployed === undefined ? OLD : options.deployed
+  const fake = host({}, commits, { deployed, tried: null, failures: 0 })
+  const { deps } = fake
+  deps.releaseTarget = releaseTarget
+  fake.clock.now = Date.UTC(2026, 11, 28, 5)
+  const bodies: unknown[] = []
+  const cancels: string[] = []
+  const issues: string[] = []
+  deps.issues.createIssue = (_repo, title) => {
+    issues.push(title)
+    return Promise.resolve(`${REPO}#42`)
+  }
+  const run = deps.run
+  deps.run = (argv, ms, cwd) => {
+    const answer = options.git?.(argv)
+    if (answer) return Promise.resolve(answer)
+    if (argv.includes(`--end-of-options`)) {
+      return Promise.resolve(ok(argv.at(-1)!.replace(`^{commit}`, ``)))
+    }
+    if (argv[1] === `diff` && argv.includes(`--name-only`)) {
+      return Promise.resolve(ok((options.files?.(argv.at(-1)!) ?? [ENGINE_FILE]).join(`\0`)))
+    }
+    return run(argv, ms, cwd)
+  }
+  deps.ci.fetch = (url, init) => {
+    const path = new URL(String(url)).pathname
+    if (path === `/api/repos/15/pipelines` && init?.method === `POST`) {
+      bodies.push(JSON.parse(String(init.body)))
+      const number = 70 + bodies.length
+      return Promise.resolve(Response.json({ ...passed, number, commit: launched }))
+    }
+    if (path === `/api/repos/15/pipelines/71/cancel`) {
+      cancels.push(path)
+      return options.cancel?.() ?? Promise.resolve(new Response(null, { status: 204 }))
+    }
+    if (path === `/api/repos/15/pipelines/71`) {
+      return Promise.resolve(Response.json({ ...(options.result ?? small), commit: launched }))
+    }
+    if (path === `/api/repos/15/pipelines/72`) {
+      const second = options.second ?? verified
+      return Promise.resolve(Response.json({ ...second, number: 72, commit: launched }))
+    }
+    if (/\/logs\/7[12]\/(20|21|22)$/.test(path)) {
+      return Promise.resolve(Response.json([{ data: btoa(`  5 passed (3.2s)`) }]))
+    }
+    return Promise.resolve(Response.json({ id: 15, cancel_previous_pipeline_events: [] }))
+  }
+  const green = options.green === undefined ? MID : options.green
+  await deps.fs.mkdirp(dirname(suiteFile))
+  await deps.fs.writeText(
+    suiteFile,
+    JSON.stringify({
+      hour: options.hour ?? -1,
+      last: null,
+      green,
+      greenImages: options.greenImages === undefined ? green : options.greenImages,
+      pending: options.pending ?? null,
+      waiting: null,
+    }),
+  )
+  const gate = async () => JSON.parse((await deps.fs.readText(suiteFile))!)
+  return { ...fake, commits, bodies, cancels, issues, gate }
+}
+
+/** The `variables.AFFECTED_SCOPES` of a recorded start, as a list. */
+const scopesOf = (body: unknown) =>
+  (body as { variables: { AFFECTED_SCOPES: string } }).variables.AFFECTED_SCOPES.split(`,`)
+
+const FULL = { branch: `main` }
+const WIDE = (head: string) => [head === NEWER ? `apps/spa/x.ts` : ENGINE_FILE]
+
+Deno.test(`#3349 an engine-only change starts and passes on the unfiltered steps alone`, async () => {
+  const { deps, bodies, ran, gate, issues } = await scoped()
+  await updatePass(deps)
+  expect(bodies).toEqual([
+    { branch: `main`, variables: { AFFECTED_BASE: MID, AFFECTED_SCOPES: SMALL_SCOPES } },
+  ])
+  expect((await gate()).green).toBe(NEW)
+  expect(issues).toEqual([])
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
+
+for (
+  const [name, options, hotfix] of [
+    [`no green commit`, { green: null }, false],
+    [`a hotfix`, {}, true],
+    [
+      `affected.ts changed since the deployed commit`,
+      {
+        git: (argv: string[]) => argv.includes(`--quiet`) && argv[1] === `diff` ? no(1) : undefined,
+      },
+      false,
+    ],
+    [`nothing deployed`, { deployed: null }, false],
+    [
+      `a git diff that fails`,
+      { git: (argv: string[]) => argv[1] === `diff` ? no(128) : undefined },
+      false,
+    ],
+    [
+      `a failing list of changes`,
+      { git: (argv: string[]) => argv.includes(`--name-only`) ? no(128) : undefined },
+      false,
+    ],
+    [`an unknown path`, { files: () => [`new-folder/x.ts`] }, false],
+    [`a changed workflow`, { files: () => [`.woodpecker/ci.yml`] }, false],
+  ] as const
+) {
+  Deno.test(`#3349 ${name} starts the whole suite`, async () => {
+    const { deps, bodies } = await scoped({ ...options, result: verified })
+    await updatePass(deps, hotfix)
+    expect(bodies).toEqual([FULL])
+  })
+}
+
+Deno.test(`#3349 unproven images at the base put the four image steps in the scopes`, async () => {
+  const { deps, bodies } = await scoped({ greenImages: null })
+  await updatePass(deps)
+  expect(scopesOf(bodies[0])).toEqual([
+    `check`,
+    `secrets`,
+    `integration`,
+    ...images.map(({ name }) => name),
+  ])
+})
+
+Deno.test(`#3349 a moved main that needs nothing more keeps the sent scopes`, async () => {
+  const { deps, bodies, cancels, gate } = await scoped({ launched: NEWER })
+  await updatePass(deps)
+  expect(bodies).toHaveLength(1)
+  expect(cancels).toEqual([])
+  expect((await gate()).green).toBe(NEWER)
+})
+
+const replaced = async (options: ScopedRun) => {
+  const fake = await scoped({ files: WIDE, launched: NEWER, ...options })
+  await updatePass(fake.deps)
+  expect(fake.cancels).toEqual([`/api/repos/15/pipelines/71/cancel`])
+  expect(fake.issues).toEqual([])
+  expect(await fake.gate()).toMatchObject({ green: NEWER, pending: null })
+  return fake
+}
+
+Deno.test(`#3349 a moved main that needs more is cancelled for one whole run`, async () => {
+  const { bodies } = await replaced({})
+  expect(bodies).toHaveLength(2)
+  expect(bodies[1]).toEqual(FULL)
+})
+
+const savedPending = {
+  number: 71,
+  event: `manual`,
+  ref: `refs/heads/main`,
+  commit: NEWER,
+  base: MID,
+  scopes: SMALL_SCOPES.split(`,`),
+}
+
+/** A pass that resumes limited pipeline 70 of `commit` must replace it by one whole run. */
+async function resumed(commit: string, files: ScopedRun[`files`], hotfix: boolean) {
+  // The replacement is this pass's first start, so the fake numbers it 71.
+  const { deps, bodies, cancels, issues, gate } = await scoped({
+    files,
+    launched: commit,
+    result: verified,
+    pending: { ...savedPending, number: 70, commit },
+    // The saved run was started in this hour, so the pass starts nothing after its replacement.
+    hour: Math.floor(Date.UTC(2026, 11, 28, 5) / 3_600_000),
+  })
+  const fetch = deps.ci.fetch
+  deps.ci.fetch = (url, init) => {
+    if (String(url).endsWith(`/pipelines/70/cancel`)) {
+      cancels.push(`70`)
+      return Promise.resolve(new Response(null, { status: 204 }))
+    }
+    return fetch(url, init)
+  }
+  await updatePass(deps, hotfix)
+  expect(bodies).toEqual([FULL])
+  expect(cancels).toEqual([`70`])
+  expect(issues).toEqual([])
+  expect(await gate()).toMatchObject({ green: commit, pending: null })
+}
+
+Deno.test(`#3349 a resumed run that needs more than its scopes is replaced by one whole run`, () =>
+  resumed(NEWER, WIDE, false))
+
+Deno.test(`#3349 a hotfix replaces the timer's limited run of its commit by one whole run`, () =>
+  resumed(NEW, undefined, true))
+
+for (
+  const [name, cancel] of [
+    [`is refused`, () => Promise.resolve(new Response(null, { status: 500 }))],
+    [`does not answer`, () => Promise.reject(new DOMException(`timeout`, `TimeoutError`))],
+  ] as const
+) {
+  Deno.test(`#3349 the whole run goes on when the cancel request ${name}`, async () => {
+    const { bodies } = await replaced({ cancel })
+    expect(bodies).toHaveLength(2)
+  })
+}
+
+const appSpa = () => [`apps/spa/x.ts`]
+const readied = { ...workflow, children: [{ name: `ready`, state: `success` }, ...steps] }
+const browserSkipped = {
+  ...workflow,
+  children: [readied.children[0], { ...steps[0], state: `skipped` }, steps[1]],
+}
+for (
+  const [name, workflows] of [
+    [`skipped`, [browserSkipped, built, shard, secondShard]],
+    [`missing`, [
+      { ...workflow, children: [readied.children[0], steps[1]] },
+      built,
+      shard,
+      secondShard,
+    ]],
+    [`\`ready\` missing`, [workflow, built, shard, secondShard]],
+    [`missing with its whole workflow`, [built, shard, secondShard]],
+    [
+      `an image missing from its workflow`,
+      [
+        readied,
+        { ...built, children: built.children.filter((step) => step.name !== `image-spa-prod`) },
+        shard,
+        secondShard,
+      ],
+    ],
+  ] as const
+) {
+  Deno.test(`#3349 a needed step ${name} leaves a scoped run red`, async () => {
+    const { deps, gate, issues } = await scoped({
+      files: appSpa,
+      result: { ...passed, workflows: [...workflows] as typeof passed.workflows },
+    })
+    await updatePass(deps)
+    expect(await gate()).toMatchObject({ green: MID, waiting: null })
+    expect(issues).toEqual([`Repair Issuemill's hourly main suite`])
+  })
+}
+
+Deno.test(`#3349 a scoped run whose needed steps all passed turns the gate green`, async () => {
+  const workflows = [readied, built, shard, secondShard] as typeof passed.workflows
+  const { deps, gate } = await scoped({ files: appSpa, result: { ...passed, workflows } })
+  await updatePass(deps)
+  expect(await gate()).toMatchObject({ green: NEW, greenImages: NEW })
+})
+
+Deno.test(`#3349 a scoped run without its unneeded images survives a cancelled push`, async () => {
+  const { deps, commits, ran, gate } = await scoped()
+  commits[0] = main([NEW, `PENDING`])[0]
+  await updatePass(deps)
+  commits[0] = main([NEW, `ERROR`])[0]
+  const object = {
+    oid: NEW,
+    statusCheckRollup: { contexts: { totalCount: 1, nodes: [cancelled] } },
+  }
+  const original = deps.run
+  deps.run = (argv, ms, cwd) =>
+    argv[2] === `graphql`
+      ? Promise.resolve(ok(JSON.stringify({ data: { repository: { object } } })))
+      : original(argv, ms, cwd)
+  await updatePass(deps)
+  expect(await gate()).toMatchObject({ green: NEW, waiting: null })
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
+
+Deno.test(`#3349 a pending run saved without scopes needs every step`, async () => {
+  const { base: _base, scopes: _scopes, ...old } = { ...savedPending, commit: NEW }
+  const { deps, gate, issues } = await scoped({ pending: old })
+  await updatePass(deps)
+  expect(await gate()).toMatchObject({ green: MID, pending: null })
+  expect(issues).toEqual([`Repair Issuemill's hourly main suite`])
 })

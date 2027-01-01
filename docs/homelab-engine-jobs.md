@@ -862,8 +862,19 @@ Each pass, `deno task engine:update`:
    saves the hour, pipeline number, SHA and last green SHA in
    `~/.local/state/issuemill/hourly-suite.json`. Each timer pass polls for up to 45 minutes.
    A restarted pass resumes that pipeline. A completed red or green tip waits for a new commit.
-3. Verifies the pipeline number, event, branch and SHA, server checks, integration, runtimes,
-   MPA, SPA, Lighthouse and both end-to-end shards. A failed suite opens or updates one
+
+   The timer's request names the steps that the changes since the last green commit need
+   (`AFFECTED_BASE` and `AFFECTED_SCOPES`, [the table](development.md#commands)). `check`,
+   `secrets` and `integration` always run. The four image steps are added when the last green
+   commit's images are not proven. The whole suite runs for a hotfix, without a green commit, when
+   nothing is deployed, when `infra/scripts/affected.ts` changed since the deployed commit, for a
+   path the table does not know, and whenever git cannot tell. Main can move before the run starts,
+   so the updater works the steps out again for the run's own SHA. If they hold one the request left
+   out, it starts one whole run and cancels the limited one, without an issue. `check` repeats the
+   same test in CI.
+3. Verifies the pipeline number, event, branch and SHA, and that every step the run named passed:
+   for the whole suite, server checks, integration, runtimes, MPA, SPA, Lighthouse and both
+   end-to-end shards. A failed suite opens or updates one
    `p1-critical` issue with failed tests and a comparison since the last green. It never holds
    merges. The ordinary push and nightly repair rules still apply.
 
@@ -877,7 +888,8 @@ Each pass, `deno task engine:update`:
    running after the deadline. Rechecks the rollback hold and commit checks before deploying.
    The push must pass unless GitHub reports exactly one `ci/woodpecker/push/ci` with `ERROR`
    and `Pipeline was canceled`. That exception requires every other check to pass and the
-   same manual suite to have built the API, SPA, admin and MPA images successfully. The
+   same manual suite to have built the API, SPA, admin and MPA images successfully, or to have
+   left an image out because the changes since a proven commit do not reach it. The
    updater saves image evidence by SHA in `hourly-suite.json`. Older records without it
    still need a green push. An incomplete lookup cannot authorize deployment.
    The commit must advance the recorded live revision and allow a fast-forward from the clone.

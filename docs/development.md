@@ -187,6 +187,10 @@ does not know, or a base it cannot trust, affects every part. Add a new folder t
 Dockerfiles copy only their own inputs, so a new input also needs a `COPY` line there.
 `tests/affected-graph.test.ts` names a file that lacks one; list in it any input no import shows.
 
+The same file names the CI steps each part needs (`CI_STEPS`), which the hourly check uses to
+start only those. `deno task affected --check-scopes`, in CI's `check` step, fails when
+`AFFECTED_SCOPES` misses one.
+
 With `CI=woodpecker` or `CI=true`, `TEST_GROUPS` sets how many unit groups run at once (1 to 6).
 `TEST_WORKERS` sets Deno workers per parallel group (1 to 12). Missing or invalid values default
 independently to two groups and four workers. Locally, two groups run at once with Deno's usual
@@ -391,7 +395,8 @@ signals on the server while a checkout is linked. Without it the server bundle h
 ## The smoke set
 
 `deno task e2e:local --smoke` runs the specs used on tags.
-[Hourly and nightly checks](browser-tests.md#what-ci-runs) run the whole suite.
+[Nightly checks, and hourly ones that need it](browser-tests.md#what-ci-runs), run the whole
+suite.
 
 - `auth-profile-ws-push.e2e.ts`
 - `sign-in-next.e2e.ts`
