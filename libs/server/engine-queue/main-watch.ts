@@ -7,6 +7,7 @@
  */
 import type postgres from "postgres"
 import { readDeletedGroupStops } from "@server/engine-settings/groups.ts"
+import { install } from "@server/engine-settings/install.ts"
 import { failureCategory } from "./failure.ts"
 import { readOwnPause } from "./own-settings.ts"
 
@@ -153,9 +154,12 @@ export async function watchedRepos(sql: postgres.Sql, owner: string, now = new D
   if (await readOwnPause(sql, now)) return []
   const rows = await sql<{ project: string }[]>`
     SELECT project FROM queue_projects
-     WHERE NOT shadow AND merge_on_green
+     WHERE NOT shadow AND merge_on_green AND NOT manual_only
        AND project NOT IN (SELECT project FROM project_stops)
      ORDER BY project`
   const deleted = await readDeletedGroupStops(sql)
-  return rows.filter((row) => !deleted.has(row.project)).map((row) => `${owner}/${row.project}`)
+  const { checkouts } = install()
+  return rows
+    .filter((row) => !deleted.has(row.project))
+    .map((row) => checkouts.get(row.project)?.repo ?? `${owner}/${row.project}`)
 }

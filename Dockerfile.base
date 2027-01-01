@@ -76,6 +76,7 @@ COPY libs/server/engine-review/deno.json ./libs/server/engine-review/deno.json
 COPY libs/server/engine-waiting/deno.json ./libs/server/engine-waiting/deno.json
 COPY libs/server/engine-import/deno.json ./libs/server/engine-import/deno.json
 COPY libs/server/engine-report/deno.json ./libs/server/engine-report/deno.json
+COPY libs/server/engine-weekly/deno.json ./libs/server/engine-weekly/deno.json
 COPY libs/server/notes/deno.json ./libs/server/notes/deno.json
 COPY libs/server/tags/deno.json ./libs/server/tags/deno.json
 COPY libs/server/notifications/deno.json ./libs/server/notifications/deno.json

@@ -668,6 +668,8 @@ export default {
   "GroupPicker.sheetHeading": "Grupo",
   "GroupTransfer.explanation":
     "A pessoa passa a ser a dona do grupo, e você vira administrador. Só o dono pode excluir o grupo, gerenciar o plano ou transferi-lo de novo. Antes de excluir sua conta, transfira todos os grupos que você divide com outras pessoas.",
+  "GroupTransfer.subscription":
+    "Sua assinatura termina no fim do período de cobrança atual, e o novo dono escolhe um plano.",
   "GroupTransfer.newOwner": "Novo dono",
   "GroupTransfer.typeName": "Digite “{name}” para confirmar",
   "GroupTransfer.password": "Sua senha",
@@ -1355,6 +1357,8 @@ export default {
   "NoGroup.title": "Este grupo não existe.",
   "NoGroup.back": "Voltar para os grupos",
   "NoteAttachments.title": "Anexos",
+  "NoteAttachments.retry": "Tentar de novo",
+  "NoteAttachments.loading": "Carregando…",
   "NoteAttachments.count": "{count} de {max}",
   "NoteAttachments.attach": "Anexar arquivos",
   "NoteAttachments.empty": "Arraste imagens ou PDFs para cá, ou escolha os arquivos.",
@@ -1902,6 +1906,8 @@ export default {
     "O Issuemill perde o acesso a {workspace} e esquece o canal que você escolheu. Você pode adicionar o Issuemill de novo quando quiser.",
   "ProfileSlack.disconnect": "Desconectar",
   "ProfileSlack.disconnecting": "Desconectando…",
+  "ProfileSlack.changed":
+    "A conexão com o Slack mudou. Confira o espaço de trabalho antes de desconectá-lo novamente.",
   "ProfileSlack.disconnectFailed":
     "Não foi possível desconectar o Slack. Confira sua conexão e tente de novo.",
   "ProfileTelegram.title": "Telegram",
@@ -2695,7 +2701,8 @@ export default {
   "Benchmark.stepSave": "Salvar neste dispositivo",
   "Benchmark.stepStartOffline": "Abrir offline a partir da cópia salva",
   "Benchmark.stepFirstNotes": "Mostrar as primeiras notas",
-  "Benchmark.stepScroll": "Rolar a lista",
+  "Benchmark.stepSteadyScroll": "Rolar a 3.000 px/s",
+  "Benchmark.stepScroll": "Percorrer toda a lista em 2 s",
   "Benchmark.stepSearch": "Buscar neste dispositivo",
   "Benchmark.stepFilter": "Filtrar a lista",
   "Benchmark.stepMemory": "Memória usada pela página",
@@ -2704,6 +2711,7 @@ export default {
   "Benchmark.budgetDownload": "Orçamento: menos de 10 s no 4G",
   "Benchmark.budgetSecond": "Orçamento: menos de 1 s",
   "Benchmark.budgetScroll": "Orçamento: menos de 5% de quadros perdidos",
+  "Benchmark.stressTest": "Teste de estresse · Sem meta de desempenho",
   "Benchmark.budgetFast": "Orçamento: menos de 100 ms",
   "Benchmark.noBudget": "Sem orçamento",
   "Benchmark.within": "Dentro do orçamento",
@@ -2915,6 +2923,11 @@ export default {
   },
   "Chat.openRun": "Abrir a execução",
   "Chat.history": "Histórico",
+  "Chat.historyLimit": {
+    "one": "Apenas {count} chat é exibido, o mais recente.",
+    "many": "Apenas os {count} de chats mais recentes são exibidos.",
+    "other": "Apenas os {count} chats mais recentes são exibidos.",
+  },
   "Chat.close": "Fechar",
   "Chat.context": "O que a resposta pode ler",
   "Chat.contextNone": "Nada",
@@ -3392,8 +3405,6 @@ export default {
   "QueueSource.tooling": "Uma correção de alta prioridade nas ferramentas dos agentes.",
   "QueueSource.milestone": "Faz parte do marco {milestone}.",
   "QueueSource.backlog": "Vem do backlog.",
-  "QueueSource.backlogLow": "Vem do backlog, com prioridade baixa.",
-  "QueueSource.backlogSomeday": "Vem do backlog, para algum dia.",
   "QueueSource.unblock": "Vai na frente: {issue} espera por ela.",
   "QueueCount.blocked": {
     "one": "{count} bloqueada",

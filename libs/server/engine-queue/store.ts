@@ -47,6 +47,44 @@ export async function readItems(
   return rows.map(queueItem)
 }
 
+/**
+ * Settlement clears run_id on success. A merge or release instead keeps its parked lead.
+ * Take the latest lead across all names before checking its end, using runs_lead_by_issue.
+ */
+export async function completedLeads(sql: postgres.Sql, names: ReadonlyMap<string, string>) {
+  return await sql<{ issue: string; ended: Date }[]>`
+    SELECT issue, ended_at AS ended FROM (
+      SELECT DISTINCT ON (ref) ref AS issue, lead.*
+      FROM unnest(${[...names.keys()]}::text[], ${[...names.values()]}::text[]) AS names(alias, ref)
+      CROSS JOIN LATERAL (
+        SELECT id, status, started_at, ended_at FROM runs
+        WHERE mode = ${RunMode.Lead} AND lower(issue) = lower(alias)
+        ORDER BY started_at DESC, id DESC LIMIT 1
+      ) lead
+      ORDER BY ref, started_at DESC, id DESC
+    ) latest
+    WHERE ended_at IS NOT NULL AND (status = ${RunStatus.Done} OR
+      (status = ${RunStatus.Parked} AND EXISTS (
+        SELECT 1 FROM queue_items WHERE run_id = latest.id AND status = ${QueueStatus.Done}
+      )))`
+}
+
+/**
+ * A fresh assignment outlives the reopen pass. Its planned_at is later than the completed
+ * lead, including one parked for a merge or release. An unfinished park keeps its run_id.
+ */
+export async function supersededHandoffs(sql: postgres.Sql, names: ReadonlyMap<string, string>) {
+  return await sql<{ issue: string }[]>`
+    SELECT DISTINCT ref AS issue
+    FROM unnest(${[...names.keys()]}::text[], ${[...names.values()]}::text[]) AS names(alias, ref)
+    JOIN queue_items q ON q.issue = ref
+    WHERE EXISTS (
+      SELECT 1 FROM runs r WHERE r.mode = ${RunMode.Lead} AND lower(r.issue) = lower(alias)
+        AND r.status IN (${RunStatus.Done}, ${RunStatus.Parked})
+        AND r.ended_at < q.planned_at AND r.id IS DISTINCT FROM q.run_id
+    )`
+}
+
 /** A `queue_items` row, every column selected, as a {@link QueueItem}. */
 export function queueItem(row: postgres.Row): QueueItem {
   return {
@@ -136,9 +174,10 @@ export async function saveUnlessChanged(
   item: QueueItem,
   now: Date,
   clearHandoff = false,
+  reopened = false,
 ): Promise<boolean> {
   const claimed = item.status === QueueStatus.Claimed
-  const clear = !claimed && (item.status === QueueStatus.Dropped || clearHandoff)
+  const clear = !claimed && (item.status === QueueStatus.Dropped || clearHandoff || reopened)
   const keepRetry = item.status === QueueStatus.Queued && !clearHandoff
   const updated = await tx`
     UPDATE queue_items SET title = ${item.title}, source = ${item.source}, rank = ${item.rank},
@@ -149,7 +188,14 @@ export async function saveUnlessChanged(
         OR (${keepRetry}::boolean AND status = ${QueueStatus.Queued}::int2) THEN lease_until END,
       handoff = CASE WHEN ${clear}::boolean THEN NULL ELSE handoff END,
       watches = CASE WHEN ${clear}::boolean THEN NULL ELSE watches END, updated_at = ${now}
-    WHERE id = ${item.id} AND updated_at IN (${item.updatedAt ?? now}, ${now})`
+      ${
+    reopened
+      ? tx`, planned_at = ${now}, attempts = 0, run_id = NULL,
+        last_run_status = NULL, merges = NULL, releases = NULL`
+      : tx``
+  }
+    WHERE id = ${item.id} AND updated_at IN (${item.updatedAt ?? now}, ${now})
+      AND (NOT ${reopened}::boolean OR status = ${QueueStatus.Done})`
   if (updated.count > 0) return true
   if (item.updatedAt !== null) return false
   const inserted = await tx`
@@ -484,7 +530,8 @@ export async function recordLoadHold(
 
 /** The red streaks the tick has already decided. */
 export async function readRedStreaks(tx: postgres.TransactionSql): Promise<RedMain[]> {
-  const rows = await tx<RedMain[]>`SELECT repo, pipeline, issue FROM tick_red_mains ORDER BY repo`
+  const rows = await tx<RedMain[]>`
+    SELECT repo, pipeline, issue, live FROM tick_red_mains ORDER BY repo`
   return rows.map((row) => ({ ...row }))
 }
 
@@ -494,14 +541,15 @@ export async function readRedStreaks(tx: postgres.TransactionSql): Promise<RedMa
  * left it. `red_main_streaks`, the history, changes only for a row written or deleted here: a streak
  * opens with its first row and ends with its removal. A row's `since` is when it was written, and
  * again when its pipeline changes; a new fix issue on the same pipeline keeps it, as main has been
- * red all along. Answers one line per write left; a removal of a row already deleted gives none.
+ * red all along. A Live takeover also invalidates the shadow pass's pending release decision.
  */
 export async function saveRedStreaks(
   tx: postgres.TransactionSql,
   { write, remove }: Pick<StreakStep, `write` | `remove`>,
   read: readonly RedMain[],
-): Promise<string[]> {
+): Promise<{ lines: string[]; taken: Set<string> }> {
   const before = new Map(read.map((main) => [main.repo, main]))
+  const taken = new Set<string>()
   const lines: string[] = []
   const kept = (repo: string) =>
     lines.push(`kept the red main of ${repo} as it changed during the pass`)
@@ -511,7 +559,7 @@ export async function saveRedStreaks(
       ? await tx`
         UPDATE tick_red_mains SET pipeline = ${pipeline}, issue = ${issue},
           since = CASE WHEN pipeline = ${pipeline} THEN since ELSE now() END
-         WHERE repo = ${repo} AND pipeline = ${was.pipeline}
+         WHERE repo = ${repo} AND NOT live AND pipeline = ${was.pipeline}
            AND issue IS NOT DISTINCT FROM ${was.issue}`
       : await tx`
         INSERT INTO tick_red_mains (repo, pipeline, issue) VALUES (${repo}, ${pipeline}, ${issue})
@@ -529,15 +577,17 @@ export async function saveRedStreaks(
     const was = before.get(repo)
     const deleted = await tx`
       DELETE FROM tick_red_mains WHERE repo = ${repo} AND pipeline = ${was?.pipeline ?? null}
-        AND issue IS NOT DISTINCT FROM ${was?.issue ?? null}`
+        AND NOT live AND issue IS NOT DISTINCT FROM ${was?.issue ?? null}`
     if (deleted.count > 0) {
       await tx`UPDATE red_main_streaks SET ended_at = now()
         WHERE repo = ${repo} AND ended_at IS NULL`
-    } else if ((await tx`SELECT 1 FROM tick_red_mains WHERE repo = ${repo}`).length > 0) {
-      kept(repo)
+    } else {
+      const [current] = await tx`SELECT live FROM tick_red_mains WHERE repo = ${repo}`
+      if (current) kept(repo)
+      if (current?.live) taken.add(repo.split(`/`)[1])
     }
   }
-  return lines
+  return { lines, taken }
 }
 
 /** The last plan's hashes and time, or `null` before the first plan. */
@@ -626,6 +676,13 @@ export const redHeads = (sql: postgres.Sql, now: () => Date): RedHeads => ({
       WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Restarted}`
     return row?.restarts
   },
+  async restartRecord(pr, head) {
+    const [row] = await sql<{ restarts: Restarts | null; at: Date; ended: boolean }[]>`
+      SELECT restarts, at, ended_at IS NOT NULL AS ended
+      FROM ci_red_heads
+      WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Restarted}`
+    return row ?? null
+  },
   advance: (pr, head, key, state) =>
     sql.begin(async (tx) => {
       const before = state === `sending` ? `pending` : `sending`
@@ -679,15 +736,27 @@ export async function readDiagnoses(sql: postgres.Sql): Promise<Map<string, Diag
   return new Map(rows.map(({ pr, key, at }) => [pr, { key, at: at.getTime() }]))
 }
 
-/** Replaces what {@link readDiagnoses} answers with `diagnosed`, all of it or nothing. */
+/**
+ * Stores what a pass changed from `read` ({@link readDiagnoses}) to `diagnosed`, all of it or
+ * nothing. A PR the pass left alone is not written, so it keeps what another pass stored meanwhile.
+ */
 export async function saveDiagnoses(
   sql: postgres.Sql,
+  read: ReadonlyMap<string, Diagnosis>,
   diagnosed: ReadonlyMap<string, Diagnosis>,
 ): Promise<void> {
-  const rows = [...diagnosed].map(([pr, { key, at }]) => ({ pr, key, at: new Date(at) }))
+  const removed = [...read.keys()].filter((pr) => !diagnosed.has(pr))
+  const rows = [...diagnosed].filter(([pr, { key, at }]) => {
+    const before = read.get(pr)
+    return before?.key !== key || before.at !== at
+  }).map(([pr, { key, at }]) => ({ pr, key, at: new Date(at) }))
+  if (!removed.length && !rows.length) return
   await sql.begin(async (tx) => {
-    await tx`DELETE FROM red_diagnoses`
-    if (rows.length) await tx`INSERT INTO red_diagnoses ${tx(rows)}`
+    if (removed.length) await tx`DELETE FROM red_diagnoses WHERE pr IN ${tx(removed)}`
+    if (rows.length) {
+      await tx`INSERT INTO red_diagnoses ${tx(rows)}
+        ON CONFLICT (pr) DO UPDATE SET key = excluded.key, at = excluded.at`
+    }
   })
 }
 
@@ -701,6 +770,14 @@ export async function registeredProjects(
 }
 
 /**
+ * A queued merge can outlive its project settings. A removed row no longer permits a merge.
+ */
+export async function manualOnly(sql: postgres.Sql, project: string): Promise<boolean> {
+  const [row] = await sql`SELECT manual_only FROM queue_projects WHERE project = ${project}`
+  return row?.manual_only ?? true
+}
+
+/**
  * Each project's rule for the checks on a PR's head, from its `queue_projects` row. A project
  * without a row has none here, and merge on green gives it `NO_RULE`.
  */
@@ -709,13 +786,16 @@ export async function checkRules(
 ): Promise<Map<string, CheckRule>> {
   const rows = await sql<({ project: string } & CheckRule)[]>`
     SELECT project, required_checks AS required, merge_without_ci AS "withoutCi",
-           merge_on_green AS merging, merge_all AS "mergeAll"
+           merge_on_green AS merging, merge_all AS "mergeAll", manual_only AS "manualOnly",
+           restart_main AS "restartMain"
       FROM queue_projects`
   return new Map(rows.map((row) => [row.project, {
     required: row.required,
     withoutCi: row.withoutCi,
     merging: row.merging,
     ...(row.mergeAll && { mergeAll: true }),
+    ...(row.manualOnly && { manualOnly: true }),
+    ...(row.restartMain && { restartMain: true }),
   }]))
 }
 
@@ -804,18 +884,19 @@ export async function readRelatedTargets(
   return rows.map((row) => row.ref)
 }
 
-/** One `issue_links` row as a pass read it: its lower-cased pair, its kind and its `at`. */
+/** One `issue_links` row as a pass read it: its lower-cased pair, kind, state and `at`. */
 export interface LinkVersion {
   from: string
   to: string
   kind: string
+  open: boolean
   at: Date
 }
 
 /** Every issue link's {@link LinkVersion}, which {@link saveBlockerStates} writes over. */
 export async function readLinkVersions(tx: postgres.TransactionSql): Promise<LinkVersion[]> {
   const rows = await tx<LinkVersion[]>`
-    SELECT lower(from_issue) AS from, lower(to_issue) AS to, kind, at FROM issue_links`
+    SELECT lower(from_issue) AS from, lower(to_issue) AS to, kind, open, at FROM issue_links`
   return rows.map((row) => ({ ...row }))
 }
 

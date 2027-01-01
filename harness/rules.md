@@ -123,8 +123,9 @@ you file directly. Keep the first visible line unchanged. This record never gran
 Fill in your provider, model and reasoning effort where known. Use `owner-request` for a direct
 request, `daily` or `weekly` for a scheduled review, `incidental` for a finding during other work,
 else `other`. Give the specific public reason in one short sentence. Escape JSON and avoid `--`.
-Omit account and session IDs, secrets, prompts and client details. Where attribution is forbidden,
-keep the record private with the issue URL.
+Omit account and session IDs, secrets, prompts and client details. Add one origin label
+(`origin-owner`, `origin-review` or `origin-agent`) matching `trigger`; if GitHub refuses it,
+file without it. Where attribution is forbidden, keep the record private with the issue URL.
 
 ### Obstacles
 

@@ -2,7 +2,7 @@
  * `deno task engine:dispatch`: the new engine's dispatcher (docs/queue-dispatch.md, "When a pass
  * runs"). Polls the mirror and runs one tick per pass in this process, wired as `engine:tick` wires
  * it, then starts the lead runs the tick decided (`starter.ts`) and merges
- * the gate-passed PRs it found (`merge-green.ts`, through the same `gh` port). Runs until SIGINT or
+ * the gate-passed PRs it found (`merge-green.ts`, through the same GitHub client). Runs until SIGINT or
  * SIGTERM, then ends the pass before its next phase and closes the query, merge and launch lock
  * pools. It is the only engine
  * command that starts runs from the queue or merges: beyond the tick's `gh` and `/usr/bin/cat` it
@@ -13,7 +13,8 @@
  * (`merge-main.ts`), both in `~/.local/state/issuemill/pins`, where a recorded release's
  * bump (`release-bump.ts`) also runs its recipe under `timeout` after reading `jsr.io`, and its
  * checks before the tag (`release-tag.ts`), before it watches the tag's build and JSR and says on
- * the issue that the release is out (`release-publish.ts`); a failed release is resolved once its
+ * the issue that the release is out (`release-publish.ts`); the owner is told of a failed batched
+ * release (`release-batch-record.ts`); a failed release is resolved once its
  * bump PR is closed or JSR shows its version or a newer one (`release-stop.ts`), and
  * `gitleaks`, which scans each test push asked for before it goes to the ntfy server: `ENGINE_NTFY_URL`, or else the
  * `NTFY_URL` of the account tokens file, whose host the task appends to its network permission
@@ -28,7 +29,10 @@
  * sync for an app far behind (`seed-sync.ts`) and a library upgrade for an app that misses one
  * (`library-upgrade.ts`). Each poll, pass or none, it records whether pushes
  * are on and sends the test pushes the API recorded
- * (`engine-pushes/state.ts`, docs/engine-pushes.md, "Push state and test pushes").
+ * (`engine-pushes/state.ts`, docs/engine-pushes.md, "Push state and test pushes"). Beside the
+ * passes it is the one controller of the runs' shared CPU quota (`workstation-cpu-controller.ts`,
+ * docs/engine-runs.md, "Shared CPU budget"): every five seconds it reads the desktops' locks with
+ * `loginctl` and the online CPUs, and sets `app-issuemill.slice`'s quota with `systemctl`.
  *
  * @module
  */
@@ -56,6 +60,7 @@ import {
   type DispatcherDeps,
   ghCli,
   type GitHub,
+  githubHttp,
   giveBackItem,
   holdRecheck,
   holdStore,
@@ -69,6 +74,7 @@ import {
   LEAD_BRIEF_FILE,
   mergeMainer,
   mergeStep,
+  mergeTrainer,
   oldEngineState,
   pinBumper,
   PLAN_BRIEF_FILE,
@@ -78,6 +84,7 @@ import {
   readRelations,
   readSignals,
   recheckedPoll,
+  releaseAlerter,
   releaseBumper,
   releasePublisher,
   releaseResolver,
@@ -87,18 +94,23 @@ import {
   saveAccounts,
   scrubbedRun,
   settleEndedRuns,
+  sqlWeeklyIdeaSyncStore,
   type StarterDeps,
   startingPass,
   sweptRepos,
+  syncWeeklyIdeaLabels,
   usagePoll,
   usageRefresher,
   usageStore,
   watchedRepos,
+  withLocalGit,
 } from "../../libs/server/engine-queue/+lib.ts"
 import { BRIEF_LESSON_KINDS, lessonKinds } from "../../libs/server/engine-lessons/lessons.ts"
 import { claudeCommand } from "../../libs/domain/engine/account.ts"
+import { agyAccounts } from "../../libs/server/engine-runs/agy.ts"
 import {
   activeRuns,
+  agyPath,
   type AppServer,
   BRIEF_MAX_BYTES,
   claudeAgent,
@@ -112,8 +124,15 @@ import {
 } from "../../libs/server/engine-runs/+lib.ts"
 import { pushDueAsks } from "../../libs/server/engine-asks/+lib.ts"
 import { pushStatePoll, pushStateStore } from "../../libs/server/engine-pushes/+lib.ts"
-import { install, warnOwnerCasing } from "../../libs/server/engine-settings/+lib.ts"
-import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
+import {
+  install,
+  readProjectChecks,
+  runWorkstationCpu,
+  warnOwnerCasing,
+  workstationCpuDeps,
+} from "../../libs/server/engine-settings/+lib.ts"
+import { createHostSql, HOST_LOCK_POOL_MAX } from "../../libs/server/db/host-sql.ts"
+import type postgres from "postgres"
 import {
   hostAccountFiles,
   hostEngineDeps,
@@ -141,6 +160,19 @@ export const usageRun =
   (env: EnvReader, exec = runCommand): AccountExec => async (account, argv, { signal }) => {
     const home = env.get(`HOME`)
     if (!home) throw new DiagnosticError(`no sign-in: HOME is not set`)
+    if (account.agyPrimary !== undefined) {
+      const [primary] = await agyAccounts(hostAccountFiles, home, account.account)
+      if (primary !== account.agyPrimary) {
+        throw new DiagnosticError(`no sign-in: invalid Antigravity login`)
+      }
+      signal.throwIfAborted()
+      return await exec(argv, {
+        signal,
+        clearEnv: true,
+        cwd: `/`,
+        env: { ...keptEnv(env), PATH: agyPath(env.get(`PATH`) ?? ``) },
+      })
+    }
     const read = await claudeAgent.readSignIn(hostAccountFiles, home, account.account)
     if (read.signIn === null) {
       // A cause is `readClaudeSignIn`'s own words, never a sign-in file's or an error's text.
@@ -262,7 +294,7 @@ function hostStarter(
   locks: Parameters<typeof hostEngineDeps>[0],
   sql: Parameters<typeof hostEngineDeps>[0],
   home: string,
-  github: Pick<GitHub, `ownIssueThreads`>,
+  github: Pick<GitHub, `ownIssueThreads` | `ensureLabels`>,
 ): StarterDeps {
   const engine = hostEngineDeps(sql, processEnv)
   return {
@@ -276,7 +308,7 @@ function hostStarter(
     giveBack: (runId) => giveBackItem(sql, runId, new Date()),
     readParked: (id) => readParked(sql, id),
     claimParked: (parkedId, runId, now) => claimParked(sql, parkedId, runId, now),
-    ...launchClaims(sql, locks),
+    ...launchClaims(sql, locks, engine.runner),
     planBrief: async () =>
       new TextDecoder().decode(
         await hostFiles.readText(fromFileUrl(PLAN_BRIEF_FILE), BRIEF_MAX_BYTES),
@@ -291,6 +323,7 @@ function hostStarter(
     },
     signals: hostSignals(),
     openLessons: () => lessonKinds(sql, BRIEF_LESSON_KINDS),
+    ensureLabels: (repo, labels) => github.ensureLabels(repo, labels),
     start: (input) => start(engine, input),
     now: () => new Date(),
     home,
@@ -298,13 +331,18 @@ function hostStarter(
   }
 }
 
-/** The tick's scratch commands and GitHub client. */
-export function tickCommands(env: EnvReader, spawn?: CommandSpawner) {
+/**
+ * The tick's scratch commands and GitHub client. The client's reads go over HTTP when `env` holds
+ * the login, and through `gh`, which finds its own, when it does not.
+ */
+export function tickCommands(env: EnvReader, spawn?: CommandSpawner, request = fetch) {
   const run = scrubbedRun(env, spawn)
+  const token = env.get(`GH_TOKEN`)
   let retryAt = 0
-  const github = ghCli(run, undefined, (reset) => {
+  const gh = ghCli(token ? githubHttp(run, { token, fetch: request }) : run, undefined, (reset) => {
     retryAt = reset
   })
+  const github = withLocalGit(gh, run, console.error)
   return { run, github, graphqlReset: () => retryAt }
 }
 
@@ -324,14 +362,19 @@ export async function main(signal: AbortSignal): Promise<number> {
   // The concurrent tick already needs the waiting lock and a free connection for queries.
   const mergeLocks = createHostSql(processEnv)!
   const locks = createHostSql(processEnv)!
-  const updates = new Map<string, Promise<void>>()
-  try {
+  // The CPU budget's own connection, so no pass waits for it and it waits for no pass.
+  const cpuSql = createHostSql(processEnv, 1)!
+  return await runDispatcher(signal, { sql, locks, mergeLocks, cpuSql }, async (updates) => {
     const { run, github, graphqlReset } = tickCommands(processEnv)
     const scratch = {
       run,
       files: runtimeScratchFiles,
       home,
+      withoutCi: async (project: string) => (await readProjectChecks(sql, project)).withoutCi,
     }
+    // A merge's push may take far longer than a stop may wait, so it alone is told of the stop.
+    const mergeMain = mergeMainer({ ...scratch, stop: signal })
+    const mergeTrain = mergeTrainer({ ...scratch, stop: signal })
     for (const line of await clearScratchTrees(scratch, signal)) {
       console.error(`dispatcher: ${line}`)
     }
@@ -366,14 +409,17 @@ export async function main(signal: AbortSignal): Promise<number> {
     // The failed releases first, so one resolved this pass lets the next bump of its repository
     // open; the merge and tag next, so one pass can merge a bump PR and tag it; the tag's build
     // and publish next, which watch the tags of earlier passes.
-    const bumps = async () => [
-      ...await resolver(),
-      ...await tagger(),
-      ...await publisher(),
-      ...await bumper(),
+    const push = hostPusher(sql, processEnv)
+    // Before the resolver, which frees some failed rows at once.
+    const alerter = releaseAlerter(sql, { github: tick.github, push, now: () => new Date() })
+    const bumps = async (target?: string) => [
+      ...await alerter(target),
+      ...await resolver(target),
+      ...await tagger(target),
+      ...await publisher(target),
+      ...await bumper(target),
     ]
     const starter = hostStarter(locks, sql, home, tick.github)
-    const push = hostPusher(sql, processEnv)
     const outage = hostTickOutage(sql, push, () => new Date(), console.error)
     const pushes = async () => {
       await pushStatePoll({
@@ -392,6 +438,11 @@ export async function main(signal: AbortSignal): Promise<number> {
         now: () => new Date(),
         log: console.error,
       })
+      try {
+        await syncWeeklyIdeaLabels(sqlWeeklyIdeaSyncStore(sql), tick.github)
+      } catch (error) {
+        console.error(`engine-dispatch: weekly idea label sync failed:`, error)
+      }
     }
     const recordAccounts = accountsRecorder({
       signedIn: () => offeredAccounts(hostAccountFiles, home),
@@ -404,7 +455,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       store: usageStore(sql),
       now: () => new Date(),
     })
-    const recheckHolds = holdRecheck({
+    const pollCodex = holdRecheck({
       read: (account) => readRateLimits(() => codexAppServer(processEnv)(account)),
       store: holdStore(sql),
       now: () => new Date(),
@@ -437,31 +488,36 @@ export async function main(signal: AbortSignal): Promise<number> {
       () => watchedRepos(sql, install().owner),
       (repos) => tick.github.defaultTips(repos),
     )
-    await dispatch({
+    const deps: DispatcherDeps = {
       graphqlReset,
       // Merge steps share the maps the passes keep, so neither redoes the other's work.
       mains: {
         repos: tips.repos,
-        read: hostMainPipeline(tick.github, async (repo, fresh) => {
-          const tip = await (fresh ? tick.github.defaultTip(repo) : tips.tip(repo))
-          if (tip.branch !== `main`) return
-          const rule = (await checkRules(sql)).get(repo.split(`/`)[1])
-          return { tip: tip.oid, cancel: !!(rule?.merging && rule.mergeAll) }
-        }),
+        read: hostMainPipeline(
+          tick.github,
+          async (repo, fresh) => {
+            const tip = await (fresh ? tick.github.defaultTip(repo) : tips.tip(repo))
+            if (tip.branch !== `main`) return
+            const rule = (await checkRules(sql)).get(repo.split(`/`)[1])
+            return { tip: tip.oid, cancel: !!(rule?.merging && !rule.manualOnly && rule.mergeAll) }
+          },
+          async (repo) => (await checkRules(sql)).get(repo.split(`/`)[1])?.required,
+        ),
         step: (repo) =>
           mergeStep(repo, {
             deps: { ...tick, conflictHolds, previousBases, updates },
             starter,
             log: console.log,
             ci: hostCiReads(),
-            mergeMain: mergeMainer(scratch),
+            mergeMain,
+            mergeTrain,
             checkouts,
             signal,
           }),
       },
       refreshUsage: recheckedPoll(
         usagePoll({ record: recordAccounts, refresh, log: console.error }),
-        recheckHolds,
+        pollCodex,
         console.error,
       ),
       pushes,
@@ -478,20 +534,52 @@ export async function main(signal: AbortSignal): Promise<number> {
           console.log,
           hostCiReads(),
           push,
-          mergeMainer(scratch),
+          mergeMain,
           checkouts,
           bumps,
           signal,
+          mergeTrain,
         )
       },
       ...loopDeps(processEnv, (argv, { signal }) => runCommand(argv, { signal }), signal),
-    }, signal)
+    }
+    return (stop) => dispatch(deps, stop)
+  })
+}
+
+/** Keep CPU control running through the dispatcher's drain, then close all four pools. */
+export async function runDispatcher(
+  signal: AbortSignal,
+  { sql, locks, mergeLocks, cpuSql }: {
+    sql: postgres.Sql
+    locks: postgres.Sql
+    mergeLocks: postgres.Sql
+    cpuSql: postgres.Sql
+  },
+  prepare: (
+    updates: Map<string, Promise<void>>,
+  ) => Promise<(signal: AbortSignal) => Promise<void>>,
+  runCpu = runWorkstationCpu,
+): Promise<number> {
+  const cpuStop = new AbortController()
+  let cpu: Promise<void> | undefined
+  const updates = new Map<string, Promise<void>>()
+  try {
+    const run = await prepare(updates)
+    cpu = runCpu(
+      workstationCpuDeps(cpuSql, cpuStop.signal, (line) => console.error(`dispatcher: ${line}`)),
+      cpuStop.signal,
+    )
+    await run(signal)
     console.error(`dispatcher: stopped`)
     return 0
   } finally {
     // A branch update off the pass ends first: a push without its gate marker loses the gate.
     await Promise.allSettled(updates.values())
+    cpuStop.abort()
+    await cpu
     await Promise.all([
+      cpuSql.end({ timeout: 5 }),
       sql.end({ timeout: 5 }),
       mergeLocks.end({ timeout: 5 }),
       locks.end({ timeout: 5 }),

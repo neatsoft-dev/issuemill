@@ -33,6 +33,7 @@ export const PROJECT_ADD_TEXT = {
     `Use the repository name only: letters, digits, dots, dashes and underscores, up to 100 characters.`,
   failed: `The project was not added. Try again.`,
   pickAccount: `Choose the account its runs sign in as.`,
+  openProject: (name: string) => `Open ${name}`,
   openProjects: `Open Projects`,
 } as const
 

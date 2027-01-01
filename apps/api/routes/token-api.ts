@@ -121,8 +121,16 @@ export interface TokenApiDependencies extends TokenApiBuses {
    */
   limitByToken: MiddlewareHandler<TokenApiContext>
   /**
-   * Logs and reports an error an MCP tool met that its resource answers with 500 or more. The
-   * request log does that for a route's error, but a tool's error is answered with 200.
+   * Adds one to the count of `groupId`'s token API requests for today. Called for every request
+   * with a live token of a group (none for an approval of all groups), before its budget is spent,
+   * so a refused one counts too. When it rejects, the error goes to {@link reportError} and the
+   * request is answered as if it had counted.
+   */
+  countCall(c: Context, groupId: string): Promise<void>
+  /**
+   * Logs and reports an error the token API answers without: one an MCP tool met that its
+   * resource answers with 500 or more (the request log does that for a route's error, but a tool's
+   * error is answered with 200), or a failed {@link countCall}.
    */
   reportError(c: Context, error: unknown): void
 }
@@ -153,11 +161,12 @@ const TOKEN_ERRORS: Record<ApiTokenErrorCode, { status: ContentfulStatusCode; me
 }
 
 /**
- * The API for personal tokens, mounted at `/api/v1` whatever `NOTES` says: the only routes that
- * accept one, and the only thing they accept, except that `/mcp` takes an OAuth token too. A session
- * cookie is ignored here, and a token is ignored everywhere else, so a token can never reach an
- * account action (password, address, deletion, sessions, tokens). Send it as
- * `Authorization: Bearer tpl_…`.
+ * The API for personal tokens, mounted at `/api/v1` whatever `NOTES` says. A personal token is all
+ * these routes accept, except that `/mcp` also takes an OAuth token that `authenticateGrant` knows
+ * (`mountTokenApi` passes one that knows none). A session cookie is ignored here. Outside these
+ * routes only the engine's MCP server (`/api/mcp`, `mcp.ts`) accepts a personal token; the account
+ * routes ignore it, reading only the session, so a token can never reach an account action
+ * (password, address, deletion, sessions, tokens). Send it as `Authorization: Bearer tpl_…`.
  *
  * This is the shell; its routes come from `resources` (`features/token-api-resources.ts`), and a
  * path none of them serves answers 404 to a live token. Each request dispatches the same messages
@@ -170,13 +179,17 @@ const TOKEN_ERRORS: Record<ApiTokenErrorCode, { status: ContentfulStatusCode; me
  *
  * `POST /mcp` serves the resources' MCP tools (docs/mcp.md) behind the same token lookup, rate
  * limits and refusal audit: a tool dispatches the same messages with the same actor, and its
- * errors become the tool's error result in the same words. An OAuth access token issued for it acts
- * as the approval it belongs to; the other routes refuse one as unknown.
+ * errors become the tool's error result in the same words. An OAuth access token that
+ * `authenticateGrant` knows acts as its approval there; the other routes refuse one as unknown.
  *
  * The token is read first. A request without a live token spends its address's budget
  * (`limitByIp`) and gets 429 once that is spent; a live token spends only its own (`limitByToken`),
  * so strangers behind the same address as the owner, or a proxy that gives everyone one address,
  * never lock the owner's token out (spy4x/seed#1053).
+ *
+ * Every request with a live personal token, or a grant that `authenticateGrant` knows, adds one to
+ * its group's count for the UTC day, even a 403, 404 or 429; a token with no group counts nothing,
+ * and neither does `/api/mcp`. A failed count is reported and the request goes on.
  *
  * No origin check: the browser never attaches the header on its own, so another site cannot make
  * it send one.
@@ -210,6 +223,13 @@ export function createTokenApiRoute(
       })
     }
     c.set("apiToken", token)
+    if (token.groupId !== null) {
+      try {
+        await dependencies.countCall(c, token.groupId)
+      } catch (error) {
+        dependencies.reportError(c, error)
+      }
+    }
     return await next()
   }
   const mcp = createTokenMcpServer(dependencies, resources, answer)

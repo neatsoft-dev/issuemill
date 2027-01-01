@@ -5,8 +5,10 @@
  * ({@link prepareCheckout}): when main is ahead of the commit the state file records as deployed,
  * its checks are green and the clone is clean, it fast-forwards the clone, decrypts the env files
  * and runs `deno task deploy`, which reloads the units itself. The hourly suite and the
- * push must pass on the same pinned main commit. A clean checkout left off main, whose
- * head main contains, goes back to main first, but only when that commit is not deployed and has not failed twice. Every decision is
+ * push must pass on the same pinned main commit. The suite runs only the steps that the changes
+ * since the last green commit need, and every step in any doubt ({@link releaseTarget}).
+ * A clean checkout left off main, whose head main contains, goes back to main first, but only when
+ * that commit is not deployed and has not failed twice. Every decision is
  * {@link decide}'s, from facts the pass gathers; the rest only runs commands, each with a
  * deadline. A pass that deploys nothing, or fails, records why in the state file; when one reason
  * holds for an hour while main is ahead, or a failing pass, which cannot tell, fails for an hour,
@@ -23,6 +25,7 @@ import { dirname, fromFileUrl } from "@std/path"
 import { type } from "arktype"
 import { BodyReadTimeoutError } from "@spy4x/net/bounded-body"
 import { atomicWriteJson, readJsonFile } from "@spy4x/platform/server/atomic-json"
+import { decryptValue, isAge64Value, parseEnvFile } from "@spy4x/server/env-age64"
 import type { FileSystemPort } from "@spy4x/platform/server/ports"
 import {
   type EnvReader,
@@ -49,12 +52,14 @@ import {
   type MainCommit,
   PipelineRepo,
   quote,
+  recoveredTests,
   RED,
   RUNNING,
   tokenOf,
   UNFINISHED,
   woodpecker,
 } from "../../libs/server/engine-queue/+lib.ts"
+import { issueHeader, originLabel } from "../../libs/server/engine-queue/issue-origin.ts"
 import {
   AGE_KEY,
   CHECKOUT_DIR,
@@ -64,15 +69,19 @@ import {
   SHARE_DIR,
   STATE_DIR,
 } from "../../libs/domain/engine/machine-names.ts"
+import { issuemillRepo } from "../../libs/server/engine-settings/install.ts"
+import { CI_STEPS, neededSteps } from "./affected.ts"
 import { accountsFile } from "./engine-run.ts"
+import type { Git } from "./git-at.ts"
 import { POSTGRES_UPGRADE_NEEDED } from "./postgres-data.ts"
 
 /**
  * Fixed permissions for `engine:update`. The task also grants network access to the configured
  * Woodpecker host. The pass reads the accounts file for its Woodpecker token. It reads and
- * writes only its clone and state and reads the hold at their `HOME` defaults ({@link updatePaths}),
- * and reads the main checkout's age key, whose path `engine-read-paths.ts` appends from
- * `ENGINE_CODE_ROOT`. `timeout` bounds the deploy ({@link deploy}).
+ * writes only its clone, optional external env repo (`env-repo`) and state and reads the hold at
+ * their `HOME` defaults ({@link updatePaths}), and reads the main checkout's age key, whose path
+ * `engine-read-paths.ts` appends from `ENGINE_CODE_ROOT`. `timeout` bounds the deploy
+ * ({@link deploy}).
  */
 export const PERMISSIONS = [
   `--no-prompt`,
@@ -172,22 +181,82 @@ export type ChecksRead =
   | { missing: true }
   | { error: string }
 
+const PUSH_CONTEXT = `ci/woodpecker/push/ci`
+
 /** A green rollup alone can be a nightly check with no push build at all. */
 function mainChecks(target: string, commits: MainCommit[], beforeRun = false): ChecksRead {
   const commit = commits.find(({ oid }) => oid === target)
   if (!commit) return { missing: true }
-  const push = commit.contexts.filter(({ context }) => context === `ci/woodpecker/push/ci`)
+  const push = commit.contexts.filter(({ context }) => context === PUSH_CONTEXT)
   // A previous manual failure must be retestable. A push in flight can finish alongside browsers.
-  // After the run require both the complete rollup and the named push to be green.
+  // Only releaseChecks can verify a cancelled push after the run.
   if (
     beforeRun && push.length === 1 && (UNFINISHED.includes(push[0].state) ||
       (push[0].state === MAIN_GREEN &&
-        commit.contexts.some(({ context }) => context === `ci/woodpecker/manual/ci-browser`)))
+        commit.contexts.some(({ context }) => context === `ci/woodpecker/manual/ci`)))
   ) return { state: MAIN_GREEN }
   if (commit.state === MAIN_GREEN && (push.length !== 1 || push[0].state !== MAIN_GREEN)) {
     return { error: `no green main push` }
   }
   return { state: commit.state }
+}
+
+const Contexts = type({
+  totalCount: `number.integer`,
+  nodes: type({ context: `string`, state: `string`, description: `string | null` })
+    .or({ name: `string`, status: `string`, conclusion: `string | null` }).array(),
+})
+const ExactChecks = type({
+  data: {
+    repository: { object: { oid: type(COMMIT), statusCheckRollup: { contexts: Contexts } } },
+  },
+  "errors?": `never`,
+})
+
+/** History omits old commits and the description distinguishing cancellation from other errors. */
+async function releaseChecks(
+  deps: UpdateDeps,
+  target: string,
+  images: boolean,
+): Promise<ChecksRead> {
+  const repo = issuemillRepo()
+  const commits = await deps.github.mainCommits(repo)
+  const checks = mainChecks(target, commits)
+  const commit = commits.find(({ oid }) => oid === target)
+  if (commit) {
+    const pushes = commit.contexts.filter(({ context }) => context === PUSH_CONTEXT)
+    if (!images || pushes.length !== 1 || pushes[0].state !== `ERROR`) return checks
+  }
+
+  const [owner, name] = repo.split(`/`)
+  const query = `query { repository(owner:"${owner}",name:"${name}") {
+    object(expression:"${target}") { ... on Commit { oid statusCheckRollup {
+      contexts(first:100) { totalCount nodes {
+        ... on StatusContext { context state description }
+        ... on CheckRun { name status conclusion }
+      } }
+    } } }
+  } }`
+  const read = await output(deps, [`gh`, `api`, `graphql`, `-f`, `query=${query}`])
+    .then((text) => ExactChecks(JSON.parse(text)))
+    .catch(() => null)
+  if (!read || read instanceof type.errors) return { error: `invalid commit checks` }
+  const { oid, statusCheckRollup: { contexts } } = read.data.repository.object
+  if (oid !== target || contexts.nodes.length !== contexts.totalCount) {
+    return { error: `incomplete commit checks` }
+  }
+  let pushes = 0
+  const passed = contexts.nodes.every((node) => {
+    if (`name` in node) {
+      return node.name !== PUSH_CONTEXT && node.status === `COMPLETED` &&
+        node.conclusion === MAIN_GREEN
+    }
+    if (node.context !== PUSH_CONTEXT) return node.state === MAIN_GREEN
+    pushes++
+    return node.state === MAIN_GREEN ||
+      (images && node.state === `ERROR` && node.description === `Pipeline was canceled`)
+  })
+  return { state: passed && pushes === 1 ? MAIN_GREEN : `FAILURE` }
 }
 
 /** Everything {@link decide} needs, gathered by one pass. */
@@ -233,7 +302,9 @@ const skip = (reason: SkipReason, why: string): UpdateAction => ({
 /** Why the checks of `short` hold the deploy, or `null` when they are all finished and green. */
 function checksHold(short: string, checks: ChecksRead): string | null {
   if (`error` in checks) return `the checks of ${short} could not be read: ${checks.error}`
-  if (`missing` in checks) return `${short} is not among the newest commits of ${REPO} on GitHub`
+  if (`missing` in checks) {
+    return `${short} is not among the newest commits of ${issuemillRepo()} on GitHub`
+  }
   const { state } = checks
   if (state === MAIN_GREEN) return null
   if (state === null) return `${short} has no checks`
@@ -253,8 +324,8 @@ export function decide(facts: Facts): UpdateAction {
       `${short} failed to deploy ${state.failures} times; waiting for a newer commit`,
     )
   }
-  if (!isRepoOrigin(facts.originUrl)) {
-    return skip(SkipReason.Origin, `the checkout's origin is not ${REPO}`)
+  if (!isRepoOrigin(facts.originUrl, issuemillRepo())) {
+    return skip(SkipReason.Origin, `the checkout's origin is not ${issuemillRepo()}`)
   }
   if (facts.branch !== `main`) {
     // An agent's `git checkout origin/main` leaves a clean detached head that main contains:
@@ -353,6 +424,13 @@ export function afterDeploy(
 /** The house result of one pass. */
 export type PassResult = { success: true; output: string } | { success: false; error: string }
 
+/** Where the encrypted production env file lives when supplied outside the app checkout. */
+export interface EnvRepoConfig {
+  url: string
+  file: string
+  dir: string
+}
+
 /** What one pass needs from the machine. */
 export interface UpdateDeps {
   /** The update's own clone of {@link REPO}, which no session works in ({@link updatePaths}). */
@@ -364,6 +442,8 @@ export interface UpdateDeps {
   installation: string
   /** The main checkout's age key, copied into the clone; `null` when there is none to copy. */
   key: string | null
+  /** Optional external repo holding the encrypted prod env file; `null` keeps in-repo decrypt. */
+  envRepo: EnvRepoConfig | null
   /** The file in which a deploy says why the engine stays held (deploy-hold.sh). */
   hold: string
   /** Only the operator creates or removes this file to pause automatic deploys. */
@@ -372,7 +452,7 @@ export interface UpdateDeps {
   fs: Pick<FileSystemPort, `exists` | `readText` | `writeText` | `rename` | `remove` | `mkdirp`>
   /** Runs `argv` in `cwd`, by default the clone, and kills it after `ms`. */
   run(argv: string[], ms: number, cwd?: string): Promise<RunCommandResult>
-  issues: Pick<GitHub, `openIssueByTitle` | `commentIssue` | `createIssue`>
+  issues: Pick<GitHub, `openIssueByTitle` | `commentIssue` | `createIssue` | `viewIssue`>
   releaseTarget: typeof releaseTarget
   ci: ConditionHost
   github: Pick<GitHub, `mainCommits`>
@@ -418,7 +498,7 @@ export async function gather(deps: UpdateDeps, state: UpdateState): Promise<Fact
     DEADLINE_MS.git,
   )
   const dirty = (await output(deps, [`git`, `status`, `--porcelain`])) !== ``
-  const checks = await deps.github.mainCommits(REPO)
+  const checks = await deps.github.mainCommits(issuemillRepo())
     .then((commits) => mainChecks(target, commits, true))
     .catch((error) => ({ error: message(error) }))
   const ancestor = await deps.run(
@@ -450,8 +530,8 @@ export async function gather(deps: UpdateDeps, state: UpdateState): Promise<Fact
   }
 }
 
-/** Where {@link prepareCheckout} clones {@link REPO} from, over SSH as the unit fetches. */
-const CLONE_URL = `git@github.com:${REPO}.git`
+/** Where {@link prepareCheckout} clones the active Issuemill repository from, over SSH. */
+const cloneUrl = () => `git@github.com:${issuemillRepo()}.git`
 
 /** Logs one step of a pass. */
 const logStep = (deps: UpdateDeps, step: string, success: boolean) =>
@@ -466,12 +546,93 @@ function logOutput(deps: UpdateDeps, step: string, result: RunCommandResult) {
   deps.log(`stdout:\n${result.stdout}\nstderr:\n${result.stderr}`)
 }
 
+const AGE_IDENTITY = /^AGE-SECRET-KEY-1[A-Z0-9]+$/
+const PROD_ENV_FILE = `infra/envs/.env.prod`
+
+/** Clones the external env repo on first use, otherwise verifies origin and fast-forwards it. */
+async function syncEnvRepo(deps: UpdateDeps, envRepo: EnvRepoConfig): Promise<void> {
+  if (!(await deps.fs.exists(`${envRepo.dir}/.git`))) {
+    const parent = dirname(envRepo.dir)
+    await deps.fs.mkdirp(parent)
+    const argv = [`git`, `clone`, `--quiet`, `--`, envRepo.url, envRepo.dir]
+    const result = await deps.run(argv, DEADLINE_MS.clone, parent)
+    logStep(deps, `git clone env-repo`, result.success)
+    if (!result.success) logOutput(deps, `git clone env-repo`, result)
+    if (!result.success) throw new Error(`git clone env-repo failed: ${said(result)}`)
+    return
+  }
+  const origin = await deps.run(
+    [`git`, `remote`, `get-url`, `origin`],
+    DEADLINE_MS.git,
+    envRepo.dir,
+  )
+  if (!origin.success || origin.stdout.trim() !== envRepo.url) {
+    logStep(deps, `git remote env-repo`, false)
+    throw new Error(`env repo origin does not match ENGINE_ENV_REPO`)
+  }
+  const fetched = await deps.run(
+    [`git`, `fetch`, `--quiet`, `origin`],
+    DEADLINE_MS.fetch,
+    envRepo.dir,
+  )
+  logStep(deps, `git fetch env-repo`, fetched.success)
+  if (!fetched.success) logOutput(deps, `git fetch env-repo`, fetched)
+  if (!fetched.success) throw new Error(`git fetch env-repo failed: ${said(fetched)}`)
+  const merged = await deps.run(
+    [`git`, `merge`, `--ff-only`, `--quiet`, `@{u}`],
+    DEADLINE_MS.git,
+    envRepo.dir,
+  )
+  logStep(deps, `git merge env-repo`, merged.success)
+  if (!merged.success) logOutput(deps, `git merge env-repo`, merged)
+  if (!merged.success) throw new Error(`git merge env-repo failed: ${said(merged)}`)
+}
+
+/**
+ * Decrypts `envRepo.file` with the clone's age key into `infra/envs/.env.prod` (mode 0600)
+ * without copying any `.age` file into the checkout. Never includes key or value text in errors.
+ */
+async function decryptExternalEnv(deps: UpdateDeps, envRepo: EnvRepoConfig): Promise<void> {
+  const keyText = await deps.fs.readText(`${deps.checkout}/${AGE_KEY}`)
+  const identity = keyText?.split(`\n`).map((line) => line.trim()).find((line) =>
+    line !== `` && !line.startsWith(`#`) && AGE_IDENTITY.test(line)
+  )
+  if (!identity) throw new Error(`age key missing or invalid`)
+  const raw = await deps.fs.readText(`${envRepo.dir}/${envRepo.file}`)
+  if (raw === null) throw new Error(`external env file not found: ${envRepo.file}`)
+  const lines: string[] = []
+  for (const entry of parseEnvFile(raw, envRepo.file)) {
+    if (!entry.assignment || entry.assignment.value === ``) {
+      lines.push(entry.raw)
+      continue
+    }
+    if (!isAge64Value(entry.assignment.value)) {
+      throw new Error(
+        `external env file ${envRepo.file} contains unencrypted value for ${entry.assignment.key}`,
+      )
+    }
+    const plain = await decryptValue(entry.assignment.value, identity)
+    if (/[\r\n]/.test(plain)) {
+      throw new Error(`decrypted value for ${entry.assignment.key} contains a line break`)
+    }
+    lines.push(`${entry.assignment.prefix}${plain}`)
+  }
+  const dest = `${deps.checkout}/${PROD_ENV_FILE}`
+  const temp = `${dest}.new`
+  await deps.fs.mkdirp(dirname(dest))
+  await deps.fs.remove(temp)
+  await deps.fs.writeText(temp, lines.join(`\n`), { mode: 0o600 })
+  await deps.fs.rename(temp, dest)
+  logStep(deps, `decrypt external env`, true)
+}
+
 /**
  * Makes the update's own clone when it has none, then copies the main checkout's age key into it
- * when the two differ, so `env:decrypt` works there and a rotated key follows, and decrypts the
- * env files with it. A missing main checkout or key leaves the clone's key as it is. The key is
- * written to a new file, mode 0600, and renamed over the old one, so it never lies open; its
- * content is never logged. Throws, naming the command, when the clone or the decrypt fails.
+ * when the two differ, so decryption works there and a rotated key follows, and decrypts the
+ * prod env file (from `envRepo` when configured, otherwise via `env:decrypt`). A missing main
+ * checkout or key leaves the clone's key as it is. The key is written to a new file, mode 0600,
+ * and renamed over the old one, so it never lies open; its content is never logged. Throws,
+ * naming the command, when the clone or the decrypt fails.
  */
 async function prepareCheckout(deps: UpdateDeps): Promise<void> {
   const { checkout, fs } = deps
@@ -479,7 +640,7 @@ async function prepareCheckout(deps: UpdateDeps): Promise<void> {
     // The clone runs beside its folder, which does not exist yet.
     const parent = dirname(checkout)
     await fs.mkdirp(parent)
-    const argv = [`git`, `clone`, `--quiet`, CLONE_URL, checkout]
+    const argv = [`git`, `clone`, `--quiet`, cloneUrl(), checkout]
     const result = await deps.run(argv, DEADLINE_MS.clone, parent)
     logStep(deps, `git clone`, result.success)
     if (!result.success) logOutput(deps, `git clone`, result)
@@ -495,8 +656,13 @@ async function prepareCheckout(deps: UpdateDeps): Promise<void> {
   await fs.writeText(temp, key, { mode: 0o600 })
   await fs.rename(temp, target)
   logStep(deps, `copy the age key`, true)
-  // Proves a new key decrypts the clone's env files before the pass gathers or deploys; the
+  // Proves a new key decrypts the prod env file before the pass gathers or deploys; the
   // deploy decrypts again after its fast-forward.
+  if (deps.envRepo) {
+    await syncEnvRepo(deps, deps.envRepo)
+    await decryptExternalEnv(deps, deps.envRepo)
+    return
+  }
   const argv = [`deno`, `task`, `env:decrypt`]
   const result = await deps.run(argv, DEADLINE_MS.decrypt)
   logStep(deps, argv.join(` `), result.success)
@@ -603,17 +769,29 @@ async function deploy(
     `deploy`,
   ]
   const deployMs = DEADLINE_MS.deploy + 40_000
-  const preSteps: [argv: string[], ms: number][] = [
-    [[`git`, `merge`, `--ff-only`, `--quiet`, commit], DEADLINE_MS.git],
-    [[`deno`, `task`, `env:decrypt`], DEADLINE_MS.decrypt],
-  ]
-  for (const [argv, ms] of preSteps) {
-    const result = await deps.run(argv, ms)
-    const step = withoutTimeout(argv).slice(0, 3).join(` `)
-    logStep(deps, step, result.success)
-    if (!result.success) {
-      logOutput(deps, step, result)
-      return { error: `${step}: ${said(result)}`, upgradeFailed: false }
+  const mergeArgv = [`git`, `merge`, `--ff-only`, `--quiet`, commit]
+  const merge = await deps.run(mergeArgv, DEADLINE_MS.git)
+  const mergeStep = mergeArgv.slice(0, 3).join(` `)
+  logStep(deps, mergeStep, merge.success)
+  if (!merge.success) {
+    logOutput(deps, mergeStep, merge)
+    return { error: `${mergeStep}: ${said(merge)}`, upgradeFailed: false }
+  }
+  if (deps.envRepo) {
+    try {
+      await syncEnvRepo(deps, deps.envRepo)
+      await decryptExternalEnv(deps, deps.envRepo)
+    } catch (error) {
+      return { error: `decrypt external env: ${message(error)}`, upgradeFailed: false }
+    }
+  } else {
+    const decryptArgv = [`deno`, `task`, `env:decrypt`]
+    const decrypt = await deps.run(decryptArgv, DEADLINE_MS.decrypt)
+    const decryptStep = decryptArgv.slice(0, 3).join(` `)
+    logStep(deps, decryptStep, decrypt.success)
+    if (!decrypt.success) {
+      logOutput(deps, decryptStep, decrypt)
+      return { error: `${decryptStep}: ${said(decrypt)}`, upgradeFailed: false }
     }
   }
   const first = await deps.run(deployArgv, deployMs)
@@ -746,7 +924,8 @@ async function recordSkip(
   }
   await deps.writeState({ ...after, held: { ...after.held, pushed: true, pushedAt: deps.now() } })
   const since = new Date(after.held.since).toISOString()
-  const body = `The engine update has deployed nothing of ${REPO} since ${since}: ${why}. ` +
+  const body = `The engine update has deployed nothing of ${issuemillRepo()} since ${since}: ` +
+    `${why}. ` +
     READ_WHY
   if (!(await push(deps, `--urgent`, `issuemill: update stuck`, body))) {
     await deps.writeState(after)
@@ -785,19 +964,136 @@ const Suite = Manual.and({
     ),
   }).array().or(`null`),
 })
+/** The run being waited on; `scopes` are the steps it was limited to, absent for the whole suite. */
+const Pending = Manual.and({ "base?": type(COMMIT), "scopes?": `string[]` })
 const Gate = type({
   hour: `number.integer`,
   last: type(COMMIT).or(`null`),
   green: type(COMMIT).or(`null`),
-  pending: Manual.or(`null`),
+  "greenImages?": type(COMMIT).or(`null`),
+  pending: Pending.or(`null`),
   waiting: type(COMMIT).or(`null`),
+  "waitingImages?": type(COMMIT).or(`null`),
 })
+const IMAGES = [`image-api`, `image-spa-prod`, `image-admin-prod`, `image-mpa-prod`]
 const REQUIRED = {
   ci: [`check`, `secrets`, `integration`, `runtimes`],
   "ci-browser": [`browser`, `lighthouse`],
   "e2e-nightly": [`e2e-full`],
 }
 const TITLE = `Repair Issuemill's hourly main suite`
+/** A recovered test blocks nothing, so it has its own issue, apart from the red suite's. */
+const FLAKY_TITLE = `Repair flaky tests in Issuemill's hourly suite`
+/** The step of each workflow that runs Playwright. */
+const PLAYWRIGHT_STEPS: Record<string, string> = {
+  "ci-browser": `browser`,
+  "e2e-nightly": `e2e-full`,
+}
+/** The most test names one report lists. */
+const MAX_NAMES = 40
+
+/** Test names from a CI log as a list: bounded, and unable to mention anyone or open markup. */
+const nameList = (names: readonly string[]) =>
+  [...new Set(names)].slice(0, MAX_NAMES).map((name) =>
+    `- ${quote(name, 180).replaceAll(`@`, `＠`).replaceAll(`<`, `&lt;`).replaceAll(`![`, `&#33;[`)}`
+  ).join(`\n`)
+
+/**
+ * Record the tests a retry turned green, once per pipeline, whether the suite passed or not.
+ * Returns one reason per Playwright step whose retry log is missing, unreadable, empty, or
+ * incomplete so a green hourly suite cannot deploy without verified retry evidence.
+ */
+async function reportRecovered(
+  deps: UpdateDeps,
+  id: number,
+  run: typeof Suite.infer,
+): Promise<string[]> {
+  const ci = hostCiPipelines(deps.ci)
+  const found = new Set<string>()
+  const problems: string[] = []
+  let complete = true
+  for (const flow of run.workflows ?? []) {
+    for (const step of flow.children ?? []) {
+      if (PLAYWRIGHT_STEPS[flow.name] !== step.name) continue
+      if (!step.id) {
+        deps.log(
+          `no log for ${flow.name} ${step.name} of pipeline ${run.number}: recovered tests unread`,
+        )
+        problems.push(`${flow.name} ${step.name}: retry log missing step id`)
+        continue
+      }
+      const log = await ci.stepLog({ id: String(id), number: String(run.number) }, step.id)
+      if (!log?.length) {
+        deps.log(
+          `no log for ${flow.name} ${step.name} of pipeline ${run.number}: recovered tests unread`,
+        )
+        problems.push(`${flow.name} ${step.name}: retry log unreadable`)
+        continue
+      }
+      const read = recoveredTests(log)
+      for (const test of read.tests) found.add(test)
+      if (!read.complete) {
+        complete = false
+        problems.push(`${flow.name} ${step.name}: retry result incomplete`)
+      }
+    }
+  }
+  if (!found.size && complete) return problems
+  const marker = `<!-- recovered-tests ${run.number} -->`
+  const left = found.size - MAX_NAMES
+  const notes = [
+    left > 0 ? `${left} more names left out.` : ``,
+    complete ? `` : `Some names could not be read. Check pipeline ${run.number}.`,
+  ].filter(Boolean)
+  const body = `<!-- agent -->
+${marker}
+## In short
+
+Hourly pipeline ${run.number} on ${run.commit} had tests that failed, then passed on a retry.
+
+## Why it matters
+
+A retry hides an unreliable test behind a green result.
+
+## What I suggest
+
+Find why each test below failed the first time and repair it.
+
+## Done when
+
+- [ ] Each listed test passes on its first try in the hourly suite.
+
+<details><summary>Evidence</summary>
+
+${[nameList([...found]), ...notes].filter(Boolean).join(`\n\n`)}
+
+</details>`
+  await postReport(deps.issues, FLAKY_TITLE, `p1-tooling`, `flaky`, marker, body)
+  return problems
+}
+
+/** A poll after a lost save can repeat a report. Only the owner's posts count. */
+async function postReport(
+  issues: UpdateDeps[`issues`],
+  title: string,
+  priority: string,
+  source: `flaky` | `checks`,
+  marker: string,
+  body: string,
+) {
+  const repo = issuemillRepo()
+  const owner = repo.split(`/`)[0]
+  const ref = await issues.openIssueByTitle(repo, title, owner)
+  if (!ref) {
+    const created = body.replace(/^<!-- agent -->/, issueHeader(source))
+    await issues.createIssue(repo, title, created, [`bug`, priority, originLabel(source)])
+    return
+  }
+  const issue = await issues.viewIssue(ref)
+  const ours = issue.comments.filter(({ author }) => author?.login === owner)
+  if ([issue, ...ours].some((post) => post.body.includes(marker))) return
+  await issues.commentIssue(ref, body)
+}
 
 /** Publish only bounded test names and the exact comparison, never logs or commit messages. */
 async function reportSuite(
@@ -805,8 +1101,9 @@ async function reportSuite(
   id: number,
   run: typeof Suite.infer,
   green: string | null,
+  reasons: readonly string[] = [],
 ) {
-  const failed = []
+  const failed: string[] = [...reasons]
   const ci = hostCiPipelines(deps.ci)
   for (const flow of run.workflows ?? []) {
     for (const step of flow.children ?? []) {
@@ -819,10 +1116,10 @@ async function reportSuite(
   }
   const from = green ?? (await deps.readState()).deployed
   const changes = from ? `compare/${from}...${run.commit}` : `commits/${run.commit}`
-  const names = [...new Set(failed)].slice(0, 40).map((name) =>
-    `- ${quote(name, 180).replaceAll(`@`, `＠`).replaceAll(`<`, `&lt;`)}`
-  )
+  const names = nameList(failed)
+  const marker = `<!-- hourly-suite ${run.number} -->`
   const body = `<!-- agent -->
+${marker}
 ## In short
 
 Hourly pipeline ${run.number} failed on ${run.commit}. Merges continue.
@@ -833,7 +1130,7 @@ This commit cannot go live.
 
 ## What I suggest
 
-Check the [commits since the last green run](https://github.com/${REPO}/${changes}) and repair the failure.
+Check the [commits since the last green run](https://github.com/${issuemillRepo()}/${changes}) and repair the failure.
 
 ## Done when
 
@@ -841,12 +1138,10 @@ Check the [commits since the last green run](https://github.com/${REPO}/${change
 
 <details><summary>Evidence</summary>
 
-${names.join(`\n`) || `No test names available. Check pipeline ${run.number}.`}
+${names || `No test names available. Check pipeline ${run.number}.`}
 
 </details>`
-  const ref = await deps.issues.openIssueByTitle(REPO, TITLE, REPO.split(`/`)[0])
-  if (ref) await deps.issues.commentIssue(ref, body)
-  else await deps.issues.createIssue(REPO, TITLE, body, [`bug`, `p1-critical`])
+  await postReport(deps.issues, TITLE, `p1-critical`, `checks`, marker, body)
 }
 
 /** Identify the suite request whether it stalled before or after the headers arrived. */
@@ -862,6 +1157,54 @@ async function suiteRequest(step: string, ...args: Parameters<typeof woodpecker>
     }
     throw error
   }
+}
+
+/** Git in the update's clone, for {@link neededSteps}. */
+const gitIn = (deps: UpdateDeps): Git => async (args) => {
+  const result = await deps.run([`git`, ...args], DEADLINE_MS.git)
+  if (!result.success) throw new Error(`git ${args[0]} failed: ${said(result)}`)
+  return result.stdout
+}
+
+/**
+ * The CI steps that the changes from `base` to `commit` need, or `null` when only the whole suite
+ * is safe: git cannot tell, or the table of steps changed since the deployed commit, whose copy
+ * this pass runs and CI's `check` would not agree with.
+ */
+async function neededFor(
+  deps: UpdateDeps,
+  base: string | undefined,
+  commit: string,
+): Promise<Set<string> | null> {
+  const { deployed } = await deps.readState()
+  if (!deployed) return null
+  const argv = [`git`, `diff`, `--quiet`, deployed, commit, `--`, `infra/scripts/affected.ts`]
+  if (!(await deps.run(argv, DEADLINE_MS.git)).success) return null
+  const { steps, reason } = await neededSteps(base, gitIn(deps), commit)
+  return reason ? null : steps
+}
+
+/** What an hourly run of `commit` may be limited to, or `undefined` for the whole suite. */
+async function scopeFor(deps: UpdateDeps, gate: typeof Gate.infer, commit: string) {
+  const base = gate.green
+  if (!base) return
+  const steps = await neededFor(deps, base, commit)
+  if (!steps) return
+  // Skipping an image step is safe only when the base's images are proven.
+  if (gate.greenImages !== base) { for (const image of IMAGES) steps.add(image) }
+  const all = Object.keys(CI_STEPS)
+  const scopes = all.filter((step) => steps.has(step))
+  return scopes.length < all.length ? { base, scopes } : undefined
+}
+
+/** Whether the run's scopes hold every step its commit needs: main can move before a start. */
+async function covers(deps: UpdateDeps, run: typeof Pending.infer & { scopes: string[] }) {
+  const argv = [`git`, `cat-file`, `-e`, `${run.commit}^{commit}`]
+  if (!(await deps.run(argv, DEADLINE_MS.git)).success) {
+    await deps.run([`git`, `fetch`, `--quiet`, `origin`, `main`], DEADLINE_MS.fetch)
+  }
+  const steps = await neededFor(deps, run.base, run.commit)
+  return steps !== null && [...steps].every((step) => run.scopes.includes(step))
 }
 
 /** Resume a queued run after a timeout. Only a complete, matching pipeline can advance green. */
@@ -887,21 +1230,47 @@ async function finishSuite(
       await new Promise((resolve) => setTimeout(resolve, 30_000))
       continue
     }
-    const passed = read.status === `success` && Object.entries(REQUIRED).every(([flow, steps]) => {
-      const matches = read.workflows?.filter(({ name }) => name === flow)
-      return matches?.length === (flow === `e2e-nightly` ? 2 : 1) &&
-        matches.every((found) =>
-          found.state === `success` &&
-          steps.every((name) =>
-            found.children?.find((step) => step.name === name)?.state === `success`
+    const { scopes } = run
+    // A limited run must pass each step it named, images included; any other run all of REQUIRED.
+    const required = scopes
+      ? {
+        ...REQUIRED,
+        ci: [...REQUIRED.ci, ...IMAGES],
+        "ci-browser": [`ready`, ...REQUIRED[`ci-browser`]],
+      }
+      : REQUIRED
+    const suitePassed = read.status === `success` &&
+      Object.entries(required).every(([flow, every]) => {
+        const steps = scopes ? every.filter((step) => scopes.includes(step)) : every
+        if (!steps.length) return true
+        const matches = read.workflows?.filter(({ name }) => name === flow)
+        return matches?.length === (flow === `e2e-nightly` ? 2 : 1) &&
+          matches.every((found) =>
+            found.state === `success` &&
+            steps.every((name) =>
+              found.children?.find((step) => step.name === name)?.state === `success`
+            )
           )
-        )
-    })
+      })
+    const problems = await reportRecovered(deps, id, read)
+    const passed = suitePassed && problems.length === 0
     gate.waiting = passed ? run.commit : null
+    const children = read.workflows?.find(({ name }) => name === `ci`)?.children
+    // An image step a limited run left out was proven at its base ({@link scopeFor}).
+    gate.waitingImages = passed && (scopes !== undefined || IMAGES.every((name) => {
+        const matches = children?.filter((step) => step.name === name)
+        return matches?.length === 1 && matches[0].state === `success`
+      }))
+      ? run.commit
+      : null
     if (!passed) {
-      await reportSuite(deps, id, read, gate.green)
-      if (gate.green === run.commit) gate.green = null
+      await reportSuite(deps, id, read, gate.green, suitePassed ? problems : [])
       deps.log(`${label} failed or incomplete`)
+    }
+    // Retesting the same SHA replaces its previous evidence, even while the push is pending.
+    if (gate.green === run.commit) {
+      gate.green = null
+      gate.greenImages = null
     }
     gate.last = run.commit
     gate.pending = null
@@ -912,13 +1281,15 @@ async function finishSuite(
 
 /**
  * The timer and hotfix command hold the same lock. Remember both the last run and
- * last success so a red tip neither runs repeatedly nor erases a release candidate.
+ * last success so a red tip neither runs repeatedly nor erases a release candidate. A timer's run
+ * is limited to the steps the changes need ({@link scopeFor}); a hotfix's never is. A limited run
+ * whose commit needs more is cancelled for one whole run.
  */
 export async function releaseTarget(
   deps: UpdateDeps,
   commit: string,
   hotfix: boolean,
-): Promise<string | null> {
+): Promise<{ target: string; images: boolean } | null> {
   const { ci, fs } = deps
   const file = `${dirname(deps.updateHold)}/hourly-suite.json`
   const raw = await fs.readText(file)
@@ -937,10 +1308,12 @@ export async function releaseTarget(
   // A passing suite alone must not displace the last verified candidate.
   const confirm = async () => {
     if (!gate.waiting) return
-    const checks = mainChecks(gate.waiting, await deps.github.mainCommits(REPO))
+    const checks = await releaseChecks(deps, gate.waiting, gate.waitingImages === gate.waiting)
     if (checksHold(gate.waiting.slice(0, 7), checks)) return
     gate.green = gate.waiting
+    gate.greenImages = gate.waitingImages ?? null
     gate.waiting = null
+    gate.waitingImages = null
     await save()
   }
   await confirm()
@@ -952,18 +1325,17 @@ export async function releaseTarget(
     try {
       const token = await tokenOf(ci)
       if (!token) throw new Error(`browser checks need Woodpecker`)
-      const repo = PipelineRepo(await suiteRequest(`lookup`, ci, token, `repos/lookup/${REPO}`))
+      const repo = PipelineRepo(
+        await suiteRequest(`lookup`, ci, token, `repos/lookup/${issuemillRepo()}`),
+      )
       if (repo instanceof type.errors) throw new Error(`browser repository lookup failed`)
-      const finish = async () => {
-        await finishSuite(deps, gate, repo.id, token, start + (hotfix ? 180 : 45) * 60_000)
-        await save()
-        await confirm()
-      }
-      if (gate.pending) await finish()
-      if (due()) {
-        gate.hour = hour
-        await save()
-        const body = JSON.stringify({ branch: `main` })
+      const launch = async (scope?: { base: string; scopes: string[] }) => {
+        const body = JSON.stringify({
+          branch: `main`,
+          ...(scope && {
+            variables: { AFFECTED_BASE: scope.base, AFFECTED_SCOPES: scope.scopes.join(`,`) },
+          }),
+        })
         const run = Manual(
           await suiteRequest(
             `launch`,
@@ -978,8 +1350,31 @@ export async function releaseTarget(
         if (run instanceof type.errors || (hotfix && run.commit !== commit)) {
           throw new Error(`browser run missing or main moved before launch`)
         }
-        gate.pending = { number: run.number, event: run.event, ref: run.ref, commit: run.commit }
+        const { number, event, ref } = run
+        gate.pending = { number, event, ref, commit: run.commit, ...scope }
         await save()
+      }
+      const finish = async () => {
+        const old = gate.pending!
+        // A hotfix trusts only the whole suite, never the timer's limited run of its commit.
+        const whole = hotfix && old.commit === commit
+        if (old.scopes && (whole || !(await covers(deps, { ...old, scopes: old.scopes })))) {
+          deps.log(`pipeline ${old.number} is limited to too few steps: starting the whole suite`)
+          await launch()
+          // Best effort: left alone, its `check` fails and nothing waits on it.
+          const path = `repos/${repo.id}/pipelines/${old.number}/cancel`
+          const cancelled = await woodpecker(ci, token, path, `POST`).catch(() => null)
+          if (!cancelled) deps.log(`could not confirm that pipeline ${old.number} was cancelled`)
+        }
+        await finishSuite(deps, gate, repo.id, token, start + (hotfix ? 180 : 45) * 60_000)
+        await save()
+        await confirm()
+      }
+      if (gate.pending) await finish()
+      if (due()) {
+        gate.hour = hour
+        await save()
+        await launch(hotfix ? undefined : await scopeFor(deps, gate, commit))
         await finish()
       }
     } catch (error) {
@@ -990,11 +1385,10 @@ export async function releaseTarget(
       deps.log(`suite unavailable, releasing the last verified commit: ${message(error)}`)
     }
   }
-  if (hotfix) {
-    if (gate.green !== commit || gate.last !== commit) throw new Error(`hotfix suite failed`)
-    return commit
+  if (hotfix && (gate.green !== commit || gate.last !== commit)) {
+    throw new Error(`hotfix suite failed`)
   }
-  return gate.green
+  return gate.green ? { target: gate.green, images: gate.greenImages === gate.green } : null
 }
 
 /** Measure the fetched tip, even when the hourly gate selected an older green commit. */
@@ -1034,18 +1428,19 @@ async function skipped(
 
 /** One pass: gather, decide, act, record. Never throws. */
 export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<PassResult> {
+  const repo = issuemillRepo()
   try {
-    if (await keepPushPipelines(deps.ci, REPO)) {
+    if (await keepPushPipelines(deps.ci, repo)) {
       await push(
         deps,
         `--notice`,
         `issuemill: Woodpecker updated`,
-        `Removed push from Cancel previous pipelines for ${REPO} so merges can deploy.`,
+        `Removed push from Cancel previous pipelines for ${repo} so merges can deploy.`,
       )
     }
   } catch (error) {
     deps.log(
-      `Could not check or repair Woodpecker push cancellation for ${REPO}: ${message(error)}`,
+      `Could not check or repair Woodpecker push cancellation for ${repo}: ${message(error)}`,
     )
   }
   try {
@@ -1061,6 +1456,7 @@ export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<Pass
     await prepareCheckout(deps)
     let facts = await gather(deps, state)
     let action = decide(facts)
+    let images = false
     if (action.act === UpdateAct.Switch) {
       await switchToMain(deps)
       facts = await gather(deps, state)
@@ -1073,17 +1469,16 @@ export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<Pass
       action.act === UpdateAct.Deploy || (action.act === UpdateAct.Skip &&
         [SkipReason.Deployed, SkipReason.Checks].includes(action.reason))
     ) {
-      const target = await deps.releaseTarget(deps, facts.target, hotfix)
-      if (!target) return await skipped(deps, facts)
+      const release = await deps.releaseTarget(deps, facts.target, hotfix)
+      if (!release) return await skipped(deps, facts)
+      const { target } = release
+      images = release.images
       if (target !== facts.target) {
         await output(deps, [`git`, `merge-base`, `--is-ancestor`, target, facts.target])
         await output(deps, [`git`, `merge-base`, `--is-ancestor`, `HEAD`, target])
       }
-      if (target !== facts.target || hotfix) {
-        // A push which was missing when the hotfix started may now have passed.
-        // The final push check below is mandatory for either release path.
-        action = decide({ ...facts, target, checks: { state: MAIN_GREEN } })
-      }
+      // The suite may have verified a cancellation since gather. Always recheck before deploy.
+      action = decide({ ...facts, target, checks: { state: MAIN_GREEN } })
     }
     if (action.act === UpdateAct.Skip) {
       return await skipped(deps, facts, action.reason, action.why)
@@ -1097,22 +1492,7 @@ export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<Pass
     if (await deps.fs.readText(deps.updateHold) !== null) {
       return { success: true, output: `deployed nothing: manual update hold` }
     }
-    const checks = mainChecks(action.commit, await deps.github.mainCommits(REPO))
-    // The last good SHA may be outside the twenty-commit history when main stays red.
-    // It was verified when saved. Recheck its current push directly before promoting it.
-    if (`missing` in checks && action.commit !== facts.target) {
-      const result = await output(deps, [
-        `gh`,
-        `api`,
-        `repos/${REPO}/commits/${action.commit}/status`,
-        `--jq`,
-        `.statuses[] | select(.context == "ci/woodpecker/push/ci") | .state`,
-      ])
-      if (result !== `success`) throw new Error(`no green push for ${short}`)
-    }
-    const why = `missing` in checks && action.commit !== facts.target
-      ? null
-      : checksHold(short, checks)
+    const why = checksHold(short, await releaseChecks(deps, action.commit, images))
     if (why) {
       return await skipped(deps, facts, SkipReason.Checks, why)
     }
@@ -1135,15 +1515,15 @@ export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<Pass
       const unsent = result.upgradeFailed
         ? {
           title: `issuemill: Postgres upgrade failed`,
-          body: `The engine update's Postgres upgrade failed for ${short} of ${REPO} ` +
+          body: `The engine update's Postgres upgrade failed for ${short} of ${repo} ` +
             `and skips it until main moves. ${readWhy}`,
         }
         : {
           title: `issuemill: deploy failed`,
           body: next.state.failures === MAX_FAILURES
-            ? `The engine update could not deploy ${short} of ${REPO} ` +
+            ? `The engine update could not deploy ${short} of ${repo} ` +
               `${MAX_FAILURES} times and skips it until main moves. ${readWhy}`
-            : `The engine update's last ${next.state.inRow} deploys of ${REPO} failed, ` +
+            : `The engine update's last ${next.state.inRow} deploys of ${repo} failed, ` +
               `the newest of ${short}. It tries again at the next hourly release. ${readWhy}`,
         }
       // Before any write: when one throws, the catch below records this state, not the old one.
@@ -1176,19 +1556,21 @@ export interface UpdatePaths {
   checkout: string
   installation: string
   key: string | null
+  envRepo: EnvRepoConfig | null
   state: string
   hold: string
   updateHold: string
 }
 
 /**
- * Where the update's own clone, the state file and both holds (all under `HOME`)
- * are, unless the environment names the first two. The clone is never the main checkout
- * (`ringmaster` in `ENGINE_CODE_ROOT`), which sessions work in: a stray file or branch there
- * stopped every deploy (#866). The main checkout is only where the age key comes from, `null`
- * without `ENGINE_CODE_ROOT`. Pushes run from the installation, this script's own checkout, never
- * from the clone ({@link UpdateDeps.installation}). The deploy writes the marker and the hold at
- * their `HOME` defaults, where the dispatcher reads them. The task may read and write only `HOME`'s
+ * Where the update's own clone, optional external env repo (`env-repo`, from `ENGINE_ENV_REPO` and
+ * `ENGINE_ENV_FILE_IN_REPO`), the state file and both holds (all under `HOME`) are, unless the
+ * environment names the checkout or state file. The clone is never the main checkout (`ringmaster`
+ * in `ENGINE_CODE_ROOT`), which sessions work in: a stray file or branch there stopped every deploy
+ * (#866). The main checkout is only where the age key comes from, `null` without
+ * `ENGINE_CODE_ROOT`. Pushes run from the installation, this script's own checkout, never from the
+ * clone ({@link UpdateDeps.installation}). The deploy writes the marker and the hold at their
+ * `HOME` defaults, where the dispatcher reads them. The task may read and write only `HOME`'s
  * {@link SHARE_DIR} and {@link STATE_DIR} ({@link PERMISSIONS}), so a hand run that points one of
  * the two variables elsewhere fails on permission; a state file it may not read counts as nothing
  * deployed, so it may redeploy main before it fails to record that.
@@ -1201,10 +1583,34 @@ export function updatePaths(env: EnvReader): UpdatePaths {
   const state = env.get(`ENGINE_UPDATE_STATE`) ||
     (home && `${home}/${STATE_DIR}/engine-update.json`)
   if (!home || !checkout || !state) throw new Error(`Missing environment variable: HOME`)
+  const envRepoUrl = env.get(`ENGINE_ENV_REPO`)?.trim() ?? ``
+  const envRepoFile = env.get(`ENGINE_ENV_FILE_IN_REPO`)?.trim() ?? ``
+  let envRepo: EnvRepoConfig | null = null
+  if (envRepoUrl === `` && envRepoFile !== ``) {
+    throw new Error(`ENGINE_ENV_FILE_IN_REPO requires ENGINE_ENV_REPO`)
+  }
+  if (envRepoUrl !== ``) {
+    if (envRepoUrl.startsWith(`-`)) {
+      throw new Error(`ENGINE_ENV_REPO must not start with "-"`)
+    }
+    if (envRepoFile === ``) {
+      throw new Error(`ENGINE_ENV_FILE_IN_REPO is required when ENGINE_ENV_REPO is set`)
+    }
+    if (
+      envRepoFile.startsWith(`/`) || envRepoFile.startsWith(`\\`) ||
+      envRepoFile.endsWith(`/`) || envRepoFile.includes(`\\`) ||
+      envRepoFile.includes(`\0`) ||
+      envRepoFile.split(`/`).some((part) => part === `` || part === `.` || part === `..`)
+    ) {
+      throw new Error(`ENGINE_ENV_FILE_IN_REPO must be a relative file path inside the repo`)
+    }
+    envRepo = { url: envRepoUrl, file: envRepoFile, dir: `${home}/${SHARE_DIR}/env-repo` }
+  }
   return {
     checkout,
     installation: INSTALLATION,
     key: root ? `${root}/${CHECKOUT_DIR}/${AGE_KEY}` : null,
+    envRepo,
     state,
     hold: deployHoldPath(home),
     updateHold: `${home}/${STATE_DIR}/update-held`,
@@ -1262,6 +1668,7 @@ export function updateDeps(
     checkout: paths.checkout,
     installation: paths.installation,
     key: paths.key,
+    envRepo: paths.envRepo,
     hold: paths.hold,
     updateHold: paths.updateHold,
     fs,

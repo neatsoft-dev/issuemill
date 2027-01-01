@@ -61,8 +61,8 @@ const dropClientRequestId: MiddlewareHandler = async (c, next) => {
  *
  * The admin host gate stands there too: the admin app's host reaches the operator area and its
  * own sign-in only, and no other host reaches the operator area (`createAdminHostGate`). Without
- * the SPA (`spa: false`) no host but the admin host reaches the account routes but sign-out or the
- * token API either, and there the session parser does not run but for sign-out
+ * the SPA (`spa: false`) no host but the admin host reaches the token API or any account route
+ * except sign-out, and there the session parser runs only for sign-out
  * (`ignoresSession`): a session from before the switch is none, never marked as used or renewed.
  *
  * The security headers go first, so no middleware can answer in front of them: they are on a

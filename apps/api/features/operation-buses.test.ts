@@ -97,6 +97,7 @@ const OPERATIONS: ReadonlyArray<[string, unknown, `command` | `query`, string]> 
   [`engine.project.lead-limit`, {}, `command`, `EngineProjectLeadLimitCommand`],
   [`engine.pause.set`, {}, `command`, `EnginePauseSetCommand`],
   [`engine.account_pause.set`, {}, `command`, `EngineAccountPauseSetCommand`],
+  [`engine.group_pause.set`, {}, `command`, `EngineGroupPauseSetCommand`],
   [`engine.project.live`, {}, `command`, `EngineProjectLiveCommand`],
   [`engine.project.checks`, {}, `command`, `EngineProjectChecksCommand`],
   [`engine.project.stop`, {}, `command`, `EngineProjectStopCommand`],
@@ -106,6 +107,7 @@ const OPERATIONS: ReadonlyArray<[string, unknown, `command` | `query`, string]> 
   [`engine.project.group`, {}, `command`, `EngineProjectGroupCommand`],
   [`engine.group.limit`, {}, `command`, `EngineGroupLimitCommand`],
   [`engine.ceiling.set`, {}, `command`, `EngineCeilingSetCommand`],
+  [`engine.workstation_cpu.set`, {}, `command`, `EngineWorkstationCpuSetCommand`],
   [`engine.load_limits.set`, {}, `command`, `EngineLoadLimitsSetCommand`],
   [`engine.priorities.set`, {}, `command`, `EnginePrioritiesSetCommand`],
   [`engine.push.test`, {}, `command`, `EnginePushTestCommand`],
@@ -211,7 +213,7 @@ describe(`the features' operations over the buses`, () => {
 
   it(`hands each engine command the call's payload and idempotency key`, async () => {
     const engine = OPERATIONS.filter(([name]) => name.startsWith(`engine.`))
-    expect(engine.length).toBe(22)
+    expect(engine.length).toBe(24)
     for (const [name] of engine) {
       const { operations, buses } = build()
       await operations[name].handle(call({ name }))

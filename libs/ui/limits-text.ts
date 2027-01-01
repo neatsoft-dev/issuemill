@@ -5,7 +5,12 @@
  *
  * @module
  */
-import { DEFAULT_PRESSURE_PERCENT, MAX_PRESSURE_PERCENT, Provider } from "@domain/engine"
+import {
+  DEFAULT_PRESSURE_PERCENT,
+  MAX_PRESSURE_PERCENT,
+  PAUSE_UNTIL_MAX_DAYS,
+  Provider,
+} from "@domain/engine"
 import { AGENT_NAMES } from "./account-label.tsx"
 
 /** A ceiling of 0, as the stepper shows it. */
@@ -34,7 +39,7 @@ export const LIMITS_TEXT = {
   pausedUntil: `Paused until`,
   pauseBody: `No new run starts while the engine is paused. Runs already going finish.`,
   pauseEndLegend: `Resume`,
-  /** The pause dialog's end choices, in order: minutes from now, tomorrow 09:00, or no end. */
+  /** A future account reset goes just before the custom choices. */
   pauseEnds: [
     { value: `30`, label: `In 30 min` },
     { value: `60`, label: `In 1 hour` },
@@ -42,9 +47,22 @@ export const LIMITS_TEXT = {
     { value: `240`, label: `In 4 hours` },
     { value: `480`, label: `In 8 hours` },
     { value: `tomorrow`, label: `Tomorrow 09:00` },
+    { value: `duration`, label: `In hours and minutes` },
+    { value: `date`, label: `At a date and time` },
     { value: `never`, label: `Until I resume` },
   ],
   pauseConfirm: `Pause`,
+  hours: `Hours`,
+  minutes: `Minutes`,
+  date: `Date and time`,
+  resumes: `Resumes`,
+  noEnd: `Stays paused until you resume it.`,
+  whole: `Use whole numbers, 0 or more.`,
+  tooShort: `Enter at least 1 minute.`,
+  tooLong: `A pause can last ${PAUSE_UNTIL_MAX_DAYS} days at most.`,
+  missingDate: `Pick a date and time.`,
+  passed: `That time has passed. Pick a later one.`,
+  tooLate: `Pick a time within ${PAUSE_UNTIL_MAX_DAYS} days.`,
   reasonLabel: `Reason`,
   reasonEmpty: `Say why you pause the engine.`,
   reasonLong: (max: number) => `Keep the reason to ${max} characters.`,

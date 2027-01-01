@@ -1,0 +1,13 @@
+[Unit]
+Description=Issuemill weekly code scans
+After=network-online.target
+OnFailure=issuemill-engine-failed@%N.service
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/.config/issuemill/github.env
+ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh /usr/bin/python3 -I %Y/../scripts/scan-sunday.py
+ExecStartPost=-/bin/sh %Y/../scripts/engine-unit-failed.sh ok %N
+TimeoutStartSec=18h
+Nice=10

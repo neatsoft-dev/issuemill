@@ -14,11 +14,12 @@ import { type Pusher, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 import { answerLink } from "@server/engine-asks/+lib.ts"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { pushRunAsks } from "./asks.ts"
-import { closeWithSteps, ClosingStep, doClosingStep } from "./closing.ts"
+import { closeWithSteps, doClosingStep } from "./closing.ts"
 import type { AccountFilesPort, SignInReading } from "./account-token.ts"
 import { type Agent, agentOf, type AgentPaths, offeredAccounts } from "./agent.ts"
 import { agyPath } from "./agy.ts"
 import { rememberLeadRefusals } from "./codex-refusal.ts"
+import { QuotaSource } from "./quota-history.ts"
 import { saveUsage } from "./usage.ts"
 import { deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
 import { freezeMeter } from "./freeze-meter.ts"
@@ -34,24 +35,38 @@ import { ingest } from "./ingest.ts"
 import type { StreamState } from "./stream.ts"
 import { warnOver } from "./pushes.ts"
 import {
+  accountOutsideGroup,
   DEFAULT_ACCOUNT,
   failureHold,
   type FollowUpCause,
+  groupPauseStop,
+  isRepo,
   limitHold,
   noSignIn,
   type OfferedAccount,
+  OLD_REPO,
+  OTHER,
   pauseHold,
+  placeRun,
   Provider,
   PROVIDER_NAMES,
-  type ProviderPool,
+  REPO,
   RunMode,
-  runPlacement,
   signInHold,
+  WORKSPACE,
 } from "@domain/engine"
+import { readProjectChecks } from "@server/engine-settings/checks.ts"
+import { ownerRepo } from "@server/engine-settings/install.ts"
 import { readAccountProvider } from "@server/engine-settings/account.ts"
 import { readAccountPauses, readGroupAccountPauses } from "@server/engine-settings/account-pause.ts"
-import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
 import {
+  readAccountGroupPause,
+  readProjectGroupPause,
+} from "@server/engine-settings/group-pause.ts"
+import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
+import type { GroupPool } from "@server/engine-settings/project-pool.ts"
+import {
+  ClosingStep,
   DEADLINE_STOP,
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
   DEADLINE_WRAP_SEC,
@@ -84,6 +99,7 @@ import {
   insertRun,
   lastEvent,
   NoLeadRoom,
+  PlacedElsewhere,
   type RunAdmission,
   runningRuns,
 } from "./store.ts"
@@ -126,6 +142,8 @@ export interface EngineDeps {
   /** Writes one line to the engine's log (the unit's journal); never throws. */
   log(line: string): void
   now(): Date
+  /** Trusted project directions from the memory repository, for the agent's private input only. */
+  projectDirections(repo: string): Promise<string>
   /** Sends one push to the engine's topic; never throws (`@server/engine-pushes/send.ts`). */
   push: Pusher
   runner: Runner
@@ -276,97 +294,168 @@ function pathWith(dir: string, path = ``): string {
 
 /** Where {@link start} places a run, or why it places none. */
 export type RunTarget =
-  | { problem: null; target: OfferedAccount; pool?: ProviderPool }
+  | { problem: null; target: OfferedAccount; pool?: GroupPool; reason?: string }
   /** `target`: the account the run was meant for, or `null` when its project has none. */
   | { problem: string; unavailable: boolean; target: OfferedAccount | null }
 
 /**
- * The account and agent a run of `input` starts on at `now`. When none can be placed, the account
- * it was meant for is the project's own; for a read run whose project is on another agent than
- * Claude Code, the pool's configured Claude account, when the group has a pool.
+ * The account and agent a run of `input` starts on at `now`. In a project it is the next account
+ * of the group's pool by weight (`readGroupPools`); a named account, and a resumed run's own, is
+ * the only candidate, and one outside the project's group is refused. When none can be placed,
+ * `target` is the named account, else the group's first by name, else `null`, and `problem` the
+ * named account's pause, hold or missing sign-in, else the group's reason.
  */
 export async function runTarget(
-  sql: postgres.Sql,
-  input: Pick<StartInput, `mode` | `issue` | `cwd` | `account`>,
+  sql: postgres.Sql | postgres.TransactionSql,
+  input: Pick<StartInput, `mode` | `issue` | `cwd` | `account` | `resume`>,
   now: Date,
 ): Promise<RunTarget> {
-  const signIn = await readRunAccount(sql, runProject(input.issue ?? null, input.cwd), {
-    mode: input.mode,
-    now,
-    account: input.account,
-  })
-  if (signIn.problem !== null) {
-    const { account, problem } = signIn
-    const target = account === null
-      ? null
-      : { account, provider: await readAccountProvider(sql, account) }
-    return { problem, unavailable: false, target }
+  const prior = input.resume ? await getRun(sql, input.resume) : null
+  if (input.resume && prior?.provider !== Provider.Claude) {
+    return { problem: NO_RESUME, unavailable: false, target: null }
   }
-  const { account, pool } = signIn
-  const provider = await readAccountProvider(sql, account)
-  const placement = runPlacement(input.mode, account, provider, pool)
-  if (placement) return { problem: null, target: placement, pool }
-  return {
-    problem: `no eligible account in the group pool for ${MODE_NAMES[input.mode]}`,
-    unavailable: true,
-    target: input.mode === RunMode.Read && provider !== Provider.Claude && pool
-      ? { account: pool.claude, provider: Provider.Claude }
-      : { account, provider },
+  if (prior && input.account && input.account !== prior.account) {
+    const problem = `only the original Claude account can resume a session`
+    return { problem, unavailable: false, target: null }
   }
+  const project = runProject(input.issue ?? null, input.cwd)
+  const signIn = await readRunAccount(sql, project, { now, account: input.account })
+  const { pool } = signIn
+  const named = prior?.account ?? input.account
+  const account = named ?? signIn.account ?? pool?.members.keys().next().value
+  const target = account ? { account, provider: await readAccountProvider(sql, account) } : null
+  if (signIn.problem !== null) return { problem: signIn.problem, unavailable: false, target }
+  if (pool && named && !pool.members.has(named)) {
+    return { problem: accountOutsideGroup(named), unavailable: false, target }
+  }
+  const stop = pool && (named ? pool.members.get(named) : pool.reason)
+  // Only a group with no account has no target, and its reason says so.
+  if (stop || !target) return { problem: stop!, unavailable: true, target }
+  const candidates = pool && named
+    ? { available: pool.available.filter((entry) => entry.account === named) }
+    : pool
+  const placement = placeRun(input.mode, target.account, target.provider, candidates)
+  if (placement) {
+    const reason = input.resume
+      ? `resumed session`
+      : input.account
+      ? `named account`
+      : placement.reason
+    return {
+      problem: null,
+      target: { account: placement.account, provider: placement.provider },
+      pool,
+      reason,
+    }
+  }
+  // Outside a project there is no pool to say why, so the group's or account's own pause or hold does.
+  const own = pool ? null : await groupPauseReason(sql, target.account, project, now) ??
+    await pauseReason(sql, target.account, now) ??
+    await holdReason(sql, target.account, now)
+  return { problem: own ?? noneEligible(input.mode), unavailable: true, target }
+}
+
+/** Why no account of a group may take a run in `mode` when none is paused or held. */
+const noneEligible = (mode: RunMode) =>
+  `no eligible account in the group pool for ${MODE_NAMES[mode]}`
+
+/** The pause of `account`'s or `project`'s live group in force at `now`, or `null`. */
+async function groupPauseReason(
+  sql: postgres.Sql | postgres.TransactionSql,
+  account: string,
+  project: string | null | undefined,
+  now: Date,
+): Promise<string | null> {
+  const found = await readAccountGroupPause(sql, account, now) ??
+    (project ? await readProjectGroupPause(sql, project, now) : null)
+  return found
+    ? groupPauseStop(found.group.name, found.pause.reason, found.pause.until?.toISOString() ?? null)
+    : null
+}
+
+/** The pause of `account` in force at `now`, as the panel words it, or `null`. */
+async function pauseReason(
+  sql: postgres.Sql | postgres.TransactionSql,
+  account: string,
+  now: Date,
+): Promise<string | null> {
+  const pause = (await readAccountPauses(sql, now)).get(account)
+  return pause ? pauseHold(account, pause.reason, pause.until?.toISOString() ?? null) : null
+}
+
+/** The usage-limit, sign-in or failure hold of `account` in force at `now`, or `null`. */
+async function holdReason(
+  sql: postgres.Sql | postgres.TransactionSql,
+  account: string,
+  now: Date,
+): Promise<string | null> {
+  const [held] = await sql<{ until: Date; failures: boolean; signIn: boolean }[]>`
+    SELECT until, failures_wait_ms IS NOT NULL AS failures, sign_in AS "signIn"
+      FROM engine_account_holds
+     WHERE account = ${account} AND until > ${now}`
+  if (!held) return null
+  const reason = held.signIn ? signInHold : held.failures ? failureHold : limitHold
+  return reason(account, held.until.toISOString())
+}
+
+/**
+ * Whether a weight-placed run still belongs on `selected`, asked in the transaction that records
+ * it. The group's lock comes first, so it sees the runs other starts of the group recorded
+ * meanwhile. The `last` try only asks that `selected` may still start runs.
+ */
+async function stillPlaced(
+  tx: postgres.TransactionSql,
+  deps: EngineDeps,
+  input: StartInput,
+  group: string,
+  selected: string,
+  last: boolean,
+): Promise<boolean> {
+  await tx`SELECT pg_advisory_xact_lock(hashtextextended('engine-group-pool:' || ${group}, 0))`
+  const again = await runTarget(tx, input, deps.now())
+  if (again.problem !== null) return false
+  return again.target.account === selected ||
+    last && !!again.pool?.available.some((entry) => entry.account === selected)
 }
 
 /**
  * Records a run, writes its brief and launches its unit. A unit that cannot start ends the run as
  * failed with an error event. A second lead on an issue a lead runs on is refused, and so is a run
- * whose project has no account, whose account is in another group than the project, or whose
+ * whose project belongs to no group, whose named account is outside that group, or whose
  * selected account has no sign-in on the host, or is signed in there under
  * two agents, since the run could not tell which to start: each leaves no row, no files and no
- * unit, and other projects' runs go on. The run uses its project account or eligible group fallback,
- * or an explicit account outside a project. A named account must match the placement.
- * It starts that account's agent, except that a read or planning run always runs Claude Code
- * (`runPlacement`). A Codex or Antigravity run cannot continue another run's session, so one asked
- * to is refused. A run of any mode is refused while the owner pauses its account
+ * unit, and other projects' runs go on. {@link runTarget} chooses the account and its agent. When
+ * another start changed whose turn it is before this run was recorded, the run is placed again, in
+ * `tries` tries at most. A Codex or Antigravity run cannot continue another run's session, so one
+ * asked to is refused. A run of any mode is refused while the owner pauses its account
  * (`engine_account_pauses`). A read or planning run is also refused while its account has a hold
  * (`engine_account_holds`) that has not ended, saying until when: it would only meet the
- * provider's refusal. A hold refuses no write or lead, unless it leaves the account's group pool
- * empty: the queue and the dispatcher hold those back.
+ * provider's refusal. Outside a group's pool a hold refuses no write or lead: the queue and the
+ * dispatcher hold those back.
  */
-export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
+export async function start(deps: EngineDeps, input: StartInput, tries = 3): Promise<Outcome> {
   const placed = await runTarget(deps.sql, input, deps.now())
   if (placed.problem !== null) {
     return placed.unavailable ? unavailable(placed.problem) : fail(placed.problem)
   }
   const { pool, target: { account, provider } } = placed
-  if (input.account && input.account !== account) {
-    return fail(`--account does not match the selected project account`)
-  }
-  const pause = (await readAccountPauses(deps.sql, deps.now())).get(account)
-  if (pause) {
-    return unavailable(pauseHold(account, pause.reason, pause.until?.toISOString() ?? null))
-  }
-  if (pool || input.account) {
+  const project = runProject(input.issue ?? null, input.cwd)
+  const groupPaused = await groupPauseReason(deps.sql, account, project, deps.now())
+  if (groupPaused) return unavailable(groupPaused)
+  const pause = await pauseReason(deps.sql, account, deps.now())
+  if (pause) return unavailable(pause)
+  // The dispatcher's room guard reads the group's limit itself, and survives failing to read it.
+  if ((pool || input.account) && !input.hasRoom) {
     const hold = await readAccountGroupHold(deps.sql, account, deps.now())
     if (hold) return unavailable(hold)
   }
   if (input.mode === RunMode.Read || input.mode === RunMode.Plan) {
-    const [held] = await deps.sql<{ until: Date; failures: boolean; signIn: boolean }[]>`
-      SELECT until, failures_wait_ms IS NOT NULL AS failures, sign_in AS "signIn"
-        FROM engine_account_holds
-       WHERE account = ${account} AND until > ${deps.now()}`
-    if (held) {
-      const reason = held.signIn ? signInHold : held.failures ? failureHold : limitHold
-      return unavailable(reason(account, held.until.toISOString()))
-    }
+    const held = await holdReason(deps.sql, account, deps.now())
+    if (held) return unavailable(held)
   }
   const agents = await hostAgents(deps, account)
   if (agents.length > 1) return fail(`${noSignIn(account)}: ${underTwoAgents(agents)}`)
-  if (input.resume) {
-    if (provider !== Provider.Claude) return fail(NO_RESUME)
-    const prior = await getRun(deps.sql, input.resume)
-    if (prior?.provider !== Provider.Claude || prior.account !== account) {
-      return fail(`only the original Claude account can resume a session`)
-    }
-  }
+  if (input.resume && provider !== Provider.Claude) return fail(NO_RESUME)
   const run: Run = {
     id: input.id ?? uuidV7(),
     name: input.name,
@@ -402,9 +491,18 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     brief += await unusableAccounts(deps.sql, account, deps.now())
   }
   if (!input.noTools && input.mode !== RunMode.Plan) brief += githubText()
+  const placedFor = pool && !input.account && !input.resume
+    ? (tx: postgres.TransactionSql) =>
+      stillPlaced(tx, deps, input, pool.group, account, tries === 1)
+    : undefined
   try {
-    if (!await insertRun(deps.sql, run, input)) return fail(`a lead already runs on ${run.issue}`)
+    if (!await insertRun(deps.sql, run, input, placedFor)) {
+      return fail(`a lead already runs on ${run.issue}`)
+    }
   } catch (error) {
+    if (error instanceof PlacedElsewhere) {
+      return tries > 1 ? await start(deps, input, tries - 1) : unavailable(noneEligible(input.mode))
+    }
     if (error instanceof NoLeadRoom) return fail(`no longer room for a lead`)
     throw error
   }
@@ -419,8 +517,19 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     } catch (error) {
       return { success: false, error: `the run's files: ${(error as Error).message}` }
     }
-    const note = input.startNote ?? input.brief.slice(0, 300)
-    await addEvent(deps.sql, run.id, RunEventKind.Start, note, deps.now())
+    const note = input.startNote ??
+      (placed.reason ? `account ${account}: ${placed.reason}\n${input.brief}` : input.brief).slice(
+        0,
+        300,
+      )
+    // Recovery can retire a registration if this launcher lost its session during file setup.
+    const ready = await deps.sql.begin(async (tx) => {
+      const [row] = await tx`SELECT status FROM runs WHERE id = ${run.id} FOR UPDATE`
+      if (row.status !== RunStatus.Running) return false
+      await addEvent(tx, run.id, RunEventKind.Start, note, deps.now())
+      return true
+    })
+    if (!ready) return { success: false, error: `run closed before launch` }
     return await deps.runner.start({
       id: run.id,
       deadlineSec: run.deadlineSec,
@@ -501,10 +610,30 @@ export const NO_RESUME = `only a Claude Code run can continue another run's sess
  */
 const FEED = `umask 077; p=$1 e=$2 r=$3; shift 3; exec "$@" < "$p" >> "$e" 2>> "$r"`
 
+/** Fresh private context on every launch, including a retry or a resumed worktree. */
+async function projectContext(deps: EngineDeps, run: Run): Promise<string> {
+  if (run.mode === RunMode.Read) return ``
+  const project = runProject(run.issue, run.cwd)
+  if (!run.issue && (project === OTHER || project === WORKSPACE)) return ``
+  const slug = run.issue?.split(`#`)[0] ?? ownerRepo(project)
+  const directions = await deps.projectDirections(isRepo(slug) ? REPO : slug)
+  const checks = await readProjectChecks(deps.sql, isRepo(slug) ? OLD_REPO.split(`/`)[1] : project)
+  const policy = checks.manualOnly
+    ? `Manual merge only. This overrides all merge instructions below and in delegated work. ` +
+      `Keep independent review and CI. Leave the PR open for a person to merge. Never merge, ` +
+      `enable auto-merge or enter a train. After review, return parked with the PR in merge.`
+    : ``
+  const context = directions
+    ? `Private project direction. Follow it and brief delegates on applicable constraints. ` +
+      `Never publish this text.\n\n${directions}`
+    : ``
+  return [policy, context].filter(Boolean).join(`\n\n`)
+}
+
 /**
  * The file `supervise` feeds the agent: the brief (`prompt.md`) for Claude Code, which takes the
- * harness's rules as a flag, and for any agent without {@link Agent.stdin} on a read run or without
- * a harness. Any other agent reads the harness's rules in front of the brief
+ * harness's rules as a flag, and for any agent without {@link Agent.stdin} on a read or planning
+ * run or without a harness. Any other agent reads the harness's rules in front of the brief
  * ({@link rulesThenBrief}), in the form its `stdin` gives, from a file of their own written anew
  * each time, so `prompt.md` stays the brief and a second supervisor never adds the rules or the
  * wrapping twice. Throws when the brief is missing or over {@link PROMPT_MAX_BYTES}.
@@ -515,19 +644,21 @@ async function agentPrompt(
   agent: Agent,
   harness: Harness | null,
   paths: ReturnType<typeof runFiles>,
+  context: string,
 ): Promise<string> {
-  const rules = harness !== null && run.mode !== RunMode.Read &&
+  const rules = harness !== null && run.mode !== RunMode.Read && run.mode !== RunMode.Plan &&
       agent.provider !== Provider.Claude
     ? harness.rules
     : null
-  if (rules === null && !agent.stdin) return paths.prompt
+  if (!context && rules === null && !agent.stdin) return paths.prompt
   const brief = await files.readFrom(paths.prompt, 0, PROMPT_MAX_BYTES + 1)
   if (brief === null) throw new Error(`the brief is missing`)
   if (brief.length > PROMPT_MAX_BYTES) {
     throw new Error(`the brief is over ${PROMPT_MAX_BYTES} bytes`)
   }
   const decoded = new TextDecoder().decode(brief)
-  const text = rules === null ? decoded : rulesThenBrief(rules, decoded)
+  const input = context ? `${context}\n\n${decoded}` : decoded
+  const text = rules === null ? input : rulesThenBrief(rules, input)
   await files.writePrivate(paths.rulesPrompt, agent.stdin ? agent.stdin(text) : text)
   return paths.rulesPrompt
 }
@@ -577,7 +708,8 @@ export async function supervise(
   }
   let prompt: string
   try {
-    prompt = await agentPrompt(deps.files, run, agent, harness, paths)
+    const context = await projectContext(deps, run)
+    prompt = await agentPrompt(deps.files, run, agent, harness, paths, context)
   } catch (error) {
     return await failed(`the prompt could not be written: ${(error as Error).message}`)
   }
@@ -669,6 +801,11 @@ export function childEnv(
     AGENT_RUN_NOTES: notesDir(paths.dir),
     ...agent.signInEnv(signIn),
     ...agent.runEnv?.(paths),
+  }
+  // The merge guard needs the engine address even in read runs such as the retro.
+  for (const name of [`DB_HOST`, `DB_PORT`]) {
+    const value = env.get(name)
+    if (value) child[`ENGINE_${name}`] = value
   }
   if (agent.provider === Provider.Antigravity) {
     child.PATH = agyPath(child.PATH ?? ``) || `/usr/bin:/bin`
@@ -771,7 +908,7 @@ async function readAgentLimits(deps: EngineDeps, run: Run): Promise<void> {
   if (signIn === null) return
   const files = { run: deps.files, account: deps.accountFiles }
   const reading = await agent.readLimits(files, signIn, runFiles(deps.runsDir, run.id).events)
-  if (reading) await saveUsage(deps.sql, account, reading, deps.now())
+  if (reading) await saveUsage(deps.sql, account, reading, deps.now(), QuotaSource.HostFiles)
 }
 
 /**
@@ -1107,7 +1244,8 @@ function logStopFailure(
  * `finish` would store ({@link closeWithSteps}). Such a row's queue item moves on
  * and it counts toward its account's failure hold; a failure of the settle or of a step is logged
  * and the next row still goes on. A row under a minute old, or one whose unit systemd
- * cannot report, is kept rather than guessed.
+ * cannot report, is kept rather than guessed. Another machine's row (`workerNode`) is kept too,
+ * without asking: its unit is not here.
  */
 export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
   const active: Run[] = []
@@ -1117,6 +1255,10 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
   }
   let booted: Promise<Date | null> | undefined
   for (const run of await runningRuns(deps.sql)) {
+    if (run.workerNode) {
+      active.push(run)
+      continue
+    }
     const state = await deps.runner.status(run.id)
     const young = deps.now().getTime() - run.startedAt.getTime() < YOUNG_MS
     if (!state || state.alive || young) {
@@ -1183,9 +1325,14 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
  * the flag file its hook reads; the supervisor stops it at once after {@link GRACEFUL_STOP_SEC}.
  * With `now` it stops the unit and waits for it to go. A stop that outlasts that wait is still ok
  * once the run's row is closed: `finish` closes it before it pushes unpushed work (`rescue.ts`).
+ * A running run of another machine (`workerNode`) is refused: nothing here can stop it.
  */
 export async function stop(deps: EngineDeps, id: string, now: boolean): Promise<Outcome> {
-  if (!await getRun(deps.sql, id)) return fail(`no run ${id}`, 2)
+  const run = await getRun(deps.sql, id)
+  if (!run) return fail(`no run ${id}`, 2)
+  if (run.status === RunStatus.Running && run.workerNode) {
+    return fail(`run ${id} is on another machine and cannot be stopped from here`)
+  }
   const active = await activeRuns(deps)
   if (!active.some((run) => run.id === id)) {
     return ok({ id, status: STATUS_NAMES[(await getRun(deps.sql, id))!.status] })

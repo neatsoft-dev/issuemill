@@ -82,6 +82,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-runs/docker-label.test.ts`,
       `libs/server/engine-queue/rescue.test.ts`,
       `libs/server/engine-queue/close-out.test.ts`,
+      `libs/server/engine-queue/git-local.test.ts`,
       `libs/server/engine-queue/starter.test.ts`,
       `libs/server/engine-runs/chat-starter.test.ts`,
       `libs/server/engine-runs/chat-images-strip.test.ts`,
@@ -92,12 +93,14 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-runs/message-hook.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
+      `libs/server/engine-queue/merge-train.test.ts`,
       `libs/server/engine-docs/publish.test.ts`,
+      `libs/server/engine-queue/release-batch.test.ts`,
       `libs/server/engine-queue/release-bump.test.ts`,
       `libs/server/engine-queue/release-tag.test.ts`,
       `libs/server/engine-queue/scratch-tree.test.ts`,
       `libs/server/engine-queue/scratch-leftovers.test.ts`,
-      `apps/api/services/db-direct.test.ts`,
+      `libs/server/db/host-sql.test.ts`,
       `apps/api/services/cache.test.ts`,
       `apps/api/services/config.test.ts`,
     ],
@@ -117,7 +120,7 @@ export const GROUPS: TestGroup[] = [
   },
   // postgres.js reads a PG* variable for each of its options when it builds a client, which the
   // host pool's test does without connecting.
-  { flags: [`--allow-env=PG*`], paths: [`apps/api/services/db-direct.test.ts`] },
+  { flags: [`--allow-env=PG*`], paths: [`libs/server/db/host-sql.test.ts`] },
   // The chat starter's test runs one pass of the real `main` against a held engine, which reads the
   // brief templates and builds a client, which reads PG* variables, without connecting.
   {
@@ -190,6 +193,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/close-out.test.ts`,
       `libs/server/engine-queue/scratch-tree.test.ts`,
       `libs/server/engine-queue/scratch-leftovers.test.ts`,
+      `libs/server/engine-queue/git-local.test.ts`,
     ],
     heavy: true,
   },
@@ -200,7 +204,9 @@ export const GROUPS: TestGroup[] = [
     paths: [
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
+      `libs/server/engine-queue/merge-train.test.ts`,
       `libs/server/engine-docs/publish.test.ts`,
+      `libs/server/engine-queue/release-batch.test.ts`,
       `libs/server/engine-queue/release-bump.test.ts`,
       `libs/server/engine-queue/release-tag.test.ts`,
     ],
@@ -268,7 +274,7 @@ export const GROUPS: TestGroup[] = [
   // The repository rules below read the code, the pipelines, the compose files and the docs.
   {
     flags: [
-      `--allow-read=apps,libs,e2e,docs,deno.jsonc,Dockerfile.base,.dockerignore,.gitignore,infra/deploy/include.txt,infra/compose,infra/configs/garage.toml,infra/postgres,infra/envs/.env.example,infra/scripts/e2e-local.sh,infra/configs/glitchtip-db.sql,infra/agents,.woodpecker,tests,playwright.config.ts`,
+      `--allow-read=apps,libs,e2e,docs,deno.jsonc,Dockerfile.base,.dockerignore,.gitignore,infra/backup/end-access.sql,infra/deploy/include.txt,infra/compose,infra/configs/garage.toml,infra/postgres,infra/envs/.env.example,infra/scripts/e2e-local.sh,infra/configs/glitchtip-db.sql,infra/agents,.woodpecker,tests,playwright.config.ts`,
     ],
     paths: [
       `tests/api-operation-budget.test.ts`,
@@ -279,6 +285,7 @@ export const GROUPS: TestGroup[] = [
       `tests/native-apps.test.ts`,
       `tests/nginx-cache.test.ts`,
       `tests/realtime-listeners.test.ts`,
+      `tests/restore-access.test.ts`,
       `tests/tasks-doc.test.ts`,
       `tests/ui-arrows.test.ts`,
     ],
@@ -305,6 +312,11 @@ export const GROUPS: TestGroup[] = [
       `tests/root-tasks.test.ts`,
       `tests/worker-demo-admins.test.ts`,
     ],
+  },
+  // Also lists the tracked files with git.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-env`, `--allow-run=deno,git`],
+    paths: [`tests/affected-graph.test.ts`],
   },
   {
     flags: [
@@ -402,6 +414,7 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/deploy-plan.test.ts`,
       `infra/scripts/engine-run-host.test.ts`,
       `infra/scripts/only-check.test.ts`,
+      `infra/scripts/affected.test.ts`,
       `infra/scripts/clock-check.test.ts`,
       `infra/scripts/test.test.ts`,
       `infra/scripts/engine-issue.test.ts`,
@@ -456,6 +469,11 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno`],
     paths: [`infra/scripts/only-check.test.ts`],
+  },
+  // Maps changes in temporary git repositories, and runs the `affected` task itself.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno`],
+    paths: [`infra/scripts/affected.test.ts`],
   },
   // Run the clock check and the test runners as Deno subprocesses in temporary git repositories.
   {
@@ -564,7 +582,7 @@ export const GROUPS: TestGroup[] = [
   },
   {
     flags: [
-      `--allow-read=.woodpecker,e2e,docs/browser-tests.md,docs/woodpecker-ci-setup.md,Dockerfile.base,apps/api/dockerfile,apps/admin/dockerfile.prod,apps/spa/dockerfile.prod,apps/mpa/dockerfile.prod,deno.jsonc`,
+      `--allow-read=.woodpecker,e2e,docs/browser-tests.md,docs/woodpecker-ci-setup.md,Dockerfile.base,apps/api/dockerfile,apps/admin/dockerfile.prod,apps/spa/dockerfile.prod,apps/mpa/dockerfile.prod,deno.jsonc,playwright.config.ts,infra/scripts/e2e-local.sh`,
     ],
     paths: [`tests/ci-browser-tests.test.ts`],
   },
@@ -580,6 +598,15 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [`--allow-read=.woodpecker,infra/ci`, `--allow-run=sh`],
     paths: [`tests/ci-tools.test.ts`, `tests/ci-runtimes.test.ts`, `tests/release-private.test.ts`],
+  },
+  {
+    flags: [
+      `--allow-read=.github/workflows,.woodpecker,/tmp`,
+      `--allow-write=/tmp`,
+      `--allow-env=PATH`,
+      `--allow-run=bash`,
+    ],
+    paths: [`tests/github-ci-workflow.test.ts`],
   },
   // Reads every file git tracks (docs/ids.md), which `git ls-files` lists.
   {
@@ -779,8 +806,8 @@ export async function git(args: string[]): Promise<string> {
  * The changes are the diff between the head and the target branch's tip, which also counts the
  * target's newer changes: a test whose imports reach neither runs the same code the target
  * already passed. The tip is `refs/remotes/origin/<target>`, which Woodpecker's clone step
- * fetches on a `pull_request` event (`fetch_target_branch` in `.woodpecker/ci.yml`): only that
- * step holds this private repository's GitHub login, so this function uses no network.
+ * fetches on a `pull_request` event (`fetch_target_branch` in `.woodpecker/ci.yml`): no later
+ * step fetches, so this function uses no network.
  * Title edits have no target ref. Use the forge list only when every path still exists
  * in this checkout. Missing paths may be deletions, renames or a stale list.
  * On a pull request, a git failure throws rather than quietly running every
@@ -1243,7 +1270,7 @@ export async function runPaths(
     args: string[],
     mode: `scoped`,
     seconds: number,
-  ) => Promise<{ success: boolean; output: string }> = runGroup,
+  ) => Promise<{ success: boolean; output: string; timeoutOutput?: string }> = runGroup,
 ): Promise<number> {
   const runs = new Map<TestGroup, string[]>()
   // Folder runs exclude the large DOM files from the app group. Schedule those files separately.
@@ -1266,7 +1293,33 @@ export async function runPaths(
   let code = 0
   let output = ``
   for (const [group, groupPaths] of runs) {
-    const result = await run(testArgs(group, groupPaths, extra), `scoped`, groupSeconds(group))
+    // A cold harness type check can exhaust the read-only group's entire execution budget.
+    let flags = extra
+    if (group.paths[0] === `libs/server/engine-runs/harness.test.ts`) {
+      const execution = [`--no-check`]
+      let split = true
+      for (let i = 0; i < extra.length; i++) {
+        const flag = extra[i]
+        if (flag === `--no-run` || flag === `--no-check`) split = false
+        if (/^--(?:no-)?check(?:=|$)/.test(flag)) continue
+        execution.push(flag)
+        if (VALUE_FLAGS.has(flag) && i + 1 < extra.length) execution.push(extra[++i])
+      }
+      if (split) {
+        const args = testArgs(group, groupPaths, [`--no-run`, ...extra])
+        const check = await run(args, `scoped`, GROUP_SECONDS)
+        if (check.timeoutOutput !== undefined) console.error(`Harness type check timed out.`)
+        if (!check.success) {
+          code = 1
+          continue
+        }
+        flags = execution
+      }
+    }
+    const result = await run(testArgs(group, groupPaths, flags), `scoped`, groupSeconds(group))
+    if (flags !== extra && result.timeoutOutput !== undefined) {
+      console.error(`Harness test execution timed out.`)
+    }
     if (!result.success) code = 1
     output += result.output
   }

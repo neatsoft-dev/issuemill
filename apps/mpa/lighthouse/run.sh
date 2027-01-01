@@ -2,7 +2,7 @@
 # The Lighthouse check of the public website (`deno task lighthouse`): every page in
 # lighthouserc.json must score, in Lighthouse mobile, at least 95 for performance and 100 for
 # accessibility, best practices and SEO, the median of three runs ("Design gate" in the global
-# agent rules). `LIGHTHOUSE_PAGES=quick`, which pull requests set (.woodpecker/ci-browser.yml), measures
+# agent rules). `LIGHTHOUSE_PAGES=quick`, which hourly runs set (.woodpecker/ci-browser.yml), measures
 # only the pages in quick.ts, with the same three runs and scores, except that performance only
 # warns when none of the pull request's changed files feeds a page (quick.ts, `feedsPages`); `all`, the default, measures
 # every page. A busy machine lowers only the performance score, so when that is all that failed, on
@@ -127,6 +127,9 @@ deno run --allow-read="$HERE" --allow-write="$CONFIG" "$HERE/quick.ts" "$HERE/li
 mkdir -p .lighthouseci "$SCRATCH/lhci"
 ln -s "$PWD/.lighthouseci" "$SCRATCH/lhci/.lighthouseci"
 LOCK="$PWD/$HERE/lhci.lock"
+# LHCI starts a fresh Node process for every sample. Limit each one independently.
+REAL_NODE=$(command -v node)
+install -m 755 "$HERE/measure.sh" "$SCRATCH/node"
 
 # Other work on a busy host raises Total Blocking Time and so lowers the performance score; it can
 # never raise a score. So when a round fails only on the performance of a few pages, just those
@@ -139,8 +142,13 @@ for round in 1 2 3; do
   # A Lighthouse CI that stops before its assert step must not leave the last round's results.
   rm -f .lighthouseci/assertion-results.json
   status=0
-  (cd "$SCRATCH/lhci" && deno run -A --no-config --node-modules-dir=auto --lock="$LOCK" --frozen \
+  (cd "$SCRATCH/lhci" && PATH="$SCRATCH:$PATH" REAL_NODE="$REAL_NODE" \
+    deno run -A --no-config --node-modules-dir=auto --lock="$LOCK" --frozen \
     npm:@lhci/cli@0.15.1 autorun --config="$CONFIG") || status=$?
+  if [ -f "$SCRATCH/timed-out" ]; then
+    cat "$SCRATCH/timed-out" >&2
+    exit 124
+  fi
   # Lighthouse CI exits 1 on a missed score; any other failure is a crash and stands.
   again=()
   [ "$status" -ne 1 ] || [ "$round" -eq 3 ] || again=("$CONFIG")

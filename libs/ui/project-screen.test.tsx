@@ -29,7 +29,7 @@ import {
   ProjectScreen,
   type ProjectScreenProps,
 } from "./project-screen.tsx"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { LOADING_DELAY_MS as SKELETON_DELAY_MS } from "./notes/notes-screen.tsx"
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
@@ -1046,8 +1046,6 @@ describe(`A project's sections`, () => {
       [`queued`, `tooling`, `A high-priority fix to the agents' tools.`],
       [`queued`, `milestone:Beta 2`, `Part of the milestone ${isolate(`Beta 2`)}.`],
       [`queued`, `backlog`, `From the backlog.`],
-      [`queued`, `backlog:p4-low`, `From the backlog, low priority.`],
-      [`queued`, `backlog:p5-someday`, `From the backlog, someday.`],
       [`queued`, `unblock:acme/shop#99`, `Goes first: ${isolate(`acme/shop#99`)} waits on it.`],
       [`claimed`, `p1`, `Labelled critical, so it goes first.`],
     ]
@@ -1069,6 +1067,8 @@ describe(`A project's sections`, () => {
     const cases: [string, string][] = [
       [`queued`, ``],
       [`queued`, `github`],
+      [`queued`, `backlog:p4-low`],
+      [`queued`, `backlog:p5-someday`],
       [`queued`, `milestone:`],
       [`blocked`, `p1`],
       [`waiting`, `p1`],

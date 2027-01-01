@@ -37,6 +37,7 @@ const NAMES = [
   "Element",
   "MutationObserver",
   "innerWidth",
+  "innerHeight",
 ] as const
 const own = Object.fromEntries(
   NAMES.map((name) => [name, (globalThis as Record<string, unknown>)[name]]),

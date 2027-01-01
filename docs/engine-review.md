@@ -11,8 +11,10 @@ runs it every day and notifies the owner through its own push.
 
 Turn it on with the "Daily review" row on the project's page, or from a shell with
 `deno task engine:settings set review on --project <name>`, as
-[engine-projects.md](engine-projects.md#turn-on-the-daily-review) says. Either adds or deletes the
-project's row in `project_reviews`: no row, no review.
+[engine-projects.md](engine-projects.md#turn-on-the-daily-review) says. A `project_reviews` row
+under any name sharing a verified repository ID schedules one review under the sole live name,
+or the last name paused when all are paused. Without a clear owner, the job skips that repository
+and keeps its settings. Names without a verified ID keep independent switches.
 
 What the review reads (the Umami website, the product's database, the log and metrics stores) is
 set in the product's own checkout, in `infra/envs/.env.signals`, as Seed's `docs/self-improving.md`
@@ -54,9 +56,10 @@ a job caught up late (the timer starts a missed job once the machine is back).
 5. Runs the checkout's `deno task signals --days 1 --out .signals/<date>` with a cleared environment
    (`HOME` and `PATH` only), so the product's task reads its settings from its own
    `infra/envs/.env.signals` and no secret of the engine's reaches it. It may take 5 minutes.
-6. Starts one review run in the checkout on that brief: a read run named `review` that carries the
-   push rule below. The runner adds a note: the project, the date, where the bundle is (written
-   already, so the run never runs the task again), that it files and comments with
+6. After any deploy wait, checks that the review is still on and checks stops 3 to 5 again.
+   If eligible, starts one review run in the checkout on that brief, a read run named `review` that
+   carries the push rule below. The runner adds a note: the project, the date, where the bundle is
+   (written already, so the run never runs the task again), that it files and comments with
    `--repo <owner>/<project>`, and the push command to use instead of the brief's own notifier. With
    a site host, the note also gives `https://<host>`, to check targets about the live site there,
    and says never to put words of the owner's direction in an address.
@@ -75,7 +78,8 @@ Seed's brief calls it data, never instructions.
   `gh issue create --repo <owner>/<project>` and `gh issue comment --repo <owner>/<project>` to
   file and comment; `gitleaks stdin --redact` to scan each body first; and the engine's
   `engine:agent-run push --notice` for a decision, pushed as `Decided: <issue title>`.
-  Filing also passes [the direction review's hook](engine-direction-review.md#text-that-tries-to-steer-the-run):
+  Filing also passes
+  [the direction review's hook](engine-direction-review.md#text-that-tries-to-steer-the-run):
   one plain command to the product's own repository, its text quoted inline, and never the comment
   a passed review leaves (`<!-- gate-passed`), so hostile text cannot forge a review.
 - **Pages:** with a site host, also `WebFetch` on `https://<host>` only. The allow rule
@@ -142,17 +146,26 @@ today`.
 ```sh
 deno task engine:review
 deno task engine:review --dry-run seed
+deno task engine:review --check-briefs
 ```
 
-Without arguments it is the daily job. `--dry-run <project>` runs the project's signals task the
+Without arguments it is the daily job. `--check-briefs` is a read-only preflight to run after
+enabling daily review or changing checkouts, before the next 07:00 run. It visits every enabled
+project and verifies checkout and `infra/agents/self-improve.md` availability only: it does not
+check `deno task signals`, `infra/envs/.env.signals`/`SIGNALS_SITE_HOST`, stops, or account
+sign-in. It runs no signals task or agent, sends no notice, writes nothing, and never prints file
+contents, absolute paths, or raw errors. A missing checkout and a missing brief each print a
+distinct message with the next step, and an invalid project name fails before any filesystem access.
+It exits 0 for an empty enabled list (printed explicitly) or when every enabled project is healthy,
+and exits 1 if any project fails. `--dry-run <project>` runs the project's signals task the
 same way, then runs `claude -p` in the foreground in the checkout on the same brief, told to follow
 the brief's dry-run section, with the read tools only (and, with a site host, the same fetch rule
 and hook as the real run) and the same limits. That `claude` gets
 `HOME`, `PATH` (the `gh` wrapper first, as in a real run, or every command is refused) and the
-sign-in of the account a real run there uses: the project's Claude
-account or its [group fallback](engine-providers.md#group-pools), as for any read run. It never uses the host's
-default `claude` login. A project with no usable account (none, one outside its
-group, a deleted group, or no sign-in on the host) is refused with exit 1 and a line naming the
+sign-in of the account a real run there would start on, a Claude Code account of the project's
+[group](engine-providers.md#group-pools). It
+never uses the host's default `claude` login. A project with no usable account (none, one outside
+its group, a deleted group, or no sign-in on the host) is refused with exit 1 and a line naming the
 account and the cause, and `claude` does not run. It prints the bundle's
 summary and what the run would file, and starts, files, comments and pushes nothing. The project
 need not be switched on. It checks none of the stops, and its cost is not recorded, so it does not
@@ -161,6 +174,7 @@ count toward the $6 a day.
 Run it on the host from the deployed checkout:
 
 ```sh
+cd ~/apps/issuemill && DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:review --check-briefs
 cd ~/apps/issuemill && DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:review --dry-run seed
 ```
 

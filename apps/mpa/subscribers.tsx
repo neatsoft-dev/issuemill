@@ -6,7 +6,7 @@ import { SUBSCRIBE_FAILURES, SubscribeForm } from "@ui/newsletter/subscribe-scre
 import { turnstileField } from "@spy4x/preact-ui/turnstile"
 import { BOT_CHECK_ACTIONS, BOT_CHECK_FIELD } from "@domain/identity"
 import { readApiError } from "@domain/errors"
-import { IconCheck, IconGitHub } from "@spy4x/preact-icons"
+import { IconCheck } from "@spy4x/preact-icons"
 import { BrandMark } from "@spy4x/preact-ui/brand-mark"
 import { Button } from "@spy4x/preact-ui/button"
 import { Notice } from "@spy4x/preact-ui/notice"
@@ -15,7 +15,6 @@ import { formTicket, ticketState } from "./form-ticket.ts"
 import { readFormBody } from "@spy4x/server/http/bounded-body"
 import { API_BODIES, FORM_LIMITS } from "./forms.ts"
 import { SITE_ICON, SITE_NAME, SiteFrame, type SitePageHead } from "./site.tsx"
-import { stageActions } from "./config.ts"
 import { CONTACT_PATH } from "./contact-path.ts"
 import { localePath, siteTranslator } from "./languages.ts"
 import { SiteLanguage } from "./use-site.tsx"
@@ -25,7 +24,7 @@ import {
   NO_REFERRER,
   type TokenPageFrame,
 } from "./token-pages.tsx"
-import { define, type State } from "./utils.ts"
+import { define, isPageView, type State } from "./utils.ts"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { siteEnglishText } from "@ui/newsletter/site-text.ts"
 
@@ -85,8 +84,11 @@ export const subscribeHandlers = define.handlers({
   GET(ctx) {
     const sent = ctx.url.searchParams.get("state") === "sent"
     const ticket = ctx.state.formTicket
-    if (!ctx.state.newsletter || (!sent && !ticket)) {
-      return renderOff(ctx, FORM_ACTIONS.subscribe, subscribeHead)
+    if (!ctx.state.newsletter) return renderOff(ctx, FORM_ACTIONS.subscribe, subscribeHead)
+    if (!sent && !ticket) {
+      return isPageView(ctx.req)
+        ? renderOff(ctx, FORM_ACTIONS.subscribe, subscribeHead)
+        : renderWithoutForm(ctx)
     }
     return renderSubscribe(ctx, { email: "", sent, error: null, status: 200, ticket })
   },
@@ -204,21 +206,7 @@ function renderSubscribe(
       >
         <NewsletterBand wide>
           <div class="grid items-start gap-8 lg:grid-cols-2 lg:gap-16">
-            <section class="flex flex-col gap-4" aria-label={t.t(`NewsletterPage.about`)}>
-              <BrandMark Icon={SITE_ICON} name={SITE_NAME} />
-              <p class="text-2xl font-semibold tracking-tight text-balance">
-                {t.t(`NewsletterPage.heading`, { site: SITE_NAME })}
-              </p>
-              <p class="text-lg text-muted text-pretty">{t.t(`NewsletterPage.lead`)}</p>
-              <ul class="flex flex-col gap-2">
-                {NEWSLETTER_PROMISES.map((promise) => (
-                  <li key={promise} class="flex items-start gap-2">
-                    <IconCheck class="mt-1 size-4 shrink-0 text-primary" />
-                    <span class="text-pretty">{t.t(promise)}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
+            <NewsletterAbout t={t} />
             <div data-analytics-submit={page.handoff ? undefined : "newsletter-subscribe"}>
               <SubscribeForm
                 email={page.email}
@@ -296,33 +284,75 @@ function renderSubscribe(
   )
 }
 
-/**
- * The one way the newsletter-off page offers to follow the project: the releases of the public
- * `source`, or the contact page while the source is private. `href` of the contact page is in the
- * default language; the page puts it in its own.
- */
-export function newsletterOffAction(source: string | undefined = stageActions().source) {
-  return source === undefined
-    ? {
-      href: CONTACT_PATH,
-      github: false,
-      lead: `NewsletterOff.leadClosed`,
-      label: `SiteNav.contact`,
-    } as const
-    : {
-      href: `${source}/releases`,
-      github: true,
-      lead: `NewsletterOff.lead`,
-      label: `NewsletterOff.releases`,
-    } as const
-}
-
 /** What the newsletter promises, by catalog key. */
 const NEWSLETTER_PROMISES = [
   `NewsletterPage.promiseConfirm`,
   `NewsletterPage.promiseUnsubscribe`,
   `NewsletterPage.promisePrivate`,
 ] as const
+
+/** The newsletter description shared by the signup form and the page without a form. */
+function NewsletterAbout({ t }: { t: Translator<string> }) {
+  return (
+    <section class="flex flex-col gap-4" aria-label={t.t(`NewsletterPage.about`)}>
+      <BrandMark Icon={SITE_ICON} name={SITE_NAME} />
+      <p class="text-2xl font-semibold tracking-tight text-balance">
+        {t.t(`NewsletterPage.heading`, { site: SITE_NAME })}
+      </p>
+      <p class="text-lg text-muted text-pretty">{t.t(`NewsletterPage.lead`)}</p>
+      <ul class="flex flex-col gap-2">
+        {NEWSLETTER_PROMISES.map((promise) => (
+          <li key={promise} class="flex items-start gap-2">
+            <IconCheck class="mt-1 size-4 shrink-0 text-primary" />
+            <span class="text-pretty">{t.t(promise)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/** The localized contact link. The public copy has no releases yet. */
+function FollowElsewhere({ ctx }: { ctx: Context<State> }) {
+  const { t, href } = speech(ctx)
+  return (
+    <>
+      <p class="text-muted text-pretty">
+        {t.t(`NewsletterOff.leadClosed`, { site: SITE_NAME })}
+      </p>
+      <div class="flex flex-col gap-4 sm:flex-row">
+        <Button
+          href={href(CONTACT_PATH)}
+          class="min-h-11"
+          data-e2e="newsletter-off-contact"
+        >
+          {t.t(`SiteNav.contact`)}
+        </Button>
+      </div>
+    </>
+  )
+}
+
+/** Clients that do not request HTML get the page text without a signup form or a ticket. */
+function renderWithoutForm(ctx: Context<State>): Response | Promise<Response> {
+  const { t } = speech(ctx)
+  return ctx.render(
+    <SiteLanguage language={ctx.state.language}>
+      <SiteFrame state={ctx.state} path={FORM_ACTIONS.subscribe} head={subscribeHead(t)}>
+        <NewsletterBand>
+          <div class="flex flex-col gap-6">
+            <h1 class="text-3xl font-semibold tracking-tight">
+              {t.t(`NewsletterOff.title`, { site: SITE_NAME })}
+            </h1>
+            <NewsletterAbout t={t} />
+            <FollowElsewhere ctx={ctx} />
+          </div>
+        </NewsletterBand>
+      </SiteFrame>
+    </SiteLanguage>,
+    { headers: NO_REFERRER },
+  )
+}
 
 /**
  * Shown when the newsletter is off or the signup form could not get a ticket:
@@ -335,8 +365,7 @@ function renderOff(
   head: (t: Translator<string>) => SitePageHead,
   init: ResponseInit = { status: 503, headers: NO_REFERRER },
 ): Response | Promise<Response> {
-  const { t, href } = speech(ctx)
-  const action = newsletterOffAction()
+  const { t } = speech(ctx)
   return ctx.render(
     <SiteLanguage language={ctx.state.language}>
       <SiteFrame state={ctx.state} path={path} head={{ ...head(t), noindex: true }}>
@@ -352,20 +381,7 @@ function renderOff(
                   {t.t(`NewsletterOff.notice`)}
                 </Notice>
               )}
-            {/* Seed's own site: see docs/start-a-product.md */}
-            <p class="text-muted text-pretty">
-              {t.t(action.lead, { site: SITE_NAME })}
-            </p>
-            <div class="flex flex-col gap-4 sm:flex-row">
-              <Button
-                href={action.github ? action.href : href(action.href)}
-                class="min-h-11"
-                data-e2e={action.github ? `newsletter-off-releases` : `newsletter-off-contact`}
-              >
-                {action.github && <IconGitHub class="size-5" />}
-                {t.t(action.label)}
-              </Button>
-            </div>
+            <FollowElsewhere ctx={ctx} />
           </div>
         </NewsletterBand>
       </SiteFrame>

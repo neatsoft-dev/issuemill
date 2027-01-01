@@ -51,11 +51,10 @@ Static imports can miss runtime reads. Run `deno task check` before review.
 ## Merging
 
 Merge only a pull request without `[WIP]` and with `ci/woodpecker/pr/ci` green on its head.
-Until the PR browser workflow is removed, also require `ci/woodpecker/pr/ci-browser`.
-Check the names explicitly. A green `wip` or `ready` alone never qualifies. Keep the project's
+Check the name explicitly. A green `wip` or `ready` alone never qualifies. Keep the project's
 [required checks](docs/queue-checks.md#required-checks) in sync.
-Review the [hourly trial](docs/woodpecker-ci-setup.md#how-a-merge-reaches-the-live-instance)
-seven days after activation (4 January 2027 for a 28 December start).
+For the [hourly trial](docs/woodpecker-ci-setup.md#how-a-merge-reaches-the-live-instance),
+review the results seven days after activation (4 January 2027 for a 28 December start).
 
 ## Three layers of UI
 
@@ -136,7 +135,7 @@ app ([#203](https://github.com/spy4x/seed/issues/203)) are not built yet.
 
 `deno task lighthouse` (CI step `lighthouse`) measures the website against the Lighthouse budget
 in the global `design` skill. The pages it measures are listed in
-`apps/mpa/lighthouse/lighthouserc.json`; a pull request measures only those in
+`apps/mpa/lighthouse/lighthouserc.json`; the hourly deployment check measures only those in
 `apps/mpa/lighthouse/quick.ts`.
 
 ## The public demo

@@ -2,17 +2,38 @@
 import "../../libs/server/engine-settings/testing.ts"
 import { answer } from "./engine-review.ts"
 import { expect } from "@std/expect"
+import { parse } from "@std/jsonc"
 import { fromFileUrl, join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import type postgres from "postgres"
-import { agyOnPath, envFile, hostAccountFiles, hostEngineDeps, hostFiles } from "./engine-run.ts"
+import {
+  agyOnPath,
+  envFile,
+  hostAccountFiles,
+  hostEngineDeps,
+  hostFiles,
+  listRunFolders,
+} from "./engine-run.ts"
 import { codexAppServer, type SpawnPiped, usageRun } from "./engine-dispatch.ts"
 import { readRateLimits } from "../../libs/server/engine-runs/+lib.ts"
+import { readAgyQuota } from "../../libs/server/engine-runs/agy-quota.ts"
 import { delay } from "@std/async/delay"
 import { readAccountUsage } from "../../libs/server/engine-queue/usage-reader.ts"
 
 /** The `env` binary every Debian image, CI's `denoland/deno` included, has at this path. */
 const ENV_BIN = `/usr/bin/env`
+
+Deno.test(`run cleanup ignores missing roots, links and files, and refuses a redirected root`, async () => {
+  await inTempDir(async (dir) => {
+    const root = join(await Deno.realPath(dir), `runs`)
+    expect(await listRunFolders(root)).toEqual([])
+    await Deno.mkdir(join(root, `run`), { recursive: true })
+    await Deno.writeTextFile(join(root, `file`), ``)
+    await Deno.symlink(root, join(root, `link`))
+    expect(await listRunFolders(root)).toEqual([`run`])
+    await expect(listRunFolders(join(root, `link`))).rejects.toThrow(`redirected`)
+  })
+})
 
 /** Runs `body` in a fresh temp dir, removed afterwards. */
 async function inTempDir(body: (dir: string) => Promise<void>) {
@@ -204,6 +225,79 @@ Deno.test(`#1782 usage launches the named account in / without inherited or setu
       }
     })
   })
+})
+
+Deno.test(`Antigravity usage rechecks the login, strips keys and forwards cancellation`, async () => {
+  await inTempDir(async (home) => {
+    await Deno.mkdir(join(home, `.config/agy-team`), { recursive: true })
+    const env = {
+      get: (name: string) => ({ HOME: home, PATH: `.:/bin`, GEMINI_API_KEY: `fake` })[name],
+    }
+    const signal = AbortSignal.timeout(10000)
+    const args = [`agy`, `usage`, `--json`]
+    const run = usageRun(env, (argv, options) => {
+      expect(argv).toEqual(args)
+      expect(options?.signal).toBe(signal)
+      expect(options?.clearEnv).toBe(true)
+      expect(options?.cwd).toBe(`/`)
+      expect(options?.env).toEqual({ HOME: home, PATH: `/bin` })
+      return runCommand([ENV_BIN], options)
+    })
+    const read = (agyPrimary: string) =>
+      run({ account: `team`, command: null, agyPrimary }, args, { signal })
+    expect((await read(`team`)).success).toBe(true)
+    await expect(read(`wrong`)).rejects.toThrow(`no sign-in`)
+    await Deno.mkdir(join(home, `.gemini/antigravity-cli`), { recursive: true })
+    await Deno.writeTextFile(
+      join(home, `.gemini/antigravity-cli/settings.json`),
+      `{"modelProvider":"gemini"}`,
+    )
+    await expect(read(`team`)).rejects.toThrow(`no sign-in`)
+  })
+})
+
+Deno.test(`the engine:dispatch task may start the program each usage reader builds`, async () => {
+  const programs: string[] = []
+  await inTempDir(async (home) => {
+    for (
+      const [dir, file, text] of [
+        [`claude-plan`, `token`, `fake-setup-token`],
+        [`claude-keyed`, `api-key`, `sk-ant-api-fake`],
+        [`codex-team`, `auth.json`, `{}`],
+      ]
+    ) {
+      await Deno.mkdir(`${home}/.config/${dir}`, { recursive: true })
+      await Deno.writeTextFile(`${home}/.config/${dir}/${file}`, text)
+    }
+    await Deno.mkdir(`${home}/.config/agy-team`)
+    const env = { get: (name: string) => ({ HOME: home, PATH: `/usr/bin` })[name] }
+    const run = usageRun(env, ([program]) => {
+      programs.push(program)
+      return Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` })
+    })
+    await readAccountUsage(run, { account: `plan`, command: [`claude-as`, `plan`] })
+    await readAccountUsage(run, { account: `keyed`, command: null })
+    await readAgyQuota((argv, signal) =>
+      run({ account: `team`, command: null, agyPrimary: `team` }, argv, { signal })
+    )
+    await expect(
+      codexAppServer(env, (program) => {
+        programs.push(program)
+        throw new Error(`captured`)
+      })(`team`),
+    ).rejects.toThrow(`captured`)
+  })
+  expect(programs.length).toBe(4)
+
+  const { tasks } = parse(await Deno.readTextFile(`deno.jsonc`)) as {
+    tasks: Record<string, { command: string }>
+  }
+  const allowed = tasks[`engine:dispatch`].command.match(/--allow-run=(\S+)/)![1].split(`,`)
+  expect(
+    programs.filter((program) => !allowed.includes(program)),
+    `engine:dispatch must allow every program a usage reader starts: add the ones listed below ` +
+      `to the --allow-run list of the engine:dispatch task in deno.jsonc`,
+  ).toEqual([])
 })
 
 Deno.test(`a usage ping with an explicit API key runs claude with that key only`, async () => {

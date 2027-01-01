@@ -28,17 +28,43 @@ class Preview(unittest.TestCase):
         fixtures["git"](self.repo, "init", "-qb", "main")
         self.home = Path.home()
 
-    def preview(self, *args):
+    def preview(self, *args, stdin="host stdin"):
         return subprocess.run(
             [sys.executable, "-I", SCRIPT, self.repo, *args], cwd=self.repo,
             env={"HOME": str(self.home), "PRIVATE": "host"}, text=True,
-            capture_output=True, input="host stdin",
+            capture_output=True, input=stdin,
         )
 
-    def findings(self, *args):
-        result = self.preview(*args)
+    def findings(self, *args, **kwargs):
+        result = self.preview(*args, **kwargs)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    def manifest(self, *args):
+        return subprocess.check_output(
+            [sys.executable, "-I", SCRIPT.with_name("scan-inputs.py"), self.repo, *args], text=True)
+
+    def test_manifest_on_stdin_equals_since_and_seed(self):
+        base = commit(self.repo, {"a.ts": COPY, "shared.ts": COPY})
+        commit(self.repo, {"a.ts": COPY + "// changed", "b.ts": COPY})
+        with tempfile.TemporaryDirectory() as temp:
+            seed = Path(temp)
+            fixtures["git"](seed, "init", "-qb", "main")
+            commit(seed, {"shared.ts": COPY})
+            args = ("--since", base, "--seed", str(seed))
+            expected = self.findings(*args)
+            self.assertEqual(len(expected["duplicates"]), 1)
+            self.assertEqual(self.findings("--manifest", stdin=self.manifest(*args)), expected)
+
+    def test_manifest_refuses_since_and_seed(self):
+        base = commit(self.repo, {"a.ts": COPY})
+        manifest = self.manifest()
+        for args in [("--since", base), ("--since", ""), ("--seed", str(self.repo))]:
+            with self.subTest(args=args):
+                result = self.preview("--manifest", *args, stdin=manifest)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("--manifest excludes --since and --seed", result.stderr)
 
     def test_only_pairs_touching_changes_once_including_dirty_odd_paths(self):
         paths = ["-a\n.ts", "b.ts", "c.ts", "d.ts"]

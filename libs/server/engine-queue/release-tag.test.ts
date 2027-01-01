@@ -71,6 +71,8 @@ const RECIPE = {
   jsr: [`@spy4x/preact-ui`],
 }
 
+const GATED = { ...RECIPE, readiness: [`ci`, `--sha={commit}`] }
+
 /** The rule of a project with no required check whose merging on green is on. */
 const MERGING: CheckRule = { ...NO_RULE, merging: true }
 
@@ -161,6 +163,7 @@ async function rig() {
   const state = {
     log: [] as string[],
     saved: {} as Record<string, string>,
+    manualOnly: false,
     inStage: true,
     lost: ``,
     /** A git subcommand that fails, as a network or disk fault would. */
@@ -199,10 +202,12 @@ async function rig() {
   const ports: TagPorts = {
     scratch: { run, files: runtimeScratchFiles, home },
     github: ghCli(gh.exec),
+    manualOnly: (project) => Promise.resolve(project === `preact-components` && state.manualOnly),
     queued: () => Promise.resolve(queued),
     fetch: () => Promise.resolve(Response.json({ latest: state.latest })),
     saves: {
       merged: save(`merged`),
+      recut: save(`recut`),
       tagged: async (id, tag) => {
         const kept = await save(`tagged`)(id, tag)
         if (kept) {
@@ -629,6 +634,18 @@ Deno.test(`a bump PR with no checks merges when its project allows merging witho
     expect(r.merges().length).toBe(1)
   }))
 
+Deno.test(`a queued bump rechecks manual-only, waits without retries and adopts a human merge`, () =>
+  withRig(async (r) => {
+    r.gh.bumpViews.set(PR, view())
+    r.state.manualOnly = true
+    expect(await r.merge()).toEqual([`${NAME}: ${PR} held: manual merge only`])
+    expect(r.state.saved).toEqual({})
+    expect(r.merges()).toEqual([])
+    r.gh.bumpViews.set(PR, view({ state: `MERGED`, mergeCommit: { oid: r.squash } }))
+    await r.merge({ checks: { ...MERGING, manualOnly: true } })
+    expect(r.state.saved).toEqual({ merged: r.squash })
+  }))
+
 Deno.test(`a green bump PR of a project whose merging on green is off is held for the person, unmerged and never failed`, () =>
   withRig(async (r) => {
     r.gh.bumpViews.set(PR, view())
@@ -755,6 +772,67 @@ Deno.test(`a tag on origin is read from its exact line, peeled when annotated`, 
   expect(remoteTag(``, `v1.4.3`)).toBeNull()
 })
 
+Deno.test(`pending readiness resumes checks at the saved merge on a later pass`, () =>
+  withRig(async (r) => {
+    const probe = `timeout --kill-after=5s 30s ci --sha=${r.squash}`
+    r.state.check = () => Promise.resolve(ok(` pending\n`))
+    await r.tag({ recipe: GATED, attempts: 1, since: NOW })
+    expect(r.checks()).toEqual([probe])
+    expect(r.state.saved).toEqual({ error: `release readiness pending`, attempts: `1` })
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+
+    await git(r.main, `commit`, `--allow-empty`, `-m`, `later change`)
+    await git(r.main, `push`, `origin`, `main`)
+    r.state.check = () => Promise.resolve(ok(`ready\n`))
+    await r.tag({ recipe: GATED, attempts: 1, since: NOW, error: r.state.saved.error })
+    expect(r.checks().slice(0, 3)).toEqual([
+      probe,
+      probe,
+      `timeout --kill-after=5s 600s deno task check`,
+    ])
+    expect(r.state.log).toContain(`save attempts 2`)
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBe(r.squash)
+  }))
+
+Deno.test(`readiness skips a stopped project and restarts the wait clock on resume`, () =>
+  withRig(async (r) => {
+    r.state.stopped = `paused`
+    await r.tag({ recipe: GATED, since: before(PENDING_MS) })
+    expect(r.checks()).toEqual([])
+    expect(r.state.saved).toEqual({})
+    r.state.stopped = null
+    r.state.check = () => Promise.resolve(ok(`pending`))
+    await r.tag({ recipe: GATED })
+    expect(r.state.saved).toEqual({ clock: ``, error: `release readiness pending`, attempts: `0` })
+  }))
+
+Deno.test(`expired readiness fails even when CI is ready`, () =>
+  withRig(async (r) => {
+    r.state.check = () => Promise.resolve(ok(`ready`))
+    await r.tag({ recipe: GATED, since: before(PENDING_MS) })
+    expect(r.state.saved.failed).toContain(`after 2 hours`)
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+  }))
+
+for (
+  const [kind, result] of Object.entries({
+    malformed: ok(`ready\npending`),
+    failure: ok(`failed`),
+    nonzero: { ...failed(1), stdout: `ready` },
+    timeout: failed(124),
+  })
+) {
+  Deno.test(`readiness ${kind} fails without checking or tagging`, () =>
+    withRig(async (r) => {
+      r.state.check = () => Promise.resolve(result)
+      await r.tag({ recipe: GATED, since: NOW })
+      expect(r.state.saved.failed).toContain(`readiness`)
+      expect(r.checks()).toHaveLength(1)
+      expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+    }))
+}
+
 Deno.test(`passing checks tag the squash commit, push the tag and move the release to tag-build`, () =>
   withRig(async (r) => {
     expect(await r.tag()).toEqual([`${NAME}: checked and pushed v1.4.3 at ${r.squash}`])
@@ -822,7 +900,8 @@ Deno.test(`a tag origin already has at the squash commit is adopted with no chec
   withRig(async (r) => {
     await git(r.main, `tag`, `-a`, `-m`, `release`, `v1.4.3`, r.squash)
     await git(r.main, `push`, `-q`, `origin`, `refs/tags/v1.4.3`)
-    expect(await r.tag()).toEqual([`${NAME}: adopted v1.4.3 at ${r.squash}`])
+    r.state.stopped = `paused`
+    expect(await r.tag({ recipe: GATED })).toEqual([`${NAME}: adopted v1.4.3 at ${r.squash}`])
     expect(r.state.saved).toEqual({ tagged: `v1.4.3` })
     expect(r.checks()).toEqual([])
     expect(r.state.log.some((line) => line.includes(` push `))).toBe(false)
@@ -845,7 +924,7 @@ Deno.test(`a tag on origin at another commit fails the release and runs no check
   withRig(async (r) => {
     await git(r.main, `tag`, `v1.4.3`, r.branch)
     await git(r.main, `push`, `-q`, `origin`, `refs/tags/v1.4.3`)
-    await r.tag()
+    await r.tag({ recipe: GATED })
     expect(r.state.saved).toEqual({
       failed: `the checks step stopped: v1.4.3 exists on origin at ${r.branch}, not at ${r.squash}`,
     })
@@ -858,7 +937,7 @@ Deno.test(`a tag on origin at another commit fails the release and runs no check
 
 Deno.test(`a merge commit that is not on origin's main fails the release and runs no check`, () =>
   withRig(async (r) => {
-    await r.tag({ mergeCommit: r.branch })
+    await r.tag({ mergeCommit: r.branch, recipe: GATED })
     expect(r.state.saved).toEqual({
       failed: `the checks step stopped: ${r.branch} is not on origin's main`,
     })
@@ -974,6 +1053,16 @@ Deno.test(`a tag push origin refuses counts the started checks as the one attemp
     await r.tag({ attempts: MAX_ATTEMPTS - 1 })
     expect(r.state.saved.failed).toMatch(/^the checks step stopped: pushing the tag failed: /)
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  }))
+
+Deno.test(`a failing pre-push hook stops the release tag's push`, () =>
+  withRig(async (r) => {
+    const hook = join(r.main, `.git`, `hooks`, `pre-push`)
+    await Deno.writeTextFile(hook, `#!/bin/sh\nexit 1\n`)
+    await Deno.chmod(hook, 0o755)
+    await r.tag()
+    expect(r.state.saved.error).toMatch(/^the checks step stopped: pushing the tag failed: /)
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
   }))
 
 Deno.test(`a fetch that fails before the checks start is retried, and the third one fails the release`, () =>
@@ -1252,4 +1341,63 @@ Deno.test(`a followed bump PR is held while the project's merging on green is of
     expect(await r.merge({ checks: NO_RULE })).toEqual([`${NAME}: ${PR} held: ${MERGING_OFF}`])
     expect(r.state.saved).toEqual({})
     expect(r.merges()).toEqual([])
+  }))
+
+/** A recipe released in batches. */
+const BATCHED = { ...RECIPE, batch: { everyHours: 3, ignore: [`infra`] } }
+
+/** Tags origin's first commit `v1.4.2`, then lands a commit titled `subject` on origin's main. */
+async function landSinceTag(r: Rig, subject: string): Promise<string> {
+  const first = await git(r.main, `rev-list`, `--max-parents=0`, `main`)
+  await git(r.main, `push`, `-q`, `origin`, `${first}:refs/tags/v1.4.2`)
+  await Deno.writeTextFile(join(r.main, `feature.txt`), `${subject}\n`)
+  await git(r.main, `add`, `.`)
+  await git(r.main, `commit`, `-q`, `-m`, subject)
+  await git(r.main, `push`, `-q`, `origin`, `main`)
+  return await git(r.main, `rev-parse`, `HEAD`)
+}
+
+const onBranch = (r: Rig) => git(r.bare, `rev-parse`, `-q`, `--verify`, `release/v1.4.3`)
+
+Deno.test(`a batched bump that needs a higher version loses its branch and is queued again`, () =>
+  withRig(async (r) => {
+    await landSinceTag(r, `feat: a panel (#8)`)
+    r.gh.bumpViews.set(PR, view({ headRefOid: r.branch }))
+    const lines = await r.merge({ recipe: BATCHED, head: r.branch })
+    expect(r.merges()).toEqual([])
+    expect(r.state.saved).toEqual({ recut: `` })
+    expect(await onBranch(r).catch(() => null)).toBeNull()
+    expect(lines.join()).toContain(`queued it again`)
+  }))
+
+Deno.test(`a batched bump PR whose branch moved is not queued again`, () =>
+  withRig(async (r) => {
+    await landSinceTag(r, `feat: a panel (#8)`)
+    r.gh.bumpViews.set(PR, view())
+    await r.merge({ recipe: BATCHED })
+    expect(r.state.saved).toEqual({ clock: `` })
+    expect(await onBranch(r)).toBe(r.branch)
+  }))
+
+Deno.test(`a followed PR, a checks row and a recipe without batch are never recut`, () =>
+  withRig(async (r) => {
+    await landSinceTag(r, `feat: a panel (#8)`)
+    r.gh.bumpViews.set(PR, view({ headRefOid: r.branch, headRefName: `lead/branch` }))
+    await r.merge({ recipe: BATCHED, head: r.branch })
+    expect(r.state.saved.recut).toBeUndefined()
+    r.gh.bumpViews.set(PR, view({ headRefOid: r.branch }))
+    await r.merge({ head: r.branch })
+    await r.tag({ recipe: BATCHED, mergeCommit: await git(r.main, `rev-parse`, `main`) })
+    expect(r.state.saved.recut).toBeUndefined()
+    expect(await onBranch(r)).toBe(r.branch)
+  }))
+
+Deno.test(`a batched squash holding a higher change is not tagged`, () =>
+  withRig(async (r) => {
+    const squash = await landSinceTag(r, `feat!: drop a prop (#8)`)
+    r.gh.compares.set(`${REPO}:${squash}...${FIX}`, `behind`)
+    const lines = await r.tag({ recipe: BATCHED, mergeCommit: squash })
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+    expect(r.state.saved.tagged).toBeUndefined()
+    expect(lines.join()).toContain(`need a major release`)
   }))

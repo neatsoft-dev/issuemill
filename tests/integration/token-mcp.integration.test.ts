@@ -9,6 +9,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { ApiTokenAccess } from "@domain/api-tokens"
 import { AuthAuditEventType } from "@domain/identity"
 import { NoteCreateCommand, NoteGetQuery, NoteListQuery, NoteUpdateCommand } from "@domain/notes"
+import { countApiCall } from "@server/api-tokens/api-call-counts.ts"
 import { apiTokenRows } from "@server/api-tokens/api-tokens.ts"
 import { PostgresGroupRepository } from "@server/groups/postgres-group-repository.ts"
 import { PostgresNoteRepository } from "@server/notes/postgres-note-repository.ts"
@@ -180,6 +181,7 @@ async function buildApp(sql: postgres.Sql, notes: NotesSetup = NOTES_ON) {
       limitByIp: passThrough,
       limitByToken: passThrough,
       auditRefusal: (c, tokenId, reason) => tokens.auditRefusal(c, tokenId, reason),
+      countCall: (_c, groupId) => countApiCall(sql, groupId),
       reportError: (_c, error) => void reported.push(error),
     }, resources),
   )

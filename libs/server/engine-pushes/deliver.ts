@@ -27,6 +27,8 @@ export interface DeliverDeps {
   scan: SecretScan
   fetch: typeof fetch
   slack?: SlackPushes
+  /** Only pushAsk supplies this, outside the agent's push payload. */
+  askId?: string
   /** Waits between retries; the client's real sleep when absent. */
   sleep?: (ms: number) => Promise<void>
 }
@@ -54,7 +56,13 @@ export async function deliver(deps: DeliverDeps, push: Push): Promise<Delivery> 
   }
   const text = clean ? { title, body } : HELD_BACK
   const slack = target.target.live && push.kind !== PushKind.Test && deps.slack
-    ? postSlack(deps.slack, deps.fetch, `${text.title}\n${text.body}`)
+    ? postSlack(
+      deps.slack,
+      deps.fetch,
+      `${text.title}\n${text.body}`,
+      deps.scan,
+      clean && push.kind === PushKind.Ask ? deps.askId : undefined,
+    )
     : undefined
   let result: NtfyResult
   try {

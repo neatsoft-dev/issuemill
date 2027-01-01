@@ -10,7 +10,7 @@ import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/pro
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { main as settingsCli, sqlSettingsStore } from "../../libs/server/engine-settings/+lib.ts"
 import { ghCli } from "../../libs/server/engine-queue/+lib.ts"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../libs/server/db/host-sql.ts"
 
 /** The `engine:settings` task's permissions; `tests` in this folder hold the task to them. */
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-N=$DB_HOST:$DB_PORT`, `--allow-run=gh`] as const

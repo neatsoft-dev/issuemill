@@ -262,7 +262,7 @@ def publish(api, repo, actor, ours, tree, tip):
 
 
 def checks_pass(api, repo, head, browser):
-    """Require the product's aggregate workflow or both jobs from one Woodpecker pipeline."""
+    """Require the product's aggregate workflow or its Woodpecker checks on this head."""
     if browser:
         checks = api(f"repos/{repo}/actions/workflows/browser.yml/runs"
                      f"?event=pull_request&head_sha={head}&per_page=1")
@@ -272,7 +272,20 @@ def checks_pass(api, repo, head, browser):
         return True if run and run["conclusion"] == "success" else None
     status = api(f"repos/{repo}/commits/{head}/status")
     required = {"ci/woodpecker/pr/ci", "ci/woodpecker/pr/ci-browser"}
+    if repo.lower() in {"spy4x/issuemill", "neatsoft-dev/issuemill"}:
+        required.remove("ci/woodpecker/pr/ci-browser")
     jobs = {s["context"]: s for s in status["statuses"] if s["context"] in required}
+    if repo.lower() == "neatsoft-dev/issuemill" and not jobs:
+        runs = api(f"repos/{repo}/commits/{head}/check-runs?per_page=100")["check_runs"]
+        ci = [
+            r for r in runs
+            if r["name"] == "ci"
+            and r.get("head_sha") == head
+            and (r.get("app") or {}).get("slug") == "github-actions"
+        ]
+        if not ci or any(r.get("status") != "completed" for r in ci):
+            return None
+        return True if all(r.get("conclusion") == "success" for r in ci) else False
     if status["sha"] != head or jobs.keys() != required:
         return None
     pipelines = {(s["target_url"] or "").rsplit("/", 1)[0] for s in jobs.values()}

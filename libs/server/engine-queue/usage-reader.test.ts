@@ -90,16 +90,19 @@ interface World {
   run?: AccountExec
   failSave?: boolean
   failLive?: boolean
+  /** Whether the accounts are Antigravity logins, each due a read. */
+  agy?: boolean
 }
 
 /** A refresher on an in-memory store of readings by account, with a clock the test moves. */
-function world({ accounts = [PERSONAL], rows = {}, run, failSave, failLive }: World = {}) {
+function world({ accounts = [PERSONAL], rows = {}, run, failSave, failLive, agy }: World = {}) {
   const state = {
     now: NOW,
     accounts,
     rows: { ...rows },
     calls: [] as { account: string; argv: string[] }[],
     saves: 0,
+    previous: undefined as Date | null | undefined,
   }
   const refresh = usageRefresher({
     run: (account, argv, options) => {
@@ -107,10 +110,18 @@ function world({ accounts = [PERSONAL], rows = {}, run, failSave, failLive }: Wo
       return run ? run(account, argv, options) : Promise.resolve(ran(PING_OUTPUT))
     },
     store: {
+      agyFresh: () => {
+        if (agy) return Promise.resolve(false)
+        throw new Error(`unexpected Antigravity read`)
+      },
+      saveAgy: () => {
+        throw new Error(`unexpected Antigravity write`)
+      },
       accounts: () => failLive ? Promise.reject(secret()) : Promise.resolve(state.accounts),
       readAt: (account) => Promise.resolve(state.rows[account]?.readAt ?? null),
-      save: (account, reading, readAt) => {
+      save: (account, reading, readAt, previous) => {
         if (failSave) return Promise.reject(secret())
+        state.previous = previous
         state.saves++
         state.rows[account] = { reading, readAt }
         return Promise.resolve()
@@ -279,6 +290,44 @@ Deno.test(`every Claude account of a live project is read through its own comman
   })
 })
 
+Deno.test(`overlapping usage refreshes ping and save each account once, then check live accounts again`, async () => {
+  const { state, refresh } = world({ accounts: [NEATSOFT, PERSONAL] })
+  await Promise.all([refresh(), refresh()])
+  expect(state.calls.map(({ account }) => account)).toEqual([`neatsoft`, `personal`])
+  expect(state.saves).toBe(2)
+
+  state.accounts = [PERSONAL]
+  state.now = at(USAGE_READ_EVERY_MS)
+  await refresh()
+  expect(state.calls.map(({ account }) => account)).toEqual([`neatsoft`, `personal`, `personal`])
+})
+
+Deno.test(`overlapping usage refreshes share a pending ping's failure and retry after one minute`, async () => {
+  const started = Promise.withResolvers<void>()
+  const ping = Promise.withResolvers<RunCommandResult>()
+  const { state, refresh } = world({
+    run: () => {
+      started.resolve()
+      return ping.promise
+    },
+  })
+  const first = refresh()
+  await started.promise
+  const second = refresh()
+  ping.resolve(ran(``, 1))
+  const [a, b] = await Promise.allSettled([first, second])
+  if (a.status !== `rejected` || b.status !== `rejected`) throw new Error(`Both polls must reject`)
+  expect(b.reason).toBe(a.reason)
+  expect(state.calls).toHaveLength(1)
+
+  state.now = at(USAGE_RETRY_MS - 1)
+  await refresh()
+  expect(state.calls).toHaveLength(1)
+  state.now = at(USAGE_RETRY_MS)
+  await expect(refresh()).rejects.toThrow(`personal`)
+  expect(state.calls).toHaveLength(2)
+})
+
 Deno.test(`with no live project nothing is read or written`, async () => {
   const { state, refresh } = world({ accounts: [] })
   await refresh()
@@ -306,7 +355,7 @@ Deno.test(`a second refresh under 6 minutes after a read makes no call`, async (
   expect(state.calls.length).toBe(1)
 })
 
-Deno.test(`a first read with no row stores the reading, dated after the read ends`, async () => {
+Deno.test(`a slow ping dates its reading at request start (#3164)`, async () => {
   const later = at(5_000)
   const { state, refresh } = world({
     run: () => {
@@ -315,7 +364,7 @@ Deno.test(`a first read with no row stores the reading, dated after the read end
     },
   })
   await refresh()
-  expect(state.rows).toEqual({ personal: { reading: WEEKLY, readAt: later } })
+  expect(state.rows).toEqual({ personal: { reading: WEEKLY, readAt: NOW } })
 })
 
 Deno.test(`exactly 6 minutes after the last attempt, a 6-minute-old row is read again`, async () => {
@@ -331,6 +380,7 @@ Deno.test(`a row dated in the future is read again and overwritten`, async () =>
   const { state, refresh } = world({ rows: { personal: { reading: WEEKLY, readAt: at(60_000) } } })
   await refresh()
   expect(state.calls.length).toBe(1)
+  expect(state.previous).toEqual(at(60_000))
   expect(state.rows.personal.readAt).toEqual(NOW)
 })
 
@@ -541,6 +591,33 @@ Deno.test(`a failed account recording is logged and the usage refresh still runs
   expect(log).toEqual([`dispatcher: accounts not recorded: unexpected error`])
   expect(refreshed).toBe(1)
 })
+
+const AGY_FAILED_READS: [string, AccountExec, string][] = [
+  [
+    `could not start`,
+    () => Promise.resolve({ ...ran(``, -1), error: PRIVATE }),
+    `agy could not start`,
+  ],
+  [
+    `exits non-zero`,
+    () => Promise.resolve(ran(PRIVATE, 2, PRIVATE)),
+    `agy failed with exit code 2`,
+  ],
+  [
+    `has no sign-in`,
+    () => Promise.reject(new DiagnosticError(`no sign-in: invalid Antigravity login`)),
+    `no sign-in: invalid Antigravity login`,
+  ],
+  [`throws`, () => Promise.reject(secret()), `unexpected error`],
+]
+
+for (const [name, run, reason] of AGY_FAILED_READS) {
+  Deno.test(`an Antigravity read that ${name} is logged with its own fixed reason`, async () => {
+    const team: UsageAccount = { account: `team`, command: null, agyPrimary: `team` }
+    const { refresh } = world({ accounts: [team], agy: true, run })
+    expect((await poll(refresh)).log).toEqual([`${NOT_READ} team: ${reason}`])
+  })
+}
 
 Deno.test(`a recorded poll records the accounts, then refreshes the usage, logging nothing`, async () => {
   const calls: string[] = []

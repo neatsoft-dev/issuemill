@@ -7,13 +7,16 @@ import { answerRow } from "@server/engine-asks/+lib.ts"
 import {
   DecisionKind,
   ghCli,
+  postAnswers,
   QueueStatus,
+  sqlCommentStore,
   tick,
   tickCli as main,
 } from "@server/engine-queue/+lib.ts"
 import { RunStatus } from "@server/engine-runs/+lib.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
+import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
 import { checkWaiting, REASONS, WAITING_EVERY_MS } from "@server/engine-waiting/+lib.ts"
 import type { WaitingItem } from "@server/engine-waiting/classify.ts"
 import { syncGithubAsks } from "@server/engine-waiting/waiting.ts"
@@ -1385,6 +1388,40 @@ Deno.test(`an answered question labelled again opens a new ask with the new cont
     const before = await xmin()
     expect((await readAt(sql, fake, 3)).opened).toBe(0)
     expect(await xmin()).toEqual(before)
+  })
+})
+
+Deno.test(`retrying a failed label removal leaves a renewed question open until its own answer`, async () => {
+  await withSchema(async (sql) => {
+    const { fake, open } = await answeredQuestion(sql)
+    const ref = `${SHOP}#2`
+    const labelled = fake.view(sampleIssue(2, [`needs-decision`]), SHOP)
+    fake.views.set(ref, labelled)
+    const answer = (at: Date) =>
+      sql`INSERT INTO ask_answers (id, ask_id, kind, option_index, option_label, answered_by, answered_at)
+        SELECT ${uuidV7()}, id, 'answer', 0, 'Keep it', 1, ${at} FROM asks WHERE closed_at IS NULL`
+    const store = sqlCommentStore(sql)
+    const pass = () => postAnswers(store, ghCli(fake.exec), () => Promise.resolve(true))
+    await answer(NOW)
+    fake.refused.add(`label ${ref}`)
+    expect(await pass()).toEqual([expect.stringContaining(`could not remove needs-decision`)])
+    fake.refused.clear()
+    fake.waitingIssues.set(SHOP, [])
+    await readAt(sql, fake, 1)
+    relabel(fake, open)
+    await readAt(sql, fake, 2)
+    expect(await episodes(sql)).toEqual([FIRST, SECOND])
+    expect(await pass()).toEqual([])
+    const view = fake.views.get(ref)!
+    expect(view.labels).toEqual(labelled.labels)
+    expect(view.comments).toHaveLength(1)
+    expect(await store.pendingLabels()).toEqual([])
+    await readAt(sql, fake, 3)
+    expect(await episodes(sql)).toEqual([FIRST, SECOND])
+    await answer(new Date(RELABELLED))
+    expect(await pass()).toEqual([])
+    expect(fake.views.get(ref)!.labels).toEqual([])
+    expect(fake.views.get(ref)!.comments).toHaveLength(2)
   })
 })
 

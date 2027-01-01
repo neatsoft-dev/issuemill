@@ -3,8 +3,8 @@
 What every screen of Issuemill is for and how it should feel. The house style (type, spacing,
 shell, components) is preact-components' `docs/design-language.md`; this page says only what is
 Issuemill's own. The website's positioning, offers and stages come from
-[website/report.md](website/report.md); where the two differ, the report's "Decided by the owner"
-list wins.
+`website/report.md` (not in the public copy); where the two differ, the report's "Decided by the
+owner" list wins.
 
 ## Who it is for
 

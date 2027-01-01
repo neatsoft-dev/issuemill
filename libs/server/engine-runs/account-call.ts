@@ -8,8 +8,9 @@
  * @module
  */
 import type postgres from "postgres"
-import { AccountName, limitHold, pauseHold, Provider } from "@domain/engine"
+import { AccountName, groupPauseStop, limitHold, pauseHold, Provider } from "@domain/engine"
 import { readAccountPauses, readGroupAccountPauses } from "@server/engine-settings/account-pause.ts"
+import { readAccountGroupPause } from "@server/engine-settings/group-pause.ts"
 import type { AccountFilesPort } from "./account-token.ts"
 import { rememberCallRefusal } from "./codex-refusal.ts"
 import { readSpentAccounts } from "./limit-refusal.ts"
@@ -78,6 +79,17 @@ export async function refusedAccountCall(
       }
     }
     await rememberCallRefusal(sql, files, call, run.account, named, now)
+    const refusal = (why: string) => `${command}: ${why}`.replace(/\s+/g, ` `)
+    const groupPaused = await readAccountGroupPause(sql, run.account, now)
+    if (groupPaused) {
+      return refusal(
+        groupPauseStop(
+          groupPaused.group.name,
+          groupPaused.pause.reason,
+          groupPaused.pause.until?.toISOString() ?? null,
+        ),
+      )
+    }
     let account = named
     let pause = named === null ? undefined : (await readAccountPauses(sql, now)).get(named)
     const provider = command === `agy` ? Provider.Antigravity : Provider.Codex
@@ -87,7 +99,6 @@ export async function refusedAccountCall(
       account = found?.account ?? null
       pause = found
     }
-    const refusal = (why: string) => `${command}: ${why}`.replace(/\s+/g, ` `)
     if (pause && account !== null) {
       return refusal(pauseHold(account, pause.reason, pause.until?.toISOString() ?? null))
     }

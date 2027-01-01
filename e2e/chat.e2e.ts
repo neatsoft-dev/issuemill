@@ -37,12 +37,13 @@ test.describe("the chat", () => {
       await signIn(page, email, password)
       await page.setViewportSize({ width: 390, height: 1200 })
       await page.addInitScript(() => {
-        let denied = true
+        let deniedLanguage: string | undefined
         Object.defineProperty(navigator, "mediaDevices", {
           value: {
             getUserMedia() {
-              if (denied) {
-                denied = false
+              const language = document.documentElement.lang
+              if (deniedLanguage !== language) {
+                deniedLanguage = language
                 return Promise.reject(new DOMException("", "NotAllowedError"))
               }
               document.body.dataset.mic = "on"
@@ -120,18 +121,19 @@ test.describe("the chat", () => {
         languages: ["en", "ar", "de", "es", "fr", "ja", "pt-BR", "ru", "zh-CN"],
         open: async (language) => {
           if (language !== "en") {
-            const change = page.locator("[data-e2e=preferences-language-change]")
-            await gotoApp(page, "/profile/region", change)
-            await change.click()
+            await cancel.click()
+            await page.locator("[data-e2e=rail-shell-more]").click()
+            await page.locator("[data-e2e=app-shell-sheet-language]").click()
             const dialog = page.locator("[data-e2e=language-dialog]")
             await dialog.locator(`[role=option] [lang="${language}"]`).last().click()
             await expect(page.locator("html")).toHaveAttribute("lang", language)
             await dialog.locator("[data-e2e=language-dialog-done]").click()
-            await gotoApp(page, "/chat", input)
-            await expect(page.locator("html")).toHaveAttribute("lang", language)
+            await expect(dialog).toBeHidden()
+            await expect(error).toBeHidden()
             await mic.click()
             await expect(error).toBeVisible()
           }
+          await expect(page.locator("html")).toHaveAttribute("lang", language)
           await input.fill("Long question ".repeat(280))
           await mic.click()
           await expect(stop).toBeVisible()

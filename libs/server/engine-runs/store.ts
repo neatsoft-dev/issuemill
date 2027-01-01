@@ -16,6 +16,7 @@ import type { Estimate } from "./cost.ts"
 import { DEFAULT_ACCOUNT, Provider, type RunMode } from "@domain/engine"
 import { type Run, RunEventKind, RunStatus } from "./run.ts"
 import { ACTIVITY_MAX, type StreamState, toStreamState } from "./stream.ts"
+import { QuotaSource } from "./quota-history.ts"
 import { saveUsage, type UsageReading } from "./usage.ts"
 
 /** The longest event detail kept: a brief's start or an error, never a whole file. */
@@ -49,45 +50,55 @@ function toRun(row: postgres.Row): Run {
     account: row.account,
     resumeId: row.resume_id ?? null,
     provider: (row.provider ?? Provider.Claude) as Provider,
+    workerNode: row.worker_node ?? null,
   }
 }
 
 /** A competing launch took the room this lead expected. */
 export class NoLeadRoom extends Error {}
 
+/** The run's account is no longer the one its group's pool gives it. */
+export class PlacedElsewhere extends Error {}
+
 export interface RunAdmission {
   /** It finishes work already begun (`runs.finishing`). */
   finishing?: boolean
   /** Trusted callers only. Read only through the supplied tx. The launch lock covers the check
    * and the insert through commit. */
-  hasRoom?: (tx: postgres.TransactionSql) => Promise<boolean>
+  hasRoom?: (tx: postgres.TransactionSql, account: string) => Promise<boolean>
 }
 
 /**
  * Adds a run, `running` from `run.startedAt`. Answers false, adding nothing, when it is a lead run
  * on an issue another running lead holds (`runs_one_lead_per_issue`); any other error throws.
  * The load hold counts finishing and red-main slots separately until the run ends. An added
- * run announces the change (`announceEngineChange`) at its commit.
+ * run announces the change (`announceEngineChange`) at its commit. `stillPlaced` checks the
+ * run's account in the same transaction, after the lead room: false adds nothing and throws
+ * {@link PlacedElsewhere}.
  */
 export async function insertRun(
   sql: postgres.Sql,
   run: Run,
   { finishing = false, hasRoom }: RunAdmission = {},
+  stillPlaced?: (tx: postgres.TransactionSql) => Promise<boolean>,
 ): Promise<boolean> {
-  return await sql.begin(hasRoom ? `isolation level read committed` : ``, async (tx) => {
+  return await sql.begin(`isolation level read committed`, async (tx) => {
+    const account = run.account ?? DEFAULT_ACCOUNT
     if (hasRoom) {
       // A separate statement after the wait sees the previous launch's committed insert.
       await tx`SELECT pg_advisory_xact_lock(hashtextextended('engine-lead-room', 0))`
-      if (!await hasRoom(tx)) throw new NoLeadRoom()
+      if (!await hasRoom(tx, account)) throw new NoLeadRoom()
     }
+    if (stillPlaced && !await stillPlaced(tx)) throw new PlacedElsewhere()
     const added = await tx`
     INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
-      allow, issue, started_at, status, cause, account, finishing, resume_id, provider)
+      allow, issue, started_at, status, cause, account, finishing, resume_id, provider,
+      worker_node)
     VALUES (${run.id}, ${run.name}, ${run.mode}, ${run.model}, ${run.effort}, ${run.cwd},
       ${run.deadlineSec}, ${run.budgetMicros}, ${run.maxTurns}, ${run.allow}::text[],
       ${run.issue}, ${run.startedAt}, ${RunStatus.Running}, ${run.cause ?? null},
-      ${run.account ?? DEFAULT_ACCOUNT}, ${finishing}, ${run.resumeId},
-      ${run.provider ?? Provider.Claude})
+      ${account}, ${finishing}, ${run.resumeId},
+      ${run.provider ?? Provider.Claude}, ${run.workerNode ?? null})
     ON CONFLICT (issue) WHERE status = 1 AND mode = 3 AND issue IS NOT NULL DO NOTHING`
     await announceEngineChange(tx, added.count)
     return added.count === 1
@@ -95,7 +106,10 @@ export async function insertRun(
 }
 
 /** One run, or null. */
-export async function getRun(sql: postgres.Sql, id: string): Promise<Run | null> {
+export async function getRun(
+  sql: postgres.Sql | postgres.TransactionSql,
+  id: string,
+): Promise<Run | null> {
   const [row] = await sql`SELECT * FROM runs WHERE id = ${id}`
   return row ? toRun(row) : null
 }
@@ -143,7 +157,7 @@ export async function saveIssueLink(
  * evidence"), against the item's current `reason`, in the item's own spelling. A second record of
  * the same block before the tick applies the first keeps the first. Answers `no run` or
  * `not blocked`, and stores nothing, when no run has that id or the issue has no blocked item, and
- * `waits on owner` when the item's run has an open decision or injection report.
+ * `waits on owner` while the item's run owes an ask write or has an open decision or injection.
  */
 export async function saveEvidence(
   sql: postgres.Sql,
@@ -269,7 +283,9 @@ export async function saveIngest(
       RETURNING account`
     if (moved.count !== 1) return false
     await announceEngineChange(tx, moved.count)
-    if (step.limits) await saveUsage(tx, moved[0].account, step.limits, step.at)
+    if (step.limits) {
+      await saveUsage(tx, moved[0].account, step.limits, step.at, QuotaSource.RunStream)
+    }
     if (step.outcome) {
       await tx`UPDATE runs SET cost_micros = ${step.outcome.costMicros},
         turns = ${step.outcome.turns}, result = ${

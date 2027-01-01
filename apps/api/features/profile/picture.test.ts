@@ -10,7 +10,13 @@ import {
   type User,
 } from "@domain/identity"
 import { ATTACHMENT_UPLOAD_BUDGET } from "@domain/attachments"
-import { FileRefusal, FILES_OFF_STORE, FilesOffError, type FileStore } from "@server/files/files.ts"
+import {
+  bareType,
+  FileRefusal,
+  FILES_OFF_STORE,
+  FilesOffError,
+  type FileStore,
+} from "@server/files/files.ts"
 import type { LedgerUpload, UploadRefusal } from "@server/files/upload-ledger.ts"
 import type { UserProfileUpdatedEvent } from "../../cqrs/events.ts"
 import {
@@ -59,7 +65,7 @@ function setUp(
     bucket: `files`,
     signUpload(rule, file) {
       calls.push(`signUpload ${file.contentType} ${file.size}`)
-      if (!rule.types.includes(file.contentType)) {
+      if (!rule.types.includes(bareType(file.contentType))) {
         return Promise.resolve({ success: false, error: FileRefusal.Type })
       }
       if (file.size > rule.maxBytes) {
@@ -78,7 +84,7 @@ function setUp(
       })
     },
     confirmUpload(stagingKey, key, signed) {
-      calls.push(`confirmUpload ${stagingKey} ${key}`)
+      calls.push(`confirmUpload ${stagingKey} ${key} ${signed.contentType}`)
       if (options.confirmError) return Promise.reject(options.confirmError)
       return Promise.resolve(
         options.confirm === undefined
@@ -119,6 +125,7 @@ function setUp(
         if (options.failSet) return Promise.reject(options.failSet)
         if (options.gone) return Promise.resolve(null)
         const previous = picture
+        if (next) calls.push(`set ${next.contentType}`)
         picture = next?.id ?? null
         if (options.loseAnswer) return Promise.reject(options.loseAnswer)
         const user = { id: userId, pictureId: picture } as unknown as User
@@ -184,6 +191,17 @@ Deno.test("a picture is signed to a staging key and kept in the ledger with no r
   })
 })
 
+Deno.test("a picture confirms the full header but saves only the bare type", async () => {
+  const { sign, uploads, confirm, calls } = setUp()
+  const type = `Image/PNG;x=`.padEnd(100, `a`)
+  const { id, headers } = await sign(7, type)
+  expect(headers).toEqual({ "content-type": type })
+  expect(uploads.get(id)?.contentType).toBe(type)
+  await confirm(id)
+  expect(calls).toContain(`confirmUpload uploads/tmp/1 pictures/${id} ${type}`)
+  expect(calls).toContain(`set image/png`)
+})
+
 Deno.test("a phone's HEIC photo of 10 MiB is signed like any picture", async () => {
   const { sign } = setUp()
   const signed = await sign(7, `image/heic`, 10 * 1024 * 1024)
@@ -216,7 +234,7 @@ Deno.test("a confirm moves the bytes to pictures/<id>, deletes the old picture a
   const { user } = await confirm(id)
   expect(user.pictureId).toBe(id)
   expect(picture()).toBe(id)
-  expect(calls).toContain(`confirmUpload uploads/tmp/1 pictures/${id}`)
+  expect(calls).toContain(`confirmUpload uploads/tmp/1 pictures/${id} image/png`)
   expect(calls).toContain(`delete pictures/${OLD_PICTURE}`)
   expect(forgotten).toEqual([`pictures/${OLD_PICTURE}`])
   expect(emitted.map((event) => event.data.user.pictureId)).toEqual([id])

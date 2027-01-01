@@ -5,6 +5,7 @@ import { dirname, fromFileUrl } from "@std/path"
 import { BodyReadTimeoutError } from "@spy4x/net/bounded-body"
 import type { RunCommandOptions, RunCommandResult } from "@spy4x/platform/server/run-command"
 import { type MemoryFileSystem, memoryFileSystem } from "@spy4x/platform/server/testing"
+import { encryptValue, generateAgeKey } from "@spy4x/server/env-age64"
 import { DEPLOY_MARKER_MAX_MS, type MainCommit } from "../../libs/server/engine-queue/+lib.ts"
 import { POSTGRES_UPGRADE_NEEDED } from "./postgres-data.ts"
 import {
@@ -12,6 +13,7 @@ import {
   afterSkip,
   childEnv,
   decide,
+  type EnvRepoConfig,
   exitCode,
   type Facts,
   HOLD_MS,
@@ -216,6 +218,7 @@ function host(
     checkout: CLONE,
     installation: INSTALL,
     key: MAIN_KEY,
+    envRepo: null,
     hold: HOLD,
     updateHold: UPDATE_HOLD,
     fs,
@@ -227,11 +230,12 @@ function host(
       const command = argv.slice(0, 4).join(` `)
       return Promise.resolve(answers[key] ?? answers[command] ?? defaults[key] ?? ok())
     },
-    releaseTarget: (_deps, tip) => Promise.resolve(tip),
+    releaseTarget: (_deps, target) => Promise.resolve({ target, images: false }),
     issues: {
       openIssueByTitle: () => Promise.resolve(null),
       createIssue: () => Promise.resolve(`${REPO}#42`),
       commentIssue: () => Promise.resolve(),
+      viewIssue: () => Promise.reject(new Error(`no issue to view`)),
     },
     ci: {
       accountsFile: `/accounts`,
@@ -392,7 +396,7 @@ Deno.test(`#3101: an overdue skip retries the unsent failure alert without retry
 
 Deno.test(`#3101: an older green release already live reports the oldest pending merge at exactly six hours`, async () => {
   const { deps, clock } = host({ [HISTORY]: ok(`${T0 / 1000}\n${T0 / 1000 + 60}\n`) })
-  deps.releaseTarget = () => Promise.resolve(OLD)
+  deps.releaseTarget = () => Promise.resolve({ target: OLD, images: false })
   clock.now += 21_600_000
   expect(await updatePass(deps)).toEqual({
     success: true,
@@ -406,7 +410,7 @@ Deno.test(`#3101: a final check skip shows the shorter wait and keeps the reason
   const { deps, clock } = host({}, commits)
   deps.releaseTarget = () => {
     commits[0] = main([NEW, `FAILURE`])[0]
-    return Promise.resolve(NEW)
+    return Promise.resolve({ target: NEW, images: false })
   }
   clock.now += 61_000
   expect(await updatePass(deps)).toEqual({
@@ -1278,6 +1282,7 @@ Deno.test(`the checkout is the update's own clone under HOME, not the main check
     checkout: `/h/.local/share/issuemill/checkout`,
     installation: ROOT,
     key: `/srv/code/issuemill/.age/key.txt`,
+    envRepo: null,
     state: `/h/.local/state/issuemill/engine-update.json`,
     hold: `/h/.local/state/issuemill/deploy-held`,
     updateHold: UPDATE_HOLD,
@@ -1295,6 +1300,7 @@ Deno.test(`ENGINE_UPDATE_CHECKOUT and ENGINE_UPDATE_STATE name their paths, and 
     checkout: `/c`,
     installation: ROOT,
     key: null,
+    envRepo: null,
     state: `/s.json`,
     hold: `/h/.local/state/issuemill/deploy-held`,
     updateHold: UPDATE_HOLD,
@@ -1403,6 +1409,7 @@ Deno.test(`every command of a pass without a push runs in the update's own clone
     checkout: CLONE,
     installation: INSTALL,
     key: MAIN_KEY,
+    envRepo: null,
     state: `/h/state.json`,
     hold: HOLD,
     updateHold: UPDATE_HOLD,
@@ -1424,7 +1431,7 @@ Deno.test(`every command of a pass without a push runs in the update's own clone
   }
   const deps: UpdateDeps = {
     ...updateDeps(paths, exec, fs, parentEnv),
-    releaseTarget: (_deps, tip) => Promise.resolve(tip),
+    releaseTarget: (_deps, target) => Promise.resolve({ target, images: false }),
     github: {
       mainCommits: () => Promise.resolve([{ oid: NEW, state: `SUCCESS`, contexts: [pushCheck] }]),
     },
@@ -1451,6 +1458,7 @@ Deno.test(`the host's push runs in the installation while the clone cannot be ma
     checkout: CLONE,
     installation: INSTALL,
     key: null,
+    envRepo: null,
     state: `/h/s`,
     hold: HOLD,
     updateHold: UPDATE_HOLD,
@@ -1568,6 +1576,7 @@ async function childOf(
     checkout: CLONE,
     installation: INSTALL,
     key: null,
+    envRepo: null,
     state: `/h/s`,
     hold: HOLD,
     updateHold: UPDATE_HOLD,
@@ -2096,7 +2105,10 @@ Deno.test(`an unsent push of a held engine keeps the hold's reason for its retry
 
 const pushCheck = { context: `ci/woodpecker/push/ci`, state: `SUCCESS`, targetUrl: null }
 const run = { number: 71, event: `manual`, ref: `refs/heads/main`, commit: NEW }
-const steps = [`browser`, `lighthouse`].map((name) => ({ name, state: `success` }))
+const steps = [
+  { name: `browser`, state: `success`, id: 20 },
+  { name: `lighthouse`, state: `success` },
+]
 const workflow = { name: `ci-browser`, state: `success`, children: steps }
 const server = {
   name: `ci`,
@@ -2109,9 +2121,13 @@ const server = {
 const shard = {
   name: `e2e-nightly`,
   state: `success`,
-  children: [{ name: `e2e-full`, state: `success` }],
+  children: [{ name: `e2e-full`, state: `success`, id: 21 }],
 }
-const passed = { ...run, status: `success`, workflows: [workflow, server, shard, shard] }
+const secondShard = {
+  ...shard,
+  children: [{ ...shard.children[0], id: 22 }],
+}
+const passed = { ...run, status: `success`, workflows: [workflow, server, shard, secondShard] }
 
 /** Answer the real update pass with one pinned manual pipeline and count its starts. */
 function candidate(result: unknown, started = run) {
@@ -2127,9 +2143,172 @@ function candidate(result: unknown, started = run) {
       return Promise.resolve(Response.json(started))
     }
     if (path === `/api/repos/15/pipelines/71`) return Promise.resolve(Response.json(result))
+    if (/\/api\/repos\/15\/logs\/71\/(20|21|22)$/.test(path)) {
+      return Promise.resolve(Response.json([{ data: btoa(`  5 passed (3.2s)`) }]))
+    }
     return Promise.resolve(Response.json({ id: 15, cancel_previous_pipeline_events: [] }))
   }
   return { ...fake, starts, commits }
+}
+
+const cancelled = { ...pushCheck, state: `ERROR`, description: `Pipeline was canceled` }
+const images = [`image-api`, `image-spa-prod`, `image-admin-prod`, `image-mpa-prod`]
+  .map((name) => ({ name, state: `success` }))
+const built = { ...server, children: [...server.children, ...images] }
+const verified = { ...passed, workflows: [workflow, built, shard, secondShard] }
+const suiteFile = `${dirname(UPDATE_HOLD)}/hourly-suite.json`
+
+/** Run the suite while the push is pending, then answer exact lookups after cancellation. */
+async function afterCancellation(result = verified) {
+  const fake = candidate(result, result)
+  const { deps, commits } = fake
+  commits[0] = main([NEW, `PENDING`])[0]
+  await updatePass(deps)
+  commits[0] = main([NEW, `ERROR`])[0]
+  const contexts = { totalCount: 1, nodes: [cancelled] as object[] }
+  const object = { oid: NEW, statusCheckRollup: { contexts } }
+  const lookups: string[][] = []
+  const original = deps.run
+  deps.run = (argv, ms, cwd) => {
+    if (argv[2] !== `graphql`) return original(argv, ms, cwd)
+    lookups.push([...argv])
+    return Promise.resolve(ok(JSON.stringify({ data: { repository: { object } } })))
+  }
+  return { ...fake, contexts, object, lookups }
+}
+
+for (const where of [`at the same tip`, `outside history`]) {
+  Deno.test(`#3079 a verified cancellation deploys next pass ${where}`, async () => {
+    const { deps, commits, fs, starts, ran, lookups } = await afterCancellation()
+    expect(JSON.parse((await fs.readText(suiteFile))!).waiting).toBe(NEW)
+    if (where === `outside history`) commits.length = 0
+    expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+    expect(JSON.parse((await fs.readText(suiteFile))!)).toMatchObject({ green: NEW, waiting: null })
+    expect(starts).toEqual([`main`])
+    expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+    expect(lookups).toHaveLength(2)
+    for (const argv of lookups) expect(argv.join(` `)).toContain(NEW)
+  })
+}
+
+Deno.test(`#3079 a green push outside history needs no image proof with 100 passing checks`, async () => {
+  const { deps, commits, contexts, ran } = await afterCancellation(passed)
+  commits.length = 0
+  contexts.nodes = [
+    { ...pushCheck, description: null },
+    { context: `nightly`, state: `SUCCESS`, description: null },
+    ...Array.from({ length: 98 }, (_, index) => ({
+      name: `check-${index}`,
+      status: `COMPLETED`,
+      conclusion: `SUCCESS`,
+    })),
+  ]
+  contexts.totalCount = 100
+  await updatePass(deps)
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
+
+Deno.test(`#3079 a late failure outside history stops a verified deployment`, async () => {
+  const { deps, commits, contexts, ran, lookups } = await afterCancellation()
+  commits.length = 0
+  await releaseTarget(deps, NEW, false)
+  expect(lookups).toHaveLength(1)
+  contexts.nodes.push({ name: `late`, status: `COMPLETED`, conclusion: `FAILURE` })
+  contexts.totalCount++
+  await updatePass(deps)
+  expect(lookups).toHaveLength(2)
+  expect(ran).not.toContain(DEPLOY)
+})
+
+for (
+  const [reason, nodes] of Object.entries({
+    failure: [{ ...cancelled, state: `FAILURE` }],
+    ambiguous: [{ ...cancelled, description: `Pipeline was canceled?` }],
+    pending: [{ ...cancelled, state: `PENDING` }],
+    absent: [{ ...cancelled, context: `another`, state: `SUCCESS` }],
+    duplicate: [cancelled, cancelled],
+    unrelated: [cancelled, { context: `another`, state: `FAILURE`, description: null }],
+    running: [cancelled, { name: `another`, status: `IN_PROGRESS`, conclusion: `SUCCESS` }],
+    malformed: [cancelled, {}],
+    truncated: [cancelled],
+    mismatch: [cancelled],
+  })
+) {
+  Deno.test(`#3079 ${reason} in exact checks cannot promote waiting`, async () => {
+    const { deps, contexts, object, fs, ran } = await afterCancellation()
+    contexts.nodes = nodes
+    contexts.totalCount = nodes.length + Number(reason === `truncated`)
+    if (reason === `mismatch`) object.oid = MID
+    await updatePass(deps)
+    expect(JSON.parse((await fs.readText(suiteFile))!).green).toBeNull()
+    expect(ran).not.toContain(DEPLOY)
+  })
+}
+
+for (
+  const [reason, result] of Object.entries({
+    incomplete: { ...verified, workflows: [workflow, built, shard] },
+    failed: { ...verified, status: `failure` },
+    legacy: passed,
+  })
+) {
+  Deno.test(`#3079 ${reason} suite cannot excuse cancellation`, async () => {
+    const { deps, fs, ran } = await afterCancellation(result)
+    await updatePass(deps)
+    expect(JSON.parse((await fs.readText(suiteFile))!).green).toBeNull()
+    expect(ran).not.toContain(DEPLOY)
+  })
+}
+
+for (const state of [`missing`, `skipped`, `failure`, `duplicate`]) {
+  Deno.test(`#3079 a ${state} image cannot excuse cancellation`, async () => {
+    const result = structuredClone(verified)
+    const children = result.workflows[1].children
+    if (state === `missing`) children.pop()
+    else if (state === `duplicate`) children.push(images[0])
+    else children[server.children.length].state = state
+    const { deps, fs, ran } = await afterCancellation(result)
+    await updatePass(deps)
+    expect(JSON.parse((await fs.readText(suiteFile))!).green).toBeNull()
+    expect(ran).not.toContain(DEPLOY)
+  })
+}
+
+for (const proof of [`legacy`, `another SHA`]) {
+  Deno.test(`#3079 saved evidence from ${proof} cannot excuse cancellation`, async () => {
+    const { deps, commits, fs, ran } = await afterCancellation()
+    const gate = JSON.parse((await fs.readText(suiteFile))!)
+    gate.waitingImages = proof === `legacy` ? undefined : MID
+    await fs.writeText(suiteFile, JSON.stringify(gate))
+    commits.length = 0
+    await updatePass(deps)
+    expect(JSON.parse((await fs.readText(suiteFile))!).green).toBeNull()
+    expect(ran).not.toContain(DEPLOY)
+  })
+}
+
+for (const newer of [`waiting`, `failed`, `pending`]) {
+  Deno.test(`#3079 green image proof survives a newer ${newer} run`, async () => {
+    const result = structuredClone(verified)
+    const { deps, commits, clock, ran } = await afterCancellation(result)
+    await releaseTarget(deps, NEW, false)
+    result.commit = MID
+    if (newer === `failed`) result.status = `failure`
+    if (newer === `waiting`) result.workflows[1].children.pop()
+    commits.unshift(...main([MID, `PENDING`]))
+    clock.now += HOLD_MS
+    const original = deps.run
+    deps.run = (argv, ms, cwd) =>
+      argv[1] === `rev-parse` ? Promise.resolve(ok(MID)) : original(argv, ms, cwd)
+    const fetch = deps.ci.fetch
+    deps.ci.fetch = (url, init) => {
+      if (newer === `pending` && String(url).endsWith(`/pipelines/71`)) clock.now += 60 * MIN
+      return fetch(url, init)
+    }
+    await updatePass(deps)
+    expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+    expect((await deps.readState()).deployed).toBe(NEW)
+  })
 }
 
 Deno.test(`#2966 hourly and daily ticks resume the actual launch after finishing an older run`, async () => {
@@ -2357,7 +2536,7 @@ Deno.test(`#2580 retry a red browser on a green push and require both green at t
   const { deps, commits, ran, starts } = candidate(passed)
   commits[0].state = `FAILURE`
   commits[0].contexts.push({
-    context: `ci/woodpecker/manual/ci-browser`,
+    context: `ci/woodpecker/manual/ci`,
     state: `FAILURE`,
     targetUrl: null,
   })
@@ -2408,24 +2587,10 @@ Deno.test(`#2580 a hotfix tests the tip immediately and never substitutes a prev
 })
 
 Deno.test(`#2580 hourly promotion keeps the last full green across a newer red, reported once per tip`, async () => {
-  const { deps, clock, ran, starts, commits } = candidate(passed)
-  const requests: string[] = []
-  const reports: string[] = []
-  deps.issues = {
-    openIssueByTitle: () => Promise.resolve(reports.length ? `${REPO}#13` : null),
-    createIssue(repo, _title, body, labels) {
-      expect(repo).toBe(REPO)
-      expect(labels).toContain(`p1-critical`)
-      requests.push(`create`)
-      reports.push(body)
-      return Promise.resolve(`${REPO}#13`)
-    },
-    commentIssue(ref, body) {
-      requests.push(ref)
-      reports.push(body)
-      return Promise.resolve()
-    },
-  }
+  const { deps, clock, ran, starts, commits, writes } = recovering({
+    21: flakyLog([]),
+    22: flakyLog([]),
+  })
   await releaseTarget(deps, NEW, false)
   const original = deps.run
   let tip = MID
@@ -2434,16 +2599,18 @@ Deno.test(`#2580 hourly promotion keeps the last full green across a newer red, 
   const fetch = deps.ci.fetch
   deps.ci.fetch = async (url, init) => {
     const path = new URL(String(url)).pathname
-    if (path.endsWith(`/logs/71/12`)) {
+    const number = tip === MID ? 72 : 73
+    if (path.endsWith(`/logs/${number}/12`)) {
       return Response.json(
         [` FAILURES`, `schema snapshot => ./db.test.ts:1:1`].map((line) => ({ data: btoa(line) })),
       )
     }
     const answer = await fetch(url, init)
-    if (init?.method === `POST`) return Response.json({ ...run, commit: tip })
-    if (path.endsWith(`/pipelines/71`)) {
+    if (init?.method === `POST`) return Response.json({ ...run, number, commit: tip })
+    if (path.endsWith(`/pipelines/${number}`)) {
       return Response.json({
         ...run,
+        number,
         commit: tip,
         status: `failure`,
         workflows: [{
@@ -2462,11 +2629,342 @@ Deno.test(`#2580 hourly promotion keeps the last full green across a newer red, 
     await updatePass(deps)
   }
   expect(starts).toHaveLength(3)
-  expect(requests).toEqual([`create`, `${REPO}#13`])
+  expect(writes.map(({ to }) => to)).toEqual([SUITE_TITLE, `${REPO}#50`])
+  const reports = writes.map(({ body }) => body)
   expect(reports[0]).toContain(`schema snapshot`)
   expect(reports[0]).toContain(`${NEW}...${MID}`)
   expect(reports[1]).toContain(`${NEW}...${tip}`)
   expect(ran.filter((step) => DEPLOY_STEPS.includes(step))).toEqual(DEPLOY_STEPS)
+})
+
+const SUITE_TITLE = `Repair Issuemill's hourly main suite`
+const FLAKY_TITLE = `Repair flaky tests in Issuemill's hourly suite`
+type IssueView = Awaited<ReturnType<UpdateDeps[`issues`][`viewIssue`]>>
+/** A Playwright log whose summary counts `count` recovered tests and names `titles`. */
+const flakyLog = (titles: string[], count = titles.length) => [
+  `  ${count} flaky`,
+  ...titles.map((title) => `    [chromium] › e2e/a.e2e.ts:3:1 › ${title} ─────`),
+  `  1 passed (3.2s)`,
+]
+
+/**
+ * {@link candidate} with Playwright step ids on `browser` (20) and both e2e shards (21 and 22)
+ * and the logs those ids answer with; `20` defaults to a clean passing log unless given, and a
+ * missing or `null` log is a 404. Records every issue write.
+ */
+function recovering(
+  logs: Record<number, readonly string[] | null>,
+  result: typeof passed = passed,
+) {
+  const fake = candidate(result)
+  const writes: { to: string; body: string; labels?: readonly string[] }[] = []
+  const open = new Map<string, { ref: string; body: string; comments: IssueView[`comments`] }>()
+  fake.deps.issues = {
+    openIssueByTitle: (_repo, title) => Promise.resolve(open.get(title)?.ref ?? null),
+    createIssue(_repo, title, body, labels) {
+      const ref = `${REPO}#${open.size + 50}`
+      writes.push({ to: title, body, labels })
+      open.set(title, { ref, body, comments: [] })
+      return Promise.resolve(ref)
+    },
+    commentIssue(ref, body) {
+      writes.push({ to: ref, body })
+      const issue = [...open.values()].find((found) => found.ref === ref)!
+      issue.comments.push({ author: { login: REPO.split(`/`)[0] }, body })
+      return Promise.resolve()
+    },
+    viewIssue(ref) {
+      const issue = [...open.values()].find((found) => found.ref === ref)!
+      return Promise.resolve(issue as unknown as IssueView)
+    },
+  }
+  const fetch = fake.deps.ci.fetch
+  fake.deps.ci.fetch = (url, init) => {
+    const step = new URL(String(url)).pathname.match(/\/logs\/71\/(\d+)$/)?.[1]
+    if (!step) return fetch(url, init)
+    const id = Number(step)
+    const lines = id in logs ? logs[id] : id === 20 ? [`  5 passed (3.2s)`] : undefined
+    if (!lines) return Promise.resolve(new Response(``, { status: 404 }))
+    return Promise.resolve(Response.json(lines.map((line) => ({
+      data: btoa(String.fromCharCode(...new TextEncoder().encode(line))),
+    }))))
+  }
+  const gate = async () => JSON.parse((await fake.fs.readText(suiteFile))!)
+  return { ...fake, writes, open, gate }
+}
+
+/** Fail the first save of the suite state that follows an issue write. */
+function loseOneSave(fake: ReturnType<typeof recovering>) {
+  const rename = fake.fs.rename.bind(fake.fs)
+  let lost = false
+  fake.fs.rename = (from, to) => {
+    if (lost || to !== suiteFile || !fake.writes.length) return rename(from, to)
+    lost = true
+    return Promise.reject(new Error(`disk full`))
+  }
+}
+
+const red = {
+  ...passed,
+  status: `failure`,
+  workflows: passed.workflows.map((flow) =>
+    flow.name === `ci` ? { ...flow, state: `failure` } : flow
+  ),
+}
+
+Deno.test(`a green suite records browser and each shard's recovered test on one issue and still deploys`, async () => {
+  const { deps, writes, ran } = recovering({
+    20: flakyLog([`browser-one`]),
+    21: flakyLog([`one`]),
+    22: flakyLog([`two`]),
+  })
+  await updatePass(deps)
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({
+    to: FLAKY_TITLE,
+    labels: [`bug`, `p1-tooling`, `origin-agent`],
+  })
+  for (
+    const part of [
+      `e2e/a.e2e.ts › browser-one`,
+      `e2e/a.e2e.ts › one`,
+      `e2e/a.e2e.ts › two`,
+      NEW,
+      `pipeline 71`,
+    ]
+  ) {
+    expect(writes[0].body).toContain(part)
+  }
+  expect(
+    writes[0].body.startsWith(
+      `<!-- agent -->\n<!-- issue-origin {"v":1,"provider":"unknown","model":"unknown","effort":"unknown","actor":"issuemill","trigger":"other","why":"The hourly suite found flaky tests."} -->\n<!-- recovered-tests 71 -->\n`,
+    ),
+  ).toBe(true)
+  expect(writes[0].body).not.toContain(`could not be read`)
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
+
+for (
+  const [name, flowName, stepName, logs] of [
+    [`browser`, `ci-browser`, `browser`, { 20: null }],
+    [`e2e-full`, `e2e-nightly`, `e2e-full`, { 21: null }],
+    [`browser rejected`, `ci-browser`, `browser`, { 21: flakyLog([]), 22: flakyLog([]) }],
+    [`browser empty`, `ci-browser`, `browser`, { 20: [] }],
+    [`e2e-full empty`, `e2e-nightly`, `e2e-full`, { 21: [] }],
+  ] as const
+) {
+  Deno.test(`a green suite with unreadable ${name} retry log blocks deploy and reports the step`, async () => {
+    const { deps, writes, ran, gate, lines } = recovering(logs)
+    if (name === `browser rejected`) {
+      const fetch = deps.ci.fetch
+      deps.ci.fetch = (url, init) =>
+        String(url).endsWith(`/logs/71/20`)
+          ? Promise.reject(new Error(`offline`))
+          : fetch(url, init)
+    }
+    await updatePass(deps)
+    expect((await gate()).waiting).toBeNull()
+    expect((await gate()).green).toBeNull()
+    expect(ran).not.toContain(DEPLOY)
+    expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`, `origin-agent`]])
+    expect(writes[0].body).toContain(`${flowName} ${stepName}: retry log unreadable`)
+    expect(lines).toContain(
+      `no log for ${flowName} ${stepName} of pipeline 71: recovered tests unread`,
+    )
+  })
+}
+
+for (const target of [`ci-browser`, `e2e-nightly`] as const) {
+  const stepName = target === `ci-browser` ? `browser` : `e2e-full`
+  Deno.test(`a green suite with missing ${target} ${stepName} step id blocks deploy and reports the step`, async () => {
+    const workflows = passed.workflows.map((flow) => {
+      if (flow.name !== target) return flow
+      return {
+        ...flow,
+        children: flow.children.map((step) =>
+          step.name === stepName ? { name: step.name, state: step.state } : step
+        ),
+      }
+    })
+    const { deps, writes, ran, gate, lines } = recovering({}, {
+      ...passed,
+      workflows: workflows as typeof passed.workflows,
+    })
+    await updatePass(deps)
+    expect((await gate()).waiting).toBeNull()
+    expect((await gate()).green).toBeNull()
+    expect(ran).not.toContain(DEPLOY)
+    expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`, `origin-agent`]])
+    expect(writes[0].body).toContain(`${target} ${stepName}: retry log missing step id`)
+    expect(lines).toContain(
+      `no log for ${target} ${stepName} of pipeline 71: recovered tests unread`,
+    )
+  })
+}
+
+for (
+  const [label, flowName, stepName, logs] of [
+    [`browser`, `ci-browser`, `browser`, { 20: flakyLog([`one`], 2) }],
+    [`e2e-full`, `e2e-nightly`, `e2e-full`, { 21: flakyLog([`one`], 2) }],
+  ] as const
+) {
+  Deno.test(`a green suite with incomplete ${label} retry summary posts both issues and blocks deploy`, async () => {
+    const { deps, writes, ran, gate } = recovering(logs)
+    await updatePass(deps)
+    expect((await gate()).waiting).toBeNull()
+    expect((await gate()).green).toBeNull()
+    expect(ran).not.toContain(DEPLOY)
+    expect(writes.map(({ labels }) => labels)).toEqual([
+      [`bug`, `p1-tooling`, `origin-agent`],
+      [`bug`, `p1-critical`, `origin-agent`],
+    ])
+    expect(writes[0].body).toContain(`Some names could not be read`)
+    expect(writes[1].body).toContain(`${flowName} ${stepName}: retry result incomplete`)
+  })
+}
+
+for (
+  const [title, marker, result, priority] of [
+    [SUITE_TITLE, `hourly-suite`, red, `p1-critical`],
+    [FLAKY_TITLE, `recovered-tests`, passed, `p1-tooling`],
+  ] as const
+) {
+  const logs = { 21: flakyLog(result === red ? [] : [`one`]), 22: flakyLog([]) }
+  Deno.test(`#3144 ${marker} issue body prevents a duplicate after a lost save`, async () => {
+    const fake = recovering(logs, result)
+    loseOneSave(fake)
+    expect(await updatePass(fake.deps)).toEqual({ success: false, error: `disk full` })
+    expect((await fake.gate()).pending).not.toBeNull()
+    await updatePass(fake.deps)
+    expect(fake.writes.map(({ to, labels }) => [to, labels])).toEqual([[
+      title,
+      [`bug`, priority, `origin-agent`],
+    ]])
+    expect(fake.writes[0].body).toContain(`<!-- issue-origin `)
+    expect(fake.writes[0].body).toContain(`<!-- ${marker} 71 -->`)
+    expect((await fake.gate()).pending).toBeNull()
+  })
+
+  Deno.test(`#3144 only the owner's ${marker} comment for this pipeline prevents a repeat`, async () => {
+    const fake = recovering(logs, result)
+    fake.open.set(title, {
+      ref: `${REPO}#13`,
+      body: `<!-- ${marker} 70 -->`,
+      comments: [{ author: { login: `outsider` }, body: `<!-- ${marker} 71 -->` }],
+    })
+    loseOneSave(fake)
+    expect(await updatePass(fake.deps)).toEqual({ success: false, error: `disk full` })
+    await updatePass(fake.deps)
+    expect(fake.writes.map(({ to }) => to)).toEqual([`${REPO}#13`])
+    expect(fake.writes[0].body.startsWith(`<!-- agent -->\n<!-- ${marker} 71 -->\n`)).toBe(true)
+    expect(fake.writes[0].body).not.toContain(`issue-origin`)
+    expect((await fake.gate()).pending).toBeNull()
+  })
+
+  Deno.test(`a failed ${marker} write keeps the run pending for the next pass`, async () => {
+    const fake = recovering(logs, result)
+    const create = fake.deps.issues.createIssue
+    fake.deps.issues.createIssue = () => {
+      fake.deps.issues.createIssue = create
+      return Promise.reject(new Error(`GitHub is down`))
+    }
+    expect(await updatePass(fake.deps)).toEqual({ success: false, error: `GitHub is down` })
+    expect((await fake.gate()).pending).not.toBeNull()
+    expect(fake.ran).not.toContain(DEPLOY)
+    await updatePass(fake.deps)
+    expect(fake.writes).toHaveLength(1)
+    if (result === passed) expect(fake.ran.slice(-3)).toEqual(DEPLOY_STEPS)
+    else expect(fake.ran).not.toContain(DEPLOY)
+  })
+}
+
+Deno.test(`a green suite without recovered tests makes no issue call`, async () => {
+  const log = [`  5 passed (3.2s)`]
+  const { deps, ran } = recovering({ 21: log, 22: log })
+  const called = () => Promise.reject(new Error(`issue call`))
+  deps.issues = {
+    openIssueByTitle: called,
+    createIssue: called,
+    commentIssue: called,
+    viewIssue: called,
+  }
+  await updatePass(deps)
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
+
+Deno.test(`a failed suite with recovered tests reports both issues and stays blocked`, async () => {
+  const { deps, writes, ran, gate } = recovering({ 21: flakyLog([`one`]), 22: flakyLog([]) }, red)
+  await updatePass(deps)
+  expect(writes.map(({ labels }) => labels)).toEqual([
+    [`bug`, `p1-tooling`, `origin-agent`],
+    [`bug`, `p1-critical`, `origin-agent`],
+  ])
+  expect((await gate()).green).toBeNull()
+  expect(ran).not.toContain(DEPLOY)
+})
+
+for (
+  const [evidence, logs] of Object.entries({
+    "fewer names than counted": { 21: flakyLog([`one`], 2), 22: flakyLog([]) } as Record<
+      number,
+      string[]
+    >,
+    "an unreadable log": { 22: flakyLog([]) } as Record<number, string[]>,
+  })
+) {
+  Deno.test(`a failed suite with ${evidence} stays blocked`, async () => {
+    const { deps, writes, ran, gate, lines } = recovering(logs, red)
+    await updatePass(deps)
+    expect((await gate()).green).toBeNull()
+    expect(ran).not.toContain(DEPLOY)
+    if (`21` in logs) expect(writes[0].body).toContain(`Some names could not be read`)
+    else {
+      expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`, `origin-agent`]])
+      expect(lines).toContain(
+        `no log for e2e-nightly e2e-full of pipeline 71: recovered tests unread`,
+      )
+    }
+  })
+}
+
+Deno.test(`#3144 neither report embeds Markdown images from test names`, async () => {
+  const title = String.raw`![plain](https://example.com) \\![escaped](https://example.com)`
+  const failed = {
+    ...server,
+    state: `failure`,
+    children: [{ name: `integration`, state: `failure`, id: 12 }],
+  }
+  const { deps, writes } = recovering({
+    21: flakyLog([title]),
+    22: flakyLog([]),
+    12: [` FAILURES`, `${title} => ./db.test.ts:1:1`],
+  }, { ...red, workflows: [workflow, failed, shard, secondShard] })
+  await updatePass(deps)
+  expect(writes).toHaveLength(2)
+  for (const { body } of writes) {
+    expect(body).toContain(`[plain]`)
+    expect(body).toContain(`[escaped]`)
+    expect(body).not.toContain(`![`)
+  }
+})
+
+Deno.test(`a recovered test's name cannot mention, hide or draw anything`, async () => {
+  const { deps, writes } = recovering({
+    21: flakyLog([`@someone <!-- <b>bold</b>`]),
+    22: flakyLog([]),
+  })
+  await updatePass(deps)
+  expect(writes[0].body).toContain(`＠someone &lt;! -- &lt;b>bold&lt;/b>`)
+  expect(writes[0].body).not.toContain(`@someone`)
+  expect(writes[0].body).not.toContain(`<b>`)
+})
+
+Deno.test(`a record of more than 40 recovered tests says how many it left out`, async () => {
+  const titles = Array.from({ length: 43 }, (_, index) => `test ${index}`)
+  const { deps, writes } = recovering({ 21: flakyLog(titles), 22: flakyLog([]) })
+  await updatePass(deps)
+  expect(writes[0].body.match(/^- "/gm)).toHaveLength(40)
+  expect(writes[0].body).toContain(`3 more names left out.`)
 })
 
 Deno.test(`#2580 a failed hotfix retry revokes an earlier pass of the same SHA`, async () => {
@@ -2543,4 +3041,714 @@ Deno.test(`#2580 a hotfix rechecks a push that first appeared during the suite`,
   }
   await updatePass(deps, true)
   expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
+
+const ENGINE_FILE = `infra/scripts/engine-update.ts`
+const SMALL_SCOPES = `check,secrets,integration`
+/** A passing run of the three steps that are never filtered out. */
+const small = {
+  ...passed,
+  workflows: [{ ...server, children: server.children.slice(0, 3) }],
+}
+
+interface ScopedRun {
+  /** The files changed since the base, by the head asked about. */
+  files?: (head: string) => string[]
+  /** What the first and the replacement pipeline read as. */
+  result?: typeof passed
+  second?: typeof passed
+  /** The commit a start answers, when main moved after the gate was read. */
+  launched?: string
+  green?: string | null
+  greenImages?: string | null
+  pending?: Record<string, unknown>
+  /** The hour of the last start, as the state file holds it. */
+  hour?: number
+  deployed?: string | null
+  /** Git commands that answer differently. */
+  git?: (argv: string[]) => RunCommandResult | undefined
+  cancel?: () => Promise<Response>
+}
+
+/** The real update pass over a host whose last green commit is `MID`, recording each start. */
+async function scoped(options: ScopedRun = {}) {
+  const launched = options.launched ?? NEW
+  const commits: MainCommit[] = [NEW, NEWER, MID].map((oid) => ({
+    oid,
+    state: `SUCCESS`,
+    contexts: [pushCheck],
+  }))
+  const deployed = options.deployed === undefined ? OLD : options.deployed
+  const fake = host({}, commits, { deployed, tried: null, failures: 0 })
+  const { deps } = fake
+  deps.releaseTarget = releaseTarget
+  fake.clock.now = Date.UTC(2026, 11, 28, 5)
+  const bodies: unknown[] = []
+  const cancels: string[] = []
+  const issues: string[] = []
+  deps.issues.createIssue = (_repo, title) => {
+    issues.push(title)
+    return Promise.resolve(`${REPO}#42`)
+  }
+  const run = deps.run
+  deps.run = (argv, ms, cwd) => {
+    const answer = options.git?.(argv)
+    if (answer) return Promise.resolve(answer)
+    if (argv.includes(`--end-of-options`)) {
+      return Promise.resolve(ok(argv.at(-1)!.replace(`^{commit}`, ``)))
+    }
+    if (argv[1] === `diff` && argv.includes(`--name-only`)) {
+      return Promise.resolve(ok((options.files?.(argv.at(-1)!) ?? [ENGINE_FILE]).join(`\0`)))
+    }
+    return run(argv, ms, cwd)
+  }
+  deps.ci.fetch = (url, init) => {
+    const path = new URL(String(url)).pathname
+    if (path === `/api/repos/15/pipelines` && init?.method === `POST`) {
+      bodies.push(JSON.parse(String(init.body)))
+      const number = 70 + bodies.length
+      return Promise.resolve(Response.json({ ...passed, number, commit: launched }))
+    }
+    if (path === `/api/repos/15/pipelines/71/cancel`) {
+      cancels.push(path)
+      return options.cancel?.() ?? Promise.resolve(new Response(null, { status: 204 }))
+    }
+    if (path === `/api/repos/15/pipelines/71`) {
+      return Promise.resolve(Response.json({ ...(options.result ?? small), commit: launched }))
+    }
+    if (path === `/api/repos/15/pipelines/72`) {
+      const second = options.second ?? verified
+      return Promise.resolve(Response.json({ ...second, number: 72, commit: launched }))
+    }
+    if (/\/logs\/7[12]\/(20|21|22)$/.test(path)) {
+      return Promise.resolve(Response.json([{ data: btoa(`  5 passed (3.2s)`) }]))
+    }
+    return Promise.resolve(Response.json({ id: 15, cancel_previous_pipeline_events: [] }))
+  }
+  const green = options.green === undefined ? MID : options.green
+  await deps.fs.mkdirp(dirname(suiteFile))
+  await deps.fs.writeText(
+    suiteFile,
+    JSON.stringify({
+      hour: options.hour ?? -1,
+      last: null,
+      green,
+      greenImages: options.greenImages === undefined ? green : options.greenImages,
+      pending: options.pending ?? null,
+      waiting: null,
+    }),
+  )
+  const gate = async () => JSON.parse((await deps.fs.readText(suiteFile))!)
+  return { ...fake, commits, bodies, cancels, issues, gate }
+}
+
+/** The `variables.AFFECTED_SCOPES` of a recorded start, as a list. */
+const scopesOf = (body: unknown) =>
+  (body as { variables: { AFFECTED_SCOPES: string } }).variables.AFFECTED_SCOPES.split(`,`)
+
+const FULL = { branch: `main` }
+const WIDE = (head: string) => [head === NEWER ? `apps/spa/x.ts` : ENGINE_FILE]
+
+Deno.test(`#3349 an engine-only change starts and passes on the unfiltered steps alone`, async () => {
+  const { deps, bodies, ran, gate, issues } = await scoped()
+  await updatePass(deps)
+  expect(bodies).toEqual([
+    { branch: `main`, variables: { AFFECTED_BASE: MID, AFFECTED_SCOPES: SMALL_SCOPES } },
+  ])
+  expect((await gate()).green).toBe(NEW)
+  expect(issues).toEqual([])
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
+
+for (
+  const [name, options, hotfix] of [
+    [`no green commit`, { green: null }, false],
+    [`a hotfix`, {}, true],
+    [
+      `affected.ts changed since the deployed commit`,
+      {
+        git: (argv: string[]) => argv.includes(`--quiet`) && argv[1] === `diff` ? no(1) : undefined,
+      },
+      false,
+    ],
+    [`nothing deployed`, { deployed: null }, false],
+    [
+      `a git diff that fails`,
+      { git: (argv: string[]) => argv[1] === `diff` ? no(128) : undefined },
+      false,
+    ],
+    [
+      `a failing list of changes`,
+      { git: (argv: string[]) => argv.includes(`--name-only`) ? no(128) : undefined },
+      false,
+    ],
+    [`an unknown path`, { files: () => [`new-folder/x.ts`] }, false],
+    [`a changed workflow`, { files: () => [`.woodpecker/ci.yml`] }, false],
+  ] as const
+) {
+  Deno.test(`#3349 ${name} starts the whole suite`, async () => {
+    const { deps, bodies } = await scoped({ ...options, result: verified })
+    await updatePass(deps, hotfix)
+    expect(bodies).toEqual([FULL])
+  })
+}
+
+Deno.test(`#3349 unproven images at the base put the four image steps in the scopes`, async () => {
+  const { deps, bodies } = await scoped({ greenImages: null })
+  await updatePass(deps)
+  expect(scopesOf(bodies[0])).toEqual([
+    `check`,
+    `secrets`,
+    `integration`,
+    ...images.map(({ name }) => name),
+  ])
+})
+
+Deno.test(`#3349 a moved main that needs nothing more keeps the sent scopes`, async () => {
+  const { deps, bodies, cancels, gate } = await scoped({ launched: NEWER })
+  await updatePass(deps)
+  expect(bodies).toHaveLength(1)
+  expect(cancels).toEqual([])
+  expect((await gate()).green).toBe(NEWER)
+})
+
+const replaced = async (options: ScopedRun) => {
+  const fake = await scoped({ files: WIDE, launched: NEWER, ...options })
+  await updatePass(fake.deps)
+  expect(fake.cancels).toEqual([`/api/repos/15/pipelines/71/cancel`])
+  expect(fake.issues).toEqual([])
+  expect(await fake.gate()).toMatchObject({ green: NEWER, pending: null })
+  return fake
+}
+
+Deno.test(`#3349 a moved main that needs more is cancelled for one whole run`, async () => {
+  const { bodies } = await replaced({})
+  expect(bodies).toHaveLength(2)
+  expect(bodies[1]).toEqual(FULL)
+})
+
+const savedPending = {
+  number: 71,
+  event: `manual`,
+  ref: `refs/heads/main`,
+  commit: NEWER,
+  base: MID,
+  scopes: SMALL_SCOPES.split(`,`),
+}
+
+/** A pass that resumes limited pipeline 70 of `commit` must replace it by one whole run. */
+async function resumed(commit: string, files: ScopedRun[`files`], hotfix: boolean) {
+  // The replacement is this pass's first start, so the fake numbers it 71.
+  const { deps, bodies, cancels, issues, gate } = await scoped({
+    files,
+    launched: commit,
+    result: verified,
+    pending: { ...savedPending, number: 70, commit },
+    // The saved run was started in this hour, so the pass starts nothing after its replacement.
+    hour: Math.floor(Date.UTC(2026, 11, 28, 5) / 3_600_000),
+  })
+  const fetch = deps.ci.fetch
+  deps.ci.fetch = (url, init) => {
+    if (String(url).endsWith(`/pipelines/70/cancel`)) {
+      cancels.push(`70`)
+      return Promise.resolve(new Response(null, { status: 204 }))
+    }
+    return fetch(url, init)
+  }
+  await updatePass(deps, hotfix)
+  expect(bodies).toEqual([FULL])
+  expect(cancels).toEqual([`70`])
+  expect(issues).toEqual([])
+  expect(await gate()).toMatchObject({ green: commit, pending: null })
+}
+
+Deno.test(`#3349 a resumed run that needs more than its scopes is replaced by one whole run`, () =>
+  resumed(NEWER, WIDE, false))
+
+Deno.test(`#3349 a hotfix replaces the timer's limited run of its commit by one whole run`, () =>
+  resumed(NEW, undefined, true))
+
+for (
+  const [name, cancel] of [
+    [`is refused`, () => Promise.resolve(new Response(null, { status: 500 }))],
+    [`does not answer`, () => Promise.reject(new DOMException(`timeout`, `TimeoutError`))],
+  ] as const
+) {
+  Deno.test(`#3349 the whole run goes on when the cancel request ${name}`, async () => {
+    const { bodies } = await replaced({ cancel })
+    expect(bodies).toHaveLength(2)
+  })
+}
+
+const appSpa = () => [`apps/spa/x.ts`]
+const readied = { ...workflow, children: [{ name: `ready`, state: `success` }, ...steps] }
+const browserSkipped = {
+  ...workflow,
+  children: [readied.children[0], { ...steps[0], state: `skipped` }, steps[1]],
+}
+for (
+  const [name, workflows] of [
+    [`skipped`, [browserSkipped, built, shard, secondShard]],
+    [`missing`, [
+      { ...workflow, children: [readied.children[0], steps[1]] },
+      built,
+      shard,
+      secondShard,
+    ]],
+    [`\`ready\` missing`, [workflow, built, shard, secondShard]],
+    [`missing with its whole workflow`, [built, shard, secondShard]],
+    [
+      `an image missing from its workflow`,
+      [
+        readied,
+        { ...built, children: built.children.filter((step) => step.name !== `image-spa-prod`) },
+        shard,
+        secondShard,
+      ],
+    ],
+  ] as const
+) {
+  Deno.test(`#3349 a needed step ${name} leaves a scoped run red`, async () => {
+    const { deps, gate, issues } = await scoped({
+      files: appSpa,
+      result: { ...passed, workflows: [...workflows] as typeof passed.workflows },
+    })
+    await updatePass(deps)
+    expect(await gate()).toMatchObject({ green: MID, waiting: null })
+    expect(issues).toEqual([`Repair Issuemill's hourly main suite`])
+  })
+}
+
+Deno.test(`#3349 a scoped run whose needed steps all passed turns the gate green`, async () => {
+  const workflows = [readied, built, shard, secondShard] as typeof passed.workflows
+  const { deps, gate } = await scoped({ files: appSpa, result: { ...passed, workflows } })
+  await updatePass(deps)
+  expect(await gate()).toMatchObject({ green: NEW, greenImages: NEW })
+})
+
+Deno.test(`#3349 a scoped run without its unneeded images survives a cancelled push`, async () => {
+  const { deps, commits, ran, gate } = await scoped()
+  commits[0] = main([NEW, `PENDING`])[0]
+  await updatePass(deps)
+  commits[0] = main([NEW, `ERROR`])[0]
+  const object = {
+    oid: NEW,
+    statusCheckRollup: { contexts: { totalCount: 1, nodes: [cancelled] } },
+  }
+  const original = deps.run
+  deps.run = (argv, ms, cwd) =>
+    argv[2] === `graphql`
+      ? Promise.resolve(ok(JSON.stringify({ data: { repository: { object } } })))
+      : original(argv, ms, cwd)
+  await updatePass(deps)
+  expect(await gate()).toMatchObject({ green: NEW, waiting: null })
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
+
+Deno.test(`#3349 a pending run saved without scopes needs every step`, async () => {
+  const { base: _base, scopes: _scopes, ...old } = { ...savedPending, commit: NEW }
+  const { deps, gate, issues } = await scoped({ pending: old })
+  await updatePass(deps)
+  expect(await gate()).toMatchObject({ green: MID, pending: null })
+  expect(issues).toEqual([`Repair Issuemill's hourly main suite`])
+})
+
+Deno.test(`Stage 2: engine-update targets ENGINE_ISSUEMILL_REPO for lookup and repair issues`, async () => {
+  const { setInstall } = await import(`../../libs/server/engine-settings/install.ts`)
+  const { TEST_INSTALL } = await import(`../../libs/server/engine-settings/testing.ts`)
+  setInstall({ ...TEST_INSTALL, issuemillRepo: `neatsoft-dev/issuemill` })
+  try {
+    const created: string[] = []
+    const lookedUp: string[] = []
+    const { deps, commits } = await scoped({
+      files: appSpa,
+      result: {
+        ...passed,
+        workflows: [browserSkipped, built, shard, secondShard] as typeof passed.workflows,
+      },
+    })
+    const mainRepos: string[] = []
+    deps.github.mainCommits = (repo) => {
+      mainRepos.push(repo)
+      return Promise.resolve(commits)
+    }
+    deps.issues.openIssueByTitle = (repo) => {
+      lookedUp.push(repo)
+      return Promise.resolve(null)
+    }
+    deps.issues.createIssue = (repo) => {
+      created.push(repo)
+      return Promise.resolve(`${repo}#99`)
+    }
+    const origFetch = deps.ci.fetch
+    const ciUrls: string[] = []
+    deps.ci.fetch = (url, init) => {
+      ciUrls.push(String(url))
+      return origFetch(url, init)
+    }
+    await updatePass(deps)
+    expect(mainRepos.every((repo) => repo === `neatsoft-dev/issuemill`)).toBe(true)
+    expect(mainRepos.length).toBeGreaterThan(0)
+    expect(ciUrls.some((url) => url.includes(`repos/lookup/neatsoft-dev/issuemill`))).toBe(true)
+    expect(lookedUp).toEqual([`neatsoft-dev/issuemill`])
+    expect(created).toEqual([`neatsoft-dev/issuemill`])
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+})
+
+const ENV_REPO_URL = `git@github.com:owner/env-repo.git`
+const ENV_FILE_IN_REPO = `envs/issuemill/.env.prod.age`
+const ENV_REPO_DIR = `/h/.local/share/issuemill/env-repo`
+const ENV_PROD = `${CLONE}/infra/envs/.env.prod`
+const ENV_REPO: EnvRepoConfig = { url: ENV_REPO_URL, file: ENV_FILE_IN_REPO, dir: ENV_REPO_DIR }
+const ENV_CLONE_CMD = `git clone --quiet -- ${ENV_REPO_URL} ${ENV_REPO_DIR}`
+const ENV_ORIGIN_CMD = `git remote get-url origin`
+const ENV_FETCH_CMD = `git fetch --quiet origin`
+const ENV_MERGE_CMD = `git merge --ff-only --quiet @{u}`
+
+async function makeAgeKeyPair(): Promise<{ keyFile: string; recipient: string }> {
+  const dir = await Deno.makeTempDir({ dir: `tests`, prefix: `.scratch-engine-update-` })
+  try {
+    const generated = await generateAgeKey(dir)
+    const keyFile = await Deno.readTextFile(generated.path)
+    return { keyFile, recipient: generated.recipient }
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+}
+
+async function encryptedProdFixture(recipient: string): Promise<{
+  encrypted: string
+  expected: string
+}> {
+  const foo = await encryptValue(`plain-foo`, recipient)
+  const bar = await encryptValue(`plain-bar`, recipient)
+  return {
+    encrypted: `# production config\n\nFOO=${foo}\nexport BAR=${bar}\nEMPTY=\n`,
+    expected: `# production config\n\nFOO=plain-foo\nexport BAR=plain-bar\nEMPTY=\n`,
+  }
+}
+
+function envHost(options: {
+  fs: MemoryFileSystem
+  envRepo?: EnvRepoConfig
+  envRepoFiles?: Record<string, string>
+  envAnswers?: Record<string, RunCommandResult>
+}) {
+  const fake = host({}, undefined, undefined, options.fs)
+  const calls: { cmd: string; cwd?: string }[] = []
+  fake.deps.envRepo = options.envRepo ?? ENV_REPO
+  const baseRun = fake.deps.run
+  fake.deps.run = async (argv, ms, cwd) => {
+    const cmd = argv.join(` `)
+    calls.push({ cmd, cwd })
+    if (cmd === ENV_CLONE_CMD) {
+      fake.ran.push(cmd)
+      const override = options.envAnswers?.[cmd]
+      if (override && !override.success) return override
+      await options.fs.mkdirp(`${ENV_REPO_DIR}/.git`)
+      await options.fs.writeText(`${ENV_REPO_DIR}/.git/HEAD`, `ref: refs/heads/main\n`)
+      for (const [rel, content] of Object.entries(options.envRepoFiles ?? {})) {
+        const full = `${ENV_REPO_DIR}/${rel}`
+        await options.fs.mkdirp(dirname(full))
+        await options.fs.writeText(full, content)
+      }
+      return override ?? ok()
+    }
+    if (cwd === ENV_REPO_DIR) {
+      fake.ran.push(cmd)
+      const override = options.envAnswers?.[cmd]
+      if (override) return override
+      if (cmd === ENV_ORIGIN_CMD) return ok(`${ENV_REPO_URL}\n`)
+      return ok()
+    }
+    return await baseRun(argv, ms, cwd)
+  }
+  return { ...fake, calls }
+}
+
+function ageFilesIn(fs: MemoryFileSystem, root: string): string[] {
+  return [...fs.files.keys()].filter((path) => path.startsWith(`${root}/`) && path.endsWith(`.age`))
+}
+
+Deno.test(`updatePaths sets envRepo when ENGINE_ENV_REPO and ENGINE_ENV_FILE_IN_REPO are set`, () => {
+  const paths = updatePaths(env({
+    HOME: `/h`,
+    ENGINE_ENV_REPO: ` ${ENV_REPO_URL} `,
+    ENGINE_ENV_FILE_IN_REPO: ` ${ENV_FILE_IN_REPO} `,
+  }))
+  expect(paths.envRepo).toEqual(ENV_REPO)
+})
+
+Deno.test(`updatePaths rejects invalid ENGINE_ENV_REPO and ENGINE_ENV_FILE_IN_REPO combinations`, () => {
+  expect(() => updatePaths(env({ HOME: `/h`, ENGINE_ENV_REPO: ENV_REPO_URL }))).toThrow(
+    `ENGINE_ENV_FILE_IN_REPO`,
+  )
+  expect(() =>
+    updatePaths(env({ HOME: `/h`, ENGINE_ENV_REPO: ENV_REPO_URL, ENGINE_ENV_FILE_IN_REPO: `   ` }))
+  ).toThrow(`ENGINE_ENV_FILE_IN_REPO`)
+  expect(() => updatePaths(env({ HOME: `/h`, ENGINE_ENV_FILE_IN_REPO: ENV_FILE_IN_REPO }))).toThrow(
+    `ENGINE_ENV_REPO`,
+  )
+  expect(() =>
+    updatePaths(
+      env({ HOME: `/h`, ENGINE_ENV_REPO: `   `, ENGINE_ENV_FILE_IN_REPO: ENV_FILE_IN_REPO }),
+    )
+  ).toThrow(`ENGINE_ENV_REPO`)
+  expect(() =>
+    updatePaths(env({
+      HOME: `/h`,
+      ENGINE_ENV_REPO: `--upload-pack=bad`,
+      ENGINE_ENV_FILE_IN_REPO: ENV_FILE_IN_REPO,
+    }))
+  ).toThrow(`ENGINE_ENV_REPO`)
+  for (
+    const bad of [
+      `/abs`,
+      `../x`,
+      `a/../b`,
+      `./a`,
+      `a\\b`,
+      `dir/`,
+      `a//b`,
+      `\\abs`,
+      `a\0b`,
+      `.`,
+      `..`,
+    ]
+  ) {
+    expect(() =>
+      updatePaths(env({ HOME: `/h`, ENGINE_ENV_REPO: ENV_REPO_URL, ENGINE_ENV_FILE_IN_REPO: bad }))
+    ).toThrow(`ENGINE_ENV_FILE_IN_REPO`)
+  }
+})
+
+Deno.test(`prepareCheckout with envRepo and new age key syncs and decrypts without copying .age files`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  const { encrypted, expected } = await encryptedProdFixture(recipient)
+  const fs = cloned({ [MAIN_KEY]: keyFile })
+  const { deps, ran, calls } = envHost({ fs, envRepoFiles: { [ENV_FILE_IN_REPO]: encrypted } })
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(fs.files.get(CLONE_KEY)).toBe(keyFile)
+  expect(fs.modes.get(CLONE_KEY)).toBe(0o600)
+  expect(fs.files.get(ENV_PROD)).toBe(expected)
+  expect(fs.modes.get(ENV_PROD)).toBe(0o600)
+  expect(ageFilesIn(fs, CLONE)).toEqual([])
+  expect(ran).not.toContain(`deno task env:decrypt`)
+  expect(calls[0]).toEqual({ cmd: ENV_CLONE_CMD, cwd: dirname(ENV_REPO_DIR) })
+  expect(calls[1].cmd).toBe(`git fetch --quiet origin main`)
+})
+
+Deno.test(`prepareCheckout with envRepo and unchanged age key does not rewrite key or decrypt early`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  const { encrypted } = await encryptedProdFixture(recipient)
+  const fs = cloned({ [MAIN_KEY]: keyFile, [CLONE_KEY]: keyFile })
+  const { deps, calls, ran } = envHost({ fs, envRepoFiles: { [ENV_FILE_IN_REPO]: encrypted } })
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(calls[0].cmd).toBe(`git fetch --quiet origin main`)
+  expect(ran).not.toContain(`deno task env:decrypt`)
+  const keyWrites = fs.calls.filter(({ path, op }) =>
+    path.startsWith(CLONE_KEY) && op !== `exists` && op !== `readText`
+  )
+  expect(keyWrites).toEqual([])
+})
+
+Deno.test(`deploy with fresh envRepo clones with --, decrypts age64 to mode 0600, and deploys`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  const { encrypted, expected } = await encryptedProdFixture(recipient)
+  const fs = cloned({ [CLONE_KEY]: keyFile })
+  const { deps, ran, calls } = envHost({ fs, envRepoFiles: { [ENV_FILE_IN_REPO]: encrypted } })
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(fs.files.get(ENV_PROD)).toBe(expected)
+  expect(fs.modes.get(ENV_PROD)).toBe(0o600)
+  expect(ageFilesIn(fs, CLONE)).toEqual([])
+  expect(ran).not.toContain(`deno task env:decrypt`)
+  const cloneCall = calls.find(({ cmd }) => cmd === ENV_CLONE_CMD)
+  expect(cloneCall).toEqual({ cmd: ENV_CLONE_CMD, cwd: dirname(ENV_REPO_DIR) })
+  expect(ran.indexOf(ENV_CLONE_CMD)).toBeGreaterThan(
+    ran.indexOf(`git merge --ff-only --quiet ${NEW}`),
+  )
+  expect(ran.indexOf(ENV_CLONE_CMD)).toBeLessThan(ran.indexOf(DEPLOY))
+})
+
+Deno.test(`deploy with existing envRepo verifies origin, fetches, ff-only merges, decrypts, and deploys`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  const { encrypted, expected } = await encryptedProdFixture(recipient)
+  const fs = cloned({
+    [CLONE_KEY]: keyFile,
+    [`${ENV_REPO_DIR}/.git/HEAD`]: `ref: refs/heads/main\n`,
+    [`${ENV_REPO_DIR}/${ENV_FILE_IN_REPO}`]: encrypted,
+  })
+  const { deps, ran, calls } = envHost({ fs })
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(fs.files.get(ENV_PROD)).toBe(expected)
+  expect(fs.modes.get(ENV_PROD)).toBe(0o600)
+  expect(ageFilesIn(fs, CLONE)).toEqual([])
+  expect(ran).not.toContain(`deno task env:decrypt`)
+  expect(ran.some((cmd) => cmd.startsWith(`git clone`))).toBe(false)
+  const syncCalls = calls.filter(({ cwd }) => cwd === ENV_REPO_DIR).map(({ cmd }) => cmd)
+  expect(syncCalls).toEqual([ENV_ORIGIN_CMD, ENV_FETCH_CMD, ENV_MERGE_CMD])
+  expect(calls.findIndex(({ cwd }) => cwd === ENV_REPO_DIR)).toBeGreaterThan(
+    calls.findIndex(({ cmd }) => cmd === `git merge --ff-only --quiet ${NEW}`),
+  )
+  expect(calls.findIndex(({ cmd }) => cmd === ENV_MERGE_CMD)).toBeLessThan(
+    calls.findIndex(({ cmd }) => cmd === DEPLOY),
+  )
+})
+
+Deno.test(`deploy with envRepo fails closed when the external env file is missing`, async () => {
+  const { keyFile } = await makeAgeKeyPair()
+  const fs = cloned({ [CLONE_KEY]: keyFile })
+  const { deps, ran } = envHost({ fs })
+  const result = await updatePass(deps)
+  expect(result.success).toBe(false)
+  if (!result.success) expect(result.error).toContain(ENV_FILE_IN_REPO)
+  expect(fs.files.get(ENV_PROD)).toBeUndefined()
+  expect(ran).not.toContain(DEPLOY)
+})
+
+Deno.test(`deploy with envRepo fails closed on missing, invalid, or wrong age key without leaking key content`, async () => {
+  const good = await makeAgeKeyPair()
+  const wrong = await makeAgeKeyPair()
+  const { encrypted } = await encryptedProdFixture(good.recipient)
+  const badKey = `AGE-SECRET-KEY-1bad-lowercase-secret`
+  const cases = [
+    [`missing`, null, null],
+    [
+      `commented`,
+      `# ${good.keyFile.trim().split(`\n`).at(-1)}\n`,
+      good.keyFile.trim().split(`\n`).at(-1)!,
+    ],
+    [`invalid`, `${badKey}\n`, badKey],
+    [`wrong`, wrong.keyFile, wrong.keyFile.trim().split(`\n`).at(-1)!],
+  ] as const
+  for (const [label, keyContent, secret] of cases) {
+    const files: Record<string, string> = {
+      [`${ENV_REPO_DIR}/.git/HEAD`]: `ref: refs/heads/main\n`,
+      [`${ENV_REPO_DIR}/${ENV_FILE_IN_REPO}`]: encrypted,
+    }
+    if (keyContent !== null) files[CLONE_KEY] = keyContent
+    const fs = cloned(files)
+    const { deps, ran, lines } = envHost({ fs })
+    const result = await updatePass(deps)
+    expect({ label, success: result.success }).toEqual({ label, success: false })
+    expect(fs.files.get(ENV_PROD)).toBeUndefined()
+    expect(ran).not.toContain(DEPLOY)
+    if (secret) {
+      if (!result.success) expect(result.error).not.toContain(secret)
+      expect(lines.join(`\n`)).not.toContain(secret)
+    }
+  }
+})
+
+Deno.test(`deploy with envRepo fails closed on unencrypted value without leaking the value`, async () => {
+  const { keyFile } = await makeAgeKeyPair()
+  const secret = `super-secret-value-123`
+  const fs = cloned({
+    [CLONE_KEY]: keyFile,
+    [`${ENV_REPO_DIR}/.git/HEAD`]: `ref: refs/heads/main\n`,
+    [`${ENV_REPO_DIR}/${ENV_FILE_IN_REPO}`]: `PLAIN_SECRET=${secret}\n`,
+  })
+  const { deps, ran, lines } = envHost({ fs })
+  const result = await updatePass(deps)
+  expect(result.success).toBe(false)
+  if (!result.success) {
+    expect(result.error).toContain(`PLAIN_SECRET`)
+    expect(result.error).not.toContain(secret)
+  }
+  expect(lines.join(`\n`)).not.toContain(secret)
+  expect(fs.files.get(ENV_PROD)).toBeUndefined()
+  expect(ran).not.toContain(DEPLOY)
+})
+
+Deno.test(`deploy with envRepo fails closed on decrypted value containing a line break without leaking it`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  for (const [key, value] of [[`NL_KEY`, `line1\nINJECTED=1`], [`CR_KEY`, `line1\rINJECTED=1`]]) {
+    const encrypted = `${key}=${await encryptValue(value, recipient)}\n`
+    const fs = cloned({
+      [CLONE_KEY]: keyFile,
+      [`${ENV_REPO_DIR}/.git/HEAD`]: `ref: refs/heads/main\n`,
+      [`${ENV_REPO_DIR}/${ENV_FILE_IN_REPO}`]: encrypted,
+    })
+    const { deps, ran, lines } = envHost({ fs })
+    const result = await updatePass(deps)
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error).toContain(key)
+      expect(result.error).not.toContain(`line1`)
+      expect(result.error).not.toContain(`INJECTED`)
+    }
+    expect(lines.join(`\n`)).not.toContain(`line1`)
+    expect(lines.join(`\n`)).not.toContain(`INJECTED`)
+    expect(fs.files.get(ENV_PROD)).toBeUndefined()
+    expect(ran).not.toContain(DEPLOY)
+  }
+})
+
+Deno.test(`deploy with envRepo fails closed when env-repo git sync fails`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  const { encrypted } = await encryptedProdFixture(recipient)
+  const badOrigin = `https://token@evil.example/repo.git`
+  const cases: {
+    label: string
+    existing: boolean
+    envAnswers: Record<string, RunCommandResult>
+    contains: string
+    excludes?: string
+  }[] = [
+    {
+      label: `clone fails`,
+      existing: false,
+      envAnswers: { [ENV_CLONE_CMD]: no(128, `clone denied`) },
+      contains: `git clone env-repo failed`,
+    },
+    {
+      label: `origin mismatch`,
+      existing: true,
+      envAnswers: { [ENV_ORIGIN_CMD]: ok(`${badOrigin}\n`) },
+      contains: `ENGINE_ENV_REPO`,
+      excludes: badOrigin,
+    },
+    {
+      label: `origin command fails`,
+      existing: true,
+      envAnswers: { [ENV_ORIGIN_CMD]: no(1, badOrigin) },
+      contains: `ENGINE_ENV_REPO`,
+      excludes: badOrigin,
+    },
+    {
+      label: `fetch fails`,
+      existing: true,
+      envAnswers: { [ENV_FETCH_CMD]: no(128, `fetch denied`) },
+      contains: `git fetch env-repo failed`,
+    },
+    {
+      label: `merge fails`,
+      existing: true,
+      envAnswers: { [ENV_MERGE_CMD]: no(128, `not ff`) },
+      contains: `git merge env-repo failed`,
+    },
+  ]
+  for (const item of cases) {
+    const files: Record<string, string> = { [CLONE_KEY]: keyFile }
+    if (item.existing) {
+      files[`${ENV_REPO_DIR}/.git/HEAD`] = `ref: refs/heads/main\n`
+      files[`${ENV_REPO_DIR}/${ENV_FILE_IN_REPO}`] = encrypted
+    }
+    const fs = cloned(files)
+    const { deps, ran, lines } = envHost({ fs, envAnswers: item.envAnswers })
+    const result = await updatePass(deps)
+    expect({ label: item.label, success: result.success }).toEqual({
+      label: item.label,
+      success: false,
+    })
+    if (!result.success) {
+      expect(result.error).toContain(item.contains)
+      if (item.excludes) expect(result.error).not.toContain(item.excludes)
+    }
+    if (item.excludes) expect(lines.join(`\n`)).not.toContain(item.excludes)
+    expect(fs.files.get(ENV_PROD)).toBeUndefined()
+    expect(ran).not.toContain(DEPLOY)
+  }
 })

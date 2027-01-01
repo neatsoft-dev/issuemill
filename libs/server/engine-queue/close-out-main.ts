@@ -4,12 +4,8 @@
  *
  * @module
  */
-import { GREEN, type MainCommit, RED_CHECK } from "./github.ts"
+import { GREEN, type MainCommit, ofPush, RED_CHECK } from "./github.ts"
 import { canceled } from "./merge-green.ts"
-
-/** Whether `context` is a check of pushed code: any but Woodpecker's other events. */
-const ofPush = ({ context }: { context: string }) =>
-  !context.startsWith(`ci/woodpecker/`) || context.startsWith(`ci/woodpecker/push/`)
 
 /**
  * Why the main of `repo` holds a close-out, naming it, or `null`. `commits` is newest first, and

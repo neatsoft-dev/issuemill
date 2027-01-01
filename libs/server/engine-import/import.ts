@@ -62,6 +62,25 @@ export interface ImportOptions {
 export const IMPORT_LOCK = 4_900_057
 
 /**
+ * Expire messages for the caller's eligible runs, including subagents and future imports.
+ * Take the import lock before reading sessions so a pass in progress can commit its last chunk.
+ * The caller holds the lock through commit and must use READ COMMITTED.
+ */
+export async function expireMessages(tx: postgres.TransactionSql, runIds: readonly string[]) {
+  if (!runIds.length) return
+  await tx`SELECT pg_advisory_xact_lock(${IMPORT_LOCK})`
+  await tx`INSERT INTO engine_expired_transcripts (id)
+    SELECT unnest(${runIds}::text[]) ON CONFLICT DO NOTHING`
+  await tx`WITH expired AS (
+    DELETE FROM engine_messages m USING engine_sessions s
+    WHERE m.session_id = s.id AND s.transcript_session = ANY(${runIds}::text[])
+    RETURNING m.uuid, m.session_id, m.at
+  )
+  INSERT INTO engine_expired_messages (uuid, session_id, at)
+  SELECT uuid, session_id, at FROM expired`
+}
+
+/**
  * The moment imports start from: stored by the first pass when no row exists, read by every pass.
  * The mirror copied the old engine's row, so both engines read from the same moment.
  */

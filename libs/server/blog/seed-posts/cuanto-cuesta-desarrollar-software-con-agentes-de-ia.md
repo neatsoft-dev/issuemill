@@ -9,7 +9,7 @@ tldr:
   - Cualquier opción necesita tu propia suscripción a Claude (de $20 a $200 al mes) y una máquina donde trabajen los agentes.
   - "El trabajo de los agentes es barato: una mediana de $5.59 de Claude por cambio incorporado, en 859 de los míos, a precios de lista de la API, aunque yo pagaba una suscripción."
   - "El gasto de verdad es una persona: alguien que responde a los agentes, lee lo que entregan y mantiene la máquina en marcha."
-  - "{product} es gratis si lo usas tú mismo, cuando se abra el código fuente. La instalación cuesta $1500 ($900 para los primeros cinco clientes) y el servicio gestionado, desde $2000 al mes."
+  - "{product} es gratis si lo usas tú mismo. La instalación cuesta $1500 ($900 para los primeros cinco clientes) y el servicio gestionado, desde $2000 al mes."
 topic: Para fundadores
 intro: "Desarrollar software con agentes de IA cuesta una suscripción a Claude, una máquina y el tiempo de una persona. El trabajo de los agentes es la parte pequeña: en noviembre, cada cambio que mis agentes incorporaron al código usó una mediana de $5.59 de Claude a precios de lista de la API, aunque yo pagaba una suscripción. Aquí están todos los gastos, con mis propias cifras."
 coverAlt: "En una balanza, un robot pequeño que apila bloques de juguete para hacer una casita sube en el platillo ligero, mientras el platillo pesado baja con un gran reloj de arena y una silla de oficina vacía con una taza de café en el asiento."
@@ -47,8 +47,8 @@ revendo Claude, y las secciones siguientes explican por qué.
 
 «Tú mismo» significa el producto completo, con todas sus funciones, bajo la licencia AGPL-3.0:
 puedes usarlo y modificarlo gratis, y si ofreces a otras personas una copia modificada como
-servicio, compartes tus cambios. Podrás descargarlo cuando se abra el código fuente. Hasta entonces,
-las otras tres filas son la forma de tenerlo.
+servicio, compartes tus cambios.
+[El código fuente está en GitHub](https://github.com/neatsoft-dev/issuemill).
 
 La instalación incluye {product} instalado en tu máquina y hasta cinco de tus repositorios
 conectados (un repositorio es el código de un proyecto con todo su historial). También incluye las

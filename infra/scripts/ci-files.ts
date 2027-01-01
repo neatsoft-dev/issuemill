@@ -14,25 +14,3 @@ export function changedFiles(value: string | undefined): string[] | undefined {
     return undefined
   }
 }
-
-const CLIENT_SOURCE = /^apps\/(spa|admin)\/src\/([\w-]+\/)*[\w.-]+\.(tsx?|css)$/
-
-/**
- * Whether a pull request changed only sources of the SPA and the admin app, so CI may skip the
- * runtime smoke. False whenever that is unclear: another event, no readable file list, another
- * path, or a path `isFile` rejects or throws on, such as a deleted file.
- */
-export function onlyClientSources(
-  event: string | undefined,
-  value: string | undefined,
-  isFile: (path: string) => boolean,
-): boolean {
-  if (event !== `pull_request` && event !== `pull_request_metadata`) return false
-  const files = changedFiles(value)
-  if (!files?.every((path) => CLIENT_SOURCE.test(path))) return false
-  try {
-    return files.every(isFile)
-  } catch {
-    return false
-  }
-}

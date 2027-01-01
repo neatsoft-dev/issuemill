@@ -126,7 +126,7 @@ The daily retro, in this order:
 2. It closes, with reason `expired`, every open lesson of a kind that has no lesson, open or
    closed, from the 7 days before the window's end. The window ends a day after the previous
    retro started, or now when that is earlier or no retro ran, so days the machine was off do not
-   count.
+   count. It then [cleans up old run folders](engine-runs.md#units-and-state) on the host.
 3. It checks its stops, in this order, and the first that holds prints `retro: <reason>` and exits
    with 0, starting nothing:
    - the old engine's `runs-dashboard.service` is anything but `inactive` or `failed`, or its state
@@ -198,7 +198,11 @@ to write to the database or reach another one. Two parts make sure of it:
   nothing else. It lists them rather than reading every table because Seed's tables hold secrets
   (`user_totp`, `auth_keys`, `sign_up_requests`): a table added later stays unreadable until it is
   listed. A view reads its tables as its owner, so the role needs no grant on what a view reads.
-  It revokes PUBLIC's `EXECUTE` on `lo_create`, `lo_creat` and `lo_from_bytea` in the
+  For example, `v_retro_projects` shows registration, live mode, lead limits, weights and pauses
+  without stop reasons or actor details. Missing limits and weights stay null. A current pause
+  carries the stop row's update time. After a resume, only a retained `project.stop_set` event
+  that cleared the stop supplies a time. These settings describe the present, not a past tick.
+  The role setup revokes PUBLIC's `EXECUTE` on `lo_create`, `lo_creat` and `lo_from_bytea` in the
   engine's database, since a large object is stored data no table grant covers; writing to a
   large object the role does not own needs a grant it never gets. It then revokes PUBLIC's
   `CONNECT` on every other database the role could connect to (on the server: `postgres` and
@@ -314,7 +318,9 @@ fails is ignored.
 The main checkout lends its objects and remote only: its files, current branch and uncommitted
 changes are never touched, so the owner's work in progress neither stops the row nor travels with
 it. A failed
-attempt starts again from a fresh `origin/main`, 3 attempts in all. When a pull request's state
+attempt starts again from a fresh `origin/main`, 3 attempts in all. If Issuemill refuses merge
+permission, the command checks the result after closing the pull request and stops without
+opening another. When a pull request's state
 after a failed merge or refusal is neither merged nor closed, or cannot be read, no attempt
 follows, so the row cannot be doubled, and the reason says `<pull request URL> may have merged, so
 it was not tried again`. A row that did not land exits

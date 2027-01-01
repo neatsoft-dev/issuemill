@@ -1,6 +1,7 @@
 /**
- * The product's name, defined once. `libs/ui/shell/brand.ts` and `apps/mpa/brand.ts` re-export it, so the
- * server's letters, the apps and the website all say the same name. It has no imports, so the SPA's
- * `vite.config.ts` and the Playwright e2e files load it. A product sets its name here.
+ * The product's name. `libs/ui/shell/brand.ts` re-exports it for the apps, and the server's
+ * newsletter and seed posts import it. It has no imports, so the SPA's `vite.config.ts` and the
+ * Playwright e2e files load it. A product sets its name here and in `SITE_NAME` of
+ * `apps/mpa/brand.ts`, which the website shows.
  */
 export const PRODUCT_NAME = `Issuemill`

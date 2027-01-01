@@ -3,8 +3,8 @@
 # frees. A pass records decision rows, then starts a lead run for each `start` row, which only a
 # project off shadow mode gets, and only while runs-dashboard.service is stopped. The task may run
 # `gh`, `/usr/bin/cat`, `systemctl`, `systemd-run`, `systemd-notify`, `claude` and, through `timeout`,
-# `codex app-server`, and no other
-# program. Install and check it as docs/homelab-engine-jobs.md, "The engine dispatcher", says.
+# `codex app-server`, and `loginctl`, and no other program. It also keeps the runs' shared CPU quota
+# (docs/engine-runs.md, "Shared CPU budget"). Install and check it as docs/homelab-engine-jobs.md, "The engine dispatcher", says.
 [Unit]
 Description=Issuemill (next): the engine dispatcher
 After=network-online.target
@@ -25,7 +25,8 @@ Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 # gh signs in with GH_TOKEN from this file, readable by this user alone, because gh's own login
 # keyring stays locked after a reboot until someone logs in (docs/homelab-engine-jobs.md, "GitHub
 # sign-in after a reboot"). `-`: without the file gh falls back to the keyring, and the check
-# below logs one line that says so. The token reaches no argument list and no log.
+# below logs one line that says so. The dispatcher's own HTTP reads use the same token, and go
+# through gh without it. The token reaches no argument list and no log.
 EnvironmentFile=-%h/.config/issuemill/github.env
 ExecStartPre=-/bin/sh -c 'test -n "$$GH_TOKEN" || echo "github: GH_TOKEN is unset, so gh needs the login keyring, which stays locked after a reboot until login. Write %h/.config/issuemill/github.env as docs/homelab-engine-jobs.md, GitHub sign-in after a reboot, says." >&2'
 # %Y is this file's real folder, the installation's infra/systemd. `--env-file` hands the task's
@@ -46,8 +47,9 @@ NotifyAccess=all
 WatchdogSignal=SIGKILL
 ExecStopPost=-/bin/sh %Y/../scripts/engine-db-env.sh /bin/sh -c 'test "$$SERVICE_RESULT" = watchdog || exit 0; exec deno task --config=%Y/../../deno.jsonc engine:push --urgent --title "issuemill: dispatcher hung" "The engine dispatcher pinged its watchdog neither from a poll nor from a pass for 30 minutes, so systemd killed and restarted it. Read why: journalctl --user -u issuemill-engine-dispatcher -n 50 --no-pager"'
 # SIGTERM ends the pass before its next phase; the phase in hand, such as a merge, still finishes.
-# A push may take 15 minutes (PUSH_MS), with 10 more for the work around it. That covers a push
-# running when the stop comes, or one that starts within about 10 minutes of it, not a later one.
+# A push may take 15 minutes (PUSH_MS), with 10 more for the work around it; one that skips the
+# pre-push hook takes at most 5 (NO_VERIFY_PUSH_MS). That covers a push running when the stop comes,
+# or one that starts within about 10 minutes of it, not a later one.
 TimeoutStopSec=25min
 # A stop sends SIGTERM to `deno task` alone, which hands it to the dispatcher once. The default
 # sends it to every process as well, and the dispatcher's listener takes only the first: a second

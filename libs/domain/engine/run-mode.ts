@@ -8,6 +8,6 @@ export enum RunMode {
   /** Every tool, without prompts. */
   Write = 2,
   Lead = 3,
-  /** A planning run: no tools, `dontAsk` permissions; it takes a lead slot of its project. */
+  /** A planning run: no file, command or GitHub access; it takes a lead slot of its project. */
   Plan = 4,
 }

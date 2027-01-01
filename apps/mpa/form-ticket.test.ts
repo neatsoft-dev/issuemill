@@ -146,11 +146,31 @@ describe("the form ticket of a page view", () => {
     }
   })
 
-  it("asks no ticket for a request that is no page view, or while subscriptions are off", async () => {
+  for (const accept of ["*/*", undefined]) {
+    it(`serves indexable subscribe text without a form for ${accept ?? "no Accept header"} (#3172)`, async () => {
+      const { asked, fetch } = fakeApi(() => Response.json({}, { status: 503 }))
+      const response = await appWith(fetch)(
+        new Request(`${config.webAppOrigin}/subscribe`, { headers: accept ? { accept } : {} }),
+        info,
+      )
+      const html = await response.text()
+
+      expect(response.status).toBe(200)
+      expect(response.headers.get("referrer-policy")).toBe("no-referrer")
+      expect(asked).toEqual([])
+      expect(html).not.toContain("noindex")
+      expect(html).not.toContain("<form")
+      expect(html).not.toContain("temporarily unavailable")
+      expect(html).toContain("You confirm with a link first")
+      expect(html.match(/<a [^>]*data-e2e="newsletter-off-contact"[^>]*>/)?.[0]).toContain(
+        `href="/contact"`,
+      )
+    })
+  }
+
+  it("asks no ticket for a POST or while subscriptions are off", async () => {
     const { asked, fetch } = fakeApi(() => Response.json({ ticket: "fresh-ticket" }))
 
-    const plain = await appWith(fetch)(new Request(`${config.webAppOrigin}/subscribe`), info)
-    expect(await plain.text()).not.toContain(`name="email"`)
     await appWith(fetch)(
       new Request(`${config.webAppOrigin}/page`, { method: "POST", headers: pageView }),
       info,

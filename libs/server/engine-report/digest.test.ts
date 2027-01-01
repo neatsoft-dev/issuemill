@@ -20,6 +20,19 @@ import { OBSTACLES_MAX } from "./obstacles.ts"
 import { FULL, NOW, QUIET, RUNS } from "./testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "./testing/golden.ts"
 
+Deno.test(`weekly scan lists zero and positive counts under current names`, () => {
+  const projects = [
+    { repo: `acme/old`, scanned: true, failed: false, filed: 0 },
+    { repo: `acme/app`, scanned: true, failed: false, filed: 3 },
+  ]
+  const facts = { ...QUIET, scan: { week: `2026-46`, failed: false, projects } }
+  const text = digestText(renameDigest(facts, (s) => s.replace(`old`, `new`)))
+  expect(text).toContain(`Weekly scan · issues filed in week 2026-46
+- acme/new: succeeded · 0 filed
+- acme/app: succeeded · 3 filed`)
+  expect(projects[0].repo).toBe(`acme/old`)
+})
+
 Deno.test(`weekly idle hours show short waits under the current repository name`, () => {
   const facts = {
     ...QUIET,

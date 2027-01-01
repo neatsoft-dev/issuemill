@@ -126,7 +126,7 @@ Deno.test(`a group made after the migration has a limit of 0: Limits shows it an
 
     const scope = await readGroupScope(app, admin, UserRole.ADMIN)
     expect((await readProjectList(app, NOW, scope)).groupLimits).toEqual([
-      { id: fresh, name: `Fresh`, limitUsd: 0, todayMicros: 0 },
+      { id: fresh, name: `Fresh`, limitUsd: 0, todayMicros: 0, pause: null },
     ])
     expect([...await readGroupHolds(app, NOW)]).toEqual([
       [`clientapp`, `group Fresh has no daily limit set yet`],
@@ -367,7 +367,7 @@ Deno.test(`an administrator sets their group's limit with its audit row, Limits 
     })
     const scope = await readGroupScope(app, admin, UserRole.ADMIN)
     expect((await readProjectList(app, NOW, scope)).groupLimits).toEqual([
-      { id: mine, name: ENGINE_GROUP, limitUsd: 4, todayMicros: 4_000_000 },
+      { id: mine, name: ENGINE_GROUP, limitUsd: 4, todayMicros: 4_000_000, pause: null },
     ])
     expect([...await readGroupHolds(app, NOW)]).toEqual([
       [`shop`, `group ${ENGINE_GROUP} spent $4.00 today, its $4 daily limit`],

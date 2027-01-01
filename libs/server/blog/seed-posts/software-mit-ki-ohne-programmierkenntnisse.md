@@ -111,7 +111,7 @@ einmal pro Woche Zeit einplanen, um zu lesen, was übernommen wurde.
 Drei Wege, vom günstigsten an:
 
 - **Ein Entwickler, den Sie schon kennen**, richtet es ein. {product} ist kostenlos und steht unter
-  der Lizenz AGPL-3.0. Sobald der Quellcode veröffentlicht ist, bekommen Sie es mit jeder Funktion.
+  der Lizenz AGPL-3.0. Sie bekommen es mit jeder Funktion.
 - **Ich richte es für Sie ein**: $1.500, fest, auf Ihrer Maschine mit Ihren eigenen Claude-Abos,
   bis zu fünf Repositories (ein Repository ist der Code eines Projekts), die erste Woche gemeinsam
   gelesen und 30 Tage Hilfe per E-Mail. Die ersten fünf Kunden zahlen $900.

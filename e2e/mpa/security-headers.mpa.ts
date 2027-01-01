@@ -2,19 +2,20 @@
 import { type APIResponse, expect, test } from "@playwright/test"
 import { watchCspViolations } from "../fixtures/csp.ts"
 
-/** The stand-in Umami's origin (`e2e/mpa/run.sh`): analytics is on in these tests. */
+/** The stand-in Umami's origin on the main test site (`e2e/mpa/run.sh`). */
 const UMAMI = Deno.env.get("MPA_UMAMI_ORIGIN")!
 
 /**
  * Checks the headers of `response`. No answer allows an inline script: a page's islands wake from
  * a script file. Only the blog's list and post pages (`blogPage`) allow `https:` images.
  */
-function expectSecurityHeaders(response: APIResponse, blogPage = false) {
+function expectSecurityHeaders(response: APIResponse, { blogPage = false, analytics = true } = {}) {
   const headers = response.headers()
+  const tracker = analytics ? ` ${UMAMI}` : ""
   expect(headers["content-security-policy"]).toBe(
-    `default-src 'self'; script-src 'self' ${UMAMI}; style-src 'self'; ` +
+    `default-src 'self'; script-src 'self'${tracker}; style-src 'self'; ` +
       `img-src 'self' data:${blogPage ? " https:" : ""}; ` +
-      `connect-src 'self' ${UMAMI}; object-src 'none'; base-uri 'self'; ` +
+      `connect-src 'self'${tracker}; object-src 'none'; base-uri 'self'; ` +
       `form-action 'self'; ` +
       "frame-ancestors 'none'",
   )
@@ -46,11 +47,17 @@ test("the website sends the security headers with a page, its stylesheet and an 
   for (const path of ["/blog/no-such-post", "/de/blog/no-such-post"]) {
     const post = await request.get(path)
     expect(post.status()).toBe(404)
-    expectSecurityHeaders(post, true)
+    expectSecurityHeaders(post, { blogPage: true })
   }
   // The list draws each post's cover, so it allows https: images too.
-  expectSecurityHeaders(await request.get("/blog"), true)
+  expectSecurityHeaders(await request.get("/blog"), { blogPage: true })
   expectSecurityHeaders(await request.get("/blogs/a-post"))
+})
+
+test("without analytics the website allows scripts and connections only to itself", async ({ request }) => {
+  const page = await request.get(`${Deno.env.get("NO_ANALYTICS_MPA_BASE_URL")!}/`)
+  expect(page.status()).toBe(200)
+  expectSecurityHeaders(page, { analytics: false })
 })
 
 test("the website lets other origins embed its images and no other answer (#1724)", async ({ request }) => {

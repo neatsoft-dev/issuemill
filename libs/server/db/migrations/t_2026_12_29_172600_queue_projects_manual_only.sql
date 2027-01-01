@@ -1,0 +1,1 @@
+ALTER TABLE queue_projects ADD COLUMN manual_only BOOLEAN NOT NULL DEFAULT FALSE;

@@ -13,8 +13,8 @@ import { extract } from "@std/front-matter/yaml"
 import { basename, fromFileUrl, join } from "@std/path"
 import type { FileSystemPort } from "@spy4x/platform/server"
 import type { EnvReader } from "@spy4x/platform/server/process"
-import { OLD_REPO, OTHER, RunMode } from "@domain/engine"
-import { codeProject, install, ownerRepo } from "@server/engine-settings/install.ts"
+import { OLD_REPO, OTHER, PUBLIC_REPO, RunMode } from "@domain/engine"
+import { codeProject, install, issuemillRepo, ownerRepo } from "@server/engine-settings/install.ts"
 
 /** The installation's own folder: the checkout this code runs from. */
 export const INSTALL_DIR = fromFileUrl(new URL(`../../..`, import.meta.url)).replace(/\/+$/, ``)
@@ -22,7 +22,10 @@ export const INSTALL_DIR = fromFileUrl(new URL(`../../..`, import.meta.url)).rep
 /** Scheduled jobs in the deployed checkout use the engine project's binding. */
 export function runProject(issue: string | null, cwd: string): string {
   const project = codeProject(issue, cwd)
-  return project === OTHER && cwd === INSTALL_DIR ? OLD_REPO.split(`/`)[1] : project
+  const fallback = issuemillRepo().toLowerCase() === PUBLIC_REPO
+    ? PUBLIC_REPO.split(`/`)[1]
+    : OLD_REPO.split(`/`)[1]
+  return project === OTHER && cwd === INSTALL_DIR ? fallback : project
 }
 
 /** The harness the repository ships, in {@link INSTALL_DIR}. */

@@ -229,6 +229,19 @@ test.describe("the app with no network, after one visit online", () => {
       await expect(online(page)).toHaveText("Online")
       const groupId = await createGroup(page.request, "Kept team")
       await createNote(page.request, groupId, "Written online")
+      const paid = await freePlanAllowsNothing(page.request, apiBase)
+      const invited = await page.request.post(`${apiBase}/api/groups/${groupId}/invitations`, {
+        headers,
+        data: {
+          role: VIEWER,
+          expiresInDays: 7,
+          maxUses: 1,
+          email: null,
+          sendEmail: false,
+          acceptSeatPrice: paid,
+        },
+      })
+      expect(invited.status()).toBe(201)
       await selectGroup(page.request, groupId)
 
       // Somebody else's group, and a change of role in it: one notification for the person.
@@ -265,18 +278,9 @@ test.describe("the app with no network, after one visit online", () => {
         `/groups/${groupId}/members`,
         page.locator("[data-e2e=group-general-name]"),
       )
-      await page.getByRole("link", { name: "Invite" }).click()
-      // A group the fixtures paid for bills per seat, so the owner accepts the price first.
-      const paid = await freePlanAllowsNothing(page.request, apiBase)
-      if (paid) await page.locator("[data-e2e=seat-price-accept]").check()
-      await page.locator("[data-e2e=invitation-create]").click()
-      await page.locator("[data-e2e=invitation-done]").click()
-      await expect(page).toHaveURL(`/groups/${groupId}/members`)
       const invitations = page.locator("[data-e2e=group-section-invitations] [data-e2e=invitation]")
       await expect(invitations).toHaveCount(1)
       await expect(page.locator("[data-e2e=group-member]")).toHaveCount(1)
-      // Once more, so the copy on the device holds the invitation just made.
-      await gotoApp(page, `/groups/${groupId}/members`, invitations)
       const plan = page.locator("[data-e2e=billing-plan]")
       await gotoApp(page, `/groups/${groupId}/billing`, plan)
       await expect(plan).toHaveAttribute("data-plan", paid ? "pro" : "free")

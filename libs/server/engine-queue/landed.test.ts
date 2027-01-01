@@ -1025,6 +1025,18 @@ for (const marker of [{ title: `[Batch] fixes` }, { headRefName: `batch/old` }])
   })
 }
 
+for (const marker of [{ title: `[Train] Merge 2 reviewed PRs` }, { headRefName: `train/abc-1` }]) {
+  Deno.test(`an automatic merge train PR (${Object.values(marker)}) is never squashed by landed`, async () => {
+    const { row } = await landOpen({
+      gates: { [PR_1]: { ...gateView([passed()]), ...marker } },
+      merges: [{ pr: PR_1, head: HEAD, after: `verify deploy` }],
+    })
+    expectRequeued(row)
+    expect(row.handoff).toContain(`${PR_1}: automatic merge train PR`)
+    expect(row.handoff).toContain(`do not squash`)
+  })
+}
+
 Deno.test(`a PR with a passed gate on its head stays merging, moved or not`, async () => {
   for (const head of [MOVED, HEAD]) {
     expectMerging(await landOpen({ gates: { [PR_1]: gateView([passed(head)], head) } }))

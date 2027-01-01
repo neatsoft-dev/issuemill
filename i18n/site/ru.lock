@@ -217,11 +217,14 @@ ContactPage.title	74b73511801a7cbf
 ContactSent.home	9c37d08158d175fb
 ContactSent.text	ab95b9be254f2237
 ContactSent.title	0a1f2fbcba7a4924
+Dev.closeText	a5417967aad40bb8
+Dev.closeTitle	2a363650c008e076
 Dev.crumb	fc799da2088d4e67
 Dev.description	b66f9e1f0a4e03a3
 Dev.heading	c517329caf157e6e
-Dev.installNoForm	80f9711f93abd151
-Dev.installText	87eaaac6da8b8509
+Dev.installAction	8c1c8ccb642eac43
+Dev.installNews	49367ab029f4751b
+Dev.installText	6ab75d8c3e5dd2f6
 Dev.installTitle	569ca49f4aaf7846
 Dev.lead	b575a2be5fa11c7c
 Dev.limitsDaily	ec3e1924f31330ca
@@ -235,7 +238,7 @@ Dev.mcpNeedsMe	95fb98a0029a122d
 Dev.mcpQueue	ed666e5c0dce8539
 Dev.mcpSpend	e67c2cea1d233a67
 Dev.mcpTitle	3b3a6112ad3c53fa
-Dev.note	eb609497b68a3b42
+Dev.note	0e51ea172a872442
 Dev.numbersText	c34d6bc0a7a532a5
 Dev.numbersTitle	6a7e739aae6999d1
 Dev.queueBlocked	17dd56b204d501ef
@@ -260,6 +263,7 @@ Dev.short2	dcc8047668463b89
 Dev.short3	a2f416d213d6e8c1
 Dev.short4	abe15106b2fbfe40
 Dev.short5	2b9a83ba1b8b78f7
+Dev.sourceAction	aca34a3a9e8c82cf
 Dev.stackLicence	8726aa9d61bd2600
 Dev.stackNeeds	4090d607d5edf03a
 Dev.stackText	8da2b724278325aa
@@ -286,7 +290,7 @@ Glossary.agentName	449253f1fe4519a7
 Glossary.agentText	b89940a181017644
 Glossary.agentsTitle	f7ac6c204e5a27c0
 Glossary.agplName	8848b33ce27a9b88
-Glossary.agplText	3a3e6b2e4214078d
+Glossary.agplText	c7ab605657eb1172
 Glossary.ciName	94975e758d6f7351
 Glossary.ciText	c073d118bc74b797
 Glossary.codeTitle	d22dcb1939154e3b
@@ -490,13 +494,13 @@ Home.faq2Answer	484e49271271c61f
 Home.faq2Question	c5d8d0dc7ed4f03f
 Home.faq3Answer	49ad8225c4d25abc
 Home.faq3Question	428ea9f74dcffe81
-Home.faq4Answer	73e7367833226b72
+Home.faq4Answer	cc67c16201b8292f
 Home.faq4Question	3c16d227e3613cfd
 Home.faq5Answer	e552472ffd23fdfa
 Home.faq5Question	bbf61fd83dc46fa0
 Home.faqTitle	9a72221a27476f3e
 Home.foodrazor	9a9f38e55d8edd02
-Home.freeRoute	17d74e5fd8043748
+Home.freeRoute	e794e6e1bf353e66
 Home.h1	a7eb43fd1c5b6fbd
 Home.howTitle	9c870aa6e5e93270
 Home.lead	24d91da0479f23ce
@@ -567,11 +571,9 @@ NewsletterForm.placeholder	53e6cdc30765aade
 NewsletterForm.submit	cc0e38da9c41790b
 NewsletterForm.submitClosed	f90e9fc041a43be5
 NewsletterForm.submitPosts	a8a8e41a58f2fe2c
-NewsletterOff.lead	745e406c3822e1f7
 NewsletterOff.leadClosed	753bf1e904311bec
 NewsletterOff.notice	f292853c72f26c3a
 NewsletterOff.noticeTitle	5e7d9510bea7263d
-NewsletterOff.releases	ff84d5159927d356
 NewsletterOff.signupUnavailable	7181382adb2ee542
 NewsletterOff.title	e0b22082c5e9c5df
 NewsletterPage.about	67a6acfdf9a328c7
@@ -661,7 +663,7 @@ PostFigure.QueueOrder.waits	91a6f5afb5a77725
 PostFigure.QueueOrder.why.backlog	139a0e46f2973faa
 PostFigure.QueueOrder.why.critical	135e23084851788f
 PostFigure.QueueOrder.why.later	657988ccbad40c60
-PostFigure.QueueOrder.why.low	5cc71cf568a0cf42
+PostFigure.QueueOrder.why.low	734e529f2b4e1634
 PostFigure.QueueOrder.why.milestone	570ca6e6c6924d1f
 PostFigure.QueueOrder.why.tooling	f1ad63850894156a
 PostFigure.WeeklyPace.ahead	421e909117cf1a85
@@ -680,7 +682,7 @@ PostFigure.WeeklyPace.used	d1c45dcc6680bd64
 PostFigure.noScript	751908b16f740771
 PostFigure.rssLink	bb666393ffca6a4f
 Pricing.a1	64bf4a5abd5ff596
-Pricing.a2	91600eb462cf0065
+Pricing.a2	b600acd1a4143b59
 Pricing.a3	6f3afa5611589ddd
 Pricing.a5	5cac2fc444d38df3
 Pricing.closeText	9ee91699698b3178
@@ -688,7 +690,7 @@ Pricing.closeTitle	a506738748164653
 Pricing.costsTitle	80bc886ca84452bc
 Pricing.crumb	dfe95783edfef791
 Pricing.description	a54125e249b88e5e
-Pricing.freeFits	91ab08ea5def5fde
+Pricing.freeFits	5bc539270dd74c0b
 Pricing.freeName	b3ab2275bdfe2bb7
 Pricing.freePrice	f411a1fb62758b4c
 Pricing.h1	9b21710c82702d83
@@ -733,7 +735,7 @@ Security.loginsTitle	6a1382a823885e3e
 Security.readDevelopers	dca9e28673876b7e
 Security.readHow	c9cb601e5118dddd
 Security.reportText1	41962ff528b8fffe
-Security.reportText2	2da3e4912a8f285b
+Security.reportText2	173f16fddb02e3ac
 Security.reportText3	e4a8ad87d14cd947
 Security.reportTitle	56322cd183e1ecba
 Security.reviewText1	84cc51acf80c2a69
@@ -790,7 +792,7 @@ Service.costNobody	3fad99b521aa8f8e
 Service.costServer	ff064f86e64dfdc4
 Service.costServerAmount	7a216a754280cfe1
 Service.costSite	eb1804d62bc312cc
-Service.costSiteAmount	68e475cf5b914d80
+Service.costSiteAmount	f34a3773705d06da
 Service.costsAmount	82fa6da4cd415265
 Service.costsCaption	4b44f6bb425e63e8
 Service.costsNothingOnTop	2e0c05d17cb725cf

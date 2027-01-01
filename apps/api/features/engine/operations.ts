@@ -14,6 +14,7 @@ import type {
   ProjectStopChange,
   TestPushRequest,
   WaitingAnswer,
+  WorkstationCpuChange,
 } from "@domain/engine"
 import type { Actor } from "@domain/identity"
 import type { Operations } from "@spy4x/realtime/operations"
@@ -27,6 +28,7 @@ import {
   EngineChatSendCommand,
   type EngineChatSendResult,
   EngineGroupLimitCommand,
+  EngineGroupPauseSetCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
@@ -44,6 +46,7 @@ import {
   type EngineRunMessageResult,
   EngineRunStopCommand,
   type EngineRunStopResult,
+  EngineWorkstationCpuSetCommand,
 } from "../../cqrs/commands.ts"
 import { discardingPages, type KeptPages } from "../../services/engine-news.ts"
 import type { OperationBuses } from "../operation-buses.ts"
@@ -60,6 +63,7 @@ export interface EngineOperationDependencies {
   setAccountPause(command: EngineAccountPauseSetCommand): Promise<PauseChange>
   setCeiling(command: EngineCeilingSetCommand): Promise<CeilingChange>
   setGroupLimit(command: EngineGroupLimitCommand): Promise<GroupLimitChange>
+  setGroupPause(command: EngineGroupPauseSetCommand): Promise<PauseChange>
   setLeadLimit(command: EngineProjectLeadLimitCommand): Promise<LeadLimitChange>
   setLoadLimits(command: EngineLoadLimitsSetCommand): Promise<LoadLimitsChange>
   setPause(command: EnginePauseSetCommand): Promise<PauseChange>
@@ -70,6 +74,7 @@ export interface EngineOperationDependencies {
   setProjectLive(command: EngineProjectLiveCommand): Promise<ProjectLiveChange>
   setProjectReview(command: EngineProjectReviewCommand): Promise<ProjectReviewChange>
   setProjectStop(command: EngineProjectStopCommand): Promise<ProjectStopChange>
+  setWorkstationCpu(command: EngineWorkstationCpuSetCommand): Promise<WorkstationCpuChange>
   stopRun(command: EngineRunStopCommand): Promise<EngineRunStopResult>
   undoAnswer(command: EngineAnswerUndoCommand): Promise<{ id: string }>
 }
@@ -93,6 +98,7 @@ export function engineOperationsOnBuses(
     setAccountPause: (command) => commandBus.execute(command),
     setCeiling: (command) => commandBus.execute(command),
     setGroupLimit: (command) => commandBus.execute(command),
+    setGroupPause: (command) => commandBus.execute(command),
     setLeadLimit: (command) => commandBus.execute(command),
     setLoadLimits: (command) => commandBus.execute(command),
     setPause: (command) => commandBus.execute(command),
@@ -103,6 +109,7 @@ export function engineOperationsOnBuses(
     setProjectLive: (command) => commandBus.execute(command),
     setProjectReview: (command) => commandBus.execute(command),
     setProjectStop: (command) => commandBus.execute(command),
+    setWorkstationCpu: (command) => commandBus.execute(command),
     stopRun: (command) => commandBus.execute(command),
     undoAnswer: (command) => commandBus.execute(command),
   })
@@ -188,6 +195,13 @@ export function createEngineOperations(
           new EngineAccountPauseSetCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
+    "engine.group_pause.set": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setGroupPause(
+          new EngineGroupPauseSetCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
     "engine.project.live": {
       kind: "command",
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
@@ -256,6 +270,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setLoadLimits(
           new EngineLoadLimitsSetCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.workstation_cpu.set": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setWorkstationCpu(
+          new EngineWorkstationCpuSetCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.priorities.set": {

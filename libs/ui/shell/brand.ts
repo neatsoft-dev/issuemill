@@ -1,5 +1,4 @@
 import { PRODUCT_NAME } from "../../domain/brand.ts"
-import { REPO } from "../../domain/engine/machine-names.ts"
 
 /**
  * The product's name, as the apps show it: the SPA's brand mark and web app manifest, both apps'
@@ -9,8 +8,11 @@ import { REPO } from "../../domain/engine/machine-names.ts"
  */
 export { PRODUCT_NAME }
 
-/** Where the source lives: the website's source link points here. */
-export const REPOSITORY_URL = `https://github.com/${REPO}`
+/**
+ * Where the public source lives: the website's source link points here. The repository the engine
+ * works on is another one, `REPO` in `libs/domain/engine/machine-names.ts`.
+ */
+export const REPOSITORY_URL = `https://github.com/neatsoft-dev/issuemill`
 
 /**
  * A browser tab's title: the given parts, then the product's name, joined by ` · `

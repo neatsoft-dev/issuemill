@@ -203,15 +203,23 @@ export const sqlCommentStore = (sql: postgres.Sql): CommentStore => ({
   },
   async cleanup(issue, remove) {
     await sql.begin(async (tx) => {
-      const rows = await tx<{ id: string }[]>`
-        SELECT id FROM ask_answers WHERE lower(pending_decision_issue) = lower(${issue})
-        ORDER BY id FOR UPDATE`
+      const rows = await tx<{ id: string; answered_at: Date }[]>`
+        SELECT id, answered_at FROM ask_answers WHERE lower(pending_decision_issue) = lower(${issue})
+        ORDER BY answered_at DESC, id FOR UPDATE`
       if (!rows.length) return
-      const [open] = await tx`${pendingDecisions(tx, issue, rows[0].id)} LIMIT 1`
-      if (await remove(Boolean(open))) {
-        await tx`UPDATE ask_answers SET pending_decision_issue = NULL
-          WHERE id IN ${tx(rows.map(({ id }) => id))}`
+      // syncGithubAsks appends the UTC label time only when a question is asked again.
+      // Retire obsolete cleanup so even a later Mark done cannot remove the new label.
+      const [renewed] = await tx`
+        SELECT 1 FROM asks WHERE lower(issue) = lower(${issue}) AND closed_at IS NULL
+          AND kind = 'question' AND source LIKE 'github:question:%@%'
+          AND split_part(source, '@', -1) > ${rows[0].answered_at.toISOString()}
+        LIMIT 1`
+      if (!renewed) {
+        const [open] = await tx`${pendingDecisions(tx, issue, rows[0].id)} LIMIT 1`
+        if (!await remove(Boolean(open))) return
       }
+      await tx`UPDATE ask_answers SET pending_decision_issue = NULL
+        WHERE id IN ${tx(rows.map(({ id }) => id))}`
     })
   },
 })

@@ -6,7 +6,8 @@
  * worktree of `scratch-tree.ts` at that commit, then pushes the tag `recipe.tag` on it, and moves
  * to `tag-build`. A bump PR on another branch than the tick's is a followed one, opened by the
  * owner's session: it is merged at the head just read, only when the review marker names that head
- * or it changes nothing but the version bump, and waits while it is a draft or `[WIP]`.
+ * or it changes nothing but the version bump, and waits while it is a draft or `[WIP]`. A batched
+ * recipe's own bump PR that needs a higher version is dropped and its row queued again.
  * It runs in the dispatcher after the tick commits, before the bump of the next
  * release (`release-bump.ts`), so neither the checks nor the push holds a transaction open.
  *
@@ -39,6 +40,7 @@ import {
   type CheckRule,
   checksHold,
   currentChecks,
+  MANUAL_ONLY,
   MERGING_OFF,
   NO_RULE,
   redChecks,
@@ -49,11 +51,13 @@ import {
   type BumpPorts,
   bumpSubject,
   checkRepo,
+  deleteReleaseBranch,
   isPureBump,
   jsrLatest,
   releaseBranch,
   SHA,
 } from "./release-bump.ts"
+import { readBatch } from "./release-batch.ts"
 import { type Level, levelOf, rank, VERSION } from "./release-level.ts"
 import {
   announcing,
@@ -61,6 +65,7 @@ import {
   FinalStop,
   type Limit,
   MAX_ATTEMPTS,
+  PENDING_MS,
   QUEUE_LIMIT,
   reason,
   type ReleaseHold,
@@ -73,10 +78,11 @@ import {
   waitRelease,
 } from "./release-stop.ts"
 import { inScratchTree, pushRef, safeBranch, type ScratchPorts, stepsOf } from "./scratch-tree.ts"
-import { checkRules, liveProjects } from "./store.ts"
+import { checkRules, liveProjects, manualOnly } from "./store.ts"
 
 /** How long one recipe check may run before `timeout` stops it. */
 export const CHECK_MS = 600_000
+const READINESS_MS = 30_000
 /** The time past {@link CHECK_MS} the check's step still waits for `timeout` to end it. */
 const CHECK_GRACE_MS = 10_000
 
@@ -105,6 +111,11 @@ export type TagStage = `bump-pr` | `checks`
 export interface TagSaves extends StopSaves {
   /** The bump PR merged as `commit`: `bump-pr` → `checks`. */
   merged(id: string, commit: string): Promise<boolean>
+  /**
+   * A batched release that needs a higher version, its branch deleted: `bump-pr` → `queued` with
+   * no version, PR or head.
+   */
+  recut(id: string): Promise<boolean>
   /** The tag `tag` pushed: `checks` → `tag-build`. */
   tagged(id: string, tag: string): Promise<boolean>
   /**
@@ -116,6 +127,7 @@ export interface TagSaves extends StopSaves {
 
 /** What the merge and the tag need from the host. */
 export interface TagPorts {
+  manualOnly(project: string): Promise<boolean>
   scratch: ScratchPorts
   github: Pick<GitHub, `bumpView` | `mergePull` | `tagContains`>
   fetch: BumpPorts[`fetch`]
@@ -131,17 +143,20 @@ export interface TagPorts {
 }
 
 /**
- * The releases in `stage` whose issue's project is live, by repository, with their errors: a
- * `checks` row with one runs no check again ({@link checkAndTag}).
+ * The releases in `stage` whose issue's project is live, by repository, with their last errors.
  */
-export async function releasesAt(sql: postgres.Sql, stage: TagStage): Promise<MergingRelease[]> {
+export async function releasesAt(
+  sql: postgres.Sql,
+  stage: TagStage,
+  target?: string,
+): Promise<MergingRelease[]> {
   const live = await liveProjects(sql)
   const rules = await checkRules(sql)
   const rows = await sql<Omit<MergingRelease, `checks`>[]>`
     SELECT id, repo, issue, source, recipe, version, pr, head, merge_commit AS "mergeCommit", error,
            attempts, since
       FROM queue_releases
-     WHERE stage = ${stage}
+     WHERE stage = ${stage} AND repo = COALESCE(${target ?? null}, repo)
      ORDER BY repo, created_at, id`
   return rows.filter((row) => live.has(projectOf(row.issue)))
     .map((row) => ({ ...row, checks: rules.get(row.repo.split(`/`)[1]) ?? NO_RULE }))
@@ -156,6 +171,13 @@ export function sqlTagSaves(sql: postgres.Sql, now: () => Date): TagSaves {
       changed(
         await sql`UPDATE queue_releases SET stage = 'checks', merge_commit = ${commit},
             error = NULL, attempts = 0, since = ${now()}, updated_at = ${now()}
+          WHERE id = ${id} AND stage = 'bump-pr'`,
+      ),
+    recut: async (id) =>
+      changed(
+        await sql`UPDATE queue_releases SET stage = 'queued', version = NULL, pr = NULL,
+            head = NULL, bump = NULL, error = NULL, since = NULL, attempts = 0,
+            updated_at = ${now()}
           WHERE id = ${id} AND stage = 'bump-pr'`,
       ),
     tagged: async (id, tag) =>
@@ -191,10 +213,19 @@ async function missingSource({ github }: TagPorts, r: MergingRelease, commit: st
   return included ? null : `${commit} does not contain ${r.source}`
 }
 
-/** Compare main before merging and the immutable squash before tagging, including held rows. */
-async function higherChange(ports: TagPorts, r: MergingRelease, at: string) {
+/**
+ * Compare main before merging and the immutable squash before tagging, including held rows and, for
+ * a batched recipe, the commits since the release before this one. `higher` says `at` needs a
+ * higher version; without it a read failed.
+ */
+async function higherChange(
+  ports: TagPorts,
+  r: MergingRelease,
+  at: string,
+): Promise<{ why: string; higher: boolean } | null> {
   const { github } = ports
   const level = levelOf(r.version!)
+  const unread = (why: string) => ({ why, higher: false })
   let latest
   try {
     for (const row of await ports.queued(r.repo)) {
@@ -202,17 +233,24 @@ async function higherChange(ports: TagPorts, r: MergingRelease, at: string) {
       const oid = squashOf(await github.bumpView(row.source))
       const included = oid && await github.tagContains(r.repo, at, oid)
       if (included === false) continue
-      if (!oid || !included) return `could not verify ${row.source} in ${at}`
+      if (!oid || !included) return unread(`could not verify ${row.source} in ${at}`)
       latest ??= await jsrLatest(ports.fetch, r.recipe.jsr[0])
-      if (!latest) return `could not read the latest version of ${r.recipe.jsr[0]}`
+      if (!latest) return unread(`could not read the latest version of ${r.recipe.jsr[0]}`)
       const tag = r.recipe.tag.replaceAll(`{version}`, latest)
       if (!await github.tagContains(r.repo, tag, oid)) {
-        return `${at} includes ${row.source}, which needs a ${row.level} release`
+        const why = `${at} includes ${row.source}, which needs a ${row.level} release`
+        return { why, higher: true }
+      }
+    }
+    if (r.recipe.batch) {
+      const read = await readBatch(ports.scratch.run, r, at, r.version!)
+      if (read?.level && rank(read.level) > rank(level)) {
+        return { why: `${at} holds commits that need a ${read.level} release`, higher: true }
       }
     }
     return null
   } catch {
-    return `could not verify queued changes in ${at}`
+    return unread(`could not verify queued changes in ${at}`)
   }
 }
 
@@ -282,6 +320,7 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
     }
     if (view.state !== `OPEN`) throw new Error(`${pr} is ${view.state.slice(0, 40)}`)
     // Held for the person with no clock: a wait would fail the row past PENDING_MS.
+    if (r.checks.manualOnly) return [`${name}: ${pr} held: ${MANUAL_ONLY}`]
     if (!r.checks.merging) return [`${name}: ${pr} held: ${MERGING_OFF}`]
     if (view.author?.login !== install().owner) {
       throw new Error(`the author of ${pr} is not ${install().owner}`)
@@ -339,7 +378,22 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
       }
     }
     const higher = await higherChange(ports, r, `main`)
-    if (higher) return await wait(higher)
+    if (higher) {
+      // A batched release's own PR is cut again at the higher version instead of waiting.
+      if (!higher.higher || followed || !r.recipe.batch) return await wait(higher.why)
+      // The branch first: a crash here leaves a closed PR, which fails the row and frees it, and
+      // the other order would leave an open release PR that blocks every batch.
+      try {
+        if (!await deleteReleaseBranch(ports.scratch, r.repo, r.version!, head)) {
+          return await wait(higher.why)
+        }
+      } catch (error) {
+        return await retryRelease(saves, r, `bump-pr`, reason(error))
+      }
+      if (!await saves.recut(r.id)) return moved
+      return [`${name}: ${higher.why}; deleted its branch and queued it again`]
+    }
+    if (await ports.manualOnly(projectOf(pr))) return [`${name}: ${pr} held: ${MANUAL_ONLY}`]
     try {
       // The head just read: the saved one for the tick's own PR, else wherever its session is.
       await github.mergePull(pr, view.headRefOid)
@@ -437,14 +491,15 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
     if (at !== null && at !== commit) {
       throw new FinalStop(`${tag} exists on origin at ${at.slice(0, 40)}, not at ${commit}`)
     }
-    const missing = await missingSource(ports, r, commit) ?? await higherChange(ports, r, commit)
+    const missing = await missingSource(ports, r, commit) ??
+      (await higherChange(ports, r, commit))?.why
     if (missing) {
       return await waitRelease(saves, r, `checks`, ports.now(), missing, [
         `${name} waits: ${missing}`,
       ])
     }
     if (at === null) {
-      let higher: string | null = null
+      let waitReason: string | null = null
       const ref = `refs/ringmaster-next/release/${r.id}`
       const spec = {
         repo: r.repo,
@@ -460,6 +515,29 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
         )
         if (onMain.code === 1) throw new FinalStop(`${commit} is not on origin's main`)
         if (!onMain.success) throw new Error(`checking the merge commit is on main failed`)
+        if (r.recipe.readiness) {
+          const argv = r.recipe.readiness.map((word) => word.replaceAll(`{commit}`, commit))
+          const bounded = [`timeout`, `--kill-after=5s`, `${READINESS_MS / 1000}s`, ...argv]
+          const result = await steps.attempt(
+            `release readiness`,
+            bounded,
+            READINESS_MS + CHECK_GRACE_MS,
+            tree.dir,
+          ).catch(() => null)
+          if (!result?.success) throw new FinalStop(`release readiness failed`)
+          const status = result.stdout.trim()
+          if (status !== `ready` && status !== `pending`) {
+            throw new FinalStop(`invalid release readiness result`)
+          }
+          // Even a ready answer can arrive too late.
+          if (
+            status === `pending` ||
+            (r.since && ports.now().getTime() - new Date(r.since).getTime() >= PENDING_MS)
+          ) {
+            waitReason = `release readiness pending`
+            return false
+          }
+        }
         if (!await saves.checking(r.id, r.attempts + 1)) return false
         started = true
         for (const [index, check] of r.recipe.checks.entries()) {
@@ -470,23 +548,23 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
           if (!result.success) throw new FinalStop(`${phase} failed`)
         }
         // The checks take minutes, so another request or a stop may have arrived.
-        higher = await higherChange(ports, r, commit)
-        if (higher) return false
+        waitReason = (await higherChange(ports, r, commit))?.why ?? null
+        if (waitReason) return false
         stopped = await ports.held(r, `checks`)
         if (stopped !== null) return false
         await steps.step(`tagging the merge commit`, tree.git(`tag`, `-f`, tag, commit))
         await pushRef(scratch, steps, tree, `refs/tags/${tag}`, `pushing the tag`)
         return true
       })
-      if (higher) {
-        // The checks finished. Replace the crash marker without spending an attempt on a wait.
+      if (waitReason) {
+        // Preserve the original attempt count, replacing any checks start marker.
         try {
-          if (!await saves.retry(r.id, `checks`, higher, r.attempts)) return [left]
+          if (!await saves.retry(r.id, `checks`, waitReason, r.attempts)) return [left]
         } catch {
           return [`${name} could not save the wait at checks`]
         }
-        return await waitRelease(saves, r, `checks`, ports.now(), higher, [
-          `${name} waits: ${higher}`,
+        return await waitRelease(saves, r, `checks`, ports.now(), waitReason, [
+          `${name} waits: ${waitReason}`,
         ])
       }
       if (!stayed) return [stopped === null ? left : `${name} held: ${stopped}`]
@@ -502,7 +580,7 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
 }
 
 /** Merges and tags every release that may move now; answers what happened, in lines. */
-export type ReleaseTags = () => Promise<string[]>
+export type ReleaseTags = (target?: string) => Promise<string[]>
 
 /**
  * This host's merge and tag of releases: each pass merges every live `bump-pr` release's PR, then
@@ -511,11 +589,12 @@ export type ReleaseTags = () => Promise<string[]>
  */
 export function releaseTagger(
   sql: postgres.Sql,
-  ports: Omit<TagPorts, `saves` | `held` | `now` | `refused` | `queued`>,
+  ports: Omit<TagPorts, `saves` | `held` | `now` | `refused` | `queued` | `manualOnly`>,
   now: () => Date,
 ): ReleaseTags {
   const all = {
     ...ports,
+    manualOnly: (project: string) => manualOnly(sql, project),
     queued: async (repo: string) =>
       await sql<{ source: string; level: Level }[]>`
       SELECT source, level FROM queue_releases WHERE repo = ${repo} AND stage = 'queued'`,
@@ -524,11 +603,15 @@ export function releaseTagger(
     now,
     refused: new Map<string, string>(),
   }
-  return async () => {
+  return async (target) => {
     const lines: string[] = []
     try {
-      for (const row of await releasesAt(sql, `bump-pr`)) lines.push(...await mergeBump(all, row))
-      for (const row of await releasesAt(sql, `checks`)) lines.push(...await checkAndTag(all, row))
+      for (const row of await releasesAt(sql, `bump-pr`, target)) {
+        lines.push(...await mergeBump(all, row))
+      }
+      for (const row of await releasesAt(sql, `checks`, target)) {
+        lines.push(...await checkAndTag(all, row))
+      }
     } catch (error) {
       lines.push(`releases not read: ${reason(error)}`)
     }

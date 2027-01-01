@@ -9,9 +9,8 @@ still open ends `waiting` and wastes its cost.
 Code picked the candidates below and keeps every hard rule. You only decide their order and the
 relations between them. An issue you name that is no candidate is ignored, and an open "blocked
 by" relation still keeps its issue out of the queue until the blocker closes. Candidates with
-source `p1` stay first and `p1-tooling` second whatever you order, and those with source
-`backlog:p4-low` and then `backlog:p5-someday` stay behind the rest: your order applies within each
-of those groups and within the rest, so within each priority level.
+source `p1` stay first and `p1-tooling` second whatever you order: your order applies within each
+of those groups and within the rest.
 
 ## What to do
 

@@ -1,4 +1,5 @@
 import type { Hono } from "hono"
+import { countApiCall } from "@server/api-tokens/api-call-counts.ts"
 import { createClientMetadataFetcher } from "@spy4x/server/mcp-oauth"
 import type { APIContext } from "../_types.ts"
 import type { ApiTokens } from "../services/api-tokens.ts"
@@ -23,7 +24,7 @@ export interface TokenApiMount
 }
 
 /**
- * Mounts the notes' token API, whose routes accept a personal token and nothing else, and the
+ * Mounts the token API, whose routes accept a personal token and nothing else, and the
  * authorization server an app connects through, at the app host's root: the proxies put `/api` in
  * front (`@platform/oauth-paths.ts`). What that server hands out opens the engine's MCP server
  * alone (`mcp.ts`), so the caller gets what that route needs to accept it. On whatever `NOTES`
@@ -50,6 +51,7 @@ export function mountTokenApi(
       authenticate: (c, presented) => tokens.authenticate(c, presented),
       authenticateGrant: () => Promise.resolve(null),
       auditRefusal: (c, tokenId, reason) => tokens.auditRefusal(c, tokenId, reason),
+      countCall: (_c, groupId) => countApiCall(sql, groupId),
     }, options.resources),
   )
   return {

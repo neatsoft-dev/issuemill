@@ -8,6 +8,7 @@
 import { failureHold, limitHold, noSignIn, pauseHold, signInHold } from "@domain/engine"
 import type { AccountPause } from "@server/engine-settings/+lib.ts"
 import type { Inputs } from "./mirror.ts"
+import { ceilingFull } from "./room.ts"
 
 /** An account's hold row (`engine_account_holds`): its end, and whether failed leads set it. */
 export interface AccountHold {
@@ -62,9 +63,9 @@ export const noneStarted = (skipped: number) => `${skipped} queued item(s) skipp
  */
 export function stopReason(inputs: Inputs): string | null {
   if (inputs.paused) return `paused: ${inputs.paused}`
-  const leads = inputs.running.filter((run) => run.lead).length
-  if (inputs.ceiling !== null && leads >= inputs.ceiling) {
-    return leads === 1 ? `a lead run is active` : `${leads} lead runs are active`
-  }
-  return null
+  return ceilingFull(
+    inputs,
+    [],
+    (leads) => leads === 1 ? `a lead run is active` : `${leads} lead runs are active`,
+  )
 }

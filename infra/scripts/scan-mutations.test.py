@@ -26,17 +26,45 @@ class Mutations(unittest.TestCase):
         self.home = Path.home()
         self.path = os.environ["PATH"]
 
-    def preview(self, *args):
+    def preview(self, *args, stdin=""):
         return subprocess.run(
             [sys.executable, "-I", SCRIPT, self.repo, *args], cwd=self.repo,
             env={"HOME": str(self.home), "PRIVATE": "host", "PATH": self.path},
-            text=True, capture_output=True, timeout=45,
+            text=True, capture_output=True, timeout=45, input=stdin,
         )
 
-    def findings(self, *args):
-        result = self.preview(*args)
+    def findings(self, *args, **kwargs):
+        result = self.preview(*args, **kwargs)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)["survivors"]
+
+    def manifest(self, *args):
+        return subprocess.check_output(
+            [sys.executable, "-I", SCRIPT.with_name("scan-inputs.py"), self.repo, *args], text=True)
+
+    def test_manifest_on_stdin_equals_since_and_seed(self):
+        old = "export default [\n  false,\n]\n"
+        base = commit(self.repo, {"token.ts": old, "token.test.ts": TEST})
+        commit(self.repo, {"token.ts": "export default [\n  false,\n  true,\n]\n",
+                           "billing.ts": SOURCE, "billing.test.ts": TEST})
+        with tempfile.TemporaryDirectory() as temp:
+            seed = Path(temp)
+            fixtures["git"](seed, "init", "-qb", "main")
+            commit(seed, {"billing.ts": SOURCE})
+            args = ("--since", base, "--seed", str(seed))
+            expected = self.findings(*args)
+            self.assertEqual(expected, [{"file": "token.ts", "line": 3}])
+            self.assertEqual(self.findings("--manifest", stdin=self.manifest(*args)), expected)
+
+    def test_manifest_refuses_since_and_seed(self):
+        base = commit(self.repo, {"a.ts": SOURCE})
+        manifest = self.manifest()
+        for args in [("--since", base), ("--since", ""), ("--seed", str(self.repo))]:
+            with self.subTest(args=args):
+                result = self.preview("--manifest", *args, stdin=manifest)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("--manifest excludes --since and --seed", result.stderr)
 
     def test_skip_before_starting_tools(self):
         base = commit(self.repo, {"token.ts": SOURCE, "token.test.ts": TEST,
@@ -102,23 +130,68 @@ Deno.test("active", async () => {
                            "token.ts": "export default [true, false]", "token.test.ts": TEST})
         self.assertEqual(self.findings(), [{"file": "token.ts", "line": 1}] * 2)
 
+    def test_uncaught_error_kills_mutation_and_keeps_later_survivor(self):
+        body = ('import flags from "./token.ts"\n'
+                'Deno.test("async", async () => {'
+                'if (!flags[1]) queueMicrotask(() => { throw 1 }); await Promise.resolve() })')
+        commit(self.repo, {"billing.ts": SOURCE, "billing.test.ts": TEST,
+                           "token.ts": "export default [true, true]", "token.test.ts": body,
+                           "tokens.ts": SOURCE, "tokens.test.ts": TEST})
+        self.assertEqual(self.findings(), [{"file": name, "line": 1}
+                                           for name in ("billing.ts", "token.ts", "tokens.ts")])
+
     def test_later_failure_keeps_only_finished_files(self):
-        load = 'import flags from "./token.ts"\n'
-        for body in ["throw 1", "const =", load + 'Deno.test("async", async () => {'
-                     'if (!flags[1]) queueMicrotask(() => { throw 1 }); await Promise.resolve() })',
-                     load + 'if (!flags[1]) while (true) {}\n' + TEST]:
-            with self.subTest(body=body):
-                commit(self.repo, {"billing.ts": SOURCE, "billing.test.ts": TEST,
-                                   "token.ts": "export default [true, true]", "token.test.ts": body,
-                                   "tokens.ts": SOURCE, "tokens.test.ts": TEST})
-                result = self.preview()
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(result.stdout, "")
-                self.assertIn('"incomplete"', result.stderr)
-                self.assertEqual(json.loads(result.stderr.splitlines()[-1]), {
-                    "incomplete": True, "survivors": [{"file": "billing.ts", "line": 1}],
-                    "remaining": ["token.ts", "tokens.ts"],
-                })
+        commit(self.repo, {"billing.ts": SOURCE, "billing.test.ts": TEST,
+                           "token.ts": SOURCE, "token.test.ts": TEST,
+                           "tokens.ts": SOURCE, "tokens.test.ts": TEST})
+        deno = self.repo / "deno"
+        self.path = str(self.repo) + os.pathsep + self.path
+        deno.write_text("""#!/python
+from pathlib import Path
+import sys
+report = ('<testsuites name="deno test" tests="1" failures="0" errors="0" time="0.001">'
+          '<testsuite><testcase/></testsuite></testsuites>')
+Path("/tmp/results.xml").write_text("<broken" if sys.argv[-1] == "./token.test.ts" else report)
+""")
+        deno.chmod(0o755)
+        result = self.preview()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn('"incomplete"', result.stderr)
+        self.assertEqual(json.loads(result.stderr.splitlines()[-1]), {
+            "incomplete": True, "survivors": [{"file": "billing.ts", "line": 1}],
+            "remaining": ["token.ts", "tokens.ts"],
+        })
+
+    def test_timed_out_mutation_names_site_and_continues_with_original_source(self):
+        commit(self.repo, {
+            "billing.ts": "export default [\ntrue,\ntrue,\ntrue]\n",
+            "billing.test.ts": 'import flags from "./billing.ts"\n'
+            'if (!flags[1]) { console.error("private"); while (true) {} }\n' + TEST,
+            "token.ts": SOURCE, "token.test.ts": 'import flags from "./billing.ts"\n'
+            'if (!flags.every(Boolean)) throw 1\n' + TEST,
+        })
+        result = self.preview()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, 'Mutation timed out, skipped: "billing.ts":3\n')
+        self.assertEqual(json.loads(result.stdout), {"survivors": [
+            {"file": "billing.ts", "line": 2}, {"file": "billing.ts", "line": 4},
+            {"file": "token.ts", "line": 1},
+        ]})
+
+    def test_first_scan_has_two_hours_for_the_sandbox(self):
+        commit(self.repo, {"token.ts": SOURCE, "token.test.ts": TEST})
+        run = subprocess.run
+
+        def sandbox(command, **kwargs):
+            if command[0] != "bwrap":
+                return run(command, **kwargs)
+            self.assertEqual(kwargs["timeout"], 7200)
+            kwargs["stdout"].write(b'["token.ts",[]]\n')
+
+        with patch.object(subprocess, "run", sandbox), patch.object(
+                sys, "argv", [str(SCRIPT), str(self.repo)]):
+            self.assertEqual(runpy.run_path(str(SCRIPT))["preview"](), {"survivors": []})
 
     def test_sandbox_failure_or_invalid_stream_never_succeeds(self):
         commit(self.repo, {"billing.ts": SOURCE, "billing.test.ts": TEST,
@@ -131,6 +204,8 @@ Deno.test("active", async () => {
                               (first, crash), (first + last, crash),
                               (first, None), (first + last[:-1], None), (first + first, None),
                               (first + b'["token.ts",[{"file":"token.ts","line":true}]]\n', None),
+                              (first + b'["token.ts",[{"timeout":"other.ts","line":1}]]\n', None),
+                              (first + b'["token.ts",[{"timeout":"token.ts","line":0}]]\n', None),
                               (first + last + last, None)]:
             with self.subTest(data=data, failure=failure):
                 def sandbox(command, **kwargs):
@@ -149,10 +224,47 @@ Deno.test("active", async () => {
                 self.assertEqual(report["survivors"], [{"file": "billing.ts", "line": 1}])
                 self.assertEqual(report["remaining"], [] if data.startswith(first + last) else ["token.ts"])
 
+    def test_bad_baseline_names_test_and_continues_to_later_survivor(self):
+        for body in ['Deno.test("red", () => {throw 1})', "throw 1", "const =",
+                     'Deno.test("async", () => queueMicrotask(() => { throw 1 }))',
+                     'import "./missing.ts"', 'import "unmapped-dependency"',
+                     'import "npm:missing-scan-fixture"',
+                     'import "jsr:@missing/scan-fixture"',
+                     'import "jsr:@std/assert@1.0.14/missing"',  # #3209
+                     "export {}",
+                     'Deno.test.ignore("skip", () => {})']:
+            with self.subTest(body=body):
+                commit(self.repo, {"billing.ts": SOURCE, "billing.test.ts": body,
+                                   "token.ts": SOURCE, "token.test.ts": TEST})
+                result = self.preview()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("billing.test.ts", result.stderr)
+                self.assertEqual(json.loads(result.stdout),
+                                 {"survivors": [{"file": "token.ts", "line": 1}]})
+
+    def test_committed_lock_is_used_even_with_dirty_checkout(self):
+        commit(self.repo, {"deno.lock": '{"version":"5","specifiers":{}}', "package.json": "{}",
+                           "token.ts": SOURCE, "token.test.ts":
+                           'Deno.readTextFileSync("package.json")\n'
+                           'Deno.readTextFileSync("deno.lock")\n' + TEST})
+        (self.repo / "deno.lock").write_text("bad")
+        self.assertEqual(self.findings(), [{"file": "token.ts", "line": 1}])
+
+    def test_invalid_committed_lock_is_not_bypassed(self):
+        commit(self.repo, {"deno.lock": "bad", "token.ts": SOURCE, "token.test.ts": TEST})
+        self.assertNotEqual(self.preview().returncode, 0)
+
+    def test_ws_probes_see_undefined(self):
+        commit(self.repo, {"token.ts": SOURCE, "token.test.ts":
+                           'if (Deno.env.get("WS_NO_BUFFER_UTIL") !== undefined || '
+                           'Deno.env.get("WS_NO_UTF_8_VALIDATE") !== undefined) throw 1\n' + TEST})
+        self.assertEqual(self.findings(), [{"file": "token.ts", "line": 1}])
+
     def test_failed_baseline_is_distinct(self):
         for body in ['Deno.test("red", () => {throw 1})', "throw 1"]:
             with self.subTest(body=body):
-                commit(self.repo, {"token.ts": SOURCE, "token.test.ts": body})
+                commit(self.repo, {"token.ts": SOURCE, "token.test.ts": body,
+                                   "billing.ts": "export {}", "billing.test.ts": TEST})
                 result = self.preview()
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Baseline failed", result.stderr)
@@ -162,14 +274,23 @@ Deno.test("active", async () => {
         for body in ["export {}", 'Deno.test.ignore("skip", () => {})']:
             with self.subTest(body=body):
                 commit(self.repo, {"token.ts": SOURCE, "token.test.ts": body})
-                self.assertIn("Mutation preview failed", self.preview().stderr)
+                result = self.preview()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("token.test.ts", result.stderr)
 
     def test_missing_invalid_or_inconsistent_junit_fails_closed(self):
         commit(self.repo, {"token.ts": SOURCE, "token.test.ts": TEST})
         deno = self.repo / "deno"
         self.path = str(self.repo) + os.pathsep + self.path
         empty = '<testsuites name="deno test" tests="0" failures="0" errors="0" time="0.000"/>'
+        error = ('<testsuites name="deno test" tests="1" failures="0" errors="1" time="0.001">'
+                 '<testsuite><testcase><error message="Cancelled"/></testcase></testsuite></testsuites>')
         for report, code in [(None, 1), ("<testsuites", 1), (empty.replace("testsuites", "other"), 1),
+                             (error, 0), (error, 2), (error.replace('errors="1"', 'errors="0"'), 1),
+                             (error.replace('<error message="Cancelled"/>', ''), 1),
+                             (error.replace(' message="Cancelled"', ''), 1),
+                             (error.replace('<error', '<skipped/><error'), 1),
+                             (error.replace('<testcase>', '<testcase/>').replace('</testcase>', ''), 1),
                              (empty.replace("deno test", "other"), 1),
                              (empty.replace('tests="0"', 'tests="1"'), 1), (empty, 2), (empty, -9)]:
             with self.subTest(report=report, code=code):
@@ -181,8 +302,9 @@ Deno.test("active", async () => {
                 self.assertIn("Mutation preview failed", result.stderr)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
+                self.assertEqual(json.loads(result.stderr.splitlines()[-1])["remaining"], ["token.ts"])
 
-    def test_missing_tools_crash_invalid_output_and_timeout_fail_closed(self):
+    def test_missing_tools_crash_and_invalid_output_fail_closed(self):
         commit(self.repo, {"token.ts": SOURCE, "token.test.ts": TEST})
         self.home = self.repo
         self.assertIn("Mutation preview failed", self.preview().stderr)
@@ -197,9 +319,15 @@ Deno.test("active", async () => {
             self.assertIn("Mutation preview failed", result.stderr)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(result.stdout, "")
-        self.home = Path.home()
-        commit(self.repo, {"token.test.ts": 'Deno.test("hang", () => {while(true){}})'})
-        self.assertIn("Mutation preview failed", self.preview().stderr)
+
+    def test_timed_out_baseline_is_named_and_later_files_run(self):
+        commit(self.repo, {"billing.ts": SOURCE, "billing.test.ts":
+                           'Deno.test("hang", () => {while(true){}})',
+                           "token.ts": SOURCE, "token.test.ts": TEST})
+        result = self.preview()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("billing.test.ts", result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"survivors": [{"file": "token.ts", "line": 1}]})
 
     def test_driver_has_no_host_environment_checkout_or_network(self):
         commit(self.repo, {"token.ts": SOURCE, "token.test.ts": TEST})

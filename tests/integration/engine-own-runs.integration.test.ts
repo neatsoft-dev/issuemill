@@ -236,6 +236,7 @@ async function queued(sql: postgres.Sql, ref: string) {
 Deno.test(`a start the index refuses gives its item back and the next decision goes on`, async () => {
   await withSchema(async (sql) => {
     await onAccount(sql, `shop`, `personal`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
     await queued(sql, ISSUE)
     await queued(sql, OTHER_ISSUE)
     const first = await newRun(sql, { issue: ISSUE })
@@ -256,7 +257,7 @@ Deno.test(`a start the index refuses gives its item back and the next decision g
       giveBack: (runId) => giveBackItem(sql, runId, NOW),
       readParked: (id) => readParked(sql, id),
       claimParked: (parkedId, runId, now) => claimParked(sql, parkedId, runId, now),
-      ...launchClaims(sql, sql),
+      ...launchClaims(sql, sql, runner),
       planBrief: () => Promise.resolve(`The plan brief.`),
       claimPlan: (repo, refs, now) => claimPlan(sql, repo, refs, now),
       readRelations: (refs) => readRelations(sql, refs),
@@ -311,7 +312,7 @@ Deno.test(`a plan decision records a running planning run that takes a lead slot
       giveBack: (runId) => giveBackItem(sql, runId, NOW),
       readParked: (id) => readParked(sql, id),
       claimParked: (parkedId, runId, now) => claimParked(sql, parkedId, runId, now),
-      ...launchClaims(sql, sql),
+      ...launchClaims(sql, sql, runner),
       planBrief: () => Promise.resolve(`The plan brief.`),
       claimPlan: (repo, refs, now) => claimPlan(sql, repo, refs, now),
       readRelations: (refs) => readRelations(sql, refs),

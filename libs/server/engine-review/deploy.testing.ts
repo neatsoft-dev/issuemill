@@ -6,6 +6,16 @@ import type { CommandAnswer, ReviewDeps } from "./review.ts"
 
 const MIN = 60_000
 
+/** Start a deployment during preparation and let the test change eligibility before it clears. */
+export function deployBeforeLaunch(deps: Pick<ReviewDeps, `deployRefusal`>, work: unknown[]) {
+  const clears = Date.now() + MIN
+  deps.deployRefusal = (onRunning) => {
+    if (!work.length || Date.now() >= clears) return Promise.resolve(null)
+    onRunning()
+    return Promise.resolve(`deploying`)
+  }
+}
+
 /** Run both scheduled jobs against the marker reader, with one eligible checkout each. */
 export function reviewDeployTests(
   job: string,

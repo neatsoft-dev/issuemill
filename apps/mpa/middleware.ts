@@ -7,7 +7,7 @@ import { createNewsletterStatus } from "./newsletter.ts"
 import { BLOG_PATH } from "./blog.ts"
 import { CONTACT_SENT_PATH } from "./contact-page.tsx"
 import { redirectTarget } from "./redirects.ts"
-import { define, type State } from "./utils.ts"
+import { define, isPageView, type State } from "./utils.ts"
 import { HttpError, type ServeInfo, staticFiles } from "@spy4x/preact-server"
 import { FORM_ACTIONS } from "@ui/shell/progressive.tsx"
 import { HTTPException } from "hono/http-exception"
@@ -17,9 +17,9 @@ import { TURNSTILE_ORIGIN } from "@spy4x/server/http/turnstile"
 
 /**
  * The header set `securityHeaders` of `@spy4x/server` sends; the helper itself is Hono middleware
- * and the MPA's server is not Hono. A page here loads one stylesheet from its own origin and no
- * font, so the policy is the library's strictest: everything from `'self'` only, no plugins and no
- * framing, images aside (below). Its
+ * and the MPA's server is not Hono. A page's stylesheet and fonts come from its own origin, so the
+ * policy is the library's strictest: everything from `'self'` only, no plugins and no framing,
+ * images aside (below). Its
  * `Referrer-Policy: no-referrer` also covers the newsletter pages, whose address carries a token.
  *
  * With analytics on, the Umami origin is allowed in `script-src` (its tracker) and `connect-src`
@@ -86,6 +86,7 @@ export async function securityHeadersMiddleware(config: MpaConfig) {
     } catch (error) {
       response = errorResponse(error)
     }
+    console.log(`website status=${response.status}`)
     const image = response.headers.get(`content-type`)?.toLowerCase().startsWith(`image/`)
     return withSecurityHeaders(
       response,
@@ -102,11 +103,11 @@ export async function securityHeadersMiddleware(config: MpaConfig) {
  *    session cookie check, since the MPA has no session;
  * 2. gives the route an API client bound to this request, which presents an MPA on its own domain
  *    to the API as the API's origin once step 1 has passed;
- * 3. tells the route its language, from the address alone (`pathLanguage`), and whether the
- *    newsletter is on, as `newsletter()` says. It is required, so a
- *    caller cannot leave the status out by accident: the website starts through
- *    {@link newsletterPageMiddleware}, and where analytics go, if anywhere. A browser's `GET` of a page while the newsletter is
- *    on asks for a fresh form ticket, unless a recent failure has paused ticket requests;
+ * 3. tells the route its language, from the address alone (`pathLanguage`), whether the
+ *    newsletter is on, as `newsletter()` says, and where analytics go, if anywhere. `newsletter`
+ *    is required, so a caller cannot leave the status out by accident: the website starts through
+ *    {@link newsletterPageMiddleware}. A browser's `GET` of a page while the newsletter is on asks
+ *    for a fresh form ticket, unless a recent failure has paused ticket requests;
  * 4. answers a form it cannot read with the status `readFormBody` names (413, 408 or 400);
  * 5. answers any other error, the 404 of an unknown address included, with the error page inside
  *    the site's frame (`error-page.tsx`);
@@ -211,11 +212,6 @@ const READS = [`GET`, `HEAD`]
  * one-time id and what the visitor typed) and the contact sent page, which names the sender.
  */
 const NO_STORE_PATHS: string[] = [...Object.values(FORM_ACTIONS), CONTACT_SENT_PATH]
-
-/** A browser opening a page, the only request whose newsletter forms need a ticket. */
-function isPageView(request: Request): boolean {
-  return request.method === `GET` && (request.headers.get(`accept`) ?? ``).includes(`text/html`)
-}
 
 function withPageHeaders(response: Response, pathname: string): Response {
   const headers = new Headers(response.headers)

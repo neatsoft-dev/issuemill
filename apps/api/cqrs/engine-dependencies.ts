@@ -10,6 +10,7 @@ import {
   setAccountPause,
   setCeiling,
   setGroupLimit,
+  setGroupPause,
   setLeadLimit,
   setLoadLimits,
   setPause,
@@ -20,6 +21,7 @@ import {
   setProjectLive,
   setProjectReview,
   setProjectStop,
+  setWorkstationCpu,
 } from "@server/engine-settings/+lib.ts"
 import type { EngineHandlerDependencies } from "../features/engine/handlers.ts"
 import { sql } from "../services/db.ts"
@@ -46,6 +48,8 @@ export const engineDependencies: EngineHandlerDependencies = {
   setCeiling: (value, expected, actor) => setCeiling(sql, value, expected, actor),
   setGroupLimit: (group, value, expected, actor, scope, at) =>
     setGroupLimit(sql, group, value, expected, actor, scope, at),
+  setGroupPause: (group, value, expected, actor, until, at, scope) =>
+    setGroupPause(sql, group, value, expected, actor, until, at, scope),
   setLeadLimit: (name, value, expected, actor) => setLeadLimit(sql, name, value, expected, actor),
   setLoadLimits: (value, expected, actor) => setLoadLimits(sql, value, expected, actor),
   setPause: (value, expected, actor, until, at) => setPause(sql, value, expected, actor, until, at),
@@ -60,6 +64,7 @@ export const engineDependencies: EngineHandlerDependencies = {
   setProjectReview: (name, on, actor) => setProjectReview(sql, { name, on }, actor),
   setProjectStop: (name, value, expected, actor) =>
     setProjectStop(sql, name, value, expected, actor),
+  setWorkstationCpu: (value, expected, actor) => setWorkstationCpu(sql, value, expected, actor),
   stopRun: (id, now, actor, scope, at) => askStop(sql, id, now, actor, scope, at),
   undoAnswer: (id, actor, scope) => undoAnswer(sql, id, actor, scope),
 }

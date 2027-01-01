@@ -11,9 +11,13 @@ import { ADMIN_BILLING_PATHS, AdminBillingListScreen } from "@ui/admin/billing-l
 import { AdminBillingCustomerScreen } from "@ui/admin/billing-detail.tsx"
 import { AdminNeverPaidScreen } from "@ui/admin/never-paid.tsx"
 import { operatorOf } from "../../state.ts"
+import { REPOSITORY_URL } from "@ui/shell/brand.ts"
 import { useAdminText } from "@ui/shell/i18n.ts"
 import type { AdminContext, AdminModule } from "../types.ts"
 import { type BillingState, createBillingState } from "./state.ts"
+
+/** The product's billing setup guide, linked when billing is off. */
+const ADMIN_BILLING_SETUP_URL = `${REPOSITORY_URL}/blob/main/docs/billing.md`
 
 /** One billing state per signed-in session: a new session starts with nothing loaded. */
 const states = new WeakMap<AdminContext, BillingState>()
@@ -50,6 +54,7 @@ function BillingView({ context }: { context: AdminContext }): JSX.Element {
   }
   return (
     <AdminBillingListScreen
+      setupUrl={ADMIN_BILLING_SETUP_URL}
       filter={filter}
       figures={figures.figures}
       figuresError={figures.error}

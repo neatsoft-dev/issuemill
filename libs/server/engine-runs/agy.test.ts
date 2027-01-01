@@ -62,9 +62,48 @@ Deno.test(`agyArgs starts agy headless with the answer schema and permissions sk
   expect(JSON.parse(args[6]).type).toBe(`object`)
 })
 
+Deno.test(`agyArgs starts a planning run sandboxed, with every file, command, page and MCP action denied`, () => {
+  const args = agyArgs({ ...WRITE_RUN, mode: RunMode.Plan }, PATHS)
+  expect(args.slice(0, -1)).toEqual([
+    `agy`,
+    `--input-format`,
+    `stream-json`,
+    `--output-format`,
+    `stream-json`,
+    `--json-schema`,
+    JSON.stringify(RESULT_JSON_SCHEMA),
+    `--model`,
+    OPUS,
+    `--mode`,
+    `plan`,
+    `--sandbox`,
+    `--settings`,
+  ])
+  expect(JSON.parse(args.at(-1)!)).toEqual({
+    toolPermission: `strict`,
+    allowNonWorkspaceAccess: false,
+    permissions: {
+      allow: [],
+      ask: [],
+      deny: [
+        `read_file(*)`,
+        `write_file(*)`,
+        `command(*)`,
+        `read_url(*)`,
+        `execute_url(*)`,
+        `mcp(*)`,
+      ],
+    },
+  })
+})
+
+Deno.test(`agyArgs gives a lead run the same command line as a write run`, () => {
+  expect(agyArgs({ ...WRITE_RUN, mode: RunMode.Lead }, PATHS)).toEqual(agyArgs(WRITE_RUN, PATHS))
+})
+
 Deno.test(`agyArgs passes the run's effort only for a model whose slug names none`, () => {
-  const effortOf = (model: string) => {
-    const args = agyArgs({ ...WRITE_RUN, model, effort: `medium` }, PATHS)
+  const effortOf = (model: string, mode = RunMode.Write) => {
+    const args = agyArgs({ ...WRITE_RUN, mode, model, effort: `medium` }, PATHS)
     const at = args.indexOf(`--effort`)
     return at === -1 ? null : args[at + 1]
   }
@@ -73,6 +112,7 @@ Deno.test(`agyArgs passes the run's effort only for a model whose slug names non
   expect(effortOf(`gemini-4-hydrogen-low`)).toBeNull()
   expect(effortOf(`gemini-4-carbon`)).toBe(`medium`)
   expect(effortOf(`gemini-pro-orchestrator`)).toBe(`medium`)
+  expect(effortOf(`gemini-4-carbon`, RunMode.Plan)).toBe(`medium`)
 })
 
 Deno.test(`agyStdin sends the text as one stream-json user message that round-trips exactly`, () => {
@@ -86,7 +126,9 @@ Deno.test(`agyStdin sends the text as one stream-json user message that round-tr
 
 Deno.test(`agyArgs refuses a read run and a resumed run`, () => {
   expect(() => agyArgs({ ...WRITE_RUN, mode: RunMode.Read }, PATHS)).toThrow(`read run`)
-  expect(() => agyArgs({ ...WRITE_RUN, resumeId: RUN.id }, PATHS)).toThrow(`resume`)
+  for (const mode of [RunMode.Write, RunMode.Plan]) {
+    expect(() => agyArgs({ ...WRITE_RUN, mode, resumeId: RUN.id }, PATHS)).toThrow(`resume`)
+  }
 })
 
 Deno.test(`agyModel maps Claude tiers to Gemini and passes a gemini name through`, () => {

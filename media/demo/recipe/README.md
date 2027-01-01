@@ -78,7 +78,7 @@ and `media/reviewer/recipe/record.ts` use too.
 The music is its own track, which no other video of the owner's uses: `media/demo/MUSIC.md`.
 
 The poster is the run's page once the change merged, without the pointer. The end card names
-`antonshubin.com`, the owner's public site: the repository is private, and the panel itself is not reachable from the internet.
+`antonshubin.com`, the owner's public site: the panel itself is not reachable from the internet.
 
 ## Check the result
 

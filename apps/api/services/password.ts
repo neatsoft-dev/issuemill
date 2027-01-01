@@ -80,12 +80,12 @@ export interface PasswordOperations {
   hasPassword(userId: number, over?: AppDbBase): Promise<boolean>
   /**
    * Whether the request's session confirms a step that an account with no password cannot give a
-   * password for: a sign-in with Google or GitHub started it less than `PROVIDER_PROOF_MINUTES`
-   * ago.
+   * password for: a sign-in with Google or GitHub, a passkey or a mailed code started it less than
+   * `PROVIDER_PROOF_MINUTES` ago.
    */
   confirmedByProvider(state: AppAuthState): Promise<boolean>
   /**
-   * Gives an account that has no password its first one, after a provider sign-in a moment ago
+   * Gives an account that has no password its first one, after a sign-in a moment ago
    * ({@link confirmedByProvider}): a new password key on the address the account has, proven, and
    * an audit row, in one transaction. Every other session of the user ends, and so does an
    * unfinished authenticator set-up, as a password change ends them; this one keeps its cookie.
@@ -132,9 +132,10 @@ export function createPasswordOperations(own: SignInParts): PasswordOperations {
       // verify.
       const run = () =>
         db.begin(async (tx) => {
-          // Key first, then the user's row: the order a reset takes them in. A token create holds
+          // Auth user, key, then profile: the order a reset takes them in. A token create holds
           // the user's row while it checks the password and inserts, so it either commits before
           // this revoke runs or sees the new password.
+          await tx.lockAuthUser(user.id)
           await tx.lockPasswordKey({ userId: user.id })
           await tx.lockUser(user.id)
           await dropUnfinishedTotp(tx, user.id)

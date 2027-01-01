@@ -1,6 +1,6 @@
 import { type APIRequestContext, type Page } from "@playwright/test"
 import { expect, test } from "./fixtures/stack.ts"
-import { gotoApp, signIn } from "./fixtures/app.ts"
+import { gotoApp } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
 
@@ -32,22 +32,21 @@ test.describe("group ownership transfer", () => {
     const owner = `e2e-transfer-owner-${id}@example.com`
     const member = `e2e-transfer-member-${id}@example.com`
     for (const email of [owner, member]) await cleanup(request, email)
-    let memberPage: Page | null = null
+    const context = await browser.newContext({ baseURL: test.info().project.use.baseURL })
     try {
-      await signUp(request, owner)
+      await signUp(page.request, owner)
       const groupId = uuidV7()
-      const created = await request.post(`${apiBase}/api/groups`, {
+      const created = await page.request.post(`${apiBase}/api/groups`, {
         headers,
         data: { id: groupId, name: "Team" },
       })
       expect(created.status(), await created.text()).toBe(201)
-      await signUp(request, member)
+      await signUp(context.request, member)
       const added = await request.post(`${apiBase}/api/test/add-member`, {
         data: { login: member, groupId, role: 2 },
       })
       expect(added.status(), await added.text()).toBe(200)
 
-      await signIn(page, owner, password)
       await gotoApp(page, `/groups/${groupId}`, settingsReady(page))
       await page.getByRole("button", { name: "More actions" }).click()
       await page.getByRole("menuitem", { name: "Transfer ownership" }).click()
@@ -65,15 +64,13 @@ test.describe("group ownership transfer", () => {
       await expect(page.locator("[data-e2e=group-general-role]")).toHaveText("Admin")
       await expect(section).toHaveCount(0)
 
-      const context = await browser.newContext({ baseURL: test.info().project.use.baseURL })
-      memberPage = await context.newPage()
-      await signIn(memberPage, member, password)
+      const memberPage = await context.newPage()
       await gotoApp(memberPage, `/groups/${groupId}`, settingsReady(memberPage))
       await expect(memberPage.locator("[data-e2e=group-general-role]")).toHaveText("Owner")
       await memberPage.getByRole("button", { name: "More actions" }).click()
       await expect(memberPage.getByRole("menuitem", { name: "Transfer ownership" })).toBeVisible()
     } finally {
-      await memberPage?.context().close()
+      await context.close()
       for (const email of [owner, member]) await cleanup(request, email, { soft: true })
     }
   })

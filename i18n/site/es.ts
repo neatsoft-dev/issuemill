@@ -59,12 +59,10 @@ export default {
   "NewsletterForm.placeholder": "tu@ejemplo.com",
   "NewsletterForm.submit": "Suscribirme",
   "NewsletterForm.honeypot": "Deja este campo en blanco",
-  "NewsletterOff.lead": "Para enterarte de los cambios en {site}, sigue sus versiones en GitHub.",
   "NewsletterOff.leadClosed": "Para enterarte de los cambios en {site}, escríbeme.",
   "NewsletterOff.notice":
     "Este sitio no acepta suscripciones por ahora ni envía el boletín. Los enlaces para confirmar y darse de baja volverán a funcionar cuando se reactive.",
   "NewsletterOff.noticeTitle": "El boletín está desactivado",
-  "NewsletterOff.releases": "Versiones en GitHub",
   "NewsletterOff.title": "El boletín de {site}",
   "NewsletterOff.signupUnavailable":
     "La suscripción no está disponible temporalmente. Vuelve a intentarlo en un minuto.",
@@ -173,8 +171,7 @@ export default {
   "PostFigure.QueueOrder.why.critical": "p1-critical va primero.",
   "PostFigure.QueueOrder.why.later":
     "Backlog: entra en el plan cuando el hito no tiene nada que empezar.",
-  "PostFigure.QueueOrder.why.low":
-    "p4-low: después del resto del backlog, cuando el hito ya no tiene nada que empezar.",
+  "PostFigure.QueueOrder.why.low": "p4-low: espera al propietario salvo que esté en el hito.",
   "PostFigure.QueueOrder.why.milestone": "En el hito: primero p1-tooling, luego la más antigua.",
   "PostFigure.QueueOrder.why.tooling":
     "p1-tooling: después del hito, salvo que el hito entero espere o la necesite antes.",
@@ -270,7 +267,7 @@ export default {
   "Pricing.freeName": "Gestiónalo tú",
   "Pricing.freePrice": "Gratis",
   "Pricing.freeFits":
-    "Para un equipo con un desarrollador que lo instala y lo gestiona por su cuenta. Todas las funciones, gratis, cuando se abra el código.",
+    "Para un equipo con un desarrollador que lo instala y lo gestiona por su cuenta. Todas las funciones, gratis.",
   "Pricing.pilot":
     "{pilot} para los cinco primeros clientes. Lo tienes antes de que esté pulido y me cuentas qué se rompió.",
   "Pricing.included": "Qué incluye",
@@ -286,7 +283,7 @@ export default {
     "Porque los agentes funcionan con tu propia suscripción a Claude, en la que inicias sesión tú, en tu servidor. Tu acceso nunca me llega, y ves exactamente cuánto te cuesta Claude. Ese uso nunca lo pago yo, no lo revendo y no pasa por mí.",
   "Pricing.q2": "¿Puedo empezar con la versión gratuita y contratar la instalación más adelante?",
   "Pricing.a2":
-    "Sí. Cuando se abra el código, tu desarrollador podrá instalarlo y gestionarlo por su cuenta, gratis. Si más adelante quieres que lo instale yo, escríbeme y pregúntame por la instalación.",
+    "Sí. Tu desarrollador puede instalarlo y gestionarlo por su cuenta, gratis. Si más adelante quieres que lo instale yo, escríbeme y pregúntame por la instalación.",
   "Pricing.q3": "¿Qué incluye la instalación?",
   "Pricing.a3":
     "Lo instalo en tu servidor, conecto hasta cinco proyectos, defino las reglas y reviso contigo la primera semana. Su página recoge cada paso y lo que tienes al final.",
@@ -376,7 +373,7 @@ export default {
   "Glossary.selfHostedText": "Ejecutar el software en tu propio servidor, no en el de otro.",
   "Glossary.agplName": "Código abierto, AGPL-3.0",
   "Glossary.agplText":
-    "El código se puede usar y modificar libremente. Si lo modificas y lo ofreces a otros por internet, debes compartir tus cambios con la misma licencia. El código fuente aún no es público.",
+    "El código se puede usar y modificar libremente. Si lo modificas y lo ofreces a otros por internet, debes compartir tus cambios con la misma licencia. El código fuente está en GitHub.",
   "About.title": "Sobre {site} y Anton Shubin, quien lo construye",
   "About.description":
     "Anton Shubin creó {site} para sus propios proyectos y lo usa en ellos cada día. Es libre bajo AGPL-3.0; sus servicios de instalación y gestión lo pagan.",
@@ -494,7 +491,7 @@ export default {
   "Security.reportText1":
     "Por favor, infórmalo en privado, nunca en una issue o una publicación pública. Explica qué puede hacer un atacante, qué necesita antes y cómo reproducirlo.",
   "Security.reportText2":
-    "El código fuente aún no es público, así que por ahora <contact>escríbeme</contact>. Cuando se publique, usa el aviso privado de GitHub en el repositorio, como indica su política de seguridad. Recibirás respuesta en un plazo de 7 días.",
+    "Usa el <github>aviso privado de GitHub</github>: la pestaña Security del repositorio y luego «Report a vulnerability». O <contact>escríbeme</contact>. Recibirás respuesta en un plazo de 7 días.",
   "Security.reportText3":
     "Los fallos de Claude Code, GitHub o tu CI corresponden a quienes los crean. Infórmales a ellos.",
   "Security.readHow": "Cómo funciona {site}, paso a paso",
@@ -523,7 +520,7 @@ export default {
   "Dev.lead":
     "{site} lanza Claude Code en modo headless en tu propia máquina Linux, una ejecución por cada issue de GitHub. Cada ejecución tiene límites de systemd, un agente revisor comprueba cada cambio y se hace merge del cambio en cuanto la CI está en verde. Es software libre bajo AGPL-3.0.",
   "Dev.note":
-    "El código fuente aún no es público. <install>Recibe un correo cuando se publique</install>.",
+    "El código fuente está en <source>GitHub</source>. Lee la <install>guía de instalación</install> para gestionarlo tú.",
   "Dev.short1":
     "Una ejecución de planificación ordena cada backlog. El código arma la cola a partir de etiquetas, hitos y enlaces de «bloqueada por», y elige la siguiente issue.",
   "Dev.short2": "Una ejecución lead por issue, en su propio git worktree.",
@@ -598,8 +595,13 @@ export default {
     "Necesita Linux con systemd, Postgres, Claude Code, la CLI de GitHub <code>gh</code> con la sesión iniciada y <code>gitleaks</code>, que analiza cada respuesta que publica en GitHub.",
   "Dev.installTitle": "Instalación",
   "Dev.installText":
-    "El código fuente se publicará pronto. Deja tu correo para recibir una nota breve cuando se publique y cuando {site} cambie.",
-  "Dev.installNoForm": "El código fuente se publicará pronto.",
+    "La <install>guía de instalación</install> va de una máquina Linux limpia a la primera ejecución.",
+  "Dev.installNews": "Deja tu correo para recibir una nota breve cuando {site} cambie.",
+  "Dev.installAction": "Instalar Issuemill",
+  "Dev.sourceAction": "Leer el código en GitHub",
+  "Dev.closeTitle": "Ejecútalo en tu propio backlog",
+  "Dev.closeText":
+    "Gratis bajo AGPL-3.0. Funciona en tu propia máquina Linux, con tu propia suscripción de Claude.",
   "Dev.readHow": "Cómo funciona, paso a paso",
   "Dev.readSecurity": "Lo que una ejecución de un agente puede tocar y lo que no",
   "CmpFacts.source": "Fuente: <link>{host}</link>, consultada el <time>{date}</time>",
@@ -1072,7 +1074,7 @@ export default {
   "Service.costServerAmount":
     "Por ejemplo un {serverName} con {serverMemory} de memoria: {server} al mes y una tarifa única de alta de {serverSetup}, sin IVA.",
   "Service.costSite": "El propio {site}",
-  "Service.costSiteAmount": "Gratis cuando se abra el código, con licencia <agpl>AGPL-3.0</agpl>.",
+  "Service.costSiteAmount": "Gratis, con licencia <agpl>AGPL-3.0</agpl>.",
   "Service.costsWhyTeam":
     "Por qué el plan Team para una empresa: Anthropic clasifica sus planes Free, Pro y Max como uso individual, y su plan Team como uso comercial (<claude-terms>página legal de Anthropic</claude-terms>).",
   "Service.costsWhyServer":
@@ -1437,7 +1439,7 @@ export default {
   "Home.totalCost":
     "Además de mi precio, pagas a Anthropic una suscripción de Claude y a tu proveedor un servidor. Nunca revendo uso de IA.",
   "Home.freeRoute":
-    "¿Tienes un desarrollador y quieres gestionarlo tú? <developers>Será gratis, con todas las funciones, cuando se abra el código.</developers>",
+    "¿Tienes un desarrollador y quieres gestionarlo tú? <developers>Es gratis, con todas las funciones.</developers>",
   "Home.compare": "Compara las opciones en detalle",
   "Home.faqTitle": "Preguntas",
   "Home.faq1Question": "¿Necesito saber de tecnología?",
@@ -1450,7 +1452,7 @@ export default {
   "Home.faq3Answer": "Tuyo. Se escribe en tu propia cuenta de GitHub y se queda allí.",
   "Home.faq4Question": "¿Qué pasa si lo dejo?",
   "Home.faq4Answer":
-    "Todo sigue funcionando y sigue siendo tuyo: el código, el servidor y el software, que podrás usar gratis cuando se abra el código.",
+    "Todo sigue funcionando y sigue siendo tuyo: el código, el servidor y el software, que puedes usar gratis.",
   "Home.faq5Question": "Eres una sola persona. ¿Y si no estás disponible?",
   "Home.faq5Answer":
     "Los agentes se detienen y esperan en lugar de adivinar, y nada pasa de tu límite diario. Tu código y tu servidor siguen siendo tuyos, así que otro ingeniero puede tomar el relevo.",

@@ -4,7 +4,8 @@ The [engine sender](engine-pushes.md) mirrors live pushes to one channel per Sla
 Everyone in the channel can read the scanned text, including questions and failed gates.
 Test pushes stay on ntfy. A supplied digest goes to both services. The daily report stays
 in the panel.
-Answers from Slack are separate ([#1109](https://github.com/spy4x/issuemill/issues/1109)).
+On a linked install, everyone in the channel can also see [answer choices](#answer-buttons).
+Only the installer can submit one.
 
 ## Connect a workspace
 
@@ -71,6 +72,16 @@ The app asks for two scopes: `chat:write` to post and `channels:read` to list ch
 
 ## Answer buttons
 
+For each new or retried decision, the engine checks the installer's current access to the project.
+Only channels whose installer can see it get the question, even on installs without a Slack link.
+The question and choices hide the same issue references as the installer's dashboard.
+Buttons require a linked install, choices and an open decision with no pending or recorded answer.
+The engine scans the original and displayed labels together. If that scan fails or finds a secret,
+the question and dashboard link still go out without choices. A held-back question never includes
+buttons.
+Long or similar labels appear in full in a numbered list with matching “Answer 1”, “Answer 2”
+buttons. Option details stay in the dashboard.
+
 Set the Interactivity Request URL to the same webhook as Event Subscriptions. Send a single
 `button` action in a `block_actions` form. Its `action_id` is `answer:<ask UUID>:<option index>`
 (zero-based decimal, 0 to 99, no leading zeros). Its `value` is the exact option label shown
@@ -79,11 +90,14 @@ in the installer's dashboard. A moved or renamed option requires a fresh choice.
 The workspace, app, channel and Slack user must match the current install. The message timestamp
 must be at least as recent as that install. The installer still needs administrator access and
 access to the project. A successful press returns an empty 200 and saves the same answer as the
-dashboard. The usual tick handles it. If the store refuses the answer, the webhook acknowledges
-the press with an empty 200 and tries once to tell the person privately to check the dashboard.
-It posts only to a signed `https://hooks.slack.com/actions/…` URL, without following redirects
-or replacing the original message. Delivery times out after two seconds. Malformed actions and
-missing or untrusted response URLs get no follow-up.
+dashboard. The usual tick handles it. The webhook asks Slack to replace the question and buttons
+with the person who answered and their exact choice in plain text. A refused or duplicate press
+also returns an empty 200, but only the person who pressed sees a prompt to check the dashboard.
+
+Neither acknowledgment waits for Slack. The webhook posts once to a signed
+`https://hooks.slack.com/actions/…` URL, without following redirects. Delivery times out after
+two seconds. A failed update leaves the answer saved. Malformed actions and missing or untrusted
+response URLs get no follow-up.
 
 ## The stored install
 

@@ -13,6 +13,7 @@ import {
 } from "./github.ts"
 import { findGatePassed, gateHolds, gatePassedHead } from "./gate-sweep.ts"
 import {
+  activeChecks,
   type CheckRule,
   checksHold,
   type ConflictHold,
@@ -31,9 +32,11 @@ import {
   MERGING_OFF,
   NO_CI,
   NO_RULE,
+  pushContext,
   readLog,
   RedAct,
   redChecks,
+  snapshotRollup,
   STALE_STATUS_AFTER_MS,
   STEP_PROGRESS_MS,
   TRIGGER_AFTER_MS,
@@ -144,7 +147,7 @@ const listed = (over: Partial<MergeCandidate> = {}) =>
 interface Fakes {
   now?: () => Date
   deferred?: Map<string, string>
-  only?: string
+  only?: string[]
   gh: FakeGh
   ci: ReturnType<typeof fakeCi>
   heads: ReturnType<typeof fakeRedHeads>
@@ -153,6 +156,7 @@ interface Fakes {
   merges?: FakeMergeMain
   conflictHolds?: Map<string, ConflictHold>
   diagnosed?: Map<string, Diagnosis>
+  manualOnly?: (project: string) => Promise<boolean>
   locked?: MergeDeps[`locked`]
   previousBases?: Map<string, string[]>
   /** The client kept across passes, as the dispatcher keeps it; a fresh one when absent. */
@@ -182,6 +186,7 @@ async function run(
   setup(fake, fakes)
   const log: string[] = []
   await mergeGreen(candidates, {
+    manualOnly: fakes.manualOnly ?? (() => Promise.resolve(false)),
     github: fakes.github ?? ghCli(fake.exec),
     oldEngineState: oldEngine,
     deployRefusal: fakes.deploy ?? (() => Promise.resolve(null)),
@@ -1140,6 +1145,8 @@ for (const mergeable of [`UNKNOWN`, `SOMETHING_NEW`]) {
 Deno.test(`the fresh read holds a batch even after a title change`, () => {
   held({ title: `[Batch] two fixes` }, `this branch needs a manual merge commit`)
   held({ headRefName: `batch/abc` }, `this branch needs a manual merge commit`)
+  held({ title: `[Train] Merge 2 reviewed PRs` }, `this branch needs a manual merge commit`)
+  held({ headRefName: `train/abc-1` }, `this branch needs a manual merge commit`)
 })
 
 Deno.test(`a [WIP] title is dropped and the PR does not merge this pass`, async () => {
@@ -2192,7 +2199,7 @@ Deno.test(`#1767 a push restarted after the batch read holds the whole lane with
 })
 
 Deno.test(`#1846 main turning red after the batch read holds though its push check passed`, async () => {
-  const red = checked(`FAILURE`, OTHER, [PUSH_CI, `SUCCESS`], [`ci/woodpecker/cron/ci`, `FAILURE`])
+  const red = checked(`FAILURE`, OTHER, [PUSH_CI, `SUCCESS`], [`build`, `FAILURE`])
   const { writes, log } = await run([candidate()], (gh) => {
     batch(gh, [snapshot({}, `SUCCESS`)])
     gh.mainCommits.set(REPO, [pushed])
@@ -2205,6 +2212,78 @@ Deno.test(`#1846 main turning red after the batch read holds though its push che
   })
   expect(writes).toEqual([])
   expect(log[0]).toContain(`held: main is red at`)
+})
+
+const CRON = `ci/woodpecker/cron/ci`
+/** Why {@link candidate} is held while main is red at `oid`. */
+const redAt = (oid: string) => `main is red at ${oid.slice(0, 7)}`
+const [NEWEST, OLDER, OLDEST] = [`1`, `2`, `3`].map((digit) => digit.repeat(40))
+const passedPush = checked(`SUCCESS`, OLDER, [PUSH_CI, `SUCCESS`])
+const failedPush = checked(`FAILURE`, OLDER, [PUSH_CI, `FAILURE`])
+
+Deno.test(`#2162 a failed cron check does not hold a PR while the push passed`, () => {
+  merges([checked(`FAILURE`, NEWEST, [PUSH_CI, `SUCCESS`], [CRON, `FAILURE`])])
+})
+
+Deno.test(`#2162 a failed tag or manual check does not hold a PR while the push passed`, () => {
+  for (const context of [`ci/woodpecker/tag/ci`, `ci/woodpecker/manual/release`]) {
+    merges([checked(`FAILURE`, NEWEST, [PUSH_CI, `SUCCESS`], [context, `FAILURE`])])
+  }
+})
+
+Deno.test(`#2162 a failed push check holds though the cron check passed`, () => {
+  const main = [checked(`FAILURE`, NEWEST, [PUSH_CI, `FAILURE`], [CRON, `SUCCESS`])]
+  held({}, redAt(NEWEST), main)
+})
+
+Deno.test(`#2162 a failed push check holds beside a failed cron check`, () => {
+  const main = [checked(`FAILURE`, NEWEST, [PUSH_CI, `FAILURE`], [CRON, `FAILURE`])]
+  held({}, redAt(NEWEST), main)
+})
+
+Deno.test(`#2162 a pending push under a failed cron leaves a green older commit to decide`, () => {
+  merges([
+    checked(`FAILURE`, NEWEST, [PUSH_CI, `PENDING`], [CRON, `FAILURE`]),
+    passedPush,
+  ])
+})
+
+Deno.test(`#2162 a pending push under a failed cron leaves a red older commit to decide`, () => {
+  const newest = checked(`FAILURE`, NEWEST, [PUSH_CI, `PENDING`], [CRON, `FAILURE`])
+  held({}, redAt(OLDER), [newest, failedPush])
+})
+
+Deno.test(`#2162 a commit with only a failed cron check so far is passed over`, () => {
+  merges([checked(`FAILURE`, NEWEST, [CRON, `FAILURE`]), passedPush])
+})
+
+Deno.test(`#2162 a pending cron check does not make a passed push wait`, () => {
+  merges([checked(`PENDING`, NEWEST, [PUSH_CI, `SUCCESS`], [CRON, `PENDING`])])
+})
+
+Deno.test(`#2162 a stopped push under a newer commit is passed over beside a failed cron`, () => {
+  for (const state of [`ERROR`, `CANCELLED`]) {
+    merges([
+      checked(`PENDING`, NEWEST, [PUSH_CI, `PENDING`]),
+      checked(`FAILURE`, OLDER, [PUSH_CI, state], [CRON, `FAILURE`]),
+      checked(`SUCCESS`, OLDEST, [PUSH_CI, `SUCCESS`]),
+    ])
+  }
+})
+
+Deno.test(`#2162 a failed non-Woodpecker check holds though the push passed`, () => {
+  const main = [checked(`FAILURE`, NEWEST, [PUSH_CI, `SUCCESS`], [`build`, `FAILURE`])]
+  held({}, redAt(NEWEST), main)
+})
+
+Deno.test(`#2162 a repository with no check of pushed code is still held by a failed cron`, () => {
+  held({}, redAt(NEWEST), [checked(`FAILURE`, NEWEST, [CRON, `FAILURE`])])
+})
+
+Deno.test(`#2162 a failed push admits the PR that fixes it and holds the others`, () => {
+  const main = [checked(`FAILURE`, NEWEST, [PUSH_CI, `FAILURE`], [CRON, `FAILURE`])]
+  merges(main, candidate({ fixesRedMain: true }))
+  held({}, redAt(NEWEST), main)
 })
 
 Deno.test(`#1767 a failed push still admits its reviewed repair alone`, async () => {
@@ -2396,6 +2475,7 @@ Deno.test(`a port that throws something odd is still one line`, async () => {
     mergeView: () => Promise.reject(`line one\nline two`),
   }
   await mergeGreen([candidate()], {
+    manualOnly: () => Promise.resolve(false),
     github,
     oldEngineState: () => Promise.resolve(`inactive`),
     deployRefusal: () => Promise.resolve(null),
@@ -7810,9 +7890,11 @@ async function turns(
   first: ReturnType<typeof snapshot>,
   setup: (gh: FakeGh, fakes: Fakes) => void = () => {},
   over: Partial<Fakes> = {},
+  rule: Partial<CheckRule> = {},
 ) {
   const numbers = [5, 6, 7, 8, 9]
   const pulls = numbers.map((n) => reviewed(n, n - 4))
+    .map((pr) => ({ ...pr, checks: { ...pr.checks, ...rule } }))
   const result = await run(
     pulls,
     (gh, fakes) => {
@@ -7916,6 +7998,68 @@ Deno.test(`#2797 a running update of a PR that is no candidate holds its own rep
   }
   expect(await beside(`${REPO}#9`)).toBe(0)
   expect(await beside(`acme/other#9`)).toBe(1)
+})
+
+Deno.test(`a running branch update keeps the turn while its push may still run`, async () => {
+  const updates = new Map<string, Promise<void>>()
+  const calls: string[] = []
+  const pushed = Promise.withResolvers<MainMerge>()
+  const over = {
+    heads: fakeRedHeads(),
+    updates,
+    merges: {
+      calls: [],
+      mergeMain: ({ pr }: MergeMainPull) => {
+        calls.push(pr)
+        return pushed.promise
+      },
+    },
+  }
+  const behind = snapshot({ mergeStateStatus: `BEHIND` }, `SUCCESS`)
+  const after = (minutes: number) =>
+    turns(behind, undefined, {
+      ...over,
+      now: () => new Date(ROOM_NOW.getTime() + minutes * 60_000),
+    })
+  await after(0)
+  // 5 minutes of push and the 30 minutes of the steps before it.
+  await after(34)
+  expect(calls).toEqual([PR])
+  await after(36)
+  expect(calls).toEqual([PR, `${REPO}#6`])
+  pushed.resolve({ kind: MainMerged.Nothing })
+  await Promise.all(updates.values())
+})
+
+Deno.test(`a running branch update keeps the turn longer where its push runs the hook`, async () => {
+  const updates = new Map<string, Promise<void>>()
+  const calls: string[] = []
+  const pushed = Promise.withResolvers<MainMerge>()
+  const over = {
+    heads: fakeRedHeads(),
+    updates,
+    merges: {
+      calls: [],
+      mergeMain: ({ pr }: MergeMainPull) => {
+        calls.push(pr)
+        return pushed.promise
+      },
+    },
+  }
+  const behind = snapshot({ mergeStateStatus: `BEHIND` }, `SUCCESS`)
+  const after = (minutes: number) =>
+    turns(behind, undefined, {
+      ...over,
+      now: () => new Date(ROOM_NOW.getTime() + minutes * 60_000),
+    }, { withoutCi: true })
+  await after(0)
+  // 15 minutes of push and hook, and the 30 minutes of the steps before it.
+  await after(44)
+  expect(calls).toEqual([PR])
+  await after(46)
+  expect(calls).toEqual([PR, `${REPO}#6`])
+  pushed.resolve({ kind: MainMerged.Nothing })
+  await Promise.all(updates.values())
 })
 
 Deno.test(`#2797 an update that ends after the next pass read its batch keeps the turn`, async () => {
@@ -8788,7 +8932,7 @@ Deno.test(`#2520 the five cleanups skipped at 40 s run in the next equally slow 
   expect(started).toEqual(Array.from({ length: 40 }, (_, i) => i + 10))
   expect(deferred.size).toBe(0)
   await run([candidate({ pr: NEXT, stopped: `broken CI` })], (_, fakes) => {
-    fakes.only = NEXT.split(`#`)[0]
+    fakes.only = [NEXT.split(`#`)[0]]
     fakes.deferred = deferred
   })
   const next: number[] = []
@@ -9287,7 +9431,7 @@ const scoped = (over: Partial<Fakes> = {}): Fakes => ({
   ci: fakeCi(),
   heads: fakeRedHeads(),
   leads: fakeLeads(),
-  only: REPO,
+  only: [REPO],
   ...over,
 })
 Deno.test(`a one-repository pass keeps another repository's diagnosis`, async () => {
@@ -9694,6 +9838,24 @@ for (
   })
 }
 
+for (
+  const [name, sql, apart] of [
+    [`another table than main's is merged`, `alter table c add d int;`, true],
+    [`the same table as main's is not merged`, `alter table a add d int;`, false],
+  ] as const
+) {
+  Deno.test(`a PR whose timestamped migration changes ${name}`, async () => {
+    const mine = `${MIGRATIONS}/t_2027_01_01_000001_mine.sql`
+    const theirs = `${MIGRATIONS}/t_2027_01_01_000002_theirs.sql`
+    const { writes } = await run([candidate()], (gh) => {
+      migrated({ head: [mine], main: [theirs] })(gh)
+      gh.mainFiles.set(`${REPO}:${mine}?ref=${HEAD}`, `alter table a add b int;`)
+      gh.mainFiles.set(`${REPO}:${theirs}?ref=${TIP}`, sql)
+    })
+    expect(mergesOf(writes)).toEqual(apart ? [mergeOf()] : [])
+  })
+}
+
 Deno.test(`a PR whose main has not moved is merged without reading a file tree`, async () => {
   const { fake, writes } = await run([candidate()])
   expect(mergesOf(writes)).toEqual([mergeOf()])
@@ -9718,6 +9880,24 @@ for (
     expect(log).toEqual([expect.stringMatching(`^merge-green: ${PR} failed: `)])
   })
 }
+
+Deno.test(`manual-only holds a green PR even with merge-all and no new lead`, async () => {
+  const pr = candidate({ checks: { ...MERGING, mergeAll: true, manualOnly: true } })
+  const { log, writes, leads } = await run([pr], (gh) => {
+    gh.mainCommits.set(REPO, [pushed])
+  })
+  expect(log).toEqual([`merge-green: ${PR} held: manual merge only`])
+  expect(writes).toEqual([])
+  expect(leads.started).toEqual([])
+})
+
+Deno.test(`a queued merge rechecks manual-only after the last comparison`, async () => {
+  const { log, writes } = await run([candidate()], (gh, fakes) => {
+    fakes.manualOnly = (project) => Promise.resolve(project === `rostok` && compared(gh).length > 0)
+  })
+  expect(log).toEqual([`merge-green: ${PR} held: manual merge only`])
+  expect(writes).toEqual([])
+})
 
 Deno.test(`a gained migration is not asked about while merging is off`, async () => {
   const off = candidate({ checks: { ...MERGING, merging: false } })
@@ -9899,5 +10079,61 @@ Deno.test(`#2583 required Woodpecker checks must identify one pipeline in either
       })
       expect(writes).toEqual([])
     }
+  }
+})
+
+Deno.test(`#2580 existing heads merge on ci alone after the switch, with no obsolete repairs`, async () => {
+  const main = { commits: GREEN_MAIN }
+  const checks = { ...WOODPECKER_RULE, required: [CI] }
+  for (const repo of [`spy4x/issuemill`, `spy4x/ringmaster`]) {
+    const pr = candidate({ pr: `${repo}#5`, checks })
+    const obsolete = [
+      status(BROWSER, `FAILURE`),
+      status(`ci/woodpecker/pr/ready`, `PENDING`),
+      RED_WIP,
+    ]
+    const green = view({ statusCheckRollup: [...obsolete, status(CI)] })
+    const gh = fakeGh()
+    batch(gh, [snapshot({}, `FAILURE`, green.statusCheckRollup)])
+    const pull = (await ghCli(gh.exec).mergeSnapshots([pr.pr])).get(pr.pr)
+    expect(snapshotRollup(HEAD, pull, pr)).toEqual({ state: `SUCCESS`, checks: [status(CI)] })
+    expect(verdict(pr, green, main)).toEqual({ act: MergeAct.Merge })
+    expect(verdict({ ...pr, checks: WOODPECKER_RULE }, green, main).act).not.toBe(MergeAct.Merge)
+    expect(verdict(candidate({ checks }), green, main).act).not.toBe(MergeAct.Merge)
+    expect(verdict(pr, view({ statusCheckRollup: [status(BROWSER)] }), main).act).toBe(
+      MergeAct.Hold,
+    )
+    expect(verdict(pr, view({ statusCheckRollup: [...obsolete, status(CI, `FAILURE`)] }), main).act)
+      .toBe(MergeAct.Red)
+  }
+})
+
+Deno.test(`Stage 2: pushContext keeps Woodpecker push CI for Issuemill and activeChecks follows issuemillRepo`, () => {
+  expect(pushContext({ required: [CI], withoutCi: false, merging: true }))
+    .toBe(`ci/woodpecker/push/ci`)
+  expect(
+    pushContext({ required: [`ci/woodpecker/pr/woodpecker`], withoutCi: false, merging: true }),
+  )
+    .toBe(`ci/woodpecker/push/woodpecker`)
+  expect(pushContext({ required: [`ci`], withoutCi: false, merging: true }, `acme/other-gha`))
+    .toBe(`ci`)
+
+  const pr = candidate({
+    pr: `neatsoft-dev/issuemill#5`,
+    checks: { ...WOODPECKER_RULE, required: [CI] },
+  })
+  const rollup = [status(BROWSER, `FAILURE`), status(CI)]
+  expect(activeChecks(pr, rollup)).toEqual(rollup)
+  setInstall({ ...TEST_INSTALL, issuemillRepo: `neatsoft-dev/issuemill` })
+  try {
+    expect(
+      pushContext(
+        { required: [`ci`], withoutCi: false, merging: true },
+        `neatsoft-dev/issuemill`,
+      ),
+    ).toBe(`ci/woodpecker/push/ci`)
+    expect(activeChecks(pr, rollup)).toEqual([status(CI)])
+  } finally {
+    setInstall(TEST_INSTALL)
   }
 })

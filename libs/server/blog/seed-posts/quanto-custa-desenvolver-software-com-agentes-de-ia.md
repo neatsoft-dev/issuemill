@@ -9,7 +9,7 @@ tldr:
   - "Qualquer opção precisa da sua própria assinatura do Claude (de US$ 20 a US$ 200 por mês) e de uma máquina onde os agentes trabalham."
   - "O trabalho dos agentes é barato: mediana de US$ 5,59 de Claude por mudança incorporada, em 859 das minhas, a preços de tabela da API, enquanto eu pagava uma assinatura."
   - "O custo de verdade é uma pessoa: alguém que responde aos agentes, lê o que eles entregam e mantém a máquina funcionando."
-  - "O {product} será gratuito para você rodar sozinho quando o código for aberto. A instalação custa US$ 1.500 (US$ 900 para os cinco primeiros) e o serviço gerenciado, a partir de US$ 2.000 por mês."
+  - "O {product} é gratuito para você rodar sozinho. A instalação custa US$ 1.500 (US$ 900 para os cinco primeiros) e o serviço gerenciado, a partir de US$ 2.000 por mês."
 topic: Para fundadores
 intro: "Desenvolver software com agentes de IA custa uma assinatura do Claude, uma máquina e o tempo de uma pessoa. O trabalho dos agentes é a parte pequena: em novembro, cada mudança que meus agentes incorporaram ao código custou, na mediana, US$ 5,59 de Claude a preços de tabela da API, enquanto eu pagava uma assinatura. Aqui estão todos os custos, com os meus próprios números."
 coverAlt: "Numa balança de pratos, um robô pequeno que empilha blocos de brinquedo para montar uma casinha sobe no prato leve, enquanto o prato pesado desce com uma grande ampulheta e uma cadeira de escritório vazia com uma caneca de café no assento."
@@ -48,8 +48,8 @@ opção eu revendo o Claude para você, e as próximas seções explicam por qu�
 
 “Você mesmo” quer dizer o produto inteiro, com todos os recursos, sob a licença AGPL-3.0: você pode
 usar e modificar de graça, e se oferecer uma cópia modificada a outras pessoas como serviço,
-compartilha as suas mudanças. Você vai poder baixá-lo quando o código-fonte for aberto. Até lá, as
-outras três linhas são o jeito de tê-lo.
+compartilha as suas mudanças.
+[O código-fonte está no GitHub](https://github.com/neatsoft-dev/issuemill).
 
 A instalação inclui o {product} instalado na sua máquina e até cinco dos seus repositórios
 conectados (um repositório é o código de um projeto com todo o histórico). Também inclui as regras

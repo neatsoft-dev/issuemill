@@ -104,6 +104,17 @@ Deno.test(`each repository that went green records its own release row`, () => {
 const LIVE_REPO = `spy4x/seed`
 const LIVE = new Set([`seed`])
 
+Deno.test(`leaving Live keeps the failure even if the mirror is empty or shows another pipeline`, () => {
+  const recorded = { ...red(), live: true }
+  for (const mirror of [[], [red({ pipeline: 8 })]]) {
+    expect(shadowStep(mirror, [recorded], new Set())).toEqual({
+      decisions: [],
+      write: [],
+      remove: [],
+    })
+  }
+})
+
 Deno.test(`the shadow step leaves a live repository's recorded row alone when the mirror lacks it`, () => {
   const own = red({ repo: LIVE_REPO, pipeline: 12, issue: `${LIVE_REPO}#4` })
   const step = shadowStep([], [own, red()], LIVE)

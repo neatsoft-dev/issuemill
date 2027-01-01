@@ -6,7 +6,8 @@
  *
  * @module
  */
-import { type OfferedAccount, Provider } from "@domain/engine"
+import { Provider } from "@domain/engine"
+import type { HostAccount } from "@server/engine-settings/account.ts"
 import {
   type AccountFilesPort,
   ANTHROPIC_API_KEY_PREFIX,
@@ -219,11 +220,15 @@ export function agentOf(run: Run): Agent {
 export async function offeredAccounts(
   files: AccountFilesPort,
   home: string,
-): Promise<OfferedAccount[]> {
-  const offered: OfferedAccount[] = []
+): Promise<HostAccount[]> {
+  const offered: HostAccount[] = []
   for (const agent of Object.values(AGENTS)) {
-    for (const account of await agent.signedInAccounts(files, home)) {
-      offered.push({ account, provider: agent.provider })
+    const accounts = await agent.signedInAccounts(files, home)
+    for (const [index, account] of accounts.entries()) {
+      const offer: HostAccount = { account, provider: agent.provider }
+      // agyAccounts lists the login first, then only verified group aliases.
+      if (agent === agyAgent && index > 0) offer.quotaPrimary = accounts[0]
+      offered.push(offer)
     }
   }
   return offered

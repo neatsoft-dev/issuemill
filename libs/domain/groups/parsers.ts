@@ -286,8 +286,9 @@ const GROUP_CHANGES_KEYS = type({
 })
 
 /**
- * The most notes a device may ask to keep. About 50 MB of a device's copy at about 780 bytes a note
- * is 64 000 notes; the cap also bounds the index scan that finds the window's start.
+ * The most notes a device may ask to keep. At about 780 bytes a note, 64 000 notes take about 50 MB
+ * of a device's copy, and the cap leaves room above that. It also bounds the index scan that finds
+ * the window's start.
  */
 export const CHANGES_WINDOW_MAX = 100_000
 const CHANGES_WINDOW = type(`1 <= number.integer <= ${CHANGES_WINDOW_MAX}`)

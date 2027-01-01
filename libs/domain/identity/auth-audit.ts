@@ -29,9 +29,9 @@ export enum AuthAuditEventType {
   /** A personal API token was used; written at most once every few minutes per token. */
   API_TOKEN_USED = 9,
   /**
-   * A personal API token was revoked, with the reason in `identifier`: by its owner, by a password
-   * change or reset, because the owner's membership of the group ended, or because the group was
-   * deleted.
+   * A personal API token was revoked, with the reason in `identifier`: by its owner, by an
+   * operator, by a password change or reset, because the owner's membership of the group ended, or
+   * because the group was deleted.
    */
   API_TOKEN_REVOKED = 10,
   /** The worker deleted this person's token that expired long ago; one row per token. */

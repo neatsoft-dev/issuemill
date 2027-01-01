@@ -50,9 +50,13 @@ async function signInDevice(device: APIRequestContext, email: string) {
   expect(response.ok(), await response.text()).toBe(true)
 }
 
-/** The previous toast can cover the menu button, so use the keyboard for both steps. */
+/**
+ * The previous toast can cover the menu button, so use the keyboard for both steps. An opening menu
+ * focuses its first item a moment after it shows, so a key pressed before that picks that item.
+ */
 async function openAction(ops: Page, action: string): Promise<void> {
   await ops.locator("[data-e2e=admin-user-menu]").press("Enter")
+  await expect(ops.locator("[role=menuitem]:focus")).toBeVisible()
   await ops.locator(`[data-e2e=${action}]`).press("Enter")
 }
 
@@ -174,6 +178,11 @@ test.describe("the people actions of the admin app", () => {
       const administrator = ops.getByRole("menuitemradio", { name: "Administrator" })
       await expect(administrator).toBeInViewport({ ratio: 1 })
       await ops.keyboard.press("Escape")
+      await ops.locator("[data-e2e=filter-role]").click()
+      await administrator.click()
+      await ops.locator("[data-e2e=admin-users-clear]").press("Enter")
+      await expect(ops.locator("[data-e2e=admin-users-list] tbody tr")).toHaveCount(1)
+      await expect(ops.locator("[data-e2e=filter-search]")).toBeFocused()
       const overflow = await ops.evaluate(() => {
         const width = document.documentElement.clientWidth
         const rows = document.querySelectorAll(

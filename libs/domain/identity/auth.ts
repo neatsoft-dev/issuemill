@@ -139,8 +139,8 @@ export type AuthSignUpCode = typeof authSignUpCodeSchema.infer
 
 /**
  * The body of an address change: the new address and the current password. An account with no
- * password sends none: a sign-in with its provider a moment ago confirms the change instead
- * ({@link PROVIDER_PROOF_MINUTES}).
+ * password sends none: a sign-in a moment ago, with a provider, a passkey or a mailed code,
+ * confirms the change instead ({@link PROVIDER_PROOF_MINUTES}).
  */
 export const authEmailChangeSchema = authEmailSchema.and({
   "password?": authPasswordSchema.get("password"),
@@ -186,10 +186,11 @@ export const authPasswordChangeSchema = authPasswordSchema.and({
 export type AuthPasswordChange = typeof authPasswordChangeSchema.infer
 
 /**
- * Minutes after a sign-in with Google or GitHub during which that session confirms a step that
- * otherwise asks for the password. It proves the browser is signed in to the provider, not who sits
- * at it. Deleting the account, setting a first password and changing the address each ask
- * for it when the account has no password.
+ * Minutes after a sign-in with Google or GitHub, a passkey or a mailed code during which that
+ * session confirms a step that otherwise asks for the password. A provider sign-in proves the
+ * browser is signed in to the provider, not who sits at it. An account with no password needs such
+ * a sign-in for steps such as deleting the account, setting a first password, changing the address,
+ * linking or unlinking a sign-in method and handing over a group.
  */
 export const PROVIDER_PROOF_MINUTES = 5
 
@@ -206,8 +207,8 @@ export type AuthPasswordSet = typeof authPasswordSetSchema.infer
 
 /**
  * The body of "link a provider", of "unlink a sign-in method" and of "turn two-factor on". An
- * account with a password sends it; one without has signed in with a provider it already has a
- * moment ago instead ({@link PROVIDER_PROOF_MINUTES}).
+ * account with a password sends it; one without has signed in a moment ago instead, with a
+ * provider, a passkey or a mailed code ({@link PROVIDER_PROOF_MINUTES}).
  */
 export const signInMethodProofSchema = type({
   "password?": authPasswordSchema.get("password"),
@@ -230,8 +231,8 @@ export type AuthTotpDisconnect = typeof authTotpDisconnectSchema.infer
 
 /**
  * The body of "delete my account": the password, and an authenticator code when two-factor is on.
- * An account with no password sends none: a sign-in with its provider a moment ago confirms the
- * deletion instead ({@link PROVIDER_PROOF_MINUTES}).
+ * An account with no password sends none: a sign-in a moment ago, with a provider, a passkey or a
+ * mailed code, confirms the deletion instead ({@link PROVIDER_PROOF_MINUTES}).
  */
 export const accountDeleteSchema = type({
   "password?": authPasswordSchema.get("password"),

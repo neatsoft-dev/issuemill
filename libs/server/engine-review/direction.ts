@@ -14,6 +14,7 @@ import type postgres from "postgres"
 import { fromFileUrl } from "@std/path"
 import { isRepo, RunMode } from "@domain/engine"
 import { type } from "arktype"
+import { directionIds, reposOf } from "@server/engine-settings/directions.ts"
 import {
   DEPLOY_MARKER_MAX_MS,
   type GitHub,
@@ -21,7 +22,7 @@ import {
   registeredProjects,
   repoAliases,
 } from "@server/engine-queue/+lib.ts"
-import { REVIEW_AGENT } from "@server/engine-queue/issue-origin.ts"
+import { originLabel, REVIEW_AGENT } from "@server/engine-queue/issue-origin.ts"
 import { runProject, type StartInput } from "@server/engine-runs/+lib.ts"
 import { checkoutOf, install, isOwnRef } from "@server/engine-settings/install.ts"
 import { memoryDir } from "@server/engine-report/+lib.ts"
@@ -77,8 +78,10 @@ export interface DirectionDeps extends
     | `deployRefusal`
     | `ownPause`
     | `groupHold`
+    | `exclusive`
     | `readText`
     | `exists`
+    | `ensureLabels`
     | `start`
     | `ask`
     | `push`
@@ -99,8 +102,11 @@ export function directionReads(
   sql: postgres.Sql,
   now: () => Date,
   github: GitHub,
-): Pick<DirectionDeps, `project` | `ownPause` | `groupHold` | `lastDirectionReview` | `weekCost`> {
-  const { ownPause, groupHold } = reviewReads(sql, now)
+): Pick<
+  DirectionDeps,
+  `project` | `ownPause` | `groupHold` | `exclusive` | `lastDirectionReview` | `weekCost`
+> {
+  const { ownPause, groupHold, exclusive } = reviewReads(sql, now)
   let registered: Set<string> | undefined
   let aliases: Awaited<ReturnType<typeof repoAliases>> | undefined
   return {
@@ -121,6 +127,7 @@ export function directionReads(
     },
     ownPause,
     groupHold,
+    exclusive,
     lastDirectionReview: (cwd) => lastRunOf(sql, sql`name = ${DIRECTION_NAME}`, cwd),
     weekCost: () =>
       costSince(sql, sql`name = ${DIRECTION_NAME}`, new Date(now().getTime() - WEEK_MS)),
@@ -129,32 +136,6 @@ export function directionReads(
 
 /** A file's id: its path without `directions/` and `.md`, such as `widgets` or `clients/acme`. */
 const FileId = type(/^(clients\/)?[a-z0-9][a-z0-9._-]*$/)
-
-/** One entry of a `repos:` line; `.` or `..` as a name would turn the checkout into a parent. */
-const RepoEntry = type(/^[A-Za-z0-9-]+\/(?!\.\.?$)([A-Za-z0-9._-]+|\*)$/)
-
-/** Where a direction file may sit: directly in `directions/` or in `directions/clients/`. */
-const FILE_PATH = /^directions\/((?:clients\/)?([^/]+))\.md$/
-
-/** The ids of the direction files in `paths`, never a README. */
-export function directionIds(paths: readonly string[]): string[] {
-  return paths.flatMap((path) => {
-    const match = path.match(FILE_PATH)
-    return match && match[2].toLowerCase() !== `readme` ? [match[1]] : []
-  })
-}
-
-/** The entries of a file's first `repos:` line, or why it has none that may be used. */
-export function reposOf(text: string): string[] | { refused: string } {
-  const line = text.split(`\n`).find((row) => row.startsWith(`repos:`))
-  const entries = (line ?? ``).slice(`repos:`.length).split(`,`).map((entry) => entry.trim())
-    .filter(Boolean)
-  if (entries.length === 0) return { refused: `it has no repos: line naming owner/repo or owner/*` }
-  if (entries.some((entry) => RepoEntry(entry) instanceof type.errors)) {
-    return { refused: `an entry of its repos: line is not owner/repo or owner/*` }
-  }
-  return entries
-}
 
 /**
  * What a direction run may run: the review's read tools, the scan, the push, and filing and
@@ -392,22 +373,28 @@ async function live(deps: DirectionDeps): Promise<CommandAnswer> {
     }
     const at = `direction ${id} (${ready.project})`
     try {
-      const why = await fileStop(deps, ready.cwd)
-      if (why) {
-        lines.push(`${at}: ${why}`)
-        continue
-      }
-      stop = await engineStop(deps, deadline)
-      if (stop) {
-        lines.push(`direction: ${stop}`)
-        break
-      }
-      const { body } = await deps.start(directionInput(id, ready))
-      if (!body.success) throw new Error(body.error)
-      lines.push(`${at}: started ${JSON.stringify(body.output)}`)
+      // All checkouts share the weekly budget. The slash keeps this key outside project names.
+      lines.push(
+        await deps.exclusive(`review/direction`, async () => {
+          stop = await engineStop(deps, deadline)
+          if (stop) return `direction: ${stop}`
+          const why = await fileStop(deps, ready.cwd)
+          if (why) return `${at}: ${why}`
+          const label = originLabel(`direction`)
+          for (const repo of ready.repos) {
+            if (!repo.endsWith(`/*`)) {
+              await deps.ensureLabels?.(repo, [label]).catch(() => {})
+            }
+          }
+          const { body } = await deps.start(directionInput(id, ready))
+          if (!body.success) throw new Error(body.error)
+          return `${at}: started ${JSON.stringify(body.output)}`
+        }),
+      )
     } catch (error) {
       fault(`${at}: could not start: ${(error as Error).message}`)
     }
+    if (stop) break
   }
   const answer = { code: faults.length ? 1 : 0, text: lines.join(`\n`) }
   return tellOwner(deps, WEEKLY_NOTICE, answer, faults)

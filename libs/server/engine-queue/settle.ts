@@ -11,7 +11,7 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { readRunResult, RunMode } from "@domain/engine"
-import { isOwnRef } from "@server/engine-settings/install.ts"
+import { install, isOwnRef } from "@server/engine-settings/install.ts"
 import { type Run, RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { addEvent, saveIssueLink, saveNote } from "@server/engine-runs/store.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
@@ -359,7 +359,9 @@ export interface SettleDeps {
    * `linkBlockedBy`; a planning run's `related` relations are read with `blockerStates`, and
    * `viewIssue` reads the start date of a waiting run's issue.
    */
-  github: Pick<GitHub, `isOpen` | `linkBlockedBy` | `blockerStates` | `viewIssue`>
+  github:
+    & Pick<GitHub, `isOpen` | `linkBlockedBy` | `blockerStates` | `viewIssue`>
+    & Partial<Pick<GitHub, `commentIssue`>>
   now(): Date
   /**
    * Pushes what a run left unpushed on `issue` (`rescueRun`). `mergeHeads` are the commits handed
@@ -376,8 +378,8 @@ export interface SettleDeps {
 }
 
 /**
- * Applies `run`'s end to the item it holds claimed. A run that holds none changes nothing and asks
- * GitHub nothing. The update is conditional on the claim, so a second call, or a lease that expired
+ * Applies `run`'s end to the item it holds claimed. Only a red PR repair can settle without a
+ * claim (see {@link settleRepair}). The update checks the claim, so a second call, or a lease that expired
  * meanwhile, changes nothing. An item keeps its `run_id` on every end but one that leaves it done: a
  * waiting or blocked one holds its project by it (`room.ts` says against what), a queued one shows
  * the lead's `in-progress` label is still its own (`tick.ts`, `held`).
@@ -421,7 +423,13 @@ export async function settleRun(
         AND r.status <> ALL(${[...SKIPPED_ENDS]}::int[])
       ORDER BY r.started_at DESC LIMIT 1) AS "previousEnd"
     FROM queue_items WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
-  if (!item) return
+  if (!item) {
+    if (
+      run.mode === RunMode.Lead &&
+      (run.status === RunStatus.Parked || run.status === RunStatus.Waiting)
+    ) await settleRepair(deps, run)
+    return
+  }
   const open = run.status === RunStatus.Done && await deps.github.isOpen(item.issue)
   let rescued = NOTHING
   const leftOpen = run.status !== RunStatus.Running && (run.status !== RunStatus.Done || open)
@@ -463,29 +471,90 @@ export async function settleRun(
   }
   const row = settlement(run, item, open, rescued, startHeld)
   if (!row) return
+  if (row.status === QueueStatus.Waiting) await linkWaits(deps, run.id, item.issue, row.waitsOn)
+  await sql.begin((tx) => saveSettlement(tx, deps, run, row))
+}
+
+/**
+ * A red PR repair starts outside the queue. Lock its run to serialize repeated callbacks, then
+ * lock the issue through settlement. A previous park can still own the run_id. A newer lead,
+ * even one that has since given up its claim, supersedes this answer.
+ */
+async function settleRepair(deps: SettleDeps, run: Pick<Run, `id` | `status` | `result`>) {
+  const { sql } = deps
+  const saved = await sql.begin(async (tx) => {
+    const [repair] = await tx`SELECT issue, started_at FROM runs
+      WHERE id = ${run.id} AND mode = ${RunMode.Lead} AND cause = 'red-ci'
+        AND status = ${run.status} AND issue IS NOT NULL FOR UPDATE`
+    if (!repair) return
+    const issue: string = repair.issue
+    const [item] = await tx<(ClaimedItem & { status: QueueStatus; run_id: string | null })[]>`
+      SELECT issue, handoff, attempts, reason, status, run_id, NULL AS "previousEnd",
+        last_run_status AS "lastRunStatus" FROM queue_items WHERE issue = ${issue} FOR UPDATE`
+    if (item?.run_id === run.id) return
+    if (!item || item.status === QueueStatus.Claimed) {
+      const reason = item ? `claimed by another run` : `missing`
+      const message = `The red PR repair could not save its answer. The queue item is ${reason}.`
+      const [reported] = await tx`SELECT 1 FROM run_events
+        WHERE run_id = ${run.id} AND kind = ${RunEventKind.Note} AND detail = ${message} LIMIT 1`
+      if (reported) return
+      await addEvent(tx, run.id, RunEventKind.Note, message, deps.now())
+      return { issue, message }
+    }
+    if (item.status !== QueueStatus.Queued && item.status !== QueueStatus.Waiting) return
+    const [newer] = await tx`SELECT 1 FROM runs WHERE mode = ${RunMode.Lead}
+      AND lower(issue) = lower(${issue}) AND started_at >= ${repair.started_at}
+      AND id <> ${run.id} LIMIT 1`
+    if (newer) return
+    const row = settlement(run, item, false)!
+    await saveSettlement(tx, deps, run, row, issue)
+    return { issue, waits: row.waitsOn }
+  })
+  if (!saved) return
+  if (saved.message && REF.test(saved.issue) && isOwnRef(saved.issue)) {
+    const view = await deps.github.viewIssue(saved.issue).catch(() => null)
+    if (view?.author.login !== install().owner) return
+    await deps.github.commentIssue?.(saved.issue, `<!-- agent -->\n${saved.message}`)
+      .catch(() =>
+        saveNote(sql, run.id, `Could not post the queue warning on the issue.`, deps.now())
+      )
+  } else if (saved.waits && run.status === RunStatus.Waiting) {
+    await linkWaits(deps, run.id, saved.issue, saved.waits)
+  }
+}
+
+/** The repair holds the row lock. A claimed lead must still own its claim at write time. */
+async function saveSettlement(
+  tx: postgres.TransactionSql,
+  deps: SettleDeps,
+  run: Pick<Run, `id` | `status` | `result`>,
+  row: Settlement,
+  lockedIssue?: string,
+) {
+  const { sql } = deps
   // The pending clock starts at the park: a watch still running 3 hours later stops (`wakes.ts`).
   const settledAt = deps.now()
   const pendingSince = settledAt.toISOString()
   const retryAt = row.retryMs ? new Date(settledAt.getTime() + row.retryMs) : null
   const watches = row.watches?.map((watch) => ({ ...watch, pendingSince })) ?? null
-  if (row.status === QueueStatus.Waiting) await linkWaits(deps, run.id, item.issue, row.waitsOn)
   const keepsRun = row.status !== QueueStatus.Done
-  await sql.begin(async (tx) => {
-    const update = await tx`
+  const guard = lockedIssue
+    ? tx`issue = ${lockedIssue}`
+    : tx`run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
+  const update = await tx`
       UPDATE queue_items SET status = ${row.status}, reason = ${row.reason},
         handoff = ${row.handoff}, attempts = ${row.attempts},
         rank = COALESCE(${row.rank}::int4, rank), waits_on = ${row.waitsOn}::text[],
         merges = ${row.merges === null ? null : sql.json(row.merges as never)},
         watches = ${watches === null ? null : sql.json(watches as never)},
         last_run_status = ${run.status},
-        run_id = CASE WHEN ${keepsRun}::boolean THEN run_id END,
+        run_id = ${keepsRun ? run.id : null},
         lease_until = ${retryAt}, updated_at = ${deps.now()}
-      WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
-    if (update.count === 1 && run.status === RunStatus.Parked) {
-      for (const pipeline of watchesWithoutAfter(run.result?.watch)) {
-        const detail = `error: watch on ${pipeline} has no \`after\`, so it is not watched`
-        await addEvent(tx, run.id, RunEventKind.Note, detail, deps.now())
-      }
+      WHERE ${guard}`
+  if (update.count === 1 && run.status === RunStatus.Parked) {
+    for (const pipeline of watchesWithoutAfter(run.result?.watch)) {
+      const detail = `error: watch on ${pipeline} has no \`after\`, so it is not watched`
+      await addEvent(tx, run.id, RunEventKind.Note, detail, deps.now())
     }
-  })
+  }
 }

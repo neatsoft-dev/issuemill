@@ -28,8 +28,9 @@ import { docsGit, docsRepo } from "../../libs/server/engine-docs/publish.ts"
 import { pullReads } from "../../libs/server/engine-docs/pulls.ts"
 import { docsProjects, docsStore, onePass } from "../../libs/server/engine-docs/store.ts"
 import { start } from "../../libs/server/engine-runs/+lib.ts"
-import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
+import { createHostSql, HOST_LOCK_POOL_MAX } from "../../libs/server/db/host-sql.ts"
 import { hostEngineDeps, hostScan } from "./engine-run.ts"
+import { guideProblems } from "./early-guards.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 
@@ -91,7 +92,7 @@ export async function main(args: string[]): Promise<number> {
       groupHold: reads.groupHold,
       store: docsStore(sql),
       pulls: pullReads((argv, { signal }) => runCommand(argv, { signal })),
-      git: docsGit({ run, files: runtimeScratchFiles, home }, scan),
+      git: docsGit({ run, files: runtimeScratchFiles, home }, scan, guideProblems),
       github: ghCli((argv, { signal }) => runCommand(argv, { signal })),
       scan,
       start: (input) => start(engine, input),

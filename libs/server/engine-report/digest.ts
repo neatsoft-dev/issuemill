@@ -14,6 +14,7 @@ import {
   outcomesLine,
 } from "./outcomes.ts"
 import { OBSTACLES_MAX } from "./obstacles.ts"
+import { lessonCost } from "./lesson-cost.ts"
 import type { MergeWait } from "./merge-waits.ts"
 import type { DocsTrouble } from "./docs-troubles.ts"
 import type { DigestStretch } from "./standstills.ts"
@@ -134,6 +135,12 @@ export interface Digest {
    * (`readMergeWaits`); `null` when they could not be read, missing when not read or none.
    */
   mergeWaits?: MergeWait[] | null
+  /** Latest scan in the window. Null means its status could not be read. */
+  scan?: `none` | null | {
+    week: string
+    failed: boolean
+    projects: { repo: string; scanned: boolean; failed: boolean; filed: number | null }[]
+  }
   /** Elapsed hours by reason over seven days. A null repository marks a start delay. */
   weeklyIdle?: { repo: string | null; reason: string; hours: number }[]
   todayMicros: number
@@ -252,15 +259,6 @@ function prRef(url: string): string {
 export function goalText(span: string, merged: number, micros: number): string {
   const value = merged === 0 || micros <= 0 ? `–` : (merged / (micros / 1e6) * 100).toFixed(1)
   return `Merged issues per $100, ${span}: ${value} (${merged} merged for ${dollars(micros)})`
-}
-
-/** A lesson kind's count and cost, as `3 open, 40 min, 5000 tokens`. */
-function lessonCost(kind: LessonKind): string {
-  return [
-    `${kind.open} open`,
-    kind.minutes ? `${kind.minutes} min` : null,
-    kind.tokens ? `${kind.tokens} tokens` : null,
-  ].filter(Boolean).join(`, `)
 }
 
 /** Done items grouped by repository, the repository with the most first, each in done order. */
@@ -455,6 +453,23 @@ function bottlenecks(d: Digest): string[] {
   return out
 }
 
+/** A retry marker can mean either a failed stage or one still running. */
+function scanLines(scan: Digest[`scan`]): string[] {
+  if (scan === undefined) return []
+  if (scan === null) return [``, `Weekly scan: unavailable`]
+  if (scan === `none`) return [``, `Weekly scan: no scan in this period`]
+  const failure = `failed or incomplete`
+  const title = scan.failed ? `Weekly scan: ${failure}` : `Weekly scan`
+  return [
+    ``,
+    `${title} · issues filed in week ${scan.week}`,
+    ...scan.projects.map(({ repo, failed, scanned, filed }) => {
+      const result = failed ? failure : scanned ? `succeeded` : `no changes`
+      return `- ${repo}: ${result} · ${filed === null ? `count unknown` : `${filed} filed`}`
+    }),
+  ]
+}
+
 /** Start delays and merge waits can occupy the same time, so never add them together. */
 function weeklyIdle(d: Digest): string[] {
   if (!d.weeklyIdle?.length) return []
@@ -606,6 +621,14 @@ export function renameDigest(d: Digest, rename: Rename): Digest {
       }
       : {},
     ...d.worktrees ? { worktrees: all(d.worktrees) } : {},
+    ...d.scan && d.scan !== `none`
+      ? {
+        scan: {
+          ...d.scan,
+          projects: d.scan.projects.map((row) => ({ ...row, repo: rename(row.repo) })),
+        },
+      }
+      : {},
     ...d.weeklyIdle
       ? { weeklyIdle: d.weeklyIdle.map((row) => ({ ...row, repo: maybe(row.repo) })) }
       : {},
@@ -663,6 +686,7 @@ export function digestText(d: Digest): string {
     ...obstacles(d),
     ...seedLags(d),
     ...bottlenecks(d),
+    ...scanLines(d.scan),
     ...weeklyIdle(d),
     ...mergeWaits(d),
     ...standstills(d),

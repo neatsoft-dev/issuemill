@@ -14,6 +14,7 @@ import {
 } from "@domain/engine"
 import { QueueStatus, USAGE_MAX_AGE_MS } from "@server/engine-queue/+lib.ts"
 import { insertRun, RunStatus } from "@server/engine-runs/+lib.ts"
+import { QuotaSource } from "@server/engine-runs/quota-history.ts"
 import { saveUsage } from "@server/engine-runs/usage.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import {
@@ -1016,10 +1017,10 @@ Deno.test(`Limits shows a usage reading with the time of the last accepted weekl
     const weekly = { percent: 40, resetsAt: at(30) }
     const personal = async (now: Date) =>
       (await readProjectList(app, now)).accounts?.find((row) => row.name === `personal`)?.usage
-    await saveUsage(sql, `personal`, { session, weekly: null }, at(0))
+    await saveUsage(sql, `personal`, { session, weekly: null }, at(0), QuotaSource.Ping)
     expect((await personal(at(0)))?.weeklyReadAt).toBe(null)
-    await saveUsage(sql, `personal`, { session, weekly }, at(1))
-    await saveUsage(sql, `personal`, { session, weekly: null }, at(16))
+    await saveUsage(sql, `personal`, { session, weekly }, at(1), QuotaSource.Ping)
+    await saveUsage(sql, `personal`, { session, weekly: null }, at(16), QuotaSource.Ping)
     const retained = await personal(at(16))
     expect(retained).toEqual({
       session: 10,
@@ -1027,11 +1028,23 @@ Deno.test(`Limits shows a usage reading with the time of the last accepted weekl
       readAt: at(16).toISOString(),
       weeklyReadAt: at(1).toISOString(),
     })
-    await saveUsage(sql, `personal`, { session, weekly: { ...weekly, percent: 39 } }, at(17))
+    await saveUsage(
+      sql,
+      `personal`,
+      { session, weekly: { ...weekly, percent: 39 } },
+      at(17),
+      QuotaSource.Ping,
+    )
     expect(await personal(at(17))).toEqual(retained)
-    await saveUsage(sql, `personal`, { session, weekly: null }, at(30))
+    await saveUsage(sql, `personal`, { session, weekly: null }, at(30), QuotaSource.Ping)
     expect((await personal(at(30)))?.weeklyReadAt).toBe(null)
-    await saveUsage(sql, `personal`, { session, weekly: { percent: 0, resetsAt: at(90) } }, at(31))
+    await saveUsage(
+      sql,
+      `personal`,
+      { session, weekly: { percent: 0, resetsAt: at(90) } },
+      at(31),
+      QuotaSource.Ping,
+    )
     expect(await personal(at(31))).toEqual({
       session: 10,
       weekly: 0,

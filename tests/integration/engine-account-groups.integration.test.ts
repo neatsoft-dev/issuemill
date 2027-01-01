@@ -36,6 +36,7 @@ import {
 import { hintsDuring } from "./engine-hints.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 import { migratedSchema } from "./migrated-schema.ts"
+import { waitUntilBlockedBy } from "./wait-until-blocked.ts"
 
 /**
  * Groups own accounts and projects (docs/engine-projects.md, "Groups"), on a real Postgres:
@@ -404,6 +405,25 @@ Deno.test(`the commands refuse a project on another group's account and write no
   })
 })
 
+Deno.test(`a project move queued behind target deletion refuses without an audit row`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    const actor = { userId: admin, requestId: null }
+    let move!: Promise<string>
+    await sql.begin(async (tx) => {
+      const [{ pid }] = await tx`
+        UPDATE groups SET deleted_at = now() WHERE id = ${other} RETURNING pg_backend_pid() AS pid`
+      move = setProjectGroup(app, `shop`, other, `client`, mine, actor, null)
+        .then((result) => result.outcome)
+      await waitUntilBlockedBy(sql, pid, move)
+    })
+    expect(await move).toBe(`group_not_found`)
+    expect(await sql`SELECT account, group_id FROM project_accounts WHERE project = 'shop'`)
+      .toEqual([{ account: `neatsoft`, group_id: mine }])
+    expect(await sql`SELECT event_kind FROM audit_events`).toEqual([])
+  })
+})
+
 Deno.test(`a project moves to another group only with one of that group's accounts`, async () => {
   await withSchema(async (sql, app) => {
     const { admin, mine, other } = await twoGroups(sql)
@@ -661,8 +681,9 @@ Deno.test(`a project of a deleted group runs nothing, and its page names the gro
   await withSchema(async (sql, app) => {
     await deletedOther(sql)
     const reason = `Group ${OTHER_GROUP} was deleted`
-    expect(await readRunAccount(app, `clientapp`)).toEqual({ account: `client`, problem: reason })
-    expect(await readRunAccount(app, `shop`)).toEqual({ account: `neatsoft`, problem: null })
+    expect(await readRunAccount(app, `clientapp`, { now: NOW }))
+      .toEqual({ account: null, problem: reason })
+    expect(await readRunAccount(app, `shop`, { now: NOW })).toMatchObject({ problem: null })
     const page = await readEngineProject(app, NOW, `clientapp`)
     expect(page?.account).toMatchObject({
       name: null,
@@ -701,6 +722,7 @@ Deno.test(`only an administrator moves a project of a deleted group, and only to
     expect(await audit()).toEqual([])
 
     expect((await move(mine, null)).outcome).toBe(`set`)
+    expect((await move(mine, null)).outcome).toBe(`unchanged`)
     expect(await row()).toEqual([{ account: `neatsoft`, group_id: mine }])
     expect(await audit()).toEqual([{
       details: {
@@ -759,7 +781,8 @@ Deno.test(`an administrator assigns a deleted group's account to a live group, a
       { event_kind: `project.group_set`, details: { project: `clientsite`, ...moved } },
     ])
     for (const project of [`clientapp`, `clientsite`]) {
-      expect(await readRunAccount(app, project)).toEqual({ account: `client`, problem: null })
+      expect(await readRunAccount(app, project, { now: NOW }))
+        .toMatchObject({ problem: null, pool: { group: mine } })
     }
   })
 })

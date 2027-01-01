@@ -57,7 +57,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | Registered live projects and shadow projects with a positive cap, in priority order. |
 | Priorities      | [Project priorities](queue-limits.md#set-the-priorities) give the order, the weights and the longest wait. |
-| Account holds   | `engine_accounts`, `engine_account_pauses` and `engine_account_holds`: an account with no sign-in, one the owner paused ([engine-pause.md](engine-pause.md#pause-one-account)), one its provider refused at the usage limit or the sign-in whose hold has not ended ([A refusal at the usage limit](queue-dispatch.md#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account. A [group pool](engine-providers.md#group-pools) can cover a quota hold or a pause. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](queue-limits.md#the-ranking), [Accounts](queue-dispatch.md#accounts)). |
+| Account holds   | `engine_accounts`, `engine_account_pauses` and `engine_account_holds`: an account with no sign-in, one the owner paused ([engine-pause.md](engine-pause.md#pause-one-account)), one its provider refused at the usage limit or the sign-in whose hold has not ended ([A refusal at the usage limit](queue-dispatch.md#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account, and those only while no other account of their group can take a run ([group pools](engine-providers.md#group-pools)). No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](queue-limits.md#the-ranking), [Accounts](queue-dispatch.md#accounts)). |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher. The default is 0. |
 | CPU limit       | `engine_load_limits` ([Set the CPU limit](queue-limits.md#set-the-cpu-limit)), or the default. |
 | Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a manual stop blocks starts, continuations and planning until cleared. When a [group is deleted](engine-projects.md#groups), the same holds for each project until the group is restored or an administrator moves the project to an active group. In both cases, runs in progress finish, merges and queued releases wait, and releases whose tags were already pushed continue. The old engine has no such stop, so a pass with no live project reads none. |
@@ -121,8 +121,12 @@ twice, once under each name, and a blocker under the new name looked like anothe
 `aliases.ts` holds the rule:
 
 - On each pass that builds the queue, the tick reads every registered project's repository id and
-  current name (`gh api repos/<repo>`), once per repository and process. It stores the id in
-  `queue_projects.repo_id` while the project's row has none. If a former name in `projects_added`
+  current name (`gh api repos/<repo>`), once per repository and process, so a long-running
+  dispatcher sees a later rename after its next restart. It stores the id in
+  `queue_projects.repo_id` while the project's row has none, and the verified current name in
+  `queue_projects.repo_name`, even when another project is registered under that name. A failed
+  read keeps the stored name unless another registered name with the stored id answers. An answer
+  with another id stores nothing. If a former name in `projects_added`
   shares an id with an earlier queue project in the order below, the tick remembers that name
   in a new shadow row. Adding the current name would give that row the live project's PRs in
   the gate sweep. A failed read appears in the pass's output. Stored ids still link the
@@ -139,8 +143,13 @@ twice, once under each name, and a blocker under the new name looked like anothe
   in a row's `waits_on`, such as those a lead's result or a parked handoff wrote, are rewritten. A
   claimed row waits until its run ends. Each change is one line; once every ref is under its
   registered name, the step changes nothing.
-- The ids and the moved rows are written in the pass's save step, at its end; until then the pass
-  works with the rows under their registered names.
+- Recorded links (`issue_links`) under an alias are moved too, in the same pass. Each pair and kind
+  ends as one link under its registered names, with the state, title and time of the newest one,
+  and a link from an issue to itself is deleted. An open link waits until the pass has read its
+  target's state. A link another process changed during the pass waits for a later pass. A pass
+  that read no state at all, or built no queue, moves none.
+- The ids, the names and the moved rows are written in the pass's save step, at its end; until
+  then the pass works with the rows under their registered names.
 - `engine:settings` refuses a per-project set on a shadow name of a live project's repository
   ([Read and change the settings](homelab-engine-jobs.md#read-and-change-the-settings)).
 

@@ -16,11 +16,13 @@ import {
   RELEASING,
   saveLandings,
   saveRedStreaks,
+  sqlRedStore,
   tick,
   type TickResult,
   withTickLock,
 } from "@server/engine-queue/+lib.ts"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { RunStatus } from "@server/engine-runs/+lib.ts"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { type FakeGh, fakeRepoId } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
@@ -70,6 +72,26 @@ async function shop(sql: postgres.Sql, open = 5): Promise<FakeGh> {
   }
   return fake
 }
+
+Deno.test(`#3267 a concurrent writer keeps a reopened row and cancels its start`, async () => {
+  await withSchema(async (sql) => {
+    const pass = deps(sql, await shop(sql, 1))
+    await leftRow(sql, ref(1), { status: QueueStatus.Done })
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status, issue)
+      VALUES (${uuidV7()}, 'r', 3, 'opus', 'medium', '/r', 60, 1, 1, ${NOW}, ${NOW},
+        ${RunStatus.Done}, ${ref(1)})`
+    pass.github.latestReopens = async () => {
+      await sql`UPDATE queue_items SET status = ${QueueStatus.Blocked}, reason = 'new block',
+          updated_at = ${new Date(+NOW + 1000)}`
+      return new Map([[ref(1), +NOW + 1000]])
+    }
+    const result = await tick(pass)
+    expect((await items(sql))[0].reason).toBe(`new block`)
+    expect(result?.decisions.some((d) => d.kind === DecisionKind.Start)).toBe(false)
+    expect(result?.room.started).toEqual([])
+  })
+})
 
 function close(fake: FakeGh, n: number) {
   fake.restIssues.set(ref(n), { number: n, state: `closed`, repository_url: `x` })
@@ -511,6 +533,20 @@ const keptRed = (repo: string) => `kept the red main of ${repo} as it changed du
 const redRecords = (sql: postgres.Sql) =>
   sql`SELECT repo, pipeline, issue FROM tick_red_mains ORDER BY repo`
 
+Deno.test(`a red-main takeover by Live during the pass prevents a stale green decision`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await shop(sql, 1)
+    const row = { repo: `acme/seed`, pipeline: 6, issue: null }
+    await sql.begin((tx) => saveRedStreaks(tx, { write: [row], remove: [] }, []))
+    await tick({
+      ...deps(sql, fake),
+      github: during(fake, () => sqlRedStore(sql).claim(row)),
+    })
+    expect((await decisions(sql)).map((d) => d.kind)).not.toContain(DecisionKind.WouldRelease)
+    expect(await redRecords(sql)).toEqual([row])
+  })
+})
+
 Deno.test(`a red-main record changed during a pass keeps that change`, async () => {
   await withSchema(async (sql) => {
     const fake = await shop(sql, 1)
@@ -543,7 +579,7 @@ Deno.test(`a red-main record and its history are written only over the row the p
     await sql`UPDATE tick_red_mains SET issue = 'x#2' WHERE repo IN ('a/refiled', 'b/redder')`
     await sql`DELETE FROM tick_red_mains WHERE repo IN ('a/gone', 'b/cleared')`
     await sql`INSERT INTO tick_red_mains (repo, pipeline) VALUES ('a/raced', 3)`
-    const lines = await sql.begin((tx) =>
+    const { lines } = await sql.begin((tx) =>
       saveRedStreaks(tx, {
         write: [
           { repo: `a/same`, pipeline: 2, issue: `x#1` },
@@ -647,5 +683,181 @@ Deno.test(`a recorded link whose state and title both changed takes both`, async
     expect(await links(sql)).toEqual([
       { to_issue: recorded, open: false, title: P1(4).title },
     ])
+  })
+})
+
+/** GitHub renamed shop's repository `acme/store`; issues 4 and 6 of it are closed. */
+async function renamedShop(sql: postgres.Sql): Promise<FakeGh> {
+  const fake = await shop(sql, 9)
+  fake.renames.set(SHOP, `acme/store`)
+  close(fake, 4)
+  close(fake, 6)
+  return fake
+}
+
+const store = (n: number) => `acme/store#${n}`
+
+/** `at` of a link `ms` before the pass, too recent for an open `related` one to be stamped again. */
+const before = (ms: number) => new Date(NOW.getTime() - ms)
+
+/** Records a link; `at` defaults to a minute before the pass. */
+const link = (
+  sql: postgres.Sql,
+  from: string,
+  to: string,
+  { kind = `blocked_by`, open = true, title = null as string | null, at = before(60_000) } = {},
+) =>
+  sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
+    VALUES (${from}, ${to}, ${kind}, ${open}, ${title}, ${at})`
+
+/** Every link as stored, and `version`, which any write of its row changes. */
+const allLinks = async (sql: postgres.Sql) =>
+  (await sql`SELECT from_issue, to_issue, kind, open, title, at, xmin::text AS version
+    FROM issue_links ORDER BY lower(from_issue), lower(to_issue), kind, from_issue`)
+    .map((row) => ({ ...row }))
+
+const short = (rows: Awaited<ReturnType<typeof allLinks>>) =>
+  rows.map((r) => [r.from_issue, r.to_issue, r.kind, r.open, r.title, r.at.getTime()])
+
+const movedLines = (result: TickResult | null) =>
+  result?.lines.filter((line) => / links (to their registered names|as they changed)/.test(line))
+
+Deno.test(`a pass stores every readable link once under the registered name, and a second writes none`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await renamedShop(sql)
+    // Renamed: from, to and both; a closed target; a closed link.
+    await link(sql, store(1), ref(2))
+    await link(sql, ref(1), store(3), { kind: `related` })
+    await link(sql, store(2), store(4))
+    await link(sql, store(3), ref(5), { open: false })
+    // Its target has no view, so it is not read.
+    await link(sql, store(4), ref(99))
+    // A registered row and an alias: the newer one's title and time stay.
+    await link(sql, ref(5), ref(7), { title: `old` })
+    await link(sql, store(5), ref(7), { title: `new`, at: before(30_000) })
+    await link(sql, ref(6), ref(7), { title: `registered`, at: before(30_000) })
+    await link(sql, store(6), ref(7), { title: `alias` })
+    // Two aliases of one pair and no registered row.
+    await link(sql, store(7), ref(8), { title: `older` })
+    await link(sql, ref(7), store(8), { title: `newer`, at: before(30_000) })
+    await link(sql, store(7), store(8), { title: `oldest`, at: before(90_000) })
+    // Another kind is another link.
+    await link(sql, ref(8), ref(9))
+    await link(sql, store(8), ref(9), { kind: `related` })
+    // A link to itself, and two that no rename touches.
+    await link(sql, store(9), ref(9))
+    await link(sql, `Acme/Other#1`, `acme/other#2`, { open: false })
+    await link(sql, `ACME/Shop#9`, `acme/seed#1`, { open: false })
+    // A registered name with a capital: the pass reads the pair lower-cased.
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('Tools', TRUE, ${NOW})`
+    await link(sql, `acme/Tools#1`, `acme/seed#1`, { open: false })
+
+    const first = await tick(deps(sql, fake))
+    const rows = await allLinks(sql)
+    const old = before(60_000).getTime()
+    const newer = before(30_000).getTime()
+    // A closed target's link is stamped with the pass, as its state changed.
+    expect(short(rows)).toEqual([
+      [`Acme/Other#1`, `acme/other#2`, `blocked_by`, false, null, old],
+      [ref(1), ref(2), `blocked_by`, true, null, old],
+      [ref(1), ref(3), `related`, true, null, old],
+      [ref(2), ref(4), `blocked_by`, false, null, NOW.getTime()],
+      [ref(3), ref(5), `blocked_by`, false, null, old],
+      [ref(5), ref(7), `blocked_by`, true, `new`, newer],
+      [ref(6), ref(7), `blocked_by`, true, `registered`, newer],
+      [ref(7), ref(8), `blocked_by`, true, `newer`, newer],
+      [ref(8), ref(9), `blocked_by`, true, null, old],
+      [ref(8), ref(9), `related`, true, null, old],
+      [`ACME/Shop#9`, `acme/seed#1`, `blocked_by`, false, null, old],
+      [store(4), ref(99), `blocked_by`, true, null, old],
+      [`acme/Tools#1`, `acme/seed#1`, `blocked_by`, false, null, old],
+    ])
+    expect(movedLines(first)).toEqual([`moved 11 links to their registered names`])
+
+    const second = await tick(deps(sql, fake))
+    expect(await allLinks(sql)).toEqual(rows)
+    expect(movedLines(second)).toEqual([])
+  })
+})
+
+Deno.test(`a dry pass gives the moved-links line and writes no link`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await renamedShop(sql)
+    await link(sql, store(1), ref(2))
+    const rows = await allLinks(sql)
+    const result = await dryTick(deps(sql, fake))
+    expect(movedLines(result)).toEqual([`moved 1 links to their registered names`])
+    expect(await allLinks(sql)).toEqual(rows)
+  })
+})
+
+Deno.test(`a pass that could read no issue state moves no link, not even a closed one`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await renamedShop(sql)
+    await link(sql, store(1), ref(2))
+    await link(sql, store(3), ref(5), { open: false })
+    const rows = await allLinks(sql)
+    fake.failing.add(ref(2))
+    const result = await tick(deps(sql, fake))
+    expect(await allLinks(sql)).toEqual(rows)
+    expect(movedLines(result)).toEqual([])
+  })
+})
+
+Deno.test(`a link another process changes during the pass keeps the change until the next pass`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await renamedShop(sql)
+    for (const [from, to] of [[1, 2], [2, 3], [3, 5], [4, 7]]) await link(sql, store(from), ref(to))
+    await link(sql, ref(4), ref(7))
+    const theirs = before(500)
+    const result = await tick({
+      ...deps(sql, fake),
+      github: during(fake, async () => {
+        // An alias row changed, one deleted, a registered row added and one changed.
+        await sql`UPDATE issue_links SET title = 'theirs', at = ${theirs}
+          WHERE from_issue = ${store(1)}`
+        await sql`DELETE FROM issue_links WHERE from_issue = ${store(2)}`
+        await link(sql, ref(3), ref(5), { title: `theirs`, at: theirs })
+        await sql`UPDATE issue_links SET title = 'theirs', at = ${theirs}
+          WHERE from_issue = ${ref(4)}`
+      }),
+    })
+    const titles = async () =>
+      short(await allLinks(sql)).map(([from, to, , , title]) => [from, to, title])
+    expect(await titles()).toEqual([
+      [ref(3), ref(5), `theirs`],
+      [ref(4), ref(7), `theirs`],
+      [store(1), ref(2), `theirs`],
+      [store(3), ref(5), null],
+      [store(4), ref(7), null],
+    ])
+    expect(movedLines(result)).toEqual([`kept 4 links as they changed during the pass`])
+
+    await tick(deps(sql, fake))
+    expect(await titles()).toEqual([
+      [ref(1), ref(2), `theirs`],
+      [ref(3), ref(5), `theirs`],
+      [ref(4), ref(7), `theirs`],
+    ])
+  })
+})
+
+Deno.test(`a link of a repository never renamed is neither written nor asked about`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await shop(sql, 2)
+    await link(sql, `ACME/Shop#1`, `acme/seed#1`)
+    const rows = await allLinks(sql)
+    const asked: string[] = []
+    const result = await tick({
+      ...deps(sql, fake),
+      github: ghCli((argv, options) => {
+        asked.push(argv.join(` `))
+        return fake.exec(argv, options)
+      }),
+    })
+    expect(await allLinks(sql)).toEqual(rows)
+    expect(movedLines(result)).toEqual([])
+    expect(asked.filter((call) => call.includes(`name: "seed"`))).toEqual([])
   })
 })

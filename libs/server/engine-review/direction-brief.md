@@ -46,7 +46,7 @@ otherwise ignore it.
   attribution rule for the destination repository, even when a file lists several owners.
   State what is missing, why it matters and how to verify the fix.
 - Label it `p3-medium`, unless the direction gives the target a priority: then use that priority's
-  label.
+  label. Also add `--label origin-review`; if GitHub refuses that label, file without it.
 - Scan every title and body first: pipe the text into `gitleaks stdin --redact`. A finding → do
   not file that text.
 

@@ -820,6 +820,176 @@ const ownRun = (
       ${run.status === RunStatus.Running ? null : run.at ?? NOW}, ${run.status}, ${run.issue},
       ${sql.json(run.result)})`
 
+Deno.test(`#3267 a reopened milestone issue receives a fresh assignment once despite an unchanged plan`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    const ref = `${SHOP}#1`
+    const fake = withMilestone()
+    const pass = deps(sql, fake)
+    await ownRun(sql, { issue: ref, status: RunStatus.Done, result: {}, at: new Date(+NOW - 2000) })
+    await leftRow(sql, ref, { status: QueueStatus.Done, handoff: `merge and close`, merges: [] })
+    await sql`UPDATE queue_items SET attempts = 3, last_run_status = ${RunStatus.Done},
+      watches = '[]', waits_on = ARRAY['acme/shop#9'], lease_until = ${NOW}, reason = 'old'`
+    let event: number | null = null
+    let reads = 0
+    pass.github.latestReopens = () => {
+      reads++
+      return Promise.resolve(new Map([[ref, event]]))
+    }
+    await tick(pass)
+    expect((await items(sql))[0].status).toBe(QueueStatus.Done)
+    event = +NOW - 1000
+    await dryTick(pass)
+    expect((await items(sql))[0].status).toBe(QueueStatus.Done)
+    await tick(pass)
+    const [row] = await sql`SELECT * FROM queue_items WHERE issue = ${ref}`
+    expect(row.status).toBe(QueueStatus.Queued)
+    expect(row).toMatchObject({
+      title: `Issue 1`,
+      source: `milestone:Now`,
+      rank: 3,
+      attempts: 0,
+      run_id: null,
+      last_run_status: null,
+      handoff: null,
+      watches: null,
+      merges: null,
+      waits_on: [],
+      lease_until: null,
+      reason: null,
+    })
+    await sql`UPDATE queue_items SET attempts = 1 WHERE issue = ${ref}`
+    await tick(pass)
+    expect(reads).toBe(3)
+    expect((await sql`SELECT attempts FROM queue_items WHERE issue = ${ref}`)[0].attempts).toBe(1)
+  })
+})
+
+Deno.test(`#3267 only a new reopen after a completed lead can start work`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await ownUsage(sql)
+    const issues = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(P1)
+    issues[5].author.login = `elsewhere`
+    issues[6].labels.push({ name: `manual` })
+    await oldItem(sql, `${SHOP}#8`, { handoff: `Merge and close.` })
+    const fake = github(...issues)
+    fake.closedBy.set(`${SHOP}#8`, [{
+      number: 20,
+      state: `OPEN`,
+      author: { login: `acme` },
+      repository: { nameWithOwner: SHOP },
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    }])
+    const pass = deps(sql, fake)
+    const events = new Map<string, number>()
+    for (const { number } of issues) {
+      const ref = `${SHOP}#${number}`
+      await leftRow(sql, ref, { status: QueueStatus.Done })
+      const status = number === 4 ? RunStatus.Failed : RunStatus.Done
+      if (number !== 5) {
+        await ownRun(sql, { issue: ref, status, result: {}, at: new Date(+NOW - 2000) })
+      }
+      if (number !== 3) events.set(ref, +NOW - (number === 1 ? 3000 : number === 2 ? 2000 : 1000))
+    }
+    await sql`UPDATE queue_items SET planned_at = ${new Date(+NOW - 3000)}`
+    pass.github.latestReopens = () => Promise.resolve(events)
+    const result = await tick(pass)
+    expect(result?.decisions.find((d) => d.issue === `${SHOP}#8`)?.reason)
+      .toBe(`an open PR closes it: ${SHOP}#20`)
+    expect(result?.decisions.filter((d) => d.kind === DecisionKind.Start).map((d) => d.issue))
+      .toEqual([`${SHOP}#9`])
+    expect((await items(sql)).slice(0, 7).every((row) => row.status === QueueStatus.Done)).toBe(
+      true,
+    )
+    expect((await tick(pass))?.decisions.find((d) => d.issue === `${SHOP}#8`)?.reason)
+      .toBe(`an open PR closes it: ${SHOP}#20`)
+  })
+})
+
+Deno.test(`#3267 unfinished work keeps the current handoff or falls back to the mirror`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveShopWith(sql, 4)
+    const pass = deps(sql, gh(`OPEN`, P1(1), P1(2), P1(3), P1(4)))
+    for (const n of [1, 2, 3, 4]) {
+      const ref = `${SHOP}#${n}`
+      await oldItem(sql, ref, { handoff: `Old ${n}` })
+      await leftRow(sql, ref, { handoff: n === 3 ? `Current` : undefined })
+      if (n === 2 || n === 4) {
+        await ownRun(sql, {
+          issue: ref,
+          status: n === 2 ? RunStatus.Failed : RunStatus.Parked,
+          result: {},
+          at: new Date(+NOW - 2000),
+        })
+      }
+    }
+    await sql`UPDATE queue_items SET run_id = runs.id FROM runs
+      WHERE queue_items.issue = runs.issue AND runs.status = ${RunStatus.Parked}`
+    const checked: string[] = []
+    pass.github.pendingChecks = (text) => {
+      checked.push(text)
+      return Promise.resolve([])
+    }
+    await tick(pass)
+    expect(checked.sort()).toEqual([`Current`, `Old 1`, `Old 2`, `Old 4`])
+  })
+})
+
+Deno.test(`#3267 a reopened landing clears its parked lead and respects a new blocker`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveShopWith(sql)
+    const fake = gh(`OPEN`, P1(1))
+    const ref = `${SHOP}#1`
+    fake.blockedBy.set(ref, [{
+      number: 9,
+      state: `open`,
+      repository_url: `https://api.github.com/repos/${SHOP}`,
+    }])
+    fake.renames.set(SHOP, `acme/store`)
+    await oldItem(sql, ref, { handoff: `Merge and close.` })
+    await ownRun(sql, {
+      issue: `acme/store#1`,
+      status: RunStatus.Parked,
+      result: {},
+      at: new Date(+NOW - 2000),
+    })
+    await leftRow(sql, ref, { status: QueueStatus.Done })
+    await sql`UPDATE queue_items SET run_id = (SELECT id FROM runs WHERE issue = 'acme/store#1')`
+    const pass = deps(sql, fake)
+    pass.github.latestReopens = () => Promise.resolve(new Map([[ref, +NOW - 1000]]))
+    expect(kinds(await tick(pass))).not.toContain(DecisionKind.Start)
+    const [row] = await sql`SELECT status, run_id, waits_on FROM queue_items WHERE issue = ${ref}`
+    expect(row).toEqual({ status: QueueStatus.Waiting, run_id: null, waits_on: [BLOCKER] })
+    fake.blockedBy.clear()
+    fake.views.get(BLOCKER)!.state = `CLOSED`
+    const checked: string[] = []
+    pass.github.pendingChecks = (text) => {
+      checked.push(text)
+      return Promise.resolve([])
+    }
+    expect(kinds(await tick(pass))).toContain(DecisionKind.Start)
+    expect(checked).toEqual([])
+  })
+})
+
+Deno.test(`#3267 a shadow pass previews a reopen only after a successful read`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP, 1)
+    await planned(sql)
+    const ref = `${SHOP}#1`
+    const pass = deps(sql, github(P1(1)))
+    await leftRow(sql, ref, { status: QueueStatus.Done })
+    await ownRun(sql, { issue: ref, status: RunStatus.Done, result: {}, at: new Date(+NOW - 2000) })
+    pass.github.latestReopens = () => Promise.reject(new Error(`unreadable`))
+    await tick(pass)
+    expect((await items(sql))[0].status).toBe(QueueStatus.Done)
+    pass.github.latestReopens = () => Promise.resolve(new Map([[ref, +NOW - 1000]]))
+    expect(kinds(await tick(pass))).toEqual([DecisionKind.WouldStart])
+  })
+})
+
 /** Adds `ref`'s new queue row, waiting on `waitsOn`. */
 const ownWaiting = (sql: postgres.Sql, ref: string, waitsOn: string[]) =>
   sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, waits_on,
@@ -2445,7 +2615,7 @@ Deno.test(`a dry pass keeps no repository id, alias row, blocker state or plan`,
   await withSchema(async (sql) => {
     const fake = await everyWrite(sql)
     const saved = async () => ({
-      projects: await sql`SELECT project, repo_id FROM queue_projects ORDER BY project`,
+      projects: await sql`SELECT project, repo_id, repo_name FROM queue_projects ORDER BY project`,
       items: await sql`SELECT issue, status, updated_at FROM queue_items ORDER BY issue`,
       links: await sql`SELECT from_issue, to_issue, open FROM issue_links`,
       plan: await sql`SELECT * FROM queue_plan`,

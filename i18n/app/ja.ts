@@ -574,6 +574,8 @@ export default {
   "GroupPicker.sheetHeading": "グループ",
   "GroupTransfer.explanation":
     "相手がオーナーになり、ご自身は管理者になります。グループの削除、プランの管理、再度の譲渡ができるのはオーナーだけです。アカウントを削除する前に、他の人と共有しているグループをすべて譲渡してください。",
+  "GroupTransfer.subscription":
+    "現在の請求期間が終了すると、あなたのサブスクリプションは終了し、新しいオーナーがプランを選びます。",
   "GroupTransfer.newOwner": "新しいオーナー",
   "GroupTransfer.typeName": "確認のため「{name}」と入力してください",
   "GroupTransfer.password": "現在のパスワード",
@@ -1193,6 +1195,8 @@ export default {
   "NoGroup.title": "このグループは存在しません。",
   "NoGroup.back": "グループ一覧に戻る",
   "NoteAttachments.title": "添付ファイル",
+  "NoteAttachments.retry": "再試行",
+  "NoteAttachments.loading": "読み込んでいます…",
   "NoteAttachments.count": "{count} / {max}",
   "NoteAttachments.attach": "ファイルを添付",
   "NoteAttachments.empty": "画像やPDFをここにドロップするか、ファイルを選択してください。",
@@ -1706,6 +1710,8 @@ export default {
     "Issuemillは{workspace}にアクセスできなくなり、チャンネルの選択も解除されます。Issuemillはいつでも追加し直せます。",
   "ProfileSlack.disconnect": "連携を解除",
   "ProfileSlack.disconnecting": "連携を解除しています…",
+  "ProfileSlack.changed":
+    "Slack の接続が変更されました。もう一度接続を解除する前に、ワークスペースを確認してください。",
   "ProfileSlack.disconnectFailed":
     "Slackの連携を解除できませんでした。接続を確認して、もう一度お試しください。",
   "ProfileTelegram.title": "Telegram",
@@ -2447,7 +2453,8 @@ export default {
   "Benchmark.stepSave": "このデバイスに保存",
   "Benchmark.stepStartOffline": "保存したコピーからオフラインで起動",
   "Benchmark.stepFirstNotes": "最初のメモを表示",
-  "Benchmark.stepScroll": "一覧をスクロール",
+  "Benchmark.stepSteadyScroll": "毎秒3,000 pxでスクロール",
+  "Benchmark.stepScroll": "2秒でリストの最初から最後までスクロール",
   "Benchmark.stepSearch": "このデバイス上で検索",
   "Benchmark.stepFilter": "一覧を絞り込み",
   "Benchmark.stepMemory": "ページのメモリ使用量",
@@ -2456,6 +2463,7 @@ export default {
   "Benchmark.budgetDownload": "目標：4Gで10秒未満",
   "Benchmark.budgetSecond": "目標：1秒未満",
   "Benchmark.budgetScroll": "目標：フレーム落ち5%未満",
+  "Benchmark.stressTest": "負荷テスト · 目標なし",
   "Benchmark.budgetFast": "目標：100ミリ秒未満",
   "Benchmark.noBudget": "目標なし",
   "Benchmark.within": "目標内",
@@ -2655,6 +2663,9 @@ export default {
   },
   "Chat.openRun": "実行を開く",
   "Chat.history": "履歴",
+  "Chat.historyLimit": {
+    "other": "最新のチャット{count}件のみを表示しています。",
+  },
   "Chat.close": "閉じる",
   "Chat.context": "回答が読めるデータ",
   "Chat.contextNone": "なし",
@@ -3094,8 +3105,6 @@ export default {
   "QueueSource.tooling": "エージェントのツールの優先度が高い修正です。",
   "QueueSource.milestone": "マイルストーン{milestone}の一部です。",
   "QueueSource.backlog": "バックログから。",
-  "QueueSource.backlogLow": "バックログから（優先度：低）。",
-  "QueueSource.backlogSomeday": "バックログから（いつか対応）。",
   "QueueSource.unblock": "{issue} がこれを待っているため、先に進めます。",
   "QueueCount.blocked": {
     "other": "ブロック中 {count}",

@@ -207,7 +207,7 @@ const CACHE = new Map<string, SiteDoc>()
  */
 export function readDoc(slug: string, localize: (path: string) => string): SiteDoc | undefined {
   if (!isPublishedDoc(slug)) return undefined
-  const key = `${localize(``)}:${slug}`
+  const key = `${localize(``)}:${slug}:${stageActions().source}`
   const cached = CACHE.get(key)
   if (cached) return cached
   const group = PUBLISHED_DOCS.find((entry) => entry.docs.some((doc) => doc.slug === slug))!

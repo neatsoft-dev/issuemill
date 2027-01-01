@@ -89,6 +89,7 @@ Deno.test("db-migrate applies every migration to an empty database, then finds n
 /** The exit code of a run that certainly applied nothing (`infra/scripts/migration-run.ts`). */
 const APPLIED_NOTHING = 3
 const CHECK = { MIGRATION_CHECK_ONLY: "1" }
+const COUNT = /^MIGRATION_PENDING_COUNT=.*$/gm
 const APPROVED = { MIGRATION_ROLLBACK: "reviewed" }
 const FIRST = "2026_01_01_0001_first.sql"
 const SECOND = "2026_01_01_0002_second.sql"
@@ -130,6 +131,7 @@ Deno.test("a rollback names every missing file before any pending SQL runs", asy
     for (const options of [CHECK, undefined, { MIGRATION_ROLLBACK: "true" }]) {
       const refusal = await run(options)
       expect(refusal.code).toBe(APPLIED_NOTHING)
+      expect(refusal.stdout).not.toContain(`MIGRATION_PENDING_COUNT=`)
       expect(refusal.stderr).toContain("2026_01_01_0001_first")
       expect(refusal.stderr).toContain("2026_01_01_0002_second")
       expect(refusal.stderr).toContain("--allow-missing-migrations")
@@ -138,19 +140,29 @@ Deno.test("a rollback names every missing file before any pending SQL runs", asy
   })
 })
 
-Deno.test("a product sync checks pending SQL and only applies it on start", async () => {
-  await withProduct(async (_folder, run, applied) => {
-    expect((await run(CHECK)).code).toBe(0)
+Deno.test("a product sync reports the pending count before and after apply", async () => {
+  await withProduct(async (folder, run, applied) => {
+    await Deno.writeTextFile(`${folder}/2026_01_01_0004_other.sql`, `SELECT 4;`)
+    const check = await run(CHECK)
+    expect(check.code).toBe(0)
+    expect(check.stdout.match(COUNT)).toEqual([`MIGRATION_PENDING_COUNT=2`])
     expect(await applied()).toBe(false)
-    expect((await run()).code).toBe(0)
+    const apply = await run()
+    expect(apply.code).toBe(0)
+    expect(apply.stdout).not.toContain(`MIGRATION_PENDING_COUNT=`)
     expect(await applied()).toBe(true)
+    const current = await run(CHECK)
+    expect(current.code).toBe(0)
+    expect(current.stdout.match(COUNT)).toEqual([`MIGRATION_PENDING_COUNT=0`])
   })
 })
 
 Deno.test("a reviewed rollback still checks without applying and approval lasts one run", async () => {
   await withProduct(async (folder, run, applied) => {
     await Deno.remove(`${folder}/${FIRST}`)
-    expect((await run({ ...CHECK, ...APPROVED })).code).toBe(0)
+    const check = await run({ ...CHECK, ...APPROVED })
+    expect(check.code).toBe(0)
+    expect(check.stdout.match(COUNT)).toEqual([`MIGRATION_PENDING_COUNT=1`])
     expect(await applied()).toBe(false)
     expect((await run(APPROVED)).code).toBe(0)
     expect(await applied()).toBe(true)
@@ -178,14 +190,20 @@ Deno.test("approval cannot bypass a renamed or edited migration", async () => {
     const renamed = `${folder}/2026_01_01_0001_renamed.sql`
     await Deno.remove(original)
     await Deno.writeTextFile(renamed, "SELECT 1;")
-    const rename = await run(APPROVED)
-    expect(rename.code).toBe(APPLIED_NOTHING)
-    expect(rename.stderr).toContain("MigrationRenamedError")
+    for (const options of [APPROVED, { ...CHECK, ...APPROVED }]) {
+      const rename = await run(options)
+      expect(rename.code).toBe(APPLIED_NOTHING)
+      expect(rename.stdout).not.toContain(`MIGRATION_PENDING_COUNT=`)
+      expect(rename.stderr).toContain("MigrationRenamedError")
+    }
     await Deno.remove(renamed)
     await Deno.writeTextFile(original, "SELECT 5;")
-    const edit = await run(APPROVED)
-    expect(edit.code).toBe(APPLIED_NOTHING)
-    expect(edit.stderr).toContain("MigrationEditedError")
+    for (const options of [APPROVED, { ...CHECK, ...APPROVED }]) {
+      const edit = await run(options)
+      expect(edit.code).toBe(APPLIED_NOTHING)
+      expect(edit.stdout).not.toContain(`MIGRATION_PENDING_COUNT=`)
+      expect(edit.stderr).toContain("MigrationEditedError")
+    }
     expect(await applied()).toBe(false)
   })
 })

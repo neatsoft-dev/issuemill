@@ -829,7 +829,7 @@ const engineQueueSchema = type({
   issue: /^[\w.-]{1,64}\/[\w.-]{1,64}#[1-9]\d{0,6}$/,
   title: "0 < string <= 200",
   source:
-    /^(p1|p1-tooling|tooling|backlog|backlog:p4-low|backlog:p5-someday|milestone:\S[^\n]{0,99}|unblock:[\w.-]{1,64}\/[\w.-]{1,64}#[1-9]\d{0,6})$/,
+    /^(p1|p1-tooling|tooling|backlog|milestone:\S[^\n]{0,99}|unblock:[\w.-]{1,64}\/[\w.-]{1,64}#[1-9]\d{0,6})$/,
   rank: "0 <= number.integer <= 1000",
 })
 

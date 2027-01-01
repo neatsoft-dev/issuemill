@@ -277,6 +277,18 @@ Deno.test(`the lead brief's watch address names the installation's Woodpecker, o
   }
 })
 
+Deno.test(`the lead brief shows a split step with two independent blockers`, async () => {
+  const brief = fillInstall(await Deno.readTextFile(LEAD_BRIEF_FILE))
+  const steps = [...brief.matchAll(/`agent-run link ([^<\s`]+) --blocked-by ([^<\s`]+)`/g)]
+  expect(steps).toHaveLength(2)
+  const [[, first, a], [, second, b]] = steps
+  expect(first).toBe(second)
+  expect(new Set([first, a, b]).size).toBe(3)
+  expect(brief).not.toContain(`agent-run link <later> --blocked-by <earlier>`)
+  expect(brief).toContain(`agent-run link <new> --blocked-by <open>`)
+  expect(brief).toContain(`Step of <owner/repo#n>`)
+})
+
 Deno.test(`the lead brief stays within 18,000 characters, because every turn of every run re-reads it`, async () => {
   const brief = await Deno.readTextFile(LEAD_BRIEF_FILE)
   expect(brief.length).toBeLessThanOrEqual(18_000)
@@ -296,6 +308,46 @@ Deno.test(`the lead brief sends a lead to the installation's page of rules by ki
     expect({ kind, inBrief: kindsSentence.includes(`${kind[0].toLowerCase()}${kind.slice(1)}`) })
       .toEqual({ kind, inBrief: true })
   }
+})
+
+Deno.test(`the lead brief sends leads to the Checks lines rules for engine:facts`, async () => {
+  const brief = fillInstall(await Deno.readTextFile(LEAD_BRIEF_FILE), `/opt/ringmaster`)
+  expect(brief).toContain(`"Checks lines for engine:facts"`)
+  expect(brief).toContain(`/opt/ringmaster/docs/engine-lead-brief.md`)
+  expect(brief).not.toContain(`Each "What changed" or "Checks" bullet ends with`)
+  expect(brief).not.toContain(`run the guards task and the check`)
+
+  const page = (await runtimeFileSystem.readText(fromFileUrl(LEAD_BRIEF_PAGE)))!
+  expect(page).toContain(`\n## Checks lines for engine:facts\n`)
+  const section = page.split(`\n## Checks lines for engine:facts\n`)[1].split(`\n## `)[0]
+  const commands = [
+    `deno test`,
+    `deno lint`,
+    `deno check`,
+    `deno fmt --check`,
+    `deno task`,
+    `go test`,
+    `go vet`,
+    `cargo test`,
+    `cargo check`,
+    `cargo clippy`,
+    `npm test`,
+    `pytest`,
+    `ruff check`,
+    `ruff format --check`,
+    `tsc --noEmit`,
+    `vitest run`,
+  ]
+  for (const command of commands) {
+    expect({ command, present: section.includes(command) }).toEqual({ command, present: true })
+  }
+  expect(section).toContain(`(fact: none)`)
+  expect(section).toContain(`"What changed"`)
+  expect(section).toContain(`180 seconds`)
+  expect(section).toContain(`50 minutes`)
+  expect(section).toContain(`test:integration`)
+  expect(section).toContain(`outside "Checks"`)
+  expect(section).toContain(`once through \`engine-facts\``)
 })
 
 Deno.test(`the deploy copies every file a brief names under the install`, async () => {

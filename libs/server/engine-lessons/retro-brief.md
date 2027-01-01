@@ -50,7 +50,12 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    result), `run_events`, `queue_items`, `tick_load_holds` (ticks the load hold held new work in,
    with the signal that held each, its value and limit; `let_through` lists the finishing runs
    each still started), `tick_red_mains` and `red_main_streaks` (the history of ended streaks),
-   `lessons` and `engine_usage`; and the views `v_goal`,
+   `lessons` and `engine_usage`. For lead skips, read `v_retro_projects` by `project`. It shows
+   current `registered` and `live` flags, raw `max_leads` and `weight` (null means absent), `paused`,
+   `limit_updated_at`, `weight_updated_at` and `pause_updated_at` (null when unknown). The engine
+   defaults a registered project's absent limit to zero and treats zero as unlimited when live.
+   “No lead limit found” means the project was missing from the pass's limits map.
+   Read the views `v_goal`,
    `v_output`, `v_slow_steps`, `v_waste`, `v_stalls` and `v_tool_stats`, which the session import
    feeds. `v_slow_steps` names a `run_id` only for the old engine's runs. `v_restarted_heads` has
    one row per PR head whose red checks the engine restarted, for any cause, not only flaky tests:
@@ -106,7 +111,8 @@ Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--
    finds nothing, the same way:
    `deno task engine:issue create -R {{owner}}/issuemill --title "<t>" --label <l> <<'EOF'` (one
    `--label <l>` per label, from `p1-tooling`, `p2-high`, `bug`, `enhancement`, `documentation`,
-   `refactoring`, `ci`, `testing`, `security`, `effort-low`, `effort-medium` and `effort-high`) or `deno task engine:issue comment <n> -R {{owner}}/issuemill <<'EOF'`,
+   `refactoring`, `ci`, `testing`, `security`, `effort-low`, `effort-medium`, `effort-high` and
+   `origin-review`) or `deno task engine:issue comment <n> -R {{owner}}/issuemill <<'EOF'`,
    then the body, its first line `<!-- agent -->`, then `EOF` on its own line. Leave the
    `issue-origin` comment to the task when creating an issue. The task scans the
    title and body itself and posts nothing when gitleaks finds a secret. Use only these tasks to post.

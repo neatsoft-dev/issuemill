@@ -8,7 +8,7 @@ tldr:
   - Every setup needs your own Claude subscription ($20 to $200 a month) and a machine to run the agents on.
   - "The agent work itself is cheap: a median $5.59 of Claude per merged change across 859 of mine, priced at API list prices while I paid a subscription."
   - "The real cost is a person: someone answers the agents' questions, reads what they ship and keeps the machine running."
-  - "{product} is free to run yourself once the source opens; setup costs $1,500 ($900 for the first five customers), managed starts at $2,000 a month."
+  - "{product} is free to run yourself; setup costs $1,500 ($900 for the first five customers), managed starts at $2,000 a month."
 topic: For founders
 intro: "Having AI agents build your software costs a Claude subscription, a machine and a person's time. The agent work itself is the small part: the median change my agents merged in November used $5.59 of Claude at API list prices, while I paid a subscription. Here is every cost, with my own numbers."
 cover: covers/what-ai-agents-cost-to-build-your-software.svg
@@ -44,9 +44,8 @@ On top of every row: your own Claude subscription and your own machine. No setup
 Claude to you, and the next sections say why.
 
 "Run it yourself" means the whole product, every feature, under the AGPL-3.0 licence: free to use
-and change, and if you offer a changed copy to other people as a service, you share your changes. It
-becomes yours to download when the source opens; until then, the other three rows are how you get
-it.
+and change, and if you offer a changed copy to other people as a service, you share your changes.
+[The source is on GitHub](https://github.com/neatsoft-dev/issuemill).
 
 The setup fee buys the install on your machine, up to five of your code repositories connected (a
 repository is one project's code and its history), the rules tuned to your work, the first week read

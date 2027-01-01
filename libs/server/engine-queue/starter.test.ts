@@ -1197,6 +1197,7 @@ const unqueued = (
   startUnqueued(
     {
       leadBrief: brief,
+      readItem: () => Promise.resolve(null),
       start,
       home: `/home/me`,
       signals: signals(20, 1),
@@ -1206,6 +1207,46 @@ const unqueued = (
     item(ISSUE, { reason: `red` }),
     `red-ci`,
   )
+
+Deno.test(`a red CI repair receives the saved answer for its issue alongside any recovery instructions`, async () => {
+  const answer = `Release the patch and wait for JSR.`
+  const { deps, inputs } = fake({
+    readItem: (issue) => Promise.resolve(item(issue, { handoff: issue === ISSUE ? answer : null })),
+  })
+  await startUnqueued(deps, item(ISSUE), `red-ci`)
+  expect(inputs[0].brief).toContain(answer)
+  const handoff = `Inspect previous run events before retrying.`
+  await startUnqueued(deps, item(ISSUE, { handoff }), `red-ci`)
+  expect(inputs[1].brief).toContain(answer)
+  expect(inputs[1].brief).toContain(handoff)
+})
+
+Deno.test(`a red CI repair can start without a row or a saved answer`, async () => {
+  for (const row of [null, item(ISSUE, { handoff: `` })]) {
+    const { deps, inputs } = fake({ readItem: () => Promise.resolve(row) })
+    await startUnqueued(deps, item(ISSUE), `red-ci`)
+    expect(inputs.map((input) => input.issue)).toEqual([ISSUE])
+  }
+})
+
+Deno.test(`a red CI repair refuses an unreadable row or another issue's answer`, async () => {
+  const reads = [
+    () => Promise.reject(new Error(`read failed`)),
+    () => Promise.resolve(item(OTHER, { handoff: `Other answer` })),
+  ]
+  for (const readItem of reads) {
+    const { deps, inputs } = fake({ readItem })
+    expect((await startUnqueued(deps, item(ISSUE), `red-ci`)).notStarted).toBe(true)
+    expect(inputs).toEqual([])
+  }
+})
+
+Deno.test(`a conflict repair keeps its instructions without reading a queue row`, async () => {
+  const { deps, inputs } = fake({ readItem: () => Promise.reject(new Error(`unexpected read`)) })
+  const handoff = `Resolve the conflict.`
+  await startUnqueued(deps, item(ISSUE, { handoff }), `conflict`)
+  expect(inputs[0].brief).toContain(handoff)
+})
 
 Deno.test(`an invalid unqueued issue definitely did not start`, async () => {
   const { deps, inputs } = fake()
@@ -1351,4 +1392,16 @@ Deno.test(`a start withRoom never runs is reported as having no room`, async () 
     [ISSUE, `no room`],
     [`acme/shop`, `no room`],
   ])
+})
+
+Deno.test(`startDecided ensures all origin labels before starting a lead run and ignores failures`, async () => {
+  const ensured: [string, readonly string[]][] = []
+  const failed = await unstarted([decision(ISSUE)], {
+    ensureLabels: (repo, labels) => {
+      ensured.push([repo, labels])
+      return Promise.reject(new Error(`forbidden`))
+    },
+  })
+  expect(failed).toEqual([])
+  expect(ensured).toEqual([[`acme/seed`, [`origin-owner`, `origin-review`, `origin-agent`]]])
 })

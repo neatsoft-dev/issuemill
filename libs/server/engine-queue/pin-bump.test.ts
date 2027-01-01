@@ -12,6 +12,7 @@ import {
   runtimePinFiles,
   safeBranch,
 } from "./pin-bump.ts"
+import type { PrPushPorts } from "./scratch-tree.ts"
 
 /**
  * The pin bump before a release wake (`pin-bump.ts`), on real git in a temporary home with a bare
@@ -80,7 +81,10 @@ const pull = (branch = BRANCH, login = `acme`) => ({
  * `gh pr list` answers `pulls`, and `deno install` runs `install`, by default a lock that settles
  * at once. Every command is recorded; `pushMs` shortens the push's deadline.
  */
-async function rig(pushMs?: number) {
+async function rig(
+  pushMs?: number,
+  withoutCi: PrPushPorts[`withoutCi`] = () => Promise.resolve(false),
+) {
   const home = await Deno.makeTempDir()
   setInstall({ ...TEST_INSTALL, codeRoot: join(home, `sync`, `code`) })
   const main = join(home, `sync`, `code`, `shop`)
@@ -113,7 +117,13 @@ async function rig(pushMs?: number) {
     if (argv[0] !== `git`) return runCommand(argv, options)
     return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
   }
-  const bump = pinBumper({ run, files: runtimePinFiles, home, ...(pushMs ? { pushMs } : {}) })
+  const bump = pinBumper({
+    run,
+    files: runtimePinFiles,
+    home,
+    withoutCi,
+    ...(pushMs ? { pushMs } : {}),
+  })
   return {
     home,
     main,
@@ -143,6 +153,9 @@ Deno.test(`a wake on a published version moves every older exact pin and pushes 
     const reason = await r.bump(ISSUE, [X])
     expect(reason).toMatch(/^The tick bumped @spy4x\/x@1\.2\.3 on the branch of #12 and pushed/)
     expect(await r.commits()).toBe(2)
+    // The bump's push skips the hook, so 5 minutes are enough.
+    const push = r.state.calls.find((argv) => argv.includes(`push`))!
+    expect(push.slice(0, 3)).toEqual([`timeout`, `--kill-after=5s`, `300s`])
     const root = JSON.parse(await r.remote(`deno.jsonc`)).imports
     expect(root).toEqual({
       "@spy4x/x": `jsr:@spy4x/x@1.2.3`,
@@ -512,11 +525,43 @@ Deno.test(`a failed fetch keeps the head branch's name out of the reason`, async
   }
 })
 
-Deno.test(`a pre-push hook that outlives the push's deadline is killed, and the bump answers on time`, async () => {
+Deno.test(`a failing pre-push hook does not stop the bump's push`, async () => {
+  const r = await rig()
+  try {
+    const hook = join(r.main, `.git`, `hooks`, `pre-push`)
+    await Deno.writeTextFile(hook, `#!/bin/sh\nexit 1\n`)
+    await Deno.chmod(hook, 0o755)
+    expect(await r.bump(ISSUE, [X])).toContain(`pushed commit`)
+    expect(await r.commits()).toBe(2)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a failing pre-push hook stops the bump's push without CI`, async () => {
+  const asked: string[] = []
+  const r = await rig(undefined, (project) => {
+    asked.push(project)
+    return Promise.resolve(true)
+  })
+  try {
+    const hook = join(r.main, `.git`, `hooks`, `pre-push`)
+    await Deno.writeTextFile(hook, `#!/bin/sh\nexit 1\n`)
+    await Deno.chmod(hook, 0o755)
+    expect(await r.bump(ISSUE, [X])).toContain(`stopped: pushing the bump failed:`)
+    expect(await r.commits()).toBe(1)
+    expect(await r.leftovers()).toEqual({ trees: 1, kept: 0, refs: `` })
+    expect(asked).toEqual([`shop`])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a remote hook that outlives the push's deadline is killed, and the bump answers on time`, async () => {
   // Long enough for a busy machine to start the hook before the deadline.
   const r = await rig(10_000)
   const pidFile = join(r.home, `hook.pid`)
-  const hook = join(r.main, `.git`, `hooks`, `pre-push`)
+  const hook = join(r.bare, `hooks`, `pre-receive`)
   // The sleep outlasts the deadline and the wait for it to be gone below.
   await Deno.writeTextFile(hook, `#!/bin/sh\nsleep 120 &\necho $! > "${pidFile}"\nwait\n`)
   await Deno.chmod(hook, 0o755)

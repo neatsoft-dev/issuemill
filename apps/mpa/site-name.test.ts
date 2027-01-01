@@ -24,8 +24,8 @@ import siteZhCn from "@i18n/site/zh-CN.ts"
 /**
  * A product built on Seed sets `PRODUCT_NAME` in `libs/domain/brand.ts`, which `SITE_NAME` equals, to
  * rename its newsletter.
- * The name is a module constant that equals "Seed" here, so a rendered page cannot tell it
- * from a literal "Seed". The catalog test makes sure no newsletter message spells a name; the
+ * The name is a module constant that equals "Issuemill" here, so a rendered page cannot tell it
+ * from a literal "Issuemill". The catalog test makes sure no newsletter message spells a name; the
  * render tests make sure the pages fill the name into the neutral wording.
  */
 

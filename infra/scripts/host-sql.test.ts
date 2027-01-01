@@ -8,6 +8,7 @@ const OWN_POOL = [`infra/scripts/db-migrate.ts`, `infra/scripts/seed-data.ts`]
 
 /** The host scripts whose pass holds a lock on a connection of its own while it queries. */
 const LOCKING = [
+  `infra/scripts/engine-direction-review.ts`,
   `infra/scripts/engine-dispatch.ts`,
   `infra/scripts/engine-docs.ts`,
   `infra/scripts/engine-import.ts`,

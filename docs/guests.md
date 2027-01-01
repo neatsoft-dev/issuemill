@@ -29,7 +29,8 @@ Guest accounts are on by default. To turn them off:
 
 `SIGN_UP=invite` ([who may sign up](deploy.md#who-may-sign-up)) turns guests off too, whatever
 `GUEST_MODE` says. Compose passes it to the SPA as `SPA_SIGN_UP`, and the SPA then hides "Try it
-now" and "No account yet?" on the sign-in page. A guest made before the switch can still keep their account.
+now" and "No account yet?" on the sign-in page. A guest made before the switch can still keep their
+account.
 
 Compose passes the same value to the SPA as `SPA_GUEST`, so you set it once. The line under "Try
 it now" links to the terms and the privacy notice on the website at `MPA_DOMAIN`. Without a
@@ -95,8 +96,13 @@ Nothing is ever merged without that choice. By e-mail address, the move asks for
 password first, and for its two-factor code when it has one.
 The preview and the move include groups the guest owns that are active or still within the
 30-day restore window. Deleted groups stay deleted. The new owner can restore them until the
-original deadline. The move is refused, and nothing changes, when that account is already a
-member of one of the groups to be moved.
+original deadline. If the other account already belongs to any of these groups, the move is
+refused and nothing changes.
+
+The move also keeps the guest's place in active and restorable groups they joined by link.
+If the other account already belongs to one, it keeps its own role. In either case the guest's
+notes, tags, files and activity now name the other account. A move never restores a membership
+the guest lost.
 
 ## Reminders
 

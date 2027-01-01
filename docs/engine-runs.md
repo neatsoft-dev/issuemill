@@ -113,6 +113,8 @@ gets the handoff advice. Write and lead mode leave out `Workflow` and `ScheduleW
 [planning run](queue-tables.md#planning-runs-on-a-live-project), runs with `dontAsk`, the same
 refusals as read mode and always `--tools ""`: it has no built-in tool, and its brief holds the
 issue texts it needs, the owner's only. Without tool calls it never sees a graceful stop's text.
+On an Antigravity account it gets [that agent's own limits](engine-providers.md#antigravity)
+instead.
 Only the dispatcher starts a lead or planning run: `--mode` takes `read` or `write`.
 
 ## Commands
@@ -150,7 +152,15 @@ boot (the `btime` of `/proc/stat`), else `failed`. A `stopped` run counts toward
 the row leaves it `stopped` after a stop or a restart, else `failed`, with the cost stored already
 or else the stored estimate. The End event says
 `unit gone without finish`. A row under a minute old, or one whose unit systemd cannot report,
-stays `running`. The dispatcher also settles an ended run whose queue item is still claimed
+stays `running`.
+
+`runs.worker_node` names the machine a run belongs to; `NULL` is the engine's own host, and nothing
+writes another value yet. A `running` run of another machine has no unit here, so `status`, `wait`
+and the dispatcher keep it `running` without asking systemd or docker. A launch claim of such a run
+with no Start event and no work stays pending. `engine:run stop`, with or without `--now`, refuses
+it.
+
+The dispatcher also settles an ended run whose queue item is still claimed
 ([queue-claims.md](queue-claims.md#claims)).
 
 ### Closing steps
@@ -183,6 +193,7 @@ the run is left alone.
 | `--budget-usd <n>`       | `20`    | Above 0, at most 1000                                                 |
 | `--max-turns <n>`        | `300`   | At most 99999                                                         |
 | `--allow <tool>`         |         | Repeatable: a tool a read run may use, such as `Bash(git log:*)`      |
+| `--no-tools`             |         | Read runs only, without `--allow`: no tools, settings or MCP servers  |
 
 Example for an account named `team`:
 
@@ -218,35 +229,37 @@ and its notes folder, `AGENT_RUN_NOTES`.
 A read run's `claude` also gets `DB_HOST` and `DB_PORT` when they are set, so its engine tasks, such
 as
 `deno task engine:lesson`, reach the database. A write run never gets them: it runs the
-repository's integration tests, and the engine's address would aim them at its Postgres. A
+repository's integration tests, and the engine's address would aim them at its Postgres.
+Both read and write runs of `claude` get `ENGINE_DB_HOST` and `ENGINE_DB_PORT` for the `gh`
+wrapper's `engine:agent-run check-merge` call. The wrapper refuses a merge if either is missing.
+It reports a missing project or a manual merge requirement separately from a failed check. A
 `claude` the unit cannot find means it is not on the `PATH` you start from.
 The unit's `PATH` is the one you start from with this checkout's `infra/bin` put first ("Inside a
 run").
 
 ## Accounts
 
-A run records its project's account or [group fallback](engine-providers.md#group-pools) in
-`runs.account`. Jobs in the deployed checkout use the engine project's binding. Outside a project,
-manual and scheduled calls must pass `--account <name>`. Inside a project the flag checks the
-selected account. A mismatch stops the run. A held account cannot borrow a tooling login.
+A run records the account it was placed on, one of its project's
+[group](engine-providers.md#group-pools), in `runs.account`. Jobs in the deployed checkout use the
+engine project's binding. Outside a project, manual and scheduled calls must pass `--account
+<name>`. Inside a project the flag picks one account of the project's group, and one of another
+group is refused.
 
-`start` refuses a run of a project with no account
-(`Project <name> belongs to no group and has no account`), and one whose
-account is not in the project's group (`Account <name> does not belong to the project's group`),
-which only a lost database tie allows ([Groups](engine-projects.md#groups)). It refuses a run on an
-account the owner paused ([Pause one account](engine-pause.md#pause-one-account)). It also refuses a
-run
-whose account has no sign-in: it answers `No sign-in for account <name>: <cause>` and leaves no row,
-file or unit. The sign-in is one non-empty file of at most 4 KiB in `~/.config/claude-<name>/`:
-`token`, the subscription's setup token, or `api-key`, an Anthropic API key (it starts with
-`sk-ant-api`). The cause names which mistake it is, never the file's value: neither file holds one,
-both do (`so remove one`), `api-key` holds no API key, or `token` holds a key
-(`so move it to api-key`).
-The supervisor checks the sign-in again before launch. For a subscription it runs
-`claude-as <name>`, which reads its own token. Only an explicit API key runs `claude` directly
-with `ANTHROPIC_API_KEY` in the child's environment. Neither secret appears in the command line,
-prompt, event, log, row or API answer. A file removed in between fails the run with that error
-event. A failed sign-in never triggers a switch to another account.
+`start` refuses a run of a project in no group
+(`Project <name> belongs to no group`), and one on a named or resumed account that
+is not in the project's group (`Account <name> does not belong to the project's group`)
+([Groups](engine-projects.md#groups)). It refuses a run on an account the owner paused ([Pause one
+account](engine-pause.md#pause-one-account)). It also refuses a run whose account has no sign-in: it
+answers `No sign-in for account <name>: <cause>` and leaves no row, file or unit. The sign-in is one
+non-empty file of at most 4 KiB in `~/.config/claude-<name>/`: `token`, the subscription's setup
+token, or `api-key`, an Anthropic API key (it starts with `sk-ant-api`). The cause names which
+mistake it is, never the file's value: neither file holds one, both do (`so remove one`), `api-key`
+holds no API key, or `token` holds a key (`so move it to api-key`). The supervisor checks the
+sign-in again before launch. For a subscription it runs `claude-as <name>`, which reads its own
+token. Only an explicit API key runs `claude` directly with `ANTHROPIC_API_KEY` in the child's
+environment. Neither secret appears in the command line, prompt, event, log, row or API answer. A
+file removed in between fails the run with that error event. A failed sign-in never triggers a
+switch to another account.
 
 To run an account on an API key, write the key into `~/.config/claude-<name>/api-key` with mode
 600 and remove `token`. Its runs are billed to the key; spend still comes from each run's reported
@@ -254,11 +267,27 @@ cost. It has no subscription windows, so the Limits page shows no reading for it
 pace reads 0 ([queue-limits.md](queue-limits.md#the-ranking)).
 
 An account signed in to Codex runs `codex exec` instead, and one signed in to Antigravity runs
-`agy --input-format stream-json`. A read or planning run always runs
-Claude Code: [engine-providers.md](engine-providers.md) says how, and what differs. The rest of
+`agy --input-format stream-json`. A read run always runs Claude Code, and a planning run Claude
+Code or Antigravity: [engine-providers.md](engine-providers.md) says how, and what differs. The
+rest of
 this page describes Claude Code's runs.
 
 ## The harness
+
+Before each write, lead or planning launch, including a retry or resume, the supervisor reads
+the assigned repository’s directions. The issue takes precedence over the folder. Without an
+issue the configured checkout identifies the project. Exact repository and owner-wide entries
+in the memory checkout’s `directions/` apply together, from one fetched `origin/main` revision.
+An installation without a memory checkout needs no direction files. If a configured checkout
+cannot be read, the run stops before the agent starts. The supervisor adds the matching text
+only to private input on all three providers. Read runs, stored briefs and start events stay
+unchanged.
+
+A project set to [manual merges](engine-projects.md#set-a-projects-checks) still accepts work.
+Its lead prepares the PR, gets independent review, runs CI and leaves the PR open. The scheduler
+and the worker’s `gh` wrapper check the current policy again before merging, including for a
+queued PR or a worker that started with the old setting. This controls Issuemill. Repository
+permissions on GitHub still determine who can merge outside it.
 
 A lead brief names skills (`git-flow`, `issues`, `wave`) and agents (`reviewer`, `implementer`).
 So that a lead on a machine with an empty `~/.claude` still has them, Issuemill ships a default
@@ -291,7 +320,8 @@ neither
 takes them on its command line. It reads `rules.md`'s text, a line that ends it, then its brief,
 from `rules-prompt.md` in the run's folder, rewritten each time the run starts; `prompt.md` stays
 the brief alone. An Antigravity run always reads `rules-prompt.md`: it holds the rules and the
-brief, or the brief alone without a harness, as one stream-json `user` message.
+brief, or the brief alone for a planning run or without a harness, as one stream-json `user`
+message.
 
 Every lead or write run also gets a short headless rule as `--append-system-prompt`
 (`HEADLESS_RULE` in `claude-args.ts`), whatever `ENGINE_HARNESS` says, `machine` included: run
@@ -561,32 +591,41 @@ files. The full unit suite reads the docs, so it and guards always run again on 
 
 The command runs each needed fact in the worktree (`--worktree`, else the folder it was called
 from), one
-at a time. Most commands get three minutes. `deno task guards` gets ten minutes and
-`deno task test:integration` gets 50 minutes. `deno task guards` and heavy tasks such as
-`deno task check`, which get 50 minutes, can wait up to 30 minutes for a slot before their time
-starts. A timeout stops the whole process group, including a pipeline inside `bash -c`. For slow
+at a time. Most commands get three minutes. `deno task guards`, `deno task test:integration` and
+heavy tasks such as `deno task check` get 50 minutes. `deno task guards` and heavy tasks can wait
+up to 30 minutes for a slot before their time starts. Progress lines (`fact <name>: start`,
+`waiting for slot`, `<status>`, `reused` and `stopped`) go to stderr; stdout stays the single
+final outcome line. Each passing proof is saved incrementally so a `SIGTERM` or `SIGINT` stops
+the in-flight fact, keeps earlier passed proofs on disk and exits 143 listing them. A timeout stops
+the whole process group, including a pipeline inside `bash -c`. For slow
 tasks the runner also stops nested
 process groups in the same Linux session. These tasks reserve exit codes 124–127 and
 129–192 for timeouts, launch failures and possible signals. Slot commands also reserve
 75 for an expired wait. None of these statuses can prove an expected failure marked with `!`.
 
 The exact command `deno task test:integration`, including after `infra/scripts/heavy.sh`, runs
-`test:integration:throwaway` with the same arguments. It needs Docker. Each call gets fresh
-Postgres and Valkey containers. A missing throwaway task or failed setup cannot prove `!`.
+`test:integration:throwaway` with the same arguments and sets `FACT_INTEGRATION_ID` to a fresh UUID
+for the call. It needs Docker. Each call gets fresh Postgres and Valkey containers. A passing run
+(exit 0) is accepted without a `ready` line. A non-zero exit without `ready $FACT_INTEGRATION_ID`
+on stderr becomes exit 125 with that reason and the original exit code appended to stderr, so a
+missing throwaway task or failed setup cannot prove `!`. A repository needs to print
+`ready $FACT_INTEGRATION_ID` to stderr to run `!` integration facts, and to name its containers
+`seed-it-$FACT_INTEGRATION_ID-pg` and `seed-it-$FACT_INTEGRATION_ID-kv` for timeout cleanup.
 
 A fact command inherits only `HOME`, `PATH`, `LANG`, `LC_ALL`, `USER`, `TMPDIR`,
 `XDG_RUNTIME_DIR`, `DENO_DIR` and `AGENT_RUN_NOTES`, each when the engine has it set, never the
 engine's own
 environment (its `.env` secrets). The command writes its name, command, status and output between
 `<!-- facts -->` and
-`<!-- /facts -->` in the PR body with `gh pr edit --body-file`. The status is `exit <n>`, `timed
+`<!-- /facts -->` in the PR body with `gh api --method PATCH`. The status is `exit <n>`, `timed
 out after <n> s`, `timed out waiting for a slot`, `timed out (exit <n>)`, `killed by <signal>`
 or `did not start: <why>`. The output is stripped of terminal
-colours and keeps its end, where a test run's summary is: the last 40 lines, of those the last whole
-lines within 3,000 characters. The ends of up to four preceding non-blank lines help mask secrets
-split across the cut. These lines stay out of the result even when masking combines several lines.
-If the last line alone exceeds 3,000 characters, the block shows the end of the masked line or
-`<REDACTED>` if the line and its context exceed the masking limit of 4,000 characters.
+colours and keeps the ends of stdout and stderr within 40 lines and 3,000 characters in total.
+Each stream can use space the other leaves free. The ends of up to four preceding non-blank lines
+help mask secrets split across the cut. Discarded lines stay out even when masking combines lines.
+If a stream's last line exceeds its share of the 3,000 characters, the block shows the end of the
+masked line or `<REDACTED>` if the line and its context exceed the masking limit of 4,000
+characters.
 A marker counts only on a line of
 its own, so a sentence that names it is left alone. The first run appends the block; later runs
 replace only what lies between the markers, so the rest of the body stays byte for byte. It prints
@@ -609,11 +648,14 @@ prove nothing adds one line per problem):
 - **The secret scan flags a fact**, named in the reason. Every command and output is masked with
   `scrubCommand` from `@spy4x/platform` first, then each fact passes `gitleaks`, as a push does.
 - **A fact proves nothing.** A command without `!` exited non-zero, or exited 0 and printed nothing
-  (whitespace and terminal colours are nothing). A command with `!` exited 0 and printed something.
-  Either kind timed out, was killed or did not start: it never finished, so `!` does not accept it.
-  Every fact is checked first; the reason then names each bad one with its status, never its output.
-  The
-  secret scan's refusal comes before this one.
+  (whitespace and terminal colours are nothing). The exceptions are a `tsc --noEmit`,
+  `tsc -b --noEmit` or `deno check` that counts as a direct check (see below): they may print
+  nothing on success, so a silent exit 0 is proof (a silent passing `deno check` records
+  `exit 0, no output`). A
+  command with `!` exited 0 and printed something. Either kind timed out, was killed or did not
+  start: it never finished, so `!` does not accept it. Every fact is checked first; the reason then
+  names each bad one with its status, never its output. The secret scan's refusal comes before this
+  one.
 - **The PR body has broken markers**, or the PR's author, head or body changed while the facts ran.
 - **A claim in the body is unbacked or stale.** The reason is `the body's claims need fixing:`
   and one line per problem; no fact has run yet (see below).
@@ -626,7 +668,25 @@ any case, up to the next heading. Every list item there (nested ones too, its co
 included) must name the fact it rests on, as `(fact: <name>)` with a name from the facts file. A
 "What changed" item may say `(fact: none)` when there is nothing to check; a Checks item may not.
 Name a fact that runs the check directly, such as
-`deno task test libs/server/engine-queue/facts.test.ts`.
+`deno task test libs/server/engine-queue/facts.test.ts`. These count, alone or behind
+`infra/scripts/heavy.sh`:
+
+- `deno test`, `deno lint`, `deno check`, `deno fmt --check` and the repository's check tasks
+  through `deno task`;
+- `go test`, `go vet`, `cargo test`, `cargo check`, `cargo clippy` and `npm test`;
+- `pytest`, `ruff check`, `ruff format --check`, `tsc --noEmit` (not `--noEmit false` or `null`) and
+  `vitest run`. These four programs may be called by a path, such as `.venv/bin/pytest`. An argument
+  that only prints information or passes without checking is refused: `--version`, `pytest
+  --collect-only`, `ruff check --exit-zero`, `ruff check --diff`, `ruff check --add-ignore`,
+  `tsc --noCheck`, `tsc -b --noEmit --clean` (also `--dry` and `-d`), `vitest run
+  --passWithNoTests`, `vitest run --changed` and the like. Write Ruff's short flags separately
+  (`-q -e`, not `-qe`): a bundle is refused, because it can hide `-e` or `-h`.
+
+A project whose root `tsconfig.json` has `"files": []` and only `references` must use
+`tsc -b --noEmit`: plain `tsc --noEmit` checks nothing there and exits 0 silently, and
+`engine:facts` would still count that as proof.
+
+A command marked `!`, or with a `--help` or `-h` argument, never counts.
 The engine saves the result with the tested commit and shows that commit on reuse. After a code
 change, run the check again. A saved log can support "What changed" but printing it cannot prove
 a check, even on retry. Every fact sharing a cited Checks name must run a check directly.
@@ -646,7 +706,29 @@ heading passes.
 - `deno task test libs/server/engine-queue/facts.test.ts`: 48 passed (fact: facts-tests) (at 1a2b3c4)
 ```
 
-A command that fails or prints nothing backs no claim unless its line starts with `! `. The lead
+For a Python project, suppose you saved only the earlier pytest summary (`1 failed, 7 passed`)
+in `$AGENT_RUN_NOTES/pytest-summary.txt`. Give it a separate name in the facts file so the
+engine can rerun pytest on the PR head.
+
+```text
+before: bash -c 'cat "$AGENT_RUN_NOTES/pytest-summary.txt"'
+unit: pytest
+```
+
+If all eight tests now pass on head `1a2b3c4`, write the PR body like this.
+
+```markdown
+## What changed
+
+- The earlier pytest run had one failure and seven passes (fact: before)
+
+## Checks
+
+- `pytest` passed all eight tests (fact: unit) (at 1a2b3c4)
+```
+
+A command that fails or prints nothing backs no claim unless its line starts with `! ` (a silent
+passing `tsc --noEmit` is the exception above). The lead
 fixes the body or the facts file and reruns until `engine:facts` exits 0, before a reviewer starts.
 
 ## From the API
@@ -878,21 +960,21 @@ the engine ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)):
    deleted, gets none. Each is in a
    fence longer than any backtick run inside it and labelled as data, never instructions.
 4. A follow-up resumes the chat's newest earlier run that ran `claude` (its `turns` is set, from
-   claude's result event) when that run used the account the new run is placed on, since only that
-   account can resume its session: `claude-as <name> --resume <that run> --fork-session
-   --session-id <this run>`, recorded in `runs.resume_id`. Each fork gets a new session id, so only
-   the newest one holds the whole chat. Its brief (`chat-follow-up.md`) is the question and the
-   run's current row. A follow-up with no run it may resume (none ran `claude`, or the newest one
-   that did used another account: the project was moved, or a pool's other account took over)
-   starts a fresh session on a first turn's brief, with the chat's earlier questions and answers
-   before the question, oldest first, newest kept whole within 60,000 characters, each answer cut
-   at 20,000. It never resumes an older run instead, which would lose the turns between. That
-   history is only this chat's own questions and answers, which its asker already sees. A start
-   that fails is recorded on the account the run was placed on, or was meant for.
-   The resumed session still holds its first brief, so a person removed from a group since then
-   can be answered from the runs that brief named, never from a newer run of that group. This is
-   kept on purpose (spy4x/ringmaster#1245): that brief held only what the asker could see when
-   they asked, and a fresh brief on every shrunk scope would need each session's scope stored.
+   claude's result event) on that run's account, since only that account can resume its session:
+   `claude-as <name> --resume <that run> --fork-session --session-id <this run>`, recorded in
+   `runs.resume_id`. Each fork gets a new session id, so only the newest one holds the whole chat.
+   Its brief (`chat-follow-up.md`) is the question and the run's current row. A follow-up with no
+   run it may resume (none ran `claude`, or the account of the newest one that did is held, paused
+   or no longer in the project's group) is placed like any read run and starts a fresh session on a
+   first turn's brief, with the chat's earlier questions and answers before the question, oldest
+   first, newest kept whole within 60,000 characters, each answer cut at 20,000. It never resumes an
+   older run instead, which would lose the turns between. That history is only this chat's own
+   questions and answers, which its asker already sees. A start that fails is recorded on the
+   account the run was placed on, or was meant for. The resumed session still holds its first brief,
+   so a person removed from a group since then can be answered from the runs that brief named, never
+   from a newer run of that group. This is kept on purpose (spy4x/ringmaster#1245): that brief held
+   only what the asker could see when they asked, and a fresh brief on every shrunk scope would need
+   each session's scope stored.
 5. links the run to the turn and announces the change in one transaction.
 
 `engine.chat.retry` with `{ turnId }` asks a chat's last question again after its run ended
@@ -911,15 +993,14 @@ the spend still counts every run.
 
 The run answers in its `summary`, with status `done`. Its end, as every run's end, announces a
 change (`closeRun`), so an open page shows the answer without a reload. A start that fails (no
-sign-in token, a project without an account) records a failed `chat` run with the reason as its
+sign-in token, a project in no group) records a failed `chat` run with the reason as its
 error event and links it, so the owner sees why and can retry (`engine.chat.retry`), and the turn
-is not tried every pass. A read run on an account with a hold that has not ended (a limit refusal
-or two failed leads) is refused the same way, with the hold's message, so a chat never reaches
-the provider while the account is held. A pause of the account
-([engine-pause.md](engine-pause.md#pause-one-account)) refuses it too. Neither the engine's own
-pause nor a daily budget stops a chat run: the owner asked, and its own $2 cap bounds it.
-It counts in the spend as every run does. Settling a chat run does nothing: it holds no queue item
-(`settleRun`), and the failure hold counts only lead runs.
+is not tried every pass. When every Claude Code account of the group is held or paused, the read
+run is refused the same way, so a chat never reaches a provider on such an account. The engine's own
+pause does not stop a chat run, since the owner asked and its own $2 cap bounds it. The daily limit
+of its project's group does: the turn is recorded as failed with that reason, and the owner can
+retry it. It counts in the spend as every run does. Settling a chat run does nothing: it holds no
+queue item (`settleRun`), and the failure hold counts only lead runs.
 
 Two reads give the chats back (`libs/server/engine-runs/chat-read.ts`), with the same guards as
 every engine read (`apps/api/routes/engine.ts`): a session with the second factor, and anyone
@@ -995,6 +1076,13 @@ up among the owner's repositories. `finish` deletes it with all it holds; a run 
 pull request rebuilds its facts file from the Facts block in the body, and redoes
 any check whose log is gone.
 
+During daily lesson expiry, the retro removes folders of runs that ended more than 90 days ago.
+It only cleans the default `~/.local/state/issuemill/runs` it can write. It skips custom roots,
+redirected roots, symbolic links and folders without a matching run. It keeps parked, blocked and
+waiting runs, unfinished closing steps, runs with open asks on the run or its issue, chat context
+and all chat attempts, and both ends of a resumed session. Failures are logged and retried on a
+later pass. Database records and provider sessions stay in place.
+
 In Postgres it owns the tables `runs` and `run_events` (`2026_12_16_0006_engine_runs.sql`), and
 never the `engine_*` tables, which the [mirror](engine-mirror.md) and the
 [transcript import](engine-import.md) fill.
@@ -1013,27 +1101,68 @@ Systemd creates `app-issuemill.slice` when the first run starts. All new runs sh
 budget. Existing runs stay in their original slice. Each agent and its shells inherit
 `DENO_JOBS=4` for parallel Deno tests, or a smaller positive value set at launch.
 
-On a 16-thread workstation, these persistent settings give all runs together up to ten CPUs
-per 20 ms period. Together they have the weight of two ordinary units in `app.slice`.
-Apply them as the engine user.
-Inspect the settings and the units in the slice with the next two commands.
+The dispatcher is the one controller of the slice's CPU quota
+(`libs/server/engine-settings/workstation-cpu-controller.ts`). The saved settings hold three
+percentages of the host's online CPUs, Focus, Normal and Away, and a selection. The controller waits
+five seconds between checks and applies one budget without restarting a run:
+
+- A selected Focus, Normal or Away applies whatever the desktops do.
+- Automatic applies Normal while any local graphical session is unlocked, and Away when all are
+  locked or none is left. When the sessions cannot be read, it applies the lower of Normal and the
+  last applied percentage. A desktop that never sets `LockedHint` counts as unlocked.
+- While the engine is paused it keeps the last applied percentage.
+
+16 online CPUs at 62.55% make `CPUQuota=1000.80%`: fractions stay, rounded down to 0.01%, and never
+under 0.1%. The quota persists, and one removed or changed by hand comes back on the next step. It
+never changes `CPUWeight` or the quota period, and a failed read or set leaves the quota as it is.
+
+If a database call takes over five seconds, the dispatcher logs which call timed out. The controller
+keeps the quota in force and skips checks until that call settles, then reads fresh settings.
+Stopping the dispatcher interrupts the controller's wait.
+
+**Setup.** Nothing to install beyond the dispatcher. Until someone saves the settings, the
+controller sets nothing and the capacity stays as it is. An administrator can save one policy for
+all groups over the socket or `POST /api/call/engine.workstation_cpu.set`. Send exactly `value`
+and `expected`, each with `selection` (`automatic`, `focus`, `normal` or `away`) and three
+percentages (`focus`, `normal`, `away`) greater than 0 and at most 100. Fractions are allowed.
+The first save activates the controller even with the defaults (automatic, all three at 100).
+
+The command returns `{ previous, settings }`. A repeat of the saved policy writes nothing.
+A different edit with stale `expected` returns 409 `WORKSTATION_CPU_CHANGED` with
+`details.current`. Invalid settings return 400 `WORKSTATION_CPU_INVALID`. A save records the old
+and new settings in `engine.workstation_cpu_set` and leaves the last applied percentage intact.
+
+Set the weight separately by hand ([Choose the agents' CPU settings](mixed-load.md) recommends one):
 
 ```sh
-systemctl --user set-property app-issuemill.slice CPUWeight=200 CPUQuota=1000% CPUQuotaPeriodSec=20ms
-systemctl --user show app-issuemill.slice -p CPUWeight -p CPUQuotaPerSecUSec -p CPUQuotaPeriodUSec
-systemctl --user status app-issuemill.slice
+systemctl --user set-property app-issuemill.slice CPUWeight=50
 ```
 
-The budget follows processes in the slice. A separate `systemd-run --scope` outside it and
-containers started by the Docker daemon outside it have their own limits. This command removes
-the quota and restores the default weight and period.
+**Check.** `deno task engine:settings`
+([Read and change the settings](homelab-engine-jobs.md#read-and-change-the-settings)) prints
+`workstationCpu`: the saved settings and the last check, with the mode, the reason, the online
+CPUs, the percentage, the CPUs in force (`null` when unknown) and any error. The host's own answer:
 
 ```sh
-systemctl --user set-property app-issuemill.slice CPUWeight=100 CPUQuota= CPUQuotaPeriodSec=100ms
+systemctl --user show app-issuemill.slice -p CPUQuotaPerSecUSec -p CPUWeight -p ControlGroup
+cat "/sys/fs/cgroup$(systemctl --user show app-issuemill.slice -p ControlGroup --value)/cpu.max"
+journalctl --user -u issuemill-engine-dispatcher.service -n 50 --no-pager
 ```
 
-[Choose the agents' CPU settings](mixed-load.md) compares this budget with five others and
-recommends a lower weight without the quota.
+`cpu.max` exists once a run has started the slice.
+
+**Roll back.** Set all three percentages to 100. To remove the quota by hand, or before reverting to
+a release without the controller, stop the dispatcher first, since a revert leaves the last quota in
+place:
+
+```sh
+systemctl --user stop issuemill-engine-dispatcher.service
+systemctl --user set-property app-issuemill.slice CPUQuota=
+```
+
+**Outside the budget:** containers of the Docker daemon, a `systemd-run --scope` outside the slice,
+your own sessions and the dispatcher itself. Agents run as the same user and could change the
+slice: it is a budget, not a sandbox.
 
 ## One lead per issue
 
@@ -1073,6 +1202,10 @@ These machine names (the repository, the folders and the unit names) live in one
 ends `done` with its cost and answer in Postgres and its unit gone, that a run with a 20s deadline
 is stopped by its supervisor, with its child process, and recorded as `timeout`, and that a run in a
 missing folder is recorded as `failed` at once. It removes its units, container and folder on exit.
+
+`deno task test:engine-systemd cpu` proves the [shared CPU budget](#shared-cpu-budget) on a scratch
+slice, never the live one, in under a minute and without Docker: two units burn CPU while the real
+controller step sets the quota for a host of 4 and of 8 CPUs and restores a removed one.
 
 Its fake `claude-as` sits behind the real [account shim](#inside-a-run), so the account check runs
 too. The proof supplies only `infra/envs/.env.prod` and leaves `ENGINE_ENV_FILE` unset. It runs the

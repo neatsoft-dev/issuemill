@@ -8,6 +8,10 @@
 #   deno task e2e:local -g "signing another"     tests whose title matches
 #   deno task e2e:local --smoke                  the smoke set: the specs CI runs on a pull request
 #                                                (`SMOKE_SPECS` of `e2e-local-plan.ts`)
+#   deno task e2e:local --tier=issuemill,core    the specs of those tiers (`TIERS` of
+#                                                `e2e-local-plan.ts`), with no spec or `--smoke`
+#                                                beside it; `--shard=1/2` takes a part of them,
+#                                                and a shard that gets none passes and runs nothing
 #
 # Website specs (`e2e/mpa/*.mpa.ts`) run instead when one is named, with every argument, through
 # `e2e/mpa/run.sh`: this script gives it Postgres and Valkey (containers, or `E2E_SERVICES` below)
@@ -37,7 +41,7 @@
 #     bundle behind nginx with `apps/spa/nginx.conf`. The builds keep no image of their steps,
 #     and the two images they make carry a label that names this run and are removed by it at
 #     the end. Every run therefore builds from the start, which takes a minute or two.
-# Left unset, the specs that start the app with no network (`OFFLINE_SPECS` of
+# Left unset, the offline specs (`OFFLINE_SPECS` of
 # `e2e-local-plan.ts`) get the built SPA and every other spec the dev server
 # (docs/offline-app-shell.md says why). One Playwright pass has one server, so a run makes two passes when
 # it needs both: the dev server first, then the built SPA in its place.
@@ -129,6 +133,11 @@ while IFS= read -r line; do
       PASS_ARGS+=("")
       ;;
     "arg "*) PASS_ARGS[-1]+="${line#arg }"$'\n' ;;
+    # Nothing is started yet, so there is nothing to clean up.
+    "empty "*)
+      echo "[e2e:local] shard ${line#empty } got no spec of the chosen tiers: nothing to run"
+      exit 0
+      ;;
   esac
 done <<<"$PLAN"
 [ ${#PASS_SERVER[@]} -gt 0 ] || { echo "e2e-local-plan.ts gave no pass"; exit 1; }
@@ -588,7 +597,8 @@ export default defineConfig({
     chromium: devices["Desktop Chrome"],
     use: {
       actionTimeout: 30_000,
-      navigationTimeout: 30_000,
+      // The admin app's first load on a cold dev server is slow on a busy host.
+      navigationTimeout: 90_000,
       trace: Deno.env.get("CI") ? "off" : "retain-on-failure",
       $LAUNCH
     },
@@ -597,8 +607,8 @@ export default defineConfig({
   testDir: "$COPY_DIR",
   outputDir: "$COPY_DIR/results",
   // The same limits as the root playwright.config.ts: a loaded machine fails healthy specs at the
-  // base 30 s per test, 5 s per assertion and 10 s per action or navigation (\`use\` above).
-  timeout: 60_000,
+  // base 30 s per test, 5 s per assertion and 10 s per action or navigation (raised in \`use\` above).
+  timeout: 120_000,
   expect: { timeout: 10_000 },
   reporter: [["$ROOT/e2e/fixtures/reporter.ts", { fromDir: "$COPY_DIR", toDir: "$ROOT/e2e" }], ["html", { open: "never" }], ["list"]],
 })

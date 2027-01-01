@@ -9,7 +9,17 @@
  * @module
  */
 import { statSync } from "node:fs"
-import { chmod, mkdir, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises"
 import { fromFileUrl } from "@std/path"
 import { delay } from "@std/async"
 import {
@@ -24,6 +34,8 @@ import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import type postgres from "postgres"
 import { CryptoService, isHexKey } from "@spy4x/server/crypto"
 import { UserRole } from "@domain/identity"
+import { issueScope } from "../../libs/server/engine-overview/project-scope.ts"
+import { readProjectNames } from "../../libs/server/engine-overview/projects.ts"
 import {
   gitleaksScan,
   type Pusher,
@@ -54,8 +66,14 @@ import {
   type RunFilesPort,
   systemdRunner,
 } from "../../libs/server/engine-runs/+lib.ts"
-import { install } from "../../libs/server/engine-settings/+lib.ts"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import {
+  inScope,
+  install,
+  projectDirections,
+  readGroupScope,
+  readProjectGroups,
+} from "../../libs/server/engine-settings/+lib.ts"
+import { createHostSql } from "../../libs/server/db/host-sql.ts"
 
 /** The checkout this script runs from. */
 const ROOT = fromFileUrl(new URL(`../..`, import.meta.url)).replace(/\/$/, ``)
@@ -67,6 +85,18 @@ const SELF = fromFileUrl(import.meta.url)
  * runs `sh`, which runs `claude`.
  */
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-N`, `-R`, `-W`, `--allow-run`] as const
+
+/** The retro may remove real folders only under the canonical root it can write. */
+export async function listRunFolders(root: string): Promise<string[]> {
+  try {
+    if (await realpath(root) !== root) throw new Error(`redirected runs folder`)
+    const entries = await readdir(root, { withFileTypes: true })
+    return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+  } catch (error) {
+    if ((error as { code?: string }).code === `ENOENT`) return []
+    throw error
+  }
+}
 
 /** The old instance's state; the runs folder may never be inside it. */
 const OLD_STATE = `/.local/state/agent-run`
@@ -246,7 +276,7 @@ export function hostPusher(
         console.error(reason)
         return Promise.resolve()
       },
-      async destinations() {
+      async destinations(message, askId) {
         const key = env.get(`SLACK_TOKEN_KEY`)?.trim()
         if (!key) return []
         if (!isHexKey(key)) throw new Error(`Slack lookup failed`)
@@ -254,23 +284,62 @@ export function hostPusher(
         // Inside a notice this is a savepoint. A failed lookup must not abort its push record.
         async function lookup(tx: postgres.TransactionSql) {
           await tx`SET LOCAL statement_timeout = '2s'`
-          const rows = await tx<{ team: string; channel: string; sealed: string }[]>`
-            SELECT team_id AS team, channel_id AS channel, bot_token_encrypted AS sealed
+          const rows = await tx<
+            { team: string; channel: string; sealed: string; installer: number; linked: boolean }[]
+          >`
+            SELECT team_id AS team, channel_id AS channel, bot_token_encrypted AS sealed,
+              user_id AS installer, installer_slack_id IS NOT NULL AS linked
             FROM slack_installs JOIN users ON users.id = slack_installs.user_id
             WHERE channel_id IS NOT NULL AND role = ${UserRole.ADMIN}
               AND deleted_at IS NULL AND blocked_at IS NULL AND guest_since IS NULL`
+          const visible = new Map<
+            number,
+            { message: string; choices: { labels: string[]; original: string[] } }
+          >()
+          if (askId && rows.length) {
+            const [ask] = await tx<{ project: string; labels: string[] }[]>`
+              SELECT project, CASE WHEN closed_at IS NULL AND answered_at IS NULL
+                AND NOT EXISTS (SELECT FROM ask_answers WHERE ask_id = asks.id AND undone_at IS NULL)
+                THEN jsonb_path_query_array(options, '$[*].label') ELSE '[]' END AS labels
+              FROM asks WHERE id = ${askId} AND kind = 'decision'`
+            if (ask) {
+              const groups = await readProjectGroups(tx)
+              const names = await readProjectNames(tx)
+              const group = groups.get(ask.project)?.group.id ?? null
+              for (const installer of new Set(rows.map((row) => row.installer))) {
+                const scope = await readGroupScope(
+                  tx as unknown as postgres.Sql,
+                  installer,
+                  UserRole.ADMIN,
+                )
+                if (!inScope(scope, group)) continue
+                const view = issueScope(scope, groups, names, ask.project)
+                visible.set(installer, {
+                  message: view.cutText(message),
+                  choices: { labels: view.cutLabels(ask.labels), original: ask.labels },
+                })
+              }
+            }
+          }
           // Restore the caller's statement timeout before recording ntfy.
           await tx.rollback()
-          return rows
+          return { rows, visible }
         }
-        const rows = `savepoint` in connection
+        const { rows, visible } = `savepoint` in connection
           ? await connection.savepoint(lookup)
           : await connection.begin(lookup)
         const destinations = []
-        for (const { team, channel, sealed } of rows) {
+        for (const { team, channel, sealed, installer, linked } of rows) {
+          const destination = askId ? visible.get(installer) : { message, choices: undefined }
+          if (!destination) continue
           try {
             const token = await cipher.decrypt(sealed, `slack_installs:${team}`)
-            destinations.push({ channel, token })
+            destinations.push({
+              channel,
+              token,
+              message: destination.message,
+              ...linked && destination.choices,
+            })
           } catch {
             await this.recordFailure(`Slack lookup failed`)
           }
@@ -398,6 +467,16 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     runsDir: dir,
     self: [Deno.execPath(), `run`, `--env-file=${unitEnv.ENGINE_ENV_FILE}`, ...PERMISSIONS, SELF],
     engineEnv: unitEnv,
+    projectDirections: (repo) => {
+      const { memoryDir } = install()
+      if (!env.get(`ENGINE_MEMORY_DIR`) && !statSync(memoryDir, { throwIfNoEntry: false })) {
+        return Promise.resolve(``)
+      }
+      return projectDirections(
+        repo,
+        (args) => exec([`git`, `-C`, memoryDir, ...args], { signal: AbortSignal.timeout(20_000) }),
+      )
+    },
     push,
     // Standard error, so the one JSON line on standard output stays the outcome.
     log: (line) => console.error(line),

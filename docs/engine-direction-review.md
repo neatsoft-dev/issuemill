@@ -70,8 +70,8 @@ already went out today`.
 - **Tools:** `Read`, `Grep` and `Glob` inside the checkout, and `gh issue list`, `gh issue view`,
   `gh pr list`, `gh pr view` and `gh search` to read, as in the
   [daily review](engine-review.md#the-run); `gitleaks stdin --redact` to scan each body; the
-  engine's `engine:agent-run push --notice`; and, for each entry `R` of the file's `repos:` line, only
-  `gh issue create --repo R …` and `gh issue comment --repo R …`, which a hook also
+  engine's `engine:agent-run push --notice`; and, for each entry `R` of the file's `repos:` line,
+  only `gh issue create --repo R …` and `gh issue comment --repo R …`, which a hook also
   checks as a whole ([below](#text-that-tries-to-steer-the-run)).
 - **What it files:** at most ten issues a run, the highest targets first, each body starting with
   `<!-- agent -->` and a hidden `issue-origin` record. In repositories owned by `ENGINE_OWNER`,
@@ -83,8 +83,8 @@ already went out today`.
 - **A client's file:** a build gap goes only to a repository where the file says issues are filed.
   Anything about the relationship goes only into the push.
 - **The push:** one, titled `Direction review: <file id>`: how many issues it filed, with a GitHub
-  search link listing them (direct issue links when any destination is external); how many gaps remain; which lines to reword or drop, by section and
-  number.
+  search link listing them (direct issue links when any destination is external); how many gaps
+  remain; which lines to reword or drop, by section and number.
 
 ## Privacy
 
@@ -126,7 +126,9 @@ run is only an instruction too.
 ## What stops it
 
 The job checks the first two stops at entry and again just before each launch. A stop leaves
-earlier results and errors intact. The other checks apply to each file separately.
+earlier results and errors intact. All weekly jobs share one lock from the final engine check
+through the start. After any deploy wait the job checks stops 3 to 5 for that file, so the next
+job sees both the new run in its checkout and the budget it used.
 
 1. During a deploy the job checks again every minute, up to 135 minutes from job entry.
    If the deploy still runs at the deadline, the old engine may run, a deploy hold remains or a
@@ -149,13 +151,12 @@ deno task engine:direction-review --dry-run clients/globex
 Without arguments it is the weekly job. `--dry-run <file id>` builds the same brief, told to file,
 comment and push nothing, and runs `claude -p` in the foreground in the file's checkout with the
 read tools only, the same model and limits, and only `HOME`, `PATH` and a sign-in set: it signs in
-as the account a real run there uses: the project's, or `personal` when the project's account
-runs Codex or Antigravity, as for any read run. It never uses the host's default `claude` login. A
-project with no usable account (none, one outside its group, a deleted group, or no sign-in on the
-host) is refused with exit 1 and a line naming the account and the cause, and `claude` does not
-run. It prints what the run would file and starts nothing. An id that is not lower-case letters,
-digits, `.`, `_` and `-` (with an optional `clients/` before it) is exit 2; a file that is not
-on `origin/main` is exit 1.
+as a Claude Code account of the project's group, as for any read run. It never uses the host's
+default `claude` login. A project with no usable account (no group, a deleted group, or no account
+of its group that can take the run) is refused with exit 1 and a line naming the cause, and `claude`
+does not run. It prints what the run would file and starts nothing. An id that is not lower-case
+letters, digits, `.`, `_` and `-` (with an optional `clients/` before it) is exit 2; a file that is
+not on `origin/main` is exit 1.
 
 Run it on the host from the deployed checkout:
 

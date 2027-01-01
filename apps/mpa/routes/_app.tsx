@@ -40,7 +40,7 @@ export default define.page(function App({ Component, state, url }) {
           type="font/woff2"
           crossorigin="anonymous"
         />
-        {/^\/(docs(\/.+)?)?$/.test(pathLanguage(url.pathname).path) && (
+        {/^\/(developers|docs(\/.+)?)?$/.test(pathLanguage(url.pathname).path) && (
           <link
             rel="preload"
             href={asset("/fonts/geist-mono-latin-cyrillic.var.woff2")}
@@ -76,6 +76,7 @@ function AnalyticsScripts({ state, url }: { state: State; url: URL }): JSX.Eleme
         data-website-id={analytics.websiteId}
         data-domains={new URL(state.webAppOrigin).hostname}
         data-do-not-track="true"
+        data-exclude-hash="true"
         data-performance="true"
       >
       </script>

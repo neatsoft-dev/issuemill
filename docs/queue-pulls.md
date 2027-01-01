@@ -1,9 +1,9 @@
 ### One decision per pull request
 
-Only [merge on green](queue-merge.md#merge-on-green) acts. For every gate-passed PR it logs, `pull-steps.ts`
-records what the pass knew, what it did and what the pure function `nextStep` suggests. It makes no
-extra GitHub or CI requests. Compare a week of passes and explain each difference to the owner
-before changing what decides a merge (spy4x/issuemill#2586).
+Only [merge on green](queue-merge.md#merge-on-green) acts. For every gate-passed PR it logs,
+`pull-steps.ts` records what the pass knew, what it did and what the pure function `nextStep`
+suggests. It makes no extra GitHub or CI requests. Compare a week of passes and explain each
+difference to the owner before changing what decides a merge (spy4x/issuemill#2586).
 
 A branch update holds only its own PR. The record covers the attempt, including one abandoned
 because main moved. Work that finishes after the pass stays in the dispatcher journal. In the merge
@@ -12,8 +12,9 @@ lost push belongs to main, so it never counts as a restart of the PR's checks.
 
 The `pull_steps` table groups consecutive identical observations by PR. Each row spans `at` to
 `last_at` and counts `passes`. A save expires rows unseen for 21 days. The dispatcher continues
-without waiting for the save. It skips overlapping saves and gives up after five seconds including
-the wait for a connection. A lock wait over one millisecond drops the save. The recorder logs only
+without waiting for the save. Rows that arrive while a save runs are saved next, the newest of each
+PR. A save gives up after five seconds including the wait for a connection. A lock wait over one
+millisecond drops it. The recorder logs only
 the error category. A restart can lose the last observations.
 
 Only `facts`, `did_step`, `did_wait`, `next_step` and `next_wait` belong in replay fixtures. Keep
@@ -42,9 +43,8 @@ A run that dies leaves its branch and its pull request, and its issue may have l
 the same three-hour sweep first queues the issue of each of the owner's open unfinished pull
 requests in a live project whose newest commit is at least 24 hours old (`queueUnfinished` in
 `unfinished.ts`). A pull request is unfinished when its title starts with `[WIP]`, or when all of
-these hold:
+these hold, whether or not it conflicts with its base branch:
 
-- it conflicts with its base branch;
 - its comments can be read, hold no passed gate marker for its head, and the newest
   [review verdict](engine-waiting.md) is not a failed review;
 - at least one check succeeded, and none is still running or asks for an action.
@@ -52,16 +52,21 @@ these hold:
 The sweep's repairs take a failed review and a head with no green check, so those are left to them.
 
 The item gets rank 0, the source `unfinished` and a handoff that names the pull request, its branch
-and its head, and tells the next run to continue there. When the pull request conflicts and no
-passed gate names its head, the handoff also tells the run to merge the base branch into it and run
-the reviewer gate again before any merge. A replan keeps the item though the plan does not list its
-issue, and it stays `unfinished`, inside its project's lead limit, when a focus item waits on it.
-Queueing needs no free slot, and the start checks room like any other item with a handoff.
+and its head, and tells the next run to continue there. When the comments can be read and no
+passed gate names the head, the handoff says so, and that a comment that only says a review passed
+is not a gate. For a conflicting pull request it then tells the run to merge the base branch into
+it and run the reviewer gate again before any merge. Otherwise it tells the run to finish what the
+issue still needs, then run the reviewer gate before any merge.
+
+A replan keeps the item though the plan does not list its issue, and it stays `unfinished`, inside
+its project's lead limit, when a focus item waits on it. Queueing needs no free slot, and the start
+checks room like any other item with a handoff.
 
 It leaves the pull request alone when:
 
-- it comes from a fork, requires a merge commit, closes no issue or several (one in another repository counts),
-  has a label that waits on the owner, or its labels or newest commit date cannot be read;
+- it comes from a fork, requires a merge commit, closes no issue or several (one in another
+  repository counts), has a label that waits on the owner, or its labels or newest commit date
+  cannot be read;
 - a running run works on it or on its issue, or either has an open ask;
 - the queue has its issue claimed, blocked, done, first already with a handoff, or waiting on
   anything but this pull request;
@@ -93,8 +98,8 @@ when all of these hold:
 
 - it lies under `/srv/code/worktrees/<repository>/`, where engine runs make worktrees;
 - no running run names it, by its working folder or its own tool calls, read as under
-  [Claims](queue-claims.md#claims), relative names included; when any running run's log cannot be read, or the
-  runs cannot be read at all, nothing is removed that day;
+  [Claims](queue-claims.md#claims), relative names included; when any running run's log cannot be
+  read, or the runs cannot be read at all, nothing is removed that day;
 - its branch has a PR from this repository (a fork's PR of the same branch name counts for nothing)
   that is merged or closed, and none that is open;
 - no file in it keeps it, by the rule below;

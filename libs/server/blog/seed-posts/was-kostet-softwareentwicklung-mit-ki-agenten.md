@@ -9,7 +9,7 @@ tldr:
   - Jede Variante braucht Ihr eigenes Claude-Abo ($20 bis $200 im Monat) und eine Maschine, auf der die Agenten laufen.
   - "Die Arbeit der Agenten ist günstig: im Median $5,59 an Claude pro übernommener Änderung, über 859 meiner Änderungen, zu API-Listenpreisen, obwohl ich ein Abo bezahlt habe."
   - "Der eigentliche Kostenpunkt ist ein Mensch: Jemand beantwortet die Fragen der Agenten, liest, was sie liefern, und hält die Maschine am Laufen."
-  - "{product} ist kostenlos, wenn Sie es selbst betreiben, sobald der Quellcode offen ist. Die Einrichtung kostet $1.500 ($900 für die ersten fünf Kunden), der Managed Service ab $2.000 im Monat."
+  - "{product} ist kostenlos, wenn Sie es selbst betreiben. Die Einrichtung kostet $1.500 ($900 für die ersten fünf Kunden), der Managed Service ab $2.000 im Monat."
 topic: Für Gründer
 intro: "Softwareentwicklung mit KI-Agenten kostet ein Claude-Abo, eine Maschine und die Zeit eines Menschen. Die Arbeit der Agenten ist der kleine Posten: Die mittlere Änderung, die meine Agenten im November übernommen haben, verbrauchte $5,59 an Claude zu API-Listenpreisen, obwohl ich ein Abo bezahlt habe. Hier ist jeder Kostenpunkt, mit meinen eigenen Zahlen."
 coverAlt: "Auf einer Balkenwaage schwebt ein kleiner Roboter, der Spielzeugklötze zu einem Häuschen stapelt, oben in der leichten Schale, während die schwere Schale unter einer großen Sanduhr und einem leeren Bürostuhl mit einer Kaffeetasse auf dem Sitz nach unten sinkt."
@@ -48,8 +48,8 @@ ich Ihnen Claude weiter, und warum, steht in den nächsten Abschnitten.
 
 „Selbst betreiben“ heißt: das ganze Produkt mit jeder Funktion, unter der Lizenz AGPL-3.0. Sie
 dürfen es frei nutzen und ändern. Wenn Sie eine geänderte Fassung anderen als Dienst anbieten, legen
-Sie Ihre Änderungen offen. Herunterladen können Sie es, sobald der Quellcode offen ist. Bis dahin
-bekommen Sie es über die anderen drei Zeilen.
+Sie Ihre Änderungen offen.
+[Der Quellcode ist auf GitHub](https://github.com/neatsoft-dev/issuemill).
 
 Die Einrichtungsgebühr umfasst die Installation auf Ihrer Maschine und bis zu fünf angebundene
 Code-Repositories (ein Repository ist der Code eines Projekts samt seiner Geschichte). Dazu kommen

@@ -66,11 +66,13 @@ nginx serves the SPA, so the library's middleware cannot run there. Two files ca
 - **At build:** a plugin in `apps/spa/vite.config.ts` writes `apps/spa/security-headers.conf` from
   the built `index.html`, one `add_header … always;` line per header. The hashes therefore always
   match that build's inline blocks. The file is not committed.
-- **At container start:** `apps/spa/csp-connect.sh` sets the error tracker's origin from
-  `SPA_ERROR_REPORT_DSN`, the only part of the policy that differs between environments. It accepts
+- **At container start:** `apps/spa/csp-connect.sh` sets the parts of the policy that differ
+  between deployments. It takes the error tracker's origin from `SPA_ERROR_REPORT_DSN`. It accepts
   an `http` or `https` address of letters, digits and `.:/@_-` only. Anything else stops the
   container, naming the variable but not its value. The same script allows Cloudflare's origin in
-  `script-src` and `frame-src` when `SPA_TURNSTILE_SITE_KEY` is set ([Bot check](bot-check.md)).
+  `script-src` and `frame-src` when `SPA_TURNSTILE_SITE_KEY` is set ([Bot check](bot-check.md)). It
+  allows the Umami origin in `connect-src` when `MPA_UMAMI_ORIGIN` and `SPA_UMAMI_WEBSITE_ID` are
+  both set, and a malformed origin stops the container too.
 
 nginx drops every inherited `add_header` in a block that has one of its own. So a new `location`
 with an `add_header` must include the header file again; `e2e/spa/security-headers.spa.ts` checks

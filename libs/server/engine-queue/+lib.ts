@@ -39,7 +39,13 @@ export {
 export { PLAN_NAME_PREFIX, PLAN_RELATIONS_MAX } from "./apply-plan.ts"
 export { type Rows } from "./build.ts"
 export { fromOldQueue } from "./carry-over.ts"
-export { type CiPipelines, classifyLog, hostCiPipelines, quote } from "./ci-flake.ts"
+export {
+  type CiPipelines,
+  classifyLog,
+  hostCiPipelines,
+  quote,
+  recoveredTests,
+} from "./ci-flake.ts"
 export { main as tickCli, runTick } from "./cli.ts"
 export { dailyWorktreeSweep, idleWorktrees, runningRuns, sweptRepos } from "./close-out.ts"
 export {
@@ -59,7 +65,8 @@ export {
 } from "./dispatcher.ts"
 export { main as factsCli, parseFacts } from "./facts.ts"
 export { DiagnosticError } from "./failure.ts"
-export { gatePassedAt, requiresMergeCommit, sweepGates } from "./gate-sweep.ts"
+export { gatePassedAt, isMergeTrain, requiresMergeCommit, sweepGates } from "./gate-sweep.ts"
+export { withLocalGit } from "./git-local.ts"
 export {
   Actor,
   type Exec,
@@ -77,7 +84,9 @@ export {
   type WaitingIssue,
   type WaitingPull,
 } from "./github.ts"
+export { githubHttp } from "./github-http.ts"
 export { accountHeld, groupHeld, projectStopped } from "./holds.ts"
+export { ORIGIN_LABEL_LOOKS, ORIGIN_LABELS, type OriginLabel, originLabel } from "./issue-origin.ts"
 export {
   AFTER_MERGE,
   LandingKind,
@@ -99,6 +108,7 @@ export {
   UNFINISHED,
 } from "./merge-green.ts"
 export { mergeMainer } from "./merge-main.ts"
+export { mergeTrainer, type MergeTrainGit } from "./merge-train.ts"
 export { milestoneFirst } from "./milestone-first.ts"
 export { doneKey, hostMilestoneDeps, milestonePushes, stuckKey } from "./milestone-pushes.ts"
 export { readInputs, readParked, readRelations, spentToday, USAGE_MAX_AGE_MS } from "./mirror.ts"
@@ -133,6 +143,7 @@ export {
 } from "./queue.ts"
 export { recover } from "./recovery.ts"
 export { projectOf, TEXT_MAX } from "./refs.ts"
+export { releaseAlerter } from "./release-batch-record.ts"
 export {
   deleteReleaseBranch,
   jsrLatest,
@@ -247,3 +258,11 @@ export {
   tokenOf,
   woodpecker,
 } from "./wakes.ts"
+export {
+  APPROVED_PRIORITY,
+  type PendingWeeklyIdea,
+  sqlWeeklyIdeaSyncStore,
+  syncWeeklyIdeaLabels,
+  type WeeklyIdeaSyncResult,
+  type WeeklyIdeaSyncStore,
+} from "./weekly-ideas.ts"

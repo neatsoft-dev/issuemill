@@ -14,6 +14,7 @@ import { createLogger } from "@spy4x/platform/universal/logger"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { CONTEXT_MAX, DecisionOption, OPTIONS_MAX } from "@domain/engine"
 import { type Push, type Pusher, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
+import { ClosingStep } from "@server/engine-runs/run.ts"
 
 const log = createLogger({ fields: { service: `asks` } })
 
@@ -24,12 +25,14 @@ export const ASK_KINDS = [`decision`, `action`, `injection`, `outside`, `info`] 
 export type AskKind = typeof ASK_KINDS[number]
 
 /**
- * SQL: whether the run of the queue item `q` has an open decision or injection report, which only
- * the owner's answer closes. False when the item names no run.
+ * Evidence must wait until the run of queue item `q` has stored its asks and the owner has
+ * answered any open decision or injection report. False when the item names no run.
  */
 export const waitsOnOwner = (sql: postgres.Sql | postgres.TransactionSql) =>
-  sql`EXISTS (SELECT 1 FROM asks a WHERE a.run_id = q.run_id AND a.closed_at IS NULL
-    AND a.kind IN ('decision', 'injection'))`
+  sql`(EXISTS (SELECT 1 FROM runs r WHERE r.id = q.run_id
+      AND ${ClosingStep.Asks} = ANY(r.closing_steps))
+    OR EXISTS (SELECT 1 FROM asks a WHERE a.run_id = q.run_id AND a.closed_at IS NULL
+      AND a.kind IN ('decision', 'injection')))`
 
 /**
  * The longest question, in UTF-16 units. The question is part of the unique key, whose index entry
@@ -155,7 +158,7 @@ export async function pushAsk(
   link: string,
   runId: string | null,
 ): Promise<PushOutcome> {
-  const outcome = await push(askPush(ask.project, ask.question, link), runId)
+  const outcome = await push(askPush(ask.project, ask.question, link), runId, ask.id)
   if (outcome.sent) {
     try {
       await sql`UPDATE asks SET push_due_at = NULL WHERE id = ${ask.id}`

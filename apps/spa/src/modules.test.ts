@@ -31,6 +31,7 @@ const realFetch = globalThis.fetch
 const globals = globalThis as { document?: unknown; location?: unknown; WebSocket?: unknown }
 const realWebSocket = globals.WebSocket
 const signedOut = sessionState.value
+const user = (id: number) => ({ id }) as SessionUser
 
 /** The page as the sync runner reads it: visible, and able to hide and show itself. */
 function visiblePage() {
@@ -281,7 +282,7 @@ describe("a page with no socket", () => {
         userId: 7,
         flushOutbox: done,
         profile: { refresh: done },
-        selection: { refresh: done },
+        selection: { refresh: done, groupId: signal(null) },
         groups: {
           groups: signal([]),
           // As the groups store: a read that failed rejects.
@@ -337,7 +338,6 @@ describe("a page with no socket", () => {
 })
 
 describe("the queue of writes", () => {
-  const user = (id: number) => ({ id }) as SessionUser
   const port = { command: () => Promise.resolve(), query: () => Promise.resolve() }
 
   it("may be sent only while its user is the one signed in on a started page", () => {
@@ -436,6 +436,7 @@ describe("a page whose socket module is on", () => {
   it("reads the engine again once the server has adopted a reconnected socket, not the first", async () => {
     pageWithSockets()
     configureModules({ realtime: true, offline: false })
+    sessionState.value = { ...signedOut, user: user(7) }
     const backoff = globalThis as { __REALTIME_BACKOFF__?: unknown }
     backoff.__REALTIME_BACKOFF__ = { baseMs: 1, maxMs: 1 }
     const { asked, reads } = engineReadsAsked()
@@ -496,7 +497,7 @@ describe("a page whose socket module is on", () => {
       userId: 7,
       flushOutbox: done,
       profile: { refresh: done },
-      selection: { refresh: done },
+      selection: { refresh: done, groupId: signal(null) },
       groups: { groups: signal([]), refresh: done },
       notes: { groupId: signal(null), refresh: done },
       members: { groupId: signal(null), refresh: done },
@@ -574,6 +575,7 @@ describe("the start-up reads of a page whose socket module is on", () => {
   beforeEach(() => {
     pageWithSockets()
     configureModules({ realtime: true, offline: false })
+    sessionState.value = { ...signedOut, user: user(7) }
     globalThis.fetch = (() => Promise.resolve(Response.json({ id: 7 }))) as typeof fetch
   })
 
@@ -811,7 +813,7 @@ describe("the start-up reads of a page whose socket module is on", () => {
       groups,
       advance: advanceGroupCursor,
       flushOutbox: refresh,
-      selection: { refresh },
+      selection: { refresh, groupId: signal<string | null>(null) },
       notifications: { refresh },
       profile: { refresh: () => Promise.resolve(void marker++) },
       members: { groupId: signal(null), refresh },

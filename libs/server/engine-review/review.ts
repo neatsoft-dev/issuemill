@@ -16,12 +16,12 @@
  * @module
  */
 import type postgres from "postgres"
-import { issueHeader, REVIEW_AGENT } from "@server/engine-queue/issue-origin.ts"
+import { issueHeader, originLabel, REVIEW_AGENT } from "@server/engine-queue/issue-origin.ts"
 import { RunMode } from "@domain/engine"
 import { type } from "arktype"
 import { delay } from "@std/async"
 import { DEPLOY_MARKER_MAX_MS, guard, readOwnPause } from "@server/engine-queue/+lib.ts"
-import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
+import { readProjectGroupHold } from "@server/engine-settings/groups.ts"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { checkoutOf, ownerRepo } from "@server/engine-settings/install.ts"
 import {
@@ -142,7 +142,7 @@ export interface ReviewDeps {
   deployRefusal(onRunning: () => void): Promise<string | null>
   /** Why the new engine is paused (`engine_pause`), or null. */
   ownPause(): Promise<string | null>
-  /** Why the group of the account a run in `cwd` signs in as reached its daily limit, or null. */
+  /** Why the group of the project a run in `cwd` is of reached its daily limit, or null. */
   groupHold(cwd: string): Promise<string | null>
   /** When the newest review in `cwd` that did not fail or hit the usage limit started, or null. */
   lastReview(cwd: string): Promise<Date | null>
@@ -160,10 +160,12 @@ export interface ReviewDeps {
   exists(path: string): Promise<boolean>
   /** Runs `deno task signals --days 1 --out <out>` in `cwd`, with a cleared environment. */
   signals(cwd: string, out: string): Promise<CommandAnswer>
+  /** Best-effort: ensures `labels` exist in `repo` before a review run starts. */
+  ensureLabels?(repo: string, labels: readonly string[]): Promise<void>
   /** Starts one run through the lifecycle. */
   start(input: StartInput): Promise<Outcome>
-  /** Runs `fn` while no other job runs it for `project`; a second caller waits. */
-  exclusive<T>(project: string, fn: () => Promise<T>): Promise<T>
+  /** A second caller with the same key waits until `fn` finishes. */
+  exclusive<T>(key: string, fn: () => Promise<T>): Promise<T>
   /** Runs `claude -p` in `cwd` with `args` and `brief` as its prompt, for a dry run. */
   ask(args: string[], brief: string, cwd: string): Promise<CommandAnswer>
   /** Tells the owner that a review could not start. */
@@ -173,7 +175,7 @@ export interface ReviewDeps {
 }
 
 /**
- * The first key of the job's per-project lock. Not the switch's `REVIEW_LOCK`, which the switch
+ * The first key of the review jobs' lock. Not the switch's `REVIEW_LOCK`, which the switch
  * holds as a transaction lock for its whole signals task.
  */
 const REVIEW_JOB_LOCK = 4_900_724
@@ -181,7 +183,7 @@ const REVIEW_JOB_LOCK = 4_900_724
 /**
  * The review's database reads and its lock. A review run is a run named `review` in read mode
  * that carries {@link pushRule}: `runs` has no kind column, and no other run carries that rule.
- * The lock is a session-level advisory lock per project on a connection of its own, so the
+ * The lock is a session-level advisory lock on a connection of its own, so the
  * database must be Postgres itself, not a pooler in transaction mode.
  */
 export function reviewReads(
@@ -208,10 +210,7 @@ export function reviewReads(
       }
     },
     ownPause: () => readOwnPause(sql, now()),
-    groupHold: async (cwd) => {
-      const { account } = await readRunAccount(sql, runProject(null, cwd))
-      return account === null ? null : await readAccountGroupHold(sql, account, now())
-    },
+    groupHold: (cwd) => readProjectGroupHold(sql, runProject(null, cwd), now()),
     lastReview: (cwd) => lastRunOf(sql, marked(), cwd),
     lastStarts: async () => {
       const rows = await sql<{ cwd: string; at: Date }[]>`
@@ -305,6 +304,8 @@ export interface RunnerNotes {
 /** The two-line header is public even when GitHub hides it in rendered Markdown. */
 export function reviewOrigin(source: `product` | `direction`): string {
   return `- Start new issues only with these two lines, once. Comments keep only the agent marker. ` +
+    `Add \`--label ${originLabel(source)}\` to new issues; if GitHub refuses that label, file ` +
+    `without it. ` +
     `Use your actual model name if known more precisely than the configured alias. ` +
     `Give the specific public reason in one short sentence in why. Escape JSON on one line. ` +
     `Include no names of clients or repositories, private text, raw prompts, account or session ` +
@@ -408,14 +409,19 @@ const day = (at: Date): string => at.toISOString().slice(0, 10)
 /** A project's name as the engine knows it: a short slug. */
 const ProjectName = type(/^[a-z0-9][a-z0-9._-]{0,99}$/)
 
-/** What the arguments ask for: the daily job, a dry run of one project, or a refusal. */
-export type ReviewArgs = { live: true } | { dry: string } | { refused: string }
+/** What the arguments ask for: the daily job, a dry run, a brief check, or a refusal. */
+export type ReviewArgs =
+  | { live: true }
+  | { dry: string }
+  | { checkBriefs: true }
+  | { refused: string }
 
-const USAGE = `usage: engine:review [--dry-run <project>]`
+const USAGE = `usage: engine:review [--dry-run <project> | --check-briefs]`
 
-/** Splits the arguments: none for the daily job, or `--dry-run <project>`. */
+/** Splits the arguments: none for the daily job, `--dry-run <project>`, or `--check-briefs`. */
 export function reviewArgs(args: readonly string[]): ReviewArgs {
   if (args.length === 0) return { live: true }
+  if (args.length === 1 && args[0] === `--check-briefs`) return { checkBriefs: true }
   if (args.length !== 2 || args[0] !== `--dry-run`) return { refused: USAGE }
   return ProjectName(args[1]) instanceof type.errors ? { refused: USAGE } : { dry: args[1] }
 }
@@ -534,6 +540,10 @@ async function live(deps: ReviewDeps): Promise<CommandAnswer> {
           if (`refused` in ready) throw new Error(ready.refused)
           stop = await engineStop(deps, deadline)
           if (stop) return `review: ${stop}`
+          if (!(await deps.reviews()).includes(project)) return `review ${project}: switched off`
+          const reason = await projectStop(deps, cwd)
+          if (reason) return `review ${project}: ${reason}`
+          await deps.ensureLabels?.(ownerRepo(project), [originLabel(`product`)]).catch(() => {})
           const { body } = await deps.start(
             reviewInput(ready.brief, ready.cwd, project, ready.host),
           )
@@ -573,13 +583,78 @@ async function dry(deps: ReviewDeps, project: string): Promise<CommandAnswer> {
   }
 }
 
-/** Runs the job or the dry run the arguments ask for; usage errors are exit 2. */
+/**
+ * Read-only preflight: checks every enabled project for its checkout and {@link SIGNALS_BRIEF}.
+ * Never runs project code or an agent, sends no notice, writes nothing, and never displays file
+ * contents, absolute paths, or raw errors.
+ */
+async function checkBriefs(deps: ReviewDeps): Promise<CommandAnswer> {
+  let projects: string[]
+  try {
+    projects = await deps.reviews()
+  } catch {
+    return { code: 1, text: `review: could not list enabled projects` }
+  }
+  if (projects.length === 0) return { code: 0, text: `review: no project has its review on` }
+  const lines: string[] = []
+  let failed = false
+  const fail = (line: string) => {
+    failed = true
+    lines.push(line)
+  }
+  for (const project of projects) {
+    if (ProjectName(project) instanceof type.errors) {
+      const safe = project.replace(/[\r\n\t]+/g, ` `)
+      fail(`review ${safe}: refused: not a project name`)
+      continue
+    }
+    let cwd: string
+    try {
+      cwd = projectCheckout(project)
+    } catch {
+      fail(
+        `review ${project}: checkout unavailable: verify ENGINE_CHECKOUTS and clone the repository`,
+      )
+      continue
+    }
+    let exists: boolean
+    try {
+      exists = await deps.exists(cwd)
+    } catch {
+      fail(`review ${project}: could not check checkout: check host permissions`)
+      continue
+    }
+    if (!exists) {
+      fail(
+        `review ${project}: missing checkout: clone the repository into the configured code root`,
+      )
+      continue
+    }
+    let brief: string | null
+    try {
+      brief = await deps.readText(`${cwd}/${SIGNALS_BRIEF}`)
+    } catch {
+      fail(`review ${project}: could not read ${SIGNALS_BRIEF}: verify it is a readable file`)
+      continue
+    }
+    if (brief === null) {
+      fail(`review ${project}: missing ${SIGNALS_BRIEF}: take Seed's self-improving feature first`)
+      continue
+    }
+    lines.push(`review ${project}: ok (${SIGNALS_BRIEF} available)`)
+  }
+  return { code: failed ? 1 : 0, text: lines.join(`\n`) }
+}
+
+/** Runs the job, dry run, or brief check the arguments ask for; usage errors are exit 2. */
 export async function main(args: readonly string[], deps: ReviewDeps): Promise<CommandAnswer> {
   const parsed = reviewArgs(args)
   if (`refused` in parsed) return { code: 2, text: parsed.refused }
   try {
+    if (`checkBriefs` in parsed) return await checkBriefs(deps)
     return `live` in parsed ? await live(deps) : await dry(deps, parsed.dry)
   } catch (error) {
+    if (`checkBriefs` in parsed) return { code: 1, text: `review: could not check briefs` }
     const line = `the review could not run: ${(error as Error).message}`
     return tellOwner(deps, DAILY_NOTICE, { code: 1, text: line }, `live` in parsed ? [line] : [])
   }

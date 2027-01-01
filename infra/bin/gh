@@ -54,8 +54,81 @@ if [ -z "$real" ]; then
   exit 127
 fi
 
-# From here on a trace would print the token, and only the real gh may get it: builtins only.
 set +x
+# Only worker calls carry a run id. The dispatcher has its own check. Check opaque GraphQL
+# bodies without opening the file or consuming stdin, before giving the real gh its token.
+run=${ENGINE_RUN_ID:-$AGENT_RUN_ID}
+if [ "${ENGINE_RUN_ID+x}${AGENT_RUN_ID+x}" ]; then
+  noun= verb= repo=${GH_REPO-} next= graphql= mutation= put= pulls= merge=
+  for arg do
+    if [ "$next" = repo ]; then
+      repo=$arg
+      next=
+      continue
+    fi
+    case $arg in
+      -R|--repo) next=repo; continue ;;
+      -R?*) repo=${arg#-R}; repo=${repo#=}; continue ;;
+      --repo=*) repo=${arg#--repo=}; continue ;;
+    esac
+    case $noun in
+      '') case $arg in -*|'') ;; *) noun=$arg ;; esac ;;
+      pr)
+        case $arg in
+          https://*/pull/*) repo=${arg%/pull/*}; repo=${repo#https://*/} ;;
+          -*|'') ;;
+          *) verb=${verb:-$arg} ;;
+        esac
+        [ "$verb" != merge ] || merge=1
+        ;;
+      api)
+        case ${arg%%\?*} in
+          graphql|*/graphql) graphql=1 ;;
+          *repos/*/pulls/*/merge*)
+            pulls=1
+            repo=${arg#*repos/}
+            repo=${repo%%/pulls/*}
+            ;;
+          *repos/*/merges)
+            merge=1
+            repo=${arg#*repos/}
+            repo=${repo%%/merges*}
+            ;;
+        esac
+        case $arg in
+          *mergePullRequest*|*enablePullRequestAutoMerge*|*enqueuePullRequest*|*query=@*|--input|--input=*) mutation=1 ;;
+          PUT|-*XPUT|-*X=PUT|--method=PUT) put=1 ;;
+        esac
+        ;;
+    esac
+  done
+  if [ "$merge" ] || [ "$pulls$put" = 11 ] || [ "$graphql$mutation" = 11 ]; then
+    # Keep only a literal repo slug. gh resolves placeholders itself in the caller's checkout.
+    case $repo in
+      *'{'*) repo=${GH_REPO-} ;;
+      github.com/*) repo=${repo#github.com/} ;;
+    esac
+    case $repo in *[!a-zA-Z0-9_./-]*|*/*/*|-*) exit 1 ;; esac
+    if ! result=$(
+      exec </dev/null 2>/dev/null
+      shim=$(readlink -f "$0") && cd "${shim%/infra/bin/gh}" &&
+        [ -n "$run" ] && [ -n "$ENGINE_DB_HOST" ] && [ -n "$ENGINE_DB_PORT" ] &&
+        /usr/bin/env -i PATH="$PATH" HOME="$HOME" ENGINE_RUN_ID="$run" \
+          DB_HOST="$ENGINE_DB_HOST" DB_PORT="$ENGINE_DB_PORT" \
+          /usr/bin/timeout 30 deno task engine:agent-run check-merge ${repo:+"$repo"}
+    ); then
+      case $result in
+        '{"success":false,"error":"manual merge required"}') reason='manual merge required' ;;
+        '{"success":false,"error":"no such project"}') reason='no such project' ;;
+        *) reason='could not verify merge permission' ;;
+      esac
+      echo "gh: Issuemill $reason" >&2
+      exit 1
+    fi
+  fi
+fi
+
+# From here on only the real gh may get the token: builtins only.
 file=$HOME/.config/issuemill/github.env
 if [ -z "$GH_TOKEN$GITHUB_TOKEN" ] && [ -n "$HOME" ] && [ -f "$file" ] && [ -r "$file" ]; then
   # Data in systemd's EnvironmentFile format, never sourced: the last GH_TOKEN line wins.

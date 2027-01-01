@@ -10,8 +10,8 @@
  * unless GitHub calls its `mergeStateStatus` `BEHIND`, which merges its base branch in after its
  * repository's merges. A head that can never report a required check, because the base branch
  * gained its workflow file after the branch left it, gets the base branch merged in too, as does
- * one that adds a migration while the base branch gained another since the branch left it. These
- * base merges run after the pass's merges, off the pass when the dispatcher gives `updates`. A
+ * one that adds a migration while the base branch gained an overlapping one since the branch left
+ * it. These base merges run after the pass's merges, off the pass when the dispatcher gives `updates`. A
  * running one holds back its own PR and the updates of those that are only `BEHIND`, which go one at
  * a time ({@link updateTurn}), and no merge. Only active projects enter the sweep. Outcomes are log
  * lines, and one PR's failure never stops the next.
@@ -19,7 +19,8 @@
  * @module
  */
 import type { FollowUpCause } from "@domain/engine"
-import { checkoutOf, install } from "@server/engine-settings/install.ts"
+import { isRepo } from "../../domain/engine/machine-names.ts"
+import { checkoutOf, install, issuemillRepo } from "@server/engine-settings/install.ts"
 import { pooledMap } from "@std/async"
 import {
   canceledWip,
@@ -51,6 +52,7 @@ import {
   type IssueClosure,
   type MainCommit,
   type MergeView,
+  pushedCommits,
   RED,
   RED_CHECK,
   Redelivered,
@@ -59,6 +61,15 @@ import {
 import { projectHold, projectStopped } from "./holds.ts"
 import { namesOf } from "./escapes.ts"
 import { MainMerged, type MergeMain } from "./merge-main.ts"
+import {
+  formMergeTrain,
+  isPushWait,
+  type MergeTrainGit,
+  settleActiveTrain,
+  type TrainHelpers,
+  type TrainReservation,
+} from "./merge-train.ts"
+import { NO_VERIFY_PUSH_MS, PUSH_MS } from "./scratch-tree.ts"
 import type { Inputs } from "./mirror.ts"
 import { closeNarrowed } from "./narrowed.ts"
 import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
@@ -210,6 +221,10 @@ export interface CheckRule {
   merging: boolean
   /** Opt into merging all waiting green PRs on the last finished green main build. */
   mergeAll?: boolean
+  /** Leave even green, gate-passed PRs for a person to merge. */
+  manualOnly?: boolean
+  /** Restart a failed push build on the default branch once on a known passing fault. */
+  restartMain?: boolean
 }
 
 /**
@@ -220,6 +235,7 @@ export const NO_RULE: CheckRule = { required: [], withoutCi: false, merging: fal
 
 /** Why a green PR of a project whose merging on green is off stays open for the person. */
 export const MERGING_OFF = `merging on green is off for this project`
+export const MANUAL_ONLY = `manual merge only`
 
 /** A gate-passed PR the dispatcher may merge. */
 export interface MergeCandidate extends GatePassed {
@@ -342,6 +358,20 @@ const hold = (why: string): Verdict => ({ act: MergeAct.Hold, why })
 
 /** The checks on a pull request's head, as `statusCheckRollup` gives them. */
 export type Rollup = NonNullable<MergeView[`statusCheckRollup`]>
+
+/** Only after the setting changes, retire old browser reports and superseded request jobs. */
+export function activeChecks(pr: Pick<MergeCandidate, `pr` | `checks`>, checks: Rollup): Rollup {
+  const [required] = pr.checks.required
+  if (
+    pr.checks.required.length !== 1 || required !== `ci/woodpecker/pr/ci` ||
+    !isRepo(repoOf(pr.pr), issuemillRepo())
+  ) return checks
+  const ready = checks.some((check) => check.context === required)
+  return checks.filter((check) =>
+    check.context !== `ci/woodpecker/pr/ci-browser` &&
+    !(ready && isWip(check))
+  )
+}
 
 export const isWip = (check: Rollup[number]) =>
   check.context === `ci/woodpecker/pr/ready` ||
@@ -580,16 +610,18 @@ export function checksHold(rollup: Rollup, rule: CheckRule): string | null {
 }
 
 /**
- * Why the default branch holds the PR, or `null` when it allows the merge. The newest commit with a
- * finished rollup decides ({@link deciding} passes over a canceled or superseded one), so a newer
- * one still running does not hold it. A red main lets only its fix issue's PR through
+ * Why the default branch holds the PR, or `null` when it allows the merge. Only checks of pushed
+ * code count ({@link pushedCommits}). The newest commit whose checks finished decides
+ * ({@link deciding} passes over a canceled or superseded one), so a newer one still running does
+ * not hold it. A red main lets only its fix issue's PR through
  * ({@link MergeCandidate.fixesRedMain}), and a main that says nothing holds every PR.
  */
 function mainHold(main: MainRead, pr: MergeCandidate): string | null {
   if (`error` in main) return `main could not be read: ${main.error}`
-  const at = deciding(main.commits)
+  const commits = pushedCommits(main.commits)
+  const at = deciding(commits)
   if (at === null) return `no commit of main has finished checks`
-  const { oid, state } = main.commits[at]
+  const { oid, state } = commits[at]
   if (state === MAIN_GREEN) return null
   if (!RED.includes(state!)) return `main reports ${state} at ${oid.slice(0, 7)}`
   if (pr.fixesRedMain) return null
@@ -601,8 +633,8 @@ function mainHold(main: MainRead, pr: MergeCandidate): string | null {
  * one whose rollup finished. `null` when none has. A commit with a newer one whose pipeline was
  * only canceled ({@link canceled}) is skipped, since that says nothing about main, and so is one
  * whose failed checks all passed on a newer commit ({@link superseded}). Merge on green holds by
- * this; the live red main (`live-red-main.ts`) also follows each failed check by name, so its row
- * can outlast the hold.
+ * this over {@link pushedCommits}; the live red main (`live-red-main.ts`) also follows each failed
+ * check by name, so its row can outlast the hold.
  */
 export function deciding(commits: readonly MainCommit[]): number | null {
   const at = commits.findIndex((commit, i) =>
@@ -638,7 +670,7 @@ export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Ve
     const title = view.title.slice(WIP.length).trim()
     return title ? { act: MergeAct.DropWip, title } : hold(`its title is only ${WIP}`)
   }
-  const rollup = view.statusCheckRollup ?? []
+  const rollup = activeChecks(pr, view.statusCheckRollup ?? [])
   const urls = rollup.every(isWip) ? null : redChecks(rollup)
   if (urls) return { act: MergeAct.Red, urls }
   // Unrelated checks can report even when Woodpecker never received the webhook.
@@ -704,6 +736,16 @@ export enum RedAct {
    * default branch's tip then, so a head held stuck is tried again only once that tip moved.
    */
   BaseTried = 14,
+  /**
+   * A merge train containing this PR at this head failed CI; the head returns to the ordinary
+   * single-PR queue instead of forming another train.
+   */
+  TrainFailed = 15,
+  /**
+   * A merge train containing this PR at this head closed after cancelled/stopped CI; repeated closes
+   * mark {@link RedAct.TrainFailed} so the same heads never loop indefinitely.
+   */
+  TrainCancelled = 16,
 }
 
 /** Where the lead run of a red head stands, as {@link RedHeads.lead} reads it. */
@@ -753,6 +795,11 @@ export interface RedHeads {
   claim(pr: string, head: string, act: RedAct, item: string, batch?: Restarts): Promise<boolean>
   /** CI progress, {} after checks end, null for a live legacy claim, undefined for a fresh head. */
   restarts(pr: string, head: string): Promise<Restarts | null | undefined>
+  /** The restart row for `pr` at `head`, or `null` when none was recorded. */
+  restartRecord(
+    pr: string,
+    head: string,
+  ): Promise<{ restarts: Restarts | null; at: Date; ended: boolean } | null>
   /** Only pending pipelines may start sending. Only a sender may record the answer. */
   advance(
     pr: string,
@@ -805,7 +852,7 @@ export interface RoomState {
   items: readonly QueueItem[]
   inputs: Pick<
     Inputs,
-    `ceiling` | `limits` | `running` | `stops` | `accounts` | `accountHolds` | `groupHolds`
+    `ceiling` | `limits` | `running` | `stops` | `groupPauses` | `accountHolds` | `groupHolds`
   >
   /** The lead runs this pass starts already. */
   started: readonly Slot[]
@@ -815,7 +862,7 @@ export interface RoomState {
 
 /**
  * The room the queue's own starts left, checked in the queue's order: the stop holds every lead run
- * on a red pipeline; the project's stop and its account's or group's hold (`projectHold`) hold it;
+ * on a red pipeline; the project's stop and its group's holds (`projectHold`) hold it;
  * the ceiling and the project limits count the lead runs as they start (`room.ts`); a running run
  * that works on the item holds it last, since that reads GitHub. Pure but for its count of what
  * it took and the overlap's reads.
@@ -870,12 +917,15 @@ export interface ConflictHold {
 
 /** What merge on green needs from the machine. */
 export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployRefusal`> {
+  /** Read again immediately before sending a merge, even on a queued pass. */
+  manualOnly(project: string): Promise<boolean>
   locked?: (repo: string, work: () => Promise<void>) => Promise<void>
   /**
-   * The one repository this pass merges in: nothing kept of another one is pruned, cleared or
-   * given a lane. Without it, every repository's.
+   * The repositories this pass searched and merges in: nothing kept of another one is pruned,
+   * cleared or given a lane, and what is kept of these is cleared also with no candidate. Without
+   * it, every repository's, and with no candidate nothing is cleared but the deferred PRs.
    */
-  only?: string
+  only?: readonly string[]
   /** Deferred PRs keyed by ref, oldest first. */
   deferred?: Map<string, string>
   github: GitHub
@@ -888,6 +938,8 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   startLead(item: BriefItem, cause: FollowUpCause): Promise<LeadStart>
   /** Merges a conflicting PR's base branch into it (`merge-main.ts`). */
   mergeMain: MergeMain
+  /** Git operations for automatic merge trains (`merge-train.ts`); absent disables trains. */
+  mergeTrain?: MergeTrainGit
   /** Conflicting heads whose repair could not start, kept across passes. */
   conflictHolds?: Map<string, ConflictHold>
   /** PRs whose red head awaits diagnosis, kept across dispatcher passes. */
@@ -950,13 +1002,21 @@ interface MergeSweep extends MergeDeps {
   unread: Set<string>
   /** Whether an issue of an updated PR holds its merge ({@link ownerHolds}), read once. */
   ownerHolds: Map<string, Promise<boolean>>
+  /** Base branch reserved by an active refreshed merge train in this lane. */
+  trainReserve?: TrainReservation | null
 }
 
 /**
- * How long a branch update keeps its repository's turn ({@link updateTurn}): counted while it runs,
- * and again from its push while the new head's checks run. A full CI run takes about 20 minutes.
+ * How long a pushed branch update keeps its repository's turn ({@link updateTurn}) while the new
+ * head's checks run. A full CI run takes about 20 minutes.
  */
 export const UPDATE_TURN_MS = 45 * 60_000
+/**
+ * How long a running one keeps it: its push, which runs the pre-push hook where the project may
+ * merge with no CI, and 30 minutes for the steps before that.
+ */
+const updateRunMs = ({ withoutCi }: CheckRule) =>
+  (withoutCi ? PUSH_MS : NO_VERIFY_PUSH_MS) + 30 * 60_000
 
 /** How the gate comment {@link mergeBase} posts after a push begins, before the base's name. */
 const UPDATE_COMMENT = `<!-- agent -->\nThe engine merged `
@@ -1060,7 +1120,8 @@ async function updateTurn(
   // A running one counts even when its PR is no candidate of this pass.
   let first = [...deps.updates ?? []].find(([ref, update]) =>
     ref !== pr.pr && repoOf(ref) === repo &&
-    turnLasts(updateBegan.get(update) ?? deps.now().getTime(), deps)
+    deps.now().getTime() - (updateBegan.get(update) ?? deps.now().getTime()) <
+      updateRunMs(pr.checks)
   )?.[0]
   // An updated PR can be missing from the pass, such as until the gate sweep finds its new head.
   const lane = deps.lanes.get(repo) ?? []
@@ -1339,7 +1400,7 @@ async function settleRed(
       await deps.redHeads.has(pr.pr, pr.head, RedAct.Retaken) &&
       await deps.redHeads.lead(pr.pr, pr.head, pr.item) === LeadState.Ended
     ) {
-      const seen = snapshotRollup(pr.head, deps.snapshots.get(pr.pr))
+      const seen = snapshotRollup(pr.head, deps.snapshots.get(pr.pr), pr)
       const key = seen && redKey(pr.head, seen.checks)
       if (key) deps.diagnosed?.set(pr.pr, { key, at: deps.now().getTime() })
       return awaitsDiagnosis(head)
@@ -1686,8 +1747,8 @@ function offPass(
  * What to do about `pr`, read fresh as `view`, which is behind its base branch
  * (`mergeStateStatus === "BEHIND"`, or `gh pr merge` failed as out of date), or, for `reason`, can
  * never report a required check without it ({@link gainedCheck}) or adds a migration while the
- * base branch gained another ({@link GitHub.migrationsGained}): merge its base branch into its
- * branch (`merge-main.ts`). A stopped merge starts a stuck lead run once per head, and records the
+ * base branch gained an overlapping one ({@link GitHub.migrationsGained}): merge its base branch
+ * into its branch (`merge-main.ts`). A stopped merge starts a stuck lead run once per head, and records the
  * base branch's tip ({@link RedAct.BaseTried}). A stuck head is merged again only once that run
  * ended or never began, and the tip moved.
  * Without `reason` it waits for its turn ({@link updateTurn}). It waits while CI is full, and runs
@@ -2150,6 +2211,7 @@ async function settleBehindPull(
   const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor, pr.listedAs)
   const why = await issuesHold(deps, pr, issues)
   if (why) return [`${pr.pr} held: ${why}`]
+  if (pr.checks.manualOnly) return [`${pr.pr} held: ${MANUAL_ONLY}`]
   if (!pr.checks.merging) return [`${pr.pr} held: ${MERGING_OFF}`]
   return [`${pr.pr} ${await settleBehind(pr, view, deps, reason)}`]
 }
@@ -2168,12 +2230,25 @@ async function tipOf(repo: string, deps: MergeSweep): Promise<string | undefined
   return `commits` in main ? main.commits[0]?.oid : undefined
 }
 
-/** The library workflow uses the same name for PRs and pushes. */
-export function pushContext({ required }: CheckRule): string {
-  return required.includes(`ci/woodpecker/pr/woodpecker`) &&
-      !required.includes(`ci/woodpecker/pr/ci`)
-    ? `ci/woodpecker/push/woodpecker`
-    : `ci/woodpecker/push/ci`
+/**
+ * The library workflow uses the same name for PRs and pushes. Issuemill keeps Woodpecker push CI
+ * on `main` even when its PR check is GitHub Actions `ci`.
+ */
+export function pushContext({ required }: CheckRule, repo?: string): string {
+  if (
+    required.includes(`ci/woodpecker/pr/woodpecker`) &&
+    !required.includes(`ci/woodpecker/pr/ci`)
+  ) {
+    return `ci/woodpecker/push/woodpecker`
+  }
+  if (
+    repo !== undefined && !isRepo(repo, issuemillRepo()) &&
+    required.includes(`ci`) &&
+    !required.some((name) => name.startsWith(`ci/woodpecker/pr/`))
+  ) {
+    return `ci`
+  }
+  return `ci/woodpecker/push/ci`
 }
 
 /** Whether the last finished push permits the merge trial to pass a pending or missing build. */
@@ -2200,7 +2275,7 @@ async function pushHold(
   deps: MergeSweep,
 ): Promise<{ why: string } | { why: null; tip?: string }> {
   const repo = repoOf(pr.pr)
-  const name = pushContext(pr.checks)
+  const name = pushContext(pr.checks, repo)
   const held = deps.pushes.get(repo)
   if (held) return { why: held }
   if (
@@ -2248,13 +2323,21 @@ async function pushHold(
  * The check state and checks of `pull` at the gated head `head`, or `null` when the snapshot is of
  * another head or does not hold every check by name.
  */
-export function snapshotRollup(head: string, pull: ReturnType<MergeSweep[`snapshots`][`get`]>) {
+export function snapshotRollup(
+  head: string,
+  pull: ReturnType<MergeSweep[`snapshots`][`get`]>,
+  pr?: MergeCandidate,
+) {
   if (!pull || pull.headRefOid !== head || pull.commits.nodes.length !== 1) return null
   const { oid, statusCheckRollup: rollup } = pull.commits.nodes[0].commit
   if (oid !== head || rollup?.contexts.pageInfo?.hasNextPage !== false) return null
   const checks = rollup.contexts.nodes
   if (checks.some((check) => !(check.name ?? check.context))) return null
-  return { state: rollup.state, checks }
+  const active = pr ? activeChecks(pr, checks) : checks
+  if (active.length === checks.length) return { state: rollup.state, checks }
+  // A partial rollup needs a fresh read unless the retained statuses already prove green.
+  if (!active.length || !active.every((check) => GREEN.includes(checkState(check)))) return null
+  return { state: MAIN_GREEN, checks: active }
 }
 
 /** Whether a {@link snapshotRollup} succeeded and {@link checksHold} nothing back under `rule`. */
@@ -2298,7 +2381,7 @@ async function snapshotDecision(
     pull.title.startsWith(WIP) || pull.comments.pageInfo.hasNextPage ||
     gatePassedHead(pull.comments.nodes) !== pr.head
   ) return null
-  const rollup = snapshotRollup(pr.head, pull)
+  const rollup = snapshotRollup(pr.head, pull, pr)
   if (!rollup) return null
   // A red main can hold a green head for days before any fresh read.
   if (isGreen(rollup, pr.checks)) await deps.redHeads.recordEnd(pr.pr, pr.head, true)
@@ -2367,7 +2450,7 @@ async function cleanupPipelines(pr: MergeCandidate, checks: Rollup, deps: MergeS
  * ({@link issuesHold}), then by its project's switch ({@link MERGING_OFF}), and merged at its head
  * even when that lacks main's newest commits unless GitHub calls its `mergeStateStatus` `BEHIND`.
  * A head that can never report a required check ({@link gainedCheck}) is treated as `BEHIND`, and
- * so is one that adds a migration while the base branch gained another
+ * so is one that adds a migration while the base branch gained an overlapping one
  * ({@link GitHub.migrationsGained}), asked right before the merge.
  * A live head its checks hold past {@link MAX_PENDING_MS}, counted from the first sweep that saw them
  * hold it, or whose merge GitHub refused {@link MAX_MERGE_FAILURES} times ({@link mergeRefused}),
@@ -2389,7 +2472,7 @@ async function settlePull(
   const lead = await deps.redHeads.lead(pr.pr, pr.head, pr.item)
   if (lead === LeadState.Live) return [`${pr.pr} ${tookHead(pr.head.slice(0, 7))}`]
   // Whatever holds a head the snapshot shows not red, its red pipeline is no longer unread in a row.
-  const listed = snapshotRollup(pr.head, deps.snapshots.get(pr.pr))
+  const listed = snapshotRollup(pr.head, deps.snapshots.get(pr.pr), pr)
   if (defer.includes(Defer.Merge) && listed && !RED.includes(listed.state)) {
     await deps.redHeads.release(pr.pr, pr.head, RedAct.PipelineUnread)
   }
@@ -2399,7 +2482,7 @@ async function settlePull(
     if (noRoom) {
       // A green head needs no lead run to land, so it goes on to the fresh read, which decides.
       const pull = deps.snapshots.get(pr.pr)
-      const seen = snapshotRollup(pr.head, pull)
+      const seen = snapshotRollup(pr.head, pull, pr)
       if (!seen || !isGreen(seen, pr.checks) || pull?.mergeable === `CONFLICTING`) {
         return [`${pr.pr} ${noRoom}`]
       }
@@ -2422,7 +2505,7 @@ async function settlePull(
   if (defer.includes(Defer.Fresh)) return Defer.Fresh
   const view = await deps.github.mergeView(pr.pr)
   deps.inspected?.(pr.pr, view)
-  const rollup = await mergeChecks(view, deps.ci)
+  const rollup = activeChecks(pr, await mergeChecks(view, deps.ci))
   // Read from the checks: `verdict` holds a red head for other reasons before it calls it red.
   const red = !rollup.every(isWip) && redChecks(rollup)
   if (view.headRefOid === pr.head && !red) {
@@ -2520,10 +2603,16 @@ async function settlePull(
     return await settleBehindPull(pr, view, deps)
   }
   if (defer.includes(Defer.Merge)) return Defer.Merge
+  if (pr.checks.manualOnly) return [`${pr.pr} held: ${MANUAL_ONLY}`]
   const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor, pr.listedAs)
   const why = await issuesHold(deps, pr, issues)
   if (why) return [`${pr.pr} held: ${why}`]
   if (!pr.checks.merging) return [`${pr.pr} held: ${MERGING_OFF}`]
+  if (!pr.fixesRedMain && deps.trainReserve && view.baseRefName === deps.trainReserve.base) {
+    return [
+      `${pr.pr} held: waiting for refreshed merge train ${deps.trainReserve.pr} on ${deps.trainReserve.base}`,
+    ]
+  }
   const push = await pushHold(pr, view, main, deps)
   if (push.why !== null) return [`${pr.pr} held: ${push.why}`]
   const tip = push.tip ?? (await deps.github.defaultTip(repo)).oid
@@ -2532,8 +2621,8 @@ async function settlePull(
     const because = `main changed a file of this PR that the branch does not have yet`
     return await settleBehindPull(pr, view, deps, because)
   }
-  // The head's checks ran without the migrations the base gained since, so the two were never
-  // applied together. A failed read throws, which holds the PR.
+  // The head's checks ran without the migrations the base gained since, so two that overlap were
+  // never applied together. A failed read throws, which holds the PR.
   const migrations = await deps.github.migrationsGained(
     repo,
     view.baseRefName,
@@ -2547,6 +2636,7 @@ async function settlePull(
       `after the branch was cut`
     return await settleBehindPull(pr, view, deps, because)
   }
+  if (await deps.manualOnly(projectOf(pr.item))) return [`${pr.pr} held: ${MANUAL_ONLY}`]
   let error = await deps.github.mergePull(pr.pr, pr.head).then(() => null, messageOf)
   // The answer can be lost after GitHub merged: a fault that is no refusal is checked once.
   if (error !== null && !BEHIND_ERROR.test(error) && !mergeRefused(error)) {
@@ -2612,6 +2702,7 @@ async function issuesHold(
   { github, pulls: openPulls, observed }: MergeSweep,
   { pr, listedAs, fixesRedMain }: MergeCandidate,
   issues: readonly string[],
+  ignoreRef?: string,
 ): Promise<string | null> {
   const said = <W extends string | null>(answer: Issues, why: W): W => {
     observed?.(pr, { issues: answer })
@@ -2629,7 +2720,7 @@ async function issuesHold(
   openPulls.set(repo, pulls)
   for (const other of pulls) {
     const ref = `${repo}#${other.number}`
-    if (ref === pr || other.author?.login !== install().owner) continue
+    if (ref === pr || ref === ignoreRef || other.author?.login !== install().owner) continue
     const same = prIssues(ref, other.closingIssuesReferences, null, listedAs)
       .find((i) => issues.includes(i))
     if (same) return said(Issues.Owner, `${ref} is open for the same issue ${same}`)
@@ -2715,9 +2806,11 @@ export async function mergeGreen(
   const deferred = ports.deferred ?? new Map<string, string>()
   const open = candidates.filter((pr) => pr.stopped === null).sort(gateOrder)
   const active = new Map(open.map((pr) => [pr.pr, pr.head]))
-  // A tick between sweeps passes no candidates, which says nothing about any PR.
-  const judged = candidates.length > 0
-  const inScope = (ref: string) => ports.only === undefined || ref.split(`#`)[0] === ports.only
+  // A tick between sweeps passes no candidates, which says nothing about any PR. A pass scoped to
+  // repositories searched them, so none left there means their PRs are gone.
+  const judged = candidates.length > 0 || ports.only !== undefined
+  const inScope = (ref: string) =>
+    ports.only === undefined || ports.only.includes(ref.split(`#`)[0])
   for (const [ref, { head }] of ports.conflictHolds ?? []) {
     if (judged && inScope(ref) && active.get(ref) !== head) ports.conflictHolds!.delete(ref)
   }
@@ -2858,11 +2951,68 @@ export async function mergeGreen(
   open.sort(redFixFirst)
   let left = 0
   let inspected = 0
+  const trainHelpers: TrainHelpers = {
+    readMain: (repo) => readMain(repo, deps),
+    mainHold,
+    pushHold: (pr, view, main) => pushHold(pr, view, main, deps),
+    issuesHold: (pr, issues, ignoreRef) => issuesHold(deps, pr, issues, ignoreRef),
+    async checks(pr, view) {
+      const rollup = activeChecks(pr, await mergeChecks(view, deps.ci))
+      return { rollup, hold: checksHold(rollup, pr.checks) }
+    },
+    hasTrainFailed: (pr, head) => deps.redHeads.has(pr, head, RedAct.TrainFailed),
+    async markTrainFailed(pr, head) {
+      await deps.redHeads.tally(pr, head, RedAct.TrainFailed)
+    },
+    tallyTrainCancelled: (pr, head) => deps.redHeads.tally(pr, head, RedAct.TrainCancelled),
+    tallyPending: (pr, head) => deps.redHeads.tally(pr, head, RedAct.Pending),
+    tallyMergeFailed: (pr, head) => deps.redHeads.tally(pr, head, RedAct.MergeFailed),
+    async leadLive(pr, head, item) {
+      return await deps.redHeads.lead(pr, head, item) === LeadState.Live
+    },
+    cachedView: (pr) => deps.views.get(pr),
+    sourceState(pr) {
+      const view = deps.views.get(pr)
+      if (view) return view
+      const snap = deps.snapshots.get(pr)
+      if (!snap) return undefined
+      return {
+        state: snap.state,
+        isDraft: snap.isDraft,
+        title: snap.title,
+        headRefOid: snap.headRefOid,
+        labels: snap.labels?.nodes,
+      }
+    },
+    recordTrainMerged(repo, rule, tip) {
+      if (tip) {
+        const bases = deps.previousBases?.get(repo) ?? []
+        deps.previousBases?.set(repo, [...bases, tip].slice(-20))
+        if (!rule.mergeAll) deps.pushes.set(repo, `waiting for the previous merge's push`)
+      }
+      deps.commits.delete(repo)
+      deps.pulls.delete(repo)
+      deps.merged.add(repo)
+    },
+    markSourceMerged(pr, view) {
+      deps.observed?.(pr, { merged: true })
+      deps.views.set(pr, { ...view, state: `MERGED` })
+      deps.updated.delete(pr)
+    },
+    mainTip: (repo) => tipOf(repo, deps),
+  }
   /** One repository's PRs in inspection order, one at a time; a branch update off the pass is not. */
   const lane = async (
     repo: string,
     open: MergeCandidate[],
   ) => {
+    const train = await settleActiveTrain(repo, open, deps, trainHelpers)
+    const laneDeps: MergeSweep = train.reservedBase
+      ? { ...deps, trainReserve: train.reservedBase }
+      : deps
+    if (train.riding.size > 0) {
+      open = open.filter((pr) => pr.fixesRedMain || !train.riding.has(pr.pr))
+    }
     // An update changes the PR's head, so nothing is decided about it before the update ends.
     const updating = open.filter((pr) => deps.updates?.has(pr.pr))
     for (const pr of updating) {
@@ -2909,7 +3059,7 @@ export async function mergeGreen(
     const fresh: MergeCandidate[] = []
     for (const pr of open) {
       if (stopped()) return
-      const answer = await settleOrLog(pr, deps, [...first, Defer.Fresh])
+      const answer = await settleOrLog(pr, laneDeps, [...first, Defer.Fresh])
       if (!queued.has(pr.pr)) waiting.delete(pr.pr)
       if (answer === Defer.Fresh) fresh.push(pr)
       else {
@@ -2934,7 +3084,7 @@ export async function mergeGreen(
       const early = views.get(pr.pr)
       if (early) readAhead.set(pr.pr, early)
       deferred.delete(pr.pr)
-      record(pr, await settleOrLog(pr, deps, first))
+      record(pr, await settleOrLog(pr, laneDeps, first))
       // A turn that did not read it leaves it to no later step.
       readAhead.delete(pr.pr)
       views.delete(pr.pr)
@@ -2948,12 +3098,14 @@ export async function mergeGreen(
     const bySlot = (a: MergeCandidate, b: MergeCandidate) => gateOrder(a, b) || byPosition(a, b)
     merging.sort(bySlot)
     if (stopped()) return
+    const pushHeld: MergeCandidate[] = []
     for (const [i, pr] of merging.entries()) {
       // A push hold costs no read, so it is logged even past the time limit.
       const held = deps.signal?.aborted ? undefined : deps.pushes.get(repo)
       if (!held && stopped()) return
       if (held) {
         deps.log(oneLine(`${SOURCE}: ${pr.pr} held: ${held}`))
+        if (!pr.checks.mergeAll && isPushWait(held)) pushHeld.push(pr)
         record(pr, null)
         continue
       }
@@ -2966,7 +3118,13 @@ export async function mergeGreen(
           continue
         }
       }
-      const answer = await settleOrLog(pr, deps, [Defer.Unknown, Defer.Behind, Defer.Conflict])
+      const pushBefore = deps.pushes.get(repo)
+      const answer = await settleOrLog(pr, laneDeps, [Defer.Unknown, Defer.Behind, Defer.Conflict])
+      const pushAfter = deps.pushes.get(repo)
+      if (
+        answer === null && !pr.checks.mergeAll && pushAfter && pushAfter !== pushBefore &&
+        deps.views.get(pr.pr)?.state !== `MERGED` && isPushWait(pushAfter)
+      ) pushHeld.push(pr)
       record(pr, answer)
       // Our merge made GitHub call the other PRs UNKNOWN, so the rest wait without a read.
       if (answer === Defer.Unknown && deps.merged.has(repo)) {
@@ -2979,13 +3137,27 @@ export async function mergeGreen(
       await deps.wait(UNKNOWN_WAIT_MS)
       for (const [i, pr] of unknown.entries()) {
         if (stopped()) return
-        const answer = await settleOrLog(pr, deps, [Defer.Behind, Defer.Conflict])
+        const answer = await settleOrLog(pr, laneDeps, [Defer.Behind, Defer.Conflict])
         record(pr, answer)
         const late = answer !== null &&
           [Defer.Behind, Defer.NeedsBase, Defer.OutOfDate].includes(answer)
         if (!trial && late && deps.merged.has(repo)) {
           behind.push(...unknown.slice(i + 1).map((pr) => ({ pr, outOfDate: false })))
           break
+        }
+      }
+    }
+    if (!train.active && !train.closed && deps.mergeTrain && !deps.signal?.aborted) {
+      const pool = [...behind.map(({ pr }) => pr), ...pushHeld]
+      if (pool.length >= 2) {
+        const trained = await formMergeTrain(repo, pool, deps, trainHelpers)
+        if (trained.size > 0) {
+          for (let i = behind.length - 1; i >= 0; i--) {
+            if (trained.has(behind[i].pr.pr)) {
+              remaining.delete(behind[i].pr)
+              behind.splice(i, 1)
+            }
+          }
         }
       }
     }
@@ -3031,10 +3203,10 @@ export async function mergeGreen(
       }
       // After a merge of this pass GitHub calls the others UNKNOWN for a moment.
       const defer = waited || !deps.merged.has(repo) ? [] : [Defer.Unknown]
-      if (await settleOrLog(pr, deps, defer, outOfDate) !== Defer.Unknown) continue
+      if (await settleOrLog(pr, laneDeps, defer, outOfDate) !== Defer.Unknown) continue
       waited = true
       await deps.wait(UNKNOWN_WAIT_MS)
-      await settleOrLog(pr, deps, [], outOfDate)
+      await settleOrLog(pr, laneDeps, [], outOfDate)
     }
     yieldLane()
   }

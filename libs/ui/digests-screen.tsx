@@ -9,7 +9,7 @@
  * @module
  */
 import { Fragment, type JSX } from "preact"
-import { useEffect, useRef, useState } from "preact/hooks"
+import { useEffect, useRef } from "preact/hooks"
 import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
 import { CopyButton } from "@spy4x/preact-ui/copy-button"
@@ -32,7 +32,7 @@ import {
   ReadFailure,
   ROW_LINK,
 } from "./engine-parts.tsx"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { useWaited } from "./notes/notes-screen.tsx"
 import type { Navigate } from "./shell/progressive.tsx"
 
 /** Every fixed string of the two pages, in the spec's words. */
@@ -69,17 +69,13 @@ export type DigestsMoreState = `idle` | `loading` | `failed`
 const LINE_WIDTHS = [`w-3/4`, `w-full`, `w-5/6`, `w-2/3`]
 
 /**
- * Nothing for {@link SKELETON_DELAY_MS}, then `rows` skeleton cards, or `lines` text lines for a
+ * Nothing for a fast read, then `rows` skeleton cards, or `lines` text lines for a
  * digest's body.
  */
 function Loading(
   { label, rows, lines }: { label: string; rows?: number; lines?: number },
 ): JSX.Element {
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const shown = useWaited(true)
   return (
     <div role="status" aria-label={label} data-e2e="digests-loading">
       {!shown

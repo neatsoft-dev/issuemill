@@ -13,6 +13,17 @@ export const WorkstationCpu = type({
 
 export type WorkstationCpu = typeof WorkstationCpu.infer
 
+export const WorkstationCpuBody = type({
+  "+": `reject`,
+  value: WorkstationCpu,
+  expected: WorkstationCpu,
+})
+
+export interface WorkstationCpuChange {
+  previous: WorkstationCpu
+  settings: WorkstationCpu
+}
+
 interface WorkstationState {
   /** Logical CPUs online before applying the shared quota. */
   onlineCpus: number
@@ -21,6 +32,28 @@ interface WorkstationState {
   paused: boolean
   /** Last applied percentage, independent of edits to the selected budget. */
   lastPercent: number | null
+}
+
+type Mode = `focus` | `normal` | `away`
+
+/** The budget that applies and why; `mode` is null when none is chosen now. */
+export type WorkstationMode =
+  | { mode: null; reason: `unconfigured` | `paused` }
+  | { mode: Mode; reason: `manual` | `unlocked` | `locked` | `logged-out` | `unreadable` }
+
+/** Which budget the saved selection and the desktops ask for. */
+export function workstationMode(
+  selection: WorkstationCpu[`selection`],
+  { configured, sessions, paused }:
+    & Pick<WorkstationState, `sessions` | `paused`>
+    & { configured: boolean },
+): WorkstationMode {
+  if (!configured) return { mode: null, reason: `unconfigured` }
+  if (paused) return { mode: null, reason: `paused` }
+  if (selection !== `automatic`) return { mode: selection, reason: `manual` }
+  if (!sessions || sessions.includes(`unknown`)) return { mode: `normal`, reason: `unreadable` }
+  if (sessions.includes(`unlocked`)) return { mode: `normal`, reason: `unlocked` }
+  return { mode: `away`, reason: sessions.length ? `locked` : `logged-out` }
 }
 
 /**
@@ -37,10 +70,9 @@ export function workstationQuota(
   }
 
   let percent: number
-  if (!paused && settings.selection !== `automatic`) {
-    percent = settings[settings.selection]
-  } else if (!paused && sessions && !sessions.includes(`unknown`)) {
-    percent = sessions.includes(`unlocked`) ? settings.normal : settings.away
+  const chosen = workstationMode(settings.selection, { configured: true, sessions, paused })
+  if (chosen.mode !== null && chosen.reason !== `unreadable`) {
+    percent = settings[chosen.mode]
   } else {
     if (lastPercent !== null && !percentOfHost.allows(lastPercent)) {
       throw new RangeError(`Invalid last active CPU percentage`)

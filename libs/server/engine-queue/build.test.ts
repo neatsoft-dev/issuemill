@@ -5,6 +5,7 @@ import {
   anyIssueClosed,
   BLOCKER_STATES_MAX,
   dropClosedWaiting,
+  hasRetiredBacklog,
   queueBlockers,
   refreshBlockers,
   replan,
@@ -1247,6 +1248,71 @@ Deno.test(`a same-repository blocker whose claim is fresh is not queued`, async 
   fake.labeled.set(`acme/shop#3`, [[`2026-11-12T04:00:00Z`]])
   expect(await run([])).toEqual([])
   expect([...rows.items.keys()]).toEqual([`acme/shop#1`])
+})
+
+Deno.test(`a p5-someday blocker a focus item waits on is still queued first as an unblock item`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`acme/oko#5`, fake.view(issue(5, [`p5-someday`]), `acme/oko`))
+  const rows = rowsOf(
+    item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: [`acme/oko#5`] }),
+  )
+  const lines = await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW)
+  expect(lines).toEqual([`queued acme/oko#5 first: acme/shop#1 waits on it`])
+  expect(rows.items.get(`acme/oko#5`)).toMatchObject({
+    rank: 0,
+    source: `unblock:acme/shop#1`,
+    status: QueueStatus.Queued,
+  })
+})
+
+Deno.test(`hasRetiredBacklog detects unstarted retired rows and stops once replan drops them`, () => {
+  const rows = rowsOf(
+    item(`acme/shop#1`, { source: `backlog:p4-low` }),
+    item(`acme/shop#2`, { source: `backlog:p5-someday` }),
+    item(`acme/shop#3`, { source: `backlog` }),
+  )
+  expect(hasRetiredBacklog(rows.items.values(), NO_MERGES)).toBe(true)
+  replan(rows, [{ issue: `acme/shop#3`, title: `new`, source: `backlog` }], NO_MERGES)
+  for (const ref of [`acme/shop#1`, `acme/shop#2`]) {
+    expect(rows.items.get(ref)).toMatchObject({
+      status: QueueStatus.Dropped,
+      reason: `no longer a candidate`,
+    })
+  }
+  expect(rows.items.get(`acme/shop#3`)!.status).toBe(QueueStatus.Queued)
+  expect(hasRetiredBacklog(rows.items.values(), NO_MERGES)).toBe(false)
+})
+
+Deno.test(`hasRetiredBacklog ignores retired rows that replan keeps`, () => {
+  const stuck = {
+    source: `backlog:p4-low`,
+    reason: `PR https://github.com/acme/shop/pull/9 cannot merge automatically`,
+  }
+  const rows = rowsOf(
+    item(`acme/shop#1`, {
+      source: `backlog:p4-low`,
+      merges: [{ pr: `acme/shop#1`, head: `a`.repeat(40) }],
+    }),
+    item(`acme/shop#2`, { source: `backlog:p4-low` }),
+    item(`acme/shop#3`, stuck),
+    item(`acme/shop#4`, { source: `backlog:p4-low` }),
+    item(`acme/shop#5`, { source: `backlog:p4-low` }),
+    item(`acme/shop#6`, { source: `backlog:p5-someday`, status: QueueStatus.Claimed }),
+    item(`acme/shop#7`, { source: `backlog:p4-low` }),
+  )
+  const merges = { mergeAfter: [`acme/shop#2`], mergeStopped: [] }
+  const releasing = [`acme/shop#4`]
+  const watching = new Set([`acme/shop#5`])
+  const fullList = [{
+    repo: `acme/shop`,
+    issues: Array.from({ length: ISSUES_MAX }, (_, i) => issue(100 + i)),
+  }]
+  expect(hasRetiredBacklog(rows.items.values(), merges, releasing, watching, fullList)).toBe(false)
+  replan(rows, [], merges, releasing, watching, fullList)
+  for (const n of [1, 2, 3, 4, 5, 7]) {
+    expect(rows.items.get(`acme/shop#${n}`)!.status, `#${n}`).toBe(QueueStatus.Queued)
+  }
+  expect(rows.items.get(`acme/shop#6`)!.status).toBe(QueueStatus.Claimed)
 })
 
 for (const status of [QueueStatus.Claimed, QueueStatus.Blocked, QueueStatus.Done]) {

@@ -74,7 +74,9 @@ in, so before that every `gh` call of a unit gets `HTTP 401`. The units that run
 dispatcher, the engine update, the transcript import, the daily report, the nightly docs check and
 the numbers issue) read
 `GH_TOKEN` from `~/.config/issuemill/github.env` instead. Without the file they fall back to
-the keyring, and each pass logs one line that starts with `github: GH_TOKEN is unset`.
+the keyring, and each pass logs one line that starts with `github: GH_TOKEN is unset`. The
+dispatcher then also starts a `gh` process for each read it would make over HTTP, so passes are
+slower ([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)).
 
 Write the file once, while logged in, and again after each `gh auth login` or `gh auth refresh`,
 which replace the token. Run it in your own shell, never inside a run, whose `gh` answers with the
@@ -178,6 +180,8 @@ shadow mode, which every project is
 until it has a `queue_projects` row with `shadow = false`, starts nothing. For a project off shadow
 mode the pass starts a lead run per `start` row, and only while `runs-dashboard.service` reads
 `inactive` or `failed`. The unit's `PATH` holds `~/.local/bin`, where both Claude launchers live.
+It also keeps the [shared CPU quota](engine-runs.md#shared-cpu-budget) of the runs, reading the
+desktops' locks with `loginctl`.
 
 Install or refresh it; `restart` makes a running dispatcher load the new code:
 
@@ -213,8 +217,9 @@ chain, and the dispatcher exits once the chain in hand has finished its phase in
 pass does the rest. The old engine is untouched either way. A stop or a restart, such as the
 deploy's, exits 0 and sends no push: the unit's `KillMode=mixed` signals only `deno task`, which
 hands the dispatcher one SIGTERM. systemd waits up to 25 minutes (`TimeoutStopSec`) for it: a push
-may take 15. That covers a push running when the stop comes, or one that starts within about 10
-minutes of it.
+may take 15, and the push of a merge of main, which may take 60, gets at most 15 more once asked to
+stop. That covers a push running when the stop comes, or one that starts within about 10 minutes of
+it.
 
 ### When the dispatcher stops
 
@@ -239,8 +244,9 @@ shows why:
   `systemctl --user start issuemill-engine-dispatcher.service`.
 - **It hangs.** Outside a pass, each poll pings the unit's watchdog with
   `systemd-notify`. A pass pings it at the start and every 10 minutes for its first 2 hours.
-  If a merge chain part (merges, release steps or pushes) runs for 2 hours, all pings stop
-  until that part ends. The journal says
+  If any merge chain job (a repository's merges or release steps, or the shared recovery/push
+  chain) runs for 2 hours, all pings stop until that job ends. Other repositories keep merging
+  meanwhile. The journal says
   `dispatcher: merge chain running past 2 hours, the watchdog is no longer told` once per hung
   part. After 30 minutes without a ping, systemd kills and restarts the dispatcher and
   `ExecStopPost=` sends `issuemill: dispatcher hung` through `deno task engine:push` alone.
@@ -349,6 +355,10 @@ product's checkout, in `infra/envs/.env.signals`, not in the engine's env file. 
 cannot start, the job sends you one [notice](engine-pushes.md) naming the project and the reason.
 From a shell, turn it on with `deno task engine:settings set review on --project seed`
 ([settings](#read-and-change-the-settings)).
+Before starting the timer or service, run the read-only preflight
+`deno task engine:review --check-briefs` to check for missing checkouts or
+`infra/agents/self-improve.md` briefs; it verifies brief availability only
+([engine-review.md](engine-review.md#enginereview)).
 
 Install or refresh it:
 
@@ -442,6 +452,8 @@ python3 -I infra/scripts/scan-preview.test.py
 
 The first preview treats every input as changed. Pass `--since FULL_COMMIT_ID` to compare
 against an earlier commit, or add `--seed PATH` on a product to exclude unchanged Seed files.
+Both previews also take `--manifest` instead of those two flags: it reads the whole
+`scan-inputs.py` JSON from stdin, so they scan exactly that commit.
 Bubblewrap isolates the scanners from the network, environment and checkout. They receive
 committed sources through a pipe. Dryer compares the full corpus at similarity 0.82 or higher
 (minimum four lines and 20 syntax nodes). Only pairs touching changed files appear. Complexity
@@ -449,22 +461,41 @@ starts at one and counts Crapper's TypeScript decisions separately for each nest
 Only scores above 30 appear when the function's own text changed or is new in that file.
 A failed preview exits nonzero. Check the tools and cache before retrying.
 
-For a separate mutation preview, cache any other public imports the tests need with the same
-`DENO_DIR` and flags above. Keep that directory dedicated to public dependencies. The preview
-lets tests read only a disposable snapshot of committed TypeScript files, Deno configuration
-and JSON under `fixtures/`. It skips hidden paths and symlinks, lockfiles and type checking.
+The two packages above cover the scanner's own tests. Before scanning Seed, use a clean, trusted
+checkout at the same commit as its local `origin/main`. With network access, cache its public test
+dependencies using the same Deno version as the preview. Repeat when dependencies change. Keep
+private packages and credentials out of this directory.
+
+```sh
+(
+  cd ../seed || exit 1
+  git ls-files -z '*.test.ts' '*.test.tsx' |
+    grep -ziE '(^|[/_.-])(sign[-_]?in|tokens?|billing|validate[-_]address|address[-_]validation|email/address)([/_.-]|$)' |
+    DENO_DIR="$tools/deno" xargs -0 deno cache --frozen-lockfile --node-modules-dir=none
+)
+```
+
+Back in Issuemill, run the preview offline. Tests can read only a disposable snapshot of committed
+TypeScript files, Deno configuration, package manifests, the root `deno.lock` and fixture JSON.
+The preview freezes that lock when present and skips hidden paths, symlinks and type checking.
+The two `ws` environment probes return `undefined`. Tests have no host environment, write, network
+or subprocess access.
 
 ```sh
 python3 -I infra/scripts/scan-mutations.test.py
-python3 -I infra/scripts/scan-mutations.py ../seed --since FULL_COMMIT_ID
+python3 -I infra/scripts/scan-mutations.py ../seed
 ```
 
 The same `--since` and `--seed` options apply. Mutator changes one site at a time on added or
 edited lines in sign-in, token, billing and address validation paths (including `email/address`).
 Only files with a sibling `.test.ts` or `.test.tsx` qualify. One Deno process at a time runs
-with read access to that snapshot, with 10 seconds per test file and 120 seconds
-for the sandbox. JSON `survivors` lists each missed change by file and line. A failing original
-test reports `Baseline failed`. Missing dependencies, timeouts and runner errors fail the preview.
+with 10 seconds per invocation and two hours for the sandbox. JSON `survivors` lists each missed
+change by file and line. An uncaught error reported for a test counts as a failure and kills
+the mutation that triggered it. If an original test fails, cannot load, times out or runs no cases,
+stderr names the skipped test and the preview continues. If every baseline is skipped, the
+preview fails. If a mutation times out, stderr names its file and line. The preview skips that
+mutation and continues with the next site. Runner errors and the two-hour sandbox limit still
+fail the preview.
 If the sandbox fails or returns an incomplete report, stdout stays empty and the command exits
 nonzero. The last stderr line is JSON with `incomplete: true`, `survivors` from completed files and
 `remaining` source paths. Never file findings or advance a checkpoint from a failed preview.
@@ -489,26 +520,67 @@ On Linux, overlapping calls for the same ledger return `None` before reading it.
 returns the `scan-inputs.py` manifest. An unchanged commit or empty change list returns `None`.
 Otherwise `scan(manifest)` must return all three lists (`duplicates`, `complexity`, `survivors`).
 The pass saves and returns that report. Errors propagate and leave the last success retryable.
-Pass `dry_run=True` to leave the ledger untouched. No timer or scanner is wired here.
-Run `python3 -I infra/scripts/scan-weekly.test.py` for the offline cases.
+Pass `dry_run=True` to leave the ledger untouched. The Sunday job below saves its results.
+
+For the real previews, `inputs_for(repo, seed)` returns the `inputs` callback and
+`scan_for(repo)` returns the `scan` callback. `scan` runs both previews one after the other on the
+same manifest, allowing 10 minutes for the first and 130 minutes for mutations. Pass `seconds` to
+override both limits. Skipped tests appear on stderr even on success. A failed preview raises an
+error that names it and carries its stderr. The last line is JSON with `incomplete: true` and the
+lists of any preview that did complete.
+
+For a manual dry run, which saves, reviews and files nothing:
+
+```sh
+python3 -I infra/scripts/scan-weekly.py ../seed LEDGER
+```
+
+`LEDGER` is the project's SQLite file and need not exist. Add `--seed PATH` on a product. The
+command prints the report as JSON, or `null` when nothing changed or another pass holds the ledger.
+On failure stdout stays empty, the error goes to stderr and the exit code is nonzero.
+
+Run `python3 -I infra/scripts/scan-weekly.test.py` for the offline cases. They need bubblewrap and
+Deno, but not the scanner tools.
 
 ### Review saved findings
 
-Call `review(path, repo, search, run, seconds=budget)` from the same module with the project
-ledger path and trusted Git root. Zero seconds or `dry_run=True` skips even opening the ledger.
-Empty queues cost nothing. The first nonempty attempt reserves the project's UTC ISO week
-before reading sources. Missing objects, failed searches, runner errors and invalid replies
-leave findings pending for next week. Repair missing or oversized inputs before retrying.
+Call `review(path, repo, search, run, seconds=budget)` from `scan-state.py` with the project
+ledger path and trusted Git root, or call `review_project(path, repo, project, ...)` from
+`infra/scripts/scan-review.py`, which wires live read-only callbacks:
 
-The caller supplies two read-only callbacks. `search(evidence)` checks existing project issues
-and returns up to 16,384 characters of matches (empty string for none). `run(evidence, matches,
-seconds)` must enforce the positive whole-second timeout and treat all inputs as untrusted
-data. Neither callback may edit files or issues. No provider or timer is connected here.
+- `search_for(project, owner=<login>, seconds=30, gh="gh")` runs `gh issue list` with a scrubbed
+  environment (no database secrets), filters results in Python to issues authored by `owner`,
+  ranks them by token overlap with the batch evidence, and caps output at 16,384 characters.
+- `reviewer_for(repo, model="sonnet", effort="medium", budget_usd=1.0, max_turns=3, ...)` starts
+  a read-only, toolless `engine:run` (`--mode read --no-tools --deadline <seconds>s --budget-usd
+  <budget_usd> --max-turns <max_turns> --brief -`), waits within the remaining wall-clock budget,
+  and calls `stop <id> --now` on timeout or unexpected wait failure. Briefs escape `<` inside
+  `<scan_evidence>` and `<existing_issues>` as `\u003c` and stay within 512 KiB.
 
-Evidence maps each identity to its saved commit, kind, row and list of source excerpts
-(left then right for duplicates, one reported line otherwise). Each attempt reads at most
-20 pending rows in insertion order, up to 1 MiB per blob, and sends at most 256 KiB of JSON.
-Oversized findings stay pending while smaller findings in the batch can proceed.
+For a manual dry run that opens no ledger and starts neither `gh` nor `engine:run`:
+
+```sh
+python3 -I infra/scripts/scan-review.py REPO LEDGER PROJECT --owner OWNER --seconds 300 --budget-usd 1.0
+```
+
+Budget and retry behavior:
+
+- Zero seconds or `dry_run=True` skips opening the ledger and spends nothing. Empty queues cost
+  nothing.
+- The first nonempty attempt reserves the project's UTC ISO week before reading sources. Each
+  project gets at most one review attempt per UTC ISO week (default 300s deadline, `$1` cap,
+  3 turns, no built-in tools).
+- Each attempt takes up to 20 pending findings from the front of the queue. It moves them
+  behind the other findings before reading sources. New arrivals join behind them.
+- Missing objects or lines, unreadable sources and oversized findings stay pending. The job
+  prints each skipped identity and reason to stderr and reviews what fits. If nothing fits,
+  the attempt fails. Failed searches, runner errors, timeouts and invalid replies also spend
+  the week and leave the batch pending.
+
+Evidence maps each identity to its saved commit, kind, row and list of source excerpts.
+Duplicates include both reported ranges, left then right. Survivors include the reported
+line. Complexity findings include up to 40 lines starting at the reported line.
+Each blob is limited to 1 MiB and the whole batch to 256 KiB of JSON.
 Return a dictionary with each real identity exactly once, following this example.
 
 ```json
@@ -524,28 +596,83 @@ without installing the preview tools.
 
 ### File reviewed groups
 
-Call `file_issues(path, project, lookup, create)` with the same ledger and its trusted project
-(Seed for the Seed ledger). Never derive the target from a proposal. `dry_run=True` skips the
-ledger and both callbacks. Each pass checks the oldest 20 unresolved groups, including older
+Load `infra/scripts/scan-filing.py` with `runpy.run_path`. Call
+`file_project(path, project, owner=login)` with the same ledger and its trusted owner and
+repository (`spy4x/seed` for the Seed ledger). This can create real issues. Never derive the
+target from a proposal. `dry_run=True` returns zero without opening the ledger or running
+commands. Each pass checks the oldest 20 unresolved groups, including older
 reviews. Each project can reserve three new issues per UTC ISO week. Run again next week for
 overflow. Keep completed reviews immutable and retain the ledger across runs.
 
-Supply bounded engine callbacks. Treat the whole group as untrusted data.
+The callbacks for `scan-state.py`'s `file_issues` read owner-authored issues including closed
+ones through `gh api graphql`. Lookup stops on incomplete history, over 20,000 issues or a
+three-minute deadline. It compares the exact marker and matches proposals locally against
+titles, bodies and previous weekly proposals, ignoring case and whitespace. Only the exact
+marker can confirm an interrupted send. Each new `p4-low` issue carries the weekly origin
+and marker. Gitleaks checks the original proposal and outgoing title and body before submission.
 
-- `lookup(project, marker, group)` returns `True` for an owner-authored matching issue, including
-  closed issues. Check the exact marker as well as existing coverage. Return `False` for no
-  match and raise on failure. A failed lookup stops this pass without sending the group.
-- `create(project, marker, group, priority)` submits one `p4-low` issue with the weekly scan origin
-  and exact marker after the engine's secret checks. Return `True` on success, `False` only for
-  confirmed noncreation, and raise on uncertainty. Never retry the send inside this callback.
+The return value is the project's confirmed total for the current UTC ISO week. Use it as
+a replacement total on retry. Failures raise. Read `filed_count(path, week)` (for example,
+`week="2026-53"`) to recover partial results from the ledger.
 
 A confirmed rejection frees the slot for another pass. An interrupted send keeps its charge
-and marker in `filings`. Rerun to reconcile it. Even a negative search cannot trigger another
-send. If it stays unresolved, stop all callers and verify the exact marker against the engine's
+and marker in `filings`. Groups with the same rendered proposal stay pending while that charge
+is unresolved. Other proposals can still file. Rerun to reconcile the original marker. Once
+confirmed, its saved proposal covers later matches even if the issue was edited or history is
+stale. If it stays unresolved, stop all callers and verify the exact marker against the engine's
 submission history. Only with proof the request never created an issue and cannot still finish,
 delete that marker's row where `resolved = 0` and rerun. Otherwise leave it reserved.
 
 Run `python3 -I infra/scripts/scan-filing.test.py` to exercise the callbacks offline.
+
+## Sunday code scans
+
+The optional user timer starts at 06:00 local time on Sunday and catches up after downtime.
+Install the [preview tools](#preview-weekly-code-findings-offline) and the engine first. Check
+GitHub sign-in, Gitleaks and the engine accounts. This job can run paid reviews and file issues.
+From the installed checkout, verify and install it with:
+
+```sh
+systemd-analyze --user verify infra/systemd/issuemill-engine-scan.service infra/systemd/issuemill-engine-scan.timer
+systemd-analyze calendar 'Sun *-*-* 06:00'
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-scan.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-scan.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now issuemill-engine-scan.timer
+systemctl --user list-timers issuemill-engine-scan.timer
+```
+
+For a manual pass or retry, run `systemctl --user start issuemill-engine-scan.service`.
+Check `systemctl --user status issuemill-engine-scan.service --no-pager` and
+`~/.local/state/issuemill/scans/status.json`. Run
+`systemctl --user disable --now issuemill-engine-scan.timer` to stop future passes.
+An active pass continues. Overlapping passes share one lock.
+
+Only registered live projects under `ENGINE_OWNER` run. Zero or missing lead limits are
+uncapped. Before each stage the job checks for a pause, project stop, account or group hold,
+deployment or active old engine. It checks the mapped main checkout's origin and reads the
+local `origin/main` snapshot without fetching. A snapshot with `.seed/commit` needs the mapped
+Seed checkout to exclude identical files. Refresh the tracking refs before a manual pass.
+
+After a rename, the job accepts a new origin only when GitHub confirms the registered name
+redirects to the same owner's repository matching the checkout folder. The old folder may link
+directly to that sibling. Review, filing and the ledger use the confirmed name. Registrations for
+the same repository share one pass and one status row under the first eligible registered name.
+Seed still needs an exact origin.
+
+Projects run in sequence for up to 18 hours total. Each gets 145 minutes for inputs and both
+previews, ten minutes for review and ten for filing. The ledger limits above still apply,
+including one 300-second, $1 review attempt and three new issue reservations per UTC ISO week.
+
+Keep the per-project SQLite files in the scans directory. A retry checks the cursor and
+processes pending findings or proposals even without new changes. A spent review reservation
+waits for next week. An uncertain send needs marker confirmation. A failed stage leaves other
+projects eligible. The atomic status file records the starting UTC ISO `week`, UTC `updated`
+timestamp and `projects` keyed by repository. Each row has `scanned` (cursor advances this pass),
+`findings` (all saved identities), `pending` (undecided), `reviewed` (completed reviews that week),
+`filed` (confirmed issues charged that week) and `proposals` (unresolved groups). A nonempty
+`retry` array marks an unfinished or failed stage, or a settings or checkout failure at the
+top level. Missing counts are unknown. Check the timestamp after an interrupted run.
 
 ## The weekly direction review
 
@@ -679,11 +806,8 @@ What to expect during a hotfix or retry:
 
 - If the timer fires during a long hotfix, the service fails immediately. Both use
   `flock -n` so two passes cannot update the same checkout at once.
-- If the pinned tip drops out of the 20 newest main commits during the run, the hotfix
-  cannot verify its checks. Only the hourly release can look up the push directly for an
-  older commit it already verified.
-- A green push lets the updater retry a failed manual browser check. To release the tip,
-  the push and the combined checks must both be green at the end.
+- A green push lets the updater retry a failed manual browser check. Both hourly and
+  hotfix releases check the exact SHA if it leaves the 20 newest main commits.
 - If a retest times out, the hourly release cannot use that SHA's earlier success while
   the new result is pending. The retest could still fail and revoke that success.
 - A missing pipeline stays pending because a temporary outage can look the same. The next
@@ -706,8 +830,14 @@ main checkout, or a branch switch there, no longer stops a deploy, as it did for
 `git clone` over SSH; a clone that fails fails the pass. Each pass copies the age key,
 `.age/key.txt`, from the main checkout (`issuemill` in `ENGINE_CODE_ROOT`, read from the
 installation's `infra/envs/.env`) into the clone when the two differ, mode 0600, so a rotated key
-follows, and then runs `deno task env:decrypt` there, so a key that cannot decrypt fails the pass
-before it gathers or deploys; with no key there, the clone keeps the one it has.
+follows, and then decrypts the prod env file (via `deno task env:decrypt` when `ENGINE_ENV_REPO` is
+unset, or from `ENGINE_ENV_REPO` and `ENGINE_ENV_FILE_IN_REPO` into `$checkout/infra/envs/.env.prod`
+at mode `0600` without copying any `.age` file into the app checkout), so a key that cannot decrypt
+fails the pass before it gathers or deploys; with no key there, the clone keeps the one it has.
+When `ENGINE_ENV_REPO` and `ENGINE_ENV_FILE_IN_REPO` are both set, the pass clones that repository
+to `~/.local/share/issuemill/env-repo` (or verifies its `origin` matches `ENGINE_ENV_REPO`, fetches,
+and fast-forwards `@{u}` on later passes) and requires the file path to be a relative path inside
+the repository with no unencrypted values or line breaks after decryption.
 The `.age/` folder is gitignored, so the
 copy leaves the clone clean. The state file below does not depend on the checkout, so the first
 pass in a new clone does not redeploy the deployed commit. Every push of a pass runs the
@@ -739,15 +869,41 @@ Each pass, `deno task engine:update`:
    saves the hour, pipeline number, SHA and last green SHA in
    `~/.local/state/issuemill/hourly-suite.json`. Each timer pass polls for up to 45 minutes.
    A restarted pass resumes that pipeline. A completed red or green tip waits for a new commit.
-3. Verifies the pipeline number, event, branch and SHA, server checks, integration, runtimes,
-   MPA, SPA, Lighthouse and both end-to-end shards. A failed suite opens or updates one
+
+   The timer's request names the steps that the changes since the last green commit need
+   (`AFFECTED_BASE` and `AFFECTED_SCOPES`, [the table](development.md#commands)). `check`,
+   `secrets` and `integration` always run. The four image steps are added when the last green
+   commit's images are not proven. The whole suite runs for a hotfix, without a green commit, when
+   nothing is deployed, when `infra/scripts/affected.ts` changed since the deployed commit, for a
+   path the table does not know, and whenever git cannot tell. Main can move before the run starts,
+   so the updater works the steps out again for the run's own SHA. If they hold one the request left
+   out, it starts one whole run and cancels the limited one, without an issue. `check` repeats the
+   same test in CI.
+3. Verifies the pipeline number, event, branch and SHA, and that every step the run named passed:
+   for the whole suite, server checks, integration, runtimes, MPA, SPA, Lighthouse and both
+   end-to-end shards. A failed suite opens or updates one
    `p1-critical` issue with failed tests and a comparison since the last green. It never holds
    merges. The ordinary push and nightly repair rules still apply.
-4. Selects the newest suite success with a green push, even if a newer commit failed, could
-   not start or is still running after the deadline. Rechecks the rollback hold and push.
+
+   The hourly `manual` pipeline retries failed browser tests once (`--retries=1` in `browser` and
+   `e2e-full`). Passed or failed, the updater reads the `browser` and both `e2e-full` logs for
+   tests Playwright lists as `flaky`: they failed, then passed on a retry. It records them on a
+   separate `p1-tooling` issue, `Repair flaky tests in Issuemill's hourly suite`, once per
+   pipeline. A second failure, incomplete suite, missing step id, unreadable or empty Playwright
+   log, or incomplete `N flaky` summary blocks the update.
+4. Selects the newest verified suite even if a newer commit failed, could not start or is still
+   running after the deadline. Rechecks the rollback hold and commit checks before deploying.
+   The push must pass unless GitHub reports exactly one `ci/woodpecker/push/ci` with `ERROR`
+   and `Pipeline was canceled`. That exception requires every other check to pass and the
+   same manual suite to have built the API, SPA, admin and MPA images successfully, or to have
+   left an image out because the changes since a proven commit do not reach it. The
+   updater saves image evidence by SHA in `hourly-suite.json`. Older records without it
+   still need a green push. An incomplete lookup cannot authorize deployment.
    The commit must advance the recorded live revision and allow a fast-forward from the clone.
    A commit already deployed or one that failed deployment twice is skipped.
-5. Fast-forwards to that exact commit, runs `deno task env:decrypt` and `deno task deploy`, which
+5. Fast-forwards to that exact commit, decrypts the prod env file (from `ENGINE_ENV_REPO` /
+   `ENGINE_ENV_FILE_IN_REPO` into `infra/envs/.env.prod` at mode `0600` with no `.age` file copied
+   into the checkout, or via `deno task env:decrypt` when unset) and runs `deno task deploy`, which
    reloads the units and restarts the dispatcher and the chat starter, and records the commit.
    When the first deploy exits 42 (`POSTGRES_UPGRADE_NEEDED`: an older Postgres major's data was
    never moved over, with no newer upgrade and no half-filled new directory), the pass runs
@@ -770,8 +926,7 @@ Each pass, `deno task engine:update`:
    When the deploy verifies that a newer commit is already live, the update reports and records
    that commit as deployed. The commit last tried remains the one the update requested.
 
-A commit turns green only when its push pipeline runs, so Woodpecker must not cancel a waiting
-push pipeline when the next merge lands: the repository's **Cancel previous pipelines** setting
+To avoid cancelling a waiting push when the next merge lands, **Cancel previous pipelines**
 leaves `push` off ([Activating a repository](woodpecker-ci-setup.md#activating-a-repository)).
 At the start of every pass the update checks that setting, removes only `push` if present and
 sends a notice after a successful change. If the read or write fails, the pass logs the failure
@@ -911,8 +1066,10 @@ priorities, the accounts signed in, the accounts paused now, each account's last
 usage reading with its age in minutes and
 whether the queue trusts it, each project's live and review switches,
 required checks, stop, lead limit and
-account, and each
-live group with its accounts, its projects, its daily limit and today's spend. It prints no env
+account, each
+live group with its accounts, its projects, its daily limit and today's spend, and the saved CPU
+budgets with the dispatcher's last check of them (`workstationCpu`, read only:
+[Shared CPU budget](engine-runs.md#shared-cpu-budget)). It prints no env
 value or token.
 
 From a shell on the host, set `DB_HOST=127.0.0.1 DB_PORT=5442` in front, as the other engine tasks
@@ -934,12 +1091,12 @@ deno task engine:settings set group-limit 100 --group NeatSoft
 administrator who is neither blocked nor deleted, the one `operator:create` made
 ([The operator](homelab.md#the-operator)). The row, the audit row and the change notice are the
 ones a set from the page writes, and the value is checked by the same rules with the same
-messages. Every setter but seven also gets the value just read as `expected`, so a value that
+messages. Every setter but eight also gets the value just read as `expected`, so a value that
 changed between the read and the set is refused, as on the page.
 `live`, `review`, `command`, `checks`,
-`merge-without-ci`, `merge-on-green` and `merge-all` take no `expected`:
+`merge-without-ci`, `merge-on-green`, `merge-all` and `manual-only` take no `expected`:
 they write the new value whatever the
-setting holds. The last four send only the field they change, so two of them run at once on one
+setting holds. The last five send only the field they change, so two of them run at once on one
 project both stay. A refusal, an unknown setting or project and a bad value print `"success":false`
 with the reason and exit 1, writing nothing. `set budget` is refused the same way: there is no
 engine-wide budget, and the message points to `set group-limit`. `on` and `off` count in any letter
@@ -970,6 +1127,7 @@ These take `--project <name or owner/repo>` too:
 | `checks`     | the required checks, comma-separated, replacing the list; `off` lists none |
 | `merge-without-ci` | `on` or `off`: whether a head with no checks may merge |
 | `merge-on-green` | `on` or `off`: whether merge on green merges the project's green PRs; off on a new project |
+| `manual-only` | `on` or `off` (CLI only). Leave all PRs for a person to merge, including release bumps. Default off. |
 | `merge-all` | `on` or `off` (CLI only). Merge every ready PR on the last finished green main push. Default off. See [Merge on green](queue-merge.md#merge-on-green). |
 | `stop`       | a reason; `off` clears the stop   |
 | `lead-limit` | a whole number, 0 for off         |

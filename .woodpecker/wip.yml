@@ -1,12 +1,5 @@
-# A pull request whose title starts with `[WIP]` runs only `check` and `secrets` (#81); ci.yml and
-# ci-browser.yml skip it and run in full once the title loses `[WIP]` (the top of ci.yml says
-# how). Woodpecker sets `CI_COMMIT_MESSAGE` to the pull request's title on a pull request. This
-# workflow reports `ci/woodpecker/pr/wip`, never `ci/woodpecker/pr/ci` or
-# `ci/woodpecker/pr/ci-browser`, so a commit pushed while the title starts with `[WIP]` has
-# neither. The repository is private and GitHub offers no branch protection on it, so only the
-# merge rule in AGENTS.md ("Merging") waits for both to be green. Putting `[WIP]` back without a
-# push runs nothing and keeps the earlier `ci/woodpecker/pr/ci` and `ci/woodpecker/pr/ci-browser`
-# statuses.
+# A [WIP] push reports ci/woodpecker/pr/wip. A ready PR must pass ci/woodpecker/pr/ci.
+# Woodpecker uses the PR title for CI_COMMIT_MESSAGE.
 #
 # Keep the check setup and secrets step in sync with ci.yml. Only a single empty commit
 # directly on the merge base can skip setup and check. The independent scan still runs.

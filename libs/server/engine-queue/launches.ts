@@ -1,4 +1,7 @@
 import type postgres from "postgres"
+import { announceEngineChange } from "@server/engine-events/change-notify.ts"
+import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
+import type { Runner } from "@server/engine-runs/runner.ts"
 import { claimParked } from "./store.ts"
 
 type Target = { parked: string } | { key: string }
@@ -23,6 +26,7 @@ async function settle(
 export function launchClaims(
   sql: postgres.Sql,
   locks: { reserve(): Promise<postgres.ReservedSql> },
+  runner: Runner,
 ) {
   const active = new Set<string>()
   let session: { connection: Promise<postgres.ReservedSql>; users: number } | undefined
@@ -65,14 +69,14 @@ export function launchClaims(
       }
     }
   }
-  return { launchClaim, reconcileLaunches: () => reconcileLaunches(sql, active) }
+  return { launchClaim, reconcileLaunches: () => reconcileLaunches(sql, active, runner) }
 }
 
 /**
  * Skip active launches. Read runs in a fresh statement after taking the lock, so a run committed
  * during the scan counts too. An interrupted pass leaves every unsettled id for the next pass.
  */
-async function reconcileLaunches(sql: postgres.Sql, active: Set<string>) {
+async function reconcileLaunches(sql: postgres.Sql, active: Set<string>, runner: Runner) {
   const pending = await sql<{ id: string; parked: boolean }[]>`
     SELECT pending_run_id AS id, true AS parked FROM tick_parked_events WHERE pending_run_id IS NOT NULL
     UNION ALL SELECT pending_run_id, false FROM recovery_claims WHERE pending_run_id IS NOT NULL`
@@ -81,8 +85,34 @@ async function reconcileLaunches(sql: postgres.Sql, active: Set<string>) {
     await sql.begin(async (tx) => {
       const [row] = await tx`SELECT pg_try_advisory_xact_lock(hashtextextended(${id}, 0)) AS locked`
       if (!row.locked) return
-      const runs = await tx`SELECT 1 FROM runs WHERE id = ${id}`
-      await settle(tx, parked, id, runs.length > 0)
+      const table = tx(parked ? `tick_parked_events` : `recovery_claims`)
+      const [claim] = await tx`SELECT 1 FROM ${table} WHERE pending_run_id = ${id} FOR UPDATE`
+      if (!claim) return
+      // Serialize with the lifecycle's Start event even if the launcher's session disconnected.
+      const [run] = await tx`SELECT status, worker_node,
+        result IS NOT NULL OR events_offset > 0 AS worked
+        FROM runs WHERE id = ${id} FOR UPDATE`
+      if (!run) return await settle(tx, parked, id, false)
+      // activeRuns may already have closed a missing unit before this pass.
+      if (
+        !run.worked && [RunStatus.Running, RunStatus.Failed, RunStatus.Stopped].includes(run.status)
+      ) {
+        const [start] = await tx`SELECT 1 FROM run_events
+          WHERE run_id = ${id} AND kind = ${RunEventKind.Start}`
+        if (!start) {
+          // Another machine's unit is not here, so this host cannot tell: the claim stays pending.
+          if (run.worker_node) return
+          const state = await runner.status(id)
+          if (!state) return
+          if (!state.alive) {
+            const closed = await tx`UPDATE runs SET status = ${RunStatus.Stopped}, ended_at = now()
+              WHERE id = ${id} AND status = ${RunStatus.Running}`
+            await announceEngineChange(tx, closed.count)
+            return await settle(tx, parked, id, false)
+          }
+        }
+      }
+      await settle(tx, parked, id, true)
     })
   }
 }

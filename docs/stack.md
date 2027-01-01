@@ -34,13 +34,14 @@ Defined in `infra/compose/`:
   then exits. The API and the worker wait for it to exit with 0 (`service_completed_successfully`),
   so a deploy never serves traffic on the old schema, and a failed migration fails the deploy. With
   nothing pending it changes nothing; the runner in `@spy4x/server/db` locks and checksums. A deploy
-  runs the same command from the new image before its files go live (`infra/scripts/deploy-migrate.ts`).
-  `tests/compose-migrate.test.ts` holds that order.
+  runs the same command from the new image before its files go live
+  (`infra/scripts/deploy-migrate.ts`). `tests/compose-migrate.test.ts` holds that order.
 - **Worker** - `apps/worker` in the API's image (same Dockerfile and build context) with its own
   command. It drains `outbox_events`, announces committed group changes with `pg_notify` (the API
   turns each into a live hint for other tabs) and sweeps expired idempotency keys hourly. No
   published port. It queries through PgBouncer ("Database connections" below). `WORKER_CPU_LIMIT`
-  and `WORKER_MEM_LIMIT` default to 0.5 CPU and 256M.
+  and `WORKER_MEM_LIMIT` default to 0.5 CPU and 1G. The memory must cover the worker and one
+  uploaded picture being decoded: [Memory](file-uploads.md#memory).
 - **Traefik** - reverse proxy, in `infra/compose/compose.proxy.yml`, started by
   `deno task proxy:start` in production and by `deno task dev` locally, unless a container named
   `traefik` already runs (another project's, or a shared one).
@@ -57,8 +58,7 @@ Defined in `infra/compose/`:
   with `monitoring` or `telemetry` there; alone it starts exporters nothing reads.
 - Images are pinned to a version tag, and PgBouncer's to a digest too, since every query passes
   through it, as is GlitchTip's, which runs its own migrations on start; change a pin on purpose,
-  not by a moving `latest`. The one moving tag is the nginx base of the SPA and admin images
-  (`nginx-unprivileged:stable-alpine`).
+  not by a moving `latest`. The SPA and admin app pin the same nginx version and digest.
 - Traefik router, service and middleware names all end in `-${PROJECT}`.
 
 ## Optional parts
@@ -110,17 +110,17 @@ connections to Postgres among them, lending one for each transaction.
 | postgres-exporter, backup         | Postgres    | 1 each                                    | Monitoring and `pg_dump`, outside the apps                     |
 | PgBouncer to Postgres             | Postgres    | `PGBOUNCER_POOL_SIZE` (20)                | Shared by every API process and worker                         |
 | A run's supervisor (`engine:run`) | Postgres    | 1 per running run                         | It runs on the host, where only Postgres' port is published    |
-| Other engine processes            | Postgres    | 1 each; 4 for dispatch; 2 for tick, import, docs, review and retro | They run on the host too                                       |
+| Other engine processes            | Postgres    | 1 each; 5 for dispatch; 2 for tick, import, docs, both reviews and retro | They run on the host too                                       |
 
 The other engine processes are the dispatcher (`engine:dispatch`, which also runs the tick), the
 chat starter (`engine:chat`), the timer jobs in `infra/systemd` (`engine:import`, `engine:mirror`,
 `engine:report`, `engine:retro`, `engine:docs`, `engine:review`, `engine:direction-review`), the
 failure notices' `engine:push`, and the commands a lead or the owner runs, such as
 `engine:agent-run` and `engine:settings`. Each takes its pool from `createHostSql`
-(`apps/api/services/db-direct.ts`). The dispatcher, `engine:tick`, `engine:import`, `engine:docs`,
-`engine:review` and `engine:retro` hold a lock on a connection of their own while they query, so
-they get a second one. The dispatcher opens a third for merge locks and a fourth for the locks of
-pending launches.
+(`libs/server/db/host-sql.ts`). The dispatcher, `engine:tick`, `engine:import`, `engine:docs`,
+`engine:review`, `engine:direction-review` and `engine:retro` hold a lock on a connection of their
+own while they query, so they get a second one. The dispatcher opens a third for merge locks, a
+fourth for the locks of pending launches and a fifth for its CPU control.
 
 An API query or transaction that finds all 10 connections busy waits up to 10 seconds for one
 (`queue_timeout` in `apps/api/services/db-pool.ts`). After that the driver rejects it with
@@ -129,20 +129,23 @@ An API query or transaction that finds all 10 connections busy waits up to 10 se
 PgBouncer accepts up to `PGBOUNCER_MAX_CLIENT_CONN` (200) connections from the apps. Postgres'
 connections, at most:
 
-- 42 that do not depend on runs: PgBouncer 20; the API's `LISTEN`, postgres-exporter, the backup,
-  `migrate` and a `psql` session 1 each (5); the dispatcher 4 and the chat starter 1 (5); every
-  timer job at once, as after a reboot, `engine:import`, `engine:retro`, `engine:docs` and
-  `engine:review` 2 each, `engine:mirror`, `engine:report` and `engine:direction-review` 1 each (11); and one failure
-  notice (1).
+- 44 that do not depend on runs: PgBouncer 20; the API's `LISTEN`, postgres-exporter, the backup,
+  `migrate` and a `psql` session 1 each (5); the dispatcher 5 and the chat starter 1 (6); every
+  timer job at once, as after a reboot, `engine:import`, `engine:retro`, `engine:docs`,
+  `engine:review` and `engine:direction-review` 2 each, `engine:mirror` and `engine:report` 1 each
+  (12); and one failure notice (1).
 - 2 for every run that runs: its supervisor, and the one command its agent runs at a time. This
   counts every kind of run: lead runs, chat runs, the daily retro, at most two docs runs
   (`engine:docs`) and one review run per project whose review is on (`engine:review`).
 
-With 64, that leaves room for 11 runs at once, 64 connections: a lead ceiling of 11 with no
-other run beside it. The lead ceiling counts only lead runs, and Limits allows up to 99 or none,
-so a higher ceiling, or more reviewed projects, needs `max_connections` raised again, 2 for each
-run more, and the memory settings must still fit `DB_MEM_LIMIT` (`tests/compose-postgres.test.ts`).
-Raise `max_connections` before raising `PGBOUNCER_POOL_SIZE`. PgBouncer restarts with `db`
+With 64, that leaves room for 10 runs at once, all 64 connections: a lead ceiling of 10 with no
+other run beside it. Postgres keeps 3 of the 64 for superusers (`superuser_reserved_connections`,
+its default), and every client here can use them only because it signs in as `DB_USER`, which the
+image creates as a superuser. The lead ceiling counts only lead runs, and Limits allows up to 99 or
+none, so a higher ceiling, or more reviewed projects, needs `max_connections` raised again, 2 for
+each run more, and the memory settings must still fit `DB_MEM_LIMIT`
+(`tests/compose-postgres.test.ts`). Raise
+`max_connections` before raising `PGBOUNCER_POOL_SIZE`. PgBouncer restarts with `db`
 (`depends_on.db.restart: true` in `compose.shared.yml`), so recreating the database container clears
 PgBouncer's DNS cache before the API and worker connect. The API reads PgBouncer's address
 from `DB_HOST` and Postgres' from `DB_DIRECT_HOST` and `DB_DIRECT_PORT`; with those unset, as in
@@ -208,7 +211,8 @@ at the version pinned in the Compose file, at its first start. Both databases ke
 `.volumes/victoriametrics` and `.volumes/victorialogs`. They write new data to disk once a minute,
 so an unclean kill loses up to about two minutes of it.
 
-**External**: use `telemetry` instead of `monitoring` in `COMPOSE_PROFILES` and name the other server:
+**External**: use `telemetry` instead of `monitoring` in `COMPOSE_PROFILES` and name the other
+server:
 
 ```sh
 COMPOSE_PROFILES=telemetry
@@ -297,6 +301,11 @@ rules have no data and the host's own disk rule watches the disk instead:
   responses and unexpected WebSocket request failures together.
 - **BillingWebhookFailures** - in 5 minutes, a project's `POST /api/webhooks/billing` returned
   HTTP 500 at least once or HTTP 400 at least twice. Check payment deliveries and the API log.
+- **QueueStalled** - the oldest due job has waited over five minutes. The Postgres exporter
+  reads the queue even when the worker stops. Check the worker logs and the System page.
+- **QueueUnreadable** - vmagent reports the Postgres target but the queue gauge has been
+  missing for two minutes. Check the exporter logs and database access. On a shared host,
+  update each project's exporter before installing these rules.
 - **DataDiskSpaceLow** - the disk holding `.volumes` (Postgres' data too) has under 2 GiB free
   for 10 minutes. The bundled VictoriaMetrics reports this about its own storage and vmagent
   scrapes it, so no host exporter is needed. It has data only in the bundled mode.
@@ -568,13 +577,13 @@ vertical, through per-service resource limits.
 
 CI is Woodpecker: `.woodpecker/ci.yml` on every pull request (`.woodpecker/wip.yml` runs
 `secrets` and, except on an empty claim, `check` while its title starts with `[WIP]`),
-push to `main`, version tag and nightly cron run on
-`main`, and the browser steps in `.woodpecker/ci-browser.yml`, at the same time, on all of them
-but a push to `main`. In the browser workflow, `browser` and `e2e-smoke` run together.
-Lighthouse measures alone in the next stage. The nightly run's whole browser suite, `e2e-full`, is
+push to `main`, hourly candidate, tag and nightly run. The browser workflow runs hourly,
+on tags and nightly. Tags run smoke alongside `browser`. Lighthouse measures alone in the next
+stage. Hourly and nightly runs include the whole browser suite, `e2e-full`, in
 `.woodpecker/e2e-nightly.yml`, in two shards after that workflow. See
 [woodpecker-ci-setup.md](woodpecker-ci-setup.md). A `v*` tag also publishes the images
-(`.woodpecker/release.yml`). Deploys are not wired up (`.woodpecker/deploy.yml.example`).
+(`.woodpecker/release.yml`). The [updater](homelab-engine-jobs.md#the-engine-update) deploys
+Issuemill.
 
 ## Conventions worth keeping
 

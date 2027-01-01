@@ -52,8 +52,8 @@ export function matchesClaudeAccount(account: string, command: string[] | null):
 }
 
 /**
- * The account `project` runs on, given the set ones by project, or `null` when it has none: such a
- * project belongs to no group and runs nothing (docs/engine-projects.md, "Groups").
+ * The account stored on `project`, given the set ones by project, or `null` when it stores none.
+ * The engine places runs on the project's group, not on this (docs/engine-projects.md, "Groups").
  */
 export const accountOf = (accounts: ReadonlyMap<string, string>, project: string): string | null =>
   accounts.get(project) ?? null
@@ -191,9 +191,8 @@ export interface ProjectGroupChange {
   previousAccount: string | null
 }
 
-/** Why nothing of a project starts while it has no account, so no group: it never falls back. */
-export const noAccount = (project: string): string =>
-  `Project ${project} belongs to no group and has no account`
+/** Why nothing of a project starts while it belongs to no group: it never falls back. */
+export const noAccount = (project: string): string => `Project ${project} belongs to no group`
 
 /** Why nothing of a project starts while its group is deleted: it runs again once it moves. */
 export const groupDeleted = (group: string): string => `Group ${group} was deleted`

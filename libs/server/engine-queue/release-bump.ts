@@ -41,7 +41,9 @@ import type postgres from "postgres"
 import { readBoundedJson } from "@spy4x/net/bounded-body"
 import type { GitHub } from "./github.ts"
 import type { Recipe } from "./recipe.ts"
-import { type Level, levelOf, rank, shippedIn, VERSION } from "./release-level.ts"
+import { batchGate, readBatch, RELEASE_TITLE } from "./release-batch.ts"
+import { recordBatches } from "./release-batch-record.ts"
+import { baseTagOf, type Level, levelOf, order, rank, shippedIn, VERSION } from "./release-level.ts"
 import { ISSUE_REF, projectOf } from "./refs.ts"
 import {
   inScratchTree,
@@ -56,6 +58,7 @@ import {
 import {
   announcing,
   FinalStop,
+  reason,
   type ReleaseHold,
   releaseHold,
   sqlStopSaves,
@@ -66,6 +69,8 @@ import {
 } from "./release-stop.ts"
 import { liveProjects } from "./store.ts"
 import { ANSWER_MAX_BYTES, JSR_TIMEOUT_MS } from "./wakes.ts"
+
+export { baseTagOf }
 
 /** How long the recipe's bump may run before `timeout` stops it. */
 export const BUMP_MS = 600_000
@@ -121,6 +126,8 @@ export interface BumpSaves extends StopSaves {
    * bump, `since` now, `attempts` 0, its error cleared.
    */
   published(id: string, version: string): Promise<boolean>
+  /** The wait's clock stopped: a batch's wait never counts towards a limit. */
+  unclock(id: string): Promise<boolean>
 }
 
 /** What a bump needs from the host. */
@@ -128,7 +135,13 @@ export interface BumpPorts {
   scratch: ScratchPorts
   github: Pick<
     GitHub,
-    `bumpView` | `tagContains` | `pullsOnBranch` | `openPullsTitled` | `createPull`
+    | `bumpView`
+    | `tagContains`
+    | `pullsOnBranch`
+    | `openPullsTitled`
+    | `createPull`
+    | `mainFile`
+    | `mergedPullTexts`
   >
   fetch: (input: string, init: RequestInit) => Promise<Response>
   saves: BumpSaves
@@ -137,7 +150,7 @@ export interface BumpPorts {
 }
 
 /** Opens the bump PR of every release that may open one now; answers what happened, in lines. */
-export type ReleaseBumps = () => Promise<string[]>
+export type ReleaseBumps = (target?: string) => Promise<string[]>
 
 /** The next version after `latest` (`x.y.z`) at `level`. */
 export function nextVersion(latest: string, level: Level): string {
@@ -152,7 +165,7 @@ export function nextVersion(latest: string, level: Level): string {
  * read: a fetch error, a timeout, an answer other than 200, one over {@link ANSWER_MAX_BYTES}, no
  * JSON, or no `latest` of the form `x.y.z`.
  */
-async function jsrMeta(fetch: BumpPorts[`fetch`], name: string) {
+export async function jsrMeta(fetch: BumpPorts[`fetch`], name: string) {
   try {
     const response = await fetch(`https://jsr.io/${name}/meta.json`, {
       signal: AbortSignal.timeout(JSR_TIMEOUT_MS),
@@ -166,6 +179,19 @@ async function jsrMeta(fetch: BumpPorts[`fetch`], name: string) {
   } catch {
     return null
   }
+}
+
+/**
+ * The highest stable version `meta` has used, yanked ones included, or `null` when its version
+ * list cannot be read.
+ */
+export function highestUsed({ latest, versions = {} }: typeof JsrMeta.infer): string | null {
+  if (!VersionMap.allows(versions)) return null
+  let highest = latest
+  for (const used of Object.keys(versions)) {
+    if (VERSION.test(used) && order(used, highest) > 0) highest = used
+  }
+  return highest
 }
 
 /** The latest installable release, regardless of any higher yanked numbers. */
@@ -185,12 +211,13 @@ export async function jsrLatest(fetch: BumpPorts[`fetch`], name: string): Promis
 export async function queuedToOpen(
   sql: postgres.Sql,
   passOver?: (row: Omit<QueuedRelease, `others`>) => Promise<boolean>,
+  target?: string,
 ): Promise<QueuedRelease[]> {
   const live = await liveProjects(sql)
   const holding = [...IN_FLIGHT, `failed`]
   const rows = await sql<Omit<QueuedRelease, `others`>[]>`
     SELECT id, repo, issue, source, level, recipe, version, head, attempts, since FROM queue_releases r
-     WHERE stage = 'queued' AND NOT EXISTS (
+     WHERE stage = 'queued' AND repo = COALESCE(${target ?? null}, repo) AND NOT EXISTS (
        SELECT 1 FROM queue_releases o WHERE o.repo = r.repo AND o.stage IN ${sql(holding)})
      ORDER BY repo, version IS NULL, created_at, id`
   const open = new Map<string, QueuedRelease>()
@@ -232,6 +259,11 @@ export function sqlBumpSaves(sql: postgres.Sql, now: () => Date): BumpSaves {
         await sql`UPDATE queue_releases SET stage = 'done', version = ${version}, error = NULL,
             attempts = 0, since = ${now()}, updated_at = ${now()}
           WHERE id = ${id} AND stage = 'queued'`,
+      ),
+    unclock: async (id) =>
+      changed(
+        await sql`UPDATE queue_releases SET since = NULL, updated_at = ${now()}
+          WHERE id = ${id} AND stage = 'queued' AND since IS NOT NULL`,
       ),
   }
 }
@@ -297,26 +329,6 @@ export function parseFloors(diff: string): Floor[] {
     Number(b.major) - Number(a.major) || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0) ||
     (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
   return floors.sort(order)
-}
-
-/**
- * The last release's tag: the highest version below `version` among the tags `git ls-remote --tags`
- * printed in `listed` that fit the recipe's `tag` template, or `null` when there is none.
- */
-export function baseTagOf(listed: string, template: string, version: string): string | null {
-  const [prefix, suffix] = template.split(`{version}`)
-  const own = `refs/tags/${prefix}`
-  const best = listed.split(`\n`).map((line) => line.split(`\t`)[1] ?? ``)
-    .filter((ref) => ref.startsWith(own) && ref.endsWith(suffix))
-    .map((ref) => ref.slice(own.length, ref.length - suffix.length))
-    .filter((found) => VERSION.test(found) && order(found, version) < 0)
-    .sort(order).at(-1)
-  return best ? template.replace(`{version}`, best) : null
-}
-
-function order(a: string, b: string) {
-  const [x, y] = [a.split(`.`).map(Number), b.split(`.`).map(Number)]
-  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
 }
 
 /** `text` with no backtick, so a name from a repository's file cannot break out of its code span. */
@@ -412,19 +424,19 @@ async function branchTip(steps: Steps, repo: string, branch: string): Promise<st
  * Deletes `release/v<version>` of `repo` on origin, only while it is at `sha`: a branch that is
  * absent or at another commit is left alone, as is any for a malformed `version` or `sha`. The
  * push holds a lease on `sha`, so a branch that moves meanwhile fails it, and runs the
- * repository's hook. Throws when a step fails.
+ * repository's hook. Answers whether it deleted the branch. Throws when a step fails.
  */
 export async function deleteReleaseBranch(
   ports: ScratchPorts,
   repo: string,
   version: string,
   sha: string,
-): Promise<void> {
-  if (!VERSION.test(version) || !SHA.test(sha)) return
+): Promise<boolean> {
+  if (!VERSION.test(version) || !SHA.test(sha)) return false
   checkRepo(repo)
   const steps = stepsOf(ports.run)
   const branch = releaseBranch(version)
-  if (await branchTip(steps, repo, branch) !== sha) return
+  if (await branchTip(steps, repo, branch) !== sha) return false
   // The hook runs in a worktree, which needs a commit: main's.
   const main = `refs/ringmaster-next/release/drop-v${version}`
   const spec = {
@@ -445,6 +457,7 @@ export async function deleteReleaseBranch(
         lease: `${ref}:${sha}`,
       }),
   )
+  return true
 }
 
 /** Runs the bump of `recipe` to `version` in the scratch tree `tree`. */
@@ -589,6 +602,10 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
   let row = r
   const wait = (why: string, line: string) =>
     waitRelease(saves, row, `queued`, ports.now(), why, [line])
+  const batchWait = async (why: string) => {
+    if (row.since !== null) await saves.unclock(r.id)
+    return [`release of ${r.repo} waits: ${why}`]
+  }
   const held = (version: string | null, why: string) => [
     `release of ${r.repo}${version === null ? `` : ` ${version}`} held: ${why}`,
   ]
@@ -674,12 +691,29 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
             break
           }
         }
-        let highest = latest
-        for (const used of Object.keys(versions)) {
-          if (VERSION.test(used) && order(used, highest) > 0) highest = used
+        const { batch } = r.recipe
+        let read = null
+        if (batch) {
+          try {
+            read = await readBatch(ports.scratch.run, r, `main`)
+          } catch (error) {
+            return await batchWait(`could not read its unreleased commits: ${reason(error)}`)
+          }
+          if (read?.level && rank(read.level) > rank(level)) level = read.level
         }
-        version = nextVersion(highest, level)
+        version = nextVersion(highestUsed(meta)!, level)
         if (!VERSION.test(version)) throw new FinalStop(`the next version is no x.y.z`)
+        // Only a row with no saved version waits for its batch.
+        if (batch && read && r.version === null) {
+          let open
+          try {
+            open = await github.openPullsTitled(r.repo, RELEASE_TITLE)
+          } catch {
+            return await batchWait(`could not list its pull requests`)
+          }
+          const gate = batchGate(open, read, batch.everyHours, version, ports.now())
+          if (`wait` in gate) return await batchWait(gate.wait)
+        }
         // Saving clears the wait's clock, so a version computed again and unchanged is not saved.
         if (version !== r.version) {
           if (!await saves.version(r.id, version)) return moved
@@ -731,7 +765,8 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
 }
 
 /**
- * This host's release bumps: each pass opens the bump of every release {@link queuedToOpen}
+ * This host's release bumps: each pass records the batches that may open
+ * ({@link recordBatches}), then opens the bump of every release {@link queuedToOpen}
  * answers, one repository after another, through `ports` and the saves on `sql`. Never throws: a
  * failed read is one line.
  */
@@ -742,16 +777,17 @@ export function releaseBumper(
 ): ReleaseBumps {
   const saves = sqlBumpSaves(sql, now)
   const held = releaseHold(sql, now)
-  return async () => {
+  return async (target) => {
     const lines: string[] = []
     const passOver = async (row: Omit<QueuedRelease, `others`>) => {
       const why = await held(row, `queued`)
       if (why !== null) lines.push(`release of ${row.repo} held: ${why}`)
       return why !== null
     }
+    lines.push(...await recordBatches(sql, { ...ports, held, now }, target))
     let rows: QueuedRelease[]
     try {
-      rows = await queuedToOpen(sql, passOver)
+      rows = await queuedToOpen(sql, passOver, target)
     } catch (error) {
       return [`releases not read: ${error instanceof Error ? error.message : String(error)}`]
     }

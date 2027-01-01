@@ -7,7 +7,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { issueHeader } from "./issue-origin.ts"
+import { issueHeader, originLabel } from "./issue-origin.ts"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import { sqlCommentStore, why } from "./answer-comments.ts"
 import { composeAnswer, quote } from "./answered.ts"
@@ -15,7 +15,7 @@ import type { GitHub } from "./github.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
 
 /** The labels a filed note's issue gets, so the plan offers it from the backlog. */
-export const NOTE_LABELS: readonly string[] = [`p2-high`, `enhancement`]
+export const NOTE_LABELS: readonly string[] = [`p2-high`, `enhancement`, originLabel(`note`)]
 
 /** The longest title a note's issue gets. */
 const NOTE_TITLE_CHARS = 80

@@ -51,11 +51,17 @@ async function groupWithNote(page: Page, name: string, title: string) {
 
 /**
  * Opens a group's notes, then makes sure the device holds what an offline start needs: the app in
- * the service worker's cache, the choice of this group, and the group's notes. `title` is a note
- * of the group. The page shows it only once it knows the group and has stored the server's list,
- * so cutting the network before that would start the app on the group it had before.
+ * the service worker's cache, the choice of this group, and every expected note of the group.
+ * Because `showLocal` can render a partial cached copy from an earlier background pull before the
+ * online pull completes, waiting for all expected titles guarantees every one is stored before
+ * cutting the network.
  */
-async function openNotesAndCacheShell(page: Page, groupId: string, title: string): Promise<void> {
+async function openNotesAndCacheShell(
+  page: Page,
+  groupId: string,
+  titles: string | readonly string[],
+): Promise<void> {
+  const expected = typeof titles === "string" ? [titles] : titles
   const selected = await page.request.put(`${apiBase}/api/groups/selected`, {
     headers,
     data: { groupId },
@@ -68,7 +74,11 @@ async function openNotesAndCacheShell(page: Page, groupId: string, title: string
   })
   // One more load under the worker's control, so everything the page needs is cached.
   await gotoApp(page, page.url(), page.locator("[data-e2e=note-list]"))
-  await expect(page.locator("[data-e2e=note-item-title]").filter({ hasText: title })).toHaveCount(1)
+  const rendered = page.locator("[data-e2e=note-item-title]")
+  await expect(rendered).toHaveCount(expected.length)
+  for (const title of expected) {
+    await expect(rendered.filter({ hasText: title })).toHaveCount(1)
+  }
 }
 
 /** Goes offline and loads the page again: the app must start from the cache alone. */
@@ -177,7 +187,12 @@ test.describe("offline notes", () => {
         })
         expect(created.status(), await created.text()).toBe(201)
       }
-      await openNotesAndCacheShell(page, groupId, "Keep as it is")
+      await openNotesAndCacheShell(page, groupId, [
+        "Keep as it is",
+        "Edit me",
+        "Delete me",
+        "Undo me",
+      ])
       await reloadOffline(context, page)
       const titles = page.locator("[data-e2e=note-item-title]")
       await expect(titles).toHaveCount(4)

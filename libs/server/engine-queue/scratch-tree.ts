@@ -4,7 +4,10 @@
  * injected {@link ScratchRun}, each argument its own array element, never through a shell, and each
  * step has a deadline. The work happens in a detached worktree of the project's main checkout in a
  * fresh temporary folder, removed on every path (a killed process's by `scratch-leftovers.ts`),
- * and a push is bounded, keeps the repository's hooks and is never forced.
+ * and a push is bounded and never forced. It keeps the repository's hooks unless its caller asks for
+ * `--no-verify`: the engine's pushes to a PR branch do, since CI runs the same checks on the pushed
+ * head and the merge waits for them, except in a project that may merge with no CI
+ * ({@link pushPrHead}).
  *
  * @module
  */
@@ -25,8 +28,10 @@ import { beforeDeadline } from "./deadline.ts"
 export const STEP_MS = 120_000
 /** How long one `deno install` may take. */
 export const INSTALL_MS = 600_000
-/** How long the push may take: it runs the repository's pre-push hook. */
+/** How long a push that runs the repository's pre-push hook may take. */
 export const PUSH_MS = 900_000
+/** How long a push that skips the hook may take. */
+export const NO_VERIFY_PUSH_MS = 300_000
 /** How long one run of a repository's generator may take. */
 export const REGENERATE_MS = 600_000
 /** How long `timeout` waits after its SIGTERM before it kills the command's process group. */
@@ -113,8 +118,21 @@ export interface ScratchPorts {
   files: ScratchFiles
   /** The home folder; main checkouts are `<code root>/<name>` (`ENGINE_CODE_ROOT`). */
   home: string
-  /** How long the push may take; {@link PUSH_MS} unless a test shortens it. */
+  /** How long the push may take, instead of the caller's limit: only a test shortens it. */
   pushMs?: number
+  /**
+   * The engine's stop. A push still running then, or started later, gets at most {@link PUSH_MS}
+   * more, counted from the later of the two, so the dispatcher's `TimeoutStopSec` covers it.
+   */
+  stop?: AbortSignal
+  /** That time after a stop; {@link PUSH_MS} unless a test shortens it. */
+  stopPushMs?: number
+}
+
+/** What work that pushes to a pull request's branch needs ({@link pushPrHead}). */
+export interface PrPushPorts extends ScratchPorts {
+  /** Whether `project`, a repository's name, may merge with no CI. */
+  withoutCi(project: string): Promise<boolean>
 }
 
 /** A step that stopped the work: what the answer names. */
@@ -150,9 +168,21 @@ export interface Steps {
    * Runs `argv` and answers its result, failed or not; throws a {@link StepStop} only when it did
    * not finish by its deadline.
    */
-  attempt(name: string, argv: string[], ms?: number, cwd?: string): Promise<RunCommandResult>
+  attempt(
+    name: string,
+    argv: string[],
+    ms?: number,
+    cwd?: string,
+    cut?: AbortSignal,
+  ): Promise<RunCommandResult>
   /** Runs `argv` and answers its stdout; throws a {@link StepStop} naming `name` when it fails. */
-  step(name: string, argv: string[], ms?: number, cwd?: string): Promise<string>
+  step(
+    name: string,
+    argv: string[],
+    ms?: number,
+    cwd?: string,
+    cut?: AbortSignal,
+  ): Promise<string>
   /** Keeps each `branch` it is given out of every later stop's text: git's errors quote it. */
   hide(branch: string): void
 }
@@ -160,8 +190,10 @@ export interface Steps {
 /** The {@link Steps} over `run`. */
 export function stepsOf(run: ScratchRun): Steps {
   const hidden: string[] = []
-  const attempt = async (name: string, argv: string[], ms = STEP_MS, cwd?: string) => {
-    const signal = AbortSignal.timeout(ms)
+  const attempt: Steps[`attempt`] = async (name, argv, ms = STEP_MS, cwd, cut) => {
+    const deadline = AbortSignal.timeout(ms)
+    // `cut` ends the step before its deadline, and counts as reaching it.
+    const signal = cut ? AbortSignal.any([deadline, cut]) : deadline
     let out: RunCommandResult | null
     try {
       out = await beforeDeadline(signal, () => run(argv, { signal, ...(cwd ? { cwd } : {}) }))
@@ -175,8 +207,8 @@ export function stepsOf(run: ScratchRun): Steps {
   }
   return {
     attempt,
-    async step(name, argv, ms, cwd) {
-      const out = await attempt(name, argv, ms, cwd)
+    async step(name, argv, ms, cwd, cut) {
+      const out = await attempt(name, argv, ms, cwd, cut)
       if (out.success) return out.stdout
       throw new StepStop(`${name} failed: ${tailOf(out, hidden)}`)
     },
@@ -284,15 +316,21 @@ export async function boundedStep(
   argv: string[],
   ms: number,
   cwd?: string,
+  cut?: AbortSignal,
 ): Promise<void> {
   const bounded = [`timeout`, `--kill-after=${KILL_AFTER_S}s`, `${ms / 1000}s`, ...argv]
-  await steps.step(name, bounded, ms + GRACE_MS, cwd)
+  await steps.step(name, bounded, ms + GRACE_MS, cwd, cut)
+}
+
+/** `noVerify` skips the pre-push hook and shortens the deadline to {@link NO_VERIFY_PUSH_MS}. */
+export interface PushOptions {
+  noVerify?: boolean
 }
 
 /**
  * Pushes the worktree's `HEAD` to `branch` on `origin`, a step named `name`. Fully qualified and
  * never forced, so a name like `+main` cannot turn into a force push. A {@link boundedStep}, so
- * the pre-push hook and its children die with git.
+ * git's children, a pre-push hook among them, die with it.
  */
 export async function pushHead(
   ports: ScratchPorts,
@@ -300,11 +338,32 @@ export async function pushHead(
   tree: Tree,
   branch: string,
   name: string,
+  options?: PushOptions,
 ): Promise<void> {
-  await pushRef(ports, steps, tree, `HEAD:refs/heads/${branch}`, name)
+  await pushRef(ports, steps, tree, `HEAD:refs/heads/${branch}`, name, undefined, options)
 }
 
-/** Pushes the fully qualified `refspec` under the push deadline. */
+/**
+ * {@link pushHead} to a pull request's `branch` in `owner/repo`. It skips the pre-push hook, since
+ * CI checks the pushed head, but keeps it where the project may merge with no CI, and where that
+ * cannot be read. Read at each push: the owner can change it while the process runs.
+ */
+export async function pushPrHead(
+  ports: PrPushPorts,
+  steps: Steps,
+  tree: Tree,
+  repo: string,
+  branch: string,
+  name: string,
+): Promise<void> {
+  const withoutCi = await ports.withoutCi(repo.slice(repo.indexOf(`/`) + 1)).catch(() => true)
+  await pushHead(ports, steps, tree, branch, name, { noVerify: !withoutCi })
+}
+
+/**
+ * Pushes the fully qualified `refspec` under the deadline its {@link PushOptions} give, cut short
+ * after a stop ({@link ScratchPorts.stop}).
+ */
 export async function pushRef(
   ports: ScratchPorts,
   steps: Steps,
@@ -312,8 +371,21 @@ export async function pushRef(
   refspec: string,
   name: string,
   target?: { origin: string; lease: string },
+  { noVerify = false }: PushOptions = {},
 ): Promise<void> {
   const remote = target ? [`--force-with-lease=${target.lease}`, target.origin] : [`origin`]
-  const push = tree.git(`push`, ...remote, refspec)
-  await boundedStep(steps, name, push, ports.pushMs ?? PUSH_MS)
+  const push = tree.git(`push`, ...(noVerify ? [`--no-verify`] : []), ...remote, refspec)
+  const ms = noVerify ? NO_VERIFY_PUSH_MS : PUSH_MS
+  const { stop } = ports
+  const cut = stop && new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const arm = () => void (timer = setTimeout(() => cut!.abort(), ports.stopPushMs ?? PUSH_MS))
+  if (stop?.aborted) arm()
+  else stop?.addEventListener(`abort`, arm, { once: true })
+  try {
+    await boundedStep(steps, name, push, ports.pushMs ?? ms, undefined, cut?.signal)
+  } finally {
+    stop?.removeEventListener(`abort`, arm)
+    clearTimeout(timer)
+  }
 }

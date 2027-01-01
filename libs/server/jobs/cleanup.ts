@@ -12,6 +12,7 @@ import { purgeSearchCounts } from "../search-insights/search-counts.ts"
 import { purgeOldAuditEvents } from "../groups/purge-audit-events.ts"
 import { purgeChangeTombstones } from "../groups/group-changes.ts"
 import { purgeExpiredApiTokens } from "../api-tokens/purge-expired-api-tokens.ts"
+import { purgeOldApiCallCounts } from "../api-tokens/api-call-counts.ts"
 import { hardDeleteDueAccounts } from "../auth/account-deletion.ts"
 import { cleanUpGuests } from "../auth/guests.ts"
 import { removeStaleEmailCodeRequests } from "./email-code-mail.ts"
@@ -21,6 +22,7 @@ import { removeStaleSignInCodeRequests } from "./sign-in-code-mail.ts"
 import { removeStalePasswordResetRequests } from "./password-reset-mail.ts"
 import { removeStaleSubscriptionRequests } from "./subscriber-mail.ts"
 import { purgeContactMessages } from "./contact-message.ts"
+import { purgeQuotaHistory } from "../engine-runs/quota-history.ts"
 import { removeStaleTelegramMessages } from "./telegram-notification.ts"
 import { removeStalePushMessages } from "./push-notification.ts"
 import { clearOldJobTraceAddresses, OUTBOX_RETENTION_DAYS } from "./jobs.ts"
@@ -119,6 +121,10 @@ export function cleanupSteps(
       const tokens = await purgeExpiredApiTokens(sql)
       if (tokens > 0) log(`Removed ${tokens} expired or revoked API token(s) for good`)
     }],
+    ["purge old API call counts", async () => {
+      const days = await purgeOldApiCallCounts(sql)
+      if (days > 0) log(`Removed ${days} API call count(s) past their retention`)
+    }],
     ["purge old audit events", async () => {
       const audit = await purgeOldAuditEvents(sql)
       if (audit > 0) log(`Removed ${audit} audit event(s) past their retention`)
@@ -140,6 +146,10 @@ export function cleanupSteps(
     ["purge old contact messages", async () => {
       const messages = await purgeContactMessages(sql)
       if (messages > 0) log(`Removed ${messages} contact message(s) past their retention`)
+    }],
+    ["purge old quota history", async () => {
+      const samples = await purgeQuotaHistory(sql, new Date())
+      if (samples > 0) log(`Removed ${samples} quota history row(s) past their retention`)
     }],
     ["delete accounts whose wait is over", async () => {
       const accounts = await hardDeleteDueAccounts(sql, log)

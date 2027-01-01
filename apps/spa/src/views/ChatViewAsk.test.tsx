@@ -171,6 +171,33 @@ async function showChat(chat: EngineChat = answered()): Promise<void> {
   await act(() => void (engineChatStore.chat.value = chat))
 }
 
+for (const page of [`new chat`, `existing chat`]) {
+  it(`shows the history limit only for a truncated list on the ${page} page`, async () => {
+    if (page === `new chat`) await show(null)
+    else await showChat()
+    await act(() => root.querySelector<HTMLButtonElement>(`[data-e2e=chat-history-open]`)!.click())
+    const { now, createdAt } = answered()
+    const chats = Array.from({ length: 50 }, (_, i) => ({
+      id: `${A.slice(0, -2)}${String(i).padStart(2, `0`)}`,
+      runId: null,
+      context: `none` as const,
+      createdAt,
+      firstQuestion: `Question ${i}`,
+      lastAskedAt: createdAt,
+      turns: 1,
+      costMicros: null,
+    }))
+    for (const hasMore of [true, false]) {
+      await act(() => void (engineChatStore.list.value = { now, chats, hasMore }))
+      const list = document.querySelector(`[data-e2e=chat-list]`)!
+      expect(list.children.length).toBe(50)
+      expect(list.nextElementSibling?.textContent).toBe(
+        hasMore ? `Only the 50 most recent chats are shown.` : undefined,
+      )
+    }
+  })
+}
+
 describe(`the question draft`, () => {
   it(`keeps focus on the newly selected context after ArrowRight`, async () => {
     await show(null)

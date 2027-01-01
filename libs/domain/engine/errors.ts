@@ -1,3 +1,4 @@
+import type { WorkstationCpu } from "./workstation-cpu.ts"
 import type { AccountErrorCode } from "./account.ts"
 import type { AskAnswerErrorCode } from "./answer.ts"
 import type { GroupLimitErrorCode } from "./budget.ts"
@@ -52,6 +53,8 @@ export type EngineErrorCode =
   | PushTestErrorCode
   | CeilingErrorCode
   | LoadLimitsErrorCode
+  | `WORKSTATION_CPU_INVALID`
+  | `WORKSTATION_CPU_CHANGED`
   | PrioritiesErrorCode
 
 /** A refusal that names the number now, because the page showed another one. */
@@ -65,6 +68,7 @@ export type EngineChangedCode =
   | EngineNumberChangedCode
   | EngineReasonChangedCode
   | `LOAD_LIMITS_CHANGED`
+  | `WORKSTATION_CPU_CHANGED`
   | `PRIORITIES_CHANGED`
 
 /** A refusal that names the reason now, `null` for none, because the page showed another one. */
@@ -131,6 +135,7 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
   PROJECT_REVIEW_INVALID: `Turn the daily review on or off. Nothing was saved.`,
   CEILING_INVALID:
     `Choose a whole number from 0 to ${MAX_LEAD_CEILING}, where 0 is no ceiling. Nothing was saved.`,
+  WORKSTATION_CPU_INVALID: `Choose a CPU mode and percentages above 0 and up to 100.`,
   LOAD_LIMITS_INVALID:
     `Choose a whole CPU pressure from 0 to ${MAX_PRESSURE_PERCENT}, where 0 is off. Nothing was saved.`,
   PRIORITIES_INVALID:
@@ -148,6 +153,7 @@ export const ENGINE_CHANGED_MESSAGES:
     PROJECT_STOP_CHANGED: (current: string | null) => string
     ACCOUNT_CHANGED: (current: string | null) => string
     GROUP_CHANGED: (current: string | null) => string
+    WORKSTATION_CPU_CHANGED: (current: WorkstationCpu) => string
     LOAD_LIMITS_CHANGED: (current: LoadLimits) => string
     PRIORITIES_CHANGED: (current: Priorities) => string
   } = {
@@ -169,6 +175,7 @@ export const ENGINE_CHANGED_MESSAGES:
       `The account changed since you opened this page. It's now ${current}. Nothing was saved.`,
     // The group's id means nothing to a person; the page reads its name again.
     GROUP_CHANGED: () => `The group changed since you opened this page. Nothing was saved.`,
+    WORKSTATION_CPU_CHANGED: () => `The CPU budgets changed. Reload before saving.`,
     LOAD_LIMITS_CHANGED: (current) =>
       `The CPU limit changed since you opened this page. It's now ${current.pressure}. Nothing was saved.`,
     // A whole order is too long for one sentence; the page shows it from `details.current`.
@@ -182,21 +189,22 @@ export const ENGINE_CHANGED_MESSAGES:
  */
 export class EngineError extends Error {
   /** The value now, for a {@link EngineChangedCode}; else `undefined`. */
-  readonly current?: number | string | null | LoadLimits | Priorities
+  readonly current?: number | string | null | LoadLimits | WorkstationCpu | Priorities
   constructor(code: EngineFixedCode)
   constructor(code: EngineNumberChangedCode, current: number)
   constructor(code: EngineReasonChangedCode, current: string | null)
+  constructor(code: `WORKSTATION_CPU_CHANGED`, current: WorkstationCpu)
   constructor(code: `LOAD_LIMITS_CHANGED`, current: LoadLimits)
   constructor(code: `PRIORITIES_CHANGED`, current: Priorities)
   constructor(
     public readonly code: EngineErrorCode,
-    current?: number | string | null | LoadLimits | Priorities,
+    current?: number | string | null | LoadLimits | WorkstationCpu | Priorities,
   ) {
     super(
       current === undefined
         ? ENGINE_ERROR_MESSAGES[code as EngineFixedCode]
         : (ENGINE_CHANGED_MESSAGES[code as EngineChangedCode] as (
-          value: number | string | null | LoadLimits | Priorities,
+          value: number | string | null | LoadLimits | WorkstationCpu | Priorities,
         ) => string)(current),
     )
     this.name = `EngineError`

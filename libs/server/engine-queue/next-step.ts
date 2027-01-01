@@ -275,7 +275,7 @@ const LINES: readonly (readonly [RegExp, NextStep])[] = [
   [/^held: a lead run already took /, wait(WaitFor.Run)],
   [/^held: red head \S+ awaits diagnosis/, wait(WaitFor.Diagnosis)],
   [
-    /^held: (it is a draft|owner label|CI needs|this branch needs|its (author|base)|merging on green is off)/,
+    /^held: (it is a draft|owner label|CI needs|this branch needs|its (author|base)|merging on green is off|manual merge only)/,
     act(Step.AskOwner),
   ],
   [/^held: no CI reports to GitHub/, act(Step.AskOwner)],

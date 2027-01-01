@@ -48,6 +48,7 @@
     "./libs/server/engine-queue",
     "./libs/server/engine-pushes",
     "./libs/server/engine-report",
+    "./libs/server/engine-weekly",
     "./libs/server/engine-asks",
     "./libs/server/engine-settings",
     "./libs/server/engine-lessons",
@@ -264,12 +265,16 @@
       "description": "Runs one tick of the new engine: builds its queue and records its decisions, starting nothing; --dry-run prints them and keeps nothing (docs/queue-inputs.md)"
     },
     "engine:dispatch": {
-      "command": "export ENGINE_TASK_ENV_FILE=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) && deno run --no-prompt --env-file=$ENGINE_TASK_ENV_FILE -E -N=$DB_HOST:$DB_PORT,jsr.io$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE,SLACK_TOKEN_KEY -R ./infra/scripts/engine-net-hosts.ts --dispatch) -R=./infra/envs/.env.accounts$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_ACCOUNTS_FILE ./infra/scripts/engine-read-paths.ts),$HOME/.config,$HOME/.codex/sessions,$HOME/.gemini/antigravity-cli/settings.json,$HOME/.gemini/config/hooks.json,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins,$HOME/.local/state/issuemill/deploying,$HOME/.local/state/issuemill/deploy-held -W=$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins --allow-run=gh,git,deno,timeout,/usr/bin/cat,/usr/bin/which,systemctl,systemd-run,systemd-notify,claude,claude-as,gitleaks,docker ./infra/scripts/engine-dispatch.ts",
+      "command": "export ENGINE_TASK_ENV_FILE=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) && deno run --no-prompt --env-file=$ENGINE_TASK_ENV_FILE -E -N=$DB_HOST:$DB_PORT,jsr.io,api.github.com:443$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE,SLACK_TOKEN_KEY -R ./infra/scripts/engine-net-hosts.ts --dispatch) -R=./infra/envs/.env.accounts$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_ACCOUNTS_FILE ./infra/scripts/engine-read-paths.ts),$HOME/.config,$HOME/.codex/sessions,$HOME/.gemini/antigravity-cli/settings.json,$HOME/.gemini/config/hooks.json,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins,$HOME/.local/state/issuemill/deploying,$HOME/.local/state/issuemill/deploy-held -W=$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins --allow-run=gh,git,deno,timeout,/usr/bin/cat,/usr/bin/which,systemctl,systemd-run,systemd-notify,loginctl,claude,claude-as,agy,gitleaks,docker ./infra/scripts/engine-dispatch.ts",
       "description": "Runs the new engine's dispatcher until stopped: a tick as soon as a lead slot frees, then a lead run for each project off shadow mode, while the old engine is stopped (docs/queue-inputs.md)"
     },
     "engine:report": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N -R -W --allow-run=gh,gitleaks,git,systemctl,systemd-run ./infra/scripts/engine-report.ts",
       "description": "Prints the new engine's daily report of the window from the mirror tables; --since <duration> (24h), --store stores it as a digests row (it pushes nothing) (docs/engine-report.md)"
+    },
+    "engine:weekly": {
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N -R -W --allow-run=gh,gitleaks ./infra/scripts/engine-weekly.ts",
+      "description": "Builds and stores the previous week's shipped summary and low-priority ideas list, and sends one idempotent ntfy notice; --dry-run prints without storing or pushing, --no-push stores without pushing"
     },
     "engine:lesson": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT ./infra/scripts/engine-lesson.ts",
@@ -296,7 +301,7 @@
       "description": "Runs a PR's Facts commands from the lead's local facts file in its worktree at its head and rewrites the Facts block of its body: <pr-number> <facts-file> [--worktree <dir>] (docs/engine-runs.md)"
     },
     "engine:review": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts) -R -W=$HOME/.local/state/issuemill/runs --allow-run=systemctl,systemd-run,deno,claude,claude-as,gitleaks ./infra/scripts/engine-review.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts) -R -W=$HOME/.local/state/issuemill/runs --allow-run=systemctl,systemd-run,deno,gh,claude,claude-as,gitleaks ./infra/scripts/engine-review.ts",
       "description": "Runs the daily product review: for each project whose review is on, runs its checkout's deno task signals and starts one read run on its checkout's self-improve brief, unless a stop holds; --dry-run <project> prints what it would file instead (docs/engine-review.md)"
     },
     "engine:direction-review": {
@@ -473,7 +478,7 @@
       "description": "With the errors profile running: makes GlitchTip's superuser and two projects, and writes their DSNs into the env file"
     },
     "db:upgrade": {
-      "command": "deno run -R=./infra,./.volumes,./.db-upgrade -W=./.db-upgrade -E=HOME,XDG_CONFIG_HOME --allow-run=docker,podman,systemctl,readlink ./infra/scripts/db-upgrade.ts",
+      "command": "sh ./infra/scripts/db-upgrade.sh deno run -R=./infra,./.volumes,./.db-upgrade -W=./.db-upgrade -E=HOME,XDG_CONFIG_HOME --allow-run=docker,podman,systemctl,readlink ./infra/scripts/db-upgrade.ts",
       "description": "Once per server and Postgres major version: moves the data from the older version to the current one (docs/postgres-upgrade.md)"
     },
     "proxy:network": {
@@ -577,6 +582,10 @@
     "test:affected": {
       "command": "deno task test --affected",
       "description": "Preview unit tests that import changed source files locally, without type-checking"
+    },
+    "affected": {
+      "command": "deno run --no-prompt --allow-run=git --allow-env=AFFECTED_BASE,AFFECTED_SCOPES ./infra/scripts/affected.ts",
+      "description": "Prints which deployed parts a change since --base <commit> touches"
     },
     "test:runtime": {
       "command": "deno task test --no-check",
@@ -695,6 +704,7 @@
     "@server/engine-queue/": "./libs/server/engine-queue/",
     "@server/engine-pushes/": "./libs/server/engine-pushes/",
     "@server/engine-report/": "./libs/server/engine-report/",
+    "@server/engine-weekly/": "./libs/server/engine-weekly/",
     "@server/engine-asks/": "./libs/server/engine-asks/",
     "@server/engine-settings/": "./libs/server/engine-settings/",
     "@server/engine-lessons/": "./libs/server/engine-lessons/",
@@ -716,45 +726,45 @@
     // #endregion Aliases
 
     // #region Dependencies
-    // spy4x/ts-libs 1.168.0, built on postgres.js 4.2.0 (spy4x/issuemill#1121).
+    // spy4x/ts-libs 1.186.0, built on postgres.js 4.3.0 (spy4x/issuemill#1121).
     // hono, postgres and arktype below must stay on the exact versions these packages were
     // published with, or two copies load and their types stop matching.
-    "@spy4x/validation": "jsr:@spy4x/validation@1.168.0",
-    "@spy4x/platform": "jsr:@spy4x/platform@1.168.0",
+    "@spy4x/validation": "jsr:@spy4x/validation@1.186.0",
+    "@spy4x/platform": "jsr:@spy4x/platform@1.186.0",
     // 1.157.0 lets the app draw the error pages of the MCP OAuth server.
-    "@spy4x/server": "jsr:@spy4x/server@1.168.0",
-    "@spy4x/realtime": "jsr:@spy4x/realtime@1.168.0",
+    "@spy4x/server": "jsr:@spy4x/server@1.186.0",
+    "@spy4x/realtime": "jsr:@spy4x/realtime@1.186.0",
     // the client codec from before error frames gained `reason` and `fields`, for the SPA's
     // version check test; declared here so a bump's `deno install --frozen=false` keeps it in
     // deno.lock
     "@spy4x/realtime-1.91.0/protocol": "jsr:@spy4x/realtime@1.91.0/protocol",
-    "@spy4x/integrations": "jsr:@spy4x/integrations@1.168.0",
-    "@spy4x/email": "jsr:@spy4x/email@1.168.0",
-    "@spy4x/net": "jsr:@spy4x/net@1.168.0",
-    "@spy4x/billing": "jsr:@spy4x/billing@1.168.0",
-    // preact-components 20.7.2 imports these as caret ranges (such as ^1.159.0), which resolve to this
+    "@spy4x/integrations": "jsr:@spy4x/integrations@1.186.0",
+    "@spy4x/email": "jsr:@spy4x/email@1.186.0",
+    "@spy4x/net": "jsr:@spy4x/net@1.186.0",
+    "@spy4x/billing": "jsr:@spy4x/billing@1.186.0",
+    // preact-components 20.13.2 imports these as caret ranges (such as ^1.159.0), which resolve to this
     // version, so Seed's own imports and theirs share one copy and the screens' `Formatters` match
     // theirs. Keep them on a version inside those ranges.
-    "@spy4x/time": "jsr:@spy4x/time@1.168.0",
-    "@spy4x/search": "jsr:@spy4x/search@1.168.0",
+    "@spy4x/time": "jsr:@spy4x/time@1.186.0",
+    "@spy4x/search": "jsr:@spy4x/search@1.186.0",
 
     // apps/api
     "hono": "jsr:@hono/hono@4.13.8",
     "@hectorm/otpauth": "jsr:@hectorm/otpauth@9.5.2",
 
     // client
-    // spy4x/preact-components 20.7.2. Every package is published at one version together, so all
+    // spy4x/preact-components 20.13.2. Every package is published at one version together, so all
     // seven move in one change, and so do the npm copies of `@spy4x/preact-system` and
     // `@spy4x/preact-playwright` further down (Playwright's loader needs those names). They take
     // preact and the signals packages as caret ranges, so the versions below are the one copy that
     // loads. wouter-preact must stay on the version they pin, or two copies load.
-    "@spy4x/preact-charts": "jsr:@spy4x/preact-charts@20.7.2",
-    "@spy4x/preact-icons": "jsr:@spy4x/preact-icons@20.7.2",
-    "@spy4x/preact-server": "jsr:@spy4x/preact-server@20.7.2",
-    "@spy4x/preact-signals": "jsr:@spy4x/preact-signals@20.7.2",
-    "@spy4x/preact-system": "jsr:@spy4x/preact-system@20.7.2",
-    "@spy4x/preact-theme": "jsr:@spy4x/preact-theme@20.7.2",
-    "@spy4x/preact-ui": "jsr:@spy4x/preact-ui@20.7.2",
+    "@spy4x/preact-charts": "jsr:@spy4x/preact-charts@20.13.2",
+    "@spy4x/preact-icons": "jsr:@spy4x/preact-icons@20.13.2",
+    "@spy4x/preact-server": "jsr:@spy4x/preact-server@20.13.2",
+    "@spy4x/preact-signals": "jsr:@spy4x/preact-signals@20.13.2",
+    "@spy4x/preact-system": "jsr:@spy4x/preact-system@20.13.2",
+    "@spy4x/preact-theme": "jsr:@spy4x/preact-theme@20.13.2",
+    "@spy4x/preact-ui": "jsr:@spy4x/preact-ui@20.13.2",
     "preact": "npm:preact@10.29.8",
     "wouter-preact": "npm:wouter-preact@3.9.0",
     "@preact/signals": "npm:@preact/signals@2.5.1",
@@ -782,13 +792,13 @@
     "@axe-core/playwright": "npm:@axe-core/playwright@4.13.0",
     // The npm name of `@spy4x/preact-system` above, for Playwright's loader, and the layout checks
     // the browser tests use; both move with the seven.
-    "@jsr/spy4x__preact-system": "npm:@jsr/spy4x__preact-system@20.7.2",
-    "@jsr/spy4x__preact-playwright": "npm:@jsr/spy4x__preact-playwright@20.7.2",
+    "@jsr/spy4x__preact-system": "npm:@jsr/spy4x__preact-system@20.13.2",
+    "@jsr/spy4x__preact-playwright": "npm:@jsr/spy4x__preact-playwright@20.13.2",
     // The MCP project's own client, which e2e/connect-app.e2e.ts connects as an app does.
     "@modelcontextprotocol/sdk": "npm:@modelcontextprotocol/sdk@1.32.3",
     // The npm name of `@spy4x/platform` above, for the same reason: every e2e spec takes `uuidV7`
     // from it. It moves with the `@spy4x/*` packages.
-    "@jsr/spy4x__platform": "npm:@jsr/spy4x__platform@1.168.0",
+    "@jsr/spy4x__platform": "npm:@jsr/spy4x__platform@1.186.0",
 
     // shared/types — 2.2.3 matches spy4x/ts-libs and spy4x/preact-components
     // (spy4x/preact-components#121)
@@ -802,7 +812,7 @@
     "marked": "npm:marked@18.1.1",
 
     // server/db
-    "postgres": "npm:postgres@4.2.0",
+    "postgres": "npm:postgres@4.3.0",
 
     // server/jobs: the person's data export is a ZIP (#229); no shared library writes one.
     "fflate": "npm:fflate@0.8.3",
