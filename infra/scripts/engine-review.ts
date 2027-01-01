@@ -188,7 +188,8 @@ export async function main(args: string[]): Promise<number> {
     return 1
   }
   try {
-    const engine = hostEngineDeps(sql, processEnv)
+    let engine: ReturnType<typeof hostEngineDeps> | null = null
+    const getEngine = () => (engine ??= hostEngineDeps(sql, processEnv))
     const now = () => new Date()
     const outcome = await reviewCli(args, {
       oldEngineState: () =>
@@ -210,17 +211,21 @@ export async function main(args: string[]): Promise<number> {
       exists: (path) => runtimeFileSystem.exists(path),
       signals: (cwd, out) =>
         answer([`deno`, `task`, `signals`, `--days`, `1`, `--out`, out], cwd, SIGNALS_TIMEOUT_MS),
-      start: (input) => start(engine, input),
-      push: (push) => engine.push(push, null),
+      start: (input) => start(getEngine(), input),
+      push: (push) => getEngine().push(push, null),
       ask: (argv, brief, cwd) =>
-        askSignedIn(sql, engine.signIn, argv, brief, cwd, REVIEW_DEADLINE_SEC * 1000),
+        askSignedIn(sql, getEngine().signIn, argv, brief, cwd, REVIEW_DEADLINE_SEC * 1000),
       now,
       home,
     })
     console.log(outcome.text)
     return outcome.code
   } catch (error) {
-    console.log(`the review could not run: ${(error as Error).message}`)
+    console.log(
+      args.includes(`--check-briefs`)
+        ? `review: could not check briefs`
+        : `the review could not run: ${(error as Error).message}`,
+    )
     return 1
   } finally {
     await sql.end({ timeout: 5 })

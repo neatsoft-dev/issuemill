@@ -408,6 +408,9 @@ must have Seed's self-improving feature (the brief `infra/agents/self-improve.md
 with
 `deno task engine:settings set review on --project seed`
 ([settings](homelab-engine-jobs.md#read-and-change-the-settings)).
+After turning it on, run `deno task engine:review --check-briefs` to verify checkout and
+`infra/agents/self-improve.md` availability before the next scheduled run. It checks brief
+availability only ([engine-review.md](engine-review.md#enginereview)).
 
 The "Daily review" section on the project's page shows whether the review is on, with one button:
 "Turn on" when it is off, "Turn off" when it is on. Neither asks for confirmation, because both are

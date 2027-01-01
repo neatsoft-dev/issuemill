@@ -146,9 +146,18 @@ today`.
 ```sh
 deno task engine:review
 deno task engine:review --dry-run seed
+deno task engine:review --check-briefs
 ```
 
-Without arguments it is the daily job. `--dry-run <project>` runs the project's signals task the
+Without arguments it is the daily job. `--check-briefs` is a read-only preflight to run after
+enabling daily review or changing checkouts, before the next 07:00 run. It visits every enabled
+project and verifies checkout and `infra/agents/self-improve.md` availability only: it does not
+check `deno task signals`, `infra/envs/.env.signals`/`SIGNALS_SITE_HOST`, stops, or account
+sign-in. It runs no signals task or agent, sends no notice, writes nothing, and never prints file
+contents, absolute paths, or raw errors. A missing checkout and a missing brief each print a
+distinct message with the next step, and an invalid project name fails before any filesystem access.
+It exits 0 for an empty enabled list (printed explicitly) or when every enabled project is healthy,
+and exits 1 if any project fails. `--dry-run <project>` runs the project's signals task the
 same way, then runs `claude -p` in the foreground in the checkout on the same brief, told to follow
 the brief's dry-run section, with the read tools only (and, with a site host, the same fetch rule
 and hook as the real run) and the same limits. That `claude` gets
@@ -165,6 +174,7 @@ count toward the $6 a day.
 Run it on the host from the deployed checkout:
 
 ```sh
+cd ~/apps/issuemill && DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:review --check-briefs
 cd ~/apps/issuemill && DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:review --dry-run seed
 ```
 

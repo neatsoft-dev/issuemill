@@ -354,6 +354,10 @@ product's checkout, in `infra/envs/.env.signals`, not in the engine's env file. 
 cannot start, the job sends you one [notice](engine-pushes.md) naming the project and the reason.
 From a shell, turn it on with `deno task engine:settings set review on --project seed`
 ([settings](#read-and-change-the-settings)).
+Before starting the timer or service, run the read-only preflight
+`deno task engine:review --check-briefs` to check for missing checkouts or
+`infra/agents/self-improve.md` briefs; it verifies brief availability only
+([engine-review.md](engine-review.md#enginereview)).
 
 Install or refresh it:
 

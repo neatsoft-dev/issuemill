@@ -408,14 +408,19 @@ const day = (at: Date): string => at.toISOString().slice(0, 10)
 /** A project's name as the engine knows it: a short slug. */
 const ProjectName = type(/^[a-z0-9][a-z0-9._-]{0,99}$/)
 
-/** What the arguments ask for: the daily job, a dry run of one project, or a refusal. */
-export type ReviewArgs = { live: true } | { dry: string } | { refused: string }
+/** What the arguments ask for: the daily job, a dry run, a brief check, or a refusal. */
+export type ReviewArgs =
+  | { live: true }
+  | { dry: string }
+  | { checkBriefs: true }
+  | { refused: string }
 
-const USAGE = `usage: engine:review [--dry-run <project>]`
+const USAGE = `usage: engine:review [--dry-run <project> | --check-briefs]`
 
-/** Splits the arguments: none for the daily job, or `--dry-run <project>`. */
+/** Splits the arguments: none for the daily job, `--dry-run <project>`, or `--check-briefs`. */
 export function reviewArgs(args: readonly string[]): ReviewArgs {
   if (args.length === 0) return { live: true }
+  if (args.length === 1 && args[0] === `--check-briefs`) return { checkBriefs: true }
   if (args.length !== 2 || args[0] !== `--dry-run`) return { refused: USAGE }
   return ProjectName(args[1]) instanceof type.errors ? { refused: USAGE } : { dry: args[1] }
 }
@@ -576,13 +581,78 @@ async function dry(deps: ReviewDeps, project: string): Promise<CommandAnswer> {
   }
 }
 
-/** Runs the job or the dry run the arguments ask for; usage errors are exit 2. */
+/**
+ * Read-only preflight: checks every enabled project for its checkout and {@link SIGNALS_BRIEF}.
+ * Never runs project code or an agent, sends no notice, writes nothing, and never displays file
+ * contents, absolute paths, or raw errors.
+ */
+async function checkBriefs(deps: ReviewDeps): Promise<CommandAnswer> {
+  let projects: string[]
+  try {
+    projects = await deps.reviews()
+  } catch {
+    return { code: 1, text: `review: could not list enabled projects` }
+  }
+  if (projects.length === 0) return { code: 0, text: `review: no project has its review on` }
+  const lines: string[] = []
+  let failed = false
+  const fail = (line: string) => {
+    failed = true
+    lines.push(line)
+  }
+  for (const project of projects) {
+    if (ProjectName(project) instanceof type.errors) {
+      const safe = project.replace(/[\r\n\t]+/g, ` `)
+      fail(`review ${safe}: refused: not a project name`)
+      continue
+    }
+    let cwd: string
+    try {
+      cwd = projectCheckout(project)
+    } catch {
+      fail(
+        `review ${project}: checkout unavailable: verify ENGINE_CHECKOUTS and clone the repository`,
+      )
+      continue
+    }
+    let exists: boolean
+    try {
+      exists = await deps.exists(cwd)
+    } catch {
+      fail(`review ${project}: could not check checkout: check host permissions`)
+      continue
+    }
+    if (!exists) {
+      fail(
+        `review ${project}: missing checkout: clone the repository into the configured code root`,
+      )
+      continue
+    }
+    let brief: string | null
+    try {
+      brief = await deps.readText(`${cwd}/${SIGNALS_BRIEF}`)
+    } catch {
+      fail(`review ${project}: could not read ${SIGNALS_BRIEF}: verify it is a readable file`)
+      continue
+    }
+    if (brief === null) {
+      fail(`review ${project}: missing ${SIGNALS_BRIEF}: take Seed's self-improving feature first`)
+      continue
+    }
+    lines.push(`review ${project}: ok (${SIGNALS_BRIEF} available)`)
+  }
+  return { code: failed ? 1 : 0, text: lines.join(`\n`) }
+}
+
+/** Runs the job, dry run, or brief check the arguments ask for; usage errors are exit 2. */
 export async function main(args: readonly string[], deps: ReviewDeps): Promise<CommandAnswer> {
   const parsed = reviewArgs(args)
   if (`refused` in parsed) return { code: 2, text: parsed.refused }
   try {
+    if (`checkBriefs` in parsed) return await checkBriefs(deps)
     return `live` in parsed ? await live(deps) : await dry(deps, parsed.dry)
   } catch (error) {
+    if (`checkBriefs` in parsed) return { code: 1, text: `review: could not check briefs` }
     const line = `the review could not run: ${(error as Error).message}`
     return tellOwner(deps, DAILY_NOTICE, { code: 1, text: line }, `live` in parsed ? [line] : [])
   }
