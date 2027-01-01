@@ -107,8 +107,13 @@ export const factExec: FactExec = async (argv, { signal, cwd, clean, slot, slow 
   // Missing tasks and failed setup must never prove an expected failure (`!`).
   const ready = `ready ${id}\n`
   if (out.stderr.includes(ready)) return { ...out, stderr: out.stderr.replace(ready, ``) }
-  if (out.error || (slot && out.code === 75)) return out
-  return { ...out, success: false, code: 125 }
+  if (out.code === 0 || out.error || (slot && out.code === 75)) return out
+  const reason = `engine:facts set exit 125: throwaway integration task exited ${out.code} ` +
+    `without printing "ready ${id}" on stderr.`
+  const stderr = out.stderr
+    ? `${out.stderr}${out.stderr.endsWith(`\n`) ? `` : `\n`}${reason}\n`
+    : `${reason}\n`
+  return { ...out, success: false, code: 125, stderr }
 }
 
 /** One of sixteen retry slots in the operator's home. No worktree or shared temp path is trusted. */

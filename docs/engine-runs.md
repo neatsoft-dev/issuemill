@@ -604,8 +604,13 @@ process groups in the same Linux session. These tasks reserve exit codes 124–1
 75 for an expired wait. None of these statuses can prove an expected failure marked with `!`.
 
 The exact command `deno task test:integration`, including after `infra/scripts/heavy.sh`, runs
-`test:integration:throwaway` with the same arguments. It needs Docker. Each call gets fresh
-Postgres and Valkey containers. A missing throwaway task or failed setup cannot prove `!`.
+`test:integration:throwaway` with the same arguments and sets `FACT_INTEGRATION_ID` to a fresh UUID
+for the call. It needs Docker. Each call gets fresh Postgres and Valkey containers. A passing run
+(exit 0) is accepted without a `ready` line. A non-zero exit without `ready $FACT_INTEGRATION_ID`
+on stderr becomes exit 125 with that reason and the original exit code appended to stderr, so a
+missing throwaway task or failed setup cannot prove `!`. A repository needs to print
+`ready $FACT_INTEGRATION_ID` to stderr to run `!` integration facts, and to name its containers
+`seed-it-$FACT_INTEGRATION_ID-pg` and `seed-it-$FACT_INTEGRATION_ID-kv` for timeout cleanup.
 
 A fact command inherits only `HOME`, `PATH`, `LANG`, `LC_ALL`, `USER`, `TMPDIR`,
 `XDG_RUNTIME_DIR`, `DENO_DIR` and `AGENT_RUN_NOTES`, each when the engine has it set, never the
