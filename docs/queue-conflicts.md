@@ -96,8 +96,10 @@ landing for another reason, the same scratch merge goes on to the usual push or 
 with no second merge. Taking the base lock alone never proves a landing.
 
 The push skips the pre-push hook (`--no-verify`): CI on the pushed head runs the same checks, and
-the merge waits for them. It is never forced; it goes onto the gate's head, so a branch that moved
-since refuses it. It may take 5 minutes. A clean merge of main keeps the gate (the owner's decision
+the merge waits for them. Where the project may merge with no CI, or that setting cannot be read,
+the hook runs. The push is never forced; it goes onto the gate's head, so a branch that moved since
+refuses it. It may take 5 minutes, or 15 with the hook.
+A clean merge of main keeps the gate (the owner's decision
 on spy4x/ringmaster#262): the comment, starting `<!-- agent -->`, says the engine merged
 `origin/<base>` because GitHub reported a conflict, that the gate passed on the old head, and ends
 with `Reviewer gate passed on <new head>.` and its gate marker, so the next sweep finds the new

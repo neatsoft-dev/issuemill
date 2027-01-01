@@ -614,11 +614,11 @@ environment (its `.env` secrets). The command writes its name, command, status a
 `<!-- /facts -->` in the PR body with `gh pr edit --body-file`. The status is `exit <n>`, `timed
 out after <n> s`, `timed out waiting for a slot`, `timed out (exit <n>)`, `killed by <signal>`
 or `did not start: <why>`. The output is stripped of terminal
-colours and keeps its end, where a test run's summary is: the last 40 lines, of those the last whole
-lines within 3,000 characters. The ends of up to four preceding non-blank lines help mask secrets
-split across the cut. These lines stay out of the result even when masking combines several lines.
-If the last line alone exceeds 3,000 characters, the block shows the end of the masked line or
-`<REDACTED>` if the line and its context exceed the masking limit of 4,000 characters.
+colours and keeps the ends of stdout and stderr within 40 lines and 3,000 characters in total.
+Each stream can use space the other leaves free. The ends of up to four preceding non-blank lines
+help mask secrets split across the cut. Discarded lines stay out even when masking combines lines.
+If a stream's last line exceeds its share of the 3,000 characters, the block shows the end of the
+masked line or `<REDACTED>` if the line and its context exceed the masking limit of 4,000 characters.
 A marker counts only on a line of
 its own, so a sentence that names it is left alone. The first run appends the block; later runs
 replace only what lies between the markers, so the rest of the body stays byte for byte. It prints

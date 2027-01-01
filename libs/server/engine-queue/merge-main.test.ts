@@ -10,6 +10,7 @@ import { fakeCi, fakeLeads, fakeRedHeads, ROOM_NOW } from "./testing/fake-ci.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 import { MainMerged, mergeMainer, type MergeMainPull } from "./merge-main.ts"
 import {
+  type PrPushPorts,
   pushHead,
   pushRef,
   runtimeScratchFiles,
@@ -60,7 +61,7 @@ type Files = Record<
  */
 async function rig(
   initial = `a\n`,
-  ports: Pick<ScratchPorts, `pushMs` | `stop` | `stopPushMs`> = {},
+  ports: Partial<Pick<PrPushPorts, `pushMs` | `stop` | `stopPushMs` | `withoutCi`>> = {},
 ) {
   const home = await Deno.makeTempDir()
   setInstall({ ...TEST_INSTALL, codeRoot: join(home, `sync`, `code`) })
@@ -129,7 +130,13 @@ async function rig(
     if (argv[0] !== `git`) return runCommand(argv, options)
     return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
   }
-  const merge = mergeMainer({ run, files: runtimeScratchFiles, home, ...ports })
+  const merge = mergeMainer({
+    run,
+    files: runtimeScratchFiles,
+    home,
+    withoutCi: () => Promise.resolve(false),
+    ...ports,
+  })
   return {
     home,
     main,
@@ -182,6 +189,7 @@ Deno.test(`a clean merge of main is pushed as a merge commit on the gate's head`
     expect(await r.file(`b.txt`)).toBe(`b on main`)
     expect(r.state.calls.some((argv) => argv.includes(`deno`))).toBe(false)
     const push = r.state.calls.find((argv) => argv.includes(`push`))!
+    expect(push[2]).toBe(`300s`)
     expect(push.slice(-4))
       .toEqual([`push`, `--no-verify`, `origin`, `HEAD:refs/heads/${BRANCH}`])
     expect(await r.leftovers()).toEqual(CLEAN)
@@ -324,6 +332,54 @@ Deno.test(`a failing pre-push hook does not stop the merge's push`, async () => 
     const merged = await r.merge(head)
     if (merged.kind !== MainMerged.Pushed) throw new Error(JSON.stringify(merged))
     expect(await r.remote()).toBe(merged.head)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+for (
+  const [what, setting] of [
+    [`a project that merges without CI`, () => Promise.resolve(true)],
+    [`a project whose setting cannot be read`, () => Promise.reject(new Error(`no database`))],
+  ] as const
+) {
+  Deno.test(`a failing pre-push hook stops the merge's push in ${what}`, async () => {
+    const asked: string[] = []
+    const r = await rig(undefined, {
+      withoutCi: (project) => {
+        asked.push(project)
+        return setting()
+      },
+    })
+    try {
+      const head = await r.branch({ "a.txt": `a on the branch\n` })
+      await r.onMain({ "b.txt": `b on main\n` })
+      await installHook(r, `pre-push`, FAILING)
+      const merged = await r.merge(head)
+      if (merged.kind !== MainMerged.Stopped) throw new Error(JSON.stringify(merged))
+      expect(merged.why).toContain(`pushing the merge failed:`)
+      expect(await r.remote()).toBe(head)
+      expect(await r.leftovers()).toEqual(CLEAN)
+      const push = r.state.calls.find((argv) => argv.includes(`push`))!
+      expect(push[2]).toBe(`900s`)
+      expect(push).not.toContain(`--no-verify`)
+      expect(asked).toEqual([`shop`])
+    } finally {
+      await r.cleanup()
+    }
+  })
+}
+
+Deno.test(`a passing pre-push hook lets the merge's push through without CI`, async () => {
+  const r = await rig(undefined, { withoutCi: () => Promise.resolve(true) })
+  try {
+    const head = await r.branch({ "a.txt": `a on the branch\n` })
+    await r.onMain({ "b.txt": `b on main\n` })
+    await installHook(r, `pre-push`, `echo ran > "${join(r.home, `ran`)}"\n`)
+    const merged = await r.merge(head)
+    if (merged.kind !== MainMerged.Pushed) throw new Error(JSON.stringify(merged))
+    expect(await r.remote()).toBe(merged.head)
+    expect(await Deno.readTextFile(join(r.home, `ran`))).toBe(`ran\n`)
   } finally {
     await r.cleanup()
   }
@@ -690,6 +746,7 @@ for (
         lock: () => Promise.resolve({ release: () => Promise.resolve() }),
       },
       home: `/nowhere`,
+      withoutCi: () => Promise.resolve(false),
     })
     const pull = { pr: PR, head: `a`.repeat(40), base: `main`, branch: BRANCH, fork: false }
     const merged = await merge({ ...pull, ...over })

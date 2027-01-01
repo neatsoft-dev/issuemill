@@ -26,7 +26,8 @@ import {
   boundedStep,
   inScratchTree,
   LOCK,
-  pushHead,
+  type PrPushPorts,
+  pushPrHead,
   REGENERATE_MS,
   REGULAR_MODES,
   safeBranch,
@@ -401,7 +402,7 @@ async function settle(
 }
 
 /** The one merge {@link mergeMainer} makes, in steps; a failed step throws a {@link StepStop}. */
-async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerge> {
+async function merge(ports: PrPushPorts, pull: MergeMainPull): Promise<MainMerge> {
   // Both fetches share their step's deadline across attempts. Never replay a push or a hook.
   const steps = stepsOf(async (argv, options) => {
     let result = await ports.run(argv, options)
@@ -517,17 +518,18 @@ async function merge(ports: ScratchPorts, pull: MergeMainPull): Promise<MainMerg
       return landed.size > 0 && (await since(`HEAD`)).some((path) => landed.has(path))
     }
     if (await stale().catch(() => true)) return { kind: MainMerged.Stale }
-    await pushHead(ports, steps, tree, pull.branch, `pushing the merge`, { noVerify: true })
+    await pushPrHead(ports, steps, tree, repo, pull.branch, `pushing the merge`)
     return { kind: MainMerged.Pushed, head, lock, ...(settled ? { settled } : {}) }
   })
 }
 
 /**
  * This host's merge of the base branch into a conflicting PR, through `ports`. The push is never
- * forced and skips the pre-push hook; a stop at any step, the push included, answers that
- * step, with every `<!--` broken up so it cannot pose as a gate marker.
+ * forced, and runs the pre-push hook only where {@link pushPrHead} keeps it; a stop at any step,
+ * the push included, answers that step, with every `<!--` broken up so it cannot pose as a gate
+ * marker.
  */
-export function mergeMainer(ports: ScratchPorts): MergeMain {
+export function mergeMainer(ports: PrPushPorts): MergeMain {
   return async (pull) => {
     try {
       return await merge(ports, pull)

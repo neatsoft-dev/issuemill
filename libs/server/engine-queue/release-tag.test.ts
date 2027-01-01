@@ -1055,6 +1055,16 @@ Deno.test(`a tag push origin refuses counts the started checks as the one attemp
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
   }))
 
+Deno.test(`a failing pre-push hook stops the release tag's push`, () =>
+  withRig(async (r) => {
+    const hook = join(r.main, `.git`, `hooks`, `pre-push`)
+    await Deno.writeTextFile(hook, `#!/bin/sh\nexit 1\n`)
+    await Deno.chmod(hook, 0o755)
+    await r.tag()
+    expect(r.state.saved.error).toMatch(/^the checks step stopped: pushing the tag failed: /)
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+  }))
+
 Deno.test(`a fetch that fails before the checks start is retried, and the third one fails the release`, () =>
   withRig(async (r) => {
     r.state.broken = `fetch`

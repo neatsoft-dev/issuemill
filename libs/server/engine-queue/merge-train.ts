@@ -30,9 +30,9 @@ import { OWNER_LABELS } from "./owner-held.ts"
 import { ISSUE_REF, projectOf, TEXT_MAX } from "./refs.ts"
 import {
   inScratchTree,
-  pushHead,
+  type PrPushPorts,
+  pushPrHead,
   safeBranch,
-  type ScratchPorts,
   STEP_MS,
   stepsOf,
   StepStop,
@@ -220,7 +220,7 @@ function validateRepo(repo: string) {
  * Host git implementation of {@link MergeTrainGit} running in detached scratch worktrees of each
  * repository's main checkout (`scratch-tree.ts`).
  */
-export function mergeTrainer(ports: ScratchPorts): MergeTrainGit {
+export function mergeTrainer(ports: PrPushPorts): MergeTrainGit {
   return {
     async assemble({ repo, base, branch, candidates }) {
       validateRepo(repo)
@@ -320,7 +320,7 @@ export function mergeTrainer(ports: ScratchPorts): MergeTrainGit {
             if (allChanged.some(touchesGithub)) return null
             const head = (await steps.step(`reading train head`, git(`rev-parse`, `HEAD`))).trim()
             if (!SHA.test(head)) throw new StepStop(`train head could not be read`)
-            await pushHead(ports, steps, tree, branch, `pushing merge train`, { noVerify: true })
+            await pushPrHead(ports, steps, tree, repo, branch, `pushing merge train`)
             return { head, baseSha, included, skipped }
           },
         )
@@ -479,14 +479,7 @@ export function mergeTrainer(ports: ScratchPorts): MergeTrainGit {
             if (changed.some(touchesGithub)) {
               return { ok: false, reason: `refreshed train touches .github/` }
             }
-            await pushHead(
-              ports,
-              steps,
-              tree,
-              branch,
-              `pushing refreshed merge train`,
-              { noVerify: true },
-            )
+            await pushPrHead(ports, steps, tree, repo, branch, `pushing refreshed merge train`)
             return { ok: true, head: nextHead }
           },
         )

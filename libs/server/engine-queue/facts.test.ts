@@ -2,6 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { stub } from "@std/testing/mock"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import { sha256Hex } from "@spy4x/platform/tokens"
 import {
   BEGIN,
   checkClaims,
@@ -280,9 +281,10 @@ Deno.test(`terminal colours are stripped from the output`, async () => {
   const esc = String.fromCharCode(27)
   const bell = String.fromCharCode(7)
   const colored = `${esc}[32mok${esc}[0m | 1 passed${esc}]0;title${bell}\n`
-  const w = world({ facts_out: { [`grep -c x a.ts`]: ran(colored) } })
+  const warning = `${esc}[33mwarning${esc}[0m\n`
+  const w = world({ facts_out: { [`grep -c x a.ts`]: ran(colored, 0, warning) } })
   expect((await main([`7`, FILE], w.deps)).code).toBe(0)
-  expect(w.written[0]).toContain(`\`\`\`text\nok | 1 passed\n\`\`\``)
+  expect(w.written[0]).toContain(`\`\`\`text\nok | 1 passed\nstderr:\nwarning\n\`\`\``)
   expect(w.written[0]).not.toContain(esc)
 })
 
@@ -388,6 +390,83 @@ Deno.test(`#1355 masks the query in a reset URL in the written block`, async () 
   expect((await main([`7`, FILE], w.deps)).code).toBe(0)
   expect(w.written[0]).toContain(`\`\`\`text\nhttps://example.com/reset?<REDACTED>\n\`\`\``)
   expect(w.written[0]).not.toContain(`abc`)
+})
+
+async function published(stdout: string, stderr: string) {
+  const w = world({ facts: `check: a`, facts_out: { a: ran(stdout, 0, stderr) } })
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  return w.written[0].split(`\`\`\`text\n`)[1].split(`\n\`\`\``)[0]
+}
+
+const warnings = Array.from({ length: 40 }, (_, i) => `warning ${i + 1}`).join(`\n`)
+const summary = `42 passed | 0 failed`
+const notice = `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters`
+
+Deno.test(`40 stderr warnings leave the stdout test count visible`, async () => {
+  const quoted = warnings.replaceAll(`warning`, `"warning"`)
+  expect(await published(`"tests" ${summary}`, quoted)).toBe(
+    `${notice}\n"tests" ${summary}\nstderr:\n${quoted.slice(quoted.indexOf(`"warning" 3`))}`,
+  )
+})
+
+Deno.test(`short streams retain the separator and trimmed output`, async () => {
+  expect(await published(`ok\n`, `warn\n`)).toBe(`ok\nstderr:\nwarn`)
+})
+
+for (
+  const [name, stdout, stderr] of [
+    [`long stdout`, warnings, summary],
+    [`two line floods`, warnings, warnings.replaceAll(`warning`, `diagnostic`)],
+    [`two oversized lines`, `x`.repeat(3200), `y`.repeat(3200)],
+  ]
+) {
+  Deno.test(`one limit keeps both ends with ${name}`, async () => {
+    const output = await published(stdout, stderr)
+    expect(output.split(notice)).toHaveLength(2)
+    const body = output.slice(notice.length + 1)
+    expect(body.length).toBeLessThanOrEqual(MAX_CHARS)
+    expect(body.split(`\n`).length).toBeLessThanOrEqual(MAX_LINES)
+    const [out, err] = body.split(`\nstderr:\n`)
+    expect(out.endsWith(stdout.slice(-10))).toBe(true)
+    expect(err?.endsWith(stderr.slice(-10))).toBe(true)
+  })
+}
+
+Deno.test(`stderr alone keeps its heading and masks a value across the line cut`, async () => {
+  const output = await published(``, `password:\nhiddenValue\n${warnings.slice(10)}`)
+  expect(output.startsWith(`${notice}\nstderr:\n`)).toBe(true)
+  expect(output).not.toContain(`hiddenValue`)
+  expect(output.endsWith(`warning 40`)).toBe(true)
+})
+
+Deno.test(`a password label on stdout masks its value on stderr`, async () => {
+  const output = await published(`password:`, `hiddenValue\ndone`)
+  expect(output).not.toContain(`hiddenValue`)
+  expect(output).toContain(`done`)
+})
+
+Deno.test(`a quoted password spanning both streams stays masked across a line cut`, async () => {
+  for (const prefix of [``, `noise\n`.repeat(MAX_LINES), `x`.repeat(5000) + `\n`]) {
+    const stdout = `${prefix}summary\npassword: "aa\nb1\nb2\nb3\nb4\nb5`
+    const output = await published(stdout, `hiddenA"\ndone`)
+    expect(output).not.toMatch(/aa|b[1-5]|hiddenA/)
+    expect(output).toContain(`summary`)
+    expect(output).toContain(`done`)
+  }
+  const flooded = await published(
+    `password: "aa\nb1\nb2\nb3\nb4\nb5`,
+    `hiddenA"\n${`x`.repeat(5000)}\ndone`,
+  )
+  expect(flooded).not.toMatch(/aa|b[1-5]|hiddenA/)
+  expect(flooded).toContain(`done`)
+})
+
+Deno.test(`a private key spanning streams and the cut stays masked`, async () => {
+  const [begin, ...rest] = privateKeyLines(Array(60).fill(`hiddenValue`))
+  const output = await published(`ok\n${begin}`, [...rest, `done`].join(`\n`))
+  expect(output).not.toContain(`hiddenValue`)
+  expect(output).toContain(`ok`)
+  expect(output).toContain(`done`)
 })
 
 function privateKeyLines(body: string[]) {
@@ -821,6 +900,16 @@ Deno.test(`after a timeout only the unfinished fact runs again before one ordere
   expect(w.written).toHaveLength(1)
   expect(w.written[0]).toMatch(/\*\*fast\*\*.*original.*\*\*slow\*\*.*\*\*missing\*\*.*exit 1/s)
   expect(await w.deps.retry(7).take()).toBeNull()
+})
+
+Deno.test(`retry reruns proofs saved with the combined output tail`, async () => {
+  const w = await retry()
+  const store = w.deps.retry(7)
+  const payload = (await store.take())!.slice(64)
+  const oldScope = JSON.stringify([4, `acme/ringmaster`, 7, TREE, `acme`])
+  await store.write(await sha256Hex(oldScope + payload) + payload)
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(w.calls.filter((c) => c.clean).map((c) => c.argv)).toEqual([[`a`], [`b`], [`c`]])
 })
 
 Deno.test(`retry reruns a renamed fact, a changed command and a removed !`, async () => {

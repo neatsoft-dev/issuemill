@@ -232,7 +232,7 @@ async function gitRig() {
       : argv
     return runCommand(cmd, { signal, ...(cwd ? { cwd } : {}) })
   }
-  const ports = { run, files: runtimeScratchFiles, home }
+  const ports = { run, files: runtimeScratchFiles, home, withoutCi: () => Promise.resolve(false) }
   return {
     home,
     main,
@@ -979,6 +979,59 @@ Deno.test(`a failing pre-push hook stops neither the train's push nor its refres
     await r.commit(`main`, { "c.txt": `c1\n` }, r.base0)
     const refreshed = await hooked(() => trainer.refresh({ ...train, trainHead: assembled!.head }))
     expect(refreshed).toEqual({ ok: true, head: await remote() })
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a failing pre-push hook stops the train's push and refresh without CI`, async () => {
+  const r = await gitRig()
+  try {
+    let withoutCi = true
+    const asked: string[] = []
+    const trainer = mergeTrainer({
+      ...r.ports,
+      withoutCi: (project) => {
+        asked.push(project)
+        return Promise.resolve(withoutCi)
+      },
+    })
+    const s1 = await r.commit(`feat/one`, { "a.txt": `a1\n` }, r.base0)
+    const s2 = await r.commit(`feat/two`, { "b.txt": `b1\n` }, r.base0)
+    const hook = join(r.main, `.git`, `hooks`, `pre-push`)
+    // The rig pushes its own commits too, so the hook is there only around the trainer's calls.
+    const hooked = async <T>(work: () => Promise<T>) => {
+      await Deno.writeTextFile(hook, `#!/bin/sh\nexit 1\n`)
+      await Deno.chmod(hook, 0o755)
+      try {
+        return await work()
+      } finally {
+        await Deno.remove(hook)
+      }
+    }
+    const remote = () => gitCmd(r.bare, `branch`, `--list`, `train/test-1`)
+    const train = { repo: REPO, base: `main`, branch: `train/test-1` }
+    const candidates = [
+      { pr: `${REPO}#1`, head: s1, branch: `feat/one`, issues: [] },
+      { pr: `${REPO}#2`, head: s2, branch: `feat/two`, issues: [] },
+    ]
+
+    await expect(hooked(() => trainer.assemble({ ...train, candidates })))
+      .rejects.toThrow(`pushing merge train failed`)
+    expect(await remote()).toBe(``)
+
+    // The setting is read at each push: off, the same trainer pushes the train.
+    withoutCi = false
+    const assembled = await hooked(() => trainer.assemble({ ...train, candidates }))
+    withoutCi = true
+    await r.commit(`main`, { "c.txt": `c1\n` }, r.base0)
+    const refreshed = await hooked(() => trainer.refresh({ ...train, trainHead: assembled!.head }))
+    expect(refreshed).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining(`pushing refreshed merge train failed`),
+    })
+    expect(await gitCmd(r.bare, `rev-parse`, `refs/heads/train/test-1`)).toBe(assembled!.head)
+    expect(asked).toEqual([`shop`, `shop`, `shop`])
   } finally {
     await r.cleanup()
   }
