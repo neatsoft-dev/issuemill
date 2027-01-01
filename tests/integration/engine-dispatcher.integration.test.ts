@@ -78,7 +78,7 @@ import { NO_ROOM, NO_RULE } from "@server/engine-queue/merge-green.ts"
 import { storePullSteps } from "@server/engine-queue/pull-steps.ts"
 import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/lessons.ts"
 import { answerRow } from "@server/engine-asks/answers.ts"
-import { readWaiting } from "@server/engine-overview/waiting.ts"
+import { askWaitingRow, readWaiting, triageRequest } from "@server/engine-overview/waiting.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import {
@@ -4657,6 +4657,259 @@ Deno.test(`recovery starts one more run for a conflict its lead run left in plac
     expect(started[0].hasRoom).toBeDefined()
     expect(started[0].brief).toContain(earlier)
     expect(await sweepClaimPr(sql, LATER_SWEEP, CONFLICTING)).toEqual([])
+  })
+})
+
+const RENAMED_CLOSING = [{
+  number: 1,
+  repository: { name: `store`, owner: { login: `acme` } },
+}]
+const renameShop = (fake: ReturnType<typeof gatePassedGh>) => {
+  fake.renames.set(`acme/shop`, `acme/store`)
+}
+
+/** Inserts an open ask and optionally a `waiting_triage` row with its real `triageRequest`. */
+async function insertTriagedAsk(
+  sql: postgres.Sql,
+  {
+    issue = ISSUE,
+    kind = `decision`,
+    question = `Superseded?`,
+    options = [{ label: `Keep`, detail: `` }],
+    context = ``,
+    disposition,
+    prerequisite = null,
+    requestOverride,
+  }: {
+    issue?: string
+    kind?: string
+    question?: string
+    options?: { label: string; detail: string }[]
+    context?: string
+    disposition?: `repeated` | `completed` | `deferred` | `agent`
+    prerequisite?: string | null
+    requestOverride?: unknown
+  },
+): Promise<string> {
+  const id = uuidV7()
+  await sql`INSERT INTO asks (id, project, issue, source, kind, question, options, context, created_at)
+    VALUES (${id}, 'shop', ${issue}, 'ask:session', ${kind}, ${question},
+      ${sql.json(options)}, ${context}, ${NOW})`
+  if (disposition) {
+    const waitingRow = askWaitingRow({
+      id,
+      project: `shop`,
+      issue,
+      runId: null,
+      kind,
+      question,
+      options,
+      context,
+      url: null,
+      source: `ask:session`,
+      createdAt: NOW,
+    })
+    if (!waitingRow) throw new Error(`test ask did not produce a waiting row`)
+    const { key, request } = triageRequest(waitingRow)
+    await sql`INSERT INTO waiting_triage (project, row_key, request, disposition, prerequisite)
+      VALUES ('shop', ${key}, ${sql.json((requestOverride ?? request) as never)},
+        ${disposition}, ${prerequisite})`
+  }
+  return id
+}
+
+Deno.test(`#3491 recovery retries conflicting PR of renamed repo once on closing issue`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql, { merges: `acme/store#9` })
+    const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+    const started = await sweepClaimPr(sql, NOW, changes, undefined, {}, { setup: renameShop })
+    expect(started.map((input) => [input.issue, input.cause])).toEqual([[ISSUE, `conflict`]])
+    expect(
+      await sweepClaimPr(sql, LATER_SWEEP, changes, undefined, {}, { setup: renameShop }),
+    ).toEqual([])
+  })
+})
+
+Deno.test(`#3491 recovery retries conflicting PR of renamed repo when queue item is Queued`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql, { handoff: QueueStatus.Queued, merges: `acme/store#9` })
+    const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+    const started = await sweepClaimPr(sql, NOW, changes, undefined, {}, { setup: renameShop })
+    expect(started.map((input) => [input.issue, input.cause])).toEqual([[ISSUE, `conflict`]])
+  })
+})
+
+Deno.test(`#3491 recovery retries BEHIND PR of renamed repo once on closing issue`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql, { ...STUCK, merges: `acme/store#9` })
+    const changes = { ...BEHIND, closingIssuesReferences: RENAMED_CLOSING }
+    const started = await sweepClaimPr(sql, NOW, changes, undefined, {}, { setup: renameShop })
+    expect(started.map((input) => [input.issue, input.cause])).toEqual([[ISSUE, `merge-stopped`]])
+    expect(
+      await sweepClaimPr(sql, LATER_SWEEP, changes, undefined, {}, { setup: renameShop }),
+    ).toEqual([])
+  })
+})
+
+Deno.test(`#3491 recovery skips renamed conflict PR when queue item is not Queued or Waiting`, async () => {
+  for (
+    const handoff of [QueueStatus.Done, QueueStatus.Blocked, QueueStatus.Dropped]
+  ) {
+    await withSchema(async (sql) => {
+      await conflictedHandoff(sql, { handoff, merges: `acme/store#9` })
+      const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+      const started = await sweepClaimPr(sql, NOW, changes, undefined, {}, { setup: renameShop })
+      expect({ handoff, starts: started.length }).toEqual({ handoff, starts: 0 })
+    })
+  }
+})
+
+Deno.test(`#3491 recovery holds PR with open ask under registered or current name and logs question`, async () => {
+  for (const askIssue of [ISSUE, `acme/store#1`, GATE_PR, `acme/store#9`]) {
+    await withSchema(async (sql) => {
+      await conflictedHandoff(sql, { merges: `acme/store#9` })
+      const askId = await insertTriagedAsk(sql, { issue: askIssue, question: `Keep old API?` })
+      const lines: string[] = []
+      const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+      const started = await sweepClaimPr(
+        sql,
+        NOW,
+        changes,
+        undefined,
+        { log: (line) => lines.push(line) },
+        { setup: renameShop },
+      )
+      expect({ askIssue, starts: started.length }).toEqual({ askIssue, starts: 0 })
+      expect(lines.some((line) => line.includes(`Keep old API?`) && line.includes(askId)))
+        .toBe(true)
+    })
+  }
+})
+
+for (const disposition of [`repeated`, `completed`] as const) {
+  Deno.test(`#3491 recovery starts run when open ask is triaged as ${disposition}`, async () => {
+    await withSchema(async (sql) => {
+      await conflictedHandoff(sql, { merges: `acme/store#9` })
+      await insertTriagedAsk(sql, { disposition })
+      const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+      const started = await sweepClaimPr(sql, NOW, changes, undefined, {}, { setup: renameShop })
+      expect(started.map((input) => [input.issue, input.cause])).toEqual([[ISSUE, `conflict`]])
+    })
+  })
+}
+
+for (const disposition of [`deferred`, `agent`] as const) {
+  Deno.test(`#3491 recovery holds PR when open ask is triaged as ${disposition} and logs question`, async () => {
+    await withSchema(async (sql) => {
+      await conflictedHandoff(sql, { merges: `acme/store#9` })
+      const askId = await insertTriagedAsk(sql, { question: `Still open?`, disposition })
+      const lines: string[] = []
+      const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+      const started = await sweepClaimPr(
+        sql,
+        NOW,
+        changes,
+        undefined,
+        { log: (line) => lines.push(line) },
+        { setup: renameShop },
+      )
+      expect(started).toEqual([])
+      expect(lines.some((line) => line.includes(`Still open?`) && line.includes(askId)))
+        .toBe(true)
+    })
+  })
+}
+
+Deno.test(`#3491 recovery holds PR when repeated ask prerequisite manual URL is unlisted`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql, { merges: `acme/store#9` })
+    const askId = await insertTriagedAsk(sql, {
+      question: `Blocked by missing manual?`,
+      disposition: `repeated`,
+      prerequisite: `https://github.com/acme/store/issues/77`,
+    })
+    const lines: string[] = []
+    const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+    const started = await sweepClaimPr(
+      sql,
+      NOW,
+      changes,
+      undefined,
+      { log: (line) => lines.push(line) },
+      { setup: renameShop },
+    )
+    expect(started).toEqual([])
+    expect(
+      lines.some((line) => line.includes(`Blocked by missing manual?`) && line.includes(askId)),
+    ).toBe(true)
+  })
+})
+
+Deno.test(`#3491 recovery starts run when repeated ask prerequisite manual URL is live`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql, { merges: `acme/store#9` })
+    const prerequisite = `https://github.com/acme/store/issues/77`
+    await sql`INSERT INTO asks (id, project, issue, source, kind, question, url, created_at)
+      VALUES (${uuidV7()}, 'shop', 'acme/store#77', 'github:issue', 'manual', 'Owner step',
+        ${prerequisite}, ${NOW})`
+    await insertTriagedAsk(sql, {
+      question: `Behind live manual?`,
+      disposition: `repeated`,
+      prerequisite,
+    })
+    const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+    const started = await sweepClaimPr(sql, NOW, changes, undefined, {}, { setup: renameShop })
+    expect(started.map((input) => [input.issue, input.cause])).toEqual([[ISSUE, `conflict`]])
+  })
+})
+
+for (const disposition of [`repeated`, `completed`] as const) {
+  Deno.test(`#3491 recovery holds PR when Approve decision is triaged as ${disposition}`, async () => {
+    await withSchema(async (sql) => {
+      await conflictedHandoff(sql, { merges: `acme/store#9` })
+      const askId = await insertTriagedAsk(sql, {
+        question: `Ship this design?`,
+        options: [{ label: `Approve`, detail: `` }],
+        disposition,
+      })
+      const lines: string[] = []
+      const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+      const started = await sweepClaimPr(
+        sql,
+        NOW,
+        changes,
+        undefined,
+        { log: (line) => lines.push(line) },
+        { setup: renameShop },
+      )
+      expect(started).toEqual([])
+      expect(lines.some((line) => line.includes(`Ship this design?`) && line.includes(askId)))
+        .toBe(true)
+    })
+  })
+}
+
+Deno.test(`#3491 recovery holds PR when waiting_triage request is stale`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql, { merges: `acme/store#9` })
+    const askId = await insertTriagedAsk(sql, {
+      question: `Changed question?`,
+      disposition: `repeated`,
+      requestOverride: [`decision`, ISSUE, null, `Old question?`, ``, ``, [[`Keep`, ``]]],
+    })
+    const lines: string[] = []
+    const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+    const started = await sweepClaimPr(
+      sql,
+      NOW,
+      changes,
+      undefined,
+      { log: (line) => lines.push(line) },
+      { setup: renameShop },
+    )
+    expect(started).toEqual([])
+    expect(lines.some((line) => line.includes(`Changed question?`) && line.includes(askId)))
+      .toBe(true)
   })
 })
 

@@ -33,7 +33,9 @@ import {
   engineStop,
   type FaultNotice,
   lastRunOf,
+  milestoneReads,
   pushCommand,
+  readNotes,
   REVIEW_READ_ALLOW,
   type ReviewDeps,
   reviewOrigin,
@@ -138,12 +140,27 @@ export function directionReads(
 const FileId = type(/^(clients\/)?[a-z0-9][a-z0-9._-]*$/)
 
 /**
- * What a direction run may run: the review's read tools, the scan, the push, and filing and
- * commenting only with `--repo` set to one of `repos` right after the subcommand.
+ * A direction run's own read rules: the milestones of `repos`, and the planning documents of
+ * `checkouts`, the other repositories' checkouts: the Markdown files at the root and `docs/`, never
+ * the code. `//` starts Claude Code's form for a path from the root.
  */
-export function directionAllow(repos: readonly string[]): string[] {
+const directionReadRules = (repos: readonly string[], checkouts: readonly string[]): string[] => [
+  ...milestoneReads(repos),
+  ...checkouts.flatMap((path) => [`Read(/${path}/*.md)`, `Read(/${path}/docs/**)`]),
+]
+
+/**
+ * What a direction run may run: the review's read tools, {@link directionReadRules}, the scan, the
+ * push, and filing and commenting only with `--repo` set to one of `repos` right after the
+ * subcommand.
+ */
+export function directionAllow(
+  repos: readonly string[],
+  checkouts: readonly string[] = [],
+): string[] {
   return [
     ...REVIEW_READ_ALLOW,
+    ...directionReadRules(repos, checkouts),
     `Bash(gitleaks stdin --redact)`,
     `Bash(${pushCommand()}:*)`,
     ...repos.flatMap((repo) => [
@@ -154,8 +171,11 @@ export function directionAllow(repos: readonly string[]): string[] {
 }
 
 /** The `claude` arguments of a dry run: read tools only, the direction run's model and limits. */
-export const directionDryArgs = (): string[] =>
-  dryArgs(DIRECTION_MAX_TURNS, DIRECTION_BUDGET_MICROS)
+export const directionDryArgs = (
+  repos: readonly string[],
+  checkouts: readonly string[],
+): string[] =>
+  dryArgs(directionReadRules(repos, checkouts), DIRECTION_MAX_TURNS, DIRECTION_BUDGET_MICROS)
 
 /** The GitHub search that lists the issues a run filed on `date` in `repos`. */
 export function searchLink(repos: readonly string[], date: string): string {
@@ -172,6 +192,8 @@ export interface DirectionNotes {
   kind: DirectionKind
   date: string
   repos: string[]
+  /** The checkouts of the other repositories it names, whose planning documents the run may read. */
+  checkouts: string[]
   dry: boolean
 }
 
@@ -198,6 +220,15 @@ export function directionBrief(procedure: string, notes: DirectionNotes, text: s
     `- You may file and comment only in: ${notes.repos.map((repo) => `\`${repo}\``).join(`, `)}. ` +
     `Write \`gh issue create --repo <owner/repo> …\` and \`gh issue comment --repo <owner/repo> …\`, ` +
     `with one \`--repo\` right after the subcommand, and comment by issue number, never by URL.`,
+    ...readNotes(notes.repos),
+    ...(notes.checkouts.length
+      ? [
+        `- The other repositories' planning documents are on this machine: the \`.md\` files at ` +
+        `the root and everything in \`docs/\`. Open them by full path with the Read tool, ` +
+        `starting with \`README.md\` and \`docs/README.md\`: ` +
+        `${notes.checkouts.map((path) => `\`${path}/*.md\`, \`${path}/docs/\``).join(`; `)}.`,
+      ]
+      : []),
     reviewOrigin(`direction`),
     ...(owned.length
       ? [
@@ -214,7 +245,8 @@ export function directionBrief(procedure: string, notes: DirectionNotes, text: s
     `- Push once, at the end: \`${pushCommand()} --notice "${title}" "<body>"\`. The body says how ` +
     `many issues you filed. Please ${links}. Say how ` +
     `many gaps remain and which lines to reword or drop, by section and number only.`,
-    `- Your final answer holds counts only: issues filed, gaps left, lines to reword.`,
+    `- Your final answer holds counts only: issues filed, gaps left, lines to reword, then the ` +
+    `\`Could not read:\` line.`,
     ...(notes.dry
       ? [
         `- This is a dry run: file, comment and push nothing. Print what you would file: each ` +
@@ -249,7 +281,14 @@ export function directionArgs(args: readonly string[]): DirectionArgs {
 
 /** A file ready to run, or why it cannot. */
 type Ready =
-  | { project: string; cwd: string; kind: DirectionKind; repos: string[]; brief: string }
+  | {
+    project: string
+    cwd: string
+    kind: DirectionKind
+    repos: string[]
+    checkouts: string[]
+    brief: string
+  }
   | { skipped: string }
   | { refused: string }
 
@@ -280,23 +319,28 @@ async function prepare(deps: DirectionDeps, id: string, dry: boolean): Promise<R
   if (`refused` in repos) return repos
   let project: string | null = null
   let cwd: string | undefined
+  const checkouts = new Set<string>()
   for (const repo of repos.filter((entry) => !entry.endsWith(`/*`))) {
-    const name = await deps.project(repo)
+    // Past the start folder a checkout only adds documents, so a failed lookup costs just those.
+    const name = await deps.project(repo).catch((error) => {
+      if (cwd) return null
+      throw error
+    })
     if (!name) continue
-    project = name
-    const path = checkoutOf(project)
-    if (await deps.exists(path)) {
-      cwd = path
-      break
-    }
+    if (!cwd) project = name
+    const path = checkoutOf(name)
+    if (path === cwd || !await deps.exists(path)) continue
+    if (cwd) checkouts.add(path)
+    else cwd = path
   }
   if (!project) return { skipped: `no registered project for the repositories it names` }
   if (!cwd) return { refused: `no repository it names has a checkout in ${install().codeRoot}` }
   const procedure = await deps.readText(DIRECTION_BRIEF)
   if (procedure === null) return { refused: `no ${DIRECTION_BRIEF}` }
   const kind = id.startsWith(`clients/`) ? DirectionKind.Client : DirectionKind.Product
-  const notes = { id, kind, date: day(deps.now()), repos, dry }
-  return { project, cwd, kind, repos, brief: directionBrief(procedure, notes, shown.text) }
+  const notes = { id, kind, date: day(deps.now()), repos, checkouts: [...checkouts], dry }
+  const brief = directionBrief(procedure, notes, shown.text)
+  return { project, cwd, kind, repos, checkouts: notes.checkouts, brief }
 }
 
 /**
@@ -322,7 +366,13 @@ async function fileStop(deps: DirectionDeps, cwd: string): Promise<string | null
 /** A direction run of file `id` in `cwd`. */
 export const directionInput = (
   id: string,
-  ready: { cwd: string; kind: DirectionKind; repos: string[]; brief: string },
+  ready: {
+    cwd: string
+    kind: DirectionKind
+    repos: string[]
+    checkouts: string[]
+    brief: string
+  },
 ): StartInput => ({
   name: DIRECTION_NAME,
   mode: RunMode.Read,
@@ -331,7 +381,7 @@ export const directionInput = (
   deadlineSec: DIRECTION_DEADLINE_SEC,
   budgetMicros: DIRECTION_BUDGET_MICROS,
   maxTurns: DIRECTION_MAX_TURNS,
-  allow: directionAllow(ready.repos),
+  allow: directionAllow(ready.repos, ready.checkouts),
   brief: ready.brief,
   startNote: `direction review of ${id} (${KIND_NAMES[ready.kind]})`,
 })
@@ -413,7 +463,8 @@ async function dry(deps: DirectionDeps, id: string): Promise<CommandAnswer> {
   if (`skipped` in ready) {
     return { code: 1, text: [...lines, `direction ${id}: ${ready.skipped}`].join(`\n`) }
   }
-  const answer = await deps.ask(directionDryArgs(), ready.brief, ready.cwd)
+  const args = directionDryArgs(ready.repos, ready.checkouts)
+  const answer = await deps.ask(args, ready.brief, ready.cwd)
   return {
     code: answer.code === 0 ? 0 : 1,
     text: [

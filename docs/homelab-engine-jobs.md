@@ -1,13 +1,14 @@
 # Run the engine's jobs on the homelab
 
-Install the new engine's eight jobs on the owner's workstation: the dispatcher, the daily report,
+Install the new engine's jobs on the owner's workstation: the dispatcher, the daily report,
 the daily retro, the daily product review, the nightly docs check, the weekly
-numbers issue, the chat starter and the
+numbers issue, the weekly message, the chat starter and the
 engine update. The report stores the daily digest and pushes nothing; the
 retro starts one read-only run a day; the
 review starts one read-only run a day for each product whose review is on; the docs check corrects
 the documentation of the day's merged pull requests each night; the numbers issue asks
-each week for the website's numbers to be refreshed; the chat starter starts a read-only run for
+each week for the website's numbers to be refreshed; the weekly message pushes one notice of what
+shipped and which ideas wait for an answer; the chat starter starts a read-only run for
 each question the owner asks; the dispatcher starts runs only for a project off shadow mode.
 
 **You need:**
@@ -19,7 +20,7 @@ each question the owner asks; the dispatcher starts runs only for a project off 
   ([Fill the engine's data](homelab-engine-data.md#the-engine-mirror)). The retro and the review
   read `engine_runs` for a group's spend today. The numbers issue, the chat starter and the engine
   update read none of them;
-- `gh` signed in for this user, for the dispatcher, the daily report,
+- `gh` signed in for this user, for the dispatcher, the daily report, the weekly message,
   the nightly docs check and the numbers
   issue, and
   its token in a file for the time before login
@@ -71,8 +72,8 @@ journal (`journalctl --user -u 'issuemill-engine-failed@*'`). A job linked by ha
 
 `gh` keeps its token in the login keyring, which stays locked after a reboot until the owner logs
 in, so before that every `gh` call of a unit gets `HTTP 401`. The units that run `gh` (the
-dispatcher, the engine update, the transcript import, the daily report, the nightly docs check and
-the numbers issue) read
+dispatcher, the engine update, the transcript import, the daily report, the weekly message,
+the nightly docs check and the numbers issue) read
 `GH_TOKEN` from `~/.config/issuemill/github.env` instead. Without the file they fall back to
 the keyring, and each pass logs one line that starts with `github: GH_TOKEN is unset`. The
 dispatcher then also starts a `gh` process for each read it would make over HTTP, so passes are
@@ -751,6 +752,43 @@ systemctl --user status issuemill-website-numbers.service --no-pager
 To stop it, `systemctl --user disable --now issuemill-website-numbers.timer`. An issue it
 opened stays open until a pull request closes it.
 
+## The weekly message
+
+A systemd user timer sends the [weekly message](weekly-message.md) every Monday at 09:30 local
+time: what shipped last week and up to ten ideas to approve. It pushes one notice, which links to
+the message's page in the app, so enable the timer once the app has that page
+([#3462](https://github.com/spy4x/issuemill/issues/3462)). It needs `gh` signed in
+([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot)). The unit allows a run 15
+minutes.
+
+Install or refresh it:
+
+```sh
+cd /home/spy4x/apps/issuemill
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-weekly.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-weekly.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
+systemctl --user daemon-reload
+systemctl --user enable --now issuemill-engine-weekly.timer
+```
+
+Send last week's message now and read what it did (the counts, the ideas and whether the push went
+out):
+
+```sh
+systemctl --user start issuemill-engine-weekly.service
+journalctl --user -u issuemill-engine-weekly.service -n 40 --no-pager
+```
+
+Check that the timer is scheduled and the last run succeeded:
+
+```sh
+systemctl --user list-timers issuemill-engine-weekly.timer
+systemctl --user status issuemill-engine-weekly.service --no-pager
+```
+
+To stop it, `systemctl --user disable --now issuemill-engine-weekly.timer`.
+
 ## The chat starter
 
 A systemd user service answers the owner's chat questions: every 5 seconds it starts a read run
@@ -967,9 +1005,9 @@ files in `~/.local/state/issuemill` say so:
 While the marker is fresh or a hold is present, the dispatcher starts and merges nothing
 ([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)), and no
 chat answer, retro or review starts.
-While `deploy-held` is there, the mirror, import and report units also skip their passes; the
-update still runs, since its next deploy is what lifts the hold. A failed deploy's push names the
-hold. Read it with `cat ~/.local/state/issuemill/deploy-held`, and deploy again. Delete the file by
+While `deploy-held` is there, the mirror, import, report and weekly message units also skip their
+passes; the update still runs, since its next deploy is what lifts the hold. A failed deploy's push
+names the hold. Read it with `cat ~/.local/state/issuemill/deploy-held`, and deploy again. Delete the file by
 hand only once the code and the database match.
 
 The update unit's `ExecStopPost=` leaves the marker alone because another deploy may already
