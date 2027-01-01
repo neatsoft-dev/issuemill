@@ -201,7 +201,7 @@ export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
                 class="pc-link inline-flex min-h-11 items-center self-center text-center font-medium wrap-anywhere sm:min-h-9"
                 data-e2e="project-add-error-link"
               >
-                {error.kind === `added` ? `Open ${error.name}` : TEXT.openProjects}
+                {error.kind === `added` ? TEXT.openProject(error.name) : TEXT.openProjects}
               </Link>
             )}
             {
