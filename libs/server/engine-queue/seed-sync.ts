@@ -9,7 +9,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { issueHeader } from "./issue-origin.ts"
+import { issueHeader, originLabel } from "./issue-origin.ts"
 import { install } from "@server/engine-settings/install.ts"
 import { ALL_OPEN_MAX, type GitHub, type Texted } from "./github.ts"
 import { eachRepo, hostHourlyDeps, hourly, type HourlyDeps, messageOf } from "./hourly.ts"
@@ -147,7 +147,7 @@ async function settle(repo: string, deps: SeedSyncDeps): Promise<void> {
   )
   const title = `Seed sync: ${behind} commits behind`
   if (syncs.length === 0) {
-    const labels = [`enhancement`, `p1-tooling`]
+    const labels = [`enhancement`, `p1-tooling`, originLabel(`sync`)]
     const ref = await deps.github.createIssue(repo, title, syncBody(repo, commit, behind), labels)
     return log(`filed ${ref}: ${repo} is ${behind} commits behind Seed`)
   }

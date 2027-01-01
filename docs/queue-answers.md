@@ -61,9 +61,9 @@ typed on Now is not lost. The title is the question's first line without Markdow
 characters (`The owner's note` when it is empty). The body starts with `<!-- agent -->` and a hidden
 `issue-origin` record. Next come
 the date of the answer, the picked option and the note quoted, the question, the context when there
-is one, and the marker `<!-- owner-note <answer id> -->`. The labels are `p2-high` and
-`enhancement`, created first when the repository lacks one; if GitHub still refuses a label, the
-note is filed without labels.
+is one, and the marker `<!-- owner-note <answer id> -->`. The labels are `p2-high`, `enhancement`
+and `origin-owner`, created first when the repository lacks one; if GitHub still refuses a label,
+the origin label is dropped first and the rest only if that does not help.
 
 Each note takes one short transaction that locks its row while it is live and not yet commented.
 It first looks for an issue of the owner's whose body holds the marker: in the repository's newest

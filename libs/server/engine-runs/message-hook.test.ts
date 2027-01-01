@@ -482,3 +482,9 @@ Deno.test(`the filing hook accepts the filing forms a daily review's brief gives
     expect({ command, ...await runFilingHook(bashCall(command)) }).toEqual({ command, ...NOTHING })
   }
 })
+
+Deno.test(`the filing hook accepts an origin label alongside a priority label`, async () => {
+  const command =
+    `gh issue create --repo acme/widgets --title 'a' --body 'b' --label p3-medium --label origin-review`
+  expect(await runFilingHook(bashCall(command))).toEqual(NOTHING)
+})

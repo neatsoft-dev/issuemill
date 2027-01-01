@@ -1393,3 +1393,15 @@ Deno.test(`a start withRoom never runs is reported as having no room`, async () 
     [`acme/shop`, `no room`],
   ])
 })
+
+Deno.test(`startDecided ensures all origin labels before starting a lead run and ignores failures`, async () => {
+  const ensured: [string, readonly string[]][] = []
+  const failed = await unstarted([decision(ISSUE)], {
+    ensureLabels: (repo, labels) => {
+      ensured.push([repo, labels])
+      return Promise.reject(new Error(`forbidden`))
+    },
+  })
+  expect(failed).toEqual([])
+  expect(ensured).toEqual([[`acme/seed`, [`origin-owner`, `origin-review`, `origin-agent`]]])
+})

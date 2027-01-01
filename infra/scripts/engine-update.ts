@@ -59,6 +59,7 @@ import {
   UNFINISHED,
   woodpecker,
 } from "../../libs/server/engine-queue/+lib.ts"
+import { issueHeader, originLabel } from "../../libs/server/engine-queue/issue-origin.ts"
 import {
   AGE_KEY,
   CHECKOUT_DIR,
@@ -1067,7 +1068,7 @@ Find why each test below failed the first time and repair it.
 ${[nameList([...found]), ...notes].filter(Boolean).join(`\n\n`)}
 
 </details>`
-  await postReport(deps.issues, FLAKY_TITLE, `p1-tooling`, marker, body)
+  await postReport(deps.issues, FLAKY_TITLE, `p1-tooling`, `flaky`, marker, body)
   return problems
 }
 
@@ -1076,6 +1077,7 @@ async function postReport(
   issues: UpdateDeps[`issues`],
   title: string,
   priority: string,
+  source: `flaky` | `checks`,
   marker: string,
   body: string,
 ) {
@@ -1083,7 +1085,8 @@ async function postReport(
   const owner = repo.split(`/`)[0]
   const ref = await issues.openIssueByTitle(repo, title, owner)
   if (!ref) {
-    await issues.createIssue(repo, title, body, [`bug`, priority])
+    const created = body.replace(/^<!-- agent -->/, issueHeader(source))
+    await issues.createIssue(repo, title, created, [`bug`, priority, originLabel(source)])
     return
   }
   const issue = await issues.viewIssue(ref)
@@ -1138,7 +1141,7 @@ Check the [commits since the last green run](https://github.com/${issuemillRepo(
 ${names || `No test names available. Check pipeline ${run.number}.`}
 
 </details>`
-  await postReport(deps.issues, TITLE, `p1-critical`, marker, body)
+  await postReport(deps.issues, TITLE, `p1-critical`, `checks`, marker, body)
 }
 
 /** Identify the suite request whether it stalled before or after the headers arrived. */

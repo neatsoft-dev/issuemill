@@ -34,17 +34,18 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
 - Size before any implementer starts. Verify named library versions and APIs. Supply missing
   ones first. Split work spanning PRs, modules or packages into one-PR steps. Give deeply wired
   parts (billing, uploads) their own steps. Narrow this issue to step one. File later steps
-  with its milestone and labels except `in-progress`. First visible line: `Step of <owner/repo#n>`.
+  with its milestone and labels minus `in-progress`/`origin-*`. First visible line: `Step of <owner/repo#n>`.
   At close-out link each sibling once, including closed ones, in this issue's body and `summary`.
 - Link only real prerequisites. If C needs independent A and B, let A and B run in parallel.
   Use `agent-run link C --blocked-by A` and `agent-run link C --blocked-by B`.
   Check each existing link before removing it.
 - A library change the issue needs (Seed, `ts-libs`, `preact-components`) is a child: its own
   PR in the library (the `wave` skill), released before the issue's PR uses it. When the first
-  step is a child, file it in the library's repository with this issue's labels except
-  `in-progress` (and milestone, if the library has it), its body naming its dependency floors
+  step is a child, file it in the library's repository with this issue's labels minus
+  `in-progress`/`origin-*` (and milestone, if the library has it), its body naming its dependency floors
   ("A library child"), link this issue `--blocked-by` it, build only the child and end `waiting`.
-- File as `issuemill` (`issues` skill). First find the newest open issue in the repo changing the same
+- File as `issuemill` (`issues` skill) with `--label origin-agent` (drop if refused). First find
+  the newest open issue in the repo changing the same
   source module, skipping `manual`, `needs-decision`, `p4-low` and `p5-someday`. Link to that
   match with `agent-run link <new> --blocked-by <open>`. Ignore translation catalogs, routes,
   the nav and shared docs.

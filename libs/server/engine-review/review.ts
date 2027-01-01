@@ -16,7 +16,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { issueHeader, REVIEW_AGENT } from "@server/engine-queue/issue-origin.ts"
+import { issueHeader, originLabel, REVIEW_AGENT } from "@server/engine-queue/issue-origin.ts"
 import { RunMode } from "@domain/engine"
 import { type } from "arktype"
 import { delay } from "@std/async"
@@ -160,6 +160,8 @@ export interface ReviewDeps {
   exists(path: string): Promise<boolean>
   /** Runs `deno task signals --days 1 --out <out>` in `cwd`, with a cleared environment. */
   signals(cwd: string, out: string): Promise<CommandAnswer>
+  /** Best-effort: ensures `labels` exist in `repo` before a review run starts. */
+  ensureLabels?(repo: string, labels: readonly string[]): Promise<void>
   /** Starts one run through the lifecycle. */
   start(input: StartInput): Promise<Outcome>
   /** A second caller with the same key waits until `fn` finishes. */
@@ -302,6 +304,8 @@ export interface RunnerNotes {
 /** The two-line header is public even when GitHub hides it in rendered Markdown. */
 export function reviewOrigin(source: `product` | `direction`): string {
   return `- Start new issues only with these two lines, once. Comments keep only the agent marker. ` +
+    `Add \`--label ${originLabel(source)}\` to new issues; if GitHub refuses that label, file ` +
+    `without it. ` +
     `Use your actual model name if known more precisely than the configured alias. ` +
     `Give the specific public reason in one short sentence in why. Escape JSON on one line. ` +
     `Include no names of clients or repositories, private text, raw prompts, account or session ` +
@@ -539,6 +543,7 @@ async function live(deps: ReviewDeps): Promise<CommandAnswer> {
           if (!(await deps.reviews()).includes(project)) return `review ${project}: switched off`
           const reason = await projectStop(deps, cwd)
           if (reason) return `review ${project}: ${reason}`
+          await deps.ensureLabels?.(ownerRepo(project), [originLabel(`product`)]).catch(() => {})
           const { body } = await deps.start(
             reviewInput(ready.brief, ready.cwd, project, ready.host),
           )

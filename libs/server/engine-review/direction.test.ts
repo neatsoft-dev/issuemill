@@ -647,3 +647,18 @@ Deno.test(`mixed reviews assign attribution by destination, including wildcards`
   expect(attribution[0]).not.toContain(`Globex/*`)
   expect(brief).not.toContain(`github.com/search`)
 })
+
+Deno.test(`a live direction review ensures origin-review on concrete repos only and ignores failures`, async () => {
+  const { deps: d, calls } = deps({
+    tree: { "directions/clients/globex.md": direction(`Globex/*, acme/globex-app`) },
+  })
+  const ensured: [string, readonly string[]][] = []
+  d.ensureLabels = (repo, labels) => {
+    ensured.push([repo, labels])
+    return Promise.reject(new Error(`forbidden`))
+  }
+  const outcome = await main([], d)
+  expect(outcome.code).toBe(0)
+  expect(ensured).toEqual([[`acme/globex-app`, [`origin-review`]]])
+  expect(calls.starts[0].brief).toContain(`--label origin-review`)
+})

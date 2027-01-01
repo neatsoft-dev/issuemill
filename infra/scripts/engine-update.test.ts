@@ -2720,7 +2720,10 @@ Deno.test(`a green suite records browser and each shard's recovered test on one 
   })
   await updatePass(deps)
   expect(writes).toHaveLength(1)
-  expect(writes[0]).toMatchObject({ to: FLAKY_TITLE, labels: [`bug`, `p1-tooling`] })
+  expect(writes[0]).toMatchObject({
+    to: FLAKY_TITLE,
+    labels: [`bug`, `p1-tooling`, `origin-agent`],
+  })
   for (
     const part of [
       `e2e/a.e2e.ts › browser-one`,
@@ -2732,7 +2735,11 @@ Deno.test(`a green suite records browser and each shard's recovered test on one 
   ) {
     expect(writes[0].body).toContain(part)
   }
-  expect(writes[0].body.startsWith(`<!-- agent -->\n<!-- recovered-tests 71 -->\n`)).toBe(true)
+  expect(
+    writes[0].body.startsWith(
+      `<!-- agent -->\n<!-- issue-origin {"v":1,"provider":"unknown","model":"unknown","effort":"unknown","actor":"issuemill","trigger":"other","why":"The hourly suite found flaky tests."} -->\n<!-- recovered-tests 71 -->\n`,
+    ),
+  ).toBe(true)
   expect(writes[0].body).not.toContain(`could not be read`)
   expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
 })
@@ -2759,7 +2766,7 @@ for (
     expect((await gate()).waiting).toBeNull()
     expect((await gate()).green).toBeNull()
     expect(ran).not.toContain(DEPLOY)
-    expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`]])
+    expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`, `origin-agent`]])
     expect(writes[0].body).toContain(`${flowName} ${stepName}: retry log unreadable`)
     expect(lines).toContain(
       `no log for ${flowName} ${stepName} of pipeline 71: recovered tests unread`,
@@ -2787,7 +2794,7 @@ for (const target of [`ci-browser`, `e2e-nightly`] as const) {
     expect((await gate()).waiting).toBeNull()
     expect((await gate()).green).toBeNull()
     expect(ran).not.toContain(DEPLOY)
-    expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`]])
+    expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`, `origin-agent`]])
     expect(writes[0].body).toContain(`${target} ${stepName}: retry log missing step id`)
     expect(lines).toContain(
       `no log for ${target} ${stepName} of pipeline 71: recovered tests unread`,
@@ -2808,8 +2815,8 @@ for (
     expect((await gate()).green).toBeNull()
     expect(ran).not.toContain(DEPLOY)
     expect(writes.map(({ labels }) => labels)).toEqual([
-      [`bug`, `p1-tooling`],
-      [`bug`, `p1-critical`],
+      [`bug`, `p1-tooling`, `origin-agent`],
+      [`bug`, `p1-critical`, `origin-agent`],
     ])
     expect(writes[0].body).toContain(`Some names could not be read`)
     expect(writes[1].body).toContain(`${flowName} ${stepName}: retry result incomplete`)
@@ -2829,7 +2836,11 @@ for (
     expect(await updatePass(fake.deps)).toEqual({ success: false, error: `disk full` })
     expect((await fake.gate()).pending).not.toBeNull()
     await updatePass(fake.deps)
-    expect(fake.writes.map(({ to, labels }) => [to, labels])).toEqual([[title, [`bug`, priority]]])
+    expect(fake.writes.map(({ to, labels }) => [to, labels])).toEqual([[
+      title,
+      [`bug`, priority, `origin-agent`],
+    ]])
+    expect(fake.writes[0].body).toContain(`<!-- issue-origin `)
     expect(fake.writes[0].body).toContain(`<!-- ${marker} 71 -->`)
     expect((await fake.gate()).pending).toBeNull()
   })
@@ -2845,6 +2856,8 @@ for (
     expect(await updatePass(fake.deps)).toEqual({ success: false, error: `disk full` })
     await updatePass(fake.deps)
     expect(fake.writes.map(({ to }) => to)).toEqual([`${REPO}#13`])
+    expect(fake.writes[0].body.startsWith(`<!-- agent -->\n<!-- ${marker} 71 -->\n`)).toBe(true)
+    expect(fake.writes[0].body).not.toContain(`issue-origin`)
     expect((await fake.gate()).pending).toBeNull()
   })
 
@@ -2882,10 +2895,10 @@ Deno.test(`a green suite without recovered tests makes no issue call`, async () 
 Deno.test(`a failed suite with recovered tests reports both issues and stays blocked`, async () => {
   const { deps, writes, ran, gate } = recovering({ 21: flakyLog([`one`]), 22: flakyLog([]) }, red)
   await updatePass(deps)
-  expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-tooling`], [
-    `bug`,
-    `p1-critical`,
-  ]])
+  expect(writes.map(({ labels }) => labels)).toEqual([
+    [`bug`, `p1-tooling`, `origin-agent`],
+    [`bug`, `p1-critical`, `origin-agent`],
+  ])
   expect((await gate()).green).toBeNull()
   expect(ran).not.toContain(DEPLOY)
 })
@@ -2906,7 +2919,7 @@ for (
     expect(ran).not.toContain(DEPLOY)
     if (`21` in logs) expect(writes[0].body).toContain(`Some names could not be read`)
     else {
-      expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`]])
+      expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`, `origin-agent`]])
       expect(lines).toContain(
         `no log for e2e-nightly e2e-full of pipeline 71: recovered tests unread`,
       )

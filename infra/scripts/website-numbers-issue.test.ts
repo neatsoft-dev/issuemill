@@ -46,7 +46,7 @@ function fakeGh(open: ReturnType<typeof listed>[], open_milestones = milestones)
           return Promise.resolve(ok(JSON.stringify(open)))
         }
         if (argv[1] === `api`) return Promise.resolve(ok(JSON.stringify(open_milestones)))
-        if (argv[2] === `create`) {
+        if (argv[1] === `issue` && argv[2] === `create`) {
           return Promise.resolve(ok(`https://github.com/${REPO}/issues/700\n`))
         }
         return Promise.resolve(ok(``))
@@ -124,11 +124,26 @@ Deno.test(`creates the issue with both labels in the milestone due first when no
     success: true,
     output: { action: `created`, issue: `https://github.com/${REPO}/issues/700` },
   })
-  const create = gh.calls.find((argv) => argv[2] === `create`)!
+  const create = gh.calls.find((argv) => argv[1] === `issue` && argv[2] === `create`)!
   expect(after(create, `-R`)).toBe(REPO)
   expect(after(create, `--title`)).toBe(issueTitle(`2026-11-30`))
   expect(after(create, `--milestone`)).toBe(`Soon`)
-  expect(create.filter((_, i) => create[i - 1] === `--label`)).toEqual([...LABELS])
+  expect(create.filter((_, i) => create[i - 1] === `--label`)).toEqual([
+    ...LABELS,
+    `origin-review`,
+  ])
+  expect(gh.calls.find((argv) => argv[1] === `label`)).toEqual([
+    `gh`,
+    `label`,
+    `create`,
+    `origin-review`,
+    `-R`,
+    REPO,
+    `--color`,
+    `BFD4F2`,
+    `--description`,
+    `Filed by a daily or weekly review`,
+  ])
   expect(create).not.toContain(`--body`)
   const path = after(create, `--body-file`)
   expect(gh.bodies.get(path)).toBe(issueBody(`2026-11-30`))
@@ -139,7 +154,7 @@ Deno.test(`creates the issue with both labels in the milestone due first when no
 Deno.test(`creates the issue without a milestone when none is open`, async () => {
   const gh = fakeGh([], [])
   await main(gh.deps)
-  const create = gh.calls.find((argv) => argv[2] === `create`)!
+  const create = gh.calls.find((argv) => argv[1] === `issue` && argv[2] === `create`)!
   expect(create).not.toContain(`--milestone`)
 })
 
@@ -147,7 +162,7 @@ Deno.test(`edits the open refresh issue's title and body instead of opening a se
   const gh = fakeGh([listed(41, `<!-- agent -->\n${MARKER}\nold`, `2026-11-23T02:00:00Z`)])
   const result = await main(gh.deps)
   expect(result).toEqual({ success: true, output: { action: `edited`, issue: `${REPO}#41` } })
-  expect(gh.calls.some((argv) => argv[2] === `create`)).toBe(false)
+  expect(gh.calls.some((argv) => argv[1] === `issue` && argv[2] === `create`)).toBe(false)
   const edit = gh.calls.find((argv) => argv[2] === `edit`)!
   expect(edit[3]).toBe(`41`)
   expect(after(edit, `--title`)).toBe(issueTitle(`2026-11-30`))
@@ -192,14 +207,49 @@ Deno.test(`edits the oldest when two are open and warns about the other`, async 
 Deno.test(`answers a failed result and leaves no body file behind when gh fails`, async () => {
   const gh = fakeGh([])
   const exec = gh.deps.exec
-  gh.deps.exec = (argv: string[]) =>
-    argv[2] === `create`
-      ? Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `HTTP 401` })
-      : exec(argv)
+  gh.deps.exec = (argv: string[]) => {
+    if (argv[1] === `issue` && argv[2] === `create`) {
+      gh.calls.push(argv)
+      return Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `HTTP 401` })
+    }
+    return exec(argv)
+  }
   const result = await main(gh.deps)
   expect(result.success).toBe(false)
   expect(result.error).toContain(`HTTP 401`)
+  expect(gh.calls.filter((argv) => argv[1] === `issue` && argv[2] === `create`)).toHaveLength(1)
   expect(gh.removed).toHaveLength(1)
+})
+
+Deno.test(`retries create and edit without origin-review when GitHub refuses a label`, async () => {
+  for (const open of [[], [listed(41, `<!-- agent -->\n${MARKER}\nold`, `2026-11-23T02:00:00Z`)]]) {
+    const gh = fakeGh(open)
+    const exec = gh.deps.exec
+    gh.deps.exec = (argv: string[]) => {
+      if (argv[1] === `label`) {
+        gh.calls.push(argv)
+        return Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `forbidden` })
+      }
+      if (argv[1] === `issue` && argv.includes(`origin-review`)) {
+        gh.calls.push(argv)
+        return Promise.resolve({
+          success: false,
+          code: 1,
+          stdout: ``,
+          stderr: `could not add label: 'origin-review' not found`,
+        })
+      }
+      return exec(argv)
+    }
+    const result = await main(gh.deps)
+    expect(result.success).toBe(true)
+    const writes = gh.calls.filter((argv) => argv[1] === `issue` && argv[2] !== `list`)
+    const flag = open.length === 0 ? `--label` : `--add-label`
+    expect(writes.map((argv) => argv.filter((_, i) => argv[i - 1] === flag))).toEqual([
+      [...LABELS, `origin-review`],
+      [...LABELS],
+    ])
+  }
 })
 
 Deno.test(`the refresh issue in the milestone due first is a candidate of the engine's plan`, () => {

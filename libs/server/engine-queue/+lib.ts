@@ -86,6 +86,7 @@ export {
 } from "./github.ts"
 export { githubHttp } from "./github-http.ts"
 export { accountHeld, groupHeld, projectStopped } from "./holds.ts"
+export { ORIGIN_LABEL_LOOKS, ORIGIN_LABELS, type OriginLabel, originLabel } from "./issue-origin.ts"
 export {
   AFTER_MERGE,
   LandingKind,

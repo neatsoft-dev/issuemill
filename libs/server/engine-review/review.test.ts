@@ -792,3 +792,21 @@ Deno.test(`--check-briefs refuses extra arguments with exit 2 and runs nothing`,
     expect(calls.pushes).toEqual([])
   }
 })
+
+Deno.test(`a live review ensures origin-review before start, ignores its failure, and names it in the brief`, async () => {
+  const { deps: d, calls } = deps()
+  const ensured: [string, readonly string[]][] = []
+  d.ensureLabels = (repo, labels) => {
+    ensured.push([repo, labels])
+    calls.order.push(`ensure ${repo}`)
+    return Promise.reject(new Error(`forbidden`))
+  }
+  const outcome = await main([], d)
+  expect(outcome.code).toBe(0)
+  expect(ensured).toEqual([
+    [`acme/ledger`, [`origin-review`]],
+    [`acme/seed`, [`origin-review`]],
+  ])
+  expect(calls.starts[0].brief).toContain(`--label origin-review`)
+  expect(calls.starts[0].brief).toContain(`if GitHub refuses that label, file without it`)
+})

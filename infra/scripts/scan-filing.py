@@ -25,6 +25,9 @@ query($owner:String!, $repo:String!, $after:String) {
 }"""
 _HEADER = """<!-- agent -->
 <!-- issue-origin {"v":1,"provider":"unknown","model":"unknown","effort":"unknown","actor":"issuemill","trigger":"weekly","why":"The weekly code scan found a problem."} -->"""
+_ORIGIN_LABEL = "origin-review"
+_ORIGIN_COLOR = "BFD4F2"
+_ORIGIN_DESCRIPTION = "Filed by a daily or weekly review"
 
 
 def _history(owner, repo):
@@ -103,6 +106,7 @@ def file_project(path, project, *, owner, dry_run=False):
         return 0
     history = None
     blocked = False
+    label_ensured = False
 
     def lookup(project, marker, group):
         nonlocal history
@@ -116,7 +120,7 @@ def file_project(path, project, *, owner, dry_run=False):
         return False
 
     def create(project, marker, group, priority):
-        nonlocal blocked
+        nonlocal blocked, label_ensured
         text = _plain(group)
         title = "Weekly scan: " + text[:120]
         body = f"{_HEADER}\n<!-- {marker} -->\n\n    {text}"
@@ -139,15 +143,35 @@ def file_project(path, project, *, owner, dry_run=False):
         except (OSError, subprocess.SubprocessError, UnicodeError):
             blocked = True
             return False
+        gh_env = review["_scrubbed_env"]()
+        if not label_ensured:
+            label_ensured = True
+            try:
+                subprocess.run(
+                    ["gh", "label", "create", _ORIGIN_LABEL, "-R", project,
+                     "--color", _ORIGIN_COLOR, "--description", _ORIGIN_DESCRIPTION],
+                    text=True, capture_output=True, timeout=30, env=gh_env,
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
+        url_re = rf"https://github\.com/{re.escape(project)}/issues/[1-9][0-9]*"
         try:
             result = subprocess.run(
                 ["gh", "issue", "create", "-R", project, "--label", priority,
-                 "--title", title, "--body-file", "-"],
-                input=body, text=True, capture_output=True, timeout=30, env=review["_scrubbed_env"](),
+                 "--label", _ORIGIN_LABEL, "--title", title, "--body-file", "-"],
+                input=body, text=True, capture_output=True, timeout=30, env=gh_env,
             )
-            if not result.returncode and re.fullmatch(
-                    rf"https://github\.com/{re.escape(project)}/issues/[1-9][0-9]*", result.stdout.strip()):
+            if not result.returncode and re.fullmatch(url_re, result.stdout.strip()):
                 return True
+            if (result.returncode and re.search(r"label", result.stderr or "", re.I)
+                    and not re.fullmatch(url_re, result.stdout.strip())):
+                result = subprocess.run(
+                    ["gh", "issue", "create", "-R", project, "--label", priority,
+                     "--title", title, "--body-file", "-"],
+                    input=body, text=True, capture_output=True, timeout=30, env=gh_env,
+                )
+                if not result.returncode and re.fullmatch(url_re, result.stdout.strip()):
+                    return True
         except (OSError, subprocess.SubprocessError, UnicodeError):
             pass
         raise RuntimeError("weekly issue submission uncertain")

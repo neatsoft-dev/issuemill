@@ -292,7 +292,7 @@ function hostStarter(
   locks: Parameters<typeof hostEngineDeps>[0],
   sql: Parameters<typeof hostEngineDeps>[0],
   home: string,
-  github: Pick<GitHub, `ownIssueThreads`>,
+  github: Pick<GitHub, `ownIssueThreads` | `ensureLabels`>,
 ): StarterDeps {
   const engine = hostEngineDeps(sql, processEnv)
   return {
@@ -321,6 +321,7 @@ function hostStarter(
     },
     signals: hostSignals(),
     openLessons: () => lessonKinds(sql, BRIEF_LESSON_KINDS),
+    ensureLabels: (repo, labels) => github.ensureLabels(repo, labels),
     start: (input) => start(engine, input),
     now: () => new Date(),
     home,

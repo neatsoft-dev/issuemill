@@ -18,7 +18,7 @@
  */
 import { type } from "arktype"
 import type postgres from "postgres"
-import { issueHeader } from "./issue-origin.ts"
+import { issueHeader, originLabel } from "./issue-origin.ts"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { install } from "@server/engine-settings/install.ts"
 import {
@@ -70,7 +70,7 @@ const FIX_PREFIXES = [FIX_TITLE, `Red main:`]
 const isFixTitle = (title: string) => FIX_PREFIXES.some((prefix) => title.startsWith(prefix))
 
 /** The labels of a fix issue; a repository missing one gets it created first. */
-export const FIX_LABELS = [`bug`, `p1-critical`]
+export const FIX_LABELS = [`bug`, `p1-critical`, originLabel(`checks`)]
 
 /** The context name prefix of a Woodpecker push pipeline's status. */
 export const PUSH_CONTEXT = `ci/woodpecker/push/`

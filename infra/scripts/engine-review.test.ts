@@ -26,7 +26,7 @@ Deno.test(`the engine:review task reaches only the database and the hosts engine
     `-N=$DB_HOST:$DB_PORT<net-hosts>`,
     `-R`,
     `-W=$HOME/.local/state/issuemill/runs`,
-    `--allow-run=systemctl,systemd-run,deno,claude,claude-as,gitleaks`,
+    `--allow-run=systemctl,systemd-run,deno,gh,claude,claude-as,gitleaks`,
   ])
 })
 

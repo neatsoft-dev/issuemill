@@ -2,6 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { stub } from "@std/testing/mock"
 import { FakeTime } from "@std/testing/time"
+import { ORIGIN_LABELS, originLabel } from "./issue-origin.ts"
 import {
   CLOSURE_JQ,
   ghCli,
@@ -1323,6 +1324,122 @@ Deno.test(`a label create carries the known colour and description, and none for
     `Urgent task or critical bug`,
   ])
   expect(fake.calls[2]).toEqual([`gh`, `label`, `create`, `custom`, `-R`, `acme/shop`])
+})
+
+Deno.test(`originLabel maps every issue source trigger to its origin label`, () => {
+  expect(originLabel(`note`)).toBe(`origin-owner`)
+  expect(originLabel(`docs`)).toBe(`origin-review`)
+  expect(originLabel(`retro`)).toBe(`origin-review`)
+  expect(originLabel(`website`)).toBe(`origin-review`)
+  expect(originLabel(`product`)).toBe(`origin-review`)
+  expect(originLabel(`direction`)).toBe(`origin-review`)
+  expect(originLabel(`sync`)).toBe(`origin-agent`)
+  expect(originLabel(`upgrade`)).toBe(`origin-agent`)
+  expect(originLabel(`checks`)).toBe(`origin-agent`)
+  expect(originLabel(`flaky`)).toBe(`origin-agent`)
+})
+
+Deno.test(`a missing origin label is created with its colour and description, and an existing label error still files with all labels`, async () => {
+  const { fake, github } = setup()
+  fake.missingLabels.add(`origin-agent`)
+  expect(await github.createIssue(`acme/shop`, `T`, `B`, [`bug`, `p1-critical`, `origin-agent`]))
+    .toBe(`acme/shop#1`)
+  expect(fake.calls.find((call) => call[1] === `label` && call[3] === `origin-agent`)).toEqual([
+    `gh`,
+    `label`,
+    `create`,
+    `origin-agent`,
+    `-R`,
+    `acme/shop`,
+    `--color`,
+    `D4C5F9`,
+    `--description`,
+    `An agent filed it while doing other work`,
+  ])
+  expect(fake.issues.get(`acme/shop`)?.[0].labels).toEqual([
+    { name: `bug` },
+    { name: `p1-critical` },
+    { name: `origin-agent` },
+  ])
+})
+
+Deno.test(`a refused origin label is dropped first so priority and type labels stay`, async () => {
+  const calls: string[][] = []
+  const github = ghCli((argv) => {
+    calls.push(argv)
+    if (argv[1] === `label`) {
+      return Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `forbidden` })
+    }
+    if (argv.includes(`origin-agent`)) {
+      return Promise.resolve({
+        success: false,
+        code: 1,
+        stdout: ``,
+        stderr: `could not add label: 'origin-agent' not found`,
+      })
+    }
+    return Promise.resolve({
+      success: true,
+      code: 0,
+      stdout: `https://github.com/acme/shop/issues/9\n`,
+      stderr: ``,
+    })
+  })
+  expect(await github.createIssue(`acme/shop`, `T`, `B`, [`bug`, `p1-critical`, `origin-agent`]))
+    .toBe(`acme/shop#9`)
+  const creates = calls.filter((call) => call[1] === `issue` && call[2] === `create`)
+  expect(creates.map((call) => call.filter((_, i, all) => all[i - 1] === `--label`))).toEqual([
+    [`bug`, `p1-critical`, `origin-agent`],
+    [`bug`, `p1-critical`, `origin-agent`],
+    [`bug`, `p1-critical`],
+  ])
+})
+
+Deno.test(`ensureLabels creates each origin label best-effort and ignores errors`, async () => {
+  const calls: string[][] = []
+  const github = ghCli((argv) => {
+    calls.push(argv)
+    return Promise.reject(new Error(`label already exists`))
+  })
+  await github.ensureLabels(`acme/shop`, ORIGIN_LABELS)
+  expect(calls).toEqual([
+    [
+      `gh`,
+      `label`,
+      `create`,
+      `origin-owner`,
+      `-R`,
+      `acme/shop`,
+      `--color`,
+      `0E8A16`,
+      `--description`,
+      `The owner asked for it or wrote it`,
+    ],
+    [
+      `gh`,
+      `label`,
+      `create`,
+      `origin-review`,
+      `-R`,
+      `acme/shop`,
+      `--color`,
+      `BFD4F2`,
+      `--description`,
+      `Filed by a daily or weekly review`,
+    ],
+    [
+      `gh`,
+      `label`,
+      `create`,
+      `origin-agent`,
+      `-R`,
+      `acme/shop`,
+      `--color`,
+      `D4C5F9`,
+      `--description`,
+      `An agent filed it while doing other work`,
+    ],
+  ])
 })
 
 Deno.test(`an issue with a marker is found only when the owner opened it, by its UUID alone`, async () => {

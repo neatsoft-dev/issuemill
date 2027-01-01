@@ -37,6 +37,7 @@ import { abortable, delay } from "@std/async"
 import { isRepo } from "../../domain/engine/machine-names.ts"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { install, isOwnRef, issuemillRepo } from "@server/engine-settings/install.ts"
+import { ORIGIN_LABEL_LOOKS } from "./issue-origin.ts"
 import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
 import { overlappingMigrations } from "./migration-overlap.ts"
@@ -84,7 +85,7 @@ function ghFailed(
 export const GH_TIMEOUT_MS = 60_000
 
 /** The `gh label create` flags of the labels the engine files issues with, as this repo has them. */
-const LABEL_LOOKS: Record<string, string[]> = {
+const LABEL_LOOKS: Record<string, readonly string[]> = {
   bug: [`--color`, `d73a4a`, `--description`, `Something isn't working`],
   "p1-critical": [`--color`, `B60205`, `--description`, `Urgent task or critical bug`],
   "p2-high": [`--color`, `D93F0B`, `--description`, `Needed for a project or consumer app`],
@@ -95,6 +96,7 @@ const LABEL_LOOKS: Record<string, string[]> = {
     `--description`,
     `Obstacle to building: fix or take right after p1-critical`,
   ],
+  ...ORIGIN_LABEL_LOOKS,
 }
 
 /** The most issues {@link GitHub.allOpenIssueTexts} and {@link GitHub.ownIssueThreads} list. */
@@ -1508,10 +1510,13 @@ export interface GitHub {
   /**
    * Opens an issue in `repo` and answers it as `owner/repo#n`. When GitHub refuses a label, each
    * label is created (an existing one stays as it is) and the issue is opened again with them; if
-   * GitHub still refuses one, it is opened without labels, so the issue is never lost. Throws when
-   * `gh` fails otherwise or prints no issue address.
+   * GitHub still refuses one, origin labels are dropped first so priority and type labels stay,
+   * and only if a label is still refused is it opened without labels. Throws when `gh` fails
+   * otherwise or prints no issue address.
    */
   createIssue(repo: string, title: string, body: string, labels: readonly string[]): Promise<string>
+  /** Best-effort: ensures each label exists in `repo` using known colour and description flags. */
+  ensureLabels(repo: string, labels: readonly string[]): Promise<void>
   /** Removes `label` from the issue `ref`; throws when `gh` fails. */
   removeLabel(ref: string, label: string): Promise<void>
   /**
@@ -2624,7 +2629,13 @@ export function ghCli(
           await run([`label`, `create`, label, `-R`, checked, ...LABEL_LOOKS[label] ?? []])
         }
         out = await run(withLabels)
-        if (!out.success && /label/i.test(out.stderr)) out = await run(create)
+        if (!out.success && /label/i.test(out.stderr)) {
+          const withoutOrigin = labels.filter((label) => !label.startsWith(`origin-`))
+          if (withoutOrigin.length !== labels.length && withoutOrigin.length > 0) {
+            out = await run([...create, ...withoutOrigin.flatMap((label) => [`--label`, label])])
+          }
+          if (!out.success && /label/i.test(out.stderr)) out = await run(create)
+        }
       }
       if (!out.success) {
         throw ghFailed(`gh issue create`, out)
@@ -2632,6 +2643,19 @@ export function ghCli(
       const number = /\/issues\/(\d+)\s*$/.exec(out.stdout)?.[1]
       if (!number) throw new Error(`gh issue create printed no issue address`)
       return `${checked}#${number}`
+    },
+    async ensureLabels(repo, labels) {
+      const [checked] = parts(`${repo}#1`)
+      for (const label of labels) {
+        try {
+          await exec(
+            [`gh`, `label`, `create`, label, `-R`, checked, ...LABEL_LOOKS[label] ?? []],
+            { signal: AbortSignal.timeout(GH_TIMEOUT_MS) },
+          )
+        } catch {
+          // Best-effort: existing labels or refused label creation never blocks a caller.
+        }
+      }
     },
     async removeLabel(ref, label) {
       const [repo, n] = parts(ref)

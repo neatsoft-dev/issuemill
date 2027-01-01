@@ -22,7 +22,7 @@ import {
   registeredProjects,
   repoAliases,
 } from "@server/engine-queue/+lib.ts"
-import { REVIEW_AGENT } from "@server/engine-queue/issue-origin.ts"
+import { originLabel, REVIEW_AGENT } from "@server/engine-queue/issue-origin.ts"
 import { runProject, type StartInput } from "@server/engine-runs/+lib.ts"
 import { checkoutOf, install, isOwnRef } from "@server/engine-settings/install.ts"
 import { memoryDir } from "@server/engine-report/+lib.ts"
@@ -81,6 +81,7 @@ export interface DirectionDeps extends
     | `exclusive`
     | `readText`
     | `exists`
+    | `ensureLabels`
     | `start`
     | `ask`
     | `push`
@@ -379,6 +380,12 @@ async function live(deps: DirectionDeps): Promise<CommandAnswer> {
           if (stop) return `direction: ${stop}`
           const why = await fileStop(deps, ready.cwd)
           if (why) return `${at}: ${why}`
+          const label = originLabel(`direction`)
+          for (const repo of ready.repos) {
+            if (!repo.endsWith(`/*`)) {
+              await deps.ensureLabels?.(repo, [label]).catch(() => {})
+            }
+          }
           const { body } = await deps.start(directionInput(id, ready))
           if (!body.success) throw new Error(body.error)
           return `${at}: started ${JSON.stringify(body.output)}`

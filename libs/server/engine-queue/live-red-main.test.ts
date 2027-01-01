@@ -575,11 +575,12 @@ Deno.test(`a repository missing p1-critical gets the label created and its fix i
   s.fake.missingLabels.add(`p1-critical`)
   await s.pass()
   expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
-  expect(s.fake.calls.filter(([, a, b]) => a === `label` && b === `create`).length).toBe(2)
+  expect(s.fake.calls.filter(([, a, b]) => a === `label` && b === `create`).length).toBe(3)
   expect(s.fake.missingLabels.has(`p1-critical`)).toBe(false)
   expect(s.fake.issues.get(REPO)?.find((i) => i.number === 1)?.labels).toEqual([
     { name: `bug` },
     { name: `p1-critical` },
+    { name: `origin-agent` },
   ])
 })
 
