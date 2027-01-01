@@ -393,21 +393,27 @@ const TOOLS = new Map(
     },
     ruff: {
       checks: ([action, ...args]: string[]) =>
-        action === `check` || (action === `format` && args.includes(`--check`)),
-      info: `--version -V --show-files --show-settings --exit-zero -e --fix-only --add-noqa`,
+        // A bundle such as `-ve` can hide `-e` or `-h`, so short flags must be written separately.
+        !args.some((arg) => /^-[^-]./.test(arg)) &&
+        ((action === `check` && !args.includes(`--diff`)) ||
+          (action === `format` && args.includes(`--check`))),
+      info: `--version -V --show-files --show-settings --exit-zero -e --fix-only --add-noqa ` +
+        `--add-ignore`,
     },
     tsc: {
       checks: (args: string[]) =>
         args.includes(`--noemit`) &&
         !args.some((arg, i) => arg === `--noemit` && [`false`, `null`].includes(args[i + 1])),
-      info: `--version --v --init --showconfig --listfilesonly --all --help --h --? --nocheck`,
+      info:
+        `--version --v --init --showconfig --listfilesonly --all --help --h --? --nocheck --clean ` +
+        `--dry --d`,
       // tsc ignores the case of an option name and takes one dash or two.
       flag: (arg: string) =>
         arg.startsWith(`-`) ? `--${arg.replace(/^-+/, ``).toLowerCase()}` : arg,
     },
     vitest: {
       checks: ([action]: string[]) => action === `run`,
-      info: `--version -v --passWithNoTests --pass-with-no-tests`,
+      info: `--version -v --passWithNoTests --pass-with-no-tests --changed`,
     },
   }).map(([name, { info, ...tool }]) => [name, {
     flag: (arg: string) => arg.split(`=`)[0],

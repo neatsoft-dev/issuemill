@@ -637,8 +637,9 @@ prove nothing adds one line per problem):
 - **The secret scan flags a fact**, named in the reason. Every command and output is masked with
   `scrubCommand` from `@spy4x/platform` first, then each fact passes `gitleaks`, as a push does.
 - **A fact proves nothing.** A command without `!` exited non-zero, or exited 0 and printed nothing
-  (whitespace and terminal colours are nothing). The one exception is a `tsc --noEmit` that counts
-  as a direct check (see below): it prints nothing on success, so a silent exit 0 is proof. A
+  (whitespace and terminal colours are nothing). The one exception is a `tsc --noEmit` or
+  `tsc -b --noEmit` that counts as a direct check (see below): it prints nothing on success, so a
+  silent exit 0 is proof. A
   command with `!` exited 0 and printed something. Either kind timed out, was killed or did not
   start: it never finished, so `!` does not accept it. Every fact is checked first; the reason then
   names each bad one with its status, never its output. The secret scan's refusal comes before this
@@ -664,8 +665,14 @@ Name a fact that runs the check directly, such as
 - `pytest`, `ruff check`, `ruff format --check`, `tsc --noEmit` (not `--noEmit false` or `null`) and
   `vitest run`. These four programs may be called by a path, such as `.venv/bin/pytest`. An argument
   that only prints information or passes without checking is refused: `--version`, `pytest
-  --collect-only`, `ruff check --exit-zero`, `tsc --noCheck`, `vitest run --passWithNoTests` and
-  the like.
+  --collect-only`, `ruff check --exit-zero`, `ruff check --diff`, `ruff check --add-ignore`,
+  `tsc --noCheck`, `tsc -b --noEmit --clean` (also `--dry` and `-d`), `vitest run
+  --passWithNoTests`, `vitest run --changed` and the like. Write Ruff's short flags separately
+  (`-q -e`, not `-qe`): a bundle is refused, because it can hide `-e` or `-h`.
+
+A project whose root `tsconfig.json` has `"files": []` and only `references` must use
+`tsc -b --noEmit`: plain `tsc --noEmit` checks nothing there and exits 0 silently, and
+`engine:facts` would still count that as proof.
 
 A command marked `!`, or with a `--help` or `-h` argument, never counts.
 The engine saves the result with the tested commit and shows that commit on reuse. After a code

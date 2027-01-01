@@ -637,6 +637,9 @@ for (
     `/abs/.venv/bin/ruff check`,
     `ruff format --check .`,
     `ruff format . --check --diff`,
+    `ruff format --check --diff .`,
+    `ruff check -v .`,
+    `tsc -b --noEmit`,
     `tsc --noEmit`,
     `node_modules/.bin/tsc --noEmit`,
     `/abs/node_modules/.bin/tsc --noEmit -p x`,
@@ -678,6 +681,20 @@ for (
     ...[`--version`, `-v`, `--passWithNoTests`, `--passWithNoTests=true`, `--pass-with-no-tests`]
       .map((arg) => `vitest run ${arg}`),
     `grep passed pytest.log`,
+    `ruff check --diff .`,
+    `ruff check --add-ignore .`,
+    `ruff check -ve .`,
+    `ruff check -qe .`,
+    `ruff check -vh .`,
+    `ruff format -qV --check .`,
+    `bash infra/scripts/heavy.sh ruff check -ve .`,
+    `vitest run --changed`,
+    `vitest run --changed=HEAD`,
+    `vitest run --changed HEAD`,
+    `tsc -b --noEmit --clean`,
+    `tsc -b --noEmit --dry`,
+    `tsc -b --noEmit -d`,
+    `/usr/bin/deno test`,
     `cat vitest`,
     `/x/pytest/run`,
     `! pytest`,
@@ -698,6 +715,7 @@ for (
     `tsc --noEmit`,
     `node_modules/.bin/tsc --noEmit`,
     `bash infra/scripts/heavy.sh node_modules/.bin/tsc --noEmit`,
+    `tsc -b --noEmit`,
   ]
 ) {
   Deno.test(`a silent passing ${command} is proof`, async () => {

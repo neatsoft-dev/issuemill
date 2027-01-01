@@ -44,6 +44,9 @@ as described above.
   included, it holds a table of every state of each input and its expected result, one test per
   row. A parser's table lists every output shape it meets, including failures no test covers (a file
   that fails to load).
+- **A TypeScript project with references only** (root `tsconfig.json` has `"files": []` and only
+  `references`): type check with `tsc -b --noEmit`. Plain `tsc --noEmit` checks nothing there and
+  exits 0 silently.
 - **A screen:** the rules of the repository's `docs/design/ui-layout.md` it must meet, quoted by
   number, always 7 (the title comes from `PageHeader`, never a hard-coded `h1`), 8 (a touch target
   of at least 44 px, so a link alone on its line gets `min-h-11 sm:min-h-9`) and 12 (the rail holds
