@@ -5,6 +5,7 @@ import { dirname, fromFileUrl } from "@std/path"
 import { BodyReadTimeoutError } from "@spy4x/net/bounded-body"
 import type { RunCommandOptions, RunCommandResult } from "@spy4x/platform/server/run-command"
 import { type MemoryFileSystem, memoryFileSystem } from "@spy4x/platform/server/testing"
+import { encryptValue, generateAgeKey } from "@spy4x/server/env-age64"
 import { DEPLOY_MARKER_MAX_MS, type MainCommit } from "../../libs/server/engine-queue/+lib.ts"
 import { POSTGRES_UPGRADE_NEEDED } from "./postgres-data.ts"
 import {
@@ -12,6 +13,7 @@ import {
   afterSkip,
   childEnv,
   decide,
+  type EnvRepoConfig,
   exitCode,
   type Facts,
   HOLD_MS,
@@ -216,6 +218,7 @@ function host(
     checkout: CLONE,
     installation: INSTALL,
     key: MAIN_KEY,
+    envRepo: null,
     hold: HOLD,
     updateHold: UPDATE_HOLD,
     fs,
@@ -1279,6 +1282,7 @@ Deno.test(`the checkout is the update's own clone under HOME, not the main check
     checkout: `/h/.local/share/issuemill/checkout`,
     installation: ROOT,
     key: `/srv/code/issuemill/.age/key.txt`,
+    envRepo: null,
     state: `/h/.local/state/issuemill/engine-update.json`,
     hold: `/h/.local/state/issuemill/deploy-held`,
     updateHold: UPDATE_HOLD,
@@ -1296,6 +1300,7 @@ Deno.test(`ENGINE_UPDATE_CHECKOUT and ENGINE_UPDATE_STATE name their paths, and 
     checkout: `/c`,
     installation: ROOT,
     key: null,
+    envRepo: null,
     state: `/s.json`,
     hold: `/h/.local/state/issuemill/deploy-held`,
     updateHold: UPDATE_HOLD,
@@ -1404,6 +1409,7 @@ Deno.test(`every command of a pass without a push runs in the update's own clone
     checkout: CLONE,
     installation: INSTALL,
     key: MAIN_KEY,
+    envRepo: null,
     state: `/h/state.json`,
     hold: HOLD,
     updateHold: UPDATE_HOLD,
@@ -1452,6 +1458,7 @@ Deno.test(`the host's push runs in the installation while the clone cannot be ma
     checkout: CLONE,
     installation: INSTALL,
     key: null,
+    envRepo: null,
     state: `/h/s`,
     hold: HOLD,
     updateHold: UPDATE_HOLD,
@@ -1569,6 +1576,7 @@ async function childOf(
     checkout: CLONE,
     installation: INSTALL,
     key: null,
+    envRepo: null,
     state: `/h/s`,
     hold: HOLD,
     updateHold: UPDATE_HOLD,
@@ -3330,4 +3338,360 @@ Deno.test(`#3349 a pending run saved without scopes needs every step`, async () 
   await updatePass(deps)
   expect(await gate()).toMatchObject({ green: MID, pending: null })
   expect(issues).toEqual([`Repair Issuemill's hourly main suite`])
+})
+
+const ENV_REPO_URL = `git@github.com:owner/env-repo.git`
+const ENV_FILE_IN_REPO = `envs/issuemill/.env.prod.age`
+const ENV_REPO_DIR = `/h/.local/share/issuemill/env-repo`
+const ENV_PROD = `${CLONE}/infra/envs/.env.prod`
+const ENV_REPO: EnvRepoConfig = { url: ENV_REPO_URL, file: ENV_FILE_IN_REPO, dir: ENV_REPO_DIR }
+const ENV_CLONE_CMD = `git clone --quiet -- ${ENV_REPO_URL} ${ENV_REPO_DIR}`
+const ENV_ORIGIN_CMD = `git remote get-url origin`
+const ENV_FETCH_CMD = `git fetch --quiet origin`
+const ENV_MERGE_CMD = `git merge --ff-only --quiet @{u}`
+
+async function makeAgeKeyPair(): Promise<{ keyFile: string; recipient: string }> {
+  const dir = await Deno.makeTempDir({ dir: `tests`, prefix: `.scratch-engine-update-` })
+  try {
+    const generated = await generateAgeKey(dir)
+    const keyFile = await Deno.readTextFile(generated.path)
+    return { keyFile, recipient: generated.recipient }
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+}
+
+async function encryptedProdFixture(recipient: string): Promise<{
+  encrypted: string
+  expected: string
+}> {
+  const foo = await encryptValue(`plain-foo`, recipient)
+  const bar = await encryptValue(`plain-bar`, recipient)
+  return {
+    encrypted: `# production config\n\nFOO=${foo}\nexport BAR=${bar}\nEMPTY=\n`,
+    expected: `# production config\n\nFOO=plain-foo\nexport BAR=plain-bar\nEMPTY=\n`,
+  }
+}
+
+function envHost(options: {
+  fs: MemoryFileSystem
+  envRepo?: EnvRepoConfig
+  envRepoFiles?: Record<string, string>
+  envAnswers?: Record<string, RunCommandResult>
+}) {
+  const fake = host({}, undefined, undefined, options.fs)
+  const calls: { cmd: string; cwd?: string }[] = []
+  fake.deps.envRepo = options.envRepo ?? ENV_REPO
+  const baseRun = fake.deps.run
+  fake.deps.run = async (argv, ms, cwd) => {
+    const cmd = argv.join(` `)
+    calls.push({ cmd, cwd })
+    if (cmd === ENV_CLONE_CMD) {
+      fake.ran.push(cmd)
+      const override = options.envAnswers?.[cmd]
+      if (override && !override.success) return override
+      await options.fs.mkdirp(`${ENV_REPO_DIR}/.git`)
+      await options.fs.writeText(`${ENV_REPO_DIR}/.git/HEAD`, `ref: refs/heads/main\n`)
+      for (const [rel, content] of Object.entries(options.envRepoFiles ?? {})) {
+        const full = `${ENV_REPO_DIR}/${rel}`
+        await options.fs.mkdirp(dirname(full))
+        await options.fs.writeText(full, content)
+      }
+      return override ?? ok()
+    }
+    if (cwd === ENV_REPO_DIR) {
+      fake.ran.push(cmd)
+      const override = options.envAnswers?.[cmd]
+      if (override) return override
+      if (cmd === ENV_ORIGIN_CMD) return ok(`${ENV_REPO_URL}\n`)
+      return ok()
+    }
+    return await baseRun(argv, ms, cwd)
+  }
+  return { ...fake, calls }
+}
+
+function ageFilesIn(fs: MemoryFileSystem, root: string): string[] {
+  return [...fs.files.keys()].filter((path) => path.startsWith(`${root}/`) && path.endsWith(`.age`))
+}
+
+Deno.test(`updatePaths sets envRepo when ENGINE_ENV_REPO and ENGINE_ENV_FILE_IN_REPO are set`, () => {
+  const paths = updatePaths(env({
+    HOME: `/h`,
+    ENGINE_ENV_REPO: ` ${ENV_REPO_URL} `,
+    ENGINE_ENV_FILE_IN_REPO: ` ${ENV_FILE_IN_REPO} `,
+  }))
+  expect(paths.envRepo).toEqual(ENV_REPO)
+})
+
+Deno.test(`updatePaths rejects invalid ENGINE_ENV_REPO and ENGINE_ENV_FILE_IN_REPO combinations`, () => {
+  expect(() => updatePaths(env({ HOME: `/h`, ENGINE_ENV_REPO: ENV_REPO_URL }))).toThrow(
+    `ENGINE_ENV_FILE_IN_REPO`,
+  )
+  expect(() =>
+    updatePaths(env({ HOME: `/h`, ENGINE_ENV_REPO: ENV_REPO_URL, ENGINE_ENV_FILE_IN_REPO: `   ` }))
+  ).toThrow(`ENGINE_ENV_FILE_IN_REPO`)
+  expect(() => updatePaths(env({ HOME: `/h`, ENGINE_ENV_FILE_IN_REPO: ENV_FILE_IN_REPO }))).toThrow(
+    `ENGINE_ENV_REPO`,
+  )
+  expect(() =>
+    updatePaths(
+      env({ HOME: `/h`, ENGINE_ENV_REPO: `   `, ENGINE_ENV_FILE_IN_REPO: ENV_FILE_IN_REPO }),
+    )
+  ).toThrow(`ENGINE_ENV_REPO`)
+  expect(() =>
+    updatePaths(env({
+      HOME: `/h`,
+      ENGINE_ENV_REPO: `--upload-pack=bad`,
+      ENGINE_ENV_FILE_IN_REPO: ENV_FILE_IN_REPO,
+    }))
+  ).toThrow(`ENGINE_ENV_REPO`)
+  for (
+    const bad of [
+      `/abs`,
+      `../x`,
+      `a/../b`,
+      `./a`,
+      `a\\b`,
+      `dir/`,
+      `a//b`,
+      `\\abs`,
+      `a\0b`,
+      `.`,
+      `..`,
+    ]
+  ) {
+    expect(() =>
+      updatePaths(env({ HOME: `/h`, ENGINE_ENV_REPO: ENV_REPO_URL, ENGINE_ENV_FILE_IN_REPO: bad }))
+    ).toThrow(`ENGINE_ENV_FILE_IN_REPO`)
+  }
+})
+
+Deno.test(`prepareCheckout with envRepo and new age key syncs and decrypts without copying .age files`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  const { encrypted, expected } = await encryptedProdFixture(recipient)
+  const fs = cloned({ [MAIN_KEY]: keyFile })
+  const { deps, ran, calls } = envHost({ fs, envRepoFiles: { [ENV_FILE_IN_REPO]: encrypted } })
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(fs.files.get(CLONE_KEY)).toBe(keyFile)
+  expect(fs.modes.get(CLONE_KEY)).toBe(0o600)
+  expect(fs.files.get(ENV_PROD)).toBe(expected)
+  expect(fs.modes.get(ENV_PROD)).toBe(0o600)
+  expect(ageFilesIn(fs, CLONE)).toEqual([])
+  expect(ran).not.toContain(`deno task env:decrypt`)
+  expect(calls[0]).toEqual({ cmd: ENV_CLONE_CMD, cwd: dirname(ENV_REPO_DIR) })
+  expect(calls[1].cmd).toBe(`git fetch --quiet origin main`)
+})
+
+Deno.test(`prepareCheckout with envRepo and unchanged age key does not rewrite key or decrypt early`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  const { encrypted } = await encryptedProdFixture(recipient)
+  const fs = cloned({ [MAIN_KEY]: keyFile, [CLONE_KEY]: keyFile })
+  const { deps, calls, ran } = envHost({ fs, envRepoFiles: { [ENV_FILE_IN_REPO]: encrypted } })
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(calls[0].cmd).toBe(`git fetch --quiet origin main`)
+  expect(ran).not.toContain(`deno task env:decrypt`)
+  const keyWrites = fs.calls.filter(({ path, op }) =>
+    path.startsWith(CLONE_KEY) && op !== `exists` && op !== `readText`
+  )
+  expect(keyWrites).toEqual([])
+})
+
+Deno.test(`deploy with fresh envRepo clones with --, decrypts age64 to mode 0600, and deploys`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  const { encrypted, expected } = await encryptedProdFixture(recipient)
+  const fs = cloned({ [CLONE_KEY]: keyFile })
+  const { deps, ran, calls } = envHost({ fs, envRepoFiles: { [ENV_FILE_IN_REPO]: encrypted } })
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(fs.files.get(ENV_PROD)).toBe(expected)
+  expect(fs.modes.get(ENV_PROD)).toBe(0o600)
+  expect(ageFilesIn(fs, CLONE)).toEqual([])
+  expect(ran).not.toContain(`deno task env:decrypt`)
+  const cloneCall = calls.find(({ cmd }) => cmd === ENV_CLONE_CMD)
+  expect(cloneCall).toEqual({ cmd: ENV_CLONE_CMD, cwd: dirname(ENV_REPO_DIR) })
+  expect(ran.indexOf(ENV_CLONE_CMD)).toBeGreaterThan(
+    ran.indexOf(`git merge --ff-only --quiet ${NEW}`),
+  )
+  expect(ran.indexOf(ENV_CLONE_CMD)).toBeLessThan(ran.indexOf(DEPLOY))
+})
+
+Deno.test(`deploy with existing envRepo verifies origin, fetches, ff-only merges, decrypts, and deploys`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  const { encrypted, expected } = await encryptedProdFixture(recipient)
+  const fs = cloned({
+    [CLONE_KEY]: keyFile,
+    [`${ENV_REPO_DIR}/.git/HEAD`]: `ref: refs/heads/main\n`,
+    [`${ENV_REPO_DIR}/${ENV_FILE_IN_REPO}`]: encrypted,
+  })
+  const { deps, ran, calls } = envHost({ fs })
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(fs.files.get(ENV_PROD)).toBe(expected)
+  expect(fs.modes.get(ENV_PROD)).toBe(0o600)
+  expect(ageFilesIn(fs, CLONE)).toEqual([])
+  expect(ran).not.toContain(`deno task env:decrypt`)
+  expect(ran.some((cmd) => cmd.startsWith(`git clone`))).toBe(false)
+  const syncCalls = calls.filter(({ cwd }) => cwd === ENV_REPO_DIR).map(({ cmd }) => cmd)
+  expect(syncCalls).toEqual([ENV_ORIGIN_CMD, ENV_FETCH_CMD, ENV_MERGE_CMD])
+  expect(calls.findIndex(({ cwd }) => cwd === ENV_REPO_DIR)).toBeGreaterThan(
+    calls.findIndex(({ cmd }) => cmd === `git merge --ff-only --quiet ${NEW}`),
+  )
+  expect(calls.findIndex(({ cmd }) => cmd === ENV_MERGE_CMD)).toBeLessThan(
+    calls.findIndex(({ cmd }) => cmd === DEPLOY),
+  )
+})
+
+Deno.test(`deploy with envRepo fails closed when the external env file is missing`, async () => {
+  const { keyFile } = await makeAgeKeyPair()
+  const fs = cloned({ [CLONE_KEY]: keyFile })
+  const { deps, ran } = envHost({ fs })
+  const result = await updatePass(deps)
+  expect(result.success).toBe(false)
+  if (!result.success) expect(result.error).toContain(ENV_FILE_IN_REPO)
+  expect(fs.files.get(ENV_PROD)).toBeUndefined()
+  expect(ran).not.toContain(DEPLOY)
+})
+
+Deno.test(`deploy with envRepo fails closed on missing, invalid, or wrong age key without leaking key content`, async () => {
+  const good = await makeAgeKeyPair()
+  const wrong = await makeAgeKeyPair()
+  const { encrypted } = await encryptedProdFixture(good.recipient)
+  const badKey = `AGE-SECRET-KEY-1bad-lowercase-secret`
+  const cases = [
+    [`missing`, null, null],
+    [
+      `commented`,
+      `# ${good.keyFile.trim().split(`\n`).at(-1)}\n`,
+      good.keyFile.trim().split(`\n`).at(-1)!,
+    ],
+    [`invalid`, `${badKey}\n`, badKey],
+    [`wrong`, wrong.keyFile, wrong.keyFile.trim().split(`\n`).at(-1)!],
+  ] as const
+  for (const [label, keyContent, secret] of cases) {
+    const files: Record<string, string> = {
+      [`${ENV_REPO_DIR}/.git/HEAD`]: `ref: refs/heads/main\n`,
+      [`${ENV_REPO_DIR}/${ENV_FILE_IN_REPO}`]: encrypted,
+    }
+    if (keyContent !== null) files[CLONE_KEY] = keyContent
+    const fs = cloned(files)
+    const { deps, ran, lines } = envHost({ fs })
+    const result = await updatePass(deps)
+    expect({ label, success: result.success }).toEqual({ label, success: false })
+    expect(fs.files.get(ENV_PROD)).toBeUndefined()
+    expect(ran).not.toContain(DEPLOY)
+    if (secret) {
+      if (!result.success) expect(result.error).not.toContain(secret)
+      expect(lines.join(`\n`)).not.toContain(secret)
+    }
+  }
+})
+
+Deno.test(`deploy with envRepo fails closed on unencrypted value without leaking the value`, async () => {
+  const { keyFile } = await makeAgeKeyPair()
+  const secret = `super-secret-value-123`
+  const fs = cloned({
+    [CLONE_KEY]: keyFile,
+    [`${ENV_REPO_DIR}/.git/HEAD`]: `ref: refs/heads/main\n`,
+    [`${ENV_REPO_DIR}/${ENV_FILE_IN_REPO}`]: `PLAIN_SECRET=${secret}\n`,
+  })
+  const { deps, ran, lines } = envHost({ fs })
+  const result = await updatePass(deps)
+  expect(result.success).toBe(false)
+  if (!result.success) {
+    expect(result.error).toContain(`PLAIN_SECRET`)
+    expect(result.error).not.toContain(secret)
+  }
+  expect(lines.join(`\n`)).not.toContain(secret)
+  expect(fs.files.get(ENV_PROD)).toBeUndefined()
+  expect(ran).not.toContain(DEPLOY)
+})
+
+Deno.test(`deploy with envRepo fails closed on decrypted value containing a line break without leaking it`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  for (const [key, value] of [[`NL_KEY`, `line1\nINJECTED=1`], [`CR_KEY`, `line1\rINJECTED=1`]]) {
+    const encrypted = `${key}=${await encryptValue(value, recipient)}\n`
+    const fs = cloned({
+      [CLONE_KEY]: keyFile,
+      [`${ENV_REPO_DIR}/.git/HEAD`]: `ref: refs/heads/main\n`,
+      [`${ENV_REPO_DIR}/${ENV_FILE_IN_REPO}`]: encrypted,
+    })
+    const { deps, ran, lines } = envHost({ fs })
+    const result = await updatePass(deps)
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error).toContain(key)
+      expect(result.error).not.toContain(`line1`)
+      expect(result.error).not.toContain(`INJECTED`)
+    }
+    expect(lines.join(`\n`)).not.toContain(`line1`)
+    expect(lines.join(`\n`)).not.toContain(`INJECTED`)
+    expect(fs.files.get(ENV_PROD)).toBeUndefined()
+    expect(ran).not.toContain(DEPLOY)
+  }
+})
+
+Deno.test(`deploy with envRepo fails closed when env-repo git sync fails`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  const { encrypted } = await encryptedProdFixture(recipient)
+  const badOrigin = `https://token@evil.example/repo.git`
+  const cases: {
+    label: string
+    existing: boolean
+    envAnswers: Record<string, RunCommandResult>
+    contains: string
+    excludes?: string
+  }[] = [
+    {
+      label: `clone fails`,
+      existing: false,
+      envAnswers: { [ENV_CLONE_CMD]: no(128, `clone denied`) },
+      contains: `git clone env-repo failed`,
+    },
+    {
+      label: `origin mismatch`,
+      existing: true,
+      envAnswers: { [ENV_ORIGIN_CMD]: ok(`${badOrigin}\n`) },
+      contains: `ENGINE_ENV_REPO`,
+      excludes: badOrigin,
+    },
+    {
+      label: `origin command fails`,
+      existing: true,
+      envAnswers: { [ENV_ORIGIN_CMD]: no(1, badOrigin) },
+      contains: `ENGINE_ENV_REPO`,
+      excludes: badOrigin,
+    },
+    {
+      label: `fetch fails`,
+      existing: true,
+      envAnswers: { [ENV_FETCH_CMD]: no(128, `fetch denied`) },
+      contains: `git fetch env-repo failed`,
+    },
+    {
+      label: `merge fails`,
+      existing: true,
+      envAnswers: { [ENV_MERGE_CMD]: no(128, `not ff`) },
+      contains: `git merge env-repo failed`,
+    },
+  ]
+  for (const item of cases) {
+    const files: Record<string, string> = { [CLONE_KEY]: keyFile }
+    if (item.existing) {
+      files[`${ENV_REPO_DIR}/.git/HEAD`] = `ref: refs/heads/main\n`
+      files[`${ENV_REPO_DIR}/${ENV_FILE_IN_REPO}`] = encrypted
+    }
+    const fs = cloned(files)
+    const { deps, ran, lines } = envHost({ fs, envAnswers: item.envAnswers })
+    const result = await updatePass(deps)
+    expect({ label: item.label, success: result.success }).toEqual({
+      label: item.label,
+      success: false,
+    })
+    if (!result.success) {
+      expect(result.error).toContain(item.contains)
+      if (item.excludes) expect(result.error).not.toContain(item.excludes)
+    }
+    if (item.excludes) expect(lines.join(`\n`)).not.toContain(item.excludes)
+    expect(fs.files.get(ENV_PROD)).toBeUndefined()
+    expect(ran).not.toContain(DEPLOY)
+  }
 })

@@ -829,8 +829,14 @@ main checkout, or a branch switch there, no longer stops a deploy, as it did for
 `git clone` over SSH; a clone that fails fails the pass. Each pass copies the age key,
 `.age/key.txt`, from the main checkout (`issuemill` in `ENGINE_CODE_ROOT`, read from the
 installation's `infra/envs/.env`) into the clone when the two differ, mode 0600, so a rotated key
-follows, and then runs `deno task env:decrypt` there, so a key that cannot decrypt fails the pass
-before it gathers or deploys; with no key there, the clone keeps the one it has.
+follows, and then decrypts the prod env file (via `deno task env:decrypt` when `ENGINE_ENV_REPO` is
+unset, or from `ENGINE_ENV_REPO` and `ENGINE_ENV_FILE_IN_REPO` into `$checkout/infra/envs/.env.prod`
+at mode `0600` without copying any `.age` file into the app checkout), so a key that cannot decrypt
+fails the pass before it gathers or deploys; with no key there, the clone keeps the one it has.
+When `ENGINE_ENV_REPO` and `ENGINE_ENV_FILE_IN_REPO` are both set, the pass clones that repository
+to `~/.local/share/issuemill/env-repo` (or verifies its `origin` matches `ENGINE_ENV_REPO`, fetches,
+and fast-forwards `@{u}` on later passes) and requires the file path to be a relative path inside
+the repository with no unencrypted values or line breaks after decryption.
 The `.age/` folder is gitignored, so the
 copy leaves the clone clean. The state file below does not depend on the checkout, so the first
 pass in a new clone does not redeploy the deployed commit. Every push of a pass runs the
@@ -894,7 +900,9 @@ Each pass, `deno task engine:update`:
    still need a green push. An incomplete lookup cannot authorize deployment.
    The commit must advance the recorded live revision and allow a fast-forward from the clone.
    A commit already deployed or one that failed deployment twice is skipped.
-5. Fast-forwards to that exact commit, runs `deno task env:decrypt` and `deno task deploy`, which
+5. Fast-forwards to that exact commit, decrypts the prod env file (from `ENGINE_ENV_REPO` /
+   `ENGINE_ENV_FILE_IN_REPO` into `infra/envs/.env.prod` at mode `0600` with no `.age` file copied
+   into the checkout, or via `deno task env:decrypt` when unset) and runs `deno task deploy`, which
    reloads the units and restarts the dispatcher and the chat starter, and records the commit.
    When the first deploy exits 42 (`POSTGRES_UPGRADE_NEEDED`: an older Postgres major's data was
    never moved over, with no newer upgrade and no half-filled new directory), the pass runs

@@ -25,6 +25,7 @@ import { dirname, fromFileUrl } from "@std/path"
 import { type } from "arktype"
 import { BodyReadTimeoutError } from "@spy4x/net/bounded-body"
 import { atomicWriteJson, readJsonFile } from "@spy4x/platform/server/atomic-json"
+import { decryptValue, isAge64Value, parseEnvFile } from "@spy4x/server/env-age64"
 import type { FileSystemPort } from "@spy4x/platform/server/ports"
 import {
   type EnvReader,
@@ -75,9 +76,10 @@ import { POSTGRES_UPGRADE_NEEDED } from "./postgres-data.ts"
 /**
  * Fixed permissions for `engine:update`. The task also grants network access to the configured
  * Woodpecker host. The pass reads the accounts file for its Woodpecker token. It reads and
- * writes only its clone and state and reads the hold at their `HOME` defaults ({@link updatePaths}),
- * and reads the main checkout's age key, whose path `engine-read-paths.ts` appends from
- * `ENGINE_CODE_ROOT`. `timeout` bounds the deploy ({@link deploy}).
+ * writes only its clone, optional external env repo (`env-repo`) and state and reads the hold at
+ * their `HOME` defaults ({@link updatePaths}), and reads the main checkout's age key, whose path
+ * `engine-read-paths.ts` appends from `ENGINE_CODE_ROOT`. `timeout` bounds the deploy
+ * ({@link deploy}).
  */
 export const PERMISSIONS = [
   `--no-prompt`,
@@ -417,6 +419,13 @@ export function afterDeploy(
 /** The house result of one pass. */
 export type PassResult = { success: true; output: string } | { success: false; error: string }
 
+/** Where the encrypted production env file lives when supplied outside the app checkout. */
+export interface EnvRepoConfig {
+  url: string
+  file: string
+  dir: string
+}
+
 /** What one pass needs from the machine. */
 export interface UpdateDeps {
   /** The update's own clone of {@link REPO}, which no session works in ({@link updatePaths}). */
@@ -428,6 +437,8 @@ export interface UpdateDeps {
   installation: string
   /** The main checkout's age key, copied into the clone; `null` when there is none to copy. */
   key: string | null
+  /** Optional external repo holding the encrypted prod env file; `null` keeps in-repo decrypt. */
+  envRepo: EnvRepoConfig | null
   /** The file in which a deploy says why the engine stays held (deploy-hold.sh). */
   hold: string
   /** Only the operator creates or removes this file to pause automatic deploys. */
@@ -530,12 +541,93 @@ function logOutput(deps: UpdateDeps, step: string, result: RunCommandResult) {
   deps.log(`stdout:\n${result.stdout}\nstderr:\n${result.stderr}`)
 }
 
+const AGE_IDENTITY = /^AGE-SECRET-KEY-1[A-Z0-9]+$/
+const PROD_ENV_FILE = `infra/envs/.env.prod`
+
+/** Clones the external env repo on first use, otherwise verifies origin and fast-forwards it. */
+async function syncEnvRepo(deps: UpdateDeps, envRepo: EnvRepoConfig): Promise<void> {
+  if (!(await deps.fs.exists(`${envRepo.dir}/.git`))) {
+    const parent = dirname(envRepo.dir)
+    await deps.fs.mkdirp(parent)
+    const argv = [`git`, `clone`, `--quiet`, `--`, envRepo.url, envRepo.dir]
+    const result = await deps.run(argv, DEADLINE_MS.clone, parent)
+    logStep(deps, `git clone env-repo`, result.success)
+    if (!result.success) logOutput(deps, `git clone env-repo`, result)
+    if (!result.success) throw new Error(`git clone env-repo failed: ${said(result)}`)
+    return
+  }
+  const origin = await deps.run(
+    [`git`, `remote`, `get-url`, `origin`],
+    DEADLINE_MS.git,
+    envRepo.dir,
+  )
+  if (!origin.success || origin.stdout.trim() !== envRepo.url) {
+    logStep(deps, `git remote env-repo`, false)
+    throw new Error(`env repo origin does not match ENGINE_ENV_REPO`)
+  }
+  const fetched = await deps.run(
+    [`git`, `fetch`, `--quiet`, `origin`],
+    DEADLINE_MS.fetch,
+    envRepo.dir,
+  )
+  logStep(deps, `git fetch env-repo`, fetched.success)
+  if (!fetched.success) logOutput(deps, `git fetch env-repo`, fetched)
+  if (!fetched.success) throw new Error(`git fetch env-repo failed: ${said(fetched)}`)
+  const merged = await deps.run(
+    [`git`, `merge`, `--ff-only`, `--quiet`, `@{u}`],
+    DEADLINE_MS.git,
+    envRepo.dir,
+  )
+  logStep(deps, `git merge env-repo`, merged.success)
+  if (!merged.success) logOutput(deps, `git merge env-repo`, merged)
+  if (!merged.success) throw new Error(`git merge env-repo failed: ${said(merged)}`)
+}
+
+/**
+ * Decrypts `envRepo.file` with the clone's age key into `infra/envs/.env.prod` (mode 0600)
+ * without copying any `.age` file into the checkout. Never includes key or value text in errors.
+ */
+async function decryptExternalEnv(deps: UpdateDeps, envRepo: EnvRepoConfig): Promise<void> {
+  const keyText = await deps.fs.readText(`${deps.checkout}/${AGE_KEY}`)
+  const identity = keyText?.split(`\n`).map((line) => line.trim()).find((line) =>
+    line !== `` && !line.startsWith(`#`) && AGE_IDENTITY.test(line)
+  )
+  if (!identity) throw new Error(`age key missing or invalid`)
+  const raw = await deps.fs.readText(`${envRepo.dir}/${envRepo.file}`)
+  if (raw === null) throw new Error(`external env file not found: ${envRepo.file}`)
+  const lines: string[] = []
+  for (const entry of parseEnvFile(raw, envRepo.file)) {
+    if (!entry.assignment || entry.assignment.value === ``) {
+      lines.push(entry.raw)
+      continue
+    }
+    if (!isAge64Value(entry.assignment.value)) {
+      throw new Error(
+        `external env file ${envRepo.file} contains unencrypted value for ${entry.assignment.key}`,
+      )
+    }
+    const plain = await decryptValue(entry.assignment.value, identity)
+    if (/[\r\n]/.test(plain)) {
+      throw new Error(`decrypted value for ${entry.assignment.key} contains a line break`)
+    }
+    lines.push(`${entry.assignment.prefix}${plain}`)
+  }
+  const dest = `${deps.checkout}/${PROD_ENV_FILE}`
+  const temp = `${dest}.new`
+  await deps.fs.mkdirp(dirname(dest))
+  await deps.fs.remove(temp)
+  await deps.fs.writeText(temp, lines.join(`\n`), { mode: 0o600 })
+  await deps.fs.rename(temp, dest)
+  logStep(deps, `decrypt external env`, true)
+}
+
 /**
  * Makes the update's own clone when it has none, then copies the main checkout's age key into it
- * when the two differ, so `env:decrypt` works there and a rotated key follows, and decrypts the
- * env files with it. A missing main checkout or key leaves the clone's key as it is. The key is
- * written to a new file, mode 0600, and renamed over the old one, so it never lies open; its
- * content is never logged. Throws, naming the command, when the clone or the decrypt fails.
+ * when the two differ, so decryption works there and a rotated key follows, and decrypts the
+ * prod env file (from `envRepo` when configured, otherwise via `env:decrypt`). A missing main
+ * checkout or key leaves the clone's key as it is. The key is written to a new file, mode 0600,
+ * and renamed over the old one, so it never lies open; its content is never logged. Throws,
+ * naming the command, when the clone or the decrypt fails.
  */
 async function prepareCheckout(deps: UpdateDeps): Promise<void> {
   const { checkout, fs } = deps
@@ -559,8 +651,13 @@ async function prepareCheckout(deps: UpdateDeps): Promise<void> {
   await fs.writeText(temp, key, { mode: 0o600 })
   await fs.rename(temp, target)
   logStep(deps, `copy the age key`, true)
-  // Proves a new key decrypts the clone's env files before the pass gathers or deploys; the
+  // Proves a new key decrypts the prod env file before the pass gathers or deploys; the
   // deploy decrypts again after its fast-forward.
+  if (deps.envRepo) {
+    await syncEnvRepo(deps, deps.envRepo)
+    await decryptExternalEnv(deps, deps.envRepo)
+    return
+  }
   const argv = [`deno`, `task`, `env:decrypt`]
   const result = await deps.run(argv, DEADLINE_MS.decrypt)
   logStep(deps, argv.join(` `), result.success)
@@ -667,17 +764,29 @@ async function deploy(
     `deploy`,
   ]
   const deployMs = DEADLINE_MS.deploy + 40_000
-  const preSteps: [argv: string[], ms: number][] = [
-    [[`git`, `merge`, `--ff-only`, `--quiet`, commit], DEADLINE_MS.git],
-    [[`deno`, `task`, `env:decrypt`], DEADLINE_MS.decrypt],
-  ]
-  for (const [argv, ms] of preSteps) {
-    const result = await deps.run(argv, ms)
-    const step = withoutTimeout(argv).slice(0, 3).join(` `)
-    logStep(deps, step, result.success)
-    if (!result.success) {
-      logOutput(deps, step, result)
-      return { error: `${step}: ${said(result)}`, upgradeFailed: false }
+  const mergeArgv = [`git`, `merge`, `--ff-only`, `--quiet`, commit]
+  const merge = await deps.run(mergeArgv, DEADLINE_MS.git)
+  const mergeStep = mergeArgv.slice(0, 3).join(` `)
+  logStep(deps, mergeStep, merge.success)
+  if (!merge.success) {
+    logOutput(deps, mergeStep, merge)
+    return { error: `${mergeStep}: ${said(merge)}`, upgradeFailed: false }
+  }
+  if (deps.envRepo) {
+    try {
+      await syncEnvRepo(deps, deps.envRepo)
+      await decryptExternalEnv(deps, deps.envRepo)
+    } catch (error) {
+      return { error: `decrypt external env: ${message(error)}`, upgradeFailed: false }
+    }
+  } else {
+    const decryptArgv = [`deno`, `task`, `env:decrypt`]
+    const decrypt = await deps.run(decryptArgv, DEADLINE_MS.decrypt)
+    const decryptStep = decryptArgv.slice(0, 3).join(` `)
+    logStep(deps, decryptStep, decrypt.success)
+    if (!decrypt.success) {
+      logOutput(deps, decryptStep, decrypt)
+      return { error: `${decryptStep}: ${said(decrypt)}`, upgradeFailed: false }
     }
   }
   const first = await deps.run(deployArgv, deployMs)
@@ -1435,19 +1544,21 @@ export interface UpdatePaths {
   checkout: string
   installation: string
   key: string | null
+  envRepo: EnvRepoConfig | null
   state: string
   hold: string
   updateHold: string
 }
 
 /**
- * Where the update's own clone, the state file and both holds (all under `HOME`)
- * are, unless the environment names the first two. The clone is never the main checkout
- * (`ringmaster` in `ENGINE_CODE_ROOT`), which sessions work in: a stray file or branch there
- * stopped every deploy (#866). The main checkout is only where the age key comes from, `null`
- * without `ENGINE_CODE_ROOT`. Pushes run from the installation, this script's own checkout, never
- * from the clone ({@link UpdateDeps.installation}). The deploy writes the marker and the hold at
- * their `HOME` defaults, where the dispatcher reads them. The task may read and write only `HOME`'s
+ * Where the update's own clone, optional external env repo (`env-repo`, from `ENGINE_ENV_REPO` and
+ * `ENGINE_ENV_FILE_IN_REPO`), the state file and both holds (all under `HOME`) are, unless the
+ * environment names the checkout or state file. The clone is never the main checkout (`ringmaster`
+ * in `ENGINE_CODE_ROOT`), which sessions work in: a stray file or branch there stopped every deploy
+ * (#866). The main checkout is only where the age key comes from, `null` without
+ * `ENGINE_CODE_ROOT`. Pushes run from the installation, this script's own checkout, never from the
+ * clone ({@link UpdateDeps.installation}). The deploy writes the marker and the hold at their
+ * `HOME` defaults, where the dispatcher reads them. The task may read and write only `HOME`'s
  * {@link SHARE_DIR} and {@link STATE_DIR} ({@link PERMISSIONS}), so a hand run that points one of
  * the two variables elsewhere fails on permission; a state file it may not read counts as nothing
  * deployed, so it may redeploy main before it fails to record that.
@@ -1460,10 +1571,34 @@ export function updatePaths(env: EnvReader): UpdatePaths {
   const state = env.get(`ENGINE_UPDATE_STATE`) ||
     (home && `${home}/${STATE_DIR}/engine-update.json`)
   if (!home || !checkout || !state) throw new Error(`Missing environment variable: HOME`)
+  const envRepoUrl = env.get(`ENGINE_ENV_REPO`)?.trim() ?? ``
+  const envRepoFile = env.get(`ENGINE_ENV_FILE_IN_REPO`)?.trim() ?? ``
+  let envRepo: EnvRepoConfig | null = null
+  if (envRepoUrl === `` && envRepoFile !== ``) {
+    throw new Error(`ENGINE_ENV_FILE_IN_REPO requires ENGINE_ENV_REPO`)
+  }
+  if (envRepoUrl !== ``) {
+    if (envRepoUrl.startsWith(`-`)) {
+      throw new Error(`ENGINE_ENV_REPO must not start with "-"`)
+    }
+    if (envRepoFile === ``) {
+      throw new Error(`ENGINE_ENV_FILE_IN_REPO is required when ENGINE_ENV_REPO is set`)
+    }
+    if (
+      envRepoFile.startsWith(`/`) || envRepoFile.startsWith(`\\`) ||
+      envRepoFile.endsWith(`/`) || envRepoFile.includes(`\\`) ||
+      envRepoFile.includes(`\0`) ||
+      envRepoFile.split(`/`).some((part) => part === `` || part === `.` || part === `..`)
+    ) {
+      throw new Error(`ENGINE_ENV_FILE_IN_REPO must be a relative file path inside the repo`)
+    }
+    envRepo = { url: envRepoUrl, file: envRepoFile, dir: `${home}/${SHARE_DIR}/env-repo` }
+  }
   return {
     checkout,
     installation: INSTALLATION,
     key: root ? `${root}/${CHECKOUT_DIR}/${AGE_KEY}` : null,
+    envRepo,
     state,
     hold: deployHoldPath(home),
     updateHold: `${home}/${STATE_DIR}/update-held`,
@@ -1521,6 +1656,7 @@ export function updateDeps(
     checkout: paths.checkout,
     installation: paths.installation,
     key: paths.key,
+    envRepo: paths.envRepo,
     hold: paths.hold,
     updateHold: paths.updateHold,
     fs,
