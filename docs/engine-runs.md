@@ -701,6 +701,27 @@ heading passes.
 - `deno task test libs/server/engine-queue/facts.test.ts`: 48 passed (fact: facts-tests) (at 1a2b3c4)
 ```
 
+For a Python project, suppose you saved only the earlier pytest summary (`1 failed, 7 passed`)
+in `$AGENT_RUN_NOTES/pytest-summary.txt`. Give it a separate name in the facts file so the
+engine can rerun pytest on the PR head.
+
+```text
+before: bash -c 'cat "$AGENT_RUN_NOTES/pytest-summary.txt"'
+unit: pytest
+```
+
+If all eight tests now pass on head `1a2b3c4`, write the PR body like this.
+
+```markdown
+## What changed
+
+- The earlier pytest run had one failure and seven passes (fact: before)
+
+## Checks
+
+- `pytest` passed all eight tests (fact: unit) (at 1a2b3c4)
+```
+
 A command that fails or prints nothing backs no claim unless its line starts with `! ` (a silent
 passing `tsc --noEmit` is the exception above). The lead
 fixes the body or the facts file and reruns until `engine:facts` exits 0, before a reviewer starts.
