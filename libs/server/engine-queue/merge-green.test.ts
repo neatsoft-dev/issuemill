@@ -1359,6 +1359,122 @@ Deno.test(`#1454 a wip error needs a confirmed cancellation on this head before 
   }
 })
 
+Deno.test(`#2169 a wip error Woodpecker never answers for starts no red pipeline run beside green full checks`, async () => {
+  const errored = { ...RED_WIP, state: `ERROR` }
+  const rows = [
+    { why: `green full checks`, rollup: [errored, ...fullGreen], leads: 0 },
+    { why: `a missing required check`, rollup: [errored, fullGreen[0]], leads: 1 },
+    { why: `no full check`, rollup: [errored, status(`lint`)], required: [`lint`], leads: 1 },
+    { why: `a failed wip`, rollup: [RED_WIP, ...fullGreen], leads: 1 },
+  ]
+  for (const { why, rollup, required = [CI, BROWSER], leads } of rows) {
+    const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+    const pr = listed({ checks: { ...WOODPECKER_RULE, required } })
+    fakes.gh.mergeViews.set(PR, view({ statusCheckRollup: rollup }))
+    for (let pass = 1; pass <= MAX_UNREAD_PIPELINES + 1; pass++) {
+      const { writes } = await run([pr], undefined, undefined, fakes)
+      expect([why, writes.some((argv) => argv[2] === `merge`)]).toEqual([why, false])
+    }
+    expect([why, fakes.leads.started.length]).toEqual([why, leads])
+  }
+})
+
+Deno.test(`#2169 a wip error Woodpecker does not answer for in two hours gets a stuck run`, async () => {
+  const heads = fakeRedHeads()
+  await heads.tally(PR, HEAD, RedAct.Pending)
+  for (let n = 1; n < MAX_UNREAD_PIPELINES; n++) await heads.tally(PR, HEAD, RedAct.PipelineUnread)
+  const { leads } = await run(
+    [listed()],
+    (gh) => {
+      gh.mergeViews.set(
+        PR,
+        view({ statusCheckRollup: [{ ...RED_WIP, state: `ERROR` }, ...fullGreen] }),
+      )
+    },
+    undefined,
+    {
+      gh: fakeGh(),
+      ci: fakeCi(),
+      heads,
+      leads: fakeLeads(),
+      now: () => new Date(ROOM_NOW.getTime() + MAX_PENDING_MS + 1),
+    },
+  )
+  expect(leads.started.length).toBe(1)
+  expect(leads.started[0].reason).toContain(`its checks held it for over 2 hours`)
+})
+
+Deno.test(`#2169 a wip run that failed on the network merges once a restart of it passed the full checks`, async () => {
+  const clone = { name: `clone`, type: `clone`, state: `failure`, id: 7 }
+  const wip = {
+    commit: HEAD,
+    status: `failure`,
+    workflows: [{ name: `wip`, state: `failure`, children: [clone] }],
+  }
+  const restart = {
+    commit: HEAD,
+    status: `success`,
+    parent: 40,
+    workflows: [{ name: `ci`, state: `success`, children: [] }],
+  }
+  const offline = [`fatal: unable to access: Could not resolve host: github.com`]
+  const later = { ...fullGreen[1], targetUrl: pipelineUrl(42) }
+  const rows: {
+    why: string
+    merges?: true
+    wip?: Pipeline
+    restart?: Pipeline
+    log?: string[]
+    rollup?: Parameters<typeof redChecks>[0]
+    required?: string[]
+  }[] = [
+    { why: `restarted and green`, merges: true },
+    {
+      why: `posted as an error`,
+      merges: true,
+      rollup: [{ ...RED_WIP, state: `ERROR` }, ...fullGreen],
+    },
+    { why: `a fault of the code`, log: [`error: AssertionError: failed`] },
+    { why: `a fault that is not the network`, log: [`No space left on device`] },
+    { why: `no log`, log: [] },
+    {
+      why: `a second failed step without a network fault`,
+      wip: {
+        ...wip,
+        workflows: [{ ...wip.workflows[0], children: [clone, { ...clone, name: `check`, id: 8 }] }],
+      },
+    },
+    { why: `no failed step`, wip: { ...wip, workflows: [{ ...wip.workflows[0], children: [] }] } },
+    { why: `a wip run of another head`, wip: { ...wip, commit: OTHER } },
+    { why: `a fresh run, no restart`, restart: { ...restart, parent: 0 } },
+    { why: `a restart of another run`, restart: { ...restart, parent: 39 } },
+    { why: `a restart on another head`, restart: { ...restart, commit: OTHER } },
+    {
+      why: `one full check from another run`,
+      rollup: [RED_WIP, fullGreen[0], later],
+      required: [CI],
+    },
+    {
+      why: `a failed full check`,
+      rollup: [RED_WIP, fullGreen[0], { ...fullGreen[1], state: `FAILURE` }],
+      required: [CI],
+    },
+  ]
+  for (const row of rows) {
+    const checks = { ...WOODPECKER_RULE, required: row.required ?? [CI, BROWSER] }
+    const { writes, leads } = await run([listed({ checks })], (gh, { ci }) => {
+      gh.mergeViews.set(PR, view({ statusCheckRollup: row.rollup ?? [RED_WIP, ...fullGreen] }))
+      ci.pipelines.set(`3/40`, row.wip ?? wip)
+      ci.pipelines.set(`3/41`, row.restart ?? restart)
+      ci.pipelines.set(`3/42`, { ...restart, parent: 0 })
+      ci.logs.set(`3/40/7`, row.log ?? offline)
+    })
+    const merged = writes.some((argv) => argv[2] === `merge`)
+    expect([row.why, merged]).toEqual([row.why, !!row.merges])
+    if (row.merges) expect(leads.started).toEqual([])
+  }
+})
+
 Deno.test(`a wip run canceled before it started merges, and nothing like it does`, async () => {
   const wip = {
     name: `wip`,

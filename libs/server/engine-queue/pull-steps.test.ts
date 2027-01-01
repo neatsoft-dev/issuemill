@@ -626,6 +626,30 @@ Deno.test(`a red wip check beside full ones counts unless its run was only cance
   }
 })
 
+Deno.test(`#2169 a wip failure its green restart replaced is recorded as green`, async () => {
+  const full = { context: CI, state: `SUCCESS`, targetUrl: pipelineUrl(40) }
+  const { rows } = await pass(candidate(), (gh, ci) => {
+    gh.mergeViews.set(
+      PR,
+      view({ statusCheckRollup: [full, red(`ci/woodpecker/pr/wip`, 39)] }),
+    )
+    ci.pipelines.set(`3/39`, {
+      commit: HEAD,
+      status: `failure`,
+      workflows: [{
+        name: `wip`,
+        state: `failure`,
+        children: [{ name: `clone`, state: `failure`, id: 7 }],
+      }],
+    })
+    ci.pipelines.set(`3/40`, { commit: HEAD, status: `success`, parent: 39 })
+    ci.logs.set(`3/39/7`, [`fatal: Could not resolve host: github.com`])
+  })
+  const row = only(rows)
+  expect(row.facts.checks).toBe(Checks.Green)
+  expect(row.did).toEqual(row.next)
+})
+
 Deno.test(`what the shared read does not say stays unknown`, async () => {
   const node = {
     title: `feat: thing`,

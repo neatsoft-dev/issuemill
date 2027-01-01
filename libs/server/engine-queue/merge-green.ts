@@ -27,6 +27,7 @@ import {
   type CiPipelines,
   judgeRed,
   MAX_STEP_NAME,
+  networkWip,
   type Pipeline,
   type PipelineRef,
   pipelineRef,
@@ -478,24 +479,48 @@ export function currentChecks(rollup: Rollup): Rollup {
   return rollup.filter((check) => !replaced.has(check))
 }
 
+/** The full checks of `checks`. A repository may have one instead: spy4x/preact-components'. */
+const fullChecks = (checks: Rollup) =>
+  checks.filter((check) => isFull(check) || check.context === `ci/woodpecker/pr/woodpecker`)
+
+/** Whether every check of `full` comes from a restart of the pipeline `wip` on `head`. */
+async function fromRestart(ci: CiPipelines, full: Rollup, wip: PipelineRef, head: string) {
+  const refs = full.map((check) => pipelineRef(check.targetUrl ?? ``))
+  for (const ref of new Map(refs.map((ref) => [ref && restartKey(ref), ref])).values()) {
+    const run = ref?.id === wip.id ? await ci.pipeline(ref) : null
+    if (run?.commit !== head || `${run.parent}` !== wip.number) return false
+  }
+  return true
+}
+
 /**
- * A WIP failure can be the only comparison with main. Only discard an ERROR if
- * Woodpecker confirms that the WIP run on this head was canceled, and full CI exists.
+ * A WIP failure can be the only comparison with main. With full CI present, only discard it if
+ * Woodpecker confirms that the WIP run on this head was canceled, or that it failed on the network
+ * and the full checks, which still decide, ran in a restart of it: that reports no WIP status.
  */
 export async function mergeChecks(view: MergeView, ci?: CiPipelines): Promise<Rollup> {
   const checks = currentChecks(view.statusCheckRollup ?? [])
-  // A repository may have one full check instead: spy4x/preact-components'.
-  const full = checks.some((check) =>
-    isFull(check) || check.context === `ci/woodpecker/pr/woodpecker`
-  )
-  if (!ci || !full) return checks
+  const full = fullChecks(checks)
+  if (!ci || !full.length) return checks
   const wip = checks.find((check) =>
-    check.context === `ci/woodpecker/pr/wip` && check.state === `ERROR`
+    check.context === `ci/woodpecker/pr/wip` && RED_CHECK.includes(checkState(check))
   )
   const ref = wip && pipelineRef(wip.targetUrl ?? ``)
   if (!ref) return checks
+  const head = view.headRefOid
   const run = await ci.pipeline(ref)
-  return run && canceledWip(run, view.headRefOid) ? checks.filter((check) => check !== wip) : checks
+  if (!run) return checks
+  const replaced = (wip.state === `ERROR` && canceledWip(run, head)) ||
+    (await fromRestart(ci, full, ref, head) && await networkWip(ci, ref, run, head))
+  return replaced ? checks.filter((check) => check !== wip) : checks
+}
+
+/** Whether an errored wip check, which may only have been canceled, is all that holds `checks`. */
+function onlyWipError(checks: Rollup, rule: CheckRule): boolean {
+  const rest = currentChecks(checks).filter((check) =>
+    !(check.context === `ci/woodpecker/pr/wip` && check.state === `ERROR`)
+  )
+  return fullChecks(rest).length > 0 && checksHold(rest, rule) === null
 }
 
 /** A restart waits for every check to finish. Return all failed addresses, or null. */
@@ -1316,6 +1341,8 @@ async function heldForMain(
  * ({@link RedHeads.recordEnd}), whatever follows. When Woodpecker cannot read a red pipeline,
  * {@link RedAct.PipelineUnread} counts consecutive unreadable passes and holds the head until
  * {@link MAX_UNREAD_PIPELINES}, when it starts a lead run; any readable pass resets the count.
+ * When only an errored wip check is red beside green full checks ({@link onlyWipError}), the head
+ * then waits on the pending clock instead ({@link holdChecks}): there may be nothing to repair.
  */
 async function settleRed(
   pr: MergeCandidate,
@@ -1351,6 +1378,10 @@ async function settleRed(
     const { count } = await deps.redHeads.tally(pr.pr, pr.head, RedAct.PipelineUnread)
     if (count < MAX_UNREAD_PIPELINES) {
       return `held: ${call.reason} (${count} of ${MAX_UNREAD_PIPELINES} tries at ${head})`
+    }
+    if (onlyWipError(activeChecks(pr, view.statusCheckRollup ?? []), pr.checks)) {
+      const why = `its wip check could not be read: ${call.reason}`
+      return await holdChecks(pr, why, `held: ${why}`, deps)
     }
   } else {
     await deps.redHeads.release(pr.pr, pr.head, RedAct.PipelineUnread)
@@ -2347,8 +2378,8 @@ function isGreen(rollup: NonNullable<ReturnType<typeof snapshotRollup>>, rule: C
 
 /**
  * Whether `checks` of a snapshot, which names no workflow, hold a red check that a fresh read keeps.
- * It can drop a wip check of a canceled run ({@link mergeChecks}) and an Actions run with a
- * cancelled check beside a greater run id ({@link currentChecks}).
+ * It can drop a wip check of a canceled or restarted run ({@link mergeChecks}) and an Actions run
+ * with a cancelled check beside a greater run id ({@link currentChecks}).
  */
 function staysRed(checks: Rollup): boolean {
   const runs = checks.map((check) => ({ check, state: checkState(check), id: runId(check) }))
@@ -2504,8 +2535,9 @@ async function settlePull(
   }
   if (defer.includes(Defer.Fresh)) return Defer.Fresh
   const view = await deps.github.mergeView(pr.pr)
-  deps.inspected?.(pr.pr, view)
-  const rollup = activeChecks(pr, await mergeChecks(view, deps.ci))
+  const checks = await mergeChecks(view, deps.ci)
+  deps.inspected?.(pr.pr, { ...view, statusCheckRollup: checks })
+  const rollup = activeChecks(pr, checks)
   // Read from the checks: `verdict` holds a red head for other reasons before it calls it red.
   const red = !rollup.every(isWip) && redChecks(rollup)
   if (view.headRefOid === pr.head && !red) {

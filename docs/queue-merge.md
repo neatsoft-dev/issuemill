@@ -135,7 +135,13 @@ For [Issuemill's single required check](queue-checks.md#required-checks), the fu
 It may be the only run that compared migration names with main. With a full CI status present
 (`ci/woodpecker/pr/ci`, `ci-browser`, or a single `ci/woodpecker/pr/woodpecker`), the
 dispatcher ignores a wip error only when Woodpecker confirms a canceled wip run on this head
-without failed steps or a timeout, including one canceled before it started.
+without failed steps or a timeout, including one canceled before it started. While Woodpecker
+cannot answer for that error and the full checks are green, the PR is held and gets no red pipeline
+lead run, only the [stuck one](queue-checks.md#a-stuck-pr) if that lasts.
+
+A restarted wip run reports `ci`, never `wip`, so its old failure stays on the commit. The
+dispatcher ignores it when each failed step's log shows a network fault and every full check came
+from a direct restart of that run. Those full checks must still be green.
 
 A PR that needs main merged into its branch, because it conflicts or is `BEHIND`, waits until after
 the ordinary merges of the pass, and is read once more right before its update starts.
