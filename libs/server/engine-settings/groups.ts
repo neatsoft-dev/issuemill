@@ -56,7 +56,7 @@ export const ACCOUNT_ENTITY = `claude_account`
 export const GROUP_ENTITY = `engine_group`
 
 /** The first key of the lock every group write takes, so moves of accounts and projects queue. */
-const GROUP_LOCK = 4_900_375
+export const GROUP_LOCK = 4_900_375
 
 /** The daily limit, in whole dollars, of the first group on a fresh installation. */
 export const FIRST_GROUP_LIMIT_USD = 10
@@ -462,7 +462,7 @@ export async function setProjectGroup(
     // A deleted group counts as none: an administrator may move its projects to a live group.
     const owner = current?.live ? current.group : null
     if (!inScope(scope, owner)) return { outcome: `not_found` }
-    if (!inScope(scope, group) || !(await liveGroup(db, group))) {
+    if (!inScope(scope, group) || !(await lockProjectGroup(db, group))) {
       return { outcome: `group_not_found` }
     }
     const change = {
@@ -502,6 +502,12 @@ export async function setProjectGroup(
     await announceEngineChange(db, 1)
     return { outcome: `set`, change }
   }) as SetProjectGroupOutcome
+}
+
+/** Hold a live project's destination against soft deletion until the add or move commits. */
+export async function lockProjectGroup(db: postgres.Sql, group: string): Promise<boolean> {
+  const [row] = await db`SELECT 1 FROM groups WHERE id = ${group} AND deleted_at IS NULL FOR SHARE`
+  return row !== undefined
 }
 
 /** Whether `group` is a group that is not deleted. */
