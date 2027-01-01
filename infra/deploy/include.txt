@@ -29,6 +29,7 @@ media/demo/
 media/demo/demo.webm
 media/demo/demo.mp4
 media/demo/poster.webp
+media/demo/poster-640.webp
 media/how-it-works/
 media/how-it-works/how-it-works.webm
 media/how-it-works/how-it-works.mp4

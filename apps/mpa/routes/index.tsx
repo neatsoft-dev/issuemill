@@ -348,7 +348,7 @@ function HeroVideo({ video }: { video: HomeVideo }): JSX.Element {
           controls
           preload="none"
           playsInline
-          poster={video.poster}
+          poster={video.posterSmall}
           width={video.width}
           height={video.height}
           class="block h-auto w-full bg-canvas focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-400"
