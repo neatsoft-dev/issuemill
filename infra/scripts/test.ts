@@ -599,6 +599,15 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read=.woodpecker,infra/ci`, `--allow-run=sh`],
     paths: [`tests/ci-tools.test.ts`, `tests/ci-runtimes.test.ts`, `tests/release-private.test.ts`],
   },
+  {
+    flags: [
+      `--allow-read=.github/workflows,.woodpecker,/tmp`,
+      `--allow-write=/tmp`,
+      `--allow-env=PATH`,
+      `--allow-run=bash`,
+    ],
+    paths: [`tests/github-ci-workflow.test.ts`],
+  },
   // Reads every file git tracks (docs/ids.md), which `git ls-files` lists.
   {
     flags: [`--allow-read=.`, `--allow-write=tests`, `--allow-run=git`],
