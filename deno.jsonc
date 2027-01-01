@@ -48,6 +48,7 @@
     "./libs/server/engine-queue",
     "./libs/server/engine-pushes",
     "./libs/server/engine-report",
+    "./libs/server/engine-weekly",
     "./libs/server/engine-asks",
     "./libs/server/engine-settings",
     "./libs/server/engine-lessons",
@@ -270,6 +271,10 @@
     "engine:report": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N -R -W --allow-run=gh,gitleaks,git,systemctl,systemd-run ./infra/scripts/engine-report.ts",
       "description": "Prints the new engine's daily report of the window from the mirror tables; --since <duration> (24h), --store stores it as a digests row (it pushes nothing) (docs/engine-report.md)"
+    },
+    "engine:weekly": {
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N -R -W --allow-run=gh,gitleaks ./infra/scripts/engine-weekly.ts",
+      "description": "Builds and stores the previous week's shipped summary and low-priority ideas list, and sends one idempotent ntfy notice; --dry-run prints without storing or pushing, --no-push stores without pushing"
     },
     "engine:lesson": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT ./infra/scripts/engine-lesson.ts",
@@ -699,6 +704,7 @@
     "@server/engine-queue/": "./libs/server/engine-queue/",
     "@server/engine-pushes/": "./libs/server/engine-pushes/",
     "@server/engine-report/": "./libs/server/engine-report/",
+    "@server/engine-weekly/": "./libs/server/engine-weekly/",
     "@server/engine-asks/": "./libs/server/engine-asks/",
     "@server/engine-settings/": "./libs/server/engine-settings/",
     "@server/engine-lessons/": "./libs/server/engine-lessons/",

@@ -60,7 +60,7 @@ const ENGINE_GIVES_NO_ACCESS = `
   queue_evidence queue_items queue_plan queue_projects queue_releases recovery_claims
   red_diagnoses red_main_streaks retained_run_prs retained_runs run_events runs tick_decisions
   tick_load_holds tick_parked_events tick_passes tick_plan_inputs tick_push_marks tick_red_mains
-  tick_release_steps waiting waiting_checks waiting_triage
+  tick_release_steps waiting waiting_checks waiting_triage weekly_message_ideas weekly_messages
   `.trim().split(/\s+/)
 for (const table of ENGINE_GIVES_NO_ACCESS) GIVES_NO_ACCESS.add(table)
 

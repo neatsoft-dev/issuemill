@@ -179,6 +179,8 @@ updates the demo in the same PR:
   The seed gives nobody a previous subscription.
 - **Personal plans** (`user_subscriptions`, `user_billing_customers`) are wiped like the rest, and
   the seed writes none, because Seed ships no plan a person pays for.
+- **Weekly messages** (`weekly_messages`, `weekly_message_ideas`) are wiped like the rest, and the
+  seed writes none: only `engine:weekly` on the host creates them.
 - **Search counts** (`search_counts`, [Search insights](search-insights.md)) are wiped like the
   rest and seeded with sample queries over the last days (`apps/worker/demo/search-counts.ts`).
 - **Blog posts and newsletter history survive the wipe.** They are the website's own. The seed
