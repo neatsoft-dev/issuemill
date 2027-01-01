@@ -7553,6 +7553,45 @@ Deno.test(`a pass settles an ended run before its passed lease can expire it`, a
   })
 })
 
+Deno.test(`a parked result crossing the stop timeout during dispatch settles on the next pass`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await freshUsage(sql, NOW)
+    const endedAt = new Date(GRACE_END.getTime() + 1)
+    const id = await endedRun(sql, RunStatus.Parked, { ...PARKED, merge: [] }, endedAt)
+    await claimedBy(sql, id, PAST)
+    let at = NOW
+    const now = () => at
+    const settling = endedDeps(sql, { now })
+    const { deps } = starter(sql, () => Promise.resolve())
+    const closing = {
+      ...deps,
+      now,
+      closeDeadRuns: async () => {
+        await settleEndedRuns(settling.deps)
+        at = FUTURE
+      },
+    }
+    const tick = { ...tickDeps(sql, NOW), now }
+    const log: string[] = []
+    await startingPass(tick, closing, (line) => log.push(line))
+    expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
+    expect(settling.calls).toEqual([])
+    expect(await settledOf(sql)).toMatchObject({
+      status: QueueStatus.Claimed,
+      run_id: id,
+      attempts: 0,
+    })
+    await passAt(sql, FUTURE, closing)
+    expect(settling.calls).toEqual([id])
+    expect(await settledOf(sql)).toMatchObject({
+      handoff: `H`,
+      attempts: 0,
+      last_run_status: RunStatus.Parked,
+    })
+  })
+})
+
 Deno.test(`a run that ended within the stop timeout is left to its finish, lease passed or not`, async () => {
   await withSchema(async (sql) => {
     const id = await endedRun(sql, RunStatus.Parked, PARKED, new Date(GRACE_END.getTime() + 1))

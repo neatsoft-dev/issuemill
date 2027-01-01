@@ -895,6 +895,8 @@ export async function startingPass(
 ): Promise<AfterPass | null> {
   const stopped = stopping(signal, log)
   if (stopped(`the dead runs`)) return null
+  // A run that ages out of the stop timeout during collection must get a turn next pass.
+  const expireAt = deps.now()
   await starter.closeDeadRuns().catch((error) =>
     log(`dispatcher: dead runs not closed: ${failureCategory(error)}`)
   )
@@ -902,7 +904,12 @@ export async function startingPass(
   await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, log, ci))
   if (stopped(`the tick`)) return null
   await starter.reconcileLaunches()
-  const tick = await runTick({ ...deps, github: stoppingGitHub(deps.github, signal), signal })
+  const tick = await runTick({
+    ...deps,
+    expireAt,
+    github: stoppingGitHub(deps.github, signal),
+    signal,
+  })
   log(`dispatcher: ${tick.line}`)
   if (tick.committed) deps.outage?.good()
   else if (tick.failure !== null && !signal.aborted) await deps.outage?.failed(tick.failure)
