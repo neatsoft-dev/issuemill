@@ -269,9 +269,9 @@ in the same locale and on the working tree, without a `heavy.sh` slot. Test file
 `tests/integration` and `tests/files` are left to their own tasks. A red part refuses the push the
 same way. Tests in other files that import a changed one run in CI on the pull request.
 
-The hook and `deno task guards` first check migration order at the fork from `origin/main` and
-prose width in changed and new guides under `docs/`, including subfolders. Wrap prose at 100
-columns. Fetch main before checking migrations.
+The hook and `deno task guards` first check that new migrations sort after the newest one
+on the fetched `origin/main`, and prose width in changed and new guides under `docs/`, including
+subfolders. Wrap prose at 100 columns. Fetch main before checking migrations.
 
 A push that changes only internal Markdown runs `deno task fmt:check` instead: root `*.md`, any
 `README.md`, `docs/**/*.md` and `i18n/*.md`, the Markdown part of `markdown_only` in

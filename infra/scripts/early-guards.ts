@@ -24,6 +24,8 @@ interface Base {
   onTip: readonly string[]
   atForkPoint: readonly string[]
   branch: boolean
+  /** Local guards see the fetched tip. CI allows concurrent pull requests to land in either order. */
+  orderByTip?: boolean
 }
 
 /**
@@ -43,11 +45,13 @@ export function nameProblems(
       )
     }
   }
-  const newest = base && [...base.atForkPoint].sort().at(-1)!
+  const newest = base && [...(base.orderByTip ? base.onTip : base.atForkPoint)].sort().at(-1)
   const newestTime = newest ? NAME.exec(newest) : null
+  // Each late name gets a second of its own, so several keep their order.
+  let free = newestTime ? writtenAt(newestTime) : 0
   // A newest migration named in the future would leave no valid name until its time came, so a
   // new name may also carry a time up to the slack past it.
-  const latest = Math.max(now.getTime(), newestTime ? writtenAt(newestTime) : 0) + CLOCK_SLACK_MS
+  const latest = Math.max(now.getTime(), free) + CLOCK_SLACK_MS
   for (const name of [...inTree].sort()) {
     const time = NAME.exec(name)
     if (!base || base.onTip.includes(name)) {
@@ -65,25 +69,25 @@ export function nameProblems(
     } else if (writtenAt(time) > latest) {
       problems.push(`${name} is named by a time still to come: ${renameTo(name)}.`)
     } else if (newest && name < newest) {
-      const rename = newestTime && writtenAt(newestTime) >= now.getTime()
-        ? renameAfter(name, writtenAt(newestTime))
+      const rename = newestTime && (base.orderByTip || writtenAt(newestTime) >= now.getTime())
+        ? renameAt(name, free += 1000)
         : renameTo(name)
-      problems.push(
-        `${name} sorts before ${newest}, the newest migration where this branch forked from ` +
-          `${base.tip}: ${rename}.`,
-      )
+      const where = base.orderByTip
+        ? ` on ${base.tip}`
+        : `, the newest migration where this branch forked from ${base.tip}`
+      problems.push(`${name} sorts before ${newest}${where}: ${rename}.`)
     }
   }
   return problems
 }
 
-/** How to rename `name` when the newest migration's time, `newest`, has not come yet. */
-function renameAfter(name: string, newest: number): string {
-  const stamp = new Date(newest + 1000).toISOString().replace(
+/** How to rename `name` to `time`, a free second after the newest migration, keeping its words. */
+function renameAt(name: string, time: number): string {
+  const stamp = new Date(time).toISOString().replace(
     /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2}).*$/,
     `t_$1_$2_$3_$4$5$6`,
   )
-  return `rename it to ${stamp}_${words(name)}, the second after it`
+  return `rename it to ${stamp}_${words(name)}, just after it`
 }
 
 /** The UTC time a `NAME` match carries, in milliseconds. */
@@ -131,6 +135,7 @@ export async function migrationProblems(root: string): Promise<string[]> {
     onTip: onMain,
     atForkPoint: atBase,
     branch: true,
+    orderByTip: true,
   })
   if (base !== head) return problems
 

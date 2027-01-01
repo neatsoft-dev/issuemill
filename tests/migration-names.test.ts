@@ -253,7 +253,25 @@ Deno.test("a branch whose base's newest migration is named in the future can sti
   // The time now sorts before the newest, so the message names the first name after it.
   expect(nameProblems([A, future, byClock], base, now)).toEqual([
     `${byClock} sorts before ${future}, the newest migration where this branch forked from ` +
-    `${TARGET}: rename it to t_2026_12_15_230001_probe.sql, the second after it.`,
+    `${TARGET}: rename it to t_2026_12_15_230001_probe.sql, just after it.`,
+  ])
+})
+
+Deno.test("a local check names late migrations after the newest on main, in their own order", () => {
+  const base = {
+    tip: TARGET,
+    onTip: [A, `t_2026_12_15_230059_runs_lead.sql`],
+    atForkPoint: [A],
+    branch: true,
+    orderByTip: true,
+  }
+  const now = new Date(`2026-12-16T10:00:00Z`)
+  const table = `t_2026_12_15_100000_table.sql`
+  const column = `t_2026_12_15_110000_column.sql`
+  const late = `sorts before t_2026_12_15_230059_runs_lead.sql on ${TARGET}: rename it to`
+  expect(nameProblems([A, table, column], base, now)).toEqual([
+    `${table} ${late} t_2026_12_15_230100_table.sql, just after it.`,
+    `${column} ${late} t_2026_12_15_230101_column.sql, just after it.`,
   ])
 })
 

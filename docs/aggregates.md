@@ -89,12 +89,12 @@ future, a name up to an hour past it passes too, so name yours one second after 
 message says. The push to `main` runs the test as well and refuses a migration its commit adds
 that is named more than an hour ahead of the clock, or of the newest migration before it.
 
-When you merge `main` into your branch and it brings a newer migration, the test fails until your
-file sorts after it: rename yours by the time now. A pull request that still adds a counter name is
-told to rename it the same way; one that forked before this rule and lands a counter name anyway
-passes on `main`. A migration taken from Seed's patch carries Seed's counter, so the pull request
-taking the patch renames each new one by the time now
-([Migrations](products.md#migrations)).
+Locally, `deno task guards` and the push hook compare your new migrations with the latest fetched
+`origin/main`, even before you merge it. If yours sorts earlier, rename it to the name the message
+gives, just after the newest migration. A pull request that still adds a counter name is told to
+rename it by the time now; one that forked before this rule and lands a counter name anyway passes
+on `main`. A migration taken from Seed's patch carries Seed's counter, so the pull request taking
+the patch renames each new one by the time now ([Migrations](products.md#migrations)).
 
 A development database that already ran the old name stops the next migration run with
 `MigrationRenamedError`, as long as the file's body is unchanged. Either recreate the database
