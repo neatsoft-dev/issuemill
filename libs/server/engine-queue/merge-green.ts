@@ -68,7 +68,7 @@ import {
   settleActiveTrain,
   type TrainHelpers,
 } from "./merge-train.ts"
-import { NO_VERIFY_PUSH_MS } from "./scratch-tree.ts"
+import { NO_VERIFY_PUSH_MS, PUSH_MS } from "./scratch-tree.ts"
 import type { Inputs } from "./mirror.ts"
 import { closeNarrowed } from "./narrowed.ts"
 import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
@@ -1000,8 +1000,12 @@ interface MergeSweep extends MergeDeps {
  * head's checks run. A full CI run takes about 20 minutes.
  */
 export const UPDATE_TURN_MS = 45 * 60_000
-/** How long a running one keeps it: its push, and 30 minutes for the steps before that. */
-const UPDATE_RUN_MS = NO_VERIFY_PUSH_MS + 30 * 60_000
+/**
+ * How long a running one keeps it: its push, which runs the pre-push hook where the project may
+ * merge with no CI, and 30 minutes for the steps before that.
+ */
+const updateRunMs = ({ withoutCi }: CheckRule) =>
+  (withoutCi ? PUSH_MS : NO_VERIFY_PUSH_MS) + 30 * 60_000
 
 /** How the gate comment {@link mergeBase} posts after a push begins, before the base's name. */
 const UPDATE_COMMENT = `<!-- agent -->\nThe engine merged `
@@ -1105,7 +1109,8 @@ async function updateTurn(
   // A running one counts even when its PR is no candidate of this pass.
   let first = [...deps.updates ?? []].find(([ref, update]) =>
     ref !== pr.pr && repoOf(ref) === repo &&
-    deps.now().getTime() - (updateBegan.get(update) ?? deps.now().getTime()) < UPDATE_RUN_MS
+    deps.now().getTime() - (updateBegan.get(update) ?? deps.now().getTime()) <
+      updateRunMs(pr.checks)
   )?.[0]
   // An updated PR can be missing from the pass, such as until the gate sweep finds its new head.
   const lane = deps.lanes.get(repo) ?? []

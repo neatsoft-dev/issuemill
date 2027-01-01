@@ -12,6 +12,7 @@ import {
   runtimePinFiles,
   safeBranch,
 } from "./pin-bump.ts"
+import type { PrPushPorts } from "./scratch-tree.ts"
 
 /**
  * The pin bump before a release wake (`pin-bump.ts`), on real git in a temporary home with a bare
@@ -80,7 +81,10 @@ const pull = (branch = BRANCH, login = `acme`) => ({
  * `gh pr list` answers `pulls`, and `deno install` runs `install`, by default a lock that settles
  * at once. Every command is recorded; `pushMs` shortens the push's deadline.
  */
-async function rig(pushMs?: number) {
+async function rig(
+  pushMs?: number,
+  withoutCi: PrPushPorts[`withoutCi`] = () => Promise.resolve(false),
+) {
   const home = await Deno.makeTempDir()
   setInstall({ ...TEST_INSTALL, codeRoot: join(home, `sync`, `code`) })
   const main = join(home, `sync`, `code`, `shop`)
@@ -113,7 +117,13 @@ async function rig(pushMs?: number) {
     if (argv[0] !== `git`) return runCommand(argv, options)
     return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
   }
-  const bump = pinBumper({ run, files: runtimePinFiles, home, ...(pushMs ? { pushMs } : {}) })
+  const bump = pinBumper({
+    run,
+    files: runtimePinFiles,
+    home,
+    withoutCi,
+    ...(pushMs ? { pushMs } : {}),
+  })
   return {
     home,
     main,
@@ -523,6 +533,25 @@ Deno.test(`a failing pre-push hook does not stop the bump's push`, async () => {
     await Deno.chmod(hook, 0o755)
     expect(await r.bump(ISSUE, [X])).toContain(`pushed commit`)
     expect(await r.commits()).toBe(2)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a failing pre-push hook stops the bump's push without CI`, async () => {
+  const asked: string[] = []
+  const r = await rig(undefined, (project) => {
+    asked.push(project)
+    return Promise.resolve(true)
+  })
+  try {
+    const hook = join(r.main, `.git`, `hooks`, `pre-push`)
+    await Deno.writeTextFile(hook, `#!/bin/sh\nexit 1\n`)
+    await Deno.chmod(hook, 0o755)
+    expect(await r.bump(ISSUE, [X])).toContain(`stopped: pushing the bump failed:`)
+    expect(await r.commits()).toBe(1)
+    expect(await r.leftovers()).toEqual({ trees: 1, kept: 0, refs: `` })
+    expect(asked).toEqual([`shop`])
   } finally {
     await r.cleanup()
   }

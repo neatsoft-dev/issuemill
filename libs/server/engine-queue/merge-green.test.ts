@@ -7888,9 +7888,11 @@ async function turns(
   first: ReturnType<typeof snapshot>,
   setup: (gh: FakeGh, fakes: Fakes) => void = () => {},
   over: Partial<Fakes> = {},
+  rule: Partial<CheckRule> = {},
 ) {
   const numbers = [5, 6, 7, 8, 9]
   const pulls = numbers.map((n) => reviewed(n, n - 4))
+    .map((pr) => ({ ...pr, checks: { ...pr.checks, ...rule } }))
   const result = await run(
     pulls,
     (gh, fakes) => {
@@ -8022,6 +8024,37 @@ Deno.test(`a running branch update keeps the turn while its push may still run`,
   await after(34)
   expect(calls).toEqual([PR])
   await after(36)
+  expect(calls).toEqual([PR, `${REPO}#6`])
+  pushed.resolve({ kind: MainMerged.Nothing })
+  await Promise.all(updates.values())
+})
+
+Deno.test(`a running branch update keeps the turn longer where its push runs the hook`, async () => {
+  const updates = new Map<string, Promise<void>>()
+  const calls: string[] = []
+  const pushed = Promise.withResolvers<MainMerge>()
+  const over = {
+    heads: fakeRedHeads(),
+    updates,
+    merges: {
+      calls: [],
+      mergeMain: ({ pr }: MergeMainPull) => {
+        calls.push(pr)
+        return pushed.promise
+      },
+    },
+  }
+  const behind = snapshot({ mergeStateStatus: `BEHIND` }, `SUCCESS`)
+  const after = (minutes: number) =>
+    turns(behind, undefined, {
+      ...over,
+      now: () => new Date(ROOM_NOW.getTime() + minutes * 60_000),
+    }, { withoutCi: true })
+  await after(0)
+  // 15 minutes of push and hook, and the 30 minutes of the steps before it.
+  await after(44)
+  expect(calls).toEqual([PR])
+  await after(46)
   expect(calls).toEqual([PR, `${REPO}#6`])
   pushed.resolve({ kind: MainMerged.Nothing })
   await Promise.all(updates.values())
