@@ -170,7 +170,13 @@ Deno.test(`of two overlapping sweeps only one gets the owed repositories`, async
     })
     await locked.promise
     const both = [1, 2].map(() => sweepGates({ sql, github: ghCli(gatePassed().exec) }, later(1)))
-    await new Promise((done) => setTimeout(done, 300))
+    for (const deadline = Date.now() + 30_000;;) {
+      const waiting = await sql`SELECT 1 FROM pg_stat_activity
+        WHERE application_name = current_setting('application_name') AND wait_event_type = 'Lock'`
+      if (waiting.length === 2) break
+      if (Date.now() > deadline) throw new Error(`the two sweeps never both waited for the row`)
+      await new Promise((done) => setTimeout(done, 10))
+    }
     held.resolve()
     await holder
     const results = await Promise.all(both)
