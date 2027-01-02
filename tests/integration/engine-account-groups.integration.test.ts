@@ -1,6 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
+import { compareMigrationFiles } from "@spy4x/server/db"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -192,7 +193,7 @@ Deno.test(`membership weight defaults to one before and after migration`, async 
     await expect(sql`UPDATE account_groups SET weight = 11`).rejects.toThrow(
       `account_groups_weight_check`,
     )
-  }, migrationNames().filter((name) => name < migration))
+  }, migrationNames().filter((name) => compareMigrationFiles(name, migration) < 0))
 })
 
 Deno.test(`weight saves every whole value only in the selected group and skips repeats`, async () => {

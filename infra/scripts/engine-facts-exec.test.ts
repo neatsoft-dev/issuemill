@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { delay } from "@std/async/delay"
-import { factExec, retryStore } from "./engine-facts.ts"
+import { factExec, outputStore, retryStore } from "./engine-facts.ts"
 
 Deno.test(`facts retries take one private snapshot once and never follow links`, async () => {
   const home = await Deno.makeTempDir({ dir: `/tmp` })
@@ -179,6 +179,61 @@ Deno.test(`passing integration facts keep exit 0 with or without the ready line`
     expect(withReady.stdout).toBe(`ok | 3 passed\n`)
     expect(withReady.stderr).toMatch(/ready-pass\.sh\nnote\n$/)
   } finally {
+    await Deno.remove(cwd, { recursive: true })
+  }
+})
+
+Deno.test(`clean bun run test:integration swaps to throwaway with id and slot flag`, async () => {
+  const cwd = await Deno.makeTempDir({ dir: `/tmp` })
+  const bin = `${cwd}/bin`
+  const path = Deno.env.get(`PATH`)!
+  try {
+    await Deno.mkdir(bin)
+    await Deno.writeTextFile(
+      `${bin}/bun`,
+      `#!/bin/sh
+echo "bun:$*"
+echo "id:$FACT_INTEGRATION_ID"
+echo "slot:\${SUITE_IN_SLOT:-no}"
+if [ -n "$READY_MSG" ]; then echo "ready $FACT_INTEGRATION_ID" >&2; fi
+exit "\${EXIT_CODE:-0}"
+`,
+      { mode: 0o755 },
+    )
+    Deno.env.set(`PATH`, `${bin}:${path}`)
+    const signal = AbortSignal.timeout(PATIENCE_MS)
+    const options = { signal, cwd, slow: true, clean: true as const }
+    const slot = { seconds: 10, prefix: [`env`] }
+    const out = await factExec([`bun`, `run`, `test:integration`, `a.test.ts`], {
+      ...options,
+      slot,
+    })
+    expect(out.stdout).toContain(`bun:run test:integration:throwaway a.test.ts\n`)
+    expect(out.stdout).toMatch(/id:[0-9a-f-]{36}\n/)
+    expect(out.stdout).toContain(`slot:1\n`)
+
+    // Non-clean leaves it alone
+    const plain = await factExec([`bun`, `run`, `test:integration`], { signal, cwd })
+    expect(plain.stdout).toContain(`bun:run test:integration\n`)
+
+    // Other script name leaves it alone
+    const other = await factExec([`bun`, `run`, `test:integration:other`], options)
+    expect(other.stdout).toContain(`bun:run test:integration:other\n`)
+
+    // Non-zero without ready line becomes exit 125
+    await Deno.writeTextFile(
+      `${bin}/bun`,
+      `#!/bin/sh\necho "boom" >&2\nexit 2\n`,
+      { mode: 0o755 },
+    )
+    const failed = await factExec([`bun`, `run`, `test:integration`], options)
+    expect(failed.success).toBe(false)
+    expect(failed.code).toBe(125)
+    expect(failed.stderr).toMatch(
+      /engine:facts set exit 125: throwaway integration task exited 2 without printing "ready [^"]+" on stderr\.\n$/,
+    )
+  } finally {
+    Deno.env.set(`PATH`, path)
     await Deno.remove(cwd, { recursive: true })
   }
 })
@@ -393,6 +448,157 @@ esac`,
       }
       await output.catch(() => {})
     }
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+})
+
+Deno.test(`outputStore saves private logs under AGENT_RUN_NOTES/facts-output and rejects unsafe dirs`, async () => {
+  expect(outputStore(undefined)).toBeUndefined()
+  expect(outputStore(``)).toBeUndefined()
+  expect(outputStore(`relative/path`)).toBeUndefined()
+
+  const notes = await Deno.makeTempDir({ dir: `/tmp` })
+  try {
+    const save = outputStore(notes)
+    expect(save).toBeDefined()
+    const full = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join(`\n`)
+    const path = await save!(`unit.log`, full)
+    expect(path).toBe(`${notes}/facts-output/unit.log`)
+    expect(await Deno.readTextFile(path!)).toBe(full)
+    expect((await Deno.stat(`${notes}/facts-output`)).mode! & 0o777).toBe(0o700)
+    expect((await Deno.stat(path!)).mode! & 0o777).toBe(0o600)
+
+    // Refuse a symlinked facts-output directory.
+    await Deno.remove(`${notes}/facts-output`, { recursive: true })
+    const target = await Deno.makeTempDir({ dir: `/tmp` })
+    try {
+      await new Deno.Command(`ln`, { args: [`-s`, target, `${notes}/facts-output`] }).output()
+      expect(await save!(`evil.log`, `data`)).toBeNull()
+      expect(await Array.fromAsync(Deno.readDir(target))).toEqual([])
+    } finally {
+      await Deno.remove(target, { recursive: true })
+    }
+  } finally {
+    await Deno.remove(notes, { recursive: true })
+  }
+})
+
+Deno.test(`outputStore refuses symlinked files, non-directory target, unsafe names, and tightens modes`, async () => {
+  const notes = await Deno.makeTempDir({ dir: `/tmp` })
+  const victim = `${notes}/victim.txt`
+  const dir = `${notes}/facts-output`
+  try {
+    const save = outputStore(notes)!
+    await Deno.writeTextFile(victim, `original`, { mode: 0o600 })
+
+    // Unsafe fileName values return null and write nothing.
+    for (
+      const bad of [
+        `../escaped.log`,
+        `a/b.log`,
+        `a\\b.log`,
+        `a\0b.log`,
+        `..`,
+        `.hidden.log`,
+        ``,
+      ]
+    ) {
+      expect(await save(bad, `bad`)).toBeNull()
+    }
+    expect(await Deno.stat(`${notes}/escaped.log`).catch(() => null)).toBeNull()
+
+    // Non-directory facts-output (regular file) returns null.
+    await Deno.writeTextFile(dir, `not a dir`, { mode: 0o600 })
+    expect(await save(`unit.log`, `data`)).toBeNull()
+    await Deno.remove(dir)
+
+    // Pre-existing 0o755 dir and 0o644 file are tightened to 0o700 and 0o600 on write.
+    await Deno.mkdir(dir, { mode: 0o755 })
+    await Deno.chmod(dir, 0o755)
+    const filePath = `${dir}/unit.log`
+    await Deno.writeTextFile(filePath, `old`, { mode: 0o644 })
+    await Deno.chmod(filePath, 0o644)
+    expect(await save(`unit.log`, `fresh`)).toBe(filePath)
+    expect(await Deno.readTextFile(filePath)).toBe(`fresh`)
+    expect((await Deno.lstat(dir)).mode! & 0o777).toBe(0o700)
+    expect((await Deno.lstat(filePath)).mode! & 0o777).toBe(0o600)
+
+    // Symlinked output file returns null and leaves the victim untouched.
+    await Deno.remove(filePath)
+    const link = await new Deno.Command(`ln`, { args: [`-s`, victim, filePath] }).output()
+    expect(link.success).toBe(true)
+    expect(await save(`unit.log`, `overwritten`)).toBeNull()
+    expect(await Deno.readTextFile(victim)).toBe(`original`)
+  } finally {
+    await Deno.remove(notes, { recursive: true })
+  }
+})
+
+Deno.test(`engine-facts main wires readOptionalText and refuses before running facts on bun mismatch`, async () => {
+  const dir = await Deno.makeTempDir({ dir: `/tmp` })
+  const tree = `${dir}/worktree`
+  const bin = `${dir}/bin`
+  const factsFile = `${dir}/facts.txt`
+  const marker = `${dir}/fact-ran`
+  const head = `0123456789abcdef0123456789abcdef01234567`
+  const body = `## Checks\n- passed (at 0123456) (fact: unit)\n`
+  try {
+    await Deno.mkdir(tree, { recursive: true })
+    await Deno.mkdir(bin, { recursive: true })
+    await Deno.writeTextFile(
+      `${tree}/package.json`,
+      JSON.stringify({ packageManager: `bun@1.5.0` }),
+    )
+    await Deno.writeTextFile(factsFile, `unit: bun test\n`)
+    const writeExe = async (name: string, script: string) => {
+      const path = `${bin}/${name}`
+      await Deno.writeTextFile(path, script, { mode: 0o755 })
+      await Deno.chmod(path, 0o755)
+    }
+    await writeExe(
+      `bun`,
+      `#!/bin/sh\nif [ "$1" = "--version" ]; then echo 1.4.4; exit 0; fi\necho ran > "${marker}"\necho "1 pass"\n`,
+    )
+    await writeExe(
+      `git`,
+      `#!/bin/sh\ncase "$*" in\n  *"ls-files"*) exit 1 ;;\n  *"rev-parse HEAD"*) echo ${head} ;;\n  *"status --porcelain"*) exit 0 ;;\n  *) exit 1 ;;\nesac\n`,
+    )
+    await writeExe(
+      `gh`,
+      `#!/bin/sh\ncase "$*" in\n  *".full_name"*) echo test-owner/test-repo ;;\n  *"pulls/1"*) printf '%s\\n' ${
+        JSON.stringify(JSON.stringify({ user: { login: `test-owner` }, head: { sha: head }, body }))
+      } ;;\n  *) exit 1 ;;\nesac\n`,
+    )
+    const out = await new Deno.Command(Deno.execPath(), {
+      args: [
+        `run`,
+        `--no-prompt`,
+        `-E`,
+        `-R`,
+        `-W`,
+        `--allow-run`,
+        `infra/scripts/engine-facts.ts`,
+        `1`,
+        factsFile,
+        `--worktree`,
+        tree,
+      ],
+      env: {
+        HOME: dir,
+        INIT_CWD: tree,
+        PATH: `${bin}:${Deno.env.get(`PATH`) ?? ``}`,
+        ENGINE_OWNER: `test-owner`,
+        ENGINE_CODE_ROOT: dir,
+        TMPDIR: dir,
+      },
+      stdout: `piped`,
+      stderr: `piped`,
+    }).output()
+    const stdout = new TextDecoder().decode(out.stdout).trim()
+    expect(out.code).toBe(1)
+    expect(stdout).toBe(`facts not written: package.json requires bun@1.5.0, host has bun 1.4.4`)
+    expect(await Deno.stat(marker).catch(() => null)).toBeNull()
   } finally {
     await Deno.remove(dir, { recursive: true })
   }

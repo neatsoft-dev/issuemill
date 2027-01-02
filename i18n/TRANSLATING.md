@@ -29,19 +29,26 @@ language.
 
 ## The loop
 
-A code change does steps 1 and 2 and stops there. The translation pass (step 5 of "How to
-translate") does steps 3 to 5, one language per agent or person. The test fails until it is done.
+Pull requests edit `en.ts` alone. Broken translations (empty text, mismatched placeholders, tags,
+or plural forms) and unused English keys still fail `deno task test` on every pull request and on
+`main`. Pending translations (`missing`, `stale`, `extra`, `orphan`) are reported by
+`deno task i18n:pending` and block a release tag until translated.
 
-1. Change the English in `en.ts`, and name the key in the code.
-2. Run `deno task test`. `i18n/i18n.test.ts` lists every message that is missing, extra, empty, or
-   out of date because its English changed, every one whose placeholders, tags or plural forms
-   differ from the English, and every English key no code names.
-3. Translate what it lists in the pass's language.
-4. Run `deno task i18n:stamp`. It records in `<language>.lock` which English each translation was
-   made from.
-5. Run `deno task test` again. It passes once every language matches the English.
+1. Change the English in `en.ts`, and name the key in the code. When changing an existing message's
+   meaning or placeholders, give it a new key instead of editing the old one so existing
+   translations stay valid until the release pass.
+2. Run `deno task test`. `i18n/i18n.test.ts` fails on broken translations (empty, placeholder, tag,
+   or plural mismatches) and on unused English keys. It leaves `missing`, `stale`, `extra`, and
+   `orphan` entries for the release translation pass.
+3. Before tagging a release, run `deno task i18n:pending`. It lists every pending message grouped
+   by language and namespace.
+4. Translate what it lists, one language per agent or person, following "How to translate" below.
+5. Run `deno task i18n:stamp <language>` for each finished language (or `deno task i18n:stamp` for
+   all). It records in `<language>.lock` which English each translation was made from.
+6. Run `deno task i18n:pending --strict` and `deno task test`. Both pass once every language matches
+   the English.
 
-Stamp only after the translation is done: a stamp tells the test that the translation is current.
+Stamp only after the translation is done: a stamp tells the check that the translation is current.
 `rg` skips the translations and the `.lock` stamps (`.ignore`); `rg --no-ignore-dot` searches them.
 
 ## How to translate

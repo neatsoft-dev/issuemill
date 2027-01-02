@@ -28,9 +28,11 @@ import {
   type ScratchFiles,
   type ScratchRun,
   settleLock,
+  type Steps,
   stepsOf,
   StepStop,
   TAIL_CHARS,
+  type Tree,
 } from "./scratch-tree.ts"
 
 export { INSTALL_MS, LOCK_ROUNDS, PUSH_MS, safeBranch, STEP_MS } from "./scratch-tree.ts"
@@ -251,19 +253,108 @@ function subjectOf(moving: readonly Wanted[]): string {
     .map((what) => `chore(deps): bump ${what}`).find((subject) => subject.length < 72)!
 }
 
+/** The outcome of {@link bumpPinsInTree}. */
+export interface PinBumpInTreeResult {
+  /** The SHA of the commit made, or `null` when no pin needed to move. */
+  commit: string | null
+  /** Human-readable summary of moved, above and missing pins. */
+  moving: string[]
+  above: string[]
+  noPin: string[]
+}
+
+/**
+ * Rewrites exact pins of `refs` in the scratch worktree `tree` (checking escapes against
+ * `baseRef`), settles `deno.lock`, ensures no older pin survives, stages tracked files and commits.
+ * Does not push.
+ */
+export async function bumpPinsInTree(
+  ports: PrPushPorts,
+  steps: Steps,
+  tree: Tree,
+  baseRef: string,
+  refs: readonly string[],
+): Promise<PinBumpInTreeResult> {
+  const { files } = ports
+  const { dir, git } = tree
+  const step = steps.step
+  const wanted = wantedOf(refs)
+  const paths = manifestsIn(await step(`listing the manifests`, git(`ls-files`, `--stage`, `-z`)))
+  const read = async (path: string) => {
+    const text = await files.readText(join(dir, path))
+    if (text === null) throw new StepStop(`the tracked manifest ${path} cannot be read`)
+    return text
+  }
+  const texts = await Promise.all(paths.map(read))
+  const pins = (want: Wanted) => texts.flatMap((text) => pinsIn(text, want))
+  const above = wanted.filter((want) =>
+    pins(want).some((pin) => compareVersions(pin, want.version) > 0)
+  )
+  const moving = wanted.filter((want) =>
+    !above.includes(want) && pins(want).some((pin) => compareVersions(pin, want.version) < 0)
+  )
+  const noPin = wanted.filter((want) => pins(want).length === 0)
+  const specs = (list: Wanted[]) => list.map((want) => `${want.name}@${want.version}`)
+  if (moving.length === 0) {
+    return {
+      commit: null,
+      moving: [],
+      above: specs(above),
+      noPin: specs(noPin),
+    }
+  }
+  // Before any write: `deno install` writes the lock, and `node_modules` and `vendor` beside
+  // a manifest, so not even the base's own link may stand there.
+  const written = paths.flatMap((path) => {
+    const folder = path.slice(0, path.lastIndexOf(`/`) + 1)
+    return [`${folder}node_modules`, `${folder}vendor`]
+  })
+  await refuseEscapes(ports, steps, tree, baseRef, `HEAD`, [LOCK, ...written])
+  for (const [index, path] of paths.entries()) {
+    let text = texts[index]
+    for (const want of moving) {
+      text = text.replace(
+        want.pattern,
+        (pin, specifier, equals, old) =>
+          compareVersions(old, want.version) < 0 ? `${specifier}@${equals}${want.version}` : pin,
+      )
+    }
+    if (text !== texts[index]) await files.writeText(join(dir, path), text)
+  }
+  await settleLock(ports, steps, dir)
+  const left = (await Promise.all(paths.map(read))).flatMap((text, index) =>
+    moving.flatMap((want) =>
+      pinsIn(text, want).filter((pin) => compareVersions(pin, want.version) < 0)
+        .map((pin) => `${want.name}@${pin} in ${paths[index]}`)
+    )
+  )
+  if (left.length > 0) {
+    throw new StepStop(`older pins remain, so nothing was committed: ${left.join(`, `)}`)
+  }
+  // Tracked files only: `deno install` can leave a `node_modules` the repository does not ignore.
+  await step(`staging the bump`, git(`add`, `-u`))
+  await step(`committing the bump`, git(`commit`, `-m`, subjectOf(moving)))
+  const commit = (await step(`reading the commit`, git(`rev-parse`, `HEAD`))).trim()
+  return {
+    commit,
+    moving: specs(moving),
+    above: specs(above),
+    noPin: specs(noPin),
+  }
+}
+
 /**
  * The one bump {@link pinBumper} makes, in steps; a failed step throws a {@link StepStop} naming
  * it. Answers what it did.
  */
 async function bump(ports: PinBumpPorts, issue: string, refs: readonly string[]): Promise<string> {
-  const { files } = ports
   const steps = stepsOf(ports.run)
   const step = steps.step
   const [, repo, number] = ISSUE_REF.exec(issue) ?? []
   if (!repo || repo.split(`/`).some((part) => /^\.+$/.test(part))) {
     throw new StepStop(`${issue.slice(0, 120)} is no owner/repo#n`)
   }
-  const wanted = wantedOf(refs)
+  wantedOf(refs)
   const listed = await step(`reading the open pull requests`, [
     `gh`,
     `pr`,
@@ -323,63 +414,19 @@ async function bump(ports: PinBumpPorts, issue: string, refs: readonly string[])
     fetchStep: `fetching the branch`,
   }
   return await inScratchTree(ports, steps, spec, async (tree) => {
-    const { dir, git } = tree
-    const paths = manifestsIn(await step(`listing the manifests`, git(`ls-files`, `--stage`, `-z`)))
-    const read = async (path: string) => {
-      const text = await files.readText(join(dir, path))
-      if (text === null) throw new StepStop(`the tracked manifest ${path} cannot be read`)
-      return text
-    }
-    const texts = await Promise.all(paths.map(read))
-    const pins = (want: Wanted) => texts.flatMap((text) => pinsIn(text, want))
-    const above = wanted.filter((want) =>
-      pins(want).some((pin) => compareVersions(pin, want.version) > 0)
-    )
-    const moving = wanted.filter((want) =>
-      !above.includes(want) && pins(want).some((pin) => compareVersions(pin, want.version) < 0)
-    )
-    const noPin = wanted.filter((want) => pins(want).length === 0)
-    const specs = (list: Wanted[]) => list.map((want) => `${want.name}@${want.version}`).join(`, `)
+    const bumped = await bumpPinsInTree(ports, steps, tree, baseRef, refs)
     const stays = [
-      above.length ? ` The branch pins ${specs(above)} above that version, so they stay.` : ``,
-      noPin.length ? ` It has no exact pin of ${specs(noPin)}, so the lead must check them.` : ``,
+      bumped.above.length
+        ? ` The branch pins ${bumped.above.join(`, `)} above that version, so they stay.`
+        : ``,
+      bumped.noPin.length
+        ? ` It has no exact pin of ${bumped.noPin.join(`, `)}, so the lead must check them.`
+        : ``,
     ].join(``)
-    if (moving.length === 0) return `No pin to move on the branch of ${numbers}.${stays}`
-    // Before any write: `deno install` writes the lock, and `node_modules` and `vendor` beside
-    // a manifest, so not even the base's own link may stand there.
-    const written = paths.flatMap((path) => {
-      const folder = path.slice(0, path.lastIndexOf(`/`) + 1)
-      return [`${folder}node_modules`, `${folder}vendor`]
-    })
-    await refuseEscapes(ports, steps, tree, baseRef, `HEAD`, [LOCK, ...written])
-    for (const [index, path] of paths.entries()) {
-      let text = texts[index]
-      for (const want of moving) {
-        text = text.replace(
-          want.pattern,
-          (pin, specifier, equals, old) =>
-            compareVersions(old, want.version) < 0 ? `${specifier}@${equals}${want.version}` : pin,
-        )
-      }
-      if (text !== texts[index]) await files.writeText(join(dir, path), text)
-    }
-    await settleLock(ports, steps, dir)
-    const left = (await Promise.all(paths.map(read))).flatMap((text, index) =>
-      moving.flatMap((want) =>
-        pinsIn(text, want).filter((pin) => compareVersions(pin, want.version) < 0)
-          .map((pin) => `${want.name}@${pin} in ${paths[index]}`)
-      )
-    )
-    if (left.length > 0) {
-      throw new StepStop(`older pins remain, so nothing was committed: ${left.join(`, `)}`)
-    }
-    // Tracked files only: `deno install` can leave a `node_modules` the repository does not ignore.
-    await step(`staging the bump`, git(`add`, `-u`))
-    await step(`committing the bump`, git(`commit`, `-m`, subjectOf(moving)))
-    const commit = (await step(`reading the commit`, git(`rev-parse`, `HEAD`))).trim()
+    if (bumped.commit === null) return `No pin to move on the branch of ${numbers}.${stays}`
     await pushPrHead(ports, steps, tree, repo, branch, `pushing the bump`)
-    return `The tick bumped ${specs(moving)} on the branch of ${numbers} and pushed commit ` +
-      `${commit}.${stays}`
+    return `The tick bumped ${bumped.moving.join(`, `)} on the branch of ${numbers} and pushed ` +
+      `commit ${bumped.commit}.${stays}`
   })
 }
 

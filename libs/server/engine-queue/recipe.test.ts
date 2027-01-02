@@ -91,3 +91,33 @@ Deno.test(`a bad batch is refused with a reason that names the bad key`, () => {
     expect(reason).toMatch(new RegExp(`is invalid: .*batch.*${key === `batch` ? `` : key}`))
   }
 })
+
+Deno.test(`optional apps lists valid owner/repo slugs and refuses bad ones`, () => {
+  for (const apps of [[], [`spy4x/seed`, `acme/my-app.1_2`]]) {
+    const recipe = { ...VALID, apps }
+    expect(parse(recipe)).toEqual(recipe)
+  }
+  const invalid: unknown[] = [
+    `spy4x/seed`,
+    null,
+    [123],
+    [``],
+    [`seed`],
+    [`a/b/c`],
+    [`-acme/seed`],
+    [`acme/-seed`],
+    [`./seed`],
+    [`../seed`],
+    [`acme/.`],
+    [`acme/..`],
+    [`acme/seed\n`],
+    [`acme/seed `],
+    [`a`.repeat(101) + `/seed`],
+    [`acme/` + `a`.repeat(101)],
+  ]
+  for (const apps of invalid) {
+    const reason = parse({ ...VALID, apps })
+    expect(typeof reason).toBe(`string`)
+    expect(reason).toMatch(/^the release recipe in .+ is invalid: .*apps/)
+  }
+})

@@ -1,7 +1,7 @@
 /**
  * Copies the app to a server over SSH and starts it there with Compose.
  *
- * Usage: `deno task deploy [--force] [--allow-dirty] [--allow-missing-migrations] [env file]`. Defaults to
+ * Usage: `deno task deploy [--force] [--allow-dirty] [--allow-missing-migrations] [--since <commit>] [env file]`. Defaults to
  * `infra/envs/.env.prod` and must live under `infra/`. It reads:
  *
  * - `SSH_TO_SERVER` (required): the SSH destination, `user@host` or a `Host` alias from
@@ -76,7 +76,9 @@ import { atomicWriteJson, readJsonFile } from "@spy4x/platform/server/atomic-jso
 import { denoFileSystem } from "@spy4x/platform/server/deno-fs"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { error, log, success } from "./+lib.ts"
+import { affectedSince, type Target } from "./affected.ts"
 import { PRODUCT_SERVICES } from "./compose-checks.ts"
+import { gitAt } from "./git-at.ts"
 import { createEnvReader, readEnvVar } from "@spy4x/server/config"
 import { shellQuote } from "@spy4x/platform/universal/shell"
 import {
@@ -275,6 +277,7 @@ export async function planFromEnvFile(
 /** The flag that lets a deploy send a working tree with uncommitted changes. */
 export const ALLOW_DIRTY_FLAG = "--allow-dirty"
 const ALLOW_MISSING = "--allow-missing-migrations"
+const SINCE_FLAG = "--since"
 
 /** What the command line of `deno task deploy` asks for. */
 export interface DeployArgs {
@@ -282,22 +285,90 @@ export interface DeployArgs {
   envFilePath: string
   allowDirty: boolean
   allowMissing: boolean
+  since?: string
 }
 
 /**
- * Reads the optional force, dirty tree and reviewed rollback flags and an env file, in any order.
+ * Reads the optional force, dirty tree, reviewed rollback and `--since <commit>` flags and an env
+ * file, in any order.
  *
- * @throws {Error} On an unknown flag or a second env file, so a typo never deploys by accident.
+ * @throws {Error} On an unknown flag, an invalid or duplicate `--since`, or a second env file, so
+ *   a typo never deploys by accident.
  */
 export function parseDeployArgs(args: readonly string[]): DeployArgs {
-  const allowDirty = args.includes(ALLOW_DIRTY_FLAG)
-  const allowMissing = args.includes(ALLOW_MISSING)
-  const force = args.includes("--force")
-  const rest = args.filter((arg) => ![ALLOW_DIRTY_FLAG, ALLOW_MISSING, "--force"].includes(arg))
-  const unknown = rest.find((arg) => arg.startsWith("-"))
-  if (unknown) throw new Error(`Unknown option ${unknown}.`)
+  let allowDirty = false
+  let allowMissing = false
+  let force = false
+  let since: string | undefined
+  const rest: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === ALLOW_DIRTY_FLAG) allowDirty = true
+    else if (arg === ALLOW_MISSING) allowMissing = true
+    else if (arg === "--force") force = true
+    else if (arg === SINCE_FLAG) {
+      if (since !== undefined) throw new Error(`${SINCE_FLAG} may be given only once.`)
+      const value = args[++i]
+      if (!value || value.startsWith("-")) throw new Error(`${SINCE_FLAG} needs a commit id.`)
+      since = value
+    } else if (arg.startsWith("-")) {
+      throw new Error(`Unknown option ${arg}.`)
+    } else {
+      rest.push(arg)
+    }
+  }
   if (rest.length > 1) throw new Error(`Name at most one env file, not ${rest.join(" and ")}.`)
-  return { envFilePath: rest[0] ?? DEFAULT_ENV_FILE, allowDirty, allowMissing, force }
+  return {
+    envFilePath: rest[0] ?? DEFAULT_ENV_FILE,
+    allowDirty,
+    allowMissing,
+    force,
+    ...(since !== undefined ? { since } : {}),
+  }
+}
+
+/** The four deployable image targets (every target except `engine`, which runs on the host). */
+const IMAGE_TARGETS: readonly Target[] = ["api", "spa", "admin", "mpa"]
+
+/** What a deploy builds and restarts. */
+export type DeployScope =
+  | { kind: "full" }
+  | { kind: "host-only" }
+  | { kind: "images"; services: string[]; hasApi: boolean }
+
+function parseProfiles(values: Record<string, string>): string[] {
+  return (values.COMPOSE_PROFILES ?? "").split(",").map((profile) => profile.trim())
+}
+
+/**
+ * Maps affected targets from `affected.ts` to the Compose services this env builds.
+ * Returns `{ kind: "full" }` when every image target is affected (including unmapped paths,
+ * `deno.jsonc`, `Dockerfile.base`, and `infra/compose`). Returns `{ kind: "host-only" }` when no
+ * enabled image service is affected.
+ */
+export function planScopeFromTargets(
+  targets: ReadonlySet<Target>,
+  values: Record<string, string>,
+): DeployScope {
+  if (IMAGE_TARGETS.every((target) => targets.has(target))) return { kind: "full" }
+  const profiles = parseProfiles(values)
+  const services: string[] = []
+  let hasApi = false
+  if (targets.has("api")) {
+    services.push("api", "worker", "migrate")
+    hasApi = true
+  }
+  if (targets.has("spa") && values.SPA !== "false") services.push("spa", "sourcemaps")
+  if (targets.has("admin") && profiles.includes("admin")) services.push("admin")
+  if (targets.has("mpa") && profiles.includes("mpa")) services.push("mpa")
+  if (services.length === 0) return { kind: "host-only" }
+  return { kind: "images", services, hasApi }
+}
+
+/** Whether `deno task changelog` must run before copying: only when the website image is built. */
+export function needsChangelog(values: Record<string, string>, scope: DeployScope): boolean {
+  if (!parseProfiles(values).includes("mpa")) return false
+  return scope.kind === "full" || (scope.kind === "images" && scope.services.includes("mpa"))
 }
 
 /**
@@ -445,6 +516,7 @@ export function planDeploy(
   envFilePath: string,
   commit = ``,
   allowMissing = false,
+  scope: DeployScope = { kind: "full" },
 ): DeployStep[] {
   const { server, path } = readDeployTarget(values)
   // Beside the live directory, so the two never mix and the switch is a copy on one disk.
@@ -510,66 +582,72 @@ export function planDeploy(
     `if [ ! -e ${VAPID_PATH} ]; then (umask 077 && ${denoPath} task vapid-key:create); fi`,
     `chmod 600 ${VAPID_PATH}`,
   ].join(" && ")
-  return [
-    {
-      label: "Copying files",
-      command: "rsync",
-      args: [
-        // No `-u`: it keeps every file that is newer on the server, so a rollback, or a deploy
-        // after a file was edited there, left a mix of two versions and still reported success.
-        "-avhz",
-        // Compares contents. By default rsync skips a file whose size and modification time match
-        // the server's copy, so a deploy could leave the old version and still report success.
-        "--checksum",
-        // Removes files deleted here, so a stale module cannot break the build on the server.
-        // Excluded paths (the env file, the private key) are never deleted: no --delete-excluded.
-        "--delete",
-        // A checkout updated under umask 077 has mode 600 on every tracked file, and Garage,
-        // which runs as another user, cannot read its config. Set the modes the tree needs;
-        // `X` keeps a script executable (`-a` keeps modes, so `--executability` would do nothing).
-        "--chmod=Du=rwx,Dgo=rx,Fu=rwX,Fgo=rX",
-        "-e",
-        "ssh",
-        ...filters(""),
-        ".",
-        `${server}:${staging}`,
-      ],
-    },
-    {
-      label: `Copying ${envFilePath} to infra/envs/.env`,
-      command: "rsync",
-      args: [
-        "-e",
-        "ssh",
-        "-p",
-        // A changed setting can have the same length and modification time in staging.
-        "--checksum",
-        "--chmod=F600",
-        envFilePath,
-        `${server}:${staging}/infra/envs/.env`,
-      ],
-    },
-    // `-tt` gives each remote command a terminal, so it gets a hangup and dies when this ssh is
-    // killed, as the engine update's deadline does; without one it ran on and could overlap the
-    // retry. Remote rsync needs none: it dies when its connection closes.
-    {
-      label: "Building the app",
-      command: "ssh",
-      args: [
-        "-tt",
-        server,
-        `cd ${shellQuote(staging)} && ${release}${denoPath} task compose build`,
-      ],
-    },
+  const copyFiles: DeployStep = {
+    label: "Copying files",
+    command: "rsync",
+    args: [
+      // No `-u`: it keeps every file that is newer on the server, so a rollback, or a deploy
+      // after a file was edited there, left a mix of two versions and still reported success.
+      "-avhz",
+      // Compares contents. By default rsync skips a file whose size and modification time match
+      // the server's copy, so a deploy could leave the old version and still report success.
+      "--checksum",
+      // Removes files deleted here, so a stale module cannot break the build on the server.
+      // Excluded paths (the env file, the private key) are never deleted: no --delete-excluded.
+      "--delete",
+      // A checkout updated under umask 077 has mode 600 on every tracked file, and Garage,
+      // which runs as another user, cannot read its config. Set the modes the tree needs;
+      // `X` keeps a script executable (`-a` keeps modes, so `--executability` would do nothing).
+      "--chmod=Du=rwx,Dgo=rx,Fu=rwX,Fgo=rX",
+      "-e",
+      "ssh",
+      ...filters(""),
+      ".",
+      `${server}:${staging}`,
+    ],
+  }
+  const copyEnv: DeployStep = {
+    label: `Copying ${envFilePath} to infra/envs/.env`,
+    command: "rsync",
+    args: [
+      "-e",
+      "ssh",
+      "-p",
+      // A changed setting can have the same length and modification time in staging.
+      "--checksum",
+      "--chmod=F600",
+      envFilePath,
+      `${server}:${staging}/infra/envs/.env`,
+    ],
+  }
+  const holdEngine: DeployStep = {
+    label: "Holding the engine",
+    command: "ssh",
+    args: ["-tt", server, `${holdScript} start ${shellQuote(commit)}`],
+    // No `-tt`: a hangup must not cut it short.
+    end: { label: "Releasing the engine", command: "ssh", args: [server, `${holdScript} end`] },
+  }
+  const switchFiles: DeployStep = {
+    label: "Switching to the new files",
+    command: "ssh",
+    args: ["-tt", server, switchCommand],
+  }
+  // The engine's user units are linked from the live folder (docs/homelab-engine-jobs.md), so the
+  // switch above can rewrite them or add new ones: see the script for what it does.
+  const reloadUnits: DeployStep = {
+    label: "Reloading the engine units",
+    command: "ssh",
+    args: ["-tt", server, unitsCommand],
+  }
+  if (scope.kind === "host-only") {
+    return [copyFiles, copyEnv, holdEngine, switchFiles, reloadUnits]
+  }
+  const buildArgs = scope.kind === "images" ? ` ${scope.services.join(" ")}` : ""
+  const migrationSteps: DeployStep[] = scope.kind === "images" && !scope.hasApi ? [] : [
     // Before anything stops: the old API and worker run until the migration itself.
     { label: "Checking migrations", command: "ssh", args: ["-tt", server, checkCommand] },
-    {
-      label: "Holding the engine",
-      command: "ssh",
-      args: ["-tt", server, `${holdScript} start ${shellQuote(commit)}`],
-      // No `-tt`: a hangup must not cut it short.
-      end: { label: "Releasing the engine", command: "ssh", args: [server, `${holdScript} end`] },
-    },
+  ]
+  const migrateStep: DeployStep[] = scope.kind === "images" && !scope.hasApi ? [] : [
     {
       label: "Migrating the database",
       command: "ssh",
@@ -579,7 +657,26 @@ export function planDeploy(
         `${inStaging} deploy:migrate ${shellQuote(`../${basename(path)}`)}${missing}`,
       ],
     },
-    { label: "Switching to the new files", command: "ssh", args: ["-tt", server, switchCommand] },
+  ]
+  return [
+    copyFiles,
+    copyEnv,
+    // `-tt` gives each remote command a terminal, so it gets a hangup and dies when this ssh is
+    // killed, as the engine update's deadline does; without one it ran on and could overlap the
+    // retry. Remote rsync needs none: it dies when its connection closes.
+    {
+      label: "Building the app",
+      command: "ssh",
+      args: [
+        "-tt",
+        server,
+        `cd ${shellQuote(staging)} && ${release}${denoPath} task compose build${buildArgs}`,
+      ],
+    },
+    ...migrationSteps,
+    holdEngine,
+    ...migrateStep,
+    switchFiles,
     {
       label: "Creating web push keys if missing",
       command: "ssh",
@@ -605,9 +702,7 @@ export function planDeploy(
       ],
       optional: true,
     },
-    // The engine's user units are linked from the live folder (docs/homelab-engine-jobs.md), so the
-    // switch above can rewrite them or add new ones: see the script for what it does.
-    { label: "Reloading the engine units", command: "ssh", args: ["-tt", server, unitsCommand] },
+    reloadUnits,
   ]
 }
 
@@ -844,27 +939,128 @@ async function main(): Promise<void> {
           }).output()
         const clean = commit && !options.allowDirty && !options.allowMissing
         const snapshot = liveSnapshot(values, target.path)
+        let probeMatch: RegExpExecArray | null = null
+        let probeReason: string | undefined
         if (clean && !options.force) {
           const probe = await remote(
-            `test -f ${receipt} && commit=$(head -c 40 < ${receipt}) && ${snapshot} && ` +
-              `snapshot | cmp -s -- - ${receipt} && printf '%s %s' "$commit" "$envsum"`,
+            `if [ -e "$HOME/.local/state/issuemill/deploy-held" ]; then echo "held"; ` +
+              `elif [ -e "$HOME/.local/state/issuemill/deploying" ]; then echo "deploying"; ` +
+              `elif [ ! -f ${receipt} ]; then echo "missing"; ` +
+              `elif commit=$(head -c 40 < ${receipt}) && ${snapshot} && ` +
+              `snapshot | cmp -s -- - ${receipt}; then printf '%s %s' "$commit" "$envsum"; ` +
+              `else echo "mismatch"; fi`,
           )
-          const match = /^([a-f0-9]{40}) ([a-f0-9]{64}) {2}-$/.exec(
-            new TextDecoder().decode(probe.stdout),
-          )
-          if (probe.success && match && await covers(match[1], commit)) {
+          const probeText = probe.success ? new TextDecoder().decode(probe.stdout).trim() : ""
+          probeMatch = /^([a-f0-9]{40}) ([a-f0-9]{64}) {2}-$/.exec(probeText)
+          if (!probe.success) {
+            probeReason = "could not verify the live deploy on the server"
+          } else if (probeText === "held") {
+            probeReason = "the engine is held by an earlier deploy"
+          } else if (probeText === "deploying") {
+            probeReason = "an earlier deploy did not finish cleanly"
+          } else if (probeText === "missing") {
+            probeReason = "no live deploy receipt on the server"
+          } else if (!probeMatch) {
+            probeReason = "the live receipt does not match the running containers or live .env"
+          }
+          if (probe.success && probeMatch && await covers(probeMatch[1], commit)) {
             build = await identify(commit)
-            if (build?.digest === match[2]) {
-              success(`Commit ${match[1]} is already live with this environment.`)
+            if (build?.digest === probeMatch[2]) {
+              success(`Commit ${probeMatch[1]} is already live with this environment.`)
               return 0
             }
           }
         }
+        let scope: DeployScope = { kind: "full" }
+        let selectiveSince: string | undefined
+        if (options.since !== undefined) {
+          let fallbackReason: string | undefined
+          if (options.force) fallbackReason = "--force was given"
+          else if (options.allowDirty) fallbackReason = "--allow-dirty was given"
+          else if (options.allowMissing) {
+            fallbackReason = "--allow-missing-migrations was given"
+          } else if (!commit) {
+            fallbackReason = "current commit is unknown"
+          } else {
+            const git = gitAt(Deno.cwd())
+            const resolved = await git([
+              "rev-parse",
+              "--verify",
+              "--end-of-options",
+              `${options.since}^{commit}`,
+            ]).then((out) => out.trim()).catch(() => undefined)
+            if (!resolved || !COMMIT.test(resolved)) {
+              fallbackReason = `--since commit ${options.since} was not found`
+            } else if (probeReason) {
+              fallbackReason = probeReason
+            } else if (!probeMatch) {
+              fallbackReason = "could not verify the live deploy on the server"
+            } else if (probeMatch[1] !== resolved) {
+              fallbackReason =
+                `live receipt commit (${probeMatch[1].slice(0, 7)}) does not match ` +
+                `--since (${resolved.slice(0, 7)})`
+            } else if (build?.digest !== probeMatch[2]) {
+              fallbackReason = ".env changed since the live deploy"
+            } else {
+              const isAncestor = await git(["merge-base", "--is-ancestor", resolved, commit])
+                .then(() => true)
+                .catch(() => false)
+              if (!isAncestor) {
+                fallbackReason = `${resolved.slice(0, 7)} is not an ancestor of ${
+                  commit.slice(0, 7)
+                }`
+              } else {
+                const affected = await affectedSince(resolved, git, commit)
+                if (affected.reason) {
+                  fallbackReason = affected.reason
+                } else {
+                  const candidate = planScopeFromTargets(affected.targets, values)
+                  if (candidate.kind === "full") {
+                    fallbackReason = "changes affect all images or an unmapped path"
+                  } else {
+                    scope = candidate
+                    selectiveSince = resolved
+                  }
+                }
+              }
+            }
+          }
+          if (fallbackReason) {
+            log(`Deploying everything: ${fallbackReason}.`)
+          } else if (scope.kind === "host-only") {
+            log(
+              `Deploying host files only (no images affected since ${
+                selectiveSince!.slice(0, 7)
+              }).`,
+            )
+          } else if (scope.kind === "images") {
+            log(
+              `Deploying affected images (${scope.services.join(", ")}) since ` +
+                `${selectiveSince!.slice(0, 7)}.`,
+            )
+          }
+        }
+        if (needsChangelog(values, scope)) {
+          log("Writing the changelog...")
+          const changelog = await new Deno.Command("deno", {
+            args: ["task", "changelog"],
+            stdin: "null",
+            stdout: "inherit",
+            stderr: "inherit",
+          }).output()
+          if (!changelog.success) {
+            error(`Writing the changelog failed (deno exited with ${changelog.code})`)
+            return changelog.code || 1
+          }
+        }
+        const plannedSteps = scope.kind === "full"
+          ? steps
+          : planDeploy(values, options.envFilePath, commit, options.allowMissing, scope)
         // A failed switch can leave the old containers running with new files on disk.
         if (!(await remote(`test ! -e ${receipt} || unlink -- ${receipt}`)).success) {
           throw new Error("Could not clear the previous deploy receipt on the server.")
         }
-        const result = await runSteps(steps, (step, started) => {
+        const result = await runSteps(plannedSteps, (step, started) => {
           const args = step.command === "ssh"
             ? [...step.args.slice(0, -1), `${guard()} && sh -c ${shellQuote(step.args.at(-1)!)}`]
             : [`--rsync-path=${guard()} && rsync`, ...step.args]

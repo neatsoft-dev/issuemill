@@ -2,6 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { ghCli } from "./github.ts"
 import { hourlyLibraryUpgrades, type LibraryUpgradeDeps } from "./library-upgrade.ts"
+import { runtimeScratchFiles } from "./scratch-tree.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
 
@@ -16,8 +17,8 @@ const CLIENT = `client-co/site`
 const HOUR = 60 * 60 * 1000
 const START = Date.parse(`2026-12-01T00:00:00Z`)
 
-const recipe = (jsr: string[]) =>
-  JSON.stringify({ bump: [`deno`], checks: [], tag: `v{version}`, jsr })
+const recipe = (jsr: string[], apps?: string[]) =>
+  JSON.stringify({ bump: [`deno`], checks: [], tag: `v{version}`, jsr, ...(apps ? { apps } : {}) })
 
 /** A changelog whose `versions` each have an upgrade note, under an Unreleased one. */
 const changelog = (...versions: string[]) =>
@@ -28,21 +29,38 @@ const changelog = (...versions: string[]) =>
 const pins = (version: string, ...names: string[]) =>
   Object.fromEntries(names.map((name) => [name, `jsr:${name}@${version}`]))
 
+/** A stub `scratch` for tests that never open a bump PR. */
+const noScratch: LibraryUpgradeDeps[`scratch`] = {
+  home: `/nonexistent`,
+  files: runtimeScratchFiles,
+  run: () => Promise.reject(new Error(`unexpected scratch command`)),
+  withoutCi: () => Promise.resolve(false),
+}
+
+/** Runs the hourly step and waits for it to finish. */
+const runStep = async (deps: LibraryUpgradeDeps) => {
+  const step = hourlyLibraryUpgrades(deps)
+  step.start()
+  await step.idle()
+}
+
 /** The step over `repos`, with the library {@link LIB} at `newest` and fakes to turn. */
 function setup(newest = `19.4.0`, repos = [LIB, SHOP]) {
   const fake = fakeGh()
   const jsr = new Map<string, string>()
+  const missing = new Set<string>()
   const fetched: string[] = []
   const world = { now: START, paused: null as string | null, repos, log: [] as string[] }
   const stop = new AbortController()
   const deps: LibraryUpgradeDeps = {
+    scratch: noScratch,
     github: ghCli(fake.exec),
     fetch: (url) => {
       fetched.push(url)
-      const latest = jsr.get(url.slice(`https://jsr.io/`.length, -`/meta.json`.length))
-      return Promise.resolve(
-        latest ? Response.json({ latest }) : new Response(null, { status: 404 }),
-      )
+      const pkg = url.slice(`https://jsr.io/`.length, -`/meta.json`.length)
+      const latest = jsr.get(pkg)
+      if (!latest || missing.has(pkg)) return Promise.resolve(new Response(null, { status: 404 }))
+      return Promise.resolve(Response.json({ latest, versions: { [latest]: {} } }))
     },
     paused: () => Promise.resolve(world.paused),
     repos: () => Promise.resolve(world.repos),
@@ -51,7 +69,12 @@ function setup(newest = `19.4.0`, repos = [LIB, SHOP]) {
     signal: stop.signal,
   }
   library(fake, jsr, LIB, [UI, CN], newest)
-  return { fake, jsr, fetched, world, stop, deps, pass: hourlyLibraryUpgrades(deps) }
+  const step = hourlyLibraryUpgrades(deps)
+  const pass = async () => {
+    step.start()
+    await step.idle()
+  }
+  return { fake, jsr, missing, fetched, world, stop, deps, pass }
 }
 
 /** Makes `repo` a library that publishes `names`, the newest at `newest`. */
@@ -62,10 +85,11 @@ function library(
   names: string[],
   newest: string,
   notes?: string,
+  apps?: string[],
 ) {
-  fake.mainFiles.set(`${repo}:.ringmaster/release.json`, recipe(names))
+  fake.mainFiles.set(`${repo}:.ringmaster/release.json`, recipe(names, apps))
   if (notes !== undefined) fake.mainFiles.set(`${repo}:CHANGELOG.md`, notes)
-  jsr.set(names[0], newest)
+  for (const name of names) jsr.set(name, newest)
 }
 
 /** Gives `repo` a root manifest `file` with `imports`, and no open or closed issue. */
@@ -162,10 +186,10 @@ Deno.test(`a pass within an hour of the last one reads nothing`, async () => {
   expect(calls).toBeGreaterThan(0)
   world.now += HOUR - 1
   await pass()
-  expect([fake.calls.length, fetched.length]).toEqual([calls, 1])
+  expect([fake.calls.length, fetched.length]).toEqual([calls, 3])
   world.now += 1
   await pass()
-  expect([fake.calls.length, fetched.length]).toEqual([2 * calls, 2])
+  expect([fake.calls.length, fetched.length]).toEqual([2 * calls, 6])
 })
 
 Deno.test(`on the newest major only an upgrade note above the pin files an issue`, async () => {
@@ -298,6 +322,7 @@ Deno.test(`a reverted upgrade stays closed until a newer patch ships`, async () 
   await pass()
   expect(writes(fake)).toEqual([])
   jsr.set(UI, `19.4.10`)
+  jsr.set(CN, `19.4.10`)
   world.now += HOUR
   await pass()
   expect(titles(fake)).toEqual([TITLE(`19.0.0`)])
@@ -319,6 +344,7 @@ Deno.test(`suppression logs once per closed issue and stable version across hour
   closedIssue(fake, 6, TITLE(`20.0.0`), `completed`, evidence(`19.4.3`))
   for (const version of [`19.4.0`, `19.4.0`, `19.4.1`, `19.4.2`]) {
     jsr.set(UI, version)
+    jsr.set(CN, version)
     await pass()
     world.now += HOUR
   }
@@ -335,14 +361,17 @@ Deno.test(`after 1,024 newer suppressions the oldest one can log again`, async (
   closedIssue(fake, 5, TITLE(`19.0.0`), `duplicate`)
   for (let patch = 0; patch <= 1024; patch++) {
     jsr.set(UI, `19.4.${patch}`)
+    jsr.set(CN, `19.4.${patch}`)
     await pass()
     world.now += HOUR
   }
   jsr.set(UI, `19.4.1`)
+  jsr.set(CN, `19.4.1`)
   await pass()
   expect(world.log).toHaveLength(1025)
   world.now += HOUR
   jsr.set(UI, `19.4.0`)
+  jsr.set(CN, `19.4.0`)
   await pass()
   expect(world.log).toHaveLength(1026)
   expect(writes(fake)).toEqual([])
@@ -413,7 +442,11 @@ Deno.test(`each library is read once per pass, however many apps use it`, async 
   app(fake, BLOG, pins(`18.2.0`, UI))
   await pass()
   expect(creates(fake).length).toBe(2)
-  expect(fetched).toEqual([`https://jsr.io/${UI}/meta.json`])
+  expect(fetched).toEqual([
+    `https://jsr.io/${UI}/meta.json`,
+    `https://jsr.io/${UI}/meta.json`,
+    `https://jsr.io/${CN}/meta.json`,
+  ])
   expect(reads(fake, `${LIB}/contents/.ringmaster/release.json`)).toBe(1)
   expect(reads(fake, `${LIB}/contents/CHANGELOG.md`)).toBe(1)
   expect(reads(fake, `${SHOP}/contents/deno.json`)).toBe(1)
@@ -444,7 +477,7 @@ Deno.test(`a changelog that cannot be read skips that library, not the next`, as
   library(fake, jsr, TS, [PLATFORM], `2.0.0`)
   app(fake, SHOP, { ...pins(`18.2.0`, UI), ...pins(`1.0.0`, PLATFORM) })
   const github = ghCli(fake.exec)
-  await hourlyLibraryUpgrades({
+  await runStep({
     ...deps,
     github: {
       ...github,
@@ -453,7 +486,7 @@ Deno.test(`a changelog that cannot be read skips that library, not the next`, as
           ? Promise.reject(new Error(`HTTP 502`))
           : github.mainFile(repo, path),
     },
-  })()
+  })
   expect(titles(fake)).toEqual([`Library upgrade: ts-libs 2.0.0`])
   expect(world.log[0]).toBe(`library-upgrade: ${LIB} failed: HTTP 502`)
 })
@@ -503,9 +536,67 @@ Deno.test(`an aborted signal starts no further app`, async () => {
   const { fake, stop, deps } = setup(`19.4.0`, [LIB, SHOP, BLOG])
   app(fake, SHOP, pins(`18.2.0`, UI))
   app(fake, BLOG, pins(`18.2.0`, UI))
-  await hourlyLibraryUpgrades({ ...deps, log: () => stop.abort() })()
+  await runStep({ ...deps, log: () => stop.abort() })
   expect(creates(fake).map((argv) => after(argv, `-R`))).toEqual([SHOP])
   const calls = fake.calls.length
-  await hourlyLibraryUpgrades(deps)()
+  await runStep(deps)
   expect(fake.calls.length).toBe(calls)
+})
+
+Deno.test(`a missing or yanked package in recipe.jsr blocks filing`, async () => {
+  const { fake, missing, world, pass } = setup(`19.4.0`, [LIB, SHOP])
+  missing.add(CN)
+  app(fake, SHOP, pins(`18.2.0`, UI, CN))
+  await pass()
+  expect(writes(fake)).toEqual([])
+  expect(world.log.some((line) => line.includes(`${CN}@19.4.0 is not on JSR`))).toBe(true)
+})
+
+Deno.test(`a listed app gets a p3-medium routine issue, while an unlisted app gets none`, async () => {
+  const { fake, jsr, pass } = setup(`19.4.0`, [LIB, SHOP, BLOG])
+  library(fake, jsr, LIB, [UI, CN], `19.4.0`, undefined, [SHOP])
+  app(fake, SHOP, pins(`19.2.0`, UI))
+  app(fake, BLOG, pins(`19.2.0`, UI))
+  // Listed app without scratch still files the issue, then logs the bump failure.
+  await pass()
+  expect(creates(fake).length).toBe(1)
+  const [create] = creates(fake)
+  expect(after(create, `-R`)).toBe(SHOP)
+  expect(after(create, `--title`)).toBe(TITLE(`19.4.0`))
+  expect(create.filter((_, i) => create[i - 1] === `--label`)).toEqual([
+    `enhancement`,
+    `p3-medium`,
+    `origin-agent`,
+  ])
+})
+
+Deno.test(`an in-progress routine issue is not renamed on a newer minor release`, async () => {
+  const { fake, jsr, pass } = setup(`19.4.0`, [LIB, SHOP])
+  library(fake, jsr, LIB, [UI, CN], `19.4.0`, undefined, [SHOP])
+  app(fake, SHOP, pins(`19.2.0`, UI))
+  const opened = {
+    ...issue(7),
+    title: TITLE(`19.3.0`),
+    author: { login: `acme` },
+    labels: [{ name: `in-progress` }],
+  }
+  fake.issues.set(SHOP, [opened])
+  await pass()
+  expect(writes(fake)).toEqual([])
+})
+
+Deno.test(`a renamed issue closed as not_planned or completed at v is not re-filed at v, but is at v+patch`, async () => {
+  for (const reason of [`not_planned`, `completed`]) {
+    const { fake, jsr, world, pass } = setup(`19.2.0`, [LIB, SHOP])
+    library(fake, jsr, LIB, [UI, CN], `19.2.0`, undefined, [SHOP])
+    app(fake, SHOP, pins(`19.0.0`, UI))
+    closedIssue(fake, 5, TITLE(`19.2.0`), reason, evidence(`19.1.0`))
+    await pass()
+    expect(writes(fake)).toEqual([])
+    jsr.set(UI, `19.2.1`)
+    jsr.set(CN, `19.2.1`)
+    world.now += HOUR
+    await pass()
+    expect(titles(fake)).toEqual([TITLE(`19.2.1`)])
+  }
 })

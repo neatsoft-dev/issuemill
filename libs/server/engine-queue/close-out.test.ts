@@ -4,7 +4,8 @@ import { expect } from "@std/expect"
 import { join } from "@std/path"
 import type postgres from "postgres"
 import { runCommand } from "@spy4x/platform/server/run-command"
-import { Provider } from "@domain/engine"
+import { Provider, RunPlace } from "@domain/engine"
+import { RunStatus } from "@server/engine-runs/run.ts"
 import { agyWorktreeLog } from "@server/engine-runs/testing/agy-stream.ts"
 import { codexRelativeLog } from "@server/engine-runs/testing/codex-stream.ts"
 import {
@@ -982,6 +983,17 @@ for (
     expect(await exists(path)).toBe(true)
   })
 }
+
+Deno.test(`close-out runningRuns filters out non-local runs`, async () => {
+  const queries: { text: string; values: unknown[] }[] = []
+  const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+    queries.push({ text: strings.join(`$`), values })
+    return Promise.resolve([])
+  }) as unknown as postgres.Sql
+  expect(await runningRuns(sql, () => Promise.resolve(null))).toEqual([])
+  expect(queries[0].text).toContain(`worker_node IS NULL AND place = $`)
+  expect(queries[0].values).toEqual([RunStatus.Running, RunPlace.Local])
+})
 
 /**
  * Two worktrees of merged PRs on `r`, on branches `feat/one` and `feat/two`, with sweep ports
