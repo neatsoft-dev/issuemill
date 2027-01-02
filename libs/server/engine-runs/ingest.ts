@@ -43,6 +43,7 @@ export async function ingest(
     const chunk = splitChunk(bytes, final && atEnd)
     if (chunk.consumed === 0) return consumed
     const facts = read(chunk.lines, state.stream)
+    const at = now()
     const saved = await saveIngest(sql, id, {
       from: state.offset,
       to: state.offset + chunk.consumed,
@@ -51,9 +52,11 @@ export async function ingest(
       activity: facts.activity,
       outcome: facts.outcome,
       limits: facts.limits,
-      limitsAt: facts.limits ? (facts.limitsAt ?? null) : null,
+      limitsAt: facts.limits && facts.limitsAt && facts.limitsAt.getTime() <= at.getTime()
+        ? facts.limitsAt
+        : null,
       stream: facts.state ?? null,
-      at: now(),
+      at,
     })
     // Another read moved the offset first: it saved these lines.
     if (!saved) return consumed

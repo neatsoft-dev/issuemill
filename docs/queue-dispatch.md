@@ -366,9 +366,11 @@ undated line when none is dated) of each read as its account's row of `engine_us
 transaction as the rest of the read (`saveIngest`): `session` and `weekly` in whole percent,
 `session_resets_at` and `weekly_resets_at`, and `read_at`. The event may leave a window out; then
 the stored window stays while its reset time is still ahead, and reads 0 with no reset time after.
-When a stream or host-file event carries an explicit ISO-8601 timestamp with timezone (`timestamp`
-or `written_at`), that time dates `engine_usage` and `engine_quota_history`, so a delayed sample
-cannot overwrite a newer reading or refill. Undated host files are skipped. An undated stream event
+When a run-stream event carries an explicit ISO-8601 timestamp with timezone (`timestamp`, then
+`written_at`) or a Codex host-file event carries `timestamp`, that time dates `engine_usage` and
+`engine_quota_history`, so a delayed sample cannot overwrite a newer reading or refill. Timestamps
+ahead of the host clock are not trusted as dated: run streams treat them as undated, and host
+files skip them. Undated host files are skipped. An undated stream event
 is rejected whenever the account's shared quota timeline holds a refill whose reset covers the
 reading (including a missing window or reset), while undated stream events with no covering refill
 still save using ingestion time. Tool event timestamps (`run_events.at`) always use ingestion time.

@@ -519,11 +519,41 @@ for (
           ),
         ).toBe(false)
         expect(await saveUsage(sql, `agy`, weekly(percent, null), minutes(3), source)).toBe(false)
+        expect(
+          await saveUsage(
+            sql,
+            `agy`,
+            { session: { percent: 90, resetsAt: reset }, weekly: null },
+            minutes(1),
+            source,
+          ),
+        ).toBe(false)
+        expect(
+          await saveUsage(
+            sql,
+            `agy`,
+            { session: { percent: 90, resetsAt: reset }, weekly: null },
+            minutes(3),
+            source,
+            undefined,
+            undefined,
+            false,
+          ),
+        ).toBe(false)
         // A newer complete sample advances both usage and history; missing session window stays unknown.
         expect(await saveUsage(sql, `agy`, weekly(5, reset), minutes(3), source)).toBe(true)
         // Duplicate at the same timestamp does not advance timestamps or regress.
         expect(await saveUsage(sql, `agy`, weekly(5, reset), minutes(3), source)).toBe(true)
-        // Undated weekly, undated session-only, and partial dated replays still cannot regress after latest.refill clears.
+        // Delayed dated session-only, undated weekly, undated session-only, and partial dated replays still cannot regress after latest.refill clears.
+        expect(
+          await saveUsage(
+            sql,
+            `agy`,
+            { session: { percent: 90, resetsAt: reset }, weekly: null },
+            minutes(2),
+            source,
+          ),
+        ).toBe(false)
         expect(
           await saveUsage(
             sql,

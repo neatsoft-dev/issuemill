@@ -285,16 +285,18 @@ export async function saveIngest(
     if (moved.count !== 1) return false
     await announceEngineChange(tx, moved.count)
     if (step.limits) {
-      const dated = step.limitsAt instanceof Date
+      const limitsAt = step.limitsAt instanceof Date && Number.isFinite(step.limitsAt.getTime())
+        ? step.limitsAt
+        : null
       await saveUsage(
         tx,
         moved[0].account,
         step.limits,
-        dated ? step.limitsAt! : step.at,
+        limitsAt ?? step.at,
         QuotaSource.RunStream,
         undefined,
         undefined,
-        dated,
+        limitsAt !== null,
       )
     }
     if (step.outcome) {

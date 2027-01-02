@@ -83,7 +83,9 @@ export function newerObservedUsage(
  *
  * When `dated` is `true` (default), `at` is the reading's own observation time (or the request
  * start time for polls): `RunStream` and `HostFiles` require `u.read_at <= excluded.read_at`, so a
- * delayed sample cannot overwrite a newer reading or refill. When `dated` is `false`, `HostFiles`
+ * delayed sample cannot overwrite a newer reading or refill. Callers do not trust stream or
+ * host-file timestamps ahead of the host clock as dated: streams pass them as undated, and host
+ * files skip them. When `dated` is `false`, `HostFiles`
  * is skipped, and an undated `RunStream` is rejected whenever the account's shared quota timeline
  * holds a refill whose reset covers the reading (including a missing window or reset). An equal
  * reading is saved, so `read_at` stays fresh. A saved reading announces the change
