@@ -11,7 +11,7 @@
  * `bash -c '…'` itself. Every output is masked by `scrubCommand` and each fact's section passes the
  * engine's secret scan before anything reaches GitHub; a section the scan flags stops the write and
  * is named. So does a fact that proves nothing: a failed command or empty output (a passing
- * `tsc --noEmit` or `deno check` may be empty), or, for a command the facts file starts with `! `
+ * `tsc --noEmit`, `deno check`, `oxlint` or `dprint check` may be empty), or, for a command the facts file starts with `! `
  * to expect that, a success with output; and any command that timed out, was killed or did not
  * start.
  *
@@ -96,6 +96,8 @@ export interface FactsDeps {
   }
   exec: FactExec
   readText(path: string): Promise<string>
+  /** Reads a file when it exists, or answers null when missing. */
+  readOptionalText?(path: string): Promise<string | null>
   /** Writes `text` to a new private file and answers its path. */
   writeTemp(text: string): Promise<string>
   remove(path: string): Promise<void>
@@ -483,7 +485,10 @@ function factCommand(fact: Fact) {
     fact.argv[script].replace(/^\.\//, ``) === `infra/scripts/heavy.sh`
   const prefix = wrapped ? fact.argv.slice(0, script + 1) : undefined
   const argv = prefix ? fact.argv.slice(prefix.length) : fact.argv
-  const task = argv[0] === `deno` && argv[1] === `task` ? argv[2] : undefined
+  const task = (argv[0] === `deno` && argv[1] === `task`) ||
+      (argv[0] === `bun` && argv[1] === `run`)
+    ? argv[2]
+    : undefined
   return { argv, prefix, task }
 }
 
@@ -495,12 +500,12 @@ function factCommand(fact: Fact) {
 const TOOLS = new Map(
   Object.entries({
     pytest: {
-      checks: () => true,
+      checks: (_args: string[], _raw: string[]) => true,
       info: `--version -V --collect-only --collectonly --co --fixtures --funcargs ` +
         `--fixtures-per-test --markers --setup-plan --setupplan --setup-only --setuponly --cache-show`,
     },
     ruff: {
-      checks: ([action, ...args]: string[]) =>
+      checks: ([action, ...args]: string[], _raw: string[]) =>
         // A bundle such as `-ve` can hide `-e` or `-h`, so short flags must be written separately.
         !args.some((arg) => /^-[^-]./.test(arg)) &&
         ((action === `check` && !args.includes(`--diff`)) ||
@@ -509,7 +514,7 @@ const TOOLS = new Map(
         `--add-ignore`,
     },
     tsc: {
-      checks: (args: string[]) =>
+      checks: (args: string[], _raw: string[]) =>
         args.includes(`--noemit`) &&
         !args.some((arg, i) => arg === `--noemit` && [`false`, `null`].includes(args[i + 1])),
       info:
@@ -520,8 +525,24 @@ const TOOLS = new Map(
         arg.startsWith(`-`) ? `--${arg.replace(/^-+/, ``).toLowerCase()}` : arg,
     },
     vitest: {
-      checks: ([action]: string[]) => action === `run`,
+      checks: ([action]: string[], _raw: string[]) => action === `run`,
       info: `--version -v --passWithNoTests --pass-with-no-tests --changed`,
+    },
+    oxlint: {
+      checks: (_args: string[], raw: string[]) =>
+        !raw.some((arg) =>
+          /^-[^-][^=]/.test(arg) || arg.startsWith(`--fix`) || /^(-f|--format)=files$/i.test(arg)
+        ) &&
+        !raw.some((arg, i) =>
+          (arg === `-f` || arg === `--format`) && raw[i + 1]?.toLowerCase() === `files`
+        ),
+      info: `--silent --no-error-on-unmatched-pattern --init --rules --print-config --lsp ` +
+        `--version -V`,
+    },
+    dprint: {
+      checks: ([action, ...args]: string[], _raw: string[]) =>
+        action === `check` && !args.some((arg) => /^-[^-][^=]/.test(arg)),
+      info: `--allow-no-files --staged --dirty --version -v -V`,
     },
   }).map(([name, { info, ...tool }]) => [name, {
     flag: (arg: string) => arg.split(`=`)[0],
@@ -530,9 +551,22 @@ const TOOLS = new Map(
   }]),
 )
 
+const BUN_TEST_REFUSED = new Set([
+  `--pass-with-no-tests`,
+  `--changed`,
+  `--only`,
+  `--shard`,
+  `-u`,
+  `--update-snapshots`,
+  `--version`,
+  `-v`,
+  `-V`,
+])
+
 /** The programs {@link directCheck} accepts, as a refusal names them. */
 const ACCEPTED =
-  `deno, go, cargo, npm test, pytest, ruff check, ruff format --check, tsc --noEmit, vitest run`
+  `deno, go, cargo, npm test, bun run, bun test, pytest, ruff check, ruff format --check, ` +
+  `tsc --noEmit, vitest run, oxlint, dprint check`
 
 /** `.venv/bin/pytest` is `pytest`. */
 const toolName = (program: string): string => program.slice(program.lastIndexOf(`/`) + 1)
@@ -545,12 +579,16 @@ function directCheck(fact: Fact): boolean {
   const tool = TOOLS.get(toolName(program))
   if (tool) {
     const args = rest.map(tool.flag)
-    return tool.checks(args) && !args.some((arg) => tool.info.has(arg))
+    return tool.checks(args, rest) && !args.some((arg) => tool.info.has(arg))
   }
   const [action, ...args] = rest
   if (program === `deno`) {
     return [`test`, `lint`, `check`].includes(action) ||
       (action === `fmt` && args.includes(`--check`))
+  }
+  if (program === `bun`) {
+    return action === `test` &&
+      !args.some((raw) => /^-[^-]./.test(raw) || BUN_TEST_REFUSED.has(raw.split(`=`)[0]))
   }
   return (program === `go` && [`test`, `vet`].includes(action)) ||
     (program === `cargo` && [`test`, `check`, `clippy`].includes(action)) ||
@@ -634,8 +672,8 @@ export function checkClaims(body: string, facts: Fact[], head: string): string[]
 /**
  * Why the run `out` of `fact` proves nothing, or undefined when it does. A command that did not
  * finish (`timedOut`, killed, not started) never proves anything, marked or not. Empty output
- * proves nothing either, except from an accepted `tsc --noEmit` or `deno check`, which may print
- * nothing on success.
+ * proves nothing either, except from an accepted `tsc --noEmit`, `deno check`, `oxlint` or
+ * `dprint check`, which may print nothing on success.
  */
 function unproven(
   fact: Fact,
@@ -651,8 +689,10 @@ function unproven(
   }
   if (failed) return status
   const { argv } = factCommand(fact)
+  const tool = toolName(argv[0])
   const silentPass = directCheck(fact) &&
-    (toolName(argv[0]) === `tsc` || (argv[0] === `deno` && argv[1] === `check`))
+    (tool === `tsc` || tool === `oxlint` || tool === `dprint` ||
+      (argv[0] === `deno` && argv[1] === `check`))
   return printed || silentPass ? undefined : `exit 0, no output`
 }
 
@@ -805,6 +845,43 @@ async function takeProofs(
   }
 }
 
+const BUN_PACKAGE_MANAGER = /^bun@([^\s+]+)(?:\+[^\s]+)?$/
+
+/**
+ * Checks the host's `bun --version` against `package.json`'s `packageManager` when it pins Bun.
+ * Returns a refusal reason on mismatch or failed probe, or null when no check applies or it matches.
+ */
+async function checkBunVersion(tree: string, deps: FactsDeps): Promise<string | null> {
+  const pkgText = await deps.readOptionalText?.(`${tree}/package.json`)
+  if (!pkgText) return null
+  let pkg: unknown
+  try {
+    pkg = JSON.parse(pkgText)
+  } catch {
+    return null
+  }
+  if (!pkg || typeof pkg !== `object` || Array.isArray(pkg)) return null
+  const pm = (pkg as Record<string, unknown>).packageManager
+  if (typeof pm !== `string`) return null
+  const match = BUN_PACKAGE_MANAGER.exec(pm)
+  if (!match) return null
+  const expected = match[1]
+  const out = await deps.exec([`bun`, `--version`], {
+    cwd: tree,
+    clean: true,
+    signal: AbortSignal.timeout(STEP_TIMEOUT_MS),
+  })
+  const actual = out.stdout.trim()
+  if (!out.success || !actual) {
+    const why = (out.stderr || out.error || `exit ${out.code}`).trim()
+    return `package.json requires bun@${expected}, but bun --version failed: ${why}`
+  }
+  if (actual !== expected) {
+    return `package.json requires bun@${expected}, host has bun ${actual}`
+  }
+  return null
+}
+
 /**
  * Runs the facts of `<facts-file>` for PR `<pr>` and writes them into its body. Refuses, writing
  * nothing, when the file is tracked in the worktree, the PR's author is not the owner (`ENGINE_OWNER`), the
@@ -854,6 +931,8 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
     await checkTree()
     const bad = checkClaims(pull.body, facts, head)
     if (bad.length) return refuse(`the body's claims need fixing:\n- ${bad.join(`\n- `)}`)
+    const bunMismatch = await checkBunVersion(tree, deps)
+    if (bunMismatch) return refuse(bunMismatch)
 
     const scope = JSON.stringify([7, repo, pr, tree, pull.author])
     const retry = deps.retry(pr)

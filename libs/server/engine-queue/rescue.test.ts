@@ -4,7 +4,7 @@ import { expect } from "@std/expect"
 import { join } from "@std/path"
 import type postgres from "postgres"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
-import { Provider } from "@domain/engine"
+import { Provider, RunPlace } from "@domain/engine"
 import { claudeToolInput, RunEventKind, RunStatus } from "@server/engine-runs/+lib.ts"
 import { agyWorktreeLog } from "@server/engine-runs/testing/agy-stream.ts"
 import { codexAbsoluteLog, codexRelativeLog } from "@server/engine-runs/testing/codex-stream.ts"
@@ -928,7 +928,8 @@ rigTest(`rescueRun pushes the run's own worktree and records one note per line`,
   const line = `- \`${path}\` on branch \`fix/a\`: 2 commits pushed to origin.`
   expect(lines).toEqual([`## Unpushed work`, line])
   expect(await r.pushed(`fix/a`)).toBe(2)
-  expect(fake.queries[0].values).toEqual([RunStatus.Running, RUN_ID])
+  expect(fake.queries[0].text).toContain(`worker_node IS NULL AND place = $`)
+  expect(fake.queries[0].values).toEqual([RunStatus.Running, RUN_ID, RunPlace.Local])
   expect(asked).toEqual([RUN_ID])
   expect(notes(fake)).toEqual([{ run: RUN_ID, at: NOW, kind: RunEventKind.Note, detail: line }])
 })

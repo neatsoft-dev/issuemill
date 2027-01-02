@@ -4,7 +4,7 @@
  *
  * @module
  */
-import { type FollowUpCause, type Provider, type RunMode, runUnit } from "@domain/engine"
+import { type FollowUpCause, type Provider, type RunMode, RunPlace, runUnit } from "@domain/engine"
 
 /** Where a run stands. The numbers are stored in `runs.status`. */
 export enum RunStatus {
@@ -148,6 +148,20 @@ export interface Run {
    * machine's run has no unit here, so this host never closes or stops it.
    */
   workerNode?: string | null
+  /**
+   * Where the run executes (`runs.place`): `RunPlace.Local` or unset is a systemd unit on this
+   * host; `RunPlace.Cloud` is a cloud session with no unit here.
+   */
+  place?: RunPlace
+  /** The branch a cloud run pushes to (`runs.cloud_branch`), or `null` for local runs. */
+  cloudBranch?: string | null
+  /** The cloud session identifier (`runs.cloud_session`), or `null` for local runs. */
+  cloudSession?: string | null
+}
+
+/** Whether `run` executes off this host (on another machine or in the cloud). */
+export function isNonLocalRun(run: Pick<Run, `workerNode` | `place`>): boolean {
+  return Boolean(run.workerNode) || run.place === RunPlace.Cloud
 }
 
 /** How long a graceful stop waits for the run to wrap up before the supervisor stops it at once. */
