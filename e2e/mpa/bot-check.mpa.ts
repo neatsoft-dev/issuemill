@@ -261,8 +261,14 @@ test("does not send an address the visitor changes during that wait", async ({ c
   expect(await passEarly(page)).toBe(false)
   await page.locator("[data-e2e=subscribe-email]").fill(email())
 
+  // Noted by the page, because the test hears of a request only some time after the page sends it,
+  // and kept in the tab's storage, because a send replaces the page.
+  await page.evaluate(() =>
+    addEventListener("submit", () => sessionStorage.setItem("submitted", "yes"), true)
+  )
   // Past the moment its own send falls due.
   await page.clock.runFor(2_500)
+  expect(await page.evaluate(() => sessionStorage.getItem("submitted"))).toBe(null)
   expect(posts.length).toBe(1)
   await expect(page.locator("[data-e2e=subscribe-submit]")).toBeEnabled()
 })
