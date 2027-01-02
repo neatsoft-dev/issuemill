@@ -45,7 +45,32 @@ matrix:
 variables:
   - &integration_when
     - event: &pr_events [pull_request, pull_request_metadata]
-      path: [libs/server/db/migrations/**, libs/server/db/schema.sql, tests/integration/**]
+      path:
+        - deno.lock
+        - deno.json
+        - deno.jsonc
+        - "**/deno.json"
+        - "**/deno.jsonc"
+        - package.json
+        - .woodpecker/**
+        - libs/server/db/migrations/**
+        - libs/server/db/schema.sql
+        - libs/server/blog/seed-posts/**
+        - e2e/fixtures/**
+        - apps/mpa/testdata/**
+        - infra/scripts/ci-files.ts
+        - infra/scripts/test.ts
+        - infra/scripts/test-integration.ts
+        - infra/scripts/test-locks.ts
+        - infra/bin/**
+        - infra/scripts/account-shim.sh
+        - infra/scripts/engine-db-env.sh
+        - infra/scripts/db-schema.ts
+        - infra/scripts/db-migrate.ts
+        - infra/scripts/migration-run.ts
+        - infra/scripts/rollback-newsletter.sh
+        - tests/engine-systemd/checkout.sh
+        - tests/integration/**
     - event: [manual, cron, tag]
   - &pushed_main
     event: push
