@@ -4,13 +4,19 @@ import postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
-import { WEEKLY_PAGE_SIZE, type WeeklyIdea, type WeeklyShippedProject } from "@domain/engine"
+import {
+  WEEKLY_PAGE_SIZE,
+  type WeeklyCheckTimeProject,
+  type WeeklyIdea,
+  type WeeklyShippedProject,
+} from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import { sqlWeeklyIdeaSyncStore } from "@server/engine-queue/+lib.ts"
 import { type GroupScope, readGroupScope } from "@server/engine-settings/+lib.ts"
 import {
   answerWeeklyIdea,
+  readCheckTimeHistory,
   readWeeklyListFor,
   readWeeklyPageFor,
   storeWeeklyMessage,
@@ -38,6 +44,7 @@ async function store(
   back = 0,
   ideas = 0,
   shipped: WeeklyShippedProject[] = [],
+  checkTimes: WeeklyCheckTimeProject[] = [],
 ): Promise<string> {
   const since = new Date(Date.parse(`2026-12-21T00:00:00.000Z`) - back * 7 * DAY)
   const until = new Date(since.getTime() + 7 * DAY)
@@ -49,6 +56,7 @@ async function store(
       until,
     },
     shipped,
+    checkTimes,
     ideas: Array.from({ length: ideas }, (_, position) => ({
       position,
       issue: `acme/shop#${position + 1}`,
@@ -272,5 +280,54 @@ Deno.test(`an idea that does not exist is not_found`, async () => {
     const { actor, scope } = await answering(sql)
     expect(await answerWeeklyIdea(sql, uuidV7(), `skip`, actor, scope, AT))
       .toEqual({ outcome: `not_found` })
+  })
+})
+
+Deno.test(`check times persist on weekly_messages, return on conflict, and read back 4 weeks of history`, async () => {
+  await withSchema(async (sql) => {
+    const { scope } = await person(sql, UserRole.ADMIN, await engineGroup(sql))
+    const sample = (project: string, medianMs: number): WeeklyCheckTimeProject => ({
+      project,
+      status: `ok`,
+      runCount: 4,
+      medianMs,
+      p90Ms: medianMs + 60_000,
+      waitMs: 12_000,
+      baselineMedianMs: null,
+      deltaMs: null,
+      deltaPct: null,
+      slower: false,
+      grewMost: null,
+      jobMedians: { test: medianMs },
+    })
+    // 5 weeks ago should fall outside the 28-day window; 4..1 weeks ago are inside.
+    await store(sql, 5, 0, [], [sample(`alpha`, 100_000)])
+    await store(sql, 4, 0, [], [sample(`alpha`, 240_000)])
+    const week1 = await store(sql, 1, 0, [], [sample(`alpha`, 300_000)])
+
+    const history = await readCheckTimeHistory(sql, `2026-12-21`)
+    expect(history.map((week) => week.map((entry) => entry.medianMs))).toEqual([
+      [300_000],
+      [240_000],
+    ])
+
+    const page = await readWeeklyPageFor(sql, week1, scope)
+    expect(page?.checkTimes).toEqual([sample(`alpha`, 300_000)])
+
+    // Duplicate store for the same week returns the existing checkTimes unchanged.
+    const dup = await storeWeeklyMessage(sql, {
+      bounds: {
+        weekStart: `2026-12-14`,
+        weekEnd: `2026-12-20`,
+        since: new Date(`2026-12-14T00:00:00.000Z`),
+        until: new Date(`2026-12-21T00:00:00.000Z`),
+      },
+      shipped: [],
+      checkTimes: [sample(`alpha`, 999_999)],
+      ideas: [],
+      now: AT,
+    })
+    expect(dup.created).toBe(false)
+    expect(dup.checkTimes).toEqual([sample(`alpha`, 300_000)])
   })
 })

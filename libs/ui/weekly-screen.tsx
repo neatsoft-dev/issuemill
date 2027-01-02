@@ -9,6 +9,8 @@
  */
 import type { JSX } from "preact"
 import { useEffect, useRef } from "preact/hooks"
+import { IconAlertTriangle } from "@spy4x/preact-icons"
+import { Badge } from "@spy4x/preact-ui/badge"
 import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
@@ -20,6 +22,7 @@ import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import type { Formatters } from "@spy4x/time/format"
 import {
   issueUrl,
+  type WeeklyCheckTimeProject,
   type WeeklyDecision,
   type WeeklyIdea,
   type WeeklyMessagePage,
@@ -72,6 +75,22 @@ export const WEEKLY_TEXT = {
     `Low-priority issues you wrote. Approve raises one to p3-medium on GitHub. Skip hides it for 90 days.`,
   noIdeas: `No ideas this week`,
   noIdeasBody: `No open low-priority enhancement was ready to offer.`,
+  checkTimes: `Check times`,
+  checkTimesHint:
+    `Finished PR checks, compared with the lowest weekly median of the last 4 weeks. p90 is the slowest tenth; wait is time waiting for a machine.`,
+  checkColProject: `Project`,
+  checkColMedian: `Median`,
+  checkColChange: `vs 4-wk low`,
+  checkColP90: `p90`,
+  checkColSlowestTenth: `Slowest tenth`,
+  checkColWait: `Wait`,
+  slower: `Slower`,
+  notMeasured: `Not measured`,
+  notMeasuredDefault: `GitHub couldn't be read.`,
+  noPrRuns: `No PR runs`,
+  noBaseline: `No baseline`,
+  noChange: `No change`,
+  grewMost: `Grew most:`,
   shipped: `Shipped`,
   nothingShipped: `Nothing shipped this week`,
   nothingShippedBody: `No issue was merged between these dates.`,
@@ -328,6 +347,7 @@ function WeeklyBody(
             </Card>
           )}
       </Section>
+      {message.checkTimes.length > 0 ? <CheckTimesSection rows={message.checkTimes} /> : null}
       <Section title={WEEKLY_TEXT.shipped} data-e2e="weekly-shipped">
         {message.shipped.length === 0
           ? (
@@ -525,6 +545,176 @@ function Idea(
       </div>
       {state?.error
         ? <p role="alert" class="text-sm text-danger" data-e2e="weekly-idea-error">{state.error}</p>
+        : null}
+    </li>
+  )
+}
+
+function checkTimeRank(row: WeeklyCheckTimeProject): number {
+  if (row.status === `ok` && row.slower) return 0
+  if (row.status === `not_measured`) return 1
+  if (row.status === `ok`) return 2
+  return 3
+}
+
+function sortCheckTimes(rows: readonly WeeklyCheckTimeProject[]): WeeklyCheckTimeProject[] {
+  return [...rows].sort((a, b) => {
+    const rankDiff = checkTimeRank(a) - checkTimeRank(b)
+    if (rankDiff !== 0) return rankDiff
+    if (a.status === `ok` && a.slower && b.status === `ok` && b.slower) {
+      const deltaDiff = (b.deltaMs ?? 0) - (a.deltaMs ?? 0)
+      if (deltaDiff !== 0) return deltaDiff
+    }
+    return a.project.localeCompare(b.project)
+  })
+}
+
+function formatDurationMin(ms: number): string {
+  const abs = Math.abs(ms)
+  if (abs === 0) return `0.0\u00a0min`
+  if (abs < 3_000) return `<0.1\u00a0min`
+  return `${(abs / 60_000).toFixed(1)}\u00a0min`
+}
+
+function formatDeltaLabel(row: WeeklyCheckTimeProject): string {
+  if (row.baselineMedianMs === null || row.baselineMedianMs <= 0 || row.deltaMs === null) {
+    return WEEKLY_TEXT.noBaseline
+  }
+  const tenths = Math.round(Math.abs(row.deltaMs) / 6_000)
+  const pct = row.deltaPct ?? 0
+  if (tenths === 0 && pct === 0) return WEEKLY_TEXT.noChange
+  const sign = row.deltaMs < 0 ? `\u2212` : `+`
+  const absPct = Math.abs(pct)
+  return `${sign}${(tenths / 10).toFixed(1)}\u00a0min (${sign}${absPct}%)`
+}
+
+const CHECK_GRID =
+  `sm:grid sm:grid-cols-[minmax(0,1fr)_4.5rem_8.5rem_4.5rem_4rem] sm:items-center sm:gap-x-3`
+
+/** Weekly check-time summary per enabled project, ordered with slower and unmeasured rows first. */
+function CheckTimesSection({ rows }: { rows: readonly WeeklyCheckTimeProject[] }): JSX.Element {
+  const ordered = sortCheckTimes(rows)
+  return (
+    <Section
+      title={WEEKLY_TEXT.checkTimes}
+      description={WEEKLY_TEXT.checkTimesHint}
+      data-e2e="weekly-check-times"
+    >
+      <Card class="overflow-hidden">
+        <div
+          class={`hidden ${CHECK_GRID} border-b border-subtle px-4 py-3 text-sm font-medium text-muted sm:px-6`}
+          aria-hidden="true"
+        >
+          <span class="text-start">{WEEKLY_TEXT.checkColProject}</span>
+          <span class="text-end">{WEEKLY_TEXT.checkColMedian}</span>
+          <span class="text-end">{WEEKLY_TEXT.checkColChange}</span>
+          <span class="text-end">{WEEKLY_TEXT.checkColP90}</span>
+          <span class="text-end">{WEEKLY_TEXT.checkColWait}</span>
+        </div>
+        <ul class="divide-y divide-subtle">
+          {ordered.map((row) => <CheckTimeRow key={row.project} row={row} />)}
+        </ul>
+      </Card>
+    </Section>
+  )
+}
+
+function CheckTimeRow({ row }: { row: WeeklyCheckTimeProject }): JSX.Element {
+  const showGrewMost = row.status === `ok` && row.grewMost !== null && row.grewMost.deltaMs >= 6_000
+  return (
+    <li class="flex flex-col gap-2 px-4 py-4 sm:px-6" data-e2e="weekly-check-row">
+      <div class={`flex flex-col gap-2 ${CHECK_GRID}`}>
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <h3 class="font-medium wrap-anywhere" dir="auto" data-e2e="weekly-check-project">
+            {row.project}
+          </h3>
+          {row.status === `ok` && row.slower
+            ? (
+              <Badge variant="outline" tone="warning" data-e2e="weekly-check-status">
+                <IconAlertTriangle class="size-4" aria-hidden="true" />
+                <span>{WEEKLY_TEXT.slower}</span>
+              </Badge>
+            )
+            : row.status === `not_measured`
+            ? (
+              <Badge
+                variant="outline"
+                tone="neutral"
+                text={WEEKLY_TEXT.notMeasured}
+                data-e2e="weekly-check-status"
+              />
+            )
+            : null}
+        </div>
+        {row.status === `no_runs`
+          ? (
+            <p
+              class="text-sm text-muted sm:col-span-4 sm:text-end"
+              data-e2e="weekly-check-status"
+            >
+              {WEEKLY_TEXT.noPrRuns}
+            </p>
+          )
+          : row.status === `not_measured`
+          ? (
+            <p
+              class="text-sm text-muted wrap-anywhere sm:col-span-4 sm:text-end"
+              dir="auto"
+              data-e2e="weekly-check-reason"
+            >
+              {WEEKLY_TEXT.failure(row.error || WEEKLY_TEXT.notMeasuredDefault)}
+            </p>
+          )
+          : (
+            <dl class="grid grid-cols-2 gap-x-4 gap-y-2 sm:contents">
+              <div class="sm:contents">
+                <dt class="text-sm text-muted sm:sr-only">{WEEKLY_TEXT.checkColMedian}</dt>
+                <dd class="text-sm tabular-nums sm:text-end" data-e2e="weekly-check-median">
+                  <bdi dir="ltr">{formatDurationMin(row.medianMs ?? 0)}</bdi>
+                </dd>
+              </div>
+              <div class="sm:contents">
+                <dt class="text-sm text-muted sm:sr-only">{WEEKLY_TEXT.checkColChange}</dt>
+                <dd
+                  class={`text-sm tabular-nums sm:text-end ${
+                    row.slower ? `font-medium text-foreground` : `text-muted`
+                  }`}
+                  data-e2e="weekly-check-change"
+                >
+                  <bdi dir="ltr">{formatDeltaLabel(row)}</bdi>
+                </dd>
+              </div>
+              <div class="sm:contents">
+                <dt class="text-sm text-muted sm:sr-only">{WEEKLY_TEXT.checkColSlowestTenth}</dt>
+                <dd class="text-sm tabular-nums sm:text-end" data-e2e="weekly-check-p90">
+                  <bdi dir="ltr">{formatDurationMin(row.p90Ms ?? 0)}</bdi>
+                </dd>
+              </div>
+              <div class="sm:contents">
+                <dt class="text-sm text-muted sm:sr-only">{WEEKLY_TEXT.checkColWait}</dt>
+                <dd class="text-sm tabular-nums sm:text-end" data-e2e="weekly-check-wait">
+                  <bdi dir="ltr">{formatDurationMin(row.waitMs ?? 0)}</bdi>
+                </dd>
+              </div>
+            </dl>
+          )}
+      </div>
+      {showGrewMost
+        ? (
+          <p class="text-sm text-muted">
+            {WEEKLY_TEXT.grewMost}
+            {` `}
+            <span
+              class="font-medium text-foreground wrap-anywhere"
+              dir="auto"
+              data-e2e="weekly-check-job"
+            >
+              {row.grewMost!.job}
+            </span>
+            {` `}
+            <bdi dir="ltr" class="tabular-nums">+{formatDurationMin(row.grewMost!.deltaMs)}</bdi>
+          </p>
+        )
         : null}
     </li>
   )

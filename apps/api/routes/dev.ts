@@ -661,7 +661,7 @@ export function createDevRoute(deps: DevRouteDeps) {
       if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
       const validation = validate(engineWeeklySchema, await readApiJson(c).catch(() => null))
       if (validation.error) return validationResponse(c, validation.error.details)
-      const { weekStart, ideas = 0, features = 0, others = 0 } = validation.data
+      const { weekStart, ideas = 0, features = 0, others = 0, checkTimes = [] } = validation.data
       const since = new Date(`${weekStart}T00:00:00.000Z`)
       const until = new Date(since.getTime() + 7 * 24 * 60 * 60 * 1000)
       const issue = (number: number) => ({
@@ -683,6 +683,7 @@ export function createDevRoute(deps: DevRouteDeps) {
           })),
           otherCount: others,
         }],
+        checkTimes,
         ideas: Array.from({ length: ideas }, (_, position) => ({
           ...issue(200 + position),
           position,
@@ -918,11 +919,27 @@ const engineDigestSchema = type({
 })
 
 /** The body of `POST /engine-weekly`: the week's Monday, and how much its message holds. */
+const engineWeeklyCheckTimeSchema = type({
+  project: "string",
+  status: type.enumerated(`ok`, `no_runs`, `not_measured`),
+  runCount: "number.integer >= 0",
+  medianMs: "number | null",
+  p90Ms: "number | null",
+  waitMs: "number | null",
+  baselineMedianMs: "number | null",
+  deltaMs: "number | null",
+  deltaPct: "number | null",
+  slower: "boolean",
+  grewMost: type({ job: "string", deltaMs: "number" }).or("null"),
+  "error?": "string | null",
+})
+
 const engineWeeklySchema = type({
   weekStart: "string.date.iso & /^\\d{4}-\\d{2}-\\d{2}$/",
   "ideas?": "0 <= number.integer <= 10",
   "features?": "0 <= number.integer <= 100",
   "others?": "0 <= number.integer <= 100",
+  "checkTimes?": engineWeeklyCheckTimeSchema.array().atMostLength(50),
 })
 
 /** The body of `POST /set-role`. */
