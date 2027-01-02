@@ -14,7 +14,7 @@ Type=oneshot
 # engine-db-env.sh sets DB_HOST and DB_PORT from its DB_HOST_PORT, where this host reaches
 # Postgres, over the file's own, which name the Compose network. The retro's brief is this repository's own (libs/server/engine-lessons/retro-brief.md). The run's
 # unit gets this PATH, and `claude` is in %h/.local/bin.
-Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.local/bin:%h/.deno/bin:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
 Environment=ENGINE_BRIEFS_DIR=%Y/../../libs/server/engine-lessons
 ExecStart=/bin/sh %Y/../scripts/engine-db-env.sh %h/.deno/bin/deno task --config=%Y/../../deno.jsonc engine:retro
 ExecStartPost=-/bin/sh %Y/../scripts/engine-unit-failed.sh ok %N

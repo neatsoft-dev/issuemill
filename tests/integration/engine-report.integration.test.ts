@@ -6,7 +6,6 @@ import { DecisionKind, readLinkVersions, saveBlockerStates } from "@server/engin
 import {
   cleanSummary,
   CLOSED_MARK,
-  type Digest,
   digestText,
   factsJson,
   lastDigestAt,
@@ -324,7 +323,6 @@ interface World {
 function world(
   sql: postgres.Sql,
   obstacles: Obstacle[] | null = null,
-  summarise?: (facts: Digest) => Promise<string | null>,
 ): World {
   const deps = {
     now: () => NOW,
@@ -332,7 +330,6 @@ function world(
     obstacles: () => Promise.resolve(obstacles),
     lastStored: (before: Date) => lastDigestAt(sql, before),
     store: (digest: Parameters<typeof storeDigest>[1]) => storeDigest(sql, digest),
-    summarise,
   }
   return { report: (args) => main(args, deps) }
 }
@@ -620,18 +617,12 @@ Deno.test(`storeDigest writes a row that reads back with its facts as JSON`, asy
   })
 })
 
-Deno.test(`--store stores the digest's summary in its row`, async () => {
+Deno.test(`--store stores the digest with no summary`, async () => {
   await withSchema(async (sql) => {
     await limitsOf(sql, 300)
-    const w = world(sql, null, () => Promise.resolve(`Merged 0 issues. Nothing waits on you.`))
-    await w.report([`--since`, `6h`, `--store`])
-    const failed = world(sql, null, () => Promise.reject(new Error(`no claude`)))
-    await failed.report([`--since`, `6h`, `--store`])
-    const rows = await sql`SELECT text, summary FROM digests ORDER BY summary NULLS LAST`
-    expect([...rows]).toEqual([
-      { text: QUIET_TEXT, summary: `Merged 0 issues. Nothing waits on you.` },
-      { text: QUIET_TEXT, summary: null },
-    ])
+    await world(sql, null).report([`--since`, `6h`, `--store`])
+    const rows = await sql`SELECT text, summary FROM digests`
+    expect([...rows]).toEqual([{ text: QUIET_TEXT, summary: null }])
   })
 })
 

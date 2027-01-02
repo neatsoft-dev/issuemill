@@ -17,7 +17,7 @@ ExecCondition=/usr/bin/test ! -e %h/.local/state/issuemill/deploy-held
 # DB_HOST_PORT, where this host reaches Postgres, over the file's own, which name the Compose
 # network.
 # The summary run's unit gets this PATH, and `claude` is in %h/.local/bin.
-Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.local/bin:%h/.deno/bin:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
 # gh signs in with GH_TOKEN from this file, readable by this user alone, because gh's own login
 # keyring stays locked after a reboot until someone logs in (docs/homelab-engine-jobs.md, "GitHub
 # sign-in after a reboot"). `-`: without the file gh falls back to the keyring, and the check

@@ -9,7 +9,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { DEFAULT_ACCOUNT, failureHold, RunMode } from "@domain/engine"
+import { DEFAULT_ACCOUNT, failureHold, RunMode, RunPlace } from "@domain/engine"
 import { type Pusher, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 import { type Run, RunStatus, STATUS_NAMES } from "./run.ts"
 import { answerStatus } from "./final-status.ts"
@@ -88,7 +88,11 @@ export async function holdOnTwoFailures(
   run: Run,
   now: Date,
 ): Promise<PushOutcome | null> {
-  if (run.mode !== RunMode.Lead || SKIPPED_ENDS.includes(run.status)) return null
+  if (
+    run.mode !== RunMode.Lead || run.place === RunPlace.Cloud || SKIPPED_ENDS.includes(run.status)
+  ) {
+    return null
+  }
   const account = run.account ?? DEFAULT_ACCOUNT
   if (!isFault(run)) {
     await sql`
@@ -99,7 +103,7 @@ export async function holdOnTwoFailures(
   const last = await sql<EndedLead[]>`
     SELECT id, issue, status, result FROM runs
     WHERE mode = ${RunMode.Lead} AND account = ${account} AND ended_at IS NOT NULL
-      AND status NOT IN ${sql(SKIPPED_ENDS)}
+      AND place = ${RunPlace.Local} AND status NOT IN ${sql(SKIPPED_ENDS)}
     ORDER BY ended_at DESC, id DESC
     LIMIT 2`
   if (last.length < 2 || !last.every(isFault)) return null

@@ -130,6 +130,7 @@ export {
   HANDOFF_AT_SEC,
   HANDOFF_MIN_DEADLINE_SEC,
   INGEST_POLL_MS,
+  isNonLocalRun,
   KEPT_ENV,
   type Run,
   RUN_LOCALE,
