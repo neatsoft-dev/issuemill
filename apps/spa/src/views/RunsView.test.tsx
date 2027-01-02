@@ -13,6 +13,7 @@ import { Router } from "wouter-preact"
 import { memoryLocation } from "wouter-preact/memory-location"
 import { type RunListRow, RunMode } from "@domain/engine"
 import { type User, UserRole } from "@domain/identity"
+import { addSectionRows } from "@ui/shell/table-testing.ts"
 import { engineRunsStore as store } from "../state/engine-runs.ts"
 import { selectionStore } from "../state/selection.ts"
 import { sessionState } from "../state/session.ts"
@@ -34,6 +35,8 @@ const NAMES = [
   `HTMLTextAreaElement`,
   `IntersectionObserver`,
   `getComputedStyle`,
+  `ResizeObserver`,
+  `innerHeight`,
 ] as const
 const own = Object.fromEntries(
   NAMES.map((name) => [name, (globalThis as Record<string, unknown>)[name]]),
@@ -61,6 +64,7 @@ beforeEach(() => {
 })
 
 beforeAll(() => {
+  addSectionRows(window)
   Object.assign(globalThis, {
     window,
     document: window.document,
@@ -75,6 +79,9 @@ beforeAll(() => {
     IntersectionObserver: window.IntersectionObserver,
     // The table asks whether it scrolls sideways.
     getComputedStyle: window.getComputedStyle.bind(window),
+    // The table keeps only the rows near the viewport.
+    ResizeObserver: window.ResizeObserver,
+    innerHeight: 768,
     fetch: (input: string | URL | Request) => {
       const url = new URL(input instanceof Request ? input.url : input, `http://app.localhost/`)
       if (url.pathname !== `/api/engine/runs`) return Promise.resolve(Response.json({}))

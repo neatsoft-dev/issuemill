@@ -24,6 +24,7 @@ import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
 import { ARABIC, ENGLISH } from "./shell/i18n-testing.ts"
+import { addSectionRows } from "./shell/table-testing.ts"
 import { RUNS_TEXT, RunsScreen, type RunsScreenProps } from "./runs-screen.tsx"
 import { LOADING_DELAY_MS as SKELETON_DELAY_MS } from "./notes/notes-screen.tsx"
 
@@ -59,15 +60,22 @@ const own = {
   location: globalThis.location,
   HTMLElement: globalThis.HTMLElement,
   getComputedStyle: globalThis.getComputedStyle,
+  ResizeObserver: globalThis.ResizeObserver,
+  innerHeight: globalThis.innerHeight,
 }
 
 beforeAll(() => {
+  addSectionRows(window)
   Object.assign(globalThis, {
     document: window.document,
     location: window.location,
     HTMLElement: window.HTMLElement,
     // The filter bar's chips row measures its overflow to fade its edge.
     getComputedStyle: window.getComputedStyle.bind(window),
+    // The table windows its rows by the viewport. With no layout here, row positions come from the
+    // estimated height.
+    ResizeObserver: window.ResizeObserver,
+    innerHeight: 768,
   })
 })
 
@@ -249,10 +257,29 @@ describe(`Runs' rows`, () => {
   it(`draws no numbered pager, and counts every run kept, not only those shown`, async () => {
     await mount({ pageSize: 2 })
     expect(pagers()).toBe(0)
-    expect(rows().length).toBe(2)
+    expect(loaded()).toBe(2)
     expect(one(`runs-count`)?.textContent).toBe(`4 runs`)
   })
+
+  it(`mounts only the rows near the viewport of a long list`, async () => {
+    await mount({ all: many(1000), pageSize: 1000 })
+    expect(loaded()).toBe(1000)
+    expect(rows().length).toBeLessThan(30)
+  })
 })
+
+/** Rows the table holds, mounted or not: `aria-rowcount` less the header's row. */
+function loaded(): number {
+  return Number(document.querySelector(`table`)?.getAttribute(`aria-rowcount`)) - 1
+}
+
+/** `count` finished runs, newest first. */
+function many(count: number): RunListRow[] {
+  return Array.from({ length: count }, (_, i) => run(i + 1))
+}
+
+/** Where the focused link leads, or `null` when a link is not what has the focus. */
+const focusedHref = () => document.activeElement?.getAttribute(`href`) ?? null
 
 describe(`Runs' Show more`, () => {
   const button = () => one(`runs-more`) as unknown as HTMLButtonElement | null
@@ -292,6 +319,115 @@ describe(`Runs' Show more`, () => {
     expect(calls.more).toBe(1)
   })
 
+  it(`focuses the first new row of each of two presses in a row`, async () => {
+    await mount({ all: many(100), pageSize: 30 })
+    await act(() => button()!.click())
+    expect(focusedHref()).toBe(`/runs/${id(31)}`)
+    await act(() => button()!.click())
+    expect(focusedHref()).toBe(`/runs/${id(61)}`)
+  })
+
+  it(`focuses the same first new row again after a search started the list over`, async () => {
+    await mount({ all: many(100), pageSize: 30 })
+    await act(() => button()!.click())
+    expect(focusedHref()).toBe(`/runs/${id(31)}`)
+    await type(`zzzzzzzz`)
+    search().focus()
+    await type(``)
+    expect(focused()).toBe(`filter-search`)
+    button()!.focus()
+    await act(() => button()!.click())
+    expect(focusedHref()).toBe(`/runs/${id(31)}`)
+  })
+
+  describe(`with rows arriving while nobody pressed`, () => {
+    /** Shows the screen with these rows, keeping what is mounted; the props stay the store's. */
+    async function show(
+      runs: RunListRow[],
+      more: `idle` | `loading` | `failed` = `idle`,
+      filters = NO_FILTERS,
+    ) {
+      if (!root) {
+        root = document.createElement(`div`)
+        document.body.append(root)
+      }
+      await act(() =>
+        render(
+          <FormatContext.Provider value={formats}>
+            <RunsScreen
+              runs={runs}
+              answered={filters}
+              meta={{
+                next: `next`,
+                total: 100,
+                counts: { status: {}, project: {}, kind: {} },
+                choices: { status: [], project: [], kind: [] },
+              }}
+              failure={null}
+              onRetry={() => {}}
+              filters={filters}
+              onFilters={() => {}}
+              onClear={() => {}}
+              more={more}
+              onMore={() => {}}
+              runHref={(run) => `/runs/${run}`}
+            />
+          </FormatContext.Provider>,
+          root!,
+        )
+      )
+    }
+
+    it(`leaves focus in the search box when more rows load on their own`, async () => {
+      await show(many(30))
+      search().focus()
+      await show(many(60))
+      expect(focused()).toBe(`filter-search`)
+    })
+
+    it(`drops a press whose read failed, so a later load moves no focus`, async () => {
+      await show(many(30))
+      button()!.focus()
+      await act(() => button()!.click())
+      await show(many(30), `failed`)
+      await show(many(30))
+      await show(many(60))
+      expect(focused()).toBe(`runs-more`)
+    })
+
+    it(`drops a press once the search changes, so the new list's next page moves no focus`, async () => {
+      await show(many(30))
+      await act(() => button()!.click())
+      await show(many(30), `loading`)
+      search().focus()
+      const shop = { ...NO_FILTERS, q: `shop` }
+      await show(many(30), `idle`, shop)
+      await show(many(60), `idle`, shop)
+      expect(focused()).toBe(`filter-search`)
+    })
+
+    it(`keeps a press through a refresh of the same list`, async () => {
+      await show(many(30))
+      await act(() => button()!.click())
+      await show([...many(30)], `loading`, { ...NO_FILTERS })
+      await show(many(60))
+      expect(focusedHref()).toBe(`/runs/${id(31)}`)
+    })
+
+    it(`leaves focus alone when a refresh replaces the rows after a press was answered`, async () => {
+      await show(many(30))
+      await act(() => button()!.click())
+      await show(many(60))
+      expect(focusedHref()).toBe(`/runs/${id(31)}`)
+      search().focus()
+      // Two newer runs: every row moves down, and the run once focused sits at another index.
+      await show([run(101), run(102), ...many(58)])
+      expect(focused()).toBe(`filter-search`)
+      await show(many(90))
+      expect(focused()).toBe(`filter-search`)
+    })
+  })
+
   describe(`as the end of the list comes into view`, () => {
     const seen: ((entries: { isIntersecting: boolean }[]) => void)[] = []
     let observed = 0
@@ -324,6 +460,14 @@ describe(`Runs' Show more`, () => {
       expect(calls.more).toBe(1)
       expect(button()).toBeNull()
       expect(disconnected).toBe(observed)
+    })
+
+    it(`leaves focus alone when it reads the next page on its own`, async () => {
+      const calls = await mount({ pageSize: 3 })
+      search().focus()
+      await act(() => seen.at(-1)!([{ isIntersecting: true }]))
+      expect(calls.more).toBe(1)
+      expect(focused()).toBe(`filter-search`)
     })
 
     it(`does not read again on its own after a failure`, async () => {
@@ -430,6 +574,29 @@ describe(`Runs' keys`, () => {
     expect(current()).toBe(1)
     await press(`Enter`, `Enter`)
     expect(calls.navigated).toEqual([`/runs/${id(1)}`])
+  })
+
+  it(`j and k move past the mounted rows' edges and Enter opens the highlighted run`, async () => {
+    const calls = await mount({ all: many(100), pageSize: 100 })
+    const current = () =>
+      document.querySelector(`[aria-current="true"]`)?.querySelector(`a`)?.getAttribute(`href`)
+    const mounted = (n: number) =>
+      document.querySelector(`a[href="/runs/${id(n)}"]`) === null ? `absent` : `mounted`
+    expect(mounted(31)).toBe(`absent`)
+    for (let i = 0; i < 31; i++) await press(`j`, `KeyJ`)
+    expect(current()).toBe(`/runs/${id(31)}`)
+    await press(`Enter`, `Enter`)
+    // Scroll the viewport down to the highlighted row, then walk back up out of it.
+    const body = document.querySelector(`tbody`) as unknown as HTMLElement
+    body.getBoundingClientRect = () => ({ top: -30 * 76 }) as DOMRect
+    await act(() => {
+      globalThis.dispatchEvent(new Event(`scroll`))
+    })
+    expect(mounted(20)).toBe(`absent`)
+    for (let i = 0; i < 11; i++) await press(`k`, `KeyK`)
+    expect(current()).toBe(`/runs/${id(20)}`)
+    await press(`Enter`, `Enter`)
+    expect(calls.navigated).toEqual([`/runs/${id(31)}`, `/runs/${id(20)}`])
   })
 
   it(`leaves every single key alone while single keys are off`, async () => {

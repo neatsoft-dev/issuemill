@@ -3,12 +3,13 @@
  * top, a page at a time: "Show more" below the table, or scrolling to it, reads the next page. A
  * search and filters by status, project, kind and period narrow it on the server; each choice
  * shows how many runs it would leave. `f` focuses the search, `x` clears every filter, and
- * `j`/`k`/Enter move through the rows read so far and open one.
+ * `j`/`k`/Enter move through the rows read so far and open one. Only the rows near the viewport
+ * are in the page.
  *
  * @module
  */
 import type { JSX } from "preact"
-import { useEffect, useRef } from "preact/hooks"
+import { useEffect, useRef, useState } from "preact/hooks"
 import { createInViewObserver } from "@spy4x/preact-charts/use-in-view"
 import { Button } from "@spy4x/preact-ui/button"
 import { DataTable, type DataTableColumn } from "@spy4x/preact-ui/data-table"
@@ -218,18 +219,24 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
     counts && Object.hasOwn(counts, value) ? counts[value] : 0
   const set = (change: Partial<RunFilters>) => onFilters({ ...filters, ...change })
   // The row count when "Show more" was pressed: the first new row takes the focus once it arrives,
-  // even when it was the last page and the button is gone.
+  // even when it was the last page and the button is gone. The table moves it when `focusKey`
+  // changes, so each press clears the key: the same run can be asked for again after a new search.
   const focusFrom = useRef<number | null>(null)
+  const [focusKey, setFocusKey] = useState<string>()
   useEffect(() => {
     const from = focusFrom.current
     if (from === null || runs.length <= from) return
     focusFrom.current = null
-    bar.current?.parentElement?.querySelectorAll<HTMLElement>(`[data-e2e="runs-row-link"]`)[from]
-      ?.focus()
+    setFocusKey(runs[from].id)
   }, [runs.length])
   useEffect(() => {
     if (props.more === `failed`) focusFrom.current = null
   }, [props.more])
+  // A press belongs to the list it was made in.
+  const query = JSON.stringify(filters)
+  useEffect(() => {
+    focusFrom.current = null
+  }, [query])
 
   useHotkeys([
     {
@@ -290,6 +297,8 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
     },
   ]
 
+  // The windowed table sizes its columns by the first rows and lets a cell break anywhere. The
+  // least widths leave room for a longer value further down, and `wrap-normal` keeps words whole.
   const columns: DataTableColumn<RunListRow, `id`>[] = [
     {
       id: `run`,
@@ -342,7 +351,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
       header: RUNS_TEXT.status,
       // Above the row's link, so the meaning's tooltip shows on hover.
       render: (run) => (
-        <span class="relative whitespace-nowrap">
+        <span class="relative inline-block min-w-30 wrap-normal">
           <EngineStatus label={runLabel(run, t)} />
         </span>
       ),
@@ -350,19 +359,25 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
     {
       id: `started`,
       header: RUNS_TEXT.started,
-      render: (run) => <span class="whitespace-nowrap">{when(run.startedAt)}</span>,
+      render: (run) => <span class="inline-block min-w-28 wrap-normal">{when(run.startedAt)}</span>,
     },
     {
       id: `duration`,
       header: RUNS_TEXT.duration,
-      render: (run) => <RunDuration run={run} copyAt={copyAt} />,
+      render: (run) => (
+        <span class="inline-block min-w-20">
+          <RunDuration run={run} copyAt={copyAt} />
+        </span>
+      ),
     },
     {
       id: `cost`,
       header: RUNS_TEXT.cost,
       align: `right`,
       render: (run) => (
-        <span class="tabular-nums whitespace-nowrap">{usdMicros(run.costMicros)}</span>
+        <span class="inline-block min-w-14 tabular-nums wrap-normal">
+          {usdMicros(run.costMicros)}
+        </span>
       ),
     },
   ]
@@ -400,6 +415,8 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
         captionHidden
         rowKey={(run) => run.id}
         rowDataE2E="runs-row"
+        // An estimate for the rows not yet measured: an ordinary row is 77 px on a phone, 53 wide.
+        windowing={{ rowHeight: 65, focusKey }}
         cursor={{
           onOpen: (run) => navigate?.(runHref(run.id)),
           enabled: singleKeys,
@@ -424,7 +441,10 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
           <ShowMore
             more={props.more}
             onMore={props.onMore}
-            onPress={() => focusFrom.current = runs.length}
+            onPress={() => {
+              focusFrom.current = runs.length
+              setFocusKey(undefined)
+            }}
             rows={runs.length}
           />
         )

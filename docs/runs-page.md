@@ -32,6 +32,9 @@ fifty rows at a time: "Show more" under the list, or scrolling to its end, adds 
 focus moves to the first new row after a press. A press while the list is being read again is kept:
 the next fifty follow when that read ends. The count above the list is the total the filters keep.
 
+Only the rows near the viewport are in the page, so a long list stays light. `j`, `k` and the focus
+after "Show more" still cover every loaded run.
+
 The search finds a run by its title and project, its issue as `#104`, `104`, `shop#104` or
 `<owner>/shop#104`, its status and its kind. The title line, the status and the kind match in the
 language the page shows, and in English in every language. It forgives one typo and a query typed

@@ -4,6 +4,8 @@ import { expect, test } from "./fixtures/stack.ts"
 import { callOperation, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpAdmin } from "./fixtures/sign-up.ts"
+import type { EngineRunList, RunListRow } from "../libs/domain/engine/overview.ts"
+import { RunMode } from "../libs/domain/engine/run-mode.ts"
 
 /**
  * Runs (`/runs`, spy4x/ringmaster#196): the search and the filters live in the address, so a
@@ -223,13 +225,15 @@ test.describe("Runs", () => {
       })
       // An old link with a page number still opens, at the first page.
       await gotoApp(page, `/runs?q=${word}&page=3`, rows.first())
-      await expect(rows).toHaveCount(50)
+      // The table counts its header's row, and every loaded run whether mounted or not.
+      const table = page.locator("main table")
+      await expect(table).toHaveAttribute("aria-rowcount", "51")
       await expect(page.locator(`a[href="/runs/${ids[50]}"]`)).toHaveCount(0)
       await expect(more).toHaveText("Show more")
 
       // Pressed without scrolling to it: coming into view loads the next page too, and removes it.
       await more.dispatchEvent("click")
-      await expect(rows).toHaveCount(51)
+      await expect(table).toHaveAttribute("aria-rowcount", "52")
       await expect(page.locator(`a[href="/runs/${ids[50]}"]`)).toBeVisible()
       await expect(more).toHaveCount(0)
       // No read since opening the link went without its search.
@@ -239,4 +243,106 @@ test.describe("Runs", () => {
       await cleanup(request, email)
     }
   })
+
+  test("keeps 1,000 loaded runs light: only rows near the viewport are in the page", async ({ page, request }) => {
+    // Twenty pages at each of two widths, and axe-core on each.
+    test.setTimeout(120_000)
+    const email = `e2e-runs-window-${uuidV7().slice(-8)}@example.com`
+    const all = syntheticRuns(1000)
+    await page.route(
+      (url) => url.pathname === "/api/engine/runs",
+      (route) => {
+        const params = new URL(route.request().url()).searchParams
+        const from = Number(params.get("cursor") ?? 0)
+        const to = from + Number(params.get("limit"))
+        const answer: EngineRunList = {
+          runs: all.slice(from, to),
+          next: to < all.length ? String(to) : null,
+          total: all.length,
+          counts: { status: {}, project: {}, kind: {} },
+          choices: { status: [], project: [], kind: [] },
+        }
+        return route.fulfill({ json: answer })
+      },
+    )
+    try {
+      await signUpAdmin(request, email)
+      await signIn(page, email, password)
+      const table = page.locator("main table")
+      const rows = page.locator("[data-e2e=runs-row]")
+      const more = page.locator("[data-e2e=runs-more]")
+      const link = (i: number) => page.locator(`a[href="/runs/${all[i].id}"]`)
+
+      for (const [width, height] of [[390, 844], [1440, 900]]) {
+        await page.setViewportSize({ width, height })
+        await gotoApp(page, `/runs`, rows.first())
+        await expect(table).toHaveAttribute("aria-rowcount", "51")
+        // No row is shorter than 40 px: a screenful of them, and 80% of one more on each side.
+        const bound = Math.ceil(2.6 * height / 40)
+        const mounted = async (where: string) => {
+          const count = await rows.count()
+          console.log(`runs mounted at ${width} px, ${where}: ${count}, bound ${bound}`)
+          expect(count, `${where} at ${width} px`).toBeLessThan(bound)
+        }
+        await more.dispatchEvent("click")
+        await expect(link(50)).toBeFocused()
+
+        // Coming into view reads each next page, until the last one removes the button.
+        await expect(async () => {
+          await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+          await expect(link(999)).toBeInViewport({ timeout: 200 })
+        }).toPass({ timeout: 45_000, intervals: [50] })
+        await expect(more).toHaveCount(0)
+        await expect(table).toHaveAttribute("aria-rowcount", "1001")
+        await mounted("end")
+
+        await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight / 2))
+        await expect(link(0)).toHaveCount(0)
+        await expect(link(999)).toHaveCount(0)
+        await expect(rows.first()).toBeAttached()
+        await mounted("middle")
+        if (width === 1440) {
+          // The status, start, duration and cost each fit one line, beside a title that wraps.
+          const wrapped = await rows.locator("td:nth-child(n+3) > span").evaluateAll((els) =>
+            els.filter((el) => el.getBoundingClientRect().height > 30).map((el) => el.textContent)
+          )
+          expect(wrapped, "cells on more than one line").toEqual([])
+        }
+        expect(await violationsInMain(page), `/runs at ${width} px`).toEqual([])
+        const sideways = await page.evaluate(() =>
+          document.documentElement.scrollWidth - document.documentElement.clientWidth
+        )
+        expect(sideways, `/runs scrolls sideways at ${width} px`).toBeLessThanOrEqual(0)
+
+        await page.evaluate(() => scrollTo(0, 0))
+        await expect(link(0)).toBeInViewport()
+        await expect(link(999)).toHaveCount(0)
+        await mounted("top")
+      }
+    } finally {
+      await cleanup(request, email)
+    }
+  })
 })
+
+/** `count` finished runs, newest first; some titles wrap, and some rows carry a second line. */
+function syntheticRuns(count: number): RunListRow[] {
+  const long = "Keep the list, its filters and its keyboard cursor in step while pages arrive, " +
+    "even when the title runs well past one line on a wide screen"
+  return Array.from({ length: count }, (_, i) => {
+    const failedJob = i % 7 === 3
+    const startedAt = new Date(Date.now() - (i + 1) * 3_600_000)
+    return {
+      id: uuidV7(),
+      name: failedJob ? `weekly-content-${i}` : `run-${i}`,
+      mode: RunMode.Write,
+      issue: failedJob ? null : `acme/shop#${count - i}`,
+      title: failedJob ? null : i % 5 === 0 ? long : `Run number ${i}`,
+      project: "shop",
+      status: failedJob ? "failed" : "done",
+      startedAt: startedAt.toISOString(),
+      endedAt: new Date(startedAt.getTime() + 600_000).toISOString(),
+      costMicros: 1_500_000,
+    }
+  })
+}
