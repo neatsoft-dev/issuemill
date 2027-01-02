@@ -37,6 +37,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `vapid-key:create`           | Writes new web push keys to `infra/configs/vapid.json`                                          |
 | **Database**                 |                                                                                                 |
 | `db:migrate`                 | Applies the SQL migrations in `libs/server/db/migrations`                                       |
+| `db:schema`                  | Prints the schema, or one table, view or function, without a database ([guide](aggregates.md#reading-the-schema)) |
 | `db:seed`                    | Adds the demo data and the development administrator                                           |
 | `db:reset`                   | Drops, migrates and seeds a development database (`ENV=dev` only)                               |
 | `db:upgrade`                 | Once per server and major version: moves the data to the current Postgres ([guide](postgres-upgrade.md)) |
@@ -204,8 +205,9 @@ Dockerfiles copy only their own inputs, so a new input also needs a `COPY` line 
 `tests/affected-graph.test.ts` names a file that lacks one; list in it any input no import shows.
 
 The same file names the CI steps each part needs (`CI_STEPS`), which the hourly check uses to
-start only those. `deno task affected --check-scopes`, in CI's `check` step, fails when
-`AFFECTED_SCOPES` misses one.
+start only those, and the files that spare the hidden pages' browser specs (`SHOWN_ONLY`).
+`deno task affected --check-scopes`, in CI's `check` step, fails when `AFFECTED_SCOPES` misses a
+step or `AFFECTED_TIERS` a [tier](browser-tests.md#tiers).
 
 With `CI=woodpecker` or `CI=true`, `TEST_GROUPS` sets how many unit groups run at once (1 to 6).
 `TEST_WORKERS` sets Deno workers per parallel group (1 to 12). Missing or invalid values default

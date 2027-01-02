@@ -915,12 +915,16 @@ Each pass, `deno task engine:update`:
    The timer's request names the steps that the changes since the last green commit need
    (`AFFECTED_BASE` and `AFFECTED_SCOPES`, [the table](development.md#commands)). `check`,
    `secrets` and `integration` always run. The four image steps are added when the last green
-   commit's images are not proven. The whole suite runs for a hotfix, without a green commit, when
-   nothing is deployed, when `infra/scripts/affected.ts` changed since the deployed commit, for a
-   path the table does not know, and whenever git cannot tell. Main can move before the run starts,
-   so the updater works the steps out again for the run's own SHA. If they hold one the request left
-   out, it starts one whole run and cancels the limited one, without an issue. `check` repeats the
-   same test in CI.
+   commit's images are not proven. When every changed file is known to spare Seed's hidden pages
+   (`SHOWN_ONLY` in `infra/scripts/affected.ts`, a spec of another tier, a unit test, or a file
+   `e2e-full` does not need), `AFFECTED_TIERS` names the
+   [tiers](browser-tests.md#tiers) to run, without `seed-hidden`. The whole suite runs for a
+   hotfix, without a green commit, when nothing is deployed, when `infra/scripts/affected.ts` or
+   `infra/scripts/e2e-local-plan.ts` changed since the deployed commit, for a path the table does
+   not know, and whenever git cannot tell. Main can move before the run starts, so the updater works
+   the steps and tiers out again for the run's own SHA. If they hold one the request left out, it
+   starts one whole run and cancels the limited one, without an issue. `check` repeats the same test
+   in CI.
 3. Verifies the pipeline number, event, branch and SHA, and that every step the run named passed:
    for the whole suite, server checks, integration, runtimes, MPA, SPA, Lighthouse and both
    end-to-end shards. A failed suite opens or updates one
