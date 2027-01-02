@@ -195,7 +195,8 @@ Name one or more changed files relative to the repository root. Deno follows dir
 imports in every permission group without type-checking. A preview with no matching tests fails.
 Missing files, configuration, fixtures and paths outside supported app and library sources trigger
 a full unit run. The preview can miss tests that read a file or start a process at runtime.
-Keep the usual `deno task guards` and `deno task check` before review.
+Run `deno task guards`, format, lint and types before review. CI runs the full check on the pull
+request.
 
 `deno task affected --base <commit>` names the deployed parts (`api`, `spa`, `admin`, `mpa`,
 `engine`) that the commits since `<commit>` touch, so later steps can skip the others. A path it

@@ -277,7 +277,7 @@ Deno.test(`the lead brief's watch address names the installation's Woodpecker, o
   }
 })
 
-Deno.test(`the lead brief shows a split step with two independent blockers`, async () => {
+Deno.test(`the lead brief links issues only for a needed result, not the same source module`, async () => {
   const brief = fillInstall(await Deno.readTextFile(LEAD_BRIEF_FILE))
   const steps = [...brief.matchAll(/`agent-run link ([^<\s`]+) --blocked-by ([^<\s`]+)`/g)]
   expect(steps).toHaveLength(2)
@@ -287,6 +287,22 @@ Deno.test(`the lead brief shows a split step with two independent blockers`, asy
   expect(brief).not.toContain(`agent-run link <later> --blocked-by <earlier>`)
   expect(brief).toContain(`agent-run link <new> --blocked-by <open>`)
   expect(brief).toContain(`Step of <owner/repo#n>`)
+  expect(brief).not.toContain(`changing the same source module`)
+  expect(brief).toContain(`code, data or`)
+  expect(brief).toContain(`decision`)
+})
+
+Deno.test(`the lead brief merges origin/main before review only in four cases and always runs engine-facts`, async () => {
+  const brief = await Deno.readTextFile(LEAD_BRIEF_FILE)
+  const normalized = brief.replace(/\s+/g, ` `)
+  expect(normalized).not.toContain(`Right before each review round, merge \`origin/main\``)
+  expect(normalized).toContain(`only on a conflict`)
+  expect(normalized).toContain(`a file \`origin/main\` also changed`)
+  expect(normalized).toContain(`a red check fixed on \`origin/main\``)
+  expect(normalized).toContain(`generator input, generated file or size-budgeted artifact`)
+  expect(normalized).toContain(
+    `Always push and run \`engine-facts <pr> <facts-file> --worktree <the PR's worktree>\` until exit 0 before any reviewer`,
+  )
 })
 
 Deno.test(`the lead brief stays within 18,000 characters, because every turn of every run re-reads it`, async () => {
