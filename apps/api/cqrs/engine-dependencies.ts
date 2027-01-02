@@ -15,7 +15,6 @@ import {
   setLoadLimits,
   setPause,
   setPriorities,
-  setProjectAccount,
   setProjectChecks,
   setProjectGroup,
   setProjectLive,
@@ -58,11 +57,9 @@ export const engineDependencies: EngineHandlerDependencies = {
   setPause: (value, expected, actor, until, at) => setPause(sql, value, expected, actor, until, at),
   setPriorities: (value, expected, actor, scope) =>
     setPriorities(sql, value, expected, actor, scope),
-  setProjectAccount: (name, value, expected, actor, scope) =>
-    setProjectAccount(sql, name, value, expected, actor, scope),
   setProjectChecks: (name, rule, actor) => setProjectChecks(sql, name, rule, actor),
-  setProjectGroup: (name, group, account, expected, actor, scope) =>
-    setProjectGroup(sql, name, group, account, expected, actor, scope),
+  setProjectGroup: (name, group, expected, actor, scope) =>
+    setProjectGroup(sql, name, group, expected, actor, scope),
   setProjectLive: (name, live, actor) => setProjectLive(sql, name, live, actor),
   setProjectReview: (name, on, actor) => setProjectReview(sql, { name, on }, actor),
   setProjectStop: (name, value, expected, actor) =>

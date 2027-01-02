@@ -6,8 +6,8 @@
 -- audit row is changed or deleted. The app's migrations run later, so a table that came after the
 -- backup is skipped and its count is empty.
 --
--- tests/restore-access.test.ts fails when a table of the schema is neither here nor listed there
--- as giving no access.
+-- tests/integration/restore-access.integration.test.ts fails when a table of the schema is neither
+-- here nor listed there as giving no access.
 \set ON_ERROR_STOP on
 \pset footer off
 BEGIN;

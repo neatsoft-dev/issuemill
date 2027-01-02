@@ -11,7 +11,7 @@ import { singleKeys } from "@platform/shortcuts.ts"
 import { appText, languages } from "../i18n.ts"
 import { engineOverviewStore as store } from "../state/engine-overview.ts"
 import { createLeadLimit, type LeadLimit, stopProjectRuns } from "../state/project-actions.ts"
-import { createProjectAccount, type ProjectAccount } from "../state/project-account.ts"
+import { createProjectGroup, type ProjectGroup } from "../state/project-account.ts"
 import { createProjectReview, type ProjectReview } from "../state/project-review.ts"
 import { sessionState } from "../state/session.ts"
 import { toasts } from "../state/toasts.ts"
@@ -20,8 +20,8 @@ const network = createOnlineStatus()
 
 /** The toast after a lead limit change; a later change replaces it. */
 const LEAD_LIMIT_TOAST = `lead-limit-set`
-/** The toast after an account change; a later change replaces it. */
-const ACCOUNT_TOAST = `account-set`
+/** The toast after a group move; a later move replaces it. */
+const GROUP_TOAST = `group-set`
 /** The toast after a daily review change; a later change replaces it. */
 const REVIEW_TOAST = `review-set`
 
@@ -91,24 +91,22 @@ async function changeLeadLimit(limit: LeadLimit, next: number, known: number): P
   })
 }
 
-/**
- * Saves an account change and, once it lands, says so in a toast with Undo, which sets the account
- * back the same way. An account set elsewhere already gets no Undo, as the lead limit's does.
- */
-async function changeAccount(account: ProjectAccount, next: string, known: string): Promise<void> {
-  const outcome = await account.set(next, known)
-  if (!outcome) return
+/** Moves the project to `group` and, once it lands, says where in a toast. */
+async function moveGroup(
+  control: ProjectGroup,
+  group: string,
+  expected: string | null,
+  label: string,
+): Promise<{ ok: boolean; conflict: boolean }> {
+  const result = await control.set(group, expected)
+  if (!result.change) return { ok: false, conflict: result.conflict }
   toasts.success({
-    id: ACCOUNT_TOAST,
-    title: appText(`Project.accountSet`, { name: outcome.to }),
-    body: appText(`Project.accountNext`),
-    dataE2E: `account-toast`,
-    action: outcome.already ? undefined : {
-      label: appText(`Project.undo`),
-      dataE2E: `account-undo`,
-      onAction: () => void changeAccount(account, outcome.from, outcome.to),
-    },
+    id: GROUP_TOAST,
+    title: appText(`Project.groupSet`, { group: label }),
+    body: appText(`Project.groupNext`),
+    dataE2E: `group-toast`,
   })
+  return { ok: true, conflict: false }
 }
 
 /** Turns the daily review on or off and, once it lands, says so in a toast. */
@@ -117,16 +115,6 @@ async function changeReview(review: ProjectReview, on: boolean): Promise<void> {
   if (!change) return
   const body = change.on ? appText(`Project.reviewSetOn`) : appText(`Project.reviewSetOff`)
   toasts.success({ id: REVIEW_TOAST, body })
-}
-
-/** Puts a project of no group on `name` of `group` and, once it lands, says where in a toast. */
-async function assignGroup(account: ProjectAccount, group: string, name: string, label: string) {
-  if (!(await account.assign(group, name))) return
-  toasts.success({
-    id: ACCOUNT_TOAST,
-    title: appText(`Project.groupSet`, { group: label }),
-    body: appText(`Project.accountNext`),
-  })
 }
 
 /** What "Stop all runs" calls, swapped in tests. */
@@ -172,17 +160,17 @@ export function ProjectView({ name }: { name: string }) {
   useEffect(() => network.watch(), [])
   // A late save must not offer Undo after a project or permission change.
   const leadLimit = useMemo(() => createLeadLimit(project), [project, canEdit])
-  const account = useMemo(() => createProjectAccount(project), [project, canEdit])
+  const group = useMemo(() => createProjectGroup(project), [project, canEdit])
   const review = useMemo(() => createProjectReview(project), [project, canEdit])
   useEffect(() => () => {
     leadLimit.dispose()
-    account.dispose()
+    group.dispose()
     review.dispose()
     stopConfirm.value = null
     toasts.remove(LEAD_LIMIT_TOAST)
-    toasts.remove(ACCOUNT_TOAST)
+    toasts.remove(GROUP_TOAST)
     toasts.remove(REVIEW_TOAST)
-  }, [leadLimit, account, review])
+  }, [leadLimit, group, review])
   // Until the open above runs, the store still holds the page shown before this one.
   const mine = store.scope.value === project
   const overview = mine ? store.overview.value : null
@@ -210,14 +198,13 @@ export function ProjectView({ name }: { name: string }) {
       online={online}
       leadLimit={{ value: leadLimit.value.value, message: leadLimit.message.value }}
       onLeadLimit={(next) => void changeLeadLimit(leadLimit, next, overview?.leadLimit ?? 0)}
-      account={{ value: account.value.value, message: account.message.value }}
-      onAccount={(next) => void changeAccount(account, next, overview?.account?.name ?? next)}
-      onGroup={(group, name) =>
-        void assignGroup(
-          account,
+      group={{ value: group.value.value, message: group.message.value }}
+      onGroup={(target) =>
+        moveGroup(
           group,
-          name,
-          overview?.account?.groups.find((item) => item.id === group)?.name ?? group,
+          target,
+          overview?.account?.group?.id ?? null,
+          overview?.account?.groups.find((item) => item.id === target)?.name ?? target,
         )}
       review={{ pending: review.pending.value, message: review.message.value }}
       onReview={(on) => void changeReview(review, on)}

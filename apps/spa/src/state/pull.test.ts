@@ -7,6 +7,7 @@ import { createChangeCheck, createPull } from "./pull.ts"
 import { stub } from "@std/testing/mock"
 import { weeklyHttp, weeklyListStore, weeklyStore } from "./engine-weekly.ts"
 import { digestsHttp, digestsStore, digestStore } from "./engine-digests.ts"
+import { engineDayStore } from "./engine-days.ts"
 import { engineReads } from "./engine-reads.ts"
 import { engineOverviewStore, needsYouStore } from "./engine-overview.ts"
 import { engineRunStore } from "./engine-run.ts"
@@ -369,6 +370,7 @@ describe("the pull after a hint", () => {
       engineSpendStore,
       digestsStore,
       digestStore,
+      engineDayStore,
       weeklyListStore,
       weeklyStore,
     }
@@ -412,6 +414,7 @@ describe("the pull after a hint", () => {
             ["engineChatStore", "engineRunStore"],
           ],
           [() => [engineSpendStore.open(null)], ["engineSpendStore"]],
+          [() => [engineDayStore.open("2026-12-16")], ["engineDayStore"]],
         ] as const
       ) {
         const closes = open()
@@ -485,6 +488,7 @@ describe("the pull after a hint", () => {
     const page = {
       ...row,
       shipped: [],
+      checkTimes: [],
       ideas: [],
       previousId: null,
       previousWeekStart: null,

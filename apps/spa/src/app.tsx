@@ -36,6 +36,7 @@ import { overviewStore } from "./state/overview.ts"
 import { createChangeCheck, createPull } from "./state/pull.ts"
 import { engineReads } from "./state/engine-reads.ts"
 import { emailStore } from "./state/email.ts"
+import { signInReviewStore } from "./state/sign-in-review.ts"
 import {
   advanceGroupCursor,
   connectionDisplay,
@@ -81,6 +82,7 @@ import { RunsView } from "./views/RunsView.tsx"
 import { ChatView, NewChatView } from "./views/ChatView.tsx"
 import { DigestsView } from "./views/DigestsView.tsx"
 import { DigestView } from "./views/DigestView.tsx"
+import { DayView } from "./views/DayView.tsx"
 import { WeeklyListView } from "./views/WeeklyListView.tsx"
 import { WeeklyView } from "./views/WeeklyView.tsx"
 import { HomeView } from "./views/HomeView.tsx"
@@ -248,6 +250,7 @@ const PAGES: {
   "/runs/:id": (params) => <RunView key={params.id} id={params.id} />,
   "/digests": () => <DigestsView />,
   "/digests/:id": (params) => <DigestView key={params.id} id={params.id} />,
+  "/days/:date": (params) => <DayView key={params.date} date={params.date} />,
   "/weekly": () => <WeeklyListView />,
   "/weekly/:id": (params) => <WeeklyView key={params.id} id={params.id} />,
   "/spend": () => <SpendView />,
@@ -446,6 +449,7 @@ export function App() {
 
   useEffect(() => {
     const userId = sessionState.value.user?.id
+    signInReviewStore.reset()
     if (userId === undefined || sessionState.value.isMfaRequired) {
       // Signed out, or the second factor is still owed: drop the socket, the cursors and the data.
       forgetModules()
@@ -495,6 +499,7 @@ export function App() {
     selectionStore.start(userId)
     // The banner asks for a code while the address waits for one.
     void emailStore.refresh()
+    void signInReviewStore.refresh()
     // The calls port, the device copy, and what triggers the pull: the socket's hints, or without
     // the socket the page's own events and a timer (`modules.ts`).
     startModules(userId, {

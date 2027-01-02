@@ -18,7 +18,7 @@ import {
 import { operatorUser, team, withSchema } from "./group-team.ts"
 
 /**
- * The operator area's group files against a real Postgres built from schema.sql: the file list's
+ * The operator area's group files against a real Postgres built from the migrations: the file list's
  * names, notes, search and paging, an operator's removal of a file, and the audit rows of an
  * operator's open or download.
  *

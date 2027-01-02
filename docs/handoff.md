@@ -41,7 +41,7 @@ Issuemill takes [updates from Seed](products.md). The root `deno.jsonc` lists wo
 | `apps/worker` | Drains `outbox_events`, announces group changes, sweeps expired idempotency keys and runs delayed and repeating jobs. Compose runs it from the API image |
 | `libs/platform` | Interface languages and catalogs in `i18n.ts`, keyboard shortcuts in `shortcuts.ts` |
 | `libs/domain` | Aggregate policies, commands and queries, plus the API error body in `errors` |
-| `libs/server` | Postgres repositories, authentication, files, jobs and mail. Migrations and `schema.sql` live in `libs/server/db` |
+| `libs/server` | Postgres repositories, authentication, files, jobs and mail. Migrations live in `libs/server/db` |
 | `libs/ui` | Screens imported as `@ui/` by the SPA and admin app. The website shares the newsletter screens |
 
 Shared primitives come from `spy4x/ts-libs` and `spy4x/preact-components`.
@@ -127,14 +127,16 @@ pointer. Do not edit accepted decisions in place.
 ### Engine decisions and live runs
 
 - `deno task engine:tick` records decisions. To inspect the queue without saving a pass, use
-  `deno task engine:tick --dry-run`. Only the [dispatcher](homelab-engine-jobs.md#the-engine-dispatcher)
-  starts the leads the tick selects, after the transaction commits.
+  `deno task engine:tick --dry-run`. Only the
+  [dispatcher](homelab-engine-jobs.md#the-engine-dispatcher) starts the leads the tick selects,
+  after the transaction commits.
 - A project defaults to shadow mode unless its `queue_projects` row sets `shadow = false`.
   A `would_start` decision therefore produces no run. Check the
   [project settings](engine-projects.md#set-a-project-live) before debugging the runner.
 - A merge can precede its migration. The [engine update](homelab-engine-jobs.md#the-engine-update)
-  deploys green commits from its own clone. Check [all pending migrations](homelab.md#after-a-merge-that-adds-a-migration)
-  before assuming the live database matches `main`.
+  deploys green commits from its own clone. Check
+  [all pending migrations](homelab.md#after-a-merge-that-adds-a-migration) before assuming the live
+  database matches `main`.
 
 **Traps inherited from Seed**
 
@@ -183,7 +185,9 @@ key's `subject` is the username and its `email` is `NULL`. Code must not assume 
 address; such an account cannot ask for a reset code until it adds one. The rest of sign-in
 (password reset, sign-in codes, proving and changing an address, Google and GitHub, passkeys,
 wrong-password counts) is described at the top of each sign-in service in `apps/api/services/` and
-in the auth routes (`apps/api/routes/auth*.ts`). How mail is sent, or not, without SMTP:
+in the auth routes (`apps/api/routes/auth*.ts`). After a reset, the account keeps its other ways in
+and the SPA asks the person to keep or remove them all: `libs/server/auth/sign-in-review.ts` says
+which count. How mail is sent, or not, without SMTP:
 `libs/server/mail/mail.ts`.
 
 ### 9. A full-stack e2e spec loads pages through the stack fixture
@@ -291,7 +295,8 @@ and each schema change before using `--allow-missing-migrations` for that deploy
 ([Roll back](deploy-updates.md#roll-back)). Edits and renames still fail.
 
 Compose applies migrations itself: the one-shot `migrate` service runs `deno task db:migrate` on
-every `up`, checking the history again under the migration lock, and the new API and worker start only after it exits with 0. A failed migration fails
+every `up`, checking the history again under the migration lock, and the new API and worker start
+only after it exits with 0. A failed migration fails
 `compose up` and leaves the new API and worker created but not started (`deno task compose up -d`
 still starts the SPA, website and admin app). There is no manual migration step in production:
 `deno task deploy` applies pending migrations before its files go live

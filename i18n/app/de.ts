@@ -1165,6 +1165,7 @@ export default {
     "Du bekommst ein neues Konto mit Beispieldaten zum Ausprobieren.",
   "GuestScreens.demoWipe": "Öffentliche Demo, wird täglich um {time} gelöscht.",
   "GuestScreens.createRealAccount": "Echtes Konto erstellen",
+  "GuestScreens.demoTask": "Zum Testen: <task>Beispielnotiz öffnen</task>",
   "GuestScreens.banner":
     "Dieses Konto gibt es nur in diesem Browser. Werden die Browserdaten gelöscht, ist es weg. Füge eine Anmeldemethode hinzu, um es zu behalten.",
   "GuestScreens.hide": "Diese Meldung ausblenden",
@@ -2024,6 +2025,7 @@ export default {
   "SignInMethods.passkeyName": "Name des Passkeys",
   "SignInMethods.addedUsed": "Hinzugefügt <added></added> · Zuletzt genutzt <used></used>",
   "SignInMethods.addedUnused": "Hinzugefügt <added></added> · Noch nicht genutzt",
+  "SignInMethods.addedLinked": "Hinzugefügt <added></added>",
   "SignInMethods.usedHere": "Auf diesem Gerät genutzt",
   "SignInMethods.linkedAccount": "Verknüpftes Konto",
   "SignInMethods.onlyPasskey":
@@ -2033,6 +2035,34 @@ export default {
   "SignInMethods.passkeyNotSaved":
     "Der Passkey konnte nicht gespeichert werden. Versuche es noch einmal.",
   "SignInMethods.passkeyOnDevice": "Dieses Gerät hat schon einen Passkey für dein Konto.",
+  "SignInReview.notice":
+    "Du hast dein Passwort zurückgesetzt. Andere Anmeldemethoden für dein Konto funktionieren weiterhin.",
+  "SignInReview.review": "Prüfen",
+  "SignInReview.title": "Andere Anmeldemethoden",
+  "SignInReview.intro":
+    "Du hast dein Passwort am <date></date> zurückgesetzt. Alles, was hier steht, hat weiterhin ohne Passwort Zugriff auf dein Konto. Wenn du alles selbst hinzugefügt hast, kannst du es behalten. Wenn nicht, entferne es.",
+  "SignInReview.someInSecurity": "Nur einzelne unter „Sicherheit“ entfernen",
+  "SignInReview.removing":
+    "Beim Entfernen werden alle Geräte abgemeldet, die sich mit etwas aus dieser Liste angemeldet haben. Dein Passwort funktioniert weiterhin. Wenn du einen Passkey oder ein verknüpftes Konto wieder nutzen möchtest, füge es in deinem Profil neu hinzu.",
+  "SignInReview.removingCurrent":
+    "Beim Entfernen werden alle Geräte abgemeldet, die sich mit etwas aus dieser Liste angemeldet haben – auch dieses. Melde dich danach mit deinem Passwort wieder an. Wenn du einen Passkey oder ein verknüpftes Konto wieder nutzen möchtest, füge es in deinem Profil neu hinzu.",
+  "SignInReview.passkeysToo": "Lösche entfernte Passkeys auch aus deinem Passwortmanager.",
+  "SignInReview.telegramToo":
+    "Beim Entfernen wird auch dein Telegram-Chat getrennt, der deine Benachrichtigungen erhält und in deinem Namen handeln kann. Um nur den Chat zu trennen, öffne „Benachrichtigungen“ in deinem Profil.",
+  "SignInReview.passwordHint":
+    "Gib dein neues Passwort ein. Beides geht nur damit, damit niemand sonst für dich entscheiden kann.",
+  "SignInReview.removeAll": "Alle entfernen",
+  "SignInReview.removeBusy": "Wird entfernt …",
+  "SignInReview.keepAll": "Alle behalten",
+  "SignInReview.keepBusy": "Wird gespeichert …",
+  "SignInReview.failed": "Deine Auswahl konnte nicht gespeichert werden. Versuche es noch einmal.",
+  "SignInReview.removed": "Aus deinem Konto entfernt",
+  "SignInReview.removedBody":
+    "Die Geräte, die sich damit angemeldet hatten, wurden abgemeldet. Dein Passwort funktioniert weiterhin.",
+  "SignInReview.removedHere":
+    "Auch dieses Gerät wurde abgemeldet. Melde dich mit deinem Passwort an.",
+  "SignInReview.kept": "Nichts wurde entfernt",
+  "SignInReview.keptBody": "Du kannst Anmeldemethoden jederzeit in deinem Profil entfernen.",
   "SignUpCodeScreen.checkFailed": "Der Code konnte nicht geprüft werden",
   "SignUpCodeScreen.offline": "Der Server ist nicht erreichbar. Versuche es noch einmal.",
   "SignUpCodeScreen.title": "Schau in dein Postfach",
@@ -3491,15 +3521,27 @@ export default {
   },
   "Project.raised": "Das Tageslimit seiner Gruppe gilt weiterhin.",
   "Project.undo": "Rückgängig",
-  "Project.account": "Konto",
-  "Project.accountHelp":
-    "Läufe in {name} melden sich mit diesem Konto an und werden auf sein Sitzungs- und Wochenlimit angerechnet.",
-  "Project.accountOffline": "Verbinde dich, um das Konto zu ändern.",
-  "Project.accountFailed":
-    "Das Konto konnte nicht geändert werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
-  "Project.accountSet": "Konto auf {name} gesetzt.",
-  "Project.accountNext":
-    "Aktuelle Läufe behalten ihr Konto. Der nächste Lauf meldet sich mit diesem an.",
+  "Project.group": "Gruppe",
+  "Project.groupNoAccountsTag": "keine Konten",
+  "Project.groupHelp":
+    "Läufe in {name} nutzen die Konten dieser Gruppe und zählen gegen ihr Tageslimit. Wähle eine andere Gruppe und bestätige zum Verschieben.",
+  "Project.groupHelpOnly":
+    "Läufe in {name} nutzen die Konten dieser Gruppe und zählen gegen ihr Tageslimit. Du gehörst keiner anderen aktiven Gruppe an.",
+  "Project.groupOffline": "Verbinde dich, um die Gruppe zu ändern.",
+  "Project.groupFailed":
+    "Die Gruppe konnte nicht geändert werden. Prüfe deine Verbindung und versuche es erneut.",
+  "Project.groupSet": "Projekt nach {group} verschoben.",
+  "Project.groupNext":
+    "Laufende Läufe laufen zu Ende. Neue Läufe nutzen die Konten und das Tageslimit dieser Gruppe.",
+  "Project.noGroupBody":
+    "Es startet kein Lauf dieses Projekts, bis du es in eine aktive Gruppe verschiebst.",
+  "Project.noGroupHelp":
+    "Wähle eine Gruppe und bestätige, um {name} zu verschieben. Leere Gruppen sind erlaubt, aber Läufe warten auf ein angemeldetes Konto.",
+  "Project.groupApply": "Nach {group} verschieben",
+  "Project.groupDeletedBody":
+    "Es startet kein Lauf dieses Projekts, bis du es in eine aktive Gruppe verschiebst oder {name} wiederherstellst.",
+  "Project.noGroupNone":
+    "Du gehörst keiner aktiven Gruppe an. Erstelle zuerst eine Gruppe oder tritt einer bei und verschiebe dieses Projekt dann dorthin.",
   "Project.review": "Tägliche Prüfung",
   "Project.reviewOn": "An",
   "Project.reviewOff": "Aus",
@@ -3512,24 +3554,9 @@ export default {
     "Die tägliche Prüfung konnte nicht geändert werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
   "Project.reviewSetOn": "Tägliche Prüfung an.",
   "Project.reviewSetOff": "Tägliche Prüfung aus.",
-  "Project.noSignInTitle": "Keine Anmeldung für das Konto {name}",
-  "Project.noSignInBody":
-    "Kein Lauf dieses Projekts startet, bis du auf diesem Rechner claude-as {name} --setup ausführst oder ein anderes Konto wählst.",
-  "Project.groupAccounts": "In der Gruppe {group}. Nur ihre Konten stehen zur Auswahl.",
-  "Project.groupNoAccounts":
-    "In der Gruppe {group}, die kein Konto mit Anmeldung hat. Weise ihr unter Limits eines zu.",
   "Project.notStartingTitle": "Kein Lauf dieses Projekts startet",
   "Project.noGroupTitle": "Dieses Projekt gehört zu keiner Gruppe",
-  "Project.noGroupBody":
-    "Kein Lauf startet, bis es ein Konto hat. Wähle eines und bestätige: Das Projekt kommt dann in die Gruppe dieses Kontos.",
-  "Project.groupApply": "In {group} verschieben",
-  "Project.groupApplyNone": "Wähle zuerst ein Konto",
   "Project.groupDeletedTitle": "Die Gruppe {name} wurde gelöscht",
-  "Project.groupDeletedBody":
-    "Kein Lauf dieses Projekts startet, bis du es unten in eine Gruppe verschiebst oder {name} wiederherstellst.",
-  "Project.noGroupNone":
-    "Keine deiner Gruppen hat ein Konto mit Anmeldung. Weise zuerst unter Limits eines zu.",
-  "Project.groupSet": "Projekt nach {group} verschoben.",
   "Project.queuePartial": "{shown} von {total} offenen Issues werden angezeigt.",
   "Project.queueTitle": {
     "one": "Warteschlange · {count}",

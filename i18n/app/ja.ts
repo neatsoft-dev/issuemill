@@ -1050,6 +1050,7 @@ export default {
     "自由に試せるサンプルデータ入りの新しいアカウントが作られます。",
   "GuestScreens.demoWipe": "公開デモです。毎日{time}に消去されます。",
   "GuestScreens.createRealAccount": "本番のアカウントを作成",
+  "GuestScreens.demoTask": "お試し：<task>サンプルのメモを開く</task>",
   "GuestScreens.banner":
     "このアカウントはこのブラウザの中にしかありません。ブラウザのデータが消去されると、なくなってしまいます。残すには、ログイン方法を追加してください。",
   "GuestScreens.hide": "このメッセージを非表示",
@@ -1853,12 +1854,41 @@ export default {
   "SignInMethods.passkeyName": "パスキーの名前",
   "SignInMethods.addedUsed": "<added></added>に追加 · 最終使用<used></used>",
   "SignInMethods.addedUnused": "<added></added>に追加 · 未使用",
+  "SignInMethods.addedLinked": "<added></added>に追加",
   "SignInMethods.usedHere": "このデバイスで使用中",
   "SignInMethods.linkedAccount": "連携済みのアカウント",
   "SignInMethods.onlyPasskey": "これが唯一のログイン方法のため、削除できません。",
   "SignInMethods.onlyLinked": "これが唯一のログイン方法のため、連携を解除できません。",
   "SignInMethods.passkeyNotSaved": "パスキーを保存できませんでした。もう一度お試しください。",
   "SignInMethods.passkeyOnDevice": "このデバイスには、このアカウントのパスキーがすでにあります。",
+  "SignInReview.notice":
+    "パスワードを再設定しました。このアカウントの他のログイン方法は引き続き使えます。",
+  "SignInReview.review": "確認",
+  "SignInReview.title": "他のログイン方法",
+  "SignInReview.intro":
+    "<date></date>にパスワードを再設定しました。ここにあるものを使うと、パスワードなしで今もこのアカウントにアクセスできます。すべて自分で追加したものであれば、そのまま残せます。そうでなければ削除してください。",
+  "SignInReview.someInSecurity": "「セキュリティ」で一部だけ削除",
+  "SignInReview.removing":
+    "削除すると、ここにあるものでログインしていたすべてのデバイスがログアウトされます。パスワードは引き続き使えます。パスキーや連携アカウントをもう一度使うには、プロフィールで追加し直してください。",
+  "SignInReview.removingCurrent":
+    "削除すると、このデバイスを含め、ここにあるものでログインしていたすべてのデバイスがログアウトされます。パスワードでもう一度ログインしてください。パスキーや連携アカウントをもう一度使うには、プロフィールで追加し直してください。",
+  "SignInReview.passkeysToo": "削除したパスキーは、パスワードマネージャーからも削除してください。",
+  "SignInReview.telegramToo":
+    "削除すると、通知を受け取り、あなたの代わりに操作できるTelegramチャットの連携も解除されます。チャットの連携だけを解除するには、プロフィールの「通知」を開いてください。",
+  "SignInReview.passwordHint":
+    "新しいパスワードを入力してください。他の人が代わりに決められないよう、どちらを選ぶ場合も必要です。",
+  "SignInReview.removeAll": "すべて削除",
+  "SignInReview.removeBusy": "削除しています…",
+  "SignInReview.keepAll": "すべて残す",
+  "SignInReview.keepBusy": "保存しています…",
+  "SignInReview.failed": "選択内容を保存できませんでした。もう一度お試しください。",
+  "SignInReview.removed": "アカウントから削除しました",
+  "SignInReview.removedBody":
+    "この方法でログインしていたデバイスはログアウトされました。パスワードは引き続き使えます。",
+  "SignInReview.removedHere":
+    "このデバイスもログアウトされました。パスワードでログインしてください。",
+  "SignInReview.kept": "何も削除していません",
+  "SignInReview.keptBody": "ログイン方法はプロフィールでいつでも削除できます。",
   "SignUpCodeScreen.checkFailed": "コードを確認できませんでした",
   "SignUpCodeScreen.offline": "サーバーに接続できません。もう一度お試しください。",
   "SignUpCodeScreen.title": "受信トレイを確認してください",
@@ -3221,15 +3251,25 @@ export default {
   },
   "Project.raised": "所属グループの1日の上限は引き続き適用されます。",
   "Project.undo": "元に戻す",
-  "Project.account": "アカウント",
-  "Project.accountHelp":
-    "{name}の実行はこのアカウントでログインし、このアカウントのセッション上限と週間上限を消費します。",
-  "Project.accountOffline": "アカウントを変更するには、オンラインに接続してください。",
-  "Project.accountFailed":
-    "アカウントを変更できませんでした。接続を確認して、もう一度お試しください。",
-  "Project.accountSet": "アカウントを{name}にしました。",
-  "Project.accountNext":
-    "進行中の実行は今のアカウントのままです。次の実行から、このアカウントでログインします。",
+  "Project.group": "グループ",
+  "Project.groupNoAccountsTag": "アカウントなし",
+  "Project.groupHelp":
+    "{name} の実行はこのグループのアカウントを使用し、1日の上限に計上されます。移動するには別のグループを選んで確定してください。",
+  "Project.groupHelpOnly":
+    "{name} の実行はこのグループのアカウントを使用し、1日の上限に計上されます。他の有効なグループには所属していません。",
+  "Project.groupOffline": "グループを変更するには接続してください。",
+  "Project.groupFailed": "グループを変更できませんでした。接続を確認してからやり直してください。",
+  "Project.groupSet": "プロジェクトを {group} に移動しました。",
+  "Project.groupNext":
+    "実行中の処理はそのまま完了します。新しい実行はこのグループのアカウントと1日の上限を使用します。",
+  "Project.noGroupBody": "有効なグループに移動するまで、このプロジェクトの実行は開始されません。",
+  "Project.noGroupHelp":
+    "グループを選んで確定すると {name} を移動します。空のグループも選べますが、サインイン済みアカウントが追加されるまで実行は待機します。",
+  "Project.groupApply": "{group} に移動",
+  "Project.groupDeletedBody":
+    "有効なグループに移動するか {name} を復元するまで、このプロジェクトの実行は開始されません。",
+  "Project.noGroupNone":
+    "有効なグループに所属していません。まずグループを作成するか、参加してからこのプロジェクトを移動してください。",
   "Project.review": "日次レビュー",
   "Project.reviewOn": "オン",
   "Project.reviewOff": "オフ",
@@ -3242,25 +3282,9 @@ export default {
     "日次レビューを変更できませんでした。接続を確認して、もう一度お試しください。",
   "Project.reviewSetOn": "日次レビューをオンにしました。",
   "Project.reviewSetOff": "日次レビューをオフにしました。",
-  "Project.noSignInTitle": "アカウント{name}のログイン情報がありません",
-  "Project.noSignInBody":
-    "このマシンで claude-as {name} --setup を実行するか、別のアカウントを選ぶまで、このプロジェクトの実行は始まりません。",
-  "Project.groupAccounts":
-    "グループ{group}に属しています。選べるのはこのグループのアカウントだけです。",
-  "Project.groupNoAccounts":
-    "グループ{group}に属していますが、このグループにはログイン情報のあるアカウントがありません。「上限」でアカウントを割り当ててください。",
   "Project.notStartingTitle": "このプロジェクトの実行は始まりません",
   "Project.noGroupTitle": "このプロジェクトはどのグループにも属していません",
-  "Project.noGroupBody":
-    "アカウントが決まるまで、実行は始まりません。アカウントを選んで確定すると、プロジェクトはそのアカウントのグループに入ります。",
-  "Project.groupApply": "{group}に追加",
-  "Project.groupApplyNone": "先にアカウントを選んでください",
   "Project.groupDeletedTitle": "グループ{name}は削除されました",
-  "Project.groupDeletedBody":
-    "下のグループに移動するか、{name}を復元するまで、このプロジェクトの実行は始まりません。",
-  "Project.noGroupNone":
-    "参加しているグループに、ログイン情報のあるアカウントがありません。先に「上限」でアカウントを割り当ててください。",
-  "Project.groupSet": "プロジェクトを{group}に移動しました。",
   "Project.queuePartial": "オープンの Issue {total} 件のうち {shown} 件を表示しています。",
   "Project.queueTitle": {
     "other": "キュー · {count}",

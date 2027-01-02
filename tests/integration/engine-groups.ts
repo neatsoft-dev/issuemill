@@ -6,7 +6,7 @@ import { RUN } from "@server/engine-runs/testing/sample.ts"
 /**
  * What the engine integration tests share about groups (docs/engine-projects.md, "Groups"): one
  * group that owns the engine's accounts and projects, made on first use with the highest daily
- * limit, and a project put on one of its accounts the way `engine.project.account` leaves it.
+ * limit, and a project assigned to that group.
  */
 
 /** The name of the group {@link engineGroup} makes. */

@@ -21,7 +21,6 @@ import type {
   LoadLimitsChange,
   PauseChange,
   PrioritiesChange,
-  ProjectAccountChange,
   ProjectChecksChange,
   ProjectGroupChange,
   ProjectLiveChange,
@@ -312,20 +311,13 @@ export class EngineProjectReviewCommand
   constructor(public data: EngineWritePayload) {}
 }
 
-/** An administrator sets the account a project runs on (docs/engine-projects.md). */
-export class EngineProjectAccountCommand
-  implements Command<EngineWritePayload, ProjectAccountChange> {
-  __resultType?: ProjectAccountChange
-  constructor(public data: EngineWritePayload) {}
-}
-
 /** An administrator assigns an account to a group or moves it (docs/engine-projects.md). */
 export class EngineAccountGroupCommand implements Command<EngineWritePayload, AccountGroupChange> {
   __resultType?: AccountGroupChange
   constructor(public data: EngineWritePayload) {}
 }
 
-/** An administrator moves a project to another group and account (docs/engine-projects.md). */
+/** An administrator moves a project to another group (docs/engine-projects.md). */
 export class EngineProjectGroupCommand implements Command<EngineWritePayload, ProjectGroupChange> {
   __resultType?: ProjectGroupChange
   constructor(public data: EngineWritePayload) {}

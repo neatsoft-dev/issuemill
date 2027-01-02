@@ -49,8 +49,8 @@ tests and type checks run from the root (`deno task check`). Add it to the `COPY
 
 ### 2. Database: `libs/server/db/`
 
-Copy `CREATE TABLE notes` and its indexes from `schema.sql` into a new file in `migrations/`.
-Adapt them for the new aggregate and append the same table and indexes to `schema.sql`.
+Run `deno task db:schema notes` to read `CREATE TABLE notes` and its indexes, then copy them into
+a new file in `migrations/` and adapt them for the new aggregate.
 
 The table has `group_id`, the fields and `version`. It also has `change_sequence` (the group's
 sequence at the row's last write), the author, the last editor and `deleted_at`. Compose applies
@@ -58,14 +58,22 @@ migrations on every start.
 
 Keep `created_by_user_id` and `updated_by_user_id` nullable with `ON DELETE SET NULL`. When a
 person deletes their account, rows in surviving groups keep their content and lose only the
-references to that person. Extend the notes queries in two files:
+references to that person.
 
-- In `libs/server/auth/account-deletion.ts`, include the table in `lockOwnedAndAuthoredGroups`
-  and both the group lookup and row update in `stampAuthoredRows`. Clear the matching author
-  fields and set `change_sequence` to the group's new sequence so devices pull the changes.
-- In `libs/server/auth/guests.ts`, extend `moveGuestGroups` to reassign both author fields where
-  they match the guest and stamp those rows with the move's sequence. Check for rows in
-  `dueToCleanUp` so early cleanup skips guests whose only data is in this table.
+**Add your table to the list** in `libs/server/auth/authored-tables.ts`. Without it, the nightly
+clean-up deletes a week-old guest whose only rows are in your table, and neither a guest's move nor
+a deleted account moves the table's sequences. A row of the list names:
+
+- `table` and `authorColumns`, the columns naming a user. The rows name their group in `group_id`.
+- `hasChangeSequence`: whether a change of author also moves `change_sequence` on.
+- `keepsGuest`: `true` if a row keeps a guest from the early clean-up, `false` if it never does, or
+  the SQL condition of the rows that do not count, such as starter content the product wrote in the
+  guest's name.
+- `deletedWithUser: true` when the author column is `ON DELETE CASCADE`: a deleted account then
+  leaves the row to the foreign key, and a guest's move still gives it to the account.
+
+`tests/integration/authored-tables.integration.test.ts` fails when a table with a group and a user
+is neither in the list nor among its exceptions.
 
 #### Reading the schema
 
@@ -267,8 +275,7 @@ A new column on notes, such as a colour, touches these files, in this order. To 
 existing field touches, run `git grep -c -w tagIds`; the group time zone (#785) is a recent
 example of a whole field change.
 
-1. **Migration.** A new file in `libs/server/db/migrations/` ("Naming a migration" above) and the
-   same column in `libs/server/db/schema.sql`.
+1. **Migration.** A new file in `libs/server/db/migrations/` ("Naming a migration" above).
 2. **Domain.** The field on `Note` and in the two payload schemas, all in
    `libs/domain/notes/+lib.ts`. The schemas are `noteCreatePayloadSchema` and
    `noteUpdatePayloadSchema`.

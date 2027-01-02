@@ -17,14 +17,13 @@ import type {
   RunningRun,
   WaitingRow,
 } from "@domain/engine"
-import { Provider } from "@domain/engine"
 import { isolate } from "@spy4x/preact-ui/bdi"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
 import { ARABIC, ENGLISH, englishLeft, PSEUDO } from "./shell/i18n-testing.ts"
 import {
-  ACCOUNT_ID,
+  GROUP_ID,
   LEAD_LIMIT_ID,
   ProjectScreen,
   type ProjectScreenProps,
@@ -213,8 +212,10 @@ async function mount(
             online
             leadLimit={{ value: null, message: null }}
             onLeadLimit={(next) => calls.limits.push(next)}
-            account={{ value: null, message: null }}
-            onAccount={(next) => calls.accounts.push(next)}
+            group={{ value: null, message: null }}
+            onGroup={(group) => {
+              calls.accounts.push(group)
+            }}
             stopConfirm={false}
             onStopConfirm={(open) => calls.confirm.push(open)}
             stopping={false}
@@ -266,15 +267,15 @@ describe(`A project's header`, () => {
       canEdit: false,
       stopConfirm: true,
       leadLimit: { value: 5, message: `Failed` },
-      account: { value: `neatsoft`, message: `Failed` },
+      group: { value: `neatsoft`, message: `Failed` },
       review: { pending: false, message: `Failed` },
     })
     expect(await press(`l`)).toBe(false)
     expect(spinbutton()).toBeNull()
     expect(text(`project-lead-limit`)).toBe(`Lead limit3`)
-    expect(text(`project-account`)).toContain(`personal`)
-    expect(text(`project-account`)).toContain(`Personal`)
-    expect(text(`project-account`)).not.toContain(`neatsoft`)
+    expect(text(`project-group`)).toContain(`Personal`)
+    expect(text(`project-group-current`)).toBe(`Personal`)
+    expect(text(`project-group`)).not.toContain(`neatsoft`)
     expect(text(`project-review`)).toBe(`Daily reviewOff`)
     expect(document.querySelector(`input, form`)).toBeNull()
     expect(document.body.textContent).not.toContain(`Failed`)
@@ -294,23 +295,19 @@ describe(`A project's header`, () => {
     })
     expect(text(`project-lead-limit`)).toBe(`Lead limitUnlimited`)
     expect(one(`project-copy`)).not.toBeNull()
-    expect(one(`project-account`)).toBeNull()
+    expect(one(`project-group`)).toBeNull()
     expect(one(`project-review`)).toBeNull()
   })
 
-  it(`shows readers a missing sign-in or account problem without editing advice`, async () => {
+  it(`shows readers a group problem without editing advice`, async () => {
     const account = overview().account!
     await mount({
       canEdit: false,
-      overview: overview({ account: { ...account, signedIn: false }, review: true }),
+      overview: overview({ account: { ...account, problem: `No sign-in` }, review: true }),
     })
-    expect(text(`project-no-sign-in`)).toBe(`No sign-in for account personal`)
+    expect(text(`project-group-current`)).toBe(`Personal`)
+    expect(text(`project-account-problem`)).toContain(`No sign-in`)
     expect(text(`project-review`)).toBe(`Daily reviewOn`)
-    await mount({
-      canEdit: false,
-      overview: overview({ account: { ...account, problem: `Wrong group` } }),
-    })
-    expect(text(`project-account-problem`)).toContain(`Wrong group`)
   })
 
   it(`titles the page with the project and says how loaded it is and what its sessions cost, with a link back`, async () => {
@@ -444,395 +441,188 @@ describe(`The lead limit`, () => {
   })
 })
 
-const radio = (name: string) =>
-  document.querySelector<HTMLInputElement>(`[data-e2e="project-account-${name}"]`)
+const groupChip = (id: string) =>
+  document.querySelector<HTMLInputElement>(`[data-e2e="project-group-${id}"]`)
+const applyGroup = () =>
+  document.querySelector<HTMLButtonElement>(`[data-e2e="project-group-apply"]`)
 
-describe(`The account`, () => {
-  it(`shows the project's account checked among the host's sign-ins, with its help`, async () => {
-    await mount()
-    expect(radio(`personal`)?.checked).toBe(true)
-    expect(radio(`neatsoft`)?.checked).toBe(false)
-    expect(text(`project-account`)).toContain(
-      `Runs in shop sign in as this account, and count against its session and weekly limits.`,
-    )
-    expect(one(`project-no-sign-in`)).toBeNull()
-  })
-
-  it(`lays the account control out like the lead limit, its group named Account`, async () => {
-    const leadRow = () =>
-      one(`project-lead-limit`)?.querySelector(`#${LEAD_LIMIT_ID}-label`)?.parentElement
-    for (const overview of [undefined, ungrouped()]) {
-      await mount(overview ? { overview } : {})
-      const fieldset = one(`project-account`)?.querySelector(`fieldset`)
-      const row = fieldset?.parentElement
-      expect(row?.className).toBe(leadRow()?.className)
-      const label = row?.firstElementChild
-      expect(label?.textContent).toBe(`Account`)
-      expect(label?.className).toBe(`font-medium`)
-      expect(label?.getAttribute(`aria-hidden`)).toBe(`true`)
-      const legend = fieldset?.querySelector(`legend`)
-      expect(legend?.textContent).toBe(`Account`)
-      expect(legend?.className).toBe(`sr-only`)
-    }
-  })
-
-  it(`names each account's agent after its name, and the name alone when the agent is unknown`, async () => {
-    await mount({
-      overview: overview({
-        account: {
-          name: `client`,
-          signedIn: true,
-          offered: [`chatgpt`, `google`, `personal`],
-          agents: {
-            chatgpt: Provider.Codex,
-            google: Provider.Antigravity,
-            personal: Provider.Claude,
-          },
-          group: GROUP,
-          deletedGroup: null,
-          problem: null,
-          groups: [],
-        },
-      }),
-    })
-    const label = (name: string) =>
-      radio(name)?.closest(`label`)?.textContent?.replace(/\s+/g, ` `).trim()
-    expect([`chatgpt`, `google`, `personal`, `client`].map(label)).toEqual([
-      `chatgpt · Codex`,
-      `google · Antigravity`,
-      `personal · Claude Code`,
-      `client`,
-    ])
-    // Each part sits in its own isolate, so an Arabic page keeps the dot between the two.
-    const parts = [...radio(`chatgpt`)!.closest(`label`)!.querySelectorAll(`bdi`)]
-    expect(parts.map((part) => part.textContent)).toEqual([`chatgpt`, `Codex`])
-  })
-
-  it(`reports a pick at once`, async () => {
-    const calls = await mount()
-    await click(radio(`neatsoft`))
-    expect(calls.accounts).toEqual([`neatsoft`])
-  })
-
-  it(`names the project's group under the chips`, async () => {
-    await mount()
-    expect(text(`project-account`)).toContain(`In group Personal. Only its accounts are offered.`)
-  })
-
-  it(`says no run starts when the project's account is outside its group, in the API's words`, async () => {
-    const problem = `Account neatsoft does not belong to the project's group`
-    await mount({
-      overview: overview({
-        account: {
-          name: `neatsoft`,
-          signedIn: true,
-          offered: [`personal`],
-          group: GROUP,
-          deletedGroup: null,
-          problem,
-          groups: [],
-        },
-      }),
-    })
-    expect(text(`project-account-problem`)).toBe(`No run of this project starts${problem}`)
-  })
-
+describe(`The group`, () => {
   const OTHER = { id: `01900000-0000-7000-8000-0000000000a2`, name: `Client` }
-  /** A project of no group, offered `personal` of Personal and `client` of Client. */
-  const ungrouped = (over: Partial<ProjectAccount> = {}) =>
+  const EMPTY = { id: `01900000-0000-7000-8000-0000000000a3`, name: `Sandbox` }
+  const CHOICES = [
+    { ...GROUP, accounts: [`personal`] },
+    { ...OTHER, accounts: [`client`] },
+    { ...EMPTY, accounts: [] },
+  ]
+  const grouped = (over: Partial<ProjectAccount> = {}) =>
     overview({
       account: {
         name: null,
         signedIn: false,
-        offered: [],
-        group: null,
+        offered: [`personal`],
+        group: GROUP,
         deletedGroup: null,
-        problem: `Project shop belongs to no group and has no account`,
-        groups: [{ ...GROUP, accounts: [`personal`] }, { ...OTHER, accounts: [`client`] }],
+        problem: null,
+        groups: CHOICES,
         ...over,
       },
     })
-  /** A project whose group, named with a long right-to-left name, was deleted. */
+  const ungrouped = (over: Partial<ProjectAccount> = {}) =>
+    grouped({
+      group: null,
+      problem: `Project shop belongs to no group`,
+      ...over,
+    })
   const DELETED = `فريق التصميم والتطوير للمشاريع الطويلة جدا`
   const orphaned = (over: Partial<ProjectAccount> = {}) =>
     ungrouped({
-      name: `old`,
       deletedGroup: DELETED,
       problem: `Group ${DELETED} was deleted`,
       ...over,
     })
-  /** The name as the title holds it: a title takes text only, so isolates stand in for `<bdi>`. */
   const isolated = isolate(DELETED)
 
-  it(`names the deleted group of a project and still offers to move it to a live one`, async () => {
-    const groups: { group?: string; account?: string }[] = []
+  it(`shows the current group checked among permitted live groups including empty ones`, async () => {
+    await mount({ overview: grouped() })
+    expect(groupChip(GROUP.id)?.checked).toBe(true)
+    expect(groupChip(OTHER.id)?.checked).toBe(false)
+    expect(groupChip(EMPTY.id)?.checked).toBe(false)
+    expect(groupChip(EMPTY.id)?.closest(`label`)?.textContent).toContain(`Sandbox · no accounts`)
+    expect(applyGroup()).toBeNull()
+    expect(text(`project-group`)).toContain(
+      `Runs in shop use this group's accounts and count against its daily limit. Pick another group, then confirm to move it.`,
+    )
+  })
+
+  it(`lays the group control out like the lead limit, its group named Group`, async () => {
+    const leadRow = () =>
+      one(`project-lead-limit`)?.querySelector(`#${LEAD_LIMIT_ID}-label`)?.parentElement
+    for (const ov of [grouped(), ungrouped()]) {
+      await mount({ overview: ov })
+      const fieldset = one(`project-group`)?.querySelector(`fieldset`)
+      const row = fieldset?.parentElement
+      expect(row?.className).toBe(leadRow()?.className)
+      const label = row?.firstElementChild
+      expect(label?.textContent).toBe(`Group`)
+      expect(label?.className).toBe(`font-medium`)
+      expect(label?.getAttribute(`aria-hidden`)).toBe(`true`)
+      const legend = fieldset?.querySelector(`legend`)
+      expect(legend?.textContent).toBe(`Group`)
+      expect(legend?.className).toBe(`sr-only`)
+    }
+  })
+
+  it(`updates picked state on click or arrow keys without saving until confirm button`, async () => {
+    const moves: string[] = []
+    await mount({
+      overview: grouped(),
+      onGroup: (target) => {
+        moves.push(target)
+      },
+    })
+    groupChip(GROUP.id)!.focus()
+    await press(`ArrowRight`, groupChip(GROUP.id))
+    await click(groupChip(OTHER.id))
+    expect(moves).toEqual([])
+    expect(applyGroup()?.textContent).toBe(`Move to Client`)
+    await click(groupChip(EMPTY.id))
+    expect(moves).toEqual([])
+    expect(applyGroup()?.textContent).toBe(`Move to Sandbox`)
+    await click(applyGroup())
+    expect(moves).toEqual([EMPTY.id])
+  })
+
+  it(`renders plain text when only the current group is available`, async () => {
+    await mount({ overview: grouped({ groups: [{ ...GROUP, accounts: [`personal`] }] }) })
+    expect(one(`project-group`)?.querySelector(`fieldset`)).toBeNull()
+    expect(text(`project-group-current`)).toBe(`Personal`)
+    expect(applyGroup()).toBeNull()
+    expect(text(`project-group`)).toContain(`You belong to no other active group.`)
+  })
+
+  it(`omits chips and confirm button when ungrouped with zero active groups`, async () => {
+    await mount({ overview: ungrouped({ groups: [] }) })
+    expect(one(`project-group`)?.querySelector(`fieldset`)).toBeNull()
+    expect(applyGroup()).toBeNull()
+    expect(document.getElementById(`${GROUP_ID}-help`)?.textContent).toBe(
+      `You don't belong to any active group. Create or join a group first, then move this project there.`,
+    )
+  })
+
+  it(`names the deleted group and moves to another live group only on confirm`, async () => {
+    const moves: string[] = []
     await mount({
       overview: orphaned(),
-      onGroup: (group, account) => groups.push({ group, account }),
+      onGroup: (target) => {
+        moves.push(target)
+      },
     })
     expect(one(`project-no-group`)?.querySelector(`p`)?.textContent).toBe(
       `Group ${isolated} was deleted`,
     )
     expect(text(`project-no-group`)).toContain(
-      `No run of this project starts until you move it to a group below, or restore ${DELETED}.`,
+      `No run of this project starts until you move it to an active group, or restore ${DELETED}.`,
     )
-    expect(one(`project-no-group`)?.querySelector(`bdi`)?.textContent).toBe(DELETED)
-    // A group name of one long word wraps inside the notice instead of scrolling the page.
     expect(one(`project-no-group`)?.classList.contains(`wrap-anywhere`)).toBe(true)
-    expect(text(`project-no-group`)).not.toContain(`This project belongs to no group`)
-    expect(document.getElementById(`${ACCOUNT_ID}-help`)?.textContent).not.toContain(
-      `No group you belong to`,
-    )
-    await click(chip(`client`))
-    await click(apply())
-    expect(groups).toEqual([{ group: OTHER.id, account: `client` }])
+    expect(applyGroup()).toBeNull()
+    await click(groupChip(OTHER.id))
+    expect(moves).toEqual([])
+    await click(applyGroup())
+    expect(moves).toEqual([OTHER.id])
   })
 
-  it(`names the deleted group and says how to get an account when no group can take the project`, async () => {
-    await mount({ overview: orphaned({ groups: [] }) })
-    expect(text(`project-no-group`)).toContain(`Group ${isolated} was deleted`)
-    expect(document.getElementById(`${ACCOUNT_ID}-help`)?.textContent).toBe(
-      `No group you belong to has an account with a sign-in. Assign one on Limits first.`,
-    )
-    expect(apply()).toBeNull()
+  it(`says no run starts when the group has no usable account`, async () => {
+    const problem = `No account with a sign-in in group Personal`
+    await mount({ overview: grouped({ problem }) })
+    expect(text(`project-account-problem`)).toBe(`No run of this project starts${problem}`)
+    expect(one(`project-account-problem`)?.className.split(` `)).toContain(`mb-6`)
   })
 
-  it(`names each no-group chip's agent between its account and its group, when known`, async () => {
-    await mount({
-      overview: ungrouped({
-        groups: [
-          { ...GROUP, accounts: [`personal`], agents: { personal: Provider.Codex } },
-          { ...OTHER, accounts: [`client`] },
-        ],
-      }),
-    })
-    const label = (name: string) => chip(name)?.closest(`label`)?.textContent?.trim()
-    expect([label(`personal`), label(`client`)]).toEqual([
-      `personal · Codex · Personal`,
-      `client · Client`,
-    ])
-  })
-
-  it(`keeps the no-group words for a project that never had a group`, async () => {
-    await mount({ overview: ungrouped() })
-    expect(text(`project-no-group`)).toBe(
-      `This project belongs to no groupNo run of it starts until it has an account. Pick one, then confirm: the project joins that account's group.`,
-    )
-  })
-  it(`keeps the group warning without offering readers a new account`, async () => {
+  it(`keeps the group warning without offering readers a control`, async () => {
     await mount({ canEdit: false, overview: ungrouped() })
     expect(text(`project-no-group`)).toBe(`This project belongs to no group`)
     expect(document.querySelector(`input`)).toBeNull()
     expect(one(`project-group-apply`)).toBeNull()
     await mount({ canEdit: false, overview: orphaned() })
     expect(text(`project-no-group`)).toContain(DELETED)
-    expect(text(`project-account`)).toContain(`old`)
   })
-  const chip = (name: string) =>
-    document.querySelector<HTMLInputElement>(`[data-e2e="project-group-${name}"]`)
-  const apply = () => document.querySelector<HTMLButtonElement>(`[data-e2e="project-group-apply"]`)
 
-  it(`offers a project of no group every account of the person's groups, and applies the pick only from its button`, async () => {
-    const groups: { group?: string; account?: string }[] = []
+  it(`restores focus to the checked chip once a move settles, including after fieldset blur to body`, async () => {
+    await mount({ overview: grouped(), onGroup: () => {} })
+    await click(groupChip(OTHER.id))
+    groupChip(OTHER.id)?.focus()
+    await click(applyGroup())
+    // Simulate Chromium dropping focus from a disabled fieldset button to document.body.
+    const focused = document.activeElement as HTMLElement | null
+    focused?.blur()
+    expect(document.activeElement).toBe(document.body)
     await mount({
-      overview: ungrouped(),
-      onGroup: (group, account) => groups.push({ group, account }),
+      overview: grouped(),
+      onGroup: () => {},
+      group: { value: OTHER.id, message: null },
     })
-    expect(text(`project-no-group`)).toContain(`This project belongs to no group`)
-    expect(chip(`client`)?.closest(`label`)?.textContent).toContain(`client · Client`)
-    expect(apply()?.disabled).toBe(true)
-    expect(apply()?.textContent).toBe(`Pick an account first`)
-    await click(chip(`client`))
-    expect(groups).toEqual([])
-    expect(apply()?.textContent).toBe(`Put in Client`)
-    await click(apply())
-    expect(groups).toEqual([{ group: OTHER.id, account: `client` }])
-  })
-
-  it(`an arrow key in the no-group chips applies nothing until the button`, async () => {
-    const groups: { group?: string; account?: string }[] = []
+    expect(applyGroup()?.getAttribute(`aria-busy`)).toBe(`true`)
     await mount({
-      overview: ungrouped(),
-      onGroup: (group, account) => groups.push({ group, account }),
+      overview: grouped({ group: OTHER }),
+      onGroup: () => {},
+      group: { value: null, message: null },
     })
-    chip(`personal`)!.focus()
-    // A browser's ArrowRight checks the next radio and fires its change, as a click does here.
-    await press(`ArrowRight`, chip(`personal`))
-    await click(chip(`client`))
-    await press(`ArrowLeft`, chip(`client`))
-    await click(chip(`personal`))
-    expect(groups).toEqual([])
-    expect(chip(`personal`)?.checked).toBe(true)
-    expect(apply()?.textContent).toBe(`Put in Personal`)
+    expect(document.activeElement?.getAttribute(`data-e2e`)).toBe(`project-group-${OTHER.id}`)
+    expect(groupChip(OTHER.id)?.checked).toBe(true)
   })
 
-  it(`moves focus to the now-checked chip once the first account is applied`, async () => {
-    const onGroup = () => {}
-    await mount({ overview: ungrouped(), onGroup })
-    await click(chip(`client`))
-    await click(apply())
-    await mount({
-      overview: ungrouped(),
-      onGroup,
-      account: { value: `${OTHER.id} client`, message: null },
-    })
-    expect(apply()?.disabled).toBe(true)
-    await mount({
-      onGroup,
-      overview: overview({
-        account: {
-          name: `client`,
-          signedIn: true,
-          offered: [`client`],
-          group: OTHER,
-          deletedGroup: null,
-          problem: null,
-          groups: [],
-        },
-      }),
-    })
-    // Compared as strings: a failing diff of two DOM nodes runs out of memory.
-    expect(document.activeElement?.getAttribute(`data-e2e`)).toBe(`project-account-client`)
-    expect(radio(`client`)?.checked).toBe(true)
+  it(`shows why a move failed and links it with aria-describedby`, async () => {
+    const message = `The group changed since you opened this page. Nothing was saved.`
+    await mount({ overview: grouped(), group: { value: null, message } })
+    expect(text(`group-message`)).toBe(message)
+    expect(groupChip(GROUP.id)?.getAttribute(`aria-describedby`)).toContain(`project-group-message`)
   })
 
-  it(`says no run starts when the project's account has no sign-in, and still lists it`, async () => {
-    await mount({
-      overview: overview({
-        account: {
-          name: `client`,
-          signedIn: false,
-          offered: [`neatsoft`, `personal`],
-          group: GROUP,
-          deletedGroup: null,
-          problem: null,
-          groups: [],
-        },
-      }),
-    })
-    expect(text(`project-no-sign-in`)).toContain(`No sign-in for account client`)
-    expect(text(`project-no-sign-in`)).toContain(`claude-as client --setup`)
-    expect(radio(`client`)?.checked).toBe(true)
-  })
-
-  it(`leaves as much space under the no-sign-in notice as above it`, async () => {
-    await mount({
-      overview: overview({
-        account: {
-          name: `client`,
-          signedIn: false,
-          offered: [`neatsoft`, `personal`],
-          group: GROUP,
-          deletedGroup: null,
-          problem: null,
-          groups: [],
-        },
-      }),
-    })
-    // Above: the lead limit ends in its message slot, empty here, which adds its block's 8 px gap
-    // to the page's 24 px. Below: the account block's 8 px gap plus the notice's own 24 px.
-    const limit = one(`project-lead-limit`)
-    expect(limit?.lastElementChild?.id).toMatch(/-message$/)
-    expect(limit?.lastElementChild?.textContent).toBe(``)
-    expect(one(`project-no-sign-in`)?.className.split(` `)).toContain(`mb-6`)
-  })
-
-  it(`shows the account being saved, and why a change was refused`, async () => {
-    const message =
-      `The account changed since you opened this page. It's now neatsoft. Nothing was saved.`
-    await mount({ account: { value: `neatsoft`, message: null } })
-    expect(radio(`neatsoft`)?.checked).toBe(true)
-    await mount({ account: { value: null, message } })
-    expect(text(`account-message`)).toBe(message)
-    expect(radio(`personal`)?.getAttribute(`aria-describedby`)).toContain(`project-account-message`)
-  })
-
-  // A browser moves focus off an input that turns disabled; happy-dom does not, so the enabled
-  // check is what guards the focus here.
-  it(`keeps the chips enabled while a change and its Undo save, so focus stays on them`, async () => {
-    await mount()
-    radio(`neatsoft`)?.focus()
-    await click(radio(`neatsoft`))
-    await mount({ account: { value: `neatsoft`, message: null } })
-    expect(document.activeElement).toBe(radio(`neatsoft`))
-    expect([radio(`neatsoft`)?.disabled, radio(`personal`)?.disabled]).toEqual([false, false])
-    const undone = overview({
-      account: {
-        name: `neatsoft`,
-        signedIn: true,
-        offered: [`neatsoft`, `personal`],
-        group: GROUP,
-        deletedGroup: null,
-        problem: null,
-        groups: [],
-      },
-    })
-    await mount({ overview: undone, account: { value: `personal`, message: null } })
-    expect(radio(`personal`)?.checked).toBe(true)
-    expect(document.activeElement).toBe(radio(`neatsoft`))
-    expect([radio(`neatsoft`)?.disabled, radio(`personal`)?.disabled]).toEqual([false, false])
-  })
-
-  describe(`once a save settles (spy4x/issuemill#1045)`, () => {
-    /** The page once `neatsoft` is the project's account. */
-    const saved = () =>
-      overview({
-        account: {
-          name: `neatsoft`,
-          signedIn: true,
-          offered: [`neatsoft`, `personal`],
-          group: GROUP,
-          deletedGroup: null,
-          problem: null,
-          groups: [],
-        },
-      })
-    const focusedHook = () => document.activeElement?.getAttribute(`data-e2e`)
-
-    it(`moves focus from an unchecked chip to the checked one`, async () => {
-      await mount({ account: { value: `neatsoft`, message: null } })
-      radio(`personal`)?.focus()
-      await mount({ overview: saved(), account: { value: null, message: null } })
-      expect(radio(`neatsoft`)?.checked).toBe(true)
-      expect(focusedHook()).toBe(`project-account-neatsoft`)
-    })
-
-    it(`keeps focus on the checked chip`, async () => {
-      await mount({ account: { value: `neatsoft`, message: null } })
-      radio(`neatsoft`)?.focus()
-      await mount({ overview: saved(), account: { value: null, message: null } })
-      expect(focusedHook()).toBe(`project-account-neatsoft`)
-    })
-
-    it(`leaves focus on a control outside the chips`, async () => {
-      await mount({ account: { value: `neatsoft`, message: null } })
-      spinbutton()?.focus()
-      await mount({ overview: saved(), account: { value: null, message: null } })
-      expect(document.activeElement?.id).toBe(LEAD_LIMIT_ID)
-    })
-
-    it(`moves nothing while the save is still on its way`, async () => {
-      // The pending value changes but stays set: no save settled, so focus stays off the checked chip.
-      await mount({ account: { value: `personal`, message: null } })
-      radio(`personal`)?.focus()
-      await mount({ account: { value: `neatsoft`, message: null } })
-      expect(radio(`neatsoft`)?.checked).toBe(true)
-      expect(focusedHook()).toBe(`project-account-personal`)
-    })
-
-    it(`moves focus back to the old account's chip when the save was refused`, async () => {
-      await mount({ account: { value: `neatsoft`, message: null } })
-      radio(`neatsoft`)?.focus()
-      await mount({ account: { value: null, message: `Nothing was saved.` } })
-      expect(radio(`personal`)?.checked).toBe(true)
-      expect(focusedHook()).toBe(`project-account-personal`)
-    })
-  })
-
-  it(`is inert offline and says how to change it`, async () => {
-    await mount({ online: false })
-    expect(radio(`neatsoft`)?.disabled).toBe(true)
-    expect(text(`account-offline`)).toBe(`Connect to change the account.`)
+  it(`is inert offline, hides confirm button, and says how to change it`, async () => {
+    await mount({ overview: grouped(), online: false })
+    expect(groupChip(OTHER.id)?.disabled).toBe(true)
+    expect(applyGroup()).toBeNull()
+    expect(text(`group-offline`)).toBe(`Connect to change the group.`)
   })
 })
 
@@ -1471,7 +1261,7 @@ describe(`A project's page in the pseudo-language`, () => {
     }],
     [`with refusals under its controls`, {
       leadLimit: { value: null, message: `Limit too high` },
-      account: { value: null, message: `Limit too high` },
+      group: { value: null, message: `Limit too high` },
       review: { pending: false, message: `Limit too high` },
       onReview: () => {},
     }],

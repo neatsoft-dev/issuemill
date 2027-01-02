@@ -148,8 +148,8 @@ as described above.
 - **A generated file, a size budget or a renamed test:** before the first push, run the task that
   regenerates or measures it, committing what it writes: `deno task llms:check` after a comment
   edit in an exported `ts-libs` module; `deno task --cwd theme generate` and
-  `ui-guide/classes.test.tsx` after a `preact-components` class change; the `schema.sql` copy and
-  its schema snapshot test after a migration; the package's check task for `lines:check`, the
+  `ui-guide/classes.test.tsx` after a `preact-components` class change; the migration naming check
+  after a migration; the package's check task for `lines:check`, the
   file-size ratchet or a bundle ceiling. A renamed or moved test: grep the test runner scripts
   (such as `infra/scripts/test-runtimes.ts` in `ts-libs`) for its old title or path.
 - **A library child:** before review, try it the way the app will use it and record in the PR body

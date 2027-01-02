@@ -59,7 +59,8 @@ image-spa-prod, image-admin-prod
 Ready PRs run `check` and `secrets`. The check also refuses unreleased links, including
 `linked.txt`, local `links` or `patch`. Changes under `tests/integration/`, to any `deno.json` or
 `deno.jsonc`, or to `RUN_ALL` in `infra/scripts/test.ts` (including `deno.lock`,
-`libs/server/db/migrations/`, `libs/server/db/schema.sql`, `infra/scripts/db-schema.ts`,
+`libs/server/db/migrations/`, `libs/server/engine-lessons/retro-brief.md`,
+`infra/backup/end-access.sql`, `infra/scripts/db-schema.ts`,
 `infra/scripts/db-migrate.ts`, `infra/scripts/migration-run.ts` and
 `infra/scripts/rollback-newsletter.sh`) also run integration. The same
 paths apply to restarted title edits. The [video tests](video.md#tests) run after `check`
@@ -80,7 +81,7 @@ the host with it.
   skipped. The clone step fetches that tip (`fetch_target_branch` in `clone:`), because no later
   step fetches; when git cannot list the changes, the step fails.
   A change the imports cannot show (`deno.lock`, a `deno.json`, `.woodpecker/`, the migrations,
-  `schema.sql`, fixtures, the test scripts: `RUN_ALL` in `infra/scripts/test.ts`) runs them all,
+  fixtures, the test scripts: `RUN_ALL` in `infra/scripts/test.ts`) runs them all,
   as does an edit with missing or invalid file data. Edits use Woodpecker’s `CI_PIPELINE_FILES`
   because the clone fetches no target branch. A path absent from the checkout runs all tests.
   Test groups that read the source tree from disk or run a program
@@ -232,8 +233,8 @@ The manual pipeline includes integration and, as far as the changes need them, r
 the four deployed image builds, MPA, SPA, quick Lighthouse and both end-to-end shards. The updater
 reports failures, and tests that passed only on a retry, separately from merge checks, and blocks
 deployment if any retry log is missing, unreadable, empty or incomplete. If the push ends in
-`ERROR` with
-`Pipeline was canceled`, the updater can still deploy that SHA when the suite proves all four
+`ERROR` with `Pipeline was canceled` (cancelled while it ran) or `Pipeline was skipped` (cancelled
+before it started), the updater can still deploy that SHA when the suite proves all four
 image builds passed, or were proven at an earlier commit and unchanged, and every other check
 succeeded. It checks the exact SHA again before
 deployment, even after the commit leaves the 20 most recent main commits.

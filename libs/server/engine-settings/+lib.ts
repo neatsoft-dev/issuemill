@@ -43,13 +43,7 @@ export {
   setGroupPause,
   type SetGroupPauseOutcome,
 } from "./group-pause.ts"
-export {
-  readAccountProvider,
-  readOfferedAccounts,
-  saveOfferedAccounts,
-  type SetAccountOutcome,
-  setProjectAccount,
-} from "./account.ts"
+export { readAccountProvider, readOfferedAccounts, saveOfferedAccounts } from "./account.ts"
 export { addProject, type AddProjectOutcome } from "./add-project.ts"
 export { readCeiling, setCeiling, type SetCeilingOutcome } from "./ceiling.ts"
 export { projectDirections } from "./directions.ts"

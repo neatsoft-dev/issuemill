@@ -52,7 +52,6 @@ import {
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
-  EngineProjectAccountCommand,
   EngineProjectAddCommand,
   EngineProjectChecksCommand,
   EngineProjectGroupCommand,
@@ -243,7 +242,6 @@ import {
   createEngineLoadLimitsSetHandler,
   createEnginePauseSetHandler,
   createEnginePrioritiesSetHandler,
-  createEngineProjectAccountHandler,
   createEngineProjectAddHandler,
   createEngineProjectChecksHandler,
   createEngineProjectGroupHandler,
@@ -412,10 +410,6 @@ commandBus.register(EngineProjectStopCommand, createEngineProjectStopHandler(eng
 commandBus.register(
   EngineProjectReviewCommand,
   createEngineProjectReviewHandler(engineDependencies),
-)
-commandBus.register(
-  EngineProjectAccountCommand,
-  createEngineProjectAccountHandler(engineDependencies),
 )
 commandBus.register(EngineAccountGroupCommand, createEngineAccountGroupHandler(engineDependencies))
 commandBus.register(EngineProjectGroupCommand, createEngineProjectGroupHandler(engineDependencies))

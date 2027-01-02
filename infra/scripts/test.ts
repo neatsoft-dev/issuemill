@@ -88,7 +88,6 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-runs/chat-images-strip.test.ts`,
       `libs/server/engine-runs/harness.test.ts`,
       `libs/server/engine-lessons/retro.test.ts`,
-      `libs/server/engine-lessons/retro-role.test.ts`,
       `libs/server/engine-review/direction.test.ts`,
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-queue/library-unlink.test.ts`,
@@ -143,13 +142,6 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [`--allow-read=libs/server/engine-lessons/retro-brief.md`],
     paths: [`libs/server/engine-lessons/retro.test.ts`],
-  },
-  // The retro role's test compares its table list with the brief and the schema.
-  {
-    flags: [
-      `--allow-read=libs/server/engine-lessons/retro-brief.md,libs/server/db/schema.sql`,
-    ],
-    paths: [`libs/server/engine-lessons/retro-role.test.ts`],
   },
   // The direction review's test reads the shipped direction brief.
   {
@@ -302,7 +294,6 @@ export const GROUPS: TestGroup[] = [
       `tests/native-apps.test.ts`,
       `tests/nginx-cache.test.ts`,
       `tests/realtime-listeners.test.ts`,
-      `tests/restore-access.test.ts`,
       `tests/tasks-doc.test.ts`,
       `tests/ui-arrows.test.ts`,
     ],
@@ -764,7 +755,8 @@ export const RUN_ALL = [
   `package.json`,
   `.woodpecker`,
   `libs/server/db/migrations`,
-  `libs/server/db/schema.sql`,
+  `libs/server/engine-lessons/retro-brief.md`,
+  `infra/backup/end-access.sql`,
   `libs/server/blog/seed-posts`,
   `e2e/fixtures`,
   `apps/mpa/testdata`,

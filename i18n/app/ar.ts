@@ -1343,6 +1343,7 @@ export default {
   "GuestScreens.tryFromSignInDemo": "ستحصل على حساب جديد فيه بيانات تجريبية لتستكشفها.",
   "GuestScreens.demoWipe": "عرض تجريبي عام، يُمسح كل يوم عند {time}.",
   "GuestScreens.createRealAccount": "أنشئ حسابك الحقيقي",
+  "GuestScreens.demoTask": "جرّب: <task>افتح ملاحظة نموذجية</task>",
   "GuestScreens.banner":
     "هذا الحساب موجود في هذا المتصفح فقط، وإذا مُسحت بيانات المتصفح فسيضيع. أضف طريقة تسجيل دخول لتحتفظ به.",
   "GuestScreens.hide": "إخفاء هذه الرسالة",
@@ -2234,12 +2235,39 @@ export default {
   "SignInMethods.passkeyName": "اسم مفتاح المرور",
   "SignInMethods.addedUsed": "أُضيف <added></added> · آخر استخدام <used></used>",
   "SignInMethods.addedUnused": "أُضيف <added></added> · لم يُستخدم بعد",
+  "SignInMethods.addedLinked": "أُضيف <added></added>",
   "SignInMethods.usedHere": "مستخدم على هذا الجهاز",
   "SignInMethods.linkedAccount": "حساب مرتبط",
   "SignInMethods.onlyPasskey": "هذه طريقتك الوحيدة لتسجيل الدخول، لذا لا يمكنك إزالتها.",
   "SignInMethods.onlyLinked": "هذه طريقتك الوحيدة لتسجيل الدخول، لذا لا يمكنك إلغاء ربطها.",
   "SignInMethods.passkeyNotSaved": "تعذّر حفظ مفتاح المرور. حاول مجددًا.",
   "SignInMethods.passkeyOnDevice": "على هذا الجهاز مفتاح مرور لحسابك بالفعل.",
+  "SignInReview.notice":
+    "أعدت تعيين كلمة المرور. ما زالت الطرق الأخرى لتسجيل الدخول إلى حسابك تعمل.",
+  "SignInReview.review": "مراجعة",
+  "SignInReview.title": "طرق أخرى لتسجيل الدخول",
+  "SignInReview.intro":
+    "أعدت تعيين كلمة المرور في <date></date>. كل ما في هذه القائمة ما زال يتيح الوصول إلى حسابك من دونها. إن كنت قد أضفته كله بنفسك، فيمكنك الاحتفاظ به. وإلا فأزله.",
+  "SignInReview.someInSecurity": "إزالة بعضها فقط من قسم الأمان",
+  "SignInReview.removing":
+    "عند الإزالة سيُسجَّل خروج كل جهاز دخل بأي مما في هذه القائمة. تبقى كلمة المرور صالحة. لاستخدام مفتاح مرور أو حساب مرتبط من جديد، أضفه مرة أخرى من ملفك الشخصي.",
+  "SignInReview.removingCurrent":
+    "عند الإزالة سيُسجَّل خروج كل جهاز دخل بأي مما في هذه القائمة، بما فيه هذا الجهاز. سجّل الدخول من جديد بكلمة المرور. لاستخدام مفتاح مرور أو حساب مرتبط من جديد، أضفه مرة أخرى من ملفك الشخصي.",
+  "SignInReview.passkeysToo": "احذف أيضًا من مدير كلمات المرور مفاتيح المرور التي أزلتها من حسابك.",
+  "SignInReview.telegramToo":
+    "تلغي الإزالة أيضًا ربط محادثة Telegram التي تتلقى إشعاراتك ويمكنها التصرف باسمك. لإلغاء ربط المحادثة وحدها، انتقل إلى «الإشعارات» في ملفك الشخصي.",
+  "SignInReview.passwordHint":
+    "استخدم كلمة المرور الجديدة. نطلبها في كلا الخيارين كي لا يقرر أحد غيرك.",
+  "SignInReview.removeAll": "إزالة الكل",
+  "SignInReview.removeBusy": "جارٍ الإزالة…",
+  "SignInReview.keepAll": "الاحتفاظ بالكل",
+  "SignInReview.keepBusy": "جارٍ الحفظ…",
+  "SignInReview.failed": "تعذّر حفظ اختيارك. حاول مجددًا.",
+  "SignInReview.removed": "تمت الإزالة من حسابك",
+  "SignInReview.removedBody": "سُجّل خروج الأجهزة التي دخلت بهذه الطرق. تبقى كلمة المرور صالحة.",
+  "SignInReview.removedHere": "سُجّل خروج هذا الجهاز أيضًا. سجّل الدخول بكلمة المرور.",
+  "SignInReview.kept": "لم يُزَل شيء",
+  "SignInReview.keptBody": "يمكنك إزالة أي طريقة لتسجيل الدخول متى شئت من ملفك الشخصي.",
   "SignUpCodeScreen.checkFailed": "تعذّر التحقق من الرمز",
   "SignUpCodeScreen.offline": "تعذّر الوصول إلى الخادم. حاول مجددًا.",
   "SignUpCodeScreen.title": "تفقّد بريدك الوارد",
@@ -3796,14 +3824,25 @@ export default {
   },
   "Project.raised": "لا يزال الحد اليومي لمجموعة المشروع ساريًا.",
   "Project.undo": "تراجع",
-  "Project.account": "الحساب",
-  "Project.accountHelp":
-    "تسجّل تشغيلات {name} الدخول بهذا الحساب، وتُحتسب ضمن حدود جلسته وحدوده الأسبوعية.",
-  "Project.accountOffline": "اتصل بالإنترنت لتغيير الحساب.",
-  "Project.accountFailed": "تعذّر تغيير الحساب. تحقّق من اتصالك، ثم أعد المحاولة.",
-  "Project.accountSet": "تغيّر الحساب إلى {name}.",
-  "Project.accountNext":
-    "تحتفظ التشغيلات الجارية بحسابها. أما التشغيل التالي فيسجّل الدخول بهذا الحساب.",
+  "Project.group": "المجموعة",
+  "Project.groupNoAccountsTag": "لا حسابات",
+  "Project.groupHelp":
+    "تستخدم عمليات التشغيل في {name} حسابات هذه المجموعة وتُحتسب ضمن حدها اليومي. اختر مجموعة أخرى، ثم أكّد لنقله.",
+  "Project.groupHelpOnly":
+    "تستخدم عمليات التشغيل في {name} حسابات هذه المجموعة وتُحتسب ضمن حدها اليومي. لا تنتمي إلى أي مجموعة نشطة أخرى.",
+  "Project.groupOffline": "اتصل لتغيير المجموعة.",
+  "Project.groupFailed": "تعذّر تغيير المجموعة. تحقّق من اتصالك ثم حاول مرة أخرى.",
+  "Project.groupSet": "نُقل المشروع إلى {group}.",
+  "Project.groupNext":
+    "تُكمل عمليات التشغيل الجارية عملها. تستخدم العمليات الجديدة حسابات هذه المجموعة وحدها اليومي.",
+  "Project.noGroupBody": "لا يبدأ أي تشغيل لهذا المشروع حتى تنقله إلى مجموعة نشطة.",
+  "Project.noGroupHelp":
+    "اختر مجموعة ثم أكّد لنقل {name}. يُسمح بالمجموعات الفارغة، لكن عمليات التشغيل تنتظر حساباً بتسجيل دخول.",
+  "Project.groupApply": "نقل إلى {group}",
+  "Project.groupDeletedBody":
+    "لا يبدأ أي تشغيل لهذا المشروع حتى تنقله إلى مجموعة نشطة أو تستعيد {name}.",
+  "Project.noGroupNone":
+    "لا تنتمي إلى أي مجموعة نشطة. أنشئ مجموعة أو انضم إليها أولاً، ثم انقل هذا المشروع إليها.",
   "Project.review": "المراجعة اليومية",
   "Project.reviewOn": "مفعّلة",
   "Project.reviewOff": "متوقفة",
@@ -3815,24 +3854,9 @@ export default {
   "Project.reviewFailed": "تعذّر تغيير المراجعة اليومية. تحقّق من اتصالك، ثم أعد المحاولة.",
   "Project.reviewSetOn": "فُعّلت المراجعة اليومية.",
   "Project.reviewSetOff": "أُوقفت المراجعة اليومية.",
-  "Project.noSignInTitle": "لم يُسجَّل الدخول بالحساب {name}",
-  "Project.noSignInBody":
-    "لن يبدأ أي تشغيل لهذا المشروع حتى تشغّل الأمر claude-as {name} --setup على هذا الجهاز، أو تختار حسابًا آخر.",
-  "Project.groupAccounts": "ضمن المجموعة {group}. لا تظهر هنا إلا حساباتها.",
-  "Project.groupNoAccounts":
-    "ضمن المجموعة {group}، وليس فيها أي حساب مسجّل الدخول. عيّن لها حسابًا في صفحة الحدود.",
   "Project.notStartingTitle": "لن يبدأ أي تشغيل لهذا المشروع",
   "Project.noGroupTitle": "هذا المشروع لا ينتمي إلى أي مجموعة",
-  "Project.noGroupBody":
-    "لن يبدأ أي تشغيل له حتى يكون له حساب. اختر حسابًا، ثم أكّد: سينضم المشروع إلى مجموعة ذلك الحساب.",
-  "Project.groupApply": "نقل إلى {group}",
-  "Project.groupApplyNone": "اختر حسابًا أولًا",
   "Project.groupDeletedTitle": "حُذفت المجموعة {name}",
-  "Project.groupDeletedBody":
-    "لن يبدأ أي تشغيل لهذا المشروع حتى تنقله إلى إحدى المجموعات أدناه، أو تستعيد {name}.",
-  "Project.noGroupNone":
-    "لا توجد مجموعة أنت عضو فيها ولديها حساب مسجّل الدخول. عيّن حسابًا لإحداها في صفحة الحدود أولًا.",
-  "Project.groupSet": "نُقل المشروع إلى {group}.",
   "Project.queuePartial": "يُعرض {shown} من أصل {total} من المهام المفتوحة.",
   "Project.queueTitle": {
     "zero": "قائمة الانتظار · {count}",

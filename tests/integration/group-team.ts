@@ -13,7 +13,7 @@ import type { UserRole } from "@domain/identity"
 import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
 
 /**
- * What the group integration tests share: a database of their own built from schema.sql, users, a
+ * What the group integration tests share: a database of their own built from the migrations, users, a
  * team with one member per role, and a listener for access losses.
  */
 
@@ -22,7 +22,7 @@ export interface IdRow extends postgres.Row {
 }
 
 /**
- * Runs `body` against a database of its own, built from schema.sql and dropped afterwards. A
+ * Runs `body` against a database of its own, built from the migrations and dropped afterwards. A
  * database, not a schema: NOTIFY reaches every listener of the database, and CI runs the test
  * files side by side, so a listener in a shared database hears the other files' changes. `queries`
  * holds every query the client has sent.
@@ -43,7 +43,7 @@ export async function withSchema(
     onnotice: () => {},
   })
   try {
-    await createTestDatabase(admin, database, "schema.sql")
+    await createTestDatabase(admin, database)
     await body(sql, queries)
   } finally {
     await sql.end({ timeout: 5 })
