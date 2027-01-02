@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { delay } from "@std/async/delay"
-import { factExec, retryStore } from "./engine-facts.ts"
+import { factExec, outputStore, retryStore } from "./engine-facts.ts"
 
 Deno.test(`facts retries take one private snapshot once and never follow links`, async () => {
   const home = await Deno.makeTempDir({ dir: `/tmp` })
@@ -395,5 +395,36 @@ esac`,
     }
   } finally {
     await Deno.remove(dir, { recursive: true })
+  }
+})
+
+Deno.test(`outputStore saves private logs under AGENT_RUN_NOTES/facts-output and rejects unsafe dirs`, async () => {
+  expect(outputStore(undefined)).toBeUndefined()
+  expect(outputStore(``)).toBeUndefined()
+  expect(outputStore(`relative/path`)).toBeUndefined()
+
+  const notes = await Deno.makeTempDir({ dir: `/tmp` })
+  try {
+    const save = outputStore(notes)
+    expect(save).toBeDefined()
+    const full = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join(`\n`)
+    const path = await save!(`unit.log`, full)
+    expect(path).toBe(`${notes}/facts-output/unit.log`)
+    expect(await Deno.readTextFile(path!)).toBe(full)
+    expect((await Deno.stat(`${notes}/facts-output`)).mode! & 0o777).toBe(0o700)
+    expect((await Deno.stat(path!)).mode! & 0o777).toBe(0o600)
+
+    // Refuse a symlinked facts-output directory.
+    await Deno.remove(`${notes}/facts-output`, { recursive: true })
+    const target = await Deno.makeTempDir({ dir: `/tmp` })
+    try {
+      await new Deno.Command(`ln`, { args: [`-s`, target, `${notes}/facts-output`] }).output()
+      expect(await save!(`evil.log`, `data`)).toBeNull()
+      expect(await Array.fromAsync(Deno.readDir(target))).toEqual([])
+    } finally {
+      await Deno.remove(target, { recursive: true })
+    }
+  } finally {
+    await Deno.remove(notes, { recursive: true })
   }
 })

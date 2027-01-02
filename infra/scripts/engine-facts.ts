@@ -160,6 +160,31 @@ export function retryStore(home: string | undefined, pr: number): ReturnType<Fac
   }
 }
 
+/**
+ * Saves full fact output under `${notesDir}/facts-output/` with private permissions when
+ * `AGENT_RUN_NOTES` is an absolute path. Refuses a symlinked or non-directory target.
+ */
+export function outputStore(notesDir: string | undefined): FactsDeps[`saveOutput`] {
+  if (!notesDir?.startsWith(`/`)) return undefined
+  const dir = `${notesDir}/facts-output`
+  return async (fileName, text) => {
+    try {
+      try {
+        const stat = await Deno.lstat(dir)
+        if (stat.isSymlink || !stat.isDirectory) return null
+      } catch (error) {
+        if (!(error instanceof Deno.errors.NotFound)) return null
+        await Deno.mkdir(dir, { recursive: true, mode: 0o700 })
+      }
+      const path = `${dir}/${fileName}`
+      await fs.writeText(path, text, { mode: 0o600 })
+      return path
+    } catch {
+      return null
+    }
+  }
+}
+
 /** Runs the facts and answers the exit code. */
 export async function main(args: string[]): Promise<number> {
   const cwd = processEnv.get(`INIT_CWD`) || processEnv.get(`PWD`)
@@ -177,6 +202,7 @@ export async function main(args: string[]): Promise<number> {
       retry: (pr) => retryStore(processEnv.get(`HOME`), pr),
       exec: factExec,
       log: (line) => console.error(line),
+      saveOutput: outputStore(processEnv.get(`AGENT_RUN_NOTES`)),
       signal: controller.signal,
       async readText(path) {
         const text = await fs.readText(path)
