@@ -1,8 +1,10 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import type postgres from "postgres"
+import { RunMode, RunPlace } from "@domain/engine"
 import { PushKind } from "@server/engine-pushes/+lib.ts"
-import { failureHoldPush, nextFailureWait } from "./failure-pause.ts"
-import { RunStatus } from "./run.ts"
+import { failureHoldPush, holdOnTwoFailures, nextFailureWait } from "./failure-pause.ts"
+import { type Run, RunStatus } from "./run.ts"
 
 const LAST = `0195f0a0-0000-7000-8000-000000000002`
 const FIRST = `0195f0a0-0000-7000-8000-000000000001`
@@ -38,4 +40,48 @@ Deno.test(`the failure hold's push is urgent and names the account, the reason, 
     `Run ${FIRST} on no issue: failed`,
     `It starts leads of chatgpt again at 2026-12-06T10:00:00.000Z.`,
   ])
+})
+
+Deno.test(`holdOnTwoFailures skips cloud lead runs without querying SQL`, async () => {
+  let queried = false
+  const sql = (() => {
+    queried = true
+    return Promise.resolve([])
+  }) as unknown as postgres.Sql
+  let pushed = false
+  const push = () => {
+    pushed = true
+    return Promise.resolve({ ok: true as const })
+  }
+  const run: Run = {
+    id: LAST,
+    name: `cloud-lead`,
+    mode: RunMode.Lead,
+    model: `opus`,
+    effort: `medium`,
+    cwd: `/repo`,
+    deadlineSec: 3600,
+    budgetMicros: 1_000_000,
+    maxTurns: 50,
+    allow: [],
+    issue: `spy4x/seed#2`,
+    startedAt: new Date(`2026-12-06T09:00:00.000Z`),
+    endedAt: new Date(`2026-12-06T09:10:00.000Z`),
+    status: RunStatus.Failed,
+    activity: null,
+    costMicros: null,
+    turns: null,
+    result: null,
+    resumeId: null,
+    place: RunPlace.Cloud,
+  }
+  const outcome = await holdOnTwoFailures(
+    sql,
+    push as unknown as Parameters<typeof holdOnTwoFailures>[1],
+    run,
+    new Date(`2026-12-06T09:10:00.000Z`),
+  )
+  expect(outcome).toBeNull()
+  expect(queried).toBe(false)
+  expect(pushed).toBe(false)
 })
