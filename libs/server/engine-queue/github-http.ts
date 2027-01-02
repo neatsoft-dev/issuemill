@@ -497,11 +497,10 @@ export function githubHttp(
       const { status, headers, text } = await send(url, { accept, ...condition }, { signal })
       allowance?.saw(headers)
       const next = /<([^<>]*)>;\s*rel="next"/.exec(headers.get(`link`) ?? ``)?.[1]
+      // GitHub's 304 carries no `Link`, so the kept next page is used.
       if (status === 304 && known) {
-        // A list can gain a page while this one stays as it was.
-        const kept = { ...known, next: next ?? known.next }
-        keep(key, kept)
-        return kept
+        keep(key, known)
+        return known
       }
       const location = headers.get(`location`)
       // A renamed repository answers one.
@@ -511,7 +510,10 @@ export function githubHttp(
       }
       if (status < 200 || status > 299) throw new Refused(complaint(status, text)!, text)
       const etag = headers.get(`etag`)
-      if (etag) keep(key, { etag, text, next })
+      // A full last page can gain a next one, which neither its ETag nor a 304 shows.
+      const size = Number(url.searchParams.get(`per_page`))
+      const full = !next && size > 0 && JSON.parse(text).length >= size
+      if (etag && !full) keep(key, { etag, text, next })
       else drop(key)
       return { etag: etag ?? ``, text, next }
     }

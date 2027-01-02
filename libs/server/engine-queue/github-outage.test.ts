@@ -1,8 +1,10 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import { FakeTime } from "@std/testing/time"
 import { type Push, PushKind } from "@server/engine-pushes/+lib.ts"
 import { githubOutage } from "./github-outage.ts"
-import { GITHUB_REST_KEY, type RestShortage } from "./github-rest.ts"
+import { ghCli } from "./github.ts"
+import { GITHUB_REST_KEY, restAllowance, type RestShortage } from "./github-rest.ts"
 import { localTime } from "./standstill.ts"
 
 const START = Date.parse(`2027-01-02T05:00:00.000Z`)
@@ -114,4 +116,98 @@ Deno.test(`a database failure is one line without its text, and the next poll go
   state.down = false
   await poll(1, usedUp)
   expect(kept().pushed).toBe(true)
+})
+
+/**
+ * The dispatcher's own parts, once a minute: one REST read through `gh`, which shows no headers,
+ * refused while `refused` says so, then the outage poll.
+ */
+function wired() {
+  const marks = new Map<string, string>()
+  const pushes: Push[] = []
+  const allowance = restAllowance()
+  let down = true
+  const github = ghCli(
+    () =>
+      Promise.resolve(
+        down
+          ? { success: false, code: 1, stdout: ``, stderr: `gh: API rate limit exceeded` }
+          : { success: true, code: 0, stdout: `[]`, stderr: `` },
+      ),
+    undefined,
+    undefined,
+    allowance,
+  )
+  const poll = githubOutage({
+    shortage: () => allowance.shortage(),
+    marks: {
+      get: (key) => Promise.resolve(marks.get(key) ?? null),
+      set: (key, value) => Promise.resolve(void marks.set(key, value)),
+      clear: (key) => Promise.resolve(void marks.delete(key)),
+    },
+    announce: () => Promise.resolve(),
+    push: (push) => {
+      pushes.push(push)
+      return Promise.resolve({ sent: true, detail: `sent` })
+    },
+    now: () => new Date(),
+    log: () => {},
+  })
+  const minutes = async (time: FakeTime, count: number, refused: boolean) => {
+    down = refused
+    for (let i = 0; i < count; i++) {
+      await github.listMilestones(`acme/shop`).catch(() => {})
+      await poll()
+      time.tick(60_000)
+    }
+  }
+  return { allowance, pushes, minutes }
+}
+
+Deno.test(`a long outage without headers tells the owner once and names no time`, async () => {
+  using time = new FakeTime(START)
+  const { pushes, minutes } = wired()
+  await minutes(time, 40, true)
+  await minutes(time, 20, false)
+  expect(pushes.map(({ title }) => title)).toEqual([`Engine: GitHub requests used up`])
+  expect(pushes[0].body).not.toMatch(/\d:\d\d/)
+})
+
+Deno.test(`refusals without headers that stop within five minutes push nothing`, async () => {
+  using time = new FakeTime(START)
+  const { pushes, minutes } = wired()
+  await minutes(time, 3, true)
+  await minutes(time, 20, false)
+  expect(pushes).toEqual([])
+})
+
+Deno.test(`headers after guessed pauses give the one notice its time`, async () => {
+  using time = new FakeTime(START)
+  const { allowance, pushes, minutes } = wired()
+  await minutes(time, 3, true)
+  expect(pushes).toEqual([])
+  allowance.saw(
+    new Headers({ "x-ratelimit-remaining": `0`, "x-ratelimit-reset": `${RESET / 1000}` }),
+  )
+  await minutes(time, 57, true)
+  await minutes(time, 20, false)
+  const until = localTime(new Date(RESET), new Date(START))
+  expect(pushes.map(({ title }) => title)).toEqual([
+    `Engine: GitHub requests used up until ${until}`,
+  ])
+})
+
+Deno.test(`a reset from headers sooner than the guessed row's end still gets the notice`, async () => {
+  using time = new FakeTime(START)
+  const { allowance, pushes, minutes } = wired()
+  await minutes(time, 2, true)
+  const reset = Date.now() + 3 * 60_000
+  allowance.saw(
+    new Headers({ "x-ratelimit-remaining": `0`, "x-ratelimit-reset": `${reset / 1000}` }),
+  )
+  await minutes(time, 1, true)
+  const until = localTime(new Date(reset), new Date(START))
+  expect(pushes.map(({ title }) => title)).toEqual([
+    `Engine: GitHub requests used up until ${until}`,
+  ])
 })

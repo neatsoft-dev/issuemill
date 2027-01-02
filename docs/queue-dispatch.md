@@ -57,7 +57,7 @@ as GitHub's own refusal does, so a pull request whose reads were skipped is held
 Handoffs wait without caching an answer if checks hit the limit.
 
 `gh` prints no headers, so a refused call through it starts a pause of one minute. Each further
-refusal doubles it, to at most an hour, and a call that succeeds sets it back to one minute.
+refusal doubles it, to at most 5 minutes, and a call that succeeds sets it back to one minute.
 Refusals of calls sent together count once. A secondary rate limit starts no pause. A restarted
 process knows of no pause until its first refusal.
 
@@ -69,7 +69,10 @@ Each poll keeps the shortage in the `tick_push_marks` row `github_rest`
 (`libs/server/engine-queue/github-outage.ts`) and clears it at the reset. The import reads it. Only
 used-up REST requests make Now show "GitHub requests are used up until 06:20" and send the owner one
 push of kind notice per outage, tried again every 5 minutes if it did not go out. The push for
-[failed `gh` reads](queue-pushes.md#trouble-pushes) is not sent while REST is used up.
+[failed `gh` reads](queue-pushes.md#trouble-pushes) is not sent while REST is used up. A pause
+started without headers has no known reset, so nothing names one: Now says nothing of it, and the
+push, which then names none, goes out only if calls are still refused 5 minutes after the first
+refusal. Headers that arrive before that give the one push its time.
 
 The dispatcher logs each upcoming reset, GraphQL's and REST's, once. On the first poll at or after
 reset it requests a fresh pass, subject to the usual slot and rest limits. If a pass is running,

@@ -14,12 +14,16 @@ export const REST_LOW = 1000
 const DAY_MS = 86_400_000
 /** The first pause after a refusal that gives no reset; each further one doubles it. */
 const PAUSE_MS = 60_000
-const PAUSE_MAX_MS = 3_600_000
+export const PAUSE_MAX_MS = 300_000
 
 /** A low allowance, until GitHub gives it back at `reset`, in milliseconds. */
 export interface RestShortage {
   reset: number
   usedUp: boolean
+  /** No headers gave the reset: `reset` is only the end of a pause, never a time to announce. */
+  guessed?: boolean
+  /** Guessed, and still refused {@link PAUSE_MAX_MS} after the first refusal. */
+  lasting?: boolean
 }
 
 /** One of the account's allowances, as one process knows it. */
@@ -28,8 +32,8 @@ export interface RestAllowance {
   saw(headers: Headers): void
   /**
    * A call is being sent. Tell the answer whether GitHub refused it for the spent hour or it
-   * succeeded. A refusal that no headers explained starts a pause, which grows with each further
-   * one until a success; calls sent together are refused as one.
+   * succeeded. A refusal that no headers explained starts a pause, which doubles with each further
+   * one until a success, to at most {@link PAUSE_MAX_MS}; calls sent together are refused as one.
    */
   sending(): (refused: boolean) => void
   /** When calls may go on; a past time or 0 when they may now. */
@@ -50,6 +54,10 @@ export function restAllowance(resource: `core` | `graphql` = `core`): RestAllowa
   let last = { remaining: Infinity, reset: 0 }
   let pause = 0
   let pauses = 0
+  /** When the first refusal of the current row of guessed pauses came. */
+  let since = 0
+  /** The latest reset an answer with nothing left gave. */
+  let known = 0
   return {
     saw(headers) {
       const count = (name: string) => {
@@ -61,7 +69,10 @@ export function restAllowance(resource: `core` | `graphql` = `core`): RestAllowa
       // Searches, GraphQL and the rest have allowances of their own.
       if ((headers.get(`x-ratelimit-resource`) ?? `core`) !== resource) return
       if (Number.isNaN(remaining) || !plausibleReset(reset)) return
-      if (remaining === 0) retryAt = Math.max(retryAt, reset)
+      if (remaining === 0) {
+        known = Math.max(known, reset)
+        retryAt = Math.max(retryAt, reset)
+      }
       // Answers to calls sent together arrive in any order.
       if (reset > last.reset || (reset === last.reset && remaining < last.remaining)) {
         last = { remaining, reset }
@@ -73,6 +84,7 @@ export function restAllowance(resource: `core` | `graphql` = `core`): RestAllowa
         if (!refused) pause = 0
         else if (before === pauses && Date.now() >= retryAt) {
           pauses++
+          if (!pause) since = Date.now()
           pause = Math.min(pause * 2 || PAUSE_MS, PAUSE_MAX_MS)
           retryAt = Date.now() + pause
         }
@@ -81,7 +93,12 @@ export function restAllowance(resource: `core` | `graphql` = `core`): RestAllowa
     retryAt: () => retryAt,
     shortage() {
       const now = Date.now()
-      if (now < retryAt) return { reset: retryAt, usedUp: true }
+      if (now < known) return { reset: retryAt, usedUp: true }
+      if (now < retryAt) {
+        // `retryAt - pause` is when the latest refusal came.
+        const lasting = retryAt - pause - since >= PAUSE_MAX_MS
+        return { reset: retryAt, usedUp: true, guessed: true, lasting }
+      }
       return now < last.reset && last.remaining < REST_LOW
         ? { reset: last.reset, usedUp: false }
         : null
@@ -114,7 +131,13 @@ export function pausedRest(execute: Exec, allowance: RestAllowance): Exec {
 
 /** The `tick_push_marks` key of the current shortage, which `github-outage.ts` writes. */
 export const GITHUB_REST_KEY = `github_rest`
-const KeptShortage = type({ reset: `number`, usedUp: `boolean`, pushed: `boolean` })
+const KeptShortage = type({
+  reset: `number`,
+  usedUp: `boolean`,
+  pushed: `boolean`,
+  "guessed?": `boolean`,
+  "lasting?": `boolean`,
+})
 /** A shortage as its row keeps it; `pushed` once the owner was told. */
 export type KeptShortage = typeof KeptShortage.infer
 

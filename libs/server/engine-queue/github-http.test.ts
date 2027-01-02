@@ -1117,15 +1117,21 @@ Deno.test(`an unchanged first page of issues still leads to the second`, async (
   expect(sent.map(({ url }) => url)).toEqual([LIST, NEXT, LIST, NEXT])
 })
 
-Deno.test(`an unchanged page that names a next page now is followed`, async () => {
-  const { exec } = http(
-    rows([2], `"1"`),
-    new Response(null, { status: 304, headers: linked(NEXT) }),
+Deno.test(`a full last page is read fresh, so the next page it gains is found`, async () => {
+  const full = range(2, 102, (n) => n)
+  const { exec, sent } = http(
+    rows(full, `"1"`),
+    rows(full, `"1"`, NEXT),
     rows([1], `"2"`),
+    unchanged(),
+    unchanged(),
   )
   const github = ghCli(exec)
-  expect(await numbers(github.listIssues(REPO))).toEqual([2])
-  expect(await numbers(github.listIssues(REPO))).toEqual([2, 1])
+  expect(await numbers(github.listIssues(REPO))).toEqual(full)
+  expect(await numbers(github.listIssues(REPO))).toEqual([...full, 1])
+  // Full but no longer the last, the first page is revalidated again.
+  expect(await numbers(github.listIssues(REPO))).toEqual([...full, 1])
+  expect(asked(sent)).toEqual([null, null, null, `"1"`, `"2"`])
 })
 
 Deno.test(`a failure on the second page of issues fails the whole list`, async () => {

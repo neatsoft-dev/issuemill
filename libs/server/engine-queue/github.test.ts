@@ -3186,7 +3186,7 @@ for (
     return { state, allowance, read, wait }
   }
 
-  Deno.test(`${name} pause without headers doubles to an hour and starts over after a success`, async () => {
+  Deno.test(`${name} pause without headers doubles to 5 minutes and starts over after a success`, async () => {
     using time = new FakeTime(NOW)
     const { state, wait, read } = refusing()
     const minutes = []
@@ -3195,7 +3195,7 @@ for (
       minutes.push(ms / 60_000)
       time.tick(ms)
     }
-    expect(minutes).toEqual([1, 2, 4, 8, 16, 32, 60, 60])
+    expect(minutes).toEqual([1, 2, 4, 5, 5, 5, 5, 5])
     state.down = false
     await read()
     state.down = true
