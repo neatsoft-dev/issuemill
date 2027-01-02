@@ -267,7 +267,9 @@ either side reaches 300 files, the PR also gets the base update. A failed compar
 moved during the migration check, holds the PR.
 
 The main watch cancels older pending or running push builds only after matching the newest push
-to GitHub's main tip. It leaves deployments, other workflows and unknown steps alone.
+to GitHub's main tip. Until that push is green, the oldest unfinished build keeps running, so main
+still gets results when merges come faster than CI. It leaves deployments, other workflows and
+unknown steps alone.
 
 The fix of a red main goes first. Then comes the pull request whose review passed first.
 The first gate marker sets its place, so a later marker does not cost it that place.
