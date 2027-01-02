@@ -211,7 +211,7 @@ test.describe("the operator's Now", () => {
       const github = page.context().waitForEvent(`page`)
       await page.keyboard.press(`o`)
       const tab = await github
-      expect(tab.url()).toMatch(/^https:\/\/github\.com\//)
+      await expect(tab).toHaveURL(/^https:\/\/github\.com\//)
       await tab.close()
       await page.keyboard.press(`Enter`)
       await expect(page).toHaveURL(/\/runs\/[0-9a-f-]{36}$/)

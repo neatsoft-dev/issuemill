@@ -4,8 +4,18 @@ This page runs the Playwright specs in `e2e/` and says which of them CI runs, an
 
 You need:
 
-- A container tool: Podman, or Docker with `CONTAINER_PROVIDER=docker`.
-- The Chromium of the pinned Playwright.
+- A container tool, installed and running: Podman or Docker. `e2e:local` takes the one that is
+  installed, and Podman when both are; `CONTAINER_PROVIDER` names another choice.
+- `curl` and `openssl`.
+- The Chromium of the pinned Playwright: `deno task e2e:browser`. `E2E_CHROMIUM` names another
+  Chromium binary to use instead.
+- For every spec but the website's, a system that resolves `app.localhost`. Many do by themselves.
+  Where `getent hosts app.localhost` prints nothing, `e2e:local` stops and asks for this line in
+  `/etc/hosts`:
+
+  ```text
+  127.0.0.1 app.localhost
+  ```
 
 ## Run them
 

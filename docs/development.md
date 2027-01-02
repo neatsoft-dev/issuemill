@@ -5,6 +5,21 @@ themselves are in [`deno.jsonc`](../deno.jsonc).
 
 To run the stack for the first time, follow [Run the local stack](local-stack.md).
 
+## What a new machine needs
+
+- **`deno task check`** needs the Deno version of `Dockerfile.base`, Git, `rsync` and the `en_US.UTF-8`
+  locale. Another Deno can format differently and fail `fmt:check`. Two image tests also need
+  `vips` with its AVIF encoder. Without them the check skips both tests and prints a line that
+  starts with `Skipped:`; CI runs them always. On Debian or Ubuntu:
+
+  ```sh
+  sudo apt-get install rsync locales libvips-tools libheif-plugin-aomenc
+  sudo localedef -i en_US -f UTF-8 en_US.UTF-8
+  ```
+
+- **`deno task e2e:local`** needs a container tool, a Chromium and a name that resolves:
+  [Run the browser tests](browser-tests.md) lists them.
+
 ## Tasks
 
 | Task                         | What it does                                                                                    |

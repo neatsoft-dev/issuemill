@@ -944,6 +944,11 @@ export function failuresOf(output: string): string {
   return kept.flat().join(`\n`).replace(/\n{3,}/g, `\n\n`).trim()
 }
 
+/** What a test file says it skipped on this machine: the lines it prints that start `Skipped: `. */
+export function skipNotes(output: string): string[] {
+  return output.replace(ANSI, ``).split(`\n`).filter((line) => line.startsWith(`Skipped: `))
+}
+
 /**
  * The locale every test run gets, whatever the machine's, so a test that formats through the
  * default locale sees the same result everywhere. CI's image sets no locale: `Intl` formats as
@@ -1388,6 +1393,7 @@ async function runAll(
       return 1
     }
   }
+  if (!verbose) { for (const note of skipNotes(output)) console.log(note) }
   const totals = totalsOf(output)
   const seconds = Math.round((performance.now() - started) / 1000)
   const counts = `${totals.passed} passed (${totals.steps} steps) | ${totals.failed} failed` +
