@@ -844,15 +844,6 @@ describe(`Now's rows`, () => {
     }
   })
 
-  it(`truncates a long project name on the text element and not on the column`, async () => {
-    await mount({ overview: overview({ running: [running({ issue: `o/shop#42` })] }) })
-    const name = [...one(`now-running-row`)!.querySelectorAll(`span[dir="auto"]`)]
-      .find((s) => s.textContent === `shop`)!
-    expect(name.classList.contains(`truncate`)).toBe(true)
-    expect(name.classList.contains(`max-w-[6.5rem]`)).toBe(true)
-    expect(name.classList.contains(`sm:max-w-[10rem]`)).toBe(true)
-  })
-
   it(`leads a running row with no issue with its project alone, no number`, async () => {
     await mount({
       overview: overview({ running: [running({ issue: null, title: null, mode: 1 })] }),

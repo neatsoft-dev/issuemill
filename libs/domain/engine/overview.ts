@@ -433,9 +433,9 @@ export interface SettingChanges {
 export const MAX_NOW_NOTE = 200
 
 /**
- * A progress note as Now's "Now:" line shows it: its whitespace, line breaks included, collapsed to
- * single spaces, then cut to {@link MAX_NOW_NOTE} characters with an ellipsis. An empty note is
- * `null`, as is none.
+ * A progress note as Now's progress note line shows it: its whitespace, line breaks included,
+ * collapsed to single spaces, then cut to {@link MAX_NOW_NOTE} characters with an ellipsis. An
+ * empty note is `null`, as is none.
  */
 export function nowNote(detail: string | null): string | null {
   const line = (detail ?? ``).replace(/\s+/g, ` `).trim()

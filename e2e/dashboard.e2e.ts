@@ -447,6 +447,8 @@ test.describe("the operator's Now", () => {
             return spans.find((s) => /^\$\d+\.\d{2}$/.test(s.textContent?.trim() ?? ``))!
               .getBoundingClientRect()
           }
+          const longName = [...find(`Long ${t}`).querySelectorAll(`span`)]
+            .find((s) => s.textContent === `very-long-repository-name-that-overflows`)!
           return {
             titles: [
               titleOf(find(`Short ${t}`)).left,
@@ -458,18 +460,21 @@ test.describe("the operator's Now", () => {
               costOf(find(`Long ${t}`)).right,
               costOf(find(`$1.50`)).right,
             ],
+            longTruncated: longName.scrollWidth > longName.clientWidth &&
+              longName.clientWidth <= 161,
           }
         }, tag)
       const desktop = await measureDesktop()
+      expect(desktop.longTruncated).toBe(true)
       expect(Math.abs(desktop.titles[0] - desktop.titles[1])).toBeLessThanOrEqual(1)
       expect(Math.abs(desktop.titles[0] - desktop.titles[2])).toBeLessThanOrEqual(1)
       expect(Math.abs(desktop.costs[0] - desktop.costs[1])).toBeLessThanOrEqual(1)
       expect(Math.abs(desktop.costs[0] - desktop.costs[2])).toBeLessThanOrEqual(1)
 
-      // Phone 390 px: no sideways scroll, costs share right edge.
+      // Phone 390 px: no sideways scroll, long name truncated, costs share right edge.
       await page.setViewportSize({ width: 390, height: 844 })
       expect(await overflow(page)).toBeLessThanOrEqual(0)
-      const phoneCosts = await page.evaluate((t) => {
+      const phone = await page.evaluate((t) => {
         const rows = [...document.querySelectorAll(`[data-e2e=now-running-row]`)]
         const find = (needle: string) => rows.find((r) => r.textContent?.includes(needle))!
         const costOf = (row: Element) => {
@@ -477,16 +482,22 @@ test.describe("the operator's Now", () => {
           return spans.find((s) => /^\$\d+\.\d{2}$/.test(s.textContent?.trim() ?? ``))!
             .getBoundingClientRect().right
         }
-        return [
-          costOf(find(`Short ${t}`)),
-          costOf(find(`Long ${t}`)),
-          costOf(find(`$1.50`)),
-        ]
+        const longName = [...find(`Long ${t}`).querySelectorAll(`span`)]
+          .find((s) => s.textContent === `very-long-repository-name-that-overflows`)!
+        return {
+          costs: [
+            costOf(find(`Short ${t}`)),
+            costOf(find(`Long ${t}`)),
+            costOf(find(`$1.50`)),
+          ],
+          longTruncated: longName.scrollWidth > longName.clientWidth && longName.clientWidth <= 105,
+        }
       }, tag)
-      expect(Math.abs(phoneCosts[0] - phoneCosts[1])).toBeLessThanOrEqual(1)
-      expect(Math.abs(phoneCosts[0] - phoneCosts[2])).toBeLessThanOrEqual(1)
+      expect(phone.longTruncated).toBe(true)
+      expect(Math.abs(phone.costs[0] - phone.costs[1])).toBeLessThanOrEqual(1)
+      expect(Math.abs(phone.costs[0] - phone.costs[2])).toBeLessThanOrEqual(1)
 
-      // Project page omits the project name and keeps costs aligned.
+      // Project page omits the project name.
       await gotoApp(
         page,
         `/projects/very-long-repository-name-that-overflows`,
