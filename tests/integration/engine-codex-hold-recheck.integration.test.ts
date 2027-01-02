@@ -4,12 +4,8 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { Provider } from "@domain/engine"
 import { holdRecheck, holdStore } from "@server/engine-queue/+lib.ts"
 import type { RateLimitsRead } from "@server/engine-runs/+lib.ts"
-import {
-  QUOTA_POOL_ALL,
-  QuotaSource,
-  readQuotaHistory,
-  recordQuota,
-} from "@server/engine-runs/quota-history.ts"
+import { QUOTA_POOL_ALL, QuotaSource, recordQuota } from "@server/engine-runs/quota-history.ts"
+import { readQuotaPools } from "@server/engine-runs/quota-pools.ts"
 import { accountInGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
@@ -178,7 +174,8 @@ Deno.test(`#3200 a hold and live alias share one refill without leaking account 
     expect(state.calls).toHaveLength(1)
     const [group] = await sql`SELECT group_id FROM account_groups WHERE account = 'alias'`
     const scope = { groups: new Set<string>([group.group_id]), unassigned: false }
-    expect((await readQuotaHistory(sql, scope, NOW)).map((row) => row.account)).toEqual([`alias`])
+    expect((await readQuotaPools(sql, scope, NOW)).pools.map((pool) => pool.accounts))
+      .toEqual([[`alias`]])
   }))
 
 for (const change of [`hold`, `subscription`, `provider`, `account`]) {

@@ -75,7 +75,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `test:runtimes`              | The API, the worker and the website on Deno, Node and Bun, against a running Postgres and Valkey ([policy](runtime-policy.md)) |
 | `e2e`                        | Browser tests against the stack `dev` started ([guide](browser-tests.md))                       |
 | `e2e:local`                  | The same browser tests against a stack of their own; `e2e/limits.e2e.ts` runs that spec only, `e2e/mpa/site.mpa.ts` a website spec ([busy machine](#one-spec-on-a-busy-machine)) |
-| `screens`                    | Screenshots of one route in two languages, two themes and three widths, signed in as nobody, a user, an operator or an administrator with `--as`, or a page that needs data first with `--setup <name>` ([guide](browser-tests.md#look-at-a-screen)) |
+| `screens`                    | Screenshots of one route in two languages, two themes and three widths, signed in as nobody, a user, an operator or an administrator with `--as`, or a page that needs data first with `--setup <name>`; `--once` saves one, `--with <spec>` runs a spec on the same stack ([guide](browser-tests.md#look-at-a-screen)) |
 | `e2e:browser`                | Installs the Chromium of the pinned Playwright; stops a stalled download after ten minutes      |
 | `e2e:report`                 | Opens the report of the last browser test run                                                   |
 | `load`, `load:group`         | Load tests against the local stack ([capacity](capacity.md))                                    |

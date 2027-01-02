@@ -165,26 +165,53 @@ disappears or changes login during the read, the dispatcher discards the reply.
   ignores replays at the same instant and readings that omit its known reset. Distinct ordinary
   readings in the same millisecond keep their write order. When history rejects a reading, the
   account keeps its previous usage and any hold stays in place.
-- **Scope.** A read returns only offered accounts of the caller's groups, under their own names,
-  never the subscription's. Accounts of no group, or of a deleted one, need an administrator's
-  scope. No screen or API reads it yet.
 - **Retention.** A sample is kept for seven days after `last_at`; reads leave older ones out and the
   nightly cleanup deletes them. A row holds no credential, prompt, run, project or group.
 
+#### Reading the history
+
+`GET /api/engine/quota` (`readQuotaPools`, `libs/server/engine-runs/quota-pools.ts`) answers
+`{ now, pools }`: one row per subscription and model pool, never one per alias. Anyone below
+operator gets 404. No screen reads it yet.
+
+- **Who sees what.** `?group=<id>` and the viewer's groups choose the accounts, as on
+  [Limits](limits-page.md). `accounts` names the offered accounts in that scope that share the
+  allowance. Accounts of no group, or of a deleted one, need an administrator. The
+  subscription's key can be the name of a hidden account, so the answer leaves it out. It does not
+  say that hidden accounts share the allowance either.
+- **Weekly comparison.** `compareWeek` (`libs/domain/engine/quota-week.ts`) is the calculation that
+  places runs. Every row uses the same server time, `now`. `elapsed` is the percent of the plain
+  seven days gone. `expected` is the percent an even pace would have used, counted from the
+  confirmed refill and with promotions. `pace` is the percent per hour the
+  [ranking](queue-limits.md#the-ranking) uses, 0 when on or ahead of pace.
+- **State.** `state` is 1 for a current reading, 2 for a stale one (more than 15 minutes old, dated
+  in the future or past its reset), 3 for a reset that is unknown or more than a week ahead and 4
+  for no reading in seven days. Only a current reading has `expected` and `pace`; the others have
+  `null`, never 0. Each pool the provider reports has a row, also when it has no reading.
+- **Later times.** `reading` holds the last reading's time, percent and expected reset, the
+  confirmed refill and the week's promotions. Pass it to `compareWeek` with a later time to update
+  the row without another read. A promotion appears once it has started, so that takes a new read.
+- **History.** `history` lists seven days of stretches, oldest first, each with `firstAt`, `lastAt`,
+  the exact percent, the expected reset and whether the provider confirmed a refill at `firstAt`. A
+  passed deadline is not a refill. Times between two stretches had no reading. A stretch does not
+  say when the equal readings inside it were made.
+
+The read only queries the database. It asks no provider, starts no run and changes no account.
+
 #### Weekly promotions
 
-The server can pass a fourth argument to `readQuotaHistory`, an array of `QuotaPromotion` records.
+The server can pass a fourth argument to `readQuotaPools`, an array of `QuotaPromotion` records.
 It defaults to empty. Supply only a provider confirmation (`evidence: "provider"`) or a promotion
 explicitly recorded by the operator (`"explicit"`). A possible reset or a change in usage is
 insufficient. Each record names the provider, verified primary login (`subscription`) and exact
 pool, with `start` and `end` dates, a finite allowance `multiplier` above one and a
 `providerAdjusted` flag. Set it to true if the percentage already includes the benefit.
 
-The timeline's `promotion` gives the extra allowance only while active, from the inclusive start
-to the exclusive end, clipped to the current week and its latest confirmed refill. Identical terms
-count once. Conflicting active terms, an already adjusted reading or an unknown, expired or
-implausible reset yield `null` (ordinary allowance). Percentages stay as reported. A multiplier
-applies only within the returned interval, never to cumulative usage for the whole week.
+`reading.promotions` lists those that started by the read, ended ones included, clipped to the
+current week and its latest confirmed refill. Identical terms count once, and a reading that already
+includes the benefit adds none. Conflicting terms give `null`: the pace is then unknown and
+dispatch gives the account no urgency. Percentages stay as reported. A multiplier applies only
+within its interval, never to cumulative usage for the whole week.
 
 ### The start lock
 

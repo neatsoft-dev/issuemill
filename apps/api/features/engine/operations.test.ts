@@ -19,6 +19,8 @@ import {
   type ProjectCheck,
   type RunStop,
   type WaitingAnswer,
+  type WeeklyDecision,
+  type WeeklyIdea,
   type WorkstationCpu,
 } from "@domain/engine"
 import { canSteerEngine, UserMFAStatus, UserRole } from "@domain/identity"
@@ -59,6 +61,8 @@ import {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWeeklyIdeaAnswerCommand,
+  EngineWeeklyIdeaUndoCommand,
   EngineWorkstationCpuSetCommand,
 } from "../../cqrs/commands.ts"
 import { createSessionGate } from "../../cqrs/session-gate.ts"
@@ -88,6 +92,8 @@ import {
   createEnginePushTestHandler,
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
+  createEngineWeeklyIdeaAnswerHandler,
+  createEngineWeeklyIdeaUndoHandler,
   createEngineWorkstationCpuSetHandler,
 } from "./handlers.ts"
 import { createEngineOperations, engineOperationsOnBuses } from "./operations.ts"
@@ -136,6 +142,33 @@ const RETRY_OUTCOMES: Record<string, `retried` | `invalid` | `busy`> = {
   [BUSY_TURN]: `busy`,
   [THEIR_TURN]: `retried`,
 }
+const IDEA_ID = `01a1cc62-8ac8-75b4-ba95-0229c4531001`
+/** An idea whose other answer was given already. */
+const ANSWERED_IDEA = `01a1cc62-8ac8-75b4-ba95-0229c4531002`
+const IDEA: WeeklyIdea = {
+  id: IDEA_ID,
+  position: 0,
+  issue: `spy4x/seed#7`,
+  project: `seed`,
+  title: `Add a dark theme`,
+  excerpt: `People read at night.`,
+  url: `https://github.com/spy4x/seed/issues/7`,
+  priority: `p4-low`,
+  decision: null,
+  decidedAt: null,
+  skipUntil: null,
+  syncStatus: null,
+  syncAction: null,
+  syncError: null,
+  syncedAt: null,
+}
+/** What the weekly store answers for `id`, its idea changed by `over`. */
+const weeklyOutcome = (id: string, over: Partial<WeeklyIdea>) =>
+  id === GONE
+    ? { outcome: `not_found` as const }
+    : id === ANSWERED_IDEA
+    ? { outcome: `answered` as const }
+    : { outcome: `saved` as const, idea: { ...IDEA, ...over } }
 const TEST_PUSH_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530f01`
 const STOP_NOW: RunStop = { askedAt: NOW.toISOString(), deadline: null, now: true }
 
@@ -207,6 +240,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const reviewed = new Set<string>()
   const ceilingSets: [number, number, Audit][] = []
   const testPushes: [Audit, Date][] = []
+  const weeklyAnswers: unknown[][] = []
   const cpuSets: [WorkstationCpu, WorkstationCpu, Audit][] = []
   const loadLimitSets: [LoadLimits, LoadLimits, Audit][] = []
   const prioritySets: [Priorities, Priorities, Audit, GroupScope, Date][] = []
@@ -554,6 +588,20 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
         detail: null,
       })
     },
+    answerWeeklyIdea: (
+      id: string,
+      decision: WeeklyDecision,
+      actor: Audit,
+      scope: GroupScope,
+      at: Date,
+    ) => {
+      weeklyAnswers.push([id, decision, actor, scope, at])
+      return Promise.resolve(weeklyOutcome(id, { decision, decidedAt: at.toISOString() }))
+    },
+    undoWeeklyIdea: (id: string, actor: Audit, scope: GroupScope) => {
+      weeklyAnswers.push([id, `undo`, actor, scope])
+      return Promise.resolve(weeklyOutcome(id, {}))
+    },
     setCeiling: (value: number, expected: number, actor: Audit) => {
       ceilingSets.push([value, expected, actor])
       const current = ceiling
@@ -631,6 +679,8 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineWorkstationCpuSetCommand, createEngineWorkstationCpuSetHandler(dependencies))
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
   bus.register(EnginePushTestCommand, createEnginePushTestHandler(dependencies))
+  bus.register(EngineWeeklyIdeaAnswerCommand, createEngineWeeklyIdeaAnswerHandler(dependencies))
+  bus.register(EngineWeeklyIdeaUndoCommand, createEngineWeeklyIdeaUndoHandler(dependencies))
   const logged: unknown[][] = []
   const route = createCallRoute({
     operations: engineOperationsOnBuses({ commandBus: bus, keptPages: noKeptPages }),
@@ -676,9 +726,11 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     loadLimitSets,
     prioritySets,
     testPushes,
+    weeklyAnswers,
     logged,
     writes: () => [
       testPushes,
+      weeklyAnswers,
       answers,
       undos,
       stops,
@@ -751,6 +803,8 @@ describe(`engine operations`, () => {
       setWorkstationCpu: () => Promise.reject(new Error(`not sent`)),
       setPriorities: () => Promise.reject(new Error(`not sent`)),
       requestTestPush: () => Promise.reject(new Error(`not sent`)),
+      answerWeeklyIdea: () => Promise.reject(new Error(`not sent`)),
+      undoWeeklyIdea: () => Promise.reject(new Error(`not sent`)),
     })
     expect(Object.entries(operations).map(([name, { kind }]) => [name, kind])).toEqual([
       [`engine.answer`, `command`],
@@ -777,6 +831,8 @@ describe(`engine operations`, () => {
       [`engine.workstation_cpu.set`, `command`],
       [`engine.priorities.set`, `command`],
       [`engine.push.test`, `command`],
+      [`engine.weekly_idea.answer`, `command`],
+      [`engine.weekly_idea.undo`, `command`],
     ])
   })
 
@@ -916,6 +972,8 @@ const WRITES = [
   [`engine.load_limits.set`, json({ value: { ...LIMITS, pressure: 60 }, expected: LIMITS })],
   [`engine.priorities.set`, json({ value: { ...PRIORITIES, waitHours: 0 }, expected: PRIORITIES })],
   [`engine.push.test`, json({})],
+  [`engine.weekly_idea.answer`, json({ id: IDEA_ID, decision: `approve` })],
+  [`engine.weekly_idea.undo`, json({ id: IDEA_ID })],
 ] as const
 
 describe(`engine operations need the administrator role`, () => {
@@ -2576,6 +2634,68 @@ describe(`engine.priorities.set over POST /api/call`, () => {
     const short = prioritiesBody({ ...PRIORITIES, order: [`seed`] })
     expect(await refusal(await call(`engine.priorities.set`, short)))
       .toMatchObject(refused(400, `PRIORITIES_INVALID`))
+  })
+})
+
+describe(`engine.weekly_idea over POST /api/call`, () => {
+  it(`hands the decision, the caller and their scope to the store, and answers the idea`, async () => {
+    const { call, weeklyAnswers } = harness()
+    const body = json({ id: IDEA_ID, decision: `approve` })
+    const response = await call(`engine.weekly_idea.answer`, body)
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({
+      result: { ...IDEA, decision: `approve`, decidedAt: NOW.toISOString() },
+    })
+    expect(weeklyAnswers).toEqual([[
+      IDEA_ID,
+      `approve`,
+      { userId: USER, requestId: expect.any(String) },
+      expect.anything(),
+      NOW,
+    ]])
+  })
+
+  it(`takes an answer back and answers the idea unanswered`, async () => {
+    const { call, weeklyAnswers } = harness()
+    const response = await call(`engine.weekly_idea.undo`, json({ id: IDEA_ID }))
+
+    expect(await response.json()).toEqual({ result: IDEA })
+    expect(weeklyAnswers.map(([id, action]) => [id, action])).toEqual([[IDEA_ID, `undo`]])
+  })
+
+  it(`answers 400 WEEKLY_IDEA_INVALID for a payload that is no answer, and writes nothing`, async () => {
+    const { call, weeklyAnswers } = harness()
+    const bodies = [
+      `null`,
+      json({ id: IDEA_ID }),
+      json({ id: `1`, decision: `approve` }),
+      json({ id: IDEA_ID, decision: `undo` }),
+      json({ id: IDEA_ID, decision: `skip`, until: `2099-01-01` }),
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.weekly_idea.answer`, body)), body)
+        .toMatchObject(refused(400, `WEEKLY_IDEA_INVALID`))
+    }
+    expect(weeklyAnswers).toEqual([])
+  })
+
+  it(`answers 404 for an idea that is not there, or an Undo of no UUID`, async () => {
+    const { call } = harness()
+    const answer = json({ id: GONE, decision: `skip` })
+    expect(await refusal(await call(`engine.weekly_idea.answer`, answer)))
+      .toMatchObject(refused(404, `WEEKLY_IDEA_NOT_FOUND`))
+    for (const body of [json({ id: GONE }), json({ id: `1` }), `null`]) {
+      expect(await refusal(await call(`engine.weekly_idea.undo`, body)), body)
+        .toMatchObject(refused(404, `WEEKLY_IDEA_NOT_FOUND`))
+    }
+  })
+
+  it(`answers 409 WEEKLY_IDEA_ANSWERED when the idea has the other answer`, async () => {
+    const { call } = harness()
+    const body = json({ id: ANSWERED_IDEA, decision: `skip` })
+    expect(await refusal(await call(`engine.weekly_idea.answer`, body)))
+      .toMatchObject(refused(409, `WEEKLY_IDEA_ANSWERED`))
   })
 })
 

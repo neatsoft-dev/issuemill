@@ -13,7 +13,7 @@ const root = new URL("../", import.meta.url)
 const ARROWS = /[→←⟶⟵⇒⇐]/
 
 /** Pages whose words are in English in every language, until they join the translation catalog. */
-const ENGLISH_ONLY = [/libs\/ui\/digests-screen\.tsx$/, /libs\/ui\/limits-text\.ts$/]
+const ENGLISH_ONLY = [/libs\/ui\/history-parts\.tsx$/, /libs\/ui\/limits-text\.ts$/]
 
 /** `line` without a `//` comment at its end; a `//` inside a string stays, as in `https://`. */
 function code(line: string): string {

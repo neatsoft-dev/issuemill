@@ -95,6 +95,7 @@ export {
   RELEASE_STOPPED,
   saveLandings,
 } from "./landed.ts"
+export { hostLibraryUnlinkDeps, hourlyLibraryUnlinks } from "./library-unlink.ts"
 export { hostLibraryUpgradeDeps, hourlyLibraryUpgrades } from "./library-upgrade.ts"
 export { hostLiveRedDeps, liveRedMains, liveRepos, sqlRedStore } from "./live-red-main.ts"
 export { type LoadSignals, machineSignals, PRESSURE_FILE } from "./load-hold.ts"

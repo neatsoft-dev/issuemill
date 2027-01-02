@@ -17,6 +17,11 @@ This cap overrides the pre-review timing below except for library bumps. Leave r
 languages and widths, and walks of other callers to CI where covered. Schedule the rest
 as a separate step after first review and before merge. Reviewers still check independently.
 
+Where the repository has it, one command does the run and the walk on one stack:
+`deno task screens <route> --once --with e2e/<spec>.e2e.ts`. Every other `e2e:local` or `screens`
+call starts a new stack. An offline spec ([the two passes](browser-tests.md#the-two-passes)) also
+builds the SPA's image.
+
 ## Checks lines for engine:facts
 
 - Each bullet under "Checks" names one fact and ends with `(fact: <name>) (at <short head>)`.

@@ -566,6 +566,7 @@ const Texted = type({
   title: `string`,
   "body?": `string | null`,
   author: Login,
+  "labels?": type({ name: `string` }).array(),
   "mergedAt?": Time.or(`null`),
   "closedAt?": Time.or(`null`),
   "mergeCommit?": type({ oid: `string` }).or(`null`),
@@ -584,6 +585,8 @@ export interface Texted {
   closedAt: string | null
   /** The commit a PR merged as on its base branch; `null` for an issue or when GitHub names none. */
   mergeCommit: string | null
+  /** An issue's labels, where the list asked for them. */
+  labels?: string[]
 }
 
 /** An open issue as {@link THREAD_FIELDS} gives it. */
@@ -854,7 +857,8 @@ const CLAIM_ACTIVITY_QUERY = `query($owner: String!, $name: String!, $number: In
         }
       }
       closedByPullRequestsReferences(first: 10, includeClosedPrs: false) {
-        nodes { number state createdAt updatedAt author { login } repository { nameWithOwner } }
+        nodes { number state createdAt updatedAt author { login }
+          repository { nameWithOwner } headRefName isCrossRepository }
       }
     }
   }
@@ -885,6 +889,8 @@ const ClaimActivityAnswer = type({
             state: `string`,
             createdAt: `string`,
             updatedAt: `string`,
+            "headRefName?": `string`,
+            "isCrossRepository?": `boolean`,
             author: type({ login: `string` }).or(`null`),
             repository: { nameWithOwner: `string` },
           }).array(),
@@ -906,10 +912,11 @@ export interface ClaimActivity {
   /**
    * The pull requests GitHub links as closing it (the first 10, merged and closed ones left out),
    * as `owner/repo#n`, with their author's login (`null` for a deleted account), last update and
-   * creation time.
+   * creation time, and `head`, the branch of one from its own repository (no fork).
    */
   closing: {
     ref: string
+    head?: string
     open: boolean
     author: string | null
     updatedAt: string
@@ -2370,6 +2377,7 @@ export function ghCli(
       const { issue } = data.repository
       const closing = (issue.closedByPullRequestsReferences?.nodes ?? []).map((pr) => ({
         ref: `${pr.repository.nameWithOwner}#${pr.number}`,
+        ...(pr.isCrossRepository === false && pr.headRefName && { head: pr.headRefName }),
         open: pr.state === `OPEN`,
         author: pr.author?.login ?? null,
         updatedAt: pr.updatedAt,
@@ -3014,8 +3022,11 @@ export function ghCli(
     async allOpenIssueTexts(repo) {
       const [checked] = parts(`${repo}#1`)
       const list = [`issue`, `list`, `-R`, checked, `--state`, `open`, `--author`, install().owner]
-      list.push(`--limit`, `${ALL_OPEN_MAX}`, `--json`, `number,title,body,author`)
-      return (await gh(list, Texted.array())).map(texted)
+      list.push(`--limit`, `${ALL_OPEN_MAX}`, `--json`, `number,title,body,author,labels`)
+      return (await gh(list, Texted.array())).map((item) => ({
+        ...texted(item),
+        ...(item.labels && { labels: item.labels.map((label) => label.name) }),
+      }))
     },
     async ownIssueThreads(repo) {
       const [checked] = parts(`${repo}#1`)

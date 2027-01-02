@@ -222,6 +222,10 @@ export default {
   "Reason.CEILING_CHANGED":
     "El tope de ejecuciones principales cambió desde que abriste esta página. No se guardó nada.",
   "Reason.CEILING_INVALID": "Elige un número entero del 0 al 99; 0 es sin tope. No se guardó nada.",
+  "Reason.WEEKLY_IDEA_ANSWERED":
+    "Esta idea ya tiene otra respuesta. Deshazla primero. No se cambió nada.",
+  "Reason.WEEKLY_IDEA_INVALID": "Aprueba u omite una idea. No se cambió nada.",
+  "Reason.WEEKLY_IDEA_NOT_FOUND": "No existe esa idea. No se cambió nada.",
   "Reason.WORKSTATION_CPU_CHANGED": "Los presupuestos de CPU cambiaron. Recarga antes de guardar.",
   "Reason.WORKSTATION_CPU_INVALID":
     "Elige un modo de CPU y porcentajes mayores que 0 y menores o iguales a 100.",

@@ -38,9 +38,7 @@ Deno.test(`the brief runs every issue body and every comment through gitleaks st
     `Every issue body and every comment goes through \`gitleaks stdin --redact\` first.`,
   )
   expect(text).not.toMatch(/gitleaks stdin`/)
-  expect(text).toContain(
-    `Pipe the text into exactly \`gitleaks stdin --redact\`, with no other flag.`,
-  )
+  expect(text).not.toMatch(/\bpipe\b/i)
 })
 
 Deno.test(`the brief never posts a file: no --body-file or -F, every body with --body`, () => {

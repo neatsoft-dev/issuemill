@@ -25,38 +25,38 @@ export interface WeeklyPaceOptions {
   promotions?: readonly PacePromotion[]
 }
 
+/** What a confirmed refill and promotions make of a weekly window at one moment. */
+export interface WeekCharge {
+  /** The percent an even pace would have used by now, 0 to 100. */
+  expected: number
+  /** Hours left before the reset, an hour under a promotion counting `1 / multiplier`. */
+  remaining: number
+}
+
 /**
- * The percent per hour (or per charge-hour under a promotion) an account must use to spend what is
- * left of its weekly quota before the reset, `(100 - weekly) / remainingCharge`, when its use
- * `weekly` (percent) lags the even pace of the window; else 0, also when on or ahead of that pace.
- *
- * Without `options`, it uses the flat 168-hour week ending at `resetsAt`. A reading's percent only
- * rises within one window, so a stored reading of any age still counts while its reset `resetsAt`
- * lies after `now`. It reads 0 when the reset is unknown (`null`), at or before `now` (the window
- * has reset and the reading is stale) or more than a week ahead (implausible), when `weekly` is no
- * number, when `options.refillAt` is invalid or in the future, or when overlapping promotions
- * disagree on their multiplier. A `weekly` outside 0 to 100 is clamped, so the result is always
- * finite.
+ * The {@link WeekCharge} of the window ending at `resetsAt`, flat over 168 hours without `options`.
+ * `null` when the reset is unknown, at or before `now` (the window has reset) or more than a week
+ * ahead (implausible), when `options.refillAt` is invalid or in the future, or when overlapping
+ * promotions disagree on their multiplier.
  */
-export function weeklyPace(
-  weekly: number,
+export function weekCharge(
   resetsAt: Date | null,
   now: Date,
   options?: WeeklyPaceOptions,
-): number {
-  if (resetsAt === null || !Number.isFinite(weekly)) return 0
+): WeekCharge | null {
+  if (resetsAt === null) return null
   const resetMs = resetsAt.getTime()
   const nowMs = now.getTime()
   const left = resetMs - nowMs
-  if (!(left > 0) || left > WEEK_MS) return 0
+  if (!(left > 0) || left > WEEK_MS) return null
   const weekStart = resetMs - WEEK_MS
   let windowStart = weekStart
   if (options?.refillAt != null) {
     const refillMs = options.refillAt.getTime()
-    if (!Number.isFinite(refillMs) || refillMs > nowMs) return 0
+    if (!Number.isFinite(refillMs) || refillMs > nowMs) return null
     windowStart = Math.max(weekStart, refillMs)
   }
-  if (windowStart >= resetMs) return 0
+  if (windowStart >= resetMs) return null
 
   const clipped: { start: number; end: number; multiplier: number }[] = []
   for (const promo of options?.promotions ?? []) {
@@ -71,11 +71,9 @@ export function weeklyPace(
     if (s < e) clipped.push({ start: s, end: e, multiplier: promo.multiplier })
   }
 
-  const used = Math.min(100, Math.max(0, weekly))
   if (clipped.length === 0) {
     const windowMs = resetMs - windowStart
-    const expected = (1 - left / windowMs) * 100
-    return used < expected ? (100 - used) / (left / HOUR_MS) : 0
+    return { expected: (1 - left / windowMs) * 100, remaining: left / HOUR_MS }
   }
 
   const points = [
@@ -92,7 +90,7 @@ export function weeklyPace(
     let seen = false
     for (const promo of clipped) {
       if (promo.start <= a && promo.end >= b) {
-        if (seen && promo.multiplier !== multiplier) return 0
+        if (seen && promo.multiplier !== multiplier) return null
         multiplier = promo.multiplier
         seen = true
       }
@@ -102,9 +100,30 @@ export function weeklyPace(
     else remainingCharge += chargeHours
   }
   const totalCharge = elapsedCharge + remainingCharge
-  if (!(totalCharge > 0) || !(remainingCharge > 0)) return 0
-  const expected = (elapsedCharge / totalCharge) * 100
-  return used < expected ? (100 - used) / remainingCharge : 0
+  if (!(totalCharge > 0) || !(remainingCharge > 0)) return null
+  return { expected: (elapsedCharge / totalCharge) * 100, remaining: remainingCharge }
+}
+
+/**
+ * The percent per hour (or per charge-hour under a promotion) an account must use to spend what is
+ * left of its weekly quota before the reset, `(100 - weekly) / remaining`, when its use `weekly`
+ * (percent) lags the even pace of the window ({@link weekCharge}); else 0, also when on or ahead of
+ * that pace.
+ *
+ * A reading's percent only rises within one window, so a stored reading of any age still counts
+ * while its reset `resetsAt` lies after `now`. It reads 0 when {@link weekCharge} is `null` or
+ * `weekly` is no number. A `weekly` outside 0 to 100 is clamped, so the result is always finite.
+ */
+export function weeklyPace(
+  weekly: number,
+  resetsAt: Date | null,
+  now: Date,
+  options?: WeeklyPaceOptions,
+): number {
+  const charge = Number.isFinite(weekly) ? weekCharge(resetsAt, now, options) : null
+  if (charge === null) return 0
+  const used = Math.min(100, Math.max(0, weekly))
+  return used < charge.expected ? (100 - used) / charge.remaining : 0
 }
 
 /**
