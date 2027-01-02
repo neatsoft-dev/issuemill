@@ -78,28 +78,30 @@ deno task db:schema runs   # one of them, with its constraints, indexes and trig
 ```
 
 It reads the branch `db-schema`, which `.github/workflows/db-schema.yml` replaces after each merge
-that changes a migration. That workflow is skipped while the repository is private, so until then only
-`--live`, below, works. Nobody edits or merges that branch. A migration on your branch is not in it
-yet, and the command warns with its name. To see the schema with it, render one: `--live` uses the
-migrated database `DB_HOST` and the other `DB_*` variables name, or without `DB_HOST` a throwaway
-Postgres, which needs Docker (or Podman, with `CONTAINER_PROVIDER=podman`).
+that changes a migration. That workflow is skipped while the repository is private, so until then
+only `--live`, below, works. Nobody edits or merges that branch. A migration on your branch is not
+in it yet, and the command warns with its name. To see the schema with it, render one: `--live`
+uses the migrated database `DB_HOST` and the other `DB_*` variables name, or without `DB_HOST` a
+throwaway Postgres, which needs Docker (or Podman, with `CONTAINER_PROVIDER=podman`).
 
 **Naming a migration.**
 
-Name the file by the UTC time you write it, `t_YYYY_MM_DD_HHMMSS_words_in_snake_case.sql`:
+Name the file by the UTC time you write it, `YYYY_MM_DD_HHMMSS_words_in_snake_case.sql`:
 
 ```sh
-echo "$(date -u +t_%Y_%m_%d_%H%M%S)_words_in_snake_case.sql"
+echo "$(date -u +%Y_%m_%d_%H%M%S)_words_in_snake_case.sql"
 ```
 
-A statement that cannot run in a transaction ends in `.no_transaction.sql`. The older migrations
-carry a counter, `YYYY_MM_DD_NNNN_*`, and keep it: databases know a migration by its name, so a
-migration on `main` is never renamed. The `t_` prefix sorts after every one of them.
+A statement that cannot run in a transaction ends in `.no_transaction.sql`. Older migrations keep
+their existing names: databases know a migration by its name, so a migration on `main` is never
+renamed. The runner orders counter names (`YYYY_MM_DD_NNNN_*`) first, then `t_`-prefixed names
+(`t_YYYY_MM_DD_HHMMSS_*`), then plain UTC names (`YYYY_MM_DD_HHMMSS_*`), and lexically within each
+era.
 
-The runner applies files in name order, so a file that sorts before one it depends on breaks an
+The runner applies files in that order, so a file that sorts before one it depends on breaks an
 empty database. A migration can depend only on one your branch has, which was written earlier, so
 the time of writing puts yours after it. `tests/migration-names.test.ts` holds the rest: a new file
-must be time-named, no more than an hour ahead of the clock, and sort after the newest migration
+must be plain UTC, no more than an hour ahead of the clock, and sort after the newest migration
 where your branch forked from `main`. Two pull requests that cannot see each other's migrations
 pass in either merge order, with no rename. When that newest migration is itself named in the
 future, a name up to an hour past it passes too, so name yours one second after it, as the test's
@@ -108,10 +110,11 @@ that is named more than an hour ahead of the clock, or of the newest migration b
 
 Locally, `deno task guards` and the push hook compare your new migrations with the latest fetched
 `origin/main`, even before you merge it. If yours sorts earlier, rename it to the name the message
-gives, just after the newest migration. A pull request that still adds a counter name is told to
-rename it by the time now; one that forked before this rule and lands a counter name anyway passes
-on `main`. A migration taken from Seed's patch carries Seed's counter, so the pull request taking
-the patch renames each new one by the time now ([Migrations](products.md#migrations)).
+gives, just after the newest migration. A pull request that still adds a `t_` or counter name is
+told to rename it to plain UTC by the time now; one that forked before this rule and lands either
+older style anyway passes on `main`. A migration taken from Seed's patch carries Seed's counter, so
+the pull request taking the patch renames each new one by the time now
+([Migrations](products.md#migrations)).
 
 A development database that already ran the old name stops the next migration run with
 `MigrationRenamedError`, as long as the file's body is unchanged. Either recreate the database

@@ -318,7 +318,8 @@ for (const method of [`GET`, `PATCH`] as const) {
 }
 
 /** The deploy, under a `timeout` that kills its whole process group at the 30-minute deadline. */
-const DEPLOY = `timeout --kill-after=10s 1800s deno task deploy`
+const DEPLOY_FULL = `timeout --kill-after=10s 1800s deno task deploy`
+const DEPLOY = `${DEPLOY_FULL} --since ${OLD}`
 
 const DEPLOY_STEPS = [
   `git merge --ff-only --quiet ${NEW}`,
@@ -740,7 +741,7 @@ Deno.test(`a failed warning notice after a Postgres upgrade leaves the deploy su
   const { deps, ran, lines, written } = host(answers)
   const run = deps.run
   deps.run = (argv, ms, cwd) => {
-    if (argv.join(` `) === UPGRADE_CMD) answers[DEPLOY] = ok(`${RESTART}\n${DONE}`)
+    if (argv.join(` `) === UPGRADE_CMD) answers[DEPLOY_FULL] = ok(`${RESTART}\n${DONE}`)
     return run(argv, ms, cwd)
   }
   expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
@@ -1688,7 +1689,7 @@ Deno.test(`a deploy refused for unmoved older Postgres runs db:upgrade once in t
   const run = deps.run
   deps.run = async (argv, ms, cwd) => {
     const key = argv.join(` `)
-    if (key === DEPLOY) {
+    if (key === DEPLOY || key === DEPLOY_FULL) {
       ran.push(key)
       deploys++
       if (deploys === 1) return no(POSTGRES_UPGRADE_NEEDED, `Refusing to start`)
@@ -1698,7 +1699,7 @@ Deno.test(`a deploy refused for unmoved older Postgres runs db:upgrade once in t
     return run(argv, ms, cwd)
   }
   expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
-  expect(ran.slice(-3)).toEqual([DEPLOY, UPGRADE_CMD, DEPLOY])
+  expect(ran.slice(-3)).toEqual([DEPLOY, UPGRADE_CMD, DEPLOY_FULL])
   expect(cwds.get(UPGRADE_CMD)).toBe(INSTALL)
   expect(written).toEqual([{ deployed: NEW, tried: NEW, failures: 0, held: null }])
   expect(await fs.readText(MARKER)).toBe(MANUAL)
@@ -1707,12 +1708,25 @@ Deno.test(`a deploy refused for unmoved older Postgres runs db:upgrade once in t
 Deno.test(`a second deploy returning POSTGRES_UPGRADE_NEEDED does not run db:upgrade a second time`, async () => {
   const { deps, ran, written } = host({
     [DEPLOY]: no(POSTGRES_UPGRADE_NEEDED, `Refusing to start`),
+    [DEPLOY_FULL]: no(POSTGRES_UPGRADE_NEEDED, `Refusing to start`),
   })
   const result = await updatePass(deps)
   expect(result.success).toBe(false)
-  expect(ran.filter((key) => key === DEPLOY)).toHaveLength(2)
+  expect(ran.filter((key) => key === DEPLOY)).toHaveLength(1)
+  expect(ran.filter((key) => key === DEPLOY_FULL)).toHaveLength(1)
   expect(ran.filter((key) => key === UPGRADE_CMD)).toHaveLength(1)
   expect(written.at(-1)?.failures).toBe(1)
+})
+
+Deno.test(`a deploy with nothing deployed yet omits --since`, async () => {
+  const { deps, ran } = host(
+    { [DEPLOY_FULL]: ok(DONE) },
+    undefined,
+    NOTHING_DEPLOYED,
+  )
+  expect((await updatePass(deps)).success).toBe(true)
+  expect(ran).toContain(DEPLOY_FULL)
+  expect(ran.some((key) => key.includes(`--since`))).toBe(false)
 })
 
 Deno.test(`a deploy failing with exit 1 (rollback or newer version) never runs db:upgrade`, async () => {
@@ -3270,7 +3284,11 @@ Deno.test(`#3349 an engine-only change starts and passes on the unfiltered steps
   ])
   expect((await gate()).green).toBe(NEW)
   expect(issues).toEqual([])
-  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+  expect(ran.slice(-3)).toEqual([
+    `git merge --ff-only --quiet ${NEW}`,
+    `deno task env:decrypt`,
+    `${DEPLOY_FULL} --since ${MID}`,
+  ])
 })
 
 for (
@@ -3506,7 +3524,11 @@ Deno.test(`#3349 a scoped run without its unneeded images survives a cancelled p
       : original(argv, ms, cwd)
   await updatePass(deps)
   expect(await gate()).toMatchObject({ green: NEW, waiting: null })
-  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+  expect(ran.slice(-3)).toEqual([
+    `git merge --ff-only --quiet ${NEW}`,
+    `deno task env:decrypt`,
+    `${DEPLOY_FULL} --since ${MID}`,
+  ])
 })
 
 Deno.test(`#3349 a pending run saved without scopes needs every step`, async () => {
@@ -3528,7 +3550,7 @@ Deno.test(`#3493 deploys undeployed green while the next hourly suite runs`, asy
   expect(ran.slice(-3)).toEqual([
     `git merge --ff-only --quiet ${MID}`,
     `deno task env:decrypt`,
-    `timeout --kill-after=10s 1800s deno task deploy`,
+    `${DEPLOY_FULL} --since ${OLD}`,
   ])
   expect((await deps.readState()).deployed).toBe(MID)
 })

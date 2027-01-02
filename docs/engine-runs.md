@@ -636,10 +636,15 @@ environment (its `.env` secrets). The command writes its name, command, status a
 `<!-- /facts -->` in the PR body with `gh api --method PATCH`. The status is `exit <n>`, `timed
 out after <n> s`, `timed out waiting for a slot`, `timed out (exit <n>)`, `killed by <signal>`
 or `did not start: <why>`. The output is stripped of terminal
-colours and keeps the ends of stdout and stderr within 40 lines and 3,000 characters in total.
+colours. Passed checks keep the ends of stdout and stderr within 3 lines and 300 characters in
+total, and add the total line count to the truncation notice when cut. Failed, timed-out, killed
+or did-not-start checks (including `!` expected-failure commands exiting non-zero) keep up to
+40 lines and 3,000 characters in total. When `AGENT_RUN_NOTES` is an absolute path, each executed
+fact's full escape-stripped output is saved under `$AGENT_RUN_NOTES/facts-output/` (directory mode
+`0700`, saved files mode `0600`) and its path is logged to stderr, never written into the PR body.
 Each stream can use space the other leaves free. The ends of up to four preceding non-blank lines
 help mask secrets split across the cut. Discarded lines stay out even when masking combines lines.
-If a stream's last line exceeds its share of the 3,000 characters, the block shows the end of the
+If a stream's last line exceeds its share of the limit, the block shows the end of the
 masked line or `<REDACTED>` if the line and its context exceed the masking limit of 4,000
 characters.
 A marker counts only on a line of

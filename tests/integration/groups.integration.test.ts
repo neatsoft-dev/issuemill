@@ -2,6 +2,7 @@ import { expect } from "@std/expect"
 import postgres from "postgres"
 import { GroupError, GroupListPageKey, GroupRole } from "@domain/groups"
 import { PostgresGroupRepository } from "@server/groups/postgres-group-repository.ts"
+import { compareMigrationFiles } from "@spy4x/server/db"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -38,7 +39,10 @@ Deno.test({
     try {
       await admin`CREATE SCHEMA ${admin(schema)}`
       // Users from before groups existed, so the backfill has someone to cover.
-      await applyMigrations(sql, migrationNames().filter((name) => name < GROUP_CORE_MIGRATION))
+      await applyMigrations(
+        sql,
+        migrationNames().filter((name) => compareMigrationFiles(name, GROUP_CORE_MIGRATION) < 0),
+      )
 
       const activeUserOne =
         (await sql<IdRow[]>`INSERT INTO users DEFAULT VALUES RETURNING id`)[0].id
@@ -49,7 +53,8 @@ Deno.test({
       await applyMigrations(
         sql,
         migrationNames().filter((name) =>
-          name >= GROUP_CORE_MIGRATION && name !== GROUP_KIND_REMOVED_MIGRATION &&
+          compareMigrationFiles(name, GROUP_CORE_MIGRATION) >= 0 &&
+          name !== GROUP_KIND_REMOVED_MIGRATION &&
           name !== AUDIT_OUTLIVES_GROUP_MIGRATION && name !== AUDIT_REQUEST_ID_MIGRATION
         ),
       )
