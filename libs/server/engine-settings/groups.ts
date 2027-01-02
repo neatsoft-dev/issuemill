@@ -219,8 +219,9 @@ export function runGroup(
   run: RunOwner,
   owners: ReadonlyMap<string, ProjectGroup>,
   accounts: ReadonlyMap<string, GroupRef>,
+  ownerOf: (name: string) => string = (name) => name,
 ): string | null {
-  return owners.get(codeProject(run.issue, run.cwd))?.group.id ??
+  return owners.get(ownerOf(codeProject(run.issue, run.cwd)))?.group.id ??
     (run.account === null ? null : accounts.get(run.account)?.id ?? null)
 }
 
@@ -236,10 +237,11 @@ export async function readRunGroup(sql: postgres.Sql, run: RunOwner): Promise<st
 export async function readRunScope(
   sql: postgres.Sql,
   scope: GroupScope,
+  ownerOf: (name: string) => string = (name) => name,
 ): Promise<(run: RunOwner) => boolean> {
   const owners = await readProjectGroups(sql)
   const accounts = await readAccountGroups(sql)
-  return (run) => inScope(scope, runGroup(run, owners, accounts))
+  return (run) => inScope(scope, runGroup(run, owners, accounts, ownerOf))
 }
 
 /**

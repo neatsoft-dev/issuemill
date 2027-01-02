@@ -1,5 +1,5 @@
 # One pass of the engine update (docs/homelab-engine-jobs.md, "The engine update"): when
-# origin/main of spy4x/issuemill is ahead of the deployed commit, green and the update's own clone
+# origin/main of neatsoft-dev/issuemill is ahead of the deployed commit, green and the update's own clone
 # is clean, fast-forwards the clone and runs `deno task deploy`, which reloads the units.
 # Started by the timer of the same name. A oneshot unit never runs twice at once, so two deploys
 # never overlap.

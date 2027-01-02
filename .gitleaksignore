@@ -6,6 +6,9 @@
 2daa2c5bf2e9bedf83dfe85758ae5ac82aff1d5f:infra/envs/.env.example:generic-api-key:42
 bed73ab989a58e7935ec92501e68c9602d026633:infra/envs/.env.example:generic-api-key:42
 314be2d6d76846c516c52a6d3ab0bcf0c4cfe884:infra/envs/.env.example:generic-api-key:42
+# The same placeholder in the public repository, whose filtered history has other commit hashes.
+f0d45d3b357323599ba19a75db1e24a3e1785388:infra/envs/.env.example:generic-api-key:42
+f19ded9475520025ebb192bd60be270af822c96f:infra/envs/.env.example:generic-api-key:42
 # Ciphertext: the production env, encrypted line by line with age64 (global rules, "Hard rule: no
 # secrets"). The rule matches the encrypted text, which reveals nothing without the age key.
 48748127f0f218268695d3993ffbca52d35b6d9d:infra/envs/.env.prod.age:generic-api-key:42

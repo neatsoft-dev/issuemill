@@ -26,6 +26,8 @@ export interface EngineOverview {
    * runs, spend, queue and waiting rows.
    */
   project: string | null
+  /** Verified current short display name when different from `project` after a rename. */
+  displayName?: string
   /**
    * The project's GitHub repository, `<owner>/<name>` with the installation's owner, as its page
    * links it; `null` on the overview of all projects.

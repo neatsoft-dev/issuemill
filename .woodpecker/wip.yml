@@ -1,4 +1,5 @@
-# A [WIP] push reports ci/woodpecker/pr/wip. A ready PR must pass ci/woodpecker/pr/ci.
+# Where Woodpecker checks pull requests, a [WIP] push reports ci/woodpecker/pr/wip and a ready PR
+# must pass ci/woodpecker/pr/ci. This repository's are checked by .github/workflows/ci.yml.
 # Woodpecker uses the PR title for CI_COMMIT_MESSAGE.
 #
 # Keep the check setup and secrets step in sync with ci.yml. Only a single empty commit
