@@ -301,9 +301,9 @@ updates the demo in the same PR:
   [engine-queue.md](engine-queue.md)) is wiped like the rest and seeded with nothing: only
   `engine:tick` and the dispatcher (`engine:dispatch`) on the host fill it. The demo has no
   project opted into the merge trial, manual merging or default-branch restart.
-  `queue_projects.merge_all`, `queue_projects.manual_only` and `queue_projects.restart_main`
-  default to false, `queue_projects.approval_checks` defaults to an empty list, and all reset with
-  the project row. So does
+  `queue_projects.merge_all`, `queue_projects.manual_only`, `queue_projects.restart_main` and
+  `queue_projects.reserve_files` default to false, `queue_projects.approval_checks` defaults to an
+  empty list, and all reset with the project row. So does
   `queue_projects.repo_name`, which is NULL until the tick reads it.
 - **The engine's pushes** (`pushes`, [engine-pushes.md](engine-pushes.md)) are wiped like the
   rest and seeded with nothing: only the engine on the host sends them.
@@ -311,6 +311,9 @@ updates the demo in the same PR:
   seeded with nothing: only an ended run and `engine:ask` on the host add them.
 - **The engine's lessons** (`lessons`, [engine-lessons.md](engine-lessons.md)) are wiped like the
   rest and seeded with nothing: only an ended run and `engine:lesson` on the host add them.
+- **The engine's file reservations** (`file_reservations`,
+  [engine-runs.md](engine-runs.md#inside-a-run)) are wiped like the rest and seeded with nothing:
+  only `engine:agent-run reserve` on the host adds them.
 - **The engine's issue links** (`issue_links`, [engine-runs.md](engine-runs.md#inside-a-run)) are
   wiped like the rest and seeded with nothing: only `engine:agent-run link`, the settle of a
   waiting or planning run and the tick's blocker states, all on the host, add them.

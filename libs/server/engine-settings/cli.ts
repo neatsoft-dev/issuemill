@@ -5,7 +5,8 @@
  * - `set <name> <value> [--project <name or repo>] [--group <name>] [--account <name>]
  *   [--until <time>]` changes one setting through its setter in this folder, as the owner, with the
  *   value it has just read as `expected` (`live`, `review`, `checks`, `merge-without-ci`,
- *   `merge-on-green`, `merge-all`, `manual-only`, `restart-main`, `approval-checks` and `command` take none). `--until` ends a `pause` or an
+ *   `merge-on-green`, `merge-all`, `manual-only`, `restart-main`, `reserve-files`,
+ *   `approval-checks` and `command` take none). `--until` ends a `pause` or an
  *   `account-pause`;
  * - `group create <name>` makes a group the owner owns, and `group move-account <account> <group>`
  *   moves an account with every project on it into a group.
@@ -421,6 +422,7 @@ const CLI_CHECKS = ProjectChecksBody.merge({
   "mergeAll?": `boolean`,
   "manualOnly?": `boolean`,
   "restartMain?": `boolean`,
+  "reserveFiles?": `boolean`,
   "approvals?": ProjectChecksBody.get(`required`),
 })
 
@@ -543,6 +545,7 @@ export const SETTINGS: Record<string, Setting> = {
   "merge-all": projectChecks(`mergeAll`, onOff),
   "manual-only": projectChecks(`manualOnly`, onOff),
   "restart-main": projectChecks(`restartMain`, onOff),
+  "reserve-files": projectChecks(`reserveFiles`, onOff),
   "approval-checks": projectChecks(`approvals`, checkNames),
   stop: {
     perProject: true,

@@ -2949,8 +2949,31 @@ CREATE TABLE queue_projects (
     -- Restart a failed main push build once on a known passing fault before filing a fix.
     restart_main BOOLEAN NOT NULL DEFAULT FALSE,
     -- The checks that stay red until a named person approves a PR's head.
-    approval_checks TEXT[] NOT NULL DEFAULT '{}'
+    approval_checks TEXT[] NOT NULL DEFAULT '{}',
+    -- Whether leads reserve files they plan to change and see overlapping reservations.
+    reserve_files BOOLEAN NOT NULL DEFAULT FALSE
 );
+
+-- Files running leads reserved before editing (and later landed unreserved rows).
+CREATE TABLE file_reservations (
+    id UUID PRIMARY KEY,
+    run_id UUID NOT NULL,
+    project TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    path TEXT NOT NULL,
+    reserved_at TIMESTAMPTZ(3),
+    expires_at TIMESTAMPTZ(3),
+    warned_of UUID,
+    landed_commit TEXT,
+    first_changed_at TIMESTAMPTZ(3),
+    conflicted BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE UNIQUE INDEX file_reservations_open ON file_reservations (run_id, path)
+    WHERE landed_commit IS NULL;
+
+CREATE INDEX file_reservations_project_path ON file_reservations (project, path)
+    WHERE landed_commit IS NULL;
 
 -- The mirror views that read the new engine's tables too (migrations
 -- 2026_12_16_0048_goal_own_tables.sql and t_2026_11_28_012156_goal_new_engine_prs.sql), here

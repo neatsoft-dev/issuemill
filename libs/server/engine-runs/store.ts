@@ -13,7 +13,8 @@ import { readable } from "@server/engine-import/+lib.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import type { RunOutcome } from "./answer.ts"
 import type { Estimate } from "./cost.ts"
-import { DEFAULT_ACCOUNT, Provider, type RunMode } from "@domain/engine"
+import { DEFAULT_ACCOUNT, isRepo, OLD_REPO, Provider, type RunMode } from "@domain/engine"
+import { runProject } from "./harness.ts"
 import { type Run, RunEventKind, RunStatus } from "./run.ts"
 import { ACTIVITY_MAX, type StreamState, toStreamState } from "./stream.ts"
 import { QuotaSource } from "./quota-history.ts"
@@ -130,6 +131,112 @@ export async function addEvent(
 ): Promise<void> {
   await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
     VALUES (${uuidV7()}, ${id}, ${at}, ${kind}, ${detail.slice(0, DETAIL_MAX)})`
+}
+
+/** The first key of the per-project file reservation lock; the second hashes the project name. */
+const RESERVE_LOCK = 4_900_229
+
+/** How long one file reservation stays active without renewal (2 hours). */
+export const RESERVE_TTL_MS = 2 * 60 * 60 * 1000
+
+/** An active reservation held by another running run on the same path. */
+export interface ReservationWarning {
+  path: string
+  runId: string
+  issue: string | null
+  branch: string
+}
+
+/** What {@link reserveFiles} came to. */
+export type ReserveFilesOutcome =
+  | { outcome: `no_running_run` }
+  | { outcome: `off`; project: string }
+  | { outcome: `reserved`; expiresAt: Date; warnings: ReservationWarning[] }
+
+/**
+ * Reserves `paths` for running run `runId` on `branch` for {@link RESERVE_TTL_MS}. When the
+ * run's project has `reserve_files` off (or no row), saves nothing and answers `off`. Otherwise
+ * takes a per-project advisory lock, inserts or renews each path's open row, and returns advisory
+ * warnings for other running runs holding active reservations on the same paths.
+ */
+export async function reserveFiles(
+  sql: postgres.Sql,
+  runId: string,
+  branch: string,
+  paths: readonly string[],
+  now: Date,
+): Promise<ReserveFilesOutcome> {
+  return await sql.begin(async (tx) => {
+    const [run] = await tx<
+      { id: string; status: number; issue: string | null; cwd: string }[]
+    >`SELECT id, status, issue, cwd FROM runs WHERE id = ${runId}`
+    if (!run || run.status !== RunStatus.Running) return { outcome: `no_running_run` }
+    const slug = run.issue?.split(`#`)[0] ?? runProject(null, run.cwd)
+    const shortName = (isRepo(slug) ? OLD_REPO : slug).split(`/`).at(-1)!.toLowerCase()
+    const [project] = await tx<{ project: string; reserve_files: boolean }[]>`
+      SELECT project, reserve_files FROM queue_projects WHERE lower(project) = ${shortName}`
+    if (!project || !project.reserve_files) {
+      return { outcome: `off`, project: project?.project ?? shortName }
+    }
+    await tx`SELECT pg_advisory_xact_lock(${RESERVE_LOCK}, hashtext(${project.project}))`
+    const expiresAt = new Date(now.getTime() + RESERVE_TTL_MS)
+    const warnings: ReservationWarning[] = []
+    for (const path of paths) {
+      const others = await tx<
+        { run_id: string; branch: string; reserved_at: Date; issue: string | null }[]
+      >`SELECT fr.run_id, fr.branch, fr.reserved_at, r.issue
+          FROM file_reservations fr
+          JOIN runs r ON r.id = fr.run_id
+         WHERE fr.project = ${project.project} AND fr.path = ${path}
+           AND fr.run_id <> ${runId}
+           AND fr.landed_commit IS NULL
+           AND fr.expires_at > ${now}
+           AND r.status = ${RunStatus.Running}
+         ORDER BY fr.reserved_at ASC, fr.id ASC`
+      const [existing] = await tx<
+        { id: string; reserved_at: Date | null; expires_at: Date | null }[]
+      >`SELECT id, reserved_at, expires_at FROM file_reservations
+         WHERE run_id = ${runId} AND path = ${path} AND landed_commit IS NULL`
+      let warned: readonly {
+        run_id: string
+        branch: string
+        reserved_at: Date
+        issue: string | null
+      }[] = []
+      if (!existing) {
+        await tx`
+          INSERT INTO file_reservations
+            (id, run_id, project, branch, path, reserved_at, expires_at, warned_of)
+          VALUES (${uuidV7()}, ${runId}, ${project.project}, ${branch}, ${path}, ${now},
+                  ${expiresAt}, ${others[0]?.run_id ?? null})`
+        warned = others
+      } else if (existing.expires_at !== null && existing.expires_at > now) {
+        await tx`
+          UPDATE file_reservations
+             SET branch = ${branch}, expires_at = ${expiresAt}
+           WHERE id = ${existing.id}`
+        warned = existing.reserved_at === null
+          ? others
+          : others.filter((other) => other.reserved_at < existing.reserved_at!)
+      } else if (others.length > 0) {
+        await tx`
+          UPDATE file_reservations
+             SET branch = ${branch}, reserved_at = ${now}, expires_at = ${expiresAt},
+                 warned_of = ${others[0].run_id}
+           WHERE id = ${existing.id}`
+        warned = others
+      } else {
+        await tx`
+          UPDATE file_reservations
+             SET branch = ${branch}, expires_at = ${expiresAt}
+           WHERE id = ${existing.id}`
+      }
+      for (const other of warned) {
+        warnings.push({ path, runId: other.run_id, issue: other.issue, branch: other.branch })
+      }
+    }
+    return { outcome: `reserved`, expiresAt, warnings }
+  })
 }
 
 /**

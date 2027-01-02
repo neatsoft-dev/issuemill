@@ -54,7 +54,7 @@ const ENGINE_GIVES_NO_ACCESS = `
   engine_red_mains engine_releases engine_runs engine_session_prs engine_sessions
   engine_standstill_causes engine_standstills engine_time_zone engine_tool_calls
   engine_transcript_files engine_usage engine_waiting engine_waiting_checks
-  engine_workstation_cpu engine_workstation_cpu_status gate_adoptions gate_sweep
+  engine_workstation_cpu engine_workstation_cpu_status file_reservations gate_adoptions gate_sweep
   group_daily_limits initial_planning issue_links lessons project_accounts project_lead_limits
   project_priorities project_reviews project_stops projects_added pull_steps pushes
   queue_evidence queue_items queue_plan queue_projects queue_releases recovery_claims

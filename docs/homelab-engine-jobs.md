@@ -1138,13 +1138,13 @@ deno task engine:settings set group-limit 100 --group NeatSoft
 administrator who is neither blocked nor deleted, the one `operator:create` made
 ([The operator](homelab.md#the-operator)). The row, the audit row and the change notice are the
 ones a set from the page writes, and the value is checked by the same rules with the same
-messages. Every setter but ten also gets the value just read as `expected`, so a value that
+messages. Every setter but eleven also gets the value just read as `expected`, so a value that
 changed between the read and the set is refused, as on the page.
 `live`, `review`, `command`, `checks`,
-`merge-without-ci`, `merge-on-green`, `merge-all`, `manual-only`, `restart-main` and
-`approval-checks` take no `expected`:
+`merge-without-ci`, `merge-on-green`, `merge-all`, `manual-only`, `restart-main`, `reserve-files`
+and `approval-checks` take no `expected`:
 they write the new value whatever the
-setting holds. The last seven send only the field they change, so two of them run at once on one
+setting holds. The last eight send only the field they change, so two of them run at once on one
 project both stay. A refusal, an unknown setting or project and a bad value print `"success":false`
 with the reason and exit 1, writing nothing. `set budget` is refused the same way: there is no
 engine-wide budget, and the message points to `set group-limit`. `on` and `off` count in any letter
@@ -1177,6 +1177,7 @@ These take `--project <name or owner/repo>` too:
 | `merge-on-green` | `on` or `off`: whether merge on green merges the project's green PRs; off on a new project |
 | `manual-only` | `on` or `off` (CLI only). Leave all PRs for a person to merge, including release bumps. Default off. |
 | `merge-all` | `on` or `off` (CLI only). Merge every ready PR on the last finished green main push. Default off. See [Merge on green](queue-merge.md#merge-on-green). |
+| `reserve-files` | `on` or `off` (CLI only). Have leads reserve files they plan to change via `agent-run reserve` and see overlapping reservations. Default off. |
 | `approval-checks` | the checks that stay red until a person approves the pull request, comma-separated, replacing the list (CLI only); `off` lists none. See [An approval check](queue-red.md#an-approval-check). |
 | `stop`       | a reason; `off` clears the stop   |
 | `lead-limit` | a whole number, 0 for off         |
