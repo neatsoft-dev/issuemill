@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { delay } from "@std/async/delay"
-import { factExec, retryStore } from "./engine-facts.ts"
+import { factExec, outputStore, retryStore } from "./engine-facts.ts"
 
 Deno.test(`facts retries take one private snapshot once and never follow links`, async () => {
   const home = await Deno.makeTempDir({ dir: `/tmp` })
@@ -395,5 +395,87 @@ esac`,
     }
   } finally {
     await Deno.remove(dir, { recursive: true })
+  }
+})
+
+Deno.test(`outputStore saves private logs under AGENT_RUN_NOTES/facts-output and rejects unsafe dirs`, async () => {
+  expect(outputStore(undefined)).toBeUndefined()
+  expect(outputStore(``)).toBeUndefined()
+  expect(outputStore(`relative/path`)).toBeUndefined()
+
+  const notes = await Deno.makeTempDir({ dir: `/tmp` })
+  try {
+    const save = outputStore(notes)
+    expect(save).toBeDefined()
+    const full = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join(`\n`)
+    const path = await save!(`unit.log`, full)
+    expect(path).toBe(`${notes}/facts-output/unit.log`)
+    expect(await Deno.readTextFile(path!)).toBe(full)
+    expect((await Deno.stat(`${notes}/facts-output`)).mode! & 0o777).toBe(0o700)
+    expect((await Deno.stat(path!)).mode! & 0o777).toBe(0o600)
+
+    // Refuse a symlinked facts-output directory.
+    await Deno.remove(`${notes}/facts-output`, { recursive: true })
+    const target = await Deno.makeTempDir({ dir: `/tmp` })
+    try {
+      await new Deno.Command(`ln`, { args: [`-s`, target, `${notes}/facts-output`] }).output()
+      expect(await save!(`evil.log`, `data`)).toBeNull()
+      expect(await Array.fromAsync(Deno.readDir(target))).toEqual([])
+    } finally {
+      await Deno.remove(target, { recursive: true })
+    }
+  } finally {
+    await Deno.remove(notes, { recursive: true })
+  }
+})
+
+Deno.test(`outputStore refuses symlinked files, non-directory target, unsafe names, and tightens modes`, async () => {
+  const notes = await Deno.makeTempDir({ dir: `/tmp` })
+  const victim = `${notes}/victim.txt`
+  const dir = `${notes}/facts-output`
+  try {
+    const save = outputStore(notes)!
+    await Deno.writeTextFile(victim, `original`, { mode: 0o600 })
+
+    // Unsafe fileName values return null and write nothing.
+    for (
+      const bad of [
+        `../escaped.log`,
+        `a/b.log`,
+        `a\\b.log`,
+        `a\0b.log`,
+        `..`,
+        `.hidden.log`,
+        ``,
+      ]
+    ) {
+      expect(await save(bad, `bad`)).toBeNull()
+    }
+    expect(await Deno.stat(`${notes}/escaped.log`).catch(() => null)).toBeNull()
+
+    // Non-directory facts-output (regular file) returns null.
+    await Deno.writeTextFile(dir, `not a dir`, { mode: 0o600 })
+    expect(await save(`unit.log`, `data`)).toBeNull()
+    await Deno.remove(dir)
+
+    // Pre-existing 0o755 dir and 0o644 file are tightened to 0o700 and 0o600 on write.
+    await Deno.mkdir(dir, { mode: 0o755 })
+    await Deno.chmod(dir, 0o755)
+    const filePath = `${dir}/unit.log`
+    await Deno.writeTextFile(filePath, `old`, { mode: 0o644 })
+    await Deno.chmod(filePath, 0o644)
+    expect(await save(`unit.log`, `fresh`)).toBe(filePath)
+    expect(await Deno.readTextFile(filePath)).toBe(`fresh`)
+    expect((await Deno.lstat(dir)).mode! & 0o777).toBe(0o700)
+    expect((await Deno.lstat(filePath)).mode! & 0o777).toBe(0o600)
+
+    // Symlinked output file returns null and leaves the victim untouched.
+    await Deno.remove(filePath)
+    const link = await new Deno.Command(`ln`, { args: [`-s`, victim, filePath] }).output()
+    expect(link.success).toBe(true)
+    expect(await save(`unit.log`, `overwritten`)).toBeNull()
+    expect(await Deno.readTextFile(victim)).toBe(`original`)
+  } finally {
+    await Deno.remove(notes, { recursive: true })
   }
 })

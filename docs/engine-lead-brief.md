@@ -205,8 +205,9 @@ as described above.
 - **Facts checked, measured scope, tests to run, tables of states and live-tick cases.** A wrong
   fact, a guessed scope, a test the brief did not name or a state it left out returns from review
   or CI as a full extra round. Unit tests alone miss the e2e, integration and smoke tests a change
-  touches, and those folders alone miss the unit test beside a changed module. `engine-facts` writes
-  the literal output at the head, because the reviewer checks what
+  touches, and those folders alone miss the unit test beside a changed module. `engine-facts`
+  keeps the last 3 lines (or 300 characters) of each passed check and up to 40 lines of each
+  failure at the head, saving full output privately, because the reviewer checks what
   ran there, never a transcription. It refuses a failed or empty fact, and `(fact: none)`
   under Checks, because wrong or empty evidence costs a review round. A facts line written when the
   fact is checked, with the search that found it, keeps a narrow grep or a forgotten fact from

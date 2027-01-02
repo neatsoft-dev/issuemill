@@ -4,11 +4,13 @@ import { createPushTokenStore } from "@server/push/push-token-store.ts"
 import { createWebPushService } from "@server/push/web-push-service.ts"
 import { browserKeys, fakePushService } from "@server/push/testing.ts"
 import { generateVapidKeyPair } from "@spy4x/integrations/push"
+import { compareMigrationFiles } from "@spy4x/server/db"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { deviceName } from "@spy4x/net/user-agent"
 import { PUSH_SUBSCRIPTION_LIMITS } from "@spy4x/platform/model"
+import { migrationNames } from "./migrations.ts"
 
 interface IdRow extends postgres.Row {
   id: number
@@ -110,8 +112,8 @@ Deno.test({
 
     try {
       await admin`CREATE SCHEMA ${admin(schema)}`
-      const names = [...Deno.readDirSync(MIGRATIONS)].map((entry) => entry.name).sort()
-      const before = names.filter((name) => name < PUSH_MIGRATION)
+      const names = migrationNames()
+      const before = names.filter((name) => compareMigrationFiles(name, PUSH_MIGRATION) < 0)
       for (const name of before) await applyMigration(sql, name)
 
       const userA = await insertUser(sql)
@@ -129,7 +131,7 @@ Deno.test({
           '2026-09-01T00:00:00Z')`
       // The push migrations and every later one, applied to a table that holds rows, as it is on
       // a deployed database.
-      for (const name of names.filter((name) => name >= PUSH_MIGRATION)) {
+      for (const name of names.filter((name) => compareMigrationFiles(name, PUSH_MIGRATION) >= 0)) {
         await applyMigration(sql, name)
       }
 
