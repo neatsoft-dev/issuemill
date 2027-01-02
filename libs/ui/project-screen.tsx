@@ -65,6 +65,7 @@ import {
   type CursorRow,
   CursorRowBox,
   ROW,
+  RUNNING_GRID_NO_PROJECT,
   RunRow,
   WaitingLine,
   waitingTarget,
@@ -441,16 +442,17 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
             title={t.t(`Now.runningTitle`, { count: overview.running.length })}
             data-e2e="project-running"
           >
-            <Card class="divide-y divide-subtle overflow-hidden">
+            <Card class={`${RUNNING_GRID_NO_PROJECT} divide-y divide-subtle overflow-hidden`}>
               {overview.running.map((run) => (
                 <RunRow
                   key={run.id}
                   run={run}
                   now={now}
-                  live={online}
+                  live={online && (props.readAt ?? null) === null}
                   href={runHref(run.id)}
                   navigate={navigate}
                   cursor={next()}
+                  showProject={false}
                 />
               ))}
             </Card>

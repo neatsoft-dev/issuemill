@@ -554,22 +554,85 @@ Deno.test(`run outcomes merge both engines' ended runs by status, without runnin
   })
 })
 
-Deno.test(`Now shows a running new run's newest note, and none without one`, async () => {
+Deno.test(`Now shows a running run's newest note and time only when an earlier note exists, in both engines`, async () => {
   await withSchema(async (sql) => {
-    const noted = await newRun(sql, { startedAt: new Date(NOW.getTime() - 60_000) })
-    const silent = await newRun(sql, { issue: ISSUE })
-    const events: [number, RunEventKind, string][] = [
-      [30_000, RunEventKind.Note, `first`],
-      [10_000, RunEventKind.Note, `second`],
-      [5_000, RunEventKind.Tool, `Bash: not a note`],
+    const newTwo = await newRun(sql, { startedAt: new Date(NOW.getTime() - 60_000) })
+    const newOne = await newRun(sql, {
+      issue: OTHER_ISSUE,
+      startedAt: new Date(NOW.getTime() - 50_000),
+    })
+    const newZero = await newRun(sql, {
+      issue: ISSUE,
+      startedAt: new Date(NOW.getTime() - 40_000),
+    })
+    const sameAt = new Date(NOW.getTime() - 20_000)
+    const newTieA = uuidV7()
+    const newTieB = uuidV7()
+    const events: [string, Date, RunEventKind, string][] = [
+      [uuidV7(), new Date(NOW.getTime() - 30_000), RunEventKind.Note, `first`],
+      [uuidV7(), new Date(NOW.getTime() - 10_000), RunEventKind.Note, `second`],
+      [uuidV7(), new Date(NOW.getTime() - 5_000), RunEventKind.Tool, `Bash: not a note`],
     ]
-    for (const [ago, kind, detail] of events) {
+    for (const [id, at, kind, detail] of events) {
       await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
-        VALUES (${uuidV7()}, ${noted}, ${new Date(NOW.getTime() - ago)}, ${kind}, ${detail})`
+        VALUES (${id}, ${newTwo}, ${at}, ${kind}, ${detail})`
     }
-    expect((await readRunning(sql)).map((run) => [run.id, run.note])).toEqual([
-      [silent, null],
-      [noted, `second`],
+    // Single note stays hidden.
+    await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+      VALUES (${uuidV7()}, ${newOne}, ${new Date(
+      NOW.getTime() - 10_000,
+    )}, ${RunEventKind.Note}, 'only')`
+    // Same-timestamp tie-breaking: higher id wins.
+    const newTie = await newRun(sql, {
+      issue: `acme/seed#999`,
+      startedAt: new Date(NOW.getTime() - 35_000),
+    })
+    await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+      VALUES (${newTieA}, ${newTie}, ${sameAt}, ${RunEventKind.Note}, 'tie-first'),
+             (${newTieB}, ${newTie}, ${sameAt}, ${RunEventKind.Note}, 'tie-second')`
+
+    // Old engine: 0, 1, 2 notes (with non-note interleaved), and same-timestamp tie.
+    const oldZero = uuidV7()
+    const oldOne = uuidV7()
+    const oldTwo = uuidV7()
+    const oldTie = uuidV7()
+    for (
+      const [id, offset] of [[oldZero, 70], [oldOne, 80], [oldTwo, 90], [oldTie, 100]] as const
+    ) {
+      await sql`INSERT INTO engine_runs
+        (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns, allow,
+         started_at, status)
+        VALUES (${id}, 'lead', 3, 'opus', 'medium', '/code/seed', 600, 1000000, 50, '[]',
+          ${new Date(NOW.getTime() - offset * 1000)}, 'running')`
+    }
+    await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail) VALUES
+      (1001, ${oldOne}, ${new Date(NOW.getTime() - 25_000)}, 'note', 'old-only'),
+      (1002, ${oldTwo}, ${new Date(NOW.getTime() - 30_000)}, 'note', 'old-first'),
+      (1003, ${oldTwo}, ${new Date(NOW.getTime() - 15_000)}, 'note', 'old-second'),
+      (1004, ${oldTwo}, ${new Date(NOW.getTime() - 5_000)}, 'tool', 'Bash: ignored'),
+      (1005, ${oldTie}, ${sameAt}, 'note', 'old-tie-1'),
+      (1006, ${oldTie}, ${sameAt}, 'note', 'old-tie-2')`
+
+    const byId = new Map((await readRunning(sql)).map((run) => [run.id, run]))
+    expect([byId.get(newZero)?.note, byId.get(newZero)?.noteAt]).toEqual([null, null])
+    expect([byId.get(newOne)?.note, byId.get(newOne)?.noteAt]).toEqual([null, null])
+    expect([byId.get(newTwo)?.note, byId.get(newTwo)?.noteAt]).toEqual([
+      `second`,
+      new Date(NOW.getTime() - 10_000).toISOString(),
+    ])
+    expect([byId.get(newTie)?.note, byId.get(newTie)?.noteAt]).toEqual([
+      `tie-second`,
+      sameAt.toISOString(),
+    ])
+    expect([byId.get(oldZero)?.note, byId.get(oldZero)?.noteAt]).toEqual([null, null])
+    expect([byId.get(oldOne)?.note, byId.get(oldOne)?.noteAt]).toEqual([null, null])
+    expect([byId.get(oldTwo)?.note, byId.get(oldTwo)?.noteAt]).toEqual([
+      `old-second`,
+      new Date(NOW.getTime() - 15_000).toISOString(),
+    ])
+    expect([byId.get(oldTie)?.note, byId.get(oldTie)?.noteAt]).toEqual([
+      `old-tie-2`,
+      sameAt.toISOString(),
     ])
   })
 })

@@ -3047,7 +3047,9 @@ export default {
     "other": "Running now · {count}",
   },
   "Now.runningEmptyTitle": "Running now",
-  "Now.nowNote": "Now: {note}",
+  "Now.noteJustNow": "Updated just now: <note>{note}</note>",
+  "Now.noteAgo": "Updated {age} ago: <note>{note}</note>",
+  "Now.noteAt": "Updated at {time}: <note>{note}</note>",
   "Now.needsYouTitle": {
     "one": "Needs you · {count}",
     "other": "Needs you · {count}",

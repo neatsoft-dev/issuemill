@@ -139,6 +139,7 @@ export const SHOWCASE_RUNS: ShowcaseRun[] = [
     startedMinutesAgo: 41,
     minutes: 0,
     activity: `Waiting for the reviewer's verdict on PR #422.`,
+    notes: [`Started work on passkey sign-in for the admin host.`],
   },
   {
     ...finished(`shop`, 88, `Import bank statements from CSV`, `done`, 4.85, 140, 52),

@@ -49,6 +49,7 @@ const running = (over: Partial<RunningRun> = {}): RunningRun => ({
   reviewRounds: null,
   ciWaitSec: null,
   note: `running tests`,
+  noteAt: ago(12),
   ...over,
 })
 
@@ -590,27 +591,76 @@ describe(`Now's banners`, () => {
 })
 
 describe(`Now's rows`, () => {
-  it(`links a running run to its page with its Now line, a ticking time and its cost`, async () => {
+  it(`links a running run to its page with its updated note age, a ticking time and its cost`, async () => {
     using time = new FakeTime(NOW)
     await mount()
     const [row] = all(`now-running-row`)
     expect(row.querySelector(`a`)?.getAttribute(`href`)).toBe(`/runs/${RUN_ID}`)
-    expect(row.textContent).toContain(`Now: running tests`)
+    expect(row.textContent).toContain(`Updated 12 min ago: running tests`)
     expect(row.textContent).toContain(`27 min`)
     expect(row.textContent).toContain(`$4.00`)
+    expect(row.textContent).not.toContain(`Running`)
     expect(pageText()).toContain(`Running now · 1`)
     await act(() => time.tick(60_000))
     expect(row.textContent).toContain(`28 min`)
+    expect(row.textContent).toContain(`Updated 13 min ago: running tests`)
   })
 
-  it(`marks a running row with the status word and meaning in Arabic`, async () => {
+  it(`shows "Updated just now" for a note under a minute old or slightly in the future`, async () => {
+    using _time = new FakeTime(NOW)
+    await mount({
+      overview: overview({
+        running: [running({ noteAt: new Date(Date.parse(NOW) - 20_000).toISOString() })],
+      }),
+    })
+    expect(one(`now-running-row`)?.textContent).toContain(`Updated just now: running tests`)
+    await mount({
+      overview: overview({
+        running: [running({ noteAt: new Date(Date.parse(NOW) + 5_000).toISOString() })],
+      }),
+    })
+    expect(one(`now-running-row`)?.textContent).toContain(`Updated just now: running tests`)
+  })
+
+  it(`shows clock time for a note when offline, with date when from another day`, async () => {
+    using _time = new FakeTime(NOW)
+    await mount({
+      online: false,
+      connection: `closed`,
+      overview: overview({ running: [running({ noteAt: ago(12) })] }),
+    })
+    const expectedSameDay = `Updated at ${
+      dayAwareTime(formats, ago(12), new Date(NOW))
+    }: running tests`
+    expect(one(`now-running-row`)?.textContent).toContain(expectedSameDay)
+    const yesterday = ago(24 * 60 + 12)
+    await mount({
+      online: false,
+      connection: `closed`,
+      overview: overview({ running: [running({ noteAt: yesterday })] }),
+    })
+    const expectedPrevDay = `Updated at ${
+      dayAwareTime(formats, yesterday, new Date(NOW))
+    }: running tests`
+    expect(one(`now-running-row`)?.textContent).toContain(expectedPrevDay)
+  })
+
+  it(`shows no second line for a cached running row with a note but no noteAt`, async () => {
+    await mount({
+      overview: overview({
+        running: [running({ note: `stale cached note`, noteAt: undefined })],
+      }),
+    })
+    expect(one(`now-running-row`)?.textContent).not.toContain(`stale cached note`)
+    expect(one(`now-running-row`)?.textContent).not.toContain(`Updated`)
+  })
+
+  it(`omits the Running status label in Arabic too`, async () => {
     await mount({}, ARABIC)
     const [row] = all(`now-running-row`)
-    expect(row.textContent).toContain(ARABIC.t(`RunStatus.running`))
+    expect(row.textContent).not.toContain(ARABIC.t(`RunStatus.running`))
     expect(row.textContent).not.toContain(`Running`)
-    expect(row.querySelector(`[title]`)?.getAttribute(`title`)).toBe(
-      ARABIC.t(`RunStatus.runningLine`),
-    )
+    expect(row.textContent).toContain(`running tests`)
   })
 
   it(`writes every run's cost with cents, above $10 as below`, async () => {
@@ -749,8 +799,9 @@ describe(`Now's rows`, () => {
     expect(one(`now-running-row`)?.textContent).toContain(`27 min`)
   })
 
-  it(`leaves out the Now line of a run with no note`, async () => {
-    await mount({ overview: overview({ running: [running({ note: null })] }) })
+  it(`leaves out the note line of a run with no note`, async () => {
+    await mount({ overview: overview({ running: [running({ note: null, noteAt: null })] }) })
+    expect(one(`now-running-row`)?.textContent).not.toContain(`Updated`)
     expect(one(`now-running-row`)?.textContent).not.toContain(`Now:`)
   })
 
@@ -770,25 +821,27 @@ describe(`Now's rows`, () => {
     expect([age(59_000), age(61 * 60_000)]).toEqual([`1 min`, `1 h`])
   })
 
-  it(`leads a running row with its project and issue number, then the title`, async () => {
-    await mount({ overview: overview({ running: [running({ issue: `o/shop#42` })] }) })
+  it(`leads a running row with its project and issue number, then the title, with full name on hover`, async () => {
+    await mount({
+      overview: overview({
+        running: [running({ project: `very-long-repository-name`, issue: `o/shop#42` })],
+      }),
+    })
     const row = one(`now-running-row`)!
     const text = row.textContent!
-    expect(text).toContain(`shop #42`)
-    expect(text.indexOf(`shop #42`)).toBeLessThan(text.indexOf(`Crypto accounts`))
-    const name = [...row.querySelectorAll(`span`)].find((s) => s.textContent === `shop`)!
+    expect(text).toContain(`very-long-repository-name`)
+    expect(text).toContain(`#42`)
+    expect(text.indexOf(`very-long-repository-name`)).toBeLessThan(text.indexOf(`#42`))
+    expect(text.indexOf(`#42`)).toBeLessThan(text.indexOf(`Crypto accounts`))
+    const name = [...row.querySelectorAll(`span`)].find((s) =>
+      s.textContent === `very-long-repository-name`
+    )!
+    expect(name.closest(`[title]`)?.getAttribute(`title`)).toBe(`very-long-repository-name`)
     expect(name.closest(`.text-muted`)).toBeNull()
     expect(row.querySelectorAll(`.text-muted`).length).toBeGreaterThan(0)
     for (const muted of row.querySelectorAll(`.text-muted`)) {
-      expect(muted.textContent).not.toContain(`shop`)
+      expect(muted.textContent).not.toContain(`very-long-repository-name`)
     }
-  })
-
-  it(`keeps the project label from shrinking under a long title from sm`, async () => {
-    await mount({ overview: overview({ running: [running({ issue: `o/shop#42` })] }) })
-    const name = [...one(`now-running-row`)!.querySelectorAll(`span`)]
-      .find((s) => s.textContent === `shop`)!
-    expect(name.parentElement!.classList.contains(`sm:shrink-0`)).toBe(true)
   })
 
   it(`leads a running row with no issue with its project alone, no number`, async () => {
@@ -832,10 +885,10 @@ describe(`Now's rows`, () => {
     expect(label.parentElement!.classList.contains(`sm:shrink-0`)).toBe(true)
   })
 
-  it(`keeps a running row's status from shrinking beside a long title`, async () => {
+  it(`keeps a running row free of the Running status badge`, async () => {
     await mount({ overview: overview({ running: [running({ issue: `o/shop#42` })] }) })
-    const line = one(`now-running-row`)!.querySelector(`a > span`)!
-    expect(line.firstElementChild!.classList.contains(`shrink-0`)).toBe(true)
+    const row = one(`now-running-row`)!
+    expect(row.textContent).not.toContain(`Running`)
   })
 
   it(`leads a Needs you row with no issue with its project alone, no number`, async () => {

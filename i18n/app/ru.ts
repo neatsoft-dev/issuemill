@@ -3396,7 +3396,9 @@ export default {
     "other": "Идут сейчас · {count}",
   },
   "Now.runningEmptyTitle": "Идёт сейчас",
-  "Now.nowNote": "Сейчас: {note}",
+  "Now.noteJustNow": "Обновлено только что: <note>{note}</note>",
+  "Now.noteAgo": "Обновлено {age} назад: <note>{note}</note>",
+  "Now.noteAt": "Обновлено в {time}: <note>{note}</note>",
   "Now.needsYouTitle": {
     "one": "Нужны вы · {count}",
     "few": "Нужны вы · {count}",

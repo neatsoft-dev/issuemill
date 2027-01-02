@@ -3374,7 +3374,9 @@ export default {
     "other": "En cours · {count}",
   },
   "Now.runningEmptyTitle": "En cours",
-  "Now.nowNote": "En ce moment : {note}",
+  "Now.noteJustNow": "Mis à jour à l’instant : <note>{note}</note>",
+  "Now.noteAgo": "Mis à jour il y a {age} : <note>{note}</note>",
+  "Now.noteAt": "Mis à jour à {time} : <note>{note}</note>",
   "Now.needsYouTitle": {
     "one": "Vous attend · {count}",
     "many": "Vous attend · {count}",
