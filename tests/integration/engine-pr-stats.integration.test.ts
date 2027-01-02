@@ -2,7 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { compareTables } from "@server/engine-mirror/compare.ts"
+import { compareTables } from "@server/engine-mirror/+lib.ts"
 import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
 import {
   type Gh,

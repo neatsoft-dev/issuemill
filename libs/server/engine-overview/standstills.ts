@@ -14,6 +14,7 @@ import {
   STANDSTILL_PUSH_MS,
 } from "@server/engine-queue/+lib.ts"
 import { readProjectGroups } from "@server/engine-settings/+lib.ts"
+import { readProjectAliases } from "./project-aliases.ts"
 
 /**
  * Reads the open stretches at least {@link STANDSTILL_PUSH_MS} old at `now`, oldest first, each
@@ -38,8 +39,9 @@ export async function readStandstills(sql: postgres.Sql, now: Date): Promise<Sta
   const reds = await sql<RedFix[]>`SELECT repo, issue FROM tick_red_mains ORDER BY repo`
   const live = await liveProjects(sql)
   const groups = await readProjectGroups(sql)
+  const aliases = await readProjectAliases(sql)
   const redGroup = ({ repo }: RedFix) => {
-    const project = projectOf(`${repo}#0`)
+    const project = aliases.ownerOf(projectOf(`${repo}#0`))
     return live.has(project) ? groups.get(project)?.group.id : undefined
   }
   return stretches.map(({ groupId, name, startedAt, ...stretch }) => ({
