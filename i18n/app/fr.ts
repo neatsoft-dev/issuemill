@@ -3687,15 +3687,27 @@ export default {
   },
   "Project.raised": "La limite quotidienne de son groupe s’applique toujours.",
   "Project.undo": "Annuler",
-  "Project.account": "Compte",
-  "Project.accountHelp":
-    "Les exécutions de {name} se connectent avec ce compte et comptent dans ses limites de session et hebdomadaires.",
-  "Project.accountOffline": "Revenez en ligne pour changer de compte.",
-  "Project.accountFailed":
-    "Impossible de changer de compte. Vérifiez votre connexion, puis réessayez.",
-  "Project.accountSet": "Compte réglé sur {name}.",
-  "Project.accountNext":
-    "Les exécutions en cours gardent leur compte. La suivante se connectera avec celui-ci.",
+  "Project.group": "Groupe",
+  "Project.groupNoAccountsTag": "aucun compte",
+  "Project.groupHelp":
+    "Les exécutions de {name} utilisent les comptes de ce groupe et sont décomptées de sa limite quotidienne. Choisissez un autre groupe puis confirmez pour le déplacer.",
+  "Project.groupHelpOnly":
+    "Les exécutions de {name} utilisent les comptes de ce groupe et sont décomptées de sa limite quotidienne. Vous n'appartenez à aucun autre groupe actif.",
+  "Project.groupOffline": "Connectez-vous pour changer le groupe.",
+  "Project.groupFailed":
+    "Impossible de changer le groupe. Vérifiez votre connexion puis réessayez.",
+  "Project.groupSet": "Projet déplacé vers {group}.",
+  "Project.groupNext":
+    "Les exécutions en cours se terminent. Les nouvelles utilisent les comptes et la limite quotidienne de ce groupe.",
+  "Project.noGroupBody":
+    "Aucune exécution de ce projet ne démarre tant que vous ne le déplacez pas vers un groupe actif.",
+  "Project.noGroupHelp":
+    "Choisissez un groupe puis confirmez pour déplacer {name}. Les groupes vides sont autorisés, mais les exécutions attendent un compte connecté.",
+  "Project.groupApply": "Déplacer vers {group}",
+  "Project.groupDeletedBody":
+    "Aucune exécution de ce projet ne démarre tant que vous ne le déplacez pas vers un groupe actif ou ne restaurez pas {name}.",
+  "Project.noGroupNone":
+    "Vous n'appartenez à aucun groupe actif. Créez ou rejoignez un groupe d'abord, puis déplacez-y ce projet.",
   "Project.review": "Revue quotidienne",
   "Project.reviewOn": "Activée",
   "Project.reviewOff": "Désactivée",
@@ -3708,24 +3720,9 @@ export default {
     "Impossible de modifier la revue quotidienne. Vérifiez votre connexion, puis réessayez.",
   "Project.reviewSetOn": "Revue quotidienne activée.",
   "Project.reviewSetOff": "Revue quotidienne désactivée.",
-  "Project.noSignInTitle": "Aucune connexion pour le compte {name}",
-  "Project.noSignInBody":
-    "Aucune exécution de ce projet ne démarre tant que vous n’avez pas lancé claude-as {name} --setup sur cette machine, ou choisi un autre compte.",
-  "Project.groupAccounts": "Dans le groupe {group}. Seuls ses comptes sont proposés.",
-  "Project.groupNoAccounts":
-    "Dans le groupe {group}, qui n’a aucun compte connecté. Attribuez-lui-en un dans Limites.",
   "Project.notStartingTitle": "Aucune exécution de ce projet ne démarre",
   "Project.noGroupTitle": "Ce projet n’appartient à aucun groupe",
-  "Project.noGroupBody":
-    "Aucune de ses exécutions ne démarre tant qu’il n’a pas de compte. Choisissez-en un, puis confirmez : le projet rejoint le groupe de ce compte.",
-  "Project.groupApply": "Placer dans {group}",
-  "Project.groupApplyNone": "Choisissez d’abord un compte",
   "Project.groupDeletedTitle": "Le groupe {name} a été supprimé",
-  "Project.groupDeletedBody":
-    "Aucune exécution de ce projet ne démarre tant que vous ne l’avez pas déplacé dans un groupe ci-dessous, ou que vous n’avez pas restauré {name}.",
-  "Project.noGroupNone":
-    "Aucun de vos groupes n’a de compte connecté. Commencez par en attribuer un dans Limites.",
-  "Project.groupSet": "Projet déplacé dans {group}.",
   "Project.queuePartial": "{shown} issues affichées sur {total} ouvertes.",
   "Project.queueTitle": {
     "one": "File · {count}",

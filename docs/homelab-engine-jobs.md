@@ -1219,18 +1219,17 @@ deno task engine:settings set command "claude-as personal" --account personal
 ### Groups
 
 Each account belongs to one group, and each project runs on an account of its own group
-([Engine projects](engine-projects.md), "Groups"). Two commands shape them, as the owner, with no
+([Engine projects](engine-projects.md), "Groups"). Three commands shape them, as the owner, with no
 second factor: the command runs on the host with database access, like every setting here.
 
 - `group create <name>` makes a group the owner owns, with the owner as its owner member, through
   the same code as a group made in the app, so it gets the same audit row. A live group of that
   name already is printed with `"outcome":"exists"`, and nothing changes.
-- `group move-account <account> <group>` moves the account and every project on it into the group,
-  in one transaction: an `account.group_set` audit row, a `project.group_set` row per project and
-  one change notice. Each project keeps its account, so it never runs on an account of another
-  group. An account in that group already prints `"outcome":"unchanged"` and writes nothing. This is
-  the only way to move an account of a live group that projects run on: the API refuses that move.
-  An account of a deleted group can also be assigned from Limits, and its projects move with it.
+- `group move-account <account> <group>` moves only the account into the group, in one transaction:
+  an `account.group_set` audit row and one change notice. Projects are not moved. An account in
+  that group already prints `"outcome":"unchanged"` and writes nothing.
+- `group move-project <project> <group>` moves only the project into the group (including an empty
+  live group), in one transaction: a `project.group_set` audit row and one change notice.
 
 ## The repository rename
 

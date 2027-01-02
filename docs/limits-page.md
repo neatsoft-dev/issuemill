@@ -106,7 +106,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   failed lead runs in a row shows "Two lead runs failed in a row. Its projects wait until <time>."
   ([engine-pause.md](engine-pause.md#a-failing-account-is-held)). Its
   projects wrap between names, and inside a name only when it is wider than the row
-  ([Accounts](queue-dispatch.md#accounts), [Set the account](engine-projects.md#set-the-account)).
+  ([Accounts](queue-dispatch.md#accounts), [Set the group](engine-projects.md#set-the-group)).
   Each row says "Group: <name>"; an account of no group says "No group: it is offered to no project
   until you assign it.", and an administrator gets an "Assign to group" menu of their groups, which
   saves at once ([Groups](engine-projects.md#groups)). Under its usage, two muted lines give its

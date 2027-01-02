@@ -58,48 +58,25 @@ export function matchesClaudeAccount(account: string, command: string[] | null):
 export const accountOf = (accounts: ReadonlyMap<string, string>, project: string): string | null =>
   accounts.get(project) ?? null
 
-/** The audit kind of a project account set from the API; details are `{ project, old, new }`. */
-export const PROJECT_ACCOUNT_SET_EVENT = `project.account_set`
-
 /**
- * The payload of `engine.project.account` without its `name`: the new account as `value`, and the
- * one the page showed as `expected`, compared exactly. Any other key is refused.
- */
-export const AccountBody = type({ "+": `reject`, value: AccountName, expected: `string` })
-
-/** What an account set answers: the project's account now and the one before. */
-export interface ProjectAccountChange {
-  name: string
-  account: string
-  /** The account before this call; the same as `account` when the call changed nothing. */
-  previous: string
-}
-
-/**
- * Why an account set or an add was refused: a value that is no {@link AccountName}, an account
- * with no sign-in on the host, or an account that is not the `expected` one any more
- * (`details.current` holds it).
+ * Why an add was refused: a value that is no {@link AccountName}, an account with no sign-in on
+ * the host, or a group error.
  */
 export type AccountErrorCode =
   | `ACCOUNT_INVALID`
   | `ACCOUNT_NOT_SIGNED_IN`
-  | `ACCOUNT_CHANGED`
   | AccountGroupErrorCode
 
 /**
- * Why a group write or an account set was refused: a payload that is no group body, a group the
- * person is no member of (or that does not exist), a group that is not the `expected` one any
- * more, an account of another group than the project's, an account or a project that belongs to
- * no group yet, and an account a project is still on.
+ * Why a group write was refused: a payload that is no group body, a group the person is no member
+ * of (or that does not exist), a group that is not the `expected` one any more, or an account that
+ * belongs to no group yet.
  */
 export type AccountGroupErrorCode =
   | `GROUP_INVALID`
   | `GROUP_NOT_FOUND`
   | `GROUP_CHANGED`
-  | `ACCOUNT_OTHER_GROUP`
   | `ACCOUNT_NO_GROUP`
-  | `PROJECT_NO_GROUP`
-  | `ACCOUNT_IN_USE`
 
 /** A group as the pages name it. */
 export interface GroupRef {
@@ -143,8 +120,7 @@ export const ACCOUNT_COMMAND_SET_EVENT = `account.command_set`
 export const ACCOUNT_PAUSE_SET_EVENT = `account.pause_set`
 
 /**
- * The audit kind of a project moved to a group; details `{ project, old, new, oldAccount,
- * newAccount }`, the groups by id.
+ * The audit kind of a project moved to a group; details `{ project, old, new }`, the groups by id.
  */
 export const PROJECT_GROUP_SET_EVENT = `project.group_set`
 
@@ -162,13 +138,13 @@ export const AccountGroupBody = type({
 })
 
 /**
- * The payload of `engine.project.group` without its `name`: the group it moves to, the account of
- * that group it runs on there, and the group the page showed as `expected` (`null`: none).
+ * The payload of `engine.project.group` without its `name`: the group it moves to and the group
+ * the page showed as `expected` (`null`: none). Any other key (including a legacy `account`) is
+ * refused.
  */
 export const ProjectGroupBody = type({
   "+": `reject`,
   group: GroupId,
-  account: AccountName,
   expected: GroupId.or(`null`),
 })
 
@@ -180,15 +156,12 @@ export interface AccountGroupChange {
   previous: string | null
 }
 
-/** What `engine.project.group` answers: the project's group and account now and before. */
+/** What `engine.project.group` answers: the project's group now and before. */
 export interface ProjectGroupChange {
   name: string
   group: string
-  account: string
   /** The group before this call, `null` for none; equal to `group` when nothing changed. */
   previous: string | null
-  /** The account before this call, `null` for none. */
-  previousAccount: string | null
 }
 
 /** Why nothing of a project starts while it belongs to no group: it never falls back. */

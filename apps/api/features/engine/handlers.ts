@@ -1,6 +1,5 @@
 import { type } from "arktype"
 import {
-  AccountBody,
   AccountGroupBody,
   AccountPauseBody,
   AddProjectBody,
@@ -55,7 +54,6 @@ import {
   type AddProjectOutcome,
   ownerRepo,
   type SetAccountGroupOutcome,
-  type SetAccountOutcome,
   type SetAccountPauseOutcome,
   type SetCeilingOutcome,
   type SetGroupLimitOutcome,
@@ -85,7 +83,6 @@ import type {
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
-  EngineProjectAccountCommand,
   EngineProjectAddCommand,
   EngineProjectChecksCommand,
   EngineProjectGroupCommand,
@@ -256,17 +253,6 @@ export interface EngineHandlerDependencies {
     at: Date,
   ): Promise<SetPrioritiesOutcome>
   /**
-   * Sets a project's account to `value`, one of its group's, when it is `expected` now, with its
-   * audit row; a project outside `scope` is not found.
-   */
-  setProjectAccount(
-    name: string,
-    value: string,
-    expected: string,
-    actor: AnswerActor,
-    scope: GroupScope,
-  ): Promise<SetAccountOutcome>
-  /**
    * Sets a project's required checks, whether it may merge without CI and, when `merging` is
    * given, whether it merges on green at all, with its audit row.
    */
@@ -275,11 +261,10 @@ export interface EngineHandlerDependencies {
     rule: { required: string[]; withoutCi: boolean; merging?: boolean },
     actor: AnswerActor,
   ): Promise<SetProjectChecksOutcome>
-  /** Moves project `name` to `group` on `account` when its group is `expected` now. */
+  /** Moves project `name` to `group` when its group is `expected` now. */
   setProjectGroup(
     name: string,
     group: string,
-    account: string,
     expected: string | null,
     actor: AnswerActor,
     scope: GroupScope,
@@ -621,62 +606,12 @@ function omitAccount(payload: unknown): unknown {
 }
 
 /**
- * `engine.project.account`: sets project `name`'s account with `{ name, value, expected }` (an
- * `AccountBody` beside the name) and answers the `ProjectAccountChange`. A name that is not a
- * `ProjectName`, that no project with a page has, or whose group the writer is not a member of, is
- * `PROJECT_NOT_FOUND`; a project with no account (no group) is `PROJECT_NO_GROUP`; a payload that
- * is no object, or whose value is no `AccountName`, is `ACCOUNT_INVALID`; an account that is not
- * `expected` now is `ACCOUNT_CHANGED` with the account now; one of another group is
- * `ACCOUNT_OTHER_GROUP`; one with no token file on the host is `ACCOUNT_NOT_SIGNED_IN`. A `value`
- * equal to the account now writes nothing.
- */
-export function createEngineProjectAccountHandler(
-  dependencies: EngineHandlerDependencies,
-): CommandHandler<EngineProjectAccountCommand> {
-  return async ({ data }) => {
-    const actor = await administrator(dependencies, data)
-    const payload = NamedPayload(data.payload)
-    if (payload instanceof type.errors) throw new EngineError(`ACCOUNT_INVALID`)
-    const { name: given, ...rest } = payload
-    const name = ProjectName(given)
-    if (name instanceof type.errors) throw new EngineError(`PROJECT_NOT_FOUND`)
-    const scope = await memberScope(dependencies, data, name)
-    const body = AccountBody(rest)
-    if (body instanceof type.errors) throw new EngineError(`ACCOUNT_INVALID`)
-    const result = await dependencies.setProjectAccount(
-      name,
-      body.value,
-      body.expected,
-      actor,
-      scope,
-    )
-    switch (result.outcome) {
-      case `set`:
-      case `unchanged`:
-        return result.change
-      case `not_found`:
-        throw new EngineError(`PROJECT_NOT_FOUND`)
-      case `no_group`:
-        throw new EngineError(`PROJECT_NO_GROUP`)
-      case `changed`:
-        throw new EngineError(`ACCOUNT_CHANGED`, result.current)
-      case `other_group`:
-        throw new EngineError(`ACCOUNT_OTHER_GROUP`)
-      case `not_offered`:
-        throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
-    }
-  }
-}
-
-/**
  * `engine.account.group`: assigns an account to a group, or moves it to another, with an
  * `AccountGroupBody` `{ account, group, expected }` and answers the `AccountGroupChange`. A payload
  * that is no `AccountGroupBody` is `GROUP_INVALID`; an account neither on the host nor in a group,
  * a group that is not live, or a group (target or current) the writer is not a member of, is
- * `GROUP_NOT_FOUND`; a group now that is not `expected` is `GROUP_CHANGED`; an account a project
- * still runs on is `ACCOUNT_IN_USE`, since that project would be left on another group's account.
- * An account of a deleted group counts as one of no group, and its projects move with it.
- * Each refusal writes nothing.
+ * `GROUP_NOT_FOUND`; a group now that is not `expected` is `GROUP_CHANGED`. An account of a deleted
+ * group counts as one of no group. Projects move independently. Each refusal writes nothing.
  */
 export function createEngineAccountGroupHandler(
   dependencies: EngineHandlerDependencies,
@@ -701,21 +636,18 @@ export function createEngineAccountGroupHandler(
         throw new EngineError(`GROUP_NOT_FOUND`)
       case `changed`:
         throw new EngineError(`GROUP_CHANGED`, result.current)
-      case `in_use`:
-        throw new EngineError(`ACCOUNT_IN_USE`)
     }
   }
 }
 
 /**
- * `engine.project.group`: moves project `name` to another group, onto one of that group's
- * accounts, with `{ name, group, account, expected }` (a `ProjectGroupBody` beside the name) and
- * answers the `ProjectGroupChange`. A name that is not a `ProjectName`, that no project with a
- * page has, or whose group the writer is not a member of, is `PROJECT_NOT_FOUND`; a payload that is
- * no object or no `ProjectGroupBody` is `GROUP_INVALID`; a group that is not live or not one of the
- * writer's is `GROUP_NOT_FOUND`; a group now that is not `expected` is `GROUP_CHANGED`; an account
- * outside the target group is `ACCOUNT_OTHER_GROUP`; one with no sign-in is
- * `ACCOUNT_NOT_SIGNED_IN`. Each refusal writes nothing.
+ * `engine.project.group`: moves project `name` to another live group with `{ name, group,
+ * expected }` (a `ProjectGroupBody` beside the name) and answers the `ProjectGroupChange`. A name
+ * that is not a `ProjectName`, that no project with a page has, or whose group the writer is not a
+ * member of, is `PROJECT_NOT_FOUND`; a payload that is no object or no `ProjectGroupBody`
+ * (including a legacy `account` key) is `GROUP_INVALID`; a group that is not live or not one of the
+ * writer's is `GROUP_NOT_FOUND`; a group now that is not `expected` is `GROUP_CHANGED`. Each
+ * refusal writes nothing.
  */
 export function createEngineProjectGroupHandler(
   dependencies: EngineHandlerDependencies,
@@ -733,7 +665,6 @@ export function createEngineProjectGroupHandler(
     const result = await dependencies.setProjectGroup(
       name,
       body.group,
-      body.account,
       body.expected,
       actor,
       scope,
@@ -748,10 +679,6 @@ export function createEngineProjectGroupHandler(
         throw new EngineError(`GROUP_NOT_FOUND`)
       case `changed`:
         throw new EngineError(`GROUP_CHANGED`, result.current)
-      case `other_group`:
-        throw new EngineError(`ACCOUNT_OTHER_GROUP`)
-      case `not_offered`:
-        throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
     }
   }
 }

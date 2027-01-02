@@ -3321,13 +3321,16 @@ export default {
   },
   "Project.raised": "Its group's daily limit still applies.",
   "Project.undo": "Undo",
-  "Project.account": "Account",
-  "Project.accountHelp":
-    "Runs in {name} sign in as this account, and count against its session and weekly limits.",
-  "Project.accountOffline": "Connect to change the account.",
-  "Project.accountFailed": "Couldn't change the account. Check your connection, then try again.",
-  "Project.accountSet": "Account set to {name}.",
-  "Project.accountNext": "Runs going now keep their account. The next one signs in as this one.",
+  "Project.group": "Group",
+  "Project.groupNoAccountsTag": "no accounts",
+  "Project.groupHelp":
+    "Runs in {name} use this group's accounts and count against its daily limit. Pick another group, then confirm to move it.",
+  "Project.groupHelpOnly":
+    "Runs in {name} use this group's accounts and count against its daily limit. You belong to no other active group.",
+  "Project.groupOffline": "Connect to change the group.",
+  "Project.groupFailed": "Couldn't change the group. Check your connection, then try again.",
+  "Project.groupSet": "Project moved to {group}.",
+  "Project.groupNext": "Runs going now finish. New runs use this group's accounts and daily limit.",
   "Project.review": "Daily review",
   "Project.reviewOn": "On",
   "Project.reviewOff": "Off",
@@ -3340,24 +3343,17 @@ export default {
     "Couldn't change the daily review. Check your connection, then try again.",
   "Project.reviewSetOn": "Daily review on.",
   "Project.reviewSetOff": "Daily review off.",
-  "Project.noSignInTitle": "No sign-in for account {name}",
-  "Project.noSignInBody":
-    "No run of this project starts until you run claude-as {name} --setup on this machine, or pick another account.",
-  "Project.groupAccounts": "In group {group}. Only its accounts are offered.",
-  "Project.groupNoAccounts":
-    "In group {group}, which has no account with a sign-in. Assign one to it on Limits.",
   "Project.notStartingTitle": "No run of this project starts",
   "Project.noGroupTitle": "This project belongs to no group",
-  "Project.noGroupBody":
-    "No run of it starts until it has an account. Pick one, then confirm: the project joins that account's group.",
-  "Project.groupApply": "Put in {group}",
-  "Project.groupApplyNone": "Pick an account first",
+  "Project.noGroupBody": "No run of this project starts until you move it to an active group.",
+  "Project.noGroupHelp":
+    "Pick a group, then confirm to move {name}. Empty groups are allowed, though runs wait for an account with a sign-in.",
+  "Project.groupApply": "Move to {group}",
   "Project.groupDeletedTitle": "Group {name} was deleted",
   "Project.groupDeletedBody":
-    "No run of this project starts until you move it to a group below, or restore {name}.",
+    "No run of this project starts until you move it to an active group, or restore {name}.",
   "Project.noGroupNone":
-    "No group you belong to has an account with a sign-in. Assign one on Limits first.",
-  "Project.groupSet": "Project moved to {group}.",
+    "You don't belong to any active group. Create or join a group first, then move this project there.",
   "Project.queuePartial": "Showing {shown} of {total} open issues.",
   "Project.queueTitle": {
     "one": "Queue · {count}",

@@ -3577,15 +3577,27 @@ export default {
   },
   "Project.raised": "O limite diário do grupo do projeto continua valendo.",
   "Project.undo": "Desfazer",
-  "Project.account": "Conta",
-  "Project.accountHelp":
-    "As execuções de {name} entram com esta conta e consomem os limites por sessão e semanal dela.",
-  "Project.accountOffline": "Conecte-se para trocar a conta.",
-  "Project.accountFailed":
-    "Não foi possível trocar a conta. Verifique sua conexão e tente de novo.",
-  "Project.accountSet": "Conta alterada para {name}.",
-  "Project.accountNext":
-    "As execuções em andamento continuam com a conta delas. A próxima já entra com esta.",
+  "Project.group": "Grupo",
+  "Project.groupNoAccountsTag": "sem contas",
+  "Project.groupHelp":
+    "As execuções em {name} usam as contas deste grupo e contam no limite diário dele. Escolha outro grupo e confirme para movê-lo.",
+  "Project.groupHelpOnly":
+    "As execuções em {name} usam as contas deste grupo e contam no limite diário dele. Você não pertence a outro grupo ativo.",
+  "Project.groupOffline": "Conecte-se para alterar o grupo.",
+  "Project.groupFailed":
+    "Não foi possível alterar o grupo. Verifique sua conexão e tente novamente.",
+  "Project.groupSet": "Projeto movido para {group}.",
+  "Project.groupNext":
+    "As execuções em andamento terminam. As novas usam as contas e o limite diário deste grupo.",
+  "Project.noGroupBody":
+    "Nenhuma execução deste projeto começa até que você o mova para um grupo ativo.",
+  "Project.noGroupHelp":
+    "Escolha um grupo e confirme para mover {name}. Grupos vazios são permitidos, mas as execuções aguardam uma conta conectada.",
+  "Project.groupApply": "Mover para {group}",
+  "Project.groupDeletedBody":
+    "Nenhuma execução deste projeto começa até que você o mova para um grupo ativo ou restaure {name}.",
+  "Project.noGroupNone":
+    "Você não pertence a nenhum grupo ativo. Crie ou entre em um grupo primeiro e depois mova este projeto para lá.",
   "Project.review": "Revisão diária",
   "Project.reviewOn": "Ativada",
   "Project.reviewOff": "Desativada",
@@ -3598,24 +3610,9 @@ export default {
     "Não foi possível alterar a revisão diária. Verifique sua conexão e tente de novo.",
   "Project.reviewSetOn": "Revisão diária ativada.",
   "Project.reviewSetOff": "Revisão diária desativada.",
-  "Project.noSignInTitle": "A conta {name} não tem login configurado",
-  "Project.noSignInBody":
-    "Nenhuma execução deste projeto começa até você rodar claude-as {name} --setup nesta máquina ou escolher outra conta.",
-  "Project.groupAccounts": "No grupo {group}. Só as contas dele aparecem como opção.",
-  "Project.groupNoAccounts":
-    "No grupo {group}, que não tem nenhuma conta com login configurado. Atribua uma a ele em Limites.",
   "Project.notStartingTitle": "Nenhuma execução deste projeto começa",
   "Project.noGroupTitle": "Este projeto não pertence a nenhum grupo",
-  "Project.noGroupBody":
-    "Nenhuma execução dele começa até que ele tenha uma conta. Escolha uma e confirme: o projeto entra no grupo dessa conta.",
-  "Project.groupApply": "Colocar em {group}",
-  "Project.groupApplyNone": "Escolha uma conta primeiro",
   "Project.groupDeletedTitle": "O grupo {name} foi excluído",
-  "Project.groupDeletedBody":
-    "Nenhuma execução deste projeto começa até você movê-lo para um grupo abaixo ou restaurar {name}.",
-  "Project.noGroupNone":
-    "Nenhum dos seus grupos tem uma conta com login configurado. Atribua uma em Limites primeiro.",
-  "Project.groupSet": "Projeto movido para {group}.",
   "Project.queuePartial": "Mostrando {shown} de {total} issues abertas.",
   "Project.queueTitle": {
     "one": "Fila · {count}",

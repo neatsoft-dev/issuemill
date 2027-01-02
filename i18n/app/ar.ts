@@ -3824,14 +3824,25 @@ export default {
   },
   "Project.raised": "لا يزال الحد اليومي لمجموعة المشروع ساريًا.",
   "Project.undo": "تراجع",
-  "Project.account": "الحساب",
-  "Project.accountHelp":
-    "تسجّل تشغيلات {name} الدخول بهذا الحساب، وتُحتسب ضمن حدود جلسته وحدوده الأسبوعية.",
-  "Project.accountOffline": "اتصل بالإنترنت لتغيير الحساب.",
-  "Project.accountFailed": "تعذّر تغيير الحساب. تحقّق من اتصالك، ثم أعد المحاولة.",
-  "Project.accountSet": "تغيّر الحساب إلى {name}.",
-  "Project.accountNext":
-    "تحتفظ التشغيلات الجارية بحسابها. أما التشغيل التالي فيسجّل الدخول بهذا الحساب.",
+  "Project.group": "المجموعة",
+  "Project.groupNoAccountsTag": "لا حسابات",
+  "Project.groupHelp":
+    "تستخدم عمليات التشغيل في {name} حسابات هذه المجموعة وتُحتسب ضمن حدها اليومي. اختر مجموعة أخرى، ثم أكّد لنقله.",
+  "Project.groupHelpOnly":
+    "تستخدم عمليات التشغيل في {name} حسابات هذه المجموعة وتُحتسب ضمن حدها اليومي. لا تنتمي إلى أي مجموعة نشطة أخرى.",
+  "Project.groupOffline": "اتصل لتغيير المجموعة.",
+  "Project.groupFailed": "تعذّر تغيير المجموعة. تحقّق من اتصالك ثم حاول مرة أخرى.",
+  "Project.groupSet": "نُقل المشروع إلى {group}.",
+  "Project.groupNext":
+    "تُكمل عمليات التشغيل الجارية عملها. تستخدم العمليات الجديدة حسابات هذه المجموعة وحدها اليومي.",
+  "Project.noGroupBody": "لا يبدأ أي تشغيل لهذا المشروع حتى تنقله إلى مجموعة نشطة.",
+  "Project.noGroupHelp":
+    "اختر مجموعة ثم أكّد لنقل {name}. يُسمح بالمجموعات الفارغة، لكن عمليات التشغيل تنتظر حساباً بتسجيل دخول.",
+  "Project.groupApply": "نقل إلى {group}",
+  "Project.groupDeletedBody":
+    "لا يبدأ أي تشغيل لهذا المشروع حتى تنقله إلى مجموعة نشطة أو تستعيد {name}.",
+  "Project.noGroupNone":
+    "لا تنتمي إلى أي مجموعة نشطة. أنشئ مجموعة أو انضم إليها أولاً، ثم انقل هذا المشروع إليها.",
   "Project.review": "المراجعة اليومية",
   "Project.reviewOn": "مفعّلة",
   "Project.reviewOff": "متوقفة",
@@ -3843,24 +3854,9 @@ export default {
   "Project.reviewFailed": "تعذّر تغيير المراجعة اليومية. تحقّق من اتصالك، ثم أعد المحاولة.",
   "Project.reviewSetOn": "فُعّلت المراجعة اليومية.",
   "Project.reviewSetOff": "أُوقفت المراجعة اليومية.",
-  "Project.noSignInTitle": "لم يُسجَّل الدخول بالحساب {name}",
-  "Project.noSignInBody":
-    "لن يبدأ أي تشغيل لهذا المشروع حتى تشغّل الأمر claude-as {name} --setup على هذا الجهاز، أو تختار حسابًا آخر.",
-  "Project.groupAccounts": "ضمن المجموعة {group}. لا تظهر هنا إلا حساباتها.",
-  "Project.groupNoAccounts":
-    "ضمن المجموعة {group}، وليس فيها أي حساب مسجّل الدخول. عيّن لها حسابًا في صفحة الحدود.",
   "Project.notStartingTitle": "لن يبدأ أي تشغيل لهذا المشروع",
   "Project.noGroupTitle": "هذا المشروع لا ينتمي إلى أي مجموعة",
-  "Project.noGroupBody":
-    "لن يبدأ أي تشغيل له حتى يكون له حساب. اختر حسابًا، ثم أكّد: سينضم المشروع إلى مجموعة ذلك الحساب.",
-  "Project.groupApply": "نقل إلى {group}",
-  "Project.groupApplyNone": "اختر حسابًا أولًا",
   "Project.groupDeletedTitle": "حُذفت المجموعة {name}",
-  "Project.groupDeletedBody":
-    "لن يبدأ أي تشغيل لهذا المشروع حتى تنقله إلى إحدى المجموعات أدناه، أو تستعيد {name}.",
-  "Project.noGroupNone":
-    "لا توجد مجموعة أنت عضو فيها ولديها حساب مسجّل الدخول. عيّن حسابًا لإحداها في صفحة الحدود أولًا.",
-  "Project.groupSet": "نُقل المشروع إلى {group}.",
   "Project.queuePartial": "يُعرض {shown} من أصل {total} من المهام المفتوحة.",
   "Project.queueTitle": {
     "zero": "قائمة الانتظار · {count}",

@@ -256,7 +256,7 @@ updates the demo in the same PR:
   there is no limit to set. The view `v_lead_limits` reads that table and the mirrored limits, so
   it shows no rows and needs no change.
 - **Project accounts** (`project_accounts`, and `engine_accounts` among the `engine_*` tables,
-  [engine-projects.md](engine-projects.md#set-the-account)) are wiped like the rest and seeded with
+  [engine-projects.md](engine-projects.md#set-the-group)) are wiped like the rest and seeded with
   nothing: a demo server has no projects with a page and no Claude sign-ins, so there is no account
   to show or set. `runs.account` and `engine_usage.account` need no seed, since no run or reading is
   seeded, and neither do `engine_accounts.provider` and `runs.provider`
@@ -272,9 +272,10 @@ updates the demo in the same PR:
   hold.
 - **Account groups** (`account_groups` and `project_accounts.group_id`,
   [engine-projects.md](engine-projects.md#groups)) are wiped like the rest and seeded with nothing:
-  with no Claude sign-in and no project, there is no account to put in a group. A seeded group
-  needs no row either, since a group with no account offers nothing and shows nothing on Limits.
-  Membership weights are wiped with the rows and default to 1 when an account joins.
+  with no Claude sign-in and no project, there is no account to put in a group. The paired foreign
+  key `project_accounts_account_group_fkey` has been dropped so projects and accounts move
+  independently between live groups. Membership weights are wiped with the rows and default to 1
+  when an account joins.
 - **Group daily limits** (`group_daily_limits`,
   [engine-budget.md](engine-budget.md#a-groups-daily-limit)) are wiped like the rest and seeded
   with nothing: a demo group owns no account, so Limits shows no group limit, and a demo server

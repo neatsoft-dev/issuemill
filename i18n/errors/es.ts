@@ -251,21 +251,15 @@ export default {
     "Elige una cuenta: minúsculas, dígitos y guiones, hasta 40 caracteres. No se guardó nada.",
   "Reason.ACCOUNT_NOT_SIGNED_IN":
     "Esta cuenta no tiene sesión iniciada en esta máquina. Ejecuta primero claude-as <account> --setup. No se guardó nada.",
-  "Reason.ACCOUNT_CHANGED": "La cuenta cambió desde que abriste esta página. No se guardó nada.",
-  "Reason.GROUP_INVALID": "Elige un grupo y una de sus cuentas. No se guardó nada.",
+  "Reason.GROUP_INVALID":
+    "Elige un grupo. Al mover una cuenta, elige también la cuenta. No se guardó nada.",
   "Reason.GROUP_CHANGED": "El grupo cambió desde que abriste esta página. No se guardó nada.",
   "Reason.GROUP_LIMIT_INVALID":
     "Elige un grupo y una cantidad entera de dólares, 0 o más. No se guardó nada.",
   "Reason.GROUP_LIMIT_CHANGED":
     "El límite diario del grupo cambió desde que abriste esta página. No se guardó nada.",
-  "Reason.ACCOUNT_OTHER_GROUP":
-    "Esta cuenta pertenece a otro grupo distinto del proyecto. Elige una cuenta de su grupo. No se guardó nada.",
   "Reason.ACCOUNT_NO_GROUP":
     "Esta cuenta aún no pertenece a ningún grupo. Asígnala primero a un grupo en Limits. No se guardó nada.",
-  "Reason.PROJECT_NO_GROUP":
-    "Este proyecto aún no pertenece a ningún grupo. Ponlo primero en una cuenta de un grupo. No se guardó nada.",
-  "Reason.ACCOUNT_IN_USE":
-    "Un proyecto todavía se ejecuta en esta cuenta. Pasa primero ese proyecto a otra cuenta. No se guardó nada.",
   "Reason.PERIOD_NOT_OFFERED":
     "Este plan no se vende con ese periodo de facturación. Elige el otro.",
   "Reason.PERSONAL_PLAN_EXISTS": "Ya tienes un plan personal.",

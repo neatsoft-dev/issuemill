@@ -14,7 +14,7 @@ import { groupsStore } from "./groups.ts"
 import { createLimitsPage, limitsEngineHttp, limitsLeadLimitHttp } from "./limits-actions.ts"
 import { allMyGroups } from "./now-scope.ts"
 import { prioritiesHttp } from "./priorities-actions.ts"
-import { projectAccountHttp } from "./project-account.ts"
+import { projectGroupHttp } from "./project-account.ts"
 import { projectActionsHttp } from "./project-actions.ts"
 import { projectReviewHttp } from "./project-review.ts"
 import { selectionStore } from "./selection.ts"
@@ -30,8 +30,19 @@ const ASK = `01a1cc62-8ac8-75b4-ba95-0229c4530fc3`
 const ANSWER = { id: `01a1cc62-8ac8-75b4-ba95-0229c4530fc4`, kind: `done` } as const
 
 /** A project's page, with the values the writers change. */
-const page = (account: string, leadLimit: number, review: boolean) => ({
-  account: { name: account, offered: [`personal`, `work`], signedIn: true, problem: null },
+const page = (groupId: string, leadLimit: number, review: boolean) => ({
+  account: {
+    name: null,
+    signedIn: false,
+    group: { id: groupId, name: groupId === `work` ? `Work` : `Personal` },
+    deletedGroup: null,
+    offered: [],
+    problem: null,
+    groups: [
+      { id: `personal`, name: `Personal`, accounts: [`personal`] },
+      { id: `work`, name: `Work`, accounts: [] },
+    ],
+  },
   leadLimit,
   review,
   waiting: { rows: [{ askId: ASK, answer: null }] },
@@ -82,9 +93,9 @@ const WRITERS: Writer[] = [
   {
     ...overviewPage,
     ...projectValues,
-    name: `the project's account`,
-    save: () => projectAccountHttp.applied(`shop`, `work`),
-    shown: () => engineOverviewStore.overview.value?.account?.name,
+    name: `the project's group`,
+    save: () => projectGroupHttp.applied(`shop`, `work`),
+    shown: () => engineOverviewStore.overview.value?.account?.group?.id,
     old: `personal`,
     saved: `work`,
     last: `other`,
@@ -322,7 +333,7 @@ describe(`a save shown over a read already on its way`, () => {
   it(`reads nothing again for a save of another project`, async () => {
     close = shop()
     await settle()
-    projectAccountHttp.applied(`blog`, `work`)
+    projectGroupHttp.applied(`blog`, `work`)
     projectActionsHttp.applied(`blog`, 2)
     projectReviewHttp.applied(`blog`, true)
     pending[0](page(`personal`, 1, false))
