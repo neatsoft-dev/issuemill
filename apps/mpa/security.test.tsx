@@ -92,7 +92,7 @@ describe(`the security page`, () => {
     const graph = jsonLdGraph(html)
     const article = graph.find((node) => node[`@type`] === `TechArticle`)
     expect(article?.headline).toBe(siteTranslator(`en`).t(`Security.title`, { site: SITE_NAME }))
-    expect(article?.dateModified).toBe(`2026-12-10`)
+    expect(article?.dateModified).toBe(`2026-12-27`)
     expect(graph.some((node) => node[`@type`] === `BreadcrumbList`)).toBe(true)
     expect(graph.some((node) => node[`@type`] === `FAQPage`)).toBe(false)
   })

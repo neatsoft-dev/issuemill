@@ -14,7 +14,7 @@ It covers every contribution you send to Issuemill, before and after you sign.
 
 - **"You"** are the person who signs this agreement.
 - **"The Maintainer"** is Anton Shubin, who owns and publishes Issuemill
-  (<https://github.com/spy4x/ringmaster>), and any person or company to whom he transfers the
+  (<https://github.com/neatsoft-dev/issuemill>), and any person or company to whom he transfers the
   project.
 - **"Contribution"** is any original work of authorship, including changes to existing work, that
   You submit to the Maintainer for inclusion in Issuemill: a pull request, a patch, a comment with

@@ -909,7 +909,6 @@ Deno.test("the queue route writes a queued item with the source and rank it is g
     const source of [
       `p1`,
       `backlog`,
-      `backlog:p5-someday`,
       `milestone:v2.0`,
       `unblock:spy4x/seed#3`,
     ]
@@ -925,6 +924,13 @@ Deno.test("the queue route writes a queued item with the source and rank it is g
     expect(queries[0].text).toContain(`ON CONFLICT (issue) DO UPDATE SET`)
     expect(queries[0].values).toEqual([`spy4x/seed#430`, `Sign-in fails after a reset`, source, 2])
     expect(queries[1].text).toContain(`pg_notify`)
+  }
+  for (const source of [`backlog:p4-low`, `backlog:p5-someday`]) {
+    const { status, queries } = await postEngineRun(
+      { issue: `spy4x/seed#430`, title: `Sign-in fails after a reset`, source, rank: 2 },
+      `/engine-queue`,
+    )
+    expect([status, queries], source).toEqual([400, []])
   }
 })
 
@@ -1003,5 +1009,37 @@ Deno.test("the engine digest route without an at leaves the window to now and ho
 Deno.test("the engine digest route refuses an at that is no ISO date", async () => {
   for (const at of ["tomorrow", "2026-13-40T00:00:00Z", 7]) {
     expect((await postDigest({ text: "x", at })).status, String(at)).toBe(400)
+  }
+})
+
+/** Posts to the weekly routes and answers the statuses, with how many queries ran. */
+async function postWeekly(path: string, body: unknown, isDev: boolean) {
+  let queries = 0
+  const refuse = () => {
+    queries++
+    return Promise.resolve([])
+  }
+  const response = await createDevRoute({
+    isDev,
+    db: {} as DevRouteDeps["db"],
+    sql: Object.assign(refuse, { begin: refuse }) as unknown as DevRouteDeps["sql"],
+    closeSockets: () => 0,
+    forgetCodeBudget: () => Promise.resolve(),
+    billingOn: false,
+    freePlanAllowsNothing: false,
+  }).request(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  return [response.status, queries]
+}
+
+Deno.test("the weekly message routes touch nothing outside development or with a bad body", async () => {
+  const body = { weekStart: "2026-12-21" }
+  expect(await postWeekly("/engine-weekly", body, false)).toEqual([403, 0])
+  expect(await postWeekly("/engine-weekly/clear", {}, false)).toEqual([403, 0])
+  for (const bad of [{}, { weekStart: "21 Dec" }, { ...body, ideas: 11 }]) {
+    expect(await postWeekly("/engine-weekly", bad, true), JSON.stringify(bad)).toEqual([400, 0])
   }
 })

@@ -12,7 +12,7 @@ import { define } from "../utils.ts"
  * page stays light, and so does the browser's frame (`DARK_MEDIA`). The script is a
  * file, not inline, because the content security policy allows scripts from this origin only.
  *
- * The home page and docs preload the code font too. A late font can wrap the docs intro onto
+ * Developers and docs preload the code font too. A late font can wrap the docs intro onto
  * another line on a phone or move the rows of a guide's table.
  *
  * The page's language (`State.language`, from its address) sets `lang` and `dir`. The words come
@@ -40,7 +40,7 @@ export default define.page(function App({ Component, state, url }) {
           type="font/woff2"
           crossorigin="anonymous"
         />
-        {/^\/(docs(\/.+)?)?$/.test(pathLanguage(url.pathname).path) && (
+        {/^\/(developers|docs(\/.+)?)$/.test(pathLanguage(url.pathname).path) && (
           <link
             rel="preload"
             href={asset("/fonts/geist-mono-latin-cyrillic.var.woff2")}

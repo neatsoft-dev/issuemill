@@ -166,3 +166,50 @@ Deno.test(`a history line that is not commit ids fails the read`, () => {
   ])
   expect(() => parseHistory(`${id} --x\n`)).toThrow(`no commit ids`)
 })
+
+Deno.test(`stacked merges credit only the first merge onto main`, () => {
+  const sha = (n: string) => n.repeat(40)
+  const [B, a, x, C, b, L1, Msync, L2] = [`0`, `1`, `2`, `3`, `4`, `a`, `b`, `c`].map(sha)
+  // Adjacent stacked merges: a B; x a; L1 B a; L2 L1 x
+  const adjacent = [
+    { sha: L2, parents: [L1, x] },
+    { sha: L1, parents: [B, a] },
+    { sha: x, parents: [a] },
+    { sha: a, parents: [B] },
+    { sha: B, parents: [] },
+  ]
+  expect(broughtBy(adjacent)(a)).toEqual([L1])
+
+  // Intervening commit on main: a B; x a; L1 B a; C L1; L2 C x
+  const intervening = [
+    { sha: L2, parents: [C, x] },
+    { sha: C, parents: [L1] },
+    { sha: L1, parents: [B, a] },
+    { sha: x, parents: [a] },
+    { sha: a, parents: [B] },
+    { sha: B, parents: [] },
+  ]
+  expect(broughtBy(intervening)(a)).toEqual([L1])
+
+  // Stacked branch syncing main before merging: M_sync = merge(x, L1); L2 = merge(L1, M_sync)
+  const syncedStack = [
+    { sha: L2, parents: [L1, Msync] },
+    { sha: Msync, parents: [x, L1] },
+    { sha: L1, parents: [B, a] },
+    { sha: x, parents: [a] },
+    { sha: a, parents: [B] },
+    { sha: B, parents: [] },
+  ]
+  expect(broughtBy(syncedStack)(a)).toEqual([L1])
+
+  // Unrelated branch syncing main after commit landed: M_sync = merge(b, L1); L2 = merge(L1, M_sync)
+  const syncedUnrelated = [
+    { sha: L2, parents: [L1, Msync] },
+    { sha: Msync, parents: [b, L1] },
+    { sha: L1, parents: [B, a] },
+    { sha: b, parents: [B] },
+    { sha: a, parents: [B] },
+    { sha: B, parents: [] },
+  ]
+  expect(broughtBy(syncedUnrelated)(a)).toEqual([L1])
+})

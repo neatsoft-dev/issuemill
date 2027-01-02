@@ -59,6 +59,7 @@ export async function main(args: string[]): Promise<number> {
   }
   try {
     const engine = hostEngineDeps(sql, processEnv)
+    const github = ghCli((argv, { signal }) => runCommand(argv, { signal }))
     const now = () => new Date()
     const outcome = await directionCli(args, {
       oldEngineState: () =>
@@ -73,7 +74,7 @@ export async function main(args: string[]): Promise<number> {
           console.error,
           onRunning,
         ),
-      ...directionReads(sql, now, ghCli((argv, { signal }) => runCommand(argv, { signal }))),
+      ...directionReads(sql, now, github),
       git: async (argv) => {
         const result = await runCommand([`git`, ...argv], {
           signal: AbortSignal.timeout(GH_TIMEOUT_MS),
@@ -82,6 +83,7 @@ export async function main(args: string[]): Promise<number> {
       },
       readText: (path) => runtimeFileSystem.readText(path),
       exists: (path) => runtimeFileSystem.exists(path),
+      ensureLabels: (repo, labels) => github.ensureLabels(repo, labels),
       start: (input) => start(engine, input),
       push: (push) => engine.push(push, null),
       ask: (argv, brief, cwd) =>

@@ -64,7 +64,7 @@ export const OG_IMAGES: Record<OgImageKey, OgImage> = {
   changelog: {
     eyebrow: `Changelog`,
     headline: `What changed in ${SITE_NAME}`,
-    line: `Every feature and fix, newest first, linked to its pull request`,
+    line: `Every feature and fix, month by month, newest first`,
   },
   subscribe: {
     eyebrow: `Newsletter`,

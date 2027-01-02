@@ -5,6 +5,7 @@ import { dirname, fromFileUrl } from "@std/path"
 import { BodyReadTimeoutError } from "@spy4x/net/bounded-body"
 import type { RunCommandOptions, RunCommandResult } from "@spy4x/platform/server/run-command"
 import { type MemoryFileSystem, memoryFileSystem } from "@spy4x/platform/server/testing"
+import { encryptValue, generateAgeKey } from "@spy4x/server/env-age64"
 import { DEPLOY_MARKER_MAX_MS, type MainCommit } from "../../libs/server/engine-queue/+lib.ts"
 import { POSTGRES_UPGRADE_NEEDED } from "./postgres-data.ts"
 import {
@@ -12,6 +13,7 @@ import {
   afterSkip,
   childEnv,
   decide,
+  type EnvRepoConfig,
   exitCode,
   type Facts,
   HOLD_MS,
@@ -216,6 +218,7 @@ function host(
     checkout: CLONE,
     installation: INSTALL,
     key: MAIN_KEY,
+    envRepo: null,
     hold: HOLD,
     updateHold: UPDATE_HOLD,
     fs,
@@ -1279,6 +1282,7 @@ Deno.test(`the checkout is the update's own clone under HOME, not the main check
     checkout: `/h/.local/share/issuemill/checkout`,
     installation: ROOT,
     key: `/srv/code/issuemill/.age/key.txt`,
+    envRepo: null,
     state: `/h/.local/state/issuemill/engine-update.json`,
     hold: `/h/.local/state/issuemill/deploy-held`,
     updateHold: UPDATE_HOLD,
@@ -1296,6 +1300,7 @@ Deno.test(`ENGINE_UPDATE_CHECKOUT and ENGINE_UPDATE_STATE name their paths, and 
     checkout: `/c`,
     installation: ROOT,
     key: null,
+    envRepo: null,
     state: `/s.json`,
     hold: `/h/.local/state/issuemill/deploy-held`,
     updateHold: UPDATE_HOLD,
@@ -1404,6 +1409,7 @@ Deno.test(`every command of a pass without a push runs in the update's own clone
     checkout: CLONE,
     installation: INSTALL,
     key: MAIN_KEY,
+    envRepo: null,
     state: `/h/state.json`,
     hold: HOLD,
     updateHold: UPDATE_HOLD,
@@ -1452,6 +1458,7 @@ Deno.test(`the host's push runs in the installation while the clone cannot be ma
     checkout: CLONE,
     installation: INSTALL,
     key: null,
+    envRepo: null,
     state: `/h/s`,
     hold: HOLD,
     updateHold: UPDATE_HOLD,
@@ -1569,6 +1576,7 @@ async function childOf(
     checkout: CLONE,
     installation: INSTALL,
     key: null,
+    envRepo: null,
     state: `/h/s`,
     hold: HOLD,
     updateHold: UPDATE_HOLD,
@@ -2712,7 +2720,10 @@ Deno.test(`a green suite records browser and each shard's recovered test on one 
   })
   await updatePass(deps)
   expect(writes).toHaveLength(1)
-  expect(writes[0]).toMatchObject({ to: FLAKY_TITLE, labels: [`bug`, `p1-tooling`] })
+  expect(writes[0]).toMatchObject({
+    to: FLAKY_TITLE,
+    labels: [`bug`, `p1-tooling`, `origin-agent`],
+  })
   for (
     const part of [
       `e2e/a.e2e.ts › browser-one`,
@@ -2724,7 +2735,11 @@ Deno.test(`a green suite records browser and each shard's recovered test on one 
   ) {
     expect(writes[0].body).toContain(part)
   }
-  expect(writes[0].body.startsWith(`<!-- agent -->\n<!-- recovered-tests 71 -->\n`)).toBe(true)
+  expect(
+    writes[0].body.startsWith(
+      `<!-- agent -->\n<!-- issue-origin {"v":1,"provider":"unknown","model":"unknown","effort":"unknown","actor":"issuemill","trigger":"other","why":"The hourly suite found flaky tests."} -->\n<!-- recovered-tests 71 -->\n`,
+    ),
+  ).toBe(true)
   expect(writes[0].body).not.toContain(`could not be read`)
   expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
 })
@@ -2751,7 +2766,7 @@ for (
     expect((await gate()).waiting).toBeNull()
     expect((await gate()).green).toBeNull()
     expect(ran).not.toContain(DEPLOY)
-    expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`]])
+    expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`, `origin-agent`]])
     expect(writes[0].body).toContain(`${flowName} ${stepName}: retry log unreadable`)
     expect(lines).toContain(
       `no log for ${flowName} ${stepName} of pipeline 71: recovered tests unread`,
@@ -2779,7 +2794,7 @@ for (const target of [`ci-browser`, `e2e-nightly`] as const) {
     expect((await gate()).waiting).toBeNull()
     expect((await gate()).green).toBeNull()
     expect(ran).not.toContain(DEPLOY)
-    expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`]])
+    expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`, `origin-agent`]])
     expect(writes[0].body).toContain(`${target} ${stepName}: retry log missing step id`)
     expect(lines).toContain(
       `no log for ${target} ${stepName} of pipeline 71: recovered tests unread`,
@@ -2800,8 +2815,8 @@ for (
     expect((await gate()).green).toBeNull()
     expect(ran).not.toContain(DEPLOY)
     expect(writes.map(({ labels }) => labels)).toEqual([
-      [`bug`, `p1-tooling`],
-      [`bug`, `p1-critical`],
+      [`bug`, `p1-tooling`, `origin-agent`],
+      [`bug`, `p1-critical`, `origin-agent`],
     ])
     expect(writes[0].body).toContain(`Some names could not be read`)
     expect(writes[1].body).toContain(`${flowName} ${stepName}: retry result incomplete`)
@@ -2821,7 +2836,11 @@ for (
     expect(await updatePass(fake.deps)).toEqual({ success: false, error: `disk full` })
     expect((await fake.gate()).pending).not.toBeNull()
     await updatePass(fake.deps)
-    expect(fake.writes.map(({ to, labels }) => [to, labels])).toEqual([[title, [`bug`, priority]]])
+    expect(fake.writes.map(({ to, labels }) => [to, labels])).toEqual([[
+      title,
+      [`bug`, priority, `origin-agent`],
+    ]])
+    expect(fake.writes[0].body).toContain(`<!-- issue-origin `)
     expect(fake.writes[0].body).toContain(`<!-- ${marker} 71 -->`)
     expect((await fake.gate()).pending).toBeNull()
   })
@@ -2837,6 +2856,8 @@ for (
     expect(await updatePass(fake.deps)).toEqual({ success: false, error: `disk full` })
     await updatePass(fake.deps)
     expect(fake.writes.map(({ to }) => to)).toEqual([`${REPO}#13`])
+    expect(fake.writes[0].body.startsWith(`<!-- agent -->\n<!-- ${marker} 71 -->\n`)).toBe(true)
+    expect(fake.writes[0].body).not.toContain(`issue-origin`)
     expect((await fake.gate()).pending).toBeNull()
   })
 
@@ -2874,10 +2895,10 @@ Deno.test(`a green suite without recovered tests makes no issue call`, async () 
 Deno.test(`a failed suite with recovered tests reports both issues and stays blocked`, async () => {
   const { deps, writes, ran, gate } = recovering({ 21: flakyLog([`one`]), 22: flakyLog([]) }, red)
   await updatePass(deps)
-  expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-tooling`], [
-    `bug`,
-    `p1-critical`,
-  ]])
+  expect(writes.map(({ labels }) => labels)).toEqual([
+    [`bug`, `p1-tooling`, `origin-agent`],
+    [`bug`, `p1-critical`, `origin-agent`],
+  ])
   expect((await gate()).green).toBeNull()
   expect(ran).not.toContain(DEPLOY)
 })
@@ -2898,7 +2919,7 @@ for (
     expect(ran).not.toContain(DEPLOY)
     if (`21` in logs) expect(writes[0].body).toContain(`Some names could not be read`)
     else {
-      expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`]])
+      expect(writes.map(({ labels }) => labels)).toEqual([[`bug`, `p1-critical`, `origin-agent`]])
       expect(lines).toContain(
         `no log for e2e-nightly e2e-full of pipeline 71: recovered tests unread`,
       )
@@ -3044,6 +3065,8 @@ interface ScopedRun {
   /** The hour of the last start, as the state file holds it. */
   hour?: number
   deployed?: string | null
+  tried?: string | null
+  failures?: number
   /** Git commands that answer differently. */
   git?: (argv: string[]) => RunCommandResult | undefined
   cancel?: () => Promise<Response>
@@ -3057,13 +3080,19 @@ async function scoped(options: ScopedRun = {}) {
     state: `SUCCESS`,
     contexts: [pushCheck],
   }))
-  const deployed = options.deployed === undefined ? OLD : options.deployed
-  const fake = host({}, commits, { deployed, tried: null, failures: 0 })
+  const green = options.green === undefined ? MID : options.green
+  const deployed = options.deployed === undefined ? green : options.deployed
+  const fake = host({}, commits, {
+    deployed,
+    tried: options.tried ?? null,
+    failures: options.failures ?? 0,
+  })
   const { deps } = fake
   deps.releaseTarget = releaseTarget
   fake.clock.now = Date.UTC(2026, 11, 28, 5)
   const bodies: unknown[] = []
   const cancels: string[] = []
+  const polls: string[] = []
   const issues: string[] = []
   deps.issues.createIssue = (_repo, title) => {
     issues.push(title)
@@ -3093,9 +3122,11 @@ async function scoped(options: ScopedRun = {}) {
       return options.cancel?.() ?? Promise.resolve(new Response(null, { status: 204 }))
     }
     if (path === `/api/repos/15/pipelines/71`) {
+      polls.push(path)
       return Promise.resolve(Response.json({ ...(options.result ?? small), commit: launched }))
     }
     if (path === `/api/repos/15/pipelines/72`) {
+      polls.push(path)
       const second = options.second ?? verified
       return Promise.resolve(Response.json({ ...second, number: 72, commit: launched }))
     }
@@ -3104,7 +3135,6 @@ async function scoped(options: ScopedRun = {}) {
     }
     return Promise.resolve(Response.json({ id: 15, cancel_previous_pipeline_events: [] }))
   }
-  const green = options.green === undefined ? MID : options.green
   await deps.fs.mkdirp(dirname(suiteFile))
   await deps.fs.writeText(
     suiteFile,
@@ -3118,7 +3148,7 @@ async function scoped(options: ScopedRun = {}) {
     }),
   )
   const gate = async () => JSON.parse((await deps.fs.readText(suiteFile))!)
-  return { ...fake, commits, bodies, cancels, issues, gate }
+  return { ...fake, commits, bodies, cancels, polls, issues, gate }
 }
 
 /** The `variables.AFFECTED_SCOPES` of a recorded start, as a list. */
@@ -3143,10 +3173,22 @@ for (
   const [name, options, hotfix] of [
     [`no green commit`, { green: null }, false],
     [`a hotfix`, {}, true],
+    [`a hotfix of an engine page`, { files: () => [`libs/ui/limits-screen.tsx`] }, true],
     [
       `affected.ts changed since the deployed commit`,
       {
         git: (argv: string[]) => argv.includes(`--quiet`) && argv[1] === `diff` ? no(1) : undefined,
+      },
+      false,
+    ],
+    [
+      `the tier list changed since the deployed commit`,
+      {
+        files: () => [`apps/spa/src/views/LimitsView.tsx`],
+        git: (argv: string[]) =>
+          argv.includes(`--quiet`) && argv.includes(`infra/scripts/e2e-local-plan.ts`)
+            ? no(1)
+            : undefined,
       },
       false,
     ],
@@ -3259,6 +3301,45 @@ for (
   })
 }
 
+const LIMITS_FILES = [`apps/spa/src/views/LimitsView.tsx`, `libs/ui/limits-screen.tsx`]
+const tiersOf = (body: unknown) =>
+  (body as { variables?: { AFFECTED_TIERS?: string } }).variables?.AFFECTED_TIERS
+
+Deno.test(`#3409 an engine page change leaves out the hidden specs and keeps every step`, async () => {
+  const workflows = [readied, built, shard, secondShard] as typeof passed.workflows
+  const { deps, bodies, gate } = await scoped({
+    files: () => LIMITS_FILES,
+    result: { ...passed, workflows },
+  })
+  await updatePass(deps)
+  expect(bodies).toHaveLength(1)
+  expect(tiersOf(bodies[0])).toBe(`issuemill,core`)
+  expect(scopesOf(bodies[0])).toContain(`e2e-full`)
+  expect(await gate()).toMatchObject({ green: NEW, greenImages: NEW })
+})
+
+Deno.test(`#3409 the tiers of a started run are saved with it`, async () => {
+  const { deps, gate } = await scoped({ files: () => LIMITS_FILES, deployed: OLD })
+  await updatePass(deps)
+  expect(await gate()).toMatchObject({ pending: { tiers: [`issuemill`, `core`] } })
+})
+
+Deno.test(`#3409 a change that may reach a hidden page names no tiers`, async () => {
+  const { deps, bodies } = await scoped({ files: appSpa })
+  await updatePass(deps)
+  expect(scopesOf(bodies[0])).toContain(`e2e-full`)
+  expect(tiersOf(bodies[0])).toBeUndefined()
+})
+
+Deno.test(`#3409 a moved main that needs more tiers is cancelled for one whole run`, async () => {
+  const { bodies } = await replaced({
+    // The same steps for both commits: only the tiers differ.
+    files: (head) => head === NEWER ? [...LIMITS_FILES, `libs/ui/x.tsx`] : LIMITS_FILES,
+  })
+  expect(tiersOf(bodies[0])).toBe(`issuemill,core`)
+  expect(bodies.slice(1)).toEqual([FULL])
+})
+
 const appSpa = () => [`apps/spa/x.ts`]
 const readied = { ...workflow, children: [{ name: `ready`, state: `success` }, ...steps] }
 const browserSkipped = {
@@ -3330,4 +3411,533 @@ Deno.test(`#3349 a pending run saved without scopes needs every step`, async () 
   await updatePass(deps)
   expect(await gate()).toMatchObject({ green: MID, pending: null })
   expect(issues).toEqual([`Repair Issuemill's hourly main suite`])
+})
+
+Deno.test(`#3493 deploys undeployed green while the next hourly suite runs`, async () => {
+  const { deps, bodies, polls, gate, ran } = await scoped({ deployed: OLD, green: MID })
+  await updatePass(deps)
+  expect(bodies).toEqual([
+    { branch: `main`, variables: { AFFECTED_BASE: MID, AFFECTED_SCOPES: SMALL_SCOPES } },
+  ])
+  expect(polls).toEqual([])
+  expect(await gate()).toMatchObject({ green: MID, pending: { number: 71, commit: NEW } })
+  expect(ran.slice(-3)).toEqual([
+    `git merge --ff-only --quiet ${MID}`,
+    `deno task env:decrypt`,
+    `timeout --kill-after=10s 1800s deno task deploy`,
+  ])
+  expect((await deps.readState()).deployed).toBe(MID)
+})
+
+Deno.test(`#3493 finishes a passed pending run, starts the next suite and deploys at once`, async () => {
+  const { deps, bodies, polls, gate } = await scoped({
+    deployed: OLD,
+    green: null,
+    pending: { number: 70, event: `manual`, ref: `refs/heads/main`, commit: MID },
+  })
+  const origFetch = deps.ci.fetch
+  deps.ci.fetch = (url, init) => {
+    const path = new URL(String(url)).pathname
+    if (path === `/api/repos/15/pipelines/70`) {
+      polls.push(path)
+      return Promise.resolve(Response.json({ ...verified, number: 70, commit: MID }))
+    }
+    if (/\/logs\/70\/(20|21|22)$/.test(path)) {
+      return Promise.resolve(Response.json([{ data: btoa(`  5 passed (3.2s)`) }]))
+    }
+    return origFetch(url, init)
+  }
+  await updatePass(deps)
+  expect(bodies).toHaveLength(1)
+  expect(polls).toEqual([`/api/repos/15/pipelines/70`])
+  expect(await gate()).toMatchObject({ green: MID, pending: { number: 71, commit: NEW } })
+  expect((await deps.readState()).deployed).toBe(MID)
+})
+
+Deno.test(`#3493 next pass picks up the pending suite without starting it twice`, async () => {
+  const { deps, bodies, polls, gate } = await scoped({
+    deployed: MID,
+    green: MID,
+    pending: { ...savedPending, number: 71, commit: NEW },
+    hour: Math.floor(Date.UTC(2026, 11, 28, 5) / 3_600_000),
+  })
+  await updatePass(deps)
+  expect(bodies).toEqual([])
+  expect(polls).toEqual([`/api/repos/15/pipelines/71`])
+  expect(await gate()).toMatchObject({ green: NEW, pending: null })
+  expect((await deps.readState()).deployed).toBe(NEW)
+})
+
+Deno.test(`#3493 waits for the next suite when the green commit failed to deploy twice`, async () => {
+  const { deps, polls, gate } = await scoped({
+    deployed: OLD,
+    green: MID,
+    tried: MID,
+    failures: 2,
+  })
+  await updatePass(deps)
+  expect(polls).toEqual([`/api/repos/15/pipelines/71`])
+  expect(await gate()).toMatchObject({ green: NEW, pending: null })
+  expect((await deps.readState()).deployed).toBe(NEW)
+})
+
+Deno.test(`#3493 deploys green without waiting after only one failed deploy`, async () => {
+  const { deps, polls, gate } = await scoped({
+    deployed: OLD,
+    green: MID,
+    tried: MID,
+    failures: 1,
+  })
+  await updatePass(deps)
+  expect(polls).toEqual([])
+  expect(await gate()).toMatchObject({ green: MID, pending: { number: 71, commit: NEW } })
+  expect((await deps.readState()).deployed).toBe(MID)
+})
+
+Deno.test(`#3493 hotfix waits for its suite instead of deploying an older undeployed green`, async () => {
+  const { deps, bodies, polls, gate } = await scoped({
+    deployed: OLD,
+    green: MID,
+    result: verified,
+  })
+  await updatePass(deps, true)
+  expect(bodies).toEqual([FULL])
+  expect(polls).toEqual([`/api/repos/15/pipelines/71`])
+  expect(await gate()).toMatchObject({ green: NEW, pending: null })
+  expect((await deps.readState()).deployed).toBe(NEW)
+})
+
+for (
+  const [name, green, launched] of [
+    [`matches commit`, NEW, NEW],
+    [`matches pending commit`, NEWER, NEWER],
+  ] as const
+) {
+  Deno.test(`#3493 waits when the green commit ${name}`, async () => {
+    const { deps, polls, gate } = await scoped({
+      deployed: OLD,
+      green,
+      launched,
+      result: verified,
+    })
+    await updatePass(deps)
+    expect(polls).toEqual([`/api/repos/15/pipelines/71`])
+    expect(await gate()).toMatchObject({ green: launched, pending: null })
+  })
+}
+
+Deno.test(`#3493 replaces an under-scoped launch with a whole suite before deploying green`, async () => {
+  const { deps, bodies, cancels, polls, gate } = await scoped({
+    deployed: OLD,
+    green: MID,
+    files: WIDE,
+    launched: NEWER,
+  })
+  await updatePass(deps)
+  expect(cancels).toEqual([`/api/repos/15/pipelines/71/cancel`])
+  expect(bodies).toHaveLength(2)
+  expect(bodies[1]).toEqual(FULL)
+  expect(polls).toEqual([])
+  expect(await gate()).toMatchObject({ green: MID, pending: { number: 72, commit: NEWER } })
+  expect((await deps.readState()).deployed).toBe(MID)
+})
+
+Deno.test(`Stage 2: engine-update targets ENGINE_ISSUEMILL_REPO for lookup and repair issues`, async () => {
+  const { setInstall } = await import(`../../libs/server/engine-settings/install.ts`)
+  const { TEST_INSTALL } = await import(`../../libs/server/engine-settings/testing.ts`)
+  setInstall({ ...TEST_INSTALL, issuemillRepo: `neatsoft-dev/issuemill` })
+  try {
+    const created: string[] = []
+    const lookedUp: string[] = []
+    const { deps, commits } = await scoped({
+      files: appSpa,
+      result: {
+        ...passed,
+        workflows: [browserSkipped, built, shard, secondShard] as typeof passed.workflows,
+      },
+    })
+    const mainRepos: string[] = []
+    deps.github.mainCommits = (repo) => {
+      mainRepos.push(repo)
+      return Promise.resolve(commits)
+    }
+    deps.issues.openIssueByTitle = (repo) => {
+      lookedUp.push(repo)
+      return Promise.resolve(null)
+    }
+    deps.issues.createIssue = (repo) => {
+      created.push(repo)
+      return Promise.resolve(`${repo}#99`)
+    }
+    const origFetch = deps.ci.fetch
+    const ciUrls: string[] = []
+    deps.ci.fetch = (url, init) => {
+      ciUrls.push(String(url))
+      return origFetch(url, init)
+    }
+    await updatePass(deps)
+    expect(mainRepos.every((repo) => repo === `neatsoft-dev/issuemill`)).toBe(true)
+    expect(mainRepos.length).toBeGreaterThan(0)
+    expect(ciUrls.some((url) => url.includes(`repos/lookup/neatsoft-dev/issuemill`))).toBe(true)
+    expect(lookedUp).toEqual([`neatsoft-dev/issuemill`])
+    expect(created).toEqual([`neatsoft-dev/issuemill`])
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+})
+
+const ENV_REPO_URL = `git@github.com:owner/env-repo.git`
+const ENV_FILE_IN_REPO = `envs/issuemill/.env.prod.age`
+const ENV_REPO_DIR = `/h/.local/share/issuemill/env-repo`
+const ENV_PROD = `${CLONE}/infra/envs/.env.prod`
+const ENV_REPO: EnvRepoConfig = { url: ENV_REPO_URL, file: ENV_FILE_IN_REPO, dir: ENV_REPO_DIR }
+const ENV_CLONE_CMD = `git clone --quiet -- ${ENV_REPO_URL} ${ENV_REPO_DIR}`
+const ENV_ORIGIN_CMD = `git remote get-url origin`
+const ENV_FETCH_CMD = `git fetch --quiet origin`
+const ENV_MERGE_CMD = `git merge --ff-only --quiet @{u}`
+
+async function makeAgeKeyPair(): Promise<{ keyFile: string; recipient: string }> {
+  const dir = await Deno.makeTempDir({ dir: `tests`, prefix: `.scratch-engine-update-` })
+  try {
+    const generated = await generateAgeKey(dir)
+    const keyFile = await Deno.readTextFile(generated.path)
+    return { keyFile, recipient: generated.recipient }
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+}
+
+async function encryptedProdFixture(recipient: string): Promise<{
+  encrypted: string
+  expected: string
+}> {
+  const foo = await encryptValue(`plain-foo`, recipient)
+  const bar = await encryptValue(`plain-bar`, recipient)
+  return {
+    encrypted: `# production config\n\nFOO=${foo}\nexport BAR=${bar}\nEMPTY=\n`,
+    expected: `# production config\n\nFOO=plain-foo\nexport BAR=plain-bar\nEMPTY=\n`,
+  }
+}
+
+function envHost(options: {
+  fs: MemoryFileSystem
+  envRepo?: EnvRepoConfig
+  envRepoFiles?: Record<string, string>
+  envAnswers?: Record<string, RunCommandResult>
+}) {
+  const fake = host({}, undefined, undefined, options.fs)
+  const calls: { cmd: string; cwd?: string }[] = []
+  fake.deps.envRepo = options.envRepo ?? ENV_REPO
+  const baseRun = fake.deps.run
+  fake.deps.run = async (argv, ms, cwd) => {
+    const cmd = argv.join(` `)
+    calls.push({ cmd, cwd })
+    if (cmd === ENV_CLONE_CMD) {
+      fake.ran.push(cmd)
+      const override = options.envAnswers?.[cmd]
+      if (override && !override.success) return override
+      await options.fs.mkdirp(`${ENV_REPO_DIR}/.git`)
+      await options.fs.writeText(`${ENV_REPO_DIR}/.git/HEAD`, `ref: refs/heads/main\n`)
+      for (const [rel, content] of Object.entries(options.envRepoFiles ?? {})) {
+        const full = `${ENV_REPO_DIR}/${rel}`
+        await options.fs.mkdirp(dirname(full))
+        await options.fs.writeText(full, content)
+      }
+      return override ?? ok()
+    }
+    if (cwd === ENV_REPO_DIR) {
+      fake.ran.push(cmd)
+      const override = options.envAnswers?.[cmd]
+      if (override) return override
+      if (cmd === ENV_ORIGIN_CMD) return ok(`${ENV_REPO_URL}\n`)
+      return ok()
+    }
+    return await baseRun(argv, ms, cwd)
+  }
+  return { ...fake, calls }
+}
+
+function ageFilesIn(fs: MemoryFileSystem, root: string): string[] {
+  return [...fs.files.keys()].filter((path) => path.startsWith(`${root}/`) && path.endsWith(`.age`))
+}
+
+Deno.test(`updatePaths sets envRepo when ENGINE_ENV_REPO and ENGINE_ENV_FILE_IN_REPO are set`, () => {
+  const paths = updatePaths(env({
+    HOME: `/h`,
+    ENGINE_ENV_REPO: ` ${ENV_REPO_URL} `,
+    ENGINE_ENV_FILE_IN_REPO: ` ${ENV_FILE_IN_REPO} `,
+  }))
+  expect(paths.envRepo).toEqual(ENV_REPO)
+})
+
+Deno.test(`updatePaths rejects invalid ENGINE_ENV_REPO and ENGINE_ENV_FILE_IN_REPO combinations`, () => {
+  expect(() => updatePaths(env({ HOME: `/h`, ENGINE_ENV_REPO: ENV_REPO_URL }))).toThrow(
+    `ENGINE_ENV_FILE_IN_REPO`,
+  )
+  expect(() =>
+    updatePaths(env({ HOME: `/h`, ENGINE_ENV_REPO: ENV_REPO_URL, ENGINE_ENV_FILE_IN_REPO: `   ` }))
+  ).toThrow(`ENGINE_ENV_FILE_IN_REPO`)
+  expect(() => updatePaths(env({ HOME: `/h`, ENGINE_ENV_FILE_IN_REPO: ENV_FILE_IN_REPO }))).toThrow(
+    `ENGINE_ENV_REPO`,
+  )
+  expect(() =>
+    updatePaths(
+      env({ HOME: `/h`, ENGINE_ENV_REPO: `   `, ENGINE_ENV_FILE_IN_REPO: ENV_FILE_IN_REPO }),
+    )
+  ).toThrow(`ENGINE_ENV_REPO`)
+  expect(() =>
+    updatePaths(env({
+      HOME: `/h`,
+      ENGINE_ENV_REPO: `--upload-pack=bad`,
+      ENGINE_ENV_FILE_IN_REPO: ENV_FILE_IN_REPO,
+    }))
+  ).toThrow(`ENGINE_ENV_REPO`)
+  for (
+    const bad of [
+      `/abs`,
+      `../x`,
+      `a/../b`,
+      `./a`,
+      `a\\b`,
+      `dir/`,
+      `a//b`,
+      `\\abs`,
+      `a\0b`,
+      `.`,
+      `..`,
+    ]
+  ) {
+    expect(() =>
+      updatePaths(env({ HOME: `/h`, ENGINE_ENV_REPO: ENV_REPO_URL, ENGINE_ENV_FILE_IN_REPO: bad }))
+    ).toThrow(`ENGINE_ENV_FILE_IN_REPO`)
+  }
+})
+
+Deno.test(`prepareCheckout with envRepo and new age key syncs and decrypts without copying .age files`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  const { encrypted, expected } = await encryptedProdFixture(recipient)
+  const fs = cloned({ [MAIN_KEY]: keyFile })
+  const { deps, ran, calls } = envHost({ fs, envRepoFiles: { [ENV_FILE_IN_REPO]: encrypted } })
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(fs.files.get(CLONE_KEY)).toBe(keyFile)
+  expect(fs.modes.get(CLONE_KEY)).toBe(0o600)
+  expect(fs.files.get(ENV_PROD)).toBe(expected)
+  expect(fs.modes.get(ENV_PROD)).toBe(0o600)
+  expect(ageFilesIn(fs, CLONE)).toEqual([])
+  expect(ran).not.toContain(`deno task env:decrypt`)
+  expect(calls[0]).toEqual({ cmd: ENV_CLONE_CMD, cwd: dirname(ENV_REPO_DIR) })
+  expect(calls[1].cmd).toBe(`git fetch --quiet origin main`)
+})
+
+Deno.test(`prepareCheckout with envRepo and unchanged age key does not rewrite key or decrypt early`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  const { encrypted } = await encryptedProdFixture(recipient)
+  const fs = cloned({ [MAIN_KEY]: keyFile, [CLONE_KEY]: keyFile })
+  const { deps, calls, ran } = envHost({ fs, envRepoFiles: { [ENV_FILE_IN_REPO]: encrypted } })
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(calls[0].cmd).toBe(`git fetch --quiet origin main`)
+  expect(ran).not.toContain(`deno task env:decrypt`)
+  const keyWrites = fs.calls.filter(({ path, op }) =>
+    path.startsWith(CLONE_KEY) && op !== `exists` && op !== `readText`
+  )
+  expect(keyWrites).toEqual([])
+})
+
+Deno.test(`deploy with fresh envRepo clones with --, decrypts age64 to mode 0600, and deploys`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  const { encrypted, expected } = await encryptedProdFixture(recipient)
+  const fs = cloned({ [CLONE_KEY]: keyFile })
+  const { deps, ran, calls } = envHost({ fs, envRepoFiles: { [ENV_FILE_IN_REPO]: encrypted } })
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(fs.files.get(ENV_PROD)).toBe(expected)
+  expect(fs.modes.get(ENV_PROD)).toBe(0o600)
+  expect(ageFilesIn(fs, CLONE)).toEqual([])
+  expect(ran).not.toContain(`deno task env:decrypt`)
+  const cloneCall = calls.find(({ cmd }) => cmd === ENV_CLONE_CMD)
+  expect(cloneCall).toEqual({ cmd: ENV_CLONE_CMD, cwd: dirname(ENV_REPO_DIR) })
+  expect(ran.indexOf(ENV_CLONE_CMD)).toBeGreaterThan(
+    ran.indexOf(`git merge --ff-only --quiet ${NEW}`),
+  )
+  expect(ran.indexOf(ENV_CLONE_CMD)).toBeLessThan(ran.indexOf(DEPLOY))
+})
+
+Deno.test(`deploy with existing envRepo verifies origin, fetches, ff-only merges, decrypts, and deploys`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  const { encrypted, expected } = await encryptedProdFixture(recipient)
+  const fs = cloned({
+    [CLONE_KEY]: keyFile,
+    [`${ENV_REPO_DIR}/.git/HEAD`]: `ref: refs/heads/main\n`,
+    [`${ENV_REPO_DIR}/${ENV_FILE_IN_REPO}`]: encrypted,
+  })
+  const { deps, ran, calls } = envHost({ fs })
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(fs.files.get(ENV_PROD)).toBe(expected)
+  expect(fs.modes.get(ENV_PROD)).toBe(0o600)
+  expect(ageFilesIn(fs, CLONE)).toEqual([])
+  expect(ran).not.toContain(`deno task env:decrypt`)
+  expect(ran.some((cmd) => cmd.startsWith(`git clone`))).toBe(false)
+  const syncCalls = calls.filter(({ cwd }) => cwd === ENV_REPO_DIR).map(({ cmd }) => cmd)
+  expect(syncCalls).toEqual([ENV_ORIGIN_CMD, ENV_FETCH_CMD, ENV_MERGE_CMD])
+  expect(calls.findIndex(({ cwd }) => cwd === ENV_REPO_DIR)).toBeGreaterThan(
+    calls.findIndex(({ cmd }) => cmd === `git merge --ff-only --quiet ${NEW}`),
+  )
+  expect(calls.findIndex(({ cmd }) => cmd === ENV_MERGE_CMD)).toBeLessThan(
+    calls.findIndex(({ cmd }) => cmd === DEPLOY),
+  )
+})
+
+Deno.test(`deploy with envRepo fails closed when the external env file is missing`, async () => {
+  const { keyFile } = await makeAgeKeyPair()
+  const fs = cloned({ [CLONE_KEY]: keyFile })
+  const { deps, ran } = envHost({ fs })
+  const result = await updatePass(deps)
+  expect(result.success).toBe(false)
+  if (!result.success) expect(result.error).toContain(ENV_FILE_IN_REPO)
+  expect(fs.files.get(ENV_PROD)).toBeUndefined()
+  expect(ran).not.toContain(DEPLOY)
+})
+
+Deno.test(`deploy with envRepo fails closed on missing, invalid, or wrong age key without leaking key content`, async () => {
+  const good = await makeAgeKeyPair()
+  const wrong = await makeAgeKeyPair()
+  const { encrypted } = await encryptedProdFixture(good.recipient)
+  const badKey = `AGE-SECRET-KEY-1bad-lowercase-secret`
+  const cases = [
+    [`missing`, null, null],
+    [
+      `commented`,
+      `# ${good.keyFile.trim().split(`\n`).at(-1)}\n`,
+      good.keyFile.trim().split(`\n`).at(-1)!,
+    ],
+    [`invalid`, `${badKey}\n`, badKey],
+    [`wrong`, wrong.keyFile, wrong.keyFile.trim().split(`\n`).at(-1)!],
+  ] as const
+  for (const [label, keyContent, secret] of cases) {
+    const files: Record<string, string> = {
+      [`${ENV_REPO_DIR}/.git/HEAD`]: `ref: refs/heads/main\n`,
+      [`${ENV_REPO_DIR}/${ENV_FILE_IN_REPO}`]: encrypted,
+    }
+    if (keyContent !== null) files[CLONE_KEY] = keyContent
+    const fs = cloned(files)
+    const { deps, ran, lines } = envHost({ fs })
+    const result = await updatePass(deps)
+    expect({ label, success: result.success }).toEqual({ label, success: false })
+    expect(fs.files.get(ENV_PROD)).toBeUndefined()
+    expect(ran).not.toContain(DEPLOY)
+    if (secret) {
+      if (!result.success) expect(result.error).not.toContain(secret)
+      expect(lines.join(`\n`)).not.toContain(secret)
+    }
+  }
+})
+
+Deno.test(`deploy with envRepo fails closed on unencrypted value without leaking the value`, async () => {
+  const { keyFile } = await makeAgeKeyPair()
+  const secret = `super-secret-value-123`
+  const fs = cloned({
+    [CLONE_KEY]: keyFile,
+    [`${ENV_REPO_DIR}/.git/HEAD`]: `ref: refs/heads/main\n`,
+    [`${ENV_REPO_DIR}/${ENV_FILE_IN_REPO}`]: `PLAIN_SECRET=${secret}\n`,
+  })
+  const { deps, ran, lines } = envHost({ fs })
+  const result = await updatePass(deps)
+  expect(result.success).toBe(false)
+  if (!result.success) {
+    expect(result.error).toContain(`PLAIN_SECRET`)
+    expect(result.error).not.toContain(secret)
+  }
+  expect(lines.join(`\n`)).not.toContain(secret)
+  expect(fs.files.get(ENV_PROD)).toBeUndefined()
+  expect(ran).not.toContain(DEPLOY)
+})
+
+Deno.test(`deploy with envRepo fails closed on decrypted value containing a line break without leaking it`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  for (const [key, value] of [[`NL_KEY`, `line1\nINJECTED=1`], [`CR_KEY`, `line1\rINJECTED=1`]]) {
+    const encrypted = `${key}=${await encryptValue(value, recipient)}\n`
+    const fs = cloned({
+      [CLONE_KEY]: keyFile,
+      [`${ENV_REPO_DIR}/.git/HEAD`]: `ref: refs/heads/main\n`,
+      [`${ENV_REPO_DIR}/${ENV_FILE_IN_REPO}`]: encrypted,
+    })
+    const { deps, ran, lines } = envHost({ fs })
+    const result = await updatePass(deps)
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error).toContain(key)
+      expect(result.error).not.toContain(`line1`)
+      expect(result.error).not.toContain(`INJECTED`)
+    }
+    expect(lines.join(`\n`)).not.toContain(`line1`)
+    expect(lines.join(`\n`)).not.toContain(`INJECTED`)
+    expect(fs.files.get(ENV_PROD)).toBeUndefined()
+    expect(ran).not.toContain(DEPLOY)
+  }
+})
+
+Deno.test(`deploy with envRepo fails closed when env-repo git sync fails`, async () => {
+  const { keyFile, recipient } = await makeAgeKeyPair()
+  const { encrypted } = await encryptedProdFixture(recipient)
+  const badOrigin = `https://token@evil.example/repo.git`
+  const cases: {
+    label: string
+    existing: boolean
+    envAnswers: Record<string, RunCommandResult>
+    contains: string
+    excludes?: string
+  }[] = [
+    {
+      label: `clone fails`,
+      existing: false,
+      envAnswers: { [ENV_CLONE_CMD]: no(128, `clone denied`) },
+      contains: `git clone env-repo failed`,
+    },
+    {
+      label: `origin mismatch`,
+      existing: true,
+      envAnswers: { [ENV_ORIGIN_CMD]: ok(`${badOrigin}\n`) },
+      contains: `ENGINE_ENV_REPO`,
+      excludes: badOrigin,
+    },
+    {
+      label: `origin command fails`,
+      existing: true,
+      envAnswers: { [ENV_ORIGIN_CMD]: no(1, badOrigin) },
+      contains: `ENGINE_ENV_REPO`,
+      excludes: badOrigin,
+    },
+    {
+      label: `fetch fails`,
+      existing: true,
+      envAnswers: { [ENV_FETCH_CMD]: no(128, `fetch denied`) },
+      contains: `git fetch env-repo failed`,
+    },
+    {
+      label: `merge fails`,
+      existing: true,
+      envAnswers: { [ENV_MERGE_CMD]: no(128, `not ff`) },
+      contains: `git merge env-repo failed`,
+    },
+  ]
+  for (const item of cases) {
+    const files: Record<string, string> = { [CLONE_KEY]: keyFile }
+    if (item.existing) {
+      files[`${ENV_REPO_DIR}/.git/HEAD`] = `ref: refs/heads/main\n`
+      files[`${ENV_REPO_DIR}/${ENV_FILE_IN_REPO}`] = encrypted
+    }
+    const fs = cloned(files)
+    const { deps, ran, lines } = envHost({ fs, envAnswers: item.envAnswers })
+    const result = await updatePass(deps)
+    expect({ label: item.label, success: result.success }).toEqual({
+      label: item.label,
+      success: false,
+    })
+    if (!result.success) {
+      expect(result.error).toContain(item.contains)
+      if (item.excludes) expect(result.error).not.toContain(item.excludes)
+    }
+    if (item.excludes) expect(lines.join(`\n`)).not.toContain(item.excludes)
+    expect(fs.files.get(ENV_PROD)).toBeUndefined()
+    expect(ran).not.toContain(DEPLOY)
+  }
 })

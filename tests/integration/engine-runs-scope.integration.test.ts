@@ -689,6 +689,7 @@ Deno.test(`GET /engine/runs/:id answers 404 RUN_NOT_FOUND to an operator for ano
       now: () => NOW,
       run: async (id, now, viewer) =>
         readEngineRun(app, id, now, await readGroupScope(app, viewer.id, viewer.role)),
+      quota: unused,
       runs: unused,
       runCursor: { encode: unused, decode: unused },
       chat: unused,
@@ -700,6 +701,8 @@ Deno.test(`GET /engine/runs/:id answers 404 RUN_NOT_FOUND to an operator for ano
       checkProject: unused,
       digests: unused,
       digest: unused,
+      weeklyList: unused,
+      weekly: unused,
       pushes: unused,
       chatImagesFull: unused,
       stripChatImage: unused,

@@ -13,6 +13,7 @@ import {
   ChatSendBody,
   EngineError,
   GroupLimitBody,
+  GroupPauseBody,
   type GroupScope,
   inScope,
   LeadLimitBody,
@@ -33,6 +34,9 @@ import {
   RunMessageBody,
   StopRunBody,
   type TestPushRequest,
+  type WeeklyDecision,
+  type WeeklyIdea,
+  WeeklyIdeaAnswerBody,
   type WorkstationCpu,
   WorkstationCpuBody,
 } from "@domain/engine"
@@ -55,6 +59,7 @@ import {
   type SetAccountPauseOutcome,
   type SetCeilingOutcome,
   type SetGroupLimitOutcome,
+  type SetGroupPauseOutcome,
   type SetLeadLimitOutcome,
   type SetLoadLimitsOutcome,
   type SetPauseOutcome,
@@ -66,6 +71,7 @@ import {
   type SetProjectStopOutcome,
   type SetWorkstationCpuOutcome,
 } from "@server/engine-settings/+lib.ts"
+import type { WeeklyAnswerOutcome } from "@server/engine-weekly/answers.ts"
 import type {
   EngineAccountGroupCommand,
   EngineAccountPauseSetCommand,
@@ -75,6 +81,7 @@ import type {
   EngineChatRetryCommand,
   EngineChatSendCommand,
   EngineGroupLimitCommand,
+  EngineGroupPauseSetCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
@@ -89,6 +96,8 @@ import type {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWeeklyIdeaAnswerCommand,
+  EngineWeeklyIdeaUndoCommand,
   EngineWorkstationCpuSetCommand,
   EngineWritePayload,
 } from "../../cqrs/commands.ts"
@@ -110,6 +119,17 @@ export interface EngineHandlerDependencies {
    * outside `scope` is `not_waiting`.
    */
   answer(input: AnswerInput, actor: AnswerActor, scope: GroupScope): Promise<AnswerOutcome>
+  /**
+   * Approves or skips weekly idea `id` at `at`, with its audit row; an idea is `not_found` unless
+   * `scope` sees every group.
+   */
+  answerWeeklyIdea(
+    id: string,
+    decision: WeeklyDecision,
+    actor: AnswerActor,
+    scope: GroupScope,
+    at: Date,
+  ): Promise<WeeklyAnswerOutcome>
   /**
    * Records the trimmed message `text` to run `id` at `at`, with its audit row; a run of a group
    * outside `scope` is `not_found`.
@@ -187,6 +207,19 @@ export interface EngineHandlerDependencies {
     scope: GroupScope,
     at: Date,
   ): Promise<SetGroupLimitOutcome>
+  /**
+   * Pauses `group` for `value` until `until` (`null`: no end), or resumes it on `null`, when the
+   * pause in force at `at` is `expected`; a group outside `scope` is `not_found`.
+   */
+  setGroupPause(
+    group: string,
+    value: string | null,
+    expected: AccountPause | null,
+    actor: AnswerActor,
+    until: Date | null,
+    at: Date,
+    scope: GroupScope,
+  ): Promise<SetGroupPauseOutcome>
   /** Sets a project's lead limit to `value` when it is `expected` now, with its audit row. */
   setLeadLimit(
     name: string,
@@ -283,6 +316,8 @@ export interface EngineHandlerDependencies {
    * `scope` is `not_found`.
    */
   undoAnswer(id: string, actor: AnswerActor, scope: GroupScope): Promise<UndoOutcome>
+  /** Takes the answer of weekly idea `id` back, as `answerWeeklyIdea` scopes it. */
+  undoWeeklyIdea(id: string, actor: AnswerActor, scope: GroupScope): Promise<WeeklyAnswerOutcome>
 }
 
 const Uuid = type(`string.uuid`)
@@ -858,6 +893,44 @@ export function createEngineAccountPauseSetHandler(
 }
 
 /**
+ * `engine.group_pause.set`: pauses one group or resumes it with a `GroupPauseBody`
+ * `{ group, value, expected, expectedUntil?, until? }` and answers the `PauseChange`. A group
+ * outside the writer's scope, deleted, or unknown is `GROUP_NOT_FOUND` before checking `expected`;
+ * a payload that is no `GroupPauseBody`, or an `until` not ahead within {@link PAUSE_UNTIL_MAX_DAYS}
+ * days, is `PAUSE_INVALID`; a reason or end that is not the expected one now is `PAUSE_CHANGED` with
+ * the reason now.
+ */
+export function createEngineGroupPauseSetHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineGroupPauseSetCommand> {
+  const now = dependencies.now ?? (() => new Date())
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = GroupPauseBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`PAUSE_INVALID`)
+    const at = now()
+    const until = body.until ?? null
+    const ahead = until === null ? 1 : until.getTime() - at.getTime()
+    if (ahead <= 0 || ahead > PAUSE_UNTIL_MAX_DAYS * 86_400_000) {
+      throw new EngineError(`PAUSE_INVALID`)
+    }
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    const result = await dependencies.setGroupPause(
+      body.group,
+      body.value,
+      pauseSeen(body),
+      actor,
+      until,
+      at,
+      scope,
+    )
+    if (result.outcome === `not_found`) throw new EngineError(`GROUP_NOT_FOUND`)
+    if (result.outcome === `changed`) throw new EngineError(`PAUSE_CHANGED`, result.current)
+    return result.change
+  }
+}
+
+/**
  * `engine.project.live`: turns Live on or off for project `name` with `{ name, live }`
  * and answers the `ProjectLiveChange`. A name that is not a `ProjectName`, or that no project with
  * a page has, is `PROJECT_NOT_FOUND`; a payload that is no object, or whose other keys are no
@@ -1067,5 +1140,57 @@ export function createEnginePushTestHandler(
       throw new EngineError(`PUSH_TEST_INVALID`)
     }
     return await dependencies.requestTestPush(actor, now())
+  }
+}
+
+/** The idea an answer or Undo stored, or its refusal as an {@link EngineError}. */
+function answeredIdea(result: WeeklyAnswerOutcome): WeeklyIdea {
+  switch (result.outcome) {
+    case `saved`:
+    case `unchanged`:
+      return result.idea
+    case `not_found`:
+      throw new EngineError(`WEEKLY_IDEA_NOT_FOUND`)
+    case `answered`:
+      throw new EngineError(`WEEKLY_IDEA_ANSWERED`)
+  }
+}
+
+/**
+ * `engine.weekly_idea.answer`: approves or skips one idea of a weekly message with a
+ * {@link WeeklyIdeaAnswerBody}, and answers the idea as stored. Any other payload is
+ * `WEEKLY_IDEA_INVALID`; an idea that does not exist, or whose writer does not see every group, is
+ * `WEEKLY_IDEA_NOT_FOUND`; one with the other answer is `WEEKLY_IDEA_ANSWERED`.
+ */
+export function createEngineWeeklyIdeaAnswerHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineWeeklyIdeaAnswerCommand> {
+  const now = dependencies.now ?? (() => new Date())
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = WeeklyIdeaAnswerBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`WEEKLY_IDEA_INVALID`)
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    return answeredIdea(
+      await dependencies.answerWeeklyIdea(body.id, body.decision, actor, scope, now()),
+    )
+  }
+}
+
+/**
+ * `engine.weekly_idea.undo`: takes the answer of idea `{ id }` back, and answers the idea as
+ * stored. A payload that is not one UUID under `id` is `WEEKLY_IDEA_NOT_FOUND`, as is an idea that
+ * does not exist or whose writer does not see every group.
+ */
+export function createEngineWeeklyIdeaUndoHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineWeeklyIdeaUndoCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const payload = UndoPayload(data.payload)
+    const id = payload instanceof type.errors ? null : Uuid(payload.id)
+    if (id === null || id instanceof type.errors) throw new EngineError(`WEEKLY_IDEA_NOT_FOUND`)
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    return answeredIdea(await dependencies.undoWeeklyIdea(id, actor, scope))
   }
 }

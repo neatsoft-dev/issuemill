@@ -1,14 +1,15 @@
 import type postgres from "postgres"
 import {
-  Provider,
+  compareWeek,
+  type Provider,
   type ProviderPool,
-  WEEK_MS,
-  weeklyPace,
+  QUOTA_GAP_MS,
+  WeekState,
   type WeightedAccount,
 } from "@domain/engine"
 import { readAccountHolds } from "@server/engine-queue/own-settings.ts"
 import { accountStop } from "@server/engine-queue/stops.ts"
-import { QUOTA_GAP_MS, QUOTA_POOL_ALL } from "@server/engine-runs/quota-history.ts"
+import { quotaPools, weekReading } from "@server/engine-runs/quota-pools.ts"
 import { type QuotaPromotion, windowPromotions } from "@server/engine-runs/quota-promotions.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { readAccountPauses } from "./account-pause.ts"
@@ -143,34 +144,20 @@ export async function readGroupPools(
         const count = starts.get(`${group} ${account}`) ?? 0
         const entry: WeightedAccount = { account, provider, weight, starts: count }
         const sub = subscription ?? account
-        const quotaPool = provider === Provider.Antigravity ? `gemini` : QUOTA_POOL_ALL
-        const key = scopeKey(provider, sub, quotaPool)
+        const pool = quotaPools(provider)[0]
+        const key = scopeKey(provider, sub, pool)
         const latest = latestByScope.get(key)
-        if (
-          latest &&
-          latest.lastAt <= now &&
-          now.getTime() - latest.lastAt.getTime() <= QUOTA_GAP_MS &&
-          latest.resetsAt !== null &&
-          latest.resetsAt > now &&
-          latest.resetsAt.getTime() - now.getTime() <= WEEK_MS
-        ) {
-          const refillRow = refillByScope.get(key)
-          const refillAt = refillRow &&
-              refillRow.firstAt <= latest.lastAt &&
-              refillRow.firstAt.getTime() > latest.resetsAt.getTime() - WEEK_MS &&
-              (refillRow.resetsAt === null ||
-                refillRow.resetsAt.getTime() === latest.resetsAt.getTime())
-            ? refillRow.firstAt
-            : null
-          const resolved = resolvePromos(
-            { provider, subscription: sub, pool: quotaPool },
-            latest.resetsAt,
-            refillAt,
-          )
-          const pace = resolved === null
-            ? 0
-            : weeklyPace(latest.percent, latest.resetsAt, now, { refillAt, promotions: resolved })
-          if (pace > 0) entry.pace = pace
+        const week = latest && compareWeek(
+          weekReading(
+            { provider, subscription: sub, pool },
+            latest,
+            refillByScope.get(key),
+            resolvePromos,
+          ),
+          now,
+        )
+        if (week?.pace) entry.pace = week.pace
+        if (latest && week?.state === WeekState.Current) {
           const subRuns = runsBySub.get(`${provider}:${sub}`) ?? []
           const assigned = subRuns.filter(
             (r) =>

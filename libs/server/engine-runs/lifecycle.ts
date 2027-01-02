@@ -39,6 +39,7 @@ import {
   DEFAULT_ACCOUNT,
   failureHold,
   type FollowUpCause,
+  groupPauseStop,
   isRepo,
   limitHold,
   noSignIn,
@@ -58,6 +59,10 @@ import { readProjectChecks } from "@server/engine-settings/checks.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
 import { readAccountProvider } from "@server/engine-settings/account.ts"
 import { readAccountPauses, readGroupAccountPauses } from "@server/engine-settings/account-pause.ts"
+import {
+  readAccountGroupPause,
+  readProjectGroupPause,
+} from "@server/engine-settings/group-pause.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
 import type { GroupPool } from "@server/engine-settings/project-pool.ts"
 import {
@@ -343,8 +348,9 @@ export async function runTarget(
       reason,
     }
   }
-  // Outside a project there is no pool to say why, so the account's own pause or hold does.
-  const own = pool ? null : await pauseReason(sql, target.account, now) ??
+  // Outside a project there is no pool to say why, so the group's or account's own pause or hold does.
+  const own = pool ? null : await groupPauseReason(sql, target.account, project, now) ??
+    await pauseReason(sql, target.account, now) ??
     await holdReason(sql, target.account, now)
   return { problem: own ?? noneEligible(input.mode), unavailable: true, target }
 }
@@ -352,6 +358,20 @@ export async function runTarget(
 /** Why no account of a group may take a run in `mode` when none is paused or held. */
 const noneEligible = (mode: RunMode) =>
   `no eligible account in the group pool for ${MODE_NAMES[mode]}`
+
+/** The pause of `account`'s or `project`'s live group in force at `now`, or `null`. */
+async function groupPauseReason(
+  sql: postgres.Sql | postgres.TransactionSql,
+  account: string,
+  project: string | null | undefined,
+  now: Date,
+): Promise<string | null> {
+  const found = await readAccountGroupPause(sql, account, now) ??
+    (project ? await readProjectGroupPause(sql, project, now) : null)
+  return found
+    ? groupPauseStop(found.group.name, found.pause.reason, found.pause.until?.toISOString() ?? null)
+    : null
+}
 
 /** The pause of `account` in force at `now`, as the panel words it, or `null`. */
 async function pauseReason(
@@ -419,6 +439,9 @@ export async function start(deps: EngineDeps, input: StartInput, tries = 3): Pro
     return placed.unavailable ? unavailable(placed.problem) : fail(placed.problem)
   }
   const { pool, target: { account, provider } } = placed
+  const project = runProject(input.issue ?? null, input.cwd)
+  const groupPaused = await groupPauseReason(deps.sql, account, project, deps.now())
+  if (groupPaused) return unavailable(groupPaused)
   const pause = await pauseReason(deps.sql, account, deps.now())
   if (pause) return unavailable(pause)
   // The dispatcher's room guard reads the group's limit itself, and survives failing to read it.
@@ -1127,7 +1150,6 @@ export async function finish(
     await step(ClosingStep.SignInNotice)
     await step(ClosingStep.OverAlert)
     await step(ClosingStep.AlertPush)
-    await step(ClosingStep.InjectionPush)
     await step(ClosingStep.GoodPush)
     askError = stored.askError
     asks.push(...stored.asks.map((ask) => ask.id))

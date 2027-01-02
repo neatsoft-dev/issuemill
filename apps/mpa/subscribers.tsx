@@ -6,7 +6,7 @@ import { SUBSCRIBE_FAILURES, SubscribeForm } from "@ui/newsletter/subscribe-scre
 import { turnstileField } from "@spy4x/preact-ui/turnstile"
 import { BOT_CHECK_ACTIONS, BOT_CHECK_FIELD } from "@domain/identity"
 import { readApiError } from "@domain/errors"
-import { IconCheck, IconGitHub } from "@spy4x/preact-icons"
+import { IconCheck } from "@spy4x/preact-icons"
 import { BrandMark } from "@spy4x/preact-ui/brand-mark"
 import { Button } from "@spy4x/preact-ui/button"
 import { Notice } from "@spy4x/preact-ui/notice"
@@ -15,7 +15,6 @@ import { formTicket, ticketState } from "./form-ticket.ts"
 import { readFormBody } from "@spy4x/server/http/bounded-body"
 import { API_BODIES, FORM_LIMITS } from "./forms.ts"
 import { SITE_ICON, SITE_NAME, SiteFrame, type SitePageHead } from "./site.tsx"
-import { stageActions } from "./config.ts"
 import { CONTACT_PATH } from "./contact-path.ts"
 import { localePath, siteTranslator } from "./languages.ts"
 import { SiteLanguage } from "./use-site.tsx"
@@ -285,27 +284,6 @@ function renderSubscribe(
   )
 }
 
-/**
- * The one way the newsletter-off page offers to follow the project: the releases of the public
- * `source`, or the contact page while the source is private. `href` of the contact page is in the
- * default language; the page puts it in its own.
- */
-export function newsletterOffAction(source: string | undefined = stageActions().source) {
-  return source === undefined
-    ? {
-      href: CONTACT_PATH,
-      github: false,
-      lead: `NewsletterOff.leadClosed`,
-      label: `SiteNav.contact`,
-    } as const
-    : {
-      href: `${source}/releases`,
-      github: true,
-      lead: `NewsletterOff.lead`,
-      label: `NewsletterOff.releases`,
-    } as const
-}
-
 /** What the newsletter promises, by catalog key. */
 const NEWSLETTER_PROMISES = [
   `NewsletterPage.promiseConfirm`,
@@ -334,23 +312,21 @@ function NewsletterAbout({ t }: { t: Translator<string> }) {
   )
 }
 
-/** The localized contact link or the public project's releases. */
+/** The localized contact link. The public copy has no releases yet. */
 function FollowElsewhere({ ctx }: { ctx: Context<State> }) {
   const { t, href } = speech(ctx)
-  const action = newsletterOffAction()
   return (
     <>
       <p class="text-muted text-pretty">
-        {t.t(action.lead, { site: SITE_NAME })}
+        {t.t(`NewsletterOff.leadClosed`, { site: SITE_NAME })}
       </p>
       <div class="flex flex-col gap-4 sm:flex-row">
         <Button
-          href={action.github ? action.href : href(action.href)}
+          href={href(CONTACT_PATH)}
           class="min-h-11"
-          data-e2e={action.github ? `newsletter-off-releases` : `newsletter-off-contact`}
+          data-e2e="newsletter-off-contact"
         >
-          {action.github && <IconGitHub class="size-5" />}
-          {t.t(action.label)}
+          {t.t(`SiteNav.contact`)}
         </Button>
       </div>
     </>

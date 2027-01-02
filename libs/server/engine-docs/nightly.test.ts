@@ -194,8 +194,8 @@ function rig(over: Partial<DocsDeps> = {}) {
         return Promise.resolve()
       },
       openIssueByTitle: () => Promise.resolve(state.issue),
-      createIssue: (repo, title, body) => {
-        calls.push(`issue ${title} ${body}`)
+      createIssue: (repo, title, body, labels) => {
+        calls.push(`issue ${title} [${labels.join(`,`)}] ${body}`)
         return Promise.resolve(`${repo}#10`)
       },
       commentIssue: (ref, body) => (calls.push(`comment issue ${ref} ${body}`), Promise.resolve()),
@@ -415,12 +415,15 @@ Deno.test(`a fault in the code goes to the project's one open issue`, async () =
   await docsPass(made.deps)
   await made.finish(answer({ noticed: [`src/a.ts:4: the docs promise a retry`] }))
   expect(made.said(`issue`)).toHaveLength(1)
-  expect(made.said(`issue`)[0]).toContain(`${FAULTS_TITLE} <!-- agent -->\n<!-- issue-origin `)
+  expect(made.said(`issue`)[0]).toContain(
+    `${FAULTS_TITLE} [bug,p3-medium,effort-medium,origin-review] <!-- agent -->\n<!-- issue-origin `,
+  )
   expect(made.said(`issue`)[0]).toContain(
     `"provider":"anthropic","model":"sonnet","effort":"medium"`,
   )
   expect(made.said(`issue`)[0]).toContain(`"actor":"issuemill","trigger":"daily"`)
   expect(made.said(`issue`)[0]).toContain(`- src/a.ts:4: the docs promise a retry`)
+  expect(made.said(`issue`)[0]).toContain(`origin-review`)
   made.state.issue = `acme/shop#10`
   made.state.now = new Date(NOW.getTime() + 24 * 3_600_000)
   made.state.merged = [merged(2, `2026-12-28T10:00:00Z`)]

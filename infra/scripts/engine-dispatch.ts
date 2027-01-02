@@ -27,7 +27,8 @@
  * ({@link watchdogBeat}, {@link loopDeps}). Once a day, before a pass, it sweeps the worktrees
  * of ended PRs (`close-out.ts`, `sweepWorktrees`). Once an hour, before a pass, it files a Seed
  * sync for an app far behind (`seed-sync.ts`) and a library upgrade for an app that misses one
- * (`library-upgrade.ts`). Each poll, pass or none, it records whether pushes
+ * (`library-upgrade.ts`), and beside the passes it returns an app linked to an unreleased library
+ * commit to the published versions (`library-unlink.ts`). Each poll, pass or none, it records whether pushes
  * are on and sends the test pushes the API recorded
  * (`engine-pushes/state.ts`, docs/engine-pushes.md, "Push state and test pushes"). Beside the
  * passes it is the one controller of the runs' shared CPU quota (`workstation-cpu-controller.ts`,
@@ -64,9 +65,12 @@ import {
   giveBackItem,
   holdRecheck,
   holdStore,
+  hostGithubOutage,
+  hostLibraryUnlinkDeps,
   hostLibraryUpgradeDeps,
   hostSeedSyncDeps,
   hostTickOutage,
+  hourlyLibraryUnlinks,
   hourlyLibraryUpgrades,
   hourlySeedSyncs,
   jsrLatest,
@@ -76,6 +80,7 @@ import {
   mergeStep,
   mergeTrainer,
   oldEngineState,
+  pausedRest,
   pinBumper,
   PLAN_BRIEF_FILE,
   pollTips,
@@ -89,21 +94,24 @@ import {
   releasePublisher,
   releaseResolver,
   releaseTagger,
+  restAllowance,
   runningRuns,
   runtimeScratchFiles,
   saveAccounts,
   scrubbedRun,
   settleEndedRuns,
+  sqlWeeklyIdeaSyncStore,
   type StarterDeps,
   startingPass,
   sweptRepos,
+  syncWeeklyIdeaLabels,
   usagePoll,
   usageRefresher,
   usageStore,
   watchedRepos,
   withLocalGit,
 } from "../../libs/server/engine-queue/+lib.ts"
-import { BRIEF_LESSON_KINDS, lessonKinds } from "../../libs/server/engine-lessons/lessons.ts"
+import { BRIEF_LESSON_KINDS, lessonKinds } from "../../libs/server/engine-lessons/+lib.ts"
 import { claudeCommand } from "../../libs/domain/engine/account.ts"
 import { agyAccounts } from "../../libs/server/engine-runs/agy.ts"
 import {
@@ -292,7 +300,7 @@ function hostStarter(
   locks: Parameters<typeof hostEngineDeps>[0],
   sql: Parameters<typeof hostEngineDeps>[0],
   home: string,
-  github: Pick<GitHub, `ownIssueThreads`>,
+  github: Pick<GitHub, `ownIssueThreads` | `ensureLabels`>,
 ): StarterDeps {
   const engine = hostEngineDeps(sql, processEnv)
   return {
@@ -321,6 +329,7 @@ function hostStarter(
     },
     signals: hostSignals(),
     openLessons: () => lessonKinds(sql, BRIEF_LESSON_KINDS),
+    ensureLabels: (repo, labels) => github.ensureLabels(repo, labels),
     start: (input) => start(engine, input),
     now: () => new Date(),
     home,
@@ -336,11 +345,19 @@ export function tickCommands(env: EnvReader, spawn?: CommandSpawner, request = f
   const run = scrubbedRun(env, spawn)
   const token = env.get(`GH_TOKEN`)
   let retryAt = 0
-  const gh = ghCli(token ? githubHttp(run, { token, fetch: request }) : run, undefined, (reset) => {
+  const rest = restAllowance()
+  const exec = token ? githubHttp(run, { token, fetch: request, allowance: rest }) : run
+  const gh = ghCli(exec, undefined, (reset) => {
     retryAt = reset
-  })
-  const github = withLocalGit(gh, run, console.error)
-  return { run, github, graphqlReset: () => retryAt }
+  }, rest)
+  // Its read of main's tip is a REST call too.
+  const restRun = pausedRest(run, rest)
+  const github = withLocalGit(
+    gh,
+    (argv, options) => (argv[0] === `gh` ? restRun : run)(argv, options),
+    console.error,
+  )
+  return { run, github, graphqlReset: () => retryAt, rest }
 }
 
 /** Runs the dispatcher until `signal` aborts and answers the exit code. */
@@ -362,7 +379,7 @@ export async function main(signal: AbortSignal): Promise<number> {
   // The CPU budget's own connection, so no pass waits for it and it waits for no pass.
   const cpuSql = createHostSql(processEnv, 1)!
   return await runDispatcher(signal, { sql, locks, mergeLocks, cpuSql }, async (updates) => {
-    const { run, github, graphqlReset } = tickCommands(processEnv)
+    const { run, github, graphqlReset, rest } = tickCommands(processEnv)
     const scratch = {
       run,
       files: runtimeScratchFiles,
@@ -385,6 +402,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       conditions: hostConditionReads(),
       pins: pinBumper(scratch),
       scan: hostScan(processEnv),
+      restLow: () => rest.shortage() !== null,
     }
     const bumper = releaseBumper(sql, { scratch, github: tick.github, fetch }, () => new Date())
     const tagger = releaseTagger(sql, { scratch, github: tick.github, fetch }, () => new Date())
@@ -418,7 +436,14 @@ export async function main(signal: AbortSignal): Promise<number> {
     ]
     const starter = hostStarter(locks, sql, home, tick.github)
     const outage = hostTickOutage(sql, push, () => new Date(), console.error)
+    const githubOutage = hostGithubOutage(sql, {
+      shortage: rest.shortage,
+      push,
+      now: () => new Date(),
+      log: console.error,
+    })
     const pushes = async () => {
+      await githubOutage()
       await pushStatePoll({
         env: processEnv,
         readAccounts: hostReadAccounts(processEnv),
@@ -435,6 +460,11 @@ export async function main(signal: AbortSignal): Promise<number> {
         now: () => new Date(),
         log: console.error,
       })
+      try {
+        await syncWeeklyIdeaLabels(sqlWeeklyIdeaSyncStore(sql), tick.github)
+      } catch (error) {
+        console.error(`engine-dispatch: weekly idea label sync failed:`, error)
+      }
     }
     const recordAccounts = accountsRecorder({
       signedIn: () => offeredAccounts(hostAccountFiles, home),
@@ -474,6 +504,10 @@ export async function main(signal: AbortSignal): Promise<number> {
     const libraryUpgrades = hourlyLibraryUpgrades(
       hostLibraryUpgradeDeps(sql, tick.github, console.log, signal),
     )
+    // An install takes minutes, so no pass waits for it.
+    const libraryUnlinks = hourlyLibraryUnlinks(
+      hostLibraryUnlinkDeps(sql, tick.github, scratch, console.log, signal),
+    )
     const conflictHolds = new Map<string, ConflictHold>()
     const previousBases = new Map<string, string[]>()
     const tips = pollTips(
@@ -482,15 +516,20 @@ export async function main(signal: AbortSignal): Promise<number> {
     )
     const deps: DispatcherDeps = {
       graphqlReset,
+      restReset: rest.retryAt,
       // Merge steps share the maps the passes keep, so neither redoes the other's work.
       mains: {
         repos: tips.repos,
-        read: hostMainPipeline(tick.github, async (repo, fresh) => {
-          const tip = await (fresh ? tick.github.defaultTip(repo) : tips.tip(repo))
-          if (tip.branch !== `main`) return
-          const rule = (await checkRules(sql)).get(repo.split(`/`)[1])
-          return { tip: tip.oid, cancel: !!(rule?.merging && !rule.manualOnly && rule.mergeAll) }
-        }),
+        read: hostMainPipeline(
+          tick.github,
+          async (repo, fresh) => {
+            const tip = await (fresh ? tick.github.defaultTip(repo) : tips.tip(repo))
+            if (tip.branch !== `main`) return
+            const rule = (await checkRules(sql)).get(repo.split(`/`)[1])
+            return { tip: tip.oid, cancel: !!(rule?.merging && !rule.manualOnly && rule.mergeAll) }
+          },
+          async (repo) => (await checkRules(sql)).get(repo.split(`/`)[1])?.required,
+        ),
         step: (repo) =>
           mergeStep(repo, {
             deps: { ...tick, conflictHolds, previousBases, updates },
@@ -515,6 +554,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         for (const line of await sweep()) console.log(`sweep: ${line}`)
         await seedSyncs()
         await libraryUpgrades()
+        libraryUnlinks.start()
         // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
         return await startingPass(
           { ...tick, conflictHolds, previousBases, updates, outage },
@@ -531,7 +571,13 @@ export async function main(signal: AbortSignal): Promise<number> {
       },
       ...loopDeps(processEnv, (argv, { signal }) => runCommand(argv, { signal }), signal),
     }
-    return (stop) => dispatch(deps, stop)
+    return async (stop) => {
+      try {
+        await dispatch(deps, stop)
+      } finally {
+        await libraryUnlinks.idle()
+      }
+    }
   })
 }
 

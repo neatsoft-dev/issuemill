@@ -15,6 +15,7 @@
  */
 import type postgres from "postgres"
 import { install, isOwnRef, ownerRepo } from "@server/engine-settings/install.ts"
+import { asIs, type Canon } from "./aliases.ts"
 import { type GateView, type GitHub, OPEN_PULLS_MAX } from "./github.ts"
 import type { RunningRun } from "./mirror.ts"
 import { readPassPause } from "./own-settings.ts"
@@ -150,19 +151,33 @@ export interface SweepFound {
 const message = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MAX)
 
-/** The issues in `pr`'s repository that `view` of `pr` closes, `owner/repo#n`. */
-function closingOf(pr: string, view: Pick<GateView, `closingIssuesReferences`>): string[] {
-  const repo = pr.slice(0, pr.indexOf(`#`))
+/** The issues in `pr`'s repository that `view` of `pr` closes, `owner/repo#n`, under `canon`. */
+function closingOf(
+  pr: string,
+  view: Pick<GateView, `closingIssuesReferences`>,
+  canon: Canon = asIs,
+): string[] {
+  const repo = repoOf(canon(pr)).toLowerCase()
+  const seen = new Set<string>()
   return (view.closingIssuesReferences ?? []).flatMap((ref) => {
-    const issue = `${ref.repository.owner.login}/${ref.repository.name}#${ref.number}`
-    return issue.startsWith(`${repo}#`) && ISSUE_REF.test(issue) ? [issue] : []
+    const raw = `${ref.repository.owner.login}/${ref.repository.name}#${ref.number}`
+    if (!ISSUE_REF.test(raw)) return []
+    const issue = canon(raw)
+    const key = issue.toLowerCase()
+    if (repoOf(issue).toLowerCase() !== repo || seen.has(key)) return []
+    seen.add(key)
+    return [issue]
   })
 }
 
-/** The item `view` of `pr` is merged under: its one closing issue in `pr`'s repository, else `pr`. */
-export function itemOf(pr: string, view: Pick<GateView, `closingIssuesReferences`>): string {
-  const closing = closingOf(pr, view)
-  return closing.length === 1 ? closing[0] : pr
+/** The item `view` of `pr` is merged under: its one closing issue in `pr`'s repository, else `canon(pr)`. */
+export function itemOf(
+  pr: string,
+  view: Pick<GateView, `closingIssuesReferences`>,
+  canon: Canon = asIs,
+): string {
+  const closing = closingOf(pr, view, canon)
+  return closing.length === 1 ? closing[0] : canon(pr)
 }
 
 /**
@@ -343,13 +358,15 @@ export async function sweptProjects(
  * Between sweeps, the repositories owed a search of their own ({@link oweSweeps}) are claimed, one
  * of two overlapping ticks getting them, and only they are searched: `searched` names them, and the
  * last sweep's time stays. A full sweep owes nothing any more.
+ * While `restLow` says few GitHub requests are left, no full sweep starts and the owed searches,
+ * which a merge waits for, go on.
  * The registered projects (`queue_projects`, shadow ones too) name renamed repositories' PRs, the
  * ones off shadow mode first: a repository two projects were renamed to is the live project's, so
  * its PRs are merged and not only judged.
  * Never throws: a database failure is a line too.
  */
 export async function sweepGates(
-  deps: { sql: postgres.Sql; github: GitHub },
+  deps: { sql: postgres.Sql; github: GitHub; restLow?(): boolean },
   now: Date,
 ): Promise<SweepFound & { reserved?: boolean; searched?: string[] }> {
   let reserved = false
@@ -358,7 +375,9 @@ export async function sweepGates(
   try {
     if (await readPassPause(deps.sql) !== null) return { found: [], lines: [] }
     const since = new Date(now.getTime() - SWEEP_EVERY_MS)
-    const won = await deps.sql`INSERT INTO gate_sweep (swept_at) VALUES (${now})
+    const won = deps.restLow?.()
+      ? []
+      : await deps.sql`INSERT INTO gate_sweep (swept_at) VALUES (${now})
       ON CONFLICT (id) DO UPDATE SET swept_at = excluded.swept_at, owed = excluded.owed
       WHERE gate_sweep.swept_at <= ${since}
       RETURNING swept_at`

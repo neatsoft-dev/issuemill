@@ -4,13 +4,15 @@
  * one per line. A path {@link TABLE} does not know affects every part, and so does any doubt about
  * the base, because a part wrongly skipped keeps running stale code.
  *
- * With `--check-scopes` it is CI's check on the hourly run's limited step list ({@link CI_STEPS}):
- * it fails when `AFFECTED_SCOPES` misses a step that the changes since `AFFECTED_BASE` need.
+ * With `--check-scopes` it is CI's check on the hourly run's limits: it fails when
+ * `AFFECTED_SCOPES` misses a step ({@link CI_STEPS}), or `AFFECTED_TIERS` a tier of browser specs
+ * ({@link tiersFor}), that the changes since `AFFECTED_BASE` need.
  *
  * @module
  */
 import { fromFileUrl } from "@std/path"
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
+import { TIERS } from "./e2e-local-plan.ts"
 import { type Git, gitAt } from "./git-at.ts"
 
 /**
@@ -71,6 +73,7 @@ export const TABLE: Readonly<Record<string, readonly Target[]>> = {
   "docs/backups.md": [`mpa`],
   "docs/certificates.md": [`mpa`],
   "docs/deploy.md": [`mpa`],
+  "docs/install.md": [`mpa`],
   "docs/operator-access.md": [`mpa`],
   "docs/releases.md": [`mpa`],
   "docs/restore.md": [`mpa`],
@@ -139,6 +142,60 @@ export function stepsFor(paths: string[]): Set<string> {
   return steps
 }
 
+const HIDDEN_TIER = `seed-hidden`
+
+/**
+ * The files that only Issuemill's own pages load, so a change to them cannot break a spec of a
+ * hidden Seed page. `tests/affected-graph.test.ts` fails when anything but `app.tsx`, which draws
+ * the pages, or another file here loads one. A page whose view the shell loads too (Now, Runs, a
+ * run, a project, the overview) is on every screen, so it is not here.
+ */
+export const SHOWN_ONLY: ReadonlySet<string> = new Set([
+  `apps/spa/src/state/group-limit-actions.ts`,
+  `apps/spa/src/state/limits-actions.ts`,
+  `apps/spa/src/state/priorities-actions.ts`,
+  `apps/spa/src/views/AllGroupsView.tsx`,
+  `apps/spa/src/views/ChatView.tsx`,
+  `apps/spa/src/views/DigestView.tsx`,
+  `apps/spa/src/views/DigestsView.tsx`,
+  `apps/spa/src/views/LimitsView.tsx`,
+  `apps/spa/src/views/PrioritiesView.tsx`,
+  `apps/spa/src/views/ProjectAddView.tsx`,
+  `apps/spa/src/views/ProjectsView.tsx`,
+  `apps/spa/src/views/SpendView.tsx`,
+  `libs/ui/all-groups-screen.tsx`,
+  `libs/ui/all-groups-text.ts`,
+  `libs/ui/budget-field.tsx`,
+  `libs/ui/digests-screen.tsx`,
+  `libs/ui/limits-parts.tsx`,
+  `libs/ui/limits-pushes.tsx`,
+  `libs/ui/limits-screen.tsx`,
+  `libs/ui/priorities-draft.ts`,
+  `libs/ui/priorities-screen.tsx`,
+  `libs/ui/project-add-screen.tsx`,
+  `libs/ui/project-add-text.ts`,
+  `libs/ui/projects-screen.tsx`,
+  `libs/ui/spend-screen.tsx`,
+])
+
+/** Whether a change to `path` is known not to affect the specs of {@link HIDDEN_TIER}. */
+function sparesHidden(path: string): boolean {
+  const shownSpec = Object.entries(TIERS).some(([tier, specs]) =>
+    tier !== HIDDEN_TIER && specs.some((name) => path === `e2e/${name}`)
+  )
+  return shownSpec || SHOWN_ONLY.has(path) || /\.test\.tsx?$/.test(path) ||
+    !stepsFor([path]).has(`e2e-full`)
+}
+
+/**
+ * The {@link TIERS} of browser specs that `e2e-full` must run for changes to `paths`: all of them,
+ * unless every path is known to spare the hidden pages.
+ */
+export function tiersFor(paths: string[]): Set<string> {
+  const spared = paths.every(sparesHidden)
+  return new Set(Object.keys(TIERS).filter((tier) => tier !== HIDDEN_TIER || !spared))
+}
+
 /** The parts that changes to `paths`, relative to the repository's root, touch. */
 export function affectedBy(paths: string[]): Set<Target> {
   return new Set(paths.flatMap(targetsOf))
@@ -184,28 +241,50 @@ export async function affectedSince(
   return { targets: affectedBy(changed.paths) }
 }
 
-/** The CI steps the commits from `base` to `head` need, or every step when that cannot be told. */
+/**
+ * The CI steps and the tiers of browser specs the commits from `base` to `head` need, or all of
+ * them when that cannot be told.
+ */
 export async function neededSteps(
   base: string | undefined,
   git: Git,
   head = `HEAD`,
-): Promise<{ steps: Set<string>; reason?: string }> {
+): Promise<{ steps: Set<string>; tiers: Set<string>; reason?: string }> {
   const changed = await changedSince(base, git, head)
-  if (`reason` in changed) return { steps: new Set(Object.keys(CI_STEPS)), reason: changed.reason }
-  return { steps: stepsFor(changed.paths) }
+  if (`reason` in changed) {
+    return {
+      steps: new Set(Object.keys(CI_STEPS)),
+      tiers: new Set(Object.keys(TIERS)),
+      reason: changed.reason,
+    }
+  }
+  return { steps: stepsFor(changed.paths), tiers: tiersFor(changed.paths) }
 }
 
-/** Fails when the run's `AFFECTED_SCOPES` leaves out a step its changes need; no scopes is all. */
+/**
+ * Fails when the run's `AFFECTED_SCOPES` or `AFFECTED_TIERS` leaves out what its changes need; an
+ * empty one leaves out nothing.
+ */
 async function checkScopes(git: Git): Promise<number> {
   const env = processEnv
   const scopes = env.get(`AFFECTED_SCOPES`)
-  if (!scopes) return 0
-  const { steps, reason } = await neededSteps(env.get(`AFFECTED_BASE`), git)
-  const listed = new Set(scopes.split(`,`))
-  const missing = [...steps].filter((step) => !listed.has(step))
-  if (!missing.length) return 0
-  if (reason) console.error(`every step is needed: ${reason}`)
-  console.error(`AFFECTED_SCOPES misses needed steps: ${missing.join(`, `)}`)
+  const tierList = env.get(`AFFECTED_TIERS`)
+  if (!scopes && !tierList) return 0
+  const { steps, tiers, reason } = await neededSteps(env.get(`AFFECTED_BASE`), git)
+  const missing = (list: string | undefined, needed: Set<string>) => {
+    const listed = new Set(list?.split(`,`))
+    return list ? [...needed].filter((name) => !listed.has(name)) : []
+  }
+  const missingSteps = missing(scopes, steps)
+  const missingTiers = missing(tierList, tiers)
+  if (!missingSteps.length && !missingTiers.length) return 0
+  if (reason) console.error(`every step and tier is needed: ${reason}`)
+  if (missingSteps.length) {
+    console.error(`AFFECTED_SCOPES misses needed steps: ${missingSteps.join(`, `)}`)
+  }
+  if (missingTiers.length) {
+    console.error(`AFFECTED_TIERS misses needed tiers: ${missingTiers.join(`, `)}`)
+  }
   return 1
 }
 

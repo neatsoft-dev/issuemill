@@ -34,7 +34,8 @@ export async function readProjectChecks(
 ): Promise<ProjectChecks> {
   const [row] = await sql<ProjectChecks[]>`
     SELECT required_checks AS required, merge_without_ci AS "withoutCi", merge_on_green AS merging,
-           merge_all AS "mergeAll", manual_only AS "manualOnly", restart_main AS "restartMain"
+           merge_all AS "mergeAll", manual_only AS "manualOnly", restart_main AS "restartMain",
+           approval_checks AS approvals
       FROM queue_projects WHERE project = ${project}`
   return row
     ? {
@@ -44,14 +45,18 @@ export async function readProjectChecks(
       ...(row.mergeAll && { mergeAll: true }),
       ...(row.manualOnly && { manualOnly: true }),
       ...(row.restartMain && { restartMain: true }),
+      ...(row.approvals?.length && { approvals: row.approvals }),
     }
     : { required: [], withoutCi: false, merging: false }
 }
 
+const sameNames = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((name, i) => name === b[i])
+
 const same = (a: ProjectChecks, b: ProjectChecks) =>
   a.withoutCi === b.withoutCi && a.merging === b.merging && a.mergeAll === b.mergeAll &&
   a.manualOnly === b.manualOnly && a.restartMain === b.restartMain &&
-  a.required.length === b.required.length && a.required.every((name, i) => name === b.required[i])
+  sameNames(a.required, b.required) && sameNames(a.approvals ?? [], b.approvals ?? [])
 
 /** The fields of a check rule a set changes; a missing field keeps the project's value. */
 export interface CheckRuleChange {
@@ -61,6 +66,7 @@ export interface CheckRuleChange {
   mergeAll?: boolean
   manualOnly?: boolean
   restartMain?: boolean
+  approvals?: readonly string[]
 }
 
 /**
@@ -82,6 +88,7 @@ export async function setProjectChecks(
     await db`SELECT pg_advisory_xact_lock(${CHECKS_LOCK}, hashtext(${project}))`
     if (!(await writableProjects(db)).has(project)) return { outcome: `not_found` }
     const previous = await readProjectChecks(db, project)
+    const approvals = [...new Set(rule.approvals ?? previous.approvals)]
     const next: ProjectChecks = {
       required: [...new Set(rule.required ?? previous.required)],
       withoutCi: rule.withoutCi ?? previous.withoutCi,
@@ -89,21 +96,23 @@ export async function setProjectChecks(
       ...((rule.mergeAll ?? previous.mergeAll) && { mergeAll: true }),
       ...((rule.manualOnly ?? previous.manualOnly) && { manualOnly: true }),
       ...((rule.restartMain ?? previous.restartMain) && { restartMain: true }),
+      ...(approvals.length && { approvals }),
     }
     const change = { name: project, ...next, previous }
     if (same(previous, next)) return { outcome: `unchanged`, change }
     await db`
       INSERT INTO queue_projects
         (project, updated_at, required_checks, merge_without_ci, merge_on_green, merge_all,
-         manual_only, restart_main)
+         manual_only, restart_main, approval_checks)
       VALUES (${project}, now(), ${next.required}::text[], ${next.withoutCi}, ${next.merging},
                 ${next.mergeAll ?? false}, ${next.manualOnly ?? false}, ${
       next.restartMain ?? false
-    })
+    }, ${approvals}::text[])
       ON CONFLICT (project) DO UPDATE SET required_checks = EXCLUDED.required_checks,
         merge_without_ci = EXCLUDED.merge_without_ci, merge_on_green = EXCLUDED.merge_on_green,
         merge_all = EXCLUDED.merge_all, manual_only = EXCLUDED.manual_only,
-        restart_main = EXCLUDED.restart_main, updated_at = EXCLUDED.updated_at`
+        restart_main = EXCLUDED.restart_main, approval_checks = EXCLUDED.approval_checks,
+        updated_at = EXCLUDED.updated_at`
     await db`
       INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
       VALUES (

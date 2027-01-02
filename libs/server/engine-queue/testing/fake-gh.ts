@@ -794,19 +794,27 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     return done(``)
   }
   if (args[0] === `issue` && args[1] === `edit`) {
-    const [n, repo, label] = [args[2], args[4], args[6]]
+    const [n, repo, flag, label] = [args[2], args[4], args[5], args[6]]
     const ref = `${repo}#${n}`
+    const adding = flag === `--add-label`
     if (fake.refused.has(`label ${ref}`) || fake.failing.has(ref)) {
-      return failed(`GitHub refused the label removal`)
+      return failed(
+        adding ? `GitHub refused the label addition` : `GitHub refused the label removal`,
+      )
     }
-    const without = <T extends Issue>(issue: T): T =>
-      issue.number === Number(n)
-        ? { ...issue, labels: issue.labels.filter(({ name }) => name !== label) }
-        : issue
+    const updated = <T extends Issue>(issue: T): T => {
+      if (issue.number !== Number(n)) return issue
+      if (adding) {
+        return issue.labels.some(({ name }) => name === label)
+          ? issue
+          : { ...issue, labels: [...issue.labels, { name: label }] }
+      }
+      return { ...issue, labels: issue.labels.filter(({ name }) => name !== label) }
+    }
     const view = fake.views.get(ref)
-    if (view) fake.views.set(ref, without(view))
+    if (view) fake.views.set(ref, updated(view))
     const list = fake.issues.get(repo)
-    if (list) fake.issues.set(repo, list.map(without))
+    if (list) fake.issues.set(repo, list.map(updated))
     return done(``)
   }
   const blockers = args[0] === `api` && args[1] === `graphql` &&

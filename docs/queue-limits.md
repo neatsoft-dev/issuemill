@@ -155,3 +155,23 @@ come from the same rows (`libs/server/engine-queue/standings.ts`). The pace come
 `engine_usage` row, in the same snapshot, of the account the project's next lead would start on
 ([group pools](engine-providers.md#group-pools)). The pace is 0
 if no account is eligible, its row is missing or its reset has passed or is more than a week ahead.
+
+### Cap Issuemill's own work
+
+When one more start would put Issuemill strictly above a quarter of the last 24 hours' starts
+(`4 * (own + 1) > total + 1`), its new work is ordered behind every other project, including
+weight 0. The rolling 24-hour count includes lead and planning starts from both `engine_runs` and
+`runs` (deduplicated by `id`), matched by the issue's repository (`spy4x/issuemill` or
+`spy4x/ringmaster`, case-insensitively) regardless of the `project` column, or by project name for
+planning runs with no issue (`libs/server/engine-queue/own-cap.ts`, `standings.ts`).
+
+If no other project has work that can start on the pass, Issuemill's deferred plans and queued
+items may still start in the remaining room. When another project fills the overall lead ceiling
+(`max_leads`) or the two-start pass cap first, held Issuemill items record both counts in
+`queue_items.skip_reason` (for example, `Issuemill has had 9 of the last 32 starts, over a quarter;
+other projects go first`).
+
+The cap does not hold back `p1-critical` issues (including red-main fixes), `p1-tooling` issues
+while any project group has an open standstill of three hours or more (`engine_standstills`), or
+finishing work (handoffs, merge continuations, parked runs). Runs started under these exceptions
+still count toward both `own` and `total`.

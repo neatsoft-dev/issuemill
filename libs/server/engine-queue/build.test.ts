@@ -5,6 +5,7 @@ import {
   anyIssueClosed,
   BLOCKER_STATES_MAX,
   dropClosedWaiting,
+  hasRetiredBacklog,
   queueBlockers,
   refreshBlockers,
   replan,
@@ -712,6 +713,7 @@ Deno.test(`a waiting item is queued again when its issue changed or its last blo
   const closed = (n: number) => ({ ...fake.view(issue(n), `acme/oko`), state: `CLOSED` })
   fake.views.set(`acme/oko#8`, closed(8))
   fake.views.set(`acme/oko#10`, closed(10))
+  fake.views.set(`acme/OKO#10`, closed(10))
   fake.views.set(`acme/oko#9`, fake.view(issue(9), `acme/oko`))
   const rows = rowsOf(
     waiting(1, [`acme/oko#9`]),
@@ -751,10 +753,12 @@ Deno.test(`a waiting item is queued again when its issue changed or its last blo
     expect(rows.items.get(`acme/seed#${n}`)?.status).toBe(QueueStatus.Waiting)
   }
   expect([...rows.changed].sort()).toEqual([`acme/seed#1`, `acme/seed#6`])
-  // The blockers, then who changed the one updated issue.
+  // The blockers, then who changed the one updated issue, then replacement checks on closed blockers.
   expect(fake.calls.map((argv) => argv.slice(0, 3))).toEqual([
     [`gh`, `api`, `graphql`],
     [`gh`, `api`, `graphql`],
+    [`gh`, `issue`, `view`],
+    [`gh`, `issue`, `view`],
   ])
 })
 
@@ -785,13 +789,15 @@ function manyBlockers() {
 }
 
 Deno.test(`every waiting item's blockers are read each tick, at most the cap per GitHub call`, async () => {
-  const { rows, github, sizes, count } = manyBlockers()
+  const { fake, rows, github, sizes, count } = manyBlockers()
   const { states, lines } = await refreshBlockers(rows, github)
   expect(lines).toEqual([])
   expect(sizes).toEqual([BLOCKER_STATES_MAX, count - BLOCKER_STATES_MAX])
   expect(states?.size).toBe(count)
   expect(states?.get(`acme/oko#${count}`)?.open).toBe(false)
-  expect((await requeueWaiting(rows, states, [], new Map(), NOW, GH)).length).toBe(count)
+  expect((await requeueWaiting(rows, states, [], new Map(), NOW, ghCli(fake.exec))).length).toBe(
+    count,
+  )
 })
 
 Deno.test(`a failed blocker chunk logs one line and leaves only its blockers unread`, async () => {
@@ -802,7 +808,7 @@ Deno.test(`a failed blocker chunk logs one line and leaves only its blockers unr
   expect(states?.size).toBe(BLOCKER_STATES_MAX)
   expect(states?.has(`acme/oko#${count}`)).toBe(false)
   // An unread blocker counts as open, so only the read items are queued again.
-  expect((await requeueWaiting(rows, states, [], new Map(), NOW, GH)).length).toBe(
+  expect((await requeueWaiting(rows, states, [], new Map(), NOW, ghCli(fake.exec))).length).toBe(
     BLOCKER_STATES_MAX,
   )
 })
@@ -1249,6 +1255,71 @@ Deno.test(`a same-repository blocker whose claim is fresh is not queued`, async 
   expect([...rows.items.keys()]).toEqual([`acme/shop#1`])
 })
 
+Deno.test(`a p5-someday blocker a focus item waits on is still queued first as an unblock item`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`acme/oko#5`, fake.view(issue(5, [`p5-someday`]), `acme/oko`))
+  const rows = rowsOf(
+    item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: [`acme/oko#5`] }),
+  )
+  const lines = await queueBlockers(rows, ghCli(fake.exec), [`acme/shop`], REGISTERED, NOW)
+  expect(lines).toEqual([`queued acme/oko#5 first: acme/shop#1 waits on it`])
+  expect(rows.items.get(`acme/oko#5`)).toMatchObject({
+    rank: 0,
+    source: `unblock:acme/shop#1`,
+    status: QueueStatus.Queued,
+  })
+})
+
+Deno.test(`hasRetiredBacklog detects unstarted retired rows and stops once replan drops them`, () => {
+  const rows = rowsOf(
+    item(`acme/shop#1`, { source: `backlog:p4-low` }),
+    item(`acme/shop#2`, { source: `backlog:p5-someday` }),
+    item(`acme/shop#3`, { source: `backlog` }),
+  )
+  expect(hasRetiredBacklog(rows.items.values(), NO_MERGES)).toBe(true)
+  replan(rows, [{ issue: `acme/shop#3`, title: `new`, source: `backlog` }], NO_MERGES)
+  for (const ref of [`acme/shop#1`, `acme/shop#2`]) {
+    expect(rows.items.get(ref)).toMatchObject({
+      status: QueueStatus.Dropped,
+      reason: `no longer a candidate`,
+    })
+  }
+  expect(rows.items.get(`acme/shop#3`)!.status).toBe(QueueStatus.Queued)
+  expect(hasRetiredBacklog(rows.items.values(), NO_MERGES)).toBe(false)
+})
+
+Deno.test(`hasRetiredBacklog ignores retired rows that replan keeps`, () => {
+  const stuck = {
+    source: `backlog:p4-low`,
+    reason: `PR https://github.com/acme/shop/pull/9 cannot merge automatically`,
+  }
+  const rows = rowsOf(
+    item(`acme/shop#1`, {
+      source: `backlog:p4-low`,
+      merges: [{ pr: `acme/shop#1`, head: `a`.repeat(40) }],
+    }),
+    item(`acme/shop#2`, { source: `backlog:p4-low` }),
+    item(`acme/shop#3`, stuck),
+    item(`acme/shop#4`, { source: `backlog:p4-low` }),
+    item(`acme/shop#5`, { source: `backlog:p4-low` }),
+    item(`acme/shop#6`, { source: `backlog:p5-someday`, status: QueueStatus.Claimed }),
+    item(`acme/shop#7`, { source: `backlog:p4-low` }),
+  )
+  const merges = { mergeAfter: [`acme/shop#2`], mergeStopped: [] }
+  const releasing = [`acme/shop#4`]
+  const watching = new Set([`acme/shop#5`])
+  const fullList = [{
+    repo: `acme/shop`,
+    issues: Array.from({ length: ISSUES_MAX }, (_, i) => issue(100 + i)),
+  }]
+  expect(hasRetiredBacklog(rows.items.values(), merges, releasing, watching, fullList)).toBe(false)
+  replan(rows, [], merges, releasing, watching, fullList)
+  for (const n of [1, 2, 3, 4, 5, 7]) {
+    expect(rows.items.get(`acme/shop#${n}`)!.status, `#${n}`).toBe(QueueStatus.Queued)
+  }
+  expect(rows.items.get(`acme/shop#6`)!.status).toBe(QueueStatus.Claimed)
+})
+
 for (const status of [QueueStatus.Claimed, QueueStatus.Blocked, QueueStatus.Done]) {
   Deno.test(`a ${QueueStatus[status].toLowerCase()} same-repository blocker with a stale claim is left alone`, async () => {
     const { rows, run } = sameRepoStaleClaim(item(`acme/shop#3`, { status, source: `p2` }))
@@ -1256,3 +1327,58 @@ for (const status of [QueueStatus.Claimed, QueueStatus.Blocked, QueueStatus.Done
     expect(rows.items.get(`acme/shop#3`)).toMatchObject({ status, source: `p2` })
   })
 }
+
+Deno.test(`requeueWaiting rewrites a non-focus item's replaced closed blocker and stays waiting`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`acme/oko#2`, {
+    ...fake.view(issue(2), `acme/oko`),
+    state: `CLOSED`,
+    comments: [{ author: { login: `acme` }, body: `Superseded by acme/oko#3` }],
+  })
+  fake.views.set(`acme/oko#3`, fake.view(issue(3), `acme/oko`))
+  const row = item(`acme/seed#1`, {
+    status: QueueStatus.Waiting,
+    waitsOn: [`acme/oko#2`],
+  })
+  const rows = rowsOf(row)
+  const states = new Map([[`acme/oko#2`, { open: false, title: `old` }]])
+  const lines = await requeueWaiting(rows, states, [], new Map(), NOW, ghCli(fake.exec))
+  expect(lines).toEqual([])
+  expect(row.status).toBe(QueueStatus.Waiting)
+  expect(row.waitsOn).toEqual([`acme/oko#3`])
+  expect(rows.changed.has(`acme/seed#1`)).toBe(true)
+})
+
+Deno.test(`requeueWaiting keeps a non-focus item waiting when viewIssue fails on a closed blocker`, async () => {
+  const fake = fakeGh()
+  fake.failing.add(`acme/oko#2`)
+  const row = item(`acme/seed#1`, {
+    status: QueueStatus.Waiting,
+    waitsOn: [`acme/oko#2`],
+  })
+  const rows = rowsOf(row)
+  const states = new Map([[`acme/oko#2`, { open: false, title: `old` }]])
+  const lines = await requeueWaiting(rows, states, [], new Map(), NOW, ghCli(fake.exec))
+  expect(lines).toEqual([])
+  expect(row.status).toBe(QueueStatus.Waiting)
+  expect(row.waitsOn).toEqual([`acme/oko#2`])
+})
+
+Deno.test(`requeueWaiting requeues a non-focus item when its closed blocker is not replaced`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`acme/oko#2`, {
+    ...fake.view(issue(2), `acme/oko`),
+    state: `CLOSED`,
+    comments: [],
+  })
+  const row = item(`acme/seed#1`, {
+    status: QueueStatus.Waiting,
+    waitsOn: [`acme/oko#2`],
+  })
+  const rows = rowsOf(row)
+  const states = new Map([[`acme/oko#2`, { open: false, title: `old` }]])
+  const lines = await requeueWaiting(rows, states, [], new Map(), NOW, ghCli(fake.exec))
+  expect(lines).toEqual([`queued acme/seed#1 again: every issue it waits on is closed`])
+  expect(row.status).toBe(QueueStatus.Queued)
+  expect(row.waitsOn).toEqual([])
+})

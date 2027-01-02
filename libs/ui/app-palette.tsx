@@ -135,6 +135,11 @@ const PAGES = [
     aliases: [`digest`, `report`, `nightly`, `daily report`],
   },
   {
+    key: `Palette.weekly`,
+    href: RINGMASTER_PATHS.weekly,
+    aliases: [`week`, `ideas`, `shipped`, `approve`, `skip`, `идеи`],
+  },
+  {
     key: `Palette.chat`,
     href: CHAT_PATH,
     aliases: [`ask`, `question`, `chat`, `чат`, `вопрос`],

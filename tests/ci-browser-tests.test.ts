@@ -27,7 +27,8 @@ const NIGHTLY = ".woodpecker/e2e-nightly.yml"
 const SUITE = "deno task e2e:local --max-failures=10"
 // The nightly run's form: Woodpecker writes each matrix value into `${SHARD}`.
 const SHARDED_SUITE = `${SUITE} --shard=\${SHARD}`
-const MANUAL_SHARDED_SUITE = `${SUITE} --retries=1 --shard=\${SHARD}`
+const MANUAL_SHARDED_SUITE =
+  `${SUITE} --retries=1 --shard=\${SHARD} $\${AFFECTED_TIERS:+--tier=$\${AFFECTED_TIERS}}`
 const HOURLY_SHARDED_SUITE =
   `if [ "$\${CI_PIPELINE_EVENT}" = manual ]; then ${MANUAL_SHARDED_SUITE}; else ${SHARDED_SUITE}; fi`
 const manualOnly = (command: string, retried: string) =>
@@ -496,6 +497,28 @@ Deno.test("the nightly shards together run every test of the suite exactly once"
   expect(runs((await nightlyWorkflow()).steps![`e2e-full`], HOURLY_SHARDED_SUITE)).toBe(true)
 })
 
+Deno.test(`#3409 only a manual run that names tiers runs fewer specs than all`, async () => {
+  const command = list((await nightlyWorkflow()).steps![`e2e-full`].commands).at(-1)!
+  // As Woodpecker hands it to the shell: the matrix value written in, `$$` unescaped.
+  const shell = command.replace(/(?<!\$)\$\{SHARD\}/g, `1/2`).replaceAll(`$$`, `$`)
+  const asked = async (env: Record<string, string>) => {
+    const { stdout } = await new Deno.Command(`bash`, {
+      args: [`-c`, `deno() { printf '%s\n' "$@"; }\n${shell}`],
+      env: { AFFECTED_TIERS: ``, ...env },
+    }).output()
+    return new TextDecoder().decode(stdout).trim().split(`\n`).slice(2)
+  }
+  const AFFECTED_TIERS = `issuemill,core`
+  const hourly = [`--max-failures=10`, `--retries=1`, `--shard=1/2`]
+  expect(await asked({ CI_PIPELINE_EVENT: `manual`, AFFECTED_TIERS }))
+    .toEqual([...hourly, `--tier=issuemill,core`])
+  expect(await asked({ CI_PIPELINE_EVENT: `manual` })).toEqual(hourly)
+  for (const event of [`cron`, `tag`]) {
+    expect(await asked({ CI_PIPELINE_EVENT: event, AFFECTED_TIERS }))
+      .toEqual([`--max-failures=10`, `--shard=1/2`])
+  }
+})
+
 Deno.test("the nightly shards run every spec on the built SPA", async () => {
   // On a busy CI host the dev server is too slow for the suite's limits.
   const { environment } = (await nightlyWorkflow()).steps![`e2e-full`]
@@ -738,8 +761,8 @@ Deno.test(`wip.yml shares CI setup and secrets and checks directly after the cla
 })
 
 Deno.test("ci.yml and wip.yml clone the whole history and the target branch with the trusted clone image", async () => {
-  // Only Woodpecker's own clone image gets the private repository's login, so no later step can
-  // fetch: `secrets` needs the whole history, and `check` and `integration` diff a pull request
+  // In a private copy of this repository only Woodpecker's own clone image gets the login, so no
+  // later step fetches: `secrets` needs the whole history, and `check` and `integration` diff a pull request
   // against `refs/remotes/origin/<target>`, which `fetch_target_branch` fetches on a pull request.
   // Either one missing fails its step with "could not read Username" or a bad revision.
   const clone = async (path: string) =>
@@ -747,7 +770,7 @@ Deno.test("ci.yml and wip.yml clone the whole history and the target branch with
   const ci = await clone(CI)
   expect(ci).toEqual({
     git: {
-      // A digest makes Woodpecker distrust the image, so it gets no login.
+      // A digest makes Woodpecker distrust the image, so a private copy's clone gets no login.
       image: expect.stringMatching(/^docker\.io\/woodpeckerci\/plugin-git:[\d.]+$/),
       settings: { depth: 0, partial: false, fetch_target_branch: true },
     },

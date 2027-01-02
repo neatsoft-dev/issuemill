@@ -2,6 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { stub } from "@std/testing/mock"
 import { FakeTime } from "@std/testing/time"
+import { ORIGIN_LABELS, originLabel } from "./issue-origin.ts"
 import {
   CLOSURE_JQ,
   ghCli,
@@ -1325,6 +1326,122 @@ Deno.test(`a label create carries the known colour and description, and none for
   expect(fake.calls[2]).toEqual([`gh`, `label`, `create`, `custom`, `-R`, `acme/shop`])
 })
 
+Deno.test(`originLabel maps every issue source trigger to its origin label`, () => {
+  expect(originLabel(`note`)).toBe(`origin-owner`)
+  expect(originLabel(`docs`)).toBe(`origin-review`)
+  expect(originLabel(`retro`)).toBe(`origin-review`)
+  expect(originLabel(`website`)).toBe(`origin-review`)
+  expect(originLabel(`product`)).toBe(`origin-review`)
+  expect(originLabel(`direction`)).toBe(`origin-review`)
+  expect(originLabel(`sync`)).toBe(`origin-agent`)
+  expect(originLabel(`upgrade`)).toBe(`origin-agent`)
+  expect(originLabel(`checks`)).toBe(`origin-agent`)
+  expect(originLabel(`flaky`)).toBe(`origin-agent`)
+})
+
+Deno.test(`a missing origin label is created with its colour and description, and an existing label error still files with all labels`, async () => {
+  const { fake, github } = setup()
+  fake.missingLabels.add(`origin-agent`)
+  expect(await github.createIssue(`acme/shop`, `T`, `B`, [`bug`, `p1-critical`, `origin-agent`]))
+    .toBe(`acme/shop#1`)
+  expect(fake.calls.find((call) => call[1] === `label` && call[3] === `origin-agent`)).toEqual([
+    `gh`,
+    `label`,
+    `create`,
+    `origin-agent`,
+    `-R`,
+    `acme/shop`,
+    `--color`,
+    `D4C5F9`,
+    `--description`,
+    `An agent filed it while doing other work`,
+  ])
+  expect(fake.issues.get(`acme/shop`)?.[0].labels).toEqual([
+    { name: `bug` },
+    { name: `p1-critical` },
+    { name: `origin-agent` },
+  ])
+})
+
+Deno.test(`a refused origin label is dropped first so priority and type labels stay`, async () => {
+  const calls: string[][] = []
+  const github = ghCli((argv) => {
+    calls.push(argv)
+    if (argv[1] === `label`) {
+      return Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `forbidden` })
+    }
+    if (argv.includes(`origin-agent`)) {
+      return Promise.resolve({
+        success: false,
+        code: 1,
+        stdout: ``,
+        stderr: `could not add label: 'origin-agent' not found`,
+      })
+    }
+    return Promise.resolve({
+      success: true,
+      code: 0,
+      stdout: `https://github.com/acme/shop/issues/9\n`,
+      stderr: ``,
+    })
+  })
+  expect(await github.createIssue(`acme/shop`, `T`, `B`, [`bug`, `p1-critical`, `origin-agent`]))
+    .toBe(`acme/shop#9`)
+  const creates = calls.filter((call) => call[1] === `issue` && call[2] === `create`)
+  expect(creates.map((call) => call.filter((_, i, all) => all[i - 1] === `--label`))).toEqual([
+    [`bug`, `p1-critical`, `origin-agent`],
+    [`bug`, `p1-critical`, `origin-agent`],
+    [`bug`, `p1-critical`],
+  ])
+})
+
+Deno.test(`ensureLabels creates each origin label best-effort and ignores errors`, async () => {
+  const calls: string[][] = []
+  const github = ghCli((argv) => {
+    calls.push(argv)
+    return Promise.reject(new Error(`label already exists`))
+  })
+  await github.ensureLabels(`acme/shop`, ORIGIN_LABELS)
+  expect(calls).toEqual([
+    [
+      `gh`,
+      `label`,
+      `create`,
+      `origin-owner`,
+      `-R`,
+      `acme/shop`,
+      `--color`,
+      `0E8A16`,
+      `--description`,
+      `The owner asked for it or wrote it`,
+    ],
+    [
+      `gh`,
+      `label`,
+      `create`,
+      `origin-review`,
+      `-R`,
+      `acme/shop`,
+      `--color`,
+      `BFD4F2`,
+      `--description`,
+      `Filed by a daily or weekly review`,
+    ],
+    [
+      `gh`,
+      `label`,
+      `create`,
+      `origin-agent`,
+      `-R`,
+      `acme/shop`,
+      `--color`,
+      `D4C5F9`,
+      `--description`,
+      `An agent filed it while doing other work`,
+    ],
+  ])
+})
+
 Deno.test(`an issue with a marker is found only when the owner opened it, by its UUID alone`, async () => {
   const { fake, github } = setup()
   const id = `019a0000-0000-7000-8000-000000000001`
@@ -1681,6 +1798,22 @@ Deno.test(`a refused label removal throws with GitHub's error`, async () => {
   const { fake, github } = setup()
   fake.refused.add(`label ${REF}`)
   await expect(github.removeLabel(REF, `needs-decision`)).rejects.toThrow(
+    `gh issue edit failed: GitHub refused`,
+  )
+})
+
+Deno.test(`adding a label edits the issue on the named repository`, async () => {
+  const { fake, github } = setup()
+  await github.addLabel(REF, `p3-medium`)
+  expect(fake.calls).toEqual([
+    [`gh`, `issue`, `edit`, `3`, `-R`, `acme/shop`, `--add-label`, `p3-medium`],
+  ])
+})
+
+Deno.test(`a refused label addition throws with GitHub's error`, async () => {
+  const { fake, github } = setup()
+  fake.refused.add(`label ${REF}`)
+  await expect(github.addLabel(REF, `p3-medium`)).rejects.toThrow(
     `gh issue edit failed: GitHub refused`,
   )
 })
@@ -2660,7 +2793,7 @@ Deno.test(`allOpenIssueTexts lists the owner's open issues with their text, with
     `--limit`,
     `1000`,
     `--json`,
-    `number,title,body,author`,
+    `number,title,body,author,labels`,
   ]])
 })
 
@@ -3064,6 +3197,32 @@ Deno.test(`GraphQL quota: REST and a separate adapter stay available until reset
     `issue list`,
   ])
 })
+
+for (
+  const [name, core, paused] of [
+    [`confirmed`, { remaining: 0, reset: RESET }, true],
+    [`a probe with requests left`, { remaining: 3000, reset: RESET }, false],
+    [`a probe without REST`, undefined, false],
+  ] as const
+) {
+  Deno.test(`#3528 a REST refusal through gh, ${name}, ${paused ? `pauses` : `never pauses`} REST until the reset`, async () => {
+    using time = new FakeTime(NOW)
+    const probe = JSON.stringify({ resources: { graphql: { remaining: 9, reset: RESET }, core } })
+    const { github, calls } = limited(probe, `gh: API rate limit exceeded (HTTP 403)`)
+    const read = () => github.listMilestones(`acme/shop`)
+    const refused = await read().catch((error) => error)
+    expect(failureCategory(refused)).toBe(`GitHub: rate limited`)
+    time.tick(999)
+    if (paused) {
+      expect(failureCategory(await read().catch((error) => error))).toBe(`GitHub: rate limited`)
+    }
+    expect(await github.listIssues(`acme/shop`)).toEqual([])
+    time.tick(1)
+    expect(await read()).toEqual([])
+    const milestones = `api repos/acme/shop/milestones?state=open&per_page=100`
+    expect(calls).toEqual([milestones, `api rate_limit`, `issue list`, milestones])
+  })
+}
 
 Deno.test(`GraphQL quota: failed confirmation leaves unreadable checks uncached and unheld`, async () => {
   const { github } = limited(`failed`)

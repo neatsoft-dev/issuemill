@@ -25,7 +25,8 @@ import { readNewRun } from "@server/engine-run/+lib.ts"
 import { getRun, RunStatus, start } from "@server/engine-runs/+lib.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { migratedSchema } from "./migrated-schema.ts"
-import { failureHold, limitHold, signInHold } from "@domain/engine"
+import { failureHold, limitHold, RunMode, signInHold } from "@domain/engine"
+import { STANDSTILL_PUSH_MS } from "@server/engine-queue/standstill.ts"
 import { accountInGroup, engineGroup, inGroup, onAccount, otherGroup } from "./engine-groups.ts"
 
 /**
@@ -636,4 +637,376 @@ Deno.test(`a paused account's project runs on a peer of its group, unless all ar
         `its account is held: personal is paused: saving quota; it waits until it is resumed; reserve is paused: saving quota; it waits until it is resumed`,
     })
   })
+})
+
+const ISSUEMILL = `spy4x/issuemill`
+const RINGMASTER = `spy4x/ringmaster`
+const SEED = `spy4x/seed`
+
+async function seedLiveProject(
+  sql: postgres.Sql,
+  name: string,
+  repo: string,
+  opts: { position: number; weight: number; leads?: number; planned?: boolean },
+) {
+  await sql`INSERT INTO projects_added (name, repo, added_at, position)
+    VALUES (${name}, ${repo}, ${NOW}, ${opts.position})`
+  await onAccount(sql, name, `personal`)
+  await sql`INSERT INTO project_lead_limits (project, max_leads, updated_at)
+    VALUES (${name}, ${opts.leads ?? 2}, ${NOW})`
+  await sql`INSERT INTO project_priorities (project, position, weight, updated_by, updated_at)
+    VALUES (${name}, ${opts.position}, ${opts.weight}, 1, ${NOW})`
+  await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+    VALUES (${name}, FALSE, ${NOW})`
+  await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${repo}, ${NOW})
+    ON CONFLICT (repo) DO NOTHING`
+  if (opts.planned !== false) {
+    const refs = Array.from({ length: 50 }, (_, i) => `${repo}#${i + 1}`)
+    await sql`INSERT INTO initial_planning (key, value)
+      VALUES (${`planner_input:${repo}`}, ${JSON.stringify({ at: NOW.toISOString(), refs })})`
+  }
+}
+
+async function seedAccount(sql: postgres.Sql) {
+  await sql`INSERT INTO engine_accounts (account) VALUES ('personal')
+    ON CONFLICT (account) DO NOTHING`
+  await sql`INSERT INTO engine_usage (account, session, weekly, read_at)
+    VALUES ('personal', 10, 10, ${minutesAgo(1)})
+    ON CONFLICT (account) DO NOTHING`
+  await sql`INSERT INTO engine_priority_policy (id, wait_hours, updated_by, updated_at)
+    VALUES (TRUE, 0, 1, ${NOW})
+    ON CONFLICT (id) DO NOTHING`
+}
+
+async function seedStartedRun(
+  sql: postgres.Sql,
+  opts: {
+    id?: string
+    table?: `engine_runs` | `runs`
+    issue: string | null
+    project?: string
+    mode?: number
+    startedAt?: Date
+    cwd?: string
+  },
+) {
+  const id = opts.id ?? uuidV7()
+  const mode = opts.mode ?? RunMode.Lead
+  const startedAt = opts.startedAt ?? minutesAgo(60)
+  const endedAt = new Date(startedAt.getTime() + 60_000)
+  const cwd = opts.cwd ?? `/home/u/sync/code/${opts.project ?? `other`}`
+  if ((opts.table ?? `runs`) === `engine_runs`) {
+    await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+        budget_micros, max_turns, allow, started_at, ended_at, status, result, project)
+      VALUES (${id}, 'lead', ${mode}, 'opus', 'medium', ${cwd}, ${opts.issue}, 600, 1000000, 10,
+        '[]', ${startedAt}, ${endedAt}, 'done', ${sql.json({ summary: `ok` })},
+        ${opts.project ?? null})`
+  } else {
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+        max_turns, started_at, ended_at, status, result, issue)
+      VALUES (${id}, 'lead', ${mode}, 'opus', 'medium', ${cwd}, 10800, 100000000, 99999,
+        ${startedAt}, ${endedAt}, ${RunStatus.Done}, ${sql.json({ summary: `ok` })}, ${opts.issue})`
+  }
+}
+
+async function seedStarts(sql: postgres.Sql, ownCount: number, totalCount: number) {
+  for (let i = 0; i < ownCount; i++) {
+    await seedStartedRun(sql, { issue: `${ISSUEMILL}#${100 + i}`, project: `issuemill` })
+  }
+  for (let i = ownCount; i < totalCount; i++) {
+    await seedStartedRun(sql, { issue: `${SHOP}#${100 + i}`, project: `shop` })
+  }
+}
+
+async function runQuarterPass(
+  sql: postgres.Sql,
+  repos: Record<string, ReturnType<typeof issue>[]>,
+  ceiling: number | null = null,
+) {
+  if (ceiling !== null) {
+    await sql`INSERT INTO engine_ceiling (id, max_leads, updated_by, updated_at)
+      VALUES (TRUE, ${ceiling}, 1, ${NOW})
+      ON CONFLICT (id) DO UPDATE SET max_leads = EXCLUDED.max_leads`
+  }
+  const fake = fakeGh()
+  for (const r of [`acme/dotfiles`, `acme/ringmaster`]) fake.issues.set(r, [])
+  for (const [repo, issues] of Object.entries(repos)) {
+    fake.issues.set(repo, issues)
+    for (const each of issues) fake.views.set(`${repo}#${each.number}`, fake.view(each, repo))
+  }
+  const result = await tick({
+    sql,
+    github: ghCli(fake.exec),
+    now: () => NOW,
+    signals: signals(),
+    conditions: conditions(),
+    scan: () => Promise.resolve(true),
+  })
+  return result?.decisions ?? []
+}
+
+async function seedStandstill(sql: postgres.Sql, ageMs: number, endedAt: Date | null = null) {
+  const groupId = await engineGroup(sql)
+  await sql`INSERT INTO engine_standstills (id, group_id, started_at, ended_at)
+    VALUES (${uuidV7()}, ${groupId}, ${new Date(NOW.getTime() - ageMs)}, ${endedAt})`
+}
+
+Deno.test(`quarter cap: readRanking counts 24h lead and plan starts, dedupes by id, ignores >24h and non-slot`, async () => {
+  await withSchema(async (sql) => {
+    await seedAccount(sql)
+    await seedLiveProject(sql, `issuemill`, ISSUEMILL, { position: 0, weight: 1 })
+    await seedLiveProject(sql, `shop`, SHOP, { position: 1, weight: 1 })
+    const dupId = uuidV7()
+    // Counted once (same id in both tables) -> own +1, total +1
+    await seedStartedRun(sql, {
+      id: dupId,
+      table: `engine_runs`,
+      issue: `${ISSUEMILL}#1`,
+      project: `issuemill`,
+    })
+    await seedStartedRun(sql, {
+      id: dupId,
+      table: `runs`,
+      issue: `${ISSUEMILL}#1`,
+      project: `issuemill`,
+    })
+    // Old repo name in another project's plan -> own +1, total +1
+    await seedStartedRun(sql, {
+      table: `engine_runs`,
+      issue: `${RINGMASTER}#2`,
+      project: `seed`,
+    })
+    // Planning run (issue = null) on issuemill -> own +1, total +1
+    await seedStartedRun(sql, {
+      table: `runs`,
+      issue: null,
+      mode: RunMode.Plan,
+      cwd: `/home/u/sync/code/issuemill`,
+    })
+    // Non-own issue with project = 'issuemill' -> total +1 only
+    await seedStartedRun(sql, {
+      table: `engine_runs`,
+      issue: `${SEED}#3`,
+      project: `issuemill`,
+    })
+    // Ignored: older than 24h
+    await seedStartedRun(sql, {
+      table: `runs`,
+      issue: `${ISSUEMILL}#4`,
+      startedAt: new Date(NOW.getTime() - 25 * 3600_000),
+    })
+    // Ignored: non-slot mode (Write)
+    await seedStartedRun(sql, {
+      table: `runs`,
+      issue: `${ISSUEMILL}#5`,
+      mode: RunMode.Write,
+    })
+    const inputs = await sql.begin(async (tx) =>
+      await ownInputs(
+        tx as unknown as postgres.Sql,
+        await readInputs(tx, true),
+        NOW,
+        new Set([`issuemill`, `shop`]),
+      )
+    )
+    expect(inputs.ranking?.starts).toEqual({ own: 3, total: 4 })
+  })
+})
+
+Deno.test(`quarter cap: at quarter (8/32) defers Issuemill behind weighted project and records skip reason`, async () => {
+  await withSchema(async (sql) => {
+    await seedAccount(sql)
+    await seedLiveProject(sql, `issuemill`, ISSUEMILL, { position: 0, weight: 1, leads: 2 })
+    await seedLiveProject(sql, `shop`, SHOP, { position: 1, weight: 1, leads: 2 })
+    await seedStarts(sql, 8, 32)
+    const decisions = await runQuarterPass(sql, {
+      [ISSUEMILL]: [issue(1), issue(2)],
+      [SHOP]: [issue(1), issue(2)],
+    })
+    const started = decisions.filter((d) => d.kind === DecisionKind.Start).map((d) => d.issue)
+    expect(started).toEqual([`${SHOP}#1`, `${SHOP}#2`])
+    const skipped = decisions.find((d) =>
+      d.issue === `${ISSUEMILL}#1` && d.kind === DecisionKind.Skipped
+    )
+    expect(skipped?.reason).toBe(
+      `Issuemill has had 8 of the last 34 starts, at the quarter cap; other projects go first`,
+    )
+    const [row] = await sql<{ skip_reason: string | null }[]>`
+      SELECT skip_reason FROM queue_items WHERE issue = ${`${ISSUEMILL}#1`}`
+    expect(row.skip_reason).toBe(skipped?.reason)
+  })
+})
+
+Deno.test(`quarter cap: over quarter (9/32) runs weight-0 project before Issuemill`, async () => {
+  await withSchema(async (sql) => {
+    await seedAccount(sql)
+    await seedLiveProject(sql, `issuemill`, ISSUEMILL, { position: 0, weight: 1, leads: 2 })
+    await seedLiveProject(sql, `shop`, SHOP, { position: 1, weight: 0, leads: 2 })
+    await seedStarts(sql, 9, 32)
+    const decisions = await runQuarterPass(sql, {
+      [ISSUEMILL]: [issue(1)],
+      [SHOP]: [issue(1), issue(2)],
+    })
+    const started = decisions.filter((d) => d.kind === DecisionKind.Start).map((d) => d.issue)
+    expect(started).toEqual([`${SHOP}#1`, `${SHOP}#2`])
+    const skipped = decisions.find((d) =>
+      d.issue === `${ISSUEMILL}#1` && d.kind === DecisionKind.Skipped
+    )
+    expect(skipped?.reason).toBe(
+      `Issuemill has had 9 of the last 34 starts, over a quarter; other projects go first`,
+    )
+  })
+})
+
+Deno.test(`quarter cap: over quarter (9/32) starts Issuemill when no other project can start`, async () => {
+  await withSchema(async (sql) => {
+    await seedAccount(sql)
+    await seedLiveProject(sql, `issuemill`, ISSUEMILL, { position: 0, weight: 1, leads: 2 })
+    await seedLiveProject(sql, `shop`, SHOP, { position: 1, weight: 1, leads: 2 })
+    await seedStarts(sql, 9, 32)
+    const decisions = await runQuarterPass(sql, {
+      [ISSUEMILL]: [issue(1)],
+      [SHOP]: [],
+    })
+    const started = decisions.filter((d) => d.kind === DecisionKind.Start).map((d) => d.issue)
+    expect(started).toEqual([`${ISSUEMILL}#1`])
+  })
+})
+
+Deno.test(`quarter cap: below quarter (7/32) transitions intra-pass and defers 2nd Issuemill item behind weight-0`, async () => {
+  await withSchema(async (sql) => {
+    await seedAccount(sql)
+    await seedLiveProject(sql, `issuemill`, ISSUEMILL, { position: 0, weight: 1, leads: 2 })
+    await seedLiveProject(sql, `shop`, SHOP, { position: 1, weight: 0, leads: 2 })
+    await seedStarts(sql, 7, 32)
+    const decisions = await runQuarterPass(sql, {
+      [ISSUEMILL]: [issue(1), issue(2)],
+      [SHOP]: [issue(1)],
+    })
+    const started = decisions.filter((d) => d.kind === DecisionKind.Start).map((d) => d.issue)
+    expect(started).toEqual([`${ISSUEMILL}#1`, `${SHOP}#1`])
+    const skipped = decisions.find((d) =>
+      d.issue === `${ISSUEMILL}#2` && d.kind === DecisionKind.Skipped
+    )
+    expect(skipped?.reason).toContain(`8 of the last 34 starts`)
+  })
+})
+
+Deno.test(`quarter cap: planning run is deferred behind other projects when capped`, async () => {
+  await withSchema(async (sql) => {
+    await seedAccount(sql)
+    await seedLiveProject(sql, `issuemill`, ISSUEMILL, {
+      position: 0,
+      weight: 1,
+      leads: 2,
+      planned: false,
+    })
+    await seedLiveProject(sql, `shop`, SHOP, { position: 1, weight: 1, leads: 2 })
+    await seedStarts(sql, 9, 32)
+    const decisions = await runQuarterPass(sql, {
+      [ISSUEMILL]: [issue(1), issue(2)],
+      [SHOP]: [issue(1), issue(2)],
+    }, 2)
+    const started = decisions.filter((d) =>
+      d.kind === DecisionKind.Start || d.kind === DecisionKind.Plan
+    )
+    expect(started.map((d) => d.issue)).toEqual([`${SHOP}#1`, `${SHOP}#2`])
+  })
+})
+
+Deno.test(`quarter cap: deferred planning run does not start when weightedCapped holds back weight-0`, async () => {
+  await withSchema(async (sql) => {
+    await seedAccount(sql)
+    await seedLiveProject(sql, `issuemill`, ISSUEMILL, {
+      position: 0,
+      weight: 1,
+      leads: 2,
+      planned: false,
+    })
+    await seedLiveProject(sql, `shop`, SHOP, { position: 1, weight: 1, leads: 3 })
+    await seedLiveProject(sql, `seed`, `spy4x/seed`, {
+      position: 2,
+      weight: 0,
+      leads: 2,
+      planned: false,
+    })
+    await seedStarts(sql, 9, 32)
+    const decisions = await runQuarterPass(sql, {
+      [ISSUEMILL]: [issue(1), issue(2)],
+      [SHOP]: [issue(1), issue(2), issue(3)],
+      [`spy4x/seed`]: [issue(1), issue(2)],
+    }, 3)
+    const plans = decisions.filter((d) => d.kind === DecisionKind.Plan).map((d) => d.project)
+    const starts = decisions.filter((d) => d.kind === DecisionKind.Start).map((d) => d.issue)
+    expect(starts).toEqual([`${SHOP}#1`, `${SHOP}#2`])
+    expect(plans).toEqual([])
+  })
+})
+
+Deno.test(`quarter cap: p1-critical and finishing work bypass the cap and still count`, async () => {
+  await withSchema(async (sql) => {
+    await seedAccount(sql)
+    await seedLiveProject(sql, `issuemill`, ISSUEMILL, { position: 0, weight: 1, leads: 3 })
+    await seedLiveProject(sql, `shop`, SHOP, { position: 1, weight: 1, leads: 2 })
+    await seedStarts(sql, 8, 32)
+    // Pre-insert finishing handoff row for issuemill#2
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, handoff,
+        planned_at, updated_at)
+      VALUES (${uuidV7()}, ${`${ISSUEMILL}#2`}, 'issuemill', 'Finish', 'backlog', 2,
+        ${QueueStatus.Queued}, 'Finish the PR.', ${NOW}, ${NOW})`
+    const decisions = await runQuarterPass(sql, {
+      [ISSUEMILL]: [issue(1, [`p1-critical`]), issue(2), issue(3)],
+      [SHOP]: [issue(1)],
+    })
+    const started = decisions.filter((d) => d.kind === DecisionKind.Start).map((d) => d.issue)
+    expect(started).toContain(`${ISSUEMILL}#1`)
+    expect(started).toContain(`${ISSUEMILL}#2`)
+    expect(started).toContain(`${SHOP}#1`)
+    expect(started).not.toContain(`${ISSUEMILL}#3`)
+    const skipped = decisions.find((d) =>
+      d.issue === `${ISSUEMILL}#3` && d.kind === DecisionKind.Skipped
+    )
+    expect(skipped?.reason).toContain(`10 of the last 35 starts`)
+  })
+})
+
+Deno.test(`quarter cap: p1-tooling is held without 3h open standstill and bypasses with one`, async () => {
+  for (
+    const scenario of [
+      { name: `no standstill`, ageMs: null, ended: false, startsFirst: false },
+      {
+        name: `short standstill`,
+        ageMs: STANDSTILL_PUSH_MS - 60_000,
+        ended: false,
+        startsFirst: false,
+      },
+      {
+        name: `ended standstill`,
+        ageMs: STANDSTILL_PUSH_MS + 60_000,
+        ended: true,
+        startsFirst: false,
+      },
+      { name: `open 3h standstill`, ageMs: STANDSTILL_PUSH_MS, ended: false, startsFirst: true },
+    ]
+  ) {
+    await withSchema(async (sql) => {
+      await seedAccount(sql)
+      await seedLiveProject(sql, `issuemill`, ISSUEMILL, { position: 0, weight: 1, leads: 2 })
+      await seedLiveProject(sql, `shop`, SHOP, { position: 1, weight: 1, leads: 2 })
+      await seedStarts(sql, 9, 32)
+      if (scenario.ageMs !== null) {
+        await seedStandstill(sql, scenario.ageMs, scenario.ended ? minutesAgo(5) : null)
+      }
+      const decisions = await runQuarterPass(sql, {
+        [ISSUEMILL]: [issue(1, [`p1-tooling`])],
+        [SHOP]: [issue(1), issue(2)],
+      })
+      const started = decisions.filter((d) => d.kind === DecisionKind.Start).map((d) => d.issue)
+      if (scenario.startsFirst) {
+        expect(started[0]).toBe(`${ISSUEMILL}#1`)
+      } else {
+        expect(started).toEqual([`${SHOP}#1`, `${SHOP}#2`])
+      }
+    })
+  }
 })

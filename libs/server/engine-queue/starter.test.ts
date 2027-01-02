@@ -7,7 +7,7 @@ import { BRIEF_MAX_BYTES, type Outcome, type StartInput } from "@server/engine-r
 import { ghCli, type IssueThread } from "./github.ts"
 import type { ParkedStart, RecordedRelation } from "./mirror.ts"
 import { type Decision, DecisionKind, type PlanStart } from "./queue.ts"
-import type { LessonGroup } from "@server/engine-lessons/lessons.ts"
+import type { LessonGroup } from "@server/engine-lessons/+lib.ts"
 import type { LoadSignals } from "./load-hold.ts"
 import { CANDIDATE_MAX_BYTES, TEXTS_MAX_BYTES } from "./plan-texts.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
@@ -1392,4 +1392,16 @@ Deno.test(`a start withRoom never runs is reported as having no room`, async () 
     [ISSUE, `no room`],
     [`acme/shop`, `no room`],
   ])
+})
+
+Deno.test(`startDecided ensures all origin labels before starting a lead run and ignores failures`, async () => {
+  const ensured: [string, readonly string[]][] = []
+  const failed = await unstarted([decision(ISSUE)], {
+    ensureLabels: (repo, labels) => {
+      ensured.push([repo, labels])
+      return Promise.reject(new Error(`forbidden`))
+    },
+  })
+  expect(failed).toEqual([])
+  expect(ensured).toEqual([[`acme/seed`, [`origin-owner`, `origin-review`, `origin-agent`]]])
 })

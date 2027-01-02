@@ -243,6 +243,36 @@ Deno.test(`the dispatcher reports the GraphQL reset in milliseconds only after c
   expect(graphqlReset()).toBe(1_800_000_000_000)
 })
 
+Deno.test(`#3528 the dispatcher's client pauses REST at the reset in an HTTP answer's headers`, async () => {
+  using _ = new FakeTime(1_799_999_999_000)
+  let asked = 0
+  const refuse = () => {
+    asked++
+    const headers = { "x-ratelimit-remaining": `0`, "x-ratelimit-reset": `1800000000` }
+    return Promise.resolve(
+      new Response(`{"message":"API rate limit exceeded"}`, { status: 403, headers }),
+    )
+  }
+  const env = new Map([[`GH_TOKEN`, `sample-login`]])
+  const programs: string[] = []
+  const { github, rest } = tickCommands(env, (command) => ({
+    output() {
+      programs.push(command)
+      const none = new Uint8Array()
+      return Promise.resolve({ success: false, code: 1, stdout: none, stderr: none })
+    },
+  }), refuse)
+  for (let i = 0; i < 2; i++) await github.defaultBranch(`acme/shop`).catch(() => {})
+  expect(asked).toBe(1)
+  expect(rest.retryAt()).toBe(1_800_000_000_000)
+  expect(rest.shortage()?.usedUp).toBe(true)
+  // The merge checks in the local checkout read main's tip from GitHub first.
+  const head = `b`.repeat(40)
+  await expect(github.migrationsGained(`acme/shop`, `main`, head)).rejects.toThrow(`HTTP 403`)
+  await expect(github.workflowsGained(`acme/shop`, `main`, head)).rejects.toThrow(`HTTP 403`)
+  expect([asked, programs]).toEqual([1, []])
+})
+
 Deno.test(`the watchdog ping runs only under a watchdog, and a failed ping throws`, async () => {
   const ran: string[][] = []
   const run = (success: boolean) => (argv: string[]) => {
@@ -325,7 +355,7 @@ Deno.test(`the engine:dispatch task may start runs, read usage, the account toke
     `-N=$DB_HOST:$DB_PORT,jsr.io,api.github.com:443<dispatch-hosts>`,
     `-R=./infra/envs/.env.accounts<read-paths>,$HOME/.config,$HOME/.codex/sessions,$HOME/.gemini/antigravity-cli/settings.json,$HOME/.gemini/config/hooks.json,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins,$HOME/.local/state/issuemill/deploying,$HOME/.local/state/issuemill/deploy-held`,
     `-W=$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins`,
-    `--allow-run=gh,git,deno,timeout,/usr/bin/cat,/usr/bin/which,systemctl,systemd-run,systemd-notify,loginctl,claude,claude-as,gitleaks,docker`,
+    `--allow-run=gh,git,deno,timeout,/usr/bin/cat,/usr/bin/which,systemctl,systemd-run,systemd-notify,loginctl,claude,claude-as,agy,gitleaks,docker`,
   ])
   expect(script).toBe(`./infra/scripts/engine-dispatch.ts`)
 })

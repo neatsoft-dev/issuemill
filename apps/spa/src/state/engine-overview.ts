@@ -3,7 +3,8 @@ import { isRefusal, ReadRefused } from "@spy4x/realtime/read-cache"
 import type { EngineOverview } from "@domain/engine"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
-import { copyTime, failureOf, type ReadFailure } from "./engine-read.ts"
+import { createDataAge } from "./data-age.ts"
+import { failureOf, type ReadFailure } from "./engine-read.ts"
 import { watchPauseEnd } from "./pause-end.ts"
 import { dashboardReadGroup } from "./now-scope.ts"
 import { READ_KEYS } from "./read-keys.ts"
@@ -92,8 +93,10 @@ export function createEngineOverviewStore(
   const overview = signal<EngineOverview | null>(null)
   const error = signal<string | null>(null)
   const failure = signal<ReadFailure | null>(null)
-  // When the device's copy shown was taken (ISO); `null` while the overview shown is fresh, or none.
-  const readAt = signal<string | null>(null)
+  const age = createDataAge()
+  // When the device's copy shown was taken (ISO); `null` while fresh or within the grace period.
+  const readAt = age.readAt
+  const refreshing = signal(false)
   const notFound = signal(false)
   let opened = 0
   const isOpen = () => opened > 0
@@ -103,10 +106,12 @@ export function createEngineOverviewStore(
   let readFor: string | null | undefined
   let stopGroup: (() => void) | null = null
 
-  /** Shows `shown`, the device's copy taken at `copiedAt`, or the server's answer when `null`. */
-  function show(shown: EngineOverview | null, copiedAt: string | null = null): void {
+  /** Shows `shown`, the device's copy taken at `savedAt`, or the server's answer when `null`. */
+  function show(shown: EngineOverview | null, savedAt: number | null = null): void {
     overview.value = shown
-    readAt.value = shown ? copiedAt : null
+    if (!shown) age.reset()
+    else if (savedAt === null) age.fresh()
+    else age.copied(savedAt)
   }
 
   /**
@@ -121,11 +126,13 @@ export function createEngineOverviewStore(
     if (!isOpen()) return
     const read = ++reads
     const savesBefore = saves
+    const startedAt = Date.now()
     const current = () => read === reads && opened > 0
     const asked = scope.value
     const askedGroup = asked === null ? group.peek() : null
     if (askedGroup === undefined) return
     readFor = asked === null ? askedGroup : undefined
+    refreshing.value = true
     try {
       const answer = await device.through(
         READ_KEYS.engineOverview(asked, askedGroup),
@@ -136,12 +143,14 @@ export function createEngineOverviewStore(
         },
         (copy) => {
           if (!current() || (copy && overview.value !== null)) return false
-          show(copy?.value ?? null, copy ? copyTime(copy) : null)
+          show(copy?.value ?? null, copy ? copy.savedAt : null)
         },
       )
       if (!current()) return
       if (saves !== savesBefore) return refresh()
-      show(answer.value, copyTime(answer))
+      if (answer.fresh) show(answer.value, null)
+      else if (overview.value === null) show(answer.value, answer.savedAt)
+      else age.failed(startedAt)
       notFound.value = false
       error.value = null
       failure.value = null
@@ -151,9 +160,15 @@ export function createEngineOverviewStore(
       if (cause instanceof ReadRefused) {
         const refused = cause.failure as EngineOverviewFailure
         if (isRefusal(cause)) show(null)
+        else if (overview.value !== null) age.failed(startedAt)
         notFound.value = refused.notFound === true
         error.value = refused.error
-      } else error.value = cause instanceof Error ? cause.message : String(cause)
+      } else {
+        if (overview.value !== null) age.failed(startedAt)
+        error.value = cause instanceof Error ? cause.message : String(cause)
+      }
+    } finally {
+      if (current()) refreshing.value = false
     }
   }
 
@@ -208,13 +223,27 @@ export function createEngineOverviewStore(
 
   function reset(): void {
     reads++
+    refreshing.value = false
     show(null)
     error.value = null
     failure.value = null
     notFound.value = false
   }
 
-  return { scope, overview, readAt, error, failure, notFound, isOpen, refresh, saved, open, reset }
+  return {
+    scope,
+    overview,
+    readAt,
+    refreshing,
+    error,
+    failure,
+    notFound,
+    isOpen,
+    refresh,
+    saved,
+    open,
+    reset,
+  }
 }
 
 export type EngineOverviewStore = ReturnType<typeof createEngineOverviewStore>

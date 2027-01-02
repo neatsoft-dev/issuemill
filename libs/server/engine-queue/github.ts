@@ -21,8 +21,10 @@
  *   (`library-upgrade.ts`), and the faults the nightly docs job noticed;
  * - {@link GitHub.renameIssue}: the commit count in the title of a Seed sync (`seed-sync.ts`) and
  *   the version in a library upgrade's (`library-upgrade.ts`);
+ * - {@link GitHub.addLabel}: approving or undoing a weekly idea (`weekly-ideas.ts`);
  * - {@link GitHub.removeLabel}: the close-out after a merge (`close-out.ts`), an answered decision
- *   or Mark done (`answered.ts`), and an answer posted on GitHub (`answer-comments.ts`);
+ *   or Mark done (`answered.ts`), an answer posted on GitHub (`answer-comments.ts`), and approving
+ *   or undoing a weekly idea (`weekly-ideas.ts`);
  * - {@link GitHub.commentIssue}: the close-out after a merge, an answer posted on GitHub, the
  *   publish step of a release (`release-publish.ts`), and more faults the nightly docs job noticed;
  * - {@link GitHub.linkBlockedBy}: a run through `engine:agent-run link` (`agent-run.ts`), settling
@@ -36,11 +38,13 @@ import { type } from "arktype"
 import { abortable, delay } from "@std/async"
 import { isRepo } from "../../domain/engine/machine-names.ts"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
-import { install, isOwnRef } from "@server/engine-settings/install.ts"
+import { install, isOwnRef, issuemillRepo } from "@server/engine-settings/install.ts"
+import { ORIGIN_LABEL_LOOKS } from "./issue-origin.ts"
 import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
 import { overlappingMigrations } from "./migration-overlap.ts"
 import { DiagnosticError, GhError } from "./failure.ts"
+import { pausedRest, plausibleReset, PRIMARY_LIMIT, restAllowance } from "./github-rest.ts"
 // `stale.ts` imports from here too; neither side uses the other's values before a call.
 import { byOwner } from "./stale.ts"
 
@@ -84,7 +88,7 @@ function ghFailed(
 export const GH_TIMEOUT_MS = 60_000
 
 /** The `gh label create` flags of the labels the engine files issues with, as this repo has them. */
-const LABEL_LOOKS: Record<string, string[]> = {
+const LABEL_LOOKS: Record<string, readonly string[]> = {
   bug: [`--color`, `d73a4a`, `--description`, `Something isn't working`],
   "p1-critical": [`--color`, `B60205`, `--description`, `Urgent task or critical bug`],
   "p2-high": [`--color`, `D93F0B`, `--description`, `Needed for a project or consumer app`],
@@ -95,6 +99,7 @@ const LABEL_LOOKS: Record<string, string[]> = {
     `--description`,
     `Obstacle to building: fix or take right after p1-critical`,
   ],
+  ...ORIGIN_LABEL_LOOKS,
 }
 
 /** The most issues {@link GitHub.allOpenIssueTexts} and {@link GitHub.ownIssueThreads} list. */
@@ -171,7 +176,8 @@ const Time = type(`string`).narrow((at) => !Number.isNaN(Date.parse(at)))
 export const WAITING_ISSUE_FIELDS = `number,title,url,author,labels,body,createdAt,updatedAt`
 /** The fields the "Waiting on you" read takes of a pull request (`WaitingPull`). */
 export const WAITING_PR_FIELDS =
-  `number,title,url,author,createdAt,updatedAt,statusCheckRollup,comments,headRefOid,state`
+  `number,title,url,author,createdAt,updatedAt,statusCheckRollup,comments,headRefOid,state,` +
+  `isDraft,mergeable`
 
 /** An open issue as the "Waiting on you" read takes it, with its URL and body. */
 export const WaitingIssue = type({
@@ -196,6 +202,8 @@ export const WaitingPull = type({
   updatedAt: Time,
   "headRefOid?": `string`,
   "state?": `"OPEN" | "CLOSED" | "MERGED"`,
+  "isDraft?": `boolean`,
+  "mergeable?": `string`,
   /** Check runs carry a `conclusion`, commit statuses a `state`. */
   statusCheckRollup: type({
     "conclusion?": `string | null`,
@@ -203,6 +211,9 @@ export const WaitingPull = type({
     "status?": `string | null`,
     "name?": `string | null`,
     "context?": `string | null`,
+    "detailsUrl?": `string | null`,
+    "targetUrl?": `string | null`,
+    "workflowName?": `string | null`,
   }).array()
     .or(`null`),
   comments: type({ author: Login, body: `string`, createdAt: Time }).array().or(`null`),
@@ -562,6 +573,7 @@ const Texted = type({
   title: `string`,
   "body?": `string | null`,
   author: Login,
+  "labels?": type({ name: `string` }).array(),
   "mergedAt?": Time.or(`null`),
   "closedAt?": Time.or(`null`),
   "mergeCommit?": type({ oid: `string` }).or(`null`),
@@ -580,6 +592,8 @@ export interface Texted {
   closedAt: string | null
   /** The commit a PR merged as on its base branch; `null` for an issue or when GitHub names none. */
   mergeCommit: string | null
+  /** An issue's labels, where the list asked for them. */
+  labels?: string[]
 }
 
 /** An open issue as {@link THREAD_FIELDS} gives it. */
@@ -850,7 +864,8 @@ const CLAIM_ACTIVITY_QUERY = `query($owner: String!, $name: String!, $number: In
         }
       }
       closedByPullRequestsReferences(first: 10, includeClosedPrs: false) {
-        nodes { number state createdAt updatedAt author { login } repository { nameWithOwner } }
+        nodes { number state createdAt updatedAt author { login }
+          repository { nameWithOwner } headRefName isCrossRepository }
       }
     }
   }
@@ -881,6 +896,8 @@ const ClaimActivityAnswer = type({
             state: `string`,
             createdAt: `string`,
             updatedAt: `string`,
+            "headRefName?": `string`,
+            "isCrossRepository?": `boolean`,
             author: type({ login: `string` }).or(`null`),
             repository: { nameWithOwner: `string` },
           }).array(),
@@ -902,10 +919,11 @@ export interface ClaimActivity {
   /**
    * The pull requests GitHub links as closing it (the first 10, merged and closed ones left out),
    * as `owner/repo#n`, with their author's login (`null` for a deleted account), last update and
-   * creation time.
+   * creation time, and `head`, the branch of one from its own repository (no fork).
    */
   closing: {
     ref: string
+    head?: string
     open: boolean
     author: string | null
     updatedAt: string
@@ -1508,10 +1526,15 @@ export interface GitHub {
   /**
    * Opens an issue in `repo` and answers it as `owner/repo#n`. When GitHub refuses a label, each
    * label is created (an existing one stays as it is) and the issue is opened again with them; if
-   * GitHub still refuses one, it is opened without labels, so the issue is never lost. Throws when
-   * `gh` fails otherwise or prints no issue address.
+   * GitHub still refuses one, origin labels are dropped first so priority and type labels stay,
+   * and only if a label is still refused is it opened without labels. Throws when `gh` fails
+   * otherwise or prints no issue address.
    */
   createIssue(repo: string, title: string, body: string, labels: readonly string[]): Promise<string>
+  /** Best-effort: ensures each label exists in `repo` using known colour and description flags. */
+  ensureLabels(repo: string, labels: readonly string[]): Promise<void>
+  /** Adds `label` to the issue `ref`; throws when `gh` fails. */
+  addLabel(ref: string, label: string): Promise<void>
   /** Removes `label` from the issue `ref`; throws when `gh` fails. */
   removeLabel(ref: string, label: string): Promise<void>
   /**
@@ -1681,22 +1704,29 @@ class GraphQLLimit extends DiagnosticError {}
 /** The {@link GitHub.overlaps} answers one client keeps before it starts over. */
 export const MAX_OVERLAPS = 500
 
-/** {@link GitHub} over `gh`, with a shared reset time for calls using the same account. */
+/**
+ * {@link GitHub} over `gh`, with a shared reset time for calls using the same account. `rest` is the
+ * account's REST allowance, which `githubHttp` keeps from the answers' headers.
+ */
 export function ghCli(
   execute: Exec,
   wait: (ms: number) => Promise<void> = delay,
   onGraphqlReset?: (reset: number) => void,
+  rest = restAllowance(),
 ): GitHub {
   const overlapping = new Map<string, Promise<boolean>>()
   let retryAt = 0
   let probe: Promise<void> | undefined
+  const restCall = pausedRest(execute, rest)
 
-  /** Only a failed GraphQL call and a matching REST reading can start a hold. */
+  /** Only a failed GraphQL call and a matching REST reading can start a GraphQL hold. */
   const exec: Exec = async (argv, options) => {
     const [, command, action] = argv
     const direct = command === `api` && action === `graphql`
     const search = command === `search` && action === `prs`
-    if (!direct && !search && command !== `issue` && command !== `pr`) return execute(argv, options)
+    if (!direct && !search && command !== `issue` && command !== `pr`) {
+      return restCall(argv, options)
+    }
     const limited = () =>
       new GraphQLLimit(
         `gh ${command} ${action}: GitHub GraphQL rate limited, retry at ${
@@ -1706,16 +1736,12 @@ export function ghCli(
     if (Date.now() < retryAt) throw limited()
     const out = await execute(argv, options)
     if (out.success || out.signal) return out
-    const primary = direct
-      ? /API rate limit (?:already )?exceeded/i
-      : /GraphQL: API rate limit (?:already )?exceeded/i
+    const primary = direct ? PRIMARY_LIMIT : /GraphQL: API rate limit (?:already )?exceeded/i
     if (!primary.test(out.stderr)) return out
     if (Date.now() < retryAt) throw limited()
     probe ??= gh([`api`, `rate_limit`], Quota).then(({ resources }) => {
       const reset = resources.graphql.reset * 1000
-      const now = Date.now()
-      // Reject a timestamp in milliseconds or an implausibly long wait.
-      if (reset > now && reset <= now + 86_400_000) {
+      if (plausibleReset(reset)) {
         retryAt = reset
         onGraphqlReset?.(reset)
       }
@@ -2361,6 +2387,7 @@ export function ghCli(
       const { issue } = data.repository
       const closing = (issue.closedByPullRequestsReferences?.nodes ?? []).map((pr) => ({
         ref: `${pr.repository.nameWithOwner}#${pr.number}`,
+        ...(pr.isCrossRepository === false && pr.headRefName && { head: pr.headRefName }),
         open: pr.state === `OPEN`,
         author: pr.author?.login ?? null,
         updatedAt: pr.updatedAt,
@@ -2463,7 +2490,7 @@ export function ghCli(
         // The hourly updater owns these failures and files its own repair. A red
         // release candidate must never hold PRs, including under the old repo name.
         const kept = nodes.filter((node) =>
-          !(isRepo(repo) &&
+          !(isRepo(repo, issuemillRepo()) &&
             /^ci\/woodpecker\/manual\/(?:ci(?:-browser)?|e2e-nightly(?:\/\d+)?)$/.test(
               node.context ?? ``,
             )) &&
@@ -2624,7 +2651,13 @@ export function ghCli(
           await run([`label`, `create`, label, `-R`, checked, ...LABEL_LOOKS[label] ?? []])
         }
         out = await run(withLabels)
-        if (!out.success && /label/i.test(out.stderr)) out = await run(create)
+        if (!out.success && /label/i.test(out.stderr)) {
+          const withoutOrigin = labels.filter((label) => !label.startsWith(`origin-`))
+          if (withoutOrigin.length !== labels.length && withoutOrigin.length > 0) {
+            out = await run([...create, ...withoutOrigin.flatMap((label) => [`--label`, label])])
+          }
+          if (!out.success && /label/i.test(out.stderr)) out = await run(create)
+        }
       }
       if (!out.success) {
         throw ghFailed(`gh issue create`, out)
@@ -2632,6 +2665,23 @@ export function ghCli(
       const number = /\/issues\/(\d+)\s*$/.exec(out.stdout)?.[1]
       if (!number) throw new Error(`gh issue create printed no issue address`)
       return `${checked}#${number}`
+    },
+    async ensureLabels(repo, labels) {
+      const [checked] = parts(`${repo}#1`)
+      for (const label of labels) {
+        try {
+          await exec(
+            [`gh`, `label`, `create`, label, `-R`, checked, ...LABEL_LOOKS[label] ?? []],
+            { signal: AbortSignal.timeout(GH_TIMEOUT_MS) },
+          )
+        } catch {
+          // Best-effort: existing labels or refused label creation never blocks a caller.
+        }
+      }
+    },
+    async addLabel(ref, label) {
+      const [repo, n] = parts(ref)
+      await write([`issue`, `edit`, n, `-R`, repo, `--add-label`, label])
     },
     async removeLabel(ref, label) {
       const [repo, n] = parts(ref)
@@ -2982,8 +3032,11 @@ export function ghCli(
     async allOpenIssueTexts(repo) {
       const [checked] = parts(`${repo}#1`)
       const list = [`issue`, `list`, `-R`, checked, `--state`, `open`, `--author`, install().owner]
-      list.push(`--limit`, `${ALL_OPEN_MAX}`, `--json`, `number,title,body,author`)
-      return (await gh(list, Texted.array())).map(texted)
+      list.push(`--limit`, `${ALL_OPEN_MAX}`, `--json`, `number,title,body,author,labels`)
+      return (await gh(list, Texted.array())).map((item) => ({
+        ...texted(item),
+        ...(item.labels && { labels: item.labels.map((label) => label.name) }),
+      }))
     },
     async ownIssueThreads(repo) {
       const [checked] = parts(`${repo}#1`)

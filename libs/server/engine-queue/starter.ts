@@ -26,7 +26,8 @@ import { MODELS } from "./parked.ts"
 import { byteLength, candidateTexts, firstLines } from "./plan-texts.ts"
 import { checkoutOf, install, isOwnRef } from "@server/engine-settings/install.ts"
 import { type Decision, DecisionKind, type PlanStart, type QueueItem } from "./queue.ts"
-import { ISSUE_REF } from "./refs.ts"
+import { ORIGIN_LABELS } from "./issue-origin.ts"
+import { ISSUE_REF, repoOf } from "./refs.ts"
 
 /** The old engine's service: while it may be running, the new engine starts nothing. */
 export const OLD_ENGINE_UNIT = `runs-dashboard.service`
@@ -103,6 +104,8 @@ export interface StarterDeps extends ReturnType<typeof launchClaims> {
   signals: LoadSignals
   /** The open lessons by kind, most minutes first (`lessonKinds`, `engine-lessons`). */
   openLessons(): Promise<LessonGroup[]>
+  /** Best-effort: ensures `labels` exist in `repo` before a lead run starts. */
+  ensureLabels?(repo: string, labels: readonly string[]): Promise<void>
   /** Starts one run through the lifecycle. */
   start(input: StartInput): Promise<Outcome>
   now(): Date
@@ -577,6 +580,10 @@ async function startOne(
     const leaseUntil = new Date(now.getTime() + LEAD_LEASE_MS)
     if (!await deps.claim(issue, id, leaseUntil, now)) {
       return unstarted(deps.log, issue, `skipped`, `it is no longer queued`)
+    }
+    const repo = repoOf(item.issue)
+    if (REPO.test(repo)) {
+      await deps.ensureLabels?.(repo, ORIGIN_LABELS).catch(() => {})
     }
     const { body } = await deps.start(input)
     if (body.success) {

@@ -1,4 +1,5 @@
 /** Antigravity's usage command reports separate weekly model pools without a turn. */
+import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { type } from "arktype"
 import { parse } from "./lines.ts"
 import type { UsageWindow } from "./usage.ts"
@@ -29,12 +30,17 @@ function weekly(buckets: unknown[], id: string, now: number): UsageWindow | null
   return { percent: Math.round((1 - remaining_fraction) * 10_000) / 100, resetsAt }
 }
 
+const failed = (reason: string) => ({ success: false as const, error: `agy ${reason}` })
+
 /**
- * The host selects a verified login and must stop the child on abort. A failed read returns
- * null without command output. A successful response can lack either or both weekly windows.
+ * The host selects a verified login and must stop the child on abort. A failed read says why in our
+ * words, without command output. A reading can lack one weekly window. Rejects when `exec` does.
  */
 export async function readAgyQuota(
-  exec: (argv: string[], signal: AbortSignal) => Promise<{ success: boolean; output: string }>,
+  exec: (
+    argv: string[],
+    signal: AbortSignal,
+  ) => Promise<Pick<RunCommandResult, `success` | `code` | `stdout` | `error`>>,
 ) {
   const controller = new AbortController()
   const deadline = Promise.withResolvers<null>()
@@ -47,17 +53,20 @@ export async function readAgyQuota(
       exec([`agy`, `usage`, `--json`], controller.signal),
       deadline.promise,
     ])
-    if (!result?.success || result.output.length > 64 * 1024) return null
-    const response = parse(result.output)
-    if (!Usage.allows(response)) return null
+    if (!result) return failed(`timed out after 15 s`)
+    // `error` is set only when the program could not be started. Its text is never passed on.
+    if (result.error !== undefined) return failed(`could not start`)
+    if (!result.success) return failed(`failed with exit code ${result.code}`)
+    const response = result.stdout.length > 64 * 1024 ? null : parse(result.stdout)
+    if (!Usage.allows(response)) return failed(`printed an unexpected reply`)
     const buckets = response.command.data.groups.flatMap((group) => group.buckets)
     const now = Date.now()
-    return {
+    const output = {
       gemini: weekly(buckets, `gemini-weekly`, now),
       "3p": weekly(buckets, `3p-weekly`, now),
     }
-  } catch {
-    return null
+    if (!output.gemini && !output["3p"]) return failed(`printed no weekly usage`)
+    return { success: true as const, output }
   } finally {
     clearTimeout(timer)
   }

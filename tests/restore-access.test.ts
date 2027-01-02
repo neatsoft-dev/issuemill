@@ -47,7 +47,7 @@ const ENGINE_GIVES_NO_ACCESS = `
   contact_messages digests docs_runs engine_account_holds engine_account_pauses engine_accounts
   engine_api_call_bins engine_api_calls engine_asks engine_budget_changes engine_ceiling
   engine_checkouts engine_events engine_expired_messages engine_expired_transcripts
-  engine_import_completion engine_issue_links engine_lessons engine_limit_changes
+  engine_group_pauses engine_import_completion engine_issue_links engine_lessons engine_limit_changes
   engine_load_holds engine_load_limits engine_messages engine_meta engine_pause engine_pr_stats
   engine_priority_policy engine_project_limits engine_project_priorities engine_projects
   engine_push_state engine_push_tests engine_pushes engine_queue engine_quota_history
@@ -60,7 +60,7 @@ const ENGINE_GIVES_NO_ACCESS = `
   queue_evidence queue_items queue_plan queue_projects queue_releases recovery_claims
   red_diagnoses red_main_streaks retained_run_prs retained_runs run_events runs tick_decisions
   tick_load_holds tick_parked_events tick_passes tick_plan_inputs tick_push_marks tick_red_mains
-  tick_release_steps waiting waiting_checks waiting_triage
+  tick_release_steps waiting waiting_checks waiting_triage weekly_message_ideas weekly_messages
   `.trim().split(/\s+/)
 for (const table of ENGINE_GIVES_NO_ACCESS) GIVES_NO_ACCESS.add(table)
 

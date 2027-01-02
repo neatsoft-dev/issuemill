@@ -167,8 +167,9 @@ The dispatcher also settles an ended run whose queue item is still claimed
 
 The transaction that closes a run also stores its asks, the hold of an account refused at its limit,
 the End event and the list of steps still due (`runs.closing_steps`): the run's own pushes, the
-sign-in notice, the over-$100 alert, the alert, injection and good-news pushes, the denied lessons
-and the failure hold. Asks that cannot be stored become a step of their own; a hold that cannot be
+sign-in notice, the over-$100 alert, the alert and good-news pushes, the denied lessons
+and the failure hold. (`InjectionPush` stays retired in the enum so later step numbers do not
+shift.) Asks that cannot be stored become a step of their own; a hold that cannot be
 stored is logged and not tried again. Each step is removed once carried out.
 
 Each dispatcher pass does the steps still due of runs that ended 870 seconds (`STOP_TIMEOUT_SEC`) or
@@ -523,7 +524,7 @@ deno task engine:agent-run note "Waiting on CI"
 `note` is refused outside a run: without a valid `ENGINE_RUN_ID`, or with an id that names no run.
 `done` is refused outside a run, for a bad reference, for blank evidence or evidence over 2000
 characters, for an issue with no blocked queue item (`<issue> is not blocked`), and for an item
-whose run has an open decision or injection report (`<issue> waits on the owner's answer`); it
+whose run has an open decision (`<issue> waits on the owner's answer`); it
 stores nothing then ([Recorded evidence](queue-review.md#recorded-evidence)).
 `push` checks its title and body as [`engine:push`](engine-pushes.md#enginepush) does and is
 refused outside a running run. It scans both with `gitleaks` before it saves them, since the run's
@@ -604,8 +605,13 @@ process groups in the same Linux session. These tasks reserve exit codes 124–1
 75 for an expired wait. None of these statuses can prove an expected failure marked with `!`.
 
 The exact command `deno task test:integration`, including after `infra/scripts/heavy.sh`, runs
-`test:integration:throwaway` with the same arguments. It needs Docker. Each call gets fresh
-Postgres and Valkey containers. A missing throwaway task or failed setup cannot prove `!`.
+`test:integration:throwaway` with the same arguments and sets `FACT_INTEGRATION_ID` to a fresh UUID
+for the call. It needs Docker. Each call gets fresh Postgres and Valkey containers. A passing run
+(exit 0) is accepted without a `ready` line. A non-zero exit without `ready $FACT_INTEGRATION_ID`
+on stderr becomes exit 125 with that reason and the original exit code appended to stderr, so a
+missing throwaway task or failed setup cannot prove `!`. A repository needs to print
+`ready $FACT_INTEGRATION_ID` to stderr to run `!` integration facts, and to name its containers
+`seed-it-$FACT_INTEGRATION_ID-pg` and `seed-it-$FACT_INTEGRATION_ID-kv` for timeout cleanup.
 
 A fact command inherits only `HOME`, `PATH`, `LANG`, `LC_ALL`, `USER`, `TMPDIR`,
 `XDG_RUNTIME_DIR`, `DENO_DIR` and `AGENT_RUN_NOTES`, each when the engine has it set, never the

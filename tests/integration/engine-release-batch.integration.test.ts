@@ -940,3 +940,49 @@ Deno.test(`an unreadable merged list is one line and the next repository still r
     })
   )
 })
+
+Deno.test(`stacked PRs wait when the first merge is unlisted instead of crediting the second`, async () => {
+  await withSchema((sql) =>
+    trains(sql, async (t) => {
+      await t.branch(`a`, `fix: a`)
+      await t.branch(`x`, `chore: ignored`, `infra/x`, `a`)
+      await t.merge(`main`, `a`)
+      t.pr(12, await t.merge(`main`, `x`))
+      expect(await t.pass()).toEqual([WAITS])
+      expect(await t.queued()).toEqual([])
+    })
+  )
+})
+
+Deno.test(`a releasable train merge commit on main waits when no other source PR exists`, async () => {
+  await withSchema((sql) =>
+    trains(sql, async (t) => {
+      await t.branch(`a`, `chore: a`)
+      await t.on(`train/1`, `main`)
+      await t.merge(`train/1`, `a`)
+      await t.on(`main`)
+      // Conflict resolution makes git keep the merge commit in `git log -- :/`.
+      await t.git(`merge`, `-q`, `--no-ff`, `--no-commit`, `train/1`)
+      const train = await t.commit(`fix: train (#13)\n\nBREAKING CHANGE: x`, `src/resolved`)
+      t.trainPr(13, train)
+      expect(await t.pass()).toEqual([WAITS])
+      expect(await t.queued()).toEqual([])
+    })
+  )
+})
+
+Deno.test(`a releasable train merge commit on main is skipped for an earlier source PR`, async () => {
+  await withSchema((sql) =>
+    trains(sql, async (t) => {
+      await t.branch(`a`, `fix: a`)
+      await t.on(`train/1`, `main`)
+      const a = await t.merge(`train/1`, `a`)
+      await t.on(`main`)
+      await t.git(`merge`, `-q`, `--no-ff`, `--no-commit`, `train/1`)
+      const train = await t.commit(`fix: train (#13)\n\nBREAKING CHANGE: x`, `src/resolved`)
+      t.pr(11, a)
+      t.trainPr(13, train)
+      expect(await t.pass()).toEqual(recorded(`major`, 11))
+    })
+  )
+})

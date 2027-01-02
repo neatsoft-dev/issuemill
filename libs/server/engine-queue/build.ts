@@ -32,6 +32,7 @@ import {
   jsrReason,
   NOT_BEFORE_REF,
   projectOf,
+  replacedBy,
   repoOf,
   startDateArrived,
   startDateReason,
@@ -109,6 +110,125 @@ const EVERY_CLOSED = `every issue it waits on is closed`
 /** The queue's own rule: every issue the row waits on is closed in `states`; one it lacks is open. */
 export const allIssuesClosed = (states: BlockerStates | null): IssuesReason => (refs) =>
   refs.every((ref) => states?.get(ref.toLowerCase())?.open === false) ? EVERY_CLOSED : null
+
+/** Maximum replacement hops followed from one closed blocker (`A -> B -> ...`). */
+const REPLACEMENT_MAX = 5
+
+/** Per-pass cache of `viewIssue` replacement lookups, keyed by lower-cased canonical ref. */
+export type ReplacementCache = Map<string, string | null | undefined>
+
+/** Result of following closed-as-replaced issue blockers for one item. */
+export interface ResolvedReplacements {
+  /** Resolved blocker refs in order, deduplicated (skipping `issue` itself). */
+  refs: string[]
+  /** Any newly discovered replacement states read from GitHub. */
+  states: Map<string, BlockerState>
+  /** Whether any ref in `refs` changed from the input list. */
+  changed: boolean
+  /** First blocker ref whose replacement or state could not be read from GitHub. */
+  unread?: string
+  /** Newly discovered replacement refs (canonicalized). */
+  added: string[]
+}
+
+/**
+ * Follows closed issue blockers replaced/superseded by another issue (via owner comments,
+ * {@link replacedBy}), caching `viewIssue` lookups in `cache` for the pass. Never inspects open
+ * blockers, pull requests, or non-issue holds. Fails closed on any `viewIssue` or `blockerStates`
+ * error by returning `unread`.
+ */
+export async function resolveReplacements(
+  github: Pick<GitHub, `viewIssue` | `blockerStates`>,
+  issue: string,
+  refs: readonly string[],
+  knownStates: BlockerStates | null,
+  canon: Canon,
+  cache: ReplacementCache,
+): Promise<ResolvedReplacements> {
+  const selfKey = canon(issue).toLowerCase()
+  const states = new Map<string, BlockerState>()
+  const added: string[] = []
+  const out: string[] = []
+  const seenOut = new Set<string>()
+  let changed = false
+  let unread: string | undefined
+
+  const stateOf = (ref: string) =>
+    states.get(ref.toLowerCase()) ??
+      states.get(canon(ref).toLowerCase()) ??
+      knownStates?.get(ref.toLowerCase()) ??
+      knownStates?.get(canon(ref).toLowerCase())
+
+  const lookup = async (ref: string): Promise<string | null | undefined> => {
+    const key = canon(ref).toLowerCase()
+    if (cache.has(key)) return cache.get(key)
+    const view = await github.viewIssue(ref).catch(() => null)
+    if (!view) {
+      cache.set(key, undefined)
+      return undefined
+    }
+    const found = replacedBy(view.comments, ref)
+    const next = found ? canon(found) : null
+    cache.set(key, next)
+    return next
+  }
+
+  for (const ref of refs) {
+    if (!ISSUE_REF.test(ref)) {
+      const k = ref.toLowerCase()
+      if (!seenOut.has(k)) {
+        seenOut.add(k)
+        out.push(ref)
+      }
+      continue
+    }
+    const startState = stateOf(ref)
+    if (!startState || startState.open !== false || startState.updatedAt !== undefined) {
+      const k = canon(ref).toLowerCase()
+      if (!seenOut.has(k)) {
+        seenOut.add(k)
+        out.push(ref)
+      }
+      continue
+    }
+    let current = ref
+    const visited = new Set<string>([selfKey, canon(ref).toLowerCase()])
+    for (let hop = 0; hop < REPLACEMENT_MAX; hop++) {
+      const next = await lookup(current)
+      if (next === undefined) {
+        unread ??= current
+        break
+      }
+      if (next === null) break
+      const nextKey = next.toLowerCase()
+      if (visited.has(nextKey)) break
+      visited.add(nextKey)
+      let nextState = stateOf(next)
+      if (!nextState) {
+        const read = await github.blockerStates([next]).catch(() => null)
+        nextState = read?.get(nextKey)
+        if (!nextState) {
+          unread ??= next
+          break
+        }
+        states.set(nextKey, nextState)
+      }
+      current = next
+      added.push(next)
+      if (nextState.open !== false || nextState.updatedAt !== undefined) break
+    }
+    if (current !== ref) changed = true
+    const outKey = canon(current).toLowerCase()
+    if (current !== ref && outKey === selfKey) continue
+    if (!seenOut.has(outKey)) {
+      seenOut.add(outKey)
+      out.push(current)
+    } else {
+      changed = true
+    }
+  }
+  return { refs: out, states, changed, unread, added }
+}
 
 /**
  * A removal returns the remaining holds if they still block the row. Otherwise the reason to queue the row
@@ -289,7 +409,6 @@ export async function requeueWaiting(
   focus: readonly string[] = [],
   canon: Canon = asIs,
 ): Promise<string[]> {
-  const issues = allIssuesClosed(states)
   const lines: string[] = []
   const waiting = waitingByRank(rows)
   const changed = ownerChanged(
@@ -301,9 +420,30 @@ export async function requeueWaiting(
     canon,
     `queue`,
   )
+  const cache: ReplacementCache = new Map()
+  const knownStates = new Map(states ?? [])
   for (const item of waiting) {
     // Focus items go through releaseWaiting even when the remaining issues are closed.
-    const closed = focus.includes(repoOf(item.issue)) ? () => null : issues
+    const isFocus = focus.includes(repoOf(item.issue))
+    const closed: IssuesReason = isFocus ? () => null : async (refs) => {
+      if (!allIssuesClosed(knownStates)(refs)) return null
+      const resolved = await resolveReplacements(
+        github,
+        item.issue,
+        refs,
+        knownStates,
+        canon,
+        cache,
+      )
+      for (const [key, state] of resolved.states) knownStates.set(key, state)
+      if (resolved.changed) {
+        const holds = item.waitsOn.filter((ref) => !ISSUE_REF.test(ref))
+        item.waitsOn = [...resolved.refs, ...holds]
+        rows.changed.add(item.issue)
+      }
+      if (resolved.unread) return null
+      return allIssuesClosed(knownStates)(resolved.refs)
+    }
     const why = await requeueReason(closed, item, changed, published, now)
     if (Array.isArray(why)) {
       item.waitsOn = why
@@ -331,6 +471,45 @@ function missedByFullList(lists: readonly RepoIssues[], ref: string): boolean {
     list.issues.length >= ISSUES_MAX && list.repo.toLowerCase() === repo &&
     !list.issues.some((issue) => issue.number === number)
   )
+}
+
+/** Sources retired from the backlog plan (`spy4x/issuemill#3440`). */
+const RETIRED_BACKLOG = new Set([`backlog:p4-low`, `backlog:p5-someday`])
+
+/** Whether `item` is protected from being dropped as unplanned by {@link replan}. */
+function keptWhenUnplanned(
+  item: QueueItem,
+  merges: MergeRuns,
+  releasing: readonly string[],
+  watching: ReadonlySet<string>,
+  lists: readonly RepoIssues[],
+): boolean {
+  return keptOutsidePlan(item.source) || merges.mergeAfter.includes(item.issue) ||
+    item.merges !== null || finishesStuckMerge(item) ||
+    releasing.includes(item.issue) || watching.has(item.issue) ||
+    missedByFullList(lists, item.issue)
+}
+
+/**
+ * Whether `items` holds a queued row from a retired low-priority backlog source that
+ * {@link replan} would drop now. Uses the exact same protection predicate as {@link replan}, so
+ * kept rows (such as open PRs) do not trigger repeated replans.
+ */
+export function hasRetiredBacklog(
+  items: Iterable<QueueItem>,
+  merges: MergeRuns,
+  releasing: readonly string[] = [],
+  watching: ReadonlySet<string> = new Set(),
+  lists: readonly RepoIssues[] = [],
+): boolean {
+  for (const item of items) {
+    if (
+      item.status === QueueStatus.Queued &&
+      RETIRED_BACKLOG.has(item.source) &&
+      !keptWhenUnplanned(item, merges, releasing, watching, lists)
+    ) return true
+  }
+  return false
 }
 
 /**
@@ -386,10 +565,7 @@ export function replan(
   for (const item of items.values()) {
     if (
       item.status !== QueueStatus.Queued || planned.has(item.issue) ||
-      keptOutsidePlan(item.source) || merges.mergeAfter.includes(item.issue) ||
-      item.merges !== null || finishesStuckMerge(item) ||
-      releasing.includes(item.issue) || watching.has(item.issue) ||
-      missedByFullList(lists, item.issue)
+      keptWhenUnplanned(item, merges, releasing, watching, lists)
     ) continue
     item.status = QueueStatus.Dropped
     item.reason = `no longer a candidate`

@@ -118,6 +118,47 @@ reading's ping ([queue-dispatch.md](queue-dispatch.md#accounts)), a dry run of t
 review, a person's own shell, and a run that starts the real program by its full path or a bare
 `claude` pointed at that account's sign-in.
 
+## Pause a group
+
+To pause every project and account of one group without pausing each account separately, send
+`engine.group_pause.set` or use `engine:settings` on the host. Other groups keep running, and
+individual account pauses stay separate.
+
+```sh
+deno task engine:settings set group-pause "Evening break" --group Personal
+deno task engine:settings set group-pause "Evening break" --group Personal --until 2026-12-28T08:00:00Z
+deno task engine:settings set group-pause off --group Personal
+```
+
+`engine.group_pause.set` takes `{ group, value, expected, expectedUntil?, until? }` and follows
+the same validation, expiry, conflict (`PAUSE_CHANGED`), administrator, and group-scope rules as
+`engine.account_pause.set`. A group outside the caller's scope, deleted, or unknown answers 404
+`GROUP_NOT_FOUND` before checking `expected`.
+
+The pause is stored in `engine_group_pauses` (removed with the group via `ON DELETE CASCADE`).
+Each change writes an `audit_events` row of kind `group.pause_set`, with
+`{ group, old, new, oldUntil, until }` in `details`, and an engine change notification
+(`setGroupPause` in `libs/server/engine-settings/group-pause.ts`).
+
+While a group is paused:
+
+- No new run starts for its projects or on its accounts, including manual runs and runs started
+  with `hasRoom`.
+- Queued items wait and record
+  `its group is held: group <name> is paused: <reason>; it waits until <time>` (or
+  `…; it waits until it is resumed` without an end). Project stops take precedence over a group
+  pause; a group pause takes precedence over account holds and the group's daily limit.
+- Runs already going finish, and finished work still merges and releases. Only the engine's pause
+  stops merges and releases.
+- Calls to `codex`, `agy` and `claude-as` inside a run of the group are refused naming the group's
+  pause.
+- Codex hold rechecks skip accounts of the paused group.
+- Standstill checks treat the group as held, so no standstill push is sent and any open standstill
+  stretch closes.
+- Paused groups are excluded from `readHeldGroups` ("Needs you").
+- An account or project moved into a paused group is paused; moved out, it is not. An account's own
+  pause moves with it. Resuming a group leaves individually paused accounts paused.
+
 ## A failing account is held
 
 A lead run is a fault when it ends `failed` with no valid answer: none stored, an error, or a

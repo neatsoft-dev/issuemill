@@ -179,6 +179,8 @@ updates the demo in the same PR:
   The seed gives nobody a previous subscription.
 - **Personal plans** (`user_subscriptions`, `user_billing_customers`) are wiped like the rest, and
   the seed writes none, because Seed ships no plan a person pays for.
+- **Weekly messages** (`weekly_messages`, `weekly_message_ideas`) are wiped like the rest, and the
+  seed writes none: only `engine:weekly` on the host creates them.
 - **Search counts** (`search_counts`, [Search insights](search-insights.md)) are wiped like the
   rest and seeded with sample queries over the last days (`apps/worker/demo/search-counts.ts`).
 - **Blog posts and newsletter history survive the wipe.** They are the website's own. The seed
@@ -256,6 +258,9 @@ updates the demo in the same PR:
 - **Account pauses** (`engine_account_pauses`, [engine-pause.md](engine-pause.md#pause-one-account))
   are wiped like the rest and seeded with nothing: only `engine:settings set account-pause` on the
   host fills it.
+- **Group pauses** (`engine_group_pauses`, [engine-pause.md](engine-pause.md#pause-a-group)) are
+  wiped like the rest and seeded with nothing: a demo server runs no engine for a group pause to
+  hold.
 - **Account groups** (`account_groups` and `project_accounts.group_id`,
   [engine-projects.md](engine-projects.md#groups)) are wiped like the rest and seeded with nothing:
   with no Claude sign-in and no project, there is no account to put in a group. A seeded group
@@ -297,7 +302,8 @@ updates the demo in the same PR:
   `engine:tick` and the dispatcher (`engine:dispatch`) on the host fill it. The demo has no
   project opted into the merge trial, manual merging or default-branch restart.
   `queue_projects.merge_all`, `queue_projects.manual_only` and `queue_projects.restart_main`
-  default to false and reset with the project row. So does
+  default to false, `queue_projects.approval_checks` defaults to an empty list, and all reset with
+  the project row. So does
   `queue_projects.repo_name`, which is NULL until the tick reads it.
 - **The engine's pushes** (`pushes`, [engine-pushes.md](engine-pushes.md)) are wiped like the
   rest and seeded with nothing: only the engine on the host sends them.

@@ -14,8 +14,9 @@ A manual run may set `AFFECTED_SCOPES`, a comma list of step names, and `AFFECTE
 commit the changes start at; the hourly check does
 ([the engine update](homelab-engine-jobs.md#the-engine-update)). Only the named steps start,
 besides `check`, `secrets` and `integration`, which always do. `check` fails a list that misses
-a step the changes need. `ready` is named whenever a browser step is. Without `AFFECTED_SCOPES`,
-as for a manual run you start yourself, every step runs. Cron and tag runs ignore it.
+a step the changes need. `ready` is named whenever a browser step is. `AFFECTED_TIERS`, a comma
+list of [browser test tiers](browser-tests.md#tiers), limits `e2e-full` the same way. Without them,
+as for a manual run you start yourself, every step and spec runs. Cron and tag runs ignore both.
 
 A pull request whose title starts with `[WIP]` runs `.woodpecker/wip.yml` instead: `check` and
 `secrets` only, reported as `ci/woodpecker/pr/wip`. It shares `ci.yml`'s setup and secrets scan
@@ -68,8 +69,8 @@ the host with it.
 - `check` runs `deno task check`: format, lint, type check and unit tests. On a pull request, the
   unit tests and `integration` run only the test files whose imports reach a file the pull request
   changes, against the tip of its target branch, and the log says how many ran and how many were
-  skipped. The clone step fetches that tip (`fetch_target_branch` in `clone:`), because only it
-  holds this private repository's GitHub login; when git cannot list the changes, the step fails.
+  skipped. The clone step fetches that tip (`fetch_target_branch` in `clone:`), because no later
+  step fetches; when git cannot list the changes, the step fails.
   A change the imports cannot show (`deno.lock`, a `deno.json`, `.woodpecker/`, the migrations,
   `schema.sql`, fixtures, the test scripts: `RUN_ALL` in `infra/scripts/test.ts`) runs them all,
   as does an edit with missing or invalid file data. Edits use Woodpecker’s `CI_PIPELINE_FILES`
@@ -79,8 +80,8 @@ the host with it.
   CI has no `heavy.sh` limiter, so `check` runs at once ([development.md](development.md)).
 - `secrets` scans commits for secrets with gitleaks, beside `check`, on every event `check` runs
   on. Every event scans the whole history of the commit, so a key added and then removed still
-  fails it. The workflow clones the whole history for it (`clone:` in ci.yml), because only the
-  clone step holds this private repository's GitHub login. The log shows each finding with its
+  fails it. The workflow clones the whole history for it (`clone:` in ci.yml), because no later
+  step fetches. The log shows each finding with its
   value redacted. Run it locally with `gitleaks git . --redact` (every branch) or
   `gitleaks git . --redact --log-opts=origin/main..HEAD` (only your branch's commits). A fake
   secret in a test file (`*.test.ts`, `*.test.tsx`) passes when its value contains `fake` (any

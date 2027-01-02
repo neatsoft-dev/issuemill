@@ -61,12 +61,10 @@ export default {
   "NewsletterForm.placeholder": "you@example.com",
   "NewsletterForm.submit": "اشترك",
   "NewsletterForm.honeypot": "اترك هذا الحقل فارغًا",
-  "NewsletterOff.lead": "لتعرف متى يتغيّر {site}، تابع إصداراته على GitHub.",
   "NewsletterOff.leadClosed": "لتعرف متى يتغيّر {site}، راسلني.",
   "NewsletterOff.notice":
     "لا يقبل هذا الموقع اشتراكات جديدة حاليًا، ولا يرسل النشرة البريدية. ستعمل روابط التأكيد وإلغاء الاشتراك من جديد عند استئنافها.",
   "NewsletterOff.noticeTitle": "النشرة البريدية متوقفة",
-  "NewsletterOff.releases": "الإصدارات على GitHub",
   "NewsletterOff.title": "النشرة البريدية لـ{site}",
   "NewsletterOff.signupUnavailable": "التسجيل غير متاح مؤقتًا. يُرجى المحاولة مرة أخرى بعد دقيقة.",
   "NewsletterPage.about": "عن النشرة البريدية",
@@ -168,8 +166,7 @@ export default {
   "PostFigure.QueueOrder.why.backlog": "قائمة الانتظار، الأقدم أولًا.",
   "PostFigure.QueueOrder.why.critical": "p1-critical أولًا.",
   "PostFigure.QueueOrder.why.later": "قائمة الانتظار: تدخل الخطة حين لا يبقى في المرحلة ما يبدأ.",
-  "PostFigure.QueueOrder.why.low":
-    "p4-low: بعد بقية قائمة المهام، عندما لا يبقى في المرحلة ما يمكن بدؤه.",
+  "PostFigure.QueueOrder.why.low": "p4-low: ينتظر المالك ما لم يكن ضمن المرحلة.",
   "PostFigure.QueueOrder.why.milestone": "ضمن المرحلة: p1-tooling أولًا، ثم الأقدم أولًا.",
   "PostFigure.QueueOrder.why.tooling":
     "p1-tooling بعد المرحلة، إلا إذا كانت المرحلة كلها تنتظر أو تحتاج إليها أولًا.",
@@ -265,8 +262,7 @@ export default {
   "Pricing.offersTitle": "العروض، خطوة بخطوة",
   "Pricing.freeName": "شغّله بنفسك",
   "Pricing.freePrice": "مجانًا",
-  "Pricing.freeFits":
-    "لفريق لديه مطوّر يثبّته ويشغّله وحده. كل الميزات، مجانًا، حين تُفتح الشيفرة المصدرية.",
+  "Pricing.freeFits": "لفريق لديه مطوّر يثبّته ويشغّله وحده. كل الميزات، مجانًا.",
   "Pricing.pilot": "{pilot} لأول خمسة عملاء. تحصل عليه قبل أن يكتمل صقله، وتخبرني بما تعطّل.",
   "Pricing.included": "ما الذي يشمله",
   "Pricing.includedAbout": "ما الذي يشمله: {offer}",
@@ -280,7 +276,7 @@ export default {
     "لأن الوكلاء يعملون باشتراكك أنت في Claude، وأنت من يسجّل الدخول إليه على خادمك. بيانات دخولك لا تصل إليّ أبدًا، وترى بالضبط كم يكلّفك Claude. لا أدفع أبدًا مقابل هذا الاستخدام، ولا أعيد بيعه، ولا يمرّ عبري.",
   "Pricing.q2": "هل يمكنني البدء بالنسخة المجانية وشراء الإعداد لاحقًا؟",
   "Pricing.a2":
-    "نعم. حين تُفتح الشيفرة المصدرية، يستطيع مطوّرك تثبيته وتشغيله وحده، مجانًا. وإن أردت لاحقًا أن أُعدّه لك، راسلني واسأل عن الإعداد.",
+    "نعم. يستطيع مطوّرك تثبيته وتشغيله وحده، مجانًا. وإن أردت لاحقًا أن أُعدّه لك، راسلني واسأل عن الإعداد.",
   "Pricing.q3": "ماذا يشمل الإعداد؟",
   "Pricing.a3":
     "أثبّته على خادمك، وأربط ما يصل إلى خمسة مشاريع، وأضع القواعد، وأراجع معك الأسبوع الأول. وفي صفحته كل خطوة، وما يصبح لديك في النهاية.",
@@ -367,7 +363,7 @@ export default {
   "Glossary.selfHostedText": "تشغيل البرنامج على خادمك أنت، لا على خادم أحد غيرك.",
   "Glossary.agplName": "مفتوح المصدر، AGPL-3.0",
   "Glossary.agplText":
-    "الكود مجاني للاستخدام والتعديل. إن عدّلته وقدّمته لآخرين عبر الإنترنت، فعليك أن تشارك تعديلاتك بالترخيص نفسه. الكود المصدري ليس عامًا بعد.",
+    "الكود مجاني للاستخدام والتعديل. إن عدّلته وقدّمته لآخرين عبر الإنترنت، فعليك أن تشارك تعديلاتك بالترخيص نفسه. الكود المصدري متاح على GitHub.",
   "About.title": "عن {site} وعن أنطون شوبين الذي يبنيه",
   "About.description":
     "بنى أنطون شوبين {site} لمشاريعه الخاصة ويشغّله عليها كل يوم. وهو حر بترخيص AGPL-3.0، وتموّله خدماته في الإعداد والتشغيل.",
@@ -479,7 +475,7 @@ export default {
   "Security.reportText1":
     "من فضلك أبلغ عنها بشكل خاص، لا في مسألة أو منشور علني أبدًا. اذكر ما يستطيع المهاجم فعله، وما يحتاج إليه أولًا، وكيف يمكن إعادة إنتاج المشكلة.",
   "Security.reportText2":
-    "الكود المصدري ليس عامًا بعد، لذا <contact>راسلني</contact> في الوقت الحالي. وحين يُفتح، استخدم ميزة الإبلاغ الخاص في GitHub على المستودع، كما تنص سياسة الأمان فيه. ستتلقى ردًا خلال 7 أيام.",
+    "استخدم <github>ميزة الإبلاغ الخاص في GitHub</github>: تبويب Security في المستودع، ثم Report a vulnerability. أو <contact>راسلني</contact>. ستتلقى ردًا خلال 7 أيام.",
   "Security.reportText3": "الثغرات في Claude Code أو GitHub أو CI لديك من شأن صانعيها. أبلغهم بها.",
   "Security.readHow": "كيف يعمل {site}، خطوة بخطوة",
   "Security.readDevelopers": "تفاصيل تقنية للمطوّر لديك",
@@ -506,7 +502,7 @@ export default {
   "Dev.lead":
     "يشغّل {site} أداة Claude Code بلا واجهة (headless) على جهاز Linux الخاص بك، بتشغيل واحد لكل مسألة GitHub. لكل تشغيل حدود systemd، ويفحص وكيل المراجعة كل تغيير، ويُدمج التغيير حالما تصبح CI خضراء. وهو برنامج حر بترخيص AGPL-3.0.",
   "Dev.note":
-    "الكود المصدري ليس عامًا بعد. <install>احصل على رسالة بالبريد الإلكتروني عند فتحه</install>.",
+    "الكود المصدري متاح على <source>GitHub</source>. اقرأ <install>دليل التثبيت</install> لتشغيله بنفسك.",
   "Dev.short1":
     "تشغيل للتخطيط يرتّب كل قائمة مهام. ثم يبني الكود الطابور من التسميات والمراحل وروابط «محجوبة بـ»، ويختار المسألة التالية.",
   "Dev.short2": "تشغيل قائد واحد لكل مسألة، في git worktree خاص به.",
@@ -576,9 +572,12 @@ export default {
   "Dev.stackNeeds":
     "يحتاج إلى Linux مع systemd، وPostgres، وClaude Code، وأداة سطر أوامر GitHub <code>gh</code> بعد تسجيل الدخول فيها، و<code>gitleaks</code> الذي يفحص كل رد ينشره على GitHub.",
   "Dev.installTitle": "التثبيت",
-  "Dev.installText":
-    "سيُفتح الكود المصدري قريبًا. اترك بريدك الإلكتروني لتصلك رسالة قصيرة عند فتحه، وعندما يتغير {site}.",
-  "Dev.installNoForm": "سيُفتح الكود المصدري قريبًا.",
+  "Dev.installText": "يأخذك <install>دليل التثبيت</install> من جهاز Linux نظيف إلى أول تشغيل.",
+  "Dev.installNews": "اترك بريدك الإلكتروني لتصلك رسالة قصيرة عندما يتغير {site}.",
+  "Dev.installAction": "تثبيت Issuemill",
+  "Dev.sourceAction": "اقرأ الشفرة المصدرية على GitHub",
+  "Dev.closeTitle": "شغّله على قائمة مهامك",
+  "Dev.closeText": "مجاني بموجب AGPL-3.0. يعمل على جهاز Linux الخاص بك وباشتراك Claude الخاص بك.",
   "Dev.readHow": "كيف يعمل، خطوة بخطوة",
   "Dev.readSecurity": "ما يمكن لتشغيل الوكيل أن يصل إليه وما لا يمكنه",
   "CmpFacts.source": "المصدر: <link>{host}</link>، تحقّقت منه في <time>{date}</time>",
@@ -1027,7 +1026,7 @@ export default {
   "Service.costServerAmount":
     "مثلًا {serverName} بذاكرة {serverMemory}: {server} شهريًا، ورسوم إعداد لمرة واحدة قدرها {serverSetup}، قبل ضريبة القيمة المضافة.",
   "Service.costSite": "{site} نفسه",
-  "Service.costSiteAmount": "مجاني حين تُفتح الشيفرة المصدرية، بترخيص <agpl>AGPL-3.0</agpl>.",
+  "Service.costSiteAmount": "مجاني، بترخيص <agpl>AGPL-3.0</agpl>.",
   "Service.costsWhyTeam":
     "لماذا خطة Team للشركة: تصنّف Anthropic خططها Free وPro وMax للاستخدام الفردي، وخطة Team للاستخدام التجاري (<claude-terms>الصفحة القانونية لدى Anthropic</claude-terms>).",
   "Service.costsWhyServer":
@@ -1361,8 +1360,7 @@ export default {
   "Home.askAbout": "اسأل عن هذا: {offer}",
   "Home.totalCost":
     "إلى جانب سعري، تدفع لـ Anthropic اشتراك Claude ولمزوّد الاستضافة ثمن الخادم. لا أعيد بيع استخدام الذكاء الاصطناعي أبدًا.",
-  "Home.freeRoute":
-    "لديك مطوّر وتريد تشغيله بنفسك؟ <developers>سيكون مجانيًا بكل ميزاته حين تُفتح الشيفرة المصدرية.</developers>",
+  "Home.freeRoute": "لديك مطوّر وتريد تشغيله بنفسك؟ <developers>إنه مجاني بكل ميزاته.</developers>",
   "Home.compare": "قارن العروض بالتفصيل",
   "Home.faqTitle": "أسئلة",
   "Home.faq1Question": "هل أحتاج إلى خبرة تقنية؟",
@@ -1373,8 +1371,7 @@ export default {
   "Home.faq3Question": "من يملك الشيفرة؟",
   "Home.faq3Answer": "أنت. تُكتب في حسابك الخاص على GitHub وتبقى هناك.",
   "Home.faq4Question": "ماذا يحدث إن توقفت؟",
-  "Home.faq4Answer":
-    "يستمر كل شيء في العمل ويبقى ملكك: الشيفرة والخادم والبرنامج، وسيكون تشغيله مجانيًا حين تُفتح الشيفرة المصدرية.",
+  "Home.faq4Answer": "يستمر كل شيء في العمل ويبقى ملكك: الشيفرة والخادم والبرنامج، وتشغيله مجاني.",
   "Home.faq5Question": "أنت شخص واحد. ماذا لو لم تكن متاحًا؟",
   "Home.faq5Answer":
     "يتوقف الوكلاء وينتظرون بدل أن يخمّنوا، ولا يتجاوز شيء حدك اليومي. وتبقى شيفرتك وخادمك ملكك، فيمكن لمهندس آخر أن يتولى العمل.",

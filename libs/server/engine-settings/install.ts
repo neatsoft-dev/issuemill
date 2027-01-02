@@ -15,6 +15,8 @@ import {
   OTHER,
   projectOf,
   projectOfSlug,
+  PUBLIC_REPO,
+  REPO as DEFAULT_REPO,
   RepositoryName,
   WORKSPACE,
 } from "@domain/engine"
@@ -48,6 +50,10 @@ export interface Install {
   woodpeckerUrl: string | null
   /** Pending workflows a repository may have before full CI waits for another sweep. */
   ciPendingRepoLimit: number
+  /** `ENGINE_ISSUEMILL_REPO`: the active Issuemill slug; `spy4x/issuemill` when empty. */
+  issuemillRepo: string
+  /** Whether `ENGINE_ISSUEMILL_REPO` was explicitly set in the environment. */
+  issuemillRepoSet: boolean
 }
 
 /**
@@ -106,10 +112,28 @@ const HOST = /^[a-z0-9.-]+(?::\d{1,5})?$/
 /** An absolute path on one line, with no `..` part. */
 const ABSOLUTE = /^\/(?!.*(?:^|\/)\.\.(?:\/|$))[^\n\r\0]*$/
 
+/** `ENGINE_ISSUEMILL_REPO` in `env`: `owner/repo`, defaulting to {@link DEFAULT_REPO}. */
+export function readIssuemillRepo(env: EnvReader): string {
+  const value = (env.get(`ENGINE_ISSUEMILL_REPO`) ?? ``).trim()
+  if (value === ``) return DEFAULT_REPO
+  if (!REPO.test(value)) {
+    throw new Error(
+      `ENGINE_ISSUEMILL_REPO must be an owner/repo slug, such as neatsoft-dev/issuemill`,
+    )
+  }
+  return value
+}
+
+/** The active Issuemill repository slug: `ENGINE_ISSUEMILL_REPO`, or {@link DEFAULT_REPO}. */
+export function issuemillRepo(): string {
+  return current?.issuemillRepo ?? readIssuemillRepo(processEnv)
+}
+
 /**
  * The settings in `env`. Throws, naming the variable, when `ENGINE_OWNER` or `ENGINE_CODE_ROOT` is
- * missing or any setting is malformed. `ENGINE_TOOLING_REPOS`, `ENGINE_MEMORY_DIR` and
- * `ENGINE_WOODPECKER_URL` may be empty. An empty `ENGINE_CI_PENDING_REPO_LIMIT` reads 6.
+ * missing or any setting is malformed. `ENGINE_TOOLING_REPOS`, `ENGINE_MEMORY_DIR`,
+ * `ENGINE_WOODPECKER_URL` and `ENGINE_ISSUEMILL_REPO` may be empty. An empty
+ * `ENGINE_CI_PENDING_REPO_LIMIT` reads 6.
  */
 export function readInstall(env: EnvReader): Install {
   const owner = env.get(`ENGINE_OWNER`)?.trim() ?? ``
@@ -154,6 +178,8 @@ export function readInstall(env: EnvReader): Install {
   if (!ABSOLUTE.test(memoryDir)) throw new Error(`ENGINE_MEMORY_DIR must be absolute`)
   const timeZone = readTimeZone(env)
   const woodpeckerUrl = readWoodpeckerUrl(env)
+  const activeRepo = readIssuemillRepo(env)
+  const issuemillRepoSet = (env.get(`ENGINE_ISSUEMILL_REPO`) ?? ``).trim() !== ``
   const rawLimit = env.get(`ENGINE_CI_PENDING_REPO_LIMIT`)?.trim()
   const limit = rawLimit ? type(`string.integer.parse`).to(`number.integer >= 0`)(rawLimit) : 6
   if (limit instanceof type.errors) {
@@ -169,6 +195,8 @@ export function readInstall(env: EnvReader): Install {
     timeZone,
     woodpeckerUrl,
     ciPendingRepoLimit: limit,
+    issuemillRepo: activeRepo,
+    issuemillRepoSet,
   }
 }
 
@@ -252,20 +280,34 @@ export async function startTimeZone(sql: postgres.Sql): Promise<void> {
 
 /** The main checkout of a repository or a bare project name. Never reuse another project's folder. */
 export function checkoutOf(repo: string): string {
-  const { codeRoot, checkouts, projects } = install()
+  const { codeRoot, checkouts, projects, issuemillRepo: activeRepo, issuemillRepoSet } = install()
   const name = repo.slice(repo.indexOf(`/`) + 1)
-  // This repository under either name, as a slug or a bare project name.
-  if (isRepo(repo.includes(`/`) ? repo : `${OLD_REPO.split(`/`)[0]}/${repo}`)) {
+  const lowerName = name.toLowerCase()
+  const lowerRepo = repo.toLowerCase()
+  const isThisRepo = isRepo(
+    repo.includes(`/`) ? repo : `${OLD_REPO.split(`/`)[0]}/${repo}`,
+    activeRepo,
+  )
+  // Preserve exact legacy routing when ENGINE_ISSUEMILL_REPO is unset and at its default.
+  if (!issuemillRepoSet && activeRepo.toLowerCase() === DEFAULT_REPO && isThisRepo) {
     return `${codeRoot}/${CHECKOUT_DIR}`
   }
-  const mapped = checkouts.get(name)
-  if (
-    !RepositoryName.allows(name) || (mapped && repo !== name && repo !== mapped.repo) ||
-    (!mapped && projects.has(name))
-  ) {
+  const mapped = checkouts.get(name) ??
+    [...checkouts.entries()].find(([key]) => key.toLowerCase() === lowerName)?.[1]
+  // When Stage 2 sets ENGINE_ISSUEMILL_REPO, explicit ENGINE_CHECKOUTS entries win so paused
+  // ringmaster and neatsoft-dev/issuemill can live side by side in distinct folders.
+  if (mapped) {
+    if (lowerRepo === lowerName || lowerRepo === mapped.repo.toLowerCase()) {
+      return `${codeRoot}/${mapped.folder}`
+    }
     throw new Error(`No checkout for ${repo}`)
   }
-  return `${codeRoot}/${mapped?.folder ?? name}`
+  if (isThisRepo) return `${codeRoot}/${CHECKOUT_DIR}`
+  const hasProject = [...projects.keys()].some((key) => key.toLowerCase() === lowerName)
+  if (!RepositoryName.allows(name) || hasProject) {
+    throw new Error(`No checkout for ${repo}`)
+  }
+  return `${codeRoot}/${name}`
 }
 
 /** The configured repository of a project, defaulting to the trusted login's repository. */
@@ -279,12 +321,17 @@ export function codeProject(issue: string | null, cwd: string): string {
 }
 
 /**
- * The folder-to-project map for runs and sessions: the configured checkouts, and the checkout of
- * this repository, whose folder is its new name but whose registered project is the old one. It is
- * not part of `install().projects`, which {@link isOwnRef} reads.
+ * The folder-to-project map for runs and sessions: explicit `ENGINE_CHECKOUTS` entries take
+ * precedence, with the default checkout falling back to `issuemill` when `ENGINE_ISSUEMILL_REPO`
+ * is `neatsoft-dev/issuemill` and to the legacy `ringmaster` project otherwise. It is not part of
+ * `install().projects`, which {@link isOwnRef} reads.
  */
 export function folderProjects(): ReadonlyMap<string, string> {
-  return new Map([...install().projects, [CHECKOUT_DIR, OLD_REPO.split(`/`)[1]]])
+  const { projects, issuemillRepo: activeRepo } = install()
+  const fallback = activeRepo.toLowerCase() === PUBLIC_REPO
+    ? PUBLIC_REPO.split(`/`)[1]
+    : OLD_REPO.split(`/`)[1]
+  return new Map([[CHECKOUT_DIR, fallback], ...projects])
 }
 
 /** Match the local folder in session slugs, including worktrees named after the repository. */

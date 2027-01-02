@@ -13,6 +13,7 @@ import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { causeKey } from "@server/engine-queue/+lib.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/+lib.ts"
 import { install } from "@server/engine-settings/+lib.ts"
+import { storeWeeklyMessage } from "@server/engine-weekly/+lib.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type } from "arktype"
 import type { Sql, Transaction } from "@spy4x/server/db"
@@ -135,7 +136,10 @@ export interface DevRouteDeps {
  * and `summary` stores its summary. It answers `{ id }`.
  * `POST /engine-digests/clear` deletes every digest, so the digest e2e spec can show the empty list.
  * `POST /engine-digests/join-groups` with `{ login }` makes that person a viewer of every live group
- * they are not in, since only a person who sees every group reads digests.
+ * they are not in, since only a person who sees every group reads digests and weekly messages.
+ * `POST /engine-weekly` with `{ weekStart }` (a Monday, `YYYY-MM-DD`) stores that week's message as
+ * the weekly pass does: `ideas` ideas, and one project with `features` named features and `others`
+ * other merged issues. It answers `{ id }`. `POST /engine-weekly/clear` deletes every message.
  *
  * `POST /engine-checkout` with `{ name }` records a checkout of `<owner>/<name>` on the host, as a
  * mirror pass does, so the "Add project" e2e spec can add a project. With `account`, it also records
@@ -653,6 +657,51 @@ export function createDevRoute(deps: DevRouteDeps) {
         ON CONFLICT (group_id, user_id) DO NOTHING`
       return c.json({ joined: joined.count })
     })
+    .post("/engine-weekly", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const validation = validate(engineWeeklySchema, await readApiJson(c).catch(() => null))
+      if (validation.error) return validationResponse(c, validation.error.details)
+      const { weekStart, ideas = 0, features = 0, others = 0 } = validation.data
+      const since = new Date(`${weekStart}T00:00:00.000Z`)
+      const until = new Date(since.getTime() + 7 * 24 * 60 * 60 * 1000)
+      const issue = (number: number) => ({
+        issue: `spy4x/seed#${number}`,
+        url: `https://github.com/spy4x/seed/issues/${number}`,
+      })
+      const stored = await storeWeeklyMessage(deps.sql, {
+        bounds: {
+          weekStart,
+          weekEnd: new Date(until.getTime() - 1).toISOString().slice(0, 10),
+          since,
+          until,
+        },
+        shipped: features + others === 0 ? [] : [{
+          project: `seed`,
+          features: Array.from({ length: features }, (_, i) => ({
+            ...issue(100 + i),
+            title: `Shipped feature ${i + 1}`,
+          })),
+          otherCount: others,
+        }],
+        ideas: Array.from({ length: ideas }, (_, position) => ({
+          ...issue(200 + position),
+          position,
+          project: `seed`,
+          title: `Idea ${position + 1} <script>alert(1)</script>`,
+          excerpt: `Why idea ${
+            position + 1
+          } is worth building, in a sentence or two of plain text.`,
+          priority: `p4-low` as const,
+        })),
+        now: until,
+      })
+      return c.json({ id: stored.id })
+    })
+    .post("/engine-weekly/clear", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const deleted = await deps.sql`DELETE FROM weekly_messages`
+      return c.json({ deleted: deleted.count })
+    })
     .post("/starter-data", async (c) => {
       const user = await readLogin(c, deps)
       if (user instanceof Response) return user
@@ -829,7 +878,7 @@ const engineQueueSchema = type({
   issue: /^[\w.-]{1,64}\/[\w.-]{1,64}#[1-9]\d{0,6}$/,
   title: "0 < string <= 200",
   source:
-    /^(p1|p1-tooling|tooling|backlog|backlog:p4-low|backlog:p5-someday|milestone:\S[^\n]{0,99}|unblock:[\w.-]{1,64}\/[\w.-]{1,64}#[1-9]\d{0,6})$/,
+    /^(p1|p1-tooling|tooling|backlog|milestone:\S[^\n]{0,99}|unblock:[\w.-]{1,64}\/[\w.-]{1,64}#[1-9]\d{0,6})$/,
   rank: "0 <= number.integer <= 1000",
 })
 
@@ -866,6 +915,14 @@ const engineDigestSchema = type({
   "at?": "string.date.iso",
   "done?": "0 <= number.integer <= 100",
   "summary?": "0 < string <= 1200",
+})
+
+/** The body of `POST /engine-weekly`: the week's Monday, and how much its message holds. */
+const engineWeeklySchema = type({
+  weekStart: "string.date.iso & /^\\d{4}-\\d{2}-\\d{2}$/",
+  "ideas?": "0 <= number.integer <= 10",
+  "features?": "0 <= number.integer <= 100",
+  "others?": "0 <= number.integer <= 100",
 })
 
 /** The body of `POST /set-role`. */

@@ -364,7 +364,7 @@ test.describe("answering on Now", () => {
       const opened = page.waitForEvent(`popup`, { timeout: 10_000 })
       await page.touchscreen.tap(link.x + link.width / 2, link.y - 8)
       const issue = await opened
-      expect(issue.url()).toBe(`https://github.com/spy4x/seed/issues/1`)
+      await expect(issue).toHaveURL(`https://github.com/spy4x/seed/issues/1`)
       await issue.close()
       await toggle.tap()
 

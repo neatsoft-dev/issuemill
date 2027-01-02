@@ -401,6 +401,30 @@ describe(`Now following the selected group`, () => {
     expect(text(`priorities-plans`)).not.toContain(`acme/shop#4`)
     expect(engineProjectsStore.engine.value?.priorities?.order).toEqual([`garden`, `shop`])
     await act(() => {
+      engineProjectsStore.projects.value = engineProjectsStore.projects.value!
+        .map((row) => ({ ...row, displayName: `orchard` }))
+    })
+    expect(text(`priorities-name`)).toBe(`orchard`)
+    const planned = (order: string[]) =>
+      act(() => {
+        engineProjectsStore.engine.value = {
+          ...engineProjectsStore.engine.value!,
+          priorities: { order, weights: {}, waitHours: 0 },
+          plans: [{
+            repo: `acme/Orchard`,
+            runId: ALPHA,
+            endedAt: `2026-11-01T00:00:00Z`,
+            order: [`acme/orchard#4`],
+          }],
+        }
+      })
+    await planned([`garden`, `shop`])
+    expect(text(`priorities-plans`)).toContain(`acme/Orchard`)
+    expect(text(`priorities-plans`)).toContain(`acme/orchard#4`)
+    // Another project outside the group has that name, so the plan may be its.
+    await planned([`garden`, `orchard`])
+    expect(text(`priorities-plans`)).not.toContain(`acme/Orchard`)
+    await act(() => {
       engineProjectsStore.engine.value = {
         ...engineProjectsStore.engine.value!,
         priorities: {

@@ -25,7 +25,10 @@ On the owner's workstation (portable, `spy4x-mini-pc`), next to the old dashboar
 
 The age key that decrypts `.env.prod.age` lives in `.age/key.txt` of the main checkout and in the
 owner's password manager; the engine update copies it into its own clone when it changes
-([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)).
+([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)). When `ENGINE_ENV_REPO` and
+`ENGINE_ENV_FILE_IN_REPO` are set, the engine update reads `.env.prod.age` from that repository
+(cloned to `~/.local/share/issuemill/env-repo`) and decrypts it directly into
+`infra/envs/.env.prod` (mode `0600`) without copying any `.age` file into the app checkout.
 
 ## How a person reaches it
 
@@ -34,8 +37,8 @@ or the VPN. The path of a request:
 
 1. Cloudflare DNS points the app and admin hosts and their old names at the server `gcp-sg-1`, where
    Pangolin answers on ports 80 and 443.
-2. Pangolin sends the request down the newt tunnel to `https://127.0.0.1:443` on this machine. It asks
-   for no sign-in of its own on these hosts (`sso-enabled: false`), so MCP clients reach
+2. Pangolin sends the request down the newt tunnel to `https://127.0.0.1:443` on this machine. It
+   asks for no sign-in of its own on these hosts (`sso-enabled: false`), so MCP clients reach
    `/api/mcp` with their API token alone ([mcp.md](mcp.md#claude-desktop)).
 3. There the machine's shared Seed Traefik, container `traefik` on the `proxy` network, routes by
    host name to the SPA, the API or the admin app. It has no certificate for these hosts and serves
@@ -59,9 +62,10 @@ Umami, `https://stats.antonshubin.com`, as the website "Issuemill" (`MPA_UMAMI_O
 `MPA_UMAMI_WEBSITE_ID`, [Analytics](analytics.md)).
 
 Most of it is declared in the `homelab` repository: `servers/mini/configs/newt/blueprint.yaml`
-(the Pangolin resources, with SSO off for the SPA and the admin app), `servers/tower/configs/gatus.yml`
-(the uptime checks of the app and the admin app) and `servers/cloud/configs/gatus.yml` (the
-website's). `servers/mini/configs/newt/README.md` lists the steps outside that repository.
+(the Pangolin resources, with SSO off for the SPA and the admin app),
+`servers/tower/configs/gatus.yml` (the uptime checks of the app and the admin app) and
+`servers/cloud/configs/gatus.yml` (the website's). `servers/mini/configs/newt/README.md` lists the
+steps outside that repository.
 
 Every request reaches the API from the same address, because no hop carries the client's own, so
 the per-address rate limits are one budget for every visitor
@@ -204,15 +208,17 @@ worker reconnect. The env file is not in it: it is `infra/envs/.env.prod.age` in
 Two things report trouble, both to the owner's ntfy topic for backups:
 
 - **A backup that failed**: the runner itself, right after its run.
-- **A backup that did not run**: `backup-watch`, a user timer on this machine at 19:30. It writes the
-  time of the last successful backup into the `backup_status` table, which the admin's System page
-  shows, and pushes when that time is more than 48 hours old. When it cannot read the runner's log
-  or the database, it pushes that it could not tell. Its log: `journalctl --user -u backup-watch`.
+- **A backup that did not run**: `backup-watch`, a user timer on this machine at 19:30. It writes
+  the time of the last successful backup into the `backup_status` table, which the admin's System
+  page shows, and pushes when that time is more than 48 hours old. When it cannot read the runner's
+  log or the database, it pushes that it could not tell. Its log:
+  `journalctl --user -u backup-watch`.
 
 The config, the watch and the restore steps are in the `homelab` repository:
-`servers/mini/configs/backup/ringmaster-next.backup.ts`, `servers/mini/configs/backup/backup-watch.ts`
-and `docs/servers/mini.md`, "Restore". Restore by hand, as written there, not with rostok's
-`restore.ts`, which does not work for this stack (spy4x/rostok#578). List the snapshots:
+`servers/mini/configs/backup/ringmaster-next.backup.ts`,
+`servers/mini/configs/backup/backup-watch.ts` and `docs/servers/mini.md`, "Restore". Restore by
+hand, as written there, not with rostok's `restore.ts`, which does not work for this stack
+(spy4x/rostok#578). List the snapshots:
 
 ```sh
 sudo -n sh -c '. /home/spy4x/rostok/backup/.env && RESTIC_PASSWORD="$BACKUPS_PASSWORD" restic -r /home/spy4x/sync/backups/ringmaster-next snapshots'
@@ -233,8 +239,8 @@ cd /home/spy4x/apps/issuemill &&
 
 The command makes the account an administrator. Reading the engine's pages needs the operator
 role or higher; changing the engine (add a project, answer or undo a "Needs you" row, stop a run,
-set a lead limit or a group's daily limit) needs the administrator role, since those steer agent runs
-that act with full rights on this machine. An operator or supervisor who tries gets 403
+set a lead limit or a group's daily limit) needs the administrator role, since those steer agent
+runs that act with full rights on this machine. An operator or supervisor who tries gets 403
 `ENGINE_ADMIN_ONLY` and nothing changes.
 
 Sign-up is closed: `.env.prod` sets `SIGN_UP=invite`, so the API makes no account without an

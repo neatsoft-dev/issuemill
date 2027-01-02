@@ -14,8 +14,12 @@ import { exitProcess, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { byDue, type Exec, GH_TIMEOUT_MS, Milestone } from "../../libs/server/engine-queue/+lib.ts"
-import { issueHeader } from "../../libs/server/engine-queue/issue-origin.ts"
-import { install } from "../../libs/server/engine-settings/+lib.ts"
+import {
+  issueHeader,
+  ORIGIN_LABEL_LOOKS,
+  originLabel,
+} from "../../libs/server/engine-queue/issue-origin.ts"
+import { install, issuemillRepo } from "../../libs/server/engine-settings/+lib.ts"
 import { tmpParent } from "./engine-experiment.ts"
 import { REPO } from "../../libs/domain/engine/machine-names.ts"
 
@@ -30,6 +34,7 @@ export const MARKER = `<!-- website-numbers-refresh -->`
 
 /** The labels the issue carries: a priority the planner takes, and the kind of work. */
 export const LABELS = [`p2-high`, `documentation`] as const
+const ORIGIN_LABEL = originLabel(`website`)
 
 /** An open issue as `gh issue list --json number,body,author,createdAt` gives it. */
 const ListedIssue = type({
@@ -100,7 +105,7 @@ export function issueBody(monday: string, previous?: string): string {
     `closes this issue.`,
     ``,
     `How each number is defined: ` +
-    `[docs/website-numbers.md](https://github.com/${REPO}/blob/main/docs/website-numbers.md).`,
+    `[docs/website-numbers.md](https://github.com/${issuemillRepo()}/blob/main/docs/website-numbers.md).`,
     ``,
     `## Done when`,
     ``,
@@ -151,7 +156,8 @@ function parsed<T>(text: string, shape: (data: unknown) => T | type.errors, what
 /** The open refresh issues, oldest first: the owner's account and {@link MARKER} in the body. */
 export async function openRefreshIssues(exec: Exec): Promise<ListedIssue[]> {
   const fields = `number,body,author,createdAt`
-  const args = [`issue`, `list`, `-R`, REPO, `--state`, `open`, `--limit`, `1000`, `--json`, fields]
+  const repo = issuemillRepo()
+  const args = [`issue`, `list`, `-R`, repo, `--state`, `open`, `--limit`, `1000`, `--json`, fields]
   const issues = parsed(await gh(exec, args), ListedIssue.array(), `gh issue list`)
   return issues
     .filter((issue) => issue.author.login === install().owner && issue.body.includes(MARKER))
@@ -160,8 +166,40 @@ export async function openRefreshIssues(exec: Exec): Promise<ListedIssue[]> {
 
 /** The title of the open milestone due first, undated last, or `undefined` when none is open. */
 export async function dueMilestone(exec: Exec): Promise<string | undefined> {
-  const text = await gh(exec, [`api`, `repos/${REPO}/milestones?state=open&per_page=100`])
+  const text = await gh(exec, [
+    `api`,
+    `repos/${issuemillRepo()}/milestones?state=open&per_page=100`,
+  ])
   return byDue(parsed(text, Milestone.array(), `gh api milestones`))[0]?.title
+}
+
+/** Best-effort: ensures {@link ORIGIN_LABEL} exists in `repo`. */
+async function ensureOriginLabel(exec: Exec, repo: string): Promise<void> {
+  try {
+    await exec(
+      [`gh`, `label`, `create`, ORIGIN_LABEL, `-R`, repo, ...ORIGIN_LABEL_LOOKS[ORIGIN_LABEL]],
+      { signal: AbortSignal.timeout(GH_TIMEOUT_MS) },
+    )
+  } catch {
+    // Best-effort: an existing or refused label never blocks creating or editing the issue.
+  }
+}
+
+/** Runs `gh` with the origin label; retries with `LABELS` only when GitHub refuses a label. */
+async function ghWithLabels(
+  exec: Exec,
+  args: string[],
+  flag: `--label` | `--add-label`,
+  tail: string[],
+): Promise<string> {
+  const withOrigin = [...LABELS, ORIGIN_LABEL].flatMap((label) => [flag, label])
+  try {
+    return await gh(exec, [...args, ...withOrigin, ...tail])
+  } catch (error) {
+    if (!/label/i.test(error instanceof Error ? error.message : String(error))) throw error
+    const fallback = LABELS.flatMap((label) => [flag, label])
+    return await gh(exec, [...args, ...fallback, ...tail])
+  }
 }
 
 /** Opens this week's refresh issue, or updates the oldest open one; see the module's comment. */
@@ -175,18 +213,18 @@ export async function main(deps: IssueDeps): Promise<Result> {
     const path = await deps.writeTemp(issueBody(monday, open[0]?.body))
     try {
       const title = issueTitle(monday)
+      const repo = issuemillRepo()
       const inMilestone = milestone === undefined ? [] : [`--milestone`, milestone]
+      await ensureOriginLabel(deps.exec, repo)
       if (open.length === 0) {
-        const labels = LABELS.flatMap((label) => [`--label`, label])
-        const args = [`issue`, `create`, `-R`, REPO, `--title`, title, `--body-file`, path]
-        const url = (await gh(deps.exec, [...args, ...labels, ...inMilestone])).trim()
+        const args = [`issue`, `create`, `-R`, repo, `--title`, title, `--body-file`, path]
+        const url = (await ghWithLabels(deps.exec, args, `--label`, inMilestone)).trim()
         return { success: true, output: { action: `created`, issue: url } }
       }
       const [oldest] = open
-      const labels = LABELS.flatMap((label) => [`--add-label`, label])
-      const edit = [`issue`, `edit`, String(oldest.number), `-R`, REPO, `--title`, title]
-      await gh(deps.exec, [...edit, `--body-file`, path, ...labels, ...inMilestone])
-      const issue = `${REPO}#${oldest.number}`
+      const edit = [`issue`, `edit`, String(oldest.number), `-R`, repo, `--title`, title]
+      await ghWithLabels(deps.exec, [...edit, `--body-file`, path], `--add-label`, inMilestone)
+      const issue = `${repo}#${oldest.number}`
       if (open.length === 1) return { success: true, output: { action: `edited`, issue } }
       const others = open.slice(1).map((other) => `#${other.number}`).join(`, `)
       const warning = `${open.length} refresh issues are open; edited the oldest, close ${others}`

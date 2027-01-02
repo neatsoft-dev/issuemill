@@ -48,6 +48,8 @@ export enum Checks {
   Pending,
   Red,
   Green,
+  /** Only the project's approval checks are red, so it waits for a person's approval. */
+  Approval,
 }
 
 /** What the default branch says, by its newest commit with finished checks. */
@@ -205,7 +207,7 @@ function decide(facts: PullFacts): NextStep {
   if (facts.wip) return act(Step.DropWip)
   if (facts.checks === null) return wait(WaitFor.Answer)
   if (facts.checks === Checks.Red) return redStep(facts)
-  if (facts.checks === Checks.NoCi) return act(Step.AskOwner)
+  if (facts.checks === Checks.NoCi || facts.checks === Checks.Approval) return act(Step.AskOwner)
   if (facts.needsBase && facts.issues === Issues.Free && facts.merging) {
     return act(Step.UpdateBranch)
   }
@@ -275,7 +277,7 @@ const LINES: readonly (readonly [RegExp, NextStep])[] = [
   [/^held: a lead run already took /, wait(WaitFor.Run)],
   [/^held: red head \S+ awaits diagnosis/, wait(WaitFor.Diagnosis)],
   [
-    /^held: (it is a draft|owner label|CI needs|this branch needs|its (author|base)|merging on green is off|manual merge only)/,
+    /^held: (it is a draft|it awaits approval|owner label|CI needs|this branch needs|its (author|base)|merging on green is off|manual merge only)/,
     act(Step.AskOwner),
   ],
   [/^held: no CI reports to GitHub/, act(Step.AskOwner)],

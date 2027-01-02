@@ -11,7 +11,7 @@
 import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
-import { issueHeader } from "@server/engine-queue/issue-origin.ts"
+import { issueHeader, ORIGIN_LABEL_LOOKS, originLabel } from "@server/engine-queue/issue-origin.ts"
 import { GATE_MARKER } from "@server/engine-queue/refs.ts"
 import { ownerRepo } from "@server/engine-settings/+lib.ts"
 
@@ -69,7 +69,10 @@ const LABELS = [
   `effort-low`,
   `effort-medium`,
   `effort-high`,
+  `origin-review`,
 ] as const
+
+const RETRO_ORIGIN_LABEL = originLabel(`retro`)
 
 const CreateArgs = type({
   title: Line,
@@ -111,7 +114,9 @@ function postArgv(args: readonly string[]) {
     if (words.length > 0) throw new Error(`create takes no word but its flags`)
     const checked = CreateArgs({ title: one(`--title`), labels: values[`--label`] })
     if (checked instanceof type.errors) throw new Error(checked.summary.slice(0, 300))
+    const labels = [...new Set([...checked.labels, RETRO_ORIGIN_LABEL])]
     return {
+      repo,
       title: checked.title,
       argv: [
         `gh`,
@@ -119,7 +124,7 @@ function postArgv(args: readonly string[]) {
         `create`,
         `--repo=${repo}`,
         `--title=${checked.title}`,
-        ...checked.labels.map((label) => `--label=${label}`),
+        ...labels.map((label) => `--label=${label}`),
       ],
     }
   }
@@ -186,10 +191,28 @@ export async function main(args: readonly string[], deps: IssueCliDeps): Promise
     }
   }
   const flag = args[0] === `close` ? `--comment` : `--body`
-  const posted = await deps.exec(
-    [...post.argv, `${flag}=${body}`],
-    AbortSignal.timeout(POST_TIMEOUT_MS),
-  )
+  const run = (argv: string[]) => deps.exec(argv, AbortSignal.timeout(POST_TIMEOUT_MS))
+  let posted = await run([...post.argv, `${flag}=${body}`])
+  if (args[0] === `create` && !posted.success && /label/i.test(posted.stderr)) {
+    try {
+      await run([
+        `gh`,
+        `label`,
+        `create`,
+        RETRO_ORIGIN_LABEL,
+        `-R`,
+        post.repo!,
+        ...ORIGIN_LABEL_LOOKS[RETRO_ORIGIN_LABEL],
+      ])
+    } catch {
+      // Best-effort: an existing or refused label never blocks the retry below.
+    }
+    posted = await run([...post.argv, `${flag}=${body}`])
+    if (!posted.success && /label/i.test(posted.stderr)) {
+      const withoutOrigin = post.argv.filter((arg) => arg !== `--label=${RETRO_ORIGIN_LABEL}`)
+      posted = await run([...withoutOrigin, `${flag}=${body}`])
+    }
+  }
   return posted.success
     ? { code: 0, body: { success: true, output: posted.stdout.trim() } }
     : { code: 1, body: { success: false, error: posted.stderr.trim().slice(0, 1_000) } }

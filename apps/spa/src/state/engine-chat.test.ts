@@ -1,9 +1,11 @@
 import { expect } from "@std/expect"
 import { stub } from "@std/testing/mock"
 import { describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
 import type { EngineChat, EngineChatList } from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import type { LocalReads } from "../modules.ts"
+import { DATA_AGE_ALLOWANCE_MS } from "./data-age.ts"
 import {
   type ChatAsk,
   createEngineChatStore,
@@ -128,10 +130,18 @@ describe(`engine chat store`, () => {
     lists[1].settle({ ok: true, list: LIST })
     await fresh
     expect(data.listReadAt.value).toBeNull()
-    const fallback = data.refresh()
-    lists[2].settle(unavailable)
-    await fallback
-    expect(data.listReadAt.value).toBe(new Date(0).toISOString())
+    const time = new FakeTime()
+    try {
+      const startedAt = Date.now()
+      const fallback = data.refresh()
+      lists[2].settle(unavailable)
+      await fallback
+      expect(data.listReadAt.value).toBeNull()
+      await time.tickAsync(DATA_AGE_ALLOWANCE_MS)
+      expect(data.listReadAt.value).toBe(new Date(startedAt).toISOString())
+    } finally {
+      time.restore()
+    }
     const refused = data.refresh()
     lists[3].settle({ ok: false, status: 403, error: `forbidden` })
     await refused
@@ -157,10 +167,18 @@ describe(`engine chat store`, () => {
     chats[1].settle({ ok: true, chat: chatOf(A) })
     await fresh
     expect(data.chatReadAt.value).toBeNull()
-    const fallback = data.refresh()
-    chats[2].settle(unavailable)
-    await fallback
-    expect(data.chatReadAt.value).toBe(new Date(0).toISOString())
+    const time = new FakeTime()
+    try {
+      const startedAt = Date.now()
+      const fallback = data.refresh()
+      chats[2].settle(unavailable)
+      await fallback
+      expect(data.chatReadAt.value).toBeNull()
+      await time.tickAsync(DATA_AGE_ALLOWANCE_MS)
+      expect(data.chatReadAt.value).toBe(new Date(startedAt).toISOString())
+    } finally {
+      time.restore()
+    }
   })
 
   it(`drops saved times on switches, late answers, missing chats and reset`, async () => {
@@ -783,5 +801,59 @@ describe(`engine chat store`, () => {
     sends[0].settle()
     await old
     expect(data.sending.value).toBe(true)
+  })
+
+  it(`keeps the fresher chat and list when a failed read returns an older saved copy`, async () => {
+    const freshChat = chatOf(A)
+    const staleChat = { ...freshChat, now: `2026-11-20T10:00:00.000Z` }
+    const staleList: EngineChatList = { ...LIST, now: `2026-11-20T10:00:00.000Z` }
+    let chatCalls = 0
+    let listCalls = 0
+    let resolveChat!: () => void
+    let resolveList!: () => void
+    const device = {
+      through: async <T>(key: string, fn: () => Promise<T>) => {
+        if (key === READ_KEYS.engineChat(A)) {
+          chatCalls++
+          if (chatCalls === 1) return { value: await fn(), fresh: true, savedAt: 100 }
+          await new Promise<void>((r) => resolveChat = r)
+          return { value: staleChat as T, fresh: false, savedAt: 1 }
+        }
+        listCalls++
+        if (listCalls === 1) return { value: await fn(), fresh: true, savedAt: 100 }
+        await new Promise<void>((r) => resolveList = r)
+        return { value: staleList as T, fresh: false, savedAt: 1 }
+      },
+      clear: () => Promise.resolve(),
+    } as unknown as LocalReads
+    const data = createEngineChatStore({
+      readChat: () => Promise.resolve({ ok: true, chat: freshChat }),
+      readChats: () => Promise.resolve({ ok: true, list: LIST }),
+      send: () => Promise.resolve({ chatId: A, turnId: `t1` }),
+      retry: () => Promise.resolve({ chatId: A, turnId: `t1` }),
+      uploadImage: () => Promise.resolve({ ok: true, id: `i1` }),
+      deleteImage: () => Promise.resolve(),
+    }, device)
+    data.open({ chat: A })
+    await tick()
+    expect(data.chat.value).toEqual(freshChat)
+    const p1 = data.refresh()
+    expect(data.refreshing.value).toBe(true)
+    resolveChat()
+    await p1
+    expect(data.refreshing.value).toBe(false)
+    expect(data.chat.value).toEqual(freshChat)
+    expect(data.chatReadAt.value).toBeNull()
+
+    data.open({ run: null, context: `general` as never })
+    await tick()
+    expect(data.list.value).toEqual(LIST)
+    const p2 = data.refresh()
+    expect(data.refreshing.value).toBe(true)
+    resolveList()
+    await p2
+    expect(data.refreshing.value).toBe(false)
+    expect(data.list.value).toEqual(LIST)
+    expect(data.listReadAt.value).toBeNull()
   })
 })

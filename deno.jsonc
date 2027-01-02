@@ -48,6 +48,7 @@
     "./libs/server/engine-queue",
     "./libs/server/engine-pushes",
     "./libs/server/engine-report",
+    "./libs/server/engine-weekly",
     "./libs/server/engine-asks",
     "./libs/server/engine-settings",
     "./libs/server/engine-lessons",
@@ -264,12 +265,16 @@
       "description": "Runs one tick of the new engine: builds its queue and records its decisions, starting nothing; --dry-run prints them and keeps nothing (docs/queue-inputs.md)"
     },
     "engine:dispatch": {
-      "command": "export ENGINE_TASK_ENV_FILE=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) && deno run --no-prompt --env-file=$ENGINE_TASK_ENV_FILE -E -N=$DB_HOST:$DB_PORT,jsr.io,api.github.com:443$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE,SLACK_TOKEN_KEY -R ./infra/scripts/engine-net-hosts.ts --dispatch) -R=./infra/envs/.env.accounts$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_ACCOUNTS_FILE ./infra/scripts/engine-read-paths.ts),$HOME/.config,$HOME/.codex/sessions,$HOME/.gemini/antigravity-cli/settings.json,$HOME/.gemini/config/hooks.json,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins,$HOME/.local/state/issuemill/deploying,$HOME/.local/state/issuemill/deploy-held -W=$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins --allow-run=gh,git,deno,timeout,/usr/bin/cat,/usr/bin/which,systemctl,systemd-run,systemd-notify,loginctl,claude,claude-as,gitleaks,docker ./infra/scripts/engine-dispatch.ts",
+      "command": "export ENGINE_TASK_ENV_FILE=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) && deno run --no-prompt --env-file=$ENGINE_TASK_ENV_FILE -E -N=$DB_HOST:$DB_PORT,jsr.io,api.github.com:443$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE,SLACK_TOKEN_KEY -R ./infra/scripts/engine-net-hosts.ts --dispatch) -R=./infra/envs/.env.accounts$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_ACCOUNTS_FILE ./infra/scripts/engine-read-paths.ts),$HOME/.config,$HOME/.codex/sessions,$HOME/.gemini/antigravity-cli/settings.json,$HOME/.gemini/config/hooks.json,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins,$HOME/.local/state/issuemill/deploying,$HOME/.local/state/issuemill/deploy-held -W=$HOME/.local/state/issuemill/runs,$HOME/.local/state/issuemill/pins --allow-run=gh,git,deno,timeout,/usr/bin/cat,/usr/bin/which,systemctl,systemd-run,systemd-notify,loginctl,claude,claude-as,agy,gitleaks,docker ./infra/scripts/engine-dispatch.ts",
       "description": "Runs the new engine's dispatcher until stopped: a tick as soon as a lead slot frees, then a lead run for each project off shadow mode, while the old engine is stopped (docs/queue-inputs.md)"
     },
     "engine:report": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N -R -W --allow-run=gh,gitleaks,git,systemctl,systemd-run ./infra/scripts/engine-report.ts",
       "description": "Prints the new engine's daily report of the window from the mirror tables; --since <duration> (24h), --store stores it as a digests row (it pushes nothing) (docs/engine-report.md)"
+    },
+    "engine:weekly": {
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N -R -W --allow-run=gh,gitleaks ./infra/scripts/engine-weekly.ts",
+      "description": "Builds and stores the previous week's shipped summary and low-priority ideas list, and sends one idempotent ntfy notice; --dry-run prints without storing or pushing, --no-push stores without pushing"
     },
     "engine:lesson": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT ./infra/scripts/engine-lesson.ts",
@@ -296,7 +301,7 @@
       "description": "Runs a PR's Facts commands from the lead's local facts file in its worktree at its head and rewrites the Facts block of its body: <pr-number> <facts-file> [--worktree <dir>] (docs/engine-runs.md)"
     },
     "engine:review": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts) -R -W=$HOME/.local/state/issuemill/runs --allow-run=systemctl,systemd-run,deno,claude,claude-as,gitleaks ./infra/scripts/engine-review.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts) -R -W=$HOME/.local/state/issuemill/runs --allow-run=systemctl,systemd-run,deno,gh,claude,claude-as,gitleaks ./infra/scripts/engine-review.ts",
       "description": "Runs the daily product review: for each project whose review is on, runs its checkout's deno task signals and starts one read run on its checkout's self-improve brief, unless a stop holds; --dry-run <project> prints what it would file instead (docs/engine-review.md)"
     },
     "engine:direction-review": {
@@ -338,6 +343,10 @@
     "db:reset": {
       "command": "deno run -N -E -R=./infra/envs --allow-run=deno ./infra/scripts/db-reset.ts",
       "description": "Drops, migrates and seeds a development database (ENV=dev only)"
+    },
+    "db:schema": {
+      "command": "deno run --no-prompt -N -E -R -W --allow-run=git,deno,docker,podman ./infra/scripts/db-schema.ts",
+      "description": "Prints the database schema, or one table, view or function of it, without a database; --live renders one (docs/aggregates.md)"
     },
     "db:seed": {
       "command": "deno run -N=$DB_HOST:$DB_PORT -E -R=./libs/server/blog/seed-posts ./infra/scripts/seed-data.ts",
@@ -579,7 +588,7 @@
       "description": "Preview unit tests that import changed source files locally, without type-checking"
     },
     "affected": {
-      "command": "deno run --no-prompt --allow-run=git --allow-env=AFFECTED_BASE,AFFECTED_SCOPES ./infra/scripts/affected.ts",
+      "command": "deno run --no-prompt --allow-run=git --allow-env=AFFECTED_BASE,AFFECTED_SCOPES,AFFECTED_TIERS ./infra/scripts/affected.ts",
       "description": "Prints which deployed parts a change since --base <commit> touches"
     },
     "test:runtime": {
@@ -620,7 +629,7 @@
     },
     "screens": {
       "command": "bash infra/scripts/heavy.sh deno run --allow-read --allow-run=bash infra/scripts/screen-walk.ts",
-      "description": "Screenshots of one route in English and Arabic, light and dark, at 390, 360 and 1440 px, on a stack of its own, in a heavy.sh slot when the machine has one"
+      "description": "Screenshots of one route in English and Arabic, light and dark, at 390, 360 and 1440 px, on a stack of its own, in a heavy.sh slot when the machine has one. --once saves one, --with <spec> runs a spec on the same stack"
     },
     "test:runtimes": {
       "command": "bash tests/runtimes/smoke.sh",
@@ -699,6 +708,7 @@
     "@server/engine-queue/": "./libs/server/engine-queue/",
     "@server/engine-pushes/": "./libs/server/engine-pushes/",
     "@server/engine-report/": "./libs/server/engine-report/",
+    "@server/engine-weekly/": "./libs/server/engine-weekly/",
     "@server/engine-asks/": "./libs/server/engine-asks/",
     "@server/engine-settings/": "./libs/server/engine-settings/",
     "@server/engine-lessons/": "./libs/server/engine-lessons/",

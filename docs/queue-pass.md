@@ -15,7 +15,8 @@ stops two of them from merging the same repository.
 
 Then, also before the lock, **the gate sweep** reads GitHub, as the old engine's
 `adoptGatePassed` does, at most every 10 minutes and never while the pass is paused (by the own
-pause with a live project, else by the old engine's). It stores the sweep's time first, so an
+pause with a live project, else by the old engine's), nor while GitHub's requests
+[run low](queue-dispatch.md#when-githubs-requests-run-out). It stores the sweep's time first, so an
 overlapping tick reads nothing, then lists every open PR the owner opened in an owner repository
 (`gh search prs`, at most 1,000, GitHub search's maximum) and reads each one (`gh pr
 view`). A PR is found when the owner opened it and the owner's newest `<!-- agent -->` comment
@@ -291,8 +292,8 @@ Any other database error still fails the whole pass, which starts nothing.
    session or run id, for 48 hours; and no running run works on it),
    the old engine's queue claimed it, or its item in the new queue names a run. The plan is
    the old engine's (`p1-critical`, `p1-tooling`, `p2-high` tooling fixes, the due-first
-   milestone, else the backlog, in the planning run's order; the backlog's `p4-low` and then
-   `p5-someday` issues stay behind the rest whatever that order says). A tooling repository's issues
+   milestone, else the backlog, in the planning run's order; `p4-low` and `p5-someday` outside
+   milestones wait for the owner and are not planned in the backlog). A tooling repository's issues
    join only the plan of the first focus repository of the same group, so they rank in
    that plan and a planning run, which signs in as an account of its project's group, never reads
    or orders another group's issues. A repository's group is that of the project whose repository
@@ -459,7 +460,9 @@ Any other database error still fails the whole pass, which starts nothing.
      `in-progress` label (`covered.ts`): an open pull request by the repository's owner, in any
      letter case, that GitHub links as closing it and that was updated in the last 7 days, as for a
      named pull request (reason `an open PR closes it: <refs>`, five named and `and <n> more`; one
-     untouched for longer holds nothing), or else the owner's claim comment (the stale check's
+     untouched for longer holds nothing; nor does the engine's own [return to published
+     libraries](queue-main.md#linked-libraries), from the branch `chore/library-bump-<n>` of the
+     issue's own repository), or else the owner's claim comment (the stale check's
      words: "working on it", "session id", "run id") younger than 2 hours (reason `another session
      claimed it at <time>; held until <time + 2 hours>`, naming the newest). A pull request
      created, or a claim written, while one of the issue's ended runs ran, from its start to its

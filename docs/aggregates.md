@@ -67,6 +67,23 @@ references to that person. Extend the notes queries in two files:
   they match the guest and stamp those rows with the move's sequence. Check for rows in
   `dueToCleanUp` so early cleanup skips guests whose only data is in this table.
 
+#### Reading the schema
+
+Many tables are built by several migrations, so no single file shows a table's rules. Print them as
+they are now, with no database:
+
+```sh
+deno task db:schema        # the index: every table, view and function
+deno task db:schema runs   # one of them, with its constraints, indexes and triggers
+```
+
+It reads the branch `db-schema`, which `.github/workflows/db-schema.yml` replaces after each merge
+that changes a migration. That workflow is skipped while the repository is private, so until then only
+`--live`, below, works. Nobody edits or merges that branch. A migration on your branch is not in it
+yet, and the command warns with its name. To see the schema with it, render one: `--live` uses the
+migrated database `DB_HOST` and the other `DB_*` variables name, or without `DB_HOST` a throwaway
+Postgres, which needs Docker (or Podman, with `CONTAINER_PROVIDER=podman`).
+
 **Naming a migration.**
 
 Name the file by the UTC time you write it, `t_YYYY_MM_DD_HHMMSS_words_in_snake_case.sql`:
@@ -89,12 +106,12 @@ future, a name up to an hour past it passes too, so name yours one second after 
 message says. The push to `main` runs the test as well and refuses a migration its commit adds
 that is named more than an hour ahead of the clock, or of the newest migration before it.
 
-When you merge `main` into your branch and it brings a newer migration, the test fails until your
-file sorts after it: rename yours by the time now. A pull request that still adds a counter name is
-told to rename it the same way; one that forked before this rule and lands a counter name anyway
-passes on `main`. A migration taken from Seed's patch carries Seed's counter, so the pull request
-taking the patch renames each new one by the time now
-([Migrations](products.md#migrations)).
+Locally, `deno task guards` and the push hook compare your new migrations with the latest fetched
+`origin/main`, even before you merge it. If yours sorts earlier, rename it to the name the message
+gives, just after the newest migration. A pull request that still adds a counter name is told to
+rename it by the time now; one that forked before this rule and lands a counter name anyway passes
+on `main`. A migration taken from Seed's patch carries Seed's counter, so the pull request taking
+the patch renames each new one by the time now ([Migrations](products.md#migrations)).
 
 A development database that already ran the old name stops the next migration run with
 `MigrationRenamedError`, as long as the file's body is unchanged. Either recreate the database

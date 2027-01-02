@@ -3,19 +3,19 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { type GroupScope, Provider } from "@domain/engine"
+import { type GroupScope, Provider, QUOTA_GAP_MS } from "@domain/engine"
 import { holdStore, usageRefresher, usageStore } from "@server/engine-queue/+lib.ts"
 import { insertRun, saveIngest } from "@server/engine-runs/+lib.ts"
 import { readAgyQuota } from "@server/engine-runs/agy-quota.ts"
 import {
   purgeQuotaHistory,
-  QUOTA_GAP_MS,
   QUOTA_HISTORY_MS,
   QUOTA_POOL_ALL,
   QuotaSource,
-  readQuotaHistory,
   recordQuota,
 } from "@server/engine-runs/quota-history.ts"
+import { readQuotaPools } from "@server/engine-runs/quota-pools.ts"
+import type { QuotaPromotion } from "@server/engine-runs/quota-promotions.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { saveUsage, type UsageReading } from "@server/engine-runs/usage.ts"
 import { type HostAccount, saveOfferedAccounts } from "@server/engine-settings/account.ts"
@@ -50,6 +50,16 @@ const offer = (
     VALUES (${account}, ${provider}, ${primary})
     ON CONFLICT (account) DO UPDATE
       SET provider = EXCLUDED.provider, quota_primary = EXCLUDED.quota_primary`
+
+/** The pools with history that `scope` sees; by default, those of accounts of no group. */
+const recorded = async (
+  sql: postgres.Sql,
+  now: Date,
+  scope: GroupScope = { groups: new Set(), unassigned: true },
+  promotions: QuotaPromotion[] = [],
+) =>
+  (await readQuotaPools(sql, scope, now, promotions)).pools
+    .filter((pool) => pool.history.length > 0)
 
 /** Three names of one Antigravity login. */
 async function aliases(sql: postgres.Sql) {
@@ -134,12 +144,9 @@ Deno.test(`Antigravity polls live aliases once per login and dates both pools at
     expect(await sql`SELECT account FROM engine_usage`).toEqual([])
     expect(await sql`SELECT account FROM engine_account_pauses`).toEqual([{ account: `agy` }])
     expect(await sql`SELECT account FROM engine_account_holds`).toEqual([{ account: `agy-one` }])
-    const visible = await readQuotaHistory(
-      sql,
-      { groups: new Set([group]), unassigned: false },
-      state.now,
-    )
-    expect(visible.map((t) => t.account)).toEqual([`agy-two`, `agy-two`])
+    const visible = await recorded(sql, state.now, { groups: new Set([group]), unassigned: false })
+    expect(visible.map((t) => [t.accounts, t.pool]))
+      .toEqual([[[`agy-two`], `gemini`], [[`agy-two`], `3p`]])
     const restarted = polling(sql)
     restarted.state.now = minutes(5)
     await restarted.refresh()
@@ -399,8 +406,8 @@ for (const count of [2, 3]) {
       ])
       expect(await sql`SELECT tie_order FROM engine_quota_history ORDER BY first_at, tie_order`)
         .toEqual([...values.keys(), 0].map((tie_order) => ({ tie_order })))
-      const [timeline] = await readQuotaHistory(sql, null, at)
-      expect(timeline.observations.map((o) => o.percent)).toEqual([...values, 0])
+      const [timeline] = await recorded(sql, at)
+      expect(timeline.history.map((o) => o.percent)).toEqual([...values, 0])
     }))
 }
 
@@ -420,7 +427,7 @@ Deno.test(`an equal refill clips the promotion even after another equal reading`
     await record(sql)
     await record(sql, { at: minutes(15), refill: true })
     await record(sql, { at: minutes(16), source: QuotaSource.RunStream })
-    const [timeline] = await readQuotaHistory(sql, null, minutes(16), [{
+    const [timeline] = await recorded(sql, minutes(16), undefined, [{
       provider: Provider.Antigravity,
       subscription: `agy`,
       pool: QUOTA_POOL_ALL,
@@ -430,7 +437,8 @@ Deno.test(`an equal refill clips the promotion even after another equal reading`
       evidence: `provider`,
       providerAdjusted: false,
     }])
-    expect(timeline.promotion?.start).toEqual(minutes(15))
+    expect(timeline.reading?.promotions?.map((promotion) => promotion.start))
+      .toEqual([minutes(15).toISOString()])
     expect(await rows(sql)).toEqual([
       row(NOW),
       row(minutes(15), minutes(16), 40, RESET, QuotaSource.RunStream, true),
@@ -520,9 +528,9 @@ Deno.test(`three aliases of one login read one timeline and keep their own usage
     await saveUsage(sql, `agy`, weekly(10), NOW, QuotaSource.Ping)
     await saveUsage(sql, `agy-one`, weekly(20), minutes(1), QuotaSource.Ping)
     await saveUsage(sql, `agy-two`, weekly(30), minutes(2), QuotaSource.Ping)
-    const read = await readQuotaHistory(sql, null, minutes(3))
-    expect(read.map((timeline) => [timeline.account, timeline.observations.map((o) => o.percent)]))
-      .toEqual([[`agy`, [10, 20, 30]], [`agy-one`, [10, 20, 30]], [`agy-two`, [10, 20, 30]]])
+    const read = await recorded(sql, minutes(3))
+    expect(read.map((timeline) => [timeline.accounts, timeline.history.map((o) => o.percent)]))
+      .toEqual([[[`agy`, `agy-one`, `agy-two`], [10, 20, 30]]])
     expect([
       ...await sql`SELECT account, weekly FROM engine_usage ORDER BY account`,
     ]).toEqual([
@@ -548,8 +556,8 @@ Deno.test(`a name offered under another provider does not continue its old timel
     await offer(sql, `agy`, null, Provider.Codex)
     await record(sql, { at: minutes(1) })
     expect((await rows(sql)).map((r) => r.provider)).toEqual([Provider.Claude, Provider.Codex])
-    const [timeline] = await readQuotaHistory(sql, null, minutes(2))
-    expect([timeline.provider, timeline.observations.length]).toEqual([Provider.Codex, 1])
+    const [timeline] = await recorded(sql, minutes(2))
+    expect([timeline.provider, timeline.history.length]).toEqual([Provider.Codex, 1])
   }))
 
 Deno.test(`fractional quota migration keeps whole readings and rejects nonfinite values`, async () => {
@@ -592,20 +600,23 @@ Deno.test(`fractional weekly changes and the first deadline survive per pool (#3
         num_turns: 0,
         command: { name: `usage`, data: { groups: [{ buckets }] } },
       })
-      const reading = await readAgyQuota(() => Promise.resolve({ success: true, output }))
+      const reading = await readAgyQuota(() =>
+        Promise.resolve({ success: true, code: 0, stdout: output })
+      )
       for (const pool of [`gemini`, `3p`] as const) {
-        const window = reading?.[pool]
+        const window = reading.success ? reading.output[pool] : null
         if (!window) throw new Error(`Missing ${pool} reading`)
         await record(sql, { pool, ...window, at: minutes(minute) })
       }
     }
-    const read = await readQuotaHistory(sql, null, minutes(2))
-    expect(read.map(({ pool, observations }) => [
+    const read = await recorded(sql, minutes(2))
+    const [first, last, deadline] = [NOW, minutes(2), reset].map((at) => at.toISOString())
+    expect(read.map(({ pool, history }) => [
       pool,
-      observations.map(({ percent, resetsAt, lastAt }) => [percent, resetsAt, lastAt]),
+      history.map(({ percent, resetsAt, lastAt }) => [percent, resetsAt, lastAt]),
     ])).toEqual([
-      [`3p`, [[0, null, NOW], [0.11, reset, minutes(2)]]],
-      [`gemini`, [[4.32, reset, NOW], [4.63, reset, minutes(2)]]],
+      [`gemini`, [[4.32, deadline, first], [4.63, deadline, last]]],
+      [`3p`, [[0, null, first], [0.11, deadline, last]]],
     ])
   }))
 
@@ -614,8 +625,8 @@ Deno.test(`two model pools of one subscription stay separate`, () =>
     await offer(sql, `agy`)
     await record(sql)
     await record(sql, { pool: `opus`, at: minutes(1) })
-    const read = await readQuotaHistory(sql, null, minutes(2))
-    expect(read.map((timeline) => [timeline.pool, timeline.observations.length]))
+    const read = await recorded(sql, minutes(2))
+    expect(read.map((timeline) => [timeline.pool, timeline.history.length]))
       .toEqual([[QUOTA_POOL_ALL, 1], [`opus`, 1]])
   }))
 
@@ -652,7 +663,7 @@ Deno.test(`a group reads a shared timeline without another group's names or work
     const scope: GroupScope = { groups: new Set([theirs]), unassigned: false }
     const hidden = [`agy-one`, `"agy"`, `Secret group`, `secret-project`]
     const read = async () => {
-      const timelines = await readQuotaHistory(sql, scope, minutes(1), [{
+      const timelines = await recorded(sql, minutes(1), scope, [{
         provider: Provider.Antigravity,
         subscription: `agy`,
         pool: QUOTA_POOL_ALL,
@@ -664,26 +675,31 @@ Deno.test(`a group reads a shared timeline without another group's names or work
       }])
       const text = JSON.stringify(timelines)
       for (const name of hidden) expect(text).not.toContain(name)
-      return timelines.map((t) => [t.account, t.observations.map((o) => o.percent), t.promotion])
+      return timelines.map((t) => [
+        t.accounts,
+        t.history.map((o) => o.percent),
+        t.reading?.promotions,
+      ])
     }
-    expect(await read()).toEqual([[`agy-two`, [10], {
-      start: NOW,
-      end: minutes(2),
+    expect(await read()).toEqual([[[`agy-two`], [10], [{
+      start: NOW.toISOString(),
+      end: minutes(2).toISOString(),
       multiplier: 2,
-    }]])
+    }]]])
 
     // Remapped to its own identity: it reads its own at once, never the old one's.
     await offer(sql, `agy-two`)
     expect(await read()).toEqual([])
     await record(sql, { account: `agy-two`, percent: 77, at: minutes(1) })
-    expect(await read()).toEqual([[`agy-two`, [77], null]])
+    expect(await read()).toEqual([[[`agy-two`], [77], []]])
 
     await offer(sql, `agy-two`, `agy`)
     await sql`DELETE FROM engine_accounts WHERE account = 'agy-two'`
     expect(await read()).toEqual([])
-    // The old timeline stays under its own identity.
-    expect((await readQuotaHistory(sql, null, minutes(1))).map((t) => t.account))
-      .toEqual([`agy`, `agy-one`])
+    // The old timeline stays under its own identity. The renamed group and the one made since.
+    const rest: GroupScope = { groups: new Set([own, await engineGroup(sql)]), unassigned: false }
+    expect((await recorded(sql, minutes(1), rest)).map((t) => t.accounts))
+      .toEqual([[`agy`, `agy-one`]])
   }))
 
 Deno.test(`a deleted group counts as none, and only a scope with unassigned sees it`, () =>
@@ -694,8 +710,8 @@ Deno.test(`a deleted group counts as none, and only a scope with unassigned sees
     await accountInGroup(sql, `agy`, group)
     await record(sql)
     await record(sql, { account: `loose` })
-    const accounts = async (scope: GroupScope | null) =>
-      (await readQuotaHistory(sql, scope, NOW)).map((timeline) => timeline.account)
+    const accounts = async (scope: GroupScope) =>
+      (await recorded(sql, NOW, scope)).flatMap((timeline) => timeline.accounts)
     const member: GroupScope = { groups: new Set([group]), unassigned: false }
     expect(await accounts(member)).toEqual([`agy`])
     expect(await accounts({ groups: new Set(), unassigned: false })).toEqual([])
@@ -721,19 +737,18 @@ Deno.test(`seven days with a gap and an intraday refill survive a restart`, () =
       transform: postgres.camel,
     })
     try {
-      const [timeline] = await readQuotaHistory(restarted, null, NOW)
-      expect(timeline.observations.map((o) => [o.firstAt, o.percent, o.refill])).toEqual([
+      const [timeline] = await recorded(restarted, NOW)
+      expect(timeline.history.map((o) => [new Date(o.firstAt), o.percent, o.refill])).toEqual([
         [start, 80, false],
         [minutes(-120), 90, false],
         [minutes(-114), 3, true],
         [minutes(-6), 3, false],
       ])
-      expect(timeline.observations[0]).toEqual({
-        firstAt: start,
-        lastAt: start,
+      expect(timeline.history[0]).toEqual({
+        firstAt: start.toISOString(),
+        lastAt: start.toISOString(),
         percent: 80,
-        resetsAt: RESET,
-        source: QuotaSource.Ping,
+        resetsAt: RESET.toISOString(),
         refill: false,
       })
     } finally {
@@ -750,7 +765,7 @@ Deno.test(`a sample expires right after seven days, in the read and in the night
     await record(sql, { at: edge })
     await record(sql, { account: `gone`, at: new Date(edge.getTime() - 1) })
     await sql`DELETE FROM engine_accounts WHERE account = 'gone'`
-    const read = await readQuotaHistory(sql, null, NOW)
+    const read = await recorded(sql, NOW)
     expect(read.map((timeline) => timeline.pool)).toEqual([QUOTA_POOL_ALL])
     expect(await purgeQuotaHistory(sql, NOW)).toBe(2)
     expect((await rows(sql)).map((r) => [r.pool, r.lastAt])).toEqual([[QUOTA_POOL_ALL, edge]])

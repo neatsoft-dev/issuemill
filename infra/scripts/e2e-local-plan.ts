@@ -96,6 +96,7 @@ export const TIERS: Record<string, string[]> = {
     `projects.e2e.ts`,
     `runs.e2e.ts`,
     `spend.e2e.ts`,
+    `weekly.e2e.ts`,
   ],
   core: [
     `account-delete.e2e.ts`,

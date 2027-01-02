@@ -8,6 +8,7 @@
 import type postgres from "postgres"
 import { holdRefilled, LIMIT_HOLD_MS, Provider } from "@domain/engine"
 import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
+import { readGroupPauses } from "@server/engine-settings/group-pause.ts"
 import type { RateLimitsRead } from "@server/engine-runs/+lib.ts"
 import { saveUsage, type UsageReading } from "@server/engine-runs/usage.ts"
 import { QUOTA_POOL_ALL, QuotaSource } from "@server/engine-runs/quota-history.ts"
@@ -67,6 +68,8 @@ export function holdStore(sql: postgres.Sql): HoldStore {
            WHERE NOT q.shadow)
         AND NOT EXISTS (SELECT FROM engine_account_pauses WHERE account = a.account
           AND (until IS NULL OR until > ${now}))
+        AND NOT EXISTS (SELECT FROM engine_group_pauses WHERE group_id = m.group_id
+          AND (until IS NULL OR until > ${now}))
         AND NOT EXISTS (SELECT FROM engine_account_holds WHERE account = a.account
           AND until > ${now} AND (sign_in OR failures_wait_ms IS NOT NULL))
         AND (COALESCE(h.last_at, u.weekly_read_at) IS NULL
@@ -93,16 +96,22 @@ export function holdStore(sql: postgres.Sql): HoldStore {
         )
       }),
     candidates: async (now) => {
-      const rows = await sql<HeldAccount[]>`
+      const rows = await sql<(HeldAccount & { groupId: string | null })[]>`
         SELECT h.account, COALESCE(a.quota_primary, a.account) AS subscription,
-          h.until, h.run_id AS "runId", h.created_at AS "createdAt"
+          h.until, h.run_id AS "runId", h.created_at AS "createdAt", m.group_id AS "groupId"
           FROM engine_account_holds h
           JOIN engine_accounts a ON a.account = h.account AND a.provider = ${Provider.Codex}
+          LEFT JOIN account_groups m ON m.account = h.account
          WHERE h.until > ${now} AND h.failures_wait_ms IS NULL AND NOT h.sign_in
            AND h.until > h.created_at + ${LIMIT_HOLD_MS}::int4 * interval '1 millisecond'
          ORDER BY h.created_at, h.account`
       const paused = await readAccountPauses(sql, now)
-      return rows.filter((row) => !paused.has(row.account))
+      const pausedGroups = await readGroupPauses(sql, now)
+      return rows
+        .filter((row) =>
+          !paused.has(row.account) && !(row.groupId && pausedGroups.has(row.groupId))
+        )
+        .map(({ groupId: _, ...row }) => row)
     },
     lift: (hold, reading, startedAt) =>
       sql.begin(async (tx) => {

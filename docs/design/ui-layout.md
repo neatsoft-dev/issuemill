@@ -85,7 +85,8 @@ screens were redesigned against these rules in October 2026.
     the operator is, and its tables use the wide column.
 12. **The rail's middle holds Issuemill's six destinations:** Now (`/`, with a count of what
     needs the owner), Projects, Runs, Spend, Limits and Chat (`g c`). The daily digests (`/digests`)
-    have no entry: Now's Today strip and the palette open them. Seed's groups pages have no rail
+    and the weekly messages (`/weekly`) have no entry: Now's Today strip and the palette open
+    them. Seed's groups pages have no rail
     entry, palette command or hotkey: they open from the group picker's links (rule 11). Seed's
     notes, tags, invitations, guest accounts, the newsletter, billing and the benchmark keep their
     code

@@ -15,7 +15,10 @@ const usage = (...groups: unknown[][]) => ({
   num_turns: 0,
   command: { name: `usage`, data: { groups: groups.map((buckets) => ({ buckets })) } },
 })
-const ok = (output: string) => Promise.resolve({ success: true, output })
+const ran = (stdout: string, code = 0, error?: string) =>
+  Promise.resolve({ success: code === 0, code, stdout, error })
+const ok = (stdout: string) => ran(stdout)
+const failed = (error: string) => ({ success: false, error })
 
 Deno.test(`reads weekly pools separately with one usage command and no turn`, async () => {
   using _time = new FakeTime(new Date(`2027-01-01T00:00:00Z`))
@@ -30,8 +33,8 @@ Deno.test(`reads weekly pools separately with one usage command and no turn`, as
   })
   expect(calls).toEqual([[`agy`, `usage`, `--json`]])
   expect(result).toEqual({
-    gemini: { percent: 5.05, resetsAt: new Date(gemini.reset_time) },
-    "3p": unused,
+    success: true,
+    output: { gemini: { percent: 5.05, resetsAt: new Date(gemini.reset_time) }, "3p": unused },
   })
 })
 
@@ -53,13 +56,13 @@ Deno.test(`missing, invalid or ambiguous weekly values leave their sibling intac
     ]
   ) {
     expect(await readAgyQuota(() => ok(JSON.stringify(usage([third], buckets))))).toEqual({
-      gemini: null,
-      "3p": unused,
+      success: true,
+      output: { gemini: null, "3p": unused },
     })
   }
 })
 
-Deno.test(`rejects oversized, malformed or non-usage output without exposing it`, async () => {
+Deno.test(`an oversized, malformed or non-usage reply is unexpected, without its text`, async () => {
   const response = usage([third])
   for (
     const output of [
@@ -71,25 +74,31 @@ Deno.test(`rejects oversized, malformed or non-usage output without exposing it`
       JSON.stringify({ ...response, command: { ...response.command, name: `other` } }),
       JSON.stringify({ ...response, command: { name: `usage`, data: {} } }),
     ]
-  ) expect(await readAgyQuota(() => ok(output))).toBeNull()
+  ) expect(await readAgyQuota(() => ok(output))).toEqual(failed(`agy printed an unexpected reply`))
 })
 
-Deno.test(`discards failed commands and missing executable errors`, async () => {
-  expect(
-    await readAgyQuota(() =>
-      Promise.resolve({ success: false, output: JSON.stringify(usage([third])), error: `private` })
-    ),
-  ).toBeNull()
-  expect(
-    await readAgyQuota(() => {
-      throw new Error(`missing executable: private`)
-    }),
-  ).toBeNull()
+Deno.test(`a valid reply with neither weekly pool is no weekly usage`, async () => {
+  expect(await readAgyQuota(() => ok(JSON.stringify(usage([]))))).toEqual(
+    failed(`agy printed no weekly usage`),
+  )
 })
 
-Deno.test(`aborts at fifteen seconds even when the command later succeeds`, async () => {
+Deno.test(`a program that could not start is told from a failed exit, with no error text`, async () => {
+  const output = JSON.stringify(usage([third]))
+  expect(await readAgyQuota(() => ran(output, -1, `private`))).toEqual(
+    failed(`agy could not start`),
+  )
+  expect(await readAgyQuota(() => ran(output, 2))).toEqual(failed(`agy failed with exit code 2`))
+})
+
+Deno.test(`a thrown error is passed to the caller to word, never made a reason`, async () => {
+  const error = new Error(`private`)
+  await expect(readAgyQuota(() => Promise.reject(error))).rejects.toBe(error)
+})
+
+Deno.test(`times out at fifteen seconds even when the command later succeeds`, async () => {
   using time = new FakeTime()
-  const late = Promise.withResolvers<{ success: boolean; output: string }>()
+  const late = Promise.withResolvers<Awaited<ReturnType<typeof ran>>>()
   let aborted = false
   const result = readAgyQuota((_, signal) => {
     signal.addEventListener(`abort`, () => aborted = true)
@@ -97,6 +106,6 @@ Deno.test(`aborts at fifteen seconds even when the command later succeeds`, asyn
   })
   await time.tickAsync(15_000)
   expect(aborted).toBe(true)
-  expect(await result).toBeNull()
-  late.resolve({ success: true, output: JSON.stringify(usage([third])) })
+  expect(await result).toEqual(failed(`agy timed out after 15 s`))
+  late.resolve(await ok(JSON.stringify(usage([third]))))
 })

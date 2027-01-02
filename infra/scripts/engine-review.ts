@@ -18,6 +18,7 @@ import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import {
   deployMarkerPath,
   deployRefusalAt,
+  ghCli,
   oldEngineState,
 } from "../../libs/server/engine-queue/+lib.ts"
 import {
@@ -57,7 +58,7 @@ export const PERMISSIONS = [
   `-N=$DB_HOST:$DB_PORT$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts)`,
   `-R`,
   `-W=$HOME/${RUNS_DIR}`,
-  `--allow-run=systemctl,systemd-run,deno,claude,claude-as,gitleaks`,
+  `--allow-run=systemctl,systemd-run,deno,gh,claude,claude-as,gitleaks`,
 ] as const
 
 /** How long the read of the old engine's state may take. */
@@ -210,6 +211,8 @@ export async function main(args: string[]): Promise<number> {
       exists: (path) => runtimeFileSystem.exists(path),
       signals: (cwd, out) =>
         answer([`deno`, `task`, `signals`, `--days`, `1`, `--out`, out], cwd, SIGNALS_TIMEOUT_MS),
+      ensureLabels: (repo, labels) =>
+        ghCli((argv, { signal }) => runCommand(argv, { signal })).ensureLabels(repo, labels),
       start: (input) => start(getEngine(), input),
       push: (push) => getEngine().push(push, null),
       ask: (argv, brief, cwd) =>

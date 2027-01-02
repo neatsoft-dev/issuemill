@@ -29,7 +29,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   mirror and transcript import timers.
 - [Run the engine's jobs on the host](homelab-engine-jobs.md): install and check the
   dispatcher, the daily report, the daily retro, the daily product review, the weekly numbers issue,
-  the chat starter and the engine update.
+  the weekly message, the chat starter and the engine update.
 - [Mirror the old engine's data](engine-mirror.md): what the mirror copies from the old SQLite
   file, running it once and checking parity.
 - [Compare the mirror's views with the old engine](engine-mirror-views.md): how types map, the
@@ -70,6 +70,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   each comes from, the weekly issue that refreshes them and how a page shows one.
 - [Engine report](engine-report.md): the daily report from the mirror's tables, printed, stored and
   pushed each morning, and `engine:report`.
+- [Weekly message](weekly-message.md): the Monday notice of what shipped and up to ten ideas to
+  approve, how the ideas are picked, its pages and answers, and `engine:weekly`.
 - [Engine asks](engine-asks.md): what waits on the owner, from an ended run's answer and
   `engine:ask`, and the push a new decision sends.
 - [Engine lessons](engine-lessons.md): lessons from `engine:lesson` and a run's denied commands,
@@ -247,12 +249,13 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   primitives.
 - [Dashboard mockups](design/mockups/dashboards/README.md): the Now, Trends and day page designs
   as screenshots, with the command that draws them again.
-- The website: requirements, `design/website/report.md` (not in the public copy): what the public website should become, the
-  product shape and prices it sells, and what the product needs first. With it,
-  [the wireframes and final text](design/website/pages.md) and
+- The website: requirements, `design/website/report.md` (not in the public copy): what the public
+  website should become, the product shape and prices it sells, and what the product needs first.
+  With it, [the wireframes and final text](design/website/pages.md) and
   [the first ten posts](design/website/posts.md).
-- The product's name and domain, `design/website/name-and-domain.md` (not in the public copy): why Issuemill cannot be
-  kept, the new name, its domain and what a trademark costs in the US and Singapore.
+- The product's name and domain, `design/website/name-and-domain.md` (not in the public copy): why
+  Issuemill cannot be kept, the new name, its domain and what a trademark costs in the US and
+  Singapore.
 - [Extraction inventory of a private app](financy-extraction-inventory.md)
 - [Screenshots](screenshots/): `record.ts` re-records the README's pictures, and `admin-video.ts`
   (`deno task video:admin`) the website's admin panel video, under [its

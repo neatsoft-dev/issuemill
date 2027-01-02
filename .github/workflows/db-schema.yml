@@ -1,0 +1,98 @@
+# Publishes the database schema as text to the branch `db-schema`, for `deno task db:schema`
+# (docs/aggregates.md, "Reading the schema"). It applies every migration to an empty database and
+# replaces the branch's single commit. Nobody merges or edits that branch.
+#
+# Only the `publish` job may write, and only repository contents. It has a runner of its own and runs
+# no code of the repository, its packages or its migrations: whatever ran beside them could leave a
+# git hook or a changed setting behind and take the token.
+#
+# It is skipped while the repository is private, as `ci.yml` is: its runner minutes are paid and run
+# out. Until the repository is public, nothing is published and `db:schema` needs `--live`.
+name: db-schema
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - libs/server/db/migrations/**
+      # How the schema is rendered and published.
+      - infra/scripts/db-schema.ts
+      - .github/workflows/db-schema.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-schema
+  cancel-in-progress: true
+
+jobs:
+  render:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: antonshubin/template-ci-tools:89994a0594cfa1ebce910a5aa211a5ffe8de6f2803fc65ba0c4ff89902fca8f7@sha256:78339011cee53de9b8efbeb7697fe1a9c680931f3d930353a6aa346c1feb4ccd
+    env:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: tester
+      DB_PASS: ci-throwaway
+      DB_NAME: template_test
+    services:
+      postgres:
+        image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+        env:
+          POSTGRES_USER: tester
+          POSTGRES_PASSWORD: ci-throwaway
+          POSTGRES_DB: template_test
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd "pg_isready -h 127.0.0.1 -U tester -d template_test"
+          --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The newest commit, so running a whole old run again never publishes an older schema.
+          ref: main
+          persist-credentials: false
+      - run: timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; }
+      - run: deno task db:migrate
+      - run: deno task db:schema --live --out=db-schema
+      # It leaves hidden files out, so no `.git` folder reaches the next job.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: db-schema
+          path: db-schema
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  publish:
+    needs: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: db-schema
+          path: db-schema
+      - name: push
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          # A planted `.git/config` could name a command, which git would run with the token.
+          if [ -n "$(find db-schema -name '.*' -print -quit)" ]; then
+            echo "The artifact holds a hidden file, so nothing is published." >&2
+            exit 1
+          fi
+          cd db-schema
+          git init --quiet
+          git add .
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet --message "chore: publish the database schema [skip ci]"
+          git -c credential.helper='!f() { echo username=x-access-token; echo "password=$TOKEN"; }; f' \
+            push --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" HEAD:refs/heads/db-schema

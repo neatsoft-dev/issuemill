@@ -186,6 +186,35 @@ Deno.test(`the hold reads the issue's claim activity from GitHub`, async () => {
   })
 })
 
+/** The hold of {@link REF} with one open closing pull request from `head` of `repo`. */
+async function holdOf(head: string, repo = `acme/shop`, isCrossRepository = false) {
+  const fake = fakeGh()
+  fake.closedBy.set(REF, [{
+    number: 9,
+    state: `OPEN`,
+    createdAt: ago(90),
+    updatedAt: ago(60),
+    author: { login: `acme` },
+    repository: { nameWithOwner: repo },
+    headRefName: head,
+    isCrossRepository,
+  }])
+  return (await coveredHold(ghCli(fake.exec), REF, [], NOW)).reason
+}
+
+Deno.test(`the engine's own bump pull request does not hold its issue`, async () => {
+  expect(await holdOf(`chore/library-bump-7`)).toBeNull()
+})
+
+Deno.test(`another branch, issue number, repository or a fork still holds the issue`, async () => {
+  expect(await holdOf(`feat/x`)).toBe(`an open PR closes it: acme/shop#9`)
+  expect(await holdOf(`chore/library-bump-8`)).toBe(`an open PR closes it: acme/shop#9`)
+  expect(await holdOf(`chore/library-bump-7`, `acme/blog`))
+    .toBe(`an open PR closes it: acme/blog#9`)
+  expect(await holdOf(`chore/library-bump-7`, `acme/shop`, true))
+    .toBe(`an open PR closes it: acme/shop#9`)
+})
+
 Deno.test(`a failed read of the claim activity holds nothing and names the failure`, async () => {
   const fake = fakeGh()
   fake.failing.add(REF)

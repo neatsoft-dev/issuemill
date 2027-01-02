@@ -164,7 +164,7 @@ cuentan qué falló, porque hasta ahora solo ha funcionado en mi propia máquina
 
 También puedes hacer cada paso tú mismo. {product} es gratis y de código abierto bajo la licencia
 AGPL-3.0 (puedes usarlo y modificarlo, y los cambios que compartas siguen siendo abiertos), con
-todas las funciones, cuando se abra el código fuente. Si prefieres que yo lo siga gestionando
+todas las funciones. Si prefieres que yo lo siga gestionando
 después de la primera semana, eso es el servicio gestionado, y
 [cómo funciona semana a semana](/es/blog/desarrollo-con-agentes-de-ia-llave-en-mano) tiene su propio
 artículo. Si quieres la instalación, [háblame de tus repositorios](/es/contact).

@@ -10,6 +10,7 @@
 !deno.jsonc
 # The MPA renders the published guides from these files
 # (PUBLISHED_DOCS in apps/mpa/docs-list.ts); the other docs stay out.
+!docs/install.md
 !docs/deploy.md
 !docs/certificates.md
 !docs/operator-access.md
@@ -28,6 +29,7 @@
 !media/demo/demo.webm
 !media/demo/demo.mp4
 !media/demo/poster.webp
+!media/demo/poster-640.webp
 !media/how-it-works/how-it-works.webm
 !media/how-it-works/how-it-works.mp4
 !media/how-it-works/how-it-works-poster.webp

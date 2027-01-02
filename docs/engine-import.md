@@ -118,6 +118,9 @@ again on every pass until it ends.
 
 ## PR stats
 
+While GitHub's REST requests [run low](queue-dispatch.md#when-githubs-requests-run-out), a pass
+skips this step and the main CI one, and asks GitHub nothing.
+
 After the transcripts, the pass reads the state, merge time, size, title and merge commit of
 those PRs with
 `gh pr view <number> --repo <repo> --json state,mergedAt,additions,deletions,title,mergeCommit`,
@@ -156,41 +159,56 @@ the pass; the PRs stored before stay, and the next pass reads the rest.
 
 The task may run `gh` and no other program (`--allow-run=gh`). The unit's `PATH` holds
 `/usr/bin/gh`, which signs in as the user who runs the timer, as for the old engine's
-`agent-import.service`. Until the old engine stops, both read up to 50 PRs and 50 commit statuses
-every 10 minutes: at most 600 `gh pr view` calls an hour against GitHub's GraphQL limit and 600
-`gh api` calls against its REST limit, each 5,000 an hour for a signed-in user. `gh` prints what
-GitHub returns: a `state` or `title` of any length is stored as text, costing its size in memory
-and the row.
+`agent-import.service`. Until the old engine stops, both read up to 50 PRs and 50 commit rollups
+every 10 minutes: at most 600 `gh pr view` calls and 600 `gh api graphql` rollup calls an hour
+against GitHub's GraphQL limit (more for commits with over 100 checks), 5,000 points an hour for a
+signed-in user. `gh` prints what GitHub returns: a `state` or `title` of any length is stored as
+text, costing its size in memory and the row.
 
 ## Main CI
 
-Then the pass reads whether each recent merge broke the default branch: the combined status of
-its merge commit, where the push pipeline reports, with `gh api repos/<repo>/commits/<sha>/status`,
-as the old engine's `refreshMainCi` did (`libs/server/engine-import/main-ci.ts`). It fills
+Then the pass reads whether each recent merge broke the default branch: the GraphQL
+`statusCheckRollup` of its merge commit, which includes both commit statuses and GitHub Actions
+check runs, with `gh api graphql` (`libs/server/engine-import/main-ci.ts`). It fills
 `engine_pr_stats.main_ci`, whose red merges `v_red_main` lists and whose red periods `v_goal`'s
 `red_main` counts ([engine-mirror-views.md](engine-mirror-views.md#the-views)).
 
 - It reads up to 50 MERGED rows with a merge commit, merged in the 3 days before the pass, whose
   `main_ci` is empty or `pending`: earliest merge first, then by URL compared byte for byte.
-- Only the statuses that decide the merge count: a status whose context starts with
-  `ci/woodpecker/` but not `ci/woodpecker/push/` (Woodpecker's cron, pr, tag, manual and
-  deployment pipelines, such as the nightly browser run) is dropped. Any other CI, and a status
-  without a context, counts.
-- With no status dropped, `success`, `failure`, `error` and `pending` are stored as GitHub gives
-  them. With one dropped, the state is the worst counted one: `failure`, then `error`, then
-  `pending`, else `success`; a counted state GitHub may add later leaves the row as it was.
-- A `failure` or `error` whose every failed or errored counted status says `Pipeline was canceled`
-  or `Pipeline was skipped` (any case, spaces trimmed) is stored as `canceled`, so a pipeline a
-  newer push dropped does not count as red.
-- A commit with no counted status stays `pending` for 2 hours after the merge, then is stored as
-  `none`, a repository without CI.
+- It paginates `contexts(first: 100, after: $after)` up to 10 pages (1,000 checks) per commit,
+  matching `libs/server/engine-queue/github.ts`. A commit with more than 10 pages, or one that
+  reports `hasNextPage` without an `endCursor`, leaves the row as it was.
+- Only the checks that decide the merge count:
+  - A `StatusContext` whose context starts with `ci/woodpecker/` but not `ci/woodpecker/push/`
+    (Woodpecker's cron, pr, tag, manual and deployment pipelines, such as the nightly browser run)
+    is dropped. Any other CI status, and a status without a context, counts.
+  - A `CheckRun` with a `checkSuite.workflowRun` counts only when its event is `push` (dropping
+    `schedule`, `pull_request`, `pull_request_target`, `pull_request_review`, `merge_group`,
+    `workflow_dispatch`, `release`, `create`, `deployment` and any other non-push event). A
+    non-Actions `CheckRun` without a `workflowRun` still counts.
+- Per counted check:
+  - `StatusContext`: `success` stays `success`; `pending` and `expected` become `pending`;
+    `failure` and `error` become `canceled` when the description is `Pipeline was canceled` or
+    `Pipeline was skipped` (any case, spaces trimmed), else stay `failure`/`error`.
+  - `CheckRun`: `QUEUED`, `IN_PROGRESS`, `WAITING`, `PENDING` and `REQUESTED` become `pending`.
+    When `COMPLETED`, `SUCCESS` and `NEUTRAL` become `success`; `FAILURE`, `TIMED_OUT`,
+    `STARTUP_FAILURE` and `ACTION_REQUIRED` become `failure`; `CANCELLED` and `STALE` become
+    `canceled`; `SKIPPED` becomes `skipped`. Any other status or conclusion is unknown.
+- With no contexts returned (including `statusCheckRollup: null`), a `null`, `pending` or
+  `expected` rollup state stays `pending` for 2 hours after the merge, then becomes `none`;
+  `failure`, `error` and `success` are stored lowercase. With contexts returned but none counted,
+  it also becomes `pending` for 2 hours, then `none`.
+- Otherwise, any unknown counted check leaves the row as it was. Known checks combine by
+  precedence: `failure`, then `error`, then `pending`, then `canceled`, then `success`. When every
+  counted check is `skipped`, the result is `canceled` (so `SUCCESS` beside `SKIPPED` is `success`,
+  and `CANCELLED` beside `SUCCESS` is `canceled`).
 - Every state but `pending` is final and never read again; nor is a merge older than 3 days.
   Older merges, and a `pending` the import left, take the old file's state through the
   [mirror](engine-mirror.md#what-is-mirrored) until the old engine stops.
-- A `gh` failure, a call over 30 seconds, output that is not that JSON, a state GitHub may add
-  later, a repository that does not look like `owner/name`, or a merge commit that is not 40
-  lowercase hex characters leaves the row as it was. Such a row is read again on each pass until it
-  is 3 days old.
+- A `gh` failure, a call over 30 seconds, output that is not that JSON, a missing repository or
+  commit object, an unknown state, a repository that does not look like `owner/name`, or a merge
+  commit that is not 40 lowercase hex characters leaves the row as it was. Such a row is read
+  again on each pass until it is 3 days old.
 - A row counts as changed only when its `main_ci` changed.
 
 Like the PR stats, the step never fails the pass and runs even when the PR stats stopped early.

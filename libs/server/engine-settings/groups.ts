@@ -20,6 +20,7 @@ import {
   type GroupLimit,
   type GroupLimitChange,
   groupLimitStop,
+  groupPauseStop,
   type GroupRef,
   type GroupScope,
   inScope,
@@ -32,6 +33,7 @@ import {
   WORKSPACE,
 } from "@domain/engine"
 import { type GroupPool, readGroupPools } from "./project-pool.ts"
+import { readGroupPauses } from "./group-pause.ts"
 import { codeProject } from "./install.ts"
 import { canSteerEngine, UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -592,12 +594,17 @@ export async function readGroupLimits(
   )
   const limits = await readLimitsByGroup(sql)
   const spend = await readGroupSpendToday(sql, now)
-  return groups.filter(({ id }) => owning.has(id)).map(({ id, name }) => ({
-    id,
-    name,
-    limitUsd: limits.get(id) ?? 0,
-    todayMicros: spend.get(id) ?? 0,
-  }))
+  const pauses = await readGroupPauses(sql, now)
+  return groups.filter(({ id }) => owning.has(id)).map(({ id, name }) => {
+    const pause = pauses.get(id)
+    return {
+      id,
+      name,
+      limitUsd: limits.get(id) ?? 0,
+      todayMicros: spend.get(id) ?? 0,
+      pause: pause ? { reason: pause.reason, until: pause.until?.toISOString() ?? null } : null,
+    }
+  })
 }
 
 /**
@@ -636,9 +643,13 @@ export async function readGroupHolds(
   const owners = await readProjectGroups(sql)
   const limits = await readLimitsByGroup(sql)
   const spend = await readGroupSpendToday(sql, now)
+  const pauses = await readGroupPauses(sql, now)
   const holds = new Map<string, string>()
   for (const [project, { group }] of owners) {
-    const stop = groupLimitStop(group.name, spend.get(group.id) ?? 0, limits.get(group.id) ?? 0)
+    const pause = pauses.get(group.id)
+    const stop = pause
+      ? groupPauseStop(group.name, pause.reason, pause.until?.toISOString() ?? null)
+      : groupLimitStop(group.name, spend.get(group.id) ?? 0, limits.get(group.id) ?? 0)
     if (stop !== null) holds.set(project, stop)
   }
   for (const [project, stop] of await readDeletedGroupStops(sql)) holds.set(project, stop)
@@ -691,8 +702,10 @@ export async function readProjectGroupHold(
   return await limitStopOf(sql, { id: binding.group, name: binding.name }, now)
 }
 
-/** Why live `group` starts nothing at `now` for its daily limit, or `null`. */
+/** Why live `group` starts nothing at `now` for its pause or daily limit, or `null`. */
 async function limitStopOf(sql: postgres.Sql, group: GroupRef, now: Date): Promise<string | null> {
+  const pause = (await readGroupPauses(sql, now)).get(group.id)
+  if (pause) return groupPauseStop(group.name, pause.reason, pause.until?.toISOString() ?? null)
   const limit = (await readLimitsByGroup(sql)).get(group.id) ?? 0
   return groupLimitStop(group.name, (await readGroupSpendToday(sql, now)).get(group.id) ?? 0, limit)
 }
@@ -749,7 +762,7 @@ export async function setGroupLimit(
   }) as SetGroupLimitOutcome
 }
 
-/** One live group as `engine:settings` prints it: its accounts, projects and daily limit. */
+/** One live group as `engine:settings` prints it: its accounts, projects, daily limit and pause. */
 export interface EngineGroupSummary {
   id: string
   name: string
@@ -759,9 +772,11 @@ export interface EngineGroupSummary {
   limitUsd: number
   /** What the runs of its projects that started on `now`'s engine day cost, in micros. */
   todayMicros: number
+  /** The active pause on the group, or `null` when not paused. */
+  pause: { reason: string; until: string | null } | null
 }
 
-/** Every live group by name, each with its accounts, projects, limit and spend on `now`'s day. */
+/** Every live group by name, each with its accounts, projects, limit, spend and pause on `now`'s day. */
 export async function readGroupSummaries(
   sql: postgres.Sql,
   now: Date,
@@ -772,14 +787,19 @@ export async function readGroupSummaries(
   const projects = [...await readProjectGroups(sql)].sort(([a], [b]) => a.localeCompare(b))
   const limits = await readLimitsByGroup(sql)
   const spend = await readGroupSpendToday(sql, now)
-  return groups.map(({ id, name }) => ({
-    id,
-    name,
-    accounts: accounts.filter(([, group]) => group.id === id).map(([account]) => account),
-    projects: projects.filter(([, owner]) => owner.group.id === id).map(([project]) => project),
-    limitUsd: limits.get(id) ?? 0,
-    todayMicros: spend.get(id) ?? 0,
-  }))
+  const pauses = await readGroupPauses(sql, now)
+  return groups.map(({ id, name }) => {
+    const pause = pauses.get(id)
+    return {
+      id,
+      name,
+      accounts: accounts.filter(([, group]) => group.id === id).map(([account]) => account),
+      projects: projects.filter(([, owner]) => owner.group.id === id).map(([project]) => project),
+      limitUsd: limits.get(id) ?? 0,
+      todayMicros: spend.get(id) ?? 0,
+      pause: pause ? { reason: pause.reason, until: pause.until?.toISOString() ?? null } : null,
+    }
+  })
 }
 
 /** The projects on `account`, by name. */

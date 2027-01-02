@@ -100,7 +100,7 @@ import { announceEngineChange, ENGINE_CHANGE_CHANNEL } from "@server/engine-even
 import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
-import { DENIED_COMMAND_MAX } from "@server/engine-lessons/lessons.ts"
+import { DENIED_COMMAND_MAX } from "@server/engine-lessons/+lib.ts"
 import { accountHost } from "@server/engine-runs/testing/account-host.ts"
 import {
   ANSWER,

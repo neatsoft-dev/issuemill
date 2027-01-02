@@ -21,6 +21,8 @@ export const TEST_INSTALL: Install = {
   timeZone: `Asia/Ho_Chi_Minh`,
   ciPendingRepoLimit: 6,
   woodpeckerUrl: `https://ci.example.com`,
+  issuemillRepo: `spy4x/issuemill`,
+  issuemillRepoSet: false,
 }
 
 setInstall(TEST_INSTALL)

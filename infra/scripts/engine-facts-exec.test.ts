@@ -98,8 +98,25 @@ Deno.test(`#2597 only clean integration facts provision isolated services, once 
       await writeTasks(setup)
       const out = await factExec(task, options)
       expect(out.stdout).not.toContain(`ordinary`)
+      expect(out.success).toBe(false)
       expect(out.code).toBe(125)
+      expect(out.stderr).toMatch(
+        /engine:facts set exit 125: throwaway integration task exited \d+ without printing "ready [^"]+" on stderr\.\n$/,
+      )
+      if (setup === `false`) {
+        expect(out.stderr).toMatch(
+          /test:integration:throwaway.*false\nengine:facts set exit 125: throwaway integration task exited 1 without printing "ready [^"]+" on stderr\.\n$/,
+        )
+      }
     }
+    await writeTasks(`bash no-ready-fail.sh`)
+    await Deno.writeTextFile(`${cwd}/no-ready-fail.sh`, `printf 'boom' >&2\nexit 2`)
+    const failed = await factExec(task, options)
+    expect(failed.success).toBe(false)
+    expect(failed.code).toBe(125)
+    expect(failed.stderr).toMatch(
+      /\nboom\nengine:facts set exit 125: throwaway integration task exited 2 without printing "ready [^"]+" on stderr\.\n$/,
+    )
     await writeTasks(`bash wait.sh`)
     await Deno.writeTextFile(`${cwd}/pid`, ``)
     await Deno.writeTextFile(
@@ -123,6 +140,45 @@ Deno.test(`#2597 only clean integration facts provision isolated services, once 
     Deno.env.set(`PATH`, path)
     if (password === undefined) Deno.env.delete(`DB_PASS`)
     else Deno.env.set(`DB_PASS`, password)
+    await Deno.remove(cwd, { recursive: true })
+  }
+})
+
+Deno.test(`passing integration facts keep exit 0 with or without the ready line`, async () => {
+  const cwd = await Deno.makeTempDir({ dir: `/tmp` })
+  try {
+    const task = [`deno`, `task`, `test:integration`]
+    const options = {
+      signal: AbortSignal.timeout(PATIENCE_MS),
+      cwd,
+      slow: true,
+      clean: true as const,
+    }
+    const writeTask = (throwaway: string) =>
+      Deno.writeTextFile(
+        `${cwd}/deno.json`,
+        JSON.stringify({ tasks: { "test:integration:throwaway": throwaway } }),
+      )
+
+    await writeTask(`bash no-ready-pass.sh`)
+    await Deno.writeTextFile(`${cwd}/no-ready-pass.sh`, `echo "ok | 2 passed"\necho "note" >&2`)
+    const withoutReady = await factExec(task, options)
+    expect(withoutReady.success).toBe(true)
+    expect(withoutReady.code).toBe(0)
+    expect(withoutReady.stdout).toBe(`ok | 2 passed\n`)
+    expect(withoutReady.stderr).toMatch(/no-ready-pass\.sh\nnote\n$/)
+
+    await writeTask(`bash ready-pass.sh`)
+    await Deno.writeTextFile(
+      `${cwd}/ready-pass.sh`,
+      `echo "ready $FACT_INTEGRATION_ID" >&2\necho "ok | 3 passed"\necho "note" >&2`,
+    )
+    const withReady = await factExec(task, options)
+    expect(withReady.success).toBe(true)
+    expect(withReady.code).toBe(0)
+    expect(withReady.stdout).toBe(`ok | 3 passed\n`)
+    expect(withReady.stderr).toMatch(/ready-pass\.sh\nnote\n$/)
+  } finally {
     await Deno.remove(cwd, { recursive: true })
   }
 })
@@ -296,11 +352,15 @@ esac`,
       `fast: echo original\nslow: bash '${dir}/wait.sh'\n`,
     )
     const script = new URL(`./engine-facts.ts`, import.meta.url).pathname
+    // Without DENO_DIR, Deno looks for its cache in the temporary HOME and downloads every dependency.
+    const info = await new Deno.Command(Deno.execPath(), { args: [`info`, `--json`] }).output()
+    const { denoDir } = JSON.parse(new TextDecoder().decode(info.stdout))
     const child = new Deno.Command(Deno.execPath(), {
       args: [`run`, `--no-prompt`, `-E`, `-R`, `-W`, `--allow-run`, script, `7`, factsFile],
       cwd: dir,
       env: {
         HOME: dir,
+        DENO_DIR: denoDir,
         INIT_CWD: dir,
         PATH: `${bin}:${Deno.env.get(`PATH`)!}`,
         ENGINE_OWNER: `acme`,
@@ -323,6 +383,7 @@ esac`,
       expect(stderr).toContain(`fact slow: start`)
       expect(stderr).toContain(`fact slow: stopped`)
       expect(stderr).toContain(`stopped; saved proofs: fast`)
+      expect(stderr).not.toContain(`Download`)
       expect(await retryStore(dir, 7).take()).toContain(`original`)
     } finally {
       try {

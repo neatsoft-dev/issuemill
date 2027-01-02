@@ -23,6 +23,7 @@ export function fakeEngineDependencies(
   return {
     addProject: missing(`addProject`),
     answer: missing(`answer`),
+    answerWeeklyIdea: missing(`answerWeeklyIdea`),
     messageRun: missing(`messageRun`),
     projectGroupOf: missing(`projectGroupOf`),
     requestTestPush: missing(`requestTestPush`),
@@ -34,6 +35,7 @@ export function fakeEngineDependencies(
     setAccountPause: missing(`setAccountPause`),
     setCeiling: missing(`setCeiling`),
     setGroupLimit: missing(`setGroupLimit`),
+    setGroupPause: missing(`setGroupPause`),
     setLeadLimit: missing(`setLeadLimit`),
     setLoadLimits: missing(`setLoadLimits`),
     setPause: missing(`setPause`),
@@ -47,6 +49,7 @@ export function fakeEngineDependencies(
     setWorkstationCpu: missing(`setWorkstationCpu`),
     stopRun: missing(`stopRun`),
     undoAnswer: missing(`undoAnswer`),
+    undoWeeklyIdea: missing(`undoWeeklyIdea`),
     ...over,
   }
 }

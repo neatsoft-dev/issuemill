@@ -626,6 +626,30 @@ Deno.test(`a red wip check beside full ones counts unless its run was only cance
   }
 })
 
+Deno.test(`#2169 a wip failure its green restart replaced is recorded as green`, async () => {
+  const full = { context: CI, state: `SUCCESS`, targetUrl: pipelineUrl(40) }
+  const { rows } = await pass(candidate(), (gh, ci) => {
+    gh.mergeViews.set(
+      PR,
+      view({ statusCheckRollup: [full, red(`ci/woodpecker/pr/wip`, 39)] }),
+    )
+    ci.pipelines.set(`3/39`, {
+      commit: HEAD,
+      status: `failure`,
+      workflows: [{
+        name: `wip`,
+        state: `failure`,
+        children: [{ name: `clone`, state: `failure`, id: 7 }],
+      }],
+    })
+    ci.pipelines.set(`3/40`, { commit: HEAD, status: `success`, parent: 39 })
+    ci.logs.set(`3/39/7`, [`fatal: Could not resolve host: github.com`])
+  })
+  const row = only(rows)
+  expect(row.facts.checks).toBe(Checks.Green)
+  expect(row.did).toEqual(row.next)
+})
+
 Deno.test(`what the shared read does not say stays unknown`, async () => {
   const node = {
     title: `feat: thing`,
@@ -940,4 +964,23 @@ Deno.test(`#2580 the steps page ignores retired browser failures`, async () => {
     )
   })
   expect(only(rows).facts.checks).toBe(Checks.Green)
+})
+
+Deno.test(`#3271 a pull request that awaits its approval check is the owner's to move`, async () => {
+  const checks = { ...NO_RULE, merging: true, approvals: [`change-approval`] }
+  const { rows } = await pass(candidate({ checks }), (gh) => {
+    gh.mergeViews.set(
+      PR,
+      view({
+        statusCheckRollup: [{ name: CI, conclusion: `SUCCESS` }, {
+          name: `change-approval`,
+          conclusion: `FAILURE`,
+        }],
+      }),
+    )
+  })
+  const row = only(rows)
+  expect(row.facts.checks).toBe(Checks.Approval)
+  expect(row.next).toEqual({ step: Step.AskOwner, waitFor: null })
+  expect(row.did).toEqual(row.next)
 })

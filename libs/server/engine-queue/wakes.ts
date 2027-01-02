@@ -17,7 +17,8 @@ import { readBoundedJson } from "@spy4x/net/bounded-body"
 import { pooledMap } from "@std/async"
 import { type } from "arktype"
 import { stringList } from "@server/engine-overview/json.ts"
-import { escape, install } from "@server/engine-settings/install.ts"
+import { isRepo } from "../../domain/engine/machine-names.ts"
+import { escape, install, issuemillRepo } from "@server/engine-settings/install.ts"
 import { handoffWith } from "./answered.ts"
 import { newItem, READ_POOL, type Rows } from "./build.ts"
 import type { GitHub } from "./github.ts"
@@ -214,7 +215,10 @@ const isOut = (versions: typeof JsrMeta.infer[`versions`], version: string) =>
  * ({@link jsrVersions}) counts as not published. A release is only out at its own version, so no
  * newer one counts here.
  */
-async function jsrPublished(host: Pick<SignalHost, `fetch`>, ref: string): Promise<boolean> {
+export async function jsrPublished(
+  host: Pick<SignalHost, `fetch`>,
+  ref: string,
+): Promise<boolean> {
   const read = await jsrVersions(host, ref)
   return read !== null && isOut(read.versions, read.version)
 }
@@ -908,7 +912,11 @@ export async function mainPipeline(
     if (!token) return null
     const found = await pipelineRepo(host, token, repo)
     if (found instanceof type.errors) return null
-    if (requests && found.full_name === `${install().owner}/issuemill`) {
+    if (
+      requests && found.full_name &&
+      (found.full_name === `${install().owner}/issuemill` ||
+        isRepo(found.full_name, issuemillRepo()))
+    ) {
       await requests(repo, found.id, token).catch(() => {})
     }
     const path = `repos/${found.id}/pipelines?event=push&branch=main&perPage=10`
@@ -938,13 +946,20 @@ export async function mainPipeline(
       [`pending`, `running`, `success`].includes(current.status)
     ) {
       let fresh: ReturnType<typeof readMain> | undefined
-      for (const run of stale) {
+      // Until the tip is green, the oldest build runs on: merges faster than CI would otherwise
+      // cancel each one in turn, and main would never get a result.
+      let spare = current.status !== `success`
+      for (const run of stale.toReversed()) {
         const detail = `repos/${found.id}/pipelines/${run.number}`
         const build = MainBuild(await woodpecker(host, token, detail).catch(() => null))
         if (
           build instanceof type.errors || build.number !== run.number ||
           build.commit !== run.commit
         ) continue
+        if (spare) {
+          spare = false
+          continue
+        }
         fresh ??= readMain(repo, true)
         if ((await fresh)?.tip !== main.tip) break
         await woodpecker(host, token, `${detail}/cancel`, `POST`).catch(() => null)
@@ -987,6 +1002,9 @@ const Push = type({
 export function checkRequests(
   host: ConditionHost,
   github: Pick<GitHub, `mergeView`>,
+  requiredChecks?: (
+    repo: string,
+  ) => readonly string[] | undefined | Promise<readonly string[] | undefined>,
 ) {
   let seen = new Set<number>()
   return async (repo: string, id: number, token: string) => {
@@ -1024,12 +1042,17 @@ export function checkRequests(
         ) return true
       }
       const view = await github.mergeView(`${repo}#${edit.ref.split(`/`)[2]}`)
+      const required = await requiredChecks?.(repo)
+      const needsWoodpecker = !required || required.includes(`ci/woodpecker/pr/ci`)
       if (
         view.author?.login !== install().owner || view.isCrossRepository ||
         view.state !== `OPEN` || view.isDraft || view.title.startsWith(`[WIP]`) ||
         view.headRefOid !== edit.commit ||
         `${view.headRefName}:${view.baseRefName}` !== edit.refspec ||
-        view.statusCheckRollup?.some(({ context }) => context === `ci/woodpecker/pr/ci`)
+        view.statusCheckRollup?.some(({ context, name }) =>
+          context === `ci/woodpecker/pr/ci` ||
+          (!needsWoodpecker && required.includes(`ci`) && (name ?? context) === `ci`)
+        )
       ) return true
       return !!await woodpecker(host, token, `${base}/${source?.number ?? edit.number}`, `POST`)
     }, false)

@@ -19,6 +19,7 @@
  */
 import { type } from "arktype"
 import { isRepo } from "../../domain/engine/machine-names.ts"
+import { issuemillRepo } from "@server/engine-settings/install.ts"
 import {
   type ConditionHost,
   PIPELINE_PAGES,
@@ -647,6 +648,8 @@ const RED = [`failure`, `error`, `killed`]
 export const Pipeline = type({
   "created?": `number.integer > 0`,
   "commit?": `string`,
+  /** The number of the pipeline this one restarted; 0 or absent when it is no restart. */
+  "parent?": `number.integer`,
   status: `string`,
   /** When it started and finished, in Unix seconds; 0 or absent when it did not. */
   "started?": `number`,
@@ -798,7 +801,7 @@ export function hostCiPipelines(host: ConditionHost): CiPipelines {
         const flows = run.workflows ?? []
         // Cleanup cancels pipelines, so it takes only the workflow names it knows as full.
         const workflows = flows.filter(({ name }) =>
-          isRepo(repo)
+          isRepo(repo, issuemillRepo())
             ? name === `ci`
             : cleanup
             ? name === `ci` || name === `ci-browser`
@@ -943,6 +946,23 @@ export function canceledWip(run: Pipeline, head: string): boolean {
   // A queued run can be canceled before it starts. Otherwise rule out a timeout.
   return started === 0 ||
     (!!started && started > 0 && !!finished && finished >= started && !!timeout && timeout > 0)
+}
+
+/** Whether the wip run `ref` of this head failed, and each failed step's log shows a network fault. */
+export async function networkWip(
+  ci: CiPipelines,
+  ref: PipelineRef,
+  run: Pipeline,
+  head: string,
+): Promise<boolean> {
+  const steps = redSteps(run)
+  if (run.commit !== head || steps.length === 0) return false
+  if (!run.workflows?.every((flow) => flow.name === `wip`)) return false
+  for (const { id } of steps) {
+    const lines = id === undefined ? null : await ci.stepLog(ref, id)
+    if (!lines || classifyLog(lines).fault !== `network`) return false
+  }
+  return true
 }
 
 /** What to do about a red pipeline. */

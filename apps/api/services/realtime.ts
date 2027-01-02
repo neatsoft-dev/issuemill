@@ -221,6 +221,9 @@ const ENGINE_ERROR_CODES: Record<
   LOAD_LIMITS_CHANGED: "conflict",
   PRIORITIES_INVALID: "bad_request",
   PRIORITIES_CHANGED: "conflict",
+  WEEKLY_IDEA_INVALID: "bad_request",
+  WEEKLY_IDEA_NOT_FOUND: "not_found",
+  WEEKLY_IDEA_ANSWERED: "conflict",
 }
 
 /** The REST routes' names for the idempotency refusals, so both transports give one reason. */

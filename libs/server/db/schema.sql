@@ -2767,9 +2767,8 @@ CREATE TABLE queue_items (
     -- The repository's name, `seed` for `spy4x/seed#3`: the project whose lead limit applies.
     project TEXT NOT NULL,
     title TEXT NOT NULL,
-    -- What put it in the queue: `p1`, `p1-tooling`, `tooling`, `milestone:<title>`, `backlog`,
-    -- `backlog:p4-low`, `backlog:p5-someday` or `unblock:<owner/repo#n>` (an issue that item waits
-    -- on, taken first).
+    -- What put it in the queue: `p1`, `p1-tooling`, `tooling`, `milestone:<title>`, `backlog` or
+    -- `unblock:<owner/repo#n>` (an issue that item waits on, taken first).
     source TEXT NOT NULL,
     -- Lowest first; 0 for an unblock item.
     rank INT4 NOT NULL,
@@ -2948,7 +2947,9 @@ CREATE TABLE queue_projects (
     -- The repository's current `owner/name` as GitHub last answered it for `repo_id`; NULL until read.
     repo_name TEXT,
     -- Restart a failed main push build once on a known passing fault before filing a fix.
-    restart_main BOOLEAN NOT NULL DEFAULT FALSE
+    restart_main BOOLEAN NOT NULL DEFAULT FALSE,
+    -- The checks that stay red until a named person approves a PR's head.
+    approval_checks TEXT[] NOT NULL DEFAULT '{}'
 );
 
 -- The mirror views that read the new engine's tables too (migrations
@@ -3677,6 +3678,16 @@ CREATE TABLE engine_account_holds (
 -- here.
 CREATE TABLE engine_account_pauses (
     account TEXT PRIMARY KEY CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
+    reason TEXT NOT NULL CHECK (reason <> ''),
+    until TIMESTAMPTZ(3),
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
+-- The owner's pause of one group (docs/engine-pause.md, "Pause a group"): no run of its projects or
+-- accounts starts before `until`, or before it is resumed when `until` is NULL.
+CREATE TABLE engine_group_pauses (
+    group_id UUID PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
     reason TEXT NOT NULL CHECK (reason <> ''),
     until TIMESTAMPTZ(3),
     updated_by INT4 NOT NULL,
@@ -4600,3 +4611,46 @@ CREATE TABLE departed_group_cohorts (
     CONSTRAINT departed_group_cohorts_week_check CHECK (week >= 0),
     CONSTRAINT departed_group_cohorts_groups_check CHECK (groups > 0)
 );
+
+-- Weekly messages: what shipped during the previous engine week, and up to ten low-priority ideas
+-- for the owner to approve or skip (spy4x/issuemill#3442). Distinct from Seed's `weekly_digests`
+-- email digest table. See migration t_2027_01_01_132000_weekly_messages.sql.
+CREATE TABLE weekly_messages (
+    id UUID PRIMARY KEY,
+    week_start DATE NOT NULL UNIQUE,
+    week_end DATE NOT NULL,
+    since TIMESTAMPTZ(3) NOT NULL,
+    until TIMESTAMPTZ(3) NOT NULL,
+    shipped JSONB NOT NULL,
+    created_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    pushed_at TIMESTAMPTZ(3)
+);
+
+CREATE INDEX weekly_messages_by_week ON weekly_messages (week_start DESC, id DESC);
+
+CREATE TABLE weekly_message_ideas (
+    id UUID PRIMARY KEY,
+    message_id UUID NOT NULL REFERENCES weekly_messages (id) ON DELETE CASCADE,
+    position INT2 NOT NULL CHECK (position >= 0),
+    issue TEXT NOT NULL CHECK (issue ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$'),
+    project TEXT NOT NULL,
+    title TEXT NOT NULL,
+    excerpt TEXT NOT NULL,
+    url TEXT NOT NULL,
+    priority TEXT NOT NULL CHECK (priority IN ('p4-low', 'p5-someday')),
+    decision TEXT CHECK (decision IS NULL OR decision IN ('approve', 'skip')),
+    decided_at TIMESTAMPTZ(3),
+    decided_by INT4 REFERENCES users (id) ON DELETE SET NULL,
+    skip_until TIMESTAMPTZ(3),
+    sync_status TEXT CHECK (sync_status IS NULL OR sync_status IN ('pending', 'applied', 'failed')),
+    sync_action TEXT CHECK (sync_action IS NULL OR sync_action IN ('approve', 'undo_approve')),
+    sync_error TEXT,
+    synced_at TIMESTAMPTZ(3),
+    UNIQUE (message_id, issue),
+    UNIQUE (message_id, position)
+);
+
+CREATE INDEX weekly_message_ideas_by_issue ON weekly_message_ideas (lower(issue), id DESC);
+CREATE INDEX weekly_message_ideas_pending_sync
+    ON weekly_message_ideas (id)
+    WHERE sync_status = 'pending';

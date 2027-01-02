@@ -1319,15 +1319,24 @@ Deno.test(`the real early check refuses a push and prints the migration move and
       await Deno.copyFile(new URL(`../${path}`, import.meta.url), `${repo.work}/${path}`)
     }
     const migrations = `libs/server/db/migrations`
+    await onMain(repo, [`${migrations}/t_2026_10_26_000001_base.sql`])
     await onMain(repo, [`${migrations}/t_2026_10_28_000001_latest.sql`])
-    await repo.git([`switch`, `-qc`, `feature`])
-    await commitFiles(repo, [`${migrations}/t_2026_10_27_000001_new.sql`, `docs/sub/guide.md`])
-    await Deno.writeTextFile(`${repo.work}/docs/sub/guide.md`, `# Title\n${"a ".repeat(50)}b`)
+    await repo.git([`switch`, `-qc`, `feature`, `HEAD^`])
+    await commitFiles(repo, [`docs/sub/guide.md`])
+    const guide = `${repo.work}/docs/sub/guide.md`
+    await Deno.writeTextFile(guide, `# Title\n${"a ".repeat(50)}b`)
+    const docs = await repo.git([`push`, `origin`, `feature`])
+    expect(docs.code).not.toBe(0)
+    expect(docs.output).toContain(`docs/sub/guide.md:2`)
+    expect(await repo.calls()).toEqual([])
+
+    await Deno.writeTextFile(guide, `# Title\n${"a ".repeat(49)}ab`)
+    await commitFiles(repo, [`${migrations}/t_2026_10_27_000001_new.sql`])
     const push = await repo.git([`push`, `origin`, `feature`])
     expect(push.code).not.toBe(0)
-    expect(push.output).toContain(
-      `rename it to t_YYYY_MM_DD_HHMMSS_new.sql`,
-    )
-    expect(push.output).toContain(`docs/sub/guide.md:2`)
+    expect(push.output).toContain(`sorts before t_2026_10_28_000001_latest.sql`)
+    expect(push.output).toContain(`rename it to t_2026_10_28_000002_new.sql`)
+    expect(push.output).not.toContain(`docs/sub/guide.md:2`)
     expect(await repo.installs()).toEqual([])
+    expect(await repo.calls()).toEqual([])
   }))

@@ -44,7 +44,9 @@ Deno.test(`every engine unit that runs gh signs in from the token file, which ne
     `issuemill-engine-docs.service`,
     `issuemill-engine-import.service`,
     `issuemill-engine-report.service`,
+    `issuemill-engine-review.service`,
     `issuemill-engine-update.service`,
+    `issuemill-engine-weekly.service`,
     `issuemill-website-numbers.service`,
   ])
   for (const unit of units) {

@@ -14,7 +14,15 @@ import { stringList } from "@server/engine-overview/json.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { ownerRepo } from "@server/engine-settings/install.ts"
 import { asIs, type Canon } from "./aliases.ts"
-import { type BlockerStates, queueable, readStates, type Rows, waitingByRank } from "./build.ts"
+import {
+  type BlockerStates,
+  queueable,
+  readStates,
+  type ReplacementCache,
+  resolveReplacements,
+  type Rows,
+  waitingByRank,
+} from "./build.ts"
 import { type BlockerState, type GitHub, READ_POOL } from "./github.ts"
 import { OWNER_LABELS } from "./owner-held.ts"
 import { type QueueItem, QueueStatus } from "./queue.ts"
@@ -246,11 +254,47 @@ export async function releaseWaiting(
   facts: WaitFacts,
   repeats: ReadonlyMap<string, Repeat> = new Map(),
 ): Promise<{ lines: string[]; facts: WaitFacts }> {
-  const { moving, blockers: { states } } = facts
-  const focus = new Set(moving.focus.map((repo) => repo.toLowerCase()))
-  const initial = repeats.size ? judgeWaits(moving, facts.blockers) : null
-  const waiting = waitingByRank(rows)
+  const cache: ReplacementCache = new Map()
+  const focus = new Set(facts.moving.focus.map((repo) => repo.toLowerCase()))
+  const focusWaiting = waitingByRank(rows)
     .filter((item) => focus.has(repoOf(item.issue).toLowerCase()))
+  const extraStates = new Map<string, BlockerState>()
+  const failed = new Map(facts.blockers.failed)
+  const addedByItem: { item: QueueItem; added: string[] }[] = []
+  for (const item of focusWaiting) {
+    const resolved = await resolveReplacements(
+      github,
+      item.issue,
+      item.waitsOn,
+      facts.blockers.states,
+      facts.moving.canon,
+      cache,
+    )
+    for (const [key, state] of resolved.states) extraStates.set(key, state)
+    if (resolved.changed) {
+      item.waitsOn = resolved.refs
+      rows.changed.add(item.issue)
+    }
+    if (resolved.unread) failed.set(item.issue, `gh could not read ${resolved.unread}`)
+    if (resolved.added.length > 0) addedByItem.push({ item, added: resolved.added })
+  }
+  facts = extraStates.size > 0 ? await addStates(github, facts, extraStates) : facts
+  if (addedByItem.length > 0) {
+    const checks = pooledMap(READ_POOL, addedByItem, async ({ item, added }) => {
+      for (const ref of added) {
+        const state = facts.blockers.states?.get(ref.toLowerCase())
+        if (!state || !state.open || state.updatedAt !== undefined) continue
+        const next = await queuedNext(github, facts.moving, ref, state, item.issue)
+        if (next === undefined) failed.set(item.issue, `gh could not read ${ref}`)
+        else if (next) failed.set(item.issue, `the next pass queues ${ref}`)
+      }
+    })
+    await Array.fromAsync(checks)
+  }
+  facts = { ...facts, blockers: { ...facts.blockers, failed } }
+  const { moving, blockers: { states } } = facts
+  const initial = repeats.size ? judgeWaits(moving, facts.blockers) : null
+  const waiting = focusWaiting
     .map((item) => ({
       item,
       stuck: initial && item.waitsOn.some((ref) => initial.resumes(ref, item.issue))
@@ -298,7 +342,7 @@ export async function releaseWaiting(
     if (next.length === 0) break
     move(waiting, QueueStatus.Waiting, () => true)
     for (const item of next) read.add(item)
-    const named = await readNamed(github, rows, facts, next)
+    const named = await readNamed(github, rows, facts, next, cache)
     facts = named.facts
     lines.push(...named.lines)
   }
@@ -413,6 +457,7 @@ async function readNamed(
   rows: Rows,
   facts: WaitFacts,
   items: readonly QueueItem[],
+  cache: ReplacementCache,
 ): Promise<{ facts: WaitFacts; lines: string[] }> {
   const { canon } = facts.moving
   const failed = new Map(facts.blockers.failed)
@@ -439,8 +484,28 @@ async function readNamed(
     ),
     github,
   )
-  const known = await addStates(github, facts, states ?? new Map())
-  const checks = pooledMap(READ_POOL, found, async ({ item, more }) => {
+  let known = await addStates(github, facts, states ?? new Map())
+  const extraStates = new Map<string, BlockerState>()
+  const resolvedFound: { item: QueueItem; more: string[] }[] = []
+  for (const { item, more } of found) {
+    const resolved = await resolveReplacements(
+      github,
+      item.issue,
+      more,
+      known.blockers.states,
+      canon,
+      cache,
+    )
+    for (const [key, state] of resolved.states) extraStates.set(key, state)
+    if (resolved.unread) failed.set(item.issue, `gh could not read ${resolved.unread}`)
+    const stored = new Set(item.waitsOn.map((ref) => canon(ref).toLowerCase()))
+    resolvedFound.push({
+      item,
+      more: resolved.refs.filter((ref) => !stored.has(ref.toLowerCase())),
+    })
+  }
+  if (extraStates.size > 0) known = await addStates(github, known, extraStates)
+  const checks = pooledMap(READ_POOL, resolvedFound, async ({ item, more }) => {
     for (const ref of more) {
       const state = known.blockers.states?.get(ref.toLowerCase())
       const next = state && await queuedNext(github, known.moving, ref, state, item.issue)
@@ -646,12 +711,22 @@ export async function holdsStart(
   if (refs.length === 0) return { held: [] }
   const read = await github.blockerStates(refs).catch(() => null)
   if (!read) return { unread: refs[0] }
-  const { moving, blockers } = await addStates(github, facts, read)
+  const resolved = await resolveReplacements(
+    github,
+    issue,
+    refs,
+    read,
+    facts.moving.canon,
+    new Map(),
+  )
+  if (resolved.unread) return { unread: resolved.unread }
+  const allStates = resolved.states.size > 0 ? new Map([...read, ...resolved.states]) : read
+  const { moving, blockers } = await addStates(github, facts, allStates)
   const judge = judgeWaits(moving, blockers, issue)
   const held: string[] = []
   let resume: string | undefined
-  for (const ref of refs) {
-    const state = read.get(ref.toLowerCase())
+  for (const ref of resolved.refs) {
+    const state = allStates.get(ref.toLowerCase())
     if (!state) return { unread: ref }
     if (judge.hold(ref, issue)) {
       held.push(ref)

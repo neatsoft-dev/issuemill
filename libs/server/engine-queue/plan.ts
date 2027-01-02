@@ -14,10 +14,6 @@ import { repoOf } from "./refs.ts"
 
 /** Labels that keep an issue out of the queue everywhere. */
 const NEVER = [`manual`, `needs-decision`, `in-progress`]
-/** The backlog's levels after `p3-medium`, in the order they are planned. */
-const LATER = [`p4-low`, `p5-someday`]
-/** The sources of {@link LATER}'s levels: a stored order never moves them ahead of the rest. */
-const BACKLOG_LATER = LATER.map((level) => `backlog:${level}`)
 /** Sources that stay ahead of every other candidate, in this order, whatever an order says. */
 const FIRST = [`p1`, `p1-tooling`]
 /** A plan this old is made again, whatever changed. */
@@ -82,8 +78,8 @@ const oldestFirst = <T extends { createdAt: string }>(list: readonly T[]) =>
  * `milestone:<title>` when in the milestone planned below; `p2-high` tooling fixes; the
  * due-first milestone that still has an issue not settled (later ones when it has none); only
  * when no milestone has such an issue, the focus repository's backlog: issues in no milestone at
- * `p2-high`, `p3-medium` or no priority (source `backlog`), then `p4-low` (`backlog:p4-low`),
- * then `p5-someday` (`backlog:p5-someday`). An issue in a milestone
+ * `p2-high`, `p3-medium` or no priority (source `backlog`). `p4-low` and `p5-someday` wait for
+ * the owner outside a milestone. An issue in a milestone
  * that is not the current one is never planned. `settled` holds the issues no run can take now
  * ({@link settledIssues}); `ours` the issues whose `in-progress` label is passed over
  * (`resumable` in `stale.ts`).
@@ -139,22 +135,15 @@ export function buildPlan(
     return plan
   }
   const backlog = oldestFirst(focus.issues).filter((issue) =>
-    issue.milestone === null && fits(focus.repo, issue)
+    issue.milestone === null && fits(focus.repo, issue) &&
+    !hasLabel(issue, `p4-low`) && !hasLabel(issue, `p5-someday`)
   )
-  const level = (issue: Issue) => {
-    const priority = issue.labels.find((label) => /^p\d-/.test(label.name))?.name
-    return priority === undefined ? 0 : LATER.indexOf(priority) + 1
-  }
-  const sources = [`backlog`, ...BACKLOG_LATER]
-  for (const rank of [0, 1, 2]) {
-    for (const issue of backlog) if (level(issue) === rank) add(focus.repo, issue, sources[rank])
-  }
+  for (const issue of backlog) add(focus.repo, issue, `backlog`)
   return plan
 }
 
 /**
- * `plan` in groups: `p1-critical` (`p1`), then `p1-tooling`, then the rest, then the backlog's
- * `p4-low` (`backlog:p4-low`), then its `p5-someday` (`backlog:p5-someday`). Within each group the
+ * `plan` in groups: `p1-critical` (`p1`), then `p1-tooling`, then the rest. Within each group the
  * issues `order` names come first, in that order, then the others in their own order. A ref in
  * `order` that is not in `plan` is ignored: an order never adds an issue.
  */
@@ -164,8 +153,7 @@ export function ordered<T extends Candidate>(
 ): T[] {
   const group = (c: Candidate) => {
     const first = FIRST.indexOf(c.source)
-    if (first !== -1) return first
-    return FIRST.length + 1 + BACKLOG_LATER.indexOf(c.source)
+    return first === -1 ? FIRST.length : first
   }
   const at = (c: Candidate) => {
     const index = order.indexOf(c.issue)

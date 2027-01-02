@@ -318,6 +318,8 @@ export interface EngineRunList {
  */
 export interface ProjectListRow {
   name: string
+  /** Verified current short display name when different from `name` after a rename. */
+  displayName?: string
   /** Its runs going now. */
   running: number
   /** The project cap. Zero, including a missing row, means unlimited. */
@@ -455,8 +457,8 @@ export interface EngineQueueItem {
   status: string
   /**
    * Why the planner queued the item where it is (`engine_queue.source`): `p1`, `p1-tooling`,
-   * `tooling`, `milestone:<title>`, `backlog`, `backlog:p4-low`, `backlog:p5-someday`,
-   * `unblock:<issue>` or `unfinished`; empty when nothing set one.
+   * `tooling`, `milestone:<title>`, `backlog`, `unblock:<issue>` or `unfinished`; empty when
+   * nothing set one.
    */
   source: string
   reason: string | null
@@ -549,6 +551,11 @@ export interface OverviewBanner {
    * older copy: Now shows no end.
    */
   pausedUntil?: string | null
+  /**
+   * When GitHub takes the engine's requests again, as an ISO time; `null` while it does. Absent from
+   * an older server or the device's older copy.
+   */
+  githubUntil?: string | null
   /** Today's spend in micros, millionths of a dollar ({@link AdminOverview.todayMicros}). */
   todayMicros: number
   /**

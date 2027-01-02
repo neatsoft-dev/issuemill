@@ -167,12 +167,14 @@ const NOT_OLD_QUEUE = [
   `parked`,
   `stops`,
   `repoGroups`,
+  `groupPauses`,
   `accountHolds`,
   `groupHolds`,
   `endedRuns`,
   `loadLimits`,
   `handoffs`,
   `ranking`,
+  `standstill`,
 ] as const satisfies readonly (keyof Inputs)[]
 
 /** The fields of {@link Inputs} the old queue's rows, releases and red mains fill. */

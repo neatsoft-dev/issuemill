@@ -135,12 +135,23 @@ the skip stays off and the red main files as the table's first row says.
   issue or PR by anyone else never counts, so nobody else can silence the filer. A list that
   cannot be read files, with one line.
 
-A red main whose pipeline a fix issue closed lately is not filed again. Such an issue covers the
-red main when the owner opened it, its title starts
-with either prefix, it closed in the last 24 hours
-and its body has the line `- Pipeline: <the red pipeline's address>` (the line `- Newest red commit:
-<sha>` when no check named a link), compared as a whole line, so `.../pipeline/2797/1` never matches
-`.../pipeline/27971/1`. When no open fix issue is adopted, the step first reads by number
+A red main whose pipeline a fix issue closed lately is not filed again. Fix issues record exact
+per-check evidence lines (`- Check: <name> at <sha>: <url>`) when failed checks are known. Such an
+issue covers the red main when the owner opened it, its title starts with either prefix, it closed
+in the last 24 hours, and either:
+
+- its body has the line `- Pipeline: <the red pipeline's address>` (or `- Newest red commit: <sha>`
+  when no check named a link), compared as a whole line so `.../pipeline/2797/1` never matches
+  `.../pipeline/27971/1`, and—when the issue has `- Check:` lines and the red main lists checks—
+  every remaining failed check has its exact `- Check:` line in the body; or
+- every remaining failed check has a link, appears verbatim as a `- Check: <name> at <sha>: <url>`
+  line in the body, and has an unfinished replacement (`PENDING` or `EXPECTED`) on a newer commit of
+  the default branch.
+
+Workflow run IDs alone are never compared, so a retry with a new job ID, a different run, a new
+failing job, a failed replacement, or inconclusive evidence (such as a missing link) files a new
+issue. A pending replacement cannot defer a repair past the 24-hour close window. When no open fix
+issue is adopted, the step first reads by number
 the fix issues in `red_main_streaks`, of the open streak and of the streaks that ended in the last
 24 hours, newest streak first, and takes the first that covers. A read by number works under a
 repository's old name. When none covers, it searches the owner's 30 newest closed issues for each
@@ -148,7 +159,8 @@ prefix (`gh issue list --state closed`, under the repository's current name, sor
 creation) and takes the covering one with the highest number. The covering issue is the row's issue,
 nothing is filed and the step logs one line; the next pass finds it again for as long as it closed
 less than 24 hours ago. This covers a fix just merged, which closed its issue while main stays red
-until the fix's own pipeline passes, and a main whose deciding commit falls back to an old red
+until the fix's own pipeline passes, a multi-job run whose first job passed while a remaining job's
+replacement is still pending, and a main whose deciding commit falls back to an old red
 pipeline while a cron pipeline on the new head still runs, after the green main closed the fix issue
 and deleted the row. A newer failed pipeline, on
 any commit, files a new issue. A streak's issue that
@@ -219,3 +231,38 @@ before the colon), in any letter case.
 
 A recipe, a version, a manifest or a list that cannot be read, or a write GitHub refuses, is a log
 line, and the next library or app is still checked.
+
+### Linked libraries
+
+An app can link an unreleased library commit: its `linked.txt` names one library and full commit a
+line ([development.md](development.md)). While that file is on main, the app cannot be deployed or
+released, so the dispatcher returns it to published versions
+(`libs/server/engine-queue/library-unlink.ts`). At most once an hour, with the pause and the hour as
+in Seed syncs, it reads `linked.txt` on the default branch of each live project's repository whose
+owner is the installation's. It runs beside the passes, because an install takes minutes. When the
+dispatcher stops, it starts no new command and waits for the running one to end.
+
+A linked library is the repository of the same name and owner. It is ready when the tag of its
+newest version on JSR contains the linked commit and every package of its release recipe is on JSR
+at that version. Until every linked library is ready, nothing is filed or opened and the step logs
+why.
+
+Then the step files `Return to published library versions`, labelled `enhancement` and
+`p1-tooling`, unless the owner has one open with a line that starts with `<!-- library-unlink`. A
+closed one that names the same commits means no: nothing is filed again until the links change.
+From main, in a scratch worktree, it runs `sh infra/scripts/linked.sh fetch`, then `deno task unlink
+<library>=<version>` with every library, then `deno install --frozen`. It commits, pushes the branch
+`chore/library-bump-<n>`, never forced, and opens one `[WIP]` pull request that closes issue `n`. The
+engine's own pull request does not hold its issue, so a lead takes it, reviews it and merges it.
+
+- **The same commits are still linked:** the open pull request stays as it is, and a later release
+  does not change it. A branch pushed without a pull request gets one.
+- **Main is linked to another commit meanwhile:** the pull request conflicts in `linked.txt`, so it
+  cannot merge and remove the new link. Once a release contains the new commit, the step makes the
+  change again from main and adds it to the same branch. A branch that also has someone else's
+  commits is left alone.
+- **Nothing is pushed** while the issue is `in-progress`, has a fresh claim comment or is closed by
+  another open pull request of the owner's, or after the branch's pull request was closed or merged.
+
+A read, a command or a write that fails is a log line, and the next app is still checked. The next
+hour tries again.

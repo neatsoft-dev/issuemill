@@ -27,12 +27,11 @@ export interface RunAsk {
 const filled = (text: string | null | undefined) => text?.trim() ? text : null
 
 /**
- * The asks `run`'s answer holds: a `blocked` run's valid `decision`, a non-blank `needs_owner`
- * unless a decision was found, and a non-blank `injection`. Each names the run's issue, null for a
- * run without one. The project is the issue's repository, and
- * the run's folder only for a run without an issue. Every ask is sourced `run:<run id>`: answering
- * a decision queues the item blocked on that run again (`engine-queue/answered.ts`). A question
- * longer than an ask holds is cut, never dropped.
+ * The asks `run`'s answer holds: a `blocked` run's valid `decision`, or a non-blank `needs_owner`
+ * unless a decision was found. Each names the run's issue, null for a run without one. The project
+ * is the issue's repository, and the run's folder only for a run without an issue. Every ask is
+ * sourced `run:<run id>`: answering a decision queues the item blocked on that run again
+ * (`engine-queue/answered.ts`). A question longer than an ask holds is cut, never dropped.
  */
 export function runAsks(run: Run): RunAsk[] {
   const base = {
@@ -46,12 +45,10 @@ export function runAsks(run: Run): RunAsk[] {
   const answer = readRunResult(run.result)
   const decision = run.status === RunStatus.Blocked ? answer?.decision ?? null : null
   const needsOwner = filled(answer?.needs_owner)
-  const injection = filled(answer?.injection)
   const asks: RunAsk[] = []
   if (decision) {
     asks.push({ ...base, ...decision, kind: `decision`, question: clipQuestion(decision.question) })
   } else if (needsOwner) asks.push({ ...base, kind: `action`, question: clipQuestion(needsOwner) })
-  if (injection) asks.push({ ...base, kind: `injection`, question: clipQuestion(injection) })
   return asks
 }
 

@@ -189,6 +189,11 @@ export interface Inputs {
    */
   repoGroups: Map<string, string>
   /**
+   * Why nothing of each project whose group is paused starts, by project (docs/engine-pause.md,
+   * "Pause a group"). Checked before `accountHolds` so the group's pause reason wins.
+   */
+  groupPauses?: Map<string, string>
+  /**
    * Why nothing of each project whose group has no account that may start runs starts, by project
    * (docs/queue-dispatch.md, "Accounts"): no account, no sign-in on the host, a pause, or a hold
    * not yet ended. Only a pass with a live project reads them; a project with no entry is free.
@@ -228,6 +233,8 @@ export interface Inputs {
    * without one keeps the queue's rank order.
    */
   ranking?: Ranking
+  /** Whether any project group has an open standstill of at least `STANDSTILL_PUSH_MS`. */
+  standstill?: boolean
 }
 
 /** An old queue row the old tick does not start as it stands: `done`, `blocked` or `waiting`. */
@@ -490,6 +497,7 @@ export async function readInputs(
     stops: new Map(),
     repoGroups: new Map(),
     accountHolds: new Map(),
+    groupPauses: new Map(),
     groupHolds: new Map(),
     endedRuns,
     loadLimits: loadLimitsOf(meta),

@@ -7,6 +7,7 @@ import { contactPath } from "../../contact-path.ts"
 import { SECURITY_VIDEO } from "../../demo-video.ts"
 import { innerVideo, videoGraph } from "../../page-video.ts"
 import { glossaryPath, type GlossaryTermId } from "../../glossary.ts"
+import { stageActions } from "../../config.ts"
 import { SITE_NAME, SiteFrame } from "../../site.tsx"
 import { useSite } from "../../use-site.tsx"
 import { define } from "../../utils.ts"
@@ -15,7 +16,7 @@ import { define } from "../../utils.ts"
 export const SECURITY_PATH = `/security`
 
 /** The day the page's content last changed. */
-export const SECURITY_UPDATED = `2026-12-10`
+export const SECURITY_UPDATED = `2026-12-27`
 
 /** The day Anthropic's terms below were read; the page shows it next to their links. */
 export const TERMS_READ_ON = `2026-12-02`
@@ -48,6 +49,7 @@ const LINK = `underline underline-offset-4`
  */
 export default define.page(function Security({ state }) {
   const { t, language, href, rich } = useSite()
+  const { source } = stageActions()
   const format = useFormat().utc()
   const site = { site: SITE_NAME }
   const head = {
@@ -212,6 +214,8 @@ export default define.page(function Security({ state }) {
               <>
                 {p(t.t(`Security.reportText1`))}
                 {p(rich(`Security.reportText2`, {
+                  github: (text) =>
+                    source ? <a href={`${source}/security`} class={LINK}>{text}</a> : text,
                   contact: (text) => (
                     <a
                       href={href(contactPath())}

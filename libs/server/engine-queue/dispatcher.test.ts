@@ -268,33 +268,35 @@ for (
     [`a stop during the read`, [1]],
   ] as const
 ) {
-  Deno.test(`GraphQL reset with ${scenario}`, async () => {
-    const controller = new AbortController()
-    let poll = 1
-    const starts: number[] = []
-    await dispatch({
-      graphqlReset: () =>
-        scenario === `a reset already past and a later reset`
-          ? (poll >= 3 ? 4 * POLL_MS : 2 * POLL_MS - 1)
-          : 2 * POLL_MS,
-      refreshUsage: async () => {},
-      read: async () => {
-        if (poll === 2 && scenario === `a failed signal read`) throw secret()
-        if (poll === 2 && scenario === `a stop during the read`) controller.abort()
-        const leads = scenario === `a lead ending` && poll === 1 ? [`a`] : []
-        return signals(leads, poll !== 2 || scenario !== `a full queue`)
-      },
-      pass: async () => {
-        starts.push(poll)
-      },
-      now: () => poll * POLL_MS,
-      sleep: async () => {
-        if (++poll > 5) controller.abort()
-      },
-      log: () => {},
-    }, controller.signal)
-    expect(starts).toEqual(expected)
-  })
+  for (const limit of [`graphqlReset`, `restReset`]) {
+    Deno.test(`${limit} with ${scenario}`, async () => {
+      const controller = new AbortController()
+      let poll = 1
+      const starts: number[] = []
+      await dispatch({
+        [limit]: () =>
+          scenario === `a reset already past and a later reset`
+            ? (poll >= 3 ? 4 * POLL_MS : 2 * POLL_MS - 1)
+            : 2 * POLL_MS,
+        refreshUsage: async () => {},
+        read: async () => {
+          if (poll === 2 && scenario === `a failed signal read`) throw secret()
+          if (poll === 2 && scenario === `a stop during the read`) controller.abort()
+          const leads = scenario === `a lead ending` && poll === 1 ? [`a`] : []
+          return signals(leads, poll !== 2 || scenario !== `a full queue`)
+        },
+        pass: async () => {
+          starts.push(poll)
+        },
+        now: () => poll * POLL_MS,
+        sleep: async () => {
+          if (++poll > 5) controller.abort()
+        },
+        log: () => {},
+      }, controller.signal)
+      expect(starts).toEqual(expected)
+    })
+  }
 }
 
 for (
@@ -1021,7 +1023,12 @@ Deno.test(`a repository's step drops no after part`, async () => {
   chain.step(`acme/a`, droppable(`new step`, seen))
   merges.release()
   await chain.settled()
-  expect(seen).toEqual([`merges starts`, `merges ends`, `new step runs`, `pass runs`])
+  expect(withoutTiming(seen)).toEqual([
+    `merges starts`,
+    `merges ends`,
+    `new step runs`,
+    `pass runs`,
+  ])
 })
 
 /**
@@ -1335,6 +1342,9 @@ function steppedChain() {
   return { seen, controller, chain }
 }
 
+const withoutTiming = (seen: string[]) =>
+  seen.filter((line) => !/^dispatcher: merge chain .+ (started|finished) /.test(line))
+
 Deno.test(`an idle merge chain runs a repository's step at once, and counts it as busy`, async () => {
   const { seen, chain } = steppedChain()
   const step = blocked(`step a`, seen)
@@ -1343,7 +1353,7 @@ Deno.test(`an idle merge chain runs a repository's step at once, and counts it a
   expect(chain.busySince()).toBe(1)
   step.release()
   await chain.settled()
-  expect(seen).toEqual([`step a starts`, `step returned`, `step a ends`])
+  expect(withoutTiming(seen)).toEqual([`step a starts`, `step returned`, `step a ends`])
   expect(chain.busySince()).toBe(null)
 })
 
@@ -1357,10 +1367,10 @@ Deno.test(`a waiting step and a waiting full pass never replace each other, and 
     if (!passFirst) chain.due(ran(`pass`, seen))
     chain.step(`acme/b`, ran(`step b`, seen))
     await settle()
-    expect(seen).toEqual([`merges starts`])
+    expect(withoutTiming(seen)).toEqual([`merges starts`])
     merges.release()
     await chain.settled()
-    expect(seen).toEqual([
+    expect(withoutTiming(seen)).toEqual([
       `merges starts`,
       `merges ends`,
       `step a runs`,
@@ -1378,7 +1388,7 @@ Deno.test(`a repository's second waiting step takes the first one's place`, asyn
   chain.step(`acme/a`, ran(`new step`, seen))
   merges.release()
   await chain.settled()
-  expect(seen).toEqual([`merges starts`, `merges ends`, `new step runs`])
+  expect(withoutTiming(seen)).toEqual([`merges starts`, `merges ends`, `new step runs`])
 })
 
 Deno.test(`a step that fails is logged and the next part runs`, async () => {
@@ -1386,7 +1396,10 @@ Deno.test(`a step that fails is logged and the next part runs`, async () => {
   chain.step(`acme/a`, () => Promise.reject(secret()))
   chain.due(ran(`pass`, seen))
   await chain.settled()
-  expect(seen).toEqual([`dispatcher: merge chain failed: unexpected error`, `pass runs`])
+  expect(withoutTiming(seen)).toEqual([
+    `dispatcher: merge chain failed: unexpected error`,
+    `pass runs`,
+  ])
 })
 
 Deno.test(`after an abort no step starts, and waiting ones are dropped with one line`, async () => {
@@ -1439,7 +1452,7 @@ Deno.test(`the loop watches main each poll, steps a passed repository, and waits
   await settle()
   await settle()
   await settle()
-  expect(seen).toEqual([`step acme/a`])
+  expect(withoutTiming(seen)).toEqual([`step acme/a`])
   expect(reads).toBe(3)
   expect(returned).toBe(false)
   last.resolve(null)
@@ -1471,5 +1484,354 @@ Deno.test(`a merge step that rejects is logged by the chain and stepped again`, 
     },
     log: (text) => seen.push(text),
   }, controller.signal)
-  expect(seen).toEqual([`step`, `dispatcher: merge chain failed: unexpected error`, `step`])
+  expect(withoutTiming(seen)).toEqual([
+    `step`,
+    `dispatcher: merge chain failed: unexpected error`,
+    `step`,
+  ])
+})
+
+/** An after pass carrying per-repository jobs and an optional shared job. */
+function repoAfter(
+  repos: NonNullable<AfterPass[`repos`]>,
+  shared?: AfterPass[`shared`],
+): AfterPass {
+  const after: AfterPass = () => Promise.resolve()
+  after.repos = repos
+  after.shared = shared
+  return after
+}
+
+Deno.test(`a held repository merge does not delay another repository running two jobs`, async () => {
+  const seen: string[] = []
+  const controller = new AbortController()
+  const now = 0
+  const chain = afterChain((text) => seen.push(text), controller.signal, () => now)
+  const heldA = blocked(`acme/a merge`, seen)
+  chain.due(repoAfter([{ repo: `acme/a`, run: heldA.after }]))
+  chain.due(repoAfter([{ repo: `acme/b`, run: ran(`acme/b job 1`, seen) }]))
+  await settle()
+  expect(seen).toContain(`acme/a merge starts`)
+  expect(seen).toContain(`acme/b job 1 runs`)
+  expect(seen).not.toContain(`acme/a merge ends`)
+  chain.due(repoAfter([{ repo: `acme/b`, run: ran(`acme/b job 2`, seen) }]))
+  await settle()
+  expect(seen).toContain(`acme/b job 2 runs`)
+  expect(seen).not.toContain(`acme/a merge ends`)
+  heldA.release()
+  await chain.settled()
+  expect(seen).toContain(`acme/a merge ends`)
+})
+
+Deno.test(`a repository's pass job and merge step run sequentially without overlapping`, async () => {
+  const seen: string[] = []
+  let active = 0
+  let maxActive = 0
+  const controller = new AbortController()
+  const chain = afterChain((text) => seen.push(text), controller.signal, () => 0)
+  const first = blocked(`acme/a pass`, seen)
+  chain.due(repoAfter([{
+    repo: `acme/a`,
+    run: async () => {
+      active++
+      maxActive = Math.max(maxActive, active)
+      await first.after()
+      active--
+    },
+  }]))
+  chain.step(`acme/a`, async () => {
+    active++
+    maxActive = Math.max(maxActive, active)
+    seen.push(`acme/a step runs`)
+    await settle()
+    active--
+  })
+  await settle()
+  expect(seen).not.toContain(`acme/a step runs`)
+  first.release()
+  await chain.settled()
+  expect(maxActive).toBe(1)
+  expect(seen).toContain(`acme/a step runs`)
+})
+
+Deno.test(`at most eight repository jobs run at once and the ninth starts as soon as one finishes`, async () => {
+  const seen: string[] = []
+  const controller = new AbortController()
+  const chain = afterChain((text) => seen.push(text), controller.signal, () => 0)
+  let running = 0
+  let peak = 0
+  const gates = Array.from({ length: 9 }, (_, i) => blocked(`repo ${i + 1}`, seen))
+  chain.due(repoAfter(gates.map((gate, i) => ({
+    repo: `acme/r${i + 1}`,
+    run: async () => {
+      running++
+      peak = Math.max(peak, running)
+      await gate.after()
+      running--
+    },
+  }))))
+  await settle()
+  expect(running).toBe(8)
+  expect(peak).toBe(8)
+  expect(seen).not.toContain(`repo 9 starts`)
+  gates[0].release()
+  await settle()
+  expect(seen).toContain(`repo 9 starts`)
+  expect(peak).toBe(8)
+  for (const gate of gates.slice(1)) gate.release()
+  await chain.settled()
+  expect(peak).toBe(8)
+})
+
+Deno.test(`a multi-repo pass runs recovery and pushes once without waiting for repository merges`, async () => {
+  const seen: string[] = []
+  const controller = new AbortController()
+  const chain = afterChain((text) => seen.push(text), controller.signal, () => 0)
+  const gateA = blocked(`acme/a`, seen)
+  const gateB = blocked(`acme/b`, seen)
+  let sharedRuns = 0
+  chain.due(repoAfter(
+    [
+      { repo: `acme/a`, run: gateA.after },
+      { repo: `acme/b`, run: gateB.after },
+    ],
+    async () => {
+      sharedRuns++
+      seen.push(`shared runs`)
+      await Promise.resolve()
+    },
+  ))
+  await settle()
+  expect(sharedRuns).toBe(1)
+  expect(seen).toContain(`shared runs`)
+  expect(seen).not.toContain(`acme/a ends`)
+  expect(seen).not.toContain(`acme/b ends`)
+  gateA.release()
+  gateB.release()
+  await chain.settled()
+  expect(sharedRuns).toBe(1)
+})
+
+Deno.test(`one hung repository job stops watchdog beats after two hours while another keeps merging`, async () => {
+  const seen: string[] = []
+  const hungA = blocked(`acme/a hung`, seen)
+  const activeB = blocked(`acme/b active`, seen)
+  const beats = await chainBeats([
+    { after: repoAfter([{ repo: `acme/a`, run: hungA.after }]), wait: 60 * MINUTE },
+    { after: repoAfter([{ repo: `acme/b`, run: activeB.after }]), wait: 60 * MINUTE },
+    { wait: 10 * MINUTE, then: activeB.release },
+    { then: hungA.release },
+    {},
+  ])
+  expect(seen).toContain(`acme/b active starts`)
+  expect(seen).toContain(`acme/b active ends`)
+  expect(beats).not.toContain(`beat at 120min`)
+  expect(beats).toContain(HUNG_LINE)
+  expect(beats.filter((line) => line === HUNG_LINE).length).toBe(1)
+  expect(beats.at(-1)).toBe(`beat at 130min`)
+})
+
+Deno.test(`a newer pass replaces only the waiting job for the same repository and calls its dropped`, async () => {
+  const seen: string[] = []
+  const controller = new AbortController()
+  const chain = afterChain((text) => seen.push(text), controller.signal, () => 0)
+  const a1 = blocked(`acme/a 1`, seen)
+  const b1 = blocked(`acme/b 1`, seen)
+  chain.due(repoAfter([
+    { repo: `acme/a`, run: a1.after },
+    { repo: `acme/b`, run: b1.after },
+  ]))
+  chain.due(repoAfter([
+    {
+      repo: `acme/a`,
+      run: ran(`acme/a 2`, seen),
+      dropped: () => Promise.resolve(void seen.push(`acme/a 2 dropped`)),
+    },
+    {
+      repo: `acme/b`,
+      run: ran(`acme/b 2`, seen),
+      dropped: () => Promise.resolve(void seen.push(`acme/b 2 dropped`)),
+    },
+  ]))
+  chain.due(repoAfter([
+    { repo: `acme/a`, run: ran(`acme/a 3`, seen) },
+  ]))
+  a1.release()
+  b1.release()
+  await chain.settled()
+  expect(seen).toContain(
+    `dispatcher: a waiting merge chain for acme/a is dropped for a newer pass's`,
+  )
+  expect(seen).toContain(`acme/a 2 dropped`)
+  expect(seen).not.toContain(`acme/a 2 runs`)
+  expect(seen).toContain(`acme/a 3 runs`)
+  expect(seen).not.toContain(`acme/b 2 dropped`)
+  expect(seen).toContain(`acme/b 2 runs`)
+})
+
+Deno.test(`a queued merge step runs before a waiting pass job for the same repository without dropping it`, async () => {
+  const seen: string[] = []
+  const controller = new AbortController()
+  const chain = afterChain((text) => seen.push(text), controller.signal, () => 0)
+  const first = blocked(`acme/a 1`, seen)
+  let dropped = false
+  chain.due(repoAfter([{ repo: `acme/a`, run: first.after }]))
+  chain.due(repoAfter([{
+    repo: `acme/a`,
+    run: ran(`acme/a pass`, seen),
+    dropped: () => {
+      dropped = true
+      return Promise.resolve()
+    },
+  }]))
+  chain.step(`acme/a`, ran(`acme/a step`, seen))
+  first.release()
+  await chain.settled()
+  expect(dropped).toBe(false)
+  expect(seen.indexOf(`acme/a step runs`)).toBeGreaterThan(-1)
+  expect(seen.indexOf(`acme/a pass runs`)).toBeGreaterThan(seen.indexOf(`acme/a step runs`))
+})
+
+Deno.test(`#3355 a job that answers its continuation runs it after the waiting step and a newer pass's job`, async () => {
+  const { seen, chain } = steppedChain()
+  const first = blocked(`first`, seen)
+  const next = async () => {
+    seen.push(`continuation runs`)
+    return await Promise.resolve(ran(`last`, seen))
+  }
+  chain.due(repoAfter([{ repo: `acme/a`, run: () => first.after().then(() => next) }]))
+  await settle()
+  chain.due(repoAfter([{ repo: `acme/a`, run: ran(`newer pass`, seen) }]))
+  chain.step(`acme/a`, ran(`step`, seen))
+  first.release()
+  await chain.settled()
+  expect(withoutTiming(seen)).toEqual([
+    `first starts`,
+    `first ends`,
+    `step runs`,
+    `newer pass runs`,
+    `continuation runs`,
+    `last runs`,
+  ])
+})
+
+Deno.test(`#3355 a continuation waits behind the other ready repositories and never starts after an abort`, async () => {
+  const seen: string[] = []
+  const controller = new AbortController()
+  const chain = afterChain((text) => seen.push(text), controller.signal, () => 0, 1)
+  const stopping = () => {
+    controller.abort()
+    return Promise.resolve(ran(`never`, seen))
+  }
+  chain.due(repoAfter([
+    { repo: `acme/a`, run: () => Promise.resolve(stopping) },
+    { repo: `acme/b`, run: ran(`other repository`, seen) },
+  ]))
+  await chain.settled()
+  expect(withoutTiming(seen)).toEqual([
+    `other repository runs`,
+    `dispatcher: stopping, the waiting merge chain never runs`,
+  ])
+})
+
+Deno.test(`an abort clears waiting repository and shared jobs and settled waits for all running ones`, async () => {
+  const seen: string[] = []
+  const controller = new AbortController()
+  const chain = afterChain((text) => seen.push(text), controller.signal, () => 0)
+  const runningA = blocked(`acme/a running`, seen)
+  const runningShared = blocked(`shared running`, seen)
+  chain.due(repoAfter([{ repo: `acme/a`, run: runningA.after }], runningShared.after))
+  chain.due(repoAfter(
+    [{ repo: `acme/a`, run: ran(`acme/a waiting`, seen) }],
+    ran(`shared waiting`, seen),
+  ))
+  await settle()
+  controller.abort()
+  let settled = false
+  const done = chain.settled().then(() => settled = true)
+  await settle()
+  expect(settled).toBe(false)
+  runningA.release()
+  await settle()
+  expect(settled).toBe(false)
+  runningShared.release()
+  await done
+  expect(seen).not.toContain(`acme/a waiting runs`)
+  expect(seen).not.toContain(`shared waiting runs`)
+  expect(seen).toContain(`dispatcher: stopping, the waiting merge chain never runs`)
+})
+
+Deno.test(`repository jobs log active count, limit, wait time, wait reason, and duration`, async () => {
+  const seen: string[] = []
+  const controller = new AbortController()
+  let now = 1000
+  const chain = afterChain((text) => seen.push(text), controller.signal, () => now)
+  const first = blocked(`acme/a 1`, seen)
+  chain.due(repoAfter([{ repo: `acme/a`, run: first.after }]))
+  now = 1250
+  chain.due(repoAfter([{ repo: `acme/a`, run: ran(`acme/a 2`, seen) }]))
+  await settle()
+  now = 2500
+  first.release()
+  await chain.settled()
+  expect(seen).toContain(
+    `dispatcher: merge chain acme/a started (active 1/8, waited 0ms, wait none)`,
+  )
+  expect(seen).toContain(`dispatcher: merge chain acme/a finished in 1.5s (active 0/8)`)
+  expect(seen).toContain(
+    `dispatcher: merge chain acme/a started (active 1/8, waited 1250ms, wait same-repo)`,
+  )
+})
+
+Deno.test(`jobs queued past the eight-job limit in one pass log wait limit, real wait, busySince, and run duration`, async () => {
+  const seen: string[] = []
+  let now = 1000
+  const chain = afterChain((text) => seen.push(text), new AbortController().signal, () => now)
+  const jobs = Array.from({ length: 9 }, (_, i) => blocked(`acme/r${i + 1}`, seen))
+  chain.due(repoAfter(jobs.map((job, i) => ({ repo: `acme/r${i + 1}`, run: job.after }))))
+  await settle()
+  now = 5000
+  for (let i = 0; i < 8; i++) jobs[i].release()
+  await settle()
+  // Only r9 is running now; busySince must reflect when r9 actually started (5000), not queuedAt (1000).
+  expect(chain.busySince()).toBe(5000)
+  now = 6500
+  jobs[8].release()
+  await chain.settled()
+  expect(seen).toContain(
+    `dispatcher: merge chain acme/r9 started (active 8/8, waited 4000ms, wait limit)`,
+  )
+  expect(seen).toContain(`dispatcher: merge chain acme/r9 finished in 1.5s (active 0/8)`)
+})
+
+Deno.test(`queuing two repositories in one pass while seven run stamps the ninth with wait limit`, async () => {
+  const seen: string[] = []
+  let now = 1000
+  const chain = afterChain((text) => seen.push(text), new AbortController().signal, () => now)
+  const firstSeven = Array.from({ length: 7 }, (_, i) => blocked(`acme/s${i + 1}`, seen))
+  chain.due(repoAfter(firstSeven.map((job, i) => ({ repo: `acme/s${i + 1}`, run: job.after }))))
+  await settle()
+  now = 2000
+  const eighth = blocked(`acme/s8`, seen)
+  const ninth = blocked(`acme/s9`, seen)
+  chain.due(repoAfter([
+    { repo: `acme/s8`, run: eighth.after },
+    { repo: `acme/s9`, run: ninth.after },
+  ]))
+  await settle()
+  now = 4500
+  firstSeven[0].release()
+  await settle()
+  now = 5500
+  for (let i = 1; i < 7; i++) firstSeven[i].release()
+  eighth.release()
+  ninth.release()
+  await chain.settled()
+  expect(seen).toContain(
+    `dispatcher: merge chain acme/s8 started (active 8/8, waited 0ms, wait none)`,
+  )
+  expect(seen).toContain(
+    `dispatcher: merge chain acme/s9 started (active 8/8, waited 2500ms, wait limit)`,
+  )
+  expect(seen).toContain(`dispatcher: merge chain acme/s9 finished in 1.0s (active 0/8)`)
 })

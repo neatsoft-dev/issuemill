@@ -78,6 +78,7 @@ Deno.test(`an app 50 commits behind Seed gets a sync issue with its labels and c
   expect(create.filter((_, i) => create[i - 1] === `--label`)).toEqual([
     `enhancement`,
     `p1-tooling`,
+    `origin-agent`,
   ])
   const body = after(create, `--body`)
   expect(body.split(`\n`).slice(0, 4)).toEqual([

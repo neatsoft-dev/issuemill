@@ -198,8 +198,8 @@ pass. An unreadable recipe, commit list or PR is one line and never stops the ne
 
 How the PR of a releasable commit is found:
 
-- On `main`'s first-parent line (a squash or rebase merge): its first line ends ` (#n)`, and PR
-  `n` merged as that commit.
+- On `main`'s first-parent line (a squash, rebase or merge commit): its first line ends ` (#n)`,
+  and PR `n` merged as that commit; a merge train is never the source here either.
 - Brought in by a merge (a merge train, or a merge commit): the commit itself, then the merges that
   brought it in, innermost first. The first of them that is a merged PR's merge commit gives the
   PR. The ` (#n)` text is not used, and a merge train is never the source. Only the 50 newest
