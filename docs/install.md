@@ -25,6 +25,7 @@ sudo apt-get update && sudo apt-get install -y curl git unzip
 curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker "$USER"
 curl -fsSL https://deno.land/install.sh | sh -s -- -y
+curl -fsSL https://bun.sh/install | bash -s "bun-v1.5.0"
 curl -fsSL https://claude.ai/install.sh | bash
 sudo mkdir -p -m 755 /etc/apt/keyrings
 curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
@@ -36,15 +37,15 @@ sudo apt-get update && sudo apt-get install -y gh
 
 On another distribution, install `curl`, `git` and `unzip` with its package manager, and `gh` from
 its own package ([cli.github.com](https://cli.github.com)). Log out and back in, so your shell has
-the `docker` group and `deno` and `claude` on its `PATH`. Let your user's services run while you are
-logged out:
+the `docker` group and `deno`, `bun` and `claude` on its `PATH`. Let your user's services run while
+you are logged out:
 
 ```sh
 sudo loginctl enable-linger "$USER"
 ```
 
-Check: `docker compose version`, `deno --version`, `gh --version` and `claude --version` each
-print a version.
+Check: `docker compose version`, `deno --version`, `bun --version` (printing `1.5.0`),
+`gh --version` and `claude --version` each print a version.
 
 ## 2. Get the code and make the env file
 

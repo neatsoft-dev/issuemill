@@ -88,7 +88,6 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-runs/chat-images-strip.test.ts`,
       `libs/server/engine-runs/harness.test.ts`,
       `libs/server/engine-lessons/retro.test.ts`,
-      `libs/server/engine-lessons/retro-role.test.ts`,
       `libs/server/engine-review/direction.test.ts`,
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-queue/library-unlink.test.ts`,

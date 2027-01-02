@@ -11,3 +11,18 @@ COMMENT ON COLUMN user_settings.version IS
 
 COMMENT ON VIEW v_restarted_heads IS
     'How each restarted head ended, for the retro (docs/engine-lessons.md), without refused restarts. The retro role reads this view, not ci_red_heads.';
+
+COMMENT ON COLUMN runs.place IS
+    'Where the run executes: 1 local systemd unit, 2 cloud session.';
+
+COMMENT ON COLUMN runs.cloud_branch IS
+    'The branch a cloud run pushes to; NULL for local runs.';
+
+COMMENT ON COLUMN runs.cloud_session IS
+    'The cloud session id or identifier; NULL for local runs.';
+
+COMMENT ON COLUMN queue_projects.cloud_enabled IS
+    'Whether leads in this project may run in cloud sessions.';
+
+COMMENT ON COLUMN auth_audits.identifier IS
+    'Plain text with no foreign key, so a row outlives what it names.';

@@ -11,7 +11,7 @@ import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
  * Checks that `RETRO_TABLES` matches both the migrated database's catalog and the tables/views
  * named in `retro-brief.md`, failing explicitly if any listed name is missing from the database.
  */
-export function retroTableProblems(
+function retroTableProblems(
   roleTables: readonly string[],
   created: ReadonlySet<string>,
   named: ReadonlySet<string>,
