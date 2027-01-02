@@ -13,15 +13,28 @@ export const WorkstationCpu = type({
 
 export type WorkstationCpu = typeof WorkstationCpu.infer
 
+export const WORKSTATION_CPU_SET_EVENT = `engine.workstation_cpu_set`
+export const WORKSTATION_CPU_RETRY_EVENT = `engine.workstation_cpu_retry`
+
 export const WorkstationCpuBody = type({
   "+": `reject`,
   value: WorkstationCpu,
   expected: WorkstationCpu,
 })
 
+export const WorkstationCpuRetryBody = type({
+  "+": `reject`,
+  expected: WorkstationCpu,
+})
+
 export interface WorkstationCpuChange {
   previous: WorkstationCpu
   settings: WorkstationCpu
+}
+
+export interface WorkstationCpuRetryResult {
+  settings: WorkstationCpu
+  generation: number
 }
 
 interface WorkstationState {
@@ -40,6 +53,26 @@ type Mode = `focus` | `normal` | `away`
 export type WorkstationMode =
   | { mode: null; reason: `unconfigured` | `paused` }
   | { mode: Mode; reason: `manual` | `unlocked` | `locked` | `logged-out` | `unreadable` }
+
+/** What the dispatcher's last check of the budget found (`engine_workstation_cpu_status`). */
+export interface WorkstationCpuStatus {
+  mode: WorkstationMode[`mode`]
+  reason: WorkstationMode[`reason`]
+  onlineCpus: number | null
+  targetPercent: number | null
+  /** CPUs in force, the online count without a quota; `null` when unknown. */
+  actualCpus: number | null
+  error: string | null
+  observedGeneration: number
+}
+
+/** The saved shared CPU policy, its request generation and the dispatcher's last check. */
+export interface WorkstationCpuReadback {
+  settings: WorkstationCpu
+  configured: boolean
+  generation: number
+  status: (WorkstationCpuStatus & { checkedAt: string }) | null
+}
 
 /** Which budget the saved selection and the desktops ask for. */
 export function workstationMode(

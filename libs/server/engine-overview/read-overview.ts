@@ -25,6 +25,7 @@ import {
   readProjectGroups,
   readRunAccount,
   readSelectedScope,
+  readWorkstationCpuReadback,
 } from "@server/engine-settings/+lib.ts"
 import { readBanner, readBannerDetail } from "./banner.ts"
 import { readDaily } from "./daily.ts"
@@ -93,6 +94,7 @@ export async function readEngineOverview(
       kpis: await readKpis(db, now, sees, aliases.ownerOf),
       runs: null,
       queue: null,
+      workstationCpu: await readWorkstationCpuReadback(db),
     }
   })
 }
@@ -135,6 +137,7 @@ export async function readAdminOverview(
       runs: await readRuns(db, null, sees, aliases.ownerOf),
       queue: await readQueue(db, null, QUEUE_SHOWN, sees, aliases),
       acrossProjects: await readAcrossProjects(db, now, projects, scope !== null, aliases),
+      workstationCpu: await readWorkstationCpuReadback(db),
     }
   })
 }

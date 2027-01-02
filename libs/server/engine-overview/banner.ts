@@ -1,6 +1,7 @@
 import type postgres from "postgres"
 import type { BannerFacts, OverviewBanner } from "@domain/engine"
 import { readGithubShortage, readPassActivePause, sqlMarks } from "@server/engine-queue/+lib.ts"
+import { RunStatus } from "@server/engine-runs/+lib.ts"
 import { type GroupScope, readHeldGroups, readLimitsSum } from "@server/engine-settings/+lib.ts"
 import { isoTime } from "./days.ts"
 import { readRecentRuns } from "./runs.ts"
@@ -30,6 +31,16 @@ export async function readStalls(sql: postgres.Sql, since: Date): Promise<Date[]
   return rows.map((row) => row.toAt)
 }
 
+/** Total running runs across both engines, without exposing other groups' run details. */
+async function readRunningCount(sql: postgres.Sql): Promise<number> {
+  const [row] = await sql<{ count: number }[]>`
+    SELECT (
+      (SELECT COUNT(*) FROM engine_runs WHERE status = 'running') +
+      (SELECT COUNT(*) FROM runs WHERE status = ${RunStatus.Running})
+    )::int4 AS count`
+  return row.count
+}
+
 /**
  * What Now and the admin app show of the engine's state: the pause a pass obeys and its end
  * ({@link readPassActivePause}), the sum of the group limits ({@link readLimitsSum}) and the groups
@@ -52,6 +63,7 @@ export async function readBanner(
     todayMicros,
     limitsUsd: await readLimitsSum(sql, limits),
     held: await readHeldGroups(sql, now),
+    runningCount: await readRunningCount(sql),
   }
 }
 

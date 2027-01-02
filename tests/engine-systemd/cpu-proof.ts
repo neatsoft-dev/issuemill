@@ -72,7 +72,8 @@ let lastPercent: number | null = null
 const deps: WorkstationCpuDeps = {
   host: sliceCpu(scratch),
   store: {
-    read: () => Promise.resolve({ settings, lastPercent, configured: true, paused: false }),
+    read: () =>
+      Promise.resolve({ settings, lastPercent, configured: true, paused: false, generation: 1 }),
     record: (percent) => Promise.resolve(void (lastPercent = percent)),
     report: () => Promise.resolve(),
   },

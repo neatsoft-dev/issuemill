@@ -12,6 +12,7 @@ import {
   setLoadLimits,
   setPause,
   setProjectLive,
+  setWorkstationCpu,
 } from "@server/engine-settings/+lib.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
@@ -70,6 +71,7 @@ Deno.test(`a setting never changed here has no change`, async () => {
       pause: null,
       ceiling: null,
       loadLimits: null,
+      workstationCpu: null,
       leadLimit: {},
       live: {},
     })
@@ -181,5 +183,18 @@ Deno.test(`a load-limits set names who set them and when, and no other setting`,
     const read = await changes(app)
     expect(read.loadLimits).toEqual({ at: at.toISOString(), by: `Ada Lovelace`, engine: false })
     expect([read.pause, read.ceiling]).toEqual([null, null])
+  })
+})
+
+Deno.test(`a workstation CPU set names who set it and when, and no other setting`, async () => {
+  await withSchema(async (sql, app) => {
+    const owner = await account(sql, `Ada`, `Lovelace`)
+    const initial = { selection: `automatic`, focus: 100, normal: 100, away: 100 } as const
+    const next = { selection: `focus`, focus: 25, normal: 50, away: 75 } as const
+    expect((await setWorkstationCpu(sql, next, initial, by(owner))).outcome).toBe(`set`)
+    const [{ at }] = await sql<{ at: Date }[]>`SELECT created_at AS at FROM audit_events`
+    const read = await changes(app)
+    expect(read.workstationCpu).toEqual({ at: at.toISOString(), by: `Ada Lovelace`, engine: false })
+    expect([read.pause, read.ceiling, read.loadLimits]).toEqual([null, null, null])
   })
 })
