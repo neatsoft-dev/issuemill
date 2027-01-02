@@ -19,6 +19,7 @@ import {
   type NotesScreenProps,
 } from "./notes-screen.tsx"
 import { LIST_GLOBALS } from "../shell/list-testing.ts"
+import { passTime } from "../shell/clock-testing.ts"
 import { NO_NOTE_FILTERS, type NoteFilters } from "./notes-filter.ts"
 import { NOTE_PATHS, TAG_PATHS } from "../shell/progressive.tsx"
 import { colorName, colorStyle, tagDeleteMessage } from "./tag-parts.tsx"
@@ -206,8 +207,9 @@ const editorDefaults: NoteEditorScreenProps = {
 
 describe("TagsScreen", () => {
   it("draws a skeleton with a status line, not an empty-state card, while the tags load", async () => {
+    using time = new FakeTime()
     await mount(<TagsScreen {...tagsDefaults} tags={[]} loading />)
-    await act(() => new Promise((resolve) => setTimeout(resolve, 350)))
+    await act(() => passTime(time, 350))
     expect(find("[data-e2e=list-loading] [role=status]").textContent).toBe("Loading tags…")
     expect([...document.querySelectorAll("h2")].map((h) => h.textContent)).toEqual([])
     expect(count("[data-e2e=tag-new-empty]")).toBe(0)

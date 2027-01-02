@@ -73,6 +73,7 @@ import { SellingContext } from "../billing/selling.ts"
 import { GROUP_PATHS, SCREEN_PATHS } from "../shell/progressive.tsx"
 import type { MessageValues } from "@spy4x/platform/universal/i18n"
 import { englishLeft, PSEUDO, ZONE_LABEL } from "../shell/i18n-testing.ts"
+import { passTime } from "../shell/clock-testing.ts"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { type ActivityRow, GroupActivityPanel } from "./group-activity-panel.tsx"
 import { GroupImportScreen, type GroupImportState } from "./group-import-screen.tsx"
@@ -245,8 +246,9 @@ describe("GroupsScreen", () => {
   }
 
   it("draws a skeleton with a status line, not an empty-state card, while the groups load", async () => {
+    using time = new FakeTime()
     await mount(<GroupsScreen {...defaults} groups={[]} loading />)
-    await act(() => new Promise((resolve) => setTimeout(resolve, 350)))
+    await act(() => passTime(time, 350))
     expect(find("[data-e2e=list-loading] [role=status]").textContent).toBe("Loading groups…")
     expect(has("h2")).toBe(false)
     expect(has("[data-e2e=group-new-empty]")).toBe(false)
@@ -2728,8 +2730,9 @@ describe("the group screens in the en-XA pseudo-language", () => {
     /** How long to let the page run first, for a loading line that shows only after a delay. */
     waitMs = 0,
   ): Promise<void> {
+    using time = waitMs ? new FakeTime() : undefined
     await mount(<I18nContext.Provider value={PSEUDO}>{node}</I18nContext.Provider>)
-    if (waitMs) await act(() => new Promise((resolve) => setTimeout(resolve, waitMs)))
+    if (time) await act(() => passTime(time, waitMs))
     expect(english()).toEqual([])
     // The render reached each part: its pseudo-text is on the page.
     const page = document.body.textContent ?? ``

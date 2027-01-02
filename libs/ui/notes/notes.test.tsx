@@ -5,6 +5,7 @@
  */
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
 import { Window } from "happy-dom"
 import { render, type VNode } from "preact"
 import { act } from "preact/test-utils"
@@ -12,6 +13,7 @@ import { renderToString } from "preact-render-to-string"
 import type { PlanRefusal } from "@domain/billing"
 import { NoteEditorScreen, type NoteEditorScreenProps } from "./note-editor-screen.tsx"
 import { type NoteRow, NotesScreen, type NotesScreenProps } from "./notes-screen.tsx"
+import { passTime } from "../shell/clock-testing.ts"
 import { LIST_GLOBALS } from "../shell/list-testing.ts"
 import { NO_NOTE_FILTERS, type NoteFilters } from "./notes-filter.ts"
 import { GROUP_PATHS, NOTE_PATHS, SCREEN_PATHS } from "../shell/progressive.tsx"
@@ -486,48 +488,51 @@ describe("NotesScreen", () => {
 
 describe("NotesScreen in the browser", () => {
   const row = (note: { id: string }) => `[data-e2e=note-${note.id}]`
-  const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)))
 
   it("says the notes are loading, with a skeleton, only after 300 ms", async () => {
+    using time = new FakeTime()
     await mount(<NotesScreen {...listDefaults} notes={[]} loading />)
     expect(find("[data-e2e=list-loading] [role=status]").textContent).toBe("")
     expect(count("[data-e2e=list-loading] .animate-pulse")).toBe(0)
-    await wait(200)
+    await act(() => passTime(time, 200))
     expect(find("[data-e2e=list-loading] [role=status]").textContent).toBe("")
     expect(count("[data-e2e=list-loading] .animate-pulse")).toBe(0)
-    await wait(150)
+    await act(() => passTime(time, 150))
     expect(find("[data-e2e=list-loading] [role=status]").textContent).toBe("Loading notes…")
     expect(count("[data-e2e=list-loading] [aria-hidden=true] .animate-pulse")).toBeGreaterThan(0)
   })
 
   it("never says the notes are loading when the read ends within 300 ms", async () => {
+    using time = new FakeTime()
     await mount(<NotesScreen {...listDefaults} notes={[]} loading />)
-    await wait(100)
+    await act(() => passTime(time, 100))
     expect(document.body.textContent).not.toContain("Loading notes…")
     expect(count(".animate-pulse")).toBe(0)
     await rerender(<NotesScreen {...listDefaults} />)
-    await wait(300)
+    await act(() => passTime(time, 300))
     expect(document.body.textContent).not.toContain("Loading notes…")
     expect(count("[data-e2e=list-loading]")).toBe(0)
     expect(count(".animate-pulse")).toBe(0)
   })
 
   it("waits another 300 ms when a list loads again after it loaded", async () => {
+    using time = new FakeTime()
     await mount(<NotesScreen {...listDefaults} notes={[]} loading />)
-    await wait(350)
+    await act(() => passTime(time, 350))
     expect(document.body.textContent).toContain("Loading notes…")
     await rerender(<NotesScreen {...listDefaults} />)
     await rerender(<NotesScreen {...listDefaults} notes={[]} loading />)
     expect(find("[data-e2e=list-loading] [role=status]").textContent).toBe("")
-    await wait(200)
+    await act(() => passTime(time, 200))
     expect(document.body.textContent).not.toContain("Loading notes…")
   })
 
   it("draws nothing late when the list goes away before 300 ms", async () => {
+    using time = new FakeTime()
     await mount(<NotesScreen {...listDefaults} notes={[]} loading />)
-    await wait(100)
+    await act(() => passTime(time, 100))
     await act(() => render(null, root!))
-    await wait(300)
+    await act(() => passTime(time, 300))
     expect(document.body.textContent).toBe("")
   })
 
