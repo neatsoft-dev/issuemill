@@ -64,7 +64,7 @@ export {
   startRoom,
 } from "./dispatcher.ts"
 export { main as factsCli, parseFacts } from "./facts.ts"
-export { DiagnosticError } from "./failure.ts"
+export { DiagnosticError, failureCategory } from "./failure.ts"
 export { gatePassedAt, isMergeTrain, requiresMergeCommit, sweepGates } from "./gate-sweep.ts"
 export { withLocalGit } from "./git-local.ts"
 export {
@@ -110,6 +110,14 @@ export {
   RedAct,
   UNFINISHED,
 } from "./merge-green.ts"
+export {
+  hostMergeCleanups,
+  type MergeCleanupDeps,
+  type MergeCleanupInput,
+  type MergeCleanups,
+  mergeCleanups,
+  PENDING_CLEANUPS_KEY,
+} from "./merge-cleanup.ts"
 export { mergeMainer } from "./merge-main.ts"
 export { mergeTrainer, type MergeTrainGit } from "./merge-train.ts"
 export { milestoneFirst } from "./milestone-first.ts"
