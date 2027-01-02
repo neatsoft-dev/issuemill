@@ -381,18 +381,28 @@ describe("AppFrame", () => {
     expect(column()).not.toContain("max-w-3xl")
   })
 
-  it("lists exactly Now, Projects, Runs, Spend, Limits and Chat in the rail, the first four in the phone bar, then Account with Limits and Chat", async () => {
+  it("lists exactly Now, Needs you, Projects, Runs, Spend, Limits and Chat in the rail, the first four in the phone bar, then Account with Spend, Limits and Chat", async () => {
     await mount(<AppFrame user={ada} onSignOut={() => {}}>page</AppFrame>)
     const rail = '[data-e2e=rail-shell-rail] a[data-e2e="rail-shell-entry"]'
-    expect(railLabels()).toEqual(["Now", "Projects", "Runs", "Spend", "Limits", "Chat"])
+    expect(railLabels()).toEqual([
+      "Now",
+      "Needs you",
+      "Projects",
+      "Runs",
+      "Spend",
+      "Limits",
+      "Chat",
+    ])
     expect([...document.querySelectorAll(rail)].map((link) => link.getAttribute("href")))
-      .toEqual(["/", "/projects", "/runs", "/spend", "/limits", "/chat"])
+      .toEqual(["/", "/needs-you", "/projects", "/runs", "/spend", "/limits", "/chat"])
     const tabs = '[data-e2e=rail-shell-tabbar] [data-e2e="rail-shell-entry"]'
     expect([...document.querySelectorAll(tabs)].map((tab) => tab.getAttribute("href")))
-      .toEqual(["/", "/projects", "/runs", "/spend"])
+      .toEqual(["/", "/needs-you", "/projects", "/runs"])
     const more = find("[data-e2e=rail-shell-more]")
     expect(more.textContent).toContain("Account")
     expect(find("[data-e2e=rail-shell-dialog] h2").textContent).toBe("Account")
+    const spend = '[data-e2e=rail-shell-dialog] a[href="/spend"]'
+    expect(document.querySelector(spend)?.textContent).toContain("Spend")
     const sheet = '[data-e2e=rail-shell-dialog] a[href="/limits"]'
     expect(document.querySelector(sheet)?.textContent).toContain("Limits")
     const chat = '[data-e2e=rail-shell-dialog] a[href="/chat"]'
@@ -409,16 +419,24 @@ describe("AppFrame", () => {
     expect(menuItems(ACCOUNT)).not.toContain("Tags")
   })
 
-  it("counts what needs the owner on Now, in its badge and its name, and draws no badge at 0", async () => {
-    await mount(<AppFrame user={ada} onSignOut={() => {}} needsYou={3}>page</AppFrame>)
+  it("counts Do first items on Needs you and alarms on Now, and draws no badge at 0", async () => {
+    await mount(
+      <AppFrame user={ada} onSignOut={() => {}} needsYou={3} nowAlarms={2}>page</AppFrame>,
+    )
     const now = find('[data-e2e=rail-shell-rail] a[data-e2e="rail-shell-entry"][href="/"]')
-    expect(now.textContent).toContain("3")
-    expect(now.getAttribute("aria-label")).toBe("Now, 3 items need you")
+    const needsYou = find(
+      '[data-e2e=rail-shell-rail] a[data-e2e="rail-shell-entry"][href="/needs-you"]',
+    )
+    expect(now.textContent).toContain("2")
+    expect(now.getAttribute("aria-label")).toBe("Now, 2 items need you")
+    expect(needsYou.textContent).toContain("3")
+    expect(needsYou.getAttribute("aria-label")).toBe("Needs you, 3 items need you")
     await rerender(<AppFrame user={ada} onSignOut={() => {}} needsYou={1}>page</AppFrame>)
-    expect(now.getAttribute("aria-label")).toBe("Now, 1 item needs you")
-    await rerender(<AppFrame user={ada} onSignOut={() => {}} needsYou={0}>page</AppFrame>)
+    expect(needsYou.getAttribute("aria-label")).toBe("Needs you, 1 item needs you")
     expect(now.getAttribute("aria-label")).not.toContain("need")
-    expect(now.textContent).not.toContain("0")
+    await rerender(<AppFrame user={ada} onSignOut={() => {}} needsYou={0}>page</AppFrame>)
+    expect(needsYou.getAttribute("aria-label")).not.toContain("need")
+    expect(needsYou.textContent).not.toContain("0")
   })
 
   it("follows a plain click on a navigation entry through navigate, and leaves a Ctrl-click to the browser", async () => {

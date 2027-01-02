@@ -133,6 +133,7 @@ describe("the SPA's hotkeys", () => {
       `Open the command palette: /`,
       `Close a dialog or menu: Esc`,
       `Now: G then N`,
+      `Needs you: G then A`,
       `Projects: G then P`,
       `Runs: G then R`,
       `Spend: G then S`,
