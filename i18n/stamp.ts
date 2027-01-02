@@ -1,10 +1,12 @@
 /**
- * Writes the lock of every translated catalog: for each namespace, one `<language>.lock` per
- * `<language>.ts`, as `stampLocks` from `@spy4x/platform/universal/i18n` makes it. Run it once
- * the translations match the English; `i18n.test.ts` then passes. `TRANSLATING.md` has the loop.
+ * Writes the lock of every translated catalog, or only the languages named on the command line:
+ * for each namespace, one `<language>.lock` per `<language>.ts`, as `stampLocks` from
+ * `@spy4x/platform/universal/i18n` makes it. Run it once the translations match the English;
+ * `i18n:pending` then reports them current. `TRANSLATING.md` has the loop.
  *
  * ```bash
  * deno task i18n:stamp
+ * deno task i18n:stamp de fr
  * ```
  *
  * @module
@@ -58,11 +60,66 @@ function readCatalog(dir: URL, file: string): Promise<Catalog> {
   return importCatalog(new URL(file, dir).href, `i18n/${namespace}/${file}`)
 }
 
+/**
+ * Selects which translated languages to stamp from CLI args. Empty args stamps every available
+ * language; flags, `en`, and unknown codes throw an error listing the available languages.
+ */
+export function selectStampLanguages(
+  args: readonly string[],
+  available: readonly string[],
+): string[] {
+  if (args.length === 0) return [...available]
+  const known = new Set(available)
+  const selected: string[] = []
+  const seen = new Set<string>()
+  for (const arg of args) {
+    if (arg.startsWith(`-`)) {
+      throw new Error(
+        `Unexpected flag "${arg}". Usage: deno task i18n:stamp [language...]. ` +
+          `Available languages: ${available.join(`, `)}.`,
+      )
+    }
+    if (arg === `en`) {
+      throw new Error(
+        `English ("en") has no lock file. Available languages: ${available.join(`, `)}.`,
+      )
+    }
+    if (!known.has(arg)) {
+      throw new Error(
+        `Unknown language "${arg}". Available languages: ${available.join(`, `)}.`,
+      )
+    }
+    if (!seen.has(arg)) {
+      seen.add(arg)
+      selected.push(arg)
+    }
+  }
+  return selected
+}
+
 if (import.meta.main) {
-  for (const namespace of NAMESPACES) {
+  const loaded = await Promise.all(NAMESPACES.map(async (namespace) => {
     const dir = new URL(`${namespace}/`, import.meta.url)
-    const { source, languages } = await readCatalogs(dir)
-    const locks = await stampLocks(source, languages)
+    return { namespace, dir, ...await readCatalogs(dir) }
+  }))
+  const available = [
+    ...new Set(loaded.flatMap(({ languages }) => Object.keys(languages))),
+  ].sort()
+  let selected: string[]
+  try {
+    selected = selectStampLanguages(Deno.args, available)
+  } catch (error) {
+    console.error((error as Error).message)
+    Deno.exit(2)
+  }
+  const wanted = new Set(selected)
+  for (const { namespace, dir, source, languages } of loaded) {
+    const subset: Record<string, Catalog> = {}
+    for (const [language, catalog] of Object.entries(languages)) {
+      if (wanted.has(language)) subset[language] = catalog
+    }
+    if (Object.keys(subset).length === 0) continue
+    const locks = await stampLocks(source, subset)
     for (const [language, lock] of Object.entries(locks)) {
       await Deno.writeTextFile(new URL(`${language}.lock`, dir), lock)
       console.log(`i18n/${namespace}/${language}.lock`)

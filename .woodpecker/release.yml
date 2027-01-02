@@ -173,9 +173,18 @@ steps:
     commands:
       - deno task changelog
 
+  translations:
+    # Stops a release tag from publishing while any translation is pending, unless the annotated
+    # tag carries `skip-translations: <reason>`. No secret: it only runs the repo's pending check.
+    image: antonshubin/template-ci-tools:89994a0594cfa1ebce910a5aa211a5ffe8de6f2803fc65ba0c4ff89902fca8f7@sha256:78339011cee53de9b8efbeb7697fe1a9c680931f3d930353a6aa346c1feb4ccd
+    depends_on: [guard]
+    commands:
+      - timeout 300 deno cache --frozen i18n/pending.ts || { sleep 10; timeout 300 deno cache --frozen i18n/pending.ts; } || { sleep 30; timeout 300 deno cache --frozen i18n/pending.ts; }
+      - bash infra/scripts/release-translations.sh
+
   build-base:
     <<: *kaniko
-    depends_on: [guard]
+    depends_on: [guard, translations]
     environment:
       <<: *image_env
       NAME: base
@@ -223,7 +232,7 @@ steps:
 
   build-api-node:
     <<: *kaniko
-    depends_on: [guard]
+    depends_on: [guard, translations]
     environment:
       <<: *image_env
       NAME: api-node
@@ -247,7 +256,7 @@ steps:
 
   build-api-bun:
     <<: *kaniko
-    depends_on: [guard]
+    depends_on: [guard, translations]
     environment:
       <<: *image_env
       NAME: api-bun
@@ -320,7 +329,7 @@ steps:
 
   build-mpa-node:
     <<: *kaniko
-    depends_on: [guard, changelog]
+    depends_on: [translations, changelog]
     environment:
       <<: *image_env
       NAME: mpa-node
@@ -343,7 +352,7 @@ steps:
 
   build-mpa-bun:
     <<: *kaniko
-    depends_on: [guard, changelog]
+    depends_on: [translations, changelog]
     environment:
       <<: *image_env
       NAME: mpa-bun

@@ -162,6 +162,58 @@ export function retryStore(home: string | undefined, pr: number): ReturnType<Fac
   }
 }
 
+/**
+ * Saves full fact output under `${notesDir}/facts-output/` with private permissions when
+ * `AGENT_RUN_NOTES` is an absolute path. Refuses unsafe file names, symlinked or non-directory
+ * targets, wrong-owner directories, and symlinked or non-file destinations.
+ */
+export function outputStore(notesDir: string | undefined): FactsDeps[`saveOutput`] {
+  if (!notesDir?.startsWith(`/`)) return undefined
+  const dir = `${notesDir}/facts-output`
+  const isSafeFile = async (path: string): Promise<boolean> => {
+    try {
+      const stat = await Deno.lstat(path)
+      return !stat.isSymlink && stat.isFile
+    } catch (error) {
+      return error instanceof Deno.errors.NotFound
+    }
+  }
+  return async (fileName, text) => {
+    if (!/^[a-z0-9][a-z0-9._-]*$/i.test(fileName) || fileName.includes(`..`)) return null
+    try {
+      try {
+        const stat = await Deno.lstat(dir)
+        if (stat.isSymlink || !stat.isDirectory) return null
+        // `Deno.uid()` needs `--allow-sys`, which `engine:facts` does not grant; match retryStore.
+        const owner = await runCommand([`bash`, `-c`, `[[ -O "$1" ]]`, `facts`, dir], {
+          signal: AbortSignal.timeout(5000),
+        })
+        if (!owner.success) return null
+        if (((stat.mode ?? 0) & 0o777) !== 0o700) await Deno.chmod(dir, 0o700)
+      } catch (error) {
+        if (!(error instanceof Deno.errors.NotFound)) return null
+        await Deno.mkdir(dir, { recursive: true, mode: 0o700 })
+        await Deno.chmod(dir, 0o700)
+      }
+      const path = `${dir}/${fileName}`
+      if (!await isSafeFile(path)) return null
+      const tempDir = await fs.makeTempDir!(dir)
+      try {
+        const temp = `${tempDir}/out`
+        await fs.writeText(temp, text, { mode: 0o600 })
+        await Deno.chmod(temp, 0o600)
+        if (!await isSafeFile(path)) return null
+        await fs.rename(temp, path)
+        return path
+      } finally {
+        await fs.removeTree!(tempDir).catch(() => {})
+      }
+    } catch {
+      return null
+    }
+  }
+}
+
 /** Runs the facts and answers the exit code. */
 export async function main(args: string[]): Promise<number> {
   const cwd = processEnv.get(`INIT_CWD`) || processEnv.get(`PWD`)
@@ -179,6 +231,7 @@ export async function main(args: string[]): Promise<number> {
       retry: (pr) => retryStore(processEnv.get(`HOME`), pr),
       exec: factExec,
       log: (line) => console.error(line),
+      saveOutput: outputStore(processEnv.get(`AGENT_RUN_NOTES`)),
       signal: controller.signal,
       async readText(path) {
         const text = await fs.readText(path)
