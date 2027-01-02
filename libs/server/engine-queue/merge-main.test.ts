@@ -1615,6 +1615,21 @@ for (
       `has a workspace outside the repository`,
     ],
     [`invalid JSON`, `{not json`, `cannot be read safely`],
+    [
+      `duplicate workspaces keys`,
+      `{"workspaces":["../outside"],"workspaces":["packages/*"]}`,
+      `cannot be read safely`,
+    ],
+    [
+      `duplicate workspaces.packages keys`,
+      `{"workspaces":{"packages":["../outside"],"packages":["packages/*"]}}`,
+      `cannot be read safely`,
+    ],
+    [
+      `an escaped workspaces key`,
+      `{"\\u0077orkspaces":["../outside"]}`,
+      `cannot be read safely`,
+    ],
   ] as const
 ) {
   Deno.test(`package.json with ${what} stops a settled bun merge before bun runs`, () =>
@@ -1655,4 +1670,20 @@ Deno.test(`a generated conflict with a bun run command installs frozen packages 
       [`bun`, `install`, `--ignore-scripts`, `--frozen-lockfile`],
       [`bun`, `run`, `llms`],
     ])
+  }))
+
+Deno.test(`an unchanged base-branch symlink at a workspace node_modules stops a bun run merge`, () =>
+  diverged({
+    base: {
+      [LIST]: JSON.stringify({ files: [`llms.txt`], run: [[`bun`, `run`, `llms`]] }),
+      "llms.txt": `base\n`,
+      "package.json": `{"name":"shop","workspaces":["packages/*"]}`,
+      "bun.lock": `{}\n`,
+      "packages/a/node_modules": { link: `../../outside` },
+    },
+    pr: { "llms.txt": `pr\n` },
+    main: { "llms.txt": `main\n` },
+  }, async (r, head) => {
+    await stops(r, head, `"packages/a/node_modules" is no regular file`)
+    expect(r.buns()).toEqual([])
   }))

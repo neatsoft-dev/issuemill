@@ -1,8 +1,8 @@
 /**
- * The check the engine runs before a `deno` command in a scratch worktree (`scratch-tree.ts`), so
- * no link or `lock` setting of the repository leads a write outside it. The pin bump
- * (`pin-bump.ts`) and the merge of main (`merge-main.ts`) both run {@link refuseEscapes}; it lives
- * apart from both because `merge-main.ts` imports `pin-bump.ts`.
+ * The check the engine runs before a `deno` or `bun` command in a scratch worktree
+ * (`scratch-tree.ts`), so no link or `lock` setting of the repository leads a write outside it.
+ * The pin bump (`pin-bump.ts`) and the merge of main (`merge-main.ts`) both run
+ * {@link refuseEscapes}; it lives apart from both because `merge-main.ts` imports `pin-bump.ts`.
  *
  * @module
  */
@@ -31,6 +31,13 @@ const NAME_CHARS = 120
 
 /** A character that can end a line, or hide, for one JSONC parser and not another. */
 const UNSAFE_CHAR = /[^\P{C}\t\n]|[\u2028\u2029]/u
+
+/** Each string of a JSONC text, or each comment, so a quote inside a comment starts no string. */
+const STRING_OR_COMMENT = /"(?:[^"\\]|\\.)*"|\/\/.*|\/\*[^]*?\*\//g
+
+/** Every string of the JSONC `text` as written, keys included, a line each. */
+export const stringsIn = (text: string): string =>
+  (text.match(STRING_OR_COMMENT) ?? []).filter((one) => one.startsWith(`"`)).join(`\n`)
 
 /**
  * The object the manifest `text` holds, or null when it does not parse to one or `deno` could read
@@ -87,6 +94,9 @@ function refuseWorkspaces(text: string): void {
   if (typeof raw !== `object` || raw === null || Array.isArray(raw)) {
     throw new StepStop(`"package.json" cannot be read safely`)
   }
+  if (stringsIn(text) !== stringsIn(JSON.stringify(raw))) {
+    throw new StepStop(`"package.json" cannot be read safely`)
+  }
   const { workspaces } = raw as Record<string, unknown>
   if (workspaces === undefined) return
   let patterns: unknown[]
@@ -140,10 +150,15 @@ export async function refuseEscapes(
     }
   }
   const roots = written.map((path) => path.endsWith(`/`) ? path : `${path}/`)
+  const checkNodeModules = written.includes(`node_modules`)
   const index = await steps.step(`reading the index`, git(`ls-files`, `-s`, `-z`))
   for (const entry of entriesOf(index)) {
     const path = entry.slice(entry.indexOf(`\t`) + 1)
-    if (roots.some((root) => root.startsWith(`${path}/`) || `${path}/`.startsWith(root))) {
+    const isNodeModules = checkNodeModules && path.split(`/`).includes(`node_modules`)
+    if (
+      isNodeModules ||
+      roots.some((root) => root.startsWith(`${path}/`) || `${path}/`.startsWith(root))
+    ) {
       refuseLink(entry.slice(0, entry.indexOf(` `)), path)
     }
   }

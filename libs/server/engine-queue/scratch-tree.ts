@@ -26,7 +26,7 @@ import { beforeDeadline } from "./deadline.ts"
 
 /** How long one `gh` read or `git` step other than the push may take. */
 export const STEP_MS = 120_000
-/** How long one `deno install` may take. */
+/** How long one `deno install` or `bun install` may take. */
 export const INSTALL_MS = 600_000
 /** How long a push that runs the repository's pre-push hook may take. */
 export const PUSH_MS = 900_000
@@ -38,7 +38,10 @@ export const REGENERATE_MS = 600_000
 export const KILL_AFTER_S = 5
 /** The time past a step's deadline its call still waits for, before it answers without it. */
 const GRACE_MS = 10_000
-/** The most `deno install` runs one change spends on getting {@link LOCK} to settle. */
+/**
+ * The most `deno install` or `bun install` runs one change spends on getting {@link LOCK} or
+ * {@link BUN_LOCK} to settle.
+ */
 export const LOCK_ROUNDS = 6
 /** The longest output tail a stopped step names. */
 export const TAIL_CHARS = 300
@@ -345,7 +348,8 @@ export async function settleBunLock(ports: ScratchPorts, steps: Steps, dir: stri
       dir,
     )
     const after = await ports.files.readText(join(dir, BUN_LOCK))
-    settled = after !== null && after === before
+    if (after === null) throw new StepStop(`bun install removed ${BUN_LOCK}`)
+    settled = after === before
     before = after
   }
   if (!settled) {

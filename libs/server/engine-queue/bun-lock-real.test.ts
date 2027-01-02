@@ -4,7 +4,7 @@ import { expect } from "@std/expect"
 import { dirname, join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { MainMerged, mergeMainer } from "./merge-main.ts"
-import { runtimeScratchFiles, scrubbedRun } from "./scratch-tree.ts"
+import { installBunFrozen, runtimeScratchFiles, scrubbedRun, stepsOf } from "./scratch-tree.ts"
 
 /**
  * End-to-end `bun.lock` settlement with real `bun` and `scrubbedRun`. Verifies that `--ignore-scripts`
@@ -175,6 +175,11 @@ Deno.test({
       expect(settledLock).toContain(`pkg-b`)
       expect(settledLock).toContain(`pkg-c`)
       await expect(git(bare, `show`, `refs/heads/feat/thing:pwned.txt`)).rejects.toThrow()
+      expect(await exists(outsideCache)).toBe(false)
+
+      // Also exercise installBunFrozen with real bun on the same postinstall fixture.
+      await installBunFrozen(stepsOf(run), main)
+      expect(await exists(join(main, `pwned.txt`))).toBe(false)
       expect(await exists(outsideCache)).toBe(false)
     } finally {
       await Deno.remove(home, { recursive: true })

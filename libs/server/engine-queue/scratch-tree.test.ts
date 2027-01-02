@@ -11,7 +11,9 @@ import {
   type ScratchPorts,
   scratchRoot,
   scrubbedRun,
+  settleBunLock,
   stepsOf,
+  StepStop,
   type TreeSpec,
 } from "./scratch-tree.ts"
 
@@ -191,3 +193,18 @@ Deno.test(`a hidden branch name cut by the length limit leaves no part of it`, a
   steps.hide(`gone`.repeat(60))
   await expect(steps.step(`fetching`, [`git`])).rejects.toThrow(/^fetching failed: [^g]*$/)
 })
+
+Deno.test(`settleBunLock stops on the first round when bun install removes bun.lock`, () =>
+  withPorts(async (ports) => {
+    const dir = join(ports.home, `tree`)
+    await Deno.mkdir(dir, { recursive: true })
+    await Deno.writeTextFile(join(dir, `bun.lock`), `{}\n`)
+    let runs = 0
+    const steps = stepsOf(async () => {
+      runs++
+      await Deno.remove(join(dir, `bun.lock`))
+      return { success: true, code: 0, stdout: ``, stderr: `` }
+    })
+    await expect(settleBunLock(ports, steps, dir)).rejects.toThrow(StepStop)
+    expect(runs).toBe(1)
+  }))

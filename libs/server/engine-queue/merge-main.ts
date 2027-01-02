@@ -3,12 +3,13 @@
  * (docs/queue-conflicts.md, "A conflicting PR"), ported from the old engine's `mergeBase` in
  * `src/merge-ready.ts`. In a scratch worktree (`scratch-tree.ts`) detached at the gate's head, it
  * merges `origin/<base>` with a merge commit, never a rebase. A clean merge is pushed as it is.
- * Three kinds of conflict are settled and committed: the root `deno.lock` takes the base branch's
- * lock and `deno install` settles it; a file on the base branch's generated list (`generated.ts`)
- * takes the base's side and the list's commands write it again; a `deno.json(c)` whose conflict is
- * only exact pins takes the higher version of each. Anything else pushes nothing and answers why,
- * for a lead run. A merge that conflicts with what landed on the base meanwhile is not pushed
- * either: it answers {@link MainMerged.Stale}, for a later try.
+ * Three kinds of conflict are settled and committed: the root `deno.lock` or `bun.lock` takes the
+ * base branch's lock and `deno install` or `bun install` settles it; a file on the base branch's
+ * generated list (`generated.ts`) takes the base's side and the list's commands (`deno` or
+ * `bun run`, after `bun install`) write it again; a `deno.json(c)` whose conflict is only exact
+ * pins takes the higher version of each. Anything else pushes nothing and answers why, for a lead
+ * run. A merge that conflicts with what landed on the base meanwhile is not pushed either: it
+ * answers {@link MainMerged.Stale}, for a later try.
  *
  * The branch names, the file names git prints and the PR's fields come from GitHub and are
  * untrusted: both branch names pass `safeBranch` before any git command sees them, the head

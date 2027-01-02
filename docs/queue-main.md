@@ -265,7 +265,8 @@ From main, in a scratch worktree, it runs `sh infra/scripts/linked.sh fetch`, th
 <library>=<version>` with every library and `deno install --frozen` (or, for a Bun app with
 `bun.lock`, `bun install --ignore-scripts --frozen-lockfile`, `bun run unlink <library>=<version>`
 and `bun install --lockfile-only --ignore-scripts --frozen-lockfile`; a dual repo with both locks
-checks both). It commits, pushes the branch
+also runs `bun install --ignore-scripts --frozen-lockfile` before `deno task unlink` and checks both
+locks). It commits, pushes the branch
 `chore/library-bump-<n>`, never forced, and opens one `[WIP]` pull request that closes issue `n`.
 The engine's own pull request does not hold its issue, so a lead takes it, reviews it and merges it.
 
