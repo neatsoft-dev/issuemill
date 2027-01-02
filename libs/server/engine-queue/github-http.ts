@@ -13,6 +13,7 @@ import {
   DELIVERY_PULL_JQ,
   type Exec,
   GATE_PR_FIELDS,
+  labeledJq,
   MERGE_PR_FIELDS,
   PULL_BODY_JQ,
   RAW_FILE,
@@ -60,6 +61,8 @@ const PullDelivery = type({
 })
 const Tree = type({ truncated: `boolean`, tree: Pathed.array() })
 
+const Rows = type(`unknown[]`)
+
 type Filter = (json: unknown) => unknown[]
 /** What each `--jq` filter of the merge pass prints: one value per line. Any other goes to `gh`. */
 const FILTERS = new Map<string, Filter>([
@@ -100,8 +103,25 @@ const FILTERS = new Map<string, Filter>([
   [`.[].path`, (json) => Pathed.array().assert(json).map(({ path }) => path)],
 ])
 
-/** The filter `jq` names: one of {@link FILTERS}, or `woodpeckerHooksJq` of any origin. */
+const Timeline = type({
+  "event?": `string`,
+  "label?": { name: `string` },
+  "created_at?": `string`,
+}).array()
+
+/**
+ * The filter `jq` names: one of {@link FILTERS}, `labeledJq` of any label, or
+ * `woodpeckerHooksJq` of any origin.
+ */
 function filterOf(jq: string): Filter | undefined {
+  const quoted = /\.label\.name == ("(?:[^"\\]|\\.)*")\)/.exec(jq)?.[1]
+  const label: unknown = quoted && JSON.parse(quoted)
+  if (typeof label === `string` && jq === labeledJq(label)) {
+    return (json) => [
+      Timeline.assert(json).filter((e) => e.event === `labeled` && e.label?.name === label)
+        .map((e) => e.created_at),
+    ]
+  }
   const origin = /startswith\("([^"\\]+)\/"\)/.exec(jq)?.[1]
   if (!origin || jq !== woodpeckerHooksJq(origin)) return FILTERS.get(jq)
   return (json) =>
@@ -266,6 +286,8 @@ type Ask = (query: string, variables: Record<string, unknown>) => Promise<string
 interface Client {
   ask: Ask
   rest(path: string, accept?: string): Promise<string>
+  /** The text of every page of the list at `path`, each read as {@link Client.rest} reads. */
+  pages(path: string): Promise<string[]>
 }
 /** One recognised command: answers what `gh` prints on stdout. */
 type Read = (client: Client) => Promise<string>
@@ -370,6 +392,17 @@ function readOf(argv: readonly string[]): Read | null {
   if (command === `api`) {
     if (action === `graphql`) return graphqlRead(rest)
     if (action.startsWith(`-`)) return null
+    if (rest[0] === `--paginate`) {
+      if (rest.length === 1) {
+        // One array of all pages, as `gh` merges them.
+        return async ({ pages }) =>
+          JSON.stringify((await pages(action)).flatMap((text) => Rows.assert(JSON.parse(text))))
+      }
+      const filter = rest.length === 3 && rest[1] === `--jq` && filterOf(rest[2])
+      if (!filter) return null
+      return async ({ pages }) =>
+        (await pages(action)).map((text) => printed(filter(JSON.parse(text)))).join(``)
+    }
     if (!rest.length) return ({ rest }) => rest(action)
     if (rest.length !== 2) return null
     if (rest[0] === `-H` && rest[1] === RAW_FILE) {
@@ -411,14 +444,20 @@ export function githubHttp(
   },
 ): Exec {
   if (!token) throw new Error(`githubHttp needs a GitHub token`)
-  const cache = new Map<string, { etag: string; text: string }>()
+  /** A kept answer; `next` is the following page of a list. */
+  interface Kept {
+    etag: string
+    text: string
+    next?: string
+  }
+  const cache = new Map<string, Kept>()
   let cached = 0
   const drop = (key: string) => {
     cached -= 2 * (cache.get(key)?.text.length ?? 0)
     cache.delete(key)
   }
   /** Puts an answer last, so the one unused for longest is dropped first. */
-  const keep = (key: string, answer: { etag: string; text: string }) => {
+  const keep = (key: string, answer: Kept) => {
     drop(key)
     cache.set(key, answer)
     cached += 2 * answer.text.length
@@ -448,6 +487,36 @@ export function githubHttp(
     }
   }
 
+  /** One REST answer, from the cache when GitHub says it did not change. */
+  const get = async (path: string, accept: string, signal: AbortSignal): Promise<Kept> => {
+    let url = new URL(path, `${API}/`)
+    for (let redirects = 0;; redirects++) {
+      const key = `${accept} ${url.href}`
+      const known = cache.get(key)
+      const condition: Record<string, string> = known ? { "if-none-match": known.etag } : {}
+      const { status, headers, text } = await send(url, { accept, ...condition }, { signal })
+      allowance?.saw(headers)
+      const next = /<([^<>]*)>;\s*rel="next"/.exec(headers.get(`link`) ?? ``)?.[1]
+      if (status === 304 && known) {
+        // A list can gain a page while this one stays as it was.
+        const kept = { ...known, next: next ?? known.next }
+        keep(key, kept)
+        return kept
+      }
+      const location = headers.get(`location`)
+      // A renamed repository answers one.
+      if (REDIRECTS.includes(status) && location && redirects < MAX_REDIRECTS) {
+        url = new URL(location, url)
+        continue
+      }
+      if (status < 200 || status > 299) throw new Refused(complaint(status, text)!, text)
+      const etag = headers.get(`etag`)
+      if (etag) keep(key, { etag, text, next })
+      else drop(key)
+      return { etag: etag ?? ``, text, next }
+    }
+  }
+
   const client = (signal: AbortSignal): Client => ({
     async ask(query, variables) {
       const { status, headers, text } = await send(
@@ -461,29 +530,17 @@ export function githubHttp(
       return text
     },
     async rest(path, accept = JSON_ACCEPT) {
-      let url = new URL(path, `${API}/`)
-      for (let redirects = 0;; redirects++) {
-        const key = `${accept} ${url.href}`
-        const known = cache.get(key)
-        const condition: Record<string, string> = known ? { "if-none-match": known.etag } : {}
-        const { status, headers, text } = await send(url, { accept, ...condition }, { signal })
-        allowance?.saw(headers)
-        if (status === 304 && known) {
-          keep(key, known)
-          return known.text
-        }
-        const location = headers.get(`location`)
-        // A renamed repository answers one.
-        if (REDIRECTS.includes(status) && location && redirects < MAX_REDIRECTS) {
-          url = new URL(location, url)
-          continue
-        }
-        if (status < 200 || status > 299) throw new Refused(complaint(status, text)!, text)
-        const etag = headers.get(`etag`)
-        if (etag) keep(key, { etag, text })
-        else drop(key)
-        return text
+      return (await get(path, accept, signal)).text
+    },
+    async pages(path) {
+      const texts: string[] = []
+      for (let next: string | undefined = path; next;) {
+        if (texts.length >= MAX_PAGES) throw new Refused(`${path} never ends`)
+        const page: Kept = await get(next, JSON_ACCEPT, signal)
+        texts.push(page.text)
+        next = page.next
       }
+      return texts
     },
   })
 

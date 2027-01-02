@@ -1,6 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { FakeTime } from "@std/testing/time"
+import { install } from "@server/engine-settings/install.ts"
 import { ORIGIN_LABELS, originLabel } from "./issue-origin.ts"
 import {
   CLOSURE_JQ,
@@ -12,6 +13,7 @@ import {
   PULL_BODY_JQ,
   READ_POOL,
   REPO_IDENTITY_JQ,
+  WAITING_ISSUES_LIMIT,
 } from "./github.ts"
 import { failureCategory } from "./failure.ts"
 import { restAllowance } from "./github-rest.ts"
@@ -214,20 +216,23 @@ Deno.test(`waitingIssues still fails immediately on HTTP 502`, async () => {
   expect(calls).toBe(1)
 })
 
+/** The read both issue lists of `acme/shop` make. */
+const ISSUE_LIST = `repos/acme/shop/issues?state=open&per_page=100`
+
 Deno.test(`a gh failure throws with the command and its error`, async () => {
   const { github } = setup()
-  await expect(github.listIssues(`acme/shop`)).rejects.toThrow(`gh issue list failed`)
+  await expect(github.listIssues(`acme/shop`)).rejects.toThrow(`gh api ${ISSUE_LIST} failed`)
 })
 
 Deno.test(`a gh answer that is no JSON throws`, async () => {
   const { fake, github } = setup()
-  fake.raw.set(`issue list -R acme/shop`, `<html>rate limited</html>`)
+  fake.raw.set(`api ${ISSUE_LIST} --paginate`, `<html>rate limited</html>`)
   await expect(github.listIssues(`acme/shop`)).rejects.toThrow(`printed no JSON`)
 })
 
 Deno.test(`a gh answer of the wrong shape throws before anything reads it`, async () => {
   const { fake, github } = setup()
-  fake.issues.set(`acme/shop`, [{ ...issue(1), author: null } as never])
+  fake.issues.set(`acme/shop`, [{ ...issue(1), title: 7 } as never])
   await expect(github.listIssues(`acme/shop`)).rejects.toThrow(`unexpected shape`)
   fake.milestones.set(`acme/shop`, [{ number: 1, title: 7 } as never])
   await expect(github.listMilestones(`acme/shop`)).rejects.toThrow(`unexpected shape`)
@@ -561,6 +566,18 @@ Deno.test(`closes does not remember a failed read`, async () => {
   fake.views.set(`acme/seed#1`, fake.view(issue(1)))
   expect(await github.closes(`acme/seed#1`)).toEqual([])
   expect(fake.calls).toHaveLength(2)
+})
+
+Deno.test(`closes remembers a bounded number of issues`, async () => {
+  let calls = 0
+  const stdout = JSON.stringify({ url: `https://github.com/acme/shop/issues/1` })
+  const github = ghCli(() => {
+    calls++
+    return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+  })
+  for (let n = 1; n <= 501; n++) await github.closes(`acme/shop#${n}`)
+  await github.closes(`acme/shop#1`)
+  expect(calls).toBe(502)
 })
 
 Deno.test(`issueState reads open or closed, calls a 404 or 410 gone, and throws on another failure`, async () => {
@@ -972,6 +989,21 @@ Deno.test(`listIssues reads the owner's issues behind a full list of strangers' 
   expect((await github.listIssues(`acme/shop`)).map((found) => found.number)).toEqual([
     ISSUES_MAX + 1,
   ])
+})
+
+Deno.test(`both issue lists are cut at their own limit, the owner's login in any case`, async () => {
+  const { fake, github } = setup()
+  const login = install().owner.toUpperCase()
+  fake.issues.set(
+    `acme/shop`,
+    Array.from(
+      { length: WAITING_ISSUES_LIMIT + 2 },
+      (_, i) => ({ ...issue(i + 1), author: { login } }),
+    ),
+  )
+  expect(await github.listIssues(`acme/shop`)).toHaveLength(ISSUES_MAX)
+  // One more than the limit tells the caller the list was cut.
+  expect(await github.waitingIssues(`acme/shop`)).toHaveLength(WAITING_ISSUES_LIMIT + 1)
 })
 
 Deno.test(`#1711 closingPulls never attributes a bot's PR to the user with the same login`, async () => {
@@ -3101,7 +3133,7 @@ function limited(stderr = LIMIT, failures = 1) {
 
 Deno.test(`GraphQL quota: a successful read ignores stderr`, async () => {
   const { github, calls } = limited(LIMIT, 0)
-  expect(await github.listIssues(`acme/shop`)).toEqual([])
+  expect(await github.openIssueTexts(`acme/shop`)).toEqual([])
   expect(calls).toEqual([`issue list`])
 })
 
@@ -3114,8 +3146,8 @@ for (
 ) {
   Deno.test(`GraphQL quota: no pause for ${name} errors`, async () => {
     const { github, calls } = limited(stderr)
-    await expect(github.listIssues(`acme/shop`)).rejects.toThrow(`gh issue list failed`)
-    expect(await github.listIssues(`acme/shop`)).toEqual([])
+    await expect(github.openIssueTexts(`acme/shop`)).rejects.toThrow(`gh issue list failed`)
+    expect(await github.openIssueTexts(`acme/shop`)).toEqual([])
     expect(calls).toEqual([`issue list`, `issue list`])
   })
 }
@@ -3145,7 +3177,7 @@ for (
       graphql,
     )
     const read = () =>
-      (resource === `core` ? github.listMilestones : github.listIssues)(`acme/shop`)
+      (resource === `core` ? github.listMilestones : github.openIssueTexts)(`acme/shop`)
         .catch(() => {})
     const wait = async () => {
       await read()
@@ -3239,13 +3271,13 @@ Deno.test(`GraphQL quota: checks hold only the affected handoff without caching 
 Deno.test(`GraphQL quota: REST and a separate adapter stay available until reset`, async () => {
   using time = new FakeTime(NOW)
   const { github, calls } = limited()
-  await expect(github.listIssues(`acme/shop`)).rejects.toThrow(retry(`issue list`))
+  await expect(github.openIssueTexts(`acme/shop`)).rejects.toThrow(retry(`issue list`))
   expect(await github.listMilestones(`acme/shop`)).toEqual([])
-  expect(await limited(LIMIT, 0).github.listIssues(`acme/shop`)).toEqual([])
+  expect(await limited(LIMIT, 0).github.openIssueTexts(`acme/shop`)).toEqual([])
   time.tick(59_999)
-  await expect(github.listIssues(`acme/shop`)).rejects.toThrow(retry(`issue list`))
+  await expect(github.openIssueTexts(`acme/shop`)).rejects.toThrow(retry(`issue list`))
   time.tick(1)
-  expect(await github.listIssues(`acme/shop`)).toEqual([])
+  expect(await github.openIssueTexts(`acme/shop`)).toEqual([])
   expect(calls).toEqual([
     `issue list`,
     `api repos/acme/shop/milestones?state=open&per_page=100`,
@@ -3260,7 +3292,7 @@ Deno.test(`#3528 a REST refusal through gh pauses REST, and GraphQL goes on`, as
   expect(failureCategory(await read().catch((error) => error))).toBe(`GitHub: rate limited`)
   time.tick(59_999)
   expect(failureCategory(await read().catch((error) => error))).toBe(`GitHub: rate limited`)
-  expect(await github.listIssues(`acme/shop`)).toEqual([])
+  expect(await github.openIssueTexts(`acme/shop`)).toEqual([])
   time.tick(1)
   expect(await read()).toEqual([])
   const milestones = `api repos/acme/shop/milestones?state=open&per_page=100`
@@ -3289,7 +3321,7 @@ Deno.test(`GraphQL quota: concurrent failures all report the one pause`, async (
   using _time = new FakeTime(NOW)
   const { github, calls } = limited(LIMIT, 2)
   const errors = await Promise.all([
-    github.listIssues(`acme/shop`).catch(failureCategory),
+    github.openIssueTexts(`acme/shop`).catch(failureCategory),
     github.prState(REF).catch(failureCategory),
   ])
   expect(errors).toEqual([retry(`issue list`), retry(`pr view`)])
@@ -3353,7 +3385,7 @@ const GH_FAILURES: [string, string, string][] = [
 for (const [name, stderr, category] of GH_FAILURES) {
   Deno.test(`a gh call that fails with ${name} is logged as "${category}", its message unchanged`, async () => {
     const github = ghCli(() => Promise.resolve({ success: false, code: 1, stdout: ``, stderr }))
-    const error = await github.listIssues(`acme/shop`).catch((error) => error)
+    const error = await github.openIssueTexts(`acme/shop`).catch((error) => error)
     expect(error.message).toBe(`gh issue list failed: ${stderr.trim().slice(0, 300)}`)
     expect(failureCategory(error)).toBe(category)
   })
@@ -3369,7 +3401,7 @@ Deno.test(`a gh call killed at its deadline is logged as timed out, whatever it 
       signal: `SIGTERM` as const,
     })
   )
-  const error = await github.listIssues(`acme/shop`).catch((error) => error)
+  const error = await github.openIssueTexts(`acme/shop`).catch((error) => error)
   expect(error.message).toBe(`gh issue list failed: HTTP 502: ${PRIVATE}`)
   expect(failureCategory(error)).toBe(`GitHub: timed out`)
 })

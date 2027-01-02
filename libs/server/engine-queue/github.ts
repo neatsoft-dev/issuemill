@@ -117,10 +117,10 @@ export async function* readRepos<T, R>(repos: readonly T[], read: (repo: T) => P
   }
 }
 
-/** The fields `gh issue list` and `gh issue view` read for an issue. */
+/** The fields `gh issue view` reads for an issue. */
 const ISSUE_FIELDS = `number,title,labels,author,milestone,createdAt,updatedAt`
 
-/** An open issue as `gh issue list --json <ISSUE_FIELDS>` gives it. */
+/** An open issue as {@link GitHub.listIssues} gives it. */
 export const Issue = type({
   number: `number.integer > 0`,
   title: `string`,
@@ -172,8 +172,20 @@ const Login = type({ login: `string` }).or(`null`)
 /** A time GitHub wrote, which `Date.parse` reads. */
 const Time = type(`string`).narrow((at) => !Number.isNaN(Date.parse(at)))
 
-/** The fields the "Waiting on you" read takes of an issue (`WaitingIssue`). */
-export const WAITING_ISSUE_FIELDS = `number,title,url,author,labels,body,createdAt,updatedAt`
+/** One row of GitHub's REST issue list, which holds pull requests too. */
+const ListedIssue = type({
+  number: `number.integer > 0`,
+  title: `string`,
+  html_url: `string`,
+  labels: type({ name: `string` }).array(),
+  user: type({ login: `string`, type: `string` }).or(`null`),
+  milestone: type({ title: `string` }).or(`null`),
+  "body?": `string | null`,
+  created_at: Time,
+  updated_at: Time,
+  "pull_request?": `object`,
+})
+
 /** The fields the "Waiting on you" read takes of a pull request (`WaitingPull`). */
 export const WAITING_PR_FIELDS =
   `number,title,url,author,createdAt,updatedAt,statusCheckRollup,comments,headRefOid,state,` +
@@ -1146,7 +1158,7 @@ export type Redelivery =
  * The `--jq` filter that prints, per timeline page, when `label` was added, as a list. A JSON string
  * is a jq string literal that holds no interpolation, so no label can change the filter.
  */
-const labeledJq = (label: string) =>
+export const labeledJq = (label: string) =>
   `[.[] | select(.event == "labeled" and .label.name == ${JSON.stringify(label)}) | .created_at]`
 const Times = type(`string[]`)
 
@@ -2009,25 +2021,46 @@ export function ghCli(
     fields: string,
     decode: (raw: unknown) => T | type.errors,
   ) => repositoryBatch(refs, `pullRequest`, fields, decode)
+  /**
+   * The open issues of `repo`, newest first, read over REST so that an unchanged list costs no
+   * quota. Both issue lists ask the same URL, so they share one cached answer.
+   */
+  const openIssues = async (repo: string) => {
+    const path = `repos/${repo}/issues?state=open&per_page=100`
+    const rows = await gh([`api`, path, `--paginate`], ListedIssue.array())
+    // By number: an issue opened between two pages pushes a row onto the next one.
+    return [
+      ...new Map(
+        rows.filter((row) => !row.pull_request).map((row) => {
+          const { number, title, body, labels, milestone, user } = row
+          // `gh` prints an app's login as `app/<name>`, REST as `<name>[bot]`.
+          const login = user && user.type !== `User`
+            ? `app/${user.login.replace(/\[bot\]$/, ``)}`
+            : user?.login
+          return [number, {
+            number,
+            title,
+            url: row.html_url,
+            body,
+            labels: labels.map(({ name }) => ({ name })),
+            author: login === undefined ? null : { login },
+            milestone: milestone && { title: milestone.title },
+            createdAt: row.created_at,
+            updatedAt: row.updated_at,
+          }]
+        }),
+      ).values(),
+    ]
+  }
   return {
-    listIssues: (repo) =>
-      gh(
-        [
-          `issue`,
-          `list`,
-          `-R`,
-          repo,
-          `--author`,
-          install().owner,
-          `--state`,
-          `open`,
-          `--limit`,
-          String(ISSUES_MAX),
-          `--json`,
-          ISSUE_FIELDS,
-        ],
-        Issue.array(),
-      ),
+    async listIssues(repo) {
+      const owner = install().owner.toLowerCase()
+      return (await openIssues(repo))
+        .flatMap(({ url: _, body: __, author, ...issue }) =>
+          author?.login.toLowerCase() === owner ? [{ ...issue, author }] : []
+        )
+        .slice(0, ISSUES_MAX)
+    },
     latestReopens: (refs) =>
       repositoryBatch<number | null>(
         refs,
@@ -2119,22 +2152,11 @@ export function ghCli(
       return pages.flat().map((at) => Date.parse(at)).filter((at) => at > 0)
         .reduce((last, at) => Math.max(last, at), 0)
     },
-    waitingIssues: (repo) =>
-      gh(
-        [
-          `issue`,
-          `list`,
-          `-R`,
-          repo,
-          `--state`,
-          `open`,
-          `--limit`,
-          String(WAITING_ISSUES_LIMIT + 1),
-          `--json`,
-          WAITING_ISSUE_FIELDS,
-        ],
-        WaitingIssue.array(),
-      ),
+    async waitingIssues(repo) {
+      const issues = await openIssues(repo)
+      return issues.slice(0, WAITING_ISSUES_LIMIT + 1)
+        .map(({ milestone: _, ...issue }) => issue)
+    },
     waitingPull(ref) {
       const [repo, n] = parts(ref)
       return gh([`pr`, `view`, n, `-R`, repo, `--json`, WAITING_PR_FIELDS], WaitingPull)

@@ -37,6 +37,11 @@ the dispatcher makes the merge pass's GitHub reads over HTTP in its own process
 Writes and every other read stay on `gh`, as do all reads without the token. An unchanged REST
 answer is reused by its ETag, which costs no quota.
 
+A repository's open issues are read over REST with `gh api`, token or not, not with `gh issue list`,
+which costs GraphQL points each time. The owner's issues for planning and the issues for "Waiting on
+you" come from that one read, pull requests dropped from it. Over HTTP each page is kept with its
+ETag and its link to the next page, and a list that fails on any page fails as a whole.
+
 ### When GitHub's requests run out
 
 GitHub gives the account 5,000 REST requests and 5,000 GraphQL points an hour, shared by the engine,

@@ -18,6 +18,7 @@ import {
   REPO_IDENTITY_JQ,
   REPO_NAME_JQ,
   TRAIN_PR_FIELDS,
+  WAITING_ISSUES_LIMIT,
   woodpeckerHooksJq,
 } from "./github.ts"
 import { REST_LOW, restAllowance } from "./github-rest.ts"
@@ -495,7 +496,7 @@ for (
     [`api`, `--method`, `DELETE`, `repos/${REPO}/git/refs/heads/x`],
     [`api`, `-X`, `POST`, `repos/${REPO}/issues`],
     [`api`, `repos/${REPO}`, `--method`, `DELETE`],
-    [`api`, `repos/${REPO}/issues`, `--paginate`],
+    [`api`, `repos/${REPO}/issues`, `--paginate`, `--slurp`],
     [`api`, `repos/${REPO}`, `--jq`, `.unknown`],
     [`api`, `repos/${REPO}`, `-H`, `Accept: text/html`],
     [`api`, `repos/${REPO}`, `--jq`, `.state`, `-X`, `DELETE`],
@@ -565,7 +566,7 @@ for (
     await Promise.all([1, 2].map(() => expect(read(github)).rejects.toThrow(paused)))
     expect([...new Set(resets)]).toEqual([NOW + 60_000])
     await expect(github.mergeView(REF)).rejects.toThrow(paused)
-    await expect(github.listIssues(REPO)).rejects.toThrow(paused)
+    await expect(github.openIssueTexts(REPO)).rejects.toThrow(paused)
     expect(await github.defaultBranch(REPO)).toBe(`main`)
     expect(sent.map(({ url }) => url.slice(API.length))).toEqual([
       `/graphql`,
@@ -606,7 +607,7 @@ for (
     await expect(github.triggerPipeline(REF, OID)).rejects.toThrow(`failed (HTTP 403)`)
     await expect(github.rerunFailed(REPO, `1`)).rejects.toThrow(`gh run rerun failed`)
     await exec([`gh`, `api`, `graphql`, `-f`, `query=query { a }`], { signal: NEVER })
-    await github.listIssues(REPO)
+    await github.openIssueTexts(REPO)
     expect(sent.map(({ url }) => url.slice(API.length))).toEqual([`/repos/acme/shop`, `/graphql`])
     expect(ran.map((argv) => argv[1])).toEqual([`issue`])
     time.tick(1)
@@ -629,7 +630,7 @@ Deno.test(`a GraphQL refusal pauses GraphQL until the reset in its headers, not 
   expect(told).toBe((RESET + 600) * 1000)
   // Past any pause a refusal without headers would start.
   time.tick(600_000)
-  await expect(github.listIssues(REPO)).rejects.toThrow(until)
+  await expect(github.openIssueTexts(REPO)).rejects.toThrow(until)
   expect(await github.defaultBranch(REPO)).toBe(`main`)
   expect([sent.length, ran.length]).toEqual([2, 0])
 })
@@ -1067,4 +1068,132 @@ Deno.test(`#3356 a list of pull requests reads each page once, up to its limit`,
   const lost = http(pullPage(0, 100, more(null)))
   expect(await lost.run(...pulls(`open`, `1000`, TRAIN_PR_FIELDS)))
     .toEqual(failed(`GraphQL: the pull requests of ${REPO} never end\n`))
+})
+
+// Issue lists.
+
+const LIST = `${API}/repos/${REPO}/issues?state=open&per_page=100`
+const NEXT = `${API}/repositories/1/issues?state=open&per_page=100&after=abc`
+const owned = () => ({ login: install().owner, type: `User` })
+const row = (number: number, fields: Record<string, unknown> = {}) => ({
+  number,
+  title: `Issue ${number}`,
+  url: `${API}/repos/${REPO}/issues/${number}`,
+  html_url: `https://github.com/${REPO}/issues/${number}`,
+  labels: [{ id: 1, name: `bug` }],
+  user: owned(),
+  milestone: null,
+  body: null,
+  created_at: AT,
+  updated_at: AT,
+  ...fields,
+})
+const linked = (next?: string): Record<string, string> =>
+  next ? { link: `<${next}>; rel="next", <${LIST}>; rel="first"` } : {}
+const rows = (numbers: number[], etag: string, next?: string) =>
+  json(numbers.map((number) => row(number)), 200, { etag, ...linked(next) })
+const numbers = async (read: Promise<{ number: number }[]>) =>
+  (await read).map(({ number }) => number)
+
+Deno.test(`both issue lists of an unchanged repository share one cached answer`, async () => {
+  const { exec, sent } = http(rows([2, 1], `"1"`), unchanged())
+  const github = ghCli(exec)
+  expect(await numbers(github.listIssues(REPO))).toEqual([2, 1])
+  expect(await numbers(github.waitingIssues(REPO))).toEqual([2, 1])
+  expect(sent.map(({ url }) => url)).toEqual([LIST, LIST])
+  expect(asked(sent)).toEqual([null, `"1"`])
+})
+
+Deno.test(`an unchanged first page of issues still leads to the second`, async () => {
+  const { exec, sent } = http(
+    rows([2], `"1"`, NEXT),
+    rows([1], `"2"`),
+    unchanged(),
+    unchanged(),
+  )
+  const github = ghCli(exec)
+  expect(await numbers(github.listIssues(REPO))).toEqual([2, 1])
+  expect(await numbers(github.listIssues(REPO))).toEqual([2, 1])
+  expect(sent.map(({ url }) => url)).toEqual([LIST, NEXT, LIST, NEXT])
+})
+
+Deno.test(`an unchanged page that names a next page now is followed`, async () => {
+  const { exec } = http(
+    rows([2], `"1"`),
+    new Response(null, { status: 304, headers: linked(NEXT) }),
+    rows([1], `"2"`),
+  )
+  const github = ghCli(exec)
+  expect(await numbers(github.listIssues(REPO))).toEqual([2])
+  expect(await numbers(github.listIssues(REPO))).toEqual([2, 1])
+})
+
+Deno.test(`a failure on the second page of issues fails the whole list`, async () => {
+  const { exec } = http(rows([2], `"1"`, NEXT), json({ message: `Server Error` }, 500))
+  await expect(ghCli(exec).listIssues(REPO)).rejects.toThrow(`Server Error (HTTP 500)`)
+})
+
+Deno.test(`a next page of issues on another host is refused`, async () => {
+  const { exec, sent } = http(rows([2], `"1"`, `https://example.com/issues?after=abc`))
+  await expect(ghCli(exec).listIssues(REPO)).rejects.toThrow(`refused to send a request outside`)
+  expect(sent).toHaveLength(1)
+})
+
+Deno.test(`a list of issues that never ends fails instead of being cut`, async () => {
+  const { exec, sent } = http(...range(0, MAX_PAGES + 1, () => rows([1], `"1"`, NEXT)))
+  await expect(ghCli(exec).listIssues(REPO)).rejects.toThrow(`never ends`)
+  expect(sent).toHaveLength(MAX_PAGES)
+})
+
+Deno.test(`issue rows map alike over HTTP and through gh, without pull requests`, async () => {
+  const listed = [
+    ...range(100, 100 + WAITING_ISSUES_LIMIT + 1, (n) => row(n, { pull_request: {} })),
+    row(5, { user: null }),
+    row(4, { user: { login: `dependabot[bot]`, type: `Bot` } }),
+    row(3, { user: { login: `guest`, type: `User` } }),
+    row(2, { milestone: { number: 1, title: `v1` }, body: `text` }),
+    row(2),
+  ]
+  const gh: Exec = () => Promise.resolve(printed(listed))
+  const clients = [ghCli(http(json(listed), json(listed)).exec), ghCli(gh)]
+  for (const github of clients) {
+    const waiting = await github.waitingIssues(REPO)
+    expect(waiting.map(({ number, author }) => [number, author?.login ?? null])).toEqual([
+      [5, null],
+      [4, `app/dependabot`],
+      [3, `guest`],
+      [2, install().owner],
+    ])
+    expect(waiting[3].url).toBe(`https://github.com/${REPO}/issues/2`)
+    expect(await github.listIssues(REPO)).toEqual([{
+      number: 2,
+      title: `Issue 2`,
+      labels: [{ name: `bug` }],
+      author: { login: install().owner },
+      milestone: null,
+      createdAt: AT,
+      updatedAt: AT,
+    }])
+  }
+})
+
+Deno.test(`a label's timeline is read page by page over HTTP, unchanged pages from cache`, async () => {
+  const path = `${API}/repos/${REPO}/issues/3/timeline?per_page=100`
+  const added = (name: string, created_at: string) => ({
+    event: `labeled`,
+    label: { name },
+    created_at,
+  })
+  const early = `2026-12-01T00:00:00Z`
+  const late = `2026-12-02T00:00:00Z`
+  const { exec, sent } = http(
+    json([{ event: `committed` }, added(`ready`, early)], 200, { etag: `"1"`, ...linked(NEXT) }),
+    json([added(`ready`, late), added(`other`, `2026-12-03T00:00:00Z`)], 200, { etag: `"2"` }),
+    unchanged(),
+    unchanged(),
+  )
+  const github = ghCli(exec)
+  expect(await github.labelledSince(REF, `ready`)).toBe(Date.parse(late))
+  expect(await github.labelledSince(REF, `ready`)).toBe(Date.parse(late))
+  expect(sent.map(({ url }) => url)).toEqual([path, NEXT, path, NEXT])
 })

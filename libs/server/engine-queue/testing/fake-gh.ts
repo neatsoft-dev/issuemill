@@ -27,8 +27,8 @@ import {
   TITLED_FIELDS,
   TITLED_PR_FIELDS,
   TRAIN_PR_FIELDS,
-  WAITING_ISSUE_FIELDS,
   WAITING_PR_FIELDS,
+  type WaitingIssue,
   woodpeckerHooksJq,
 } from "../github.ts"
 import { install } from "@server/engine-settings/+lib.ts"
@@ -113,7 +113,7 @@ export interface FakeGh {
    */
   labeled: Map<string, string[][]>
   /**
-   * Open issues by repository as the "Waiting on you" read asks for them (`WAITING_ISSUE_FIELDS`);
+   * Open issues by repository as the "Waiting on you" read gives them (`WaitingIssue`);
    * a repository not here makes that read fail.
    */
   waitingIssues: Map<string, unknown[]>
@@ -590,15 +590,38 @@ function statusAnswer(fake: FakeGh, args: string[]): RunCommandResult | null {
   return done(JSON.stringify({ state, context }))
 }
 
+/** GitHub's REST issue list of `repo`: the rows of `waitingIssues` and of `issues`, once each. */
+function issueRows(fake: FakeGh, repo: string): RunCommandResult {
+  const [waiting, issues] = [fake.waitingIssues.get(repo), fake.issues.get(repo)]
+  if (!(waiting ?? issues) || fake.failing.has(repo)) return failed(`could not list ${repo}`)
+  type Row = Partial<Omit<WaitingIssue, `author` | `milestone`>> & {
+    author?: { login: string } | null
+    milestone?: { title: string } | null
+  }
+  const rows = new Map<unknown, Row>()
+  for (const row of [...waiting ?? [], ...issues ?? []] as Row[]) {
+    rows.set(row.number, { ...row, ...rows.get(row.number) })
+  }
+  return done(JSON.stringify(
+    [...rows.values()].map(({ url, author, createdAt, updatedAt, ...row }) => ({
+      ...row,
+      html_url: url ?? `https://github.com/${repo}/issues/${row.number}`,
+      user: author &&
+        (author.login.startsWith(`app/`)
+          ? { login: `${author.login.slice(4)}[bot]`, type: `Bot` }
+          : { login: author.login, type: `User` }),
+      milestone: row.milestone ?? null,
+      created_at: createdAt,
+      updated_at: updatedAt,
+    })),
+  ))
+}
+
 function answer(fake: FakeGh, args: string[]): RunCommandResult {
   const json = (value: unknown) => done(JSON.stringify(value))
-  if (args[0] === `issue` && args[1] === `list` && args.includes(WAITING_ISSUE_FIELDS)) {
-    const repo = args[3]
-    const list = fake.waitingIssues.get(repo)
-    return list && !fake.failing.has(repo)
-      ? json(list.slice(0, Number(args[args.indexOf(`--limit`) + 1])))
-      : failed(`could not list ${repo}`)
-  }
+  const listed = args[0] === `api` && args[2] === `--paginate` &&
+    /^repos\/([^/]+\/[^/]+)\/issues\?state=open&per_page=100$/.exec(args[1])
+  if (listed) return issueRows(fake, listed[1])
   if (args[0] === `pr` && args[1] === `list` && args.includes(WAITING_PR_FIELDS)) {
     const repo = args[3]
     return fake.failing.has(repo) ? failed(`HTTP 502`) : json(
