@@ -13,7 +13,7 @@ import { readable } from "@server/engine-import/+lib.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import type { RunOutcome } from "./answer.ts"
 import type { Estimate } from "./cost.ts"
-import { DEFAULT_ACCOUNT, isRepo, OLD_REPO, Provider, type RunMode } from "@domain/engine"
+import { DEFAULT_ACCOUNT, isRepo, OLD_REPO, Provider, type RunMode, RunPlace } from "@domain/engine"
 import { runProject } from "./harness.ts"
 import { type Run, RunEventKind, RunStatus } from "./run.ts"
 import { ACTIVITY_MAX, type StreamState, toStreamState } from "./stream.ts"
@@ -52,6 +52,9 @@ function toRun(row: postgres.Row): Run {
     resumeId: row.resume_id ?? null,
     provider: (row.provider ?? Provider.Claude) as Provider,
     workerNode: row.worker_node ?? null,
+    place: (row.place ?? RunPlace.Local) as RunPlace,
+    cloudBranch: row.cloud_branch ?? null,
+    cloudSession: row.cloud_session ?? null,
   }
 }
 
@@ -94,12 +97,13 @@ export async function insertRun(
     const added = await tx`
     INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
       allow, issue, started_at, status, cause, account, finishing, resume_id, provider,
-      worker_node)
+      worker_node, place, cloud_branch, cloud_session)
     VALUES (${run.id}, ${run.name}, ${run.mode}, ${run.model}, ${run.effort}, ${run.cwd},
       ${run.deadlineSec}, ${run.budgetMicros}, ${run.maxTurns}, ${run.allow}::text[],
       ${run.issue}, ${run.startedAt}, ${RunStatus.Running}, ${run.cause ?? null},
       ${account}, ${finishing}, ${run.resumeId},
-      ${run.provider ?? Provider.Claude}, ${run.workerNode ?? null})
+      ${run.provider ?? Provider.Claude}, ${run.workerNode ?? null},
+      ${run.place ?? RunPlace.Local}, ${run.cloudBranch ?? null}, ${run.cloudSession ?? null})
     ON CONFLICT (issue) WHERE status = 1 AND mode = 3 AND issue IS NOT NULL DO NOTHING`
     await announceEngineChange(tx, added.count)
     return added.count === 1

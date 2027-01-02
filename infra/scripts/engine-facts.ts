@@ -74,9 +74,11 @@ exit "$code"
 /** Runs one command with a private session and, for a clean fact, only {@link factEnv}. */
 export const factExec: FactExec = async (argv, { signal, cwd, clean, slot, slow }) => {
   const env = clean ? factEnv(processEnv.get) : undefined
-  const isolated = env && argv[0] === `deno` && argv[1] === `task` && argv[2] === `test:integration`
+  const isolated = env &&
+    ((argv[0] === `deno` && argv[1] === `task`) || (argv[0] === `bun` && argv[1] === `run`)) &&
+    argv[2] === `test:integration`
   if (isolated) {
-    argv = [`deno`, `task`, `test:integration:throwaway`, ...argv.slice(3)]
+    argv = [argv[0], argv[1], `test:integration:throwaway`, ...argv.slice(3)]
     env.FACT_INTEGRATION_ID = uuidV7()
     if (slot) env.SUITE_IN_SLOT = `1`
   }
@@ -236,6 +238,7 @@ export async function main(args: string[]): Promise<number> {
         if (text === null) throw new Error(`cannot read ${path}`)
         return text
       },
+      readOptionalText: (path) => fs.readText(path),
       async writeTemp(text) {
         const path = `${await fs.makeTempDir!(tmpParent(processEnv))}/body.md`
         await fs.writeText(path, text, { mode: 0o600 })

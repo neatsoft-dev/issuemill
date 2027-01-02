@@ -148,6 +148,26 @@ export interface ProjectLiveChange {
 /** Why a live set was refused: besides `name`, a body that is no {@link ProjectLiveBody}. */
 export type ProjectLiveErrorCode = `PROJECT_LIVE_INVALID`
 
+/** The audit kind of a project's cloud runs turned on or off; its details are `{ project, old, new }`. */
+export const PROJECT_CLOUD_SET_EVENT = `project.cloud_set`
+
+/**
+ * The payload of `engine.project.cloud` without its `name`: `cloud` is true to allow cloud runs
+ * in the project, false to turn them off. Any other key is refused.
+ */
+export const ProjectCloudBody = type({ "+": `reject`, cloud: `boolean` })
+
+/** What a cloud set answers: whether cloud runs are enabled now, and whether they were before. */
+export interface ProjectCloudChange {
+  name: string
+  cloud: boolean
+  /** Before this call; the same as `cloud` when the call changed nothing. */
+  previous: boolean
+}
+
+/** Why a cloud set was refused: besides `name`, a body that is no {@link ProjectCloudBody}. */
+export type ProjectCloudErrorCode = `PROJECT_CLOUD_INVALID`
+
 /**
  * The audit kind of a project's check rule set; its details are `{ project, old, new }`, each a
  * {@link ProjectChecks}.
