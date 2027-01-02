@@ -6,7 +6,7 @@
  */
 import type postgres from "postgres"
 import { isoDateInTz } from "@spy4x/time/tz"
-import { countedRetro } from "@server/engine-lessons/retro.ts"
+import { countedRetro } from "@server/engine-lessons/+lib.ts"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { engineTimeZone } from "@server/engine-settings/install.ts"
 

@@ -2947,7 +2947,9 @@ CREATE TABLE queue_projects (
     -- The repository's current `owner/name` as GitHub last answered it for `repo_id`; NULL until read.
     repo_name TEXT,
     -- Restart a failed main push build once on a known passing fault before filing a fix.
-    restart_main BOOLEAN NOT NULL DEFAULT FALSE
+    restart_main BOOLEAN NOT NULL DEFAULT FALSE,
+    -- The checks that stay red until a named person approves a PR's head.
+    approval_checks TEXT[] NOT NULL DEFAULT '{}'
 );
 
 -- The mirror views that read the new engine's tables too (migrations
