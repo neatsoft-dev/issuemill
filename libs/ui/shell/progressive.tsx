@@ -260,6 +260,12 @@ export const DIGEST_PATH = "/digests/:id"
 /** The address of the digest `id`'s page. */
 export const digestPath = (id: string): string => `/digests/${encodeURIComponent(id)}`
 
+/** One calendar day's structured digest page. */
+export const DAY_PATH = "/days/:date"
+
+/** The address of calendar day `date`'s page (`YYYY-MM-DD`). */
+export const dayPath = (date: string): string => `/days/${encodeURIComponent(date)}`
+
 /** One weekly message's page, which the weekly push opens. */
 export const WEEKLY_PATH = "/weekly/:id"
 
