@@ -567,6 +567,14 @@ async function itemWithAsks(sql: postgres.Sql, kinds: string[], prefix = `run`) 
   const issue = await item(sql, QueueStatus.Blocked)
   await sql`UPDATE queue_items SET run_id = ${runId} WHERE issue = ${issue}`
   for (const kind of kinds) {
+    if (kind === `injection`) {
+      // Legacy rows inserted before injection asks were retired.
+      await sql`INSERT INTO asks (id, project, source, kind, question, issue, run_id, options,
+          context, created_at)
+        VALUES (${uuidV7()}, 'shop', ${`${prefix}:${runId}`}, 'injection', 'Which one?',
+          ${issue}, ${runId}, '[]'::jsonb, '', ${T0})`
+      continue
+    }
     const id = await recordAsk(sql, T0, {
       project: `shop`,
       source: `${prefix}:${runId}`,
@@ -587,8 +595,6 @@ Deno.test(`done is refused, storing nothing, while the item's run waits on the o
     const recorder = await aRun(sql)
     const issues = [
       await itemWithAsks(sql, [`decision`]),
-      await itemWithAsks(sql, [`injection`]),
-      await itemWithAsks(sql, [`action`, `injection`]),
       // Asked with `engine:ask` inside the run.
       await itemWithAsks(sql, [`decision`], `ask`),
     ]
@@ -602,7 +608,7 @@ Deno.test(`done is refused, storing nothing, while the item's run waits on the o
   })
 })
 
-Deno.test(`done records an item whose run has no ask, an open action or a closed decision`, async () => {
+Deno.test(`done records an item whose run has no ask, an open action, a legacy injection or a closed decision`, async () => {
   await withSchema(async (sql) => {
     const recorder = await aRun(sql)
     const answered = await itemWithAsks(sql, [`decision`, `injection`])
@@ -610,6 +616,8 @@ Deno.test(`done records an item whose run has no ask, an open action or a closed
     const issues = [
       await itemWithAsks(sql, []),
       await itemWithAsks(sql, [`action`]),
+      await itemWithAsks(sql, [`injection`]),
+      await itemWithAsks(sql, [`action`, `injection`]),
       answered,
       // It names no run, whatever other runs ask.
       await item(sql, QueueStatus.Blocked),

@@ -32,12 +32,15 @@ export function waitingKey(
   return row.askId ?? `blocked:${row.issue ?? ``}:${row.since}`
 }
 
+/** A note as the server stores and counts it: line breaks as `\n`, trimmed. */
+export const noteText = (text: string): string => text.replaceAll(`\r\n`, `\n`).trim()
+
 /**
  * A note as typed: line breaks as `\n` (a browser sends a textarea's as CRLF), trimmed, at most
  * {@link MAX_NOTE_CHARS} after that; a blank note reads as `null`.
  */
 const Note = type(`string`)
-  .pipe((text) => text.replaceAll(`\r\n`, `\n`).trim())
+  .pipe(noteText)
   .to(`string <= ${MAX_NOTE_CHARS}`)
   .pipe((text) => text === `` ? null : text)
 

@@ -358,13 +358,15 @@ export async function sweptProjects(
  * Between sweeps, the repositories owed a search of their own ({@link oweSweeps}) are claimed, one
  * of two overlapping ticks getting them, and only they are searched: `searched` names them, and the
  * last sweep's time stays. A full sweep owes nothing any more.
+ * While `restLow` says few GitHub requests are left, no full sweep starts and the owed searches,
+ * which a merge waits for, go on.
  * The registered projects (`queue_projects`, shadow ones too) name renamed repositories' PRs, the
  * ones off shadow mode first: a repository two projects were renamed to is the live project's, so
  * its PRs are merged and not only judged.
  * Never throws: a database failure is a line too.
  */
 export async function sweepGates(
-  deps: { sql: postgres.Sql; github: GitHub },
+  deps: { sql: postgres.Sql; github: GitHub; restLow?(): boolean },
   now: Date,
 ): Promise<SweepFound & { reserved?: boolean; searched?: string[] }> {
   let reserved = false
@@ -373,7 +375,9 @@ export async function sweepGates(
   try {
     if (await readPassPause(deps.sql) !== null) return { found: [], lines: [] }
     const since = new Date(now.getTime() - SWEEP_EVERY_MS)
-    const won = await deps.sql`INSERT INTO gate_sweep (swept_at) VALUES (${now})
+    const won = deps.restLow?.()
+      ? []
+      : await deps.sql`INSERT INTO gate_sweep (swept_at) VALUES (${now})
       ON CONFLICT (id) DO UPDATE SET swept_at = excluded.swept_at, owed = excluded.owed
       WHERE gate_sweep.swept_at <= ${since}
       RETURNING swept_at`

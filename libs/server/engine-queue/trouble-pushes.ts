@@ -16,6 +16,7 @@ import type postgres from "postgres"
 import { type } from "arktype"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { type Pusher, PushKind } from "@server/engine-pushes/+lib.ts"
+import { readGithubShortage } from "./github-rest.ts"
 import { readRunningRows, runProject, SLOT_MODES } from "./mirror.ts"
 import { type Decision, DecisionKind, QueueStatus } from "./queue.ts"
 import { NO_QUEUED_ITEM, noneStarted } from "./stops.ts"
@@ -124,8 +125,12 @@ export function dryReasons(
   return { started: false, top }
 }
 
-/** One urgent push per failed read site, unless it went out today. */
+/**
+ * One urgent push per failed read site, unless it went out today. None while GitHub's requests are
+ * used up, whose own push names the cause (`github-outage.ts`).
+ */
 async function pushGhFailures(deps: TroubleDeps, sites: Map<string, string[]>): Promise<void> {
+  if (sites.size && (await readGithubShortage(deps.marks, deps.now()))?.usedUp) return
   const day = localDayBounds(deps.now()).start.toISOString()
   for (const [site, issues] of sites) {
     const key = ghKey(site)

@@ -20,6 +20,7 @@ import {
   TRAIN_PR_FIELDS,
   woodpeckerHooksJq,
 } from "./github.ts"
+import { REST_LOW, restAllowance } from "./github-rest.ts"
 import { BODY_MAX_BYTES, CACHE_MAX_ENTRIES, githubHttp, MAX_PAGES } from "./github-http.ts"
 
 const TOKEN = `sample-login`
@@ -59,9 +60,10 @@ function http(...answers: Answer[]) {
     if (!answer) throw new Error(`no answer left for ${url}`)
     return typeof answer === `function` ? await answer(one, init.signal!) : answer
   }) as typeof globalThis.fetch
-  const exec = githubHttp(gh, { token: TOKEN, fetch })
+  const allowance = restAllowance()
+  const exec = githubHttp(gh, { token: TOKEN, fetch, allowance })
   const run = (...args: string[]) => exec([`gh`, ...args], { signal: NEVER })
-  return { exec, run, sent, ran }
+  return { exec, run, sent, ran, allowance }
 }
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -575,6 +577,106 @@ for (
     expect(ran).toEqual([])
   })
 }
+
+/** The headers GitHub sends with `remaining` requests left until `reset`, in seconds. */
+const left = (remaining: number, reset = RESET, resource = `core`) => ({
+  "x-ratelimit-remaining": `${remaining}`,
+  "x-ratelimit-reset": `${reset}`,
+  "x-ratelimit-resource": resource,
+})
+
+for (
+  const [name, answer] of [
+    [`a refused answer`, () => json({ message: USED_UP }, 403, left(0))],
+    [`a 429`, () => json({ message: USED_UP }, 429, left(0))],
+    [`the last one allowed`, () => json({ default_branch: `main` }, 200, left(0))],
+  ] as const
+) {
+  Deno.test(`#3528 no REST request goes out after ${name} until the reset in its headers`, async () => {
+    using time = new FakeTime(NOW)
+    const { exec, ran, sent, allowance } = http(
+      answer(),
+      json({ data: { repository: { nameWithOwner: REPO } } }),
+      json({ default_branch: `main` }, 200, left(4999, RESET + 3600)),
+    )
+    const github = ghCli(exec, undefined, undefined, allowance)
+    await github.defaultBranch(REPO).catch(() => {})
+    expect(allowance.retryAt()).toBe(RESET * 1000)
+    time.tick(59_999)
+    // A read over HTTP, one `gh` makes and a write are all refused here; GraphQL goes on.
+    await expect(github.defaultBranch(REPO)).rejects.toThrow(`gh api failed`)
+    await expect(github.triggerPipeline(REF, OID)).rejects.toThrow(`failed (HTTP 403)`)
+    await expect(github.rerunFailed(REPO, `1`)).rejects.toThrow(`gh run rerun failed`)
+    await exec([`gh`, `api`, `graphql`, `-f`, `query=query { a }`], { signal: NEVER })
+    await github.listIssues(REPO)
+    expect(sent.map(({ url }) => url.slice(API.length))).toEqual([`/repos/acme/shop`, `/graphql`])
+    expect(ran.map((argv) => argv[1])).toEqual([`issue`])
+    time.tick(1)
+    expect(await github.defaultBranch(REPO)).toBe(`main`)
+    expect(allowance.shortage()).toBeNull()
+  })
+}
+
+Deno.test(`#3528 a mergeable read skipped while REST is paused stays unknown`, async () => {
+  using _ = new FakeTime(NOW)
+  const { exec, allowance } = http(json({ default_branch: `main` }, 200, left(0)))
+  const github = ghCli(
+    (argv, options) =>
+      argv[1] === `pr`
+        ? Promise.resolve({
+          success: true,
+          code: 0,
+          stdout: JSON.stringify({
+            number: 3,
+            title: `t`,
+            body: ``,
+            author: { login: `acme` },
+            state: `OPEN`,
+            mergeable: `UNKNOWN`,
+            headRefOid: OID,
+            headRefName: `a`,
+            baseRefName: `main`,
+            isDraft: false,
+            isCrossRepository: false,
+            labels: [],
+            comments: [],
+            statusCheckRollup: [],
+            closingIssuesReferences: [],
+            mergeStateStatus: `UNKNOWN`,
+          }),
+          stderr: ``,
+        })
+        : exec(argv, options),
+    undefined,
+    undefined,
+    allowance,
+  )
+  await github.defaultBranch(REPO)
+  expect((await github.mergeView(REF)).mergeable).toBe(`UNKNOWN`)
+})
+
+Deno.test(`#3528 the allowance is low below the mark, for REST's own requests and until the reset`, () => {
+  using time = new FakeTime(NOW)
+  const allowance = restAllowance()
+  const saw = (headers: Record<string, string>) => {
+    allowance.saw(new Headers(headers))
+    return allowance.shortage()
+  }
+  const low = { reset: RESET * 1000, usedUp: false }
+  expect(saw({})).toBeNull()
+  expect(saw(left(0, RESET, `search`))).toBeNull()
+  expect(saw(left(5, NOW / 1000))).toBeNull()
+  expect(saw(left(5, NOW))).toBeNull()
+  expect(saw(left(REST_LOW))).toBeNull()
+  expect(saw(left(REST_LOW - 1))).toEqual(low)
+  // An answer that overtook a later one.
+  expect(saw(left(REST_LOW + 5))).toEqual(low)
+  expect(allowance.retryAt()).toBe(0)
+  expect(saw(left(0))).toEqual({ ...low, usedUp: true })
+  time.tick(60_000)
+  expect(allowance.shortage()).toBeNull()
+  expect(saw(left(5000, RESET + 3600))).toBeNull()
+})
 
 // Unchanged answers.
 

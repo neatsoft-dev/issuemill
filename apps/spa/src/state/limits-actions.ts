@@ -16,7 +16,6 @@ import {
   type LoadLimits,
   type LoadLimitsChange,
   type PauseChange,
-  projectLabel,
   type ProjectLiveChange,
 } from "@domain/engine"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -122,6 +121,10 @@ function applyEngine(
   const engine = store.engine.peek()
   if (engine) store.engine.value = { ...engine, ...change }
 }
+
+/** `name` as its row shows it: the current name of a renamed project. */
+const shownName = (name: string): string =>
+  engineProjectsStore.projects.peek()?.find((row) => row.name === name)?.displayName ?? name
 
 /** The Limits page's engine-wide writes over the API, with what landed put into its read. */
 export const limitsEngineHttp: LimitsEngineDependencies = {
@@ -242,7 +245,7 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     if (next !== known) retire(limit)
     const outcome = await limit.set(next, known)
     if (!outcome) return
-    const label = projectLabel(name)
+    const label = shownName(name)
     if (outcome.already) {
       confirm(limit, {
         title: LIMITS_TEXT.leadLimitIs(label, outcome.to),
@@ -415,7 +418,7 @@ export function createLimitsPage(ports: LimitsPagePorts) {
       const change = await engine.setLive({ name, live })
       engine.applied({ name, live: change.live })
       if (disposed) return
-      const label = projectLabel(name)
+      const label = shownName(name)
       ports.toast({
         id: LIMITS_ENGINE_TOAST,
         title: change.live ? LIMITS_TEXT.isLive(label) : LIMITS_TEXT.isLiveOff(label),

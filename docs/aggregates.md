@@ -67,6 +67,23 @@ references to that person. Extend the notes queries in two files:
   they match the guest and stamp those rows with the move's sequence. Check for rows in
   `dueToCleanUp` so early cleanup skips guests whose only data is in this table.
 
+#### Reading the schema
+
+Many tables are built by several migrations, so no single file shows a table's rules. Print them as
+they are now, with no database:
+
+```sh
+deno task db:schema        # the index: every table, view and function
+deno task db:schema runs   # one of them, with its constraints, indexes and triggers
+```
+
+It reads the branch `db-schema`, which `.github/workflows/db-schema.yml` replaces after each merge
+that changes a migration. That workflow is skipped while the repository is private, so until then only
+`--live`, below, works. Nobody edits or merges that branch. A migration on your branch is not in it
+yet, and the command warns with its name. To see the schema with it, render one: `--live` uses the
+migrated database `DB_HOST` and the other `DB_*` variables name, or without `DB_HOST` a throwaway
+Postgres, which needs Docker (or Podman, with `CONTAINER_PROVIDER=podman`).
+
 **Naming a migration.**
 
 Name the file by the UTC time you write it, `t_YYYY_MM_DD_HHMMSS_words_in_snake_case.sql`:

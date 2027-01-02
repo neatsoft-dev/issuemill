@@ -146,13 +146,18 @@ const failure = (row: WaitingRow) => ({
 })
 const announced = () => one(`decision-dock-announce`)?.textContent ?? ``
 
-async function press(key: string, target: Element = document.body) {
+async function press(
+  key: string,
+  target: Element = document.body,
+  modifiers: { ctrlKey?: boolean } = {},
+) {
   await act(() => {
     target.dispatchEvent(
       new window.KeyboardEvent(`keydown`, {
         key,
         bubbles: true,
         cancelable: true,
+        ...modifiers,
       }) as unknown as Event,
     )
   })
@@ -743,6 +748,96 @@ describe(`answering in the dock`, () => {
       expect(body()).not.toContain(`comment on`)
       expect(body()).not.toContain(`new issue`)
     }
+  })
+
+  const INCLUDED = `Includes the note you typed.`
+  const buttons =
+    () => [...document.querySelectorAll<HTMLButtonElement>(`[data-e2e=dock-body] section button`)]
+  const button = (text: string) => buttons().find((each) => each.textContent!.includes(text))!
+
+  it(`says a typed note goes with an option, also once the note is collapsed (#2473)`, async () => {
+    const dock = await mount({ rows: [ask()] })
+    expect(body()).not.toContain(INCLUDED)
+    await type(`Ping ops first`)
+    await act(() => button(`Add a note`).click())
+    expect(document.querySelector(`[data-e2e=dock-body] textarea`)).toBeNull()
+    const option = button(`Wait`)
+    const described = document.getElementById(option.getAttribute(`aria-describedby`)!)!
+    expect(described.textContent).toBe(`${INCLUDED} ${COMMENT}`)
+    await act(() => option.click())
+    expect(dock.calls.answers).toEqual([
+      { title: `Ship v2?`, answer: { option: 1, note: `Ping ops first` } },
+    ])
+  })
+
+  it(`says a note kept from before goes with the answer, and nothing about a blank one or an open answer`, async () => {
+    const kept = ask()
+    const dock = await mount({
+      rows: [kept],
+      notes: { get: () => `Kept`, set: () => {} },
+    })
+    expect(body()).toContain(INCLUDED)
+    await type(`   `)
+    expect(body()).not.toContain(INCLUDED)
+    await dock.set({ rows: [ask({ kind: `question`, options: [] })], notes: undefined })
+    await type(`Use Postgres`)
+    expect(body()).not.toContain(INCLUDED)
+  })
+
+  it(`names the 2,000-character limit in the field's label`, async () => {
+    const dock = await mount({ rows: [] })
+    const label = () => document.querySelector(`[data-e2e=dock-body] label`)!.textContent
+    await dock.set({ rows: [ask()] })
+    await type(`a`)
+    expect(label()).toBe(`Note or your own answer (up to 2,000 characters)`)
+    await dock.set({ rows: [ask({ kind: `question`, options: [] })] })
+    expect(label()).toBe(`Your answer (up to 2,000 characters)`)
+    await dock.set({ rows: [ask({ kind: `manual`, options: [] })] })
+    await type(`a`)
+    expect(label()).toBe(`Note (up to 2,000 characters)`)
+  })
+
+  const TOO_LONG = `Too long to send. Shorten it to 2,000 characters or fewer.`
+  const full = `a\n`.repeat(999) + `bc`
+
+  it(`takes 2,000 characters after trimming, and blocks 2,001 by mouse and keyboard`, async () => {
+    const dock = await mount({ rows: [ask()] })
+    await type(`  ${full}x\n`)
+    expect(document.querySelector(`[data-e2e=dock-body] [role=alert]`)!.textContent).toBe(TOO_LONG)
+    expect(body()).toContain(`2,001 / 2,000`)
+    for (const text of [`Ship today`, `Wait`, `Send own answer`]) {
+      expect(button(text).disabled).toBe(true)
+      await act(() => button(text).click())
+    }
+    await focus(question()!)
+    await press(`1`, question()!)
+    const field = document.querySelector<HTMLTextAreaElement>(`[data-e2e=dock-body] textarea`)!
+    await focus(field)
+    await press(`Enter`, field, { ctrlKey: true })
+    expect(dock.calls.answers).toEqual([])
+    // Shortened, the same keys answer.
+    await type(`  ${full}\n`)
+    expect(body()).not.toContain(TOO_LONG)
+    await press(`Enter`, field, { ctrlKey: true })
+    await focus(question()!)
+    await press(`1`, question()!)
+    expect(dock.calls.answers.map((each) => each.answer)).toEqual([
+      { note: full },
+      { option: 0, note: full },
+    ])
+  })
+
+  it(`blocks Mark done with an overlong note kept from before, also while it is collapsed`, async () => {
+    const dock = await mount({
+      rows: [ask({ kind: `manual`, options: [] })],
+      notes: { get: () => `${full}x`, set: () => {} },
+    })
+    await act(() => button(`Add a note`).click())
+    expect(body()).toContain(TOO_LONG)
+    expect(button(`Mark done`).disabled).toBe(true)
+    await focus(question()!)
+    await press(`e`, question()!)
+    expect(dock.calls.answers).toEqual([])
   })
 })
 
