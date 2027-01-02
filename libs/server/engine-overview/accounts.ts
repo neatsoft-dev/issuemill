@@ -13,6 +13,7 @@ import { readAccountProviders, readProjectAccounts } from "@server/engine-settin
 import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
 import { type GroupScope, inScope, readAccountGroups } from "@server/engine-settings/groups.ts"
 import { accountStats, readAccountMerged, readAccountRuns } from "./account-stats.ts"
+import { EMPTY_PROJECT_ALIASES, type ProjectAliases } from "./project-aliases.ts"
 
 /**
  * Every account that a project of `names` runs on, that the host has a sign-in for or that
@@ -31,6 +32,7 @@ export async function readAccountUsage(
   names: readonly string[],
   now: Date,
   scope: GroupScope | null = null,
+  aliases: ProjectAliases = EMPTY_PROJECT_ALIASES,
 ): Promise<AccountUsage[]> {
   const accounts = await readProjectAccounts(db)
   const groups = await readAccountGroups(db)
@@ -61,7 +63,13 @@ export async function readAccountUsage(
   const all = new Set([DEFAULT_ACCOUNT, ...offered, ...used, ...groups.keys(), ...pauses.keys()])
   const seen = [...all].filter((name) => inScope(scope, groups.get(name)?.id ?? null))
   const runs = await readAccountRuns(db, now)
-  const stats = accountStats(seen, runs, accounts, await readAccountMerged(db, now))
+  const stats = accountStats(
+    seen,
+    runs,
+    accounts,
+    await readAccountMerged(db, now),
+    aliases.ownerOf,
+  )
   return seen.sort().map((name) => {
     const row = usage.get(name)
     const fresh = row && ownUsage({
