@@ -17,7 +17,7 @@ import type postgres from "postgres"
 import { type } from "arktype"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { isRepo, OLD_REPO } from "@domain/engine"
-import { type LessonCliOutcome, main as lessonCli } from "@server/engine-lessons/cli.ts"
+import { lessonCli, type LessonCliOutcome } from "@server/engine-lessons/+lib.ts"
 import type { GitHub } from "@server/engine-queue/+lib.ts"
 import {
   HELD_BACK,

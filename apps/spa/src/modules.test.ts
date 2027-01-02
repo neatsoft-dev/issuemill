@@ -196,6 +196,35 @@ describe("the module switches", () => {
       time.restore()
     }
   })
+
+  it("show offline 2 s after a start on a page whose browser was offline before it", async () => {
+    const time = new FakeTime()
+    const online = Object.getOwnPropertyDescriptor(navigator, "onLine")
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false })
+    try {
+      visiblePage()
+      configureModules({ realtime: false, offline: false })
+      const state = { wsStatus: "open", wsResume: "none" } as const
+      const reads = { pull: () => {}, check: () => Promise.resolve() }
+      // The first start learns that the browser is offline, as the page's load does. The next
+      // start gets no new event about it.
+      startModules(7, reads)
+      stopChanges()
+      startModules(7, reads)
+
+      await time.tickAsync(1_900)
+      const beforeDelay = connectionDisplay(state)
+      await time.tickAsync(100)
+
+      expect([beforeDelay, connectionDisplay(state)]).toEqual(["open", "closed"])
+    } finally {
+      stopChanges()
+      if (online) Object.defineProperty(navigator, "onLine", online)
+      else Reflect.deleteProperty(navigator, "onLine")
+      dispatchEvent(new Event("online"))
+      time.restore()
+    }
+  })
 })
 
 describe("a page with no socket", () => {

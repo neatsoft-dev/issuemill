@@ -227,6 +227,8 @@ export interface CheckRule {
   manualOnly?: boolean
   /** Restart a failed push build on the default branch once on a known passing fault. */
   restartMain?: boolean
+  /** The checks that stay red until a named person approves the head ({@link splitApprovals}). */
+  approvals?: readonly string[]
 }
 
 /**
@@ -637,6 +639,37 @@ export function checksHold(rollup: Rollup, rule: CheckRule): string | null {
 }
 
 /**
+ * `rollup` and `rule` without the project's approval checks that are red, whose names are `awaited`:
+ * no restart, repair or merge of main turns one green, only a person does. Both stay as they are,
+ * and `awaited` is empty, when another check is red too, so the head is handled as a red pipeline.
+ */
+export function splitApprovals(rollup: Rollup, rule: CheckRule) {
+  const nameOf = (check: Rollup[number]) => check.name ?? check.context ?? ``
+  const red = rollup.filter((check) => RED_CHECK.includes(checkState(check)))
+  const awaited = [...new Set(red.map(nameOf))]
+  if (!awaited.every((name) => rule.approvals?.includes(name))) {
+    return { rollup, rule, awaited: [] }
+  }
+  return {
+    rollup: rollup.filter((check) => !red.includes(check)),
+    rule: { ...rule, required: rule.required.filter((name) => !awaited.includes(name)) },
+    awaited,
+  }
+}
+
+/** The approval checks `pr` waits for, every other check having passed; empty when it does not. */
+export function awaitedApprovals(
+  pr: Pick<MergeCandidate, `pr` | `checks`>,
+  checks: Rollup,
+): string[] {
+  const { rollup, rule, awaited } = splitApprovals(
+    activeChecks(pr, currentChecks(checks)),
+    pr.checks,
+  )
+  return [null, NO_CI].includes(checksHold(rollup, rule)) ? awaited : []
+}
+
+/**
  * Why the default branch holds the PR, or `null` when it allows the merge. Only checks of pushed
  * code count ({@link pushedCommits}). The newest commit whose checks finished decides
  * ({@link deciding} passes over a canceled or superseded one), so a newer one still running does
@@ -697,16 +730,23 @@ export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Ve
     const title = view.title.slice(WIP.length).trim()
     return title ? { act: MergeAct.DropWip, title } : hold(`its title is only ${WIP}`)
   }
-  const rollup = activeChecks(pr, view.statusCheckRollup ?? [])
+  const { rollup, rule, awaited } = splitApprovals(
+    activeChecks(pr, view.statusCheckRollup ?? []),
+    pr.checks,
+  )
   const urls = rollup.every(isWip) ? null : redChecks(rollup)
   if (urls) return { act: MergeAct.Red, urls }
   // Unrelated checks can report even when Woodpecker never received the webhook.
   if (
     rollup.length > 0 &&
-    pr.checks.required.some((name) => name.startsWith(WOODPECKER_CONTEXT)) &&
+    rule.required.some((name) => name.startsWith(WOODPECKER_CONTEXT)) &&
     !rollup.some(({ name, context }) => (name ?? context)?.startsWith(WOODPECKER_CONTEXT))
   ) return { act: MergeAct.Hold, why: NO_WOODPECKER, checks: true }
-  const checks = checksHold(rollup, pr.checks)
+  const checks = checksHold(rollup, rule)
+  // Before the default branch's state: merging main in would discard an approval already given.
+  if (awaited.length > 0 && (checks === null || checks === NO_CI)) {
+    return hold(`it awaits approval: ${awaited.join(` and `)}`)
+  }
   if (checks === NO_CI) return hold(checks)
   if (checks) return { act: MergeAct.Hold, why: checks, checks: true }
   const why = mainHold(main, pr)
