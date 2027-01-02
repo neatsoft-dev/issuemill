@@ -63,7 +63,9 @@ Mark done on Now's "Needs you" moves the queue too. A live Mark done (not undone
   blocked on that run, if there is one. An item blocked on another run stays blocked.
 
 The plan and the start check refuse an issue labelled `needs-decision`, one labelled
-`needs-consumer` (a library proposal no issue waits on) unless the item is an unblock item, and
+`needs-consumer` (a library proposal no issue waits on) unless the item is an unblock item wanted by
+a real (non-`needs-consumer`) issue — a `needs-consumer` proposal does not promote its own
+blockers — and
 one labelled `in-progress` unless they count the label as the engine's own claim, as they do for
 an item that names a run. So before its lock, with the answered decisions, the tick
 removes from the issue of each item a live Mark done would queue:

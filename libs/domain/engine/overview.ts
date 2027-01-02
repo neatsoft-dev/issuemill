@@ -26,6 +26,8 @@ export interface EngineOverview {
    * runs, spend, queue and waiting rows.
    */
   project: string | null
+  /** Verified current short display name when different from `project` after a rename. */
+  displayName?: string
   /**
    * The project's GitHub repository, `<owner>/<name>` with the installation's owner, as its page
    * links it; `null` on the overview of all projects.
@@ -332,8 +334,6 @@ export interface ProjectListRow {
   spend7Micros: number
   /** Whether the new engine starts its runs: a `queue_projects` row set off shadow mode. */
   live: boolean
-  /** The account its runs sign in as; `null` when it has none and runs nothing. */
-  account: string | null
   /** The group it belongs to; `null` for none. */
   group: GroupRef | null
 }

@@ -13,6 +13,7 @@ import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { readDeletedGroupStops } from "@server/engine-settings/groups.ts"
 import { isoTime } from "./days.ts"
 import { choicesOf, decisionOf } from "./json.ts"
+import { EMPTY_PROJECT_ALIASES, type ProjectAliases } from "./project-aliases.ts"
 
 interface Triage {
   project: string
@@ -76,6 +77,8 @@ export interface AnswerRecord {
   option: string | null
   note: string | null
   at: Date
+  commentedAt?: Date | null
+  appliedAt?: Date | null
 }
 
 /** The key a row and its answer share: the ask's id, or a blocked item's issue and since. */
@@ -114,7 +117,7 @@ export async function readAnswers(
   return await sql<AnswerRecord[]>`
     SELECT id, ask_id AS "askId", issue, blocked_since AS "blockedSince",
       blocked_reason AS "blockedReason", kind, option_label AS "option", note,
-      answered_at AS "at"
+      answered_at AS "at", commented_at AS "commentedAt", applied_at AS "appliedAt"
     FROM ask_answers ans
     WHERE undone_at IS NULL AND (ask_id = ANY(${askIds}::uuid[])
       OR EXISTS (
@@ -186,7 +189,8 @@ export const isApprovalDecision = (row: Pick<WaitingRow, `kind` | `options`>): b
  * the oldest. Each row carries its first ask push ({@link firstPushAt}) and its live
  * answer from `answers`: an ask's by its id, a blocked item's by its issue and the `since` it was
  * blocked at or the reason it was blocked with ({@link sameReason}), so an item blocked again later
- * for another reason waits unanswered.
+ * for another reason waits unanswered. Answered rows drop once `commentedAt` or `appliedAt` is set,
+ * keeping `outside` rows and rows still holding a blocked item until `appliedAt` is set.
  */
 export function waitingRows(
   asks: readonly AskRecord[],
@@ -195,6 +199,7 @@ export function waitingRows(
   answers: readonly AnswerRecord[] = [],
   triage: readonly Triage[] = [],
   stopped: ReadonlySet<string> = new Set(),
+  ownerOf: (name: string) => string = (name) => name,
 ): WaitingRow[] {
   const shown = (answer: AnswerRecord | undefined): WaitingAnswer | null =>
     answer
@@ -211,24 +216,25 @@ export function waitingRows(
     answer,
   ]))
   const rows: WaitingRow[] = []
+  const matched = new Map<WaitingRow, AnswerRecord>()
   const asked = new Set<string>()
   // Asks raised with `engine:ask`: they stand for no blocked item and lose to an own copy.
   const raised = new Set<string>()
   for (const ask of asks) {
-    const row = askWaitingRow(
-      ask,
-      firstPushAt(pushes, ask.runId, ask.createdAt),
-      shown(live.get(rowKey(ask.id, null, null))),
-    )
+    const answer = live.get(rowKey(ask.id, null, null))
+    const row = askWaitingRow(ask, firstPushAt(pushes, ask.runId, ask.createdAt), shown(answer))
     if (!row) continue
     if (ask.source.startsWith(`ask:`)) raised.add(ask.id)
     else if (ask.runId && (ask.kind === `decision` || ask.kind === `action`)) asked.add(ask.runId)
+    if (answer) matched.set(row, answer)
     rows.push(row)
   }
   for (const item of blocked) {
     if (item.runId !== null && asked.has(item.runId)) continue
-    rows.push({
-      project: projectOf(item.issue, ``, ``),
+    const answer = live.get(rowKey(null, item.issue, item.blockedAt)) ??
+      answers.find((entry) => sameReason(entry, item))
+    const row: WaitingRow = {
+      project: ownerOf(projectOf(item.issue, ``, ``)),
       kind: `blocked`,
       title: item.title,
       url: null,
@@ -241,19 +247,27 @@ export function waitingRows(
       ask: false,
       pushedAt: firstPushAt(pushes, item.runId, item.blockedAt),
       askId: null,
-      answer: shown(
-        live.get(rowKey(null, item.issue, item.blockedAt)) ??
-          answers.find((answer) => sameReason(answer, item)),
-      ),
-    })
+      answer: shown(answer),
+    }
+    if (answer) matched.set(row, answer)
+    rows.push(row)
   }
+  const holding = new Set(blocked.map((item) => item.runId))
+  // Drop answered rows once the tick has used their answer (after matching, before dedup).
+  const open = rows.filter((row) => {
+    const answer = matched.get(row)
+    if (!answer || row.kind === `outside`) return true
+    const holds = !row.ask ||
+      (!raised.has(row.askId!) && row.runId !== null && holding.has(row.runId))
+    return holds ? answer.appliedAt == null : answer.commentedAt == null && answer.appliedAt == null
+  })
   const hidden = new Map(triage.map(({ project, key, request, ...disposition }) => [
     JSON.stringify([project, key, request]),
     disposition,
   ]))
   // Rows hidden only while the manual issue at this URL is listed with them.
   const behind = new Map<WaitingRow, string>()
-  const triaged = rows.filter((row) => {
+  const triaged = open.filter((row) => {
     const { project, kind, title, reason } = row
     if (row.answer || kind === `outside`) return true
     if (kind === `gate-failed`) {
@@ -289,7 +303,6 @@ export function waitingRows(
   )
   // Of the same action twice, the copy whose Mark done releases the issue: an own action of a run
   // that holds a blocked item, then any own action, then an `engine:ask` one.
-  const holding = new Set(blocked.map((item) => item.runId))
   const rank = (row: WaitingRow) =>
     raised.has(row.askId!) ? 0 : row.runId && holding.has(row.runId) ? 2 : 1
   const actionKey = (row: WaitingRow) => JSON.stringify([step(row), row.reason])
@@ -336,9 +349,13 @@ export async function readWaiting(
   sql: postgres.Sql,
   project: string | null = null,
   sees?: (project: string) => boolean,
+  aliases: ProjectAliases = EMPTY_PROJECT_ALIASES,
 ): Promise<EngineWaiting> {
-  const mine = (name: string) =>
-    (project === null || name === project) && (sees === undefined || sees(name))
+  const target = project === null ? null : aliases.ownerOf(project)
+  const mine = (name: string) => {
+    const owner = aliases.ownerOf(name)
+    return (target === null || owner === target) && (sees === undefined || sees(owner))
+  }
   const mirrored = await sql<AskRecord[]>`
     SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
       a.source, a.created_at AS "createdAt"
@@ -360,7 +377,9 @@ export async function readWaiting(
         AND EXISTS (SELECT 1 FROM queue_items q WHERE q.run_id = a.run_id
           AND q.status = ${QueueStatus.Blocked})))
     ORDER BY a.created_at, a.id`
-  const asks = [...mirrored, ...own].filter((row) => mine(row.project))
+  const asks = [...mirrored, ...own]
+    .filter((row) => mine(row.project))
+    .map((row) => ({ ...row, project: aliases.ownerOf(row.project) }))
   const projects = await sql<{ project: string; live: boolean; stopped: boolean }[]>`
     SELECT project, shadow IS FALSE AS live, s.project IS NOT NULL AS stopped
     FROM queue_projects FULL JOIN project_stops s USING (project)`
@@ -378,7 +397,7 @@ export async function readWaiting(
     ORDER BY "blockedAt", issue`
     .then((rows) =>
       rows.flatMap(({ project: column, own, ...row }) => {
-        const name = own ? column : projectOf(row.issue, ``, ``)
+        const name = aliases.ownerOf(own ? column : projectOf(row.issue, ``, ``))
         return live.has(name) === own && mine(name) ? [row] : []
       })
     )
@@ -404,7 +423,7 @@ export async function readWaiting(
     null,
   )
   return {
-    rows: waitingRows(asks, blocked, pushes, answers, triage, stopped),
+    rows: waitingRows(asks, blocked, pushes, answers, triage, stopped, aliases.ownerOf),
     checkedAt: isoTime(newest),
     failures,
   }

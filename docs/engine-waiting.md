@@ -138,8 +138,11 @@ An `action` ask (the run's `needs_owner`) is a to-do that can outlive its item: 
 `done` often asks for a step after the merge, such as a key rotation. So an action sourced
 `run:<id>` closes only when its issue has no row or only a `dropped` one, or when that run ended
 `blocked` and the item has since gone `dropped` or `done`, because the block was lifted another
-way. An action of a run that ended `done`, or in any other status, stays open while its item is
-`done`.
+way. A blocked run's open action also closes once a later run of the same issue ended with an
+answer (`done`, `parked`, `waiting`, or `blocked` with its own open `action` or `decision`): a
+later run that is still running or ended `failed`, `timeout`, `budget`, `turns`, `stopped` or
+`limited`, or ended `blocked` without leaving an open `action` or `decision`, closes nothing. An
+action of a run that ended `done`, or in any other status, stays open while its item is `done`.
 
 A lead run for failed CI (`red-ci`) can start without a queue item. The absence of a queue row
 does not retire an approval. The tick closes the action once all its recorded PRs are merged

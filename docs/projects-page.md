@@ -32,7 +32,7 @@ by name.
 | Running        | The active count, such as "2 of 3 running". Without a project cap it reads "0 running" or "1 running". |
 | Queued         | Its queue items with status `queued`, those waiting for a free lead slot. Claimed items run already (Running counts them), waiting ones wait on other issues, parked ones were set aside, and blocked ones are in Needs you, so none of those count here. |
 | Needs you      | Its unanswered "Needs you" rows, counted as Now counts them: open asks and blocked items, an answered row left out. |
-| Account        | The account and group. If the group is inactive or the host lacks a sign-in, the row explains how to resume runs ([Set the account](engine-projects.md#set-the-account)). |
+| Group          | The project's group. If the project has no active group, the row explains that new runs can't start and how to choose a group. |
 | Spend · 7 days | What its sessions cost since exactly 7 × 24 hours ago, read as "Spend by project, 7 days" on Now reads it: by the session's folder, its worktrees and subfolders included. |
 
 A 0 in Queued, Needs you or Spend is left out rather than written, so the facts that matter stand
@@ -79,9 +79,9 @@ the 7-day sessions summed by folder (1), the live projects (`queue_projects` off
 for the [Limits page](limits-page.md), the engine's own pause, the lead ceiling, the CPU limit in
 force (`loadLimits`) and the newest audit row of each Limits setting (`changes`, 1). Each fact is
 read for every project at once and counted in code, because a run's project comes from its issue and
-folder and a session's from its folder and the project names. A row with a 100-character name its
-account (`personal`) and its group (`Personal`, by id and name) is about 294 bytes of JSON, so 1,000
-projects are under 300 KB.
+folder and a session's from its folder and the project names. A row with a 100-character name and
+its group (`Personal`, by id and name) is about 272 bytes of JSON, so 1,000 projects are under
+300 KB.
 
 The page reads again on every mirror hint while it is open, as Now does
 ([live updates](engine-overview.md#live-updates)).

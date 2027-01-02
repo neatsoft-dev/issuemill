@@ -15,7 +15,7 @@ import type postgres from "postgres"
 import { isRepo } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { install } from "@server/engine-settings/install.ts"
+import { install, issuemillRepo } from "@server/engine-settings/install.ts"
 import { checkWaiting, type WaitingOutcome } from "@server/engine-waiting/+lib.ts"
 import type { SecretScan } from "@server/engine-pushes/+lib.ts"
 import { postAnswers, sqlCommentStore } from "./answer-comments.ts"
@@ -653,7 +653,7 @@ async function onePass(
       ownStarts.total++
       if (
         decision.plan
-          ? isRepo(decision.plan.repo)
+          ? isRepo(decision.plan.repo, issuemillRepo())
           : decision.project && isOwnRun(decision.issue, decision.project)
       ) {
         ownStarts.own++
@@ -801,7 +801,7 @@ async function onePass(
       const ownCritical = new Set<string>()
       const ownTooling = new Set<string>()
       for (const { repo, issues } of [...built.focus, ...built.tooling]) {
-        if (!isRepo(repo)) continue
+        if (!isRepo(repo, issuemillRepo())) continue
         for (const issue of issues) {
           const ref = canon(`${repo}#${issue.number}`)
           if (hasLabel(issue, `p1-critical`)) ownCritical.add(ref)
@@ -818,8 +818,8 @@ async function onePass(
         const group = plans.filter(({ repo }) => spare.has(repo.split(`/`)[1]) === isSpare)
         if (!group.length) return
         if (ownStarts && ownCapExceeded(ownStarts.own, ownStarts.total)) {
-          deferredPlans.push(...group.filter(({ repo }) => isRepo(repo)))
-          await runPlans(group.filter(({ repo }) => !isRepo(repo)))
+          deferredPlans.push(...group.filter(({ repo }) => isRepo(repo, issuemillRepo())))
+          await runPlans(group.filter(({ repo }) => !isRepo(repo, issuemillRepo())))
           return
         }
         await runPlans(group)
@@ -1218,6 +1218,12 @@ async function buildQueue(
   }
   let { states } = refreshed
   const missed = new Set<string>()
+  const needsConsumer = new Set(
+    lists.flatMap(({ repo, issues }) =>
+      issues.filter((issue) => hasLabel(issue, `needs-consumer`))
+        .map((issue) => canon(`${repo}#${issue.number}`).toLowerCase())
+    ),
+  )
   lines.push(
     ...await queueBlockers(
       rows,
@@ -1230,6 +1236,7 @@ async function buildQueue(
       states,
       missed,
       heldBack,
+      needsConsumer,
     ),
   )
   if (states) {
@@ -1257,6 +1264,7 @@ async function buildQueue(
     // `applyWakes` moves the woken rows after this.
     watched: new Set([...inputs.watching, ...wakes.unsettled, ...wakes.woken.keys()]),
     unread: missed,
+    needsConsumer,
     identified,
     now,
     canon,

@@ -267,7 +267,7 @@ export interface EngineRouteDependencies {
  *   person sees. A `group` that is no UUID is 400 without a read, and one the person is no member
  *   of (deleted or unknown too) is 404 `GROUP_NOT_FOUND`. Other keys are ignored. Its read is a
  *   fixed number of queries whatever the number of projects, and a row with a 100-character name
- *   is about 210 bytes of JSON.
+ *   and its group is about 272 bytes of JSON.
  * - `GET /projects/:name` answers one project's {@link EngineOverview}. A name that is not a
  *   {@link ProjectName} answers 404 and reads nothing; a valid name that no project with a page has
  *   answers 404 too, as the old dashboard's missing project page did. The name reaches SQL only as

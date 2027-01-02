@@ -435,6 +435,124 @@ Deno.test(`a waiting item's blocker labelled needs-consumer is still queued as a
   })
 })
 
+Deno.test(`a waiting needs-consumer item does not promote its blocker and releases an existing unblock row`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`acme/seed#7`, fake.view(issue(7, [`needs-consumer`]), `acme/seed`))
+  fake.views.set(`acme/seed#8`, fake.view(issue(8, [`needs-consumer`]), `acme/seed`))
+  const rows = rowsOf(
+    item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: [`acme/seed#7`, `acme/seed#8`] }),
+    item(`acme/seed#8`, { source: `unblock:acme/shop#1`, rank: 0, status: QueueStatus.Queued }),
+  )
+  const needsConsumer = new Set([`acme/shop#1`, `acme/seed#7`, `acme/seed#8`])
+  const lines = await queueBlockers(
+    rows,
+    ghCli(fake.exec),
+    [`acme/shop`],
+    REGISTERED,
+    NOW,
+    asIs,
+    new Set(),
+    null,
+    new Set(),
+    new Map(),
+    needsConsumer,
+  )
+  expect(rows.items.has(`acme/seed#7`)).toBe(false)
+  expect(rows.items.get(`acme/seed#8`)).toMatchObject({
+    source: `backlog`,
+    status: QueueStatus.Queued,
+  })
+  expect(rows.items.get(`acme/seed#8`)!.rank).toBeGreaterThan(0)
+  expect(lines).toEqual([`released acme/seed#8: acme/shop#1 no longer waits on it`])
+})
+
+Deno.test(`a waiting needs-consumer item matched via alias and case does not promote its blocker`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`acme/seed#7`, fake.view(issue(7, [`needs-consumer`]), `acme/seed`))
+  const canon = canonOf(aliasMap([{ repo: `acme/old`, id: 7, name: `acme/new` }]))
+  const rows = rowsOf(
+    item(`Acme/New#1`, { status: QueueStatus.Waiting, waitsOn: [`acme/seed#7`] }),
+  )
+  const needsConsumer = new Set([`acme/old#1`])
+  const lines = await queueBlockers(
+    rows,
+    ghCli(fake.exec),
+    [`Acme/New`],
+    REGISTERED,
+    NOW,
+    canon,
+    new Set(),
+    null,
+    new Set(),
+    new Map(),
+    needsConsumer,
+  )
+  expect(rows.items.has(`acme/seed#7`)).toBe(false)
+  expect(lines).toEqual([])
+})
+
+Deno.test(`a real waiting item queues a needs-consumer blocker transitively through a waiting needs-consumer item`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`acme/seed#8`, fake.view(issue(8, [`needs-consumer`]), `acme/seed`))
+  const rows = rowsOf(
+    item(`acme/shop#1`, { status: QueueStatus.Waiting, waitsOn: [`acme/seed#7`] }),
+    item(`acme/seed#7`, { status: QueueStatus.Waiting, waitsOn: [`acme/seed#8`] }),
+  )
+  const needsConsumer = new Set([`acme/seed#7`, `acme/seed#8`])
+  const lines = await queueBlockers(
+    rows,
+    ghCli(fake.exec),
+    [`acme/shop`, `acme/seed`],
+    REGISTERED,
+    NOW,
+    asIs,
+    new Set(),
+    null,
+    new Set(),
+    new Map(),
+    needsConsumer,
+  )
+  expect(lines).toEqual([`queued acme/seed#8 first: acme/shop#1 waits on it`])
+  expect(rows.items.get(`acme/seed#8`)).toMatchObject({
+    source: `unblock:acme/shop#1`,
+    rank: 0,
+    status: QueueStatus.Queued,
+  })
+})
+
+Deno.test(`a released waiting needs-consumer unblock item does not re-seed work to promote its blockers`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`acme/seed#7`, fake.view(issue(7, [`needs-consumer`]), `acme/seed`))
+  const rows = rowsOf(
+    item(`acme/shop#1`, {
+      source: `unblock:acme/shop#5`,
+      rank: 0,
+      status: QueueStatus.Waiting,
+      waitsOn: [`acme/seed#7`],
+    }),
+  )
+  const needsConsumer = new Set([`acme/shop#1`, `acme/seed#7`])
+  const lines = await queueBlockers(
+    rows,
+    ghCli(fake.exec),
+    [`acme/shop`],
+    REGISTERED,
+    NOW,
+    asIs,
+    new Set(),
+    null,
+    new Set(),
+    new Map(),
+    needsConsumer,
+  )
+  expect(lines).toEqual([`released acme/shop#1: acme/shop#5 no longer waits on it`])
+  expect(rows.items.get(`acme/shop#1`)).toMatchObject({
+    source: `backlog`,
+    status: QueueStatus.Waiting,
+  })
+  expect(rows.items.has(`acme/seed#7`)).toBe(false)
+})
+
 Deno.test(`#1907 an unfinished item keeps its place and handoff after the item it blocks stops waiting`, async () => {
   const fake = fakeGh()
   fake.views.set(`acme/seed#7`, fake.view(issue(7), `acme/seed`))

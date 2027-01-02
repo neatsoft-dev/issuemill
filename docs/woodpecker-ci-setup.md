@@ -2,7 +2,12 @@
 
 ## Overview
 
-A ready pull request runs `.woodpecker/ci.yml`. Its required status is
+Issuemill's own pull requests are checked by GitHub Actions: the one required check is the job
+`ci` in `.github/workflows/ci.yml`. Woodpecker runs only its pushes to `main`, the hourly suite
+(event `manual`), the nightly run and release tags. What this guide says about pull requests is for
+a repository whose Woodpecker checks them.
+
+There, a ready pull request runs `.woodpecker/ci.yml`. Its required status is
 `ci/woodpecker/pr/ci`. This workflow also runs on main pushes, hourly candidates, tags and nightly.
 A main push runs `check`, `secrets` and the four deployed images. Other pushes run nothing.
 
@@ -233,26 +238,19 @@ Before switching the engine, verify a successful hourly run on the merged main S
 including both shards. Confirm the live updater has the same gate. From the installation:
 
 ```sh
-sh infra/scripts/engine-db-env.sh deno task engine:settings set checks ci/woodpecker/pr/ci --project spy4x/issuemill
+sh infra/scripts/engine-db-env.sh deno task engine:settings set checks ci --project issuemill
 date -u +%FT%TZ
 systemctl --user daemon-reload
 systemctl --user enable --now issuemill-engine-update.timer
 ```
 
-Existing heads keep their review and `ci` result. The dispatcher ignores retired browser
-reports. A WIP or ready request alone cannot qualify. Restart missing checks on the same
-head in Woodpecker. No empty commits or branch protection changes are needed.
-
 Review [#2580](https://github.com/spy4x/issuemill/issues/2580) seven days after the switch.
 Stop for one user-visible regression reaching live through this change or a main suite
 unrepaired for 24 hours.
 
-1. Restore both PR workflows by reverting the switch while keeping manual runs.
-   Restore both merge scripts and the two required contexts with
-   `engine:settings set checks ci/woodpecker/pr/ci,ci/woodpecker/pr/ci-browser --project
-   spy4x/issuemill`.
-2. Rerun both workflows on every open head. Verify both results on that SHA from one
-   pipeline. Refresh the PR against the restored base if its workflow still lacks the browser job.
+1. Add the browser tests to `.github/workflows/ci.yml` as jobs that `ci` waits for, keeping the
+   manual runs.
+2. Refresh every open pull request against that base, so its `ci` runs them.
 3. After a fully checked green main, retire the hourly gate. Keep manual triggers until the
    updater has deployed its replacement, then remove them.
 
@@ -293,7 +291,8 @@ branch runs the deploy. A failed deploy turns that push pipeline red; fix it bef
 2. Leave the repository's **Pipeline path** empty. Woodpecker then uses `.woodpecker/`. Setting it
    to another path (for example `infra/configs/`) hides the pipeline from every copy of the
    template.
-3. Check that a ready PR reports `ci/woodpecker/pr/ci` on its head.
+3. Where Woodpecker checks pull requests, check that a ready PR reports `ci/woodpecker/pr/ci` on
+   its head.
 4. In the repository's settings, **Cancel previous pipelines**, keep `pull_request` and
    `pull_request_metadata` and leave `push` off. With `push` on, Woodpecker cancels a waiting
    push pipeline whenever the next merge lands. On a busy day this can cancel every push

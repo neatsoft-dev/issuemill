@@ -41,9 +41,10 @@ export async function readRunTextScope(
   sql: postgres.Sql,
   scope: GroupScope | null,
   viewerId?: number,
+  ownerOf: (name: string) => string = (name) => name,
 ): Promise<(run: RunTextOwner) => boolean> {
   if (scope === null) return () => true
-  const inGroup = await readRunScope(sql, scope)
+  const inGroup = await readRunScope(sql, scope, ownerOf)
   const everyGroup = await seesEveryGroup(sql, scope)
   const turns = await sql<
     ({

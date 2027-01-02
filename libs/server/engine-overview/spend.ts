@@ -19,10 +19,11 @@ export interface SlugSpend {
 export function spendByProject(
   rows: readonly SlugSpend[],
   known: readonly string[],
+  ownerOf: (name: string) => string = (name) => name,
 ): Map<string, ProjectSpend> {
   const sums = new Map<string, ProjectSpend>()
   for (const row of rows) {
-    const project = slugProject(row.project, known)
+    const project = ownerOf(slugProject(row.project, known))
     const sum = sums.get(project) ?? { project, micros: 0, sessions: 0 }
     sum.micros += row.micros
     sum.sessions += row.sessions
@@ -32,8 +33,12 @@ export function spendByProject(
 }
 
 /** {@link spendByProject}, the {@link SPEND_SHOWN} costliest, then by name. */
-export function projectSpend(rows: readonly SlugSpend[], known: readonly string[]): ProjectSpend[] {
-  return [...spendByProject(rows, known).values()]
+export function projectSpend(
+  rows: readonly SlugSpend[],
+  known: readonly string[],
+  ownerOf: (name: string) => string = (name) => name,
+): ProjectSpend[] {
+  return [...spendByProject(rows, known, ownerOf).values()]
     .sort((a, b) => b.micros - a.micros || a.project.localeCompare(b.project))
     .slice(0, SPEND_SHOWN)
 }
@@ -63,8 +68,9 @@ export async function readSpend(
   sql: postgres.Sql,
   now: Date,
   known: readonly string[],
+  ownerOf: (name: string) => string = (name) => name,
 ): Promise<ProjectSpend[]> {
-  return await readSpendIn(sql, acrossSpan(now), known)
+  return await readSpendIn(sql, acrossSpan(now), known, ownerOf)
 }
 
 /** Spend by project of the sessions that started in `span` ({@link projectSpend}). */
@@ -72,6 +78,7 @@ export async function readSpendIn(
   sql: postgres.Sql,
   span: Span,
   known: readonly string[],
+  ownerOf: (name: string) => string = (name) => name,
 ): Promise<ProjectSpend[]> {
-  return projectSpend(await readSlugSpendIn(sql, span), known)
+  return projectSpend(await readSlugSpendIn(sql, span), known, ownerOf)
 }

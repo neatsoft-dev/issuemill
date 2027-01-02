@@ -203,11 +203,11 @@ approved app; a session cookie is ignored.
 | -------------------------------------------------------------------- | --------------------------------------------------- |
 | No token, a malformed, revoked or expired one, or a blocked account  | 401 `TOKEN_INVALID`; `WWW-Authenticate` names the address where an OAuth client finds the approval page |
 | A live token, or an approved app, of an account below operator       | 403 `TOKEN_SCOPE`                                   |
-| Too many requests without a live token from one address, or calls with one token | 429, as the [token API](token-api.md)'s limits      |
+| Too many requests without a live token from one address, or calls with one token | 429, as the [token API](token-api.md)'s limits; each call in a batch counts as one unit, and an over-budget batch returns 429 before running |
 | Unknown tool, or arguments a tool refuses                            | JSON-RPC error `-32602` with the reason             |
 | A body over 64 KiB                                                   | 413                                                 |
-| A batch: a JSON array of calls in one body | An array with one answer per call, but a lone answer for a batch of one; over 100 calls, 400 with JSON-RPC error `-32600` |
-| A tool that fails for any other reason | JSON-RPC error `-32603` with a generic message; the cause goes to the server log only |
+| A batch: a JSON array of calls in one body | An array with one answer per call, but a lone answer for a batch of one; over 100 calls, 400 with JSON-RPC error `-32600` (1 unit). Each call in a batch of up to 100 counts against the token's rate limit |
+| A tool that fails for any other reason (including a database read past 10 s) | JSON-RPC error `-32603` with a generic message; the cause goes to the server log only |
 
 A revoked, expired or below-operator token is audited as the token API's refusals are. The server
 is stateless: no session id, and every answer is JSON, never a stream.
