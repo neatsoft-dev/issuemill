@@ -140,6 +140,29 @@ Deno.test(`an unset kept variable is left out, not handed as empty`, () => {
   })
 })
 
+Deno.test(`a bun command gets BUN_INSTALL_CACHE_DIR directly and under timeout, and other tools do not`, () => {
+  const cache = join(`/home/engine`, `.bun`, `install`, `cache`)
+  expect(scratchEnv(env, [`bun`, `install`])).toEqual({ ...KEPT, BUN_INSTALL_CACHE_DIR: cache })
+  expect(scratchEnv(env, [`timeout`, `--kill-after=5s`, `600s`, `bun`, `install`])).toEqual({
+    ...KEPT,
+    BUN_INSTALL_CACHE_DIR: cache,
+  })
+  expect(scratchEnv(env, [`timeout`, `-k`, `5s`, `600s`, `bun`, `run`, `unlink`])).toEqual({
+    ...KEPT,
+    BUN_INSTALL_CACHE_DIR: cache,
+  })
+  const noHome = { get: (name: string) => (name === `PATH` ? `/usr/bin` : undefined) }
+  expect(scratchEnv(noHome, [`bun`, `install`])).toEqual({
+    PATH: `/usr/bin`,
+    LANG: `en_US.UTF-8`,
+    LC_ALL: `en_US.UTF-8`,
+    BUN_INSTALL_CACHE_DIR: `/tmp/bun-install-cache`,
+  })
+  expect(scratchEnv(env, [`deno`, `install`]).BUN_INSTALL_CACHE_DIR).toBeUndefined()
+  expect(scratchEnv(env, [`git`, `status`]).BUN_INSTALL_CACHE_DIR).toBeUndefined()
+  expect(scratchEnv(env, [`gh`, `api`]).BUN_INSTALL_CACHE_DIR).toBeUndefined()
+})
+
 Deno.test(`a failed step's reason holds no part of a hidden branch name, however two overlap`, async () => {
   for (
     const [head, base] of [

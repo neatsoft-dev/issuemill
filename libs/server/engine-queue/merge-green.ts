@@ -1776,14 +1776,27 @@ async function mergeBase(pr: MergeCandidate, view: MergeView, because: string, d
     return { merged, line }
   }
   if (merged.kind !== MainMerged.Pushed) return { merged, line: null }
+  const hasDenoLock = !merged.locks || merged.locks.includes(`deno.lock`)
+  const hasBunLock = merged.locks?.includes(`bun.lock`) ?? false
+  const lockNote = hasDenoLock && hasBunLock
+    ? `\`deno.lock\` or \`bun.lock\``
+    : hasBunLock
+    ? `\`bun.lock\``
+    : `\`deno.lock\``
   const how = merged.lock
-    ? `only \`deno.lock\` conflicted: it took the base branch's \`deno.lock\`, ran ` +
-      `\`deno install\` until the lock settled, and changed nothing else`
+    ? hasDenoLock && hasBunLock
+      ? `only \`deno.lock\` and \`bun.lock\` conflicted: it took the base branch's lockfiles, ` +
+        `ran \`deno install\` and \`bun install\` until they settled, and changed nothing else`
+      : hasBunLock
+      ? `only \`bun.lock\` conflicted: it took the base branch's \`bun.lock\`, ran ` +
+        `\`bun install\` until the lock settled, and changed nothing else`
+      : `only \`deno.lock\` conflicted: it took the base branch's \`deno.lock\`, ran ` +
+        `\`deno install\` until the lock settled, and changed nothing else`
     : merged.settled
     // A file name is the PR's text: it must not read as a gate marker.
     ? `these files conflicted: ${namesOf(merged.settled).replaceAll(`<!--`, `<! --`)}. The ` +
       `engine settled them: a version pin took the higher version, a generated file or ` +
-      `\`deno.lock\` was taken from the base branch and written again, and nothing else changed`
+      `${lockNote} was taken from the base branch and written again, and nothing else changed`
     : `the merge applied cleanly`
   deps.updated.set(pr.pr, { pr, from: pr.head, to: merged.head, at: deps.now().getTime() })
   const body = `${UPDATE_COMMENT}\`${base}\` into this branch because ` +

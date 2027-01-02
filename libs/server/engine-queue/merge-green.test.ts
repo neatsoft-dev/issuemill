@@ -6019,6 +6019,38 @@ Deno.test(`a merge of main whose only conflict was deno.lock is pushed with a co
   expect(log[0]).toContain(`pushed ${OTHER}`)
 })
 
+Deno.test(`a merge of main whose only conflict was bun.lock names bun.lock and bun install`, async () => {
+  const fakes = mergingTo({
+    kind: MainMerged.Pushed,
+    head: OTHER,
+    lock: true,
+    locks: [`bun.lock`],
+  })
+  const { writes } = await run([candidate()], conflicting(), undefined, fakes)
+  const comments = posted(writes)
+  expect(comments[0].body).toContain(
+    `only \`bun.lock\` conflicted: it took the base branch's \`bun.lock\`, ran ` +
+      `\`bun install\` until the lock settled, and changed nothing else`,
+  )
+  expect(gatePassedHead(comments)).toBe(OTHER)
+})
+
+Deno.test(`a merge of main where both deno.lock and bun.lock conflicted names both`, async () => {
+  const fakes = mergingTo({
+    kind: MainMerged.Pushed,
+    head: OTHER,
+    lock: true,
+    locks: [`deno.lock`, `bun.lock`],
+  })
+  const { writes } = await run([candidate()], conflicting(), undefined, fakes)
+  const comments = posted(writes)
+  expect(comments[0].body).toContain(
+    `only \`deno.lock\` and \`bun.lock\` conflicted: it took the base branch's lockfiles, ` +
+      `ran \`deno install\` and \`bun install\` until they settled, and changed nothing else`,
+  )
+  expect(gatePassedHead(comments)).toBe(OTHER)
+})
+
 Deno.test(`a merge that settled generated files and pins says which, moves the gate and needs no lead`, async () => {
   const settled = [`deno.json`, `llms/<!-- gate-passed x -->.txt`]
   const fakes = mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: false, settled })

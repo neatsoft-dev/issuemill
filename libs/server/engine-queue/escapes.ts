@@ -11,6 +11,7 @@ import { join } from "@std/path"
 import { type } from "arktype"
 import { quote } from "./ci-flake.ts"
 import {
+  BUN_LOCK,
   LOCK,
   REGULAR_MODES,
   type ScratchPorts,
@@ -21,6 +22,8 @@ import {
 
 /** The file names that hold an app's pins. */
 export const MANIFESTS = [`deno.json`, `deno.jsonc`]
+/** The config file names that can redirect or alter how `bun install` runs. */
+export const BUN_CONFIGS = [`bunfig.toml`, `.npmrc`]
 /** The most file names an answer lists. */
 const NAMES_MAX = 10
 /** The longest file name an answer quotes. */
@@ -61,13 +64,58 @@ export function refuseLink(mode: string, path: string): void {
 /** A root manifest whose `lock` setting names no path, so `deno` writes {@link LOCK} beside it. */
 const LockInPlace = type({ "lock?": type(`boolean`).or({ "path?": `never` }) })
 
+/** Whether a workspace glob pattern stays inside the repository. */
+function safeWorkspace(pattern: unknown): boolean {
+  if (typeof pattern !== `string` || !pattern.length || UNSAFE_CHAR.test(pattern)) return false
+  if (pattern.includes(`\\`)) return false
+  const clean = pattern.replace(/^!+/, ``)
+  if (!clean.length || clean.startsWith(`/`) || clean.startsWith(`~`)) return false
+  return !clean.split(`/`).includes(`..`)
+}
+
+/** Stops when `package.json` cannot be read safely or names a workspace outside the repository. */
+function refuseWorkspaces(text: string): void {
+  if (UNSAFE_CHAR.test(text)) {
+    throw new StepStop(`"package.json" cannot be read safely`)
+  }
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    throw new StepStop(`"package.json" cannot be read safely`)
+  }
+  if (typeof raw !== `object` || raw === null || Array.isArray(raw)) {
+    throw new StepStop(`"package.json" cannot be read safely`)
+  }
+  const { workspaces } = raw as Record<string, unknown>
+  if (workspaces === undefined) return
+  let patterns: unknown[]
+  if (Array.isArray(workspaces)) {
+    patterns = workspaces
+  } else if (typeof workspaces === `object` && workspaces !== null) {
+    const { packages } = workspaces as Record<string, unknown>
+    if (packages === undefined) return
+    if (!Array.isArray(packages)) {
+      throw new StepStop(`"package.json" has a workspace outside the repository`)
+    }
+    patterns = packages
+  } else {
+    throw new StepStop(`"package.json" has a workspace outside the repository`)
+  }
+  if (!patterns.every(safeWorkspace)) {
+    throw new StepStop(`"package.json" has a workspace outside the repository`)
+  }
+}
+
 /**
- * Stops when a `deno` command run on the tree `staged` could write outside the worktree:
- * - through a symlink or submodule the PR added or changed, wherever it is, since `deno` also
- *   writes to folders such as `node_modules`;
- * - through one the base at `baseRef` holds itself, when it is one of `written`, the files and
- *   folders the commands write, or lies above or under one. The base's other links are trusted;
- * - to a lock that a root manifest puts elsewhere.
+ * Stops when a `deno` or `bun` command run on the tree `staged` could write outside the worktree:
+ * - through a symlink or submodule the PR added or changed, wherever it is, since installs also
+ *   write to folders such as `node_modules`;
+ * - through a `bunfig.toml` or `.npmrc` the PR added, changed or deleted, anywhere in the tree;
+ * - through a link or submodule the base at `baseRef` holds itself, when it is one of `written`,
+ *   the files and folders the commands write, or lies above or under one. The base's other links
+ *   are trusted;
+ * - to a lock that a root manifest puts elsewhere, or a `package.json` workspace outside the repo.
  */
 export async function refuseEscapes(
   ports: ScratchPorts,
@@ -78,11 +126,19 @@ export async function refuseEscapes(
   written: readonly string[],
 ): Promise<void> {
   // Without `--ignore-submodules=none` the PR's `.gitmodules` could hide a submodule.
-  const compare = [`diff-tree`, `-r`, `-z`, `--raw`, `--ignore-submodules=none`, `--diff-filter=d`]
+  // Without `--diff-filter=d` deleted `bunfig.toml` / `.npmrc` files are caught too.
+  const compare = [`diff-tree`, `-r`, `-z`, `--raw`, `--ignore-submodules=none`]
   const changed = await steps.step(`comparing with the base`, git(...compare, baseRef, staged))
   const fields = entriesOf(changed)
   // Two entries a change: `:<old mode> <new mode> <old id> <new id> <status>`, then its path.
-  for (let i = 0; i < fields.length; i += 2) refuseLink(fields[i].split(` `)[1], fields[i + 1])
+  for (let i = 0; i < fields.length; i += 2) {
+    const parts = fields[i].split(` `)
+    const path = fields[i + 1]
+    if (parts[4] !== `D`) refuseLink(parts[1], path)
+    if (BUN_CONFIGS.includes(path.slice(path.lastIndexOf(`/`) + 1))) {
+      throw new StepStop(`${namesOf([path])} may change how bun installs`)
+    }
+  }
   const roots = written.map((path) => path.endsWith(`/`) ? path : `${path}/`)
   const index = await steps.step(`reading the index`, git(`ls-files`, `-s`, `-z`))
   for (const entry of entriesOf(index)) {
@@ -96,5 +152,9 @@ export async function refuseEscapes(
     if (text !== null && !LockInPlace.allows(parseManifest(text))) {
       throw new StepStop(`${namesOf([name])} may keep its lock outside ${LOCK}`)
     }
+  }
+  if (written.includes(BUN_LOCK)) {
+    const text = await ports.files.readText(join(dir, `package.json`))
+    if (text !== null) refuseWorkspaces(text)
   }
 }

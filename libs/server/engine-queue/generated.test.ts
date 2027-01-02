@@ -8,6 +8,14 @@ Deno.test(`a generated list of files, folders and deno commands is read`, () => 
   expect(parseGenerated(JSON.stringify(list), `acme/shop`)).toEqual(list)
 })
 
+Deno.test(`a generated list with bun run commands is read`, () => {
+  const list = {
+    files: [`llms/`],
+    run: [[`bun`, `run`, `llms`], [`bun`, `run`, `gen`, `--check`]],
+  }
+  expect(parseGenerated(JSON.stringify(list), `acme/shop`)).toEqual(list)
+})
+
 for (
   const [what, list] of [
     [`no files key`, { run }],
@@ -25,6 +33,11 @@ for (
     [`an empty argument`, { files: [`a`], run: [[`deno`, ``]] }],
     [`a command that is not deno`, { files: [`a`], run: [[`sh`, `-c`, `true`]] }],
     [`deno by a path`, { files: [`a`], run: [[`/usr/bin/deno`, `task`, `x`]] }],
+    [`bun alone`, { files: [`a`], run: [[`bun`]] }],
+    [`bun run without a script`, { files: [`a`], run: [[`bun`, `run`]] }],
+    [`bun install`, { files: [`a`], run: [[`bun`, `install`]] }],
+    [`bun eval`, { files: [`a`], run: [[`bun`, `-e`, `1`]] }],
+    [`bun by a path`, { files: [`a`], run: [[`/usr/bin/bun`, `run`, `llms`]] }],
     [`an unknown key`, { files: [`a`], run, extra: 1 }],
   ] as const
 ) {

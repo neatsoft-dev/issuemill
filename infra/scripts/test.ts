@@ -95,6 +95,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/library-upgrade-bump.test.ts`,
       `libs/server/engine-runs/message-hook.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
+      `libs/server/engine-queue/bun-lock-real.test.ts`,
       `libs/server/engine-queue/merge-train.test.ts`,
       `libs/server/engine-docs/publish.test.ts`,
       `libs/server/engine-queue/release-batch.test.ts`,
@@ -220,6 +221,12 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git,timeout`, `--allow-env=PATH`],
     paths: [`libs/server/engine-queue/release-tag.test.ts`],
+    heavy: true,
+  },
+  // Settles a real `bun.lock` conflict with real `bun` when installed on the host.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-env=HOME,PATH`, `--allow-run=git,timeout`],
+    paths: [`libs/server/engine-queue/bun-lock-real.test.ts`],
     heavy: true,
   },
   // Chat image tests use a temporary folder and require real vips in CI.
