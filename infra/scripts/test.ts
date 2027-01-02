@@ -210,8 +210,14 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-docs/publish.test.ts`,
       `libs/server/engine-queue/release-batch.test.ts`,
       `libs/server/engine-queue/release-bump.test.ts`,
-      `libs/server/engine-queue/release-tag.test.ts`,
     ],
+    heavy: true,
+  },
+  // Release tag tests prepend a fake `gh` directory to `PATH` so the dotfiles git guard allows
+  // fetching `refs/pull/7/head` from the fixture's local bare remote.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=git,timeout`, `--allow-env=PATH`],
+    paths: [`libs/server/engine-queue/release-tag.test.ts`],
     heavy: true,
   },
   // Chat image tests use a temporary folder and require real vips in CI.

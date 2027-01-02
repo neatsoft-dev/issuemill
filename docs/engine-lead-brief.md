@@ -238,6 +238,9 @@ as described above.
   so such a file
   runs once and CI runs it again. The [pre-push hook](development.md) runs scoped checks for
   task description edits and test-only pushes after a full pass. `FULL_CHECK=1` runs all checks.
+  Where a repository's `AGENTS.md` leaves the full check to CI, nobody runs it locally, the lead's
+  check before a review round and a library bump included: CI runs the unit tests a change can
+  affect on the pull request, and a red one blocks the merge. That frees the workstation's CPU.
 - **The guards task.** Repo-wide guards (private names, clock bounds, file size) fail in CI after
   the gate passed, and a brief cannot list each repo's guards from memory. One task per repo runs
   them all, and the brief says to run it before review

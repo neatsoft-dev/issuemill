@@ -6,7 +6,7 @@
  * @module
  */
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
-import { main as lessonCli } from "../../libs/server/engine-lessons/cli.ts"
+import { lessonCli } from "../../libs/server/engine-lessons/+lib.ts"
 import { createHostSql } from "../../libs/server/db/host-sql.ts"
 
 /** The `engine:lesson` task's permissions; `tests` in this folder hold the task to them. */

@@ -36,6 +36,7 @@ Each open item gives at most one row:
 | `question`       | The owner's issue labelled `needs-decision`, with the options its body names              | Last update          |
 | `gate-failed`    | The owner's PR whose newest review verdict (below) says the gate or review failed         | That verdict         |
 | `no-green-check` | Any other owner PR with no successful check and no update for an hour                    | Last update          |
+| `no-green-check` | The owner's gate-passed PR that only waits for its project's [approval checks](queue-red.md#an-approval-check) | Last update |
 
 A review verdict is a comment by the owner account that starts `<!-- agent -->` and says the gate
 or review failed, or passed (a `<!-- gate-passed <head> -->` marker, or a line that starts with
@@ -100,7 +101,8 @@ actions closed because their item moved on (below).
 ## The mirror into asks
 
 Technical PR rows feed [dispatcher recovery](queue-merge.md#merge-on-green).
-Only an explicit CI approval
+Only an explicit CI approval, a head that waits for its
+[approval check](queue-red.md#an-approval-check)
 or two successive review refusals naming the same unresolved finding open an owner request.
 A mention of a failure on main is not a review verdict.
 Other rows open asks of their own kind, sourced

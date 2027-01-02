@@ -5,7 +5,7 @@
  * - `set <name> <value> [--project <name or repo>] [--group <name>] [--account <name>]
  *   [--until <time>]` changes one setting through its setter in this folder, as the owner, with the
  *   value it has just read as `expected` (`live`, `review`, `checks`, `merge-without-ci`,
- *   `merge-on-green`, `merge-all`, `manual-only`, `restart-main` and `command` take none). `--until` ends a `pause` or an
+ *   `merge-on-green`, `merge-all`, `manual-only`, `restart-main`, `approval-checks` and `command` take none). `--until` ends a `pause` or an
  *   `account-pause`;
  * - `group create <name>` makes a group the owner owns, and `group move-account <account> <group>`
  *   moves an account with every project on it into a group.
@@ -381,6 +381,8 @@ const whole = (text: string) => /^-?\d+$/.test(text) ? Number(text) : NaN
 const isOff = (text: string) => text.toLowerCase() === `off`
 /** `on` or `off` in any letter case, or `undefined`, which the setting's body then refuses. */
 const onOff = (text: string) => text.toLowerCase() === `on` ? true : isOff(text) ? false : undefined
+/** Comma-separated check names, or none for `off`. */
+const checkNames = (text: string) => isOff(text) ? [] : text.split(`,`).map((name) => name.trim())
 /** A reason, or `null` for `off`, which clears it. */
 const reasonOrOff = (text: string) => isOff(text) ? null : text
 
@@ -419,6 +421,7 @@ const CLI_CHECKS = ProjectChecksBody.merge({
   "mergeAll?": `boolean`,
   "manualOnly?": `boolean`,
   "restartMain?": `boolean`,
+  "approvals?": ProjectChecksBody.get(`required`),
 })
 
 /**
@@ -534,15 +537,13 @@ export const SETTINGS: Record<string, Setting> = {
       return result.change
     },
   },
-  checks: projectChecks(
-    `required`,
-    (value) => isOff(value) ? [] : value.split(`,`).map((name) => name.trim()),
-  ),
+  checks: projectChecks(`required`, checkNames),
   "merge-without-ci": projectChecks(`withoutCi`, onOff),
   "merge-on-green": projectChecks(`merging`, onOff),
   "merge-all": projectChecks(`mergeAll`, onOff),
   "manual-only": projectChecks(`manualOnly`, onOff),
   "restart-main": projectChecks(`restartMain`, onOff),
+  "approval-checks": projectChecks(`approvals`, checkNames),
   stop: {
     perProject: true,
     async set({ store, state, value, project, actor }) {

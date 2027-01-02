@@ -201,6 +201,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | GitHub calls it anything else but `MERGEABLE`, also after a second read of an `UNKNOWN` one, made after the other PRs settle and one 5 s wait that all such PRs of its repository share | Held |
 | Its title starts with `[WIP]` and Woodpecker confirms a failed `wip` step on this head | Keep the title and handle the red pipeline below, including the one restart for a transient fault |
 | Its title starts with `[WIP]` and has text after it | Drop `[WIP]` without waiting for a running, canceled or unreadable check. A later sweep checks the gate and full CI again |
+| Only the project's [approval checks](queue-red.md#an-approval-check) are red and every other check passed | Held for the approval, also while `BEHIND` or main is red |
 | Every check finished and one failed, with at least one check other than `*/wip` | A red pipeline, below |
 | No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
 | No checks, only `*/wip` checks, or any check not green | Held; a stale Woodpecker status is reposted, and a head with only `*/wip` checks gets a pipeline triggered, below. With any check not green, a required check the head can never report [merges main in](queue-checks.md#required-checks) |
@@ -267,7 +268,9 @@ either side reaches 300 files, the PR also gets the base update. A failed compar
 moved during the migration check, holds the PR.
 
 The main watch cancels older pending or running push builds only after matching the newest push
-to GitHub's main tip. It leaves deployments, other workflows and unknown steps alone.
+to GitHub's main tip. Until that push is green, the oldest unfinished build keeps running, so main
+still gets results when merges come faster than CI. It leaves deployments, other workflows and
+unknown steps alone.
 
 The fix of a red main goes first. Then comes the pull request whose review passed first.
 The first gate marker sets its place, so a later marker does not cost it that place.
