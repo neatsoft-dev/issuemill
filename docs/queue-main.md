@@ -262,7 +262,11 @@ Then the step files `Return to published library versions`, labelled `enhancemen
 `p1-tooling`, unless the owner has one open with a line that starts with `<!-- library-unlink`. A
 closed one that names the same commits means no: nothing is filed again until the links change.
 From main, in a scratch worktree, it runs `sh infra/scripts/linked.sh fetch`, then `deno task unlink
-<library>=<version>` with every library, then `deno install --frozen`. It commits, pushes the branch
+<library>=<version>` with every library and `deno install --frozen` (or, for a Bun app with
+`bun.lock`, `bun install --ignore-scripts --frozen-lockfile`, `bun run unlink <library>=<version>`
+and `bun install --lockfile-only --ignore-scripts --frozen-lockfile`; a dual repo with both locks
+also runs `bun install --ignore-scripts --frozen-lockfile` before `deno task unlink` and checks both
+locks). It commits, pushes the branch
 `chore/library-bump-<n>`, never forced, and opens one `[WIP]` pull request that closes issue `n`.
 The engine's own pull request does not hold its issue, so a lead takes it, reviews it and merges it.
 

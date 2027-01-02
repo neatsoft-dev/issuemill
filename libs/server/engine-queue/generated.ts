@@ -1,8 +1,8 @@
 /**
  * A repository's list of generated files: the file it keeps at {@link GENERATED_PATH} on its base
  * branch, which says which conflicting files the merge of the base branch (`merge-main.ts`) may
- * take from the base and write again, and with which `deno` commands (docs/queue-conflicts.md, "A
- * conflicting PR"). Pure: no I/O.
+ * take from the base and write again, and with which `deno` or `bun run` commands
+ * (docs/queue-conflicts.md, "A conflicting PR"). Pure: no I/O.
  *
  * @module
  */
@@ -22,16 +22,18 @@ const Path = type(`string`).narrow((path, ctx) =>
   ctx.mustBe(`a relative path without ".", ".." or empty segments or backslashes`)
 )
 
-/** One `deno` command as an argv array: never a shell line, never another program. */
-const DenoArgv = type(`string > 0`).array().atLeastLength(1).narrow((argv, ctx) =>
-  argv[0] === `deno` || ctx.mustBe(`a command whose first word is deno`)
+/** One `deno` or `bun run <script>` command as an argv array: never a shell line or other tool. */
+const CommandArgv = type(`string > 0`).array().atLeastLength(1).narrow((argv, ctx) =>
+  argv[0] === `deno` ||
+  (argv[0] === `bun` && argv[1] === `run` && argv.length >= 3) ||
+  ctx.mustBe(`a deno command or bun run <script>`)
 )
 
 /** `files` are what the commands of `run` write. Unknown keys are refused. */
 const GeneratedType = type({
   "+": `reject`,
   files: Path.array().atLeastLength(1),
-  run: DenoArgv.array().atLeastLength(1),
+  run: CommandArgv.array().atLeastLength(1),
 })
 export type Generated = typeof GeneratedType.infer
 

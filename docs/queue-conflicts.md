@@ -13,20 +13,23 @@ pin bump (`scratch-tree.ts`).
 | A head branch in a fork, `main`, `master` or its base, or an unsafe name     | A lead run, before any command runs      |
 | The owner's merged PR already contains all the changes                        | Closed with the landing PR named         |
 | The merge applies cleanly without a verified landing                          | Pushed, with a comment moving the gate   |
-| Only the root `deno.lock` conflicts: the base's lock, `deno install` settles it | Pushed, with the same comment          |
+| Only the root `deno.lock` or `bun.lock` conflicts: base's lock, install settles it | Pushed, with the same comment          |
 | Only listed generated files, pins and the lock conflict (below)              | Pushed, with a comment naming the files  |
 | Any other file conflicts without a verified landing                           | A lead run, naming the files             |
 | A listed generated file was deleted on one side                              | A lead run                               |
-| A symlink, a submodule or a `lock` setting could lead `deno` outside (below) | A lead run                               |
-| `deno install` or a generator changes any other file, or one of them fails   | A lead run                               |
+| A symlink, submodule, `bunfig.toml`/`.npmrc`, `lock` or `workspaces` escapes | A lead run                               |
+| An install or a generator changes any other file, or one of them fails       | A lead run                               |
 | The lock does not settle                                                     | A lead run                               |
 | The PR head already includes the base tip                                    | Held                                     |
 | A step fails: the fetch, the worktree, the merge, the push                   | A lead run, naming the step              |
 
 Three kinds of conflicted file are settled in code, alone or together. Any other file among them
-sends the whole PR to a lead run, before any `deno` command runs.
+sends the whole PR to a lead run, before any `deno` or `bun` command runs.
 
-- The root `deno.lock`: the base's lock, then `deno install` until it settles.
+- The root `deno.lock` or `bun.lock`: the base's lock, then `deno install` (or
+  `bun install --lockfile-only --ignore-scripts`, checked with `--frozen-lockfile`) until it
+  settles. When a `bun run` generator also runs, `bun install --ignore-scripts --frozen-lockfile`
+  installs packages first.
 - A generated file on the base branch's list: the base's side, then the list's commands write it
   again.
 - A `deno.json` or `deno.jsonc` whose every conflict block differs only in exact `jsr:` or `npm:`
@@ -39,16 +42,20 @@ sends the whole PR to a lead run, before any `deno` command runs.
   an escape that JSON does not need, or a control character other than a tab or a newline, which
   `deno` could read differently. The PR's edits outside the blocks stay.
 
-Before the first `deno` command of a settled conflict, a conflict in the lock alone included, the
-engine makes sure no link or setting leads a write outside the scratch worktree. It compares the
-merged files with the base branch: a symlink or submodule the PR added or changed stops the merge,
-wherever it is, because `deno install` writes to `node_modules` and `vendor` too. One the base
-branch holds unchanged is trusted, unless it is the lock or a listed path, or lies above or under
+Before the first `deno` or `bun` command of a settled conflict, a conflict in the lock alone
+included, the engine makes sure no link or setting leads a write outside the scratch worktree. It
+compares the merged files with the base branch: a symlink or submodule the PR added or changed stops
+the merge, wherever it is, because installs write to `node_modules` and `vendor` too. A
+`bunfig.toml` or `.npmrc` the PR added, changed or deleted anywhere in the repository also stops the
+merge, and every `bun` command runs with `BUN_INSTALL_CACHE_DIR` set so a base `bunfig.toml` cannot
+redirect its cache outside. A link or submodule the base branch holds unchanged is trusted, unless
+it is the lock, any `node_modules` path segment (for a full Bun install or `library-unlink`),
+workspace paths, local `file:`/`link:` dependency targets or a listed path, or lies above or under
 one. A root `deno.json` or `deno.jsonc` whose `lock` setting names a path, that does not parse or
-that holds such a control character also stops the merge. After the commands, so does a lock or a
-listed
-path that one of them left as a symlink or a submodule. What a listed command writes outside by its
-own code is not checked.
+that holds such a control character also stops the merge, and when Bun will run, a root
+`package.json` that cannot be read safely or whose `workspaces` lead outside the repository stops it
+too. After the commands, so does a lock or a listed path that one of them left as a symlink or a
+submodule. What a listed command writes outside by its own code is not checked.
 
 The list is `.ringmaster/generated.json`, read from the base branch only, never from the PR:
 
@@ -57,12 +64,13 @@ The list is `.ringmaster/generated.json`, read from the base branch only, never 
 ```
 
 `files` holds exact paths, or folders ending in `/` with everything under them. `run` holds argv
-arrays whose first word is `deno`; they run in the scratch worktree when a listed file conflicted or
-a pin was settled, each for at most 10 minutes. An unknown key, an absolute path, a `.`, `..` or
-empty segment, or a backslash makes the list invalid: it then counts as no list, and a stop says
-why. A lock-only conflict reads no list and runs no command.
+arrays whose first word is `deno`, or starting with `["bun", "run", "<script>"]`; they run in the
+scratch worktree when a listed file conflicted or a pin was settled, each for at most 10 minutes. An
+unknown key, an absolute path, a `.`, `..` or empty segment, or a backslash makes the list invalid:
+it then counts as no list, and a stop says why. A lock-only conflict reads no list and runs no
+command.
 
-A command may change the listed files, and `deno.lock` when the engine ran `deno install` itself.
+A command may change the listed files, and `deno.lock` or `bun.lock` when the engine settled it.
 The list must name every file its commands write: any other new or changed file stops the merge, so
 the reviewed part of the PR is what the gate passed, and the gate moves to the new head.
 

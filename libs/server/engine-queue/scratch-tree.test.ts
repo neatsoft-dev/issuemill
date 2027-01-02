@@ -11,7 +11,9 @@ import {
   type ScratchPorts,
   scratchRoot,
   scrubbedRun,
+  settleBunLock,
   stepsOf,
+  StepStop,
   type TreeSpec,
 } from "./scratch-tree.ts"
 
@@ -140,6 +142,29 @@ Deno.test(`an unset kept variable is left out, not handed as empty`, () => {
   })
 })
 
+Deno.test(`a bun command gets BUN_INSTALL_CACHE_DIR directly and under timeout, and other tools do not`, () => {
+  const cache = join(`/home/engine`, `.bun`, `install`, `cache`)
+  expect(scratchEnv(env, [`bun`, `install`])).toEqual({ ...KEPT, BUN_INSTALL_CACHE_DIR: cache })
+  expect(scratchEnv(env, [`timeout`, `--kill-after=5s`, `600s`, `bun`, `install`])).toEqual({
+    ...KEPT,
+    BUN_INSTALL_CACHE_DIR: cache,
+  })
+  expect(scratchEnv(env, [`timeout`, `-k`, `5s`, `600s`, `bun`, `run`, `unlink`])).toEqual({
+    ...KEPT,
+    BUN_INSTALL_CACHE_DIR: cache,
+  })
+  const noHome = { get: (name: string) => (name === `PATH` ? `/usr/bin` : undefined) }
+  expect(scratchEnv(noHome, [`bun`, `install`])).toEqual({
+    PATH: `/usr/bin`,
+    LANG: `en_US.UTF-8`,
+    LC_ALL: `en_US.UTF-8`,
+    BUN_INSTALL_CACHE_DIR: `/tmp/bun-install-cache`,
+  })
+  expect(scratchEnv(env, [`deno`, `install`]).BUN_INSTALL_CACHE_DIR).toBeUndefined()
+  expect(scratchEnv(env, [`git`, `status`]).BUN_INSTALL_CACHE_DIR).toBeUndefined()
+  expect(scratchEnv(env, [`gh`, `api`]).BUN_INSTALL_CACHE_DIR).toBeUndefined()
+})
+
 Deno.test(`a failed step's reason holds no part of a hidden branch name, however two overlap`, async () => {
   for (
     const [head, base] of [
@@ -168,3 +193,18 @@ Deno.test(`a hidden branch name cut by the length limit leaves no part of it`, a
   steps.hide(`gone`.repeat(60))
   await expect(steps.step(`fetching`, [`git`])).rejects.toThrow(/^fetching failed: [^g]*$/)
 })
+
+Deno.test(`settleBunLock stops on the first round when bun install removes bun.lock`, () =>
+  withPorts(async (ports) => {
+    const dir = join(ports.home, `tree`)
+    await Deno.mkdir(dir, { recursive: true })
+    await Deno.writeTextFile(join(dir, `bun.lock`), `{}\n`)
+    let runs = 0
+    const steps = stepsOf(async () => {
+      runs++
+      await Deno.remove(join(dir, `bun.lock`))
+      return { success: true, code: 0, stdout: ``, stderr: `` }
+    })
+    await expect(settleBunLock(ports, steps, dir)).rejects.toThrow(StepStop)
+    expect(runs).toBe(1)
+  }))

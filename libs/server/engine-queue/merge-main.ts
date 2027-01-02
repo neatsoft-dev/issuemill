@@ -3,12 +3,13 @@
  * (docs/queue-conflicts.md, "A conflicting PR"), ported from the old engine's `mergeBase` in
  * `src/merge-ready.ts`. In a scratch worktree (`scratch-tree.ts`) detached at the gate's head, it
  * merges `origin/<base>` with a merge commit, never a rebase. A clean merge is pushed as it is.
- * Three kinds of conflict are settled and committed: the root `deno.lock` takes the base branch's
- * lock and `deno install` settles it; a file on the base branch's generated list (`generated.ts`)
- * takes the base's side and the list's commands write it again; a `deno.json(c)` whose conflict is
- * only exact pins takes the higher version of each. Anything else pushes nothing and answers why,
- * for a lead run. A merge that conflicts with what landed on the base meanwhile is not pushed
- * either: it answers {@link MainMerged.Stale}, for a later try.
+ * Three kinds of conflict are settled and committed: the root `deno.lock` or `bun.lock` takes the
+ * base branch's lock and `deno install` or `bun install` settles it; a file on the base branch's
+ * generated list (`generated.ts`) takes the base's side and the list's commands (`deno` or
+ * `bun run`, after `bun install`) write it again; a `deno.json(c)` whose conflict is only exact
+ * pins takes the higher version of each. Anything else pushes nothing and answers why, for a lead
+ * run. A merge that conflicts with what landed on the base meanwhile is not pushed either: it
+ * answers {@link MainMerged.Stale}, for a later try.
  *
  * The branch names, the file names git prints and the PR's fields come from GitHub and are
  * untrusted: both branch names pass `safeBranch` before any git command sees them, the head
@@ -24,14 +25,18 @@ import { resolvePinConflict } from "./pin-bump.ts"
 import { ISSUE_REF } from "./refs.ts"
 import {
   boundedStep,
+  BUN_LOCK,
   inScratchTree,
+  installBunFrozen,
   LOCK,
+  LOCKS,
   type PrPushPorts,
   pushPrHead,
   REGENERATE_MS,
   REGULAR_MODES,
   safeBranch,
   type ScratchPorts,
+  settleBunLock,
   settleLock,
   type Steps,
   stepsOf,
@@ -43,6 +48,8 @@ import {
 
 /** A full commit id. */
 const SHA = /^[0-9a-f]{40}$/
+/** Whether `path` is one of the root lockfiles the engine settles in code. */
+const isLock = (path: string) => (LOCKS as readonly string[]).includes(path)
 
 /** The PR to merge its base into, as merge on green read it fresh. */
 export interface MergeMainPull {
@@ -83,7 +90,7 @@ export enum MainMerged {
  * settled when more than the lock did, or why it stopped.
  */
 export type MainMerge =
-  | { kind: MainMerged.Pushed; head: string; lock: boolean; settled?: string[] }
+  | { kind: MainMerged.Pushed; head: string; lock: boolean; locks?: string[]; settled?: string[] }
   | { kind: MainMerged.Nothing }
   | { kind: MainMerged.Landed; commit: string }
   | { kind: MainMerged.Stale }
@@ -312,7 +319,7 @@ async function planOf(
     list: typeof found === `string` ? null : found,
   }
   let others = false
-  for (const path of conflicted.filter((path) => path !== LOCK)) {
+  for (const path of conflicted.filter((path) => !isLock(path))) {
     if (plan.list && isGenerated(plan.list, path)) {
       plan.generated.push(path)
       continue
@@ -341,13 +348,15 @@ async function settle(
   tree: Tree,
   base: string,
   baseRef: string,
-  lockConflicted: boolean,
+  conflictedLocks: readonly string[],
   { generated, manifests, list }: Plan,
-): Promise<void> {
+): Promise<string[]> {
   const { step } = steps
   const { dir, git } = tree
-  if (lockConflicted) {
-    await step(`taking ${base}'s ${LOCK}`, git(`checkout`, `--theirs`, `--`, LOCK))
+  const denoLockConflicted = conflictedLocks.includes(LOCK)
+  const bunLockConflicted = conflictedLocks.includes(BUN_LOCK)
+  for (const lockFile of conflictedLocks) {
+    await step(`taking ${base}'s ${lockFile}`, git(`checkout`, `--theirs`, `--`, lockFile))
   }
   for (const path of generated) {
     const stages = await stagesOf(steps, tree, path)
@@ -362,14 +371,24 @@ async function settle(
     )
   }
   for (const [path, text] of manifests) await ports.files.writeText(join(dir, path), text)
-  const taken = [...(lockConflicted ? [LOCK] : []), ...generated, ...manifests.keys()]
+  const taken = [...conflictedLocks, ...generated, ...manifests.keys()]
   await step(`staging the settled files`, git(`--literal-pathspecs`, `add`, `--`, ...taken))
   const staged = (await step(`recording the merge`, git(`write-tree`))).trim()
-  const relock = lockConflicted || manifests.size > 0
+  const relockDeno = denoLockConflicted || manifests.size > 0
+  const relockBun = bunLockConflicted
   const commands = generated.length || manifests.size ? list?.run ?? [] : []
   const listed = commands.length ? list!.files : []
-  await refuseEscapes(ports, steps, tree, baseRef, staged, [LOCK, ...listed])
-  if (relock) await settleLock(ports, steps, dir)
+  const needsBunPackages = commands.some((argv) => argv[0] === `bun`)
+  const guarded = [
+    ...(relockDeno || !relockBun || commands.some((argv) => argv[0] === `deno`) ? [LOCK] : []),
+    ...(relockBun || needsBunPackages ? [BUN_LOCK] : []),
+    ...(needsBunPackages ? [`node_modules`] : []),
+    ...listed,
+  ]
+  await refuseEscapes(ports, steps, tree, baseRef, staged, guarded)
+  if (relockDeno) await settleLock(ports, steps, dir)
+  if (relockBun) await settleBunLock(ports, steps, dir)
+  if (needsBunPackages) await installBunFrozen(steps, dir)
   for (const argv of commands) {
     const name = `running ${namesOf([argv.join(` `)])}`
     await boundedStep(steps, name, argv, REGENERATE_MS, dir)
@@ -382,11 +401,17 @@ async function settle(
   )
   const written = [...changed, ...added]
   const allowed = (path: string) =>
-    (relock && path === LOCK) || (commands.length > 0 && isGenerated(list!, path))
+    (relockDeno && path === LOCK) ||
+    (relockBun && path === BUN_LOCK) ||
+    (commands.length > 0 && isGenerated(list!, path))
   const rest = written.filter((path) => !allowed(path))
   if (rest.length > 0) {
     const who = commands.length
       ? `the generators changed files the list does not name`
+      : relockDeno && relockBun
+      ? `deno install and bun install changed more than ${LOCK} and ${BUN_LOCK}`
+      : relockBun
+      ? `bun install changed more than ${BUN_LOCK}`
       : `deno install changed more than ${LOCK}`
     throw new StepStop(`${who}: ${namesOf(rest)}`)
   }
@@ -399,6 +424,7 @@ async function settle(
     }
   }
   await step(`committing the merge`, git(`commit`, `--no-edit`))
+  return [...(relockDeno ? [LOCK] : []), ...(relockBun ? [BUN_LOCK] : [])]
 }
 
 /** The one merge {@link mergeMainer} makes, in steps; a failed step throws a {@link StepStop}. */
@@ -452,6 +478,7 @@ async function merge(ports: PrPushPorts, pull: MergeMainPull): Promise<MainMerge
       git(`merge`, `--no-ff`, `--no-edit`, `-m`, message, baseRef),
     )
     let lock = false
+    let locks: string[] | undefined
     let settled: string[] | undefined
     if (!merged.success) {
       const conflicted = entriesOf(
@@ -461,7 +488,8 @@ async function merge(ports: PrPushPorts, pull: MergeMainPull): Promise<MainMerge
         const tail = tailOf(merged, [pull.branch])
         throw new StepStop(`the merge of ${base} failed: ${tail}`)
       }
-      lock = conflicted.length === 1 && conflicted[0] === LOCK
+      const conflictedLocks = conflicted.filter(isLock)
+      lock = conflicted.length > 0 && conflicted.every(isLock)
       let plan: Plan = { generated: [], manifests: new Map(), list: null }
       if (!lock) {
         if (pull.confirmLanding) {
@@ -475,7 +503,8 @@ async function merge(ports: PrPushPorts, pull: MergeMainPull): Promise<MainMerge
         plan = await planOf(ports, steps, tree, baseRef, repo, conflicted)
         settled = conflicted
       }
-      await settle(ports, steps, tree, base, baseRef, conflicted.includes(LOCK), plan)
+      const settledLocks = await settle(ports, steps, tree, base, baseRef, conflictedLocks, plan)
+      if (settledLocks.includes(BUN_LOCK)) locks = settledLocks
     }
     const head = (await step(`reading the merge`, git(`rev-parse`, `HEAD`))).trim()
     if (!SHA.test(head)) throw new StepStop(`the merge commit could not be read`)
@@ -519,7 +548,13 @@ async function merge(ports: PrPushPorts, pull: MergeMainPull): Promise<MainMerge
     }
     if (await stale().catch(() => true)) return { kind: MainMerged.Stale }
     await pushPrHead(ports, steps, tree, repo, pull.branch, `pushing the merge`)
-    return { kind: MainMerged.Pushed, head, lock, ...(settled ? { settled } : {}) }
+    return {
+      kind: MainMerged.Pushed,
+      head,
+      lock,
+      ...(locks ? { locks } : {}),
+      ...(settled ? { settled } : {}),
+    }
   })
 }
 

@@ -15,7 +15,7 @@
 import { join } from "@std/path"
 import { type } from "arktype"
 import { install } from "@server/engine-settings/install.ts"
-import { MANIFESTS, parseManifest, refuseEscapes } from "./escapes.ts"
+import { MANIFESTS, parseManifest, refuseEscapes, stringsIn } from "./escapes.ts"
 import { ISSUE_REF, JSR_REF } from "./refs.ts"
 import {
   inScratchTree,
@@ -148,13 +148,6 @@ function higherPins(ours: string, base: string, theirs: string): string | null {
     return compareVersions(version, other) >= 0 ? version : other
   })
 }
-
-/** Each string of a JSONC text, or each comment, so a quote inside a comment starts no string. */
-const STRING_OR_COMMENT = /"(?:[^"\\]|\\.)*"|\/\/.*|\/\*[^]*?\*\//g
-
-/** Every string of the JSONC `text` as written, keys included, a line each. */
-const stringsIn = (text: string): string =>
-  (text.match(STRING_OR_COMMENT) ?? []).filter((one) => one.startsWith(`"`)).join(`\n`)
 
 /**
  * The manifest `text` as JSON, with the exact version of each pin blanked where it is a value in

@@ -26,7 +26,7 @@ import { beforeDeadline } from "./deadline.ts"
 
 /** How long one `gh` read or `git` step other than the push may take. */
 export const STEP_MS = 120_000
-/** How long one `deno install` may take. */
+/** How long one `deno install` or `bun install` may take. */
 export const INSTALL_MS = 600_000
 /** How long a push that runs the repository's pre-push hook may take. */
 export const PUSH_MS = 900_000
@@ -38,12 +38,19 @@ export const REGENERATE_MS = 600_000
 export const KILL_AFTER_S = 5
 /** The time past a step's deadline its call still waits for, before it answers without it. */
 const GRACE_MS = 10_000
-/** The most `deno install` runs one change spends on getting {@link LOCK} to settle. */
+/**
+ * The most `deno install` or `bun install` runs one change spends on getting {@link LOCK} or
+ * {@link BUN_LOCK} to settle.
+ */
 export const LOCK_ROUNDS = 6
 /** The longest output tail a stopped step names. */
 export const TAIL_CHARS = 300
 /** The file `deno install` rewrites. */
 export const LOCK = `deno.lock`
+/** The file `bun install` rewrites. */
+export const BUN_LOCK = `bun.lock`
+/** The root lockfiles the engine settles in code. */
+export const LOCKS = [LOCK, BUN_LOCK] as const
 /** The `git` modes of a regular file: any other entry, a symlink above all, may lead outside. */
 export const REGULAR_MODES = [`100644`, `100755`]
 
@@ -53,10 +60,24 @@ export type ScratchRun = (
   options: { signal: AbortSignal; cwd?: string },
 ) => Promise<RunCommandResult>
 
+/** The command `argv` runs, looking past a leading `timeout` wrapper and its options. */
+function invokedCommand(argv: readonly string[]): string | undefined {
+  if (argv[0] !== `timeout`) return argv[0]
+  let i = 1
+  while (i < argv.length && argv[i].startsWith(`-`)) {
+    const flag = argv[i]
+    i++
+    if (flag === `--`) break
+    if ([`-k`, `-s`, `--kill-after`, `--signal`].includes(flag)) i++
+  }
+  return argv[i + 1]
+}
+
 /**
  * The whole environment of the scratch command `argv`: a lead run's kept variables
  * (`KEPT_ENV`) and locale, plus `GH_TOKEN` for a `gh` command alone, since the dispatcher's `gh`
- * signs in with it after a reboot. Nothing else of the dispatcher's environment, its database login
+ * signs in with it after a reboot, and `BUN_INSTALL_CACHE_DIR` for `bun` so `bunfig.toml` cannot
+ * redirect its cache outside. Nothing else of the dispatcher's environment, its database login
  * and tokens above all, reaches a repository's pre-push hook or a dependency's install script. `git`
  * pushes over SSH with the key under `HOME`, as a lead run does.
  */
@@ -66,6 +87,11 @@ export function scratchEnv(env: EnvReader, argv: readonly string[]): Record<stri
   for (const name of names) {
     const value = env.get(name)
     if (value !== undefined) kept[name] = value
+  }
+  if (invokedCommand(argv) === `bun`) {
+    kept.BUN_INSTALL_CACHE_DIR = kept.HOME
+      ? join(kept.HOME, `.bun`, `install`, `cache`)
+      : `/tmp/bun-install-cache`
   }
   return { ...kept, ...RUN_LOCALE }
 }
@@ -303,6 +329,50 @@ export async function settleLock(ports: ScratchPorts, steps: Steps, dir: string)
     throw new StepStop(`the lock did not settle after ${LOCK_ROUNDS} runs of deno install`)
   }
   await boundedStep(steps, `checking the lock`, [`deno`, `install`, `--frozen`], INSTALL_MS, dir)
+}
+
+/**
+ * Runs `bun install --lockfile-only --ignore-scripts` in `dir` until {@link BUN_LOCK} settles, at
+ * most {@link LOCK_ROUNDS} times, then checks it with `--frozen-lockfile`; throws a
+ * {@link StepStop} when either fails.
+ */
+export async function settleBunLock(ports: ScratchPorts, steps: Steps, dir: string): Promise<void> {
+  let before = await ports.files.readText(join(dir, BUN_LOCK))
+  let settled = false
+  for (let round = 0; round < LOCK_ROUNDS && !settled; round++) {
+    await boundedStep(
+      steps,
+      `refreshing the bun lock`,
+      [`bun`, `install`, `--lockfile-only`, `--ignore-scripts`],
+      INSTALL_MS,
+      dir,
+    )
+    const after = await ports.files.readText(join(dir, BUN_LOCK))
+    if (after === null) throw new StepStop(`bun install removed ${BUN_LOCK}`)
+    settled = after === before
+    before = after
+  }
+  if (!settled) {
+    throw new StepStop(`the lock did not settle after ${LOCK_ROUNDS} runs of bun install`)
+  }
+  await boundedStep(
+    steps,
+    `checking the bun lock`,
+    [`bun`, `install`, `--lockfile-only`, `--ignore-scripts`, `--frozen-lockfile`],
+    INSTALL_MS,
+    dir,
+  )
+}
+
+/** Installs Bun packages in `dir` without running lifecycle scripts, against the frozen lock. */
+export async function installBunFrozen(steps: Steps, dir: string): Promise<void> {
+  await boundedStep(
+    steps,
+    `installing bun packages`,
+    [`bun`, `install`, `--ignore-scripts`, `--frozen-lockfile`],
+    INSTALL_MS,
+    dir,
+  )
 }
 
 /**

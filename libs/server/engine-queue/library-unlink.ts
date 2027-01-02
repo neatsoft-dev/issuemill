@@ -22,8 +22,10 @@ import { bumpBranch } from "./refs.ts"
 import { type BumpPorts, jsrLatest } from "./release-bump.ts"
 import {
   boundedStep,
+  BUN_LOCK,
   inScratchTree,
   INSTALL_MS,
+  installBunFrozen,
   LOCK,
   type PrPushPorts,
   pushPrHead,
@@ -148,13 +150,13 @@ features out of it.
 `
 
 /** The pull request's body. */
-const pullBody = (number: number) =>
+const pullBody = (number: number, command = `deno task unlink`) =>
   `<!-- agent -->
 Closes #${number}
 
 ## In short
 
-This removes \`${LINKED}\` and sets the published library versions, with \`deno task unlink\`. The
+This removes \`${LINKED}\` and sets the published library versions, with \`${command}\`. The
 engine made this change: no check has run and no Upgrade note is followed yet.
 
 ## Why it matters
@@ -279,20 +281,44 @@ async function returnApp(app: string, deps: LibraryUnlinkDeps): Promise<void> {
         `${base}..${ref}`,
       ),
     )).split(`\0`).slice(0, -1).map((value) => value.trim())
+    const hasBun = (await scratch.files.readText(join(dir, BUN_LOCK))) !== null
+    const hasDeno = !hasBun || (await scratch.files.readText(join(dir, LOCK))) !== null
+    const unlinkCommand = hasBun && !hasDeno ? `bun run unlink` : `deno task unlink`
     if (removed.find(Boolean) !== key) {
       if (removed.includes(``)) {
         return log(`linked again, but ${branch} has commits that are not the engine's; left alone`)
       }
-      const written = [LOCK, LINKED, `node_modules`, `vendor`]
+      const written = [
+        ...(hasDeno ? [LOCK] : []),
+        ...(hasBun ? [BUN_LOCK] : []),
+        LINKED,
+        `node_modules`,
+        `vendor`,
+      ]
       await refuseEscapes(scratch, steps, tree, base, `HEAD`, written)
       // Deno cannot even list the tasks of a linked app before its libraries are fetched.
       const fetchLinked = [`sh`, `infra/scripts/linked.sh`, `fetch`]
       await boundedStep(steps, `fetching the linked libraries`, fetchLinked, INSTALL_MS, dir)
-      const unlink = [`deno`, `task`, `unlink`, ...versions]
+      if (hasBun) await installBunFrozen(steps, dir)
+      const unlink = hasBun && !hasDeno
+        ? [`bun`, `run`, `unlink`, ...versions]
+        : [`deno`, `task`, `unlink`, ...versions]
       await boundedStep(steps, `unlinking`, unlink, INSTALL_MS, dir)
-      if (await linked() !== null) return log(`deno task unlink left ${LINKED}; nothing pushed`)
-      const frozen = [`deno`, `install`, `--frozen`]
-      await boundedStep(steps, `checking the lock`, frozen, INSTALL_MS, dir)
+      if (await linked() !== null) return log(`${unlinkCommand} left ${LINKED}; nothing pushed`)
+      if (hasDeno) {
+        const frozen = [`deno`, `install`, `--frozen`]
+        await boundedStep(steps, `checking the lock`, frozen, INSTALL_MS, dir)
+      }
+      if (hasBun) {
+        const frozen = [
+          `bun`,
+          `install`,
+          `--lockfile-only`,
+          `--ignore-scripts`,
+          `--frozen-lockfile`,
+        ]
+        await boundedStep(steps, `checking the bun lock`, frozen, INSTALL_MS, dir)
+      }
       await steps.step(`staging the change`, git(`add`, `-u`))
       const files = (await steps.step(`writing the files`, git(`write-tree`))).trim()
       const message = `chore(deps): return to published libraries\n\n${TRAILER}: ${key}`
@@ -312,7 +338,15 @@ async function returnApp(app: string, deps: LibraryUnlinkDeps): Promise<void> {
     if (open) return
     signal.throwIfAborted()
     const title = `[WIP] chore(deps): return to published libraries`
-    log(`opened ${await github.createPull(app, `main`, branch, title, pullBody(number))}`)
+    log(
+      `opened ${await github.createPull(
+        app,
+        `main`,
+        branch,
+        title,
+        pullBody(number, unlinkCommand),
+      )}`,
+    )
   })
 }
 
