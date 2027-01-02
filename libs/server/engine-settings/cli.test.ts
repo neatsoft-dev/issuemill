@@ -689,6 +689,7 @@ const PROJECT_VALUES: Record<string, string> = {
   "merge-all": `on`,
   "manual-only": `on`,
   "restart-main": `on`,
+  "approval-checks": `test`,
   stop: `broken`,
   "lead-limit": `1`,
   account: `personal`,
@@ -879,4 +880,15 @@ Deno.test(`cloud setting toggles on and off, reports unchanged, and refuses inva
       output: { name: `seed`, cloud: true, previous: true },
     },
   })
+})
+
+Deno.test(`#3271 approval-checks replaces the named project's list, and off clears it`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set approval-checks change-approval,legal --project seed`, store)).code).toBe(0)
+  expect((await run(`set approval-checks off --project seed`, store)).code).toBe(0)
+  expect((await run(`set approval-checks a,, --project seed`, store)).code).toBe(1)
+  expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
+    [`seed`, { approvals: [`change-approval`, `legal`] }],
+    [`seed`, { approvals: [] }],
+  ])
 })

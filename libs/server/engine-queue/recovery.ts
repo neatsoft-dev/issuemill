@@ -15,6 +15,7 @@ import type { startRoom } from "./dispatcher.ts"
 import { checkState, type GateView, type GitHub } from "./github.ts"
 import {
   activeChecks,
+  awaitedApprovals,
   blockerHold,
   busyWorktree,
   type LeadRoom,
@@ -202,14 +203,17 @@ export async function recover(
       if (await otherIssueHolds(sql, github, canon, pr, item, view)) continue
       const comments = view.comments ?? []
       const failure = reviewFailure(comments)
-      const checks = activeChecks(
-        { pr, checks: rules.get(projectOf(pr)) ?? NO_RULE },
-        view.statusCheckRollup ?? [],
-      )
+      const ruled = { pr, checks: rules.get(projectOf(pr)) ?? NO_RULE }
+      const checks = activeChecks(ruled, view.statusCheckRollup ?? [])
       const red = redChecks(checks)
       if (
         failure?.startsWith(REVIEW_QUESTION) ||
         checks.some((c) => [`ACTION_REQUIRED`, `PENDING`].includes(checkState(c)))
+      ) continue
+      // No run can give the approval, and a merge of main would discard one already given.
+      if (
+        !failure && view.mergeable !== `CONFLICTING` &&
+        awaitedApprovals(ruled, checks).length > 0
       ) continue
       // The record of the run that took this head's conflict, or its stopped base merge.
       const act = view.mergeable === `CONFLICTING`

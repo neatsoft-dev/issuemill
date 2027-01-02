@@ -208,6 +208,8 @@ export interface ProjectChecks {
   manualOnly?: boolean
   /** Restart a failed push build on the default branch once on a known passing fault. */
   restartMain?: boolean
+  /** The checks that stay red until a person approves the head; only present when it has some. */
+  approvals?: string[]
 }
 
 /** What a checks set answers: the project's rule now, and the one before. */

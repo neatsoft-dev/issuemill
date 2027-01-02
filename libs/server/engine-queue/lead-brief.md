@@ -88,12 +88,12 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
 
 ### What every implementer brief says
 
-- The smallest diff that meets the done-when: no unasked option, layer, rename or reformat
-  (global "Build less").
+- The smallest diff that meets the done-when: no unasked option, layer, rename or reformat.
 - Commit and push after each passing step with `run_in_background`, shell
   `timeout 2400` and Bash 2460000 ms (full check: 4200 s / 4260000 ms),
   polling this turn under a deadline until exit or `[killed]`.
-  Run one full check after scoped tests pass (`FULL_CHECK=1` push counts).
+  Run one full check after scoped tests pass (`FULL_CHECK=1` push counts). Nobody runs it in
+  a repo whose `AGENTS.md` leaves it to CI, whatever another rule or issue says.
 - If a PR repairs a red default branch for another issue, add `Refs #<red-main issue>` so it can
   merge.
 - Loaded means `Load` CPU pressure above 40%, CI backlog above 4 or pre-test `uptime`
@@ -145,8 +145,8 @@ or `preact-components` type.
 - Right before each review round, merge `origin/main` into the PR branch (a merge commit). Resolve
   each file `git diff --name-only --diff-filter=U` lists before staging, never `git add -A` first;
   a translation catalog key by key: main's file, then only this PR's keys. Clean or not, run the
-  repo's generators, type-check each file either side changed, run the check,
-  then push and run `engine-facts <pr> <facts-file> --worktree <the PR's worktree>`, which
+  repo's generators and the check, type-check each file either side changed,
+  push and run `engine-facts <pr> <facts-file> --worktree <the PR's worktree>`, which
   rewrites the Facts block with each command's literal output at the head and refuses an unbacked
   or stale claim: fix, rerun until it exits 0, before any reviewer.
 - Before review, verify each added test's red assertion in `New tests` and `git grep` for

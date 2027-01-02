@@ -1239,14 +1239,54 @@ Deno.test(`#2571 the trial cancels superseded main CI but never a deploy or the 
   expect(await start()).toEqual([])
   expect(await start(old)).toEqual([])
   expect(await start(tip, false)).toEqual([])
-  expect(await start(tip)).toEqual([`${root}/51/cancel`, `${root}/49/cancel`])
+  // 49 is the oldest build that can still give main a result, so only 51 goes.
+  expect(await start(tip)).toEqual([`${root}/51/cancel`])
+})
+
+/** Poll main's pushes once, newest first, and return the numbers it cancelled. */
+async function cancelledMains(...rows: ReturnType<typeof onMain>[]) {
+  const root = MAIN_LIST.split(`?`)[0]
+  const { host, calls } = hostOf((url) => {
+    const row = rows.find(({ number }) => url === `${root}/${number}`)
+    if (!row) return url.endsWith(`/cancel`) ? json(true) : mainOf(rows)(url)
+    return json({ ...row, workflows: [{ name: `ci`, children: [{ name: `check` }] }] })
+  })
+  await mainPipeline(host, `acme/seed`, () => Promise.resolve({ tip, cancel: true }))
+  return calls.filter((c) => c.init?.method === `POST`)
+    .map((c) => Number(c.url.split(`/`).at(-2)))
+}
+
+Deno.test(`merges faster than CI never cancel main's oldest unfinished build`, async () => {
+  const build = (number: number, status: string, commit = old) => onMain(number, { status, commit })
+  // Main's builds were cancelled by the next merge for five hours on 2027-01-02.
+  expect(await cancelledMains(build(51, `pending`, tip), build(50, `running`))).toEqual([])
+  expect(await cancelledMains(build(51, `pending`, tip), build(50, `pending`))).toEqual([])
+  expect(
+    await cancelledMains(
+      build(53, `pending`, tip),
+      build(52, `pending`),
+      build(51, `pending`),
+      build(50, `running`),
+    ),
+  ).toEqual([51, 52])
+})
+
+Deno.test(`a green tip cancels every older main build`, async () => {
+  const build = (number: number, status: string, commit = old) => onMain(number, { status, commit })
+  expect(
+    await cancelledMains(
+      build(52, `success`, tip),
+      build(51, `pending`),
+      build(50, `running`),
+    ),
+  ).toEqual([50, 51])
 })
 
 Deno.test(`#2798 a tip read before the pipelines never cancels the current main pipeline`, async () => {
   const root = MAIN_LIST.split(`?`)[0]
   // Main moved to `tip` after the shared read, and someone ran the older commit again as 55.
   const rows = [
-    onMain(55, { status: `running`, commit: old }),
+    onMain(55, { status: `success`, commit: old }),
     onMain(54, { status: `running`, commit: tip }),
   ]
   const cancelled = async (live: string | undefined) => {

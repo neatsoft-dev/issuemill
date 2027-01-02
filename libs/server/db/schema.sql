@@ -2955,6 +2955,8 @@ CREATE TABLE queue_projects (
     repo_name TEXT,
     -- Restart a failed main push build once on a known passing fault before filing a fix.
     restart_main BOOLEAN NOT NULL DEFAULT FALSE,
+    -- The checks that stay red until a named person approves a PR's head.
+    approval_checks TEXT[] NOT NULL DEFAULT '{}',
     -- Whether leads in this project may run in cloud sessions.
     cloud_enabled BOOLEAN NOT NULL DEFAULT FALSE
 );

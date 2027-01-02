@@ -76,7 +76,7 @@ import { type CheckoutPorts, runningRuns } from "@server/engine-queue/close-out.
 import { afterChain, LAUNCH_DEADLINE_MS, mergePass } from "@server/engine-queue/dispatcher.ts"
 import { NO_ROOM, NO_RULE } from "@server/engine-queue/merge-green.ts"
 import { storePullSteps } from "@server/engine-queue/pull-steps.ts"
-import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/lessons.ts"
+import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/+lib.ts"
 import { answerRow } from "@server/engine-asks/answers.ts"
 import { askWaitingRow, readWaiting, triageRequest } from "@server/engine-overview/waiting.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
@@ -8348,4 +8348,24 @@ Deno.test(`a dropped waiting repo job calls oweSweeps for that repository only`,
     expect(row.swept_at).toEqual(NOW)
     expect(row.owed).toEqual([SHOP_REPO])
   })
+})
+
+Deno.test(`#3271 recovery starts nothing on a PR that only waits for its approval check`, async () => {
+  const checks = (...red: string[]) => ({
+    statusCheckRollup: [
+      { name: `ci`, conclusion: `SUCCESS` },
+      ...red.map((name) => ({ name, conclusion: `FAILURE` })),
+    ],
+  })
+  for (
+    const [red, runs] of [[[`change-approval`], 0], [[`change-approval`, `lint`], 1]] as const
+  ) {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await sql`UPDATE queue_projects SET approval_checks = ARRAY['change-approval']
+        WHERE project = 'shop'`
+      await waitingClaimPr(sql)
+      expect((await sweepClaimPr(sql, NOW, checks(...red))).length).toBe(runs)
+    })
+  }
 })
