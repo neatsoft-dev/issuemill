@@ -38,7 +38,15 @@ import type { APIContext } from "../../apps/api/_types.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import type { AdminModuleContext } from "../../apps/api/routes/admin/module.ts"
 import { engineAdminModule } from "../../apps/api/routes/admin/engine.ts"
-import { accountInGroup, joinEngineGroup, onAccount, otherGroup } from "./engine-groups.ts"
+import {
+  accountInGroup,
+  ENGINE_GROUP,
+  engineGroup,
+  inGroup,
+  joinEngineGroup,
+  onAccount,
+  otherGroup,
+} from "./engine-groups.ts"
 import { readKpis } from "@server/engine-overview/kpis.ts"
 import { readDaily } from "@server/engine-overview/daily.ts"
 import { QUEUE_SHOWN, readQueue } from "@server/engine-overview/queue.ts"
@@ -1002,30 +1010,26 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
 
 Deno.test(`readProjectList returns a project's active group without account, even when account is null`, async () => {
   await withSchema(async (sql, app) => {
-    const active = uuidV7()
-    const deleted = uuidV7()
-    await sql`INSERT INTO groups (id, name, created_by) VALUES (${active}, 'Team', 1)`
-    await sql`INSERT INTO groups (id, name, created_by, deleted_at)
-      VALUES (${deleted}, 'Old', 1, ${FIXTURE_NOW})`
-    await sql`INSERT INTO engine_accounts (name, signed_in, read_at)
-      VALUES ('personal', false, ${FIXTURE_NOW})`
+    const active = await engineGroup(sql)
+    const deleted = await otherGroup(sql)
     await sql`INSERT INTO projects_added (name, repo) VALUES
       ('no-acct', 'acme/no-acct'),
       ('signed-out', 'acme/signed-out'),
       ('gone-group', 'acme/gone-group')`
-    await sql`INSERT INTO project_accounts (project, account, group_id, updated_by) VALUES
-      ('no-acct', NULL, ${active}, 1),
-      ('signed-out', 'personal', ${active}, 1),
-      ('gone-group', 'personal', ${deleted}, 1)`
+    await inGroup(sql, `no-acct`, active)
+    await onAccount(sql, `signed-out`, `personal`)
+    await accountInGroup(sql, `client`, deleted)
+    await onAccount(sql, `gone-group`, `client`)
+    await sql`UPDATE groups SET deleted_at = ${FIXTURE_NOW} WHERE id = ${deleted}`
     const list = await readProjectList(app, new Date(FIXTURE_NOW))
     const byName = new Map(list.projects.map((row) => [row.name, row]))
-    expect(byName.get(`no-acct`)?.group).toEqual({ id: active, name: `Team` })
-    expect(byName.get(`signed-out`)?.group).toEqual({ id: active, name: `Team` })
+    expect(byName.get(`no-acct`)?.group).toEqual({ id: active, name: ENGINE_GROUP })
+    expect(byName.get(`signed-out`)?.group).toEqual({ id: active, name: ENGINE_GROUP })
     expect(byName.get(`gone-group`)?.group).toBeNull()
     for (const name of [`no-acct`, `signed-out`, `gone-group`]) {
       expect(`account` in byName.get(name)!).toBe(false)
     }
-    expect(list.accounts?.map((account) => account.name)).toContain(`personal`)
+    expect(list.accounts?.find((account) => account.name === `personal`)?.signedIn).toBe(false)
   })
 })
 
