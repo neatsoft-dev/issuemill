@@ -17,7 +17,7 @@ import { applyMigrations, migrationNames, MIGRATIONS_DIR } from "./migrations.ts
  */
 
 /** `given` holds the SQL texts themselves, by name: how a test changes a file it cannot write. */
-export type TemplateSource = "migrations" | "schema.sql" | { given: Record<string, string> }
+export type TemplateSource = "migrations" | { given: Record<string, string> }
 
 const PREFIX = "seed_it_template_"
 const BUILDING = `seed_it_building_`
@@ -32,7 +32,6 @@ const TOUCH_AFTER_MS = 60 * 1000
 const MAX_TEMPLATES = 8
 /** A template used this recently stays, even beyond {@link MAX_TEMPLATES}. */
 const TEMPLATE_MIN_AGE_MS = 30 * 60 * 1000
-const SCHEMA_FILE = "libs/server/db/schema.sql"
 /** The Postgres error codes: no such database, a session is connected to it, its name is taken. */
 const MISSING = "3D000"
 const IN_USE = "55006"
@@ -52,9 +51,7 @@ export function templateName(source: TemplateSource): Promise<string> {
   if (typeof source === "object") return nameOf("given", source.given)
   let name = names.get(source)
   if (!name) {
-    name = readTexts(source).then((texts) =>
-      nameOf(source === "migrations" ? "migrations" : "schema", texts)
-    )
+    name = readMigrations().then((texts) => nameOf("migrations", texts))
     names.set(source, name)
   }
   return name
@@ -65,16 +62,14 @@ async function nameOf(kind: string, texts: Record<string, string>): Promise<stri
   return `${PREFIX}${kind}_${await digest(Object.entries(texts).flat())}`
 }
 
-/** The SQL texts of `source`, by file. */
-async function readTexts(source: "migrations" | "schema.sql"): Promise<Record<string, string>> {
-  const files = source === "migrations"
-    ? migrationNames().map((name) => `${MIGRATIONS_DIR}/${name}`)
-    : [SCHEMA_FILE]
+/** The SQL texts of the migrations, by file, plus the engine's zone stored by `applyMigrations`. */
+async function readMigrations(): Promise<Record<string, string>> {
+  const files = migrationNames().map((name) => `${MIGRATIONS_DIR}/${name}`)
   const texts = Object.fromEntries(
     await Promise.all(files.map(async (file) => [file, await Deno.readTextFile(file)])),
   )
   // The migrated template also holds the engine's zone, which `applyMigrations` stores.
-  return source === "migrations" ? { ...texts, "time zone": TEST_INSTALL.timeZone } : texts
+  return { ...texts, "time zone": TEST_INSTALL.timeZone }
 }
 
 async function digest(texts: string[]): Promise<string> {
@@ -192,8 +187,7 @@ async function buildTemplate(
       try {
         if (typeof source === "object") {
           for (const text of Object.values(source.given)) await sql.unsafe(text)
-        } else if (source === "migrations") await applyMigrations(sql)
-        else await sql.unsafe(await Deno.readTextFile(SCHEMA_FILE))
+        } else await applyMigrations(sql)
       } finally {
         await sql.end({ timeout: 5 })
       }

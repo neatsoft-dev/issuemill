@@ -54,7 +54,8 @@ variables:
         - package.json
         - .woodpecker/**
         - libs/server/db/migrations/**
-        - libs/server/db/schema.sql
+        - libs/server/engine-lessons/retro-brief.md
+        - infra/backup/end-access.sql
         - libs/server/blog/seed-posts/**
         - e2e/fixtures/**
         - apps/mpa/testdata/**

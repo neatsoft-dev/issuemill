@@ -24,7 +24,7 @@ import { operatorUser, team, withSchema } from "./group-team.ts"
 /**
  * The operator area's billing module on a group whose subscription was handed over by a transfer
  * of ownership: the record marks it, and the operator cannot restart the previous owner's
- * subscription. Against a real Postgres built from schema.sql.
+ * subscription. Against a real Postgres built from the migrations.
  *
  * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (`test:integration:throwaway`). It fails when
  * they are missing rather than skipping.

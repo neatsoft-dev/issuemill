@@ -35,7 +35,7 @@ import { insertUser, operatorUser, team, withSchema } from "./group-team.ts"
 
 /**
  * A notification written with `{ push: true }` against a real Postgres built from
- * schema.sql, with real VAPID keys and an in-memory push service: the job is queued with the
+ * the migrations, with real VAPID keys and an in-memory push service: the job is queued with the
  * notification and only when it commits and the person has a live device, naming its
  * `push_messages` row, and it pushes the inbox's sentence, in the person's saved
  * language, to each of their devices, or to nobody when the person or the notification is gone.

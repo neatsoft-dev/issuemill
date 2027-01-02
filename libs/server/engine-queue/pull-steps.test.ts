@@ -1132,3 +1132,193 @@ Deno.test(`#3271 a pull request that awaits its approval check is the owner's to
   expect(row.next).toEqual({ step: Step.AskOwner, waitFor: null })
   expect(row.did).toEqual(row.next)
 })
+
+const pendingFor = (minutes = 121) => {
+  const heads = fakeRedHeads()
+  heads.rows.set(`${PR}@${HEAD}:${RedAct.Pending}`, {
+    count: 1,
+    since: new Date(ROOM_NOW.getTime() - minutes * 60_000),
+  })
+  return heads
+}
+
+const staleCheck = (workflow = `ci`, pid = 2) => ({
+  context: `ci/woodpecker/pr/${workflow}`,
+  state: `PENDING`,
+  targetUrl: `${pipelineUrl(40)}/${pid}`,
+})
+
+const stalePipeline = (status: string, workflows: [string, string][] = [[`ci`, status]]) => ({
+  commit: HEAD,
+  status,
+  workflows: workflows.map(([name, state]) => ({ name, state })),
+})
+
+/** One 121-minute sweep with fresh fakes for both plain and recorded runs. */
+async function pass121m(
+  pr: MergeCandidate,
+  setup: (gh: FakeGh, ci: ReturnType<typeof fakeCi>) => void,
+) {
+  const once = async (record: boolean) => {
+    const gh = fakeGh()
+    gh.mainCommits.set(REPO, main(`SUCCESS`))
+    gh.closingPulls.set(REPO, [])
+    const ci = fakeCi()
+    setup(gh, ci)
+    const log: string[] = []
+    const ports: MergeDeps = {
+      manualOnly: () => Promise.resolve(false),
+      github: ghCli((...args) => gh.exec(...args)),
+      oldEngineState: () => Promise.resolve(`inactive\n`),
+      deployRefusal: () => Promise.resolve(null),
+      ci,
+      redHeads: pendingFor(121),
+      room: roomOf(),
+      startLead: fakeLeads().startLead,
+      mergeMain: () => Promise.resolve({ kind: MainMerged.Pushed, head: HEAD, lock: false }),
+      checkouts: null,
+      now: () => ROOM_NOW,
+      wait: () => Promise.resolve(),
+      log: (line) => log.push(line),
+    }
+    const recorded = recordPulls([pr], ports)
+    await mergeGreen([pr], record ? recorded.ports : ports)
+    return { log, calls: gh.calls, reads: ci.reads, rows: recorded.rows() }
+  }
+  const [plain, recorded] = [await once(false), await once(true)]
+  expect(recorded.log).toEqual(plain.log)
+  expect(recorded.calls).toEqual(plain.calls)
+  expect(recorded.reads).toEqual(plain.reads)
+  expect(plain.rows).toEqual([])
+  return recorded
+}
+
+for (const status of [`success`, `failure`]) {
+  Deno.test(`#82 a 121-minute stale status reposted as ${status} agrees to wait`, async () => {
+    const { rows } = await pass121m(candidate(), (gh, ci) => {
+      gh.mergeViews.set(PR, view({ statusCheckRollup: [staleCheck()] }))
+      ci.pipelines.set(`3/40`, stalePipeline(status))
+    })
+    const row = only(rows)
+    expect(row.facts.overdue).toBe(true)
+    expect(row.facts.reposted).toBe(true)
+    expect(row.did).toEqual({ step: Step.Wait, waitFor: WaitFor.Checks })
+    expect(row.next).toEqual({ step: Step.Wait, waitFor: WaitFor.Checks })
+  })
+}
+
+Deno.test(`#82 a 121-minute stale status whose post is refused agrees to repair`, async () => {
+  const { rows } = await pass121m(candidate(), (gh, ci) => {
+    gh.mergeViews.set(PR, view({ statusCheckRollup: [staleCheck()] }))
+    ci.pipelines.set(`3/40`, stalePipeline(`success`))
+    gh.refused.add(`status ${REPO}`)
+  })
+  const row = only(rows)
+  expect(row.facts.overdue).toBe(true)
+  expect(row.facts.reposted).toBeUndefined()
+  expect(row.did).toEqual({ step: Step.Repair, waitFor: null })
+  expect(row.next).toEqual({ step: Step.Repair, waitFor: null })
+})
+
+Deno.test(`#82 a 121-minute pass that reposts one of two pending checks agrees to wait`, async () => {
+  const other = { name: `external/check`, status: `IN_PROGRESS`, conclusion: null }
+  const { rows } = await pass121m(candidate(), (gh, ci) => {
+    gh.mergeViews.set(PR, view({ statusCheckRollup: [staleCheck(), other] }))
+    ci.pipelines.set(`3/40`, stalePipeline(`success`))
+  })
+  const row = only(rows)
+  expect(row.facts.overdue).toBe(true)
+  expect(row.facts.reposted).toBe(true)
+  expect(row.did).toEqual({ step: Step.Wait, waitFor: WaitFor.Checks })
+  expect(row.next).toEqual({ step: Step.Wait, waitFor: WaitFor.Checks })
+})
+
+Deno.test(`#82 after a repost the next pass drops reposted and keeps checking required checks`, async () => {
+  const browser = `${CI}-browser`
+  const pr = candidate({ checks: { ...NO_RULE, required: [CI, browser], merging: true } })
+  const gh = fakeGh()
+  gh.mainCommits.set(REPO, main(`SUCCESS`))
+  gh.closingPulls.set(REPO, [])
+  gh.mergeViews.set(PR, view({ statusCheckRollup: [staleCheck()] }))
+  const ci = fakeCi()
+  ci.pipelines.set(`3/40`, stalePipeline(`success`))
+  const redHeads = pendingFor(30)
+  const base: MergeDeps = {
+    manualOnly: () => Promise.resolve(false),
+    github: ghCli((...args) => gh.exec(...args)),
+    oldEngineState: () => Promise.resolve(`inactive\n`),
+    deployRefusal: () => Promise.resolve(null),
+    ci,
+    redHeads,
+    room: roomOf(),
+    startLead: fakeLeads().startLead,
+    mergeMain: () => Promise.resolve({ kind: MainMerged.Pushed, head: HEAD, lock: false }),
+    checkouts: null,
+    now: () => ROOM_NOW,
+    wait: () => Promise.resolve(),
+    log: () => {},
+  }
+  const first = recordPulls([pr], base)
+  await mergeGreen([pr], first.ports)
+  const row1 = only(first.rows())
+  expect(row1.facts.reposted).toBe(true)
+  expect(row1.did).toEqual({ step: Step.Wait, waitFor: WaitFor.Checks })
+  expect(row1.next).toEqual({ step: Step.Wait, waitFor: WaitFor.Checks })
+
+  const secondLog: string[] = []
+  const second = recordPulls([pr], { ...base, log: (line) => secondLog.push(line) })
+  await mergeGreen([pr], second.ports)
+  const row2 = only(second.rows())
+  expect(row2.facts.reposted).toBeUndefined()
+  expect(secondLog[0]).toContain(`${browser} not green`)
+  expect(row2.next.step).not.toBe(Step.Merge)
+})
+
+Deno.test(`#82 after a repost the next pass holds a head that moved after the gate`, async () => {
+  const other = `b`.repeat(40)
+  const pr = candidate()
+  const gh = fakeGh()
+  gh.mainCommits.set(REPO, main(`SUCCESS`))
+  gh.closingPulls.set(REPO, [])
+  gh.mergeViews.set(PR, view({ statusCheckRollup: [staleCheck()] }))
+  const ci = fakeCi()
+  ci.pipelines.set(`3/40`, stalePipeline(`success`))
+  const redHeads = pendingFor(30)
+  const base: MergeDeps = {
+    manualOnly: () => Promise.resolve(false),
+    github: ghCli((...args) => gh.exec(...args)),
+    oldEngineState: () => Promise.resolve(`inactive\n`),
+    deployRefusal: () => Promise.resolve(null),
+    ci,
+    redHeads,
+    room: roomOf(),
+    startLead: fakeLeads().startLead,
+    mergeMain: () => Promise.resolve({ kind: MainMerged.Pushed, head: HEAD, lock: false }),
+    checkouts: null,
+    now: () => ROOM_NOW,
+    wait: () => Promise.resolve(),
+    log: () => {},
+  }
+  const first = recordPulls([pr], base)
+  await mergeGreen([pr], first.ports)
+  expect(only(first.rows()).facts.reposted).toBe(true)
+
+  gh.mergeViews.set(
+    PR,
+    view({
+      headRefOid: other,
+      comments: [{
+        author: { login: `acme` },
+        body: `<!-- agent -->\n<!-- gate-passed ${other} -->`,
+        createdAt: `2026-12-01T00:00:00Z`,
+      }],
+      statusCheckRollup: [{ name: CI, conclusion: `SUCCESS` }],
+    }),
+  )
+  const second = recordPulls([pr], base)
+  await mergeGreen([pr], second.ports)
+  const row2 = only(second.rows())
+  expect(row2.facts.reposted).toBeUndefined()
+  expect(row2.did).toEqual({ step: Step.Wait, waitFor: WaitFor.Gate })
+  expect(row2.next).toEqual({ step: Step.Wait, waitFor: WaitFor.Gate })
+})

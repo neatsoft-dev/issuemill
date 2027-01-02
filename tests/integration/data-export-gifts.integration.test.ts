@@ -6,7 +6,7 @@ import { unzip } from "./data-export-zip.ts"
 import { team, withSchema } from "./group-team.ts"
 
 /**
- * The gifted plans in a person's data export, against a real Postgres built from schema.sql. Needs
+ * The gifted plans in a person's data export, against a real Postgres built from the migrations. Needs
  * "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME" (`test:integration:throwaway`); it fails when they
  * are missing.
  */

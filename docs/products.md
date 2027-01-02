@@ -157,6 +157,9 @@ Make one pull request on a branch of its own.
 
 ### Migrations
 
+The product builds its database from `libs/server/db/migrations/` alone, with no hand-edited schema
+file; `.github/workflows/db-schema.yml` publishes the rendered schema for `deno task db:schema`.
+
 Never rename a migration already on the product's `main`: databases know it by its name. A new Seed
 migration carries Seed's counter (or an older `t_` prefix), so rename each one to plain UTC,
 `YYYY_MM_DD_HHMMSS_<words>.sql`, one second apart and in Seed's order. Moving only some of them can
