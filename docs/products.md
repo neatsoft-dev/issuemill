@@ -158,10 +158,10 @@ Make one pull request on a branch of its own.
 ### Migrations
 
 Never rename a migration already on the product's `main`: databases know it by its name. A new Seed
-migration carries Seed's counter, so rename each one to the UTC time now, one second apart and in
-Seed's order. Moving only some of them can put a table change before the file that creates the
-table. Update any tests that name the moved files, run `git fetch origin main`, and then
-`deno task test tests/migration-names.test.ts`.
+migration carries Seed's counter (or an older `t_` prefix), so rename each one to plain UTC,
+`YYYY_MM_DD_HHMMSS_<words>.sql`, one second apart and in Seed's order. Moving only some of them can
+put a table change before the file that creates the table. Update any tests that name the moved
+files, run `git fetch origin main`, and then `deno task test tests/migration-names.test.ts`.
 
 An incoming migration may add a column or table that the product already added in a migration of its
 own. Applying both fails, so delete the incoming file and list it in `.seed/skip`. First copy
@@ -177,7 +177,8 @@ now reads that column.
 | Conflicts                        | Resolve them (below), then record the commit yourself              |
 | "does not exist in index"        | The product deleted that file: add it to `.seed/skip` and rerun    |
 | "No valid patches in input"      | Every Seed change is in a skipped path: record the commit yourself |
-| "is named by the old counter" | A new Seed migration: rename it by the UTC time now, as the test says |
+| "is named by the old counter"    | A new Seed migration: rename it to `YYYY_MM_DD_HHMMSS_<words>.sql` |
+| "uses the old t_ prefix"         | An old `t_` migration: rename it to `YYYY_MM_DD_HHMMSS_<words>.sql` |
 
 One missing file stops the whole patch: Git may print "Applied patch to …" for many others and still
 change nothing. After adding the paths, rerun the block and check that `git status` lists the

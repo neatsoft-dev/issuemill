@@ -1,3 +1,4 @@
+import type { FoundingOffer } from "./founding.ts"
 import { type } from "arktype"
 import { BillingPeriod } from "@spy4x/billing"
 import { canManageBilling, type GroupRole } from "@domain/groups"
@@ -69,6 +70,10 @@ export interface GroupBilling {
   handoverTrialDays?: number
   /** What the group pays per member, while it is billed per member (see {@link isSeatBilled}). */
   seatPrice: SeatPrice | null
+  /** The subscription is on the founding rate ({@link Plan.founding}). */
+  founding: boolean
+  /** What the group would get at checkout, its own held place counted as free; else `null`. */
+  foundingOffer: FoundingOffer | null
   /**
    * The gift that gives the group its plan now, or `null`: none, ended, past its end date, its plan
    * gone from the catalog, or billing off. Every member reads it, like the plan.
@@ -139,7 +144,7 @@ export function toGroupBilling(
     ? findPlan(subscription!.planId!, plans)
     : null
   const seatPeriod = subscription?.period ?? BillingPeriod.Monthly
-  const seatAmount = seatPlan && priceOf(seatPlan, seatPeriod)
+  const seatAmount = seatPlan && priceOf(seatPlan, seatPeriod, subscription!.founding)
   const giving =
     enabled && !owned && giftIsActive(gift, now) && isGroupPlan(findPlan(gift.planId, plans))
       ? gift
@@ -167,6 +172,8 @@ export function toGroupBilling(
     seatPrice: seatPlan && seatAmount !== null
       ? { seats: members, amount: seatAmount, currency: seatPlan.currency, period: seatPeriod }
       : null,
+    founding: live?.founding ?? false,
+    foundingOffer: null,
     gift: giving && { planId: giving.planId, endsAt: giving.endsAt },
     referralCode: null,
     owned,
@@ -175,6 +182,13 @@ export function toGroupBilling(
     notesUsed: null,
     membersUsed: entitlementsOf(planId, enabled, plans).limits.maxMembers === null ? null : members,
   }
+}
+
+function readFoundingOffer(value: unknown): FoundingOffer | null {
+  const offer = value as Partial<FoundingOffer> | null | undefined
+  return offer && whole(offer.places) && whole(offer.remaining)
+    ? { places: offer.places, remaining: offer.remaining }
+    : null
 }
 
 /**
@@ -337,6 +351,9 @@ export function readGroupBilling(value: unknown): GroupBilling | null {
     hasCustomer,
     ...(typeof days === "number" && { handoverTrialDays: days }),
     seatPrice,
+    // A copy made before the founding rate has neither field.
+    founding: billing.founding === true,
+    foundingOffer: readFoundingOffer(billing.foundingOffer),
     gift,
     referralCode: typeof billing.referralCode === "string" ? billing.referralCode : null,
     // A copy made before plans could be bought has no flag.

@@ -177,6 +177,8 @@ updates the demo in the same PR:
   none: a secret is shown once, so seeded ones could connect nothing.
 - **Replaced subscriptions** (`billing_replaced_subscriptions`) are wiped with their holders.
   The seed gives nobody a previous subscription.
+- **Founding places** (`billing_founding_places`) are wiped like the rest, and the seed writes
+  none, because Seed's plans have no founding rate.
 - **Personal plans** (`user_subscriptions`, `user_billing_customers`) are wiped like the rest, and
   the seed writes none, because Seed ships no plan a person pays for.
 - **Weekly messages** (`weekly_messages`, `weekly_message_ideas`) are wiped like the rest, and the
