@@ -34,6 +34,7 @@ import {
   NO_ROOM,
   type RoomState,
 } from "./merge-green.ts"
+import type { MergeCleanups } from "./merge-cleanup.ts"
 import { MainMerged, type MergeMain } from "./merge-main.ts"
 import type { MergeTrainGit } from "./merge-train.ts"
 import {
@@ -247,6 +248,8 @@ export interface DispatcherDeps {
   pushes?(): Promise<void>
   /** Last confirmed GraphQL reset in milliseconds, even if it passed between polls. */
   graphqlReset?(): number
+  /** When the next persisted post-merge cleanup is eligible to retry, in milliseconds. */
+  cleanupRetryAt?(): number
   /** When GitHub takes REST requests again, in milliseconds, even if it passed between polls. */
   restReset?(): number
   /** This poll's signals; throws when the mirror cannot be read. */
@@ -703,6 +706,7 @@ async function polling(
     { name: `GraphQL`, read: deps.graphqlReset, reset: 0, announced: 0, handled: 0 },
     { name: `REST`, read: deps.restReset, reset: 0, announced: 0, handled: 0 },
   ]
+  let cleanupHandled = 0
   const failed = (operation: string, error: unknown) =>
     deps.log(`dispatcher: ${operation} failed: ${failureCategory(error)}`)
   const passes = async () => {
@@ -766,6 +770,11 @@ async function polling(
       for (const limit of limits) {
         if (limit.reset <= limit.handled || limit.reset > now) continue
         limit.handled = limit.reset
+        refilled = true
+      }
+      const cleanupAt = deps.cleanupRetryAt?.() ?? 0
+      if (cleanupAt > cleanupHandled && cleanupAt <= now) {
+        cleanupHandled = cleanupAt
         refilled = true
       }
       const next = decide(memo, signals, now, refilled || now >= recheckAt)
@@ -901,6 +910,7 @@ export async function startingPass(
     previousBases?: Map<string, string[]>
     updates?: Map<string, Promise<void>>
     outage?: TickOutage
+    cleanups?: MergeCleanups
   },
   starter: StarterDeps,
   log: (text: string) => void,
@@ -1121,6 +1131,14 @@ async function buildAfterParts(
       )
     }
     if (stopped(`the trouble pushes`)) return
+    if (deps.cleanups && !signal.aborted) {
+      await deps.cleanups.resume().then(
+        (lines) => {
+          for (const line of lines) log(`merge-cleanup: ${line}`)
+        },
+        (error) => log(`merge-cleanup: resume failed: ${failureCategory(error)}`),
+      )
+    }
     await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log), failed)
     if (stopped(`the milestone pushes`)) return
     await milestonePushes(
@@ -1190,6 +1208,7 @@ export async function mergePass(
     previousBases: deps.previousBases,
     updates: deps.updates,
     checkouts,
+    cleanups: deps.cleanups,
     now: deps.now,
     wait: (ms) => delay(ms, { signal }).catch(() => {}),
     signal,

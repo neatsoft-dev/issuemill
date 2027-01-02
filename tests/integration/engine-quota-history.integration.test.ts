@@ -1097,3 +1097,301 @@ Deno.test(`the usage ping and the Codex plan read record their own source`, () =
       [`codex`, QuotaSource.PlanRead, true],
     ])
   }))
+
+Deno.test(`#36 an unverified RunStream drop at the same reset leaves usage and history intact`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `claude`, null, Provider.Claude)
+    expect(await saveUsage(sql, `claude`, weekly(50, RESET), NOW, QuotaSource.Ping)).toBe(true)
+    expect(
+      await saveUsage(sql, `claude`, weekly(10, RESET), minutes(1), QuotaSource.RunStream),
+    ).toBe(false)
+    expect(await sql`SELECT weekly, weekly_resets_at, read_at FROM engine_usage`).toEqual([
+      { weekly: 50, weekly_resets_at: RESET, read_at: NOW },
+    ])
+    expect((await rows(sql)).map((r) => [r.percent, r.source, r.refill])).toEqual([
+      [50, QuotaSource.Ping, false],
+    ])
+  }))
+
+Deno.test(`#36 Claude ping confirms a lower weekly reading at the same reset and keeps session state`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `claude`, null, Provider.Claude)
+    await offer(sql, `claude-no-session`, null, Provider.Claude)
+    const store = usageStore(sql)
+    const sessionReset = minutes(120)
+    await saveUsage(
+      sql,
+      `claude`,
+      {
+        session: { percent: 40, resetsAt: sessionReset },
+        weekly: { percent: 80, resetsAt: RESET },
+      },
+      NOW,
+      QuotaSource.Ping,
+    )
+    await store.save(
+      `claude`,
+      { session: null, weekly: { percent: 20, resetsAt: RESET } },
+      minutes(1),
+    )
+    expect(
+      await sql`SELECT session, session_resets_at, weekly, weekly_resets_at, read_at
+        FROM engine_usage WHERE account = 'claude'`,
+    ).toEqual([{
+      session: 40,
+      session_resets_at: sessionReset,
+      weekly: 20,
+      weekly_resets_at: RESET,
+      read_at: minutes(1),
+    }])
+    expect(
+      (await rows(sql)).map((r) => [r.subscription, r.percent, r.firstAt, r.source, r.refill]),
+    ).toEqual([
+      [`claude`, 80, NOW, QuotaSource.Ping, false],
+      [`claude`, 20, minutes(1), QuotaSource.Ping, true],
+    ])
+    // Missing session on a confirmed refill stays unknown (0 / null).
+    await saveUsage(sql, `claude-no-session`, weekly(80, RESET), NOW, QuotaSource.Ping)
+    await store.save(
+      `claude-no-session`,
+      { session: null, weekly: { percent: 15, resetsAt: RESET } },
+      minutes(1),
+    )
+    expect(
+      await sql`SELECT session, session_resets_at, weekly FROM engine_usage
+        WHERE account = 'claude-no-session'`,
+    ).toEqual([{ session: 0, session_resets_at: null, weekly: 15 }])
+  }))
+
+Deno.test(`#36 failed Claude confirmation keeps reliable values and retries on schedule`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `claude`, null, Provider.Claude)
+    await live(sql, `claude`)
+    await saveUsage(sql, `claude`, weekly(70, RESET), minutes(-10), QuotaSource.Ping)
+    let now = NOW
+    const calls: string[] = []
+    const refresh = usageRefresher({
+      store: usageStore(sql),
+      now: () => now,
+      run: async ({ account }) => {
+        calls.push(account)
+        return { success: false, code: 1, stdout: ``, stderr: `boom` }
+      },
+    })
+    await expect(refresh()).rejects.toThrow(`claude`)
+    expect(await sql`SELECT weekly, read_at FROM engine_usage WHERE account = 'claude'`).toEqual([
+      { weekly: 70, read_at: minutes(-10) },
+    ])
+    expect((await rows(sql)).map((r) => [r.percent, r.refill])).toEqual([[70, false]])
+    now = minutes(0.5)
+    await refresh()
+    expect(calls).toHaveLength(1)
+    now = minutes(1)
+    await expect(refresh()).rejects.toThrow(`claude`)
+    expect(calls).toHaveLength(2)
+  }))
+
+Deno.test(`#36 partial Claude confirmation leaves last reliable weekly values intact`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `claude`, null, Provider.Claude)
+    const store = usageStore(sql)
+    await saveUsage(sql, `claude`, weekly(70, RESET), NOW, QuotaSource.Ping)
+    // Null reset.
+    await store.save(`claude`, weekly(10, null), minutes(1))
+    // Expired reset.
+    await store.save(`claude`, weekly(10, minutes(1)), minutes(1))
+    expect(await sql`SELECT weekly, weekly_resets_at, read_at FROM engine_usage`).toEqual([
+      { weekly: 70, weekly_resets_at: RESET, read_at: NOW },
+    ])
+    expect((await rows(sql)).map((r) => [r.percent, r.refill])).toEqual([[70, false]])
+    // Missing weekly keeps the stored weekly window intact and unknown session stays null.
+    await store.save(
+      `claude`,
+      { session: { percent: 25, resetsAt: minutes(120) }, weekly: null },
+      minutes(2),
+    )
+    expect(await sql`SELECT session, weekly, weekly_resets_at, read_at FROM engine_usage`).toEqual([
+      { session: 25, weekly: 70, weekly_resets_at: RESET, read_at: minutes(2) },
+    ])
+    expect((await rows(sql)).map((r) => [r.percent, r.refill])).toEqual([[70, false]])
+  }))
+
+Deno.test(`#36 stale Claude confirmation is rejected when a newer account or alias reading landed`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `claude`, null, Provider.Claude)
+    await offer(sql, `claude-alias`, `claude`, Provider.Claude)
+    const store = usageStore(sql)
+    await saveUsage(sql, `claude`, weekly(80, RESET), NOW, QuotaSource.Ping)
+    // Newer reading on the same account.
+    await saveUsage(sql, `claude`, weekly(85, RESET), minutes(2), QuotaSource.RunStream)
+    await store.save(`claude`, weekly(10, RESET), minutes(1))
+    expect(await sql`SELECT weekly, read_at FROM engine_usage WHERE account = 'claude'`).toEqual([
+      { weekly: 85, read_at: minutes(2) },
+    ])
+    // Newer reading on an alias at >= confirmation start time.
+    await saveUsage(sql, `claude-alias`, weekly(90, RESET), minutes(4), QuotaSource.RunStream)
+    await store.save(`claude`, weekly(10, RESET), minutes(3))
+    expect(await sql`SELECT weekly, read_at FROM engine_usage WHERE account = 'claude'`).toEqual([
+      { weekly: 85, read_at: minutes(2) },
+    ])
+    expect((await rows(sql)).map((r) => [r.percent, r.lastAt, r.refill])).toEqual([
+      [80, NOW, false],
+      [85, minutes(2), false],
+      [90, minutes(4), false],
+    ])
+  }))
+
+Deno.test(`#36 duplicate Claude confirmations record exactly one refill row`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `claude`, null, Provider.Claude)
+    const store = usageStore(sql)
+    await saveUsage(sql, `claude`, weekly(80, RESET), NOW, QuotaSource.Ping)
+    await Promise.all([
+      store.save(`claude`, weekly(20, RESET), minutes(1)),
+      store.save(`claude`, weekly(20, RESET), minutes(1)),
+    ])
+    await store.save(`claude`, weekly(20, RESET), minutes(2))
+    expect(await sql`SELECT weekly, read_at FROM engine_usage WHERE account = 'claude'`).toEqual([
+      { weekly: 20, read_at: minutes(2) },
+    ])
+    expect(
+      (await rows(sql)).map((r) => [r.percent, r.firstAt, r.lastAt, r.refill]),
+    ).toEqual([
+      [80, NOW, NOW, false],
+      [20, minutes(1), minutes(2), true],
+    ])
+  }))
+
+for (
+  const [label, holdSql] of [
+    [
+      `limit`,
+      (sql: postgres.Sql) =>
+        sql`INSERT INTO engine_account_holds (account, until, run_id, created_at)
+          VALUES ('claude', ${RESET}, ${uuidV7()}, ${NOW})`,
+    ],
+    [
+      `sign-in`,
+      (sql: postgres.Sql) =>
+        sql`INSERT INTO engine_account_holds (account, until, run_id, created_at, sign_in)
+          VALUES ('claude', ${RESET}, ${uuidV7()}, ${NOW}, TRUE)`,
+    ],
+    [
+      `failure`,
+      (sql: postgres.Sql) =>
+        sql`INSERT INTO engine_account_holds (account, until, run_id, created_at, failures_wait_ms)
+          VALUES ('claude', ${RESET}, ${uuidV7()}, ${NOW}, 60000)`,
+    ],
+  ] as const
+) {
+  Deno.test(`#36 Claude confirmation is blocked by an active ${label} hold`, () =>
+    withSchema(async (sql) => {
+      await offer(sql, `claude`, null, Provider.Claude)
+      await saveUsage(sql, `claude`, weekly(80, RESET), NOW, QuotaSource.Ping)
+      await holdSql(sql)
+      await usageStore(sql).save(`claude`, weekly(15, RESET), minutes(1))
+      expect(await sql`SELECT weekly, read_at FROM engine_usage WHERE account = 'claude'`).toEqual([
+        { weekly: 80, read_at: NOW },
+      ])
+      expect((await rows(sql)).map((r) => [r.percent, r.refill])).toEqual([[80, false]])
+      expect(await sql`SELECT account FROM engine_account_holds`).toEqual([{ account: `claude` }])
+    }))
+}
+
+Deno.test(`#36 Claude confirmation isolates groups and shared aliases`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `claude-a`, null, Provider.Claude)
+    await offer(sql, `claude-a-alias`, `claude-a`, Provider.Claude)
+    await offer(sql, `claude-b`, null, Provider.Claude)
+    const groupA = await engineGroup(sql)
+    const groupB = await otherGroup(sql)
+    await accountInGroup(sql, `claude-a`, groupA)
+    await accountInGroup(sql, `claude-a-alias`, groupB)
+    await accountInGroup(sql, `claude-b`, groupB)
+    await saveUsage(sql, `claude-a`, weekly(80, RESET), NOW, QuotaSource.Ping)
+    await saveUsage(sql, `claude-a-alias`, weekly(80, RESET), NOW, QuotaSource.Ping)
+    await saveUsage(sql, `claude-b`, weekly(75, RESET), NOW, QuotaSource.Ping)
+
+    await usageStore(sql).save(`claude-a`, weekly(20, RESET), minutes(1))
+
+    expect(
+      await sql`SELECT account, weekly FROM engine_usage ORDER BY account`,
+    ).toEqual([
+      { account: `claude-a`, weekly: 20 },
+      { account: `claude-a-alias`, weekly: 80 },
+      { account: `claude-b`, weekly: 75 },
+    ])
+    const poolsB =
+      (await readQuotaPools(sql, { groups: new Set([groupB]), unassigned: false }, minutes(1)))
+        .pools
+    expect(poolsB.map((p) => [p.accounts, p.history.map((h) => [h.percent, h.refill])])).toEqual([
+      [[`claude-a-alias`], [[80, false], [20, true]]],
+      [[`claude-b`], [[75, false]]],
+    ])
+  }))
+
+Deno.test(`#36 shared Claude alias duplicate confirmation updates usage and keeps one refill row`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `claude-a`, null, Provider.Claude)
+    await offer(sql, `claude-b`, `claude-a`, Provider.Claude)
+    const store = usageStore(sql)
+    await saveUsage(sql, `claude-a`, weekly(80, RESET), NOW, QuotaSource.Ping)
+    await saveUsage(sql, `claude-b`, weekly(80, RESET), NOW, QuotaSource.Ping)
+
+    await store.save(`claude-a`, weekly(20, RESET), minutes(1))
+    await store.save(`claude-b`, weekly(20, RESET), minutes(2))
+
+    expect(await sql`SELECT account, weekly, read_at FROM engine_usage ORDER BY account`).toEqual([
+      { account: `claude-a`, weekly: 20, read_at: minutes(1) },
+      { account: `claude-b`, weekly: 20, read_at: minutes(2) },
+    ])
+    expect(
+      (await rows(sql)).map((r) => [r.percent, r.firstAt, r.lastAt, r.refill]),
+    ).toEqual([
+      [80, NOW, NOW, false],
+      [20, minutes(1), minutes(2), true],
+    ])
+  }))
+
+Deno.test(`#36 shared Claude alias higher reading after refill updates usage with an ordinary row`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `claude-a`, null, Provider.Claude)
+    await offer(sql, `claude-b`, `claude-a`, Provider.Claude)
+    const store = usageStore(sql)
+    await saveUsage(sql, `claude-a`, weekly(80, RESET), NOW, QuotaSource.Ping)
+    await saveUsage(sql, `claude-b`, weekly(80, RESET), NOW, QuotaSource.Ping)
+
+    await store.save(`claude-a`, weekly(20, RESET), minutes(1))
+    await store.save(`claude-b`, weekly(25, RESET), minutes(2))
+
+    expect(await sql`SELECT account, weekly, read_at FROM engine_usage ORDER BY account`).toEqual([
+      { account: `claude-a`, weekly: 20, read_at: minutes(1) },
+      { account: `claude-b`, weekly: 25, read_at: minutes(2) },
+    ])
+    expect(
+      (await rows(sql)).map((r) => [r.percent, r.firstAt, r.lastAt, r.refill]),
+    ).toEqual([
+      [80, NOW, NOW, false],
+      [20, minutes(1), minutes(1), true],
+      [25, minutes(2), minutes(2), false],
+    ])
+  }))
+
+Deno.test(`#36 concurrent shared Claude alias confirmations write only one refill row`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `claude-a`, null, Provider.Claude)
+    await offer(sql, `claude-b`, `claude-a`, Provider.Claude)
+    const store = usageStore(sql)
+    await saveUsage(sql, `claude-a`, weekly(80, RESET), NOW, QuotaSource.Ping)
+    await saveUsage(sql, `claude-b`, weekly(80, RESET), NOW, QuotaSource.Ping)
+
+    await Promise.all([
+      store.save(`claude-a`, weekly(20, RESET), minutes(1)),
+      store.save(`claude-b`, weekly(20, RESET), minutes(1)),
+    ])
+
+    const refillRows = (await rows(sql)).filter((r) => r.refill)
+    expect(refillRows.map((r) => [r.percent, r.firstAt, r.lastAt, r.refill])).toEqual([
+      [20, minutes(1), minutes(1), true],
+    ])
+  }))

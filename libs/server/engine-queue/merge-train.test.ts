@@ -4,6 +4,7 @@ import { expect } from "@std/expect"
 import { dirname, join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { ghCli, type MainCommit } from "./github.ts"
+import { mergeCleanups, PENDING_CLEANUPS_KEY } from "./merge-cleanup.ts"
 import { isMergeTrain, requiresMergeCommit, TRAIN_MARKER } from "./gate-sweep.ts"
 import {
   type CheckRule,
@@ -497,6 +498,114 @@ Deno.test(`green train PR re-verifies fresh source PRs, merges with --merge, del
   expect(gh.views.get(`${REPO}#10`)!.labels).toEqual([])
   expect(gh.views.get(`${REPO}#20`)!.labels).toEqual([])
   expect(gh.calls.filter((c) => c[1] === `issue` && c[2] === `comment`)).toHaveLength(2)
+})
+
+Deno.test(`merge train source PR cleanup failure persists and resumes via cleanups`, async () => {
+  const train = fakeTrainGit()
+  const { gh, deps } = harness(train)
+  const trainPr = `${REPO}#50`
+  const body = trainBody(`main`, BASE_SHA, [
+    { pr: `${REPO}#1`, head: H1, branch: `feat/one`, issues: [`${REPO}#10`] },
+    { pr: `${REPO}#2`, head: H2, branch: `feat/two`, issues: [`${REPO}#20`] },
+  ])
+  gh.titledPulls.set(REPO, [{
+    number: 50,
+    title: `[Train] Merge 2 reviewed PRs`,
+    headRefName: `train/ccccccc-1`,
+    headRefOid: TRAIN_HEAD,
+    author: { login: `acme` },
+    isCrossRepository: false,
+    body,
+  }])
+  gh.mergeViews.set(
+    trainPr,
+    prView(TRAIN_HEAD, `train/ccccccc-1`, {
+      title: `[Train] Merge 2 reviewed PRs`,
+      mergeStateStatus: `CLEAN`,
+      body,
+      comments: [],
+    }),
+  )
+  gh.pullFiles.set(trainPr, { files: [{ path: `src/a.ts` }, { path: `src/b.ts` }] })
+  gh.mergeViews.set(
+    `${REPO}#1`,
+    prView(H1, `feat/one`, { closingIssuesReferences: [closing(10)] }),
+  )
+  gh.mergeViews.set(
+    `${REPO}#2`,
+    prView(H2, `feat/two`, { closingIssuesReferences: [closing(20)] }),
+  )
+  gh.pullFiles.set(`${REPO}#1`, { files: [{ path: `src/a.ts` }] })
+  gh.pullFiles.set(`${REPO}#2`, { files: [{ path: `src/b.ts` }] })
+  gh.closingPulls.set(REPO, [
+    { number: 1, author: { login: `acme` }, closingIssuesReferences: [closing(10)] },
+    { number: 2, author: { login: `acme` }, closingIssuesReferences: [closing(20)] },
+  ])
+  for (const n of [10, 20]) {
+    gh.restIssues.set(`${REPO}#${n}`, {
+      number: n,
+      state: `open`,
+      repository_url: `https://api.github.com/repos/${REPO}`,
+    })
+    gh.views.set(`${REPO}#${n}`, {
+      number: n,
+      title: `issue ${n}`,
+      state: `OPEN`,
+      body: ``,
+      labels: [{ name: `in-progress` }],
+      author: { login: `acme` },
+      milestone: null,
+      createdAt: `2026-12-01T00:00:00Z`,
+      updatedAt: `2026-12-01T00:00:00Z`,
+      comments: [],
+      url: `https://github.com/${REPO}/issues/${n}`,
+    })
+  }
+  const store = new Map<string, string>()
+  const marks = {
+    get: (k: string) => Promise.resolve(store.get(k) ?? null),
+    set: (k: string, v: string) => {
+      store.set(k, v)
+      return Promise.resolve()
+    },
+    clear: (k: string) => {
+      store.delete(k)
+      return Promise.resolve()
+    },
+  }
+  let nowMs = Date.parse(`2027-01-02T10:00:00Z`)
+  let failComment = true
+  const github = ghCli(async (argv, options) => {
+    if (failComment && argv[1] === `issue` && argv[2] === `comment` && argv[3] === `10`) {
+      throw new Error(`quota exhausted`)
+    }
+    return await gh.exec(argv, options)
+  })
+  const cleanups = mergeCleanups({
+    github,
+    marks,
+    now: () => new Date(nowMs),
+    retryDelayMs: 60_000,
+  })
+  await mergeGreen([
+    cand(1, H1, `2026-12-01T00:01:00Z`, { item: `${REPO}#10` }),
+    cand(2, H2, `2026-12-01T00:02:00Z`, { item: `${REPO}#20` }),
+  ], { ...deps(), cleanups })
+
+  expect(store.has(PENDING_CLEANUPS_KEY)).toBe(true)
+  expect(JSON.parse(store.get(PENDING_CLEANUPS_KEY)!)[0].ordinary).toEqual([`${REPO}#10`])
+
+  gh.mergeViews.set(
+    `${REPO}#1`,
+    prView(H1, `feat/one`, { state: `MERGED`, closingIssuesReferences: [closing(10)] }),
+  )
+  failComment = false
+  nowMs += 60_000
+  gh.calls.length = 0
+  await cleanups.resume()
+  expect(store.has(PENDING_CLEANUPS_KEY)).toBe(false)
+  expect(gh.calls.filter((c) => c[1] === `issue` && c[2] === `comment` && c[3] === `10`))
+    .toHaveLength(1)
 })
 
 Deno.test(`#3528 a green train is held, not closed, when the default branch cannot be read`, async () => {

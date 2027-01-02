@@ -1065,15 +1065,21 @@ export async function settleActiveTrain(
         )
       }
     }
-    const lines = [
-      ...await closeOut(deps.github, deps.checkouts, {
-        pr: cand.pr,
-        head: cand.head,
-        branch: sourceView.headRefName,
-        issues,
-      }),
-      ...await closeNarrowed(deps.github, cand.pr, cand.builtFor, sourceView.body),
-    ]
+    const closed = {
+      pr: cand.pr,
+      head: cand.head,
+      branch: sourceView.headRefName,
+      issues,
+    }
+    const lines = deps.cleanups
+      ? await deps.cleanups.finish(
+        { ...closed, builtFor: cand.builtFor, body: sourceView.body },
+        deps.checkouts,
+      )
+      : [
+        ...await closeOut(deps.github, deps.checkouts, closed),
+        ...await closeNarrowed(deps.github, cand.pr, cand.builtFor, sourceView.body),
+      ]
     for (const line of lines) deps.log(oneLine(`${SOURCE}: ${line}`))
   }
   return { active: false, closed: false, riding }
