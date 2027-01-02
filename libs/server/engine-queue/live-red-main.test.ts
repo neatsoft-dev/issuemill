@@ -1701,6 +1701,8 @@ Deno.test(`a check that newly fails is told once on the open fix issue`, async (
   const body = comment[comment.indexOf(`--body`) + 1]
   expect(body.startsWith(`<!-- agent -->\n`)).toBe(true)
   expect(body).toContain(`on the default branch`)
+  expect(body).toContain(`Refs`)
+  expect(body).toContain(`another issue`)
   expect(body).not.toMatch(/\bmain\b/i)
   expect(body).toContain(`${PUSH} at 2222222: ${PIPELINE}`)
   expect(body).not.toContain(CRON_CI)
@@ -2205,6 +2207,8 @@ Deno.test(`#3485 fixBody records exact per-check evidence lines without mentioni
   expect(body).toContain(`- Failed checks: ci / test, ci / final`)
   expect(body).toContain(`- Check: ci / test at ${RED_SHA}: ${GHA_TEST_URL}`)
   expect(body).toContain(`- Check: ci / final at ${RED_SHA}: ${GHA_FINAL_URL}`)
+  expect(body).toContain(`Refs`)
+  expect(body).toContain(`another issue`)
   expect(body).not.toMatch(/\bmain\b/i)
 })
 

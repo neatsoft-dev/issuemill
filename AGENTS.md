@@ -40,6 +40,7 @@ deno task e2e:local e2e/mpa/site.mpa.ts # one website spec, on a stack of its ow
 deno task test libs/ui/notes/notes.test.tsx # one test file, with its group's grants
 deno task test:affected libs/server/engine-queue/rank.ts # local preview by changed source file
 deno task test infra/scripts/test.test.ts --filter "filter" # its top-level tests named so; an it() inside a describe() never matches, so use it.only
+deno task db:schema runs              # one table, view or function as it is now, without a database
 deno task test:integration tests/integration/db.integration.test.ts  # one, needs Postgres
 ```
 

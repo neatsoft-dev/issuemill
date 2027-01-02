@@ -213,6 +213,7 @@ for (const condition of [JSR, `not before 2026-01-01`]) {
   Deno.test(`#3043 ${condition} waits across passes until the other blocker closes`, async () => {
     const { fake, pass, row } = setup({ waitsOn: [BLOCKER, other, condition] }, BEFORE)
     fake.views.set(REF, fake.view(issue(1), `acme/seed`))
+    fake.views.set(other, { ...fake.view(issue(2), `acme/seed`), state: `CLOSED` })
     fake.changes.set(REF, { events: [removal] })
     for (const open of [true, true, undefined, false]) {
       const states = open === undefined ? new Map() : new Map([[other, { open }]])

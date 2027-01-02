@@ -12,7 +12,8 @@ import {
   signInHold,
   weeklyPace,
 } from "@domain/engine"
-import { QueueStatus, USAGE_MAX_AGE_MS } from "@server/engine-queue/+lib.ts"
+import { QueueStatus, sqlMarks, USAGE_MAX_AGE_MS } from "@server/engine-queue/+lib.ts"
+import { GITHUB_REST_KEY } from "@server/engine-queue/github-rest.ts"
 import { insertRun, RunStatus } from "@server/engine-runs/+lib.ts"
 import { QuotaSource } from "@server/engine-runs/quota-history.ts"
 import { saveUsage } from "@server/engine-runs/usage.ts"
@@ -111,6 +112,7 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
       now: FIXTURE_NOW,
       paused: `moving to a new server`,
       pausedUntil: null,
+      githubUntil: null,
       todayMicros: 121_250_000,
       limitsUsd: 0,
       held: [],
@@ -380,6 +382,20 @@ for (const [live, own, mirror, shown] of PAUSE_ROWS) {
     })
   })
 }
+
+Deno.test(`#3528 the banner shows GitHub's reset while its requests are used up, not while they are low`, async () => {
+  await withSchema(async (sql, app) => {
+    const now = new Date(FIXTURE_NOW)
+    const shown = async (usedUp: boolean, minutes: number) => {
+      const reset = now.getTime() + minutes * 60_000
+      await sqlMarks(sql).set(GITHUB_REST_KEY, JSON.stringify({ reset, usedUp, pushed: false }))
+      return (await readEngineOverview(app, now)).banner?.githubUntil
+    }
+    expect(await shown(true, 30)).toBe(new Date(now.getTime() + 30 * 60_000).toISOString())
+    expect(await shown(false, 30)).toBeNull()
+    expect(await shown(true, 0)).toBeNull()
+  })
+})
 
 /** Each row: a project live or not, the own pause's end from now in minutes, what both reads show. */
 const PAUSE_END_ROWS: [boolean, number, string | null, boolean][] = [

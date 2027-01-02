@@ -73,7 +73,9 @@ every app language; durations stay English until #539):
    else the mirrored one (no button,
    so it is no red alarm: `engine.pause.set` lifts the own pause, and `agent-run unpause` on the old
    engine lifts the mirrored one); a timed own pause says "Resumes at 18:30." (`banner.pausedUntil`;
-   the date too when the end is not today) and the page reads again when it passes; the newest
+   the date too when the end is not today) and the page reads again when it passes; until when
+   GitHub's [requests are used up](queue-dispatch.md#when-githubs-requests-run-out)
+   (`banner.githubUntil`); the newest
    GitHub check older than 15 minutes (with its date when not today), and one per
    repository the last check could not read or whose list it cut, both from the new engine's
    `waiting_checks`.
@@ -86,8 +88,9 @@ every app language; durations stay English until #539):
    the lead checks the queue every 30 minutes, or offers **Open projects** to enable Automation
    when it is off for every visible project.
 6. **Needs you**, hidden when empty: the open asks ([engine-asks.md](engine-asks.md): the new
-   engine's own GitHub asks, `engine:ask` asks and injection reports, not the old engine's frozen
-   ones) and blocked queue items (a live project's from the new engine's queue, any other's from the
+   engine's own GitHub asks and `engine:ask` asks, not the old engine's frozen ones or injection
+   reports) and blocked queue items (a live project's from the new engine's queue, any other's from
+   the
    old one's, as engine-asks.md says), oldest first, one line
    each with its kind (an outlined badge, or for a blocked item the queue's "Blocked" status mark),
    project, age and "Pushed 14:02", the time of the run's first `ask` push at or after the row's
@@ -122,6 +125,10 @@ ask's issue, or, on an ask with no issue, files a new issue in the project once 
 and otherwise stays here; an injection report's answer always stays here
 ([engine-queue.md, answers](queue-answers.md#answers-posted-on-github) and
 [notes](queue-answers.md#notes-filed-as-issues)).
+
+With a typed note, the same line starts with "Includes the note you typed.", also while the note is
+folded away. A note or answer holds up to 2,000 characters after trimming, as its label says; for
+a longer one, the line under the actions says so and every answer is disabled until it is shorter.
 
 An answer saves through the command `engine.answer`
 ([engine-asks.md](engine-asks.md#answers-to-needs-you)),

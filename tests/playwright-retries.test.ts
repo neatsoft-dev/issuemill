@@ -129,6 +129,8 @@ Deno.test("only the hourly manual browser and e2e-full steps pass --retries=1", 
     const [, manual, other] = match!
     expect(manual.match(/--retries=\S+/g)).toEqual([`--retries=1`])
     expect(other).not.toContain(`--retries`)
-    expect(manual.replace(/\s+--retries=1\b/, ``)).toBe(other)
+    // Only an hourly run names tiers of specs, so that part is no difference in retries.
+    const tiers = ` $\${AFFECTED_TIERS:+--tier=$\${AFFECTED_TIERS}}`
+    expect(manual.replace(/\s+--retries=1\b/, ``).replace(tiers, ``)).toBe(other)
   }
 })

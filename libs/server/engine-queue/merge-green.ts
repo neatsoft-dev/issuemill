@@ -242,9 +242,9 @@ export const MANUAL_ONLY = `manual merge only`
 /** A gate-passed PR the dispatcher may merge. */
 export interface MergeCandidate extends GatePassed {
   /**
-   * Whether its item or one of its {@link GatePassed.closes} is the fix issue of its
-   * repository's red main, or that issue's row names it in its stored merge entries or waits on it
-   * or on its item.
+   * Whether its item or one of its {@link GatePassed.closes} or {@link GatePassed.refs} is the fix
+   * issue of its repository's red main, or that issue's row names it in its stored merge entries
+   * or waits on it or on its item.
    */
   fixesRedMain: boolean
   /** The fix issue of its repository's red main, `owner/repo#n`, or `null` when none is known. */
@@ -314,10 +314,11 @@ export function mergeCandidates(
       const redFix = own.find((main) => main.repo === repo)?.issue ?? null
       return {
         ...pr,
-        // Two items can name one PR; the fix issue's own entry lets it through, as does its wait
-        // on the PR or on the item the PR is built for: a fix issue that waits on the PR that
-        // fixes main would deadlock otherwise. One level only.
-        fixesRedMain: redFix === pr.item || (redFix !== null && pr.closes?.includes(redFix)) ||
+        // Two items can name one PR; the fix issue's own entry, a `Refs` or closing reference to
+        // it, or its wait on the PR or on the item the PR is built for lets it through: a fix
+        // issue that waits on the PR that fixes main would deadlock otherwise. One level only.
+        fixesRedMain: redFix === pr.item ||
+          (redFix !== null && Boolean(pr.closes?.includes(redFix) || pr.refs?.includes(redFix))) ||
           rows.some((row) => row.issue === redFix && (names(pr, row) || waitsOn(pr, row))),
         redFix,
         builtFor: builtFor(pr),
