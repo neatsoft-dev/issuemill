@@ -1,5 +1,5 @@
 import { expect } from "@std/expect"
-import { Provider } from "@domain/engine"
+import { Provider, RunMode } from "@domain/engine"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { setInstall } from "@server/engine-settings/+lib.ts"
 import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
@@ -293,4 +293,106 @@ Deno.test(`historical backfill sets remainingCount to null (unknown) and chat ru
   expect(emptyPage.empty).toBe(true)
   expect(emptyPage.previousDate).toBe(`2026-06-08`)
   expect(emptyPage.projects).toEqual([])
+})
+
+Deno.test(`project with a closed issue and zero runs in the window still appears with closedCount`, () => {
+  const alpha = computeDailyRecords(baseInputs({
+    closedItems: [{
+      issue: `acme/alpha-app#77`,
+      project: `alpha-app`,
+      title: `Closed without run`,
+      status: QueueStatus.Done,
+      updatedAt: new Date(`2026-06-09T12:00:00.000Z`),
+    }],
+  })).find((r) => r.groupId === GROUP_A)!
+
+  expect(alpha.projects).toEqual([{
+    project: `alpha-app`,
+    closedCount: 1,
+    remainingCount: 0,
+    runs: [],
+  }])
+})
+
+Deno.test(`closedIssueCount counts only finished lead runs and handles null provider and cross-group quotaPrimary`, () => {
+  const records = computeDailyRecords(baseInputs({
+    accounts: [
+      { account: `claude-a`, groupId: GROUP_A, provider: Provider.Claude, quotaPrimary: null },
+      {
+        account: `claude-a-alias`,
+        groupId: GROUP_A,
+        provider: Provider.Claude,
+        quotaPrimary: `claude-b`,
+      },
+      { account: `codex-a`, groupId: GROUP_A, provider: Provider.Codex, quotaPrimary: null },
+      { account: `claude-b`, groupId: GROUP_B, provider: Provider.Claude, quotaPrimary: null },
+    ],
+    runs: [
+      {
+        id: `01a1cc62-0000-7000-8000-000000000101`,
+        name: `lead`,
+        mode: RunMode.Lead,
+        issue: `acme/alpha-app#50`,
+        cwd: `/code/alpha-app`,
+        account: `claude-a`,
+        provider: Provider.Claude,
+        status: `done`,
+        costMicros: 1_000_000,
+        costIsEstimate: false,
+        startedAt: new Date(`2026-06-09T01:00:00.000Z`),
+        endedAt: new Date(`2026-06-09T01:30:00.000Z`),
+      },
+      {
+        id: `01a1cc62-0000-7000-8000-000000000102`,
+        name: `review`,
+        mode: RunMode.Read,
+        issue: `acme/alpha-app#50`,
+        cwd: `/code/alpha-app`,
+        account: `codex-a`,
+        provider: Provider.Codex,
+        status: `done`,
+        costMicros: 500_000,
+        costIsEstimate: false,
+        startedAt: new Date(`2026-06-09T02:00:00.000Z`),
+        endedAt: new Date(`2026-06-09T02:15:00.000Z`),
+      },
+      {
+        id: `01a1cc62-0000-7000-8000-000000000103`,
+        name: `legacy`,
+        mode: RunMode.Lead,
+        issue: `acme/alpha-app#50`,
+        cwd: `/code/alpha-app`,
+        account: null,
+        provider: null,
+        status: `done`,
+        costMicros: 250_000,
+        costIsEstimate: false,
+        startedAt: new Date(`2026-06-09T03:00:00.000Z`),
+        endedAt: new Date(`2026-06-09T03:10:00.000Z`),
+      },
+    ],
+    closedItems: [{
+      issue: `acme/alpha-app#50`,
+      project: `alpha-app`,
+      title: `Ship feature`,
+      status: QueueStatus.Done,
+      updatedAt: new Date(`2026-06-09T04:00:00.000Z`),
+    }],
+  }))
+
+  const alpha = records.find((r) => r.groupId === GROUP_A)!
+  const beta = records.find((r) => r.groupId === GROUP_B)!
+  const claude = alpha.providers.find((p) => p.provider === Provider.Claude)!
+  const codex = alpha.providers.find((p) => p.provider === Provider.Codex)!
+
+  expect(claude.closedIssueCount).toBe(1)
+  expect(codex.closedIssueCount).toBe(0)
+  // Legacy null-provider run is included in group spend and project runs without crashing.
+  expect(alpha.spendMicros).toBe(1_750_000)
+  expect(alpha.projects[0].runs.find((r) => r.provider === null)?.id).toBe(
+    `01a1cc62-0000-7000-8000-000000000103`,
+  )
+  // Cross-group quotaPrimary alias must not leak Group B's account into Group A or vice versa.
+  expect(claude.sharedCapAccounts).toEqual([`claude-a-alias`])
+  expect(beta.providers.find((p) => p.provider === Provider.Claude)?.sharedCapAccounts).toEqual([])
 })

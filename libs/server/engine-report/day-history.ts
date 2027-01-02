@@ -49,19 +49,19 @@ function aggregateProviders(records: readonly DailyDigestRecord[]): DailyDigestP
   }>()
   for (const record of records) {
     for (const p of record.providers) {
-      let agg = byProvider.get(p.provider)
+      const agg = byProvider.get(p.provider)
       if (!agg) {
-        agg = {
-          connected: false,
-          spendMicros: 0,
+        byProvider.set(p.provider, {
+          connected: p.connected,
+          spendMicros: p.spendMicros,
           billedCashMicros: p.billedCashMicros,
-          pendingEstimateCount: 0,
-          pendingEstimateMicros: 0,
-          runCount: 0,
-          closedIssueCount: 0,
-          sharedCapAccounts: new Set(),
-        }
-        byProvider.set(p.provider, agg)
+          pendingEstimateCount: p.pendingEstimateCount,
+          pendingEstimateMicros: p.pendingEstimateMicros,
+          runCount: p.runCount,
+          closedIssueCount: p.closedIssueCount,
+          sharedCapAccounts: new Set(p.sharedCapAccounts),
+        })
+        continue
       }
       agg.connected = agg.connected || p.connected
       agg.spendMicros += p.spendMicros
@@ -94,15 +94,15 @@ function aggregateProjects(records: readonly DailyDigestRecord[]): DailyDigestPr
   const byProject = new Map<string, DailyDigestProject>()
   for (const record of records) {
     for (const proj of record.projects) {
-      let agg = byProject.get(proj.project)
+      const agg = byProject.get(proj.project)
       if (!agg) {
-        agg = {
+        byProject.set(proj.project, {
           project: proj.project,
-          closedCount: 0,
+          closedCount: proj.closedCount,
           remainingCount: proj.remainingCount,
-          runs: [],
-        }
-        byProject.set(proj.project, agg)
+          runs: [...proj.runs],
+        })
+        continue
       }
       agg.closedCount += proj.closedCount
       agg.remainingCount = agg.remainingCount === null || proj.remainingCount === null
@@ -227,11 +227,12 @@ export async function readDayListFor(
 
   const beforeClause = opts.before === null ? sql`` : sql`AND engine_date < ${opts.before}::date`
   const dateRows = await sql<{ engine_date: string | Date }[]>`
-    SELECT DISTINCT engine_date::text AS engine_date
+    SELECT engine_date::text AS engine_date
       FROM daily_digests
      WHERE group_id = ANY(${groups}::uuid[])
        ${beforeClause}
-     ORDER BY engine_date DESC
+     GROUP BY daily_digests.engine_date
+     ORDER BY daily_digests.engine_date DESC
      LIMIT ${DAILY_DIGEST_PAGE_SIZE + 1}`
 
   if (dateRows.length === 0) return { days: [], next: null }
@@ -245,7 +246,7 @@ export async function readDayListFor(
       FROM daily_digests
      WHERE group_id = ANY(${groups}::uuid[])
        AND engine_date = ANY(${pageDates}::date[])
-     ORDER BY engine_date DESC, group_id ASC`
+     ORDER BY daily_digests.engine_date DESC, group_id ASC`
 
   const byDate = new Map<string, StoredDayRow[]>()
   for (const r of rows) {

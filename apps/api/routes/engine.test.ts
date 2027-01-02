@@ -1118,6 +1118,10 @@ describe(`day routes`, () => {
     expect(
       (await anonApp.request(`${API_URL}/engine/days`, { headers: sameOriginHeaders })).status,
     ).toBe(401)
+    expect(
+      (await anonApp.request(`${API_URL}/engine/days/2026-06-09`, { headers: sameOriginHeaders }))
+        .status,
+    ).toBe(401)
   })
 })
 

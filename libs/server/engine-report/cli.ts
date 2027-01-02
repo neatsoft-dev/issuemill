@@ -68,8 +68,8 @@ export interface ReportCliDeps {
    */
   groups?(since: Date, now: Date, done: readonly DoneItem[]): Promise<GroupSection[]>
   /**
-   * The current names of renamed repositories (`readCurrentNames`), for the text and the summary;
-   * left out, or when it fails, both keep the registered names. Stored facts always keep them.
+   * The current names of renamed repositories (`readCurrentNames`), for the text;
+   * left out, or when it fails, it keeps the registered names. Stored facts always keep them.
    */
   names?(): Promise<Rename>
   /** When the newest digest stored before `now` was made, `null` for none: see `lastDigestAt`. */

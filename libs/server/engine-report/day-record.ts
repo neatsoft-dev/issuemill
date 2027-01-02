@@ -12,6 +12,7 @@ import {
   type DailyDigestRun,
   type GroupRef,
   Provider,
+  RunMode,
 } from "@domain/engine"
 import { addDays } from "@spy4x/time/tz"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
@@ -181,6 +182,12 @@ export function computeDailyRecords(inputs: DayRecordInputs): DailyDigestRecord[
     if (!inWindow(item.updatedAt, windowStart, windowEnd)) continue
     const groupId = projectGroups.get(item.project)?.group.id
     if (!groupId) continue
+    let groupProjects = projectsByGroup.get(groupId)
+    if (!groupProjects) {
+      groupProjects = new Set()
+      projectsByGroup.set(groupId, groupProjects)
+    }
+    groupProjects.add(item.project)
     let byProject = closedByGroupProject.get(groupId)
     if (!byProject) {
       byProject = new Map()
@@ -267,7 +274,11 @@ export function computeDailyRecords(inputs: DayRecordInputs): DailyDigestRecord[
       }
     }
     for (const run of finished) {
-      if (run.provider === null || run.issue === null || isChatRun(run)) continue
+      if (
+        run.mode !== RunMode.Lead || run.provider === null || run.issue === null || isChatRun(run)
+      ) {
+        continue
+      }
       const key = run.issue.toLowerCase()
       if (!closedIssueSet.has(key)) continue
       let set = closedIssuesByProvider.get(run.provider)
@@ -389,6 +400,10 @@ export async function lastStoredEngineDate(sql: postgres.Sql): Promise<string | 
   return typeof row.engine_date === `string`
     ? row.engine_date.slice(0, 10)
     : row.engine_date.toISOString().slice(0, 10)
+}
+
+function recordJson(record: DailyDigestRecord): postgres.JSONValue {
+  return JSON.parse(JSON.stringify(record))
 }
 
 /**
@@ -557,23 +572,26 @@ export async function buildAndStoreDayRecords(
     })
   }) as DailyDigestRecord[]
 
-  for (const record of records) {
-    await sql`
-      INSERT INTO daily_digests (engine_date, group_id, window_start, window_end, generated_at, record)
-      VALUES (
-        ${engineDate}::date,
-        ${record.groupId}::uuid,
-        ${start},
-        ${end},
-        ${now},
-        ${sql.json(record as unknown as postgres.JSONValue)}
-      )
-      ON CONFLICT (engine_date, group_id) DO UPDATE SET
-        window_start = EXCLUDED.window_start,
-        window_end = EXCLUDED.window_end,
-        generated_at = EXCLUDED.generated_at,
-        record = EXCLUDED.record`
-  }
+  await sql.begin(async (tx) => {
+    const db = tx as unknown as postgres.Sql
+    for (const record of records) {
+      await db`
+        INSERT INTO daily_digests (engine_date, group_id, window_start, window_end, generated_at, record)
+        VALUES (
+          ${engineDate}::date,
+          ${record.groupId}::uuid,
+          ${start},
+          ${end},
+          ${now},
+          ${db.json(recordJson(record))}
+        )
+        ON CONFLICT (engine_date, group_id) DO UPDATE SET
+          window_start = EXCLUDED.window_start,
+          window_end = EXCLUDED.window_end,
+          generated_at = EXCLUDED.generated_at,
+          record = EXCLUDED.record`
+    }
+  })
 
   return records
 }
