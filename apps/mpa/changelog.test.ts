@@ -72,7 +72,7 @@ describe(`parseSubject`, () => {
 describe(`CHANGELOG_START`, () => {
   // A null start lists the whole history, Seed's included; any other commit moves where it begins.
   it(`starts the changelog at the commit that copied Seed in, so none of Seed's history shows`, () => {
-    expect(CHANGELOG_START).toBe(`1707bd62e6fe35308fc095bbb79cf777c5b4f3e7`)
+    expect(CHANGELOG_START).toBe(`a2c259900c2a4ae02e041dce2e0070270f5dee62`)
   })
 })
 

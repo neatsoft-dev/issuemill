@@ -339,7 +339,8 @@ it: put the rule in such a run's brief.
 To change one piece for an installation, copy `harness/` to a folder of your own, edit it (replace
 the reviewer, add an agent, rewrite a rules section) and set `ENGINE_HARNESS` to that folder's
 absolute path in `infra/envs/.env`. To keep your machine's own agents and skills only, set
-`ENGINE_HARNESS=machine`; the owner's instance does, in `infra/envs/.env.prod.age`.
+`ENGINE_HARNESS=machine`; the owner's instance does, in its
+[env file](homelab.md#the-env-file).
 
 The briefs name the installation's folder as `{{install}}`, filled when the brief is built with the
 checkout the engine runs from.
@@ -386,7 +387,8 @@ stops every engine command at its start. Only a name is taken: Postgres reads an
 The owner also owns every registered repository, `<owner>/<project>`. The gate sweep counts a
 review result only in a comment by `ENGINE_OWNER`: a bot that posts under another login is not
 trusted. The briefs name the login as `{{owner}}` and the memory repository as `{{memory}}`,
-filled next to `{{install}}`. The owner's own values are in `infra/envs/.env.prod.age`.
+filled next to `{{install}}`. The owner's own values are in the
+[env file](homelab.md#the-env-file).
 
 ## A refusal at the usage limit
 

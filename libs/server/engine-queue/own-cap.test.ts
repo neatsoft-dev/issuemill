@@ -1,4 +1,5 @@
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import {
   isOwnCapExempt,
@@ -33,6 +34,22 @@ Deno.test(`own run matches by issue repo first, including old name and mixed cas
   expect(isOwnRun(`Spy4x/IssueMill#42`, `other`)).toBe(true)
   expect(isOwnRun(`spy4x/seed#1`, `issuemill`)).toBe(false)
   expect(isOwnRun(`spy4x/seed#1`, `ringmaster`)).toBe(false)
+})
+
+Deno.test(`the active repository's issues are own and held by the cap`, () => {
+  setInstall({ ...TEST_INSTALL, issuemillRepo: `neatsoft-dev/issuemill`, issuemillRepoSet: true })
+  try {
+    expect(isOwnRun(`neatsoft-dev/issuemill#1`, `seed`)).toBe(true)
+    expect(
+      isOwnCapExempt({ issue: `neatsoft-dev/issuemill#1`, source: `backlog` }, {
+        finishing: false,
+        redFix: false,
+        standstill: false,
+      }),
+    ).toBe(false)
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
 })
 
 Deno.test(`own run with no issue matches planning runs by project name`, () => {
