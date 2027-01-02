@@ -10,12 +10,16 @@ import {
   type BannerRun,
   categoryName,
   clip,
+  doFirstCount,
   type EngineOverview,
   githubHref,
   issueUrl,
   lessonCategory,
   needsYou,
   needsYouCount,
+  needsYouGroup,
+  needsYouOrder,
+  nowAlarmCount,
   nowNote,
   OTHER,
   prLink,
@@ -27,6 +31,7 @@ import {
   reachedLimit,
   RepositoryName,
   stepRun,
+  whenYouCanCount,
   WORKSPACE,
 } from "./+lib.ts"
 
@@ -568,5 +573,68 @@ describe(`needsYouCount`, () => {
       ({ banner, waiting: { rows: [{ answer: null }] } }) as unknown as EngineOverview
     expect(needsYouCount(overview({ held: [group, { ...group, name: `Personal` }] }))).toBe(3)
     expect(needsYouCount(overview({}))).toBe(1)
+  })
+})
+
+describe(`needsYouGroup, counts, nowAlarmCount, needsYouOrder`, () => {
+  const answer = { id: ASK_ID, kind: `done`, option: null, note: null, at: NOW } as const
+
+  it(`classifies do-first kinds and everything else as when-you-can`, () => {
+    for (
+      const kind of [
+        `decision`,
+        `question`,
+        `blocked`,
+        `gate-failed`,
+        `no-green-check`,
+        `injection`,
+      ]
+    ) {
+      expect(needsYouGroup({ kind }), kind).toBe(`do-first`)
+    }
+    for (const kind of [`action`, `manual`, `outside`, `info`, `other`]) {
+      expect(needsYouGroup({ kind }), kind).toBe(`when-you-can`)
+    }
+  })
+
+  it(`counts only unanswered rows in each group`, () => {
+    const rows = [
+      { kind: `decision`, answer: null },
+      { kind: `question`, answer },
+      { kind: `blocked`, answer: null },
+      { kind: `action`, answer: null },
+      { kind: `info`, answer },
+      { kind: `manual`, answer: null },
+    ]
+    expect(doFirstCount(rows)).toBe(2)
+    expect(whenYouCanCount(rows)).toBe(2)
+  })
+
+  it(`nowAlarmCount counts held groups and sign-ins only, ignoring waiting rows`, () => {
+    const group = { id: ASK_ID, name: `NeatSoft`, limitUsd: 200, todayMicros: 200_000_000 }
+    const overview = {
+      banner: { held: [group] },
+      signIns: [{ id: `s1`, account: `a`, name: `n` }, { id: `s2`, account: `b`, name: `m` }],
+      waiting: { rows: [{ answer: null }, { answer: null }] },
+    } as unknown as EngineOverview
+    expect(nowAlarmCount(overview)).toBe(3)
+    expect(nowAlarmCount(null)).toBe(0)
+    expect(
+      nowAlarmCount(
+        { banner: {}, waiting: { rows: [{ answer: null }] } } as unknown as EngineOverview,
+      ),
+    ).toBe(0)
+  })
+
+  it(`splits rows into doFirst and whenYouCan ordered oldest first`, () => {
+    const rows = [
+      { kind: `action`, since: `2026-11-12T09:00:00.000Z`, id: `a-new` },
+      { kind: `decision`, since: `2026-11-12T08:00:00.000Z`, id: `d-new` },
+      { kind: `info`, since: `2026-11-12T05:00:00.000Z`, id: `a-old` },
+      { kind: `blocked`, since: `2026-11-12T06:00:00.000Z`, id: `d-old` },
+    ]
+    const ordered = needsYouOrder(rows)
+    expect(ordered.doFirst.map((r) => r.id)).toEqual([`d-old`, `d-new`])
+    expect(ordered.whenYouCan.map((r) => r.id)).toEqual([`a-old`, `a-new`])
   })
 })

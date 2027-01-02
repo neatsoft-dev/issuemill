@@ -1,5 +1,60 @@
 import { type GroupLimit, usdToMicros } from "./budget.ts"
-import type { BannerFacts, BannerRun, EngineOverview } from "./overview.ts"
+import type { BannerFacts, BannerRun, EngineOverview, WaitingRow } from "./overview.ts"
+
+/** Which section of the Needs you page a row belongs to. */
+export type NeedsYouGroup = `do-first` | `when-you-can`
+
+const DO_FIRST_KINDS: ReadonlySet<string> = new Set([
+  `decision`,
+  `question`,
+  `blocked`,
+  `gate-failed`,
+  `no-green-check`,
+  `injection`,
+])
+
+/**
+ * Classifies a waiting row as `"do-first"` (stops work or needs a judgment) or `"when-you-can"`
+ * (everything else: `action`, `manual`, `outside`, `info`).
+ */
+export function needsYouGroup(row: Pick<WaitingRow, `kind`>): NeedsYouGroup {
+  return DO_FIRST_KINDS.has(row.kind) ? `do-first` : `when-you-can`
+}
+
+/** How many unanswered rows belong to "Do first". */
+export function doFirstCount(rows: readonly Pick<WaitingRow, `kind` | `answer`>[]): number {
+  return rows.filter((row) => row.answer === null && needsYouGroup(row) === `do-first`).length
+}
+
+/** How many unanswered rows belong to "When you can". */
+export function whenYouCanCount(rows: readonly Pick<WaitingRow, `kind` | `answer`>[]): number {
+  return rows.filter((row) => row.answer === null && needsYouGroup(row) === `when-you-can`).length
+}
+
+/** How many alarms belong on Now's badge: held groups plus sign-in jobs. `0` before a read. */
+export function nowAlarmCount(overview: EngineOverview | null): number {
+  if (!overview) return 0
+  return heldGroups(overview.banner).length + (overview.signIns?.length ?? 0)
+}
+
+/**
+ * Splits `rows` into "Do first" then "When you can", oldest first within each group
+ * (`Date.parse(a.since) - Date.parse(b.since)`).
+ */
+export function needsYouOrder<T extends Pick<WaitingRow, `kind` | `since`>>(
+  rows: readonly T[],
+): { doFirst: T[]; whenYouCan: T[] } {
+  const byAge = (a: T, b: T) => Date.parse(a.since) - Date.parse(b.since)
+  const doFirst: T[] = []
+  const whenYouCan: T[] = []
+  for (const row of rows) {
+    if (needsYouGroup(row) === `do-first`) doFirst.push(row)
+    else whenYouCan.push(row)
+  }
+  doFirst.sort(byAge)
+  whenYouCan.sort(byAge)
+  return { doFirst, whenYouCan }
+}
 
 /**
  * How many things only the owner can move: the rows of Now's "Needs you" that have no answer yet,
@@ -9,8 +64,7 @@ import type { BannerFacts, BannerRun, EngineOverview } from "./overview.ts"
  */
 export function needsYouCount(overview: EngineOverview | null): number {
   if (!overview) return 0
-  return unansweredCount(overview.waiting.rows) + heldGroups(overview.banner).length +
-    (overview.signIns?.length ?? 0)
+  return unansweredCount(overview.waiting.rows) + nowAlarmCount(overview)
 }
 
 /**
