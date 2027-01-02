@@ -45,7 +45,7 @@ html:has([data-pinned-result]) {
   }
 }
 
-/* Defer the site footer below the fold as well, keeping it laid out when a fragment targets it
+/* Defer the site footer while it is offscreen, keeping it laid out when a fragment targets it
    or anything inside it. */
 :where(body > footer:not(:target):not(:has(:target))) {
   content-visibility: auto;
@@ -54,7 +54,7 @@ html:has([data-pinned-result]) {
 
 /* Multi-pass balance and pretty wrapping re-shape Arabic text repeatedly during initial layout,
    which amplifies main-thread long tasks under CPU load. */
-:lang(ar) :is(.text-balance, .text-pretty) {
+:is(.text-balance, .text-pretty):lang(ar) {
   text-wrap: wrap;
 }
 
