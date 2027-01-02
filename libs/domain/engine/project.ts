@@ -158,6 +158,16 @@ export const PROJECT_CHECKS_SET_EVENT = `project.checks_set`
 export const REQUIRED_CHECKS_MAX = 20
 export const CHECK_NAME_MAX = 200
 
+/** The longest deno task name accepted for `trunkCheck`. */
+export const TRUNK_CHECK_MAX = 64
+
+/**
+ * A deno task name for trunk-based landings: 1 to 64 ASCII characters starting with a letter or
+ * digit, so it can never be read as an option or carry whitespace, control characters or shell
+ * metacharacters.
+ */
+export const TrunkCheckName = type(/^[A-Za-z0-9][A-Za-z0-9:_.-]{0,63}$/)
+
 /** One required check's name: a check run's name or a status's context, as GitHub shows it. */
 export const CheckName = type(`string`).atLeastLength(1).atMostLength(CHECK_NAME_MAX)
   .narrow((name) => storable(name) && !/\p{Cc}/u.test(name) && name.trim() === name)
@@ -190,6 +200,8 @@ export interface ProjectChecks {
   restartMain?: boolean
   /** The checks that stay red until a person approves the head; only present when it has some. */
   approvals?: string[]
+  /** The deno task name for trunk-based landings; only present when set. */
+  trunkCheck?: string
 }
 
 /** What a checks set answers: the project's rule now, and the one before. */

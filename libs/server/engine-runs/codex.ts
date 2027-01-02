@@ -17,7 +17,13 @@ import type { LimitRefusal } from "./limit-refusal.ts"
 import { collectToolInput, parse, readLines, strings, tokens } from "./lines.ts"
 import type { Run } from "./run.ts"
 import { ACTIVITY_MAX, type StreamFacts, type StreamState, TOOL_DETAIL_MAX } from "./stream.ts"
-import type { UsageReading, UsageWindow } from "./usage.ts"
+import {
+  newerObservedUsage,
+  type ObservedUsage,
+  parseObservedAt,
+  type UsageReading,
+  type UsageWindow,
+} from "./usage.ts"
 
 /**
  * The Codex model each Claude tier runs as; a model named `gpt-…` passes through as it is, and any
@@ -602,6 +608,7 @@ const Window = type({
 
 const TokenCount = type({
   type: `'event_msg'`,
+  "timestamp?": `unknown`,
   payload: {
     type: `'token_count'`,
     "rate_limits?": type({ "primary?": Window.or(`null`), "secondary?": Window.or(`null`) })
@@ -619,12 +626,14 @@ export const usageWindow = (percent: number, seconds?: number | null): UsageWind
 export const SESSION_MINUTES = 300
 
 /**
- * The reading the newest `token_count` with limits in session-file `lines` holds, or `null`. A
- * window is placed by its `window_minutes`, never by being `primary` or `secondary`, since the
- * source does not promise the order; its percent may pass 100 and is capped there.
+ * The reading and event timestamp of the newest `token_count` with limits in session-file `lines`,
+ * or `null`. A dated event beats an undated one, a newer (or equal-time) dated event beats an older
+ * one, and among undated events the last wins. A window is placed by its `window_minutes`, never by
+ * being `primary` or `secondary`, since the source does not promise the order; its percent may pass
+ * 100 and is capped there.
  */
-export function readTokenCount(lines: readonly string[]): UsageReading | null {
-  let reading: UsageReading | null = null
+export function readTokenCount(lines: readonly string[]): ObservedUsage | null {
+  let best: ObservedUsage | null = null
   for (const line of lines) {
     if (!line.trim()) continue
     const event = TokenCount(parse(line))
@@ -637,9 +646,14 @@ export function readTokenCount(lines: readonly string[]): UsageReading | null {
       if (window.window_minutes === SESSION_MINUTES) next.session = value
       if (window.window_minutes === WEEKLY_MINUTES) next.weekly = value
     }
-    if (next.session || next.weekly) reading = next
+    if (next.session || next.weekly) {
+      best = newerObservedUsage(best, {
+        reading: next,
+        observedAt: parseObservedAt(event.timestamp),
+      })
+    }
   }
-  return reading
+  return best
 }
 
 /**
@@ -652,7 +666,7 @@ export async function readCodexLimits(
   files: { run: RunFilesPort; account: AccountFilesPort },
   codexHomeDir: string,
   events: string,
-): Promise<UsageReading | null> {
+): Promise<ObservedUsage | null> {
   const thread = await readThreadId(files.run, events)
   if (!thread) return null
   const path = await findSessionFile(files.account, codexHomeDir, thread)

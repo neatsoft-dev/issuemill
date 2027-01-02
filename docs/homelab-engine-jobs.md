@@ -950,11 +950,14 @@ Each pass, `deno task engine:update`:
    A commit already deployed or one that failed deployment twice is skipped.
 5. Fast-forwards to that exact commit, decrypts the prod env file (from `ENGINE_ENV_REPO` /
    `ENGINE_ENV_FILE_IN_REPO` into `infra/envs/.env.prod` at mode `0600` with no `.age` file copied
-   into the checkout, or via `deno task env:decrypt` when unset) and runs `deno task deploy`, which
-   reloads the units and restarts the dispatcher and the chat starter, and records the commit.
+   into the checkout, or via `deno task env:decrypt` when unset) and runs `deno task deploy`,
+   passing `--since <deployed>` when a deployed commit is recorded so unchanged images and
+   host-only deploys skip unneeded builds, which reloads the units and restarts the dispatcher and
+   the chat starter, and records the commit.
    When the first deploy exits 42 (`POSTGRES_UPGRADE_NEEDED`: an older Postgres major's data was
    never moved over, with no newer upgrade and no half-filled new directory), the pass runs
-   `deno task db:upgrade` once from the installation (60-minute limit) and then deploys once more;
+   `deno task db:upgrade` once from the installation (60-minute limit) and then deploys once more
+   without `--since` (a full deploy);
    a rollback, newer-version refusal, or incomplete upgrade exits 1 and never triggers an upgrade.
    If `db:upgrade` fails, the pass does not retry that commit and sends one urgent push,
    `issuemill: Postgres upgrade failed`.
@@ -1138,13 +1141,13 @@ deno task engine:settings set group-limit 100 --group NeatSoft
 administrator who is neither blocked nor deleted, the one `operator:create` made
 ([The operator](homelab.md#the-operator)). The row, the audit row and the change notice are the
 ones a set from the page writes, and the value is checked by the same rules with the same
-messages. Every setter but ten also gets the value just read as `expected`, so a value that
+messages. Every setter but eleven also gets the value just read as `expected`, so a value that
 changed between the read and the set is refused, as on the page.
 `live`, `review`, `command`, `checks`,
-`merge-without-ci`, `merge-on-green`, `merge-all`, `manual-only`, `restart-main` and
-`approval-checks` take no `expected`:
+`merge-without-ci`, `merge-on-green`, `merge-all`, `manual-only`, `restart-main`,
+`approval-checks` and `trunk-check` take no `expected`:
 they write the new value whatever the
-setting holds. The last seven send only the field they change, so two of them run at once on one
+setting holds. The last eight send only the field they change, so two of them run at once on one
 project both stay. A refusal, an unknown setting or project and a bad value print `"success":false`
 with the reason and exit 1, writing nothing. `set budget` is refused the same way: there is no
 engine-wide budget, and the message points to `set group-limit`. `on` and `off` count in any letter
@@ -1178,6 +1181,7 @@ These take `--project <name or owner/repo>` too:
 | `manual-only` | `on` or `off` (CLI only). Leave all PRs for a person to merge, including release bumps. Default off. |
 | `merge-all` | `on` or `off` (CLI only). Merge every ready PR on the last finished green main push. Default off. See [Merge on green](queue-merge.md#merge-on-green). |
 | `approval-checks` | the checks that stay red until a person approves the pull request, comma-separated, replacing the list (CLI only); `off` lists none. See [An approval check](queue-red.md#an-approval-check). |
+| `trunk-check` | the deno task name for local trunk-based landings (CLI only); `off` clears it. Default off. |
 | `stop`       | a reason; `off` clears the stop   |
 | `lead-limit` | a whole number, 0 for off         |
 | `account`    | a signed-in account's name        |

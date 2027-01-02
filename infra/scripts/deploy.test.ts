@@ -5,9 +5,11 @@ import {
   DEFAULT_ENV_FILE,
   EXAMPLE_ENV_FILE,
   isSecretName,
+  needsChangelog,
   parseDeployArgs,
   planDeploy,
   planFromEnvFile,
+  planScopeFromTargets,
   prepareDeploy,
   readHeadCommit,
   refuseDirtyTree,
@@ -682,6 +684,133 @@ Deno.test("the deploy command line takes the flag and an env file in either orde
 Deno.test("the deploy command line refuses a mistyped flag and a second env file", () => {
   expect(() => parseDeployArgs(["--allow-dirt"])).toThrow("Unknown option --allow-dirt")
   expect(() => parseDeployArgs([ENV_FILE, "infra/envs/.env.prod"])).toThrow("at most one env file")
+})
+
+Deno.test("the deploy command line accepts --since in any position and rejects bad forms", () => {
+  expect(parseDeployArgs(["--since", "abc1234"])).toEqual({
+    force: false,
+    envFilePath: DEFAULT_ENV_FILE,
+    allowDirty: false,
+    allowMissing: false,
+    since: "abc1234",
+  })
+  expect(
+    parseDeployArgs([
+      ENV_FILE,
+      "--force",
+      "--since",
+      "abc1234",
+      ALLOW_DIRTY_FLAG,
+      "--allow-missing-migrations",
+    ]),
+  ).toEqual({
+    force: true,
+    envFilePath: ENV_FILE,
+    allowDirty: true,
+    allowMissing: true,
+    since: "abc1234",
+  })
+  expect(() => parseDeployArgs(["--since"])).toThrow("--since needs a commit id")
+  expect(() => parseDeployArgs(["--since", ""])).toThrow("--since needs a commit id")
+  expect(() => parseDeployArgs(["--since", "--force"])).toThrow("--since needs a commit id")
+  expect(() => parseDeployArgs(["--since", "abc", "--since", "def"])).toThrow(
+    "--since may be given only once",
+  )
+  expect(() => parseDeployArgs(["--since=abc"])).toThrow("Unknown option --since=abc")
+})
+
+Deno.test("planScopeFromTargets maps affected targets to enabled Compose services", () => {
+  const base = { SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app" }
+  expect(planScopeFromTargets(new Set(["api", "spa", "admin", "mpa"]), base)).toEqual({
+    kind: "full",
+  })
+  expect(planScopeFromTargets(new Set(["engine"]), base)).toEqual({ kind: "host-only" })
+  expect(planScopeFromTargets(new Set(["spa"]), base)).toEqual({
+    kind: "images",
+    services: ["spa", "sourcemaps"],
+    hasApi: false,
+  })
+  expect(planScopeFromTargets(new Set(["spa"]), { ...base, SPA: "false" })).toEqual({
+    kind: "host-only",
+  })
+  expect(planScopeFromTargets(new Set(["api"]), base)).toEqual({
+    kind: "images",
+    services: ["api", "worker", "migrate"],
+    hasApi: true,
+  })
+  expect(planScopeFromTargets(new Set(["admin"]), base)).toEqual({ kind: "host-only" })
+  expect(planScopeFromTargets(new Set(["admin"]), { ...base, COMPOSE_PROFILES: "admin" })).toEqual({
+    kind: "images",
+    services: ["admin"],
+    hasApi: false,
+  })
+  expect(planScopeFromTargets(new Set(["mpa"]), base)).toEqual({ kind: "host-only" })
+  expect(
+    planScopeFromTargets(new Set(["mpa"]), { ...base, COMPOSE_PROFILES: "files, mpa" }),
+  ).toEqual({
+    kind: "images",
+    services: ["mpa"],
+    hasApi: false,
+  })
+})
+
+Deno.test("needsChangelog is true only when the mpa profile is on and the mpa image is built", () => {
+  const withMpa = { COMPOSE_PROFILES: "mpa" }
+  const withoutMpa = { COMPOSE_PROFILES: "admin" }
+  expect(needsChangelog(withMpa, { kind: "full" })).toBe(true)
+  expect(needsChangelog(withMpa, { kind: "images", services: ["mpa"], hasApi: false })).toBe(true)
+  expect(needsChangelog(withMpa, { kind: "images", services: ["spa"], hasApi: false })).toBe(false)
+  expect(needsChangelog(withMpa, { kind: "host-only" })).toBe(false)
+  expect(needsChangelog(withoutMpa, { kind: "full" })).toBe(false)
+  expect(needsChangelog(withoutMpa, { kind: "images", services: ["mpa"], hasApi: false })).toBe(
+    false,
+  )
+})
+
+Deno.test("planDeploy omits image builds, migrations and compose up for a host-only scope", () => {
+  const steps = planDeploy(
+    { SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app" },
+    ENV_FILE,
+    "a".repeat(40),
+    false,
+    { kind: "host-only" },
+  )
+  expect(steps.map((step) => step.label)).toEqual([
+    "Copying files",
+    `Copying ${ENV_FILE} to infra/envs/.env`,
+    "Holding the engine",
+    "Switching to the new files",
+    "Reloading the engine units",
+  ])
+  expect(steps[2].end?.label).toBe("Releasing the engine")
+})
+
+Deno.test("planDeploy builds only named services and skips migrations when api is unaffected", () => {
+  const spaSteps = planDeploy(
+    { SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app" },
+    ENV_FILE,
+    "a".repeat(40),
+    false,
+    { kind: "images", services: ["spa", "sourcemaps"], hasApi: false },
+  )
+  expect(spaSteps.map((step) => step.label)).not.toContain("Checking migrations")
+  expect(spaSteps.map((step) => step.label)).not.toContain("Migrating the database")
+  const spaBuild = spaSteps.find((step) => step.label === "Building the app")!
+  expect(spaBuild.args.at(-1)).toContain("task compose build spa sourcemaps")
+  const spaStart = spaSteps.find((step) => step.label === "Starting the app")!
+  expect(spaStart.args.at(-1)).toContain("task compose up -d")
+
+  const apiSteps = planDeploy(
+    { SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app" },
+    ENV_FILE,
+    "a".repeat(40),
+    false,
+    { kind: "images", services: ["api", "worker", "migrate"], hasApi: true },
+  )
+  expect(apiSteps.map((step) => step.label)).toContain("Checking migrations")
+  expect(apiSteps.map((step) => step.label)).toContain("Migrating the database")
+  const apiBuild = apiSteps.find((step) => step.label === "Building the app")!
+  expect(apiBuild.args.at(-1)).toContain("task compose build api worker migrate")
 })
 
 /**

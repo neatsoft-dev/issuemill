@@ -588,6 +588,9 @@ CREATE TABLE subscriptions (
     active_since TIMESTAMPTZ,
     -- When the provider first reported this subscription canceled; any other status clears it.
     canceled_at TIMESTAMPTZ,
+    -- Whether the provider reports this subscription on the founding rate. Added last by
+    -- migration t_2027_01_02_100223_billing_founding_places.sql.
+    founding BOOLEAN DEFAULT FALSE NOT NULL,
     CONSTRAINT subscriptions_status_check CHECK (status BETWEEN 1 AND 6),
     CONSTRAINT subscriptions_provider_event_rank_check CHECK (provider_event_rank BETWEEN 1 AND 3),
     CONSTRAINT subscriptions_past_due_since_check
@@ -2949,7 +2952,9 @@ CREATE TABLE queue_projects (
     -- Restart a failed main push build once on a known passing fault before filing a fix.
     restart_main BOOLEAN NOT NULL DEFAULT FALSE,
     -- The checks that stay red until a named person approves a PR's head.
-    approval_checks TEXT[] NOT NULL DEFAULT '{}'
+    approval_checks TEXT[] NOT NULL DEFAULT '{}',
+    -- The deno task name for local trunk-based landings; NULL when disabled.
+    trunk_check TEXT
 );
 
 -- The mirror views that read the new engine's tables too (migrations
@@ -4654,3 +4659,21 @@ CREATE INDEX weekly_message_ideas_by_issue ON weekly_message_ideas (lower(issue)
 CREATE INDEX weekly_message_ideas_pending_sync
     ON weekly_message_ideas (id)
     WHERE sync_status = 'pending';
+
+-- A limited founding rate. One row is one place not available: held while its checkout is open,
+-- kept for good once the subscription has been active (`settled_at`). `checked_at` is when the
+-- release job last looked and kept it, so kept rows go to the back of its queue.
+-- See migration t_2027_01_02_100223_billing_founding_places.sql.
+CREATE TABLE billing_founding_places (
+    id UUID PRIMARY KEY,
+    plan_id VARCHAR(64) NOT NULL,
+    group_id UUID REFERENCES groups(id) ON DELETE SET NULL,
+    checkout_ids TEXT[] NOT NULL DEFAULT '{}',
+    checkout_key TEXT,
+    expires_at TIMESTAMPTZ NOT NULL,
+    subscription_id TEXT UNIQUE,
+    settled_at TIMESTAMPTZ,
+    checked_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    UNIQUE (plan_id, group_id)
+);

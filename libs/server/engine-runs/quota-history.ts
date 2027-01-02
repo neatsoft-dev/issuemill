@@ -49,6 +49,32 @@ export interface QuotaObservation {
 }
 
 /**
+ * Whether `account`'s shared timeline holds a confirmed refill that blocks a reading whose weekly
+ * reset is `resetsAt` (`null` for a missing window or reset). Acquires {@link QUOTA_LOCK} in the
+ * caller's transaction, so callers must take any `engine_usage` row lock first.
+ */
+export async function refillBlocks(
+  tx: postgres.TransactionSql,
+  account: string,
+  pool: string,
+  resetsAt: Date | null,
+): Promise<boolean> {
+  const [identity] = await tx<{ provider: number; subscription: string }[]>`
+    SELECT provider, COALESCE(quota_primary, account) AS subscription
+      FROM engine_accounts WHERE account = ${account}`
+  if (!identity) return false
+  const { provider, subscription } = identity
+  const timeline = `${provider}:${subscription}:${pool}`
+  await tx`SELECT pg_advisory_xact_lock(${QUOTA_LOCK}, hashtext(${timeline}))`
+  const [found] = await tx`
+    SELECT 1 FROM engine_quota_history
+     WHERE provider = ${provider} AND subscription = ${subscription} AND pool = ${pool}
+       AND refill AND (resets_at IS NULL OR ${resetsAt}::timestamptz IS NULL OR ${resetsAt} <= resets_at)
+     LIMIT 1`
+  return found !== undefined
+}
+
+/**
  * Adds `reading` to the timeline of its account's subscription, in the caller's transaction. An
  * account that is not on offer has no verified identity, so nothing is written. An equal ordinary
  * reading within {@link QUOTA_GAP_MS} extends the latest row. A refill starts its own row so
@@ -84,6 +110,17 @@ export async function recordQuota(
     const elapsed = at.getTime() - latest.lastAt.getTime()
     if (elapsed < 0 || (elapsed === 0 && (latest.refill || refill))) return false
     if (latest.refill && latestReset !== undefined && reset === undefined) return false
+    if (
+      reset === undefined && latestReset !== undefined &&
+      (source === QuotaSource.RunStream || source === QuotaSource.HostFiles)
+    ) {
+      const [refilled] = await tx`
+        SELECT 1 FROM engine_quota_history
+         WHERE provider = ${provider} AND subscription = ${subscription} AND pool = ${pool}
+           AND refill AND (resets_at IS NULL OR resets_at >= ${latest.resetsAt})
+         LIMIT 1`
+      if (refilled) return false
+    }
     const equal = latest.percent === percent && latestReset === reset
     if (!refill && equal && elapsed <= QUOTA_GAP_MS) {
       await tx`

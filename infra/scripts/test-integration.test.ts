@@ -134,3 +134,14 @@ Deno.test("runs every integration test when a file of the account shim's run cha
     ]
   ) expect(runsAll(path)).toBe(true)
 })
+
+Deno.test("runs every integration test when a database or rollback script changes", () => {
+  for (
+    const path of [
+      `infra/scripts/db-schema.ts`,
+      `infra/scripts/db-migrate.ts`,
+      `infra/scripts/migration-run.ts`,
+      `infra/scripts/rollback-newsletter.sh`,
+    ]
+  ) expect(runsAll(path)).toBe(true)
+})

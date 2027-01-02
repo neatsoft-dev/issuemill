@@ -1229,3 +1229,60 @@ Deno.test(`holdsStart returns empty held when a closed blocker is not replaced`,
   const result = await holdsStart(github, ONE, [TWO], waitFacts(moving([item(ONE)]), blockers({})))
   expect(result).toEqual({ held: [] })
 })
+
+Deno.test(`releaseWaiting releases a waiting needs-consumer item when readNamed finds an open unqueued blocker`, async () => {
+  const rows = rowsOf(waiting(ONE, TWO))
+  const facts = moving([...rows.items.values()], { needsConsumer: new Set([ONE.toLowerCase()]) })
+  const states = blockers({ [TWO]: CLOSED, [THREE]: open(`needs-consumer`) })
+  await released(rows, facts, states, new Map(), { [ONE]: { links: [THREE] } })
+  expect(rows.items.get(ONE)?.status).toBe(QueueStatus.Queued)
+  expect(lastFailed.has(ONE)).toBe(false)
+})
+
+Deno.test(`releaseWaiting releases a waiting needs-consumer item when a closed blocker is replaced by an open unqueued blocker`, async () => {
+  const fake = fakeGh()
+  fake.views.set(THREE, fake.view(issue(3, [`needs-consumer`]), `acme/shop`))
+  const row = waiting(ONE, TWO)
+  const rows = rowsOf(row)
+  const { github } = replacedGh(
+    { [TWO]: CLOSED, [THREE]: open(`needs-consumer`) },
+    { [TWO]: { comments: OWNER_REPLACED(`Superseded by ${THREE}`) } },
+    fake,
+  )
+  const done = await releaseWaiting(
+    github,
+    rows,
+    waitFacts(
+      moving([...rows.items.values()], { needsConsumer: new Set([ONE.toLowerCase()]) }),
+      blockers({ [TWO]: CLOSED }),
+    ),
+  )
+  expect(row.status).toBe(QueueStatus.Queued)
+  expect(done.facts.blockers.failed.has(ONE)).toBe(false)
+})
+
+Deno.test(`holdsStart does not hold a needs-consumer unblock item wanted by a needs-consumer root`, async () => {
+  const fake = fakeGh()
+  fake.views.set(TWO, fake.view(issue(2, [`needs-consumer`]), `acme/shop`))
+  const row = item(ONE, { source: `unblock:${THREE}` })
+  const facts = waitFacts(
+    moving([row], { needsConsumer: new Set([ONE.toLowerCase(), THREE.toLowerCase()]) }),
+    blockers({}),
+  )
+  const { github } = replacedGh({ [TWO]: open(`needs-consumer`) }, {}, fake)
+  const result = await holdsStart(github, ONE, [TWO], facts)
+  expect(result).toEqual({ held: [] })
+})
+
+Deno.test(`holdsStart holds a needs-consumer unblock item wanted by a real root on an open unqueued blocker`, async () => {
+  const fake = fakeGh()
+  fake.views.set(TWO, fake.view(issue(2, [`needs-consumer`]), `acme/shop`))
+  const row = item(ONE, { source: `unblock:${THREE}` })
+  const facts = waitFacts(
+    moving([row], { needsConsumer: new Set([ONE.toLowerCase()]) }),
+    blockers({}),
+  )
+  const { github } = replacedGh({ [TWO]: open(`needs-consumer`) }, {}, fake)
+  const result = await holdsStart(github, ONE, [TWO], facts)
+  expect(result).toEqual({ held: [TWO] })
+})

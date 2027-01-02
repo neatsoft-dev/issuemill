@@ -654,7 +654,6 @@ describe(`A Limits page's live switches`, () => {
       queued: 0,
       running: 0,
       needsYou: 0,
-      account: null,
       group: null,
       spend7Micros: 0,
     }]
@@ -780,7 +779,6 @@ describe(`The Limits page's writes`, () => {
         needsYou: 0,
         spend7Micros: 0,
         live: false,
-        account: `personal`,
         group: null,
       },
       {
@@ -791,7 +789,6 @@ describe(`The Limits page's writes`, () => {
         needsYou: 0,
         spend7Micros: 0,
         live: false,
-        account: `personal`,
         group: null,
       },
     ]
@@ -823,7 +820,6 @@ describe(`The Limits page's writes`, () => {
         needsYou: 0,
         spend7Micros: 0,
         live: false,
-        account: `personal`,
         group: null,
       },
       {
@@ -834,7 +830,6 @@ describe(`The Limits page's writes`, () => {
         needsYou: 0,
         spend7Micros: 0,
         live: false,
-        account: `personal`,
         group: null,
       },
     ]

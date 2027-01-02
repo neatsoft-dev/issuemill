@@ -37,42 +37,47 @@ the dispatcher makes the merge pass's GitHub reads over HTTP in its own process
 Writes and every other read stay on `gh`, as do all reads without the token. An unchanged REST
 answer is reused by its ETag, which costs no quota.
 
+A repository's open issues are read over REST with `gh api`, token or not, not with `gh issue list`,
+which costs GraphQL points each time. The owner's issues for planning and the issues for "Waiting on
+you" come from that one read, pull requests dropped from it. Over HTTP each page is kept with its
+ETag and its link to the next page, and a list that fails on any page fails as a whole.
+
 ### When GitHub's requests run out
 
 GitHub gives the account 5,000 REST requests and 5,000 GraphQL points an hour, shared by the engine,
 its runs and every other session. Each has its own pause, and one never stops the other.
 
-When a GraphQL call reports a primary rate limit, the GitHub adapter checks
-`gh api rate_limit` once for concurrent failures. If GraphQL has no calls left and the reset
-falls within the next day, the error names the command and the UTC retry time. That adapter
-skips `gh issue`, `gh pr`, `gh search prs` and `gh api graphql` until then, over HTTP too.
-Handoffs wait without caching an answer if checks hit that limit or their
-deadline expires while the probe is running. Restarting the process or creating
-another adapter starts with no recorded reset.
+The client reads `x-ratelimit-remaining` and `x-ratelimit-reset` from every answer it gets over
+HTTP, REST's and GraphQL's apart (`libs/server/engine-queue/github-rest.ts`). The headers are the
+authority: `gh api rate_limit` can disagree with them, so nothing asks it. Once an answer says none
+is left, that resource is paused until the reset, and a call fails without leaving the machine.
+For GraphQL these are `gh issue`, `gh pr`, `gh search prs` and `gh api graphql`, and the error names
+the command and the UTC retry time. For REST they are `gh api`, `gh run` and `gh label`, which fail
+as GitHub's own refusal does, so a pull request whose reads were skipped is held, never merged.
+Handoffs wait without caching an answer if checks hit the limit.
 
-For REST, the client reads `x-ratelimit-remaining` and `x-ratelimit-reset` from every answer it gets
-over HTTP (`libs/server/engine-queue/github-rest.ts`). Once an answer says none is left, every REST
-call of the dispatcher, `gh api`, `gh run` and `gh label`, fails until the reset without leaving the
-machine. Another process, or a restarted one, learns of it from its own first refusal. It fails
-as GitHub's own refusal does, so a pull request whose reads were skipped is held, never merged. `gh`
-prints no headers, so when a call through `gh` is refused, `gh api rate_limit` has to confirm that
-no REST request is left. A secondary rate limit starts no pause.
+`gh` prints no headers, so a refused call through it starts a pause of one minute. Each further
+refusal doubles it, to at most 5 minutes, and a call that succeeds sets it back to one minute.
+Refusals of calls sent together count once. A secondary rate limit starts no pause. A restarted
+process knows of no pause until its first refusal.
 
-With fewer than 1,000 REST requests left (`REST_LOW`), the rest is kept for merges until the reset:
-no full [gate sweep](queue-pass.md) starts, while the searches owed to a waiting merge go on, and
-the [transcript import](engine-import.md#pr-stats) asks GitHub nothing.
+With fewer than 1,000 REST requests or GraphQL points left (`REST_LOW`), the rest is kept for merges
+until the reset: no full [gate sweep](queue-pass.md) starts, while the searches owed to a waiting
+merge go on, and the [transcript import](engine-import.md#pr-stats) asks GitHub nothing.
 
 Each poll keeps the shortage in the `tick_push_marks` row `github_rest`
-(`libs/server/engine-queue/github-outage.ts`) and clears it at the reset. The import reads it, and
-Now shows "GitHub requests are used up until 06:20" from it. The owner gets one push of kind notice
-per outage, tried again every 5 minutes if it did not go out. The push for
-[failed `gh` reads](queue-pushes.md#trouble-pushes) is not sent meanwhile.
+(`libs/server/engine-queue/github-outage.ts`) and clears it at the reset. The import reads it. Only
+used-up REST requests make Now show "GitHub requests are used up until 06:20" and send the owner one
+push of kind notice per outage, tried again every 5 minutes if it did not go out. The push for
+[failed `gh` reads](queue-pushes.md#trouble-pushes) is not sent while REST is used up. A pause
+started without headers has no known reset, so nothing names one: Now says nothing of it, and the
+push, which then names none, goes out only if calls are still refused 5 minutes after the first
+refusal. Headers that arrive before that give the one push its time.
 
 The dispatcher logs each upcoming reset, GraphQL's and REST's, once. On the first poll at or after
 reset it requests a fresh pass, subject to the usual slot and rest limits. If a pass is running,
 one follow-up waits for it to finish. The new pass reads overlap again, so an unreadable dependency
-still prevents a start. Stopping a handoff check leaves the shared quota probe available to other
-callers.
+still prevents a start.
 
 ### Outages and the merge chain
 
@@ -387,13 +392,19 @@ refusal, is `refused by its provider (usage limit or sign-in), no attempt spent`
 Every account's usage comes from its runs. Claude Code writes a `rate_limit_event` line to each
 run's stream, with the five-hour (`five_hour`) and seven-day (`seven_day`) windows of the account
 the run signs in as: each window's utilization (a fraction, 1 being the limit) and its reset time
-in unix seconds. Reading the stream (`stream.ts`), the run stores the last such line of each read
-as its account's row of `engine_usage`, in the same transaction as the rest of the read
-(`saveIngest`): `session` and `weekly` in whole percent, `session_resets_at` and `weekly_resets_at`,
-and `read_at`, the read's time. The event may leave a window out; then the stored window stays
-while its reset time is still ahead, and reads 0 with no reset time after. The event carries no
-time, so an older reading read late cannot overwrite a newer one: a reading whose window resets
-before the stored one, or at the same time with a lower percent, leaves the row as it is.
+in unix seconds. Reading the stream (`stream.ts`), the run stores the newest dated line (or last
+undated line when none is dated) of each read as its account's row of `engine_usage`, in the same
+transaction as the rest of the read (`saveIngest`): `session` and `weekly` in whole percent,
+`session_resets_at` and `weekly_resets_at`, and `read_at`. The event may leave a window out; then
+the stored window stays while its reset time is still ahead, and reads 0 with no reset time after.
+When a run-stream event carries an explicit ISO-8601 timestamp with timezone (`timestamp`, then
+`written_at`) or a Codex host-file event carries `timestamp`, that time dates `engine_usage` and
+`engine_quota_history`, so a delayed sample cannot overwrite a newer reading or refill. Timestamps
+ahead of the host clock are not trusted as dated: run streams treat them as undated, and host
+files skip them. Undated host files are skipped. An undated stream event
+is rejected whenever the account's shared quota timeline holds a refill whose reset covers the
+reading (including a missing window or reset), while undated stream events with no covering refill
+still save using ingestion time. Tool event timestamps (`run_events.at`) always use ingestion time.
 
 Every Claude account of a live project also has a fallback ([When a pass runs](#when-a-pass-runs)):
 a one-turn ping that reports the same event, written the same way.

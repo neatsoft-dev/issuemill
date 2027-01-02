@@ -44,10 +44,9 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
   step is a child, file it in the library's repository with this issue's labels minus
   `in-progress`/`origin-*` (and milestone, if the library has it), its body naming its dependency floors
   ("A library child"), link this issue `--blocked-by` it, build only the child and end `waiting`.
-- File as `issuemill` (`issues` skill) with `--label origin-agent` (drop if refused). First find
-  the newest open issue changing the same source module, skipping `manual`, `needs-decision`,
-  `p4-low` and `p5-someday`. Link to that match with `agent-run link <new> --blocked-by <open>`.
-  Ignore translation catalogs, routes, the nav and shared docs.
+- File as `issuemill` (`issues` skill) with `--label origin-agent` (drop if refused). Link
+  `agent-run link <new> --blocked-by <open>` only when it needs another issue's code, data or
+  decision; Neighbours covers overlapping open PRs.
 
 ### In the brief before an implementer starts
 
@@ -142,13 +141,14 @@ or `preact-components` type.
 - The `implementer` runs on `sonnet`, in Antigravity on `Gemini Helium (Medium)`;
   `preact-components`, auth, crypto, secrets, billing and `implementer-xhigh` keep `opus` (`pro`).
   Prefer a reviewer of another vendor signed in for the repo's account.
-- Right before each review round, merge `origin/main` into the PR branch (a merge commit). Resolve
-  each file `git diff --name-only --diff-filter=U` lists before staging, never `git add -A` first;
-  a translation catalog key by key: main's file, then only this PR's keys. Clean or not, run the
-  repo's generators and the check, type-check each file either side changed,
-  push and run `engine-facts <pr> <facts-file> --worktree <the PR's worktree>`, which
-  rewrites the Facts block with each command's literal output at the head and refuses an unbacked
-  or stale claim: fix, rerun until it exits 0, before any reviewer.
+- Before a review round, merge `origin/main` (merge commit) only on a conflict, a file
+  `origin/main` also changed, a red check fixed on `origin/main`, or either side changing a
+  generator input, generated file or size-budgeted artifact. Resolve each
+  `git diff --name-only --diff-filter=U` file before staging (never `git add -A` first), catalogs
+  key by key (main's file, then this PR's keys). After a merge, run generators, check and
+  type-check files either side changed. Always push and run
+  `engine-facts <pr> <facts-file> --worktree <the PR's worktree>` until exit 0 before any
+  reviewer (rewrites Facts, refuses unbacked/stale claims).
 - Before review, verify each added test's red assertion in `New tests` and `git grep` for
   missing siblings. Gaps → implementer first.
 - Give each reviewer `Siblings`. Ask: “Compared with the diff, which row is missing?”

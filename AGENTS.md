@@ -45,7 +45,11 @@ deno task test:integration tests/integration/db.integration.test.ts  # one, need
 ```
 
 Between edits, start with `deno task test:affected <changed app or library files>` when available.
-Static imports can miss runtime reads. Run `deno task check` before review.
+Static imports can miss runtime reads. In `neatsoft-dev/issuemill`, CI runs the full check: nobody
+runs `deno task check` or a `FULL_CHECK=1` push on a workstation here, a lead's check before review
+included, because GitHub's `ci` workflow runs every unit test a pull request can affect and a red
+one blocks the merge. Keep scoped tests (`deno task test` / `deno task test:affected`),
+`deno task guards`, format, lint and types local before review.
 
 [docs/development.md](docs/development.md) lists every task.
 

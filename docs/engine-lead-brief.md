@@ -180,9 +180,10 @@ as described above.
 
 - **One-PR steps.** One run on a multi-PR issue costs several times as much and still leaves work
   undone.
-- **Linking an issue to an open one on the same module.** Two PRs built on one module at once
-  conflict after review; the excluded labels are left out because a link would pull that later
-  work ahead of the issue.
+- **Linking a new issue only for a real prerequisite.** Same-module auto-linking built long chains
+  of unrelated issues that waited for each other; overlapping open PRs are already covered by
+  Neighbours and `merge-green`. Link a new issue with `--blocked-by` only when it needs another
+  issue's code, data or decision.
 - **Recording a blocker with `agent-run link`.** No later run pays to find it again.
 - **Dependency floors in a library child.** A release past the app's pin carries every floor the
   library raised since that pin, and an app that cannot take one wakes on the release with nothing
@@ -204,8 +205,9 @@ as described above.
 - **Facts checked, measured scope, tests to run, tables of states and live-tick cases.** A wrong
   fact, a guessed scope, a test the brief did not name or a state it left out returns from review
   or CI as a full extra round. Unit tests alone miss the e2e, integration and smoke tests a change
-  touches, and those folders alone miss the unit test beside a changed module. `engine-facts` writes
-  the literal output at the head, because the reviewer checks what
+  touches, and those folders alone miss the unit test beside a changed module. `engine-facts`
+  keeps the last 3 lines (or 300 characters) of each passed check and up to 40 lines of each
+  failure at the head, saving full output privately, because the reviewer checks what
   ran there, never a transcription. It refuses a failed or empty fact, and `(fact: none)`
   under Checks, because wrong or empty evidence costs a review round. A facts line written when the
   fact is checked, with the search that found it, keeps a narrow grep or a forgotten fact from
@@ -284,13 +286,15 @@ as described above.
   finished subagent resumes it in the background, and the run parks before its result lands. The
   headless rule (`HEADLESS_RULE` in `libs/server/engine-runs/claude-args.ts`) tells every run so,
   so the brief need not repeat it.
-- **Merging `origin/main` before each review round.** Main moves while the implementer works, and a
-  conflict found after the gate costs a fix round and a second review. A file never opened before
+- **Merging `origin/main` before a review round only when needed.** Unconditional merges wasted a
+  push, CI run and new facts: 196 of 296 recent merges had no conflict and no shared file. Merge
+  `origin/main` before a review round only when there is a conflict, `origin/main` changed a file
+  this branch changes, a red check is already fixed on `origin/main`, or either side changed a
+  generator input, a generated file or a size-budgeted artifact. A file never opened before
   `git add -A` is committed with its conflict markers, and a textual union of a translation
-  catalog leaves orphan lines and keys main renamed. A clean merge broke five
-  preact-components PRs since the last lessons retro (a generated file lost a class, main used an
-  import the PR removed, a bundle outgrew its ceiling), each found one red pipeline later
-  ([#1443](https://github.com/spy4x/issuemill/issues/1443)).
+  catalog leaves orphan lines and keys main renamed. The fourth case still catches the generated
+  file, import and bundle regressions seen in
+  [#1443](https://github.com/spy4x/issuemill/issues/1443).
 - **Reviewers judge the diff only.** The lead waits on them in the foreground, so their CI wait
   becomes run time; the whole suite can outlast a review's deadline.
 - **The gate-passed comment.** Its marker lets the tick merge the PR on green even when the run's

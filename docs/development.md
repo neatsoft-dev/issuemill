@@ -130,6 +130,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `bench:mixed-load`           | Measures agent jobs per hour and desktop latency per CPU setting ([results](mixed-load.md))      |
 | **Other**                    |                                                                                                 |
 | `approval:css`               | Rebuilds the styles of the page that approves an app, after its markup or the theme changes     |
+| `i18n:pending`               | Lists pending translations by language; `--strict` exits 1 when any remain ([i18n](../i18n/TRANSLATING.md)) |
 | `i18n:stamp`                 | Records which English each translation was made from ([i18n](../i18n/TRANSLATING.md))           |
 | `video:admin`                | Records the website's admin panel video from a local stack                                      |
 | `demo-video`                 | Records the home page's demo video into `media/demo`                                            |
@@ -195,7 +196,8 @@ Name one or more changed files relative to the repository root. Deno follows dir
 imports in every permission group without type-checking. A preview with no matching tests fails.
 Missing files, configuration, fixtures and paths outside supported app and library sources trigger
 a full unit run. The preview can miss tests that read a file or start a process at runtime.
-Keep the usual `deno task guards` and `deno task check` before review.
+Run `deno task guards`, format, lint and types before review. CI runs the full check on the pull
+request.
 
 `deno task affected --base <commit>` names the deployed parts (`api`, `spa`, `admin`, `mpa`,
 `engine`) that the commits since `<commit>` touch, so later steps can skip the others. A path it

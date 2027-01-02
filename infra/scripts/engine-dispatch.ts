@@ -346,10 +346,17 @@ export function tickCommands(env: EnvReader, spawn?: CommandSpawner, request = f
   const token = env.get(`GH_TOKEN`)
   let retryAt = 0
   const rest = restAllowance()
-  const exec = token ? githubHttp(run, { token, fetch: request, allowance: rest }) : run
-  const gh = ghCli(exec, undefined, (reset) => {
-    retryAt = reset
-  }, rest)
+  const graphql = restAllowance(`graphql`)
+  const exec = token ? githubHttp(run, { token, fetch: request, allowance: rest, graphql }) : run
+  const gh = ghCli(
+    exec,
+    undefined,
+    (reset) => {
+      retryAt = reset
+    },
+    rest,
+    graphql,
+  )
   // Its read of main's tip is a REST call too.
   const restRun = pausedRest(run, rest)
   const github = withLocalGit(
@@ -357,7 +364,13 @@ export function tickCommands(env: EnvReader, spawn?: CommandSpawner, request = f
     (argv, options) => (argv[0] === `gh` ? restRun : run)(argv, options),
     console.error,
   )
-  return { run, github, graphqlReset: () => retryAt, rest }
+  // GraphQL's low mark holds back the same work as REST's; only used-up REST requests are announced.
+  const shortage = () => {
+    const core = rest.shortage()
+    const points = core?.usedUp ? null : graphql.shortage()
+    return points ? { reset: points.reset, usedUp: false } : core
+  }
+  return { run, github, graphqlReset: () => retryAt, rest, shortage }
 }
 
 /** Runs the dispatcher until `signal` aborts and answers the exit code. */
@@ -379,7 +392,7 @@ export async function main(signal: AbortSignal): Promise<number> {
   // The CPU budget's own connection, so no pass waits for it and it waits for no pass.
   const cpuSql = createHostSql(processEnv, 1)!
   return await runDispatcher(signal, { sql, locks, mergeLocks, cpuSql }, async (updates) => {
-    const { run, github, graphqlReset, rest } = tickCommands(processEnv)
+    const { run, github, graphqlReset, rest, shortage } = tickCommands(processEnv)
     const scratch = {
       run,
       files: runtimeScratchFiles,
@@ -402,7 +415,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       conditions: hostConditionReads(),
       pins: pinBumper(scratch),
       scan: hostScan(processEnv),
-      restLow: () => rest.shortage() !== null,
+      restLow: () => shortage() !== null,
     }
     const bumper = releaseBumper(sql, { scratch, github: tick.github, fetch }, () => new Date())
     const tagger = releaseTagger(sql, { scratch, github: tick.github, fetch }, () => new Date())
@@ -437,7 +450,7 @@ export async function main(signal: AbortSignal): Promise<number> {
     const starter = hostStarter(locks, sql, home, tick.github)
     const outage = hostTickOutage(sql, push, () => new Date(), console.error)
     const githubOutage = hostGithubOutage(sql, {
-      shortage: rest.shortage,
+      shortage,
       push,
       now: () => new Date(),
       log: console.error,
@@ -502,7 +515,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       hostSeedSyncDeps(sql, tick.github, console.log, signal),
     )
     const libraryUpgrades = hourlyLibraryUpgrades(
-      hostLibraryUpgradeDeps(sql, tick.github, console.log, signal),
+      hostLibraryUpgradeDeps(sql, tick.github, scratch, console.log, signal),
     )
     // An install takes minutes, so no pass waits for it.
     const libraryUnlinks = hourlyLibraryUnlinks(
@@ -553,7 +566,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       pass: async () => {
         for (const line of await sweep()) console.log(`sweep: ${line}`)
         await seedSyncs()
-        await libraryUpgrades()
+        libraryUpgrades.start()
         libraryUnlinks.start()
         // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
         return await startingPass(
@@ -575,6 +588,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       try {
         await dispatch(deps, stop)
       } finally {
+        await libraryUpgrades.idle()
         await libraryUnlinks.idle()
       }
     }

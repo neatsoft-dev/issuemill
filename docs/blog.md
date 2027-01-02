@@ -809,7 +809,8 @@ Nothing else lists the figures. The file exports:
   190 KB and break the website's Content Security Policy.
 - `fallback` (optional): `(props, t) => string`, the sentence the RSS feed shows instead.
 
-Its words go in `i18n/site/` under `PostFigure.<Tag>.*`, in every language. `CostCalculator.tsx`
+Its words go in `i18n/site/en.ts` under `PostFigure.<Tag>.*`; the translation pass before a release
+adds the other languages. `CostCalculator.tsx`
 is the example to copy, and `apps/mpa/post-figures.test.tsx` checks every file in the folder.
 
 ## Comments
