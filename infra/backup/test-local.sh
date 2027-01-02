@@ -12,7 +12,9 @@ POSTGRES_IMAGE=$(sed -n '/^ *- POSTGRES_IMAGE=/{s///p;q;}' infra/compose/compose
 [ -n "$POSTGRES_IMAGE" ] || { echo "FAILED: compose.shared.yml names no POSTGRES_IMAGE"; exit 1; }
 
 NAME="backup-test-$(date +%s)-$$"
+STAGE=""
 cleanup() {
+  [ -z "${STAGE:-}" ] || find "${STAGE:?}" -delete
   "$ENGINE" rm --force --volumes "$NAME-run" "$NAME-db" >/dev/null 2>&1 || true
   "$ENGINE" network rm "$NAME" >/dev/null 2>&1 || true
   "$ENGINE" image rm "$NAME" >/dev/null 2>&1 || true
@@ -29,6 +31,10 @@ bash infra/scripts/without-slot.sh "$ENGINE" run --detach --name "$NAME-db" \
   -e PGHOST="$NAME-db" -e PGUSER=postgres -e PGPASSWORD=backup-test \
   -e BACKUP_CMD=backup -e MIGRATIONS_DIR=/tmp/migrations \
   --entrypoint bash "$NAME" /tmp/restore.test.sh >/dev/null
-"$ENGINE" cp infra/backup/restore.test.sh "$NAME-run:/tmp/restore.test.sh"
-"$ENGINE" cp libs/server/db/migrations "$NAME-run:/tmp/migrations"
+STAGE=$(mktemp -d)
+cp infra/backup/restore.test.sh "$STAGE/restore.test.sh"
+cp -r libs/server/db/migrations "$STAGE/migrations"
+chmod -R a+rX "$STAGE"
+"$ENGINE" cp "$STAGE/restore.test.sh" "$NAME-run:/tmp/restore.test.sh"
+"$ENGINE" cp "$STAGE/migrations" "$NAME-run:/tmp/migrations"
 "$ENGINE" start --attach "$NAME-run"
