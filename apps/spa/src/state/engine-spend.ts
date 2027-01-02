@@ -1,6 +1,7 @@
 import { signal } from "@preact/signals"
 import type { EngineSpend } from "@domain/engine"
 import type { DateRange } from "@spy4x/time/date"
+import { createReadLifetime } from "@spy4x/realtime/read-cache"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
 import { createDataAge } from "./data-age.ts"
@@ -65,15 +66,13 @@ export function createEngineSpendStore(
   let key: string | null = null
   /** The key of the ask whose spend, or copy, is shown. */
   let shown: string | null = null
-  let opened = 0
-  const isOpen = () => opened > 0
-  let reads = 0
+  const lifetime = createReadLifetime()
+  const isOpen = () => lifetime.isOpen
 
   async function refresh(): Promise<void> {
     if (!isOpen() || key === null) return
-    const read = ++reads
+    const current = lifetime.begin()
     const startedAt = Date.now()
-    const current = () => read === reads && opened > 0
     const asked = range
     const askedGroup = group
     const askedKey = key
@@ -125,7 +124,7 @@ export function createEngineSpendStore(
    * applies.
    */
   function open(asked: DateRange | null, selected: string | null = null): () => void {
-    opened++
+    const close = lifetime.open()
     if (group !== selected) reset()
     group = selected
     const next = group === null ? keyOf(asked) : `${keyOf(asked)}:${group}`
@@ -133,16 +132,11 @@ export function createEngineSpendStore(
     key = next
     range = asked
     void refresh()
-    let closed = false
-    return () => {
-      if (closed) return
-      closed = true
-      opened--
-    }
+    return close
   }
 
   function reset(): void {
-    reads++
+    lifetime.invalidate()
     refreshing.value = false
     range = null
     group = null
