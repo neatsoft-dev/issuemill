@@ -75,6 +75,13 @@ Deno.test(`a used-up allowance pushes once, also across a restart, and a new out
   expect(restarted.pushes).toHaveLength(1)
 })
 
+Deno.test(`used-up requests take their own reset over a later low mark's`, async () => {
+  const { poll, kept } = setup()
+  await poll(0, { reset: RESET + 60_000, usedUp: false })
+  await poll(1, usedUp)
+  expect(kept()).toEqual({ ...usedUp, pushed: true })
+})
+
 Deno.test(`the reset clears what is kept and tells open pages`, async () => {
   const { poll, marks, state } = setup()
   await poll(0, usedUp)

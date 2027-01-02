@@ -35,7 +35,7 @@
  * @module
  */
 import { type } from "arktype"
-import { abortable, delay } from "@std/async"
+import { delay } from "@std/async"
 import { isRepo } from "../../domain/engine/machine-names.ts"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { install, isOwnRef, issuemillRepo } from "@server/engine-settings/install.ts"
@@ -44,7 +44,7 @@ import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
 import { overlappingMigrations } from "./migration-overlap.ts"
 import { DiagnosticError, GhError } from "./failure.ts"
-import { pausedRest, plausibleReset, PRIMARY_LIMIT, restAllowance } from "./github-rest.ts"
+import { pausedRest, PRIMARY_LIMIT, restAllowance } from "./github-rest.ts"
 // `stale.ts` imports from here too; neither side uses the other's values before a call.
 import { byOwner } from "./stale.ts"
 
@@ -1698,7 +1698,6 @@ export const RAW_FILE = `Accept: application/vnd.github.raw+json`
 /** A UUID, the only part of a marker that goes into a search. */
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 
-const Quota = type({ resources: { graphql: { remaining: `0`, reset: `number.integer` } } })
 class GraphQLLimit extends DiagnosticError {}
 
 /** The {@link GitHub.overlaps} answers one client keeps before it starts over. */
@@ -1708,23 +1707,22 @@ export const MAX_OVERLAPS = 500
 const MAX_KNOWN_ISSUES = 500
 
 /**
- * {@link GitHub} over `gh`, with a shared reset time for calls using the same account. `rest` is the
- * account's REST allowance, which `githubHttp` keeps from the answers' headers.
+ * {@link GitHub} over `gh`, with a shared pause for calls using the same account. `rest` and
+ * `graphql` are the account's allowances, which `githubHttp` keeps from the answers' headers.
  */
 export function ghCli(
   execute: Exec,
   wait: (ms: number) => Promise<void> = delay,
   onGraphqlReset?: (reset: number) => void,
   rest = restAllowance(),
+  graphql = restAllowance(`graphql`),
 ): GitHub {
   const overlapping = new Map<string, Promise<boolean>>()
   // A number never turns from an issue into a pull request.
   const issues = new Set<string>()
-  let retryAt = 0
-  let probe: Promise<void> | undefined
   const restCall = pausedRest(execute, rest)
 
-  /** Only a failed GraphQL call and a matching REST reading can start a GraphQL hold. */
+  /** Only a GraphQL call GitHub refuses, or its headers, can start a GraphQL hold. */
   const exec: Exec = async (argv, options) => {
     const [, command, action] = argv
     const direct = command === `api` && action === `graphql`
@@ -1732,38 +1730,23 @@ export function ghCli(
     if (!direct && !search && command !== `issue` && command !== `pr`) {
       return restCall(argv, options)
     }
-    const limited = () =>
-      new GraphQLLimit(
+    const limited = () => {
+      onGraphqlReset?.(graphql.retryAt())
+      return new GraphQLLimit(
         `gh ${command} ${action}: GitHub GraphQL rate limited, retry at ${
-          new Date(retryAt).toISOString()
+          new Date(graphql.retryAt()).toISOString()
         }`,
       )
-    if (Date.now() < retryAt) throw limited()
+    }
+    if (Date.now() < graphql.retryAt()) throw limited()
+    const answered = graphql.sending()
     const out = await execute(argv, options)
+    if (out.success) answered(false)
     if (out.success || out.signal) return out
     const primary = direct ? PRIMARY_LIMIT : /GraphQL: API rate limit (?:already )?exceeded/i
     if (!primary.test(out.stderr)) return out
-    if (Date.now() < retryAt) throw limited()
-    probe ??= gh([`api`, `rate_limit`], Quota).then(({ resources }) => {
-      const reset = resources.graphql.reset * 1000
-      if (plausibleReset(reset)) {
-        retryAt = reset
-        onGraphqlReset?.(reset)
-      }
-    }).catch(() => {}).finally(() => {
-      probe = undefined
-    })
-    // An interrupted caller leaves the account-wide probe running for the others.
-    try {
-      await abortable(probe, options.signal)
-    } catch (error) {
-      if (command === `pr` && action === `checks`) {
-        throw new GraphQLLimit(`gh pr checks: interrupted while confirming GitHub quota`)
-      }
-      throw error
-    }
-    if (Date.now() < retryAt) throw limited()
-    return out
+    answered(true)
+    throw limited()
   }
 
   /** Runs `gh args`, checks each JSON document it prints (`lines`: one per line) against `shape`. */

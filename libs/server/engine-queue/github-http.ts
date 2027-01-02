@@ -399,14 +399,15 @@ function readOf(argv: readonly string[]): Read | null {
  * to `api.github.com` and is cut from every result.
  *
  * A REST answer is kept with its ETag, so an unchanged one costs no quota. `allowance` is told the
- * headers of each REST answer.
+ * headers of each REST answer, `graphql` those of each GraphQL one.
  */
 export function githubHttp(
   execute: Exec,
-  { token, fetch, allowance }: {
+  { token, fetch, allowance, graphql }: {
     token: string
     fetch: typeof globalThis.fetch
     allowance?: RestAllowance
+    graphql?: RestAllowance
   },
 ): Exec {
   if (!token) throw new Error(`githubHttp needs a GitHub token`)
@@ -449,11 +450,12 @@ export function githubHttp(
 
   const client = (signal: AbortSignal): Client => ({
     async ask(query, variables) {
-      const { status, text } = await send(
+      const { status, headers, text } = await send(
         new URL(`${API}/graphql`),
         { accept: JSON_ACCEPT, "content-type": `application/json` },
         { method: `POST`, body: JSON.stringify({ query, variables }), signal },
       )
+      graphql?.saw(headers)
       const wrong = complaint(status, text)
       if (wrong !== null) throw new Refused(wrong, text)
       return text

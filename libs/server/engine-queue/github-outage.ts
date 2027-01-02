@@ -59,7 +59,8 @@ export function githubOutage(deps: {
     const seen = deps.shortage()
     if (seen && (!kept || seen.reset > kept.reset || (seen.usedUp && !kept.usedUp))) {
       await save({
-        reset: Math.max(seen.reset, kept?.reset ?? 0),
+        // A used-up allowance ends at its own reset, not at a low mark's.
+        reset: seen.usedUp && !kept?.usedUp ? seen.reset : Math.max(seen.reset, kept?.reset ?? 0),
         usedUp: seen.usedUp || (kept?.usedUp ?? false),
         pushed: kept?.pushed ?? false,
       })

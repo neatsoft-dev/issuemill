@@ -61,9 +61,10 @@ function http(...answers: Answer[]) {
     return typeof answer === `function` ? await answer(one, init.signal!) : answer
   }) as typeof globalThis.fetch
   const allowance = restAllowance()
-  const exec = githubHttp(gh, { token: TOKEN, fetch, allowance })
+  const graphql = restAllowance(`graphql`)
+  const exec = githubHttp(gh, { token: TOKEN, fetch, allowance, graphql })
   const run = (...args: string[]) => exec([`gh`, ...args], { signal: NEVER })
-  return { exec, run, sent, ran, allowance }
+  return { exec, run, sent, ran, allowance, graphql }
 }
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -535,7 +536,6 @@ Deno.test(`#3356 GraphQL variables keep their types`, async () => {
 const NOW = 1_800_000_000_000
 const RESET = NOW / 1000 + 60
 const USED_UP = `API rate limit already exceeded for user ID 5.`
-const QUOTA = { resources: { graphql: { remaining: 0, reset: RESET } } }
 for (
   const [name, read, answer] of [
     [`a query answered 200`, tip, () => json({ errors: [{ message: USED_UP }] })],
@@ -557,21 +557,19 @@ for (
     const { exec, ran, sent } = http(
       answer(),
       answer(),
-      json(QUOTA),
       json({ default_branch: `main` }),
     )
     const resets: number[] = []
     const github = ghCli(exec, undefined, (reset) => resets.push(reset))
     const paused = /GitHub GraphQL rate limited, retry at/
     await Promise.all([1, 2].map(() => expect(read(github)).rejects.toThrow(paused)))
-    expect(resets).toEqual([RESET * 1000])
+    expect([...new Set(resets)]).toEqual([NOW + 60_000])
     await expect(github.mergeView(REF)).rejects.toThrow(paused)
     await expect(github.listIssues(REPO)).rejects.toThrow(paused)
     expect(await github.defaultBranch(REPO)).toBe(`main`)
     expect(sent.map(({ url }) => url.slice(API.length))).toEqual([
       `/graphql`,
       `/graphql`,
-      `/rate_limit`,
       `/repos/acme/shop`,
     ])
     expect(ran).toEqual([])
@@ -616,6 +614,25 @@ for (
     expect(allowance.shortage()).toBeNull()
   })
 }
+
+Deno.test(`a GraphQL refusal pauses GraphQL until the reset in its headers, not REST`, async () => {
+  using time = new FakeTime(NOW)
+  const refusal = { errors: [{ message: `API rate limit already exceeded for user ID 1` }] }
+  const { exec, sent, ran, allowance, graphql } = http(
+    json(refusal, 200, left(0, RESET + 600, `graphql`)),
+    json({ default_branch: `main` }),
+  )
+  let told = 0
+  const github = ghCli(exec, undefined, (reset) => told = reset, allowance, graphql)
+  const until = `retry at ${new Date((RESET + 600) * 1000).toISOString()}`
+  await expect(github.prStates([REF])).rejects.toThrow(until)
+  expect(told).toBe((RESET + 600) * 1000)
+  // Past any pause a refusal without headers would start.
+  time.tick(600_000)
+  await expect(github.listIssues(REPO)).rejects.toThrow(until)
+  expect(await github.defaultBranch(REPO)).toBe(`main`)
+  expect([sent.length, ran.length]).toEqual([2, 0])
+})
 
 Deno.test(`#3528 a mergeable read skipped while REST is paused stays unknown`, async () => {
   using _ = new FakeTime(NOW)
