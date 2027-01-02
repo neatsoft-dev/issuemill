@@ -950,11 +950,14 @@ Each pass, `deno task engine:update`:
    A commit already deployed or one that failed deployment twice is skipped.
 5. Fast-forwards to that exact commit, decrypts the prod env file (from `ENGINE_ENV_REPO` /
    `ENGINE_ENV_FILE_IN_REPO` into `infra/envs/.env.prod` at mode `0600` with no `.age` file copied
-   into the checkout, or via `deno task env:decrypt` when unset) and runs `deno task deploy`, which
-   reloads the units and restarts the dispatcher and the chat starter, and records the commit.
+   into the checkout, or via `deno task env:decrypt` when unset) and runs `deno task deploy`,
+   passing `--since <deployed>` when a deployed commit is recorded so unchanged images and
+   host-only deploys skip unneeded builds, which reloads the units and restarts the dispatcher and
+   the chat starter, and records the commit.
    When the first deploy exits 42 (`POSTGRES_UPGRADE_NEEDED`: an older Postgres major's data was
    never moved over, with no newer upgrade and no half-filled new directory), the pass runs
-   `deno task db:upgrade` once from the installation (60-minute limit) and then deploys once more;
+   `deno task db:upgrade` once from the installation (60-minute limit) and then deploys once more
+   without `--since` (a full deploy);
    a rollback, newer-version refusal, or incomplete upgrade exits 1 and never triggers an upgrade.
    If `db:upgrade` fails, the pass does not retry that commit and sends one urgent push,
    `issuemill: Postgres upgrade failed`.
