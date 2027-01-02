@@ -12,16 +12,17 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 BACKUP=${BACKUP_CMD:-$here/backup.sh}
-SCHEMA=${SCHEMA_FILE:-$here/../../libs/server/db/schema.sql}
+MIGRATIONS=${MIGRATIONS_DIR:-$here/../../libs/server/db/migrations}
 # Beside the script, in the checkout as in the image.
 END_ACCESS=$(dirname "$(command -v "$BACKUP")")/end-access.sql
 : "${PGHOST:?PGHOST is not set}" "${PGUSER:?PGUSER is not set}" "${PGPASSWORD:?PGPASSWORD is not set}"
 for tool in psql pg_dump pg_restore pg_isready restic; do
   command -v "$tool" >/dev/null || { echo "FAILED: $tool is not on PATH"; exit 1; }
 done
-[ -r "$SCHEMA" ] || { echo "FAILED: cannot read the schema at $SCHEMA"; exit 1; }
+[ -d "$MIGRATIONS" ] || { echo "FAILED: cannot read migrations at $MIGRATIONS"; exit 1; }
 
 suffix="$(date +%s)_$$"
+TEMPLATE="backup_test_template_$suffix"
 SOURCE="backup_test_source_$suffix"
 RESTORED="backup_test_restored_$suffix"
 OCCUPIED="backup_test_occupied_$suffix"
@@ -39,7 +40,7 @@ cleanup() {
   psql --no-psqlrc --quiet --dbname postgres --command "select pg_terminate_backend(pid)
     from pg_stat_activity where application_name = '$LOCKER'" >/dev/null 2>&1 || true
   for database in "$SOURCE" "$RESTORED" "$OCCUPIED" "$NEW_SERVER" "$REPLACED" "$BROKEN" "$OTHER" \
-    "$SHARED" "$KEPT" "$OLDER"; do
+    "$SHARED" "$KEPT" "$OLDER" "$TEMPLATE"; do
     dropdb --if-exists --force --maintenance-db=postgres "$database" >/dev/null 2>&1 || true
   done
   find "$work" -delete
@@ -143,9 +144,37 @@ for attempt in $(seq 1 60); do
   sleep 1
 done
 
-# The product's own schema, and rows to find again: a quote and a letter outside ASCII included.
-createdb --maintenance-db=postgres "$SOURCE"
-psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 --dbname "$SOURCE" --file "$SCHEMA" >/dev/null
+# Applies migrations in the exact three-era order of compareMigrationFiles (@spy4x/server/db):
+# counter names, then t_-prefixed names, then plain UTC names, sorted with LC_ALL=C in each era.
+build_template() {
+  local names counter=() prefixed=() utc=() unknown=() name file
+  names=$(LC_ALL=C ls -1 "$MIGRATIONS" | grep '\.sql$' || true)
+  [ -n "$names" ] || { echo "FAILED: no .sql migrations found in $MIGRATIONS"; exit 1; }
+  while IFS= read -r name; do
+    if [[ "$name" =~ ^[0-9]{4}_[0-9]{2}_[0-9]{2}_[0-9]{4}_ ]]; then
+      counter+=("$name")
+    elif [[ "$name" =~ ^t_ ]]; then
+      prefixed+=("$name")
+    elif [[ "$name" =~ ^[0-9]{4}_[0-9]{2}_[0-9]{2}_[0-9]{6}_ ]]; then
+      utc+=("$name")
+    else
+      unknown+=("$name")
+    fi
+  done <<<"$names"
+  if [ "${#unknown[@]}" -gt 0 ]; then
+    echo "FAILED: migration file(s) outside the three naming eras: ${unknown[*]}"
+    exit 1
+  fi
+  createdb --maintenance-db=postgres "$TEMPLATE"
+  for name in "${counter[@]}" "${prefixed[@]}" "${utc[@]}"; do
+    file="$MIGRATIONS/$name"
+    psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 --dbname "$TEMPLATE" --file "$file" >/dev/null
+  done
+}
+
+# The product's own schema, built once from the migrations and cloned for each test database.
+build_template
+createdb --maintenance-db=postgres --template "$TEMPLATE" "$SOURCE"
 sql "$SOURCE" "create table backup_probe (id integer primary key, note text not null);
   insert into backup_probe values (1, 'first'), (2, 'it''s'), (3, 'żółw')"
 # Notes to search for, with the least the schema needs around them: one person in one group. The
@@ -300,8 +329,7 @@ check "a restore into a database that holds a table is refused and adds nothing"
 
 # A replacement server: its first deploy creates the tables and the backup container saves them,
 # empty, before anyone restores. The newest snapshot is now that one.
-createdb --maintenance-db=postgres "$NEW_SERVER"
-psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 --dbname "$NEW_SERVER" --file "$SCHEMA" >/dev/null
+createdb --maintenance-db=postgres --template "$TEMPLATE" "$NEW_SERVER"
 run_backup "$NEW_SERVER"
 createdb --maintenance-db=postgres "$REPLACED"
 if PGDATABASE=$REPLACED "$BACKUP" restore; then refused="not refused"; else refused=refused; fi
@@ -381,8 +409,7 @@ run_backup "$SOURCE"
 check "this project's clean-up leaves another project's snapshots in the same repository alone" \
   "10" "$(count "$OTHER_PROJECT")"
 # The other project then saves the newest snapshot in the repository.
-createdb --maintenance-db=postgres "$OTHER"
-psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 --dbname "$OTHER" --file "$SCHEMA" >/dev/null
+createdb --maintenance-db=postgres --template "$TEMPLATE" "$OTHER"
 sql "$OTHER" "create table backup_probe (id integer primary key, note text not null);
   insert into backup_probe values (1, 'other project')"
 run_backup "$OTHER" "$OTHER_PROJECT"

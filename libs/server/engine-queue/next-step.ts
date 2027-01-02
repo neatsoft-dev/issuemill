@@ -109,6 +109,8 @@ export interface PullFacts {
   red: RedKind | null
   /** Whether its checks held it longer than merge on green waits. */
   overdue: boolean | null
+  /** Whether this pass reposted at least one stale Woodpecker status and waits for a fresh read. */
+  reposted?: boolean
   main: Main | null
   push: Push | null
   mergeAll: boolean
@@ -213,7 +215,9 @@ function decide(facts: PullFacts): NextStep {
   if (facts.needsBase && facts.issues === Issues.Free && facts.merging) {
     return act(Step.UpdateBranch)
   }
-  if (facts.checks !== Checks.Green) return facts.overdue ? repair(facts) : wait(WaitFor.Checks)
+  if (facts.checks !== Checks.Green) {
+    return facts.overdue && !facts.reposted ? repair(facts) : wait(WaitFor.Checks)
+  }
   if (facts.staleTip || facts.main === null || facts.main === Main.Unread) return wait(WaitFor.Main)
   if (facts.main === Main.Red && !facts.fixesRedMain) return wait(WaitFor.Main)
   if (!facts.merging) return act(Step.AskOwner)

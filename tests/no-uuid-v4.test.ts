@@ -167,13 +167,16 @@ Deno.test("the UUID version 4 guard sees a validator that accepts only version 4
 
 Deno.test("the UUID version 4 guard names the file and line of a finding in SQL, Markdown, shell and HTML", () => {
   const files = [
-    ["libs/server/db/schema.sql", "id UUID DEFAULT gen_random_uuid()"],
+    [
+      "libs/server/db/migrations/2027_01_02_000000_example.sql",
+      "id UUID DEFAULT gen_random_uuid()",
+    ],
     ["docs/ids.md", "Call `crypto.randomUUID()` for a new id."],
     ["infra/scripts/make-id.sh", `ID=$(psql -c "SELECT uuid_generate_v4()")`],
     ["apps/spa/index.html", "<script>window.id = crypto.randomUUID()</script>"],
   ] as const
   expect(offendersIn(files)).toEqual([
-    "libs/server/db/schema.sql:1: gen_random_uuid",
+    "libs/server/db/migrations/2027_01_02_000000_example.sql:1: gen_random_uuid",
     "docs/ids.md:1: randomUUID",
     "infra/scripts/make-id.sh:1: uuid_generate_v4",
     "apps/spa/index.html:1: randomUUID",

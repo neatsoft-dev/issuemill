@@ -16,7 +16,7 @@ import {
 import { auditRows, insertUser, operatorUser, team, withSchema } from "./group-team.ts"
 
 /**
- * The operator area's groups module against a real Postgres built from schema.sql: the
+ * The operator area's groups module against a real Postgres built from the migrations: the
  * list's search, sort and paging, a group's page that carries counts and never content, and the
  * three operator actions with their audit rows and refusals.
  *

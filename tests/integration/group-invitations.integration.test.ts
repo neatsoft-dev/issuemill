@@ -15,7 +15,7 @@ import { purgeDeadInvitations } from "@server/groups/purge-dead-invitations.ts"
 import { insertUser, team, withSchema } from "./group-team.ts"
 
 /**
- * Group invitations against a real Postgres built from schema.sql: what a create stores, who may
+ * Group invitations against a real Postgres built from the migrations: what a create stores, who may
  * invite with which role, accepting, and every reason an invitation is refused. Needs "DB_HOST",
  * "DB_USER", "DB_PASS" and "DB_NAME" (`test:integration:throwaway`); it fails when they are
  * missing.

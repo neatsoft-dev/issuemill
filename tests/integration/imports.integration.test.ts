@@ -41,7 +41,7 @@ import { TEST_PLANS } from "../../libs/domain/billing/test-plans.ts"
 import { team, withSchema } from "./group-team.ts"
 
 /**
- * The import flow against a real Postgres built from schema.sql: who sees and acts on an import,
+ * The import flow against a real Postgres built from the migrations: who sees and acts on an import,
  * the read and commit jobs, a save that is whole or nothing, an undo that removes only its own
  * batch, and the cleanup. Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME"
  * (`test:integration:throwaway`); it fails when they are missing.

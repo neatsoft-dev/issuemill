@@ -34,7 +34,7 @@ The steps of [the aggregate reference](aggregates.md), as tags fill them:
 | Step          | Files                                                                                         |
 | ------------- | --------------------------------------------------------------------------------------------- |
 | 1. Domain     | `libs/domain/tags/+lib.ts`, `+lib.test.ts`, `deno.json`                                       |
-| 2. Database   | `libs/server/db/migrations/2026_10_27_0001_tags.sql`, `schema.sql`                            |
+| 2. Database   | `libs/server/db/migrations/2026_10_27_0001_tags.sql`                                          |
 | 3. Repository | `libs/server/tags/postgres-tag-repository.ts`; `setNoteTags` and the move mapping in `libs/server/notes/postgres-note-repository.ts` |
 | 4. Handlers   | `apps/api/features/tags/handlers.ts`; in `apps/api/cqrs/`, the dependencies, handlers and `+init.ts` |
 | 5. Transports | `apps/api/features/tags/operations.ts`, `errors.ts`, `routes.ts`, `apps/api/routes/tags.ts`, `apps/api/features/feature-routes.ts`, one spread in `apps/api/services/realtimeHub.ts` |

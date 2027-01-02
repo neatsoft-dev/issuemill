@@ -232,7 +232,7 @@ export function shortcutsMenuItems(
  * `palette` is drawn once, at the end of the page's column, with no trigger of its own: it binds
  * its keys itself (`AppPalette`).
  *
- * Every page sits in one centred column of 48 rem; `wide` gives a data table 64 rem, and a form
+ * Every page sits in one centred column of 48 rem; `wide` gives a data table or dashboard 64 rem, and a form
  * never needs it. `banner` shows at the top of that column, above the page's own header, such as
  * the request to verify the e-mail address. Screens set no width of their own. Signed-out screens
  * use {@link PublicFrame} instead.
@@ -273,7 +273,7 @@ export function AppFrame(
     shortcuts?: FrameShortcuts
     /** The interface language and its switch: the account menu's "Language" entry. */
     language?: AccountMenuLanguage
-    /** Gives the page the wider column (64 rem), for a data table that needs it. */
+    /** Gives the page the wider column (64 rem), for a data table or dashboard that needs it. */
     wide?: boolean
     children: ComponentChildren
   },

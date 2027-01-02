@@ -32,7 +32,7 @@ import { JOBS_ON_TEST_PLANS } from "./jobs-on-test-plans.ts"
 
 /**
  * A checkout paid after group deletion or a transfer of ownership,
- * against a real Postgres built from schema.sql: the webhook refuses the old owner's subscription,
+ * against a real Postgres built from the migrations: the webhook refuses the old owner's subscription,
  * the new owner never reaches its customer, and the worker cancels and refunds it. Needs
  * "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME" (`test:integration:throwaway`); it fails when they
  * are missing.
