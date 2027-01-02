@@ -19,7 +19,7 @@ import {
   writeStderr,
 } from "@spy4x/platform/server/process"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
-import { mirrorEngine } from "../../libs/server/engine-mirror/mirror.ts"
+import { mirrorEngine } from "../../libs/server/engine-mirror/+lib.ts"
 import {
   type CheckoutFiles,
   recordCheckouts,
