@@ -38,7 +38,15 @@ import type { APIContext } from "../../apps/api/_types.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import type { AdminModuleContext } from "../../apps/api/routes/admin/module.ts"
 import { engineAdminModule } from "../../apps/api/routes/admin/engine.ts"
-import { accountInGroup, joinEngineGroup, onAccount, otherGroup } from "./engine-groups.ts"
+import {
+  accountInGroup,
+  ENGINE_GROUP,
+  engineGroup,
+  inGroup,
+  joinEngineGroup,
+  onAccount,
+  otherGroup,
+} from "./engine-groups.ts"
 import { readKpis } from "@server/engine-overview/kpis.ts"
 import { readDaily } from "@server/engine-overview/daily.ts"
 import { QUEUE_SHOWN, readQueue } from "@server/engine-overview/queue.ts"
@@ -967,7 +975,6 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       needsYou: 0,
       spend7Micros: 0,
       live: false,
-      account: null,
       group: null,
     })
     // Live, zond's queue is the new engine's, which is empty; the session at the cutoff counts,
@@ -980,7 +987,6 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       needsYou: 1,
       spend7Micros: 300_000,
       live: true,
-      account: null,
       group: null,
     })
     // seed: its stored limit, its blocked item, its sessions in three folders.
@@ -992,13 +998,38 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       needsYou: 1,
       spend7Micros: 3_900_000,
       live: false,
-      account: null,
       group: null,
     })
+    expect(`account` in byName.get(`fresh`)!).toBe(false)
     expect(byName.get(`ringmaster`)).toMatchObject({ running: 1, leadLimit: 0, needsYou: 1 })
     expect(byName.get(`caldav-mcp`)).toMatchObject({ running: 0, spend7Micros: 700_000 })
     // A session-only project (shop) has no page, so no row.
     expect(byName.has(`shop`)).toBe(false)
+  })
+})
+
+Deno.test(`readProjectList returns a project's active group without account, even when account is null`, async () => {
+  await withSchema(async (sql, app) => {
+    const active = await engineGroup(sql)
+    const deleted = await otherGroup(sql)
+    await sql`INSERT INTO projects_added (name, repo) VALUES
+      ('no-acct', 'acme/no-acct'),
+      ('signed-out', 'acme/signed-out'),
+      ('gone-group', 'acme/gone-group')`
+    await inGroup(sql, `no-acct`, active)
+    await onAccount(sql, `signed-out`, `personal`)
+    await accountInGroup(sql, `client`, deleted)
+    await onAccount(sql, `gone-group`, `client`)
+    await sql`UPDATE groups SET deleted_at = ${FIXTURE_NOW} WHERE id = ${deleted}`
+    const list = await readProjectList(app, new Date(FIXTURE_NOW))
+    const byName = new Map(list.projects.map((row) => [row.name, row]))
+    expect(byName.get(`no-acct`)?.group).toEqual({ id: active, name: ENGINE_GROUP })
+    expect(byName.get(`signed-out`)?.group).toEqual({ id: active, name: ENGINE_GROUP })
+    expect(byName.get(`gone-group`)?.group).toBeNull()
+    for (const name of [`no-acct`, `signed-out`, `gone-group`]) {
+      expect(`account` in byName.get(name)!).toBe(false)
+    }
+    expect(list.accounts?.find((account) => account.name === `personal`)?.signedIn).toBe(false)
   })
 })
 

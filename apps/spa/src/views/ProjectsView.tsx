@@ -52,7 +52,6 @@ export function ProjectsView() {
       onLeadLimit={(name, next, known) => void page.changeLeadLimit(name, next, known)}
       liveMessageOf={(name) => page.liveMessage(name).value}
       onLive={(name, live) => page.changeLive(name, live)}
-      accounts={store.accounts.value}
       failure={store.failure.value}
       readAt={store.readAt.value}
       onRetry={() => void store.refresh()}
