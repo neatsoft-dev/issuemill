@@ -263,18 +263,14 @@ Older scripts may lack the server lock and migration checks. For an application 
 [the guarded rollback](deploy-updates.md#roll-back) instead.
 
 Start from a clean checkout with the current production settings. Keep today's plain
-`infra/envs/.env.prod` and restore its encrypted counterpart from the starting commit before
-running any task on the rollback branch. Never decrypt the old settings.
+`infra/envs/.env.prod` and never decrypt old settings over it.
 
 ```bash
-current=$(git rev-parse HEAD)
 git switch -c rollback-postgres <last commit that ran the old Postgres>
-git restore --source="$current" --staged --worktree -- infra/envs/.env.prod.age
-git diff --cached --quiet || git commit -m "fix: keep current production settings"
 ```
 
-Verify the plain settings still match today's encrypted file and the old Compose file can use
-them. Resolve any mismatch before deploying. Keep this branch local.
+Verify the plain settings still match today's [encrypted file](homelab.md#the-env-file) and the old
+Compose file can use them. Resolve any mismatch before deploying. Keep this branch local.
 
 First, on the server, in the app's directory, stop the app and move the new data directory away. An
 older commit that has the check is refused while `.volumes/postgres19` holds its upgrade marker (see

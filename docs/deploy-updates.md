@@ -161,9 +161,9 @@ only the old delivery array, replace the final deploy command below with the
 [newsletter rollback](#newsletter-rollback).
 
 Keep the current deploy and migration tools. An old checkout can predate the guard entirely.
-Keep today's plain `infra/envs/.env.prod` and encrypted `infra/envs/.env.prod.age`. The commands
-below leave both in place. If the plain settings need refreshing, decrypt the current encrypted
-file before deploying. Never decrypt a previous revision's settings for a rollback.
+Keep today's plain `infra/envs/.env.prod`. The commands below leave it in place. If it needs
+refreshing, decrypt the current [encrypted file](homelab.md#the-env-file) before deploying. Never
+decrypt a previous revision's settings for a rollback.
 From a clean, guarded revision, make a rollback branch and restore the older application and its
 migration files. For example, replace `<commit>` with the target revision:
 
