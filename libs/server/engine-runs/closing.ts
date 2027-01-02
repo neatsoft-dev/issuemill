@@ -8,7 +8,7 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import { DEFAULT_ACCOUNT, RunMode } from "@domain/engine"
+import { DEFAULT_ACCOUNT, RunMode, RunPlace } from "@domain/engine"
 import { DENIALS_MAX, deniedLesson, recordDenials } from "@server/engine-lessons/lessons.ts"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
@@ -146,7 +146,8 @@ async function judgedSince(sql: postgres.Sql, run: Run): Promise<boolean> {
     SELECT 1 FROM engine_account_holds WHERE account = ${account} AND run_id = ${run.id}
     UNION ALL
     SELECT 1 FROM runs
-    WHERE mode = ${RunMode.Lead} AND account = ${account} AND status NOT IN ${sql(SKIPPED_ENDS)}
+    WHERE mode = ${RunMode.Lead} AND account = ${account} AND place = ${RunPlace.Local}
+      AND status NOT IN ${sql(SKIPPED_ENDS)}
       AND (ended_at, id) > (${run.endedAt}, ${run.id})
     LIMIT 1`
   return rows.length > 0
@@ -174,7 +175,8 @@ async function carryOut(
       }, run.id)
     }
     case ClosingStep.OverAlert:
-      return await warnOver(sql, deps.push, run, run.costMicros ?? 0, `final`, deps.now())
+      if (run.costMicros === null) return null
+      return await warnOver(sql, deps.push, run, run.costMicros, `final`, deps.now())
     case ClosingStep.InjectionPush:
       // Retired: clear any legacy row without sending a push.
       return null

@@ -44,6 +44,7 @@ import {
   PrioritiesBody,
   type ProjectChecks,
   ProjectChecksBody,
+  ProjectCloudBody,
   ProjectLiveBody,
   ProjectReviewBody,
   ProjectStopBody,
@@ -91,6 +92,7 @@ import {
   type SetGroupLimitOutcome,
 } from "./groups.ts"
 import { readCeiling, setCeiling, type SetCeilingOutcome } from "./ceiling.ts"
+import { readProjectCloud, setProjectCloud, type SetProjectCloudOutcome } from "./cloud.ts"
 import { readLeadLimit, setLeadLimit, type SetLeadLimitOutcome } from "./lead-limit.ts"
 import { readProjectLive, setProjectLive, type SetProjectLiveOutcome } from "./live.ts"
 import {
@@ -116,6 +118,7 @@ export interface ProjectSettings {
   /** `owner/name` of a registered project; `null` for one known only from its runs or queue. */
   repo: string | null
   live: boolean
+  cloud: boolean
   review: boolean
   /** The checks a PR's head needs green by name, and whether it may merge with none. */
   checks: ProjectChecks
@@ -205,6 +208,11 @@ export interface SettingsStore {
     live: boolean,
     actor: ProjectActor,
   ): Promise<SetProjectLiveOutcome>
+  setProjectCloud(
+    project: string,
+    cloud: boolean,
+    actor: ProjectActor,
+  ): Promise<SetProjectCloudOutcome>
   setProjectReview(
     project: string,
     on: boolean,
@@ -524,6 +532,15 @@ export const SETTINGS: Record<string, Setting> = {
     async set({ store, value, project, actor }) {
       const body = checked(ProjectLiveBody, { live: onOff(value) }, `PROJECT_LIVE_INVALID`)
       const result = await store.setProjectLive(project, body.live, actor)
+      if (result.outcome === `not_found`) throw new EngineError(`PROJECT_NOT_FOUND`)
+      return result.change
+    },
+  },
+  cloud: {
+    perProject: true,
+    async set({ store, value, project, actor }) {
+      const body = checked(ProjectCloudBody, { cloud: onOff(value) }, `PROJECT_CLOUD_INVALID`)
+      const result = await store.setProjectCloud(project, body.cloud, actor)
       if (result.outcome === `not_found`) throw new EngineError(`PROJECT_NOT_FOUND`)
       return result.change
     },
@@ -853,6 +870,7 @@ async function readProjects(sql: postgres.Sql): Promise<ProjectSettings[]> {
       name,
       repo: repos.get(name) ?? null,
       live: await readProjectLive(sql, name),
+      cloud: await readProjectCloud(sql, name),
       review: await readProjectReview(sql, name),
       checks: await readProjectChecks(sql, name),
       stop: await readProjectStop(sql, name),
@@ -947,6 +965,7 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
     // The host's command line sees every group.
     setPriorities: (value, expected, actor) => setPriorities(sql, value, expected, actor, null),
     setProjectLive: (project, live, actor) => setProjectLive(sql, project, live, actor),
+    setProjectCloud: (project, cloud, actor) => setProjectCloud(sql, project, cloud, actor),
     setProjectReview: (project, on, actor) => setProjectReview(sql, { name: project, on }, actor),
     setProjectChecks: (project, rule, actor) => setProjectChecks(sql, project, rule, actor),
     setProjectStop: (project, value, expected, actor) =>

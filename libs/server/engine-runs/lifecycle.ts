@@ -74,6 +74,7 @@ import {
   HANDOFF_AT_SEC,
   HANDOFF_MIN_DEADLINE_SEC,
   INGEST_POLL_MS,
+  isNonLocalRun,
   KEPT_ENV,
   notesDir,
   type Run,
@@ -1243,8 +1244,8 @@ function logStopFailure(
  * `finish` would store ({@link closeWithSteps}). Such a row's queue item moves on
  * and it counts toward its account's failure hold; a failure of the settle or of a step is logged
  * and the next row still goes on. A row under a minute old, or one whose unit systemd
- * cannot report, is kept rather than guessed. Another machine's row (`workerNode`) is kept too,
- * without asking: its unit is not here.
+ * cannot report, is kept rather than guessed. Another machine's row (`workerNode`) or a cloud run
+ * (`place = RunPlace.Cloud`) is kept too, without asking: its unit is not here.
  */
 export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
   const active: Run[] = []
@@ -1254,7 +1255,7 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
   }
   let booted: Promise<Date | null> | undefined
   for (const run of await runningRuns(deps.sql)) {
-    if (run.workerNode) {
+    if (isNonLocalRun(run)) {
       active.push(run)
       continue
     }
@@ -1324,13 +1325,18 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
  * the flag file its hook reads; the supervisor stops it at once after {@link GRACEFUL_STOP_SEC}.
  * With `now` it stops the unit and waits for it to go. A stop that outlasts that wait is still ok
  * once the run's row is closed: `finish` closes it before it pushes unpushed work (`rescue.ts`).
- * A running run of another machine (`workerNode`) is refused: nothing here can stop it.
+ * A running run of another machine (`workerNode`) or a cloud run (`place = RunPlace.Cloud`) is
+ * refused: nothing here can stop it.
  */
 export async function stop(deps: EngineDeps, id: string, now: boolean): Promise<Outcome> {
   const run = await getRun(deps.sql, id)
   if (!run) return fail(`no run ${id}`, 2)
-  if (run.status === RunStatus.Running && run.workerNode) {
-    return fail(`run ${id} is on another machine and cannot be stopped from here`)
+  if (run.status === RunStatus.Running && isNonLocalRun(run)) {
+    return fail(
+      run.workerNode
+        ? `run ${id} is on another machine and cannot be stopped from here`
+        : `run ${id} is a cloud run and cannot be stopped from here`,
+    )
   }
   const active = await activeRuns(deps)
   if (!active.some((run) => run.id === id)) {

@@ -15,6 +15,7 @@ import {
   BRIEF_MAX_BYTES,
   BUDGET_STOP,
   closeRun,
+  ClosingStep,
   codexAgent,
   codexRunFiles,
   DEADLINE_STOP,
@@ -95,7 +96,9 @@ import {
   Provider,
   REPO,
   RunMode,
+  RunPlace,
 } from "@domain/engine"
+import { doClosingStep } from "@server/engine-runs/closing.ts"
 import { announceEngineChange, ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
@@ -2425,6 +2428,139 @@ Deno.test(`stop answers the status of another machine's run that has ended`, asy
       success: true,
       output: { id, status: `done` },
     })
+  })
+})
+
+/** A started cloud run: this host has no unit for it. */
+async function startedInCloud(w: World): Promise<string> {
+  const id = await started(w)
+  await w.deps.sql`UPDATE runs SET place = ${RunPlace.Cloud},
+    cloud_branch = ${`cloud/run-${id}`}, cloud_session = ${`sess-${id}`} WHERE id = ${id}`
+  w.runner.states.set(id, { alive: false, result: `success` })
+  return id
+}
+
+Deno.test(`a run round-trips cloud place, branch, and session and defaults to local`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const local = (await getRun(sql, await started(w)))!
+    expect(local.place).toBe(RunPlace.Local)
+    expect(local.cloudBranch).toBeNull()
+    expect(local.cloudSession).toBeNull()
+
+    const id = uuidV7()
+    await insertRun(sql, {
+      ...local,
+      id,
+      place: RunPlace.Cloud,
+      cloudBranch: `cloud/branch-1`,
+      cloudSession: `session-1`,
+    })
+    const saved = (await getRun(sql, id))!
+    expect(saved.place).toBe(RunPlace.Cloud)
+    expect(saved.cloudBranch).toBe(`cloud/branch-1`)
+    expect(saved.cloudSession).toBe(`session-1`)
+  })
+})
+
+Deno.test(`a cloud run stays running while a local run with a gone unit is closed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const cloud = await startedInCloud(w)
+    const local = await started(w, { ...INPUT, id: uuidV7() })
+    w.runner.states.set(local, { alive: false, result: `success` })
+    w.clock.at += 61_000
+    const asked = askedUnits(w)
+    expect((await activeRuns(w.deps)).map((run) => run.id)).toEqual([cloud])
+    expect((await getRun(sql, cloud))!.status).toBe(RunStatus.Running)
+    expect((await getRun(sql, local))!.status).toBe(RunStatus.Failed)
+    expect(asked).toEqual([local])
+    expect(w.docker.calls.flat().filter((arg) => arg.includes(cloud))).toEqual([])
+  })
+})
+
+for (const now of [false, true]) {
+  const form = now ? `stop --now` : `stop`
+  Deno.test(`${form} refuses a running cloud run and changes nothing`, async () => {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      const id = await startedInCloud(w)
+      const before = await kinds(sql, id)
+      const outcome = await stop(w.deps, id, now)
+      expect(outcome.body).toEqual({
+        success: false,
+        error: `run ${id} is a cloud run and cannot be stopped from here`,
+      })
+      expect(await kinds(sql, id)).toEqual(before)
+      expect(await readRunStop(sql, id)).toBeNull()
+      expect(w.runner.stopped).toEqual([])
+    })
+  })
+}
+
+Deno.test(`cloud OverAlert closing step skips warnOver when costMicros is null`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await startedInCloud(w)
+    await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = now(), cost_micros = NULL,
+      closing_steps = ${[ClosingStep.OverAlert]}::int2[] WHERE id = ${id}`
+    const run = (await getRun(sql, id))!
+    expect(run.costMicros).toBeNull()
+    const outcome = await doClosingStep(w.deps, run, ClosingStep.OverAlert)
+    expect(outcome).toBeNull()
+    expect(w.pushed).toEqual([])
+  })
+})
+
+Deno.test(`cloud lead failures never hold the account and are excluded from local streak`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const base = (await getRun(sql, await started(w)))!
+    const t1 = new Date(T0.getTime() + 1_000)
+    const t2 = new Date(T0.getTime() + 2_000)
+    const t3 = new Date(T0.getTime() + 3_000)
+    const t4 = new Date(T0.getTime() + 4_000)
+    const t5 = new Date(T0.getTime() + 5_000)
+
+    const insertEnded = async (
+      place: RunPlace,
+      endedAt: Date,
+      issue: string,
+    ): Promise<Run> => {
+      const id = uuidV7()
+      await insertRun(sql, {
+        ...base,
+        id,
+        mode: RunMode.Lead,
+        account: `personal`,
+        issue,
+        place,
+      })
+      await closeRun(sql, id, RunStatus.Failed, endedAt, null)
+      return (await getRun(sql, id))!
+    }
+
+    // Two failed cloud runs never hold.
+    const c1 = await insertEnded(RunPlace.Cloud, t1, `spy4x/seed#901`)
+    const c2 = await insertEnded(RunPlace.Cloud, t2, `spy4x/seed#902`)
+    expect(await holdOnTwoFailures(sql, w.deps.push, c1, t1)).toBeNull()
+    expect(await holdOnTwoFailures(sql, w.deps.push, c2, t2)).toBeNull()
+    expect(await sql`SELECT account FROM engine_account_holds WHERE account = 'personal'`)
+      .toEqual([])
+
+    // One local failure after cloud failures does not hold.
+    const l1 = await insertEnded(RunPlace.Local, t3, `spy4x/seed#903`)
+    expect(await holdOnTwoFailures(sql, w.deps.push, l1, t3)).toBeNull()
+    expect(await sql`SELECT account FROM engine_account_holds WHERE account = 'personal'`)
+      .toEqual([])
+
+    // A cloud failure between two local failures is excluded from the streak, so the second local holds.
+    const c3 = await insertEnded(RunPlace.Cloud, t4, `spy4x/seed#904`)
+    expect(await holdOnTwoFailures(sql, w.deps.push, c3, t4)).toBeNull()
+    const l2 = await insertEnded(RunPlace.Local, t5, `spy4x/seed#905`)
+    await holdOnTwoFailures(sql, w.deps.push, l2, t5)
+    expect(await sql`SELECT account FROM engine_account_holds WHERE account = 'personal'`)
+      .toEqual([{ account: `personal` }])
   })
 })
 

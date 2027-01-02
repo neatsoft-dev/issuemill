@@ -1,0 +1,5 @@
+ALTER TABLE queue_projects ADD COLUMN cloud_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE runs ADD COLUMN place INT2 NOT NULL DEFAULT 1
+    CONSTRAINT runs_place_check CHECK (place IN (1, 2));
+ALTER TABLE runs ADD COLUMN cloud_branch TEXT;
+ALTER TABLE runs ADD COLUMN cloud_session TEXT;
