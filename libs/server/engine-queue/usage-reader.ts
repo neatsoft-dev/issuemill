@@ -16,7 +16,7 @@ import { claudeCommand, commandArgv, matchesClaudeAccount, Provider } from "@dom
 import { type HostAccount, saveOfferedAccounts } from "@server/engine-settings/account.ts"
 import { readAccountCommands } from "@server/engine-settings/account-command.ts"
 import { readEvents } from "@server/engine-runs/stream.ts"
-import { saveUsage, type UsageReading } from "@server/engine-runs/usage.ts"
+import { saveProviderUsage, type UsageReading } from "@server/engine-runs/usage.ts"
 import { QuotaSource, recordQuota } from "@server/engine-runs/quota-history.ts"
 
 const AGY_POOLS = [`gemini`, `3p`] as const
@@ -113,7 +113,7 @@ export interface UsageStore {
   accounts(): Promise<UsageAccount[]>
   /** When `account`'s stored reading was taken, by a run or here, or `null`. */
   readAt(account: string): Promise<Date | null>
-  /** Stores `reading` as `account`'s (`saveUsage`, which keeps a window the reading lacks). */
+  /** Stores `reading` as `account`'s (`saveProviderUsage`, which keeps a window the reading lacks). */
   save(account: string, reading: UsageReading, readAt: Date, previous?: Date | null): Promise<void>
 }
 
@@ -184,7 +184,10 @@ export function usageStore(sql: postgres.Sql): UsageStore {
       return row?.read_at ?? null
     },
     save: async (account, reading, readAt, previous) => {
-      await saveUsage(sql, account, reading, readAt, QuotaSource.Ping, undefined, previous)
+      await saveProviderUsage(sql, account, reading, readAt, QuotaSource.Ping, {
+        previous,
+        provider: Provider.Claude,
+      })
     },
   }
 }

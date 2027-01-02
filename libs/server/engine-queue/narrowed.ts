@@ -10,6 +10,7 @@
  * @module
  */
 import { install } from "@server/engine-settings/install.ts"
+import type { CleanupFailure, CleanupOperation } from "./close-out.ts"
 import type { GitHub, StepHit } from "./github.ts"
 import { ISSUE_REF, refsIn, repoOf, stepOf, TEXT_MAX } from "./refs.ts"
 
@@ -59,6 +60,59 @@ export function closingComment(pr: string): string {
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 /**
+ * Like {@link closeNarrowed}, also reporting whether the narrowed check is finished (`done`) and
+ * the exact failing operation when an error kept the issue open. Normalizes line endings and trims
+ * trailing newlines when checking for an existing closing comment. Never throws.
+ */
+export async function closeNarrowedDetailed(
+  github: Pick<GitHub, `viewIssue` | `repoName` | `stepIssues` | `commentIssue` | `closeIssue`>,
+  pr: string,
+  issue: string | null,
+  body: string | null | undefined,
+): Promise<{ lines: string[]; done: boolean; failure: CleanupFailure | null }> {
+  if (!issue || !body || issue === pr || repoOf(issue) !== repoOf(pr)) {
+    return { lines: [], done: true, failure: null }
+  }
+  let operation: CleanupOperation = `viewIssue`
+  try {
+    const view = await github.viewIssue(issue)
+    const owner = install().owner
+    if (view.state !== `OPEN` || !view.url.includes(`/issues/`) || view.author.login !== owner) {
+      return { lines: [], done: true, failure: null }
+    }
+    operation = `repoName`
+    const listedAs = await github.repoName(repoOf(issue))
+    operation = `stepIssues`
+    const hits = await github.stepIssues(issue)
+    if (!scopeFinished(issue, body, hits, listedAs)) {
+      return { lines: [], done: true, failure: null }
+    }
+    const comment = closingComment(pr)
+    const posted = view.comments.some(({ author, body }) =>
+      author?.login === owner && body.replace(/\r\n|\r/g, `\n`).trimEnd() === comment
+    )
+    if (!posted) {
+      operation = `commentIssue`
+      await github.commentIssue(issue, comment)
+    }
+    operation = `closeIssue`
+    await github.closeIssue(issue)
+    return {
+      lines: [`closed ${issue}: ${pr} finished its narrowed scope`],
+      done: true,
+      failure: null,
+    }
+  } catch (error) {
+    const message = messageOf(error)
+    return {
+      lines: [`${issue} stays open: ${message}`],
+      done: false,
+      failure: { issue, operation, error: message },
+    }
+  }
+}
+
+/**
  * Closes `issue`, the issue of the queue item `pr` was built for, when `pr`, merged just now with
  * `body`, finished it ({@link scopeFinished}), with {@link closingComment}. Nothing else the body
  * names is ever closed, so a passing mention such as `Unblocks #5` closes nothing. A PR in another
@@ -71,23 +125,6 @@ export async function closeNarrowed(
   issue: string | null,
   body: string | null | undefined,
 ): Promise<string[]> {
-  if (!issue || !body || issue === pr || repoOf(issue) !== repoOf(pr)) return []
-  try {
-    const view = await github.viewIssue(issue)
-    const owner = install().owner
-    if (view.state !== `OPEN` || !view.url.includes(`/issues/`) || view.author.login !== owner) {
-      return []
-    }
-    const listedAs = await github.repoName(repoOf(issue))
-    if (!scopeFinished(issue, body, await github.stepIssues(issue), listedAs)) return []
-    const comment = closingComment(pr)
-    const posted = view.comments.some(({ author, body }) =>
-      author?.login === owner && body.replaceAll(`\r\n`, `\n`) === comment
-    )
-    if (!posted) await github.commentIssue(issue, comment)
-    await github.closeIssue(issue)
-    return [`closed ${issue}: ${pr} finished its narrowed scope`]
-  } catch (error) {
-    return [`${issue} stays open: ${messageOf(error)}`]
-  }
+  const { lines } = await closeNarrowedDetailed(github, pr, issue, body)
+  return lines
 }
