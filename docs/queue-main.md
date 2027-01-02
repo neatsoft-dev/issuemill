@@ -202,17 +202,22 @@ app's count.
 ### Library upgrades
 
 A feature that finds halfway through that it needs a big library upgrade loses hours, so the
-dispatcher files the upgrade as its own issue. At most once an hour, before a pass, it reads each
-live project's repository whose owner is the installation's, with the pause and the hour as in Seed
-syncs (`libs/server/engine-queue/library-upgrade.ts`).
+dispatcher files the upgrade as its own issue. At most once an hour, beside the passes (an install
+takes minutes), it reads each live project's repository whose owner is the installation's, with the
+pause and the hour as in Seed syncs (`libs/server/engine-queue/library-upgrade.ts`).
 
 A repository with a release recipe, `.ringmaster/release.json`, is a library. Its newest version is
-what JSR has for the first package of the recipe, and its upgrade notes are the `## x.y.z` sections
-of `CHANGELOG.md` with a `### Upgrade` heading. Every other repository is an app of it when an entry
-of `imports` in its root `deno.json` or `deno.jsonc` has a package of the recipe as its key and pins
-that package at an exact version. The lowest such pin counts; a key under another name and a range
-do not. The upgrade's target is the higher of the newest version's new major (`19.0.0`) and the
-newest noted version above the pin, up to the newest on JSR. With neither, nothing is filed.
+what JSR has for the first package of the recipe, checked until every package of `jsr` is on JSR at
+that version. Its upgrade notes are the `## x.y.z` sections of `CHANGELOG.md` with a `### Upgrade`
+heading. Every other repository is an app of it when an entry of `imports` in its root `deno.json`
+or `deno.jsonc` has a package of the recipe as its key and pins that package at an exact version.
+The lowest such pin counts; a key under another name and a range do not.
+
+When the app is listed in the recipe's optional `apps` array (`owner/repo`), any newer version
+files an upgrade issue and opens or updates one `[WIP]` pull request on `chore/library-bump-<n>`
+that closes it. Otherwise, the upgrade's target is the higher of the newest version's new major
+(`19.0.0`) and the newest noted version above the pin, up to the newest on JSR; with neither,
+nothing is filed.
 
 An issue of the owner's is this library's upgrade when its body has
 `<!-- library-upgrade <owner/repo> -->` alone on a line, or its title starts with
@@ -220,14 +225,20 @@ An issue of the owner's is this library's upgrade when its body has
 before the colon), in any letter case.
 
 - **None open:** it files `Library upgrade: <name> <target>`, labelled `enhancement` and
-  `p1-tooling`. A duplicate at or above the target blocks filing. A completed or declined issue
-  at or above the target blocks filing until JSR has a newer stable release than the one recorded
-  under `Newest version when filed`, even a patch. Without a valid record, only a decline or
-  duplicate blocks filing. The dispatcher remembers the last 1,024 issue and version pairs it
-  logged to avoid repeating the same message every hour.
-- **The engine's own is open**, its title exactly in that form: a higher target renames the newest.
-  The body is never written.
+  `p1-tooling` (or `p3-medium` for a routine release of a listed app with no new major or Upgrade
+  note). A duplicate at or above the target blocks filing. A completed or declined issue at or above
+  the target blocks filing until JSR has a newer stable release than the higher of the version in
+  its title and the one recorded under `Newest version when filed`, even a patch. Without a valid
+  record, only a decline or duplicate blocks filing. The dispatcher remembers the last 1,024 issue
+  and version pairs it logged to avoid repeating the same message every hour.
+- **The engine's own is open**, its title exactly in that form: a higher target renames the newest,
+  except a routine release leaves an `in-progress` issue alone. The body is never written.
 - **Any other upgrade issue of the library is open:** it is left alone and nothing is filed.
+- **Listed app bump PR:** unless the issue is `in-progress`, has a fresh claim comment, is closed by
+  another open pull request of the owner's, or the branch's pull request was closed or merged, the
+  dispatcher moves exact pins and `deno.lock` in a scratch worktree (`bumpPinsInTree`), pushes
+  `chore/library-bump-<n>` without force, and opens one `[WIP]` pull request when the branch has
+  commits ahead of `main`.
 
 A recipe, a version, a manifest or a list that cannot be read, or a write GitHub refuses, is a log
 line, and the next library or app is still checked.
@@ -252,8 +263,8 @@ Then the step files `Return to published library versions`, labelled `enhancemen
 closed one that names the same commits means no: nothing is filed again until the links change.
 From main, in a scratch worktree, it runs `sh infra/scripts/linked.sh fetch`, then `deno task unlink
 <library>=<version>` with every library, then `deno install --frozen`. It commits, pushes the branch
-`chore/library-bump-<n>`, never forced, and opens one `[WIP]` pull request that closes issue `n`. The
-engine's own pull request does not hold its issue, so a lead takes it, reviews it and merges it.
+`chore/library-bump-<n>`, never forced, and opens one `[WIP]` pull request that closes issue `n`.
+The engine's own pull request does not hold its issue, so a lead takes it, reviews it and merges it.
 
 - **The same commits are still linked:** the open pull request stays as it is, and a later release
   does not change it. A branch pushed without a pull request gets one.

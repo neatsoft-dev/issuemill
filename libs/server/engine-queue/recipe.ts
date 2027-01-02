@@ -34,13 +34,19 @@ const Batch = type({
   ignore: IgnorePath.array(),
 })
 
+/** An app repository slug: `owner/repo` without `.`, `..`, leading `-`, or control characters. */
+const AppRepo = type(
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/,
+)
+
 /**
  * A release recipe. `bump` writes `{version}` into the packages. Optional `readiness` reports
  * `ready` or `pending` for `{commit}` before `checks` run on the merged bump
  * before the tag (`{privateNames}` names the owner's private-names file); `tag` names the tag and
  * contains `{version}`; `jsr` lists every package the tag build publishes. Optional `batch` releases
- * merged changes together: `ignore` lists the paths whose changes alone need no release. Unknown
- * keys are refused.
+ * merged changes together: `ignore` lists the paths whose changes alone need no release. Optional
+ * `apps` lists `owner/repo` apps whose routine library bump PRs the dispatcher opens on release.
+ * Unknown keys are refused.
  */
 const RecipeType = type({
   "+": `reject`,
@@ -50,6 +56,7 @@ const RecipeType = type({
   tag: /^(?:[A-Za-z0-9][\w./-]*)?\{version\}[\w./-]*$/,
   jsr: type(/^@[a-z0-9][a-z0-9-]{0,39}\/[a-z0-9][a-z0-9-]{0,63}$/).array().atLeastLength(1),
   "batch?": Batch,
+  "apps?": AppRepo.array(),
 })
 export type Recipe = typeof RecipeType.infer
 

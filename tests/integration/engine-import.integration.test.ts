@@ -31,6 +31,7 @@ import { callCost } from "@server/engine-runs/+lib.ts"
 import { readStalls } from "@server/engine-overview/banner.ts"
 import { landsFirst } from "./lands-first.ts"
 import { migratedSchema } from "./migrated-schema.ts"
+import { compareMigrationFiles } from "@spy4x/server/db"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 
 /**
@@ -51,7 +52,7 @@ async function currentSchema(sql: postgres.Sql): Promise<string> {
 const { withSchema, withFreshSchema } = migratedSchema({ max: 4 })
 
 const MIGRATION = `t_2026_12_28_112139_import_completion.sql`
-const BEFORE = migrationNames().filter((name) => name < MIGRATION)
+const BEFORE = migrationNames().filter((name) => compareMigrationFiles(name, MIGRATION) < 0)
 
 async function completion(sql: postgres.Sql) {
   const rows = await sql`SELECT completed_at FROM engine_import_completion`

@@ -29,8 +29,9 @@
  *   publish step of a release (`release-publish.ts`), and more faults the nightly docs job noticed;
  * - {@link GitHub.linkBlockedBy}: a run through `engine:agent-run link` (`agent-run.ts`), settling
  *   a waiting run for its `waits_on` (`settle.ts`), and an applied plan (`apply-plan.ts`);
- * - {@link GitHub.createPull}: the bump of a recorded release (`release-bump.ts`) and the nightly
- *   docs job's pull request.
+ * - {@link GitHub.createPull}: the bump of a recorded release (`release-bump.ts`), library
+ *   upgrades (`library-upgrade.ts`), unlinking (`library-unlink.ts`), and the nightly docs job's
+ *   pull request.
  *
  * @module
  */
@@ -92,6 +93,7 @@ const LABEL_LOOKS: Record<string, readonly string[]> = {
   bug: [`--color`, `d73a4a`, `--description`, `Something isn't working`],
   "p1-critical": [`--color`, `B60205`, `--description`, `Urgent task or critical bug`],
   "p2-high": [`--color`, `D93F0B`, `--description`, `Needed for a project or consumer app`],
+  "p3-medium": [`--color`, `FBCA04`, `--description`, `Default; no priority label means this`],
   enhancement: [`--color`, `a2eeef`, `--description`, `New feature or request`],
   "p1-tooling": [
     `--color`,

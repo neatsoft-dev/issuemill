@@ -5,6 +5,7 @@ import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readOwnProjects, registeredProjects } from "@server/engine-queue/+lib.ts"
 import { onAccount } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
+import { compareMigrationFiles } from "@spy4x/server/db"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 
 const { withFreshSchema } = migratedSchema({ max: 1 })
@@ -42,7 +43,10 @@ Deno.test(`the registry survives mirror removal without changing local limits, a
     expect(await sql`SELECT reason FROM project_stops WHERE project = 'old'`).toEqual([
       { reason: `stop` },
     ])
-    await applyMigrations(sql, migrationNames().filter((name) => name > migration[0]))
+    await applyMigrations(
+      sql,
+      migrationNames().filter((name) => compareMigrationFiles(name, migration[0]) > 0),
+    )
     expect(await checkProject(sql, `stale`)).toBe(`no_checkout`)
     expect(await readOwnProjects(sql)).toEqual([
       { name: `second`, repo: `acme/second`, leads: 0 },
@@ -52,5 +56,5 @@ Deno.test(`the registry survives mirror removal without changing local limits, a
     expect(await checkProject(sql, `old`)).toBe(`exists`)
     expect(await readProjectNames(sql)).toEqual([`history`, `local`, `old`, `second`])
     expect(await registeredProjects(sql)).toEqual(new Set([`old`, `second`, `local`, `shadow`]))
-  }, migrationNames().filter((name) => name < migration[0]))
+  }, migrationNames().filter((name) => compareMigrationFiles(name, migration[0]) < 0))
 })
