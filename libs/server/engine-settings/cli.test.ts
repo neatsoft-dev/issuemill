@@ -95,6 +95,7 @@ const settings = (): EngineSettings => ({
   workstationCpu: {
     settings: { selection: `automatic`, focus: 100, normal: 100, away: 100 },
     configured: false,
+    generation: 0,
     status: null,
   },
 })

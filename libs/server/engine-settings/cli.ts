@@ -51,7 +51,7 @@ import {
   ProjectStopBody,
   Provider,
   TrunkCheckName,
-  type WorkstationCpu,
+  type WorkstationCpuReadback,
 } from "@domain/engine"
 import { parseGroupName } from "@domain/groups"
 import { UserRole } from "@domain/identity"
@@ -108,11 +108,7 @@ import { setPause, type SetPauseOutcome } from "./pause.ts"
 import { readPriorities, setPriorities, type SetPrioritiesOutcome } from "./priorities.ts"
 import { setProjectReview, type SetProjectReviewOutcome } from "./review.ts"
 import { readProjectStop, setProjectStop, type SetProjectStopOutcome } from "./stop.ts"
-import {
-  readWorkstationCpu,
-  readWorkstationCpuStatus,
-  type WorkstationCpuStatus,
-} from "./workstation-cpu.ts"
+import { readWorkstationCpuReadback } from "./workstation-cpu.ts"
 
 /** One project's settings as the read prints them. */
 export interface ProjectSettings {
@@ -172,12 +168,8 @@ export interface EngineSettings {
   usage: UsageReading[]
   projects: ProjectSettings[]
   groups: GroupSettings[]
-  /** The saved CPU budgets and the dispatcher's last check of them; no command sets them yet. */
-  workstationCpu: {
-    settings: WorkstationCpu
-    configured: boolean
-    status: (WorkstationCpuStatus & { checkedAt: string }) | null
-  }
+  /** The saved CPU budgets, request generation and the dispatcher's last check of them. */
+  workstationCpu: WorkstationCpuReadback
 }
 
 /** What the command reads and writes; {@link sqlSettingsStore} is the real one. */
@@ -933,8 +925,7 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
     },
     read: async (now) => {
       const pause = await readActivePause(sql, now)
-      const { settings, configured } = await readWorkstationCpu(sql)
-      const cpu = await readWorkstationCpuStatus(sql)
+      const workstationCpu = await readWorkstationCpuReadback(sql)
       return {
         pause: { reason: pause?.reason ?? null, until: pause?.until?.toISOString() ?? null },
         ceiling: await readCeiling(sql),
@@ -957,11 +948,7 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
           ...group,
           todayUsd: todayMicros / MICROS_PER_USD,
         })),
-        workstationCpu: {
-          settings,
-          configured,
-          status: cpu && { ...cpu, checkedAt: cpu.checkedAt.toISOString() },
-        },
+        workstationCpu,
       }
     },
     setPause: (value, expected, actor, until, now) =>

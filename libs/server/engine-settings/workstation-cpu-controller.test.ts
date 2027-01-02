@@ -43,6 +43,7 @@ function world(start: Partial<ReturnType<typeof state>> = {}) {
           lastPercent: now.last,
           configured: now.configured,
           paused: now.paused,
+          generation: now.generation,
         })
       },
       record: (percent) => {
@@ -68,6 +69,7 @@ function state() {
     last: null as number | null,
     configured: true,
     paused: false,
+    generation: 0,
     desktops: [`unlocked`] as Desktop[] | null,
     online: 8 as number | null,
     quota: null as number | null,
@@ -97,6 +99,7 @@ Deno.test(`an unconfigured instance keeps its capacity: nothing is set or record
           targetPercent: null,
           actualCpus: 3,
           error: null,
+          observedGeneration: 0,
         })
         expect([it.sets, it.records, it.now.quota]).toEqual([[], [], 3])
       }
@@ -426,3 +429,16 @@ for (const live of [2, null, undefined] as const) {
     expect(status.actualCpus).toBe(live === null ? null : 4)
   })
 }
+
+Deno.test(`a check started before a newer save or retry reports the older observedGeneration`, async () => {
+  const it = world({ generation: 3 })
+  const gate = Promise.withResolvers<number | null>()
+  it.deps.host.onlineCpus = () => gate.promise
+  const running = it.step()
+  await Promise.resolve()
+  it.now.generation = 4
+  gate.resolve(8)
+  const status = await running
+  expect(status.observedGeneration).toBe(3)
+  expect(it.reports.map((report) => report.observedGeneration)).toEqual([3])
+})

@@ -16,6 +16,7 @@ import type {
   WaitingAnswer,
   WeeklyIdea,
   WorkstationCpuChange,
+  WorkstationCpuRetryResult,
 } from "@domain/engine"
 import type { Actor } from "@domain/identity"
 import type { Operations } from "@spy4x/realtime/operations"
@@ -49,6 +50,7 @@ import {
   type EngineRunStopResult,
   EngineWeeklyIdeaAnswerCommand,
   EngineWeeklyIdeaUndoCommand,
+  EngineWorkstationCpuRetryCommand,
   EngineWorkstationCpuSetCommand,
 } from "../../cqrs/commands.ts"
 import { discardingPages, type KeptPages } from "../../services/engine-news.ts"
@@ -62,6 +64,7 @@ export interface EngineOperationDependencies {
   messageRun(command: EngineRunMessageCommand): Promise<EngineRunMessageResult>
   requestTestPush(command: EnginePushTestCommand): Promise<TestPushRequest>
   retryChat(command: EngineChatRetryCommand): Promise<EngineChatSendResult>
+  retryWorkstationCpu(command: EngineWorkstationCpuRetryCommand): Promise<WorkstationCpuRetryResult>
   sendChat(command: EngineChatSendCommand): Promise<EngineChatSendResult>
   setAccountGroup(command: EngineAccountGroupCommand): Promise<AccountGroupChange>
   setAccountPause(command: EngineAccountPauseSetCommand): Promise<PauseChange>
@@ -99,6 +102,7 @@ export function engineOperationsOnBuses(
     messageRun: (command) => commandBus.execute(command),
     requestTestPush: (command) => commandBus.execute(command),
     retryChat: (command) => commandBus.execute(command),
+    retryWorkstationCpu: (command) => commandBus.execute(command),
     sendChat: (command) => commandBus.execute(command),
     setAccountGroup: (command) => commandBus.execute(command),
     setAccountPause: (command) => commandBus.execute(command),
@@ -284,6 +288,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setWorkstationCpu(
           new EngineWorkstationCpuSetCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.workstation_cpu.retry": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.retryWorkstationCpu(
+          new EngineWorkstationCpuRetryCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.priorities.set": {

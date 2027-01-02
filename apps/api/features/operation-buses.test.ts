@@ -108,6 +108,7 @@ const OPERATIONS: ReadonlyArray<[string, unknown, `command` | `query`, string]> 
   [`engine.group.limit`, {}, `command`, `EngineGroupLimitCommand`],
   [`engine.ceiling.set`, {}, `command`, `EngineCeilingSetCommand`],
   [`engine.workstation_cpu.set`, {}, `command`, `EngineWorkstationCpuSetCommand`],
+  [`engine.workstation_cpu.retry`, {}, `command`, `EngineWorkstationCpuRetryCommand`],
   [`engine.load_limits.set`, {}, `command`, `EngineLoadLimitsSetCommand`],
   [`engine.priorities.set`, {}, `command`, `EnginePrioritiesSetCommand`],
   [`engine.push.test`, {}, `command`, `EnginePushTestCommand`],
@@ -215,7 +216,7 @@ describe(`the features' operations over the buses`, () => {
 
   it(`hands each engine command the call's payload and idempotency key`, async () => {
     const engine = OPERATIONS.filter(([name]) => name.startsWith(`engine.`))
-    expect(engine.length).toBe(26)
+    expect(engine.length).toBe(27)
     for (const [name] of engine) {
       const { operations, buses } = build()
       await operations[name].handle(call({ name }))

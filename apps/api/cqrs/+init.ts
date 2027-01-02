@@ -65,6 +65,7 @@ import {
   EngineRunStopCommand,
   EngineWeeklyIdeaAnswerCommand,
   EngineWeeklyIdeaUndoCommand,
+  EngineWorkstationCpuRetryCommand,
   EngineWorkstationCpuSetCommand,
   FeedbackSendCommand,
   OnboardingMarkCommand,
@@ -256,6 +257,7 @@ import {
   createEngineRunStopHandler,
   createEngineWeeklyIdeaAnswerHandler,
   createEngineWeeklyIdeaUndoHandler,
+  createEngineWorkstationCpuRetryHandler,
   createEngineWorkstationCpuSetHandler,
 } from "../features/engine/handlers.ts"
 import { engineDependencies } from "./engine-dependencies.ts"
@@ -427,6 +429,10 @@ commandBus.register(
 commandBus.register(
   EngineWorkstationCpuSetCommand,
   createEngineWorkstationCpuSetHandler(engineDependencies),
+)
+commandBus.register(
+  EngineWorkstationCpuRetryCommand,
+  createEngineWorkstationCpuRetryHandler(engineDependencies),
 )
 commandBus.register(
   EnginePrioritiesSetCommand,

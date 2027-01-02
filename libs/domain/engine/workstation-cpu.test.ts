@@ -1,6 +1,12 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { WorkstationCpu, workstationQuota } from "./+lib.ts"
+import {
+  WORKSTATION_CPU_RETRY_EVENT,
+  WORKSTATION_CPU_SET_EVENT,
+  WorkstationCpu,
+  WorkstationCpuRetryBody,
+  workstationQuota,
+} from "./+lib.ts"
 
 const automatic = { selection: `automatic`, focus: 12.5, normal: 50, away: 100 } as const
 const active = { onlineCpus: 8, paused: false, lastPercent: null, sessions: [`unlocked`] } as const
@@ -29,6 +35,24 @@ describe(`Workstation CPU settings`, () => {
       for (const value of [0, -1, NaN, Infinity, -Infinity, 100.01, `50`]) {
         expect(WorkstationCpu.allows({ ...automatic, [key]: value })).toBe(false)
       }
+    }
+  })
+
+  it(`accepts only expected in a retry request and exports audit event names`, () => {
+    expect(WORKSTATION_CPU_SET_EVENT).toBe(`engine.workstation_cpu_set`)
+    expect(WORKSTATION_CPU_RETRY_EVENT).toBe(`engine.workstation_cpu_retry`)
+    expect(WorkstationCpuRetryBody.allows({ expected: automatic })).toBe(true)
+    for (
+      const bad of [
+        {},
+        { expected: { ...automatic, focus: 0 } },
+        { expected: automatic, command: `systemctl` },
+        { expected: automatic, unit: `app-issuemill.slice` },
+        { expected: automatic, slice: `other.slice` },
+        { expected: automatic, value: automatic },
+      ]
+    ) {
+      expect(WorkstationCpuRetryBody.allows(bad)).toBe(false)
     }
   })
 })
