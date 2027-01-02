@@ -254,3 +254,26 @@ describe(`tokenReader statement_timeout`, () => {
     })
   }
 })
+
+describe(`tokenReader waiting scope`, () => {
+  it(`does not leak ungrouped sign-in holds for an ungrouped or unknown project`, async () => {
+    const tx = (strings: TemplateStringsArray) => {
+      const query = strings.join(`?`)
+      if (query.includes(`engine_account_holds`)) {
+        return Promise.resolve([{
+          id: RUN,
+          name: `Weekly kit`,
+          cwd: `/tmp/other`,
+          account: `orphan`,
+        }])
+      }
+      return Promise.resolve([])
+    }
+    const sql = {
+      begin: async (_mode: string, fn: (t: unknown) => Promise<unknown>) => await fn(tx),
+    } as unknown as postgres.Sql
+    const reader = await tokenReader(sql, { userId: 1, groupId: null }, UserRole.ADMIN, () => at(0))
+    const result = await reader.waiting(`unknown-project`)
+    expect(result.signIns).toEqual([])
+  })
+})

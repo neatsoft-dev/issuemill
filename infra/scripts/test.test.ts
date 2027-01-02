@@ -1078,3 +1078,26 @@ Deno.test("title edits trace changed files present in the checkout and fall back
     expect((await edit(files)).flags).toEqual([])
   }
 })
+
+Deno.test("--runs-all reads NUL-delimited paths from stdin and reports whether any matches", async () => {
+  const run = async (stdin: string) => {
+    const child = new Deno.Command(`deno`, {
+      args: [`run`, `--no-config`, `--no-lock`, `infra/scripts/test.ts`, `--runs-all`],
+      stdin: `piped`,
+      stdout: `piped`,
+      stderr: `piped`,
+    }).spawn()
+    const writer = child.stdin.getWriter()
+    await writer.write(new TextEncoder().encode(stdin))
+    await writer.close()
+    const output = await child.output()
+    expect(output.code).toBe(0)
+    return new TextDecoder().decode(output.stdout).trim()
+  }
+
+  expect(await run(`deno.lock\0`)).toBe(`true`)
+  expect(await run(`libs/ui/deno.json\0`)).toBe(`true`)
+  expect(await run(`docs/readme.md\0`)).toBe(`false`)
+  expect(await run(``)).toBe(`false`)
+  expect(await run(`docs/readme.md\0infra/scripts/db-schema.ts\0`)).toBe(`true`)
+})

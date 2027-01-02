@@ -3239,7 +3239,7 @@ export default {
   "Project.groupDeletedBody":
     "有効なグループに移動するか {name} を復元するまで、このプロジェクトの実行は開始されません。",
   "Project.noGroupNone":
-    "有効なグループに所属していません。まずグループを作成または参加してから、このプロジェクトを移動してください。",
+    "有効なグループに所属していません。まずグループを作成するか、参加してからこのプロジェクトを移動してください。",
   "Project.review": "日次レビュー",
   "Project.reviewOn": "オン",
   "Project.reviewOff": "オフ",

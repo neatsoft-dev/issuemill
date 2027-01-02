@@ -3502,7 +3502,7 @@ export default {
     "Die Gruppe konnte nicht geändert werden. Prüfe deine Verbindung und versuche es erneut.",
   "Project.groupSet": "Projekt nach {group} verschoben.",
   "Project.groupNext":
-    "Laufende Läufe werden beendet. Neue Läufe nutzen die Konten und das Tageslimit dieser Gruppe.",
+    "Laufende Läufe laufen zu Ende. Neue Läufe nutzen die Konten und das Tageslimit dieser Gruppe.",
   "Project.noGroupBody":
     "Es startet kein Lauf dieses Projekts, bis du es in eine aktive Gruppe verschiebst.",
   "Project.noGroupHelp":
@@ -3511,7 +3511,7 @@ export default {
   "Project.groupDeletedBody":
     "Es startet kein Lauf dieses Projekts, bis du es in eine aktive Gruppe verschiebst oder {name} wiederherstellst.",
   "Project.noGroupNone":
-    "Du gehörst keiner aktiven Gruppe an. Erstelle oder tritt zuerst einer Gruppe bei und verschiebe dieses Projekt dann dorthin.",
+    "Du gehörst keiner aktiven Gruppe an. Erstelle zuerst eine Gruppe oder tritt einer bei und verschiebe dieses Projekt dann dorthin.",
   "Project.review": "Tägliche Prüfung",
   "Project.reviewOn": "An",
   "Project.reviewOff": "Aus",

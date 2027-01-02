@@ -121,35 +121,25 @@ limit and answers 409, or 200 unchanged when it asked for the same limit.
 Every page reads the limit through `v_lead_limits`, which exposes `project_lead_limits`.
 While any project is live, the dispatcher and the tick use the same view.
 
-## Set the account
+## Set the group
 
-Each project has one account of its own, and its group's other accounts share its new runs
+Each project belongs to one group, and its group's accounts share its new runs
 ([group pools](engine-providers.md#group-pools)). An account is a profile name such as `personal`,
 `neatsoft` or a client's, lowercase letters, digits and dashes, up to 40. A Claude Code account's
 sign-in is the token file `~/.config/claude-<name>/token` on the engine's host, which `claude-as
 <name> --setup` writes (dotfiles `docs/claude-accounts.md`), or instead an Anthropic API key in
-`~/.config/claude-<name>/api-key` ([engine-runs.md](engine-runs.md#accounts)). Only the name is
-stored, in `project_accounts`, with the project's group ([Groups](#groups)); a project without a row
-belongs to no group and runs nothing, never on another account. How a run uses the token:
+`~/.config/claude-<name>/api-key` ([engine-runs.md](engine-runs.md#accounts)). The project's group
+is stored in `project_accounts` ([Groups](#groups)); a project without a row belongs to no group and
+runs nothing, never on another group's account. How a run uses the token:
 [engine-runs.md](engine-runs.md#accounts).
 
-The accounts on offer are the ones of the project's group whose sign-in the dispatcher last
-found, in `engine_accounts`; it looks on every poll and replaces the set when it changes.
-The project's page names the group and shows the account as chips, one per account on offer, each
-with its agent after its name ("work · Codex"; Add project adds the group: "work · Codex ·
-Personal"), so a move to another account never changes the agent unseen. It applies a pick at once
-with a toast and
-Undo; the chips stay focusable while it saves, and a pick made then is ignored. Once the save lands
-or is refused, focus on a chip moves to the checked one, so the next Space keeps the account the
-page shows. Add project asks for
-one, picks it for you only when the host has one, and says so with Try again when the accounts could
-not be read; once they arrive after Try again, focus goes to the checked chip or the first one. Its
-refusal for the account goes as soon as a chip is picked. Projects shows each
-project's account. If the host lacks a sign-in, Projects tells admins to sign in on the host
-or switch accounts on the project page. Readers see a prompt to ask an admin to switch accounts.
-The project page shows the project's group and lets an administrator move it to any permitted
-live group, including an empty one. `engine.project.account` has been removed; projects and
-accounts move independently between groups. Limits shows each account's usage, and its runs,
+Add project asks for an account, picks it for you only when the host has one, and says so with Try
+again when the accounts could not be read; once they arrive after Try again, focus goes to the
+checked chip or the first one. Its refusal for the account goes as soon as a chip is picked.
+Projects shows each project's group and account status. The project page shows the project's group
+and lets an administrator move it to any permitted live group, including an empty one.
+`engine.project.account` has been removed; projects and accounts move independently between groups.
+Limits lists the projects in each account's group and shows each account's usage, and its runs,
 merged PRs and spend today and in 7 days ([limits-page.md](limits-page.md)).
 
 ## Groups

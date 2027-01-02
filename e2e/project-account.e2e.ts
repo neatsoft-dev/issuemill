@@ -109,6 +109,7 @@ test.describe("a project's group", () => {
         `Project moved to ${emptyName}`,
       )
       await expect(page.locator("[data-e2e=project-account-problem]")).toBeVisible()
+      await expect(emptyChip).toBeFocused()
     } finally {
       await cleanup(request, email)
     }

@@ -187,7 +187,9 @@ function engineReader(
     const own = groups.get(aliases.ownerOf(project))
     const accounts = await readAccountGroups(db)
     return {
-      signIns: signIns.filter((signIn) => accounts.get(signIn.account)?.id === own?.group.id),
+      signIns: signIns.filter((signIn) =>
+        own !== undefined && accounts.get(signIn.account)?.id === own.group.id
+      ),
       heldGroups: heldGroups.filter((group) => group.id === own?.group.id),
     }
   }

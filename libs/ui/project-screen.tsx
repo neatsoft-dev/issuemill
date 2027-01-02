@@ -2,8 +2,8 @@
  * A project's page (spy4x/ringmaster-prototype#287): how loaded the project is, and how many runs the lead may
  * start there. Under the header come the lead limit, a stepper that applies at once, the runs going
  * now and "Needs you" (Now's rows), the queue with the blocked items first, and the newest runs.
- * Under it the account the project's runs sign in as, picked from the host's sign-ins, and
- * the daily review's switch.
+ * Under it the project's group, picked from the host's permitted live groups (including empty
+ * ones), and the daily review's switch.
  * `l` focuses the lead limit; its arrows step it and `0` removes the cap. "Stop all runs", in the
  * More actions menu, asks first. Its words are the `app` catalog's `Project.*` keys; money and
  * counts are in the person's region format.
@@ -556,7 +556,7 @@ function SavedSettings({ overview }: { overview: EngineOverview }): JSX.Element 
                   <bdi>{account.group.name}</bdi>
                 </dd>
                 {account.problem && (
-                  <dd class="text-danger" dir="auto" data-e2e="project-account-problem">
+                  <dd class="basis-full text-danger" dir="auto" data-e2e="project-account-problem">
                     {account.problem}
                   </dd>
                 )}
@@ -710,11 +710,15 @@ function Review(
  * The group control laid out like the lead limit's: "Group" on the left, the chips (or current
  * group text) on the right, which wrap under it on a phone.
  */
-function GroupRow({ children }: { children: ComponentChildren }): JSX.Element {
+function GroupRow(
+  { hideLabel, children }: { hideLabel?: boolean; children: ComponentChildren },
+): JSX.Element {
   const t = useAppText()
   return (
     <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <span class="font-medium" aria-hidden="true">{t.t(`Project.group`)}</span>
+      <span class="font-medium" aria-hidden={hideLabel ? `true` : undefined}>
+        {t.t(`Project.group`)}
+      </span>
       {children}
     </div>
   )
@@ -743,7 +747,9 @@ function Account(
     applied.current = false
     setPicked(null)
     const root = box.current
-    if (!root || !root.contains(root.ownerDocument.activeElement)) return
+    if (!root) return
+    const active = root.ownerDocument.activeElement
+    if (active !== null && active !== root.ownerDocument.body && !root.contains(active)) return
     const target = root.querySelector<HTMLInputElement>(`input:checked`) ?? currentRef.current
     target?.focus()
   }, [currentGroupId, pending])
@@ -755,7 +761,11 @@ function Account(
     state?.message ? `${GROUP_ID}-message` : null,
   ].filter(Boolean).join(` `)
   const selectedId = pending ? state!.value! : (picked ?? currentGroupId ?? ``)
-  const chosen = choices.find((item) => item.id === picked)
+  const chosen = choices.find((item) =>
+    item.id === (picked ?? (pending ? state?.value ?? null : null))
+  )
+  const showChips = !(account.group === null && choices.length === 0) &&
+    !(account.group !== null && choices.length <= 1)
   const showConfirm = ((picked !== null && picked !== currentGroupId && online) || pending) &&
     chosen !== undefined
   const deleted = account.deletedGroup
@@ -818,7 +828,7 @@ function Account(
             </Notice>
           )
           : null}
-        <GroupRow>
+        <GroupRow hideLabel={showChips}>
           {account.group === null && choices.length === 0
             ? null
             : account.group !== null && choices.length <= 1
@@ -863,7 +873,7 @@ function Account(
             <Button
               variant="primary"
               type="submit"
-              class={`${TOUCH_HEIGHT} w-full sm:w-auto h-auto max-w-full whitespace-normal`}
+              class={`${TOUCH_HEIGHT} w-full sm:w-auto h-auto max-w-full min-w-0 whitespace-normal wrap-anywhere`}
               busy={pending}
               data-e2e="project-group-apply"
             >

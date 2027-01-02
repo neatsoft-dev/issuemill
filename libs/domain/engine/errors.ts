@@ -19,6 +19,7 @@ import {
   MAX_PROJECT_LEADS,
   type ProjectAddErrorCode,
   type ProjectChecksErrorCode,
+  type ProjectCloudErrorCode,
   type ProjectLiveErrorCode,
   type ProjectStopErrorCode,
   REQUIRED_CHECKS_MAX,
@@ -45,6 +46,7 @@ export type EngineErrorCode =
   | `PROJECT_NOT_FOUND`
   | LeadLimitErrorCode
   | ProjectLiveErrorCode
+  | ProjectCloudErrorCode
   | ProjectChecksErrorCode
   | ProjectStopErrorCode
   | ProjectReviewErrorCode
@@ -114,6 +116,7 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
     `${PAUSE_UNTIL_MAX_DAYS} days or none, or resume. Nothing was saved.`,
   PUSH_TEST_INVALID: `A test push takes no options. Nothing was asked for.`,
   PROJECT_LIVE_INVALID: `Turn Live on or off. Nothing was saved.`,
+  PROJECT_CLOUD_INVALID: `Turn Cloud on or off. Nothing was saved.`,
   PROJECT_CHECKS_INVALID:
     `List at most ${REQUIRED_CHECKS_MAX} check names of 1 to ${CHECK_NAME_MAX} characters each, ` +
     `and choose whether the project may merge without CI. Nothing was saved.`,

@@ -1,6 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import postgres from "postgres"
+import { compareMigrationFiles } from "@spy4x/server/db"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { Provider } from "@domain/engine"
 import { UserRole } from "@domain/identity"
@@ -185,7 +186,7 @@ Deno.test(`membership weight defaults to one before and after migration`, async 
     await expect(sql`UPDATE account_groups SET weight = 11`).rejects.toThrow(
       `account_groups_weight_check`,
     )
-  }, migrationNames().filter((name) => name < migration))
+  }, migrationNames().filter((name) => compareMigrationFiles(name, migration) < 0))
 })
 
 Deno.test(`weight saves every whole value only in the selected group and skips repeats`, async () => {
@@ -460,10 +461,21 @@ Deno.test(`concurrent project moves and concurrent project+account moves seriali
       .toEqual([{ group_id: target }])
     expect(await sql`SELECT group_id FROM account_groups WHERE account = 'neatsoft'`)
       .toEqual([{ group_id: empty }])
+    expect(
+      await sql`SELECT details FROM audit_events
+        WHERE event_kind = 'project.group_set' ORDER BY id`,
+    ).toEqual([
+      { details: { project: `shop`, old: mine, new: winnerGroup } },
+      { details: { project: `shop`, old: winnerGroup, new: target } },
+    ])
+    expect(
+      await sql`SELECT details FROM audit_events
+        WHERE event_kind = 'account.group_set' ORDER BY id`,
+    ).toEqual([{ details: { account: `neatsoft`, old: mine, new: empty } }])
 
     // Re-running the migration succeeds and keeps the cascading FK, index, nullable column and unique pair.
     const migration = await Deno.readTextFile(
-      `libs/server/db/migrations/t_2027_01_02_100500_drop_project_account_pair_fkey.sql`,
+      `libs/server/db/migrations/2027_01_02_103940_drop_project_account_pair_fkey.sql`,
     )
     await sql.unsafe(migration)
     const constraints = await sql<{ conname: string }[]>`

@@ -125,7 +125,7 @@ Deno.test(`engine:settings group create makes a group the owner owns once, and t
   })
 })
 
-Deno.test(`engine:settings group move-account moves the account with its projects and keeps every project in its account's group`, async () => {
+Deno.test(`engine:settings group move-account moves only the account and leaves projects in their own group`, async () => {
   await withSchema(async (sql) => {
     const owner = await account(sql, UserRole.ADMIN)
     const personal = output<{ group: { id: string } }>(await run(sql, `group create Personal`))

@@ -587,11 +587,15 @@ describe(`The group`, () => {
     expect(text(`project-no-group`)).toContain(DELETED)
   })
 
-  it(`restores focus to the checked chip once a move settles`, async () => {
+  it(`restores focus to the checked chip once a move settles, including after fieldset blur to body`, async () => {
     await mount({ overview: grouped(), onGroup: () => {} })
     await click(groupChip(OTHER.id))
     groupChip(OTHER.id)?.focus()
     await click(applyGroup())
+    // Simulate Chromium dropping focus from a disabled fieldset button to document.body.
+    const focused = document.activeElement as HTMLElement | null
+    focused?.blur()
+    expect(document.activeElement).toBe(document.body)
     await mount({
       overview: grouped(),
       onGroup: () => {},

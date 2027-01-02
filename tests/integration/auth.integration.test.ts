@@ -25,6 +25,7 @@ import {
   PASSWORD_RESET_PURPOSE,
 } from "../../libs/server/auth/password-reset.ts"
 import { sha256Hex } from "@spy4x/platform/tokens"
+import { compareMigrationFiles } from "@spy4x/server/db"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -284,7 +285,7 @@ async function shapesOf(statements: string[], tables?: string[]): Promise<TableS
 
 Deno.test("the migrations build the package's tables with its columns, constraints and indexes", async () => {
   const dir = "libs/server/db/migrations"
-  const names = [...Deno.readDirSync(dir)].map((entry) => entry.name).sort()
+  const names = migrationNames()
   const migrations = await Promise.all(names.map((name) => Deno.readTextFile(`${dir}/${name}`)))
 
   const packaged = await shapesOf([AUTH_POSTGRES_SCHEMA])
@@ -959,7 +960,7 @@ Deno.test("starting, finishing and disconnecting wait for the user's row before 
 })
 
 Deno.test("the auth migration applies on top of the previous schema", async () => {
-  const before = migrationNames().filter((name) => name < AUTH_MIGRATION)
+  const before = migrationNames().filter((name) => compareMigrationFiles(name, AUTH_MIGRATION) < 0)
   await withMigrations(before, async (sql) => {
     // A user signed up under the previous schema: profile, password key, a TOTP key, a session, the
     // personal group, an audit row and a push token.
@@ -989,7 +990,10 @@ Deno.test("the auth migration applies on top of the previous schema", async () =
     `
 
     // The auth migration and every later one run before the next sign-up, as a deploy applies them.
-    await applyMigrations(sql, migrationNames().filter((name) => name >= AUTH_MIGRATION))
+    await applyMigrations(
+      sql,
+      migrationNames().filter((name) => compareMigrationFiles(name, AUTH_MIGRATION) >= 0),
+    )
 
     const [authUser] = await sql<{ id: number; createdAt: Date }[]>`
       SELECT id, created_at FROM auth_users

@@ -286,7 +286,7 @@
     },
     "engine:settings": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT --allow-run=gh ./infra/scripts/engine-settings.ts",
-      "description": "Prints the new engine's settings as JSON, or changes one as the owner: set <name> <value> [--project <name>] [--group <name>] [--until <time>], group create <name>, group move-account <account> <group> (docs/homelab-engine-jobs.md)"
+      "description": "Prints the new engine's settings as JSON, or changes one as the owner: set <name> <value> [--project <name>] [--group <name>] [--until <time>], group create <name>, group move-account <account> <group>, group move-project <project> <group> (docs/homelab-engine-jobs.md)"
     },
     "engine:agent-run": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -W=/tmp --allow-run=gh,gitleaks ./infra/scripts/engine-agent-run.ts",
@@ -501,10 +501,10 @@
       "command": "deno run -R=./infra --allow-run=docker,podman ./infra/scripts/proxy-network.ts --down",
       "description": "Stops Traefik"
     },
-    // the server builds the MPA image from the files sent, so the changelog is written first
+    // the server builds the MPA image when it changed, so the changelog is written before that build
     "deploy": {
-      "command": "deno task changelog && deno run -R \"-W=$HOME/.local/state/issuemill/deploy-lock\" --allow-env=HOME --allow-run=git,rsync,ssh ./infra/scripts/deploy.ts",
-      "description": "Writes the changelog, then copies the production files to the server and starts them"
+      "command": "deno run -R \"-W=$HOME/.local/state/issuemill/deploy-lock\" --allow-env=HOME --allow-run=git,rsync,ssh,deno ./infra/scripts/deploy.ts",
+      "description": "Copies the production files to the server and starts them; writes the changelog first when the website image is built"
     },
     // `..` holds the staging folder it runs in and the live one beside it, whose .volumes it reads
     "deploy:migrate": {

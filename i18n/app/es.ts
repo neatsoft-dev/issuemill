@@ -3580,7 +3580,7 @@ export default {
     "No se pudo cambiar el grupo. Comprueba tu conexión y vuelve a intentarlo.",
   "Project.groupSet": "Proyecto movido a {group}.",
   "Project.groupNext":
-    "Las ejecuciones en curso terminan. Las nuevas usan las cuentas y el límite diario de este grupo.",
+    "Las ejecuciones en curso finalizan normalmente. Las nuevas usan las cuentas y el límite diario de este grupo.",
   "Project.noGroupBody":
     "No se inicia ninguna ejecución de este proyecto hasta que lo muevas a un grupo activo.",
   "Project.noGroupHelp":
