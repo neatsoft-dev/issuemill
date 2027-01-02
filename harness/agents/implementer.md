@@ -33,7 +33,8 @@ what to change or what done means, say so in your first line and stop.
 ## Done means
 
 1. The checks your brief names pass on your last commit, and the repository's full check passes
-   once, locally or in a pre-push hook, or in CI when your brief says the host is loaded.
+   once, locally or in a pre-push hook, or in CI when your brief says the host is loaded, or
+   when your brief or the repository's `AGENTS.md` says that CI runs it.
 2. Small commits in Conventional Commits form (`feat(scope): subject`), one logical change each.
 3. The branch is pushed to the pull request the lead opened, its title still starting with
    `[WIP]`, its body saying what changed, each decision and why, and `Closes #<n>` for the
