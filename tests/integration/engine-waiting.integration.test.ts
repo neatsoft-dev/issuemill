@@ -14,7 +14,7 @@ import {
   tickCli as main,
 } from "@server/engine-queue/+lib.ts"
 import { RunStatus } from "@server/engine-runs/+lib.ts"
-import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { type FakeGh, fakeGh, issueListRepo } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
 import { checkWaiting, REASONS, WAITING_EVERY_MS } from "@server/engine-waiting/+lib.ts"
@@ -254,10 +254,14 @@ Deno.test(`a read keeps technical PRs in waiting without opening owner asks`, as
       [DOTFILES, RINGMASTER, SHOP].map((repo) => ({ repo, checked_at: NOW, error: null })),
     )
     // Independent repositories start together. Within each, read issues before pulls.
-    expect(fake.calls.map((argv) => `${argv.slice(1, 3).join(` `)} ${argv[4]}`)).toEqual([
-      `issue list ${SHOP}`,
-      `issue list ${DOTFILES}`,
-      `issue list ${RINGMASTER}`,
+    const reads = fake.calls.map((argv) => {
+      const repo = issueListRepo(argv)
+      return repo ? `issues ${repo}` : `${argv.slice(1, 3).join(` `)} ${argv[4]}`
+    })
+    expect(reads).toEqual([
+      `issues ${SHOP}`,
+      `issues ${DOTFILES}`,
+      `issues ${RINGMASTER}`,
       `pr list ${SHOP}`,
       `pr list ${DOTFILES}`,
       `pr list ${RINGMASTER}`,
@@ -266,8 +270,7 @@ Deno.test(`a read keeps technical PRs in waiting without opening owner asks`, as
 })
 
 /** The repositories a read listed issues of, in order. */
-const listed = (fake: FakeGh) =>
-  fake.calls.filter((argv) => argv.slice(1, 3).join(` `) === `issue list`).map((argv) => argv[4])
+const listed = (fake: FakeGh) => fake.calls.flatMap((argv) => issueListRepo(argv) ?? [])
 
 Deno.test(`a project added in this instance only is read too`, async () => {
   await withSchema(async (sql) => {
@@ -343,16 +346,16 @@ Deno.test(`a failed repository read is recorded, keeps its rows and the others a
     fake.waitingPulls.set(SHOP, [])
     const at = later(WAITING_EVERY_MS)
     const outcome = await checkWaiting(deps(sql, fake), at)
-    expect(outcome.errors).toEqual([
-      `waiting: could not read ${DOTFILES}: gh issue list failed: could not list ${DOTFILES}`,
-    ])
+    const failure =
+      `gh api repos/${DOTFILES}/issues?state=open&per_page=100 failed: could not list ${DOTFILES}`
+    expect(outcome.errors).toEqual([`waiting: could not read ${DOTFILES}: ${failure}`])
     expect([outcome.repos, outcome.rows, outcome.closed]).toEqual([2, 0, 5])
     expect(await waitingRows(sql)).toEqual([EXPECTED_ROWS[0]])
     expect((await asks(sql)).map((ask) => ask.source)).toEqual([
       `github:manual:${url(DOTFILES, `issues`, 7)}`,
     ])
     expect(await checks(sql)).toEqual([
-      { repo: DOTFILES, checked_at: at, error: `gh issue list failed: could not list ${DOTFILES}` },
+      { repo: DOTFILES, checked_at: at, error: failure },
       { repo: RINGMASTER, checked_at: at, error: null },
       { repo: SHOP, checked_at: at, error: null },
     ])
@@ -555,12 +558,12 @@ for (
       expect(outcome.errors).toEqual(cut ? [`waiting: ${SHOP}: cut ${cut}`] : [])
       const error = async () => (await checks(sql)).find((row) => row.repo === SHOP)?.error
       expect(await error()).toBe(cut ? `cut ${cut}` : null)
-      expect(
-        fake.calls.filter((args) => args[4] === SHOP).map((args) =>
-          args[args.indexOf(`--limit`) + 1]
-        ),
-      )
-        .toEqual([`1001`, `101`, `1001`, `101`])
+      const reads = fake.calls.flatMap((args) => {
+        if (issueListRepo(args) === SHOP) return [`issues`]
+        const limit = args[args.indexOf(`--limit`) + 1]
+        return args[4] === SHOP ? [`${args[1]} ${args[2]} ${limit}`] : []
+      })
+      expect(reads).toEqual([`issues`, `pr list 101`, `issues`, `pr list 101`])
       // A cut that ends clears the error.
       fake.waitingIssues.set(SHOP, [])
       fake.waitingPulls.set(SHOP, [])
@@ -1004,7 +1007,9 @@ Deno.test(`a paused tick still reads GitHub for the list and prints what it did`
     expect(result?.waiting).toMatchObject({ read: true, repos: 3, rows: 8, errors: [] })
     expect(await waitingRows(sql)).toEqual(EXPECTED_ROWS)
     // Only reads: no `gh` call that writes, and no other program.
-    expect(fake.calls.filter((argv) => argv[0] !== `gh` || ![`list`].includes(argv[2]))).toEqual([])
+    const isList = (argv: string[]) =>
+      issueListRepo(argv) !== undefined || argv[1] === `pr` && argv[2] === `list`
+    expect(fake.calls.filter((argv) => argv[0] !== `gh` || !isList(argv))).toEqual([])
     const outcome = await main([], { ...tickDeps, now: () => later(1) })
     const body = outcome.body as { output: { waiting: { read: boolean; stale: number } } }
     expect(body.output.waiting).toEqual({

@@ -617,11 +617,16 @@ function issueRows(fake: FakeGh, repo: string): RunCommandResult {
   ))
 }
 
+/** The repository whose open issues `argv`, a whole `gh` command, lists; else `undefined`. */
+export const issueListRepo = (argv: readonly string[]): string | undefined =>
+  argv.length === 4 && argv[0] === `gh` && argv[1] === `api` && argv[3] === `--paginate`
+    ? /^repos\/([^/]+\/[^/]+)\/issues\?state=open&per_page=100$/.exec(argv[2])?.[1]
+    : undefined
+
 function answer(fake: FakeGh, args: string[]): RunCommandResult {
   const json = (value: unknown) => done(JSON.stringify(value))
-  const listed = args[0] === `api` && args[2] === `--paginate` &&
-    /^repos\/([^/]+\/[^/]+)\/issues\?state=open&per_page=100$/.exec(args[1])
-  if (listed) return issueRows(fake, listed[1])
+  const listed = issueListRepo([`gh`, ...args])
+  if (listed) return issueRows(fake, listed)
   if (args[0] === `pr` && args[1] === `list` && args.includes(WAITING_PR_FIELDS)) {
     const repo = args[3]
     return fake.failing.has(repo) ? failed(`HTTP 502`) : json(
