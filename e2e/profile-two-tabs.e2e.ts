@@ -100,7 +100,10 @@ test.describe("profile over the socket", () => {
       // once the socket opens.
       socketBlocked = true
       for (const route of openSockets) route.close()
-      await expect(second.locator("[data-e2e=shell-ws-status]")).not.toHaveText("Online")
+      // A dropped socket stays "Online" for its first 10 s (`RECONNECT_QUIET_MS`, #3499).
+      await expect(second.locator("[data-e2e=shell-ws-status]")).not.toHaveText("Online", {
+        timeout: 15_000,
+      })
       // The first save's notice closes on its own five seconds after it opened. While it is still
       // open, the second save's notice makes the "Saved" text below match twice.
       await expect(first.locator("[data-e2e=profile-saved]")).toHaveCount(0, { timeout: 10_000 })

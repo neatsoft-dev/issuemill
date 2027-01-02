@@ -10335,3 +10335,102 @@ Deno.test(`Stage 2: pushContext keeps Woodpecker push CI for Issuemill and activ
     setInstall(TEST_INSTALL)
   }
 })
+
+// A check that stays red until a person approves the head (spy4x/issuemill#3271).
+
+const APPROVAL = `change-approval`
+const GATED: CheckRule = { ...MERGING, required: [CI], approvals: [APPROVAL] }
+const AWAITS_APPROVAL = `merge-green: ${PR} held: it awaits approval: ${APPROVAL}`
+/** The approval check as a red GitHub Actions job, which merge on green would otherwise re-run. */
+const unapproved = {
+  ...check(APPROVAL, `FAILURE`),
+  detailsUrl: `https://github.com/${REPO}/actions/runs/7/job/1`,
+}
+
+/** One pass over {@link PR} of a project with `rule`, its fresh read changed by `over`. */
+const gatedPass = (over: Record<string, unknown>, rule = GATED, main = GREEN_MAIN) =>
+  run([candidate({ checks: rule })], (gh) => {
+    gh.mainCommits.set(REPO, main)
+    gh.mergeViews.set(
+      PR,
+      view({
+        statusCheckRollup: [{ ...status(CI), targetUrl: pipelineUrl(41) }, unapproved],
+        ...over,
+      }),
+    )
+  })
+
+for (
+  const [name, over, rule, main] of [
+    [`on a green main`, {}, GATED, GREEN_MAIN],
+    [`behind main`, { mergeStateStatus: `BEHIND` }, GATED, GREEN_MAIN],
+    [`on a red main`, {}, GATED, [commit(`FAILURE`)]],
+    [`that the project also requires`, {}, { ...GATED, required: [CI, APPROVAL] }, GREEN_MAIN],
+    [
+      `with no other check in a project that requires none`,
+      { statusCheckRollup: [unapproved] },
+      { ...GATED, required: [] },
+      GREEN_MAIN,
+    ],
+  ] as const
+) {
+  Deno.test(`#3271 a PR red only on its approval check ${name} is only held`, async () => {
+    const { fake, leads, heads, merges, writes, log } = await gatedPass(over, rule, [...main])
+    expect(log).toEqual([AWAITS_APPROVAL])
+    expect(writes).toEqual([])
+    expect(fake.calls.filter((argv) => argv[1] === `run`)).toEqual([])
+    expect(leads.started).toEqual([])
+    expect(merges.calls).toEqual([])
+    expect(heads.rows.size).toBe(0)
+  })
+}
+
+Deno.test(`#3271 a conflict still merges main into a PR that awaits approval`, async () => {
+  const { merges } = await gatedPass({ mergeable: `CONFLICTING` })
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
+})
+
+Deno.test(`#3271 another red check beside the approval check is a red pipeline`, async () => {
+  const { leads, log } = await gatedPass({
+    statusCheckRollup: [
+      { ...status(CI), targetUrl: RED_URL },
+      status(`lint`, `FAILURE`),
+      unapproved,
+    ],
+  })
+  expect(leads.started.map(({ issue }) => issue)).toEqual([`acme/rostok#1`])
+  expect(log.join()).not.toContain(`awaits approval`)
+})
+
+Deno.test(`#3271 a red check the project does not name as an approval is a red pipeline`, async () => {
+  const { fake, log } = await gatedPass({}, { ...GATED, approvals: [] })
+  expect(fake.calls.filter((argv) => argv[1] === `run`).length).toBe(1)
+  expect(log.join()).not.toContain(`awaits approval`)
+})
+
+Deno.test(`#3271 a PR that awaits approval and lacks a required check waits for that check`, () => {
+  const held = (checks: unknown[], required: string[]) =>
+    verdict(
+      candidate({ checks: { ...GATED, required } }),
+      view({ statusCheckRollup: [...checks, unapproved] }),
+      { commits: GREEN_MAIN },
+    )
+  expect(held([status(CI)], [CI, `build`])).toEqual({
+    act: MergeAct.Hold,
+    why: `build not green`,
+    checks: true,
+  })
+  // A lost Woodpecker webhook keeps its recovery.
+  expect(held([check(`lint`)], [CI])).toEqual({
+    act: MergeAct.Hold,
+    why: `its head has no Woodpecker checks`,
+    checks: true,
+  })
+})
+
+Deno.test(`#3271 the PR merges once its approval check is green`, async () => {
+  const { writes } = await gatedPass({
+    statusCheckRollup: [{ ...status(CI), targetUrl: pipelineUrl(41) }, check(APPROVAL)],
+  })
+  expect(writes).toEqual([mergeOf()])
+})
