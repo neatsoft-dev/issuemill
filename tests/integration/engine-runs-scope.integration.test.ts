@@ -701,6 +701,8 @@ Deno.test(`GET /engine/runs/:id answers 404 RUN_NOT_FOUND to an operator for ano
       checkProject: unused,
       digests: unused,
       digest: unused,
+      weeklyList: unused,
+      weekly: unused,
       pushes: unused,
       chatImagesFull: unused,
       stripChatImage: unused,

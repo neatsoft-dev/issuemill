@@ -63,6 +63,8 @@ import {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWeeklyIdeaAnswerCommand,
+  EngineWeeklyIdeaUndoCommand,
   EngineWorkstationCpuSetCommand,
   FeedbackSendCommand,
   OnboardingMarkCommand,
@@ -252,6 +254,8 @@ import {
   createEnginePushTestHandler,
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
+  createEngineWeeklyIdeaAnswerHandler,
+  createEngineWeeklyIdeaUndoHandler,
   createEngineWorkstationCpuSetHandler,
 } from "../features/engine/handlers.ts"
 import { engineDependencies } from "./engine-dependencies.ts"
@@ -372,6 +376,14 @@ commandBus.register(
 )
 commandBus.register(EngineAnswerCommand, createEngineAnswerHandler(engineDependencies))
 commandBus.register(EngineAnswerUndoCommand, createEngineAnswerUndoHandler(engineDependencies))
+commandBus.register(
+  EngineWeeklyIdeaAnswerCommand,
+  createEngineWeeklyIdeaAnswerHandler(engineDependencies),
+)
+commandBus.register(
+  EngineWeeklyIdeaUndoCommand,
+  createEngineWeeklyIdeaUndoHandler(engineDependencies),
+)
 commandBus.register(EngineRunStopCommand, createEngineRunStopHandler(engineDependencies))
 commandBus.register(EngineRunMessageCommand, createEngineRunMessageHandler(engineDependencies))
 commandBus.register(EngineChatSendCommand, createEngineChatSendHandler(engineDependencies))

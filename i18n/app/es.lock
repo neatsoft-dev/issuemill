@@ -1571,6 +1571,7 @@ Now.titleAll	5353992ac096e9dc
 Now.titleGroup	f3edcb48d15efc7c
 Now.unread	79f0222b50556e38
 Now.viewCommits	bd490a1ef8becc5c
+Now.weekly	3cfd2064e26e90c5
 OAuthNotice.busy	820c5dc377d15466
 OAuthNotice.failed	9c781d18ff0575ab
 OAuthNotice.guestTaken	22753db01a16d07c
@@ -1706,6 +1707,7 @@ Palette.signOut	48f0d3d397d49f13
 Palette.spend	85d469f5185fd8b7
 Palette.stopAllRuns	626c46374ccb0b45
 Palette.stopRun	b7ec68a21ea3795d
+Palette.weekly	468b1463024c5d43
 PasswordResetScreen.choose	842138f57a9461c1
 PasswordResetScreen.chooseTitle	833b8512168fcc88
 PasswordResetScreen.done	fa3a4db0d85f1bbd
