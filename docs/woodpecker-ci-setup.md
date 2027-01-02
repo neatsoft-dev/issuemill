@@ -232,8 +232,8 @@ The manual pipeline includes integration and, as far as the changes need them, r
 the four deployed image builds, MPA, SPA, quick Lighthouse and both end-to-end shards. The updater
 reports failures, and tests that passed only on a retry, separately from merge checks, and blocks
 deployment if any retry log is missing, unreadable, empty or incomplete. If the push ends in
-`ERROR` with
-`Pipeline was canceled`, the updater can still deploy that SHA when the suite proves all four
+`ERROR` with `Pipeline was canceled` (cancelled while it ran) or `Pipeline was skipped` (cancelled
+before it started), the updater can still deploy that SHA when the suite proves all four
 image builds passed, or were proven at an earlier commit and unchanged, and every other check
 succeeded. It checks the exact SHA again before
 deployment, even after the commit leaves the 20 most recent main commits.
