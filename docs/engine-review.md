@@ -188,4 +188,5 @@ cd ~/apps/issuemill && DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:review --
 
 The task reaches only the database and the hosts `infra/scripts/engine-net-hosts.ts` names (the
 push server and Woodpecker), writes only the runs folder and runs only `systemctl`, `systemd-run`,
-`deno`, `claude` (or `claude-as`) and `gitleaks`, which scans the notice before it is sent.
+`deno`, `bun`, `gh`, `claude` (or `claude-as`) and `gitleaks`, which scans the notice before it is
+sent.

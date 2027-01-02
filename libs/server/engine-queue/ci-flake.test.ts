@@ -2483,3 +2483,42 @@ Deno.test(`adversarial Bun log lines stay bounded and quote gate markers safely`
   expect(reading.files?.[0].length).toBeLessThanOrEqual(200)
   expect(quote(reading.tests[0], 160)).not.toContain(`<!--`)
 })
+
+Deno.test(`unaccounted Bun summary lines beside a counted failure go to a lead`, async () => {
+  for (const extra of [`step2: 2 fail`, `2027-01-02T12:00:00Z [test]  2 fail`]) {
+    const lines = [...BUN_SINGLE, extra]
+    expect(classifyLog(lines)).toEqual({ fault: null, tests: [`single failure`] })
+    const ci = fakeCi()
+    ci.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 1]]))
+    ci.logs.set(`3/41/1`, lines)
+    const verdict = await judgeRed(ci, REPO, [URL], () => Promise.resolve([`other.test.ts`]))
+    expect(verdict.kind).toBe(RedKind.Lead)
+  }
+})
+
+Deno.test(`unaccounted Bun fail lines beside a counted failure go to a lead`, async () => {
+  for (
+    const extra of [
+      `substep: (fail) real broken thing [1.00ms]`,
+      `[ci] [unit] (fail) real broken [1.00ms]`,
+      `(fail)  [1.00ms]`,
+    ]
+  ) {
+    const lines = [...BUN_SINGLE, extra]
+    expect(classifyLog(lines)).toEqual({ fault: null, tests: [`single failure`] })
+    const ci = fakeCi()
+    ci.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 1]]))
+    ci.logs.set(`3/41/1`, lines)
+    const verdict = await judgeRed(ci, REPO, [URL], () => Promise.resolve([`other.test.ts`]))
+    expect(verdict.kind).toBe(RedKind.Lead)
+  }
+})
+
+Deno.test(`a Bun unhandled error without a fail summary followed by ECONNRESET is never network`, () => {
+  const lines = [
+    `bun test v1.4.4 (38afee6c8)`,
+    `# Unhandled error between tests`,
+    `Error: read ECONNRESET`,
+  ]
+  expect(classifyLog(lines)).toEqual({ fault: null, tests: [] })
+})

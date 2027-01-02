@@ -620,10 +620,10 @@ function failedChecks(lines: readonly string[]): FailedCheck[] | null {
       checks.push({ file: repoFile(section.spec), body: section.body })
     }
   }
-  const real = lines.some((line) =>
+  const real = lines.some((line, i) =>
     isRealFailure(line) && !DENO_FAILURES.test(line) && !PLAYWRIGHT_FAILED.test(line) &&
-    !(bun.length > 0 && (BUN_FAIL_LINE.test(line) || BUN_SUMMARY_FAILED.test(line))) &&
-    !(deno.length > 0 && line.replace(LINE_PREFIX, ``) === `error: Test failed`)
+    !(bun.length > 0 && (bunTestName(line) !== null || BUN_FAIL_COUNT.test(texts[i]))) &&
+    !(deno.length > 0 && texts[i] === `error: Test failed`)
   )
   return checks.length === 0 || real ? null : checks
 }
