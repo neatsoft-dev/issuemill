@@ -34,6 +34,9 @@ import {
   RunMessageBody,
   StopRunBody,
   type TestPushRequest,
+  type WeeklyDecision,
+  type WeeklyIdea,
+  WeeklyIdeaAnswerBody,
   type WorkstationCpu,
   WorkstationCpuBody,
 } from "@domain/engine"
@@ -68,6 +71,7 @@ import {
   type SetProjectStopOutcome,
   type SetWorkstationCpuOutcome,
 } from "@server/engine-settings/+lib.ts"
+import type { WeeklyAnswerOutcome } from "@server/engine-weekly/answers.ts"
 import type {
   EngineAccountGroupCommand,
   EngineAccountPauseSetCommand,
@@ -92,6 +96,8 @@ import type {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWeeklyIdeaAnswerCommand,
+  EngineWeeklyIdeaUndoCommand,
   EngineWorkstationCpuSetCommand,
   EngineWritePayload,
 } from "../../cqrs/commands.ts"
@@ -113,6 +119,17 @@ export interface EngineHandlerDependencies {
    * outside `scope` is `not_waiting`.
    */
   answer(input: AnswerInput, actor: AnswerActor, scope: GroupScope): Promise<AnswerOutcome>
+  /**
+   * Approves or skips weekly idea `id` at `at`, with its audit row; an idea is `not_found` unless
+   * `scope` sees every group.
+   */
+  answerWeeklyIdea(
+    id: string,
+    decision: WeeklyDecision,
+    actor: AnswerActor,
+    scope: GroupScope,
+    at: Date,
+  ): Promise<WeeklyAnswerOutcome>
   /**
    * Records the trimmed message `text` to run `id` at `at`, with its audit row; a run of a group
    * outside `scope` is `not_found`.
@@ -299,6 +316,8 @@ export interface EngineHandlerDependencies {
    * `scope` is `not_found`.
    */
   undoAnswer(id: string, actor: AnswerActor, scope: GroupScope): Promise<UndoOutcome>
+  /** Takes the answer of weekly idea `id` back, as `answerWeeklyIdea` scopes it. */
+  undoWeeklyIdea(id: string, actor: AnswerActor, scope: GroupScope): Promise<WeeklyAnswerOutcome>
 }
 
 const Uuid = type(`string.uuid`)
@@ -1121,5 +1140,57 @@ export function createEnginePushTestHandler(
       throw new EngineError(`PUSH_TEST_INVALID`)
     }
     return await dependencies.requestTestPush(actor, now())
+  }
+}
+
+/** The idea an answer or Undo stored, or its refusal as an {@link EngineError}. */
+function answeredIdea(result: WeeklyAnswerOutcome): WeeklyIdea {
+  switch (result.outcome) {
+    case `saved`:
+    case `unchanged`:
+      return result.idea
+    case `not_found`:
+      throw new EngineError(`WEEKLY_IDEA_NOT_FOUND`)
+    case `answered`:
+      throw new EngineError(`WEEKLY_IDEA_ANSWERED`)
+  }
+}
+
+/**
+ * `engine.weekly_idea.answer`: approves or skips one idea of a weekly message with a
+ * {@link WeeklyIdeaAnswerBody}, and answers the idea as stored. Any other payload is
+ * `WEEKLY_IDEA_INVALID`; an idea that does not exist, or whose writer does not see every group, is
+ * `WEEKLY_IDEA_NOT_FOUND`; one with the other answer is `WEEKLY_IDEA_ANSWERED`.
+ */
+export function createEngineWeeklyIdeaAnswerHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineWeeklyIdeaAnswerCommand> {
+  const now = dependencies.now ?? (() => new Date())
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = WeeklyIdeaAnswerBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`WEEKLY_IDEA_INVALID`)
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    return answeredIdea(
+      await dependencies.answerWeeklyIdea(body.id, body.decision, actor, scope, now()),
+    )
+  }
+}
+
+/**
+ * `engine.weekly_idea.undo`: takes the answer of idea `{ id }` back, and answers the idea as
+ * stored. A payload that is not one UUID under `id` is `WEEKLY_IDEA_NOT_FOUND`, as is an idea that
+ * does not exist or whose writer does not see every group.
+ */
+export function createEngineWeeklyIdeaUndoHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineWeeklyIdeaUndoCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const payload = UndoPayload(data.payload)
+    const id = payload instanceof type.errors ? null : Uuid(payload.id)
+    if (id === null || id instanceof type.errors) throw new EngineError(`WEEKLY_IDEA_NOT_FOUND`)
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    return answeredIdea(await dependencies.undoWeeklyIdea(id, actor, scope))
   }
 }

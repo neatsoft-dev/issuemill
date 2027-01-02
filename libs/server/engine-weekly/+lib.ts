@@ -4,8 +4,10 @@
  *
  * @module
  */
+export { answerWeeklyIdea, undoWeeklyIdea, type WeeklyAnswerOutcome } from "./answers.ts"
 export { weeklyCli, type WeeklyCliDeps, type WeeklyCliOutcome } from "./cli.ts"
 export { readCandidateIdeas, type WeeklyRepoTarget } from "./github.ts"
+export { readWeeklyListFor, readWeeklyPageFor } from "./history.ts"
 export {
   type CandidateMilestone,
   ideaExcerpt,

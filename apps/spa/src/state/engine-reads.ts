@@ -6,6 +6,7 @@ import { allGroupsStore, engineProjectsStore } from "./engine-projects.ts"
 import { enginePushesStore } from "./engine-pushes.ts"
 import { engineSpendStore } from "./engine-spend.ts"
 import { digestsStore, digestStore } from "./engine-digests.ts"
+import { weeklyListStore, weeklyStore } from "./engine-weekly.ts"
 import { resetRunForms } from "./run-forms.ts"
 import { engineAnswers } from "./engine-answers.ts"
 import { clearHiddenSkipped, recordHiddenSkipped } from "./data-age.ts"
@@ -20,10 +21,12 @@ const stores = [
   engineProjectsStore,
   allGroupsStore,
   engineSpendStore,
-  // The private push topic and operator-only digest text must leave with the session.
+  // The private push topic, digest text and weekly messages, operator-only, must leave with the session.
   enginePushesStore,
   digestsStore,
   digestStore,
+  weeklyListStore,
+  weeklyStore,
 ]
 
 type EngineStore = (typeof stores)[number]

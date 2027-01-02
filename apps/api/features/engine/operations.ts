@@ -14,6 +14,7 @@ import type {
   ProjectStopChange,
   TestPushRequest,
   WaitingAnswer,
+  WeeklyIdea,
   WorkstationCpuChange,
 } from "@domain/engine"
 import type { Actor } from "@domain/identity"
@@ -46,6 +47,8 @@ import {
   type EngineRunMessageResult,
   EngineRunStopCommand,
   type EngineRunStopResult,
+  EngineWeeklyIdeaAnswerCommand,
+  EngineWeeklyIdeaUndoCommand,
   EngineWorkstationCpuSetCommand,
 } from "../../cqrs/commands.ts"
 import { discardingPages, type KeptPages } from "../../services/engine-news.ts"
@@ -55,6 +58,7 @@ import type { OperationBuses } from "../operation-buses.ts"
 export interface EngineOperationDependencies {
   addProject(command: EngineProjectAddCommand): Promise<EngineProjectAddResult>
   answer(command: EngineAnswerCommand): Promise<WaitingAnswer>
+  answerWeeklyIdea(command: EngineWeeklyIdeaAnswerCommand): Promise<WeeklyIdea>
   messageRun(command: EngineRunMessageCommand): Promise<EngineRunMessageResult>
   requestTestPush(command: EnginePushTestCommand): Promise<TestPushRequest>
   retryChat(command: EngineChatRetryCommand): Promise<EngineChatSendResult>
@@ -77,6 +81,7 @@ export interface EngineOperationDependencies {
   setWorkstationCpu(command: EngineWorkstationCpuSetCommand): Promise<WorkstationCpuChange>
   stopRun(command: EngineRunStopCommand): Promise<EngineRunStopResult>
   undoAnswer(command: EngineAnswerUndoCommand): Promise<{ id: string }>
+  undoWeeklyIdea(command: EngineWeeklyIdeaUndoCommand): Promise<WeeklyIdea>
 }
 
 /**
@@ -90,6 +95,7 @@ export function engineOperationsOnBuses(
   return createEngineOperations({
     addProject: (command) => commandBus.execute(command),
     answer: (command) => commandBus.execute(command),
+    answerWeeklyIdea: (command) => commandBus.execute(command),
     messageRun: (command) => commandBus.execute(command),
     requestTestPush: (command) => commandBus.execute(command),
     retryChat: (command) => commandBus.execute(command),
@@ -112,6 +118,7 @@ export function engineOperationsOnBuses(
     setWorkstationCpu: (command) => commandBus.execute(command),
     stopRun: (command) => commandBus.execute(command),
     undoAnswer: (command) => commandBus.execute(command),
+    undoWeeklyIdea: (command) => commandBus.execute(command),
   })
 }
 
@@ -291,6 +298,20 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.requestTestPush(
           new EnginePushTestCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.weekly_idea.answer": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.answerWeeklyIdea(
+          new EngineWeeklyIdeaAnswerCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.weekly_idea.undo": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.undoWeeklyIdea(
+          new EngineWeeklyIdeaUndoCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
   }

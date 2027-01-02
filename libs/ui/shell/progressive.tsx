@@ -239,8 +239,8 @@ export function afterSignIn(next: string | null): string {
 
 /**
  * Issuemill's pages: those of the rail; Priorities, which opens from Limits and the palette; and
- * the daily digests, which Now's Today strip and the palette open. Now, the operator's home, is the
- * app's home.
+ * the daily digests and the weekly messages, which Now's Today strip and the palette open. Now, the
+ * operator's home, is the app's home.
  */
 export const RINGMASTER_PATHS = {
   now: "/",
@@ -251,6 +251,7 @@ export const RINGMASTER_PATHS = {
   allGroups: "/limits/groups",
   priorities: "/priorities",
   digests: "/digests",
+  weekly: "/weekly",
 } as const
 
 /** One daily digest's page. */
@@ -258,6 +259,12 @@ export const DIGEST_PATH = "/digests/:id"
 
 /** The address of the digest `id`'s page. */
 export const digestPath = (id: string): string => `/digests/${encodeURIComponent(id)}`
+
+/** One weekly message's page, which the weekly push opens. */
+export const WEEKLY_PATH = "/weekly/:id"
+
+/** The address of the weekly message `id`'s page. */
+export const weeklyPath = (id: string): string => `/weekly/${encodeURIComponent(id)}`
 
 /**
  * The first parts of the addresses of Seed's features that Issuemill hides: notes, tags, groups

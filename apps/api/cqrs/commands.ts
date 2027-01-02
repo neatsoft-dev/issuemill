@@ -30,6 +30,7 @@ import type {
   RunStop,
   TestPushRequest,
   WaitingAnswer,
+  WeeklyIdea,
   WorkstationCpuChange,
 } from "@domain/engine"
 export interface UserProfileUpdatePayload {
@@ -183,6 +184,18 @@ export class EngineAnswerCommand implements Command<EngineWritePayload, WaitingA
 /** An administrator undoes an answer; its row waits again. */
 export class EngineAnswerUndoCommand implements Command<EngineWritePayload, { id: string }> {
   __resultType?: { id: string }
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator approves or skips an idea of a weekly message (docs/weekly-message.md). */
+export class EngineWeeklyIdeaAnswerCommand implements Command<EngineWritePayload, WeeklyIdea> {
+  __resultType?: WeeklyIdea
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator takes back their answer to an idea of a weekly message. */
+export class EngineWeeklyIdeaUndoCommand implements Command<EngineWritePayload, WeeklyIdea> {
+  __resultType?: WeeklyIdea
   constructor(public data: EngineWritePayload) {}
 }
 

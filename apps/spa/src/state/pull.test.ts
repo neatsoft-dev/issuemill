@@ -5,6 +5,7 @@ import { ENGINE_CHANGE_GROUP_ID } from "@domain/engine"
 import { userChangeGroupId } from "@domain/identity"
 import { createChangeCheck, createPull } from "./pull.ts"
 import { stub } from "@std/testing/mock"
+import { weeklyHttp, weeklyListStore, weeklyStore } from "./engine-weekly.ts"
 import { digestsHttp, digestsStore, digestStore } from "./engine-digests.ts"
 import { engineReads } from "./engine-reads.ts"
 import { engineOverviewStore, needsYouStore } from "./engine-overview.ts"
@@ -368,6 +369,8 @@ describe("the pull after a hint", () => {
       engineSpendStore,
       digestsStore,
       digestStore,
+      weeklyListStore,
+      weeklyStore,
     }
     for (const [name, store] of Object.entries(stores)) {
       observers.use(stub(store, "refresh", () => {
@@ -424,6 +427,12 @@ describe("the pull after a hint", () => {
       await digestStore.open("today")
       await check("needsYouStore", "digestStore")
       digestStore.reset()
+      await weeklyListStore.open()
+      await check("needsYouStore", "weeklyListStore")
+      weeklyListStore.reset()
+      await weeklyStore.open("week")
+      await check("needsYouStore", "weeklyStore")
+      weeklyStore.reset()
       await pull()
       expect(calls.splice(0)).toEqual(["needsYouStore"])
       closeBadge()
@@ -462,6 +471,37 @@ describe("the pull after a hint", () => {
       digestsStore.reset()
       digestStore.reset()
     }
+  })
+
+  it("clears the weekly messages when the engine reads are reset, as signing out does", async () => {
+    const row = {
+      id: "week",
+      weekStart: "2026-12-21",
+      weekEnd: "2026-12-27",
+      shippedCount: 0,
+      ideaCount: 0,
+      openCount: 0,
+    }
+    const page = {
+      ...row,
+      shipped: [],
+      ideas: [],
+      previousId: null,
+      previousWeekStart: null,
+      nextId: null,
+      nextWeekStart: null,
+    }
+    using _list = stub(
+      weeklyHttp,
+      "list",
+      () => Promise.resolve({ ok: true, list: { messages: [row], next: null } } as const),
+    )
+    using _read = stub(weeklyHttp, "read", () => Promise.resolve({ ok: true, page } as const))
+    await weeklyListStore.open()
+    await weeklyStore.open("week")
+    expect([weeklyListStore.rows.value, weeklyStore.page.value]).toEqual([[row], page])
+    engineReads.reset()
+    expect([weeklyListStore.rows.value, weeklyStore.page.value]).toEqual([null, null])
   })
 
   it("reads once more for several engine hints that arrive during a slow read", async () => {
