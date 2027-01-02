@@ -105,3 +105,20 @@ Deno.test(`the weekly message runs Mondays at 09:30 and catches up after downtim
   expect(service).toMatch(/^Type=oneshot$/m)
   expect(service).toMatch(/^ExecStart=.*\/deno\.jsonc engine:weekly$/m)
 })
+
+Deno.test(`every engine unit with ~/.local/bin on PATH also puts ~/.bun/bin after ~/.deno/bin`, async () => {
+  const units = (await services()).filter(({ text }) =>
+    /^Environment=PATH=.*%h\/\.local\/bin/m.test(text)
+  )
+  expect(units.length).toBeGreaterThanOrEqual(9)
+  for (const { name, text } of units) {
+    const pathLine = text.match(/^Environment=PATH=(.*)$/m)?.[1] ?? ``
+    expect({
+      name,
+      hasBunAfterDeno: /(?:^|:)%h\/\.deno\/bin:%h\/\.bun\/bin(?::|$)/.test(pathLine),
+    }).toEqual({
+      name,
+      hasBunAfterDeno: true,
+    })
+  }
+})

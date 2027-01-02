@@ -28,7 +28,8 @@ each question the owner asks; the dispatcher starts runs only for a project off 
 - `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure;
 - `claude-as` and `claude` in `~/.local/bin`, for the lead runs the
   dispatcher starts, its usage reading, the
-  retro run and the review runs.
+  retro run and the review runs;
+- Bun 1.5.0 in `~/.bun/bin` (checked with `bun --version`), for Bun repositories.
 
 Each job's units sit next to the mirror's in `infra/systemd/`. `deno task deploy` reloads the
 linked units, restarts the dispatcher and the chat starter when each runs, and starts either one
@@ -1141,13 +1142,13 @@ deno task engine:settings set group-limit 100 --group NeatSoft
 administrator who is neither blocked nor deleted, the one `operator:create` made
 ([The operator](homelab.md#the-operator)). The row, the audit row and the change notice are the
 ones a set from the page writes, and the value is checked by the same rules with the same
-messages. Every setter but eleven also gets the value just read as `expected`, so a value that
+messages. Every setter but twelve also gets the value just read as `expected`, so a value that
 changed between the read and the set is refused, as on the page.
 `live`, `review`, `command`, `checks`,
-`merge-without-ci`, `merge-on-green`, `merge-all`, `manual-only`, `restart-main`,
+`merge-without-ci`, `merge-on-green`, `merge-all`, `manual-only`, `restart-main`, `reserve-files`,
 `approval-checks` and `trunk-check` take no `expected`:
 they write the new value whatever the
-setting holds. The last eight send only the field they change, so two of them run at once on one
+setting holds. The last nine send only the field they change, so two of them run at once on one
 project both stay. A refusal, an unknown setting or project and a bad value print `"success":false`
 with the reason and exit 1, writing nothing. `set budget` is refused the same way: there is no
 engine-wide budget, and the message points to `set group-limit`. `on` and `off` count in any letter
@@ -1180,6 +1181,7 @@ These take `--project <name or owner/repo>` too:
 | `merge-on-green` | `on` or `off`: whether merge on green merges the project's green PRs; off on a new project |
 | `manual-only` | `on` or `off` (CLI only). Leave all PRs for a person to merge, including release bumps. Default off. |
 | `merge-all` | `on` or `off` (CLI only). Merge every ready PR on the last finished green main push. Default off. See [Merge on green](queue-merge.md#merge-on-green). |
+| `reserve-files` | `on` or `off` (CLI only). Have leads reserve files they plan to change via `agent-run reserve` and see overlapping reservations. Default off. |
 | `approval-checks` | the checks that stay red until a person approves the pull request, comma-separated, replacing the list (CLI only); `off` lists none. See [An approval check](queue-red.md#an-approval-check). |
 | `trunk-check` | the deno task name for local trunk-based landings (CLI only); `off` clears it. Default off. |
 | `stop`       | a reason; `off` clears the stop   |

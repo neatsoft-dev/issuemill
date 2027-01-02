@@ -297,6 +297,11 @@ fix issue, use `deno task engine:settings set restart-main on --project <name>`.
 default and appears as `checks.restartMain` in `deno task engine:settings` only when enabled. Use
 `off` to disable it. Other edits preserve this choice.
 
+To have leads reserve files they plan to change and see overlapping reservations from other running
+leads, use `deno task engine:settings set reserve-files on --project <name>`. It is off by default
+and appears as `checks.reserveFiles` in `deno task engine:settings` only when enabled. Use `off` to
+disable it. Other edits preserve this choice.
+
 Some repositories have a check that stays red until a named person approves the pull request. Name
 it with `deno task engine:settings set approval-checks <names> --project <name>`, comma-separated,
 so the engine [waits for the approval](queue-red.md#an-approval-check) instead of repairing a

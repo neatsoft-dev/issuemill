@@ -642,3 +642,165 @@ Deno.test(`done twice for the same block keeps one live row`, async () => {
     expect((await proofs(sql)).map((row) => row.evidence)).toEqual([`first`, `first`])
   })
 })
+
+/** `engine:agent-run args` at a chosen timestamp `at`. */
+function runAt(sql: postgres.Sql, args: string[], runId: string, at: Date) {
+  return agentRun(args, {
+    sql,
+    env: { get: (name) => name === `ENGINE_RUN_ID` ? runId : undefined },
+    github: ghCli(fakeGh().exec),
+    now: () => at,
+    scan: () => Promise.resolve(true),
+  })
+}
+
+async function runForIssue(sql: postgres.Sql, issue: string): Promise<string> {
+  const id = await aRun(sql)
+  await sql`UPDATE runs SET issue = ${issue} WHERE id = ${id}`
+  return id
+}
+
+const reservationRows = (sql: postgres.Sql) =>
+  sql`SELECT run_id, project, branch, path, reserved_at, expires_at, warned_of
+        FROM file_reservations ORDER BY reserved_at ASC, id ASC`
+
+Deno.test(`reserve saves nothing when reserve-files is off or the project has no row`, async () => {
+  await withSchema(async (sql) => {
+    const id = await runForIssue(sql, `acme/shop#1`)
+    const unknown = await runAt(sql, [`reserve`, `--branch`, `feat/a`, `src/a.ts`], id, T0)
+    expect(unknown).toEqual({
+      code: 0,
+      body: { success: true, output: `file reservations are off for shop` },
+    })
+    await sql`INSERT INTO queue_projects (project, updated_at, reserve_files)
+              VALUES ('shop', ${T0}, FALSE)`
+    const off = await runAt(sql, [`reserve`, `--branch`, `feat/a`, `src/a.ts`], id, T0)
+    expect(off).toEqual({
+      code: 0,
+      body: { success: true, output: `file reservations are off for shop` },
+    })
+    expect(await reservationRows(sql)).toEqual([])
+  })
+})
+
+Deno.test(`reserve refuses a finished or missing run`, async () => {
+  await withSchema(async (sql) => {
+    const id = await runForIssue(sql, `acme/shop#1`)
+    await sql`INSERT INTO queue_projects (project, updated_at, reserve_files)
+              VALUES ('shop', ${T0}, TRUE)`
+    await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = ${T0} WHERE id = ${id}`
+    expect(await runAt(sql, [`reserve`, `--branch`, `feat/a`, `src/a.ts`], id, T0)).toEqual({
+      code: 1,
+      body: { success: false, error: `no running run ${id}` },
+    })
+    const missing = uuidV7()
+    expect(await runAt(sql, [`reserve`, `--branch`, `feat/a`, `src/a.ts`], missing, T0)).toEqual({
+      code: 1,
+      body: { success: false, error: `no running run ${missing}` },
+    })
+  })
+})
+
+Deno.test(`reserve warns later running leads, ignores expired or finished runs, and handles renewals`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO queue_projects (project, updated_at, reserve_files)
+              VALUES ('shop', ${T0}, TRUE)`
+    const r1 = await runForIssue(sql, `acme/shop#1`)
+    const r2 = await runForIssue(sql, `acme/shop#2`)
+    const r3 = await runForIssue(sql, `acme/shop#3`)
+    const t1 = new Date(T0.getTime() + 1_000)
+    const t2 = new Date(T0.getTime() + 2_000)
+    const t3 = new Date(T0.getTime() + 3_000)
+
+    const first = await runAt(
+      sql,
+      [`reserve`, `--branch`, `feat/1`, `routes/[slug].tsx`, `routes/[slug].tsx`],
+      r1,
+      T0,
+    )
+    expect(first).toEqual({
+      code: 0,
+      body: {
+        success: true,
+        output: `reserved 1 file on feat/1 until ${
+          new Date(T0.getTime() + 7_200_000).toISOString()
+        }`,
+      },
+    })
+
+    const second = await runAt(sql, [`reserve`, `--branch`, `feat/2`, `routes/[slug].tsx`], r2, t1)
+    expect(second.code).toBe(0)
+    expect((second.body as { output: string }).output).toContain(
+      `warning: routes/[slug].tsx is also reserved by acme/shop#1 (branch feat/1)`,
+    )
+
+    const third = await runAt(sql, [`reserve`, `--branch`, `feat/3`, `routes/[slug].tsx`], r3, t2)
+    const thirdOut = (third.body as { output: string }).output
+    expect(thirdOut).toContain(`acme/shop#1 (branch feat/1)`)
+    expect(thirdOut).toContain(`acme/shop#2 (branch feat/2)`)
+
+    // First reserver renewing while active keeps reserved_at and gets no warning about later r2/r3.
+    const renewActive = await runAt(
+      sql,
+      [`reserve`, `--branch`, `feat/1b`, `routes/[slug].tsx`],
+      r1,
+      t3,
+    )
+    expect((renewActive.body as { output: string }).output).not.toContain(`warning:`)
+
+    const rows = await reservationRows(sql)
+    expect(rows.map((r) => [r.run_id, r.project, r.branch, r.warned_of])).toEqual([
+      [r1, `shop`, `feat/1b`, null],
+      [r2, `shop`, `feat/2`, r1],
+      [r3, `shop`, `feat/3`, r1],
+    ])
+    expect(rows[0].reserved_at).toEqual(T0)
+    expect(rows[0].expires_at).toEqual(new Date(t3.getTime() + 7_200_000))
+
+    // Finished run does not warn a new reserver.
+    await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = ${t3} WHERE id = ${r1}`
+    await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = ${t3} WHERE id = ${r2}`
+    const r4 = await runForIssue(sql, `acme/shop#4`)
+    const tExpired = new Date(t2.getTime() + 7_200_001)
+    const afterDoneAndExpired = await runAt(
+      sql,
+      [`reserve`, `--branch`, `feat/4`, `routes/[slug].tsx`],
+      r4,
+      tExpired,
+    )
+    expect((afterDoneAndExpired.body as { output: string }).output).not.toContain(`warning:`)
+
+    // Renewing an expired reservation after another run took the file resets reserved_at & warns.
+    const tLater = new Date(tExpired.getTime() + 1_000)
+    const renewExpired = await runAt(
+      sql,
+      [`reserve`, `--branch`, `feat/3b`, `routes/[slug].tsx`],
+      r3,
+      tLater,
+    )
+    expect((renewExpired.body as { output: string }).output).toContain(
+      `warning: routes/[slug].tsx is also reserved by acme/shop#4 (branch feat/4)`,
+    )
+    const [r3Row] = await sql`SELECT reserved_at, warned_of FROM file_reservations
+                              WHERE run_id = ${r3} AND path = 'routes/[slug].tsx'`
+    expect(r3Row.reserved_at).toEqual(tLater)
+    expect(r3Row.warned_of).toBe(r4)
+  })
+})
+
+Deno.test(`two concurrent reserve calls for the same file produce exactly one warning`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO queue_projects (project, updated_at, reserve_files)
+              VALUES ('shop', ${T0}, TRUE)`
+    const r1 = await runForIssue(sql, `acme/shop#1`)
+    const r2 = await runForIssue(sql, `acme/shop#2`)
+    const [a, b] = await Promise.all([
+      runAt(sql, [`reserve`, `--branch`, `feat/1`, `src/shared.ts`], r1, T0),
+      runAt(sql, [`reserve`, `--branch`, `feat/2`, `src/shared.ts`], r2, T0),
+    ])
+    expect(a.code).toBe(0)
+    expect(b.code).toBe(0)
+    const warned = [a, b].filter((r) => (r.body as { output: string }).output.includes(`warning:`))
+    expect(warned.length).toBe(1)
+  })
+})

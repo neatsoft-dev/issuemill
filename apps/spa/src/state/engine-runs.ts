@@ -10,6 +10,7 @@ import {
   type RunListRow,
 } from "@domain/engine"
 import type { HourCycle } from "@spy4x/time/format"
+import { createReadLifetime } from "@spy4x/realtime/read-cache"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
 import { createDataAge } from "./data-age.ts"
@@ -126,17 +127,15 @@ export function createEngineRunsStore(
     format: { locale: `en-GB`, timeZone: `UTC` },
     language: `en`,
   }
-  let opened = 0
-  const isOpen = () => opened > 0
-  let reads = 0
+  const lifetime = createReadLifetime()
+  const isOpen = () => lifetime.isOpen
   let reading = false
 
   /** Reads `limit` runs from the start and replaces those shown. */
   async function load(limit: number): Promise<void> {
     if (!isOpen()) return
-    const read = ++reads
+    const current = lifetime.begin()
     const startedAt = Date.now()
-    const current = () => read === reads && opened > 0
     reading = true
     refreshing.value = true
     if (more.value === `failed`) more.value = `idle`
@@ -217,9 +216,9 @@ export function createEngineRunsStore(
       if (failure.value === `refused` || changedSearch) show(null)
       else if (runs.value !== null && sameFilters()) age.failed(startedAt)
     } finally {
-      if (read === reads) {
+      if (current()) {
         reading = false
-        if (opened > 0) refreshing.value = false
+        refreshing.value = false
         if (more.value === `loading`) void readNext()
       }
     }
@@ -255,7 +254,7 @@ export function createEngineRunsStore(
    * page is read when that read ends.
    */
   function loadMore(): Promise<void> {
-    if (opened === 0 || more.value === `loading`) return Promise.resolve()
+    if (!isOpen() || more.value === `loading`) return Promise.resolve()
     if (!reading) return readNext()
     more.value = `loading`
     return Promise.resolve()
@@ -269,12 +268,11 @@ export function createEngineRunsStore(
   async function readNext(): Promise<void> {
     const cursor = meta.value?.next
     const sameFilters = JSON.stringify(answered.value) === JSON.stringify(query.filters)
-    if (opened === 0 || !cursor || !sameFilters) {
+    if (!isOpen() || !cursor || !sameFilters) {
       more.value = `idle`
       return
     }
-    const read = reads
-    const current = () => read === reads && opened > 0
+    const current = lifetime.snapshot()
     const asked = query
     more.value = `loading`
     try {
@@ -300,19 +298,17 @@ export function createEngineRunsStore(
 
   /** The page opened: read now, and on every refresh until the returned close runs. */
   function open(): () => void {
-    opened++
+    const close = lifetime.open()
     more.value = `idle`
     void load(RUN_PAGE_SIZE)
-    let closed = false
     return () => {
-      if (closed) return
-      closed = true
-      opened--
+      close()
+      if (!lifetime.isOpen) reading = false
     }
   }
 
   function reset(): void {
-    reads++
+    lifetime.invalidate()
     reading = false
     refreshing.value = false
     runs.value = null

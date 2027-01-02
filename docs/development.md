@@ -61,7 +61,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:retro-sql` | The retro run's one read: a single query as the read-only role `engine_retro`, refusing a second argument or a backslash ([guide](engine-lessons.md#the-retros-database-access)) |
 | `engine:tick`                | One tick: builds the queue, records its decisions, starts nothing ([guide](engine-queue.md)) |
 | `engine:dispatch`            | Runs until stopped: a tick as soon as a lead slot frees, then a lead run for each project off shadow mode, refusing every start while the old engine's unit is active ([guide](queue-dispatch.md#when-a-pass-runs)) |
-| `engine:report`              | The daily report of the window, from both engines' tables; `--store` stores it and starts where the last stored one ended; it pushes nothing ([guide](engine-report.md)) |
+| `engine:report`              | The daily report of the window, from both engines' tables; `--store` stores it with no AI summary and upserts group-scoped `daily_digests` calendar-day records; `--date` regenerates one date; it pushes nothing ([guide](engine-report.md)) |
 | `engine:weekly`              | Builds and stores the previous week's shipped summary and low-priority ideas list, and sends one idempotent ntfy notice; `--dry-run` stores and pushes nothing, `--no-push` stores without pushing ([guide](weekly-message.md)) |
 | `engine:compare`             | Compares every dashboard view, or with `--tables` every transcript table, between the old SQLite file and Postgres ([guide](engine-mirror-views.md#compare-the-views)) |
 | `engine:update` | Deploys a newer green commit on `origin/main` from the update's own clean clone ([guide](homelab-engine-jobs.md#the-engine-update)) |
@@ -244,8 +244,11 @@ a value that is not a whole number above 0 keeps twenty minutes.
 Each group gets 45 minutes. If a group fails or times out, the runner lists its files, finishes
 the remaining groups and exits with the first failure's status. The last line counts passed and
 failed groups. This applies with no arguments
-or only `--parallel` and `--no-check`. Related runs, explicit paths and other flags keep one
-invocation. Give it files to run only those:
+or only `--parallel` and `--no-check`. Sharded runs, related runs, explicit paths and other flags
+keep one invocation; when `--shard` is set on a related run, the summary prints `(shard <n>/<m>)`
+instead of counting skipped files. GitHub Actions pull requests split integration tests across
+three parallel jobs (`integration-1` to `integration-3`) with `--shard=1/3` through `--shard=3/3`,
+while the hourly Woodpecker suite runs them unsharded. Give it files to run only those:
 `deno task test:integration tests/integration/engine-overview.integration.test.ts`. It needs a
 Postgres and a Valkey; [handoff.md](handoff.md#running-it) starts throwaway ones. Both tasks pass
 `--filter`, `--reporter`, `--junit-path` and `--seed` to `deno test` with the value after them;

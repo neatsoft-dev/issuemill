@@ -409,6 +409,29 @@ Deno.test(`manual-only survives edits and leaves other projects and merge settin
   })
 })
 
+Deno.test(`reserve-files is off by default and survives other edits until switched off`, async () => {
+  await withSchema(async (sql) => {
+    await account(sql, UserRole.ADMIN)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('one', 'acme/one'), ('two', 'acme/two')`
+    output(await run(sql, `set merge-on-green on --project two`))
+    expect((await checkRules(sql)).get(`two`)?.reserveFiles).toBeUndefined()
+    output(await run(sql, `set reserve-files on --project one`))
+    output(await run(sql, `set merge-on-green on --project one`))
+    expect((await checkRules(sql)).get(`one`)).toMatchObject({ reserveFiles: true, merging: true })
+    expect((await checkRules(sql)).get(`two`)?.reserveFiles).toBeUndefined()
+    const read = output<{ projects: { name: string; checks: unknown }[] }>(await run(sql, ``))
+    expect(read.projects.find((p) => p.name === `one`)?.checks).toMatchObject({
+      reserveFiles: true,
+    })
+    output(await run(sql, `set reserve-files off --project one`))
+    expect((await checkRules(sql)).get(`one`)).toEqual({
+      required: [],
+      withoutCi: false,
+      merging: true,
+    })
+  })
+})
+
 Deno.test(`#2571 merge-all is off by default and survives other settings until switched off`, async () => {
   await withSchema(async (sql) => {
     await account(sql, UserRole.ADMIN)

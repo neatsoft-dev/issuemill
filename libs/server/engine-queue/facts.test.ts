@@ -62,6 +62,8 @@ function world(options: {
     RunCommandResult | ((signal: AbortSignal) => Promise<RunCommandResult>)
   >
   flagged?: string[]
+  /** Optional `package.json` text in the worktree for Bun version checks. */
+  packageJson?: string | null
 } = {}): World {
   const calls: World[`calls`] = []
   const written: string[] = []
@@ -92,6 +94,8 @@ function world(options: {
       expect(path).toBe(FILE)
       return Promise.resolve(options.facts ?? `count: grep -c x a.ts\n`)
     },
+    readOptionalText: (path) =>
+      Promise.resolve(path === `${tree}/package.json` ? (options.packageJson ?? null) : null),
     writeTemp: (text) => {
       const path = `/tmp/body-${files.size}.md`
       files.set(path, text)
@@ -766,8 +770,8 @@ async function cite(command: string, out: RunCommandResult = ran(`passed\n`)) {
 }
 
 /** What a refused Checks citation says, with every program that is accepted. */
-const REFUSED = `unit must run a check directly: deno, go, cargo, npm test, pytest, ` +
-  `ruff check, ruff format --check, tsc --noEmit, vitest run`
+const REFUSED = `unit must run a check directly: deno, go, cargo, npm test, bun run, bun test, ` +
+  `pytest, ruff check, ruff format --check, tsc --noEmit, vitest run, oxlint, dprint check`
 
 for (
   const command of [
@@ -1747,6 +1751,283 @@ Deno.test(`a failed REST PATCH refuses and removes the temp payload file`, async
   expect(outcome.text).toContain(`gh api repos/acme/ringmaster/pulls/7 failed: HTTP 500`)
   expect(removed).toHaveLength(1)
   expect(w.written).toEqual([])
+})
+
+for (
+  const [command, seconds, slot] of [
+    [`bun run test a.test.ts`, 180, false],
+    [`bun run test:integration file.ts`, 3000, false],
+    [`bun run guards`, 3000, true],
+    [`bash infra/scripts/heavy.sh bun run guards`, 3000, true],
+    [`bash infra/scripts/heavy.sh bun run test:integration file.ts`, 3000, true],
+    ...[`check`, `e2e`, `e2e:local`, `screens`, `lighthouse`].map((task) =>
+      [`bun run ${task} file.ts`, 3000, true] as const
+    ),
+  ] as const
+) {
+  Deno.test(`bun fact budget for ${command} gives ${seconds}s${slot ? " after admission" : ""}`, async () => {
+    const w = world({ facts: `proof: ${command}` })
+    delete w.deps.factTimeoutMs
+    const deadlines = new Map<AbortSignal, number>()
+    using _ = stub(AbortSignal, `timeout`, (ms: number) => {
+      const { signal } = new AbortController()
+      deadlines.set(signal, ms)
+      return signal
+    })
+    const exec = w.deps.exec
+    const budgets: unknown[] = []
+    w.deps.exec = (argv, options) => {
+      if (options.clean) {
+        budgets.push([argv, deadlines.get(options.signal), options.slot, options.slow])
+      }
+      return exec(argv, options)
+    }
+    expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+    const words = command.split(` `)
+    const end = words.findIndex((word) => word.endsWith(`heavy.sh`)) + 1
+    expect(budgets).toEqual([[
+      words.slice(end),
+      (seconds + (slot ? 1805 : 0)) * 1000,
+      slot ? { seconds, prefix: end ? words.slice(0, end) : undefined } : undefined,
+      slot || seconds !== 180,
+    ]])
+    expect(w.written[0]).toContain(command)
+  })
+}
+
+for (
+  const command of [
+    `bun run check`,
+    `bun run guards`,
+    `bun run test`,
+    `bun run test:integration`,
+    `bun run e2e`,
+    `bun run e2e:local`,
+    `bun run screens`,
+    `bun run lighthouse`,
+    `bash infra/scripts/heavy.sh bun run check`,
+    `bun test`,
+    `bun test a.test.ts`,
+    `bun test -t foo a.test.ts`,
+    `bun test --parallel=4`,
+    `bun test --bail=1 --isolate --no-isolate`,
+    `bash infra/scripts/heavy.sh bun test a.test.ts`,
+    `oxlint`,
+    `oxlint --type-aware .`,
+    `oxlint -D correctness -f json .`,
+    `oxlint -f=json .`,
+    `oxlint --format=json .`,
+    `node_modules/.bin/oxlint .`,
+    `/abs/node_modules/.bin/oxlint -f json .`,
+    `bash infra/scripts/heavy.sh oxlint .`,
+    `dprint check`,
+    `node_modules/.bin/dprint check`,
+    `/abs/node_modules/.bin/dprint check src/a.ts`,
+    `bash infra/scripts/heavy.sh dprint check`,
+  ]
+) {
+  Deno.test(`Checks accept Bun toolchain ${command}`, async () => {
+    const { code, w } = await cite(command)
+    expect(code).toBe(0)
+    expect(w.written[0]).toContain(`passed`)
+  })
+}
+
+for (
+  const command of [
+    `bun run`,
+    `bun run nope`,
+    `bun run --if-present check`,
+    `bun run --silent check`,
+    `bun run --bun check`,
+    `bun --cwd x run check`,
+    `/usr/bin/bun run check`,
+    `bun check`,
+    `bun lint`,
+    `bun fmt`,
+    ...[`--pass-with-no-tests`, `--pass-with-no-tests=true`, `--changed`, `--changed=HEAD`, `-u`]
+      .map((arg) => `bun test ${arg}`),
+    ...[`--update-snapshots`, `--version`, `-v`, `-V`, `-tu`, `-bu`, `-ru`, `-vh`, `--help`, `-h`]
+      .map((arg) => `bun test ${arg}`),
+    ...[`--only`, `--shard=1/2`, `--shard=2/2`, `--shard=99/100`]
+      .map((arg) => `bun test ${arg}`),
+    `bash infra/scripts/heavy.sh bun test --only`,
+    `! bun test`,
+    ...[`--silent`, `--no-error-on-unmatched-pattern`, `--fix`, `--fix-suggestions`]
+      .map((arg) => `oxlint ${arg} .`),
+    ...[`--fix-dangerously`, `--fix-dry-run`, `--init`, `--rules`, `--print-config`, `--lsp`]
+      .map((arg) => `oxlint ${arg}`),
+    ...[
+      `--version`,
+      `-V`,
+      `-qV`,
+      `-qh`,
+      `-f files`,
+      `-f FILES`,
+      `--format files`,
+      `-f=files`,
+      `--format=files`,
+      `--format=FILES`,
+      `-ffiles`,
+    ]
+      .map((arg) => `oxlint ${arg} .`),
+    `oxlint --help`,
+    `oxlint -h`,
+    `! oxlint`,
+    `dprint`,
+    `dprint fmt`,
+    ...[`--allow-no-files`, `--staged`, `--dirty`, `--version`, `-v`, `-V`, `-qV`, `-LV`, `--help`]
+      .map((arg) => `dprint check ${arg}`),
+    `! dprint check`,
+  ]
+) {
+  Deno.test(`Checks refuse Bun toolchain ${command} and name what is accepted`, async () => {
+    const { text, w } = await cite(command)
+    expect(text).toBe(
+      `facts not written: the body's claims need fixing:\n` +
+        `- Checks: "- passed (at ${SHORT}) (fact: unit)": ${REFUSED}`,
+    )
+    expect(w.calls.some((c) => c.clean)).toBe(false)
+  })
+}
+
+for (
+  const command of [
+    `oxlint`,
+    `oxlint --type-aware .`,
+    `node_modules/.bin/oxlint .`,
+    `dprint check`,
+    `node_modules/.bin/dprint check`,
+    `bash infra/scripts/heavy.sh dprint check`,
+  ]
+) {
+  Deno.test(`a silent passing ${command} is proof`, async () => {
+    const { code, w } = await cite(command, ran(``))
+    expect(code).toBe(0)
+    expect(w.written[0]).toContain(`(no output)`)
+  })
+}
+
+for (
+  const [command, exitCode] of [
+    [`oxlint`, 1],
+    [`dprint check`, 14],
+  ] as const
+) {
+  Deno.test(`a silent failing or timed out ${command} is not proof`, async () => {
+    const failed = await cite(command, ran(``, exitCode))
+    expect(failed.text).toContain(`unit: exit ${exitCode}`)
+    expect(failed.w.written).toEqual([])
+    const slow = world({
+      facts: `unit: ${command}`,
+      facts_out: { [command]: afterAbort(ran(``)) },
+    })
+    expect((await main([`7`, FILE], slow.deps)).text).toContain(`unit: timed out`)
+    expect(slow.written).toEqual([])
+  })
+}
+
+for (
+  const [label, packageJson, bunOut, expectedCode, expectedText] of [
+    [
+      `matching bun version`,
+      JSON.stringify({ packageManager: `bun@1.5.0` }),
+      ran(`1.5.0\n`),
+      0,
+      `facts written:`,
+    ],
+    [
+      `matching bun version with corepack hash`,
+      JSON.stringify({ packageManager: `bun@1.5.0+sha256.abcdef` }),
+      ran(`1.5.0\n`),
+      0,
+      `facts written:`,
+    ],
+    [
+      `mismatched bun version`,
+      JSON.stringify({ packageManager: `bun@1.5.0` }),
+      ran(`1.4.4\n`),
+      1,
+      `package.json requires bun@1.5.0, host has bun 1.4.4`,
+    ],
+    [
+      `bun --version fails`,
+      JSON.stringify({ packageManager: `bun@1.5.0` }),
+      ran(``, 127, `bun: not found`),
+      1,
+      `package.json requires bun@1.5.0, but bun --version failed: bun: not found`,
+    ],
+  ] as const
+) {
+  Deno.test(`packageManager check: ${label}`, async () => {
+    const w = world({
+      facts: `unit: bun test a.test.ts`,
+      packageJson,
+      facts_out: {
+        [`bun --version`]: bunOut,
+        [`bun test a.test.ts`]: ran(`1 pass\n`),
+      },
+    })
+    const outcome = await main([`7`, FILE], w.deps)
+    expect(outcome.code).toBe(expectedCode)
+    expect(outcome.text).toContain(expectedText)
+    if (expectedCode === 1) {
+      expect(w.calls.some((c) => c.argv.join(` `) === `bun test a.test.ts`)).toBe(false)
+      expect(w.written).toEqual([])
+    }
+  })
+}
+
+for (
+  const [label, packageJson] of [
+    [`absent package.json`, null],
+    [`no packageManager field`, JSON.stringify({ name: `app` })],
+    [`npm packageManager`, JSON.stringify({ packageManager: `npm@10.0.0` })],
+    [`invalid JSON`, `{not json`],
+  ] as const
+) {
+  Deno.test(`packageManager check skips bun --version for ${label}`, async () => {
+    const w = world({
+      facts: `unit: grep -c x a.ts`,
+      packageJson,
+    })
+    const outcome = await main([`7`, FILE], w.deps)
+    expect(outcome.code).toBe(0)
+    expect(w.calls.some((c) => c.argv.join(` `) === `bun --version`)).toBe(false)
+  })
+}
+
+Deno.test(`end-to-end Bun worktree runs bun run check, bun test, oxlint, and dprint check`, async () => {
+  const facts = [
+    `check: bun run check`,
+    `unit: bun test a.test.ts`,
+    `lint: oxlint`,
+    `fmt: dprint check`,
+  ].join(`\n`)
+  const body = `<!-- agent -->\n\n## Checks\n\n` +
+    `- check (at ${SHORT}) (fact: check)\n` +
+    `- unit (at ${SHORT}) (fact: unit)\n` +
+    `- lint (at ${SHORT}) (fact: lint)\n` +
+    `- fmt (at ${SHORT}) (fact: fmt)\n`
+  const w = world({
+    facts,
+    body,
+    packageJson: JSON.stringify({ packageManager: `bun@1.5.0` }),
+    facts_out: {
+      [`bun --version`]: ran(`1.5.0\n`),
+      [`bun run check`]: ran(`all checks passed\n`),
+      [`bun test a.test.ts`]: ran(`1 pass\n`),
+      [`oxlint`]: ran(``),
+      [`dprint check`]: ran(``),
+    },
+  })
+  const outcome = await main([`7`, FILE], w.deps)
+  expect(outcome.code).toBe(0)
+  expect(outcome.text).toContain(`facts written: 4`)
+  expect(w.written[0]).toContain(`**check**`)
+  expect(w.written[0]).toContain(`**unit**`)
+  expect(w.written[0]).toContain(`**lint**`)
+  expect(w.written[0]).toContain(`**fmt**`)
 })
 
 Deno.test(`passed check with 50 lines keeps last 3 lines and reports total line count`, async () => {
