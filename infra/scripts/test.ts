@@ -416,6 +416,7 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/deploy-plan.test.ts`,
       `infra/scripts/engine-run-host.test.ts`,
       `infra/scripts/only-check.test.ts`,
+      `infra/scripts/db-schema.test.ts`,
       `infra/scripts/affected.test.ts`,
       `infra/scripts/clock-check.test.ts`,
       `infra/scripts/test.test.ts`,
@@ -471,6 +472,11 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno`],
     paths: [`infra/scripts/only-check.test.ts`],
+  },
+  // Publishes and reads the schema branch in temporary git repositories.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno,bash`],
+    paths: [`infra/scripts/db-schema.test.ts`],
   },
   // Maps changes in temporary git repositories, and runs the `affected` task itself.
   {

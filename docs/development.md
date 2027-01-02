@@ -37,6 +37,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `vapid-key:create`           | Writes new web push keys to `infra/configs/vapid.json`                                          |
 | **Database**                 |                                                                                                 |
 | `db:migrate`                 | Applies the SQL migrations in `libs/server/db/migrations`                                       |
+| `db:schema`                  | Prints the schema, or one table, view or function, without a database ([guide](aggregates.md#reading-the-schema)) |
 | `db:seed`                    | Adds the demo data and the development administrator                                           |
 | `db:reset`                   | Drops, migrates and seeds a development database (`ENV=dev` only)                               |
 | `db:upgrade`                 | Once per server and major version: moves the data to the current Postgres ([guide](postgres-upgrade.md)) |
