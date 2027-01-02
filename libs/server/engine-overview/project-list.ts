@@ -43,8 +43,7 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
 
 /**
  * Every project with a page ({@link readProjectNames}), in its order, with its runs going now, its
- * lead limit (`v_lead_limits`: 0 without a row), its account
- * and group (`null` for none), its `queued` queue items ({@link queueRows}), its unanswered "Needs you" rows as
+ * lead limit (`v_lead_limits`: 0 without a row), its group (`null` for none), its `queued` queue items ({@link queueRows}), its unanswered "Needs you" rows as
  * {@link readWaiting} gives them to Now, and its sessions' spend since 7 × 24 hours before `now`,
  * as "Spend by project, 7 days" reads it. Read in one read-only snapshot with a fixed number of
  * queries, whatever the number of projects: each fact is read for every project at once and
@@ -100,7 +99,6 @@ export async function readProjectList(
       needsYou: needsYou.get(name) ?? 0,
       spend7Micros: spend.get(name)?.micros ?? 0,
       live: live.has(name),
-      account: owners.get(name)?.account ?? null,
       group: owners.get(name)?.group ?? null,
     }))
     const pause = await readActivePause(db, now)
