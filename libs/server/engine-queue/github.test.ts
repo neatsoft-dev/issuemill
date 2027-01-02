@@ -3511,3 +3511,58 @@ Deno.test(`#2580 hourly failures stay out of Issuemill's merge and red-main deci
     expect(read.state).toBe(repo === `acme/shop` ? `FAILURE` : `SUCCESS`)
   }
 })
+
+Deno.test(`branchTip returns the 40-hex SHA, null on 404, throws on 502 and bad branch`, async () => {
+  const { fake, github } = setup()
+  const sha = `a`.repeat(40)
+  fake.branchRefs.set(`acme/shop:feat/widget`, sha)
+  expect(await github.branchTip(`acme/shop`, `feat/widget`)).toBe(sha)
+  expect(await github.branchTip(`acme/shop`, `feat/missing`)).toBeNull()
+  fake.failing.add(`acme/shop:feat/broken`)
+  await expect(github.branchTip(`acme/shop`, `feat/broken`)).rejects.toThrow(`HTTP 502`)
+  await expect(github.branchTip(`acme/shop`, `bad#branch`)).rejects.toThrow(`no branch name`)
+  await expect(github.branchTip(`acme/shop`, `bad?branch`)).rejects.toThrow(`no branch name`)
+})
+
+Deno.test(`compareCommits paginates across multiple pages, handles 404, 502, bad refs and truncation`, async () => {
+  const { fake, github } = setup()
+  const commit = (i: number) => ({
+    sha: i.toString(16).padStart(40, `0`),
+    message: `commit ${i}`,
+  })
+  // Single page
+  const two = [commit(1), commit(2)]
+  fake.compareCommits.set(`acme/shop:main...trunk`, { totalCommits: 2, commits: two })
+  expect(await github.compareCommits(`acme/shop`, `main`, `trunk`)).toEqual(two)
+
+  // Multi-page (250 commits across 3 pages of 100)
+  const many = Array.from({ length: 250 }, (_, i) => commit(i + 1))
+  fake.compareCommits.set(`acme/shop:main...many`, { totalCommits: 250, commits: many })
+  const got = await github.compareCommits(`acme/shop`, `main`, `many`)
+  expect(got).toHaveLength(250)
+  expect(got?.[0]).toEqual(many[0])
+  expect(got?.[249]).toEqual(many[249])
+
+  // 404 returns null
+  expect(await github.compareCommits(`acme/shop`, `main`, `missing`)).toBeNull()
+
+  // Truncated past GitHub cap throws instead of silently returning partial list
+  fake.compareCommits.set(`acme/shop:main...capped`, {
+    totalCommits: 300,
+    commits: many,
+  })
+  await expect(github.compareCommits(`acme/shop`, `main`, `capped`)).rejects.toThrow(`truncated`)
+
+  // 502 throws
+  fake.failing.add(`acme/shop:main...err`)
+  await expect(github.compareCommits(`acme/shop`, `main`, `err`)).rejects.toThrow(`HTTP 502`)
+
+  // Bad repo / ref throws before calling gh
+  await expect(github.compareCommits(`bad repo`, `main`, `trunk`)).rejects.toThrow()
+  await expect(github.compareCommits(`acme/shop`, `main#1`, `trunk`)).rejects.toThrow(
+    `no branch name or commit sha`,
+  )
+  await expect(github.compareCommits(`acme/shop`, `main`, `trunk?x=1`)).rejects.toThrow(
+    `no branch name or commit sha`,
+  )
+})

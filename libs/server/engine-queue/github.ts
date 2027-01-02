@@ -1318,6 +1318,23 @@ export const WAITING_ISSUES_LIMIT = 1000
 export const WAITING_PULLS_LIMIT = 100
 
 /** The issue reads the queue and the tick need. */
+/** One commit returned by {@link GitHub.compareCommits}. */
+export interface CompareCommit {
+  sha: string
+  message: string
+}
+
+const COMPARE_PER_PAGE = 100
+const COMPARE_PAGES_MAX = 10
+
+const ComparePage = type({
+  total_commits: `number.integer >= 0`,
+  commits: type({
+    sha: /^[0-9a-f]{40}$/,
+    commit: { message: `string` },
+  }).array(),
+})
+
 export interface GitHub {
   /** The open issues the owner (`ENGINE_OWNER`) opened in a repository, at most {@link ISSUES_MAX}. */
   listIssues(repo: string): Promise<Issue[]>
@@ -1635,6 +1652,19 @@ export interface GitHub {
    * other failure and on an answer that is no count.
    */
   commitsBehind(repo: string, commit: string): Promise<number | null>
+  /**
+   * The tip commit SHA of `branch` in `repo`, or `null` when the branch does not exist (404 or
+   * 410). Throws on a malformed `repo` or `branch` before any `gh` call, on any other failure and
+   * on an answer that is no 40-hex commit SHA.
+   */
+  branchTip(repo: string, branch: string): Promise<string | null>
+  /**
+   * The commits `head` has and `base` lacks in `repo` (oldest-first), paginated across all pages
+   * of GitHub's compare endpoint, or `null` when either ref is missing (404 or 410). Throws on a
+   * malformed `repo`, `base` or `head` before any `gh` call, on any other failure, or when
+   * pagination stops before reaching `total_commits` (fail-closed against truncation).
+   */
+  compareCommits(repo: string, base: string, head: string): Promise<CompareCommit[] | null>
   /**
    * The owner's open issues with their text, at most {@link ALL_OPEN_MAX}, listed without the
    * search API, whose index lags. That many may be a cut list. Throws when `gh` fails.
@@ -3044,6 +3074,69 @@ export function ghCli(
         throw new Error(`gh api compare answered ${count.slice(0, 40)}`)
       }
       return Number(count)
+    },
+    async branchTip(repo, branch) {
+      const [checked] = parts(`${repo}#1`)
+      if (!safeBranch(branch) || branch.includes(`#`) || branch.includes(`?`)) {
+        throw new Error(`${branch.slice(0, 120)} is no branch name`)
+      }
+      const refPath = branch.split(`/`).map(encodeURIComponent).join(`/`)
+      const text = await optionalText(
+        `gh api git/ref`,
+        `repos/${checked}/git/ref/heads/${refPath}`,
+        `--jq`,
+        `.object.sha`,
+      )
+      if (text === null) return null
+      const oid = text.trim()
+      if (!/^[0-9a-f]{40}$/.test(oid)) {
+        throw new Error(`gh api git/ref answered ${oid.slice(0, 40)}`)
+      }
+      return oid
+    },
+    async compareCommits(repo, base, head) {
+      const [checked] = parts(`${repo}#1`)
+      const validRef = (ref: string) =>
+        /^[0-9a-f]{40}$/.test(ref) || (safeBranch(ref) && !ref.includes(`#`) && !ref.includes(`?`))
+      for (const ref of [base, head]) {
+        if (!validRef(ref)) throw new Error(`${ref.slice(0, 120)} is no branch name or commit sha`)
+      }
+      const enc = (ref: string) => ref.split(`/`).map(encodeURIComponent).join(`/`)
+      const commits: CompareCommit[] = []
+      let total = 0
+      for (let page = 1; page <= COMPARE_PAGES_MAX; page++) {
+        const path = `repos/${checked}/compare/${enc(base)}...${
+          enc(head)
+        }?per_page=${COMPARE_PER_PAGE}&page=${page}`
+        const out = await apiText(path)
+        if (!out.success) {
+          if (page === 1 && missing(out.stderr)) return null
+          throw ghFailed(`gh api compare`, out)
+        }
+        let data: unknown
+        try {
+          data = JSON.parse(out.stdout)
+        } catch {
+          throw new Error(`gh api compare printed no JSON`)
+        }
+        const checkedPage = ComparePage(data)
+        if (checkedPage instanceof type.errors) {
+          throw new Error(
+            `gh api compare answered an unexpected shape: ${checkedPage.summary.slice(0, 300)}`,
+          )
+        }
+        if (page === 1) total = checkedPage.total_commits
+        for (const item of checkedPage.commits) {
+          commits.push({ sha: item.sha, message: item.commit.message })
+        }
+        if (commits.length >= total || checkedPage.commits.length === 0) break
+      }
+      if (commits.length < total) {
+        throw new Error(
+          `gh api compare truncated ${checked} ${base}...${head}: got ${commits.length} of ${total} commits`,
+        )
+      }
+      return commits
     },
     async allOpenIssueTexts(repo) {
       const [checked] = parts(`${repo}#1`)

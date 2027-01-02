@@ -72,6 +72,8 @@ export const GITHUB_READS = [
   `migrationsGained`,
   `overlaps`,
   `commitsBehind`,
+  `branchTip`,
+  `compareCommits`,
   `allOpenIssueTexts`,
   `ownIssueThreads`,
 ] as const satisfies readonly (keyof GitHub)[]
