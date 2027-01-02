@@ -130,8 +130,13 @@ function woodpeckerPaths(step: WoodpeckerStep): string[] {
 
 Deno.test(`pull_request trigger has no types filter, read-only permissions, pinned actions, and no secrets`, () => {
   expect(github.on, `avoid types on pull_request so title/body edits never cancel runs`).toEqual({
-    pull_request: { branches: [`main`] },
+    pull_request: { branches: [`main`], paths: [`**`] },
   })
+  const pathsComment = source.match(/((?:^ {4}#[^\n]*\n)+) {4}paths: \["\*\*"\]$/m)?.[1] ?? ``
+  expect(
+    pathsComment,
+    `paths: ["**"] must have a comment above it explaining that it skips empty pull requests`,
+  ).toMatch(/empty pull requests?/i)
   expect(github.permissions).toEqual({ contents: `read` })
   expect(github.concurrency).toEqual({
     group: "pr-${{ github.event.pull_request.number }}",
