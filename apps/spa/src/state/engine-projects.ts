@@ -32,7 +32,14 @@ export const ENGINE_PROJECTS_PATH = `/api/engine/projects`
  */
 export type EngineSettings = Pick<
   EngineProjectList,
-  `pause` | `pauseUntil` | `ceiling` | `loadLimits` | `priorities` | `plans`
+  | `pause`
+  | `pauseUntil`
+  | `ceiling`
+  | `loadLimits`
+  | `priorities`
+  | `plans`
+  | `workstationCpu`
+  | `runningCount`
 >
 
 /** One read's outcome: every project's row and the engine's settings, or why it failed. */
@@ -125,6 +132,8 @@ export function createEngineProjectsStore(
         loadLimits: list.loadLimits,
         priorities: list.priorities,
         plans: list.plans,
+        workstationCpu: list.workstationCpu,
+        runningCount: list.runningCount,
       }
       : null
     changes.value = list?.changes ?? null

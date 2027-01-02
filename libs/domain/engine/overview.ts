@@ -5,6 +5,7 @@ import type { LoadLimits } from "./load-limits.ts"
 import type { Priorities } from "./priorities.ts"
 import type { Provider } from "./provider.ts"
 import type { RunMode } from "./run-mode.ts"
+import type { WorkstationCpuReadback } from "./workstation-cpu.ts"
 
 /** An account whose sign-in expired: the run that raised its hold, by the run's id and name. */
 export interface SignInHold {
@@ -75,6 +76,8 @@ export interface EngineOverview {
   waiting: EngineWaiting
   /** `null` on Now. */
   queue: EngineQueue | null
+  /** Host-wide shared CPU budget readback; omitted on a project's page and from an older server. */
+  workstationCpu?: WorkstationCpuReadback
 }
 
 /**
@@ -389,6 +392,10 @@ export interface EngineProjectList {
   groupLimits?: GroupLimit[]
   /** Who changed each Limits setting last; absent from an older server: the page shows no line. */
   changes?: SettingChanges
+  /** Host-wide shared CPU budget readback; absent from an older server. */
+  workstationCpu?: WorkstationCpuReadback
+  /** Host-wide count of running runs across all groups, without other groups' run details. */
+  runningCount?: number
 }
 
 /** The order a repository's planning run gave its issues, as the run answered it. */
@@ -418,6 +425,7 @@ export interface SettingChanges {
   pause: SettingChange | null
   ceiling: SettingChange | null
   loadLimits: SettingChange | null
+  workstationCpu?: SettingChange | null
   /** By project name; a project absent has none. */
   leadLimit: Record<string, SettingChange>
   live: Record<string, SettingChange>
@@ -571,6 +579,8 @@ export interface OverviewBanner {
    * daily limit, above 0, by name; on Now and the admin app, of those the reader sees.
    */
   held: GroupLimit[]
+  /** Host-wide count of running runs across all groups, without other groups' run details. */
+  runningCount?: number
 }
 
 /** Everything the admin app's "Needs you" banner decides from. */

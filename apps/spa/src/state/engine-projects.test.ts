@@ -78,6 +78,44 @@ describe(`engine projects store`, () => {
     expect(data.engine.value).toBeNull()
   })
 
+  it(`keeps workstationCpu and runningCount from a read, none from an older server, and forgets them on reset`, async () => {
+    const { data, pending } = store()
+    data.open()
+    const workstationCpu = {
+      settings: { selection: `automatic` as const, focus: 12.5, normal: 50, away: 100 },
+      configured: true,
+      generation: 2,
+      status: {
+        mode: `normal` as const,
+        reason: `unlocked` as const,
+        onlineCpus: 8,
+        targetPercent: 50,
+        actualCpus: 4,
+        error: null,
+        observedGeneration: 2,
+        checkedAt: `2026-11-15T10:00:00.000Z`,
+      },
+    }
+    pending[0]({
+      ok: true,
+      projects: [ROW],
+      pause: null,
+      ceiling: 0,
+      workstationCpu,
+      runningCount: 3,
+    })
+    await tick()
+    expect(data.engine.value?.workstationCpu).toEqual(workstationCpu)
+    expect(data.engine.value?.runningCount).toBe(3)
+    void data.refresh()
+    pending[1]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
+    await tick()
+    expect(data.engine.value?.workstationCpu).toBeUndefined()
+    expect(data.engine.value?.runningCount).toBeUndefined()
+    data.reset()
+    expect(data.engine.value).toBeNull()
+  })
+
   it(`keeps the planning orders from a read, none from an older server`, async () => {
     const { data, pending } = store()
     data.open()

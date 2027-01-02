@@ -107,7 +107,13 @@ export {
 } from "./install.ts"
 export { setLeadLimit, type SetLeadLimitOutcome } from "./lead-limit.ts"
 export { setProjectLive, type SetProjectLiveOutcome } from "./live.ts"
-export { setWorkstationCpu, type SetWorkstationCpuOutcome } from "./workstation-cpu.ts"
+export {
+  readWorkstationCpuReadback,
+  retryWorkstationCpu,
+  type RetryWorkstationCpuOutcome,
+  setWorkstationCpu,
+  type SetWorkstationCpuOutcome,
+} from "./workstation-cpu.ts"
 export { readLoadLimits, setLoadLimits, type SetLoadLimitsOutcome } from "./load-limits.ts"
 export { setPause, type SetPauseOutcome } from "./pause.ts"
 export { readPriorities, setPriorities, type SetPrioritiesOutcome } from "./priorities.ts"

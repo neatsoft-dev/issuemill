@@ -63,6 +63,7 @@ import {
   EngineRunStopCommand,
   EngineWeeklyIdeaAnswerCommand,
   EngineWeeklyIdeaUndoCommand,
+  EngineWorkstationCpuRetryCommand,
   EngineWorkstationCpuSetCommand,
 } from "../../cqrs/commands.ts"
 import { createSessionGate } from "../../cqrs/session-gate.ts"
@@ -94,6 +95,7 @@ import {
   createEngineRunStopHandler,
   createEngineWeeklyIdeaAnswerHandler,
   createEngineWeeklyIdeaUndoHandler,
+  createEngineWorkstationCpuRetryHandler,
   createEngineWorkstationCpuSetHandler,
 } from "./handlers.ts"
 import { createEngineOperations, engineOperationsOnBuses } from "./operations.ts"
@@ -242,6 +244,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const testPushes: [Audit, Date][] = []
   const weeklyAnswers: unknown[][] = []
   const cpuSets: [WorkstationCpu, WorkstationCpu, Audit][] = []
+  const cpuRetries: [WorkstationCpu, Audit][] = []
   const loadLimitSets: [LoadLimits, LoadLimits, Audit][] = []
   const prioritySets: [Priorities, Priorities, Audit, GroupScope, Date][] = []
   const registered = new Set(Object.keys(STATES))
@@ -615,6 +618,13 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       cpuSets.push([settings, previous, actor])
       return Promise.resolve({ outcome: `set` as const, change: { settings, previous } })
     },
+    retryWorkstationCpu: (expected: WorkstationCpu, actor: Audit) => {
+      cpuRetries.push([expected, actor])
+      return Promise.resolve({
+        outcome: `retried` as const,
+        result: { settings: expected, generation: 2 },
+      })
+    },
     setLoadLimits: (value: LoadLimits, expected: LoadLimits, actor: Audit) => {
       loadLimitSets.push([value, expected, actor])
       const current = loadLimits
@@ -677,6 +687,10 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
   bus.register(EngineWorkstationCpuSetCommand, createEngineWorkstationCpuSetHandler(dependencies))
+  bus.register(
+    EngineWorkstationCpuRetryCommand,
+    createEngineWorkstationCpuRetryHandler(dependencies),
+  )
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
   bus.register(EnginePushTestCommand, createEnginePushTestHandler(dependencies))
   bus.register(EngineWeeklyIdeaAnswerCommand, createEngineWeeklyIdeaAnswerHandler(dependencies))
@@ -748,6 +762,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       ceilingSets,
       loadLimitSets,
       cpuSets,
+      cpuRetries,
       prioritySets,
       groupSets,
       groupLimitSets,
@@ -801,6 +816,7 @@ describe(`engine operations`, () => {
       setCeiling: () => Promise.reject(new Error(`not sent`)),
       setLoadLimits: () => Promise.reject(new Error(`not sent`)),
       setWorkstationCpu: () => Promise.reject(new Error(`not sent`)),
+      retryWorkstationCpu: () => Promise.reject(new Error(`not sent`)),
       setPriorities: () => Promise.reject(new Error(`not sent`)),
       requestTestPush: () => Promise.reject(new Error(`not sent`)),
       answerWeeklyIdea: () => Promise.reject(new Error(`not sent`)),
@@ -829,6 +845,7 @@ describe(`engine operations`, () => {
       [`engine.ceiling.set`, `command`],
       [`engine.load_limits.set`, `command`],
       [`engine.workstation_cpu.set`, `command`],
+      [`engine.workstation_cpu.retry`, `command`],
       [`engine.priorities.set`, `command`],
       [`engine.push.test`, `command`],
       [`engine.weekly_idea.answer`, `command`],
@@ -969,6 +986,7 @@ const WRITES = [
   [`engine.group.limit`, json({ group: OWN_GROUP, value: 120, expected: 300 })],
   [`engine.ceiling.set`, json({ value: 2, expected: 0 })],
   [`engine.workstation_cpu.set`, json({ value: FOCUS, expected: CPU })],
+  [`engine.workstation_cpu.retry`, json({ expected: CPU })],
   [`engine.load_limits.set`, json({ value: { ...LIMITS, pressure: 60 }, expected: LIMITS })],
   [`engine.priorities.set`, json({ value: { ...PRIORITIES, waitHours: 0 }, expected: PRIORITIES })],
   [`engine.push.test`, json({})],
@@ -2488,6 +2506,27 @@ describe(`engine.workstation_cpu.set over POST /api/call`, () => {
       ]
     ) {
       expect(await refusal(await call(`engine.workstation_cpu.set`, json(body))), json(body))
+        .toMatchObject(refused(400, `WORKSTATION_CPU_INVALID`))
+    }
+    expect(writes().flat()).toEqual([])
+  })
+})
+
+describe(`engine.workstation_cpu.retry over POST /api/call`, () => {
+  it(`rejects missing, invalid and extra keys before writing`, async () => {
+    const { call, writes } = harness()
+    for (
+      const body of [
+        {},
+        { expected: { ...CPU, focus: 0 } },
+        { expected: CPU, command: `systemctl` },
+        { expected: CPU, unit: `app-issuemill.slice` },
+        { expected: CPU, slice: `other.slice` },
+        { expected: CPU, value: FOCUS },
+        { expected: { ...CPU, extra: true } },
+      ]
+    ) {
+      expect(await refusal(await call(`engine.workstation_cpu.retry`, json(body))), json(body))
         .toMatchObject(refused(400, `WORKSTATION_CPU_INVALID`))
     }
     expect(writes().flat()).toEqual([])

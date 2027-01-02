@@ -32,6 +32,7 @@ import type {
   WaitingAnswer,
   WeeklyIdea,
   WorkstationCpuChange,
+  WorkstationCpuRetryResult,
 } from "@domain/engine"
 export interface UserProfileUpdatePayload {
   actor: Actor
@@ -347,6 +348,13 @@ export class EngineLoadLimitsSetCommand implements Command<EngineWritePayload, L
 export class EngineWorkstationCpuSetCommand
   implements Command<EngineWritePayload, WorkstationCpuChange> {
   __resultType?: WorkstationCpuChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator asks the controller to retry applying the shared CPU budgets. */
+export class EngineWorkstationCpuRetryCommand
+  implements Command<EngineWritePayload, WorkstationCpuRetryResult> {
+  __resultType?: WorkstationCpuRetryResult
   constructor(public data: EngineWritePayload) {}
 }
 

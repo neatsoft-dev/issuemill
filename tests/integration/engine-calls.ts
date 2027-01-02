@@ -8,6 +8,7 @@ import {
   addProject,
   readGroupScope,
   readProjectGroups,
+  retryWorkstationCpu,
   setAccountGroup,
   setCeiling,
   setGroupLimit,
@@ -55,6 +56,7 @@ import {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWorkstationCpuRetryCommand,
   EngineWorkstationCpuSetCommand,
 } from "../../apps/api/cqrs/commands.ts"
 import { createSessionGate } from "../../apps/api/cqrs/session-gate.ts"
@@ -80,6 +82,7 @@ import {
   createEnginePushTestHandler,
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
+  createEngineWorkstationCpuRetryHandler,
   createEngineWorkstationCpuSetHandler,
 } from "../../apps/api/features/engine/handlers.ts"
 import { noKeptPages } from "../../apps/api/_testing/fake-engine-dependencies.ts"
@@ -147,6 +150,7 @@ export function engineCalls(
     setCeiling: (value, expected, actor) => setCeiling(app, value, expected, actor),
     setLoadLimits: (value, expected, actor) => setLoadLimits(app, value, expected, actor),
     setWorkstationCpu: (value, expected, actor) => setWorkstationCpu(app, value, expected, actor),
+    retryWorkstationCpu: (expected, actor) => retryWorkstationCpu(app, expected, actor),
     setPriorities: (value, expected, actor, scope) =>
       setPriorities(app, value, expected, actor, scope),
     requestTestPush: (actor, at) => requestTestPush(app, actor, at),
@@ -172,6 +176,10 @@ export function engineCalls(
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
   bus.register(EngineWorkstationCpuSetCommand, createEngineWorkstationCpuSetHandler(dependencies))
+  bus.register(
+    EngineWorkstationCpuRetryCommand,
+    createEngineWorkstationCpuRetryHandler(dependencies),
+  )
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
   bus.register(EnginePushTestCommand, createEnginePushTestHandler(dependencies))
   const route = createCallRoute({

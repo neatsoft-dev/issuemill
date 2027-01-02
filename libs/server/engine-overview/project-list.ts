@@ -13,6 +13,7 @@ import {
 import { readCeiling } from "@server/engine-settings/ceiling.ts"
 import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { readPriorities, viewPriorities } from "@server/engine-settings/priorities.ts"
+import { readWorkstationCpuReadback } from "@server/engine-settings/workstation-cpu.ts"
 import { readAccountUsage } from "./accounts.ts"
 import { readPlanOrders } from "./plan-orders.ts"
 import {
@@ -83,6 +84,8 @@ export async function readProjectList(
     const aliases = await readProjectAliases(db)
     const names = await readProjectNames(db, aliases)
     const running = await readRunningByProject(db, aliases)
+    let runningCount = 0
+    for (const count of running.values()) runningCount += count
     const live = await liveProjects(db)
     const queued = new Map<string, number>()
     for (
@@ -132,6 +135,8 @@ export async function readProjectList(
       pauseUntil: pause?.until?.toISOString() ?? null,
       ceiling: await readCeiling(db),
       loadLimits: await readLoadLimits(db),
+      workstationCpu: await readWorkstationCpuReadback(db),
+      runningCount,
       priorities: viewPriorities(
         priorities,
         new Set(priorities.order.filter(sees)),

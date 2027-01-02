@@ -3711,6 +3711,7 @@ CREATE TABLE engine_workstation_cpu (
     normal FLOAT8 NOT NULL DEFAULT 100 CHECK (normal > 0 AND normal <= 100),
     away FLOAT8 NOT NULL DEFAULT 100 CHECK (away > 0 AND away <= 100),
     last_percent FLOAT8 CHECK (last_percent > 0 AND last_percent <= 100),
+    generation BIGINT NOT NULL DEFAULT 0 CHECK (generation >= 0),
     updated_by INT4,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
@@ -3726,6 +3727,7 @@ CREATE TABLE engine_workstation_cpu_status (
     target_percent FLOAT8 CHECK (target_percent > 0 AND target_percent <= 100),
     actual_cpus FLOAT8 CHECK (actual_cpus >= 0),
     error TEXT,
+    observed_generation BIGINT NOT NULL DEFAULT 0 CHECK (observed_generation >= 0),
     checked_at TIMESTAMPTZ(3) NOT NULL
 );
 

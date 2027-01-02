@@ -39,6 +39,7 @@ import {
   WeeklyIdeaAnswerBody,
   type WorkstationCpu,
   WorkstationCpuBody,
+  WorkstationCpuRetryBody,
 } from "@domain/engine"
 import { canSteerEngine, type UserRole } from "@domain/identity"
 import type { CommandHandler } from "@spy4x/platform/cqrs"
@@ -54,6 +55,7 @@ import {
   type AccountPause,
   type AddProjectOutcome,
   ownerRepo,
+  type RetryWorkstationCpuOutcome,
   type SetAccountGroupOutcome,
   type SetAccountOutcome,
   type SetAccountPauseOutcome,
@@ -98,6 +100,7 @@ import type {
   EngineRunStopCommand,
   EngineWeeklyIdeaAnswerCommand,
   EngineWeeklyIdeaUndoCommand,
+  EngineWorkstationCpuRetryCommand,
   EngineWorkstationCpuSetCommand,
   EngineWritePayload,
 } from "../../cqrs/commands.ts"
@@ -300,6 +303,10 @@ export interface EngineHandlerDependencies {
     expected: WorkstationCpu,
     actor: AnswerActor,
   ): Promise<SetWorkstationCpuOutcome>
+  retryWorkstationCpu(
+    expected: WorkstationCpu,
+    actor: AnswerActor,
+  ): Promise<RetryWorkstationCpuOutcome>
   /**
    * Asks run `id` to stop at `at`, gracefully or now, with its audit row; a run of a group outside
    * `scope` is `not_found`.
@@ -1096,6 +1103,22 @@ export function createEngineWorkstationCpuSetHandler(
       throw new EngineError(`WORKSTATION_CPU_CHANGED`, result.current)
     }
     return result.change
+  }
+}
+
+/** Request a retry of the shared CPU budget after checking the live role. */
+export function createEngineWorkstationCpuRetryHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineWorkstationCpuRetryCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = WorkstationCpuRetryBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`WORKSTATION_CPU_INVALID`)
+    const result = await dependencies.retryWorkstationCpu(body.expected, actor)
+    if (result.outcome === `changed`) {
+      throw new EngineError(`WORKSTATION_CPU_CHANGED`, result.current)
+    }
+    return result.result
   }
 }
 
