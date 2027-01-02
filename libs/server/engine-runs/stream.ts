@@ -13,7 +13,13 @@ import { type } from "arktype"
 import { type RunOutcome, toOutcome } from "./answer.ts"
 import { type Call, callTokens } from "./cost.ts"
 import { collectToolInput, parse, strings, tokens } from "./lines.ts"
-import type { UsageReading, UsageWindow } from "./usage.ts"
+import {
+  newerObservedUsage,
+  type ObservedUsage,
+  parseObservedAt,
+  type UsageReading,
+  type UsageWindow,
+} from "./usage.ts"
 
 /** The longest activity text kept, and the longest tool description. */
 export const ACTIVITY_MAX = 300
@@ -99,6 +105,8 @@ const Window = type({
  */
 const RateLimitEvent = type({
   type: `'rate_limit_event'`,
+  "timestamp?": `unknown`,
+  "written_at?": `unknown`,
   rate_limit_info: {
     "unifiedWindows?": { "five_hour?": Window, "seven_day?": Window },
   },
@@ -144,8 +152,10 @@ export interface StreamFacts {
   calls: Call[]
   /** The last result event, or null. */
   outcome: RunOutcome | null
-  /** The account's usage in the last `rate_limit_event` with a window, or null. */
+  /** The account's usage in the newest (or last undated) `rate_limit_event` with a window, or null. */
   limits: UsageReading | null
+  /** The chosen event's parsed timestamp, or `null` when undated. */
+  limitsAt?: Date | null
   /** What the reader carries to the run's next batch; absent when it carries nothing. */
   state?: StreamState
 }
@@ -182,6 +192,7 @@ export function readEvents(
   state: StreamState | null = null,
 ): StreamFacts {
   const facts: StreamFacts = { tools: [], activity: null, calls: [], outcome: null, limits: null }
+  let bestLimits: ObservedUsage | null = null
   let thinking = state?.thinking ?? 0
   let runModel = state?.model
   for (const line of lines) {
@@ -197,7 +208,12 @@ export function readEvents(
     if (!(limits instanceof type.errors)) {
       const windows = limits.rate_limit_info.unifiedWindows ?? {}
       const reading = { session: window(windows.five_hour), weekly: window(windows.seven_day) }
-      if (reading.session || reading.weekly) facts.limits = reading
+      if (reading.session || reading.weekly) {
+        const observedAt = parseObservedAt(limits.timestamp) ?? parseObservedAt(limits.written_at)
+        bestLimits = newerObservedUsage(bestLimits, { reading, observedAt })
+        facts.limits = bestLimits.reading
+        facts.limitsAt = bestLimits.observedAt
+      }
       continue
     }
     const init = Init(value)

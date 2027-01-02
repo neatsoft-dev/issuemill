@@ -493,6 +493,98 @@ for (
 }
 
 for (
+  const [percent, reset, source] of [
+    [31, RESET, QuotaSource.RunStream],
+    [79, LATER, QuotaSource.HostFiles],
+  ] as const
+) {
+  Deno.test(`an undated or partial ${percent}% ${source} sample cannot undo a refill even after a newer reading (#3185)`, () =>
+    withSchema(async (sql) => {
+      await offer(sql, `agy`)
+      await saveUsage(sql, `agy`, weekly(percent), NOW, source)
+      expect(
+        await saveUsage(sql, `agy`, weekly(0, reset), minutes(2), QuotaSource.Ping, minutes(1)),
+      ).toBe(true)
+      // A newer post-refill reading lands so latest.refill becomes false.
+      expect(await saveUsage(sql, `agy`, weekly(5, reset), minutes(3), source)).toBe(true)
+      // Undated replay carrying pre-refill percent at the refill reset is rejected.
+      expect(
+        await saveUsage(
+          sql,
+          `agy`,
+          weekly(percent, reset),
+          minutes(4),
+          source,
+          undefined,
+          undefined,
+          false,
+        ),
+      )
+        .toBe(false)
+      // Undated session-only replay is also rejected while a refill covers the timeline.
+      expect(
+        await saveUsage(
+          sql,
+          `agy`,
+          { session: { percent: 90, resetsAt: reset }, weekly: null },
+          minutes(4),
+          source,
+          undefined,
+          undefined,
+          false,
+        ),
+      ).toBe(false)
+      // Dated partial weekly (missing reset) from stream/host files is rejected when a refill covers latest.
+      expect(await saveUsage(sql, `agy`, weekly(percent, null), minutes(4), source)).toBe(false)
+      expect(await sql`SELECT weekly, weekly_resets_at, weekly_read_at, read_at FROM engine_usage`)
+        .toEqual([{
+          weekly: 5,
+          weekly_resets_at: reset,
+          weekly_read_at: minutes(3),
+          read_at: minutes(3),
+        }])
+      expect(await rows(sql)).toEqual([
+        row(NOW, NOW, percent, RESET, source),
+        row(minutes(2), minutes(2), 0, reset, QuotaSource.Ping, true),
+        row(minutes(3), minutes(3), 5, reset, source, false),
+      ])
+    }))
+}
+
+Deno.test(`an undated RunStream reading still saves when no refill covers the timeline (#3185)`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `agy`)
+    expect(
+      await saveUsage(
+        sql,
+        `agy`,
+        weekly(18, RESET),
+        NOW,
+        QuotaSource.RunStream,
+        undefined,
+        undefined,
+        false,
+      ),
+    ).toBe(true)
+    expect(
+      await saveUsage(
+        sql,
+        `agy`,
+        weekly(22, RESET),
+        minutes(1),
+        QuotaSource.RunStream,
+        undefined,
+        undefined,
+        false,
+      ),
+    ).toBe(true)
+    expect(await rows(sql)).toEqual([
+      row(NOW, NOW, 18, RESET, QuotaSource.RunStream),
+      row(minutes(1), minutes(1), 22, RESET, QuotaSource.RunStream),
+    ])
+  }))
+
+for (
   const [name, reading, at] of [
     [`tied replay`, weekly(31, LATER), NOW],
     [`missing reset`, weekly(31, null), minutes(1)],

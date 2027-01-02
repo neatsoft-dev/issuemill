@@ -361,13 +361,17 @@ refusal, is `refused by its provider (usage limit or sign-in), no attempt spent`
 Every account's usage comes from its runs. Claude Code writes a `rate_limit_event` line to each
 run's stream, with the five-hour (`five_hour`) and seven-day (`seven_day`) windows of the account
 the run signs in as: each window's utilization (a fraction, 1 being the limit) and its reset time
-in unix seconds. Reading the stream (`stream.ts`), the run stores the last such line of each read
-as its account's row of `engine_usage`, in the same transaction as the rest of the read
-(`saveIngest`): `session` and `weekly` in whole percent, `session_resets_at` and `weekly_resets_at`,
-and `read_at`, the read's time. The event may leave a window out; then the stored window stays
-while its reset time is still ahead, and reads 0 with no reset time after. The event carries no
-time, so an older reading read late cannot overwrite a newer one: a reading whose window resets
-before the stored one, or at the same time with a lower percent, leaves the row as it is.
+in unix seconds. Reading the stream (`stream.ts`), the run stores the newest dated line (or last
+undated line when none is dated) of each read as its account's row of `engine_usage`, in the same
+transaction as the rest of the read (`saveIngest`): `session` and `weekly` in whole percent,
+`session_resets_at` and `weekly_resets_at`, and `read_at`. The event may leave a window out; then
+the stored window stays while its reset time is still ahead, and reads 0 with no reset time after.
+When a stream or host-file event carries an explicit ISO-8601 timestamp with timezone (`timestamp`
+or `written_at`), that time dates `engine_usage` and `engine_quota_history`, so a delayed sample
+cannot overwrite a newer reading or refill. Undated host files are skipped. An undated stream event
+is rejected whenever the account's shared quota timeline holds a refill whose reset covers the
+reading (including a missing window or reset), while undated stream events with no covering refill
+still save using ingestion time. Tool event timestamps (`run_events.at`) always use ingestion time.
 
 Every Claude account of a live project also has a fallback ([When a pass runs](#when-a-pass-runs)):
 a one-turn ping that reports the same event, written the same way.

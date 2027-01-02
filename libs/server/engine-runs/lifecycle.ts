@@ -907,8 +907,10 @@ async function readAgentLimits(deps: EngineDeps, run: Run): Promise<void> {
   const { signIn } = await deps.signIn(agent.provider, account)
   if (signIn === null) return
   const files = { run: deps.files, account: deps.accountFiles }
-  const reading = await agent.readLimits(files, signIn, runFiles(deps.runsDir, run.id).events)
-  if (reading) await saveUsage(deps.sql, account, reading, deps.now(), QuotaSource.HostFiles)
+  const observed = await agent.readLimits(files, signIn, runFiles(deps.runsDir, run.id).events)
+  if (observed?.observedAt) {
+    await saveUsage(deps.sql, account, observed.reading, observed.observedAt, QuotaSource.HostFiles)
+  }
 }
 
 /**

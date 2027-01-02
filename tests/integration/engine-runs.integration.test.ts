@@ -3821,6 +3821,49 @@ Deno.test(`the limits Codex keeps in its session file enter the quota history as
     const id = await started(w, CODEX_INPUT)
     const run = (await getRun(sql, id))!
     w.files.append(runFiles(RUNS_DIR, id).events, codexLines(10, answerLine))
+    const observedAt = new Date(`2026-11-12T10:00:00.000Z`)
+    const session = `${CODEX_HOME}/sessions/2026/11/12/` +
+      `rollout-2026-11-12T10-00-00-0199a213-81c0-7800-8aa1-bbab2a035a53.jsonl`
+    w.deps.accountFiles = accountHost({
+      [`${CODEX_HOME}/auth.json`]: `{}`,
+      [session]: `${
+        JSON.stringify({
+          timestamp: observedAt.toISOString(),
+          type: `event_msg`,
+          payload: {
+            type: `token_count`,
+            rate_limits: { primary: { used_percent: 36, window_minutes: 10080 } },
+          },
+        })
+      }\n`,
+    }).port
+    await watchOnce(w.deps, run)
+    expect([
+      ...await sql`SELECT subscription, percent, source, first_at, last_at FROM engine_quota_history`,
+    ]).toEqual([{
+      subscription: CODEX_ACCOUNT,
+      percent: 36,
+      source: QuotaSource.HostFiles,
+      first_at: observedAt,
+      last_at: observedAt,
+    }])
+    // Repeating the same file does not advance read_at or last_at.
+    await watchOnce(w.deps, run)
+    expect([
+      ...await sql`SELECT read_at, weekly_read_at FROM engine_usage WHERE account = ${CODEX_ACCOUNT}`,
+    ]).toEqual([{ read_at: observedAt, weekly_read_at: observedAt }])
+    expect([
+      ...await sql`SELECT last_at FROM engine_quota_history WHERE subscription = ${CODEX_ACCOUNT}`,
+    ]).toEqual([{ last_at: observedAt }])
+  })
+})
+
+Deno.test(`an undated Codex session file is skipped without writing usage or history`, async () => {
+  await withSchema(async (sql) => {
+    const w = await codexWorld(sql)
+    const id = await started(w, CODEX_INPUT)
+    const run = (await getRun(sql, id))!
+    w.files.append(runFiles(RUNS_DIR, id).events, codexLines(10, answerLine))
     const session = `${CODEX_HOME}/sessions/2026/11/12/` +
       `rollout-2026-11-12T10-00-00-0199a213-81c0-7800-8aa1-bbab2a035a53.jsonl`
     w.deps.accountFiles = accountHost({
@@ -3836,9 +3879,42 @@ Deno.test(`the limits Codex keeps in its session file enter the quota history as
       }\n`,
     }).port
     await watchOnce(w.deps, run)
-    expect([
-      ...await sql`SELECT subscription, percent, source FROM engine_quota_history`,
-    ]).toEqual([{ subscription: CODEX_ACCOUNT, percent: 36, source: QuotaSource.HostFiles }])
+    expect([...await sql`SELECT account FROM engine_usage`]).toEqual([])
+    expect([...await sql`SELECT subscription FROM engine_quota_history`]).toEqual([])
+  })
+})
+
+Deno.test(`saveIngest dates usage from the event while keeping tool events at ingestion time`, async () => {
+  await withSchema(async (sql) => {
+    const w = await world(sql)
+    const id = await started(w, INPUT)
+    const events = runFiles(RUNS_DIR, id).events
+    const observedAt = new Date(`2026-12-01T10:00:00.000Z`)
+    const ingestedAt = new Date(`2026-12-01T10:10:00.000Z`)
+    const toolLine = JSON.stringify({
+      type: `assistant`,
+      message: { content: [{ type: `tool_use`, name: `Read`, input: { file_path: `/a.ts` } }] },
+    })
+    const limitLine = JSON.stringify({
+      type: `rate_limit_event`,
+      timestamp: observedAt.toISOString(),
+      rate_limit_info: {
+        unifiedWindows: {
+          seven_day: {
+            utilization: 0.42,
+            resetsAt: new Date(`2026-12-08T00:00:00Z`).getTime() / 1000,
+          },
+        },
+      },
+    })
+    w.files.append(events, `${toolLine}\n${limitLine}\n`)
+    const consumed = await ingest(sql, w.files, id, events, () => ingestedAt, true)
+    expect(consumed).toBeGreaterThan(0)
+    const [usage] = await sql`
+      SELECT weekly, read_at, weekly_read_at FROM engine_usage WHERE account = 'personal'`
+    expect(usage).toEqual({ weekly: 42, read_at: observedAt, weekly_read_at: observedAt })
+    const tools = (await runEvents(sql, id)).filter((event) => event.kind === RunEventKind.Tool)
+    expect(tools.map((event) => event.at)).toEqual([ingestedAt])
   })
 })
 

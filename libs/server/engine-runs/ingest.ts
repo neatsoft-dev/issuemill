@@ -51,6 +51,7 @@ export async function ingest(
       activity: facts.activity,
       outcome: facts.outcome,
       limits: facts.limits,
+      limitsAt: facts.limits ? (facts.limitsAt ?? null) : null,
       stream: facts.state ?? null,
       at: now(),
     })
