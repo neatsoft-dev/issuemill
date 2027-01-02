@@ -1,0 +1,21 @@
+CREATE TABLE engine_queue (
+  issue text NOT NULL,
+  title text NOT NULL,
+  source text NOT NULL,
+  rank integer NOT NULL,
+  status text NOT NULL,
+  reason text,
+  attempts integer DEFAULT 0 NOT NULL,
+  lease_until timestamp(3) with time zone,
+  run_id uuid,
+  planned_at timestamp(3) with time zone NOT NULL,
+  updated_at timestamp(3) with time zone NOT NULL,
+  handoff text,
+  waits_on jsonb,
+  exclusive boolean DEFAULT false NOT NULL,
+  merges jsonb,
+  watches jsonb,
+  merge_after boolean DEFAULT false NOT NULL,
+  merge_stopped boolean DEFAULT false NOT NULL,
+  CONSTRAINT engine_queue_pkey PRIMARY KEY (issue)
+);
