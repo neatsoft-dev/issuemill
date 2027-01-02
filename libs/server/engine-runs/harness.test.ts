@@ -294,6 +294,11 @@ Deno.test(`the lead brief stays within 18,000 characters, because every turn of 
   expect(brief.length).toBeLessThanOrEqual(18_000)
 })
 
+Deno.test(`#3527 the lead brief tells leads to add Refs for a PR repairing a red default branch for another issue`, async () => {
+  const brief = await Deno.readTextFile(LEAD_BRIEF_FILE)
+  expect(brief).toMatch(/Refs #<[^>]+>.*red|red.*Refs #<[^>]+>/i)
+})
+
 Deno.test(`the lead brief sends a lead to the installation's page of rules by kind of change`, async () => {
   const brief = fillInstall(await Deno.readTextFile(LEAD_BRIEF_FILE), `/opt/ringmaster`)
   expect(brief).toContain(`/opt/ringmaster/docs/engine-lead-brief.md\`,\n"By kind of change"`)

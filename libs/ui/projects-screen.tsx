@@ -37,12 +37,7 @@ import {
 import { LIMITS_TEXT as T } from "./limits-text.ts"
 import type { LeadLimitState } from "./project-screen.tsx"
 import { LEAD_LIMIT_MAX } from "./project-text.ts"
-import {
-  type AccountUsage,
-  projectLabel,
-  type ProjectListRow,
-  type SettingChanges,
-} from "@domain/engine"
+import { type AccountUsage, type ProjectListRow, type SettingChanges } from "@domain/engine"
 import { usdMicros } from "./engine-overview-text.ts"
 import { INLINE_ROW_LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
 import { useWaited } from "./notes/notes-screen.tsx"
@@ -303,7 +298,7 @@ function ProjectsTable(
               class={`${INLINE_ROW_LINK} ${TOUCH_HEIGHT} flex w-fit max-w-full items-center font-medium`}
               data-e2e="projects-row-link"
             >
-              <bdi class="wrap-anywhere">{row.name}</bdi>
+              <bdi class="wrap-anywhere">{row.displayName ?? row.name}</bdi>
             </Link>
 
             <span
@@ -361,7 +356,7 @@ function ProjectsTable(
       header: `${T.live} · ${t.t(`Project.leadLimit`)}`,
       render: (project) => {
         const { changes, leadLimitOf, liveMessageOf, onLeadLimit } = settings
-        const name = projectLabel(project.name)
+        const name = project.displayName ?? project.name
         const state = leadLimitOf(project.name)
         const id = leadLimitId(project.name)
         const switchId = liveId(project.name)
@@ -440,6 +435,7 @@ function ProjectsTable(
       },
     },
   ]
+  const changing = projects.find((row) => row.name === dialog?.name)
   return (
     <>
       <DataTable
@@ -454,9 +450,9 @@ function ProjectsTable(
         rowDataE2E="projects-row"
         cursor={{ onOpen: (row) => navigate?.(projectHref(row.name)), enabled: singleKeys }}
       />
-      {dialog && editing && projects.some((row) => row.name === dialog.name) && (
+      {dialog && editing && changing && (
         <ConfirmChange
-          dialog={dialog}
+          dialog={{ ...dialog, name: changing.displayName ?? changing.name }}
           onConfirm={() => settings.onLive(dialog.name, dialog.live)}
           onClose={() => onOpen(null)}
         />

@@ -341,6 +341,8 @@ export function startModules(userId: number, reads: ChangeReads, options: StartO
     opened.full = true
   }
   const stopNetwork = network.watch(globalThis)
+  // A page opened offline gets no new event, and the stop above ended the timer its load started.
+  startOfflineTimer()
   addEventListener(`online`, wake)
   document.addEventListener(`visibilitychange`, wake)
   opened.stopEvents = () => {
@@ -465,6 +467,15 @@ function clearOfflineTimer(): void {
   }
 }
 
+/** Shows "Offline" once the device has been offline for {@link OFFLINE_QUIET_MS}. */
+function startOfflineTimer(): void {
+  if (network.online.value || offlineTimer !== null || offlineSlow.value) return
+  offlineTimer = setTimeout(() => {
+    offlineTimer = null
+    if (!network.online.value) offlineSlow.value = true
+  }, OFFLINE_QUIET_MS)
+}
+
 effect(() => {
   const online = network.online.value
   untracked(() => {
@@ -472,11 +483,8 @@ effect(() => {
     if (online) {
       clearOfflineTimer()
       offlineSlow.value = false
-    } else if (offlineTimer === null && !offlineSlow.value) {
-      offlineTimer = setTimeout(() => {
-        offlineTimer = null
-        if (!network.online.value) offlineSlow.value = true
-      }, OFFLINE_QUIET_MS)
+    } else {
+      startOfflineTimer()
     }
   })
 })

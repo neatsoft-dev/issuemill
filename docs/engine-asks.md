@@ -1,6 +1,6 @@
 # Engine asks
 
-How the new engine records what waits on the owner: a decision, an action, a reported injection,
+How the new engine records what waits on the owner: a decision or an action,
 as the old engine's asks do
 ([spy4x/ringmaster-prototype#181](https://github.com/spy4x/ringmaster-prototype/issues/181)).
 An ended run's answer and `engine:ask` add them to the `asks` table.
@@ -8,13 +8,13 @@ The tick mirrors what waits on the owner on GitHub into it ([engine-waiting.md](
 A new decision sends one
 push, tried again until ntfy takes it.
 
-The "Needs you" card on Now reads the mirrored `engine_asks`, except their GitHub asks, and of the
-`asks` table every open GitHub ask (source `github:`), every open ask raised by `engine:ask` (source
-`ask:…`) and every run's open injection report (the next tick after its
-answer is settled closes these two,
+The "Needs you" card on Now reads the mirrored `engine_asks`, except their GitHub asks and
+injection reports, and of the `asks` table every open GitHub ask (source `github:`), every open ask
+raised by `engine:ask` (source `ask:…`; the next tick after its answer is settled closes it,
 [Answered session asks](queue-review.md#answered-session-asks)), a run's own open action, which
-stands for
-the item blocked on that run, and a run's own decision while its item is blocked on that run. An ask
+stands for the item blocked on that run, and a run's own decision while its item is blocked on
+that run. Injection reports are never created as asks or listed on "Needs you"; the daily retro
+reads them from `runs`. An ask
 raised by `engine:ask` stands for no blocked item: the item stays listed beside it. The
 old engine is switched off, so its GitHub asks are frozen and the new engine's stand for them. Its
 blocked queue items are a live project's `queue_items` (status blocked) and any other project's
@@ -38,7 +38,7 @@ deno task engine:ask --kind decision --option "Ship today" --option "Wait a week
 
 | Flag                     | Meaning                                                                 |
 | ------------------------ | ----------------------------------------------------------------------- |
-| `--kind`                 | `decision`, `action`, `injection`, `outside` or `info`                  |
+| `--kind`                 | `decision`, `action`, `outside` or `info`                               |
 | `--issue <owner/repo#n>` | The issue it is about; its repository names the project                 |
 | `--option <label>`       | A decision's choice, repeated, the recommended one first; at most 10    |
 | `--context <text>`       | What the owner needs to decide, at most 4000 characters                 |
@@ -66,7 +66,6 @@ The transaction that closes a run turns its answer into asks:
 | ------------- | -------------------------------------------------------- |
 | `decision`    | `decision`, only when the run ended `blocked` and valid  |
 | `needs_owner` | `action`, unless a decision was recorded                 |
-| `injection`   | `injection`, besides its urgent push                     |
 
 A blank field records nothing. A decision is valid with a non-blank question, 1 to 10 options,
 each with a non-blank label of at most 200 characters and a detail of at most 1,000, and a context
@@ -180,9 +179,10 @@ a queue hold.
 
 ## Answers to "Needs you"
 
-Now's "Needs you" rows, the mirrored asks, the new engine's own GitHub asks and `engine:ask` asks,
-runs' actions and injection reports, decisions whose item is blocked on the run that asked, and
-blocked queue items, can be answered. A decision or GitHub question takes an option, a typed reply,
+Now's "Needs you" rows, the mirrored asks (except injection reports), the new engine's own
+GitHub asks and `engine:ask` asks, runs' actions, decisions whose item is blocked on the run that
+asked, and blocked queue items, can be answered. A decision or GitHub question takes an option, a
+typed reply,
 or both. With neither, a question is **Mark done** and a decision is refused. Other asks and blocked
 items take
 **Mark done** with an optional note. Undo takes an answer back until the tick has posted or

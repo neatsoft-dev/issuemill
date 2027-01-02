@@ -66,8 +66,9 @@ steps:
             timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
           fi
       # Stops after ten failed tests: when sign-in itself is broken every test fails
-      # slowly. Woodpecker writes this workflow's shard into `${SHARD}`.
-      - if [ "$${CI_PIPELINE_EVENT}" = manual ]; then deno task e2e:local --max-failures=10 --retries=1 --shard=${SHARD}; else deno task e2e:local --max-failures=10 --shard=${SHARD}; fi
+      # slowly. Woodpecker writes this workflow's shard into `${SHARD}`. An hourly run may name the
+      # tiers it needs (AFFECTED_TIERS); any other run takes every spec.
+      - if [ "$${CI_PIPELINE_EVENT}" = manual ]; then deno task e2e:local --max-failures=10 --retries=1 --shard=${SHARD} $${AFFECTED_TIERS:+--tier=$${AFFECTED_TIERS}}; else deno task e2e:local --max-failures=10 --shard=${SHARD}; fi
 
 services:
   # Copies of ci-browser.yml's services; the reasons for the Postgres settings are in ci.yml.

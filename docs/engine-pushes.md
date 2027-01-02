@@ -105,13 +105,12 @@ dispatcher pass sends those it did not ([closing steps](engine-runs.md#closing-s
 | Answer field | Push                                   | Priority |
 | ------------ | -------------------------------------- | -------- |
 | `alert`      | `<name>: alert`, with the alert's text | urgent   |
-| `injection`  | `<name>: injection reported`           | urgent   |
 | `good_news`  | `<name>: good news`, with the text     | default  |
 
-The injection push names the run and how to read it on the machine, never the injected text. Each
-push ends with the run's PRs, its cost and `Step in: claude --resume <id>`.
+Each push ends with the run's PRs, its cost and `Step in: claude --resume <id>`. Injection reports
+send no push; the daily retro reads them from `runs`.
 
-The close records the answer's decision, `needs_owner` and injection as asks, and a new
+The close records the answer's decision and `needs_owner` as asks, and a new
 decision sends one `<project>: decision needed` push ([engine asks](engine-asks.md#the-push)).
 
 The first time a run's cost passes $100 (the estimate while it runs, the final cost at its end),

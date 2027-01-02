@@ -645,6 +645,35 @@ describe(`A Limits page's live switches`, () => {
     ])
   })
 
+  it(`name a renamed project as its row does, and send its saved name`, async () => {
+    engineProjectsStore.projects.value = [{
+      name: `old-shop`,
+      displayName: `shop`,
+      live: false,
+      leadLimit: 1,
+      queued: 0,
+      running: 0,
+      needsYou: 0,
+      account: null,
+      group: null,
+      spend7Micros: 0,
+    }]
+    try {
+      const { seen, page } = fakeEngine()
+      await page.changeLive(`old-shop`, true)
+      expect(seen.sent).toEqual([[`live`, { name: `old-shop`, live: true }]])
+      expect(seen.toasts.map(({ title }) => title)).toEqual([`Automation is on for shop.`])
+      const limits = fakePage()
+      await limits.page.changeLeadLimit(`old-shop`, 4, 3)
+      expect(limits.seen.limitPuts).toEqual([[`old-shop`, { value: 4, expected: 3 }]])
+      expect(limits.seen.toasts.map(({ title }) => title)).toEqual([
+        `shop: lead limit set to 4.`,
+      ])
+    } finally {
+      engineProjectsStore.reset()
+    }
+  })
+
   it(`show a refusal's words under that project only`, async () => {
     const { seen, page } = fakeEngine({
       setLive: () =>

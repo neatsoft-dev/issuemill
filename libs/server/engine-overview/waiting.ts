@@ -328,8 +328,9 @@ export function waitingRows(
  * queue item is no longer blocked by that run: the old engine closes those on its next tick and
  * hides them until then. The old engine is switched off, so its GitHub asks are left out: the new
  * engine's own open GitHub asks (sourced `github:`) stand for them, and its `waiting_checks` say
- * how fresh they are. Of its other asks, a run's open action or injection report is listed, so the
- * owner can mark it done, and a run's open decision only while its item is blocked on that run. An
+ * how fresh they are. Of its other asks, a run's open action is listed, so the
+ * owner can mark it done, and a run's open decision only while its item is blocked on that run.
+ * Injection reports are never listed on "Needs you". An
  * open ask raised by `engine:ask`, inside a run (sourced `ask:<run id>`) or outside one
  * (`ask:session:<ask id>`, older rows `ask:session`), is listed too. A mirrored ask whose id is also in
  * `asks` is read from `asks` only, which holds the answer the tick applies: it shows once, and not
@@ -351,7 +352,7 @@ export async function readWaiting(
     SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
       a.source, a.created_at AS "createdAt"
     FROM engine_asks a
-    WHERE a.closed_at IS NULL AND a.source NOT LIKE 'github:%'
+    WHERE a.closed_at IS NULL AND a.source NOT LIKE 'github:%' AND a.kind <> 'injection'
       AND NOT EXISTS (SELECT 1 FROM asks o WHERE o.id = a.id)
       AND NOT (a.kind = 'decision' AND a.source = a.run_id::text
       AND NOT EXISTS (SELECT 1 FROM engine_queue q WHERE q.issue = a.issue
@@ -361,8 +362,9 @@ export async function readWaiting(
     SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
       a.source, a.created_at AS "createdAt"
     FROM asks a
-    WHERE a.closed_at IS NULL AND (a.source LIKE 'github:%' OR a.source LIKE 'ask:%'
-      OR (a.kind IN ('action', 'injection') AND a.source = 'run:' || a.run_id::text)
+    WHERE a.closed_at IS NULL AND a.kind <> 'injection'
+      AND (a.source LIKE 'github:%' OR a.source LIKE 'ask:%'
+      OR (a.kind = 'action' AND a.source = 'run:' || a.run_id::text)
       OR (a.kind = 'decision' AND a.source = 'run:' || a.run_id::text
         AND EXISTS (SELECT 1 FROM queue_items q WHERE q.run_id = a.run_id
           AND q.status = ${QueueStatus.Blocked})))

@@ -43,6 +43,7 @@ const own = {
   document: globalThis.document,
   location: globalThis.location,
   HTMLElement: globalThis.HTMLElement,
+  getComputedStyle: globalThis.getComputedStyle,
 }
 
 beforeAll(() => {
@@ -50,6 +51,7 @@ beforeAll(() => {
     document: window.document,
     location: window.location,
     HTMLElement: window.HTMLElement,
+    getComputedStyle: window.getComputedStyle.bind(window),
   })
 })
 
@@ -228,6 +230,32 @@ describe(`Projects' rows`, () => {
     expect(document.querySelector(`[data-e2e="projects-row-group"]`)?.textContent).toBe(
       ` · Personal`,
     )
+  })
+
+  it(`shows a renamed project's current name while its link and switch keep the saved one`, async () => {
+    const changed: [string, boolean][] = []
+    const limits: [string, number, number][] = []
+    await mount({
+      projects: [row(`old-shop`, { displayName: `shop`, leadLimit: 2 })],
+      onLive: (name, live) => Promise.resolve(void changed.push([name, live])),
+      onLeadLimit: (...change) => limits.push(change),
+    })
+    const link = one(`projects-row-link`)
+    expect(link?.textContent).toBe(`shop`)
+    expect(link?.getAttribute(`href`)).toBe(projectPath(`old-shop`))
+    expect(rows()[0].innerHTML).toContain(`aria-label="Automation: shop"`)
+    expect(rows()[0].textContent).not.toContain(`old-shop`)
+    await act(() => {
+      rows()[0].querySelector(`[role="spinbutton"]`)!.dispatchEvent(
+        new window.KeyboardEvent(`keydown`, { key: `ArrowUp`, bubbles: true }) as unknown as Event,
+      )
+    })
+    expect(limits).toEqual([[`old-shop`, 3, 2]])
+    await act(() => rows()[0].querySelector<HTMLElement>(`[role="switch"]`)!.click())
+    expect(one(`limits-live-dialog`)?.textContent).toContain(`shop`)
+    expect(one(`limits-live-dialog`)?.textContent).not.toContain(`old-shop`)
+    await act(() => (one(`limits-dialog-confirm`) as HTMLElement).click())
+    expect(changed).toEqual([[`old-shop`, true]])
   })
 
   it(`links the project name alone, leaving the controls outside the link`, async () => {

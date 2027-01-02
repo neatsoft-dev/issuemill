@@ -167,8 +167,9 @@ The dispatcher also settles an ended run whose queue item is still claimed
 
 The transaction that closes a run also stores its asks, the hold of an account refused at its limit,
 the End event and the list of steps still due (`runs.closing_steps`): the run's own pushes, the
-sign-in notice, the over-$100 alert, the alert, injection and good-news pushes, the denied lessons
-and the failure hold. Asks that cannot be stored become a step of their own; a hold that cannot be
+sign-in notice, the over-$100 alert, the alert and good-news pushes, the denied lessons
+and the failure hold. (`InjectionPush` stays retired in the enum so later step numbers do not
+shift.) Asks that cannot be stored become a step of their own; a hold that cannot be
 stored is logged and not tried again. Each step is removed once carried out.
 
 Each dispatcher pass does the steps still due of runs that ended 870 seconds (`STOP_TIMEOUT_SEC`) or
@@ -523,7 +524,7 @@ deno task engine:agent-run note "Waiting on CI"
 `note` is refused outside a run: without a valid `ENGINE_RUN_ID`, or with an id that names no run.
 `done` is refused outside a run, for a bad reference, for blank evidence or evidence over 2000
 characters, for an issue with no blocked queue item (`<issue> is not blocked`), and for an item
-whose run has an open decision or injection report (`<issue> waits on the owner's answer`); it
+whose run has an open decision (`<issue> waits on the owner's answer`); it
 stores nothing then ([Recorded evidence](queue-review.md#recorded-evidence)).
 `push` checks its title and body as [`engine:push`](engine-pushes.md#enginepush) does and is
 refused outside a running run. It scans both with `gitleaks` before it saves them, since the run's

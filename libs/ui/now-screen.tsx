@@ -424,11 +424,15 @@ function NowBody(
                 )
                 : (
                   <Notice
-                    key={banner.kind === `stale` ? `stale` : banner.repo}
+                    key={banner.kind === `unread` ? banner.repo : banner.kind}
                     tone="warning"
                     data-e2e="now-banner"
                   >
-                    {banner.kind === `stale`
+                    {banner.kind === `github`
+                      ? t.t(`Now.githubUsedUp`, {
+                        time: unbroken(dayAwareTime(format, banner.until, overview.now)),
+                      })
+                      : banner.kind === `stale`
                       ? t.t(`Now.stale`, {
                         time: unbroken(dayAwareTime(format, banner.checkedAt, new Date())),
                       })
